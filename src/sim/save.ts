@@ -1,11 +1,14 @@
 // Turning the game state into a small JSON object, a hand-carried backup code, and back.
 
-import { BUILDINGS, CROPS, GOODS, GOOD_INFO, MAP_H, MAP_W, MAX_LEVEL, isKind, type BuildingKind, type CropKind, type GoodKind } from './defs';
+import {
+  BUILDINGS, CROPS, GOODS, GOOD_INFO, MAP_H, MAP_W, MAX_LEVEL, isKind, type BuildingKind, type CropKind,
+  type GoodKind, PLOT_COUNT, PLOTS_X, PLOTS_Y, START_PLOT_X, START_PLOT_Y,
+} from './defs';
 import { spawnCitizen } from './citizens';
 import { isKnownQuestId, questFromSave, questId } from './quests';
 import { settleNeeds } from './sim';
 import {
-  emptyOrders, emptyState, inBounds, insertBuilding, tileIndex,
+  emptyOrders, emptyState, inBounds, insertBuilding, isStartPlot, plotColumn, plotIndex, plotRow, tileIndex,
   type GameState, type GoodCount, type Merchant, type Order, type OrderSlot, type Stats,
 } from './state';
 
@@ -52,6 +55,14 @@ export interface SaveData {
   stats: Stats;
   /** Ids below this grew wild (see `GameState.wildBelow`). Missing in older saves. */
   wb?: number;
+  /**
+   * Plots of land owned, each as [column, row] counted from the corner of the
+   * 2×2 block of plots in the middle of the map, where the town hall stands.
+   * Counted from there, not from the map's corner, so the land keeps its place
+   * around the town hall if the map grows. Missing in saves made before land
+   * could be bought: those own the whole map.
+   */
+  land?: [number, number][];
   /** Wall-clock time of the save in milliseconds, for catching up later. */
   savedAt: number;
   b: SavedBuilding[];
@@ -129,6 +140,7 @@ export function serialize(state: GameState, now: number): SaveData {
     q: questId(state),
     stats: { ...state.stats },
     wb: state.wildBelow,
+    land: ownedLand(state),
     savedAt: now,
     g: Object.fromEntries(GOODS.filter((g) => state.goods[g.kind] > 0).map((g) => [g.kind, state.goods[g.kind]])),
     o: state.orders.map((slot): SavedSlot => [
@@ -146,6 +158,34 @@ export function serialize(state: GameState, now: number): SaveData {
       ...(BUILDINGS[b.kind].produce ? [b.batchStart] : []),
     ] as SavedBuilding),
   };
+}
+
+function ownedLand(state: GameState): [number, number][] {
+  const land: [number, number][] = [];
+  for (let plot = 0; plot < PLOT_COUNT; plot++) {
+    if (state.owned[plot]) land.push([plotColumn(plot) - START_PLOT_X, plotRow(plot) - START_PLOT_Y]);
+  }
+  return land;
+}
+
+/**
+ * Which plots a save owns, or null if its list is not usable. A save without
+ * a list was made before land could be bought, when the whole map was free to
+ * build on: it owns everything. Plots beyond this map's edge are left out; the
+ * middle block is always owned.
+ */
+function loadLand(land: unknown): Uint8Array | null {
+  const owned = new Uint8Array(PLOT_COUNT);
+  if (land === undefined) return owned.fill(1);
+  if (!Array.isArray(land) || land.length > 4096) return null;
+  for (const entry of land) {
+    if (!Array.isArray(entry) || entry.length !== 2 || !isInt(entry[0]) || !isInt(entry[1])) return null;
+    const px = START_PLOT_X + entry[0];
+    const py = START_PLOT_Y + entry[1];
+    if (px >= 0 && py >= 0 && px < PLOTS_X && py < PLOTS_Y) owned[plotIndex(px, py)] = 1;
+  }
+  for (let plot = 0; plot < PLOT_COUNT; plot++) if (isStartPlot(plot)) owned[plot] = 1;
+  return owned;
 }
 
 /** Rebuilds a game from saved data, or returns null if the data is not usable. */
@@ -171,6 +211,8 @@ export function deserialize(data: unknown, strict = false): GameState | null {
     if (typeof d.q !== 'string') return null;
     if (strict && !isKnownQuestId(d.q)) return null;
   }
+  const owned = loadLand(d.land);
+  if (!owned) return null;
 
   const stats: Stats = { planted: 0, harvested: 0, built: 0, upgraded: 0, collected: 0, filled: 0, traded: 0 };
   if (d.stats !== undefined) {
@@ -192,6 +234,7 @@ export function deserialize(data: unknown, strict = false): GameState | null {
   state.level = levelVal;
   state.quest = questFromSave(d.q, questVal, d.stats);
   state.stats = stats;
+  state.owned = owned;
 
   let maxId = 0;
   let townhalls = 0;

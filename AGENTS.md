@@ -32,7 +32,8 @@ on the device and saves to local storage.
   looks for a kind by name uses `isKind(kind, 'market')` or `townHall(state)` so every tier counts.
 - `src/render/` — three.js only. Reads the game state, never changes it. `renderer.ts` draws the
   village; `effects.ts` the pond surface and particles; `ground.ts` grass colours, tufts and
-  flowers; `animals.ts` the animals in their pens; `instances.ts` and `models.ts` the models;
+  flowers; `animals.ts` the animals in their pens; `wild.ts` the darker
+  look of land not yet bought; `instances.ts` and `models.ts` the models;
   `boundaries.ts` which piece (straight, turned, corner) each fence and wall tile shows.
 - `src/input/` — touch and mouse gestures.
 - `src/ui/` — the DOM interface drawn over the canvas.

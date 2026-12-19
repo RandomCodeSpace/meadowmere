@@ -3,8 +3,10 @@ import {
   ALLOWANCE_BELOW, BASE_GOODS_STORAGE, BASE_STORAGE, BUILDINGS, CROPS, GOODS, GOOD_INFO, LEAVE_HAPPINESS, LEVEL_XP, MAP_H, MAP_W,
   MAX_OFFLINE_SECONDS, MERCHANT_BUY_PREMIUM, MERCHANT_MAX_GAP, MERCHANT_MIN_GAP, MERCHANT_SELL_PREMIUM, MERCHANT_STAY,
   MOVE_IN_HAPPINESS, ORDER_DISCARD_SECONDS, ORDER_MAX_SHARE, ORDER_PREMIUM_MAX, ORDER_PREMIUM_MIN, ORDER_REFILL_SECONDS,
-  START_COINS, SURPLUS_PRICE, TICK,
-  ANIMAL_VARIANTS, ANIMAL_VARIANT_SHARE, BASE_KIND, CITIZEN_BODIES, CITIZEN_HEADS, MODEL_VARIANTS, isKind,
+  START_COINS, SURPLUS_PRICE, TICK, ANIMAL_VARIANTS, ANIMAL_VARIANT_SHARE, BASE_KIND, CITIZEN_BODIES, CITIZEN_HEADS,
+  MODEL_VARIANTS, isKind, LAND_LEVEL_CAP, LAND_LEVEL_FIRST, LAND_PLOTS_PER_LEVEL, LAND_PRICE_BASE, LAND_PRICE_GROWTH,
+  LAND_PRICE_ROUND, LAND_PRICE_STEP, LAND_XP_SHARE, MAX_LEVEL, PLOT_COUNT, PLOT_SIZE, PLOTS_X, PLOTS_Y, START_PLOT_X,
+  START_PLOT_Y,
   type BuildingKind, type Category, type GoodKind,
 } from '../src/sim/defs';
 import { animalModel, animalVariant, citizenBody, citizenHead, modelFor } from '../src/sim/variants';
@@ -17,12 +19,14 @@ import {
 } from '../src/sim/save';
 import { fastForward, happinessTarget, recompute, step } from '../src/sim/sim';
 import {
-  TOWNHALL_X, TOWNHALL_Y, addXp, buildingAt, collectProduce, cropProgress, cropStage, emptyState, goodsStored,
+  TOWNHALL_X, TOWNHALL_Y, addXp, buildingAt, buyPlot, landError, landLevel, landLevelFor, landPrice, landPriceFor,
+  onWildLand, plotIndex, plotOfTile, plotRect, plotsBought, plotsOwned, tileOwned, collectProduce, cropProgress, cropStage, emptyState, goodsStored,
   harvestCrop, insertBuilding, newGame, placeBuilding, placementError, plantCrop, produceProgress, produceReady,
   removeBuilding, sellGoods, storeGoods, tileIndex, townHall, upgradeBuilding, upgradeError, upgradePrice, type GameState,
 } from '../src/sim/state';
 import { VISITABLE } from '../src/sim/citizens';
 import { welcomeBackLines } from '../src/ui/hud';
+import { goalWaiting } from '../src/ui/guide';
 import {
   anyOrderFillable, availableGoods, buyError, cartSpot, buyFromMerchant, canFill, discardOrder, fillOrder, makeOrder,
   merchantHere, merchantOffer, orderSlotCount, sellToMerchant, valueOf,
@@ -85,7 +89,9 @@ describe('placing and removing', () => {
 
   it('refuses water, the map edge, locked buildings, and unaffordable ones', () => {
     const state = newGame(SEED);
-    const waterTile = state.water.indexOf(1);
+    // Water on the village's own land: on wild land the land comes first.
+    const waterTile = state.water.findIndex((w, i) => w === 1 && tileOwned(state, i % MAP_W, Math.floor(i / MAP_W)));
+    expect(waterTile).toBeGreaterThanOrEqual(0);
     expect(placementError(state, 'well', waterTile % MAP_W, Math.floor(waterTile / MAP_W))).toBe('water');
     expect(placementError(state, 'cottage', MAP_W - 1, 5)).toBe('bounds');
     const [x, y] = spot(4, 0);
@@ -169,7 +175,8 @@ describe('food, taxes and the allowance', () => {
 
   it('clearing what grew wild pays nothing; clearing what was built pays half', () => {
     const state = newGame(SEED);
-    const wild = state.buildings.find((b) => b.kind === 'tree_oak')!;
+    const ownedOak = (s: GameState) => s.buildings.find((b) => b.kind === 'tree_oak' && !onWildLand(s, b))!;
+    const wild = ownedOak(state);
     const coins = state.coins;
     expect(removeBuilding(state, wild.id)).toBe(0);
     expect(state.coins).toBe(coins);
@@ -178,7 +185,7 @@ describe('food, taxes and the allowance', () => {
     expect(removeBuilding(state, planted.id)).toBe(Math.floor(BUILDINGS.tree_oak.cost / 2));
 
     // The difference survives a save.
-    const other = state.buildings.find((b) => b.kind === 'tree_oak')!;
+    const other = ownedOak(state);
     const loaded = deserialize(JSON.parse(JSON.stringify(serialize(state, 1))))!;
     expect(removeBuilding(loaded, other.id)).toBe(0);
   });
@@ -1270,7 +1277,7 @@ describe('goals', () => {
   it('levels up from experience', () => {
     const state = newGame(SEED);
     state.coins = 100000;
-    for (let i = 0; i < 6; i++) placeBuilding(state, 'cottage', 4 + i * 3, 4);
+    for (let i = 0; i < 6; i++) expect(placeBuilding(state, 'cottage', ...spot(-5 + (i % 3) * 3, 4 + Math.floor(i / 3) * 3))).not.toBeNull();
     expect(state.level).toBeGreaterThan(1);
     expect(state.events.some((e) => e.type === 'levelup')).toBe(true);
   });
@@ -2057,5 +2064,238 @@ describe('round five decorations', () => {
       expect(placeBuilding(state, kind, ...spot(5, 0)), kind).not.toBeNull();
       expect(state.coins).toBe(0);
     }
+  });
+});
+
+describe('land', () => {
+  /** A plot by column and row. */
+  const plot = (px: number, py: number): number => plotIndex(px, py);
+  /** The plot left of the middle block's top-left plot, which borders it. */
+  const beside = (): number => plot(START_PLOT_X - 1, START_PLOT_Y);
+  /** The plot diagonally off the middle block's top-left corner, which only touches it at a corner. */
+  const diagonal = (): number => plot(START_PLOT_X - 1, START_PLOT_Y - 1);
+  /** A state that can afford and is allowed any plot. */
+  const rich = (): GameState => {
+    const state = newGame(SEED);
+    state.coins = 1e7;
+    state.level = MAX_LEVEL;
+    return state;
+  };
+  /** A free tile (no water, nothing on it) somewhere in a plot, cleared first if need be. */
+  const freeTileIn = (state: GameState, p: number): [number, number] => {
+    const r = plotRect(p);
+    for (let y = r.y; y < r.y + r.h; y++) {
+      for (let x = r.x; x < r.x + r.w; x++) {
+        if (!state.water[tileIndex(x, y)] && !buildingAt(state, x, y)) return [x, y];
+      }
+    }
+    throw new Error('no free tile');
+  };
+
+  it('has room to buy: the map holds more than the middle block', () => {
+    expect(PLOTS_X).toBeGreaterThanOrEqual(3);
+    expect(PLOTS_Y).toBeGreaterThanOrEqual(3);
+    expect(START_PLOT_X).toBeGreaterThan(0);
+  });
+
+  it('gives a new village the middle 2×2 block of plots, with the town hall and its clearing inside', () => {
+    const state = newGame(SEED);
+    expect(plotsOwned(state)).toBe(4);
+    expect(plotsBought(state)).toBe(0);
+    for (let py = 0; py < PLOTS_Y; py++) {
+      for (let px = 0; px < PLOTS_X; px++) {
+        const middle = px >= START_PLOT_X && px < START_PLOT_X + 2 && py >= START_PLOT_Y && py < START_PLOT_Y + 2;
+        expect(state.owned[plot(px, py)]).toBe(middle ? 1 : 0);
+      }
+    }
+    // The owned block is centred on the map.
+    expect(START_PLOT_X * PLOT_SIZE + PLOT_SIZE).toBe(Math.floor(PLOTS_X / 2) * PLOT_SIZE);
+    for (let dy = -4; dy < 7; dy++) {
+      for (let dx = -4; dx < 7; dx++) expect(tileOwned(state, TOWNHALL_X + dx, TOWNHALL_Y + dy)).toBe(true);
+    }
+    // Starting over gives the same land again.
+    const again = newGame(SEED + 1);
+    expect([...again.owned]).toEqual([...state.owned]);
+  });
+
+  it('refuses to build, plant or clear on wild land, and keeps its trees', () => {
+    const state = rich();
+    const [x, y] = freeTileIn(state, beside());
+    expect(placementError(state, 'well', x, y)).toBe('wild');
+    expect(placeBuilding(state, 'well', x, y)).toBeNull();
+    // A cottage half on owned land, half on wild land, is refused too.
+    const edge = plotRect(beside()).x + plotRect(beside()).w - 1;
+    const row = TOWNHALL_Y + 1;
+    expect(placementError(state, 'cottage', edge, row)).toBe('wild');
+
+    const tree = state.buildings.find((b) => b.kind !== 'townhall' && onWildLand(state, b))!;
+    expect(tree).toBeDefined();
+    expect(removeBuilding(state, tree.id)).toBeNull();
+    expect(state.byId.has(tree.id)).toBe(true);
+
+    // Once the plot is bought, all of that works.
+    const wildTree = state.buildings.find((b) => b.kind !== 'townhall' && plotOfTile(b.x, b.y) === beside());
+    expect(buyPlot(state, beside())).not.toBeNull();
+    expect(placementError(state, 'well', x, y)).toBeNull();
+    if (wildTree) expect(removeBuilding(state, wildTree.id)).toBe(0);
+  });
+
+  it('sells only plots beside owned land, at the right level, to a player with the coins', () => {
+    const state = newGame(SEED);
+    expect(landError(state, plot(START_PLOT_X, START_PLOT_Y))).toBe('owned');
+    expect(landError(state, diagonal())).toBe('adjacent');
+    expect(landError(state, -1)).toBe('nowhere');
+    expect(landError(state, PLOT_COUNT)).toBe('nowhere');
+    expect(landError(state, beside())).toBe('level');
+
+    state.level = landLevel(state);
+    state.coins = landPrice(state) - 1;
+    expect(landError(state, beside())).toBe('coins');
+    expect(buyPlot(state, beside())).toBeNull();
+    expect(state.owned[beside()]).toBe(0);
+
+    state.coins = landPrice(state);
+    const price = landPrice(state);
+    expect(landError(state, beside())).toBeNull();
+    expect(buyPlot(state, beside())).toBe(price);
+    expect(state.coins).toBe(0);
+    expect(state.owned[beside()]).toBe(1);
+    expect(landError(state, beside())).toBe('owned');
+    // Buying the same plot twice does nothing.
+    state.coins = 1e6;
+    expect(buyPlot(state, beside())).toBeNull();
+    // The diagonal plot now borders bought land.
+    state.level = MAX_LEVEL;
+    expect(landError(state, diagonal())).toBeNull();
+  });
+
+  it('prices plots by how many were bought before, not by which plot it is', () => {
+    for (let n = 0; n < PLOT_COUNT; n++) {
+      const raw = LAND_PRICE_BASE + LAND_PRICE_STEP * n + LAND_PRICE_GROWTH * n * n;
+      expect(landPriceFor(n)).toBe(Math.round(raw / LAND_PRICE_ROUND) * LAND_PRICE_ROUND);
+      expect(landPriceFor(n) % LAND_PRICE_ROUND).toBe(0);
+      if (n > 0) expect(landPriceFor(n)).toBeGreaterThan(landPriceFor(n - 1));
+      const level = landLevelFor(n);
+      expect(level).toBe(Math.min(LAND_LEVEL_CAP, MAX_LEVEL, LAND_LEVEL_FIRST + Math.floor(n / LAND_PLOTS_PER_LEVEL)));
+      if (n > 0) expect(level).toBeGreaterThanOrEqual(landLevelFor(n - 1));
+      expect(level).toBeLessThanOrEqual(MAX_LEVEL);
+    }
+
+    // Two villages buying different plots pay the same sequence of prices.
+    const a = rich();
+    const b = rich();
+    const top = plot(START_PLOT_X, START_PLOT_Y - 1);
+    const paidA = [buyPlot(a, beside()), buyPlot(a, top)];
+    const paidB = [buyPlot(b, top), buyPlot(b, beside())];
+    expect(paidA).toEqual([landPriceFor(0), landPriceFor(1)]);
+    expect(paidB).toEqual(paidA);
+    expect(plotsBought(a)).toBe(2);
+    expect(landPrice(a)).toBe(landPriceFor(2));
+  });
+
+  it('pays about a tenth of the price in experience', () => {
+    const state = newGame(SEED);
+    state.level = landLevel(state);
+    state.xp = 0;
+    state.coins = 1e6;
+    const price = buyPlot(state, beside())!;
+    expect(state.xp).toBe(Math.round(price * LAND_XP_SHARE));
+  });
+
+  it('can buy every plot on the map, one beside another', () => {
+    const state = rich();
+    let bought = 0;
+    for (let round = 0; round < PLOT_COUNT; round++) {
+      for (let p = 0; p < PLOT_COUNT; p++) if (buyPlot(state, p) !== null) bought++;
+    }
+    expect(bought).toBe(PLOT_COUNT - 4);
+    expect(plotsOwned(state)).toBe(PLOT_COUNT);
+  });
+
+  it('saves the land it owns, counted from the middle block, and loads it back', () => {
+    const state = rich();
+    buyPlot(state, beside());
+    buyPlot(state, diagonal());
+    const saved = JSON.parse(JSON.stringify(serialize(state, 1)));
+    expect(saved.land).toHaveLength(6);
+    expect(saved.land).toContainEqual([0, 0]);
+    expect(saved.land).toContainEqual([1, 1]);
+    expect(saved.land).toContainEqual([-1, 0]);
+    expect(saved.land).toContainEqual([-1, -1]);
+    const loaded = deserialize(saved)!;
+    expect([...loaded.owned]).toEqual([...state.owned]);
+    expect(landPrice(loaded)).toBe(landPriceFor(2));
+
+    // The middle block is always owned, plots off this map are left out, and nonsense is refused.
+    const odd = { ...saved, land: [[-1, 0], [PLOTS_X + 5, 0]] };
+    const oddLoaded = deserialize(odd)!;
+    expect(plotsOwned(oddLoaded)).toBe(5);
+    expect(deserialize({ ...saved, land: 'all' })).toBeNull();
+    expect(deserialize({ ...saved, land: [[0.5, 0]] })).toBeNull();
+    expect(deserialize({ ...saved, land: [[0]] })).toBeNull();
+  });
+
+  it('lets a village saved before land could be bought keep the whole map', () => {
+    const state = deserialize({
+      v: 1, seed: 1, quest: 0, level: 3, xp: 120, coins: 500,
+      b: [[1, 'townhall', TOWNHALL_X, TOWNHALL_Y, 0, 50, 0, 0], [2, 'cottage', 0, 0, 0, 50, 0, 0]],
+    })!;
+    expect(plotsOwned(state)).toBe(PLOT_COUNT);
+    expect(landError(state, 0)).toBe('owned');
+    // Its cottage in the corner of the map can be cleared, and the far corner built on.
+    expect(removeBuilding(state, 2)).not.toBeNull();
+    expect(placementError(state, 'well', MAP_W - 1, MAP_H - 1)).toBeNull();
+  });
+
+  it('has goals for buying the first plot and owning 8', () => {
+    const at = (id: string): number => QUESTS.findIndex((q) => q.id === id);
+    expect(at('land1')).toBeGreaterThan(0);
+    expect(at('land8')).toBeGreaterThan(at('land1'));
+    const state = rich();
+    state.quest = at('land1');
+    expect(QUESTS[state.quest]!.progress(state)).toEqual([0, 1]);
+    buyPlot(state, beside());
+    run(state, 1.1);
+    expect(state.quest).toBe(at('land1') + 1);
+
+    state.quest = at('land8');
+    expect(QUESTS[state.quest]!.progress(state)).toEqual([5, 8]);
+    for (let p = 0; p < PLOT_COUNT && plotsOwned(state) < 8; p++) buyPlot(state, p);
+    expect(plotsOwned(state)).toBe(8);
+    run(state, 1.1);
+    expect(state.quest).toBe(at('land8') + 1);
+  });
+
+  it('tells a player working on a land goal where to tap and what it costs', () => {
+    const state = newGame(SEED);
+    state.quest = QUESTS.findIndex((q) => q.id === 'land1');
+    expect(goalWaiting(state)).toContain(String(landPrice(state)));
+    expect(goalWaiting(state)).toContain(`level ${landLevel(state)}`);
+  });
+
+  it('does not shift a saved goal or pay a goal twice now that land goals exist', () => {
+    const at = (id: string): number => QUESTS.findIndex((q) => q.id === id);
+    // A save working on the goal right after "buy a plot" stays on it and is paid nothing for skipped goals.
+    for (const id of ['happy80', 'tavern']) {
+      const state = newGame(SEED);
+      state.quest = at(id);
+      const saved = JSON.parse(JSON.stringify(serialize(state, 1)));
+      delete saved.land;
+      saved.quest = at(id) - 1;
+      const loaded = deserialize(saved)!;
+      expect(QUESTS[loaded.quest]!.id).toBe(id);
+      expect(fastForward(loaded, 1).goalCoins).toBe(0);
+    }
+    // A save from before goals had names that had finished every goal of its day
+    // does not start over at the new land goals and work through the old ones again.
+    // It goes on only to goals added after the last one it knew, never back to the land goals.
+    expect(questFromSave(undefined, 20, { upgraded: 0, collected: 0 })).toBeGreaterThan(at('happy90'));
+    const done = deserialize({
+      v: 1, seed: 1, quest: 20, level: 10, xp: 9000,
+      stats: { planted: 600, harvested: 600, built: 90, upgraded: 5, collected: 40 },
+      b: [[1, 'townhall', TOWNHALL_X, TOWNHALL_Y, 0, 50, 0, 0]],
+    })!;
+    expect(done.quest).toBeGreaterThan(at('happy90'));
+    expect(fastForward(done, 5).goalCoins).toBe(0);
   });
 });

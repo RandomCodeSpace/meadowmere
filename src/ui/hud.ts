@@ -3,14 +3,15 @@
 
 import {
   BASE_GOODS_STORAGE, BUILDINGS, CATEGORIES, CROPS, CROP_ORDER, GOODS, GOOD_INFO, MAX_LEVEL, MOVE_IN_HAPPINESS, LEAVE_HAPPINESS, NEED_INFO,
-  NEED_ORDER, NEED_WEIGHTS, REFUND,
-  type BuildingDef, type BuildingKind, type Category, type CropKind, type GoodKind, type NeedKind, type ProduceDef,
+  NEED_ORDER, NEED_WEIGHTS, REFUND, type BuildingDef, type BuildingKind, type Category, type CropKind, type GoodKind,
+  type NeedKind, type ProduceDef, PLOT_COUNT,
 } from '../sim/defs';
 import { currentQuest } from '../sim/quests';
 import type { BackupResult, BackupSummary } from '../sim/save';
 import type { AwaySummary } from '../sim/sim';
 import {
-  cropProgress, cropStage, goodsStored, produceProgress, produceReady, refundOf, townHall, upgradeError, upgradePrice, xpForLevel,
+  cropProgress, cropStage, goodsStored, produceProgress, produceReady, refundOf, townHall, upgradeError, upgradePrice,
+  xpForLevel, landError, landLevel, landPrice, plotsOwned,
   type Building, type GameState, type GoodCount, type Needs,
 } from '../sim/state';
 import { buyError, canFill, merchantHere, merchantOffer } from '../sim/trade';
@@ -45,6 +46,8 @@ export interface HudHandlers {
   remove(id: number): void;
   /** Improve a home into `to`, the kind its button showed. */
   upgrade(id: number, to: BuildingKind): void;
+  /** Buy a plot of wild land at `price`, the price its button showed. */
+  buy(plot: number, price: number): void;
   settings(settings: Settings): void;
   /** Turns the 500-walker performance test on or off. */
   stress(on: boolean): void;
@@ -230,6 +233,8 @@ export class Hud {
   private lastKind: Partial<Record<Category, BuildingKind>> = {};
   private lastCrop: CropKind = 'wheat';
   private selected: Building | null = null;
+  /** The plot of wild land whose panel is open, or null. */
+  private plot: number | null = null;
   private panelKey = '';
   private paletteKey = '';
   private removeArmed = 0;
@@ -475,12 +480,47 @@ export class Hud {
 
   select(building: Building | null): void {
     this.selected = building;
+    this.plot = null;
     this.panelKey = '';
     this.removeArmed = 0;
     if (this.state) this.refreshPanel(this.state);
   }
 
+  /** Opens the panel for a plot of wild land, or closes it. */
+  selectPlot(plot: number | null): void {
+    this.selected = null;
+    this.plot = plot;
+    this.panelKey = '';
+    this.removeArmed = 0;
+    if (this.state) this.refreshPanel(this.state);
+  }
+
+  private refreshPlotPanel(state: GameState, plot: number): void {
+    const error = landError(state, plot);
+    const price = landPrice(state);
+    const level = landLevel(state);
+    const key = `plot|${plot}|${error}|${price}|${level}`;
+    if (key === this.panelKey) return;
+    this.panelKey = key;
+    const facts = [`🪙 ${number(price)}`, `⭐ Level ${level}`, `🗺️ ${plotsOwned(state)}/${PLOT_COUNT} plots owned`];
+    const body = `<p>Wild land, not yours yet. Buy it to build, farm and clear its trees.</p>`
+      + `<div class="facts">${facts.map((f) => `<span class="fact">${f}</span>`).join('')}</div>`;
+    const reason = error === 'adjacent' ? 'Buy the land beside it first'
+      : error === 'level' ? `Buy it at level ${level}`
+        : error === 'coins' ? `Not enough coins · 🪙 ${number(price)}`
+          : error === 'owned' ? 'Yours already' : '';
+    const action = error
+      ? `<button class="btn plain" disabled>${reason}</button>`
+      : `<button class="btn" data-act="buy" data-plot="${plot}" data-price="${price}">🪧 Buy this land · 🪙 ${number(price)}</button>`;
+    this.panel.innerHTML = `<button class="close" data-act="close" aria-label="Close">✕</button><h2>🪧 Wild land</h2>${body}<div class="actions">${action}</div>`;
+  }
+
   private refreshPanel(state: GameState): void {
+    if (this.plot !== null) {
+      this.panel.hidden = false;
+      this.refreshPlotPanel(state, this.plot);
+      return;
+    }
     const b = this.selected;
     this.panel.hidden = !b;
     if (!b) return;
@@ -589,6 +629,14 @@ export class Hud {
 
   private onPanelClick(e: Event): void {
     const target = (e.target as Element).closest<HTMLElement>('[data-act]');
+    if (target && this.plot !== null) {
+      this.handlers.click();
+      if (target.dataset.act === 'close') this.handlers.select(null);
+      // The button names the plot and the price it shows, so a second tap on a
+      // button that is already out of date cannot buy anything the player did not see.
+      else if (target.dataset.act === 'buy') this.handlers.buy(Number(target.dataset.plot), Number(target.dataset.price));
+      return;
+    }
     const b = this.selected;
     if (!target || !b) return;
     this.handlers.click();

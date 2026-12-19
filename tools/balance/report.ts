@@ -280,6 +280,29 @@ export function formatTextReport(
   }
   lines.push('');
 
+  // 6b. Land: when each plot was bought (median across seeds that got that far).
+  lines.push('## Land purchases (median wall time, active time in brackets; price and why, first seed)');
+  for (const agg of report.strategies) {
+    const most = Math.max(0, ...agg.runs.map((r) => r.landTimes.length));
+    if (most === 0) continue;
+    lines.push(`### ${agg.strategy}: ${agg.runs.map((r) => r.landTimes.length).join('/')} plots bought by seed`);
+    const first = agg.runs[0]!;
+    for (let n = 1; n <= most; n++) {
+      const marks = agg.runs.map((r) => r.landTimes[n - 1]).filter((m): m is NonNullable<typeof m> => m !== undefined);
+      const mark = first.landTimes[n - 1];
+      lines.push([
+        pad(`#${n}`, 4),
+        pad(fmtTime(median(marks.map((m) => m.wallTime))), 8, true),
+        pad(`(${fmtTime(median(marks.map((m) => m.activeTime)))})`, 10, true),
+        pad(mark ? `🪙${mark.price}` : '', 8, true),
+        pad(mark ? `lv${mark.level}` : '', 5, true),
+        mark ? mark.reason : '',
+        marks.length < agg.runs.length ? `(${marks.length}/${agg.runs.length} seeds)` : '',
+      ].join(' '));
+    }
+  }
+  lines.push('');
+
   // 7. Time-series snapshots (seed 0) for main strategies.
   lines.push('## Progression snapshots (first seed)');
   for (const id of ['attentive', 'greedy', 'farmer', 'casual_30m', 'casual_120m', 'casual_240m']) {

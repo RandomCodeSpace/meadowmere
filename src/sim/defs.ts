@@ -547,3 +547,35 @@ export const CITIZEN_HEADS: readonly string[] = ['citizen_head', 'citizen_head_2
 
 /** Clothing colours for villagers (sRGB hex). */
 export const TUNIC_COLORS = [0xd9534f, 0x4a90c2, 0x6baa4f, 0xf0c348, 0xa77bd6, 0xe58f3a, 0x4fb3a5, 0xd97aa6];
+
+// ---- Land -------------------------------------------------------------------
+
+/**
+ * The map is divided into square plots of land this many tiles a side. A new
+ * village owns the 2×2 block of plots in the middle; the rest is wild land,
+ * bought one plot at a time. Everything about plots is worked out from this
+ * and the map size, so the map can grow without touching the rules.
+ */
+export const PLOT_SIZE = 12;
+export const PLOTS_X = Math.floor(MAP_W / PLOT_SIZE);
+export const PLOTS_Y = Math.floor(MAP_H / PLOT_SIZE);
+export const PLOT_COUNT = PLOTS_X * PLOTS_Y;
+/** Column and row of the corner (smallest x and y) of the 2×2 block of plots a new village owns. */
+export const START_PLOT_X = Math.floor(PLOTS_X / 2) - 1;
+export const START_PLOT_Y = Math.floor(PLOTS_Y / 2) - 1;
+
+/**
+ * The price of a plot depends only on how many have been bought before it
+ * (`n`, from 0), never on which plot it is:
+ * BASE + STEP·n + GROWTH·n², rounded to the nearest ROUND.
+ */
+export const LAND_PRICE_BASE = 500;
+export const LAND_PRICE_STEP = 150;
+export const LAND_PRICE_GROWTH = 10;
+export const LAND_PRICE_ROUND = 50;
+/** Level needed for the n-th purchase: FIRST + floor(n / PER_LEVEL), never above CAP. */
+export const LAND_LEVEL_FIRST = 2;
+export const LAND_PLOTS_PER_LEVEL = 4;
+export const LAND_LEVEL_CAP = 10;
+/** Share of a plot's price paid back as experience. */
+export const LAND_XP_SHARE = 0.1;

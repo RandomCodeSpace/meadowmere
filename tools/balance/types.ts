@@ -27,6 +27,7 @@ export interface Snapshot {
   happiness: number;
   fields: number;
   homes: number;
+  plots: number;
   quest: number;
   harvested: number;
   built: number;
@@ -34,6 +35,17 @@ export interface Snapshot {
 
 export interface LevelMark {
   level: number;
+  wallTime: number;
+  activeTime: number;
+}
+
+export interface LandMark {
+  /** Plots bought so far, this one included. */
+  bought: number;
+  price: number;
+  level: number;
+  /** Why the bot bought it: it had run out of room, had coins to spare, or a goal asked for it. */
+  reason: 'room' | 'spare' | 'goal';
   wallTime: number;
   activeTime: number;
 }
@@ -83,6 +95,7 @@ export interface RunSummary {
   totalUpgraded: number;
   levelTimes: LevelMark[];
   questTimes: QuestMark[];
+  landTimes: LandMark[];
   snapshots: Snapshot[];
   buildingCounts: Partial<Record<BuildingKind, number>>;
   cropPlantCounts: Partial<Record<CropKind, number>>;

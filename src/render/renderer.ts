@@ -5,9 +5,12 @@
 import * as THREE from 'three';
 import {
   BUILDINGS, CITIZEN_BODIES, CITIZEN_HEADS, MAP_H, MAP_W, NEED_ORDER, NEED_INFO, NEED_WEIGHTS, TUNIC_COLORS, CROPS,
-  isKind, type BuildingKind, type CropKind, type NeedKind,
+  isKind, type BuildingKind, type CropKind, type NeedKind, PLOT_COUNT,
 } from '../sim/defs';
-import { cropStage, hash2, produceReady, smoothNoise, tileIndex, type Building, type Citizen, type GameState } from '../sim/state';
+import {
+  cropStage, hash2, landLevel, landPrice, plotBordersOwned, plotRect, produceReady, smoothNoise, tileIndex,
+  type Building, type Citizen, type GameState,
+} from '../sim/state';
 import { citizenBody, citizenHead, modelFor } from '../sim/variants';
 import { anyOrderFillable, cartSpot, merchantHere } from '../sim/trade';
 import { Herd } from './animals';
@@ -16,6 +19,7 @@ import { MAX_PARTICLES, Particles, Water } from './effects';
 import { GroundCover, cornerIndex, grassAt, grassColors } from './ground';
 import { InstancePool } from './instances';
 import { uploadFirst } from './upload';
+import { WildLand } from './wild';
 import type { ModelLibrary } from './models';
 
 // The camera never rotates, so its axes are constants.
@@ -90,9 +94,10 @@ const SWAYING: ReadonlySet<string> = new Set([
  * the picture moves; shadows on the ground stay put, which at this size reads
  * as stillness under a swaying crown.
  */
-function swayMaterial(phase: THREE.Vector2): THREE.MeshLambertMaterial {
+function swayMaterial(phase: THREE.Vector2, wild: WildLand): THREE.MeshLambertMaterial {
   const material = new THREE.MeshLambertMaterial({ vertexColors: true });
   material.onBeforeCompile = (shader) => {
+    wild.patch(shader);
     shader.uniforms.uSway = { value: phase };
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nuniform vec2 uSway;')
@@ -106,7 +111,7 @@ function swayMaterial(phase: THREE.Vector2): THREE.MeshLambertMaterial {
         transformed.x += sin(uSway.x + swayStep) * swayReach;
         transformed.z += sin(uSway.y + swayStep * 1.4) * swayReach * 0.6;`);
   };
-  material.customProgramCacheKey = () => 'sway';
+  material.customProgramCacheKey = () => 'sway-wild';
   return material;
 }
 
@@ -116,6 +121,8 @@ const BORDER_TREES = 4;
 const APRON = 12;
 const FOREST_FLOOR = 0x5d9742;
 const SPARKLE_COLOR = 0xfff7c9;
+/** Colours of the leaves and petals thrown up when a plot of land is bought (sRGB hex). */
+const LAND_COLORS = [0x8ed45e, 0xb5e07a, 0xffe08a, 0xf6a6c1];
 
 /** Eases from 0 to 1, overshooting a little before it settles. */
 function springOut(t: number): number {
@@ -389,10 +396,12 @@ export class GameRenderer {
   private scene = new THREE.Scene();
   private camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 400);
   private sun: THREE.DirectionalLight;
-  private material = new THREE.MeshLambertMaterial({ vertexColors: true });
+  /** Darkens land the village does not own yet, in every material that draws the valley. */
+  private wild = new WildLand();
+  private material = this.wild.apply(new THREE.MeshLambertMaterial({ vertexColors: true }));
   /** Two wrapped angles that drive the breeze in the trees. */
   private swayPhase = new THREE.Vector2();
-  private swaying = swayMaterial(this.swayPhase);
+  private swaying = swayMaterial(this.swayPhase, this.wild);
 
   /** Point on the ground at the centre of the screen, and how many tiles fit across the short side. */
   view = { x: MAP_W / 2, z: MAP_H / 2, span: 13 };
@@ -450,6 +459,9 @@ export class GameRenderer {
   private cartRev = -2;
   private cartState: GameState | null = null;
   private iconFacing = new THREE.Quaternion();
+  private landIcons: IconLayer;
+  private landColors = LAND_COLORS.map(srgb);
+  private selectedPlot: number | null = null;
 
   private ghostMesh: THREE.Mesh;
   private ghostMaterial = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.8, depthWrite: false });
@@ -491,12 +503,12 @@ export class GameRenderer {
     // Ground far beyond the map edge, so the camera never shows empty space.
     const outer = new THREE.Mesh(
       new THREE.PlaneGeometry(600, 600).rotateX(-Math.PI / 2),
-      new THREE.MeshLambertMaterial({ color: FOREST_FLOOR }),
+      this.wild.apply(new THREE.MeshLambertMaterial({ color: FOREST_FLOOR })),
     );
     outer.position.set(MAP_W / 2, -0.03, MAP_H / 2);
     this.scene.add(outer);
     // The strip just outside the map, where the meadow fades into that forest floor.
-    this.apron = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true }));
+    this.apron = new THREE.Mesh(new THREE.BufferGeometry(), this.wild.apply(new THREE.MeshLambertMaterial({ vertexColors: true })));
     this.apron.position.y = -0.015;
     this.apron.receiveShadow = true;
     this.apron.frustumCulled = false;
@@ -513,7 +525,7 @@ export class GameRenderer {
 
     this.crowd = new Crowd(this.scene, models, this.material);
     this.herd = new Herd(this.scene, models, this.material);
-    this.water = new Water(this.scene);
+    this.water = new Water(this.scene, this.wild);
     this.ground = new GroundCover(this.scene, this.material);
 
     this.camera.position.copy(ISO).multiplyScalar(CAMERA_DISTANCE);
@@ -535,6 +547,9 @@ export class GameRenderer {
       const colors = PRODUCT_COLORS[def.kind] ?? [SPARKLE_COLOR, DUST_COLOR];
       this.productColors.set(def.kind, [srgb(colors[0]), srgb(colors[1])]);
     }
+
+    // Over wild land that can be bought now. A signpost model can replace it later.
+    this.landIcons = new IconLayer(this.scene, '🪧', '#fff3c4');
 
     this.ghostMesh = new THREE.Mesh(models.get('cottage'), this.ghostMaterial);
     this.ghostMesh.visible = false;
@@ -638,7 +653,7 @@ export class GameRenderer {
     geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
     geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     geometry.setIndex(new THREE.BufferAttribute(indices, 1));
-    const mesh = new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({ vertexColors: true }));
+    const mesh = new THREE.Mesh(geometry, this.wild.apply(new THREE.MeshLambertMaterial({ vertexColors: true })));
     mesh.receiveShadow = true;
     return { mesh, colors };
   }
@@ -772,6 +787,8 @@ export class GameRenderer {
       this.water.rebuild(state.water);
       this.grass = grassColors(state.seed);
       this.buildSurroundings(state.seed);
+      // A village was loaded: its land shows as it is, without a fade.
+      this.wild.sync(state.owned, this.clock, false);
       this.lastState = state;
       this.lastRev = -1;
     }
@@ -1094,6 +1111,19 @@ export class GameRenderer {
       this.merchantIcon.push(this.cart.x + 0.5, top + 0.75 + bob, this.cart.y + 0.5, size * 1.1, this.iconFacing);
     }
     for (const layer of this.icons.values()) layer.end();
+
+    // A sign over every plot of wild land that can be bought right now.
+    const signs = this.landIcons;
+    signs.begin();
+    if (state.level >= landLevel(state) && state.coins >= landPrice(state)) {
+      for (let plot = 0; plot < PLOT_COUNT; plot++) {
+        if (state.owned[plot] || !plotBordersOwned(state, plot)) continue;
+        const r = plotRect(plot);
+        const bob = Math.sin(time * 2 + plot) * 0.1;
+        signs.push(r.x + r.w / 2, 2.4 + bob, r.y + r.h / 2, size * 1.7, this.iconFacing);
+      }
+    }
+    signs.end();
   }
 
   // ---- Placement preview and selection --------------------------------------
@@ -1106,6 +1136,11 @@ export class GameRenderer {
     this.selection = building;
   }
 
+  /** Outlines a plot of land while its panel is open, or nothing. */
+  setPlotSelection(plot: number | null): void {
+    this.selectedPlot = plot;
+  }
+
   private static radiusOf(kind: BuildingKind): number {
     const def = BUILDINGS[kind];
     return def.waterRadius ?? def.marketRadius ?? def.beautyRadius ?? 0;
@@ -1116,7 +1151,18 @@ export class GameRenderer {
     const selected = this.selection;
     const kind = ghost?.kind ?? selected?.kind;
     if (!kind) {
-      this.ghostMesh.visible = this.footprint.visible = this.ring.visible = false;
+      this.ghostMesh.visible = this.ring.visible = false;
+      const plot = this.selectedPlot;
+      this.footprint.visible = plot !== null;
+      if (plot !== null) {
+        // A selected plot: a soft pulsing sheet over all of it.
+        const r = plotRect(plot);
+        const pulse = 1 + Math.sin(time * 4) * 0.008;
+        this.footprint.position.set(r.x + r.w / 2, 0.035, r.y + r.h / 2);
+        this.footprint.scale.set(r.w * pulse, 1, r.h * pulse);
+        this.footprintMaterial.color.set(0xfff3c4);
+        this.footprintMaterial.opacity = 0.2 + Math.sin(time * 4) * 0.05;
+      }
       return;
     }
     const def = BUILDINGS[kind];
@@ -1197,6 +1243,32 @@ export class GameRenderer {
     }
   }
 
+  /**
+   * A plot of land has just been bought: leaves and petals spring up all over
+   * it and sparkles drift up from the middle, while the darkness lifts.
+   */
+  landBurst(plot: number): void {
+    const r = plotRect(plot);
+    for (let i = 0; i < 130; i++) {
+      const x = r.x + Math.random() * r.w;
+      const z = r.y + Math.random() * r.h;
+      this.particles.spawn(
+        x, 0.1 + Math.random() * 0.3, z,
+        (Math.random() - 0.5) * 0.8, 2.2 + Math.random() * 2.2, (Math.random() - 0.5) * 0.8,
+        1.0 + Math.random() * 0.7, 0.26 + Math.random() * 0.2, 0.8, 0.4, this.landColors[i % this.landColors.length]!,
+      );
+    }
+    for (let i = 0; i < 40; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const reach = Math.random() * Math.min(r.w, r.h) * 0.45;
+      this.particles.spawn(
+        r.x + r.w / 2 + Math.cos(angle) * reach, 0.4 + Math.random() * 1.2, r.y + r.h / 2 + Math.sin(angle) * reach,
+        Math.cos(angle) * 0.4, 1.0 + Math.random() * 1.2, Math.sin(angle) * 0.4,
+        1.2 + Math.random() * 0.8, 0.2 + Math.random() * 0.14, -0.05, 1.5, this.sparkleColor,
+      );
+    }
+  }
+
   /** A ring of dust puffs around a footprint of `w` by `h` tiles centred at (x, y). */
   dustBurst(x: number, y: number, w: number, h: number): void {
     const count = Math.min(18, 6 + Math.round((w + h) * 2));
@@ -1224,6 +1296,9 @@ export class GameRenderer {
     this.animatePops();
     this.spinWindmills(time);
     this.water.update(time);
+    // Land just bought: the picture is redrawn once, then its darkness fades.
+    this.wild.sync(state.owned, time, true);
+    this.wild.update(time);
     // Wrapped, so the angles stay exact however long the game runs.
     this.swayPhase.set((time * 1.1) % (Math.PI * 2), (time * 0.8) % (Math.PI * 2));
     this.puffSmoke(dt);

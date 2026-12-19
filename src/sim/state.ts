@@ -3,7 +3,9 @@
 
 import {
   BASE_GOODS_STORAGE, BASE_STORAGE, BUILDINGS, CROPS, GOODS, GOOD_INFO, LEVEL_XP, MAP_H, MAP_W, MAX_HARVEST_BONUS,
-  MAX_LEVEL, ORDER_SLOTS, REFUND, START_COINS, START_FOOD, SURPLUS_PRICE, isKind,
+  MAX_LEVEL, ORDER_SLOTS, REFUND, START_COINS, START_FOOD, SURPLUS_PRICE, isKind, LAND_LEVEL_CAP, LAND_LEVEL_FIRST,
+  LAND_PLOTS_PER_LEVEL, LAND_PRICE_BASE, LAND_PRICE_GROWTH, LAND_PRICE_ROUND, LAND_PRICE_STEP, LAND_XP_SHARE,
+  PLOT_COUNT, PLOT_SIZE, PLOTS_X, PLOTS_Y, START_PLOT_X, START_PLOT_Y,
   type BuildingKind, type CropKind, type GoodKind, type NeedKind,
 } from './defs';
 
@@ -159,6 +161,8 @@ export interface GameState {
    * (trees, rocks). The player did not pay for it, so clearing it pays nothing.
    */
   wildBelow: number;
+  /** 1 for every plot of land the player owns, by plot index (see `plotIndex`). */
+  owned: Uint8Array;
 }
 
 export const tileIndex = (x: number, y: number): number => y * MAP_W + x;
@@ -273,6 +277,8 @@ export function emptyState(seed: number): GameState {
     happiness: 50, quest: 0,
     stats: { planted: 0, harvested: 0, built: 0, upgraded: 0, collected: 0, filled: 0, traded: 0 },
     events: [], coinFrac: 0, needsTimer: 0, places: [], wildBelow: 0,
+    // A blank map owns all its land; `newGame` keeps only the middle.
+    owned: new Uint8Array(PLOT_COUNT).fill(1),
   };
 }
 
@@ -308,10 +314,123 @@ export function newGame(seed: number): GameState {
     }
   }
   state.wildBelow = state.nextId;
+  state.owned = startingLand();
   return state;
 }
 
-export type PlaceError = 'bounds' | 'water' | 'occupied' | 'coins' | 'level';
+// ---- Land -------------------------------------------------------------------
+
+export const plotIndex = (px: number, py: number): number => py * PLOTS_X + px;
+export const plotColumn = (plot: number): number => plot % PLOTS_X;
+export const plotRow = (plot: number): number => Math.floor(plot / PLOTS_X);
+/** The plot a tile lies in. The tile must be on the map. */
+export const plotOfTile = (x: number, y: number): number =>
+  plotIndex(Math.min(PLOTS_X - 1, Math.floor(x / PLOT_SIZE)), Math.min(PLOTS_Y - 1, Math.floor(y / PLOT_SIZE)));
+
+/** True for a plot in the 2×2 block in the middle of the map, which every village owns from the start. */
+export function isStartPlot(plot: number): boolean {
+  const dx = plotColumn(plot) - START_PLOT_X;
+  const dy = plotRow(plot) - START_PLOT_Y;
+  return dx >= 0 && dx < 2 && dy >= 0 && dy < 2;
+}
+
+/** The land a new village owns: the middle 2×2 block of plots. */
+export function startingLand(): Uint8Array {
+  const owned = new Uint8Array(PLOT_COUNT);
+  for (let plot = 0; plot < PLOT_COUNT; plot++) if (isStartPlot(plot)) owned[plot] = 1;
+  return owned;
+}
+
+/** Tiles covered by a plot: the corner with the smallest x and y, and the size. */
+export function plotRect(plot: number): { x: number; y: number; w: number; h: number } {
+  const x = plotColumn(plot) * PLOT_SIZE;
+  const y = plotRow(plot) * PLOT_SIZE;
+  // Tiles left over at the far edge (a map that is not a whole number of plots) belong to the last plot.
+  const w = plotColumn(plot) === PLOTS_X - 1 ? MAP_W - x : PLOT_SIZE;
+  const h = plotRow(plot) === PLOTS_Y - 1 ? MAP_H - y : PLOT_SIZE;
+  return { x, y, w, h };
+}
+
+export function tileOwned(state: GameState, x: number, y: number): boolean {
+  return state.owned[plotOfTile(x, y)] === 1;
+}
+
+/** True when any tile under a building is on land the player does not own. */
+export function onWildLand(state: GameState, b: Building): boolean {
+  const def = BUILDINGS[b.kind];
+  for (let dy = 0; dy < def.h; dy++) {
+    for (let dx = 0; dx < def.w; dx++) if (!tileOwned(state, b.x + dx, b.y + dy)) return true;
+  }
+  return false;
+}
+
+export function plotsOwned(state: GameState): number {
+  let n = 0;
+  for (let plot = 0; plot < PLOT_COUNT; plot++) n += state.owned[plot]!;
+  return n;
+}
+
+/** Plots bought so far, not counting the ones every village starts with. */
+export function plotsBought(state: GameState): number {
+  let n = 0;
+  for (let plot = 0; plot < PLOT_COUNT; plot++) if (state.owned[plot] && !isStartPlot(plot)) n++;
+  return n;
+}
+
+/** Coins the n-th plot bought costs (n from 0). */
+export function landPriceFor(n: number): number {
+  const raw = LAND_PRICE_BASE + LAND_PRICE_STEP * n + LAND_PRICE_GROWTH * n * n;
+  return Math.round(raw / LAND_PRICE_ROUND) * LAND_PRICE_ROUND;
+}
+
+/** Level the n-th plot bought needs (n from 0). */
+export function landLevelFor(n: number): number {
+  return Math.min(LAND_LEVEL_CAP, MAX_LEVEL, LAND_LEVEL_FIRST + Math.floor(n / LAND_PLOTS_PER_LEVEL));
+}
+
+/** What the next plot costs, whichever it is. */
+export function landPrice(state: GameState): number {
+  return landPriceFor(plotsBought(state));
+}
+
+/** Level the next plot needs, whichever it is. */
+export function landLevel(state: GameState): number {
+  return landLevelFor(plotsBought(state));
+}
+
+/** True when a plot shares an edge with one the player owns. */
+export function plotBordersOwned(state: GameState, plot: number): boolean {
+  const px = plotColumn(plot);
+  const py = plotRow(plot);
+  return (px > 0 && state.owned[plot - 1] === 1)
+    || (px < PLOTS_X - 1 && state.owned[plot + 1] === 1)
+    || (py > 0 && state.owned[plot - PLOTS_X] === 1)
+    || (py < PLOTS_Y - 1 && state.owned[plot + PLOTS_X] === 1);
+}
+
+export type LandError = 'nowhere' | 'owned' | 'adjacent' | 'level' | 'coins';
+
+/** Why a plot cannot be bought right now, or null when it can. */
+export function landError(state: GameState, plot: number): LandError | null {
+  if (!Number.isInteger(plot) || plot < 0 || plot >= PLOT_COUNT) return 'nowhere';
+  if (state.owned[plot]) return 'owned';
+  if (!plotBordersOwned(state, plot)) return 'adjacent';
+  if (state.level < landLevel(state)) return 'level';
+  if (state.coins < landPrice(state)) return 'coins';
+  return null;
+}
+
+/** Buys a plot of wild land. Returns the coins paid, or null if it could not be bought. */
+export function buyPlot(state: GameState, plot: number): number | null {
+  if (landError(state, plot)) return null;
+  const price = landPrice(state);
+  state.coins -= price;
+  state.owned[plot] = 1;
+  addXp(state, Math.round(price * LAND_XP_SHARE));
+  return price;
+}
+
+export type PlaceError = 'bounds' | 'wild' | 'water' | 'occupied' | 'coins' | 'level';
 
 /** Why `kind` cannot go at (x, y), or null when it can. */
 export function placementError(state: GameState, kind: BuildingKind, x: number, y: number, free = false): PlaceError | null {
@@ -320,6 +439,7 @@ export function placementError(state: GameState, kind: BuildingKind, x: number, 
   for (let dy = 0; dy < def.h; dy++) {
     for (let dx = 0; dx < def.w; dx++) {
       const i = tileIndex(x + dx, y + dy);
+      if (!tileOwned(state, x + dx, y + dy)) return 'wild';
       if (state.water[i]) return 'water';
       if (state.grid[i]) return 'occupied';
     }
@@ -380,6 +500,8 @@ export function removeBuilding(state: GameState, id: number): number | null {
   if (!b) return null;
   const def = BUILDINGS[b.kind];
   if (def.removable === false) return null;
+  // Trees and rocks on wild land stay until the land is bought.
+  if (onWildLand(state, b)) return null;
   occupy(state, b, 0);
   state.byId.delete(id);
   state.buildings.splice(state.buildings.indexOf(b), 1);
@@ -468,10 +590,11 @@ export function cropStage(state: GameState, b: Building): 0 | 1 | 2 | 3 {
   return p >= 1 ? 3 : p >= 0.3 ? 2 : 1;
 }
 
-export type PlantError = 'notfield' | 'busy' | 'coins' | 'level';
+export type PlantError = 'notfield' | 'wild' | 'busy' | 'coins' | 'level';
 
 export function plantError(state: GameState, b: Building | null, kind: CropKind): PlantError | null {
   if (!b || b.kind !== 'field') return 'notfield';
+  if (onWildLand(state, b)) return 'wild';
   if (b.crop) return 'busy';
   const def = CROPS[kind];
   if (state.level < def.level) return 'level';

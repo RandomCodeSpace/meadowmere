@@ -10,7 +10,10 @@
 import { BUILDINGS, CATEGORIES, CROPS, MAP_H, MAP_W, MOVE_IN_HAPPINESS, type BuildingKind } from '../sim/defs';
 import { QUESTS, currentQuest } from '../sim/quests';
 import { anyOrderFillable } from '../sim/trade';
-import { buildingAt, cropStage, placementError, produceReady, townHall, upgradeError, type Building, type GameState } from '../sim/state';
+import {
+  buildingAt, cropStage, placementError, produceReady, townHall, upgradeError, type Building, type GameState,
+  landLevel, landPrice,
+} from '../sim/state';
 import type { Tool } from './hud';
 
 export type GuideStep =
@@ -213,6 +216,9 @@ export function goalWaiting(state: GameState): string {
     return '🌱 Build a field, then plant seeds in it.';
   }
   if (id === 'collect5') return '🥚 The animals are busy. Collect when their bubble shows over the pen.';
+  if (id === 'land1' || id === 'land8') {
+    return `🪧 Tap the darker wild land beside your village to buy a plot: ${landPrice(state)} 🪙 at level ${landLevel(state)}.`;
+  }
   if (id === 'upgrade') return `⬆️ Tap a cottage to upgrade it once you reach level ${BUILDINGS.cottage_2.level} and have the coins.`;
   if (id === 'order1' || id === 'orders10') return '📋 Tap the town hall for the order board. Harvest what an order asks for, then fill it there.';
   if (id === 'merchant') return '🧳 A travelling merchant comes every few hours and parks beside the town hall. Tap his cart to trade.';

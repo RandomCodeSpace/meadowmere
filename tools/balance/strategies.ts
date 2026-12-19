@@ -5,10 +5,12 @@ import {
 import { QUESTS, currentQuest } from '../../src/sim/quests';
 import { fastForward, recompute, stepEconomy } from '../../src/sim/sim';
 import {
-  collectProduce, cropStage, goodsStored, harvestCrop, newGame, placeBuilding, plantCrop, produceReady,
-  removeBuilding, sellGoods, upgradeBuilding, upgradeError, upgradePrice,
+  buyPlot, collectProduce, cropStage, goodsStored, harvestCrop, landError, landLevel, landPrice, newGame, placeBuilding,
+  plantCrop, plotRect, plotsBought, plotsOwned, produceReady, removeBuilding, sellGoods, upgradeBuilding, upgradeError,
+  upgradePrice,
   type Building, type GameState,
 } from '../../src/sim/state';
+import { PLOT_COUNT } from '../../src/sim/defs';
 import {
   buyFromMerchant, canFill, discardOrder, fillOrder, merchantHere, merchantOffer, sellToMerchant,
 } from '../../src/sim/trade';
@@ -17,10 +19,10 @@ import {
 } from './catalog';
 import {
   centroid, countKind, findBestBeautyPlacement, findUnhappyHomes, getFields, getHomes,
-  initialWildIds, removableRefunds, removeWildBuilding, tryBuild, tryBuildHome,
+  initialWildIds, outOfRoom, removableRefunds, removeWildBuilding, tryBuild, tryBuildHome,
 } from './planner';
 import type {
-  DeadEndProbe, EndReason, LevelMark, QuestMark, RunSummary, SessionConfig, Snapshot,
+  DeadEndProbe, EndReason, LandMark, LevelMark, QuestMark, RunSummary, SessionConfig, Snapshot,
 } from './types';
 
 export interface StrategySpec {
@@ -48,6 +50,8 @@ export interface StrategySpec {
   fixedFields?: boolean;
   /** Careless behaviour options. */
   carelessMode?: 'decor' | 'churn' | 'salvage';
+  /** Buy wild land when out of room or with coins to spare (attentive players). */
+  buyLand?: boolean;
   /** Snapshot interval in wall-clock seconds. */
   snapshotEvery: number;
   /** Uses the storehouse, the order board and the merchant (default true). */
@@ -65,6 +69,7 @@ interface ActionCtx {
   cropPlantCounts: Partial<Record<CropKind, number>>;
   didChurn: boolean;
   beforeOffline: boolean;
+  landTimes: LandMark[];
   /** Active play seconds elapsed so far. */
   activeTime: number;
   /** Active play time each order was first seen, to throw away ones that sit unfilled too long. */
@@ -233,6 +238,44 @@ function cropForOrders(state: GameState, affordable: (c: CropDef) => boolean): C
   }
   return best;
 }
+
+/**
+ * Buys the plot of wild land a sensible player would: of those that can be
+ * bought now, the one nearest the middle of the village. A player buys land
+ * when there is no room left for what they want to build, or when the purse
+ * holds well over the price (they have nothing better to spend it on), or when
+ * the current goal asks for it.
+ */
+function tryBuyLand(ctx: ActionCtx, reserve: number): boolean {
+  const { state, spec } = ctx;
+  if (spec.buyLand === false || plotsOwned(state) >= PLOT_COUNT) return false;
+  const price = landPrice(state);
+  if (state.level < landLevel(state) || state.coins - reserve < price) return false;
+  const goal = currentQuest(state)?.quest.id === 'land1' || currentQuest(state)?.quest.id === 'land8';
+  const reason: LandMark['reason'] | null = outOfRoom(state) ? 'room'
+    : state.coins - reserve >= price * LAND_SPARE ? 'spare'
+      : goal ? 'goal' : null;
+  if (!reason) return false;
+  const middle = centroid(state, getHomes(state));
+  let best = -1;
+  let bestDist = Infinity;
+  for (let plot = 0; plot < PLOT_COUNT; plot++) {
+    if (landError(state, plot) !== null) continue;
+    const r = plotRect(plot);
+    const d = Math.hypot(r.x + r.w / 2 - middle.x, r.y + r.h / 2 - middle.y);
+    if (d < bestDist) {
+      bestDist = d;
+      best = plot;
+    }
+  }
+  if (best < 0 || buyPlot(state, best) === null) return false;
+  ctx.landTimes.push({ bought: plotsBought(state), price, level: state.level, reason, wallTime: state.time, activeTime: ctx.activeTime });
+  ctx.totalActions++;
+  return true;
+}
+
+/** "Coins to spare" for land: the purse holds this many times the price. */
+const LAND_SPARE = 2;
 
 function recordPlant(ctx: ActionCtx, kind: CropKind): boolean {
   // Handled by caller with field id.
@@ -442,6 +485,10 @@ function takeOneAction(ctx: ActionCtx): boolean {
   const homes = getHomes(state);
   const fieldDef = catalog.fields[0];
   const maxHomes = spec.maxHomes ?? Infinity;
+
+  // Land is a big, rare purchase: a player who can afford it decides on it
+  // before the next round of farming, however busy the fields are.
+  if (tryBuyLand(ctx, reserveForSeeds)) return true;
 
   // If food is urgent or no crops are growing, farm first; otherwise act on village goals/expansion before replanting.
   if (urgentFarm) {
@@ -687,6 +734,7 @@ function recordSnapshot(state: GameState, activeTime: number): Snapshot {
     happiness: Math.round(state.happiness * 10) / 10,
     fields: getFields(state).length,
     homes: getHomes(state).length,
+    plots: plotsOwned(state),
     quest: state.quest,
     harvested: state.stats.harvested,
     built: state.stats.built,
@@ -758,6 +806,7 @@ export function runStrategy(
       ordersFilled: 0, ordersDiscarded: 0, orderCoins: 0, soldCoins: 0,
       merchantSoldCoins: 0, merchantBoughtCoins: 0, merchantTrades: 0,
     },
+    landTimes: [],
   };
 
   const levelTimes: LevelMark[] = [];
@@ -905,6 +954,7 @@ export function runStrategy(
     totalUpgraded: state.stats.upgraded,
     levelTimes,
     questTimes,
+    landTimes: ctx.landTimes,
     snapshots,
     buildingCounts: countBuildingsByKind(state, wildIds),
     cropPlantCounts: ctx.cropPlantCounts,

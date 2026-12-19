@@ -174,6 +174,13 @@ export function findBestBeautyPlacement(
 const noSpaceAtRev = new Map<BuildingKind, number>();
 const noSpaceState = { ref: null as GameState | null };
 
+/** True when, since the last thing was built or cleared, the planner wanted to build something and found no room. */
+export function outOfRoom(state: GameState): boolean {
+  if (noSpaceState.ref !== state) return false;
+  for (const rev of noSpaceAtRev.values()) if (rev === state.rev) return true;
+  return false;
+}
+
 /** Attempts to place `kind` using `findPlacement`. Returns built building or null. */
 export function tryBuild(
   state: GameState,

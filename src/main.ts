@@ -11,7 +11,8 @@ import { decodeBackup, deserialize, encodeBackup, serialize } from './sim/save';
 import { fastForward, step, type AwaySummary } from './sim/sim';
 import {
   TOWNHALL_X, TOWNHALL_Y, buildingAt, centreOf, collectProduce, cropStage, harvestCrop, newGame, placeBuilding,
-  placementError, plantCrop, plantError, produceReady, removeBuilding, sellGoods, townHall, upgradeBuilding,
+  placementError, plantCrop, plantError, produceReady, removeBuilding, sellGoods, townHall, upgradeBuilding, buyPlot,
+  inBounds, landError, landPrice, onWildLand, plotOfTile, plotRect, tileOwned,
   type Building, type GameState, type PlaceError,
 } from './sim/state';
 import { Guide, goalBlocker, goalTool, goalWaiting, guideStep } from './ui/guide';
@@ -25,6 +26,7 @@ const STRESS_WALKERS = 500;
 
 const PLACE_MESSAGES: Record<PlaceError, string> = {
   bounds: 'That is off the edge of the map',
+  wild: 'That land is not yours yet. Tap it to buy it',
   water: 'You cannot build on water',
   occupied: 'Something is in the way',
   coins: 'Not enough coins',
@@ -66,6 +68,8 @@ class Game {
   state: GameState;
   private tool: Tool = { type: 'none' };
   private selected: Building | null = null;
+  /** The plot of wild land whose panel is open, or null. */
+  private selectedPlot: number | null = null;
   private stroke: Stroke | null = null;
   private audio = createAudio();
   private hud: Hud;
@@ -119,6 +123,7 @@ class Game {
       },
       remove: (id) => this.remove(this.state.byId.get(id) ?? null),
       upgrade: (id, to) => this.upgrade(this.state.byId.get(id) ?? null, to),
+      buy: (plot, price) => this.buy(plot, price),
       settings: (settings) => this.applySettings(settings),
       stress: (on) => setStressWalkers(this.state, on ? STRESS_WALKERS : 0),
       backup: () => encodeBackup(this.state, Date.now()),
@@ -307,13 +312,15 @@ class Game {
     this.renderer.setGhost(null);
     this.renderer.setGridVisible(tool.type !== 'none');
     this.hud.setTool(tool);
-    if (tool.type !== 'none' && this.selected) this.select(null);
+    if (tool.type !== 'none' && (this.selected || this.selectedPlot !== null)) this.select(null);
   }
 
   private select(building: Building | null): void {
     if (building && this.tool.type !== 'none') this.setTool({ type: 'none' });
     this.selected = building;
+    this.selectedPlot = null;
     this.renderer.setSelection(building);
+    this.renderer.setPlotSelection(null);
     this.hud.select(building);
     if (building) this.reveal(building);
   }
@@ -379,6 +386,14 @@ class Game {
     }
     this.guide.ask();
     this.guide.update(this.state, { tool: this.tool, selected: this.selected }, !this.sheet.hidden);
+  }
+
+  /** Opens the panel for a plot of wild land. */
+  private selectPlot(plot: number): void {
+    this.select(null);
+    this.selectedPlot = plot;
+    this.renderer.setPlotSelection(plot);
+    this.hud.selectPlot(plot);
   }
 
   // ---- Actions ---------------------------------------------------------------
@@ -517,8 +532,33 @@ class Game {
     this.hud.update(this.state);
   }
 
+  /** Buys a plot of wild land, if it is still the one on show at the price shown. */
+  private buy(plot: number, price: number): void {
+    if (plot !== this.selectedPlot || price !== landPrice(this.state)) return;
+    const error = landError(this.state, plot);
+    if (error) {
+      if (error !== 'owned') {
+        this.hud.toast(error === 'coins' ? 'Not enough coins' : error === 'level' ? 'Not unlocked yet' : 'Buy the land beside it first', 'bad');
+        this.audio.play('error');
+      }
+      return;
+    }
+    buyPlot(this.state, plot);
+    const r = plotRect(plot);
+    this.renderer.landBurst(plot);
+    this.audio.play('place', { pitch: 0.85 });
+    this.float(r.x + r.w / 2, r.y + r.h / 2, 1.5, `−${price} 🪙`);
+    this.hud.toast('🪧 The land is yours. Room to build, farm and grow!', 'good');
+    this.select(null);
+    this.hud.update(this.state);
+  }
+
   private remove(b: Building | null): void {
     if (!b) return;
+    if (onWildLand(this.state, b)) {
+      this.hud.toast('That land is not yours yet. Tap it to buy it', 'info');
+      return;
+    }
     const c = centreOf(b);
     const refund = removeBuilding(this.state, b.id);
     if (refund === null) {
@@ -657,6 +697,12 @@ class Game {
       return;
     }
     const under = buildingAt(this.state, gx, gy);
+    // Wild land: with no tool, a tap shows what the plot costs; tools cannot touch it.
+    if (inBounds(gx, gy) && !tileOwned(this.state, gx, gy)) {
+      if (this.tool.type === 'none') this.selectPlot(plotOfTile(gx, gy));
+      else if (this.tool.type === 'remove') this.hud.toast(PLACE_MESSAGES.wild, 'info');
+      return;
+    }
     if (this.tool.type === 'remove') {
       if (!under) return;
       // Cheap things go at once; anything costly or lived-in asks first.
@@ -763,6 +809,7 @@ class Game {
     if (this.accumulator >= TICK) this.accumulator = 0;
     this.handleEvents();
     if (this.selected && !this.state.byId.has(this.selected.id)) this.select(null);
+    if (this.selectedPlot !== null && this.state.owned[this.selectedPlot]) this.select(null);
 
     this.controls.update(dt);
     const glide = this.glide;

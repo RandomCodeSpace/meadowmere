@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { MAP_H, MAP_W } from '../sim/defs';
 import { tileIndex } from '../sim/state';
 import { uploadFirst } from './upload';
+import { WildLand } from './wild';
 
 const TAU = Math.PI * 2;
 
@@ -27,6 +28,7 @@ void main() {
 // how much of its surroundings is water. Sampling it smoothly rounds off the
 // square tiles; the same value gives the shore foam and the darker middle.
 const WATER_FRAGMENT = /* glsl */ `
+${WildLand.glsl}
 uniform sampler2D uField;
 uniform vec4 uPhase;
 uniform vec3 uShallow;
@@ -69,6 +71,8 @@ void main() {
   vec3 sand = uSand * (1.0 - 0.16 * smoothstep(0.36, 0.46, cover));
   float waterAlpha = inside * mix(0.80, 0.93, depth);
   gl_FragColor = vec4(mix(sand, color, inside), max(waterAlpha, beach * 0.88 * (1.0 - inside)));
+  // On wild land the pond and its beach are muted like the ground around them.
+  gl_FragColor.rgb = wildShade(gl_FragColor.rgb, vTile);
   #include <colorspace_fragment>
 }`;
 
@@ -80,7 +84,7 @@ export class Water {
   private field: THREE.DataTexture;
   private phase = new THREE.Vector4();
 
-  constructor(scene: THREE.Scene) {
+  constructor(scene: THREE.Scene, wild: WildLand) {
     this.field = new THREE.DataTexture(this.fieldData, FIELD_W, FIELD_H, THREE.RGBAFormat, THREE.UnsignedByteType);
     this.field.magFilter = this.field.minFilter = THREE.LinearFilter;
     this.field.wrapS = this.field.wrapT = THREE.ClampToEdgeWrapping;
@@ -94,6 +98,7 @@ export class Water {
         uDeep: { value: new THREE.Color(0x3b93cf) },
         uFoam: { value: new THREE.Color(0xf4fbff) },
         uSand: { value: new THREE.Color(0xe6d6a0) },
+        ...wild.uniforms,
       },
       transparent: true,
       depthWrite: false,

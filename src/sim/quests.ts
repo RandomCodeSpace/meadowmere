@@ -1,7 +1,7 @@
 // A short chain of goals that teaches the game and gives the player direction.
 
 import { BUILDINGS, isKind, type BuildingKind } from './defs';
-import { addXp, type GameState } from './state';
+import { addXp, plotsBought, plotsOwned, type GameState } from './state';
 
 export interface Quest {
   /** Never changes and is never reused: saves remember the current goal by it. */
@@ -47,6 +47,7 @@ export const QUESTS: Quest[] = [
   { id: 'coop', text: 'Build a chicken coop', reward: 120, progress: (s) => [count(s, 'coop'), 1] },
   { id: 'fields4', text: 'Have 4 fields growing', reward: 120, progress: (s) => [Math.min(growing(s), 4), 4] },
   { id: 'collect5', text: 'Collect from your animals 5 times', reward: 150, progress: (s) => [Math.min(s.stats.collected, 5), 5] },
+  { id: 'land1', text: 'Buy a plot of wild land', reward: 150, progress: (s) => [Math.min(plotsBought(s), 1), 1] },
   {
     id: 'happy80', text: 'Reach 80% happiness with 12 villagers', reward: 300,
     progress: (s) => [s.population >= 12 ? Math.min(Math.round(s.happiness), 80) : 0, 80],
@@ -57,6 +58,7 @@ export const QUESTS: Quest[] = [
   { id: 'pop24', text: 'Grow to 24 villagers', reward: 350, progress: (s) => [Math.min(s.population, 24), 24] },
   { id: 'windmill', text: 'Build a windmill', reward: 300, progress: (s) => [count(s, 'windmill'), 1] },
   { id: 'harvest60', text: 'Harvest 60 crops', reward: 400, progress: (s) => [Math.min(s.stats.harvested, 60), 60] },
+  { id: 'land8', text: 'Own 8 plots of land', reward: 500, progress: (s) => [Math.min(plotsOwned(s), 8), 8] },
   { id: 'tavern', text: 'Open a tavern', reward: 400, progress: (s) => [count(s, 'tavern'), 1] },
   {
     id: 'happy90', text: 'Reach 90% happiness with 40 villagers', reward: 1000,
