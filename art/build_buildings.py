@@ -1850,3 +1850,78 @@ generate("barrel_stack",barrel_stack,1,400)
 generate("crate_stack",crate_stack,1,400)
 generate("lantern_post",lantern_post,1,400)
 generate("flower_arch",flower_arch,1,400)
+
+
+def jetty():
+    # The +Y end meets the shore. Timber piles stop at the waterline.
+    for s in (-1,1):
+        box((.093,2.981,.111),(s*.279,0,.093),dark)
+        for y in (-1.327,-.117,1.212):
+            cyl(.079,.396,(s*.411,y,.198),wood,6)
+            c.mesh([(.062*math.cos(i*math.pi/3),.062*math.sin(i*math.pi/3),0) for i in range(6)],
+                   [tuple(range(6))],light,(s*.411,y,.397))
+            if y<0:
+                cyl(.084,.057,(s*.411,y,.308),"roof_thatch",5)
+    for i in range(12):
+        box((.762+.038*math.sin(i*5),.237,.073),(0,-1.375+i*.25,.176),
+            (light,"#B9844F","#C18D52",wood)[(i*7+i//3)%4],(0,0,.639*math.sin(i)))
+        if i%2:
+            for s in (-1,1):
+                c.mesh([(-.019,0,0),(0,-.019,0),(.019,0,0),(0,.019,0)],[(0,1,2,3)],
+                       "metal_dark",(s*.28,-1.375+i*.25,.214))
+
+
+if c.requested(["jetty"]):
+    c.reset_scene()
+    jetty()
+    c.finish_model("jetty",parts(),(1,3),400)
+
+
+def produce_crate(goods):
+    box((.362,.317,.149),(0,0,.075),wood)
+    for z in (.029,.142):
+        box((.385,.339,.042),(0,0,z),light)
+    for s in (-1,1):
+        box((.035,.354,.176),(s*.167,0,.088),dark)
+    box((.314,.284,.02),(0,0,.157),"soil_dark")
+    if goods=="wheat":
+        for s in (-1,1):
+            x = s*.083
+            cone(.089,.071,.145,(x,0,.227),"roof_thatch",5)
+            cyl(.088,.038,(x,0,.238),dark,5)
+            for j in range(4):
+                dx,dy = .052*(-1)**j,.062*(-1)**(j//2)
+                h = .37+.039*((j+s)%3==0)
+                verts = [(dx*.59,dy*.59,.237),(dx*1.357,dy*1.357,h+.059)]
+                faces = []
+                for i in range(4):
+                    a = i*math.pi/2
+                    verts.append((dx+.063*math.cos(a),dy+.066*math.sin(a),h-.043))
+                    u,v = 2+i,2+(i+1)%4
+                    faces.extend([(0,v,u),(1,u,v)])
+                c.mesh(verts,faces,"wheat" if j%3 else "#FFDB69",(x,0,0))
+    elif goods=="eggs":
+        for x in (-.084,.084):
+            for y in (-.076,.076):
+                verts,faces = [],[]
+                for k,(r,z) in enumerate(((.046,.166),(.078,.226),(.061,.291))):
+                    for i in range(6):
+                        a = i*math.tau/6
+                        verts.append((x+r*math.cos(a),y+r*math.sin(a),z))
+                        j,m = k*6+i,k*6+(i+1)%6
+                        if k:
+                            faces.append((j-6,m-6,m,j))
+                        if k==2:
+                            faces.append((j,m,18))
+                verts.append((x,y,.324))
+                c.mesh(verts,faces,"flower_white" if x*y<0 else "#F0CA9E")
+    else:
+        for s in (-1,1):
+            for t in (-1,1):
+                ball(.103,(s*.072,t*.065,.218),"cloth_white" if s*t<0 else "plaster")
+        ball(.11,(.017,-.01,.302),"flower_white",scale=(1.19,1,.895))
+        cyl(.143,.042,(0,0,.26),"cloth_red",8,(0,90,0))
+
+
+for goods in ("wheat","eggs","wool"):
+    generate("produce_crate_"+goods,lambda: produce_crate(goods),.4,200)

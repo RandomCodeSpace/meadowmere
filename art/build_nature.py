@@ -422,6 +422,126 @@ def corn_ripe():
     return parts
 
 
+def potato(ripe):
+    parts = []
+    for i,(x,y) in enumerate(rows(3, random.Random(21))):
+        a = i*2.37
+        z = .156 if ripe else .074
+        for j in range(3 if ripe else 5):
+            angle = a+j*tau/(3 if ripe else 5)
+            parts.append(leaf((x,y,z), angle, .198, .084+.05*(j%2), .181,
+                              ("leaf", "wheat_green", "leaf_light")[j%3], .091))
+        if ripe:
+            for dx,dy,r,tint in ((-.038,.057,.128,"#F3BC63"),(.054,-.093,.102,"#DDA04D")):
+                parts.append(c.sphere(r, (x+dx,y+dy,.128), tint, scale=(1.13,1,.889)))
+        else:
+            parts.append(c.cone(.019,.014,.239,(x,y,.189),"leaf_dark",4))
+            if i%3:
+                parts.append(c.sphere(.062,(x,y,.313),"flower_purple" if i%2 else "flower_white",
+                                      scale=(1,1,.76)))
+    return parts
+
+
+def sunflower(ripe):
+    parts = []
+    rng = random.Random(87)
+    for i,x in enumerate((-.752,-.229,.229,.752)):
+        for j in range(4):
+            y = -.704+j*.457+.083*(i%2)
+            z = (.912 if ripe else .493)+rng.uniform(-.134,.118)
+            parts.append(c.cone(.039,.019,z-.07,(x,y,(z+.07)/2),"leaf_dark",3))
+            for k in range(3 if ripe else 5):
+                a = i+j*.672+k*2.61
+                parts.append(leaf((x,y,.108+(z-.222)*k/(3 if ripe else 5)),a,
+                                  .237,.105,.159,"leaf" if k%2 else "corn_leaf",.071))
+            if not ripe:
+                parts.append(c.sphere(.097,(x,y,z),"leaf_light",scale=(1,1,1.292)))
+                continue
+            # Tilt the flower towards the sun. The seed disk rises above the petals.
+            verts = [(0,0,.056)]
+            faces = []
+            for k in range(8):
+                a = k*tau/8
+                for r,t,h in ((.113,a-.393,.038),(.219,a-.145,0),(.219,a+.145,0)):
+                    verts.append((r*cos(t),r*sin(t),h))
+                u,v = 1+k*3,1+(k+1)%8*3
+                faces.extend([(u,u+1,u+2,v),(0,u,v)])
+            for k in range(3):
+                a = k*tau/3
+                start = len(verts)
+                verts.extend([(.056*cos(a)+.015*cos(t),.056*sin(a)+.015*sin(t),.053)
+                              for t in (0,2.1,4.2)])
+                faces.append((start,start+1,start+2))
+            flower = c.mesh(verts,faces,"flower_yellow",(x,y,z))
+            flower.data.materials.append(c.mat("hair_brown"))
+            flower.data.materials.append(c.mat("#FFAC19"))
+            for p in flower.data.polygons:
+                if p.index<16:
+                    p.material_index = 1 if p.index%2 else 2 if p.index%4 else 0
+            flower.rotation_euler = (rng.uniform(.76,1.21),0,rng.uniform(.24,1.08))
+            parts.append(flower)
+            support = c.cone(.024,.083,.07,(x,y,z),"leaf_dark",4)
+            support.rotation_euler = flower.rotation_euler
+            parts.append(support)
+    return parts
+
+
+def strawberry(ripe):
+    parts = []
+    for i,(x,y) in enumerate(rows(4,random.Random(8))):
+        a = i*2.4
+        for j in range(3 if ripe else 4):
+            parts.append(leaf((x,y,.074),a+tau*j/(3 if ripe else 4),.159,.102+.039*(j%2),.188,
+                              "leaf" if j%2 else "hedge",.072))
+        if ripe:
+            # Pointed berry with a five-point calyx.
+            verts = [(0,0,0),(0,0,.221)]
+            faces = []
+            for k in range(5):
+                t = a+tau*k/5
+                verts.extend([(.122*cos(t),.122*sin(t),.129),(.099*cos(t+.39),.099*sin(t+.39),.186)])
+                u,v = 2+k*2,2+(k+1)%5*2
+                faces.extend([(0,v,u),(u,v,v+1,u+1),(1,u+1,v+1)])
+            for k in range(5):
+                t = a+tau*k/5
+                verts.append((.044*cos(t),.044*sin(t),.214))
+                faces.append((12+k,3+k*2,12+(k+1)%5))
+            berry = c.mesh(verts,faces,"#F33736" if i%3 else "#C9263E",(x+.032,y-.048,.088))
+            berry.data.materials.append(c.mat("leaf_light"))
+            for p in berry.data.polygons:
+                if p.index>=15:
+                    p.material_index = 1
+            parts.append(berry)
+        else:
+            verts = [(0,0,.244)]
+            for k in range(10):
+                t = a+k*tau/10
+                r = .046 if k%2 else .089
+                verts.append((r*cos(t),r*sin(t),.254+.027*(k%2==0)))
+            parts.append(c.mesh(verts,[(0,k+1,(k+1)%10+1) for k in range(10)],"flower_white",(x,y,0)))
+            parts.append(c.cone(.036,0,.041,(x,y,.269),"flower_yellow",4))
+    return parts
+
+
+def cabbage(ripe):
+    parts = []
+    for i,(x,y) in enumerate(rows(4,random.Random(17))):
+        a = i*2.41
+        for k in range(3 if ripe else 5):
+            parts.append(leaf((x,y,.073),a+tau*k/(3 if ripe else 5),.193 if ripe else .138,
+                              .123 if ripe else .089,.231 if ripe else .151,
+                              "#4E9352" if k%2 else "#68AC67",.019))
+        if ripe:
+            head = c.sphere(.156,(x,y,.213),"#A6D963",scale=(1,1,.941))
+            head.rotation_euler.z = a
+            head.data.materials.append(c.mat("#D5E880"))
+            for p in head.data.polygons:
+                if p.normal.z>.53:
+                    p.material_index = 1
+            parts.append(head)
+    return parts
+
+
 def pumpkin_leaf(loc, angle, color):
     verts = [(0, 0, 0), (.062, -.11, .058), (.156, -.096, .064), (.238, 0, .051),
              (.156, .096, .064), (.062, .11, .058), (.123, 0, .104), (.123, 0, .064)]
@@ -495,6 +615,112 @@ def pumpkin_ripe():
         parts.append(fruit)
         parts.append(c.cone(.038, .021, .095, (x, y, .307), "leaf_dark", 5,
                             (0, rng.choice((-22, 22)), 30)))
+    return parts
+
+
+def duck():
+    # A flat-bottomed hull with a raised tail. The waterline is z=0.
+    verts, faces = [], []
+    for j,(w,d,y,z) in enumerate(((.107,.159,.012,0),(.135,.207,.027,.079),(.081,.126,.014,.147))):
+        for i in range(8):
+            a = tau*i/8
+            verts.append((w*cos(a),y+d*sin(a),z+(.053 if i==2 and j else 0)))
+            if j:
+                u,v = j*8+i,j*8+(i+1)%8
+                faces.append((u-8,v-8,v,u))
+    faces.append(tuple(range(16,24)))
+    parts = [c.mesh(verts,faces,"#C9BCA6"),
+             c.sphere(.104,(0,-.108,.118),"#8D4B2D",scale=(1,.863,.894)),
+             c.cylinder(.081,.039,(0,-.118,.188),"flower_white",6),
+             c.sphere(.109,(0,-.119,.254),"#176950",scale=(.977,1.04,1)),
+             c.cone(.044,.068,.101,(0,-.243,.231),"gold",6,(90,0,0))]
+    parts[-1].scale.y = .392
+    for s in (-1,1):
+        parts.append(c.sphere(.084,(s*.079,.046,.107),"#84694F",scale=(.621,1.72,.693)))
+        parts.append(c.cone(.018,0,.016,(s*.064,-.197,.273),"black",5,(90,0,0)))
+        parts.append(c.box((.033,.086,.029),(s*.117,.101,.137),"roof_blue",(8,0,s*12)))
+    return parts
+
+
+def lily_pads():
+    parts = []
+    for i,(x,y,r) in enumerate(((-.191,.138,.239),(.198,.241,.157),(.188,-.126,.206),
+                                (-.122,-.255,.114),(.384,-.318,.083))):
+        # Open sector and a shallow crease from the notch to the centre.
+        verts = [(0,0,.006)]
+        for j in range(12):
+            a = tau*j/12+i*2.177
+            verts.append((r*cos(a),r*sin(a),.013+.006*sin(3*a)))
+        pad = c.mesh(verts,[(0,j,j+1) for j in range(1,12)],"leaf" if i%2 else "#428852",(x,y,0))
+        pad.data.materials.append(c.mat("#76B94E"))
+        for p in pad.data.polygons:
+            if p.index in (0,1,10):
+                p.material_index = 1
+        parts.append(pad)
+    for x,y,r in ((-.184,.139,.139),(.219,-.171,.096)):
+        for i in range(10):
+            parts.append(leaf((x,y,.012),i*tau/10,r*(.604 if i%2 else 1),r*(.832 if i%2 else .471),
+                              r*.711,"#FFE6E8" if i%2 else "flower_pink",-.023))
+        parts.append(c.sphere(r*.338,(x,y,.012+r*.411),"flower_yellow"))
+    return parts
+
+
+def reeds():
+    parts = []
+    for i in range(6):
+        a = i*2.39
+        x,y = (.238*cos(a),.193*sin(a)) if i else (0,0)
+        h = .451+.189*sin(a*2)
+        parts.append(c.cone(.022,.012,h+.139,(x,y,(h+.139)/2),"leaf_dark",4))
+        parts.append(c.cylinder(.043,.181,(x,y,h),"#944F29",6))
+        for k in range(4):
+            t = a+k*1.59
+            parts.append(leaf((x,y,0),t,.194+.082*sin(t),.337+.166*cos(t+i),.082,
+                              ("leaf","leaf_light","corn_leaf","wheat_green")[k],.094))
+    return parts
+
+
+def dog():
+    coat, ears, cream = "#DD9046", "#934620", "flower_white"
+    parts = [c.sphere(.142,(0,.015,.198),coat,scale=(.875,1.383,.894)),
+             c.bevel(c.box((.246,.213,.216),(0,-.164,.294),coat),.219),
+             c.cylinder(.131,.053,(0,-.051,.219),"#257E80",6,(90,0,0)),
+             c.sphere(.076,(0,-.262,.267),cream,scale=(1.132,.929,.771)),
+             c.cone(.037,.031,.039,(0,-.325,.281),"black",5,(90,0,0)),
+             c.cone(.051,.043,.189,(0,.213,.284),coat,5,(-41,0,0)),
+             c.cone(.044,.018,.093,(0,.296,.398),cream,4,(-23,0,0))]
+    for s in (-1,1):
+        for y in (-.097,.123):
+            parts.append(c.box((.061,.076,.16),(s*.069,y,.119),coat))
+            parts.append(c.box((.074,.096,.056),(s*.069,y-.008,.028),cream))
+        ear = c.sphere(.091,(s*.131,-.144,.289),ears,scale=(.499,.818,1.228))
+        ear.rotation_euler.y = -s*.26
+        parts.append(ear)
+        parts.append(c.cone(.021,0,.018,(s*.056,-.269,.322),"black",5,(90,0,0)))
+    return parts
+
+
+def cat():
+    coat, bib = "#484455", "flower_white"
+    parts = [c.sphere(.114,(0,.014,.174),coat,scale=(.844,1.437,.886)),
+             c.bevel(c.box((.203,.174,.157),(0,-.126,.259),coat),.188),
+             c.sphere(.074,(0,-.119,.166),bib,scale=(.842,.944,1.042)),
+             c.cone(.016,0,.017,(0,-.243,.238),"flower_pink",4,(90,0,0)),
+             c.cone(.026,.031,.117,(0,.191,.217),coat,5,(-51,0,0)),
+             c.cone(.031,.029,.169,(0,.238,.328),coat,5,(0,12,0)),
+             c.cone(.031,.021,.081,(.045,.223,.427),bib,5,(31,44,0))]
+    for s in (-1,1):
+        for y in (-.081,.104):
+            parts.append(c.cone(.025,.034,.145,(s*.054,y,.073),coat,4,(0,0,45)))
+            parts.append(c.box((.052,.064,.038),(s*.054,y-.006,.019),bib))
+        parts.extend([c.cone(.069,0,.124,(s*.069,-.131,.351),coat,4,(0,s*11,45)),
+                      c.mesh([(-.028,0,0),(.028,0,0),(s*.009,.02,.053)],[(0,1,2)],"#F29498",
+                             (s*.073,-.169,.33)),
+                      c.mesh([(.024*cos(i*tau/6),0,.026*sin(i*tau/6)) for i in range(6)],
+                             [tuple(range(6))],"#BADF67",(s*.049,-.215,.274)),
+                      c.mesh([(-.008,0,-.017),(.008,0,-.017),(.008,0,.017),(-.008,0,.017)],
+                             [(0,1,2,3)],"black",(s*.049,-.217,.274)),
+                      c.sphere(.026,(s*.018,-.215,.231),bib,scale=(1.218,1,.855))])
     return parts
 
 
@@ -620,6 +846,11 @@ def citizen_head(style=1):
 
 
 MODELS = {
+    "dog": (dog, 300),
+    "cat": (cat, 300),
+    "duck": (duck, 200),
+    "lily_pads": (lily_pads, 400),
+    "reeds": (reeds, 400),
     "chicken": (chicken, 300),
     "sheep": (sheep, 300),
     "cow": (cow, 300),
@@ -631,6 +862,14 @@ MODELS = {
     "citizen_body_2": (lambda: citizen_body(True), 256),
     "citizen_head_2": (lambda: citizen_head(2), 292),
     "citizen_head_3": (lambda: citizen_head(3), 292),
+    "potato_mid": (lambda: potato(False), 1200),
+    "potato_ripe": (lambda: potato(True), 1200),
+    "sunflower_mid": (lambda: sunflower(False), 1200),
+    "sunflower_ripe": (lambda: sunflower(True), 1200),
+    "strawberry_mid": (lambda: strawberry(False), 1200),
+    "strawberry_ripe": (lambda: strawberry(True), 1200),
+    "cabbage_mid": (lambda: cabbage(False), 1200),
+    "cabbage_ripe": (lambda: cabbage(True), 1200),
     "pumpkin_ripe": (pumpkin_ripe, 2500),
     "pumpkin_mid": (pumpkin_mid, 2500),
     "corn_ripe": (corn_ripe, 2500),
