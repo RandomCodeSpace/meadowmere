@@ -281,7 +281,15 @@ export class Particles {
       i++;
     }
     this.mesh.count = this.count;
-    this.mesh.instanceMatrix.needsUpdate = true;
-    this.mesh.instanceColor!.needsUpdate = true;
+    if (this.count === 0) return;
+    // Send only the live specks to the graphics card, not the whole buffer.
+    const matrix = this.mesh.instanceMatrix;
+    matrix.clearUpdateRanges();
+    matrix.addUpdateRange(0, this.count * 16);
+    matrix.needsUpdate = true;
+    const color = this.mesh.instanceColor!;
+    color.clearUpdateRanges();
+    color.addUpdateRange(0, this.count * 3);
+    color.needsUpdate = true;
   }
 }

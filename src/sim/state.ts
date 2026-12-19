@@ -2,7 +2,7 @@
 // Pure data and logic: nothing here touches the DOM or the renderer.
 
 import {
-  BASE_STORAGE, BUILDINGS, CROPS, LEVEL_XP, MAP_H, MAP_W, MAX_LEVEL, REFUND,
+  BASE_STORAGE, BUILDINGS, CROPS, LEVEL_XP, MAP_H, MAP_W, MAX_HARVEST_BONUS, MAX_LEVEL, REFUND,
   START_COINS, START_FOOD, SURPLUS_PRICE,
   type BuildingKind, type CropKind, type NeedKind,
 } from './defs';
@@ -249,12 +249,36 @@ export function placementError(state: GameState, kind: BuildingKind, x: number, 
   return null;
 }
 
+/**
+ * Totals that follow directly from which buildings exist. Refreshed at once
+ * when the player builds or clears, so a harvest in the same moment already
+ * counts the new barn or windmill.
+ */
+export function refreshCapacity(state: GameState): void {
+  let housing = 0;
+  let jobs = 0;
+  let storage = BASE_STORAGE;
+  let bonus = 0;
+  for (const b of state.buildings) {
+    const def = BUILDINGS[b.kind];
+    housing += def.housing ?? 0;
+    jobs += def.jobs ?? 0;
+    storage += def.storage ?? 0;
+    bonus += def.harvestBonus ?? 0;
+  }
+  state.housing = housing;
+  state.jobs = jobs;
+  state.storage = storage;
+  state.harvestBonus = Math.min(bonus, MAX_HARVEST_BONUS);
+}
+
 export function placeBuilding(state: GameState, kind: BuildingKind, x: number, y: number): Building | null {
   if (placementError(state, kind, x, y)) return null;
   const def = BUILDINGS[kind];
   state.coins -= def.cost;
   state.stats.built++;
   const b = insertBuilding(state, kind, x, y);
+  refreshCapacity(state);
   addXp(state, def.xp);
   return b;
 }
@@ -275,6 +299,12 @@ export function removeBuilding(state: GameState, id: number): number | null {
   const refund = Math.floor(def.cost * REFUND);
   state.coins += refund;
   state.rev++;
+  refreshCapacity(state);
+  // Food that no longer fits (a barn was cleared) is sold, as at harvest.
+  if (state.food > state.storage) {
+    state.coins += Math.round((state.food - state.storage) * SURPLUS_PRICE);
+    state.food = state.storage;
+  }
   return refund;
 }
 

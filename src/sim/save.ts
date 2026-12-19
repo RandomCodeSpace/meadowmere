@@ -2,7 +2,7 @@
 
 import { BUILDINGS, CROPS, type BuildingKind, type CropKind } from './defs';
 import { spawnCitizen } from './citizens';
-import { recompute } from './sim';
+import { settleNeeds } from './sim';
 import { emptyState, insertBuilding, type GameState, type Stats } from './state';
 
 export const SAVE_VERSION = 1;
@@ -76,9 +76,13 @@ export function deserialize(data: unknown): GameState | null {
   }
   state.nextId = Math.max(d.nextId ?? 1, maxId + 1);
 
+  // Villagers are not saved; they are put back at home. Doing so draws random
+  // numbers for their clothes, which must not disturb the saved sequence.
+  const rng = state.rng;
   for (const b of state.buildings) {
     for (let i = 0; i < b.residents; i++) spawnCitizen(state, b);
   }
-  recompute(state);
+  state.rng = rng;
+  settleNeeds(state);
   return state;
 }

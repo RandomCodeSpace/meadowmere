@@ -84,7 +84,7 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   windmill: {
     kind: 'windmill', name: 'Windmill', emoji: '🌬️', w: 2, h: 2, cost: 500, level: 4,
     category: 'farm', xp: 40, jobs: 3, harvestBonus: 0.25,
-    desc: 'Every harvest gives 25% more food. Work for 3 villagers.',
+    desc: 'Every harvest gives 25% more food (two windmills give 50%, the most). Work for 3 villagers.',
   },
   well: {
     kind: 'well', name: 'Well', emoji: '💧', w: 1, h: 1, cost: 80, level: 1,
@@ -189,6 +189,9 @@ export const BEAUTY_TARGET = 8;
 
 export const MOVE_IN_HAPPINESS = 55;
 export const LEAVE_HAPPINESS = 30;
+
+/** However many windmills there are, harvests never gain more than this fraction. */
+export const MAX_HARVEST_BONUS = 0.5;
 
 /** Clothing colours for villagers (sRGB hex). */
 export const TUNIC_COLORS = [0xd9534f, 0x4a90c2, 0x6baa4f, 0xf0c348, 0xa77bd6, 0xe58f3a, 0x4fb3a5, 0xd97aa6];

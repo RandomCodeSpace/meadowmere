@@ -309,6 +309,7 @@ button {
 
 .floater {
   position: absolute;
+  /* Moved with transform, which the phone animates without re-laying-out the page. */
   transform: translate(-50%, -50%);
   font-weight: 900;
   font-size: 17px;
@@ -319,9 +320,9 @@ button {
 }
 
 @keyframes float-up {
-  0% { opacity: 0; margin-top: 6px; }
+  0% { opacity: 0; transform: translate(-50%, calc(-50% + 6px)); }
   15% { opacity: 1; }
-  100% { opacity: 0; margin-top: -58px; }
+  100% { opacity: 0; transform: translate(-50%, calc(-50% - 58px)); }
 }
 
 /* ---- Bottom: toolbar, palette, selection panel -------------------------- */

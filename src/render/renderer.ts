@@ -39,6 +39,10 @@ const CROP_COLORS: Record<CropKind, [number, number]> = {
   corn: [0xf2d13c, 0x6fae3e],
   pumpkin: [0xe9762b, 0x4f9440],
 };
+/** Model names for each crop: half grown, then ripe. */
+const CROP_MODELS = Object.fromEntries(
+  (Object.keys(CROPS) as CropKind[]).map((kind) => [kind, [`${kind}_mid`, `${kind}_ripe`]]),
+) as Record<CropKind, [string, string]>;
 const DUST_COLOR = 0xe9dcbb;
 const SPARKLE_COLOR = 0xfff7c9;
 
@@ -123,6 +127,8 @@ class IconLayer {
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 20;
     this.mesh.count = 0;
+    this.mesh.visible = false;
+    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     scene.add(this.mesh);
   }
 
@@ -140,7 +146,13 @@ class IconLayer {
 
   end(): void {
     this.mesh.count = this.count;
-    this.mesh.instanceMatrix.needsUpdate = true;
+    // With no icons showing there is nothing to draw and nothing to upload.
+    this.mesh.visible = this.count > 0;
+    if (this.count === 0) return;
+    const matrix = this.mesh.instanceMatrix;
+    matrix.clearUpdateRanges();
+    matrix.addUpdateRange(0, this.count * 16);
+    matrix.needsUpdate = true;
   }
 }
 
@@ -149,6 +161,7 @@ class Crowd {
   private body: THREE.InstancedMesh;
   private head: THREE.InstancedMesh;
   private shadow: THREE.InstancedMesh;
+  private meshes: THREE.InstancedMesh[] = [];
   private capacity = 0;
   private yaw = new WeakMap<Citizen, number>();
   private tints = TUNIC_COLORS.map(srgb);
@@ -185,6 +198,7 @@ class Crowd {
     this.head = make(this.models.get('citizen_head'), this.material);
     this.shadow = make(this.shadowGeometry, this.shadowMaterial);
     this.shadow.renderOrder = 1;
+    this.meshes = [this.body, this.head, this.shadow];
     this.capacity = capacity;
   }
 
@@ -232,10 +246,19 @@ class Crowd {
       n++;
     }
     this.body.count = this.head.count = this.shadow.count = n;
-    this.body.instanceMatrix.needsUpdate = true;
-    this.head.instanceMatrix.needsUpdate = true;
-    this.shadow.instanceMatrix.needsUpdate = true;
-    this.body.instanceColor!.needsUpdate = true;
+    this.body.visible = this.head.visible = this.shadow.visible = n > 0;
+    if (n === 0) return 0;
+    // Upload only the villagers in use, not the whole (possibly much larger) buffer.
+    for (const mesh of this.meshes) {
+      const matrix = mesh.instanceMatrix;
+      matrix.clearUpdateRanges();
+      matrix.addUpdateRange(0, n * 16);
+      matrix.needsUpdate = true;
+    }
+    const color = this.body.instanceColor!;
+    color.clearUpdateRanges();
+    color.addUpdateRange(0, n * 3);
+    color.needsUpdate = true;
     return n;
   }
 }
@@ -264,6 +287,7 @@ export class GameRenderer {
   private homes: Building[] = [];
   private windmills: Building[] = [];
   private lastRev = -1;
+  private lastPaths = 0;
   private lastState: GameState | null = null;
 
   private crowd: Crowd;
@@ -530,7 +554,8 @@ export class GameRenderer {
   private cropKey(state: GameState, b: Building): string | null {
     if (!b.crop) return null;
     const stage = cropStage(state, b);
-    return stage === 1 ? 'sprout' : `${b.crop.kind}_${stage === 3 ? 'ripe' : 'mid'}`;
+    // Looked up, not built, because this runs for every field every frame.
+    return stage === 1 ? 'sprout' : CROP_MODELS[b.crop.kind][stage === 3 ? 1 : 0];
   }
 
   private syncBuildings(state: GameState): void {
@@ -560,8 +585,11 @@ export class GameRenderer {
     this.fields.length = 0;
     this.homes.length = 0;
     this.windmills.length = 0;
+    let paths = 0;
     for (const b of state.buildings) {
       const def = BUILDINGS[b.kind];
+      // Ids are never reused, so this sum changes whenever a path is laid or lifted.
+      if (def.flat) paths += b.id;
       if (b.kind === 'field') this.fields.push(b);
       if (def.housing) this.homes.push(b);
       if (b.kind === 'windmill') this.windmills.push(b);
@@ -571,7 +599,11 @@ export class GameRenderer {
       if (!loading) this.pops.push({ building: b, crop: false, start: this.clock });
     }
 
-    this.paintTerrain(state);
+    // The ground only looks different when the paths on it change.
+    if (loading || paths !== this.lastPaths) {
+      this.lastPaths = paths;
+      this.paintTerrain(state);
+    }
     this.shadowsDirty = true;
   }
 

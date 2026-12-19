@@ -1,12 +1,12 @@
 // The simulation step: economy, happiness, population, and villagers.
 
 import {
-  BASE_STORAGE, BEAUTY_TARGET, BUILDINGS, EAT_SECONDS, LEAVE_HAPPINESS, MAX_OFFLINE_SECONDS,
+  BEAUTY_TARGET, BUILDINGS, EAT_SECONDS, LEAVE_HAPPINESS, MAX_OFFLINE_SECONDS,
   MOVE_IN_HAPPINESS, NEED_ORDER, NEED_WEIGHTS, TAX_RATE,
 } from './defs';
 import { VISITABLE, removeCitizenOf, spawnCitizen, stepCitizens } from './citizens';
 import { checkQuests } from './quests';
-import { centreOf, cropStage, type Building, type GameState, type Needs } from './state';
+import { cropStage, refreshCapacity, type Building, type GameState, type Needs } from './state';
 
 const clamp01 = (v: number): number => (v < 0 ? 0 : v > 1 ? 1 : v);
 
@@ -17,10 +17,13 @@ export function happinessTarget(needs: Needs): number {
   return total;
 }
 
+/** True when the centres of two buildings are at most `radius` tiles apart. */
 function within(a: Building, b: Building, radius: number): boolean {
-  const ca = centreOf(a);
-  const cb = centreOf(b);
-  return Math.hypot(ca.x - cb.x, ca.y - cb.y) <= radius;
+  const da = BUILDINGS[a.kind];
+  const db = BUILDINGS[b.kind];
+  const dx = a.x + da.w / 2 - (b.x + db.w / 2);
+  const dy = a.y + da.h / 2 - (b.y + db.h / 2);
+  return dx * dx + dy * dy <= radius * radius;
 }
 
 /** Refreshes everything that depends only on which buildings exist. */
@@ -28,10 +31,7 @@ export function recompute(state: GameState): void {
   if (state.derivedRev === state.rev) return;
   state.derivedRev = state.rev;
 
-  let housing = 0;
-  let jobs = 0;
-  let storage = BASE_STORAGE;
-  let bonus = 0;
+  refreshCapacity(state);
   let population = 0;
   const homes: Building[] = [];
   const wells: Building[] = [];
@@ -41,10 +41,6 @@ export function recompute(state: GameState): void {
 
   for (const b of state.buildings) {
     const def = BUILDINGS[b.kind];
-    housing += def.housing ?? 0;
-    jobs += def.jobs ?? 0;
-    storage += def.storage ?? 0;
-    bonus += def.harvestBonus ?? 0;
     population += b.residents;
     if (def.housing) homes.push(b);
     if (def.waterRadius) wells.push(b);
@@ -53,10 +49,6 @@ export function recompute(state: GameState): void {
     if (VISITABLE.has(b.kind)) places.push(b.id);
   }
 
-  state.housing = housing;
-  state.jobs = jobs;
-  state.storage = storage;
-  state.harvestBonus = Math.min(bonus, 0.5);
   state.population = population;
   state.places = places;
 
@@ -72,11 +64,44 @@ export function recompute(state: GameState): void {
   }
 }
 
+/** How well fed the village is, from 0 to 1. The same for every home. */
+function foodNeed(state: GameState): number {
+  const pop = state.population;
+  return pop === 0 ? (state.food > 0 ? 1 : 0) : clamp01(state.food / (pop * 3));
+}
+
+/** Share of villagers who have work, from 0 to 1. The same for every home. */
+function jobsNeed(state: GameState): number {
+  return state.population === 0 ? 1 : clamp01(state.jobs / state.population);
+}
+
+/**
+ * Fills in what a save does not store: every home's food and work needs and
+ * the village's overall happiness, from the homes' saved happiness. Without
+ * this a loaded village would show 50% and empty bars until its first tick.
+ */
+export function settleNeeds(state: GameState): void {
+  recompute(state);
+  const food = foodNeed(state);
+  const jobs = jobsNeed(state);
+  let weighted = 0;
+  let potential = 0;
+  let homes = 0;
+  for (const b of state.buildings) {
+    if (!BUILDINGS[b.kind].housing) continue;
+    b.needs.food = food;
+    b.needs.jobs = jobs;
+    homes++;
+    potential += b.happiness;
+    weighted += b.happiness * b.residents;
+  }
+  state.happiness = state.population > 0 ? weighted / state.population : homes > 0 ? potential / homes : 50;
+}
+
 /** Runs once per game second: needs, happiness, people moving in and out, goals. */
 function needsTick(state: GameState): void {
-  const pop = state.population;
-  const foodNeed = pop === 0 ? (state.food > 0 ? 1 : 0) : clamp01(state.food / (pop * 3));
-  const jobsNeed = pop === 0 ? 1 : clamp01(state.jobs / pop);
+  const food = foodNeed(state);
+  const jobs = jobsNeed(state);
 
   let weighted = 0;
   let potential = 0;
@@ -85,8 +110,8 @@ function needsTick(state: GameState): void {
   for (const b of state.buildings) {
     const capacity = BUILDINGS[b.kind].housing;
     if (!capacity) continue;
-    b.needs.food = foodNeed;
-    b.needs.jobs = jobsNeed;
+    b.needs.food = food;
+    b.needs.jobs = jobs;
     const target = happinessTarget(b.needs);
     b.happiness += Math.max(-4, Math.min(4, target - b.happiness));
 
@@ -155,25 +180,53 @@ export function step(state: GameState, dt: number): void {
 
 export interface AwaySummary {
   seconds: number;
+  /** Coins earned in taxes, not counting goal rewards. */
   coins: number;
   villagers: number;
   ripe: number;
+  /** Goals completed while away, and the coins they paid. */
+  goals: number;
+  goalCoins: number;
+  /** Levels gained while away. */
+  levels: number;
 }
 
-/** Catches the village up after the game was closed or in the background. */
+/**
+ * Catches the village up after the game was closed or in the background.
+ * Goals and level-ups reached meanwhile stay in `state.events` so the game can
+ * still announce them; villagers coming and going are dropped as noise.
+ */
 export function fastForward(state: GameState, seconds: number): AwaySummary {
-  const total = Math.max(0, Math.min(seconds, MAX_OFFLINE_SECONDS));
+  const total = Number.isFinite(seconds) ? Math.max(0, Math.min(seconds, MAX_OFFLINE_SECONDS)) : 0;
   const coins = state.coins;
   const villagers = state.population;
+  const level = state.level;
+  const before = state.events.length;
   let left = total;
   while (left > 0) {
     const dt = Math.min(5, left);
     stepEconomy(state, dt);
     left -= dt;
   }
-  // Nobody was watching, so the little arrival notices would only be noise.
-  state.events.length = 0;
+
+  let goals = 0;
+  let goalCoins = 0;
+  let kept = before;
+  for (let i = before; i < state.events.length; i++) {
+    const event = state.events[i]!;
+    if (event.type === 'movein' || event.type === 'leave') continue;
+    if (event.type === 'quest') {
+      goals++;
+      goalCoins += event.reward;
+    }
+    state.events[kept++] = event;
+  }
+  state.events.length = kept;
+
   let ripe = 0;
   for (const b of state.buildings) if (cropStage(state, b) === 3) ripe++;
-  return { seconds: total, coins: state.coins - coins, villagers: state.population - villagers, ripe };
+  return {
+    seconds: total, coins: state.coins - coins - goalCoins, villagers: state.population - villagers, ripe,
+    goals, goalCoins, levels: state.level - level,
+  };
 }

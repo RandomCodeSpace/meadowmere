@@ -26,7 +26,9 @@ function offlineServiceWorker(): Plugin {
         }
       };
       walk(outDir);
-      const assets = files.filter((f) => f !== 'sw.js' && !f.endsWith('.map')).sort();
+      // The 1024 px icon is only the master the smaller icons are made from;
+      // nothing in the game loads it, so phones should not store it.
+      const assets = files.filter((f) => f !== 'sw.js' && f !== 'icons/icon-1024.png' && !f.endsWith('.map')).sort();
       const hash = createHash('sha256');
       for (const file of assets) hash.update(file).update(readFileSync(join(outDir, file)));
       const version = hash.digest('hex').slice(0, 12);
