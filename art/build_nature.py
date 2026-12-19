@@ -817,8 +817,20 @@ def citizen_body(skirt=False):
     return parts
 
 
+CHILD_SCALE = .68
+
+
+def child_body():
+    parts = citizen_body()
+    for obj in parts:
+        obj.location *= CHILD_SCALE
+        obj.scale *= CHILD_SCALE
+    return parts
+
+
 def citizen_head(style=1):
-    skin = ("skin", "#975738", "#D99665", "#AD633F", "skin", "#DB9162")[style-1]
+    skin = ("skin", "#975738", "#D99665", "#AD633F", "skin", "#DB9162",
+            "#C28158", "#F0B889", "#E9AF88", "#814429")[style-1]
     parts = [c.bevel(c.box((.216, .19, .173), (0, -.009, .36), skin), .204)]
     if style == 2:
         parts.extend([c.bevel(c.box((.237, .193, .185), (0, .038, .372), "hair_dark"), .23),
@@ -849,6 +861,33 @@ def citizen_head(style=1):
         for s in (-1, 1):
             parts.extend([c.cylinder(.059, .046, (s*.059, -.11, .468), "gold", 6, (71, 0, 0)),
                           c.cylinder(.042, .025, (s*.059, -.135, .478), "window_dark", 5, (71, 0, 0))])
+    elif style == 7:  # Silver temples, moustache and round wire frames.
+        parts.extend([c.sphere(.144, (0, .05, .37), "#C9CDD0", 1, (1.125, .887, .906)),
+                      c.sphere(.05, (0, -.104, .306), "cloth_white", 1, (1.29, .49, .44)),
+                      c.box((.032, .013, .01), (0, -.117, .357), "hair_brown")])
+        for s in (-1, 1):
+            parts.append(c.sphere(.059, (s*.084, -.023, .415), "#E0E1DF", 1, (.87, 1.35, .91)))
+            verts = [(s*.045+r*cos(i*tau/7), -.117, .356+r*sin(i*tau/7))
+                     for r in (.029, .041) for i in range(7)]
+            parts.append(c.mesh(verts, [(i, i+7, (i+1)%7+7, (i+1)%7) for i in range(7)], "hair_dark"))
+    elif style == 8:  # Two tied bunches.
+        parts.extend([c.cone(.154, .127, .093, (0, .002, .437), "#A54A24", 8),
+                      c.sphere(.067, (-.025, -.098, .422), "#C05B28", 1, (1.42, .8, .73))])
+        for s in (-1, 1):
+            parts.append(c.sphere(.046, (s*.109, .039, .452), "cloth_red"))
+            parts.append(c.sphere(.073, (s*.159, .066, .467), "#BB5426", 1, (.91, .91, 1.24)))
+    elif style == 9:  # Honey-blond side braid.
+        parts.extend([c.sphere(.148, (0, .037, .383), "#CA883A", 1, (1.09, .91, .915)),
+                      c.sphere(.094, (0, -.045, .441), "#F1BC60", 1, (1.47, 1, .735))])
+        for i in range(3):
+            parts.append(c.sphere(.055-i*.005, (.121+.014*(i%2), -.034, .386-i*.06), "#EAA952"))
+        parts.append(c.box((.089, .063, .035), (.134, -.034, .231), "cloth_blue", (0, 12, 0)))
+    elif style == 10:  # High curls over a teal headband.
+        parts.append(c.cylinder(.142, .061, (0, .004, .41), "#31A198", 8))
+        for i in range(5):
+            a = i*tau/5
+            parts.append(c.sphere(.09, (.079*cos(a), .014+.077*sin(a), .482+.019*sin(a)),
+                                  "#462B31" if i%2 else "#39262F"))
     else:
         parts.extend([c.bevel(c.box((.238, .222, .085), (0, 0, .425), "hair_brown"), .21),
                       c.bevel(c.box((.224, .133, .145), (0, .044, .375), "hair_brown"), .17),
@@ -860,6 +899,14 @@ def citizen_head(style=1):
         parts.append(c.sphere(.037, (s*.127, -.02, .146), skin))
         parts.append(c.sphere(.029, (s*.105, -.038, .339), skin))
         parts.append(c.sphere(.016, (s*.042, -.105, .346), "black", 1, (1, .8, 1.28)))
+    if style == 8:
+        # Hands follow the smaller sleeves. Keep the head large relative to the body.
+        for obj in parts:
+            hand = obj.location.z < .2
+            size = CHILD_SCALE if hand else .84
+            obj.scale *= size
+            obj.location *= size
+            obj.location.z += .274*(CHILD_SCALE-size)
     return parts
 
 
@@ -883,6 +930,11 @@ MODELS = {
     "citizen_head_farmer": (lambda: citizen_head(4), 292),
     "citizen_head_baker": (lambda: citizen_head(5), 292),
     "citizen_head_crafter": (lambda: citizen_head(6), 292),
+    "citizen_head_elder": (lambda: citizen_head(7), 292),
+    "citizen_head_child": (lambda: citizen_head(8), 292),
+    "citizen_body_child": (child_body, 300),
+    "citizen_head_4": (lambda: citizen_head(9), 292),
+    "citizen_head_5": (lambda: citizen_head(10), 292),
     "potato_mid": (lambda: potato(False), 1200),
     "potato_ripe": (lambda: potato(True), 1200),
     "sunflower_mid": (lambda: sunflower(False), 1200),
@@ -931,5 +983,7 @@ if __name__ == "__main__":
             c.reset_scene()
             body = build if "body" in name else citizen_body
             head = build if "head" in name else citizen_head
+            if name.endswith("_child"):
+                body, head = child_body, MODELS["citizen_head_child"][0]
             preview = "citizen_both" if name in ("citizen_body", "citizen_head") else name+"_paired"
             c.preview_only(preview, body()+head())

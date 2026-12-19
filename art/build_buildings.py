@@ -1953,6 +1953,273 @@ generate("lantern_post",lantern_post,1,400)
 generate("flower_arch",flower_arch,1,400)
 
 
+festival_colors = ("#E14651","flower_yellow","#259C9A","#FA8554","#8151A1")
+
+
+def festival_string(lanterns):
+    # Half posts meet exactly at the X tile boundary, including the cap and foot.
+    for s in (-1,1):
+        for w,z,h,col in ((.038,.568,1.136,wood),(.066,.083,.166,dark),
+                          (.054,1.098,.082,"roof_red_dark"),(.061,1.16,.047,gold)):
+            box((w,2*w,h),(s*(.5-w/2),0,z),col)
+    def height(x):
+        return .924+.608*x*x
+
+    for i in range(-3,3):
+        a,b = max(-.478,i/6),min(.478,(i+1)/6)
+        beam((a,0,height(a)),(b,0,height(b)),.023,dark)
+    if lanterns:
+        for i,x in enumerate((-.308,0,.308)):
+            z = height(x)
+            box((.035,.035,.373),(x,0,z-.186),dark)
+            # Closed, fluted paper body with contrasting end bands.
+            verts = [(x+r*math.cos(j*math.pi/3),r*math.sin(j*math.pi/3),z+dz)
+                     for r,dz in ((.068,-.306),(.076,-.271),(.126,-.184),(.076,-.091),(.068,-.059))
+                     for j in range(6)]
+            faces = [(k+j,k+(j+1)%6,k+6+(j+1)%6,k+6+j) for k in range(0,24,6) for j in range(6)]
+            obj = c.mesh(verts,faces+[tuple(range(5,-1,-1)),tuple(range(24,30))],festival_colors[i])
+            obj.data.materials.append(c.mat("roof_red_dark"))
+            for p in obj.data.polygons:
+                if p.index<6 or p.index>=18:
+                    p.material_index = 1
+    else:
+        for i,col in enumerate(festival_colors):
+            x = (i-2)*.18
+            prism([(x+.025,height(x)-.246),(x+.083,height(x+.083)),(x-.083,height(x-.083))],0,.018,col)
+            box((.061,.016,.061),(x,-.011,height(x)-.067),white,(0,45,0))
+
+
+def maypole():
+    cyl(.197,.089,(0,0,.045),stone,8)
+    cone(.122,.075,.147,(0,0,.162),light,7)
+    cyl(.047,1.515,(0,0,.803),wood,8)
+    cyl(.071,.109,(0,0,.262),"cloth_red",7)
+    cyl(.212,.071,(0,0,1.38),"leaf_dark",9)
+    ball(.112,(0,0,1.576),gold)
+    for i,col in enumerate((*festival_colors,white)):
+        a = i*math.pi/3
+        ball(.089,(.171*math.cos(a),.171*math.sin(a),1.43),white if i%2 else "flower_pink")
+        verts = []
+        for k in range(6):
+            t = k/5
+            r = .182+.334*t
+            for side in (-1,1):
+                b = a+1.643*t+side*.049/r
+                verts.append((r*math.cos(b),r*math.sin(b),1.38-1.35*t-.132*math.sin(math.pi*t)))
+        faces = [(j,j+2,j+3,j+1) for j in range(0,10,2)]
+        c.mesh(verts,faces,col)
+        c.mesh(verts,[f[::-1] for f in faces],col)
+
+
+def pie_stall():
+    box((.886,.544,.399),(0,0,.202),wood)
+    box((.957,.696,.069),(0,-.038,.421),light)
+    box((.894,.051,.255),(0,-.277,.218),"#328382")
+    for s in (-1,1):
+        box((.062,.069,1.003),(s*.409,.163,.505),dark)
+        box((.061,.047,.329),(s*.391,-.309,.217),light)
+        beam((s*.412,.152,.693),(s*.412,-.194,.942),.049,wood)
+    # Two berry pies with golden crusts, one lattice and one vented.
+    for x in (-.214,.214):
+        cone(.143,.198,.092,(x,-.11,.496),"roof_orange",8)
+        cyl(.159,.016,(x,-.11,.545),"#A8284A" if x<0 else "plaster_warm",8)
+        for i in (-1,0,1):
+            h = .132 if x<0 else .047
+            strip = [(-.019,-h,0),(.019,-h,0),(.019,h,0),(-.019,h,0)]
+            mark = c.mesh(strip,[(0,1,2,3)],"roof_thatch" if x<0 else "brick",(x+.077*i,-.11,.557))
+            if x<0:
+                c.mesh(strip,[(0,1,2,3)],"plaster_warm",(x,-.11+.077*i,.56)).rotation_euler.z = math.pi/2
+            else:
+                mark.rotation_euler.z = -.332
+    for i in range(5):
+        x = .201*(i-2)
+        tint = "cloth_red" if i%2==0 else white
+        box((.202,.657,.049),(x,.039,1.042),tint,(16,0,0))
+        prism([(x-.1,.936),(x,.834),(x+.1,.936),(x+.1,.971),(x-.1,.971)],-.267,.028,tint)
+    box((.156,.038,.156),(0,-.322,.215),gold,(0,45,0))
+
+
+generate("bunting",lambda: festival_string(False),1,400)
+generate("lantern_string",lambda: festival_string(True),1,400)
+generate("maypole",maypole,1,400)
+generate("pie_stall",pie_stall,1,400)
+
+
+def festival_tent():
+    # Alternating curved canvas panels, each with a pendant valance.
+    red = "#C9324B"
+    def point(a,r,z):
+        return (r*math.sin(a),.05-r*math.cos(a),z)
+    cyl(.869,.048,(0,.05,.024),dark,16)
+    cyl(.816,.023,(0,.05,.054),"#B96944",16)
+    for i in range(-8,8):
+        a,b = i*math.pi/8,(i+1)*math.pi/8
+        tint = red if i%2 else white
+        verts = [point(a+(b-a)*j/4,r+.033*math.sin(j*math.pi/4),z)
+                 for r,z in ((.099,1.999),(.282,1.654),(.531,1.416),(.796,1.233),(1.011,1.142))
+                 for j in range(5)]
+        faces = [(k+j,k+j+5,k+j+6,k+j+1) for k in range(0,20,5) for j in range(4)]
+        c.mesh(verts,faces,tint)
+        edge = [point(a+(b-a)*j/4,1.011+.033*math.sin(j*math.pi/4),1.045-.114*math.sin(j*math.pi/4))
+                for j in range(5)]
+        c.mesh(verts[-5:]+edge,[(j,j+5,j+6,j+1) for j in range(4)],tint)
+        hem = [(x,y,z-.032) for x,y,z in edge]
+        c.mesh(edge+hem,[(j,j+5,j+6,j+1) for j in range(4)],gold)
+        x,y,z = point((a+b)/2,1.055,1.039)
+        box((.084,.023,.084),(x,y,z),gold if i%2 else red,(0,45,math.degrees((a+b)/2)))
+        if i not in (-1,0):
+            wall = [point(t,r,z) for r,z in ((.86,.043),(.791,.53),(.852,1.173)) for t in (a,b)]
+            c.mesh(wall,[(0,1,3,2),(2,3,5,4)],"#A93243" if i%2 else "plaster")
+            lining = [(x*.98,.05+(y-.05)*.98,z) for x,y,z in wall]
+            c.mesh(lining,[(2,3,1,0),(4,5,3,2)],"plaster_warm")
+            beam(wall[0],wall[1],.088,deep_teal)
+        if i%2==0 and i!=0:
+            x,y,_ = point(a,.909,0)
+            cyl(.042,1.159,(x,y,.58),wood,6)
+            cyl(.062,.127,(x,y,.064),gold,6)
+    # Tied back curtains framing a runner and the shaded front opening.
+    for s in (-1,1):
+        for j,col in enumerate(("#AB253D",red,"cloth_red")):
+            x = s*(.338+j*.067)
+            cone(.123,.047,.476,(x,-.733,.292),col,6,(0,s*6,0))
+            cone(.046,.121,.607,(x-s*.061,-.73,.802),col,6,(0,-s*19,0))
+        box((.279,.168,.077),(s*.42,-.749,.514),gold)
+        ball(.059,(s*.409,-.855,.456),"flower_yellow")
+        box((.041,.801,.012),(s*.226,-.644,.085),gold)
+    box((.55,.843,.025),(0,-.644,.067),deep_teal)
+    for y in (-.972,-.801,-.63):
+        box((.093,.093,.015),(0,y,.087),gold,(0,0,45))
+    cone(.157,.062,.152,(0,.05,1.995),gold,10)
+    cyl(.026,.422,(0,.05,2.229),dark,7)
+    ball(.067,(0,.05,2.452),gold)
+    prism([(0,2.171),(.22,2.202),(.589,2.172),(.465,2.296),(.589,2.383),
+           (.237,2.418),(0,2.384)],.05,.033,deep_teal)
+    box((.12,.023,.12),(.162,.028,2.299),gold,(0,45,0))
+
+
+generate("festival_tent",festival_tent,2,2500)
+
+
+def rose_bush():
+    for i in range(6):
+        a = math.tau*i/6
+        ball(.253,(.239*math.cos(a),.216*math.sin(a),.253+.013*math.sin(2*a)),
+             ("leaf_dark","hedge","leaf")[i%3],scale=(1,1,.939))
+    ball(.319,(0,0,.376),"leaf")
+    # Two staggered curls of petals around a dark heart.
+    for i in range(7):
+        a = i*math.tau/6+.183
+        centre = (0,0,.684) if i==6 else (.359*math.cos(a),.347*math.sin(a),.467+.058*math.sin(2*a))
+        verts = [(r*math.cos(j*math.pi/3+offset),r*math.sin(j*math.pi/3+offset),z+.028*(j%2))
+                 for r,z,offset in ((.068,-.078,0),(.137,.024,.46),(.068,.052,.88)) for j in range(6)]
+        faces = [(j,(j+1)%6,(j+1)%6+6,j+6) for j in range(6)]
+        faces += [(6+j,6+(j+1)%6,12+(j+1)%6,12+j) for j in range(6)]
+        obj = c.mesh(verts,faces+[tuple(range(12,18))],"#C42349",centre)
+        obj.data.materials.append(c.mat("#FF6C89" if i%3 else "#FF4659"))
+        for p in obj.data.polygons[6:12]:
+            p.material_index = 1
+        if i!=6:
+            obj.rotation_euler = (0,.696,a)
+            for v in (-1,1):
+                leaf = c.mesh([(0,0,0),(.083,-.067,.045),(.176,0,.081),(.083,.067,.045),(.079,0,.092)],
+                              [(j,(j+1)%4,4) for j in range(4)],"leaf_light" if v==1 else "leaf",
+                              (.318*math.cos(a),.318*math.sin(a),centre[2]-.054))
+                leaf.rotation_euler.z = a+v*1.36
+
+
+def topiary():
+    cone(.192,.281,.346,(0,0,.173),"brick",10)
+    cyl(.297,.085,(0,0,.334),"roof_orange",10)
+    cyl(.248,.024,(0,0,.376),"soil_dark",10)
+    cyl(.222,.048,(0,0,.104),"plaster_warm",10)
+    cone(.066,.044,.539,(0,0,.628),"trunk",7)
+    crown = ball(.414,(0,0,1.064),"hedge",2)
+    for tint in ("leaf_dark","#82B93E","leaf"):
+        crown.data.materials.append(c.mat(tint))
+    for p in crown.data.polygons:
+        if p.normal.z<-.36:
+            p.material_index = 1
+        elif p.normal.z>.486:
+            p.material_index = 2 if p.index%5 else 3
+    for i in range(6):
+        a = i*math.pi/3
+        ball(.076,(.166*math.cos(a),.166*math.sin(a),.412),"leaf" if i%2 else "leaf_light")
+
+
+def bird_bath():
+    cone(.264,.197,.109,(0,0,.055),stone,9)
+    cone(.151,.081,.392,(0,0,.286),pale,9)
+    cyl(.145,.075,(0,0,.457),slate,9)
+    cone(.133,.422,.184,(0,0,.578),stone,12)
+    cyl(.442,.082,(0,0,.691),pale,12)
+    cyl(.369,.024,(0,0,.732),"water",12)
+    lip = [(r*math.cos(i*math.pi/6),r*math.sin(i*math.pi/6),z)
+           for r,z in ((.442,.731),(.368,.773),(.368,.742)) for i in range(12)]
+    c.mesh(lip,[(j+i,j+(i+1)%12,j+(i+1)%12+12,j+i+12) for j in (0,12) for i in range(12)],pale)
+    for x,y in ((-.076,-.149),(.088,-.084)):
+        box((.129,.023,.008),(x,y,.746),"water_light")
+    # A bluebird on the rim.
+    ball(.117,(-.134,.321,.826),"cloth_blue",1,(1,1.363,.931))
+    ball(.09,(-.132,.234,.931),navy)
+    ball(.072,(-.055,.329,.85),blue,1,(.763,1.591,.908))
+    ball(.016,(-.064,.191,.958),"black")
+    cone(.043,0,.118,(-.132,.121,.927),"roof_orange",5,(90,0,0))
+    box((.093,.176,.041),(-.137,.478,.883),navy,(23,0,0))
+
+
+def sundial():
+    cyl(.327,.103,(0,0,.052),slate,8)
+    cone(.27,.173,.149,(0,0,.176),stone,8)
+    cone(.172,.117,.329,(0,0,.407),pale,8)
+    cone(.159,.387,.119,(0,0,.591),stone,10)
+    cyl(.432,.073,(0,0,.668),gold,12)
+    cyl(.389,.022,(0,0,.707),deep_teal,12)
+    for i in range(12):
+        a = math.pi*i/6
+        r = .279 if i%3==0 else .309
+        box((.047 if i%3==0 else .029,.154 if i%3==0 else .097,.014),
+            (r*math.sin(a),r*math.cos(a),.723),gold if i%3==0 else white,(0,0,-30*i))
+    cyl(.099,.029,(0,0,.733),gold,8)
+    prism([(-.124,.747),(.142,.747),(-.124,1.038)],0,.047,"roof_orange")
+    beam((-.126,-.004,1.039),(.147,-.004,.747),.035,gold)
+
+
+def picnic_blanket():
+    box((.968,.918,.032),(0,0,.017),"roof_red_dark")
+    for i in range(7):
+        for j in range(7):
+            x,y = (i-3)*.136,(j-3)*.129
+            tint = ("#D53742","#F58A7A","cloth_white")[i%2+j%2]
+            c.mesh([(-.068,-.0645,.034),(.068,-.0645,.034),(.068,.0645,.034),(-.068,.0645,.034)],
+                   [(0,1,2,3)],tint,(x,y,0))
+    for s in (-1,1):
+        for i in range(12):
+            x = (i-5.5)*.078
+            c.mesh([(x-.025,s*.449,.034),(x+.025,s*.449,.034),(x+.019,s*.506,.005),
+                    (x-.019,s*.506,.005)],[(0,1,2,3) if s>0 else (3,2,1,0)],white)
+    # Honey-coloured wicker hamper, apples and a loaf.
+    cone(.139,.196,.202,(-.213,.174,.136),wood,8).scale.x = 1.287
+    cyl(.207,.041,(-.213,.174,.227),light,8).scale.x = 1.287
+    cyl(.168,.014,(-.213,.174,.246),"soil_dark",8).scale.x = 1.287
+    for i in range(5):
+        a,b = i*math.pi/5,(i+1)*math.pi/5
+        beam((-.213+.235*math.cos(a),.174,.23+.244*math.sin(a)),
+             (-.213+.235*math.cos(b),.174,.23+.244*math.sin(b)),.037,dark)
+    for x,y,col in ((-.341,.126,"flower_red"),(-.153,.118,"leaf_light"),(.319,.126,"flower_red")):
+        ball(.088,(x,y,.284 if x<0 else .122),col)
+    ball(.126,(.079,-.197,.136),"roof_orange",1,(1.768,1,.774))
+    for i in (-1,0,1):
+        c.mesh([(-.017,-.066,0),(.017,-.066,0),(.017,.066,0),(-.017,.066,0)],[(0,1,2,3)],
+               "plaster_warm",(.077+.092*i,-.197,.238-.018*abs(i))).rotation_euler.z = .471
+
+
+generate("rose_bush",rose_bush,1,400)
+generate("topiary",topiary,1,400)
+generate("bird_bath",bird_bath,1,400)
+generate("sundial",sundial,1,400)
+generate("picnic_blanket",picnic_blanket,1,400)
+
+
 def jetty():
     # The +Y end meets the shore. Timber piles stop at the waterline.
     for s in (-1,1):
