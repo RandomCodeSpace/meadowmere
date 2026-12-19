@@ -1,124 +1,20 @@
 // End-to-end play test: the production build in WebKit with an iPhone profile,
-// played through the real page. Taps go through Playwright's touchscreen;
-// press-and-slide gestures go through its mouse, which the game receives as the
-// same pointer events (Playwright has no multi-step touch drag).
-//
-// The game's numbers and layout are changing under this test, so it never
-// hard-codes prices, positions or sizes: it reads them from the game's own data
-// (src/sim) and the page, and finds free ground and its screen position at run time.
+// played through the real page. Taps on buttons go through Playwright's
+// touchscreen; press-and-slide gestures go through its mouse (pointerType
+// 'mouse'), because Playwright has no touch drag. Taps on the map itself by touch
+// are covered in touch.spec.ts.
 
-import { devices, expect, type Locator, type Page } from '@playwright/test';
-import { BUILDINGS, CROPS, MAP_H, MAP_W, type BuildingKind, type CropKind } from '../../src/sim/defs';
-import { QUESTS } from '../../src/sim/quests';
-import { openGame, snapshot, test, waitForGame, type GameWindow, type Snapshot } from './helpers';
+import { devices, expect } from '@playwright/test';
+import { BUILDINGS, CROPS, type CropKind } from '../../src/sim/defs';
+import {
+  at, expectCoins, findSpot, layout, ofKind, openGame, questRewards, slide, snapshot, tapTool, test, waitForGame,
+  type GameWindow,
+} from './helpers';
 
 // Play with the service worker blocked. It is covered on its own in offline.spec.ts;
 // here its "update ready" prompt can appear over the map on a first visit (a race in
 // registerServiceWorker, src/main.ts) and swallow taps meant for the village.
 test.use({ serviceWorkers: 'block' });
-
-const ofKind = (s: Snapshot, kind: BuildingKind): Snapshot['buildings'] => s.buildings.filter((b) => b.kind === kind);
-const at = (s: Snapshot, x: number, y: number): Snapshot['buildings'][number] | undefined =>
-  s.buildings.find((b) => b.x === x && b.y === y);
-
-/** Coins paid out by goals completed between two snapshots. */
-function questRewards(before: Snapshot, after: Snapshot): number {
-  let total = 0;
-  for (let i = before.quest; i < after.quest; i++) total += QUESTS[i]!.reward;
-  return total;
-}
-
-/**
- * Coins after an action that changed them by `delta`. Goal rewards are added in.
- * With nobody living in the village there are no taxes, so the sum is exact;
- * otherwise taxes can only add to it.
- */
-function expectCoins(before: Snapshot, after: Snapshot, delta: number): void {
-  const expected = before.coins + delta + questRewards(before, after);
-  if (before.population === 0 && after.population === 0) expect(after.coins).toBe(expected);
-  else expect(after.coins).toBeGreaterThanOrEqual(expected);
-}
-
-interface Spot {
-  /** Tile of the corner with the smallest x and y. */
-  x: number;
-  y: number;
-  /** Viewport (CSS pixel) position of the ground at the centre of each `w`×`h` piece, left to right. */
-  centres: { x: number; y: number }[];
-}
-
-/**
- * Finds free, dry ground near the town hall for `count` pieces of `w`×`h` tiles in a
- * row along x, whose screen positions (and the line between them) land on the map
- * itself, not under the interface.
- */
-async function findSpot(page: Page, w: number, h: number, count = 1): Promise<Spot> {
-  const spot = await page.evaluate(({ w, h, count, mapW, mapH }) => {
-    const game = (window as GameWindow).meadowmere!;
-    const s = game.state;
-    const canvas = document.getElementById('game')!;
-    const rect = canvas.getBoundingClientRect();
-    const onMap = (gx: number, gy: number): { x: number; y: number } | null => {
-      const p = game.renderer.groundToScreen(gx, gy);
-      const x = p.x + rect.left;
-      const y = p.y + rect.top;
-      // Keep clear of the screen edges, and make sure nothing covers the spot.
-      if (x < 24 || y < 24 || x > innerWidth - 24 || y > innerHeight - 24) return null;
-      return document.elementFromPoint(x, y) === canvas ? { x, y } : null;
-    };
-    const hall = s.buildings.find((b) => b.kind === 'townhall')!;
-    const width = w * count;
-    for (let r = 1; r < 12; r++) {
-      for (let y = hall.y - r; y <= hall.y + r; y++) {
-        for (let x = hall.x - r; x <= hall.x + r; x++) {
-          if (Math.max(Math.abs(x - hall.x), Math.abs(y - hall.y)) !== r) continue;
-          if (x < 0 || y < 0 || x + width > mapW || y + h > mapH) continue;
-          let free = true;
-          // One spare tile all round, so pieces never touch something already there.
-          for (let ty = y - 1; ty <= y + h && free; ty++) {
-            for (let tx = x - 1; tx <= x + width && free; tx++) {
-              if (tx < 0 || ty < 0 || tx >= mapW || ty >= mapH) continue;
-              const i = ty * mapW + tx;
-              if (s.grid[i] || s.water[i]) free = false;
-            }
-          }
-          if (!free) continue;
-          const centres: { x: number; y: number }[] = [];
-          for (let k = 0; k < count; k++) {
-            const c = onMap(x + k * w + w / 2, y + h / 2);
-            if (c) centres.push(c);
-          }
-          // Also the ground just around the spot, where a slide starts or passes.
-          const around = [onMap(x - 0.5, y + h + 0.5), onMap(x + width / 2, y + h / 2)];
-          if (centres.length === count && around.every(Boolean)) return { x, y, centres };
-        }
-      }
-    }
-    return null;
-  }, { w, h, count, mapW: MAP_W, mapH: MAP_H });
-  expect(spot, `free ground for ${count} piece(s) of ${w}×${h} near the town hall`).not.toBeNull();
-  return spot!;
-}
-
-/** Presses at `from`, slides through `to` in small steps and lifts there. */
-async function slide(page: Page, from: { x: number; y: number }, to: { x: number; y: number }): Promise<void> {
-  // Something drawn over the map since the spot was chosen would take the press instead.
-  const under = await page.evaluate(({ x, y }) => {
-    const el = document.elementFromPoint(x, y);
-    return el?.id === 'game' ? null : el ? el.outerHTML.slice(0, 120) : 'nothing';
-  }, from);
-  expect(under, `the map, not the interface, is under the finger at ${Math.round(from.x)},${Math.round(from.y)}`).toBeNull();
-  await page.mouse.move(from.x, from.y);
-  await page.mouse.down();
-  await page.mouse.move(to.x, to.y, { steps: 12 });
-  await page.mouse.up();
-}
-
-async function tapTool(page: Page, tool: 'build' | 'seed' | 'remove'): Promise<Locator> {
-  const button = page.locator(`#toolbar [data-tool="${tool}"]`);
-  await button.tap();
-  return button;
-}
 
 test('build a cottage and a farm, plant, grow, harvest, and keep it all after a reload', async ({ page }) => {
   await openGame(page);
@@ -159,7 +55,7 @@ test('build a cottage and a farm, plant, grow, harvest, and keep it all after a 
   expect(fieldCost).toBe(BUILDINGS.field.cost);
 
   const farm = await findSpot(page, BUILDINGS.field.w, BUILDINGS.field.h, 2);
-  const [fieldA, fieldB] = farm.centres as [Spot['centres'][number], Spot['centres'][number]];
+  const [fieldA, fieldB] = farm.centres as [{ x: number; y: number }, { x: number; y: number }];
   const fieldTiles = [{ x: farm.x, y: farm.y }, { x: farm.x + BUILDINGS.field.w, y: farm.y }];
   const beforeFields = await snapshot(page);
   expect(beforeFields.coins).toBeGreaterThanOrEqual(2 * fieldCost);
@@ -218,7 +114,6 @@ test('build a cottage and a farm, plant, grow, harvest, and keep it all after a 
   await page.reload();
   await waitForGame(page);
   const restored = await snapshot(page);
-  const layout = (s: Snapshot): string[] => s.buildings.map((b) => `${b.id}:${b.kind}@${b.x},${b.y}:${b.crop ?? '-'}`).sort();
   expect(layout(restored)).toEqual(layout(kept));
   expect(restored.stats).toEqual(kept.stats);
   expect(restored.quest).toBeGreaterThanOrEqual(kept.quest);

@@ -1,0 +1,99 @@
+// Real touch input: every press in this test is a touchscreen tap, which WebKit
+// delivers as trusted pointer events with pointerType 'touch' (checked below).
+//
+// What Playwright cannot do here: it has no touch drag (its touchscreen only
+// taps) and no second finger, so sweeps and pinches are not tested by touch. A
+// scripted PointerEvent is no stand-in either: the game captures every pointer
+// (setPointerCapture), which WebKit refuses for a pointer it did not create.
+// Sweeps are tested with the mouse in play.spec.ts and animals.spec.ts.
+
+import { expect, type Locator, type Page } from '@playwright/test';
+import { BUILDINGS, CROPS, type CropKind } from '../../src/sim/defs';
+import { at, expectCoins, findSpot, openGame, snapshot, tapMap, test, type GameWindow } from './helpers';
+
+test.use({ serviceWorkers: 'block' });
+
+/** Taps the middle of an element with the touchscreen itself, not through the locator. */
+async function touch(page: Page, target: Locator): Promise<void> {
+  await expect(target).toBeVisible();
+  const box = (await target.boundingBox())!;
+  await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+}
+
+test('by touch: tap the toolbar, tap the map to lay a field, plant it, and tap it again to harvest', async ({ page }) => {
+  await openGame(page);
+  // Record every pointer the page receives, wherever it lands.
+  await page.evaluate(() => {
+    const seen: string[] = [];
+    (window as unknown as { pointers: string[] }).pointers = seen;
+    for (const type of ['pointerdown', 'pointerup']) {
+      document.addEventListener(type, (e) => {
+        const p = e as PointerEvent;
+        seen.push(`${p.type}:${p.pointerType}:${p.isTrusted}:${(p.target as Element).id || (p.target as Element).tagName}`);
+      }, true);
+    }
+  });
+  const pointers = (): Promise<string[]> => page.evaluate(() => (window as unknown as { pointers: string[] }).pointers);
+
+  // ---- Toolbar: Build opens the menu ----
+  const build = page.locator('#toolbar [data-tool="build"]');
+  await touch(page, build);
+  await expect(build).toHaveClass(/active/);
+  await expect(page.locator('#palette')).toBeVisible();
+  await touch(page, page.locator('#tabs [data-category="farm"]'));
+  const fieldCard = page.locator('#cards .card[data-kind="field"]');
+  await touch(page, fieldCard);
+  await expect(fieldCard).toHaveClass(/active/);
+
+  // ---- One tap on the map lays one field (a tap counts as a stroke that never moved) ----
+  const spot = await findSpot(page, BUILDINGS.field.w, BUILDINGS.field.h);
+  const before = await snapshot(page);
+  await tapMap(page, spot.centres[0]!);
+  await expect.poll(async () => at(await snapshot(page), spot.x, spot.y)?.kind).toBe('field');
+  const laid = await snapshot(page);
+  expect(laid.buildings).toHaveLength(before.buildings.length + 1);
+  expect(laid.stats.built).toBe(before.stats.built + 1);
+  expectCoins(before, laid, -BUILDINGS.field.cost);
+
+  // ---- Plant tool: tap a seed, then tap the field ----
+  const plant = page.locator('#toolbar [data-tool="seed"]');
+  await touch(page, plant);
+  await expect(plant).toHaveClass(/active/);
+  await expect(build).not.toHaveClass(/active/);
+  const cropCard = page.locator('#cards .card[data-crop]:not(.locked)').first();
+  await touch(page, cropCard);
+  await expect(cropCard).toHaveClass(/active/);
+  const crop = (await cropCard.getAttribute('data-crop')) as CropKind;
+  await tapMap(page, spot.centres[0]!);
+  await expect.poll(async () => at(await snapshot(page), spot.x, spot.y)?.crop).toBe(crop);
+  const planted = await snapshot(page);
+  expect(planted.stats.planted).toBe(laid.stats.planted + 1);
+  expectCoins(laid, planted, -CROPS[crop].cost);
+
+  // Tapping the active tool again puts it away.
+  await touch(page, plant);
+  await expect(plant).not.toHaveClass(/active/);
+  await expect(page.locator('#palette')).toBeHidden();
+
+  // ---- Ripen, then a tap with no tool harvests ----
+  await page.evaluate((seconds) => (window as GameWindow).meadowmere!.advance(seconds), CROPS[crop].growTime + 1);
+  const beforeHarvest = await snapshot(page);
+  expect(beforeHarvest.time - at(beforeHarvest, spot.x, spot.y)!.plantedAt).toBeGreaterThanOrEqual(CROPS[crop].growTime);
+  await tapMap(page, spot.centres[0]!);
+  await expect.poll(async () => (await snapshot(page)).stats.harvested).toBe(beforeHarvest.stats.harvested + 1);
+  const harvested = await snapshot(page);
+  expect(at(harvested, spot.x, spot.y)?.crop).toBeNull();
+  expect(harvested.coins).toBeGreaterThanOrEqual(beforeHarvest.coins + CROPS[crop].coins);
+  // The tap harvested; it did not also open the field's panel.
+  await expect(page.locator('#panel')).toBeHidden();
+
+  // ---- Everything above arrived as real touches ----
+  const seen = await pointers();
+  const onMap = seen.filter((p) => p.endsWith(':game'));
+  const onButtons = seen.filter((p) => !p.endsWith(':game'));
+  // Three map taps (lay, plant, harvest), each a press and a lift.
+  expect(onMap).toHaveLength(6);
+  // Six button taps: Build, Farm, Field, Plant, the seed, Plant again.
+  expect(onButtons).toHaveLength(12);
+  for (const p of seen) expect(p, 'every pointer is a trusted touch').toMatch(/^pointer(down|up):touch:true:/);
+});
