@@ -9,6 +9,7 @@
     "preview": "vite preview --host",
     "test:e2e": "playwright test",
     "test": "vitest run",
+    "balance": "node tools/balance/run.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
