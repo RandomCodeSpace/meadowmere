@@ -10,8 +10,8 @@ import { BUILDINGS, CROPS, TICK, type BuildingKind, type CropKind } from './sim/
 import { deserialize, serialize } from './sim/save';
 import { fastForward, step, type AwaySummary } from './sim/sim';
 import {
-  TOWNHALL_X, TOWNHALL_Y, buildingAt, centreOf, cropStage, harvestCrop, newGame, placeBuilding,
-  placementError, plantCrop, plantError, removeBuilding, upgradeBuilding,
+  TOWNHALL_X, TOWNHALL_Y, buildingAt, centreOf, collectProduce, cropStage, harvestCrop, newGame, placeBuilding,
+  placementError, plantCrop, plantError, produceReady, removeBuilding, upgradeBuilding,
   type Building, type GameState, type PlaceError,
 } from './sim/state';
 import { DEFAULT_SETTINGS, Hud, type Settings, type Sharpness, type Tool } from './ui/hud';
@@ -101,6 +101,7 @@ class Game {
       setTool: (tool) => this.setTool(tool),
       select: (b) => this.select(b),
       harvest: (id) => this.harvest(this.state.byId.get(id) ?? null),
+      collect: (id) => this.collect(this.state.byId.get(id) ?? null),
       plant: (id, crop) => {
         if (this.plant(this.state.byId.get(id) ?? null, crop, 0)) this.setTool({ type: 'seed', crop });
       },
@@ -290,6 +291,23 @@ class Game {
     return true;
   }
 
+  /** Collects a pen's finished batch: eggs, wool or milk. */
+  private collect(b: Building | null, run = 0): boolean {
+    const result = b ? collectProduce(this.state, b.id) : null;
+    if (!b || !result) return false;
+    const c = centreOf(b);
+    this.renderer.collectBurst(c.x, c.y, result.kind);
+    this.float(c.x, c.y, 1.1, result.food > 0 ? `+${result.food} 🍞  +${result.coins} 🪙` : `+${result.coins} 🪙`);
+    this.audio.play('harvest', { pitch: 1 + Math.min(run, 10) * 0.06 });
+    return true;
+  }
+
+  /** True when a finger on this building should start a harvest stroke: a ripe field or a pen with something to collect. */
+  private gatherable(b: Building | null): boolean {
+    if (!b) return false;
+    return b.kind === 'field' ? cropStage(this.state, b) === 3 : produceReady(this.state, b);
+  }
+
   private plant(b: Building | null, crop: CropKind, run: number): boolean {
     const error = plantError(this.state, b, crop);
     if (error || !b) {
@@ -350,7 +368,7 @@ class Game {
       this.stroke = { type: 'seed', crop: tool.crop, count: 0, warned: false, start: p, begun: false };
       return true;
     }
-    if (tool.type === 'none' && under?.kind === 'field' && cropStage(this.state, under) === 3) {
+    if (tool.type === 'none' && this.gatherable(under)) {
       this.stroke = { type: 'harvest', count: 0, start: p, begun: false };
       return true;
     }
@@ -366,6 +384,7 @@ class Game {
     const under = buildingAt(this.state, Math.floor(p.gx), Math.floor(p.gy));
     if (stroke.type === 'seed') this.sow(under);
     else if (under?.kind === 'field' && this.harvest(under, stroke.count)) stroke.count++;
+    else if (under && BUILDINGS[under.kind].produce && this.collect(under, stroke.count)) stroke.count++;
   }
 
   /** Places paintable pieces (paths, fields, trees) under a dragging finger. */
@@ -497,7 +516,7 @@ class Game {
     const r = this.renderer;
     this.hud.setPerf(
       `${((count * 1000) / elapsed).toFixed(0)} fps   ${median.toFixed(1)} ms (worst ${worst.toFixed(0)})\n`
-      + `${r.drawCalls} draws   ${(r.triangles / 1000).toFixed(0)}k tris   ${r.visibleCitizens} walking\n`
+      + `${r.drawCalls} draws   ${(r.triangles / 1000).toFixed(0)}k tris   ${r.visibleCitizens} walking${r.visibleAnimals ? `   ${r.visibleAnimals} animals` : ''}\n`
       + `${Math.round(this.canvas.clientWidth * r.pixelRatio)}×${Math.round(this.canvas.clientHeight * r.pixelRatio)} @${r.pixelRatio}x`,
     );
     this.frames.length = 0;

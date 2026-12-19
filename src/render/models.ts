@@ -15,6 +15,11 @@ export function allModelKeys(): string[] {
   }
   for (const crop of CROP_ORDER) keys.push(`${crop}_mid`, `${crop}_ripe`);
   keys.push(...EXTRA_MODELS);
+  // The animals that live in pens.
+  for (const kind of Object.keys(BUILDINGS) as BuildingKind[]) {
+    const animal = BUILDINGS[kind].produce?.animal;
+    if (animal && !keys.includes(animal)) keys.push(animal);
+  }
   return keys;
 }
 

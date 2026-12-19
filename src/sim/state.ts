@@ -22,6 +22,8 @@ export interface Building {
   x: number;
   y: number;
   crop: Crop | null;
+  /** Pens only: game time (seconds) when the batch now being made was started. */
+  batchStart: number;
   // The rest is only meaningful for homes.
   residents: number;
   happiness: number;
@@ -66,6 +68,8 @@ export interface Stats {
   built: number;
   /** Homes improved in place. */
   upgraded: number;
+  /** Times the player collected from a pen of animals. */
+  collected: number;
 }
 
 export interface GameState {
@@ -164,7 +168,7 @@ function emptyNeeds(): Needs {
 
 function makeBuilding(id: number, kind: BuildingKind, x: number, y: number): Building {
   return {
-    id, kind, x, y, crop: null,
+    id, kind, x, y, crop: null, batchStart: 0,
     residents: 0, happiness: 50, needs: emptyNeeds(), moveTimer: 0, leaveTimer: 0,
   };
 }
@@ -179,6 +183,8 @@ function occupy(state: GameState, b: Building, value: number): void {
 /** Adds a building with no checks and no cost. Used by new-game setup and loading. */
 export function insertBuilding(state: GameState, kind: BuildingKind, x: number, y: number, id?: number): Building {
   const b = makeBuilding(id ?? state.nextId++, kind, x, y);
+  // A pen starts its first batch the moment it is built.
+  b.batchStart = state.time;
   state.buildings.push(b);
   state.byId.set(b.id, b);
   occupy(state, b, b.id);
@@ -194,7 +200,7 @@ export function emptyState(seed: number): GameState {
     water: createWater(seed), citizens: [],
     rev: 1, derivedRev: 0,
     population: 0, housing: 0, jobs: 0, storage: BASE_STORAGE, harvestBonus: 0,
-    happiness: 50, quest: 0, stats: { planted: 0, harvested: 0, built: 0, upgraded: 0 },
+    happiness: 50, quest: 0, stats: { planted: 0, harvested: 0, built: 0, upgraded: 0, collected: 0 },
     events: [], coinFrac: 0, needsTimer: 0, places: [],
   };
 }
@@ -411,6 +417,49 @@ export function harvestCrop(state: GameState, id: number): HarvestResult | null 
   b.crop = null;
   addXp(state, def.xp);
   return result;
+}
+
+// ---- Animals ----------------------------------------------------------------
+
+/** How far a pen's current batch has come, from 0 (just started) to 1 (ready). 0 for anything else. */
+export function produceProgress(state: GameState, b: Building): number {
+  const produce = BUILDINGS[b.kind].produce;
+  if (!produce) return 0;
+  return Math.min(1, Math.max(0, (state.time - b.batchStart) / produce.seconds));
+}
+
+/** True when a pen has a finished batch waiting to be collected. */
+export function produceReady(state: GameState, b: Building): boolean {
+  const produce = BUILDINGS[b.kind].produce;
+  return !!produce && state.time - b.batchStart >= produce.seconds;
+}
+
+export interface CollectResult {
+  kind: BuildingKind;
+  food: number;
+  coins: number;
+  xp: number;
+}
+
+/** Collects a pen's finished batch and starts the next one at once. */
+export function collectProduce(state: GameState, id: number): CollectResult | null {
+  const b = state.byId.get(id);
+  if (!b || !produceReady(state, b)) return null;
+  const produce = BUILDINGS[b.kind].produce!;
+  // The windmill only helps crops.
+  const food = produce.food;
+  let coins = produce.coins;
+  state.food += food;
+  // Whatever does not fit in storage is sold on the spot, as at harvest.
+  if (state.food > state.storage) {
+    coins += Math.round((state.food - state.storage) * SURPLUS_PRICE);
+    state.food = state.storage;
+  }
+  state.coins += coins;
+  state.stats.collected++;
+  b.batchStart = state.time;
+  addXp(state, produce.xp);
+  return { kind: b.kind, food, coins, xp: produce.xp };
 }
 
 export function xpForLevel(level: number): number {

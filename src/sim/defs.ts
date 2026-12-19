@@ -25,9 +25,28 @@ export type BuildingKind =
   | 'townhall' | 'cottage' | 'cottage_2' | 'cottage_3' | 'field' | 'road' | 'well' | 'market' | 'barn'
   | 'windmill' | 'tavern' | 'fountain' | 'garden'
   | 'tree_oak' | 'tree_pine' | 'tree_birch' | 'tree_apple' | 'bush' | 'hedge' | 'flowerbed'
-  | 'bench' | 'lamp' | 'statue' | 'scarecrow' | 'haystack' | 'rock';
+  | 'bench' | 'lamp' | 'statue' | 'scarecrow' | 'haystack' | 'rock'
+  | 'coop' | 'sheep_pen' | 'cow_pen';
 
 export type Category = 'homes' | 'farm' | 'services' | 'decor';
+
+export type AnimalKind = 'chicken' | 'sheep' | 'cow';
+
+/** What a pen of animals makes. One batch at a time; it waits to be collected. */
+export interface ProduceDef {
+  animal: AnimalKind;
+  /** How many animals live in the pen. */
+  count: number;
+  /** Plural, as in "Eggs are ready". */
+  name: string;
+  emoji: string;
+  /** Seconds from the start of a batch until it can be collected. */
+  seconds: number;
+  /** Paid per collection. Food that does not fit in storage is sold. */
+  food: number;
+  coins: number;
+  xp: number;
+}
 
 export interface BuildingDef {
   kind: BuildingKind;
@@ -65,6 +84,8 @@ export interface BuildingDef {
   removable?: boolean;
   /** Drawn as part of the ground instead of as a model. */
   flat?: boolean;
+  /** Animals live here and make something to collect. */
+  produce?: ProduceDef;
 }
 
 export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
@@ -102,6 +123,24 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
     kind: 'windmill', name: 'Windmill', emoji: '🌬️', w: 2, h: 2, cost: 500, level: 4,
     category: 'farm', xp: 40, jobs: 3, harvestBonus: 0.25,
     desc: 'Every harvest gives 25% more food (two windmills give 50%, the most). Work for 3 villagers.',
+  },
+  coop: {
+    kind: 'coop', name: 'Chicken Coop', emoji: '🐔', w: 2, h: 2, cost: 220, level: 2,
+    category: 'farm', xp: 18, jobs: 1,
+    produce: { animal: 'chicken', count: 3, name: 'Eggs', emoji: '🥚', seconds: 90, food: 12, coins: 10, xp: 3 },
+    desc: 'A few hens who lay eggs. Tap the coop when they are ready.',
+  },
+  sheep_pen: {
+    kind: 'sheep_pen', name: 'Sheep Pen', emoji: '🐑', w: 3, h: 3, cost: 480, level: 4,
+    category: 'farm', xp: 35, jobs: 2,
+    produce: { animal: 'sheep', count: 3, name: 'Wool', emoji: '🧶', seconds: 300, food: 0, coins: 70, xp: 8 },
+    desc: 'Sheep whose wool sells for a good price.',
+  },
+  cow_pen: {
+    kind: 'cow_pen', name: 'Cow Pen', emoji: '🐄', w: 3, h: 3, cost: 750, level: 6,
+    category: 'farm', xp: 55, jobs: 2,
+    produce: { animal: 'cow', count: 2, name: 'Milk', emoji: '🥛', seconds: 200, food: 45, coins: 30, xp: 7 },
+    desc: 'Cows give milk: plenty of food and some coins.',
   },
   well: {
     kind: 'well', name: 'Well', emoji: '💧', w: 1, h: 1, cost: 80, level: 1,

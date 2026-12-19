@@ -3,12 +3,13 @@
 
 import {
   BUILDINGS, CATEGORIES, CROPS, CROP_ORDER, MAX_LEVEL, MOVE_IN_HAPPINESS, LEAVE_HAPPINESS, NEED_INFO, NEED_ORDER,
-  NEED_WEIGHTS, REFUND, type BuildingKind, type Category, type CropKind, type NeedKind,
+  NEED_WEIGHTS, REFUND, type BuildingKind, type Category, type CropKind, type NeedKind, type ProduceDef,
 } from '../sim/defs';
 import { currentQuest } from '../sim/quests';
 import type { AwaySummary } from '../sim/sim';
 import {
-  cropProgress, cropStage, upgradeError, upgradePrice, xpForLevel, type Building, type GameState, type Needs,
+  cropProgress, cropStage, produceProgress, produceReady, upgradeError, upgradePrice, xpForLevel,
+  type Building, type GameState, type Needs,
 } from '../sim/state';
 
 export type Tool =
@@ -32,6 +33,8 @@ export interface HudHandlers {
   setTool(tool: Tool): void;
   select(building: Building | null): void;
   harvest(id: number): void;
+  /** Collects what a pen of animals has made. */
+  collect(id: number): void;
   plant(id: number, crop: CropKind): void;
   remove(id: number): void;
   /** Improve a home into the next kind up. */
@@ -68,6 +71,16 @@ export function formatTime(seconds: number): string {
   if (s < 60) return `${s}s`;
   if (s < 3600) return s % 60 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${s / 60}m`;
   return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
+}
+
+/** What one collection pays, e.g. "+12 🍞 +10 🪙". */
+function payLine(p: ProduceDef): string {
+  return `${p.food > 0 ? `+${p.food} 🍞 ` : ''}+${p.coins} 🪙`;
+}
+
+/** One line for a build card: what the animals make, how often, and what it pays. */
+function produceLine(p: ProduceDef): string {
+  return `${p.count} ${p.animal === 'sheep' ? 'sheep' : `${p.animal}s`}: ${p.emoji} ${p.name.toLowerCase()} every ${formatTime(p.seconds)}, ${payLine(p)}.`;
 }
 
 export function moodEmoji(happiness: number): string {
@@ -262,7 +275,7 @@ export class Hud {
             + `${picture}${def.name}<span class="cost">🪙 ${def.cost}</span>${locked ? `<span class="lock">Lv ${def.level}</span>` : ''}</button>`;
         }
         const def = BUILDINGS[tool.kind];
-        hint = `${def.desc} ${def.paint ? 'Drag to place several.' : 'Press, slide into place, and let go.'}`;
+        hint = `${def.desc} ${def.produce ? `${produceLine(def.produce)} ` : ''}${def.paint ? 'Drag to place several.' : 'Press, slide into place, and let go.'}`;
       } else if (tool.type === 'seed') {
         for (const crop of CROP_ORDER) {
           const def = CROPS[crop];
@@ -309,7 +322,8 @@ export class Hud {
     const stage = b.kind === 'field' ? cropStage(state, b) : 0;
     const armed = this.removeArmed > performance.now();
     const upgrade = def.upgradeTo ? upgradeError(state, b) ?? 'ok' : '';
-    const key = `${b.id}|${b.kind}|${b.crop?.kind ?? ''}|${stage === 3 ? 'ripe' : stage ? 'growing' : ''}|${state.level}|${armed}|${state.harvestBonus}|${upgrade}`;
+    const ready = produceReady(state, b);
+    const key = `${b.id}|${b.kind}|${b.crop?.kind ?? ''}|${stage === 3 ? 'ripe' : stage ? 'growing' : ''}|${state.level}|${armed}|${state.harvestBonus}|${upgrade}|${ready}`;
 
     if (key !== this.panelKey) {
       this.panelKey = key;
@@ -341,6 +355,17 @@ export class Hud {
         } else {
           const c = CROPS[b.crop.kind];
           body = `<p>${c.emoji} ${c.name} growing. <span data-dyn="left"></span></p><div class="bar green" style="margin-bottom:10px"><i data-dyn="growth"></i></div>`;
+        }
+      } else if (def.produce) {
+        const p = def.produce;
+        const facts = [`${p.emoji} ${payLine(p)}`, `⏱️ Every ${formatTime(p.seconds)}`];
+        if (def.jobs) facts.push(`🔨 Work for ${def.jobs}`);
+        body = `<p>${def.desc}</p><div class="facts">${facts.map((f) => `<span class="fact">${f}</span>`).join('')}</div>`;
+        if (ready) {
+          body += `<p>${p.emoji} ${p.name} ready to collect.</p>`;
+          actions = `<button class="btn" data-act="collect">Collect ${payLine(p)}</button>`;
+        } else {
+          body += `<p>${p.emoji} ${p.name} on the way. <span data-dyn="left"></span></p><div class="bar green" style="margin-bottom:10px"><i data-dyn="growth"></i></div>`;
         }
       } else {
         const facts: string[] = [];
@@ -375,6 +400,10 @@ export class Hud {
       }
       const worst = worstNeed(b.needs);
       setText(dyn('tip')!, worst ? `Needs ${NEED_INFO[worst].name.toLowerCase()}: ${NEED_INFO[worst].hint}` : '');
+    } else if (def.produce && !ready) {
+      const progress = produceProgress(state, b);
+      dyn('growth')!.style.width = `${Math.round(progress * 100)}%`;
+      setText(dyn('left')!, `${formatTime(def.produce.seconds * (1 - progress))} left`);
     } else if (b.crop && stage !== 3) {
       const growth = cropProgress(state, b);
       dyn('growth')!.style.width = `${Math.round(growth * 100)}%`;
@@ -390,6 +419,7 @@ export class Hud {
     switch (target.dataset.act) {
       case 'close': this.handlers.select(null); break;
       case 'harvest': this.handlers.harvest(b.id); break;
+      case 'collect': this.handlers.collect(b.id); break;
       case 'plant': this.handlers.plant(b.id, target.dataset.crop as CropKind); break;
       case 'remove':
         // Cheap things go at once; anything costly, lived-in or planted asks for a second tap.
@@ -503,6 +533,7 @@ export class Hud {
     if (summary.goals > 0) lines.push(`🎯 ${summary.goals} goal${summary.goals === 1 ? '' : 's'} completed, +${number(summary.goalCoins)} coins`);
     if (summary.coins > 0) lines.push(`🪙 +${number(summary.coins)} coins in taxes`);
     if (summary.ripe > 0) lines.push(`🌾 ${summary.ripe} field${summary.ripe === 1 ? ' is' : 's are'} ready to harvest`);
+    if (summary.pens > 0) lines.push(`🥚 ${summary.pens} pen${summary.pens === 1 ? ' has' : 's have'} something to collect`);
     if (summary.villagers > 0) lines.push(`👋 ${summary.villagers} new villager${summary.villagers === 1 ? '' : 's'} moved in`);
     if (summary.villagers < 0) lines.push(`😢 ${-summary.villagers} villager${summary.villagers === -1 ? '' : 's'} moved away`);
     if (lines.length === 0) lines.push('All quiet. Nothing changed.');

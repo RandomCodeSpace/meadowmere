@@ -1,0 +1,267 @@
+// Farm animals pottering about inside their pens. Pure decoration: where each
+// animal is comes from the clock and its pen's id alone, so nothing here is
+// game state and nothing is saved. One instanced draw per kind of animal for
+// the whole map, plus one for their soft ground shadows.
+
+import * as THREE from 'three';
+import { BUILDINGS, type AnimalKind, type BuildingKind } from '../sim/defs';
+import type { Building } from '../sim/state';
+import type { ModelLibrary } from './models';
+
+/** The open yard inside a pen where an animal's centre may be, relative to the pen's centre (x across, z down the map). */
+interface Yard {
+  x0: number;
+  x1: number;
+  z0: number;
+  z1: number;
+}
+
+const YARDS: Partial<Record<BuildingKind, Yard>> = {
+  coop: { x0: -0.16, x1: 0.70, z0: 0.03, z1: 0.70 },
+  sheep_pen: { x0: -1.035, x1: 1.035, z0: -0.166, z1: 1.035 },
+  cow_pen: { x0: -0.89, x1: 0.89, z0: -0.034, z1: 0.89 },
+};
+
+/** How each kind of animal moves. */
+interface Gait {
+  /** Average seconds for one "turn, walk, pause" cycle. */
+  leg: number;
+  /** Walking speed in tiles per second. */
+  speed: number;
+  /** Seconds spent turning on the spot before setting off. */
+  turn: number;
+  /** Height of the little bounce in each step. */
+  step: number;
+  /** Steps per second while walking. */
+  cadence: number;
+  /** Soft shadow size: across, and nose to tail. */
+  shadowW: number;
+  shadowL: number;
+}
+
+const GAITS: Record<AnimalKind, Gait> = {
+  chicken: { leg: 2.6, speed: 0.5, turn: 0.22, step: 0.05, cadence: 3.2, shadowW: 0.17, shadowL: 0.22 },
+  sheep: { leg: 6.5, speed: 0.3, turn: 0.55, step: 0.018, cadence: 2.2, shadowW: 0.34, shadowL: 0.5 },
+  cow: { leg: 8, speed: 0.26, turn: 0.75, step: 0.014, cadence: 1.7, shadowW: 0.42, shadowL: 0.78 },
+};
+
+const KINDS: AnimalKind[] = ['chicken', 'sheep', 'cow'];
+const TAU = Math.PI * 2;
+
+/** Deterministic hash of four integers to [0, 1). */
+function hash4(a: number, b: number, c: number, d: number): number {
+  let h = Math.imul(a, 374761393) ^ Math.imul(b, 668265263) ^ Math.imul(c, 2246822519) ^ Math.imul(d, 3266489917);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  h = Math.imul(h ^ (h >>> 16), 2654435761);
+  h ^= h >>> 15;
+  return (h >>> 0) / 4294967296;
+}
+
+const smooth = (t: number): number => t * t * (3 - 2 * t);
+
+// Scratch values written by `target`, so working out a position allocates nothing.
+let tx = 0;
+let tz = 0;
+
+/**
+ * Where animal `i` of `n` in pen `id` heads to at the end of leg `k`. Each
+ * animal keeps mostly to its own overlapping strip of the yard, so the herd
+ * spreads out rather than piling into one corner.
+ */
+function target(yard: Yard, id: number, i: number, n: number, k: number): void {
+  const width = (yard.x1 - yard.x0) / n;
+  const lo = Math.max(yard.x0, yard.x0 + width * (i - 0.12));
+  const hi = Math.min(yard.x1, yard.x0 + width * (i + 1.12));
+  tx = lo + (hi - lo) * hash4(id, i, k, 11);
+  tz = yard.z0 + (yard.z1 - yard.z0) * hash4(id, i, k, 23);
+}
+
+/** Shortest turn from angle `a` to angle `b`. */
+function turnBetween(a: number, b: number): number {
+  let d = (b - a) % TAU;
+  if (d > Math.PI) d -= TAU;
+  else if (d < -Math.PI) d += TAU;
+  return d;
+}
+
+export class Herd {
+  private meshes: THREE.InstancedMesh[] = [];
+  private capacity: number[] = [0, 0, 0];
+  private shadow: THREE.InstancedMesh | null = null;
+  private shadowCapacity = 0;
+  private counts = new Int32Array(KINDS.length);
+  private shadowGeometry: THREE.BufferGeometry;
+  private shadowMaterial: THREE.Material;
+  visible = 0;
+
+  constructor(private scene: THREE.Scene, private models: ModelLibrary, private material: THREE.Material) {
+    this.shadowGeometry = new THREE.CircleGeometry(0.5, 14).rotateX(-Math.PI / 2);
+    this.shadowMaterial = new THREE.MeshBasicMaterial({
+      color: 0x1d2a12, transparent: true, opacity: 0.26, depthWrite: false,
+    });
+    for (let k = 0; k < KINDS.length; k++) this.meshes.push(this.make(this.models.get(KINDS[k]!), this.material, 8));
+    this.capacity = [8, 8, 8];
+    this.shadow = this.make(this.shadowGeometry, this.shadowMaterial, 16);
+    this.shadow.renderOrder = 1;
+    this.shadowCapacity = 16;
+  }
+
+  private make(geometry: THREE.BufferGeometry, material: THREE.Material, capacity: number): THREE.InstancedMesh {
+    const mesh = new THREE.InstancedMesh(geometry, material, capacity);
+    // Animals are spread over the map, and they never cast real shadows: the
+    // shadow map is only redrawn when something is built.
+    mesh.frustumCulled = false;
+    mesh.count = 0;
+    mesh.visible = false;
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.scene.add(mesh);
+    return mesh;
+  }
+
+  private grow(k: number, needed: number): void {
+    let capacity = this.capacity[k]!;
+    while (capacity < needed) capacity *= 2;
+    const old = this.meshes[k]!;
+    this.scene.remove(old);
+    old.dispose();
+    this.meshes[k] = this.make(this.models.get(KINDS[k]!), this.material, capacity);
+    this.capacity[k] = capacity;
+  }
+
+  private growShadow(needed: number): void {
+    let capacity = this.shadowCapacity;
+    while (capacity < needed) capacity *= 2;
+    const old = this.shadow!;
+    this.scene.remove(old);
+    old.dispose();
+    this.shadow = this.make(this.shadowGeometry, this.shadowMaterial, capacity);
+    this.shadow.renderOrder = 1;
+    this.shadowCapacity = capacity;
+  }
+
+  /** Places every animal of every pen in `pens` for the moment `time` (seconds). Returns how many were drawn. */
+  update(pens: Building[], time: number): number {
+    const counts = this.counts;
+    counts.fill(0);
+    for (const pen of pens) {
+      const produce = BUILDINGS[pen.kind].produce;
+      if (produce && YARDS[pen.kind]) counts[KINDS.indexOf(produce.animal)]! += produce.count;
+    }
+    let total = 0;
+    for (let k = 0; k < KINDS.length; k++) {
+      if (counts[k]! > this.capacity[k]!) this.grow(k, counts[k]!);
+      total += counts[k]!;
+    }
+    if (total > this.shadowCapacity) this.growShadow(total);
+
+    counts.fill(0);
+    const shadows = this.shadow!.instanceMatrix.array as Float32Array;
+    let s = 0;
+    for (const pen of pens) {
+      const def = BUILDINGS[pen.kind];
+      const produce = def.produce;
+      const yard = YARDS[pen.kind];
+      if (!produce || !yard) continue;
+      const k = KINDS.indexOf(produce.animal);
+      const gait = GAITS[produce.animal];
+      const array = this.meshes[k]!.instanceMatrix.array as Float32Array;
+      const cx = pen.x + def.w / 2;
+      const cz = pen.y + def.h / 2;
+      const n = produce.count;
+      for (let i = 0; i < n; i++) {
+        this.place(array, counts[k]! * 16, shadows, s * 16, yard, gait, produce.animal, pen.id, i, n, cx, cz, time);
+        counts[k]!++;
+        s++;
+      }
+    }
+
+    for (let k = 0; k < KINDS.length; k++) this.upload(this.meshes[k]!, counts[k]!);
+    this.upload(this.shadow!, s);
+    this.visible = s;
+    return s;
+  }
+
+  /** Writes one animal's matrix and its shadow's straight into the instance buffers. */
+  private place(
+    out: Float32Array, o: number, shadows: Float32Array, so: number, yard: Yard, gait: Gait, animal: AnimalKind,
+    id: number, i: number, n: number, cx: number, cz: number, time: number,
+  ): void {
+    // Each animal has its own rhythm, so they never move in step.
+    const legTime = gait.leg * (0.8 + 0.4 * hash4(id, i, 0, 3));
+    const u = (time + hash4(id, i, 0, 5) * 1000) / legTime;
+    const leg = Math.floor(u);
+    const f = (u - leg) * legTime;
+
+    // Legs run from the previous target to this one; the leg before decides
+    // which way the animal was facing when it stopped.
+    target(yard, id, i, n, leg - 2);
+    const ax = tx;
+    const az = tz;
+    target(yard, id, i, n, leg - 1);
+    const bx = tx;
+    const bz = tz;
+    target(yard, id, i, n, leg);
+    const dx = tx - bx;
+    const dz = tz - bz;
+    const dist = Math.hypot(dx, dz);
+    const before = Math.atan2(bx - ax, bz - az);
+    const heading = dist > 1e-4 ? Math.atan2(dx, dz) : before;
+
+    const walkTime = Math.max(0.2, Math.min(dist / gait.speed, legTime - gait.turn - 0.4));
+    const w = Math.min(1, Math.max(0, (f - gait.turn) / walkTime));
+    const walking = f > gait.turn && w < 1;
+    // Ease in and out, so they set off and stop gently.
+    const e = w * w * (3 - 2 * w);
+    const x = cx + bx + dx * e;
+    const z = cz + bz + dz * e;
+    const yaw = f < gait.turn ? before + turnBetween(before, heading) * smooth(f / gait.turn) : heading;
+
+    let y = 0;
+    let pitch = 0;
+    if (walking) {
+      // Little steps; chickens hop.
+      y = Math.abs(Math.sin((f - gait.turn) * gait.cadence * Math.PI)) * gait.step;
+    } else if (f >= gait.turn) {
+      const rest = f - gait.turn - walkTime;
+      if (animal === 'chicken') {
+        // Pecking at the ground, now and then a hop on the spot.
+        const peck = Math.sin(rest * 9);
+        pitch = peck > 0.2 ? (peck - 0.2) * 0.75 : 0;
+        if (hash4(id, i, leg, 7) < 0.35 && rest > 0.3 && rest < 0.65) y = Math.sin(((rest - 0.3) / 0.35) * Math.PI) * 0.07;
+      } else {
+        // Grazing: the head goes down a touch while they stand.
+        pitch = 0.05 * smooth(Math.min(1, rest / 0.8));
+      }
+    }
+
+    // Rotation about y (yaw) then about x (pitch, nose down), no scaling.
+    const cy = Math.cos(yaw);
+    const sy = Math.sin(yaw);
+    const cp = Math.cos(pitch);
+    const sp = Math.sin(pitch);
+    out[o] = cy; out[o + 1] = 0; out[o + 2] = -sy; out[o + 3] = 0;
+    out[o + 4] = sy * sp; out[o + 5] = cp; out[o + 6] = cy * sp; out[o + 7] = 0;
+    out[o + 8] = sy * cp; out[o + 9] = -sp; out[o + 10] = cy * cp; out[o + 11] = 0;
+    out[o + 12] = x; out[o + 13] = y; out[o + 14] = z; out[o + 15] = 1;
+
+    // An oval shadow under the body, shrinking a little in the air.
+    const lift = 1 - y * 2.5;
+    const sw = gait.shadowW * lift;
+    const sl = gait.shadowL * lift;
+    shadows[so] = cy * sw; shadows[so + 1] = 0; shadows[so + 2] = -sy * sw; shadows[so + 3] = 0;
+    shadows[so + 4] = 0; shadows[so + 5] = 1; shadows[so + 6] = 0; shadows[so + 7] = 0;
+    shadows[so + 8] = sy * sl; shadows[so + 9] = 0; shadows[so + 10] = cy * sl; shadows[so + 11] = 0;
+    shadows[so + 12] = x; shadows[so + 13] = 0.016; shadows[so + 14] = z; shadows[so + 15] = 1;
+  }
+
+  /** Uploads only the part of a buffer in use, and nothing at all when it is empty. */
+  private upload(mesh: THREE.InstancedMesh, count: number): void {
+    mesh.count = count;
+    mesh.visible = count > 0;
+    if (count === 0) return;
+    const matrix = mesh.instanceMatrix;
+    matrix.clearUpdateRanges();
+    matrix.addUpdateRange(0, count * 16);
+    matrix.needsUpdate = true;
+  }
+}

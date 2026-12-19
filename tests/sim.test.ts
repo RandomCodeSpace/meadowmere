@@ -1,15 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { BASE_STORAGE, BUILDINGS, CROPS, MAP_H, MAP_W, MAX_OFFLINE_SECONDS, START_COINS, TICK } from '../src/sim/defs';
+import { BASE_STORAGE, BUILDINGS, CROPS, MAP_H, MAP_W, MAX_OFFLINE_SECONDS, START_COINS, SURPLUS_PRICE, TICK } from '../src/sim/defs';
 import { doorTile, setStressWalkers, stressWalkerCount } from '../src/sim/citizens';
 import { findPath, isWalkable } from '../src/sim/path';
 import { QUESTS } from '../src/sim/quests';
 import { deserialize, serialize } from '../src/sim/save';
 import { fastForward, happinessTarget, recompute, step } from '../src/sim/sim';
 import {
-  TOWNHALL_X, TOWNHALL_Y, buildingAt, cropStage, emptyState, harvestCrop, insertBuilding, newGame,
-  placeBuilding, placementError, plantCrop, removeBuilding, tileIndex, upgradeBuilding, upgradeError, upgradePrice,
-  type GameState,
+  TOWNHALL_X, TOWNHALL_Y, buildingAt, collectProduce, cropStage, emptyState, harvestCrop, insertBuilding, newGame,
+  placeBuilding, placementError, plantCrop, produceProgress, produceReady, removeBuilding, tileIndex, upgradeBuilding,
+  upgradeError, upgradePrice, type GameState,
 } from '../src/sim/state';
+import { VISITABLE } from '../src/sim/citizens';
 
 const SEED = 1234;
 
@@ -274,6 +275,179 @@ describe('crops', () => {
     const state = newGame(SEED);
     const field = placeBuilding(state, 'field', ...spot(4, 0))!;
     expect(plantCrop(state, field.id, 'pumpkin')).toBe(false);
+  });
+});
+
+describe('animals', () => {
+  const PENS = ['coop', 'sheep_pen', 'cow_pen'] as const;
+
+  /** A village rich and experienced enough to build any pen. */
+  function farm(): GameState {
+    const state = newGame(SEED);
+    state.coins = 100000;
+    state.level = 10;
+    state.xp = 5000;
+    return state;
+  }
+
+  it('defines a pen of each kind in the farm tab with sensible numbers', () => {
+    for (const kind of PENS) {
+      const def = BUILDINGS[kind];
+      expect(def.category).toBe('farm');
+      expect(def.produce).toBeDefined();
+      expect(def.produce!.count).toBeGreaterThan(0);
+      expect(def.produce!.seconds).toBeGreaterThan(0);
+      expect(def.produce!.food + def.produce!.coins).toBeGreaterThan(0);
+      expect(VISITABLE.has(kind)).toBe(true);
+    }
+    expect([BUILDINGS.coop.w, BUILDINGS.sheep_pen.w, BUILDINGS.cow_pen.w]).toEqual([2, 3, 3]);
+  });
+
+  it('finishes a batch on time, then waits without piling up', () => {
+    const state = farm();
+    const coop = placeBuilding(state, 'coop', ...spot(4, 0))!;
+    const produce = BUILDINGS.coop.produce!;
+    expect(produceProgress(state, coop)).toBe(0);
+    expect(collectProduce(state, coop.id)).toBeNull();
+    run(state, produce.seconds - 1);
+    expect(produceReady(state, coop)).toBe(false);
+    expect(produceProgress(state, coop)).toBeGreaterThan(0.9);
+    expect(collectProduce(state, coop.id)).toBeNull();
+    run(state, 1.5);
+    expect(produceReady(state, coop)).toBe(true);
+    expect(produceProgress(state, coop)).toBe(1);
+
+    // Waiting three more batches' worth still gives just one batch.
+    run(state, produce.seconds * 3);
+    const coins = state.coins;
+    const food = state.food;
+    const xp = state.xp;
+    const result = collectProduce(state, coop.id)!;
+    expect(result).toEqual({ kind: 'coop', food: produce.food, coins: produce.coins, xp: produce.xp });
+    expect(state.food).toBe(food + produce.food);
+    expect(state.coins).toBe(coins + produce.coins);
+    expect(state.xp).toBe(xp + produce.xp);
+    expect(state.stats.collected).toBe(1);
+    // The next batch starts at once.
+    expect(produceReady(state, coop)).toBe(false);
+    expect(collectProduce(state, coop.id)).toBeNull();
+    run(state, produce.seconds + 0.5);
+    expect(collectProduce(state, coop.id)).not.toBeNull();
+    expect(state.stats.collected).toBe(2);
+  });
+
+  it('pays wool in coins only and ignores the windmill', () => {
+    const state = farm();
+    const pen = placeBuilding(state, 'sheep_pen', ...spot(4, 0))!;
+    const cows = placeBuilding(state, 'cow_pen', ...spot(4, 4))!;
+    placeBuilding(state, 'windmill', ...spot(8, 0));
+    expect(state.harvestBonus).toBeGreaterThan(0);
+    run(state, BUILDINGS.sheep_pen.produce!.seconds + 1);
+    const food = state.food;
+    expect(collectProduce(state, pen.id)!.food).toBe(0);
+    expect(state.food).toBe(food);
+    expect(collectProduce(state, cows.id)!.food).toBe(BUILDINGS.cow_pen.produce!.food);
+  });
+
+  it('sells what does not fit in storage', () => {
+    const state = farm();
+    const pen = placeBuilding(state, 'cow_pen', ...spot(4, 0))!;
+    run(state, BUILDINGS.cow_pen.produce!.seconds + 1);
+    state.food = state.storage - 5;
+    const coins = state.coins;
+    const result = collectProduce(state, pen.id)!;
+    const produce = BUILDINGS.cow_pen.produce!;
+    expect(state.food).toBe(state.storage);
+    expect(result.coins).toBe(produce.coins + Math.round((produce.food - 5) * SURPLUS_PRICE));
+    expect(state.coins).toBe(coins + result.coins);
+  });
+
+  it('is not a crop: harvesting a pen or collecting from a field does nothing', () => {
+    const state = farm();
+    const coop = placeBuilding(state, 'coop', ...spot(4, 0))!;
+    const field = placeBuilding(state, 'field', ...spot(4, 3))!;
+    plantCrop(state, field.id, 'wheat');
+    run(state, 200);
+    expect(harvestCrop(state, coop.id)).toBeNull();
+    expect(collectProduce(state, field.id)).toBeNull();
+    expect(produceReady(state, field)).toBe(false);
+  });
+
+  it('finishes a batch while the game is closed and counts the pens to collect', () => {
+    const state = farm();
+    const coop = placeBuilding(state, 'coop', ...spot(4, 0))!;
+    placeBuilding(state, 'sheep_pen', ...spot(4, 3));
+    run(state, 10);
+    const summary = fastForward(state, BUILDINGS.coop.produce!.seconds);
+    expect(produceReady(state, coop)).toBe(true);
+    expect(summary.pens).toBe(1);
+    const later = fastForward(state, 3600);
+    expect(later.pens).toBe(2);
+    // Still one batch each, however long it was.
+    expect(collectProduce(state, coop.id)!.food).toBe(BUILDINGS.coop.produce!.food);
+  });
+
+  it('saves and loads a pen with its timer', () => {
+    const state = farm();
+    const coop = placeBuilding(state, 'coop', ...spot(4, 0))!;
+    const pen = placeBuilding(state, 'sheep_pen', ...spot(4, 3))!;
+    run(state, BUILDINGS.coop.produce!.seconds + 1);
+    expect(collectProduce(state, coop.id)).not.toBeNull();
+    run(state, BUILDINGS.coop.produce!.seconds + 5);
+    expect(collectProduce(state, coop.id)).not.toBeNull();
+    run(state, 20);
+
+    const loaded = deserialize(JSON.parse(JSON.stringify(serialize(state, 5000))))!;
+    const a = loaded.byId.get(coop.id)!;
+    const b = loaded.byId.get(pen.id)!;
+    expect(a.batchStart).toBe(coop.batchStart);
+    expect(b.batchStart).toBe(pen.batchStart);
+    expect(produceProgress(loaded, a)).toBeCloseTo(produceProgress(state, coop), 6);
+    expect(loaded.stats.collected).toBe(2);
+    expect(loaded.jobs).toBe(state.jobs);
+  });
+
+  it('loads a save made before animals existed', () => {
+    const old = {
+      v: 1, seed: SEED, rng: 77, time: 500, coins: 900, food: 40, xp: 30, level: 2, nextId: 400, quest: 3,
+      stats: { planted: 2, harvested: 1, built: 3 }, savedAt: 1000,
+      b: [
+        [1, 'townhall', TOWNHALL_X, TOWNHALL_Y, 0, 50, 0, 0],
+        [2, 'cottage', TOWNHALL_X + 4, TOWNHALL_Y, 0, 60, 0, 0],
+        [3, 'field', TOWNHALL_X + 4, TOWNHALL_Y + 3, 0, 50, 'wheat', 480],
+      ],
+    };
+    const loaded = deserialize(JSON.parse(JSON.stringify(old)))!;
+    expect(loaded).not.toBeNull();
+    expect(loaded.buildings).toHaveLength(3);
+    expect(loaded.stats).toEqual({ planted: 2, harvested: 1, built: 3, upgraded: 0, collected: 0 });
+    expect(loaded.byId.get(3)!.crop).toEqual({ kind: 'wheat', plantedAt: 480 });
+    // The old save can then gain a pen, which starts a batch at the current time.
+    loaded.coins = 5000;
+    const coop = placeBuilding(loaded, 'coop', TOWNHALL_X - 4, TOWNHALL_Y)!;
+    expect(coop.batchStart).toBe(500);
+    // A pen entry without a batch start (hand-edited or truncated) begins a fresh batch.
+    const short = deserialize({ ...old, b: [...old.b, [9, 'coop', TOWNHALL_X - 4, TOWNHALL_Y, 0, 50, 0, 0]] })!;
+    expect(short.byId.get(9)!.batchStart).toBe(500);
+    expect(produceReady(short, short.byId.get(9)!)).toBe(false);
+  });
+
+  it('has goals for building a coop and collecting from animals', () => {
+    const state = farm();
+    state.quest = QUESTS.findIndex((q) => q.text === 'Build a chicken coop');
+    expect(state.quest).toBeGreaterThan(0);
+    expect(QUESTS[state.quest]!.progress(state)).toEqual([0, 1]);
+    const coop = placeBuilding(state, 'coop', ...spot(4, 0))!;
+    expect(QUESTS[state.quest]!.progress(state)).toEqual([1, 1]);
+
+    const collect = QUESTS.findIndex((q) => q.text === 'Collect from your animals 5 times');
+    expect(collect).toBeGreaterThan(state.quest);
+    state.quest = collect;
+    for (let i = 0; i < 5; i++) {
+      run(state, BUILDINGS.coop.produce!.seconds + 0.5);
+      expect(collectProduce(state, coop.id)).not.toBeNull();
+    }
+    expect(QUESTS[collect]!.progress(state)).toEqual([5, 5]);
   });
 });
 

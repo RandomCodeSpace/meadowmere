@@ -6,7 +6,7 @@ import {
 } from './defs';
 import { VISITABLE, removeCitizenOf, spawnCitizen, stepCitizens } from './citizens';
 import { checkQuests } from './quests';
-import { cropStage, refreshCapacity, type Building, type GameState, type Needs } from './state';
+import { cropStage, produceReady, refreshCapacity, type Building, type GameState, type Needs } from './state';
 
 const clamp01 = (v: number): number => (v < 0 ? 0 : v > 1 ? 1 : v);
 
@@ -189,6 +189,8 @@ export interface AwaySummary {
   goalCoins: number;
   /** Levels gained while away. */
   levels: number;
+  /** Pens of animals with something to collect. */
+  pens: number;
 }
 
 /**
@@ -225,8 +227,10 @@ export function fastForward(state: GameState, seconds: number): AwaySummary {
 
   let ripe = 0;
   for (const b of state.buildings) if (cropStage(state, b) === 3) ripe++;
+  let pens = 0;
+  for (const b of state.buildings) if (produceReady(state, b)) pens++;
   return {
     seconds: total, coins: state.coins - coins - goalCoins, villagers: state.population - villagers, ripe,
-    goals, goalCoins, levels: state.level - level,
+    goals, goalCoins, levels: state.level - level, pens,
   };
 }

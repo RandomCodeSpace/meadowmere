@@ -4,7 +4,8 @@
 
 import * as THREE from 'three';
 import { BUILDINGS, MAP_H, MAP_W, NEED_ORDER, NEED_INFO, NEED_WEIGHTS, TUNIC_COLORS, CROPS, type BuildingKind, type CropKind, type NeedKind } from '../sim/defs';
-import { cropStage, hash2, tileIndex, type Building, type Citizen, type GameState } from '../sim/state';
+import { cropStage, hash2, produceReady, tileIndex, type Building, type Citizen, type GameState } from '../sim/state';
+import { Herd } from './animals';
 import { Particles, Water } from './effects';
 import { GroundCover, cornerIndex, grassColors } from './ground';
 import { InstancePool } from './instances';
@@ -46,6 +47,12 @@ const CROP_COLORS: Record<CropKind, [number, number]> = {
 const CROP_MODELS = Object.fromEntries(
   (Object.keys(CROPS) as CropKind[]).map((kind) => [kind, [`${kind}_mid`, `${kind}_ripe`]]),
 ) as Record<CropKind, [string, string]>;
+/** Colours of the bits that fly out of a pen when it is collected (sRGB hex): the product, then a second shade. */
+const PRODUCT_COLORS: Partial<Record<BuildingKind, [number, number]>> = {
+  coop: [0xf7ecd6, 0xd9a86a],
+  sheep_pen: [0xfbf8f1, 0xe3d9c6],
+  cow_pen: [0xffffff, 0xcfe4f2],
+};
 const DUST_COLOR = 0xe9dcbb;
 const SPARKLE_COLOR = 0xfff7c9;
 
@@ -289,6 +296,11 @@ export class GameRenderer {
   private fields: Building[] = [];
   private homes: Building[] = [];
   private windmills: Building[] = [];
+  /** Buildings with animals in them. */
+  private pens: Building[] = [];
+  private herd: Herd;
+  private productColors = new Map<BuildingKind, [THREE.Color, THREE.Color]>();
+  visibleAnimals = 0;
   private lastRev = -1;
   private lastPaths = 0;
   private lastState: GameState | null = null;
@@ -361,6 +373,7 @@ export class GameRenderer {
     this.scene.add(this.grid);
 
     this.crowd = new Crowd(this.scene, models, this.material);
+    this.herd = new Herd(this.scene, models, this.material);
     this.water = new Water(this.scene);
     this.ground = new GroundCover(this.scene, this.material);
 
@@ -373,6 +386,12 @@ export class GameRenderer {
     }
     for (const need of NEED_ORDER) this.icons.set(need, new IconLayer(this.scene, NEED_INFO[need].emoji, '#ffffff'));
     for (const crop of Object.values(CROPS)) this.icons.set(crop.kind, new IconLayer(this.scene, crop.emoji, '#fff3c4'));
+    for (const def of Object.values(BUILDINGS)) {
+      if (!def.produce) continue;
+      this.icons.set(def.kind, new IconLayer(this.scene, def.produce.emoji, '#fff3c4'));
+      const colors = PRODUCT_COLORS[def.kind] ?? [SPARKLE_COLOR, DUST_COLOR];
+      this.productColors.set(def.kind, [srgb(colors[0]), srgb(colors[1])]);
+    }
 
     this.ghostMesh = new THREE.Mesh(models.get('cottage'), this.ghostMaterial);
     this.ghostMesh.visible = false;
@@ -598,6 +617,7 @@ export class GameRenderer {
     this.fields.length = 0;
     this.homes.length = 0;
     this.windmills.length = 0;
+    this.pens.length = 0;
     let paths = 0;
     for (const b of state.buildings) {
       const def = BUILDINGS[b.kind];
@@ -606,6 +626,7 @@ export class GameRenderer {
       if (b.kind === 'field') this.fields.push(b);
       if (def.housing) this.homes.push(b);
       if (b.kind === 'windmill') this.windmills.push(b);
+      if (def.produce) this.pens.push(b);
       if (def.flat) continue;
       const drawn = this.drawn.get(b.id);
       if (drawn) {
@@ -696,6 +717,13 @@ export class GameRenderer {
       if (!field.crop || cropStage(state, field) !== 3) continue;
       const bob = Math.sin(time * 3 + field.id) * 0.08;
       this.icons.get(field.crop.kind)!.push(field.x + 1, 1.25 + bob, field.y + 1, size, this.iconFacing);
+    }
+
+    for (const pen of this.pens) {
+      if (!produceReady(state, pen)) continue;
+      const def = BUILDINGS[pen.kind];
+      const bob = Math.sin(time * 3 + pen.id) * 0.08;
+      this.icons.get(pen.kind)!.push(pen.x + def.w / 2, 1.35 + bob, pen.y + def.h / 2, size, this.iconFacing);
     }
 
     for (const home of this.homes) {
@@ -792,6 +820,29 @@ export class GameRenderer {
     }
   }
 
+  /** Bits of the product and a few sparkles flying out of a pen centred at (x, y) when it is collected. */
+  collectBurst(x: number, y: number, kind: BuildingKind): void {
+    const colors = this.productColors.get(kind);
+    if (!colors) return;
+    for (let i = 0; i < 10; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const speed = 0.6 + Math.random() * 1.2;
+      this.particles.spawn(
+        x + Math.cos(angle) * 0.35, 0.35 + Math.random() * 0.3, y + Math.sin(angle) * 0.35,
+        Math.cos(angle) * speed, 2.4 + Math.random() * 1.6, Math.sin(angle) * speed,
+        0.6 + Math.random() * 0.3, 0.12 + Math.random() * 0.08, 1, colors[i % 3 === 2 ? 1 : 0],
+      );
+    }
+    for (let i = 0; i < 6; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      this.particles.spawn(
+        x + Math.cos(angle) * 0.6, 0.5 + Math.random() * 0.5, y + Math.sin(angle) * 0.6,
+        Math.cos(angle) * 0.5, 1.2 + Math.random() * 0.8, Math.sin(angle) * 0.5,
+        0.5 + Math.random() * 0.3, 0.1 + Math.random() * 0.06, 0.1, this.sparkleColor,
+      );
+    }
+  }
+
   /** A ring of dust puffs around a footprint of `w` by `h` tiles centred at (x, y). */
   dustBurst(x: number, y: number, w: number, h: number): void {
     const count = Math.min(18, 6 + Math.round((w + h) * 2));
@@ -819,6 +870,7 @@ export class GameRenderer {
     this.water.update(time);
     this.particles.update(dt);
     this.visibleCitizens = this.crowd.update(state.citizens, alpha, time, dt);
+    this.visibleAnimals = this.herd.update(this.pens, time);
     this.updateIcons(state, time);
     this.updateOverlays(time);
     if (this.shadowsDirty && this.quality.shadows) {

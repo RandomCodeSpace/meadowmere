@@ -7,8 +7,11 @@ import { emptyState, insertBuilding, type GameState, type Stats } from './state'
 
 export const SAVE_VERSION = 1;
 
-/** [id, kind, x, y, residents, happiness, crop kind or 0, planted-at time] */
-type SavedBuilding = [number, BuildingKind, number, number, number, number, CropKind | 0, number];
+/**
+ * [id, kind, x, y, residents, happiness, crop kind or 0, planted-at time, batch start]
+ * The batch start (pens only) was added later; older saves stop after the planted-at time.
+ */
+type SavedBuilding = [number, BuildingKind, number, number, number, number, CropKind | 0, number, number?];
 
 export interface SaveData {
   v: number;
@@ -44,7 +47,8 @@ export function serialize(state: GameState, now: number): SaveData {
     b: state.buildings.map((b) => [
       b.id, b.kind, b.x, b.y, b.residents, Math.round(b.happiness),
       b.crop ? b.crop.kind : 0, b.crop ? b.crop.plantedAt : 0,
-    ]),
+      ...(BUILDINGS[b.kind].produce ? [b.batchStart] : []),
+    ] as SavedBuilding),
   };
 }
 
@@ -62,7 +66,7 @@ export function deserialize(data: unknown): GameState | null {
   state.xp = d.xp ?? 0;
   state.level = d.level ?? 1;
   state.quest = d.quest ?? 0;
-  state.stats = { planted: 0, harvested: 0, built: 0, upgraded: 0, ...d.stats };
+  state.stats = { planted: 0, harvested: 0, built: 0, upgraded: 0, collected: 0, ...d.stats };
 
   let maxId = 0;
   for (const entry of d.b) {
@@ -72,6 +76,9 @@ export function deserialize(data: unknown): GameState | null {
     b.residents = residents;
     b.happiness = happiness;
     if (cropKind && cropKind in CROPS) b.crop = { kind: cropKind, plantedAt };
+    // A pen saved without a batch start begins a fresh batch.
+    const batchStart = entry[8];
+    if (typeof batchStart === 'number' && Number.isFinite(batchStart)) b.batchStart = batchStart;
     maxId = Math.max(maxId, id);
   }
   state.nextId = Math.max(d.nextId ?? 1, maxId + 1);

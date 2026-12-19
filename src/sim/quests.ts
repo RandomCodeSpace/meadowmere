@@ -40,7 +40,9 @@ export const QUESTS: Quest[] = [
   { text: 'Harvest 10 crops', reward: 80, progress: (s) => [Math.min(s.stats.harvested, 10), 10] },
   { text: 'Grow to 8 villagers', reward: 120, progress: (s) => [Math.min(s.population, 8), 8] },
   { text: 'Open a market', reward: 150, progress: (s) => [count(s, 'market'), 1] },
+  { text: 'Build a chicken coop', reward: 120, progress: (s) => [count(s, 'coop'), 1] },
   { text: 'Have 4 fields growing', reward: 120, progress: (s) => [Math.min(growing(s), 4), 4] },
+  { text: 'Collect from your animals 5 times', reward: 150, progress: (s) => [Math.min(s.stats.collected, 5), 5] },
   {
     text: 'Reach 80% happiness with 12 villagers', reward: 300,
     progress: (s) => [s.population >= 12 ? Math.min(Math.round(s.happiness), 80) : 0, 80],
