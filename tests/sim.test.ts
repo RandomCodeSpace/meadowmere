@@ -480,7 +480,7 @@ describe('time away', () => {
     // The next goal is "Welcome 4 villagers"; put the player just short of a level.
     expect(QUESTS[state.quest]!.text).toBe('Welcome 4 villagers');
     state.level = 2;
-    state.xp = 55;
+    state.xp = 95;
     state.events.length = 0;
     const coins = state.coins;
 

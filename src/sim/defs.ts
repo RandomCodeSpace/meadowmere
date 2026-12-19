@@ -13,7 +13,7 @@ export const BASE_STORAGE = 150;
 /** One villager eats one food every this many seconds. */
 export const EAT_SECONDS = 30;
 /** Coins per villager per second at 100% happiness multiplier 1. */
-export const TAX_RATE = 0.08;
+export const TAX_RATE = 0.04;
 /** Surplus food beyond storage is sold for this many coins each. */
 export const SURPLUS_PRICE = 0.5;
 /** Fraction of the build cost returned when a building is removed. */
@@ -100,12 +100,12 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
     desc: 'Home for 4 villagers. They move in when the home is a happy one.',
   },
   cottage_2: {
-    kind: 'cottage_2', name: 'Timber House', emoji: '🏠', w: 2, h: 2, cost: 400, level: 3,
+    kind: 'cottage_2', name: 'Timber House', emoji: '🏠', w: 2, h: 2, cost: 240, level: 3,
     category: null, xp: 20, housing: 6, upgradeTo: 'cottage_3',
     desc: 'A cottage with a second storey. Home for 6 villagers.',
   },
   cottage_3: {
-    kind: 'cottage_3', name: 'Grand House', emoji: '🏘️', w: 2, h: 2, cost: 1000, level: 6,
+    kind: 'cottage_3', name: 'Grand House', emoji: '🏘️', w: 2, h: 2, cost: 480, level: 6,
     category: null, xp: 40, housing: 9,
     desc: 'The finest home in the valley. Home for 9 villagers.',
   },
@@ -125,21 +125,21 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
     desc: 'Every harvest gives 25% more food (two windmills give 50%, the most). Work for 3 villagers.',
   },
   coop: {
-    kind: 'coop', name: 'Chicken Coop', emoji: '🐔', w: 2, h: 2, cost: 220, level: 2,
-    category: 'farm', xp: 18, jobs: 1,
-    produce: { animal: 'chicken', count: 3, name: 'Eggs', emoji: '🥚', seconds: 90, food: 12, coins: 10, xp: 3 },
+    kind: 'coop', name: 'Chicken Coop', emoji: '🐔', w: 2, h: 2, cost: 160, level: 2,
+    category: 'farm', xp: 18, jobs: 2,
+    produce: { animal: 'chicken', count: 3, name: 'Eggs', emoji: '🥚', seconds: 90, food: 14, coins: 12, xp: 4 },
     desc: 'A few hens who lay eggs. Tap the coop when they are ready.',
   },
   sheep_pen: {
-    kind: 'sheep_pen', name: 'Sheep Pen', emoji: '🐑', w: 3, h: 3, cost: 480, level: 4,
-    category: 'farm', xp: 35, jobs: 2,
-    produce: { animal: 'sheep', count: 3, name: 'Wool', emoji: '🧶', seconds: 300, food: 0, coins: 70, xp: 8 },
+    kind: 'sheep_pen', name: 'Sheep Pen', emoji: '🐑', w: 3, h: 3, cost: 360, level: 4,
+    category: 'farm', xp: 35, jobs: 3,
+    produce: { animal: 'sheep', count: 3, name: 'Wool', emoji: '🧶', seconds: 300, food: 0, coins: 85, xp: 12 },
     desc: 'Sheep whose wool sells for a good price.',
   },
   cow_pen: {
-    kind: 'cow_pen', name: 'Cow Pen', emoji: '🐄', w: 3, h: 3, cost: 750, level: 6,
-    category: 'farm', xp: 55, jobs: 2,
-    produce: { animal: 'cow', count: 2, name: 'Milk', emoji: '🥛', seconds: 200, food: 45, coins: 30, xp: 7 },
+    kind: 'cow_pen', name: 'Cow Pen', emoji: '🐄', w: 3, h: 3, cost: 550, level: 6,
+    category: 'farm', xp: 55, jobs: 4,
+    produce: { animal: 'cow', count: 2, name: 'Milk', emoji: '🥛', seconds: 240, food: 60, coins: 45, xp: 14 },
     desc: 'Cows give milk: plenty of food and some coins.',
   },
   well: {
@@ -173,12 +173,12 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
     desc: 'Small and cheap. Brightens the homes right beside it.',
   },
   tree_birch: {
-    kind: 'tree_birch', name: 'Birch Tree', emoji: '🌳', w: 1, h: 1, cost: 18, level: 2,
+    kind: 'tree_birch', name: 'Birch Tree', emoji: '🌳', w: 1, h: 1, cost: 15, level: 2,
     category: 'decor', xp: 1, beauty: 1, beautyRadius: 3, paint: true,
     desc: 'Slim and pale, pretty along a path.',
   },
   bench: {
-    kind: 'bench', name: 'Bench', emoji: '🪑', w: 1, h: 1, cost: 35, level: 2,
+    kind: 'bench', name: 'Bench', emoji: '🪑', w: 1, h: 1, cost: 30, level: 2,
     category: 'decor', xp: 2, beauty: 2, beautyRadius: 3,
     desc: 'Somewhere to sit. Villagers like to stop here.',
   },
@@ -193,7 +193,7 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
     desc: 'Drag to grow a tidy green wall.',
   },
   haystack: {
-    kind: 'haystack', name: 'Haystack', emoji: '🌾', w: 1, h: 1, cost: 25, level: 3,
+    kind: 'haystack', name: 'Haystack', emoji: '🌾', w: 1, h: 1, cost: 15, level: 3,
     category: 'decor', xp: 1, beauty: 1, beautyRadius: 3,
     desc: 'Golden bales that make a farm look busy.',
   },
@@ -203,8 +203,8 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
     desc: 'A warm light that reaches a little further than flowers do.',
   },
   tree_apple: {
-    kind: 'tree_apple', name: 'Apple Tree', emoji: '🍎', w: 1, h: 1, cost: 40, level: 4,
-    category: 'decor', xp: 2, beauty: 2, beautyRadius: 3, paint: true,
+    kind: 'tree_apple', name: 'Apple Tree', emoji: '🍎', w: 1, h: 1, cost: 45, level: 4,
+    category: 'decor', xp: 2, beauty: 3, beautyRadius: 3, paint: true,
     desc: 'Heavy with red apples.',
   },
   statue: {
@@ -213,7 +213,7 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
     desc: 'A proud landmark. The biggest comfort boost there is.',
   },
   flowerbed: {
-    kind: 'flowerbed', name: 'Flower Bed', emoji: '🌷', w: 1, h: 1, cost: 20, level: 2,
+    kind: 'flowerbed', name: 'Flower Bed', emoji: '🌷', w: 1, h: 1, cost: 30, level: 2,
     category: 'decor', xp: 2, beauty: 2, beautyRadius: 3, paint: true,
     desc: 'Bright flowers. Good comfort for the price.',
   },
@@ -262,16 +262,16 @@ export interface CropDef {
 }
 
 export const CROPS: Record<CropKind, CropDef> = {
-  wheat: { kind: 'wheat', name: 'Wheat', emoji: '🌾', growTime: 30, cost: 4, food: 10, coins: 6, xp: 2, level: 1 },
-  carrot: { kind: 'carrot', name: 'Carrots', emoji: '🥕', growTime: 75, cost: 8, food: 22, coins: 14, xp: 4, level: 2 },
-  corn: { kind: 'corn', name: 'Corn', emoji: '🌽', growTime: 180, cost: 15, food: 50, coins: 34, xp: 8, level: 3 },
-  pumpkin: { kind: 'pumpkin', name: 'Pumpkins', emoji: '🎃', growTime: 420, cost: 30, food: 110, coins: 90, xp: 16, level: 5 },
+  wheat: { kind: 'wheat', name: 'Wheat', emoji: '🌾', growTime: 30, cost: 4, food: 10, coins: 8, xp: 2, level: 1 },
+  carrot: { kind: 'carrot', name: 'Carrots', emoji: '🥕', growTime: 90, cost: 8, food: 26, coins: 18, xp: 5, level: 2 },
+  corn: { kind: 'corn', name: 'Corn', emoji: '🌽', growTime: 300, cost: 15, food: 66, coins: 42, xp: 12, level: 3 },
+  pumpkin: { kind: 'pumpkin', name: 'Pumpkins', emoji: '🎃', growTime: 1800, cost: 30, food: 180, coins: 130, xp: 30, level: 5 },
 };
 
 export const CROP_ORDER: CropKind[] = ['wheat', 'carrot', 'corn', 'pumpkin'];
 
 /** XP needed to reach each level; index 0 is level 1. */
-export const LEVEL_XP = [0, 20, 60, 140, 280, 500, 800, 1200, 1700, 2300];
+export const LEVEL_XP = [0, 30, 100, 260, 600, 1200, 2200, 3600, 5500, 8000];
 export const MAX_LEVEL = LEVEL_XP.length;
 
 /** Share of a home's happiness that each need is worth. Sums to 100. */
