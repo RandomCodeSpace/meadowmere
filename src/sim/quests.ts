@@ -1,6 +1,6 @@
 // A short chain of goals that teaches the game and gives the player direction.
 
-import type { BuildingKind } from './defs';
+import { BUILDINGS, type BuildingKind } from './defs';
 import { addXp, type GameState } from './state';
 
 export interface Quest {
@@ -16,6 +16,13 @@ function count(state: GameState, ...kinds: BuildingKind[]): number {
   return n;
 }
 
+/** Homes of any size. */
+function homes(state: GameState): number {
+  let n = 0;
+  for (const b of state.buildings) if (BUILDINGS[b.kind].housing) n++;
+  return n;
+}
+
 /** Fields with a crop in them, ripe or not. */
 function growing(state: GameState): number {
   let n = 0;
@@ -24,7 +31,7 @@ function growing(state: GameState): number {
 }
 
 export const QUESTS: Quest[] = [
-  { text: 'Build a cottage', reward: 40, progress: (s) => [count(s, 'cottage'), 1] },
+  { text: 'Build a cottage', reward: 40, progress: (s) => [Math.min(homes(s), 1), 1] },
   { text: 'Dig a well near the cottage', reward: 40, progress: (s) => [count(s, 'well'), 1] },
   { text: 'Lay out a field', reward: 30, progress: (s) => [count(s, 'field'), 1] },
   { text: 'Plant wheat in the field', reward: 20, progress: (s) => [Math.min(s.stats.planted, 1), 1] },
@@ -39,6 +46,7 @@ export const QUESTS: Quest[] = [
     progress: (s) => [s.population >= 12 ? Math.min(Math.round(s.happiness), 80) : 0, 80],
   },
   { text: 'Build a barn', reward: 200, progress: (s) => [count(s, 'barn'), 1] },
+  { text: 'Upgrade a cottage', reward: 250, progress: (s) => [Math.min(s.stats.upgraded, 1), 1] },
   { text: 'Grow to 24 villagers', reward: 350, progress: (s) => [Math.min(s.population, 24), 24] },
   { text: 'Build a windmill', reward: 300, progress: (s) => [count(s, 'windmill'), 1] },
   { text: 'Harvest 60 crops', reward: 400, progress: (s) => [Math.min(s.stats.harvested, 60), 60] },

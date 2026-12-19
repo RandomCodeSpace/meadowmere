@@ -62,7 +62,7 @@ export function deserialize(data: unknown): GameState | null {
   state.xp = d.xp ?? 0;
   state.level = d.level ?? 1;
   state.quest = d.quest ?? 0;
-  state.stats = { planted: 0, harvested: 0, built: 0, ...d.stats };
+  state.stats = { planted: 0, harvested: 0, built: 0, upgraded: 0, ...d.stats };
 
   let maxId = 0;
   for (const entry of d.b) {

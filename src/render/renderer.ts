@@ -22,7 +22,9 @@ const SUN_FROM = new THREE.Vector3(-0.45, 1.0, 0.55).normalize();
 export const MIN_SPAN = 5;
 export const MAX_SPAN = 38;
 
-const NATURE: ReadonlySet<BuildingKind> = new Set<BuildingKind>(['tree_oak', 'tree_pine', 'rock', 'flowerbed']);
+const NATURE: ReadonlySet<BuildingKind> = new Set<BuildingKind>([
+  'tree_oak', 'tree_pine', 'tree_birch', 'tree_apple', 'bush', 'rock', 'flowerbed', 'haystack',
+]);
 /** Where the windmill's blades attach, relative to the building centre (y is up). */
 const WINDMILL_HUB = new THREE.Vector3(0, 1.85, 0.7);
 const CITIZEN_SCALE = 1.25;
@@ -593,9 +595,17 @@ export class GameRenderer {
       if (b.kind === 'field') this.fields.push(b);
       if (def.housing) this.homes.push(b);
       if (b.kind === 'windmill') this.windmills.push(b);
-      if (def.flat || this.drawn.has(b.id)) continue;
+      if (def.flat) continue;
+      const drawn = this.drawn.get(b.id);
+      if (drawn) {
+        if (drawn.key === b.kind) continue;
+        // The building was improved into another kind: swap its model.
+        this.pool(drawn.key).remove(b.id);
+        drawn.key = b.kind;
+      } else {
+        this.drawn.set(b.id, { key: b.kind, cropKey: null, cropSeen: !loading });
+      }
       this.pool(b.kind).add(b.id, this.placeMatrix(b));
-      this.drawn.set(b.id, { key: b.kind, cropKey: null, cropSeen: !loading });
       if (!loading) this.pops.push({ building: b, crop: false, start: this.clock });
     }
 
@@ -689,7 +699,9 @@ export class GameRenderer {
       }
       if (!worst) continue;
       const bob = Math.sin(time * 2.2 + home.id) * 0.06;
-      this.icons.get(worst)!.push(home.x + 1, 2.35 + bob, home.y + 1, size * 1.1, this.iconFacing);
+      // Taller homes carry the icon higher, clear of the roof.
+      const top = this.models.get(home.kind).boundingBox?.max.y ?? 1.9;
+      this.icons.get(worst)!.push(home.x + 1, top + 0.45 + bob, home.y + 1, size * 1.1, this.iconFacing);
     }
     for (const layer of this.icons.values()) layer.end();
   }

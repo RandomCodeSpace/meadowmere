@@ -11,7 +11,7 @@ import { deserialize, serialize } from './sim/save';
 import { fastForward, step, type AwaySummary } from './sim/sim';
 import {
   TOWNHALL_X, TOWNHALL_Y, buildingAt, centreOf, cropStage, harvestCrop, newGame, placeBuilding,
-  placementError, plantCrop, plantError, removeBuilding,
+  placementError, plantCrop, plantError, removeBuilding, upgradeBuilding,
   type Building, type GameState, type PlaceError,
 } from './sim/state';
 import { DEFAULT_SETTINGS, Hud, type Settings, type Sharpness, type Tool } from './ui/hud';
@@ -105,6 +105,7 @@ class Game {
         if (this.plant(this.state.byId.get(id) ?? null, crop, 0)) this.setTool({ type: 'seed', crop });
       },
       remove: (id) => this.remove(this.state.byId.get(id) ?? null),
+      upgrade: (id) => this.upgrade(this.state.byId.get(id) ?? null),
       settings: (settings) => this.applySettings(settings),
       stress: (on) => setStressWalkers(this.state, on ? STRESS_WALKERS : 0),
       reset: () => this.reset(),
@@ -301,6 +302,17 @@ class Game {
     plantCrop(this.state, b.id, crop);
     this.audio.play('plant', { pitch: 1 + Math.min(run, 10) * 0.05 });
     return true;
+  }
+
+  private upgrade(b: Building | null): void {
+    const price = b ? upgradeBuilding(this.state, b.id) : null;
+    if (!b || price === null) return;
+    const def = BUILDINGS[b.kind];
+    const c = centreOf(b);
+    this.audio.play('place', { pitch: 1.2 });
+    this.renderer.dustBurst(c.x, c.y, def.w, def.h);
+    this.float(c.x, c.y, 1.6, `−${price} 🪙`);
+    this.hud.toast(`⬆️ ${def.name}: room for ${def.housing} villagers`, 'good');
   }
 
   private remove(b: Building | null): void {
@@ -538,17 +550,22 @@ function registerServiceWorker(game: Game): void {
   });
   sw.register('./sw.js').then((registration) => {
     const offer = (worker: ServiceWorker | null): void => {
-      if (!worker || !sw.controller) return;
+      if (!worker) return;
       game.offerUpdate(() => {
         accepted = true;
         worker.postMessage('skip-waiting');
       });
     };
-    offer(registration.waiting);
+    // A copy that finished downloading earlier and is waiting behind the one in use.
+    if (registration.active) offer(registration.waiting);
     registration.addEventListener('updatefound', () => {
       const worker = registration.installing;
+      // It is an update only if a copy was already in use when this one
+      // arrived. Asking later is too late: the very first copy can take over
+      // the page before its 'installed' event is handled.
+      const update = !!registration.active;
       worker?.addEventListener('statechange', () => {
-        if (worker.state === 'installed') offer(worker);
+        if (update && worker.state === 'installed') offer(worker);
       });
     });
   }).catch(() => undefined);

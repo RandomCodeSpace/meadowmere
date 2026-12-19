@@ -7,7 +7,8 @@ import { deserialize, serialize } from '../src/sim/save';
 import { fastForward, happinessTarget, recompute, step } from '../src/sim/sim';
 import {
   TOWNHALL_X, TOWNHALL_Y, buildingAt, cropStage, emptyState, harvestCrop, insertBuilding, newGame,
-  placeBuilding, placementError, plantCrop, removeBuilding, tileIndex, type GameState,
+  placeBuilding, placementError, plantCrop, removeBuilding, tileIndex, upgradeBuilding, upgradeError, upgradePrice,
+  type GameState,
 } from '../src/sim/state';
 
 const SEED = 1234;
@@ -30,7 +31,8 @@ describe('new game', () => {
   it('starts with a town hall, wild trees, water, and a clearing to build in', () => {
     const state = newGame(SEED);
     expect(state.buildings.filter((b) => b.kind === 'townhall')).toHaveLength(1);
-    const trees = state.buildings.filter((b) => b.kind === 'tree_oak' || b.kind === 'tree_pine').length;
+    const trees = state.buildings.filter((b) => b.kind.startsWith('tree_')).length;
+    expect(state.buildings.some((b) => b.kind === 'tree_birch')).toBe(true);
     expect(trees).toBeGreaterThan(80);
     expect(trees).toBeLessThan(500);
     expect(state.water.reduce((n, w) => n + w, 0)).toBeGreaterThan(40);
@@ -82,6 +84,70 @@ describe('placing and removing', () => {
     const hall = state.buildings.find((b) => b.kind === 'townhall')!;
     expect(removeBuilding(state, hall.id)).toBeNull();
     expect(state.byId.has(hall.id)).toBe(true);
+  });
+});
+
+describe('improving homes', () => {
+  it('turns a cottage into a bigger home in place, keeping its villagers', () => {
+    const state = newGame(SEED);
+    state.coins = 5000;
+    state.food = 150;
+    const cottage = placeBuilding(state, 'cottage', ...spot(4, 0))!;
+    placeBuilding(state, 'well', ...spot(6, 1));
+    run(state, 120);
+    const residents = cottage.residents;
+    expect(residents).toBeGreaterThan(0);
+
+    // Locked until the level is reached.
+    expect(state.level).toBeLessThan(BUILDINGS.cottage_2.level);
+    expect(upgradeError(state, cottage)).toBe('level');
+    expect(upgradeBuilding(state, cottage.id)).toBeNull();
+
+    state.level = BUILDINGS.cottage_2.level;
+    const price = upgradePrice('cottage')!;
+    expect(price).toBe(BUILDINGS.cottage_2.cost - BUILDINGS.cottage.cost);
+    const coins = state.coins;
+    const rev = state.rev;
+    expect(upgradeBuilding(state, cottage.id)).toBe(price);
+    expect(state.coins).toBe(coins - price);
+    expect(cottage.kind).toBe('cottage_2');
+    expect(cottage.residents).toBe(residents);
+    expect(state.housing).toBe(BUILDINGS.cottage_2.housing);
+    expect(state.rev).toBeGreaterThan(rev);
+    expect(state.stats.upgraded).toBe(1);
+    expect(buildingAt(state, cottage.x + 1, cottage.y + 1)).toBe(cottage);
+
+    // More villagers move into the extra room.
+    run(state, 120);
+    expect(cottage.residents).toBeGreaterThan(residents);
+    expect(state.citizens.filter((c) => c.home === cottage.id)).toHaveLength(cottage.residents);
+  });
+
+  it('stops at the top, refuses without coins, refunds half the full value, and survives a save', () => {
+    const state = newGame(SEED);
+    state.level = 10;
+    state.coins = BUILDINGS.cottage.cost + upgradePrice('cottage')!;
+    const cottage = placeBuilding(state, 'cottage', ...spot(4, 0))!;
+    expect(upgradeBuilding(state, cottage.id)).not.toBeNull();
+    expect(upgradeError(state, cottage)).toBe('coins');
+    state.coins = 5000;
+    expect(upgradeBuilding(state, cottage.id)).not.toBeNull();
+    expect(cottage.kind).toBe('cottage_3');
+    expect(upgradeError(state, cottage)).toBe('top');
+    expect(upgradePrice('cottage_3')).toBeNull();
+
+    const loaded = deserialize(JSON.parse(JSON.stringify(serialize(state, 1))))!;
+    expect(loaded.byId.get(cottage.id)!.kind).toBe('cottage_3');
+    expect(loaded.housing).toBe(BUILDINGS.cottage_3.housing);
+    expect(loaded.stats.upgraded).toBe(2);
+
+    expect(removeBuilding(state, cottage.id)).toBe(Math.floor(BUILDINGS.cottage_3.cost / 2));
+  });
+
+  it('only the first size can be built directly', () => {
+    expect(BUILDINGS.cottage.category).toBe('homes');
+    expect(BUILDINGS.cottage_2.category).toBeNull();
+    expect(BUILDINGS.cottage_3.category).toBeNull();
   });
 });
 

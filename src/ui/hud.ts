@@ -7,7 +7,9 @@ import {
 } from '../sim/defs';
 import { currentQuest } from '../sim/quests';
 import type { AwaySummary } from '../sim/sim';
-import { cropProgress, cropStage, xpForLevel, type Building, type GameState, type Needs } from '../sim/state';
+import {
+  cropProgress, cropStage, upgradeError, upgradePrice, xpForLevel, type Building, type GameState, type Needs,
+} from '../sim/state';
 
 export type Tool =
   | { type: 'none' }
@@ -32,6 +34,8 @@ export interface HudHandlers {
   harvest(id: number): void;
   plant(id: number, crop: CropKind): void;
   remove(id: number): void;
+  /** Improve a home into the next kind up. */
+  upgrade(id: number): void;
   settings(settings: Settings): void;
   /** Turns the 500-walker performance test on or off. */
   stress(on: boolean): void;
@@ -304,7 +308,8 @@ export class Hud {
     const def = BUILDINGS[b.kind];
     const stage = b.kind === 'field' ? cropStage(state, b) : 0;
     const armed = this.removeArmed > performance.now();
-    const key = `${b.id}|${b.crop?.kind ?? ''}|${stage === 3 ? 'ripe' : stage ? 'growing' : ''}|${state.level}|${armed}|${state.harvestBonus}`;
+    const upgrade = def.upgradeTo ? upgradeError(state, b) ?? 'ok' : '';
+    const key = `${b.id}|${b.kind}|${b.crop?.kind ?? ''}|${stage === 3 ? 'ripe' : stage ? 'growing' : ''}|${state.level}|${armed}|${state.harvestBonus}|${upgrade}`;
 
     if (key !== this.panelKey) {
       this.panelKey = key;
@@ -315,6 +320,13 @@ export class Hud {
           + `<div class="needs">${NEED_ORDER.map((need) => `<span>${NEED_INFO[need].emoji} ${NEED_INFO[need].name}</span>`
             + `<div class="bar green"><i data-dyn="need-${need}"></i></div><span class="state" data-dyn="state-${need}"></span>`).join('')}`
           + `<span class="tip" data-dyn="tip"></span></div>`;
+        if (def.upgradeTo) {
+          const next = BUILDINGS[def.upgradeTo];
+          const label = `⬆️ ${next.name} (${next.housing} 👥)`;
+          actions = upgrade === 'level'
+            ? `<button class="btn plain" disabled>${label} at level ${next.level}</button>`
+            : `<button class="btn" data-act="upgrade"${upgrade === 'coins' ? ' disabled' : ''}>${label} · 🪙 ${upgradePrice(b.kind)}</button>`;
+        }
       } else if (b.kind === 'field') {
         if (!b.crop) {
           body = '<p>Nothing planted. Pick a seed:</p>';
@@ -388,6 +400,7 @@ export class Hud {
         }
         break;
       case 'remove-confirm': this.handlers.remove(b.id); break;
+      case 'upgrade': this.handlers.upgrade(b.id); break;
     }
   }
 
