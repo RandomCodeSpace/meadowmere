@@ -1,0 +1,2116 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="FPS Probe">
+<meta name="theme-color" content="#0b0d12">
+<link rel="icon" href="data:,">
+<title>iOS Frame Rate Probe</title>
+<style>
+  :root {
+    --bg: #0b0d12;
+    --card: #131722;
+    --card-border: #232a3b;
+    --ink: #f3f6fc;
+    --muted: #98a3b8;
+    --dim: #6c778e;
+    --good: #34d399;
+    --warn: #fbbf24;
+    --bad: #f87171;
+    --accent: #38bdf8;
+    --accent-2: #a78bfa;
+    --track: #0c1018;
+    --sweep-travel: 240px;
+    --sweep-period: 1.6s;
+  }
+
+  * {
+    box-sizing: border-box;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+    font-size: 15px;
+    line-height: 1.4;
+    -webkit-text-size-adjust: 100%;
+    overscroll-behavior: none;
+    touch-action: pan-y;
+  }
+
+  body {
+    padding-top: max(14px, env(safe-area-inset-top));
+    padding-right: max(14px, env(safe-area-inset-right));
+    padding-bottom: max(28px, env(safe-area-inset-bottom));
+    padding-left: max(14px, env(safe-area-inset-left));
+  }
+
+  main {
+    max-width: 680px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  header {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 2px 2px 4px;
+  }
+
+  h1 {
+    margin: 0;
+    font-size: 20px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+  }
+
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    background: #1b2232;
+    color: var(--muted);
+    border: 1px solid var(--card-border);
+    white-space: nowrap;
+  }
+
+  .pill.live {
+    color: var(--good);
+    border-color: rgba(52, 211, 153, 0.35);
+    background: rgba(52, 211, 153, 0.08);
+  }
+
+  .pill.paused {
+    color: var(--warn);
+    border-color: rgba(251, 191, 36, 0.35);
+    background: rgba(251, 191, 36, 0.08);
+  }
+
+  section.card {
+    background: var(--card);
+    border: 1px solid var(--card-border);
+    border-radius: 14px;
+    padding: 14px;
+  }
+
+  .card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+
+  h2 {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--muted);
+  }
+
+  .big-row {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .big-num {
+    font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+    font-variant-numeric: tabular-nums;
+    font-size: 36px;
+    font-weight: 700;
+    line-height: 1.05;
+    letter-spacing: -0.02em;
+  }
+
+  .big-unit {
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--muted);
+  }
+
+  .verdict {
+    margin: 6px 0 0;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--ink);
+  }
+
+  .verdict.good { color: var(--good); }
+  .verdict.warn { color: var(--warn); }
+  .verdict.bad  { color: var(--bad); }
+
+  .stats-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 6px;
+    margin-top: 10px;
+  }
+
+  .stat {
+    background: var(--track);
+    border: 1px solid #1c2231;
+    border-radius: 8px;
+    padding: 7px 6px;
+    text-align: center;
+  }
+
+  .stat-k {
+    display: block;
+    font-size: 11px;
+    color: var(--dim);
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+  }
+
+  .stat-v {
+    display: block;
+    margin-top: 2px;
+    font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+    font-variant-numeric: tabular-nums;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--ink);
+  }
+
+  .sub-panel {
+    margin-top: 10px;
+    padding: 11px;
+    border-radius: 10px;
+    background: #0f131d;
+    border: 1px solid #1e2536;
+  }
+
+  .sub-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 6px;
+  }
+
+  .sub-title {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--ink);
+  }
+
+  .sub-num {
+    font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+    font-variant-numeric: tabular-nums;
+    font-size: 26px;
+    font-weight: 700;
+    line-height: 1.1;
+  }
+
+  .note {
+    margin: 9px 0 0;
+    font-size: 12.5px;
+    color: var(--muted);
+  }
+
+  .note strong {
+    color: var(--ink);
+    font-weight: 600;
+  }
+
+  .controls-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-top: 10px;
+  }
+
+  button {
+    appearance: none;
+    border: 1px solid var(--card-border);
+    background: #1c2333;
+    color: var(--ink);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    padding: 8px 12px;
+    border-radius: 9px;
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+
+  button:active {
+    transform: scale(0.98);
+  }
+
+  button.primary {
+    background: #0ea5e9;
+    border-color: #38bdf8;
+    color: #06131f;
+  }
+
+  button.toggle-on {
+    border-color: rgba(52, 211, 153, 0.5);
+    background: rgba(52, 211, 153, 0.14);
+    color: var(--good);
+  }
+
+  .mini-canvas-wrap {
+    margin-top: 8px;
+    height: 16px;
+    border-radius: 5px;
+    overflow: hidden;
+    background: var(--track);
+    border: 1px solid #1c2231;
+  }
+
+  .mini-canvas-wrap canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+
+  /* Visual comparison tracks */
+  .compare-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-top: 6px;
+  }
+
+  .track-block {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .track-label {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--muted);
+  }
+
+  .dot {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    margin-right: 6px;
+    vertical-align: middle;
+  }
+
+  .track {
+    position: relative;
+    width: 100%;
+    height: 44px;
+    border-radius: 9px;
+    background: var(--track);
+    border: 1px solid #1f2738;
+    overflow: hidden;
+  }
+
+  .track canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+
+  .css-bar {
+    position: absolute;
+    top: 6px;
+    bottom: 6px;
+    left: 0;
+    width: 12px;
+    border-radius: 3px;
+    background: #ffffff;
+    will-change: transform;
+    animation: sweepBar var(--sweep-period) linear infinite;
+  }
+
+  .css-bar.paused {
+    animation-play-state: paused;
+  }
+
+  @keyframes sweepBar {
+    0%   { transform: translate3d(0, 0, 0); }
+    50%  { transform: translate3d(var(--sweep-travel), 0, 0); }
+    100% { transform: translate3d(0, 0, 0); }
+  }
+
+  /* Pointer pad */
+  .pad {
+    position: relative;
+    margin-top: 10px;
+    height: 150px;
+    border-radius: 12px;
+    border: 1.5px dashed #33415c;
+    background: radial-gradient(circle at 50% 50%, #151c2c 0%, #0d111a 100%);
+    touch-action: none;
+    overscroll-behavior: none;
+    user-select: none;
+    -webkit-user-select: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+  }
+
+  .pad.active {
+    border-color: var(--accent);
+    background: radial-gradient(circle at 50% 50%, #162338 0%, #0d111a 100%);
+  }
+
+  .pad-hint {
+    font-size: 13px;
+    color: var(--muted);
+    pointer-events: none;
+    text-align: center;
+    padding: 0 12px;
+  }
+
+  .pad-dot {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 24px;
+    height: 24px;
+    margin-left: -12px;
+    margin-top: -12px;
+    border-radius: 50%;
+    background: rgba(56, 189, 248, 0.3);
+    border: 2px solid var(--accent);
+    pointer-events: none;
+    opacity: 0;
+    will-change: transform;
+  }
+
+  .pad.active .pad-dot {
+    opacity: 1;
+  }
+
+  /* Facts table */
+  .facts {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 6px;
+    margin-top: 6px;
+  }
+
+  .fact-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 10px;
+    padding: 6px 8px;
+    border-radius: 7px;
+    background: var(--track);
+    border: 1px solid #1a2030;
+    font-size: 13px;
+  }
+
+  .fact-k {
+    color: var(--muted);
+    flex-shrink: 0;
+  }
+
+  .fact-v {
+    font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12.5px;
+    color: var(--ink);
+    text-align: right;
+    word-break: break-word;
+  }
+
+  /* Export box */
+  .export-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-top: 8px;
+  }
+
+  .copy-status {
+    font-size: 12.5px;
+    color: var(--muted);
+  }
+
+  textarea.json-box {
+    width: 100%;
+    min-height: 112px;
+    margin-top: 10px;
+    padding: 10px;
+    border-radius: 9px;
+    border: 1px solid var(--card-border);
+    background: #0a0d14;
+    color: #cbd5e1;
+    font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11.5px;
+    line-height: 1.35;
+    resize: vertical;
+    -webkit-user-select: text;
+    user-select: text;
+  }
+
+  /* Invisible ProMotion 120 Hz display booster (from rida.dev technique) */
+  .promo-boost-host {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 1px;
+    height: 1px;
+    pointer-events: none;
+    z-index: -1;
+  }
+
+  .promo-boost-pacer {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 8px;
+    height: 8px;
+    overflow: scroll;
+    overscroll-behavior: none;
+    pointer-events: none;
+    scrollbar-width: none;
+  }
+
+  .promo-boost-pacer::-webkit-scrollbar {
+    display: none;
+  }
+
+  .promo-boost-pacer > div {
+    width: 1px;
+    height: 400px;
+    visibility: hidden;
+  }
+
+  .promo-boost-mark {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 1px;
+    height: 1px;
+    pointer-events: none;
+    background: rgba(255, 255, 255, 0.01);
+    animation: promoBoostMark 1s linear infinite;
+  }
+
+  @keyframes promoBoostMark {
+    to { transform: translateX(1px); }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>iOS Frame Rate Probe</h1>
+    <span id="runStatePill" class="pill live">Running</span>
+  </header>
+
+  <!-- 1. Main-thread rAF -->
+  <section class="card" aria-labelledby="sec-main-raf">
+    <div class="card-head">
+      <h2 id="sec-main-raf">1. Main-thread requestAnimationFrame</h2>
+      <span id="mainRafSamples" class="pill">0 samples</span>
+    </div>
+    <div class="big-row">
+      <span id="mainRafHz" class="big-num">--</span>
+      <span class="big-unit">Hz</span>
+    </div>
+    <p id="mainRafVerdict" class="verdict">Measuring...</p>
+    <div class="stats-grid">
+      <div class="stat"><span class="stat-k">Min</span><span id="mainRafMin" class="stat-v">--</span></div>
+      <div class="stat"><span class="stat-k">Median</span><span id="mainRafMed" class="stat-v">--</span></div>
+      <div class="stat"><span class="stat-k">p95</span><span id="mainRafP95" class="stat-v">--</span></div>
+      <div class="stat"><span class="stat-k">Max</span><span id="mainRafMax" class="stat-v">--</span></div>
+    </div>
+    <p class="note">Rolling 5-second window (intervals in ms). Standard browser rendering updates.</p>
+  </section>
+
+  <!-- 2. Worker + OffscreenCanvas + WebGL2 -->
+  <section class="card" aria-labelledby="sec-worker">
+    <div class="card-head">
+      <h2 id="sec-worker">2. Worker + OffscreenCanvas (WebGL2)</h2>
+      <span id="workerSupportPill" class="pill">Checking</span>
+    </div>
+    <p class="note" style="margin-top:0">
+      <strong>Important:</strong> Callbacks per second only measures how often the worker ran <code>gl.scissor</code> + <code>gl.clear</code>. It is not proof of frames shown on screen. Use Section 3 (or a 240 fps slow-motion recording) to judge displayed smoothness.
+    </p>
+
+    <div class="sub-panel">
+      <div class="sub-head">
+        <span class="sub-title">2a. Worker requestAnimationFrame</span>
+        <span id="wRafSamples" class="pill">0 samples</span>
+      </div>
+      <div class="big-row">
+        <span id="wRafHz" class="sub-num">--</span>
+        <span class="big-unit">callbacks/s</span>
+      </div>
+      <p id="wRafVerdict" class="verdict">Starting worker...</p>
+      <div class="stats-grid">
+        <div class="stat"><span class="stat-k">Min</span><span id="wRafMin" class="stat-v">--</span></div>
+        <div class="stat"><span class="stat-k">Median</span><span id="wRafMed" class="stat-v">--</span></div>
+        <div class="stat"><span class="stat-k">p95</span><span id="wRafP95" class="stat-v">--</span></div>
+        <div class="stat"><span class="stat-k">Max</span><span id="wRafMax" class="stat-v">--</span></div>
+      </div>
+      <div class="mini-canvas-wrap">
+        <canvas id="workerRafCanvas" aria-label="Worker requestAnimationFrame WebGL2 bar"></canvas>
+      </div>
+    </div>
+
+    <div class="sub-panel">
+      <div class="sub-head">
+        <span class="sub-title">2b. Worker timer-paced loop (write-up)</span>
+        <span id="wTimerSamples" class="pill">0 samples</span>
+      </div>
+      <div class="big-row">
+        <span id="wTimerHz" class="sub-num">--</span>
+        <span class="big-unit">callbacks/s</span>
+      </div>
+      <p id="wTimerVerdict" class="verdict">Starting worker...</p>
+      <div class="stats-grid">
+        <div class="stat"><span class="stat-k">Min</span><span id="wTimerMin" class="stat-v">--</span></div>
+        <div class="stat"><span class="stat-k">Median</span><span id="wTimerMed" class="stat-v">--</span></div>
+        <div class="stat"><span class="stat-k">p95</span><span id="wTimerP95" class="stat-v">--</span></div>
+        <div class="stat"><span class="stat-k">Max</span><span id="wTimerMax" class="stat-v">--</span></div>
+      </div>
+      <div class="controls-row">
+        <button id="boostToggleBtn" type="button" class="toggle-on">ProMotion 120 Hz boost: ON</button>
+        <button id="resetStatsBtn" type="button">Reset 5s windows</button>
+      </div>
+      <p class="note">
+        Uses <code>MessageChannel</code> + <code>setTimeout</code> phase-locked to rAF timestamps (120 Hz target, 1 ms lead for iOS timer rounding) plus an invisible smooth-scroller and 1 px GPU CSS animation to keep ProMotion at 120 Hz.
+      </p>
+    </div>
+  </section>
+
+  <!-- 3. Visual comparison -->
+  <section class="card" aria-labelledby="sec-visual">
+    <div class="card-head">
+      <h2 id="sec-visual">3. Visual smoothness comparison</h2>
+      <span class="pill">1.6 s sweep</span>
+    </div>
+    <p id="visualVerdict" class="verdict" style="margin-top:0">Compare the three bars sweeping at the same speed</p>
+    <div class="compare-stack">
+      <div class="track-block">
+        <div class="track-label">
+          <span><span class="dot" style="background:#fbbf24"></span>Main-thread rAF (2D canvas)</span>
+          <span id="cmpMainHz">-- Hz</span>
+        </div>
+        <div class="track" id="cmpMainTrack">
+          <canvas id="cmpMainCanvas"></canvas>
+        </div>
+      </div>
+      <div class="track-block">
+        <div class="track-label">
+          <span><span class="dot" style="background:#a78bfa"></span>CSS animation (compositor)</span>
+          <span>GPU transform</span>
+        </div>
+        <div class="track" id="cmpCssTrack">
+          <div id="cmpCssBar" class="css-bar"></div>
+        </div>
+      </div>
+      <div class="track-block">
+        <div class="track-label">
+          <span><span class="dot" style="background:#38bdf8"></span>Worker WebGL2 (OffscreenCanvas)</span>
+          <span id="cmpWorkerHz">-- cb/s</span>
+        </div>
+        <div class="track" id="cmpWorkerTrack">
+          <canvas id="cmpWorkerCanvas"></canvas>
+        </div>
+      </div>
+    </div>
+    <p class="note">
+      <strong>What to look for:</strong> Follow the bars with your eyes. 120 Hz motion shows half the step size, tighter spacing between afterimages, and less motion blur than 60 Hz. If the Worker WebGL2 bar looks smoother than the Main-thread rAF bar, OffscreenCanvas is bypassing the 60 Hz cap.
+    </p>
+  </section>
+
+  <!-- 4. Pointer input rate -->
+  <section class="card" aria-labelledby="sec-pointer">
+    <div class="card-head">
+      <h2 id="sec-pointer">4. Pointer input rate</h2>
+      <span id="ptrStatePill" class="pill">Idle</span>
+    </div>
+    <div class="big-row">
+      <span id="ptrRate" class="big-num">--</span>
+      <span class="big-unit">pointermove/s</span>
+    </div>
+    <p id="ptrVerdict" class="verdict">Drag a finger inside the pad below to measure input rate</p>
+    <div class="stats-grid" style="grid-template-columns: repeat(3, minmax(0, 1fr));">
+      <div class="stat"><span class="stat-k">Coalesced API</span><span id="ptrCoalescedApi" class="stat-v">--</span></div>
+      <div class="stat"><span class="stat-k">Avg coalesced</span><span id="ptrCoalescedAvg" class="stat-v">--</span></div>
+      <div class="stat"><span class="stat-k">Effective/s</span><span id="ptrEffectiveRate" class="stat-v">--</span></div>
+    </div>
+    <div id="pointerPad" class="pad" role="region" aria-label="Touch drag test pad">
+      <span id="padHint" class="pad-hint">Touch and drag continuously here</span>
+      <div id="padDot" class="pad-dot"></div>
+    </div>
+    <p class="note">Keeps the last drag result after you lift your finger so it is included when you copy JSON.</p>
+  </section>
+
+  <!-- 5. Device facts -->
+  <section class="card" aria-labelledby="sec-facts">
+    <div class="card-head">
+      <h2 id="sec-facts">5. Device facts</h2>
+      <span id="modeBadge" class="pill">--</span>
+    </div>
+    <p id="factsVerdict" class="verdict" style="margin-top:0">Detecting environment...</p>
+    <div id="factsList" class="facts"></div>
+  </section>
+
+  <!-- Export -->
+  <section class="card" aria-labelledby="sec-export">
+    <div class="card-head">
+      <h2 id="sec-export">Copy results (JSON)</h2>
+    </div>
+    <div class="export-actions">
+      <button id="copyBtn" type="button" class="primary">Copy results</button>
+      <button id="refreshJsonBtn" type="button">Refresh JSON</button>
+      <span id="copyStatus" class="copy-status"></span>
+    </div>
+    <textarea id="jsonOutput" class="json-box" readonly spellcheck="false" aria-label="Measurement results JSON"></textarea>
+  </section>
+</main>
+
+<script>
+(() => {
+  'use strict';
+
+  // Prevent iOS Safari pinch-zoom gestures while testing
+  document.addEventListener('gesturestart', (e) => e.preventDefault(), { passive: false });
+
+  const WINDOW_MS = 5000;
+  const SWEEP_PERIOD_MS = 1600;
+  const BAR_CSS_WIDTH = 12;
+
+  const $ = (id) => document.getElementById(id);
+
+  const el = {
+    runStatePill: $('runStatePill'),
+    mainRafSamples: $('mainRafSamples'),
+    mainRafHz: $('mainRafHz'),
+    mainRafVerdict: $('mainRafVerdict'),
+    mainRafMin: $('mainRafMin'),
+    mainRafMed: $('mainRafMed'),
+    mainRafP95: $('mainRafP95'),
+    mainRafMax: $('mainRafMax'),
+
+    workerSupportPill: $('workerSupportPill'),
+    wRafSamples: $('wRafSamples'),
+    wRafHz: $('wRafHz'),
+    wRafVerdict: $('wRafVerdict'),
+    wRafMin: $('wRafMin'),
+    wRafMed: $('wRafMed'),
+    wRafP95: $('wRafP95'),
+    wRafMax: $('wRafMax'),
+    workerRafCanvas: $('workerRafCanvas'),
+
+    wTimerSamples: $('wTimerSamples'),
+    wTimerHz: $('wTimerHz'),
+    wTimerVerdict: $('wTimerVerdict'),
+    wTimerMin: $('wTimerMin'),
+    wTimerMed: $('wTimerMed'),
+    wTimerP95: $('wTimerP95'),
+    wTimerMax: $('wTimerMax'),
+    boostToggleBtn: $('boostToggleBtn'),
+    resetStatsBtn: $('resetStatsBtn'),
+
+    cmpMainHz: $('cmpMainHz'),
+    cmpWorkerHz: $('cmpWorkerHz'),
+    cmpMainTrack: $('cmpMainTrack'),
+    cmpMainCanvas: $('cmpMainCanvas'),
+    cmpCssTrack: $('cmpCssTrack'),
+    cmpCssBar: $('cmpCssBar'),
+    cmpWorkerTrack: $('cmpWorkerTrack'),
+    cmpWorkerCanvas: $('cmpWorkerCanvas'),
+
+    ptrStatePill: $('ptrStatePill'),
+    ptrRate: $('ptrRate'),
+    ptrVerdict: $('ptrVerdict'),
+    ptrCoalescedApi: $('ptrCoalescedApi'),
+    ptrCoalescedAvg: $('ptrCoalescedAvg'),
+    ptrEffectiveRate: $('ptrEffectiveRate'),
+    pointerPad: $('pointerPad'),
+    padHint: $('padHint'),
+    padDot: $('padDot'),
+
+    modeBadge: $('modeBadge'),
+    factsVerdict: $('factsVerdict'),
+    factsList: $('factsList'),
+
+    copyBtn: $('copyBtn'),
+    refreshJsonBtn: $('refreshJsonBtn'),
+    copyStatus: $('copyStatus'),
+    jsonOutput: $('jsonOutput')
+  };
+
+  function round(n, digits = 2) {
+    if (typeof n !== 'number' || !Number.isFinite(n)) return null;
+    const f = Math.pow(10, digits);
+    return Math.round(n * f) / f;
+  }
+
+  function fmtMs(v) {
+    return typeof v === 'number' && Number.isFinite(v) ? v.toFixed(2) + ' ms' : '--';
+  }
+
+  function fmtHz(v) {
+    return typeof v === 'number' && Number.isFinite(v) ? v.toFixed(1) : '--';
+  }
+
+  function percentile(sorted, p) {
+    const n = sorted.length;
+    if (n === 0) return null;
+    if (n === 1) return sorted[0];
+    const pos = p * (n - 1);
+    const lo = Math.floor(pos);
+    const hi = Math.ceil(pos);
+    if (lo === hi) return sorted[lo];
+    return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo);
+  }
+
+  function createRollingStats(windowMs) {
+    let entries = [];
+    let lastT = null;
+
+    function prune(now) {
+      const cutoff = now - windowMs;
+      while (entries.length > 0 && entries[0].t < cutoff) {
+        entries.shift();
+      }
+    }
+
+    return {
+      push(t) {
+        if (lastT !== null) {
+          const dt = t - lastT;
+          if (dt > 0 && dt < 2000) {
+            entries.push({ t, dt });
+          }
+        }
+        lastT = t;
+        prune(t);
+      },
+      breakContinuity() {
+        lastT = null;
+      },
+      reset() {
+        entries = [];
+        lastT = null;
+      },
+      snapshot(now) {
+        prune(now);
+        const n = entries.length;
+        if (n === 0) {
+          return { count: 0, hz: null, minMs: null, medianMs: null, p95Ms: null, maxMs: null };
+        }
+        let sum = 0;
+        const dts = new Array(n);
+        for (let i = 0; i < n; i++) {
+          const dt = entries[i].dt;
+          dts[i] = dt;
+          sum += dt;
+        }
+        dts.sort((a, b) => a - b);
+        const mean = sum / n;
+        const hz = mean > 0 ? 1000 / mean : null;
+        return {
+          count: n,
+          hz: round(hz, 2),
+          minMs: round(dts[0], 2),
+          medianMs: round(percentile(dts, 0.5), 2),
+          p95Ms: round(percentile(dts, 0.95), 2),
+          maxMs: round(dts[n - 1], 2)
+        };
+      }
+    };
+  }
+
+  function rateVerdict(hz, count, isWorkerCallback) {
+    const unit = isWorkerCallback ? 'callbacks/s' : 'Hz';
+    if (count < 10 || hz === null) {
+      return { text: 'Measuring...', cls: '' };
+    }
+    if (hz >= 110) {
+      if (hz > 135) {
+        return { text: 'Running at ' + Math.round(hz) + ' ' + unit, cls: 'good' };
+      }
+      return { text: isWorkerCallback ? 'Running near 120 callbacks/s' : 'Running at 120 Hz', cls: 'good' };
+    }
+    if (hz >= 80) {
+      return {
+        text: 'Running around ' + Math.round(hz) + ' ' + unit + ' (above 60, below 120)',
+        cls: 'warn'
+      };
+    }
+    if (hz >= 52) {
+      return { text: isWorkerCallback ? 'Capped around 60 callbacks/s' : 'Capped at 60 Hz', cls: 'warn' };
+    }
+    if (hz >= 24 && hz <= 36) {
+      return { text: 'About 30 ' + unit + ' - Low Power Mode is probably on', cls: 'bad' };
+    }
+    return { text: 'Running around ' + hz.toFixed(1) + ' ' + unit + ' (throttled or dropping frames)', cls: 'bad' };
+  }
+
+  function setVerdict(node, v) {
+    node.textContent = v.text;
+    node.className = 'verdict' + (v.cls ? ' ' + v.cls : '');
+  }
+
+  function getEpochNow() {
+    if (typeof performance !== 'undefined' && typeof performance.timeOrigin === 'number') {
+      return performance.timeOrigin + performance.now();
+    }
+    return Date.now();
+  }
+
+  function sweepFraction(epochMs) {
+    const p = ((epochMs % SWEEP_PERIOD_MS) + SWEEP_PERIOD_MS) % SWEEP_PERIOD_MS / SWEEP_PERIOD_MS;
+    return p < 0.5 ? p * 2 : (1 - p) * 2;
+  }
+
+  // =========================================================================
+  // ProMotion 120 Hz display booster (faithful to rida.dev write-up)
+  // =========================================================================
+  const promoBoost = (() => {
+    let enabled = true;
+    let mounted = false;
+    let host = null;
+    let pacer = null;
+    let mark = null;
+    let forward = true;
+    let lastPaceAt = -Infinity;
+    const PERIOD_MS = 250;
+    const TRAVEL_PX = 200;
+
+    function mount() {
+      if (mounted || !enabled) return;
+      host = document.createElement('div');
+      host.className = 'promo-boost-host';
+      host.setAttribute('aria-hidden', 'true');
+
+      pacer = document.createElement('div');
+      pacer.className = 'promo-boost-pacer';
+      const inner = document.createElement('div');
+      pacer.appendChild(inner);
+
+      mark = document.createElement('span');
+      mark.className = 'promo-boost-mark';
+
+      host.appendChild(pacer);
+      host.appendChild(mark);
+      document.body.appendChild(host);
+      mounted = true;
+      lastPaceAt = -Infinity;
+    }
+
+    function unmount() {
+      if (!mounted) return;
+      if (host && host.parentNode) host.parentNode.removeChild(host);
+      host = null;
+      pacer = null;
+      mark = null;
+      mounted = false;
+      lastPaceAt = -Infinity;
+    }
+
+    function tick(now) {
+      if (!mounted || !pacer) return;
+      if (now - lastPaceAt < PERIOD_MS) return;
+      lastPaceAt = now;
+      try {
+        pacer.scrollTo({ top: forward ? TRAVEL_PX : 0, behavior: 'smooth' });
+      } catch (_) {
+        pacer.scrollTop = forward ? TRAVEL_PX : 0;
+      }
+      forward = !forward;
+    }
+
+    function setEnabled(next) {
+      enabled = !!next;
+      el.boostToggleBtn.textContent = 'ProMotion 120 Hz boost: ' + (enabled ? 'ON' : 'OFF');
+      el.boostToggleBtn.classList.toggle('toggle-on', enabled);
+      if (enabled && !document.hidden) mount();
+      else unmount();
+    }
+
+    return {
+      isEnabled: () => enabled,
+      setEnabled,
+      start: () => { if (enabled) mount(); },
+      stop: unmount,
+      tick
+    };
+  })();
+
+  // =========================================================================
+  // Section 1 + Section 3 (Main-thread rAF & CSS bar sync)
+  // =========================================================================
+  const mainRafStats = createRollingStats(WINDOW_MS);
+  const cmpMainCtx = (() => {
+    try {
+      return el.cmpMainCanvas.getContext('2d', { alpha: false });
+    } catch (_) {
+      return null;
+    }
+  })();
+
+  let mainRafId = 0;
+  let lastVsyncSentAt = -Infinity;
+  let cmpCssWidth = 260;
+
+  function sizeMainComparisonCanvas() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 4);
+    const rect = el.cmpMainTrack.getBoundingClientRect();
+    const cssW = Math.max(40, Math.round(rect.width));
+    const cssH = Math.max(20, Math.round(rect.height));
+    cmpCssWidth = cssW;
+
+    const pxW = Math.max(1, Math.round(cssW * dpr));
+    const pxH = Math.max(1, Math.round(cssH * dpr));
+    if (el.cmpMainCanvas.width !== pxW || el.cmpMainCanvas.height !== pxH) {
+      el.cmpMainCanvas.width = pxW;
+      el.cmpMainCanvas.height = pxH;
+    }
+    const travel = Math.max(0, cssW - BAR_CSS_WIDTH);
+    document.documentElement.style.setProperty('--sweep-travel', travel + 'px');
+  }
+
+  function syncCssBarPhase() {
+    const offsetMs = getEpochNow() % SWEEP_PERIOD_MS;
+    el.cmpCssBar.style.animation = 'none';
+    // Force reflow so animation restarts cleanly aligned with epoch phase
+    void el.cmpCssBar.offsetWidth;
+    el.cmpCssBar.style.animation = '';
+    el.cmpCssBar.style.animationDelay = '-' + offsetMs.toFixed(1) + 'ms';
+  }
+
+  function drawMainBar(epochMs) {
+    if (!cmpMainCtx) return;
+    const w = el.cmpMainCanvas.width;
+    const h = el.cmpMainCanvas.height;
+    const dpr = Math.min(window.devicePixelRatio || 1, 4);
+    const barW = Math.max(2, Math.round(BAR_CSS_WIDTH * dpr));
+    const padY = Math.max(2, Math.round(6 * dpr));
+    const travel = Math.max(0, w - barW);
+    const x = Math.round(sweepFraction(epochMs) * travel);
+
+    cmpMainCtx.fillStyle = '#0c1018';
+    cmpMainCtx.fillRect(0, 0, w, h);
+    cmpMainCtx.fillStyle = '#ffffff';
+    cmpMainCtx.fillRect(x, padY, barW, Math.max(2, h - padY * 2));
+  }
+
+  function onMainRaf(ts) {
+    mainRafId = 0;
+    if (document.hidden) return;
+    const now = typeof ts === 'number' ? ts : performance.now();
+    mainRafStats.push(now);
+    promoBoost.tick(now);
+
+    const epochMs = (typeof performance.timeOrigin === 'number')
+      ? performance.timeOrigin + now
+      : Date.now();
+    drawMainBar(epochMs);
+
+    // Periodically send main-thread vsync anchor to the timer-paced worker
+    if (now - lastVsyncSentAt >= 250) {
+      lastVsyncSentAt = now;
+      workerController.sendVsync(epochMs);
+    }
+
+    mainRafId = requestAnimationFrame(onMainRaf);
+  }
+
+  // =========================================================================
+  // Section 2: Inline Blob Workers (WebGL2 OffscreenCanvas, scissor + clear)
+  // =========================================================================
+  const WORKER_SOURCE = `
+'use strict';
+
+const WINDOW_MS = 5000;
+const SWEEP_PERIOD_MS = 1600;
+const TARGET_HZ = 120;
+const STEP_MS = 1000 / TARGET_HZ;
+const LEAD_MS = 1;
+
+let mode = 'timer';
+let canvas = null;
+let gl = null;
+let dpr = 1;
+let barCssWidth = 12;
+let running = false;
+
+let rafId = 0;
+let timerId = null;
+let channel = null;
+let vsyncAnchor = 0;
+let hasVsync = false;
+let lastTarget = 0;
+
+let entries = [];
+let lastSampleT = null;
+let lastReportT = 0;
+
+function percentile(sorted, p) {
+  const n = sorted.length;
+  if (n === 0) return null;
+  if (n === 1) return sorted[0];
+  const pos = p * (n - 1);
+  const lo = Math.floor(pos);
+  const hi = Math.ceil(pos);
+  if (lo === hi) return sorted[lo];
+  return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo);
+}
+
+function round(n, d) {
+  if (typeof n !== 'number' || !Number.isFinite(n)) return null;
+  const f = Math.pow(10, d);
+  return Math.round(n * f) / f;
+}
+
+function prune(now) {
+  const cutoff = now - WINDOW_MS;
+  while (entries.length > 0 && entries[0].t < cutoff) {
+    entries.shift();
+  }
+}
+
+function recordSample(t) {
+  if (lastSampleT !== null) {
+    const dt = t - lastSampleT;
+    if (dt > 0 && dt < 2000) {
+      entries.push({ t, dt });
+    }
+  }
+  lastSampleT = t;
+  prune(t);
+
+  if (t - lastReportT >= 200) {
+    lastReportT = t;
+    emitStats(t);
+  }
+}
+
+function emitStats(now) {
+  prune(now);
+  const n = entries.length;
+  if (n === 0) {
+    postMessage({ type: 'stats', stats: { count: 0, hz: null, minMs: null, medianMs: null, p95Ms: null, maxMs: null } });
+    return;
+  }
+  let sum = 0;
+  const dts = new Array(n);
+  for (let i = 0; i < n; i++) {
+    dts[i] = entries[i].dt;
+    sum += entries[i].dt;
+  }
+  dts.sort((a, b) => a - b);
+  const mean = sum / n;
+  postMessage({
+    type: 'stats',
+    stats: {
+      count: n,
+      hz: round(mean > 0 ? 1000 / mean : null, 2),
+      minMs: round(dts[0], 2),
+      medianMs: round(percentile(dts, 0.5), 2),
+      p95Ms: round(percentile(dts, 0.95), 2),
+      maxMs: round(dts[n - 1], 2)
+    }
+  });
+}
+
+function getEpochMs(now) {
+  if (typeof performance.timeOrigin === 'number') {
+    return performance.timeOrigin + now;
+  }
+  return Date.now();
+}
+
+function drawBar(now) {
+  if (!gl || !canvas) return;
+  const w = canvas.width;
+  const h = canvas.height;
+  if (w <= 0 || h <= 0) return;
+
+  const epochMs = getEpochMs(now);
+  const phase = ((epochMs % SWEEP_PERIOD_MS) + SWEEP_PERIOD_MS) % SWEEP_PERIOD_MS / SWEEP_PERIOD_MS;
+  const u = phase < 0.5 ? phase * 2 : (1 - phase) * 2;
+
+  const barW = Math.max(2, Math.round(barCssWidth * dpr));
+  const padY = Math.max(1, Math.round(Math.min(6 * dpr, h * 0.14)));
+  const barH = Math.max(2, h - padY * 2);
+  const travel = Math.max(0, w - barW);
+  const x = Math.round(u * travel);
+
+  gl.disable(gl.SCISSOR_TEST);
+  gl.clearColor(0.047, 0.063, 0.094, 1.0);
+  gl.clear(gl.COLOR_BUFFER_BIT);
+
+  gl.enable(gl.SCISSOR_TEST);
+  gl.scissor(x, padY, barW, barH);
+  gl.clearColor(1.0, 1.0, 1.0, 1.0);
+  gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.flush();
+}
+
+function nextPhaseLockedTime(anchor, minTime) {
+  return anchor + Math.ceil((minTime - anchor + LEAD_MS) / STEP_MS) * STEP_MS - LEAD_MS;
+}
+
+function onWorkerRaf(ts) {
+  rafId = 0;
+  if (!running) return;
+  const now = typeof ts === 'number' ? ts : performance.now();
+  drawBar(now);
+  recordSample(now);
+  rafId = requestAnimationFrame(onWorkerRaf);
+}
+
+function onTimerTick() {
+  timerId = null;
+  if (!running) return;
+  const now = performance.now();
+  drawBar(now);
+  recordSample(now);
+  if (channel) {
+    channel.port2.postMessage(null);
+  } else {
+    const anchor = hasVsync ? vsyncAnchor : 0;
+    lastTarget = nextPhaseLockedTime(anchor, Math.max(now, lastTarget + STEP_MS / 2));
+    timerId = setTimeout(onTimerTick, Math.max(0, lastTarget - now));
+  }
+}
+
+function startLoop() {
+  if (running || !gl) return;
+  running = true;
+  lastSampleT = null;
+  lastReportT = performance.now();
+
+  if (mode === 'raf') {
+    if (typeof self.requestAnimationFrame !== 'function') {
+      running = false;
+      postMessage({ type: 'unavailable', reason: 'requestAnimationFrame is not available inside Web Worker' });
+      return;
+    }
+    rafId = requestAnimationFrame(onWorkerRaf);
+  } else {
+    lastTarget = performance.now();
+    if (typeof MessageChannel === 'function' && !channel) {
+      channel = new MessageChannel();
+      channel.port1.onmessage = () => {
+        if (!running) return;
+        const now = performance.now();
+        const anchor = hasVsync ? vsyncAnchor : 0;
+        lastTarget = nextPhaseLockedTime(anchor, Math.max(now, lastTarget + STEP_MS / 2));
+        timerId = setTimeout(onTimerTick, Math.max(0, lastTarget - now));
+      };
+      if (typeof channel.port1.start === 'function') channel.port1.start();
+    }
+    onTimerTick();
+  }
+}
+
+function stopLoop() {
+  running = false;
+  lastSampleT = null;
+  if (rafId) {
+    if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId);
+    rafId = 0;
+  }
+  if (timerId !== null) {
+    clearTimeout(timerId);
+    timerId = null;
+  }
+}
+
+self.addEventListener('message', (ev) => {
+  const msg = ev.data;
+  if (!msg || typeof msg !== 'object') return;
+
+  if (msg.type === 'init') {
+    mode = msg.mode === 'raf' ? 'raf' : 'timer';
+    canvas = msg.canvas;
+    dpr = msg.dpr || 1;
+    barCssWidth = msg.barCssWidth || 12;
+    canvas.width = Math.max(1, msg.width || 300);
+    canvas.height = Math.max(1, msg.height || 40);
+
+    try {
+      gl = canvas.getContext('webgl2', {
+        alpha: false,
+        antialias: false,
+        depth: false,
+        stencil: false,
+        powerPreference: 'high-performance'
+      });
+    } catch (err) {
+      gl = null;
+    }
+
+    if (!gl) {
+      postMessage({ type: 'unavailable', reason: 'WebGL2 context unavailable on OffscreenCanvas in Worker' });
+      return;
+    }
+
+    if (mode === 'raf' && typeof self.requestAnimationFrame !== 'function') {
+      postMessage({ type: 'unavailable', reason: 'requestAnimationFrame is not available inside Web Worker' });
+      return;
+    }
+
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    const hasWorkerRaf = typeof self.requestAnimationFrame === 'function';
+    postMessage({ type: 'ready', mode, hasWorkerRaf, webgl2: true });
+    if (msg.startImmediately) startLoop();
+  } else if (msg.type === 'resize') {
+    dpr = msg.dpr || dpr;
+    if (canvas) {
+      canvas.width = Math.max(1, msg.width || canvas.width);
+      canvas.height = Math.max(1, msg.height || canvas.height);
+      if (gl) gl.viewport(0, 0, canvas.width, canvas.height);
+    }
+  } else if (msg.type === 'vsync') {
+    if (typeof performance.timeOrigin === 'number') {
+      vsyncAnchor = msg.epochMs - performance.timeOrigin;
+      hasVsync = true;
+    }
+  } else if (msg.type === 'resume') {
+    startLoop();
+  } else if (msg.type === 'pause') {
+    stopLoop();
+  } else if (msg.type === 'reset') {
+    entries = [];
+    lastSampleT = null;
+    emitStats(performance.now());
+  }
+});
+`;
+
+  const workerController = (() => {
+    const canTransfer =
+      typeof Worker === 'function' &&
+      typeof Blob === 'function' &&
+      typeof URL !== 'undefined' &&
+      typeof URL.createObjectURL === 'function' &&
+      typeof HTMLCanvasElement !== 'undefined' &&
+      typeof HTMLCanvasElement.prototype.transferControlToOffscreen === 'function';
+
+    let blobUrl = null;
+    const state = {
+      supported: canTransfer,
+      raf: {
+        worker: null,
+        available: false,
+        status: canTransfer ? 'starting' : 'not available',
+        reason: canTransfer ? null : 'Worker or transferControlToOffscreen not available',
+        stats: { count: 0, hz: null, minMs: null, medianMs: null, p95Ms: null, maxMs: null }
+      },
+      timer: {
+        worker: null,
+        available: false,
+        status: canTransfer ? 'starting' : 'not available',
+        reason: canTransfer ? null : 'Worker or transferControlToOffscreen not available',
+        stats: { count: 0, hz: null, minMs: null, medianMs: null, p95Ms: null, maxMs: null }
+      }
+    };
+
+    function measureCanvas(canvasEl, fallbackH) {
+      const dpr = Math.min(window.devicePixelRatio || 1, 4);
+      const rect = canvasEl.getBoundingClientRect();
+      const w = Math.max(1, Math.round(Math.max(40, rect.width) * dpr));
+      const h = Math.max(1, Math.round(Math.max(fallbackH, rect.height) * dpr));
+      return { width: w, height: h, dpr };
+    }
+
+    function spawnOne(key, canvasEl, mode, fallbackH) {
+      const slot = state[key];
+      let offscreen;
+      try {
+        offscreen = canvasEl.transferControlToOffscreen();
+      } catch (err) {
+        slot.status = 'error';
+        slot.reason = 'transferControlToOffscreen failed: ' + (err && err.message ? err.message : String(err));
+        return;
+      }
+
+      let worker;
+      try {
+        worker = new Worker(blobUrl);
+      } catch (err) {
+        slot.status = 'error';
+        slot.reason = 'Worker creation failed: ' + (err && err.message ? err.message : String(err));
+        return;
+      }
+
+      slot.worker = worker;
+      worker.addEventListener('error', (ev) => {
+        slot.available = false;
+        slot.status = 'error';
+        slot.reason = ev.message || 'Worker runtime error';
+      });
+
+      worker.addEventListener('message', (ev) => {
+        const msg = ev.data;
+        if (!msg) return;
+        if (msg.type === 'ready') {
+          slot.available = true;
+          slot.status = 'running';
+          slot.reason = null;
+        } else if (msg.type === 'unavailable') {
+          slot.available = false;
+          slot.status = 'not available';
+          slot.reason = msg.reason || 'Not available';
+        } else if (msg.type === 'stats' && msg.stats) {
+          slot.stats = msg.stats;
+        }
+      });
+
+      const dims = measureCanvas(canvasEl, fallbackH);
+      worker.postMessage({
+        type: 'init',
+        mode,
+        canvas: offscreen,
+        width: dims.width,
+        height: dims.height,
+        dpr: dims.dpr,
+        barCssWidth: BAR_CSS_WIDTH,
+        startImmediately: !document.hidden
+      }, [offscreen]);
+    }
+
+    function init() {
+      if (!canTransfer) {
+        el.workerSupportPill.textContent = 'Not available';
+        return;
+      }
+      try {
+        const blob = new Blob([WORKER_SOURCE], { type: 'text/javascript' });
+        blobUrl = URL.createObjectURL(blob);
+      } catch (err) {
+        state.supported = false;
+        const msg = 'Blob URL failed: ' + (err && err.message ? err.message : String(err));
+        state.raf.status = 'error';
+        state.raf.reason = msg;
+        state.timer.status = 'error';
+        state.timer.reason = msg;
+        el.workerSupportPill.textContent = 'Unavailable';
+        return;
+      }
+
+      spawnOne('raf', el.workerRafCanvas, 'raf', 16);
+      spawnOne('timer', el.cmpWorkerCanvas, 'timer', 44);
+    }
+
+    function resize() {
+      if (state.raf.worker) {
+        const d = measureCanvas(el.workerRafCanvas, 16);
+        state.raf.worker.postMessage({ type: 'resize', width: d.width, height: d.height, dpr: d.dpr });
+      }
+      if (state.timer.worker) {
+        const d = measureCanvas(el.cmpWorkerCanvas, 44);
+        state.timer.worker.postMessage({ type: 'resize', width: d.width, height: d.height, dpr: d.dpr });
+      }
+    }
+
+    function sendVsync(epochMs) {
+      if (state.timer.worker && state.timer.available) {
+        state.timer.worker.postMessage({ type: 'vsync', epochMs });
+      }
+    }
+
+    function pause() {
+      if (state.raf.worker) state.raf.worker.postMessage({ type: 'pause' });
+      if (state.timer.worker) state.timer.worker.postMessage({ type: 'pause' });
+    }
+
+    function resume() {
+      if (state.raf.worker) state.raf.worker.postMessage({ type: 'resume' });
+      if (state.timer.worker) state.timer.worker.postMessage({ type: 'resume' });
+    }
+
+    function reset() {
+      if (state.raf.worker) state.raf.worker.postMessage({ type: 'reset' });
+      if (state.timer.worker) state.timer.worker.postMessage({ type: 'reset' });
+    }
+
+    function cleanup() {
+      if (state.raf.worker) state.raf.worker.terminate();
+      if (state.timer.worker) state.timer.worker.terminate();
+      if (blobUrl) {
+        try { URL.revokeObjectURL(blobUrl); } catch (_) {}
+        blobUrl = null;
+      }
+    }
+
+    return { init, resize, sendVsync, pause, resume, reset, cleanup, state };
+  })();
+
+  // =========================================================================
+  // Section 4: Pointer input rate
+  // =========================================================================
+  const pointerTracker = (() => {
+    const protoHasCoalesced =
+      typeof PointerEvent !== 'undefined' &&
+      typeof PointerEvent.prototype.getCoalescedEvents === 'function';
+
+    let activeId = null;
+    let dragSamples = []; // { t, coalesced }
+    let observedCoalescedApi = protoHasCoalesced;
+    let lastResult = {
+      status: 'idle',
+      eventsPerSec: null,
+      getCoalescedEventsAvailable: protoHasCoalesced,
+      avgCoalescedPerEvent: null,
+      effectiveSamplesPerSec: null,
+      eventCount: 0,
+      durationMs: 0
+    };
+
+    const PTR_WINDOW_MS = 2000;
+
+    function computeFromSamples(samples, isLive) {
+      const n = samples.length;
+      if (n < 2) {
+        return {
+          status: isLive ? 'dragging' : 'idle',
+          eventsPerSec: null,
+          getCoalescedEventsAvailable: observedCoalescedApi,
+          avgCoalescedPerEvent: null,
+          effectiveSamplesPerSec: null,
+          eventCount: n,
+          durationMs: 0
+        };
+      }
+      const spanMs = samples[n - 1].t - samples[0].t;
+      const rate = spanMs >= 100 ? ((n - 1) * 1000) / spanMs : null;
+      let totalCoalesced = 0;
+      let coalescedCounted = 0;
+      for (let i = 0; i < n; i++) {
+        if (samples[i].coalesced !== null) {
+          totalCoalesced += samples[i].coalesced;
+          coalescedCounted++;
+        }
+      }
+      const avgC = coalescedCounted > 0 ? totalCoalesced / coalescedCounted : null;
+      const eff = rate !== null && avgC !== null ? rate * avgC : rate;
+
+      return {
+        status: isLive ? 'dragging' : 'measured',
+        eventsPerSec: round(rate, 2),
+        getCoalescedEventsAvailable: observedCoalescedApi,
+        avgCoalescedPerEvent: avgC !== null ? round(avgC, 2) : null,
+        effectiveSamplesPerSec: round(eff, 2),
+        eventCount: n,
+        durationMs: Math.round(spanMs)
+      };
+    }
+
+    function updateDot(ev) {
+      const rect = el.pointerPad.getBoundingClientRect();
+      const x = Math.max(0, Math.min(rect.width, ev.clientX - rect.left));
+      const y = Math.max(0, Math.min(rect.height, ev.clientY - rect.top));
+      el.padDot.style.transform = 'translate3d(' + x.toFixed(1) + 'px,' + y.toFixed(1) + 'px,0)';
+    }
+
+    function renderPointerUI(snap) {
+      el.ptrCoalescedApi.textContent = snap.getCoalescedEventsAvailable ? 'Yes' : 'No';
+      el.ptrCoalescedAvg.textContent = snap.avgCoalescedPerEvent !== null ? snap.avgCoalescedPerEvent.toFixed(2) : '--';
+      el.ptrEffectiveRate.textContent = snap.effectiveSamplesPerSec !== null ? snap.effectiveSamplesPerSec.toFixed(1) : '--';
+      el.ptrRate.textContent = snap.eventsPerSec !== null ? snap.eventsPerSec.toFixed(1) : '--';
+
+      if (snap.status === 'dragging') {
+        el.ptrStatePill.textContent = 'Dragging';
+        el.ptrStatePill.className = 'pill live';
+      } else if (snap.status === 'measured') {
+        el.ptrStatePill.textContent = 'Last drag';
+        el.ptrStatePill.className = 'pill';
+      } else {
+        el.ptrStatePill.textContent = 'Idle';
+        el.ptrStatePill.className = 'pill';
+      }
+
+      if (snap.eventsPerSec === null) {
+        setVerdict(el.ptrVerdict, {
+          text: snap.status === 'dragging' ? 'Keep dragging across the pad...' : 'Drag a finger inside the pad below to measure input rate',
+          cls: ''
+        });
+      } else if (snap.eventsPerSec >= 105) {
+        setVerdict(el.ptrVerdict, { text: 'High-rate pointer input (~120 Hz)', cls: 'good' });
+      } else if (snap.eventsPerSec >= 50) {
+        const extra = snap.avgCoalescedPerEvent && snap.avgCoalescedPerEvent > 1.5
+          ? ' (with coalesced sub-samples)'
+          : '';
+        setVerdict(el.ptrVerdict, { text: 'Pointer input is around 60 Hz' + extra, cls: 'warn' });
+      } else {
+        setVerdict(el.ptrVerdict, {
+          text: 'Pointer input around ' + snap.eventsPerSec.toFixed(1) + ' events/s',
+          cls: 'bad'
+        });
+      }
+    }
+
+    function onDown(ev) {
+      if (activeId !== null) return;
+      ev.preventDefault();
+      activeId = ev.pointerId;
+      dragSamples = [];
+      el.pointerPad.classList.add('active');
+      el.padHint.textContent = 'Measuring... keep moving';
+      updateDot(ev);
+      try { el.pointerPad.setPointerCapture(ev.pointerId); } catch (_) {}
+      renderPointerUI(computeFromSamples(dragSamples, true));
+    }
+
+    function onMove(ev) {
+      if (ev.pointerId !== activeId) return;
+      ev.preventDefault();
+      updateDot(ev);
+
+      const now = typeof ev.timeStamp === 'number' && ev.timeStamp > 0 ? ev.timeStamp : performance.now();
+      let coalescedCount = null;
+      if (typeof ev.getCoalescedEvents === 'function') {
+        observedCoalescedApi = true;
+        try {
+          const list = ev.getCoalescedEvents();
+          coalescedCount = Array.isArray(list) ? list.length : (list && typeof list.length === 'number' ? list.length : 0);
+        } catch (_) {
+          coalescedCount = null;
+        }
+      } else {
+        observedCoalescedApi = false;
+      }
+
+      dragSamples.push({ t: now, coalesced: coalescedCount });
+      const cutoff = now - PTR_WINDOW_MS;
+      while (dragSamples.length > 0 && dragSamples[0].t < cutoff) {
+        dragSamples.shift();
+      }
+      const live = computeFromSamples(dragSamples, true);
+      if (live.eventsPerSec !== null) {
+        lastResult = { ...live, status: 'measured' };
+      }
+      renderPointerUI(live);
+    }
+
+    function onEnd(ev) {
+      if (ev.pointerId !== activeId) return;
+      activeId = null;
+      el.pointerPad.classList.remove('active');
+      el.padHint.textContent = 'Touch and drag continuously here';
+      const finalSnap = computeFromSamples(dragSamples, false);
+      if (finalSnap.eventsPerSec !== null) {
+        lastResult = finalSnap;
+      }
+      renderPointerUI(lastResult);
+    }
+
+    if (typeof window.PointerEvent !== 'undefined') {
+      el.pointerPad.addEventListener('pointerdown', onDown, { passive: false });
+      el.pointerPad.addEventListener('pointermove', onMove, { passive: false });
+      el.pointerPad.addEventListener('pointerup', onEnd);
+      el.pointerPad.addEventListener('pointercancel', onEnd);
+    } else {
+      el.padHint.textContent = 'PointerEvent API not available in this browser';
+    }
+
+    renderPointerUI(lastResult);
+
+    return {
+      snapshot: () => (activeId !== null ? computeFromSamples(dragSamples, true) : lastResult)
+    };
+  })();
+
+  // =========================================================================
+  // Section 5: Device facts
+  // =========================================================================
+  const deviceFacts = {
+    displayMode: 'unknown',
+    isStandaloneMediaQuery: false,
+    navigatorStandalone: 'not available',
+    modeLabel: 'unknown',
+    isSecureContext: Boolean(window.isSecureContext),
+    protocol: location.protocol,
+    devicePixelRatio: typeof window.devicePixelRatio === 'number' ? window.devicePixelRatio : 'not available',
+    screenCss: (typeof screen !== 'undefined') ? { width: screen.width, height: screen.height } : 'not available',
+    viewportCss: { width: window.innerWidth, height: window.innerHeight },
+    visualViewport: window.visualViewport
+      ? {
+          width: round(window.visualViewport.width, 1),
+          height: round(window.visualViewport.height, 1),
+          scale: round(window.visualViewport.scale, 3)
+        }
+      : 'not available',
+    userAgent: navigator.userAgent || 'not available',
+    hardwareConcurrency: typeof navigator.hardwareConcurrency === 'number' ? navigator.hardwareConcurrency : 'not available',
+    maxTouchPoints: typeof navigator.maxTouchPoints === 'number' ? navigator.maxTouchPoints : 'not available',
+    webgl2Available: false,
+    gpuRenderer: 'not available',
+    gpuVendor: 'not available',
+    webglMaxTextureSize: 'not available',
+    webgpuNavigatorGpu: 'gpu' in navigator && Boolean(navigator.gpu),
+    webgpuRequestAdapter: 'checking',
+    webgpuAdapterInfo: null,
+    screenRefreshRate: 'not available',
+    getScreenDetailsApi: typeof window.getScreenDetails === 'function',
+    mediaUpdateFast: 'not available',
+    prefersReducedMotion: 'not available'
+  };
+
+  function detectDisplayMode() {
+    const modes = ['fullscreen', 'standalone', 'minimal-ui', 'browser'];
+    let matched = 'unknown';
+    if (typeof window.matchMedia === 'function') {
+      for (const m of modes) {
+        try {
+          if (window.matchMedia('(display-mode: ' + m + ')').matches) {
+            matched = m;
+            break;
+          }
+        } catch (_) {}
+      }
+      try {
+        deviceFacts.isStandaloneMediaQuery = window.matchMedia('(display-mode: standalone)').matches;
+      } catch (_) {}
+      try {
+        deviceFacts.mediaUpdateFast = window.matchMedia('(update: fast)').matches;
+      } catch (_) {}
+      try {
+        deviceFacts.prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      } catch (_) {}
+    }
+    deviceFacts.displayMode = matched;
+    if ('standalone' in navigator) {
+      deviceFacts.navigatorStandalone = Boolean(navigator.standalone);
+    } else {
+      deviceFacts.navigatorStandalone = 'not available';
+    }
+    const isStandalone = deviceFacts.isStandaloneMediaQuery || deviceFacts.navigatorStandalone === true;
+    deviceFacts.modeLabel = isStandalone ? 'standalone (Home Screen PWA)' : 'browser tab';
+  }
+
+  function detectWebGL2Facts() {
+    try {
+      const c = document.createElement('canvas');
+      c.width = 1;
+      c.height = 1;
+      const gl = c.getContext('webgl2');
+      if (!gl) {
+        deviceFacts.webgl2Available = false;
+        return;
+      }
+      deviceFacts.webgl2Available = true;
+      deviceFacts.webglMaxTextureSize = gl.getParameter(gl.MAX_TEXTURE_SIZE);
+      const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+      if (dbg) {
+        deviceFacts.gpuRenderer = String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL));
+        deviceFacts.gpuVendor = String(gl.getParameter(dbg.UNMASKED_VENDOR_WEBGL));
+      } else {
+        deviceFacts.gpuRenderer = String(gl.getParameter(gl.RENDERER)) + ' (unmasked debug info not available)';
+        deviceFacts.gpuVendor = String(gl.getParameter(gl.VENDOR));
+      }
+      const lose = gl.getExtension('WEBGL_lose_context');
+      if (lose) lose.loseContext();
+    } catch (err) {
+      deviceFacts.webgl2Available = false;
+      deviceFacts.gpuRenderer = 'error: ' + (err && err.message ? err.message : String(err));
+    }
+  }
+
+  function detectScreenRefreshApi() {
+    if (typeof screen !== 'undefined') {
+      if ('refreshRate' in screen && screen.refreshRate !== undefined) {
+        deviceFacts.screenRefreshRate = screen.refreshRate;
+      } else if ('frameRate' in screen && screen.frameRate !== undefined) {
+        deviceFacts.screenRefreshRate = screen.frameRate;
+      } else {
+        deviceFacts.screenRefreshRate = 'not available';
+      }
+    }
+  }
+
+  async function detectWebGPUFacts() {
+    if (!deviceFacts.webgpuNavigatorGpu) {
+      deviceFacts.webgpuRequestAdapter = window.isSecureContext
+        ? 'not available'
+        : 'not available (non-secure context)';
+      renderDeviceFacts();
+      return;
+    }
+    try {
+      const adapter = await navigator.gpu.requestAdapter();
+      if (adapter) {
+        deviceFacts.webgpuRequestAdapter = 'succeeded';
+        if (adapter.info) {
+          deviceFacts.webgpuAdapterInfo = {
+            vendor: adapter.info.vendor || '',
+            architecture: adapter.info.architecture || '',
+            device: adapter.info.device || '',
+            description: adapter.info.description || ''
+          };
+        }
+      } else {
+        deviceFacts.webgpuRequestAdapter = 'returned null';
+      }
+    } catch (err) {
+      deviceFacts.webgpuRequestAdapter = 'failed: ' + (err && err.message ? err.message : String(err));
+    }
+    renderDeviceFacts();
+  }
+
+  function updateViewportFacts() {
+    deviceFacts.viewportCss = { width: window.innerWidth, height: window.innerHeight };
+    deviceFacts.devicePixelRatio = typeof window.devicePixelRatio === 'number' ? window.devicePixelRatio : 'not available';
+    if (window.visualViewport) {
+      deviceFacts.visualViewport = {
+        width: round(window.visualViewport.width, 1),
+        height: round(window.visualViewport.height, 1),
+        scale: round(window.visualViewport.scale, 3)
+      };
+    }
+  }
+
+  function renderDeviceFacts() {
+    updateViewportFacts();
+    const isStandalone = deviceFacts.isStandaloneMediaQuery || deviceFacts.navigatorStandalone === true;
+    el.modeBadge.textContent = isStandalone ? 'Standalone' : 'Browser tab';
+    el.modeBadge.className = 'pill' + (isStandalone ? ' live' : '');
+    setVerdict(el.factsVerdict, {
+      text: isStandalone
+        ? 'Running as an installed Home Screen web app (standalone)'
+        : 'Running inside a regular browser tab',
+      cls: isStandalone ? 'good' : ''
+    });
+
+    const dpr = typeof deviceFacts.devicePixelRatio === 'number' ? deviceFacts.devicePixelRatio : 1;
+    const screenStr = typeof deviceFacts.screenCss === 'object'
+      ? deviceFacts.screenCss.width + 'x' + deviceFacts.screenCss.height + ' CSS px (' +
+        Math.round(deviceFacts.screenCss.width * dpr) + 'x' + Math.round(deviceFacts.screenCss.height * dpr) + ' phys)'
+      : 'not available';
+    const vpStr = deviceFacts.viewportCss.width + 'x' + deviceFacts.viewportCss.height + ' CSS px';
+    const vvStr = typeof deviceFacts.visualViewport === 'object'
+      ? deviceFacts.visualViewport.width + 'x' + deviceFacts.visualViewport.height + ' @' + deviceFacts.visualViewport.scale + 'x'
+      : 'not available';
+
+    const rows = [
+      ['Display mode', deviceFacts.displayMode + ' (standalone MQ: ' + deviceFacts.isStandaloneMediaQuery + ')'],
+      ['navigator.standalone', String(deviceFacts.navigatorStandalone)],
+      ['Origin / HTTPS', deviceFacts.protocol + ' (secureContext: ' + deviceFacts.isSecureContext + ')'],
+      ['devicePixelRatio', String(deviceFacts.devicePixelRatio)],
+      ['Screen size', screenStr],
+      ['Viewport size', vpStr],
+      ['Visual viewport', vvStr],
+      ['hardwareConcurrency', String(deviceFacts.hardwareConcurrency)],
+      ['WebGL2 available', deviceFacts.webgl2Available ? 'Yes' : 'No'],
+      ['GPU renderer', String(deviceFacts.gpuRenderer)],
+      ['MAX_TEXTURE_SIZE', String(deviceFacts.webglMaxTextureSize)],
+      ['navigator.gpu', deviceFacts.webgpuNavigatorGpu ? 'Yes' : 'not available'],
+      ['gpu.requestAdapter()', String(deviceFacts.webgpuRequestAdapter)],
+      ['screen.refreshRate', String(deviceFacts.screenRefreshRate)],
+      ['getScreenDetails API', deviceFacts.getScreenDetailsApi ? 'Yes' : 'not available'],
+      ['User agent', deviceFacts.userAgent]
+    ];
+
+    el.factsList.textContent = '';
+    for (const [k, v] of rows) {
+      const row = document.createElement('div');
+      row.className = 'fact-row';
+      const kSpan = document.createElement('span');
+      kSpan.className = 'fact-k';
+      kSpan.textContent = k;
+      const vSpan = document.createElement('span');
+      vSpan.className = 'fact-v';
+      vSpan.textContent = v;
+      row.appendChild(kSpan);
+      row.appendChild(vSpan);
+      el.factsList.appendChild(row);
+    }
+  }
+
+  // =========================================================================
+  // UI Refresh & JSON Export
+  // =========================================================================
+  function buildReport() {
+    const now = performance.now();
+    const mainSnap = mainRafStats.snapshot(now);
+    const wRaf = workerController.state.raf;
+    const wTimer = workerController.state.timer;
+    const ptr = pointerTracker.snapshot();
+    updateViewportFacts();
+
+    return {
+      timestampIso: new Date().toISOString(),
+      mainThreadRaf: {
+        ...mainSnap,
+        verdict: rateVerdict(mainSnap.hz, mainSnap.count, false).text
+      },
+      workerOffscreenWebGL2: {
+        supported: workerController.state.supported,
+        promotionBoostEnabled: promoBoost.isEnabled(),
+        workerRaf: {
+          status: wRaf.status,
+          available: wRaf.available,
+          reason: wRaf.reason,
+          ...wRaf.stats,
+          verdict: wRaf.available ? rateVerdict(wRaf.stats.hz, wRaf.stats.count, true).text : (wRaf.reason || wRaf.status)
+        },
+        workerTimerPaced: {
+          status: wTimer.status,
+          available: wTimer.available,
+          reason: wTimer.reason,
+          targetHz: 120,
+          ...wTimer.stats,
+          verdict: wTimer.available ? rateVerdict(wTimer.stats.hz, wTimer.stats.count, true).text : (wTimer.reason || wTimer.status)
+        }
+      },
+      pointerInput: ptr,
+      device: deviceFacts
+    };
+  }
+
+  function updateJsonBox(force) {
+    if (!force && document.activeElement === el.jsonOutput) return;
+    el.jsonOutput.value = JSON.stringify(buildReport());
+  }
+
+  function renderLiveMetrics() {
+    const now = performance.now();
+
+    // Section 1
+    if (typeof requestAnimationFrame !== 'function') {
+      el.mainRafSamples.textContent = 'not available';
+      el.mainRafHz.textContent = 'N/A';
+      setVerdict(el.mainRafVerdict, { text: 'requestAnimationFrame is not available', cls: 'bad' });
+      el.cmpMainHz.textContent = 'N/A';
+    } else {
+      const m = mainRafStats.snapshot(now);
+      el.mainRafSamples.textContent = m.count + ' samples';
+      el.mainRafHz.textContent = fmtHz(m.hz);
+      el.mainRafMin.textContent = fmtMs(m.minMs);
+      el.mainRafMed.textContent = fmtMs(m.medianMs);
+      el.mainRafP95.textContent = fmtMs(m.p95Ms);
+      el.mainRafMax.textContent = fmtMs(m.maxMs);
+      setVerdict(el.mainRafVerdict, rateVerdict(m.hz, m.count, false));
+      el.cmpMainHz.textContent = m.hz !== null ? m.hz.toFixed(1) + ' Hz' : '-- Hz';
+    }
+
+    // Section 2
+    const ws = workerController.state;
+    if (!ws.supported) {
+      el.workerSupportPill.textContent = 'Not available';
+      el.workerSupportPill.className = 'pill paused';
+    } else if (ws.timer.available || ws.raf.available) {
+      el.workerSupportPill.textContent = 'WebGL2 active';
+      el.workerSupportPill.className = 'pill live';
+    } else if (ws.timer.status === 'error' || ws.timer.status === 'not available') {
+      el.workerSupportPill.textContent = 'Unavailable';
+      el.workerSupportPill.className = 'pill paused';
+    }
+
+    // 2a: Worker rAF
+    const r = ws.raf;
+    if (!r.available && r.status !== 'starting') {
+      el.wRafSamples.textContent = r.status;
+      el.wRafHz.textContent = 'N/A';
+      el.wRafMin.textContent = '--';
+      el.wRafMed.textContent = '--';
+      el.wRafP95.textContent = '--';
+      el.wRafMax.textContent = '--';
+      setVerdict(el.wRafVerdict, { text: r.reason || 'Not available', cls: 'bad' });
+    } else {
+      el.wRafSamples.textContent = r.stats.count + ' samples';
+      el.wRafHz.textContent = fmtHz(r.stats.hz);
+      el.wRafMin.textContent = fmtMs(r.stats.minMs);
+      el.wRafMed.textContent = fmtMs(r.stats.medianMs);
+      el.wRafP95.textContent = fmtMs(r.stats.p95Ms);
+      el.wRafMax.textContent = fmtMs(r.stats.maxMs);
+      setVerdict(el.wRafVerdict, rateVerdict(r.stats.hz, r.stats.count, true));
+    }
+
+    // 2b: Worker timer-paced
+    const t = ws.timer;
+    if (!t.available && t.status !== 'starting') {
+      el.wTimerSamples.textContent = t.status;
+      el.wTimerHz.textContent = 'N/A';
+      el.wTimerMin.textContent = '--';
+      el.wTimerMed.textContent = '--';
+      el.wTimerP95.textContent = '--';
+      el.wTimerMax.textContent = '--';
+      setVerdict(el.wTimerVerdict, { text: t.reason || 'Not available', cls: 'bad' });
+      el.cmpWorkerHz.textContent = 'N/A';
+    } else {
+      el.wTimerSamples.textContent = t.stats.count + ' samples';
+      el.wTimerHz.textContent = fmtHz(t.stats.hz);
+      el.wTimerMin.textContent = fmtMs(t.stats.minMs);
+      el.wTimerMed.textContent = fmtMs(t.stats.medianMs);
+      el.wTimerP95.textContent = fmtMs(t.stats.p95Ms);
+      el.wTimerMax.textContent = fmtMs(t.stats.maxMs);
+      setVerdict(el.wTimerVerdict, rateVerdict(t.stats.hz, t.stats.count, true));
+      el.cmpWorkerHz.textContent = t.stats.hz !== null ? t.stats.hz.toFixed(1) + ' cb/s' : '-- cb/s';
+    }
+  }
+
+  // =========================================================================
+  // Lifecycle: pause when hidden, resume when visible
+  // =========================================================================
+  let uiIntervalId = null;
+  let jsonIntervalId = null;
+
+  function startAll() {
+    if (document.hidden) return;
+    el.runStatePill.textContent = 'Running';
+    el.runStatePill.className = 'pill live';
+    el.cmpCssBar.classList.remove('paused');
+
+    sizeMainComparisonCanvas();
+    syncCssBarPhase();
+    promoBoost.start();
+
+    mainRafStats.breakContinuity();
+    if (!mainRafId && typeof requestAnimationFrame === 'function') {
+      mainRafId = requestAnimationFrame(onMainRaf);
+    }
+    workerController.resume();
+
+    if (uiIntervalId === null) {
+      uiIntervalId = setInterval(renderLiveMetrics, 250);
+    }
+    if (jsonIntervalId === null) {
+      jsonIntervalId = setInterval(() => updateJsonBox(false), 1000);
+    }
+  }
+
+  function stopAll() {
+    el.runStatePill.textContent = 'Paused';
+    el.runStatePill.className = 'pill paused';
+    el.cmpCssBar.classList.add('paused');
+
+    if (mainRafId) {
+      if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(mainRafId);
+      mainRafId = 0;
+    }
+    mainRafStats.breakContinuity();
+    promoBoost.stop();
+    workerController.pause();
+
+    if (uiIntervalId !== null) {
+      clearInterval(uiIntervalId);
+      uiIntervalId = null;
+    }
+    if (jsonIntervalId !== null) {
+      clearInterval(jsonIntervalId);
+      jsonIntervalId = null;
+    }
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) stopAll();
+    else startAll();
+  });
+  window.addEventListener('pagehide', (ev) => {
+    stopAll();
+    if (!ev.persisted) workerController.cleanup();
+  });
+  window.addEventListener('pageshow', (ev) => {
+    if (ev.persisted && !document.hidden) startAll();
+  });
+
+  // Resize handling
+  function onResize() {
+    sizeMainComparisonCanvas();
+    workerController.resize();
+    renderDeviceFacts();
+  }
+  window.addEventListener('resize', onResize, { passive: true });
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', onResize, { passive: true });
+  }
+
+  // Controls
+  el.boostToggleBtn.addEventListener('click', () => {
+    promoBoost.setEnabled(!promoBoost.isEnabled());
+    mainRafStats.reset();
+    workerController.reset();
+    updateJsonBox(true);
+  });
+
+  el.resetStatsBtn.addEventListener('click', () => {
+    mainRafStats.reset();
+    workerController.reset();
+    renderLiveMetrics();
+    updateJsonBox(true);
+  });
+
+  el.refreshJsonBtn.addEventListener('click', () => {
+    updateJsonBox(true);
+    el.copyStatus.textContent = 'JSON updated';
+  });
+
+  el.copyBtn.addEventListener('click', async () => {
+    const json = JSON.stringify(buildReport());
+    el.jsonOutput.value = json;
+    let copied = false;
+
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      try {
+        await navigator.clipboard.writeText(json);
+        copied = true;
+      } catch (_) {
+        copied = false;
+      }
+    }
+
+    if (!copied) {
+      try {
+        el.jsonOutput.focus();
+        el.jsonOutput.select();
+        el.jsonOutput.setSelectionRange(0, json.length);
+        copied = document.execCommand('copy');
+      } catch (_) {
+        copied = false;
+      }
+    }
+
+    el.copyStatus.textContent = copied
+      ? 'Copied to clipboard'
+      : 'Clipboard blocked - text selected below, tap Copy';
+  });
+
+  // Boot
+  detectDisplayMode();
+  detectWebGL2Facts();
+  detectScreenRefreshApi();
+  renderDeviceFacts();
+  detectWebGPUFacts();
+
+  sizeMainComparisonCanvas();
+  workerController.init();
+  if (!document.hidden) {
+    startAll();
+  }
+  renderLiveMetrics();
+  updateJsonBox(true);
+})();
+</script>
+</body>
+</html>

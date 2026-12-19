@@ -7,11 +7,11 @@ export const MAP_H = 48;
 export const TICK = 0.1;
 
 export const START_COINS = 400;
-export const START_FOOD = 60;
+export const START_FOOD = 80;
 export const BASE_STORAGE = 150;
 
 /** One villager eats one food every this many seconds. */
-export const EAT_SECONDS = 20;
+export const EAT_SECONDS = 30;
 /** Coins per villager per second at 100% happiness multiplier 1. */
 export const TAX_RATE = 0.08;
 /** Surplus food beyond storage is sold for this many coins each. */
@@ -19,7 +19,7 @@ export const SURPLUS_PRICE = 0.5;
 /** Fraction of the build cost returned when a building is removed. */
 export const REFUND = 0.5;
 /** Longest time the village keeps running while the game is closed. */
-export const MAX_OFFLINE_SECONDS = 8 * 3600;
+export const MAX_OFFLINE_SECONDS = 2 * 3600;
 
 export type BuildingKind =
   | 'townhall' | 'cottage' | 'field' | 'road' | 'well' | 'market' | 'barn'

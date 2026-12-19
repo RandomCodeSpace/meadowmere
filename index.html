@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <title>Meadowmere</title>
+    <meta name="description" content="A cozy village and farm builder." />
+    <meta name="theme-color" content="#86b85a" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Meadowmere" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" type="image/png" href="./icons/icon-192.png" />
+    <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+    <link rel="stylesheet" href="./src/styles.css" />
+  </head>
+  <body>
+    <canvas id="game" aria-label="Village map"></canvas>
+
+    <div id="ui">
+      <header id="top">
+        <div class="stats">
+          <div class="stat" id="stat-coins" title="Coins"><span class="ico">🪙</span><b>0</b></div>
+          <div class="stat" id="stat-food" title="Food in store"><span class="ico">🍞</span><b>0</b></div>
+          <div class="stat" id="stat-pop" title="Villagers and beds"><span class="ico">👥</span><b>0</b></div>
+          <button class="stat" id="stat-happy" title="Happiness"><span class="ico">🙂</span><b>50%</b></button>
+        </div>
+        <button id="btn-settings" class="round" aria-label="Settings">⚙️</button>
+      </header>
+
+      <div id="progress">
+        <div id="level"><span id="level-badge">1</span><div class="bar"><i id="xp-fill"></i></div></div>
+        <div id="quest" hidden></div>
+        <div id="perf" hidden></div>
+      </div>
+
+      <div id="toasts" aria-live="polite"></div>
+      <div id="floaters"></div>
+
+      <div id="bottom">
+        <section id="panel" hidden></section>
+        <section id="palette" hidden>
+          <div id="tabs"></div>
+          <div id="cards"></div>
+        </section>
+        <nav id="toolbar">
+          <button data-tool="build"><span class="ico">🔨</span>Build</button>
+          <button data-tool="seed"><span class="ico">🌱</span>Plant</button>
+          <button data-tool="remove"><span class="ico">🧹</span>Clear</button>
+        </nav>
+      </div>
+
+      <div id="sheet" hidden>
+        <div id="sheet-card" role="dialog" aria-modal="true"></div>
+      </div>
+    </div>
+
+    <div id="loading">
+      <div class="loading-card">
+        <img src="./icons/icon-192.png" alt="" width="96" height="96" />
+        <h1>Meadowmere</h1>
+        <div class="bar"><i id="loading-fill"></i></div>
+        <p id="loading-text">Unpacking the village…</p>
+      </div>
+    </div>
+
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>

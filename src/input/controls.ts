@@ -1,0 +1,211 @@
+// Touch and mouse handling: one finger pans or performs a game action,
+// two fingers pan and zoom, the mouse wheel zooms.
+
+import type { GameRenderer } from '../render/renderer';
+
+export interface Point {
+  /** Ground position in tile units. */
+  gx: number;
+  gy: number;
+  /** Screen position in CSS pixels. */
+  sx: number;
+  sy: number;
+}
+
+export interface ControlHandlers {
+  /**
+   * A finger went down. Return true to treat the drag as a game action
+   * (placing, sweeping across fields); false lets it pan the map.
+   */
+  strokeStart(p: Point): boolean;
+  strokeMove(p: Point): void;
+  /** `cancelled` when a second finger turned the gesture into a pinch. */
+  strokeEnd(p: Point, cancelled: boolean): void;
+  /** A press and release without dragging. */
+  tap(p: Point): void;
+  /** Mouse moved with no button held (desktop only); null when it leaves. */
+  hover(p: Point | null): void;
+  /** Any press, used to unlock sound on the first touch. */
+  press(): void;
+}
+
+const TAP_SLOP = 9;
+const FRICTION = 6;
+
+type Mode = 'idle' | 'pending' | 'pan' | 'stroke' | 'pinch';
+
+export class Controls {
+  private pointers = new Map<number, { x: number; y: number }>();
+  private mode: Mode = 'idle';
+  private startX = 0;
+  private startY = 0;
+  private anchor = { x: 0, y: 0 };
+  private velocity = { x: 0, z: 0 };
+  private lastMoveTime = 0;
+  private pinchDistance = 1;
+  private pinchSpan = 1;
+
+  constructor(private canvas: HTMLCanvasElement, private renderer: GameRenderer, private handlers: ControlHandlers) {
+    canvas.addEventListener('pointerdown', this.onDown);
+    canvas.addEventListener('pointermove', this.onMove);
+    canvas.addEventListener('pointerup', this.onUp);
+    canvas.addEventListener('pointercancel', this.onUp);
+    canvas.addEventListener('pointerleave', (e) => {
+      if (e.pointerType === 'mouse' && this.pointers.size === 0) handlers.hover(null);
+    });
+    canvas.addEventListener('wheel', this.onWheel, { passive: false });
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    // Stop Safari from zooming or scrolling the page itself.
+    for (const type of ['gesturestart', 'gesturechange', 'gestureend']) {
+      document.addEventListener(type, (e) => e.preventDefault(), { passive: false });
+    }
+    document.addEventListener('touchmove', (e) => {
+      if (e.target === canvas) e.preventDefault();
+    }, { passive: false });
+  }
+
+  private point(x: number, y: number): Point {
+    const rect = this.canvas.getBoundingClientRect();
+    const sx = x - rect.left;
+    const sy = y - rect.top;
+    const g = this.renderer.screenToGround(sx, sy);
+    return { gx: g.x, gy: g.y, sx, sy };
+  }
+
+  private onDown = (e: PointerEvent): void => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    this.canvas.setPointerCapture(e.pointerId);
+    this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    this.handlers.press();
+    this.velocity.x = this.velocity.z = 0;
+
+    if (this.pointers.size === 1) {
+      const p = this.point(e.clientX, e.clientY);
+      this.startX = e.clientX;
+      this.startY = e.clientY;
+      this.anchor = { x: p.gx, y: p.gy };
+      this.lastMoveTime = performance.now();
+      this.mode = this.handlers.strokeStart(p) ? 'stroke' : 'pending';
+    } else if (this.pointers.size === 2) {
+      if (this.mode === 'stroke') this.handlers.strokeEnd(this.point(e.clientX, e.clientY), true);
+      this.beginPinch();
+    }
+  };
+
+  private beginPinch(): void {
+    const [a, b] = [...this.pointers.values()];
+    if (!a || !b) return;
+    this.mode = 'pinch';
+    this.pinchDistance = Math.max(1, Math.hypot(a.x - b.x, a.y - b.y));
+    this.pinchSpan = this.renderer.view.span;
+    const mid = this.point((a.x + b.x) / 2, (a.y + b.y) / 2);
+    this.anchor = { x: mid.gx, y: mid.gy };
+  }
+
+  /** Moves the view so that `anchor` sits under the given screen point. */
+  private pin(clientX: number, clientY: number): void {
+    const p = this.point(clientX, clientY);
+    const view = this.renderer.view;
+    const beforeX = view.x;
+    const beforeZ = view.z;
+    view.x += this.anchor.x - p.gx;
+    view.z += this.anchor.y - p.gy;
+    this.renderer.applyView();
+    const now = performance.now();
+    const dt = Math.max(1, now - this.lastMoveTime) / 1000;
+    this.lastMoveTime = now;
+    // Smoothed speed of the map under the finger, for the glide after release.
+    this.velocity.x += ((view.x - beforeX) / dt - this.velocity.x) * 0.5;
+    this.velocity.z += ((view.z - beforeZ) / dt - this.velocity.z) * 0.5;
+  }
+
+  private onMove = (e: PointerEvent): void => {
+    const tracked = this.pointers.get(e.pointerId);
+    if (!tracked) {
+      if (e.pointerType === 'mouse') this.handlers.hover(this.point(e.clientX, e.clientY));
+      return;
+    }
+    tracked.x = e.clientX;
+    tracked.y = e.clientY;
+
+    switch (this.mode) {
+      case 'pending':
+        if (Math.hypot(e.clientX - this.startX, e.clientY - this.startY) > TAP_SLOP) {
+          this.mode = 'pan';
+          this.pin(e.clientX, e.clientY);
+        }
+        break;
+      case 'pan':
+        this.pin(e.clientX, e.clientY);
+        break;
+      case 'stroke':
+        this.handlers.strokeMove(this.point(e.clientX, e.clientY));
+        break;
+      case 'pinch': {
+        const [a, b] = [...this.pointers.values()];
+        if (!a || !b) break;
+        const distance = Math.max(1, Math.hypot(a.x - b.x, a.y - b.y));
+        this.renderer.view.span = (this.pinchSpan * this.pinchDistance) / distance;
+        this.renderer.applyView();
+        this.pin((a.x + b.x) / 2, (a.y + b.y) / 2);
+        break;
+      }
+    }
+  };
+
+  private onUp = (e: PointerEvent): void => {
+    if (!this.pointers.has(e.pointerId)) return;
+    this.pointers.delete(e.pointerId);
+    const p = this.point(e.clientX, e.clientY);
+    const cancelled = e.type === 'pointercancel';
+
+    if (this.mode === 'pinch') {
+      const [rest] = [...this.pointers.values()];
+      if (rest) {
+        // One finger is still down: carry on panning from where it is.
+        const here = this.point(rest.x, rest.y);
+        this.anchor = { x: here.gx, y: here.gy };
+        this.mode = 'pan';
+      } else {
+        this.mode = 'idle';
+      }
+      this.velocity.x = this.velocity.z = 0;
+      return;
+    }
+
+    if (this.mode === 'stroke') this.handlers.strokeEnd(p, cancelled);
+    else if (this.mode === 'pending' && !cancelled) this.handlers.tap(p);
+    else if (this.mode === 'pan' && performance.now() - this.lastMoveTime > 80) {
+      // The finger rested before lifting: no glide.
+      this.velocity.x = this.velocity.z = 0;
+    }
+    if (this.pointers.size === 0) this.mode = 'idle';
+  };
+
+  private onWheel = (e: WheelEvent): void => {
+    e.preventDefault();
+    const p = this.point(e.clientX, e.clientY);
+    this.anchor = { x: p.gx, y: p.gy };
+    // Trackpad pinches arrive as ctrl+wheel with small deltas.
+    const strength = e.ctrlKey ? 0.012 : 0.0016;
+    this.renderer.view.span *= Math.exp(e.deltaY * strength);
+    this.renderer.applyView();
+    this.lastMoveTime = performance.now();
+    this.pin(e.clientX, e.clientY);
+    this.velocity.x = this.velocity.z = 0;
+  };
+
+  /** Call once per frame: glides the map after a flick. */
+  update(dt: number): void {
+    if (this.mode !== 'idle') return;
+    const speed = Math.hypot(this.velocity.x, this.velocity.z);
+    if (speed < 0.05) return;
+    const view = this.renderer.view;
+    view.x += this.velocity.x * dt;
+    view.z += this.velocity.z * dt;
+    const decay = Math.exp(-FRICTION * dt);
+    this.velocity.x *= decay;
+    this.velocity.z *= decay;
+    this.renderer.applyView();
+  }
+}
