@@ -66,6 +66,35 @@ const CHIMNEYS: Partial<Record<BuildingKind, [number, number, number]>> = {
 /** Seconds between smoke rounds; each chimney puffs every third round. */
 const SMOKE_STEP = 0.35;
 
+/** Models whose tops move a little in the wind. */
+const SWAYING: ReadonlySet<string> = new Set(['tree_oak', 'tree_pine', 'tree_birch', 'tree_apple', 'bush']);
+
+/**
+ * The shared model material with a breeze added: the higher a point is on the
+ * model, the further it leans, each tree out of step with its neighbours. Only
+ * the picture moves; shadows on the ground stay put, which at this size reads
+ * as stillness under a swaying crown.
+ */
+function swayMaterial(phase: THREE.Vector2): THREE.MeshLambertMaterial {
+  const material = new THREE.MeshLambertMaterial({ vertexColors: true });
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uSway = { value: phase };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform vec2 uSway;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        #ifdef USE_INSTANCING
+          float swayStep = instanceMatrix[3].x * 0.9 + instanceMatrix[3].z * 0.6;
+        #else
+          float swayStep = 0.0;
+        #endif
+        float swayReach = max(0.0, transformed.y - 0.3) * 0.045;
+        transformed.x += sin(uSway.x + swayStep) * swayReach;
+        transformed.z += sin(uSway.y + swayStep * 1.4) * swayReach * 0.6;`);
+  };
+  material.customProgramCacheKey = () => 'sway';
+  return material;
+}
+
 /** How many tiles of woodland are drawn beyond the edge of the map. */
 const BORDER_TREES = 4;
 /** How far past the edge the ground keeps its grass colours before it is all distant forest. */
@@ -299,6 +328,9 @@ export class GameRenderer {
   private camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 400);
   private sun: THREE.DirectionalLight;
   private material = new THREE.MeshLambertMaterial({ vertexColors: true });
+  /** Two wrapped angles that drive the breeze in the trees. */
+  private swayPhase = new THREE.Vector2();
+  private swaying = swayMaterial(this.swayPhase);
 
   /** Point on the ground at the centre of the screen, and how many tiles fit across the short side. */
   view = { x: MAP_W / 2, z: MAP_H / 2, span: 13 };
@@ -450,6 +482,7 @@ export class GameRenderer {
     this.renderer.shadowMap.enabled = quality.shadows;
     this.sun.castShadow = quality.shadows;
     this.material.needsUpdate = true;
+    this.swaying.needsUpdate = true;
     this.shadowsDirty = true;
     this.resize(this.width, this.height);
   }
@@ -590,7 +623,7 @@ export class GameRenderer {
     let pool = this.pools.get(key);
     if (!pool) {
       const flat = key === 'field';
-      pool = new InstancePool(this.scene, this.models.get(key), this.material, {
+      pool = new InstancePool(this.scene, this.models.get(key), SWAYING.has(key) ? this.swaying : this.material, {
         castShadow: !flat && key !== 'windmill_blades', receiveShadow: true,
       });
       this.pools.set(key, pool);
@@ -1027,6 +1060,8 @@ export class GameRenderer {
     this.animatePops();
     this.spinWindmills(time);
     this.water.update(time);
+    // Wrapped, so the angles stay exact however long the game runs.
+    this.swayPhase.set((time * 1.1) % (Math.PI * 2), (time * 0.8) % (Math.PI * 2));
     this.puffSmoke(dt);
     this.particles.update(dt);
     this.visibleCitizens = this.crowd.update(state.citizens, alpha, time, dt);

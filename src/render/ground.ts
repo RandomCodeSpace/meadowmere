@@ -98,10 +98,11 @@ function flowerGeometry(): THREE.BufferGeometry {
   const colors: number[] = [];
   positions.push(-0.012, 0, 0, 0.012, 0, 0, 0, 0.13, 0);
   colors.push(stem.r, stem.g, stem.b, stem.r, stem.g, stem.b, stem.r, stem.g, stem.b);
-  // Blossom: a little diamond lying nearly flat, tipped towards the camera.
-  const r = 0.068;
+  // Blossom: a small square lying flat, square to the map, which the angled
+  // camera shows as a diamond sitting on top of the stem.
+  const r = 0.052;
   const y = 0.135;
-  const quad = [-r, y - 0.01, 0, 0, y - 0.02, r, r, y + 0.01, 0, 0, y + 0.02, -r];
+  const quad = [-r, y, -r, -r, y, r, r, y, r, r, y, -r];
   for (const [a, b, c] of [[0, 1, 2], [0, 2, 3]] as const) {
     for (const i of [a, b, c]) {
       positions.push(quad[i * 3]!, quad[i * 3 + 1]!, quad[i * 3 + 2]!);
