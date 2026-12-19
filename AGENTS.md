@@ -36,7 +36,8 @@ on the device and saves to local storage.
   ships 192 px copies of only the thumbnails the menus show. Nothing generated is committed, so it
   cannot fall behind the GLBs, and a machine without Blender builds the game from what is in `art/`.
 - `public/probe.html` — standalone page that measures the real frame rate on a phone.
-- `tests/sim.test.ts` — the rules. `tests/e2e/` — the browser play tests.
+- `tests/sim.test.ts` — the rules. `tests/pack.test.ts` — the model pack and thumbnails against
+  their sources in `art/`. `tests/e2e/` — the browser play tests.
 
 ## Rules for every agent, on every machine
 
