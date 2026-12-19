@@ -29,6 +29,7 @@ const PLACE_MESSAGES: Record<PlaceError, string> = {
   wild: 'That land is not yours yet. Tap it to buy it',
   water: 'You cannot build on water',
   occupied: 'Something is in the way',
+  shore: 'Lay it across the water from the shore',
   coins: 'Not enough coins',
   level: 'Not unlocked yet',
 };
@@ -690,8 +691,7 @@ class Game {
   private tap(p: Point): void {
     const gx = Math.floor(p.gx);
     const gy = Math.floor(p.gy);
-    const cart = this.renderer.cartTile;
-    if (this.tool.type === 'none' && cart && merchantHere(this.state) && cart.x === gx && cart.y === gy) {
+    if (this.tool.type === 'none' && merchantHere(this.state) && this.renderer.onCart(gx, gy)) {
       this.select(null);
       this.hud.showMerchant();
       return;
@@ -753,7 +753,7 @@ class Game {
           break;
         case 'merchant':
           if (event.arrived) {
-            this.hud.toast('🧳 A travelling merchant has parked by the town hall. Tap his cart!', 'good');
+            this.hud.toast('🧳 A travelling merchant has parked by the town hall. Tap his wagon!', 'good');
             this.audio.play('movein');
           } else {
             this.hud.toast('🧳 The travelling merchant has moved on', 'info');

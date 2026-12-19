@@ -255,26 +255,41 @@ export function stepTrade(state: GameState): void {
 }
 
 
+/** Tiles the merchant's wagon takes up: two across (x), one deep (y). */
+export const WAGON_W = 2;
+export const WAGON_H = 1;
+
 /**
- * The tile beside the town hall where the merchant parks his cart: the free
- * tile nearest the hall, preferring the side that faces the camera. Only
- * where he is drawn and tapped; it plays no part in the rules.
+ * Where the merchant parks his wagon beside the town hall: the western of its
+ * two tiles, both free, as near the hall as there is room, preferring the side
+ * that faces the camera. Only where he is drawn and tapped; it plays no part
+ * in the rules.
  */
 export function cartSpot(state: GameState): { x: number; y: number } | null {
   const hall = townHall(state);
   if (!hall) return null;
   const def = BUILDINGS[hall.kind];
+  const x1 = hall.x + def.w - 1;
+  const y1 = hall.y + def.h - 1;
+  /** How many tiles out from the hall a tile is (1 = touching it). */
+  const ringOf = (x: number, y: number): number => Math.max(hall.x - x, x - x1, hall.y - y, y - y1);
+  const free = (x: number, y: number): boolean => {
+    if (!inBounds(x, y)) return false;
+    const i = tileIndex(x, y);
+    return !state.grid[i] && !state.water[i];
+  };
   for (let r = 1; r <= 6; r++) {
     let best: { x: number; y: number } | null = null;
     let bestScore = -Infinity;
-    for (let y = hall.y - r; y < hall.y + def.h + r; y++) {
-      for (let x = hall.x - r; x < hall.x + def.w + r; x++) {
-        const ring = Math.max(hall.x - x, x - (hall.x + def.w - 1), hall.y - y, y - (hall.y + def.h - 1));
-        if (ring !== r || !inBounds(x, y)) continue;
-        const i = tileIndex(x, y);
-        if (state.grid[i] || state.water[i]) continue;
-        // Nearer the viewer (larger x and y) first, then nearer the middle of a side.
-        const score = x + y - 0.01 * (Math.abs(x - hall.x - 1) + Math.abs(y - hall.y - 1));
+    for (let y = hall.y - r; y <= y1 + r; y++) {
+      for (let x = hall.x - r - WAGON_W + 1; x <= x1 + r; x++) {
+        // The wagon is in ring r when its nearer tile is, and neither tile is inside the hall's ring r - 1.
+        const a = ringOf(x, y);
+        const b = ringOf(x + WAGON_W - 1, y);
+        if (Math.min(a, b) !== r || Math.max(a, b) > r + 1 || !free(x, y) || !free(x + 1, y)) continue;
+        // Nearer the viewer (larger x and y) first, wholly within the ring next, then nearer the middle of a side.
+        const cx = x + WAGON_W / 2;
+        const score = cx + y - (a === b ? 0 : 0.5) - 0.01 * (Math.abs(cx - hall.x - def.w / 2) + Math.abs(y - hall.y - 1));
         if (score > bestScore) {
           bestScore = score;
           best = { x, y };
@@ -284,4 +299,9 @@ export function cartSpot(state: GameState): { x: number; y: number } | null {
     if (best) return best;
   }
   return null;
+}
+
+/** True when tile (x, y) is under the merchant's wagon parked with its western tile at `spot`. */
+export function onWagon(spot: { x: number; y: number }, x: number, y: number): boolean {
+  return x >= spot.x && x < spot.x + WAGON_W && y >= spot.y && y < spot.y + WAGON_H;
 }

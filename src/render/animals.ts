@@ -12,21 +12,24 @@ import type { ModelLibrary } from './models';
 import { uploadFirst } from './upload';
 
 /** The open yard inside a pen where an animal's centre may be, relative to the pen's centre (x across, z down the map). */
-interface Yard {
+export interface Yard {
   x0: number;
   x1: number;
   z0: number;
   z1: number;
 }
 
+const COOP_YARD: Yard = { x0: -0.16, x1: 0.70, z0: 0.03, z1: 0.70 };
 const YARDS: Partial<Record<BuildingKind, Yard>> = {
-  coop: { x0: -0.16, x1: 0.70, z0: 0.03, z1: 0.70 },
+  coop: COOP_YARD,
+  // The hen house keeps the coop's yard: its laying wing and hopper stand clear of it.
+  coop_2: COOP_YARD,
   sheep_pen: { x0: -1.035, x1: 1.035, z0: -0.166, z1: 1.035 },
   cow_pen: { x0: -0.89, x1: 0.89, z0: -0.034, z1: 0.89 },
 };
 
 /** How each kind of animal moves. */
-interface Gait {
+export interface Gait {
   /** Average seconds for one "turn, walk, pause" cycle. */
   leg: number;
   /** Walking speed in tiles per second. */
@@ -40,10 +43,16 @@ interface Gait {
   /** Soft shadow size: across, and nose to tail. */
   shadowW: number;
   shadowL: number;
+  /** While standing: peck at the ground and hop now and then (chickens), or lower the head a little (the rest). */
+  pecks?: boolean;
+  /** Height the animal stands at: 0 on the ground. */
+  base?: number;
+  /** A gentle rise and fall while still (ducks on the water). */
+  float?: number;
 }
 
 const GAITS: Record<AnimalKind, Gait> = {
-  chicken: { leg: 2.6, speed: 0.5, turn: 0.22, step: 0.05, cadence: 3.2, shadowW: 0.17, shadowL: 0.22 },
+  chicken: { leg: 2.6, speed: 0.5, turn: 0.22, step: 0.05, cadence: 3.2, shadowW: 0.17, shadowL: 0.22, pecks: true },
   sheep: { leg: 6.5, speed: 0.3, turn: 0.55, step: 0.018, cadence: 2.2, shadowW: 0.34, shadowL: 0.5 },
   cow: { leg: 8, speed: 0.26, turn: 0.75, step: 0.014, cadence: 1.7, shadowW: 0.42, shadowL: 0.78 },
 };
@@ -55,7 +64,7 @@ const FIRST_MODEL: number[] = KINDS.map((kind) => MODELS.indexOf(ANIMAL_VARIANTS
 const TAU = Math.PI * 2;
 
 /** Deterministic hash of four integers to [0, 1). */
-function hash4(a: number, b: number, c: number, d: number): number {
+export function hash4(a: number, b: number, c: number, d: number): number {
   let h = Math.imul(a, 374761393) ^ Math.imul(b, 668265263) ^ Math.imul(c, 2246822519) ^ Math.imul(d, 3266489917);
   h = Math.imul(h ^ (h >>> 13), 1274126177);
   h = Math.imul(h ^ (h >>> 16), 2654435761);
@@ -177,7 +186,7 @@ export class Herd {
       for (let i = 0; i < n; i++) {
         const k = first + animalVariant(pen.id, i);
         const array = this.meshes[k]!.instanceMatrix.array as Float32Array;
-        this.place(array, counts[k]! * 16, shadows, s * 16, yard, gait, produce.animal, pen.id, i, n, cx, cz, time);
+        placeWalker(array, counts[k]! * 16, shadows, s * 16, yard, gait, pen.id, i, n, cx, cz, time);
         counts[k]!++;
         s++;
       }
@@ -189,79 +198,6 @@ export class Herd {
     return s;
   }
 
-  /** Writes one animal's matrix and its shadow's straight into the instance buffers. */
-  private place(
-    out: Float32Array, o: number, shadows: Float32Array, so: number, yard: Yard, gait: Gait, animal: AnimalKind,
-    id: number, i: number, n: number, cx: number, cz: number, time: number,
-  ): void {
-    // Each animal has its own rhythm, so they never move in step.
-    const legTime = gait.leg * (0.8 + 0.4 * hash4(id, i, 0, 3));
-    const u = (time + hash4(id, i, 0, 5) * 1000) / legTime;
-    const leg = Math.floor(u);
-    const f = (u - leg) * legTime;
-
-    // Legs run from the previous target to this one; the leg before decides
-    // which way the animal was facing when it stopped.
-    target(yard, id, i, n, leg - 2);
-    const ax = tx;
-    const az = tz;
-    target(yard, id, i, n, leg - 1);
-    const bx = tx;
-    const bz = tz;
-    target(yard, id, i, n, leg);
-    const dx = tx - bx;
-    const dz = tz - bz;
-    const dist = Math.hypot(dx, dz);
-    const before = Math.atan2(bx - ax, bz - az);
-    const heading = dist > 1e-4 ? Math.atan2(dx, dz) : before;
-
-    const walkTime = Math.max(0.2, Math.min(dist / gait.speed, legTime - gait.turn - 0.4));
-    const w = Math.min(1, Math.max(0, (f - gait.turn) / walkTime));
-    const walking = f > gait.turn && w < 1;
-    // Ease in and out, so they set off and stop gently.
-    const e = w * w * (3 - 2 * w);
-    const x = cx + bx + dx * e;
-    const z = cz + bz + dz * e;
-    const yaw = f < gait.turn ? before + turnBetween(before, heading) * smooth(f / gait.turn) : heading;
-
-    let y = 0;
-    let pitch = 0;
-    if (walking) {
-      // Little steps; chickens hop.
-      y = Math.abs(Math.sin((f - gait.turn) * gait.cadence * Math.PI)) * gait.step;
-    } else if (f >= gait.turn) {
-      const rest = f - gait.turn - walkTime;
-      if (animal === 'chicken') {
-        // Pecking at the ground, now and then a hop on the spot.
-        const peck = Math.sin(rest * 9);
-        pitch = peck > 0.2 ? (peck - 0.2) * 0.75 : 0;
-        if (hash4(id, i, leg, 7) < 0.35 && rest > 0.3 && rest < 0.65) y = Math.sin(((rest - 0.3) / 0.35) * Math.PI) * 0.07;
-      } else {
-        // Grazing: the head goes down a touch while they stand.
-        pitch = 0.05 * smooth(Math.min(1, rest / 0.8));
-      }
-    }
-
-    // Rotation about y (yaw) then about x (pitch, nose down), no scaling.
-    const cy = Math.cos(yaw);
-    const sy = Math.sin(yaw);
-    const cp = Math.cos(pitch);
-    const sp = Math.sin(pitch);
-    out[o] = cy; out[o + 1] = 0; out[o + 2] = -sy; out[o + 3] = 0;
-    out[o + 4] = sy * sp; out[o + 5] = cp; out[o + 6] = cy * sp; out[o + 7] = 0;
-    out[o + 8] = sy * cp; out[o + 9] = -sp; out[o + 10] = cy * cp; out[o + 11] = 0;
-    out[o + 12] = x; out[o + 13] = y; out[o + 14] = z; out[o + 15] = 1;
-
-    // An oval shadow under the body, shrinking a little in the air.
-    const lift = 1 - y * 2.5;
-    const sw = gait.shadowW * lift;
-    const sl = gait.shadowL * lift;
-    shadows[so] = cy * sw; shadows[so + 1] = 0; shadows[so + 2] = -sy * sw; shadows[so + 3] = 0;
-    shadows[so + 4] = 0; shadows[so + 5] = 1; shadows[so + 6] = 0; shadows[so + 7] = 0;
-    shadows[so + 8] = sy * sl; shadows[so + 9] = 0; shadows[so + 10] = cy * sl; shadows[so + 11] = 0;
-    shadows[so + 12] = x; shadows[so + 13] = 0.016; shadows[so + 14] = z; shadows[so + 15] = 1;
-  }
-
   /** Uploads only the part of a buffer in use, and nothing at all when it is empty. */
   private upload(mesh: THREE.InstancedMesh, count: number): void {
     mesh.count = count;
@@ -269,4 +205,84 @@ export class Herd {
     if (count === 0) return;
     uploadFirst(mesh.instanceMatrix, count, 16);
   }
+}
+
+/**
+ * Writes one walking animal's matrix, and its shadow's unless `shadows` is
+ * null, straight into instance buffers: animal `i` of `n` sharing `yard`
+ * (relative to (cx, cz)), keyed by `id`, at the moment `time`. Allocates nothing.
+ */
+export function placeWalker(
+  out: Float32Array, o: number, shadows: Float32Array | null, so: number, yard: Yard, gait: Gait,
+  id: number, i: number, n: number, cx: number, cz: number, time: number,
+): void {
+  // Each animal has its own rhythm, so they never move in step.
+  const legTime = gait.leg * (0.8 + 0.4 * hash4(id, i, 0, 3));
+  const u = (time + hash4(id, i, 0, 5) * 1000) / legTime;
+  const leg = Math.floor(u);
+  const f = (u - leg) * legTime;
+
+  // Legs run from the previous target to this one; the leg before decides
+  // which way the animal was facing when it stopped.
+  target(yard, id, i, n, leg - 2);
+  const ax = tx;
+  const az = tz;
+  target(yard, id, i, n, leg - 1);
+  const bx = tx;
+  const bz = tz;
+  target(yard, id, i, n, leg);
+  const dx = tx - bx;
+  const dz = tz - bz;
+  const dist = Math.hypot(dx, dz);
+  const before = Math.atan2(bx - ax, bz - az);
+  const heading = dist > 1e-4 ? Math.atan2(dx, dz) : before;
+
+  const walkTime = Math.max(0.2, Math.min(dist / gait.speed, legTime - gait.turn - 0.4));
+  const w = Math.min(1, Math.max(0, (f - gait.turn) / walkTime));
+  const walking = f > gait.turn && w < 1;
+  // Ease in and out, so they set off and stop gently.
+  const e = w * w * (3 - 2 * w);
+  const x = cx + bx + dx * e;
+  const z = cz + bz + dz * e;
+  const yaw = f < gait.turn ? before + turnBetween(before, heading) * smooth(f / gait.turn) : heading;
+
+  let y = gait.base ?? 0;
+  let pitch = 0;
+  if (walking) {
+    // Little steps; chickens hop.
+    y += Math.abs(Math.sin((f - gait.turn) * gait.cadence * Math.PI)) * gait.step;
+  } else if (f >= gait.turn) {
+    const rest = f - gait.turn - walkTime;
+    if (gait.pecks) {
+      // Pecking at the ground, now and then a hop on the spot.
+      const peck = Math.sin(rest * 9);
+      pitch = peck > 0.2 ? (peck - 0.2) * 0.75 : 0;
+      if (hash4(id, i, leg, 7) < 0.35 && rest > 0.3 && rest < 0.65) y += Math.sin(((rest - 0.3) / 0.35) * Math.PI) * 0.07;
+    } else if (!gait.float) {
+      // Grazing: the head goes down a touch while they stand.
+      pitch = 0.05 * smooth(Math.min(1, rest / 0.8));
+    }
+  }
+  // Riding the ripples, swimming or not.
+  if (gait.float) y += Math.sin(time * 1.7 + id * 1.3 + i) * gait.float;
+
+  // Rotation about y (yaw) then about x (pitch, nose down), no scaling.
+  const cy = Math.cos(yaw);
+  const sy = Math.sin(yaw);
+  const cp = Math.cos(pitch);
+  const sp = Math.sin(pitch);
+  out[o] = cy; out[o + 1] = 0; out[o + 2] = -sy; out[o + 3] = 0;
+  out[o + 4] = sy * sp; out[o + 5] = cp; out[o + 6] = cy * sp; out[o + 7] = 0;
+  out[o + 8] = sy * cp; out[o + 9] = -sp; out[o + 10] = cy * cp; out[o + 11] = 0;
+  out[o + 12] = x; out[o + 13] = y; out[o + 14] = z; out[o + 15] = 1;
+
+  if (!shadows) return;
+  // An oval shadow under the body, shrinking a little in the air.
+  const lift = 1 - (y - (gait.base ?? 0)) * 2.5;
+  const sw = gait.shadowW * lift;
+  const sl = gait.shadowL * lift;
+  shadows[so] = cy * sw; shadows[so + 1] = 0; shadows[so + 2] = -sy * sw; shadows[so + 3] = 0;
+  shadows[so + 4] = 0; shadows[so + 5] = 1; shadows[so + 6] = 0; shadows[so + 7] = 0;
+  shadows[so + 8] = sy * sl; shadows[so + 9] = 0; shadows[so + 10] = cy * sl; shadows[so + 11] = 0;
+  shadows[so + 12] = x; shadows[so + 13] = 0.016; shadows[so + 14] = z; shadows[so + 15] = 1;
 }

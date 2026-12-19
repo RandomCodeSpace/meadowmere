@@ -4,12 +4,15 @@ import {
   MAX_OFFLINE_SECONDS, MERCHANT_BUY_PREMIUM, MERCHANT_MAX_GAP, MERCHANT_MIN_GAP, MERCHANT_SELL_PREMIUM, MERCHANT_STAY,
   MOVE_IN_HAPPINESS, ORDER_DISCARD_SECONDS, ORDER_MAX_SHARE, ORDER_PREMIUM_MAX, ORDER_PREMIUM_MIN, ORDER_REFILL_SECONDS,
   START_COINS, SURPLUS_PRICE, TICK, ANIMAL_VARIANTS, ANIMAL_VARIANT_SHARE, BASE_KIND, CITIZEN_BODIES, CITIZEN_HEADS,
+  CITIZEN_JOB_HEADS, JOB_HEAD_SHARE, PET_SHARE,
   MODEL_VARIANTS, isKind, LAND_LEVEL_CAP, LAND_LEVEL_FIRST, LAND_PLOTS_PER_LEVEL, LAND_PRICE_BASE, LAND_PRICE_GROWTH,
   LAND_PRICE_ROUND, LAND_PRICE_STEP, LAND_XP_SHARE, MAX_LEVEL, ORIGINAL_MAP_SIZE, PLOT_COUNT, PLOT_SIZE, PLOTS_X, PLOTS_Y, START_PLOT_X,
   START_PLOT_Y,
   type BuildingKind, type Category, type GoodKind,
 } from '../src/sim/defs';
-import { animalModel, animalVariant, citizenBody, citizenHead, modelFor } from '../src/sim/variants';
+import {
+  animalModel, animalVariant, citizenBody, citizenHead, homeTrades, modelFor, petOf, tradeOf, wearsJobHead,
+} from '../src/sim/variants';
 import { doorTile, setStressWalkers, stressWalkerCount } from '../src/sim/citizens';
 import { findPath, isWalkable } from '../src/sim/path';
 import { QUESTS, checkQuests, currentQuest, questFromSave, questId } from '../src/sim/quests';
@@ -29,7 +32,7 @@ import { welcomeBackLines } from '../src/ui/hud';
 import { goalWaiting } from '../src/ui/guide';
 import {
   anyOrderFillable, availableGoods, buyError, cartSpot, buyFromMerchant, canFill, discardOrder, fillOrder, makeOrder,
-  merchantHere, merchantOffer, orderSlotCount, sellToMerchant, valueOf,
+  merchantHere, merchantOffer, onWagon, orderSlotCount, sellToMerchant, valueOf,
 } from '../src/sim/trade';
 
 const SEED = 1234;
@@ -1463,7 +1466,11 @@ describe('trading', () => {
   it('prices goods so a harvest sold at base pays what a harvest used to', () => {
     // What each harvest or collection paid in coins before trading.
     const before: Record<string, number> = { wheat: 8, carrot: 18, corn: 42, pumpkin: 130, eggs: 12, wool: 85, milk: 45 };
-    for (const g of GOODS) expect(Math.abs(g.batch * g.price - before[g.kind]!) / before[g.kind]!).toBeLessThan(0.05);
+    // Crops added since trading came in have no "before".
+    for (const g of GOODS) {
+      if (before[g.kind] === undefined) continue;
+      expect(Math.abs(g.batch * g.price - before[g.kind]!) / before[g.kind]!).toBeLessThan(0.05);
+    }
   });
 
   it('puts a harvest into the storehouse and pays no coins for it', () => {
@@ -1793,19 +1800,26 @@ describe('trading', () => {
     expect(loaded.nextOrderId).toBeGreaterThan(99);
   });
 
-  it('parks the cart on a free tile beside the town hall, and moves it when that is built on', () => {
+  it('parks the wagon on two free tiles beside the town hall, and moves it when either is built on', () => {
     const state = market();
     const hall = state.buildings.find((b) => b.kind === 'townhall')!;
+    const ring = (x: number, y: number): number => Math.max(hall.x - x, x - (hall.x + 2), hall.y - y, y - (hall.y + 2));
+    const free = (p: { x: number; y: number }): boolean =>
+      state.grid[tileIndex(p.x, p.y)] === 0 && state.grid[tileIndex(p.x + 1, p.y)] === 0;
     const spot1 = cartSpot(state)!;
-    const ring = (p: { x: number; y: number }): number =>
-      Math.max(hall.x - p.x, p.x - (hall.x + 2), hall.y - p.y, p.y - (hall.y + 2));
-    expect(ring(spot1)).toBe(1);
-    expect(state.grid[tileIndex(spot1.x, spot1.y)]).toBe(0);
-    insertBuilding(state, 'well', spot1.x, spot1.y);
+    expect(free(spot1)).toBe(true);
+    expect(Math.min(ring(spot1.x, spot1.y), ring(spot1.x + 1, spot1.y))).toBe(1);
+    // Its eastern tile built on: it moves to two free tiles, still beside the hall.
+    insertBuilding(state, 'well', spot1.x + 1, spot1.y);
     const spot2 = cartSpot(state)!;
     expect(spot2).not.toEqual(spot1);
-    expect(state.grid[tileIndex(spot2.x, spot2.y)]).toBe(0);
-    expect(ring(spot2)).toBe(1);
+    expect(free(spot2)).toBe(true);
+    expect(Math.min(ring(spot2.x, spot2.y), ring(spot2.x + 1, spot2.y))).toBe(1);
+    // A tap on either tile of the wagon finds it, and nowhere else.
+    expect(onWagon(spot2, spot2.x, spot2.y)).toBe(true);
+    expect(onWagon(spot2, spot2.x + 1, spot2.y)).toBe(true);
+    expect(onWagon(spot2, spot2.x + 2, spot2.y)).toBe(false);
+    expect(onWagon(spot2, spot2.x, spot2.y + 1)).toBe(false);
   });
 
   it('has goals for filling orders and trading with the merchant', () => {
@@ -2002,12 +2016,17 @@ describe('improving the town hall, the market and the tavern', () => {
   it('parks the merchant beside the town hall at every tier', () => {
     const state = rich(10);
     const hall = townHall(state)!;
-    const before = cartSpot(state);
-    upgradeBuilding(state, hall.id);
-    upgradeBuilding(state, hall.id);
-    expect(hall.kind).toBe('townhall_3');
-    expect(cartSpot(state)).toEqual(before);
+    const before = cartSpot(state)!;
     expect(before).not.toBeNull();
+    for (let tier = 0; tier < 2; tier++) {
+      upgradeBuilding(state, hall.id);
+      // The same two free tiles, touching the hall, whatever it has become.
+      expect(cartSpot(state)).toEqual(before);
+      for (const x of [before.x, before.x + 1]) expect(buildingAt(state, x, before.y)).toBeNull();
+    }
+    expect(hall.kind).toBe('townhall_3');
+    const ring = (x: number): number => Math.max(hall.x - x, x - (hall.x + 2), hall.y - before.y, before.y - (hall.y + 2));
+    expect(Math.min(ring(before.x), ring(before.x + 1))).toBe(1);
   });
 
   it('sends villagers to the improved buildings', () => {
@@ -2396,5 +2415,330 @@ describe('a village saved on the original, smaller map', () => {
     const result = await decodeBackup(await encodeBackup(state, 3));
     expect(result.ok).toBe(true);
     if (result.ok) expect(result.state.buildings.length).toBe(state.buildings.length);
+  });
+});
+
+describe('round six crops', () => {
+  const NEW: [string, number, number][] = [['potato', 2, 120], ['strawberry', 3, 240], ['cabbage', 4, 600], ['sunflower', 6, 1200]];
+
+  it('unlock at their levels and grow in their time', () => {
+    for (const [kind, level, grow] of NEW) {
+      const def = CROPS[kind as keyof typeof CROPS];
+      expect([def.level, def.growTime], kind).toEqual([level, grow]);
+    }
+  });
+
+  it('are goods of their own in the storehouse, asked for once they are unlocked', () => {
+    for (const [kind, level] of NEW) {
+      const good = GOOD_INFO[kind as GoodKind];
+      const crop = CROPS[kind as keyof typeof CROPS];
+      expect([good.price, good.batch, good.level], kind).toEqual([crop.price, crop.goods, level]);
+      const state = newGame(SEED);
+      state.level = level - 1;
+      expect(availableGoods(state).some((g) => g.kind === kind), kind).toBe(false);
+      state.level = level;
+      expect(availableGoods(state).some((g) => g.kind === kind), kind).toBe(true);
+    }
+    // One entry per good, crops and animal products alike.
+    expect(new Set(GOODS.map((g) => g.kind)).size).toBe(GOODS.length);
+  });
+
+  it('are planted, grown and harvested like any crop', () => {
+    for (const [kind, level, grow] of NEW) {
+      const state = newGame(SEED);
+      state.level = level;
+      state.coins = 1000;
+      const field = placeBuilding(state, 'field', ...spot(5, 0))!;
+      expect(plantCrop(state, field.id, kind as keyof typeof CROPS), kind).toBe(true);
+      expect(state.coins).toBe(1000 - BUILDINGS.field.cost - CROPS[kind as keyof typeof CROPS].cost);
+      state.time += grow - 1;
+      expect(cropStage(state, field)).toBe(2);
+      state.time += 1;
+      const result = harvestCrop(state, field.id)!;
+      expect(result.crop).toBe(kind);
+      expect(state.goods[kind as GoodKind]).toBe(CROPS[kind as keyof typeof CROPS].goods);
+    }
+  });
+
+  it('give each a place: none is worse than another crop both per second and per harvest', () => {
+    // A player looking in all the time earns per second, one away for hours earns per harvest.
+    const measures = (c: (typeof CROPS)[keyof typeof CROPS]): number[] => {
+      const net = c.goods * c.price - c.cost;
+      return [net, c.food, c.xp, net + c.food * SURPLUS_PRICE];
+    };
+    const all = Object.values(CROPS);
+    for (const c of all) {
+      for (const o of all) {
+        if (o === c) continue;
+        const ends: [number, number][] = [];
+        measures(c).forEach((v, i) => {
+          const w = measures(o)[i]!;
+          ends.push([v / c.growTime, w / o.growTime], [v, w]);
+        });
+        const worse = ends.every(([v, w]) => w >= v) && ends.some(([v, w]) => w > v);
+        expect(worse, `${c.kind} is never better than ${o.kind}`).toBe(false);
+      }
+    }
+  });
+});
+
+describe('round seven improvements', () => {
+  /** Flat, dry, empty ground with only the town hall on it. */
+  function valley(level: number): GameState {
+    const state = emptyState(SEED);
+    state.water.fill(0);
+    insertBuilding(state, 'townhall', TOWNHALL_X, TOWNHALL_Y);
+    state.level = level;
+    state.coins = 100_000;
+    recompute(state);
+    return state;
+  }
+
+  it('has tiers at their levels and prices', () => {
+    const tiers: [BuildingKind, BuildingKind, number, number][] = [
+      ['barn', 'barn_2', 5, 450], ['coop', 'coop_2', 4, 260], ['well', 'well_2', 4, 180],
+      ['bakery', 'bakery_2', 7, 670], ['workshop', 'workshop_2', 6, 540],
+    ];
+    for (const [from, to, level, price] of tiers) {
+      expect(BUILDINGS[from].upgradeTo, from).toBe(to);
+      expect(BUILDINGS[to].level, to).toBe(level);
+      expect(upgradePrice(from), from).toBe(price);
+      expect(BASE_KIND[to]).toBe(from);
+      expect(VISITABLE.has(to), to).toBe(true);
+    }
+  });
+
+  it('gives a big barn more room for food and goods', () => {
+    const state = valley(5);
+    const barn = placeBuilding(state, 'barn', 4, 4)!;
+    const [food, goods] = [state.storage, state.goodsCapacity];
+    expect(upgradeBuilding(state, barn.id)).toBe(450);
+    expect(barn.kind).toBe('barn_2');
+    expect(state.storage).toBe(food + 300);
+    expect(state.goodsCapacity).toBe(goods + 80);
+    expect(state.stats.upgraded).toBe(0);
+  });
+
+  it('gives a hen house more hens and a bigger batch of the same eggs', () => {
+    const state = valley(4);
+    const coop = placeBuilding(state, 'coop', 4, 4)!;
+    expect(upgradeBuilding(state, coop.id)).toBe(260);
+    expect(coop.kind).toBe('coop_2');
+    const produce = BUILDINGS.coop_2.produce!;
+    expect(produce.count).toBeGreaterThan(BUILDINGS.coop.produce!.count);
+    expect(produce.goods).toBeGreaterThan(BUILDINGS.coop.produce!.goods);
+    expect(produce.good).toBe('eggs');
+    expect(produce.price).toBe(GOOD_INFO.eggs.price);
+    expect(GOODS.filter((g) => g.kind === 'eggs')).toHaveLength(1);
+    state.time += produce.seconds;
+    const result = collectProduce(state, coop.id)!;
+    expect(result.goods).toBe(produce.goods);
+    expect(state.goods.eggs).toBe(produce.goods);
+    // Still counts for the goal that asks for a coop, and its eggs can be asked for.
+    expect(availableGoods(state).some((g) => g.kind === 'eggs')).toBe(true);
+  });
+
+  it('gives a well house a wider reach', () => {
+    const state = valley(4);
+    const well = placeBuilding(state, 'well', 4, 4)!;
+    // A cottage whose centre is 8 tiles from the well's: beyond 6, within 9.
+    const home = insertBuilding(state, 'cottage', 4 + 7.5 - 1 + 0.5, 4);
+    recompute(state);
+    expect(home.needs.water).toBe(0);
+    upgradeBuilding(state, well.id);
+    recompute(state);
+    expect(well.kind).toBe('well_2');
+    expect(home.needs.water).toBe(1);
+  });
+
+  it('gives more work at an improved bakery and workshop', () => {
+    const state = valley(7);
+    const bakery = placeBuilding(state, 'bakery', 4, 4)!;
+    const workshop = placeBuilding(state, 'workshop', 8, 4)!;
+    const jobs = state.jobs;
+    upgradeBuilding(state, bakery.id);
+    upgradeBuilding(state, workshop.id);
+    expect([bakery.kind, workshop.kind]).toEqual(['bakery_2', 'workshop_2']);
+    expect(state.jobs).toBe(jobs + (9 - 6) + (7 - 4));
+  });
+
+  it('keeps an improved coop and barn counting for their goals', () => {
+    for (const [goal, from] of [['coop', 'coop'], ['barn', 'barn']] as [string, BuildingKind][]) {
+      const state = valley(10);
+      state.quest = QUESTS.findIndex((q) => q.id === goal);
+      const b = insertBuilding(state, from, 4, 4);
+      b.kind = BUILDINGS[from].upgradeTo!;
+      expect(currentQuest(state)!.current, goal).toBe(1);
+    }
+  });
+});
+
+describe('bridges and jetties', () => {
+  /** Dry ground with a strip of water across column `x` from row `y0` to `y1`, and coins to spare. */
+  function pond(x: number, y0: number, y1: number, level = 10): GameState {
+    const state = emptyState(SEED);
+    state.water.fill(0);
+    for (let y = y0; y <= y1; y++) for (let dx = -3; dx <= 3; dx++) state.water[tileIndex(x + dx, y)] = 1;
+    insertBuilding(state, 'townhall', TOWNHALL_X, TOWNHALL_Y);
+    state.level = level;
+    state.coins = 100_000;
+    return state;
+  }
+
+  it('are in the Decor tab, three tiles long and walkable', () => {
+    for (const kind of ['bridge', 'jetty'] as BuildingKind[]) {
+      const def = BUILDINGS[kind];
+      expect([def.category, def.w, def.h, def.walkable, def.onWater], kind).toEqual(['decor', 1, 3, true, kind]);
+    }
+  });
+
+  it('lays a jetty with one end on the shore and the rest on the water, either way round', () => {
+    const state = pond(10, 10, 16);
+    // Shore at the north end, water south of it.
+    expect(placementError(state, 'jetty', 10, 9)).toBeNull();
+    // Shore at the south end.
+    expect(placementError(state, 'jetty', 10, 15)).toBeNull();
+    // All on water, all on land, or with only one tile on the water: no.
+    expect(placementError(state, 'jetty', 10, 11)).toBe('shore');
+    expect(placementError(state, 'jetty', 10, 2)).toBe('shore');
+    expect(placementError(state, 'jetty', 10, 8)).toBe('shore');
+    expect(placeBuilding(state, 'jetty', 10, 9)).not.toBeNull();
+  });
+
+  it('lays a bridge whose ends reach the shore, or a jetty, across water', () => {
+    // Water three tiles wide: a bridge over all three reaches land past both ends.
+    let state = pond(10, 10, 12);
+    expect(placementError(state, 'bridge', 10, 10)).toBeNull();
+    // One tile of water: the bridge stands on both banks.
+    state = pond(10, 10, 10);
+    expect(placementError(state, 'bridge', 10, 9)).toBeNull();
+    // Seven wide: a jetty from each shore, then a bridge between them.
+    state = pond(10, 10, 16);
+    expect(placementError(state, 'bridge', 10, 12)).toBe('shore');
+    expect(placeBuilding(state, 'jetty', 10, 9)).not.toBeNull();
+    expect(placementError(state, 'bridge', 10, 12)).toBe('shore');
+    expect(placeBuilding(state, 'jetty', 10, 15)).not.toBeNull();
+    expect(placementError(state, 'bridge', 10, 12)).toBeNull();
+    // On dry land, or with its middle on land: no.
+    expect(placementError(state, 'bridge', 10, 2)).toBe('shore');
+    state = pond(10, 10, 10);
+    expect(placementError(state, 'bridge', 10, 10)).toBe('shore');
+  });
+
+  it('cannot be laid on land not yet bought, like anything else', () => {
+    const state = pond(10, 10, 16);
+    expect(placementError(state, 'jetty', 10, 9)).toBeNull();
+    state.owned.fill(0);
+    expect(placementError(state, 'jetty', 10, 9)).toBe('wild');
+    expect(placementError(state, 'bridge', 10, 12)).toBe('wild');
+  });
+
+  it('are the only things that stand on water', () => {
+    const state = pond(10, 10, 16);
+    for (const kind of Object.keys(BUILDINGS) as BuildingKind[]) {
+      if (BUILDINGS[kind].onWater || BUILDINGS[kind].w > 1 || BUILDINGS[kind].h > 1) continue;
+      expect(placementError(state, kind, 10, 12), kind).toBe('water');
+    }
+    expect(placementError(state, 'field', 10, 12)).toBe('water');
+  });
+
+  it('lets villagers walk across the water on them, until they are cleared', () => {
+    const state = pond(10, 10, 12);
+    // From the north bank to the south bank, with the pond 7 tiles wide in x and a bridge in the middle.
+    const goal = { x: 10, y: 14, w: 1, h: 1 };
+    const around = findPath(state, 10, 8, goal)!;
+    expect(isWalkable(state, 10, 11)).toBe(false);
+    const bridge = placeBuilding(state, 'bridge', 10, 10)!;
+    for (let y = 10; y <= 12; y++) expect(isWalkable(state, 10, y)).toBe(true);
+    const across = findPath(state, 10, 8, goal)!;
+    expect(across.length).toBeLessThan(around.length);
+    expect(across).toContain(tileIndex(10, 11));
+    removeBuilding(state, bridge.id);
+    expect(isWalkable(state, 10, 11)).toBe(false);
+  });
+
+  it('keeps bridges and jetties on the water through a save and a backup code', async () => {
+    // The real valley: saves keep the map's seed, not its water.
+    const state = newGame(SEED);
+    state.level = 10;
+    state.coins = 100_000;
+    let jetty = null;
+    for (let i = 0; i < MAP_W * MAP_H && !jetty; i++) {
+      const x = i % MAP_W;
+      const y = Math.floor(i / MAP_W);
+      if (placementError(state, 'jetty', x, y) === null) jetty = placeBuilding(state, 'jetty', x, y);
+    }
+    expect(jetty).not.toBeNull();
+    const wet = [0, 1, 2].filter((d) => state.water[tileIndex(jetty!.x, jetty!.y + d)] === 1);
+    expect(wet).toHaveLength(2);
+    const loaded = deserialize(JSON.parse(JSON.stringify(serialize(state, 1))), true)!;
+    expect(loaded).not.toBeNull();
+    expect(loaded.buildings.some((b) => b.kind === 'jetty' && b.x === jetty!.x && b.y === jetty!.y)).toBe(true);
+    const res = await decodeBackup(encodeBackupSync(state, 1));
+    expect(res.ok).toBe(true);
+    // Anything else on water is still refused by a backup code.
+    const water = state.water.findIndex((w, i) => w === 1 && state.grid[i] === 0);
+    const bad = serialize(state, 1);
+    bad.b.push([state.nextId + 5, 'well', water % MAP_W, Math.floor(water / MAP_W), 0, 50, 0, 0]);
+    expect(deserialize(JSON.parse(JSON.stringify(bad)), true)).toBeNull();
+  });
+});
+
+describe('job hats and pets', () => {
+  function valley(): GameState {
+    const state = emptyState(SEED);
+    state.water.fill(0);
+    insertBuilding(state, 'townhall', TOWNHALL_X, TOWNHALL_Y);
+    return state;
+  }
+
+  it('dresses a home for the nearest farm, bakery or workshop within reach', () => {
+    const state = valley();
+    const nearBakery = insertBuilding(state, 'cottage', 4, 4);
+    const bakery = insertBuilding(state, 'bakery', 7, 4);
+    const nearField = insertBuilding(state, 'cottage', 4, 30);
+    insertBuilding(state, 'field', 4, 33);
+    const nearWorkshop = insertBuilding(state, 'cottage', 40, 4);
+    insertBuilding(state, 'workshop', 40, 7);
+    const alone = insertBuilding(state, 'cottage', 40, 40);
+    let trades = homeTrades(state);
+    expect(trades.get(nearBakery.id)).toBe('baker');
+    expect(trades.get(nearField.id)).toBe('farmer');
+    expect(trades.get(nearWorkshop.id)).toBe('crafter');
+    expect(trades.has(alone.id)).toBe(false);
+    // An improved bakery still dresses its bakers.
+    bakery.kind = 'bakery_2';
+    trades = homeTrades(state);
+    expect(trades.get(nearBakery.id)).toBe('baker');
+    expect(tradeOf('coop_2')).toBe('farmer');
+    expect(tradeOf('market')).toBeNull();
+  });
+
+  it('puts about half the villagers of such a home in its hat, the same ones every time', () => {
+    let hats = 0;
+    for (let id = 1; id <= 2000; id++) if (wearsJobHead(id)) hats++;
+    expect(hats / 2000).toBeGreaterThan(JOB_HEAD_SHARE - 0.05);
+    expect(hats / 2000).toBeLessThan(JOB_HEAD_SHARE + 0.05);
+    expect(wearsJobHead(77)).toBe(wearsJobHead(77));
+    for (const head of Object.values(CITIZEN_JOB_HEADS)) expect(CITIZEN_HEADS).not.toContain(head);
+  });
+
+  it('gives some homes a dog or a cat, chosen by the home, and nothing else a pet', () => {
+    const state = valley();
+    let pets = 0;
+    const kinds = new Set<string>();
+    for (let i = 0; i < 400; i++) {
+      const home = insertBuilding(state, 'cottage', (i % 20) * 2, 2 + Math.floor(i / 20) * 2);
+      const pet = petOf(home);
+      expect(petOf(home)).toBe(pet);
+      if (pet) {
+        pets++;
+        kinds.add(pet);
+      }
+    }
+    expect(pets / 400).toBeGreaterThan(PET_SHARE - 0.08);
+    expect(pets / 400).toBeLessThan(PET_SHARE + 0.08);
+    expect([...kinds].sort()).toEqual(['cat', 'dog']);
+    expect(petOf(townHall(state)!)).toBeNull();
   });
 });

@@ -77,7 +77,7 @@ export function formatTextReport(
       pad('crop', 9), pad('lv', 2, true), pad('grow', 5, true), pad('cost', 4, true),
       pad('net$', 4, true), pad('food', 4, true), pad('xp', 3, true),
       pad('net$/s', 7, true), pad('surp$/s', 7, true), pad('food/s', 6, true),
-      pad('xp/s', 6, true), pad('surp$/h', 7, true), 'dominated(active)',
+      pad('xp/s', 6, true), pad('surp$/h', 7, true), pad('dominated(active)', 44), 'dominated(every style)',
     ].join(' '),
   );
   for (const c of report.cropAnalysis) {
@@ -88,7 +88,8 @@ export function formatTextReport(
         pad(c.netCoinsPerSec.toFixed(3), 7, true), pad(c.surplusCoinsPerSec.toFixed(3), 7, true),
         pad(c.foodPerSec.toFixed(3), 6, true), pad(c.xpPerSec.toFixed(3), 6, true),
         pad(c.surplusCoinsPerHarvest.toFixed(0), 7, true),
-        c.strictlyDominatedByAtActive.length > 0 ? c.strictlyDominatedByAtActive.join(',') : '-',
+        pad(c.strictlyDominatedByAtActive.length > 0 ? c.strictlyDominatedByAtActive.join(',') : '-', 44),
+        c.strictlyDominatedEverywhere.length > 0 ? c.strictlyDominatedEverywhere.join(',') : '-',
       ].join(' '),
     );
   }

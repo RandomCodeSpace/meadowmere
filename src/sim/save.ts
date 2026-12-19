@@ -286,7 +286,7 @@ export function deserialize(data: unknown, strict = false): GameState | null {
       for (let dx = 0; dx < def.w; dx++) {
         const idx = tileIndex(x + dx, y + dy);
         if (state.grid[idx] !== 0) return null;
-        if (strict && state.water[idx]) return null;
+        if (strict && state.water[idx] && !def.onWater) return null;
       }
     }
     const maxResidents = def.housing ?? 0;

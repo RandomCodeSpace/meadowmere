@@ -3,10 +3,11 @@
 // model, so nothing here is saved. Only the picture depends on it.
 
 import {
-  ANIMAL_VARIANTS, ANIMAL_VARIANT_SHARE, CITIZEN_BODIES, CITIZEN_HEADS, MODEL_VARIANTS,
-  type AnimalKind, type BuildingKind,
+  ANIMAL_VARIANTS, ANIMAL_VARIANT_SHARE, BASE_KIND, BUILDINGS, CITIZEN_BODIES, CITIZEN_HEADS, JOB_HEAD_REACH,
+  JOB_HEAD_SHARE, MODEL_VARIANTS, PET_DOG_SHARE, PET_SHARE,
+  type AnimalKind, type BuildingKind, type Trade,
 } from './defs';
-import { hash2 } from './state';
+import { centreOf, hash2, type Building, type GameState } from './state';
 
 /** Model drawn for a building of `kind` on tile (x, y) in the valley made from `seed`. */
 export function modelFor(kind: BuildingKind, x: number, y: number, seed: number): string {
@@ -33,4 +34,53 @@ export function citizenBody(id: number): number {
 /** Index into CITIZEN_HEADS for the villager with this id. */
 export function citizenHead(id: number): number {
   return Math.floor(hash2(id, 1, 431) * CITIZEN_HEADS.length);
+}
+
+/** The trade a workplace of this kind dresses its neighbours for, or null for any other building. */
+export function tradeOf(kind: BuildingKind): Trade | null {
+  const base = BASE_KIND[kind];
+  if (base === 'bakery') return 'baker';
+  if (base === 'workshop') return 'crafter';
+  return BUILDINGS[base].category === 'farm' ? 'farmer' : null;
+}
+
+/**
+ * For every home, the trade of the nearest farm building, bakery or workshop
+ * within `JOB_HEAD_REACH` tiles (centre to centre). Homes with none nearby
+ * are left out. Runs when the map changes, not every frame.
+ */
+export function homeTrades(state: GameState): Map<number, Trade> {
+  const work: { x: number; y: number; trade: Trade }[] = [];
+  for (const b of state.buildings) {
+    const trade = tradeOf(b.kind);
+    if (trade) work.push({ ...centreOf(b), trade });
+  }
+  const out = new Map<number, Trade>();
+  if (work.length === 0) return out;
+  for (const home of state.buildings) {
+    if (!BUILDINGS[home.kind].housing) continue;
+    const c = centreOf(home);
+    let best = JOB_HEAD_REACH * JOB_HEAD_REACH;
+    let trade: Trade | null = null;
+    for (const w of work) {
+      const d = (w.x - c.x) ** 2 + (w.y - c.y) ** 2;
+      if (d <= best) {
+        best = d;
+        trade = w.trade;
+      }
+    }
+    if (trade) out.set(home.id, trade);
+  }
+  return out;
+}
+
+/** True when the villager with this id wears their trade's hat, if their home has a trade. */
+export function wearsJobHead(id: number): boolean {
+  return hash2(id, 2, 433) < JOB_HEAD_SHARE;
+}
+
+/** The pet that lives at a home, chosen by its id, or null for none. */
+export function petOf(home: Building): 'dog' | 'cat' | null {
+  if (!BUILDINGS[home.kind].housing || hash2(home.id, 3, 439) >= PET_SHARE) return null;
+  return hash2(home.id, 4, 443) < PET_DOG_SHARE ? 'dog' : 'cat';
 }

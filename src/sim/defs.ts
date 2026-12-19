@@ -49,7 +49,9 @@ export type BuildingKind =
   | 'workshop' | 'bakery' | 'school' | 'bandstand' | 'chapel' | 'clock_tower'
   | 'fence' | 'stone_wall' | 'cart' | 'pumpkin_patch_decor' | 'well_bucket'
   | 'townhall_2' | 'townhall_3' | 'market_2' | 'tavern_2'
-  | 'barrel_stack' | 'crate_stack' | 'lantern_post' | 'flower_arch';
+  | 'barrel_stack' | 'crate_stack' | 'lantern_post' | 'flower_arch'
+  | 'barn_2' | 'coop_2' | 'well_2' | 'bakery_2' | 'workshop_2'
+  | 'bridge' | 'jetty';
 
 export type Category = 'homes' | 'farm' | 'services' | 'decor';
 
@@ -115,6 +117,13 @@ export interface BuildingDef {
   flat?: boolean;
   /** Animals live here and make something to collect. */
   produce?: ProduceDef;
+  /**
+   * The only things that stand on water. Both run three tiles along y. A
+   * bridge's middle tile is water and each end reaches land: the end tile is
+   * dry ground, or the tile past it is dry ground or another bridge or jetty.
+   * A jetty has one end tile on dry ground and the other two on water.
+   */
+  onWater?: 'bridge' | 'jetty';
 }
 
 export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
@@ -155,8 +164,13 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   },
   barn: {
     kind: 'barn', name: 'Barn', emoji: '🛖', w: 2, h: 2, cost: 300, level: 3,
-    category: 'farm', xp: 25, jobs: 2, storage: 250, goodsStorage: 60,
+    category: 'farm', xp: 25, jobs: 2, storage: 250, goodsStorage: 60, upgradeTo: 'barn_2',
     desc: 'Stores 250 more food and 60 more goods, and gives work to 2 villagers.',
+  },
+  barn_2: {
+    kind: 'barn_2', name: 'Big Barn', emoji: '🛖', w: 2, h: 2, cost: 750, level: 5,
+    category: null, xp: 40, jobs: 3, storage: 550, goodsStorage: 140,
+    desc: 'A raised hay loft. Stores 550 more food and 140 more goods, and gives work to 3 villagers.',
   },
   windmill: {
     kind: 'windmill', name: 'Windmill', emoji: '🌬️', w: 2, h: 2, cost: 500, level: 4,
@@ -166,8 +180,15 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   coop: {
     kind: 'coop', name: 'Chicken Coop', emoji: '🐔', w: 2, h: 2, cost: 160, level: 2,
     category: 'farm', xp: 18, jobs: 2,
+    upgradeTo: 'coop_2',
     produce: { animal: 'chicken', count: 3, name: 'Eggs', emoji: '🥚', seconds: 90, food: 14, good: 'eggs', goods: 3, price: 4, xp: 4 },
     desc: 'A few hens who lay eggs. Tap the coop when they are ready.',
+  },
+  coop_2: {
+    kind: 'coop_2', name: 'Hen House', emoji: '🐔', w: 2, h: 2, cost: 420, level: 4,
+    category: null, xp: 25, jobs: 3,
+    produce: { animal: 'chicken', count: 5, name: 'Eggs', emoji: '🥚', seconds: 90, food: 24, good: 'eggs', goods: 5, price: 4, xp: 6 },
+    desc: 'A laying wing for more hens. Bigger batches of eggs.',
   },
   sheep_pen: {
     kind: 'sheep_pen', name: 'Sheep Pen', emoji: '🐑', w: 3, h: 3, cost: 360, level: 4,
@@ -183,8 +204,13 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   },
   well: {
     kind: 'well', name: 'Well', emoji: '💧', w: 1, h: 1, cost: 80, level: 1,
-    category: 'services', xp: 8, waterRadius: 6,
+    category: 'services', xp: 8, waterRadius: 6, upgradeTo: 'well_2',
     desc: 'Fresh water for every home within 6 tiles.',
+  },
+  well_2: {
+    kind: 'well_2', name: 'Well House', emoji: '💧', w: 1, h: 1, cost: 260, level: 4,
+    category: null, xp: 15, waterRadius: 9,
+    desc: 'A stone well-house with a roof. Fresh water for every home within 9 tiles.',
   },
   road: {
     kind: 'road', name: 'Path', emoji: '🟨', w: 1, h: 1, cost: 4, level: 1,
@@ -285,13 +311,23 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   },
   workshop: {
     kind: 'workshop', name: 'Workshop', emoji: '🔨', w: 2, h: 2, cost: 360, level: 3,
-    category: 'services', xp: 45, jobs: 4,
+    category: 'services', xp: 45, jobs: 4, upgradeTo: 'workshop_2',
     desc: 'Benches, tools and sawdust. Work for 4 villagers.',
+  },
+  workshop_2: {
+    kind: 'workshop_2', name: 'Joinery', emoji: '🔨', w: 2, h: 2, cost: 900, level: 6,
+    category: null, xp: 60, jobs: 7,
+    desc: 'A dormer loft over the benches. Work for 7 villagers.',
   },
   bakery: {
     kind: 'bakery', name: 'Bakery', emoji: '🥖', w: 2, h: 2, cost: 480, level: 4,
-    category: 'services', xp: 50, jobs: 6,
+    category: 'services', xp: 50, jobs: 6, upgradeTo: 'bakery_2',
     desc: 'Warm bread every morning. Work for 6 villagers.',
+  },
+  bakery_2: {
+    kind: 'bakery_2', name: 'Bakehouse', emoji: '🥖', w: 2, h: 2, cost: 1150, level: 7,
+    category: null, xp: 70, jobs: 9,
+    desc: 'An upper floor and a second oven. Work for 9 villagers.',
   },
   school: {
     kind: 'school', name: 'School', emoji: '🏫', w: 3, h: 3, cost: 900, level: 6,
@@ -358,6 +394,16 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
     category: 'decor', xp: 3, beauty: 3, beautyRadius: 3,
     desc: 'An arch covered in climbing roses.',
   },
+  bridge: {
+    kind: 'bridge', name: 'Footbridge', emoji: '🌉', w: 1, h: 3, cost: 120, level: 4,
+    category: 'decor', xp: 10, beauty: 2, beautyRadius: 3, walkable: true, onWater: 'bridge',
+    desc: 'An arched bridge across the pond. Each end must reach the shore or a jetty.',
+  },
+  jetty: {
+    kind: 'jetty', name: 'Jetty', emoji: '🛶', w: 1, h: 3, cost: 60, level: 3,
+    category: 'decor', xp: 5, beauty: 2, beautyRadius: 3, walkable: true, onWater: 'jetty',
+    desc: 'Planks out over the water from the shore. A fine spot to watch the ducks.',
+  },
   rock: {
     kind: 'rock', name: 'Rocks', emoji: '🪨', w: 1, h: 1, cost: 10, level: 99,
     category: null, xp: 0,
@@ -395,7 +441,7 @@ export const CATEGORIES: { id: Category; name: string; emoji: string }[] = [
   { id: 'decor', name: 'Decor', emoji: '🌳' },
 ];
 
-export type CropKind = 'wheat' | 'carrot' | 'corn' | 'pumpkin';
+export type CropKind = 'wheat' | 'carrot' | 'potato' | 'corn' | 'strawberry' | 'cabbage' | 'pumpkin' | 'sunflower';
 
 export interface CropDef {
   kind: CropKind;
@@ -418,9 +464,14 @@ export const CROPS: Record<CropKind, CropDef> = {
   carrot: { kind: 'carrot', name: 'Carrots', emoji: '🥕', growTime: 90, cost: 8, food: 26, goods: 3, price: 6, xp: 5, level: 2 },
   corn: { kind: 'corn', name: 'Corn', emoji: '🌽', growTime: 300, cost: 15, food: 66, goods: 3, price: 14, xp: 12, level: 3 },
   pumpkin: { kind: 'pumpkin', name: 'Pumpkins', emoji: '🎃', growTime: 1800, cost: 30, food: 180, goods: 5, price: 26, xp: 30, level: 5 },
+  potato: { kind: 'potato', name: 'Potatoes', emoji: '🥔', growTime: 120, cost: 11, food: 32, goods: 4, price: 6, xp: 6, level: 2 },
+  strawberry: { kind: 'strawberry', name: 'Strawberries', emoji: '🍓', growTime: 240, cost: 13, food: 55, goods: 3, price: 12, xp: 10, level: 3 },
+  cabbage: { kind: 'cabbage', name: 'Cabbages', emoji: '🥬', growTime: 600, cost: 20, food: 110, goods: 4, price: 16, xp: 18, level: 4 },
+  sunflower: { kind: 'sunflower', name: 'Sunflowers', emoji: '🌻', growTime: 1200, cost: 25, food: 70, goods: 5, price: 21, xp: 26, level: 6 },
 };
 
-export const CROP_ORDER: CropKind[] = ['wheat', 'carrot', 'corn', 'pumpkin'];
+/** Seed cards and the storehouse list, quickest crop first. */
+export const CROP_ORDER: CropKind[] = ['wheat', 'carrot', 'potato', 'strawberry', 'corn', 'cabbage', 'sunflower', 'pumpkin'];
 
 // ---- Goods and trading --------------------------------------------------------
 
@@ -449,7 +500,8 @@ export const GOODS: GoodDef[] = [
     const c = CROPS[kind];
     return { kind, name: c.name, emoji: c.emoji, price: c.price, batch: c.goods, level: c.level };
   }),
-  ...Object.values(BUILDINGS).filter((d) => d.produce).map((d): GoodDef => {
+  // One entry per good: an improved pen (a hen house) makes the same eggs as the coop it was.
+  ...Object.values(BUILDINGS).filter((d) => d.produce && BASE_KIND[d.kind] === d.kind).map((d): GoodDef => {
     const p = d.produce!;
     return { kind: p.good, name: p.name, emoji: p.emoji, price: p.price, batch: p.goods, level: d.level, pen: d.kind };
   }),
@@ -550,6 +602,31 @@ export const ANIMAL_VARIANT_SHARE = 1 / 3;
 /** Villager bodies (tinted with the tunic colour) and heads, picked per villager. */
 export const CITIZEN_BODIES: readonly string[] = ['citizen_body', 'citizen_body_2'];
 export const CITIZEN_HEADS: readonly string[] = ['citizen_head', 'citizen_head_2', 'citizen_head_3'];
+
+/** Trades a villager can dress for: the workplace nearest their home decides which. */
+export type Trade = 'farmer' | 'baker' | 'crafter';
+/** The head (with its hat) each trade wears instead of the usual one. */
+export const CITIZEN_JOB_HEADS: Record<Trade, string> = {
+  farmer: 'citizen_head_farmer',
+  baker: 'citizen_head_baker',
+  crafter: 'citizen_head_crafter',
+};
+/** Share of the villagers near a workplace who wear its hat. */
+export const JOB_HEAD_SHARE = 0.5;
+/** A workplace further than this many tiles from a home does not dress its villagers. */
+export const JOB_HEAD_REACH = 10;
+
+/** Share of homes with a dog or a cat, and which it is: dogs below `PET_DOG_SHARE` of those. */
+export const PET_SHARE = 0.4;
+export const PET_DOG_SHARE = 0.5;
+
+/** Ducks on a pond: one for every this many tiles of open water, within these limits. */
+export const DUCK_TILES = 10;
+export const DUCKS_MIN = 2;
+export const DUCKS_MAX = 4;
+/** Share of the pond's tiles with lily pads, and of its shore with reeds. */
+export const LILY_SHARE = 0.14;
+export const REED_SHARE = 0.3;
 
 /** Clothing colours for villagers (sRGB hex). */
 export const TUNIC_COLORS = [0xd9534f, 0x4a90c2, 0x6baa4f, 0xf0c348, 0xa77bd6, 0xe58f3a, 0x4fb3a5, 0xd97aa6];

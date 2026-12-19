@@ -24,13 +24,20 @@
 
 // Node runs this file directly in the build tool, so the import names the file in full.
 import {
-  ANIMAL_VARIANTS, BOUNDARY_CORNERS, BUILDINGS, CITIZEN_BODIES, CITIZEN_HEADS, CROP_ORDER, MODEL_VARIANTS, type BuildingKind,
+  ANIMAL_VARIANTS, BOUNDARY_CORNERS, BUILDINGS, CITIZEN_BODIES, CITIZEN_HEADS, CITIZEN_JOB_HEADS, CROP_ORDER, MODEL_VARIANTS,
+  type BuildingKind,
 } from '../sim/defs.ts';
 
 export const PACK_MAGIC = 0x4b504d4d; // "MMPK"
 export const PACK_VERSION = 1;
 
-export const EXTRA_MODELS = ['sprout', 'citizen_body', 'citizen_head', 'windmill_blades'] as const;
+export const EXTRA_MODELS = [
+  'sprout', 'citizen_body', 'citizen_head', 'windmill_blades',
+  // The merchant's wagon and the crates of goods by it and by the markets.
+  'merchant_wagon', 'produce_crate_wheat', 'produce_crate_eggs', 'produce_crate_wool',
+  // Pond life and pets (src/render/life.ts).
+  'duck', 'lily_pads', 'reeds', 'dog', 'cat',
+] as const;
 
 /** Every model the game draws, and so every model the pack holds. */
 export function allModelKeys(): string[] {
@@ -47,7 +54,7 @@ export function allModelKeys(): string[] {
   }
   // Look-alikes of trees and rocks, and the villagers' other bodies and heads.
   for (const variants of Object.values(MODEL_VARIANTS)) keys.push(...variants!);
-  keys.push(...CITIZEN_BODIES, ...CITIZEN_HEADS);
+  keys.push(...CITIZEN_BODIES, ...CITIZEN_HEADS, ...Object.values(CITIZEN_JOB_HEADS));
   // Corner pieces of fences and walls.
   for (const corner of Object.values(BOUNDARY_CORNERS)) keys.push(corner!);
   return [...new Set(keys)];

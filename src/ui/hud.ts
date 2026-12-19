@@ -918,7 +918,7 @@ export class Hud {
   private merchantHtml(state: GameState): string {
     const close = `<button class="close" data-act="close" aria-label="Close">✕</button><h2>🧳 Travelling merchant</h2>`;
     if (!merchantHere(state)) {
-      return `${close}<p>The merchant has moved on. He comes by every few hours and parks his cart beside the town hall.</p>`
+      return `${close}<p>The merchant has moved on. He comes by every few hours and parks his wagon beside the town hall.</p>`
         + `<div class="sheet-actions"><button class="btn" data-act="close">Back to the village</button></div>`;
     }
     const m = state.merchant;

@@ -17,6 +17,7 @@ export const VISITABLE: ReadonlySet<BuildingKind> = new Set<BuildingKind>([
   'coop', 'sheep_pen', 'cow_pen',
   'workshop', 'bakery', 'school', 'bandstand', 'chapel', 'clock_tower',
   'townhall_2', 'townhall_3', 'market_2', 'tavern_2',
+  'barn_2', 'coop_2', 'well_2', 'bakery_2', 'workshop_2', 'jetty',
 ]);
 
 let budget = 0;

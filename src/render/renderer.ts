@@ -4,18 +4,19 @@
 
 import * as THREE from 'three';
 import {
-  BUILDINGS, CITIZEN_BODIES, CITIZEN_HEADS, MAP_H, MAP_W, NEED_ORDER, NEED_INFO, NEED_WEIGHTS, TUNIC_COLORS, CROPS,
-  isKind, type BuildingKind, type CropKind, type NeedKind, PLOT_COUNT,
+  BUILDINGS, CITIZEN_BODIES, CITIZEN_HEADS, CITIZEN_JOB_HEADS, MAP_H, MAP_W, NEED_ORDER, NEED_INFO, NEED_WEIGHTS, TUNIC_COLORS, CROPS,
+  isKind, type BuildingKind, type CropKind, type GoodKind, type NeedKind, type Trade, PLOT_COUNT,
 } from '../sim/defs';
 import {
-  cropStage, hash2, landLevel, landPrice, plotBordersOwned, plotRect, produceReady, smoothNoise, tileIndex,
+  cropStage, hash2, inBounds, landLevel, landPrice, plotBordersOwned, plotRect, produceReady, smoothNoise, tileIndex,
   type Building, type Citizen, type GameState,
 } from '../sim/state';
-import { citizenBody, citizenHead, modelFor } from '../sim/variants';
-import { anyOrderFillable, cartSpot, merchantHere } from '../sim/trade';
+import { citizenBody, citizenHead, homeTrades, modelFor, wearsJobHead } from '../sim/variants';
+import { WAGON_H, WAGON_W, anyOrderFillable, cartSpot, merchantHere, onWagon } from '../sim/trade';
 import { Herd } from './animals';
 import { boundaryLook } from './boundaries';
 import { MAX_PARTICLES, Particles, Water } from './effects';
+import { Critters, POND_Y, petYards, pondDecor, type Spot } from './life';
 import { GroundCover, cornerIndex, grassAt, grassColors } from './ground';
 import { InstancePool } from './instances';
 import { uploadFirst } from './upload';
@@ -43,10 +44,25 @@ const NATURE: ReadonlySet<BuildingKind> = new Set<BuildingKind>([
 const WINDMILL_HUB = new THREE.Vector3(0, 1.85, 0.7);
 const CITIZEN_SCALE = 1.25;
 
-/** Instance id of the merchant's cart in its pool. Buildings have ids from 1 up. */
+/** Instance id of the merchant's wagon, and of the crates beside it, in their pools. Buildings have ids from 1 up. */
 const CART_ID = -1;
-/** Pool of the merchant's parked cart: the geometry of the `cart` decoration, but its own draw, so the two never mix. */
-const MERCHANT_CART = 'merchant_cart';
+/** The merchant's covered wagon, drawn by a pony facing +x. */
+const MERCHANT_WAGON = 'merchant_wagon';
+/**
+ * Display crates for the goods that have one, in the order they stand in a
+ * row: beside a market while the storehouse holds that good, and in front of
+ * the merchant's wagon.
+ */
+const CRATES: readonly { good: GoodKind; model: string }[] = [
+  { good: 'wheat', model: 'produce_crate_wheat' },
+  { good: 'eggs', model: 'produce_crate_eggs' },
+  { good: 'wool', model: 'produce_crate_wool' },
+];
+/** How far into the tile row in front of a market or wagon the crates stand, from its edge. */
+const CRATE_DEPTH = 0.24;
+/** Every model on the ponds that only stands there. */
+const LILY = 'lily_pads';
+const REEDS = 'reeds';
 
 /** How long a newly placed building takes to spring up, in seconds. */
 const POP_SECONDS = 0.42;
@@ -59,6 +75,10 @@ const CROP_COLORS: Record<CropKind, [number, number]> = {
   carrot: [0xf08a2e, 0x57a843],
   corn: [0xf2d13c, 0x6fae3e],
   pumpkin: [0xe9762b, 0x4f9440],
+  potato: [0xc9a066, 0x5f9e3f],
+  strawberry: [0xe0384a, 0x5aa83f],
+  cabbage: [0x9fcf63, 0x6aa84a],
+  sunflower: [0xf5c518, 0x7a5230],
 };
 /** Model names for each crop: half grown, then ripe. */
 const CROP_MODELS = Object.fromEntries(
@@ -67,6 +87,7 @@ const CROP_MODELS = Object.fromEntries(
 /** Colours of the bits that fly out of a pen when it is collected (sRGB hex): the product, then a second shade. */
 const PRODUCT_COLORS: Partial<Record<BuildingKind, [number, number]>> = {
   coop: [0xf7ecd6, 0xd9a86a],
+  coop_2: [0xf7ecd6, 0xd9a86a],
   sheep_pen: [0xfbf8f1, 0xe3d9c6],
   cow_pen: [0xffffff, 0xcfe4f2],
 };
@@ -80,6 +101,8 @@ const CHIMNEYS: Partial<Record<BuildingKind, [number, number, number]>> = {
   tavern: [0.399, 1.88, -0.322],
   tavern_2: [0.554, 2.5065, -0.512],
   bakery: [0.609, 2.13, -0.52],
+  // Blender (0.609, 0.520, 2.758) plus the bakery's 0.02 clearance.
+  bakery_2: [0.609, 2.778, -0.52],
 };
 /** Seconds between smoke rounds; each chimney puffs every third round. */
 const SMOKE_STEP = 0.35;
@@ -259,6 +282,12 @@ class IconLayer {
   }
 }
 
+/** Every head a villager can wear: the usual ones, then one per trade. */
+const HEADS: readonly string[] = [...CITIZEN_HEADS, ...Object.values(CITIZEN_JOB_HEADS)];
+const JOB_HEAD_INDEX = Object.fromEntries(
+  (Object.keys(CITIZEN_JOB_HEADS) as Trade[]).map((trade) => [trade, HEADS.indexOf(CITIZEN_JOB_HEADS[trade])]),
+) as Record<Trade, number>;
+
 /**
  * All villagers: a body (tinted per villager) and a head, each picked per
  * villager from the variants, and a soft ground shadow. One instanced draw per
@@ -269,7 +298,7 @@ class Crowd {
   private heads: THREE.InstancedMesh[] = [];
   private shadow: THREE.InstancedMesh;
   private bodyCounts = new Int32Array(CITIZEN_BODIES.length);
-  private headCounts = new Int32Array(CITIZEN_HEADS.length);
+  private headCounts = new Int32Array(HEADS.length);
   private capacity = 0;
   private yaw = new WeakMap<Citizen, number>();
   private tints = TUNIC_COLORS.map(srgb);
@@ -308,13 +337,14 @@ class Crowd {
       mesh.instanceColor!.setUsage(THREE.DynamicDrawUsage);
       return mesh;
     });
-    this.heads = CITIZEN_HEADS.map((key) => make(this.models.get(key), this.material));
+    this.heads = HEADS.map((key) => make(this.models.get(key), this.material));
     this.shadow = make(this.shadowGeometry, this.shadowMaterial);
     this.shadow.renderOrder = 1;
     this.capacity = capacity;
   }
 
-  update(citizens: Citizen[], alpha: number, time: number, dt: number): number {
+  /** `trades`: the trade of each home near a workplace (see `homeTrades`); some of its villagers wear its hat. */
+  update(citizens: Citizen[], trades: ReadonlyMap<number, Trade>, alpha: number, time: number, dt: number): number {
     if (citizens.length > this.capacity) {
       let capacity = this.capacity;
       while (capacity < citizens.length) capacity *= 2;
@@ -355,7 +385,8 @@ class Crowd {
       const colors = body.instanceColor!.array as Float32Array;
       colors[bn * 3] = tint.r; colors[bn * 3 + 1] = tint.g; colors[bn * 3 + 2] = tint.b;
 
-      const hi = citizenHead(c.id);
+      const trade = trades.get(c.home);
+      const hi = trade && wearsJobHead(c.id) ? JOB_HEAD_INDEX[trade] : citizenHead(c.id);
       const heads = this.heads[hi]!.instanceMatrix.array as Float32Array;
       const ho = headCounts[hi]!++ * 16;
       for (let k = 0; k < 16; k++) heads[ho + k] = bodies[o + k]!;
@@ -455,10 +486,23 @@ export class GameRenderer {
   private ordersIcon: IconLayer;
   private merchantIcon: IconLayer;
   private hall: Building | null = null;
-  /** The merchant's cart: where it stands (null while he is away), and what that was worked out from. */
+  private markets: Building[] = [];
+  /** The merchant's wagon: where it stands (null while he is away), and what that was worked out from. */
   private cart: { x: number; y: number } | null = null;
+  /** True when the row in front of the wagon is clear, so its crates stand there. */
+  private cartCrates = false;
   private cartRev = -2;
   private cartState: GameState | null = null;
+  /** What the crates beside the markets were last laid out for: the map, and which goods were in store. */
+  private cratesRev = -1;
+  private cratesHeld = -1;
+  private cratesState: GameState | null = null;
+  /** Markets with crates laid out in front of them. */
+  private crateIds: number[] = [];
+  /** The trade of each home near a workplace, for the hats its villagers wear. */
+  private trades = new Map<number, Trade>();
+  private critters: Critters;
+  visibleCritters = 0;
   private iconFacing = new THREE.Quaternion();
   private landIcons: IconLayer;
   private landColors = LAND_COLORS.map(srgb);
@@ -526,6 +570,7 @@ export class GameRenderer {
 
     this.crowd = new Crowd(this.scene, models, this.material);
     this.herd = new Herd(this.scene, models, this.material);
+    this.critters = new Critters(this.scene, models, this.material);
     this.water = new Water(this.scene, this.wild);
     this.ground = new GroundCover(this.scene, this.material);
 
@@ -720,8 +765,8 @@ export class GameRenderer {
     let pool = this.pools.get(key);
     if (!pool) {
       const flat = key === 'field';
-      pool = new InstancePool(this.scene, this.models.get(key === MERCHANT_CART ? 'cart' : key), SWAYING.has(key) ? this.swaying : this.material, {
-        castShadow: !flat && key !== 'windmill_blades', receiveShadow: true,
+      pool = new InstancePool(this.scene, this.models.get(key), SWAYING.has(key) ? this.swaying : this.material, {
+        castShadow: !flat && key !== 'windmill_blades' && key !== LILY, receiveShadow: true,
       });
       this.pools.set(key, pool);
     }
@@ -771,6 +816,17 @@ export class GameRenderer {
     }
   }
 
+  /**
+   * Quarter turns of a jetty: the model runs from the shore at its north end
+   * (smaller y) out over the water, so one with its shore end to the south is
+   * turned right round. Anything else is not turned.
+   */
+  private static waterTurns(state: GameState, kind: BuildingKind, x: number, y: number): number {
+    if (BUILDINGS[kind].onWater !== 'jetty') return 0;
+    const i = tileIndex(x, y);
+    return inBounds(x, y) && !state.water[i] ? 0 : 2;
+  }
+
   private cropKey(state: GameState, b: Building): string | null {
     if (!b.crop) return null;
     const stage = cropStage(state, b);
@@ -813,6 +869,7 @@ export class GameRenderer {
     this.windmills.length = 0;
     this.pens.length = 0;
     this.smokers.length = 0;
+    this.markets.length = 0;
     this.hall = null;
     let paths = 0;
     let occupied = 0;
@@ -828,13 +885,14 @@ export class GameRenderer {
       if (def.produce) this.pens.push(b);
       if (CHIMNEYS[b.kind]) this.smokers.push(b);
       if (isKind(b.kind, 'townhall')) this.hall = b;
+      if (isKind(b.kind, 'market')) this.markets.push(b);
       if (def.flat) continue;
       // Fences and walls follow their row: straight, turned or a corner, from
       // their neighbours. Trees and rocks are drawn with one of a few
       // look-alikes, chosen by their tile.
       const look = boundaryLook(state, b.kind, b.x, b.y);
       const key = look ? look.main.model : modelFor(b.kind, b.x, b.y, state.seed);
-      const turns = look ? look.main.turns : 0;
+      const turns = look ? look.main.turns : GameRenderer.waterTurns(state, b.kind, b.x, b.y);
       const extraKey = look?.extra?.model ?? null;
       const extraTurns = look?.extra?.turns ?? 0;
       let drawn = this.drawn.get(b.id);
@@ -867,11 +925,39 @@ export class GameRenderer {
       this.ground.rebuild(state);
       this.groundKey = occupied;
       this.groundDue = false;
+      this.syncLife(state);
     } else if (occupied !== this.groundKey) {
       this.groundKey = occupied;
       this.groundDue = true;
+      this.syncLife(state);
     }
     this.shadowsDirty = true;
+  }
+
+  /**
+   * What lives about the village only in the picture, laid out again when
+   * something is built or cleared: the hats villagers wear for the workplace
+   * nearest home, lily pads, reeds and ducks on the ponds, and pets at homes.
+   */
+  private syncLife(state: GameState): void {
+    this.trades = homeTrades(state);
+    const pond = pondDecor(state);
+    this.placeStill(LILY, pond.lilies, POND_Y);
+    this.placeStill(REEDS, pond.reeds, 0);
+    this.critters.set([...pond.ducks, ...petYards(state)]);
+  }
+
+  /** Lays out every model of one still kind, replacing the last layout. */
+  private placeStill(key: string, spots: Spot[], y: number): void {
+    const pool = this.pool(key);
+    pool.clear();
+    for (let i = 0; i < spots.length; i++) {
+      const spot = spots[i]!;
+      tmpPosition.set(spot.x, y, spot.z);
+      tmpQuaternion.setFromAxisAngle(Y_AXIS, spot.turn);
+      tmpScale.set(spot.size, spot.size, spot.size);
+      pool.add(i + 1, tmpMatrix.compose(tmpPosition, tmpQuaternion, tmpScale));
+    }
   }
 
   /**
@@ -1033,10 +1119,35 @@ export class GameRenderer {
     }
   }
 
+  /** True when tile (x, y) is dry and nothing but a path stands on it: room for a crate. */
+  private static clear(state: GameState, x: number, y: number): boolean {
+    if (!inBounds(x, y)) return false;
+    const i = tileIndex(x, y);
+    if (state.water[i]) return false;
+    const id = state.grid[i]!;
+    return id === 0 || BUILDINGS[state.byId.get(id)?.kind ?? 'road'].flat === true;
+  }
+
+  /** Puts a crate of each good whose bit is set in `held` in a row just in front of the tiles from (x, y) to (x + 1, y). */
+  private placeCrates(id: number, x: number, y: number, held: number): void {
+    for (let k = 0; k < CRATES.length; k++) {
+      const pool = this.pool(CRATES[k]!.model);
+      if (!(held & (1 << k))) {
+        pool.remove(id);
+        continue;
+      }
+      tmpPosition.set(x + 0.4 + k * 0.6, 0, y + CRATE_DEPTH);
+      tmpQuaternion.setFromAxisAngle(Y_AXIS, (hash2(id, k, 457) - 0.5) * 0.5);
+      tmpScale.set(1, 1, 1);
+      pool.add(id, tmpMatrix.compose(tmpPosition, tmpQuaternion, tmpScale));
+    }
+  }
+
   /**
-   * Parks the merchant's cart beside the town hall while he is in the valley.
-   * Its spot is only worked out again when he comes or goes or something is
-   * built or cleared, never every frame.
+   * Parks the merchant's wagon beside the town hall while he is in the valley,
+   * with his crates on the ground in front of it when there is room. Its spot
+   * is only worked out again when he comes or goes or something is built or
+   * cleared, never every frame.
    */
   private syncCart(state: GameState): void {
     const rev = merchantHere(state) ? state.rev : -1;
@@ -1044,19 +1155,55 @@ export class GameRenderer {
     this.cartRev = rev;
     this.cartState = state;
     this.cart = rev === -1 ? null : cartSpot(state);
-    const pool = this.pool(MERCHANT_CART);
-    if (this.cart) {
-      tmpPosition.set(this.cart.x + 0.5, 0, this.cart.y + 0.5);
+    const pool = this.pool(MERCHANT_WAGON);
+    const cart = this.cart;
+    this.cartCrates = !!cart && GameRenderer.clear(state, cart.x, cart.y + WAGON_H) && GameRenderer.clear(state, cart.x + 1, cart.y + WAGON_H);
+    if (cart) {
+      tmpPosition.set(cart.x + WAGON_W / 2, 0, cart.y + WAGON_H / 2);
       tmpQuaternion.identity();
       tmpScale.set(1, 1, 1);
       pool.add(CART_ID, tmpMatrix.compose(tmpPosition, tmpQuaternion, tmpScale));
     } else {
       pool.remove(CART_ID);
     }
+    this.placeCrates(CART_ID, cart?.x ?? 0, (cart?.y ?? 0) + WAGON_H, this.cartCrates ? 0b111 : 0);
     this.shadowsDirty = true;
   }
 
-  /** The tile the merchant's cart stands on, or null while he is away. */
+  /**
+   * Crates of wheat, eggs and wool in front of every market while the
+   * storehouse holds some of that good. Laid out again only when the map or
+   * which goods are in store changes.
+   */
+  private syncMarketCrates(state: GameState): void {
+    let held = 0;
+    for (let k = 0; k < CRATES.length; k++) if (state.goods[CRATES[k]!.good] > 0) held |= 1 << k;
+    if (held === this.cratesHeld && state.rev === this.cratesRev && state === this.cratesState) return;
+    this.cratesState = state;
+    this.cratesHeld = held;
+    this.cratesRev = state.rev;
+    for (const id of this.crateIds) for (const crate of CRATES) this.pool(crate.model).remove(id);
+    this.crateIds.length = 0;
+    for (const market of this.markets) {
+      const def = BUILDINGS[market.kind];
+      // In front if both tiles there are clear: crates never stand inside another building.
+      let room = true;
+      for (let i = 0; i < def.w; i++) room &&= GameRenderer.clear(state, market.x + i, market.y + def.h);
+      if (!room) continue;
+      this.placeCrates(market.id, market.x, market.y + def.h, held);
+      this.crateIds.push(market.id);
+    }
+    this.shadowsDirty = true;
+  }
+
+  /** True when tile (x, y) is under the merchant's wagon or its crates. Only while he is here. */
+  onCart(x: number, y: number): boolean {
+    const cart = this.cart;
+    if (!cart) return false;
+    return onWagon(cart, x, y) || (this.cartCrates && onWagon({ x: cart.x, y: cart.y + WAGON_H }, x, y));
+  }
+
+  /** The western tile the merchant's wagon stands on, or null while he is away. */
   get cartTile(): { x: number; y: number } | null {
     return this.cart;
   }
@@ -1107,9 +1254,9 @@ export class GameRenderer {
       this.ordersIcon.push(this.hall.x + def.w / 2, top + 0.5 + bob, this.hall.y + def.h / 2, size * 1.15, this.iconFacing);
     }
     if (this.cart) {
-      const top = this.models.get('cart').boundingBox?.max.y ?? 0.9;
+      const top = this.models.get(MERCHANT_WAGON).boundingBox?.max.y ?? 1.2;
       const bob = Math.sin(time * 2.6 + 1.7) * 0.08;
-      this.merchantIcon.push(this.cart.x + 0.5, top + 0.75 + bob, this.cart.y + 0.5, size * 1.1, this.iconFacing);
+      this.merchantIcon.push(this.cart.x + WAGON_W / 2, top + 0.6 + bob, this.cart.y + WAGON_H / 2, size * 1.1, this.iconFacing);
     }
     for (const layer of this.icons.values()) layer.end();
 
@@ -1175,7 +1322,8 @@ export class GameRenderer {
       // A fence or wall shows the piece it would be, joined to the row it is added to.
       const look = this.lastState ? boundaryLook(this.lastState, kind, ghost.x, ghost.y) : null;
       this.ghostMesh.geometry = this.models.get(look ? look.main.model : modelFor(kind, ghost.x, ghost.y, this.lastState?.seed ?? 0));
-      this.ghostMesh.rotation.y = look ? look.main.turns * (Math.PI / 2) : 0;
+      const turns = look ? look.main.turns : this.lastState ? GameRenderer.waterTurns(this.lastState, kind, ghost.x, ghost.y) : 0;
+      this.ghostMesh.rotation.y = turns * (Math.PI / 2);
       this.ghostMesh.position.set(x, 0.02, z);
       this.ghostMaterial.color.set(ghost.valid ? 0xffffff : 0xff7b6b);
       this.ghostMaterial.opacity = ghost.faint ? 0.5 : 0.8;
@@ -1292,6 +1440,7 @@ export class GameRenderer {
     this.clock = time;
     this.syncBuildings(state);
     this.syncCart(state);
+    this.syncMarketCrates(state);
     this.syncGround(state);
     this.syncCrops(state);
     this.animatePops();
@@ -1304,8 +1453,9 @@ export class GameRenderer {
     this.swayPhase.set((time * 1.1) % (Math.PI * 2), (time * 0.8) % (Math.PI * 2));
     this.puffSmoke(dt);
     this.particles.update(dt);
-    this.visibleCitizens = this.crowd.update(state.citizens, alpha, time, dt);
+    this.visibleCitizens = this.crowd.update(state.citizens, this.trades, alpha, time, dt);
     this.visibleAnimals = this.herd.update(this.pens, time);
+    this.visibleCritters = this.critters.update(time);
     this.updateIcons(state, time);
     this.updateOverlays(time);
     if (this.shadowsDirty && this.quality.shadows) {

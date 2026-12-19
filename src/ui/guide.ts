@@ -221,7 +221,7 @@ export function goalWaiting(state: GameState): string {
   }
   if (id === 'upgrade') return `⬆️ Tap a cottage to upgrade it once you reach level ${BUILDINGS.cottage_2.level} and have the coins.`;
   if (id === 'order1' || id === 'orders10') return '📋 Tap the town hall for the order board. Harvest what an order asks for, then fill it there.';
-  if (id === 'merchant') return '🧳 A travelling merchant comes every few hours and parks beside the town hall. Tap his cart to trade.';
+  if (id === 'merchant') return '🧳 A travelling merchant comes every few hours and parks his wagon beside the town hall. Tap the wagon to trade.';
   if (PEOPLE_GOALS[id]) return '👋 Villagers move into happy homes with food in store. Give it a moment.';
   return goalBlocker(state) ?? '🎯 Keep going: this goal comes with time.';
 }

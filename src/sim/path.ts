@@ -21,8 +21,9 @@ export function isRoad(state: GameState, x: number, y: number): boolean {
 export function isWalkable(state: GameState, x: number, y: number): boolean {
   if (!inBounds(x, y)) return false;
   const i = tileIndex(x, y);
-  if (state.water[i]) return false;
-  return state.grid[i] === 0 || isRoad(state, x, y);
+  // A bridge or jetty over the water is walked on like a path.
+  if (state.grid[i]) return isRoad(state, x, y);
+  return !state.water[i];
 }
 
 const COST_ROAD = 1;

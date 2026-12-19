@@ -454,7 +454,49 @@ export function buyPlot(state: GameState, plot: number): number | null {
   return price;
 }
 
-export type PlaceError = 'bounds' | 'wild' | 'water' | 'occupied' | 'coins' | 'level';
+/**
+ * `shore`: a bridge or jetty that does not sit across the water the way it
+ * must (see `BuildingDef.onWater`).
+ */
+export type PlaceError = 'bounds' | 'wild' | 'water' | 'occupied' | 'shore' | 'coins' | 'level';
+
+/** True when tile (x, y) is on the map and dry. */
+function dry(state: GameState, x: number, y: number): boolean {
+  return inBounds(x, y) && !state.water[tileIndex(x, y)];
+}
+
+/** True when tile (x, y) holds a bridge or a jetty. */
+function onWaterAt(state: GameState, x: number, y: number): boolean {
+  if (!inBounds(x, y)) return false;
+  const id = state.grid[tileIndex(x, y)];
+  return !!id && !!BUILDINGS[state.byId.get(id)?.kind ?? 'road'].onWater;
+}
+
+/**
+ * True when a bridge or jetty of `kind`, three tiles along y from (x, y),
+ * sits across the water as it must (see `BuildingDef.onWater`).
+ */
+export function spansWater(state: GameState, kind: BuildingKind, x: number, y: number): boolean {
+  const def = BUILDINGS[kind];
+  const last = y + def.h - 1;
+  if (def.onWater === 'jetty') {
+    // One end on the shore, everything else out on the water.
+    for (const land of [y, last]) {
+      let ok = true;
+      for (let ty = y; ty <= last && ok; ty++) ok = dry(state, x, ty) === (ty === land);
+      if (ok) return true;
+    }
+    return false;
+  }
+  if (def.onWater === 'bridge') {
+    // The middle over water, and each end on the shore or reaching it (or a jetty or bridge) in one more step.
+    for (let ty = y + 1; ty < last; ty++) if (dry(state, x, ty)) return false;
+    const reaches = (end: number, past: number): boolean =>
+      dry(state, x, end) || dry(state, x, past) || onWaterAt(state, x, past);
+    return reaches(y, y - 1) && reaches(last, last + 1);
+  }
+  return false;
+}
 
 /** Why `kind` cannot go at (x, y), or null when it can. */
 export function placementError(state: GameState, kind: BuildingKind, x: number, y: number, free = false): PlaceError | null {
@@ -464,10 +506,11 @@ export function placementError(state: GameState, kind: BuildingKind, x: number, 
     for (let dx = 0; dx < def.w; dx++) {
       const i = tileIndex(x + dx, y + dy);
       if (!tileOwned(state, x + dx, y + dy)) return 'wild';
-      if (state.water[i]) return 'water';
+      if (state.water[i] && !def.onWater) return 'water';
       if (state.grid[i]) return 'occupied';
     }
   }
+  if (def.onWater && !spansWater(state, kind, x, y)) return 'shore';
   if (!free) {
     if (state.level < def.level) return 'level';
     if (state.coins < def.cost) return 'coins';

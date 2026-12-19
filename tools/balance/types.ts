@@ -132,6 +132,13 @@ export interface CropAnalysisRow {
   roi: number;
   /** Crops that strictly beat this one on food/s, netCoins/s, surplusCoins/s, and xp/s (same or lower level). */
   strictlyDominatedByAtActive: CropKind[];
+  /**
+   * Crops at least as good on every measure (net coins, food, experience, coins
+   * with food sold) for a player who checks in at any interval: per second
+   * when looking all the time, per harvest when away longer than either grows,
+   * and in between. Any level, so a later crop that makes this one pointless counts.
+   */
+  strictlyDominatedEverywhere: CropKind[];
 }
 
 export interface BuildingAnalysisRow {

@@ -127,6 +127,7 @@ export function analyzeCrops(catalog: Catalog): CropAnalysisRow[] {
       surplusCoinsPerHarvest,
       roi: netCoins / c.cost,
       strictlyDominatedByAtActive: [],
+      strictlyDominatedEverywhere: [],
     };
   });
 
@@ -145,6 +146,23 @@ export function analyzeCrops(catalog: Catalog): CropAnalysisRow[] {
         o.surplusCoinsPerSec > r.surplusCoinsPerSec ||
         o.xpPerSec > r.xpPerSec;
       if (geAll && gtAny) r.strictlyDominatedByAtActive.push(o.kind);
+    }
+  }
+
+  // A player who looks in every T seconds gets one harvest per max(grow, T):
+  // per second while looking all the time, per harvest once T is longer than
+  // both crops grow. Between the two the comparison moves from one to the
+  // other, so these two ends decide it.
+  const measures = (r: CropAnalysisRow): number[] => [r.netCoins, r.food, r.xp, r.surplusCoinsPerHarvest];
+  for (const r of rows) {
+    for (const o of rows) {
+      if (o.kind === r.kind) continue;
+      const ends: [number, number][] = [];
+      measures(r).forEach((v, i) => {
+        const w = measures(o)[i]!;
+        ends.push([v / r.growTime, w / o.growTime], [v, w]);
+      });
+      if (ends.every(([v, w]) => w >= v) && ends.some(([v, w]) => w > v)) r.strictlyDominatedEverywhere.push(o.kind);
     }
   }
   return rows;
