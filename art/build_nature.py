@@ -492,13 +492,16 @@ def cow():
     return parts
 
 
-def citizen_body():
+def citizen_body(skirt=False):
     parts = [c.cone(.101, .081, .152, (0, 0, .193), "white", 8),
              c.cylinder(.102, .027, (0, 0, .15), "hair_dark", 8),
              c.box((.039, .025, .034), (0, -.098, .15), "white"),
              c.cylinder(.066, .037, (0, 0, .272), "white", 8)]
+    if skirt:
+        parts.append(c.cone(.143, .094, .111, (0, 0, .092), "white", 7))
     for s in (-1, 1):
-        parts.append(c.box((.062, .071, .103), (.045*s, 0, .089), "white"))
+        if not skirt:
+            parts.append(c.box((.062, .071, .103), (.045*s, 0, .089), "white"))
         parts.append(c.bevel(c.box((.087, .116, .057), (.045*s, -.009, .0285),
                                    "hair_dark"), .121))
         parts.append(c.cylinder(.043, .102, (.102*s, -.006, .212), "white", 7,
@@ -506,17 +509,30 @@ def citizen_body():
     return parts
 
 
-def citizen_head():
-    parts = [c.bevel(c.box((.216, .19, .173), (0, -.009, .36), "skin"), .204),
-             c.bevel(c.box((.238, .222, .085), (0, 0, .425), "hair_brown"), .21),
-             c.bevel(c.box((.224, .133, .145), (0, .044, .375), "hair_brown"), .17),
-             c.sphere(.056, (-.023, -.087, .402), "hair_brown", 1, (1.35, .74, .78)),
-             c.sphere(.055, (.054, -.083, .41), "hair_brown", 1, (1, .78, .84))]
-    parts[-1].rotation_euler.y = .45
-    parts[-2].rotation_euler.y = -.19
+def citizen_head(style=1):
+    skin = ("skin", "#975738", "#D99665")[style-1]
+    parts = [c.bevel(c.box((.216, .19, .173), (0, -.009, .36), skin), .204)]
+    if style == 2:
+        parts.extend([c.bevel(c.box((.237, .193, .185), (0, .038, .372), "hair_dark"), .23),
+                      c.sphere(.102, (0, .065, .495), "hair_dark"),
+                      c.cylinder(.083, .029, (0, .055, .455), "cloth_red", 6),
+                      c.sphere(.062, (-.042, -.082, .415), "hair_dark", 1, (1.35, .79, .86)),
+                      c.sphere(.059, (.064, -.075, .402), "hair_dark")])
+    elif style == 3:
+        parts.extend([c.cone(.169, .122, .038, (0, 0, .449), "roof_thatch", 10),
+                      c.cone(.113, .097, .082, (0, 0, .498), "#F4CB72", 8),
+                      c.cylinder(.116, .031, (0, 0, .479), "pine", 8),
+                      c.cone(.112, .124, .134, (0, .039, .375), "#9D4827", 8)])
+    else:
+        parts.extend([c.bevel(c.box((.238, .222, .085), (0, 0, .425), "hair_brown"), .21),
+                      c.bevel(c.box((.224, .133, .145), (0, .044, .375), "hair_brown"), .17),
+                      c.sphere(.056, (-.023, -.087, .402), "hair_brown", 1, (1.35, .74, .78)),
+                      c.sphere(.055, (.054, -.083, .41), "hair_brown", 1, (1, .78, .84))])
+        parts[-1].rotation_euler.y = .45
+        parts[-2].rotation_euler.y = -.19
     for s in (-1, 1):
-        parts.append(c.sphere(.037, (s*.127, -.02, .146), "skin"))
-        parts.append(c.sphere(.029, (s*.105, -.038, .339), "skin"))
+        parts.append(c.sphere(.037, (s*.127, -.02, .146), skin))
+        parts.append(c.sphere(.029, (s*.105, -.038, .339), skin))
         parts.append(c.sphere(.016, (s*.042, -.105, .346), "black", 1, (1, .8, 1.28)))
     return parts
 
@@ -527,6 +543,9 @@ MODELS = {
     "cow": (cow, 300),
     "citizen_head": (citizen_head, 300),
     "citizen_body": (citizen_body, 300),
+    "citizen_body_2": (lambda: citizen_body(True), 256),
+    "citizen_head_2": (lambda: citizen_head(2), 292),
+    "citizen_head_3": (lambda: citizen_head(3), 292),
     "pumpkin_ripe": (pumpkin_ripe, 2500),
     "pumpkin_mid": (pumpkin_mid, 2500),
     "corn_ripe": (corn_ripe, 2500),
@@ -560,4 +579,7 @@ if __name__ == "__main__":
             c.preview_only(name+"_on_field", field()+build())
         if name.startswith("citizen_"):
             c.reset_scene()
-            c.preview_only("citizen_both", citizen_body()+citizen_head())
+            body = build if "body" in name else citizen_body
+            head = build if "head" in name else citizen_head
+            preview = "citizen_both" if name in ("citizen_body", "citizen_head") else name+"_paired"
+            c.preview_only(preview, body()+head())
