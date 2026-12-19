@@ -6,6 +6,7 @@ import {
   NEED_WEIGHTS, REFUND, type BuildingKind, type Category, type CropKind, type NeedKind, type ProduceDef,
 } from '../sim/defs';
 import { currentQuest } from '../sim/quests';
+import type { BackupResult, BackupSummary } from '../sim/save';
 import type { AwaySummary } from '../sim/sim';
 import {
   cropProgress, cropStage, produceProgress, produceReady, refundOf, upgradeError, upgradePrice, xpForLevel,
@@ -42,6 +43,12 @@ export interface HudHandlers {
   settings(settings: Settings): void;
   /** Turns the 500-walker performance test on or off. */
   stress(on: boolean): void;
+  /** Encodes the current village into a hand-carried backup code. */
+  backup(): Promise<string>;
+  /** Validates and decodes a pasted backup code without changing the village. */
+  inspectBackup(code: string): Promise<BackupResult>;
+  /** Replaces the current village with a previously decoded backup state. */
+  restore(state: GameState): void;
   reset(): void;
   /** Any interface press, for the click sound. */
   click(): void;
@@ -65,6 +72,35 @@ function setHtml(el: Element, html: string): void {
 const number = (n: number): string => Math.floor(n).toLocaleString('en-US');
 /** Short form for the narrow top bar: 12,345 becomes 12.3k. */
 const compact = (n: number): string => (n >= 10000 ? `${(Math.floor(n / 100) / 10).toFixed(1)}k` : number(n));
+
+function escapeHtml(text: string): string {
+  return text.replace(/[&<>"']/g, (ch) => (
+    ch === '&' ? '&amp;' : ch === '<' ? '&lt;' : ch === '>' ? '&gt;' : ch === '"' ? '&quot;' : '&#39;'
+  ));
+}
+
+function isStandalone(): boolean {
+  const nav = navigator as Navigator & { standalone?: boolean };
+  return nav.standalone === true || !!window.matchMedia?.('(display-mode: standalone)').matches;
+}
+
+function safetyLine(persisted: boolean | null | 'loading', standalone: boolean): string {
+  const storage = persisted === 'loading'
+    ? 'Checking browser storage…'
+    : persisted === true
+      ? 'Persistent storage is granted.'
+      : persisted === false
+        ? 'Persistent storage is not granted; the browser may clear saved data.'
+        : 'This browser does not report persistent storage.';
+  return standalone ? storage : `${storage} Add Meadowmere to your home screen to keep your village safe.`;
+}
+
+function formatSavedAt(ms: number): string {
+  if (!ms) return 'Unknown date';
+  const date = new Date(ms);
+  if (Number.isNaN(date.getTime())) return 'Unknown date';
+  return date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+}
 
 export function formatTime(seconds: number): string {
   const s = Math.max(0, Math.ceil(seconds));
@@ -132,6 +168,10 @@ export class Hud {
   private state: GameState | null = null;
   private stressOn = false;
   private openSheetKind: 'settings' | 'happiness' | 'other' | null = null;
+  private sheetToken = 0;
+  private backupCode = '';
+  private pendingRestore: { state: GameState; summary: BackupSummary; rawCode: string } | null = null;
+  private storagePersisted: boolean | null | 'loading' = 'loading';
 
   constructor(private handlers: HudHandlers, private settings: Settings, private baseUrl: string) {
     this.toolbar.addEventListener('click', (e) => {
@@ -175,6 +215,11 @@ export class Hud {
       this.showSettings();
     });
     this.sheet.addEventListener('click', (e) => this.onSheetClick(e));
+    this.sheet.addEventListener('input', (e) => {
+      if (!(e.target as Element).matches('[data-role="restore-input"]')) return;
+      const errorEl = this.sheetCard.querySelector<HTMLElement>('[data-dyn="restore-error"]');
+      if (errorEl) errorEl.hidden = true;
+    });
     this.perf.hidden = !settings.perf;
   }
 
@@ -459,8 +504,11 @@ export class Hud {
   // ---- Sheets --------------------------------------------------------------------
 
   private openSheet(html: string, kind: 'settings' | 'happiness' | 'other'): void {
+    this.sheetToken++;
+    this.pendingRestore = null;
     this.openSheetKind = kind;
     setHtml(this.sheetCard, html);
+    this.sheetCard.scrollTop = 0;
     this.sheet.hidden = false;
   }
 
@@ -474,8 +522,26 @@ export class Hud {
   }
 
   closeSheet(): void {
+    this.sheetToken++;
+    this.backupCode = '';
+    this.pendingRestore = null;
     this.openSheetKind = null;
     this.sheet.hidden = true;
+  }
+
+  private refreshStorageStatus(): void {
+    const token = this.sheetToken;
+    const apply = (value: boolean | null): void => {
+      this.storagePersisted = value;
+      if (this.sheetToken !== token || this.openSheetKind !== 'settings') return;
+      const el = this.sheetCard.querySelector('[data-dyn="safety"]');
+      if (el) setText(el, safetyLine(value, isStandalone()));
+    };
+    if (!navigator.storage?.persisted) {
+      apply(null);
+      return;
+    }
+    navigator.storage.persisted().then(apply, () => apply(null));
   }
 
   private settingsHtml(): string {
@@ -491,11 +557,85 @@ export class Hud {
       + toggle('perf', 'Frame-rate meter', 'Shows frames per second on screen')
       + `<div class="row"><span>Crowd test<small>Adds 500 wandering villagers to test speed</small></span><button class="switch${this.stressOn ? ' on' : ''}" data-act="stress" aria-label="Crowd test"></button></div>`
       + `<div class="row"><span>Frame-rate test page<small>Measures what this phone really gives a web game</small></span><a class="link" href="${this.baseUrl}probe.html">Open</a></div>`
+      + `<div class="row"><span>Back up village<small>Save a code you can keep in Notes or a message</small></span><button class="btn plain" data-act="backup">Back up</button></div>`
+      + `<div class="row"><span>Restore village<small>Load a village from a backup code</small></span><button class="btn plain" data-act="restore">Restore</button></div>`
+      + `<div class="row safety-row"><span>Is my village safe?<small data-dyn="safety">${escapeHtml(safetyLine(this.storagePersisted, isStandalone()))}</small></span></div>`
       + `<div class="row"><span>Start over<small>Erases this village for good</small></span><button class="btn danger" data-act="reset">Erase</button></div>`;
   }
 
   showSettings(): void {
     this.openSheet(this.settingsHtml(), 'settings');
+    this.refreshStorageStatus();
+  }
+
+  private showBackup(): void {
+    this.backupCode = '';
+    const canShare = typeof navigator.share === 'function';
+    this.openSheet(
+      `<button class="close" data-act="close" aria-label="Close">✕</button>`
+      + `<h2>Back up village</h2>`
+      + `<p>Copy this code and keep it in Notes or a message so you can bring your village back if you switch phones or clear browser data.</p>`
+      + `<textarea class="code-box" data-role="backup-output" readonly spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" aria-label="Backup code">Preparing backup…</textarea>`
+      + `<p class="backup-note" data-dyn="backup-note" role="status"></p>`
+      + `<div class="sheet-actions">`
+      + `<button class="btn" data-act="backup-copy" disabled>Copy</button>`
+      + (canShare ? `<button class="btn plain" data-act="backup-share" disabled>Share</button>` : '')
+      + `<button class="btn plain" data-act="settings-back">Back</button>`
+      + `</div>`,
+      'other',
+    );
+    const token = this.sheetToken;
+    this.handlers.backup().then((code) => {
+      if (this.sheetToken !== token) return;
+      this.backupCode = code;
+      const box = this.sheetCard.querySelector<HTMLTextAreaElement>('[data-role="backup-output"]');
+      if (box) box.value = code;
+      for (const btn of this.sheetCard.querySelectorAll<HTMLButtonElement>('[data-act="backup-copy"], [data-act="backup-share"]')) {
+        btn.disabled = false;
+      }
+    }, () => {
+      if (this.sheetToken !== token) return;
+      const note = this.sheetCard.querySelector('[data-dyn="backup-note"]');
+      if (note) setText(note, 'Could not create a backup code.');
+    });
+  }
+
+  private showRestore(initialValue = ''): void {
+    this.openSheet(
+      `<button class="close" data-act="close" aria-label="Close">✕</button>`
+      + `<h2>Restore village</h2>`
+      + `<p>Paste a Meadowmere backup code below to check what it contains before replacing your village.</p>`
+      + `<textarea class="code-box" data-role="restore-input" placeholder="MEADOWMERE-1-…" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" aria-label="Backup code"></textarea>`
+      + `<div class="backup-error" data-dyn="restore-error" role="alert" hidden></div>`
+      + `<div class="sheet-actions">`
+      + `<button class="btn" data-act="restore-check">Check code</button>`
+      + `<button class="btn plain" data-act="settings-back">Back</button>`
+      + `</div>`,
+      'other',
+    );
+    const box = this.sheetCard.querySelector<HTMLTextAreaElement>('[data-role="restore-input"]');
+    if (box && initialValue) box.value = initialValue;
+  }
+
+  private showRestoreConfirm(state: GameState, summary: BackupSummary, rawCode: string): void {
+    this.openSheet(
+      `<button class="close" data-act="close" aria-label="Close">✕</button>`
+      + `<h2>Restore this village?</h2>`
+      + `<p>This backup contains:</p>`
+      + `<div class="summary">`
+      + `<div>⭐ Level ${summary.level}</div>`
+      + `<div>👥 ${summary.population} villager${summary.population === 1 ? '' : 's'}</div>`
+      + `<div>🪙 ${number(summary.coins)} coins</div>`
+      + `<div>🕒 Saved ${escapeHtml(formatSavedAt(summary.savedAt))}</div>`
+      + `</div>`
+      + `<p class="backup-warn">Your current village will be replaced. This cannot be undone.</p>`
+      + `<div class="sheet-actions">`
+      + `<button class="btn danger" data-act="restore-confirm">Replace my village</button>`
+      + `<button class="btn plain" data-act="restore-edit">Back</button>`
+      + `</div>`,
+      'other',
+    );
+    this.pendingRestore = { state, summary, rawCode };
   }
 
   private happinessHtml(state: GameState): string {
@@ -569,6 +709,87 @@ export class Hud {
         this.stressOn = !this.stressOn;
         this.handlers.stress(this.stressOn);
         break;
+      case 'settings-back':
+        this.showSettings();
+        return;
+      case 'backup':
+        this.showBackup();
+        return;
+      case 'backup-copy': {
+        const code = this.backupCode;
+        const box = this.sheetCard.querySelector<HTMLTextAreaElement>('[data-role="backup-output"]');
+        const note = this.sheetCard.querySelector('[data-dyn="backup-note"]');
+        if (!code || !box) return;
+        const selectFallback = (): void => {
+          box.focus();
+          box.select();
+          box.setSelectionRange(0, box.value.length);
+          if (note) setText(note, 'Code selected. Tap Copy to save it.');
+        };
+        if (navigator.clipboard?.writeText) {
+          navigator.clipboard.writeText(code).then(
+            () => {
+              if (note) setText(note, 'Copied to clipboard.');
+            },
+            selectFallback,
+          );
+        } else {
+          selectFallback();
+        }
+        return;
+      }
+      case 'backup-share': {
+        const code = this.backupCode;
+        const note = this.sheetCard.querySelector('[data-dyn="backup-note"]');
+        if (!code || typeof navigator.share !== 'function') return;
+        navigator.share({ title: 'Meadowmere village backup', text: code }).catch((error: unknown) => {
+          if ((error as { name?: string } | null)?.name === 'AbortError') return;
+          if (note) setText(note, 'Could not share. Use Copy instead.');
+        });
+        return;
+      }
+      case 'restore':
+        this.showRestore();
+        return;
+      case 'restore-edit':
+        this.showRestore(this.pendingRestore?.rawCode ?? '');
+        return;
+      case 'restore-check': {
+        const box = this.sheetCard.querySelector<HTMLTextAreaElement>('[data-role="restore-input"]');
+        const errorEl = this.sheetCard.querySelector<HTMLElement>('[data-dyn="restore-error"]');
+        if (!box) return;
+        const raw = box.value;
+        const token = this.sheetToken;
+        const button = target as HTMLButtonElement;
+        button.disabled = true;
+        this.handlers.inspectBackup(raw).then((result) => {
+          if (this.sheetToken !== token) return;
+          button.disabled = false;
+          if (!result.ok) {
+            if (errorEl) {
+              errorEl.hidden = false;
+              setText(errorEl, result.message);
+            }
+            return;
+          }
+          this.showRestoreConfirm(result.state, result.summary, raw);
+        }, () => {
+          if (this.sheetToken !== token) return;
+          button.disabled = false;
+          if (errorEl) {
+            errorEl.hidden = false;
+            setText(errorEl, 'Could not read that backup code.');
+          }
+        });
+        return;
+      }
+      case 'restore-confirm': {
+        const pending = this.pendingRestore;
+        if (!pending) return;
+        this.closeSheet();
+        this.handlers.restore(pending.state);
+        return;
+      }
       case 'reset':
         this.openSheet(`<h2>Erase this village?</h2><p>Every building, villager and coin will be gone. This cannot be undone.</p>`
           + `<div class="sheet-actions"><button class="btn danger" data-act="reset-confirm">Yes, erase it</button>`

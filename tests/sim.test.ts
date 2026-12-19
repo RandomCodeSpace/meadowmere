@@ -6,7 +6,10 @@ import {
 import { doorTile, setStressWalkers, stressWalkerCount } from '../src/sim/citizens';
 import { findPath, isWalkable } from '../src/sim/path';
 import { QUESTS, questFromSave, questId } from '../src/sim/quests';
-import { deserialize, serialize } from '../src/sim/save';
+import {
+  BACKUP_PREFIX, BACKUP_VERSION, MAX_BACKUP_LENGTH, MAX_DECOMPRESSED_BYTES,
+  decodeBackup, deserialize, encodeBackup, encodeBackupSync, serialize,
+} from '../src/sim/save';
 import { fastForward, happinessTarget, recompute, step } from '../src/sim/sim';
 import {
   TOWNHALL_X, TOWNHALL_Y, buildingAt, collectProduce, cropStage, emptyState, harvestCrop, insertBuilding, newGame,
@@ -637,6 +640,318 @@ describe('save and load', () => {
     expect(deserialize(null)).toBeNull();
     expect(deserialize({ v: 999, b: [] })).toBeNull();
     expect(deserialize('nope')).toBeNull();
+    expect(deserialize({ v: 1, seed: SEED, b: ['bad-entry'] })).toBeNull();
+  });
+});
+
+describe('backup codes', () => {
+  /** Builds a rich village with homes of every size, crops, pens mid-batch, and villagers. */
+  function richVillage(): {
+    state: GameState;
+    ids: {
+      c1: number; c2: number; c3: number;
+      wheat: number; carrot: number; pumpkin: number;
+      coop: number; sheep: number; cow: number;
+    };
+  } {
+    const state = newGame(SEED);
+    state.level = 8;
+    state.xp = 1350;
+    state.coins = 25000;
+    state.food = 180;
+
+    const c1 = placeBuilding(state, 'cottage', ...spot(4, 0))!;
+    const c2 = placeBuilding(state, 'cottage', ...spot(4, -3))!;
+    const c3 = placeBuilding(state, 'cottage', ...spot(4, 3))!;
+    expect(upgradeBuilding(state, c2.id)).not.toBeNull();
+    expect(upgradeBuilding(state, c3.id)).not.toBeNull();
+    expect(upgradeBuilding(state, c3.id)).not.toBeNull();
+    expect([c1.kind, c2.kind, c3.kind]).toEqual(['cottage', 'cottage_2', 'cottage_3']);
+
+    placeBuilding(state, 'well', ...spot(6, 1));
+    placeBuilding(state, 'market', ...spot(-3, 0));
+    placeBuilding(state, 'garden', ...spot(6, -2));
+
+    const wheat = placeBuilding(state, 'field', ...spot(-3, 3))!;
+    const carrot = placeBuilding(state, 'field', ...spot(-3, -2))!;
+    const pumpkin = placeBuilding(state, 'field', ...spot(0, 4))!;
+    plantCrop(state, wheat.id, 'wheat');
+    run(state, 15);
+    plantCrop(state, carrot.id, 'carrot');
+    run(state, 10);
+    plantCrop(state, pumpkin.id, 'pumpkin');
+
+    const coop = placeBuilding(state, 'coop', ...spot(0, -3))!;
+    const sheep = placeBuilding(state, 'sheep_pen', ...spot(-4, -5))!;
+    const cow = placeBuilding(state, 'cow_pen', ...spot(-4, 5))!;
+    expect([coop, sheep, cow].every(Boolean)).toBe(true);
+
+    // Let villagers move in and pens progress mid-batch.
+    run(state, 40);
+    expect(collectProduce(state, coop.id)).toBeNull();
+    run(state, 60);
+    // Collect coop once so its batchStart differs from sheep/cow and is mid-batch.
+    expect(collectProduce(state, coop.id)).not.toBeNull();
+    run(state, 20);
+
+    expect(state.population).toBeGreaterThan(6);
+    expect(produceProgress(state, coop)).toBeGreaterThan(0);
+    expect(produceProgress(state, coop)).toBeLessThan(1);
+    expect(produceProgress(state, sheep)).toBeGreaterThan(0);
+    expect(produceProgress(state, sheep)).toBeLessThan(1);
+
+    return {
+      state,
+      ids: {
+        c1: c1.id, c2: c2.id, c3: c3.id,
+        wheat: wheat.id, carrot: carrot.id, pumpkin: pumpkin.id,
+        coop: coop.id, sheep: sheep.id, cow: cow.id,
+      },
+    };
+  }
+
+  /** Helper to build a valid-checksum v1 code around arbitrary payload bytes for edge-case tests. */
+  async function wrapBytes(mode: 'J' | 'Z', bytes: Uint8Array): Promise<string> {
+    const table = new Uint32Array(256);
+    for (let i = 0; i < 256; i++) {
+      let c = i;
+      for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+      table[i] = c >>> 0;
+    }
+    let bin = '';
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]!);
+    const b64 = btoa(bin).replace(/=+$/, '');
+    const body = `${BACKUP_VERSION}-${mode}-${b64}`;
+    let crc = 0xffffffff;
+    for (let i = 0; i < body.length; i++) crc = table[(crc ^ body.charCodeAt(i)) & 0xff]! ^ (crc >>> 8);
+    const hex = ((crc ^ 0xffffffff) >>> 0).toString(16).padStart(8, '0');
+    return `${BACKUP_PREFIX}-${BACKUP_VERSION}-${mode}-${hex}-${b64}`;
+  }
+
+  it('round-trips a full village with homes of all sizes, crops, pens mid-batch, and villagers', async () => {
+    const { state, ids } = richVillage();
+    const savedAt = 1760000000000;
+
+    for (const compress of [true, false]) {
+      const code = compress ? await encodeBackup(state, savedAt) : encodeBackupSync(state, savedAt);
+      expect(code.startsWith(`${BACKUP_PREFIX}-${BACKUP_VERSION}-${compress ? 'Z' : 'J'}-`)).toBe(true);
+      expect(code).not.toMatch(/["'\s]/);
+
+      const res = await decodeBackup(code);
+      expect(res.ok).toBe(true);
+      if (!res.ok) continue;
+
+      const loaded = res.state;
+      expect(res.savedAt).toBe(savedAt);
+      expect(res.summary).toEqual({
+        level: state.level,
+        population: state.population,
+        coins: Math.floor(state.coins),
+        savedAt,
+      });
+      expect(loaded.seed).toBe(state.seed);
+      expect(loaded.rng).toBe(state.rng);
+      expect(loaded.time).toBe(state.time);
+      expect(loaded.coins).toBe(state.coins);
+      expect(loaded.food).toBe(state.food);
+      expect(loaded.xp).toBe(state.xp);
+      expect(loaded.level).toBe(state.level);
+      expect(loaded.population).toBe(state.population);
+      expect(loaded.citizens).toHaveLength(state.population);
+      expect(loaded.happiness).toBeCloseTo(state.happiness, 0);
+      expect(loaded.stats).toEqual(state.stats);
+
+      expect(loaded.byId.get(ids.c1)!.kind).toBe('cottage');
+      expect(loaded.byId.get(ids.c2)!.kind).toBe('cottage_2');
+      expect(loaded.byId.get(ids.c3)!.kind).toBe('cottage_3');
+      expect(loaded.byId.get(ids.c1)!.residents).toBe(state.byId.get(ids.c1)!.residents);
+      expect(loaded.byId.get(ids.c2)!.residents).toBe(state.byId.get(ids.c2)!.residents);
+      expect(loaded.byId.get(ids.c3)!.residents).toBe(state.byId.get(ids.c3)!.residents);
+
+      expect(loaded.byId.get(ids.wheat)!.crop).toEqual(state.byId.get(ids.wheat)!.crop);
+      expect(loaded.byId.get(ids.carrot)!.crop).toEqual(state.byId.get(ids.carrot)!.crop);
+      expect(loaded.byId.get(ids.pumpkin)!.crop).toEqual(state.byId.get(ids.pumpkin)!.crop);
+
+      expect(loaded.byId.get(ids.coop)!.batchStart).toBe(state.byId.get(ids.coop)!.batchStart);
+      expect(loaded.byId.get(ids.sheep)!.batchStart).toBe(state.byId.get(ids.sheep)!.batchStart);
+      expect(loaded.byId.get(ids.cow)!.batchStart).toBe(state.byId.get(ids.cow)!.batchStart);
+      expect(produceProgress(loaded, loaded.byId.get(ids.coop)!))
+        .toBeCloseTo(produceProgress(state, state.byId.get(ids.coop)!), 6);
+    }
+  });
+
+  it('tolerates line breaks, spaces, tabs, and invisible characters from chat apps', async () => {
+    const state = newGame(SEED);
+    const code = await encodeBackup(state, 1760000000000);
+    // Wrap every 40 characters and sprinkle spaces, CRLF, tabs, and zero-width spaces.
+    const wrapped = `  \n\t${code.match(/.{1,40}/g)!.join(' \r\n\u200B  ')}\n  `;
+    const res = await decodeBackup(wrapped);
+    expect(res.ok).toBe(true);
+    if (res.ok) expect(res.state.seed).toBe(state.seed);
+  });
+
+  it('falls back to uncompressed codes when CompressionStream is unavailable', async () => {
+    const state = newGame(SEED);
+    const origCompress = globalThis.CompressionStream;
+    const origDecompress = globalThis.DecompressionStream;
+    try {
+      // @ts-expect-error testing runtime fallback when streams are missing
+      globalThis.CompressionStream = undefined;
+      const code = await encodeBackup(state, 1760000000000);
+      expect(code.startsWith(`${BACKUP_PREFIX}-${BACKUP_VERSION}-J-`)).toBe(true);
+
+      // Uncompressed code decodes even without DecompressionStream.
+      // @ts-expect-error testing runtime fallback when streams are missing
+      globalThis.DecompressionStream = undefined;
+      const res = await decodeBackup(code);
+      expect(res.ok).toBe(true);
+    } finally {
+      globalThis.CompressionStream = origCompress;
+      globalThis.DecompressionStream = origDecompress;
+    }
+
+    // Compressed code gives a clean error when DecompressionStream is unavailable.
+    const compressed = await encodeBackup(state, 1760000000000);
+    try {
+      // @ts-expect-error testing runtime fallback when streams are missing
+      globalThis.DecompressionStream = undefined;
+      const res = await decodeBackup(compressed);
+      expect(res.ok).toBe(false);
+      if (!res.ok) expect(res.code).toBe('unsupported');
+    } finally {
+      globalThis.DecompressionStream = origDecompress;
+    }
+  });
+
+  it('rejects empty input, non-codes, and non-strings without throwing', async () => {
+    for (const empty of ['', '   \n\t  ']) {
+      const res = await decodeBackup(empty);
+      expect(res.ok).toBe(false);
+      if (!res.ok) {
+        expect(res.code).toBe('empty');
+        expect(res.message.length).toBeGreaterThan(0);
+      }
+    }
+    for (const bogus of ['hello world', '{"v":1}', 'https://example.com', 'MEADOWMERE', null, undefined, 42, {}]) {
+      const res = await decodeBackup(bogus);
+      expect(res.ok).toBe(false);
+      if (!res.ok) {
+        expect(res.code).toBe('not_code');
+        expect(res.message.length).toBeGreaterThan(0);
+      }
+    }
+  });
+
+  it('rejects damaged codes via checksum and structure checks', async () => {
+    const state = newGame(SEED);
+    const code = await encodeBackup(state, 1760000000000);
+
+    // Flip one character in the payload.
+    const last = code[code.length - 1]!;
+    const flipped = code.slice(0, -1) + (last === 'A' ? 'B' : 'A');
+    // Flip one character in the checksum.
+    const badCrc = code.replace(/-([0-9a-f]{8})-/, (_, h: string) => `-${h[0] === '0' ? '1' : '0'}${h.slice(1)}-`);
+    // Truncate.
+    const truncated = code.slice(0, Math.floor(code.length / 2));
+    // Wrong mode letter.
+    const badMode = code.replace('-Z-', '-J-');
+
+    for (const damaged of [flipped, badCrc, truncated, badMode, `${BACKUP_PREFIX}-1-`, `${BACKUP_PREFIX}-0-J-00000000-AA`]) {
+      const res = await decodeBackup(damaged);
+      expect(res.ok).toBe(false);
+      if (!res.ok) {
+        expect(res.code).toBe('corrupt');
+        expect(res.message.length).toBeGreaterThan(0);
+      }
+    }
+  });
+
+  it('rejects codes from unknown newer formats', async () => {
+    for (const future of [`${BACKUP_PREFIX}-2-Z-deadbeef-AAAA`, `${BACKUP_PREFIX}-99-future-payload`, `${BACKUP_PREFIX}-999999999999-x`]) {
+      const res = await decodeBackup(future);
+      expect(res.ok).toBe(false);
+      if (!res.ok) {
+        expect(res.code).toBe('newer_version');
+        expect(res.message.length).toBeGreaterThan(0);
+      }
+    }
+
+    // Valid outer v1 wrapper containing a newer inner SaveData version.
+    const innerNewer = await wrapBytes('J', new TextEncoder().encode(JSON.stringify({ v: 2, seed: 1, b: [] })));
+    const res = await decodeBackup(innerNewer);
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.code).toBe('newer_version');
+  });
+
+  it('rejects absurdly large inputs and compressed zip bombs', async () => {
+    const huge = `${BACKUP_PREFIX}-1-J-00000000-${'A'.repeat(MAX_BACKUP_LENGTH + 10)}`;
+    const resHuge = await decodeBackup(huge);
+    expect(resHuge.ok).toBe(false);
+    if (!resHuge.ok) {
+      expect(resHuge.code).toBe('too_large');
+      expect(resHuge.message.length).toBeGreaterThan(0);
+    }
+
+    // Zip bomb: highly compressible zeros larger than MAX_DECOMPRESSED_BYTES.
+    const cs = new CompressionStream('deflate-raw');
+    const writer = cs.writable.getWriter();
+    const zeros = new Uint8Array(MAX_DECOMPRESSED_BYTES + 4096);
+    const wrote = writer.write(zeros).then(() => writer.close());
+    const reader = cs.readable.getReader();
+    const chunks: Uint8Array[] = [];
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+    }
+    await wrote;
+    const total = chunks.reduce((n, c) => n + c.byteLength, 0);
+    const compressed = new Uint8Array(total);
+    let off = 0;
+    for (const c of chunks) {
+      compressed.set(c, off);
+      off += c.byteLength;
+    }
+    const bombCode = await wrapBytes('Z', compressed);
+    expect(bombCode.length).toBeLessThan(MAX_BACKUP_LENGTH);
+
+    const resBomb = await decodeBackup(bombCode);
+    expect(resBomb.ok).toBe(false);
+    if (!resBomb.ok) expect(resBomb.code).toBe('too_large');
+  });
+
+  it('rejects crafted valid-checksum payloads with malformed or partial state', async () => {
+    const valid = serialize(newGame(SEED), 1760000000000);
+    const cases: unknown[] = [
+      // Not valid save object
+      'just a string',
+      // Malformed building entry (not an array)
+      { ...valid, b: [...valid.b, 'not-an-array'] },
+      // Building out of bounds
+      { ...valid, b: [[1, 'cottage', 999, 999, 0, 50, 0, 0]] },
+      // Overlapping buildings
+      { ...valid, b: [[1, 'cottage', 10, 10, 0, 50, 0, 0], [2, 'well', 10, 10, 0, 50, 0, 0]] },
+      // Impossible resident count
+      { ...valid, b: [[1, 'cottage', 10, 10, 999999, 50, 0, 0]] },
+      // Unknown building kind (would otherwise yield a half-built state)
+      { ...valid, b: [[1, 'townhall', TOWNHALL_X, TOWNHALL_Y, 0, 50, 0, 0], [2, 'spaceship', 5, 5, 0, 50, 0, 0]] },
+      // Duplicate building id
+      { ...valid, b: [[1, 'well', 5, 5, 0, 50, 0, 0], [1, 'well', 7, 7, 0, 50, 0, 0]] },
+      // Negative coins
+      { ...valid, coins: -50 },
+    ];
+    for (const payload of cases) {
+      const code = await wrapBytes('J', new TextEncoder().encode(JSON.stringify(payload)));
+      const res = await decodeBackup(code);
+      expect(res.ok).toBe(false);
+      if (!res.ok) expect(res.code).toBe('corrupt');
+    }
+
+    // Valid checksum around non-JSON bytes and invalid deflate bytes.
+    const badJson = await wrapBytes('J', new TextEncoder().encode('{broken'));
+    expect((await decodeBackup(badJson)).ok).toBe(false);
+    const badDeflate = await wrapBytes('Z', new Uint8Array([1, 2, 3, 4, 5]));
+    expect((await decodeBackup(badDeflate)).ok).toBe(false);
   });
 });
 

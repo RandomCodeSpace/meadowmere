@@ -7,7 +7,7 @@ import { ModelLibrary } from './render/models';
 import { GameRenderer } from './render/renderer';
 import { setStressWalkers } from './sim/citizens';
 import { BUILDINGS, CROPS, TICK, type BuildingKind, type CropKind } from './sim/defs';
-import { deserialize, serialize } from './sim/save';
+import { decodeBackup, deserialize, encodeBackup, serialize } from './sim/save';
 import { fastForward, step, type AwaySummary } from './sim/sim';
 import {
   TOWNHALL_X, TOWNHALL_Y, buildingAt, centreOf, collectProduce, cropStage, harvestCrop, newGame, placeBuilding,
@@ -110,6 +110,9 @@ class Game {
       upgrade: (id, to) => this.upgrade(this.state.byId.get(id) ?? null, to),
       settings: (settings) => this.applySettings(settings),
       stress: (on) => setStressWalkers(this.state, on ? STRESS_WALKERS : 0),
+      backup: () => encodeBackup(this.state, Date.now()),
+      inspectBackup: (code) => decodeBackup(code),
+      restore: (state) => this.restore(state),
       reset: () => this.reset(),
       click: () => {
         this.audio.unlock();
@@ -131,6 +134,7 @@ class Game {
     this.resize();
     window.addEventListener('resize', () => this.resize());
     window.visualViewport?.addEventListener('resize', () => this.resize());
+    window.visualViewport?.addEventListener('scroll', () => this.syncViewport());
 
     document.addEventListener('visibilitychange', () => this.onVisibility());
     window.addEventListener('pagehide', () => this.save());
@@ -159,7 +163,16 @@ class Game {
     writeJson(SETTINGS_KEY, settings);
   }
 
+  private syncViewport(): void {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const style = document.documentElement.style;
+    style.setProperty('--vvt', `${Math.round(vv.offsetTop)}px`);
+    style.setProperty('--vvh', `${Math.round(vv.height)}px`);
+  }
+
   private resize(): void {
+    this.syncViewport();
     this.renderer.resize(this.canvas.clientWidth, this.canvas.clientHeight);
     this.controls.resize();
   }
@@ -177,6 +190,21 @@ class Game {
     // the moment it stopped; the reload that follows then catches it up.
     writeJson(SAVE_KEY, serialize(this.state, this.contextLost ? this.frozenAt : Date.now()));
     this.lastSave = performance.now();
+  }
+
+  private restore(state: GameState): void {
+    this.state = state;
+    this.stroke = null;
+    this.accumulator = 0;
+    this.lastFrame = performance.now();
+    this.hiddenAt = 0;
+    this.hud.reset();
+    this.setTool({ type: 'none' });
+    this.select(null);
+    this.centreOnTown();
+    this.save();
+    this.hud.update(this.state);
+    this.hud.toast('Village restored.', 'good');
   }
 
   private reset(): void {

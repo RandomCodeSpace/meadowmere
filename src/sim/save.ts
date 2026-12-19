@@ -1,12 +1,16 @@
-// Turning the game state into a small JSON object and back.
+// Turning the game state into a small JSON object, a hand-carried backup code, and back.
 
-import { BUILDINGS, CROPS, type BuildingKind, type CropKind } from './defs';
+import { BUILDINGS, CROPS, MAP_H, MAP_W, MAX_LEVEL, type BuildingKind, type CropKind } from './defs';
 import { spawnCitizen } from './citizens';
 import { questFromSave, questId } from './quests';
 import { settleNeeds } from './sim';
-import { emptyState, insertBuilding, type GameState, type Stats } from './state';
+import { emptyState, inBounds, insertBuilding, tileIndex, type GameState, type Stats } from './state';
 
 export const SAVE_VERSION = 1;
+export const BACKUP_PREFIX = 'MEADOWMERE';
+export const BACKUP_VERSION = 1;
+export const MAX_BACKUP_LENGTH = 256 * 1024;
+export const MAX_DECOMPRESSED_BYTES = 256 * 1024;
 
 /**
  * [id, kind, x, y, residents, happiness, crop kind or 0, planted-at time, batch start]
@@ -35,6 +39,49 @@ export interface SaveData {
   b: SavedBuilding[];
 }
 
+export type BackupErrorCode =
+  | 'empty'
+  | 'too_large'
+  | 'not_code'
+  | 'newer_version'
+  | 'corrupt'
+  | 'unsupported';
+
+export interface BackupSummary {
+  level: number;
+  population: number;
+  coins: number;
+  savedAt: number;
+}
+
+export type BackupResult =
+  | { ok: true; state: GameState; savedAt: number; summary: BackupSummary }
+  | { ok: false; code: BackupErrorCode; message: string };
+
+const BACKUP_ERRORS: Record<BackupErrorCode, string> = {
+  empty: 'Paste a backup code first.',
+  too_large: 'That code is too large to be a Meadowmere backup.',
+  not_code: 'That does not look like a Meadowmere backup code.',
+  newer_version: 'This backup is from a newer version of Meadowmere. Update the game first.',
+  corrupt: 'This backup code is damaged or incomplete. Check that the whole code was copied.',
+  unsupported: 'This browser cannot read compressed backups.',
+};
+
+const err = (code: BackupErrorCode): { ok: false; code: BackupErrorCode; message: string } => ({
+  ok: false,
+  code,
+  message: BACKUP_ERRORS[code],
+});
+
+const isFiniteNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+const isInt = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v);
+
+function optionalNumber(v: unknown, fallback: number, min: number, max = Infinity): number | null {
+  if (v === undefined) return fallback;
+  if (!isFiniteNumber(v) || v < min || v > max) return null;
+  return v;
+}
+
 export function serialize(state: GameState, now: number): SaveData {
   return {
     v: SAVE_VERSION,
@@ -60,36 +107,89 @@ export function serialize(state: GameState, now: number): SaveData {
 }
 
 /** Rebuilds a game from saved data, or returns null if the data is not usable. */
-export function deserialize(data: unknown): GameState | null {
-  if (typeof data !== 'object' || data === null) return null;
+export function deserialize(data: unknown, strict = false): GameState | null {
+  if (typeof data !== 'object' || data === null || Array.isArray(data)) return null;
   const d = data as Partial<SaveData>;
-  if (d.v !== SAVE_VERSION || !Array.isArray(d.b) || typeof d.seed !== 'number') return null;
+  if (d.v !== SAVE_VERSION || !Array.isArray(d.b) || !isFiniteNumber(d.seed)) return null;
+  if (d.b.length > MAP_W * MAP_H) return null;
+
+  const rngVal = optionalNumber(d.rng, d.seed, -Infinity);
+  const timeVal = optionalNumber(d.time, 0, 0);
+  const coinsVal = optionalNumber(d.coins, 0, 0);
+  const foodVal = optionalNumber(d.food, 0, 0);
+  const xpVal = optionalNumber(d.xp, 0, 0);
+  const levelVal = optionalNumber(d.level, 1, 1, MAX_LEVEL);
+  const questVal = optionalNumber(d.quest, 0, 0);
+  const nextIdVal = optionalNumber(d.nextId, 1, 1);
+  if (
+    rngVal === null || timeVal === null || coinsVal === null || foodVal === null
+    || xpVal === null || levelVal === null || questVal === null || nextIdVal === null
+  ) return null;
+  if (!Number.isInteger(levelVal) || !Number.isInteger(questVal)) return null;
+  if (d.q !== undefined && typeof d.q !== 'string') return null;
+
+  const stats: Stats = { planted: 0, harvested: 0, built: 0, upgraded: 0, collected: 0 };
+  if (d.stats !== undefined) {
+    if (typeof d.stats !== 'object' || d.stats === null || Array.isArray(d.stats)) return null;
+    const rawStats = d.stats as Partial<Record<keyof Stats, unknown>>;
+    for (const key of ['planted', 'harvested', 'built', 'upgraded', 'collected'] as const) {
+      const val = optionalNumber(rawStats[key], 0, 0);
+      if (val === null) return null;
+      stats[key] = val;
+    }
+  }
 
   const state = emptyState(d.seed);
-  state.rng = d.rng ?? d.seed;
-  state.time = d.time ?? 0;
-  state.coins = d.coins ?? 0;
-  state.food = d.food ?? 0;
-  state.xp = d.xp ?? 0;
-  state.level = d.level ?? 1;
-  state.quest = questFromSave(d.q, d.quest, d.stats);
-  state.stats = { planted: 0, harvested: 0, built: 0, upgraded: 0, collected: 0, ...d.stats };
+  state.rng = rngVal;
+  state.time = timeVal;
+  state.coins = coinsVal;
+  state.food = foodVal;
+  state.xp = xpVal;
+  state.level = levelVal;
+  state.quest = questFromSave(d.q, questVal, d.stats);
+  state.stats = stats;
   state.wildBelow = typeof d.wb === 'number' && Number.isFinite(d.wb) ? d.wb : 0;
 
   let maxId = 0;
   for (const entry of d.b) {
-    const [id, kind, x, y, residents, happiness, cropKind, plantedAt] = entry;
-    if (!(kind in BUILDINGS)) continue;
-    const b = insertBuilding(state, kind, x, y, id);
+    if (!Array.isArray(entry) || entry.length < 8) return null;
+    const [id, kind, x, y, residents, happiness, cropKind, plantedAt] = entry as unknown[];
+    if (!isInt(id) || id < 1 || state.byId.has(id)) return null;
+    if (typeof kind !== 'string') return null;
+    if (!(kind in BUILDINGS)) {
+      if (strict) return null;
+      continue;
+    }
+    const def = BUILDINGS[kind as BuildingKind];
+    if (!isInt(x) || !isInt(y) || !inBounds(x, y) || !inBounds(x + def.w - 1, y + def.h - 1)) return null;
+    for (let dy = 0; dy < def.h; dy++) {
+      for (let dx = 0; dx < def.w; dx++) {
+        if (state.grid[tileIndex(x + dx, y + dy)] !== 0) return null;
+      }
+    }
+    const maxResidents = def.housing ?? 0;
+    if (!isInt(residents) || residents < 0 || residents > maxResidents) return null;
+    if (!isFiniteNumber(happiness) || happiness < 0 || happiness > 100) return null;
+    if (!isFiniteNumber(plantedAt) || plantedAt < 0) return null;
+    if (cropKind !== 0) {
+      if (typeof cropKind !== 'string' || !(cropKind in CROPS)) {
+        if (strict) return null;
+      } else if (strict && kind !== 'field') {
+        return null;
+      }
+    }
+    const batchStart = entry[8];
+    if (batchStart !== undefined && (!isFiniteNumber(batchStart) || batchStart < 0)) return null;
+
+    const b = insertBuilding(state, kind as BuildingKind, x, y, id);
     b.residents = residents;
     b.happiness = happiness;
-    if (cropKind && cropKind in CROPS) b.crop = { kind: cropKind, plantedAt };
+    if (typeof cropKind === 'string' && cropKind in CROPS) b.crop = { kind: cropKind as CropKind, plantedAt };
     // A pen saved without a batch start begins a fresh batch.
-    const batchStart = entry[8];
-    if (typeof batchStart === 'number' && Number.isFinite(batchStart)) b.batchStart = batchStart;
+    if (typeof batchStart === 'number') b.batchStart = batchStart;
     maxId = Math.max(maxId, id);
   }
-  state.nextId = Math.max(d.nextId ?? 1, maxId + 1);
+  state.nextId = Math.max(nextIdVal, maxId + 1);
 
   // Villagers are not saved; they are put back at home. Doing so draws random
   // numbers for their clothes, which must not disturb the saved sequence.
@@ -100,4 +200,234 @@ export function deserialize(data: unknown): GameState | null {
   state.rng = rng;
   settleNeeds(state);
   return state;
+}
+
+// ---- Hand-carried backup codes --------------------------------------------
+
+const CRC_TABLE = new Uint32Array(256);
+for (let i = 0; i < 256; i++) {
+  let c = i;
+  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  CRC_TABLE[i] = c >>> 0;
+}
+
+function crc32Hex(ascii: string): string {
+  let c = 0xffffffff;
+  for (let i = 0; i < ascii.length; i++) {
+    c = CRC_TABLE[(c ^ ascii.charCodeAt(i)) & 0xff]! ^ (c >>> 8);
+  }
+  return ((c ^ 0xffffffff) >>> 0).toString(16).padStart(8, '0');
+}
+
+const B64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+const B64_LUT = new Int8Array(128).fill(-1);
+for (let i = 0; i < B64_CHARS.length; i++) B64_LUT[B64_CHARS.charCodeAt(i)] = i;
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let out = '';
+  const len = bytes.length;
+  for (let i = 0; i < len; i += 3) {
+    const a = bytes[i]!;
+    const b = i + 1 < len ? bytes[i + 1]! : 0;
+    const c = i + 2 < len ? bytes[i + 2]! : 0;
+    const n = (a << 16) | (b << 8) | c;
+    out += B64_CHARS[(n >>> 18) & 63]!;
+    out += B64_CHARS[(n >>> 12) & 63]!;
+    if (i + 1 < len) out += B64_CHARS[(n >>> 6) & 63]!;
+    if (i + 2 < len) out += B64_CHARS[n & 63]!;
+  }
+  return out;
+}
+
+function base64ToBytes(str: string): Uint8Array | null {
+  const len = str.length;
+  if (len === 0 || len % 4 === 1) return null;
+  const outLen = Math.floor((len * 3) / 4);
+  const out = new Uint8Array(outLen);
+  let p = 0;
+  for (let i = 0; i < len; i += 4) {
+    const c0 = str.charCodeAt(i);
+    const c1 = str.charCodeAt(i + 1);
+    const v0 = c0 < 128 ? B64_LUT[c0]! : -1;
+    const v1 = c1 < 128 ? B64_LUT[c1]! : -1;
+    if (v0 < 0 || v1 < 0) return null;
+    const has2 = i + 2 < len;
+    const has3 = i + 3 < len;
+    const c2 = has2 ? str.charCodeAt(i + 2) : 0;
+    const c3 = has3 ? str.charCodeAt(i + 3) : 0;
+    const v2 = has2 ? (c2 < 128 ? B64_LUT[c2]! : -1) : 0;
+    const v3 = has3 ? (c3 < 128 ? B64_LUT[c3]! : -1) : 0;
+    if (v2 < 0 || v3 < 0) return null;
+    out[p++] = (v0 << 2) | (v1 >>> 4);
+    if (has2) out[p++] = ((v1 & 0x0f) << 4) | (v2 >>> 2);
+    if (has3) out[p++] = ((v2 & 0x03) << 6) | v3;
+  }
+  return out;
+}
+
+async function deflateRaw(bytes: Uint8Array): Promise<Uint8Array | null> {
+  if (typeof CompressionStream !== 'function') return null;
+  try {
+    const cs = new CompressionStream('deflate-raw');
+    const writer = cs.writable.getWriter();
+    const writeDone = writer.write(bytes as Uint8Array<ArrayBuffer>).then(() => writer.close()).catch(() => null);
+    const reader = cs.readable.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      total += value.byteLength;
+    }
+    const wrote = await writeDone;
+    if (wrote === null) return null;
+    const out = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      out.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+type InflateResult =
+  | { ok: true; bytes: Uint8Array }
+  | { ok: false; reason: 'unsupported' | 'too_large' | 'corrupt' };
+
+async function inflateRaw(bytes: Uint8Array, maxBytes: number): Promise<InflateResult> {
+  if (typeof DecompressionStream !== 'function') return { ok: false, reason: 'unsupported' };
+  try {
+    const ds = new DecompressionStream('deflate-raw');
+    const writer = ds.writable.getWriter();
+    const writeDone = writer.write(bytes as Uint8Array<ArrayBuffer>).then(() => writer.close()).catch(() => null);
+    const reader = ds.readable.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        await writer.abort().catch(() => undefined);
+        await writeDone;
+        return { ok: false, reason: 'too_large' };
+      }
+      chunks.push(value);
+    }
+    const wrote = await writeDone;
+    if (wrote === null) return { ok: false, reason: 'corrupt' };
+    const out = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      out.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return { ok: true, bytes: out };
+  } catch {
+    return { ok: false, reason: 'corrupt' };
+  }
+}
+
+function formatCode(mode: 'J' | 'Z', bytes: Uint8Array): string {
+  const payload = bytesToBase64(bytes);
+  const crc = crc32Hex(`${BACKUP_VERSION}-${mode}-${payload}`);
+  return `${BACKUP_PREFIX}-${BACKUP_VERSION}-${mode}-${crc}-${payload}`;
+}
+
+/** Encodes a village into an uncompressed backup code. Always works synchronously. */
+export function encodeBackupSync(state: GameState, now: number): string {
+  const json = JSON.stringify(serialize(state, now));
+  const utf8 = new TextEncoder().encode(json);
+  return formatCode('J', utf8);
+}
+
+/** Encodes a village into a backup code, compressing with deflate-raw when available. */
+export async function encodeBackup(state: GameState, now: number, options?: { compress?: boolean }): Promise<string> {
+  const json = JSON.stringify(serialize(state, now));
+  const utf8 = new TextEncoder().encode(json);
+  if (options?.compress !== false) {
+    const compressed = await deflateRaw(utf8);
+    if (compressed && compressed.byteLength < utf8.byteLength) {
+      return formatCode('Z', compressed);
+    }
+  }
+  return formatCode('J', utf8);
+}
+
+/** Validates and decodes a backup code into a village state without ever throwing. */
+export async function decodeBackup(input: unknown): Promise<BackupResult> {
+  if (typeof input !== 'string') return err('not_code');
+  if (input.length > MAX_BACKUP_LENGTH) return err('too_large');
+
+  const cleaned = input.replace(/[\s\u200B-\u200D\uFEFF\u00AD]+/g, '');
+  if (cleaned.length === 0) return err('empty');
+
+  const header = /^MEADOWMERE-(\d+)-/i.exec(cleaned);
+  if (!header) return err('not_code');
+
+  const versionStr = header[1]!;
+  if (versionStr.length > 9) return err('newer_version');
+  const version = Number(versionStr);
+  if (version > BACKUP_VERSION) return err('newer_version');
+  if (version < 1) return err('corrupt');
+
+  const rest = cleaned.slice(header[0].length);
+  const parts = /^([JZ])-([0-9a-f]{8})-([A-Za-z0-9+/]+)$/i.exec(rest);
+  if (!parts) return err('corrupt');
+
+  const mode = parts[1]!;
+  if (mode !== 'J' && mode !== 'Z') return err('corrupt');
+  const expectedCrc = parts[2]!.toLowerCase();
+  const payload = parts[3]!;
+
+  if (crc32Hex(`${version}-${mode}-${payload}`) !== expectedCrc) return err('corrupt');
+
+  const rawBytes = base64ToBytes(payload);
+  if (!rawBytes) return err('corrupt');
+
+  let jsonBytes: Uint8Array;
+  if (mode === 'J') {
+    if (rawBytes.byteLength > MAX_DECOMPRESSED_BYTES) return err('too_large');
+    jsonBytes = rawBytes;
+  } else {
+    const inflated = await inflateRaw(rawBytes, MAX_DECOMPRESSED_BYTES);
+    if (!inflated.ok) return err(inflated.reason);
+    jsonBytes = inflated.bytes;
+  }
+
+  let parsed: unknown;
+  try {
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(jsonBytes);
+    parsed = JSON.parse(text);
+  } catch {
+    return err('corrupt');
+  }
+
+  if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
+    const innerVersion = (parsed as { v?: unknown }).v;
+    if (isFiniteNumber(innerVersion) && innerVersion > SAVE_VERSION) return err('newer_version');
+  }
+
+  const state = deserialize(parsed, true);
+  if (!state) return err('corrupt');
+
+  const rawSavedAt = (parsed as { savedAt?: unknown }).savedAt;
+  const savedAt = isFiniteNumber(rawSavedAt) && rawSavedAt > 0 ? rawSavedAt : 0;
+
+  return {
+    ok: true,
+    state,
+    savedAt,
+    summary: {
+      level: state.level,
+      population: state.population,
+      coins: Math.floor(state.coins),
+      savedAt,
+    },
+  };
 }
