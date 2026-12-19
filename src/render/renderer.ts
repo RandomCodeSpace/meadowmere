@@ -5,12 +5,13 @@
 import * as THREE from 'three';
 import {
   BUILDINGS, CITIZEN_BODIES, CITIZEN_HEADS, MAP_H, MAP_W, NEED_ORDER, NEED_INFO, NEED_WEIGHTS, TUNIC_COLORS, CROPS,
-  type BuildingKind, type CropKind, type NeedKind,
+  isKind, type BuildingKind, type CropKind, type NeedKind,
 } from '../sim/defs';
 import { cropStage, hash2, produceReady, smoothNoise, tileIndex, type Building, type Citizen, type GameState } from '../sim/state';
 import { citizenBody, citizenHead, modelFor } from '../sim/variants';
 import { anyOrderFillable, cartSpot, merchantHere } from '../sim/trade';
 import { Herd } from './animals';
+import { boundaryLook } from './boundaries';
 import { MAX_PARTICLES, Particles, Water } from './effects';
 import { GroundCover, cornerIndex, grassAt, grassColors } from './ground';
 import { InstancePool } from './instances';
@@ -72,6 +73,7 @@ const CHIMNEYS: Partial<Record<BuildingKind, [number, number, number]>> = {
   cottage_2: [0.387, 2.23, -0.44],
   cottage_3: [0.247, 2.38, -0.44],
   tavern: [0.399, 1.88, -0.322],
+  tavern_2: [0.554, 2.5065, -0.512],
   bakery: [0.609, 2.13, -0.52],
 };
 /** Seconds between smoke rounds; each chimney puffs every third round. */
@@ -138,6 +140,11 @@ export interface Quality {
 
 interface Drawn {
   key: string;
+  /** Quarter turns of the model (fences and walls that follow their row). */
+  turns: number;
+  /** A second model laid over the first where a fence or wall meets three or four others; drawn with id -id. */
+  extraKey: string | null;
+  extraTurns: number;
   cropKey: string | null;
   /** False until the field's crop has been drawn once, so loading a village does not bounce every crop. */
   cropSeen: boolean;
@@ -157,6 +164,12 @@ const tmpQuaternion = new THREE.Quaternion();
 const tmpScale = new THREE.Vector3();
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
 const Z_AXIS = new THREE.Vector3(0, 0, 1);
+/**
+ * The second piece of a fence or wall junction is drawn this much larger, so
+ * where it lies along the first the two never share a surface (which would
+ * flicker).
+ */
+const EXTRA_PIECE_SCALE = 1.02;
 
 function srgb(hex: number): THREE.Color {
   return new THREE.Color(hex);
@@ -713,20 +726,33 @@ export class GameRenderer {
     tmpPosition.z += (hash2(x, y, 29) - 0.5) * 0.24;
   }
 
-  /** Where a building's model goes. `wide` and `tall` stretch it while it bounces into place. */
-  private placeMatrix(b: Building, wide = 1, tall = 1): THREE.Matrix4 {
+  /**
+   * Where a building's model goes. `wide` and `tall` stretch it while it
+   * bounces into place; `turns` turns it in quarter turns and `size` scales it
+   * (the pieces of a fence or wall).
+   */
+  private placeMatrix(b: Building, wide = 1, tall = 1, turns = 0, size = 1): THREE.Matrix4 {
     const def = BUILDINGS[b.kind];
     tmpPosition.set(b.x + def.w / 2, 0, b.y + def.h / 2);
     if (NATURE.has(b.kind)) {
       this.scatter(b.x, b.y);
     } else {
-      tmpQuaternion.identity();
-      tmpScale.set(1, 1, 1);
+      if (turns) tmpQuaternion.setFromAxisAngle(Y_AXIS, turns * (Math.PI / 2));
+      else tmpQuaternion.identity();
+      tmpScale.set(size, size, size);
     }
     tmpScale.x *= wide;
     tmpScale.y *= tall;
     tmpScale.z *= wide;
     return tmpMatrix.compose(tmpPosition, tmpQuaternion, tmpScale);
+  }
+
+  /** Puts a building's model, and the second piece of a fence junction, in their pools. */
+  private drawPieces(b: Building, drawn: Drawn, wide = 1, tall = 1): void {
+    this.pool(drawn.key).add(b.id, this.placeMatrix(b, wide, tall, drawn.turns));
+    if (drawn.extraKey) {
+      this.pool(drawn.extraKey).add(-b.id, this.placeMatrix(b, wide, tall, drawn.extraTurns, EXTRA_PIECE_SCALE));
+    }
   }
 
   private cropKey(state: GameState, b: Building): string | null {
@@ -758,6 +784,7 @@ export class GameRenderer {
     for (const [id, drawn] of this.drawn) {
       if (state.byId.has(id)) continue;
       this.pool(drawn.key).remove(id);
+      if (drawn.extraKey) this.pool(drawn.extraKey).remove(-id);
       if (drawn.cropKey) this.pool(drawn.cropKey).remove(id);
       if (drawn.key === 'windmill') this.pool('windmill_blades').remove(id);
       this.drawn.delete(id);
@@ -782,21 +809,35 @@ export class GameRenderer {
       if (b.kind === 'windmill') this.windmills.push(b);
       if (def.produce) this.pens.push(b);
       if (CHIMNEYS[b.kind]) this.smokers.push(b);
-      if (b.kind === 'townhall') this.hall = b;
+      if (isKind(b.kind, 'townhall')) this.hall = b;
       if (def.flat) continue;
-      // Trees and rocks are drawn with one of a few look-alikes, chosen by their tile.
-      const key = modelFor(b.kind, b.x, b.y, state.seed);
-      const drawn = this.drawn.get(b.id);
+      // Fences and walls follow their row: straight, turned or a corner, from
+      // their neighbours. Trees and rocks are drawn with one of a few
+      // look-alikes, chosen by their tile.
+      const look = boundaryLook(state, b.kind, b.x, b.y);
+      const key = look ? look.main.model : modelFor(b.kind, b.x, b.y, state.seed);
+      const turns = look ? look.main.turns : 0;
+      const extraKey = look?.extra?.model ?? null;
+      const extraTurns = look?.extra?.turns ?? 0;
+      let drawn = this.drawn.get(b.id);
+      let pop = !loading;
       if (drawn) {
-        if (drawn.key === key) continue;
-        // The building was improved into another kind: swap its model.
+        if (drawn.key === key && drawn.turns === turns && drawn.extraKey === extraKey && drawn.extraTurns === extraTurns) continue;
+        // Improved into another kind, or a fence whose neighbours changed: swap its model.
+        // Only an improvement bounces; a row being drawn should not shake the pieces already laid.
+        pop &&= !look;
         this.pool(drawn.key).remove(b.id);
+        if (drawn.extraKey) this.pool(drawn.extraKey).remove(-b.id);
         drawn.key = key;
+        drawn.turns = turns;
+        drawn.extraKey = extraKey;
+        drawn.extraTurns = extraTurns;
       } else {
-        this.drawn.set(b.id, { key, cropKey: null, cropSeen: !loading });
+        drawn = { key, turns, extraKey, extraTurns, cropKey: null, cropSeen: !loading };
+        this.drawn.set(b.id, drawn);
       }
-      this.pool(key).add(b.id, this.placeMatrix(b));
-      if (!loading) this.pops.push({ building: b, crop: false, start: this.clock });
+      this.drawPieces(b, drawn);
+      if (pop) this.pops.push({ building: b, crop: false, start: this.clock });
     }
 
     // The ground only looks different when the paths on it change.
@@ -937,7 +978,8 @@ export class GameRenderer {
         const tall = t >= 1 ? 1 : from + (1 - from) * springOut(t);
         const wide = t >= 1 ? 1 : 0.72 + 0.28 * springOut(t * 1.35);
         const pool = this.pool(key);
-        pool.add(pop.building.id, this.placeMatrix(pop.building, wide, tall));
+        if (pop.crop) pool.add(pop.building.id, this.placeMatrix(pop.building, wide, tall));
+        else this.drawPieces(pop.building, drawn!, wide, tall);
         if (pool.mesh.castShadow) {
           casting = true;
           if (t >= 1) settled = true;
@@ -1041,8 +1083,8 @@ export class GameRenderer {
 
     // An order that can be filled right now: a board over the town hall.
     if (this.hall && anyOrderFillable(state)) {
-      const def = BUILDINGS.townhall;
-      const top = this.models.get('townhall').boundingBox?.max.y ?? 2.5;
+      const def = BUILDINGS[this.hall.kind];
+      const top = this.models.get(this.hall.kind).boundingBox?.max.y ?? 2.5;
       const bob = Math.sin(time * 2.6) * 0.08;
       this.ordersIcon.push(this.hall.x + def.w / 2, top + 0.5 + bob, this.hall.y + def.h / 2, size * 1.15, this.iconFacing);
     }
@@ -1083,7 +1125,10 @@ export class GameRenderer {
 
     this.ghostMesh.visible = !!ghost && !def.flat;
     if (ghost && !def.flat) {
-      this.ghostMesh.geometry = this.models.get(modelFor(kind, ghost.x, ghost.y, this.lastState?.seed ?? 0));
+      // A fence or wall shows the piece it would be, joined to the row it is added to.
+      const look = this.lastState ? boundaryLook(this.lastState, kind, ghost.x, ghost.y) : null;
+      this.ghostMesh.geometry = this.models.get(look ? look.main.model : modelFor(kind, ghost.x, ghost.y, this.lastState?.seed ?? 0));
+      this.ghostMesh.rotation.y = look ? look.main.turns * (Math.PI / 2) : 0;
       this.ghostMesh.position.set(x, 0.02, z);
       this.ghostMaterial.color.set(ghost.valid ? 0xffffff : 0xff7b6b);
       this.ghostMaterial.opacity = ghost.faint ? 0.5 : 0.8;

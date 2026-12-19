@@ -1,6 +1,6 @@
 import {
   ALLOWANCE_BELOW, ALLOWANCE_RATE, BUILDINGS, CROPS, EAT_SECONDS, GOODS, MAX_HARVEST_BONUS, MAX_LEVEL,
-  MAX_OFFLINE_SECONDS, TAX_RATE, TICK, type BuildingDef, type BuildingKind, type CropDef, type CropKind, type GoodKind,
+  MAX_OFFLINE_SECONDS, TAX_RATE, TICK, isKind, type BuildingDef, type BuildingKind, type CropDef, type CropKind, type GoodKind,
 } from '../../src/sim/defs';
 import { QUESTS, currentQuest } from '../../src/sim/quests';
 import { fastForward, recompute, stepEconomy } from '../../src/sim/sim';
@@ -696,7 +696,7 @@ function recordSnapshot(state: GameState, activeTime: number): Snapshot {
 function countBuildingsByKind(state: GameState, wildIds: Set<number>): Partial<Record<BuildingKind, number>> {
   const counts: Partial<Record<BuildingKind, number>> = {};
   for (const b of state.buildings) {
-    if (wildIds.has(b.id) || b.kind === 'townhall') continue;
+    if (wildIds.has(b.id) || isKind(b.kind, 'townhall')) continue;
     counts[b.kind] = (counts[b.kind] ?? 0) + 1;
   }
   return counts;

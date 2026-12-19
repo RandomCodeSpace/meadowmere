@@ -4,13 +4,13 @@ import {
   MAX_OFFLINE_SECONDS, MERCHANT_BUY_PREMIUM, MERCHANT_MAX_GAP, MERCHANT_MIN_GAP, MERCHANT_SELL_PREMIUM, MERCHANT_STAY,
   MOVE_IN_HAPPINESS, ORDER_DISCARD_SECONDS, ORDER_MAX_SHARE, ORDER_PREMIUM_MAX, ORDER_PREMIUM_MIN, ORDER_REFILL_SECONDS,
   START_COINS, SURPLUS_PRICE, TICK,
-  ANIMAL_VARIANTS, ANIMAL_VARIANT_SHARE, CITIZEN_BODIES, CITIZEN_HEADS, MODEL_VARIANTS,
+  ANIMAL_VARIANTS, ANIMAL_VARIANT_SHARE, BASE_KIND, CITIZEN_BODIES, CITIZEN_HEADS, MODEL_VARIANTS, isKind,
   type BuildingKind, type Category, type GoodKind,
 } from '../src/sim/defs';
 import { animalModel, animalVariant, citizenBody, citizenHead, modelFor } from '../src/sim/variants';
 import { doorTile, setStressWalkers, stressWalkerCount } from '../src/sim/citizens';
 import { findPath, isWalkable } from '../src/sim/path';
-import { QUESTS, questFromSave, questId } from '../src/sim/quests';
+import { QUESTS, checkQuests, currentQuest, questFromSave, questId } from '../src/sim/quests';
 import {
   BACKUP_PREFIX, BACKUP_VERSION, MAX_BACKUP_LENGTH, MAX_DECOMPRESSED_BYTES, MAX_SAFE_ID, MAX_SAVE_TIME, MAX_SAVE_VALUE,
   decodeBackup, deserialize, encodeBackup, encodeBackupSync, serialize,
@@ -19,7 +19,7 @@ import { fastForward, happinessTarget, recompute, step } from '../src/sim/sim';
 import {
   TOWNHALL_X, TOWNHALL_Y, addXp, buildingAt, collectProduce, cropProgress, cropStage, emptyState, goodsStored,
   harvestCrop, insertBuilding, newGame, placeBuilding, placementError, plantCrop, produceProgress, produceReady,
-  removeBuilding, sellGoods, storeGoods, tileIndex, upgradeBuilding, upgradeError, upgradePrice, type GameState,
+  removeBuilding, sellGoods, storeGoods, tileIndex, townHall, upgradeBuilding, upgradeError, upgradePrice, type GameState,
 } from '../src/sim/state';
 import { VISITABLE } from '../src/sim/citizens';
 import { welcomeBackLines } from '../src/ui/hud';
@@ -1844,5 +1844,218 @@ describe('trading', () => {
     expect(fastForward(finished, 2).goalCoins).toBe(0);
     // One that finished every goal with trading stays finished.
     expect(make('done', { ...older, filled: 30, traded: 1 }).quest).toBe(QUESTS.length);
+  });
+});
+
+describe('improving the town hall, the market and the tavern', () => {
+  /** Every kind with something to become, and what it becomes. */
+  const chains = (Object.keys(BUILDINGS) as BuildingKind[]).filter((k) => BUILDINGS[k].upgradeTo);
+
+  /** A village at `level` with coins to spare and nothing living in it yet. */
+  function rich(level: number): GameState {
+    const state = newGame(SEED);
+    state.level = level;
+    state.coins = 100_000;
+    recompute(state);
+    return state;
+  }
+
+  /** Flat, dry, empty ground with only the town hall on it, so nothing else adds comfort. */
+  function valley(level: number): GameState {
+    const state = emptyState(SEED);
+    state.water.fill(0);
+    insertBuilding(state, 'townhall', TOWNHALL_X, TOWNHALL_Y);
+    state.level = level;
+    state.coins = 100_000;
+    recompute(state);
+    return state;
+  }
+
+  it('has tiers at the agreed levels and prices, each giving more', () => {
+    const tiers: [BuildingKind, BuildingKind, number, number][] = [
+      ['townhall', 'townhall_2', 5, 1500], ['townhall_2', 'townhall_3', 8, 4000],
+      ['market', 'market_2', 5, 600], ['tavern', 'tavern_2', 7, 900],
+    ];
+    for (const [from, to, level, price] of tiers) {
+      expect(BUILDINGS[from].upgradeTo, from).toBe(to);
+      expect(BUILDINGS[to].level, to).toBe(level);
+      expect(upgradePrice(from), from).toBe(price);
+    }
+    expect(['townhall', 'townhall_2', 'townhall_3'].map((k) => BUILDINGS[k as BuildingKind].jobs)).toEqual([4, 6, 8]);
+    expect(['townhall', 'townhall_2', 'townhall_3'].map((k) => {
+      const d = BUILDINGS[k as BuildingKind];
+      return [d.beauty, d.beautyRadius];
+    })).toEqual([[3, 7], [5, 9], [7, 11]]);
+    expect([BUILDINGS.market.marketRadius, BUILDINGS.market_2.marketRadius]).toEqual([8, 11]);
+    expect([BUILDINGS.market.jobs, BUILDINGS.market_2.jobs]).toEqual([3, 5]);
+    expect([BUILDINGS.tavern.beauty, BUILDINGS.tavern.beautyRadius, BUILDINGS.tavern_2.beauty, BUILDINGS.tavern_2.beautyRadius])
+      .toEqual([6, 8, 8, 10]);
+    expect([BUILDINGS.tavern.jobs, BUILDINGS.tavern_2.jobs]).toEqual([3, 4]);
+  });
+
+  it('keeps every improvement on the same footprint, out of the build menu, and as removable as what it was', () => {
+    for (const from of chains) {
+      const to = BUILDINGS[from].upgradeTo!;
+      expect([BUILDINGS[to].w, BUILDINGS[to].h], to).toEqual([BUILDINGS[from].w, BUILDINGS[from].h]);
+      expect(BUILDINGS[to].category, to).toBeNull();
+      expect(BUILDINGS[to].removable, to).toBe(BUILDINGS[from].removable);
+      expect(BUILDINGS[to].desc.length, to).toBeGreaterThan(10);
+      // A villager who visits the one visits the other.
+      expect(VISITABLE.has(to), to).toBe(VISITABLE.has(from));
+    }
+  });
+
+  it('knows what each kind was first built as', () => {
+    expect(BASE_KIND.townhall_3).toBe('townhall');
+    expect(BASE_KIND.townhall_2).toBe('townhall');
+    expect(BASE_KIND.market_2).toBe('market');
+    expect(BASE_KIND.tavern_2).toBe('tavern');
+    expect(BASE_KIND.cottage_3).toBe('cottage');
+    expect(BASE_KIND.well).toBe('well');
+    expect(isKind('market_2', 'market')).toBe(true);
+    expect(isKind('market_2', 'tavern')).toBe(false);
+    for (const kind of Object.keys(BUILDINGS) as BuildingKind[]) expect(BASE_KIND[BASE_KIND[kind]], kind).toBe(BASE_KIND[kind]);
+  });
+
+  it('improves the town hall in place, twice, for more work and more comfort, and never clears it', () => {
+    const state = valley(4);
+    const hall = townHall(state)!;
+    const home = insertBuilding(state, 'cottage', hall.x + 9, hall.y);
+    recompute(state);
+    const jobs = state.jobs;
+    expect(home.needs.beauty).toBe(0);
+
+    expect(upgradeError(state, hall)).toBe('level');
+    state.level = 5;
+    const coins = state.coins;
+    expect(upgradeBuilding(state, hall.id)).toBe(1500);
+    expect(state.coins).toBe(coins - 1500);
+    expect(hall.kind).toBe('townhall_2');
+    expect(townHall(state)).toBe(hall);
+    expect(state.jobs).toBe(jobs + 2);
+    expect(buildingAt(state, hall.x + 2, hall.y + 2)).toBe(hall);
+    // Comfort now reaches 9 tiles: the cottage centred 8.5 tiles from the hall's centre feels it.
+    recompute(state);
+    expect(home.needs.beauty).toBeCloseTo(5 / 8);
+    // Not a home: the goal to upgrade a cottage still waits.
+    expect(state.stats.upgraded).toBe(0);
+    expect(removeBuilding(state, hall.id)).toBeNull();
+
+    expect(upgradeError(state, hall)).toBe('level');
+    state.level = 8;
+    expect(upgradeBuilding(state, hall.id)).toBe(4000);
+    expect(hall.kind).toBe('townhall_3');
+    expect(state.jobs).toBe(jobs + 4);
+    expect(upgradeError(state, hall)).toBe('top');
+    expect(removeBuilding(state, hall.id)).toBeNull();
+    expect(state.buildings.filter((b) => isKind(b.kind, 'townhall'))).toHaveLength(1);
+  });
+
+  it('widens the covered market\'s reach and gives the inn more comfort', () => {
+    const state = valley(7);
+    const market = placeBuilding(state, 'market', 4, 4)!;
+    // A cottage whose centre is 10 tiles from the market's: beyond 8, within 11.
+    const home = insertBuilding(state, 'cottage', 4 + 10, 4);
+    const tavern = placeBuilding(state, 'tavern', 4, 14)!;
+    // A cottage 9 tiles from the tavern: beyond 8, within 10.
+    const cosy = insertBuilding(state, 'cottage', 4 + 9, 14);
+    recompute(state);
+    expect(home.needs.market).toBe(0);
+    expect(cosy.needs.beauty).toBe(0);
+    const jobs = state.jobs;
+
+    expect(upgradeBuilding(state, market.id)).toBe(600);
+    expect(upgradeBuilding(state, tavern.id)).toBe(900);
+    recompute(state);
+    expect(market.kind).toBe('market_2');
+    expect(tavern.kind).toBe('tavern_2');
+    expect(home.needs.market).toBe(1);
+    expect(cosy.needs.beauty).toBeCloseTo(8 / 8);
+    expect(state.jobs).toBe(jobs + 2 + 1);
+    // Cleared, it gives back half of all it cost.
+    const coins = state.coins;
+    expect(removeBuilding(state, market.id)).toBe(Math.floor((250 + 600) / 2));
+    expect(state.coins).toBe(coins + 425);
+  });
+
+  it('counts an improved market or tavern for the goals that ask for one', () => {
+    for (const [goal, from] of [['market', 'market'], ['tavern', 'tavern']] as [string, BuildingKind][]) {
+      const state = rich(10);
+      state.quest = QUESTS.findIndex((q) => q.id === goal);
+      const b = insertBuilding(state, from, 4, 4);
+      b.kind = BUILDINGS[from].upgradeTo!;
+      expect(currentQuest(state)!.current, goal).toBe(1);
+      checkQuests(state);
+      expect(questId(state), goal).not.toBe(goal);
+    }
+  });
+
+  it('parks the merchant beside the town hall at every tier', () => {
+    const state = rich(10);
+    const hall = townHall(state)!;
+    const before = cartSpot(state);
+    upgradeBuilding(state, hall.id);
+    upgradeBuilding(state, hall.id);
+    expect(hall.kind).toBe('townhall_3');
+    expect(cartSpot(state)).toEqual(before);
+    expect(before).not.toBeNull();
+  });
+
+  it('sends villagers to the improved buildings', () => {
+    const state = rich(10);
+    const hall = townHall(state)!;
+    const market = placeBuilding(state, 'market', ...spot(4, 3))!;
+    upgradeBuilding(state, hall.id);
+    upgradeBuilding(state, market.id);
+    recompute(state);
+    expect(state.places).toContain(hall.id);
+    expect(state.places).toContain(market.id);
+  });
+
+  it('saves and loads an improved town hall, market and inn, also from a backup code', async () => {
+    const state = rich(10);
+    const hall = townHall(state)!;
+    const market = placeBuilding(state, 'market', ...spot(4, 3))!;
+    const tavern = placeBuilding(state, 'tavern', ...spot(-3, 0))!;
+    for (const b of [hall, hall, market, tavern]) expect(upgradeBuilding(state, b.id)).not.toBeNull();
+    const kinds = (s: GameState): string[] => s.buildings.map((b) => `${b.id}:${b.kind}@${b.x},${b.y}`);
+
+    for (const strict of [false, true]) {
+      const loaded = deserialize(JSON.parse(JSON.stringify(serialize(state, 5000))), strict)!;
+      expect(loaded, `strict ${strict}`).not.toBeNull();
+      expect(kinds(loaded)).toEqual(kinds(state));
+      expect(townHall(loaded)!.kind).toBe('townhall_3');
+      expect(loaded.jobs).toBe(state.jobs);
+    }
+    const restored = await decodeBackup(await encodeBackup(state, 5000));
+    expect(restored.ok).toBe(true);
+    if (restored.ok) expect(townHall(restored.state)!.kind).toBe('townhall_3');
+
+    // Still one town hall only: a second one at any tier is refused.
+    const twice = serialize(state, 5000);
+    twice.b.push([9999, 'townhall', 2, 30, 0, 50, 0, 0]);
+    expect(deserialize(JSON.parse(JSON.stringify(twice)), true)).toBeNull();
+  });
+});
+
+describe('round five decorations', () => {
+  const PROPS: [BuildingKind, number, number, number, number][] = [
+    ['barrel_stack', 20, 2, 1, 2], ['crate_stack', 20, 2, 1, 2], ['lantern_post', 35, 3, 2, 3], ['flower_arch', 60, 4, 3, 3],
+  ];
+
+  it('are in the Decor tab at their price and level, and make nearby homes comfortable', () => {
+    for (const [kind, cost, level, beauty, radius] of PROPS) {
+      const def = BUILDINGS[kind];
+      expect([def.category, def.cost, def.level, def.beauty, def.beautyRadius, def.w, def.h], kind)
+        .toEqual(['decor', cost, level, beauty, radius, 1, 1]);
+      expect(def.desc.length, kind).toBeGreaterThan(10);
+      const state = newGame(SEED);
+      state.coins = cost;
+      state.level = level - 1;
+      expect(placementError(state, kind, ...spot(5, 0))).toBe('level');
+      state.level = level;
+      expect(placeBuilding(state, kind, ...spot(5, 0)), kind).not.toBeNull();
+      expect(state.coins).toBe(0);
+    }
   });
 });

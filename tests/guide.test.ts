@@ -3,8 +3,10 @@
 
 import { describe, expect, it } from 'vitest';
 import { BUILDINGS, CROPS } from '../src/sim/defs';
-import { checkQuests } from '../src/sim/quests';
-import { TOWNHALL_X, TOWNHALL_Y, newGame, placeBuilding, plantCrop, type Building, type GameState } from '../src/sim/state';
+import { QUESTS, checkQuests } from '../src/sim/quests';
+import {
+  TOWNHALL_X, TOWNHALL_Y, newGame, placeBuilding, plantCrop, townHall, upgradeBuilding, type Building, type GameState,
+} from '../src/sim/state';
 import { goalBlocker, goalTool, goalWaiting, guideStep, type GuideContext } from '../src/ui/guide';
 
 const none: GuideContext = { tool: { type: 'none' }, selected: null };
@@ -78,5 +80,20 @@ describe('first-time guide', () => {
     // Not yet checked: still goal 0, but already done.
     expect(state.quest).toBe(0);
     expect(guideStep(state, building('cottage'))).toBeNull();
+  });
+
+  it('points at the town hall for the order board at every tier', () => {
+    const state = newGame(7);
+    state.level = 10;
+    state.coins = 100_000;
+    state.quest = QUESTS.findIndex((q) => q.id === 'order1');
+    state.orders[0] = { order: { id: 1, items: [{ good: 'wheat', count: 2 }], coins: 20, xp: 2 }, readyAt: 0 };
+    state.goods.wheat = 5;
+    const hall = townHall(state)!;
+    for (const kind of ['townhall', 'townhall_2', 'townhall_3']) {
+      expect(hall.kind).toBe(kind);
+      expect(guideStep(state, none), kind).toEqual({ kind: 'tile', id: hall.id, text: 'Tap for orders' });
+      upgradeBuilding(state, hall.id);
+    }
   });
 });

@@ -153,7 +153,7 @@ export async function findRow(page: Page, pieces: Piece[]): Promise<Placed[]> {
       if (x < 24 || y < 24 || x > innerWidth - 24 || y > innerHeight - 24) return null;
       return document.elementFromPoint(x, y) === canvas ? { x, y } : null;
     };
-    const hall = s.buildings.find((b) => b.kind === 'townhall')!;
+    const hall = s.buildings.find((b) => b.kind.startsWith('townhall'))!;
     const width = pieces.reduce((sum, p) => sum + p.w, 0);
     const height = Math.max(...pieces.map((p) => p.h));
     for (let r = 1; r < 12; r++) {

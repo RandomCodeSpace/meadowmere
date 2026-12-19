@@ -1,6 +1,6 @@
 import { BEAUTY_TARGET, BUILDINGS, MAP_H, MAP_W, type BuildingDef, type BuildingKind } from '../../src/sim/defs';
 import {
-  centreOf, placeBuilding, placementError, refundOf, removeBuilding,
+  centreOf, placeBuilding, placementError, refundOf, removeBuilding, townHall,
   type Building, type GameState,
 } from '../../src/sim/state';
 
@@ -23,7 +23,7 @@ export function centroid(state: GameState, list: Building[]): { x: number; y: nu
     }
     return { x: sx / list.length, y: sy / list.length };
   }
-  const hall = state.buildings.find((b) => b.kind === 'townhall');
+  const hall = townHall(state);
   if (hall) return centreOf(hall);
   return { x: MAP_W / 2, y: MAP_H / 2 };
 }
@@ -202,7 +202,7 @@ export function tryBuild(
 /** Tries to place a home where existing water/market/beauty already cover it when possible. */
 export function tryBuildHome(state: GameState, def: BuildingDef, preferServices: boolean): Building | null {
   if (state.level < def.level || state.coins < def.cost) return null;
-  const hall = state.buildings.find((b) => b.kind === 'townhall');
+  const hall = townHall(state);
   const anchor = centroid(state, hall ? [hall, ...getHomes(state)] : getHomes(state));
 
   if (!preferServices) {
@@ -283,7 +283,7 @@ export function findUnhappyHomes(state: GameState): {
 
 /** Removes one wild removable building (from initial map generation) furthest from the town centre. */
 export function removeWildBuilding(state: GameState, wildIds: Set<number>): number | null {
-  const hall = state.buildings.find((b) => b.kind === 'townhall');
+  const hall = townHall(state);
   const cx = hall ? centreOf(hall).x : MAP_W / 2;
   const cy = hall ? centreOf(hall).y : MAP_H / 2;
   let target: Building | null = null;

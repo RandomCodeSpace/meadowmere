@@ -185,7 +185,8 @@ export function analyzeUpgrades(): UpgradeAnalysisRow[] {
   const maxMult = 0.4 + 0.8;
   const rows: UpgradeAnalysisRow[] = [];
   for (const def of Object.values(BUILDINGS)) {
-    if (!def.upgradeTo) continue;
+    // Homes only: the report weighs added beds against the price.
+    if (!def.upgradeTo || !def.housing) continue;
     const next = BUILDINGS[def.upgradeTo];
     const cost = upgradePrice(def.kind)!;
     const addedHousing = (next.housing ?? 0) - (def.housing ?? 0);

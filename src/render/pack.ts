@@ -24,7 +24,7 @@
 
 // Node runs this file directly in the build tool, so the import names the file in full.
 import {
-  ANIMAL_VARIANTS, BUILDINGS, CITIZEN_BODIES, CITIZEN_HEADS, CROP_ORDER, MODEL_VARIANTS, type BuildingKind,
+  ANIMAL_VARIANTS, BOUNDARY_CORNERS, BUILDINGS, CITIZEN_BODIES, CITIZEN_HEADS, CROP_ORDER, MODEL_VARIANTS, type BuildingKind,
 } from '../sim/defs.ts';
 
 export const PACK_MAGIC = 0x4b504d4d; // "MMPK"
@@ -48,6 +48,8 @@ export function allModelKeys(): string[] {
   // Look-alikes of trees and rocks, and the villagers' other bodies and heads.
   for (const variants of Object.values(MODEL_VARIANTS)) keys.push(...variants!);
   keys.push(...CITIZEN_BODIES, ...CITIZEN_HEADS);
+  // Corner pieces of fences and walls.
+  for (const corner of Object.values(BOUNDARY_CORNERS)) keys.push(corner!);
   return [...new Set(keys)];
 }
 

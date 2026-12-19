@@ -3,7 +3,7 @@
 // scattered on every free tile. Decoration only; nothing here affects the rules.
 
 import * as THREE from 'three';
-import { BUILDINGS, MAP_H, MAP_W } from '../sim/defs';
+import { BUILDINGS, MAP_H, MAP_W, isKind } from '../sim/defs';
 import { hash2, smoothNoise, tileIndex, type GameState } from '../sim/state';
 import { uploadFirst } from './upload';
 
@@ -158,7 +158,7 @@ export class GroundCover {
         if (id) {
           // Wild trees and rocks keep the grass at their feet; everything built does not.
           const kind = state.byId.get(id)?.kind;
-          if (!kind || BUILDINGS[kind].category !== null || BUILDINGS[kind].w > 1 || kind === 'townhall') continue;
+          if (!kind || BUILDINGS[kind].category !== null || BUILDINGS[kind].w > 1 || isKind(kind, 'townhall')) continue;
         }
         // Keep the beach around a pond bare.
         if (wet(x - 1, y) || wet(x + 1, y) || wet(x, y - 1) || wet(x, y + 1)

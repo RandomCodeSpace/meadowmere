@@ -1,6 +1,6 @@
 // A short chain of goals that teaches the game and gives the player direction.
 
-import { BUILDINGS, type BuildingKind } from './defs';
+import { BUILDINGS, isKind, type BuildingKind } from './defs';
 import { addXp, type GameState } from './state';
 
 export interface Quest {
@@ -12,9 +12,10 @@ export interface Quest {
   progress(state: GameState): [number, number];
 }
 
-function count(state: GameState, ...kinds: BuildingKind[]): number {
+/** Buildings of `kind`, counting any improved since (a covered market is still a market). */
+function count(state: GameState, kind: BuildingKind): number {
   let n = 0;
-  for (const b of state.buildings) if (kinds.includes(b.kind)) n++;
+  for (const b of state.buildings) if (isKind(b.kind, kind)) n++;
   return n;
 }
 

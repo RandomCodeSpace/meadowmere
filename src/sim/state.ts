@@ -3,7 +3,7 @@
 
 import {
   BASE_GOODS_STORAGE, BASE_STORAGE, BUILDINGS, CROPS, GOODS, GOOD_INFO, LEVEL_XP, MAP_H, MAP_W, MAX_HARVEST_BONUS,
-  MAX_LEVEL, ORDER_SLOTS, REFUND, START_COINS, START_FOOD, SURPLUS_PRICE,
+  MAX_LEVEL, ORDER_SLOTS, REFUND, START_COINS, START_FOOD, SURPLUS_PRICE, isKind,
   type BuildingKind, type CropKind, type GoodKind, type NeedKind,
 } from './defs';
 
@@ -436,11 +436,17 @@ export function upgradeBuilding(state: GameState, id: number): number | null {
   const next = BUILDINGS[b.kind].upgradeTo!;
   state.coins -= price;
   b.kind = next;
-  state.stats.upgraded++;
+  // The goal asks for a bigger home; a market or a hall improved does not count.
+  if (BUILDINGS[next].housing) state.stats.upgraded++;
   state.rev++;
   refreshCapacity(state);
   addXp(state, BUILDINGS[next].xp);
   return price;
+}
+
+/** The town hall, at whatever tier it has been improved to. */
+export function townHall(state: GameState): Building | undefined {
+  return state.buildings.find((b) => isKind(b.kind, 'townhall'));
 }
 
 export function buildingAt(state: GameState, x: number, y: number): Building | null {

@@ -28,9 +28,12 @@ on the device and saves to local storage.
   Everything here is covered by `tests/`. Add a test with every rule change.
   `variants.ts` picks which look-alike model (`MODEL_VARIANTS`, `ANIMAL_VARIANTS`, `CITIZEN_BODIES`,
   `CITIZEN_HEADS` in `defs.ts`) each tree, rock, animal and villager is drawn with, from a hash.
+  Buildings improve in place along `upgradeTo` (cottage, town hall, market, tavern); code that
+  looks for a kind by name uses `isKind(kind, 'market')` or `townHall(state)` so every tier counts.
 - `src/render/` — three.js only. Reads the game state, never changes it. `renderer.ts` draws the
   village; `effects.ts` the pond surface and particles; `ground.ts` grass colours, tufts and
-  flowers; `animals.ts` the animals in their pens; `instances.ts` and `models.ts` the models.
+  flowers; `animals.ts` the animals in their pens; `instances.ts` and `models.ts` the models;
+  `boundaries.ts` which piece (straight, turned, corner) each fence and wall tile shows.
 - `src/input/` — touch and mouse gestures.
 - `src/ui/` — the DOM interface drawn over the canvas.
 - `src/main.ts` — wires the above together: game loop, saving, tools.
@@ -42,7 +45,7 @@ on the device and saves to local storage.
   ships 192 px copies of only the thumbnails the menus show. Nothing generated is committed, so it
   cannot fall behind the GLBs, and a machine without Blender builds the game from what is in `art/`.
 - `public/probe.html` — standalone page that measures the real frame rate on a phone.
-- `tests/sim.test.ts` — the rules. `tests/pack.test.ts` — the model pack and thumbnails against
+- `tests/sim.test.ts` — the rules. `tests/boundaries.test.ts` — fence and wall pieces. `tests/pack.test.ts` — the model pack and thumbnails against
   their sources in `art/`. `tests/e2e/` — the browser play tests.
 
 ## Rules for every agent, on every machine

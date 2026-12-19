@@ -4,13 +4,13 @@
 import {
   BASE_GOODS_STORAGE, BUILDINGS, CATEGORIES, CROPS, CROP_ORDER, GOODS, GOOD_INFO, MAX_LEVEL, MOVE_IN_HAPPINESS, LEAVE_HAPPINESS, NEED_INFO,
   NEED_ORDER, NEED_WEIGHTS, REFUND,
-  type BuildingKind, type Category, type CropKind, type GoodKind, type NeedKind, type ProduceDef,
+  type BuildingDef, type BuildingKind, type Category, type CropKind, type GoodKind, type NeedKind, type ProduceDef,
 } from '../sim/defs';
 import { currentQuest } from '../sim/quests';
 import type { BackupResult, BackupSummary } from '../sim/save';
 import type { AwaySummary } from '../sim/sim';
 import {
-  cropProgress, cropStage, goodsStored, produceProgress, produceReady, refundOf, upgradeError, upgradePrice, xpForLevel,
+  cropProgress, cropStage, goodsStored, produceProgress, produceReady, refundOf, townHall, upgradeError, upgradePrice, xpForLevel,
   type Building, type GameState, type GoodCount, type Needs,
 } from '../sim/state';
 import { buyError, canFill, merchantHere, merchantOffer } from '../sim/trade';
@@ -133,6 +133,29 @@ function payLine(p: ProduceDef): string {
 /** A list of goods, e.g. "🌾 8 · 🥕 3". */
 function goodsLine(items: readonly GoodCount[]): string {
   return items.map((i) => `${GOOD_INFO[i.good].emoji} ${i.count}`).join(' · ');
+}
+
+/** What an improvement adds, e.g. "Improved: work for 6, comfort +5 within 9 tiles." */
+function upgradeGains(from: BuildingDef, to: BuildingDef): string {
+  const gains: string[] = [];
+  if ((to.jobs ?? 0) > (from.jobs ?? 0)) gains.push(`work for ${to.jobs}`);
+  if ((to.marketRadius ?? 0) > (from.marketRadius ?? 0)) gains.push(`shopping within ${to.marketRadius} tiles`);
+  if ((to.beauty ?? 0) > (from.beauty ?? 0) || (to.beautyRadius ?? 0) > (from.beautyRadius ?? 0)) {
+    gains.push(`comfort +${to.beauty} within ${to.beautyRadius} tiles`);
+  }
+  return gains.length ? `Improved: ${gains.join(', ')}.` : '';
+}
+
+/**
+ * The way from the order board to the town hall itself (a tap on the hall opens
+ * the board). It says so when the hall can be improved right now.
+ */
+function hallButton(state: GameState): string {
+  const hall = townHall(state);
+  if (!hall) return '';
+  const def = BUILDINGS[hall.kind];
+  const label = def.upgradeTo && upgradeError(state, hall) === null ? `⬆️ Improve the ${def.name}` : `🏛️ ${def.name}`;
+  return `<div class="sheet-actions"><button class="btn plain small" data-act="show-hall">${label}</button></div>`;
 }
 
 type SheetKind = 'settings' | 'happiness' | 'storehouse' | 'orders' | 'merchant' | 'other';
@@ -520,6 +543,15 @@ export class Hud {
         if (def.harvestBonus) facts.push(`🌾 +${Math.round(def.harvestBonus * 100)}% harvests`);
         if (def.beauty) facts.push(`🌳 Comfort +${def.beauty} within ${def.beautyRadius} tiles`);
         body = `<p>${def.desc}</p>${facts.length ? `<div class="facts">${facts.map((f) => `<span class="fact">${f}</span>`).join('')}</div>` : ''}`;
+        if (def.upgradeTo) {
+          const next = BUILDINGS[def.upgradeTo];
+          const label = `⬆️ ${next.name}`;
+          actions = upgrade === 'level'
+            ? `<button class="btn plain" disabled>${label} at level ${next.level}</button>`
+            : `<button class="btn" data-act="upgrade" data-to="${def.upgradeTo}"${upgrade === 'coins' ? ' disabled' : ''}>${label} · 🪙 ${upgradePrice(b.kind)}</button>`;
+          const gains = upgradeGains(def, next);
+          if (gains) body += `<p>${gains}</p>`;
+        }
       }
       if (def.removable !== false) {
         const refund = refundOf(state, b);
@@ -814,6 +846,7 @@ export class Hud {
     return `<button class="close" data-act="close" aria-label="Close">✕</button>`
       + `<h2>📋 Order board</h2>`
       + `<p>Bring what an order asks for and it pays far more than the storehouse. A thrown-away order is replaced after a while.</p>`
+      + hallButton(state)
       + `<div class="orders">${cards}</div>`
       + `<div class="sheet-actions"><button class="btn plain" data-act="show-storehouse">📦 Storehouse</button>${merchant}</div>`;
   }
@@ -1041,6 +1074,13 @@ export class Hud {
       case 'show-storehouse':
         this.showStorehouse();
         return;
+      case 'show-hall': {
+        // The hall itself: what it gives, and its next improvement.
+        const hall = this.state ? townHall(this.state) : undefined;
+        this.closeSheet();
+        if (hall) this.handlers.select(hall);
+        return;
+      }
     }
     this.perf.hidden = !this.settings.perf;
     this.handlers.settings(this.settings);

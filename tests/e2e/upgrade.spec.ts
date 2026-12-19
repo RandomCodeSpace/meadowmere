@@ -1,11 +1,11 @@
 // Home upgrades: a cottage is improved in place from its panel.
 
 import { expect } from '@playwright/test';
-import { BUILDINGS } from '../../src/sim/defs';
+import { BUILDINGS, type BuildingKind } from '../../src/sim/defs';
 import { upgradePrice, xpForLevel } from '../../src/sim/state';
 import {
   at, expectCoins, findSpot, ofKind, openGame, pickBuilding, putToolAway, setState, snapshot, tapMap, test, waitForGame,
-  type Snapshot,
+  type GameWindow, type Snapshot,
 } from './helpers';
 
 test.use({ serviceWorkers: 'block' });
@@ -73,4 +73,64 @@ test('select a cottage, upgrade it from its panel, and keep the bigger home afte
   expect(restored.housing).toBe(after.housing);
   expect(restored.stats.upgraded).toBe(after.stats.upgraded);
   await expect(page.locator('#stat-pop small')).toHaveText(`/${after.housing}`);
+});
+
+test('reach the town hall from its order board and improve it twice, with no way to clear it', async ({ page }) => {
+  await openGame(page);
+  const hallAt = (): Promise<{ id: number; kind: string; x: number; y: number }> => page.evaluate(() => {
+    const b = (window as GameWindow).meadowmere!.state.buildings.find((x) => x.kind.startsWith('townhall'))!;
+    return { id: b.id, kind: b.kind, x: b.x, y: b.y };
+  });
+  const hall = await hallAt();
+  expect(hall.kind).toBe('townhall');
+  const centre = await page.evaluate(({ x, y }) => {
+    const game = (window as GameWindow).meadowmere!;
+    const rect = document.getElementById('game')!.getBoundingClientRect();
+    const p = game.renderer.groundToScreen(x, y);
+    return { x: p.x + rect.left, y: p.y + rect.top };
+  }, { x: hall.x + 1.5, y: hall.y + 1.5 });
+
+  // A tap on the hall opens the order board; the board leads to the hall itself.
+  await tapMap(page, centre);
+  const sheet = page.locator('#sheet');
+  await expect(sheet.locator('h2')).toHaveText('📋 Order board');
+  await sheet.locator('[data-act="show-hall"]').tap();
+  const panel = page.locator('#panel');
+  await expect(panel).toBeVisible();
+  await expect(panel.locator('h2')).toHaveText(BUILDINGS.townhall.name);
+  // Only the improvement, and not before its level.
+  await expect(panel.locator('[data-act="remove"]')).toHaveCount(0);
+  await expect(panel.locator('[data-act="upgrade"]')).toHaveCount(0);
+  await expect(panel.locator('button[disabled]', { hasText: `level ${BUILDINGS.townhall_2.level}` })).toBeVisible();
+
+  let kind: BuildingKind = 'townhall';
+  while (BUILDINGS[kind].upgradeTo) {
+    const to: BuildingKind = BUILDINGS[kind].upgradeTo!;
+    const price = upgradePrice(kind)!;
+    await setState(page, { level: BUILDINGS[to].level, xp: xpForLevel(BUILDINGS[to].level), coins: price + 3 });
+    const button = panel.locator('[data-act="upgrade"]');
+    await expect(button).toBeEnabled();
+    await expect(button).toContainText(BUILDINGS[to].name);
+    await expect(button).toContainText(String(price));
+    const before = await snapshot(page);
+    await button.tap();
+    await expect.poll(async () => (await hallAt()).kind).toBe(to);
+    const after = await snapshot(page);
+    expect((await hallAt()).id).toBe(hall.id);
+    expectCoins(before, after, -price);
+    // A hall is not a home: the cottage goal does not count it.
+    expect(after.stats.upgraded).toBe(before.stats.upgraded);
+    await expect(panel.locator('h2')).toHaveText(BUILDINGS[to].name);
+    await expect(panel.locator('[data-act="remove"]')).toHaveCount(0);
+    kind = to;
+  }
+  // At the top there is nothing left to press.
+  await expect(panel.locator('.actions button')).toHaveCount(0);
+
+  // A reload keeps the grand hall, and its order board still opens from it.
+  await page.reload();
+  await waitForGame(page);
+  expect((await hallAt()).kind).toBe(kind);
+  await tapMap(page, centre);
+  await expect(page.locator('#sheet h2')).toHaveText('📋 Order board');
 });

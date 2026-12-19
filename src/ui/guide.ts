@@ -10,7 +10,7 @@
 import { BUILDINGS, CATEGORIES, CROPS, MAP_H, MAP_W, MOVE_IN_HAPPINESS, type BuildingKind } from '../sim/defs';
 import { QUESTS, currentQuest } from '../sim/quests';
 import { anyOrderFillable } from '../sim/trade';
-import { buildingAt, cropStage, placementError, produceReady, upgradeError, type Building, type GameState } from '../sim/state';
+import { buildingAt, cropStage, placementError, produceReady, townHall, upgradeError, type Building, type GameState } from '../sim/state';
 import type { Tool } from './hud';
 
 export type GuideStep =
@@ -55,7 +55,7 @@ function centre(b: Building): { x: number; y: number } {
 }
 
 function hall(state: GameState): Building | undefined {
-  return state.buildings.find((b) => b.kind === 'townhall');
+  return townHall(state);
 }
 
 /** The building of `kinds` (with an optional test) nearest the town hall. */

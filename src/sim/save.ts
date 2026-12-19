@@ -1,6 +1,6 @@
 // Turning the game state into a small JSON object, a hand-carried backup code, and back.
 
-import { BUILDINGS, CROPS, GOODS, GOOD_INFO, MAP_H, MAP_W, MAX_LEVEL, type BuildingKind, type CropKind, type GoodKind } from './defs';
+import { BUILDINGS, CROPS, GOODS, GOOD_INFO, MAP_H, MAP_W, MAX_LEVEL, isKind, type BuildingKind, type CropKind, type GoodKind } from './defs';
 import { spawnCitizen } from './citizens';
 import { isKnownQuestId, questFromSave, questId } from './quests';
 import { settleNeeds } from './sim';
@@ -230,7 +230,7 @@ export function deserialize(data: unknown, strict = false): GameState | null {
     if (strict && entry.length > 8 && !def.produce) return null;
     if (batchStart !== undefined && (!isFiniteNumber(batchStart) || batchStart < 0 || batchStart > MAX_SAVE_TIME)) return null;
 
-    if (kind === 'townhall') townhalls++;
+    if (isKind(kind as BuildingKind, 'townhall')) townhalls++;
     const b = insertBuilding(state, kind as BuildingKind, x, y, id);
     b.residents = residents;
     b.happiness = happiness;

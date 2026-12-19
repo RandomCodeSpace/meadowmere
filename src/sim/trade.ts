@@ -8,7 +8,7 @@ import {
   ORDER_VALUE_PER_LEVEL, ORDER_VALUE_SPREAD, ORDER_XP_PER_VALUE,
   type GoodDef,
 } from './defs';
-import { addXp, goodsStored, inBounds, random, tileIndex, type GameState, type GoodCount, type Order } from './state';
+import { addXp, goodsStored, inBounds, random, tileIndex, townHall, type GameState, type GoodCount, type Order } from './state';
 
 // ---- Which goods can be asked for --------------------------------------------
 
@@ -261,9 +261,9 @@ export function stepTrade(state: GameState): void {
  * where he is drawn and tapped; it plays no part in the rules.
  */
 export function cartSpot(state: GameState): { x: number; y: number } | null {
-  const hall = state.buildings.find((b) => b.kind === 'townhall');
+  const hall = townHall(state);
   if (!hall) return null;
-  const def = BUILDINGS.townhall;
+  const def = BUILDINGS[hall.kind];
   for (let r = 1; r <= 6; r++) {
     let best: { x: number; y: number } | null = null;
     let bestScore = -Infinity;

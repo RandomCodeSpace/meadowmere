@@ -6,12 +6,12 @@ import { Controls, type Point } from './input/controls';
 import { ModelLibrary } from './render/models';
 import { GameRenderer } from './render/renderer';
 import { setStressWalkers } from './sim/citizens';
-import { BUILDINGS, CROPS, GOOD_INFO, TICK, type BuildingKind, type CropKind, type GoodKind } from './sim/defs';
+import { BUILDINGS, CROPS, GOOD_INFO, TICK, isKind, type BuildingKind, type CropKind, type GoodKind } from './sim/defs';
 import { decodeBackup, deserialize, encodeBackup, serialize } from './sim/save';
 import { fastForward, step, type AwaySummary } from './sim/sim';
 import {
   TOWNHALL_X, TOWNHALL_Y, buildingAt, centreOf, collectProduce, cropStage, harvestCrop, newGame, placeBuilding,
-  placementError, plantCrop, plantError, produceReady, removeBuilding, sellGoods, upgradeBuilding,
+  placementError, plantCrop, plantError, produceReady, removeBuilding, sellGoods, townHall, upgradeBuilding,
   type Building, type GameState, type PlaceError,
 } from './sim/state';
 import { Guide, goalBlocker, goalTool, goalWaiting, guideStep } from './ui/guide';
@@ -459,7 +459,7 @@ class Game {
 
   /** Coins from a sale float up over the town hall. */
   private paid(coins: number): void {
-    const hall = this.state.buildings.find((b) => b.kind === 'townhall');
+    const hall = townHall(this.state);
     if (hall) {
       const c = centreOf(hall);
       this.float(c.x, c.y, 2.6, `+${coins} 🪙`);
@@ -505,6 +505,7 @@ class Game {
     // The button names what it buys. A second tap on a button that is already
     // out of date must not buy the next size up at a price the player never saw.
     if (!b || BUILDINGS[b.kind].upgradeTo !== to) return;
+    const was = BUILDINGS[b.kind];
     const price = upgradeBuilding(this.state, b.id);
     if (price === null) return;
     const def = BUILDINGS[b.kind];
@@ -512,7 +513,7 @@ class Game {
     this.audio.play('place', { pitch: 1.2 });
     this.renderer.dustBurst(c.x, c.y, def.w, def.h);
     this.float(c.x, c.y, 1.6, `−${price} 🪙`);
-    this.hud.toast(`⬆️ ${def.name}: room for ${def.housing} villagers`, 'good');
+    this.hud.toast(def.housing ? `⬆️ ${def.name}: room for ${def.housing} villagers` : `⬆️ The ${was.name} is now the ${def.name}`, 'good');
     this.hud.update(this.state);
   }
 
@@ -669,7 +670,7 @@ class Game {
     }
     if (this.tool.type === 'seed' && under.kind !== 'field') return;
     // The town hall is where the order board hangs.
-    if (under.kind === 'townhall' && this.tool.type === 'none') {
+    if (isKind(under.kind, 'townhall') && this.tool.type === 'none') {
       this.select(null);
       this.hud.showOrders();
       return;

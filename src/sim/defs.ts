@@ -41,7 +41,9 @@ export type BuildingKind =
   | 'bench' | 'lamp' | 'statue' | 'scarecrow' | 'haystack' | 'rock'
   | 'coop' | 'sheep_pen' | 'cow_pen'
   | 'workshop' | 'bakery' | 'school' | 'bandstand' | 'chapel' | 'clock_tower'
-  | 'fence' | 'stone_wall' | 'cart' | 'pumpkin_patch_decor' | 'well_bucket';
+  | 'fence' | 'stone_wall' | 'cart' | 'pumpkin_patch_decor' | 'well_bucket'
+  | 'townhall_2' | 'townhall_3' | 'market_2' | 'tavern_2'
+  | 'barrel_stack' | 'crate_stack' | 'lantern_post' | 'flower_arch';
 
 export type Category = 'homes' | 'farm' | 'services' | 'decor';
 
@@ -112,8 +114,18 @@ export interface BuildingDef {
 export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   townhall: {
     kind: 'townhall', name: 'Town Hall', emoji: '🏛️', w: 3, h: 3, cost: 0, level: 99,
-    category: null, xp: 0, jobs: 4, beauty: 3, beautyRadius: 7, removable: false,
+    category: null, xp: 0, jobs: 4, beauty: 3, beautyRadius: 7, removable: false, upgradeTo: 'townhall_2',
     desc: 'The heart of your village. Gives work to 4 villagers.',
+  },
+  townhall_2: {
+    kind: 'townhall_2', name: 'Clock Hall', emoji: '🏛️', w: 3, h: 3, cost: 1500, level: 5,
+    category: null, xp: 60, jobs: 6, beauty: 5, beautyRadius: 9, removable: false, upgradeTo: 'townhall_3',
+    desc: 'The town hall with a clock tower over the door. Work for 6 villagers.',
+  },
+  townhall_3: {
+    kind: 'townhall_3', name: 'Grand Hall', emoji: '🏛️', w: 3, h: 3, cost: 5500, level: 8,
+    category: null, xp: 150, jobs: 8, beauty: 7, beautyRadius: 11, removable: false,
+    desc: 'A copper roof, a balcony and a gilded lantern. Work for 8 villagers.',
   },
   cottage: {
     kind: 'cottage', name: 'Cottage', emoji: '🏡', w: 2, h: 2, cost: 120, level: 1,
@@ -176,12 +188,24 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   market: {
     kind: 'market', name: 'Market', emoji: '🛒', w: 2, h: 2, cost: 250, level: 2,
     category: 'services', xp: 20, jobs: 3, marketRadius: 8,
+    upgradeTo: 'market_2',
     desc: 'Shopping for homes within 8 tiles. Work for 3 villagers.',
+  },
+  market_2: {
+    kind: 'market_2', name: 'Covered Market', emoji: '🛒', w: 2, h: 2, cost: 850, level: 5,
+    category: null, xp: 40, jobs: 5, marketRadius: 11,
+    desc: 'Stalls under one big roof. Shopping for homes within 11 tiles, and work for 5 villagers.',
   },
   tavern: {
     kind: 'tavern', name: 'Tavern', emoji: '🍺', w: 2, h: 2, cost: 600, level: 5,
     category: 'services', xp: 45, jobs: 3, beauty: 6, beautyRadius: 8,
+    upgradeTo: 'tavern_2',
     desc: 'A cheerful evening spot. Big comfort boost within 8 tiles.',
+  },
+  tavern_2: {
+    kind: 'tavern_2', name: 'Inn', emoji: '🍺', w: 2, h: 2, cost: 1500, level: 7,
+    category: null, xp: 60, jobs: 4, beauty: 8, beautyRadius: 10,
+    desc: 'Rooms upstairs and tables outside. Comfort for homes within 10 tiles.',
   },
   tree_oak: {
     kind: 'tree_oak', name: 'Oak Tree', emoji: '🌳', w: 1, h: 1, cost: 15, level: 1,
@@ -308,12 +332,55 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
     category: 'decor', xp: 2, beauty: 2, beautyRadius: 3,
     desc: 'Pumpkins piled on a crate. Cheerful in autumn and all year.',
   },
+  barrel_stack: {
+    kind: 'barrel_stack', name: 'Barrels', emoji: '🛢️', w: 1, h: 1, cost: 20, level: 2,
+    category: 'decor', xp: 1, beauty: 1, beautyRadius: 2,
+    desc: 'A few barrels stacked by a door.',
+  },
+  crate_stack: {
+    kind: 'crate_stack', name: 'Crates', emoji: '📦', w: 1, h: 1, cost: 20, level: 2,
+    category: 'decor', xp: 1, beauty: 1, beautyRadius: 2,
+    desc: 'Wooden crates, packed and waiting.',
+  },
+  lantern_post: {
+    kind: 'lantern_post', name: 'Lantern Post', emoji: '🏮', w: 1, h: 1, cost: 35, level: 3,
+    category: 'decor', xp: 2, beauty: 2, beautyRadius: 3,
+    desc: 'A lantern on a short post to light the way home.',
+  },
+  flower_arch: {
+    kind: 'flower_arch', name: 'Flower Arch', emoji: '💐', w: 1, h: 1, cost: 60, level: 4,
+    category: 'decor', xp: 3, beauty: 3, beautyRadius: 3,
+    desc: 'An arch covered in climbing roses.',
+  },
   rock: {
     kind: 'rock', name: 'Rocks', emoji: '🪨', w: 1, h: 1, cost: 10, level: 99,
     category: null, xp: 0,
     desc: 'Old boulders. Clear them to make room.',
   },
 };
+
+/**
+ * The kind each building was first built as: an improved building names the
+ * kind at the foot of its `upgradeTo` chain (`townhall_3` → `townhall`,
+ * `market_2` → `market`). Anything that looks for a kind by name (a goal, the
+ * town hall, a villager's errand) looks through this, so every tier counts.
+ */
+export const BASE_KIND = ((): Record<BuildingKind, BuildingKind> => {
+  const before = new Map<BuildingKind, BuildingKind>();
+  for (const def of Object.values(BUILDINGS)) if (def.upgradeTo) before.set(def.upgradeTo, def.kind);
+  const base = {} as Record<BuildingKind, BuildingKind>;
+  for (const kind of Object.keys(BUILDINGS) as BuildingKind[]) {
+    let first = kind;
+    while (before.has(first)) first = before.get(first)!;
+    base[kind] = first;
+  }
+  return base;
+})();
+
+/** True when a building of `kind` is a `base`, as built or improved since. */
+export function isKind(kind: BuildingKind, base: BuildingKind): boolean {
+  return BASE_KIND[kind] === base;
+}
 
 export const CATEGORIES: { id: Category; name: string; emoji: string }[] = [
   { id: 'homes', name: 'Homes', emoji: '🏡' },
@@ -452,6 +519,17 @@ export const MODEL_VARIANTS: Partial<Record<BuildingKind, readonly string[]>> = 
   tree_pine: ['tree_pine', 'tree_pine_2'],
   tree_birch: ['tree_birch', 'tree_birch_2'],
   rock: ['rock', 'rock_2', 'rock_3'],
+};
+
+/**
+ * Boundaries drawn as runs that follow the row, and the corner piece of each.
+ * The kind's own model is a straight length along x through the tile centre;
+ * the renderer picks straight, turned or corner from the neighbours (see
+ * src/render/boundaries.ts). Only the picture: the rules see one tile each.
+ */
+export const BOUNDARY_CORNERS: Partial<Record<BuildingKind, string>> = {
+  fence: 'fence_corner',
+  stone_wall: 'stone_wall_corner',
 };
 
 /** Coats for the animals in a pen, picked per animal. The first is the usual one. */
