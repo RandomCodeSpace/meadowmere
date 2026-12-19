@@ -146,6 +146,11 @@ export interface GameState {
   orders: OrderSlot[];
   /** Id the next order gets. */
   nextOrderId: number;
+  /**
+   * Game time each good was last made (harvested or collected). New orders
+   * favour goods made within `RECENT_GOODS_SECONDS` (see `recentGoods`).
+   */
+  produced: Partial<Record<GoodKind, number>>;
   merchant: Merchant;
   harvestBonus: number;
   happiness: number;
@@ -291,7 +296,7 @@ export function emptyState(seed: number): GameState {
     water: createWater(seed), citizens: [],
     rev: 1, derivedRev: 0,
     population: 0, housing: 0, jobs: 0, storage: BASE_STORAGE, harvestBonus: 0,
-    goods: emptyGoods(), goodsCapacity: BASE_GOODS_STORAGE, orders: emptyOrders(0), nextOrderId: 1,
+    goods: emptyGoods(), goodsCapacity: BASE_GOODS_STORAGE, orders: emptyOrders(0), nextOrderId: 1, produced: {},
     merchant: { nextAt: 0, leavesAt: 0, want: null, wantLeft: 0, wantPrice: 0, sold: false },
     happiness: 50, quest: 0,
     stats: { planted: 0, harvested: 0, built: 0, upgraded: 0, collected: 0, filled: 0, traded: 0 },
@@ -738,6 +743,7 @@ export function harvestCrop(state: GameState, id: number): HarvestResult | null 
   let coins = storeFood(state, food);
   const goods = storeGoods(state, def.kind, def.goods);
   coins += goods.coins;
+  state.produced[def.kind] = state.time;
   state.stats.harvested++;
   const result: HarvestResult = { crop: b.crop.kind, food, goods: goods.stored, coins, xp: def.xp };
   b.crop = null;
@@ -781,6 +787,7 @@ export function collectProduce(state: GameState, id: number): CollectResult | nu
   let coins = storeFood(state, food);
   const goods = storeGoods(state, produce.good, produce.goods);
   coins += goods.coins;
+  state.produced[produce.good] = state.time;
   state.stats.collected++;
   b.batchStart = state.time;
   addXp(state, produce.xp);

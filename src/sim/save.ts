@@ -6,6 +6,7 @@ import {
 } from './defs';
 import { spawnCitizen } from './citizens';
 import { isKnownQuestId, questFromSave, questId } from './quests';
+import { madeRecently } from './trade';
 import { settleNeeds } from './sim';
 import {
   emptyOrders, emptyState, growWild, inBounds, insertBuilding, isStartPlot, plotColumn, plotIndex, plotRect, plotRow,
@@ -82,6 +83,11 @@ export interface SaveData {
   o?: SavedSlot[];
   oi?: number;
   m?: SavedMerchant;
+  /**
+   * Game time each good was last made, only goods made within
+   * RECENT_GOODS_SECONDS. Missing in older saves, which start with none.
+   */
+  pr?: Partial<Record<GoodKind, number>>;
 }
 
 export type BackupErrorCode =
@@ -158,6 +164,7 @@ export function serialize(state: GameState, now: number): SaveData {
       slot.order ? [slot.order.id, slot.order.coins, slot.order.xp, ...slot.order.items.map((i): [GoodKind, number] => [i.good, i.count])] : 0,
     ]),
     oi: state.nextOrderId,
+    pr: Object.fromEntries(GOODS.filter((g) => madeRecently(state, g.kind)).map((g) => [g.kind, state.produced[g.kind]])),
     m: [
       state.merchant.nextAt, state.merchant.leavesAt, state.merchant.want ?? 0,
       state.merchant.wantLeft, state.merchant.wantPrice, state.merchant.sold ? 1 : 0,
@@ -423,6 +430,20 @@ function readTrade(state: GameState, d: Partial<SaveData>, strict: boolean): boo
     // Here without anything to buy (the good left the game): he just keeps it short.
     if (merchant.leavesAt > 0 && !merchant.want) merchant.wantLeft = 0;
     state.merchant = merchant;
+  }
+
+  state.produced = {};
+  if (d.pr !== undefined) {
+    if (typeof d.pr !== 'object' || d.pr === null || Array.isArray(d.pr)) return false;
+    for (const [key, at] of Object.entries(d.pr)) {
+      if (!isFiniteNumber(at) || at < 0) return false;
+      if (!isGood(key)) {
+        if (strict) return false;
+        continue;
+      }
+      // Never later than now, so a good cannot stay recent for longer than the window.
+      state.produced[key] = Math.min(at, state.time);
+    }
   }
   return true;
 }

@@ -5,8 +5,8 @@ import {
   BUILDINGS, GOODS, GOOD_INFO, MERCHANT_BUY_PREMIUM, MERCHANT_BUY_VALUE, MERCHANT_MAX_GAP, MERCHANT_MIN_GAP,
   MERCHANT_SELL_MIN_HELD, MERCHANT_SELL_PREMIUM, MERCHANT_STAY, ORDER_DISCARD_SECONDS, ORDER_EXTRA_SLOT_LEVEL,
   ORDER_MAX_SHARE, ORDER_PREMIUM_MAX, ORDER_PREMIUM_MIN, ORDER_REFILL_SECONDS, ORDER_SLOTS, ORDER_VALUE_BASE,
-  ORDER_VALUE_PER_LEVEL, ORDER_VALUE_SPREAD, ORDER_XP_PER_VALUE,
-  type GoodDef,
+  ORDER_RECENT_SHARE, ORDER_VALUE_PER_LEVEL, ORDER_VALUE_SPREAD, ORDER_XP_PER_VALUE, RECENT_GOODS_SECONDS,
+  type GoodDef, type GoodKind,
 } from './defs';
 import { addXp, goodsStored, inBounds, random, tileIndex, townHall, type GameState, type GoodCount, type Order } from './state';
 
@@ -22,6 +22,12 @@ export function availableGoods(state: GameState): GoodDef[] {
     if (g.pen ? state.buildings.some((b) => BUILDINGS[b.kind].produce?.good === g.kind) : state.level >= g.level) out.push(g);
   }
   return out;
+}
+
+/** True when the village made this good (harvested or collected it) within `RECENT_GOODS_SECONDS`. */
+export function madeRecently(state: GameState, good: GoodKind): boolean {
+  const at = state.produced[good];
+  return at !== undefined && state.time - at <= RECENT_GOODS_SECONDS;
 }
 
 /** Orders on the board at once for a player of this level. */
@@ -43,14 +49,31 @@ export function valueOf(items: readonly GoodCount[]): number {
 
 // ---- The order board ---------------------------------------------------------
 
-/** A new order, drawn from the game's random generator. */
+/**
+ * A new order, drawn from the game's random generator. Each kind it asks for
+ * is, with chance `ORDER_RECENT_SHARE`, one the village made recently (see
+ * `madeRecently`), and otherwise any good the player can make. A village that
+ * has made nothing lately gets orders from every good, as before.
+ */
 export function makeOrder(state: GameState): Order {
   const pool = availableGoods(state);
   const kinds = Math.min(pool.length, 1 + Math.floor(random(state) * 3));
   const budget = orderValue(state.level) * (1 - ORDER_VALUE_SPREAD + 2 * ORDER_VALUE_SPREAD * random(state));
   const items: GoodCount[] = [];
   for (let k = 0; k < kinds; k++) {
-    const pick = pool.splice(Math.floor(random(state) * pool.length), 1)[0]!;
+    // Always one roll per kind, so the draws that follow do not depend on what the farm made.
+    const fromRecent = random(state) < ORDER_RECENT_SHARE;
+    let recent = 0;
+    if (fromRecent) for (const g of pool) if (madeRecently(state, g.kind)) recent++;
+    let index: number;
+    if (recent > 0) {
+      // The n-th recently made good still in the pool.
+      let n = Math.floor(random(state) * recent);
+      index = pool.findIndex((g) => madeRecently(state, g.kind) && n-- === 0);
+    } else {
+      index = Math.floor(random(state) * pool.length);
+    }
+    const pick = pool.splice(index, 1)[0]!;
     items.push({ good: pick.kind, count: Math.max(1, Math.round(budget / kinds / pick.price)) });
   }
   // Never more than a share of the storehouse, or the order could not be filled.

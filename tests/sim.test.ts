@@ -7,7 +7,7 @@ import {
   CITIZEN_JOB_HEADS, JOB_HEAD_SHARE, PET_SHARE,
   MODEL_VARIANTS, isKind, LAND_LEVEL_CAP, LAND_LEVEL_FIRST, LAND_PLOTS_PER_LEVEL, LAND_PRICE_BASE, LAND_PRICE_GROWTH,
   LAND_PRICE_ROUND, LAND_PRICE_STEP, LAND_XP_SHARE, MAX_LEVEL, ORIGINAL_MAP_SIZE, PLOT_COUNT, PLOT_SIZE, PLOTS_X, PLOTS_Y, START_PLOT_X,
-  START_PLOT_Y,
+  START_PLOT_Y, ORDER_RECENT_SHARE, RECENT_GOODS_SECONDS,
   type BuildingKind, type Category, type GoodKind,
 } from '../src/sim/defs';
 import {
@@ -32,7 +32,7 @@ import { welcomeBackLines } from '../src/ui/hud';
 import { goalWaiting } from '../src/ui/guide';
 import {
   anyOrderFillable, availableGoods, buyError, cartSpot, buyFromMerchant, canFill, discardOrder, fillOrder, makeOrder,
-  merchantHere, merchantOffer, onWagon, orderSlotCount, sellToMerchant, valueOf,
+  madeRecently, merchantHere, merchantOffer, onWagon, orderSlotCount, sellToMerchant, valueOf,
 } from '../src/sim/trade';
 
 const SEED = 1234;
@@ -1551,6 +1551,94 @@ describe('trading', () => {
     const plain = market(8);
     expect(availableGoods(plain).some((g) => g.kind === 'eggs')).toBe(false);
     expect(availableGoods(market(1)).map((g) => g.kind)).toEqual(['wheat']);
+  });
+
+  it('draws most of what an order asks for from goods the farm made lately', () => {
+    // Level 8: eight crops to choose from, of which the farm grows only corn and pumpkins.
+    const state = market(8);
+    const field = placeBuilding(state, 'field', ...spot(4, 3))!;
+    for (const crop of ['corn', 'pumpkin'] as const) {
+      plantCrop(state, field.id, crop);
+      state.time += CROPS[crop].growTime;
+      expect(harvestCrop(state, field.id)).not.toBeNull();
+    }
+    expect(Object.keys(state.produced).sort()).toEqual(['corn', 'pumpkin']);
+    expect(state.produced.pumpkin).toBe(state.time);
+    expect(madeRecently(state, 'corn')).toBe(true);
+    expect(madeRecently(state, 'wheat')).toBe(false);
+    const pool = availableGoods(state).length;
+    let kinds = 0;
+    let fromFarm = 0;
+    for (let i = 0; i < 2000; i++) {
+      const order = makeOrder(state);
+      // Every order still asks for something the farm makes, unless the dice said otherwise twice.
+      for (const item of order.items) {
+        kinds++;
+        if (item.good === 'corn' || item.good === 'pumpkin') fromFarm++;
+      }
+    }
+    // Without the record, two goods out of eight would be about a quarter of the kinds asked for.
+    const share = fromFarm / kinds;
+    expect(share).toBeGreaterThan(0.55);
+    expect(share).toBeLessThan(0.85);
+    expect(share).toBeGreaterThan(2 / pool + 0.2);
+    // Still a nudge towards crops never grown.
+    const asked = new Set<string>();
+    for (let i = 0; i < 300; i++) for (const item of makeOrder(state).items) asked.add(item.good);
+    expect(asked.size).toBe(pool);
+  });
+
+  it('forgets what was made once it is older than the window, and asks for anything', () => {
+    const state = market(8);
+    const field = placeBuilding(state, 'field', ...spot(4, 3))!;
+    plantCrop(state, field.id, 'corn');
+    state.time += CROPS.corn.growTime;
+    harvestCrop(state, field.id);
+    state.time += RECENT_GOODS_SECONDS + 1;
+    expect(madeRecently(state, 'corn')).toBe(false);
+    let corn = 0;
+    let kinds = 0;
+    for (let i = 0; i < 2000; i++) {
+      for (const item of makeOrder(state).items) {
+        kinds++;
+        if (item.good === 'corn') corn++;
+      }
+    }
+    expect(corn / kinds).toBeLessThan(0.2);
+  });
+
+  it('counts eggs, wool and milk collected from pens as made', () => {
+    const state = market(6);
+    const coop = placeBuilding(state, 'coop', ...spot(4, 0))!;
+    state.time += BUILDINGS.coop.produce!.seconds;
+    expect(collectProduce(state, coop.id)).not.toBeNull();
+    expect(madeRecently(state, 'eggs')).toBe(true);
+    expect(ORDER_RECENT_SHARE).toBeGreaterThan(0.5);
+  });
+
+  it('keeps the record of recent goods in the save, and old saves start without one', () => {
+    const state = market(8);
+    const field = placeBuilding(state, 'field', ...spot(4, 3))!;
+    plantCrop(state, field.id, 'carrot');
+    state.time += CROPS.carrot.growTime;
+    harvestCrop(state, field.id);
+    // A good made long ago is left out of the save.
+    state.produced.wheat = state.time - RECENT_GOODS_SECONDS - 10;
+    const saved = JSON.parse(JSON.stringify(serialize(state, 1)));
+    expect(saved.pr).toEqual({ carrot: state.time });
+    const loaded = deserialize(saved)!;
+    expect(loaded.produced).toEqual({ carrot: state.time });
+    // The same orders follow from the same save.
+    expect(makeOrder(loaded)).toEqual(makeOrder(state));
+
+    delete saved.pr;
+    expect(deserialize(saved)!.produced).toEqual({});
+    // Broken values are refused; goods no longer in the game are dropped, except by backup codes.
+    expect(deserialize({ ...saved, pr: { carrot: -1 } })).toBeNull();
+    expect(deserialize({ ...saved, pr: [1] })).toBeNull();
+    expect(deserialize({ ...saved, pr: { turnip: 5 } })!.produced).toEqual({});
+    // A time in the future is brought back to now.
+    expect(deserialize({ ...saved, pr: { carrot: state.time + 999 } })!.produced.carrot).toBe(state.time);
   });
 
   it('draws the same orders for the same save', () => {

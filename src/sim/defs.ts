@@ -529,6 +529,14 @@ export const ORDER_MAX_SHARE = 0.6;
 /** Seconds before an empty slot gets a new order: after one is filled, and after one is thrown away. */
 export const ORDER_REFILL_SECONDS = 15;
 export const ORDER_DISCARD_SECONDS = 120;
+/**
+ * Orders favour what the farm makes: the village remembers which goods it
+ * produced in the last `RECENT_GOODS_SECONDS` of game time, and each kind an
+ * order asks for comes from those with this chance, otherwise from any good
+ * the player can make, so orders still nudge the player to try new crops.
+ */
+export const RECENT_GOODS_SECONDS = 3 * 3600;
+export const ORDER_RECENT_SHARE = 0.75;
 
 /** The travelling merchant arrives every 3 to 5 hours of game time and stays half an hour. */
 export const MERCHANT_MIN_GAP = 3 * 3600;
