@@ -113,6 +113,8 @@ export interface Ghost {
   x: number;
   y: number;
   valid: boolean;
+  /** Only a suggestion of where it could go (drawn fainter than one under a finger). */
+  faint?: boolean;
 }
 
 export interface Quality {
@@ -525,14 +527,22 @@ export class GameRenderer {
     return { x: ox + FORWARD.x * t, y: oz + FORWARD.z * t };
   }
 
-  /** Screen position (CSS pixels) of a point in tile units at a given height. */
-  groundToScreen(x: number, y: number, height = 0): { x: number; y: number } {
+  /**
+   * Screen position (CSS pixels) of a point in tile units at a given height.
+   * Pass `out` to have it filled instead of a new object (for per-frame use).
+   */
+  groundToScreen(x: number, y: number, height = 0, out?: { x: number; y: number }): { x: number; y: number } {
     const rx = x - this.camera.position.x;
     const ry = height - this.camera.position.y;
     const rz = y - this.camera.position.z;
     const sx = (rx * RIGHT.x + ry * RIGHT.y + rz * RIGHT.z) / this.halfW;
     const sy = (rx * UP.x + ry * UP.y + rz * UP.z) / this.halfH;
-    return { x: ((sx + 1) / 2) * this.width, y: ((1 - sy) / 2) * this.height };
+    const px = ((sx + 1) / 2) * this.width;
+    const py = ((1 - sy) / 2) * this.height;
+    if (!out) return { x: px, y: py };
+    out.x = px;
+    out.y = py;
+    return out;
   }
 
   // ---- Terrain -------------------------------------------------------------
@@ -973,6 +983,7 @@ export class GameRenderer {
       this.ghostMesh.geometry = this.models.get(kind);
       this.ghostMesh.position.set(x, 0.02, z);
       this.ghostMaterial.color.set(ghost.valid ? 0xffffff : 0xff7b6b);
+      this.ghostMaterial.opacity = ghost.faint ? 0.5 : 0.8;
     }
 
     this.footprint.visible = true;
