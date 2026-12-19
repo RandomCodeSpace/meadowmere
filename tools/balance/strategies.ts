@@ -16,7 +16,7 @@ import {
   pickBestCrop, unlockedBuildings, type Catalog,
 } from './catalog';
 import {
-  centroid, countKind, findUnhappyHomes, getFields, getHomes,
+  centroid, countKind, findBestBeautyPlacement, findUnhappyHomes, getFields, getHomes,
   initialWildIds, removableRefunds, removeWildBuilding, tryBuild, tryBuildHome,
 } from './planner';
 import type {
@@ -65,7 +65,9 @@ interface ActionCtx {
   cropPlantCounts: Partial<Record<CropKind, number>>;
   didChurn: boolean;
   beforeOffline: boolean;
-  /** Game time each order was first seen, to throw away ones that sit unfilled too long. */
+  /** Active play seconds elapsed so far. */
+  activeTime: number;
+  /** Active play time each order was first seen, to throw away ones that sit unfilled too long. */
   orderSeen: Map<number, number>;
   trade: TradeTotals;
   /** Seconds of play left in this sitting (Infinity for continuous play). */
@@ -92,15 +94,33 @@ const ORDER_PATIENCE = 20 * 60;
 /** Sell goods no order needs, even with fields waiting, once the storehouse is this full. */
 const SELL_WHEN_FULL = 0.7;
 
-/** Units of each good the orders on the board still need beyond what is stored. */
-function orderShortfall(state: GameState): Map<GoodKind, number> {
-  const short = new Map<GoodKind, number>();
+/** Units of each good requested by all orders currently on the board. */
+function orderDemand(state: GameState): Map<GoodKind, number> {
+  const demand = new Map<GoodKind, number>();
   for (const slot of state.orders) {
     if (!slot.order) continue;
-    for (const item of slot.order.items) short.set(item.good, (short.get(item.good) ?? 0) + item.count);
+    for (const item of slot.order.items) demand.set(item.good, (demand.get(item.good) ?? 0) + item.count);
   }
+  return demand;
+}
+
+/** Units of each good the orders on the board still need beyond what is stored. */
+function orderShortfall(state: GameState): Map<GoodKind, number> {
+  const short = orderDemand(state);
   for (const [good, need] of short) short.set(good, need - state.goods[good]);
   return short;
+}
+
+/** True if every missing good in `order` is a crop already growing on at least one field. */
+function orderWaitingOnCrop(state: GameState, order: { items: Array<{ good: GoodKind; count: number }> }): boolean {
+  let missingAny = false;
+  for (const item of order.items) {
+    if (state.goods[item.good] >= item.count) continue;
+    missingAny = true;
+    const growing = getFields(state).some((f) => f.crop?.kind === item.good);
+    if (!growing) return false;
+  }
+  return missingAny;
 }
 
 /**
@@ -115,7 +135,7 @@ function tradeAction(ctx: ActionCtx, late: boolean): boolean {
   for (const slot of state.orders) {
     const order = slot.order;
     if (!order) continue;
-    if (!ctx.orderSeen.has(order.id)) ctx.orderSeen.set(order.id, state.time);
+    if (!ctx.orderSeen.has(order.id)) ctx.orderSeen.set(order.id, ctx.activeTime);
     if (canFill(state, order) && fillOrder(state, order.id)) {
       trade.ordersFilled++;
       trade.orderCoins += order.coins;
@@ -165,7 +185,8 @@ function tidyGoods(ctx: ActionCtx, full: number): boolean {
   for (const slot of state.orders) {
     const order = slot.order;
     if (!order || canFill(state, order)) continue;
-    if (state.time - (ctx.orderSeen.get(order.id) ?? state.time) > ORDER_PATIENCE && discardOrder(state, order.id)) {
+    if (orderWaitingOnCrop(state, order)) continue;
+    if (ctx.activeTime - (ctx.orderSeen.get(order.id) ?? ctx.activeTime) > ORDER_PATIENCE && discardOrder(state, order.id)) {
       trade.ordersDiscarded++;
       ctx.totalActions++;
       ctx.sheetTap = true;
@@ -174,9 +195,9 @@ function tidyGoods(ctx: ActionCtx, full: number): boolean {
   }
 
   if (goodsStored(state) >= state.goodsCapacity * full || ctx.beforeOffline) {
-    const short = orderShortfall(state);
+    const demand = orderDemand(state);
     for (const g of GOODS) {
-      const spare = state.goods[g.kind] - Math.max(0, (short.get(g.kind) ?? 0) + state.goods[g.kind]);
+      const spare = state.goods[g.kind] - (demand.get(g.kind) ?? 0);
       if (spare <= 0) continue;
       // While the merchant wants it, keep it for him.
       if (merchantHere(state) && state.merchant.want === g.kind && state.merchant.wantLeft > 0) continue;
@@ -462,26 +483,39 @@ function takeOneAction(ctx: ActionCtx): boolean {
   }
 
   if (spec.buildBeauty !== false && unhappy.lowBeauty.length > 0) {
-    // Prefer higher-radius beauty when many homes lack comfort, otherwise best beauty/cost.
-    const availBeauty = unlockedBuildings(catalog.beautyProviders, state.level).filter((d) => d.cost <= state.coins - reserveForSeeds);
-    const beautyDef = unhappy.lowBeauty.length >= 3
-      ? availBeauty.reduce<BuildingDef | null>((best, d) =>
-          !best || (d.beauty ?? 0) * (d.beautyRadius ?? 1) > (best.beauty ?? 0) * (best.beautyRadius ?? 1) ? d : best, null)
-      : (availBeauty[0] ?? null);
-    if (beautyDef) {
-      const b = tryBuild(state, beautyDef.kind, centroid(state, unhappy.lowBeauty), unhappy.lowBeauty, beautyDef.beautyRadius ?? 0);
-      if (b) {
-        ctx.totalActions++;
-        return true;
+    const anchor = centroid(state, unhappy.lowBeauty);
+    const unlockedBeauty = unlockedBuildings(catalog.beautyProviders, state.level);
+    let bestPick: { def: BuildingDef; x: number; y: number; eff: number; ratio: number } | null = null;
+    for (const d of unlockedBeauty) {
+      const spot = findBestBeautyPlacement(state, d, unhappy.lowBeauty, anchor);
+      if (!spot) continue;
+      const ratio = spot.effectiveBeauty / d.cost;
+      if (
+        !bestPick
+        || ratio > bestPick.ratio + 1e-9
+        || (Math.abs(ratio - bestPick.ratio) <= 1e-9 && (spot.effectiveBeauty > bestPick.eff || (spot.effectiveBeauty === bestPick.eff && d.w * d.h < bestPick.def.w * bestPick.def.h)))
+      ) {
+        bestPick = { def: d, x: spot.x, y: spot.y, eff: spot.effectiveBeauty, ratio };
       }
     }
-  }
-
-  // Keep jobs >= housing (up to 20 fields so the cozy bot doesn't tile the whole map).
-  if (state.jobs < state.housing && fields.length < 20 && fieldDef && state.coins >= fieldDef.cost + reserveForSeeds) {
-    if (tryBuild(state, fieldDef.kind)) {
-      ctx.totalActions++;
-      return true;
+    if (bestPick) {
+      if (state.coins - reserveForSeeds >= bestPick.def.cost) {
+        if (placeBuilding(state, bestPick.def.kind, bestPick.x, bestPick.y)) {
+          ctx.totalActions++;
+          return true;
+        }
+      } else if (state.happiness < 60) {
+        // When village happiness is low, take the best affordable stopgap immediately.
+        const affordable = unlockedBeauty.filter((d) => d.cost <= state.coins - reserveForSeeds);
+        if (affordable.length > 0) {
+          const fallback = affordable[0]!;
+          const b = tryBuild(state, fallback.kind, anchor, unhappy.lowBeauty, fallback.beautyRadius ?? 0);
+          if (b) {
+            ctx.totalActions++;
+            return true;
+          }
+        }
+      }
     }
   }
 
@@ -491,6 +525,25 @@ function takeOneAction(ctx: ActionCtx): boolean {
     if (tryBuild(state, fieldDef.kind)) {
       ctx.totalActions++;
       return true;
+    }
+  }
+
+  // Keep jobs >= housing. Build fields up to 20, then passive workplaces (workshop, bakery, school, tavern).
+  if (state.jobs < state.housing) {
+    if (fields.length < 20 && fieldDef && state.coins >= fieldDef.cost + reserveForSeeds) {
+      if (tryBuild(state, fieldDef.kind)) {
+        ctx.totalActions++;
+        return true;
+      }
+    } else if (fields.length >= targetFields) {
+      const passiveJobs = unlockedBuildings(catalog.jobProviders, state.level)
+        .filter((d) => d.kind !== 'field' && !d.produce && !d.harvestBonus && !d.storage && !d.marketRadius && !d.waterRadius)
+        .sort((a, b) => a.cost / (a.jobs ?? 1) - b.cost / (b.jobs ?? 1));
+      const jobDef = passiveJobs[0];
+      if (jobDef && state.coins >= jobDef.cost + reserveForSeeds && tryBuild(state, jobDef.kind)) {
+        ctx.totalActions++;
+        return true;
+      }
     }
   }
 
@@ -697,6 +750,7 @@ export function runStrategy(
     cropPlantCounts: {},
     didChurn: false,
     beforeOffline: false,
+    activeTime: 0,
     orderSeen: new Map(),
     sessionLeft: Infinity,
     sheetTap: false,
@@ -741,6 +795,7 @@ export function runStrategy(
     while (state.time + 1e-9 < sessionEnd) {
       stepEconomy(state, TICK);
       activeTime += TICK;
+      ctx.activeTime = activeTime;
       actionCooldown -= TICK;
       lookCooldown -= TICK;
 

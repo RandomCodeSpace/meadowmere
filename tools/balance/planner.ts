@@ -108,6 +108,69 @@ export function findPlacement(
   return best;
 }
 
+/**
+ * Finds the placement for a beauty provider that delivers the most effective
+ * beauty points across `targetHomes` (each home capped at `BEAUTY_TARGET`).
+ */
+export function findBestBeautyPlacement(
+  state: GameState,
+  def: BuildingDef,
+  targetHomes: Building[],
+  anchor: { x: number; y: number },
+  maxDist = 14,
+): { x: number; y: number; effectiveBeauty: number; covered: number } | null {
+  const beauty = def.beauty ?? 0;
+  const radius = def.beautyRadius ?? 0;
+  if (beauty <= 0 || radius <= 0 || targetHomes.length === 0) return null;
+  const r2 = radius * radius;
+  const ax = Math.floor(anchor.x);
+  const ay = Math.floor(anchor.y);
+
+  const deficits = targetHomes.map((h) => {
+    const hd = BUILDINGS[h.kind];
+    return {
+      cx: h.x + hd.w / 2,
+      cy: h.y + hd.h / 2,
+      need: Math.max(0, BEAUTY_TARGET - h.needs.beauty * BEAUTY_TARGET),
+    };
+  }).filter((h) => h.need > 0.01);
+  if (deficits.length === 0) return null;
+
+  let best: { x: number; y: number; effectiveBeauty: number; covered: number } | null = null;
+  let bestScore = -Infinity;
+
+  const x0 = Math.max(0, ax - maxDist);
+  const x1 = Math.min(MAP_W - def.w, ax + maxDist);
+  const y0 = Math.max(0, ay - maxDist);
+  const y1 = Math.min(MAP_H - def.h, ay + maxDist);
+
+  for (let y = y0; y <= y1; y++) {
+    for (let x = x0; x <= x1; x++) {
+      if (placementError(state, def.kind, x, y) !== null) continue;
+      const cx = x + def.w / 2;
+      const cy = y + def.h / 2;
+      let eff = 0;
+      let covered = 0;
+      for (const h of deficits) {
+        const dx = h.cx - cx;
+        const dy = h.cy - cy;
+        if (dx * dx + dy * dy <= r2) {
+          eff += Math.min(beauty, h.need);
+          covered++;
+        }
+      }
+      if (eff <= 0) continue;
+      const dist = Math.hypot(cx - anchor.x, cy - anchor.y);
+      const score = eff * 100 - dist;
+      if (score > bestScore) {
+        bestScore = score;
+        best = { x, y, effectiveBeauty: eff, covered };
+      }
+    }
+  }
+  return best;
+}
+
 const noSpaceAtRev = new Map<BuildingKind, number>();
 const noSpaceState = { ref: null as GameState | null };
 
