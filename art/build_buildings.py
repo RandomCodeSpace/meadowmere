@@ -322,14 +322,21 @@ def ring(n, inner, outer, z, h, colors, offset=0):
         c.mesh(verts,[(4,5,6,7),(0,1,5,4),(1,2,6,5),(2,3,7,6),(3,0,4,7)],colors[i%len(colors)])
 
 
-def well():
-    ring(12,.26,.353,0,.09,[slate,stone,slate])
-    ring(12,.26,.35,.09,.116,[stone,slate,stone],.5)
-    ring(12,.253,.365,.206,.091,[pale,stone,pale])
+def well(upgraded=False):
+    n = 9 if upgraded else 12
+    ring(n,.26,.353,0,.09,[slate,stone,slate])
+    ring(n,.26,.35,.09,.116,[stone,slate,stone],.5)
+    ring(n,.253,.365,.206,.091,[pale,stone,pale])
     cyl(.264,.035,(0,0,.227),"water",12)
     for s in (-1,1):
-        box((.079,.084,.78),(s*.358,.067,.39),wood)
-        box((.113,.115,.133),(s*.358,.067,.067),dark)
+        if upgraded:
+            box((.142,.247,.881),(s*.358,.067,.441),pale)
+            for z,h,col in ((.161,.322,slate),(.353,.063,stone),(.727,.047,stone),(.864,.105,slate)):
+                box((.193,.292,h),(s*.358,.067,z),col)
+            beam((s*.358,-.015,.624),(s*.358,-.264,.939),.069,wood)
+        else:
+            box((.079,.084,.78),(s*.358,.067,.39),wood)
+            box((.113,.115,.133),(s*.358,.067,.067),dark)
     cyl(.042,.883,(0,.067,.536),dark,8,(0,90,0))
     cyl(.058,.128,(-.086,.067,.536),"roof_thatch",10,(0,90,0))
     box((.042,.05,.167),(.443,.067,.477),dark)
@@ -342,6 +349,18 @@ def well():
     cyl(.066,.021,(-.086,.006,.384),"soil_dark",9)
     for a,b in ((.079,-.132),(.138,-.064)):
         box((.079,.024,.022),(a,b,.236),"water_light")
+    if upgraded:
+        # Octagonal lantern roof, with overlapping courses of fired clay.
+        cyl(.505,.085,(0,.025,.934),dark,8,(0,0,22.5))
+        for i,col in enumerate(("#D96737","roof_red","#D96737","roof_red_dark")):
+            r = .554-.105*i
+            cone(r,r-.136,.117,(0,.025,1.028+i*.09),col,8,(0,0,22.5))
+        cone(.119,.048,.153,(0,.025,1.418),"metal_dark",8)
+        ball(.079,(0,.025,1.516),gold)
+        for s in (-1,1):
+            ball(.113,(s*.314,-.245,.113),"leaf")
+            ball(.08,(s*.352,-.308,.191),"flower_yellow")
+        return
     for s in (-1,1):
         beam((s*.359,.067,.602),(s*.359,-.123,.735),.052,light)
     c.gable_roof(.89,.534,.212,(0,.067,.707),dark)
@@ -360,6 +379,7 @@ def well():
 
 
 generate("well",well,1,1200)
+generate("well_2",lambda: well(True),1,1200)
 
 def market():
     for x,y,cloth,goods in ((-.497,-.364,"cloth_red",("pumpkin","leaf_light","corn")),
@@ -434,7 +454,7 @@ def bale(x,y,z):
         c.mesh(verts,[(i,i+8,i+9,i+1) for i in range(1,6)],"roof_thatch_dark")
 
 
-def barn():
+def barn(upgraded=False):
     # Louvered hayloft vent and weather vane.
     box((.312,.317,.307),(0,.307,1.718),white)
     for z in (1.708,1.763,1.818):
@@ -445,6 +465,22 @@ def barn():
     box((.415,.026,.023),(0,.307,2.189),gold)
     prism([(-.26,2.189),(-.117,2.125),(-.117,2.253)],.307,.037,gold)
     box((.103,.037,.111),(.174,.307,2.189),gold)
+    if upgraded:
+        for obj in parts():
+            obj.location.z += .443
+        # A raised hayloft with a continuous band of daylight under the eaves.
+        box((.656,1.519,.395),(0,0,1.712),"roof_red")
+        box((.688,1.575,.312),(0,0,1.747),white)
+        for i in range(5):
+            box((.043,.248,.193),(.346,(i-2)*.297,1.738),"glass")
+        for s in (-1,1):
+            box((.194,.038,.174),(s*.131,-.793,1.766),"window_dark")
+            box((.458,1.69,.073),(s*.194,0,2.024),blue,(0,s*27,0))
+            beam((0,-.85,2.122),(s*.403,-.85,1.916),.073,white)
+            box((.046,1.684,.056),(s*.391,0,1.891),navy)
+        c.gable_roof(.73,1.59,.19,(0,0,1.892),"roof_red","y")
+        cyl(.062,1.807,(0,0,2.133),navy,8,(90,0,0))
+        box((.136,.035,.136),(0,-.806,1.982),gold,(0,45,0))
     red = "#B73E35"
     prism([(-.693,0),(.693,0),(.693,.88),(.449,1.343),(0,1.597),
            (-.449,1.343),(-.693,.88)],0,1.396,red)
@@ -504,10 +540,19 @@ def barn():
         beam((x,-1.013,.013),(x,-.737,.803),.044,light)
     for i in range(5):
         box((.243,.038,.043),(.656,-.997+.052*i,.097+.15*i),wood)
-    for y in (-.561,-.075,.405):
+    for y in (() if upgraded else (-.561,-.075,.405)):
         for x,z,a in ((.246,1.561,29),(.688,1.124,61)):
             box((.074,.449,.026),(x,y,z),"#5C7999",(0,a,0))
-    cyl(.074,1.732,(0,0,1.657),"metal_dark",8,(90,0,0))
+    if not upgraded:
+        cyl(.074,1.732,(0,0,1.657),"metal_dark",8,(90,0,0))
+    else:
+        box((.084,1.746,.094),(.806,0,.823),white)
+        for y in (-.66,0,.66):
+            box((.072,.081,.81),(.722,y,.443),white)
+        for y in (-.58,-.29,0,.29,.58):
+            box((.46,.032,.039),(.213,y,2.065),navy,(0,27,0))
+        for z in (0,.216):
+            bale(.868,.361,z)
     for y in (-.453,-.046):
         bale(.868,y,0)
     bale(.868,-.264,.216)
@@ -517,6 +562,7 @@ def barn():
 
 
 generate("barn",barn,2,2500)
+generate("barn_2",lambda: barn(True),2,2500)
 
 HUB = (0,-.70,1.85)
 
@@ -822,7 +868,7 @@ def fence(radius, height, width, color):
     box((.129,.073,.055),(radius/3,-radius-.043,height*.8),"metal_dark")
 
 
-def coop():
+def coop(upgraded=False):
     fence(.92,.29,.066,"brick")
     for x in (-.76,-.17):
         for y in (.25,.76):
@@ -837,13 +883,44 @@ def coop():
     cyl(.044,.84,(-.465,.5,.923),blue,6,(90,0,0))
     arch(-.465,.146,.198,.344,.395,light)
     arch(-.465,.118,.196,.268,.351,"hair_dark")
-    window(-.105,.5,.444,.27,.26,True)
+    if upgraded:
+        # Covered laying boxes run across the back, clear of the hens' walking area.
+        box((.918,.522,.424),(.353,.554,.367),"roof_red")
+        box((.952,.596,.074),(.353,.545,.155),light)
+        box((1.019,.778,.078),(.353,.517,.617),blue,(16,0,0))
+        box((1.039,.067,.066),(.353,.133,.519),white)
+        for x in (.06,.355,.65):
+            box((.248,.043,.252),(x,.282,.351),dark)
+            cone(.103,.119,.05,(x,.26,.222),"roof_thatch",7)
+        for x in (-.08,.79):
+            box((.061,.072,.535),(x,.275,.272),white)
+        for x in (.071,.362,.653):
+            box((.035,.776,.035),(x,.517,.666),navy,(16,0,0))
+        window(.806,.545,.375,.29,.235,True)
+        # Grain hopper by the gate.
+        cyl(.192,.078,(-.615,-.6,.046),dark,9)
+        cyl(.17,.029,(-.615,-.6,.086),"wheat",9)
+        cone(.089,.134,.282,(-.615,-.6,.222),"plaster_warm",9)
+        cone(.168,.038,.128,(-.615,-.6,.427),"roof_red",9)
+        ball(.047,(-.615,-.6,.498),gold)
+        box((.306,.332,.318),(-.465,.512,.947),white)
+        for z in (.956,1.025):
+            box((.192,.041,.034),(-.465,.342,z),dark)
+            box((.04,.217,.034),(-.308,.512,z),dark)
+        cone(.338,.046,.19,(-.465,.512,1.195),blue,4,(0,0,45))
+        ball(.071,(-.465,.512,1.323),gold)
+        for x in (-.661,-.266):
+            box((.038,.821,.033),(x,.5,.823),blue,(0,33 if x>-.465 else -33,0))
+    else:
+        window(-.105,.5,.444,.27,.26,True)
     box((.273,.409,.033),(-.465,-.054,.103),wood,(26,0,0))
     for i in range(4):
         box((.28,.037,.025),(-.465,.058-.08*i,.18-.039*i),light,(26,0,0))
     for i in range(3):
-        ball(.058,(.35+.097*i,.65-.054*(i%2),.091),"flower_white",scale=(1,1,1.22))
-    cone(.213,.235,.068,(.455,.637,.034),"roof_thatch",8)
+        x,y,z = (.06+.295*i,.216,.302) if upgraded else (.35+.097*i,.65-.054*(i%2),.091)
+        ball(.058,(x,y,z),"flower_white",scale=(1,1,1.22))
+    if not upgraded:
+        cone(.213,.235,.068,(.455,.637,.034),"roof_thatch",8)
 
 
 def paddock(cattle):
@@ -890,6 +967,7 @@ def paddock(cattle):
 
 # Centre limits include clearance for the animal in any orientation.
 generate("coop",coop,2,1500,(-.16,-.7,.7,-.03))
+generate("coop_2",lambda: coop(True),2,1500,(-.16,-.7,.7,-.03))
 generate("sheep_pen",lambda: paddock(False),3,1500,(-1.035,-1.035,1.035,.166))
 generate("cow_pen",lambda: paddock(True),3,1500,(-.89,-.89,.89,.034))
 
@@ -1244,11 +1322,25 @@ if c.requested(["chapel"]):
     c.finish_model("chapel",parts(),(2,3),3500)
 
 
-def bakery():
+def bakery(upgraded=False):
+    lift = .648 if upgraded else 0
     box((1.57,1.319,.152),(0,.214,.076),slate)
     box((1.48,1.25,.929),(0,.214,.598),"plaster_warm")
-    c.gable_roof(1.48,1.25,.559,(0,.214,1.062),"plaster","y")
-    tiles(0,.214,.942,.909,1.541,.705,5,7,["roof_red","#CB5534","#D86A41","roof_red_dark"])
+    c.gable_roof(1.48,1.25,.559,(0,.214,1.062+lift),"plaster","y")
+    tiles(0,.214,.942+lift,.909,1.541,.705,5,7,["roof_red","#CB5534","#D86A41","roof_red_dark"])
+    if upgraded:
+        box((1.48,1.25,lift),(0,.214,1.062+lift/2),"plaster")
+        for z in (1.085,1.667):
+            box((1.562,1.339,.081),(0,.214,z),dark)
+        for x in (-.702,0,.702):
+            box((.072,.083,.553),(x,-.421,1.371),wood)
+        for x in (-.351,.351):
+            window(x,-.422,1.392,.339,.369,flowers=True)
+        window(.745,-.069,1.359,.398,.332,True,deep_teal)
+        for s in (-1,1):
+            beam((s*.905,-.572,1.59),(0,-.572,2.291),.072,"plaster_warm")
+        box((.085,.081,.568),(.73,-.403,1.37),dark)
+        box((.387,.484,.118),(.609,.52,2.003),"roof_red_dark")
     for x in (-.711,-.181,.711):
         box((.087,.083,.984),(x,-.416,.575),dark)
     box((1.514,.091,.087),(0,-.423,1.02),dark)
@@ -1277,19 +1369,19 @@ def bakery():
             box((.125,.026,.021),(x,-.827+.075*j,.52-.017*abs(j)),"plaster_warm",(0,0,21))
         ball(.088,(x,-.619,.543),"#FFC764")
     # A loaf on a painted oval above the awning.
-    box((.362,.132,.13),(0,-.47,1.287),dark)
+    box((.362,.132,.13),(0,-.47,1.287+lift),dark)
     for r,y,tint in ((.273,-.521,dark),(.234,-.563,deep_teal)):
-        cyl(r,.061,(0,y,1.327),tint,12,(90,0,0)).scale.x = 1.463
-    ball(.122,(0,-.605,1.324),"roof_orange",1,(2.08,.466,1))
+        cyl(r,.061,(0,y,1.327+lift),tint,12,(90,0,0)).scale.x = 1.463
+    ball(.122,(0,-.605,1.324+lift),"roof_orange",1,(2.08,.466,1))
     for i in (-1,0,1):
-        box((.032,.034,.085),(i*.094,-.662,1.362),"plaster",(0,22,0))
+        box((.032,.034,.085),(i*.094,-.662,1.362+lift),"plaster",(0,22,0))
     # Brick oven flue and arched mouth on the east wall.
-    box((.374,.463,1.979),(.609,.52,1.001),"brick")
+    box((.374,.463,1.979+lift),(.609,.52,1.001+lift/2),"brick")
     for w,z,h,col in ((.441,1.791,.081,"roof_red_dark"),(.478,1.987,.125,"plaster"),
                       (.419,2.07,.07,"brick"),(.287,2.103,.014,"black")):
-        box((w,w+.07,h),(.609,.52,z),col)
+        box((w,w+.07,h),(.609,.52,z+lift),col)
     for i in range(4):
-        box((.031,.143,.061),(.799,.454+i%2*.145,1.431+.096*i),"roof_orange")
+        box((.031,.143,.061),(.799,.454+i%2*.145,1.431+.096*i+lift),"roof_orange")
     box((.292,.626,.246),(.877,.52,.143),stone)
     for r,x,col in ((.295,.832,"brick"),(.22,.906,"black"),(.132,.946,"roof_orange")):
         cyl(r,.146,(x,.52,.3),col,12,(0,90,0))
@@ -1299,9 +1391,10 @@ def bakery():
 
 
 generate("bakery",bakery,2,2500)
+generate("bakery_2",lambda: bakery(True),2,2500)
 
 
-def workshop():
+def workshop(upgraded=False):
     box((1.754,1.21,.129),(0,.289,.065),wood)
     box((1.627,.088,1.021),(0,.821,.614),wood)
     for x in (-.764,.764):
@@ -1350,9 +1443,43 @@ def workshop():
         box((1.194,.147,.052),(.135+i*.104,-.718,.489+i*.054),light if i else "plaster_warm",(0,0,6-i*11))
     box((.117,.386,.086),(.457,-.731,.602),"metal",(-8,0,-19))
     box((.166,.122,.105),(.504,-.875,.633),"roof_red_dark",(0,0,-19))
+    if upgraded:
+        # A broad cross-gable brings light into the timber loft.
+        box((.777,.877,.53),(.383,.281,1.451),wood)
+        c.gable_roof(.776,.877,.329,(.383,.281,1.716),light)
+        for s in (-1,1):
+            box((.978,.668,.079),(.386,.281+s*.256,1.865),"#346D58",(-s*36,0,0))
+            beam((.887,.281,2.053),(.887,.281+s*.531,1.668),.069,light)
+            for i in range(4):
+                box((.217,.656,.038),(.056+i*.227,.281+s*.278,1.923),
+                    ("pine","#4A926E")[i%2],(-s*36,0,0))
+            window(.778,.281+s*.202,1.524,.333,.334,True)
+            box((.078,.068,.469),(.776,.281+s*.428,1.492),dark)
+        cyl(.058,1.069,(.374,.281,2.092),"pine",7,(0,90,0))
+        box((.169,1.049,.085),(.759,.281,1.321),light)
+        cyl(.106,.062,(.785,.281,1.829),dark,9,(0,90,0))
+        cyl(.073,.039,(.824,.281,1.829),gold,9,(0,90,0))
+        # Saw-blade trade sign and projecting porch.
+        box((1.713,.497,.071),(0,-.599,1.085),"pine",(12,0,0))
+        box((1.789,.089,.087),(0,-.848,1.038),light)
+        for s in (-1,1):
+            beam((s*.77,-.283,.683),(s*.77,-.791,1.011),.075,dark)
+            box((.109,.091,.938),(s*.794,-.81,.474),wood)
+            box((.165,.155,.167),(s*.794,-.81,.087),stone)
+        beam((0,-.365,1.397),(0,-.819,1.397),.114,dark)
+        teeth = []
+        for i in range(24):
+            a = i*math.pi/12
+            r = .366 if i%2 else .298
+            teeth.append((r*math.cos(a),1.434+r*math.sin(a)))
+        prism(teeth,-.864,.058,"metal")
+        cyl(.253,.053,(0,-.909,1.434),dark,12,(90,0,0))
+        cyl(.207,.039,(0,-.948,1.434),light,12,(90,0,0))
+        cyl(.089,.043,(0,-.979,1.434),gold,8,(90,0,0))
 
 
 generate("workshop",workshop,2,2500)
+generate("workshop_2",lambda: workshop(True),2,2500)
 
 
 def school():
@@ -1925,3 +2052,100 @@ def produce_crate(goods):
 
 for goods in ("wheat","eggs","wool"):
     generate("produce_crate_"+goods,lambda: produce_crate(goods),.4,200)
+
+
+def merchant_wagon():
+    # The pony faces +X. Cream socks, a dark mane and a red leather bridle.
+    bay = "#AD5834"
+    mane = "#492E2A"
+    leather = "#A4332C"
+    ball(.246,(.475,0,.392),bay,1,(1.36,.784,.916))
+    ball(.199,(.679,0,.545),bay,1,(.71,.699,1.261)).rotation_euler.y = .404
+    ball(.159,(.819,0,.719),bay,1,(1.102,.909,1.037))
+    ball(.122,(.941,0,.635),"plaster_warm",1,(1.038,1,.821))
+    ball(.133,(.609,0,.636),mane,1,(.652,.729,1.666)).rotation_euler.y = .498
+    ball(.096,(.822,0,.828),mane,1,(1,.994,.703))
+    ball(.103,(.181,0,.349),mane,1,(.881,.94,1.882)).rotation_euler.y = .388
+    for s in (-1,1):
+        for x in (.297,.637):
+            box((.097,.091,.304),(x,s*.095,.251),bay)
+            box((.091,.084,.093),(x,s*.095,.105),"plaster")
+            box((.121,.101,.071),(x+.011,s*.095,.036),mane)
+        cone(.053,.012,.164,(.748,s*.078,.874),bay,5,(s*-17,-12,0))
+        ball(.027,(.878,s*.121,.736),"black")
+        ball(.017,(1.028,s*.068,.652),dark)
+        beam((.767,s*.102,.806),(.826,s*.148,.638),.037,leather)
+        beam((.822,s*.137,.649),(.946,s*.11,.608),.028,leather)
+        ball(.034,(.825,s*.151,.648),gold)
+        beam((.561,s*.184,.548),(.638,s*.176,.307),.066,dark)
+        beam((-.15,s*.261,.281),(.631,s*.196,.377),.049,wood)
+        ball(.039,(.61,s*.204,.382),gold)
+    box((.083,.364,.055),(.561,0,.574),dark,(0,18,0))
+    # Painted running gear and iron-bound wheels.
+    box((1.048,.739,.084),(-.459,0,.316),dark)
+    box((1.002,.691,.227),(-.459,0,.462),deep_teal)
+    for s in (-1,1):
+        box((1.064,.061,.052),(-.459,s*.338,.585),light)
+        for x in (-.794,-.131):
+            cyl(.227,.077,(x,s*.401,.227),mane,10,(90,0,0))
+            cyl(.191,.082,(x,s*.401,.227),wood,10,(90,0,0))
+            for a in ((0,60,120) if s<0 else ()):
+                box((.357,.025,.036),(x,s*.452,.227),light,(0,a,0))
+            cyl(.068,.061,(x,s*.468,.227),gold,6,(90,0,0))
+    # Striped canvas hood with an open end over the produce.
+    outline = [(-.349,.547),(-.349,.843),(-.278,1.019),(-.145,1.109),
+               (0,1.136),(.145,1.109),(.278,1.019),(.349,.843),(.349,.547)]
+    for i,col in enumerate((deep_teal,"cloth_white","roof_orange","cloth_white","roof_orange","cloth_white",deep_teal)):
+        verts = [(x,y,z) for x in (-.983+.104*i,-.879+.104*i) for y,z in outline]
+        c.mesh(verts,[(j,9+j,10+j,j+1) for j in range(8)],col)
+    c.mesh([(-.981,y,z) for y,z in outline],[tuple(range(9))],"plaster")
+    c.mesh([(-.384,y,z) for y,z in outline],[tuple(reversed(range(9)))],dark)
+    lining = [(x,y*.99,z*.99) for x in (-.384,-.256) for y,z in outline]
+    c.mesh(lining,[(j,j+1,j+10,j+9) for j in range(8)],"plaster_warm")
+    for a,b in zip(outline,outline[1:]):
+        beam((-.256,*a),(-.256,*b),.043,deep_teal)
+    box((.277,.719,.079),(-.097,0,.562),light)
+    for i,col in enumerate(("flower_red","leaf_light","pumpkin")):
+        for j in range(2):
+            ball(.102,(-.206+j*.161,(i-1)*.218,.657+j*.024),col)
+    for x in (-.781,-.516):
+        box((.231,.273,.211),(x,-.345,.598),"plaster_warm")
+        box((.059,.284,.224),(x,-.345,.598),leather)
+
+
+if c.requested(["merchant_wagon"]):
+    c.reset_scene()
+    merchant_wagon()
+    c.finish_model("merchant_wagon",parts(),(2,1),1500)
+
+
+def bridge():
+    # Plank ends follow the same shallow arch as the stringers and handrails.
+    def arch_z(y):
+        return .138+.317*(1-(y/1.5)**2)
+
+    for i in range(12):
+        y = (i-5.5)*.25
+        box((.897,.249,.076),(0,y,arch_z(y)),(light,"#B47F47","#D7A565")[i%3],
+            (math.degrees(math.atan(-.282*y)),0,0))
+    for s in (-1,1):
+        x = s*.439
+        for y in (-1.32,0,1.32):
+            z = arch_z(y)
+            box((.112,.112,z+.396),(x,y,(z+.396)/2),dark)
+            box((.136,.136,.066),(x,y,z+.396),gold)
+        for offset,h,col in ((-.071,.129,dark),(.339,.076,"roof_red_dark")):
+            verts = [(x+dx,y,arch_z(y)+offset+dz)
+                     for y in (-1.494,-.747,0,.747,1.494)
+                     for dx,dz in ((-.044,-h/2),(-.044,h/2),(.044,h/2),(.044,-h/2))]
+            faces = [(0,3,2,1),(16,17,18,19)]
+            for i in range(0,16,4):
+                for j in (0,1,2):
+                    faces.append((i+j,i+j+1,i+j+5,i+j+4))
+            c.mesh(verts,faces,col)
+
+
+if c.requested(["bridge"]):
+    c.reset_scene()
+    bridge()
+    c.finish_model("bridge",parts(),(1,3),400)

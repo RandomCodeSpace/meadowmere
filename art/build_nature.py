@@ -818,7 +818,7 @@ def citizen_body(skirt=False):
 
 
 def citizen_head(style=1):
-    skin = ("skin", "#975738", "#D99665")[style-1]
+    skin = ("skin", "#975738", "#D99665", "#AD633F", "skin", "#DB9162")[style-1]
     parts = [c.bevel(c.box((.216, .19, .173), (0, -.009, .36), skin), .204)]
     if style == 2:
         parts.extend([c.bevel(c.box((.237, .193, .185), (0, .038, .372), "hair_dark"), .23),
@@ -831,6 +831,24 @@ def citizen_head(style=1):
                       c.cone(.113, .097, .082, (0, 0, .498), "#F4CB72", 8),
                       c.cylinder(.116, .031, (0, 0, .479), "pine", 8),
                       c.cone(.112, .124, .134, (0, .039, .375), "#9D4827", 8)])
+    elif style == 4:  # Wide harvest hat with a scarlet ribbon.
+        parts.extend([c.cone(.118, .127, .139, (0, .039, .375), "hair_dark", 7),
+                      c.cone(.206, .128, .036, (0, .012, .452), "roof_thatch", 10, (-9, 0, 0)),
+                      c.cone(.131, .095, .108, (0, 0, .511), "#FFD575", 8),
+                      c.cylinder(.135, .039, (0, 0, .479), "roof_red_dark", 8),
+                      c.box((.048, .124, .029), (.125, .058, .464), "cloth_red", (0, 0, 25))])
+    elif style == 5:  # Gathered baker's cap.
+        parts.extend([c.cone(.113, .126, .134, (0, .04, .375), "hair_brown", 6),
+                      c.cone(.128, .143, .084, (0, 0, .457), "cloth_white", 7)])
+        for x, y in ((-.063, 0), (.063, 0), (0, -.062), (0, .062)):
+            parts.append(c.sphere(.113, (x, y, .527), "white", 1, (1, 1, .73)))
+    elif style == 6:  # Brass-rimmed goggles pushed up onto a cap.
+        parts.extend([c.cone(.11, .115, .135, (0, .039, .372), "hair_dark", 5),
+                      c.cone(.147, .108, .088, (0, .006, .451), "#246E6C", 8),
+                      c.box((.206, .074, .021), (0, -.113, .425), "pine")])
+        for s in (-1, 1):
+            parts.extend([c.cylinder(.059, .046, (s*.059, -.11, .468), "gold", 6, (71, 0, 0)),
+                          c.cylinder(.042, .025, (s*.059, -.135, .478), "window_dark", 5, (71, 0, 0))])
     else:
         parts.extend([c.bevel(c.box((.238, .222, .085), (0, 0, .425), "hair_brown"), .21),
                       c.bevel(c.box((.224, .133, .145), (0, .044, .375), "hair_brown"), .17),
@@ -862,6 +880,9 @@ MODELS = {
     "citizen_body_2": (lambda: citizen_body(True), 256),
     "citizen_head_2": (lambda: citizen_head(2), 292),
     "citizen_head_3": (lambda: citizen_head(3), 292),
+    "citizen_head_farmer": (lambda: citizen_head(4), 292),
+    "citizen_head_baker": (lambda: citizen_head(5), 292),
+    "citizen_head_crafter": (lambda: citizen_head(6), 292),
     "potato_mid": (lambda: potato(False), 1200),
     "potato_ripe": (lambda: potato(True), 1200),
     "sunflower_mid": (lambda: sunflower(False), 1200),
