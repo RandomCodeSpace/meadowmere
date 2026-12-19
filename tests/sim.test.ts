@@ -24,7 +24,7 @@ import {
 import { VISITABLE } from '../src/sim/citizens';
 import { welcomeBackLines } from '../src/ui/hud';
 import {
-  anyOrderFillable, availableGoods, buyError, buyFromMerchant, canFill, discardOrder, fillOrder, makeOrder,
+  anyOrderFillable, availableGoods, buyError, cartSpot, buyFromMerchant, canFill, discardOrder, fillOrder, makeOrder,
   merchantHere, merchantOffer, orderSlotCount, sellToMerchant, valueOf,
 } from '../src/sim/trade';
 
@@ -1782,6 +1782,21 @@ describe('trading', () => {
     expect(loaded.goods.wheat).toBe(4);
     expect(loaded.orders[0]!.order).toBeNull();
     expect(loaded.nextOrderId).toBeGreaterThan(99);
+  });
+
+  it('parks the cart on a free tile beside the town hall, and moves it when that is built on', () => {
+    const state = market();
+    const hall = state.buildings.find((b) => b.kind === 'townhall')!;
+    const spot1 = cartSpot(state)!;
+    const ring = (p: { x: number; y: number }): number =>
+      Math.max(hall.x - p.x, p.x - (hall.x + 2), hall.y - p.y, p.y - (hall.y + 2));
+    expect(ring(spot1)).toBe(1);
+    expect(state.grid[tileIndex(spot1.x, spot1.y)]).toBe(0);
+    insertBuilding(state, 'well', spot1.x, spot1.y);
+    const spot2 = cartSpot(state)!;
+    expect(spot2).not.toEqual(spot1);
+    expect(state.grid[tileIndex(spot2.x, spot2.y)]).toBe(0);
+    expect(ring(spot2)).toBe(1);
   });
 
   it('has goals for filling orders and trading with the merchant', () => {

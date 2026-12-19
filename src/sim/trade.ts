@@ -8,7 +8,7 @@ import {
   ORDER_VALUE_PER_LEVEL, ORDER_VALUE_SPREAD, ORDER_XP_PER_VALUE,
   type GoodDef,
 } from './defs';
-import { addXp, goodsStored, random, type GameState, type GoodCount, type Order } from './state';
+import { addXp, goodsStored, inBounds, random, tileIndex, type GameState, type GoodCount, type Order } from './state';
 
 // ---- Which goods can be asked for --------------------------------------------
 
@@ -254,3 +254,34 @@ export function stepTrade(state: GameState): void {
   }
 }
 
+
+/**
+ * The tile beside the town hall where the merchant parks his cart: the free
+ * tile nearest the hall, preferring the side that faces the camera. Only
+ * where he is drawn and tapped; it plays no part in the rules.
+ */
+export function cartSpot(state: GameState): { x: number; y: number } | null {
+  const hall = state.buildings.find((b) => b.kind === 'townhall');
+  if (!hall) return null;
+  const def = BUILDINGS.townhall;
+  for (let r = 1; r <= 6; r++) {
+    let best: { x: number; y: number } | null = null;
+    let bestScore = -Infinity;
+    for (let y = hall.y - r; y < hall.y + def.h + r; y++) {
+      for (let x = hall.x - r; x < hall.x + def.w + r; x++) {
+        const ring = Math.max(hall.x - x, x - (hall.x + def.w - 1), hall.y - y, y - (hall.y + def.h - 1));
+        if (ring !== r || !inBounds(x, y)) continue;
+        const i = tileIndex(x, y);
+        if (state.grid[i] || state.water[i]) continue;
+        // Nearer the viewer (larger x and y) first, then nearer the middle of a side.
+        const score = x + y - 0.01 * (Math.abs(x - hall.x - 1) + Math.abs(y - hall.y - 1));
+        if (score > bestScore) {
+          bestScore = score;
+          best = { x, y };
+        }
+      }
+    }
+    if (best) return best;
+  }
+  return null;
+}

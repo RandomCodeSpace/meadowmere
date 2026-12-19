@@ -1029,6 +1029,114 @@ a.link {
   align-items: flex-start;
 }
 
+/* ---- Trading: storehouse, order board, merchant ------------------------------ */
+
+#sheet-card h3 {
+  margin: 14px 0 6px;
+  font-size: 15px;
+  font-weight: 900;
+}
+
+.good-row .count {
+  margin-left: 2px;
+}
+
+.good-actions {
+  display: flex;
+  flex: none;
+  gap: 6px;
+}
+
+.good-actions .btn {
+  min-height: 36px;
+  padding: 0 10px;
+}
+
+.btn.small {
+  min-height: 34px;
+  padding: 0 10px;
+  font-size: 13px;
+}
+
+.empty-note {
+  padding: 8px 0;
+}
+
+.orders {
+  display: grid;
+  gap: 8px;
+}
+
+.order {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 2px solid var(--cream-deep);
+  border-radius: 16px;
+  background: #fffdf7;
+}
+
+.order.ready {
+  border-color: var(--green);
+  background: #f2fbe8;
+}
+
+.order.empty {
+  display: block;
+  padding: 16px 12px;
+  text-align: center;
+  color: var(--ink-soft);
+  font-weight: 800;
+  border-style: dashed;
+}
+
+.wants {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.want {
+  padding: 4px 9px;
+  border-radius: 12px;
+  background: var(--cream-deep);
+  font-weight: 900;
+  font-size: 16px;
+  white-space: nowrap;
+}
+
+.want small {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--ink-soft);
+}
+
+.want.ok {
+  background: #dff3cf;
+}
+
+.want.ok small {
+  color: var(--green-dark);
+}
+
+.order-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.order-foot .btn {
+  white-space: nowrap;
+}
+
+.order-foot .reward {
+  flex: 1;
+  font-weight: 900;
+  white-space: nowrap;
+}
+
 /* ---- Loading -------------------------------------------------------------- */
 
 #loading {
@@ -1074,6 +1182,24 @@ a.link {
   margin: 0;
   font-weight: 700;
   color: var(--ink-soft);
+}
+
+/* A phone held upright: five stats and the settings button share 375 px, so the
+   pills draw closer together and the food store shows only what it holds (it
+   still turns red when it runs low; wider screens show its capacity too). */
+@media (max-width: 430px) {
+  .stats {
+    gap: 2px;
+  }
+
+  .stat {
+    gap: 2px;
+    padding: 0 5px 0 3px;
+  }
+
+  #stat-food small {
+    display: none;
+  }
 }
 
 @media (min-width: 700px) {

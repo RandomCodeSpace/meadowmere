@@ -103,8 +103,10 @@ test('build a cottage and a farm, plant, grow, harvest, and keep it all after a 
   await expect.poll(async () => (await snapshot(page)).stats.harvested).toBe(ripe.stats.harvested + 2);
   const harvested = await snapshot(page);
   for (const t of fieldTiles) expect(at(harvested, t.x, t.y)?.crop).toBeNull();
-  // Each harvest pays at least the crop's coins (surplus food beyond storage is sold too).
-  expect(harvested.coins).toBeGreaterThanOrEqual(ripe.coins + 2 * CROPS[crop].coins + questRewards(ripe, harvested));
+  // Each harvest puts the crop into the storehouse as goods to trade, rather than paying coins.
+  const goods = await page.evaluate((c) => (window as GameWindow).meadowmere!.state.goods[c], crop);
+  expect(goods).toBe(2 * CROPS[crop].goods);
+  expect(harvested.coins).toBeGreaterThanOrEqual(ripe.coins + questRewards(ripe, harvested));
   if (ripe.population === 0 && harvested.population === 0) {
     expect(harvested.food).toBe(Math.min(harvested.storage, ripe.food + 2 * CROPS[crop].food));
   }

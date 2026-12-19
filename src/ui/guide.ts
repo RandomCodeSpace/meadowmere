@@ -9,6 +9,7 @@
 
 import { BUILDINGS, CATEGORIES, CROPS, MAP_H, MAP_W, MOVE_IN_HAPPINESS, type BuildingKind } from '../sim/defs';
 import { QUESTS, currentQuest } from '../sim/quests';
+import { anyOrderFillable } from '../sim/trade';
 import { buildingAt, cropStage, placementError, produceReady, upgradeError, type Building, type GameState } from '../sim/state';
 import type { Tool } from './hud';
 
@@ -148,6 +149,13 @@ export function guideStep(state: GameState, ctx: GuideContext): GuideStep | null
       const home = nearest(state, (b) => b.kind === 'cottage' && upgradeError(state, b) === null);
       return home ? gatherFlow(ctx, home, 'upgrade', 'Tap the cottage', 'Tap to upgrade') : null;
     }
+    case 'order1':
+    case 'orders10': {
+      // The order board hangs at the town hall; point there once an order can be filled.
+      const h = hall(state);
+      if (!h || !anyOrderFillable(state) || ctx.tool.type !== 'none' || ctx.selected) return null;
+      return { kind: 'tile', id: h.id, text: 'Tap for orders' };
+    }
   }
 
   const people = PEOPLE_GOALS[id];
@@ -206,6 +214,8 @@ export function goalWaiting(state: GameState): string {
   }
   if (id === 'collect5') return '🥚 The animals are busy. Collect when their bubble shows over the pen.';
   if (id === 'upgrade') return `⬆️ Tap a cottage to upgrade it once you reach level ${BUILDINGS.cottage_2.level} and have the coins.`;
+  if (id === 'order1' || id === 'orders10') return '📋 Tap the town hall for the order board. Harvest what an order asks for, then fill it there.';
+  if (id === 'merchant') return '🧳 A travelling merchant comes every few hours and parks beside the town hall. Tap his cart to trade.';
   if (PEOPLE_GOALS[id]) return '👋 Villagers move into happy homes with food in store. Give it a moment.';
   return goalBlocker(state) ?? '🎯 Keep going: this goal comes with time.';
 }

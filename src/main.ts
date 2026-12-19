@@ -6,15 +6,16 @@ import { Controls, type Point } from './input/controls';
 import { ModelLibrary } from './render/models';
 import { GameRenderer } from './render/renderer';
 import { setStressWalkers } from './sim/citizens';
-import { BUILDINGS, CROPS, TICK, type BuildingKind, type CropKind } from './sim/defs';
+import { BUILDINGS, CROPS, GOOD_INFO, TICK, type BuildingKind, type CropKind, type GoodKind } from './sim/defs';
 import { decodeBackup, deserialize, encodeBackup, serialize } from './sim/save';
 import { fastForward, step, type AwaySummary } from './sim/sim';
 import {
   TOWNHALL_X, TOWNHALL_Y, buildingAt, centreOf, collectProduce, cropStage, harvestCrop, newGame, placeBuilding,
-  placementError, plantCrop, plantError, produceReady, removeBuilding, upgradeBuilding,
+  placementError, plantCrop, plantError, produceReady, removeBuilding, sellGoods, upgradeBuilding,
   type Building, type GameState, type PlaceError,
 } from './sim/state';
 import { Guide, goalBlocker, goalTool, goalWaiting, guideStep } from './ui/guide';
+import { buyFromMerchant, discardOrder, fillOrder, merchantHere, sellToMerchant } from './sim/trade';
 import { DEFAULT_SETTINGS, Hud, type Settings, type Sharpness, type Tool } from './ui/hud';
 
 const SAVE_KEY = 'meadowmere.save.v1';
@@ -125,6 +126,21 @@ class Game {
       restore: (state) => this.restore(state),
       reset: () => this.reset(),
       goal: () => this.goalHelp(),
+      sell: (good, count) => this.sell(good, count),
+      fill: (id) => this.fill(id),
+      discard: (id) => {
+        if (discardOrder(this.state, id)) this.audio.play('remove');
+      },
+      sellToMerchant: (count) => {
+        const coins = sellToMerchant(this.state, count);
+        if (coins > 0) this.paid(coins);
+      },
+      buyFromMerchant: (id) => {
+        const price = buyFromMerchant(this.state, id);
+        if (price === null) return;
+        this.audio.play('place');
+        this.hud.toast(`🧳 Bought for ${price} 🪙. The order can be filled now.`, 'good');
+      },
       click: () => {
         this.audio.unlock();
         this.audio.play('tap');
@@ -409,18 +425,22 @@ class Game {
     if (!b || !result) return false;
     const c = centreOf(b);
     this.renderer.harvestBurst(c.x, c.y, result.crop);
-    this.float(c.x, c.y, 0.9, this.gained(food, result.coins));
+    this.float(c.x, c.y, 0.9, this.gained(food, result.crop, result.goods, result.coins));
     this.audio.play('harvest', { pitch: 1 + Math.min(run, 10) * 0.06 });
     return true;
   }
 
   /**
-   * The reward text for a harvest or collection: the food that actually went
-   * into the store (what did not fit was sold and is in the coins) and the coins.
+   * The reward text for a harvest or collection: the goods and the food that
+   * actually went into store, and the coins for whatever did not fit and was sold.
    */
-  private gained(foodBefore: number, coins: number): string {
+  private gained(foodBefore: number, good: GoodKind, goods: number, coins: number): string {
+    const parts: string[] = [];
+    if (goods > 0) parts.push(`+${goods} ${GOOD_INFO[good].emoji}`);
     const stored = Math.round(this.state.food - foodBefore);
-    return stored > 0 ? `+${stored} 🍞  +${coins} 🪙` : `+${coins} 🪙`;
+    if (stored > 0) parts.push(`+${stored} 🍞`);
+    if (coins > 0) parts.push(`+${coins} 🪙`);
+    return parts.join('  ');
   }
 
   /** Collects a pen's finished batch: eggs, wool or milk. */
@@ -430,9 +450,35 @@ class Game {
     if (!b || !result) return false;
     const c = centreOf(b);
     this.renderer.collectBurst(c.x, c.y, result.kind);
-    this.float(c.x, c.y, 1.1, this.gained(food, result.coins));
+    this.float(c.x, c.y, 1.1, this.gained(food, BUILDINGS[result.kind].produce!.good, result.goods, result.coins));
     this.audio.play('harvest', { pitch: 1 + Math.min(run, 10) * 0.06 });
     return true;
+  }
+
+  // ---- Trading ---------------------------------------------------------------
+
+  /** Coins from a sale float up over the town hall. */
+  private paid(coins: number): void {
+    const hall = this.state.buildings.find((b) => b.kind === 'townhall');
+    if (hall) {
+      const c = centreOf(hall);
+      this.float(c.x, c.y, 2.6, `+${coins} 🪙`);
+    }
+    this.audio.play('harvest', { pitch: 1.25 });
+  }
+
+  private sell(good: GoodKind, count: number): void {
+    const coins = sellGoods(this.state, good, count);
+    if (coins > 0) this.paid(coins);
+  }
+
+  /** Fills the order with this id: only the order the button showed, and only once. */
+  private fill(id: number): void {
+    const order = fillOrder(this.state, id);
+    if (!order) return;
+    this.paid(order.coins);
+    this.audio.play('quest');
+    this.hud.toast(`📋 Order filled  +${order.coins} 🪙 +${order.xp} ⭐`, 'good');
   }
 
   /** True when a finger on this building should start a harvest stroke: a ripe field or a pen with something to collect. */
@@ -601,7 +647,15 @@ class Game {
   }
 
   private tap(p: Point): void {
-    const under = buildingAt(this.state, Math.floor(p.gx), Math.floor(p.gy));
+    const gx = Math.floor(p.gx);
+    const gy = Math.floor(p.gy);
+    const cart = this.renderer.cartTile;
+    if (this.tool.type === 'none' && cart && merchantHere(this.state) && cart.x === gx && cart.y === gy) {
+      this.select(null);
+      this.hud.showMerchant();
+      return;
+    }
+    const under = buildingAt(this.state, gx, gy);
     if (this.tool.type === 'remove') {
       if (!under) return;
       // Cheap things go at once; anything costly or lived-in asks first.
@@ -614,6 +668,12 @@ class Game {
       return;
     }
     if (this.tool.type === 'seed' && under.kind !== 'field') return;
+    // The town hall is where the order board hangs.
+    if (under.kind === 'townhall' && this.tool.type === 'none') {
+      this.select(null);
+      this.hud.showOrders();
+      return;
+    }
     this.select(under);
   }
 
@@ -643,6 +703,14 @@ class Game {
         case 'quest':
           this.hud.toast(`🎯 Done: ${event.text}  +${event.reward} 🪙`, 'good');
           this.audio.play('quest');
+          break;
+        case 'merchant':
+          if (event.arrived) {
+            this.hud.toast('🧳 A travelling merchant has parked by the town hall. Tap his cart!', 'good');
+            this.audio.play('movein');
+          } else {
+            this.hud.toast('🧳 The travelling merchant has moved on', 'info');
+          }
           break;
         case 'movein':
         case 'leave': {

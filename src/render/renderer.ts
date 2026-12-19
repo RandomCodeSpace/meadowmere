@@ -9,6 +9,7 @@ import {
 } from '../sim/defs';
 import { cropStage, hash2, produceReady, smoothNoise, tileIndex, type Building, type Citizen, type GameState } from '../sim/state';
 import { citizenBody, citizenHead, modelFor } from '../sim/variants';
+import { anyOrderFillable, cartSpot, merchantHere } from '../sim/trade';
 import { Herd } from './animals';
 import { MAX_PARTICLES, Particles, Water } from './effects';
 import { GroundCover, cornerIndex, grassAt, grassColors } from './ground';
@@ -35,6 +36,11 @@ const NATURE: ReadonlySet<BuildingKind> = new Set<BuildingKind>([
 /** Where the windmill's blades attach, relative to the building centre (y is up). */
 const WINDMILL_HUB = new THREE.Vector3(0, 1.85, 0.7);
 const CITIZEN_SCALE = 1.25;
+
+/** Instance id of the merchant's cart in its pool. Buildings have ids from 1 up. */
+const CART_ID = -1;
+/** Pool of the merchant's parked cart: the geometry of the `cart` decoration, but its own draw, so the two never mix. */
+const MERCHANT_CART = 'merchant_cart';
 
 /** How long a newly placed building takes to spring up, in seconds. */
 const POP_SECONDS = 0.42;
@@ -423,6 +429,13 @@ export class GameRenderer {
   private dustColor = srgb(DUST_COLOR);
   private sparkleColor = srgb(SPARKLE_COLOR);
   private icons = new Map<string, IconLayer>();
+  private ordersIcon: IconLayer;
+  private merchantIcon: IconLayer;
+  private hall: Building | null = null;
+  /** The merchant's cart: where it stands (null while he is away), and what that was worked out from. */
+  private cart: { x: number; y: number } | null = null;
+  private cartRev = -2;
+  private cartState: GameState | null = null;
   private iconFacing = new THREE.Quaternion();
 
   private ghostMesh: THREE.Mesh;
@@ -498,6 +511,10 @@ export class GameRenderer {
       this.cropColors.set(kind, [srgb(CROP_COLORS[kind][0]), srgb(CROP_COLORS[kind][1])]);
     }
     for (const need of NEED_ORDER) this.icons.set(need, new IconLayer(this.scene, NEED_INFO[need].emoji, '#ffffff'));
+    this.ordersIcon = new IconLayer(this.scene, '📋', '#fff3c4');
+    this.merchantIcon = new IconLayer(this.scene, '🧳', '#fff3c4');
+    this.icons.set('orders', this.ordersIcon);
+    this.icons.set('merchant', this.merchantIcon);
     for (const crop of Object.values(CROPS)) this.icons.set(crop.kind, new IconLayer(this.scene, crop.emoji, '#fff3c4'));
     for (const def of Object.values(BUILDINGS)) {
       if (!def.produce) continue;
@@ -674,7 +691,7 @@ export class GameRenderer {
     let pool = this.pools.get(key);
     if (!pool) {
       const flat = key === 'field';
-      pool = new InstancePool(this.scene, this.models.get(key), SWAYING.has(key) ? this.swaying : this.material, {
+      pool = new InstancePool(this.scene, this.models.get(key === MERCHANT_CART ? 'cart' : key), SWAYING.has(key) ? this.swaying : this.material, {
         castShadow: !flat && key !== 'windmill_blades', receiveShadow: true,
       });
       this.pools.set(key, pool);
@@ -751,6 +768,7 @@ export class GameRenderer {
     this.windmills.length = 0;
     this.pens.length = 0;
     this.smokers.length = 0;
+    this.hall = null;
     let paths = 0;
     let occupied = 0;
     for (const b of state.buildings) {
@@ -764,6 +782,7 @@ export class GameRenderer {
       if (b.kind === 'windmill') this.windmills.push(b);
       if (def.produce) this.pens.push(b);
       if (CHIMNEYS[b.kind]) this.smokers.push(b);
+      if (b.kind === 'townhall') this.hall = b;
       if (def.flat) continue;
       // Trees and rocks are drawn with one of a few look-alikes, chosen by their tile.
       const key = modelFor(b.kind, b.x, b.y, state.seed);
@@ -954,6 +973,34 @@ export class GameRenderer {
     }
   }
 
+  /**
+   * Parks the merchant's cart beside the town hall while he is in the valley.
+   * Its spot is only worked out again when he comes or goes or something is
+   * built or cleared, never every frame.
+   */
+  private syncCart(state: GameState): void {
+    const rev = merchantHere(state) ? state.rev : -1;
+    if (rev === this.cartRev && state === this.cartState) return;
+    this.cartRev = rev;
+    this.cartState = state;
+    this.cart = rev === -1 ? null : cartSpot(state);
+    const pool = this.pool(MERCHANT_CART);
+    if (this.cart) {
+      tmpPosition.set(this.cart.x + 0.5, 0, this.cart.y + 0.5);
+      tmpQuaternion.identity();
+      tmpScale.set(1, 1, 1);
+      pool.add(CART_ID, tmpMatrix.compose(tmpPosition, tmpQuaternion, tmpScale));
+    } else {
+      pool.remove(CART_ID);
+    }
+    this.shadowsDirty = true;
+  }
+
+  /** The tile the merchant's cart stands on, or null while he is away. */
+  get cartTile(): { x: number; y: number } | null {
+    return this.cart;
+  }
+
   // ---- Icons ---------------------------------------------------------------
 
   private updateIcons(state: GameState, time: number): void {
@@ -990,6 +1037,19 @@ export class GameRenderer {
       // Taller homes carry the icon higher, clear of the roof.
       const top = this.models.get(home.kind).boundingBox?.max.y ?? 1.9;
       this.icons.get(worst)!.push(home.x + 1, top + 0.45 + bob, home.y + 1, size * 1.1, this.iconFacing);
+    }
+
+    // An order that can be filled right now: a board over the town hall.
+    if (this.hall && anyOrderFillable(state)) {
+      const def = BUILDINGS.townhall;
+      const top = this.models.get('townhall').boundingBox?.max.y ?? 2.5;
+      const bob = Math.sin(time * 2.6) * 0.08;
+      this.ordersIcon.push(this.hall.x + def.w / 2, top + 0.5 + bob, this.hall.y + def.h / 2, size * 1.15, this.iconFacing);
+    }
+    if (this.cart) {
+      const top = this.models.get('cart').boundingBox?.max.y ?? 0.9;
+      const bob = Math.sin(time * 2.6 + 1.7) * 0.08;
+      this.merchantIcon.push(this.cart.x + 0.5, top + 0.75 + bob, this.cart.y + 0.5, size * 1.1, this.iconFacing);
     }
     for (const layer of this.icons.values()) layer.end();
   }
@@ -1113,6 +1173,7 @@ export class GameRenderer {
   render(state: GameState, alpha: number, time: number, dt: number): void {
     this.clock = time;
     this.syncBuildings(state);
+    this.syncCart(state);
     this.syncGround(state);
     this.syncCrops(state);
     this.animatePops();

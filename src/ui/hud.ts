@@ -2,16 +2,18 @@
 // a selected building, toasts, and the settings sheets. Plain DOM over the canvas.
 
 import {
-  BUILDINGS, CATEGORIES, CROPS, CROP_ORDER, MAX_LEVEL, MOVE_IN_HAPPINESS, LEAVE_HAPPINESS, NEED_INFO, NEED_ORDER,
-  NEED_WEIGHTS, REFUND, type BuildingKind, type Category, type CropKind, type NeedKind, type ProduceDef,
+  BASE_GOODS_STORAGE, BUILDINGS, CATEGORIES, CROPS, CROP_ORDER, GOODS, GOOD_INFO, MAX_LEVEL, MOVE_IN_HAPPINESS, LEAVE_HAPPINESS, NEED_INFO,
+  NEED_ORDER, NEED_WEIGHTS, REFUND,
+  type BuildingKind, type Category, type CropKind, type GoodKind, type NeedKind, type ProduceDef,
 } from '../sim/defs';
 import { currentQuest } from '../sim/quests';
 import type { BackupResult, BackupSummary } from '../sim/save';
 import type { AwaySummary } from '../sim/sim';
 import {
-  cropProgress, cropStage, produceProgress, produceReady, refundOf, upgradeError, upgradePrice, xpForLevel,
-  type Building, type GameState, type Needs,
+  cropProgress, cropStage, goodsStored, produceProgress, produceReady, refundOf, upgradeError, upgradePrice, xpForLevel,
+  type Building, type GameState, type GoodCount, type Needs,
 } from '../sim/state';
+import { buyError, canFill, merchantHere, merchantOffer } from '../sim/trade';
 
 export type Tool =
   | { type: 'none' }
@@ -55,6 +57,15 @@ export interface HudHandlers {
   reset(): void;
   /** The goal banner was tapped: help with the current goal. */
   goal(): void;
+  /** Sells up to `count` units of a good from the storehouse at base price. */
+  sell(good: GoodKind, count: number): void;
+  /** Fills or throws away the order with this id, and only that one. */
+  fill(orderId: number): void;
+  discard(orderId: number): void;
+  /** Sells the merchant up to `count` of the good he wants. */
+  sellToMerchant(count: number): void;
+  /** Buys the merchant's bundle for the order with this id. */
+  buyFromMerchant(orderId: number): void;
   /** Any interface press, for the click sound. */
   click(): void;
 }
@@ -114,10 +125,17 @@ export function formatTime(seconds: number): string {
   return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
 }
 
-/** What one collection pays, e.g. "+12 🍞 +10 🪙". */
+/** What one collection gives, e.g. "+3 🥚 +14 🍞". */
 function payLine(p: ProduceDef): string {
-  return `${p.food > 0 ? `+${p.food} 🍞 ` : ''}+${p.coins} 🪙`;
+  return `+${p.goods} ${p.emoji}${p.food > 0 ? ` +${p.food} 🍞` : ''}`;
 }
+
+/** A list of goods, e.g. "🌾 8 · 🥕 3". */
+function goodsLine(items: readonly GoodCount[]): string {
+  return items.map((i) => `${GOOD_INFO[i.good].emoji} ${i.count}`).join(' · ');
+}
+
+type SheetKind = 'settings' | 'happiness' | 'storehouse' | 'orders' | 'merchant' | 'other';
 
 /** One line for a build card: what the animals make, how often, and what it pays. */
 function produceLine(p: ProduceDef): string {
@@ -153,6 +171,9 @@ export function welcomeBackLines(summary: AwaySummary, level?: number): string[]
   if (summary.pens > 0) lines.push(`🥚 ${summary.pens} pen${summary.pens === 1 ? ' has' : 's have'} something to collect`);
   if (summary.villagers > 0) lines.push(`👋 ${summary.villagers} new villager${summary.villagers === 1 ? '' : 's'} moved in`);
   if (summary.villagers < 0) lines.push(`😢 ${-summary.villagers} villager${summary.villagers === -1 ? '' : 's'} moved away`);
+  if (summary.orders > 0) lines.push(`📋 ${summary.orders} new order${summary.orders === 1 ? '' : 's'} at the town hall`);
+  if (summary.merchant === 'here') lines.push('🧳 A travelling merchant is parked by the town hall');
+  if (summary.merchant === 'came') lines.push('🧳 A travelling merchant came by while you were away');
   if (lines.length === 0) lines.push('All quiet. Nothing changed.');
   // Taxes stop when the food runs out, so say so when that is why there were few.
   if (summary.hungry) lines.push('🍞 The food store ran empty, so taxes stopped. Harvest to get them going.');
@@ -164,6 +185,7 @@ export class Hud {
   private food = $('#stat-food');
   private pop = $('#stat-pop');
   private happy = $('#stat-happy');
+  private goods = $('#stat-goods');
   private levelBadge = $('#level-badge');
   private xpFill = $('#xp-fill');
   private xpText = $('#xp-text');
@@ -191,11 +213,17 @@ export class Hud {
   private lastCoins = 0;
   private state: GameState | null = null;
   private stressOn = false;
-  private openSheetKind: 'settings' | 'happiness' | 'other' | null = null;
+  private openSheetKind: SheetKind | null = null;
   private sheetToken = 0;
   private backupCode = '';
   private pendingRestore: { state: GameState; summary: BackupSummary; rawCode: string } | null = null;
   private storagePersisted: boolean | null | 'loading' = 'loading';
+  /**
+   * Until this time (performance.now) the trading sheets ignore their buttons:
+   * just after one opens (the tap on the map that opened it must not also press
+   * what now lies under the finger) and just after an order goes.
+   */
+  private boardCalm = 0;
 
   constructor(private handlers: HudHandlers, private settings: Settings, private baseUrl: string) {
     this.toolbar.addEventListener('click', (e) => {
@@ -252,6 +280,10 @@ export class Hud {
       handlers.click();
       this.showHappiness();
     });
+    this.goods.addEventListener('click', () => {
+      handlers.click();
+      this.showStorehouse();
+    });
     $('#btn-settings').addEventListener('click', () => {
       handlers.click();
       this.showSettings();
@@ -289,6 +321,9 @@ export class Hud {
 
     setHtml(this.food.querySelector('b')!, `${number(state.food)}<small>/${state.storage}</small>`);
     this.food.classList.toggle('low', state.population > 0 && state.food < state.population * 3);
+    const stored = goodsStored(state);
+    setHtml(this.goods.querySelector('b')!, `${stored}<small>/${state.goodsCapacity}</small>`);
+    this.goods.classList.toggle('low', stored >= state.goodsCapacity);
     setHtml(this.pop.querySelector('b')!, `${state.population}<small>/${state.housing}</small>`);
     setText(this.happy.querySelector('.ico')!, moodEmoji(state.happiness));
     setText(this.happy.querySelector('b')!, `${Math.round(state.happiness)}%`);
@@ -314,6 +349,9 @@ export class Hud {
     this.refreshPanel(state);
     // Rewritten only when a number changed, so the close button is not replaced under a finger.
     if (this.openSheetKind === 'happiness') setHtml(this.sheetCard, this.happinessHtml(state));
+    else if (this.openSheetKind === 'storehouse') setHtml(this.sheetCard, this.storehouseHtml(state));
+    else if (this.openSheetKind === 'orders') this.refreshOrders(state);
+    else if (this.openSheetKind === 'merchant') this.refreshMerchant(state);
   }
 
   private bump(el: HTMLElement): void {
@@ -388,7 +426,7 @@ export class Hud {
         }
         const def = CROPS[tool.crop];
         how = 'Tap an empty field, or sweep across several.';
-        hint = `${def.name}: +${def.food} 🍞 and +${def.coins} 🪙 per field.`;
+        hint = `${def.name}: +${def.goods} ${def.emoji} (🪙 ${def.price} each) and +${def.food} 🍞 per field.`;
       } else {
         how = 'Tap something to clear it.';
         hint = `You get ${Math.round(REFUND * 100)}% back for what you built; wild trees and rocks just go.`;
@@ -456,7 +494,7 @@ export class Hud {
         } else if (stage === 3) {
           const c = CROPS[b.crop.kind];
           body = `<p>${c.emoji} ${c.name} are ready to harvest.</p>`;
-          actions = `<button class="btn" data-act="harvest">Harvest +${Math.round(c.food * (1 + state.harvestBonus))} 🍞 +${c.coins} 🪙</button>`;
+          actions = `<button class="btn" data-act="harvest">Harvest +${c.goods} ${c.emoji} +${Math.round(c.food * (1 + state.harvestBonus))} 🍞</button>`;
         } else {
           const c = CROPS[b.crop.kind];
           body = `<p>${c.emoji} ${c.name} growing. <span data-dyn="left"></span></p><div class="bar green" style="margin-bottom:10px"><i data-dyn="growth"></i></div>`;
@@ -478,6 +516,7 @@ export class Hud {
         if (def.waterRadius) facts.push(`💧 Water within ${def.waterRadius} tiles`);
         if (def.marketRadius) facts.push(`🛒 Shopping within ${def.marketRadius} tiles`);
         if (def.storage) facts.push(`🍞 +${def.storage} storage`);
+        if (def.goodsStorage) facts.push(`📦 +${def.goodsStorage} goods`);
         if (def.harvestBonus) facts.push(`🌾 +${Math.round(def.harvestBonus * 100)}% harvests`);
         if (def.beauty) facts.push(`🌳 Comfort +${def.beauty} within ${def.beautyRadius} tiles`);
         body = `<p>${def.desc}</p>${facts.length ? `<div class="facts">${facts.map((f) => `<span class="fact">${f}</span>`).join('')}</div>` : ''}`;
@@ -563,7 +602,7 @@ export class Hud {
 
   // ---- Sheets --------------------------------------------------------------------
 
-  private openSheet(html: string, kind: 'settings' | 'happiness' | 'other'): void {
+  private openSheet(html: string, kind: SheetKind): void {
     this.sheetToken++;
     this.pendingRestore = null;
     this.openSheetKind = kind;
@@ -727,6 +766,122 @@ export class Hud {
     if (this.state) this.openSheet(this.happinessHtml(this.state), 'happiness');
   }
 
+  // ---- Trading sheets -------------------------------------------------------------
+
+  private storehouseHtml(state: GameState): string {
+    const stored = goodsStored(state);
+    const rows = GOODS.filter((g) => state.goods[g.kind] > 0).map((g) => {
+      const n = state.goods[g.kind];
+      return `<div class="row good-row"><span>${g.emoji} ${g.name} <b class="count">×${n}</b><small>🪙 ${g.price} each</small></span>`
+        + `<span class="good-actions"><button class="btn plain" data-act="sell" data-good="${g.kind}" data-count="1">Sell 1</button>`
+        + `<button class="btn" data-act="sell" data-good="${g.kind}" data-count="${n}">Sell all · 🪙 ${number(n * g.price)}</button></span></div>`;
+    }).join('');
+    return `<button class="close" data-act="close" aria-label="Close">✕</button>`
+      + `<h2>📦 Storehouse ${stored}/${state.goodsCapacity}</h2>`
+      + `<p>Harvests and animals fill it. Whatever does not fit is sold at these prices. Orders at the town hall pay more${state.goodsCapacity > BASE_GOODS_STORAGE ? '' : `; each barn holds ${BUILDINGS.barn.goodsStorage} more`}.</p>`
+      + (rows || '<p class="empty-note">Empty. Harvest a field or collect from your animals.</p>')
+      + `<div class="sheet-actions"><button class="btn plain" data-act="show-orders">📋 Order board</button>`
+      + (merchantHere(state) ? `<button class="btn plain" data-act="show-merchant">🧳 Merchant</button>` : '')
+      + `</div>`;
+  }
+
+  showStorehouse(): void {
+    this.boardCalm = performance.now() + 400;
+    if (this.state) this.openSheet(this.storehouseHtml(this.state), 'storehouse');
+  }
+
+  /** One wanted good with how many the player has, marked when there are enough. */
+  private wantHtml(state: GameState, item: GoodCount): string {
+    const have = state.goods[item.good];
+    const g = GOOD_INFO[item.good];
+    return `<span class="want${have >= item.count ? ' ok' : ''}">${g.emoji} ${item.count} <small>${g.name.toLowerCase()} · have ${have}</small></span>`;
+  }
+
+  private ordersHtml(state: GameState): string {
+    const cards = state.orders.map((slot, i) => {
+      const order = slot.order;
+      if (!order) return `<div class="order empty">New order in <span data-dyn="slot-${i}"></span></div>`;
+      const ready = canFill(state, order);
+      return `<div class="order${ready ? ' ready' : ''}">`
+        + `<div class="wants">${order.items.map((item) => this.wantHtml(state, item)).join('')}</div>`
+        + `<div class="order-foot"><span class="reward">+${number(order.coins)} 🪙 +${order.xp} ⭐</span>`
+        + `<button class="btn plain small" data-act="discard" data-order="${order.id}">Throw away</button>`
+        + `<button class="btn" data-act="fill" data-order="${order.id}"${ready ? '' : ' disabled'}>Fill</button></div></div>`;
+    }).join('');
+    const merchant = merchantHere(state)
+      ? `<button class="btn plain" data-act="show-merchant">🧳 The merchant is here</button>`
+      : '';
+    return `<button class="close" data-act="close" aria-label="Close">✕</button>`
+      + `<h2>📋 Order board</h2>`
+      + `<p>Bring what an order asks for and it pays far more than the storehouse. A thrown-away order is replaced after a while.</p>`
+      + `<div class="orders">${cards}</div>`
+      + `<div class="sheet-actions"><button class="btn plain" data-act="show-storehouse">📦 Storehouse</button>${merchant}</div>`;
+  }
+
+  private refreshOrders(state: GameState): void {
+    setHtml(this.sheetCard, this.ordersHtml(state));
+    // Countdowns tick in place, so the buttons are not replaced every second.
+    state.orders.forEach((slot, i) => {
+      const el = this.sheetCard.querySelector(`[data-dyn="slot-${i}"]`);
+      if (el && !slot.order) setText(el, formatTime(slot.readyAt - state.time));
+    });
+  }
+
+  showOrders(): void {
+    if (!this.state) return;
+    this.boardCalm = performance.now() + 400;
+    this.openSheet('', 'orders');
+    this.refreshOrders(this.state);
+  }
+
+  private merchantHtml(state: GameState): string {
+    const close = `<button class="close" data-act="close" aria-label="Close">✕</button><h2>🧳 Travelling merchant</h2>`;
+    if (!merchantHere(state)) {
+      return `${close}<p>The merchant has moved on. He comes by every few hours and parks his cart beside the town hall.</p>`
+        + `<div class="sheet-actions"><button class="btn" data-act="close">Back to the village</button></div>`;
+    }
+    const m = state.merchant;
+    let buys: string;
+    if (m.want && m.wantLeft > 0) {
+      const g = GOOD_INFO[m.want];
+      const have = state.goods[m.want];
+      const most = Math.min(have, m.wantLeft);
+      buys = `<p>He pays <b>🪙 ${m.wantPrice}</b> for each ${g.emoji} ${g.name.toLowerCase().replace(/s$/, '')} (the storehouse pays ${g.price}), up to ${m.wantLeft} more. You have ${have}.</p>`
+        + `<div class="sheet-actions"><button class="btn plain" data-act="merchant-sell" data-count="1"${have > 0 ? '' : ' disabled'}>Sell 1</button>`
+        + `<button class="btn" data-act="merchant-sell" data-count="${most}"${most > 0 ? '' : ' disabled'}>Sell ${most} · 🪙 ${number(most * m.wantPrice)}</button></div>`;
+    } else {
+      buys = '<p>He has bought all he wanted this time.</p>';
+    }
+    const offer = merchantOffer(state);
+    let sells: string;
+    if (offer) {
+      const error = buyError(state, offer.orderId);
+      const note = error === 'coins' ? 'Not enough coins.' : error === 'space' ? 'No room in the storehouse.' : '';
+      sells = `<p>Everything still missing from one of your orders: <b>${goodsLine(offer.items)}</b> for 🪙 ${number(offer.price)}.${note ? ` ${note}` : ''}</p>`
+        + `<div class="sheet-actions"><button class="btn" data-act="merchant-buy" data-order="${offer.orderId}"${error ? ' disabled' : ''}>Buy · 🪙 ${number(offer.price)}</button></div>`;
+    } else {
+      sells = m.sold
+        ? '<p>He has sold you all he will this visit.</p>'
+        : '<p>He sells what is missing from an order that is nearly complete. Gather most of one and come back.</p>';
+    }
+    return `${close}<p>Parked by the town hall for another <span data-dyn="merchant-left"></span>.</p>`
+      + `<h3>He buys</h3>${buys}<h3>He sells</h3>${sells}`
+      + `<div class="sheet-actions"><button class="btn plain" data-act="show-orders">📋 Order board</button></div>`;
+  }
+
+  private refreshMerchant(state: GameState): void {
+    setHtml(this.sheetCard, this.merchantHtml(state));
+    const left = this.sheetCard.querySelector('[data-dyn="merchant-left"]');
+    if (left) setText(left, formatTime(state.merchant.leavesAt - state.time));
+  }
+
+  showMerchant(): void {
+    if (!this.state) return;
+    this.boardCalm = performance.now() + 400;
+    this.openSheet('', 'merchant');
+    this.refreshMerchant(this.state);
+  }
+
   showWelcomeBack(summary: AwaySummary): void {
     const lines = welcomeBackLines(summary, this.state?.level);
     this.openSheet(`<h2>Welcome back</h2><p>While you were away (${formatTime(summary.seconds)}):</p>`
@@ -848,6 +1003,43 @@ export class Hud {
       case 'reset-confirm':
         this.closeSheet();
         this.handlers.reset();
+        return;
+      case 'sell':
+        if (performance.now() < this.boardCalm) return;
+        this.handlers.sell(target.dataset.good as GoodKind, Number(target.dataset.count));
+        if (this.state) this.update(this.state);
+        return;
+      case 'fill':
+      case 'discard': {
+        // The board closes up under the finger once an order goes; a quick second
+        // tap must not land on the next order's button.
+        const now = performance.now();
+        if (now < this.boardCalm) return;
+        this.boardCalm = now + 400;
+        const id = Number(target.dataset.order);
+        if (target.dataset.act === 'fill') this.handlers.fill(id);
+        else this.handlers.discard(id);
+        if (this.state) this.update(this.state);
+        return;
+      }
+      case 'merchant-sell':
+        if (performance.now() < this.boardCalm) return;
+        this.handlers.sellToMerchant(Number(target.dataset.count));
+        if (this.state) this.update(this.state);
+        return;
+      case 'merchant-buy':
+        if (performance.now() < this.boardCalm) return;
+        this.handlers.buyFromMerchant(Number(target.dataset.order));
+        if (this.state) this.update(this.state);
+        return;
+      case 'show-orders':
+        this.showOrders();
+        return;
+      case 'show-merchant':
+        this.showMerchant();
+        return;
+      case 'show-storehouse':
+        this.showStorehouse();
         return;
     }
     this.perf.hidden = !this.settings.perf;
