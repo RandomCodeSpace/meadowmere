@@ -11,6 +11,9 @@ on the device and saves to local storage.
 - `pnpm test:e2e` plays the production build in Playwright's WebKit with an iPhone profile
   (build, plant, harvest, reload, offline start) and fails on any console error. Run
   `pnpm exec playwright install webkit` once per machine. It serves on port 4174.
+- `pnpm balance` runs the balance bot (`tools/balance/`): scripted players play the real rules
+  for simulated hours and report pacing, e.g. `pnpm balance -- --hours 2 --seeds 101`. Use it to
+  put numbers behind any change to `src/sim/defs.ts` or to the rules.
 - GitHub Actions (`.github/workflows/ci.yml`) runs the tests, the build and the browser tests on
   every pull request and on pushes to `main`. Nothing is deployed.
 - Models: `/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python art/build_buildings.py`
