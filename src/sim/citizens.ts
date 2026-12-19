@@ -12,7 +12,8 @@ const SPEED_ROAD = 1.6;
 const PATHS_PER_STEP = 6;
 
 export const VISITABLE: ReadonlySet<BuildingKind> = new Set<BuildingKind>([
-  'townhall', 'well', 'market', 'barn', 'windmill', 'tavern', 'fountain', 'garden', 'field', 'cottage',
+  'townhall', 'well', 'market', 'barn', 'windmill', 'tavern', 'fountain', 'garden', 'field',
+  'cottage', 'cottage_2', 'cottage_3', 'bench', 'statue',
 ]);
 
 let budget = 0;

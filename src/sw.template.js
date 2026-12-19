@@ -9,13 +9,21 @@ const ASSETS = "__ASSETS__";
 const CACHE = `meadowmere-${VERSION}`;
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(ASSETS)));
+  // 'reload' skips the browser's own HTTP cache, which could otherwise hand
+  // back the previous version's page and leave this copy pointing at files
+  // that no longer exist.
+  event.waitUntil(
+    caches.open(CACHE).then((cache) => cache.addAll(ASSETS.map((url) => new Request(url, { cache: 'reload' })))),
+  );
 });
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((key) => key !== CACHE).map((key) => caches.delete(key))))
+      // Only this game's old copies: other sites on the same address keep theirs.
+      .then((keys) => Promise.all(
+        keys.filter((key) => key.startsWith('meadowmere-') && key !== CACHE).map((key) => caches.delete(key)),
+      ))
       .then(() => self.clients.claim()),
   );
 });

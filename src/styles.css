@@ -309,6 +309,7 @@ button {
 
 .floater {
   position: absolute;
+  /* Moved with transform, which the phone animates without re-laying-out the page. */
   transform: translate(-50%, -50%);
   font-weight: 900;
   font-size: 17px;
@@ -319,9 +320,9 @@ button {
 }
 
 @keyframes float-up {
-  0% { opacity: 0; margin-top: 6px; }
+  0% { opacity: 0; transform: translate(-50%, calc(-50% + 6px)); }
   15% { opacity: 1; }
-  100% { opacity: 0; margin-top: -58px; }
+  100% { opacity: 0; transform: translate(-50%, calc(-50% - 58px)); }
 }
 
 /* ---- Bottom: toolbar, palette, selection panel -------------------------- */
@@ -801,5 +802,103 @@ a.link {
   #top {
     right: auto;
     width: 520px;
+  }
+}
+
+/* ---- Phone held sideways ---------------------------------------------------
+   Height is the scarce direction, so the tools move to the right edge and the
+   build menu and building details become a column beside them. The map keeps
+   the whole height on the left. */
+
+@media (orientation: landscape) and (max-height: 540px) {
+  #top {
+    right: calc(var(--safe-right) + 8px);
+    width: auto;
+  }
+
+  #progress {
+    right: auto;
+    max-width: 46vw;
+  }
+
+  #bottom {
+    top: 0;
+    left: auto;
+    flex-direction: row;
+    align-items: flex-end;
+    justify-content: flex-end;
+    padding: calc(var(--safe-top) + 50px) calc(var(--safe-right) + 8px) calc(var(--safe-bottom) + 8px) 0;
+  }
+
+  #toolbar {
+    flex-direction: column;
+    align-self: center;
+  }
+
+  #toolbar button {
+    width: 68px;
+    height: 54px;
+  }
+
+  #palette,
+  #panel {
+    width: 236px;
+    max-height: 100%;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+    scrollbar-width: none;
+  }
+
+  #palette::-webkit-scrollbar,
+  #panel::-webkit-scrollbar {
+    display: none;
+  }
+
+  #palette:not([hidden]) {
+    display: flex;
+    flex-direction: column;
+  }
+
+  #tabs {
+    flex-wrap: wrap;
+  }
+
+  #tabs button {
+    flex: 1 1 40%;
+    height: 28px;
+  }
+
+  #cards {
+    flex: 1;
+    flex-wrap: wrap;
+    align-content: flex-start;
+    min-height: 96px;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+  }
+
+  .card {
+    width: calc(50% - 4px);
+  }
+
+  .card img,
+  .card .glyph {
+    width: 54px;
+    height: 54px;
+  }
+
+  .hint {
+    font-size: 12px;
+  }
+
+  #panel {
+    padding: 10px 12px;
+  }
+
+  .needs {
+    gap: 3px 6px;
   }
 }

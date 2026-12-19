@@ -7,7 +7,8 @@ import { deserialize, serialize } from '../src/sim/save';
 import { fastForward, happinessTarget, recompute, step } from '../src/sim/sim';
 import {
   TOWNHALL_X, TOWNHALL_Y, buildingAt, cropStage, emptyState, harvestCrop, insertBuilding, newGame,
-  placeBuilding, placementError, plantCrop, removeBuilding, tileIndex, type GameState,
+  placeBuilding, placementError, plantCrop, removeBuilding, tileIndex, upgradeBuilding, upgradeError, upgradePrice,
+  type GameState,
 } from '../src/sim/state';
 
 const SEED = 1234;
@@ -30,7 +31,8 @@ describe('new game', () => {
   it('starts with a town hall, wild trees, water, and a clearing to build in', () => {
     const state = newGame(SEED);
     expect(state.buildings.filter((b) => b.kind === 'townhall')).toHaveLength(1);
-    const trees = state.buildings.filter((b) => b.kind === 'tree_oak' || b.kind === 'tree_pine').length;
+    const trees = state.buildings.filter((b) => b.kind.startsWith('tree_')).length;
+    expect(state.buildings.some((b) => b.kind === 'tree_birch')).toBe(true);
     expect(trees).toBeGreaterThan(80);
     expect(trees).toBeLessThan(500);
     expect(state.water.reduce((n, w) => n + w, 0)).toBeGreaterThan(40);
@@ -82,6 +84,70 @@ describe('placing and removing', () => {
     const hall = state.buildings.find((b) => b.kind === 'townhall')!;
     expect(removeBuilding(state, hall.id)).toBeNull();
     expect(state.byId.has(hall.id)).toBe(true);
+  });
+});
+
+describe('improving homes', () => {
+  it('turns a cottage into a bigger home in place, keeping its villagers', () => {
+    const state = newGame(SEED);
+    state.coins = 5000;
+    state.food = 150;
+    const cottage = placeBuilding(state, 'cottage', ...spot(4, 0))!;
+    placeBuilding(state, 'well', ...spot(6, 1));
+    run(state, 120);
+    const residents = cottage.residents;
+    expect(residents).toBeGreaterThan(0);
+
+    // Locked until the level is reached.
+    expect(state.level).toBeLessThan(BUILDINGS.cottage_2.level);
+    expect(upgradeError(state, cottage)).toBe('level');
+    expect(upgradeBuilding(state, cottage.id)).toBeNull();
+
+    state.level = BUILDINGS.cottage_2.level;
+    const price = upgradePrice('cottage')!;
+    expect(price).toBe(BUILDINGS.cottage_2.cost - BUILDINGS.cottage.cost);
+    const coins = state.coins;
+    const rev = state.rev;
+    expect(upgradeBuilding(state, cottage.id)).toBe(price);
+    expect(state.coins).toBe(coins - price);
+    expect(cottage.kind).toBe('cottage_2');
+    expect(cottage.residents).toBe(residents);
+    expect(state.housing).toBe(BUILDINGS.cottage_2.housing);
+    expect(state.rev).toBeGreaterThan(rev);
+    expect(state.stats.upgraded).toBe(1);
+    expect(buildingAt(state, cottage.x + 1, cottage.y + 1)).toBe(cottage);
+
+    // More villagers move into the extra room.
+    run(state, 120);
+    expect(cottage.residents).toBeGreaterThan(residents);
+    expect(state.citizens.filter((c) => c.home === cottage.id)).toHaveLength(cottage.residents);
+  });
+
+  it('stops at the top, refuses without coins, refunds half the full value, and survives a save', () => {
+    const state = newGame(SEED);
+    state.level = 10;
+    state.coins = BUILDINGS.cottage.cost + upgradePrice('cottage')!;
+    const cottage = placeBuilding(state, 'cottage', ...spot(4, 0))!;
+    expect(upgradeBuilding(state, cottage.id)).not.toBeNull();
+    expect(upgradeError(state, cottage)).toBe('coins');
+    state.coins = 5000;
+    expect(upgradeBuilding(state, cottage.id)).not.toBeNull();
+    expect(cottage.kind).toBe('cottage_3');
+    expect(upgradeError(state, cottage)).toBe('top');
+    expect(upgradePrice('cottage_3')).toBeNull();
+
+    const loaded = deserialize(JSON.parse(JSON.stringify(serialize(state, 1))))!;
+    expect(loaded.byId.get(cottage.id)!.kind).toBe('cottage_3');
+    expect(loaded.housing).toBe(BUILDINGS.cottage_3.housing);
+    expect(loaded.stats.upgraded).toBe(2);
+
+    expect(removeBuilding(state, cottage.id)).toBe(Math.floor(BUILDINGS.cottage_3.cost / 2));
+  });
+
+  it('only the first size can be built directly', () => {
+    expect(BUILDINGS.cottage.category).toBe('homes');
+    expect(BUILDINGS.cottage_2.category).toBeNull();
+    expect(BUILDINGS.cottage_3.category).toBeNull();
   });
 });
 
@@ -181,6 +247,29 @@ describe('crops', () => {
     expect(state.coins).toBe(coins + result.coins);
   });
 
+  it('counts a windmill or barn built a moment before the harvest', () => {
+    const state = newGame(SEED);
+    state.coins = 5000;
+    state.level = 5;
+    const field = placeBuilding(state, 'field', ...spot(4, 0))!;
+    plantCrop(state, field.id, 'wheat');
+    run(state, 31);
+    placeBuilding(state, 'windmill', ...spot(4, 3));
+    // No simulation step in between: the bonus must already apply.
+    const result = harvestCrop(state, field.id)!;
+    expect(result.food).toBe(Math.round(CROPS.wheat.food * 1.25));
+
+    const barn = placeBuilding(state, 'barn', ...spot(7, 0))!;
+    expect(state.storage).toBe(BASE_STORAGE + BUILDINGS.barn.storage!);
+    state.food = state.storage;
+    const coins = state.coins;
+    const refund = removeBuilding(state, barn.id)!;
+    expect(state.storage).toBe(BASE_STORAGE);
+    // What no longer fits is sold rather than left over the limit.
+    expect(state.food).toBe(BASE_STORAGE);
+    expect(state.coins).toBeGreaterThan(coins + refund);
+  });
+
   it('locks crops behind levels', () => {
     const state = newGame(SEED);
     const field = placeBuilding(state, 'field', ...spot(4, 0))!;
@@ -202,8 +291,41 @@ describe('time away', () => {
     expect(state.time - before).toBeCloseTo(MAX_OFFLINE_SECONDS, 3);
     expect(summary.ripe).toBe(1);
     expect(summary.coins).toBeGreaterThan(0);
-    expect(state.events).toHaveLength(0);
     expect(state.food).toBeGreaterThanOrEqual(0);
+  });
+
+  it('keeps goals and level-ups to announce, drops comings and goings, and counts taxes apart from rewards', () => {
+    const state = newGame(SEED);
+    placeBuilding(state, 'cottage', ...spot(4, 0));
+    placeBuilding(state, 'well', ...spot(6, 1));
+    const field = placeBuilding(state, 'field', ...spot(4, 3))!;
+    plantCrop(state, field.id, 'wheat');
+    run(state, 31);
+    harvestCrop(state, field.id);
+    run(state, 1.1);
+    // The next goal is "Welcome 4 villagers"; put the player just short of a level.
+    expect(QUESTS[state.quest]!.text).toBe('Welcome 4 villagers');
+    state.level = 2;
+    state.xp = 55;
+    state.events.length = 0;
+    const coins = state.coins;
+
+    const summary = fastForward(state, 120);
+    expect(summary.goals).toBeGreaterThanOrEqual(1);
+    expect(summary.goalCoins).toBeGreaterThanOrEqual(80);
+    expect(summary.levels).toBe(state.level - 2);
+    expect(summary.levels).toBeGreaterThanOrEqual(1);
+    expect(summary.coins).toBe(state.coins - coins - summary.goalCoins);
+    expect(state.events.filter((e) => e.type === 'quest')).toHaveLength(summary.goals);
+    expect(state.events.some((e) => e.type === 'levelup')).toBe(true);
+    expect(state.events.some((e) => e.type === 'movein' || e.type === 'leave')).toBe(false);
+  });
+
+  it('treats a nonsense duration as no time at all', () => {
+    const state = newGame(SEED);
+    const summary = fastForward(state, Number.NaN);
+    expect(summary.seconds).toBe(0);
+    expect(state.time).toBe(0);
   });
 });
 
@@ -230,6 +352,28 @@ describe('save and load', () => {
     // New ids must not collide with loaded ones.
     const added = insertBuilding(loaded, 'well', 2, 2);
     expect(state.byId.has(added.id)).toBe(false);
+  });
+
+  it('restores happiness and needs at once, without disturbing the random sequence', () => {
+    const state = newGame(SEED);
+    state.coins = 5000;
+    state.level = 5;
+    state.food = 150;
+    const cottage = placeBuilding(state, 'cottage', ...spot(4, 0))!;
+    placeBuilding(state, 'well', ...spot(6, 1));
+    placeBuilding(state, 'market', ...spot(4, 3));
+    placeBuilding(state, 'garden', ...spot(6, -2));
+    run(state, 120);
+    expect(state.population).toBeGreaterThan(0);
+
+    const loaded = deserialize(JSON.parse(JSON.stringify(serialize(state, 1000))))!;
+    const home = loaded.byId.get(cottage.id)!;
+    expect(loaded.happiness).toBeCloseTo(state.happiness, 0);
+    expect(home.needs.food).toBe(cottage.needs.food);
+    expect(home.needs.jobs).toBe(cottage.needs.jobs);
+    expect(home.needs.water).toBe(1);
+    expect(loaded.rng).toBe(state.rng);
+    expect(loaded.storage).toBe(state.storage);
   });
 
   it('rejects data it does not understand', () => {
@@ -318,6 +462,16 @@ describe('goals', () => {
     expect(state.quest).toBe(1);
     expect(state.coins).toBe(coins + QUESTS[0]!.reward);
     expect(state.events.some((e) => e.type === 'quest')).toBe(true);
+  });
+
+  it('counts only planted fields as growing', () => {
+    const state = newGame(SEED);
+    state.coins = 5000;
+    state.quest = QUESTS.findIndex((q) => q.text === 'Have 4 fields growing');
+    const fields = [[4, 4], [6, 4], [4, 6], [6, 6]].map(([dx, dy]) => placeBuilding(state, 'field', ...spot(dx!, dy!))!);
+    expect(QUESTS[state.quest]!.progress(state)).toEqual([0, 4]);
+    for (const field of fields) plantCrop(state, field.id, 'wheat');
+    expect(QUESTS[state.quest]!.progress(state)).toEqual([4, 4]);
   });
 
   it('levels up from experience', () => {

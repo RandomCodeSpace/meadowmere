@@ -11,7 +11,7 @@ import { deserialize, serialize } from './sim/save';
 import { fastForward, step, type AwaySummary } from './sim/sim';
 import {
   TOWNHALL_X, TOWNHALL_Y, buildingAt, centreOf, cropStage, harvestCrop, newGame, placeBuilding,
-  placementError, plantCrop, plantError, removeBuilding,
+  placementError, plantCrop, plantError, removeBuilding, upgradeBuilding,
   type Building, type GameState, type PlaceError,
 } from './sim/state';
 import { DEFAULT_SETTINGS, Hud, type Settings, type Sharpness, type Tool } from './ui/hud';
@@ -29,10 +29,19 @@ const PLACE_MESSAGES: Record<PlaceError, string> = {
   level: 'Not unlocked yet',
 };
 
-type Stroke =
+/**
+ * A finger dragging across the map to do something. Nothing happens until it
+ * has `begun`: the finger moved a little, or lifted again as a tap. That way
+ * the first finger of a two-finger pinch never places, plants or picks anything.
+ */
+type Stroke = { start: Point; begun: boolean } & (
   | { type: 'build'; kind: BuildingKind; origin: { x: number; y: number }; last: string; placed: number; warned: boolean }
   | { type: 'seed'; crop: CropKind; count: number; warned: boolean }
-  | { type: 'harvest'; count: number };
+  | { type: 'harvest'; count: number }
+);
+
+/** How far (CSS pixels) a finger moves before a drag starts acting. */
+const STROKE_SLOP = 8;
 
 function readJson(key: string): unknown {
   try {
@@ -67,6 +76,8 @@ class Game {
   private lastHud = 0;
   private lastSave = performance.now();
   private hiddenAt = 0;
+  /** True while the phone has taken the graphics memory away. */
+  private contextLost = false;
 
   private frames: number[] = [];
   private perfSince = performance.now();
@@ -80,6 +91,8 @@ class Game {
     if (loaded) {
       this.state = loaded;
       away = fastForward(loaded, (Date.now() - (saved?.savedAt ?? Date.now())) / 1000);
+      // The welcome-back sheet lists goals and levels; do not announce them twice.
+      if (away.seconds > 120) loaded.events.length = 0;
     } else {
       this.state = newGame((Math.random() * 0x7fffffff) | 0);
     }
@@ -92,6 +105,7 @@ class Game {
         if (this.plant(this.state.byId.get(id) ?? null, crop, 0)) this.setTool({ type: 'seed', crop });
       },
       remove: (id) => this.remove(this.state.byId.get(id) ?? null),
+      upgrade: (id) => this.upgrade(this.state.byId.get(id) ?? null),
       settings: (settings) => this.applySettings(settings),
       stress: (on) => setStressWalkers(this.state, on ? STRESS_WALKERS : 0),
       reset: () => this.reset(),
@@ -121,6 +135,7 @@ class Game {
     canvas.addEventListener('webglcontextlost', (e) => {
       e.preventDefault();
       this.save();
+      this.contextLost = true;
     });
     // The graphics memory was taken away (common after a long time in the
     // background on iOS). Reloading from the save is the reliable way back.
@@ -143,6 +158,7 @@ class Game {
 
   private resize(): void {
     this.renderer.resize(this.canvas.clientWidth, this.canvas.clientHeight);
+    this.controls.resize();
   }
 
   private centreOnTown(): void {
@@ -161,6 +177,7 @@ class Game {
   private reset(): void {
     this.state = newGame((Math.random() * 0x7fffffff) | 0);
     this.stroke = null;
+    this.hud.reset();
     this.setTool({ type: 'none' });
     this.select(null);
     this.centreOnTown();
@@ -175,10 +192,20 @@ class Game {
       this.hiddenAt = Date.now();
       return;
     }
+    // The graphics never came back while the game was hidden: start again from the save.
+    if (this.contextLost) {
+      location.reload();
+      return;
+    }
     const away = this.hiddenAt ? (Date.now() - this.hiddenAt) / 1000 : 0;
     if (away > 3) {
       const summary = fastForward(this.state, away);
-      if (away > 120) this.hud.showWelcomeBack(summary);
+      if (away > 120) {
+        this.hud.update(this.state);
+        this.hud.showWelcomeBack(summary);
+        // The sheet lists goals and levels; do not announce them twice.
+        this.state.events.length = 0;
+      }
     }
     this.lastFrame = performance.now();
     this.accumulator = 0;
@@ -247,10 +274,9 @@ class Game {
     const built = placeBuilding(this.state, kind, x, y)!;
     const def = BUILDINGS[kind];
     this.audio.play('place', { pitch: 1 + Math.min(run, 8) * 0.04 });
-    if (def.cost >= 50) {
-      const c = centreOf(built);
-      this.float(c.x, c.y, 1.4, `−${def.cost} 🪙`);
-    }
+    const c = centreOf(built);
+    if (!def.flat) this.renderer.dustBurst(c.x, c.y, def.w, def.h);
+    if (def.cost >= 50) this.float(c.x, c.y, 1.4, `−${def.cost} 🪙`);
     return null;
   }
 
@@ -258,6 +284,7 @@ class Game {
     const result = b ? harvestCrop(this.state, b.id) : null;
     if (!b || !result) return false;
     const c = centreOf(b);
+    this.renderer.harvestBurst(c.x, c.y, result.crop);
     this.float(c.x, c.y, 0.9, `+${result.food} 🍞  +${result.coins} 🪙`);
     this.audio.play('harvest', { pitch: 1 + Math.min(run, 10) * 0.06 });
     return true;
@@ -277,6 +304,17 @@ class Game {
     return true;
   }
 
+  private upgrade(b: Building | null): void {
+    const price = b ? upgradeBuilding(this.state, b.id) : null;
+    if (!b || price === null) return;
+    const def = BUILDINGS[b.kind];
+    const c = centreOf(b);
+    this.audio.play('place', { pitch: 1.2 });
+    this.renderer.dustBurst(c.x, c.y, def.w, def.h);
+    this.float(c.x, c.y, 1.6, `−${price} 🪙`);
+    this.hud.toast(`⬆️ ${def.name}: room for ${def.housing} villagers`, 'good');
+  }
+
   private remove(b: Building | null): void {
     if (!b) return;
     const c = centreOf(b);
@@ -286,6 +324,8 @@ class Game {
       return;
     }
     this.audio.play('remove');
+    const def = BUILDINGS[b.kind];
+    if (!def.flat) this.renderer.dustBurst(c.x, c.y, def.w, def.h);
     if (refund > 0) this.float(c.x, c.y, 0.8, `+${refund} 🪙`);
     if (this.selected === b) this.select(null);
   }
@@ -302,22 +342,30 @@ class Game {
 
     if (tool.type === 'build') {
       const origin = this.anchor(tool.kind, p);
-      this.stroke = { type: 'build', kind: tool.kind, origin, last: '', placed: 0, warned: false };
-      if (BUILDINGS[tool.kind].paint) this.paint(p);
-      else this.ghost(tool.kind, origin);
+      this.stroke = { type: 'build', kind: tool.kind, origin, last: '', placed: 0, warned: false, start: p, begun: false };
+      this.ghost(tool.kind, origin);
       return true;
     }
     if (tool.type === 'seed' && under?.kind === 'field' && !under.crop) {
-      this.stroke = { type: 'seed', crop: tool.crop, count: 0, warned: false };
-      this.sow(under);
+      this.stroke = { type: 'seed', crop: tool.crop, count: 0, warned: false, start: p, begun: false };
       return true;
     }
     if (tool.type === 'none' && under?.kind === 'field' && cropStage(this.state, under) === 3) {
-      this.stroke = { type: 'harvest', count: 0 };
-      if (this.harvest(under, 0)) this.stroke.count++;
+      this.stroke = { type: 'harvest', count: 0, start: p, begun: false };
       return true;
     }
     return false;
+  }
+
+  /** Does the stroke's job at one point: paint a piece, sow a field, or harvest one. */
+  private act(stroke: Stroke, p: Point): void {
+    if (stroke.type === 'build') {
+      this.paint(p);
+      return;
+    }
+    const under = buildingAt(this.state, Math.floor(p.gx), Math.floor(p.gy));
+    if (stroke.type === 'seed') this.sow(under);
+    else if (under?.kind === 'field' && this.harvest(under, stroke.count)) stroke.count++;
   }
 
   /** Places paintable pieces (paths, fields, trees) under a dragging finger. */
@@ -353,24 +401,32 @@ class Game {
   private strokeMove(p: Point): void {
     const stroke = this.stroke;
     if (!stroke) return;
-    if (stroke.type === 'build') {
-      if (BUILDINGS[stroke.kind].paint) this.paint(p);
-      else this.ghost(stroke.kind, this.anchor(stroke.kind, p));
+    if (stroke.type === 'build' && !BUILDINGS[stroke.kind].paint) {
+      this.ghost(stroke.kind, this.anchor(stroke.kind, p));
       return;
     }
-    const under = buildingAt(this.state, Math.floor(p.gx), Math.floor(p.gy));
-    if (stroke.type === 'seed') this.sow(under);
-    else if (under?.kind === 'field' && this.harvest(under, stroke.count)) stroke.count++;
+    if (!stroke.begun) {
+      if (Math.hypot(p.sx - stroke.start.sx, p.sy - stroke.start.sy) < STROKE_SLOP) return;
+      stroke.begun = true;
+      this.act(stroke, stroke.start);
+    }
+    this.act(stroke, p);
   }
 
   private strokeEnd(p: Point, cancelled: boolean): void {
     const stroke = this.stroke;
+    if (stroke && !cancelled) {
+      if (stroke.type === 'build' && !BUILDINGS[stroke.kind].paint) {
+        const at = this.anchor(stroke.kind, p);
+        const error = this.build(stroke.kind, at.x, at.y, 0);
+        if (error) this.refuse(error, stroke.kind);
+      } else if (!stroke.begun) {
+        // Pressed and let go without dragging: a tap acts on that one spot.
+        this.act(stroke, stroke.start);
+      }
+    }
     this.stroke = null;
     this.renderer.setGhost(null);
-    if (!stroke || cancelled || stroke.type !== 'build' || BUILDINGS[stroke.kind].paint) return;
-    const at = this.anchor(stroke.kind, p);
-    const error = this.build(stroke.kind, at.x, at.y, 0);
-    if (error) this.refuse(error, stroke.kind);
   }
 
   private tap(p: Point): void {
@@ -450,6 +506,8 @@ class Game {
 
   private frame = (now: number): void => {
     requestAnimationFrame(this.frame);
+    // Nothing can be drawn until the graphics come back (the page then reloads).
+    if (this.contextLost) return;
     const raw = now - this.lastFrame;
     this.lastFrame = now;
     const dt = Math.min(0.1, raw / 1000);
@@ -482,21 +540,32 @@ class Game {
 function registerServiceWorker(game: Game): void {
   if (!import.meta.env.PROD || !('serviceWorker' in navigator) || !window.isSecureContext) return;
   const sw = navigator.serviceWorker;
-  // Only an update should reload the page, not the very first install.
-  const updating = !!sw.controller;
+  // Only an update should reload the page, not the very first install: reload
+  // when this page was already running a stored copy, or the player accepted
+  // an update (which can also happen in the session that first installed it).
+  const hadController = !!sw.controller;
+  let accepted = false;
   sw.addEventListener('controllerchange', () => {
-    if (updating) location.reload();
+    if (hadController || accepted) location.reload();
   });
   sw.register('./sw.js').then((registration) => {
     const offer = (worker: ServiceWorker | null): void => {
-      if (!worker || !sw.controller) return;
-      game.offerUpdate(() => worker.postMessage('skip-waiting'));
+      if (!worker) return;
+      game.offerUpdate(() => {
+        accepted = true;
+        worker.postMessage('skip-waiting');
+      });
     };
-    offer(registration.waiting);
+    // A copy that finished downloading earlier and is waiting behind the one in use.
+    if (registration.active) offer(registration.waiting);
     registration.addEventListener('updatefound', () => {
       const worker = registration.installing;
+      // It is an update only if a copy was already in use when this one
+      // arrived. Asking later is too late: the very first copy can take over
+      // the page before its 'installed' event is handled.
+      const update = !!registration.active;
       worker?.addEventListener('statechange', () => {
-        if (worker.state === 'installed') offer(worker);
+        if (update && worker.state === 'installed') offer(worker);
       });
     });
   }).catch(() => undefined);

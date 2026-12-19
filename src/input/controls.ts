@@ -44,6 +44,9 @@ export class Controls {
   private lastMoveTime = 0;
   private pinchDistance = 1;
   private pinchSpan = 1;
+  /** Where the canvas sits on the page. Measured on resize, not on every finger move. */
+  private left = 0;
+  private top = 0;
 
   constructor(private canvas: HTMLCanvasElement, private renderer: GameRenderer, private handlers: ControlHandlers) {
     canvas.addEventListener('pointerdown', this.onDown);
@@ -62,12 +65,33 @@ export class Controls {
     document.addEventListener('touchmove', (e) => {
       if (e.target === canvas) e.preventDefault();
     }, { passive: false });
+    // A finger that was down when the game went to the background may never
+    // report lifting; forget every touch so the next one starts clean.
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) this.reset();
+    });
+    window.addEventListener('blur', () => this.reset());
+    this.resize();
+  }
+
+  /** Call when the canvas may have moved or changed size. */
+  resize(): void {
+    const rect = this.canvas.getBoundingClientRect();
+    this.left = rect.left;
+    this.top = rect.top;
+  }
+
+  /** Abandons whatever gesture is in progress. */
+  reset(): void {
+    if (this.mode === 'stroke') this.handlers.strokeEnd(this.point(this.startX, this.startY), true);
+    this.pointers.clear();
+    this.mode = 'idle';
+    this.velocity.x = this.velocity.z = 0;
   }
 
   private point(x: number, y: number): Point {
-    const rect = this.canvas.getBoundingClientRect();
-    const sx = x - rect.left;
-    const sy = y - rect.top;
+    const sx = x - this.left;
+    const sy = y - this.top;
     const g = this.renderer.screenToGround(sx, sy);
     return { gx: g.x, gy: g.y, sx, sy };
   }
@@ -160,6 +184,11 @@ export class Controls {
     const cancelled = e.type === 'pointercancel';
 
     if (this.mode === 'pinch') {
+      if (this.pointers.size >= 2) {
+        // A third finger lifted: keep pinching with the two that remain.
+        this.beginPinch();
+        return;
+      }
       const [rest] = [...this.pointers.values()];
       if (rest) {
         // One finger is still down: carry on panning from where it is.

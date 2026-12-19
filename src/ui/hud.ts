@@ -7,7 +7,9 @@ import {
 } from '../sim/defs';
 import { currentQuest } from '../sim/quests';
 import type { AwaySummary } from '../sim/sim';
-import { cropProgress, cropStage, xpForLevel, type Building, type GameState, type Needs } from '../sim/state';
+import {
+  cropProgress, cropStage, upgradeError, upgradePrice, xpForLevel, type Building, type GameState, type Needs,
+} from '../sim/state';
 
 export type Tool =
   | { type: 'none' }
@@ -32,6 +34,8 @@ export interface HudHandlers {
   harvest(id: number): void;
   plant(id: number, crop: CropKind): void;
   remove(id: number): void;
+  /** Improve a home into the next kind up. */
+  upgrade(id: number): void;
   settings(settings: Settings): void;
   /** Turns the 500-walker performance test on or off. */
   stress(on: boolean): void;
@@ -203,7 +207,8 @@ export class Hud {
 
     this.refreshPalette(state);
     this.refreshPanel(state);
-    if (this.openSheetKind === 'happiness') this.sheetCard.innerHTML = this.happinessHtml(state);
+    // Rewritten only when a number changed, so the close button is not replaced under a finger.
+    if (this.openSheetKind === 'happiness') setHtml(this.sheetCard, this.happinessHtml(state));
   }
 
   private bump(el: HTMLElement): void {
@@ -303,7 +308,8 @@ export class Hud {
     const def = BUILDINGS[b.kind];
     const stage = b.kind === 'field' ? cropStage(state, b) : 0;
     const armed = this.removeArmed > performance.now();
-    const key = `${b.id}|${b.crop?.kind ?? ''}|${stage === 3 ? 'ripe' : stage ? 'growing' : ''}|${state.level}|${armed}`;
+    const upgrade = def.upgradeTo ? upgradeError(state, b) ?? 'ok' : '';
+    const key = `${b.id}|${b.kind}|${b.crop?.kind ?? ''}|${stage === 3 ? 'ripe' : stage ? 'growing' : ''}|${state.level}|${armed}|${state.harvestBonus}|${upgrade}`;
 
     if (key !== this.panelKey) {
       this.panelKey = key;
@@ -314,6 +320,13 @@ export class Hud {
           + `<div class="needs">${NEED_ORDER.map((need) => `<span>${NEED_INFO[need].emoji} ${NEED_INFO[need].name}</span>`
             + `<div class="bar green"><i data-dyn="need-${need}"></i></div><span class="state" data-dyn="state-${need}"></span>`).join('')}`
           + `<span class="tip" data-dyn="tip"></span></div>`;
+        if (def.upgradeTo) {
+          const next = BUILDINGS[def.upgradeTo];
+          const label = `⬆️ ${next.name} (${next.housing} 👥)`;
+          actions = upgrade === 'level'
+            ? `<button class="btn plain" disabled>${label} at level ${next.level}</button>`
+            : `<button class="btn" data-act="upgrade"${upgrade === 'coins' ? ' disabled' : ''}>${label} · 🪙 ${upgradePrice(b.kind)}</button>`;
+        }
       } else if (b.kind === 'field') {
         if (!b.crop) {
           body = '<p>Nothing planted. Pick a seed:</p>';
@@ -324,7 +337,7 @@ export class Hud {
         } else if (stage === 3) {
           const c = CROPS[b.crop.kind];
           body = `<p>${c.emoji} ${c.name} are ready to harvest.</p>`;
-          actions = `<button class="btn" data-act="harvest">Harvest +${c.food} 🍞 +${c.coins} 🪙</button>`;
+          actions = `<button class="btn" data-act="harvest">Harvest +${Math.round(c.food * (1 + state.harvestBonus))} 🍞 +${c.coins} 🪙</button>`;
         } else {
           const c = CROPS[b.crop.kind];
           body = `<p>${c.emoji} ${c.name} growing. <span data-dyn="left"></span></p><div class="bar green" style="margin-bottom:10px"><i data-dyn="growth"></i></div>`;
@@ -379,14 +392,15 @@ export class Hud {
       case 'harvest': this.handlers.harvest(b.id); break;
       case 'plant': this.handlers.plant(b.id, target.dataset.crop as CropKind); break;
       case 'remove':
-        // Cheap things go at once; anything costly asks for a second tap.
-        if (BUILDINGS[b.kind].cost <= 30 && b.residents === 0) this.handlers.remove(b.id);
+        // Cheap things go at once; anything costly, lived-in or planted asks for a second tap.
+        if (BUILDINGS[b.kind].cost <= 30 && b.residents === 0 && !b.crop) this.handlers.remove(b.id);
         else {
           this.removeArmed = performance.now() + 3000;
           this.panelKey = '';
         }
         break;
       case 'remove-confirm': this.handlers.remove(b.id); break;
+      case 'upgrade': this.handlers.upgrade(b.id); break;
     }
   }
 
@@ -416,8 +430,17 @@ export class Hud {
 
   private openSheet(html: string, kind: 'settings' | 'happiness' | 'other'): void {
     this.openSheetKind = kind;
-    this.sheetCard.innerHTML = html;
+    setHtml(this.sheetCard, html);
     this.sheet.hidden = false;
+  }
+
+  /** Forgets what the player last picked. Call when a fresh village starts. */
+  reset(): void {
+    this.category = 'homes';
+    this.lastKind = {};
+    this.lastCrop = 'wheat';
+    this.stressOn = false;
+    this.lastCoins = 0;
   }
 
   closeSheet(): void {
@@ -476,6 +499,8 @@ export class Hud {
 
   showWelcomeBack(summary: AwaySummary): void {
     const lines: string[] = [];
+    if (summary.levels > 0) lines.push(`⭐ You reached level ${this.state?.level ?? ''}`.trim());
+    if (summary.goals > 0) lines.push(`🎯 ${summary.goals} goal${summary.goals === 1 ? '' : 's'} completed, +${number(summary.goalCoins)} coins`);
     if (summary.coins > 0) lines.push(`🪙 +${number(summary.coins)} coins in taxes`);
     if (summary.ripe > 0) lines.push(`🌾 ${summary.ripe} field${summary.ripe === 1 ? ' is' : 's are'} ready to harvest`);
     if (summary.villagers > 0) lines.push(`👋 ${summary.villagers} new villager${summary.villagers === 1 ? '' : 's'} moved in`);
@@ -523,7 +548,7 @@ export class Hud {
     }
     this.perf.hidden = !this.settings.perf;
     this.handlers.settings(this.settings);
-    this.sheetCard.innerHTML = this.settingsHtml();
+    setHtml(this.sheetCard, this.settingsHtml());
   }
 
   /** Shows a button offering to switch to a freshly downloaded version. */

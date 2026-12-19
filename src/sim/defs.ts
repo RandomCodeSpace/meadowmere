@@ -22,9 +22,10 @@ export const REFUND = 0.5;
 export const MAX_OFFLINE_SECONDS = 2 * 3600;
 
 export type BuildingKind =
-  | 'townhall' | 'cottage' | 'field' | 'road' | 'well' | 'market' | 'barn'
+  | 'townhall' | 'cottage' | 'cottage_2' | 'cottage_3' | 'field' | 'road' | 'well' | 'market' | 'barn'
   | 'windmill' | 'tavern' | 'fountain' | 'garden'
-  | 'tree_oak' | 'tree_pine' | 'flowerbed' | 'rock';
+  | 'tree_oak' | 'tree_pine' | 'tree_birch' | 'tree_apple' | 'bush' | 'hedge' | 'flowerbed'
+  | 'bench' | 'lamp' | 'statue' | 'scarecrow' | 'haystack' | 'rock';
 
 export type Category = 'homes' | 'farm' | 'services' | 'decor';
 
@@ -42,6 +43,12 @@ export interface BuildingDef {
   category: Category | null;
   xp: number;
   housing?: number;
+  /**
+   * What this building can be improved into, in place. The price of the
+   * improvement is the difference between the two `cost` values, so `cost` is
+   * always what the building is worth in total.
+   */
+  upgradeTo?: BuildingKind;
   jobs?: number;
   storage?: number;
   waterRadius?: number;
@@ -68,8 +75,18 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   },
   cottage: {
     kind: 'cottage', name: 'Cottage', emoji: '🏡', w: 2, h: 2, cost: 120, level: 1,
-    category: 'homes', xp: 10, housing: 4,
+    category: 'homes', xp: 10, housing: 4, upgradeTo: 'cottage_2',
     desc: 'Home for 4 villagers. They move in when the home is a happy one.',
+  },
+  cottage_2: {
+    kind: 'cottage_2', name: 'Timber House', emoji: '🏠', w: 2, h: 2, cost: 400, level: 3,
+    category: null, xp: 20, housing: 6, upgradeTo: 'cottage_3',
+    desc: 'A cottage with a second storey. Home for 6 villagers.',
+  },
+  cottage_3: {
+    kind: 'cottage_3', name: 'Grand House', emoji: '🏘️', w: 2, h: 2, cost: 1000, level: 6,
+    category: null, xp: 40, housing: 9,
+    desc: 'The finest home in the valley. Home for 9 villagers.',
   },
   field: {
     kind: 'field', name: 'Field', emoji: '🟫', w: 2, h: 2, cost: 30, level: 1,
@@ -84,7 +101,7 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   windmill: {
     kind: 'windmill', name: 'Windmill', emoji: '🌬️', w: 2, h: 2, cost: 500, level: 4,
     category: 'farm', xp: 40, jobs: 3, harvestBonus: 0.25,
-    desc: 'Every harvest gives 25% more food. Work for 3 villagers.',
+    desc: 'Every harvest gives 25% more food (two windmills give 50%, the most). Work for 3 villagers.',
   },
   well: {
     kind: 'well', name: 'Well', emoji: '💧', w: 1, h: 1, cost: 80, level: 1,
@@ -110,6 +127,51 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
     kind: 'tree_oak', name: 'Oak Tree', emoji: '🌳', w: 1, h: 1, cost: 15, level: 1,
     category: 'decor', xp: 1, beauty: 1, beautyRadius: 3, paint: true,
     desc: 'A little shade makes nearby homes nicer.',
+  },
+  bush: {
+    kind: 'bush', name: 'Flowering Bush', emoji: '🌸', w: 1, h: 1, cost: 12, level: 1,
+    category: 'decor', xp: 1, beauty: 1, beautyRadius: 2, paint: true,
+    desc: 'Small and cheap. Brightens the homes right beside it.',
+  },
+  tree_birch: {
+    kind: 'tree_birch', name: 'Birch Tree', emoji: '🌳', w: 1, h: 1, cost: 18, level: 2,
+    category: 'decor', xp: 1, beauty: 1, beautyRadius: 3, paint: true,
+    desc: 'Slim and pale, pretty along a path.',
+  },
+  bench: {
+    kind: 'bench', name: 'Bench', emoji: '🪑', w: 1, h: 1, cost: 35, level: 2,
+    category: 'decor', xp: 2, beauty: 2, beautyRadius: 3,
+    desc: 'Somewhere to sit. Villagers like to stop here.',
+  },
+  scarecrow: {
+    kind: 'scarecrow', name: 'Scarecrow', emoji: '🧑‍🌾', w: 1, h: 1, cost: 30, level: 2,
+    category: 'decor', xp: 2, beauty: 2, beautyRadius: 3,
+    desc: 'A friendly face among the fields.',
+  },
+  hedge: {
+    kind: 'hedge', name: 'Hedge', emoji: '🌿', w: 1, h: 1, cost: 10, level: 3,
+    category: 'decor', xp: 1, beauty: 1, beautyRadius: 2, paint: true,
+    desc: 'Drag to grow a tidy green wall.',
+  },
+  haystack: {
+    kind: 'haystack', name: 'Haystack', emoji: '🌾', w: 1, h: 1, cost: 25, level: 3,
+    category: 'decor', xp: 1, beauty: 1, beautyRadius: 3,
+    desc: 'Golden bales that make a farm look busy.',
+  },
+  lamp: {
+    kind: 'lamp', name: 'Lamp Post', emoji: '💡', w: 1, h: 1, cost: 45, level: 3,
+    category: 'decor', xp: 2, beauty: 2, beautyRadius: 4,
+    desc: 'A warm light that reaches a little further than flowers do.',
+  },
+  tree_apple: {
+    kind: 'tree_apple', name: 'Apple Tree', emoji: '🍎', w: 1, h: 1, cost: 40, level: 4,
+    category: 'decor', xp: 2, beauty: 2, beautyRadius: 3, paint: true,
+    desc: 'Heavy with red apples.',
+  },
+  statue: {
+    kind: 'statue', name: 'Statue', emoji: '🗿', w: 1, h: 1, cost: 500, level: 7,
+    category: 'decor', xp: 35, beauty: 7, beautyRadius: 7,
+    desc: 'A proud landmark. The biggest comfort boost there is.',
   },
   flowerbed: {
     kind: 'flowerbed', name: 'Flower Bed', emoji: '🌷', w: 1, h: 1, cost: 20, level: 2,
@@ -189,6 +251,9 @@ export const BEAUTY_TARGET = 8;
 
 export const MOVE_IN_HAPPINESS = 55;
 export const LEAVE_HAPPINESS = 30;
+
+/** However many windmills there are, harvests never gain more than this fraction. */
+export const MAX_HARVEST_BONUS = 0.5;
 
 /** Clothing colours for villagers (sRGB hex). */
 export const TUNIC_COLORS = [0xd9534f, 0x4a90c2, 0x6baa4f, 0xf0c348, 0xa77bd6, 0xe58f3a, 0x4fb3a5, 0xd97aa6];

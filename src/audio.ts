@@ -291,11 +291,14 @@ export function createAudio(): GameAudio {
         }
       }
       // A silent one-sample buffer started inside the gesture fully unlocks older iOS.
-      const kick = ctx.createBufferSource();
-      kick.buffer = ctx.createBuffer(1, 1, ctx.sampleRate);
-      kick.connect(ctx.destination);
-      kick.onended = () => { kick.onended = null; kick.disconnect(); };
-      kick.start(0);
+      // Once sound is running there is nothing left to unlock.
+      if (ctx.state !== 'running') {
+        const kick = ctx.createBufferSource();
+        kick.buffer = ctx.createBuffer(1, 1, ctx.sampleRate);
+        kick.connect(ctx.destination);
+        kick.onended = () => { kick.onended = null; kick.disconnect(); };
+        kick.start(0);
+      }
       resume();
     } catch {
       failed = ctx === null;

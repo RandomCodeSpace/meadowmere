@@ -3,8 +3,9 @@
 // on the map changes.
 
 import * as THREE from 'three';
-import { BUILDINGS, MAP_H, MAP_W, NEED_ORDER, NEED_INFO, NEED_WEIGHTS, TUNIC_COLORS, CROPS, type BuildingKind, type NeedKind } from '../sim/defs';
+import { BUILDINGS, MAP_H, MAP_W, NEED_ORDER, NEED_INFO, NEED_WEIGHTS, TUNIC_COLORS, CROPS, type BuildingKind, type CropKind, type NeedKind } from '../sim/defs';
 import { cropStage, hash2, tileIndex, type Building, type Citizen, type GameState } from '../sim/state';
+import { Particles, Water } from './effects';
 import { InstancePool } from './instances';
 import type { ModelLibrary } from './models';
 
@@ -21,10 +22,37 @@ const SUN_FROM = new THREE.Vector3(-0.45, 1.0, 0.55).normalize();
 export const MIN_SPAN = 5;
 export const MAX_SPAN = 38;
 
-const NATURE: ReadonlySet<BuildingKind> = new Set<BuildingKind>(['tree_oak', 'tree_pine', 'rock', 'flowerbed']);
+const NATURE: ReadonlySet<BuildingKind> = new Set<BuildingKind>([
+  'tree_oak', 'tree_pine', 'tree_birch', 'tree_apple', 'bush', 'rock', 'flowerbed', 'haystack',
+]);
 /** Where the windmill's blades attach, relative to the building centre (y is up). */
 const WINDMILL_HUB = new THREE.Vector3(0, 1.85, 0.7);
 const CITIZEN_SCALE = 1.25;
+
+/** How long a newly placed building takes to spring up, in seconds. */
+const POP_SECONDS = 0.42;
+/** Crops changing growth stage give a smaller, quicker bounce. */
+const CROP_POP_SECONDS = 0.3;
+
+/** Colours of the bits that fly off a harvested field (sRGB hex): the crop, then its leaves. */
+const CROP_COLORS: Record<CropKind, [number, number]> = {
+  wheat: [0xe6c24a, 0xf4dc7c],
+  carrot: [0xf08a2e, 0x57a843],
+  corn: [0xf2d13c, 0x6fae3e],
+  pumpkin: [0xe9762b, 0x4f9440],
+};
+/** Model names for each crop: half grown, then ripe. */
+const CROP_MODELS = Object.fromEntries(
+  (Object.keys(CROPS) as CropKind[]).map((kind) => [kind, [`${kind}_mid`, `${kind}_ripe`]]),
+) as Record<CropKind, [string, string]>;
+const DUST_COLOR = 0xe9dcbb;
+const SPARKLE_COLOR = 0xfff7c9;
+
+/** Eases from 0 to 1, overshooting a little before it settles. */
+function springOut(t: number): number {
+  const u = Math.min(1, Math.max(0, t)) - 1;
+  return 1 + 2.9 * u * u * u + 1.9 * u * u;
+}
 
 export interface Ghost {
   kind: BuildingKind;
@@ -42,6 +70,16 @@ export interface Quality {
 interface Drawn {
   key: string;
   cropKey: string | null;
+  /** False until the field's crop has been drawn once, so loading a village does not bounce every crop. */
+  cropSeen: boolean;
+}
+
+/** A model that is still bouncing into place. */
+interface Pop {
+  building: Building;
+  /** True when the crop on a field is bouncing, false for the building itself. */
+  crop: boolean;
+  start: number;
 }
 
 const tmpMatrix = new THREE.Matrix4();
@@ -91,6 +129,8 @@ class IconLayer {
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 20;
     this.mesh.count = 0;
+    this.mesh.visible = false;
+    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     scene.add(this.mesh);
   }
 
@@ -108,7 +148,13 @@ class IconLayer {
 
   end(): void {
     this.mesh.count = this.count;
-    this.mesh.instanceMatrix.needsUpdate = true;
+    // With no icons showing there is nothing to draw and nothing to upload.
+    this.mesh.visible = this.count > 0;
+    if (this.count === 0) return;
+    const matrix = this.mesh.instanceMatrix;
+    matrix.clearUpdateRanges();
+    matrix.addUpdateRange(0, this.count * 16);
+    matrix.needsUpdate = true;
   }
 }
 
@@ -117,6 +163,7 @@ class Crowd {
   private body: THREE.InstancedMesh;
   private head: THREE.InstancedMesh;
   private shadow: THREE.InstancedMesh;
+  private meshes: THREE.InstancedMesh[] = [];
   private capacity = 0;
   private yaw = new WeakMap<Citizen, number>();
   private tints = TUNIC_COLORS.map(srgb);
@@ -153,6 +200,7 @@ class Crowd {
     this.head = make(this.models.get('citizen_head'), this.material);
     this.shadow = make(this.shadowGeometry, this.shadowMaterial);
     this.shadow.renderOrder = 1;
+    this.meshes = [this.body, this.head, this.shadow];
     this.capacity = capacity;
   }
 
@@ -200,10 +248,19 @@ class Crowd {
       n++;
     }
     this.body.count = this.head.count = this.shadow.count = n;
-    this.body.instanceMatrix.needsUpdate = true;
-    this.head.instanceMatrix.needsUpdate = true;
-    this.shadow.instanceMatrix.needsUpdate = true;
-    this.body.instanceColor!.needsUpdate = true;
+    this.body.visible = this.head.visible = this.shadow.visible = n > 0;
+    if (n === 0) return 0;
+    // Upload only the villagers in use, not the whole (possibly much larger) buffer.
+    for (const mesh of this.meshes) {
+      const matrix = mesh.instanceMatrix;
+      matrix.clearUpdateRanges();
+      matrix.addUpdateRange(0, n * 16);
+      matrix.needsUpdate = true;
+    }
+    const color = this.body.instanceColor!;
+    color.clearUpdateRanges();
+    color.addUpdateRange(0, n * 3);
+    color.needsUpdate = true;
     return n;
   }
 }
@@ -232,9 +289,17 @@ export class GameRenderer {
   private homes: Building[] = [];
   private windmills: Building[] = [];
   private lastRev = -1;
+  private lastPaths = 0;
   private lastState: GameState | null = null;
 
   private crowd: Crowd;
+  private water: Water;
+  private particles: Particles;
+  private pops: Pop[] = [];
+  private clock = 0;
+  private cropColors = new Map<CropKind, [THREE.Color, THREE.Color]>();
+  private dustColor = srgb(DUST_COLOR);
+  private sparkleColor = srgb(SPARKLE_COLOR);
   private icons = new Map<string, IconLayer>();
   private iconFacing = new THREE.Quaternion();
 
@@ -293,10 +358,15 @@ export class GameRenderer {
     this.scene.add(this.grid);
 
     this.crowd = new Crowd(this.scene, models, this.material);
+    this.water = new Water(this.scene);
 
     this.camera.position.copy(ISO).multiplyScalar(CAMERA_DISTANCE);
     this.camera.lookAt(0, 0, 0);
     this.iconFacing.copy(this.camera.quaternion);
+    this.particles = new Particles(this.scene, this.camera.quaternion);
+    for (const kind of Object.keys(CROP_COLORS) as CropKind[]) {
+      this.cropColors.set(kind, [srgb(CROP_COLORS[kind][0]), srgb(CROP_COLORS[kind][1])]);
+    }
     for (const need of NEED_ORDER) this.icons.set(need, new IconLayer(this.scene, NEED_INFO[need].emoji, '#ffffff'));
     for (const crop of Object.values(CROPS)) this.icons.set(crop.kind, new IconLayer(this.scene, crop.emoji, '#fff3c4'));
 
@@ -416,14 +486,12 @@ export class GameRenderer {
   private paintTerrain(state: GameState): void {
     const grassA = srgb(0x8ecb5c);
     const grassB = srgb(0x7fbf52);
-    const sand = srgb(0xdcc98f);
-    const water = srgb(0x55aede);
-    const waterDeep = srgb(0x3f97cf);
+    // The pond bed, seen faintly through the water surface drawn on top of it.
+    // One even colour: tile-sized patches would show through as squares.
+    const bed = srgb(0x4f8fb4);
     const road = srgb(0xe2cc97);
     const roadDark = srgb(0xd2b982);
     const color = new THREE.Color();
-    const isWater = (x: number, y: number): boolean =>
-      x >= 0 && y >= 0 && x < MAP_W && y < MAP_H && state.water[tileIndex(x, y)] === 1;
 
     for (let y = 0; y < MAP_H; y++) {
       for (let x = 0; x < MAP_W; x++) {
@@ -432,14 +500,12 @@ export class GameRenderer {
         const id = state.grid[t]!;
         const kind = id ? state.byId.get(id)?.kind : undefined;
         if (state.water[t]) {
-          const inner = isWater(x - 1, y) && isWater(x + 1, y) && isWater(x, y - 1) && isWater(x, y + 1);
-          color.copy(inner ? waterDeep : water).multiplyScalar(0.95 + noise * 0.1);
+          color.copy(bed);
         } else if (kind === 'road') {
           color.copy((x + y) % 2 ? road : roadDark).multiplyScalar(0.96 + noise * 0.08);
         } else {
+          // The beach around a pond is drawn by the water surface, with a round edge.
           color.copy((x + y) % 2 ? grassA : grassB).multiplyScalar(0.93 + noise * 0.14);
-          const shore = isWater(x - 1, y) || isWater(x + 1, y) || isWater(x, y - 1) || isWater(x, y + 1);
-          if (shore) color.lerp(sand, 0.6);
         }
         for (let k = 0; k < 4; k++) {
           this.terrainColors[t * 12 + k * 3] = color.r;
@@ -465,7 +531,8 @@ export class GameRenderer {
     return pool;
   }
 
-  private placeMatrix(b: Building): THREE.Matrix4 {
+  /** Where a building's model goes. `wide` and `tall` stretch it while it bounces into place. */
+  private placeMatrix(b: Building, wide = 1, tall = 1): THREE.Matrix4 {
     const def = BUILDINGS[b.kind];
     tmpPosition.set(b.x + def.w / 2, 0, b.y + def.h / 2);
     if (NATURE.has(b.kind)) {
@@ -480,13 +547,17 @@ export class GameRenderer {
       tmpQuaternion.identity();
       tmpScale.set(1, 1, 1);
     }
+    tmpScale.x *= wide;
+    tmpScale.y *= tall;
+    tmpScale.z *= wide;
     return tmpMatrix.compose(tmpPosition, tmpQuaternion, tmpScale);
   }
 
   private cropKey(state: GameState, b: Building): string | null {
     if (!b.crop) return null;
     const stage = cropStage(state, b);
-    return stage === 1 ? 'sprout' : `${b.crop.kind}_${stage === 3 ? 'ripe' : 'mid'}`;
+    // Looked up, not built, because this runs for every field every frame.
+    return stage === 1 ? 'sprout' : CROP_MODELS[b.crop.kind][stage === 3 ? 1 : 0];
   }
 
   private syncBuildings(state: GameState): void {
@@ -494,10 +565,15 @@ export class GameRenderer {
       // A different village was loaded: start from nothing.
       for (const pool of this.pools.values()) pool.clear();
       this.drawn.clear();
+      this.pops.length = 0;
+      this.water.rebuild(state.water);
       this.lastState = state;
       this.lastRev = -1;
     }
     if (state.rev === this.lastRev) return;
+    // Buildings that were already there when the village loaded just appear;
+    // ones placed afterwards spring up.
+    const loading = this.lastRev === -1;
     this.lastRev = state.rev;
 
     for (const [id, drawn] of this.drawn) {
@@ -511,17 +587,33 @@ export class GameRenderer {
     this.fields.length = 0;
     this.homes.length = 0;
     this.windmills.length = 0;
+    let paths = 0;
     for (const b of state.buildings) {
       const def = BUILDINGS[b.kind];
+      // Ids are never reused, so this sum changes whenever a path is laid or lifted.
+      if (def.flat) paths += b.id;
       if (b.kind === 'field') this.fields.push(b);
       if (def.housing) this.homes.push(b);
       if (b.kind === 'windmill') this.windmills.push(b);
-      if (def.flat || this.drawn.has(b.id)) continue;
+      if (def.flat) continue;
+      const drawn = this.drawn.get(b.id);
+      if (drawn) {
+        if (drawn.key === b.kind) continue;
+        // The building was improved into another kind: swap its model.
+        this.pool(drawn.key).remove(b.id);
+        drawn.key = b.kind;
+      } else {
+        this.drawn.set(b.id, { key: b.kind, cropKey: null, cropSeen: !loading });
+      }
       this.pool(b.kind).add(b.id, this.placeMatrix(b));
-      this.drawn.set(b.id, { key: b.kind, cropKey: null });
+      if (!loading) this.pops.push({ building: b, crop: false, start: this.clock });
     }
 
-    this.paintTerrain(state);
+    // The ground only looks different when the paths on it change.
+    if (loading || paths !== this.lastPaths) {
+      this.lastPaths = paths;
+      this.paintTerrain(state);
+    }
     this.shadowsDirty = true;
   }
 
@@ -530,20 +622,52 @@ export class GameRenderer {
       const drawn = this.drawn.get(field.id);
       if (!drawn) continue;
       const key = this.cropKey(state, field);
-      if (key === drawn.cropKey) continue;
-      if (drawn.cropKey) this.pool(drawn.cropKey).remove(field.id);
-      if (key) this.pool(key).add(field.id, this.placeMatrix(field));
-      drawn.cropKey = key;
-      this.shadowsDirty = true;
+      if (key !== drawn.cropKey) {
+        if (drawn.cropKey) this.pool(drawn.cropKey).remove(field.id);
+        if (key) this.pool(key).add(field.id, this.placeMatrix(field));
+        if (key && drawn.cropSeen) this.pops.push({ building: field, crop: true, start: this.clock });
+        drawn.cropKey = key;
+        this.shadowsDirty = true;
+      }
+      drawn.cropSeen = true;
     }
+  }
+
+  /** Bounces newly placed buildings and newly grown crops into place. */
+  private animatePops(): void {
+    const pops = this.pops;
+    if (pops.length === 0) return;
+    for (let i = pops.length - 1; i >= 0; i--) {
+      const pop = pops[i]!;
+      const drawn = this.drawn.get(pop.building.id);
+      const key = drawn ? (pop.crop ? drawn.cropKey : drawn.key) : null;
+      const t = (this.clock - pop.start) / (pop.crop ? CROP_POP_SECONDS : POP_SECONDS);
+      if (key) {
+        // Squash and stretch: it shoots up thin, then settles wide.
+        const from = pop.crop ? 0.55 : 0.3;
+        const tall = t >= 1 ? 1 : from + (1 - from) * springOut(t);
+        const wide = t >= 1 ? 1 : 0.72 + 0.28 * springOut(t * 1.35);
+        this.pool(key).add(pop.building.id, this.placeMatrix(pop.building, wide, tall));
+      }
+      if (t >= 1 || !key) {
+        pops[i] = pops[pops.length - 1]!;
+        pops.pop();
+      }
+    }
+    this.shadowsDirty = true;
   }
 
   private spinWindmills(time: number): void {
     if (this.windmills.length === 0) return;
     const blades = this.pool('windmill_blades');
-    tmpScale.set(1, 1, 1);
     for (const mill of this.windmills) {
-      tmpPosition.set(mill.x + 1 + WINDMILL_HUB.x, WINDMILL_HUB.y, mill.y + 1 + WINDMILL_HUB.z);
+      // While the mill is still bouncing into place its blades grow with it.
+      let grow = 1;
+      for (const pop of this.pops) {
+        if (pop.building === mill && !pop.crop) grow = Math.min(1, (this.clock - pop.start) / POP_SECONDS);
+      }
+      tmpScale.set(grow, grow, grow);
+      tmpPosition.set(mill.x + 1 + WINDMILL_HUB.x, WINDMILL_HUB.y * grow, mill.y + 1 + WINDMILL_HUB.z * grow);
       tmpQuaternion.setFromAxisAngle(Z_AXIS, time * 0.9 + mill.id);
       blades.add(mill.id, tmpMatrix.compose(tmpPosition, tmpQuaternion, tmpScale));
     }
@@ -575,7 +699,9 @@ export class GameRenderer {
       }
       if (!worst) continue;
       const bob = Math.sin(time * 2.2 + home.id) * 0.06;
-      this.icons.get(worst)!.push(home.x + 1, 2.35 + bob, home.y + 1, size * 1.1, this.iconFacing);
+      // Taller homes carry the icon higher, clear of the roof.
+      const top = this.models.get(home.kind).boundingBox?.max.y ?? 1.9;
+      this.icons.get(worst)!.push(home.x + 1, top + 0.45 + bob, home.y + 1, size * 1.1, this.iconFacing);
     }
     for (const layer of this.icons.values()) layer.end();
   }
@@ -629,12 +755,57 @@ export class GameRenderer {
     }
   }
 
+  // ---- Effects --------------------------------------------------------------
+
+  /** Bits of crop and a few sparkles flying off a harvested field centred at (x, y). */
+  harvestBurst(x: number, y: number, crop: CropKind): void {
+    const colors = this.cropColors.get(crop);
+    if (!colors) return;
+    for (let i = 0; i < 12; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const speed = 0.7 + Math.random() * 1.5;
+      this.particles.spawn(
+        x + Math.cos(angle) * 0.45, 0.25 + Math.random() * 0.3, y + Math.sin(angle) * 0.45,
+        Math.cos(angle) * speed, 2.6 + Math.random() * 1.8, Math.sin(angle) * speed,
+        0.6 + Math.random() * 0.3, 0.13 + Math.random() * 0.09, 1, colors[i % 3 === 2 ? 1 : 0],
+      );
+    }
+    for (let i = 0; i < 5; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      this.particles.spawn(
+        x + Math.cos(angle) * 0.6, 0.5 + Math.random() * 0.5, y + Math.sin(angle) * 0.6,
+        Math.cos(angle) * 0.5, 1.2 + Math.random() * 0.8, Math.sin(angle) * 0.5,
+        0.5 + Math.random() * 0.3, 0.1 + Math.random() * 0.06, 0.1, this.sparkleColor,
+      );
+    }
+  }
+
+  /** A ring of dust puffs around a footprint of `w` by `h` tiles centred at (x, y). */
+  dustBurst(x: number, y: number, w: number, h: number): void {
+    const count = Math.min(18, 6 + Math.round((w + h) * 2));
+    for (let i = 0; i < count; i++) {
+      const angle = (i / count) * Math.PI * 2 + Math.random() * 0.5;
+      const cos = Math.cos(angle);
+      const sin = Math.sin(angle);
+      const speed = 0.9 + Math.random() * 0.9;
+      this.particles.spawn(
+        x + cos * w * 0.48, 0.06 + Math.random() * 0.1, y + sin * h * 0.48,
+        cos * speed, 0.5 + Math.random() * 0.7, sin * speed,
+        0.45 + Math.random() * 0.25, 0.22 + Math.random() * 0.16, 0, this.dustColor,
+      );
+    }
+  }
+
   // ---- Frame ---------------------------------------------------------------
 
   render(state: GameState, alpha: number, time: number, dt: number): void {
+    this.clock = time;
     this.syncBuildings(state);
     this.syncCrops(state);
+    this.animatePops();
     this.spinWindmills(time);
+    this.water.update(time);
+    this.particles.update(dt);
     this.visibleCitizens = this.crowd.update(state.citizens, alpha, time, dt);
     this.updateIcons(state, time);
     this.updateOverlays(time);
