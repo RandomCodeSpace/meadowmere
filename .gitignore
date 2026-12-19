@@ -7,3 +7,5 @@ art/previews/
 art/stats/
 **/example_shed.*
 !art/example_shed.py
+test-results/
+playwright-report/
