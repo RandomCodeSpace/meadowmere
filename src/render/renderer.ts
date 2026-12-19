@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { BUILDINGS, MAP_H, MAP_W, NEED_ORDER, NEED_INFO, NEED_WEIGHTS, TUNIC_COLORS, CROPS, type BuildingKind, type CropKind, type NeedKind } from '../sim/defs';
 import { cropStage, hash2, tileIndex, type Building, type Citizen, type GameState } from '../sim/state';
 import { Particles, Water } from './effects';
+import { GroundCover, cornerIndex, grassColors } from './ground';
 import { InstancePool } from './instances';
 import type { ModelLibrary } from './models';
 
@@ -294,6 +295,8 @@ export class GameRenderer {
 
   private crowd: Crowd;
   private water: Water;
+  private ground: GroundCover;
+  private grass: Float32Array | null = null;
   private particles: Particles;
   private pops: Pop[] = [];
   private clock = 0;
@@ -359,6 +362,7 @@ export class GameRenderer {
 
     this.crowd = new Crowd(this.scene, models, this.material);
     this.water = new Water(this.scene);
+    this.ground = new GroundCover(this.scene, this.material);
 
     this.camera.position.copy(ISO).multiplyScalar(CAMERA_DISTANCE);
     this.camera.lookAt(0, 0, 0);
@@ -484,33 +488,39 @@ export class GameRenderer {
   }
 
   private paintTerrain(state: GameState): void {
-    const grassA = srgb(0x8ecb5c);
-    const grassB = srgb(0x7fbf52);
     // The pond bed, seen faintly through the water surface drawn on top of it.
     // One even colour: tile-sized patches would show through as squares.
     const bed = srgb(0x4f8fb4);
     const road = srgb(0xe2cc97);
     const roadDark = srgb(0xd2b982);
     const color = new THREE.Color();
+    const grass = this.grass ?? (this.grass = grassColors(state.seed));
+    const colors = this.terrainColors;
 
     for (let y = 0; y < MAP_H; y++) {
       for (let x = 0; x < MAP_W; x++) {
         const t = tileIndex(x, y);
-        const noise = hash2(x, y, state.seed + 5);
         const id = state.grid[t]!;
         const kind = id ? state.byId.get(id)?.kind : undefined;
-        if (state.water[t]) {
-          color.copy(bed);
-        } else if (kind === 'road') {
-          color.copy((x + y) % 2 ? road : roadDark).multiplyScalar(0.96 + noise * 0.08);
-        } else {
-          // The beach around a pond is drawn by the water surface, with a round edge.
-          color.copy((x + y) % 2 ? grassA : grassB).multiplyScalar(0.93 + noise * 0.14);
+        const o = t * 12;
+        if (!state.water[t] && kind !== 'road') {
+          // Grass takes its colour corner by corner, so it blends from tile to
+          // tile. A whisper of checkerboard keeps the tiles countable.
+          const shade = (x + y) % 2 ? 1.012 : 0.988;
+          for (let k = 0; k < 4; k++) {
+            const c = cornerIndex(x + (k === 1 || k === 2 ? 1 : 0), y + (k >= 2 ? 1 : 0));
+            colors[o + k * 3] = grass[c]! * shade;
+            colors[o + k * 3 + 1] = grass[c + 1]! * shade;
+            colors[o + k * 3 + 2] = grass[c + 2]! * shade;
+          }
+          continue;
         }
+        if (state.water[t]) color.copy(bed);
+        else color.copy((x + y) % 2 ? road : roadDark).multiplyScalar(0.96 + hash2(x, y, state.seed + 5) * 0.08);
         for (let k = 0; k < 4; k++) {
-          this.terrainColors[t * 12 + k * 3] = color.r;
-          this.terrainColors[t * 12 + k * 3 + 1] = color.g;
-          this.terrainColors[t * 12 + k * 3 + 2] = color.b;
+          colors[o + k * 3] = color.r;
+          colors[o + k * 3 + 1] = color.g;
+          colors[o + k * 3 + 2] = color.b;
         }
       }
     }
@@ -567,6 +577,7 @@ export class GameRenderer {
       this.drawn.clear();
       this.pops.length = 0;
       this.water.rebuild(state.water);
+      this.grass = grassColors(state.seed);
       this.lastState = state;
       this.lastRev = -1;
     }
@@ -614,6 +625,7 @@ export class GameRenderer {
       this.lastPaths = paths;
       this.paintTerrain(state);
     }
+    this.ground.rebuild(state);
     this.shadowsDirty = true;
   }
 
