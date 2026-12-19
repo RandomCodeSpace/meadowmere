@@ -36,6 +36,11 @@ on the device and saves to local storage.
   ponds and the pets at homes; `wild.ts` the darker look of land not yet bought; `instances.ts`
   and `models.ts` the models;
   `boundaries.ts` which piece (straight, turned, corner) each fence and wall tile shows.
+  `instances.ts` splits every model's instances into 12×12-tile chunks that three.js leaves out
+  when off screen; zoomed far out it draws one mesh per model for the whole map instead, and the
+  shadow map always draws whole-map copies on their own layer. `visible.ts` finds the triangles of
+  trees and rocks the fixed camera can never see (left out on screen, kept for shadows) and makes
+  their coarser far models.
 - `src/input/` — touch and mouse gestures.
 - `src/ui/` — the DOM interface drawn over the canvas.
 - `src/main.ts` — wires the above together: game loop, saving, tools.
@@ -58,7 +63,8 @@ on the device and saves to local storage.
   Rebase onto `origin/main` before opening it. Check a pull request shows as merged before
   deleting its branch, and never delete a branch you did not create.
 - **Target is iPhone Safari at 60 fps, 120 where the phone allows.** Keep per-frame work free of
-  allocations, keep draw calls low (one instanced draw per model), and do not add dependencies
+  allocations, keep draw calls low (one instanced draw per model per visible chunk, one per model when zoomed
+  far out), and do not add dependencies
   without a clear need.
 - **The simulation stays independent of rendering.** If a feature needs both, put the rule in
   `src/sim/` and the picture in `src/render/`.

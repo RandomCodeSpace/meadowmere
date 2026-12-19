@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { BUILDINGS } from '../sim/defs';
 import { allModelKeys, decodePack, isGzip } from './pack';
+import { clusterTriangles, visibleTriangleSteps, type ViewSet } from './visible';
 
 /** The pack's bytes, unwrapped from gzip when the server did not already do that. */
 async function fetchPack(url: string, onProgress?: (done: number, total: number) => void): Promise<ArrayBuffer> {
@@ -56,8 +57,47 @@ function placeholder(key: string): THREE.BufferGeometry {
   return g;
 }
 
+/** How long the background work that lightens models may run in one frame, in ms. */
+const SLICE_MS = 3;
+
+/** Background work making one model lighter: which triangles of `positions` show, filled into `target`. */
+interface Job {
+  key: string;
+  target: THREE.BufferGeometry;
+  /** Triangles to test (three vertices of x, y, z each). */
+  positions: Float32Array;
+  /** The triangle of the full model each one came from (its colour and normal), or null when they are the same. */
+  from: Int32Array | null;
+  steps: Generator<void, Uint8Array>;
+}
+
+/** Fills `job.target` with the triangles found to show. */
+function finish(job: Job, full: THREE.BufferGeometry, keep: Uint8Array): void {
+  let kept = 0;
+  for (let t = 0; t < keep.length; t++) kept += keep[t]!;
+  for (const name of ['position', 'normal', 'color']) {
+    const attribute = full.getAttribute(name) as THREE.BufferAttribute | undefined;
+    if (!attribute) continue;
+    const size = attribute.itemSize;
+    const src = name === 'position' ? job.positions : attribute.array as Float32Array;
+    const dst = new Float32Array(kept * 3 * size);
+    let o = 0;
+    for (let t = 0; t < keep.length; t++) {
+      if (!keep[t]) continue;
+      const f = name === 'position' || !job.from ? t : job.from[t]!;
+      dst.set(src.subarray(f * 3 * size, (f + 1) * 3 * size), o);
+      o += 3 * size;
+    }
+    job.target.setAttribute(name, new THREE.BufferAttribute(dst, size));
+  }
+}
+
 export class ModelLibrary {
   private geometries = new Map<string, THREE.BufferGeometry>();
+  /** What the screen draws of each model (see `screen`). */
+  private screens = new Map<string, THREE.BufferGeometry>();
+  private fars = new Map<string, THREE.BufferGeometry>();
+  private queue: Job[] = [];
   /** Model keys that fell back to a placeholder block. */
   readonly missing: string[] = [];
 
@@ -68,6 +108,90 @@ export class ModelLibrary {
       this.geometries.set(key, g);
     }
     return g;
+  }
+
+  /**
+   * The model as the screen draws it. To begin with this is the whole model;
+   * once `lighten` has worked through it, the same geometry holds only the
+   * triangles the camera can see. Shadows are drawn from `get`.
+   */
+  screen(key: string): THREE.BufferGeometry {
+    return this.derived(this.screens, key);
+  }
+
+  /**
+   * A coarser model for when it is small on screen (zoomed far out). The
+   * whole model until `lighten` has made it.
+   */
+  far(key: string): THREE.BufferGeometry {
+    return this.derived(this.fars, key);
+  }
+
+  private derived(map: Map<string, THREE.BufferGeometry>, key: string): THREE.BufferGeometry {
+    let g = map.get(key);
+    if (!g) {
+      const full = this.get(key);
+      g = new THREE.BufferGeometry();
+      // Shares the full model's buffers until the lighter ones are ready.
+      for (const name of ['position', 'normal', 'color']) {
+        const attribute = full.getAttribute(name);
+        if (attribute) g.setAttribute(name, attribute);
+      }
+      if (!full.boundingBox) full.computeBoundingBox();
+      if (!full.boundingSphere) full.computeBoundingSphere();
+      g.boundingBox = full.boundingBox!.clone();
+      g.boundingSphere = full.boundingSphere!.clone();
+      map.set(key, g);
+    }
+    return g;
+  }
+
+  /**
+   * Works out, a few milliseconds a frame in the background, which triangles
+   * of these models the camera can never see (see visible.ts), and leaves them
+   * out of what `screen` draws: nothing changes on screen when that lands.
+   * Then makes the coarser `far` models, merging vertices `farCell` apart.
+   */
+  lighten(keys: readonly string[], views: ViewSet, res: number, farCell: number, farRes: number): void {
+    const usable = keys.filter((key) => this.geometries.has(key) && !this.missing.includes(key));
+    for (const key of usable) {
+      const positions = this.get(key).getAttribute('position').array as Float32Array;
+      this.queue.push({ key, target: this.screen(key), positions, from: null, steps: visibleTriangleSteps(positions, views, res) });
+    }
+    for (const key of usable) {
+      const coarse = clusterTriangles(this.get(key).getAttribute('position').array as Float32Array, farCell);
+      this.queue.push({
+        key, target: this.far(key), positions: coarse.positions, from: coarse.from,
+        steps: visibleTriangleSteps(coarse.positions, views, farRes),
+      });
+    }
+    if (this.queue.length > 0) requestAnimationFrame(this.work);
+  }
+
+  private work = (): void => {
+    const until = performance.now() + SLICE_MS;
+    while (this.queue.length > 0 && performance.now() < until) {
+      const job = this.queue[0]!;
+      const step = job.steps.next();
+      if (!step.done) continue;
+      this.queue.shift();
+      finish(job, this.get(job.key), step.value);
+    }
+    if (this.queue.length > 0) requestAnimationFrame(this.work);
+  };
+
+  /** True while models are still being made lighter. */
+  get lightening(): boolean {
+    return this.queue.length > 0;
+  }
+
+  /** Triangles of a model: whole, as the screen draws it, and zoomed far out. */
+  triangles(key: string): { full: number; screen: number; far: number } {
+    return {
+      full: this.get(key).getAttribute('position').count / 3,
+      screen: this.screen(key).getAttribute('position').count / 3,
+      far: this.far(key).getAttribute('position').count / 3,
+    };
   }
 
   async load(baseUrl: string, onProgress?: (done: number, total: number) => void): Promise<void> {

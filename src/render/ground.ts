@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { BUILDINGS, MAP_H, MAP_W, isKind } from '../sim/defs';
 import { hash2, smoothNoise, tileIndex, type GameState } from '../sim/state';
+import { CHUNK, CHUNKS_X, CHUNKS_Y, chunkAt } from './instances';
 import { uploadFirst } from './upload';
 
 // ---- Grass colour ---------------------------------------------------------
@@ -117,33 +118,93 @@ const MAX_TUFTS = Math.ceil(MAP_W * MAP_H * 2.6);
 const MAX_FLOWERS = Math.ceil(MAP_W * MAP_H * 0.4);
 const PETALS = [0xffffff, 0xffe27a, 0xf7a8c8, 0xc9a7f2, 0xff9d7a];
 
+/** Most tufts and flowers one chunk can hold: three tufts and one flower a tile. */
+const TUFTS_PER_CHUNK = CHUNK * CHUNK * 3;
+const FLOWERS_PER_CHUNK = CHUNK * CHUNK;
+/** Height of the tallest tuft or flower, with room to spare. */
+const COVER_HEIGHT = 0.4;
+/** How far a tuft or flower near the edge of its chunk can reach past it, with room to spare. */
+const COVER_REACH = 0.3;
+
+/** Writes a matrix that scales by `size` and moves to (px, 0, pz) at instance `i`. */
+function put(array: Float32Array, i: number, size: number, px: number, pz: number): void {
+  const o = i * 16;
+  array[o] = size; array[o + 1] = 0; array[o + 2] = 0; array[o + 3] = 0;
+  array[o + 4] = 0; array[o + 5] = size; array[o + 6] = 0; array[o + 7] = 0;
+  array[o + 8] = 0; array[o + 9] = 0; array[o + 10] = size; array[o + 11] = 0;
+  array[o + 12] = px; array[o + 13] = 0; array[o + 14] = pz; array[o + 15] = 1;
+}
+
 /**
- * Tufts and flowers on every tile that has nothing on it. Two draw calls for
- * the whole map. Rebuilt only when something is built or cleared.
+ * Tufts and flowers on every tile that has nothing on it. Rebuilt only when
+ * something is built or cleared. Two draws per chunk on screen, or two for the
+ * whole map when zoomed far out (see instances.ts).
  */
 export class GroundCover {
   private tufts: THREE.InstancedMesh;
   private flowers: THREE.InstancedMesh;
+  private chunkTufts: THREE.InstancedMesh[] = [];
+  private chunkFlowers: THREE.InstancedMesh[] = [];
+  private tuftCounts = new Int32Array(CHUNKS_X * CHUNKS_Y);
+  private flowerCounts = new Int32Array(CHUNKS_X * CHUNKS_Y);
   private petals = PETALS.map((hex) => new THREE.Color(hex));
+  private wide = false;
 
   constructor(scene: THREE.Scene, material: THREE.Material) {
-    const make = (geometry: THREE.BufferGeometry, capacity: number): THREE.InstancedMesh => {
+    const make = (geometry: THREE.BufferGeometry, capacity: number, box: THREE.Box3 | null): THREE.InstancedMesh => {
       const mesh = new THREE.InstancedMesh(geometry, material, capacity);
-      mesh.frustumCulled = false;
+      if (box) mesh.intersectsFrustum = (frustum: THREE.Frustum) => frustum.intersectsBox(box);
+      else mesh.frustumCulled = false;
       mesh.receiveShadow = true;
       mesh.count = 0;
+      mesh.visible = false;
       scene.add(mesh);
       return mesh;
     };
-    this.tufts = make(tuftGeometry(), MAX_TUFTS);
-    this.flowers = make(flowerGeometry(), MAX_FLOWERS);
+    const tuft = tuftGeometry();
+    const flower = flowerGeometry();
+    this.tufts = make(tuft, MAX_TUFTS, null);
+    this.flowers = make(flower, MAX_FLOWERS, null);
     this.flowers.setColorAt(0, this.petals[0]!);
+    for (let cz = 0; cz < CHUNKS_Y; cz++) {
+      for (let cx = 0; cx < CHUNKS_X; cx++) {
+        const box = new THREE.Box3(
+          new THREE.Vector3(cx * CHUNK - COVER_REACH, 0, cz * CHUNK - COVER_REACH),
+          new THREE.Vector3(Math.min(MAP_W, (cx + 1) * CHUNK) + COVER_REACH, COVER_HEIGHT, Math.min(MAP_H, (cz + 1) * CHUNK) + COVER_REACH),
+        );
+        this.chunkTufts.push(make(tuft, TUFTS_PER_CHUNK, box));
+        const flowers = make(flower, FLOWERS_PER_CHUNK, box);
+        flowers.setColorAt(0, this.petals[0]!);
+        this.chunkFlowers.push(flowers);
+      }
+    }
+  }
+
+  /** Draw one mesh of each for the whole map (zoomed far out), or one per chunk on screen. */
+  setWide(wide: boolean): void {
+    if (wide === this.wide) return;
+    this.wide = wide;
+    this.updateVisible();
+  }
+
+  private updateVisible(): void {
+    const wide = this.wide;
+    this.tufts.visible = wide && this.tufts.count > 0;
+    this.flowers.visible = wide && this.flowers.count > 0;
+    for (let c = 0; c < this.chunkTufts.length; c++) {
+      this.chunkTufts[c]!.visible = !wide && this.tuftCounts[c]! > 0;
+      this.chunkFlowers[c]!.visible = !wide && this.flowerCounts[c]! > 0;
+    }
   }
 
   rebuild(state: GameState): void {
     const tufts = this.tufts.instanceMatrix.array as Float32Array;
     const flowers = this.flowers.instanceMatrix.array as Float32Array;
     const tints = this.flowers.instanceColor!.array as Float32Array;
+    const tuftCounts = this.tuftCounts;
+    const flowerCounts = this.flowerCounts;
+    tuftCounts.fill(0);
+    flowerCounts.fill(0);
     let nTufts = 0;
     let nFlowers = 0;
     const seed = state.seed;
@@ -165,6 +226,8 @@ export class GroundCover {
         if (wet(x - 1, y) || wet(x + 1, y) || wet(x, y - 1) || wet(x, y + 1)
           || wet(x - 1, y - 1) || wet(x + 1, y - 1) || wet(x - 1, y + 1) || wet(x + 1, y + 1)) continue;
 
+        const c = chunkAt(x, y);
+        const chunkTufts = this.chunkTufts[c]!.instanceMatrix.array as Float32Array;
         // Meadow patches are thick with grass and flowers; elsewhere it is sparse.
         const meadow = smoothNoise(x, y, 7, seed + 211);
         const count = meadow > 0.62 ? 3 : meadow > 0.4 ? 2 : hash2(x, y, seed + 223) < 0.55 ? 1 : 0;
@@ -172,11 +235,8 @@ export class GroundCover {
           const px = x + 0.12 + hash2(x * 4 + i, y, seed + 227) * 0.76;
           const pz = y + 0.12 + hash2(x, y * 4 + i, seed + 229) * 0.76;
           const size = 0.7 + hash2(x + i * 5, y + i * 11, seed + 239) * 0.8;
-          const o = nTufts++ * 16;
-          tufts[o] = size; tufts[o + 1] = 0; tufts[o + 2] = 0; tufts[o + 3] = 0;
-          tufts[o + 4] = 0; tufts[o + 5] = size; tufts[o + 6] = 0; tufts[o + 7] = 0;
-          tufts[o + 8] = 0; tufts[o + 9] = 0; tufts[o + 10] = size; tufts[o + 11] = 0;
-          tufts[o + 12] = px; tufts[o + 13] = 0; tufts[o + 14] = pz; tufts[o + 15] = 1;
+          put(tufts, nTufts++, size, px, pz);
+          put(chunkTufts, tuftCounts[c]!++, size, px, pz);
         }
 
         const roll = hash2(x, y, seed + 241);
@@ -184,28 +244,40 @@ export class GroundCover {
           const px = x + 0.15 + hash2(x, y, seed + 251) * 0.7;
           const pz = y + 0.15 + hash2(x, y, seed + 257) * 0.7;
           const size = 0.8 + hash2(x, y, seed + 263) * 0.6;
-          const o = nFlowers * 16;
-          flowers[o] = size; flowers[o + 1] = 0; flowers[o + 2] = 0; flowers[o + 3] = 0;
-          flowers[o + 4] = 0; flowers[o + 5] = size; flowers[o + 6] = 0; flowers[o + 7] = 0;
-          flowers[o + 8] = 0; flowers[o + 9] = 0; flowers[o + 10] = size; flowers[o + 11] = 0;
-          flowers[o + 12] = px; flowers[o + 13] = 0; flowers[o + 14] = pz; flowers[o + 15] = 1;
           // Flowers of one colour grow together in drifts.
           const drift = Math.floor(smoothNoise(x, y, 4, seed + 269) * this.petals.length * 0.999);
           const tint = this.petals[drift]!;
-          tints[nFlowers * 3] = tint.r; tints[nFlowers * 3 + 1] = tint.g; tints[nFlowers * 3 + 2] = tint.b;
+          const chunk = this.chunkFlowers[c]!;
+          const n = flowerCounts[c]!++;
+          put(flowers, nFlowers, size, px, pz);
+          put(chunk.instanceMatrix.array as Float32Array, n, size, px, pz);
+          const chunkTints = chunk.instanceColor!.array as Float32Array;
+          tints[nFlowers * 3] = chunkTints[n * 3] = tint.r;
+          tints[nFlowers * 3 + 1] = chunkTints[n * 3 + 1] = tint.g;
+          tints[nFlowers * 3 + 2] = chunkTints[n * 3 + 2] = tint.b;
           nFlowers++;
         }
       }
     }
 
     this.tufts.count = nTufts;
-    this.tufts.visible = nTufts > 0;
     this.flowers.count = nFlowers;
-    this.flowers.visible = nFlowers > 0;
     if (nTufts > 0) uploadFirst(this.tufts.instanceMatrix, nTufts, 16);
     if (nFlowers > 0) {
       uploadFirst(this.flowers.instanceMatrix, nFlowers, 16);
       uploadFirst(this.flowers.instanceColor!, nFlowers, 3);
     }
+    for (let c = 0; c < this.chunkTufts.length; c++) {
+      const chunkTufts = this.chunkTufts[c]!;
+      const chunkFlowers = this.chunkFlowers[c]!;
+      chunkTufts.count = tuftCounts[c]!;
+      chunkFlowers.count = flowerCounts[c]!;
+      if (tuftCounts[c]! > 0) uploadFirst(chunkTufts.instanceMatrix, tuftCounts[c]!, 16);
+      if (flowerCounts[c]! > 0) {
+        uploadFirst(chunkFlowers.instanceMatrix, flowerCounts[c]!, 16);
+        uploadFirst(chunkFlowers.instanceColor!, flowerCounts[c]!, 3);
+      }
+    }
+    this.updateVisible();
   }
 }

@@ -1,10 +1,11 @@
 // Draws the village with three.js: a fixed isometric camera, one instanced draw
-// call per kind of model, and a shadow map that is only redrawn when something
-// on the map changes.
+// call per kind of model in each map chunk on screen (one per kind for the whole
+// map when zoomed far out), and a shadow map that is only redrawn when
+// something on the map changes.
 
 import * as THREE from 'three';
 import {
-  BUILDINGS, CITIZEN_BODIES, CITIZEN_HEADS, CITIZEN_JOB_HEADS, MAP_H, MAP_W, NEED_ORDER, NEED_INFO, NEED_WEIGHTS, TUNIC_COLORS, CROPS,
+  BUILDINGS, CITIZEN_BODIES, CITIZEN_HEADS, CITIZEN_JOB_HEADS, MAP_H, MAP_W, MODEL_VARIANTS, NEED_ORDER, NEED_INFO, NEED_WEIGHTS, TUNIC_COLORS, CROPS,
   isKind, type BuildingKind, type CropKind, type GoodKind, type NeedKind, type Trade, PLOT_COUNT,
 } from '../sim/defs';
 import {
@@ -18,8 +19,9 @@ import { boundaryLook } from './boundaries';
 import { MAX_PARTICLES, Particles, Water } from './effects';
 import { Critters, POND_Y, petYards, pondDecor, type Spot } from './life';
 import { GroundCover, cornerIndex, grassAt, grassColors } from './ground';
-import { InstancePool } from './instances';
+import { Detail, ModelPool, SHADOW_LAYER } from './instances';
 import { uploadFirst } from './upload';
+import { quarterTurnViews } from './visible';
 import { WildLand } from './wild';
 import type { ModelLibrary } from './models';
 
@@ -40,6 +42,33 @@ export const MAX_SPAN = Math.round(Math.max(MAP_W, MAP_H) * 0.8);
 const NATURE: ReadonlySet<BuildingKind> = new Set<BuildingKind>([
   'tree_oak', 'tree_pine', 'tree_birch', 'tree_apple', 'bush', 'rock', 'flowerbed', 'haystack',
 ]);
+/**
+ * Models of wild things, always drawn in quarter turns: the camera can never
+ * see some of their triangles, which the screen then leaves out (visible.ts).
+ */
+const LIGHTENED: ReadonlySet<string> = new Set([...NATURE].flatMap((kind) => MODEL_VARIANTS[kind] ?? [kind]));
+/** Breeze in the trees, as the largest lean per unit of height across x and z (see swayMaterial). */
+const SWAY_LEAN: [number, number] = [0.045, 0.027];
+/** How a model is stretched while it bounces into place, at its most (across, up). */
+const POP_SQUASH: [number, number][] = [[0.72, 0.3], [0.85, 0.65]];
+/** Samples across a model when finding what the camera sees: about one per screen pixel fully zoomed in. */
+const VISIBILITY_RES = 384;
+
+/**
+ * Zoomed out to this span (tiles across the short side of the screen), most
+ * chunks are on screen anyway, so every model is drawn with one draw for the
+ * whole map instead of one per chunk; from the second, trees and rocks are
+ * drawn with their coarser far models. Each switches back a little below
+ * where it switched, so a pinch that rests near the line does not flicker.
+ */
+const WHOLE_FROM = 20;
+const FAR_FROM = 40;
+const DETAIL_MARGIN = 2;
+/** Vertices of a far model closer than this (tiles) are merged. */
+const FAR_CELL = 0.24;
+/** Samples across a far model when finding what the camera sees. */
+const FAR_RES = 160;
+
 /** Where the windmill's blades attach, relative to the building centre (y is up). */
 const WINDMILL_HUB = new THREE.Vector3(0, 1.85, 0.7);
 const CITIZEN_SCALE = 1.25;
@@ -446,7 +475,9 @@ export class GameRenderer {
   private terrainColors: Float32Array;
   private grid: THREE.LineSegments;
 
-  private pools = new Map<string, InstancePool>();
+  private pools = new Map<string, ModelPool>();
+  /** How models are drawn at the present zoom: per chunk, for the whole map, or far models for the whole map. */
+  private detail: Detail = Detail.Chunks;
   private drawn = new Map<number, Drawn>();
   private fields: Building[] = [];
   private homes: Building[] = [];
@@ -543,6 +574,8 @@ export class GameRenderer {
     this.sun.shadow.mapSize.set(2048, 2048);
     this.sun.shadow.bias = -0.0006;
     this.sun.shadow.normalBias = 0.03;
+    // The sun's camera draws the whole-map copies of the models, the screen's camera the chunks (see instances.ts).
+    shadowCam.layers.set(SHADOW_LAYER);
     this.scene.add(this.sun, this.sun.target);
 
     // Ground far beyond the map edge, so the camera never shows empty space.
@@ -573,6 +606,8 @@ export class GameRenderer {
     this.critters = new Critters(this.scene, models, this.material);
     this.water = new Water(this.scene, this.wild);
     this.ground = new GroundCover(this.scene, this.material);
+    // Lighten the trees and rocks in the background; they look the same before and after.
+    models.lighten([...LIGHTENED], quarterTurnViews(SWAY_LEAN, POP_SQUASH), VISIBILITY_RES, FAR_CELL, FAR_RES);
 
     this.camera.position.copy(ISO).multiplyScalar(CAMERA_DISTANCE);
     this.camera.lookAt(0, 0, 0);
@@ -761,16 +796,35 @@ export class GameRenderer {
 
   // ---- Buildings and crops -------------------------------------------------
 
-  private pool(key: string): InstancePool {
+  private pool(key: string): ModelPool {
     let pool = this.pools.get(key);
     if (!pool) {
-      const flat = key === 'field';
-      pool = new InstancePool(this.scene, this.models.get(key), SWAYING.has(key) ? this.swaying : this.material, {
-        castShadow: !flat && key !== 'windmill_blades' && key !== LILY, receiveShadow: true,
+      const screen = LIGHTENED.has(key) ? this.models.screen(key) : this.models.get(key);
+      pool = new ModelPool(this.scene, {
+        near: screen,
+        far: LIGHTENED.has(key) ? this.models.far(key) : screen,
+        shadow: key === 'field' || key === 'windmill_blades' || key === LILY ? null : this.models.get(key),
+        material: SWAYING.has(key) ? this.swaying : this.material,
+        spins: key === 'windmill_blades',
       });
+      pool.setDetail(this.detail);
       this.pools.set(key, pool);
     }
     return pool;
+  }
+
+  /** Picks how every model is drawn (see `Detail`) by how far the camera is zoomed out. */
+  private updateDetail(): void {
+    const span = this.view.span;
+    const now = this.detail;
+    // Leaving a level takes going a margin past its line; entering it, only reaching the line.
+    const whole = now === Detail.Chunks ? span >= WHOLE_FROM : span > WHOLE_FROM - DETAIL_MARGIN;
+    const far = now === Detail.Far ? span > FAR_FROM - DETAIL_MARGIN : span >= FAR_FROM;
+    const detail = far ? Detail.Far : whole ? Detail.Whole : Detail.Chunks;
+    if (detail === now) return;
+    this.detail = detail;
+    for (const pool of this.pools.values()) pool.setDetail(detail);
+    this.ground.setWide(detail !== Detail.Chunks);
   }
 
   /**
@@ -1084,7 +1138,7 @@ export class GameRenderer {
         const pool = this.pool(key);
         if (pop.crop) pool.add(pop.building.id, this.placeMatrix(pop.building, wide, tall));
         else this.drawPieces(pop.building, drawn!, wide, tall);
-        if (pool.mesh.castShadow) {
+        if (pool.castsShadow) {
           casting = true;
           if (t >= 1) settled = true;
         }
@@ -1458,6 +1512,7 @@ export class GameRenderer {
     this.visibleCritters = this.critters.update(time);
     this.updateIcons(state, time);
     this.updateOverlays(time);
+    this.updateDetail();
     if (this.shadowsDirty && this.quality.shadows) {
       this.renderer.shadowMap.needsUpdate = true;
       this.shadowsDirty = false;
