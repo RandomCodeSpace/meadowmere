@@ -135,11 +135,11 @@ def tree_birch_2():
             z = .218+i*.157
             parts.append(c.cylinder(.058, .043, (s*(z-.118)*.23, -.012, z),
                                     "metal_dark", 5, (0, s*(14+i%2*13), 0)))
-        for x, y, z, r, h, tint in ((.342, .117, 1.049, .218, .398, "#97B539"),
-                                   (.174, -.162, 1.138, .221, .419, "#B6CC45"),
-                                   (.28, .031, 1.373, .268, .364, "#D2D94C"),
-                                   (.236, -.031, 1.577, .186, .271, "#E4DE5A")):
-            parts.append(crown(s*x, y, z+s*.141, r, h, tint, "#82A134"))
+        for x, y, z, r, h, tint in ((.342, .117, 1.049, .218, .398, "#5D9D38"),
+                                   (.174, -.162, 1.138, .221, .419, "#77B73F"),
+                                   (.28, .031, 1.373, .268, .364, "#8BC54D"),
+                                   (.236, -.031, 1.577, .186, .271, "#A4D85E")):
+            parts.append(crown(s*x, y, z+s*.141, r, h, tint, "#4F8E36"))
     return parts
 
 
@@ -579,12 +579,13 @@ def citizen_body(skirt=False):
              c.box((.039, .025, .034), (0, -.098, .15), "white"),
              c.cylinder(.066, .037, (0, 0, .272), "white", 8)]
     if skirt:
-        parts.append(c.cone(.143, .094, .111, (0, 0, .092), "white", 7))
+        parts.extend([c.cone(.203, .096, .131, (0, 0, .0865), "white", 9),
+                      c.cone(.207, .194, .016, (0, 0, .026), "hair_dark", 9)])
     for s in (-1, 1):
         if not skirt:
             parts.append(c.box((.062, .071, .103), (.045*s, 0, .089), "white"))
-        parts.append(c.bevel(c.box((.087, .116, .057), (.045*s, -.009, .0285),
-                                   "hair_dark"), .121))
+        shoe = c.box((.087, .116, .057), (.045*s, -.009, .0285), "hair_dark")
+        parts.append(shoe if skirt else c.bevel(shoe, .121))
         parts.append(c.cylinder(.043, .102, (.102*s, -.006, .212), "white", 7,
                                 (-10, -s*23, 0)))
     return parts

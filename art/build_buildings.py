@@ -1416,14 +1416,14 @@ def land_sign():
     for s in (-1,1):
         beam((0,0,.164),(s*.317,0,.426),.078,wood)
     # A broad face turned toward the isometric camera.
-    for w,h,y,d,col in ((.608,.357,-.101,.176,dark),(.579,.331,-.193,.061,light),
-                        (.516,.273,-.234,.043,"cloth_yellow")):
+    for w,h,y,d,col in ((.6,.357,0,.214,dark),(.57,.331,-.115,.026,light),
+                        (.516,.273,-.145,.043,"cloth_yellow")):
         prism([(-w+.086,.694-h),(w-.086,.694-h),(w,.78-h),(w,.608+h),
                (w-.086,.694+h),(-w+.086,.694+h),(-w,.608+h),(-w,.78-h)],y,d,col)
-    box((.409,.037,.126),(0,-.268,.696),"pine")
-    box((.127,.041,.411),(0,-.269,.696),"pine")
+    box((.409,.037,.126),(0,-.177,.696),"pine")
+    box((.127,.041,.411),(0,-.178,.696),"pine")
     for x in (-.431,.431):
-        cyl(.036,.032,(x,-.259,.696),dark,6,(90,0,0))
+        cyl(.036,.032,(x,-.168,.696),dark,6,(90,0,0))
     turn(parts(),math.pi/4)
 
 
@@ -1451,10 +1451,15 @@ def cart():
 generate("cart",cart,1,400)
 
 
-def fence_tile():
+def fence_tile(corner=False):
+    # Corner arms point west and north (-X, +Y in Blender).
     for z in (.147,.353):
-        box((1,.062,.079),(0,0,z),light)
-    for x in (-.25,.25):
+        if corner:
+            box((.5,.062,.079),(-.25,0,z),light)
+            box((.062,.5,.079),(0,.25,z),light)
+        else:
+            box((1,.062,.079),(0,0,z),light)
+    for x in ((0,) if corner else (-.25,.25)):
         box((.117,.116,.473),(x,0,.237),wood)
         cone(.088,.046,.076,(x,0,.511),light,4,(0,0,45))
         box((.126,.124,.062),(x,0,.077),dark)
@@ -1462,21 +1467,42 @@ def fence_tile():
             cyl(.019,.132,(x,0,z),"metal_dark",6,(90,0,0))
 
 
-def stone_wall():
-    # Stagger the joints over a recessed core. Only the cap stones vary in height.
-    box((.953,.27,.322),(0,0,.161),"#756D60")
-    for row,edges in enumerate(((-.5,-.148,.5),(-.5,.139,.5),(-.5,-.218,.033,.293,.5))):
-        for i,(a,b) in enumerate(zip(edges,edges[1:])):
-            h = (.156,.119,.184,.147)[i] if row==2 else .16
-            depth = (.351,.333,.364,.338)[(row+i)%4]
-            color = (stone,"#998E7D","#C4BBA8","#AEA696")[(i+row*2)%4]
-            left = a+.003 if i else a
-            right = b-.003 if i<len(edges)-2 else b
-            c.bevel(box((right-left,depth,h),((left+right)/2,0,row*.15+h/2),color),.127)
+def stone_wall(corner=False):
+    def block(x,y,w,d,row,i):
+        h = (.156,.119,.184,.147)[i] if row==2 else .16
+        col = ("#8D8676","#776E63","#958B7A","#847E73")[i] if row==2 else (
+            stone,"#998E7D","#C4BBA8")[i+row]
+        c.bevel(box((w,d,h),(x,y,row*.15+h/2),col),.127)
+
+    if corner:
+        box((.522,.231,.322),(-.214,0,.161),"#756D60")
+        box((.231,.483,.322),(0,.234,.161),"#756D60")
+        block(-.172,0,.656,.313,0,0)
+        block(0,.33,.303,.34,0,1)
+        block(-.33,0,.34,.304,1,0)
+        block(0,.172,.313,.656,1,1)
+        block(-.33,0,.34,.311,2,3)
+        block(0,0,.308,.308,2,2)
+        block(0,.33,.299,.34,2,0)
+    else:
+        # Stagger the joints over a recessed core.
+        box((.953,.232,.322),(0,0,.161),"#756D60")
+        for row,edges in enumerate(((-.5,-.148,.5),(-.5,.139,.5),(-.5,-.218,.033,.293,.5))):
+            for i,(a,b) in enumerate(zip(edges,edges[1:])):
+                depth = (.311,.299,.316,.304)[(row+i)%4]
+                left = a+.003 if i else a
+                right = b-.003 if i<len(edges)-2 else b
+                block((left+right)/2,0,right-left,depth,row,i)
+    # Folded ivy leaves drape down the front course.
+    for i,(x,z) in enumerate(((-.375,.407),(-.287,.368),(-.347,.309),(-.28,.253),(-.311,.198))):
+        c.mesh([(0,0,.048),(-.062,-.012,.014),(0,-.026,-.071),(.062,-.012,.014),(0,-.051,0)],
+               [(0,1,4),(1,2,4),(2,3,4),(3,0,4)],"leaf" if i%2 else "hedge",(x,-.149,z))
 
 
 generate("fence",fence_tile,1,400)
+generate("fence_corner",lambda: fence_tile(True),1,400)
 generate("stone_wall",stone_wall,1,400)
+generate("stone_wall_corner",lambda: stone_wall(True),1,400)
 
 
 def pumpkin_patch_decor():
