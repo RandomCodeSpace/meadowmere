@@ -229,7 +229,7 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
     desc: 'Heavy with red apples.',
   },
   statue: {
-    kind: 'statue', name: 'Statue', emoji: '🗿', w: 1, h: 1, cost: 500, level: 7,
+    kind: 'statue', name: 'Statue', emoji: '🗿', w: 1, h: 1, cost: 320, level: 7,
     category: 'decor', xp: 35, beauty: 7, beautyRadius: 7,
     desc: 'A proud landmark. The biggest comfort boost there is.',
   },
@@ -249,57 +249,57 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
     desc: 'A small park. Strong comfort boost within 5 tiles.',
   },
   fountain: {
-    kind: 'fountain', name: 'Fountain', emoji: '⛲', w: 1, h: 1, cost: 350, level: 5,
-    category: 'decor', xp: 30, beauty: 5, beautyRadius: 6,
+    kind: 'fountain', name: 'Fountain', emoji: '⛲', w: 1, h: 1, cost: 240, level: 5,
+    category: 'decor', xp: 30, beauty: 6, beautyRadius: 6,
     desc: 'The pride of the village square.',
   },
   workshop: {
-    kind: 'workshop', name: 'Workshop', emoji: '🔨', w: 2, h: 2, cost: 600, level: 3,
+    kind: 'workshop', name: 'Workshop', emoji: '🔨', w: 2, h: 2, cost: 360, level: 3,
     category: 'services', xp: 45, jobs: 4,
     desc: 'Benches, tools and sawdust. Work for 4 villagers.',
   },
   bakery: {
-    kind: 'bakery', name: 'Bakery', emoji: '🥖', w: 2, h: 2, cost: 700, level: 4,
-    category: 'services', xp: 50, jobs: 4,
-    desc: 'Warm bread every morning. Work for 4 villagers.',
+    kind: 'bakery', name: 'Bakery', emoji: '🥖', w: 2, h: 2, cost: 480, level: 4,
+    category: 'services', xp: 50, jobs: 6,
+    desc: 'Warm bread every morning. Work for 6 villagers.',
   },
   school: {
-    kind: 'school', name: 'School', emoji: '🏫', w: 3, h: 3, cost: 1800, level: 6,
-    category: 'services', xp: 90, jobs: 3, beauty: 4, beautyRadius: 8,
-    desc: 'Lessons and a bell. Work for 3 villagers, and homes within 8 tiles are proud of it.',
+    kind: 'school', name: 'School', emoji: '🏫', w: 3, h: 3, cost: 900, level: 6,
+    category: 'services', xp: 90, jobs: 6, beauty: 6, beautyRadius: 9,
+    desc: 'Lessons and a bell. Work for 6 villagers, and homes within 9 tiles are proud of it.',
   },
   bandstand: {
-    kind: 'bandstand', name: 'Bandstand', emoji: '🎺', w: 2, h: 2, cost: 1500, level: 5,
+    kind: 'bandstand', name: 'Bandstand', emoji: '🎺', w: 2, h: 2, cost: 550, level: 5,
     category: 'decor', xp: 80, beauty: 8, beautyRadius: 8,
     desc: 'Music on summer evenings. A big comfort boost within 8 tiles.',
   },
   chapel: {
-    kind: 'chapel', name: 'Chapel', emoji: '⛪', w: 2, h: 3, cost: 2500, level: 6,
+    kind: 'chapel', name: 'Chapel', emoji: '⛪', w: 2, h: 3, cost: 800, level: 6,
     category: 'decor', xp: 110, beauty: 9, beautyRadius: 9,
     desc: 'A quiet place with a bell tower. Comfort for homes within 9 tiles.',
   },
   clock_tower: {
-    kind: 'clock_tower', name: 'Clock Tower', emoji: '🕰️', w: 2, h: 2, cost: 3500, level: 7,
-    category: 'decor', xp: 140, beauty: 10, beautyRadius: 10,
-    desc: 'Seen from every corner of the valley. Comfort for homes within 10 tiles.',
+    kind: 'clock_tower', name: 'Clock Tower', emoji: '🕰️', w: 2, h: 2, cost: 1000, level: 7,
+    category: 'decor', xp: 140, beauty: 10, beautyRadius: 12,
+    desc: 'Seen from every corner of the valley. Comfort for homes within 12 tiles.',
   },
   fence: {
-    kind: 'fence', name: 'Fence', emoji: '🪵', w: 1, h: 1, cost: 8, level: 2,
+    kind: 'fence', name: 'Fence', emoji: '🪵', w: 1, h: 1, cost: 10, level: 2,
     category: 'decor', xp: 1, beauty: 1, beautyRadius: 2, paint: true,
     desc: 'Drag to run a wooden fence along a field or a path.',
   },
   stone_wall: {
-    kind: 'stone_wall', name: 'Stone Wall', emoji: '🧱', w: 1, h: 1, cost: 14, level: 4,
-    category: 'decor', xp: 1, beauty: 1, beautyRadius: 2, paint: true,
+    kind: 'stone_wall', name: 'Stone Wall', emoji: '🧱', w: 1, h: 1, cost: 20, level: 4,
+    category: 'decor', xp: 1, beauty: 2, beautyRadius: 2, paint: true,
     desc: 'Drag to build a low wall of old stones.',
   },
   well_bucket: {
-    kind: 'well_bucket', name: 'Water Bucket', emoji: '🪣', w: 1, h: 1, cost: 15, level: 2,
+    kind: 'well_bucket', name: 'Water Bucket', emoji: '🪣', w: 1, h: 1, cost: 10, level: 2,
     category: 'decor', xp: 1, beauty: 1, beautyRadius: 2,
     desc: 'A full bucket left by the path.',
   },
   cart: {
-    kind: 'cart', name: 'Hand Cart', emoji: '🛞', w: 1, h: 1, cost: 40, level: 3,
+    kind: 'cart', name: 'Hand Cart', emoji: '🛞', w: 1, h: 1, cost: 30, level: 3,
     category: 'decor', xp: 2, beauty: 2, beautyRadius: 3,
     desc: 'A little wooden cart, waiting for the next load.',
   },
@@ -391,18 +391,18 @@ export const ORDER_SLOTS = 3;
 export const ORDER_EXTRA_SLOT_LEVEL = 5;
 /** What an order asks for is worth about this much at base prices: `BASE + PER_LEVEL × level`. */
 export const ORDER_VALUE_BASE = 20;
-export const ORDER_VALUE_PER_LEVEL = 16;
+export const ORDER_VALUE_PER_LEVEL = 24;
 /** How far an order's worth strays either way from the above, as a fraction. */
 export const ORDER_VALUE_SPREAD = 0.25;
 /** An order pays between these multiples of the base value of what it asks for. */
 export const ORDER_PREMIUM_MIN = 1.6;
 export const ORDER_PREMIUM_MAX = 2.0;
 /** Experience an order gives per coin of base value asked for. */
-export const ORDER_XP_PER_VALUE = 0.15;
+export const ORDER_XP_PER_VALUE = 0.08;
 /** No order asks for more than this share of the storehouse. */
 export const ORDER_MAX_SHARE = 0.6;
 /** Seconds before an empty slot gets a new order: after one is filled, and after one is thrown away. */
-export const ORDER_REFILL_SECONDS = 30;
+export const ORDER_REFILL_SECONDS = 15;
 export const ORDER_DISCARD_SECONDS = 120;
 
 /** The travelling merchant arrives every 3 to 5 hours of game time and stays half an hour. */
@@ -419,7 +419,7 @@ export const MERCHANT_SELL_PREMIUM = 1.5;
 export const MERCHANT_SELL_MIN_HELD = 0.4;
 
 /** XP needed to reach each level; index 0 is level 1. */
-export const LEVEL_XP = [0, 30, 100, 260, 600, 1200, 2200, 3600, 5500, 8000];
+export const LEVEL_XP = [0, 40, 150, 450, 1100, 2400, 4500, 7500, 12000, 18000];
 export const MAX_LEVEL = LEVEL_XP.length;
 
 /** Share of a home's happiness that each need is worth. Sums to 100. */

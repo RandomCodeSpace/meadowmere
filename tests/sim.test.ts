@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  ALLOWANCE_BELOW, BASE_GOODS_STORAGE, BASE_STORAGE, BUILDINGS, CROPS, GOODS, GOOD_INFO, LEAVE_HAPPINESS, MAP_H, MAP_W,
+  ALLOWANCE_BELOW, BASE_GOODS_STORAGE, BASE_STORAGE, BUILDINGS, CROPS, GOODS, GOOD_INFO, LEAVE_HAPPINESS, LEVEL_XP, MAP_H, MAP_W,
   MAX_OFFLINE_SECONDS, MERCHANT_BUY_PREMIUM, MERCHANT_MAX_GAP, MERCHANT_MIN_GAP, MERCHANT_SELL_PREMIUM, MERCHANT_STAY,
   MOVE_IN_HAPPINESS, ORDER_DISCARD_SECONDS, ORDER_MAX_SHARE, ORDER_PREMIUM_MAX, ORDER_PREMIUM_MIN, ORDER_REFILL_SECONDS,
   START_COINS, SURPLUS_PRICE, TICK,
@@ -588,7 +588,7 @@ describe('time away', () => {
     // The next goal is "Welcome 4 villagers"; put the player just short of a level.
     expect(QUESTS[state.quest]!.text).toBe('Welcome 4 villagers');
     state.level = 2;
-    state.xp = 95;
+    state.xp = LEVEL_XP[2]! - 5;
     state.events.length = 0;
     const coins = state.coins;
 
@@ -1278,10 +1278,10 @@ describe('goals', () => {
 
 describe('landmarks, workplaces and new decorations', () => {
   const NEW: [BuildingKind, Category, number, number][] = [
-    ['workshop', 'services', 600, 3], ['bakery', 'services', 700, 4], ['school', 'services', 1800, 6],
-    ['bandstand', 'decor', 1500, 5], ['chapel', 'decor', 2500, 6], ['clock_tower', 'decor', 3500, 7],
-    ['fence', 'decor', 8, 2], ['stone_wall', 'decor', 14, 4], ['cart', 'decor', 40, 3],
-    ['pumpkin_patch_decor', 'decor', 25, 5], ['well_bucket', 'decor', 15, 2],
+    ['workshop', 'services', 360, 3], ['bakery', 'services', 480, 4], ['school', 'services', 900, 6],
+    ['bandstand', 'decor', 550, 5], ['chapel', 'decor', 800, 6], ['clock_tower', 'decor', 1000, 7],
+    ['fence', 'decor', 10, 2], ['stone_wall', 'decor', 20, 4], ['cart', 'decor', 30, 3],
+    ['pumpkin_patch_decor', 'decor', 25, 5], ['well_bucket', 'decor', 10, 2],
   ];
 
   it('can all be built from their tab at their level and price', () => {
@@ -1310,9 +1310,9 @@ describe('landmarks, workplaces and new decorations', () => {
     placeBuilding(state, 'workshop', ...spot(5, 0));
     expect(state.jobs).toBe(before + 4);
     placeBuilding(state, 'bakery', ...spot(5, 3));
-    expect(state.jobs).toBe(before + 8);
+    expect(state.jobs).toBe(before + 10);
     placeBuilding(state, 'school', ...spot(-4, 0));
-    expect(state.jobs).toBe(before + 11);
+    expect(state.jobs).toBe(before + 16);
   });
 
   it('makes homes comfortable within each landmark\'s reach, and not beyond it', () => {
