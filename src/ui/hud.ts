@@ -161,7 +161,7 @@ function hallButton(state: GameState): string {
   return `<div class="sheet-actions"><button class="btn plain small" data-act="show-hall">${label}</button></div>`;
 }
 
-type SheetKind = 'settings' | 'happiness' | 'storehouse' | 'orders' | 'merchant' | 'other';
+export type SheetKind = 'settings' | 'happiness' | 'storehouse' | 'orders' | 'merchant' | 'other';
 
 /** One line for a build card: what the animals make, how often, and what it pays. */
 function produceLine(p: ProduceDef): string {
@@ -537,12 +537,13 @@ export class Hud {
       let actions = '';
       if (def.housing) {
         body = `<div class="facts"><span class="fact" data-dyn="residents"></span><span class="fact" data-dyn="mood"></span></div>`
-          + `<div class="needs">${NEED_ORDER.map((need) => `<span>${NEED_INFO[need].emoji} ${NEED_INFO[need].name}</span>`
+          + `<div class="needs">${NEED_ORDER.map((need) => `<span class="need-label"><i>${NEED_INFO[need].emoji}</i> <small>${NEED_INFO[need].name}</small></span>`
             + `<div class="bar green"><i data-dyn="need-${need}"></i></div><span class="state" data-dyn="state-${need}"></span>`).join('')}`
           + `<span class="tip" data-dyn="tip"></span></div>`;
         if (def.upgradeTo) {
           const next = BUILDINGS[def.upgradeTo];
-          const label = `⬆️ ${next.name} (${next.housing} 👥)`;
+          // The number of beds is left out on a small phone upright, so the button fits beside Clear.
+          const label = `⬆️ ${next.name}<span class="more"> (${next.housing} 👥)</span>`;
           actions = upgrade === 'level'
             ? `<button class="btn plain" disabled>${label} at level ${next.level}</button>`
             : `<button class="btn" data-act="upgrade" data-to="${def.upgradeTo}"${upgrade === 'coins' ? ' disabled' : ''}>${label} · 🪙 ${upgradePrice(b.kind)}</button>`;
@@ -597,7 +598,7 @@ export class Hud {
         const refund = refundOf(state, b);
         actions += armed
           ? `<button class="btn danger" data-act="remove-confirm">Tap again to clear</button>`
-          : `<button class="btn plain" data-act="remove">🧹 Clear${refund ? ` (+${refund} 🪙)` : ''}</button>`;
+          : `<button class="btn plain" data-act="remove">🧹 Clear${refund ? `<span class="more"> (+${refund} 🪙)</span>` : ''}</button>`;
       }
       const title = b.kind === 'field' && b.crop ? `${CROPS[b.crop.kind].name} field` : def.name;
       this.panel.innerHTML = `<button class="close" data-act="close" aria-label="Close">✕</button><h2>${title}</h2>${body}<div class="actions">${actions}</div>`;
@@ -681,6 +682,11 @@ export class Hud {
   }
 
   // ---- Sheets --------------------------------------------------------------------
+
+  /** The sheet open over the map, or null. */
+  get sheetKind(): SheetKind | null {
+    return this.openSheetKind;
+  }
 
   private openSheet(html: string, kind: SheetKind): void {
     this.sheetToken++;

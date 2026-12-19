@@ -2,12 +2,14 @@
 // Pure rules over the game state; what it looks like is checked in tests/e2e.
 
 import { describe, expect, it } from 'vitest';
-import { BUILDINGS, CROPS } from '../src/sim/defs';
+import { BUILDINGS, CROPS, type GoodKind } from '../src/sim/defs';
 import { QUESTS, checkQuests } from '../src/sim/quests';
 import {
-  TOWNHALL_X, TOWNHALL_Y, newGame, placeBuilding, plantCrop, townHall, upgradeBuilding, type Building, type GameState,
+  TOWNHALL_X, TOWNHALL_Y, landError, landPrice, newGame, placeBuilding, plantCrop, townHall, upgradeBuilding,
+  type Building, type GameState,
 } from '../src/sim/state';
-import { goalBlocker, goalTool, goalWaiting, guideStep, type GuideContext } from '../src/ui/guide';
+import { cartSpot } from '../src/sim/trade';
+import { buyablePlots, goalBlocker, goalTool, goalWaiting, guideStep, neededGood, type GuideContext } from '../src/ui/guide';
 
 const none: GuideContext = { tool: { type: 'none' }, selected: null };
 const building = (kind: Parameters<typeof placeBuilding>[1]): GuideContext => ({ tool: { type: 'build', kind }, selected: null });
@@ -95,5 +97,88 @@ describe('first-time guide', () => {
       expect(guideStep(state, none), kind).toEqual({ kind: 'tile', id: hall.id, text: 'Tap for orders' });
       upgradeBuilding(state, hall.id);
     }
+  });
+});
+
+describe('the guide for trading, land and the merchant', () => {
+  /** A village at `goal`, rich and at level 8, with orders on the board cleared. */
+  function at(goal: string): GameState {
+    const state = newGame(7);
+    state.level = 8;
+    state.coins = 100_000;
+    state.quest = QUESTS.findIndex((q) => q.id === goal);
+    for (const slot of state.orders) slot.order = null;
+    for (const slot of state.orders) slot.readyAt = Infinity;
+    return state;
+  }
+  const order = (state: GameState, items: { good: GoodKind; count: number }[]): void => {
+    state.orders[0] = { order: { id: state.nextOrderId++, items, coins: 100, xp: 5 }, readyAt: 0 };
+  };
+
+  it('leads from an order to sowing, harvesting and filling it', () => {
+    const state = at('orders10');
+    order(state, [{ good: 'carrot', count: 3 }]);
+    const field = place(state, 'field', -4, 4);
+    expect(neededGood(state)).toBe('carrot');
+    // Seeds open on the crop the order asks for.
+    expect(guideStep(state, none)).toEqual({ kind: 'tool', tool: 'seed', crop: 'carrot', text: 'Tap Plant' });
+    expect(goalTool(state)).toEqual({ type: 'seed', crop: 'carrot' });
+    expect(guideStep(state, { tool: { type: 'seed', crop: 'wheat' }, selected: null })).toEqual({ kind: 'seed', crop: 'carrot', text: 'Pick Carrots' });
+    expect(guideStep(state, { tool: { type: 'seed', crop: 'carrot' }, selected: null })).toMatchObject({ kind: 'tile', id: field.id });
+    expect(guideStep(state, { tool: { type: 'none' }, selected: field })).toMatchObject({ kind: 'panel', act: 'plant', crop: 'carrot' });
+    plantCrop(state, field.id, 'carrot');
+    // Growing: wait.
+    expect(guideStep(state, none)).toBeNull();
+    state.time += CROPS.carrot.growTime;
+    expect(guideStep(state, none)).toMatchObject({ kind: 'tile', id: field.id, text: 'Harvest for an order' });
+    state.goods.carrot = 3;
+    // Now it can be filled: the town hall, then Fill on the board.
+    const hall = townHall(state)!;
+    expect(guideStep(state, none)).toEqual({ kind: 'tile', id: hall.id, text: 'Tap for orders' });
+    expect(guideStep(state, { ...none, sheet: 'orders' })).toEqual({ kind: 'sheet', act: 'fill', text: 'Tap Fill' });
+    // Any other sheet: nothing to point at in it.
+    expect(guideStep(state, { ...none, sheet: 'settings' })).toBeNull();
+  });
+
+  it('sends a full storehouse to be sold, a good no order wants', () => {
+    const state = at('order1');
+    order(state, [{ good: 'corn', count: 5 }]);
+    state.goods.wheat = state.goodsCapacity - 2;
+    state.goods.corn = 2;
+    expect(guideStep(state, none)).toEqual({ kind: 'goods', text: 'Storehouse full: sell some' });
+    expect(guideStep(state, { ...none, sheet: 'storehouse' })).toEqual({ kind: 'sheet', act: 'sell', good: 'wheat', text: 'Sell the wheat' });
+  });
+
+  it('leads to wild land for sale nearest the town hall, then to Buy', () => {
+    const state = at('land1');
+    const step = guideStep(state, none);
+    expect(step?.kind).toBe('plot');
+    if (step?.kind !== 'plot') return;
+    expect(step.plots).toEqual(buyablePlots(state));
+    expect(step.plots.length).toBeGreaterThan(0);
+    for (const plot of step.plots) expect(landError(state, plot)).toBeNull();
+    expect(guideStep(state, { ...none, plot: step.plots[0] })).toEqual({ kind: 'panel', act: 'buy', text: 'Tap to buy' });
+    expect(guideStep(state, building('cottage'))).toMatchObject({ kind: 'tool', text: 'Tap Done' });
+    // Too poor: nothing to point at, and asking says what it costs.
+    state.coins = landPrice(state) - 1;
+    expect(guideStep(state, none)).toBeNull();
+    expect(goalWaiting(state)).toMatch(/wild land/);
+  });
+
+  it('points at the merchant\'s wagon while he is here, then at what he will buy', () => {
+    const state = at('merchant');
+    expect(guideStep(state, none)).toBeNull();
+    state.merchant = { nextAt: state.time + 9999, leavesAt: state.time + 600, want: 'wheat', wantLeft: 10, wantPrice: 5, sold: false };
+    const spot = cartSpot(state)!;
+    expect(guideStep(state, none)).toEqual({ kind: 'wagon', x: spot.x + 1, y: spot.y + 0.5, text: 'Tap the wagon' });
+    // Nothing he wants in the storehouse, and no order he can complete: nothing to tap in his sheet.
+    expect(guideStep(state, { ...none, sheet: 'merchant' })).toBeNull();
+    state.goods.wheat = 4;
+    expect(guideStep(state, { ...none, sheet: 'merchant' })).toEqual({ kind: 'sheet', act: 'merchant-sell', text: 'Sell to him' });
+  });
+
+  it('shows nothing for map goals while a sheet covers the map', () => {
+    const state = newGame(7);
+    expect(guideStep(state, { ...none, sheet: 'happiness' })).toBeNull();
   });
 });

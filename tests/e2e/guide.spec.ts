@@ -4,7 +4,8 @@
 
 import { expect, type Page } from '@playwright/test';
 import { BUILDINGS } from '../../src/sim/defs';
-import { openGame, snapshot, test } from './helpers';
+import { QUESTS } from '../../src/sim/quests';
+import { openGame, snapshot, test, type GameWindow } from './helpers';
 
 test.use({ serviceWorkers: 'block' });
 
@@ -84,4 +85,49 @@ test('a building slid back onto the menu is put back, not built', async ({ page 
   const after = await snapshot(page);
   expect(after.buildings).toHaveLength(before.buildings.length);
   expect(after.coins).toBe(before.coins);
+});
+
+test('the guide leads to wild land for sale and to its Buy button', async ({ page }) => {
+  await openGame(page);
+  await page.evaluate((goal) => {
+    const s = (window as GameWindow).meadowmere!.state;
+    s.quest = goal;
+    s.level = 5;
+    s.coins = 50_000;
+  }, QUESTS.findIndex((q) => q.id === 'land1'));
+  const before = await snapshot(page);
+  // Asking (a tap on the goal) opens the nearest plot for sale; the pointer is on Buy.
+  await page.locator('#quest').tap();
+  await expect(page.locator('#panel h2', { hasText: 'Wild land' })).toBeVisible();
+  await expect.poll(async () => (await pointer(page))?.text).toBe('Tap to buy');
+  const buy = (await page.locator('#panel [data-act="buy"]').boundingBox())!;
+  const at = (await pointer(page))!;
+  expect(at.x).toBeGreaterThan(buy.x);
+  expect(at.x).toBeLessThan(buy.x + buy.width);
+  await page.touchscreen.tap(at.x, at.y);
+  await expect(page.locator('#toasts')).toContainText('The land is yours');
+  expect((await snapshot(page)).coins).toBeLessThan(before.coins);
+});
+
+test('the guide opens the order board and points at Fill inside it', async ({ page }) => {
+  await openGame(page);
+  await page.evaluate((goal) => {
+    const s = (window as GameWindow).meadowmere!.state;
+    s.quest = goal;
+    s.level = 3;
+    for (const slot of s.orders) {
+      slot.order = null;
+      slot.readyAt = 1e9;
+    }
+    s.orders[0] = { order: { id: s.nextOrderId++, items: [{ good: 'wheat', count: 2 }], coins: 30, xp: 3 }, readyAt: 0 };
+    s.goods.wheat = 2;
+  }, QUESTS.findIndex((q) => q.id === 'order1'));
+  await page.locator('#quest').tap();
+  await expect(page.locator('#sheet-card h2', { hasText: 'Order board' })).toBeVisible();
+  await expect.poll(async () => (await pointer(page))?.text).toBe('Tap Fill');
+  // The board ignores taps for a moment after it opens.
+  await page.waitForTimeout(500);
+  const at = (await pointer(page))!;
+  await page.touchscreen.tap(at.x, at.y);
+  await expect.poll(async () => (await snapshot(page)).stats.filled).toBe(1);
 });

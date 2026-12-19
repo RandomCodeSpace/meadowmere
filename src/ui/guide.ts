@@ -7,31 +7,50 @@
 // `guideStep` is the pure part (tested in tests/guide.test.ts); `Guide` puts it
 // on screen.
 
-import { BUILDINGS, CATEGORIES, CROPS, MAP_H, MAP_W, MOVE_IN_HAPPINESS, type BuildingKind } from '../sim/defs';
-import { QUESTS, currentQuest } from '../sim/quests';
-import { anyOrderFillable } from '../sim/trade';
 import {
-  buildingAt, cropStage, placementError, produceReady, townHall, upgradeError, type Building, type GameState,
-  landLevel, landPrice,
+  BUILDINGS, CATEGORIES, CROPS, GOOD_INFO, GOODS, MAP_H, MAP_W, MOVE_IN_HAPPINESS, PLOT_COUNT,
+  type BuildingKind, type CropKind, type GoodKind,
+} from '../sim/defs';
+import { QUESTS, currentQuest } from '../sim/quests';
+import {
+  WAGON_H, WAGON_W, anyOrderFillable, buyError, canFill, cartSpot, merchantHere, merchantOffer, valueOf,
+} from '../sim/trade';
+import {
+  buildingAt, cropStage, goodsStored, placementError, plotBordersOwned, plotRect, produceReady, townHall, upgradeError,
+  type Building, type GameState, landLevel, landPrice,
 } from '../sim/state';
-import type { Tool } from './hud';
+import type { SheetKind, Tool } from './hud';
 
 export type GuideStep =
-  /** A toolbar button. */
-  | { kind: 'tool'; tool: 'build' | 'seed' | 'remove'; text: string }
+  /** A toolbar button. Seeds, when the goal wants a particular crop, open on it. */
+  | { kind: 'tool'; tool: 'build' | 'seed' | 'remove'; text: string; crop?: CropKind }
   | { kind: 'tab'; category: string; text: string }
   | { kind: 'card'; building: BuildingKind; text: string }
+  /** A seed card in the open seed menu. */
+  | { kind: 'seed'; crop: CropKind; text: string }
   /** Free ground for `building`, found near `near` (tile units) where the player can see it. */
   | { kind: 'place'; building: BuildingKind; near: { x: number; y: number }; text: string }
   /** Something already on the map. */
   | { kind: 'tile'; id: number; text: string }
-  /** A button in the open building panel. */
-  | { kind: 'panel'; act: string; text: string }
-  | { kind: 'happy'; text: string };
+  /** A button in the open building or land panel; a seed button names its crop. */
+  | { kind: 'panel'; act: string; text: string; crop?: CropKind }
+  | { kind: 'happy'; text: string }
+  /** The storehouse number in the top bar. */
+  | { kind: 'goods'; text: string }
+  /** A button in the open trading sheet; a sell button names its good. */
+  | { kind: 'sheet'; act: string; text: string; good?: GoodKind }
+  /** Wild land for sale: the first of these plots that is in sight, nearest the town hall first. */
+  | { kind: 'plot'; plots: number[]; text: string }
+  /** The merchant's wagon, at this point on the ground (tile units). */
+  | { kind: 'wagon'; x: number; y: number; text: string };
 
 export interface GuideContext {
   tool: Tool;
   selected: Building | null;
+  /** The sheet open over the map, if any: only steps inside a trading sheet show then. */
+  sheet?: SheetKind | null;
+  /** The plot of wild land whose panel is open, if any. */
+  plot?: number | null;
 }
 
 /** The goals that ask for one building, and which building. */
@@ -95,15 +114,20 @@ function buildFlow(state: GameState, ctx: GuideContext, kind: BuildingKind): Gui
   return { kind: 'place', building: kind, near, text: def.paint ? 'Tap here, or drag for more' : 'Tap here to build' };
 }
 
-function plantFlow(state: GameState, ctx: GuideContext): GuideStep | null {
+/** Sowing an empty field: with `want`, that crop (an order asks for it); otherwise the seed in hand, or wheat. */
+function plantFlow(state: GameState, ctx: GuideContext, want?: CropKind): GuideStep | null {
   const empty = nearest(state, (b) => b.kind === 'field' && !b.crop);
   if (!empty) return null;
-  const crop = ctx.tool.type === 'seed' ? ctx.tool.crop : 'wheat';
-  if (state.coins < CROPS[crop].cost) return null;
+  const crop = want ?? (ctx.tool.type === 'seed' ? ctx.tool.crop : 'wheat');
+  if (state.coins < CROPS[crop].cost || state.level < CROPS[crop].level) return null;
   if (ctx.tool.type !== 'seed') {
-    if (ctx.selected?.id === empty.id) return { kind: 'panel', act: 'plant', text: 'Pick a seed' };
-    return ctx.selected ? null : { kind: 'tool', tool: 'seed', text: 'Tap Plant' };
+    if (ctx.selected?.id === empty.id) {
+      return want ? { kind: 'panel', act: 'plant', crop: want, text: `Plant ${CROPS[want].name.toLowerCase()}` } : { kind: 'panel', act: 'plant', text: 'Pick a seed' };
+    }
+    if (ctx.selected) return null;
+    return want ? { kind: 'tool', tool: 'seed', crop: want, text: 'Tap Plant' } : { kind: 'tool', tool: 'seed', text: 'Tap Plant' };
   }
+  if (ctx.tool.crop !== crop) return { kind: 'seed', crop, text: `Pick ${CROPS[crop].name}` };
   return { kind: 'tile', id: empty.id, text: 'Tap the field to sow' };
 }
 
@@ -122,12 +146,159 @@ function harvestFlow(state: GameState, ctx: GuideContext): GuideStep | null {
   return plantFlow(state, ctx) ?? (state.buildings.some((b) => b.kind === 'field') ? null : buildFlow(state, ctx, 'field'));
 }
 
+// ---- Trading, land and the merchant ---------------------------------------------
+
+/**
+ * The good to make next for the order board: the first missing good, that
+ * the village can make now, of the order closest to complete. Null when no
+ * order is waiting on something the village can make.
+ */
+export function neededGood(state: GameState): GoodKind | null {
+  let best: GoodKind | null = null;
+  let bestMissing = Infinity;
+  for (const slot of state.orders) {
+    const order = slot.order;
+    if (!order || canFill(state, order)) continue;
+    let missing = 0;
+    let first: GoodKind | null = null;
+    for (const item of order.items) {
+      const short = item.count - state.goods[item.good];
+      if (short <= 0) continue;
+      missing += short * GOOD_INFO[item.good].price;
+      if (!first && canMake(state, item.good)) first = item.good;
+    }
+    if (first && missing < bestMissing) {
+      bestMissing = missing;
+      best = first;
+    }
+  }
+  return best;
+}
+
+function canMake(state: GameState, good: GoodKind): boolean {
+  const info = GOOD_INFO[good];
+  if (info.pen) return state.buildings.some((b) => BUILDINGS[b.kind].produce?.good === good);
+  return state.level >= info.level;
+}
+
+/** A good in the storehouse that no order on the board asks for, the one worth most in all, or null. */
+function spareGood(state: GameState): GoodKind | null {
+  let best: GoodKind | null = null;
+  let bestValue = 0;
+  for (const g of GOODS) {
+    const have = state.goods[g.kind];
+    if (have <= 0 || state.orders.some((slot) => slot.order?.items.some((item) => item.good === g.kind))) continue;
+    const value = valueOf([{ good: g.kind, count: have }]);
+    if (value > bestValue) {
+      bestValue = value;
+      best = g.kind;
+    }
+  }
+  return best;
+}
+
+/**
+ * The order board: open it at the town hall when an order can be filled and
+ * point at Fill; otherwise make what the closest order is missing (harvest,
+ * sow or collect it), and when the storehouse is full, sell what no order wants.
+ */
+function ordersFlow(state: GameState, ctx: GuideContext): GuideStep | null {
+  const h = hall(state);
+  if (!h) return null;
+  const fillable = anyOrderFillable(state);
+  const full = goodsStored(state) >= state.goodsCapacity;
+  if (ctx.sheet === 'orders') return fillable ? { kind: 'sheet', act: 'fill', text: 'Tap Fill' } : null;
+  if (ctx.sheet === 'storehouse') {
+    const spare = full && !fillable ? spareGood(state) : null;
+    return spare ? { kind: 'sheet', act: 'sell', good: spare, text: `Sell the ${GOOD_INFO[spare].name.toLowerCase()}` } : null;
+  }
+  if (ctx.sheet) return null;
+  if (fillable) {
+    if (ctx.tool.type !== 'none') return doneStep(ctx.tool);
+    return ctx.selected ? null : { kind: 'tile', id: h.id, text: 'Tap for orders' };
+  }
+  if (full && spareGood(state)) {
+    if (ctx.tool.type !== 'none') return doneStep(ctx.tool);
+    return ctx.selected ? null : { kind: 'goods', text: 'Storehouse full: sell some' };
+  }
+  const good = neededGood(state);
+  if (!good) return null;
+  const info = GOOD_INFO[good];
+  if (info.pen) {
+    const pen = nearest(state, (b) => BUILDINGS[b.kind].produce?.good === good && produceReady(state, b));
+    return pen ? gatherFlow(ctx, pen, 'collect', `Collect ${info.name.toLowerCase()} for an order`, 'Tap Collect') : null;
+  }
+  const crop = good as CropKind;
+  const ripe = nearest(state, (b) => b.kind === 'field' && b.crop?.kind === crop && cropStage(state, b) === 3);
+  if (ripe) return gatherFlow(ctx, ripe, 'harvest', `Harvest for an order`, 'Tap Harvest');
+  // Already growing: nothing to do but wait for it.
+  if (state.buildings.some((b) => b.crop?.kind === crop)) return null;
+  return plantFlow(state, ctx, crop);
+}
+
+/** Plots of wild land that can be bought now, nearest the town hall first; empty when none can. */
+export function buyablePlots(state: GameState): number[] {
+  if (state.level < landLevel(state) || state.coins < landPrice(state)) return [];
+  const h = hall(state);
+  const hx = h ? h.x + 1.5 : MAP_W / 2;
+  const hy = h ? h.y + 1.5 : MAP_H / 2;
+  const out: { plot: number; d: number }[] = [];
+  for (let plot = 0; plot < PLOT_COUNT; plot++) {
+    if (state.owned[plot] || !plotBordersOwned(state, plot)) continue;
+    const r = plotRect(plot);
+    out.push({ plot, d: Math.hypot(r.x + r.w / 2 - hx, r.y + r.h / 2 - hy) });
+  }
+  out.sort((a, b) => a.d - b.d || a.plot - b.plot);
+  return out.map((p) => p.plot);
+}
+
+/** Buying land: tap wild land beside the village, then Buy in its panel. */
+function landFlow(state: GameState, ctx: GuideContext): GuideStep | null {
+  const plots = buyablePlots(state);
+  if (plots.length === 0) return null;
+  if (ctx.plot !== undefined && ctx.plot !== null) return { kind: 'panel', act: 'buy', text: 'Tap to buy' };
+  if (ctx.sheet) return null;
+  if (ctx.tool.type !== 'none') return doneStep(ctx.tool);
+  if (ctx.selected) return null;
+  return { kind: 'plot', plots, text: 'Tap the wild land' };
+}
+
+/** The travelling merchant, while he is here: his wagon, then what he will trade. */
+function merchantFlow(state: GameState, ctx: GuideContext): GuideStep | null {
+  if (!merchantHere(state)) return null;
+  if (ctx.sheet === 'merchant') {
+    const m = state.merchant;
+    if (m.want && m.wantLeft > 0 && state.goods[m.want] > 0) return { kind: 'sheet', act: 'merchant-sell', text: 'Sell to him' };
+    const offer = merchantOffer(state);
+    if (offer && !buyError(state, offer.orderId)) return { kind: 'sheet', act: 'merchant-buy', text: 'Buy what an order lacks' };
+    return null;
+  }
+  if (ctx.sheet) return null;
+  if (ctx.tool.type !== 'none') return doneStep(ctx.tool);
+  if (ctx.selected) return null;
+  const spot = cartSpot(state);
+  return spot ? { kind: 'wagon', x: spot.x + WAGON_W / 2, y: spot.y + WAGON_H / 2, text: 'Tap the wagon' } : null;
+}
+
 /** What the player should tap next for the current goal, or null when there is nothing to point at. */
 export function guideStep(state: GameState, ctx: GuideContext): GuideStep | null {
   const quest = currentQuest(state);
   // Done, and only waiting for the village to notice and pay out.
   if (!quest || quest.current >= quest.target) return null;
   const id = quest.quest.id;
+
+  switch (id) {
+    case 'order1':
+    case 'orders10':
+      return ordersFlow(state, ctx);
+    case 'land1':
+    case 'land8':
+      return landFlow(state, ctx);
+    case 'merchant':
+      return merchantFlow(state, ctx);
+  }
+  // Every other goal happens on the map: nothing to point at while a sheet covers it.
+  if (ctx.sheet) return null;
 
   const kind = BUILD_GOALS[id];
   if (kind) return buildFlow(state, ctx, kind);
@@ -151,13 +322,6 @@ export function guideStep(state: GameState, ctx: GuideContext): GuideStep | null
     case 'upgrade': {
       const home = nearest(state, (b) => b.kind === 'cottage' && upgradeError(state, b) === null);
       return home ? gatherFlow(ctx, home, 'upgrade', 'Tap the cottage', 'Tap to upgrade') : null;
-    }
-    case 'order1':
-    case 'orders10': {
-      // The order board hangs at the town hall; point there once an order can be filled.
-      const h = hall(state);
-      if (!h || !anyOrderFillable(state) || ctx.tool.type !== 'none' || ctx.selected) return null;
-      return { kind: 'tile', id: h.id, text: 'Tap for orders' };
     }
   }
 
@@ -184,7 +348,7 @@ export function goalTool(state: GameState): Tool | null {
   const quest = currentQuest(state)!;
   const kind = BUILD_GOALS[quest.quest.id];
   if (kind && step.kind === 'tool' && step.tool === 'build') return { type: 'build', kind };
-  if (step.kind === 'tool' && step.tool === 'seed') return { type: 'seed', crop: 'wheat' };
+  if (step.kind === 'tool' && step.tool === 'seed') return { type: 'seed', crop: step.crop ?? 'wheat' };
   if (step.kind === 'tool' && step.tool === 'build') {
     // A farming or people goal that needs something built first.
     const field = quest.quest.id.startsWith('harvest') || quest.quest.id === 'fields4' || quest.quest.id === 'plant';
@@ -243,8 +407,13 @@ function stepKey(step: GuideStep | null): string {
     case 'card': return `card:${step.building}`;
     case 'place': return `place:${step.building}`;
     case 'tile': return `tile:${step.id}`;
-    case 'panel': return `panel:${step.act}`;
+    case 'panel': return `panel:${step.act}:${step.crop ?? ''}`;
     case 'happy': return 'happy';
+    case 'seed': return `seed:${step.crop}`;
+    case 'goods': return 'goods';
+    case 'sheet': return `sheet:${step.act}:${step.good ?? ''}`;
+    case 'plot': return 'plot';
+    case 'wagon': return 'wagon';
   }
 }
 
@@ -313,9 +482,13 @@ export class Guide {
     return this.visible ? this.step : null;
   }
 
-  /** Works out the step and where it is. Call a few times a second, not every frame. */
-  update(state: GameState, ctx: GuideContext, sheetOpen: boolean): void {
-    const step = sheetOpen ? null : guideStep(state, ctx);
+  /**
+   * Works out the step and where it is. Call a few times a second, not every
+   * frame. While a sheet is open (`ctx.sheet`) only a step inside it shows.
+   */
+  update(state: GameState, ctx: GuideContext): void {
+    let step = guideStep(state, ctx);
+    if (ctx.sheet && step?.kind !== 'sheet') step = null;
     const key = stepKey(step);
     if (key !== this.key) {
       // The player did the last thing: the next one is new, so the tutorial
@@ -342,8 +515,35 @@ export class Guide {
         case 'tool': target = document.querySelector(`#toolbar [data-tool="${step.tool}"]`); break;
         case 'tab': target = document.querySelector(`#tabs [data-category="${step.category}"]`); break;
         case 'card': target = document.querySelector(`#cards [data-kind="${step.building}"]`); break;
-        case 'panel': target = document.querySelector(`#panel [data-act="${step.act}"]`); break;
+        case 'panel':
+          target = document.querySelector(`#panel [data-act="${step.act}"]${step.crop ? `[data-crop="${step.crop}"]` : ''}`);
+          break;
         case 'happy': target = document.getElementById('stat-happy'); break;
+        case 'goods': target = document.getElementById('stat-goods'); break;
+        case 'seed': target = document.querySelector(`#cards [data-crop="${step.crop}"]`); break;
+        case 'sheet': {
+          // The last enabled one: "Sell all" rather than "Sell 1", the bigger sale to the merchant.
+          const buttons = document.querySelectorAll(
+            `#sheet-card [data-act="${step.act}"]${step.good ? `[data-good="${step.good}"]` : ''}:not([disabled])`,
+          );
+          target = buttons[buttons.length - 1] ?? null;
+          break;
+        }
+        case 'wagon':
+          this.ground = { x: step.x, y: step.y, h: 0.3 };
+          break;
+        case 'plot': {
+          // The nearest plot for sale whose middle is in sight, clear of the interface.
+          for (const plot of step.plots) {
+            const r = plotRect(plot);
+            const p = this.projector.groundToScreen(r.x + r.w / 2, r.y + r.h / 2);
+            if (p.x < 30 || p.x > innerWidth - 30 || p.y < this.topLimit + 20 || p.y > this.bottomLimit - 20) continue;
+            if (document.elementFromPoint(p.x, p.y) !== this.canvas) continue;
+            this.ground = { x: r.x + r.w / 2, y: r.y + r.h / 2, h: 0 };
+            break;
+          }
+          break;
+        }
         case 'tile': {
           const b = state.byId.get(step.id);
           if (b) {
@@ -367,7 +567,7 @@ export class Guide {
         }
       }
       if (target) {
-        if (step.kind === 'card') this.keepCardInView(target);
+        if (step.kind === 'card' || step.kind === 'seed' || (step.kind === 'panel' && step.crop)) this.keepCardInView(target);
         const r = target.getBoundingClientRect();
         if (r.width === 0 || (target as HTMLElement).closest('[hidden]')) show = false;
         else this.moveTo(r.left + r.width / 2, r.top + r.height / 2);
@@ -389,6 +589,9 @@ export class Guide {
       this.visible = show;
       this.root.hidden = !show;
     }
+    // Pointing into a sheet, the pointer goes over it.
+    const inSheet = show && step?.kind === 'sheet';
+    if (inSheet !== this.root.classList.contains('in-sheet')) this.root.classList.toggle('in-sheet', inSheet);
     if (show && this.tipWidth === 0) {
       this.tipWidth = this.tip.offsetWidth;
       this.shownX = NaN;

@@ -15,7 +15,7 @@ import {
   inBounds, landError, landPrice, onWildLand, plotOfTile, plotRect, tileOwned,
   type Building, type GameState, type PlaceError,
 } from './sim/state';
-import { Guide, goalBlocker, goalTool, goalWaiting, guideStep } from './ui/guide';
+import { Guide, goalBlocker, goalTool, goalWaiting, guideStep, type GuideContext } from './ui/guide';
 import { buyFromMerchant, discardOrder, fillOrder, merchantHere, sellToMerchant } from './sim/trade';
 import { DEFAULT_SETTINGS, Hud, type Settings, type Sharpness, type Tool } from './ui/hud';
 
@@ -370,6 +370,14 @@ class Game {
     else if (!this.hovering) this.renderer.setGhost(null);
   }
 
+  /** What the guide needs to know about what the player has open. */
+  private guideContext(): GuideContext {
+    return {
+      tool: this.tool, selected: this.selected, plot: this.selectedPlot,
+      sheet: this.sheet.hidden ? null : this.hud.sheetKind,
+    };
+  }
+
   /** The goal banner was tapped: open what the goal needs, or say what it is waiting for. */
   private goalHelp(): void {
     const blocker = goalBlocker(this.state);
@@ -381,12 +389,16 @@ class Game {
     if (tool) {
       this.setTool(tool);
     } else {
-      const step = guideStep(this.state, { tool: this.tool, selected: this.selected });
+      const step = guideStep(this.state, { tool: this.tool, selected: this.selected, plot: this.selectedPlot });
       if (step?.kind === 'happy') this.hud.showHappiness();
+      else if (step?.kind === 'goods') this.hud.showStorehouse();
+      else if (step?.kind === 'wagon') this.hud.showMerchant();
+      else if (step?.kind === 'tile' && step.id === townHall(this.state)?.id) this.hud.showOrders();
+      else if (step?.kind === 'plot') this.selectPlot(step.plots[0]!);
       else if (!step) this.hud.toast(goalWaiting(this.state), 'info');
     }
     this.guide.ask();
-    this.guide.update(this.state, { tool: this.tool, selected: this.selected }, !this.sheet.hidden);
+    this.guide.update(this.state, this.guideContext());
   }
 
   /** Opens the panel for a plot of wild land. */
@@ -829,7 +841,7 @@ class Game {
     if (now - this.lastHud > 120) {
       this.lastHud = now;
       this.hud.update(this.state);
-      this.guide.update(this.state, { tool: this.tool, selected: this.selected }, !this.sheet.hidden);
+      this.guide.update(this.state, this.guideContext());
       this.showSuggestion();
     }
     this.guide.frame();
