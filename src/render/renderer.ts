@@ -4,10 +4,10 @@
 
 import * as THREE from 'three';
 import { BUILDINGS, MAP_H, MAP_W, NEED_ORDER, NEED_INFO, NEED_WEIGHTS, TUNIC_COLORS, CROPS, type BuildingKind, type CropKind, type NeedKind } from '../sim/defs';
-import { cropStage, hash2, produceReady, tileIndex, type Building, type Citizen, type GameState } from '../sim/state';
+import { cropStage, hash2, produceReady, smoothNoise, tileIndex, type Building, type Citizen, type GameState } from '../sim/state';
 import { Herd } from './animals';
 import { Particles, Water } from './effects';
-import { GroundCover, cornerIndex, grassColors } from './ground';
+import { GroundCover, cornerIndex, grassAt, grassColors } from './ground';
 import { InstancePool } from './instances';
 import type { ModelLibrary } from './models';
 
@@ -54,6 +54,22 @@ const PRODUCT_COLORS: Partial<Record<BuildingKind, [number, number]>> = {
   cow_pen: [0xffffff, 0xcfe4f2],
 };
 const DUST_COLOR = 0xe9dcbb;
+const SMOKE_COLOR = 0xf4f1ea;
+/** Where smoke leaves each kind of building, relative to its centre (x, height, z). */
+const CHIMNEYS: Partial<Record<BuildingKind, [number, number, number]>> = {
+  cottage: [0.36, 1.7, -0.39],
+  cottage_2: [0.387, 2.23, -0.44],
+  cottage_3: [0.247, 2.38, -0.44],
+  tavern: [0.399, 1.88, -0.322],
+};
+/** Seconds between smoke rounds; each chimney puffs every third round. */
+const SMOKE_STEP = 0.35;
+
+/** How many tiles of woodland are drawn beyond the edge of the map. */
+const BORDER_TREES = 4;
+/** How far past the edge the ground keeps its grass colours before it is all distant forest. */
+const APRON = 12;
+const FOREST_FLOOR = 0x5d9742;
 const SPARKLE_COLOR = 0xfff7c9;
 
 /** Eases from 0 to 1, overshooting a little before it settles. */
@@ -312,6 +328,13 @@ export class GameRenderer {
   private particles: Particles;
   private pops: Pop[] = [];
   private clock = 0;
+  private smokers: Building[] = [];
+  private smokeClock = 0;
+  private smokeRound = 0;
+  private smokeColor = srgb(SMOKE_COLOR);
+  /** Trees beyond the map's edge: scenery only, not part of the game. */
+  private border: { key: string; id: number }[] = [];
+  private apron: THREE.Mesh;
   private cropColors = new Map<CropKind, [THREE.Color, THREE.Color]>();
   private dustColor = srgb(DUST_COLOR);
   private sparkleColor = srgb(SPARKLE_COLOR);
@@ -355,13 +378,19 @@ export class GameRenderer {
     this.sun.shadow.normalBias = 0.03;
     this.scene.add(this.sun, this.sun.target);
 
-    // Ground beyond the map edge, so the camera never shows empty space.
+    // Ground far beyond the map edge, so the camera never shows empty space.
     const outer = new THREE.Mesh(
       new THREE.PlaneGeometry(600, 600).rotateX(-Math.PI / 2),
-      new THREE.MeshLambertMaterial({ color: 0x6fa548 }),
+      new THREE.MeshLambertMaterial({ color: FOREST_FLOOR }),
     );
     outer.position.set(MAP_W / 2, -0.03, MAP_H / 2);
     this.scene.add(outer);
+    // The strip just outside the map, where the meadow fades into that forest floor.
+    this.apron = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true }));
+    this.apron.position.y = -0.015;
+    this.apron.receiveShadow = true;
+    this.apron.frustumCulled = false;
+    this.scene.add(this.apron);
 
     const { mesh, colors } = this.buildTerrain();
     this.terrain = mesh;
@@ -560,18 +589,26 @@ export class GameRenderer {
     return pool;
   }
 
+  /**
+   * Wild things look better when no two are quite alike: turns, resizes and
+   * nudges whatever is being placed on tile (x, y). Works on the scratch
+   * position, rotation and scale.
+   */
+  private scatter(x: number, y: number): void {
+    const turn = Math.floor(hash2(x, y, 71) * 4) * (Math.PI / 2);
+    const size = 0.85 + hash2(x, y, 97) * 0.3;
+    tmpQuaternion.setFromAxisAngle(Y_AXIS, turn);
+    tmpScale.set(size, size, size);
+    tmpPosition.x += (hash2(x, y, 13) - 0.5) * 0.24;
+    tmpPosition.z += (hash2(x, y, 29) - 0.5) * 0.24;
+  }
+
   /** Where a building's model goes. `wide` and `tall` stretch it while it bounces into place. */
   private placeMatrix(b: Building, wide = 1, tall = 1): THREE.Matrix4 {
     const def = BUILDINGS[b.kind];
     tmpPosition.set(b.x + def.w / 2, 0, b.y + def.h / 2);
     if (NATURE.has(b.kind)) {
-      // Wild things look better when no two are quite alike.
-      const turn = Math.floor(hash2(b.x, b.y, 71) * 4) * (Math.PI / 2);
-      const size = 0.85 + hash2(b.x, b.y, 97) * 0.3;
-      tmpQuaternion.setFromAxisAngle(Y_AXIS, turn);
-      tmpScale.set(size, size, size);
-      tmpPosition.x += (hash2(b.x, b.y, 13) - 0.5) * 0.24;
-      tmpPosition.z += (hash2(b.x, b.y, 29) - 0.5) * 0.24;
+      this.scatter(b.x, b.y);
     } else {
       tmpQuaternion.identity();
       tmpScale.set(1, 1, 1);
@@ -595,8 +632,10 @@ export class GameRenderer {
       for (const pool of this.pools.values()) pool.clear();
       this.drawn.clear();
       this.pops.length = 0;
+      this.border.length = 0;
       this.water.rebuild(state.water);
       this.grass = grassColors(state.seed);
+      this.buildSurroundings(state.seed);
       this.lastState = state;
       this.lastRev = -1;
     }
@@ -618,6 +657,7 @@ export class GameRenderer {
     this.homes.length = 0;
     this.windmills.length = 0;
     this.pens.length = 0;
+    this.smokers.length = 0;
     let paths = 0;
     for (const b of state.buildings) {
       const def = BUILDINGS[b.kind];
@@ -627,6 +667,7 @@ export class GameRenderer {
       if (def.housing) this.homes.push(b);
       if (b.kind === 'windmill') this.windmills.push(b);
       if (def.produce) this.pens.push(b);
+      if (CHIMNEYS[b.kind]) this.smokers.push(b);
       if (def.flat) continue;
       const drawn = this.drawn.get(b.id);
       if (drawn) {
@@ -663,6 +704,79 @@ export class GameRenderer {
         this.shadowsDirty = true;
       }
       drawn.cropSeen = true;
+    }
+  }
+
+  /**
+   * What lies beyond the map: the meadow's colours carry on a little way and
+   * fade into forest floor, and a band of trees hides the edge. Scenery only.
+   */
+  private buildSurroundings(seed: number): void {
+    for (const tree of this.border) this.pool(tree.key).remove(tree.id);
+    this.border.length = 0;
+
+    const positions: number[] = [];
+    const colors: number[] = [];
+    const floor = srgb(FOREST_FLOOR);
+    const color = new THREE.Color();
+    // Colour at a corner: the same grass as inside the map, darkening with distance from its edge.
+    const corner = (x: number, y: number): void => {
+      const out = Math.max(-x, x - MAP_W, -y, y - MAP_H, 0);
+      grassAt(x, y, seed, color);
+      const t = Math.min(1, out / (APRON - 2));
+      color.lerp(floor, t * t * (3 - 2 * t));
+      positions.push(x, 0, y);
+      colors.push(color.r, color.g, color.b);
+    };
+    let treeId = -1;
+    for (let y = -APRON; y < MAP_H + APRON; y++) {
+      for (let x = -APRON; x < MAP_W + APRON; x++) {
+        if (x >= 0 && y >= 0 && x < MAP_W && y < MAP_H) continue;
+        corner(x, y); corner(x + 1, y + 1); corner(x + 1, y);
+        corner(x, y); corner(x, y + 1); corner(x + 1, y + 1);
+
+        // Trees: thick against the map's edge, thinning outwards.
+        const out = Math.max(-x, x - (MAP_W - 1), -y, y - (MAP_H - 1));
+        if (out > BORDER_TREES || hash2(x, y, seed + 301) > 0.52 - out * 0.06) continue;
+        const pine = smoothNoise(x, y, 9, seed + 37) > 0.5;
+        const key = pine ? 'tree_pine' : hash2(x, y, seed + 53) < 0.22 ? 'tree_birch' : 'tree_oak';
+        tmpPosition.set(x + 0.5, 0, y + 0.5);
+        this.scatter(x, y);
+        this.pool(key).add(treeId, tmpMatrix.compose(tmpPosition, tmpQuaternion, tmpScale));
+        this.border.push({ key, id: treeId-- });
+      }
+    }
+    const geometry = new THREE.BufferGeometry();
+    const normals = new Float32Array(positions.length);
+    for (let i = 1; i < normals.length; i += 3) normals[i] = 1;
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+    geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    this.apron.geometry.dispose();
+    this.apron.geometry = geometry;
+  }
+
+  /** Smoke from the chimneys of lived-in homes and the tavern. */
+  private puffSmoke(dt: number): void {
+    this.smokeClock += dt;
+    if (this.smokeClock < SMOKE_STEP) return;
+    this.smokeClock %= SMOKE_STEP;
+    this.smokeRound++;
+    // Only chimneys near what is on screen; smoke far away would never be seen.
+    const reach = this.view.span * 1.7 + 4;
+    for (const b of this.smokers) {
+      if ((b.id + this.smokeRound) % 3 !== 0) continue;
+      const def = BUILDINGS[b.kind];
+      if (def.housing && b.residents === 0) continue;
+      const x = b.x + def.w / 2;
+      const z = b.y + def.h / 2;
+      if (Math.abs(x - this.view.x) > reach || Math.abs(z - this.view.z) > reach) continue;
+      const at = CHIMNEYS[b.kind]!;
+      this.particles.spawn(
+        x + at[0] + (Math.random() - 0.5) * 0.06, at[1], z + at[2] + (Math.random() - 0.5) * 0.06,
+        0.14 + Math.random() * 0.1, 0.3 + Math.random() * 0.15, -0.08 - Math.random() * 0.08,
+        2.1 + Math.random() * 0.7, 0.27 + Math.random() * 0.13, -0.06, 0.7, this.smokeColor,
+      );
     }
   }
 
@@ -807,7 +921,7 @@ export class GameRenderer {
       this.particles.spawn(
         x + Math.cos(angle) * 0.45, 0.25 + Math.random() * 0.3, y + Math.sin(angle) * 0.45,
         Math.cos(angle) * speed, 2.6 + Math.random() * 1.8, Math.sin(angle) * speed,
-        0.6 + Math.random() * 0.3, 0.13 + Math.random() * 0.09, 1, colors[i % 3 === 2 ? 1 : 0],
+        0.6 + Math.random() * 0.3, 0.13 + Math.random() * 0.09, 1, 0, colors[i % 3 === 2 ? 1 : 0],
       );
     }
     for (let i = 0; i < 5; i++) {
@@ -815,7 +929,7 @@ export class GameRenderer {
       this.particles.spawn(
         x + Math.cos(angle) * 0.6, 0.5 + Math.random() * 0.5, y + Math.sin(angle) * 0.6,
         Math.cos(angle) * 0.5, 1.2 + Math.random() * 0.8, Math.sin(angle) * 0.5,
-        0.5 + Math.random() * 0.3, 0.1 + Math.random() * 0.06, 0.1, this.sparkleColor,
+        0.5 + Math.random() * 0.3, 0.1 + Math.random() * 0.06, 0.1, 3.2, this.sparkleColor,
       );
     }
   }
@@ -830,7 +944,7 @@ export class GameRenderer {
       this.particles.spawn(
         x + Math.cos(angle) * 0.35, 0.35 + Math.random() * 0.3, y + Math.sin(angle) * 0.35,
         Math.cos(angle) * speed, 2.4 + Math.random() * 1.6, Math.sin(angle) * speed,
-        0.6 + Math.random() * 0.3, 0.12 + Math.random() * 0.08, 1, colors[i % 3 === 2 ? 1 : 0],
+        0.6 + Math.random() * 0.3, 0.12 + Math.random() * 0.08, 1, 0, colors[i % 3 === 2 ? 1 : 0],
       );
     }
     for (let i = 0; i < 6; i++) {
@@ -838,7 +952,7 @@ export class GameRenderer {
       this.particles.spawn(
         x + Math.cos(angle) * 0.6, 0.5 + Math.random() * 0.5, y + Math.sin(angle) * 0.6,
         Math.cos(angle) * 0.5, 1.2 + Math.random() * 0.8, Math.sin(angle) * 0.5,
-        0.5 + Math.random() * 0.3, 0.1 + Math.random() * 0.06, 0.1, this.sparkleColor,
+        0.5 + Math.random() * 0.3, 0.1 + Math.random() * 0.06, 0.1, 3.2, this.sparkleColor,
       );
     }
   }
@@ -854,7 +968,7 @@ export class GameRenderer {
       this.particles.spawn(
         x + cos * w * 0.48, 0.06 + Math.random() * 0.1, y + sin * h * 0.48,
         cos * speed, 0.5 + Math.random() * 0.7, sin * speed,
-        0.45 + Math.random() * 0.25, 0.22 + Math.random() * 0.16, 0, this.dustColor,
+        0.45 + Math.random() * 0.25, 0.22 + Math.random() * 0.16, 0, 3.5, this.dustColor,
       );
     }
   }
@@ -868,6 +982,7 @@ export class GameRenderer {
     this.animatePops();
     this.spinWindmills(time);
     this.water.update(time);
+    this.puffSmoke(dt);
     this.particles.update(dt);
     this.visibleCitizens = this.crowd.update(state.citizens, alpha, time, dt);
     this.visibleAnimals = this.herd.update(this.pens, time);

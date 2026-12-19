@@ -10,24 +10,31 @@ import { hash2, smoothNoise, tileIndex, type GameState } from '../sim/state';
 
 const CORNERS_W = MAP_W + 1;
 
+const LUSH = new THREE.Color(0x74b84a);
+const PLAIN = new THREE.Color(0x8ecb5c);
+const DRY = new THREE.Color(0xa9cf62);
+
 /**
- * Grass colour at every tile corner, so neighbouring tiles blend into each
- * other. Broad patches of lush, plain and dry grass, with finer variation on top.
+ * Grass colour at the tile corner (x, y), written into `out`. Broad patches of
+ * lush, plain and dry grass, with finer variation on top. Defined beyond the
+ * map too, so the ground outside can carry the same colours on.
  */
+export function grassAt(x: number, y: number, seed: number, out: THREE.Color): void {
+  const broad = smoothNoise(x, y, 9, seed + 101);
+  const fine = smoothNoise(x, y, 2.6, seed + 131);
+  // Below 0.5 leans lush, above leans dry; most of the valley is in between.
+  const t = (broad - 0.5) * 2;
+  out.copy(PLAIN).lerp(t < 0 ? LUSH : DRY, Math.min(1, Math.abs(t) * 1.25));
+  out.multiplyScalar(0.94 + fine * 0.12);
+}
+
+/** Grass colour at every tile corner of the map, so neighbouring tiles blend into each other. */
 export function grassColors(seed: number): Float32Array {
-  const lush = new THREE.Color(0x74b84a);
-  const plain = new THREE.Color(0x8ecb5c);
-  const dry = new THREE.Color(0xa9cf62);
   const color = new THREE.Color();
   const out = new Float32Array(CORNERS_W * (MAP_H + 1) * 3);
   for (let y = 0; y <= MAP_H; y++) {
     for (let x = 0; x <= MAP_W; x++) {
-      const broad = smoothNoise(x, y, 9, seed + 101);
-      const fine = smoothNoise(x, y, 2.6, seed + 131);
-      // Below 0.5 leans lush, above leans dry; most of the valley is in between.
-      const t = (broad - 0.5) * 2;
-      color.copy(plain).lerp(t < 0 ? lush : dry, Math.min(1, Math.abs(t) * 1.25));
-      color.multiplyScalar(0.94 + fine * 0.12);
+      grassAt(x, y, seed, color);
       out.set([color.r, color.g, color.b], (y * CORNERS_W + x) * 3);
     }
   }

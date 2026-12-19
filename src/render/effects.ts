@@ -163,7 +163,7 @@ export class Water {
 
 // ---- Particles ---------------------------------------------------------------
 
-const MAX_PARTICLES = 384;
+const MAX_PARTICLES = 512;
 const GRAVITY = 7.5;
 
 function dotTexture(): THREE.CanvasTexture {
@@ -198,8 +198,10 @@ export class Particles {
   private age = new Float32Array(MAX_PARTICLES);
   private life = new Float32Array(MAX_PARTICLES);
   private size = new Float32Array(MAX_PARTICLES);
-  /** How strongly gravity pulls: 1 for solid bits, about 0 for drifting dust. */
+  /** How strongly gravity pulls: 1 for solid bits, 0 for dust, below 0 for smoke that rises. */
   private weight = new Float32Array(MAX_PARTICLES);
+  /** How quickly the air slows a speck down (per second): 0 for solid bits, a few for dust. */
+  private drag = new Float32Array(MAX_PARTICLES);
   /** Camera rotation as a 3x3 matrix, so each speck can be written without any maths objects. */
   private facing = new Float32Array(9);
 
@@ -222,13 +224,13 @@ export class Particles {
 
   spawn(
     x: number, y: number, z: number, vx: number, vy: number, vz: number,
-    life: number, size: number, weight: number, color: THREE.Color,
+    life: number, size: number, weight: number, drag: number, color: THREE.Color,
   ): void {
     if (this.count >= MAX_PARTICLES) return;
     const i = this.count++;
     this.x[i] = x; this.y[i] = y; this.z[i] = z;
     this.vx[i] = vx; this.vy[i] = vy; this.vz[i] = vz;
-    this.age[i] = 0; this.life[i] = life; this.size[i] = size; this.weight[i] = weight;
+    this.age[i] = 0; this.life[i] = life; this.size[i] = size; this.weight[i] = weight; this.drag[i] = drag;
     const colors = this.mesh.instanceColor!.array as Float32Array;
     colors[i * 3] = color.r; colors[i * 3 + 1] = color.g; colors[i * 3 + 2] = color.b;
   }
@@ -251,17 +253,15 @@ export class Particles {
           this.x[i] = this.x[last]!; this.y[i] = this.y[last]!; this.z[i] = this.z[last]!;
           this.vx[i] = this.vx[last]!; this.vy[i] = this.vy[last]!; this.vz[i] = this.vz[last]!;
           this.age[i] = this.age[last]!; this.life[i] = this.life[last]!;
-          this.size[i] = this.size[last]!; this.weight[i] = this.weight[last]!;
+          this.size[i] = this.size[last]!; this.weight[i] = this.weight[last]!; this.drag[i] = this.drag[last]!;
           colors[i * 3] = colors[last * 3]!; colors[i * 3 + 1] = colors[last * 3 + 1]!; colors[i * 3 + 2] = colors[last * 3 + 2]!;
         }
         continue;
       }
-      const weight = this.weight[i]!;
-      this.vy[i]! -= GRAVITY * weight * dt;
+      this.vy[i]! -= GRAVITY * this.weight[i]! * dt;
       // Light specks slow down in the air; heavy ones keep flying.
-      const drag = Math.exp(-(1 - weight) * 3.5 * dt);
-      this.vx[i]! *= drag; this.vz[i]! *= drag;
-      if (weight < 0.5) this.vy[i]! *= drag;
+      const slow = Math.exp(-this.drag[i]! * dt);
+      this.vx[i]! *= slow; this.vy[i]! *= slow; this.vz[i]! *= slow;
       this.x[i]! += this.vx[i]! * dt;
       this.y[i]! += this.vy[i]! * dt;
       this.z[i]! += this.vz[i]! * dt;
