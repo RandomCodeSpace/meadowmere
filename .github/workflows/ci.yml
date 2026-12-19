@@ -1,5 +1,6 @@
 # Checks every push and pull request: unit tests, production build, and the
-# end-to-end play test in WebKit with an iPhone profile. Nothing is deployed.
+# end-to-end play test in WebKit with an iPhone profile. A push to main that
+# passes all of that is then published to GitHub Pages.
 name: CI
 
 # Pushes to main and every pull request. Branch pushes are covered by their
@@ -12,9 +13,11 @@ on:
 permissions:
   contents: read
 
+# A newer push to a pull request replaces the run in progress. Runs on main are
+# never cut short, so a publish is not abandoned half way.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
@@ -58,3 +61,27 @@ jobs:
             playwright-report/
             test-results/
           retention-days: 14
+
+      # What was just built and tested is exactly what gets published.
+      - name: Keep the build for publishing
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: dist
+
+  publish:
+    name: Publish to GitHub Pages
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Publish
+        id: deployment
+        uses: actions/deploy-pages@v5

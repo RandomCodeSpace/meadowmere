@@ -15,7 +15,8 @@ on the device and saves to local storage.
   for simulated hours and report pacing, e.g. `pnpm balance -- --hours 2 --seeds 101`. Use it to
   put numbers behind any change to `src/sim/defs.ts` or to the rules.
 - GitHub Actions (`.github/workflows/ci.yml`) runs the tests, the build and the browser tests on
-  every pull request and on pushes to `main`. Nothing is deployed.
+  every pull request and on pushes to `main`. A push to `main` that passes is published to GitHub
+  Pages at https://randomcodespace.github.io/meadowmere/.
 - Models: `/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python art/build_buildings.py`
   (or `art/build_nature.py`). Blender is installed on the MacBook only.
 - `node tools/assets.mjs <folder>` writes what the build ships from `art/` (the model pack and the
