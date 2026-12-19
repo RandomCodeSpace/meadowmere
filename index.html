@@ -21,17 +21,17 @@
     <div id="ui">
       <header id="top">
         <div class="stats">
-          <div class="stat" id="stat-coins" title="Coins"><span class="ico">🪙</span><b>0</b></div>
-          <div class="stat" id="stat-food" title="Food in store"><span class="ico">🍞</span><b>0</b></div>
-          <div class="stat" id="stat-pop" title="Villagers and beds"><span class="ico">👥</span><b>0</b></div>
-          <button class="stat" id="stat-happy" title="Happiness"><span class="ico">🙂</span><b>50%</b></button>
+          <button class="stat" id="stat-coins" data-label="coins" data-tip="🪙 Coins: spend them on buildings and seeds. Villagers pay taxes, and goals pay too."><span class="ico">🪙</span><b>0</b></button>
+          <button class="stat" id="stat-food" data-label="food" data-tip="🍞 Food in store, and how much fits. Villagers eat it; harvest crops to fill it up."><span class="ico">🍞</span><b>0</b></button>
+          <button class="stat" id="stat-pop" data-label="villagers" data-tip="👥 Villagers, and beds for them. Build homes for more; they move in when a home is a happy one."><span class="ico">👥</span><b>0</b></button>
+          <button class="stat" id="stat-happy" data-label="happiness"><span class="ico">🙂</span><b>50%</b></button>
         </div>
         <button id="btn-settings" class="round" aria-label="Settings">⚙️</button>
       </header>
 
       <div id="progress">
-        <div id="level"><span id="level-badge">1</span><div class="bar"><i id="xp-fill"></i></div></div>
-        <div id="quest" hidden></div>
+        <div id="level"><span id="level-badge">1</span><div class="bar"><i id="xp-fill"></i><span id="xp-text"></span></div></div>
+        <button id="quest" hidden></button>
         <div id="perf" hidden></div>
         <div id="toasts" aria-live="polite"></div>
       </div>
@@ -45,9 +45,9 @@
           <div id="cards"></div>
         </section>
         <nav id="toolbar">
-          <button data-tool="build"><span class="ico">🔨</span>Build</button>
-          <button data-tool="seed"><span class="ico">🌱</span>Plant</button>
-          <button data-tool="remove"><span class="ico">🧹</span>Clear</button>
+          <button data-tool="build"><span class="ico">🔨</span><span class="lbl">Build</span></button>
+          <button data-tool="seed"><span class="ico">🌱</span><span class="lbl">Plant</span></button>
+          <button data-tool="remove"><span class="ico">🧹</span><span class="lbl">Clear</span></button>
         </nav>
       </div>
 

@@ -26,9 +26,12 @@ export interface Settings {
   perf: boolean;
   shadows: boolean;
   sharpness: Sharpness;
+  /** How many times the "lift to build" tip has been shown while placing (it stops after a few). */
+  placeTips: number;
 }
 
-export const DEFAULT_SETTINGS: Settings = { sound: true, perf: true, shadows: true, sharpness: 'full' };
+// The frame-rate meter is for testing; a new player should not meet it on the first screen.
+export const DEFAULT_SETTINGS: Settings = { sound: true, perf: false, shadows: true, sharpness: 'full', placeTips: 0 };
 
 export interface HudHandlers {
   setTool(tool: Tool): void;
@@ -50,6 +53,8 @@ export interface HudHandlers {
   /** Replaces the current village with a previously decoded backup state. */
   restore(state: GameState): void;
   reset(): void;
+  /** The goal banner was tapped: help with the current goal. */
+  goal(): void;
   /** Any interface press, for the click sound. */
   click(): void;
 }
@@ -161,6 +166,8 @@ export class Hud {
   private happy = $('#stat-happy');
   private levelBadge = $('#level-badge');
   private xpFill = $('#xp-fill');
+  private xpText = $('#xp-text');
+  private ui = $('#ui');
   private quest = $('#quest');
   private perf = $('#perf');
   private toasts = $('#toasts');
@@ -214,12 +221,30 @@ export class Hud {
       const card = (e.target as Element).closest<HTMLElement>('.card');
       if (!card || !this.state) return;
       handlers.click();
+      const name = card.dataset.kind ? BUILDINGS[card.dataset.kind as BuildingKind].name : CROPS[card.dataset.crop as CropKind].name;
       if (card.classList.contains('locked')) {
-        this.toast(`Unlocks at level ${card.dataset.level}`, 'info');
+        const level = Number(card.dataset.level);
+        const xp = Math.max(0, Math.ceil(xpForLevel(level) - this.state.xp));
+        this.toast(`🔒 ${name} opens at level ${level}. ${xp} XP to go: goals, building and harvests all count.`, 'info');
         return;
       }
+      // Still picked, so the player can see it, but say plainly why it will not build yet.
+      const short = Math.ceil(Number(card.dataset.cost) - this.state.coins);
+      if (short > 0) this.toast(`${name} costs ${card.dataset.cost} 🪙: ${short} more to go`, 'bad');
       if (card.dataset.kind) handlers.setTool({ type: 'build', kind: card.dataset.kind as BuildingKind });
       else if (card.dataset.crop) handlers.setTool({ type: 'seed', crop: card.dataset.crop as CropKind });
+    });
+
+    // The top-bar numbers explain themselves when tapped (happiness opens its own sheet).
+    $('#top').addEventListener('click', (e) => {
+      const stat = (e.target as Element).closest<HTMLElement>('[data-tip]');
+      if (!stat) return;
+      handlers.click();
+      this.toast(stat.dataset.tip!, 'info');
+    });
+    this.quest.addEventListener('click', () => {
+      handlers.click();
+      handlers.goal();
     });
 
     this.panel.addEventListener('click', (e) => this.onPanelClick(e));
@@ -272,12 +297,17 @@ export class Hud {
     const from = xpForLevel(state.level);
     const to = state.level >= MAX_LEVEL ? from : xpForLevel(state.level + 1);
     const fill = to > from ? Math.min(1, (state.xp - from) / (to - from)) : 1;
-    this.xpFill.style.width = `${Math.round(fill * 100)}%`;
+    const width = `${Math.round(fill * 100)}%`;
+    if (this.xpFill.style.width !== width) this.xpFill.style.width = width;
+    setText(this.xpText, to > from ? `${Math.max(0, Math.ceil(to - state.xp))} XP to level ${state.level + 1}` : 'Top level');
+    // Words under the top-bar numbers while the player is new to them.
+    const newbie = state.level < 3;
+    if (this.ui.classList.contains('newbie') !== newbie) this.ui.classList.toggle('newbie', newbie);
 
     const quest = currentQuest(state);
     this.quest.hidden = !quest;
     if (quest) {
-      setHtml(this.quest, `🎯 ${quest.quest.text} <em>${quest.current}/${quest.target} · +${quest.quest.reward}🪙</em>`);
+      setHtml(this.quest, `🎯 ${quest.quest.text} <em>${quest.current}/${quest.target} · +${quest.quest.reward}🪙</em><span class="go" aria-hidden="true">›</span>`);
     }
 
     this.refreshPalette(state);
@@ -306,8 +336,16 @@ export class Hud {
     } else if (tool.type === 'seed') {
       this.lastCrop = tool.crop;
     }
+    // The tool in hand turns into its own way out: ✕ Done.
     for (const button of this.toolbar.querySelectorAll<HTMLElement>('[data-tool]')) {
-      button.classList.toggle('active', button.dataset.tool === tool.type);
+      const active = button.dataset.tool === tool.type;
+      button.classList.toggle('active', active);
+      const ico = button.querySelector('.ico')!;
+      const label = button.querySelector('.lbl')!;
+      button.dataset.ico ??= ico.textContent ?? '';
+      button.dataset.lbl ??= label.textContent ?? '';
+      setText(ico, active ? '✕' : button.dataset.ico);
+      setText(label, active ? 'Done' : button.dataset.lbl);
     }
     this.paletteKey = '';
     if (this.state) this.refreshPalette(this.state);
@@ -326,6 +364,7 @@ export class Hud {
         : '';
       let html = '';
       let hint = '';
+      let how = '';
       if (tool.type === 'build') {
         for (const kind of this.kindsIn(this.category)) {
           const def = BUILDINGS[kind];
@@ -334,22 +373,25 @@ export class Hud {
             ? `<span class="glyph">${def.emoji}</span>`
             : `<img src="${this.baseUrl}thumbs/${kind}.png" alt="" draggable="false">`;
           html += `<button class="card${kind === tool.kind ? ' active' : ''}${locked ? ' locked' : ''}" data-kind="${kind}" data-level="${def.level}" data-cost="${def.cost}">`
-            + `${picture}${def.name}<span class="cost">🪙 ${def.cost}</span>${locked ? `<span class="lock">Lv ${def.level}</span>` : ''}</button>`;
+            + `${picture}${def.name}<span class="cost">🪙 ${def.cost}</span>${locked ? `<span class="lock">🔒 Lv ${def.level}</span>` : ''}</button>`;
         }
         const def = BUILDINGS[tool.kind];
-        hint = `${def.desc} ${def.produce ? `${produceLine(def.produce)} ` : ''}${def.paint ? 'Drag to place several.' : 'Press, slide into place, and let go.'}`;
+        how = def.paint ? 'Tap the map, or drag to lay several.' : 'Tap the map to build, or press and slide.';
+        hint = `${def.desc} ${def.produce ? produceLine(def.produce) : ''}`;
       } else if (tool.type === 'seed') {
         for (const crop of CROP_ORDER) {
           const def = CROPS[crop];
           const locked = state.level < def.level;
           html += `<button class="card${crop === tool.crop ? ' active' : ''}${locked ? ' locked' : ''}" data-crop="${crop}" data-level="${def.level}" data-cost="${def.cost}">`
             + `<img src="${this.baseUrl}thumbs/${crop}_ripe.png" alt="" draggable="false">${def.name}`
-            + `<span class="cost">🪙 ${def.cost} · ${formatTime(def.growTime)}</span>${locked ? `<span class="lock">Lv ${def.level}</span>` : ''}</button>`;
+            + `<span class="cost">🪙 ${def.cost} · ${formatTime(def.growTime)}</span>${locked ? `<span class="lock">🔒 Lv ${def.level}</span>` : ''}</button>`;
         }
         const def = CROPS[tool.crop];
-        hint = `Tap or sweep across empty fields. ${def.name}: +${def.food} 🍞 and +${def.coins} 🪙 per field.`;
+        how = 'Tap an empty field, or sweep across several.';
+        hint = `${def.name}: +${def.food} 🍞 and +${def.coins} 🪙 per field.`;
       } else {
-        hint = `Tap something to clear it. You get ${Math.round(REFUND * 100)}% back for what you built; wild trees and rocks just go.`;
+        how = 'Tap something to clear it.';
+        hint = `You get ${Math.round(REFUND * 100)}% back for what you built; wild trees and rocks just go.`;
       }
       this.cards.innerHTML = html;
       this.cards.hidden = html === '';
@@ -359,7 +401,8 @@ export class Hud {
         hintEl.className = 'hint';
         this.palette.append(hintEl);
       }
-      hintEl.textContent = hint;
+      // What to do first, in bold; what the thing is after.
+      hintEl.innerHTML = `<b>${escapeHtml(how)}</b> ${escapeHtml(hint.trim())}`;
       this.cards.querySelector('.card.active')?.scrollIntoView({ block: 'nearest', inline: 'center' });
     }
     for (const card of this.cards.querySelectorAll<HTMLElement>('.card')) {

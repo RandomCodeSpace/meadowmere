@@ -14,6 +14,7 @@ import {
   placementError, plantCrop, plantError, produceReady, removeBuilding, upgradeBuilding,
   type Building, type GameState, type PlaceError,
 } from './sim/state';
+import { Guide, goalBlocker, goalTool, goalWaiting, guideStep } from './ui/guide';
 import { DEFAULT_SETTINGS, Hud, type Settings, type Sharpness, type Tool } from './ui/hud';
 
 const SAVE_KEY = 'meadowmere.save.v1';
@@ -67,6 +68,15 @@ class Game {
   private stroke: Stroke | null = null;
   private audio = createAudio();
   private hud: Hud;
+  private guide: Guide;
+  private sheet = document.getElementById('sheet')!;
+  /** The camera gliding to show a building the player picked (see `reveal`). */
+  private glide: { fromX: number; fromZ: number; toX: number; toZ: number; t: number } | null = null;
+  /** Where the menus are while a building is slid into place: letting go over them cancels. */
+  private cancelRects: DOMRect[] = [];
+  private overMenu = false;
+  /** A mouse is over the map (desktop), drawing its own preview. */
+  private hovering = false;
   private controls: Controls;
   private settings: Settings;
 
@@ -114,14 +124,24 @@ class Game {
       inspectBackup: (code) => decodeBackup(code),
       restore: (state) => this.restore(state),
       reset: () => this.reset(),
+      goal: () => this.goalHelp(),
       click: () => {
         this.audio.unlock();
         this.audio.play('tap');
       },
     }, this.settings, import.meta.env.BASE_URL);
 
+    this.guide = new Guide(renderer, this.settings.placeTips ?? 0, () => {
+      this.settings.placeTips = (this.settings.placeTips ?? 0) + 1;
+      writeJson(SETTINGS_KEY, this.settings);
+    });
+
     this.controls = new Controls(canvas, renderer, {
-      press: () => this.audio.unlock(),
+      press: () => {
+        this.audio.unlock();
+        // The player took hold of the map: stop any glide towards a building.
+        this.glide = null;
+      },
       strokeStart: (p) => this.strokeStart(p),
       strokeMove: (p) => this.strokeMove(p),
       strokeEnd: (p, cancelled) => this.strokeEnd(p, cancelled),
@@ -279,6 +299,70 @@ class Game {
     this.selected = building;
     this.renderer.setSelection(building);
     this.hud.select(building);
+    if (building) this.reveal(building);
+  }
+
+  /**
+   * Glides the map so a building the player picked is not hidden behind its
+   * own panel: above it when the phone is upright, beside it when sideways.
+   */
+  private reveal(b: Building): void {
+    const panel = document.getElementById('panel')!.getBoundingClientRect();
+    if (!panel.height) return;
+    const w = this.canvas.clientWidth;
+    const h = this.canvas.clientHeight;
+    const quest = document.getElementById('quest')!.getBoundingClientRect();
+    const top = Math.max(quest.bottom, 60) + 12;
+    const beside = panel.left > w * 0.4;
+    const free = beside
+      ? { l: 12, t: top, r: panel.left - 12, b: h - 12 }
+      : { l: 12, t: top, r: w - 12, b: panel.top - 12 };
+    if (free.r - free.l < 60 || free.b - free.t < 60) return;
+    const c = centreOf(b);
+    const s = this.renderer.groundToScreen(c.x, c.y, BUILDINGS[b.kind].flat ? 0 : 0.6);
+    // The point is the building's foot; its roof needs room above it.
+    const left = free.l + 48;
+    const right = free.r - 48;
+    const above = free.t + 70;
+    const below = free.b - 20;
+    if (s.x >= left && s.x <= right && s.y >= above && s.y <= below) return;
+    const clamp = (v: number, lo: number, hi: number): number => (lo > hi ? (lo + hi) / 2 : Math.min(hi, Math.max(lo, v)));
+    const tx = clamp(s.x, left + 20, right - 20);
+    const ty = clamp(s.y, above + 10, below - 10);
+    const from = this.renderer.screenToGround(s.x, s.y);
+    const to = this.renderer.screenToGround(tx, ty);
+    const view = this.renderer.view;
+    this.glide = { fromX: view.x, fromZ: view.z, toX: view.x + from.x - to.x, toZ: view.z + from.y - to.y, t: 0 };
+  }
+
+  /**
+   * With the build menu open and no finger down, shows the building the goal
+   * asks for, faintly, where the guide suggests putting it.
+   */
+  private showSuggestion(): void {
+    if (this.stroke || this.tool.type !== 'build') return;
+    const at = this.guide.preview();
+    if (at && at.kind === this.tool.kind) this.renderer.setGhost({ kind: at.kind, x: at.x, y: at.y, valid: true, faint: true });
+    else if (!this.hovering) this.renderer.setGhost(null);
+  }
+
+  /** The goal banner was tapped: open what the goal needs, or say what it is waiting for. */
+  private goalHelp(): void {
+    const blocker = goalBlocker(this.state);
+    if (blocker) {
+      this.hud.toast(blocker, 'info');
+      return;
+    }
+    const tool = goalTool(this.state);
+    if (tool) {
+      this.setTool(tool);
+    } else {
+      const step = guideStep(this.state, { tool: this.tool, selected: this.selected });
+      if (step?.kind === 'happy') this.hud.showHappiness();
+      else if (!step) this.hud.toast(goalWaiting(this.state), 'info');
+    }
+    this.guide.ask();
+    this.guide.update(this.state, { tool: this.tool, selected: this.selected }, !this.sheet.hidden);
   }
 
   // ---- Actions ---------------------------------------------------------------
@@ -412,6 +496,9 @@ class Game {
     const tool = this.tool;
 
     if (tool.type === 'build') {
+      this.cancelRects = [...document.querySelectorAll('#palette, #toolbar')]
+        .map((el) => el.getBoundingClientRect()).filter((r) => r.width > 0);
+      this.overMenu = false;
       const origin = this.anchor(tool.kind, p);
       this.stroke = { type: 'build', kind: tool.kind, origin, last: '', placed: 0, warned: false, start: p, begun: false };
       this.ghost(tool.kind, origin);
@@ -474,7 +561,12 @@ class Game {
     const stroke = this.stroke;
     if (!stroke) return;
     if (stroke.type === 'build' && !BUILDINGS[stroke.kind].paint) {
-      this.ghost(stroke.kind, this.anchor(stroke.kind, p));
+      // Sliding back onto the menus puts the building back; say so while it is there.
+      this.overMenu = this.cancelRects.some((r) => p.sx >= r.left && p.sx <= r.right && p.sy >= r.top && p.sy <= r.bottom);
+      if (this.overMenu) this.renderer.setGhost(null);
+      else this.ghost(stroke.kind, this.anchor(stroke.kind, p));
+      if (!stroke.begun && Math.hypot(p.sx - stroke.start.sx, p.sy - stroke.start.sy) >= STROKE_SLOP) stroke.begun = true;
+      if (stroke.begun) this.guide.placing({ x: p.sx, y: p.sy }, this.overMenu);
       return;
     }
     if (!stroke.begun) {
@@ -489,15 +581,22 @@ class Game {
     const stroke = this.stroke;
     if (stroke && !cancelled) {
       if (stroke.type === 'build' && !BUILDINGS[stroke.kind].paint) {
-        const at = this.anchor(stroke.kind, p);
-        const error = this.build(stroke.kind, at.x, at.y, 0);
-        if (error) this.refuse(error, stroke.kind);
+        if (this.overMenu) {
+          this.hud.toast(`${BUILDINGS[stroke.kind].name} put back`, 'info');
+        } else {
+          const at = this.anchor(stroke.kind, p);
+          const error = this.build(stroke.kind, at.x, at.y, 0);
+          if (error) this.refuse(error, stroke.kind);
+          else if (stroke.begun) this.guide.placed();
+        }
       } else if (!stroke.begun) {
         // Pressed and let go without dragging: a tap acts on that one spot.
         this.act(stroke, stroke.start);
       }
     }
     this.stroke = null;
+    this.overMenu = false;
+    this.guide.placing(null);
     this.renderer.setGhost(null);
   }
 
@@ -519,6 +618,7 @@ class Game {
   }
 
   private hover(p: Point | null): void {
+    this.hovering = !!p;
     if (this.stroke) return;
     if (p && this.tool.type === 'build') this.ghost(this.tool.kind, this.anchor(this.tool.kind, p));
     else this.renderer.setGhost(null);
@@ -596,6 +696,16 @@ class Game {
     if (this.selected && !this.state.byId.has(this.selected.id)) this.select(null);
 
     this.controls.update(dt);
+    const glide = this.glide;
+    if (glide) {
+      glide.t = Math.min(1, glide.t + dt / 0.35);
+      const e = 1 - (1 - glide.t) ** 3;
+      const view = this.renderer.view;
+      view.x = glide.fromX + (glide.toX - glide.fromX) * e;
+      view.z = glide.fromZ + (glide.toZ - glide.fromZ) * e;
+      this.renderer.applyView();
+      if (glide.t >= 1) this.glide = null;
+    }
     this.clock += dt;
     this.renderer.render(this.state, this.accumulator / TICK, this.clock, dt);
 
@@ -603,7 +713,10 @@ class Game {
     if (now - this.lastHud > 120) {
       this.lastHud = now;
       this.hud.update(this.state);
+      this.guide.update(this.state, { tool: this.tool, selected: this.selected }, !this.sheet.hidden);
+      this.showSuggestion();
     }
+    this.guide.frame();
     if (now - this.lastSave > 10000) this.save();
   };
 }
