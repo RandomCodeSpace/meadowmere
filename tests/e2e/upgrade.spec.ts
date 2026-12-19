@@ -134,3 +134,54 @@ test('reach the town hall from its order board and improve it twice, with no way
   await tapMap(page, centre);
   await expect(page.locator('#sheet h2')).toHaveText('📋 Order board');
 });
+
+test('improve a chicken coop from its panel, which says what the hen house adds', async ({ page }) => {
+  const from = 'coop';
+  const to = BUILDINGS[from].upgradeTo!;
+  expect(to, 'the coop has something to become').toBeTruthy();
+  const price = upgradePrice(from)!;
+
+  await openGame(page);
+  await setState(page, { level: BUILDINGS[from].level, xp: xpForLevel(BUILDINGS[from].level), coins: BUILDINGS[from].cost + 5 });
+  await pickBuilding(page, from, 'farm');
+  const spot = await findSpot(page, BUILDINGS[from].w, BUILDINGS[from].h);
+  await tapMap(page, spot.centres[0]!);
+  await expect.poll(async () => at(await snapshot(page), spot.x, spot.y)?.kind).toBe(from);
+  await putToolAway(page);
+
+  // Its panel names the improvement, and the level it waits for.
+  await tapMap(page, spot.centres[0]!);
+  const panel = page.locator('#panel');
+  await expect(panel.locator('h2')).toHaveText(BUILDINGS[from].name);
+  await expect(panel.locator('[data-act="upgrade"]')).toHaveCount(0);
+  await expect(panel.locator('button[disabled]', { hasText: `level ${BUILDINGS[to].level}` })).toBeVisible();
+  // It says what the improvement brings: more hens and bigger batches.
+  await expect(panel).toContainText(`${BUILDINGS[to].produce!.count} chickens`);
+  await expect(panel).toContainText(`+${BUILDINGS[to].produce!.goods} ${BUILDINGS[to].produce!.emoji} +${BUILDINGS[to].produce!.food} 🍞 a batch`);
+
+  // Once the eggs are ready, Collect comes first and the improvement after it.
+  await page.evaluate((s) => (window as GameWindow).meadowmere!.advance(s), BUILDINGS[from].produce!.seconds + 1);
+  await setState(page, { level: BUILDINGS[to].level, xp: xpForLevel(BUILDINGS[to].level), coins: price + 7 });
+  const acts = panel.locator('.actions button');
+  await expect(acts.nth(0)).toHaveAttribute('data-act', 'collect');
+  await expect(acts.nth(1)).toHaveAttribute('data-act', 'upgrade');
+  const button = panel.locator('[data-act="upgrade"]');
+  await expect(button).toBeEnabled();
+  await expect(button).toContainText(BUILDINGS[to].name);
+  await expect(button).toContainText(String(price));
+
+  const before = await snapshot(page);
+  const coop = at(before, spot.x, spot.y)!;
+  await button.tap();
+  await expect.poll(async () => at(await snapshot(page), spot.x, spot.y)?.kind).toBe(to);
+  const after = await snapshot(page);
+  expect(at(after, spot.x, spot.y)!.id).toBe(coop.id);
+  expectCoins(before, after, -price);
+  await expect(panel.locator('h2')).toHaveText(BUILDINGS[to].name);
+  // At the top tier only Collect and Clear are left.
+  await expect(panel.locator('[data-act="upgrade"]')).toHaveCount(0);
+
+  await page.reload();
+  await waitForGame(page);
+  expect(at(await snapshot(page), spot.x, spot.y)).toMatchObject({ id: coop.id, kind: to });
+});

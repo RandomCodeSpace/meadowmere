@@ -138,15 +138,41 @@ function goodsLine(items: readonly GoodCount[]): string {
   return items.map((i) => `${GOOD_INFO[i.good].emoji} ${i.count}`).join(' · ');
 }
 
-/** What an improvement adds, e.g. "Improved: work for 6, comfort +5 within 9 tiles." */
-function upgradeGains(from: BuildingDef, to: BuildingDef): string {
+/**
+ * What an improvement adds, e.g. "Improved: work for 6, comfort +5 within 9 tiles."
+ * Covers everything a building tier can raise: work, reach of water and
+ * shopping, comfort, storage, and what a pen of animals gives each batch.
+ */
+export function upgradeGains(from: BuildingDef, to: BuildingDef): string {
   const gains: string[] = [];
   if ((to.jobs ?? 0) > (from.jobs ?? 0)) gains.push(`work for ${to.jobs}`);
+  if ((to.waterRadius ?? 0) > (from.waterRadius ?? 0)) gains.push(`water within ${to.waterRadius} tiles`);
   if ((to.marketRadius ?? 0) > (from.marketRadius ?? 0)) gains.push(`shopping within ${to.marketRadius} tiles`);
   if ((to.beauty ?? 0) > (from.beauty ?? 0) || (to.beautyRadius ?? 0) > (from.beautyRadius ?? 0)) {
     gains.push(`comfort +${to.beauty} within ${to.beautyRadius} tiles`);
   }
+  if ((to.storage ?? 0) > (from.storage ?? 0)) gains.push(`🍞 +${to.storage} storage`);
+  if ((to.goodsStorage ?? 0) > (from.goodsStorage ?? 0)) gains.push(`📦 +${to.goodsStorage} goods`);
+  const a = from.produce;
+  const b = to.produce;
+  if (b) {
+    if (b.count > (a?.count ?? 0)) gains.push(`${b.count} ${b.animal === 'sheep' ? 'sheep' : `${b.animal}s`}`);
+    const batch: string[] = [];
+    if (b.goods > (a?.goods ?? 0)) batch.push(`+${b.goods} ${b.emoji}`);
+    if (b.food > (a?.food ?? 0)) batch.push(`+${b.food} 🍞`);
+    if (batch.length) gains.push(`${batch.join(' ')} a batch`);
+  }
   return gains.length ? `Improved: ${gains.join(', ')}.` : '';
+}
+
+/** The button that improves a building in place, or says from which level it can. */
+function upgradeButton(state: GameState, b: Building, label: string): string {
+  const to = BUILDINGS[b.kind].upgradeTo;
+  if (!to) return '';
+  const why = upgradeError(state, b);
+  return why === 'level'
+    ? `<button class="btn plain" disabled>${label} at level ${BUILDINGS[to].level}</button>`
+    : `<button class="btn" data-act="upgrade" data-to="${to}"${why === 'coins' ? ' disabled' : ''}>${label} · 🪙 ${upgradePrice(b.kind)}</button>`;
 }
 
 /**
@@ -543,10 +569,7 @@ export class Hud {
         if (def.upgradeTo) {
           const next = BUILDINGS[def.upgradeTo];
           // The number of beds is left out on a small phone upright, so the button fits beside Clear.
-          const label = `⬆️ ${next.name}<span class="more"> (${next.housing} 👥)</span>`;
-          actions = upgrade === 'level'
-            ? `<button class="btn plain" disabled>${label} at level ${next.level}</button>`
-            : `<button class="btn" data-act="upgrade" data-to="${def.upgradeTo}"${upgrade === 'coins' ? ' disabled' : ''}>${label} · 🪙 ${upgradePrice(b.kind)}</button>`;
+          actions = upgradeButton(state, b, `⬆️ ${next.name}<span class="more"> (${next.housing} 👥)</span>`);
         }
       } else if (b.kind === 'field') {
         if (!b.crop) {
@@ -574,6 +597,12 @@ export class Hud {
         } else {
           body += `<p>${p.emoji} ${p.name} on the way. <span data-dyn="left"></span></p><div class="bar green" style="margin-bottom:10px"><i data-dyn="growth"></i></div>`;
         }
+        if (def.upgradeTo) {
+          const next = BUILDINGS[def.upgradeTo];
+          actions += upgradeButton(state, b, `⬆️ ${next.name}`);
+          const gains = upgradeGains(def, next);
+          if (gains) body += `<p>${gains}</p>`;
+        }
       } else {
         const facts: string[] = [];
         if (def.jobs) facts.push(`🔨 Work for ${def.jobs}`);
@@ -586,10 +615,7 @@ export class Hud {
         body = `<p>${def.desc}</p>${facts.length ? `<div class="facts">${facts.map((f) => `<span class="fact">${f}</span>`).join('')}</div>` : ''}`;
         if (def.upgradeTo) {
           const next = BUILDINGS[def.upgradeTo];
-          const label = `⬆️ ${next.name}`;
-          actions = upgrade === 'level'
-            ? `<button class="btn plain" disabled>${label} at level ${next.level}</button>`
-            : `<button class="btn" data-act="upgrade" data-to="${def.upgradeTo}"${upgrade === 'coins' ? ' disabled' : ''}>${label} · 🪙 ${upgradePrice(b.kind)}</button>`;
+          actions = upgradeButton(state, b, `⬆️ ${next.name}`);
           const gains = upgradeGains(def, next);
           if (gains) body += `<p>${gains}</p>`;
         }
@@ -933,7 +959,7 @@ export class Hud {
       const g = GOOD_INFO[m.want];
       const have = state.goods[m.want];
       const most = Math.min(have, m.wantLeft);
-      buys = `<p>He pays <b>🪙 ${m.wantPrice}</b> for each ${g.emoji} ${g.name.toLowerCase().replace(/s$/, '')} (the storehouse pays ${g.price}), up to ${m.wantLeft} more. You have ${have}.</p>`
+      buys = `<p>He pays <b>🪙 ${m.wantPrice}</b> for each ${g.emoji} ${g.one.toLowerCase()} (the storehouse pays ${g.price}), up to ${m.wantLeft} more. You have ${have}.</p>`
         + `<div class="sheet-actions"><button class="btn plain" data-act="merchant-sell" data-count="1"${have > 0 ? '' : ' disabled'}>Sell 1</button>`
         + `<button class="btn" data-act="merchant-sell" data-count="${most}"${most > 0 ? '' : ' disabled'}>Sell ${most} · 🪙 ${number(most * m.wantPrice)}</button></div>`;
     } else {

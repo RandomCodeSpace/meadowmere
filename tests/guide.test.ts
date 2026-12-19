@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { BUILDINGS, CROPS, type GoodKind } from '../src/sim/defs';
 import { QUESTS, checkQuests } from '../src/sim/quests';
 import {
-  TOWNHALL_X, TOWNHALL_Y, landError, landPrice, newGame, placeBuilding, plantCrop, townHall, upgradeBuilding,
+  TOWNHALL_X, TOWNHALL_Y, landError, landPrice, newGame, placeBuilding, plotIndex, plantCrop, townHall, upgradeBuilding,
   type Building, type GameState,
 } from '../src/sim/state';
 import { cartSpot } from '../src/sim/trade';
@@ -163,6 +163,31 @@ describe('the guide for trading, land and the merchant', () => {
     state.coins = landPrice(state) - 1;
     expect(guideStep(state, none)).toBeNull();
     expect(goalWaiting(state)).toMatch(/wild land/);
+  });
+
+  it('does not point at Buy when a non-adjacent wild plot is selected', () => {
+    const state = newGame(7); state.level = 5; state.coins = 50_000;
+    state.quest = QUESTS.findIndex((q) => q.id === 'land1');
+    const corner = plotIndex(0, 0);
+    expect(landError(state, corner)).toBe('adjacent');
+    const step = guideStep(state, { tool: { type: 'none' }, selected: null, plot: corner });
+    expect(step?.kind).not.toBe('panel');
+    // It leads to land that can be bought instead.
+    expect(step).toMatchObject({ kind: 'plot', plots: buyablePlots(state) });
+  });
+
+  it('guides the player to build a field on goal "plant" if they cleared it', () => {
+    const state = newGame(7); state.quest = QUESTS.findIndex((q) => q.id === 'plant');
+    expect(guideStep(state, { tool: { type: 'none' }, selected: null })).toMatchObject({ kind: 'tool', tool: 'build' });
+    expect(guideStep(state, building('field'))).toMatchObject({ kind: 'place', building: 'field' });
+  });
+
+  it('builds a field for an order when the village has none', () => {
+    const state = at('orders10');
+    order(state, [{ good: 'carrot', count: 3 }]);
+    expect(state.buildings.some((b) => b.kind === 'field')).toBe(false);
+    expect(guideStep(state, none)).toMatchObject({ kind: 'tool', tool: 'build' });
+    expect(guideStep(state, building('field'))).toMatchObject({ kind: 'place', building: 'field' });
   });
 
   it('points at the merchant\'s wagon while he is here, then at what he will buy', () => {

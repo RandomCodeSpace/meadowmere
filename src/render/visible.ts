@@ -6,6 +6,18 @@
 //
 // Works on plain arrays (no three.js) so the tests can check it.
 
+import { MODEL_VARIANTS, type BuildingKind } from '../sim/defs';
+
+/** Wild things and garden pieces, always drawn in quarter turns. */
+export const NATURE: ReadonlySet<BuildingKind> = new Set<BuildingKind>([
+  'tree_oak', 'tree_pine', 'tree_birch', 'tree_apple', 'bush', 'rock', 'flowerbed', 'haystack',
+]);
+/**
+ * Models of those, every look-alike included: the camera can never see some of
+ * their triangles, which the screen then leaves out.
+ */
+export const LIGHTENED: ReadonlySet<string> = new Set([...NATURE].flatMap((kind) => MODEL_VARIANTS[kind] ?? [kind]));
+
 /** The view directions a model is seen along, in its own frame (y up): the camera's, turned by each quarter turn. */
 export interface ViewSet {
   /** For each view: right (x, y, z), up (x, y, z), towards the camera (x, y, z). */

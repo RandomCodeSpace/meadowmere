@@ -3,7 +3,7 @@
 // scattered on every free tile. Decoration only; nothing here affects the rules.
 
 import * as THREE from 'three';
-import { BUILDINGS, MAP_H, MAP_W, isKind } from '../sim/defs';
+import { MAP_H, MAP_W, isKind } from '../sim/defs';
 import { hash2, smoothNoise, tileIndex, type GameState } from '../sim/state';
 import { CHUNK, CHUNKS_X, CHUNKS_Y, chunkAt } from './instances';
 import { uploadFirst } from './upload';
@@ -140,6 +140,18 @@ function put(array: Float32Array, i: number, size: number, px: number, pz: numbe
  * something is built or cleared. Two draws per chunk on screen, or two for the
  * whole map when zoomed far out (see instances.ts).
  */
+/**
+ * Whether grass grows on a tile that holds building `id` (0 for none): bare
+ * land and wild trees and rocks (whatever grew when the valley was made) keep
+ * the grass at their feet; everything built does not. The town hall stands
+ * from the start, so its id is below `wildBelow` too, but it was built.
+ */
+export function keepsGrass(state: Pick<GameState, 'wildBelow' | 'byId'>, id: number): boolean {
+  if (id === 0) return true;
+  const b = state.byId.get(id);
+  return !!b && id < state.wildBelow && !isKind(b.kind, 'townhall');
+}
+
 export class GroundCover {
   private tufts: THREE.InstancedMesh;
   private flowers: THREE.InstancedMesh;
@@ -216,12 +228,7 @@ export class GroundCover {
       for (let x = 0; x < MAP_W; x++) {
         const t = tileIndex(x, y);
         if (state.water[t]) continue;
-        const id = state.grid[t]!;
-        if (id) {
-          // Wild trees and rocks keep the grass at their feet; everything built does not.
-          const kind = state.byId.get(id)?.kind;
-          if (!kind || BUILDINGS[kind].category !== null || BUILDINGS[kind].w > 1 || isKind(kind, 'townhall')) continue;
-        }
+        if (!keepsGrass(state, state.grid[t]!)) continue;
         // Keep the beach around a pond bare.
         if (wet(x - 1, y) || wet(x + 1, y) || wet(x, y - 1) || wet(x, y + 1)
           || wet(x - 1, y - 1) || wet(x + 1, y - 1) || wet(x - 1, y + 1) || wet(x + 1, y + 1)) continue;

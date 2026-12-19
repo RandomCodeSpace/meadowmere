@@ -272,6 +272,8 @@ export function deserialize(data: unknown, strict = false): GameState | null {
   state.stats = stats;
   state.owned = owned;
 
+  // Ids below this grew wild in the saved village (see GameState.wildBelow).
+  const savedWb = isFiniteNumber(d.wb) ? Math.trunc(d.wb) : 0;
   let maxId = 0;
   let townhalls = 0;
   for (const entry of d.b) {
@@ -289,6 +291,10 @@ export function deserialize(data: unknown, strict = false): GameState | null {
     }
     const def = BUILDINGS[kind as BuildingKind];
     if (!inBounds(x, y) || !inBounds(x + def.w - 1, y + def.h - 1)) return null;
+    // Moved onto a bigger map, a wild tree or rock should never meet water, as
+    // no pond reaches the old map's land; if one ever does, it is left out
+    // rather than kept standing in the pond.
+    if (!strict && grown && id < savedWb && !def.onWater && onWaterAt(state, x, y, def.w, def.h)) continue;
     for (let dy = 0; dy < def.h; dy++) {
       for (let dx = 0; dx < def.w; dx++) {
         const idx = tileIndex(x + dx, y + dy);
@@ -353,6 +359,13 @@ export function deserialize(data: unknown, strict = false): GameState | null {
   state.rng = rng;
   settleNeeds(state);
   return state;
+}
+
+function onWaterAt(state: GameState, x: number, y: number, w: number, h: number): boolean {
+  for (let dy = 0; dy < h; dy++) {
+    for (let dx = 0; dx < w; dx++) if (state.water[tileIndex(x + dx, y + dy)]) return true;
+  }
+  return false;
 }
 
 const isGood = (v: unknown): v is GoodKind => typeof v === 'string' && Object.hasOwn(GOOD_INFO, v);
@@ -587,9 +600,12 @@ function formatCode(mode: 'J' | 'Z', bytes: Uint8Array): string {
 
 /** Encodes a village into an uncompressed backup code. Always works synchronously. */
 export function encodeBackupSync(state: GameState, now: number): string {
-  const json = JSON.stringify(serialize(state, now));
-  const utf8 = new TextEncoder().encode(json);
-  return formatCode('J', utf8);
+  return backupCodeOf(serialize(state, now));
+}
+
+/** An uncompressed backup code holding saved data as it is, such as a save made by an older version. */
+export function backupCodeOf(data: SaveData): string {
+  return formatCode('J', new TextEncoder().encode(JSON.stringify(data)));
 }
 
 /** Encodes a village into a backup code, compressing with deflate-raw when available. */

@@ -66,6 +66,8 @@ export interface ProduceDef {
   count: number;
   /** Plural, as in "Eggs are ready". */
   name: string;
+  /** One unit of the good, as in "for each egg". */
+  one: string;
   emoji: string;
   /** Seconds from the start of a batch until it can be collected. */
   seconds: number;
@@ -183,25 +185,25 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
     kind: 'coop', name: 'Chicken Coop', emoji: '🐔', w: 2, h: 2, cost: 160, level: 2,
     category: 'farm', xp: 18, jobs: 2,
     upgradeTo: 'coop_2',
-    produce: { animal: 'chicken', count: 3, name: 'Eggs', emoji: '🥚', seconds: 90, food: 14, good: 'eggs', goods: 3, price: 4, xp: 4 },
+    produce: { animal: 'chicken', count: 3, name: 'Eggs', one: 'Egg', emoji: '🥚', seconds: 90, food: 14, good: 'eggs', goods: 3, price: 4, xp: 4 },
     desc: 'A few hens who lay eggs. Tap the coop when they are ready.',
   },
   coop_2: {
     kind: 'coop_2', name: 'Hen House', emoji: '🐔', w: 2, h: 2, cost: 420, level: 4,
     category: null, xp: 25, jobs: 3,
-    produce: { animal: 'chicken', count: 5, name: 'Eggs', emoji: '🥚', seconds: 90, food: 24, good: 'eggs', goods: 5, price: 4, xp: 6 },
+    produce: { animal: 'chicken', count: 5, name: 'Eggs', one: 'Egg', emoji: '🥚', seconds: 90, food: 24, good: 'eggs', goods: 5, price: 4, xp: 6 },
     desc: 'A laying wing for more hens. Bigger batches of eggs.',
   },
   sheep_pen: {
     kind: 'sheep_pen', name: 'Sheep Pen', emoji: '🐑', w: 3, h: 3, cost: 360, level: 4,
     category: 'farm', xp: 35, jobs: 3,
-    produce: { animal: 'sheep', count: 3, name: 'Wool', emoji: '🧶', seconds: 300, food: 0, good: 'wool', goods: 3, price: 28, xp: 12 },
+    produce: { animal: 'sheep', count: 3, name: 'Wool', one: 'Wool', emoji: '🧶', seconds: 300, food: 0, good: 'wool', goods: 3, price: 28, xp: 12 },
     desc: 'Sheep whose wool fetches a good price.',
   },
   cow_pen: {
     kind: 'cow_pen', name: 'Cow Pen', emoji: '🐄', w: 3, h: 3, cost: 550, level: 6,
     category: 'farm', xp: 55, jobs: 4,
-    produce: { animal: 'cow', count: 2, name: 'Milk', emoji: '🥛', seconds: 240, food: 60, good: 'milk', goods: 3, price: 15, xp: 14 },
+    produce: { animal: 'cow', count: 2, name: 'Milk', one: 'Milk', emoji: '🥛', seconds: 240, food: 60, good: 'milk', goods: 3, price: 15, xp: 14 },
     desc: 'Cows give milk: plenty of food and some to trade.',
   },
   well: {
@@ -500,7 +502,10 @@ export type CropKind = 'wheat' | 'carrot' | 'potato' | 'corn' | 'strawberry' | '
 
 export interface CropDef {
   kind: CropKind;
+  /** Plural, as in "Carrots growing". */
   name: string;
+  /** One unit of the crop, as in "for each carrot". */
+  one: string;
   emoji: string;
   /** Seconds from planting to ripe. */
   growTime: number;
@@ -515,14 +520,14 @@ export interface CropDef {
 }
 
 export const CROPS: Record<CropKind, CropDef> = {
-  wheat: { kind: 'wheat', name: 'Wheat', emoji: '🌾', growTime: 30, cost: 4, food: 10, goods: 4, price: 2, xp: 2, level: 1 },
-  carrot: { kind: 'carrot', name: 'Carrots', emoji: '🥕', growTime: 90, cost: 8, food: 26, goods: 3, price: 6, xp: 5, level: 2 },
-  corn: { kind: 'corn', name: 'Corn', emoji: '🌽', growTime: 300, cost: 15, food: 66, goods: 3, price: 14, xp: 12, level: 3 },
-  pumpkin: { kind: 'pumpkin', name: 'Pumpkins', emoji: '🎃', growTime: 1800, cost: 30, food: 180, goods: 5, price: 26, xp: 30, level: 5 },
-  potato: { kind: 'potato', name: 'Potatoes', emoji: '🥔', growTime: 120, cost: 11, food: 32, goods: 4, price: 6, xp: 6, level: 2 },
-  strawberry: { kind: 'strawberry', name: 'Strawberries', emoji: '🍓', growTime: 240, cost: 13, food: 55, goods: 3, price: 12, xp: 10, level: 3 },
-  cabbage: { kind: 'cabbage', name: 'Cabbages', emoji: '🥬', growTime: 600, cost: 20, food: 110, goods: 4, price: 16, xp: 18, level: 4 },
-  sunflower: { kind: 'sunflower', name: 'Sunflowers', emoji: '🌻', growTime: 1200, cost: 25, food: 70, goods: 5, price: 21, xp: 26, level: 6 },
+  wheat: { kind: 'wheat', name: 'Wheat', one: 'Wheat', emoji: '🌾', growTime: 30, cost: 4, food: 10, goods: 4, price: 2, xp: 2, level: 1 },
+  carrot: { kind: 'carrot', name: 'Carrots', one: 'Carrot', emoji: '🥕', growTime: 90, cost: 8, food: 26, goods: 3, price: 6, xp: 5, level: 2 },
+  corn: { kind: 'corn', name: 'Corn', one: 'Corn', emoji: '🌽', growTime: 300, cost: 15, food: 66, goods: 3, price: 14, xp: 12, level: 3 },
+  pumpkin: { kind: 'pumpkin', name: 'Pumpkins', one: 'Pumpkin', emoji: '🎃', growTime: 1800, cost: 30, food: 180, goods: 5, price: 26, xp: 30, level: 5 },
+  potato: { kind: 'potato', name: 'Potatoes', one: 'Potato', emoji: '🥔', growTime: 120, cost: 11, food: 32, goods: 4, price: 6, xp: 6, level: 2 },
+  strawberry: { kind: 'strawberry', name: 'Strawberries', one: 'Strawberry', emoji: '🍓', growTime: 240, cost: 13, food: 55, goods: 3, price: 12, xp: 10, level: 3 },
+  cabbage: { kind: 'cabbage', name: 'Cabbages', one: 'Cabbage', emoji: '🥬', growTime: 600, cost: 20, food: 110, goods: 4, price: 16, xp: 18, level: 4 },
+  sunflower: { kind: 'sunflower', name: 'Sunflowers', one: 'Sunflower', emoji: '🌻', growTime: 1200, cost: 25, food: 70, goods: 5, price: 21, xp: 26, level: 6 },
 };
 
 /** Seed cards and the storehouse list, quickest crop first. */
@@ -539,6 +544,8 @@ export interface GoodDef {
   kind: GoodKind;
   /** Plural, as in "12 Carrots". */
   name: string;
+  /** One unit, as in "for each carrot". */
+  one: string;
   emoji: string;
   /** Base price of one unit: what the storehouse sells it for. */
   price: number;
@@ -553,12 +560,12 @@ export interface GoodDef {
 export const GOODS: GoodDef[] = [
   ...CROP_ORDER.map((kind): GoodDef => {
     const c = CROPS[kind];
-    return { kind, name: c.name, emoji: c.emoji, price: c.price, batch: c.goods, level: c.level };
+    return { kind, name: c.name, one: c.one, emoji: c.emoji, price: c.price, batch: c.goods, level: c.level };
   }),
   // One entry per good: an improved pen (a hen house) makes the same eggs as the coop it was.
   ...Object.values(BUILDINGS).filter((d) => d.produce && BASE_KIND[d.kind] === d.kind).map((d): GoodDef => {
     const p = d.produce!;
-    return { kind: p.good, name: p.name, emoji: p.emoji, price: p.price, batch: p.goods, level: d.level, pen: d.kind };
+    return { kind: p.good, name: p.name, one: p.one, emoji: p.emoji, price: p.price, batch: p.goods, level: d.level, pen: d.kind };
   }),
 ];
 export const GOOD_INFO = Object.fromEntries(GOODS.map((g) => [g.kind, g])) as Record<GoodKind, GoodDef>;

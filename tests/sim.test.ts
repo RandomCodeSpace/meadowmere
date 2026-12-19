@@ -18,7 +18,7 @@ import { findPath, isWalkable } from '../src/sim/path';
 import { QUESTS, checkQuests, currentQuest, questFromSave, questId } from '../src/sim/quests';
 import {
   BACKUP_PREFIX, BACKUP_VERSION, MAX_BACKUP_LENGTH, MAX_DECOMPRESSED_BYTES, MAX_SAFE_ID, MAX_SAVE_TIME, MAX_SAVE_VALUE,
-  decodeBackup, deserialize, encodeBackup, encodeBackupSync, serialize,
+  backupCodeOf, decodeBackup, deserialize, encodeBackup, encodeBackupSync, serialize, type SaveData,
 } from '../src/sim/save';
 import { fastForward, happinessTarget, recompute, step } from '../src/sim/sim';
 import {
@@ -28,7 +28,7 @@ import {
   refundOf, removeBuilding, sellGoods, storeGoods, tileIndex, townHall, upgradeBuilding, upgradeError, upgradePrice, type GameState,
 } from '../src/sim/state';
 import { VISITABLE } from '../src/sim/citizens';
-import { welcomeBackLines } from '../src/ui/hud';
+import { upgradeGains, welcomeBackLines } from '../src/ui/hud';
 import { goalWaiting } from '../src/ui/guide';
 import {
   anyOrderFillable, availableGoods, buyError, cartSpot, buyFromMerchant, canFill, discardOrder, fillOrder, makeOrder,
@@ -1435,6 +1435,16 @@ describe('model variants', () => {
 });
 
 describe('trading', () => {
+  it('names one unit of every good in the singular', () => {
+    expect(GOOD_INFO.potato.one).toBe('Potato');
+    expect(GOOD_INFO.strawberry.one).toBe('Strawberry');
+    expect(GOOD_INFO.eggs.one).toBe('Egg');
+    for (const g of GOODS) {
+      expect(g.one, g.kind).toBeTruthy();
+      expect(g.one.toLowerCase(), g.kind).not.toMatch(/(ies|oes|s)$/);
+    }
+  });
+
   /** A village with goods to trade in and plenty of coins, past the first second so the board is full. */
   function market(level = 3): GameState {
     const state = newGame(SEED);
@@ -1684,7 +1694,7 @@ describe('trading', () => {
     expect(state.stats.filled).toBe(1);
   });
 
-  it('refills a filled slot after 30 seconds and a thrown-away one after 2 minutes', () => {
+  it(`refills a filled slot after ${ORDER_REFILL_SECONDS} seconds and a thrown-away one after ${ORDER_DISCARD_SECONDS} seconds`, () => {
     const state = market();
     const id = setOrder(state, [{ good: 'wheat', count: 4 }]);
     state.goods.wheat = 4;
@@ -1836,6 +1846,26 @@ describe('trading', () => {
     expect(fastForward(state, 10).merchant).toBe('here');
   });
 
+  it('does not report merchant "came" when he was already here and only left', () => {
+    const state = newGame(42); state.time = 1000;
+    state.merchant = { nextAt: 15000, leavesAt: 1600, want: 'wheat', wantLeft: 10, wantPrice: 5, sold: false };
+    const summary = fastForward(state, 1200);
+    expect(state.merchant.leavesAt).toBe(0);
+    expect(summary.merchant).toBeNull();
+    // The player saw him: that he moved on is announced.
+    expect(state.events.filter((e) => e.type === 'merchant')).toEqual([{ type: 'merchant', arrived: false }]);
+  });
+
+  it('announces a merchant who arrived during a short time away', () => {
+    const state = newGame(42); state.time = 1000;
+    state.events.length = 0;
+    state.merchant = { nextAt: 1030, leavesAt: 0, want: null, wantLeft: 0, wantPrice: 0, sold: false };
+    const summary = fastForward(state, 60);
+    expect(summary.merchant).toBe('here');
+    // Kept for the toast, as no welcome-back sheet shows after a minute away.
+    expect(state.events.filter((e) => e.type === 'merchant')).toEqual([{ type: 'merchant', arrived: true }]);
+  });
+
   it('saves and loads the storehouse, the board with its timers, and the merchant', () => {
     const state = market(6);
     state.goods.corn = 9;
@@ -1959,6 +1989,19 @@ describe('trading', () => {
 });
 
 describe('improving the town hall, the market and the tavern', () => {
+  it('says what every improvement adds, the well, the barn and the coop included', () => {
+    // Homes say it on their button instead (the beds).
+    for (const def of Object.values(BUILDINGS)) {
+      if (def.upgradeTo && !def.housing) expect(upgradeGains(def, BUILDINGS[def.upgradeTo]), def.kind).not.toBe('');
+    }
+    expect(upgradeGains(BUILDINGS.well, BUILDINGS.well_2)).toContain(`water within ${BUILDINGS.well_2.waterRadius} tiles`);
+    expect(upgradeGains(BUILDINGS.barn, BUILDINGS.barn_2)).toContain(`🍞 +${BUILDINGS.barn_2.storage} storage`);
+    expect(upgradeGains(BUILDINGS.barn, BUILDINGS.barn_2)).toContain(`📦 +${BUILDINGS.barn_2.goodsStorage} goods`);
+    const hens = BUILDINGS.coop_2.produce!;
+    expect(upgradeGains(BUILDINGS.coop, BUILDINGS.coop_2)).toContain(`${hens.count} chickens`);
+    expect(upgradeGains(BUILDINGS.coop, BUILDINGS.coop_2)).toContain(`+${hens.goods} ${hens.emoji} +${hens.food} 🍞 a batch`);
+  });
+
   /** Every kind with something to become, and what it becomes. */
   const chains = (Object.keys(BUILDINGS) as BuildingKind[]).filter((k) => BUILDINGS[k].upgradeTo);
 
@@ -2503,6 +2546,79 @@ describe('a village saved on the original, smaller map', () => {
     const result = await decodeBackup(await encodeBackup(state, 3));
     expect(result.ok).toBe(true);
     if (result.ok) expect(result.state.buildings.length).toBe(state.buildings.length);
+  });
+
+  /** A save from the original map with wild trees and a cottage in its bottom-right corner. */
+  const cornered = (seed: number): SaveData => ({
+    v: 1, seed, rng: 1, time: 1000, coins: 1000, food: 80, xp: 500, level: 4, nextId: 10,
+    quest: 5, q: 'pop4',
+    stats: { planted: 10, harvested: 10, built: 5, upgraded: 1, collected: 2, filled: 1, traded: 0 },
+    wb: 4, savedAt: 1700000000000,
+    b: [
+      [1, 'townhall', hall, hall, 0, 50, 0, 0],
+      [2, 'tree_oak', O - 1, O - 1, 0, 50, 0, 0],
+      [3, 'tree_pine', O - 1, O - 2, 0, 50, 0, 0],
+      [5, 'cottage_2', O - 3, O - 2, 4, 80, 0, 0],
+    ],
+  });
+
+  grown('keeps every tile of the original map dry but for its own two ponds', () => {
+    // The third pond lies wholly in the land the map gained: no tile of the old
+    // map's bottom-right quarter is water on any seed.
+    for (let seed = 1; seed <= 300; seed++) {
+      const water = emptyState(seed).water;
+      for (let y = TOWNHALL_Y; y < shiftY + O; y++) {
+        for (let x = TOWNHALL_X; x < shiftX + O; x++) expect(water[tileIndex(x, y)], `seed ${seed} (${x}, ${y})`).toBe(0);
+      }
+      // And the third pond is there, inside the map.
+      let added = 0;
+      for (let y = shiftY + O; y < MAP_H; y++) for (let x = 0; x < MAP_W; x++) added += water[tileIndex(x, y)]!;
+      expect(added).toBeGreaterThan(20);
+    }
+  });
+
+  grown('loads backup codes with wild trees or buildings in the old bottom-right corner', async () => {
+    const O = ORIGINAL_MAP_SIZE;
+    const save: SaveData = {
+      v: 1, seed: 1, rng: 1, time: 1000, coins: 1000, food: 80, xp: 500, level: 4, nextId: 10,
+      quest: 5, q: 'pop4',
+      stats: { planted: 10, harvested: 10, built: 5, upgraded: 1, collected: 2, filled: 1, traded: 0 },
+      wb: 3, savedAt: 1700000000000,
+      b: [[1, 'townhall', hall, hall, 0, 50, 0, 0], [2, 'tree_oak', O - 1, O - 1, 0, 50, 0, 0], [5, 'cottage_2', O - 3, O - 2, 4, 80, 0, 0]],
+    };
+    expect(deserialize(save, true)).not.toBeNull();
+    // A real backup code made on the original map, on many seeds.
+    for (let seed = 1; seed <= 50; seed++) {
+      const result = await decodeBackup(backupCodeOf(cornered(seed)));
+      expect(result.ok, `seed ${seed}`).toBe(true);
+      if (!result.ok) continue;
+      const kinds = result.state.buildings
+        .filter((b) => b.x >= shiftX + O - 3 && b.y >= shiftY + O - 2 && b.x < shiftX + O && b.y < shiftY + O)
+        .map((b) => b.kind).sort();
+      expect(kinds).toEqual(['cottage_2', 'tree_oak', 'tree_pine']);
+    }
+  });
+
+  grown('leaves out a wild tree that a pond would cover, rather than keeping it in the water', () => {
+    // No pond reaches the old map today; this guards against one that ever does.
+    // Find a seed and an old-map tile under one of its ponds.
+    const state0 = emptyState(SEED);
+    let wet = -1;
+    for (let i = 0; i < state0.water.length && wet < 0; i++) {
+      const x = i % MAP_W;
+      const y = Math.floor(i / MAP_W);
+      if (state0.water[i] && x >= shiftX && y >= shiftY && x < shiftX + O && y < shiftY + O) wet = i;
+    }
+    expect(wet).toBeGreaterThan(-1);
+    const wx = (wet % MAP_W) - shiftX;
+    const wy = Math.floor(wet / MAP_W) - shiftY;
+    const save = original({ b: [...(original().b as unknown[]), [3, 'rock', wx, wy, 0, 50, 0, 0], [20, 'bench', wx, wy, 0, 50, 0, 0]] });
+    // The rock grew wild (id below wb 4) and is dropped; the bench was built and is kept.
+    const loaded = deserialize({ ...save, wb: 4 })!;
+    expect(loaded.buildings.some((b) => b.kind === 'rock' && b.x === wx + shiftX && b.y === wy + shiftY)).toBe(false);
+    expect(loaded.buildings.some((b) => b.kind === 'bench' && b.x === wx + shiftX && b.y === wy + shiftY)).toBe(true);
+    // A backup code still refuses either on water.
+    expect(deserialize({ ...save, wb: 4 }, true)).toBeNull();
   });
 });
 

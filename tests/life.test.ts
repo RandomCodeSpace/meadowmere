@@ -6,6 +6,7 @@ import { BUILDINGS, DUCKS_MAX, DUCKS_MIN, MAP_H, MAP_W } from '../src/sim/defs';
 import { emptyState, insertBuilding, newGame, placeBuilding, placementError, tileIndex, type GameState } from '../src/sim/state';
 import { petOf } from '../src/sim/variants';
 import { petYards, pondDecor } from '../src/render/life';
+import { keepsGrass } from '../src/render/ground';
 
 const SEED = 1234;
 
@@ -147,5 +148,25 @@ describe('pets', () => {
       for (let x = home.x - 1; x <= home.x + 2; x++) if (!state.grid[tileIndex(x, y)]) insertBuilding(state, 'hedge', x, y);
     }
     expect(petYards(state).some((p) => p.id === home.id)).toBe(false);
+  });
+});
+
+describe('grass at the feet of things', () => {
+  it('grows under wild trees and rocks and under nothing built, a Well House included', () => {
+    const state = newGame(SEED);
+    const wild = state.buildings.find((b) => b.id < state.wildBelow && (b.kind === 'tree_oak' || b.kind === 'rock'))!;
+    expect(wild).toBeDefined();
+    expect(keepsGrass(state, wild.id)).toBe(true);
+    expect(keepsGrass(state, 0)).toBe(true);
+    // A well improved into a Well House (no build-menu category, one tile) is built.
+    const well = insertBuilding(state, 'well_2', 0, 0);
+    expect(BUILDINGS.well_2.category).toBeNull();
+    expect(keepsGrass(state, well.id)).toBe(false);
+    // A tree the player planted is built too.
+    expect(keepsGrass(state, insertBuilding(state, 'tree_oak', 1, 0).id)).toBe(false);
+    // The town hall was there from the start, among the wild ids, but it was built.
+    const hall = state.buildings.find((b) => b.kind === 'townhall')!;
+    expect(hall.id).toBeLessThan(state.wildBelow);
+    expect(keepsGrass(state, hall.id)).toBe(false);
   });
 });

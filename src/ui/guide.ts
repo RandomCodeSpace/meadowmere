@@ -139,11 +139,16 @@ function gatherFlow(ctx: GuideContext, target: Building, act: string, text: stri
   return { kind: 'tile', id: target.id, text };
 }
 
+/** Sowing an empty field, or building one first when the village has none (the player cleared them). */
+function sowFlow(state: GameState, ctx: GuideContext, want?: CropKind): GuideStep | null {
+  return plantFlow(state, ctx, want) ?? (state.buildings.some((b) => b.kind === 'field') ? null : buildFlow(state, ctx, 'field'));
+}
+
 function harvestFlow(state: GameState, ctx: GuideContext): GuideStep | null {
   const ripe = nearest(state, (b) => b.kind === 'field' && cropStage(state, b) === 3);
   if (ripe) return gatherFlow(ctx, ripe, 'harvest', 'Tap to harvest', 'Tap Harvest');
   if (state.buildings.some((b) => b.crop)) return null;
-  return plantFlow(state, ctx) ?? (state.buildings.some((b) => b.kind === 'field') ? null : buildFlow(state, ctx, 'field'));
+  return sowFlow(state, ctx);
 }
 
 // ---- Trading, land and the merchant ---------------------------------------------
@@ -233,7 +238,7 @@ function ordersFlow(state: GameState, ctx: GuideContext): GuideStep | null {
   if (ripe) return gatherFlow(ctx, ripe, 'harvest', `Harvest for an order`, 'Tap Harvest');
   // Already growing: nothing to do but wait for it.
   if (state.buildings.some((b) => b.crop?.kind === crop)) return null;
-  return plantFlow(state, ctx, crop);
+  return sowFlow(state, ctx, crop);
 }
 
 /** Plots of wild land that can be bought now, nearest the town hall first; empty when none can. */
@@ -256,7 +261,10 @@ export function buyablePlots(state: GameState): number[] {
 function landFlow(state: GameState, ctx: GuideContext): GuideStep | null {
   const plots = buyablePlots(state);
   if (plots.length === 0) return null;
-  if (ctx.plot !== undefined && ctx.plot !== null) return { kind: 'panel', act: 'buy', text: 'Tap to buy' };
+  // Buy only on a plot that can be bought; on any other, lead to one that can.
+  if (ctx.plot !== undefined && ctx.plot !== null) {
+    return plots.includes(ctx.plot) ? { kind: 'panel', act: 'buy', text: 'Tap to buy' } : { kind: 'plot', plots, text: 'Tap the wild land beside the village' };
+  }
   if (ctx.sheet) return null;
   if (ctx.tool.type !== 'none') return doneStep(ctx.tool);
   if (ctx.selected) return null;
@@ -305,7 +313,7 @@ export function guideStep(state: GameState, ctx: GuideContext): GuideStep | null
 
   switch (id) {
     case 'plant':
-      return plantFlow(state, ctx);
+      return sowFlow(state, ctx);
     case 'harvest1':
     case 'harvest10':
     case 'harvest60':

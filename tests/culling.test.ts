@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { MAP_H, MAP_W } from '../src/sim/defs';
 import { allModelKeys, decodePack } from '../src/render/pack';
 import { CHUNK, CHUNKS_X, CHUNKS_Y, Detail, ModelPool, SHADOW_LAYER, chunkAt } from '../src/render/instances';
-import { clusterTriangles, quarterTurnViews, visibleTriangles, type ViewSet } from '../src/render/visible';
+import { LIGHTENED, clusterTriangles, quarterTurnViews, visibleTriangles, type ViewSet } from '../src/render/visible';
 import { buildModelPack } from '../tools/assets.mjs';
 
 /** A box from (x0, y0, z0) to (x1, y1, z1) as a triangle list, every face wound counter-clockwise seen from outside. */
@@ -93,9 +93,16 @@ function depthImage(positions: Float32Array, axes: Float64Array, res: number, fr
 describe('lightened trees and rocks', () => {
   const pack = buildModelPack({ compress: false });
   const models = decodePack(pack.bytes.buffer.slice(pack.bytes.byteOffset, pack.bytes.byteOffset + pack.bytes.byteLength) as ArrayBuffer);
-  const nature = models.filter((m) => /^(tree|bush|rock)/.test(m.name) && allModelKeys().includes(m.name));
+  // Exactly the models the renderer lightens: every look-alike of the trees,
+  // bushes and rocks, and the flowerbed and haystack, but not their hand-made
+  // distance models (`*_far`), which are drawn as they are.
+  const nature = models.filter((m) => LIGHTENED.has(m.name));
 
   it('look the same from every quarter turn, sampled on a grid of their own', () => {
+    expect(new Set(nature.map((m) => m.name))).toEqual(new Set([...LIGHTENED].filter((k) => allModelKeys().includes(k))));
+    for (const key of LIGHTENED) expect(allModelKeys(), key).toContain(key);
+    expect(nature.some((m) => m.name.endsWith('_far'))).toBe(false);
+    expect(nature.map((m) => m.name)).toEqual(expect.arrayContaining(['flowerbed', 'haystack']));
     expect(nature.length).toBeGreaterThanOrEqual(8);
     const views = quarterTurnViews([0.045, 0.027], [[0.72, 0.3], [0.85, 0.65]]);
     let dropped = 0;

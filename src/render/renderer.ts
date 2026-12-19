@@ -6,7 +6,7 @@
 import * as THREE from 'three';
 import {
   BUILDINGS, CITIZEN_BODIES, CITIZEN_CHILD_BODY, CITIZEN_CHILD_HEAD, CITIZEN_HEADS, CITIZEN_JOB_HEADS, MAP_H, MAP_W,
-  MODEL_VARIANTS, NEED_ORDER, NEED_INFO, NEED_WEIGHTS, TUNIC_COLORS, CROPS,
+  NEED_ORDER, NEED_INFO, NEED_WEIGHTS, TUNIC_COLORS, CROPS,
   isKind, type BuildingKind, type CropKind, type GoodKind, type NeedKind, type Trade, PLOT_COUNT,
 } from '../sim/defs';
 import {
@@ -22,7 +22,7 @@ import { Critters, POND_Y, petYards, pondDecor, type Spot } from './life';
 import { GroundCover, cornerIndex, grassAt, grassColors } from './ground';
 import { Detail, ModelPool, SHADOW_LAYER } from './instances';
 import { uploadFirst } from './upload';
-import { quarterTurnViews } from './visible';
+import { LIGHTENED, NATURE, quarterTurnViews } from './visible';
 import { WildLand } from './wild';
 import type { ModelLibrary } from './models';
 
@@ -40,14 +40,6 @@ export const MIN_SPAN = 5;
 /** Zoomed fully out, the whole map fits across the short side of the screen (38 on the original 48×48). */
 export const MAX_SPAN = Math.round(Math.max(MAP_W, MAP_H) * 0.8);
 
-const NATURE: ReadonlySet<BuildingKind> = new Set<BuildingKind>([
-  'tree_oak', 'tree_pine', 'tree_birch', 'tree_apple', 'bush', 'rock', 'flowerbed', 'haystack',
-]);
-/**
- * Models of wild things, always drawn in quarter turns: the camera can never
- * see some of their triangles, which the screen then leaves out (visible.ts).
- */
-const LIGHTENED: ReadonlySet<string> = new Set([...NATURE].flatMap((kind) => MODEL_VARIANTS[kind] ?? [kind]));
 /** Breeze in the trees, as the largest lean per unit of height across x and z (see swayMaterial). */
 const SWAY_LEAN: [number, number] = [0.045, 0.027];
 /** How a model is stretched while it bounces into place, at its most (across, up). */
@@ -913,6 +905,9 @@ export class GameRenderer {
       // A different village was loaded: start from nothing.
       for (const pool of this.pools.values()) pool.clear();
       this.drawn.clear();
+      // The signposts' key (rev and plots bought) can repeat in another village.
+      this.signs.clear();
+      this.signKey = NaN;
       this.pops.length = 0;
       this.border.length = 0;
       this.water.rebuild(state.water);

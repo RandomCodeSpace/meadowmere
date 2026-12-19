@@ -218,13 +218,15 @@ export const GROWN_Y = townHallAt(MAP_H) - townHallAt(ORIGINAL_MAP_SIZE);
 
 /**
  * Ponds, placed from the middle of the map. The first two were on the
- * original map and keep their place around the town hall; the third lies in
- * the land the bigger valley added.
+ * original map and keep their place around the town hall; the third lies
+ * wholly in the land the bigger valley added (below row 60 of today's map,
+ * past the bottom edge of a moved 48×48 village even with the shore's
+ * wobble), so it never floods anything an old village had.
  */
 const PONDS = [
   { cx: 12.5, cy: -12.5, rx: 5.4, ry: 3.7 },
   { cx: -14.5, cy: 13.5, rx: 3.6, ry: 2.7 },
-  { cx: 24.5, cy: 25.5, rx: 4.4, ry: 3.1 },
+  { cx: 26.5, cy: 28.0, rx: 4.4, ry: 3.1 },
 ];
 
 export function createWater(seed: number): Uint8Array {

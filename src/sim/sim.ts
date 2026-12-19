@@ -236,6 +236,7 @@ export function fastForward(state: GameState, seconds: number): AwaySummary {
   const level = state.level;
   const orders = state.nextOrderId;
   const before = state.events.length;
+  const merchantWasHere = state.merchant.leavesAt > 0;
   const income: EconomyIncome = { taxes: 0, allowance: 0 };
   let left = total;
   while (left > 0) {
@@ -247,15 +248,25 @@ export function fastForward(state: GameState, seconds: number): AwaySummary {
   let goals = 0;
   let goalCoins = 0;
   let merchantCame = false;
+  let lastMerchant = -1;
+  for (let i = before; i < state.events.length; i++) {
+    const event = state.events[i]!;
+    if (event.type !== 'merchant') continue;
+    if (event.arrived) merchantCame = true;
+    lastMerchant = i;
+  }
+  // A short time away shows no welcome-back sheet, so the merchant's news is
+  // announced like any other: that he has parked, if he is here now, or that
+  // he moved on, if the player saw him before. A visit that came and went
+  // wholly while away is told only in the summary. (The sheet, which tells
+  // all of it, clears the announcements.)
+  const last = lastMerchant >= 0 ? state.events[lastMerchant] : undefined;
+  const keepMerchant = last?.type === 'merchant' && (last.arrived || (merchantWasHere && !merchantCame)) ? lastMerchant : -1;
   let kept = before;
   for (let i = before; i < state.events.length; i++) {
     const event = state.events[i]!;
     if (event.type === 'movein' || event.type === 'leave') continue;
-    // The merchant's comings and goings are told in the summary instead.
-    if (event.type === 'merchant') {
-      merchantCame = true;
-      continue;
-    }
+    if (event.type === 'merchant' && i !== keepMerchant) continue;
     if (event.type === 'quest') {
       goals++;
       goalCoins += event.reward;
