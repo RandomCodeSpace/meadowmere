@@ -1452,37 +1452,27 @@ generate("cart",cart,1,400)
 
 
 def fence_tile():
-    # Neighbouring half-posts meet flush across a tile seam.
-    for s in (-1,1):
-        for t in (-1,1):
-            x,y = s*.461,t*.461
-            box((.078,.078,.412),(x,y,.206),wood)
-            box((.078,.078,.051),(x,y,.4375),light)
-        for z in (.151,.336):
-            box((.945,.046,.065),(0,s*.461,z),light)
-            box((.046,.945,.065),(s*.461,0,z),light)
-    # A low strip of wildflowers inside the rails.
-    for x,y,r in ((-.227,.21,.262),(.208,.198,.276),(-.169,-.188,.304),(.225,-.209,.242)):
-        ball(r,(x,y,r*.706),"leaf" if x<0 else "hedge",scale=(1,1,.703))
-    for x,y,z in ((-.168,-.182,.424),(.162,.196,.384),(.239,-.193,.349)):
-        ball(.067,(x,y,z),"flower_yellow" if x<0 else "flower_white")
+    for z in (.147,.353):
+        box((1,.062,.079),(0,0,z),light)
+    for x in (-.25,.25):
+        box((.117,.116,.473),(x,0,.237),wood)
+        cone(.088,.046,.076,(x,0,.511),light,4,(0,0,45))
+        box((.126,.124,.062),(x,0,.077),dark)
+        for z in (.147,.353):
+            cyl(.019,.132,(x,0,z),"metal_dark",6,(90,0,0))
 
 
 def stone_wall():
-    box((.956,.956,.403),(0,0,.202),slate)
-    for i in range(3):
-        offset = .076 if i==1 else -.12
-        for j,(a,b) in enumerate(((-.5,offset),(offset,.5))):
-            for k,(u,v) in enumerate(((-.5,-offset),(-offset,.5))):
-                box((b-a-.009,v-u-.009,.135),((a+b)/2,(u+v)/2,.069+i*.144),
-                    (stone,"#A39E95","#C3B8A6")[(i+j+2*k)%3])
-    for s in (-1,1):
-        box((.5,1,.098),(s*.25,0,.463),pale if s<0 else "#D9D0BB")
-        box((1,.044,.052),(0,s*.478,.397),slate)
-    for x,y,z,r,col in ((.34,-.45,.528,.116,"hedge"),(.179,-.455,.514,.096,"leaf"),
-                        (.292,-.504,.435,.092,"leaf_light"),(.207,-.502,.334,.067,"leaf"),
-                        (.398,-.336,.55,.064,"leaf_light")):
-        ball(r,(x,y,z),col,scale=(1,.742,.758))
+    # Stagger the joints over a recessed core. Only the cap stones vary in height.
+    box((.953,.27,.322),(0,0,.161),"#756D60")
+    for row,edges in enumerate(((-.5,-.148,.5),(-.5,.139,.5),(-.5,-.218,.033,.293,.5))):
+        for i,(a,b) in enumerate(zip(edges,edges[1:])):
+            h = (.156,.119,.184,.147)[i] if row==2 else .16
+            depth = (.351,.333,.364,.338)[(row+i)%4]
+            color = (stone,"#998E7D","#C4BBA8","#AEA696")[(i+row*2)%4]
+            left = a+.003 if i else a
+            right = b-.003 if i<len(edges)-2 else b
+            c.bevel(box((right-left,depth,h),((left+right)/2,0,row*.15+h/2),color),.127)
 
 
 generate("fence",fence_tile,1,400)
@@ -1540,3 +1530,297 @@ def well_bucket():
 
 generate("pumpkin_patch_decor",pumpkin_patch_decor,1,400)
 generate("well_bucket",well_bucket,1,400)
+
+
+def civic_clock(r,z,y):
+    for scale,d,col in ((1,0,navy),(.918,.041,gold),(.813,.072,"flower_white")):
+        cyl(scale*r,.049,(0,y-d,z),col,16,(90,0,0))
+    for i in range(12):
+        a = math.pi*i/6
+        tick = c.mesh([(-.019,0,-.036),(.019,0,-.036),(.019,0,.036),(-.019,0,.036)],
+                      [(0,1,2,3)],navy,(.66*r*math.sin(a),y-.101,z+.66*r*math.cos(a)))
+        tick.rotation_euler.y = a
+    for dx,dz in ((-.395,.242),(.321,.487)):
+        beam((0,y-.119,z),(r*dx,y-.119,z+r*dz),.042,navy)
+    ball(.049,(0,y-.145,z),gold)
+
+
+def grand_hall(grand):
+    # Keep the original hall's blue roof, sandstone wings and red ceremonial stair.
+    top = 1.92 if grand else 1.592
+    box((2.726,2.41,.124),(0,.004,.062),slate)
+    box((2.797,.515,.068),(0,-1.212,.034),slate)
+    box((2.588,1.758,.822),(0,.297,.532),stone)
+    box((2.516,1.757,top-.895),(0,.297,(top+.895)/2),"plaster")
+    box((2.653,1.832,.097),(0,.297,.932),dark)
+    c.gable_roof(2.52,1.752,.553,(0,.297,top),"plaster")
+    start = set(parts())
+    tiles(0,0,top-.096,1.048,2.906,.672,4,7,[blue,"#416998","#5C91C0","#4879A9"])
+    turn(set(parts())-start,-math.pi/2)
+    for obj in set(parts())-start:
+        obj.location.y += .297
+    for y in (.244,.897):
+        window(1.295,y,.532,.361,.417,True)
+        window(1.263,y,(top+.934)/2,.385,top-1.161,True)
+    box((.119,1.846,.092),(1.292,.294,top),dark)
+    box((.092,.096,.531),(1.294,.297,top+.244),dark)
+    for s in (-1,1):
+        beam((1.292,.297+s*.613,top),(1.292,.297+s*.071,top+.405),.071,dark)
+    # Two projecting entrance wings. The upper tier adds lantern turrets.
+    for s in (-1,1):
+        x = s*.956
+        box((.777,.764,top-.11),(x,-.542,(top+.11)/2),"plaster_warm")
+        for w,h,z,col in ((.818,.184,.202,pale),(.832,.105,.929,dark),
+                          (.874,.099,top-.064,navy),(.886,.042,top+.011,gold)):
+            box((w,w,h),(x,-.542,z),col)
+        for dx in (-.326,.326):
+            box((.078,.077,top-.316),(x+dx,-.911,(top+.216)/2),pale)
+        window(x,-.925,.562,.42,.428)
+        if s>0:
+            window(1.347,-.542,.561,.388,.417,True)
+            window(1.347,-.542,(top+.922)/2,.394,top-1.184,True)
+        prism([(x-.184,1.121),(x,1.015),(x+.184,1.121),(x+.184,top-.116),(x-.184,top-.116)],
+              -.959,.053,"cloth_red")
+        box((.19,.027,.19),(x,-1.001,(top+1)/2),gold,(0,45,0))
+        box((.466,.086,.055),(x,-.957,top-.133),gold)
+        cone(.703,.122,.48,(x,-.542,top+.262),blue,4,(0,0,45))
+        if grand:
+            box((.306,.31,.358),(x,-.542,top+.47),navy)
+            for dx in (-.114,.114):
+                box((.042,.327,.24),(x+dx,-.542,top+.513),gold)
+            box((.391,.391,.05),(x,-.542,top+.645),gold)
+            cone(.337,.048,.299,(x,-.542,top+.806),deep_teal,4,(0,0,45))
+        ball(.069,(x,-.542,top+(.967 if grand else .528)),gold)
+    # The clock tower grows out of the portico.
+    dial = 2.403 if grand else 1.968
+    r = .464 if grand else .381
+    eave = dial+r+.132
+    box((1.074,1.019,eave-.118),(0,-.49,(eave+.118)/2),"plaster_warm")
+    for s in (-1,1):
+        box((.107,.097,eave-1.218),(s*.494,-.986,(eave+1.218)/2),navy)
+    for w,z,h,col in ((1.143,1.239,.115,pale),(1.187,1.324,.064,navy),
+                      (1.178,eave-.066,.081,navy),(1.223,eave,.056,gold)):
+        box((w,w,h),(0,-.49,z),col)
+    civic_clock(r,dial,-1.021)
+    cone(.939,.572,.195,(0,-.49,eave+.114),navy,4,(0,0,45))
+    peak = eave+(.686 if grand else .572)
+    for y in (-.775,-.554,-.333):
+        box((.048,.157,.441),(.547,y,dial),navy)
+        box((.029,.091,.346),(.578,y,dial),"glass")
+    if grand:
+        # Balcony and a tiered copper roof with a gilded lantern.
+        box((1.226,.334,.079),(0,-1.114,1.387),pale)
+        box((1.188,.066,.059),(0,-1.245,1.696),gold)
+        for i in range(-3,4):
+            box((.05,.047,.268),(i*.18,-1.245,1.547),navy)
+        box((.424,.066,.357),(0,-1.272,1.51),"cloth_red")
+        box((.169,.037,.169),(0,-1.319,1.516),gold,(0,45,0))
+        cone(.666,.302,.246,(0,-.49,eave+.28),verdigris,4,(0,0,45))
+        cyl(.269,.062,(0,-.49,eave+.409),gold,8)
+        cone(.291,.054,.244,(0,-.49,eave+.562),deep_teal,8)
+    else:
+        cone(.666,.104,.415,(0,-.49,eave+.3645),blue,4,(0,0,45))
+    for s in (-1,1):
+        if grand:
+            beam((s*.448,-.938,eave+.189),(s*.184,-.674,eave+.421),.037,gold)
+        else:
+            beam((s*.448,-.938,eave+.189),(0,-.49,peak+.072),.037,gold)
+    cyl(.029,.405,(0,-.49,peak+.18),dark,6)
+    prism([(0,peak+.145),(.637,peak+.16),(.476,peak+.266),(.666,peak+.364),(0,peak+.37)],
+          -.49,.028,"cloth_red")
+    ball(.058,(0,-.49,peak+.389),gold)
+    arch(0,-1.037,.282,.806,.953,pale,.089)
+    entrance(0,-1.101,.287,.686,.849)
+    for s in (-1,1):
+        box((.12,.124,.921),(s*.445,-1.082,.749),pale)
+        box((.174,.177,.115),(s*.445,-1.079,1.142),stone)
+    for i in range(3):
+        box((1.24-.073*i,.491-.115*i,.084),(0,-1.222+.0575*i,.079+.084*i),pale)
+        box((.518,.119,.092),(0,-1.414+.115*i,.081+i*.084),"cloth_red")
+    for s in (-1,1):
+        for i in range(2):
+            box((.39,.397,.041),(s*(.812+i*.397),-1.286,.067),pale if i else stone)
+        shrub(s*1.181,-1.178,.214)
+
+
+generate("townhall_2",lambda: grand_hall(False),3,2500)
+generate("townhall_3",lambda: grand_hall(True),3,2500)
+
+
+def market_hall():
+    # Open timber hall, with trading counters on the south and east sides.
+    box((1.823,1.812,.105),(0,.01,.053),stone)
+    for x in (-.773,.773):
+        for y in (-.637,.768):
+            box((.111,.114,1.101),(x,y,.633),wood)
+            box((.167,.169,.246),(x,y,.191),slate)
+            box((.146,.155,.086),(x,y,1.097),light)
+            beam((x,y,.887),(x*.61,y,1.161),.061,dark)
+            beam((x,y,.887),(x,y*.601,1.161),.061,dark)
+    for s in (-1,1):
+        box((.126,1.62,.096),(s*.773,.063,1.151),dark)
+        beam((s*.976,-.81,1.148),(0,-.81,1.829),.094,light)
+        beam((s*.763,-.671,1.166),(0,-.671,1.676),.078,dark)
+        box((1.841,.107,.078),(0,.065+s*.729,1.166),wood)
+    box((.101,1.726,.122),(0,.063,1.71),dark)
+    tiles(0,.066,1.089,.966,1.672,.624,4,7,["pine","#3B815E","#499878","#377664"])
+    for y in (-.735,.858):
+        ball(.087,(0,y,1.843),gold)
+    # A painted apple in the gable.
+    for r,y,col in ((.249,-.829,gold),(.209,-.865,deep_teal)):
+        cyl(r,.048,(0,y,1.435),col,10,(90,0,0))
+    for s in (-1,1):
+        ball(.101,(s*.052,-.899,1.414),"cloth_red",scale=(1,.571,1.132))
+    ball(.064,(.069,-.902,1.551),"leaf_light",scale=(1.29,.611,.719))
+    for side in (False,True):
+        start = set(parts())
+        tint = "cloth_blue" if side else "cloth_red"
+        offset = .165 if side else 0
+        for i in range(8 if side else 9):
+            x = .194*(i-4)+(.328 if side else 0)
+            col = tint if i%2==0 else white
+            box((.194,.384,.043),(x,-.786,1.152),col,(22,0,0))
+            c.mesh([(-.097,0,.997),(0,0,.938),(.097,0,.997),(.097,0,1.101),(-.097,0,1.101)],
+                   [(0,1,2,3,4)],col,(x,-.958,0))
+        box((1.497-2*offset,.425,.266),(offset,-.69,.228),wood)
+        box((1.544-2*offset,.469,.068),(offset,-.69,.372),light)
+        for i in range(3):
+            w = .39 if side else .459
+            x = (i-1)*w+offset
+            box((w-.019,.389,.117),(x,-.735,.449),dark)
+            box((w-.006,.054,.121),(x,-.929,.468),light)
+            tint = (("leaf_light","pumpkin","flower_red") if side else ("carrot","leaf","corn"))[i]
+            for j in (-1,0,1):
+                ball(.105,(x+.124*j,-.814,.562+.087*(j==0)),tint)
+            box((.126,.032,.101),(x,-.974,.443),"plaster")
+        if side:
+            turn(set(parts())-start,math.pi/2)
+    barrel(.898,-.725,.136,.105)
+    barrel(-.586,.252,.166,.104)
+    barrel(-.241,.239,.153,.104)
+    for x in (-.461,.461):
+        cyl(.016,.201,(x,-.652,1.052),dark,5)
+        lamp(x,-.652,.835)
+
+
+generate("market_2",market_hall,2,2500)
+
+
+def inn():
+    # Taller half-timbered lodging over a stone taproom.
+    box((1.591,1.245,.134),(0,.249,.067),slate)
+    box((1.532,1.177,.664),(0,.249,.45),stone)
+    box((1.752,1.371,.095),(0,.241,.791),dark)
+    box((1.637,1.313,.834),(0,.241,1.233),"plaster_warm")
+    c.gable_roof(1.637,1.313,.583,(0,.241,1.65),"plaster","y")
+    tiles(0,.241,1.532,.978,1.567,.748,5,7,["roof_orange","#C46A34","#DB8D3F","#DF7F37"])
+    chimney(.554,.512,1.731,2.494)
+    for i in range(3):
+        box((.071,.091,.057),(.647,.469+i%2*.083,2.098+.089*i),"roof_red_dark")
+    for s in (-1,1):
+        box((.108,.103,.681),(s*.713,-.325,.426),pale)
+        for y in (-.361,.287,.827):
+            box((.081,.094,.873),(s*.803,y,1.207),dark)
+        for x in (.301,.776):
+            box((.087,.083,.892),(s*x,-.406,1.239),dark)
+        window(s*.539,-.419,1.247,.333,.397,flowers=True)
+        beam((s*.746,-.426,1.623),(s*.135,-.426,2.118),.066,dark)
+        beam((s*.284,-.431,1.632),(s*.556,-.431,1.82),.051,wood)
+        window(.822,.231+s*.32,1.242,.369,.444,True)
+        window(.769,.255+s*.293,.482,.348,.32,True)
+    box((1.669,.101,.1),(0,-.421,1.624),dark)
+    box((.098,1.387,.099),(.808,.245,1.624),dark)
+    window(0,-.421,1.248,.349,.47,shutters="pine")
+    cyl(.166,.063,(0,-.468,1.86),dark,10,(90,0,0))
+    cyl(.116,.047,(0,-.508,1.86),gold,10,(90,0,0))
+    for a in (0,90):
+        box((.245,.026,.032),(0,-.537,1.86),wood,(0,a,0))
+    entrance(-.349,-.345,.099,.467,.638,"roof_red_dark")
+    box((.612,.346,.102),(-.347,-.509,.051),pale)
+    window(.277,-.343,.477,.438,.366)
+    lamp(-.014,-.482,.534)
+    box((.521,.059,.069),(.769,-.409,.827),dark)
+    box((.312,.078,.344),(.893,-.419,.598),dark)
+    box((.248,.048,.281),(.893,-.466,.598),"pine")
+    box((.112,.04,.154),(.869,-.499,.591),gold)
+    box((.141,.049,.052),(.869,-.507,.672),white)
+    box((.071,.039,.089),(.95,-.496,.59),gold)
+    # A garden table with two stools and foaming mugs.
+    cyl(.096,.329,(.256,-.74,.178),dark,7)
+    cyl(.271,.073,(.256,-.74,.351),light,10)
+    for s in (-1,1):
+        x = .256+s*.374
+        cyl(.075,.174,(x,-.79,.087),wood,6)
+        cyl(.119,.055,(x,-.79,.199),light,8)
+        cyl(.049,.101,(.256+s*.114,-.73,.438),"roof_orange",6)
+        cyl(.053,.024,(.256+s*.114,-.73,.497),white,6)
+    shrub(-.731,-.691,.21)
+    shrub(.852,-.84,.163)
+    barrel(.929,.468,.136)
+
+
+generate("tavern_2",inn,2,2500)
+
+
+def barrel_stack():
+    for x in (-.215,.215):
+        barrel(x,0,.214)
+    barrel(0,0,.195,.439)
+    for x,z in ((-.215,.444),(.215,.444),(0,.843)):
+        cyl(.032,.014,(x+.071,-.071,z),dark,4)
+
+
+def crate_stack():
+    for x,y,z,angle in ((-.216,0,0,-5),(.214,.021,0,4),(-.019,.025,.408,-12)):
+        start = set(parts())
+        box((.39,.415,.364),(0,0,.185),wood)
+        for h in (.038,.336):
+            box((.422,.449,.071),(0,0,h),light)
+        for s in (-1,1):
+            box((.063,.436,.304),(s*.163,0,.189),light)
+            box((.384,.017,.041),(0,s*.214,.189),dark)
+        beam((-.165,-.223,.064),(.165,-.223,.311),.043,light)
+        beam((.203,-.184,.064),(.203,.184,.311),.041,light)
+        box((.354,.383,.023),(0,0,.373),wood)
+        beam((-.151,-.179,.389),(.151,.179,.389),.047,light)
+        group = set(parts())-start
+        turn(group,math.radians(angle))
+        for obj in group:
+            obj.location += Vector((x,y,z))
+
+
+def lantern_post():
+    cyl(.204,.073,(0,0,.037),slate,8)
+    cone(.171,.114,.108,(0,0,.127),stone,8)
+    cone(.077,.055,.256,(0,0,.292),deep_teal,8)
+    for r,z in ((.092,.184),(.082,.387),(.169,.456)):
+        cyl(r,.036,(0,0,z),gold,8)
+    cone(.117,.183,.068,(0,0,.422),deep_teal,8)
+    cone(.181,.211,.263,(0,0,.601),"#FFD46B",4,(0,0,45))
+    for x in (-1,1):
+        for y in (-1,1):
+            beam((x*.126,y*.126,.46),(x*.151,y*.151,.741),.027,deep_teal)
+    cone(.289,.072,.156,(0,0,.797),deep_teal,4,(0,0,45))
+    cone(.258,.238,.032,(0,0,.748),verdigris,4,(0,0,45))
+    ball(.063,(0,0,.903),gold)
+
+
+def flower_arch():
+    for s in (-1,1):
+        box((.092,.126,.839),(s*.385,0,.421),wood)
+        box((.163,.187,.151),(s*.385,0,.076),stone)
+        box((.139,.169,.071),(s*.385,0,.754),light)
+        beam((s*.385,0,.821),(s*.248,0,1.039),.106,wood)
+        beam((s*.248,0,1.039),(0,0,1.114),.106,wood)
+    for i in range(-4,5):
+        a = i*math.pi/8
+        x,z = .391*math.sin(a),.782+.351*math.cos(a)
+        ball(.127,(x,-.012,z),"leaf" if i%2 else "hedge",scale=(1,1.125,.878))
+        if i%2==0:
+            ball(.093,(x,-.112,z+.061),"flower_pink" if i%4 else "flower_white")
+
+
+generate("barrel_stack",barrel_stack,1,400)
+generate("crate_stack",crate_stack,1,400)
+generate("lantern_post",lantern_post,1,400)
+generate("flower_arch",flower_arch,1,400)
