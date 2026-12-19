@@ -192,7 +192,7 @@ def leaf(base, a, reach, rise, width, color, arch=0):
     return c.mesh(verts, faces, color, base)
 
 
-def rock(style=1):
+def rock(style=1, far=False):
     parts = []
     if style == 2:
         stones = [(-.101, .086, .279, .782, "#827F73"), (.201, .147, .229, .532, "stone"),
@@ -203,6 +203,8 @@ def rock(style=1):
     else:
         stones = [(-.12, .03, .34, .47, "stone"), (.24, .12, .23, .3, "stone_dark"),
                   (.085, -.26, .16, .16, "stone_light"), (-.12, -.335, .087, .085, "stone_dark")]
+    if far:
+        return far_rocks(stones, style)
     for x, y, r, h, color in stones:
         verts, faces = [], []
         for k, (size, z) in enumerate([(.93, 0), (1, .52-y*.7), (.54 + x*.56, .93)]):
@@ -227,6 +229,159 @@ def rock(style=1):
     base = (.403, -.375, 0) if style == 3 else (.275, -.17, 0)
     for i in range(5):
         parts.append(leaf(base, i*2.4, .135, .105 + i*.024, .078, "leaf" if i%2 else "leaf_light"))
+    return parts
+
+
+# Distant foliage is seen from above in four quarter turns. Leave the flat
+# undersides open and put the triangles into the outline and colour breaks.
+def far_trunk(height, r, lean=0, birch=False):
+    verts = [(lean*t+r*size*cos(i*tau/4+.62), r*size*sin(i*tau/4+.62), height*t)
+             for t,size in ((0, 1.22), (1, .48)) for i in range(4)]
+    faces = [(i,(i+1)%4,(i+1)%4+4,i+4) for i in range(4)]
+    if birch:
+        # One tapering fleck per side, on alternating levels.
+        for i in range(4):
+            a,b = i*tau/4+.62,(i+1)*tau/4+.62
+            t = .201+.137*(i%2)
+            for angle,dz in ((a,0),(b,.014),(a,.089)):
+                w = r*(1.246-.74*(t+dz))
+                verts.append((lean*(t+dz)+w*cos(angle),w*sin(angle),height*(t+dz)))
+            j = len(verts)-3
+            faces.append((j,j+1,j+2))
+    trunk = c.mesh(verts,faces,"stone_light" if birch else "trunk")
+    if birch:
+        trunk.data.materials.append(c.mat("hair_dark"))
+        for p in trunk.data.polygons[4:]:
+            p.material_index = 1
+    return trunk
+
+
+def far_crown(x, y, z, r, h, n, lower, upper, skirt=False):
+    # Stagger the shoulder and hem, with alternating heights for the leaf clumps.
+    verts, faces = [], []
+    rings = [(.97,.19),(.769,.648)] if skirt else [(1,.065),(.825,.597)]
+    if skirt:
+        rings.insert(0,(.703,0))
+    for k,(size,t) in enumerate(rings):
+        for i in range(n):
+            a = tau*(i+.32*k)/n+z
+            w = r*size*(1+.062*sin(3*a))
+            verts.append((w*cos(a), w*sin(a), h*(t+.099*sin(3*a+.6*k))))
+            if k:
+                u,v = k*n+i,k*n+(i+1)%n
+                faces.append((u-n,v-n,v,u))
+    verts.append((-.103*r,.091*r,h))
+    end = (len(rings)-1)*n
+    faces.extend((end+i,end+(i+1)%n,len(verts)-1) for i in range(n))
+    crown = c.mesh(verts,faces,lower,(x,y,z))
+    crown.data.materials.append(c.mat(upper))
+    for p in crown.data.polygons[-n:]:
+        p.material_index = 1
+    return crown
+
+
+def far_branch(x, y, z):
+    # A tapered fork from the trunk to a low bough.
+    side = Vector((-y,x,0)).normalized()*.067
+    base = Vector((0,0,.459))
+    return c.mesh([(0,0,.231),base+side,base-side,(x,y,z)],
+                  [(0,1,3),(1,2,3),(2,0,3),(0,2,1)],"trunk")
+
+
+def far_oak(low=False):
+    if low:
+        return [far_trunk(.765, .154), far_branch(.368,.095,.824),
+                far_crown(0, 0, .596, .589, .629, 8, "hedge", "#86BB44"),
+                far_crown(-.142, -.112, .976, .35, .429, 4, "#86BB44", "#B7D555"),
+                far_crown(.198, .098, .847, .366, .533, 4, "leaf", "leaf_light")]
+    return [far_trunk(.991, .14), far_branch(-.332,-.212,1.04),
+            far_crown(0, 0, .838, .58, .647, 8, "hedge", "leaf"),
+            far_crown(-.067, .078, 1.233, .384, .485, 4, "#83B935", "#9BCD47"),
+            far_crown(.182, -.204, .939, .315, .493, 4, "leaf", "leaf_light")]
+
+
+def far_pine(twin=False):
+    parts = [far_trunk(.714, .097)]
+    if twin:
+        parts.append(far_branch(.317,.257,.635))
+        tiers = [(.534, .424, 1.37, "#23594E"), (1.016, .358, 1.87, "#317F71"),
+                 (1.553, .249, 2.321, "#5AA78A"), (.459, .279, 1.106, "#34765C"),
+                 (.816, .191, 1.368, "#77AF68")]
+    else:
+        for sign in (-1,1):
+            parts.append(far_branch(sign*.262,sign*.103,.762))
+        tiers = [(.62, .525, 1.31, "pine"), (.928, .459, 1.619, "#357B55"),
+                 (1.25, .328, 1.935, "#60A45E")]
+    for k,(z,r,tip,tint) in enumerate(tiers):
+        leader = k>=3
+        n = (12,12,8,8,8)[k] if twin else (16,14,14)[k]
+        verts = []
+        for i in range(n):
+            a = tau*i/n+k*.69+(.335 if twin else 0)
+            w = r*(1-.246*(i%2))
+            verts.append((w*cos(a), w*sin(a), z+.118*(i%2)+.038*sin(3*a)))
+        verts.append((.019, 0, tip))
+        parts.append(c.mesh(verts, [(i,(i+1)%n,n) for i in range(n)], tint,
+                            (.292,.234,0) if leader else (0,0,0)))
+    return parts
+
+
+def far_birch(forked=False):
+    if forked:
+        parts = []
+        for s in (-1,1):
+            parts.extend([far_trunk(1.07,.059,s*.215,True),
+                          far_crown(s*.232,0,.738+s*.141,.348,1.11,6,"#77B73F","#A4D85E")])
+        return parts
+    return [far_trunk(1.231,.089,0,True),
+            far_crown(.099,0,.666,.387,.904,6,"#91BA37","#ACC941",True),
+            far_crown(-.078,.045,1.162,.337,.851,6,"#ACC941","#C9D947")]
+
+
+def far_blossoms(apple=False):
+    if apple:
+        parts = [far_trunk(.753,.119), far_crown(0,0,.664,.564,.734,8,"leaf","leaf_light")]
+    else:
+        parts = [far_crown(0,0,.051,.494,.519,6,"hedge","leaf_light",True)]
+    for i in range(7):
+        a = tau*i/6
+        if apple:
+            pos = (.18,-.265,1.15) if i==6 else (.477*cos(a),.477*sin(a),.893+.08*cos(2*a))
+            tint = "#EC4032"
+        else:
+            pos = (0,0,.55) if i==6 else (.314*cos(a),.314*sin(a),.39)
+            tint = "flower_pink" if i%2 or i==6 else "flower_white"
+        r = .101 if apple else .094
+        verts = [(r*cos(j*tau/4),r*sin(j*tau/4),-.036) for j in range(4)]+[(0,0,r*.93)]
+        parts.append(c.mesh(verts, [(j,(j+1)%4,4) for j in range(4)], tint, pos))
+    return parts
+
+
+def far_rocks(stones, style):
+    parts = []
+    for i,(x,y,r,h,tint) in enumerate(stones[:3]):
+        # The low blue-grey outcrop absorbs the small pebbles around its base.
+        if style==3:
+            r *= 1.10
+        phase = x*4
+        n = 4 if i==2 else 5
+        verts = [(1.127*r*cos(tau*j/n+phase),1.067*r*sin(tau*j/n+phase),0) for j in range(n)]
+        if i==2:
+            verts.append((-.156*r,0,h))
+            faces = [(j,(j+1)%n,n) for j in range(n)]
+        else:
+            # A sloping triangular cap, with the moss resting on top.
+            verts.extend([(r*(.631*cos(tau*j/3+phase+.12)-.134),.663*r*sin(tau*j/3+phase+.12),
+                           h*(.979-.053*j)) for j in range(3)])
+            faces = [(0,1,5),(1,2,6,5),(2,3,7,6),(3,4,7),(4,0,5,7),(5,6,7)]
+        stone = c.mesh(verts,faces,tint,(x,y,0))
+        if style==2 and i!=2:
+            stone.data.materials.append(c.mat("hedge"))
+            stone.data.polygons[-1].material_index = 1
+        parts.append(stone)
+    x,y = (.32,-.286) if style==3 else (.203,-.108)
+    parts.append(c.mesh([(-.082,-.028,0),(.046,.041,0),(-.143,-.063,.184),(.124,-.133,.153)],
+                        [(0,1,2),(1,0,3)],"leaf_light",(x,y,0)))
     return parts
 
 
@@ -966,6 +1121,17 @@ MODELS = {
     "tree_apple": (tree_apple, 400),
     "bush": (bush, 400),
     "hedge": (hedge, 400),
+    "tree_oak_far": (far_oak, 60),
+    "tree_oak_2_far": (lambda: far_oak(True), 60),
+    "tree_pine_far": (far_pine, 60),
+    "tree_pine_2_far": (lambda: far_pine(True), 60),
+    "tree_birch_far": (far_birch, 60),
+    "tree_birch_2_far": (lambda: far_birch(True), 60),
+    "tree_apple_far": (lambda: far_blossoms(True), 60),
+    "bush_far": (far_blossoms, 60),
+    "rock_far": (lambda: rock(1, True), 24),
+    "rock_2_far": (lambda: rock(2, True), 24),
+    "rock_3_far": (lambda: rock(3, True), 24),
 }
 
 
