@@ -3,7 +3,7 @@
 // model, so nothing here is saved. Only the picture depends on it.
 
 import {
-  ANIMAL_VARIANTS, ANIMAL_VARIANT_SHARE, BASE_KIND, BUILDINGS, CITIZEN_BODIES, CITIZEN_HEADS, JOB_HEAD_REACH,
+  ANIMAL_VARIANTS, ANIMAL_VARIANT_SHARE, BASE_KIND, BUILDINGS, CHILD_SHARE, CITIZEN_BODIES, CITIZEN_HEADS, JOB_HEAD_REACH,
   JOB_HEAD_SHARE, MODEL_VARIANTS, PET_DOG_SHARE, PET_SHARE,
   type AnimalKind, type BuildingKind, type Trade,
 } from './defs';
@@ -34,6 +34,15 @@ export function citizenBody(id: number): number {
 /** Index into CITIZEN_HEADS for the villager with this id. */
 export function citizenHead(id: number): number {
   return Math.floor(hash2(id, 1, 431) * CITIZEN_HEADS.length);
+}
+
+/**
+ * True when this villager is drawn as a child: a share (`CHILD_SHARE`) of the
+ * villagers who live in a home, fixed by id. Wandering crowd-test walkers
+ * (home 0) are all grown-ups. Only the picture: a child counts as a villager.
+ */
+export function isChild(citizen: { id: number; home: number }): boolean {
+  return citizen.home !== 0 && hash2(citizen.id, 5, 449) < CHILD_SHARE;
 }
 
 /** The trade a workplace of this kind dresses its neighbours for, or null for any other building. */

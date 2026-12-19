@@ -1,6 +1,6 @@
-// Fences and walls drawn as runs that follow the row. Each tile shows a
-// straight length, a turned one or a corner, chosen from its neighbours of the
-// same kind every time the map changes. Only the picture depends on this: the
+// Fences, walls and festival strings drawn as runs that follow the row. Each
+// tile shows a straight length, a turned one or a corner, chosen from its
+// neighbours of the same kind every time the map changes. Only the picture depends on this: the
 // rules see one tile each. No three.js here, so the tests can check it.
 
 import { BOUNDARY_CORNERS, MAP_H, MAP_W, type BuildingKind } from '../sim/defs';
@@ -48,11 +48,13 @@ const CORNER_TURNS: Partial<Record<number, number>> = {
  * - a T: straight along the through run, and a corner joining the stem to one side;
  * - a cross: straights along x and along y.
  */
-function lookFor(straight: string, corner: string, mask: number): BoundaryLook {
+function lookFor(straight: string, corner: string | null, mask: number): BoundaryLook {
   const along = (turns: number): Piece => ({ model: straight, turns });
-  const turned = (arms: number): Piece => ({ model: corner, turns: CORNER_TURNS[arms]! });
+  const turned = (arms: number): Piece => ({ model: corner!, turns: CORNER_TURNS[arms]! });
   const ns = mask & (NORTH | SOUTH);
   const ew = mask & (EAST | WEST);
+  // A string with no corner piece: a turn or a T is a straight along each row, crossing.
+  if (!corner) return { main: along(ns && !ew ? 1 : 0), extra: ns && ew ? along(1) : null };
   switch (mask) {
     case NORTH | EAST | SOUTH | WEST: return { main: along(0), extra: along(1) };
     case EAST | SOUTH | WEST: return { main: along(0), extra: turned(SOUTH | WEST) };
@@ -67,7 +69,7 @@ function lookFor(straight: string, corner: string, mask: number): BoundaryLook {
 
 /** Every look of every boundary kind, made once, so drawing a row allocates nothing. */
 const LOOKS = new Map<BuildingKind, BoundaryLook[]>();
-for (const [kind, corner] of Object.entries(BOUNDARY_CORNERS) as [BuildingKind, string][]) {
+for (const [kind, corner] of Object.entries(BOUNDARY_CORNERS) as [BuildingKind, string | null][]) {
   LOOKS.set(kind, Array.from({ length: 16 }, (_, mask) => lookFor(kind, corner, mask)));
 }
 

@@ -51,7 +51,9 @@ export type BuildingKind =
   | 'townhall_2' | 'townhall_3' | 'market_2' | 'tavern_2'
   | 'barrel_stack' | 'crate_stack' | 'lantern_post' | 'flower_arch'
   | 'barn_2' | 'coop_2' | 'well_2' | 'bakery_2' | 'workshop_2'
-  | 'bridge' | 'jetty';
+  | 'bridge' | 'jetty'
+  | 'rose_bush' | 'topiary' | 'bird_bath' | 'sundial' | 'picnic_blanket' | 'maypole' | 'pie_stall' | 'festival_tent'
+  | 'bunting' | 'lantern_string';
 
 export type Category = 'homes' | 'farm' | 'services' | 'decor';
 
@@ -404,6 +406,59 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
     category: 'decor', xp: 5, beauty: 2, beautyRadius: 3, walkable: true, onWater: 'jetty',
     desc: 'Planks out over the water from the shore. A fine spot to watch the ducks.',
   },
+  // Garden pieces and festival decorations (art round nine). Each has its own
+  // place among the others: none gives as much comfort for its price, as far
+  // and as densely as an older one, so none makes another pointless.
+  picnic_blanket: {
+    kind: 'picnic_blanket', name: 'Picnic Blanket', emoji: '🧺', w: 1, h: 1, cost: 25, level: 2,
+    category: 'decor', xp: 2, beauty: 2, beautyRadius: 2,
+    desc: 'A checked blanket and a basket on the grass.',
+  },
+  rose_bush: {
+    kind: 'rose_bush', name: 'Rose Bush', emoji: '🌹', w: 1, h: 1, cost: 28, level: 4,
+    category: 'decor', xp: 2, beauty: 2, beautyRadius: 3, paint: true,
+    desc: 'A round bush full of roses. Drag to plant a row.',
+  },
+  bird_bath: {
+    kind: 'bird_bath', name: 'Bird Bath', emoji: '🐦', w: 1, h: 1, cost: 40, level: 4,
+    category: 'decor', xp: 3, beauty: 2, beautyRadius: 4,
+    desc: 'A stone basin where the sparrows splash.',
+  },
+  bunting: {
+    kind: 'bunting', name: 'Bunting', emoji: '🎏', w: 1, h: 1, cost: 12, level: 4,
+    category: 'decor', xp: 1, beauty: 1, beautyRadius: 3, paint: true,
+    desc: 'Drag to string flags from post to post. The rows join at the corners.',
+  },
+  topiary: {
+    kind: 'topiary', name: 'Topiary', emoji: '🌲', w: 1, h: 1, cost: 60, level: 5,
+    category: 'decor', xp: 4, beauty: 3, beautyRadius: 4,
+    desc: 'A yew clipped into neat round tiers.',
+  },
+  sundial: {
+    kind: 'sundial', name: 'Sundial', emoji: '🕛', w: 1, h: 1, cost: 70, level: 5,
+    category: 'decor', xp: 5, beauty: 3, beautyRadius: 5,
+    desc: 'Tells the time when the sun is out. Comfort reaches 5 tiles.',
+  },
+  lantern_string: {
+    kind: 'lantern_string', name: 'Lantern String', emoji: '🏮', w: 1, h: 1, cost: 30, level: 5,
+    category: 'decor', xp: 2, beauty: 2, beautyRadius: 4, paint: true,
+    desc: 'Drag to hang paper lanterns from post to post.',
+  },
+  pie_stall: {
+    kind: 'pie_stall', name: 'Pie Stall', emoji: '🥧', w: 1, h: 1, cost: 90, level: 5,
+    category: 'decor', xp: 6, beauty: 4, beautyRadius: 4,
+    desc: 'Warm pies under a striped awning.',
+  },
+  maypole: {
+    kind: 'maypole', name: 'Maypole', emoji: '🎀', w: 1, h: 1, cost: 150, level: 6,
+    category: 'decor', xp: 15, beauty: 5, beautyRadius: 6,
+    desc: 'Ribbons to dance around. Comfort for homes within 6 tiles.',
+  },
+  festival_tent: {
+    kind: 'festival_tent', name: 'Festival Tent', emoji: '🎪', w: 2, h: 2, cost: 400, level: 6,
+    category: 'decor', xp: 45, beauty: 7, beautyRadius: 7,
+    desc: 'A striped tent for the summer fair. Comfort for homes within 7 tiles.',
+  },
   rock: {
     kind: 'rock', name: 'Rocks', emoji: '🪨', w: 1, h: 1, cost: 10, level: 99,
     category: null, xp: 0,
@@ -593,9 +648,13 @@ export const MODEL_VARIANTS: Partial<Record<BuildingKind, readonly string[]>> = 
  * the renderer picks straight, turned or corner from the neighbours (see
  * src/render/boundaries.ts). Only the picture: the rules see one tile each.
  */
-export const BOUNDARY_CORNERS: Partial<Record<BuildingKind, string>> = {
+export const BOUNDARY_CORNERS: Partial<Record<BuildingKind, string | null>> = {
   fence: 'fence_corner',
   stone_wall: 'stone_wall_corner',
+  // Strings hung between posts have no corner piece: where a row turns or
+  // branches, the tile shows straights along both rows, crossing at its middle.
+  bunting: null,
+  lantern_string: null,
 };
 
 /** Coats for the animals in a pen, picked per animal. The first is the usual one. */
@@ -609,7 +668,14 @@ export const ANIMAL_VARIANT_SHARE = 1 / 3;
 
 /** Villager bodies (tinted with the tunic colour) and heads, picked per villager. */
 export const CITIZEN_BODIES: readonly string[] = ['citizen_body', 'citizen_body_2'];
-export const CITIZEN_HEADS: readonly string[] = ['citizen_head', 'citizen_head_2', 'citizen_head_3'];
+export const CITIZEN_HEADS: readonly string[] = [
+  'citizen_head', 'citizen_head_2', 'citizen_head_3', 'citizen_head_4', 'citizen_head_5', 'citizen_head_elder',
+];
+/** Children wear their own smaller body and head, untouched by job hats. */
+export const CITIZEN_CHILD_BODY = 'citizen_body_child';
+export const CITIZEN_CHILD_HEAD = 'citizen_head_child';
+/** Share of the villagers living in homes who are children. Only the picture: they count as villagers. */
+export const CHILD_SHARE = 0.25;
 
 /** Trades a villager can dress for: the workplace nearest their home decides which. */
 export type Trade = 'farmer' | 'baker' | 'crafter';

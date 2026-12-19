@@ -10,7 +10,9 @@ import {
 } from '../src/render/boundaries';
 import { emptyState, insertBuilding, removeBuilding, type GameState } from '../src/sim/state';
 
-const KINDS = Object.keys(BOUNDARY_CORNERS) as BuildingKind[];
+/** Boundaries with a corner piece (fences, walls), and strings hung between posts, which have none. */
+const KINDS = (Object.keys(BOUNDARY_CORNERS) as BuildingKind[]).filter((kind) => BOUNDARY_CORNERS[kind]);
+const STRINGS = (Object.keys(BOUNDARY_CORNERS) as BuildingKind[]).filter((kind) => !BOUNDARY_CORNERS[kind]);
 const DIRS: [number, number, number][] = [[NORTH, 0, -1], [EAST, 1, 0], [SOUTH, 0, 1], [WEST, -1, 0]];
 
 /**
@@ -43,6 +45,12 @@ function village(): GameState {
 describe('fences and walls that follow the row', () => {
   it('draws every corner piece from the model pack', () => {
     expect(KINDS.sort()).toEqual(['fence', 'stone_wall']);
+    expect(STRINGS.sort()).toEqual(['bunting', 'lantern_string']);
+    for (const kind of STRINGS) {
+      expect(isBoundary(kind)).toBe(true);
+      expect(allModelKeys()).toContain(kind);
+      expect(BUILDINGS[kind].paint).toBe(true);
+    }
     for (const kind of KINDS) {
       expect(isBoundary(kind)).toBe(true);
       expect(allModelKeys()).toContain(BOUNDARY_CORNERS[kind]);
@@ -68,6 +76,25 @@ describe('fences and walls that follow the row', () => {
         expect(look.extra !== null, `${kind} mask ${mask}`).toBe(count >= 3);
       }
     }
+  });
+
+  it('strings festival rows straight, crossing where a row turns or branches', () => {
+    for (const kind of STRINGS) {
+      for (let mask = 0; mask < 16; mask++) {
+        const look = lookOfMask(kind, mask)!;
+        // Only ever the straight model, so every piece reaches both ends of its tile.
+        expect(look.main.model).toBe(kind);
+        if (look.extra) expect(look.extra.model).toBe(kind);
+        const reached = reach(look.main, kind) | (look.extra ? reach(look.extra, kind) : 0);
+        expect(reached & mask, `${kind} mask ${mask}`).toBe(mask);
+        const crosses = (mask & (NORTH | SOUTH)) !== 0 && (mask & (EAST | WEST)) !== 0;
+        expect(look.extra !== null, `${kind} mask ${mask}`).toBe(crosses);
+      }
+    }
+    expect(lookOfMask('bunting', NORTH | SOUTH)).toEqual({ main: { model: 'bunting', turns: 1 }, extra: null });
+    expect(lookOfMask('lantern_string', WEST | NORTH)).toEqual({
+      main: { model: 'lantern_string', turns: 0 }, extra: { model: 'lantern_string', turns: 1 },
+    });
   });
 
   it('uses a straight run for opposite neighbours and the corner piece for a turn', () => {

@@ -7,11 +7,11 @@ import {
   CITIZEN_JOB_HEADS, JOB_HEAD_SHARE, PET_SHARE,
   MODEL_VARIANTS, isKind, LAND_LEVEL_CAP, LAND_LEVEL_FIRST, LAND_PLOTS_PER_LEVEL, LAND_PRICE_BASE, LAND_PRICE_GROWTH,
   LAND_PRICE_ROUND, LAND_PRICE_STEP, LAND_XP_SHARE, MAX_LEVEL, ORIGINAL_MAP_SIZE, PLOT_COUNT, PLOT_SIZE, PLOTS_X, PLOTS_Y, START_PLOT_X,
-  START_PLOT_Y, ORDER_RECENT_SHARE, RECENT_GOODS_SECONDS,
+  START_PLOT_Y, ORDER_RECENT_SHARE, RECENT_GOODS_SECONDS, CHILD_SHARE,
   type BuildingKind, type Category, type GoodKind,
 } from '../src/sim/defs';
 import {
-  animalModel, animalVariant, citizenBody, citizenHead, homeTrades, modelFor, petOf, tradeOf, wearsJobHead,
+  animalModel, animalVariant, citizenBody, citizenHead, homeTrades, isChild, modelFor, petOf, tradeOf, wearsJobHead,
 } from '../src/sim/variants';
 import { doorTile, setStressWalkers, stressWalkerCount } from '../src/sim/citizens';
 import { findPath, isWalkable } from '../src/sim/path';
@@ -2828,5 +2828,67 @@ describe('job hats and pets', () => {
     expect(pets / 400).toBeLessThan(PET_SHARE + 0.08);
     expect([...kinds].sort()).toEqual(['cat', 'dog']);
     expect(petOf(townHall(state)!)).toBeNull();
+  });
+});
+
+describe('round nine: villagers and festival decorations', () => {
+  it('draws a share of the villagers living in homes as children, fixed by id', () => {
+    let children = 0;
+    for (let id = 1; id <= 4000; id++) {
+      const child = isChild({ id, home: 5 });
+      expect(isChild({ id, home: 5 })).toBe(child);
+      if (child) children++;
+      // Crowd-test walkers have no home and are all grown up.
+      expect(isChild({ id, home: 0 })).toBe(false);
+    }
+    expect(children / 4000).toBeGreaterThan(CHILD_SHARE - 0.03);
+    expect(children / 4000).toBeLessThan(CHILD_SHARE + 0.03);
+    expect(CITIZEN_HEADS).toEqual(expect.arrayContaining(['citizen_head_4', 'citizen_head_5', 'citizen_head_elder']));
+  });
+
+  const NEW_DECOR: BuildingKind[] = [
+    'rose_bush', 'topiary', 'bird_bath', 'sundial', 'picnic_blanket', 'maypole', 'pie_stall', 'festival_tent', 'bunting', 'lantern_string',
+  ];
+
+  it('puts the ten new pieces in the Decor tab, the tent 2×2 and the strings paintable', () => {
+    for (const kind of NEW_DECOR) {
+      const def = BUILDINGS[kind];
+      expect(def.category, kind).toBe('decor');
+      expect(def.beauty, kind).toBeGreaterThan(0);
+      expect(def.level, kind).toBeLessThanOrEqual(MAX_LEVEL);
+    }
+    expect([BUILDINGS.festival_tent.w, BUILDINGS.festival_tent.h]).toEqual([2, 2]);
+    expect(BUILDINGS.bunting.paint && BUILDINGS.lantern_string.paint).toBe(true);
+    const state = newGame(SEED);
+    state.level = 8;
+    state.coins = 10_000;
+    expect(placeBuilding(state, 'festival_tent', ...spot(4, 4))).not.toBeNull();
+    expect(placeBuilding(state, 'maypole', ...spot(7, 4))).not.toBeNull();
+  });
+
+  it('makes no older decoration pointless, and none of the new ones is pointless either', () => {
+    // The balance bot's rule: a piece is dominated by one open at the same level or
+    // earlier that gives at least as much comfort per coin, as far, and per tile, and more of one.
+    const decor = (Object.keys(BUILDINGS) as BuildingKind[]).filter((k) => BUILDINGS[k].category === 'decor' && BUILDINGS[k].beauty);
+    const stats = (k: BuildingKind): [number, number, number] => {
+      const d = BUILDINGS[k];
+      return [d.beauty! / d.cost, d.beautyRadius!, d.beauty! / (d.w * d.h)];
+    };
+    const dominates = (o: BuildingKind, r: BuildingKind): boolean => {
+      if (o === r || BUILDINGS[o].level > BUILDINGS[r].level) return false;
+      const a = stats(o);
+      const b = stats(r);
+      return a.every((v, i) => v >= b[i]!) && a.some((v, i) => v > b[i]!);
+    };
+    for (const kind of NEW_DECOR) {
+      for (const other of decor) {
+        // Bridges and jetties are for crossing water; they are not in the running for comfort.
+        if (BUILDINGS[other].onWater) continue;
+        expect(dominates(other, kind), `${other} over ${kind}`).toBe(false);
+        // Pieces that something older already beat (crates, barrels) are not counted against the new ones.
+        const beaten = decor.some((d) => !NEW_DECOR.includes(d) && dominates(d, other));
+        if (!beaten) expect(dominates(kind, other), `${kind} over ${other}`).toBe(false);
+      }
+    }
   });
 });

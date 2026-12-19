@@ -5,14 +5,15 @@
 
 import * as THREE from 'three';
 import {
-  BUILDINGS, CITIZEN_BODIES, CITIZEN_HEADS, CITIZEN_JOB_HEADS, MAP_H, MAP_W, MODEL_VARIANTS, NEED_ORDER, NEED_INFO, NEED_WEIGHTS, TUNIC_COLORS, CROPS,
+  BUILDINGS, CITIZEN_BODIES, CITIZEN_CHILD_BODY, CITIZEN_CHILD_HEAD, CITIZEN_HEADS, CITIZEN_JOB_HEADS, MAP_H, MAP_W,
+  MODEL_VARIANTS, NEED_ORDER, NEED_INFO, NEED_WEIGHTS, TUNIC_COLORS, CROPS,
   isKind, type BuildingKind, type CropKind, type GoodKind, type NeedKind, type Trade, PLOT_COUNT,
 } from '../sim/defs';
 import {
-  cropStage, hash2, inBounds, landLevel, landPrice, plotBordersOwned, plotRect, produceReady, smoothNoise, tileIndex,
+  cropStage, hash2, inBounds, landLevel, landPrice, plotBordersOwned, plotRect, plotsBought, produceReady, smoothNoise, tileIndex,
   type Building, type Citizen, type GameState,
 } from '../sim/state';
-import { citizenBody, citizenHead, homeTrades, modelFor, wearsJobHead } from '../sim/variants';
+import { citizenBody, citizenHead, homeTrades, isChild, modelFor, wearsJobHead } from '../sim/variants';
 import { WAGON_H, WAGON_W, anyOrderFillable, cartSpot, merchantHere, onWagon } from '../sim/trade';
 import { Herd } from './animals';
 import { boundaryLook } from './boundaries';
@@ -72,6 +73,9 @@ const FAR_RES = 160;
 /** Where the windmill's blades attach, relative to the building centre (y is up). */
 const WINDMILL_HUB = new THREE.Vector3(0, 1.85, 0.7);
 const CITIZEN_SCALE = 1.25;
+/** The signpost on wild land for sale, a little larger than life so it reads from far out. */
+const LAND_SIGN = 'land_sign';
+const SIGN_SCALE = 1.5;
 
 /** Instance id of the merchant's wagon, and of the crates beside it, in their pools. Buildings have ids from 1 up. */
 const CART_ID = -1;
@@ -311,11 +315,15 @@ class IconLayer {
   }
 }
 
-/** Every head a villager can wear: the usual ones, then one per trade. */
-const HEADS: readonly string[] = [...CITIZEN_HEADS, ...Object.values(CITIZEN_JOB_HEADS)];
+/** Every head a villager can wear: the usual ones, then one per trade, then the child's. */
+const HEADS: readonly string[] = [...CITIZEN_HEADS, ...Object.values(CITIZEN_JOB_HEADS), CITIZEN_CHILD_HEAD];
 const JOB_HEAD_INDEX = Object.fromEntries(
   (Object.keys(CITIZEN_JOB_HEADS) as Trade[]).map((trade) => [trade, HEADS.indexOf(CITIZEN_JOB_HEADS[trade])]),
 ) as Record<Trade, number>;
+const CHILD_HEAD_INDEX = HEADS.length - 1;
+/** Every body: the grown-ups' (picked per villager), then the child's. */
+const BODIES: readonly string[] = [...CITIZEN_BODIES, CITIZEN_CHILD_BODY];
+const CHILD_BODY_INDEX = BODIES.length - 1;
 
 /**
  * All villagers: a body (tinted per villager) and a head, each picked per
@@ -326,7 +334,7 @@ class Crowd {
   private bodies: THREE.InstancedMesh[] = [];
   private heads: THREE.InstancedMesh[] = [];
   private shadow: THREE.InstancedMesh;
-  private bodyCounts = new Int32Array(CITIZEN_BODIES.length);
+  private bodyCounts = new Int32Array(BODIES.length);
   private headCounts = new Int32Array(HEADS.length);
   private capacity = 0;
   private yaw = new WeakMap<Citizen, number>();
@@ -360,7 +368,7 @@ class Crowd {
       return mesh;
     };
     // Every villager could have the same body, so each mesh holds them all.
-    this.bodies = CITIZEN_BODIES.map((key) => {
+    this.bodies = BODIES.map((key) => {
       const mesh = make(this.models.get(key), this.material);
       mesh.setColorAt(0, this.tints[0]!);
       mesh.instanceColor!.setUsage(THREE.DynamicDrawUsage);
@@ -397,11 +405,13 @@ class Crowd {
       else if (delta < -Math.PI) delta += Math.PI * 2;
       yaw += delta * turn;
       this.yaw.set(c, yaw);
-      const bob = c.walking ? Math.abs(Math.sin(time * 9 + c.id)) * 0.045 : 0;
+      const child = isChild(c);
+      // Children take quicker, smaller steps.
+      const bob = c.walking ? Math.abs(Math.sin(time * (child ? 13 : 9) + c.id)) * (child ? 0.035 : 0.045) : 0;
       const cos = Math.cos(yaw) * CITIZEN_SCALE;
       const sin = Math.sin(yaw) * CITIZEN_SCALE;
 
-      const bi = citizenBody(c.id);
+      const bi = child ? CHILD_BODY_INDEX : citizenBody(c.id);
       const body = this.bodies[bi]!;
       const bodies = body.instanceMatrix.array as Float32Array;
       const bn = bodyCounts[bi]!++;
@@ -415,15 +425,16 @@ class Crowd {
       colors[bn * 3] = tint.r; colors[bn * 3 + 1] = tint.g; colors[bn * 3 + 2] = tint.b;
 
       const trade = trades.get(c.home);
-      const hi = trade && wearsJobHead(c.id) ? JOB_HEAD_INDEX[trade] : citizenHead(c.id);
+      const hi = child ? CHILD_HEAD_INDEX : trade && wearsJobHead(c.id) ? JOB_HEAD_INDEX[trade] : citizenHead(c.id);
       const heads = this.heads[hi]!.instanceMatrix.array as Float32Array;
       const ho = headCounts[hi]!++ * 16;
       for (let k = 0; k < 16; k++) heads[ho + k] = bodies[o + k]!;
 
       const so = n * 16;
-      shadows[so] = 0.34; shadows[so + 1] = 0; shadows[so + 2] = 0; shadows[so + 3] = 0;
+      const shade = child ? 0.26 : 0.34;
+      shadows[so] = shade; shadows[so + 1] = 0; shadows[so + 2] = 0; shadows[so + 3] = 0;
       shadows[so + 4] = 0; shadows[so + 5] = 1; shadows[so + 6] = 0; shadows[so + 7] = 0;
-      shadows[so + 8] = 0; shadows[so + 9] = 0; shadows[so + 10] = 0.34; shadows[so + 11] = 0;
+      shadows[so + 8] = 0; shadows[so + 9] = 0; shadows[so + 10] = shade; shadows[so + 11] = 0;
       shadows[so + 12] = x; shadows[so + 13] = 0.015; shadows[so + 14] = z; shadows[so + 15] = 1;
       n++;
     }
@@ -535,7 +546,9 @@ export class GameRenderer {
   private critters: Critters;
   visibleCritters = 0;
   private iconFacing = new THREE.Quaternion();
-  private landIcons: IconLayer;
+  private signs: ModelPool;
+  /** What the signs were last laid out for (see `placeSigns`); -1 while none show. */
+  private signKey = NaN;
   private landColors = LAND_COLORS.map(srgb);
   private selectedPlot: number | null = null;
 
@@ -629,8 +642,13 @@ export class GameRenderer {
       this.productColors.set(def.kind, [srgb(colors[0]), srgb(colors[1])]);
     }
 
-    // Over wild land that can be bought now. A signpost model can replace it later.
-    this.landIcons = new IconLayer(this.scene, '🪧', '#fff3c4');
+    // A signpost on wild land that can be bought now, in its own colours: the
+    // wild land under it is drawn darker, the sign that invites a tap is not.
+    const sign = models.get(LAND_SIGN);
+    this.signs = new ModelPool(this.scene, {
+      near: sign, far: sign, shadow: sign, material: new THREE.MeshLambertMaterial({ vertexColors: true }),
+    });
+    this.signs.setDetail(this.detail);
 
     this.ghostMesh = new THREE.Mesh(models.get('cottage'), this.ghostMaterial);
     this.ghostMesh.visible = false;
@@ -824,6 +842,7 @@ export class GameRenderer {
     if (detail === now) return;
     this.detail = detail;
     for (const pool of this.pools.values()) pool.setDetail(detail);
+    this.signs.setDetail(detail);
     this.ground.setWide(detail !== Detail.Chunks);
   }
 
@@ -1314,18 +1333,51 @@ export class GameRenderer {
     }
     for (const layer of this.icons.values()) layer.end();
 
-    // A sign over every plot of wild land that can be bought right now.
-    const signs = this.landIcons;
-    signs.begin();
-    if (state.level >= landLevel(state) && state.coins >= landPrice(state)) {
-      for (let plot = 0; plot < PLOT_COUNT; plot++) {
-        if (state.owned[plot] || !plotBordersOwned(state, plot)) continue;
-        const r = plotRect(plot);
-        const bob = Math.sin(time * 2 + plot) * 0.1;
-        signs.push(r.x + r.w / 2, 2.4 + bob, r.y + r.h / 2, size * 1.7, this.iconFacing);
-      }
+    // A signpost on every plot of wild land that can be bought right now. Laid
+    // out again only when that changes: land bought, the map changed, or the
+    // purse or level crossing what the next plot needs.
+    const buyable = state.level >= landLevel(state) && state.coins >= landPrice(state);
+    const signKey = buyable ? state.rev * 64 + plotsBought(state) : -1;
+    if (signKey !== this.signKey) {
+      this.signKey = signKey;
+      this.placeSigns(state, buyable);
     }
-    signs.end();
+  }
+
+  /**
+   * Puts a signpost on every plot that can be bought, on the free tile nearest
+   * its middle, so it never stands inside a tree or a rock.
+   */
+  private placeSigns(state: GameState, buyable: boolean): void {
+    const pool = this.signs;
+    pool.clear();
+    if (!buyable) return;
+    for (let plot = 0; plot < PLOT_COUNT; plot++) {
+      if (state.owned[plot] || !plotBordersOwned(state, plot)) continue;
+      const r = plotRect(plot);
+      const cx = r.x + Math.floor(r.w / 2);
+      const cy = r.y + Math.floor(r.h / 2);
+      let sx = cx;
+      let sy = cy;
+      search: for (let ring = 0; ring < Math.max(r.w, r.h); ring++) {
+        for (let y = cy - ring; y <= cy + ring; y++) {
+          for (let x = cx - ring; x <= cx + ring; x++) {
+            if (Math.max(Math.abs(x - cx), Math.abs(y - cy)) !== ring) continue;
+            if (x < r.x || y < r.y || x >= r.x + r.w || y >= r.y + r.h) continue;
+            const i = tileIndex(x, y);
+            if (state.grid[i] || state.water[i]) continue;
+            sx = x;
+            sy = y;
+            break search;
+          }
+        }
+      }
+      tmpPosition.set(sx + 0.5, 0, sy + 0.5);
+      tmpQuaternion.identity();
+      tmpScale.set(SIGN_SCALE, SIGN_SCALE, SIGN_SCALE);
+      pool.add(plot + 1, tmpMatrix.compose(tmpPosition, tmpQuaternion, tmpScale));
+    }
+    this.shadowsDirty = true;
   }
 
   // ---- Placement preview and selection --------------------------------------

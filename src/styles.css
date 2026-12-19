@@ -1162,9 +1162,14 @@ a.link {
   text-align: center;
 }
 
-.loading-card img {
-  border-radius: 22px;
-  box-shadow: var(--shadow);
+/* The village picture, 3:2, as wide as fits: wider than the card on a big
+   screen, never taller than a third of a short one (a small phone sideways). */
+.loading-card .splash {
+  display: block;
+  width: min(420px, 92vw, 52vh * 1.5);
+  height: auto;
+  margin: -12px 0 -6px;
+  filter: drop-shadow(0 8px 10px rgba(40, 60, 20, 0.22));
 }
 
 .loading-card h1 {
