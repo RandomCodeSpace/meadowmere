@@ -486,8 +486,11 @@ function takeOneAction(ctx: ActionCtx): boolean {
   const fieldDef = catalog.fields[0];
   const maxHomes = spec.maxHomes ?? Infinity;
 
-  // Land is a big, rare purchase: a player who can afford it decides on it
-  // before the next round of farming, however busy the fields are.
+  // Goals and land are rare, deliberate choices: a player makes them before the
+  // next round of farming, however busy the fields are (in a two-minute visit
+  // the fields alone would take every action). The goal comes first: it is
+  // cheap and asked for; land is bought with what is left.
+  if (spec.followQuests !== false && questBuildAction(ctx)) return true;
   if (tryBuyLand(ctx, reserveForSeeds)) return true;
 
   // If food is urgent or no crops are growing, farm first; otherwise act on village goals/expansion before replanting.

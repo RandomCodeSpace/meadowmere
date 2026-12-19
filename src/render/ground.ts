@@ -112,8 +112,9 @@ function flowerGeometry(): THREE.BufferGeometry {
   return geometryFrom(positions, colors);
 }
 
-const MAX_TUFTS = 6000;
-const MAX_FLOWERS = 900;
+// Room for as much cover as the map can hold (6000 and 900 on the original 48×48).
+const MAX_TUFTS = Math.ceil(MAP_W * MAP_H * 2.6);
+const MAX_FLOWERS = Math.ceil(MAP_W * MAP_H * 0.4);
 const PETALS = [0xffffff, 0xffe27a, 0xf7a8c8, 0xc9a7f2, 0xff9d7a];
 
 /**

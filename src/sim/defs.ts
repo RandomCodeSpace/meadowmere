@@ -1,7 +1,13 @@
 // Static game data: map size, buildings, crops, levels. No logic lives here.
 
-export const MAP_W = 48;
-export const MAP_H = 48;
+export const MAP_W = 72;
+export const MAP_H = 72;
+/**
+ * The size of the map before it grew to MAP_W × MAP_H. Saves that do not say
+ * which map they were made on were made on this one; they are moved onto the
+ * bigger map with the town hall at its centre.
+ */
+export const ORIGINAL_MAP_SIZE = 48;
 
 /** Fixed simulation step in seconds. Rendering interpolates between steps. */
 export const TICK = 0.1;

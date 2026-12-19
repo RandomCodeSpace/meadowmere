@@ -2,13 +2,15 @@
 
 import {
   BUILDINGS, CROPS, GOODS, GOOD_INFO, MAP_H, MAP_W, MAX_LEVEL, isKind, type BuildingKind, type CropKind,
-  type GoodKind, PLOT_COUNT, PLOTS_X, PLOTS_Y, START_PLOT_X, START_PLOT_Y,
+  type GoodKind, ORIGINAL_MAP_SIZE, PLOT_COUNT, PLOTS_X, PLOTS_Y, START_PLOT_X, START_PLOT_Y,
 } from './defs';
 import { spawnCitizen } from './citizens';
 import { isKnownQuestId, questFromSave, questId } from './quests';
 import { settleNeeds } from './sim';
 import {
-  emptyOrders, emptyState, inBounds, insertBuilding, isStartPlot, plotColumn, plotIndex, plotRow, tileIndex,
+  emptyOrders, emptyState, growWild, inBounds, insertBuilding, isStartPlot, plotColumn, plotIndex, plotRect, plotRow,
+  tileIndex,
+  townHallAt,
   type GameState, type GoodCount, type Merchant, type Order, type OrderSlot, type Stats,
 } from './state';
 
@@ -63,6 +65,12 @@ export interface SaveData {
    * could be bought: those own the whole map.
    */
   land?: [number, number][];
+  /**
+   * Size of the map the save was made on. Missing in saves made before the
+   * map grew, which were made on ORIGINAL_MAP_SIZE.
+   */
+  mw?: number;
+  mh?: number;
   /** Wall-clock time of the save in milliseconds, for catching up later. */
   savedAt: number;
   b: SavedBuilding[];
@@ -141,6 +149,8 @@ export function serialize(state: GameState, now: number): SaveData {
     stats: { ...state.stats },
     wb: state.wildBelow,
     land: ownedLand(state),
+    mw: MAP_W,
+    mh: MAP_H,
     savedAt: now,
     g: Object.fromEntries(GOODS.filter((g) => state.goods[g.kind] > 0).map((g) => [g.kind, state.goods[g.kind]])),
     o: state.orders.map((slot): SavedSlot => [
@@ -170,13 +180,20 @@ function ownedLand(state: GameState): [number, number][] {
 
 /**
  * Which plots a save owns, or null if its list is not usable. A save without
- * a list was made before land could be bought, when the whole map was free to
- * build on: it owns everything. Plots beyond this map's edge are left out; the
- * middle block is always owned.
+ * a list was made before land could be bought, when the whole map it was made
+ * on was free to build on: it owns every plot of that map (`made`, in today's
+ * tiles), and the land a bigger map added around it is wild. Plots beyond this
+ * map's edge are left out; the middle block is always owned.
  */
-function loadLand(land: unknown): Uint8Array | null {
+function loadLand(land: unknown, made: { x: number; y: number; w: number; h: number }): Uint8Array | null {
   const owned = new Uint8Array(PLOT_COUNT);
-  if (land === undefined) return owned.fill(1);
+  if (land === undefined) {
+    for (let plot = 0; plot < PLOT_COUNT; plot++) {
+      const r = plotRect(plot);
+      if (r.x < made.x + made.w && r.x + r.w > made.x && r.y < made.y + made.h && r.y + r.h > made.y) owned[plot] = 1;
+    }
+    return owned;
+  }
   if (!Array.isArray(land) || land.length > 4096) return null;
   for (const entry of land) {
     if (!Array.isArray(entry) || entry.length !== 2 || !isInt(entry[0]) || !isInt(entry[1])) return null;
@@ -211,7 +228,19 @@ export function deserialize(data: unknown, strict = false): GameState | null {
     if (typeof d.q !== 'string') return null;
     if (strict && !isKnownQuestId(d.q)) return null;
   }
-  const owned = loadLand(d.land);
+  // A save from a smaller map is moved so its town hall sits where today's
+  // does, and everything else keeps its place around it.
+  const madeW = d.mw === undefined ? ORIGINAL_MAP_SIZE : d.mw;
+  const madeH = d.mh === undefined ? ORIGINAL_MAP_SIZE : d.mh;
+  if (!isInt(madeW) || !isInt(madeH) || madeW < 1 || madeH < 1 || madeW > MAP_W || madeH > MAP_H) return null;
+  const shiftX = townHallAt(MAP_W) - townHallAt(madeW);
+  const shiftY = townHallAt(MAP_H) - townHallAt(madeH);
+  const grown = madeW < MAP_W || madeH < MAP_H;
+  // The land the map gained grows wild, like a new valley. What grew wild must
+  // have the lowest ids (see GameState.wildBelow), so the saved ids move up to
+  // make room for at most one wild thing per new tile.
+  const idShift = grown ? MAP_W * MAP_H - madeW * madeH + 1 : 0;
+  const owned = loadLand(d.land, { x: shiftX, y: shiftY, w: madeW, h: madeH });
   if (!owned) return null;
 
   const stats: Stats = { planted: 0, harvested: 0, built: 0, upgraded: 0, collected: 0, filled: 0, traded: 0 };
@@ -241,15 +270,18 @@ export function deserialize(data: unknown, strict = false): GameState | null {
   for (const entry of d.b) {
     if (!Array.isArray(entry) || entry.length < 8) return null;
     if (strict && entry.length > 9) return null;
-    const [id, kind, x, y, residents, happiness, cropKind, plantedAt] = entry as unknown[];
-    if (!isInt(id) || id < 1 || id > MAX_SAFE_ID || state.byId.has(id)) return null;
+    const [id, kind, savedX, savedY, residents, happiness, cropKind, plantedAt] = entry as unknown[];
+    if (!isInt(id) || id < 1 || id > MAX_SAFE_ID || state.byId.has(id + idShift)) return null;
+    if (!isInt(savedX) || !isInt(savedY)) return null;
+    const x = savedX + shiftX;
+    const y = savedY + shiftY;
     if (typeof kind !== 'string') return null;
     if (!(kind in BUILDINGS)) {
       if (strict) return null;
       continue;
     }
     const def = BUILDINGS[kind as BuildingKind];
-    if (!isInt(x) || !isInt(y) || !inBounds(x, y) || !inBounds(x + def.w - 1, y + def.h - 1)) return null;
+    if (!inBounds(x, y) || !inBounds(x + def.w - 1, y + def.h - 1)) return null;
     for (let dy = 0; dy < def.h; dy++) {
       for (let dx = 0; dx < def.w; dx++) {
         const idx = tileIndex(x + dx, y + dy);
@@ -274,7 +306,7 @@ export function deserialize(data: unknown, strict = false): GameState | null {
     if (batchStart !== undefined && (!isFiniteNumber(batchStart) || batchStart < 0 || batchStart > MAX_SAVE_TIME)) return null;
 
     if (isKind(kind as BuildingKind, 'townhall')) townhalls++;
-    const b = insertBuilding(state, kind as BuildingKind, x, y, id);
+    const b = insertBuilding(state, kind as BuildingKind, x, y, id + idShift);
     b.residents = residents;
     b.happiness = happiness;
     if (typeof cropKind === 'string' && cropKind in CROPS) b.crop = { kind: cropKind as CropKind, plantedAt };
@@ -290,6 +322,17 @@ export function deserialize(data: unknown, strict = false): GameState | null {
   } else {
     const rawWb = isFiniteNumber(d.wb) ? Math.trunc(d.wb) : 0;
     state.wildBelow = Math.max(0, Math.min(state.nextId, rawWb));
+  }
+  if (grown) {
+    state.nextId += idShift;
+    state.wildBelow += idShift;
+    let wildId = 1;
+    for (let y = 0; y < MAP_H; y++) {
+      for (let x = 0; x < MAP_W; x++) {
+        if (x >= shiftX && x < shiftX + madeW && y >= shiftY && y < shiftY + madeH) continue;
+        if (growWild(state, x, y, wildId)) wildId++;
+      }
+    }
   }
 
   if (!readTrade(state, d, strict)) return null;

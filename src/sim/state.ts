@@ -5,7 +5,7 @@ import {
   BASE_GOODS_STORAGE, BASE_STORAGE, BUILDINGS, CROPS, GOODS, GOOD_INFO, LEVEL_XP, MAP_H, MAP_W, MAX_HARVEST_BONUS,
   MAX_LEVEL, ORDER_SLOTS, REFUND, START_COINS, START_FOOD, SURPLUS_PRICE, isKind, LAND_LEVEL_CAP, LAND_LEVEL_FIRST,
   LAND_PLOTS_PER_LEVEL, LAND_PRICE_BASE, LAND_PRICE_GROWTH, LAND_PRICE_ROUND, LAND_PRICE_STEP, LAND_XP_SHARE,
-  PLOT_COUNT, PLOT_SIZE, PLOTS_X, PLOTS_Y, START_PLOT_X, START_PLOT_Y,
+  ORIGINAL_MAP_SIZE, PLOT_COUNT, PLOT_SIZE, PLOTS_X, PLOTS_Y, START_PLOT_X, START_PLOT_Y,
   type BuildingKind, type CropKind, type GoodKind, type NeedKind,
 } from './defs';
 
@@ -201,19 +201,38 @@ export function smoothNoise(x: number, y: number, scale: number, seed: number): 
   return a + (b - a) * sx + (c - a) * sy + (a - b - c + d) * sx * sy;
 }
 
+/** Corner of the 3×3 town hall on a map `size` tiles across: as near the middle as it goes. */
+export const townHallAt = (size: number): number => Math.floor(size / 2) - 2;
+
+/**
+ * How far everything on the original map moves to sit the same way around the
+ * town hall on today's map. 0 while the map has not grown.
+ */
+export const GROWN_X = townHallAt(MAP_W) - townHallAt(ORIGINAL_MAP_SIZE);
+export const GROWN_Y = townHallAt(MAP_H) - townHallAt(ORIGINAL_MAP_SIZE);
+
+/**
+ * Ponds, placed from the middle of the map. The first two were on the
+ * original map and keep their place around the town hall; the third lies in
+ * the land the bigger valley added.
+ */
 const PONDS = [
-  { cx: 36.5, cy: 11.5, rx: 5.4, ry: 3.7 },
-  { cx: 9.5, cy: 37.5, rx: 3.6, ry: 2.7 },
+  { cx: 12.5, cy: -12.5, rx: 5.4, ry: 3.7 },
+  { cx: -14.5, cy: 13.5, rx: 3.6, ry: 2.7 },
+  { cx: 24.5, cy: 25.5, rx: 4.4, ry: 3.1 },
 ];
 
 export function createWater(seed: number): Uint8Array {
   const water = new Uint8Array(MAP_W * MAP_H);
   for (let y = 0; y < MAP_H; y++) {
     for (let x = 0; x < MAP_W; x++) {
+      // The wobble of the shore is worked out in the original map's tiles, so a
+      // village moved from it keeps exactly the ponds it had.
+      const wobble = (hash2(x - GROWN_X, y - GROWN_Y, seed) - 0.5) * 0.3;
       for (const p of PONDS) {
-        const dx = (x + 0.5 - p.cx) / p.rx;
-        const dy = (y + 0.5 - p.cy) / p.ry;
-        if (dx * dx + dy * dy + (hash2(x, y, seed) - 0.5) * 0.3 < 1) water[tileIndex(x, y)] = 1;
+        const dx = (x + 0.5 - MAP_W / 2 - p.cx) / p.rx;
+        const dy = (y + 0.5 - MAP_H / 2 - p.cy) / p.ry;
+        if (dx * dx + dy * dy + wobble < 1) water[tileIndex(x, y)] = 1;
       }
     }
   }
@@ -282,36 +301,41 @@ export function emptyState(seed: number): GameState {
   };
 }
 
-export const TOWNHALL_X = Math.floor(MAP_W / 2) - 2;
-export const TOWNHALL_Y = Math.floor(MAP_H / 2) - 2;
+export const TOWNHALL_X = townHallAt(MAP_W);
+export const TOWNHALL_Y = townHallAt(MAP_H);
+
+/**
+ * What grows wild on a free tile when the valley is made: woods in patches,
+ * thicker towards the edge, the odd rock, and a clearing around the town hall.
+ * Decided by the tile and the seed alone. Returns what was put there, if anything.
+ */
+export function growWild(state: GameState, x: number, y: number, id?: number): Building | null {
+  const i = tileIndex(x, y);
+  if (state.water[i] || state.grid[i]) return null;
+  // Keep a clearing around the town hall for the player's first buildings.
+  const fromCentre = Math.max(Math.abs(x + 0.5 - MAP_W / 2), Math.abs(y + 0.5 - MAP_H / 2));
+  if (fromCentre < 7.5) return null;
+  const edge = Math.min(x, y, MAP_W - 1 - x, MAP_H - 1 - y);
+  const forest = smoothNoise(x, y, 6, state.seed + 11);
+  let chance = forest > 0.6 ? 0.42 : 0.012;
+  if (edge < 3) chance += 0.2;
+  const roll = hash2(x, y, state.seed + 23);
+  if (roll < chance) {
+    const pine = smoothNoise(x, y, 9, state.seed + 37) > 0.5;
+    // Among the broadleaf woods, the odd birch.
+    const birch = !pine && hash2(x, y, state.seed + 53) < 0.22;
+    return insertBuilding(state, pine ? 'tree_pine' : birch ? 'tree_birch' : 'tree_oak', x, y, id);
+  }
+  if (roll > 0.992) return insertBuilding(state, 'rock', x, y, id);
+  return null;
+}
 
 export function newGame(seed: number): GameState {
   const state = emptyState(seed);
   insertBuilding(state, 'townhall', TOWNHALL_X, TOWNHALL_Y);
 
-  const cx = MAP_W / 2;
-  const cy = MAP_H / 2;
   for (let y = 0; y < MAP_H; y++) {
-    for (let x = 0; x < MAP_W; x++) {
-      const i = tileIndex(x, y);
-      if (state.water[i] || state.grid[i]) continue;
-      // Keep a clearing around the town hall for the player's first buildings.
-      const fromCentre = Math.max(Math.abs(x + 0.5 - cx), Math.abs(y + 0.5 - cy));
-      if (fromCentre < 7.5) continue;
-      const edge = Math.min(x, y, MAP_W - 1 - x, MAP_H - 1 - y);
-      const forest = smoothNoise(x, y, 6, state.seed + 11);
-      let chance = forest > 0.6 ? 0.42 : 0.012;
-      if (edge < 3) chance += 0.2;
-      const roll = hash2(x, y, state.seed + 23);
-      if (roll < chance) {
-        const pine = smoothNoise(x, y, 9, state.seed + 37) > 0.5;
-        // Among the broadleaf woods, the odd birch.
-        const birch = !pine && hash2(x, y, state.seed + 53) < 0.22;
-        insertBuilding(state, pine ? 'tree_pine' : birch ? 'tree_birch' : 'tree_oak', x, y);
-      } else if (roll > 0.992) {
-        insertBuilding(state, 'rock', x, y);
-      }
-    }
+    for (let x = 0; x < MAP_W; x++) growWild(state, x, y);
   }
   state.wildBelow = state.nextId;
   state.owned = startingLand();

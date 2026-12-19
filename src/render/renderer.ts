@@ -33,7 +33,8 @@ const CAMERA_DISTANCE = 90;
 const SUN_FROM = new THREE.Vector3(-0.45, 1.0, 0.55).normalize();
 
 export const MIN_SPAN = 5;
-export const MAX_SPAN = 38;
+/** Zoomed fully out, the whole map fits across the short side of the screen (38 on the original 48×48). */
+export const MAX_SPAN = Math.round(Math.max(MAP_W, MAP_H) * 0.8);
 
 const NATURE: ReadonlySet<BuildingKind> = new Set<BuildingKind>([
   'tree_oak', 'tree_pine', 'tree_birch', 'tree_apple', 'bush', 'rock', 'flowerbed', 'haystack',

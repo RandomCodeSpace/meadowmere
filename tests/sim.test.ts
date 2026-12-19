@@ -5,7 +5,7 @@ import {
   MOVE_IN_HAPPINESS, ORDER_DISCARD_SECONDS, ORDER_MAX_SHARE, ORDER_PREMIUM_MAX, ORDER_PREMIUM_MIN, ORDER_REFILL_SECONDS,
   START_COINS, SURPLUS_PRICE, TICK, ANIMAL_VARIANTS, ANIMAL_VARIANT_SHARE, BASE_KIND, CITIZEN_BODIES, CITIZEN_HEADS,
   MODEL_VARIANTS, isKind, LAND_LEVEL_CAP, LAND_LEVEL_FIRST, LAND_PLOTS_PER_LEVEL, LAND_PRICE_BASE, LAND_PRICE_GROWTH,
-  LAND_PRICE_ROUND, LAND_PRICE_STEP, LAND_XP_SHARE, MAX_LEVEL, PLOT_COUNT, PLOT_SIZE, PLOTS_X, PLOTS_Y, START_PLOT_X,
+  LAND_PRICE_ROUND, LAND_PRICE_STEP, LAND_XP_SHARE, MAX_LEVEL, ORIGINAL_MAP_SIZE, PLOT_COUNT, PLOT_SIZE, PLOTS_X, PLOTS_Y, START_PLOT_X,
   START_PLOT_Y,
   type BuildingKind, type Category, type GoodKind,
 } from '../src/sim/defs';
@@ -20,9 +20,9 @@ import {
 import { fastForward, happinessTarget, recompute, step } from '../src/sim/sim';
 import {
   TOWNHALL_X, TOWNHALL_Y, addXp, buildingAt, buyPlot, landError, landLevel, landLevelFor, landPrice, landPriceFor,
-  onWildLand, plotIndex, plotOfTile, plotRect, plotsBought, plotsOwned, tileOwned, collectProduce, cropProgress, cropStage, emptyState, goodsStored,
+  onWildLand, plotIndex, plotOfTile, plotRect, plotsBought, plotsOwned, tileOwned, townHallAt, collectProduce, cropProgress, cropStage, emptyState, goodsStored,
   harvestCrop, insertBuilding, newGame, placeBuilding, placementError, plantCrop, produceProgress, produceReady,
-  removeBuilding, sellGoods, storeGoods, tileIndex, townHall, upgradeBuilding, upgradeError, upgradePrice, type GameState,
+  refundOf, removeBuilding, sellGoods, storeGoods, tileIndex, townHall, upgradeBuilding, upgradeError, upgradePrice, type GameState,
 } from '../src/sim/state';
 import { VISITABLE } from '../src/sim/citizens';
 import { welcomeBackLines } from '../src/ui/hud';
@@ -54,8 +54,10 @@ describe('new game', () => {
     expect(state.buildings.filter((b) => b.kind === 'townhall')).toHaveLength(1);
     const trees = state.buildings.filter((b) => b.kind.startsWith('tree_')).length;
     expect(state.buildings.some((b) => b.kind === 'tree_birch')).toBe(true);
-    expect(trees).toBeGreaterThan(80);
-    expect(trees).toBeLessThan(500);
+    // Sized for the map: on the original 48×48 there were between 80 and 500.
+    const area = (MAP_W * MAP_H) / (48 * 48);
+    expect(trees).toBeGreaterThan(80 * area);
+    expect(trees).toBeLessThan(500 * area);
     expect(state.water.reduce((n, w) => n + w, 0)).toBeGreaterThan(40);
     for (let dy = -4; dy < 7; dy++) {
       for (let dx = -4; dx < 7; dx++) {
@@ -525,7 +527,7 @@ describe('animals', () => {
   it('loads a save made before animals existed', () => {
     const old = {
       v: 1, seed: SEED, rng: 77, time: 500, coins: 900, food: 40, xp: 30, level: 2, nextId: 400, quest: 3,
-      stats: { planted: 2, harvested: 1, built: 3 }, savedAt: 1000,
+      stats: { planted: 2, harvested: 1, built: 3 }, savedAt: 1000, mw: MAP_W, mh: MAP_H,
       b: [
         [1, 'townhall', TOWNHALL_X, TOWNHALL_Y, 0, 50, 0, 0],
         [2, 'cottage', TOWNHALL_X + 4, TOWNHALL_Y, 0, 60, 0, 0],
@@ -2235,9 +2237,9 @@ describe('land', () => {
     expect(deserialize({ ...saved, land: [[0]] })).toBeNull();
   });
 
-  it('lets a village saved before land could be bought keep the whole map', () => {
+  it('lets a village saved before land could be bought keep the whole map it was made on', () => {
     const state = deserialize({
-      v: 1, seed: 1, quest: 0, level: 3, xp: 120, coins: 500,
+      v: 1, seed: 1, quest: 0, level: 3, xp: 120, coins: 500, mw: MAP_W, mh: MAP_H,
       b: [[1, 'townhall', TOWNHALL_X, TOWNHALL_Y, 0, 50, 0, 0], [2, 'cottage', 0, 0, 0, 50, 0, 0]],
     })!;
     expect(plotsOwned(state)).toBe(PLOT_COUNT);
@@ -2297,5 +2299,102 @@ describe('land', () => {
     })!;
     expect(done.quest).toBeGreaterThan(at('happy90'));
     expect(fastForward(done, 5).goalCoins).toBe(0);
+  });
+});
+
+describe('a village saved on the original, smaller map', () => {
+  const O: number = ORIGINAL_MAP_SIZE;
+  /** Only meaningful once the map has grown. */
+  const grown = it.runIf(MAP_W !== O || MAP_H !== O);
+  const hall = townHallAt(O);
+  const shiftX = TOWNHALL_X - hall;
+  const shiftY = TOWNHALL_Y - hall;
+  /** A save from the original map: town hall, a wild tree in its corner, a cottage, a planted field. */
+  const original = (extra: Record<string, unknown> = {}): Record<string, unknown> => ({
+    v: 1, seed: SEED, rng: 5, time: 900, coins: 700, food: 60, xp: 200, level: 3, nextId: 50, quest: 4, wb: 3,
+    stats: { planted: 3, harvested: 2, built: 4, upgraded: 0, collected: 0 }, savedAt: 1,
+    b: [
+      [1, 'townhall', hall, hall, 0, 50, 0, 0],
+      [2, 'tree_oak', 0, 0, 0, 50, 0, 0],
+      [10, 'cottage', hall + 4, hall, 2, 70, 0, 0],
+      [11, 'field', hall + 4, hall + 3, 0, 50, 'wheat', 880],
+    ],
+    ...extra,
+  });
+
+  grown('is moved so the town hall sits in the middle of today\'s map', () => {
+    const state = deserialize(original())!;
+    expect(state).not.toBeNull();
+    const find = (kind: string) => state.buildings.filter((b) => b.kind === kind && (kind !== 'tree_oak' || (b.x === shiftX && b.y === shiftY)));
+    const townhall = state.buildings.find((b) => b.kind === 'townhall')!;
+    expect([townhall.x, townhall.y]).toEqual([TOWNHALL_X, TOWNHALL_Y]);
+    const cottage = find('cottage')[0]!;
+    expect([cottage.x, cottage.y, cottage.residents]).toEqual([TOWNHALL_X + 4, TOWNHALL_Y, 2]);
+    const field = find('field')[0]!;
+    expect([field.x, field.y, field.crop?.kind]).toEqual([TOWNHALL_X + 4, TOWNHALL_Y + 3, 'wheat']);
+    // What grew wild on the old map still pays nothing to clear; what was built still pays half.
+    const oldTree = find('tree_oak')[0]!;
+    expect(refundOf(state, oldTree)).toBe(0);
+    expect(refundOf(state, cottage)).toBe(Math.floor(BUILDINGS.cottage.cost / 2));
+    expect(state.population).toBe(2);
+    expect(state.citizens.filter((c) => c.home === cottage.id)).toHaveLength(2);
+  });
+
+  grown('grows wild woods on the land the map gained, which clear for nothing', () => {
+    const state = deserialize(original())!;
+    const outside = (b: { x: number; y: number }): boolean =>
+      b.x < shiftX || b.y < shiftY || b.x >= shiftX + O || b.y >= shiftY + O;
+    const added = state.buildings.filter(outside);
+    expect(added.length).toBeGreaterThan(50);
+    for (const b of added) {
+      expect(['tree_oak', 'tree_pine', 'tree_birch', 'rock']).toContain(b.kind);
+      expect(refundOf(state, b)).toBe(0);
+      expect(state.water[tileIndex(b.x, b.y)]).toBe(0);
+    }
+    // Ids stay unique and below the next one handed out.
+    const ids = state.buildings.map((b) => b.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(Math.max(...ids)).toBeLessThan(state.nextId);
+    for (const c of state.citizens) expect(state.byId.has(c.id)).toBe(false);
+    // Loading the same save twice gives the same valley.
+    const again = deserialize(original())!;
+    expect(again.buildings.map((b) => [b.id, b.kind, b.x, b.y])).toEqual(state.buildings.map((b) => [b.id, b.kind, b.x, b.y]));
+  });
+
+  grown('owns the original map if it was saved before land could be bought, and the land it bought otherwise', () => {
+    const before = deserialize(original())!;
+    for (let p = 0; p < PLOT_COUNT; p++) {
+      const r = plotRect(p);
+      const insideOld = r.x >= shiftX && r.y >= shiftY && r.x + r.w <= shiftX + O && r.y + r.h <= shiftY + O;
+      expect(before.owned[p]).toBe(insideOld ? 1 : 0);
+    }
+    expect(tileOwned(before, shiftX, shiftY)).toBe(true);
+    expect(tileOwned(before, shiftX - 1, shiftY)).toBe(false);
+    // Its buildings are all on its own land.
+    for (const b of before.buildings) if (b.id >= before.wildBelow) expect(onWildLand(before, b)).toBe(false);
+
+    // A save that bought one plot left of the middle keeps exactly that, counted from the middle block.
+    const bought = deserialize(original({ land: [[0, 0], [1, 0], [0, 1], [1, 1], [-1, 0]] }))!;
+    expect(plotsOwned(bought)).toBe(5);
+    expect(bought.owned[plotIndex(START_PLOT_X - 1, START_PLOT_Y)]).toBe(1);
+  });
+
+  grown('is saved with today\'s size and is not moved again', () => {
+    const state = deserialize(original())!;
+    const saved = JSON.parse(JSON.stringify(serialize(state, 2)));
+    expect([saved.mw, saved.mh]).toEqual([MAP_W, MAP_H]);
+    const loaded = deserialize(saved)!;
+    expect(loaded.buildings.map((b) => [b.id, b.kind, b.x, b.y])).toEqual(state.buildings.map((b) => [b.id, b.kind, b.x, b.y]));
+    expect([...loaded.owned]).toEqual([...state.owned]);
+    expect(loaded.wildBelow).toBe(state.wildBelow);
+    // A save from a map bigger than today's cannot be placed.
+    expect(deserialize({ ...saved, mw: MAP_W + 12 })).toBeNull();
+  });
+
+  grown('loads through a backup code too', async () => {
+    const state = deserialize(original())!;
+    const result = await decodeBackup(await encodeBackup(state, 3));
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.state.buildings.length).toBe(state.buildings.length);
   });
 });

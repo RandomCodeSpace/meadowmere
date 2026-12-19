@@ -87,7 +87,10 @@ const NEIGHBOURS: readonly [number, number][] = [
  * within one step of the rectangle). Returns the tiles to step through, not
  * including the start; an empty list means "already there"; null means no route.
  */
-export function findPath(state: GameState, sx: number, sy: number, goal: Rect, maxExpansions = 2500): number[] | null {
+/** How many tiles a search may look at before giving up: about the whole map (2500 on the original 48×48). */
+const MAX_EXPANSIONS = Math.ceil(MAP_W * MAP_H * 1.1);
+
+export function findPath(state: GameState, sx: number, sy: number, goal: Rect, maxExpansions = MAX_EXPANSIONS): number[] | null {
   if (!inBounds(sx, sy)) return null;
   const gx0 = goal.x - 1;
   const gy0 = goal.y - 1;
