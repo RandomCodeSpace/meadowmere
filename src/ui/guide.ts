@@ -1,0 +1,509 @@
+// The first-time guide: a pulsing pointer on the next thing to tap, worked out
+// from the current goal and what the player has open. It never blocks a touch
+// (nothing here takes pointer events) and steps aside while the player is busy:
+// during the first goals it shows at once, after that only when the player has
+// stopped for a moment or tapped the goal banner to ask.
+//
+// `guideStep` is the pure part (tested in tests/guide.test.ts); `Guide` puts it
+// on screen.
+
+import { BUILDINGS, CATEGORIES, CROPS, MAP_H, MAP_W, MOVE_IN_HAPPINESS, type BuildingKind } from '../sim/defs';
+import { QUESTS, currentQuest } from '../sim/quests';
+import { buildingAt, cropStage, placementError, produceReady, upgradeError, type Building, type GameState } from '../sim/state';
+import type { Tool } from './hud';
+
+export type GuideStep =
+  /** A toolbar button. */
+  | { kind: 'tool'; tool: 'build' | 'seed' | 'remove'; text: string }
+  | { kind: 'tab'; category: string; text: string }
+  | { kind: 'card'; building: BuildingKind; text: string }
+  /** Free ground for `building`, found near `near` (tile units) where the player can see it. */
+  | { kind: 'place'; building: BuildingKind; near: { x: number; y: number }; text: string }
+  /** Something already on the map. */
+  | { kind: 'tile'; id: number; text: string }
+  /** A button in the open building panel. */
+  | { kind: 'panel'; act: string; text: string }
+  | { kind: 'happy'; text: string };
+
+export interface GuideContext {
+  tool: Tool;
+  selected: Building | null;
+}
+
+/** The goals that ask for one building, and which building. */
+const BUILD_GOALS: Record<string, BuildingKind> = {
+  cottage: 'cottage', well: 'well', field: 'field', market: 'market', coop: 'coop', barn: 'barn',
+  windmill: 'windmill', tavern: 'tavern',
+};
+
+/** Goals that ask for villagers, and how many. */
+const PEOPLE_GOALS: Record<string, { people: number; happy?: number }> = {
+  pop4: { people: 4 }, pop8: { people: 8 }, pop24: { people: 24 },
+  happy80: { people: 12, happy: 80 }, happy90: { people: 40, happy: 90 },
+};
+
+/** Goals before this one are the tutorial: the guide shows for them straight away. */
+export const TUTORIAL_GOALS = QUESTS.findIndex((q) => q.id === 'harvest1') + 1;
+
+const doneStep = (tool: Tool): GuideStep | null =>
+  tool.type === 'none' ? null : { kind: 'tool', tool: tool.type, text: 'Tap Done' };
+
+function centre(b: Building): { x: number; y: number } {
+  const def = BUILDINGS[b.kind];
+  return { x: b.x + def.w / 2, y: b.y + def.h / 2 };
+}
+
+function hall(state: GameState): Building | undefined {
+  return state.buildings.find((b) => b.kind === 'townhall');
+}
+
+/** The building of `kinds` (with an optional test) nearest the town hall. */
+function nearest(state: GameState, test: (b: Building) => boolean): Building | null {
+  const h = hall(state);
+  const hx = h ? h.x : MAP_W / 2;
+  const hy = h ? h.y : MAP_H / 2;
+  let best: Building | null = null;
+  let bestD = Infinity;
+  for (const b of state.buildings) {
+    if (!test(b)) continue;
+    const d = Math.abs(b.x - hx) + Math.abs(b.y - hy);
+    if (d < bestD) {
+      bestD = d;
+      best = b;
+    }
+  }
+  return best;
+}
+
+function buildFlow(state: GameState, ctx: GuideContext, kind: BuildingKind): GuideStep | null {
+  const def = BUILDINGS[kind];
+  if (state.level < def.level || state.coins < def.cost || !def.category) return null;
+  const tool = ctx.tool;
+  if (tool.type !== 'build') return ctx.selected ? null : { kind: 'tool', tool: 'build', text: 'Tap Build' };
+  if (BUILDINGS[tool.kind].category !== def.category) {
+    const tab = CATEGORIES.find((c) => c.id === def.category)!;
+    return { kind: 'tab', category: tab.id, text: `Open ${tab.name}` };
+  }
+  if (tool.kind !== kind) return { kind: 'card', building: kind, text: `Pick the ${def.name}` };
+  // A well belongs by the homes it serves; everything else near the town hall.
+  const home = kind === 'well' ? nearest(state, (b) => !!BUILDINGS[b.kind].housing) : null;
+  const near = home ? centre(home) : hall(state) ? centre(hall(state)!) : { x: MAP_W / 2, y: MAP_H / 2 };
+  return { kind: 'place', building: kind, near, text: def.paint ? 'Tap here, or drag for more' : 'Tap here to build' };
+}
+
+function plantFlow(state: GameState, ctx: GuideContext): GuideStep | null {
+  const empty = nearest(state, (b) => b.kind === 'field' && !b.crop);
+  if (!empty) return null;
+  const crop = ctx.tool.type === 'seed' ? ctx.tool.crop : 'wheat';
+  if (state.coins < CROPS[crop].cost) return null;
+  if (ctx.tool.type !== 'seed') {
+    if (ctx.selected?.id === empty.id) return { kind: 'panel', act: 'plant', text: 'Pick a seed' };
+    return ctx.selected ? null : { kind: 'tool', tool: 'seed', text: 'Tap Plant' };
+  }
+  return { kind: 'tile', id: empty.id, text: 'Tap the field to sow' };
+}
+
+/** Points at something on the map to tap with no tool in hand, then at its panel button. */
+function gatherFlow(ctx: GuideContext, target: Building, act: string, text: string, button: string): GuideStep | null {
+  if (ctx.selected?.id === target.id) return { kind: 'panel', act, text: button };
+  if (ctx.tool.type !== 'none') return doneStep(ctx.tool);
+  if (ctx.selected) return null;
+  return { kind: 'tile', id: target.id, text };
+}
+
+function harvestFlow(state: GameState, ctx: GuideContext): GuideStep | null {
+  const ripe = nearest(state, (b) => b.kind === 'field' && cropStage(state, b) === 3);
+  if (ripe) return gatherFlow(ctx, ripe, 'harvest', 'Tap to harvest', 'Tap Harvest');
+  if (state.buildings.some((b) => b.crop)) return null;
+  return plantFlow(state, ctx) ?? (state.buildings.some((b) => b.kind === 'field') ? null : buildFlow(state, ctx, 'field'));
+}
+
+/** What the player should tap next for the current goal, or null when there is nothing to point at. */
+export function guideStep(state: GameState, ctx: GuideContext): GuideStep | null {
+  const quest = currentQuest(state);
+  // Done, and only waiting for the village to notice and pay out.
+  if (!quest || quest.current >= quest.target) return null;
+  const id = quest.quest.id;
+
+  const kind = BUILD_GOALS[id];
+  if (kind) return buildFlow(state, ctx, kind);
+
+  switch (id) {
+    case 'plant':
+      return plantFlow(state, ctx);
+    case 'harvest1':
+    case 'harvest10':
+    case 'harvest60':
+      return harvestFlow(state, ctx);
+    case 'fields4': {
+      const growing = state.buildings.filter((b) => b.crop).length;
+      if (growing >= 4) return null;
+      return plantFlow(state, ctx) ?? buildFlow(state, ctx, 'field');
+    }
+    case 'collect5': {
+      const pen = nearest(state, (b) => produceReady(state, b));
+      return pen ? gatherFlow(ctx, pen, 'collect', 'Tap to collect', 'Tap Collect') : null;
+    }
+    case 'upgrade': {
+      const home = nearest(state, (b) => b.kind === 'cottage' && upgradeError(state, b) === null);
+      return home ? gatherFlow(ctx, home, 'upgrade', 'Tap the cottage', 'Tap to upgrade') : null;
+    }
+  }
+
+  const people = PEOPLE_GOALS[id];
+  if (people) {
+    // Hungry villagers stop paying and nobody moves in: food first.
+    if (state.population > 0 && state.food < state.population * 3) return harvestFlow(state, ctx);
+    if (state.housing < people.people) return buildFlow(state, ctx, 'cottage');
+    if (state.happiness < Math.max(MOVE_IN_HAPPINESS + 10, people.happy ?? 0) && ctx.tool.type === 'none' && !ctx.selected) {
+      return { kind: 'happy', text: 'See what they need' };
+    }
+  }
+  return null;
+}
+
+/**
+ * The tool that starts on the current goal, for a tap on the goal banner: the
+ * build menu open at the right building, or seeds in hand. Null when the goal
+ * is not about building or planting.
+ */
+export function goalTool(state: GameState): Tool | null {
+  const step = guideStep(state, { tool: { type: 'none' }, selected: null });
+  if (!step) return null;
+  const quest = currentQuest(state)!;
+  const kind = BUILD_GOALS[quest.quest.id];
+  if (kind && step.kind === 'tool' && step.tool === 'build') return { type: 'build', kind };
+  if (step.kind === 'tool' && step.tool === 'seed') return { type: 'seed', crop: 'wheat' };
+  if (step.kind === 'tool' && step.tool === 'build') {
+    // A farming or people goal that needs something built first.
+    const field = quest.quest.id.startsWith('harvest') || quest.quest.id === 'fields4' || quest.quest.id === 'plant';
+    return { type: 'build', kind: field ? 'field' : 'cottage' };
+  }
+  return null;
+}
+
+/**
+ * Why the current goal's building cannot be built yet, in words for the
+ * player ("The Market costs 250 🪙: 40 more to go"), or null when it can.
+ */
+export function goalBlocker(state: GameState): string | null {
+  const quest = currentQuest(state);
+  const kind = quest ? BUILD_GOALS[quest.quest.id] : undefined;
+  if (!kind) return null;
+  const def = BUILDINGS[kind];
+  if (state.level < def.level) return `The ${def.name} opens at level ${def.level}`;
+  const short = Math.ceil(def.cost - state.coins);
+  if (short > 0) return `The ${def.name} costs ${def.cost} 🪙: ${short} more to go`;
+  return null;
+}
+
+/** What to tell a player who asks about a goal the guide has nothing to point at right now. */
+export function goalWaiting(state: GameState): string {
+  const id = currentQuest(state)?.quest.id ?? '';
+  if (id.startsWith('harvest') || id === 'plant' || id === 'fields4') {
+    if (state.buildings.some((b) => b.crop)) return '🌾 Your crops are growing. Harvest them when they turn golden.';
+    return '🌱 Build a field, then plant seeds in it.';
+  }
+  if (id === 'collect5') return '🥚 The animals are busy. Collect when their bubble shows over the pen.';
+  if (id === 'upgrade') return `⬆️ Tap a cottage to upgrade it once you reach level ${BUILDINGS.cottage_2.level} and have the coins.`;
+  if (PEOPLE_GOALS[id]) return '👋 Villagers move into happy homes with food in store. Give it a moment.';
+  return goalBlocker(state) ?? '🎯 Keep going: this goal comes with time.';
+}
+
+// ---- On screen ------------------------------------------------------------------
+
+interface Projector {
+  groundToScreen(x: number, y: number, height?: number, out?: { x: number; y: number }): { x: number; y: number };
+}
+
+/** How long the player must pause, after the tutorial goals, before the pointer offers help. */
+const IDLE_MS = 5000;
+
+function stepKey(step: GuideStep | null): string {
+  if (!step) return '';
+  switch (step.kind) {
+    case 'tool': return `tool:${step.tool}`;
+    case 'tab': return `tab:${step.category}`;
+    case 'card': return `card:${step.building}`;
+    case 'place': return `place:${step.building}`;
+    case 'tile': return `tile:${step.id}`;
+    case 'panel': return `panel:${step.act}`;
+    case 'happy': return 'happy';
+  }
+}
+
+export class Guide {
+  private root = document.createElement('div');
+  private tip = document.createElement('div');
+  private placeTip = document.createElement('div');
+  private ui = document.getElementById('ui')!;
+  private canvas = document.getElementById('game')!;
+
+  private step: GuideStep | null = null;
+  private key = '';
+  /** Ground point the pointer follows, for steps on the map. */
+  private ground: { x: number; y: number; h: number } | null = null;
+  /** A free spot found for a 'place' step: tile of its corner. */
+  private spot: { x: number; y: number } | null = null;
+  private visible = false;
+  private shownX = NaN;
+  private shownY = NaN;
+  private below = false;
+  /** Screen band between the goal banner and the menus at the bottom, measured a few times a second. */
+  private topLimit = 0;
+  private bottomLimit = 0;
+  private lastPress = performance.now();
+  private asked = false;
+  private pressing = false;
+  private placeTipsLeft: number;
+  private screen = { x: 0, y: 0 };
+  /** Measured once per step, so the label can be kept on screen without layout reads per frame. */
+  private tipWidth = 0;
+  private tipShift = 0;
+  private searchedAt = 0;
+
+  constructor(private projector: Projector, placeTipsSeen: number, private onPlaceTip: () => void) {
+    this.placeTipsLeft = Math.max(0, 3 - placeTipsSeen);
+    this.root.id = 'guide';
+    this.root.hidden = true;
+    this.root.setAttribute('aria-hidden', 'true');
+    this.root.innerHTML = '<i class="ring"></i><span class="hand"></span>';
+    this.tip.className = 'tip';
+    this.root.append(this.tip);
+    this.placeTip.id = 'place-tip';
+    this.placeTip.hidden = true;
+    this.placeTip.textContent = 'Lift to build here. Slide onto the menu to cancel.';
+    this.ui.append(this.root, this.placeTip);
+    // Any touch counts as the player being busy; the pointer waits until they pause.
+    document.addEventListener('pointerdown', () => {
+      this.lastPress = performance.now();
+      this.pressing = true;
+    }, { capture: true, passive: true });
+    const up = (): void => {
+      this.pressing = false;
+    };
+    document.addEventListener('pointerup', up, { capture: true, passive: true });
+    document.addEventListener('pointercancel', up, { capture: true, passive: true });
+  }
+
+  /** The player asked (tapped the goal): show the pointer now, whatever the goal. */
+  ask(): void {
+    this.asked = true;
+    this.lastPress = 0;
+  }
+
+  /** For automated checks: what the pointer is showing. */
+  get current(): GuideStep | null {
+    return this.visible ? this.step : null;
+  }
+
+  /** Works out the step and where it is. Call a few times a second, not every frame. */
+  update(state: GameState, ctx: GuideContext, sheetOpen: boolean): void {
+    const step = sheetOpen ? null : guideStep(state, ctx);
+    const key = stepKey(step);
+    if (key !== this.key) {
+      // The player did the last thing: the next one is new, so the tutorial
+      // pause rule starts again from here.
+      this.key = key;
+      this.step = step;
+      this.spot = null;
+      this.searchedAt = 0;
+      this.asked = this.asked && !!step;
+      this.tip.textContent = step?.text ?? '';
+      this.tipWidth = 0;
+    }
+    this.step = step;
+
+    const tutorial = state.quest < TUTORIAL_GOALS;
+    const waited = performance.now() - this.lastPress > IDLE_MS;
+    let show = !!step && !this.pressing && (tutorial || waited || this.asked);
+    this.ground = null;
+
+    if (show && step) {
+      this.measure();
+      let target: Element | null = null;
+      switch (step.kind) {
+        case 'tool': target = document.querySelector(`#toolbar [data-tool="${step.tool}"]`); break;
+        case 'tab': target = document.querySelector(`#tabs [data-category="${step.category}"]`); break;
+        case 'card': target = document.querySelector(`#cards [data-kind="${step.building}"]`); break;
+        case 'panel': target = document.querySelector(`#panel [data-act="${step.act}"]`); break;
+        case 'happy': target = document.getElementById('stat-happy'); break;
+        case 'tile': {
+          const b = state.byId.get(step.id);
+          if (b) {
+            const c = centre(b);
+            this.ground = { x: c.x, y: c.y, h: 0.3 };
+          }
+          break;
+        }
+        case 'place': {
+          // A search that found nothing is not repeated more than once a second.
+          const now = performance.now();
+          if ((!this.spot || !this.spotStillGood(state, step.building, this.spot)) && now - this.searchedAt > 1000) {
+            this.spot = this.findSpot(state, step.building, step.near);
+            this.searchedAt = this.spot ? 0 : now;
+          }
+          if (this.spot) {
+            const def = BUILDINGS[step.building];
+            this.ground = { x: this.spot.x + def.w / 2, y: this.spot.y + def.h / 2, h: 0 };
+          }
+          break;
+        }
+      }
+      if (target) {
+        if (step.kind === 'card') this.keepCardInView(target);
+        const r = target.getBoundingClientRect();
+        if (r.width === 0 || (target as HTMLElement).closest('[hidden]')) show = false;
+        else this.moveTo(r.left + r.width / 2, r.top + r.height / 2);
+      } else if (this.ground) {
+        // Hidden while the spot is under the menus (the map was moved).
+        const p = this.projector.groundToScreen(this.ground.x, this.ground.y, this.ground.h);
+        if (document.elementFromPoint(p.x, p.y) !== this.canvas) {
+          show = false;
+          // A suggested spot that went out of sight: look for one in sight next time.
+          if (step.kind === 'place') this.spot = null;
+        } else {
+          this.moveTo(p.x, p.y);
+        }
+      } else {
+        show = false;
+      }
+    }
+    if (show !== this.visible) {
+      this.visible = show;
+      this.root.hidden = !show;
+    }
+    if (show && this.tipWidth === 0) {
+      this.tipWidth = this.tip.offsetWidth;
+      this.shownX = NaN;
+      this.moveTo(this.lastX, this.lastY);
+    }
+  }
+
+  /** Every frame: keeps a pointer on the map pinned to its spot while the map moves. Writes only a transform. */
+  frame(): void {
+    if (!this.visible || !this.ground) return;
+    const p = this.projector.groundToScreen(this.ground.x, this.ground.y, this.ground.h, this.screen);
+    this.moveTo(p.x, p.y);
+  }
+
+  /** Where the map is clear of the interface, for choosing spots and which side the hand goes. */
+  private measure(): void {
+    const quest = document.getElementById('quest');
+    const q = quest && !quest.hidden ? quest.getBoundingClientRect() : null;
+    this.topLimit = Math.max(90, q ? q.bottom : 120);
+    let bottom = innerHeight;
+    for (const el of document.querySelectorAll('#panel, #palette, #toolbar')) {
+      const r = el.getBoundingClientRect();
+      // Only what sits across the bottom; sideways the menus are a column at the right edge.
+      if (r.height > 0 && r.left < innerWidth * 0.4) bottom = Math.min(bottom, r.top);
+    }
+    this.bottomLimit = bottom;
+  }
+
+  /** For a building the guide suggests placing: where, so the map can show it there. */
+  preview(): { kind: BuildingKind; x: number; y: number } | null {
+    const step = this.step;
+    if (!this.visible || step?.kind !== 'place' || !this.spot) return null;
+    return { kind: step.building, x: this.spot.x, y: this.spot.y };
+  }
+
+  private lastX = 0;
+  private lastY = 0;
+
+  private moveTo(x: number, y: number): void {
+    this.lastX = x;
+    this.lastY = y;
+    // The hand and its label go on whichever side has room: above the target
+    // (pointing down) near the menus at the bottom, below it near the top.
+    const roomAbove = y - this.topLimit;
+    const roomBelow = (y > this.bottomLimit ? innerHeight : this.bottomLimit) - y;
+    const below = roomAbove < 110 ? roomBelow > roomAbove : roomBelow >= 110 && y < innerHeight * 0.45;
+    if (below !== this.below) {
+      this.below = below;
+      this.root.classList.toggle('below', below);
+    }
+    if (Math.abs(x - this.shownX) < 0.5 && Math.abs(y - this.shownY) < 0.5) return;
+    this.shownX = x;
+    this.shownY = y;
+    this.root.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
+    // Keep the label inside the screen when the target is near an edge.
+    const half = this.tipWidth / 2;
+    const shift = Math.round(Math.max(8 + half - x, Math.min(0, innerWidth - 8 - half - x)));
+    if (shift !== this.tipShift) {
+      this.tipShift = shift;
+      this.root.style.setProperty('--tip-shift', `${shift}px`);
+    }
+  }
+
+  private keepCardInView(card: Element): void {
+    const list = card.parentElement;
+    if (!list) return;
+    const r = card.getBoundingClientRect();
+    const box = list.getBoundingClientRect();
+    if (r.left < box.left || r.right > box.right || r.top < box.top || r.bottom > box.bottom) {
+      card.scrollIntoView({ block: 'nearest', inline: 'center' });
+    }
+  }
+
+  private spotStillGood(state: GameState, kind: BuildingKind, spot: { x: number; y: number }): boolean {
+    return placementError(state, kind, spot.x, spot.y) === null;
+  }
+
+  /** Free ground for `kind` near `near`, with a tile to spare all round, that shows on screen clear of the menus. */
+  private findSpot(state: GameState, kind: BuildingKind, near: { x: number; y: number }): { x: number; y: number } | null {
+    const def = BUILDINGS[kind];
+    const top = this.topLimit + 30;
+    const bottom = this.bottomLimit - 50;
+    const cx = Math.round(near.x - def.w / 2);
+    const cy = Math.round(near.y - def.h / 2);
+    for (let r = 1; r <= 12; r++) {
+      for (let y = cy - r; y <= cy + r; y++) {
+        for (let x = cx - r; x <= cx + r; x++) {
+          if (Math.max(Math.abs(x - cx), Math.abs(y - cy)) !== r) continue;
+          if (placementError(state, kind, x, y) !== null) continue;
+          let clear = true;
+          for (let ty = y - 1; ty <= y + def.h && clear; ty++) {
+            for (let tx = x - 1; tx <= x + def.w && clear; tx++) {
+              if (buildingAt(state, tx, ty)) clear = false;
+            }
+          }
+          if (!clear) continue;
+          const p = this.projector.groundToScreen(x + def.w / 2, y + def.h / 2);
+          if (p.x < 40 || p.x > innerWidth - 40 || p.y < top || p.y > bottom) continue;
+          if (document.elementFromPoint(p.x, p.y) !== this.canvas) continue;
+          return { x, y };
+        }
+      }
+    }
+    return null;
+  }
+
+  // ---- Placing a building with a sliding finger --------------------------------
+
+  /**
+   * A building is being slid into place (or not, with null). Shows where the
+   * menu turns into a cancel area and, the first few times, how the gesture works.
+   */
+  placing(at: { x: number; y: number } | null, cancelling = false): void {
+    this.ui.classList.toggle('placing', !!at);
+    this.ui.classList.toggle('cancelling', !!at && cancelling);
+    // Over the menu, the menu itself says "let go to cancel".
+    const tip = !!at && !cancelling && this.placeTipsLeft > 0;
+    if (tip && this.placeTip.hidden) {
+      this.placeTip.hidden = false;
+    } else if (!tip && !this.placeTip.hidden) {
+      this.placeTip.hidden = true;
+    }
+    if (tip && at) {
+      this.placeTip.style.transform = `translate3d(${Math.round(at.x)}px, ${Math.round(at.y)}px, 0)`;
+    }
+  }
+
+  /** A slide ended with a building placed: one fewer tip to show. */
+  placed(): void {
+    if (this.placeTipsLeft <= 0) return;
+    this.placeTipsLeft--;
+    this.onPlaceTip();
+  }
+}
