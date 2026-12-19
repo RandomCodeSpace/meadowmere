@@ -23,13 +23,10 @@ test('a first visit installs offline support, and the game then starts with no n
   await context.setOffline(false);
 });
 
-// Known bug, kept here so it is checked once fixed: on a first visit the
-// "New version ready" prompt can appear although nothing new was downloaded.
-// registerServiceWorker (src/main.ts) offers the update when a worker reaches
-// "installed" and `navigator.serviceWorker.controller` is set; on a first
-// install clients.claim() can set the controller before that statechange
-// event is handled. Seen on 2 of 20 first visits in WebKit locally.
-test.fixme('a first visit does not offer an update', async ({ page }) => {
+// On a first visit there is nothing to update to, so the "New version ready"
+// prompt must not appear. It used to, about one visit in ten: the first copy
+// could take over the page before its "installed" event was handled.
+test('a first visit does not offer an update', async ({ page }) => {
   await openGame(page);
   await page.waitForFunction(() => !!navigator.serviceWorker.controller, null, { timeout: 30_000 });
   await page.waitForTimeout(2_000);

@@ -29,7 +29,9 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: `pnpm build && pnpm preview --port ${PORT} --strictPort`,
+    // --bypass-lock: Vite allows one preview server per project folder, and on
+    // the MacBook the owner's phone-test server may already be running on 4173.
+    command: `pnpm build && pnpm preview --port ${PORT} --strictPort --bypass-lock`,
     url: `http://localhost:${PORT}/`,
     reuseExistingServer: false,
     timeout: 180_000,

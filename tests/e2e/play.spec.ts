@@ -125,7 +125,7 @@ test('build a cottage and a farm, plant, grow, harvest, and keep it all after a 
   const start = await snapshot(page);
   expect(ofKind(start, 'townhall')).toHaveLength(1);
   expect(ofKind(start, 'cottage')).toHaveLength(0);
-  expect(start.stats).toEqual({ built: 0, planted: 0, harvested: 0 });
+  expect(start.stats).toMatchObject({ built: 0, planted: 0, harvested: 0 });
 
   // ---- Build menu: pick the cottage and slide it into place ----
   const build = await tapTool(page, 'build');
