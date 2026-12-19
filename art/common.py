@@ -24,6 +24,7 @@ import sys
 
 import bpy
 from mathutils import Vector
+from mathutils.bvhtree import BVHTree
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MODELS_DIR = os.path.join(ROOT, "public", "models")
@@ -276,7 +277,47 @@ def _render(path, size):
     bpy.ops.render.render(write_still=True)
 
 
-def finish_model(name, objs, footprint=(1, 1), max_tris=5000, check_bounds=True):
+def _bake_ao(me, ground):
+    """Cosine-weighted, short-range visibility. Share one value across sharp edges."""
+    tree = BVHTree.FromPolygons([v.co for v in me.vertices], [p.vertices for p in me.polygons])
+    rays = []
+    for i in range(64):
+        t = (i + .5) / 64
+        a = i * 2.39996323
+        rays.append(Vector((math.sqrt(t)*math.cos(a), math.sqrt(t)*math.sin(a), math.sqrt(1-t))))
+    layer = me.color_attributes.new(name="AO", type="FLOAT_COLOR", domain="POINT")
+    for v in me.vertices:
+        basis = v.normal.to_track_quat('Z', 'Y')
+        origin = v.co + v.normal * .006
+        blocked = 0
+        for ray in rays:
+            d = basis @ ray
+            distance = tree.ray_cast(origin, d, .32)[3]
+            if ground and d.z < 0:
+                distance = min(distance or .32, max(0, -origin.z / d.z))
+            if distance is not None:
+                blocked += max(0, 1 - distance / .32)
+        value = max(.55, 1 - .83 * blocked / len(rays))
+        layer.data[v.index].color = (value, value, value, 1)
+
+
+def _preview_ao(me):
+    # The game does this multiplication itself. Only wire it up after export.
+    for material in me.materials:
+        nodes = material.node_tree.nodes
+        links = material.node_tree.links
+        base = nodes.get("Principled BSDF").inputs["Base Color"]
+        ao = nodes.new("ShaderNodeVertexColor")
+        ao.layer_name = "AO"
+        mix = nodes.new("ShaderNodeMixRGB")
+        mix.blend_type = "MULTIPLY"
+        mix.inputs[0].default_value = 1
+        mix.inputs[1].default_value = base.default_value
+        links.new(ao.outputs[0], mix.inputs[2])
+        links.new(mix.outputs[0], base)
+
+
+def finish_model(name, objs, footprint=(1, 1), max_tris=5000, check_bounds=True, bake_ao=True, yard=None):
     """Join `objs` into one mesh, validate it, export the GLB and render previews.
 
     Returns a stats dict (also written to art/stats/<name>.json). `problems`
@@ -314,16 +355,22 @@ def finish_model(name, objs, footprint=(1, 1), max_tris=5000, check_bounds=True)
     bpy.ops.object.select_all(action="DESELECT")
     obj.select_set(True)
     bpy.context.view_layer.objects.active = obj
+    if bake_ao:
+        _bake_ao(me, name != "windmill_blades")
     bpy.ops.export_scene.gltf(filepath=os.path.join(MODELS_DIR, f"{name}.glb"),
-                              export_format="GLB", use_selection=True,
+                              export_format="GLB", use_selection=True, export_vertex_color="ACTIVE",
                               export_apply=True, export_yup=True)
 
+    if bake_ao:
+        _preview_ao(me)
     _setup_render(obj)
     _render(os.path.join(PREVIEW_DIR, f"{name}.png"), 640)
     _render(os.path.join(THUMBS_DIR, f"{name}.png"), 256)
 
     stats = {"name": name, "footprint": [w, h], "triangles": tris, "bbox": bbox,
              "materials": len(me.materials), "problems": problems}
+    if yard is not None:
+        stats["yard"] = yard
     with open(os.path.join(STATS_DIR, f"{name}.json"), "w") as f:
         json.dump(stats, f, indent=1)
     print(f"MODEL {name}: {tris} tris, height {max(zs):.2f}, "

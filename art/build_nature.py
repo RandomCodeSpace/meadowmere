@@ -10,36 +10,118 @@ import common as c
 from mathutils import Vector
 
 
+def crown(x, y, z, r, h, color, shade):
+    # Two staggered rings keep the crown broad, with a contrasting lower skirt.
+    verts = [(0, 0, -h), (-.14*r, .1*r, h)]
+    faces = []
+    for k in range(2):
+        for i in range(6):
+            a = tau*i/6 + z*4 + k*.47
+            w = r*(1-.16*k+.07*sin(3*a))
+            verts.append((w*cos(a), w*sin(a), h*(k-.43+.1*cos(2*a))))
+    for i in range(6):
+        j, m = 2+i, 2+(i+1)%6
+        faces.extend([(m, j, 0), (j, m, j+6), (j+6, m, m+6), (j+6, m+6, 1)])
+    obj = c.mesh(verts, faces, color, (x, y, z))
+    obj.data.materials.append(c.mat(shade))
+    for p in obj.data.polygons:
+        if p.normal.z < -.28:
+            p.material_index = 1
+    return obj
+
+
+def trunk(height, bark, radius):
+    parts = [c.cone(radius, radius*.48, height, (0, 0, height/2), bark, 7),
+             c.cone(radius*1.6, radius*.87, .19, (0, 0, .095), bark, 6)]
+    for angle, z in ((34, .28), (199, .22), (-65, .51)):
+        parts.append(c.cone(radius*.5, radius*.28, .58, (0, 0, height*z), bark, 5,
+                            (0, 36, angle)))
+        parts[-1].location += parts[-1].rotation_euler.to_matrix() @ Vector((0, 0, .254))
+    return parts
+
+
 def tree_oak():
-    parts = [c.cone(.14, .085, .85, (0, 0, .445), "trunk", 8),
-             c.cone(.205, .12, .18, (0, 0, .09), "trunk", 7)]
-    for side in (-1, 1):
-        parts.append(c.cone(.077, .048, .47, (side*.135, side*.105, .585),
-                            "trunk", 6, (0, side*48, 38)))
-    for x, y, z, r, color in [
-        (-.22, -.14, .93, .338, "leaf"),
-        (.21, .15, 1.035, .34, "leaf_dark"),
-        (-.12, .13, 1.16, .4, "leaf"),
-        (.13, -.17, 1.17, .32, "leaf"),
-        (-.07, -.04, 1.307, .36, "leaf_light"),
-    ]:
-        parts.append(c.sphere(r, (x, y, z), color, 2))
+    parts = trunk(1.02, "trunk", .117)
+    for i in range(6):
+        a = tau*i/6+.4
+        parts.append(crown(.32*cos(a), .32*sin(a), 1.025+.078*sin(a*2), .274,
+                           .246, "leaf" if i%2 else "hedge", "leaf_dark"))
+    for x, y, z, r, color in [(-.21, -.15, 1.21, .311, "#83B935"), (.18, .12, 1.29, .298, "leaf"),
+                              (.23, -.21, 1.19, .23, "leaf_light"),
+                              (-.09, .09, 1.45, .294, "#9BCD47"),
+                              (-.14, .27, 1.16, .26, "leaf")]:
+        parts.append(crown(x, y, z, r, r*.92, color, "hedge"))
     return parts
 
 
 def tree_pine():
-    parts = [c.cone(.125, .08, .75, (0, 0, .375), "trunk", 8)]
-    for z, r, h, color in [(.445, .51, .84, "pine"), (.79, .43, .8, "pine_light"),
-                           (1.13, .325, .67, "#509858")]:
-        verts = [(0, 0, z+h), (0, 0, z-.035)]
+    parts = trunk(.70, "trunk", .094)
+    for k, (z, r, h, color) in enumerate([
+        (.62, .51, .71, "pine"), (.86, .48, .72, "#357B55"),
+        (1.1, .389, .71, "pine_light"), (1.31, .29, .625, "#60A45E")
+    ]):
+        verts = [(.037, 0, z+h), (0, 0, z-.018)]
         faces = []
         for i in range(16):
-            a = tau*i/16 + z*.65
-            radius = r * (.86 if i % 2 else 1)
-            verts.append((radius*cos(a), radius*sin(a), z+.1*h*(i % 2)))
-            j = (i+1) % 16 + 2
-            faces.extend([(i+2, j, 0), (j, i+2, 1)])
-        parts.append(c.mesh(verts, faces, color))
+            a = tau*i/16 + k*.69
+            w = r*(1-.29*(i%2)+.05*sin(3*a))
+            verts.extend([(w*cos(a), w*sin(a), z+h*(.17*(i%2)+.072*sin(3*a))),
+                          (.47*w*cos(a), .47*w*sin(a), z+h*(.39+.12*(i%2)))])
+            j, m = 2+i*2, 2+(i+1)%16*2
+            faces.extend([(m, j, 1), (j, m, m+1, j+1), (j+1, m+1, 0)])
+        tier = c.mesh(verts, faces, color)
+        tier.data.materials.append(c.mat("#285A43" if k < 2 else "pine"))
+        for p in tier.data.polygons:
+            if p.index%3 == 0:
+                p.material_index = 1
+        parts.append(tier)
+    return parts
+
+
+def tree_birch():
+    parts = trunk(1.37, "stone_light", .074)
+    for i in range(6):
+        parts.append(c.cone(.077-.005*i, .075-.005*i, .038, ((i%2)*.026, -.012, .18+i*.113),
+                            "hair_dark", 5, (0, (-1)**i*9, 0)))
+    for i in range(8):
+        a = i*2.37
+        r = .228-.017*i
+        parts.append(crown(r*cos(a), r*sin(a), .85+i*.119, .235-i*.008, .33,
+                           ("#91BA37", "#ACC941", "#C9D947")[i//3], "#709E36"))
+    return parts
+
+
+def tree_apple():
+    parts = trunk(.92, "trunk", .105)
+    for i in range(6):
+        a = tau*i/6
+        parts.append(crown(.275*cos(a), .275*sin(a), .86+.08*cos(2*a), .288,
+                           .264, "leaf", "leaf_dark"))
+        parts.append(c.sphere(.09, (.483*cos(a), .483*sin(a), .86+.08*cos(2*a)), "#EC4032"))
+    parts.append(crown(-.034, .014, 1.06, .404, .338, "leaf_light", "hedge"))
+    parts.append(c.sphere(.094, (.18, -.265, 1.15), "flower_red"))
+    return parts
+
+
+def bush():
+    parts = []
+    for i in range(6):
+        a = tau*i/6
+        x, y = .242*cos(a), .242*sin(a)
+        parts.append(crown(x, y, .205, .237, .205, "leaf" if i%2 else "hedge", "leaf_dark"))
+        parts.append(c.sphere(.077, (x*1.28, y*1.28, .365), "flower_pink" if i%2 else "flower_white"))
+        parts.append(c.cone(.038, .025, .041, (x*1.28, y*1.28, .428), "gold", 4))
+    parts.append(crown(0, 0, .31, .293, .26, "leaf_light", "leaf"))
+    parts.append(c.sphere(.086, (0, 0, .556), "flower_pink"))
+    return parts
+
+
+def hedge():
+    parts = [c.bevel(c.box((1, 1, .48), (0, 0, .24), "hedge"), .09)]
+    for i in range(3):
+        for j in range(3):
+            parts.append(crown((i-1)*.29, (j-1)*.29, .469, .19, .129+.024*sin(i*3+j),
+                               "leaf" if (i+j)%3 else "#7ABD42", "hedge"))
     return parts
 
 
@@ -89,23 +171,22 @@ def flowerbed():
         parts.append(c.box((.065, .79, .11), (sign*.425, 0, .055), "wood"))
     rng = random.Random(7)
     colors = ["flower_pink", "flower_white", "flower_red", "flower_purple"]
-    for i in range(12):
-        x = (i%4-1.5)*.194 + rng.uniform(-.02, .02)
-        y = (i//4-1)*.25 + rng.uniform(-.02, .02)
+    for i in range(9):
+        x = (i%3-1)*.256 + rng.uniform(-.02, .02)
+        y = (i//3-1)*.25 + rng.uniform(-.02, .02)
         z = rng.uniform(.226, .292)
         parts.append(c.cylinder(.017, z-.08, (x, y, (z+.08)/2), "leaf_dark", 3))
-        for j in range(2):
-            parts.append(leaf((x, y, .11), i*1.3+j*3, .136, .09, .105, "leaf" if j else "leaf_light"))
-        petals = [(0, 0, .022), (0, 0, -.045)]
+        parts.append(leaf((x, y, .11), i*1.3, .159, .09, .139, "leaf" if i%2 else "leaf_light"))
+        petals = [(0, 0, .022)]
         faces = []
-        for j in range(15):
-            a = tau*j/15 + i
-            r = .101 if j%3 else .062
-            petals.append((r*cos(a), r*sin(a), .021 if j%3 else 0))
-            m = (j+1)%15 + 2
-            faces.extend([(j+2, m, 0), (m, j+2, 1)])
-        parts.append(c.mesh(petals, faces, colors[(i+i//4)%4], (x, y, z)))
-        parts.append(c.cone(.043, .029, .034, (x, y, z+.023), "flower_yellow", 4))
+        for j in range(10):
+            a = tau*j/10 + i
+            r = .129 if j%2 else .071
+            petals.append((r*cos(a), r*sin(a), .021 if j%2 else 0))
+            m = (j+1)%10 + 1
+            faces.append((j+1, m, 0))
+        parts.append(c.mesh(petals, faces, colors[(i+i//3)%4], (x, y, z)))
+        parts.append(c.cone(.05, 0, .042, (x, y, z+.023), "flower_yellow", 4))
     return parts
 
 
@@ -342,6 +423,75 @@ def pumpkin_ripe():
     return parts
 
 
+def chicken():
+    parts = [c.sphere(.082, (0, .006, .114), "flower_white", scale=(.94, 1.18, .93)),
+             c.sphere(.063, (0, -.066, .176), "white"),
+             c.cone(.031, 0, .052, (0, -.139, .162), "carrot", 4, (90, 0, 45)),
+             c.sphere(.022, (0, -.114, .136), "cloth_red", scale=(1, .62, 1.4))]
+    for i in range(3):
+        parts.append(c.sphere(.024, (0, -.096+.027*i, .229+.011*(i==1)), "flower_red",
+                              scale=(.7, 1, 1.28)))
+    for s in (-1, 1):
+        parts.extend([c.cylinder(.012, .06, (s*.028, 0, .038), "roof_orange", 4),
+                      c.box((.029, .056, .017), (s*.028, -.012, .0085), "carrot"),
+                      c.sphere(.012, (s*.042, -.105, .187), "black"),
+                      c.sphere(.05, (s*.06, .022, .124), "plaster", scale=(.54, 1.29, .84)),
+                      c.cone(.019, .036, .107, (s*.02, .089, .159), "plaster_warm", 5,
+                             (-39, s*15, 0))])
+    for part in parts:
+        part.location *= .85
+        part.scale *= .85
+    return parts
+
+
+def sheep():
+    wool = "flower_white"
+    parts = [c.sphere(.161, (0, 0, .212), wool, scale=(1, 1.21, .98)),
+             c.bevel(c.box((.173, .159, .166), (0, -.18, .242), "hair_dark"), .26),
+             c.sphere(.093, (0, -.166, .333), wool, scale=(1.19, 1, .72)),
+             c.sphere(.063, (0, .181, .217), "plaster")]
+    for s in (-1, 1):
+        for y in (-.091, .091):
+            parts.append(c.cone(.028, .039, .144, (s*.071, y, .072), "hair_dark", 4))
+            parts.append(c.sphere(.086, (s*.095, y*.8, .232), "cloth_white"))
+        parts.append(c.cone(.036, .014, .105, (s*.116, -.163, .277), "hair_brown", 4, (0, s*104, 0)))
+        parts.append(c.cylinder(.019, .009, (s*.042, -.26, .254), "white", 4, (90, 0, 0)))
+        parts.append(c.cone(.014, 0, .012, (s*.044, -.27, .255), "black", 4, (90, 0, 0)))
+    return parts
+
+
+def cow():
+    cream, spot = "flower_white", "#58372B"
+    # Colour the hide directly on the barrel, so patches wrap around the flanks.
+    verts, faces = [], []
+    for j, (y, r) in enumerate([(-.234, .65), (-.14, 1), (.015, 1.05), (.165, 1), (.244, .71)]):
+        for i in range(8):
+            a = tau*(i+.5)/8
+            verts.append((.17*r*cos(a), y, .276+.163*r*sin(a)))
+            if j:
+                u, v = j*8+i, j*8+(i+1)%8
+                faces.append((u-8, u, v, v-8))
+    faces.extend([tuple(range(8)), tuple(reversed(range(32, 40)))])
+    hide = c.mesh(verts, faces, cream)
+    hide.data.materials.append(c.mat(spot))
+    for p in hide.data.polygons:
+        if p.index in (0, 1, 3, 4, 7, 8, 9, 10, 19, 22, 23, 24, 30, 31, 33):
+            p.material_index = 1
+    parts = [hide, c.bevel(c.box((.236, .208, .224), (0, -.249, .348), spot), .23),
+             c.bevel(c.box((.211, .128, .121), (0, -.342, .292), "#F19A89"), .24),
+             c.mesh([(-.06, -.355, .41), (0, -.355, .344), (.06, -.355, .41)], [(0, 1, 2)], cream),
+             c.cylinder(.018, .195, (0, .261, .233), spot, 4, (-13, 0, 0)),
+             c.cone(.034, .012, .078, (0, .282, .136), "hair_dark", 4)]
+    for s in (-1, 1):
+        for y in (-.146, .146):
+            parts.append(c.cone(.045, .059, .216, (s*.098, y, .108), cream, 4, (0, 0, 45)))
+        parts.extend([c.cone(.027, 0, .099, (s*.089, -.238, .483), "plaster_warm", 4, (0, 21*s, 0)),
+                      c.cone(.021, .047, .1, (s*.141, -.233, .403), spot, 4, (0, s*79, 0)),
+                      c.cone(.023, 0, .019, (s*.065, -.36, .385), "black", 4, (90, 0, 0)),
+                      c.cone(.015, 0, .009, (s*.051, -.409, .304), "hair_brown", 4, (90, 0, 0))])
+    return parts
+
+
 def citizen_body():
     parts = [c.cone(.101, .081, .152, (0, 0, .193), "white", 8),
              c.cylinder(.102, .027, (0, 0, .15), "hair_dark", 8),
@@ -372,6 +522,9 @@ def citizen_head():
 
 
 MODELS = {
+    "chicken": (chicken, 300),
+    "sheep": (sheep, 300),
+    "cow": (cow, 300),
     "citizen_head": (citizen_head, 300),
     "citizen_body": (citizen_body, 300),
     "pumpkin_ripe": (pumpkin_ripe, 2500),
@@ -384,10 +537,14 @@ MODELS = {
     "wheat_mid": (wheat_mid, 2500),
     "sprout": (sprout, 700),
     "field": (field, 400),
-    "flowerbed": (flowerbed, 900),
+    "flowerbed": (flowerbed, 400),
     "rock": (rock, 300),
     "tree_pine": (tree_pine, 400),
-    "tree_oak": (tree_oak, 500),
+    "tree_oak": (tree_oak, 400),
+    "tree_birch": (tree_birch, 400),
+    "tree_apple": (tree_apple, 400),
+    "bush": (bush, 400),
+    "hedge": (hedge, 400),
 }
 
 
@@ -397,8 +554,7 @@ if __name__ == "__main__":
         c.reset_scene()
         crop = name == "sprout" or name.endswith(("_mid", "_ripe"))
         size = 2 if crop or name == "field" else 1
-        c.finish_model(name, build(), footprint=(size, size), max_tris=budget,
-                       check_bounds=name != "tree_oak")
+        c.finish_model(name, build(), footprint=(size, size), max_tris=budget)
         if crop:
             c.reset_scene()
             c.preview_only(name+"_on_field", field()+build())
