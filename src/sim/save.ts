@@ -2,6 +2,7 @@
 
 import { BUILDINGS, CROPS, type BuildingKind, type CropKind } from './defs';
 import { spawnCitizen } from './citizens';
+import { questFromSave, questId } from './quests';
 import { settleNeeds } from './sim';
 import { emptyState, insertBuilding, type GameState, type Stats } from './state';
 
@@ -24,6 +25,8 @@ export interface SaveData {
   level: number;
   nextId: number;
   quest: number;
+  /** Id of the goal being worked on, or 'done'. Older saves have only `quest`. */
+  q?: string;
   stats: Stats;
   /** Wall-clock time of the save in milliseconds, for catching up later. */
   savedAt: number;
@@ -42,6 +45,7 @@ export function serialize(state: GameState, now: number): SaveData {
     level: state.level,
     nextId: state.nextId,
     quest: state.quest,
+    q: questId(state),
     stats: { ...state.stats },
     savedAt: now,
     b: state.buildings.map((b) => [
@@ -65,7 +69,7 @@ export function deserialize(data: unknown): GameState | null {
   state.food = d.food ?? 0;
   state.xp = d.xp ?? 0;
   state.level = d.level ?? 1;
-  state.quest = d.quest ?? 0;
+  state.quest = questFromSave(d.q, d.quest, d.stats);
   state.stats = { planted: 0, harvested: 0, built: 0, upgraded: 0, collected: 0, ...d.stats };
 
   let maxId = 0;

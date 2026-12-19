@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { MAP_H, MAP_W } from '../sim/defs';
 import { tileIndex } from '../sim/state';
+import { uploadFirst } from './upload';
 
 const TAU = Math.PI * 2;
 
@@ -283,13 +284,7 @@ export class Particles {
     this.mesh.count = this.count;
     if (this.count === 0) return;
     // Send only the live specks to the graphics card, not the whole buffer.
-    const matrix = this.mesh.instanceMatrix;
-    matrix.clearUpdateRanges();
-    matrix.addUpdateRange(0, this.count * 16);
-    matrix.needsUpdate = true;
-    const color = this.mesh.instanceColor!;
-    color.clearUpdateRanges();
-    color.addUpdateRange(0, this.count * 3);
-    color.needsUpdate = true;
+    uploadFirst(this.mesh.instanceMatrix, this.count, 16);
+    uploadFirst(this.mesh.instanceColor!, this.count, 3);
   }
 }

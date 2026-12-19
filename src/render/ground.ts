@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { BUILDINGS, MAP_H, MAP_W } from '../sim/defs';
 import { hash2, smoothNoise, tileIndex, type GameState } from '../sim/state';
+import { uploadFirst } from './upload';
 
 // ---- Grass colour ---------------------------------------------------------
 
@@ -199,15 +200,10 @@ export class GroundCover {
     this.tufts.visible = nTufts > 0;
     this.flowers.count = nFlowers;
     this.flowers.visible = nFlowers > 0;
-    const upload = (attribute: THREE.InstancedBufferAttribute, items: number, size: number): void => {
-      attribute.clearUpdateRanges();
-      attribute.addUpdateRange(0, items * size);
-      attribute.needsUpdate = true;
-    };
-    if (nTufts > 0) upload(this.tufts.instanceMatrix, nTufts, 16);
+    if (nTufts > 0) uploadFirst(this.tufts.instanceMatrix, nTufts, 16);
     if (nFlowers > 0) {
-      upload(this.flowers.instanceMatrix, nFlowers, 16);
-      upload(this.flowers.instanceColor!, nFlowers, 3);
+      uploadFirst(this.flowers.instanceMatrix, nFlowers, 16);
+      uploadFirst(this.flowers.instanceColor!, nFlowers, 3);
     }
   }
 }

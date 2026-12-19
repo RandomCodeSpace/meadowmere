@@ -37,8 +37,8 @@ export interface HudHandlers {
   collect(id: number): void;
   plant(id: number, crop: CropKind): void;
   remove(id: number): void;
-  /** Improve a home into the next kind up. */
-  upgrade(id: number): void;
+  /** Improve a home into `to`, the kind its button showed. */
+  upgrade(id: number, to: BuildingKind): void;
   settings(settings: Settings): void;
   /** Turns the 500-walker performance test on or off. */
   stress(on: boolean): void;
@@ -339,7 +339,7 @@ export class Hud {
           const label = `⬆️ ${next.name} (${next.housing} 👥)`;
           actions = upgrade === 'level'
             ? `<button class="btn plain" disabled>${label} at level ${next.level}</button>`
-            : `<button class="btn" data-act="upgrade"${upgrade === 'coins' ? ' disabled' : ''}>${label} · 🪙 ${upgradePrice(b.kind)}</button>`;
+            : `<button class="btn" data-act="upgrade" data-to="${def.upgradeTo}"${upgrade === 'coins' ? ' disabled' : ''}>${label} · 🪙 ${upgradePrice(b.kind)}</button>`;
         }
       } else if (b.kind === 'field') {
         if (!b.crop) {
@@ -430,7 +430,7 @@ export class Hud {
         }
         break;
       case 'remove-confirm': this.handlers.remove(b.id); break;
-      case 'upgrade': this.handlers.upgrade(b.id); break;
+      case 'upgrade': this.handlers.upgrade(b.id, target.dataset.to as BuildingKind); break;
     }
   }
 

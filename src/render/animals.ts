@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { BUILDINGS, type AnimalKind, type BuildingKind } from '../sim/defs';
 import type { Building } from '../sim/state';
 import type { ModelLibrary } from './models';
+import { uploadFirst } from './upload';
 
 /** The open yard inside a pen where an animal's centre may be, relative to the pen's centre (x across, z down the map). */
 interface Yard {
@@ -259,9 +260,6 @@ export class Herd {
     mesh.count = count;
     mesh.visible = count > 0;
     if (count === 0) return;
-    const matrix = mesh.instanceMatrix;
-    matrix.clearUpdateRanges();
-    matrix.addUpdateRange(0, count * 16);
-    matrix.needsUpdate = true;
+    uploadFirst(mesh.instanceMatrix, count, 16);
   }
 }

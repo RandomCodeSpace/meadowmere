@@ -78,6 +78,7 @@ class Game {
   private hiddenAt = 0;
   /** True while the phone has taken the graphics memory away. */
   private contextLost = false;
+  private frozenAt = 0;
 
   private frames: number[] = [];
   private perfSince = performance.now();
@@ -106,7 +107,7 @@ class Game {
         if (this.plant(this.state.byId.get(id) ?? null, crop, 0)) this.setTool({ type: 'seed', crop });
       },
       remove: (id) => this.remove(this.state.byId.get(id) ?? null),
-      upgrade: (id) => this.upgrade(this.state.byId.get(id) ?? null),
+      upgrade: (id, to) => this.upgrade(this.state.byId.get(id) ?? null, to),
       settings: (settings) => this.applySettings(settings),
       stress: (on) => setStressWalkers(this.state, on ? STRESS_WALKERS : 0),
       reset: () => this.reset(),
@@ -136,6 +137,7 @@ class Game {
     canvas.addEventListener('webglcontextlost', (e) => {
       e.preventDefault();
       this.save();
+      this.frozenAt = Date.now();
       this.contextLost = true;
     });
     // The graphics memory was taken away (common after a long time in the
@@ -171,7 +173,9 @@ class Game {
   }
 
   save(): void {
-    writeJson(SAVE_KEY, serialize(this.state, Date.now()));
+    // While the graphics are gone the village stands still, so the save keeps
+    // the moment it stopped; the reload that follows then catches it up.
+    writeJson(SAVE_KEY, serialize(this.state, this.contextLost ? this.frozenAt : Date.now()));
     this.lastSave = performance.now();
   }
 
@@ -201,7 +205,8 @@ class Game {
     const away = this.hiddenAt ? (Date.now() - this.hiddenAt) / 1000 : 0;
     if (away > 3) {
       const summary = fastForward(this.state, away);
-      if (away > 120) {
+      // Only two announcements fit on screen at once; more than that goes in the sheet.
+      if (away > 120 || summary.goals + summary.levels > 2) {
         this.hud.update(this.state);
         this.hud.showWelcomeBack(summary);
         // The sheet lists goals and levels; do not announce them twice.
@@ -282,22 +287,33 @@ class Game {
   }
 
   private harvest(b: Building | null, run = 0): boolean {
+    const food = this.state.food;
     const result = b ? harvestCrop(this.state, b.id) : null;
     if (!b || !result) return false;
     const c = centreOf(b);
     this.renderer.harvestBurst(c.x, c.y, result.crop);
-    this.float(c.x, c.y, 0.9, `+${result.food} 🍞  +${result.coins} 🪙`);
+    this.float(c.x, c.y, 0.9, this.gained(food, result.coins));
     this.audio.play('harvest', { pitch: 1 + Math.min(run, 10) * 0.06 });
     return true;
   }
 
+  /**
+   * The reward text for a harvest or collection: the food that actually went
+   * into the store (what did not fit was sold and is in the coins) and the coins.
+   */
+  private gained(foodBefore: number, coins: number): string {
+    const stored = Math.round(this.state.food - foodBefore);
+    return stored > 0 ? `+${stored} 🍞  +${coins} 🪙` : `+${coins} 🪙`;
+  }
+
   /** Collects a pen's finished batch: eggs, wool or milk. */
   private collect(b: Building | null, run = 0): boolean {
+    const food = this.state.food;
     const result = b ? collectProduce(this.state, b.id) : null;
     if (!b || !result) return false;
     const c = centreOf(b);
     this.renderer.collectBurst(c.x, c.y, result.kind);
-    this.float(c.x, c.y, 1.1, result.food > 0 ? `+${result.food} 🍞  +${result.coins} 🪙` : `+${result.coins} 🪙`);
+    this.float(c.x, c.y, 1.1, this.gained(food, result.coins));
     this.audio.play('harvest', { pitch: 1 + Math.min(run, 10) * 0.06 });
     return true;
   }
@@ -322,15 +338,19 @@ class Game {
     return true;
   }
 
-  private upgrade(b: Building | null): void {
-    const price = b ? upgradeBuilding(this.state, b.id) : null;
-    if (!b || price === null) return;
+  private upgrade(b: Building | null, to: BuildingKind): void {
+    // The button names what it buys. A second tap on a button that is already
+    // out of date must not buy the next size up at a price the player never saw.
+    if (!b || BUILDINGS[b.kind].upgradeTo !== to) return;
+    const price = upgradeBuilding(this.state, b.id);
+    if (price === null) return;
     const def = BUILDINGS[b.kind];
     const c = centreOf(b);
     this.audio.play('place', { pitch: 1.2 });
     this.renderer.dustBurst(c.x, c.y, def.w, def.h);
     this.float(c.x, c.y, 1.6, `−${price} 🪙`);
     this.hud.toast(`⬆️ ${def.name}: room for ${def.housing} villagers`, 'good');
+    this.hud.update(this.state);
   }
 
   private remove(b: Building | null): void {
@@ -572,7 +592,10 @@ function registerServiceWorker(game: Game): void {
       if (!worker) return;
       game.offerUpdate(() => {
         accepted = true;
-        worker.postMessage('skip-waiting');
+        // A newer copy may have replaced the one this offer was made for.
+        (registration.waiting ?? worker).postMessage('skip-waiting');
+        // If the switch never announces itself, a plain reload still picks up the newest copy.
+        setTimeout(() => location.reload(), 4000);
       });
     };
     // A copy that finished downloading earlier and is waiting behind the one in use.

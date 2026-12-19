@@ -9,6 +9,7 @@ import { Herd } from './animals';
 import { Particles, Water } from './effects';
 import { GroundCover, cornerIndex, grassAt, grassColors } from './ground';
 import { InstancePool } from './instances';
+import { uploadFirst } from './upload';
 import type { ModelLibrary } from './models';
 
 // The camera never rotates, so its axes are constants.
@@ -142,20 +143,27 @@ function iconTexture(emoji: string, background: string): THREE.CanvasTexture {
 /** Camera-facing icons floating over the map, one draw call per icon. */
 class IconLayer {
   private mesh: THREE.InstancedMesh;
-  private capacity = 256;
+  private capacity = 64;
+  private geometry = new THREE.PlaneGeometry(1, 1);
+  private material: THREE.MeshBasicMaterial;
   count = 0;
 
-  constructor(scene: THREE.Scene, emoji: string, background: string) {
-    const material = new THREE.MeshBasicMaterial({
+  constructor(private scene: THREE.Scene, emoji: string, background: string) {
+    this.material = new THREE.MeshBasicMaterial({
       map: iconTexture(emoji, background), transparent: true, depthTest: false, depthWrite: false,
     });
-    this.mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), material, this.capacity);
-    this.mesh.frustumCulled = false;
-    this.mesh.renderOrder = 20;
-    this.mesh.count = 0;
-    this.mesh.visible = false;
-    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    scene.add(this.mesh);
+    this.mesh = this.make(this.capacity);
+  }
+
+  private make(capacity: number): THREE.InstancedMesh {
+    const mesh = new THREE.InstancedMesh(this.geometry, this.material, capacity);
+    mesh.frustumCulled = false;
+    mesh.renderOrder = 20;
+    mesh.count = 0;
+    mesh.visible = false;
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.scene.add(mesh);
+    return mesh;
   }
 
   begin(): void {
@@ -163,7 +171,15 @@ class IconLayer {
   }
 
   push(x: number, y: number, z: number, size: number, facing: THREE.Quaternion): void {
-    if (this.count >= this.capacity) return;
+    if (this.count >= this.capacity) {
+      // A big village can have more of one icon than fit: make room, keeping what is already placed.
+      const old = this.mesh;
+      this.capacity *= 2;
+      this.mesh = this.make(this.capacity);
+      (this.mesh.instanceMatrix.array as Float32Array).set(old.instanceMatrix.array as Float32Array);
+      this.scene.remove(old);
+      old.dispose();
+    }
     tmpPosition.set(x, y, z);
     tmpScale.set(size, size, size);
     tmpMatrix.compose(tmpPosition, facing, tmpScale);
@@ -174,11 +190,7 @@ class IconLayer {
     this.mesh.count = this.count;
     // With no icons showing there is nothing to draw and nothing to upload.
     this.mesh.visible = this.count > 0;
-    if (this.count === 0) return;
-    const matrix = this.mesh.instanceMatrix;
-    matrix.clearUpdateRanges();
-    matrix.addUpdateRange(0, this.count * 16);
-    matrix.needsUpdate = true;
+    if (this.count > 0) uploadFirst(this.mesh.instanceMatrix, this.count, 16);
   }
 }
 
@@ -275,16 +287,8 @@ class Crowd {
     this.body.visible = this.head.visible = this.shadow.visible = n > 0;
     if (n === 0) return 0;
     // Upload only the villagers in use, not the whole (possibly much larger) buffer.
-    for (const mesh of this.meshes) {
-      const matrix = mesh.instanceMatrix;
-      matrix.clearUpdateRanges();
-      matrix.addUpdateRange(0, n * 16);
-      matrix.needsUpdate = true;
-    }
-    const color = this.body.instanceColor!;
-    color.clearUpdateRanges();
-    color.addUpdateRange(0, n * 3);
-    color.needsUpdate = true;
+    for (const mesh of this.meshes) uploadFirst(mesh.instanceMatrix, n, 16);
+    uploadFirst(this.body.instanceColor!, n, 3);
     return n;
   }
 }
@@ -319,6 +323,11 @@ export class GameRenderer {
   visibleAnimals = 0;
   private lastRev = -1;
   private lastPaths = 0;
+  private groundKey = 0;
+  private groundDue = false;
+  private groundAt = -1;
+  /** When the shadow map was last redrawn for a bounce, on the render clock. */
+  private shadowAt = -1;
   private lastState: GameState | null = null;
 
   private crowd: Crowd;
@@ -659,10 +668,13 @@ export class GameRenderer {
     this.pens.length = 0;
     this.smokers.length = 0;
     let paths = 0;
+    let occupied = 0;
     for (const b of state.buildings) {
       const def = BUILDINGS[b.kind];
-      // Ids are never reused, so this sum changes whenever a path is laid or lifted.
+      // Ids are never reused, so these sums change whenever something is laid or lifted,
+      // and stay the same when a building is only improved in place.
       if (def.flat) paths += b.id;
+      occupied += b.id;
       if (b.kind === 'field') this.fields.push(b);
       if (def.housing) this.homes.push(b);
       if (b.kind === 'windmill') this.windmills.push(b);
@@ -687,8 +699,27 @@ export class GameRenderer {
       this.lastPaths = paths;
       this.paintTerrain(state);
     }
-    this.ground.rebuild(state);
+    if (loading) {
+      this.ground.rebuild(state);
+      this.groundKey = occupied;
+      this.groundDue = false;
+    } else if (occupied !== this.groundKey) {
+      this.groundKey = occupied;
+      this.groundDue = true;
+    }
     this.shadowsDirty = true;
+  }
+
+  /**
+   * Regrows the grass and flowers after something was built or cleared. While
+   * a finger is painting a row this happens a few times a second, not once
+   * per piece.
+   */
+  private syncGround(state: GameState): void {
+    if (!this.groundDue || this.clock - this.groundAt < 0.2) return;
+    this.groundDue = false;
+    this.groundAt = this.clock;
+    this.ground.rebuild(state);
   }
 
   private syncCrops(state: GameState): void {
@@ -784,6 +815,8 @@ export class GameRenderer {
   private animatePops(): void {
     const pops = this.pops;
     if (pops.length === 0) return;
+    let casting = false;
+    let settled = false;
     for (let i = pops.length - 1; i >= 0; i--) {
       const pop = pops[i]!;
       const drawn = this.drawn.get(pop.building.id);
@@ -794,14 +827,25 @@ export class GameRenderer {
         const from = pop.crop ? 0.55 : 0.3;
         const tall = t >= 1 ? 1 : from + (1 - from) * springOut(t);
         const wide = t >= 1 ? 1 : 0.72 + 0.28 * springOut(t * 1.35);
-        this.pool(key).add(pop.building.id, this.placeMatrix(pop.building, wide, tall));
+        const pool = this.pool(key);
+        pool.add(pop.building.id, this.placeMatrix(pop.building, wide, tall));
+        if (pool.mesh.castShadow) {
+          casting = true;
+          if (t >= 1) settled = true;
+        }
       }
       if (t >= 1 || !key) {
         pops[i] = pops[pops.length - 1]!;
         pops.pop();
       }
     }
-    this.shadowsDirty = true;
+    // The shadow map is costly to redraw: follow a bouncing building about
+    // twelve times a second, and once more when it comes to rest. Things that
+    // cast no shadow (a field) never ask for it.
+    if (settled || (casting && this.clock - this.shadowAt > 0.08)) {
+      this.shadowAt = this.clock;
+      this.shadowsDirty = true;
+    }
   }
 
   private spinWindmills(time: number): void {
@@ -978,6 +1022,7 @@ export class GameRenderer {
   render(state: GameState, alpha: number, time: number, dt: number): void {
     this.clock = time;
     this.syncBuildings(state);
+    this.syncGround(state);
     this.syncCrops(state);
     this.animatePops();
     this.spinWindmills(time);

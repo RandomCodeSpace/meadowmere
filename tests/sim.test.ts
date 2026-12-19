@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { BASE_STORAGE, BUILDINGS, CROPS, MAP_H, MAP_W, MAX_OFFLINE_SECONDS, START_COINS, SURPLUS_PRICE, TICK } from '../src/sim/defs';
 import { doorTile, setStressWalkers, stressWalkerCount } from '../src/sim/citizens';
 import { findPath, isWalkable } from '../src/sim/path';
-import { QUESTS } from '../src/sim/quests';
+import { QUESTS, questFromSave, questId } from '../src/sim/quests';
 import { deserialize, serialize } from '../src/sim/save';
 import { fastForward, happinessTarget, recompute, step } from '../src/sim/sim';
 import {
@@ -646,6 +646,45 @@ describe('goals', () => {
     expect(QUESTS[state.quest]!.progress(state)).toEqual([0, 4]);
     for (const field of fields) plantCrop(state, field.id, 'wheat');
     expect(QUESTS[state.quest]!.progress(state)).toEqual([4, 4]);
+  });
+
+  it('remembers the current goal by name, so goals added later do not shift it', () => {
+    const state = newGame(SEED);
+    state.quest = QUESTS.findIndex((q) => q.id === 'barn');
+    const saved = JSON.parse(JSON.stringify(serialize(state, 1)));
+    expect(saved.q).toBe('barn');
+    // Even if the stored position is wrong for today's list, the name wins.
+    saved.quest = 2;
+    expect(QUESTS[deserialize(saved)!.quest]!.id).toBe('barn');
+
+    state.quest = QUESTS.length;
+    expect(questId(state)).toBe('done');
+    expect(deserialize(JSON.parse(JSON.stringify(serialize(state, 1))))!.quest).toBe(QUESTS.length);
+  });
+
+  it('places saves from before goals had names where they really were', () => {
+    const at = (id: string): number => QUESTS.findIndex((q) => q.id === id);
+    // The first version had 17 goals; "Grow to 24 villagers" was the 13th.
+    expect(questFromSave(undefined, 12, {})).toBe(at('pop24'));
+    // After home upgrades were added it was the 14th.
+    expect(questFromSave(undefined, 13, { upgraded: 0 })).toBe(at('pop24'));
+    // After animals it sat where it sits today.
+    expect(questFromSave(undefined, at('pop24'), { upgraded: 0, collected: 0 })).toBe(at('pop24'));
+    // Nonsense starts from the beginning.
+    expect(questFromSave(undefined, Number.NaN, {})).toBe(0);
+    expect(questFromSave(42, 'x', undefined)).toBe(0);
+  });
+
+  it('does not pay a finished goal again when an old save is loaded', () => {
+    // Every one of the first version's 17 goals was done.
+    const state = deserialize({
+      v: 1, seed: 1, quest: 17, level: 10, xp: 2500,
+      stats: { planted: 60, harvested: 60, built: 50 },
+      b: [[1, 'townhall', 22, 22, 0, 50, 0, 0]],
+    })!;
+    // It moves on to the first goal it has never seen, without being paid for old ones.
+    expect(QUESTS[state.quest]!.id).toBe('coop');
+    expect(fastForward(state, 1).goalCoins).toBe(0);
   });
 
   it('levels up from experience', () => {
