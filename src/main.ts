@@ -247,10 +247,9 @@ class Game {
     const built = placeBuilding(this.state, kind, x, y)!;
     const def = BUILDINGS[kind];
     this.audio.play('place', { pitch: 1 + Math.min(run, 8) * 0.04 });
-    if (def.cost >= 50) {
-      const c = centreOf(built);
-      this.float(c.x, c.y, 1.4, `−${def.cost} 🪙`);
-    }
+    const c = centreOf(built);
+    if (!def.flat) this.renderer.dustBurst(c.x, c.y, def.w, def.h);
+    if (def.cost >= 50) this.float(c.x, c.y, 1.4, `−${def.cost} 🪙`);
     return null;
   }
 
@@ -258,6 +257,7 @@ class Game {
     const result = b ? harvestCrop(this.state, b.id) : null;
     if (!b || !result) return false;
     const c = centreOf(b);
+    this.renderer.harvestBurst(c.x, c.y, result.crop);
     this.float(c.x, c.y, 0.9, `+${result.food} 🍞  +${result.coins} 🪙`);
     this.audio.play('harvest', { pitch: 1 + Math.min(run, 10) * 0.06 });
     return true;
@@ -286,6 +286,8 @@ class Game {
       return;
     }
     this.audio.play('remove');
+    const def = BUILDINGS[b.kind];
+    if (!def.flat) this.renderer.dustBurst(c.x, c.y, def.w, def.h);
     if (refund > 0) this.float(c.x, c.y, 0.8, `+${refund} 🪙`);
     if (this.selected === b) this.select(null);
   }
