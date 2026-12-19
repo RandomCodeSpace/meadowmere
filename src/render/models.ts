@@ -101,6 +101,17 @@ export class ModelLibrary {
   /** Model keys that fell back to a placeholder block. */
   readonly missing: string[] = [];
 
+  /** True when the pack held a model for this key (not a placeholder). */
+  has(key: string): boolean {
+    return this.geometries.has(key) && !this.missing.includes(key);
+  }
+
+  /** The hand-made distance model of `key` (`<key>_far`) when the pack has one, else null. */
+  handFar(key: string): THREE.BufferGeometry | null {
+    const far = `${key}_far`;
+    return this.has(far) ? this.get(far) : null;
+  }
+
   get(key: string): THREE.BufferGeometry {
     let g = this.geometries.get(key);
     if (!g) {
@@ -150,7 +161,8 @@ export class ModelLibrary {
    * Works out, a few milliseconds a frame in the background, which triangles
    * of these models the camera can never see (see visible.ts), and leaves them
    * out of what `screen` draws: nothing changes on screen when that lands.
-   * Then makes the coarser `far` models, merging vertices `farCell` apart.
+   * Then makes the coarser `far` models, merging vertices `farCell` apart,
+   * for the models that have no hand-made one (see `handFar`).
    */
   lighten(keys: readonly string[], views: ViewSet, res: number, farCell: number, farRes: number): void {
     const usable = keys.filter((key) => this.geometries.has(key) && !this.missing.includes(key));
@@ -159,6 +171,7 @@ export class ModelLibrary {
       this.queue.push({ key, target: this.screen(key), positions, from: null, steps: visibleTriangleSteps(positions, views, res) });
     }
     for (const key of usable) {
+      if (this.handFar(key)) continue;
       const coarse = clusterTriangles(this.get(key).getAttribute('position').array as Float32Array, farCell);
       this.queue.push({
         key, target: this.far(key), positions: coarse.positions, from: coarse.from,
@@ -190,7 +203,7 @@ export class ModelLibrary {
     return {
       full: this.get(key).getAttribute('position').count / 3,
       screen: this.screen(key).getAttribute('position').count / 3,
-      far: this.far(key).getAttribute('position').count / 3,
+      far: (this.handFar(key) ?? this.far(key)).getAttribute('position').count / 3,
     };
   }
 

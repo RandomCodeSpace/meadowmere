@@ -6,6 +6,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import hudSource from '../src/ui/hud.ts?raw';
 import { allModelKeys, decodePack, isGzip, thumbnailKeys } from '../src/render/pack';
+import { FAR_MODELS } from '../src/sim/defs';
 import {
   THUMB_SIZE, bakeGlb, buildModelPack, buildThumbnail, decodePng, encodePng, readModel,
 } from '../tools/assets.mjs';
@@ -59,6 +60,17 @@ function srgb(linear: number): number {
 describe('model pack', () => {
   it('has a GLB for every model the game draws', () => {
     for (const key of allModelKeys()) expect(readModel(key), key).not.toBeNull();
+  });
+
+  it('holds the hand-made distance model of every tree, rock and bush that has one, and far fewer triangles in it', () => {
+    const keys = allModelKeys();
+    for (const model of FAR_MODELS) {
+      expect(keys, model).toContain(model);
+      expect(keys, model).toContain(`${model}_far`);
+      const near = bakeGlb(readModel(model)!)!.positions.length;
+      const far = bakeGlb(readModel(`${model}_far`)!)!.positions.length;
+      expect(far, model).toBeLessThan(near / 2);
+    }
   });
 
   it('bakes each GLB exactly as GLTFLoader and the old bake did', async () => {

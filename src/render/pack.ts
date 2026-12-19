@@ -24,7 +24,7 @@
 
 // Node runs this file directly in the build tool, so the import names the file in full.
 import {
-  ANIMAL_VARIANTS, BOUNDARY_CORNERS, BUILDINGS, CITIZEN_BODIES, CITIZEN_CHILD_BODY, CITIZEN_CHILD_HEAD, CITIZEN_HEADS,
+  ANIMAL_VARIANTS, BOUNDARY_CORNERS, BUILDINGS, FAR_MODELS, CITIZEN_BODIES, CITIZEN_CHILD_BODY, CITIZEN_CHILD_HEAD, CITIZEN_HEADS,
   CITIZEN_JOB_HEADS, CROP_ORDER, MODEL_VARIANTS,
   type BuildingKind,
 } from '../sim/defs.ts';
@@ -60,6 +60,8 @@ export function allModelKeys(): string[] {
   keys.push(...CITIZEN_BODIES, ...CITIZEN_HEADS, ...Object.values(CITIZEN_JOB_HEADS), CITIZEN_CHILD_BODY, CITIZEN_CHILD_HEAD);
   // Corner pieces of fences and walls.
   for (const corner of Object.values(BOUNDARY_CORNERS)) if (corner) keys.push(corner);
+  // Hand-made distance models of trees, rocks and bushes.
+  for (const model of FAR_MODELS) keys.push(`${model}_far`);
   return [...new Set(keys)];
 }
 

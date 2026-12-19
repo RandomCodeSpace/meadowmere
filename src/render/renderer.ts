@@ -820,7 +820,8 @@ export class GameRenderer {
       const screen = LIGHTENED.has(key) ? this.models.screen(key) : this.models.get(key);
       pool = new ModelPool(this.scene, {
         near: screen,
-        far: LIGHTENED.has(key) ? this.models.far(key) : screen,
+        // Zoomed far out: the artist's distance model where there is one, else a coarser copy made in code.
+        far: LIGHTENED.has(key) ? this.models.handFar(key) ?? this.models.far(key) : screen,
         shadow: key === 'field' || key === 'windmill_blades' || key === LILY ? null : this.models.get(key),
         material: SWAYING.has(key) ? this.swaying : this.material,
         spins: key === 'windmill_blades',

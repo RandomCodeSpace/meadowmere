@@ -657,6 +657,16 @@ export const BOUNDARY_CORNERS: Partial<Record<BuildingKind, string | null>> = {
   lantern_string: null,
 };
 
+/**
+ * Models with a hand-made distance version, `<model>_far`, drawn instead of
+ * the model when the camera is zoomed far out. Models of wild things not
+ * listed (or whose far model is missing) get a coarser copy made in code.
+ */
+export const FAR_MODELS: readonly string[] = [
+  'tree_oak', 'tree_oak_2', 'tree_pine', 'tree_pine_2', 'tree_birch', 'tree_birch_2', 'tree_apple',
+  'rock', 'rock_2', 'rock_3', 'bush',
+];
+
 /** Coats for the animals in a pen, picked per animal. The first is the usual one. */
 export const ANIMAL_VARIANTS: Record<AnimalKind, readonly string[]> = {
   chicken: ['chicken', 'chicken_2'],
