@@ -1,0 +1,525 @@
+// Wires everything together: loads models and the saved village, runs the
+// fixed-step simulation, and turns touches into game actions.
+
+import { createAudio } from './audio';
+import { Controls, type Point } from './input/controls';
+import { ModelLibrary } from './render/models';
+import { GameRenderer } from './render/renderer';
+import { setStressWalkers } from './sim/citizens';
+import { BUILDINGS, CROPS, TICK, type BuildingKind, type CropKind } from './sim/defs';
+import { deserialize, serialize } from './sim/save';
+import { fastForward, step, type AwaySummary } from './sim/sim';
+import {
+  TOWNHALL_X, TOWNHALL_Y, buildingAt, centreOf, cropStage, harvestCrop, newGame, placeBuilding,
+  placementError, plantCrop, plantError, removeBuilding,
+  type Building, type GameState, type PlaceError,
+} from './sim/state';
+import { DEFAULT_SETTINGS, Hud, type Settings, type Sharpness, type Tool } from './ui/hud';
+
+const SAVE_KEY = 'meadowmere.save.v1';
+const SETTINGS_KEY = 'meadowmere.settings.v1';
+const PIXEL_RATIO: Record<Sharpness, number> = { full: 3, balanced: 2, saver: 1.5 };
+const STRESS_WALKERS = 500;
+
+const PLACE_MESSAGES: Record<PlaceError, string> = {
+  bounds: 'That is off the edge of the map',
+  water: 'You cannot build on water',
+  occupied: 'Something is in the way',
+  coins: 'Not enough coins',
+  level: 'Not unlocked yet',
+};
+
+type Stroke =
+  | { type: 'build'; kind: BuildingKind; origin: { x: number; y: number }; last: string; placed: number; warned: boolean }
+  | { type: 'seed'; crop: CropKind; count: number; warned: boolean }
+  | { type: 'harvest'; count: number };
+
+function readJson(key: string): unknown {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeJson(key: string, value: unknown): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Storage can be full or blocked (private browsing); the game still plays.
+  }
+}
+
+class Game {
+  state: GameState;
+  private tool: Tool = { type: 'none' };
+  private selected: Building | null = null;
+  private stroke: Stroke | null = null;
+  private audio = createAudio();
+  private hud: Hud;
+  private controls: Controls;
+  private settings: Settings;
+
+  private lastFrame = performance.now();
+  private accumulator = 0;
+  private clock = 0;
+  private lastHud = 0;
+  private lastSave = performance.now();
+  private hiddenAt = 0;
+
+  private frames: number[] = [];
+  private perfSince = performance.now();
+
+  constructor(private canvas: HTMLCanvasElement, readonly renderer: GameRenderer) {
+    this.settings = { ...DEFAULT_SETTINGS, ...(readJson(SETTINGS_KEY) as Partial<Settings> | null) };
+
+    let away: AwaySummary | null = null;
+    const saved = readJson(SAVE_KEY) as { savedAt?: number } | null;
+    const loaded = deserialize(saved);
+    if (loaded) {
+      this.state = loaded;
+      away = fastForward(loaded, (Date.now() - (saved?.savedAt ?? Date.now())) / 1000);
+    } else {
+      this.state = newGame((Math.random() * 0x7fffffff) | 0);
+    }
+
+    this.hud = new Hud({
+      setTool: (tool) => this.setTool(tool),
+      select: (b) => this.select(b),
+      harvest: (id) => this.harvest(this.state.byId.get(id) ?? null),
+      plant: (id, crop) => {
+        if (this.plant(this.state.byId.get(id) ?? null, crop, 0)) this.setTool({ type: 'seed', crop });
+      },
+      remove: (id) => this.remove(this.state.byId.get(id) ?? null),
+      settings: (settings) => this.applySettings(settings),
+      stress: (on) => setStressWalkers(this.state, on ? STRESS_WALKERS : 0),
+      reset: () => this.reset(),
+      click: () => {
+        this.audio.unlock();
+        this.audio.play('tap');
+      },
+    }, this.settings, import.meta.env.BASE_URL);
+
+    this.controls = new Controls(canvas, renderer, {
+      press: () => this.audio.unlock(),
+      strokeStart: (p) => this.strokeStart(p),
+      strokeMove: (p) => this.strokeMove(p),
+      strokeEnd: (p, cancelled) => this.strokeEnd(p, cancelled),
+      tap: (p) => this.tap(p),
+      hover: (p) => this.hover(p),
+    });
+
+    this.applySettings(this.settings);
+    this.centreOnTown();
+    this.resize();
+    window.addEventListener('resize', () => this.resize());
+    window.visualViewport?.addEventListener('resize', () => this.resize());
+
+    document.addEventListener('visibilitychange', () => this.onVisibility());
+    window.addEventListener('pagehide', () => this.save());
+    canvas.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+      this.save();
+    });
+    // The graphics memory was taken away (common after a long time in the
+    // background on iOS). Reloading from the save is the reliable way back.
+    canvas.addEventListener('webglcontextrestored', () => location.reload());
+
+    this.hud.update(this.state);
+    this.hud.loaded();
+    if (away && away.seconds > 120) this.hud.showWelcomeBack(away);
+    requestAnimationFrame(this.frame);
+  }
+
+  // ---- Settings, saving, lifecycle ----------------------------------------
+
+  private applySettings(settings: Settings): void {
+    this.settings = settings;
+    this.audio.setMuted(!settings.sound);
+    this.renderer.setQuality({ shadows: settings.shadows, maxPixelRatio: PIXEL_RATIO[settings.sharpness] });
+    writeJson(SETTINGS_KEY, settings);
+  }
+
+  private resize(): void {
+    this.renderer.resize(this.canvas.clientWidth, this.canvas.clientHeight);
+  }
+
+  private centreOnTown(): void {
+    const view = this.renderer.view;
+    view.x = TOWNHALL_X + 1.5;
+    view.z = TOWNHALL_Y + 1.5;
+    view.span = window.innerWidth < window.innerHeight ? 12 : 16;
+    this.renderer.applyView();
+  }
+
+  save(): void {
+    writeJson(SAVE_KEY, serialize(this.state, Date.now()));
+    this.lastSave = performance.now();
+  }
+
+  private reset(): void {
+    this.state = newGame((Math.random() * 0x7fffffff) | 0);
+    this.stroke = null;
+    this.setTool({ type: 'none' });
+    this.select(null);
+    this.centreOnTown();
+    this.save();
+    this.hud.update(this.state);
+    this.hud.toast('A fresh valley. Build a cottage to begin.', 'info');
+  }
+
+  private onVisibility(): void {
+    if (document.hidden) {
+      this.save();
+      this.hiddenAt = Date.now();
+      return;
+    }
+    const away = this.hiddenAt ? (Date.now() - this.hiddenAt) / 1000 : 0;
+    if (away > 3) {
+      const summary = fastForward(this.state, away);
+      if (away > 120) this.hud.showWelcomeBack(summary);
+    }
+    this.lastFrame = performance.now();
+    this.accumulator = 0;
+  }
+
+  /** Shows the "update ready" button; accepting saves and switches versions. */
+  offerUpdate(accept: () => void): void {
+    this.hud.offerUpdate(() => {
+      this.save();
+      accept();
+    });
+  }
+
+  /** Runs the village forward at once. Used by automated checks. */
+  advance(seconds: number): void {
+    for (let t = 0; t < seconds; t += TICK) step(this.state, TICK);
+  }
+
+  // ---- Tools and selection --------------------------------------------------
+
+  private setTool(tool: Tool): void {
+    this.tool = tool;
+    this.stroke = null;
+    this.renderer.setGhost(null);
+    this.renderer.setGridVisible(tool.type !== 'none');
+    this.hud.setTool(tool);
+    if (tool.type !== 'none' && this.selected) this.select(null);
+  }
+
+  private select(building: Building | null): void {
+    if (building && this.tool.type !== 'none') this.setTool({ type: 'none' });
+    this.selected = building;
+    this.renderer.setSelection(building);
+    this.hud.select(building);
+  }
+
+  // ---- Actions ---------------------------------------------------------------
+
+  private float(x: number, y: number, height: number, text: string): void {
+    const s = this.renderer.groundToScreen(x, y, height);
+    this.hud.floater(s.x, s.y, text);
+  }
+
+  private anchor(kind: BuildingKind, p: Point, origin?: { x: number; y: number }): { x: number; y: number } {
+    const def = BUILDINGS[kind];
+    let x = Math.round(p.gx - def.w / 2);
+    let y = Math.round(p.gy - def.h / 2);
+    if (origin) {
+      // While dragging, keep new pieces lined up with the first one.
+      x = origin.x + Math.round((x - origin.x) / def.w) * def.w;
+      y = origin.y + Math.round((y - origin.y) / def.h) * def.h;
+    }
+    return { x, y };
+  }
+
+  private refuse(error: PlaceError, kind: BuildingKind): void {
+    const message = error === 'level' ? `${BUILDINGS[kind].name} unlocks at level ${BUILDINGS[kind].level}` : PLACE_MESSAGES[error];
+    this.hud.toast(message, 'bad');
+    this.audio.play('error');
+  }
+
+  /** Tries to build; returns the reason when it cannot. */
+  private build(kind: BuildingKind, x: number, y: number, run: number): PlaceError | null {
+    const error = placementError(this.state, kind, x, y);
+    if (error) return error;
+    const built = placeBuilding(this.state, kind, x, y)!;
+    const def = BUILDINGS[kind];
+    this.audio.play('place', { pitch: 1 + Math.min(run, 8) * 0.04 });
+    if (def.cost >= 50) {
+      const c = centreOf(built);
+      this.float(c.x, c.y, 1.4, `−${def.cost} 🪙`);
+    }
+    return null;
+  }
+
+  private harvest(b: Building | null, run = 0): boolean {
+    const result = b ? harvestCrop(this.state, b.id) : null;
+    if (!b || !result) return false;
+    const c = centreOf(b);
+    this.float(c.x, c.y, 0.9, `+${result.food} 🍞  +${result.coins} 🪙`);
+    this.audio.play('harvest', { pitch: 1 + Math.min(run, 10) * 0.06 });
+    return true;
+  }
+
+  private plant(b: Building | null, crop: CropKind, run: number): boolean {
+    const error = plantError(this.state, b, crop);
+    if (error || !b) {
+      if (error === 'coins') {
+        this.hud.toast(`Not enough coins for ${CROPS[crop].name.toLowerCase()}`, 'bad');
+        this.audio.play('error');
+      }
+      return false;
+    }
+    plantCrop(this.state, b.id, crop);
+    this.audio.play('plant', { pitch: 1 + Math.min(run, 10) * 0.05 });
+    return true;
+  }
+
+  private remove(b: Building | null): void {
+    if (!b) return;
+    const c = centreOf(b);
+    const refund = removeBuilding(this.state, b.id);
+    if (refund === null) {
+      this.hud.toast(`The ${BUILDINGS[b.kind].name.toLowerCase()} stays where it is`, 'info');
+      return;
+    }
+    this.audio.play('remove');
+    if (refund > 0) this.float(c.x, c.y, 0.8, `+${refund} 🪙`);
+    if (this.selected === b) this.select(null);
+  }
+
+  // ---- Touch handling ---------------------------------------------------------
+
+  private ghost(kind: BuildingKind, at: { x: number; y: number }): void {
+    this.renderer.setGhost({ kind, x: at.x, y: at.y, valid: placementError(this.state, kind, at.x, at.y) === null });
+  }
+
+  private strokeStart(p: Point): boolean {
+    const under = buildingAt(this.state, Math.floor(p.gx), Math.floor(p.gy));
+    const tool = this.tool;
+
+    if (tool.type === 'build') {
+      const origin = this.anchor(tool.kind, p);
+      this.stroke = { type: 'build', kind: tool.kind, origin, last: '', placed: 0, warned: false };
+      if (BUILDINGS[tool.kind].paint) this.paint(p);
+      else this.ghost(tool.kind, origin);
+      return true;
+    }
+    if (tool.type === 'seed' && under?.kind === 'field' && !under.crop) {
+      this.stroke = { type: 'seed', crop: tool.crop, count: 0, warned: false };
+      this.sow(under);
+      return true;
+    }
+    if (tool.type === 'none' && under?.kind === 'field' && cropStage(this.state, under) === 3) {
+      this.stroke = { type: 'harvest', count: 0 };
+      if (this.harvest(under, 0)) this.stroke.count++;
+      return true;
+    }
+    return false;
+  }
+
+  /** Places paintable pieces (paths, fields, trees) under a dragging finger. */
+  private paint(p: Point): void {
+    const stroke = this.stroke;
+    if (stroke?.type !== 'build') return;
+    const at = this.anchor(stroke.kind, p, stroke.origin);
+    const key = `${at.x},${at.y}`;
+    if (key !== stroke.last) {
+      stroke.last = key;
+      const error = this.build(stroke.kind, at.x, at.y, stroke.placed);
+      if (!error) stroke.placed++;
+      // Only complain about the first tap, or once when the coins run out.
+      else if (!stroke.warned && (error === 'coins' || error === 'level' || stroke.placed === 0)) {
+        stroke.warned = true;
+        this.refuse(error, stroke.kind);
+      }
+    }
+    this.ghost(stroke.kind, at);
+  }
+
+  private sow(field: Building | null): void {
+    const stroke = this.stroke;
+    if (stroke?.type !== 'seed' || !field || field.kind !== 'field' || field.crop) return;
+    if (plantError(this.state, field, stroke.crop) === 'coins') {
+      if (!stroke.warned) this.plant(field, stroke.crop, 0);
+      stroke.warned = true;
+      return;
+    }
+    if (this.plant(field, stroke.crop, stroke.count)) stroke.count++;
+  }
+
+  private strokeMove(p: Point): void {
+    const stroke = this.stroke;
+    if (!stroke) return;
+    if (stroke.type === 'build') {
+      if (BUILDINGS[stroke.kind].paint) this.paint(p);
+      else this.ghost(stroke.kind, this.anchor(stroke.kind, p));
+      return;
+    }
+    const under = buildingAt(this.state, Math.floor(p.gx), Math.floor(p.gy));
+    if (stroke.type === 'seed') this.sow(under);
+    else if (under?.kind === 'field' && this.harvest(under, stroke.count)) stroke.count++;
+  }
+
+  private strokeEnd(p: Point, cancelled: boolean): void {
+    const stroke = this.stroke;
+    this.stroke = null;
+    this.renderer.setGhost(null);
+    if (!stroke || cancelled || stroke.type !== 'build' || BUILDINGS[stroke.kind].paint) return;
+    const at = this.anchor(stroke.kind, p);
+    const error = this.build(stroke.kind, at.x, at.y, 0);
+    if (error) this.refuse(error, stroke.kind);
+  }
+
+  private tap(p: Point): void {
+    const under = buildingAt(this.state, Math.floor(p.gx), Math.floor(p.gy));
+    if (this.tool.type === 'remove') {
+      if (!under) return;
+      // Cheap things go at once; anything costly or lived-in asks first.
+      if (BUILDINGS[under.kind].cost <= 30 && under.residents === 0 && !under.crop) this.remove(under);
+      else this.select(under);
+      return;
+    }
+    if (!under || BUILDINGS[under.kind].flat) {
+      if (this.tool.type === 'none') this.select(null);
+      return;
+    }
+    if (this.tool.type === 'seed' && under.kind !== 'field') return;
+    this.select(under);
+  }
+
+  private hover(p: Point | null): void {
+    if (this.stroke) return;
+    if (p && this.tool.type === 'build') this.ghost(this.tool.kind, this.anchor(this.tool.kind, p));
+    else this.renderer.setGhost(null);
+  }
+
+  // ---- Frame -------------------------------------------------------------------
+
+  private handleEvents(): void {
+    const events = this.state.events;
+    if (events.length === 0) return;
+    for (const event of events) {
+      switch (event.type) {
+        case 'levelup': {
+          const unlocked = [
+            ...Object.values(BUILDINGS).filter((d) => d.level === event.level).map((d) => d.name),
+            ...Object.values(CROPS).filter((d) => d.level === event.level).map((d) => d.name),
+          ];
+          this.hud.toast(`⭐ Level ${event.level}!${unlocked.length ? ` New: ${unlocked.join(', ')}` : ''}`, 'good');
+          this.audio.play('levelup');
+          break;
+        }
+        case 'quest':
+          this.hud.toast(`🎯 Done: ${event.text}  +${event.reward} 🪙`, 'good');
+          this.audio.play('quest');
+          break;
+        case 'movein':
+        case 'leave': {
+          const home = this.state.byId.get(event.building);
+          if (!home) break;
+          const c = centreOf(home);
+          this.float(c.x, c.y, 1.6, event.type === 'movein' ? '👋' : '😢');
+          if (event.type === 'movein') this.audio.play('movein', { volume: 0.7 });
+          break;
+        }
+      }
+    }
+    events.length = 0;
+  }
+
+  private meter(now: number, raw: number): void {
+    this.frames.push(raw);
+    const elapsed = now - this.perfSince;
+    if (elapsed < 500) return;
+    const count = this.frames.length;
+    const sorted = [...this.frames].sort((a, b) => a - b);
+    const median = sorted[count >> 1] ?? 0;
+    const worst = sorted[count - 1] ?? 0;
+    const r = this.renderer;
+    this.hud.setPerf(
+      `${((count * 1000) / elapsed).toFixed(0)} fps   ${median.toFixed(1)} ms (worst ${worst.toFixed(0)})\n`
+      + `${r.drawCalls} draws   ${(r.triangles / 1000).toFixed(0)}k tris   ${r.visibleCitizens} walking\n`
+      + `${Math.round(this.canvas.clientWidth * r.pixelRatio)}×${Math.round(this.canvas.clientHeight * r.pixelRatio)} @${r.pixelRatio}x`,
+    );
+    this.frames.length = 0;
+    this.perfSince = now;
+  }
+
+  private frame = (now: number): void => {
+    requestAnimationFrame(this.frame);
+    const raw = now - this.lastFrame;
+    this.lastFrame = now;
+    const dt = Math.min(0.1, raw / 1000);
+
+    this.accumulator += dt;
+    let steps = 0;
+    while (this.accumulator >= TICK && steps < 4) {
+      step(this.state, TICK);
+      this.accumulator -= TICK;
+      steps++;
+    }
+    if (this.accumulator >= TICK) this.accumulator = 0;
+    this.handleEvents();
+    if (this.selected && !this.state.byId.has(this.selected.id)) this.select(null);
+
+    this.controls.update(dt);
+    this.clock += dt;
+    this.renderer.render(this.state, this.accumulator / TICK, this.clock, dt);
+
+    if (this.settings.perf) this.meter(now, raw);
+    if (now - this.lastHud > 120) {
+      this.lastHud = now;
+      this.hud.update(this.state);
+    }
+    if (now - this.lastSave > 10000) this.save();
+  };
+}
+
+/** Registers offline support and offers a reload when a new version has downloaded. */
+function registerServiceWorker(game: Game): void {
+  if (!import.meta.env.PROD || !('serviceWorker' in navigator) || !window.isSecureContext) return;
+  const sw = navigator.serviceWorker;
+  // Only an update should reload the page, not the very first install.
+  const updating = !!sw.controller;
+  sw.addEventListener('controllerchange', () => {
+    if (updating) location.reload();
+  });
+  sw.register('./sw.js').then((registration) => {
+    const offer = (worker: ServiceWorker | null): void => {
+      if (!worker || !sw.controller) return;
+      game.offerUpdate(() => worker.postMessage('skip-waiting'));
+    };
+    offer(registration.waiting);
+    registration.addEventListener('updatefound', () => {
+      const worker = registration.installing;
+      worker?.addEventListener('statechange', () => {
+        if (worker.state === 'installed') offer(worker);
+      });
+    });
+  }).catch(() => undefined);
+}
+
+async function boot(): Promise<void> {
+  const canvas = document.getElementById('game') as HTMLCanvasElement;
+  const fill = document.getElementById('loading-fill');
+  const text = document.getElementById('loading-text');
+  try {
+    const models = new ModelLibrary();
+    await models.load(import.meta.env.BASE_URL, (done, total) => {
+      if (fill) fill.style.width = `${Math.round((done / total) * 100)}%`;
+    });
+    const renderer = new GameRenderer(canvas, models);
+    const game = new Game(canvas, renderer);
+    (window as unknown as { meadowmere: Game }).meadowmere = game;
+    void navigator.storage?.persist?.();
+    registerServiceWorker(game);
+  } catch (error) {
+    if (text) text.textContent = 'This device could not start the game (3D graphics unavailable).';
+    throw error;
+  }
+}
+
+void boot();

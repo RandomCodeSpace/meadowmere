@@ -1,0 +1,549 @@
+// The on-screen interface: stats, goal, build and seed palettes, the panel for
+// a selected building, toasts, and the settings sheets. Plain DOM over the canvas.
+
+import {
+  BUILDINGS, CATEGORIES, CROPS, CROP_ORDER, MAX_LEVEL, MOVE_IN_HAPPINESS, LEAVE_HAPPINESS, NEED_INFO, NEED_ORDER,
+  NEED_WEIGHTS, REFUND, type BuildingKind, type Category, type CropKind, type NeedKind,
+} from '../sim/defs';
+import { currentQuest } from '../sim/quests';
+import type { AwaySummary } from '../sim/sim';
+import { cropProgress, cropStage, xpForLevel, type Building, type GameState, type Needs } from '../sim/state';
+
+export type Tool =
+  | { type: 'none' }
+  | { type: 'build'; kind: BuildingKind }
+  | { type: 'seed'; crop: CropKind }
+  | { type: 'remove' };
+
+export type Sharpness = 'full' | 'balanced' | 'saver';
+
+export interface Settings {
+  sound: boolean;
+  perf: boolean;
+  shadows: boolean;
+  sharpness: Sharpness;
+}
+
+export const DEFAULT_SETTINGS: Settings = { sound: true, perf: true, shadows: true, sharpness: 'full' };
+
+export interface HudHandlers {
+  setTool(tool: Tool): void;
+  select(building: Building | null): void;
+  harvest(id: number): void;
+  plant(id: number, crop: CropKind): void;
+  remove(id: number): void;
+  settings(settings: Settings): void;
+  /** Turns the 500-walker performance test on or off. */
+  stress(on: boolean): void;
+  reset(): void;
+  /** Any interface press, for the click sound. */
+  click(): void;
+}
+
+const $ = <T extends HTMLElement>(selector: string): T => document.querySelector(selector) as T;
+
+const lastText = new WeakMap<Element, string>();
+function setText(el: Element, text: string): void {
+  if (lastText.get(el) === text) return;
+  lastText.set(el, text);
+  el.textContent = text;
+}
+
+function setHtml(el: Element, html: string): void {
+  if (lastText.get(el) === html) return;
+  lastText.set(el, html);
+  el.innerHTML = html;
+}
+
+const number = (n: number): string => Math.floor(n).toLocaleString('en-US');
+/** Short form for the narrow top bar: 12,345 becomes 12.3k. */
+const compact = (n: number): string => (n >= 10000 ? `${(Math.floor(n / 100) / 10).toFixed(1)}k` : number(n));
+
+export function formatTime(seconds: number): string {
+  const s = Math.max(0, Math.ceil(seconds));
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return s % 60 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${s / 60}m`;
+  return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
+}
+
+export function moodEmoji(happiness: number): string {
+  return happiness >= 80 ? '😄' : happiness >= 60 ? '🙂' : happiness >= 40 ? '😐' : happiness >= 25 ? '🙁' : '😠';
+}
+
+/** The need dragging a home's happiness down the most, or null when all are met. */
+export function worstNeed(needs: Needs): NeedKind | null {
+  let worst: NeedKind | null = null;
+  let gap = 0.5;
+  for (const need of NEED_ORDER) {
+    const missing = NEED_WEIGHTS[need] * (1 - needs[need]);
+    if (missing > gap) {
+      gap = missing;
+      worst = need;
+    }
+  }
+  return worst;
+}
+
+export class Hud {
+  private coins = $('#stat-coins');
+  private food = $('#stat-food');
+  private pop = $('#stat-pop');
+  private happy = $('#stat-happy');
+  private levelBadge = $('#level-badge');
+  private xpFill = $('#xp-fill');
+  private quest = $('#quest');
+  private perf = $('#perf');
+  private toasts = $('#toasts');
+  private floaters = $('#floaters');
+  private panel = $('#panel');
+  private palette = $('#palette');
+  private tabs = $('#tabs');
+  private cards = $('#cards');
+  private toolbar = $('#toolbar');
+  private sheet = $('#sheet');
+  private sheetCard = $('#sheet-card');
+
+  private tool: Tool = { type: 'none' };
+  private category: Category = 'homes';
+  private lastKind: Partial<Record<Category, BuildingKind>> = {};
+  private lastCrop: CropKind = 'wheat';
+  private selected: Building | null = null;
+  private panelKey = '';
+  private paletteKey = '';
+  private removeArmed = 0;
+  private lastCoins = 0;
+  private state: GameState | null = null;
+  private stressOn = false;
+  private openSheetKind: 'settings' | 'happiness' | 'other' | null = null;
+
+  constructor(private handlers: HudHandlers, private settings: Settings, private baseUrl: string) {
+    this.toolbar.addEventListener('click', (e) => {
+      const button = (e.target as Element).closest<HTMLElement>('[data-tool]');
+      if (!button) return;
+      handlers.click();
+      const type = button.dataset.tool as Tool['type'];
+      if (this.tool.type === type) handlers.setTool({ type: 'none' });
+      else if (type === 'build') handlers.setTool({ type: 'build', kind: this.kindFor(this.category) });
+      else if (type === 'seed') handlers.setTool({ type: 'seed', crop: this.lastCrop });
+      else handlers.setTool({ type: 'remove' });
+    });
+
+    this.tabs.addEventListener('click', (e) => {
+      const tab = (e.target as Element).closest<HTMLElement>('[data-category]');
+      if (!tab) return;
+      handlers.click();
+      this.category = tab.dataset.category as Category;
+      handlers.setTool({ type: 'build', kind: this.kindFor(this.category) });
+    });
+
+    this.cards.addEventListener('click', (e) => {
+      const card = (e.target as Element).closest<HTMLElement>('.card');
+      if (!card || !this.state) return;
+      handlers.click();
+      if (card.classList.contains('locked')) {
+        this.toast(`Unlocks at level ${card.dataset.level}`, 'info');
+        return;
+      }
+      if (card.dataset.kind) handlers.setTool({ type: 'build', kind: card.dataset.kind as BuildingKind });
+      else if (card.dataset.crop) handlers.setTool({ type: 'seed', crop: card.dataset.crop as CropKind });
+    });
+
+    this.panel.addEventListener('click', (e) => this.onPanelClick(e));
+    this.happy.addEventListener('click', () => {
+      handlers.click();
+      this.showHappiness();
+    });
+    $('#btn-settings').addEventListener('click', () => {
+      handlers.click();
+      this.showSettings();
+    });
+    this.sheet.addEventListener('click', (e) => this.onSheetClick(e));
+    this.perf.hidden = !settings.perf;
+  }
+
+  private kindFor(category: Category): BuildingKind {
+    const remembered = this.lastKind[category];
+    if (remembered) return remembered;
+    const first = this.kindsIn(category)[0]!;
+    return first;
+  }
+
+  private kindsIn(category: Category): BuildingKind[] {
+    return (Object.keys(BUILDINGS) as BuildingKind[])
+      .filter((kind) => BUILDINGS[kind].category === category)
+      .sort((a, b) => BUILDINGS[a].level - BUILDINGS[b].level);
+  }
+
+  // ---- Per-frame-ish refresh ------------------------------------------------
+
+  update(state: GameState): void {
+    this.state = state;
+    const coins = Math.floor(state.coins);
+    setText(this.coins.querySelector('b')!, compact(coins));
+    if (coins >= this.lastCoins + 5) this.bump(this.coins);
+    this.lastCoins = coins;
+
+    setHtml(this.food.querySelector('b')!, `${number(state.food)}<small>/${state.storage}</small>`);
+    this.food.classList.toggle('low', state.population > 0 && state.food < state.population * 3);
+    setHtml(this.pop.querySelector('b')!, `${state.population}<small>/${state.housing}</small>`);
+    setText(this.happy.querySelector('.ico')!, moodEmoji(state.happiness));
+    setText(this.happy.querySelector('b')!, `${Math.round(state.happiness)}%`);
+
+    setText(this.levelBadge, String(state.level));
+    const from = xpForLevel(state.level);
+    const to = state.level >= MAX_LEVEL ? from : xpForLevel(state.level + 1);
+    const fill = to > from ? Math.min(1, (state.xp - from) / (to - from)) : 1;
+    this.xpFill.style.width = `${Math.round(fill * 100)}%`;
+
+    const quest = currentQuest(state);
+    this.quest.hidden = !quest;
+    if (quest) {
+      setHtml(this.quest, `🎯 ${quest.quest.text} <em>${quest.current}/${quest.target} · +${quest.quest.reward}🪙</em>`);
+    }
+
+    this.refreshPalette(state);
+    this.refreshPanel(state);
+    if (this.openSheetKind === 'happiness') this.sheetCard.innerHTML = this.happinessHtml(state);
+  }
+
+  private bump(el: HTMLElement): void {
+    el.classList.remove('bump');
+    void el.offsetWidth;
+    el.classList.add('bump');
+  }
+
+  setPerf(text: string): void {
+    setText(this.perf, text);
+  }
+
+  // ---- Tools and palette -----------------------------------------------------
+
+  setTool(tool: Tool): void {
+    this.tool = tool;
+    if (tool.type === 'build') {
+      this.category = BUILDINGS[tool.kind].category ?? this.category;
+      this.lastKind[this.category] = tool.kind;
+    } else if (tool.type === 'seed') {
+      this.lastCrop = tool.crop;
+    }
+    for (const button of this.toolbar.querySelectorAll<HTMLElement>('[data-tool]')) {
+      button.classList.toggle('active', button.dataset.tool === tool.type);
+    }
+    this.paletteKey = '';
+    if (this.state) this.refreshPalette(this.state);
+  }
+
+  private refreshPalette(state: GameState): void {
+    const tool = this.tool;
+    this.palette.hidden = tool.type === 'none';
+    if (tool.type === 'none') return;
+
+    const key = `${tool.type}|${tool.type === 'build' ? `${this.category}|${tool.kind}` : tool.type === 'seed' ? tool.crop : ''}|${state.level}`;
+    if (key !== this.paletteKey) {
+      this.paletteKey = key;
+      this.tabs.innerHTML = tool.type === 'build'
+        ? CATEGORIES.map((c) => `<button data-category="${c.id}" class="${c.id === this.category ? 'active' : ''}">${c.emoji} ${c.name}</button>`).join('')
+        : '';
+      let html = '';
+      let hint = '';
+      if (tool.type === 'build') {
+        for (const kind of this.kindsIn(this.category)) {
+          const def = BUILDINGS[kind];
+          const locked = state.level < def.level;
+          const picture = def.flat
+            ? `<span class="glyph">${def.emoji}</span>`
+            : `<img src="${this.baseUrl}thumbs/${kind}.png" alt="" draggable="false">`;
+          html += `<button class="card${kind === tool.kind ? ' active' : ''}${locked ? ' locked' : ''}" data-kind="${kind}" data-level="${def.level}" data-cost="${def.cost}">`
+            + `${picture}${def.name}<span class="cost">🪙 ${def.cost}</span>${locked ? `<span class="lock">Lv ${def.level}</span>` : ''}</button>`;
+        }
+        const def = BUILDINGS[tool.kind];
+        hint = `${def.desc} ${def.paint ? 'Drag to place several.' : 'Press, slide into place, and let go.'}`;
+      } else if (tool.type === 'seed') {
+        for (const crop of CROP_ORDER) {
+          const def = CROPS[crop];
+          const locked = state.level < def.level;
+          html += `<button class="card${crop === tool.crop ? ' active' : ''}${locked ? ' locked' : ''}" data-crop="${crop}" data-level="${def.level}" data-cost="${def.cost}">`
+            + `<img src="${this.baseUrl}thumbs/${crop}_ripe.png" alt="" draggable="false">${def.name}`
+            + `<span class="cost">🪙 ${def.cost} · ${formatTime(def.growTime)}</span>${locked ? `<span class="lock">Lv ${def.level}</span>` : ''}</button>`;
+        }
+        const def = CROPS[tool.crop];
+        hint = `Tap or sweep across empty fields. ${def.name}: +${def.food} 🍞 and +${def.coins} 🪙 per field.`;
+      } else {
+        hint = `Tap something to clear it. You get ${Math.round(REFUND * 100)}% of its cost back.`;
+      }
+      this.cards.innerHTML = html;
+      this.cards.hidden = html === '';
+      let hintEl = this.palette.querySelector('.hint');
+      if (!hintEl) {
+        hintEl = document.createElement('div');
+        hintEl.className = 'hint';
+        this.palette.append(hintEl);
+      }
+      hintEl.textContent = hint;
+      this.cards.querySelector('.card.active')?.scrollIntoView({ block: 'nearest', inline: 'center' });
+    }
+    for (const card of this.cards.querySelectorAll<HTMLElement>('.card')) {
+      card.classList.toggle('poor', state.coins < Number(card.dataset.cost));
+    }
+  }
+
+  // ---- Selected building panel ------------------------------------------------
+
+  select(building: Building | null): void {
+    this.selected = building;
+    this.panelKey = '';
+    this.removeArmed = 0;
+    if (this.state) this.refreshPanel(this.state);
+  }
+
+  private refreshPanel(state: GameState): void {
+    const b = this.selected;
+    this.panel.hidden = !b;
+    if (!b) return;
+    const def = BUILDINGS[b.kind];
+    const stage = b.kind === 'field' ? cropStage(state, b) : 0;
+    const armed = this.removeArmed > performance.now();
+    const key = `${b.id}|${b.crop?.kind ?? ''}|${stage === 3 ? 'ripe' : stage ? 'growing' : ''}|${state.level}|${armed}`;
+
+    if (key !== this.panelKey) {
+      this.panelKey = key;
+      let body = '';
+      let actions = '';
+      if (def.housing) {
+        body = `<div class="facts"><span class="fact" data-dyn="residents"></span><span class="fact" data-dyn="mood"></span></div>`
+          + `<div class="needs">${NEED_ORDER.map((need) => `<span>${NEED_INFO[need].emoji} ${NEED_INFO[need].name}</span>`
+            + `<div class="bar green"><i data-dyn="need-${need}"></i></div><span class="state" data-dyn="state-${need}"></span>`).join('')}`
+          + `<span class="tip" data-dyn="tip"></span></div>`;
+      } else if (b.kind === 'field') {
+        if (!b.crop) {
+          body = '<p>Nothing planted. Pick a seed:</p>';
+          actions = CROP_ORDER.filter((crop) => state.level >= CROPS[crop].level).map((crop) => {
+            const c = CROPS[crop];
+            return `<button class="btn" data-act="plant" data-crop="${crop}">${c.emoji} ${c.name} · 🪙${c.cost}</button>`;
+          }).join('');
+        } else if (stage === 3) {
+          const c = CROPS[b.crop.kind];
+          body = `<p>${c.emoji} ${c.name} are ready to harvest.</p>`;
+          actions = `<button class="btn" data-act="harvest">Harvest +${c.food} 🍞 +${c.coins} 🪙</button>`;
+        } else {
+          const c = CROPS[b.crop.kind];
+          body = `<p>${c.emoji} ${c.name} growing. <span data-dyn="left"></span></p><div class="bar green" style="margin-bottom:10px"><i data-dyn="growth"></i></div>`;
+        }
+      } else {
+        const facts: string[] = [];
+        if (def.jobs) facts.push(`🔨 Work for ${def.jobs}`);
+        if (def.waterRadius) facts.push(`💧 Water within ${def.waterRadius} tiles`);
+        if (def.marketRadius) facts.push(`🛒 Shopping within ${def.marketRadius} tiles`);
+        if (def.storage) facts.push(`🍞 +${def.storage} storage`);
+        if (def.harvestBonus) facts.push(`🌾 +${Math.round(def.harvestBonus * 100)}% harvests`);
+        if (def.beauty) facts.push(`🌳 Comfort +${def.beauty} within ${def.beautyRadius} tiles`);
+        body = `<p>${def.desc}</p>${facts.length ? `<div class="facts">${facts.map((f) => `<span class="fact">${f}</span>`).join('')}</div>` : ''}`;
+      }
+      if (def.removable !== false) {
+        const refund = Math.floor(def.cost * REFUND);
+        actions += armed
+          ? `<button class="btn danger" data-act="remove-confirm">Tap again to clear</button>`
+          : `<button class="btn plain" data-act="remove">🧹 Clear${refund ? ` (+${refund} 🪙)` : ''}</button>`;
+      }
+      const title = b.kind === 'field' && b.crop ? `${CROPS[b.crop.kind].name} field` : def.name;
+      this.panel.innerHTML = `<button class="close" data-act="close" aria-label="Close">✕</button><h2>${title}</h2>${body}<div class="actions">${actions}</div>`;
+    }
+
+    // Values that change every moment are written into the existing elements,
+    // so buttons are never replaced under the player's finger.
+    const dyn = (name: string): HTMLElement | null => this.panel.querySelector(`[data-dyn="${name}"]`);
+    if (def.housing) {
+      setText(dyn('residents')!, `👥 ${b.residents}/${def.housing}`);
+      setText(dyn('mood')!, `${moodEmoji(b.happiness)} ${Math.round(b.happiness)}% happy`);
+      for (const need of NEED_ORDER) {
+        const value = b.needs[need];
+        dyn(`need-${need}`)!.style.width = `${Math.round(value * 100)}%`;
+        setText(dyn(`state-${need}`)!, value >= 0.995 ? '✓' : `${Math.round(value * 100)}%`);
+      }
+      const worst = worstNeed(b.needs);
+      setText(dyn('tip')!, worst ? `Needs ${NEED_INFO[worst].name.toLowerCase()}: ${NEED_INFO[worst].hint}` : '');
+    } else if (b.crop && stage !== 3) {
+      const growth = cropProgress(state, b);
+      dyn('growth')!.style.width = `${Math.round(growth * 100)}%`;
+      setText(dyn('left')!, `${formatTime(CROPS[b.crop.kind].growTime * (1 - growth))} left`);
+    }
+  }
+
+  private onPanelClick(e: Event): void {
+    const target = (e.target as Element).closest<HTMLElement>('[data-act]');
+    const b = this.selected;
+    if (!target || !b) return;
+    this.handlers.click();
+    switch (target.dataset.act) {
+      case 'close': this.handlers.select(null); break;
+      case 'harvest': this.handlers.harvest(b.id); break;
+      case 'plant': this.handlers.plant(b.id, target.dataset.crop as CropKind); break;
+      case 'remove':
+        // Cheap things go at once; anything costly asks for a second tap.
+        if (BUILDINGS[b.kind].cost <= 30 && b.residents === 0) this.handlers.remove(b.id);
+        else {
+          this.removeArmed = performance.now() + 3000;
+          this.panelKey = '';
+        }
+        break;
+      case 'remove-confirm': this.handlers.remove(b.id); break;
+    }
+  }
+
+  // ---- Toasts and floating rewards ---------------------------------------------
+
+  toast(text: string, kind: 'good' | 'bad' | 'info' = 'info'): void {
+    const el = document.createElement('div');
+    el.className = `toast ${kind}`;
+    el.textContent = text;
+    this.toasts.append(el);
+    while (this.toasts.children.length > 2) this.toasts.firstElementChild!.remove();
+    setTimeout(() => el.remove(), 3100);
+  }
+
+  floater(x: number, y: number, text: string): void {
+    if (this.floaters.children.length > 40) return;
+    const el = document.createElement('span');
+    el.className = 'floater';
+    el.textContent = text;
+    el.style.left = `${Math.round(x)}px`;
+    el.style.top = `${Math.round(y)}px`;
+    el.addEventListener('animationend', () => el.remove());
+    this.floaters.append(el);
+  }
+
+  // ---- Sheets --------------------------------------------------------------------
+
+  private openSheet(html: string, kind: 'settings' | 'happiness' | 'other'): void {
+    this.openSheetKind = kind;
+    this.sheetCard.innerHTML = html;
+    this.sheet.hidden = false;
+  }
+
+  closeSheet(): void {
+    this.openSheetKind = null;
+    this.sheet.hidden = true;
+  }
+
+  private settingsHtml(): string {
+    const s = this.settings;
+    const toggle = (key: keyof Settings, title: string, note: string): string =>
+      `<div class="row"><span>${title}<small>${note}</small></span><button class="switch${s[key] ? ' on' : ''}" data-act="toggle" data-key="${key}" aria-label="${title}"></button></div>`;
+    const sharp: [Sharpness, string][] = [['full', 'Full'], ['balanced', 'Balanced'], ['saver', 'Saver']];
+    return `<button class="close" data-act="close" aria-label="Close">✕</button><h2>Settings</h2>`
+      + toggle('sound', 'Sound', 'Follows the iPhone silent switch')
+      + toggle('shadows', 'Shadows', 'Turn off if the game feels slow')
+      + `<div class="row"><span>Sharpness<small>Lower saves battery</small></span><div class="segments">${sharp.map(([value, label]) =>
+        `<button data-act="sharp" data-value="${value}" class="${s.sharpness === value ? 'active' : ''}">${label}</button>`).join('')}</div></div>`
+      + toggle('perf', 'Frame-rate meter', 'Shows frames per second on screen')
+      + `<div class="row"><span>Crowd test<small>Adds 500 wandering villagers to test speed</small></span><button class="switch${this.stressOn ? ' on' : ''}" data-act="stress" aria-label="Crowd test"></button></div>`
+      + `<div class="row"><span>Frame-rate test page<small>Measures what this phone really gives a web game</small></span><a class="link" href="${this.baseUrl}probe.html">Open</a></div>`
+      + `<div class="row"><span>Start over<small>Erases this village for good</small></span><button class="btn danger" data-act="reset">Erase</button></div>`;
+  }
+
+  showSettings(): void {
+    this.openSheet(this.settingsHtml(), 'settings');
+  }
+
+  private happinessHtml(state: GameState): string {
+    const average: Needs = { food: 0, water: 0, jobs: 0, market: 0, beauty: 0 };
+    let homes = 0;
+    for (const b of state.buildings) {
+      if (!BUILDINGS[b.kind].housing) continue;
+      homes++;
+      for (const need of NEED_ORDER) average[need] += b.needs[need];
+    }
+    if (homes === 0) {
+      return `<button class="close" data-act="close" aria-label="Close">✕</button><h2>Happiness</h2>`
+        + `<p>No homes yet. Build a cottage and villagers will move in once it is a nice place to live.</p>`;
+    }
+    for (const need of NEED_ORDER) average[need] /= homes;
+    const worst = worstNeed(average);
+    const rows = NEED_ORDER.map((need) => `<span>${NEED_INFO[need].emoji} ${NEED_INFO[need].name}</span>`
+      + `<div class="bar green"><i style="width:${Math.round(average[need] * 100)}%"></i></div>`
+      + `<span class="state">${Math.round(average[need] * 100)}%</span>`).join('');
+    return `<button class="close" data-act="close" aria-label="Close">✕</button>`
+      + `<h2>${moodEmoji(state.happiness)} Happiness ${Math.round(state.happiness)}%</h2>`
+      + `<p>How well your ${homes} home${homes === 1 ? ' is' : 's are'} looked after, on average.</p>`
+      + `<div class="needs">${rows}</div>`
+      + (worst ? `<p><b>Best next step:</b> ${NEED_INFO[worst].hint}</p>` : '<p>Everyone has what they need.</p>')
+      + `<p>Villagers move into homes above ${MOVE_IN_HAPPINESS}% and start leaving below ${LEAVE_HAPPINESS}%. Happier villagers also pay more in taxes.</p>`;
+  }
+
+  showHappiness(): void {
+    if (this.state) this.openSheet(this.happinessHtml(this.state), 'happiness');
+  }
+
+  showWelcomeBack(summary: AwaySummary): void {
+    const lines: string[] = [];
+    if (summary.coins > 0) lines.push(`🪙 +${number(summary.coins)} coins in taxes`);
+    if (summary.ripe > 0) lines.push(`🌾 ${summary.ripe} field${summary.ripe === 1 ? ' is' : 's are'} ready to harvest`);
+    if (summary.villagers > 0) lines.push(`👋 ${summary.villagers} new villager${summary.villagers === 1 ? '' : 's'} moved in`);
+    if (summary.villagers < 0) lines.push(`😢 ${-summary.villagers} villager${summary.villagers === -1 ? '' : 's'} moved away`);
+    if (lines.length === 0) lines.push('All quiet. Nothing changed.');
+    this.openSheet(`<h2>Welcome back</h2><p>While you were away (${formatTime(summary.seconds)}):</p>`
+      + `<div class="summary">${lines.map((l) => `<div>${l}</div>`).join('')}</div>`
+      + `<div class="sheet-actions"><button class="btn" data-act="close">Back to the village</button></div>`, 'other');
+  }
+
+  private onSheetClick(e: Event): void {
+    const el = e.target as Element;
+    if (el === this.sheet) {
+      this.closeSheet();
+      return;
+    }
+    const target = el.closest<HTMLElement>('[data-act]');
+    if (!target) return;
+    this.handlers.click();
+    switch (target.dataset.act) {
+      case 'close':
+        this.closeSheet();
+        return;
+      case 'toggle': {
+        const key = target.dataset.key as 'sound' | 'perf' | 'shadows';
+        this.settings[key] = !this.settings[key];
+        break;
+      }
+      case 'sharp':
+        this.settings.sharpness = target.dataset.value as Sharpness;
+        break;
+      case 'stress':
+        this.stressOn = !this.stressOn;
+        this.handlers.stress(this.stressOn);
+        break;
+      case 'reset':
+        this.openSheet(`<h2>Erase this village?</h2><p>Every building, villager and coin will be gone. This cannot be undone.</p>`
+          + `<div class="sheet-actions"><button class="btn danger" data-act="reset-confirm">Yes, erase it</button>`
+          + `<button class="btn plain" data-act="close">Keep my village</button></div>`, 'other');
+        return;
+      case 'reset-confirm':
+        this.closeSheet();
+        this.handlers.reset();
+        return;
+    }
+    this.perf.hidden = !this.settings.perf;
+    this.handlers.settings(this.settings);
+    this.sheetCard.innerHTML = this.settingsHtml();
+  }
+
+  /** Shows a button offering to switch to a freshly downloaded version. */
+  offerUpdate(accept: () => void): void {
+    if (document.getElementById('update')) return;
+    const button = document.createElement('button');
+    button.id = 'update';
+    button.textContent = '✨ New version ready. Tap to update';
+    button.addEventListener('click', () => {
+      button.textContent = 'Updating…';
+      accept();
+    }, { once: true });
+    $('#progress').append(button);
+  }
+
+  /** Fades out the loading screen. */
+  loaded(): void {
+    const loading = document.getElementById('loading');
+    if (!loading) return;
+    loading.classList.add('done');
+    setTimeout(() => loading.remove(), 400);
+  }
+}

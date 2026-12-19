@@ -36,6 +36,8 @@ body {
   -webkit-user-select: none;
   user-select: none;
   -webkit-touch-callout: none;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
   touch-action: none;
 }
 
@@ -92,21 +94,24 @@ button {
 .stats {
   display: flex;
   flex: 1;
-  gap: 5px;
+  gap: 3px;
   min-width: 0;
+  /* Sized so four stats and the settings button fit a 375 px wide phone. */
+  font-size: clamp(12.5px, 3.3vw, 15px);
 }
 
 .stat {
   display: flex;
+  flex: none;
   align-items: center;
-  gap: 4px;
-  min-width: 0;
-  height: 34px;
-  padding: 0 9px 0 6px;
+  gap: 3px;
+  height: 32px;
+  padding: 0 7px 0 4px;
   background: var(--cream);
   border: 2px solid var(--wood);
-  border-radius: 17px;
+  border-radius: 16px;
   box-shadow: var(--shadow);
+  font-size: inherit;
   font-weight: 800;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -115,13 +120,16 @@ button {
 
 .stat b {
   font-weight: 800;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .stat small {
+  font-size: 0.8em;
   font-weight: 700;
   color: var(--ink-soft);
+}
+
+.stat .ico {
+  font-size: 1.1em;
 }
 
 .stat.low b {
@@ -143,13 +151,13 @@ button {
 
 .round {
   flex: none;
-  width: 38px;
-  height: 38px;
+  width: 34px;
+  height: 34px;
   border-radius: 50%;
   background: var(--cream);
   border: 2px solid var(--wood);
   box-shadow: var(--shadow);
-  font-size: 18px;
+  font-size: 16px;
   pointer-events: auto;
 }
 
@@ -229,6 +237,18 @@ button {
   animation: bump 0.35s ease-out;
 }
 
+#update {
+  padding: 7px 12px;
+  border-radius: 14px;
+  background: var(--green);
+  border: 2px solid var(--green-dark);
+  box-shadow: var(--shadow);
+  color: #fff;
+  font-weight: 800;
+  font-size: 13.5px;
+  pointer-events: auto;
+}
+
 #perf {
   padding: 3px 7px;
   border-radius: 6px;
@@ -241,21 +261,20 @@ button {
 /* ---- Toasts and floating rewards ---------------------------------------- */
 
 #toasts {
-  position: absolute;
-  top: calc(var(--safe-top) + 122px);
-  left: 0;
-  right: 0;
+  align-self: center;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 6px;
-  padding: 0 14px;
+  max-width: 100%;
+  padding: 0 6px;
 }
 
 .toast {
   max-width: 100%;
-  padding: 8px 14px;
-  border-radius: 16px;
+  padding: 6px 12px;
+  border-radius: 14px;
+  font-size: 13.5px;
   background: var(--cream);
   border: 2px solid var(--wood);
   box-shadow: var(--shadow);
@@ -776,16 +795,6 @@ a.link {
   margin: 0;
   font-weight: 700;
   color: var(--ink-soft);
-}
-
-@media (max-width: 380px) {
-  .stat {
-    padding: 0 7px 0 4px;
-    font-size: 13.5px;
-  }
-  .ico {
-    font-size: 15px;
-  }
 }
 
 @media (min-width: 700px) {
