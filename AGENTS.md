@@ -8,6 +8,11 @@ on the device and saves to local storage.
 
 - `pnpm install` once, then `pnpm dev` (local server), `pnpm test` (simulation tests),
   `pnpm build` (type-check + production build into `dist/`), `pnpm preview` (serve `dist/`).
+- `pnpm test:e2e` plays the production build in Playwright's WebKit with an iPhone profile
+  (build, plant, harvest, reload, offline start) and fails on any console error. Run
+  `pnpm exec playwright install webkit` once per machine. It serves on port 4174.
+- GitHub Actions (`.github/workflows/ci.yml`) runs the tests, the build and the browser tests on
+  every pull request and on pushes to `main`. Nothing is deployed.
 - Models: `/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python art/build_buildings.py`
   (or `art/build_nature.py`). Blender is installed on the MacBook only.
 
@@ -15,27 +20,36 @@ on the device and saves to local storage.
 
 - `src/sim/` — the game rules. Pure TypeScript: no DOM, no three.js, deterministic, fixed 0.1 s step.
   Everything here is covered by `tests/`. Add a test with every rule change.
-- `src/render/` — three.js only. Reads the game state, never changes it.
+- `src/render/` — three.js only. Reads the game state, never changes it. `renderer.ts` draws the
+  village; `effects.ts` the pond surface and particles; `ground.ts` grass colours, tufts and
+  flowers; `animals.ts` the animals in their pens; `instances.ts` and `models.ts` the models.
 - `src/input/` — touch and mouse gestures.
 - `src/ui/` — the DOM interface drawn over the canvas.
 - `src/main.ts` — wires the above together: game loop, saving, tools.
 - `art/` — Blender Python that generates every model. `art/common.py` holds the conventions
   (1 unit = 1 tile, front faces -Y, flat colours only). Outputs land in `public/models` and `public/thumbs`.
 - `public/probe.html` — standalone page that measures the real frame rate on a phone.
+- `tests/sim.test.ts` — the rules. `tests/e2e/` — the browser play tests.
 
 ## Rules for every agent, on every machine
 
 - **Commits are signed and carry no co-author line.** No `Co-Authored-By`, no "generated with"
   footers. If this machine cannot produce a signature GitHub verifies, say so instead of pushing.
 - **Work on a branch and open a pull request** unless you were told to commit to `main`.
+  Rebase onto `origin/main` before opening it. Check a pull request shows as merged before
+  deleting its branch, and never delete a branch you did not create.
 - **Target is iPhone Safari at 60 fps, 120 where the phone allows.** Keep per-frame work free of
   allocations, keep draw calls low (one instanced draw per model), and do not add dependencies
   without a clear need.
 - **The simulation stays independent of rendering.** If a feature needs both, put the rule in
   `src/sim/` and the picture in `src/render/`.
 - **Original art only.** Do not copy the look, names or characters of existing games.
-- **Verify before reporting.** Run `pnpm test` and `pnpm build`; say plainly what you could not check
-  (nobody but the owner can test on the real iPhone).
+- **Verify before reporting.** Run `pnpm test`, `pnpm build` and `pnpm test:e2e`; for anything
+  visible, look at it running in the WebKit iPhone profile (`window.meadowmere` is the running
+  game, `window.meadowmere.advance(seconds)` runs the village forward). Say plainly what you
+  could not check (nobody but the owner can test on the real iPhone).
+- **Numbers live in `src/sim/defs.ts`.** Costs, times, yields and levels are tuned there by the
+  balance bot; do not scatter them through the code.
 
 ## How the owner wants work distributed
 
@@ -43,3 +57,8 @@ Development is spread across three machines (MacBook, AMIT-PC, a Linux cloud box
 models (Claude Fable and Opus, GPT Astra, Gemini Neon and Helium), by expertise and availability,
 to balance load. Blender art has gone to Astra on the MacBook. Remote machines work from this
 repository: clone, branch, push, pull request.
+
+All three machines push signed commits that GitHub verifies. One difference: the MacBook's
+GitHub sign-in cannot push commits that create or change files under `.github/workflows/`;
+make those changes from AMIT-PC or the cloud box. Playwright's WebKit is on the MacBook and
+AMIT-PC; the cloud box has Chromium only.
