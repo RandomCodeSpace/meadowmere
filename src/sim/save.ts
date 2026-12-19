@@ -1,0 +1,84 @@
+// Turning the game state into a small JSON object and back.
+
+import { BUILDINGS, CROPS, type BuildingKind, type CropKind } from './defs';
+import { spawnCitizen } from './citizens';
+import { recompute } from './sim';
+import { emptyState, insertBuilding, type GameState, type Stats } from './state';
+
+export const SAVE_VERSION = 1;
+
+/** [id, kind, x, y, residents, happiness, crop kind or 0, planted-at time] */
+type SavedBuilding = [number, BuildingKind, number, number, number, number, CropKind | 0, number];
+
+export interface SaveData {
+  v: number;
+  seed: number;
+  rng: number;
+  time: number;
+  coins: number;
+  food: number;
+  xp: number;
+  level: number;
+  nextId: number;
+  quest: number;
+  stats: Stats;
+  /** Wall-clock time of the save in milliseconds, for catching up later. */
+  savedAt: number;
+  b: SavedBuilding[];
+}
+
+export function serialize(state: GameState, now: number): SaveData {
+  return {
+    v: SAVE_VERSION,
+    seed: state.seed,
+    rng: state.rng,
+    time: state.time,
+    coins: state.coins,
+    food: state.food,
+    xp: state.xp,
+    level: state.level,
+    nextId: state.nextId,
+    quest: state.quest,
+    stats: { ...state.stats },
+    savedAt: now,
+    b: state.buildings.map((b) => [
+      b.id, b.kind, b.x, b.y, b.residents, Math.round(b.happiness),
+      b.crop ? b.crop.kind : 0, b.crop ? b.crop.plantedAt : 0,
+    ]),
+  };
+}
+
+/** Rebuilds a game from saved data, or returns null if the data is not usable. */
+export function deserialize(data: unknown): GameState | null {
+  if (typeof data !== 'object' || data === null) return null;
+  const d = data as Partial<SaveData>;
+  if (d.v !== SAVE_VERSION || !Array.isArray(d.b) || typeof d.seed !== 'number') return null;
+
+  const state = emptyState(d.seed);
+  state.rng = d.rng ?? d.seed;
+  state.time = d.time ?? 0;
+  state.coins = d.coins ?? 0;
+  state.food = d.food ?? 0;
+  state.xp = d.xp ?? 0;
+  state.level = d.level ?? 1;
+  state.quest = d.quest ?? 0;
+  state.stats = { planted: 0, harvested: 0, built: 0, ...d.stats };
+
+  let maxId = 0;
+  for (const entry of d.b) {
+    const [id, kind, x, y, residents, happiness, cropKind, plantedAt] = entry;
+    if (!(kind in BUILDINGS)) continue;
+    const b = insertBuilding(state, kind, x, y, id);
+    b.residents = residents;
+    b.happiness = happiness;
+    if (cropKind && cropKind in CROPS) b.crop = { kind: cropKind, plantedAt };
+    maxId = Math.max(maxId, id);
+  }
+  state.nextId = Math.max(d.nextId ?? 1, maxId + 1);
+
+  for (const b of state.buildings) {
+    for (let i = 0; i < b.residents; i++) spawnCitizen(state, b);
+  }
+  recompute(state);
+  return state;
+}

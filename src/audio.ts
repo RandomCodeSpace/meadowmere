@@ -1,0 +1,356 @@
+// Procedural sound effects for a cozy village/farm builder.
+// Everything is synthesized with the Web Audio API; no audio files.
+// Nothing runs at import time: call createAudio(), then unlock() from a user gesture.
+
+export type Sfx =
+  | 'tap'      // UI button press
+  | 'place'    // a building set down on the map
+  | 'plant'    // seeds sown in a field
+  | 'harvest'  // a ripe crop collected
+  | 'coin'     // coins earned
+  | 'remove'   // a building cleared away
+  | 'error'    // action refused (not enough coins, blocked tile)
+  | 'movein'   // a new villager arrives
+  | 'quest'    // a goal completed
+  | 'levelup'; // the player reaches a new level
+
+export interface GameAudio {
+  /** Call from a user gesture (first pointerdown). Creates/resumes the AudioContext. Safe to call repeatedly. */
+  unlock(): void;
+  play(name: Sfx, opts?: { pitch?: number; volume?: number }): void;
+  setMuted(muted: boolean): void;
+  isMuted(): boolean;
+}
+
+// ---- Tuning knobs ----------------------------------------------------------
+
+const MIN_GAP_MS = 35;        // per-sound flood control
+const MAX_VOICES = 12;        // simultaneous play() calls; the oldest is faded out beyond this
+const MASTER_LEVEL = 0.8;
+const LOOKAHEAD = 0.01;       // seconds between scheduling and sounding
+const RESUME_GRACE_MS = 400;  // allow scheduling briefly while a resume() is pending
+const SILENT = 0.0001;        // exponential ramps cannot reach 0
+
+// Note frequencies (Hz)
+const C5 = 523.25, E5 = 659.25, G5 = 783.99, A5 = 880;
+const B5 = 987.77, C6 = 1046.5, E6 = 1318.51, G6 = 1567.98;
+
+// ---- Narrow types for Safari specifics -------------------------------------
+
+type AudioContextCtor = new () => AudioContext;
+interface LegacyAudioWindow { webkitAudioContext?: AudioContextCtor }
+interface AudioSessionNavigator { audioSession?: { type: string } }
+
+// ---- Voices and synthesis helpers ------------------------------------------
+
+/** One play() call: its own output gain plus every source node it started. */
+interface Voice {
+  ctx: AudioContext;
+  out: GainNode;
+  noise: AudioBuffer;
+  t0: number;     // context time the sound starts
+  pitch: number;  // frequency multiplier; durations scale by 1/pitch
+  live: number;   // sources that have not ended yet
+  sources: AudioScheduledSourceNode[];
+  onDone: (v: Voice) => void;
+}
+
+interface ToneSpec {
+  freq: number;           // Hz at pitch 1
+  dur: number;            // seconds at pitch 1 (attack + decay)
+  at?: number;            // start offset, seconds at pitch 1
+  type?: OscillatorType;  // default 'sine'
+  gain?: number;          // peak level, default 0.3
+  attack?: number;        // seconds, default 0.004
+  glide?: number;         // end-frequency multiplier (pitch bend over dur)
+  partial?: number;       // overtone ratio: ~4 marimba, ~3 kalimba-ish
+  partialGain?: number;   // overtone level relative to gain, default 0.15
+}
+
+interface NoiseSpec {
+  freq: number;           // filter frequency at pitch 1
+  dur: number;
+  at?: number;
+  filter?: BiquadFilterType; // default 'bandpass'
+  q?: number;
+  gain?: number;          // default 0.2
+  attack?: number;        // default 0.005
+  sweep?: number;         // end filter-frequency multiplier
+}
+
+function track(v: Voice, src: AudioScheduledSourceNode, chain: AudioNode[]): void {
+  v.live++;
+  v.sources.push(src);
+  src.onended = () => {
+    src.onended = null;
+    src.disconnect();
+    for (const n of chain) n.disconnect();
+    if (--v.live === 0) v.onDone(v);
+  };
+}
+
+/** Attack/decay envelope gain feeding the voice output. */
+function envelope(v: Voice, t: number, dur: number, peak: number, attack: number): GainNode {
+  const env = v.ctx.createGain();
+  const atk = Math.min(attack, dur * 0.5);
+  env.gain.setValueAtTime(SILENT, t);
+  env.gain.linearRampToValueAtTime(Math.max(peak, SILENT), t + atk);
+  env.gain.exponentialRampToValueAtTime(SILENT, t + dur);
+  env.connect(v.out);
+  return env;
+}
+
+function osc(v: Voice, type: OscillatorType, freq: number, t: number, dur: number,
+  peak: number, attack: number, glide?: number): void {
+  const nyquistSafe = v.ctx.sampleRate * 0.45;
+  const f = Math.min(freq, nyquistSafe);
+  const env = envelope(v, t, dur, peak, attack);
+  const o = v.ctx.createOscillator();
+  o.type = type;
+  o.frequency.setValueAtTime(f, t);
+  if (glide) o.frequency.exponentialRampToValueAtTime(Math.min(f * glide, nyquistSafe), t + dur);
+  o.connect(env);
+  track(v, o, [env]);
+  o.start(t);
+  o.stop(t + dur + 0.02);
+}
+
+/** Enveloped tone, optionally with a fast-decaying overtone for a wooden/plucked colour. */
+function tone(v: Voice, s: ToneSpec): void {
+  const k = 1 / v.pitch;
+  const t = v.t0 + (s.at ?? 0) * k;
+  const dur = s.dur * k;
+  const f = s.freq * v.pitch;
+  const gain = s.gain ?? 0.3;
+  const attack = s.attack ?? 0.004;
+  osc(v, s.type ?? 'sine', f, t, dur, gain, attack, s.glide);
+  if (s.partial) {
+    osc(v, 'sine', f * s.partial, t, dur * 0.35, gain * (s.partialGain ?? 0.15), 0.002, s.glide);
+  }
+}
+
+/** Filtered burst from the shared noise buffer (rustles, puffs, thud bodies). */
+function noise(v: Voice, s: NoiseSpec): void {
+  const { ctx } = v;
+  const k = 1 / v.pitch;
+  const t = v.t0 + (s.at ?? 0) * k;
+  const dur = s.dur * k;
+  const maxF = ctx.sampleRate * 0.45;
+  const f = Math.min(s.freq * v.pitch, maxF);
+  const env = envelope(v, t, dur, s.gain ?? 0.2, s.attack ?? 0.005);
+  const filt = ctx.createBiquadFilter();
+  filt.type = s.filter ?? 'bandpass';
+  filt.Q.value = s.q ?? 1;
+  filt.frequency.setValueAtTime(f, t);
+  if (s.sweep) filt.frequency.exponentialRampToValueAtTime(Math.min(f * s.sweep, maxF), t + dur);
+  filt.connect(env);
+  const src = ctx.createBufferSource();
+  src.buffer = v.noise;
+  src.connect(filt);
+  track(v, src, [filt, env]);
+  const offset = Math.random() * Math.max(0, v.noise.duration - dur - 0.05);
+  src.start(t, offset);
+  src.stop(t + dur + 0.02);
+}
+
+// ---- Recipes: one short function per sound ---------------------------------
+
+const RECIPES: Record<Sfx, (v: Voice) => void> = {
+  tap: (v) => tone(v, { freq: A5, dur: 0.07, gain: 0.3, partial: 4, partialGain: 0.12 }),
+  place: (v) => {
+    tone(v, { freq: 170, glide: 0.55, dur: 0.18, type: 'triangle', gain: 0.55, attack: 0.003 });
+    tone(v, { freq: 392, dur: 0.08, gain: 0.16, partial: 3.9, partialGain: 0.1 });
+    noise(v, { freq: 700, filter: 'lowpass', dur: 0.07, gain: 0.22 });
+  },
+  plant: (v) => {
+    tone(v, { freq: 520, glide: 1.6, dur: 0.06, gain: 0.26 });
+    tone(v, { freq: 640, glide: 1.6, dur: 0.07, at: 0.05, gain: 0.22 });
+    noise(v, { freq: 2200, q: 0.8, dur: 0.1, gain: 0.1, sweep: 0.7 });
+  },
+  harvest: (v) => {
+    noise(v, { freq: 3200, q: 1.2, dur: 0.13, gain: 0.28, sweep: 0.55, attack: 0.012 });
+    tone(v, { freq: G5, dur: 0.18, at: 0.02, gain: 0.26, partial: 3, partialGain: 0.15 });
+  },
+  coin: (v) => {
+    tone(v, { freq: B5, dur: 0.12, gain: 0.24, partial: 4, partialGain: 0.1 });
+    tone(v, { freq: E6, dur: 0.18, at: 0.06, gain: 0.24, partial: 4, partialGain: 0.1 });
+  },
+  remove: (v) => {
+    tone(v, { freq: 420, glide: 0.45, dur: 0.15, type: 'triangle', gain: 0.32 });
+    noise(v, { freq: 1400, filter: 'lowpass', dur: 0.16, gain: 0.22, sweep: 0.35 });
+  },
+  error: (v) => {
+    tone(v, { freq: 200, glide: 0.7, dur: 0.1, type: 'triangle', gain: 0.45, attack: 0.003 });
+    tone(v, { freq: 170, glide: 0.7, dur: 0.13, at: 0.13, type: 'triangle', gain: 0.45, attack: 0.003 });
+  },
+  movein: (v) => {
+    noise(v, { freq: 900, filter: 'lowpass', dur: 0.04, gain: 0.12 });
+    tone(v, { freq: E5, dur: 0.14, at: 0.02, gain: 0.26, partial: 4, partialGain: 0.12 });
+    tone(v, { freq: A5, dur: 0.17, at: 0.09, gain: 0.26, partial: 4, partialGain: 0.12 });
+  },
+  quest: (v) => {
+    const notes = [C5, E5, G5, C6];
+    notes.forEach((freq, i) => {
+      const last = i === notes.length - 1;
+      tone(v, { freq, at: i * 0.065, dur: last ? 0.2 : 0.14, gain: 0.24, partial: 4, partialGain: 0.12 });
+    });
+  },
+  levelup: (v) => {
+    [C5, E5, G5, C6, E6].forEach((freq, i) => {
+      tone(v, { freq, at: i * 0.075, dur: 0.2, gain: 0.22, partial: 4, partialGain: 0.15 });
+    });
+    const at = 0.38; // closing chord, ends by ~0.88 s
+    tone(v, { freq: C6, at, dur: 0.5, gain: 0.2, partial: 4, partialGain: 0.2 });
+    tone(v, { freq: E6, at: at + 0.01, dur: 0.46, gain: 0.14 });
+    tone(v, { freq: G6, at: at + 0.02, dur: 0.42, gain: 0.12, partial: 2, partialGain: 0.1 });
+    noise(v, { freq: 7000, filter: 'highpass', at, dur: 0.3, gain: 0.035, attack: 0.02 });
+  },
+};
+
+// ---- Engine ------------------------------------------------------------------
+
+const clamp = (x: number | undefined, lo: number, hi: number, dflt: number): number =>
+  typeof x === 'number' && Number.isFinite(x) ? Math.min(hi, Math.max(lo, x)) : dflt;
+
+export function createAudio(): GameAudio {
+  let ctx: AudioContext | null = null;
+  let master: GainNode | null = null;
+  let noiseBuf: AudioBuffer | null = null;
+  let muted = false;
+  let failed = false;
+  let resumeAskedAt = -Infinity;
+  const voices: Voice[] = []; // oldest first
+  const lastPlayed = new Map<Sfx, number>();
+
+  const resume = (): void => {
+    if (!ctx || ctx.state === 'running' || ctx.state === 'closed') return;
+    // Safari can also report 'interrupted' (missing from lib.dom's AudioContextState).
+    resumeAskedAt = performance.now();
+    try { ctx.resume().catch(() => undefined); } catch { /* ignore */ }
+  };
+
+  const onVisible = (): void => { if (document.visibilityState === 'visible') resume(); };
+  // Any later gesture also retries a resume (after calls, Siri, app switches).
+  const onGesture = (): void => { if (ctx && ctx.state !== 'running') resume(); };
+
+  const finish = (v: Voice): void => {
+    v.out.disconnect();
+    v.sources.length = 0;
+    const i = voices.indexOf(v);
+    if (i >= 0) voices.splice(i, 1);
+  };
+
+  const steal = (v: Voice): void => {
+    const i = voices.indexOf(v);
+    if (i >= 0) voices.splice(i, 1);
+    const now = v.ctx.currentTime;
+    const g = v.out.gain;
+    g.cancelScheduledValues(now);
+    g.setValueAtTime(g.value, now);
+    g.linearRampToValueAtTime(0, now + 0.03);
+    for (const s of v.sources) {
+      try { s.stop(now + 0.035); } catch { /* already stopped */ }
+    }
+  };
+
+  function unlock(): void {
+    if (failed) return;
+    try {
+      if (!ctx) {
+        const g = globalThis as typeof globalThis & LegacyAudioWindow;
+        const Ctor: AudioContextCtor | undefined =
+          typeof g.AudioContext === 'function' ? g.AudioContext : g.webkitAudioContext;
+        if (!Ctor) { failed = true; return; }
+
+        // Mix with the player's music and follow the ring/silent switch (Safari 17+).
+        const nav = navigator as Navigator & AudioSessionNavigator;
+        try { if (nav.audioSession) nav.audioSession.type = 'ambient'; } catch { /* ignore */ }
+
+        const c = new Ctor();
+        const comp = c.createDynamicsCompressor();
+        comp.threshold.value = -18;
+        comp.knee.value = 12;
+        comp.ratio.value = 4;
+        comp.attack.value = 0.003;
+        comp.release.value = 0.15;
+        comp.connect(c.destination);
+        const m = c.createGain();
+        m.gain.value = muted ? 0 : MASTER_LEVEL;
+        m.connect(comp);
+
+        // One second of white noise, generated once and shared by every noise burst.
+        const buf = c.createBuffer(1, c.sampleRate, c.sampleRate);
+        const data = buf.getChannelData(0);
+        for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+
+        ctx = c; master = m; noiseBuf = buf;
+        document.addEventListener('visibilitychange', onVisible);
+        addEventListener('pageshow', onVisible);
+        for (const type of ['pointerdown', 'touchend', 'click']) {
+          document.addEventListener(type, onGesture, { capture: true, passive: true });
+        }
+      }
+      // A silent one-sample buffer started inside the gesture fully unlocks older iOS.
+      const kick = ctx.createBufferSource();
+      kick.buffer = ctx.createBuffer(1, 1, ctx.sampleRate);
+      kick.connect(ctx.destination);
+      kick.onended = () => { kick.onended = null; kick.disconnect(); };
+      kick.start(0);
+      resume();
+    } catch {
+      failed = ctx === null;
+    }
+  }
+
+  function play(name: Sfx, opts?: { pitch?: number; volume?: number }): void {
+    if (!ctx || !master || !noiseBuf || muted) return;
+    try {
+      if (ctx.state !== 'running') {
+        resume();
+        // Don't queue sounds on a stalled clock (they would burst out on resume),
+        // except just after a resume request, e.g. the very first unlocking tap.
+        if (performance.now() - resumeAskedAt > RESUME_GRACE_MS) return;
+      }
+      const volume = clamp(opts?.volume, 0, 1, 1);
+      if (volume <= 0) return;
+      const nowMs = performance.now();
+      const last = lastPlayed.get(name);
+      if (last !== undefined && nowMs - last < MIN_GAP_MS) return;
+      lastPlayed.set(name, nowMs);
+
+      while (voices.length >= MAX_VOICES) {
+        const oldest = voices[0];
+        if (!oldest) break;
+        steal(oldest);
+      }
+
+      const out = ctx.createGain();
+      out.gain.value = volume;
+      out.connect(master);
+      const v: Voice = {
+        ctx, out, noise: noiseBuf,
+        t0: ctx.currentTime + LOOKAHEAD,
+        pitch: clamp(opts?.pitch, 0.5, 2, 1),
+        live: 0, sources: [], onDone: finish,
+      };
+      voices.push(v);
+      RECIPES[name](v);
+      if (v.live === 0) finish(v);
+    } catch {
+      /* never let audio break the game */
+    }
+  }
+
+  function setMuted(m: boolean): void {
+    muted = m;
+    if (!ctx || !master) return;
+    try {
+      const g = master.gain;
+      const now = ctx.currentTime;
+      g.cancelScheduledValues(now);
+      g.setTargetAtTime(m ? 0 : MASTER_LEVEL, now, 0.015);
+    } catch { /* ignore */ }
+  }
+
+  return { unlock, play, setMuted, isMuted: () => muted };
+}

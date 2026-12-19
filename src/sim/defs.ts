@@ -1,0 +1,194 @@
+// Static game data: map size, buildings, crops, levels. No logic lives here.
+
+export const MAP_W = 48;
+export const MAP_H = 48;
+
+/** Fixed simulation step in seconds. Rendering interpolates between steps. */
+export const TICK = 0.1;
+
+export const START_COINS = 400;
+export const START_FOOD = 60;
+export const BASE_STORAGE = 150;
+
+/** One villager eats one food every this many seconds. */
+export const EAT_SECONDS = 20;
+/** Coins per villager per second at 100% happiness multiplier 1. */
+export const TAX_RATE = 0.08;
+/** Surplus food beyond storage is sold for this many coins each. */
+export const SURPLUS_PRICE = 0.5;
+/** Fraction of the build cost returned when a building is removed. */
+export const REFUND = 0.5;
+/** Longest time the village keeps running while the game is closed. */
+export const MAX_OFFLINE_SECONDS = 8 * 3600;
+
+export type BuildingKind =
+  | 'townhall' | 'cottage' | 'field' | 'road' | 'well' | 'market' | 'barn'
+  | 'windmill' | 'tavern' | 'fountain' | 'garden'
+  | 'tree_oak' | 'tree_pine' | 'flowerbed' | 'rock';
+
+export type Category = 'homes' | 'farm' | 'services' | 'decor';
+
+export interface BuildingDef {
+  kind: BuildingKind;
+  name: string;
+  desc: string;
+  emoji: string;
+  w: number;
+  h: number;
+  cost: number;
+  /** Player level needed to build it. */
+  level: number;
+  /** Build-menu tab, or null when the player cannot build it. */
+  category: Category | null;
+  xp: number;
+  housing?: number;
+  jobs?: number;
+  storage?: number;
+  waterRadius?: number;
+  marketRadius?: number;
+  /** Beauty points given to every home within `beautyRadius`. */
+  beauty?: number;
+  beautyRadius?: number;
+  /** Extra harvest yield as a fraction (0.25 = +25%). */
+  harvestBonus?: number;
+  /** Can be placed repeatedly by dragging a finger. */
+  paint?: boolean;
+  /** Villagers can walk across it. */
+  walkable?: boolean;
+  removable?: boolean;
+  /** Drawn as part of the ground instead of as a model. */
+  flat?: boolean;
+}
+
+export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
+  townhall: {
+    kind: 'townhall', name: 'Town Hall', emoji: '🏛️', w: 3, h: 3, cost: 0, level: 99,
+    category: null, xp: 0, jobs: 4, beauty: 3, beautyRadius: 7, removable: false,
+    desc: 'The heart of your village. Gives work to 4 villagers.',
+  },
+  cottage: {
+    kind: 'cottage', name: 'Cottage', emoji: '🏡', w: 2, h: 2, cost: 120, level: 1,
+    category: 'homes', xp: 10, housing: 4,
+    desc: 'Home for 4 villagers. They move in when the home is a happy one.',
+  },
+  field: {
+    kind: 'field', name: 'Field', emoji: '🟫', w: 2, h: 2, cost: 30, level: 1,
+    category: 'farm', xp: 3, jobs: 1, paint: true,
+    desc: 'Plant crops here and harvest them for food and coins.',
+  },
+  barn: {
+    kind: 'barn', name: 'Barn', emoji: '🛖', w: 2, h: 2, cost: 300, level: 3,
+    category: 'farm', xp: 25, jobs: 2, storage: 250,
+    desc: 'Stores 250 more food and gives work to 2 villagers.',
+  },
+  windmill: {
+    kind: 'windmill', name: 'Windmill', emoji: '🌬️', w: 2, h: 2, cost: 500, level: 4,
+    category: 'farm', xp: 40, jobs: 3, harvestBonus: 0.25,
+    desc: 'Every harvest gives 25% more food. Work for 3 villagers.',
+  },
+  well: {
+    kind: 'well', name: 'Well', emoji: '💧', w: 1, h: 1, cost: 80, level: 1,
+    category: 'services', xp: 8, waterRadius: 6,
+    desc: 'Fresh water for every home within 6 tiles.',
+  },
+  road: {
+    kind: 'road', name: 'Path', emoji: '🟨', w: 1, h: 1, cost: 4, level: 1,
+    category: 'services', xp: 0, paint: true, walkable: true, flat: true,
+    desc: 'Villagers walk faster on paths.',
+  },
+  market: {
+    kind: 'market', name: 'Market', emoji: '🛒', w: 2, h: 2, cost: 250, level: 2,
+    category: 'services', xp: 20, jobs: 3, marketRadius: 8,
+    desc: 'Shopping for homes within 8 tiles. Work for 3 villagers.',
+  },
+  tavern: {
+    kind: 'tavern', name: 'Tavern', emoji: '🍺', w: 2, h: 2, cost: 600, level: 5,
+    category: 'services', xp: 45, jobs: 3, beauty: 6, beautyRadius: 8,
+    desc: 'A cheerful evening spot. Big comfort boost within 8 tiles.',
+  },
+  tree_oak: {
+    kind: 'tree_oak', name: 'Oak Tree', emoji: '🌳', w: 1, h: 1, cost: 15, level: 1,
+    category: 'decor', xp: 1, beauty: 1, beautyRadius: 3, paint: true,
+    desc: 'A little shade makes nearby homes nicer.',
+  },
+  flowerbed: {
+    kind: 'flowerbed', name: 'Flower Bed', emoji: '🌷', w: 1, h: 1, cost: 20, level: 2,
+    category: 'decor', xp: 2, beauty: 2, beautyRadius: 3, paint: true,
+    desc: 'Bright flowers. Good comfort for the price.',
+  },
+  tree_pine: {
+    kind: 'tree_pine', name: 'Pine Tree', emoji: '🌲', w: 1, h: 1, cost: 15, level: 3,
+    category: 'decor', xp: 1, beauty: 1, beautyRadius: 3, paint: true,
+    desc: 'Evergreen and tidy.',
+  },
+  garden: {
+    kind: 'garden', name: 'Garden', emoji: '🪴', w: 2, h: 2, cost: 200, level: 4,
+    category: 'decor', xp: 18, beauty: 6, beautyRadius: 5,
+    desc: 'A small park. Strong comfort boost within 5 tiles.',
+  },
+  fountain: {
+    kind: 'fountain', name: 'Fountain', emoji: '⛲', w: 1, h: 1, cost: 350, level: 5,
+    category: 'decor', xp: 30, beauty: 5, beautyRadius: 6,
+    desc: 'The pride of the village square.',
+  },
+  rock: {
+    kind: 'rock', name: 'Rocks', emoji: '🪨', w: 1, h: 1, cost: 10, level: 99,
+    category: null, xp: 0,
+    desc: 'Old boulders. Clear them to make room.',
+  },
+};
+
+export const CATEGORIES: { id: Category; name: string; emoji: string }[] = [
+  { id: 'homes', name: 'Homes', emoji: '🏡' },
+  { id: 'farm', name: 'Farm', emoji: '🌾' },
+  { id: 'services', name: 'Village', emoji: '💧' },
+  { id: 'decor', name: 'Decor', emoji: '🌳' },
+];
+
+export type CropKind = 'wheat' | 'carrot' | 'corn' | 'pumpkin';
+
+export interface CropDef {
+  kind: CropKind;
+  name: string;
+  emoji: string;
+  /** Seconds from planting to ripe. */
+  growTime: number;
+  cost: number;
+  food: number;
+  coins: number;
+  xp: number;
+  level: number;
+}
+
+export const CROPS: Record<CropKind, CropDef> = {
+  wheat: { kind: 'wheat', name: 'Wheat', emoji: '🌾', growTime: 30, cost: 4, food: 10, coins: 6, xp: 2, level: 1 },
+  carrot: { kind: 'carrot', name: 'Carrots', emoji: '🥕', growTime: 75, cost: 8, food: 22, coins: 14, xp: 4, level: 2 },
+  corn: { kind: 'corn', name: 'Corn', emoji: '🌽', growTime: 180, cost: 15, food: 50, coins: 34, xp: 8, level: 3 },
+  pumpkin: { kind: 'pumpkin', name: 'Pumpkins', emoji: '🎃', growTime: 420, cost: 30, food: 110, coins: 90, xp: 16, level: 5 },
+};
+
+export const CROP_ORDER: CropKind[] = ['wheat', 'carrot', 'corn', 'pumpkin'];
+
+/** XP needed to reach each level; index 0 is level 1. */
+export const LEVEL_XP = [0, 20, 60, 140, 280, 500, 800, 1200, 1700, 2300];
+export const MAX_LEVEL = LEVEL_XP.length;
+
+/** Share of a home's happiness that each need is worth. Sums to 100. */
+export const NEED_WEIGHTS = { food: 30, water: 20, jobs: 15, market: 15, beauty: 20 } as const;
+export type NeedKind = keyof typeof NEED_WEIGHTS;
+export const NEED_ORDER: NeedKind[] = ['food', 'water', 'jobs', 'market', 'beauty'];
+export const NEED_INFO: Record<NeedKind, { name: string; emoji: string; hint: string }> = {
+  food: { name: 'Food', emoji: '🍞', hint: 'Harvest crops to fill the food store.' },
+  water: { name: 'Water', emoji: '💧', hint: 'Build a well within 6 tiles.' },
+  jobs: { name: 'Work', emoji: '🔨', hint: 'Fields, markets and barns give work.' },
+  market: { name: 'Shopping', emoji: '🛒', hint: 'Build a market within 8 tiles.' },
+  beauty: { name: 'Comfort', emoji: '🌳', hint: 'Plant trees, flowers or a garden nearby.' },
+};
+/** Beauty points a home needs nearby for its comfort need to be fully met. */
+export const BEAUTY_TARGET = 8;
+
+export const MOVE_IN_HAPPINESS = 55;
+export const LEAVE_HAPPINESS = 30;
+
+/** Clothing colours for villagers (sRGB hex). */
+export const TUNIC_COLORS = [0xd9534f, 0x4a90c2, 0x6baa4f, 0xf0c348, 0xa77bd6, 0xe58f3a, 0x4fb3a5, 0xd97aa6];
