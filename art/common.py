@@ -14,8 +14,11 @@ Conventions (the game depends on these, do not change them):
     so the -Y face and the +X face are the two walls the player sees.
   * Materials: plain Principled BSDF base colours only. No textures, no nodes
     beyond the default. Any number of materials per model is fine.
-  * Output: public/models/<name>.glb, public/thumbs/<name>.png (256 px),
+  * Output: art/models/<name>.glb, art/thumbs/<name>.png (256 px),
     art/previews/<name>.png (640 px), art/stats/<name>.json.
+    The game does not load these files directly: the build packs every GLB into
+    one models.bin and ships smaller copies of the thumbnails the menus show
+    (see tools/assets.mjs).
 """
 import json
 import math
@@ -27,8 +30,8 @@ from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-MODELS_DIR = os.path.join(ROOT, "public", "models")
-THUMBS_DIR = os.path.join(ROOT, "public", "thumbs")
+MODELS_DIR = os.path.join(ROOT, "art", "models")
+THUMBS_DIR = os.path.join(ROOT, "art", "thumbs")
 PREVIEW_DIR = os.path.join(ROOT, "art", "previews")
 STATS_DIR = os.path.join(ROOT, "art", "stats")
 

@@ -1,74 +1,37 @@
-// Loads the Blender-made models and turns each into one vertex-coloured
-// geometry, so every model can be drawn with a single shared material.
+// Loads the model pack (see pack.ts) and turns each model into one
+// vertex-coloured geometry, so every model can be drawn with a single shared material.
 
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { BUILDINGS, CROP_ORDER, type BuildingKind } from '../sim/defs';
+import { BUILDINGS } from '../sim/defs';
+import { allModelKeys, decodePack, isGzip } from './pack';
 
-export const EXTRA_MODELS = ['sprout', 'citizen_body', 'citizen_head', 'windmill_blades'] as const;
-
-export function allModelKeys(): string[] {
-  const keys: string[] = [];
-  for (const kind of Object.keys(BUILDINGS) as BuildingKind[]) {
-    if (!BUILDINGS[kind].flat) keys.push(kind);
-  }
-  for (const crop of CROP_ORDER) keys.push(`${crop}_mid`, `${crop}_ripe`);
-  keys.push(...EXTRA_MODELS);
-  // The animals that live in pens.
-  for (const kind of Object.keys(BUILDINGS) as BuildingKind[]) {
-    const animal = BUILDINGS[kind].produce?.animal;
-    if (animal && !keys.includes(animal)) keys.push(animal);
-  }
-  return keys;
-}
-
-const WHITE = new THREE.Color(1, 1, 1);
-
-/** Flattens a loaded scene into one geometry with material colours baked into vertices. */
-function bake(root: THREE.Object3D): THREE.BufferGeometry | null {
-  const parts: THREE.BufferGeometry[] = [];
-  root.updateMatrixWorld(true);
-  root.traverse((obj) => {
-    const mesh = obj as THREE.Mesh;
-    if (!mesh.isMesh) return;
-    let g = mesh.geometry.clone();
-    g.applyMatrix4(mesh.matrixWorld);
-    if (g.index) g = g.toNonIndexed();
-    if (!g.getAttribute('normal')) g.computeVertexNormals();
-
-    const material = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
-    const base = (material as THREE.MeshStandardMaterial | undefined)?.color ?? WHITE;
-    const position = g.getAttribute('position');
-    const normal = g.getAttribute('normal');
-    const existing = g.getAttribute('color');
-    const count = position.count;
-    const positions = new Float32Array(count * 3);
-    const normals = new Float32Array(count * 3);
-    const colors = new Float32Array(count * 3);
-    for (let i = 0; i < count; i++) {
-      positions[i * 3] = position.getX(i);
-      positions[i * 3 + 1] = position.getY(i);
-      positions[i * 3 + 2] = position.getZ(i);
-      normals[i * 3] = normal.getX(i);
-      normals[i * 3 + 1] = normal.getY(i);
-      normals[i * 3 + 2] = normal.getZ(i);
-      colors[i * 3] = base.r * (existing ? existing.getX(i) : 1);
-      colors[i * 3 + 1] = base.g * (existing ? existing.getY(i) : 1);
-      colors[i * 3 + 2] = base.b * (existing ? existing.getZ(i) : 1);
+/** The pack's bytes, unwrapped from gzip when the server did not already do that. */
+async function fetchPack(url: string, onProgress?: (done: number, total: number) => void): Promise<ArrayBuffer> {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`${url}: ${response.status}`);
+  // Count the bytes as they arrive, for the loading bar. The length is only
+  // the file's own when the server did not compress it on the way.
+  const total = response.headers.get('Content-Encoding') ? 0 : Number(response.headers.get('Content-Length')) || 0;
+  let buffer: ArrayBuffer;
+  if (response.body && total > 0 && onProgress) {
+    const bytes = new Uint8Array(total);
+    const reader = response.body.getReader();
+    let done = 0;
+    for (;;) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      if (done + chunk.value.length > total) throw new Error(`${url}: longer than its Content-Length`);
+      bytes.set(chunk.value, done);
+      done += chunk.value.length;
+      onProgress(done, total);
     }
-    const out = new THREE.BufferGeometry();
-    out.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    out.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
-    out.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    parts.push(out);
-  });
-  if (parts.length === 0) return null;
-  const merged = parts.length === 1 ? parts[0]! : mergeGeometries(parts, false);
-  if (!merged) return null;
-  merged.computeBoundingBox();
-  merged.computeBoundingSphere();
-  return merged;
+    buffer = bytes.buffer.slice(0, done);
+  } else {
+    buffer = await response.arrayBuffer();
+  }
+  if (!isGzip(new Uint8Array(buffer))) return buffer;
+  const stream = new Blob([buffer]).stream().pipeThrough(new DecompressionStream('gzip'));
+  return new Response(stream).arrayBuffer();
 }
 
 /** A plain coloured block, used when a model file is missing so the game still runs. */
@@ -105,19 +68,23 @@ export class ModelLibrary {
   }
 
   async load(baseUrl: string, onProgress?: (done: number, total: number) => void): Promise<void> {
-    const loader = new GLTFLoader();
     const keys = allModelKeys();
-    let done = 0;
-    await Promise.all(keys.map(async (key) => {
-      try {
-        const gltf = await loader.loadAsync(`${baseUrl}models/${key}.glb`);
-        const geometry = bake(gltf.scene);
-        if (geometry) this.geometries.set(key, geometry);
-        else this.missing.push(key);
-      } catch {
-        this.missing.push(key);
+    try {
+      for (const model of decodePack(await fetchPack(`${baseUrl}models.bin`, onProgress))) {
+        const geometry = new THREE.BufferGeometry();
+        geometry.setAttribute('position', new THREE.BufferAttribute(model.positions, 3));
+        geometry.setAttribute('normal', new THREE.BufferAttribute(model.normals, 3));
+        geometry.setAttribute('color', new THREE.BufferAttribute(model.colors, 3));
+        geometry.computeBoundingBox();
+        geometry.computeBoundingSphere();
+        this.geometries.set(model.name, geometry);
       }
-      onProgress?.(++done, keys.length);
-    }));
+    } catch (error) {
+      console.warn('Could not load the models; drawing placeholder blocks.', error);
+    }
+    for (const key of keys) {
+      if (!this.geometries.has(key)) this.missing.push(key);
+    }
+    onProgress?.(keys.length, keys.length);
   }
 }

@@ -1,0 +1,206 @@
+// The model pack: every model in one small binary file, made at build time by
+// tools/assets.mjs from the Blender GLBs in art/models. This file only reads it,
+// and uses no three.js so the tests can check it directly.
+//
+// Every model is a plain triangle list (three vertices per triangle), as the
+// renderer draws it. Each vertex is a position, a normal and a colour, and
+// each of the three is stored once per model in a table of distinct values;
+// the vertices only point into those tables. Layout (little-endian), shipped
+// gzipped:
+//
+//   "MMPK", u16 version, u16 model count, u32 byte length of the JSON table,
+//   the JSON table (one PackEntry per model), then per model, in table order:
+//     positions  p entries, x y z each 16 bits spread across the model's box,
+//                stored as the difference from the previous entry
+//     normals    n entries, two 16-bit numbers each (octahedral encoding)
+//     colours    c entries, r g b each one byte, sRGB-encoded so dark tones
+//                keep fine steps (the game works in linear colour)
+//     then three index lists of v entries, pointing into the position, normal
+//     and colour tables
+//   Every 16-bit list is stored as all its low bytes followed by all its high
+//   bytes, and an index is stored as (next unseen entry - index), so a vertex
+//   that brings a new value is 0 and one that reuses a recent value is small.
+//   Both make the bytes repeat, which is what gzip compresses.
+
+// Node runs this file directly in the build tool, so the import names the file in full.
+import { BUILDINGS, CROP_ORDER, type BuildingKind } from '../sim/defs.ts';
+
+export const PACK_MAGIC = 0x4b504d4d; // "MMPK"
+export const PACK_VERSION = 1;
+
+export const EXTRA_MODELS = ['sprout', 'citizen_body', 'citizen_head', 'windmill_blades'] as const;
+
+/** Every model the game draws, and so every model the pack holds. */
+export function allModelKeys(): string[] {
+  const keys: string[] = [];
+  for (const kind of Object.keys(BUILDINGS) as BuildingKind[]) {
+    if (!BUILDINGS[kind].flat) keys.push(kind);
+  }
+  for (const crop of CROP_ORDER) keys.push(`${crop}_mid`, `${crop}_ripe`);
+  keys.push(...EXTRA_MODELS);
+  // The animals that live in pens.
+  for (const kind of Object.keys(BUILDINGS) as BuildingKind[]) {
+    const animal = BUILDINGS[kind].produce?.animal;
+    if (animal && !keys.includes(animal)) keys.push(animal);
+  }
+  return keys;
+}
+
+/**
+ * The pictures the menus show (see src/ui/hud.ts): a card for every kind the
+ * player can build, drawn as a model, and the ripe crop on every seed card.
+ * Only these thumbnails are shipped.
+ */
+export function thumbnailKeys(): string[] {
+  const keys: string[] = [];
+  for (const kind of Object.keys(BUILDINGS) as BuildingKind[]) {
+    if (BUILDINGS[kind].category !== null && !BUILDINGS[kind].flat) keys.push(kind);
+  }
+  for (const crop of CROP_ORDER) keys.push(`${crop}_ripe`);
+  return keys;
+}
+
+export interface PackEntry {
+  /** Model key, as `ModelLibrary.get` takes it. */
+  name: string;
+  /** Vertex count: three per triangle. */
+  v: number;
+  /** Sizes of the position, normal and colour tables. */
+  p: number;
+  n: number;
+  c: number;
+  /** Bounding box the positions are spread across. */
+  min: [number, number, number];
+  max: [number, number, number];
+}
+
+export interface PackedModel {
+  name: string;
+  positions: Float32Array;
+  normals: Float32Array;
+  /** Linear RGB, as the shared material expects. */
+  colors: Float32Array;
+}
+
+let srgbToLinear: Float32Array | null = null;
+
+/** The 256 sRGB byte values, converted to linear. */
+function linearTable(): Float32Array {
+  if (!srgbToLinear) {
+    srgbToLinear = new Float32Array(256);
+    for (let i = 0; i < 256; i++) {
+      const c = i / 255;
+      srgbToLinear[i] = c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    }
+  }
+  return srgbToLinear;
+}
+
+/** True when the bytes start with a gzip header. */
+export function isGzip(bytes: Uint8Array): boolean {
+  return bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b;
+}
+
+/** Turns an octahedral-encoded pair back into a unit vector. */
+export function octDecode(qx: number, qy: number, out: Float32Array, at: number): void {
+  let x = Math.max(-1, qx / 32767);
+  let y = Math.max(-1, qy / 32767);
+  const z = 1 - Math.abs(x) - Math.abs(y);
+  if (z < 0) {
+    const fx = x;
+    x = (1 - Math.abs(y)) * (fx >= 0 ? 1 : -1);
+    y = (1 - Math.abs(fx)) * (y >= 0 ? 1 : -1);
+  }
+  const len = Math.hypot(x, y, z) || 1;
+  out[at] = x / len;
+  out[at + 1] = y / len;
+  out[at + 2] = z / len;
+}
+
+/** Reads an uncompressed pack. Throws if the data is not a pack this code understands. */
+export function decodePack(buffer: ArrayBuffer): PackedModel[] {
+  const bytes = new Uint8Array(buffer);
+  const view = new DataView(buffer);
+  if (bytes.length < 12 || view.getUint32(0, true) !== PACK_MAGIC) throw new Error('Not a model pack');
+  const version = view.getUint16(4, true);
+  if (version !== PACK_VERSION) throw new Error(`Model pack version ${version} is not supported`);
+  const count = view.getUint16(6, true);
+  const tableLength = view.getUint32(8, true);
+  const table = JSON.parse(new TextDecoder().decode(bytes.subarray(12, 12 + tableLength))) as PackEntry[];
+  if (table.length !== count) throw new Error('Model pack table does not match its count');
+
+  let offset = 12 + tableLength;
+  /** The next `n` 16-bit numbers (low bytes, then high bytes). */
+  const u16 = (n: number): Uint16Array => {
+    if (offset + n * 2 > bytes.length) throw new Error('Model pack is cut short');
+    const out = new Uint16Array(n);
+    for (let k = 0; k < n; k++) out[k] = bytes[offset + k]! | (bytes[offset + n + k]! << 8);
+    offset += n * 2;
+    return out;
+  };
+  /** The next index list, resolved to table positions. */
+  const indices = (n: number, size: number): Uint16Array => {
+    const codes = u16(n);
+    let next = 0;
+    for (let k = 0; k < n; k++) {
+      const at = next - codes[k]!;
+      if (at < 0 || at >= size) throw new Error('Model pack index out of range');
+      if (at === next) next++;
+      codes[k] = at;
+    }
+    return codes;
+  };
+
+  const lut = linearTable();
+  const models: PackedModel[] = [];
+  for (const entry of table) {
+    // Position table: 16-bit steps across the box, stored as zigzag differences.
+    const pos = new Float32Array(entry.p * 3);
+    for (let axis = 0; axis < 3; axis++) {
+      const deltas = u16(entry.p);
+      const lo = entry.min[axis]!;
+      const step = (entry.max[axis]! - lo) / 65535;
+      let q = 0;
+      for (let k = 0; k < entry.p; k++) {
+        const z = deltas[k]!;
+        q = (q + ((z >>> 1) ^ -(z & 1))) & 0xffff;
+        pos[k * 3 + axis] = lo + q * step;
+      }
+    }
+    const nor = new Float32Array(entry.n * 3);
+    const ox = u16(entry.n);
+    const oy = u16(entry.n);
+    for (let k = 0; k < entry.n; k++) octDecode((ox[k]! << 16) >> 16, (oy[k]! << 16) >> 16, nor, k * 3);
+    if (offset + entry.c * 3 > bytes.length) throw new Error('Model pack is cut short');
+    const col = new Float32Array(entry.c * 3);
+    for (let channel = 0; channel < 3; channel++) {
+      for (let k = 0; k < entry.c; k++) col[k * 3 + channel] = lut[bytes[offset + k]!]!;
+      offset += entry.c;
+    }
+
+    const pi = indices(entry.v, entry.p);
+    const ni = indices(entry.v, entry.n);
+    const ci = indices(entry.v, entry.c);
+    const positions = new Float32Array(entry.v * 3);
+    const normals = new Float32Array(entry.v * 3);
+    const colors = new Float32Array(entry.v * 3);
+    for (let k = 0; k < entry.v; k++) {
+      const o = k * 3;
+      const a = pi[k]! * 3;
+      const b = ni[k]! * 3;
+      const c = ci[k]! * 3;
+      positions[o] = pos[a]!;
+      positions[o + 1] = pos[a + 1]!;
+      positions[o + 2] = pos[a + 2]!;
+      normals[o] = nor[b]!;
+      normals[o + 1] = nor[b + 1]!;
+      normals[o + 2] = nor[b + 2]!;
+      colors[o] = col[c]!;
+      colors[o + 1] = col[c + 1]!;
+      colors[o + 2] = col[c + 2]!;
+    }
+    models.push({ name: entry.name, positions, normals, colors });
+  }
+  if (offset !== bytes.length) throw new Error('Model pack has unexpected bytes at the end');
+  return models;
+}

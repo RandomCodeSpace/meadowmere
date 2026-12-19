@@ -3,6 +3,7 @@ import { readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import type { Plugin } from 'vite';
 import { defineConfig } from 'vitest/config';
+import { gameAssets } from './tools/assets.mjs';
 
 /**
  * Writes dist/sw.js after the build: a service worker that stores every built
@@ -43,7 +44,8 @@ function offlineServiceWorker(): Plugin {
 export default defineConfig({
   // Relative paths, so the game works from any folder (for example GitHub Pages).
   base: './',
-  plugins: [offlineServiceWorker()],
+  // models.bin and the menu thumbnails are made from art/ on every dev start and build.
+  plugins: [gameAssets(), offlineServiceWorker()],
   build: { target: 'es2022', chunkSizeWarningLimit: 900 },
   server: { host: true },
   preview: { host: true },

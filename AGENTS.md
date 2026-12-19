@@ -15,6 +15,8 @@ on the device and saves to local storage.
   every pull request and on pushes to `main`. Nothing is deployed.
 - Models: `/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python art/build_buildings.py`
   (or `art/build_nature.py`). Blender is installed on the MacBook only.
+- `node tools/assets.mjs <folder>` writes what the build ships from `art/` (the model pack and the
+  menu thumbnails) into a folder, to look at them. `pnpm dev` and `pnpm build` do this themselves.
 
 ## Layout
 
@@ -27,7 +29,12 @@ on the device and saves to local storage.
 - `src/ui/` — the DOM interface drawn over the canvas.
 - `src/main.ts` — wires the above together: game loop, saving, tools.
 - `art/` — Blender Python that generates every model. `art/common.py` holds the conventions
-  (1 unit = 1 tile, front faces -Y, flat colours only). Outputs land in `public/models` and `public/thumbs`.
+  (1 unit = 1 tile, front faces -Y, flat colours only). Outputs land in `art/models` (GLB) and
+  `art/thumbs` (256 px PNG). These are the sources; the game never loads them directly.
+- `tools/assets.mjs` — plain Node, no dependencies, run by a Vite plugin on every `pnpm dev` and
+  `pnpm build`: packs every GLB into one gzipped `models.bin` (read by `src/render/pack.ts`) and
+  ships 192 px copies of only the thumbnails the menus show. Nothing generated is committed, so it
+  cannot fall behind the GLBs, and a machine without Blender builds the game from what is in `art/`.
 - `public/probe.html` — standalone page that measures the real frame rate on a phone.
 - `tests/sim.test.ts` — the rules. `tests/e2e/` — the browser play tests.
 

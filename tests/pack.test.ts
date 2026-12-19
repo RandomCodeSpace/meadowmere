@@ -1,0 +1,142 @@
+// The model pack and the shipped thumbnails, checked against their sources in art/.
+
+import { describe, expect, it } from 'vitest';
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import hudSource from '../src/ui/hud.ts?raw';
+import { allModelKeys, decodePack, isGzip, thumbnailKeys } from '../src/render/pack';
+import {
+  THUMB_SIZE, bakeGlb, buildModelPack, buildThumbnail, decodePng, encodePng, readModel,
+} from '../tools/assets.mjs';
+
+/** What the game did before the pack: GLTFLoader, then this bake (src/render/models.ts at f9f06e9). */
+async function referenceBake(bytes: Uint8Array): Promise<THREE.BufferGeometry | null> {
+  const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+  const root = (await new GLTFLoader().parseAsync(buffer, '')).scene;
+  const parts: THREE.BufferGeometry[] = [];
+  root.updateMatrixWorld(true);
+  root.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    let g = mesh.geometry.clone();
+    g.applyMatrix4(mesh.matrixWorld);
+    if (g.index) g = g.toNonIndexed();
+    if (!g.getAttribute('normal')) g.computeVertexNormals();
+    const material = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+    const base = (material as THREE.MeshStandardMaterial | undefined)?.color ?? new THREE.Color(1, 1, 1);
+    const position = g.getAttribute('position');
+    const normal = g.getAttribute('normal');
+    const existing = g.getAttribute('color');
+    const out = new THREE.BufferGeometry();
+    const n = position.count;
+    const p = new Float32Array(n * 3);
+    const nn = new Float32Array(n * 3);
+    const c = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) {
+      p.set([position.getX(i), position.getY(i), position.getZ(i)], i * 3);
+      nn.set([normal.getX(i), normal.getY(i), normal.getZ(i)], i * 3);
+      c.set([
+        base.r * (existing ? existing.getX(i) : 1),
+        base.g * (existing ? existing.getY(i) : 1),
+        base.b * (existing ? existing.getZ(i) : 1),
+      ], i * 3);
+    }
+    out.setAttribute('position', new THREE.BufferAttribute(p, 3));
+    out.setAttribute('normal', new THREE.BufferAttribute(nn, 3));
+    out.setAttribute('color', new THREE.BufferAttribute(c, 3));
+    parts.push(out);
+  });
+  if (parts.length === 0) return null;
+  return parts.length === 1 ? parts[0]! : mergeGeometries(parts, false);
+}
+
+function srgb(linear: number): number {
+  const x = Math.min(1, Math.max(0, linear));
+  return x <= 0.0031308 ? x * 12.92 : 1.055 * x ** (1 / 2.4) - 0.055;
+}
+
+describe('model pack', () => {
+  it('has a GLB for every model the game draws', () => {
+    for (const key of allModelKeys()) expect(readModel(key), key).not.toBeNull();
+  });
+
+  it('bakes each GLB exactly as GLTFLoader and the old bake did', async () => {
+    for (const key of allModelKeys()) {
+      const bytes = readModel(key)!;
+      const ours = bakeGlb(bytes)!;
+      const ref = (await referenceBake(bytes))!;
+      const names = [['position', ours.positions], ['normal', ours.normals], ['color', ours.colors]] as const;
+      for (const [name, values] of names) {
+        const expected = ref.getAttribute(name).array;
+        expect(values.length, `${key} ${name}`).toBe(expected.length);
+        let worst = 0;
+        for (let i = 0; i < values.length; i++) worst = Math.max(worst, Math.abs(values[i]! - expected[i]!));
+        expect(worst, `${key} ${name}`).toBeLessThan(1e-5);
+      }
+    }
+  });
+
+  it('decodes to the baked models within the quantisation steps', () => {
+    const { bytes, missing } = buildModelPack({ compress: false });
+    expect(missing).toEqual([]);
+    const models = decodePack(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer);
+    expect(models.map((m) => m.name)).toEqual(allModelKeys());
+    for (const model of models) {
+      const baked = bakeGlb(readModel(model.name)!)!;
+      const n = baked.positions.length / 3;
+      expect(model.positions.length, model.name).toBe(n * 3);
+      const box = new THREE.Box3().setFromArray(Array.from(baked.positions));
+      const size = box.getSize(new THREE.Vector3());
+      let pos = 0;
+      let dot = 1;
+      let colour = 0;
+      for (let i = 0; i < n * 3; i += 3) {
+        for (let c = 0; c < 3; c++) {
+          const step = size.getComponent(c) / 65535;
+          pos = Math.max(pos, Math.abs(model.positions[i + c]! - baked.positions[i + c]!) / (step || 1));
+          colour = Math.max(colour, Math.abs(srgb(model.colors[i + c]!) - srgb(baked.colors[i + c]!)) * 255);
+        }
+        dot = Math.min(dot, model.normals[i]! * baked.normals[i]! + model.normals[i + 1]! * baked.normals[i + 1]! + model.normals[i + 2]! * baked.normals[i + 2]!);
+      }
+      expect(pos, `${model.name} position, in 16-bit steps`).toBeLessThanOrEqual(0.51);
+      expect(dot, `${model.name} normal`).toBeGreaterThan(0.99999);
+      expect(colour, `${model.name} colour, in sRGB levels`).toBeLessThanOrEqual(0.51);
+    }
+  });
+
+  it('is shipped gzipped and refuses anything else', () => {
+    expect(isGzip(buildModelPack().bytes)).toBe(true);
+    expect(() => decodePack(new Uint8Array(16).buffer)).toThrow();
+  });
+});
+
+describe('thumbnails', () => {
+  it('ships exactly the pictures the menus can show', () => {
+    // Every thumbnail the HUD loads is either a buildable kind's card or a ripe crop.
+    const uses = [...hudSource.matchAll(/thumbs\/([^"'`]+)\.png/g)].map((m) => m[1]);
+    expect(uses.sort()).toEqual(['${crop}_ripe', '${kind}']);
+    expect(thumbnailKeys()).toContain('cottage');
+    expect(thumbnailKeys()).toContain('wheat_ripe');
+    expect(thumbnailKeys()).not.toContain('townhall');
+    expect(thumbnailKeys()).not.toContain('wheat_mid');
+  });
+
+  it(`are ${THUMB_SIZE} px PNGs made from art/thumbs`, () => {
+    for (const key of thumbnailKeys()) {
+      const png = decodePng(buildThumbnail(key, false));
+      expect([png.width, png.height], key).toEqual([THUMB_SIZE, THUMB_SIZE]);
+    }
+  });
+
+  it('writes PNGs that read back unchanged', () => {
+    const w = 7;
+    const h = 5;
+    const rgba = new Uint8Array(w * h * 4).map((_, i) => (i * 37 + (i >> 3) * 11) & 0xff);
+    for (const thorough of [false, true]) {
+      const back = decodePng(encodePng(rgba, w, h, thorough));
+      expect([back.width, back.height]).toEqual([w, h]);
+      expect(Array.from(back.rgba)).toEqual(Array.from(rgba));
+    }
+  });
+});
