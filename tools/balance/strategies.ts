@@ -1,6 +1,6 @@
 import {
-  BUILDINGS, CROPS, EAT_SECONDS, MAX_HARVEST_BONUS, MAX_LEVEL, MAX_OFFLINE_SECONDS, TAX_RATE, TICK,
-  type BuildingDef, type BuildingKind, type CropKind,
+  ALLOWANCE_BELOW, ALLOWANCE_RATE, BUILDINGS, CROPS, EAT_SECONDS, MAX_HARVEST_BONUS, MAX_LEVEL, MAX_OFFLINE_SECONDS,
+  TAX_RATE, TICK, type BuildingDef, type BuildingKind, type CropKind,
 } from '../../src/sim/defs';
 import { QUESTS, currentQuest } from '../../src/sim/quests';
 import { fastForward, recompute, stepEconomy } from '../../src/sim/sim';
@@ -449,12 +449,14 @@ function takeCarelessAction(ctx: ActionCtx): boolean {
 }
 
 function isDeadEndIgnoringWild(state: GameState, catalog: Catalog, wildIds: Set<number>): boolean {
-  if (state.population > 0) return false;
+  const foodShare = state.population > 0 ? Math.max(0, Math.min(1, state.food / (state.population * 3))) : 0;
+  if (state.population > 0 && foodShare > 0) return false;
   const fields = getFields(state);
   if (fields.some((f) => f.crop !== null)) return false;
   const refunds = removableRefunds(state, wildIds);
-  const effectiveCoins = state.coins + refunds.playerRefund;
-  if (fields.length > 0 && effectiveCoins >= catalog.minCropCost) return false;
+  const coinsWithAllowance = ALLOWANCE_RATE > 0 ? Math.max(state.coins, ALLOWANCE_BELOW) : state.coins;
+  const effectiveCoins = coinsWithAllowance + refunds.playerRefund;
+  if (fields.length > 0 && coinsWithAllowance >= catalog.minCropCost) return false;
   return effectiveCoins < catalog.minFieldAndCropCost;
 }
 
@@ -696,12 +698,16 @@ export function runDeadEndProbes(catalog: Catalog, seed: number): DeadEndProbe[]
     recompute(s);
     const refunds = removableRefunds(s, wildIds);
     const pop = s.population;
-    const planted = getFields(s).filter((f) => f.crop !== null).length;
-    const incomePerSec = pop > 0 ? pop * TAX_RATE * (0.4 + 0.8 * s.happiness / 100) : 0;
-    const effectiveNoWild = s.coins + refunds.playerRefund;
+    const fields = getFields(s);
+    const planted = fields.filter((f) => f.crop !== null).length;
+    const foodShare = pop > 0 ? Math.max(0, Math.min(1, s.food / (pop * 3))) : 0;
+    const incomePerSec = pop > 0 ? pop * TAX_RATE * foodShare * (0.4 + 0.8 * s.happiness / 100) : 0;
+    const coinsWithAllowance = ALLOWANCE_RATE > 0 ? Math.max(s.coins, ALLOWANCE_BELOW) : s.coins;
+    const effectiveNoWild = coinsWithAllowance + refunds.playerRefund;
     const effectiveWithWild = effectiveNoWild + refunds.wildRefund;
-    const deadNoWild = pop === 0 && planted === 0 && effectiveNoWild < catalog.minFieldAndCropCost;
-    const deadWithWild = pop === 0 && planted === 0 && effectiveWithWild < catalog.minFieldAndCropCost;
+    const canPlant = fields.length > 0 && coinsWithAllowance >= catalog.minCropCost;
+    const deadNoWild = incomePerSec <= 0 && planted === 0 && !canPlant && effectiveNoWild < catalog.minFieldAndCropCost;
+    const deadWithWild = incomePerSec <= 0 && planted === 0 && !canPlant && effectiveWithWild < catalog.minFieldAndCropCost;
     return {
       name,
       description,

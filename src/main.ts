@@ -245,6 +245,11 @@ class Game {
     this.accumulator = 0;
   }
 
+  /** Shows a notice when some or all 3D models failed to load. */
+  warnMissingModels(): void {
+    this.hud.toast('The graphics did not load. Reload the page to try again.', 'bad');
+  }
+
   /** Shows the "update ready" button; accepting saves and switches versions. */
   offerUpdate(accept: () => void): void {
     this.hud.offerUpdate(() => {
@@ -652,6 +657,7 @@ async function boot(): Promise<void> {
     });
     const renderer = new GameRenderer(canvas, models);
     const game = new Game(canvas, renderer);
+    if (models.missing.length > 0) game.warnMissingModels();
     (window as unknown as { meadowmere: Game }).meadowmere = game;
     void navigator.storage?.persist?.();
     registerServiceWorker(game);

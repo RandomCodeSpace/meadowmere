@@ -68,6 +68,11 @@ export function questId(state: GameState): string {
 
 const DONE = 'done';
 
+/** True when `id` names a current goal or the finished marker. */
+export function isKnownQuestId(id: string): boolean {
+  return id === DONE || QUESTS.some((q) => q.id === id);
+}
+
 // Saves made before goals had ids stored a position in the list as it was at
 // the time. These are those lists, oldest first; which one applies shows in
 // which counters the save has.

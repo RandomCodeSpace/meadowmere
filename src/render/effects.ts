@@ -164,7 +164,7 @@ export class Water {
 
 // ---- Particles ---------------------------------------------------------------
 
-const MAX_PARTICLES = 512;
+export const MAX_PARTICLES = 512;
 const GRAVITY = 7.5;
 
 function dotTexture(): THREE.CanvasTexture {
@@ -189,7 +189,8 @@ function dotTexture(): THREE.CanvasTexture {
  */
 export class Particles {
   private mesh: THREE.InstancedMesh;
-  private count = 0;
+  private alive = 0;
+  private colorDirty = false;
   private x = new Float32Array(MAX_PARTICLES);
   private y = new Float32Array(MAX_PARTICLES);
   private z = new Float32Array(MAX_PARTICLES);
@@ -223,39 +224,46 @@ export class Particles {
     this.facing.set([e[0]!, e[1]!, e[2]!, e[4]!, e[5]!, e[6]!, e[8]!, e[9]!, e[10]!]);
   }
 
+  get count(): number {
+    return this.alive;
+  }
+
   spawn(
     x: number, y: number, z: number, vx: number, vy: number, vz: number,
     life: number, size: number, weight: number, drag: number, color: THREE.Color,
   ): void {
-    if (this.count >= MAX_PARTICLES) return;
-    const i = this.count++;
+    if (this.alive >= MAX_PARTICLES) return;
+    const i = this.alive++;
     this.x[i] = x; this.y[i] = y; this.z[i] = z;
     this.vx[i] = vx; this.vy[i] = vy; this.vz[i] = vz;
     this.age[i] = 0; this.life[i] = life; this.size[i] = size; this.weight[i] = weight; this.drag[i] = drag;
     const colors = this.mesh.instanceColor!.array as Float32Array;
     colors[i * 3] = color.r; colors[i * 3 + 1] = color.g; colors[i * 3 + 2] = color.b;
+    this.colorDirty = true;
   }
 
   update(dt: number): void {
-    if (this.count === 0) {
+    if (this.alive === 0) {
       this.mesh.count = 0;
+      this.colorDirty = false;
       return;
     }
     const matrices = this.mesh.instanceMatrix.array as Float32Array;
     const colors = this.mesh.instanceColor!.array as Float32Array;
     const f = this.facing;
     let i = 0;
-    while (i < this.count) {
+    while (i < this.alive) {
       this.age[i]! += dt;
       if (this.age[i]! >= this.life[i]!) {
         // Fill the gap with the last live speck.
-        const last = --this.count;
+        const last = --this.alive;
         if (i !== last) {
           this.x[i] = this.x[last]!; this.y[i] = this.y[last]!; this.z[i] = this.z[last]!;
           this.vx[i] = this.vx[last]!; this.vy[i] = this.vy[last]!; this.vz[i] = this.vz[last]!;
           this.age[i] = this.age[last]!; this.life[i] = this.life[last]!;
           this.size[i] = this.size[last]!; this.weight[i] = this.weight[last]!; this.drag[i] = this.drag[last]!;
           colors[i * 3] = colors[last * 3]!; colors[i * 3 + 1] = colors[last * 3 + 1]!; colors[i * 3 + 2] = colors[last * 3 + 2]!;
+          this.colorDirty = true;
         }
         continue;
       }
@@ -281,10 +289,16 @@ export class Particles {
       matrices[o + 12] = this.x[i]!; matrices[o + 13] = this.y[i]!; matrices[o + 14] = this.z[i]!; matrices[o + 15] = 1;
       i++;
     }
-    this.mesh.count = this.count;
-    if (this.count === 0) return;
+    this.mesh.count = this.alive;
+    if (this.alive === 0) {
+      this.colorDirty = false;
+      return;
+    }
     // Send only the live specks to the graphics card, not the whole buffer.
-    uploadFirst(this.mesh.instanceMatrix, this.count, 16);
-    uploadFirst(this.mesh.instanceColor!, this.count, 3);
+    uploadFirst(this.mesh.instanceMatrix, this.alive, 16);
+    if (this.colorDirty) {
+      uploadFirst(this.mesh.instanceColor!, this.alive, 3);
+      this.colorDirty = false;
+    }
   }
 }

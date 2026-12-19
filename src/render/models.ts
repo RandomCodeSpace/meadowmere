@@ -30,6 +30,9 @@ async function fetchPack(url: string, onProgress?: (done: number, total: number)
     buffer = await response.arrayBuffer();
   }
   if (!isGzip(new Uint8Array(buffer))) return buffer;
+  if (typeof DecompressionStream !== 'function') {
+    throw new Error('This browser cannot decompress the model pack');
+  }
   const stream = new Blob([buffer]).stream().pipeThrough(new DecompressionStream('gzip'));
   return new Response(stream).arrayBuffer();
 }

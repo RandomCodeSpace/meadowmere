@@ -374,7 +374,7 @@ export function buildingAt(state: GameState, x: number, y: number): Building | n
 /** Growth from 0 (just planted) to 1 (ripe). */
 export function cropProgress(state: GameState, b: Building): number {
   if (!b.crop) return 0;
-  return Math.min(1, (state.time - b.crop.plantedAt) / CROPS[b.crop.kind].growTime);
+  return Math.min(1, Math.max(0, (state.time - b.crop.plantedAt) / CROPS[b.crop.kind].growTime));
 }
 
 /** 0 = empty, 1 = sprout, 2 = growing, 3 = ripe. */

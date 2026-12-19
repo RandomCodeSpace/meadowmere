@@ -109,6 +109,58 @@ describe('model pack', () => {
     expect(isGzip(buildModelPack().bytes)).toBe(true);
     expect(() => decodePack(new Uint8Array(16).buffer)).toThrow();
   });
+
+  it('rejects truncated and corrupt packs', () => {
+    const { bytes } = buildModelPack({ compress: false });
+    const sliceBuf = (len: number): ArrayBuffer =>
+      bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + len) as ArrayBuffer;
+
+    // Helper to build a minimal pack header + JSON table + optional body.
+    const makePack = (tableJson: string, count: number, body = new Uint8Array(0)): ArrayBuffer => {
+      const table = new TextEncoder().encode(tableJson);
+      const out = new Uint8Array(12 + table.length + body.length);
+      const view = new DataView(out.buffer);
+      view.setUint32(0, 0x4b504d4d, true); // "MMPK"
+      view.setUint16(4, 1, true);
+      view.setUint16(6, count, true);
+      view.setUint32(8, table.length, true);
+      out.set(table, 12);
+      out.set(body, 12 + table.length);
+      return out.buffer;
+    };
+
+    // Truncated header, truncated table, and truncated model payload.
+    expect(() => decodePack(sliceBuf(8))).toThrow();
+    expect(() => decodePack(sliceBuf(20))).toThrow();
+    expect(() => decodePack(sliceBuf(bytes.length - 5))).toThrow();
+
+    // Header claiming a table longer than the buffer.
+    const shortTable = new Uint8Array(16);
+    const stView = new DataView(shortTable.buffer);
+    stView.setUint32(0, 0x4b504d4d, true);
+    stView.setUint16(4, 1, true);
+    stView.setUint16(6, 1, true);
+    stView.setUint32(8, 1000, true);
+    expect(() => decodePack(shortTable.buffer)).toThrow();
+
+    // Non-array JSON table.
+    expect(() => decodePack(makePack('{}', 0))).toThrow();
+    expect(() => decodePack(makePack('null', 0))).toThrow();
+
+    // Invalid counts (negative, fractional, string, or absurdly huge).
+    const baseEntry = { name: 'cottage', v: 0, p: 0, n: 0, c: 0, min: [0, 0, 0], max: [1, 1, 1] };
+    expect(() => decodePack(makePack(JSON.stringify([{ ...baseEntry, p: -1 }]), 1))).toThrow();
+    expect(() => decodePack(makePack(JSON.stringify([{ ...baseEntry, v: 1.5 }]), 1))).toThrow();
+    expect(() => decodePack(makePack(JSON.stringify([{ ...baseEntry, n: '3' }]), 1))).toThrow();
+    expect(() => decodePack(makePack(JSON.stringify([{ ...baseEntry, c: -2 }]), 1))).toThrow();
+    expect(() => decodePack(makePack(JSON.stringify([{ ...baseEntry, p: 1_000_000_000 }]), 1))).toThrow();
+    expect(() => decodePack(makePack(JSON.stringify([{ ...baseEntry, min: [0, 0] }]), 1))).toThrow();
+
+    // Trailing unexpected bytes.
+    const withExtra = new Uint8Array(bytes.length + 1);
+    withExtra.set(bytes);
+    expect(() => decodePack(withExtra.buffer)).toThrow();
+  });
 });
 
 describe('thumbnails', () => {

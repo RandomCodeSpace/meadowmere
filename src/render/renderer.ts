@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { BUILDINGS, MAP_H, MAP_W, NEED_ORDER, NEED_INFO, NEED_WEIGHTS, TUNIC_COLORS, CROPS, type BuildingKind, type CropKind, type NeedKind } from '../sim/defs';
 import { cropStage, hash2, produceReady, smoothNoise, tileIndex, type Building, type Citizen, type GameState } from '../sim/state';
 import { Herd } from './animals';
-import { Particles, Water } from './effects';
+import { MAX_PARTICLES, Particles, Water } from './effects';
 import { GroundCover, cornerIndex, grassAt, grassColors } from './ground';
 import { InstancePool } from './instances';
 import { uploadFirst } from './upload';
@@ -827,8 +827,12 @@ export class GameRenderer {
     this.smokeClock %= SMOKE_STEP;
     this.smokeRound++;
     // Only chimneys near what is on screen; smoke far away would never be seen.
+    // Leave at least half the particle slots for harvest, collect and dust bursts.
+    const smokeCap = MAX_PARTICLES >> 1;
+    if (this.particles.count >= smokeCap) return;
     const reach = this.view.span * 1.7 + 4;
     for (const b of this.smokers) {
+      if (this.particles.count >= smokeCap) break;
       if ((b.id + this.smokeRound) % 3 !== 0) continue;
       const def = BUILDINGS[b.kind];
       if (def.housing && b.residents === 0) continue;

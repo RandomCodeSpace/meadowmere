@@ -1,6 +1,6 @@
-import { BEAUTY_TARGET, BUILDINGS, MAP_H, MAP_W, REFUND, type BuildingDef, type BuildingKind } from '../../src/sim/defs';
+import { BEAUTY_TARGET, BUILDINGS, MAP_H, MAP_W, type BuildingDef, type BuildingKind } from '../../src/sim/defs';
 import {
-  centreOf, placeBuilding, placementError, removeBuilding,
+  centreOf, placeBuilding, placementError, refundOf, removeBuilding,
   type Building, type GameState,
 } from '../../src/sim/state';
 
@@ -252,7 +252,7 @@ export function removableRefunds(state: GameState, wildIds: Set<number>): {
   for (const b of state.buildings) {
     const def = BUILDINGS[b.kind];
     if (def.removable === false) continue;
-    const refund = Math.floor(def.cost * REFUND);
+    const refund = refundOf(state, b);
     if (wildIds.has(b.id)) {
       wildCount++;
       wildRefund += refund;

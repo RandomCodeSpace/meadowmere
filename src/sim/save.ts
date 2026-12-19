@@ -2,7 +2,7 @@
 
 import { BUILDINGS, CROPS, MAP_H, MAP_W, MAX_LEVEL, type BuildingKind, type CropKind } from './defs';
 import { spawnCitizen } from './citizens';
-import { questFromSave, questId } from './quests';
+import { isKnownQuestId, questFromSave, questId } from './quests';
 import { settleNeeds } from './sim';
 import { emptyState, inBounds, insertBuilding, tileIndex, type GameState, type Stats } from './state';
 
@@ -11,6 +11,10 @@ export const BACKUP_PREFIX = 'MEADOWMERE';
 export const BACKUP_VERSION = 1;
 export const MAX_BACKUP_LENGTH = 256 * 1024;
 export const MAX_DECOMPRESSED_BYTES = 256 * 1024;
+export const MAX_SAFE_ID = Number.MAX_SAFE_INTEGER - 1_000_000;
+/** ~100 years in seconds; prevents precision loss when stepping `time += 0.1`. */
+export const MAX_SAVE_TIME = 100 * 365 * 24 * 3600;
+export const MAX_SAVE_VALUE = 1e12;
 
 /**
  * [id, kind, x, y, residents, happiness, crop kind or 0, planted-at time, batch start]
@@ -82,6 +86,12 @@ function optionalNumber(v: unknown, fallback: number, min: number, max = Infinit
   return v;
 }
 
+function optionalInt(v: unknown, fallback: number, min: number, max: number): number | null {
+  if (v === undefined) return fallback;
+  if (!isInt(v) || v < min || v > max) return null;
+  return v;
+}
+
 export function serialize(state: GameState, now: number): SaveData {
   return {
     v: SAVE_VERSION,
@@ -114,26 +124,28 @@ export function deserialize(data: unknown, strict = false): GameState | null {
   if (d.b.length > MAP_W * MAP_H) return null;
 
   const rngVal = optionalNumber(d.rng, d.seed, -Infinity);
-  const timeVal = optionalNumber(d.time, 0, 0);
-  const coinsVal = optionalNumber(d.coins, 0, 0);
-  const foodVal = optionalNumber(d.food, 0, 0);
-  const xpVal = optionalNumber(d.xp, 0, 0);
-  const levelVal = optionalNumber(d.level, 1, 1, MAX_LEVEL);
-  const questVal = optionalNumber(d.quest, 0, 0);
-  const nextIdVal = optionalNumber(d.nextId, 1, 1);
+  const timeVal = optionalNumber(d.time, 0, 0, MAX_SAVE_TIME);
+  const coinsVal = optionalNumber(d.coins, 0, 0, MAX_SAVE_VALUE);
+  const foodVal = optionalNumber(d.food, 0, 0, MAX_SAVE_VALUE);
+  const xpVal = optionalNumber(d.xp, 0, 0, MAX_SAVE_VALUE);
+  const levelVal = optionalInt(d.level, 1, 1, MAX_LEVEL);
+  const questVal = optionalInt(d.quest, 0, 0, MAX_SAVE_VALUE);
+  const nextIdVal = optionalInt(d.nextId, 1, 1, MAX_SAFE_ID);
   if (
     rngVal === null || timeVal === null || coinsVal === null || foodVal === null
     || xpVal === null || levelVal === null || questVal === null || nextIdVal === null
   ) return null;
-  if (!Number.isInteger(levelVal) || !Number.isInteger(questVal)) return null;
-  if (d.q !== undefined && typeof d.q !== 'string') return null;
+  if (d.q !== undefined) {
+    if (typeof d.q !== 'string') return null;
+    if (strict && !isKnownQuestId(d.q)) return null;
+  }
 
   const stats: Stats = { planted: 0, harvested: 0, built: 0, upgraded: 0, collected: 0 };
   if (d.stats !== undefined) {
     if (typeof d.stats !== 'object' || d.stats === null || Array.isArray(d.stats)) return null;
     const rawStats = d.stats as Partial<Record<keyof Stats, unknown>>;
     for (const key of ['planted', 'harvested', 'built', 'upgraded', 'collected'] as const) {
-      const val = optionalNumber(rawStats[key], 0, 0);
+      const val = optionalInt(rawStats[key], 0, 0, MAX_SAVE_VALUE);
       if (val === null) return null;
       stats[key] = val;
     }
@@ -148,13 +160,14 @@ export function deserialize(data: unknown, strict = false): GameState | null {
   state.level = levelVal;
   state.quest = questFromSave(d.q, questVal, d.stats);
   state.stats = stats;
-  state.wildBelow = typeof d.wb === 'number' && Number.isFinite(d.wb) ? d.wb : 0;
 
   let maxId = 0;
+  let townhalls = 0;
   for (const entry of d.b) {
     if (!Array.isArray(entry) || entry.length < 8) return null;
+    if (strict && entry.length > 9) return null;
     const [id, kind, x, y, residents, happiness, cropKind, plantedAt] = entry as unknown[];
-    if (!isInt(id) || id < 1 || state.byId.has(id)) return null;
+    if (!isInt(id) || id < 1 || id > MAX_SAFE_ID || state.byId.has(id)) return null;
     if (typeof kind !== 'string') return null;
     if (!(kind in BUILDINGS)) {
       if (strict) return null;
@@ -164,13 +177,16 @@ export function deserialize(data: unknown, strict = false): GameState | null {
     if (!isInt(x) || !isInt(y) || !inBounds(x, y) || !inBounds(x + def.w - 1, y + def.h - 1)) return null;
     for (let dy = 0; dy < def.h; dy++) {
       for (let dx = 0; dx < def.w; dx++) {
-        if (state.grid[tileIndex(x + dx, y + dy)] !== 0) return null;
+        const idx = tileIndex(x + dx, y + dy);
+        if (state.grid[idx] !== 0) return null;
+        if (strict && state.water[idx]) return null;
       }
     }
     const maxResidents = def.housing ?? 0;
     if (!isInt(residents) || residents < 0 || residents > maxResidents) return null;
     if (!isFiniteNumber(happiness) || happiness < 0 || happiness > 100) return null;
-    if (!isFiniteNumber(plantedAt) || plantedAt < 0) return null;
+    if (!isFiniteNumber(plantedAt) || plantedAt < 0 || plantedAt > MAX_SAVE_TIME) return null;
+    if (strict && plantedAt > timeVal) return null;
     if (cropKind !== 0) {
       if (typeof cropKind !== 'string' || !(cropKind in CROPS)) {
         if (strict) return null;
@@ -179,17 +195,27 @@ export function deserialize(data: unknown, strict = false): GameState | null {
       }
     }
     const batchStart = entry[8];
-    if (batchStart !== undefined && (!isFiniteNumber(batchStart) || batchStart < 0)) return null;
+    if (strict && entry.length > 8 && !def.produce) return null;
+    if (batchStart !== undefined && (!isFiniteNumber(batchStart) || batchStart < 0 || batchStart > MAX_SAVE_TIME)) return null;
 
+    if (kind === 'townhall') townhalls++;
     const b = insertBuilding(state, kind as BuildingKind, x, y, id);
     b.residents = residents;
     b.happiness = happiness;
     if (typeof cropKind === 'string' && cropKind in CROPS) b.crop = { kind: cropKind as CropKind, plantedAt };
     // A pen saved without a batch start begins a fresh batch.
-    if (typeof batchStart === 'number') b.batchStart = batchStart;
+    if (typeof batchStart === 'number' && def.produce) b.batchStart = batchStart;
     maxId = Math.max(maxId, id);
   }
+  if (strict && townhalls !== 1) return null;
   state.nextId = Math.max(nextIdVal, maxId + 1);
+  if (strict) {
+    if (d.wb !== undefined && (!isInt(d.wb) || d.wb < 0 || d.wb > state.nextId)) return null;
+    state.wildBelow = d.wb ?? 0;
+  } else {
+    const rawWb = isFiniteNumber(d.wb) ? Math.trunc(d.wb) : 0;
+    state.wildBelow = Math.max(0, Math.min(state.nextId, rawWb));
+  }
 
   // Villagers are not saved; they are put back at home. Doing so draws random
   // numbers for their clothes, which must not disturb the saved sequence.
@@ -371,6 +397,7 @@ export async function decodeBackup(input: unknown): Promise<BackupResult> {
   if (!header) return err('not_code');
 
   const versionStr = header[1]!;
+  if (versionStr.startsWith('0')) return err('corrupt');
   if (versionStr.length > 9) return err('newer_version');
   const version = Number(versionStr);
   if (version > BACKUP_VERSION) return err('newer_version');

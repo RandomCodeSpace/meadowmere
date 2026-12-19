@@ -137,6 +137,23 @@ export function worstNeed(needs: Needs): NeedKind | null {
   return worst;
 }
 
+/** Lines shown in the welcome-back sheet for an away summary. */
+export function welcomeBackLines(summary: AwaySummary, level?: number): string[] {
+  const lines: string[] = [];
+  if (summary.levels > 0) lines.push(`⭐ You reached level ${level ?? ''}`.trim());
+  if (summary.goals > 0) lines.push(`🎯 ${summary.goals} goal${summary.goals === 1 ? '' : 's'} completed, +${number(summary.goalCoins)} coins`);
+  if (summary.coins > 0) lines.push(`🪙 +${number(summary.coins)} coins in taxes`);
+  if (summary.allowance > 0) lines.push(`🏛️ +${number(summary.allowance)} coins from the town hall allowance`);
+  if (summary.ripe > 0) lines.push(`🌾 ${summary.ripe} field${summary.ripe === 1 ? ' is' : 's are'} ready to harvest`);
+  if (summary.pens > 0) lines.push(`🥚 ${summary.pens} pen${summary.pens === 1 ? ' has' : 's have'} something to collect`);
+  if (summary.villagers > 0) lines.push(`👋 ${summary.villagers} new villager${summary.villagers === 1 ? '' : 's'} moved in`);
+  if (summary.villagers < 0) lines.push(`😢 ${-summary.villagers} villager${summary.villagers === -1 ? '' : 's'} moved away`);
+  if (lines.length === 0) lines.push('All quiet. Nothing changed.');
+  // Taxes stop when the food runs out, so say so when that is why there were few.
+  if (summary.hungry) lines.push('🍞 The food store ran empty, so taxes stopped. Harvest to get them going.');
+  return lines;
+}
+
 export class Hud {
   private coins = $('#stat-coins');
   private food = $('#stat-food');
@@ -668,17 +685,7 @@ export class Hud {
   }
 
   showWelcomeBack(summary: AwaySummary): void {
-    const lines: string[] = [];
-    if (summary.levels > 0) lines.push(`⭐ You reached level ${this.state?.level ?? ''}`.trim());
-    if (summary.goals > 0) lines.push(`🎯 ${summary.goals} goal${summary.goals === 1 ? '' : 's'} completed, +${number(summary.goalCoins)} coins`);
-    if (summary.coins > 0) lines.push(`🪙 +${number(summary.coins)} coins in taxes`);
-    if (summary.ripe > 0) lines.push(`🌾 ${summary.ripe} field${summary.ripe === 1 ? ' is' : 's are'} ready to harvest`);
-    if (summary.pens > 0) lines.push(`🥚 ${summary.pens} pen${summary.pens === 1 ? ' has' : 's have'} something to collect`);
-    if (summary.villagers > 0) lines.push(`👋 ${summary.villagers} new villager${summary.villagers === 1 ? '' : 's'} moved in`);
-    if (summary.villagers < 0) lines.push(`😢 ${-summary.villagers} villager${summary.villagers === -1 ? '' : 's'} moved away`);
-    if (lines.length === 0) lines.push('All quiet. Nothing changed.');
-    // Taxes stop when the food runs out, so say so when that is why there were few.
-    if (summary.hungry) lines.push('🍞 The food store ran empty, so taxes stopped. Harvest to get them going.');
+    const lines = welcomeBackLines(summary, this.state?.level);
     this.openSheet(`<h2>Welcome back</h2><p>While you were away (${formatTime(summary.seconds)}):</p>`
       + `<div class="summary">${lines.map((l) => `<div>${l}</div>`).join('')}</div>`
       + `<div class="sheet-actions"><button class="btn" data-act="close">Back to the village</button></div>`, 'other');

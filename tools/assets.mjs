@@ -576,7 +576,7 @@ export function buildThumbnail(key, thorough = true) {
 /** A fingerprint of the source files, so the dev server rebuilds only after they change. */
 function sourceStamp(dir) {
   if (!existsSync(dir)) return '';
-  return readdirSync(dir).map((f) => {
+  return readdirSync(dir).sort().map((f) => {
     const s = statSync(join(dir, f));
     return `${f}:${s.size}:${s.mtimeMs}`;
   }).join('|');

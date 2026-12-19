@@ -117,6 +117,13 @@ export function octDecode(qx: number, qy: number, out: Float32Array, at: number)
   out[at + 2] = z / len;
 }
 
+const isNonNegInt = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
+const isVec3 = (v: unknown): v is [number, number, number] =>
+  Array.isArray(v) && v.length === 3
+  && typeof v[0] === 'number' && Number.isFinite(v[0])
+  && typeof v[1] === 'number' && Number.isFinite(v[1])
+  && typeof v[2] === 'number' && Number.isFinite(v[2]);
+
 /** Reads an uncompressed pack. Throws if the data is not a pack this code understands. */
 export function decodePack(buffer: ArrayBuffer): PackedModel[] {
   const bytes = new Uint8Array(buffer);
@@ -126,8 +133,23 @@ export function decodePack(buffer: ArrayBuffer): PackedModel[] {
   if (version !== PACK_VERSION) throw new Error(`Model pack version ${version} is not supported`);
   const count = view.getUint16(6, true);
   const tableLength = view.getUint32(8, true);
-  const table = JSON.parse(new TextDecoder().decode(bytes.subarray(12, 12 + tableLength))) as PackEntry[];
-  if (table.length !== count) throw new Error('Model pack table does not match its count');
+  if (12 + tableLength > bytes.length) throw new Error('Model pack table is cut short');
+  const rawTable: unknown = JSON.parse(new TextDecoder().decode(bytes.subarray(12, 12 + tableLength)));
+  if (!Array.isArray(rawTable) || rawTable.length !== count) throw new Error('Model pack table does not match its count');
+
+  const table: PackEntry[] = [];
+  for (const raw of rawTable) {
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new Error('Model pack table entry is invalid');
+    const e = raw as Partial<PackEntry>;
+    if (
+      typeof e.name !== 'string' || e.name.length === 0
+      || !isNonNegInt(e.v) || !isNonNegInt(e.p) || !isNonNegInt(e.n) || !isNonNegInt(e.c)
+      || !isVec3(e.min) || !isVec3(e.max)
+    ) {
+      throw new Error('Model pack table entry is invalid');
+    }
+    table.push(e as PackEntry);
+  }
 
   let offset = 12 + tableLength;
   /** The next `n` 16-bit numbers (low bytes, then high bytes). */
@@ -154,6 +176,8 @@ export function decodePack(buffer: ArrayBuffer): PackedModel[] {
   const lut = linearTable();
   const models: PackedModel[] = [];
   for (const entry of table) {
+    const needed = entry.p * 6 + entry.n * 4 + entry.c * 3 + entry.v * 6;
+    if (needed > bytes.length - offset) throw new Error('Model pack is cut short');
     // Position table: 16-bit steps across the box, stored as zigzag differences.
     const pos = new Float32Array(entry.p * 3);
     for (let axis = 0; axis < 3; axis++) {

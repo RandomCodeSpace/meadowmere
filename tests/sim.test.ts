@@ -7,16 +7,17 @@ import { doorTile, setStressWalkers, stressWalkerCount } from '../src/sim/citize
 import { findPath, isWalkable } from '../src/sim/path';
 import { QUESTS, questFromSave, questId } from '../src/sim/quests';
 import {
-  BACKUP_PREFIX, BACKUP_VERSION, MAX_BACKUP_LENGTH, MAX_DECOMPRESSED_BYTES,
+  BACKUP_PREFIX, BACKUP_VERSION, MAX_BACKUP_LENGTH, MAX_DECOMPRESSED_BYTES, MAX_SAFE_ID, MAX_SAVE_TIME, MAX_SAVE_VALUE,
   decodeBackup, deserialize, encodeBackup, encodeBackupSync, serialize,
 } from '../src/sim/save';
 import { fastForward, happinessTarget, recompute, step } from '../src/sim/sim';
 import {
-  TOWNHALL_X, TOWNHALL_Y, buildingAt, collectProduce, cropStage, emptyState, harvestCrop, insertBuilding, newGame,
-  placeBuilding, placementError, plantCrop, produceProgress, produceReady, removeBuilding, tileIndex, upgradeBuilding,
-  upgradeError, upgradePrice, type GameState,
+  TOWNHALL_X, TOWNHALL_Y, buildingAt, collectProduce, cropProgress, cropStage, emptyState, harvestCrop, insertBuilding,
+  newGame, placeBuilding, placementError, plantCrop, produceProgress, produceReady, removeBuilding, tileIndex,
+  upgradeBuilding, upgradeError, upgradePrice, type GameState,
 } from '../src/sim/state';
 import { VISITABLE } from '../src/sim/citizens';
+import { welcomeBackLines } from '../src/ui/hud';
 
 const SEED = 1234;
 
@@ -362,6 +363,14 @@ describe('crops', () => {
     const field = placeBuilding(state, 'field', ...spot(4, 0))!;
     expect(plantCrop(state, field.id, 'pumpkin')).toBe(false);
   });
+
+  it('clamps cropProgress at 0 when plantedAt is ahead of time', () => {
+    const state = newGame(SEED);
+    const field = placeBuilding(state, 'field', ...spot(4, 0))!;
+    field.crop = { kind: 'wheat', plantedAt: state.time + 500 };
+    expect(cropProgress(state, field)).toBe(0);
+    expect(cropStage(state, field)).toBe(1);
+  });
 });
 
 describe('animals', () => {
@@ -587,6 +596,45 @@ describe('time away', () => {
     expect(summary.seconds).toBe(0);
     expect(state.time).toBe(0);
   });
+
+  it('tracks the town hall allowance apart from taxes in AwaySummary and the welcome-back lines', () => {
+    const state = newGame(SEED);
+    state.coins = 5000;
+    state.level = 5;
+    state.food = 150;
+    // A home with all other services, so hunger alone does not empty it.
+    placeBuilding(state, 'cottage', ...spot(4, 0));
+    placeBuilding(state, 'well', ...spot(6, 1));
+    placeBuilding(state, 'market', ...spot(4, 3));
+    placeBuilding(state, 'garden', ...spot(6, -2));
+    run(state, 120);
+    expect(state.population).toBeGreaterThan(0);
+
+    // 0 coins and empty food store: villagers pay no taxes, only the allowance arrives.
+    state.coins = 0;
+    state.coinFrac = 0;
+    state.food = 0;
+    const summary = fastForward(state, 10 * 60);
+    expect(summary.coins).toBe(0);
+    expect(summary.allowance).toBe(ALLOWANCE_BELOW);
+    expect(summary.hungry).toBe(true);
+    expect(state.coins).toBe(ALLOWANCE_BELOW);
+
+    const lines = welcomeBackLines(summary, state.level);
+    expect(lines.some((l) => l.includes('in taxes'))).toBe(false);
+    expect(lines.some((l) => l.includes(`+${ALLOWANCE_BELOW} coins from the town hall allowance`))).toBe(true);
+    expect(lines.some((l) => l.includes('food store ran empty'))).toBe(true);
+
+    // With fed villagers and 0 coins, taxes and allowance both contribute and sum to the coin gain.
+    state.coins = 0;
+    state.coinFrac = 0;
+    state.food = 150;
+    const before = state.coins;
+    const mixed = fastForward(state, 10 * 60);
+    expect(mixed.coins).toBeGreaterThan(0);
+    expect(mixed.allowance).toBeGreaterThan(0);
+    expect(mixed.coins + mixed.allowance + mixed.goalCoins).toBe(state.coins - before);
+  });
 });
 
 describe('save and load', () => {
@@ -641,6 +689,92 @@ describe('save and load', () => {
     expect(deserialize({ v: 999, b: [] })).toBeNull();
     expect(deserialize('nope')).toBeNull();
     expect(deserialize({ v: 1, seed: SEED, b: ['bad-entry'] })).toBeNull();
+  });
+
+  it('rejects absurd or non-integer numbers and clamps wb in non-strict mode', () => {
+    const valid = serialize(newGame(SEED), 1000);
+    const badNumbers: unknown[] = [
+      { ...valid, nextId: 1e20 },
+      { ...valid, nextId: Number.MAX_SAFE_INTEGER },
+      { ...valid, nextId: MAX_SAFE_ID + 1 },
+      { ...valid, nextId: 1.5 },
+      { ...valid, nextId: 0 },
+      { ...valid, time: 1e20 },
+      { ...valid, time: MAX_SAVE_TIME + 1 },
+      { ...valid, coins: 1e20 },
+      { ...valid, coins: MAX_SAVE_VALUE + 1 },
+      { ...valid, food: 1e30 },
+      { ...valid, xp: MAX_SAVE_VALUE + 1 },
+      { ...valid, quest: 1.5 },
+      { ...valid, quest: MAX_SAVE_VALUE + 1 },
+      { ...valid, stats: { ...valid.stats, planted: 1.5 } },
+      { ...valid, stats: { ...valid.stats, harvested: MAX_SAVE_VALUE + 1 } },
+      { ...valid, stats: { ...valid.stats, built: 1e20 } },
+      { ...valid, b: [[MAX_SAFE_ID + 1, 'townhall', TOWNHALL_X, TOWNHALL_Y, 0, 50, 0, 0]] },
+    ];
+    for (const payload of badNumbers) {
+      expect(deserialize(payload, false)).toBeNull();
+      expect(deserialize(payload, true)).toBeNull();
+    }
+
+    // Non-strict mode clamps wildBelow to [0, nextId].
+    const clampedHigh = deserialize({ ...valid, wb: 1e20 }, false)!;
+    expect(clampedHigh).not.toBeNull();
+    expect(clampedHigh.wildBelow).toBe(clampedHigh.nextId);
+    const clampedLow = deserialize({ ...valid, wb: -50 }, false)!;
+    expect(clampedLow).not.toBeNull();
+    expect(clampedLow.wildBelow).toBe(0);
+
+    // Strict mode rejects invalid wb values, and allows undefined, 0, or nextId.
+    for (const badWb of [-1, 1.5, 1e20, valid.nextId + 1, '5', null]) {
+      expect(deserialize({ ...valid, wb: badWb as unknown as number }, true)).toBeNull();
+    }
+    const { wb: _omitted, ...withoutWb } = valid;
+    expect(deserialize(withoutWb, true)?.wildBelow).toBe(0);
+    expect(deserialize({ ...valid, wb: 0 }, true)?.wildBelow).toBe(0);
+    expect(deserialize({ ...valid, wb: valid.nextId }, true)?.wildBelow).toBe(valid.nextId);
+  });
+
+  it('enforces structural invariants in strict mode', () => {
+    const baseState = newGame(SEED);
+    baseState.time = 200;
+    const valid = serialize(baseState, 1000);
+    const hall: unknown[] = [1, 'townhall', TOWNHALL_X, TOWNHALL_Y, 0, 50, 0, 0];
+
+    // Water tile from the same seed.
+    const waterIdx = baseState.water.indexOf(1);
+    const wx = waterIdx % MAP_W;
+    const wy = Math.floor(waterIdx / MAP_W);
+
+    const strictBad: unknown[] = [
+      // Building on water
+      { ...valid, b: [hall, [2, 'well', wx, wy, 0, 50, 0, 0]] },
+      // Zero town halls
+      { ...valid, b: [[2, 'cottage', TOWNHALL_X, TOWNHALL_Y, 0, 50, 0, 0]] },
+      // More than one town hall
+      { ...valid, b: [hall, [2, 'townhall', TOWNHALL_X + 4, TOWNHALL_Y, 0, 50, 0, 0]] },
+      // Unknown quest id
+      { ...valid, q: 'not_a_real_goal' },
+      { ...valid, q: '' },
+      // plantedAt later than saved time
+      { ...valid, time: 200, b: [hall, [2, 'field', TOWNHALL_X + 4, TOWNHALL_Y, 0, 50, 'wheat', 250]] },
+      // Entry longer than 9 elements
+      { ...valid, b: [hall, [2, 'coop', TOWNHALL_X + 4, TOWNHALL_Y, 0, 50, 0, 0, 100, 'extra']] },
+      // Batch start on a building that is not a pen
+      { ...valid, b: [hall, [2, 'cottage', TOWNHALL_X + 4, TOWNHALL_Y, 0, 50, 0, 0, 100]] },
+      { ...valid, b: [hall, [2, 'field', TOWNHALL_X + 4, TOWNHALL_Y, 0, 50, 0, 0, 100]] },
+    ];
+    for (const payload of strictBad) {
+      expect(deserialize(payload, true)).toBeNull();
+    }
+
+    // Valid strict cases: known goal id, 'done', and batch start on a pen.
+    expect(deserialize({ ...valid, q: 'done' }, true)).not.toBeNull();
+    expect(deserialize({ ...valid, q: 'barn' }, true)).not.toBeNull();
+    expect(deserialize({
+      ...valid,
+      b: [hall, [2, 'coop', TOWNHALL_X + 4, TOWNHALL_Y, 0, 50, 0, 0, 100]],
+    }, true)).not.toBeNull();
   });
 });
 
@@ -855,8 +989,13 @@ describe('backup codes', () => {
     const truncated = code.slice(0, Math.floor(code.length / 2));
     // Wrong mode letter.
     const badMode = code.replace('-Z-', '-J-');
+    // Leading zeros in version.
+    const leadingZero = code.replace(`${BACKUP_PREFIX}-${BACKUP_VERSION}-`, `${BACKUP_PREFIX}-0${BACKUP_VERSION}-`);
 
-    for (const damaged of [flipped, badCrc, truncated, badMode, `${BACKUP_PREFIX}-1-`, `${BACKUP_PREFIX}-0-J-00000000-AA`]) {
+    for (const damaged of [
+      flipped, badCrc, truncated, badMode, leadingZero,
+      `${BACKUP_PREFIX}-1-`, `${BACKUP_PREFIX}-0-J-00000000-AA`, `${BACKUP_PREFIX}-000000000001-J-00000000-AA`,
+    ]) {
       const res = await decodeBackup(damaged);
       expect(res.ok).toBe(false);
       if (!res.ok) {

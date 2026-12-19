@@ -151,8 +151,12 @@ function needsTick(state: GameState): void {
   checkQuests(state);
 }
 
-/** Everything except villagers walking around. Safe to call with a large `dt`. */
-export function stepEconomy(state: GameState, dt: number): void {
+interface EconomyIncome {
+  taxes: number;
+  allowance: number;
+}
+
+function stepEconomyCore(state: GameState, dt: number, income?: EconomyIncome): void {
   state.time += dt;
   recompute(state);
 
@@ -162,12 +166,21 @@ export function stepEconomy(state: GameState, dt: number): void {
     // Villagers pay taxes only as far as they are fed, and more when happy.
     // A village left alone therefore earns until its food runs out, no longer.
     state.coinFrac += pop * TAX_RATE * foodNeed(state) * (0.4 + (0.8 * state.happiness) / 100) * dt;
+    if (state.coinFrac >= 1) {
+      const whole = Math.floor(state.coinFrac);
+      state.coins += whole;
+      state.coinFrac -= whole;
+      if (income) income.taxes += whole;
+    }
   }
-  if (state.coins < ALLOWANCE_BELOW) state.coinFrac += ALLOWANCE_RATE * dt;
-  if (state.coinFrac >= 1) {
-    const whole = Math.floor(state.coinFrac);
-    state.coins += whole;
-    state.coinFrac -= whole;
+  if (state.coins < ALLOWANCE_BELOW) {
+    state.coinFrac += ALLOWANCE_RATE * dt;
+    if (state.coinFrac >= 1) {
+      const whole = Math.floor(state.coinFrac);
+      state.coins += whole;
+      state.coinFrac -= whole;
+      if (income) income.allowance += whole;
+    }
   }
 
   state.needsTimer += dt;
@@ -177,6 +190,11 @@ export function stepEconomy(state: GameState, dt: number): void {
   }
 }
 
+/** Everything except villagers walking around. Safe to call with a large `dt`. */
+export function stepEconomy(state: GameState, dt: number): void {
+  stepEconomyCore(state, dt);
+}
+
 export function step(state: GameState, dt: number): void {
   stepEconomy(state, dt);
   stepCitizens(state, dt);
@@ -184,8 +202,10 @@ export function step(state: GameState, dt: number): void {
 
 export interface AwaySummary {
   seconds: number;
-  /** Coins earned in taxes, not counting goal rewards. */
+  /** Coins earned in taxes, not counting goal rewards or the allowance. */
   coins: number;
+  /** Coins paid by the town hall allowance while the purse was low. */
+  allowance: number;
   villagers: number;
   ripe: number;
   /** Goals completed while away, and the coins they paid. */
@@ -206,14 +226,14 @@ export interface AwaySummary {
  */
 export function fastForward(state: GameState, seconds: number): AwaySummary {
   const total = Number.isFinite(seconds) ? Math.max(0, Math.min(seconds, MAX_OFFLINE_SECONDS)) : 0;
-  const coins = state.coins;
   const villagers = state.population;
   const level = state.level;
   const before = state.events.length;
+  const income: EconomyIncome = { taxes: 0, allowance: 0 };
   let left = total;
   while (left > 0) {
     const dt = Math.min(5, left);
-    stepEconomy(state, dt);
+    stepEconomyCore(state, dt, income);
     left -= dt;
   }
 
@@ -236,7 +256,7 @@ export function fastForward(state: GameState, seconds: number): AwaySummary {
   let pens = 0;
   for (const b of state.buildings) if (produceReady(state, b)) pens++;
   return {
-    seconds: total, coins: state.coins - coins - goalCoins, villagers: state.population - villagers, ripe,
+    seconds: total, coins: income.taxes, allowance: income.allowance, villagers: state.population - villagers, ripe,
     goals, goalCoins, levels: state.level - level, pens,
     hungry: state.population > 0 && state.food <= 0,
   };
