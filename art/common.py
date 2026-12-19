@@ -221,20 +221,20 @@ def _setup_render(obj, pad=1.12):
             bpy.data.objects.remove(o, do_unlink=True)
 
     forward, right, up = _camera_axes()
-    corners = [obj.matrix_world @ Vector(c) for c in obj.bound_box]
-    xs = [c.dot(right) for c in corners]
-    ys = [c.dot(up) for c in corners]
-    centre = sum(corners, Vector()) / 8.0
+    # Fit the visible silhouette. Projecting the bounding box leaves large
+    # empty corners around a gable or a tree crown.
+    points = [obj.matrix_world @ v.co for v in obj.data.vertices]
+    xs = [p.dot(right) for p in points]
+    ys = [p.dot(up) for p in points]
+    centre = right * ((max(xs) + min(xs)) / 2) + up * ((max(ys) + min(ys)) / 2)
     span = max(max(xs) - min(xs), max(ys) - min(ys)) * pad
-    mid = right * ((max(xs) + min(xs)) / 2 - centre.dot(right)) \
-        + up * ((max(ys) + min(ys)) / 2 - centre.dot(up))
 
     cam_data = bpy.data.cameras.new("cam")
     cam_data.type = "ORTHO"
-    cam_data.ortho_scale = max(span, 0.5)
+    cam_data.ortho_scale = span
     cam_data.clip_end = 200
     cam = bpy.data.objects.new("cam", cam_data)
-    cam.location = centre + mid - forward * 40
+    cam.location = centre - forward * 40
     cam.rotation_euler = (math.radians(54.7356), 0, math.radians(45))
     scene.collection.objects.link(cam)
     scene.camera = cam
@@ -243,6 +243,7 @@ def _setup_render(obj, pad=1.12):
     # leaves the +X wall in shade.
     sun_data = bpy.data.lights.new("sun", "SUN")
     sun_data.energy = 2.7
+    sun_data.angle = math.radians(8)
     sun_data.color = (1.0, 0.95, 0.86)
     sun = bpy.data.objects.new("sun", sun_data)
     sun.rotation_euler = Vector((0.45, 0.55, -1.0)).to_track_quat("-Z", "Y").to_euler()
@@ -253,7 +254,7 @@ def _setup_render(obj, pad=1.12):
     bg = world.node_tree.nodes.get("Background")
     if bg:
         bg.inputs[0].default_value = (0.78, 0.86, 1.0, 1.0)
-        bg.inputs[1].default_value = 0.6
+        bg.inputs[1].default_value = 0.72
     scene.world = world
 
     for engine in ("BLENDER_EEVEE", "BLENDER_EEVEE_NEXT"):
@@ -271,10 +272,10 @@ def _setup_render(obj, pad=1.12):
         pass
 
 
-def _render(path, size):
+def _render(path, size, height=None):
     scene = bpy.context.scene
     scene.render.resolution_x = size
-    scene.render.resolution_y = size
+    scene.render.resolution_y = height or size
     scene.render.resolution_percentage = 100
     scene.render.filepath = path
     bpy.ops.render.render(write_still=True)

@@ -186,39 +186,6 @@ def generate(name, build, size, budget, yard=None):
 
 generate("cottage",cottage,2,2500)
 
-def render_icon():
-    c.reset_scene()
-    cottage()
-    cone(1.22,1.37,.22,(0,0,-.17),"soil",32)
-    cone(1.37,1.32,.085,(0,0,-.0425),"leaf_light",32)
-    cone(.117,.068,1.33,(-.97,.35,.665),"trunk",9)
-    for dx,dy,z,r,col in ((0,0,1.52,.53,"leaf"),(-.22,-.19,1.31,.366,"leaf_light"),
-                          (.18,.21,1.48,.421,"hedge"),(-.05,.026,1.84,.383,"leaf_light")):
-        ball(r,(-.97+dx,.35+dy,z-.21),col,2)
-    for i in range(2):
-        cyl(.087,.026,(-.39+.162*i,-1.076-.091*i,.012),pale,7)
-    for x,y in ((.37,-1.038),(.55,-.973),(1.04,.22),(1.094,.06),(-.91,-.61)):
-        ball(.078,(x,y,.05),"hedge")
-        ball(.06,(x,y,.114),"flower_yellow" if x>.5 else "flower_white")
-    obj = c._join(parts(),"island")
-    c._setup_render(obj)
-    scene = bpy.context.scene
-    scene.camera.data.ortho_scale = 3.81
-    scene.camera.location = Vector((0,0,.77)) + Vector((1,-1,1)).normalized()*40
-    scene.render.film_transparent = False
-    scene.render.image_settings.color_mode = "RGB"
-    bg = scene.world.node_tree.nodes.get("Background")
-    bg.inputs[0].default_value = (*c.hex_rgb("#BFE6F7"),1)
-    bg.inputs[1].default_value = 1
-    folder = os.path.join(c.ROOT,"public","icons")
-    os.makedirs(folder,exist_ok=True)
-    c._render(os.path.join(folder,"icon-1024.png"),1024)
-    print("ICON icon-1024.png")
-
-
-if c.requested(["icon"]):
-    render_icon()
-
 blue = "roof_blue"
 navy = "#324E72"
 
@@ -660,13 +627,20 @@ if c.requested(["windmill_blades"]):
             assert math.hypot(x,z) <= 1.05 and abs(y) <= .05
     c.finish_model("windmill_blades",parts(),footprint=(2,2),max_tris=800,check_bounds=False)
 
-if "--" in sys.argv and "mill_check" in sys.argv:
+if c.requested(["windmill","mill_check"]):
     c.reset_scene()
     blades()
     for obj in parts():
         obj.location += Vector(HUB)
     windmill()
-    c.preview_only("mill_check",parts())
+    mill = c._join(parts(),"mill_check")
+    c._bake_ao(mill.data,True)
+    c._preview_ao(mill.data)
+    c._setup_render(mill)
+    if c.requested(["windmill"]):
+        c._render(os.path.join(c.THUMBS_DIR,"windmill.png"),256)
+    if "--" in sys.argv and "mill_check" in sys.argv:
+        c._render(os.path.join(c.PREVIEW_DIR,"mill_check.png"),640)
 
 def bench(x,y):
     for s in (-1,1):
@@ -2149,3 +2123,145 @@ if c.requested(["bridge"]):
     c.reset_scene()
     bridge()
     c.finish_model("bridge",parts(),(1,3),400)
+
+
+# Compose the app artwork in camera-relative ground coordinates.
+def ground(across, near, z=0):
+    return Vector(((across+near)/math.sqrt(2),(across-near)/math.sqrt(2),z))
+
+
+def place(build, across, near, scale=1, angle=0, z=0):
+    before = set(parts())
+    build()
+    added = [o for o in parts() if o not in before]
+    turn(added,math.radians(angle))
+    offset = ground(across,near,z)
+    for obj in added:
+        obj.location = offset + obj.location*scale
+        obj.scale *= scale
+
+
+def artwork_scene(name):
+    obj = c._join(parts(),name)
+    c._bake_ao(obj.data,False)
+    c._preview_ao(obj.data)
+    c._setup_render(obj)
+    scene = bpy.context.scene
+    scene.render.image_settings.compression = 95
+    scene.render.dither_intensity = 0
+    return scene
+
+
+def render_icon(folder):
+    import build_nature as n
+    c.reset_scene()
+    place(cottage,.065,0,.988,18)
+    place(n.tree_apple,-1.184,-.469,1.323)
+    place(n.tree_oak,1.452,-.968,.91)
+    place(lambda: n.sunflower(True),1.81,2.199,.973)
+    place(lambda: n.sunflower(True),-1.758,2.28,.841)
+    for x,y in ((-.659,1.127),(-.583,1.393),(-.477,1.681),(-.427,2.014),(-.416,2.39)):
+        cyl(.211,.034,ground(x,y,.012),"plaster_warm",8).scale.x = 1.196
+    for x,d,r in ((.426,1.533,.22),(-1.091,1.345,.272),(.078,2.131,.286)):
+        place(lambda: shrub(0,0,r),x,d)
+    for x,y,z,r in ((.566,-.148,1.775,.088),(.51,-.185,1.907,.117),(.387,-.209,2.056,.141),(.255,-.21,2.151,.153)):
+        ball(r,ground(x,y,z),"flower_white",2)
+    for x,d in ((.267,1.739),(.238,2.371),(-.079,1.47),(-.891,.985),(-.957,1.664),(.688,1.797)):
+        for i in range(5):
+            n.leaf(ground(x,d),i*2.4,.123,.104+.069*(i%2),.097,"leaf_light" if i%2 else "leaf",.025)
+        ball(.053,ground(x,d,.173),"flower_white",2)
+    cyl(3.82,.18,(0,0,-.092),"#82B845",48)
+    for x,d,r in ((-1.43,-2.361,1.47),(.122,-2.415,1.196),(1.699,-2.636,1.667)):
+        ball(r,ground(x,d,-.526),"#63AD4B",2,(1,1,.749))
+    for x,z,r in ((-1.558,1.013,.268),(-1.302,.934,.199),(.955,.858,.199),
+                  (1.217,.974,.301),(1.477,.845,.186)):
+        ball(r,ground(x,-3,z),"cloth_white",2)
+    scene = artwork_scene("icon")
+    cam = scene.camera
+    cam.data.ortho_scale = 3.54
+    cam.rotation_euler.x = math.radians(65)
+    cam.location = Vector((0,0,.799)) + cam.rotation_euler.to_matrix() @ Vector((0,0,40))
+    scene.render.film_transparent = False
+    scene.render.image_settings.color_mode = "RGB"
+    # Keep the sky blue in camera without washing the cottage in blue light.
+    world = scene.world.node_tree
+    sky = world.nodes.new("ShaderNodeMixRGB")
+    sky.inputs[1].default_value = (.752,.742,.723,1)
+    sky.inputs[2].default_value = (*c.hex_rgb("#66CBFA"),1)
+    world.links.new(world.nodes.new("ShaderNodeLightPath").outputs["Is Camera Ray"],sky.inputs[0])
+    bg = world.nodes.get("Background")
+    world.links.new(sky.outputs[0],bg.inputs[0])
+    bg.inputs[1].default_value = 1
+    bpy.data.objects["sun"].data.energy = 2.38
+    bpy.data.objects["sun"].rotation_euler = Vector((-.064,.828,-1)).to_track_quat("-Z","Y").to_euler()
+    for size in (180,192,512,1024):
+        name = "apple-touch-icon.png" if size==180 else f"icon-{size}.png"
+        c._render(os.path.join(folder,name),size)
+
+
+def render_splash(folder):
+    import build_nature as n
+    c.reset_scene()
+    # A cutaway of meadow with the hall on the far side of the village green.
+    for r1,r2,z,h,tint in ((4.312,4.709,-.367,.337,"soil"),(4.647,4.795,-.192,.162,"soil_light"),
+                            (4.793,4.748,-.067,.134,"#95C854")):
+        base = cone(r1,r2,h,(0,0,z),tint,48,(0,0,45))
+        base.scale.y = .764
+    place(townhall,0,-1.288,.948)
+    place(cottage,-2.494,.377,.899)
+    place(lambda: upgraded_home(False),2.477,.293,.853)
+    for x,d,s,tree in ((-3.99,-.181,1.04,n.tree_apple),(-3.338,-1.047,1.29,n.tree_pine),
+                       (-2.741,-1.994,1.253,n.tree_pine_2),(-1.881,-2.159,1.262,n.tree_oak),
+                       (-1.47,-2.897,1.198,n.tree_pine),(1.398,-2.786,1.09,n.tree_pine_2),
+                       (2.186,-2.273,1.365,n.tree_birch),(2.919,-1.686,1.146,n.tree_oak),
+                       (3.597,-.918,1.264,n.tree_pine),(4.058,.057,.937,n.tree_apple)):
+        place(tree,x,d,s)
+    for x,d,crop in ((-1.938,2.012,n.wheat_ripe),(1.982,1.987,lambda: n.sunflower(True))):
+        place(n.field,x,d,.777)
+        place(crop,x,d,.777)
+    path = [(-1.26,-.652),(-.565,-.043),(-.747,.478),(-.335,.766),(.243,.811),
+            (.818,.766),(1.398,.748),(1.644,1.138),(.926,1.413),(.445,1.615),
+            (-.212,1.607),(-.858,1.315),(-1.486,1.184),(-2.021,1.319),
+            (-2.062,.992),(-1.481,.677),(-1.285,.305)]
+    c.mesh([ground(x,d,.016) for x,d in path],[tuple(reversed(range(len(path))))],"#D8B274")
+    for x,d,r in ((-1.623,.938,.14),(-1.3,.853,.122),(-.965,.973,.151),
+                  (.843,1.113,.116),(1.114,.992,.132)):
+        cyl(r,.018,ground(x,d,.018),"plaster_warm",7)
+
+    def farmer():
+        for obj in n.citizen_body():
+            if obj.active_material == c.mat("white"):
+                obj.active_material = c.mat("#348C94")
+        n.citizen_head(4)
+
+    place(farmer,-.487,1.085,1.324,102,.016)
+    place(n.dog,.211,1.309,1.034,-22,.016)
+    for s in (-1,1):
+        for i in (-1,1):
+            place(fence_tile,s*(2.537+i*.244),2.579-i*.244,.689,90 if s>0 else 0)
+    # A reed-fringed duck pond between the two fields.
+    for r,h,col in ((1.089,.039,"#EAC783"),(1.017,.047,"#91D9DB"),(.949,.053,"#59B5CE")):
+        cyl(r,h,ground(-.094,2.456,h/2),col,24,(0,0,45)).scale.y = .773
+    place(n.duck,-.201,2.337,1.2,-13,.053)
+    place(n.duck,.214,2.689,.806,113,.053)
+    place(n.lily_pads,-.559,2.689,.633,0,.053)
+    place(n.reeds,.753,2.187,.619)
+    place(n.reeds,-.866,2.124,.551)
+    for x,d,r in ((-4.252,.664,.298),(-3.708,1.269,.275),(-3.209,1.746,.213),
+                  (3.921,1.022,.346),(3.354,1.442,.32),(2.966,1.947,.193),
+                  (-1.112,2.996,.143),(.79,3.058,.213),(.213,.267,.239)):
+        place(lambda: shrub(0,0,r),x,d)
+        for i in range(3):
+            ball(r*.239,ground(x+.52*r*(i-1),d+r*.191,r*(1.37+.248*(i%2))),
+                 "flower_yellow" if i==1 else "flower_white")
+    scene = artwork_scene("splash")
+    scene.camera.data.ortho_scale = 10.24
+    scene.camera.location = Vector((0,0,.821)) - c._camera_axes()[0]*40
+    c._render(os.path.join(folder,"splash.png"),900,600)
+
+
+icons = os.path.join(c.ROOT,"public","icons")
+if c.requested(["icon"]):
+    render_icon(icons)
+if c.requested(["splash"]):
+    render_splash(icons)
