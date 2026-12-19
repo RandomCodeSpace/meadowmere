@@ -86,6 +86,15 @@ export interface RunSummary {
   snapshots: Snapshot[];
   buildingCounts: Partial<Record<BuildingKind, number>>;
   cropPlantCounts: Partial<Record<CropKind, number>>;
+  trade: {
+    ordersFilled: number;
+    ordersDiscarded: number;
+    orderCoins: number;
+    soldCoins: number;
+    merchantSoldCoins: number;
+    merchantBoughtCoins: number;
+    merchantTrades: number;
+  };
 }
 
 export interface CropAnalysisRow {

@@ -1,10 +1,13 @@
 // Turning the game state into a small JSON object, a hand-carried backup code, and back.
 
-import { BUILDINGS, CROPS, MAP_H, MAP_W, MAX_LEVEL, type BuildingKind, type CropKind } from './defs';
+import { BUILDINGS, CROPS, GOODS, GOOD_INFO, MAP_H, MAP_W, MAX_LEVEL, type BuildingKind, type CropKind, type GoodKind } from './defs';
 import { spawnCitizen } from './citizens';
 import { isKnownQuestId, questFromSave, questId } from './quests';
 import { settleNeeds } from './sim';
-import { emptyState, inBounds, insertBuilding, tileIndex, type GameState, type Stats } from './state';
+import {
+  emptyOrders, emptyState, inBounds, insertBuilding, tileIndex,
+  type GameState, type GoodCount, type Merchant, type Order, type OrderSlot, type Stats,
+} from './state';
 
 export const SAVE_VERSION = 1;
 export const BACKUP_PREFIX = 'MEADOWMERE';
@@ -21,6 +24,17 @@ export const MAX_SAVE_VALUE = 1e12;
  * The batch start (pens only) was added later; older saves stop after the planted-at time.
  */
 type SavedBuilding = [number, BuildingKind, number, number, number, number, CropKind | 0, number, number?];
+
+/** An order: [id, coins, xp, [good, count], …]. */
+type SavedOrder = [number, number, number, ...[GoodKind, number][]];
+/** A slot on the order board: [game time it gets an order, the order or 0]. */
+type SavedSlot = [number, SavedOrder | 0];
+/** The merchant: [next arrival, leaves at (0 = away), wanted good or 0, how many more, price each, sold (0/1)]. */
+type SavedMerchant = [number, number, GoodKind | 0, number, number, number];
+
+/** Longest order board a save may hold, and most kinds of goods in one order. */
+const MAX_SAVED_SLOTS = 8;
+const MAX_ORDER_ITEMS = 3;
 
 export interface SaveData {
   v: number;
@@ -41,6 +55,14 @@ export interface SaveData {
   /** Wall-clock time of the save in milliseconds, for catching up later. */
   savedAt: number;
   b: SavedBuilding[];
+  // Trading. Saves from before it have none of these and start with an empty
+  // storehouse, a fresh order board and the merchant's first visit unplanned.
+  /** Goods in the storehouse, kinds with none left out. */
+  g?: Partial<Record<GoodKind, number>>;
+  /** The order board, and the id the next order gets. */
+  o?: SavedSlot[];
+  oi?: number;
+  m?: SavedMerchant;
 }
 
 export type BackupErrorCode =
@@ -108,6 +130,16 @@ export function serialize(state: GameState, now: number): SaveData {
     stats: { ...state.stats },
     wb: state.wildBelow,
     savedAt: now,
+    g: Object.fromEntries(GOODS.filter((g) => state.goods[g.kind] > 0).map((g) => [g.kind, state.goods[g.kind]])),
+    o: state.orders.map((slot): SavedSlot => [
+      slot.readyAt,
+      slot.order ? [slot.order.id, slot.order.coins, slot.order.xp, ...slot.order.items.map((i): [GoodKind, number] => [i.good, i.count])] : 0,
+    ]),
+    oi: state.nextOrderId,
+    m: [
+      state.merchant.nextAt, state.merchant.leavesAt, state.merchant.want ?? 0,
+      state.merchant.wantLeft, state.merchant.wantPrice, state.merchant.sold ? 1 : 0,
+    ],
     b: state.buildings.map((b) => [
       b.id, b.kind, b.x, b.y, b.residents, Math.round(b.happiness),
       b.crop ? b.crop.kind : 0, b.crop ? b.crop.plantedAt : 0,
@@ -140,11 +172,11 @@ export function deserialize(data: unknown, strict = false): GameState | null {
     if (strict && !isKnownQuestId(d.q)) return null;
   }
 
-  const stats: Stats = { planted: 0, harvested: 0, built: 0, upgraded: 0, collected: 0 };
+  const stats: Stats = { planted: 0, harvested: 0, built: 0, upgraded: 0, collected: 0, filled: 0, traded: 0 };
   if (d.stats !== undefined) {
     if (typeof d.stats !== 'object' || d.stats === null || Array.isArray(d.stats)) return null;
     const rawStats = d.stats as Partial<Record<keyof Stats, unknown>>;
-    for (const key of ['planted', 'harvested', 'built', 'upgraded', 'collected'] as const) {
+    for (const key of ['planted', 'harvested', 'built', 'upgraded', 'collected', 'filled', 'traded'] as const) {
       const val = optionalInt(rawStats[key], 0, 0, MAX_SAVE_VALUE);
       if (val === null) return null;
       stats[key] = val;
@@ -217,6 +249,8 @@ export function deserialize(data: unknown, strict = false): GameState | null {
     state.wildBelow = Math.max(0, Math.min(state.nextId, rawWb));
   }
 
+  if (!readTrade(state, d, strict)) return null;
+
   // Villagers are not saved; they are put back at home. Doing so draws random
   // numbers for their clothes, which must not disturb the saved sequence.
   const rng = state.rng;
@@ -226,6 +260,85 @@ export function deserialize(data: unknown, strict = false): GameState | null {
   state.rng = rng;
   settleNeeds(state);
   return state;
+}
+
+const isGood = (v: unknown): v is GoodKind => typeof v === 'string' && Object.hasOwn(GOOD_INFO, v);
+
+/**
+ * Reads the storehouse, the order board and the merchant into `state`, which
+ * already has its buildings. Returns false when they are present but broken.
+ * Goods no longer in the game are dropped, except by the strict loader (backup
+ * codes), which refuses them as it refuses unknown buildings.
+ */
+function readTrade(state: GameState, d: Partial<SaveData>, strict: boolean): boolean {
+  if (d.g !== undefined) {
+    if (typeof d.g !== 'object' || d.g === null || Array.isArray(d.g)) return false;
+    for (const [key, count] of Object.entries(d.g)) {
+      if (!isInt(count) || count < 0) return false;
+      if (!isGood(key)) {
+        if (strict) return false;
+        continue;
+      }
+      state.goods[key] = count;
+    }
+  }
+
+  let maxOrderId = 0;
+  if (d.o !== undefined) {
+    if (!Array.isArray(d.o) || d.o.length > MAX_SAVED_SLOTS) return false;
+    const slots: OrderSlot[] = [];
+    for (const entry of d.o as unknown[]) {
+      if (!Array.isArray(entry) || entry.length !== 2) return false;
+      const [readyAt, raw] = entry as unknown[];
+      if (!isFiniteNumber(readyAt) || readyAt < 0) return false;
+      let order: Order | null = null;
+      if (raw !== 0) {
+        if (!Array.isArray(raw) || raw.length < 4 || raw.length > 3 + MAX_ORDER_ITEMS) return false;
+        const [id, coins, xp, ...rawItems] = raw as unknown[];
+        if (!isInt(id) || id < 1 || !isInt(coins) || coins < 0 || !isInt(xp) || xp < 0) return false;
+        const items: GoodCount[] = [];
+        let unknown = false;
+        for (const item of rawItems) {
+          if (!Array.isArray(item) || item.length !== 2) return false;
+          const [good, count] = item as unknown[];
+          if (!isInt(count) || count < 1) return false;
+          if (!isGood(good)) {
+            unknown = true;
+            continue;
+          }
+          if (items.some((i) => i.good === good)) return false;
+          items.push({ good, count });
+        }
+        if (unknown && strict) return false;
+        // An order for goods no longer in the game is dropped; its slot gets a fresh one.
+        if (items.length > 0 && !unknown) order = { id, coins, xp, items };
+        maxOrderId = Math.max(maxOrderId, id);
+      }
+      slots.push({ order, readyAt });
+    }
+    state.orders = slots;
+  } else {
+    state.orders = emptyOrders(state.time);
+  }
+  const nextOrderId = optionalNumber(d.oi, 1, 1);
+  if (nextOrderId === null || !Number.isInteger(nextOrderId)) return false;
+  state.nextOrderId = Math.max(nextOrderId, maxOrderId + 1);
+
+  if (d.m !== undefined) {
+    if (!Array.isArray(d.m) || d.m.length !== 6) return false;
+    const [nextAt, leavesAt, want, wantLeft, wantPrice, sold] = d.m as unknown[];
+    if (!isFiniteNumber(nextAt) || nextAt < 0 || !isFiniteNumber(leavesAt) || leavesAt < 0) return false;
+    if (!isInt(wantLeft) || wantLeft < 0 || !isInt(wantPrice) || wantPrice < 0) return false;
+    if (sold !== 0 && sold !== 1) return false;
+    if (want !== 0 && !isGood(want) && strict) return false;
+    const merchant: Merchant = {
+      nextAt, leavesAt, want: isGood(want) ? want : null, wantLeft, wantPrice, sold: sold === 1,
+    };
+    // Here without anything to buy (the good left the game): he just keeps it short.
+    if (merchant.leavesAt > 0 && !merchant.want) merchant.wantLeft = 0;
+    state.merchant = merchant;
+  }
+  return true;
 }
 
 // ---- Hand-carried backup codes --------------------------------------------

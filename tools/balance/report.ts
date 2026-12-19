@@ -238,6 +238,31 @@ export function formatTextReport(
   }
   lines.push('');
 
+  // 5b. Trading per strategy.
+  lines.push('## Trading (median across seeds)');
+  lines.push(
+    [
+      pad('strategy', 22), pad('orders', 6, true), pad('thrown', 6, true), pad('order$', 7, true),
+      pad('sold$', 7, true), pad('merch$', 7, true), pad('bought$', 7, true), pad('trades', 6, true),
+    ].join(' '),
+  );
+  for (const agg of report.strategies) {
+    const m = (pick: (r: RunSummary) => number): number => Math.round(median(agg.runs.map(pick)));
+    lines.push(
+      [
+        pad(agg.strategy, 22),
+        pad(m((r) => r.trade.ordersFilled), 6, true),
+        pad(m((r) => r.trade.ordersDiscarded), 6, true),
+        pad(m((r) => r.trade.orderCoins), 7, true),
+        pad(m((r) => r.trade.soldCoins), 7, true),
+        pad(m((r) => r.trade.merchantSoldCoins), 7, true),
+        pad(m((r) => r.trade.merchantBoughtCoins), 7, true),
+        pad(m((r) => r.trade.merchantTrades), 6, true),
+      ].join(' '),
+    );
+  }
+  lines.push('');
+
   // 6. Goal pacing (median wall time for selected key strategies).
   lines.push('## Goal pacing (median wall time)');
   const questStrats = ['attentive', 'attentive_no_comfort', 'attentive_no_services', 'greedy', 'casual_30m', 'casual_120m']

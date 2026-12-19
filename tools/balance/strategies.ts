@@ -1,14 +1,17 @@
 import {
-  ALLOWANCE_BELOW, ALLOWANCE_RATE, BUILDINGS, CROPS, EAT_SECONDS, MAX_HARVEST_BONUS, MAX_LEVEL, MAX_OFFLINE_SECONDS,
-  TAX_RATE, TICK, type BuildingDef, type BuildingKind, type CropKind,
+  ALLOWANCE_BELOW, ALLOWANCE_RATE, BUILDINGS, CROPS, EAT_SECONDS, GOODS, MAX_HARVEST_BONUS, MAX_LEVEL,
+  MAX_OFFLINE_SECONDS, TAX_RATE, TICK, type BuildingDef, type BuildingKind, type CropDef, type CropKind, type GoodKind,
 } from '../../src/sim/defs';
 import { QUESTS, currentQuest } from '../../src/sim/quests';
 import { fastForward, recompute, stepEconomy } from '../../src/sim/sim';
 import {
-  collectProduce, cropStage, harvestCrop, newGame, placeBuilding, plantCrop, produceReady,
-  removeBuilding, upgradeBuilding, upgradeError, upgradePrice,
+  collectProduce, cropStage, goodsStored, harvestCrop, newGame, placeBuilding, plantCrop, produceReady,
+  removeBuilding, sellGoods, upgradeBuilding, upgradeError, upgradePrice,
   type Building, type GameState,
 } from '../../src/sim/state';
+import {
+  buyFromMerchant, canFill, discardOrder, fillOrder, merchantHere, merchantOffer, sellToMerchant,
+} from '../../src/sim/trade';
 import {
   pickBestCrop, unlockedBuildings, type Catalog,
 } from './catalog';
@@ -47,6 +50,8 @@ export interface StrategySpec {
   carelessMode?: 'decor' | 'churn' | 'salvage';
   /** Snapshot interval in wall-clock seconds. */
   snapshotEvery: number;
+  /** Uses the storehouse, the order board and the merchant (default true). */
+  trade?: boolean;
 }
 
 interface ActionCtx {
@@ -60,6 +65,152 @@ interface ActionCtx {
   cropPlantCounts: Partial<Record<CropKind, number>>;
   didChurn: boolean;
   beforeOffline: boolean;
+  /** Game time each order was first seen, to throw away ones that sit unfilled too long. */
+  orderSeen: Map<number, number>;
+  trade: TradeTotals;
+  /** Seconds of play left in this sitting (Infinity for continuous play). */
+  sessionLeft: number;
+  /** The last action was a tap in the storehouse, order board or merchant sheet. */
+  sheetTap: boolean;
+}
+
+export interface TradeTotals {
+  ordersFilled: number;
+  ordersDiscarded: number;
+  orderCoins: number;
+  /** Coins from selling goods at base price, by hand. (Overflow sold automatically is not counted.) */
+  soldCoins: number;
+  merchantSoldCoins: number;
+  merchantBoughtCoins: number;
+  merchantTrades: number;
+}
+
+/** A tap in an open sheet takes this share of the time of an action on the map. */
+const SHEET_TAP = 1 / 3;
+/** An order left unfilled this long (game seconds) is thrown away for a fresh one. */
+const ORDER_PATIENCE = 20 * 60;
+/** Sell goods no order needs, even with fields waiting, once the storehouse is this full. */
+const SELL_WHEN_FULL = 0.7;
+
+/** Units of each good the orders on the board still need beyond what is stored. */
+function orderShortfall(state: GameState): Map<GoodKind, number> {
+  const short = new Map<GoodKind, number>();
+  for (const slot of state.orders) {
+    if (!slot.order) continue;
+    for (const item of slot.order.items) short.set(item.good, (short.get(item.good) ?? 0) + item.count);
+  }
+  for (const [good, need] of short) short.set(good, need - state.goods[good]);
+  return short;
+}
+
+/**
+ * What a sensible player does with goods, one action at a time: fill an order,
+ * deal with the merchant (sell him what he wants, buy a bundle that completes
+ * an order when it pays), throw away an order that has sat too long, and sell
+ * what no order needs once the storehouse is getting full.
+ */
+function tradeAction(ctx: ActionCtx, late: boolean): boolean {
+  const { state, trade } = ctx;
+  if (late) return tidyGoods(ctx, 0);
+  for (const slot of state.orders) {
+    const order = slot.order;
+    if (!order) continue;
+    if (!ctx.orderSeen.has(order.id)) ctx.orderSeen.set(order.id, state.time);
+    if (canFill(state, order) && fillOrder(state, order.id)) {
+      trade.ordersFilled++;
+      trade.orderCoins += order.coins;
+      ctx.totalActions++;
+      ctx.sheetTap = true;
+      return true;
+    }
+  }
+
+  if (merchantHere(state)) {
+    const m = state.merchant;
+    if (m.want && m.wantLeft > 0 && state.goods[m.want] > 0) {
+      const coins = sellToMerchant(state, state.goods[m.want]);
+      if (coins > 0) {
+        trade.merchantSoldCoins += coins;
+        trade.merchantTrades++;
+        ctx.totalActions++;
+        ctx.sheetTap = true;
+        return true;
+      }
+    }
+    const offer = merchantOffer(state);
+    const order = offer && state.orders.find((slot) => slot.order?.id === offer.orderId)?.order;
+    if (offer && order && order.coins > offer.price && state.coins >= offer.price + 40) {
+      const paid = buyFromMerchant(state, offer.orderId);
+      if (paid !== null) {
+        trade.merchantBoughtCoins += paid;
+        trade.merchantTrades++;
+        ctx.totalActions++;
+        ctx.sheetTap = true;
+        return true;
+      }
+    }
+  }
+
+  // A storehouse full of goods no order wants would turn away the ones an order does.
+  return tidyGoods(ctx, SELL_WHEN_FULL);
+}
+
+/**
+ * Throws away stale orders and sells surplus once the storehouse is `full`
+ * (a share of its capacity). Done early when the storehouse is nearly full,
+ * otherwise only when fields and pens need nothing.
+ */
+function tidyGoods(ctx: ActionCtx, full: number): boolean {
+  const { state, trade } = ctx;
+  for (const slot of state.orders) {
+    const order = slot.order;
+    if (!order || canFill(state, order)) continue;
+    if (state.time - (ctx.orderSeen.get(order.id) ?? state.time) > ORDER_PATIENCE && discardOrder(state, order.id)) {
+      trade.ordersDiscarded++;
+      ctx.totalActions++;
+      ctx.sheetTap = true;
+      return true;
+    }
+  }
+
+  if (goodsStored(state) >= state.goodsCapacity * full || ctx.beforeOffline) {
+    const short = orderShortfall(state);
+    for (const g of GOODS) {
+      const spare = state.goods[g.kind] - Math.max(0, (short.get(g.kind) ?? 0) + state.goods[g.kind]);
+      if (spare <= 0) continue;
+      // While the merchant wants it, keep it for him.
+      if (merchantHere(state) && state.merchant.want === g.kind && state.merchant.wantLeft > 0) continue;
+      const coins = sellGoods(state, g.kind, spare);
+      if (coins > 0) {
+        trade.soldCoins += coins;
+        ctx.totalActions++;
+        ctx.sheetTap = true;
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/** The crop the order board needs most, counting what is stored and what is already growing. */
+function cropForOrders(state: GameState, affordable: (c: CropDef) => boolean): CropDef | null {
+  const short = orderShortfall(state);
+  for (const f of getFields(state)) {
+    if (f.crop) short.set(f.crop.kind, (short.get(f.crop.kind) ?? 0) - CROPS[f.crop.kind].goods);
+  }
+  let best: CropDef | null = null;
+  let bestNeed = 0;
+  for (const crop of Object.values(CROPS)) {
+    const need = short.get(crop.kind) ?? 0;
+    if (need <= 0 || state.level < crop.level || !affordable(crop)) continue;
+    // Value still missing, per second of growing: quick crops for small gaps first.
+    const score = Math.min(need, crop.goods) * crop.price / crop.growTime;
+    if (score > bestNeed) {
+      bestNeed = score;
+      best = crop;
+    }
+  }
+  return best;
 }
 
 function recordPlant(ctx: ActionCtx, kind: CropKind): boolean {
@@ -111,7 +262,13 @@ function harvestOneRipe(ctx: ActionCtx): boolean {
 function plantOneEmpty(ctx: ActionCtx): boolean {
   const { state, catalog, spec } = ctx;
   const mode = ctx.beforeOffline && spec.offlineCropMode ? spec.offlineCropMode : spec.cropMode;
-  const crop = pickBestCrop(catalog, state.level, state.coins, mode, spec.forcedCrop);
+  // Plant for the order board first, unless a benchmark forces one crop. A player on a short visit
+  // plants for the time away instead: a quick crop for an order would cost a second harvest and
+  // replanting before leaving, with no time for them.
+  const forOrders = spec.forcedCrop || ctx.sessionLeft !== Infinity
+    ? null
+    : cropForOrders(state, (c) => c.cost <= state.coins);
+  const crop = forOrders ?? pickBestCrop(catalog, state.level, state.coins, mode, spec.forcedCrop);
   if (!crop) return false;
   for (const f of getFields(state)) {
     if (!f.crop) {
@@ -209,12 +366,15 @@ function takeOneAction(ctx: ActionCtx): boolean {
   if (ctx.beforeOffline) {
     if (harvestOneRipe(ctx)) return true;
     if (fields.some((f) => !f.crop) && plantOneEmpty(ctx)) return true;
+    if (spec.trade !== false && tradeAction(ctx, true)) return true;
   }
+  if (spec.trade !== false && tradeAction(ctx, false)) return true;
 
   // 3. Pure farmer: only add fields and farm.
   if (spec.kind === 'farmer') {
     if (harvestOneRipe(ctx)) return true;
     if (fields.some((f) => !f.crop) && plantOneEmpty(ctx)) return true;
+    if (spec.trade !== false && tradeAction(ctx, true)) return true;
     if (spec.fixedFields) return false;
     const fieldDef = catalog.fields[0];
     if (fieldDef && state.coins >= fieldDef.cost + catalog.minCropCost) {
@@ -253,7 +413,7 @@ function takeOneAction(ctx: ActionCtx): boolean {
       }
     }
     if (fields.some((f) => !f.crop) && plantOneEmpty(ctx)) return true;
-    return false;
+    return spec.trade !== false && tradeAction(ctx, true);
   }
 
   // 5. Attentive player: follows quests, maintains happiness, balances farming, pens, upgrades, and homes.
@@ -387,11 +547,10 @@ function takeOneAction(ctx: ActionCtx): boolean {
     }
   }
 
-  // Finally, harvest ripe crops and replant empty fields.
+  // Finally, harvest ripe crops and replant empty fields, then tidy the storehouse.
   if (harvestOneRipe(ctx)) return true;
   if (fields.some((f) => !f.crop) && plantOneEmpty(ctx)) return true;
-
-  return false;
+  return spec.trade !== false && tradeAction(ctx, true);
 }
 
 function takeCarelessAction(ctx: ActionCtx): boolean {
@@ -538,6 +697,13 @@ export function runStrategy(
     cropPlantCounts: {},
     didChurn: false,
     beforeOffline: false,
+    orderSeen: new Map(),
+    sessionLeft: Infinity,
+    sheetTap: false,
+    trade: {
+      ordersFilled: 0, ordersDiscarded: 0, orderCoins: 0, soldCoins: 0,
+      merchantSoldCoins: 0, merchantBoughtCoins: 0, merchantTrades: 0,
+    },
   };
 
   const levelTimes: LevelMark[] = [];
@@ -580,12 +746,15 @@ export function runStrategy(
 
       const nearEndOfSession = !isContinuous && sessionEnd - state.time < 25;
       ctx.beforeOffline = nearEndOfSession;
+      ctx.sessionLeft = isContinuous ? Infinity : sessionEnd - state.time;
 
       // Only look/harvest/act on human cadence.
       if (actionCooldown <= 0 && lookCooldown <= 0) {
+        ctx.sheetTap = false;
         const acted = takeOneAction(ctx);
         if (acted) {
-          actionCooldown = minActionGap;
+          // A button in an open sheet (fill, sell all, throw away) is quicker than finding a field on the map.
+          actionCooldown = ctx.sheetTap ? minActionGap * SHEET_TAP : minActionGap;
           idleNoActionSeconds = 0;
         } else {
           lookCooldown = session.lookIntervalSeconds;
@@ -684,6 +853,7 @@ export function runStrategy(
     snapshots,
     buildingCounts: countBuildingsByKind(state, wildIds),
     cropPlantCounts: ctx.cropPlantCounts,
+    trade: ctx.trade,
   };
 }
 

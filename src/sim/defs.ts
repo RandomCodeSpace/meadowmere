@@ -57,9 +57,13 @@ export interface ProduceDef {
   emoji: string;
   /** Seconds from the start of a batch until it can be collected. */
   seconds: number;
-  /** Paid per collection. Food that does not fit in storage is sold. */
+  /** Given per collection. Food that does not fit in storage is sold. */
   food: number;
-  coins: number;
+  /** The kind of good a batch is, and how many units of it go into the storehouse. */
+  good: ProduceGood;
+  goods: number;
+  /** Base price of one unit of the good, in coins. */
+  price: number;
   xp: number;
 }
 
@@ -85,6 +89,8 @@ export interface BuildingDef {
   upgradeTo?: BuildingKind;
   jobs?: number;
   storage?: number;
+  /** Units of goods the storehouse holds in addition. */
+  goodsStorage?: number;
   waterRadius?: number;
   marketRadius?: number;
   /** Beauty points given to every home within `beautyRadius`. */
@@ -127,12 +133,12 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   field: {
     kind: 'field', name: 'Field', emoji: '🟫', w: 2, h: 2, cost: 30, level: 1,
     category: 'farm', xp: 3, jobs: 1, paint: true,
-    desc: 'Plant crops here and harvest them for food and coins.',
+    desc: 'Plant crops here and harvest them for food and goods to trade.',
   },
   barn: {
     kind: 'barn', name: 'Barn', emoji: '🛖', w: 2, h: 2, cost: 300, level: 3,
-    category: 'farm', xp: 25, jobs: 2, storage: 250,
-    desc: 'Stores 250 more food and gives work to 2 villagers.',
+    category: 'farm', xp: 25, jobs: 2, storage: 250, goodsStorage: 60,
+    desc: 'Stores 250 more food and 60 more goods, and gives work to 2 villagers.',
   },
   windmill: {
     kind: 'windmill', name: 'Windmill', emoji: '🌬️', w: 2, h: 2, cost: 500, level: 4,
@@ -142,20 +148,20 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   coop: {
     kind: 'coop', name: 'Chicken Coop', emoji: '🐔', w: 2, h: 2, cost: 160, level: 2,
     category: 'farm', xp: 18, jobs: 2,
-    produce: { animal: 'chicken', count: 3, name: 'Eggs', emoji: '🥚', seconds: 90, food: 14, coins: 12, xp: 4 },
+    produce: { animal: 'chicken', count: 3, name: 'Eggs', emoji: '🥚', seconds: 90, food: 14, good: 'eggs', goods: 3, price: 4, xp: 4 },
     desc: 'A few hens who lay eggs. Tap the coop when they are ready.',
   },
   sheep_pen: {
     kind: 'sheep_pen', name: 'Sheep Pen', emoji: '🐑', w: 3, h: 3, cost: 360, level: 4,
     category: 'farm', xp: 35, jobs: 3,
-    produce: { animal: 'sheep', count: 3, name: 'Wool', emoji: '🧶', seconds: 300, food: 0, coins: 85, xp: 12 },
-    desc: 'Sheep whose wool sells for a good price.',
+    produce: { animal: 'sheep', count: 3, name: 'Wool', emoji: '🧶', seconds: 300, food: 0, good: 'wool', goods: 3, price: 28, xp: 12 },
+    desc: 'Sheep whose wool fetches a good price.',
   },
   cow_pen: {
     kind: 'cow_pen', name: 'Cow Pen', emoji: '🐄', w: 3, h: 3, cost: 550, level: 6,
     category: 'farm', xp: 55, jobs: 4,
-    produce: { animal: 'cow', count: 2, name: 'Milk', emoji: '🥛', seconds: 240, food: 60, coins: 45, xp: 14 },
-    desc: 'Cows give milk: plenty of food and some coins.',
+    produce: { animal: 'cow', count: 2, name: 'Milk', emoji: '🥛', seconds: 240, food: 60, good: 'milk', goods: 3, price: 15, xp: 14 },
+    desc: 'Cows give milk: plenty of food and some to trade.',
   },
   well: {
     kind: 'well', name: 'Well', emoji: '💧', w: 1, h: 1, cost: 80, level: 1,
@@ -326,19 +332,91 @@ export interface CropDef {
   growTime: number;
   cost: number;
   food: number;
-  coins: number;
+  /** Units of the crop that go into the storehouse per harvest. */
+  goods: number;
+  /** Base price of one unit, in coins. */
+  price: number;
   xp: number;
   level: number;
 }
 
 export const CROPS: Record<CropKind, CropDef> = {
-  wheat: { kind: 'wheat', name: 'Wheat', emoji: '🌾', growTime: 30, cost: 4, food: 10, coins: 8, xp: 2, level: 1 },
-  carrot: { kind: 'carrot', name: 'Carrots', emoji: '🥕', growTime: 90, cost: 8, food: 26, coins: 18, xp: 5, level: 2 },
-  corn: { kind: 'corn', name: 'Corn', emoji: '🌽', growTime: 300, cost: 15, food: 66, coins: 42, xp: 12, level: 3 },
-  pumpkin: { kind: 'pumpkin', name: 'Pumpkins', emoji: '🎃', growTime: 1800, cost: 30, food: 180, coins: 130, xp: 30, level: 5 },
+  wheat: { kind: 'wheat', name: 'Wheat', emoji: '🌾', growTime: 30, cost: 4, food: 10, goods: 4, price: 2, xp: 2, level: 1 },
+  carrot: { kind: 'carrot', name: 'Carrots', emoji: '🥕', growTime: 90, cost: 8, food: 26, goods: 3, price: 6, xp: 5, level: 2 },
+  corn: { kind: 'corn', name: 'Corn', emoji: '🌽', growTime: 300, cost: 15, food: 66, goods: 3, price: 14, xp: 12, level: 3 },
+  pumpkin: { kind: 'pumpkin', name: 'Pumpkins', emoji: '🎃', growTime: 1800, cost: 30, food: 180, goods: 5, price: 26, xp: 30, level: 5 },
 };
 
 export const CROP_ORDER: CropKind[] = ['wheat', 'carrot', 'corn', 'pumpkin'];
+
+// ---- Goods and trading --------------------------------------------------------
+
+/** Goods that pens of animals make (see `ProduceDef.good`). */
+export type ProduceGood = 'eggs' | 'wool' | 'milk';
+/** Everything the storehouse holds: every crop and every animal product. */
+export type GoodKind = CropKind | ProduceGood;
+
+export interface GoodDef {
+  kind: GoodKind;
+  /** Plural, as in "12 Carrots". */
+  name: string;
+  emoji: string;
+  /** Base price of one unit: what the storehouse sells it for. */
+  price: number;
+  /** Units one harvest or one collection gives. */
+  batch: number;
+  /** A crop: the level it unlocks at. An animal product: the pen that makes it. */
+  level: number;
+  pen?: BuildingKind;
+}
+
+/** Every good, derived from `CROPS` and the pens' `produce`: crops first, then animal products. */
+export const GOODS: GoodDef[] = [
+  ...CROP_ORDER.map((kind): GoodDef => {
+    const c = CROPS[kind];
+    return { kind, name: c.name, emoji: c.emoji, price: c.price, batch: c.goods, level: c.level };
+  }),
+  ...Object.values(BUILDINGS).filter((d) => d.produce).map((d): GoodDef => {
+    const p = d.produce!;
+    return { kind: p.good, name: p.name, emoji: p.emoji, price: p.price, batch: p.goods, level: d.level, pen: d.kind };
+  }),
+];
+export const GOOD_INFO = Object.fromEntries(GOODS.map((g) => [g.kind, g])) as Record<GoodKind, GoodDef>;
+
+/** Units of goods the storehouse holds before any barn. Each barn adds its `goodsStorage`. */
+export const BASE_GOODS_STORAGE = 60;
+
+/** Orders on the board at once, and one more from `ORDER_EXTRA_SLOT_LEVEL`. */
+export const ORDER_SLOTS = 3;
+export const ORDER_EXTRA_SLOT_LEVEL = 5;
+/** What an order asks for is worth about this much at base prices: `BASE + PER_LEVEL × level`. */
+export const ORDER_VALUE_BASE = 20;
+export const ORDER_VALUE_PER_LEVEL = 16;
+/** How far an order's worth strays either way from the above, as a fraction. */
+export const ORDER_VALUE_SPREAD = 0.25;
+/** An order pays between these multiples of the base value of what it asks for. */
+export const ORDER_PREMIUM_MIN = 1.6;
+export const ORDER_PREMIUM_MAX = 2.0;
+/** Experience an order gives per coin of base value asked for. */
+export const ORDER_XP_PER_VALUE = 0.15;
+/** No order asks for more than this share of the storehouse. */
+export const ORDER_MAX_SHARE = 0.6;
+/** Seconds before an empty slot gets a new order: after one is filled, and after one is thrown away. */
+export const ORDER_REFILL_SECONDS = 30;
+export const ORDER_DISCARD_SECONDS = 120;
+
+/** The travelling merchant arrives every 3 to 5 hours of game time and stays half an hour. */
+export const MERCHANT_MIN_GAP = 3 * 3600;
+export const MERCHANT_MAX_GAP = 5 * 3600;
+export const MERCHANT_STAY = 30 * 60;
+/** He buys one kind of good at this multiple of its base price… */
+export const MERCHANT_BUY_PREMIUM = 2.5;
+/** …up to about this many times an order's worth of it. */
+export const MERCHANT_BUY_VALUE = 1.5;
+/** He sells the goods missing from one order at this multiple of their base price… */
+export const MERCHANT_SELL_PREMIUM = 1.5;
+/** …but only for an order that is at least this far along (share of its base value already held). */
+export const MERCHANT_SELL_MIN_HELD = 0.4;
 
 /** XP needed to reach each level; index 0 is level 1. */
 export const LEVEL_XP = [0, 30, 100, 260, 600, 1200, 2200, 3600, 5500, 8000];

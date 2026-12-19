@@ -40,6 +40,7 @@ export const QUESTS: Quest[] = [
   { id: 'harvest1', text: 'Harvest your first crop', reward: 50, progress: (s) => [Math.min(s.stats.harvested, 1), 1] },
   { id: 'pop4', text: 'Welcome 4 villagers', reward: 80, progress: (s) => [Math.min(s.population, 4), 4] },
   { id: 'harvest10', text: 'Harvest 10 crops', reward: 80, progress: (s) => [Math.min(s.stats.harvested, 10), 10] },
+  { id: 'order1', text: 'Fill your first order', reward: 60, progress: (s) => [Math.min(s.stats.filled, 1), 1] },
   { id: 'pop8', text: 'Grow to 8 villagers', reward: 120, progress: (s) => [Math.min(s.population, 8), 8] },
   { id: 'market', text: 'Open a market', reward: 150, progress: (s) => [count(s, 'market'), 1] },
   { id: 'coop', text: 'Build a chicken coop', reward: 120, progress: (s) => [count(s, 'coop'), 1] },
@@ -50,6 +51,7 @@ export const QUESTS: Quest[] = [
     progress: (s) => [s.population >= 12 ? Math.min(Math.round(s.happiness), 80) : 0, 80],
   },
   { id: 'barn', text: 'Build a barn', reward: 200, progress: (s) => [count(s, 'barn'), 1] },
+  { id: 'orders10', text: 'Fill 10 orders', reward: 250, progress: (s) => [Math.min(s.stats.filled, 10), 10] },
   { id: 'upgrade', text: 'Upgrade a cottage', reward: 250, progress: (s) => [Math.min(s.stats.upgraded, 1), 1] },
   { id: 'pop24', text: 'Grow to 24 villagers', reward: 350, progress: (s) => [Math.min(s.population, 24), 24] },
   { id: 'windmill', text: 'Build a windmill', reward: 300, progress: (s) => [count(s, 'windmill'), 1] },
@@ -59,6 +61,8 @@ export const QUESTS: Quest[] = [
     id: 'happy90', text: 'Reach 90% happiness with 40 villagers', reward: 1000,
     progress: (s) => [s.population >= 40 ? Math.min(Math.round(s.happiness), 90) : 0, 90],
   },
+  // Last, because the merchant comes only every few hours: it never holds up another goal.
+  { id: 'merchant', text: 'Trade with the travelling merchant', reward: 300, progress: (s) => [Math.min(s.stats.traded, 1), 1] },
 ];
 
 /** What a save stores for the goal the player is working on. */
@@ -86,18 +90,32 @@ const WITH_ANIMALS = [
 ];
 
 /**
+ * Where a village that had finished every goal in `known` goes on: the first
+ * goal it has never seen that comes after the last one it knew. Goals added in
+ * between are skipped, because the goals after them were finished already and
+ * must not come round (and pay) again.
+ */
+function afterFinished(known: readonly string[]): number {
+  let last = -1;
+  for (let i = 0; i < QUESTS.length; i++) if (known.includes(QUESTS[i]!.id)) last = i;
+  for (let i = last + 1; i < QUESTS.length; i++) if (!known.includes(QUESTS[i]!.id)) return i;
+  return QUESTS.length;
+}
+
+/**
  * Where in today's list of goals a saved village is. `id` is what newer saves
  * store; `position` and the counters are all that older saves have. Goals
  * added to the game before the saved one are skipped; goals added after it
  * come up in their turn, and a village that had finished every goal it knew
- * moves on to the first one it has never seen.
+ * moves on to the first new one after them (see `afterFinished`).
  */
 export function questFromSave(
-  id: unknown, position: unknown, stats: { upgraded?: unknown; collected?: unknown } | undefined,
+  id: unknown, position: unknown, stats: { upgraded?: unknown; collected?: unknown; filled?: unknown } | undefined,
 ): number {
   const indexOf = (goal: string): number => QUESTS.findIndex((q) => q.id === goal);
   if (typeof id === 'string') {
-    if (id === DONE) return QUESTS.length;
+    // A village saved before trading had finished the goals it knew then, not the trading ones.
+    if (id === DONE) return stats?.filled !== undefined ? QUESTS.length : afterFinished(WITH_ANIMALS);
     const found = indexOf(id);
     if (found >= 0) return found;
   }
@@ -105,8 +123,7 @@ export function questFromSave(
   const known = stats?.collected !== undefined ? WITH_ANIMALS : stats?.upgraded !== undefined ? WITH_UPGRADES : ORIGINAL;
   const goal = known[Math.floor(position)];
   if (goal !== undefined) return Math.max(0, indexOf(goal));
-  const unseen = QUESTS.findIndex((q) => !known.includes(q.id));
-  return unseen >= 0 ? unseen : QUESTS.length;
+  return afterFinished(known);
 }
 
 export function currentQuest(state: GameState): { quest: Quest; current: number; target: number } | null {

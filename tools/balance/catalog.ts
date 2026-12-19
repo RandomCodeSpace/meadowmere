@@ -86,7 +86,7 @@ export function pickBestCrop(
   if (affordable.length === 0) return null;
 
   const score = (c: CropDef): number => {
-    const net = c.coins - c.cost;
+    const net = c.goods * c.price - c.cost;
     const surplus = net + c.food * SURPLUS_PRICE;
     switch (mode) {
       case 'coins': return net / c.growTime;
@@ -103,7 +103,7 @@ export function pickBestCrop(
 
 export function analyzeCrops(catalog: Catalog): CropAnalysisRow[] {
   const rows: CropAnalysisRow[] = catalog.crops.map((c) => {
-    const netCoins = c.coins - c.cost;
+    const netCoins = c.goods * c.price - c.cost;
     const foodPerSec = c.food / c.growTime;
     const netCoinsPerSec = netCoins / c.growTime;
     const xpPerSec = c.xp / c.growTime;
@@ -116,7 +116,7 @@ export function analyzeCrops(catalog: Catalog): CropAnalysisRow[] {
       growTime: c.growTime,
       cost: c.cost,
       food: c.food,
-      coins: c.coins,
+      coins: c.goods * c.price,
       netCoins,
       xp: c.xp,
       foodPerSec,
@@ -153,8 +153,10 @@ export function analyzeCrops(catalog: Catalog): CropAnalysisRow[] {
 export function analyzeProduce(catalog: Catalog): ProduceAnalysisRow[] {
   return catalog.pens.map((d) => {
     const p = d.produce!;
-    const surplusPerCollection = p.coins + p.food * SURPLUS_PRICE;
-    const coinsPerSec = p.coins / p.seconds;
+    // Goods valued at their base price: what selling them at the storehouse pays.
+    const coins = p.goods * p.price;
+    const surplusPerCollection = coins + p.food * SURPLUS_PRICE;
+    const coinsPerSec = coins / p.seconds;
     const surplusCoinsPerSec = surplusPerCollection / p.seconds;
     return {
       kind: d.kind,
@@ -166,7 +168,7 @@ export function analyzeProduce(catalog: Catalog): ProduceAnalysisRow[] {
       jobs: d.jobs ?? 0,
       seconds: p.seconds,
       food: p.food,
-      coins: p.coins,
+      coins,
       xp: p.xp,
       coinsPerSec,
       surplusCoinsPerSec,

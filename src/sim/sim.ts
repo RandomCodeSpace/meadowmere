@@ -6,6 +6,7 @@ import {
 } from './defs';
 import { VISITABLE, removeCitizenOf, spawnCitizen, stepCitizens } from './citizens';
 import { checkQuests } from './quests';
+import { stepTrade } from './trade';
 import { cropStage, produceReady, refreshCapacity, type Building, type GameState, type Needs } from './state';
 
 const clamp01 = (v: number): number => (v < 0 ? 0 : v > 1 ? 1 : v);
@@ -148,6 +149,7 @@ function needsTick(state: GameState): void {
   }
 
   state.happiness = state.population > 0 ? weighted / state.population : homes > 0 ? potential / homes : 50;
+  stepTrade(state);
   checkQuests(state);
 }
 
@@ -217,6 +219,10 @@ export interface AwaySummary {
   pens: number;
   /** True when there are villagers and the food store is empty on return. */
   hungry: boolean;
+  /** New orders that appeared on the board. */
+  orders: number;
+  /** The travelling merchant: still here on return, came and went, or neither. */
+  merchant: 'here' | 'came' | null;
 }
 
 /**
@@ -228,6 +234,7 @@ export function fastForward(state: GameState, seconds: number): AwaySummary {
   const total = Number.isFinite(seconds) ? Math.max(0, Math.min(seconds, MAX_OFFLINE_SECONDS)) : 0;
   const villagers = state.population;
   const level = state.level;
+  const orders = state.nextOrderId;
   const before = state.events.length;
   const income: EconomyIncome = { taxes: 0, allowance: 0 };
   let left = total;
@@ -239,10 +246,16 @@ export function fastForward(state: GameState, seconds: number): AwaySummary {
 
   let goals = 0;
   let goalCoins = 0;
+  let merchantCame = false;
   let kept = before;
   for (let i = before; i < state.events.length; i++) {
     const event = state.events[i]!;
     if (event.type === 'movein' || event.type === 'leave') continue;
+    // The merchant's comings and goings are told in the summary instead.
+    if (event.type === 'merchant') {
+      merchantCame = true;
+      continue;
+    }
     if (event.type === 'quest') {
       goals++;
       goalCoins += event.reward;
@@ -259,5 +272,7 @@ export function fastForward(state: GameState, seconds: number): AwaySummary {
     seconds: total, coins: income.taxes, allowance: income.allowance, villagers: state.population - villagers, ripe,
     goals, goalCoins, levels: state.level - level, pens,
     hungry: state.population > 0 && state.food <= 0,
+    orders: state.nextOrderId - orders,
+    merchant: state.merchant.leavesAt > 0 ? 'here' : merchantCame ? 'came' : null,
   };
 }

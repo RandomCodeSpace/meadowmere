@@ -1,0 +1,256 @@
+// Trading: the order board at the town hall and the travelling merchant.
+// Goods themselves (the storehouse, selling at base price) live in state.ts.
+
+import {
+  BUILDINGS, GOODS, GOOD_INFO, MERCHANT_BUY_PREMIUM, MERCHANT_BUY_VALUE, MERCHANT_MAX_GAP, MERCHANT_MIN_GAP,
+  MERCHANT_SELL_MIN_HELD, MERCHANT_SELL_PREMIUM, MERCHANT_STAY, ORDER_DISCARD_SECONDS, ORDER_EXTRA_SLOT_LEVEL,
+  ORDER_MAX_SHARE, ORDER_PREMIUM_MAX, ORDER_PREMIUM_MIN, ORDER_REFILL_SECONDS, ORDER_SLOTS, ORDER_VALUE_BASE,
+  ORDER_VALUE_PER_LEVEL, ORDER_VALUE_SPREAD, ORDER_XP_PER_VALUE,
+  type GoodDef,
+} from './defs';
+import { addXp, goodsStored, random, type GameState, type GoodCount, type Order } from './state';
+
+// ---- Which goods can be asked for --------------------------------------------
+
+/**
+ * Goods the player can make right now: crops unlocked by level, and the
+ * products of pens the village has. Orders and the merchant only deal in these.
+ */
+export function availableGoods(state: GameState): GoodDef[] {
+  const out: GoodDef[] = [];
+  for (const g of GOODS) {
+    if (g.pen ? state.buildings.some((b) => BUILDINGS[b.kind].produce?.good === g.kind) : state.level >= g.level) out.push(g);
+  }
+  return out;
+}
+
+/** Orders on the board at once for a player of this level. */
+export function orderSlotCount(level: number): number {
+  return ORDER_SLOTS + (level >= ORDER_EXTRA_SLOT_LEVEL ? 1 : 0);
+}
+
+/** What an order asks for is worth about this much at base prices. */
+export function orderValue(level: number): number {
+  return ORDER_VALUE_BASE + ORDER_VALUE_PER_LEVEL * level;
+}
+
+/** Base value of a list of goods. */
+export function valueOf(items: readonly GoodCount[]): number {
+  let total = 0;
+  for (const item of items) total += item.count * GOOD_INFO[item.good].price;
+  return total;
+}
+
+// ---- The order board ---------------------------------------------------------
+
+/** A new order, drawn from the game's random generator. */
+export function makeOrder(state: GameState): Order {
+  const pool = availableGoods(state);
+  const kinds = Math.min(pool.length, 1 + Math.floor(random(state) * 3));
+  const budget = orderValue(state.level) * (1 - ORDER_VALUE_SPREAD + 2 * ORDER_VALUE_SPREAD * random(state));
+  const items: GoodCount[] = [];
+  for (let k = 0; k < kinds; k++) {
+    const pick = pool.splice(Math.floor(random(state) * pool.length), 1)[0]!;
+    items.push({ good: pick.kind, count: Math.max(1, Math.round(budget / kinds / pick.price)) });
+  }
+  // Never more than a share of the storehouse, or the order could not be filled.
+  const most = Math.max(items.length, Math.floor(state.goodsCapacity * ORDER_MAX_SHARE));
+  let units = 0;
+  for (const item of items) units += item.count;
+  if (units > most) {
+    for (const item of items) item.count = Math.max(1, Math.floor((item.count * most) / units));
+  }
+  // The same kinds always come in the same order, so a list reads the same way every time.
+  items.sort((a, b) => GOODS.indexOf(GOOD_INFO[a.good]) - GOODS.indexOf(GOOD_INFO[b.good]));
+  const value = valueOf(items);
+  const premium = ORDER_PREMIUM_MIN + (ORDER_PREMIUM_MAX - ORDER_PREMIUM_MIN) * random(state);
+  return {
+    id: state.nextOrderId++,
+    items,
+    coins: Math.round(value * premium),
+    xp: Math.max(1, Math.round(value * ORDER_XP_PER_VALUE)),
+  };
+}
+
+/** The order with this id, if it is on the board. */
+export function findOrder(state: GameState, id: number): Order | null {
+  for (const slot of state.orders) if (slot.order?.id === id) return slot.order;
+  return null;
+}
+
+/** True when the storehouse holds everything the order asks for. */
+export function canFill(state: GameState, order: Order): boolean {
+  for (const item of order.items) if (state.goods[item.good] < item.count) return false;
+  return true;
+}
+
+/** True when at least one order on the board can be filled right now. Allocates nothing. */
+export function anyOrderFillable(state: GameState): boolean {
+  for (const slot of state.orders) if (slot.order && canFill(state, slot.order)) return true;
+  return false;
+}
+
+/**
+ * Fills the order with this id: takes the goods, pays the coins and experience,
+ * and the slot gets a new order after a short wait. Returns the order, or null
+ * if it is not on the board (already filled, thrown away) or goods are missing.
+ */
+export function fillOrder(state: GameState, id: number): Order | null {
+  for (const slot of state.orders) {
+    const order = slot.order;
+    if (order?.id !== id) continue;
+    if (!canFill(state, order)) return null;
+    for (const item of order.items) state.goods[item.good] -= item.count;
+    state.coins += order.coins;
+    state.stats.filled++;
+    slot.order = null;
+    slot.readyAt = state.time + ORDER_REFILL_SECONDS;
+    addXp(state, order.xp);
+    return order;
+  }
+  return null;
+}
+
+/** Throws an order away; its slot waits longer than usual for the next one. */
+export function discardOrder(state: GameState, id: number): boolean {
+  for (const slot of state.orders) {
+    if (slot.order?.id !== id) continue;
+    slot.order = null;
+    slot.readyAt = state.time + ORDER_DISCARD_SECONDS;
+    return true;
+  }
+  return false;
+}
+
+// ---- The travelling merchant ---------------------------------------------------
+
+export function merchantHere(state: GameState): boolean {
+  return state.merchant.leavesAt > 0;
+}
+
+function planNextVisit(state: GameState, from: number): void {
+  state.merchant.nextAt = from + MERCHANT_MIN_GAP + (MERCHANT_MAX_GAP - MERCHANT_MIN_GAP) * random(state);
+}
+
+function arrive(state: GameState): void {
+  const m = state.merchant;
+  const at = m.nextAt;
+  m.leavesAt = at + MERCHANT_STAY;
+  m.sold = false;
+  const pool = availableGoods(state);
+  const want = pool[Math.floor(random(state) * pool.length)]!;
+  m.want = want.kind;
+  m.wantPrice = Math.round(want.price * MERCHANT_BUY_PREMIUM);
+  m.wantLeft = Math.max(want.batch, Math.round((orderValue(state.level) * MERCHANT_BUY_VALUE) / want.price));
+  planNextVisit(state, at);
+  state.events.push({ type: 'merchant', arrived: true });
+}
+
+function leave(state: GameState): void {
+  const m = state.merchant;
+  m.leavesAt = 0;
+  m.want = null;
+  m.wantLeft = 0;
+  m.wantPrice = 0;
+  state.events.push({ type: 'merchant', arrived: false });
+}
+
+/** What the merchant offers: the goods missing from one order, and their price. */
+export interface MerchantOffer {
+  orderId: number;
+  items: GoodCount[];
+  price: number;
+}
+
+/**
+ * The bundle the merchant sells this visit, or null. He picks the order that
+ * is closest to complete (and at least `MERCHANT_SELL_MIN_HELD` of the way)
+ * and offers exactly what is missing from it. The offer follows the board: it
+ * changes as the player fills orders or harvests.
+ */
+export function merchantOffer(state: GameState): MerchantOffer | null {
+  if (!merchantHere(state) || state.merchant.sold) return null;
+  let best: MerchantOffer | null = null;
+  let bestMissing = Infinity;
+  for (const slot of state.orders) {
+    const order = slot.order;
+    if (!order || canFill(state, order)) continue;
+    const missing: GoodCount[] = [];
+    for (const item of order.items) {
+      const short = item.count - state.goods[item.good];
+      if (short > 0) missing.push({ good: item.good, count: short });
+    }
+    const missingValue = valueOf(missing);
+    if (valueOf(order.items) - missingValue < valueOf(order.items) * MERCHANT_SELL_MIN_HELD) continue;
+    if (missingValue < bestMissing) {
+      bestMissing = missingValue;
+      best = { orderId: order.id, items: missing, price: Math.ceil(missingValue * MERCHANT_SELL_PREMIUM) };
+    }
+  }
+  return best;
+}
+
+export type BuyError = 'gone' | 'coins' | 'space';
+
+/** Why the merchant's bundle for this order cannot be bought now, or null when it can. */
+export function buyError(state: GameState, orderId: number): BuyError | null {
+  const offer = merchantOffer(state);
+  if (!offer || offer.orderId !== orderId) return 'gone';
+  if (state.coins < offer.price) return 'coins';
+  let units = 0;
+  for (const item of offer.items) units += item.count;
+  if (goodsStored(state) + units > state.goodsCapacity) return 'space';
+  return null;
+}
+
+/**
+ * Buys the merchant's bundle for the order with this id: the goods go into the
+ * storehouse, so the order can be filled. Returns the coins paid, or null.
+ * Naming the order means a second tap never buys a different bundle.
+ */
+export function buyFromMerchant(state: GameState, orderId: number): number | null {
+  if (buyError(state, orderId)) return null;
+  const offer = merchantOffer(state)!;
+  state.coins -= offer.price;
+  for (const item of offer.items) state.goods[item.good] += item.count;
+  state.merchant.sold = true;
+  state.stats.traded++;
+  return offer.price;
+}
+
+/** Sells up to `count` units of the good the merchant wants, at his price. Returns the coins. */
+export function sellToMerchant(state: GameState, count: number): number {
+  const m = state.merchant;
+  if (!merchantHere(state) || !m.want) return 0;
+  const sold = Math.max(0, Math.min(Math.floor(count), m.wantLeft, state.goods[m.want]));
+  if (sold === 0) return 0;
+  state.goods[m.want] -= sold;
+  m.wantLeft -= sold;
+  const coins = sold * m.wantPrice;
+  state.coins += coins;
+  state.stats.traded++;
+  return coins;
+}
+
+// ---- Over time ----------------------------------------------------------------------
+
+/**
+ * Runs once per game second: new orders for empty slots whose wait is over,
+ * and the merchant coming and going. Also during time away.
+ */
+export function stepTrade(state: GameState): void {
+  const slots = orderSlotCount(state.level);
+  while (state.orders.length < slots) state.orders.push({ order: null, readyAt: state.time });
+  for (const slot of state.orders) {
+    if (!slot.order && state.time >= slot.readyAt) slot.order = makeOrder(state);
+  }
+
+  const m = state.merchant;
+  if (m.nextAt <= 0) planNextVisit(state, state.time);
+  if (merchantHere(state)) {
+    if (state.time >= m.leavesAt) leave(state);
+  } else if (state.time >= m.nextAt) {
+    arrive(state);
+  }
+}
+

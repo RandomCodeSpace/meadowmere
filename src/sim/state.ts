@@ -2,9 +2,9 @@
 // Pure data and logic: nothing here touches the DOM or the renderer.
 
 import {
-  BASE_STORAGE, BUILDINGS, CROPS, LEVEL_XP, MAP_H, MAP_W, MAX_HARVEST_BONUS, MAX_LEVEL, REFUND,
-  START_COINS, START_FOOD, SURPLUS_PRICE,
-  type BuildingKind, type CropKind, type NeedKind,
+  BASE_GOODS_STORAGE, BASE_STORAGE, BUILDINGS, CROPS, GOODS, GOOD_INFO, LEVEL_XP, MAP_H, MAP_W, MAX_HARVEST_BONUS,
+  MAX_LEVEL, ORDER_SLOTS, REFUND, START_COINS, START_FOOD, SURPLUS_PRICE,
+  type BuildingKind, type CropKind, type GoodKind, type NeedKind,
 } from './defs';
 
 export interface Crop {
@@ -60,7 +60,43 @@ export type GameEvent =
   | { type: 'levelup'; level: number }
   | { type: 'movein'; building: number }
   | { type: 'leave'; building: number }
-  | { type: 'quest'; text: string; reward: number };
+  | { type: 'quest'; text: string; reward: number }
+  | { type: 'merchant'; arrived: boolean };
+
+/** One kind of good and a number of units of it. */
+export interface GoodCount {
+  good: GoodKind;
+  count: number;
+}
+
+/** A request on the order board: bring these goods, get these coins and experience. */
+export interface Order {
+  /** Never reused, so a button can name exactly the order it shows. */
+  id: number;
+  items: GoodCount[];
+  coins: number;
+  xp: number;
+}
+
+/** A place on the order board. Empty, it gets a new order at `readyAt` (game time). */
+export interface OrderSlot {
+  order: Order | null;
+  readyAt: number;
+}
+
+/** The travelling merchant. Away while `leavesAt` is 0. */
+export interface Merchant {
+  /** Game time of his next arrival; 0 until the first visit has been planned. */
+  nextAt: number;
+  /** Game time he leaves; 0 while he is away. */
+  leavesAt: number;
+  /** While he is here: the good he buys, how many more he takes, and what he pays for each. */
+  want: GoodKind | null;
+  wantLeft: number;
+  wantPrice: number;
+  /** He sells one bundle per visit. */
+  sold: boolean;
+}
 
 export interface Stats {
   planted: number;
@@ -70,6 +106,10 @@ export interface Stats {
   upgraded: number;
   /** Times the player collected from a pen of animals. */
   collected: number;
+  /** Orders filled on the order board. */
+  filled: number;
+  /** Trades with the travelling merchant, selling or buying. */
+  traded: number;
 }
 
 export interface GameState {
@@ -96,6 +136,15 @@ export interface GameState {
   housing: number;
   jobs: number;
   storage: number;
+  /** Units of each good in the storehouse. */
+  goods: Record<GoodKind, number>;
+  /** Units the storehouse holds in all. Derived from the buildings. */
+  goodsCapacity: number;
+  /** The order board. */
+  orders: OrderSlot[];
+  /** Id the next order gets. */
+  nextOrderId: number;
+  merchant: Merchant;
   harvestBonus: number;
   happiness: number;
   quest: number;
@@ -167,6 +216,20 @@ export function createWater(seed: number): Uint8Array {
   return water;
 }
 
+/** A storehouse with nothing in it. */
+export function emptyGoods(): Record<GoodKind, number> {
+  const goods = {} as Record<GoodKind, number>;
+  for (const g of GOODS) goods[g.kind] = 0;
+  return goods;
+}
+
+/** A fresh order board: every slot empty, each getting an order from `time` on. */
+export function emptyOrders(time: number): OrderSlot[] {
+  const slots: OrderSlot[] = [];
+  for (let i = 0; i < ORDER_SLOTS; i++) slots.push({ order: null, readyAt: time });
+  return slots;
+}
+
 function emptyNeeds(): Needs {
   return { food: 0, water: 0, jobs: 0, market: 0, beauty: 0 };
 }
@@ -205,7 +268,10 @@ export function emptyState(seed: number): GameState {
     water: createWater(seed), citizens: [],
     rev: 1, derivedRev: 0,
     population: 0, housing: 0, jobs: 0, storage: BASE_STORAGE, harvestBonus: 0,
-    happiness: 50, quest: 0, stats: { planted: 0, harvested: 0, built: 0, upgraded: 0, collected: 0 },
+    goods: emptyGoods(), goodsCapacity: BASE_GOODS_STORAGE, orders: emptyOrders(0), nextOrderId: 1,
+    merchant: { nextAt: 0, leavesAt: 0, want: null, wantLeft: 0, wantPrice: 0, sold: false },
+    happiness: 50, quest: 0,
+    stats: { planted: 0, harvested: 0, built: 0, upgraded: 0, collected: 0, filled: 0, traded: 0 },
     events: [], coinFrac: 0, needsTimer: 0, places: [], wildBelow: 0,
   };
 }
@@ -274,17 +340,20 @@ export function refreshCapacity(state: GameState): void {
   let housing = 0;
   let jobs = 0;
   let storage = BASE_STORAGE;
+  let goodsStorage = BASE_GOODS_STORAGE;
   let bonus = 0;
   for (const b of state.buildings) {
     const def = BUILDINGS[b.kind];
     housing += def.housing ?? 0;
     jobs += def.jobs ?? 0;
     storage += def.storage ?? 0;
+    goodsStorage += def.goodsStorage ?? 0;
     bonus += def.harvestBonus ?? 0;
   }
   state.housing = housing;
   state.jobs = jobs;
   state.storage = storage;
+  state.goodsCapacity = goodsStorage;
   state.harvestBonus = Math.min(bonus, MAX_HARVEST_BONUS);
 }
 
@@ -326,6 +395,15 @@ export function removeBuilding(state: GameState, id: number): number | null {
   if (state.food > state.storage) {
     state.coins += Math.round((state.food - state.storage) * SURPLUS_PRICE);
     state.food = state.storage;
+  }
+  // So are goods, from the last kinds in the list back.
+  let over = goodsStored(state) - state.goodsCapacity;
+  for (let i = GOODS.length - 1; i >= 0 && over > 0; i--) {
+    const g = GOODS[i]!;
+    const sold = Math.min(over, state.goods[g.kind]);
+    state.goods[g.kind] -= sold;
+    state.coins += sold * g.price;
+    over -= sold;
   }
   return refund;
 }
@@ -404,9 +482,53 @@ export function plantCrop(state: GameState, id: number, kind: CropKind): boolean
   return true;
 }
 
+// ---- Goods in the storehouse ----------------------------------------------------
+
+/** Units of goods in the storehouse, all kinds together. */
+export function goodsStored(state: GameState): number {
+  let total = 0;
+  for (const g of GOODS) total += state.goods[g.kind];
+  return total;
+}
+
+/**
+ * Puts goods into the storehouse. What does not fit is sold at once at the
+ * base price. Returns the units that went in; the coins are already paid.
+ */
+export function storeGoods(state: GameState, good: GoodKind, count: number): { stored: number; coins: number } {
+  const stored = Math.max(0, Math.min(count, state.goodsCapacity - goodsStored(state)));
+  state.goods[good] += stored;
+  const coins = (count - stored) * GOOD_INFO[good].price;
+  state.coins += coins;
+  return { stored, coins };
+}
+
+/** Food into the store; what does not fit is sold. Returns the coins that brought. */
+function storeFood(state: GameState, food: number): number {
+  state.food += food;
+  if (state.food <= state.storage) return 0;
+  const coins = Math.round((state.food - state.storage) * SURPLUS_PRICE);
+  state.food = state.storage;
+  state.coins += coins;
+  return coins;
+}
+
+/** Sells up to `count` units of a good from the storehouse at its base price. Returns the coins. */
+export function sellGoods(state: GameState, good: GoodKind, count: number): number {
+  const sold = Math.max(0, Math.min(Math.floor(count), state.goods[good] ?? 0));
+  if (sold === 0) return 0;
+  state.goods[good] -= sold;
+  const coins = sold * GOOD_INFO[good].price;
+  state.coins += coins;
+  return coins;
+}
+
 export interface HarvestResult {
   crop: CropKind;
   food: number;
+  /** Units of the crop that went into the storehouse. */
+  goods: number;
+  /** Coins from what did not fit, food or goods, sold on the spot. */
   coins: number;
   xp: number;
 }
@@ -416,16 +538,12 @@ export function harvestCrop(state: GameState, id: number): HarvestResult | null 
   if (!b || !b.crop || cropStage(state, b) !== 3) return null;
   const def = CROPS[b.crop.kind];
   const food = Math.round(def.food * (1 + state.harvestBonus));
-  let coins = def.coins;
-  state.food += food;
   // Whatever does not fit in storage is sold on the spot.
-  if (state.food > state.storage) {
-    coins += Math.round((state.food - state.storage) * SURPLUS_PRICE);
-    state.food = state.storage;
-  }
-  state.coins += coins;
+  let coins = storeFood(state, food);
+  const goods = storeGoods(state, def.kind, def.goods);
+  coins += goods.coins;
   state.stats.harvested++;
-  const result: HarvestResult = { crop: b.crop.kind, food, coins, xp: def.xp };
+  const result: HarvestResult = { crop: b.crop.kind, food, goods: goods.stored, coins, xp: def.xp };
   b.crop = null;
   addXp(state, def.xp);
   return result;
@@ -449,6 +567,9 @@ export function produceReady(state: GameState, b: Building): boolean {
 export interface CollectResult {
   kind: BuildingKind;
   food: number;
+  /** Units of the pen's good that went into the storehouse. */
+  goods: number;
+  /** Coins from what did not fit, food or goods, sold on the spot. */
   coins: number;
   xp: number;
 }
@@ -460,18 +581,14 @@ export function collectProduce(state: GameState, id: number): CollectResult | nu
   const produce = BUILDINGS[b.kind].produce!;
   // The windmill only helps crops.
   const food = produce.food;
-  let coins = produce.coins;
-  state.food += food;
-  // Whatever does not fit in storage is sold on the spot, as at harvest.
-  if (state.food > state.storage) {
-    coins += Math.round((state.food - state.storage) * SURPLUS_PRICE);
-    state.food = state.storage;
-  }
-  state.coins += coins;
+  // Whatever does not fit is sold on the spot, as at harvest.
+  let coins = storeFood(state, food);
+  const goods = storeGoods(state, produce.good, produce.goods);
+  coins += goods.coins;
   state.stats.collected++;
   b.batchStart = state.time;
   addXp(state, produce.xp);
-  return { kind: b.kind, food, coins, xp: produce.xp };
+  return { kind: b.kind, food, goods: goods.stored, coins, xp: produce.xp };
 }
 
 export function xpForLevel(level: number): number {
