@@ -8,7 +8,7 @@ import {
 import { currentQuest } from '../sim/quests';
 import type { AwaySummary } from '../sim/sim';
 import {
-  cropProgress, cropStage, produceProgress, produceReady, upgradeError, upgradePrice, xpForLevel,
+  cropProgress, cropStage, produceProgress, produceReady, refundOf, upgradeError, upgradePrice, xpForLevel,
   type Building, type GameState, type Needs,
 } from '../sim/state';
 
@@ -287,7 +287,7 @@ export class Hud {
         const def = CROPS[tool.crop];
         hint = `Tap or sweep across empty fields. ${def.name}: +${def.food} 🍞 and +${def.coins} 🪙 per field.`;
       } else {
-        hint = `Tap something to clear it. You get ${Math.round(REFUND * 100)}% of its cost back.`;
+        hint = `Tap something to clear it. You get ${Math.round(REFUND * 100)}% back for what you built; wild trees and rocks just go.`;
       }
       this.cards.innerHTML = html;
       this.cards.hidden = html === '';
@@ -378,7 +378,7 @@ export class Hud {
         body = `<p>${def.desc}</p>${facts.length ? `<div class="facts">${facts.map((f) => `<span class="fact">${f}</span>`).join('')}</div>` : ''}`;
       }
       if (def.removable !== false) {
-        const refund = Math.floor(def.cost * REFUND);
+        const refund = refundOf(state, b);
         actions += armed
           ? `<button class="btn danger" data-act="remove-confirm">Tap again to clear</button>`
           : `<button class="btn plain" data-act="remove">🧹 Clear${refund ? ` (+${refund} 🪙)` : ''}</button>`;
@@ -520,7 +520,7 @@ export class Hud {
       + `<p>How well your ${homes} home${homes === 1 ? ' is' : 's are'} looked after, on average.</p>`
       + `<div class="needs">${rows}</div>`
       + (worst ? `<p><b>Best next step:</b> ${NEED_INFO[worst].hint}</p>` : '<p>Everyone has what they need.</p>')
-      + `<p>Villagers move into homes above ${MOVE_IN_HAPPINESS}% and start leaving below ${LEAVE_HAPPINESS}%. Happier villagers also pay more in taxes.</p>`;
+      + `<p>Villagers move into homes above ${MOVE_IN_HAPPINESS}% and start leaving below ${LEAVE_HAPPINESS}%. Happier villagers pay more in taxes; hungry ones pay none, and nobody moves into a hungry village.</p>`;
   }
 
   showHappiness(): void {
@@ -537,6 +537,8 @@ export class Hud {
     if (summary.villagers > 0) lines.push(`👋 ${summary.villagers} new villager${summary.villagers === 1 ? '' : 's'} moved in`);
     if (summary.villagers < 0) lines.push(`😢 ${-summary.villagers} villager${summary.villagers === -1 ? '' : 's'} moved away`);
     if (lines.length === 0) lines.push('All quiet. Nothing changed.');
+    // Taxes stop when the food runs out, so say so when that is why there were few.
+    if (summary.hungry) lines.push('🍞 The food store ran empty, so taxes stopped. Harvest to get them going.');
     this.openSheet(`<h2>Welcome back</h2><p>While you were away (${formatTime(summary.seconds)}):</p>`
       + `<div class="summary">${lines.map((l) => `<div>${l}</div>`).join('')}</div>`
       + `<div class="sheet-actions"><button class="btn" data-act="close">Back to the village</button></div>`, 'other');

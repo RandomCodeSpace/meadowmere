@@ -105,6 +105,11 @@ export interface GameState {
   needsTimer: number;
   /** Ids of buildings villagers like to walk to. Derived. */
   places: number[];
+  /**
+   * Everything with an id below this grew wild when the valley was made
+   * (trees, rocks). The player did not pay for it, so clearing it pays nothing.
+   */
+  wildBelow: number;
 }
 
 export const tileIndex = (x: number, y: number): number => y * MAP_W + x;
@@ -201,7 +206,7 @@ export function emptyState(seed: number): GameState {
     rev: 1, derivedRev: 0,
     population: 0, housing: 0, jobs: 0, storage: BASE_STORAGE, harvestBonus: 0,
     happiness: 50, quest: 0, stats: { planted: 0, harvested: 0, built: 0, upgraded: 0, collected: 0 },
-    events: [], coinFrac: 0, needsTimer: 0, places: [],
+    events: [], coinFrac: 0, needsTimer: 0, places: [], wildBelow: 0,
   };
 }
 
@@ -236,6 +241,7 @@ export function newGame(seed: number): GameState {
       }
     }
   }
+  state.wildBelow = state.nextId;
   return state;
 }
 
@@ -293,6 +299,12 @@ export function placeBuilding(state: GameState, kind: BuildingKind, x: number, y
   return b;
 }
 
+/** Coins the player gets back for clearing a building: part of its cost, or nothing for what grew wild. */
+export function refundOf(state: GameState, b: Building): number {
+  if (b.id < state.wildBelow) return 0;
+  return Math.floor(BUILDINGS[b.kind].cost * REFUND);
+}
+
 /** Removes a building and returns the coins refunded, or null if it cannot be removed. */
 export function removeBuilding(state: GameState, id: number): number | null {
   const b = state.byId.get(id);
@@ -306,7 +318,7 @@ export function removeBuilding(state: GameState, id: number): number | null {
     state.citizens = state.citizens.filter((c) => c.home !== id);
     state.population -= b.residents;
   }
-  const refund = Math.floor(def.cost * REFUND);
+  const refund = refundOf(state, b);
   state.coins += refund;
   state.rev++;
   refreshCapacity(state);

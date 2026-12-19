@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { BASE_STORAGE, BUILDINGS, CROPS, MAP_H, MAP_W, MAX_OFFLINE_SECONDS, START_COINS, SURPLUS_PRICE, TICK } from '../src/sim/defs';
+import {
+  ALLOWANCE_BELOW, BASE_STORAGE, BUILDINGS, CROPS, LEAVE_HAPPINESS, MAP_H, MAP_W, MAX_OFFLINE_SECONDS,
+  MOVE_IN_HAPPINESS, START_COINS, SURPLUS_PRICE, TICK,
+} from '../src/sim/defs';
 import { doorTile, setStressWalkers, stressWalkerCount } from '../src/sim/citizens';
 import { findPath, isWalkable } from '../src/sim/path';
 import { QUESTS, questFromSave, questId } from '../src/sim/quests';
@@ -85,6 +88,86 @@ describe('placing and removing', () => {
     const hall = state.buildings.find((b) => b.kind === 'townhall')!;
     expect(removeBuilding(state, hall.id)).toBeNull();
     expect(state.byId.has(hall.id)).toBe(true);
+  });
+});
+
+describe('food, taxes and the allowance', () => {
+  it('hungry villagers pay no taxes, and the village earns again once fed', () => {
+    const state = newGame(SEED);
+    state.coins = 5000;
+    state.food = 150;
+    placeBuilding(state, 'cottage', ...spot(4, 0));
+    placeBuilding(state, 'well', ...spot(6, 1));
+    run(state, 120);
+    expect(state.population).toBeGreaterThan(0);
+
+    state.food = 0;
+    run(state, 2);
+    const hungry = state.coins;
+    run(state, 60);
+    expect(state.coins).toBe(hungry);
+
+    state.food = 150;
+    run(state, 60);
+    expect(state.coins).toBeGreaterThan(hungry);
+  });
+
+  it('hunger drags happiness down far enough that nobody moves in', () => {
+    const fed = happinessTarget({ food: 1, water: 1, jobs: 1, market: 1, beauty: 1 });
+    const starving = happinessTarget({ food: 0, water: 1, jobs: 1, market: 1, beauty: 1 });
+    expect(fed).toBe(100);
+    expect(starving).toBeLessThan(MOVE_IN_HAPPINESS);
+    // ...but a home with everything else is not emptied by it.
+    expect(starving).toBeGreaterThanOrEqual(LEAVE_HAPPINESS);
+  });
+
+  it('time away earns taxes only until the food runs out', () => {
+    const make = (): GameState => {
+      const state = newGame(SEED);
+      state.coins = 5000;
+      state.level = 5;
+      state.food = 150;
+      // A home with everything, so that hunger alone does not empty it.
+      placeBuilding(state, 'cottage', ...spot(4, 0));
+      placeBuilding(state, 'well', ...spot(6, 1));
+      placeBuilding(state, 'market', ...spot(4, 3));
+      placeBuilding(state, 'garden', ...spot(6, -2));
+      run(state, 120);
+      state.food = 60;
+      return state;
+    };
+    const short = fastForward(make(), 30 * 60);
+    const long = fastForward(make(), 2 * 3600);
+    expect(short.coins).toBeGreaterThan(0);
+    expect(long.coins).toBe(short.coins);
+    expect(long.hungry).toBe(true);
+  });
+
+  it('a player with nothing left is paid a small allowance, enough for a field and seeds', () => {
+    const state = newGame(SEED);
+    state.coins = 0;
+    run(state, 10 * 60);
+    expect(state.coins).toBe(ALLOWANCE_BELOW);
+    expect(ALLOWANCE_BELOW).toBeGreaterThanOrEqual(BUILDINGS.field.cost + CROPS.wheat.cost);
+    // It stops there: it is a safety net, not an income.
+    run(state, 10 * 60);
+    expect(state.coins).toBe(ALLOWANCE_BELOW);
+  });
+
+  it('clearing what grew wild pays nothing; clearing what was built pays half', () => {
+    const state = newGame(SEED);
+    const wild = state.buildings.find((b) => b.kind === 'tree_oak')!;
+    const coins = state.coins;
+    expect(removeBuilding(state, wild.id)).toBe(0);
+    expect(state.coins).toBe(coins);
+
+    const planted = placeBuilding(state, 'tree_oak', ...spot(4, 0))!;
+    expect(removeBuilding(state, planted.id)).toBe(Math.floor(BUILDINGS.tree_oak.cost / 2));
+
+    // The difference survives a save.
+    const other = state.buildings.find((b) => b.kind === 'tree_oak')!;
+    const loaded = deserialize(JSON.parse(JSON.stringify(serialize(state, 1))))!;
+    expect(removeBuilding(loaded, other.id)).toBe(0);
   });
 });
 

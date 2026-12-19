@@ -14,6 +14,19 @@ export const BASE_STORAGE = 150;
 export const EAT_SECONDS = 30;
 /** Coins per villager per second at 100% happiness multiplier 1. */
 export const TAX_RATE = 0.04;
+/**
+ * Share of its happiness a home keeps when the food store is empty. Food is
+ * also one of the five needs, so hunger counts twice: nobody moves into a
+ * hungry village.
+ */
+export const HUNGRY_HAPPINESS = 0.5;
+/**
+ * While the purse holds fewer coins than this, the town hall pays a small
+ * allowance (coins per second), so a player who spends everything can always
+ * afford a field and seeds again.
+ */
+export const ALLOWANCE_BELOW = 40;
+export const ALLOWANCE_RATE = 0.2;
 /** Surplus food beyond storage is sold for this many coins each. */
 export const SURPLUS_PRICE = 0.5;
 /** Fraction of the build cost returned when a building is removed. */

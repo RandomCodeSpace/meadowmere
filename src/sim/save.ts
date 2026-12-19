@@ -28,6 +28,8 @@ export interface SaveData {
   /** Id of the goal being worked on, or 'done'. Older saves have only `quest`. */
   q?: string;
   stats: Stats;
+  /** Ids below this grew wild (see `GameState.wildBelow`). Missing in older saves. */
+  wb?: number;
   /** Wall-clock time of the save in milliseconds, for catching up later. */
   savedAt: number;
   b: SavedBuilding[];
@@ -47,6 +49,7 @@ export function serialize(state: GameState, now: number): SaveData {
     quest: state.quest,
     q: questId(state),
     stats: { ...state.stats },
+    wb: state.wildBelow,
     savedAt: now,
     b: state.buildings.map((b) => [
       b.id, b.kind, b.x, b.y, b.residents, Math.round(b.happiness),
@@ -71,6 +74,7 @@ export function deserialize(data: unknown): GameState | null {
   state.level = d.level ?? 1;
   state.quest = questFromSave(d.q, d.quest, d.stats);
   state.stats = { planted: 0, harvested: 0, built: 0, upgraded: 0, collected: 0, ...d.stats };
+  state.wildBelow = typeof d.wb === 'number' && Number.isFinite(d.wb) ? d.wb : 0;
 
   let maxId = 0;
   for (const entry of d.b) {

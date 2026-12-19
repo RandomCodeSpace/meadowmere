@@ -1,8 +1,8 @@
 // The simulation step: economy, happiness, population, and villagers.
 
 import {
-  BEAUTY_TARGET, BUILDINGS, EAT_SECONDS, LEAVE_HAPPINESS, MAX_OFFLINE_SECONDS,
-  MOVE_IN_HAPPINESS, NEED_ORDER, NEED_WEIGHTS, TAX_RATE,
+  ALLOWANCE_BELOW, ALLOWANCE_RATE, BEAUTY_TARGET, BUILDINGS, EAT_SECONDS, HUNGRY_HAPPINESS, LEAVE_HAPPINESS,
+  MAX_OFFLINE_SECONDS, MOVE_IN_HAPPINESS, NEED_ORDER, NEED_WEIGHTS, TAX_RATE,
 } from './defs';
 import { VISITABLE, removeCitizenOf, spawnCitizen, stepCitizens } from './citizens';
 import { checkQuests } from './quests';
@@ -14,7 +14,8 @@ const clamp01 = (v: number): number => (v < 0 ? 0 : v > 1 ? 1 : v);
 export function happinessTarget(needs: Needs): number {
   let total = 0;
   for (const need of NEED_ORDER) total += NEED_WEIGHTS[need] * needs[need];
-  return total;
+  // Hunger drags everything else down with it.
+  return total * (HUNGRY_HAPPINESS + (1 - HUNGRY_HAPPINESS) * needs.food);
 }
 
 /** True when the centres of two buildings are at most `radius` tiles apart. */
@@ -158,12 +159,15 @@ export function stepEconomy(state: GameState, dt: number): void {
   const pop = state.population;
   if (pop > 0) {
     state.food = Math.max(0, state.food - (pop * dt) / EAT_SECONDS);
-    state.coinFrac += pop * TAX_RATE * (0.4 + (0.8 * state.happiness) / 100) * dt;
-    if (state.coinFrac >= 1) {
-      const whole = Math.floor(state.coinFrac);
-      state.coins += whole;
-      state.coinFrac -= whole;
-    }
+    // Villagers pay taxes only as far as they are fed, and more when happy.
+    // A village left alone therefore earns until its food runs out, no longer.
+    state.coinFrac += pop * TAX_RATE * foodNeed(state) * (0.4 + (0.8 * state.happiness) / 100) * dt;
+  }
+  if (state.coins < ALLOWANCE_BELOW) state.coinFrac += ALLOWANCE_RATE * dt;
+  if (state.coinFrac >= 1) {
+    const whole = Math.floor(state.coinFrac);
+    state.coins += whole;
+    state.coinFrac -= whole;
   }
 
   state.needsTimer += dt;
@@ -191,6 +195,8 @@ export interface AwaySummary {
   levels: number;
   /** Pens of animals with something to collect. */
   pens: number;
+  /** True when there are villagers and the food store is empty on return. */
+  hungry: boolean;
 }
 
 /**
@@ -232,5 +238,6 @@ export function fastForward(state: GameState, seconds: number): AwaySummary {
   return {
     seconds: total, coins: state.coins - coins - goalCoins, villagers: state.population - villagers, ripe,
     goals, goalCoins, levels: state.level - level, pens,
+    hungry: state.population > 0 && state.food <= 0,
   };
 }
