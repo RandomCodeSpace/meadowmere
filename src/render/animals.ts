@@ -1,11 +1,13 @@
 // Farm animals pottering about inside their pens. Pure decoration: where each
 // animal is comes from the clock and its pen's id alone, so nothing here is
-// game state and nothing is saved. One instanced draw per kind of animal for
-// the whole map, plus one for their soft ground shadows.
+// game state and nothing is saved. One instanced draw per animal model (each
+// kind comes in a couple of coats) for the whole map, plus one for their soft
+// ground shadows.
 
 import * as THREE from 'three';
-import { BUILDINGS, type AnimalKind, type BuildingKind } from '../sim/defs';
+import { ANIMAL_VARIANTS, BUILDINGS, type AnimalKind, type BuildingKind } from '../sim/defs';
 import type { Building } from '../sim/state';
+import { animalVariant } from '../sim/variants';
 import type { ModelLibrary } from './models';
 import { uploadFirst } from './upload';
 
@@ -47,6 +49,9 @@ const GAITS: Record<AnimalKind, Gait> = {
 };
 
 const KINDS: AnimalKind[] = ['chicken', 'sheep', 'cow'];
+/** Every animal model, kind by kind, and where each kind's coats start in that list. */
+const MODELS: string[] = KINDS.flatMap((kind) => ANIMAL_VARIANTS[kind]);
+const FIRST_MODEL: number[] = KINDS.map((kind) => MODELS.indexOf(ANIMAL_VARIANTS[kind][0]!));
 const TAU = Math.PI * 2;
 
 /** Deterministic hash of four integers to [0, 1). */
@@ -87,10 +92,10 @@ function turnBetween(a: number, b: number): number {
 
 export class Herd {
   private meshes: THREE.InstancedMesh[] = [];
-  private capacity: number[] = [0, 0, 0];
+  private capacity: number[] = MODELS.map(() => 8);
   private shadow: THREE.InstancedMesh | null = null;
   private shadowCapacity = 0;
-  private counts = new Int32Array(KINDS.length);
+  private counts = new Int32Array(MODELS.length);
   private shadowGeometry: THREE.BufferGeometry;
   private shadowMaterial: THREE.Material;
   visible = 0;
@@ -100,8 +105,7 @@ export class Herd {
     this.shadowMaterial = new THREE.MeshBasicMaterial({
       color: 0x1d2a12, transparent: true, opacity: 0.26, depthWrite: false,
     });
-    for (let k = 0; k < KINDS.length; k++) this.meshes.push(this.make(this.models.get(KINDS[k]!), this.material, 8));
-    this.capacity = [8, 8, 8];
+    for (let m = 0; m < MODELS.length; m++) this.meshes.push(this.make(this.models.get(MODELS[m]!), this.material, 8));
     this.shadow = this.make(this.shadowGeometry, this.shadowMaterial, 16);
     this.shadow.renderOrder = 1;
     this.shadowCapacity = 16;
@@ -125,7 +129,7 @@ export class Herd {
     const old = this.meshes[k]!;
     this.scene.remove(old);
     old.dispose();
-    this.meshes[k] = this.make(this.models.get(KINDS[k]!), this.material, capacity);
+    this.meshes[k] = this.make(this.models.get(MODELS[k]!), this.material, capacity);
     this.capacity[k] = capacity;
   }
 
@@ -146,10 +150,12 @@ export class Herd {
     counts.fill(0);
     for (const pen of pens) {
       const produce = BUILDINGS[pen.kind].produce;
-      if (produce && YARDS[pen.kind]) counts[KINDS.indexOf(produce.animal)]! += produce.count;
+      if (!produce || !YARDS[pen.kind]) continue;
+      const first = FIRST_MODEL[KINDS.indexOf(produce.animal)]!;
+      for (let i = 0; i < produce.count; i++) counts[first + animalVariant(pen.id, i)]!++;
     }
     let total = 0;
-    for (let k = 0; k < KINDS.length; k++) {
+    for (let k = 0; k < MODELS.length; k++) {
       if (counts[k]! > this.capacity[k]!) this.grow(k, counts[k]!);
       total += counts[k]!;
     }
@@ -163,20 +169,21 @@ export class Herd {
       const produce = def.produce;
       const yard = YARDS[pen.kind];
       if (!produce || !yard) continue;
-      const k = KINDS.indexOf(produce.animal);
+      const first = FIRST_MODEL[KINDS.indexOf(produce.animal)]!;
       const gait = GAITS[produce.animal];
-      const array = this.meshes[k]!.instanceMatrix.array as Float32Array;
       const cx = pen.x + def.w / 2;
       const cz = pen.y + def.h / 2;
       const n = produce.count;
       for (let i = 0; i < n; i++) {
+        const k = first + animalVariant(pen.id, i);
+        const array = this.meshes[k]!.instanceMatrix.array as Float32Array;
         this.place(array, counts[k]! * 16, shadows, s * 16, yard, gait, produce.animal, pen.id, i, n, cx, cz, time);
         counts[k]!++;
         s++;
       }
     }
 
-    for (let k = 0; k < KINDS.length; k++) this.upload(this.meshes[k]!, counts[k]!);
+    for (let k = 0; k < MODELS.length; k++) this.upload(this.meshes[k]!, counts[k]!);
     this.upload(this.shadow!, s);
     this.visible = s;
     return s;

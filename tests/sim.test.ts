@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest';
 import {
   ALLOWANCE_BELOW, BASE_STORAGE, BUILDINGS, CROPS, LEAVE_HAPPINESS, MAP_H, MAP_W, MAX_OFFLINE_SECONDS,
   MOVE_IN_HAPPINESS, START_COINS, SURPLUS_PRICE, TICK,
+  ANIMAL_VARIANTS, ANIMAL_VARIANT_SHARE, CITIZEN_BODIES, CITIZEN_HEADS, MODEL_VARIANTS,
+  type BuildingKind, type Category,
 } from '../src/sim/defs';
+import { animalModel, animalVariant, citizenBody, citizenHead, modelFor } from '../src/sim/variants';
 import { doorTile, setStressWalkers, stressWalkerCount } from '../src/sim/citizens';
 import { findPath, isWalkable } from '../src/sim/path';
 import { QUESTS, questFromSave, questId } from '../src/sim/quests';
@@ -1230,5 +1233,151 @@ describe('goals', () => {
     for (let i = 0; i < 6; i++) placeBuilding(state, 'cottage', 4 + i * 3, 4);
     expect(state.level).toBeGreaterThan(1);
     expect(state.events.some((e) => e.type === 'levelup')).toBe(true);
+  });
+});
+
+describe('landmarks, workplaces and new decorations', () => {
+  const NEW: [BuildingKind, Category, number, number][] = [
+    ['workshop', 'services', 600, 3], ['bakery', 'services', 700, 4], ['school', 'services', 1800, 6],
+    ['bandstand', 'decor', 1500, 5], ['chapel', 'decor', 2500, 6], ['clock_tower', 'decor', 3500, 7],
+    ['fence', 'decor', 8, 2], ['stone_wall', 'decor', 14, 4], ['cart', 'decor', 40, 3],
+    ['pumpkin_patch_decor', 'decor', 25, 5], ['well_bucket', 'decor', 15, 2],
+  ];
+
+  it('can all be built from their tab at their level and price', () => {
+    for (const [kind, category, cost, level] of NEW) {
+      const def = BUILDINGS[kind];
+      expect(def.category, kind).toBe(category);
+      expect(def.cost, kind).toBe(cost);
+      expect(def.level, kind).toBe(level);
+      expect(def.desc.length, kind).toBeGreaterThan(10);
+      const state = newGame(SEED);
+      state.coins = cost;
+      state.level = level - 1;
+      expect(placementError(state, kind, ...spot(5, 0))).toBe('level');
+      state.level = level;
+      expect(placeBuilding(state, kind, ...spot(5, 0)), kind).not.toBeNull();
+      expect(state.coins).toBe(0);
+    }
+  });
+
+  it('gives work at the workshop, bakery and school', () => {
+    const state = newGame(SEED);
+    state.level = 6;
+    state.coins = 10_000;
+    recompute(state);
+    const before = state.jobs;
+    placeBuilding(state, 'workshop', ...spot(5, 0));
+    expect(state.jobs).toBe(before + 4);
+    placeBuilding(state, 'bakery', ...spot(5, 3));
+    expect(state.jobs).toBe(before + 8);
+    placeBuilding(state, 'school', ...spot(-4, 0));
+    expect(state.jobs).toBe(before + 11);
+  });
+
+  it('makes homes comfortable within each landmark\'s reach, and not beyond it', () => {
+    for (const kind of ['bandstand', 'chapel', 'clock_tower', 'school'] as BuildingKind[]) {
+      const def = BUILDINGS[kind];
+      const state = emptyState(SEED);
+      const landmark = insertBuilding(state, kind, 10, 10);
+      const cx = landmark.x + def.w / 2;
+      // A cottage whose centre is just inside the radius, and one just outside.
+      const near = insertBuilding(state, 'cottage', Math.floor(cx + def.beautyRadius! - 1) - 1, 10);
+      const far = insertBuilding(state, 'cottage', Math.ceil(cx + def.beautyRadius! + 1), 10);
+      recompute(state);
+      expect(near.needs.beauty, kind).toBeCloseTo(Math.min(1, def.beauty! / 8));
+      expect(far.needs.beauty, kind).toBe(0);
+    }
+  });
+
+  it('are visited by villagers, landmarks and workplaces alike', () => {
+    for (const kind of ['workshop', 'bakery', 'school', 'bandstand', 'chapel', 'clock_tower'] as BuildingKind[]) {
+      expect(VISITABLE.has(kind), kind).toBe(true);
+    }
+  });
+
+  it('lays fence and stone wall in a row, one tile each, that villagers cannot cross', () => {
+    for (const kind of ['fence', 'stone_wall'] as BuildingKind[]) {
+      expect(BUILDINGS[kind].paint, kind).toBe(true);
+      const state = newGame(SEED);
+      state.level = 4;
+      state.coins = 1000;
+      for (let i = 0; i < 5; i++) expect(placeBuilding(state, kind, ...spot(5 + i, 0)), kind).not.toBeNull();
+      expect(state.coins).toBe(1000 - 5 * BUILDINGS[kind].cost);
+      const [x, y] = spot(7, 0);
+      expect(isWalkable(state, x, y)).toBe(false);
+    }
+  });
+
+  it('survive a save', () => {
+    const state = emptyState(SEED);
+    insertBuilding(state, 'townhall', TOWNHALL_X, TOWNHALL_Y);
+    let x = 2;
+    for (const [kind] of NEW) {
+      insertBuilding(state, kind, x, 2);
+      x += BUILDINGS[kind].w + 1;
+    }
+    const loaded = deserialize(JSON.parse(JSON.stringify(serialize(state, 5000))))!;
+    expect(loaded.buildings.map((b) => [b.kind, b.x, b.y])).toEqual(state.buildings.map((b) => [b.kind, b.x, b.y]));
+  });
+});
+
+describe('model variants', () => {
+  it('picks a tree or rock model per tile, the same every time', () => {
+    for (const kind of Object.keys(MODEL_VARIANTS) as BuildingKind[]) {
+      const seen = new Set<string>();
+      for (let y = 0; y < 20; y++) {
+        for (let x = 0; x < 20; x++) {
+          const model = modelFor(kind, x, y, SEED);
+          expect(model).toBe(modelFor(kind, x, y, SEED));
+          expect(MODEL_VARIANTS[kind]).toContain(model);
+          seen.add(model);
+        }
+      }
+      // Every look-alike shows up in a patch of forest.
+      expect([...seen].sort(), kind).toEqual([...MODEL_VARIANTS[kind]!].sort());
+    }
+  });
+
+  it('draws everything else with its own model', () => {
+    expect(modelFor('cottage', 3, 4, SEED)).toBe('cottage');
+    expect(modelFor('tree_apple', 3, 4, SEED)).toBe('tree_apple');
+    expect(modelFor('fence', 3, 4, SEED)).toBe('fence');
+  });
+
+  it('gives about a third of the animals in pens the second coat, the same for each pen and animal', () => {
+    let second = 0;
+    const total = 3000;
+    for (let pen = 1; pen <= total / 3; pen++) {
+      for (let i = 0; i < 3; i++) {
+        const v = animalVariant(pen, i);
+        expect(v).toBe(animalVariant(pen, i));
+        second += v;
+        expect(ANIMAL_VARIANTS.chicken).toContain(animalModel('chicken', pen, i));
+      }
+    }
+    expect(second / total).toBeGreaterThan(ANIMAL_VARIANT_SHARE - 0.05);
+    expect(second / total).toBeLessThan(ANIMAL_VARIANT_SHARE + 0.05);
+  });
+
+  it('dresses each villager in a body and a head of their own, every one in use', () => {
+    const bodies = new Set<number>();
+    const heads = new Set<number>();
+    for (let id = 1; id <= 300; id++) {
+      expect(citizenBody(id)).toBe(citizenBody(id));
+      expect(citizenHead(id)).toBe(citizenHead(id));
+      bodies.add(citizenBody(id));
+      heads.add(citizenHead(id));
+    }
+    expect([...bodies].sort()).toEqual(CITIZEN_BODIES.map((_, i) => i));
+    expect([...heads].sort()).toEqual(CITIZEN_HEADS.map((_, i) => i));
+  });
+
+  it('does not change the valley or the random sequence', () => {
+    // Variants are only looked up, never rolled: a new game is the same as before.
+    const state = newGame(SEED);
+    const rng = state.rng;
+    for (const b of state.buildings) modelFor(b.kind, b.x, b.y, state.seed);
+    expect(state.rng).toBe(rng);
   });
 });

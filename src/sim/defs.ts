@@ -39,7 +39,9 @@ export type BuildingKind =
   | 'windmill' | 'tavern' | 'fountain' | 'garden'
   | 'tree_oak' | 'tree_pine' | 'tree_birch' | 'tree_apple' | 'bush' | 'hedge' | 'flowerbed'
   | 'bench' | 'lamp' | 'statue' | 'scarecrow' | 'haystack' | 'rock'
-  | 'coop' | 'sheep_pen' | 'cow_pen';
+  | 'coop' | 'sheep_pen' | 'cow_pen'
+  | 'workshop' | 'bakery' | 'school' | 'bandstand' | 'chapel' | 'clock_tower'
+  | 'fence' | 'stone_wall' | 'cart' | 'pumpkin_patch_decor' | 'well_bucket';
 
 export type Category = 'homes' | 'farm' | 'services' | 'decor';
 
@@ -245,6 +247,61 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
     category: 'decor', xp: 30, beauty: 5, beautyRadius: 6,
     desc: 'The pride of the village square.',
   },
+  workshop: {
+    kind: 'workshop', name: 'Workshop', emoji: '🔨', w: 2, h: 2, cost: 600, level: 3,
+    category: 'services', xp: 45, jobs: 4,
+    desc: 'Benches, tools and sawdust. Work for 4 villagers.',
+  },
+  bakery: {
+    kind: 'bakery', name: 'Bakery', emoji: '🥖', w: 2, h: 2, cost: 700, level: 4,
+    category: 'services', xp: 50, jobs: 4,
+    desc: 'Warm bread every morning. Work for 4 villagers.',
+  },
+  school: {
+    kind: 'school', name: 'School', emoji: '🏫', w: 3, h: 3, cost: 1800, level: 6,
+    category: 'services', xp: 90, jobs: 3, beauty: 4, beautyRadius: 8,
+    desc: 'Lessons and a bell. Work for 3 villagers, and homes within 8 tiles are proud of it.',
+  },
+  bandstand: {
+    kind: 'bandstand', name: 'Bandstand', emoji: '🎺', w: 2, h: 2, cost: 1500, level: 5,
+    category: 'decor', xp: 80, beauty: 8, beautyRadius: 8,
+    desc: 'Music on summer evenings. A big comfort boost within 8 tiles.',
+  },
+  chapel: {
+    kind: 'chapel', name: 'Chapel', emoji: '⛪', w: 2, h: 3, cost: 2500, level: 6,
+    category: 'decor', xp: 110, beauty: 9, beautyRadius: 9,
+    desc: 'A quiet place with a bell tower. Comfort for homes within 9 tiles.',
+  },
+  clock_tower: {
+    kind: 'clock_tower', name: 'Clock Tower', emoji: '🕰️', w: 2, h: 2, cost: 3500, level: 7,
+    category: 'decor', xp: 140, beauty: 10, beautyRadius: 10,
+    desc: 'Seen from every corner of the valley. Comfort for homes within 10 tiles.',
+  },
+  fence: {
+    kind: 'fence', name: 'Fence', emoji: '🪵', w: 1, h: 1, cost: 8, level: 2,
+    category: 'decor', xp: 1, beauty: 1, beautyRadius: 2, paint: true,
+    desc: 'Drag to run a wooden fence along a field or a path.',
+  },
+  stone_wall: {
+    kind: 'stone_wall', name: 'Stone Wall', emoji: '🧱', w: 1, h: 1, cost: 14, level: 4,
+    category: 'decor', xp: 1, beauty: 1, beautyRadius: 2, paint: true,
+    desc: 'Drag to build a low wall of old stones.',
+  },
+  well_bucket: {
+    kind: 'well_bucket', name: 'Water Bucket', emoji: '🪣', w: 1, h: 1, cost: 15, level: 2,
+    category: 'decor', xp: 1, beauty: 1, beautyRadius: 2,
+    desc: 'A full bucket left by the path.',
+  },
+  cart: {
+    kind: 'cart', name: 'Hand Cart', emoji: '🛞', w: 1, h: 1, cost: 40, level: 3,
+    category: 'decor', xp: 2, beauty: 2, beautyRadius: 3,
+    desc: 'A little wooden cart, waiting for the next load.',
+  },
+  pumpkin_patch_decor: {
+    kind: 'pumpkin_patch_decor', name: 'Pumpkin Pile', emoji: '🎃', w: 1, h: 1, cost: 25, level: 5,
+    category: 'decor', xp: 2, beauty: 2, beautyRadius: 3,
+    desc: 'Pumpkins piled on a crate. Cheerful in autumn and all year.',
+  },
   rock: {
     kind: 'rock', name: 'Rocks', emoji: '🪨', w: 1, h: 1, cost: 10, level: 99,
     category: null, xp: 0,
@@ -306,6 +363,31 @@ export const LEAVE_HAPPINESS = 30;
 
 /** However many windmills there are, harvests never gain more than this fraction. */
 export const MAX_HARVEST_BONUS = 0.5;
+
+/**
+ * Look-alike models a kind is drawn with, one picked per tile (see
+ * src/sim/variants.ts). The kind's own model comes first. Kinds not listed
+ * have only their own.
+ */
+export const MODEL_VARIANTS: Partial<Record<BuildingKind, readonly string[]>> = {
+  tree_oak: ['tree_oak', 'tree_oak_2'],
+  tree_pine: ['tree_pine', 'tree_pine_2'],
+  tree_birch: ['tree_birch', 'tree_birch_2'],
+  rock: ['rock', 'rock_2', 'rock_3'],
+};
+
+/** Coats for the animals in a pen, picked per animal. The first is the usual one. */
+export const ANIMAL_VARIANTS: Record<AnimalKind, readonly string[]> = {
+  chicken: ['chicken', 'chicken_2'],
+  sheep: ['sheep', 'sheep_2'],
+  cow: ['cow', 'cow_2'],
+};
+/** Share of the animals in pens that wear the second coat. */
+export const ANIMAL_VARIANT_SHARE = 1 / 3;
+
+/** Villager bodies (tinted with the tunic colour) and heads, picked per villager. */
+export const CITIZEN_BODIES: readonly string[] = ['citizen_body', 'citizen_body_2'];
+export const CITIZEN_HEADS: readonly string[] = ['citizen_head', 'citizen_head_2', 'citizen_head_3'];
 
 /** Clothing colours for villagers (sRGB hex). */
 export const TUNIC_COLORS = [0xd9534f, 0x4a90c2, 0x6baa4f, 0xf0c348, 0xa77bd6, 0xe58f3a, 0x4fb3a5, 0xd97aa6];

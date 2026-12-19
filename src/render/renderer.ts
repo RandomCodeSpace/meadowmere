@@ -3,8 +3,12 @@
 // on the map changes.
 
 import * as THREE from 'three';
-import { BUILDINGS, MAP_H, MAP_W, NEED_ORDER, NEED_INFO, NEED_WEIGHTS, TUNIC_COLORS, CROPS, type BuildingKind, type CropKind, type NeedKind } from '../sim/defs';
+import {
+  BUILDINGS, CITIZEN_BODIES, CITIZEN_HEADS, MAP_H, MAP_W, NEED_ORDER, NEED_INFO, NEED_WEIGHTS, TUNIC_COLORS, CROPS,
+  type BuildingKind, type CropKind, type NeedKind,
+} from '../sim/defs';
 import { cropStage, hash2, produceReady, smoothNoise, tileIndex, type Building, type Citizen, type GameState } from '../sim/state';
+import { citizenBody, citizenHead, modelFor } from '../sim/variants';
 import { Herd } from './animals';
 import { MAX_PARTICLES, Particles, Water } from './effects';
 import { GroundCover, cornerIndex, grassAt, grassColors } from './ground';
@@ -62,12 +66,15 @@ const CHIMNEYS: Partial<Record<BuildingKind, [number, number, number]>> = {
   cottage_2: [0.387, 2.23, -0.44],
   cottage_3: [0.247, 2.38, -0.44],
   tavern: [0.399, 1.88, -0.322],
+  bakery: [0.609, 2.13, -0.52],
 };
 /** Seconds between smoke rounds; each chimney puffs every third round. */
 const SMOKE_STEP = 0.35;
 
 /** Models whose tops move a little in the wind. */
-const SWAYING: ReadonlySet<string> = new Set(['tree_oak', 'tree_pine', 'tree_birch', 'tree_apple', 'bush']);
+const SWAYING: ReadonlySet<string> = new Set([
+  'tree_oak', 'tree_oak_2', 'tree_pine', 'tree_pine_2', 'tree_birch', 'tree_birch_2', 'tree_apple', 'bush',
+]);
 
 /**
  * The shared model material with a breeze added: the higher a point is on the
@@ -225,12 +232,17 @@ class IconLayer {
   }
 }
 
-/** All villagers: body (tinted per villager), head, and a soft ground shadow. */
+/**
+ * All villagers: a body (tinted per villager) and a head, each picked per
+ * villager from the variants, and a soft ground shadow. One instanced draw per
+ * body or head model that is in use, and one for the shadows.
+ */
 class Crowd {
-  private body: THREE.InstancedMesh;
-  private head: THREE.InstancedMesh;
+  private bodies: THREE.InstancedMesh[] = [];
+  private heads: THREE.InstancedMesh[] = [];
   private shadow: THREE.InstancedMesh;
-  private meshes: THREE.InstancedMesh[] = [];
+  private bodyCounts = new Int32Array(CITIZEN_BODIES.length);
+  private headCounts = new Int32Array(CITIZEN_HEADS.length);
   private capacity = 0;
   private yaw = new WeakMap<Citizen, number>();
   private tints = TUNIC_COLORS.map(srgb);
@@ -242,12 +254,12 @@ class Crowd {
     this.shadowMaterial = new THREE.MeshBasicMaterial({
       color: 0x1d2a12, transparent: true, opacity: 0.28, depthWrite: false,
     });
-    this.body = this.head = this.shadow = undefined as unknown as THREE.InstancedMesh;
+    this.shadow = undefined as unknown as THREE.InstancedMesh;
     this.allocate(64);
   }
 
   private allocate(capacity: number): void {
-    for (const old of [this.body, this.head, this.shadow]) {
+    for (const old of [...this.bodies, ...this.heads, this.shadow]) {
       if (old) {
         this.scene.remove(old);
         old.dispose();
@@ -257,17 +269,21 @@ class Crowd {
       const mesh = new THREE.InstancedMesh(geometry, material, capacity);
       mesh.frustumCulled = false;
       mesh.count = 0;
+      mesh.visible = false;
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       this.scene.add(mesh);
       return mesh;
     };
-    this.body = make(this.models.get('citizen_body'), this.material);
-    this.body.setColorAt(0, this.tints[0]!);
-    this.body.instanceColor!.setUsage(THREE.DynamicDrawUsage);
-    this.head = make(this.models.get('citizen_head'), this.material);
+    // Every villager could have the same body, so each mesh holds them all.
+    this.bodies = CITIZEN_BODIES.map((key) => {
+      const mesh = make(this.models.get(key), this.material);
+      mesh.setColorAt(0, this.tints[0]!);
+      mesh.instanceColor!.setUsage(THREE.DynamicDrawUsage);
+      return mesh;
+    });
+    this.heads = CITIZEN_HEADS.map((key) => make(this.models.get(key), this.material));
     this.shadow = make(this.shadowGeometry, this.shadowMaterial);
     this.shadow.renderOrder = 1;
-    this.meshes = [this.body, this.head, this.shadow];
     this.capacity = capacity;
   }
 
@@ -277,10 +293,11 @@ class Crowd {
       while (capacity < citizens.length) capacity *= 2;
       this.allocate(capacity);
     }
-    const bodies = this.body.instanceMatrix.array as Float32Array;
-    const heads = this.head.instanceMatrix.array as Float32Array;
     const shadows = this.shadow.instanceMatrix.array as Float32Array;
-    const colors = this.body.instanceColor!.array as Float32Array;
+    const bodyCounts = this.bodyCounts;
+    const headCounts = this.headCounts;
+    bodyCounts.fill(0);
+    headCounts.fill(0);
     const turn = Math.min(1, dt * 10);
     let n = 0;
     for (const c of citizens) {
@@ -298,28 +315,52 @@ class Crowd {
       const cos = Math.cos(yaw) * CITIZEN_SCALE;
       const sin = Math.sin(yaw) * CITIZEN_SCALE;
 
-      const o = n * 16;
+      const bi = citizenBody(c.id);
+      const body = this.bodies[bi]!;
+      const bodies = body.instanceMatrix.array as Float32Array;
+      const bn = bodyCounts[bi]!++;
+      const o = bn * 16;
       bodies[o] = cos; bodies[o + 1] = 0; bodies[o + 2] = -sin; bodies[o + 3] = 0;
       bodies[o + 4] = 0; bodies[o + 5] = CITIZEN_SCALE; bodies[o + 6] = 0; bodies[o + 7] = 0;
       bodies[o + 8] = sin; bodies[o + 9] = 0; bodies[o + 10] = cos; bodies[o + 11] = 0;
       bodies[o + 12] = x; bodies[o + 13] = bob; bodies[o + 14] = z; bodies[o + 15] = 1;
-      for (let k = 0; k < 16; k++) heads[o + k] = bodies[o + k]!;
-
-      shadows[o] = 0.34; shadows[o + 1] = 0; shadows[o + 2] = 0; shadows[o + 3] = 0;
-      shadows[o + 4] = 0; shadows[o + 5] = 1; shadows[o + 6] = 0; shadows[o + 7] = 0;
-      shadows[o + 8] = 0; shadows[o + 9] = 0; shadows[o + 10] = 0.34; shadows[o + 11] = 0;
-      shadows[o + 12] = x; shadows[o + 13] = 0.015; shadows[o + 14] = z; shadows[o + 15] = 1;
-
       const tint = this.tints[c.tint % this.tints.length]!;
-      colors[n * 3] = tint.r; colors[n * 3 + 1] = tint.g; colors[n * 3 + 2] = tint.b;
+      const colors = body.instanceColor!.array as Float32Array;
+      colors[bn * 3] = tint.r; colors[bn * 3 + 1] = tint.g; colors[bn * 3 + 2] = tint.b;
+
+      const hi = citizenHead(c.id);
+      const heads = this.heads[hi]!.instanceMatrix.array as Float32Array;
+      const ho = headCounts[hi]!++ * 16;
+      for (let k = 0; k < 16; k++) heads[ho + k] = bodies[o + k]!;
+
+      const so = n * 16;
+      shadows[so] = 0.34; shadows[so + 1] = 0; shadows[so + 2] = 0; shadows[so + 3] = 0;
+      shadows[so + 4] = 0; shadows[so + 5] = 1; shadows[so + 6] = 0; shadows[so + 7] = 0;
+      shadows[so + 8] = 0; shadows[so + 9] = 0; shadows[so + 10] = 0.34; shadows[so + 11] = 0;
+      shadows[so + 12] = x; shadows[so + 13] = 0.015; shadows[so + 14] = z; shadows[so + 15] = 1;
       n++;
     }
-    this.body.count = this.head.count = this.shadow.count = n;
-    this.body.visible = this.head.visible = this.shadow.visible = n > 0;
-    if (n === 0) return 0;
-    // Upload only the villagers in use, not the whole (possibly much larger) buffer.
-    for (const mesh of this.meshes) uploadFirst(mesh.instanceMatrix, n, 16);
-    uploadFirst(this.body.instanceColor!, n, 3);
+    // Upload only the villagers in use, not the whole (possibly much larger) buffers,
+    // and leave out the meshes nobody is wearing.
+    for (let i = 0; i < this.bodies.length; i++) {
+      const mesh = this.bodies[i]!;
+      const count = bodyCounts[i]!;
+      mesh.count = count;
+      mesh.visible = count > 0;
+      if (count === 0) continue;
+      uploadFirst(mesh.instanceMatrix, count, 16);
+      uploadFirst(mesh.instanceColor!, count, 3);
+    }
+    for (let i = 0; i < this.heads.length; i++) {
+      const mesh = this.heads[i]!;
+      const count = headCounts[i]!;
+      mesh.count = count;
+      mesh.visible = count > 0;
+      if (count > 0) uploadFirst(mesh.instanceMatrix, count, 16);
+    }
+    this.shadow.count = n;
+    this.shadow.visible = n > 0;
+    if (n > 0) uploadFirst(this.shadow.instanceMatrix, n, 16);
     return n;
   }
 }
@@ -724,16 +765,18 @@ export class GameRenderer {
       if (def.produce) this.pens.push(b);
       if (CHIMNEYS[b.kind]) this.smokers.push(b);
       if (def.flat) continue;
+      // Trees and rocks are drawn with one of a few look-alikes, chosen by their tile.
+      const key = modelFor(b.kind, b.x, b.y, state.seed);
       const drawn = this.drawn.get(b.id);
       if (drawn) {
-        if (drawn.key === b.kind) continue;
+        if (drawn.key === key) continue;
         // The building was improved into another kind: swap its model.
         this.pool(drawn.key).remove(b.id);
-        drawn.key = b.kind;
+        drawn.key = key;
       } else {
-        this.drawn.set(b.id, { key: b.kind, cropKey: null, cropSeen: !loading });
+        this.drawn.set(b.id, { key, cropKey: null, cropSeen: !loading });
       }
-      this.pool(b.kind).add(b.id, this.placeMatrix(b));
+      this.pool(key).add(b.id, this.placeMatrix(b));
       if (!loading) this.pops.push({ building: b, crop: false, start: this.clock });
     }
 
@@ -813,7 +856,7 @@ export class GameRenderer {
         const out = Math.max(-x, x - (MAP_W - 1), -y, y - (MAP_H - 1));
         if (out > BORDER_TREES || hash2(x, y, seed + 301) > 0.52 - out * 0.06) continue;
         const pine = smoothNoise(x, y, 9, seed + 37) > 0.5;
-        const key = pine ? 'tree_pine' : hash2(x, y, seed + 53) < 0.22 ? 'tree_birch' : 'tree_oak';
+        const key = modelFor(pine ? 'tree_pine' : hash2(x, y, seed + 53) < 0.22 ? 'tree_birch' : 'tree_oak', x, y, seed);
         tmpPosition.set(x + 0.5, 0, y + 0.5);
         this.scatter(x, y);
         this.pool(key).add(treeId, tmpMatrix.compose(tmpPosition, tmpQuaternion, tmpScale));
@@ -980,7 +1023,7 @@ export class GameRenderer {
 
     this.ghostMesh.visible = !!ghost && !def.flat;
     if (ghost && !def.flat) {
-      this.ghostMesh.geometry = this.models.get(kind);
+      this.ghostMesh.geometry = this.models.get(modelFor(kind, ghost.x, ghost.y, this.lastState?.seed ?? 0));
       this.ghostMesh.position.set(x, 0.02, z);
       this.ghostMaterial.color.set(ghost.valid ? 0xffffff : 0xff7b6b);
       this.ghostMaterial.opacity = ghost.faint ? 0.5 : 0.8;
