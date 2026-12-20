@@ -162,7 +162,8 @@ describe('lightened trees and rocks', () => {
     }
     // And they really are lighter: about a third of the triangles go.
     expect(dropped / total).toBeGreaterThan(0.25);
-  });
+  // Renders every tree and rock from four sides: about 1 s here, several on a shared CI runner.
+  }, 30000);
 });
 
 describe('map chunks', () => {
