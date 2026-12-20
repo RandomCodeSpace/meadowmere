@@ -30,7 +30,7 @@ export const CHANGELOG: ChangeEntry[] = [
       '🍂 Seasons change what grows best. Check the forecast and look for seasonal hints on seeds.',
       '👆 Tap anything in the world. With Build or Plant open, a tap on something ready collects it.',
       '🖱️ On a computer, a right click or Escape puts the Build, Plant or Clear tool away.',
-      '📱 Always landscape, with the tools along the bottom.',
+      '📱 The installed game keeps its landscape view and Settings in reach when you turn the phone.',
     ],
   },
 ];

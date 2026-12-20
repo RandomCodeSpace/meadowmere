@@ -180,22 +180,32 @@ test('installed on the home screen, the game covers the whole screen, not the pa
   // iOS gives an installed game with a see-through status bar a page shorter
   // than the screen by the bar's height; act that out, then check the stage
   // reaches the screen's far edge either way up.
-  await page.addInitScript(() => {
+  const first = page.viewportSize()!;
+  await page.addInitScript(({ width, height }) => {
     Object.defineProperty(navigator, 'standalone', { get: () => true });
-    const short = Math.min(innerWidth, innerHeight);
-    const long = Math.max(innerWidth, innerHeight) + 59;
+    const short = Math.min(width, height);
+    const long = Math.max(width, height) + 62;
     Object.defineProperty(screen, 'width', { get: () => short });
     Object.defineProperty(screen, 'height', { get: () => long });
-  });
+  }, first);
   await openGame(page);
-  const size = await page.evaluate(() => {
-    const r = document.getElementById('stage')!.getBoundingClientRect();
-    const upright = innerHeight > innerWidth;
-    return { bottom: Math.round(r.bottom), right: Math.round(r.right), upright,
-      long: Math.max(screen.width, screen.height), short: Math.min(screen.width, screen.height) };
-  });
-  if (size.upright) expect(size.bottom).toBe(size.long);
-  else expect(size.right).toBe(size.long);
+  for (const size of [first, { width: first.height, height: first.width }, first]) {
+    await page.setViewportSize(size);
+    const w = Math.max(first.width, first.height) + 62;
+    const h = Math.min(first.width, first.height);
+    await expect.poll(async () => page.evaluate(() =>
+      ['html', 'body', '#stage', '#game'].map(selector => {
+        const r = document.querySelector(selector)!.getBoundingClientRect();
+        return [Math.round(r.right), Math.round(r.bottom)];
+      }))).toEqual(Array(4).fill(size.width > size.height ? [w, h] : [h, w]));
+    const m = await measure(page);
+    expect([m.stageW, m.stageH, m.bufferWide]).toEqual([w, h, true]);
+    const settings = page.locator('#btn-settings');
+    await expect(settings).toBeInViewport({ ratio: 1 });
+    await settings.tap();
+    await expect(page.locator('#sheet-card h2').first()).toHaveText('Settings');
+    await page.locator('#sheet-card [data-act="close"]').tap();
+  }
 });
 
 test('when the page changes size without a resize event, the picture follows instead of stretching', async ({ page }) => {
