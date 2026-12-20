@@ -2,7 +2,7 @@
 // a selected building, toasts, and the settings sheets. Plain DOM over the canvas.
 
 import {
-  DAY_PHASES, RAIN_GROWTH, SUNNY_HAPPINESS, WEATHER, ERAS, isKind,
+  DAY_PHASES, IRRIGATION_GROWTH, RAIN_GROWTH, SUNNY_HAPPINESS, WEATHER, ERAS, isKind,
   BASE_GOODS_STORAGE, BUILDINGS, CATEGORIES, CROPS, CROP_ORDER, GOODS, GOOD_INFO, MAX_LEVEL, MOVE_IN_HAPPINESS, LEAVE_HAPPINESS, NEED_INFO,
   NEED_ORDER, NEED_WEIGHTS, REFUND, REGION_INFO, STAND_INS, type BuildingDef, type BuildingKind, type Category, type CropKind, type GoodKind,
   type NeedKind, type ProduceDef, PLOT_COUNT,
@@ -11,15 +11,14 @@ import { currentQuest } from '../sim/quests';
 import { eraNeeds, populationCap, regionEra, type EraNeed } from '../sim/eras';
 import type { BackupResult, BackupSummary, SaveData } from '../sim/save';
 import type { Cloud, Earlier } from '../cloud/sync';
-import type { AwaySummary } from '../sim/sim';
+import { cropGrowthRate, weatherHappiness, type AwaySummary } from '../sim/sim';
 import {
-  cropProgress, cropStage, goodsStored, produceProgress, produceReady, produceWaiting, refundOf, townHall, upgradeError, upgradePrice,
+  cropProgress, cropStage, goodsStored, isIrrigated, produceProgress, produceReady, produceWaiting, refundOf, townHall, upgradeError, upgradePrice,
   xpForLevel, landError, plotLevel, plotPrice, plotsOwned, plotRect, regionAt,
   type Building, type GameState, type GoodCount, type Needs,
 } from '../sim/state';
 import { buyError, canFill, caravanHere, merchantHere, merchantOffer } from '../sim/trade';
 import { stage } from './stage';
-import { weatherHappiness } from '../sim/sim';
 import { dayPhase, forecast, spellAt, spellWind, sunUp, timeOfDay, weatherAt } from '../sim/weather';
 import { fishKindsCaught, waterBonus } from '../sim/water';
 import { FISH, FISH_ORDER } from '../sim/defs';
@@ -50,7 +49,7 @@ export const DEFAULT_SETTINGS: Settings = {
   sound: true, perf: false, shadows: true, sharpness: 'full', followClock: false, weatherFx: true, placeTips: 0,
 };
 
-export type BubbleAction = 'clear' | 'harvest' | 'collect' | 'open';
+export type BubbleAction = 'clear' | 'harvest' | 'collect' | 'open' | 'fill-canal';
 
 export type BubbleKind = 'villager' | 'animal' | 'pet' | 'duck' | 'crop' | 'nature' | 'decor' | 'pond';
 
@@ -521,7 +520,7 @@ export class Hud {
       handlers.click();
       const act = target.dataset.bubble;
       if (act === 'close') handlers.bubbleClose();
-      else if (act === 'clear' || act === 'harvest' || act === 'collect' || act === 'open') handlers.bubbleAction(act);
+      else if (act === 'clear' || act === 'harvest' || act === 'collect' || act === 'open' || act === 'fill-canal') handlers.bubbleAction(act);
     });
     this.happy.addEventListener('click', () => {
       handlers.click();
@@ -695,7 +694,9 @@ export class Hud {
             + `${picture}${def.name}<span class="cost">🪙 ${def.cost}</span>${locked ? `<span class="lock">${lock}</span>` : ''}</button>`;
         }
         const def = BUILDINGS[tool.kind];
-        how = def.paint ? 'Tap the map, or drag to lay several.' : 'Tap the map to build, or press and slide.';
+        how = tool.kind === 'canal'
+          ? 'Tap beside water, or drag a route.'
+          : def.paint ? 'Tap the map, or drag to lay several.' : 'Tap the map to build, or press and slide.';
         hint = `${whereLine(def)} ${def.desc} ${def.produce ? produceLine(def.produce) : ''}`;
       } else if (tool.type === 'seed') {
         for (const crop of CROP_ORDER) {
@@ -851,19 +852,21 @@ export class Hud {
           actions = upgradeButton(state, b, `⬆️ ${next.name}<span class="more"> (${next.housing} 👥)</span>`);
         }
       } else if (b.kind === 'field') {
+        const irrigated = isIrrigated(state, b.x, b.y);
+        const irrNote = irrigated ? `<div class="facts"><span class="fact">💧 Irrigated (+${Math.round(IRRIGATION_GROWTH * 100)}% growth)</span></div>` : '';
         if (!b.crop) {
-          body = '<p>Nothing planted. Pick a seed:</p>';
+          body = `${irrNote}<p>Nothing planted. Pick a seed:</p>`;
           actions = CROP_ORDER.filter((crop) => state.level >= CROPS[crop].level).map((crop) => {
             const c = CROPS[crop];
             return `<button class="btn" data-act="plant" data-crop="${crop}">${c.emoji} ${c.name} · 🪙${c.cost}</button>`;
           }).join('');
         } else if (stage === 3) {
           const c = CROPS[b.crop.kind];
-          body = `<p>${c.emoji} ${c.name} are ready to harvest.</p>`;
+          body = `${irrNote}<p>${c.emoji} ${c.name} are ready to harvest.</p>`;
           actions = `<button class="btn" data-act="harvest">Harvest +${c.goods} ${c.emoji} +${Math.round(c.food * (1 + state.harvestBonus))} 🍞</button>`;
         } else {
           const c = CROPS[b.crop.kind];
-          body = `<p>${c.emoji} ${c.name} growing. <span data-dyn="left"></span></p><div class="bar green" style="margin-bottom:10px"><i data-dyn="growth"></i></div>`;
+          body = `${irrNote}<p>${c.emoji} ${c.name} growing. <span data-dyn="left"></span></p><div class="bar green" style="margin-bottom:10px"><i data-dyn="growth"></i></div>`;
         }
       } else if (def.produce) {
         const p = def.produce;
@@ -955,8 +958,9 @@ export class Hud {
       setText(dyn('left')!, `${formatTime(def.produce.seconds * (1 - progress))} left`);
     } else if (b.crop && stage !== 3) {
       const growth = cropProgress(state, b);
+      const rate = cropGrowthRate(state, b);
       dyn('growth')!.style.width = `${Math.round(growth * 100)}%`;
-      setText(dyn('left')!, `${formatTime(CROPS[b.crop.kind].growTime * (1 - growth))} left`);
+      setText(dyn('left')!, `${formatTime((CROPS[b.crop.kind].growTime * (1 - growth)) / rate)} left`);
     }
   }
 

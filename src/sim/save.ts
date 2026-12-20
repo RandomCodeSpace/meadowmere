@@ -1,8 +1,9 @@
 // Turning the game state into a small JSON object, a hand-carried backup code, and back.
 
 import {
-  BUILDINGS, CROPS, ERAS, FISH, GOODS, GOOD_INFO, type FishKind, MAP_H, MAP_W, MAX_LEVEL, isKind, type BuildingKind, type CropKind,
-  type GoodKind, ORIGINAL_MAP_SIZE, PLOT_COUNT, PLOTS_X, PLOTS_Y, START_PLOT_X, START_PLOT_Y,
+  BUILDINGS, CANAL_DIG_SECONDS, CROPS, ERAS, FISH, GOODS, GOOD_INFO, type FishKind, MAP_H, MAP_W, MAX_LEVEL,
+  WATER_VERSION, isKind, type BuildingKind, type CropKind, type GoodKind, ORIGINAL_MAP_SIZE, PLOT_COUNT, PLOTS_X,
+  PLOTS_Y, START_PLOT_X, START_PLOT_Y,
 } from './defs';
 import { spawnCitizen } from './citizens';
 import { eraForPopulation, eraOfHall, LAST_ERA } from './eras';
@@ -11,9 +12,8 @@ import { madeRecently } from './trade';
 import { settleNeeds } from './sim';
 import {
   emptyOrders, emptyState, growWild, inBounds, insertBuilding, isStartPlot, plotColumn, plotIndex, plotRect, plotRow,
-  tileIndex,
-  townHallAt,
-  type GameState, type GoodCount, type Merchant, type Order, type OrderSlot, type Stats,
+  tileIndex, townHallAt, TOWNHALL_X, TOWNHALL_Y,
+  type CanalPhase, type GameState, type GoodCount, type Merchant, type Order, type OrderSlot, type Stats,
 } from './state';
 
 export const SAVE_VERSION = 1;
@@ -101,6 +101,10 @@ export interface SaveData {
    * paid). Missing in saves from before rewards were recorded.
    */
   gp?: string[];
+  /** Water map generator version. Missing in older saves, which keep version 1. */
+  wv?: number;
+  /** Canal tiles as [dx, dy, phase (0=planned, 1=dug, 2=filled), progress] from town hall corner. */
+  cn?: [number, number, 0 | 1 | 2, number][];
 }
 
 /**
@@ -187,6 +191,8 @@ export function serialize(state: GameState, now: number): SaveData {
     land: ownedLand(state),
     mw: MAP_W,
     mh: MAP_H,
+    wv: state.waterVersion,
+    ...(state.canals.size > 0 ? { cn: serializeCanals(state) } : {}),
     savedAt: now,
     g: Object.fromEntries(GOODS.filter((g) => state.goods[g.kind] > 0).map((g) => [g.kind, state.goods[g.kind]])),
     o: state.orders.map((slot): SavedSlot => [
@@ -217,6 +223,20 @@ export function serialize(state: GameState, now: number): SaveData {
 
 function savedOrder(order: Order): SavedOrder {
   return [order.id, order.coins, order.xp, ...order.items.map((i): [GoodKind, number] => [i.good, i.count])];
+}
+
+const CANAL_PHASES: readonly CanalPhase[] = ['planned', 'dug', 'filled'];
+
+function serializeCanals(state: GameState): [number, number, 0 | 1 | 2, number][] {
+  const out: [number, number, 0 | 1 | 2, number][] = [];
+  for (const [i, canal] of state.canals) {
+    const x = i % MAP_W;
+    const y = (i / MAP_W) | 0;
+    const p = canal.phase === 'planned' ? 0 : canal.phase === 'dug' ? 1 : 2;
+    out.push([x - TOWNHALL_X, y - TOWNHALL_Y, p, Math.round(canal.progress * 100) / 100]);
+  }
+  out.sort((a, b) => a[1] - b[1] || a[0] - b[0]);
+  return out;
 }
 
 function ownedLand(state: GameState): [number, number][] {
@@ -324,7 +344,10 @@ export function deserialize(data: unknown, strict = false): GameState | null {
     }
   }
 
-  const state = emptyState(d.seed);
+  const waterVersion = optionalInt(d.wv, 1, 1, WATER_VERSION);
+  if (waterVersion === null) return null;
+
+  const state = emptyState(d.seed, waterVersion);
   state.rng = rngVal;
   state.time = timeVal;
   state.coins = coinsVal;
@@ -334,6 +357,28 @@ export function deserialize(data: unknown, strict = false): GameState | null {
   state.quest = questFromSave(d.q, questVal, d.stats);
   state.stats = stats;
   state.owned = owned;
+
+  if (d.cn !== undefined) {
+    if (!Array.isArray(d.cn) || d.cn.length > MAP_W * MAP_H) return null;
+    for (const entry of d.cn) {
+      if (!Array.isArray(entry) || entry.length !== 4) return null;
+      const [dx, dy, p, progress] = entry as unknown[];
+      if (!isInt(dx) || !isInt(dy) || !isInt(p) || p < 0 || p > 2) return null;
+      if (!isFiniteNumber(progress) || progress < 0 || progress > CANAL_DIG_SECONDS) return null;
+      const cx = TOWNHALL_X + dx;
+      const cy = TOWNHALL_Y + dy;
+      if (!inBounds(cx, cy)) {
+        if (strict) return null;
+        continue;
+      }
+      const idx = tileIndex(cx, cy);
+      if (strict && (state.canals.has(idx) || state.water[idx])) return null;
+      const phase = CANAL_PHASES[p]!;
+      state.canals.set(idx, { phase, progress, worker: 0 });
+      if (phase === 'filled') state.water[idx] = 1;
+    }
+    if (state.canals.size > 0) state.waterRev++;
+  }
 
   // Ids below this grew wild in the saved village (see GameState.wildBelow).
   const savedWb = isFiniteNumber(d.wb) ? Math.trunc(d.wb) : 0;
@@ -362,7 +407,8 @@ export function deserialize(data: unknown, strict = false): GameState | null {
       for (let dx = 0; dx < def.w; dx++) {
         const idx = tileIndex(x + dx, y + dy);
         if (state.grid[idx] !== 0) return null;
-        if (strict && state.water[idx] && !def.onWater) return null;
+        const roadOnCanal = kind === 'road' && state.canals.get(idx)?.phase === 'filled';
+        if (strict && state.water[idx] && !def.onWater && !roadOnCanal) return null;
       }
     }
     const maxResidents = def.housing ?? 0;

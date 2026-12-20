@@ -6,9 +6,9 @@ import {
   BEAUTY_TARGET, BUILDINGS, CITIZEN_HEADS, CROPS, NEED_INFO, NEED_ORDER, NEED_WEIGHTS,
   type AnimalKind, type BuildingKind, type CropKind, type NeedKind, type Trade,
 } from './defs';
-import { within } from './sim';
+import { cropGrowthRate, within } from './sim';
 import {
-  cropProgress, cropStage, hash2, produceProgress, produceReady, refundOf, tileIndex,
+  cropProgress, cropStage, hash2, isIrrigated, produceProgress, produceReady, refundOf, tileIndex,
   type Building, type Citizen, type GameState,
 } from './state';
 import { citizenHead, isChild, wearsJobHead } from './variants';
@@ -286,6 +286,8 @@ export interface CropInfo {
   timeLeft: number;
   goods: number;
   food: number;
+  irrigated: boolean;
+  growthRate: number;
 }
 
 export function cropInfo(state: GameState, b: Building): CropInfo | null {
@@ -295,6 +297,8 @@ export function cropInfo(state: GameState, b: Building): CropInfo | null {
   if (stage === 0) return null;
   const progress = cropProgress(state, b);
   const ready = stage === 3;
+  const irrigated = isIrrigated(state, b.x, b.y);
+  const growthRate = cropGrowthRate(state, b);
   return {
     id: b.id,
     crop: def.kind,
@@ -303,9 +307,11 @@ export function cropInfo(state: GameState, b: Building): CropInfo | null {
     stage,
     ready,
     progress,
-    timeLeft: ready ? 0 : Math.max(0, def.growTime * (1 - progress)),
+    timeLeft: ready ? 0 : Math.max(0, (def.growTime * (1 - progress)) / growthRate),
     goods: def.goods,
     food: Math.round(def.food * (1 + state.harvestBonus)),
+    irrigated,
+    growthRate,
   };
 }
 

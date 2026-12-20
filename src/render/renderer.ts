@@ -5,13 +5,14 @@
 
 import * as THREE from 'three';
 import {
-  BUILDINGS, CITIZEN_BODIES, CITIZEN_CHILD_BODY, CITIZEN_CHILD_HEAD, CITIZEN_HEADS, CITIZEN_JOB_HEADS, MAP_H, MAP_W,
+  BUILDINGS, CANAL_DIG_SECONDS, CITIZEN_BODIES, CITIZEN_CHILD_BODY, CITIZEN_CHILD_HEAD, CITIZEN_HEADS, CITIZEN_JOB_HEADS, MAP_H, MAP_W,
   NEED_ORDER, NEED_INFO, NEED_WEIGHTS, TUNIC_COLORS, CROPS, ERAS, ERA_LOOKS, PATH_COLORS,
   isKind, type BuildingKind, type CropKind, type GoodKind, type NeedKind, type Trade, PLOT_COUNT,
 } from '../sim/defs';
 import {
   cropStage, hash2, inBounds, landError, landLevel, landPrice, onWildLand, plotRect, plotsBought, produceReady,
-  regionAt, ringPlotsBought, ringPriceFor, riverPhase, tileIndex, type Building, type Citizen, type GameState,
+  regionAt, ringPlotsBought, ringPriceFor, riverPhase, tileIndex,
+  type Building, type CanalPhase, type Citizen, type GameState,
 } from '../sim/state';
 import { animalModel, petOf, citizenBody, citizenHead, homeTrades, isChild, modelFor, modelsFor, wearsJobHead } from '../sim/variants';
 import { WAGON_H, WAGON_W, anyOrderFillable, caravanHere, cartSpot, merchantHere, onWagon } from '../sim/trade';
@@ -414,9 +415,97 @@ const CHILD_BODY_INDEX = BODIES.length - 1;
  * villager from the variants, and a soft ground shadow. One instanced draw per
  * body or head model that is in use, and one for the shadows.
  */
+/** Appends an axis-aligned box with flat vertex colors to non-indexed arrays. */
+function pushBox(
+  pos: number[], norm: number[], col: number[],
+  cx: number, cy: number, cz: number, sx: number, sy: number, sz: number, rgb: THREE.Color,
+): void {
+  const g = new THREE.BoxGeometry(sx, sy, sz);
+  g.translate(cx, cy, cz);
+  const ni = g.toNonIndexed();
+  const p = ni.getAttribute('position');
+  const n = ni.getAttribute('normal');
+  for (let i = 0; i < p.count; i++) {
+    pos.push(p.getX(i), p.getY(i), p.getZ(i));
+    norm.push(n.getX(i), n.getY(i), n.getZ(i));
+    col.push(rgb.r, rgb.g, rgb.b);
+  }
+  g.dispose();
+  ni.dispose();
+}
+
+function buildVertexColored(pos: number[], norm: number[], col: number[]): THREE.BufferGeometry {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(norm, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  return g;
+}
+
+/** Procedural fallback shovel until art/models/tool_shovel.glb lands. */
+function proceduralShovelGeometry(): THREE.BufferGeometry {
+  const pos: number[] = [];
+  const norm: number[] = [];
+  const col: number[] = [];
+  const wood = srgb(0x8c5a32);
+  const steel = srgb(0xa8b0b8);
+  pushBox(pos, norm, col, 0, 0.34, 0, 0.045, 0.56, 0.045, wood);
+  pushBox(pos, norm, col, 0, 0.62, 0, 0.14, 0.045, 0.045, wood);
+  pushBox(pos, norm, col, 0, 0.07, 0, 0.18, 0.2, 0.03, steel);
+  return buildVertexColored(pos, norm, col);
+}
+
+/** Procedural fallback dirt mound until art/models/dirt_mound.glb lands. */
+function proceduralDirtMoundGeometry(): THREE.BufferGeometry {
+  const pos: number[] = [];
+  const norm: number[] = [];
+  const col: number[] = [];
+  const earth = srgb(0x7c5838);
+  const top = srgb(0x946b44);
+  pushBox(pos, norm, col, 0, 0.06, 0, 0.58, 0.12, 0.52, earth);
+  pushBox(pos, norm, col, 0.03, 0.14, -0.02, 0.38, 0.09, 0.34, top);
+  return buildVertexColored(pos, norm, col);
+}
+
+/** Four corner stakes with bright twine flags marking a planned canal tile. */
+function proceduralStakeGeometry(): THREE.BufferGeometry {
+  const pos: number[] = [];
+  const norm: number[] = [];
+  const col: number[] = [];
+  const wood = srgb(0x9d6b3c);
+  const flag = srgb(0x52c8f5);
+  const o = 0.42;
+  for (const [sx, sz] of [[-o, -o], [o, -o], [-o, o], [o, o]] as const) {
+    pushBox(pos, norm, col, sx, 0.16, sz, 0.055, 0.32, 0.055, wood);
+  }
+  pushBox(pos, norm, col, 0, 0.24, -o, o * 2, 0.025, 0.025, flag);
+  pushBox(pos, norm, col, 0, 0.24, o, o * 2, 0.025, 0.025, flag);
+  pushBox(pos, norm, col, -o, 0.24, 0, 0.025, 0.025, o * 2, flag);
+  pushBox(pos, norm, col, o, 0.24, 0, 0.025, 0.025, o * 2, flag);
+  return buildVertexColored(pos, norm, col);
+}
+
+/** Flat wooden plank footway where a path crosses a filled canal tile. */
+function proceduralPlankCrossingGeometry(): THREE.BufferGeometry {
+  const pos: number[] = [];
+  const norm: number[] = [];
+  const col: number[] = [];
+  const plankA = srgb(0xc89a60);
+  const plankB = srgb(0xb58750);
+  const rail = srgb(0x7c532c);
+  for (let i = 0; i < 4; i++) {
+    pushBox(pos, norm, col, 0, 0.035, -0.36 + i * 0.24, 0.94, 0.04, 0.19, i % 2 ? plankB : plankA);
+  }
+  pushBox(pos, norm, col, -0.42, 0.06, 0, 0.06, 0.05, 0.96, rail);
+  pushBox(pos, norm, col, 0.42, 0.06, 0, 0.06, 0.05, 0.96, rail);
+  return buildVertexColored(pos, norm, col);
+}
+
 class Crowd {
   private bodies: THREE.InstancedMesh[] = [];
   private heads: THREE.InstancedMesh[] = [];
+  private shovels!: THREE.InstancedMesh;
+  private shovelGeometry: THREE.BufferGeometry;
   private shadow: THREE.InstancedMesh;
   private bodyCounts = new Int32Array(BODIES.length);
   private headCounts = new Int32Array(HEADS.length);
@@ -432,12 +521,18 @@ class Crowd {
     this.shadowMaterial = new THREE.MeshBasicMaterial({
       color: 0x1d2a12, transparent: true, opacity: 0.28, depthWrite: false,
     });
+    // Prefer the artist's tool_shovel model, then tool_pickaxe stand-in, then procedural fallback.
+    this.shovelGeometry = models.has('tool_shovel')
+      ? models.get('tool_shovel')
+      : models.has('tool_pickaxe')
+        ? models.get('tool_pickaxe')
+        : proceduralShovelGeometry();
     this.shadow = undefined as unknown as THREE.InstancedMesh;
     this.allocate(64);
   }
 
   private allocate(capacity: number): void {
-    for (const old of [...this.bodies, ...this.heads, this.shadow]) {
+    for (const old of [...this.bodies, ...this.heads, this.shovels, this.shadow]) {
       if (old) {
         this.scene.remove(old);
         old.dispose();
@@ -461,6 +556,7 @@ class Crowd {
       return mesh;
     });
     this.heads = HEADS.map((key) => make(this.models.get(key), this.material));
+    this.shovels = make(this.shovelGeometry, this.material);
     this.shadow = make(this.shadowGeometry, this.shadowMaterial);
     this.shadow.renderOrder = 1;
     this.capacity = capacity;
@@ -484,6 +580,8 @@ class Crowd {
     bodyCounts.fill(0);
     headCounts.fill(0);
     const turn = Math.min(1, dt * 10);
+    const shovelMats = this.shovels.instanceMatrix.array as Float32Array;
+    let shovelCount = 0;
     let n = 0;
     for (const c of citizens) {
       if (c.hidden) continue;
@@ -497,8 +595,13 @@ class Crowd {
       yaw += delta * turn;
       this.yaw.set(c, yaw);
       const child = isChild(c);
-      // Children take quicker, smaller steps.
-      let bob = c.walking ? Math.abs(Math.sin(time * (child ? 13 : 9) + c.id)) * (child ? 0.035 : 0.045) : 0;
+      const digging = c.state === 'digging';
+      // Children take quicker, smaller steps; diggers bob steadily with each shovel scoop.
+      let bob = c.walking
+        ? Math.abs(Math.sin(time * (child ? 13 : 9) + c.id)) * (child ? 0.035 : 0.045)
+        : digging
+          ? Math.max(0, Math.sin(time * 5.2 + c.id)) * 0.055
+          : 0;
       let wide = CITIZEN_SCALE;
       let tall = CITIZEN_SCALE;
       const pokedAt = this.pokes.get(c.id);
@@ -536,6 +639,25 @@ class Crowd {
       const ho = headCounts[hi]!++ * 16;
       for (let k = 0; k < 16; k++) heads[ho + k] = bodies[o + k]!;
 
+      if (digging) {
+        const swing = Math.sin(time * 5.2 + c.id);
+        const reach = 0.28 + Math.max(0, swing) * 0.1;
+        const sx = x + Math.sin(yaw) * reach;
+        const sz = z + Math.cos(yaw) * reach;
+        const sy = 0.12 + Math.max(0, -swing) * 0.14;
+        const pitch = 0.45 + swing * 0.55;
+        const cy = Math.cos(yaw);
+        const sny = Math.sin(yaw);
+        const cp = Math.cos(pitch);
+        const sp = Math.sin(pitch);
+        const sho = shovelCount++ * 16;
+        // R = Ry(yaw) * Rx(pitch), written directly to avoid allocations.
+        shovelMats[sho] = cy; shovelMats[sho + 1] = 0; shovelMats[sho + 2] = -sny; shovelMats[sho + 3] = 0;
+        shovelMats[sho + 4] = sny * sp; shovelMats[sho + 5] = cp; shovelMats[sho + 6] = cy * sp; shovelMats[sho + 7] = 0;
+        shovelMats[sho + 8] = sny * cp; shovelMats[sho + 9] = -sp; shovelMats[sho + 10] = cy * cp; shovelMats[sho + 11] = 0;
+        shovelMats[sho + 12] = sx; shovelMats[sho + 13] = sy; shovelMats[sho + 14] = sz; shovelMats[sho + 15] = 1;
+      }
+
       const so = n * 16;
       const shade = child ? 0.26 : 0.34;
       shadows[so] = shade; shadows[so + 1] = 0; shadows[so + 2] = 0; shadows[so + 3] = 0;
@@ -562,6 +684,9 @@ class Crowd {
       mesh.visible = count > 0;
       if (count > 0) uploadFirst(mesh.instanceMatrix, count, 16);
     }
+    this.shovels.count = shovelCount;
+    this.shovels.visible = shovelCount > 0;
+    if (shovelCount > 0) uploadFirst(this.shovels.instanceMatrix, shovelCount, 16);
     this.shadow.count = n;
     this.shadow.visible = n > 0;
     if (n > 0) uploadFirst(this.shadow.instanceMatrix, n, 16);
@@ -646,6 +771,7 @@ export class GameRenderer {
   private cachedRingPrice = 0;
   private roofHeights = new Map<string, number>();
   private lastPaths = 0;
+  private lastWaterRev = -1;
   private groundKey = 0;
   private groundDue = false;
   private groundAt = -1;
@@ -655,10 +781,19 @@ export class GameRenderer {
 
   private crowd: Crowd;
   private water: Water;
-  /** Every tile of water as the picture shows it: the ponds, the river and dug fish ponds. */
+  /** Every tile of water as the picture shows it: the ponds, the river, filled canals and dug fish ponds. */
   private wet = new Uint8Array(MAP_W * MAP_H);
-  /** What the water surface was last built for (fish ponds, posts and rocks in it). */
+  private river = new Uint8Array(MAP_W * MAP_H);
+  private posts = new Uint8Array(MAP_W * MAP_H);
+  /** What the water surface was last built for (waterRev, fish ponds, posts and rocks in it). */
   private waterKey = -1;
+  /** Canal overlays: stakes on planned tiles, dirt mounds, plank crossings where paths cross canals. */
+  private stakeMesh: THREE.InstancedMesh;
+  private moundMesh: THREE.InstancedMesh;
+  private crossingMesh: THREE.InstancedMesh;
+  private canalPhases = new Map<number, CanalPhase>();
+  private digPuffAt = 0;
+  private dirtColors = [srgb(0x8c6239), srgb(0x6b4728), srgb(0xb08454)];
   private fishShadows: FishShadows;
   private boaters: Boaters;
   private waterLights: WaterLights;
@@ -789,6 +924,19 @@ export class GameRenderer {
     this.herd = new Herd(this.scene, models, this.material);
     this.critters = new Critters(this.scene, models, this.material);
     this.water = new Water(this.scene, this.wild, this.atmosphere.unlit);
+    const makeOverlay = (geo: THREE.BufferGeometry, cap: number): THREE.InstancedMesh => {
+      const m = new THREE.InstancedMesh(geo, this.material, cap);
+      m.frustumCulled = false;
+      m.matrixAutoUpdate = false;
+      m.count = 0;
+      m.visible = false;
+      m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      this.scene.add(m);
+      return m;
+    };
+    this.stakeMesh = makeOverlay(proceduralStakeGeometry(), 512);
+    this.moundMesh = makeOverlay(models.has('dirt_mound') ? models.get('dirt_mound') : proceduralDirtMoundGeometry(), 512);
+    this.crossingMesh = makeOverlay(proceduralPlankCrossingGeometry(), 256);
     this.fishShadows = new FishShadows(this.scene);
     this.boaters = new Boaters(this.scene, models, this.material);
     this.ground = new GroundCover(this.scene, this.grassSway);
@@ -971,6 +1119,9 @@ export class GameRenderer {
     // The pond bed, seen faintly through the water surface drawn on top of it.
     // One even colour: tile-sized patches would show through as squares.
     const bed = srgb(0x4f8fb4);
+    const ditchA = srgb(0x6a4e32);
+    const ditchB = srgb(0x5d432b);
+    const plannedTint = srgb(0x8c7b4f);
     // Paths are laid with what the era paves them with: dirt, then gravel, then cobbles.
     const [light, dark] = PATH_COLORS[ERAS[Math.min(state.era, ERAS.length - 1)]!.path];
     const road = srgb(light);
@@ -984,9 +1135,10 @@ export class GameRenderer {
         const t = tileIndex(x, y);
         const id = state.grid[t]!;
         const kind = id ? state.byId.get(id)?.kind : undefined;
+        const canal = state.canals.get(t);
         const o = t * 12;
         const wet = state.water[t] || kind === 'fish_pond';
-        if (!wet && kind !== 'road') {
+        if (!wet && kind !== 'road' && !canal) {
           // Grass takes its colour corner by corner, so it blends from tile to
           // tile. A whisper of checkerboard keeps the tiles countable.
           const shade = (x + y) % 2 ? 1.012 : 0.988;
@@ -999,6 +1151,8 @@ export class GameRenderer {
           continue;
         }
         if (wet) color.copy(bed);
+        else if (canal?.phase === 'dug') color.copy((x + y) % 2 ? ditchA : ditchB);
+        else if (canal?.phase === 'planned') color.copy(plannedTint);
         else color.copy((x + y) % 2 ? road : roadDark).multiplyScalar(0.96 + hash2(x, y, state.seed + 5) * 0.08);
         for (let k = 0; k < 4; k++) {
           colors[o + k * 3] = color.r;
@@ -1225,6 +1379,8 @@ export class GameRenderer {
       this.pops.length = 0;
       this.wiggles.length = 0;
       this.waterKey = -1;
+      this.lastWaterRev = -1;
+      this.canalPhases.clear();
       this.grass = grassColors(state.seed);
       // A village was loaded: its land shows as it is, without a fade, under its own sky.
       this.wild.sync(state.owned, this.clock, false);
@@ -1309,12 +1465,17 @@ export class GameRenderer {
       if (pop) this.pops.push({ building: b, crop: false, start: this.clock });
     }
 
-    if (waterChanged) this.waterKey = -1;
+    const canalChanged = state.waterRev !== this.lastWaterRev;
+    if (waterChanged || canalChanged) this.waterKey = -1;
     this.syncWater(state);
-    // The ground only looks different when the paths on it change, or the era paves them anew.
-    if (loading || paths !== this.lastPaths || state.era !== this.pathEra) {
+    if (loading || canalChanged || paths !== this.lastPaths) {
+      this.syncCanals(state, loading);
+    }
+    // The ground only looks different when the paths, era or canals/water change.
+    if (loading || paths !== this.lastPaths || state.era !== this.pathEra || canalChanged) {
       this.lastPaths = paths;
       this.pathEra = state.era;
+      this.lastWaterRev = state.waterRev;
       this.paintTerrain(state);
     }
     if (loading) {
@@ -1322,7 +1483,7 @@ export class GameRenderer {
       this.groundKey = occupied;
       this.groundDue = false;
       this.syncLife(state);
-    } else if (occupied !== this.groundKey) {
+    } else if (occupied !== this.groundKey || canalChanged) {
       this.groundKey = occupied;
       this.groundDue = true;
       this.syncLife(state);
@@ -1336,25 +1497,30 @@ export class GameRenderer {
    * the bank cleared.
    */
   private syncWater(state: GameState): void {
-    let key = 0;
+    let key = state.waterRev * 100003;
     for (const b of state.buildings) {
       const def = BUILDINGS[b.kind];
       if (b.kind === 'fish_pond' || def.onWater) key += b.id;
+      else if (b.kind === 'road' && state.water[tileIndex(b.x, b.y)]) key += b.id;
       else if ((b.kind === 'rock' || b.kind === 'outcrop') && this.byWater(state, b)) key += b.id;
     }
     if (key === this.waterKey) return;
     this.waterKey = key;
     const wet = this.wet;
     wet.set(state.water);
-    const river = new Uint8Array(MAP_W * MAP_H);
-    const posts = new Uint8Array(MAP_W * MAP_H);
+    const river = this.river;
+    river.fill(0);
+    const posts = this.posts;
+    posts.fill(0);
     for (let y = 0; y < MAP_H; y++) {
       for (let x = 0; x < MAP_W; x++) if (state.water[tileIndex(x, y)] && regionAt(x, y) === 'river') river[tileIndex(x, y)] = 1;
     }
     for (const b of state.buildings) {
       const def = BUILDINGS[b.kind];
       const dug = b.kind === 'fish_pond';
-      const stands = !!def.onWater || ((b.kind === 'rock' || b.kind === 'outcrop') && this.byWater(state, b));
+      const stands = !!def.onWater
+        || (b.kind === 'road' && state.water[tileIndex(b.x, b.y)] === 1)
+        || ((b.kind === 'rock' || b.kind === 'outcrop') && this.byWater(state, b));
       if (!dug && !stands) continue;
       for (let dy = 0; dy < def.h; dy++) {
         for (let dx = 0; dx < def.w; dx++) {
@@ -1374,6 +1540,72 @@ export class GameRenderer {
       if (regionAt(b.x, b.y) === 'river') river[start] = river[start + (turn % 2 ? MAP_W : 1)] = 1;
     }
     this.water.rebuild(wet, river, posts, riverPhase(state.seed));
+  }
+
+  /** Draws stakes on planned canal tiles, dirt mounds while digging, and plank crossings where paths cross canals. */
+  private syncCanals(state: GameState, loading: boolean): void {
+    const stakes = this.stakeMesh.instanceMatrix.array as Float32Array;
+    const mounds = this.moundMesh.instanceMatrix.array as Float32Array;
+    const crossings = this.crossingMesh.instanceMatrix.array as Float32Array;
+    let ns = 0;
+    let nm = 0;
+    let nc = 0;
+    const maxS = this.stakeMesh.count >= 0 ? stakes.length / 16 : 0;
+    const maxM = mounds.length / 16;
+    const maxC = crossings.length / 16;
+    const write = (arr: Float32Array, idx: number, x: number, y: number, z: number, sx: number, sy: number, sz: number): void => {
+      const o = idx * 16;
+      arr[o] = sx; arr[o + 1] = 0; arr[o + 2] = 0; arr[o + 3] = 0;
+      arr[o + 4] = 0; arr[o + 5] = sy; arr[o + 6] = 0; arr[o + 7] = 0;
+      arr[o + 8] = 0; arr[o + 9] = 0; arr[o + 10] = sz; arr[o + 11] = 0;
+      arr[o + 12] = x; arr[o + 13] = y; arr[o + 14] = z; arr[o + 15] = 1;
+    };
+
+    for (const [i, canal] of state.canals) {
+      const x = i % MAP_W;
+      const y = (i / MAP_W) | 0;
+      const prev = this.canalPhases.get(i);
+      if (!loading && prev !== canal.phase) {
+        if (canal.phase === 'dug') this.digBurst(x + 0.5, y + 0.5);
+        else if (canal.phase === 'filled') this.rippleBurst(x + 0.5, y + 0.5, true);
+      }
+      if (canal.phase === 'planned' && ns < maxS) {
+        write(stakes, ns++, x + 0.5, 0, y + 0.5, 1, 1, 1);
+      }
+      if ((canal.phase === 'dug' || (canal.phase === 'planned' && canal.progress > 0)) && nm < maxM) {
+        const s = canal.phase === 'dug' ? 1 : 0.45 + 0.45 * Math.min(1, canal.progress / CANAL_DIG_SECONDS);
+        write(mounds, nm++, x + 0.5, 0, y + 0.5, s, s, s);
+      }
+      if (canal.phase === 'filled' && state.grid[i] !== 0 && nc < maxC) {
+        const b = state.byId.get(state.grid[i]!);
+        if (b?.kind === 'road') {
+          const ew = (x > 0 && state.water[i - 1]) || (x < MAP_W - 1 && state.water[i + 1]);
+          const ns = (y > 0 && state.water[i - MAP_W]) || (y < MAP_H - 1 && state.water[i + MAP_W]);
+          const o = nc++ * 16;
+          if (!ew && ns) {
+            // Rotate 90° so planks run perpendicular to a north-south canal.
+            crossings[o] = 0; crossings[o + 1] = 0; crossings[o + 2] = -1; crossings[o + 3] = 0;
+            crossings[o + 4] = 0; crossings[o + 5] = 1; crossings[o + 6] = 0; crossings[o + 7] = 0;
+            crossings[o + 8] = 1; crossings[o + 9] = 0; crossings[o + 10] = 0; crossings[o + 11] = 0;
+            crossings[o + 12] = x + 0.5; crossings[o + 13] = 0; crossings[o + 14] = y + 0.5; crossings[o + 15] = 1;
+          } else {
+            write(crossings, nc - 1, x + 0.5, 0, y + 0.5, 1, 1, 1);
+          }
+        }
+      }
+    }
+    this.canalPhases.clear();
+    for (const [i, canal] of state.canals) this.canalPhases.set(i, canal.phase);
+
+    this.stakeMesh.count = ns;
+    this.stakeMesh.visible = ns > 0;
+    if (ns > 0) uploadFirst(this.stakeMesh.instanceMatrix, ns, 16);
+    this.moundMesh.count = nm;
+    this.moundMesh.visible = nm > 0;
+    if (nm > 0) uploadFirst(this.moundMesh.instanceMatrix, nm, 16);
+    this.crossingMesh.count = nc;
+    this.crossingMesh.visible = nc > 0;
+    if (nc > 0) uploadFirst(this.crossingMesh.instanceMatrix, nc, 16);
   }
 
   /** True when water touches a building's side. */
@@ -1880,7 +2112,8 @@ export class GameRenderer {
     this.footprint.position.set(x, 0.035, z);
     const pulse = selected && !ghost ? 1.04 + Math.sin(time * 5) * 0.03 : 1;
     this.footprint.scale.set(def.w * pulse, 1, def.h * pulse);
-    this.footprintMaterial.color.set(ghost ? (ghost.valid ? 0x9dff8a : 0xff5a4a) : 0xffffff);
+    const validColor = kind === 'canal' ? 0x58d4ff : 0x9dff8a;
+    this.footprintMaterial.color.set(ghost ? (ghost.valid ? validColor : 0xff5a4a) : 0xffffff);
     this.footprintMaterial.opacity = ghost ? 0.5 : 0.32;
 
     const radius = GameRenderer.radiusOf(kind);
@@ -2021,6 +2254,20 @@ export class GameRenderer {
       }
     }
     this.shellCount = live;
+  }
+
+  /** Earthy dirt clods flying up when a canal tile is dug or filled in. */
+  digBurst(x: number, y: number, count = 10): void {
+    for (let i = 0; i < count; i++) {
+      const angle = (i / count) * Math.PI * 2 + Math.random() * 0.6;
+      const speed = 0.55 + Math.random() * 0.95;
+      this.particles.spawn(
+        x + Math.cos(angle) * 0.22, 0.08 + Math.random() * 0.12, y + Math.sin(angle) * 0.22,
+        Math.cos(angle) * speed, 1.3 + Math.random() * 1.1, Math.sin(angle) * speed,
+        0.48 + Math.random() * 0.28, 0.13 + Math.random() * 0.08, 1, 1.2,
+        this.dirtColors[i % this.dirtColors.length]!,
+      );
+    }
   }
 
   /** A ring of dust puffs around a footprint of `w` by `h` tiles centred at (x, y). */
@@ -2418,6 +2665,15 @@ export class GameRenderer {
     if (this.wild.sync(state.owned, time, true)) this.landStatsDirty = true;
     this.wild.update(time);
     this.puffSmoke(dt);
+    if (this.effects && time - this.digPuffAt > 0.8) {
+      this.digPuffAt = time;
+      for (const c of state.citizens) {
+        if (c.state !== 'digging' || c.digTile === undefined) continue;
+        const tx = (c.digTile % MAP_W) + 0.5;
+        const tz = ((c.digTile / MAP_W) | 0) + 0.5;
+        this.digBurst(tx, tz, 3);
+      }
+    }
     this.burstShells(dt);
     this.particles.update(dt);
     this.hearts.update(dt);

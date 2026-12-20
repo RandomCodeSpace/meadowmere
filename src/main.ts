@@ -7,7 +7,8 @@ import { ModelLibrary } from './render/models';
 import { GameRenderer } from './render/renderer';
 import { greetCitizen, setStressWalkers } from './sim/citizens';
 import {
-  BASE_KIND, BUILDINGS, CROPS, ERAS, FISH, FISH_REACH, GOOD_INFO, REGION_INFO, TICK, isKind, type BuildingKind, type CropKind, type GoodKind,
+  BASE_KIND, BUILDINGS, CANAL_DIG_SECONDS, CROPS, ERAS, FISH, FISH_REACH, GOOD_INFO, IRRIGATION_GROWTH,
+  IRRIGATION_RADIUS, REFUND, REGION_INFO, TICK, isKind, type BuildingKind, type CropKind, type GoodKind,
 } from './sim/defs';
 import { catchError, catchFish, collectBatch, fishNear } from './sim/water';
 import { regionEra } from './sim/eras';
@@ -18,10 +19,10 @@ import {
 import { decodeBackup, deserialize, encodeBackup, serialize, type SaveData } from './sim/save';
 import { fastForward, step, type AwaySummary } from './sim/sim';
 import {
-  TOWNHALL_X, TOWNHALL_Y, buildingAt, centreOf, cropStage, harvestCrop, newGame, placeBuilding,
-  placementError, plantCrop, plantError, produceReady, removeBuilding, sellGoods, townHall, upgradeBuilding, buyPlot,
-  inBounds, landError, plotPrice, onWildLand, plotOfTile, plotRect, regionAt, tileIndex, tileOwned,
-  type Building, type GameState, type PlaceError,
+  TOWNHALL_X, TOWNHALL_Y, buildingAt, cancelOrFillCanal, centreOf, cropStage, harvestCrop, markCanal, newGame,
+  placeBuilding, placementError, plantCrop, plantError, produceReady, removeBuilding, sellGoods, townHall,
+  upgradeBuilding, buyPlot, inBounds, landError, plotPrice, onWildLand, plotOfTile, plotRect, regionAt, tileIndex,
+  tileOwned, type Building, type GameState, type PlaceError,
 } from './sim/state';
 import { Guide, goalBlocker, goalTool, goalWaiting, guideStep, type GuideContext } from './ui/guide';
 import { buyFromMerchant, caravanHere, discardOrder, fillOrder, merchantHere, sellToMerchant } from './sim/trade';
@@ -43,6 +44,7 @@ const PLACE_MESSAGES: Record<PlaceError, string> = {
   shore: 'Lay it across the water from the shore',
   region: 'That is built only in its own region',
   beside: 'It needs to stand beside the water',
+  connect: 'A canal must connect to water or another canal tile',
   stone: 'Not enough stone. Quarry some in the hills',
   coins: 'Not enough coins',
   level: 'Not unlocked yet',
@@ -575,6 +577,11 @@ class Game {
       if (pen) this.select(pen);
       return;
     }
+    if (act === 'fill-canal' && bubble.target.type === 'tile') {
+      this.fillCanal(bubble.target.gx, bubble.target.gy);
+      this.closeBubble();
+      return;
+    }
     if (bubble.target.type !== 'building') return;
     const b = this.state.byId.get(bubble.target.id) ?? null;
     if (!b) {
@@ -662,7 +669,7 @@ class Game {
             title: `${info.emoji} ${info.name}`,
             lines: [
               `${formatTime(info.timeLeft)} left · ${Math.round(info.progress * 100)}% grown`,
-              `Yields +${info.goods} ${info.emoji} +${info.food} 🍞`,
+              `${info.irrigated ? `💧 Irrigated (+${Math.round(IRRIGATION_GROWTH * 100)}%) · ` : ''}Yields +${info.goods} ${info.emoji} +${info.food} 🍞`,
             ],
           };
         }
@@ -911,7 +918,8 @@ class Game {
       : error === 'region' && def.region ? `Build it in the ${REGION_INFO[def.region].name}`
         : error === 'beside' ? (def.beside === 'road' ? 'Build it beside the road' : 'Build it on the river bank, beside the water')
           : error === 'stone' ? `It needs ${def.stone} 🪨 stone. Quarry some in the hills`
-            : PLACE_MESSAGES[error];
+            : error === 'water' && kind === 'canal' ? 'Already water or marked for a canal'
+              : PLACE_MESSAGES[error];
     this.hud.toast(message, 'bad');
     this.audio.play('error');
   }
@@ -920,6 +928,12 @@ class Game {
   private build(kind: BuildingKind, x: number, y: number, run: number): PlaceError | null {
     const error = placementError(this.state, kind, x, y);
     if (error) return error;
+    if (kind === 'canal') {
+      markCanal(this.state, x, y);
+      this.audio.play('plant', { pitch: 0.9 + Math.min(run, 8) * 0.04 });
+      this.renderer.digBurst(x + 0.5, y + 0.5, 4);
+      return null;
+    }
     const built = placeBuilding(this.state, kind, x, y)!;
     const def = BUILDINGS[kind];
     this.audio.play('place', { pitch: 1 + Math.min(run, 8) * 0.04 });
@@ -927,6 +941,18 @@ class Game {
     if (!def.flat) this.renderer.dustBurst(c.x, c.y, def.w, def.h);
     if (def.cost >= 50) this.float(c.x, c.y, 1.4, `−${def.cost} 🪙`);
     return null;
+  }
+
+  private fillCanal(gx: number, gy: number): void {
+    const refund = cancelOrFillCanal(this.state, gx, gy);
+    if (refund === null) {
+      this.hud.toast('Clear what stands on the canal first', 'bad');
+      this.audio.play('error');
+      return;
+    }
+    this.audio.play('remove');
+    this.renderer.digBurst(gx + 0.5, gy + 0.5, 7);
+    if (refund > 0) this.float(gx + 0.5, gy + 0.5, 0.7, `+${refund} 🪙`);
   }
 
   private harvest(b: Building | null, run = 0): boolean {
@@ -1320,7 +1346,10 @@ class Game {
       return;
     }
     if (this.tool.type === 'remove') {
-      if (!under) return;
+      if (!under) {
+        if (inBounds(gx, gy) && this.state.canals.has(tileIndex(gx, gy))) this.fillCanal(gx, gy);
+        return;
+      }
       // Cheap things go at once; anything costly or lived-in asks first.
       if (BUILDINGS[under.kind].cost <= 30 && under.residents === 0 && !under.crop) this.remove(under);
       else this.select(under);
@@ -1328,6 +1357,34 @@ class Game {
     }
     if (this.tool.type === 'none') {
       if (!under) {
+        const canal = inBounds(gx, gy) ? this.state.canals.get(tileIndex(gx, gy)) : undefined;
+        if (canal) {
+          this.select(null);
+          const pct = Math.min(100, Math.round((canal.progress / CANAL_DIG_SECONDS) * 100));
+          const title = canal.phase === 'planned' ? '⛏️ Planned canal'
+            : canal.phase === 'dug' ? '🕳️ Dug ditch (dry)'
+              : '💧 Canal';
+          const refund = canal.phase === 'planned' ? BUILDINGS.canal.cost : Math.floor(BUILDINGS.canal.cost * REFUND);
+          const lines = canal.phase === 'planned'
+            ? [`Waiting for a villager to dig (${pct}%).`, `Fields within ${IRRIGATION_RADIUS} tiles grow ${Math.round(IRRIGATION_GROWTH * 100)}% faster once filled.`]
+            : canal.phase === 'dug'
+              ? ['Dry ditch. Connects to water to fill automatically.']
+              : [`Water flows here. Fields within ${IRRIGATION_RADIUS} tiles grow ${Math.round(IRRIGATION_GROWTH * 100)}% faster.`];
+          this.openBubble({
+            type: 'tile', gx, gy, wx: gx + 0.5, wy: gy + 0.5,
+            data: {
+              kind: 'pond',
+              title,
+              lines,
+              action: {
+                label: canal.phase === 'planned' ? `Cancel (+${refund} 🪙)` : `Fill in (+${refund} 🪙)`,
+                act: 'fill-canal',
+                danger: true,
+              },
+            },
+          });
+          return;
+        }
         if (inBounds(gx, gy) && this.state.water[tileIndex(gx, gy)]) {
           this.select(null);
           this.renderer.rippleBurst(p.gx, p.gy, true);

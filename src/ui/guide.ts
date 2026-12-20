@@ -173,7 +173,7 @@ function buildFlow(state: GameState, ctx: GuideContext, kind: BuildingKind): Gui
   // its region; everything else near the town hall.
   const home = kind === 'well' ? nearest(state, (b) => !!BUILDINGS[b.kind].housing) : null;
   const region = def.region ? ownedIn(state, def.region) : null;
-  const water = !region && (def.beside === 'water' || def.onWater) ? waterNearHall(state) : null;
+  const water = !region && (def.beside === 'water' || def.onWater || kind === 'canal') ? waterNearHall(state) : null;
   const near = region ?? water ?? (home ? centre(home) : hall(state) ? centre(hall(state)!) : { x: MAP_W / 2, y: MAP_H / 2 });
   return { kind: 'place', building: kind, near, text: def.paint ? 'Tap here, or drag for more' : 'Tap here to build' };
 }

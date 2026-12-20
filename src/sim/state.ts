@@ -2,10 +2,10 @@
 // Pure data and logic: nothing here touches the DOM or the renderer.
 
 import {
-  BASE_GOODS_STORAGE, BASE_STORAGE, BUILDINGS, CROPS, GOODS, GOOD_INFO, LEVEL_XP, MAP_H, MAP_W, MAX_HARVEST_BONUS,
-  MAX_LEVEL, ORDER_SLOTS, REFUND, START_COINS, START_FOOD, SURPLUS_PRICE, isKind, LAND_LEVEL_CAP, LAND_LEVEL_FIRST,
-  LAND_PLOTS_PER_LEVEL, LAND_PRICE_BASE, LAND_PRICE_GROWTH, LAND_PRICE_ROUND, LAND_PRICE_STEP, LAND_XP_SHARE,
-  RING_PRICE_BASE, RING_PRICE_STEP,
+  BASE_GOODS_STORAGE, BASE_STORAGE, BUILDINGS, CROPS, GOODS, GOOD_INFO, IRRIGATION_RADIUS, LEVEL_XP, MAP_H, MAP_W,
+  MAX_HARVEST_BONUS, MAX_LEVEL, ORDER_SLOTS, REFUND, START_COINS, START_FOOD, SURPLUS_PRICE, WATER_VERSION, isKind,
+  LAND_LEVEL_CAP, LAND_LEVEL_FIRST, LAND_PLOTS_PER_LEVEL, LAND_PRICE_BASE, LAND_PRICE_GROWTH, LAND_PRICE_ROUND,
+  LAND_PRICE_STEP, LAND_XP_SHARE, RING_PRICE_BASE, RING_PRICE_STEP,
   ORIGINAL_MAP_SIZE, VALLEY_MAP_SIZE, PLOT_COUNT, PLOT_SIZE, PLOTS_X, PLOTS_Y, RING, START_PLOT_X, START_PLOT_Y,
   type BuildingKind, type CropKind, type FishKind, type GoodKind, type NeedKind, type ProduceDef, type Region,
 } from './defs';
@@ -44,7 +44,18 @@ export interface Building {
   comfortRain: number;
 }
 
-export type CitizenState = 'home' | 'going' | 'visiting' | 'returning';
+export type CitizenState = 'home' | 'going' | 'visiting' | 'returning' | 'digging';
+
+export type CanalPhase = 'planned' | 'dug' | 'filled';
+
+export interface CanalTile {
+  /** 'planned' = staked route, 'dug' = dry ditch, 'filled' = water in state.water. */
+  phase: CanalPhase;
+  /** Seconds spent digging this tile so far (0..CANAL_DIG_SECONDS). */
+  progress: number;
+  /** Id of the villager currently assigned to dig this tile, or 0. Transient, not saved. */
+  worker: number;
+}
 
 export interface Citizen {
   id: number;
@@ -68,6 +79,8 @@ export interface Citizen {
   walking: boolean;
   /** Transient pause timer (seconds) after the player taps this villager to say hello. Not saved. */
   greetTimer?: number;
+  /** Transient tile index of the planned canal this villager is walking to or digging. Not saved. */
+  digTile?: number;
 }
 
 export type GameEvent =
@@ -180,6 +193,12 @@ export interface GameState {
   grid: Int32Array;
   /** 1 where the tile is water. */
   water: Uint8Array;
+  /** Planned, dug (dry) and filled canal tiles, keyed by tileIndex(x, y). */
+  canals: Map<number, CanalTile>;
+  /** Bumps whenever water tiles or canal phases change. */
+  waterRev: number;
+  /** Version of the water generator used for this village (see WATER_VERSION). */
+  waterVersion: number;
   citizens: Citizen[];
   /** Bumps whenever a building is added or removed. */
   rev: number;
@@ -338,7 +357,24 @@ const PONDS = [
   { cx: 26.5, cy: 28.0, rx: 4.4, ry: 3.1 },
 ];
 
-export function createWater(seed: number): Uint8Array {
+/**
+ * Extra ponds added in water version 2: two small ponds inside the starting
+ * 2×2 plots and one in the eastern meadow, so water is reachable early. Kept
+ * out of version 1 so existing villages never change under the player.
+ */
+const EXTRA_PONDS = [
+  { cx: -8.5, cy: -8.5, rx: 2.5, ry: 1.9 },
+  { cx: 8.0, cy: 8.0, rx: 2.6, ry: 2.0 },
+  { cx: 20.5, cy: 6.5, rx: 3.1, ry: 2.4 },
+];
+
+/** Middle of the valley brook at row y (version 2 only, strictly inside the valley). */
+function brookCentre(y: number, seed: number): number {
+  const phase = hash2(seed, 19, 641) * Math.PI * 2;
+  return MAP_W / 2 + 13.5 + 1.8 * Math.sin(y / 5.5 + phase);
+}
+
+export function createWater(seed: number, version = 1): Uint8Array {
   const water = new Uint8Array(MAP_W * MAP_H);
   for (let y = 0; y < MAP_H; y++) {
     for (let x = 0; x < MAP_W; x++) {
@@ -349,6 +385,18 @@ export function createWater(seed: number): Uint8Array {
         const dx = (x + 0.5 - MAP_W / 2 - p.cx) / p.rx;
         const dy = (y + 0.5 - MAP_H / 2 - p.cy) / p.ry;
         if (dx * dx + dy * dy + wobble < 1) water[tileIndex(x, y)] = 1;
+      }
+      if (version >= 2) {
+        for (const p of EXTRA_PONDS) {
+          const dx = (x + 0.5 - MAP_W / 2 - p.cx) / p.rx;
+          const dy = (y + 0.5 - MAP_H / 2 - p.cy) / p.ry;
+          if (dx * dx + dy * dy + wobble < 1) water[tileIndex(x, y)] = 1;
+        }
+        // A gentle brook along the east side of the starting valley, feeding the north-east pond.
+        if (y >= 18 && y <= 48 && regionAt(x, y) === 'valley') {
+          const half = 1.05 + (hash2(x, y, seed + 643) - 0.5) * 0.18;
+          if (Math.abs(x + 0.5 - brookCentre(y + 0.5, seed)) < half) water[tileIndex(x, y)] = 1;
+        }
       }
       // The river, in the eastern region only.
       if (x >= MAP_W - RING && Math.abs(x + 0.5 - riverCentre(y + 0.5, seed)) < RIVER_HALF + (hash2(x, y, seed + 617) - 0.5) * 0.2) {
@@ -404,12 +452,12 @@ export function insertBuilding(state: GameState, kind: BuildingKind, x: number, 
   return b;
 }
 
-export function emptyState(seed: number): GameState {
+export function emptyState(seed: number, waterVersion = 1): GameState {
   return {
     seed, rng: seed | 0, time: 0, localClock: null,
     coins: START_COINS, food: START_FOOD, xp: 0, level: 1, nextId: 1,
     buildings: [], byId: new Map(), grid: new Int32Array(MAP_W * MAP_H),
-    water: createWater(seed), citizens: [],
+    water: createWater(seed, waterVersion), canals: new Map(), waterRev: 1, waterVersion, citizens: [],
     rev: 1, derivedRev: 0,
     population: 0, housing: 0, jobs: 0, storage: BASE_STORAGE, harvestBonus: 0, era: 0,
     goods: emptyGoods(), goodsCapacity: BASE_GOODS_STORAGE, orders: emptyOrders(0), nextOrderId: 1, produced: {},
@@ -522,7 +570,7 @@ export function growWild(state: GameState, x: number, y: number, id?: number): B
 }
 
 export function newGame(seed: number): GameState {
-  const state = emptyState(seed);
+  const state = emptyState(seed, WATER_VERSION);
   insertBuilding(state, 'townhall', TOWNHALL_X, TOWNHALL_Y);
 
   for (let y = 0; y < MAP_H; y++) {
@@ -695,9 +743,145 @@ export function buyPlot(state: GameState, plot: number): number | null {
 /**
  * `shore`: a bridge or jetty that does not sit across the water the way it
  * must (see `BuildingDef.onWater`).
+ * `connect`: a canal tile that does not touch water or another canal tile.
  */
 export type PlaceError =
-  | 'bounds' | 'wild' | 'water' | 'occupied' | 'shore' | 'region' | 'beside' | 'stone' | 'coins' | 'level' | 'era';
+  | 'bounds' | 'wild' | 'water' | 'occupied' | 'shore' | 'region' | 'beside' | 'connect' | 'stone' | 'coins' | 'level' | 'era';
+
+/** True when tile (x, y) is a dug/planned/filled canal tile. */
+export function isCanal(state: GameState, x: number, y: number): boolean {
+  return inBounds(x, y) && state.canals.has(tileIndex(x, y));
+}
+
+/** True when tile (x, y) is a canal tile that has filled with water. */
+export function isFilledCanal(state: GameState, x: number, y: number): boolean {
+  return inBounds(x, y) && state.canals.get(tileIndex(x, y))?.phase === 'filled';
+}
+
+/** Count of canal tiles that are filled with water. */
+export function filledCanalCount(state: GameState): number {
+  let n = 0;
+  for (const c of state.canals.values()) if (c.phase === 'filled') n++;
+  return n;
+}
+
+/** True when an orthogonal neighbour of (x, y) holds water (natural or filled canal). */
+export function hasAdjacentWater(state: GameState, x: number, y: number): boolean {
+  if (x > 0 && state.water[tileIndex(x - 1, y)]) return true;
+  if (x < MAP_W - 1 && state.water[tileIndex(x + 1, y)]) return true;
+  if (y > 0 && state.water[tileIndex(x, y - 1)]) return true;
+  if (y < MAP_H - 1 && state.water[tileIndex(x, y + 1)]) return true;
+  return false;
+}
+
+/** True when an orthogonal neighbour of (x, y) is water or another canal tile (planned, dug or filled). */
+export function canalConnects(state: GameState, x: number, y: number): boolean {
+  const dirs: [number, number][] = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+  for (const [dx, dy] of dirs) {
+    const nx = x + dx;
+    const ny = y + dy;
+    if (!inBounds(nx, ny)) continue;
+    const i = tileIndex(nx, ny);
+    if (state.water[i] || state.canals.has(i)) return true;
+  }
+  return false;
+}
+
+/** True when tile (x, y) has any water tile within IRRIGATION_RADIUS tiles (Chebyshev distance). */
+export function isIrrigated(state: GameState, x: number, y: number): boolean {
+  const x0 = Math.max(0, x - IRRIGATION_RADIUS);
+  const x1 = Math.min(MAP_W - 1, x + IRRIGATION_RADIUS);
+  const y0 = Math.max(0, y - IRRIGATION_RADIUS);
+  const y1 = Math.min(MAP_H - 1, y + IRRIGATION_RADIUS);
+  for (let ty = y0; ty <= y1; ty++) {
+    const row = ty * MAP_W;
+    for (let tx = x0; tx <= x1; tx++) {
+      if (state.water[row + tx]) return true;
+    }
+  }
+  return false;
+}
+
+/** Marks a planned canal tile at (x, y) for villagers to dig. Paid when marked. */
+export function markCanal(state: GameState, x: number, y: number): boolean {
+  if (placementError(state, 'canal', x, y)) return false;
+  state.coins -= BUILDINGS.canal.cost;
+  state.canals.set(tileIndex(x, y), { phase: 'planned', progress: 0, worker: 0 });
+  state.rev++;
+  state.waterRev++;
+  return true;
+}
+
+/**
+ * Cancels a planned canal tile (full refund) or fills back a dug/filled canal
+ * tile (REFUND share). Returns the coins refunded, or null when refused.
+ */
+export function cancelOrFillCanal(state: GameState, x: number, y: number): number | null {
+  if (!inBounds(x, y)) return null;
+  const i = tileIndex(x, y);
+  const canal = state.canals.get(i);
+  if (!canal) return null;
+  if (state.grid[i] !== 0) return null;
+  if (canal.worker) {
+    const c = state.citizens.find((w) => w.id === canal.worker);
+    if (c && c.digTile === i) {
+      c.digTile = undefined;
+      c.state = 'visiting';
+      c.walking = false;
+      c.path = [];
+      c.pi = 0;
+      c.timer = 0.5;
+    }
+  }
+  const cost = BUILDINGS.canal.cost;
+  const refund = canal.phase === 'planned' ? cost : Math.floor(cost * REFUND);
+  if (canal.phase === 'filled') state.water[i] = 0;
+  state.canals.delete(i);
+  state.coins += refund;
+  state.rev++;
+  state.waterRev++;
+  return refund;
+}
+
+/**
+ * Floods every dug canal tile connected (through water or other dug tiles) to
+ * existing water. Returns how many tiles filled in.
+ */
+export function floodCanals(state: GameState): number {
+  const queue: number[] = [];
+  for (const [i, canal] of state.canals) {
+    if (canal.phase !== 'dug') continue;
+    const x = i % MAP_W;
+    const y = (i / MAP_W) | 0;
+    if (hasAdjacentWater(state, x, y)) {
+      canal.phase = 'filled';
+      state.water[i] = 1;
+      queue.push(i);
+    }
+  }
+  let filled = queue.length;
+  for (let head = 0; head < queue.length; head++) {
+    const i = queue[head]!;
+    const x = i % MAP_W;
+    const y = (i / MAP_W) | 0;
+    const neighbours: [number, number][] = [[x - 1, y], [x + 1, y], [x, y - 1], [x, y + 1]];
+    for (const [nx, ny] of neighbours) {
+      if (!inBounds(nx, ny)) continue;
+      const ni = tileIndex(nx, ny);
+      const next = state.canals.get(ni);
+      if (!next || next.phase !== 'dug') continue;
+      next.phase = 'filled';
+      state.water[ni] = 1;
+      queue.push(ni);
+      filled++;
+    }
+  }
+  if (filled > 0) {
+    state.rev++;
+    state.waterRev++;
+  }
+  return filled;
+}
 
 /** True when tile (x, y) is on the map and dry. */
 function dry(state: GameState, x: number, y: number): boolean {
@@ -743,12 +927,22 @@ export function placementError(state: GameState, kind: BuildingKind, x: number, 
   if (!inBounds(x, y) || !inBounds(x + def.w - 1, y + def.h - 1)) return 'bounds';
   for (let dy = 0; dy < def.h; dy++) {
     for (let dx = 0; dx < def.w; dx++) {
-      const i = tileIndex(x + dx, y + dy);
-      if (!tileOwned(state, x + dx, y + dy)) return 'wild';
-      if (state.water[i] && !def.onWater) return 'water';
+      const tx = x + dx;
+      const ty = y + dy;
+      const i = tileIndex(tx, ty);
+      if (!tileOwned(state, tx, ty)) return 'wild';
+      if (kind === 'canal') {
+        if (state.water[i] || state.canals.has(i)) return 'water';
+        if (state.grid[i]) return 'occupied';
+        continue;
+      }
+      const roadOnCanal = kind === 'road' && isFilledCanal(state, tx, ty);
+      if (state.water[i] && !def.onWater && !roadOnCanal) return 'water';
+      if (state.canals.has(i) && !def.onWater && !roadOnCanal) return 'occupied';
       if (state.grid[i]) return 'occupied';
     }
   }
+  if (kind === 'canal' && !canalConnects(state, x, y)) return 'connect';
   if (def.onWater && !spansWater(state, kind, x, y)) return 'shore';
   if (def.region) {
     for (let dy = 0; dy < def.h; dy++) {

@@ -29,12 +29,12 @@ export interface WaterBody {
   places: number;
 }
 
-const bodiesOf = new WeakMap<Uint8Array, WaterBody[]>();
+const bodiesOf = new WeakMap<Uint8Array, { rev: number; bodies: WaterBody[] }>();
 
-/** The ponds and the river of a map. Worked out once per map (water never changes) and kept. */
-export function waterBodies(water: Uint8Array): WaterBody[] {
+/** The ponds and the river of a map. Rebuilt when `rev` (state.waterRev) changes. */
+export function waterBodies(water: Uint8Array, rev = 0): WaterBody[] {
   const known = bodiesOf.get(water);
-  if (known) return known;
+  if (known && known.rev === rev) return known.bodies;
   const bodies: WaterBody[] = [];
   const seen = new Uint8Array(MAP_W * MAP_H);
   for (let start = 0; start < seen.length; start++) {
@@ -60,7 +60,7 @@ export function waterBodies(water: Uint8Array): WaterBody[] {
     const places = Math.max(FISH_PLACES_MIN, Math.min(FISH_PLACES_MAX, Math.round(tiles.length / FISH_TILES)));
     bodies.push({ id: bodies.length, river, tiles: Int32Array.from(tiles), places });
   }
-  bodiesOf.set(water, bodies);
+  bodiesOf.set(water, { rev, bodies });
   return bodies;
 }
 
@@ -156,7 +156,7 @@ function fishOf(state: GameState, body: WaterBody, k: number, out: Fish): boolea
  * objects are reused, so this makes nothing once it has grown). Returns how many.
  */
 export function activeFish(state: GameState, out: Fish[]): number {
-  const bodies = waterBodies(state.water);
+  const bodies = waterBodies(state.water, state.waterRev);
   let n = 0;
   for (let b = 0; b < bodies.length; b++) {
     const body = bodies[b]!;
@@ -170,7 +170,7 @@ export function activeFish(state: GameState, out: Fish[]): number {
 
 /** The fish showing at a place now, or null. */
 export function fishAtPlace(state: GameState, place: number): Fish | null {
-  const body = waterBodies(state.water)[Math.floor(place / 16)];
+  const body = waterBodies(state.water, state.waterRev)[Math.floor(place / 16)];
   const k = place % 16;
   if (!body || k >= body.places) return null;
   const fish = newFish();

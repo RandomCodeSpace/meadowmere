@@ -72,7 +72,9 @@ export type BuildingKind =
   // The four regions of the outer ring (see `Region`).
   | 'berry_bush' | 'forager_hut' | 'beehive' | 'fishing_dock' | 'quarry' | 'mine' | 'caravan_stop' | 'outcrop'
   // Life on the water (see src/sim/water.ts).
-  | 'fish_pond' | 'duck_house' | 'basket_weaver' | 'boathouse' | 'water_mill';
+  | 'fish_pond' | 'duck_house' | 'basket_weaver' | 'boathouse' | 'water_mill'
+  // Canal tool (marked route dug by villagers into water; see src/sim/state.ts).
+  | 'canal';
 
 export type Category = 'homes' | 'farm' | 'services' | 'decor' | 'wilds';
 
@@ -643,6 +645,11 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
     },
     desc: 'The river turns its wheel to grind wheat into flour, which fetches far more. Each batch takes 8 wheat. Work for 3.',
   },
+  canal: {
+    kind: 'canal', name: 'Canal', emoji: '⛏️', w: 1, h: 1, cost: 25, level: 3, era: 1,
+    category: 'services', xp: 2, paint: true, flat: true,
+    desc: 'Mark a route from water for villagers to dig. Fields within 2 tiles grow 35% faster.',
+  },
   outcrop: {
     kind: 'outcrop', name: 'Outcrop', emoji: '⛰️', w: 2, h: 2, cost: 10, level: 99,
     category: null, xp: 0,
@@ -1175,6 +1182,14 @@ export const WIND_TURN_SECONDS = 900;
 
 /** Rain waters the crops: at full rain they grow this much faster (0.5 = half as fast again). */
 export const RAIN_GROWTH = 0.5;
+/** Irrigation: fields within IRRIGATION_RADIUS tiles of any water grow faster (0.35 = 35% faster). */
+export const IRRIGATION_RADIUS = 2;
+export const IRRIGATION_GROWTH = 0.35;
+/** Water map generator version for new villages (1 = original 3 ponds + river, 2 = adds starter ponds + valley brook). */
+export const WATER_VERSION = 2;
+/** Seconds a villager takes to dig one canal tile, and the most villagers who dig at once. */
+export const CANAL_DIG_SECONDS = 8;
+export const CANAL_MAX_WORKERS = 4;
 /** Clear skies while the sun is up lift every home's happiness by this many points. */
 export const SUNNY_HAPPINESS = 4;
 /** At night a villager waking at home goes out only this share of the time. */
