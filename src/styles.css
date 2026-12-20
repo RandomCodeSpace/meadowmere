@@ -657,10 +657,23 @@ body {
   box-shadow: var(--shadow);
 }
 
+/* The tabs of the build menu: an icon over a short name, in one row that
+   scrolls sideways when they do not all fit (src/ui/hud.ts keeps the chosen
+   one in sight). A tab with nothing to build yet is greyed, with what opens
+   it in a badge. */
 #tabs {
   display: flex;
   gap: 4px;
   padding: 8px 8px 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  touch-action: pan-x;
+  -webkit-overflow-scrolling: touch;
+}
+
+#tabs::-webkit-scrollbar {
+  display: none;
 }
 
 #tabs:empty {
@@ -668,18 +681,59 @@ body {
 }
 
 #tabs button {
-  flex: 1;
-  height: 40px;
+  position: relative;
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: 52px;
+  height: 46px;
+  padding: 0 6px;
   border-radius: 12px;
   background: var(--cream-deep);
   font-weight: 800;
-  font-size: 13px;
+  font-size: 11.5px;
+  line-height: 1.1;
   white-space: nowrap;
+}
+
+#tabs .ico {
+  font-size: 18px;
+  line-height: 1.15;
 }
 
 #tabs button.active {
   background: var(--wood);
   color: #fff;
+}
+
+#tabs button.locked .ico,
+#tabs button.locked .lbl {
+  filter: grayscale(1);
+  opacity: 0.5;
+}
+
+#tabs button.locked.active .ico,
+#tabs button.locked.active .lbl {
+  opacity: 0.75;
+}
+
+#tabs .lock {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  padding: 0 4px;
+  border-radius: 7px;
+  background: var(--wood);
+  color: #fff;
+  font-size: 8.5px;
+  line-height: 13px;
+}
+
+#tabs button.active .lock {
+  background: var(--cream-deep);
+  color: var(--ink);
 }
 
 #cards {
@@ -1718,23 +1772,28 @@ a.link {
 
   #tabs {
     grid-column: 1 / -1;
-    gap: 4px;
+    gap: 3px;
     padding: 6px 6px 0;
-    overflow-x: auto;
-    scrollbar-width: none;
-    touch-action: pan-x;
   }
 
-  #tabs::-webkit-scrollbar {
-    display: none;
-  }
-
+  /* As low as the one-line tabs were: the icon small over the name. */
   #tabs button {
-    flex: 1 0 auto;
+    min-width: 46px;
     height: 34px;
-    padding: 0 10px;
+    padding: 0 5px;
     border-radius: 10px;
-    font-size: 12.5px;
+    font-size: 9.5px;
+    line-height: 1.05;
+  }
+
+  #tabs .ico {
+    font-size: 14px;
+  }
+
+  #tabs .lock {
+    font-size: 7.5px;
+    line-height: 11px;
+    padding: 0 3px;
   }
 
   #cards {

@@ -9,6 +9,7 @@ import {
   type NeedKind, type ProduceDef, PLOT_COUNT,
 } from '../sim/defs';
 import { currentQuest } from '../sim/quests';
+import { kindOpen, kindsIn, tabLock, type TabLock } from '../sim/categories';
 import { eraNeeds, populationCap, regionEra, type EraNeed } from '../sim/eras';
 import type { BackupResult, BackupSummary, SaveData } from '../sim/save';
 import type { Cloud, Earlier } from '../cloud/sync';
@@ -323,6 +324,28 @@ function whereLine(def: BuildingDef): string {
   return `${REGION_INFO[def.region].emoji} Only in the ${REGION_INFO[def.region].name}${side}.${stone}`;
 }
 
+/** What opens a tab of the build menu that has nothing to build yet, in a sentence. */
+function tabLockText(state: GameState, category: Category, lock: TabLock): string {
+  const tab = CATEGORIES.find((c) => c.id === category)!;
+  const def = BUILDINGS[lock.building];
+  if (lock.need === 'level') {
+    const xp = Math.max(0, Math.ceil(xpForLevel(lock.level) - state.xp));
+    return `🔒 ${tab.name} opens at level ${lock.level} with the ${def.name}. ${xp} XP to go.`;
+  }
+  if (lock.need === 'era') return `🔒 ${tab.name} opens when you become a ${ERAS[lock.era]!.name}, with the ${def.name}.`;
+  const region = REGION_INFO[lock.region];
+  const era = regionEra(lock.region);
+  const when = state.era < era ? `, which you can buy once you become a ${ERAS[era]!.name}` : ': tap the wild land at the edge of the map';
+  return `${region.emoji} ${tab.name} buildings stand in the outer regions. Buy land in the ${region.name} first${when}.`;
+}
+
+/** The few characters on a closed tab: the level, the era or the land that opens it. */
+function tabLockBadge(lock: TabLock): string {
+  if (lock.need === 'level') return `Lv ${lock.level}`;
+  if (lock.need === 'era') return ERAS[lock.era]!.name;
+  return REGION_INFO[lock.region].emoji;
+}
+
 export function moodEmoji(happiness: number): string {
   return happiness >= 80 ? '😄' : happiness >= 60 ? '🙂' : happiness >= 40 ? '😐' : happiness >= 25 ? '🙁' : '😠';
 }
@@ -407,6 +430,9 @@ export class Hud {
   private lastPaletteCoins = -1;
   private questState: GameState | null = null;
   private questSnap = '';
+  /** Which plots the player owns, as one number: a tab of outer-region buildings opens with land there. */
+  private ownedBits = 0;
+  private tabsKey = '';
   private toolbar = $('#toolbar');
   private sheet = $('#sheet');
   private sheetCard = $('#sheet-card');
@@ -462,6 +488,9 @@ export class Hud {
       if (!tab) return;
       handlers.click();
       this.category = tab.dataset.category as Category;
+      // A tab with nothing to build yet still opens, to show what is coming, and says what opens it.
+      const lock = this.state ? tabLock(this.state, this.category) : null;
+      if (lock && this.state) this.toast(tabLockText(this.state, this.category, lock), 'info');
       handlers.setTool({ type: 'build', kind: this.kindFor(this.category) });
     });
 
@@ -551,17 +580,12 @@ export class Hud {
     this.perf.hidden = !settings.perf;
   }
 
+  /** The card a tab opens on: the one last picked there, else its first open card, else its first. */
   private kindFor(category: Category): BuildingKind {
     const remembered = this.lastKind[category];
     if (remembered) return remembered;
-    const first = this.kindsIn(category)[0]!;
-    return first;
-  }
-
-  private kindsIn(category: Category): BuildingKind[] {
-    return (Object.keys(BUILDINGS) as BuildingKind[])
-      .filter((kind) => BUILDINGS[kind].category === category)
-      .sort((a, b) => BUILDINGS[a].level - BUILDINGS[b].level);
+    const kinds = kindsIn(category);
+    return (this.state && kinds.find((kind) => kindOpen(this.state!, kind))) || kinds[0]!;
   }
 
   // ---- Per-frame-ish refresh ------------------------------------------------
@@ -608,6 +632,7 @@ export class Hud {
 
     let ownedBits = 0;
     for (let p = 0; p < PLOT_COUNT; p++) if (state.owned[p]) ownedBits = (ownedBits * 31 + p + 1) | 0;
+    this.ownedBits = ownedBits;
     const st = state.stats;
     const qSnap = `${state.rev}|${state.quest}|${state.population}|${Math.round(state.happiness)}|${ownedBits}|${st.planted}|${st.harvested}|${st.filled}|${st.collected}|${st.upgraded}|${st.traded}|${st.caravans}`;
     if (state !== this.questState || qSnap !== this.questSnap) {
@@ -665,6 +690,32 @@ export class Hud {
     if (this.state) this.refreshPalette(this.state);
   }
 
+  /**
+   * The tabs of the build menu: an icon over a short name, greyed with what
+   * opens it while a tab has nothing to build yet. Rewritten only when one of
+   * them changes, so the row keeps where it was scrolled; the chosen tab is
+   * always scrolled into sight.
+   */
+  private refreshTabs(state: GameState, show: boolean): void {
+    const key = show ? `${this.category}|${state.level}|${state.era}|${this.ownedBits}` : '';
+    if (key === this.tabsKey) return;
+    this.tabsKey = key;
+    if (!show) {
+      this.tabs.innerHTML = '';
+      return;
+    }
+    let html = '';
+    for (const c of CATEGORIES) {
+      const lock = tabLock(state, c.id);
+      const label = lock ? `${c.name}: ${tabLockText(state, c.id, lock)}` : `${c.name}: ${c.what}`;
+      html += `<button data-category="${c.id}" class="${c.id === this.category ? 'active' : ''}${lock ? ' locked' : ''}" aria-label="${escapeHtml(label)}" title="${escapeHtml(label)}">`
+        + `<span class="ico" aria-hidden="true">${c.emoji}</span><span class="lbl">${c.name}</span>`
+        + `${lock ? `<span class="lock" aria-hidden="true">${tabLockBadge(lock)}</span>` : ''}</button>`;
+    }
+    this.tabs.innerHTML = html;
+    this.tabs.querySelector('.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+
   private refreshPalette(state: GameState): void {
     const tool = this.tool;
     this.palette.hidden = tool.type === 'none';
@@ -672,17 +723,15 @@ export class Hud {
     if (tool.type === 'none') return;
 
     // The stage's size too: how much of a description fits depends on it.
-    const key = `${tool.type}|${tool.type === 'build' ? `${this.category}|${tool.kind}` : tool.type === 'seed' ? tool.crop : ''}|${state.level}|${state.era}|${stage.width}x${stage.height}`;
+    const key = `${tool.type}|${tool.type === 'build' ? `${this.category}|${tool.kind}|${this.ownedBits}` : tool.type === 'seed' ? tool.crop : ''}|${state.level}|${state.era}|${stage.width}x${stage.height}`;
     if (key !== this.paletteKey) {
       this.paletteKey = key;
-      this.tabs.innerHTML = tool.type === 'build'
-        ? CATEGORIES.map((c) => `<button data-category="${c.id}" class="${c.id === this.category ? 'active' : ''}">${c.emoji} ${c.name}</button>`).join('')
-        : '';
+      this.refreshTabs(state, tool.type === 'build');
       let html = '';
       let hint = '';
       let how = '';
       if (tool.type === 'build') {
-        for (const kind of this.kindsIn(this.category)) {
+        for (const kind of kindsIn(this.category)) {
           const def = BUILDINGS[kind];
           const eraLocked = state.era < (def.era ?? 0);
           const locked = state.level < def.level || eraLocked;

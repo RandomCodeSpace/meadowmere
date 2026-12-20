@@ -8,7 +8,7 @@
 
 import { NEWEST_CHANGE } from '../../src/ui/changelog';
 import { expect, test as base, type Locator, type Page } from '@playwright/test';
-import { MAP_H, MAP_W, PLOT_SIZE, PLOTS_X, type BuildingKind, type CropKind } from '../../src/sim/defs';
+import { BUILDINGS, MAP_H, MAP_W, PLOT_SIZE, PLOTS_X, type BuildingKind, type CropKind } from '../../src/sim/defs';
 import { QUESTS } from '../../src/sim/quests';
 import { deserialize } from '../../src/sim/save';
 import type { GameState } from '../../src/sim/state';
@@ -304,12 +304,14 @@ export async function putToolAway(page: Page): Promise<void> {
   await expect(page.locator('#palette')).toBeHidden();
 }
 
-/** Opens the Build menu on `kind`'s tab and picks its card. */
-export async function pickBuilding(page: Page, kind: BuildingKind, category: string): Promise<Locator> {
+/** Opens the Build menu on `kind`'s tab (its `category`) and picks its card. */
+export async function pickBuilding(page: Page, kind: BuildingKind): Promise<Locator> {
   const build = page.locator('#toolbar [data-tool="build"]');
   if (!(await build.getAttribute('class'))?.includes('active')) await build.tap();
   await expect(page.locator('#palette')).toBeVisible();
-  await page.locator(`#tabs [data-category="${category}"]`).tap();
+  const tab = page.locator(`#tabs [data-category="${BUILDINGS[kind].category}"]`);
+  await tab.tap();
+  await expect(tab).toHaveClass(/active/);
   const card = page.locator(`#cards .card[data-kind="${kind}"]`);
   await card.tap();
   await expect(card).toHaveClass(/active/);

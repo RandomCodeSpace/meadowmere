@@ -6,6 +6,7 @@ import {
   BEAUTY_TARGET, BUILDINGS, CITIZEN_HEADS, CROPS, NEED_INFO, NEED_ORDER, NEED_WEIGHTS,
   type AnimalKind, type BuildingKind, type CropKind, type NeedKind, type Trade,
 } from './defs';
+import { isDecoration } from './categories';
 import { cropGrowthRate, within } from './sim';
 import {
   cropProgress, cropStage, hash2, isIrrigated, produceProgress, produceReady, refundOf, tileIndex,
@@ -27,7 +28,7 @@ export function isClearableNature(kind: BuildingKind): boolean {
 export function isDecorOrPath(kind: BuildingKind): boolean {
   if (kind === 'road') return true;
   if (CLEARABLE_NATURE.has(kind)) return false;
-  return BUILDINGS[kind].category === 'decor';
+  return isDecoration(kind);
 }
 
 const VILLAGER_NAMES = [

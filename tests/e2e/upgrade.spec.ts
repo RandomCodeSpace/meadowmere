@@ -22,7 +22,7 @@ test('select a cottage, upgrade it from its panel, and keep the bigger home afte
   await openGame(page);
 
   // ---- Build a cottage with one tap ----
-  await pickBuilding(page, from, 'homes');
+  await pickBuilding(page, from);
   const spot = await findSpot(page, BUILDINGS[from].w, BUILDINGS[from].h);
   await tapMap(page, spot.centres[0]!);
   await expect.poll(async () => at(await snapshot(page), spot.x, spot.y)?.kind).toBe(from);
@@ -114,7 +114,7 @@ test('improve a chicken coop from its panel, which says what the hen house adds'
 
   await openGame(page);
   await setState(page, { level: BUILDINGS[from].level, xp: xpForLevel(BUILDINGS[from].level), coins: BUILDINGS[from].cost + 5 });
-  await pickBuilding(page, from, 'farm');
+  await pickBuilding(page, from);
   const spot = await findSpot(page, BUILDINGS[from].w, BUILDINGS[from].h);
   await tapMap(page, spot.centres[0]!);
   await expect.poll(async () => at(await snapshot(page), spot.x, spot.y)?.kind).toBe(from);

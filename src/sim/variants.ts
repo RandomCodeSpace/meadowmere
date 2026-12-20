@@ -72,12 +72,20 @@ export function isChild(citizen: { id: number; home: number }): boolean {
   return citizen.home !== 0 && hash2(citizen.id, 5, 449) < CHILD_SHARE;
 }
 
+/**
+ * Farm work, whatever tab of the build menu it is in: fields, the barn and
+ * the windmill, the animals kept in the valley, and the weaver's reeds.
+ */
+const FARM_WORK: ReadonlySet<BuildingKind> = new Set<BuildingKind>([
+  'field', 'barn', 'windmill', 'coop', 'sheep_pen', 'cow_pen', 'fish_pond', 'duck_house', 'basket_weaver',
+]);
+
 /** The trade a workplace of this kind dresses its neighbours for, or null for any other building. */
 export function tradeOf(kind: BuildingKind): Trade | null {
   const base = BASE_KIND[kind];
   if (base === 'bakery') return 'baker';
   if (base === 'workshop') return 'crafter';
-  return BUILDINGS[base].category === 'farm' ? 'farmer' : null;
+  return FARM_WORK.has(base) ? 'farmer' : null;
 }
 
 /**

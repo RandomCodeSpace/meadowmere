@@ -181,7 +181,7 @@ test('buy a plot of the forest, build a forager\'s hut there from the Wilds tab,
   })).toBe(true);
 
   // A forager's hut from the Wilds tab, on free forest ground.
-  await pickBuilding(page, 'forager_hut', 'wilds');
+  await pickBuilding(page, 'forager_hut');
   await expect(page.locator('#palette .hint')).toContainText('Southern Forest');
   const spot = await freeIn(page, plot, 'forager_hut');
   await tapMap(page, spot.at);
@@ -219,7 +219,7 @@ test('buy a plot of the forest, build a forager\'s hut there from the Wilds tab,
 
   // A quarry is refused outside the hills, with a message naming them.
   await setView(page, { x: spot.x + 1, z: spot.y - 3, span: 14 });
-  await pickBuilding(page, 'quarry', 'wilds');
+  await pickBuilding(page, 'quarry');
   const free = await freeIn(page, plot, 'forager_hut');
   await tapMap(page, free.at);
   await expect(page.locator('#toasts')).toContainText('Northern Hills');

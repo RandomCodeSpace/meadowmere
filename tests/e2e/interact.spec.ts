@@ -37,7 +37,7 @@ test('tapping villagers, animals, trees, crops, decor and ponds opens anchored b
 
   // ---- Place a tree on owned land and tap it -> bubble + one-tap Clear ----
   const treeSpot = await findSpot(page, 1, 1);
-  await pickBuilding(page, 'tree_oak', 'decor');
+  await pickBuilding(page, 'tree_oak');
   await tapMap(page, treeSpot.centres[0]!);
   await expect.poll(async () => at(await snapshot(page), treeSpot.x, treeSpot.y)?.kind).toBe('tree_oak');
   await putToolAway(page);
@@ -53,7 +53,7 @@ test('tapping villagers, animals, trees, crops, decor and ponds opens anchored b
 
   // ---- Plant a crop and tap while growing -> crop bubble (no #panel) ----
   const fieldSpot = await findSpot(page, BUILDINGS.field.w, BUILDINGS.field.h);
-  await pickBuilding(page, 'field', 'farm');
+  await pickBuilding(page, 'field');
   await tapMap(page, fieldSpot.centres[0]!);
   await expect.poll(async () => at(await snapshot(page), fieldSpot.x, fieldSpot.y)?.kind).toBe('field');
   await tapTool(page, 'seed');
@@ -71,7 +71,7 @@ test('tapping villagers, animals, trees, crops, decor and ponds opens anchored b
 
   // ---- Place a bench (decor) and tap it -> beauty and happiness bubble ----
   const benchSpot = await findSpot(page, 1, 1);
-  await pickBuilding(page, 'bench', 'decor');
+  await pickBuilding(page, 'bench');
   await tapMap(page, benchSpot.centres[0]!);
   await expect.poll(async () => at(await snapshot(page), benchSpot.x, benchSpot.y)?.kind).toBe('bench');
   await putToolAway(page);
@@ -86,7 +86,7 @@ test('tapping villagers, animals, trees, crops, decor and ponds opens anchored b
 
   // ---- Build a coop and tap an animal inside while not ready -> animal bubble ----
   const coopSpot = await findSpot(page, BUILDINGS.coop.w, BUILDINGS.coop.h);
-  await pickBuilding(page, 'coop', 'farm');
+  await pickBuilding(page, 'coop');
   await tapMap(page, coopSpot.centres[0]!);
   await expect.poll(async () => at(await snapshot(page), coopSpot.x, coopSpot.y)?.kind).toBe('coop');
   await putToolAway(page);
@@ -112,7 +112,7 @@ test('tapping villagers, animals, trees, crops, decor and ponds opens anchored b
 
   // ---- Make a cottage with a walking villager and tap the villager ----
   const homeSpot = await findSpot(page, BUILDINGS.cottage.w, BUILDINGS.cottage.h);
-  await pickBuilding(page, 'cottage', 'homes');
+  await pickBuilding(page, 'cottage');
   await tapMap(page, homeSpot.centres[0]!);
   await expect.poll(async () => at(await snapshot(page), homeSpot.x, homeSpot.y)?.kind).toBe('cottage');
   await putToolAway(page);

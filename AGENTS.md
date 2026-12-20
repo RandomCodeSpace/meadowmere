@@ -56,6 +56,9 @@ on the device and saves to local storage. An optional passkey protects a cloud c
 
 - `src/sim/` — the game rules. Pure TypeScript: no DOM, no three.js, deterministic, fixed 0.1 s step.
   Everything here is covered by `tests/`. Add a test with every rule change.
+  The build menu's tabs are `CATEGORIES` in `defs.ts` (each kind's `category`; `services` is the
+  Town tab); `categories.ts` lists each tab's cards and says what opens a tab with nothing yet.
+  Code that means "a decoration" uses `isDecoration`, never a tab: decorations sit in several.
   `variants.ts` picks which look-alike model (`MODEL_VARIANTS`, `ANIMAL_VARIANTS`, `CITIZEN_BODIES`,
   `CITIZEN_HEADS` in `defs.ts`) each tree, rock, animal and villager is drawn with, from a hash.
   Buildings improve in place along `upgradeTo` (cottage, town hall, market, tavern); code that
