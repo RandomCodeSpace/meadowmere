@@ -183,8 +183,8 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   feel adds a short plain line to `src/ui/changelog.ts` (the top entry if it is still the same
   day, else a new entry with a new id at the top). The game shows unread entries as "What's new"
   after an update, and in Settings.
-- **Playtesting at speed:** `?speed=10` in the address (1–60) runs the whole village that many
-  times faster with a "TEST ×10" badge, for human or AI playtesters. Never change numbers in
+- **Game speed:** Choose 1× to 60× in Settings. Speed travels with the village save.
+  Never change numbers in
   `defs.ts` to make testing quicker.
 - **Numbers live in `src/sim/defs.ts`.** Costs, times, yields and levels are tuned there by the
   balance bot; do not scatter them through the code.

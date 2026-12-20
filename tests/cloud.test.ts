@@ -17,6 +17,15 @@ test('a late background upload matches the disk copy only when the village is id
   expect(contents(disk)).not.toBe(contents({ ...disk, coins: disk.coins + 1 }));
 });
 
+test('speed travels with the village, defaults to normal on old saves and stays bounded', () => {
+  const state = newGame(42);
+  state.speed = 10;
+  const save = serialize(state, 123);
+  expect(deserialize(save, true)?.speed).toBe(10);
+  expect(deserialize({ ...save, speed: undefined }, true)?.speed).toBe(1);
+  for (const speed of [0, -1, 1.5, 61, '10']) expect(deserialize({ ...save, speed }, true)).toBeNull();
+});
+
 test('a full map of one-tile decorations fits the cloud limit', () => {
   const state = emptyState(42);
   state.time = 10000000;

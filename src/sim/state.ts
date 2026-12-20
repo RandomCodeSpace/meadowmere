@@ -179,6 +179,8 @@ export interface Waterside {
 export interface GameState {
   seed: number;
   rng: number;
+  /** Simulation seconds per real second, shared by devices playing this village. */
+  speed: number;
   /** Game time in seconds. Keeps running (capped) while the game is closed. */
   time: number;
   /**
@@ -474,7 +476,7 @@ export function insertBuilding(state: GameState, kind: BuildingKind, x: number, 
 
 export function emptyState(seed: number, waterVersion = 1): GameState {
   return {
-    seed, rng: seed | 0, time: 0, localClock: null,
+    seed, rng: seed | 0, speed: 1, time: 0, localClock: null,
     coins: START_COINS, food: START_FOOD, xp: 0, level: 1, nextId: 1,
     buildings: [], byId: new Map(), grid: new Int32Array(MAP_W * MAP_H),
     water: createWater(seed, waterVersion), canals: new Map(), waterRev: 1, waterVersion, citizens: [],

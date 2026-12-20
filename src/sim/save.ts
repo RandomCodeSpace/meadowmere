@@ -1,7 +1,7 @@
 // Turning the game state into a small JSON object, a hand-carried backup code, and back.
 
 import {
-  BUILDINGS, CANAL_DIG_SECONDS, CROPS, ERAS, FISH, GOODS, GOOD_INFO, type FishKind, MAP_H, MAP_W, MAX_LEVEL,
+  BUILDINGS, CANAL_DIG_SECONDS, CROPS, ERAS, FISH, GOODS, GOOD_INFO, type FishKind, MAP_H, MAP_W, MAX_LEVEL, MAX_SPEED,
   WATER_VERSION, isKind, type BuildingKind, type CropKind, type GoodKind, ORIGINAL_MAP_SIZE, PLOT_COUNT, PLOTS_X,
   PLOTS_Y, START_PLOT_X, START_PLOT_Y,
 } from './defs';
@@ -51,6 +51,7 @@ export interface SaveData {
   v: number;
   seed: number;
   rng: number;
+  speed?: number;
   time: number;
   coins: number;
   food: number;
@@ -181,6 +182,7 @@ export function serialize(state: GameState, now: number): SaveData {
     v: SAVE_VERSION,
     seed: state.seed,
     rng: state.rng,
+    speed: state.speed,
     time: state.time,
     coins: state.coins,
     food: state.food,
@@ -308,6 +310,8 @@ export function deserialize(data: unknown, strict = false): GameState | null {
   if (d.b.length > MAP_W * MAP_H) return null;
 
   const rngVal = optionalNumber(d.rng, d.seed, -Infinity);
+  const speed = optionalInt(d.speed, 1, 1, MAX_SPEED);
+  if (speed === null) return null;
   const timeVal = optionalNumber(d.time, 0, 0, MAX_SAVE_TIME);
   const coinsVal = optionalNumber(d.coins, 0, 0, MAX_SAVE_VALUE);
   const foodVal = optionalNumber(d.food, 0, 0, MAX_SAVE_VALUE);
@@ -355,6 +359,7 @@ export function deserialize(data: unknown, strict = false): GameState | null {
   const state = emptyState(d.seed, waterVersion);
   state.rng = rngVal;
   state.time = timeVal;
+  state.speed = speed;
   state.coins = coinsVal;
   state.food = foodVal;
   state.xp = xpVal;
