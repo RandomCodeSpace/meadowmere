@@ -9,3 +9,4 @@ art/stats/
 !art/example_shed.py
 test-results/
 playwright-report/
+blob-report/
