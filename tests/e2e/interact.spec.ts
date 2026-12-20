@@ -138,9 +138,15 @@ test('tapping villagers, animals, trees, crops, decor and ponds opens anchored b
   }, { x: homeSpot.x, y: homeSpot.y });
   expect(villagerPt, 'visible villager to tap').not.toBeNull();
   // The villager walks while the test talks to the page, and a slow machine can
-  // let it get well past the point read a moment ago; so read where it is now,
-  // tap there, and try again (a few times) if the finger came down behind it.
+  // let it get well past the point read a moment ago (even under the goal
+  // banner); so put it back beside its home on each try, read where it is
+  // now, tap there, and try again (a few times) if the finger came down behind it.
   await expect(async () => {
+    await page.evaluate(({ id, x, y }) => {
+      const c = (window as GameWindow).meadowmere!.state.citizens.find((v) => v.id === id)!;
+      c.x = c.px = x + 1.0;
+      c.y = c.py = y + 2.5;
+    }, { id: villagerPt!.id, x: homeSpot.x, y: homeSpot.y });
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     const now = await page.evaluate((id) => {
       const game = (window as GameWindow).meadowmere!;
