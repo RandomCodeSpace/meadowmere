@@ -35,9 +35,21 @@ async function nextPointer(page: Page): Promise<Pointer> {
   return (await pointer(page))!;
 }
 
-for (const part of ['tip', 'hand']) {
-  test(`the mobile placement ${part} builds the cottage at the suggested spot`, async ({ page }) => {
+async function homeScreen(page: Page): Promise<void> {
+  // iOS gives the installed game's page the screen less the status bar.
+  const vp = page.viewportSize()!;
+  await page.addInitScript(({ short, long }) => {
+    Object.defineProperty(navigator, 'standalone', { get: () => true });
+    Object.defineProperty(screen, 'width', { get: () => short });
+    Object.defineProperty(screen, 'height', { get: () => long });
+  }, { short: Math.min(vp.width, vp.height), long: Math.max(vp.width, vp.height) + 20 });
+}
+
+for (const installed of [false, true]) for (const part of ['tip', 'hand']) {
+  test(`the mobile placement ${part} builds the cottage at the suggested spot${installed ? ' from the home screen' : ''}`, async ({ page }) => {
+    if (installed) await homeScreen(page);
     await openGame(page);
+    if (installed) await safeAreasLate(page);
     await page.locator('#toolbar [data-tool="build"]').tap();
     const target = page.locator(`#guide.place .${part}`);
     await expect(target).toBeVisible();
@@ -255,15 +267,7 @@ function setGoal(page: Page, id: string): Promise<void> {
 
 for (const installed of [false, true]) {
   test(`the ring fits round the button it points at, with the safe areas arriving late${installed ? ', installed on the home screen' : ''}`, async ({ page }) => {
-    if (installed) {
-      // iOS gives the installed game's page the screen less the status bar; the game sizes itself to the screen.
-      const vp = page.viewportSize()!;
-      await page.addInitScript(({ short, long }) => {
-        Object.defineProperty(navigator, 'standalone', { get: () => true });
-        Object.defineProperty(screen, 'width', { get: () => short });
-        Object.defineProperty(screen, 'height', { get: () => long });
-      }, { short: Math.min(vp.width, vp.height), long: Math.max(vp.width, vp.height) + 20 });
-    }
+    if (installed) await homeScreen(page);
     await openVillage(page);
     const ringFits = async (text: string, button: string): Promise<void> => {
       await expect.poll(async () => (await pointer(page))?.text, { message: `the guide says "${text}"`, timeout: 20_000 }).toBe(text);
