@@ -93,6 +93,15 @@ function finish(job: Job, full: THREE.BufferGeometry, keep: Uint8Array): void {
   }
 }
 
+/**
+ * Added to the red of every vertex that glows after dark (window panes, lamp
+ * glass; see LIT_COLORS in pack.ts). Colours are otherwise at most 1, so the
+ * valley's shaders tell a lit vertex by its red alone and take the mark off
+ * again (see sky.ts). Every copy of a model (chunks, far models, merged parts)
+ * carries the mark along with the colour.
+ */
+export const LIT_MARK = 2;
+
 export interface ModelPart {
   key: string;
   axis: THREE.Vector3;
@@ -223,6 +232,9 @@ export class ModelLibrary {
   /** Reassemble once. Whole-map draws, shadows, ghosts and walking animals all use get(). */
   assemble(models: PackedModel[]): void {
     for (const model of models) {
+      if (model.lit) {
+        for (let v = 0; v < model.lit.length; v++) if (model.lit[v]) model.colors[v * 3]! += LIT_MARK;
+      }
       const geometry = new THREE.BufferGeometry();
       geometry.setAttribute('position', new THREE.BufferAttribute(model.positions, 3));
       geometry.setAttribute('normal', new THREE.BufferAttribute(model.normals, 3));

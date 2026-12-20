@@ -210,8 +210,8 @@ export interface ModelPoolOptions {
 export const Detail = { Chunks: 0, Whole: 1, Far: 2 } as const;
 export type Detail = (typeof Detail)[keyof typeof Detail];
 
-/** Extra room around every instance's box, for the breeze in the trees. */
-const SWAY_ROOM = 0.15;
+/** Extra room around every instance's box, for the wind in the trees at its strongest. */
+const SWAY_ROOM = 0.3;
 
 /** Every instance of one model on the map: per-chunk draws, whole-map draws and the shadow-map draw. */
 export class ModelPool {
@@ -233,14 +233,18 @@ export class ModelPool {
     this.parts.push({ part, pool });
   }
 
-  /** Compose from the current parent each frame, including any placement bounce. */
-  animate(time: number): void {
+  /**
+   * Compose from the current parent each frame, including any placement bounce.
+   * The wind drives them: `sail` is how far the sails have turned (radians),
+   * `flutter` the phase flags and banners flap at, `gust` how hard (0 to 1).
+   */
+  animate(sail: number, flutter: number, gust: number): void {
     for (const { part, pool } of this.parts) {
       const sails = part.key.endsWith('__sails');
-      const amplitude = part.key.includes('__banner') ? 0.07 : 0.21;
+      const amplitude = (part.key.includes('__banner') ? 0.07 : 0.21) * (0.45 + 0.9 * gust);
       for (let i = 0; i < this.count; i++) {
         const id = this.whole.read(i, partMatrix);
-        const angle = sails ? time * 0.9 + id : Math.sin(time * 2.6 + id) * amplitude;
+        const angle = sails ? sail + id : Math.sin(flutter + id) * amplitude;
         partMatrix.multiply(part.rest).multiply(rotation.makeRotationAxis(part.axis, angle));
         pool.add(id, partMatrix, undefined, this.chunkOf.get(id));
       }

@@ -154,6 +154,7 @@ class Game {
     const loaded = deserialize(saved);
     if (loaded) {
       this.state = loaded;
+      this.syncClock();
       away = fastForward(loaded, (Date.now() - (saved?.savedAt ?? Date.now())) / 1000);
       // The welcome-back sheet lists goals and levels; do not announce them twice.
       if (away.seconds > 120) loaded.events.length = 0;
@@ -256,8 +257,31 @@ class Game {
 
   // ---- Settings, saving, lifecycle ----------------------------------------
 
+  /**
+   * Sets the time of day from the phone's clock while the player follows it
+   * (see `GameState.localClock`), else leaves the game's own clock in charge.
+   */
+  private syncClock(): void {
+    if (!this.settings.followClock) {
+      this.state.localClock = null;
+      return;
+    }
+    const now = Date.now();
+    // The time zone is looked up once a minute, not every frame.
+    if (now - this.zoneAt > 60000) {
+      this.zoneAt = now;
+      this.zoneOffset = new Date(now).getTimezoneOffset();
+    }
+    this.state.localClock = (now - this.zoneOffset * 60000) / 86400000;
+  }
+
+  private zoneAt = -Infinity;
+  private zoneOffset = 0;
+
   private applySettings(settings: Settings): void {
     this.settings = settings;
+    this.renderer.setEffects(settings.weatherFx);
+    this.syncClock();
     this.audio.setMuted(!settings.sound);
     this.renderer.setQuality({ shadows: settings.shadows, maxPixelRatio: PIXEL_RATIO[settings.sharpness] });
     writeJson(SETTINGS_KEY, settings);
@@ -336,6 +360,7 @@ class Game {
       return;
     }
     const away = this.hiddenAt ? (Date.now() - this.hiddenAt) / 1000 : 0;
+    this.syncClock();
     if (away > 3) {
       const summary = fastForward(this.state, away);
       // Only two announcements fit on screen at once; more than that goes in the sheet.
@@ -1237,6 +1262,7 @@ class Game {
     this.lastFrame = now;
     const dt = Math.min(0.1, raw / 1000);
 
+    this.syncClock();
     this.accumulator += dt;
     let steps = 0;
     while (this.accumulator >= TICK && steps < 4) {

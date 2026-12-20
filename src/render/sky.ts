@@ -1,0 +1,423 @@
+// The light over the valley: the sun crossing the sky and the moon after it,
+// the colour of the air through the day, clouds drifting over, rain-darkened
+// ground, mist lying low in the morning, lit windows after dark and the wind in
+// everything that sways. All of it is uniforms in the materials that already
+// draw the valley, so the weather costs no extra passes and no extra draws.
+// Reads the sky the rules work out (src/sim/weather.ts); changes nothing.
+
+import * as THREE from 'three';
+import { SUNRISE, SUNSET } from '../sim/defs';
+import type { Sky } from '../sim/weather';
+
+const TAU = Math.PI * 2;
+const DEG = Math.PI / 180;
+
+const smooth = (t: number): number => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
+const clamp01 = (v: number): number => (v < 0 ? 0 : v > 1 ? 1 : v);
+
+/**
+ * The look of the air at points through the day (time of day, 0 midnight):
+ * the colour and strength of the sun or moon, the sky and ground colours of the
+ * ambient light, and the colour mist takes. In between, colours blend.
+ */
+interface Key {
+  at: number;
+  sun: number;
+  sunPower: number;
+  sky: number;
+  ground: number;
+  ambient: number;
+  mist: number;
+}
+
+// Night is moonlit blue, but bright enough that the village reads at a glance.
+const KEYS: readonly Key[] = [
+  { at: 0.0, sun: 0xa8bfff, sunPower: 0.75, sky: 0x8eaaee, ground: 0x505a7c, ambient: 1.6, mist: 0x7f90b8 },
+  { at: 0.2, sun: 0xa8bfff, sunPower: 0.75, sky: 0x8eaaee, ground: 0x505a7c, ambient: 1.6, mist: 0x7f90b8 },
+  { at: 0.24, sun: 0xb9b2e6, sunPower: 0.0, sky: 0xb7aed6, ground: 0x6c6070, ambient: 1.55, mist: 0xd6d2dc },
+  { at: 0.255, sun: 0xff9e6a, sunPower: 0.0, sky: 0xd6b8c8, ground: 0x8a7462, ambient: 1.65, mist: 0xe8e0dc },
+  { at: 0.29, sun: 0xffd2a0, sunPower: 1.9, sky: 0xd8e0f0, ground: 0x988260, ambient: 1.9, mist: 0xeeebe6 },
+  { at: 0.36, sun: 0xfff1d6, sunPower: 2.6, sky: 0xdcefff, ground: 0x9c8a5c, ambient: 2.1, mist: 0xeef2f2 },
+  { at: 0.62, sun: 0xfff1d6, sunPower: 2.6, sky: 0xdcefff, ground: 0x9c8a5c, ambient: 2.1, mist: 0xeef2f2 },
+  { at: 0.69, sun: 0xffc27a, sunPower: 2.7, sky: 0xf0dcc4, ground: 0xa07e52, ambient: 1.85, mist: 0xf6dcc0 },
+  { at: 0.745, sun: 0xff8a52, sunPower: 1.6, sky: 0xe0a8a8, ground: 0x7c5c58, ambient: 1.6, mist: 0xe8b8b0 },
+  { at: 0.76, sun: 0xff7a50, sunPower: 0.0, sky: 0xb898b8, ground: 0x5e5068, ambient: 1.5, mist: 0xb8a0b8 },
+  { at: 0.775, sun: 0xa8bfff, sunPower: 0.0, sky: 0x92a2dc, ground: 0x4e5274, ambient: 1.45, mist: 0x8c98c0 },
+  { at: 0.82, sun: 0xa8bfff, sunPower: 0.75, sky: 0x8eaaee, ground: 0x505a7c, ambient: 1.6, mist: 0x7f90b8 },
+  { at: 1.0, sun: 0xa8bfff, sunPower: 0.75, sky: 0x8eaaee, ground: 0x505a7c, ambient: 1.6, mist: 0x7f90b8 },
+];
+const KEY_COLORS = KEYS.map((k) => ({
+  sun: new THREE.Color(k.sun), sky: new THREE.Color(k.sky), ground: new THREE.Color(k.ground), mist: new THREE.Color(k.mist),
+}));
+
+/** Overcast and rain grey the light towards these. */
+const OVERCAST_SKY = new THREE.Color(0xb4bcc6);
+const OVERCAST_GROUND = new THREE.Color(0x6f7068);
+const STORM_TINT = new THREE.Color(0x8d97ab);
+const WHITE = new THREE.Color(1, 1, 1);
+/** Lightning, cold and bright. */
+const FLASH = new THREE.Color(0xdde6ff);
+/** Lit windows and lanterns. */
+const WINDOW_LIGHT = new THREE.Color(0xffb04a);
+
+/** The sun at noon, as the village was always lit: from (-0.45, 1, 0.55). */
+const NOON_AZIMUTH = Math.atan2(0.55, -0.45);
+const NOON_ELEVATION = Math.atan2(1, Math.hypot(0.45, 0.55));
+/** How far the sun swings either side of noon, and how low it starts and ends the day. */
+const SWING = 55 * DEG;
+const LOW_ELEVATION = 7 * DEG;
+/** The moon stands still: high, from the other side of the sky to the evening sun. */
+const MOON_FROM = new THREE.Vector3(Math.cos(105 * DEG), Math.tan(52 * DEG), Math.sin(105 * DEG)).normalize();
+/** The shadow map is redrawn once the light has moved this far (radians), not every frame. */
+const SHADOW_STEP = 1.1 * DEG;
+
+/** A small tiling cloud of soft noise, for cloud shadows, mist banks and puddles. */
+function noiseTexture(): THREE.DataTexture {
+  const size = 64;
+  const data = new Uint8Array(size * size * 4);
+  const lattice = (x: number, y: number, period: number): number => {
+    let h = (((x % period) + period) % period) * 374761393 + (((y % period) + period) % period) * 668265263 + period * 97;
+    h = Math.imul(h ^ (h >>> 13), 1274126177);
+    return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+  };
+  const value = (x: number, y: number, period: number): number => {
+    const x0 = Math.floor(x);
+    const y0 = Math.floor(y);
+    const sx = smooth(x - x0);
+    const sy = smooth(y - y0);
+    const a = lattice(x0, y0, period);
+    const b = lattice(x0 + 1, y0, period);
+    const c = lattice(x0, y0 + 1, period);
+    const d = lattice(x0 + 1, y0 + 1, period);
+    return a + (b - a) * sx + (c - a) * sy + (a - b - c + d) * sx * sy;
+  };
+  for (let j = 0; j < size; j++) {
+    for (let i = 0; i < size; i++) {
+      // Three octaves, each tiling across the texture.
+      let v = 0;
+      let weight = 0;
+      for (const [cells, w] of [[4, 0.55], [8, 0.3], [16, 0.15]] as const) {
+        v += value((i / size) * cells, (j / size) * cells, cells) * w;
+        weight += w;
+      }
+      const o = (j * size + i) * 4;
+      data[o] = data[o + 1] = data[o + 2] = Math.round((v / weight) * 255);
+      data[o + 3] = 255;
+    }
+  }
+  const texture = new THREE.DataTexture(data, size, size, THREE.RGBAFormat, THREE.UnsignedByteType);
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.magFilter = THREE.LinearFilter;
+  texture.minFilter = THREE.LinearFilter;
+  texture.generateMipmaps = false;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+// ---- Shaders ---------------------------------------------------------------------
+
+const ATMO_UNIFORMS = /* glsl */ `
+uniform sampler2D uAtmoNoise;
+uniform vec4 uCloud;      // drift x, drift z, where cover starts, how dark its shadow is
+uniform vec4 uMist;       // density, drift x, drift z, unused
+uniform vec3 uMistColor;
+uniform float uWet;
+uniform vec3 uSheen;
+uniform vec3 uWindowGlow;
+uniform float uLightsOn;
+`;
+
+/** Per vertex: where it is in the world (x, height, z), how much it faces up, and whether it is a lit window. */
+const ATMO_VERTEX = /* glsl */ `
+  vec4 atmoPos = vec4(transformed, 1.0);
+  vec3 atmoNormal = objectNormal;
+  #ifdef USE_INSTANCING
+    atmoPos = instanceMatrix * atmoPos;
+    atmoNormal = mat3(instanceMatrix) * atmoNormal;
+  #endif
+  atmoPos = modelMatrix * atmoPos;
+  vAtmo = vec4(atmoPos.xyz, normalize(mat3(modelMatrix) * atmoNormal).y);
+`;
+
+/**
+ * A window pane is marked by 2 added to its red (see models.ts): take the mark
+ * off the colour, and light the window if this building's lights are on. Each
+ * building switches on at its own moment as the evening comes.
+ */
+const LIT_VERTEX = /* glsl */ `
+  vLit = 0.0;
+  #ifdef USE_COLOR
+    if (color.r > 1.5) {
+      vColor.r *= (color.r - 2.0) / color.r;
+      #ifdef USE_INSTANCING
+        vec2 litAt = instanceMatrix[3].xz;
+      #else
+        vec2 litAt = modelMatrix[3].xz;
+      #endif
+      vLit = step(fract(sin(dot(floor(litAt * 2.0), vec2(12.9898, 78.233))) * 43758.5453), uLightsOn);
+    }
+  #endif
+`;
+
+const ATMO_FRAGMENT = /* glsl */ `
+  // Clouds drifting over: soft patches of shade on everything below them.
+  if (uCloud.w > 0.0) {
+    vec2 c = vAtmo.xz + uCloud.xy;
+    float cover = texture2D(uAtmoNoise, c * 0.021).r * 0.7 + texture2D(uAtmoNoise, c * 0.053 + 0.37).r * 0.3;
+    gl_FragColor.rgb *= 1.0 - uCloud.w * smoothstep(uCloud.z, uCloud.z + 0.14, cover);
+  }
+  // Rain: puddles shine with the sky on flat ground, roofs keep a faint sheen.
+  if (uWet > 0.0) {
+    float up = clamp(vAtmo.w, 0.0, 1.0);
+    float puddle = smoothstep(0.58, 0.68, texture2D(uAtmoNoise, vAtmo.xz * 0.31).r) * step(vAtmo.y, 0.05);
+    gl_FragColor.rgb += uSheen * uWet * up * up * (0.25 + puddle * 1.6);
+  }
+  // Morning mist: lies low, thicker in drifting banks, with tall things poking out of it.
+  if (uMist.x > 0.0) {
+    float bank = texture2D(uAtmoNoise, vAtmo.xz * 0.037 + uMist.yz).r;
+    float low = 1.0 - smoothstep(0.0, 0.4 + bank * 1.8, vAtmo.y);
+    gl_FragColor.rgb = mix(gl_FragColor.rgb, uMistColor, uMist.x * low * (0.45 + 0.55 * bank));
+  }
+`;
+
+/** Lambert materials: rain darkens what it falls on, windows glow after dark, then the air over it all. */
+function patchShader(shader: THREE.WebGLProgramParametersWithUniforms, uniforms: Record<string, THREE.IUniform>): void {
+  Object.assign(shader.uniforms, uniforms);
+  shader.vertexShader = shader.vertexShader
+    .replace('#include <common>', `#include <common>\n${ATMO_UNIFORMS}\nvarying vec4 vAtmo;\nvarying float vLit;`)
+    .replace('#include <color_vertex>', `#include <color_vertex>\n${LIT_VERTEX}`)
+    .replace('#include <project_vertex>', `#include <project_vertex>\n${ATMO_VERTEX}`);
+  shader.fragmentShader = shader.fragmentShader
+    .replace('#include <common>', `#include <common>\n${ATMO_UNIFORMS}\nvarying vec4 vAtmo;\nvarying float vLit;`)
+    .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= 1.0 - uWet * 0.2;')
+    .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vLit * uWindowGlow;')
+    .replace('#include <opaque_fragment>', `#include <opaque_fragment>\n${ATMO_FRAGMENT}`);
+}
+
+/**
+ * The wind in things that sway. Each instance leans the way the wind blows,
+ * more in a gust, and gusts roll across the valley in the wind's direction.
+ * `uSwayShape`: height the sway starts at, lean per unit of height above it at
+ * full strength.
+ */
+const SWAY_VERTEX = /* glsl */ `
+  #ifdef USE_INSTANCING
+    vec3 swayAt = instanceMatrix[3].xyz;
+    mat3 swayTurn = mat3(instanceMatrix);
+  #else
+    vec3 swayAt = vec3(0.0);
+    mat3 swayTurn = mat3(1.0);
+  #endif
+  float swayStep = swayAt.x * 0.9 + swayAt.z * 0.6;
+  float gust = smoothstep(0.15, 1.0, sin(dot(swayAt.xz, uWind.xy) * 0.17 - uWind.w));
+  float lean = uWind.z * (0.3 + 0.7 * gust);
+  float flutter = sin(uSwayTime.x + swayStep) * (0.3 + 0.7 * uWind.z) * (0.5 + 0.5 * gust);
+  float side = sin(uSwayTime.y + swayStep * 1.4) * (0.25 + 0.5 * uWind.z);
+  vec2 push = uWind.xy * (lean * 0.6 + flutter * 0.28) + vec2(-uWind.y, uWind.x) * side * 0.12;
+  float swayReach = max(0.0, transformed.y - uSwayShape.x) * uSwayShape.y;
+  // The push is along the map; the model may be turned and scaled.
+  vec3 swayLocal = transpose(swayTurn) * vec3(push.x, 0.0, push.y) / dot(swayTurn[0], swayTurn[0]);
+  transformed.xz += swayLocal.xz * swayReach;
+`;
+
+export interface SwayShape {
+  /** Height the sway starts from (a tree's trunk stays put). */
+  from: number;
+  /** Lean per unit of height above that, at full strength. */
+  lean: number;
+}
+
+/**
+ * Everything in the picture that changes with the time of day and the weather.
+ * One per renderer; the materials share its uniforms.
+ */
+export class Atmosphere {
+  readonly uniforms = {
+    uAtmoNoise: { value: noiseTexture() },
+    uCloud: { value: new THREE.Vector4() },
+    uMist: { value: new THREE.Vector4() },
+    uMistColor: { value: new THREE.Color() },
+    uWet: { value: 0 },
+    uSheen: { value: new THREE.Color() },
+    uWindowGlow: { value: new THREE.Color() },
+    uLightsOn: { value: 0 },
+  };
+  /** The wind for swaying things: direction (x, z), strength, gust phase. */
+  readonly wind = new THREE.Vector4(1, 0, 0.3, 0);
+  readonly swayTime = new THREE.Vector2();
+  /** Light on things drawn without lighting (the pond, specks of dust): 1 by day, lower at night. */
+  readonly unlit = new THREE.Color(1, 1, 1);
+  /** How dark it is, from 0 (day) to 1 (night). */
+  night = 0;
+  /** How far the lamps and windows are lit, from 0 to 1. */
+  lights = 0;
+  /** How wet the ground is: follows the rain, and dries more slowly than it gets wet. */
+  wet = 0;
+  /** The sun is out and the sky is clear enough for birds and dust. */
+  fair = 0;
+  /** A flash of lightning, fading from 1. */
+  flash = 0;
+  /** Set when the light has moved far enough that the shadow map should be redrawn. */
+  shadowsMoved = false;
+
+  private lightDir = new THREE.Vector3().copy(MOON_FROM);
+  private wantDir = new THREE.Vector3();
+  private sunColor = new THREE.Color();
+  private skyColor = new THREE.Color();
+  private groundColor = new THREE.Color();
+  private gustPhase = 0;
+  private flutter = new THREE.Vector2();
+  private cloudDrift = new THREE.Vector2();
+  private mistDrift = new THREE.Vector2();
+  private nextFlash = 4;
+  private flashes = 0;
+  private first = true;
+
+  constructor(private sun: THREE.DirectionalLight, private hemi: THREE.HemisphereLight, private centre: THREE.Vector3) {}
+
+  /** Adds the weather and the lit windows to a Lambert material's shaders. Call from `onBeforeCompile`. */
+  patch(shader: THREE.WebGLProgramParametersWithUniforms): void {
+    patchShader(shader, this.uniforms);
+  }
+
+  /** Adds the wind to a material's vertex shader, with its own shape. Call from `onBeforeCompile`. */
+  patchSway(shader: THREE.WebGLProgramParametersWithUniforms, shape: SwayShape): void {
+    shader.uniforms.uWind = { value: this.wind };
+    shader.uniforms.uSwayTime = { value: this.swayTime };
+    shader.uniforms.uSwayShape = { value: new THREE.Vector2(shape.from, shape.lean) };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform vec4 uWind;\nuniform vec2 uSwayTime;\nuniform vec2 uSwayShape;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>\n${SWAY_VERTEX}`);
+  }
+
+  /** Moves the light and the weather on. `dt` in seconds of the render clock. */
+  update(sky: Sky, dt: number): void {
+    const t = sky.day;
+    // ---- Colours of the hour
+    let i = 0;
+    while (i < KEYS.length - 2 && t >= KEYS[i + 1]!.at) i++;
+    const a = KEYS[i]!;
+    const b = KEYS[i + 1]!;
+    const f = clamp01((t - a.at) / (b.at - a.at));
+    const ca = KEY_COLORS[i]!;
+    const cb = KEY_COLORS[i + 1]!;
+    this.sunColor.copy(ca.sun).lerp(cb.sun, f);
+    this.skyColor.copy(ca.sky).lerp(cb.sky, f);
+    this.groundColor.copy(ca.ground).lerp(cb.ground, f);
+    const mistColor = this.uniforms.uMistColor.value.copy(ca.mist).lerp(cb.mist, f);
+    let sunPower = a.sunPower + (b.sunPower - a.sunPower) * f;
+    let ambient = a.ambient + (b.ambient - a.ambient) * f;
+
+    const day = t >= SUNRISE && t < SUNSET;
+    // 0 at noon to 1 through the night, eased across dusk and dawn.
+    this.night = t < 0.5 ? 1 - smooth((t - 0.2) / 0.08) : smooth((t - 0.745) / 0.06);
+    const lightsTarget = Math.max(t < 0.5 ? 1 - smooth((t - 0.235) / 0.05) : smooth((t - 0.715) / 0.06), sky.storm * 0.7, sky.rain * 0.3);
+
+    // ---- Weather on the light
+    const overcast = smooth((sky.cloud - 0.3) / 0.7);
+    sunPower *= 1 - 0.62 * overcast;
+    ambient *= 1 - 0.1 * overcast - 0.08 * sky.rain;
+    this.skyColor.lerp(OVERCAST_SKY, overcast * 0.55 * (1 - this.night * 0.6));
+    this.groundColor.lerp(OVERCAST_GROUND, overcast * 0.4 * (1 - this.night * 0.6));
+    if (sky.storm > 0) {
+      this.skyColor.lerp(STORM_TINT, sky.storm * 0.35);
+      sunPower *= 1 - 0.3 * sky.storm;
+    }
+    mistColor.lerp(this.skyColor, 0.25);
+
+    // Lightning: now and then a flash, sometimes a double one, far off.
+    this.flash = Math.max(0, this.flash - dt * 7);
+    if (sky.storm > 0.5) {
+      this.nextFlash -= dt;
+      if (this.nextFlash <= 0) {
+        this.flash = 0.75 + Math.random() * 0.25;
+        if (this.flashes > 0) {
+          this.flashes--;
+          this.nextFlash = 0.12 + Math.random() * 0.1;
+        } else {
+          this.flashes = Math.random() < 0.45 ? 1 : 0;
+          this.nextFlash = 5 + Math.random() * 11;
+        }
+      }
+    } else {
+      this.flashes = 0;
+    }
+    ambient += this.flash * 1.1;
+
+    this.hemi.color.copy(this.skyColor).lerp(FLASH, this.flash * 0.5);
+    this.hemi.groundColor.copy(this.groundColor);
+    this.hemi.intensity = ambient;
+    this.sun.color.copy(this.sunColor);
+    this.sun.intensity = sunPower;
+    // Shadows soften under cloud, and are faint by moonlight.
+    this.sun.shadow.intensity = (1 - 0.65 * overcast) * (day ? 1 : 0.6);
+
+    // ---- Where the light comes from
+    if (day) {
+      const u = (t - SUNRISE) / (SUNSET - SUNRISE);
+      const azimuth = NOON_AZIMUTH + (u - 0.5) * 2 * SWING;
+      const elevation = LOW_ELEVATION + (NOON_ELEVATION - LOW_ELEVATION) * Math.sin(Math.PI * u);
+      const flat = Math.cos(elevation);
+      this.wantDir.set(Math.cos(azimuth) * flat, Math.sin(elevation), Math.sin(azimuth) * flat);
+    } else {
+      this.wantDir.copy(MOON_FROM);
+    }
+    if (this.first || this.wantDir.angleTo(this.lightDir) > SHADOW_STEP) {
+      this.lightDir.copy(this.wantDir);
+      this.sun.position.copy(this.centre).addScaledVector(this.lightDir, 90);
+      this.sun.updateMatrixWorld();
+      this.shadowsMoved = true;
+    }
+
+    // Light on unlit things follows the ambient light.
+    const level = Math.min(1, (ambient + sunPower * 0.35) / 2.9);
+    this.unlit.copy(this.skyColor).lerp(WHITE, 0.55).multiplyScalar(0.25 + 0.75 * level);
+
+    // ---- Wet ground, lamps
+    const rate = sky.rain > 0.05 ? dt / 25 : -dt / 120;
+    this.wet = this.first ? (sky.rain > 0.05 ? 1 : 0) : clamp01(this.wet + rate);
+    this.lights = this.first ? lightsTarget : this.lights + (lightsTarget - this.lights) * Math.min(1, dt * 0.8);
+    this.uniforms.uWet.value = this.wet * 0.9;
+    this.uniforms.uSheen.value.copy(this.skyColor).multiplyScalar(0.06 * (0.4 + 0.6 * level));
+    this.uniforms.uLightsOn.value = this.lights;
+    this.uniforms.uWindowGlow.value.copy(WINDOW_LIGHT).multiplyScalar(this.lights * (0.35 + 0.75 * this.night));
+
+    // ---- Clouds and mist drift with the wind
+    const wx = Math.cos(sky.windAngle);
+    const wz = Math.sin(sky.windAngle);
+    const drift = (0.25 + sky.wind * 1.6) * dt;
+    this.cloudDrift.x = (this.cloudDrift.x - wx * drift) % 2000;
+    this.cloudDrift.y = (this.cloudDrift.y - wz * drift) % 2000;
+    this.mistDrift.x = (this.mistDrift.x - wx * dt * 0.004) % 1;
+    this.mistDrift.y = (this.mistDrift.y - wz * dt * 0.004) % 1;
+    // Patches of shade when part of the sky is cloud; under a full overcast the light is even.
+    const patchy = smooth(sky.cloud / 0.35) * (1 - overcast * 0.75);
+    const sunlit = clamp01(sunPower / 2.6) * (1 - this.night);
+    this.uniforms.uCloud.value.set(this.cloudDrift.x, this.cloudDrift.y, 0.78 - sky.cloud * 0.42, 0.3 * patchy * sunlit);
+    this.uniforms.uMist.value.set(sky.mist * 0.62, this.mistDrift.x, this.mistDrift.y, 0);
+
+    // ---- The wind in things that sway
+    const strength = sky.wind;
+    this.gustPhase = (this.gustPhase + dt * (0.6 + strength * 1.8)) % TAU;
+    this.flutter.x = (this.flutter.x + dt * (1.1 + strength * 1.6)) % TAU;
+    this.flutter.y = (this.flutter.y + dt * (0.8 + strength * 1.2)) % TAU;
+    this.wind.set(wx, wz, strength, this.gustPhase);
+    this.swayTime.copy(this.flutter);
+
+    this.fair = day ? clamp01(1 - sky.cloud * 1.4) * (1 - sky.rain) : 0;
+    this.first = false;
+  }
+
+  /** How strong the gust is at a point on the map right now, from 0 to 1 (the same wave as the sway). */
+  gustAt(x: number, z: number): number {
+    const s = Math.sin((x * this.wind.x + z * this.wind.y) * 0.17 - this.wind.w);
+    const t = clamp01((s - 0.15) / 0.85);
+    return t * t * (3 - 2 * t);
+  }
+
+  /** Starts over without easing, as for a village just loaded. */
+  reset(): void {
+    this.first = true;
+  }
+}
+

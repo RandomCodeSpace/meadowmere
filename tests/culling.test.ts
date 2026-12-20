@@ -203,7 +203,7 @@ describe('map chunks', () => {
     const actual = new THREE.Matrix4();
     mesh.getMatrixAt(0, actual);
     expect(actual.elements).toEqual(Array.from(Float32Array.from(expected.elements)));
-    parent.animate(1);
+    parent.animate(0.9, 0, 0);
     mesh.getMatrixAt(0, actual);
     expected.multiply(new THREE.Matrix4().makeRotationZ(3.9));
     actual.elements.forEach((x, i) => expect(x).toBeCloseTo(expected.elements[i]!, 5));

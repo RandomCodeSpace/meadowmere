@@ -2,6 +2,7 @@
 // a selected building, toasts, and the settings sheets. Plain DOM over the canvas.
 
 import {
+  DAY_PHASES, RAIN_GROWTH, SUNNY_HAPPINESS, WEATHER,
   BASE_GOODS_STORAGE, BUILDINGS, CATEGORIES, CROPS, CROP_ORDER, GOODS, GOOD_INFO, MAX_LEVEL, MOVE_IN_HAPPINESS, LEAVE_HAPPINESS, NEED_INFO,
   NEED_ORDER, NEED_WEIGHTS, REFUND, type BuildingDef, type BuildingKind, type Category, type CropKind, type GoodKind,
   type NeedKind, type ProduceDef, PLOT_COUNT,
@@ -17,6 +18,8 @@ import {
 } from '../sim/state';
 import { buyError, canFill, merchantHere, merchantOffer } from '../sim/trade';
 import { stage } from './stage';
+import { weatherHappiness } from '../sim/sim';
+import { dayPhase, forecast, spellAt, spellWind, sunUp, timeOfDay, weatherAt } from '../sim/weather';
 
 export type Tool =
   | { type: 'none' }
@@ -31,12 +34,18 @@ export interface Settings {
   perf: boolean;
   shadows: boolean;
   sharpness: Sharpness;
+  /** The time of day follows the phone's own clock instead of the game's twenty-minute day. */
+  followClock: boolean;
+  /** Rain, leaves, dust, fireflies and birds. Off for low-power play. */
+  weatherFx: boolean;
   /** How many times the "lift to build" tip has been shown while placing (it stops after a few). */
   placeTips: number;
 }
 
 // The frame-rate meter is for testing; a new player should not meet it on the first screen.
-export const DEFAULT_SETTINGS: Settings = { sound: true, perf: false, shadows: true, sharpness: 'full', placeTips: 0 };
+export const DEFAULT_SETTINGS: Settings = {
+  sound: true, perf: false, shadows: true, sharpness: 'full', followClock: false, weatherFx: true, placeTips: 0,
+};
 
 export type BubbleAction = 'clear' | 'harvest' | 'collect' | 'open';
 
@@ -138,6 +147,46 @@ function formatSavedAt(ms: number): string {
   const date = new Date(ms);
   if (Number.isNaN(date.getTime())) return 'Unknown date';
   return date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+}
+
+/** A time of day (0 midnight) as the phone shows times, e.g. "8:40 PM". `step` rounds down to that many minutes. */
+export function clockText(day: number, step = 1): string {
+  const minutes = Math.floor((day * 1440) / step) * step;
+  return clockFormat.format(new Date(2000, 0, 1, Math.floor(minutes / 60), minutes % 60));
+}
+const clockFormat = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
+
+/** The weather's picture, with the moon for the sun on a clear night. */
+export function skyEmoji(state: GameState): string {
+  const kind = weatherAt(state);
+  return kind === 'clear' && !sunUp(timeOfDay(state)) ? '🌙' : WEATHER[kind].emoji;
+}
+
+/** How the wind is blowing, in a word, from its strength (0 to 1). */
+export function windWord(strength: number): string {
+  return strength < 0.25 ? 'Calm' : strength < 0.5 ? 'A light breeze' : strength < 0.72 ? 'Breezy' : 'Gusty';
+}
+
+/**
+ * The weather chip's bubble: the weather and the hour, the wind, what the
+ * weather is doing for the village, and what is coming next (game seconds
+ * pass as real ones while the game is open, whichever clock the day follows).
+ */
+export function skyLines(state: GameState): string {
+  const kind = weatherAt(state);
+  const def = WEATHER[kind];
+  const t = timeOfDay(state);
+  const phase = DAY_PHASES.find((p) => p.phase === dayPhase(t))!.name;
+  const step = state.localClock === null ? 10 : 1;
+  const parts = [`${skyEmoji(state)} ${def.name} · ${phase}, ${clockText(t, step)} · ${windWord(spellWind(state.seed, spellAt(state.time)))}.`];
+  if (def.rain > 0) parts.push(`🌱 The rain is watering the crops: they grow ${Math.round(RAIN_GROWTH * def.rain * 100)}% faster.`);
+  if (weatherHappiness(state) > 0) parts.push(`😊 Sunshine lifts everyone's mood (+${SUNNY_HAPPINESS}).`);
+  const ahead = forecast(state, 2);
+  if (ahead.length > 0) {
+    const when = (seconds: number): string => `in ${Math.max(1, Math.round(seconds / 60))} min`;
+    parts.push(`Later: ${ahead.map((f) => `${WEATHER[f.kind].emoji} ${WEATHER[f.kind].name.toLowerCase()} ${when(f.in)}`).join(', then ')}.`);
+  }
+  return parts.join(' ');
 }
 
 export function formatTime(seconds: number): string {
@@ -256,6 +305,7 @@ export class Hud {
   private food = $('#stat-food');
   private pop = $('#stat-pop');
   private happy = $('#stat-happy');
+  private sky = $('#sky');
   private goods = $('#stat-goods');
   private levelBadge = $('#level-badge');
   private xpFill = $('#xp-fill');
@@ -373,6 +423,10 @@ export class Hud {
       handlers.click();
       this.showStorehouse();
     });
+    this.sky.addEventListener('click', () => {
+      handlers.click();
+      if (this.state) this.toast(skyLines(this.state), 'info');
+    });
     $('#btn-settings').addEventListener('click', () => {
       handlers.click();
       this.showSettings();
@@ -416,6 +470,12 @@ export class Hud {
     setHtml(this.pop.querySelector('b')!, `${state.population}<small>/${state.housing}</small>`);
     setText(this.happy.querySelector('.ico')!, moodEmoji(state.happiness));
     setText(this.happy.querySelector('b')!, `${Math.round(state.happiness)}%`);
+
+    // The weather and the hour: to ten game minutes on the game's clock, to the minute on the phone's.
+    setText(this.sky.querySelector('.ico')!, skyEmoji(state));
+    setText(this.sky.querySelector('b')!, clockText(timeOfDay(state), state.localClock === null ? 10 : 1));
+    const night = dayPhase(timeOfDay(state)) === 'night';
+    if (this.sky.classList.contains('night') !== night) this.sky.classList.toggle('night', night);
 
     setText(this.levelBadge, String(state.level));
     const from = xpForLevel(state.level);
@@ -919,6 +979,8 @@ export class Hud {
       + (this.cloud ? '<section class="cloud">' + this.cloudHtml() + '</section>' : '')
       + toggle('sound', 'Sound', 'Follows the iPhone silent switch')
       + toggle('shadows', 'Shadows', 'Turn off if the game feels slow')
+      + toggle('weatherFx', 'Weather effects', 'Rain, leaves, fireflies and birds. Turn off to save battery')
+      + toggle('followClock', 'Follow my clock', 'Day and night follow the time on this phone')
       + `<div class="row"><span>Sharpness<small>Lower saves battery</small></span><div class="segments">${sharp.map(([value, label]) =>
         `<button data-act="sharp" data-value="${value}" class="${s.sharpness === value ? 'active' : ''}">${label}</button>`).join('')}</div></div>`
       + toggle('perf', 'Frame-rate meter', 'Shows frames per second on screen')
@@ -1027,6 +1089,7 @@ export class Hud {
       + `<p>How well your ${homes} home${homes === 1 ? ' is' : 's are'} looked after, on average.</p>`
       + `<div class="needs">${rows}</div>`
       + (worst ? `<p><b>Best next step:</b> ${NEED_INFO[worst].hint}</p>` : '<p>Everyone has what they need.</p>')
+      + (weatherHappiness(state) > 0 ? `<p>☀️ The sunshine is lifting everyone's mood a little (+${SUNNY_HAPPINESS}).</p>` : '')
       + `<p>Villagers move into homes above ${MOVE_IN_HAPPINESS}% and start leaving below ${LEAVE_HAPPINESS}%. Happier villagers pay more in taxes; hungry ones pay none, and nobody moves into a hungry village.</p>`;
   }
 
@@ -1185,7 +1248,7 @@ export class Hud {
         this.closeSheet();
         return;
       case 'toggle': {
-        const key = target.dataset.key as 'sound' | 'perf' | 'shadows';
+        const key = target.dataset.key as 'sound' | 'perf' | 'shadows' | 'followClock' | 'weatherFx';
         this.settings[key] = !this.settings[key];
         break;
       }

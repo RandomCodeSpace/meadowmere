@@ -12,7 +12,7 @@ import { readFileSync, readdirSync, statSync, writeFileSync, mkdirSync, existsSy
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateSync, gzipSync, inflateSync, constants } from 'node:zlib';
-import { PACK_MAGIC, PACK_VERSION, allModelKeys, octDecode, thumbnailKeys } from '../src/render/pack.ts';
+import { LIT_COLORS, PACK_MAGIC, PACK_VERSION, allModelKeys, octDecode, thumbnailKeys } from '../src/render/pack.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const PARTS_FILE = join(ROOT, 'art', 'parts.json');
@@ -120,13 +120,15 @@ function normalMatrix(m) {
  * into the vertex colour, exactly as the game used to do after loading the GLB
  * with three's GLTFLoader (same meshes, same order, same maths).
  * @param {Uint8Array} bytes
- * @returns {{ positions: Float64Array, normals: Float64Array, colors: Float64Array } | null}
+ * `lit` marks the vertices whose material is one of LIT_COLORS (they glow after dark).
+ * @returns {{ positions: Float64Array, normals: Float64Array, colors: Float64Array, lit: Uint8Array } | null}
  */
 export function bakeGlb(bytes) {
   const { json: gltf, bin } = readGlb(bytes);
   const positions = [];
   const normals = [];
   const colors = [];
+  const lit = [];
   const visit = (nodeIndex, parent) => {
     const node = gltf.nodes[nodeIndex];
     const world = mul(parent, localMatrix(node));
@@ -140,6 +142,7 @@ export function bakeGlb(bytes) {
         const idx = prim.indices !== undefined ? accessor(gltf, bin, prim.indices) : null;
         const material = prim.material !== undefined ? gltf.materials[prim.material] : null;
         const base = material?.pbrMetallicRoughness?.baseColorFactor ?? [1, 1, 1, 1];
+        const glows = isLit(base) ? 1 : 0;
         const count = idx ? idx.count : pos.count;
         const start = positions.length / 3;
         for (let k = 0; k < count; k++) {
@@ -163,6 +166,7 @@ export function bakeGlb(bytes) {
             base[1] * (col ? col.get(v, 1) : 1),
             base[2] * (col ? col.get(v, 2) : 1),
           );
+          lit.push(glows);
         }
         if (!nor) faceNormals(positions, normals, start);
       }
@@ -173,7 +177,21 @@ export function bakeGlb(bytes) {
   const scene = gltf.scenes?.[gltf.scene ?? 0];
   for (const n of scene?.nodes ?? []) visit(n, identity);
   if (positions.length === 0) return null;
-  return { positions: new Float64Array(positions), normals: new Float64Array(normals), colors: new Float64Array(colors) };
+  return {
+    positions: new Float64Array(positions), normals: new Float64Array(normals), colors: new Float64Array(colors),
+    lit: Uint8Array.from(lit),
+  };
+}
+
+/** Linear material colours of LIT_COLORS, as Blender exports them. */
+const LIT_LINEAR = LIT_COLORS.map((hex) => [16, 8, 0].map((shift) => {
+  const c = ((hex >> shift) & 0xff) / 255;
+  return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+}));
+
+/** True when a material's base colour is one of the lit colours. */
+function isLit(base) {
+  return LIT_LINEAR.some((rgb) => rgb.every((c, k) => Math.abs(c - base[k]) < 0.002));
 }
 
 /** Flat normals for a primitive that came without any (three's computeVertexNormals on a triangle list). */
@@ -286,7 +304,10 @@ function encodeModel(name, baked) {
   for (let k = 0; k < n; k++) {
     P.push([0, 1, 2].map((c) => (max[c] > min[c] ? Math.round(((fpos[k * 3 + c] - min[c]) / (max[c] - min[c])) * 65535) : 0)));
     N.push(octEncode(baked.normals[k * 3], baked.normals[k * 3 + 1], baked.normals[k * 3 + 2]));
-    C.push([0, 1, 2].map((c) => linearToSrgbByte(baked.colors[k * 3 + c])));
+    // A lit vertex keeps its own table entry, even when an unlit one shares its colour.
+    const color = [0, 1, 2].map((c) => linearToSrgbByte(baked.colors[k * 3 + c]));
+    if (baked.lit?.[k]) color.push(1);
+    C.push(color);
   }
   const p = tabulate(P);
   const nt = tabulate(N);
@@ -304,7 +325,13 @@ function encodeModel(name, baked) {
   for (let k = 0; k < 2; k++) parts.push(planes(nt.table.map((row) => row[k] & 0xffff)));
   for (let k = 0; k < 3; k++) parts.push(Uint8Array.from(c.table.map((row) => row[k])));
   for (const t of [p, nt, c]) parts.push(planes(indexCodes(t.index)));
-  return { entry: { name, v: n, p: p.table.length, n: nt.table.length, c: c.table.length, min, max }, bytes: concat(parts) };
+  const lit = [];
+  c.table.forEach((row, i) => {
+    if (row[3]) lit.push(i);
+  });
+  const entry = { name, v: n, p: p.table.length, n: nt.table.length, c: c.table.length, min, max };
+  if (lit.length > 0) entry.lit = lit;
+  return { entry, bytes: concat(parts) };
 }
 
 function concat(parts) {

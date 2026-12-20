@@ -82,8 +82,15 @@ export class WildLand {
     }
   }
 
+  /**
+   * Further changes every valley material gets along with the wild-land look
+   * (the weather and the time of day, see sky.ts). Set before the first frame.
+   */
+  also: ((shader: THREE.WebGLProgramParametersWithUniforms) => void) | null = null;
+
   /** Adds the wild-land look to a three.js material's shaders. Call from `onBeforeCompile`. */
   patch(shader: THREE.WebGLProgramParametersWithUniforms): void {
+    this.also?.(shader);
     Object.assign(shader.uniforms, this.uniforms);
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec2 vWildAt;')

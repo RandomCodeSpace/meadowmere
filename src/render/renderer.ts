@@ -21,6 +21,9 @@ import { Hearts, MAX_PARTICLES, Particles, Ripples, Water } from './effects';
 import { Critters, POND_Y, petYards, pondDecor, type Spot } from './life';
 import { GroundCover, cornerIndex, grassAt, grassColors } from './ground';
 import { Detail, ModelPool, SHADOW_LAYER } from './instances';
+import { Birds, Fireflies, LampGlows, MAX_FIREFLIES, Rain } from './outdoors';
+import { Atmosphere, type SwayShape } from './sky';
+import { emptySky, skyAt, type Sky } from '../sim/weather';
 import { uploadFirst } from './upload';
 import { LIGHTENED, NATURE, quarterTurnViews } from './visible';
 import { WildLand } from './wild';
@@ -33,15 +36,20 @@ const RIGHT = new THREE.Vector3(1, 0, -1).normalize();
 const UP = new THREE.Vector3().crossVectors(RIGHT, FORWARD).normalize();
 const CAMERA_DISTANCE = 90;
 
-/** Direction the sunlight comes from. Lights walls facing +z, shades walls facing +x. */
-const SUN_FROM = new THREE.Vector3(-0.45, 1.0, 0.55).normalize();
 
 export const MIN_SPAN = 5;
 /** Zoomed fully out, the whole map fits across the short side of the screen (38 on the original 48×48). */
 export const MAX_SPAN = Math.round(Math.max(MAP_W, MAP_H) * 0.8);
 
-/** Breeze in the trees, as the largest lean per unit of height across x and z (see swayMaterial). */
-const SWAY_LEAN: [number, number] = [0.045, 0.027];
+/**
+ * The wind in the trees, as the largest lean per unit of height across x and z
+ * (see sky.ts): `TREE_SWAY.lean`, a little more for a tree scaled down.
+ */
+const SWAY_LEAN: [number, number] = [0.1, 0.1];
+/** How trees and bushes, crops, and grass and flowers sway in the wind (see `SwayShape`). */
+const TREE_SWAY: SwayShape = { from: 0.3, lean: 0.09 };
+const CROP_SWAY: SwayShape = { from: 0, lean: 0.1 };
+const GRASS_SWAY: SwayShape = { from: 0, lean: 0.3 };
 /** How a model is stretched while it bounces into place, at its most (across, up). */
 const POP_SQUASH: [number, number][] = [[0.72, 0.3], [0.85, 0.65]];
 /** Samples across a model when finding what the camera sees: about one per screen pixel fully zoomed in. */
@@ -107,6 +115,8 @@ const CROP_COLORS: Record<CropKind, [number, number]> = {
 const CROP_MODELS = Object.fromEntries(
   (Object.keys(CROPS) as CropKind[]).map((kind) => [kind, [`${kind}_mid`, `${kind}_ripe`]]),
 ) as Record<CropKind, [string, string]>;
+/** Every crop model, which sways in the wind. */
+const CROP_KEYS: ReadonlySet<string> = new Set(['sprout', ...Object.values(CROP_MODELS).flat()]);
 /** Colours of the bits that fly out of a pen when it is collected (sRGB hex): the product, then a second shade. */
 const PRODUCT_COLORS: Partial<Record<BuildingKind, [number, number]>> = {
   coop: [0xf7ecd6, 0xd9a86a],
@@ -131,27 +141,32 @@ const CHIMNEYS: Partial<Record<BuildingKind, [number, number, number]>> = {
 const SMOKE_STEP = 0.35;
 
 /**
- * The shared model material with a breeze added: the higher a point is on the
- * model, the further it leans, each tree out of step with its neighbours. Only
- * the picture moves; shadows on the ground stay put, which at this size reads
- * as stillness under a swaying crown.
+ * Where lamps and lanterns glow after dark, relative to the middle of their
+ * tile before any turn: x, height, z and the size of the glow.
  */
-function swayMaterial(phase: THREE.Vector2, wild: WildLand): THREE.MeshLambertMaterial {
+const GLOWS: Partial<Record<BuildingKind, readonly (readonly [number, number, number, number])[]>> = {
+  lamp: [[0, 1.12, 0, 1.6]],
+  lantern_post: [[0, 0.6, 0, 1.2]],
+  lantern_string: [[-0.308, 0.8, 0, 0.7], [0, 0.74, 0, 0.7], [0.308, 0.8, 0, 0.7]],
+};
+/** Wind strength (0 to 1) as tiles per second, for what it carries. */
+const WIND_SPEED = 2.2;
+/** Ambient bits (leaves, splashes, dust) only while fewer specks than this are alive, so bursts always have room. */
+const AMBIENT_CAP = MAX_PARTICLES * 0.4;
+/** Leaves and petals the wind blows off the trees. */
+const WIND_LEAF_COLORS = [0x6fae3e, 0x8cc752, 0xc9c24a, 0xe0a33a, 0xf6a6c1, 0xfff6e8];
+const RAIN_SPLASH_COLOR = 0xdfeaf4;
+
+/**
+ * The shared model material with the wind added: the higher a point is on the
+ * model, the further it leans (see sky.ts). Only the picture moves; shadows on
+ * the ground stay put, which at this size reads as stillness under a swaying crown.
+ */
+function swayMaterial(wild: WildLand, atmosphere: Atmosphere, shape: SwayShape): THREE.MeshLambertMaterial {
   const material = new THREE.MeshLambertMaterial({ vertexColors: true });
   material.onBeforeCompile = (shader) => {
     wild.patch(shader);
-    shader.uniforms.uSway = { value: phase };
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nuniform vec2 uSway;')
-      .replace('#include <begin_vertex>', `#include <begin_vertex>
-        #ifdef USE_INSTANCING
-          float swayStep = instanceMatrix[3].x * 0.9 + instanceMatrix[3].z * 0.6;
-        #else
-          float swayStep = 0.0;
-        #endif
-        float swayReach = max(0.0, transformed.y - 0.3) * 0.045;
-        transformed.x += sin(uSway.x + swayStep) * swayReach;
-        transformed.z += sin(uSway.y + swayStep * 1.4) * swayReach * 0.6;`);
+    atmosphere.patchSway(shader, shape);
   };
   material.customProgramCacheKey = () => 'sway-wild';
   return material;
@@ -513,13 +528,38 @@ export class GameRenderer {
   readonly renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
   private camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 400);
-  private sun: THREE.DirectionalLight;
+  private sun = new THREE.DirectionalLight(0xfff1d6, 2.6);
+  private hemi = new THREE.HemisphereLight(0xdcefff, 0x9c8a5c, 2.1);
+  /** The time of day and the weather, in every material that draws the valley. */
+  private atmosphere = new Atmosphere(this.sun, this.hemi, new THREE.Vector3(MAP_W / 2, 0, MAP_H / 2));
+  private sky = emptySky();
   /** Darkens land the village does not own yet, in every material that draws the valley. */
   private wild = new WildLand();
   private material = this.wild.apply(new THREE.MeshLambertMaterial({ vertexColors: true }));
-  /** Two wrapped angles that drive the breeze in the trees. */
-  private swayPhase = new THREE.Vector2();
-  private swaying = swayMaterial(this.swayPhase, this.wild);
+  private swaying = swayMaterial(this.wild, this.atmosphere, TREE_SWAY);
+  private cropSway = swayMaterial(this.wild, this.atmosphere, CROP_SWAY);
+  private grassSway = swayMaterial(this.wild, this.atmosphere, GRASS_SWAY);
+  /** Rain, birds and fireflies, leaves and dust; off for low-power play. */
+  private effects = true;
+  private rain: Rain;
+  private lampGlows: LampGlows;
+  private fireflies: Fireflies;
+  private birds: Birds;
+  /** What the lamp glows were last laid out for. */
+  private glowRev = -1;
+  private glowSpots: number[] = [];
+  /** Trees and bushes, which lose leaves in the wind, and road tiles, which raise dust. */
+  private trees: Building[] = [];
+  private roads: Building[] = [];
+  private windLeafColors = WIND_LEAF_COLORS.map(srgb);
+  private rainSplashColor = srgb(RAIN_SPLASH_COLOR);
+  /** Fractions of a leaf, a splash and a puff of dust owed, carried from frame to frame. */
+  private leafDue = 0;
+  private splashDue = 0;
+  private dustDue = 0;
+  /** How far the windmill sails have turned, and the phase flags flap at. */
+  private sailAngle = 0;
+  private flagPhase = 0;
 
   /** Point on the ground at the centre of the screen, and how many tiles fit across the short side. */
   view = { x: MAP_W / 2, z: MAP_H / 2, span: 13 };
@@ -628,16 +668,20 @@ export class GameRenderer {
     this.renderer.shadowMap.autoUpdate = false;
     this.scene.background = srgb(0x86b85a);
 
-    this.scene.add(new THREE.HemisphereLight(0xdcefff, 0x9c8a5c, 2.1));
-    this.sun = new THREE.DirectionalLight(0xfff1d6, 2.6);
+    // Every valley material gets the weather and the time of day along with the wild-land look.
+    this.wild.also = (shader) => this.atmosphere.patch(shader);
+    this.scene.add(this.hemi);
     const centre = new THREE.Vector3(MAP_W / 2, 0, MAP_H / 2);
-    this.sun.position.copy(centre).addScaledVector(SUN_FROM, 90);
+    // The sun moves through the day (see sky.ts); its first place is set on the first frame.
+    this.sun.position.copy(centre).add(new THREE.Vector3(-0.45, 1, 0.55).normalize().multiplyScalar(90));
     this.sun.target.position.copy(centre);
     this.sun.castShadow = true;
     const reach = Math.max(MAP_W, MAP_H) * 0.75;
     const shadowCam = this.sun.shadow.camera;
     shadowCam.left = -reach; shadowCam.right = reach; shadowCam.top = reach; shadowCam.bottom = -reach;
-    shadowCam.near = 20; shadowCam.far = 180;
+    // Deep enough for the whole map whichever way the light comes from.
+    const corner = Math.hypot(MAP_W, MAP_H) / 2 + 12;
+    shadowCam.near = Math.max(1, 90 - corner); shadowCam.far = 90 + corner;
     this.sun.shadow.mapSize.set(2048, 2048);
     this.sun.shadow.bias = -0.0006;
     this.sun.shadow.normalBias = 0.03;
@@ -671,8 +715,8 @@ export class GameRenderer {
     this.crowd = new Crowd(this.scene, models, this.material);
     this.herd = new Herd(this.scene, models, this.material);
     this.critters = new Critters(this.scene, models, this.material);
-    this.water = new Water(this.scene, this.wild);
-    this.ground = new GroundCover(this.scene, this.material);
+    this.water = new Water(this.scene, this.wild, this.atmosphere.unlit);
+    this.ground = new GroundCover(this.scene, this.grassSway);
     // Lighten the trees and rocks in the background; they look the same before and after.
     models.lighten([...LIGHTENED], quarterTurnViews(SWAY_LEAN, POP_SQUASH), VISIBILITY_RES, FAR_CELL, FAR_RES);
 
@@ -682,6 +726,10 @@ export class GameRenderer {
     this.particles = new Particles(this.scene, this.camera.quaternion);
     this.hearts = new Hearts(this.scene, this.camera.quaternion);
     this.ripples = new Ripples(this.scene);
+    this.rain = new Rain(this.scene, RIGHT);
+    this.lampGlows = new LampGlows(this.scene, RIGHT, UP);
+    this.fireflies = new Fireflies(this.scene, RIGHT, UP);
+    this.birds = new Birds(this.scene);
     for (const kind of Object.keys(CROP_COLORS) as CropKind[]) {
       this.cropColors.set(kind, [srgb(CROP_COLORS[kind][0]), srgb(CROP_COLORS[kind][1])]);
     }
@@ -724,8 +772,7 @@ export class GameRenderer {
     this.quality = quality;
     this.renderer.shadowMap.enabled = quality.shadows;
     this.sun.castShadow = quality.shadows;
-    this.material.needsUpdate = true;
-    this.swaying.needsUpdate = true;
+    for (const material of [this.material, this.swaying, this.cropSway, this.grassSway]) material.needsUpdate = true;
     this.shadowsDirty = true;
     this.resize(this.width, this.height);
   }
@@ -884,7 +931,7 @@ export class GameRenderer {
         // Zoomed far out: the artist's distance model where there is one, else a coarser copy made in code.
         far: lighten ? this.models.handFar(key) ?? this.models.far(key) : screen,
         shadow: key === 'field' || partOnly || key === LILY ? null : this.models.get(key),
-        material: key.startsWith('tree_') || key === 'bush' ? this.swaying : this.material,
+        material: key.startsWith('tree_') || key === 'bush' ? this.swaying : CROP_KEYS.has(key) ? this.cropSway : this.material,
         spins: sails,
       });
       pool.setDetail(this.detail);
@@ -1060,8 +1107,9 @@ export class GameRenderer {
       this.water.rebuild(state.water);
       this.grass = grassColors(state.seed);
       this.buildSurroundings(state.seed);
-      // A village was loaded: its land shows as it is, without a fade.
+      // A village was loaded: its land shows as it is, without a fade, under its own sky.
       this.wild.sync(state.owned, this.clock, false);
+      this.atmosphere.reset();
       this.lastState = state;
       this.lastRev = -1;
     }
@@ -1083,6 +1131,8 @@ export class GameRenderer {
     this.homes.length = 0;
     this.pens.length = 0;
     this.smokers.length = 0;
+    this.trees.length = 0;
+    this.roads.length = 0;
     this.markets.length = 0;
     this.hall = null;
     let paths = 0;
@@ -1097,6 +1147,8 @@ export class GameRenderer {
       if (def.housing) this.homes.push(b);
       if (def.produce) this.pens.push(b);
       if (CHIMNEYS[b.kind]) this.smokers.push(b);
+      if (b.kind.startsWith('tree_') || b.kind === 'bush') this.trees.push(b);
+      else if (b.kind === 'road') this.roads.push(b);
       if (isKind(b.kind, 'townhall')) this.hall = b;
       if (isKind(b.kind, 'market')) this.markets.push(b);
       if (def.flat) continue;
@@ -1270,10 +1322,11 @@ export class GameRenderer {
       const z = b.y + def.h / 2;
       if (Math.abs(x - this.view.x) > reach || Math.abs(z - this.view.z) > reach) continue;
       const at = CHIMNEYS[b.kind]!;
+      // A breath of drift even when calm; the wind carries it off as it rises.
       this.particles.spawn(
         x + at[0] + (Math.random() - 0.5) * 0.06, at[1], z + at[2] + (Math.random() - 0.5) * 0.06,
-        0.14 + Math.random() * 0.1, 0.3 + Math.random() * 0.15, -0.08 - Math.random() * 0.08,
-        2.1 + Math.random() * 0.7, 0.27 + Math.random() * 0.13, -0.06, 0.7, this.smokeColor,
+        0.1 + Math.random() * 0.06, 0.3 + Math.random() * 0.15, -0.05 - Math.random() * 0.06,
+        2.1 + Math.random() * 0.7, 0.27 + Math.random() * 0.13, -0.06, 0.7, this.smokeColor, 0.45,
       );
     }
   }
@@ -1915,6 +1968,157 @@ export class GameRenderer {
     return true;
   }
 
+  // ---- Weather -------------------------------------------------------------
+
+  /** Rain, leaves, dust, fireflies and birds: off for low-power play (the light and the sky stay). */
+  setEffects(on: boolean): void {
+    this.effects = on;
+    if (!on) this.birds.clear();
+  }
+
+  /** The sky as the picture last showed it (see src/sim/weather.ts). */
+  get weather(): Readonly<Sky> {
+    return this.sky;
+  }
+
+  /** A glow at every lamp and lantern, laid out again only when something is built or cleared. */
+  private layoutGlows(state: GameState): void {
+    if (state.rev === this.glowRev) return;
+    this.glowRev = state.rev;
+    const spots = this.glowSpots;
+    spots.length = 0;
+    for (const b of state.buildings) {
+      const glows = GLOWS[b.kind];
+      if (!glows) continue;
+      const drawn = this.drawn.get(b.id);
+      const def = BUILDINGS[b.kind];
+      const cx = b.x + def.w / 2;
+      const cz = b.y + def.h / 2;
+      // A lantern string follows its row; a junction hangs a second string across the first.
+      for (const turns of drawn?.extraKey ? [drawn.turns, drawn.extraTurns] : [drawn?.turns ?? 0]) {
+        const angle = turns * (Math.PI / 2);
+        const cos = Math.cos(angle);
+        const sin = Math.sin(angle);
+        for (const [x, y, z, size] of glows) spots.push(cx + x * cos + z * sin, y, cz - x * sin + z * cos, size);
+      }
+    }
+    this.lampGlows.set(spots);
+  }
+
+  /** True when a point on the map is within `margin` tiles of what is on screen (roughly). */
+  private inView(x: number, z: number, margin: number): boolean {
+    const reach = this.view.span * 1.05 + margin;
+    return Math.abs(x - this.view.x) < reach && Math.abs(z - this.view.z) < reach;
+  }
+
+  /** A random point on the map near what is on screen. */
+  private randomInView(out: { x: number; z: number }): { x: number; z: number } {
+    const reach = this.view.span * 0.95;
+    out.x = this.view.x + (Math.random() - 0.5) * 2 * reach;
+    out.z = this.view.z + (Math.random() - 0.5) * 2 * reach;
+    return out;
+  }
+
+  private spot = { x: 0, z: 0 };
+
+  /**
+   * The weather on screen: the light and the sky, rain, rings on the ponds,
+   * leaves and petals blown off the trees, raindrops splashing, dust off the
+   * roads on a dry windy day, fireflies after dark and birds on a fair day.
+   */
+  private updateWeather(state: GameState, time: number, dt: number): void {
+    const sky = skyAt(state, this.sky);
+    const atmo = this.atmosphere;
+    atmo.update(sky, dt);
+    if (atmo.shadowsMoved) {
+      atmo.shadowsMoved = false;
+      this.shadowsDirty = true;
+    }
+    this.particles.material.color.copy(atmo.unlit);
+    const windX = Math.cos(sky.windAngle) * sky.wind * WIND_SPEED;
+    const windZ = Math.sin(sky.windAngle) * sky.wind * WIND_SPEED;
+    this.particles.setWind(windX, windZ);
+    const fx = this.effects;
+    const rain = fx ? sky.rain : 0;
+    this.water.update(time, rain);
+    this.rain.update(rain, windX, windZ, this.view.x, this.view.z, this.view.span, time, atmo.unlit);
+    this.layoutGlows(state);
+    this.lampGlows.update(atmo.lights * (0.3 + 0.7 * atmo.night), time);
+
+    // The windmills turn and the flags fly with the wind.
+    this.sailAngle = (this.sailAngle + dt * (0.25 + 1.6 * sky.wind)) % (Math.PI * 2000);
+    this.flagPhase = (this.flagPhase + dt * 2.6 * (0.7 + 1.3 * sky.wind)) % (Math.PI * 2000);
+
+    // Fireflies over the grass and the ponds on a dry night.
+    const flies = fx ? Math.round(MAX_FIREFLIES * Math.max(0, atmo.night - 0.3) / 0.7 * (1 - Math.min(1, sky.rain * 3))) : 0;
+    for (let i = 0; i < flies; i++) {
+      if (i < this.fireflies.count && this.inView(this.fireflies.homeX(i), this.fireflies.homeZ(i), 2)) continue;
+      for (let tries = 0; tries < 6; tries++) {
+        const p = this.randomInView(this.spot);
+        const tx = Math.floor(p.x);
+        const tz = Math.floor(p.z);
+        if (!inBounds(tx, tz)) continue;
+        const t = tileIndex(tx, tz);
+        const id = state.grid[t]!;
+        // Over water, open grass or wild trees; not inside a house.
+        if (!state.water[t] && id && !NATURE.has(state.byId.get(id)?.kind ?? 'road')) continue;
+        this.fireflies.place(i, p.x, 0.35 + Math.random() * 0.5, p.z);
+        break;
+      }
+    }
+    this.fireflies.update(flies, time, Math.max(1, this.view.span / 16));
+    this.birds.update(fx && atmo.fair > 0.5 && sky.wind < 0.75, dt, time, this.view.x, this.view.z, this.view.span, windX, windZ);
+    if (!fx) return;
+
+    // Leaves and petals in the wind: a few always, many in a gust.
+    const p = this.particles;
+    this.leafDue += dt * (0.5 + sky.wind * sky.wind * 14) * Math.min(1, this.trees.length / 20);
+    while (this.leafDue >= 1) {
+      this.leafDue -= 1;
+      if (p.count >= AMBIENT_CAP || this.trees.length === 0) continue;
+      const tree = this.trees[Math.floor(Math.random() * this.trees.length)]!;
+      if (!this.inView(tree.x, tree.y, 1)) continue;
+      const gust = 0.5 + atmo.gustAt(tree.x, tree.y);
+      const color = this.windLeafColors[Math.floor(Math.random() * this.windLeafColors.length)]!;
+      p.spawn(
+        tree.x + 0.5 + (Math.random() - 0.5) * 0.8, 1.2 + Math.random() * 1.2, tree.y + 0.5 + (Math.random() - 0.5) * 0.8,
+        windX * gust, 0.2, windZ * gust, 3.5 + Math.random() * 2.5, 0.09 + Math.random() * 0.05, 0.05, 1.2, color, gust, 0.6 + Math.random() * 1.2,
+      );
+    }
+    // Raindrops splashing on the ground (on the ponds the water shows rings).
+    this.splashDue += dt * rain * 60;
+    while (this.splashDue >= 1) {
+      this.splashDue -= 1;
+      if (p.count >= AMBIENT_CAP) continue;
+      const at = this.randomInView(this.spot);
+      const tx = Math.floor(at.x);
+      const tz = Math.floor(at.z);
+      if (inBounds(tx, tz) && state.water[tileIndex(tx, tz)]) continue;
+      for (let k = 0; k < 2; k++) {
+        const a = Math.random() * Math.PI * 2;
+        p.spawn(at.x, 0.04, at.z, Math.cos(a) * 0.5, 1.1 + Math.random() * 0.6, Math.sin(a) * 0.5, 0.28, 0.06, 1, 0, this.rainSplashColor);
+      }
+    }
+    // Dust off the roads when it is dry and blowing.
+    const dry = 1 - Math.min(1, atmo.wet * 4 + sky.rain * 4);
+    this.dustDue += dt * dry * Math.max(0, sky.wind - 0.45) * 10 * Math.min(1, this.roads.length / 10);
+    while (this.dustDue >= 1) {
+      this.dustDue -= 1;
+      if (p.count >= AMBIENT_CAP || this.roads.length === 0) continue;
+      const road = this.roads[Math.floor(Math.random() * this.roads.length)]!;
+      if (!this.inView(road.x, road.y, 0)) continue;
+      const x = road.x + Math.random();
+      const z = road.y + Math.random();
+      for (let k = 0; k < 3; k++) {
+        p.spawn(
+          x + (Math.random() - 0.5) * 0.3, 0.05, z + (Math.random() - 0.5) * 0.3,
+          windX * 0.6, 0.25 + Math.random() * 0.3, windZ * 0.6, 1.1 + Math.random() * 0.5, 0.2 + Math.random() * 0.12, -0.01, 1.6,
+          this.dustColor, 0.8,
+        );
+      }
+    }
+  }
+
   // ---- Frame ---------------------------------------------------------------
 
   render(state: GameState, alpha: number, time: number, dt: number): void {
@@ -1927,16 +2131,15 @@ export class GameRenderer {
     this.animatePops();
     this.animateWiggles();
     this.updateDetail();
+    this.updateWeather(state, time, dt);
     if (this.detail === Detail.Chunks) {
-      for (const pool of this.animated) pool.animate(time);
+      const gust = this.sky.wind;
+      for (const pool of this.animated) pool.animate(this.sailAngle, this.flagPhase, gust);
     }
     const walker = this.updatePartMotion();
-    this.water.update(time);
     // Land just bought: the picture is redrawn once, then its darkness fades.
     this.wild.sync(state.owned, time, true);
     this.wild.update(time);
-    // Wrapped, so the angles stay exact however long the game runs.
-    this.swayPhase.set((time * 1.1) % (Math.PI * 2), (time * 0.8) % (Math.PI * 2));
     this.puffSmoke(dt);
     this.particles.update(dt);
     this.hearts.update(dt);

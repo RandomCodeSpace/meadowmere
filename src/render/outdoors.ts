@@ -1,0 +1,397 @@
+// Life in the air over the valley, drawn on top of the village: rain, the glow
+// of lamps and lanterns after dark, fireflies, and flocks of birds passing
+// over. Each is one draw (none while it is not there), worked out from a few
+// numbers each frame with nothing made or thrown away per frame.
+
+import * as THREE from 'three';
+
+// ---- Rain ------------------------------------------------------------------------
+
+/** Most raindrops in the air at once, in the heaviest rain. */
+export const MAX_DROPS = 1500;
+
+const RAIN_VERTEX = /* glsl */ `
+attribute vec4 drop;
+uniform vec3 uCentre;
+uniform vec4 uFall;      // wind along x, z (tiles per second), fall speed, height of the rain
+uniform vec2 uTime;      // seconds (wrapped), scale of the rain to the zoom
+uniform vec3 uRight;
+varying float vFade;
+void main() {
+  float scale = uTime.y;
+  float size = 34.0 * scale;
+  float height = uFall.w * scale;
+  float fall = uFall.z * scale;
+  float cycle = height / fall;
+  float t = fract(uTime.x / cycle + drop.z);
+  // Each drop belongs to a spot on the ground that stays put as the view moves,
+  // wrapping round within a square that follows the view.
+  vec2 spot = uCentre.xz + (fract(drop.xy - uCentre.xz / size) - 0.5) * size;
+  vec2 drift = uFall.xy * cycle;
+  vec3 at = vec3(spot.x - drift.x * (0.5 - t), height * (1.0 - t), spot.y - drift.y * (0.5 - t));
+  vec3 along = normalize(vec3(uFall.x, -uFall.z, uFall.y));
+  float streak = (0.45 + drop.w * 0.3) * scale;
+  vec3 p = at - along * streak * position.y + uRight * position.x * 0.034 * scale;
+  vFade = smoothstep(0.0, 0.08, t) * (1.0 - smoothstep(0.92, 1.0, t)) * (0.55 + 0.45 * drop.w);
+  gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
+}`;
+
+const RAIN_FRAGMENT = /* glsl */ `
+uniform vec3 uColor;
+uniform float uAlpha;
+varying float vFade;
+void main() {
+  gl_FragColor = vec4(uColor, uAlpha * vFade);
+}`;
+
+/**
+ * Rain as thin streaks in a box of air that follows the view. Every drop's
+ * fall is worked out on the graphics card from its own random numbers and the
+ * clock, so nothing is updated per drop; how many show is how hard it rains.
+ */
+export class Rain {
+  private mesh: THREE.InstancedMesh;
+  private uniforms = {
+    uCentre: { value: new THREE.Vector3() },
+    uFall: { value: new THREE.Vector4(0, 0, 14, 9) },
+    uTime: { value: new THREE.Vector2() },
+    uRight: { value: new THREE.Vector3() },
+    uColor: { value: new THREE.Color(0xd6e4f2) },
+    uAlpha: { value: 0.42 },
+  };
+
+  constructor(scene: THREE.Scene, right: THREE.Vector3) {
+    const geometry = new THREE.InstancedBufferGeometry();
+    // A thin quad: across (x) from -1 to 1, along the fall (y) from 0 to 1.
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute([-1, 0, 0, 1, 0, 0, 1, 1, 0, -1, 1, 0], 3));
+    geometry.setIndex([0, 1, 2, 0, 2, 3]);
+    const drops = new Float32Array(MAX_DROPS * 4);
+    for (let i = 0; i < drops.length; i++) drops[i] = Math.random();
+    geometry.setAttribute('drop', new THREE.InstancedBufferAttribute(drops, 4));
+    geometry.instanceCount = MAX_DROPS;
+    this.uniforms.uRight.value.copy(right);
+    const material = new THREE.ShaderMaterial({
+      vertexShader: RAIN_VERTEX, fragmentShader: RAIN_FRAGMENT, uniforms: this.uniforms,
+      transparent: true, depthWrite: false,
+    });
+    this.mesh = new THREE.InstancedMesh(geometry, material, MAX_DROPS);
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 16;
+    this.mesh.count = 0;
+    this.mesh.visible = false;
+    scene.add(this.mesh);
+  }
+
+  /**
+   * `amount` 0 to 1, the wind along the map (tiles per second), the point on
+   * the ground at the middle of the view and the zoom (tiles across), and the light.
+   */
+  update(amount: number, windX: number, windZ: number, x: number, z: number, span: number, time: number, light: THREE.Color): void {
+    const count = Math.round(MAX_DROPS * Math.min(1, amount));
+    this.mesh.count = count;
+    this.mesh.visible = count > 0;
+    if (count === 0) return;
+    const scale = span / 16;
+    const u = this.uniforms;
+    // The view looks at the ground point; drops high up show over ground further back.
+    u.uCentre.value.set(x - 2.5 * scale, 0, z - 2.5 * scale);
+    u.uFall.value.set(windX * 1.6, windZ * 1.6, 14, 9);
+    u.uTime.value.set(time % 600, scale);
+    u.uColor.value.setRGB(0.9, 0.94, 1).multiply(light);
+    u.uAlpha.value = 0.42 + 0.25 * amount;
+  }
+}
+
+// ---- Glows -----------------------------------------------------------------------
+
+function glowTexture(): THREE.CanvasTexture {
+  const size = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const gradient = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+  gradient.addColorStop(0, 'rgba(255,255,255,1)');
+  gradient.addColorStop(0.18, 'rgba(255,255,255,0.75)');
+  gradient.addColorStop(0.45, 'rgba(255,255,255,0.22)');
+  gradient.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, size, size);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+const GLOW_VERTEX = /* glsl */ `
+attribute vec4 glow;    // where (x, height, z) and how big
+uniform vec3 uRight;
+uniform vec3 uUp;
+uniform float uTime;
+varying vec2 vUv;
+varying float vBright;
+void main() {
+  vUv = uv;
+  // A candle-like flicker, each lamp on its own.
+  vBright = 0.88 + 0.12 * sin(uTime * 7.0 + glow.x * 3.1 + glow.z * 1.7) * sin(uTime * 3.3 + glow.z);
+  vec3 p = glow.xyz + (uRight * position.x + uUp * position.y) * glow.w;
+  gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
+}`;
+
+const GLOW_FRAGMENT = /* glsl */ `
+uniform sampler2D uMap;
+uniform vec3 uColor;
+varying vec2 vUv;
+varying float vBright;
+void main() {
+  gl_FragColor = vec4(uColor * vBright, 1.0) * texture2D(uMap, vUv);
+}`;
+
+/**
+ * Soft light around every lamp and lantern after dark: a camera-facing glow,
+ * added over the picture. Not real lights: one draw for all of them, laid out
+ * only when the lamps change.
+ */
+export class LampGlows {
+  private mesh: THREE.InstancedMesh;
+  private geometry: THREE.InstancedBufferGeometry;
+  private spots: THREE.InstancedBufferAttribute;
+  private capacity = 64;
+  private uniforms = {
+    uRight: { value: new THREE.Vector3() },
+    uUp: { value: new THREE.Vector3() },
+    uTime: { value: 0 },
+    uMap: { value: glowTexture() },
+    uColor: { value: new THREE.Color() },
+  };
+  private count = 0;
+
+  constructor(scene: THREE.Scene, right: THREE.Vector3, up: THREE.Vector3) {
+    this.uniforms.uRight.value.copy(right);
+    this.uniforms.uUp.value.copy(up);
+    this.geometry = new THREE.InstancedBufferGeometry();
+    const plane = new THREE.PlaneGeometry(1, 1);
+    this.geometry.setAttribute('position', plane.getAttribute('position'));
+    this.geometry.setAttribute('uv', plane.getAttribute('uv'));
+    this.geometry.setIndex(plane.getIndex());
+    this.spots = new THREE.InstancedBufferAttribute(new Float32Array(this.capacity * 4), 4);
+    this.geometry.setAttribute('glow', this.spots);
+    const material = new THREE.ShaderMaterial({
+      vertexShader: GLOW_VERTEX, fragmentShader: GLOW_FRAGMENT, uniforms: this.uniforms,
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    });
+    this.mesh = new THREE.InstancedMesh(this.geometry, material, this.capacity);
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 17;
+    this.mesh.count = 0;
+    this.mesh.visible = false;
+    scene.add(this.mesh);
+  }
+
+  /** Lays the glows out again: x, height, z and size of each, four numbers apiece. */
+  set(spots: readonly number[]): void {
+    const count = spots.length / 4;
+    if (count > this.capacity) {
+      while (this.capacity < count) this.capacity *= 2;
+      this.spots = new THREE.InstancedBufferAttribute(new Float32Array(this.capacity * 4), 4);
+      this.geometry.setAttribute('glow', this.spots);
+    }
+    (this.spots.array as Float32Array).set(spots);
+    this.spots.needsUpdate = true;
+    this.count = count;
+  }
+
+  /** `strength` 0 (off) to 1 (full night). */
+  update(strength: number, time: number): void {
+    const on = strength > 0.01 && this.count > 0;
+    this.mesh.visible = on;
+    this.mesh.count = on ? this.count : 0;
+    if (!on) return;
+    this.uniforms.uTime.value = time % 1000;
+    this.uniforms.uColor.value.setRGB(1, 0.66, 0.3).multiplyScalar(strength);
+  }
+}
+
+// ---- Fireflies --------------------------------------------------------------------
+
+export const MAX_FIREFLIES = 48;
+
+/**
+ * Fireflies over the grass and the ponds on a dry night: small glows that
+ * wander about a spot and blink. The renderer gives each its spot.
+ */
+export class Fireflies {
+  private mesh: THREE.InstancedMesh;
+  private spots: THREE.InstancedBufferAttribute;
+  private home = new Float32Array(MAX_FIREFLIES * 3);
+  private uniforms = {
+    uRight: { value: new THREE.Vector3() },
+    uUp: { value: new THREE.Vector3() },
+    uTime: { value: 0 },
+    uMap: { value: glowTexture() },
+    uColor: { value: new THREE.Color(0.75, 1, 0.45) },
+  };
+  /** How many are out. */
+  count = 0;
+
+  constructor(scene: THREE.Scene, right: THREE.Vector3, up: THREE.Vector3) {
+    this.uniforms.uRight.value.copy(right);
+    this.uniforms.uUp.value.copy(up);
+    const geometry = new THREE.InstancedBufferGeometry();
+    const plane = new THREE.PlaneGeometry(1, 1);
+    geometry.setAttribute('position', plane.getAttribute('position'));
+    geometry.setAttribute('uv', plane.getAttribute('uv'));
+    geometry.setIndex(plane.getIndex());
+    this.spots = new THREE.InstancedBufferAttribute(new Float32Array(MAX_FIREFLIES * 4), 4);
+    this.spots.setUsage(THREE.DynamicDrawUsage);
+    geometry.setAttribute('glow', this.spots);
+    const material = new THREE.ShaderMaterial({
+      vertexShader: GLOW_VERTEX, fragmentShader: GLOW_FRAGMENT, uniforms: this.uniforms,
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    });
+    this.mesh = new THREE.InstancedMesh(geometry, material, MAX_FIREFLIES);
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 18;
+    this.mesh.count = 0;
+    this.mesh.visible = false;
+    scene.add(this.mesh);
+  }
+
+  /** The spot firefly `i` wanders about. */
+  place(i: number, x: number, y: number, z: number): void {
+    this.home[i * 3] = x;
+    this.home[i * 3 + 1] = y;
+    this.home[i * 3 + 2] = z;
+  }
+
+  /** Where firefly `i` wanders about, along the map (x then z). */
+  homeX(i: number): number {
+    return this.home[i * 3]!;
+  }
+
+  homeZ(i: number): number {
+    return this.home[i * 3 + 2]!;
+  }
+
+  update(count: number, time: number, scale: number): void {
+    this.count = count;
+    this.mesh.count = count;
+    this.mesh.visible = count > 0;
+    if (count === 0) return;
+    const spots = this.spots.array as Float32Array;
+    const h = this.home;
+    for (let i = 0; i < count; i++) {
+      const k = i * 1.618;
+      const blink = Math.max(0, Math.sin(time * 1.7 + k * 5.3));
+      const o = i * 4;
+      spots[o] = h[i * 3]! + Math.sin(time * 0.53 + k) * 0.7 + Math.sin(time * 1.31 + k * 2.1) * 0.18;
+      spots[o + 1] = h[i * 3 + 1]! + Math.sin(time * 0.9 + k * 3.7) * 0.22;
+      spots[o + 2] = h[i * 3 + 2]! + Math.cos(time * 0.47 + k * 1.3) * 0.7 + Math.cos(time * 1.13 + k) * 0.18;
+      spots[o + 3] = (0.1 + 0.32 * blink * blink) * scale;
+    }
+    this.spots.addUpdateRange(0, count * 4);
+    this.spots.needsUpdate = true;
+    this.uniforms.uTime.value = time % 1000;
+  }
+}
+
+// ---- Birds -----------------------------------------------------------------------
+
+const FLOCK = 9;
+
+/**
+ * A flock of birds crossing the sky in a loose V on a fair day: dark little
+ * wings, beating and gliding by turns. One draw while a flock is in view.
+ */
+export class Birds {
+  private mesh: THREE.InstancedMesh;
+  private matrix = new THREE.Matrix4();
+  private position = new THREE.Vector3();
+  private scale = new THREE.Vector3();
+  private turn = new THREE.Quaternion();
+  private flock = { active: false, x: 0, z: 0, dx: 0, dz: 0, age: 0, size: 0, wait: 6 };
+  private material: THREE.MeshBasicMaterial;
+
+  constructor(scene: THREE.Scene) {
+    // Two thin wings swept back from the body, as seen from above.
+    const wing = [0, 0, 0.05, 0.42, 0.14, -0.12, 0.36, 0.12, -0.2, 0, 0, -0.06];
+    const positions = [
+      0, 0, 0.05, wing[3]!, wing[4]!, wing[5]!, wing[6]!, wing[7]!, wing[8]!,
+      0, 0, 0.05, wing[6]!, wing[7]!, wing[8]!, 0, 0, -0.08,
+      0, 0, 0.05, -wing[6]!, wing[7]!, wing[8]!, -wing[3]!, wing[4]!, wing[5]!,
+      0, 0, 0.05, 0, 0, -0.08, -wing[6]!, wing[7]!, wing[8]!,
+    ];
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    this.material = new THREE.MeshBasicMaterial({ color: 0x3a3a46, side: THREE.DoubleSide });
+    this.mesh = new THREE.InstancedMesh(geometry, this.material, FLOCK);
+    this.mesh.frustumCulled = false;
+    this.mesh.count = 0;
+    this.mesh.visible = false;
+    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    scene.add(this.mesh);
+  }
+
+  /**
+   * `fair` 0 to 1 (birds only fly over on a fair day), the view's middle and
+   * zoom, and the wind they fly with.
+   */
+  update(fair: boolean, dt: number, time: number, x: number, z: number, span: number, windX: number, windZ: number): void {
+    const f = this.flock;
+    if (!f.active) {
+      this.mesh.visible = false;
+      this.mesh.count = 0;
+      if (!fair) return;
+      f.wait -= dt;
+      if (f.wait > 0) return;
+      // Start off one side of the view and cross it, roughly with the wind.
+      const angle = Math.atan2(windZ, windX) + (Math.random() - 0.5) * 1.2;
+      f.dx = Math.cos(angle);
+      f.dz = Math.sin(angle);
+      const reach = span * 1.3 + 8;
+      f.x = x - f.dx * reach + (Math.random() - 0.5) * span * 0.6;
+      f.z = z - f.dz * reach + (Math.random() - 0.5) * span * 0.6;
+      f.age = 0;
+      f.size = 5 + Math.floor(Math.random() * (FLOCK - 4));
+      f.active = true;
+    }
+    const speed = 3.2 + Math.hypot(windX, windZ) * 0.5;
+    f.x += f.dx * speed * dt;
+    f.z += f.dz * speed * dt;
+    f.age += dt;
+    if (f.age * speed > span * 2.6 + 16) {
+      f.active = false;
+      f.wait = 25 + Math.random() * 40;
+      return;
+    }
+    this.turn.setFromAxisAngle(Y, Math.atan2(f.dx, f.dz));
+    const bird = Math.max(0.8, span / 14);
+    for (let i = 0; i < f.size; i++) {
+      // A V: the leader in front, the others behind to either side.
+      const rank = Math.ceil(i / 2);
+      const side = i % 2 === 0 ? 1 : -1;
+      const back = rank * 0.9;
+      const across = rank * 0.75 * side;
+      const wobble = Math.sin(time * 1.3 + i * 2.1) * 0.12;
+      this.position.set(
+        f.x - f.dx * back + f.dz * across + wobble, 7.5 + Math.sin(time * 0.8 + i) * 0.25, f.z - f.dz * back - f.dx * across,
+      );
+      // Beat the wings a few times, then glide.
+      const beat = Math.sin(time * 11 + i * 0.7);
+      const gliding = Math.sin(time * 0.9 + i * 0.4) > 0.3;
+      this.scale.set(bird, (gliding ? 0.25 : beat * 1.4) * bird, bird);
+      this.matrix.compose(this.position, this.turn, this.scale);
+      this.mesh.setMatrixAt(i, this.matrix);
+    }
+    this.mesh.count = f.size;
+    this.mesh.visible = true;
+    this.mesh.instanceMatrix.needsUpdate = true;
+  }
+
+  /** Sends the flock away at once (weather effects were turned off). */
+  clear(): void {
+    this.flock.active = false;
+    this.mesh.visible = false;
+    this.mesh.count = 0;
+  }
+}
+
+const Y = new THREE.Vector3(0, 1, 0);

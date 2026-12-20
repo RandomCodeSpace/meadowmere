@@ -799,8 +799,12 @@ export const WEATHER: Record<WeatherKind, WeatherDef> = {
   storm: { kind: 'storm', name: 'Thunderstorm', emoji: '⛈️', rain: 1, cloud: 1, wind: 0.85 },
 };
 
-/** Weather comes in spells this long (game seconds); each spell has one kind of weather. */
-export const WEATHER_SPELL_SECONDS = 240;
+/**
+ * Weather comes in spells this long (game seconds); each spell has one kind of
+ * weather. Not a whole fraction of a day, so the changes come at a different
+ * hour each day.
+ */
+export const WEATHER_SPELL_SECONDS = 270;
 /** The last seconds of a spell, in which the sky turns into the next spell's weather (in the picture only). */
 export const WEATHER_BLEND_SECONDS = 50;
 /**

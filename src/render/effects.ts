@@ -35,7 +35,22 @@ uniform vec3 uShallow;
 uniform vec3 uDeep;
 uniform vec3 uFoam;
 uniform vec3 uSand;
+uniform vec3 uLight;
+uniform vec2 uRain;
 varying vec2 vTile;
+
+// Rain on the pond: rings spreading from where drops land, one possible drop per
+// cell of a small grid, each cell on its own beat. More cells land as it rains harder.
+float rainRings(vec2 p, float time, float salt) {
+  vec2 cell = floor(p);
+  float h = fract(sin(dot(cell + salt, vec2(127.1, 311.7))) * 43758.5453);
+  if (h > uRain.x) return 0.0;
+  vec2 at = vec2(fract(h * 17.31), fract(h * 41.07)) * 0.6 + 0.2;
+  float t = fract(time * 0.85 + h * 7.0);
+  float d = length(fract(p) - at);
+  return (1.0 - t) * smoothstep(0.05, 0.0, abs(d - t * 0.42));
+}
+
 void main() {
   vec4 field = texture2D(uField, (vTile + 0.5) / vec2(${FIELD_W}.0, ${FIELD_H}.0));
   float cover = field.r;
@@ -66,11 +81,15 @@ void main() {
   float band = smoothstep(0.30, 0.42, shore) * (1.0 - smoothstep(0.50 + lap * 0.22, 0.60 + lap * 0.22, shore));
   float rim = smoothstep(0.80, 0.93, shore);
   color = mix(color, uFoam, clamp(band * 0.55 + rim * 0.85, 0.0, 1.0));
+  if (uRain.x > 0.0) {
+    float rings = rainRings(p * 1.7, uRain.y, 0.0) + rainRings(p * 1.7 + 0.5, uRain.y + 0.37, 9.0);
+    color = mix(color, uFoam, clamp(rings, 0.0, 1.0) * 0.55);
+  }
 
   // Wet sand darkens just before the water starts.
   vec3 sand = uSand * (1.0 - 0.16 * smoothstep(0.36, 0.46, cover));
   float waterAlpha = inside * mix(0.80, 0.93, depth);
-  gl_FragColor = vec4(mix(sand, color, inside), max(waterAlpha, beach * 0.88 * (1.0 - inside)));
+  gl_FragColor = vec4(mix(sand, color, inside) * uLight, max(waterAlpha, beach * 0.88 * (1.0 - inside)));
   // On wild land the pond and its beach are muted like the ground around them.
   gl_FragColor.rgb = wildShade(gl_FragColor.rgb, vTile);
   #include <colorspace_fragment>
@@ -83,8 +102,10 @@ export class Water {
   private fieldData = new Uint8Array(FIELD_W * FIELD_H * 4);
   private field: THREE.DataTexture;
   private phase = new THREE.Vector4();
+  /** How hard it is raining on the ponds (0 to 1), and the rings' own clock. */
+  private rain = new THREE.Vector2();
 
-  constructor(scene: THREE.Scene, wild: WildLand) {
+  constructor(scene: THREE.Scene, wild: WildLand, light: THREE.Color) {
     this.field = new THREE.DataTexture(this.fieldData, FIELD_W, FIELD_H, THREE.RGBAFormat, THREE.UnsignedByteType);
     this.field.magFilter = this.field.minFilter = THREE.LinearFilter;
     this.field.wrapS = this.field.wrapT = THREE.ClampToEdgeWrapping;
@@ -98,6 +119,9 @@ export class Water {
         uDeep: { value: new THREE.Color(0x3b93cf) },
         uFoam: { value: new THREE.Color(0xf4fbff) },
         uSand: { value: new THREE.Color(0xe6d6a0) },
+        // The pond is not lit like the rest; it takes the light of the hour from this.
+        uLight: { value: light },
+        uRain: { value: this.rain },
         ...wild.uniforms,
       },
       transparent: true,
@@ -161,9 +185,10 @@ export class Water {
     this.mesh.visible = indices.length > 0;
   }
 
-  /** Moves the waves on. The phases wrap, so they stay exact however long the game runs. */
-  update(time: number): void {
+  /** Moves the waves on. The phases wrap, so they stay exact however long the game runs. `rain` from 0 to 1. */
+  update(time: number, rain: number): void {
     this.phase.set((time * 0.55) % TAU, (time * 0.4) % TAU, (time * 0.27) % TAU, (time * 1.1) % TAU);
+    this.rain.set(rain * 0.9, time % 1000);
   }
 }
 
@@ -209,11 +234,20 @@ export class Particles {
   private weight = new Float32Array(MAX_PARTICLES);
   /** How quickly the air slows a speck down (per second): 0 for solid bits, a few for dust. */
   private drag = new Float32Array(MAX_PARTICLES);
+  /** How much the wind carries it, from 0 (not at all) to 1 (a leaf). */
+  private carry = new Float32Array(MAX_PARTICLES);
+  /** How fast it tumbles over (turns per second, a leaf or a petal), or 0 for a round speck. */
+  private tumble = new Float32Array(MAX_PARTICLES);
+  /** The wind, along the map (tiles per second). */
+  private windX = 0;
+  private windZ = 0;
+  readonly material: THREE.MeshBasicMaterial;
   /** Camera rotation as a 3x3 matrix, so each speck can be written without any maths objects. */
   private facing = new Float32Array(9);
 
   constructor(scene: THREE.Scene, cameraQuaternion: THREE.Quaternion) {
     const material = new THREE.MeshBasicMaterial({ map: dotTexture(), transparent: true, depthWrite: false });
+    this.material = material;
     this.mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), material, MAX_PARTICLES);
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 15;
@@ -233,15 +267,26 @@ export class Particles {
     return this.alive;
   }
 
+  /** The wind that carries leaves and smoke, along the map in tiles per second. */
+  setWind(x: number, z: number): void {
+    this.windX = x;
+    this.windZ = z;
+  }
+
+  /**
+   * `carry`: how much the wind takes it along (0 to 1). `tumble`: turns per
+   * second for a flat thing (a leaf) that flips over as it falls, else 0.
+   */
   spawn(
     x: number, y: number, z: number, vx: number, vy: number, vz: number,
-    life: number, size: number, weight: number, drag: number, color: THREE.Color,
+    life: number, size: number, weight: number, drag: number, color: THREE.Color, carry = 0, tumble = 0,
   ): void {
     if (this.alive >= MAX_PARTICLES) return;
     const i = this.alive++;
     this.x[i] = x; this.y[i] = y; this.z[i] = z;
     this.vx[i] = vx; this.vy[i] = vy; this.vz[i] = vz;
     this.age[i] = 0; this.life[i] = life; this.size[i] = size; this.weight[i] = weight; this.drag[i] = drag;
+    this.carry[i] = carry; this.tumble[i] = tumble;
     const colors = this.mesh.instanceColor!.array as Float32Array;
     colors[i * 3] = color.r; colors[i * 3 + 1] = color.g; colors[i * 3 + 2] = color.b;
     this.colorDirty = true;
@@ -267,15 +312,22 @@ export class Particles {
           this.vx[i] = this.vx[last]!; this.vy[i] = this.vy[last]!; this.vz[i] = this.vz[last]!;
           this.age[i] = this.age[last]!; this.life[i] = this.life[last]!;
           this.size[i] = this.size[last]!; this.weight[i] = this.weight[last]!; this.drag[i] = this.drag[last]!;
+          this.carry[i] = this.carry[last]!; this.tumble[i] = this.tumble[last]!;
           colors[i * 3] = colors[last * 3]!; colors[i * 3 + 1] = colors[last * 3 + 1]!; colors[i * 3 + 2] = colors[last * 3 + 2]!;
           this.colorDirty = true;
         }
         continue;
       }
       this.vy[i]! -= GRAVITY * this.weight[i]! * dt;
-      // Light specks slow down in the air; heavy ones keep flying.
+      // Light specks slow down in the air; heavy ones keep flying. What the
+      // wind carries slows to the wind's speed instead, until it lands.
       const slow = Math.exp(-this.drag[i]! * dt);
-      this.vx[i]! *= slow; this.vy[i]! *= slow; this.vz[i]! *= slow;
+      const carry = this.y[i]! > 0.031 ? this.carry[i]! : 0;
+      const wx = this.windX * carry;
+      const wz = this.windZ * carry;
+      this.vx[i] = wx + (this.vx[i]! - wx) * slow;
+      this.vz[i] = wz + (this.vz[i]! - wz) * slow;
+      this.vy[i]! *= slow;
       this.x[i]! += this.vx[i]! * dt;
       this.y[i]! += this.vy[i]! * dt;
       this.z[i]! += this.vz[i]! * dt;
@@ -287,8 +339,11 @@ export class Particles {
       // Grow in quickly, then shrink away over the second half of the life.
       const t = this.age[i]! / this.life[i]!;
       const s = this.size[i]! * Math.min(1, t * 8) * (t < 0.5 ? 1 : 1 - (t - 0.5) * 2);
+      // A tumbling leaf shows its face, then its edge, as it turns over.
+      const spin = this.tumble[i]!;
+      const across = spin > 0 && this.y[i]! > 0.031 ? s * (0.25 + 0.75 * Math.abs(Math.sin(this.age[i]! * spin * Math.PI + i))) : s;
       const o = i * 16;
-      matrices[o] = f[0]! * s; matrices[o + 1] = f[1]! * s; matrices[o + 2] = f[2]! * s; matrices[o + 3] = 0;
+      matrices[o] = f[0]! * across; matrices[o + 1] = f[1]! * across; matrices[o + 2] = f[2]! * across; matrices[o + 3] = 0;
       matrices[o + 4] = f[3]! * s; matrices[o + 5] = f[4]! * s; matrices[o + 6] = f[5]! * s; matrices[o + 7] = 0;
       matrices[o + 8] = f[6]! * s; matrices[o + 9] = f[7]! * s; matrices[o + 10] = f[8]! * s; matrices[o + 11] = 0;
       matrices[o + 12] = this.x[i]!; matrices[o + 13] = this.y[i]!; matrices[o + 14] = this.z[i]!; matrices[o + 15] = 1;

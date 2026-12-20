@@ -231,7 +231,7 @@ body {
 #level {
   display: flex;
   align-items: center;
-  width: min(200px, 54cqw);
+  width: min(290px, 60cqw);
 }
 
 #level .bar {
@@ -250,6 +250,42 @@ body {
   line-height: 1;
   white-space: nowrap;
   text-shadow: 0 1px 0 var(--wood-dark), 0 0 3px rgba(40, 20, 0, 0.6);
+}
+
+/* The weather and the hour, beside the level bar; a tap tells the forecast. */
+#sky {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  height: 24px;
+  margin-left: 6px;
+  padding: 0 7px 0 4px;
+  border-radius: 12px;
+  background: var(--cream);
+  border: 2px solid var(--wood);
+  box-shadow: var(--shadow);
+  font-size: 12px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: auto;
+}
+
+/* A 44 px touch on a 24 px chip. */
+#sky::before {
+  content: '';
+  position: absolute;
+  inset: -10px -3px;
+}
+
+#sky .ico {
+  font-size: 14px;
+}
+
+#sky.night {
+  background: #dfe4f6;
 }
 
 #level-badge {

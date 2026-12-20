@@ -17,6 +17,8 @@
 //                keep fine steps (the game works in linear colour)
 //     then three index lists of v entries, pointing into the position, normal
 //     and colour tables
+//   A model's table entry may list `lit`: the colour-table entries of its window
+//   panes and lamp glass, which glow after dark (see LIT_COLORS).
 //   Every 16-bit list is stored as all its low bytes followed by all its high
 //   bytes, and an index is stored as (next unseen entry - index), so a vertex
 //   that brings a new value is 0 and one that reuses a recent value is small.
@@ -41,6 +43,18 @@ export const EXTRA_MODELS = [
   // The signpost on wild land that can be bought.
   'land_sign',
 ] as const;
+
+/**
+ * Material colours (sRGB, as the art scripts write them) of the window panes
+ * and lamp glass the art paints lit: the game makes them glow after dark.
+ */
+export const LIT_COLORS: readonly number[] = [
+  0xffde86, 0xffc35b, // window panes, front and side (art/build_buildings.py `window`)
+  0xffbd57, // the tavern's lit sign
+  0xffdc98, 0xffcf55, // the cottage's fanlight and round gable window
+  0xffce71, // the bakery's shop window
+  0xffdc76, 0xffd46b, // lamp post and lantern post glass
+];
 
 /** Parent models. The packer appends their moving parts from art/parts.json. */
 export function allModelKeys(): string[] {
@@ -99,6 +113,8 @@ export interface PackEntry {
   /** Bounding box the positions are spread across. */
   min: [number, number, number];
   max: [number, number, number];
+  /** Colour-table entries that glow after dark (window panes, lamp glass), if any. */
+  lit?: number[];
 }
 
 export interface PackedModel {
@@ -108,6 +124,8 @@ export interface PackedModel {
   normals: Float32Array;
   /** Linear RGB, as the shared material expects. */
   colors: Float32Array;
+  /** Per vertex, 1 where it glows after dark (see LIT_COLORS); null when nothing does. */
+  lit: Uint8Array | null;
 }
 
 let srgbToLinear: Float32Array | null = null;
@@ -174,6 +192,7 @@ export function decodePack(buffer: ArrayBuffer): PackedModel[] {
       || !isNonNegInt(e.v) || !isNonNegInt(e.p) || !isNonNegInt(e.n) || !isNonNegInt(e.c)
       || (e.part !== undefined && (!e.part || !isVec3(e.part.pivot) || !isVec3(e.part.axis) || !isVec3(e.part.offset)))
       || !isVec3(e.min) || !isVec3(e.max)
+      || (e.lit !== undefined && (!Array.isArray(e.lit) || !e.lit.every((i) => isNonNegInt(i) && i < e.c!)))
     ) {
       throw new Error('Model pack table entry is invalid');
     }
@@ -237,6 +256,12 @@ export function decodePack(buffer: ArrayBuffer): PackedModel[] {
     const positions = new Float32Array(entry.v * 3);
     const normals = new Float32Array(entry.v * 3);
     const colors = new Float32Array(entry.v * 3);
+    let litColor: Uint8Array | null = null;
+    if (entry.lit && entry.lit.length > 0) {
+      litColor = new Uint8Array(entry.c);
+      for (const i of entry.lit) litColor[i] = 1;
+    }
+    const lit = litColor ? new Uint8Array(entry.v) : null;
     for (let k = 0; k < entry.v; k++) {
       const o = k * 3;
       const a = pi[k]! * 3;
@@ -251,8 +276,9 @@ export function decodePack(buffer: ArrayBuffer): PackedModel[] {
       colors[o] = col[c]!;
       colors[o + 1] = col[c + 1]!;
       colors[o + 2] = col[c + 2]!;
+      if (lit) lit[k] = litColor![ci[k]!]!;
     }
-    models.push({ name: entry.name, part: entry.part, positions, normals, colors });
+    models.push({ name: entry.name, part: entry.part, positions, normals, colors, lit });
   }
   if (offset !== bytes.length) throw new Error('Model pack has unexpected bytes at the end');
   return models;
