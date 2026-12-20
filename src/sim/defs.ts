@@ -1521,7 +1521,7 @@ export type PerkFamily = 'fields' | 'pens' | 'works';
 export const PERK_FAMILY_INFO: Record<PerkFamily, { name: string; emoji: string; desc: string }> = {
   fields: { name: 'Fields', emoji: '🌾', desc: 'Every field.' },
   pens: { name: 'Pens & ponds', emoji: '🐔', desc: 'Chicken coops, sheep and cow pens, duck houses and fish ponds.' },
-  works: { name: 'Workplaces', emoji: '⛏️', desc: 'Berry bushes, foragers, beehives, fishing docks, the weaver, the quarry, the mine and the water mill.' },
+  works: { name: 'Workplaces', emoji: '⛏️', desc: 'Berry bushes, foragers, beehives, fishing docks, the weaver, the quarry, the mine, the water mill, woodcutters, stone yards and sawmills.' },
 };
 
 /** The family of each kind that makes something, by the kind it was first built as (see BASE_KIND). */
@@ -1530,6 +1530,7 @@ export const PERK_FAMILY: Partial<Record<BuildingKind, PerkFamily>> = {
   coop: 'pens', sheep_pen: 'pens', cow_pen: 'pens', duck_house: 'pens', fish_pond: 'pens',
   berry_bush: 'works', forager_hut: 'works', beehive: 'works', fishing_dock: 'works', basket_weaver: 'works',
   quarry: 'works', mine: 'works', water_mill: 'works',
+  woodcutter_lodge: 'works', stonecutter_yard: 'works', sawmill: 'works',
 };
 
 export type PerkKind = 'replant' | 'harvest' | 'herd' | 'haul' | 'soil' | 'fodder' | 'tools' | 'cart';
