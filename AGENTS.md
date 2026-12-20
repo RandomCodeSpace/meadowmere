@@ -83,6 +83,11 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   only there; the quarry's stone (a good) pays for `stone` costs. Caravans (`trade.ts`) come to a
   caravan stop with one big order. Kinds with no model yet are drawn from pieces of others
   (`STAND_INS` in `defs.ts`): remove an entry once its GLB and thumbnail are in `art/`.
+  The seasons (`SEASONS`, `SEASON_DAYS` in `defs.ts`) follow from the clock too (`seasonAt`, `yearPosition`
+  in `weather.ts`; the calendar while following the phone's clock): they shift the weather's odds and turn
+  rain to snow in winter. `seasons.ts` is what the season, the weather and the hour do to the farm: each
+  crop's pace (`CROP_SEASONS`) and each good's (`PRODUCE_BOOSTS`), applied once a game second by moving
+  `plantedAt` and `batchStart` (nothing new saved), and the plain words the weather chip and panels show.
   `water.ts` is life on the water: fish rise at places on every pond and the river (`activeFish`),
   from the seed and the clock alone, of a kind for the water, the hour and the weather (`FISH`);
   a tap catches one within `FISH_REACH` of a building with `fishing` (jetty, bridge, fishing dock,

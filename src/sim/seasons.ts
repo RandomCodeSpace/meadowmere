@@ -218,3 +218,32 @@ export function cropSeasonLine(kind: CropKind, season: Season): string {
   const now = cropSeason(kind, season) === 'best' ? ' In season now!' : cropSeason(kind, season) === 'slow' ? ' Slow this season.' : '';
   return `Grows ${pct(IN_SEASON_GROWTH)}% faster in ${best}${slow}.${now}`;
 }
+
+// ---- The slowest it can go ----------------------------------------------------------
+
+const ALL_WEATHER = Object.keys(WEATHER) as WeatherKind[];
+const ALL_PHASES = [...new Set(DAY_PHASES.map((p) => p.phase))];
+
+/** Every season, weather and part of the day together that can happen (no snow but in winter, no rain in it). */
+function* moments(): Generator<Moment> {
+  for (const season of Object.keys(SEASONS) as Season[]) {
+    for (const weather of ALL_WEATHER) {
+      if ((WEATHER[weather].snow > 0) !== SEASONS[season].snow && (WEATHER[weather].snow > 0 || WEATHER[weather].rain > 0)) continue;
+      for (const phase of ALL_PHASES) yield { season, weather, phase };
+    }
+  }
+}
+
+/** The slowest a crop can grow at any moment of the year, against its `growTime`. */
+export function slowestCropRate(kind: CropKind): number {
+  let min = Infinity;
+  for (const m of moments()) min = Math.min(min, cropRate(kind, m));
+  return min;
+}
+
+/** The slowest batches of a good can come at any moment of the year (0 when they rest at times). */
+export function slowestProduceRate(good: ProduceGood): number {
+  let min = Infinity;
+  for (const m of moments()) min = Math.min(min, produceRate(good, m));
+  return min;
+}

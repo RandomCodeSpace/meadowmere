@@ -4,6 +4,7 @@
 
 import { expect, type Page } from '@playwright/test';
 import { BUILDINGS, MAP_H, MAP_W, PLOT_SIZE, PLOTS_X, type BuildingKind } from '../../src/sim/defs';
+import { slowestProduceRate } from '../../src/sim/seasons';
 import { ringPriceFor, plotIndex, plotRect, regionAt } from '../../src/sim/state';
 import { openGame, pickBuilding, showAt, tapMap, test, type GameWindow } from './helpers';
 
@@ -196,7 +197,7 @@ test('buy a plot of the forest, build a forager\'s hut there from the Wilds tab,
   await expect(page.locator('#palette')).toBeHidden();
 
   // It makes mushrooms: wait for a batch, tap the hut, collect.
-  await page.evaluate((s) => ((window as GameWindow).meadowmere as unknown as Handle).advance(s), BUILDINGS.forager_hut.produce!.seconds + 1);
+  await page.evaluate((s) => ((window as GameWindow).meadowmere as unknown as Handle).advance(s), BUILDINGS.forager_hut.produce!.seconds / slowestProduceRate('mushrooms') + 1);
   const before = await page.evaluate(() => (window as GameWindow).meadowmere!.state.goods.mushrooms);
   // Forest trees right around the hut can stand between it and the camera,
   // and a tap picks what is nearest the finger: clear the hut's surroundings

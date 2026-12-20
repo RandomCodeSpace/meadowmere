@@ -1,4 +1,4 @@
-// Life in the air over the valley, drawn on top of the village: rain, the glow
+// Life in the air over the valley, drawn on top of the village: rain and snow, the glow
 // of lamps and lanterns after dark, fireflies, and flocks of birds passing
 // over. Each is one draw (none while it is not there), worked out from a few
 // numbers each frame with nothing made or thrown away per frame.
@@ -17,9 +17,12 @@ uniform vec3 uCentre;
 uniform vec4 uFall;      // wind along x, z (tiles per second), fall speed, height of the rain
 uniform vec2 uTime;      // seconds (wrapped), scale of the rain to the zoom
 uniform vec3 uRight;
+uniform float uSnow;     // 1 for snow: slow flakes that wander as they fall, not streaks
 varying float vFade;
+varying vec2 vShape;
 void main() {
   float scale = uTime.y;
+  vShape = vec2(position.x, position.y * 2.0 - 1.0);
   float size = 34.0 * scale;
   float height = uFall.w * scale;
   float fall = uFall.z * scale;
@@ -31,8 +34,10 @@ void main() {
   vec2 drift = uFall.xy * cycle;
   vec3 at = vec3(spot.x - drift.x * (0.5 - t), height * (1.0 - t), spot.y - drift.y * (0.5 - t));
   vec3 along = normalize(vec3(uFall.x, -uFall.z, uFall.y));
-  float streak = (0.45 + drop.w * 0.3) * scale;
-  vec3 p = at - along * streak * position.y + uRight * position.x * 0.034 * scale;
+  float streak = mix(0.45 + drop.w * 0.3, 0.07 + drop.w * 0.05, uSnow) * scale;
+  float width = mix(0.034, 0.07 + drop.w * 0.05, uSnow) * scale;
+  at += uRight * sin(t * 12.0 + drop.x * 40.0) * 0.35 * scale * uSnow;
+  vec3 p = at - along * streak * position.y + uRight * position.x * width;
   vFade = smoothstep(0.0, 0.08, t) * (1.0 - smoothstep(0.92, 1.0, t)) * (0.55 + 0.45 * drop.w);
   gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
 }`;
@@ -40,9 +45,13 @@ void main() {
 const RAIN_FRAGMENT = /* glsl */ `
 uniform vec3 uColor;
 uniform float uAlpha;
+uniform float uSnow;
 varying float vFade;
+varying vec2 vShape;
 void main() {
-  gl_FragColor = vec4(uColor, uAlpha * vFade);
+  // A flake is round and soft; a drop a streak.
+  float round = mix(1.0, 1.0 - smoothstep(0.55, 1.0, length(vShape)), uSnow);
+  gl_FragColor = vec4(uColor, uAlpha * vFade * round);
 }`;
 
 /**
@@ -59,6 +68,7 @@ export class Rain {
     uRight: { value: new THREE.Vector3() },
     uColor: { value: new THREE.Color(0xd6e4f2) },
     uAlpha: { value: 0.42 },
+    uSnow: { value: 0 },
   };
 
   constructor(scene: THREE.Scene, right: THREE.Vector3) {
@@ -85,11 +95,16 @@ export class Rain {
   }
 
   /**
-   * `amount` 0 to 1, the wind along the map (tiles per second), the point on
-   * the ground at the middle of the view and the zoom (tiles across), and the light.
+   * How hard it rains and snows, 0 to 1, the wind along the map (tiles per
+   * second), the point on the ground at the middle of the view and the zoom
+   * (tiles across), and the light. Snow is the same drops, falling slowly as
+   * flakes; whichever is heavier shows.
    */
-  update(amount: number, windX: number, windZ: number, x: number, z: number, span: number, time: number, light: THREE.Color): void {
-    const count = Math.round(MAX_DROPS * Math.min(1, amount));
+  update(
+    amount: number, snow: number, windX: number, windZ: number, x: number, z: number, span: number, time: number, light: THREE.Color,
+  ): void {
+    const snowing = snow > amount;
+    const count = Math.round(MAX_DROPS * Math.min(1, snowing ? snow * 0.8 : amount));
     this.mesh.count = count;
     this.mesh.visible = count > 0;
     if (count === 0) return;
@@ -97,10 +112,13 @@ export class Rain {
     const u = this.uniforms;
     // The view looks at the ground point; drops high up show over ground further back.
     u.uCentre.value.set(x - 2.5 * scale, 0, z - 2.5 * scale);
-    u.uFall.value.set(windX * 1.6, windZ * 1.6, 14, 9);
+    u.uSnow.value = snowing ? 1 : 0;
+    // Flakes drift down slowly and go with the wind more than rain does.
+    if (snowing) u.uFall.value.set(windX * 0.9, windZ * 0.9, 1.6, 9);
+    else u.uFall.value.set(windX * 1.6, windZ * 1.6, 14, 9);
     u.uTime.value.set(time % 600, scale);
-    u.uColor.value.setRGB(0.9, 0.94, 1).multiply(light);
-    u.uAlpha.value = 0.42 + 0.25 * amount;
+    u.uColor.value.setRGB(snowing ? 1 : 0.9, snowing ? 1 : 0.94, 1).multiply(light);
+    u.uAlpha.value = snowing ? 0.85 : 0.42 + 0.25 * amount;
   }
 }
 

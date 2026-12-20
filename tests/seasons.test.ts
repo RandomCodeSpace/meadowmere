@@ -10,6 +10,7 @@ import { QUESTS, checkQuests } from '../src/sim/quests';
 import { deserialize, serialize } from '../src/sim/save';
 import {
   boostLines, cropPaceNote, cropRate, cropSeason, cropTag, momentAt, producePaceNote, produceRate, seasonArrival,
+  slowestCropRate, slowestProduceRate,
 } from '../src/sim/seasons';
 import { fastForward, stepEconomy } from '../src/sim/sim';
 import {
@@ -240,6 +241,15 @@ describe('pens and workplaces through the seasons', () => {
         expect(Math.abs(b.rate - 1), `${good}: ${b.text}`).toBeLessThanOrEqual(1 / 3);
       }
     }
+  });
+
+  it('know the slowest each can go, for anyone waiting on a batch', () => {
+    // Hens: rain never falls in winter (it snows), so the two never slow them together.
+    expect(slowestProduceRate('eggs')).toBeCloseTo(0.8);
+    expect(slowestProduceRate('honey')).toBe(0);
+    expect(slowestProduceRate('stone')).toBe(1);
+    expect(slowestCropRate('wheat')).toBeCloseTo(OFF_SEASON_GROWTH * SNOW_GROWTH);
+    expect(slowestCropRate('carrot')).toBeCloseTo(SNOW_GROWTH);
   });
 
   it('slow a coop in a real village in the rain, and stop a beehive through the winter', () => {

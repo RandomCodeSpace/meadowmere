@@ -176,6 +176,10 @@ const WIND_SPEED = 2.2;
 const AMBIENT_CAP = MAX_PARTICLES * 0.4;
 /** Leaves and petals the wind blows off the trees. */
 const WIND_LEAF_COLORS = [0x6fae3e, 0x8cc752, 0xc9c24a, 0xe0a33a, 0xf6a6c1, 0xfff6e8];
+/** Autumn leaves, falling far more often (see sky.ts `autumn`). */
+const AUTUMN_LEAF_COLORS = [0xe0a33a, 0xd9702c, 0xc4472a, 0xe8c24a, 0xa8562a, 0xf0b040];
+/** Blossom on the spring wind. */
+const SPRING_PETAL_COLORS = [0xf6a6c1, 0xfff6e8, 0xf9c8d8, 0x8cc752];
 const RAIN_SPLASH_COLOR = 0xdfeaf4;
 
 /**
@@ -722,6 +726,8 @@ export class GameRenderer {
   private trees: Building[] = [];
   private roads: Building[] = [];
   private windLeafColors = WIND_LEAF_COLORS.map(srgb);
+  private autumnLeafColors = AUTUMN_LEAF_COLORS.map(srgb);
+  private springPetalColors = SPRING_PETAL_COLORS.map(srgb);
   private rainSplashColor = srgb(RAIN_SPLASH_COLOR);
   /** Fractions of a leaf, a splash and a puff of dust owed, carried from frame to frame. */
   private leafDue = 0;
@@ -2573,7 +2579,7 @@ export class GameRenderer {
     this.visibleWaterLife = this.boaters.update(time, dt, boatingWeather(state), swimmingWeather(state))
       + this.waterLights.update(time, dt, atmo.lights * (0.3 + 0.7 * atmo.night), lanternNight(state));
     this.wheelAngle = (this.wheelAngle + dt * 1.2) % (Math.PI * 2000);
-    this.rain.update(rain, windX, windZ, this.view.x, this.view.z, this.view.span, time, atmo.unlit);
+    this.rain.update(rain, fx ? sky.snow : 0, windX, windZ, this.view.x, this.view.z, this.view.span, time, atmo.unlit);
     this.layoutGlows(state);
     this.lampGlows.update(atmo.lights * (0.3 + 0.7 * atmo.night), time);
 
@@ -2602,16 +2608,20 @@ export class GameRenderer {
     this.birds.update(fx && atmo.fair > 0.5 && sky.wind < 0.75, dt, time, this.view.x, this.view.z, this.view.span, windX, windZ);
     if (!fx) return;
 
-    // Leaves and petals in the wind: a few always, many in a gust.
+    // Leaves and petals in the wind: a few always, many in a gust; leaves
+    // falling all through autumn, blossom in spring, bare branches in winter.
     const p = this.particles;
-    this.leafDue += dt * (0.5 + sky.wind * sky.wind * 14) * Math.min(1, this.trees.length / 20);
+    const season = 1 + atmo.autumn * 3 + atmo.spring * 0.4 - atmo.winter * 0.85;
+    this.leafDue += dt * (0.5 + sky.wind * sky.wind * 14) * season * Math.min(1, this.trees.length / 20);
     while (this.leafDue >= 1) {
       this.leafDue -= 1;
       if (p.count >= AMBIENT_CAP || this.trees.length === 0) continue;
       const tree = this.trees[Math.floor(Math.random() * this.trees.length)]!;
       if (!this.inView(tree.x, tree.y, 1)) continue;
       const gust = 0.5 + atmo.gustAt(tree.x, tree.y);
-      const color = this.windLeafColors[Math.floor(Math.random() * this.windLeafColors.length)]!;
+      const pick = Math.random();
+      const colors = pick < atmo.autumn ? this.autumnLeafColors : pick < atmo.autumn + atmo.spring * 0.7 ? this.springPetalColors : this.windLeafColors;
+      const color = colors[Math.floor(Math.random() * colors.length)]!;
       p.spawn(
         tree.x + 0.5 + (Math.random() - 0.5) * 0.8, 1.2 + Math.random() * 1.2, tree.y + 0.5 + (Math.random() - 0.5) * 0.8,
         windX * gust, 0.2, windZ * gust, 3.5 + Math.random() * 2.5, 0.09 + Math.random() * 0.05, 0.05, 1.2, color, gust, 0.6 + Math.random() * 1.2,

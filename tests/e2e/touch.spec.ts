@@ -9,6 +9,7 @@
 
 import { expect, type Locator, type Page } from '@playwright/test';
 import { BUILDINGS, CROPS, type CropKind } from '../../src/sim/defs';
+import { slowestCropRate } from '../../src/sim/seasons';
 import { at, expectCoins, findSpot, openGame, snapshot, tapMap, test, type GameWindow } from './helpers';
 
 test.use({ serviceWorkers: 'block' });
@@ -76,7 +77,7 @@ test('by touch: tap the toolbar, tap the map to lay a field, plant it, and tap i
   await expect(page.locator('#palette')).toBeHidden();
 
   // ---- Ripen, then a tap with no tool harvests ----
-  await page.evaluate((seconds) => (window as GameWindow).meadowmere!.advance(seconds), CROPS[crop].growTime + 1);
+  await page.evaluate((seconds) => (window as GameWindow).meadowmere!.advance(seconds), CROPS[crop].growTime / slowestCropRate(crop) + 1);
   const beforeHarvest = await snapshot(page);
   expect(beforeHarvest.time - at(beforeHarvest, spot.x, spot.y)!.plantedAt).toBeGreaterThanOrEqual(CROPS[crop].growTime);
   await tapMap(page, spot.centres[0]!);
