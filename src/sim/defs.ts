@@ -739,6 +739,45 @@ export const CATEGORIES: { id: Category; name: string; emoji: string; what: stri
   { id: 'wilds', name: 'Wilds', emoji: '⛏️', what: 'quarries, mines and foragers in the outer wilds' },
 ];
 
+/**
+ * What a building is for, which its roof shows by its colour: the tab of the
+ * build menu it is built from, and the town hall on its own.
+ */
+export type Family = Category | 'hall';
+
+/**
+ * The roof colour (sRGB) of each family that has roofs: the game paints every
+ * roof in it (unless the player turns colour-coded roofs off), and the build
+ * menu and a building's details show it as a swatch. Warm, soft colours that
+ * stay apart by lightness as well as hue, so they still tell apart at night,
+ * in autumn and winter light, and for players who see red and green alike
+ * (checked with simulated protanopia and deuteranopia: every pair at least
+ * 12 CIEDE2000 apart by day).
+ */
+export const FAMILY_COLORS: Partial<Record<Family, number>> = {
+  hall: 0x5e3a86, // royal plum, under the hall's gold
+  homes: 0xe0703f, // terracotta
+  farm: 0xebc04a, // wheat gold
+  services: 0x2a7048, // deep green: markets, taverns, school and chapel
+  animals: 0xf4b2c2, // rose
+  storage: 0x5c2c22, // dark oxblood
+  crafts: 0x4d82c4, // cornflower blue
+  water: 0x289894, // teal
+  wilds: 0x60666f, // slate grey
+};
+
+/** The family a building belongs to: its first kind's tab (every tier of a home is a home), or null for wild things. */
+export function familyOf(kind: BuildingKind): Family | null {
+  const base = BASE_KIND[kind];
+  if (base === 'townhall') return 'hall';
+  return BUILDINGS[base].category;
+}
+
+/** A family's name, as its tab names it. */
+export function familyName(family: Family): string {
+  return family === 'hall' ? 'Town hall' : CATEGORIES.find((c) => c.id === family)!.name;
+}
+
 export type CropKind = 'wheat' | 'carrot' | 'potato' | 'corn' | 'strawberry' | 'cabbage' | 'pumpkin' | 'sunflower';
 
 export interface CropDef {

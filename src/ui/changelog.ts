@@ -22,6 +22,7 @@ export const CHANGELOG: ChangeEntry[] = [
       '🏛️ Five eras from Hamlet to City, raised at the town hall; homes and shops change from timber to stone to brick.',
       '🎣 Water: fishing and a fish book, boats, a water mill, duck eggs, swimming and lantern nights.',
       '🗺️ A bigger world: hills, a river, a forest and a road around the valley, each with its own buildings.',
+      '🎨 Roofs are colour-coded by what a building is for, matching the build menu tabs. Settings can turn it off.',
       '☀️ Day and night, weather and wind.',
       '🧱 The build menu has eleven tabs: Homes, Farm, Town, Animals, Storage, Crafts, Garden, Paths, Decor, Water and Wilds. A tab not open yet says what opens it.',
       '👆 Tap anything in the world. With Build or Plant open, a tap on something ready collects it.',

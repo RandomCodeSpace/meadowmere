@@ -6,8 +6,10 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import parts from '../art/parts.json';
 import hudSource from '../src/ui/hud.ts?raw';
-import { allModelKeys, decodePack, eraModelKeys, isGzip, thumbnailKeys } from '../src/render/pack';
-import { FAR_MODELS } from '../src/sim/defs';
+import {
+  ERA_ROOF_COLORS, ROOF_COLORS, allModelKeys, decodePack, eraModelKeys, isGzip, modelKind, roofColorsFor, thumbnailKeys,
+} from '../src/render/pack';
+import { BUILDINGS, ERA_LOOKS, FAMILY_COLORS, FAR_MODELS, familyOf, type BuildingKind } from '../src/sim/defs';
 import {
   THUMB_SIZE, bakeGlb, buildModelPack, buildThumbnail, decodePng, encodePng, packedThumbnails, readModel,
 } from '../tools/assets.mjs';
@@ -133,6 +135,42 @@ describe('model pack', () => {
       const baked = bakeGlb(readModel(model.name)!)!;
       for (let v = 0; v < model.lit.length; v++) expect(model.lit[v], model.name).toBe(baked.lit[v]);
     }
+  });
+
+  it('marks the roofs to paint in family colours, in every look, and nothing else', () => {
+    const { bytes } = buildModelPack({ compress: false });
+    const models = decodePack(bytes.slice().buffer as ArrayBuffer);
+    const marked = new Map(models.map((m) => [m.name, m.roof ? m.roof.reduce((a, b) => a + b, 0) : 0]));
+    const names = new Set(models.map((m) => m.name));
+    expect(modelKind('cottage_2_stone')).toEqual({ kind: 'cottage_2', style: 'stone' });
+    expect(modelKind('bakery__door')).toBeNull();
+    expect(modelKind('tree_oak_2')).toBeNull();
+    for (const [kind, colors] of Object.entries(ROOF_COLORS) as [BuildingKind, readonly number[]][]) {
+      // Every kind with a roof to paint has a family colour to paint it.
+      const family = familyOf(kind);
+      expect(family && FAMILY_COLORS[family], kind).toBeTruthy();
+      for (const name of [kind, ...(ERA_LOOKS[kind] ?? []).map((style) => `${kind}_${style}`)]) {
+        if (!names.has(name)) continue;
+        expect(marked.get(name), name).toBeGreaterThan(30);
+      }
+      // Each colour listed is one the model's art really uses (no slip of a digit).
+      const baked = bakeGlb(readModel(kind)!, colors)!;
+      for (const color of colors) {
+        const one = bakeGlb(readModel(kind)!, [color])!;
+        expect(one.roof.some((v) => v === 1), `${kind} #${color.toString(16)}`).toBe(true);
+      }
+      expect(baked.roof.some((v) => v === 1), kind).toBe(true);
+    }
+    for (const style of Object.keys(ERA_ROOF_COLORS)) expect(['timber', 'stone', 'brick']).toContain(style);
+    // Nothing but buildings is marked, and a marked vertex is always one of its model's roof colours.
+    for (const model of models) {
+      if (!model.roof) continue;
+      expect(modelKind(model.name), model.name).not.toBeNull();
+      const baked = bakeGlb(readModel(model.name)!, roofColorsFor(model.name))!;
+      for (let v = 0; v < model.roof.length; v++) expect(model.roof[v], model.name).toBe(baked.roof[v]);
+    }
+    for (const key of ['tree_oak', 'field', 'road', 'bench', 'fence', 'citizen_body', 'bakery__door']) expect(marked.get(key) ?? 0, key).toBe(0);
+    expect(Object.keys(BUILDINGS)).toContain('cottage');
   });
 
   it('bakes each GLB exactly as GLTFLoader and the old bake did', async () => {

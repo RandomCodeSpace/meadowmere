@@ -2146,3 +2146,58 @@ a.link {
 .whatsnew h3 { margin: 6px 0 2px; font-size: 14px; }
 .whatsnew ul { margin: 0 0 8px; padding-left: 18px; }
 .whatsnew li { margin: 3px 0; line-height: 1.35; }
+
+/* Colour-coded roofs: the colour of a family's roofs (FAMILY_COLORS in
+   src/sim/defs.ts) under its tab, along the top of its cards and beside a
+   building's name, so the colour means the same everywhere. */
+#tabs .swatch {
+  position: absolute;
+  top: 0;
+  left: 10px;
+  right: 10px;
+  height: 4px;
+  border-radius: 0 0 3px 3px;
+  background: var(--family);
+}
+
+#tabs button.locked .swatch {
+  opacity: 0.45;
+}
+
+.card.family::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 12px;
+  right: 12px;
+  height: 5px;
+  border-radius: 0 0 4px 4px;
+  background: var(--family);
+}
+
+#panel h2[data-family]::after {
+  content: attr(data-family);
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 8px 1px 19px;
+  border-radius: 9px;
+  background: radial-gradient(circle at 10px 50%, var(--family) 4.5px, rgba(0, 0, 0, 0.18) 5px, transparent 5.5px), var(--cream-deep);
+  color: var(--ink-soft);
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 17px;
+  vertical-align: 2px;
+  white-space: nowrap;
+}
+
+@container stage (max-height: 540px) {
+  #tabs .swatch {
+    left: 8px;
+    right: 8px;
+    height: 3px;
+  }
+
+  .card.family::before {
+    height: 4px;
+  }
+}

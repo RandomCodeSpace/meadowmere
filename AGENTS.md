@@ -104,6 +104,12 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   mirrored in the water (one draw each, none while absent).
   Window panes and lamp glass glow after dark: the packer marks the colours in `LIT_COLORS`
   (`pack.ts`) and `models.ts` adds `LIT_MARK` to their red, which the shaders read and remove.
+  Roofs are colour-coded by what a building is for: the packer marks each kind's roof colours
+  (`ROOF_COLORS`, `ERA_ROOF_COLORS` in `pack.ts`) and `models.ts` paints them once at load in
+  the family's colour (`FAMILY_COLORS`, `familyOf` in `defs.ts`: the build-menu tab, the town
+  hall apart), keeping the art's shade; the menu tabs, cards and building panel show the same
+  colour. A new roofed kind lists its roof colours in `ROOF_COLORS`. Settings can keep the art's
+  colours (it reloads). The menu thumbnails keep the art's colours.
   `view.ts` how far the camera may zoom out and pan: never past the map's edge (with a menu open
   along the bottom, as much further down the map as the menu hides).
   `instances.ts` splits every model's instances into 12×12-tile chunks that three.js leaves out

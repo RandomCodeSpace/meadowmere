@@ -12,9 +12,11 @@ export interface BakedModel {
   colors: Float64Array;
   /** Per vertex, 1 where its material is one of LIT_COLORS (it glows after dark). */
   lit: Uint8Array;
+  /** Per vertex, 1 where its material is one of the roof colours it was baked with (see ROOF_COLORS). */
+  roof: Uint8Array;
 }
 
-export function bakeGlb(bytes: Uint8Array): BakedModel | null;
+export function bakeGlb(bytes: Uint8Array, roofColors?: readonly number[]): BakedModel | null;
 export function readModel(key: string): Uint8Array | null;
 export function packedThumbnails(military?: boolean): string[];
 export function buildModelPack(options?: { compress?: boolean; military?: boolean }): { bytes: Uint8Array; missing: string[]; count: number };
