@@ -354,6 +354,7 @@ def _bake_ao(me, ground):
         a = i * 2.39996323
         rays.append(Vector((math.sqrt(t)*math.cos(a), math.sqrt(t)*math.sin(a), math.sqrt(1-t))))
     layer = me.color_attributes.new(name="AO", type="FLOAT_COLOR", domain="POINT")
+    tint = me.attributes.get("Tint")
     for v in me.vertices:
         basis = v.normal.to_track_quat('Z', 'Y')
         origin = v.co + v.normal * .006
@@ -366,7 +367,11 @@ def _bake_ao(me, ground):
             if distance is not None:
                 blocked += max(0, 1 - distance / .32)
         value = max(.55, 1 - .83 * blocked / len(rays))
-        layer.data[v.index].color = (value, value, value, 1)
+        rgb = tint.data[v.index].vector if tint else None
+        if rgb is not None and rgb.length_squared:
+            layer.data[v.index].color = (*(value*rgb), 1)
+        else:
+            layer.data[v.index].color = (value, value, value, 1)
 
 
 def _preview_ao(me):
