@@ -844,16 +844,12 @@ class Game {
     if (under && !BUILDINGS[under.kind].onWater) return false;
     const fish = fishNear(this.state, gx, gy, 0.95);
     if (!fish) return false;
+    // Out of reach: the tap shows the water as usual, which says how to fish (see the pond bubble).
+    if (catchError(this.state, fish.place) === 'reach') return false;
     this.select(null);
     this.closeBubble();
     const x = fish.x + 0.5;
     const y = fish.y + 0.5;
-    if (catchError(this.state, fish.place) === 'reach') {
-      this.renderer.rippleBurst(x, y, true);
-      this.audio.play('splash');
-      this.hud.toast(`🎣 Fish from a jetty, a bridge, a fishing dock or a boathouse within ${FISH_REACH} tiles of the fish.`, 'info');
-      return true;
-    }
     const food = this.state.food;
     const result = catchFish(this.state, fish.place);
     if (!result) return false;
@@ -1189,7 +1185,9 @@ class Game {
             data: {
               kind: 'pond',
               title: regionAt(gx, gy) === 'river' ? `${REGION_INFO.river.emoji} River` : '💧 Pond',
-              lines: [pondLine(this.state, gx, gy)],
+              lines: fishNear(this.state, p.gx, p.gy, 0.95)
+                ? [`🎣 A fish! Catch it from a jetty, a bridge, a fishing dock or a boathouse within ${FISH_REACH} tiles.`]
+                : [pondLine(this.state, gx, gy)],
             },
           }, 4.0);
         } else {

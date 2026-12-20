@@ -7,7 +7,7 @@ import { QUESTS, currentQuest } from '../../src/sim/quests';
 import { activeFish, catchFish, fishingSpot, type Fish } from '../../src/sim/water';
 import { fastForward, recompute, stepEconomy } from '../../src/sim/sim';
 import {
-  buyPlot, centreOf, collectProduce, cropStage, goodsStored, harvestCrop, landError, landLevel, landPrice, newGame, onWildLand, plotRect,
+  buyPlot, centreOf, collectProduce, cropStage, goodsStored, harvestCrop, landError, landLevel, landPrice, newGame, onWildLand, plotOfTile, plotRect,
   regionAt,
   placeBuilding, plantCrop, plotsBought, plotsOwned, produceReady, removeBuilding, sellGoods,
   upgradeBuilding, upgradeError, upgradePrice,
@@ -1169,10 +1169,37 @@ function questBuildAction(ctx: ActionCtx): boolean {
           ctx.totalActions++;
           return true;
         }
+        // Something that must stand by the water, with the banks overgrown: clear a wild tree by the water, as a player would.
+        if (def.beside === 'water' && !def.region) {
+          const shore = ownedWaterNear(state, centroid(state, homes));
+          if (shore && clearOwnedWildNear(state, ctx.wildIds, shore) !== null) {
+            ctx.wildCleared++;
+            ctx.totalRemoved++;
+            ctx.totalActions++;
+            return true;
+          }
+        }
       }
     }
   }
   return false;
+}
+
+/** The owned water tile nearest a point, or null when the village owns no water. */
+function ownedWaterNear(state: GameState, at: { x: number; y: number }): { x: number; y: number } | null {
+  let best: { x: number; y: number } | null = null;
+  let bestD = Infinity;
+  for (let y = 0; y < MAP_H; y++) {
+    for (let x = 0; x < MAP_W; x++) {
+      if (!state.water[y * MAP_W + x] || !state.owned[plotOfTile(x, y)]) continue;
+      const d = (x + 0.5 - at.x) ** 2 + (y + 0.5 - at.y) ** 2;
+      if (d < bestD) {
+        bestD = d;
+        best = { x: x + 0.5, y: y + 0.5 };
+      }
+    }
+  }
+  return best;
 }
 
 function maxHarvestBonusCount(catalog: Catalog): number {

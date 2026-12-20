@@ -419,7 +419,9 @@ export function analyzeBuildings(catalog: Catalog): BuildingAnalysisRow[] {
   });
 
   // Check pure-decor domination (land decor only, so water bridges/jetties are compared separately).
-  const pureDecor = rows.filter((r) => r.category === 'decor' && r.beauty > 0 && !BUILDINGS[r.kind].onWater);
+  // Decor that also gives work or leisure on the water (a boathouse) is more than its beauty: left out.
+  const pureDecor = rows.filter((r) => r.category === 'decor' && r.beauty > 0 && !BUILDINGS[r.kind].onWater
+    && !BUILDINGS[r.kind].jobs && !BUILDINGS[r.kind].leisure);
   for (const r of pureDecor) {
     for (const o of pureDecor) {
       if (o.kind === r.kind || o.level > r.level) continue;

@@ -69,6 +69,12 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   only there; the quarry's stone (a good) pays for `stone` costs. Caravans (`trade.ts`) come to a
   caravan stop with one big order. Kinds with no model yet are drawn from pieces of others
   (`STAND_INS` in `defs.ts`): remove an entry once its GLB and thumbnail are in `art/`.
+  `water.ts` is life on the water: fish rise at places on every pond and the river (`activeFish`),
+  from the seed and the clock alone, of a kind for the water, the hour and the weather (`FISH`);
+  a tap catches one within `FISH_REACH` of a building with `fishing` (jetty, bridge, fishing dock,
+  boathouse) into the fish book (`state.waterside`, saved as `w`). Jetties (`leisure: 'swim'`) and
+  boathouses (`'boat'`) lift nearby homes on warm or fair days; lantern nights lift every home.
+  A batch can need an `input` from the storehouse (the water mill grinds wheat into flour).
 - `src/render/` — three.js only. Reads the game state, never changes it. `renderer.ts` draws the
   village; `effects.ts` the pond surface and particles; `ground.ts` grass colours, tufts and
   flowers; `animals.ts` the animals in their pens; `life.ts` the ducks, lily pads and reeds on the
@@ -78,6 +84,10 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   `sky.ts` the sun and moon, the colour of the hour, cloud shadows, wet ground, mist, lit windows and
   the wind in everything that sways, all as uniforms in the valley's materials (no extra passes);
   `outdoors.ts` rain streaks, lamp glows, fireflies and birds (one draw each, none while absent).
+  The water surface (`effects.ts`) is one mesh and one material for every pond and the river: the
+  current, foam at banks and posts, depth, and the sky, sun and moon it mirrors (`WaterLight` from
+  `sky.ts`). `waterlife.ts` draws fish shadows, boats, swimmers, floating lanterns and lights
+  mirrored in the water (one draw each, none while absent).
   Window panes and lamp glass glow after dark: the packer marks the colours in `LIT_COLORS`
   (`pack.ts`) and `models.ts` adds `LIT_MARK` to their red, which the shaders read and remove.
   `view.ts` how far the camera may zoom out and pan: never past the map's edge.
@@ -101,7 +111,7 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   ships 192 px copies of only the thumbnails the menus show. Nothing generated is committed, so it
   cannot fall behind the GLBs, and a machine without Blender builds the game from what is in `art/`.
 - `public/probe.html` — standalone page that measures the real frame rate on a phone.
-- `tests/sim.test.ts` — the rules. `tests/regions.test.ts` — the outer regions, caravans, the camera limits. `tests/boundaries.test.ts` — fence and wall pieces. `tests/pack.test.ts` — the model pack and thumbnails against
+- `tests/sim.test.ts` — the rules. `tests/regions.test.ts` — the outer regions, caravans, the camera limits. `tests/water.test.ts` — fish, the fish book, water buildings, leisure on the water. `tests/boundaries.test.ts` — fence and wall pieces. `tests/pack.test.ts` — the model pack and thumbnails against
   their sources in `art/`. `tests/e2e/` — the browser play tests.
 
 ## Rules for every agent, on every machine

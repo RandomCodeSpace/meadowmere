@@ -583,8 +583,8 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
     desc: 'Reeds and lily stems cut from the shallows, woven into baskets and mats. Must stand by water. Work for 2.',
   },
   boathouse: {
-    kind: 'boathouse', name: 'Boathouse', emoji: '🚣', w: 2, h: 2, cost: 420, level: 5,
-    category: 'decor', xp: 40, jobs: 2, beauty: 4, beautyRadius: 6, beside: 'water', fishing: true,
+    kind: 'boathouse', name: 'Boathouse', emoji: '🚣', w: 2, h: 2, cost: 450, level: 5,
+    category: 'decor', xp: 40, jobs: 2, beauty: 6, beautyRadius: 7, beside: 'water', fishing: true,
     leisure: 'boat', leisureRadius: 10,
     desc: 'Rowing boats for fair days: homes within 10 tiles are happier when the boats are out. Fish from its slip. Must stand by water.',
   },
