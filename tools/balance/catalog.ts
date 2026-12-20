@@ -2,9 +2,11 @@ import {
   BASE_GOODS_STORAGE, BASE_KIND, BASE_STORAGE, BEAUTY_TARGET, BUILDINGS, CROPS, CROP_ORDER, EAT_SECONDS,
   GOODS, LEAVE_HAPPINESS, LEVEL_XP, MAP_H, MAP_W, MAX_HARVEST_BONUS, MAX_LEVEL, MAX_OFFLINE_SECONDS,
   MOVE_IN_HAPPINESS, NEED_WEIGHTS, PLOT_COUNT, PLOT_SIZE, REFUND, START_COINS, START_FOOD, SURPLUS_PRICE, TAX_RATE,
-  type BuildingDef, type BuildingKind, type CropDef, type CropKind, type GoodDef,
+  IN_SEASON_GROWTH, OFF_SEASON_GROWTH,
+  type BuildingDef, type BuildingKind, type CropDef, type CropKind, type GoodDef, type Season,
 } from '../../src/sim/defs';
 import { isDecoration } from '../../src/sim/categories';
+import { cropSeason } from '../../src/sim/seasons';
 import { upgradePrice } from '../../src/sim/state';
 import type {
   BuildingAnalysisRow, BuildingVerdict, CropAnalysisRow, ProduceAnalysisRow, StrategyAggregate, UpgradeAnalysisRow,
@@ -207,25 +209,36 @@ export function pickBestCrop(
   coins: number,
   mode: CropSelectMode,
   forced?: CropKind,
+  /**
+   * The season now: a player who plans plants for it, so each crop counts
+   * at its pace in this season (see CROP_SEASONS). With
+   * `inSeasonOnly`, only crops that thrive in it are considered.
+   */
+  season?: Season,
+  inSeasonOnly = false,
 ): CropDef | null {
   if (forced) {
     const def = CROPS[forced];
     return def.level <= level && def.cost <= coins ? def : null;
   }
-  const affordable = unlockedCrops(catalog, level).filter((c) => c.cost <= coins);
+  const affordable = unlockedCrops(catalog, level).filter((c) => c.cost <= coins
+    && (!inSeasonOnly || (season !== undefined && cropSeason(c.kind, season) === 'best')));
   if (affordable.length === 0) return null;
 
   const score = (c: CropDef): number => {
+    const fit = season === undefined ? null : cropSeason(c.kind, season);
+    const pace = fit === 'best' ? IN_SEASON_GROWTH : fit === 'slow' ? OFF_SEASON_GROWTH : 1;
+    const grow = c.growTime / pace;
     const net = c.goods * c.price - c.cost;
     const surplus = net + c.food * SURPLUS_PRICE;
     switch (mode) {
-      case 'coins': return net / c.growTime;
-      case 'surplus': return surplus / c.growTime;
-      case 'food': return c.food / c.growTime;
-      case 'xp': return c.xp / c.growTime;
+      case 'coins': return net / grow;
+      case 'surplus': return surplus / grow;
+      case 'food': return c.food / grow;
+      case 'xp': return c.xp / grow;
       case 'harvest': return net;
       case 'surplus_harvest': return surplus;
-      case 'balanced': return (surplus / c.growTime) * 0.6 + (c.xp / c.growTime) * 3;
+      case 'balanced': return (surplus / grow) * 0.6 + (c.xp / grow) * 3;
     }
   };
   return affordable.reduce((best, cur) => (score(cur) > score(best) ? cur : best));

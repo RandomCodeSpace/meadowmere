@@ -644,7 +644,11 @@ class Game {
         return {
           kind: 'animal',
           title: `${info.emoji} ${info.label}`,
-          lines: [`Produces ${info.produceEmoji} ${info.produceName.toLowerCase()} (${reward}).`, `Next ready in ${formatTime(info.timeLeft)}.`],
+          lines: [
+            `Produces ${info.produceEmoji} ${info.produceName.toLowerCase()} (${reward}).`,
+            Number.isFinite(info.timeLeft) ? `Next ready in ${formatTime(info.timeLeft)}.` : 'Resting for now.',
+            ...(info.pace ? [info.pace] : []),
+          ],
           action: { label: `${BUILDINGS[pen.kind].name} details`, act: 'open' },
         };
       }
@@ -680,6 +684,7 @@ class Game {
             lines: [
               `${formatTime(info.timeLeft)} left · ${Math.round(info.progress * 100)}% grown`,
               `${info.irrigated ? `💧 Irrigated (+${Math.round(IRRIGATION_GROWTH * 100)}%) · ` : ''}Yields +${info.goods} ${info.emoji} +${info.food} 🍞`,
+              ...(info.pace ? [info.pace] : []),
             ],
           };
         }

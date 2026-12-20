@@ -60,8 +60,8 @@ export interface SaveData {
   quest: number;
   /** Id of the goal being worked on, or 'done'. Older saves have only `quest`. */
   q?: string;
-  /** `caravans` is missing in saves from before the outer regions. */
-  stats: Omit<Stats, 'caravans'> & { caravans?: number };
+  /** `caravans` is missing in saves from before the outer regions, `seasonal` from before the seasons. */
+  stats: Omit<Stats, 'caravans' | 'seasonal'> & { caravans?: number; seasonal?: number };
   /** Ids below this grew wild (see `GameState.wildBelow`). Missing in older saves. */
   wb?: number;
   /** Trees returning on cleared tiles: id, species index, tile, time felled. */
@@ -338,11 +338,11 @@ export function deserialize(data: unknown, strict = false): GameState | null {
   const owned = loadLand(d.land, { x: shiftX, y: shiftY, w: madeW, h: madeH });
   if (!owned) return null;
 
-  const stats: Stats = { planted: 0, harvested: 0, built: 0, upgraded: 0, collected: 0, filled: 0, traded: 0, caravans: 0 };
+  const stats: Stats = { planted: 0, harvested: 0, built: 0, upgraded: 0, collected: 0, filled: 0, traded: 0, caravans: 0, seasonal: 0 };
   if (d.stats !== undefined) {
     if (typeof d.stats !== 'object' || d.stats === null || Array.isArray(d.stats)) return null;
     const rawStats = d.stats as Partial<Record<keyof Stats, unknown>>;
-    for (const key of ['planted', 'harvested', 'built', 'upgraded', 'collected', 'filled', 'traded', 'caravans'] as const) {
+    for (const key of ['planted', 'harvested', 'built', 'upgraded', 'collected', 'filled', 'traded', 'caravans', 'seasonal'] as const) {
       const val = optionalInt(rawStats[key], 0, 0, MAX_SAVE_VALUE);
       if (val === null) return null;
       stats[key] = val;

@@ -7,6 +7,7 @@ import {
   animalInfo, cropInfo, decorInfo, isClearableNature, isDecorOrPath, natureInfo, petInfo, petName, pondLine,
   villagerAgeGroup, villagerInfo, villagerName,
 } from '../src/sim/inspect';
+import { momentAt, produceRate } from '../src/sim/seasons';
 import { recompute } from '../src/sim/sim';
 import {
   TOWNHALL_X, TOWNHALL_Y, emptyState, insertBuilding, placeBuilding, plantCrop, refundOf, removeBuilding, tileIndex,
@@ -115,12 +116,12 @@ describe('inspect helpers', () => {
     const start = animalInfo(state, coop)!;
     expect(start.ready).toBe(false);
     expect(start.produceName).toBe('Eggs');
-    expect(start.timeLeft).toBeCloseTo(BUILDINGS.coop.produce!.seconds, 4);
+    expect(start.timeLeft).toBeCloseTo(BUILDINGS.coop.produce!.seconds / produceRate('eggs', momentAt(state)), 4);
 
     state.time += 30;
     const mid = animalInfo(state, coop)!;
     expect(mid.ready).toBe(false);
-    expect(mid.timeLeft).toBeCloseTo(BUILDINGS.coop.produce!.seconds - 30, 4);
+    expect(mid.timeLeft).toBeCloseTo((BUILDINGS.coop.produce!.seconds - 30) / produceRate('eggs', momentAt(state)), 4);
 
     state.time += BUILDINGS.coop.produce!.seconds;
     const ready = animalInfo(state, coop)!;

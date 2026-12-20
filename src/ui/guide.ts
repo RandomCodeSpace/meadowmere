@@ -9,10 +9,11 @@
 
 import {
   BUILDINGS, CATEGORIES, CROPS, ERAS, GOOD_INFO, GOODS, LANTERN_LEVEL, MAP_H, MAP_W, MOVE_IN_HAPPINESS, PLOT_COUNT, REGION_INFO,
-  type BuildingKind, type CropKind, type GoodKind, type Region,
+  SEASONS, type BuildingKind, type CropKind, type GoodKind, type Region,
 } from '../sim/defs';
 import { eraNeeds } from '../sim/eras';
 import { QUESTS, currentQuest, isEraGoal, regionsOwned } from '../sim/quests';
+import { cropSeason, cropsIn, listWords } from '../sim/seasons';
 import {
   WAGON_H, WAGON_W, anyOrderFillable, buyError, canFill, caravanHere, caravanStop, cartSpot, makes, merchantHere, merchantOffer,
   valueOf,
@@ -22,6 +23,7 @@ import {
   tileOwned, townHall, upgradeError,
   type Building, type GameState, landLevel, landPrice,
 } from '../sim/state';
+import { seasonAt } from '../sim/weather';
 import { formatTime, hasMaterials, materialCost, materialSource, type SheetKind, type Tool } from './hud';
 import { stage, type StageRect } from './stage';
 
@@ -214,6 +216,17 @@ function harvestFlow(state: GameState, ctx: GuideContext): GuideStep | null {
   if (ripe) return gatherFlow(ctx, ripe, 'harvest', 'Tap to harvest', 'Tap Harvest');
   if (state.buildings.some((b) => b.crop)) return null;
   return sowFlow(state, ctx);
+}
+
+/** Harvesting a crop in its season: a ripe one if there is one, else sowing the dearest one in season the player can. */
+function seasonFlow(state: GameState, ctx: GuideContext): GuideStep | null {
+  const season = seasonAt(state);
+  const inSeason = (b: Building): boolean => !!b.crop && cropSeason(b.crop.kind, season) === 'best';
+  const ripe = nearest(state, (b) => b.kind === 'field' && inSeason(b) && cropStage(state, b) === 3);
+  if (ripe) return gatherFlow(ctx, ripe, 'harvest', 'Tap to harvest', 'Tap Harvest');
+  if (state.buildings.some(inSeason)) return null;
+  const want = cropsIn(season, 'best').filter((k) => CROPS[k].level <= state.level && CROPS[k].cost <= state.coins).pop();
+  return want ? sowFlow(state, ctx, want) : null;
 }
 
 // ---- Trading, land and the merchant ---------------------------------------------
@@ -419,6 +432,9 @@ export function guideStep(state: GameState, ctx: GuideContext): GuideStep | null
     case 'harvest10':
     case 'harvest60':
       return harvestFlow(state, ctx);
+    case 'harvest_season':
+    case 'harvest_season10':
+      return seasonFlow(state, ctx);
     case 'fields4': {
       const growing = state.buildings.filter((b) => b.crop).length;
       if (growing >= 4) return null;
@@ -534,6 +550,14 @@ function eraWaiting(state: GameState): string {
 export function goalWaiting(state: GameState): string {
   const id = currentQuest(state)?.quest.id ?? '';
   if (isEraGoal(state)) return eraWaiting(state);
+  if (id === 'harvest_season' || id === 'harvest_season10') {
+    const season = SEASONS[seasonAt(state)];
+    const best = cropsIn(season.kind, 'best').filter((k) => CROPS[k].level <= state.level);
+    const names = listWords(best.map((k) => `${CROPS[k].emoji} ${CROPS[k].name.toLowerCase()}`));
+    return best.length
+      ? `${season.emoji} It is ${season.name.toLowerCase()}: ${names} thrive now. Plant them and harvest them before the season turns.`
+      : `${season.emoji} Nothing you can grow yet thrives in ${season.name.toLowerCase()}. Each crop's card in Plant says when it is in season.`;
+  }
   if (id.startsWith('harvest') || id === 'plant' || id === 'fields4') {
     if (state.buildings.some((b) => b.crop)) return '🌾 Your crops are growing. Harvest them when they turn golden.';
     return '🌱 Build a field, then plant seeds in it.';

@@ -5,7 +5,8 @@
 // nothing about a fish is saved but which showings were caught.
 
 import {
-  BUILDINGS, DAY_SECONDS, FISH, FISH_CYCLE, FISH_ORDER, FISH_PLACES_MAX, FISH_PLACES_MIN, FISH_REACH, FISH_STAY,
+  BUILDINGS, DAY_SECONDS, FISH, FISH_BITE_TWILIGHT, FISH_BITE_WET, FISH_CYCLE, FISH_ORDER, FISH_PLACES_MAX, FISH_PLACES_MIN,
+  FISH_REACH, FISH_STAY, RARE_FISH_TWILIGHT, RARE_FISH_WET,
   FISH_TILES, LANTERN_HAPPINESS, LANTERN_LEVEL, LANTERN_NIGHT_SHARE, MAP_H, MAP_W, BOAT_HAPPINESS, SWIM_HAPPINESS,
   WEATHER, type FishKind, type WeatherKind, type DayPhase,
 } from './defs';
@@ -100,18 +101,37 @@ function bites(kind: FishKind, river: boolean, phase: DayPhase, weather: Weather
   return true;
 }
 
+const twilight = (phase: DayPhase): boolean => phase === 'dawn' || phase === 'dusk';
+const wet = (weather: WeatherKind): boolean => WEATHER[weather].rain > 0;
+
+/**
+ * How long a fish shows once it rises, in seconds: longer in wet weather and
+ * at dawn and dusk, when the fish are biting (never a whole FISH_CYCLE).
+ */
+export function fishStay(phase: DayPhase, weather: WeatherKind): number {
+  const stay = FISH_STAY * (wet(weather) ? FISH_BITE_WET : 1) * (twilight(phase) ? FISH_BITE_TWILIGHT : 1);
+  return Math.min(FISH_CYCLE - 2, stay);
+}
+
+/** How often a kind is the fish against the others: rare ones turn up more in the rain and at dawn and dusk. */
+function fishWeight(kind: FishKind, phase: DayPhase, weather: WeatherKind): number {
+  const def = FISH[kind];
+  if (!def.rare) return def.weight;
+  return def.weight * (wet(weather) ? RARE_FISH_WET : 1) * (twilight(phase) ? RARE_FISH_TWILIGHT : 1);
+}
+
 /** A kind for this water and moment, picked by `roll` (0 to 1) by weight among those that bite. */
 export function pickFish(river: boolean, phase: DayPhase, weather: WeatherKind, roll: number): FishKind {
   let total = 0;
   for (let i = 0; i < FISH_ORDER.length; i++) {
     const kind = FISH_ORDER[i]!;
-    if (bites(kind, river, phase, weather)) total += FISH[kind].weight;
+    if (bites(kind, river, phase, weather)) total += fishWeight(kind, phase, weather);
   }
   let left = roll * total;
   for (let i = 0; i < FISH_ORDER.length; i++) {
     const kind = FISH_ORDER[i]!;
     if (!bites(kind, river, phase, weather)) continue;
-    left -= FISH[kind].weight;
+    left -= fishWeight(kind, phase, weather);
     if (left < 0) return kind;
   }
   // The minnow bites everywhere, always.
@@ -129,17 +149,22 @@ function fishOf(state: GameState, body: WaterBody, k: number, out: Fish): boolea
   const clock = state.time + shift;
   const showing = Math.floor(clock / FISH_CYCLE);
   const age = clock - showing * FISH_CYCLE;
-  if (age >= FISH_STAY) return false;
+  // Longest showing first, so the weather is looked up only for a place that may show a fish.
+  if (age >= FISH_CYCLE - 2) return false;
   if (state.waterside.taken.get(place) === showing) return false;
   const tile = body.tiles[Math.floor(hash2(place, showing, seed + 931) * body.tiles.length)]!;
   // Never under a bridge or a jetty.
   if (state.grid[tile] !== 0) return false;
-  // The kind is the one for the moment it rose, so it stays the same fish while it shows.
+  // How long it shows and what kind it is follow the moment it rose, so it stays the same fish while it shows.
   const rose = state.time - age;
   then.seed = seed;
   then.time = rose;
   then.localClock = state.localClock === null ? null : state.localClock - age / DAY_SECONDS;
-  const kind = pickFish(body.river, dayPhase(timeOfDay(then)), weatherAt(then), hash2(place, showing, seed + 937));
+  const phase = dayPhase(timeOfDay(then));
+  const weather = weatherAt(then);
+  const stay = fishStay(phase, weather);
+  if (age >= stay) return false;
+  const kind = pickFish(body.river, phase, weather, hash2(place, showing, seed + 937));
   out.place = place;
   out.showing = showing;
   out.x = tile % MAP_W;
@@ -147,7 +172,7 @@ function fishOf(state: GameState, body: WaterBody, k: number, out: Fish): boolea
   out.kind = kind;
   out.river = body.river;
   out.age = age;
-  out.left = FISH_STAY - age;
+  out.left = stay - age;
   return true;
 }
 

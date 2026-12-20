@@ -11,6 +11,7 @@ import {
   type BuildingKind, type CropKind, type FishKind, type GoodKind, type NeedKind, type ProduceDef, type Region,
 } from './defs';
 import { eraNeedsMet, eraOfHall, regionEra } from './eras';
+import { ripenedInSeason } from './seasons';
 
 export interface Crop {
   kind: CropKind;
@@ -158,6 +159,8 @@ export interface Stats {
   traded: number;
   /** Caravan orders filled. */
   caravans: number;
+  /** Crops the player harvested in their best season (see CROP_SEASONS). */
+  seasonal: number;
 }
 
 /** Life on the water that the village remembers (see src/sim/water.ts). */
@@ -473,7 +476,7 @@ export function emptyState(seed: number, waterVersion = 1): GameState {
     merchant: { nextAt: 0, leavesAt: 0, want: null, wantLeft: 0, wantPrice: 0, sold: false },
     caravan: { nextAt: 0, leavesAt: 0, order: null },
     happiness: 50, quest: 0, goalsPaid: [],
-    stats: { planted: 0, harvested: 0, built: 0, upgraded: 0, collected: 0, filled: 0, traded: 0, caravans: 0 },
+    stats: { planted: 0, harvested: 0, built: 0, upgraded: 0, collected: 0, filled: 0, traded: 0, caravans: 0, seasonal: 0 },
     events: [], coinFrac: 0, needsTimer: 0, places: [], wildBelow: 0, sites: [], regrowth: [],
     // A blank map owns all its land; `newGame` keeps only the middle.
     owned: new Uint8Array(PLOT_COUNT).fill(1),
@@ -1272,8 +1275,11 @@ function takeHarvest(state: GameState, b: Building): HarvestResult {
 export function harvestCrop(state: GameState, id: number): HarvestResult | null {
   const b = state.byId.get(id);
   if (!b || !b.crop || cropStage(state, b) !== 3) return null;
+  // When it ripened: its planting time has moved with its pace (see seasons.ts), so exactly this.
+  const ripeAt = b.crop.plantedAt + CROPS[b.crop.kind].growTime;
   const result = takeHarvest(state, b);
   state.stats.harvested++;
+  if (ripenedInSeason(state, result.crop, ripeAt)) state.stats.seasonal++;
   addXp(state, result.xp);
   return result;
 }

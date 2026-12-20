@@ -1181,7 +1181,7 @@ export const DAY_PHASES: readonly { phase: DayPhase; from: number; name: string 
 export const SUNRISE = 0.25;
 export const SUNSET = 0.76;
 
-export type WeatherKind = 'clear' | 'cloudy' | 'mist' | 'drizzle' | 'rain' | 'storm';
+export type WeatherKind = 'clear' | 'cloudy' | 'mist' | 'drizzle' | 'rain' | 'storm' | 'snow';
 
 export interface WeatherDef {
   kind: WeatherKind;
@@ -1193,15 +1193,18 @@ export interface WeatherDef {
   cloud: number;
   /** How hard the wind blows before each spell's own gusts, from 0 (calm) to 1. */
   wind: number;
+  /** How hard it snows, from 0 to 1 (only in winter, which turns rain to snow). */
+  snow: number;
 }
 
 export const WEATHER: Record<WeatherKind, WeatherDef> = {
-  clear: { kind: 'clear', name: 'Clear', emoji: '☀️', rain: 0, cloud: 0.12, wind: 0.3 },
-  cloudy: { kind: 'cloudy', name: 'Cloudy', emoji: '⛅', rain: 0, cloud: 0.6, wind: 0.42 },
-  mist: { kind: 'mist', name: 'Misty', emoji: '🌫️', rain: 0, cloud: 0.4, wind: 0.08 },
-  drizzle: { kind: 'drizzle', name: 'Light rain', emoji: '🌦️', rain: 0.35, cloud: 0.72, wind: 0.36 },
-  rain: { kind: 'rain', name: 'Rain', emoji: '🌧️', rain: 0.75, cloud: 0.88, wind: 0.55 },
-  storm: { kind: 'storm', name: 'Thunderstorm', emoji: '⛈️', rain: 1, cloud: 1, wind: 0.85 },
+  clear: { kind: 'clear', name: 'Clear', emoji: '☀️', rain: 0, cloud: 0.12, wind: 0.3, snow: 0 },
+  cloudy: { kind: 'cloudy', name: 'Cloudy', emoji: '⛅', rain: 0, cloud: 0.6, wind: 0.42, snow: 0 },
+  mist: { kind: 'mist', name: 'Misty', emoji: '🌫️', rain: 0, cloud: 0.4, wind: 0.08, snow: 0 },
+  drizzle: { kind: 'drizzle', name: 'Light rain', emoji: '🌦️', rain: 0.35, cloud: 0.72, wind: 0.36, snow: 0 },
+  rain: { kind: 'rain', name: 'Rain', emoji: '🌧️', rain: 0.75, cloud: 0.88, wind: 0.55, snow: 0 },
+  storm: { kind: 'storm', name: 'Thunderstorm', emoji: '⛈️', rain: 1, cloud: 1, wind: 0.85, snow: 0 },
+  snow: { kind: 'snow', name: 'Snow', emoji: '🌨️', rain: 0, cloud: 0.8, wind: 0.2, snow: 0.8 },
 };
 
 /**
@@ -1214,16 +1217,15 @@ export const WEATHER_SPELL_SECONDS = 270;
 export const WEATHER_BLEND_SECONDS = 50;
 /**
  * A spell's weather comes from a smooth "wetness" between 0 and 1 that drifts
- * from spell to spell (see src/sim/weather.ts): below the first number it is
- * clear, below the second cloudy, below the third light rain, else rain.
+ * from spell to spell (see src/sim/weather.ts), plus the season's `wet`: below
+ * the first number it is clear, below the second cloudy, below the third light
+ * rain, else rain (in winter, anything above the second is snow).
  */
 export const WEATHER_WETNESS = [0.5, 0.68, 0.8] as const;
 /** Above this wetness, after a spell that was at least cloudy, rain may be a thunderstorm instead... */
 export const STORM_WETNESS = 0.9;
 /** ...this share of the time. */
 export const STORM_SHARE = 0.5;
-/** Share of days that start with mist, on a dry morning. */
-export const MIST_CHANCE = 0.4;
 /** Mist lies from dawn until this time of the morning. */
 export const MIST_UNTIL = 0.36;
 /** Each spell's wind is its weather's, give or take half of this. */
@@ -1241,6 +1243,124 @@ export const WATER_VERSION = 2;
 /** Seconds a villager takes to dig one canal tile, and the most villagers who dig at once. */
 export const CANAL_DIG_SECONDS = 8;
 export const CANAL_MAX_WORKERS = 4;
+// ---- Seasons (see src/sim/seasons.ts) ---------------------------------------------
+
+export type Season = 'spring' | 'summer' | 'autumn' | 'winter';
+/** The year's order. A new village starts on the first day of spring. */
+export const SEASON_ORDER: readonly Season[] = ['spring', 'summer', 'autumn', 'winter'];
+/**
+ * Game days in each season, while the game keeps its own clock: an hour of
+ * play a season, a year in four. Following the phone's clock, the seasons
+ * follow its calendar instead (spring from March, as north of the equator).
+ */
+export const SEASON_DAYS = 3;
+/** The last share of a season over which the land's colours turn into the next one's (in the picture only). */
+export const SEASON_BLEND = 0.2;
+
+export interface SeasonDef {
+  kind: Season;
+  name: string;
+  emoji: string;
+  /** Added to every spell's wetness (see WEATHER_WETNESS): wet springs and autumns, dry summers. */
+  wet: number;
+  /** Share of days that start with mist, on a dry morning. */
+  mist: number;
+  /** Rain falls as snow. */
+  snow: boolean;
+  /** Said when the season comes, after which crops thrive in it. */
+  arrive: string;
+}
+
+export const SEASONS: Record<Season, SeasonDef> = {
+  spring: { kind: 'spring', name: 'Spring', emoji: '🌸', wet: 0.06, mist: 0.45, snow: false, arrive: 'Blossom on the trees and showers on the way.' },
+  summer: { kind: 'summer', name: 'Summer', emoji: '🌞', wet: -0.12, mist: 0.15, snow: false, arrive: 'Long, warm days and clear skies.' },
+  autumn: { kind: 'autumn', name: 'Autumn', emoji: '🍂', wet: 0.08, mist: 0.55, snow: false, arrive: 'Golden leaves, misty mornings and mushrooms in the woods.' },
+  winter: { kind: 'winter', name: 'Winter', emoji: '❄️', wet: 0.04, mist: 0.6, snow: true, arrive: 'Frost on the fields and snow on the way. Wrap up warm.' },
+};
+
+/**
+ * Each crop's season: in `best` it grows IN_SEASON_GROWTH times as fast; in `slow` it grows at
+ * OFF_SEASON_GROWTH. Hardy crops have no slow season. Every season has a crop
+ * that thrives in it from level 2.
+ */
+export const CROP_SEASONS: Record<CropKind, { best: readonly Season[]; slow: readonly Season[] }> = {
+  wheat: { best: ['summer'], slow: ['winter'] },
+  carrot: { best: ['spring'], slow: [] },
+  potato: { best: ['autumn', 'winter'], slow: [] },
+  strawberry: { best: ['spring'], slow: ['autumn', 'winter'] },
+  corn: { best: ['summer'], slow: ['winter'] },
+  cabbage: { best: ['autumn', 'winter'], slow: ['summer'] },
+  sunflower: { best: ['summer'], slow: ['winter'] },
+  pumpkin: { best: ['autumn'], slow: ['winter', 'spring'] },
+};
+export const IN_SEASON_GROWTH = 1.15;
+export const OFF_SEASON_GROWTH = 0.8;
+/** Snow lying on the fields slows every crop to this pace (it does not water them as rain does). */
+export const SNOW_GROWTH = 0.6;
+
+/**
+ * A change in how fast a pen or workplace makes its batch: while every
+ * condition given holds (any of the seasons, any of the weathers, any of the
+ * parts of the day), batches come `rate` times as fast (1.2 a fifth faster,
+ * 0.8 a fifth slower, 0 not at all). Several that hold together multiply.
+ */
+export interface Boost {
+  seasons?: readonly Season[];
+  weather?: readonly WeatherKind[];
+  phases?: readonly DayPhase[];
+  rate: number;
+  /** In plain words, for the weather chip, e.g. "hens lay less". */
+  text: string;
+}
+
+const WET: readonly WeatherKind[] = ['drizzle', 'rain', 'storm'];
+const MORNING: readonly DayPhase[] = ['dawn', 'sunrise'];
+
+/**
+ * Boosts by the good made. Kept gentle: what the player cannot plan for (the
+ * weather, the hour) moves things a little; the seasons, which they can, more.
+ * The quarry, the mine, the weaver and the mill work the same in all weathers.
+ */
+export const PRODUCE_BOOSTS: Partial<Record<ProduceGood, readonly Boost[]>> = {
+  eggs: [
+    { weather: WET, rate: 0.8, text: 'hens lay less' },
+    { seasons: ['winter'], rate: 0.85, text: 'hens lay less' },
+    { seasons: ['spring'], weather: ['clear'], phases: MORNING, rate: 1.4, text: 'hens lay more on a clear spring morning' },
+  ],
+  duck_eggs: [{ weather: WET, rate: 1.15, text: 'ducks love it' }],
+  wool: [{ seasons: ['winter'], rate: 1.3, text: 'sheep grow thick wool' }],
+  milk: [{ seasons: ['spring', 'autumn'], weather: ['clear', 'cloudy'], rate: 1.15, text: 'cows give more milk on mild days' }],
+  fish: [
+    { weather: WET, rate: 1.25, text: 'fish are biting' },
+    { phases: ['dawn', 'dusk'], rate: 1.2, text: 'fish are biting' },
+  ],
+  berries: [
+    { seasons: ['summer'], rate: 1.3, text: 'berries ripen fast' },
+    { seasons: ['autumn'], rate: 1.2, text: 'brambles heavy with berries' },
+    { seasons: ['winter'], rate: 0.5, text: 'few berries' },
+  ],
+  mushrooms: [
+    { seasons: ['autumn'], rate: 1.4, text: 'mushrooms everywhere' },
+    { weather: WET, rate: 1.25, text: 'mushrooms spring up' },
+    { seasons: ['summer'], rate: 0.85, text: 'mushrooms are scarce' },
+  ],
+  honey: [
+    { seasons: ['summer'], rate: 1.4, text: 'bees busy among the flowers' },
+    { seasons: ['spring'], rate: 1.1, text: 'bees waking up' },
+    { seasons: ['winter'], rate: 0, text: 'bees rest in the hive' },
+  ],
+};
+
+/**
+ * Fishing from a jetty or a dock: in wet weather and at dawn and dusk the fish
+ * rise more often (FISH_STAY is longer by this share) and the rare ones turn
+ * up this many times as often.
+ */
+export const FISH_BITE_WET = 1.3;
+export const FISH_BITE_TWILIGHT = 1.2;
+export const RARE_FISH_WET = 1.6;
+export const RARE_FISH_TWILIGHT = 1.5;
+
 /** Clear skies while the sun is up lift every home's happiness by this many points. */
 export const SUNNY_HAPPINESS = 4;
 /** At night a villager waking at home goes out only this share of the time. */
@@ -1308,8 +1428,8 @@ export const FISH: Record<FishKind, FishDef> = {
     food: 4, goods: 0, coins: 90, xp: 20, note: 'Rare. A clear golden hour on a pond.',
   },
   moonfin: {
-    kind: 'moonfin', name: 'Moonfin', emoji: '🌙', water: 'any', phases: ['night'], weather: ['clear'], weight: 1, rare: true,
-    food: 4, goods: 0, coins: 110, xp: 25, note: 'Rare. Only on a clear night.',
+    kind: 'moonfin', name: 'Moonfin', emoji: '🌙', water: 'any', phases: ['dusk', 'night'], weather: ['clear'], weight: 1, rare: true,
+    food: 4, goods: 0, coins: 110, xp: 25, note: 'Rare. A clear dusk or a clear night.',
   },
   stormrunner: {
     kind: 'stormrunner', name: 'Stormrunner', emoji: '⚡', water: 'river', phases: null, weather: ['rain', 'storm'], weight: 1, rare: true,
