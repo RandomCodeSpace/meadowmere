@@ -138,6 +138,8 @@
   "mil_standard_bearer__standard": {"pivot": [0, 0, 0], "axis": [1, 0, 0], "offset": [0.197, 0.221, 0.075]},
   "mine__lantern": {"pivot": [0, 0, 0], "axis": [0, 0, 1], "offset": [0.727, 1.012, 0.59]},
   "quarry__crane": {"pivot": [0, 0, 0], "axis": [0, 1, 0], "offset": [-0.575, 1.62, -0.535]},
+  "sawmill__saw": {"pivot": [0, 0, 0], "axis": [0, 0, 1], "offset": [0, 0.448, 0.463]},
+  "sawmill_far__saw": {"pivot": [0, 0, 0], "axis": [0, 0, 1], "offset": [0, 0.448, 0.463]},
   "school__bell": {"pivot": [0, 0, 0], "axis": [1, 0, 0], "offset": [0, 2.075, 0.853]},
   "school__door": {"pivot": [0, 0, 0], "axis": [0, 1, 0], "offset": [-0.243, 0.205, 0.916]},
   "school_brick__bell": {"pivot": [0, 0, 0], "axis": [1, 0, 0], "offset": [0, 2.075, 0.853]},

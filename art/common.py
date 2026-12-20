@@ -12,6 +12,14 @@ Conventions (the game depends on these, do not change them):
     y in [-h/2, h/2] (eaves may overhang by at most OVERHANG).
   * The camera looks from (+X, -Y, +Z). The front of a building (door) faces -Y,
     so the -Y face and the +X face are the two walls the player sees.
+  * Workers use an adult citizen_body and citizen_head at the same origin.
+    Sleeves belong to the body, hands to the head. Put tool_axe, tool_pickaxe
+    or tool_saw at the +X hand (.127, -.02, .146), i.e. (.127, .146, .02)
+    in glTF. Rotate around local X at the grip (negative lifts the blade),
+    or slide the saw along the facing direction. The tool origin is the
+    grip, so its blade can extend below local zero. Attach carry_logs,
+    carry_stone or wheelbarrow at the body origin. Apply the same world
+    translation, facing and scale to the entire assembly.
   * Materials: plain Principled BSDF base colours only. No textures, no nodes
     beyond the default. Any number of materials per model is fine.
   * Output: art/models/<name>.glb, art/thumbs/<name>.png (256 px),

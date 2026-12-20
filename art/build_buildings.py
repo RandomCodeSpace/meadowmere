@@ -3478,3 +3478,198 @@ def water_mill():
 
 
 generate("water_mill",water_mill,2,2600)
+
+
+# Forestry and stoneworking. The exposed end grain faces the camera.
+def sawlog(x,y,z,r,length,side=False,far=False):
+    rot = (0,90,0) if side else (90,0,0)
+    n = 5 if far else 8
+    log = cyl(r,length,(x,y,z),"trunk",n,rot)
+    log.data.materials.append(c.mat("#F4C279"))
+    for face in log.data.polygons:
+        if abs(face.normal.z) > .9:
+            face.material_index = 1
+    if not far:
+        end = (x+length/2,y,z) if side else (x,y-length/2,z)
+        ring = [(.57*r*math.cos(i*math.tau/7),.57*r*math.sin(i*math.tau/7),.004) for i in range(7)]
+        disc = c.mesh(ring,[tuple(range(7))],"#D88D45",end)
+        disc.rotation_euler = log.rotation_euler
+
+
+def timber_store(far):
+    for x in (-.32,.32):
+        box((.093,.86,.086),(x,0,.043),dark)
+    for i in range(3):
+        for j in range(4-i):
+            sawlog(.018*((i+j)%3-1),.207*(j-(3-i)/2),.185+i*.18,.105,.843,True,far)
+    if not far:
+        for x in (-.279,.279):
+            for s in (-1,1):
+                beam((x,s*.486,.086),(x,s*.16,.648),.036,"#F5CC7A")
+            box((.036,.336,.036),(x,0,.648),"#F5CC7A")
+
+
+def woodcutter_lodge(far):
+    x,y = -.226,.271
+    box((1.234,1.108,.14),(x,y,.07),slate)
+    box((1.133,1.024,.788),(x,y,.519),"trunk")
+    c.gable_roof(1.173,1.047,.523,(x,y,.9),"plaster_warm","y")
+    if far:
+        c.gable_roof(1.51,1.37,.661,(x,y,.868),"#288577","y")
+    else:
+        for i in range(6):
+            z = .2+i*.128
+            sawlog(x,-.24,z,.077,1.304,True)
+            for u in (x-.552,x+.552):
+                sawlog(u,y,z+.024,.075,1.238)
+        tiles(x,y,.844,.706,1.31,.579,5,6,["#125957","#329582","#237C70","#5CAE86"])
+        for s in (-1,1):
+            beam((x,-.412,1.49),(x+s*.755,-.412,.855),.079,"#F3A84E")
+        box((1.24,.118,.096),(x,-.339,.921),dark)
+        # A slice of oak above the lintel, with an evergreen brand.
+        cyl(.164,.058,(x,-.29,1.109),wood,10,(90,0,0))
+        cyl(.137,.06,(x,-.296,1.109),"#FFDD91",10,(90,0,0))
+        prism([(x-.095,1.054),(x+.095,1.054),(x,1.225)],-.33,.024,"pine")
+        box((.034,.034,.07),(x,-.331,1.044),dark)
+    chimney(-.627,.495,1.033,1.581)
+    box((.476,.24,.117),(x-.22,-.421,.0585),stone)
+    arch(x-.22,-.32,.11,.408,.714,dark,.074)
+    arch(x-.22,-.356,.117,.326,.658,"#C37839")
+    if far:
+        box((.303,.081,.316),(x+.237,-.301,.558),"#FFDE86")
+    else:
+        for z in (.21,.618):
+            box((.159,.032,.043),(x-.31,-.381,z),"metal_dark")
+        ball(.039,(x-.122,-.391,.395),gold)
+        window(x+.237,-.315,.56,.293,.317)
+        window(.394,.54,.629,.265,.28,True,"pine_light")
+        shrub(-.827,-.506,.141)
+    for i in range(3):
+        for j in range(4-i):
+            sawlog(.675,.157+.183*j+.09*i,.094+i*.156,.093,.481,True,far)
+    # Chopping block and embedded axe.
+    cone(.209,.164,.301,(.58,-.634,.151),"trunk",8)
+    cyl(.144,.012,(.58,-.634,.303),"#FFD083",8)
+    beam((.54,-.632,.391),(.959,-.578,.69),.05,light)
+    prism([(.524,.298),(.695,.298),(.577,.476),(.503,.424)],-.632,.078,"metal_dark")
+    if not far:
+        prism([(.522,.296),(.697,.296),(.671,.336),(.518,.336)],-.632,.082,"#C5D9D9")
+        for u in (-.177,.137):
+            for s in (-1,1):
+                beam((u,-.721+s*.158,.021),(u,-.721-s*.104,.366),.047,dark)
+        sawlog(-.036,-.721,.381,.091,.617,True)
+
+
+def work_lamp(x,y,z,far):
+    cone(.083,.1,.176,(x,y,z),"#FFDC76",4,(0,0,45))
+    cone(.134,.039,.089,(x,y,z+.123),"metal_dark",4,(0,0,45))
+    if not far:
+        cyl(.094,.039,(x,y,z-.094),"metal_dark",8)
+        ball(.033,(x,y,z+.181),gold)
+
+
+def sawmill(far):
+    # Open trusses leave the cutting bed visible under the eaves.
+    for x in (-.778,.778):
+        for y in (.018,.785):
+            box((.124,.129,1.089),(x,y,.545),dark)
+            if not far:
+                box((.197,.197,.215),(x,y,.108),stone)
+                beam((x,y,.689),(.61*x,y,1.06),.076,light)
+        box((.119,1.109,.122),(x,.402,1.051),wood)
+        if not far:
+            beam((x,.402,1.427),(x,.402,1.06),.084,dark)
+            for s in (-1,1):
+                beam((x,.402+s*.56,1.061),(x,.402,1.476),.088,light)
+    if far:
+        c.gable_roof(1.991,1.272,.488,(0,.402,1.089),"roof_red")
+    else:
+        before = set(parts())
+        tiles(-.402,0,1.058,.574,1.88,.407,4,9,ROOFS["brick"])
+        turn(set(parts())-before,-math.pi/2)
+    box((1.879,.11,.108),(0,-.019,1.028),dark)
+    work_lamp(.778,-.128,.811,far)
+    box((1.49,.427,.113),(-.166,-.358,.382),wood)
+    for x in (-.771,.394):
+        box((.125,.372,.335),(x,-.358,.168),dark)
+    sawlog(-.542,-.397,.54,.103,.737,True,far)
+    box((.532,.223,.072),(.32,-.321,.476),light)
+    with moving("saw",(0,-.463,.448),FRONT):
+        n = 8 if far else 14
+        rim = []
+        for i in range(n):
+            a = math.tau*i/n
+            for da,r in ((0,.262),(.197,.219)):
+                rim.append((r*math.cos(a+da),.448+r*math.sin(a+da)))
+        prism(rim,-.463,.043,"#D7E7EB")
+        if not far:
+            cyl(.16,.057,(0,-.463,.448),"metal",12,(90,0,0))
+            cyl(.061,.083,(0,-.463,.448),gold,8,(90,0,0))
+    for y,n in ((-.802,3),(.409,6)):
+        if far:
+            box((1.183,.267,.073*n),(-.064,y,.037*n),light)
+        else:
+            for i in range(n):
+                box((1.158+.048*(i%3),.261,.068),(-.064,y,.034+.076*i),
+                    "#F7BA69" if i%2 else "#DF8C40")
+            for x in (-.475,.319):
+                box((.048,.276,.077*n),(x,y,.039*n),"metal_dark")
+    if not far:
+        barrel(.784,-.489,.144)
+
+
+def stonecutter_yard(far):
+    # Blue slate lean-to and masonry back wall.
+    box((1.788,.183,.922),(0,.794,.461),"#908C84")
+    for x in (-.797,.797):
+        box((.173,.182,.868),(x,.114,.434),stone)
+        if not far:
+            for z in (.1,.758):
+                box((.219,.223,.149),(x,.114,z),pale)
+            beam((x,.121,.811),(x,.801,1.063),.1,dark)
+    box((1.936,.113,.113),(0,.114,.839),dark)
+    box((1.963,1.026,.118),(0,.441,.975),"#354E70",(19,0,0))
+    if not far:
+        for i in range(9):
+            box((.207,1.042,.039),((i-4)*.216,.42,1.053),
+                ROOFS["stone"][1+i%3],(19,0,0))
+        box((2.01,.091,.099),(0,.916,1.207),light)
+        window(-.28,.697,.562,.423,.362)
+    work_lamp(-.795,-.109,.596,far)
+    # Squared stock, staggered along the east wall.
+    for i in range(3):
+        for j in range(3-i):
+            block = box((.449,.343,.19),(.654,-.758+j*.366+i*.182,.096+.195*i),
+                        ("#ABB5C5","#DFDFCF","#C2C8CC")[(i+j)%3])
+            if not far:
+                c.bevel(block,.049)
+    for x in (-.46,.17):
+        box((.115,.376,.323),(x,-.069,.162),dark)
+    box((.885,.473,.102),(-.143,-.069,.369),wood)
+    box((.393,.297,.178),(-.217,-.073,.51),pale)
+    if not far:
+        for i in range(3):
+            x = -.555+i*.134
+            beam((x,-.216,.425),(x+.105,-.235,.699),.033,"metal_dark")
+            beam((x+.081,-.231,.627),(x+.133,-.24,.761),.059,"roof_red")
+        beam((.131,-.269,.445),(.161,-.012,.445),.042,light)
+        box((.172,.09,.102),(.161,-.012,.473),"metal_dark")
+    # Rubble cart.
+    box((.621,.351,.17),(-.49,-.693,.284),"#BB7035")
+    for y in (-.883,-.503):
+        cyl(.174,.069,(-.49,y,.174),dark,10,(90,0,0))
+        if not far:
+            box((.641,.04,.072),(-.49,y,.357),light)
+            cyl(.128,.077,(-.49,y,.174),light,10,(90,0,0))
+            cyl(.056,.111,(-.49,y,.174),"metal_dark",8,(90,0,0))
+            beam((-.284,y,.237),(.273,y,.11),.05,dark)
+    for i in range(3 if far else 7):
+        ball(.117,(-.701+.19*(i%3),-.778+.143*((i//3)%2),.371+.112*(i//6)),
+             (slate,stone,pale)[i%3])
+
+
+for key,build in (("woodcutter_lodge",woodcutter_lodge),("sawmill",sawmill),
+                  ("stonecutter_yard",stonecutter_yard),("timber_store",timber_store)):
+    size = 1 if key == "timber_store" else 2
+    generate(key,lambda: build(False),size,2000)
+    generate(key+"_far",lambda: build(True),size,600)

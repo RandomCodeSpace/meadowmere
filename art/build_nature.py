@@ -296,7 +296,7 @@ def leaf(base, a, reach, rise, width, color, arch=0):
     return blade
 
 
-def rock(style=1, far=False):
+def rock(style=1, far=False, chipped=False):
     parts = []
     if style == 2:
         stones = [(-.101, .086, .279, .782, "#827F73"), (.201, .147, .229, .532, "stone"),
@@ -327,6 +327,8 @@ def rock(style=1, far=False):
                 if p.index in (15, 17, 18, 19, 21, 28):
                     p.material_index = 1
         parts.append(stone)
+        if chipped and len(parts) == 2:
+            return parts
     if style == 3:
         for x, y, r in ((-.164, -.365, .087), (.018, -.38, .114), (.384, -.125, .079)):
             parts.append(c.sphere(r, (x, y, r*.56), "stone_light", scale=(1, .84, .56)))
@@ -1208,7 +1210,183 @@ def floating_lantern():
     return parts
 
 
+def cut_end(r, loc, rot=(0, 0, 0)):
+    parts = []
+    for i, (scale, color) in enumerate(((.89, "#FFD48C"), (.64, "#C28044"), (.51, "#F2AC61"), (.19, "#CF8345"))):
+        ring = [(r*scale*cos(j*tau/9), r*scale*sin(j*tau/9), .002*(i+1)) for j in range(9)]
+        disc = c.mesh(ring, [tuple(range(9))], color, loc)
+        disc.rotation_euler = rot
+        parts.append(disc)
+    return parts
+
+
+def stump(r=.153, h=.233, bark="#925937"):
+    parts = [c.cone(r*1.47, r, h*.55, (0, 0, h*.275), bark, 9),
+             c.cylinder(r, h*.48, (0, 0, h*.76), bark, 9)]
+    parts.extend(cut_end(r, (0, 0, h)))
+    for i in range(5):
+        a = i*tau/5+.28
+        root = c.cone(r*.46, r*.11, r*1.36, (r*1.34*cos(a), r*1.34*sin(a), r*.51),
+                      bark, 5, (0, -48, math.degrees(a)))
+        root.location.z = -min((root.rotation_euler.to_matrix() @ v.co).z for v in root.data.vertices)
+        parts.append(root)
+    if bark == "#F5EDD6":
+        for i in range(4):
+            a = (i-2)*.69
+            parts.append(c.box((.075, .014, .018), (r*sin(a), -r*cos(a), h*(.63+.21*(i%2))),
+                               "#503F39", (0, 0, math.degrees(a))))
+    for i in range(4):
+        parts.append(leaf((-r, -r, 0), 2.1+i*.92, .121, .091+.033*i, .067, "leaf" if i%2 else "leaf_light"))
+    return parts
+
+
+def felled_log():
+    log = facets(c.cylinder(.142, .91, (0, 0, .142), "#925937", 10, (0, 90, 0)), "#754427", 3)
+    parts = [log, *cut_end(.142, (.455, 0, .142), (0, math.pi/2, 0)),
+             *cut_end(.142, (-.455, 0, .142), (0, -math.pi/2, 0))]
+    for x, a in ((-.232, 39), (.145, -63)):
+        parts.append(c.cone(.069, .041, .15, (x, -.158*sin(math.radians(a)), .142+.158*cos(math.radians(a))),
+                            "#895032", 7, (a, 0, 0)))
+    return parts
+
+
+def sapling():
+    parts = trunk(.543, .046, .042)
+    colors = ("#286841", "#B0E949")
+    for s in (-1, 1):
+        parts.append(c.cone(.022, .013, .23, (s*.074, 0, .353), "trunk", 5, (0, 46*s, 0)))
+        parts.append(clump(s*.145, 0, .455+s*.032, .139, .132, colors, .49, 6))
+    parts.append(clump(.014, 0, .609, .18, .202, colors, .58, 7))
+    parts.append(sprig(parts[-1], .52))
+    return parts
+
+
+def rubble():
+    parts = []
+    for i in range(9):
+        a = i*2.4
+        r = .188-.013*i
+        parts.append(c.sphere(r, (.043*i*cos(a), .043*i*sin(a), r*.64),
+                              ("#8896A4", "stone_light", "stone_dark")[i%3], scale=(1, .81, .64)))
+    return parts
+
+
+def chipped(style):
+    import bmesh
+    # Slice through the actual outcrop, leaving an angular, fresh fracture.
+    parts = rock(style, chipped=True)
+    for i, stone in enumerate(parts[:2]):
+        bm = bmesh.new()
+        bm.from_mesh(stone.data)
+        height = ((.24, .161), (.36, .287), (.154, .185))[style-1][i]
+        slope = .22-.35*i
+        result = bmesh.ops.bisect_plane(bm, geom=bm.verts[:]+bm.edges[:]+bm.faces[:],
+                                        plane_co=(0, 0, height), plane_no=(slope, -.29, 1), clear_outer=True)
+        edges = [e for e in result["geom_cut"] if isinstance(e, bmesh.types.BMEdge)]
+        stone.data.materials.append(c.mat("#D9E2E5" if style == 3 else "#E8DCC4"))
+        for face in bmesh.ops.triangle_fill(bm, edges=edges)["geom"]:
+            if isinstance(face, bmesh.types.BMFace):
+                face.normal_update()
+                if face.normal.z < 0:
+                    face.normal_flip()
+                face.material_index = len(stone.data.materials)-1
+        bm.to_mesh(stone.data)
+        bm.free()
+        if i == 0:
+            # A fork in the freshly split face follows its cutting plane.
+            crack = [(-.139, -.056), (.021, -.013), (-.04, .023), (.097, .086),
+                     (-.004, .025), (.055, -.017), (.112, -.107), (.024, -.031)]
+            verts = [(x, y, height+.003-slope*x+.29*y) for x, y in crack]
+            parts.append(c.mesh(verts, [(0, 7, 1), (1, 7, 5, 4, 2), (2, 4, 3), (7, 6, 5)],
+                                "stone_dark", stone.location))
+    for i in range(5):
+        r = .105-.011*i
+        parts.append(c.cone(r, r*.58, r*1.1, (-.246+.142*i, -.29-.078*(i%2), r*.55),
+                            ("stone_light", "#95A1AC", "stone_dark")[i%3], 5))
+    return parts
+
+
+def tool(kind):
+    # Cross sections in the YZ plane. The hand is at the local origin.
+    def blade(points, width, color):
+        n = len(points)
+        verts = [(x, y, z) for x in (-width/2, width/2) for y, z in points]
+        faces = [tuple(reversed(range(n))), tuple(range(n, 2*n))]
+        for i in range(n):
+            j = (i+1)%n
+            faces.append((i, j, j+n, i+n))
+        return c.mesh(verts, faces, color)
+
+    if kind == "saw":
+        teeth = [(-.37, .011)]
+        for i in range(4):
+            teeth.extend([(-.345+i*.073, -.027), (-.307+i*.073, -.006)])
+        return [blade(teeth+[(-.053, .073), (-.37, .047)], .017, "#CAD9DE"),
+                c.box((.046, .115, .086), (0, -.012, .015), "roof_red", (14, 0, 0))]
+    parts = [c.box((.032, .413, .033), (0, -.151, 0), "#C8863F")]
+    if kind == "axe":
+        parts.append(blade([(-.397, -.094), (-.242, -.094), (-.291, .052), (-.355, .052)],
+                           .054, "metal_dark"))
+        parts.append(blade([(-.403, -.114), (-.235, -.114), (-.242, -.094), (-.397, -.094)],
+                           .055, "#D9EBED"))
+    else:
+        parts.append(blade([(-.292, -.169), (-.243, -.199), (-.281, -.101), (-.29, .042),
+                            (-.247, .183), (-.309, .119), (-.353, .031), (-.351, -.061)],
+                           .045, "metal_dark"))
+        parts.append(c.box((.054, .079, .069), (0, -.319, 0), "metal"))
+    return parts
+
+
+def carry_logs():
+    parts = []
+    for x, z in ((.157, .28), (.242, .28), (.199, .354)):
+        log = c.cylinder(.046, .475+x*.2, (x, .032, z), "trunk", 7, (90, 0, 0))
+        log.data.materials.append(c.mat("#FFD382"))
+        for face in log.data.polygons:
+            if abs(face.normal.z) > .9:
+                face.material_index = 1
+        parts.append(log)
+    for y in (-.108, .165):
+        parts.append(c.cylinder(.101, .026, (.2, y, .304), "roof_thatch", 6, (90, 0, 0)))
+    return parts
+
+
+def carry_stone():
+    parts = [c.bevel(c.box((.272, .149, .137), (0, -.172, .175), "#BBC3C7"), .092)]
+    for s in (-1, 1):
+        parts.append(c.box((.043, .205, .041), (s*.108, -.139, .119), "wood"))
+        parts.append(c.box((.023, .158, .148), (s*.082, -.172, .175), "wood_dark"))
+    return parts
+
+
+def wheelbarrow():
+    parts = [c.cone(.154, .211, .115, (0, -.336, .178), "roof_orange", 4, (0, 0, 45)),
+             c.cylinder(.092, .057, (0, -.503, .092), "hair_dark", 8, (0, 90, 0)),
+             c.cylinder(.042, .067, (0, -.503, .092), "wood_light", 5, (0, 90, 0))]
+    for s in (-1, 1):
+        parts.append(c.box((.029, .551, .035), (s*.09, -.245, .127), "wood_dark", (8, 0, -s*9)))
+    for i in range(3):
+        parts.append(c.cone(.103, .053, .105, ((i-1)*.078, -.296-.095*(i%2), .248),
+                            ("stone", "#96A4B4", "stone_light")[i], 4))
+    return parts
+
+
 MODELS = {
+    "tree_stump": (stump, 300),
+    "tree_stump_pine": (lambda: stump(.124, .192, "#78432C"), 300),
+    "tree_stump_birch": (lambda: stump(.103, .281, "#F5EDD6"), 300),
+    "felled_log": (felled_log, 160),
+    "sapling": (sapling, 220),
+    "rock_chipped": (lambda: chipped(1), 220),
+    "rock_chipped_2": (lambda: chipped(2), 220),
+    "rock_chipped_3": (lambda: chipped(3), 220),
+    "rubble": (rubble, 180),
+    "tool_axe": (lambda: tool("axe"), 59),
+    "tool_pickaxe": (lambda: tool("pickaxe"), 59),
+    "tool_saw": (lambda: tool("saw"), 59),
+    "carry_logs": (carry_logs, 119),
+    "carry_stone": (carry_stone, 119),
+    "wheelbarrow": (wheelbarrow, 119),
     "rowing_boat": (rowing_boat, 540),
     "swimmer": (swimmer, 300),
     "floating_lantern": (floating_lantern, 120),
@@ -1299,7 +1477,8 @@ if __name__ == "__main__":
         c.reset_scene()
         crop = name == "sprout" or name.endswith(("_mid", "_ripe"))
         size = 2 if crop or name == "field" or name.startswith("outcrop") else 1
-        c.finish_model(name, build(), footprint=(size, size), max_tris=budget)
+        c.finish_model(name, build(), footprint=(size, size), max_tris=budget,
+                       check_bounds=not name.startswith("tool_"))
         if crop:
             c.reset_scene()
             c.preview_only(name+"_on_field", field()+build())
