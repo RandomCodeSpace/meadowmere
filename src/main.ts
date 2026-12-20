@@ -1705,6 +1705,8 @@ class Game {
       this.finishEra(this.pendingEra);
     }
     this.pendingEra = toEra;
+    // Leave the map clear for the wave and the tap that skips it.
+    if (this.selected && isKind(this.selected.kind, 'townhall')) this.hud.select(null);
     this.eraPopped = 0;
     this.lastEraPopAt = 0;
     this.renderer.startEraTransition(fromEra, toEra);
@@ -1741,6 +1743,7 @@ class Game {
 
   private finishEra(era: number): void {
     this.pendingEra = null;
+    if (this.selected && isKind(this.selected.kind, 'townhall')) this.hud.select(this.selected);
     const def = ERAS[era];
     if (!def) return;
     const hall = townHall(this.state);

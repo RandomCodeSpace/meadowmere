@@ -197,6 +197,7 @@ test('panning, zooming and taps land where the finger is', async ({ page }) => {
   await tapMap(page, await pagePoint(page, hall));
   const sheet = page.locator('#sheet');
   await expect(sheet.locator('h2')).toHaveText('Order board');
+  await expect(sheet).toBeVisible();
   await sheet.locator('[data-act="show-hall"]').tap();
   await expect(sheet).toBeHidden();
   const panel = page.locator('#panel');

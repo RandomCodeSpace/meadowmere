@@ -243,6 +243,7 @@ test('raise the town hall era by era, from the list of what each needs to a city
 
     // ---- The transformation wave starts before the banner and toast ----
     const banner = page.locator('#era-banner');
+    await expect(panel).toBeHidden();
     if (era === 1) {
       // Let the first wave play out naturally (beam, wave ring, staggered pops, then banner/toast/fireworks).
       await expect.poll(() => page.evaluate(() => ((window as GameWindow).meadowmere!.renderer as unknown as EraRenderer).eraAnimating)).toBe(true);
@@ -275,6 +276,7 @@ test('raise the town hall era by era, from the list of what each needs to a city
     if (landscape && era === 1) {
       await page.screenshot({ path: shot('era-celebration') });
     }
+    await expect(panel).toBeVisible();
     await expect(panel.locator('h2')).toHaveText(BUILDINGS[def.hall].name);
     await expect(panel).toContainText(def.name);
   }

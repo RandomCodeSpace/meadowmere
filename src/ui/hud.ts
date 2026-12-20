@@ -621,7 +621,7 @@ export class Hud {
    * only a press that starts on the panel may press its buttons.
    */
   private panelPressed = false;
-  /** The same for the shade around a sheet, which closes it: a sheet opened by a tap on the map must not close at once. */
+  /** A map tap can open a sheet under the finger before WebKit sends its click. */
   private sheetPressed = false;
   private buttonPointer: number | null = null;
 
@@ -778,7 +778,9 @@ export class Hud {
     this.sheet.addEventListener('pointerdown', () => {
       this.sheetPressed = true;
     });
-    this.sheet.addEventListener('click', (e) => this.onSheetClick(e));
+    this.sheet.addEventListener('click', (e) => {
+      if (this.sheetPressed || e.detail === 0) this.onSheetClick(e);
+    });
     this.sheet.addEventListener('change', (e) => {
       const select = e.target as HTMLSelectElement;
       if (select.matches('[data-role="speed"]')) {
@@ -2070,8 +2072,7 @@ export class Hud {
   private onSheetClick(e: Event): void {
     const el = e.target as Element;
     if (el === this.sheet) {
-      // A click with no press (detail 0) comes from a keyboard or a screen reader.
-      if (this.sheetPressed || (e as MouseEvent).detail === 0) this.closeSheet();
+      this.closeSheet();
       return;
     }
     const turn = el.closest<HTMLElement>('[data-turn]');
