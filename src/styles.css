@@ -2003,7 +2003,7 @@ a.link {
     right: 2px;
   }
 
-  #panel.site {
+  #panel.site:not([hidden]) {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     column-gap: 16px;
