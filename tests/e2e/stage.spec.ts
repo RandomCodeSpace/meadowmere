@@ -286,6 +286,29 @@ const hudBoxes = (page: Page): Promise<{ w: number; h: number; boxes: Box[] }> =
   return { w: stage.clientWidth, h, boxes };
 });
 
+test('level, XP and weather share one row clear of Town Hall and the stats on a short phone', async ({ page }) => {
+  const { width, height } = page.viewportSize()!;
+  await page.setViewportSize(width < height ? { width: 320, height: 568 } : { width: 568, height: 320 });
+  await openGame(page);
+  const { boxes } = await hudBoxes(page);
+  const find = (name: string): Box => boxes.find((b) => b.name === name)!;
+  const level = find('level');
+  const hall = find('upgrades');
+  expect(level.right).toBeLessThan(hall.left);
+  expect(hall.right).toBeLessThan(find('stat 0').left);
+  expect(Math.max(level.bottom, hall.bottom)).toBeLessThan(find('goal').top);
+  const row = await page.locator('#sky').evaluate((el) => {
+    const middle = el.clientHeight / 2;
+    return [...el.children].every((child) => {
+      const item = child as HTMLElement;
+      return item.offsetTop <= middle && item.offsetTop + item.offsetHeight >= middle && item.offsetWidth > 0;
+    }) && el.scrollWidth <= el.clientWidth;
+  });
+  expect(row).toBe(true);
+  await page.locator('#btn-upgrades').tap();
+  await expect(page.locator('#sheet')).toBeVisible();
+});
+
 test('the tools sit in one row at the bottom middle, inside the safe areas, and nothing on screen lies on anything else', async ({ page }) => {
   const upright = page.viewportSize()!.height > page.viewportSize()!.width;
   const inset = upright ? UPRIGHT_INSETS : SIDEWAYS_INSETS;

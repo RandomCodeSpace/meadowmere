@@ -554,7 +554,6 @@ export class Hud {
   private upgradeKey = '';
   private readyUpgrades: Building[] = [];
   private xpFill = $('#xp-fill');
-  private xpText = $('#xp-text');
   private ui = $('#ui');
   private quest = $('#quest');
   private perf = $('#perf');
@@ -766,7 +765,10 @@ export class Hud {
     });
     this.sky.addEventListener('click', () => {
       handlers.click();
-      if (this.state) this.toast(skyLines(this.state), 'info');
+      if (!this.state) return;
+      const { xp, level } = this.state;
+      const next = level >= MAX_LEVEL ? 'Top level' : `${Math.max(0, Math.ceil(xpForLevel(level + 1) - xp))} XP to level ${level + 1}`;
+      this.toast(`Level ${level}, ${xp} XP. ${next}. ${skyLines(this.state)}`, 'info');
     });
     $('#btn-settings').addEventListener('click', () => {
       handlers.click();
@@ -858,7 +860,6 @@ export class Hud {
     const fill = to > from ? Math.min(1, (state.xp - from) / (to - from)) : 1;
     const width = `${Math.round(fill * 100)}%`;
     if (this.xpFill.style.width !== width) this.xpFill.style.width = width;
-    setText(this.xpText, to > from ? `${Math.max(0, Math.ceil(to - state.xp))} XP to level ${state.level + 1}` : 'Top level');
     // Words under the top-bar numbers while the player is new to them.
     const newbie = state.level < 3;
     if (this.ui.classList.contains('newbie') !== newbie) this.ui.classList.toggle('newbie', newbie);

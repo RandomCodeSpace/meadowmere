@@ -63,6 +63,7 @@ button {
 }
 
 #ui {
+  --overview-width: clamp(242px, 34cqw, 270px);
   position: absolute;
   inset: 0;
   pointer-events: none;
@@ -174,7 +175,7 @@ html.installed body {
 #top {
   position: absolute;
   top: calc(var(--safe-top) + 8px);
-  left: calc(var(--safe-left) + clamp(280px, 33cqw, 335px));
+  left: calc(var(--safe-left) + var(--overview-width) + 24px);
   right: calc(var(--safe-right) + 10px);
   container: resources / inline-size;
   display: flex;
@@ -186,6 +187,7 @@ html.installed body {
 
 .stats {
   display: flex;
+  min-width: 0;
   gap: clamp(4px, 1.25cqw, 16px);
   font-size: clamp(12px, 2.6cqw, 19px);
 }
@@ -193,6 +195,7 @@ html.installed body {
 .stat {
   position: relative;
   display: flex;
+  min-width: 0;
   align-items: center;
   gap: 3px;
   height: 1.8em;
@@ -240,6 +243,7 @@ html.installed body {
 .stat .ico {
   display: grid;
   place-items: center;
+  min-width: 0;
   width: clamp(23px, 5.5cqw, 42px);
   aspect-ratio: 1;
   margin-left: -2px;
@@ -291,14 +295,15 @@ html.installed body {
 #overview {
   display: flex;
   align-items: center;
-  gap: 9px;
+  width: var(--overview-width);
+  gap: 6px;
 }
 
 #btn-upgrades {
   position: relative;
-  min-width: 46px;
-  min-height: 46px;
-  padding: 3px 6px;
+  width: 62px;
+  min-height: 44px;
+  padding: 2px;
   border-radius: 17px;
   background: var(--cream);
   box-shadow: var(--ivory);
@@ -310,7 +315,7 @@ html.installed body {
 #btn-upgrades img {
   display: block;
   width: 32px;
-  height: 27px;
+  height: 25px;
   object-fit: contain;
   margin: 0 auto;
 }
@@ -328,13 +333,8 @@ html.installed body {
 
 #level {
   position: relative;
-  display: grid;
-  grid-template-columns: auto 1fr;
-  grid-template-rows: 1fr 16px;
-  align-items: center;
-  column-gap: 6px;
-  padding: 4px 14px 7px 4px;
-  border-radius: 36px 28px 29px 33px;
+  flex: 1;
+  border-radius: 22px;
   background: var(--cream);
   box-shadow: var(--ivory);
 }
@@ -351,13 +351,16 @@ html.installed body {
   pointer-events: none;
 }
 
-#level .bar {
-  grid-area: 2 / 2;
+#level::after {
+  width: 16px;
   height: 16px;
-  width: clamp(114px, 13cqw, 155px);
+  top: -4px;
+}
+
+#level .bar {
+  height: 6px;
   border: 0;
-  border-radius: 9px;
-  background: #617d48;
+  background: #45633d;
   box-shadow: inset 0 2px 2px #162f2440;
 }
 
@@ -365,57 +368,38 @@ html.installed body {
   background: linear-gradient(#90de5c, #5ba540);
 }
 
-#xp-text {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  color: #fff;
-  font-size: 10.5px;
-  font-weight: 900;
-  line-height: 1;
-  white-space: nowrap;
-  text-shadow: 0 1px 0 var(--wood-dark), 0 0 3px rgba(40, 20, 0, 0.6);
-}
-
 #sky {
-  position: relative;
-  grid-area: 1 / 2;
   display: flex;
-  gap: 4px;
-  justify-content: center;
+  width: 100%;
+  min-height: 44px;
+  padding: 4px 10px 4px 5px;
+  gap: 3px;
   align-items: center;
-  font-size: clamp(15px, 2cqw, 22px);
+  font-size: clamp(13px, 1.8cqw, 16px);
   font-variant-numeric: tabular-nums;
   font-weight: 900;
   white-space: nowrap;
   pointer-events: auto;
 }
 
-#sky::before {
-  content: '';
-  position: absolute;
-  inset: -6px -4px -14px;
-}
-
 #sky .season {
   font-size: 14px;
+  display: flex;
 }
 
 #sky .ico {
-  width: clamp(23px, 3cqw, 32px);
+  width: 22px;
   aspect-ratio: 1;
   display: grid;
   place-items: center;
 }
 
-#sky.night { color: #334d77; }
+#sky.night b { color: #334d77; }
 
 #level-badge {
-  grid-area: 1 / 1 / span 2;
   display: grid;
   place-items: center;
-  width: clamp(40px, 5.7cqw, 62px);
+  width: 32px;
   aspect-ratio: 1;
   border-radius: 42%;
   color: #fffbde;
@@ -423,7 +407,7 @@ html.installed body {
   text-shadow: 0 2px 2px #24533099;
   box-shadow: inset 0 2px 4px #c1ffab, inset 0 -3px 3px #217848, 0 2px 3px #48673766;
   font-weight: 900;
-  font-size: clamp(21px, 3cqw, 32px);
+  font-size: 18px;
 }
 
 .bar {
@@ -1950,12 +1934,19 @@ a.link {
   #ui.newbie .stat::after { display: none; }
 }
 
+@container resources (max-width: 320px) {
+  .stats { font-size: 11px; }
+  .stat { padding-right: 3px; }
+  .stat .ico { width: 20px; }
+}
+
 @container stage (max-width: 820px) {
-  #top { left: calc(var(--safe-left) + 242px); gap: 5px; }
-  #level { column-gap: 2px; padding-right: 8px; }
-  #level .bar { width: 106px; }
-  #btn-upgrades { font-size: 10px; padding-inline: 3px; }
-  #xp-text { font-size: 9px; }
+  #top { gap: 5px; }
+}
+
+@container stage (max-width: 740px) {
+  #sky { gap: 2px; padding-right: 8px; }
+  #sky .ico { width: 20px; }
 }
 
 /* ---- Phone ------------------------------------------------------------------

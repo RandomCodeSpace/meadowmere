@@ -60,7 +60,8 @@ test('the guide leads a new player from a fresh village to a built cottage', asy
   // First sight: the numbers say what they are, the debug meter is not there.
   await expect(page.locator('#ui')).toHaveClass(/newbie/);
   await expect(page.locator('#perf')).toBeHidden();
-  await expect(page.locator('#xp-text')).toHaveText(/XP to level 2/);
+  await page.locator('#level-badge').tap();
+  await expect(page.locator('#toasts')).toContainText(`Level 1, ${start.xp} XP. ${xpForLevel(2) - start.xp} XP to level 2`);
 
   // Step 1: the pointer is on the Build button.
   const first = await nextPointer(page);
