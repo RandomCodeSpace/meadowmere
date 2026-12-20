@@ -42,7 +42,7 @@ export const EXTRA_MODELS = [
   'merchant_wagon', 'produce_crate_wheat', 'produce_crate_eggs', 'produce_crate_wool',
   // Pond life and pets (src/render/life.ts).
   'duck', 'lily_pads', 'reeds', 'river_reeds', 'river_rocks', 'dog', 'cat',
-  'rowing_boat', 'swimmer', 'floating_lantern',
+  'swallow', 'pond_fish', 'rowing_boat', 'swimmer', 'floating_lantern',
   'construction_frame',
   'woodcutter_lodge', 'woodcutter_lodge_far', 'sawmill', 'sawmill_far',
   'stonecutter_yard', 'stonecutter_yard_far', 'timber_store', 'timber_store_far',
@@ -199,10 +199,10 @@ export function borderModelKeys(): string[] {
 /**
  * The pictures the menus show (see src/ui/hud.ts): a card for every kind the
  * player can build, drawn as a model, and the ripe crop on every seed card.
- * Only these thumbnails are shipped.
+ * The upgrade shortcut also shows the town hall.
  */
 export function thumbnailKeys(): string[] {
-  const keys: string[] = [];
+  const keys: string[] = ['townhall'];
   for (const kind of Object.keys(BUILDINGS) as BuildingKind[]) {
     if (BUILDINGS[kind].category !== null && !BUILDINGS[kind].flat && !STAND_INS[kind]) keys.push(kind);
   }

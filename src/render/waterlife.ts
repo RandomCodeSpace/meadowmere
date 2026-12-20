@@ -6,7 +6,7 @@
 // written straight into its buffers each frame without making anything.
 
 import * as THREE from 'three';
-import { BUILDINGS, FISH, MAP_W } from '../sim/defs';
+import { BUILDINGS, FISH, MAP_W, type FishKind } from '../sim/defs';
 import { centreOf, hash2, inBounds, tileIndex, type Building, type GameState } from '../sim/state';
 import { activeFish, type Fish } from '../sim/water';
 import { placeWalker, type Gait, type Yard } from './animals';
@@ -83,56 +83,65 @@ export function waterPatches(state: GameState, wet: Uint8Array, from: readonly B
   return out;
 }
 
-// ---- Fish shadows ------------------------------------------------------------------
-
-function fishTexture(): THREE.CanvasTexture {
-  const w = 64;
-  const h = 128;
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext('2d')!;
-  ctx.filter = 'blur(3px)';
-  ctx.fillStyle = '#ffffff';
-  // A body pointing up the texture (+z on the water), and a forked tail.
-  ctx.beginPath();
-  ctx.ellipse(w / 2, h * 0.4, w * 0.2, h * 0.27, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.beginPath();
-  ctx.moveTo(w / 2, h * 0.6);
-  ctx.lineTo(w * 0.24, h * 0.9);
-  ctx.lineTo(w / 2, h * 0.8);
-  ctx.lineTo(w * 0.76, h * 0.9);
-  ctx.closePath();
-  ctx.fill();
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  return texture;
-}
+// ---- Fish --------------------------------------------------------------------------
 
 const MAX_FISH = 64;
-const SHADOW = new THREE.Color(0x163447);
-const GOLD = new THREE.Color(0xffcf4a);
 
-/** The dark shapes of fish just under the surface, circling where they rose. Rare ones glint gold. */
+// Head taper and tail spread shape the silhouette. Bands range from dark (-1) to white (+1).
+const FISH_LOOK: Record<FishKind, { color: THREE.Color; width: number; length: number; tail: number; head: number; bands: number }> = {
+  minnow:      { color: new THREE.Color(0x62dfff), width: 0.71, length: 0.82, tail: 1.1, head: 1, bands: 0 },
+  perch:       { color: new THREE.Color(0xafdb48), width: 1.12, length: 0.98, tail: 0.94, head: 1, bands: -0.82 },
+  carp:        { color: new THREE.Color(0xdb8641), width: 1.29, length: 1.09, tail: 0.87, head: 1.13, bands: 0 },
+  trout:       { color: new THREE.Color(0xf47797), width: 0.94, length: 1.14, tail: 1.22, head: 0.94, bands: -0.24 },
+  pike:        { color: new THREE.Color(0x37b981), width: 0.78, length: 1.36, tail: 1.32, head: 0.86, bands: 0 },
+  catfish:     { color: new THREE.Color(0x717ad5), width: 1.31, length: 1.19, tail: 0.64, head: 1.36, bands: 0 },
+  eel:         { color: new THREE.Color(0xdce6f8), width: 0.53, length: 1.47, tail: 0.46, head: 1.04, bands: 0 },
+  sunscale:    { color: new THREE.Color(0xffc11c), width: 1.38, length: 1.31, tail: 1.26, head: 1.12, bands: 0.89 },
+  moonfin:     { color: new THREE.Color(0xd293ff), width: 1.22, length: 1.08, tail: 1.6, head: 0.91, bands: 0 },
+  stormrunner: { color: new THREE.Color(0x4382ff), width: 0.99, length: 1.42, tail: 1.53, head: 0.85, bands: 0.5 },
+};
+
+/** Fish circling where they rose. Rare ones glint as they turn. */
 export class FishShadows {
   private mesh: THREE.InstancedMesh;
   private fish: Fish[] = [];
-  private colors: Float32Array;
+  private fins = new THREE.InstancedBufferAttribute(new Float32Array(MAX_FISH * 4), 4).setUsage(THREE.DynamicDrawUsage);
   visible = 0;
 
-  constructor(scene: THREE.Scene) {
-    const geometry = new THREE.PlaneGeometry(0.36, 0.7).rotateX(-Math.PI / 2);
-    const material = new THREE.MeshBasicMaterial({ map: fishTexture(), transparent: true, opacity: 0.62, depthWrite: false });
+  constructor(scene: THREE.Scene, geometry: THREE.BufferGeometry) {
+    geometry.setAttribute('fins', this.fins);
+    const material = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+    material.onBeforeCompile = shader => {
+      // The model has blue scales, deeper blue bands and orange fins. Leave the eyes and belly alone.
+      shader.vertexShader = 'attribute vec4 fins;\n' + shader.vertexShader.replace('#include <color_vertex>', `
+        #include <color_vertex>
+        vColor.rgb = color.rgb;
+        if (color.b > color.r && color.g > 0.05) {
+          vColor.rgb = mix(instanceColor * (0.45 + color.g), vec3(1.0), max(0.0, color.g - 0.5));
+          if (color.b > color.g * 1.4) {
+            vColor.rgb = mix(vColor.rgb, vec3(step(0.0, fins.w)), abs(fins.w));
+          }
+        } else if (color.r > color.b * 3.0 && color.g < 0.6) {
+          vColor.rgb = mix(color.rgb, instanceColor * (0.55 + color.g), smoothstep(0.12, 0.7, instanceColor.b));
+        }
+      `).replace('#include <begin_vertex>', `
+        #include <begin_vertex>
+        float tail = max(0.0, -position.z);
+        float angle = fins.x * tail * 1.6;
+        transformed.x *= mix(1.0, fins.z, smoothstep(0.05, 0.24, position.z));
+        transformed.x *= mix(1.0, fins.y, smoothstep(0.18, 0.32, tail));
+        transformed.x += tail * sin(angle);
+        transformed.z += tail * (1.0 - cos(angle));
+      `);
+    };
     this.mesh = new THREE.InstancedMesh(geometry, material, MAX_FISH);
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 3;
     this.mesh.count = 0;
     this.mesh.visible = false;
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.mesh.setColorAt(0, SHADOW);
+    this.mesh.setColorAt(0, FISH_LOOK.minnow.color);
     this.mesh.instanceColor!.setUsage(THREE.DynamicDrawUsage);
-    this.colors = this.mesh.instanceColor!.array as Float32Array;
     scene.add(this.mesh);
   }
 
@@ -146,35 +155,36 @@ export class FishShadows {
       // Circling slowly round the middle of its tile, rare fish faster.
       const turn = (def.rare ? 0.9 : 0.55) * (hash2(f.place, f.showing, 3) < 0.5 ? 1 : -1);
       const a = time * turn + f.place * 1.7;
-      const r = 0.2;
+      const look = FISH_LOOK[f.kind];
+      const r = 0.2 / look.length;
       const x = f.x + 0.5 + Math.cos(a) * r;
       const z = f.y + 0.5 + Math.sin(a) * r;
       // Heading along the circle; the body points along +z of the model.
       const heading = Math.atan2(-Math.sin(a) * turn, Math.cos(a) * turn);
       // Rises and sinks away; a little wriggle as it swims.
       const fade = smooth(f.age / 1.6) * smooth(f.left / 1.6);
-      const size = (def.rare ? 1.35 : def.goods > 1 ? 1.2 : f.kind === 'minnow' ? 0.65 : 1) * (0.25 + 0.75 * fade);
-      const wiggle = Math.sin(time * 7 + f.place) * 0.12;
-      const yaw = heading + wiggle;
+      const size = 0.25 + 0.75 * fade;
+      const beat = Math.sin(time * 7 + f.place);
+      this.fins.setXYZW(i, beat, look.tail, look.head, look.bands);
+      const yaw = heading + beat * 0.12;
       const cy = Math.cos(yaw) * size;
       const sy = Math.sin(yaw) * size;
       const o = i * 16;
-      out[o] = cy; out[o + 1] = 0; out[o + 2] = -sy; out[o + 3] = 0;
-      out[o + 4] = 0; out[o + 5] = 1; out[o + 6] = 0; out[o + 7] = 0;
-      out[o + 8] = sy; out[o + 9] = 0; out[o + 10] = cy; out[o + 11] = 0;
+      out[o] = cy * look.width; out[o + 1] = 0; out[o + 2] = -sy * look.width; out[o + 3] = 0;
+      out[o + 4] = 0; out[o + 5] = size * 0.64; out[o + 6] = 0; out[o + 7] = 0;
+      out[o + 8] = sy * look.length; out[o + 9] = 0; out[o + 10] = cy * look.length; out[o + 11] = 0;
       out[o + 12] = x; out[o + 13] = WATER_Y + 0.004; out[o + 14] = z; out[o + 15] = 1;
-      const color = def.rare ? GOLD : SHADOW;
+      const color = look.color;
       // A rare fish flickers as it turns in the light.
-      const glint = def.rare ? 0.75 + 0.25 * Math.sin(time * 5 + f.place) : 1;
-      this.colors[i * 3] = color.r * glint;
-      this.colors[i * 3 + 1] = color.g * glint;
-      this.colors[i * 3 + 2] = color.b * glint;
+      const glint = def.rare ? 1.15 + 0.35 * Math.sin(time * 5 + f.place) : 1;
+      this.mesh.instanceColor!.setXYZ(i, color.r * glint, color.g * glint, color.b * glint);
     }
     this.mesh.count = n;
     this.mesh.visible = n > 0;
     if (n > 0) {
       uploadFirst(this.mesh.instanceMatrix, n, 16);
       uploadFirst(this.mesh.instanceColor!, n, 3);
+      uploadFirst(this.fins, n, 4);
     }
     this.visible = n;
     return n;

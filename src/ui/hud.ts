@@ -94,6 +94,7 @@ export interface HudHandlers {
   reset(): void;
   /** The goal banner was tapped: help with the current goal. */
   goal(): void;
+  centreOnTown(): void;
   /** Sells up to `count` units of a good from the storehouse at base price. */
   sell(good: GoodKind, count: number): void;
   /** Fills or throws away the order with this id, and only that one. */
@@ -398,7 +399,7 @@ function eraFigure(need: EraNeed): string {
   return `${number(Math.floor(need.have))}/${number(need.need)}`;
 }
 
-export type SheetKind = 'settings' | 'cloud' | 'happiness' | 'storehouse' | 'orders' | 'merchant' | 'fishbook' | 'welcome' | 'other';
+export type SheetKind = 'settings' | 'cloud' | 'happiness' | 'storehouse' | 'orders' | 'merchant' | 'fishbook' | 'welcome' | 'upgrades' | 'other';
 
 
 /** One line for a build card: what the animals or workers make, how often, and what it pays. */
@@ -509,6 +510,9 @@ export class Hud {
   private goods = $('#stat-goods');
   private goodsVal = this.goods.querySelector('b')!;
   private levelBadge = $('#level-badge');
+  private upgrades = $('#btn-upgrades');
+  private upgradeKey = '';
+  private readyUpgrades: Building[] = [];
   private xpFill = $('#xp-fill');
   private xpText = $('#xp-text');
   private ui = $('#ui');
@@ -591,6 +595,26 @@ export class Hud {
       else if (type === 'build') handlers.setTool({ type: 'build', kind: this.kindFor(this.category) });
       else if (type === 'seed') handlers.setTool({ type: 'seed', crop: this.lastCrop });
       else handlers.setTool({ type: 'remove' });
+    });
+
+    $('#btn-water').addEventListener('click', () => {
+      handlers.click();
+      if (this.tool.type === 'build' && this.category === 'water') handlers.setTool({ type: 'none' });
+      else handlers.setTool({ type: 'build', kind: this.kindFor('water') });
+    });
+    $('#btn-bag').addEventListener('click', () => this.goods.click());
+    $('#btn-orders').addEventListener('click', () => {
+      handlers.click();
+      this.showOrders();
+    });
+    $('#btn-town').addEventListener('click', () => {
+      handlers.click();
+      handlers.centreOnTown();
+    });
+    this.upgrades.addEventListener('click', () => {
+      if (!this.state) return;
+      handlers.click();
+      this.openSheet(this.upgradesHtml(this.state), 'upgrades');
     });
 
     this.tabs.addEventListener('click', (e) => {
@@ -733,6 +757,7 @@ export class Hud {
   // ---- Per-frame-ish refresh ------------------------------------------------
 
   update(state: GameState): void {
+    if (state !== this.state) this.upgradeKey = '';
     this.state = state;
     const coins = Math.floor(state.coins);
     setText(this.coinsVal, compact(coins));
@@ -752,7 +777,9 @@ export class Hud {
     setHtml(this.popVal, `${state.population}<small>/${capped ? cap : state.housing}</small>`);
     const full = capped && state.population >= cap;
     if (this.pop.classList.contains('low') !== full) this.pop.classList.toggle('low', full);
-    setText(this.happyIco, moodEmoji(state.happiness));
+    const mood = moodEmoji(state.happiness);
+    setText(this.happyIco, mood);
+    if (this.happyIco.classList.contains('toy') !== (mood === '🙂')) this.happyIco.classList.toggle('toy');
     setText(this.happyVal, `${Math.round(state.happiness)}%`);
 
     // The season, the weather and the hour: to ten game minutes on the game's clock, to the minute on the phone's.
@@ -766,7 +793,9 @@ export class Hud {
       this.shownSeason = season;
       this.toast(seasonArrival(season), 'good');
     }
-    setText(this.skyIco, skyEmoji(state));
+    const weather = skyEmoji(state);
+    setText(this.skyIco, weather);
+    if (this.skyIco.classList.contains('toy') !== (weather === '☀️')) this.skyIco.classList.toggle('toy');
     setText(this.skyVal, clockText(timeOfDay(state), state.localClock === null ? 10 : 1));
     const night = dayPhase(timeOfDay(state)) === 'night';
     if (this.sky.classList.contains('night') !== night) this.sky.classList.toggle('night', night);
@@ -797,6 +826,18 @@ export class Hud {
       }
     }
 
+    const key = `${state.rev}|${state.level}|${state.era}|${coins}|${state.goods.wood}|${state.goods.stone}|${state.goods.planks}|${state.population}|${Math.round(state.happiness)}`;
+    if (key !== this.upgradeKey) {
+      this.upgradeKey = key;
+      this.readyUpgrades.length = 0;
+      for (const b of state.buildings) {
+        if (BUILDINGS[b.kind].upgradeTo && !upgradeError(state, b)) this.readyUpgrades.push(b);
+      }
+      const count = this.readyUpgrades.length;
+      setHtml(this.upgrades, `<img src="${this.baseUrl}thumbs/townhall.png" alt="">`
+        + (count ? `Upgrades<b>${count}</b>` : 'Town Hall'));
+      if (this.openSheetKind === 'upgrades') setHtml(this.sheetCard, this.upgradesHtml(state));
+    }
     this.refreshPalette(state);
     this.refreshPanel(state);
     // Rewritten only when a number changed, so the close button is not replaced under a finger.
@@ -833,9 +874,8 @@ export class Hud {
       button.classList.toggle('active', active);
       const ico = button.querySelector('.ico')!;
       const label = button.querySelector('.lbl')!;
-      button.dataset.ico ??= ico.textContent ?? '';
       button.dataset.lbl ??= label.textContent ?? '';
-      setText(ico, active ? '✕' : button.dataset.ico);
+      setText(ico, active ? '✕' : '');
       setText(label, active ? 'Done' : button.dataset.lbl);
     }
     this.paletteKey = '';
@@ -1720,7 +1760,7 @@ export class Hud {
     }).join('');
     return `<button class="close" data-act="close" aria-label="Close">✕</button>`
       + `<h2>📖 Fish book ${fishKindsCaught(state)}/${FISH_ORDER.length}</h2>`
-      + `<p>Tap a fish's shadow in the water to catch it, from within reach of a jetty, a bridge, a fishing dock or a boathouse. Different fish bite in ponds and the river, by day and night, in sun and rain.</p>`
+      + `<p>Tap a fish swimming near a jetty, bridge, fishing dock or boathouse to catch it. Different fish bite in ponds and the river, by day and night, in sun and rain.</p>`
       + rows
       + `<div class="sheet-actions"><button class="btn plain" data-act="show-storehouse">📦 Storehouse</button></div>`;
   }
@@ -1763,6 +1803,34 @@ export class Hud {
     const have = state.goods[item.good];
     const g = GOOD_INFO[item.good];
     return `<span class="want${have >= item.count ? ' ok' : ''}">${g.emoji} ${item.count} <small>${g.name.toLowerCase()} · have ${have}</small></span>`;
+  }
+
+  private upgradesHtml(state: GameState): string {
+    const ready = this.readyUpgrades;
+    let html = '<button class="close" data-act="close" aria-label="Close">✕</button>';
+    if (ready.length) {
+      html += `<h2>Ready to upgrade · ${ready.length}</h2>`;
+      for (const b of ready) {
+        const def = BUILDINGS[b.kind];
+        const next = BUILDINGS[def.upgradeTo!];
+        const costs = materialCost(next).map(m => ` · ${m.count} ${GOOD_INFO[m.good].name.toLowerCase()}`).join('');
+        html += `<div class="row"><span>${def.name} → ${next.name}<small>${upgradePrice(b.kind)} coins${costs} · Tile ${b.x}, ${b.y}</small></span>`
+          + `<button class="btn" data-act="view-upgrade" data-id="${b.id}">View</button></div>`;
+      }
+    }
+    const next = ERAS[state.era + 1];
+    if (!ready.length) html += '<h2>Town Hall</h2>';
+    if (next) {
+      const missing = eraNeeds(state, state.era + 1).filter(n => !n.met);
+      if (missing.length) {
+        const buildings = missing.filter(n => n.building).map(n => n.text);
+        html += `<h3>Next hall · ${BUILDINGS[next.hall].name}</h3>`
+          + (buildings.length ? `<p>Build ${buildings.join(' and ')}.</p>` : '<p>All required buildings are in place.</p>')
+          + '<ul class="era-needs">' + missing.filter(n => !n.building).map(n =>
+            `<li><i>${n.emoji}</i><span>${n.text}</span><b>${eraFigure(n)}</b></li>`).join('') + '</ul>' + hallButton(state);
+      }
+    } else if (!ready.length) html += '<p>Your hall is at its highest level. No other upgrades are ready.</p>';
+    return html;
   }
 
   private ordersHtml(state: GameState): string {
@@ -2040,6 +2108,14 @@ export class Hud {
       case 'show-storehouse':
         this.showStorehouse();
         return;
+      case 'view-upgrade': {
+        const b = this.state?.byId.get(Number(target.dataset.id));
+        if (b && this.state && !upgradeError(this.state, b)) {
+          this.closeSheet();
+          this.handlers.select(b);
+        }
+        return;
+      }
       case 'show-hall': {
         // The hall itself: what it gives, and its next improvement.
         const hall = this.state ? townHall(this.state) : undefined;

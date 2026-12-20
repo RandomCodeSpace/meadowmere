@@ -1,12 +1,23 @@
 // Speed belongs to the village, even when opening an old playtest link.
 
-import { expect } from '@playwright/test';
-import { test, waitForGame, type GameWindow } from './helpers';
+import { expect, type Page } from '@playwright/test';
+import { TICK } from '../../src/sim/defs';
+import { test, waitForGame, type GameHandle, type GameWindow } from './helpers';
 
 test.use({ serviceWorkers: 'block' });
 
-const gameTime = (page: import('@playwright/test').Page): Promise<number> =>
-  page.evaluate(() => (window as GameWindow).meadowmere!.state.time);
+// Slow WebGL frames are capped at 100 ms. Measure against the unscaled animation
+// clock so this checks the simulation multiplier independently of frame rate.
+async function expectSpeed(page: Page, speed: number): Promise<void> {
+  const { elapsed, advanced } = await page.evaluate(async () => {
+    const game = (window as GameWindow).meadowmere! as GameHandle & { clock: number };
+    const start = game.clock;
+    const before = game.state.time;
+    while (game.clock - start < 1) await new Promise<number>(requestAnimationFrame);
+    return { elapsed: game.clock - start, advanced: game.state.time - before };
+  });
+  expect(Math.abs(advanced - elapsed * speed)).toBeLessThanOrEqual(TICK);
+}
 
 test('only Settings changes village speed, which persists through reloads and time away', async ({ page }) => {
   await page.goto('./?speed=10');
@@ -16,10 +27,7 @@ test('only Settings changes village speed, which persists through reloads and ti
   await expect(select).toHaveValue('1');
   await select.selectOption('10');
   await page.locator('#sheet-card [data-act="close"]').tap();
-  const a = await gameTime(page);
-  await page.waitForTimeout(2000);
-  const fast = (await gameTime(page)) - a;
-  expect(fast).toBeGreaterThan(8);
+  await expectSpeed(page, 10);
 
   const saved = await page.evaluate(() => {
     (window as GameWindow).meadowmere!.save();
@@ -31,13 +39,10 @@ test('only Settings changes village speed, which persists through reloads and ti
   await page.addInitScript(save => localStorage.setItem('meadowmere.save.v1', JSON.stringify(save)), saved);
   await page.goto('./?speed=2');
   await waitForGame(page);
-  expect(await gameTime(page)).toBeGreaterThanOrEqual(saved.time + 49);
+  expect(await page.evaluate(() => (window as GameWindow).meadowmere!.state.time)).toBeGreaterThanOrEqual(saved.time + 49);
   await page.locator('#btn-settings').tap();
   await expect(select).toHaveValue('10');
   await select.selectOption('1');
   await page.locator('#sheet-card [data-act="close"]').tap();
-  const b = await gameTime(page);
-  await page.waitForTimeout(2000);
-  const normal = (await gameTime(page)) - b;
-  expect(normal).toBeLessThan(3.5);
+  await expectSpeed(page, 1);
 });

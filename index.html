@@ -29,17 +29,22 @@
             <button class="stat" id="stat-pop" data-label="villagers" data-tip="👥 Villagers, and beds for them. Build homes for more; they move in when a home is a happy one."><span class="ico">👥</span><b>0</b></button>
             <button class="stat" id="stat-happy" data-label="happiness"><span class="ico">🙂</span><b>50%</b></button>
           </div>
-          <button id="btn-settings" class="round" aria-label="Settings">⚙️</button>
+          <button id="btn-settings" class="round" aria-label="Settings"><span class="toy"></span></button>
         </header>
 
         <div id="progress">
-          <div id="level"><span id="level-badge">1</span><div class="bar"><i id="xp-fill"></i><span id="xp-text"></span></div><button id="sky" aria-label="Season, weather and time of day"><span class="season">🌸</span><span class="ico">☀️</span><b>8:00</b></button></div>
+          <div id="overview">
+            <div id="level"><span id="level-badge">1</span><div class="bar"><i id="xp-fill"></i><span id="xp-text"></span></div><button id="sky" aria-label="Season, weather and time of day"><span class="season">🌸</span><span class="ico">☀️</span><b>8:00</b></button></div>
+            <button id="btn-upgrades" title="Upgrades and town hall requirements"></button>
+          </div>
           <button id="quest" hidden></button>
           <div id="perf" hidden></div>
         </div>
 
         <div id="floaters"></div>
         <div id="bubble" hidden role="status" aria-live="polite"></div>
+        <button id="btn-orders" class="toy" aria-label="Order board" title="Order board"></button>
+        <button id="btn-town" class="toy" aria-label="Return to town hall" title="Return to town hall"></button>
 
         <div id="bottom">
           <div id="toasts" aria-live="polite"></div>
@@ -49,9 +54,11 @@
             <div id="cards"></div>
           </section>
           <nav id="toolbar">
-            <button data-tool="build"><span class="ico">🔨</span><span class="lbl">Build</span></button>
-            <button data-tool="seed"><span class="ico">🌱</span><span class="lbl">Plant</span></button>
-            <button data-tool="remove"><span class="ico">🧹</span><span class="lbl">Clear</span></button>
+            <button data-tool="build"><span class="ico toy"></span><span class="lbl">Build</span></button>
+            <button data-tool="seed"><span class="ico toy"></span><span class="lbl">Plant</span></button>
+            <button id="btn-water"><span class="ico toy"></span><span class="lbl">Water</span></button>
+            <button data-tool="remove"><span class="ico toy"></span><span class="lbl">Clear</span></button>
+            <button id="btn-bag"><span class="ico toy"></span><span class="lbl">Goods</span></button>
           </nav>
         </div>
 
