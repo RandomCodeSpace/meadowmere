@@ -689,13 +689,18 @@ export class Guide {
     this.placeTip.hidden = true;
     this.placeTip.textContent = 'Lift to build here. Slide onto the menu to cancel.';
     this.ui.append(this.root, this.placeTip);
+    // A map tap can move the guide under the finger before Safari dispatches
+    // its click. Only a press that started on this same prompt can place it.
+    let pressed: ReturnType<Guide['preview']> = null;
     this.root.addEventListener('click', () => {
       const at = this.preview();
-      if (at) onBuild(at.kind, at.x, at.y);
+      const start = pressed;
+      pressed = null;
+      if (at && start && start.kind === at.kind && start.x === at.x && start.y === at.y) onBuild(at.kind, at.x, at.y);
     });
-    // Keep the placement prompt alive between the finger going down and its click.
     document.addEventListener('pointerdown', (e) => {
-      if (this.root.contains(e.target as Node)) return;
+      pressed = this.root.contains(e.target as Node) && e.isPrimary && e.button === 0 ? this.preview() : null;
+      if (pressed) return;
       this.lastPress = performance.now();
       this.pressing = true;
     }, { capture: true, passive: true });
@@ -703,7 +708,7 @@ export class Guide {
       this.pressing = false;
     };
     document.addEventListener('pointerup', up, { capture: true, passive: true });
-    document.addEventListener('pointercancel', up, { capture: true, passive: true });
+    document.addEventListener('pointercancel', () => { pressed = null; up(); }, { capture: true, passive: true });
   }
 
   /** The player asked (tapped the goal): show the pointer now, whatever the goal. */

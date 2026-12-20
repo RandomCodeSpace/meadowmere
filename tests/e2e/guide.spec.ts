@@ -77,6 +77,9 @@ test('the guide leads a new player from a fresh village to a built cottage', asy
   // Step 2: the pointer is on free ground on the map; tapping there builds the cottage.
   await expect.poll(async () => (await pointer(page))?.text).toBe('Tap here to build');
   const spot = (await pointer(page))!;
+  // Safari may dispatch a click to the guide after the original map tap.
+  await page.locator('#guide .tip').dispatchEvent('click');
+  expect((await snapshot(page)).buildings.filter(b => b.kind === 'cottage')).toHaveLength(0);
   expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.id, spot)).toBe('game');
   await page.touchscreen.tap(spot.x, spot.y);
   await expect.poll(async () => (await snapshot(page)).buildings.filter((b) => b.kind === 'cottage').length).toBe(1);
