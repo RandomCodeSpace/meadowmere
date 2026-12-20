@@ -1271,6 +1271,33 @@ def rubble():
     return parts
 
 
+def dirt_mound(second=False):
+    # Slumped heaps with a broken crest and loose clods at the toe.
+    parts = []
+    heaps = [(-.11, .04, .33, .256), (.167, -.048, .244, .159)] if second else [
+        (.036, .018, .39, .323), (-.236, -.119, .176, .127)]
+    for x, y, r, h in heaps:
+        verts = []
+        for k, scale in enumerate((1, .66, .31)):
+            for i in range(8):
+                a = tau*i/8+.23*k
+                radius = scale*r*(1+.103*sin(7*a+x))
+                verts.append((x+radius*cos(a)-.027*k, y+radius*.8*sin(a),
+                              h*k*(.454+.053*cos(3*a))))
+        faces = []
+        for i in range(16):
+            j = i+1 if i%8 != 7 else i-7
+            faces.append((i, j, j+8, i+8))
+        faces.append(tuple(range(16, 24)))
+        parts.append(facets(c.mesh(verts, faces, "soil"), "#AB7041", 4))
+    for i in range(3):
+        a = 2.42*i+(.32 if second else -.83)
+        r = .082-.014*i
+        parts.append(c.sphere(r, (.39*cos(a), .327*sin(a), .62*r),
+                              ("soil_light", "soil_dark", "#C58C57")[i], scale=(1, .83, .62)))
+    return parts
+
+
 def chipped(style):
     import bmesh
     # Slice through the actual outcrop, leaving an angular, fresh fracture.
@@ -1323,8 +1350,22 @@ def tool(kind):
             teeth.extend([(-.345+i*.073, -.027), (-.307+i*.073, -.006)])
         return [blade(teeth+[(-.053, .073), (-.37, .047)], .017, "#CAD9DE"),
                 c.box((.046, .115, .086), (0, -.012, .015), "roof_red", (14, 0, 0))]
-    parts = [c.box((.032, .413, .033), (0, -.151, 0), "#C8863F")]
-    if kind == "axe":
+    length = .336 if kind == "shovel" else .413
+    parts = [c.box((.032, length, .033), (0, .0555-length/2, 0), "#C8863F")]
+    if kind == "shovel":
+        # A creased steel scoop, with a bright cutting edge and a red T grip.
+        parts.append(c.box((.104, .035, .035), (0, .047, 0), "roof_red"))
+        parts.append(c.box((.046, .092, .044), (0, -.288, 0), "metal_dark"))
+        rim = [(-.083, -.304, .019), (-.076, -.424, .008), (0, -.481, -.018),
+               (.076, -.424, .008), (.083, -.304, .019), (0, -.304, -.019)]
+        scoop = c.mesh(rim+[(x, y, z-.016) for x, y, z in rim],
+                       [(0, 1, 2, 5), (5, 2, 3, 4), (11, 8, 7, 6), (10, 9, 8, 11)]
+                       + [(i, i+6, (i+1)%6+6, (i+1)%6) for i in range(6)], "metal")
+        scoop.data.materials.append(c.mat("#D9EBED"))
+        for i in (5, 6):
+            scoop.data.polygons[i].material_index = 1
+        parts.append(scoop)
+    elif kind == "axe":
         parts.append(blade([(-.397, -.094), (-.242, -.094), (-.291, .052), (-.355, .052)],
                            .054, "metal_dark"))
         parts.append(blade([(-.403, -.114), (-.235, -.114), (-.242, -.094), (-.397, -.094)],
@@ -1381,6 +1422,9 @@ MODELS = {
     "rock_chipped_2": (lambda: chipped(2), 220),
     "rock_chipped_3": (lambda: chipped(3), 220),
     "rubble": (rubble, 180),
+    "dirt_mound": (dirt_mound, 149),
+    "dirt_mound_2": (lambda: dirt_mound(True), 149),
+    "tool_shovel": (lambda: tool("shovel"), 59),
     "tool_axe": (lambda: tool("axe"), 59),
     "tool_pickaxe": (lambda: tool("pickaxe"), 59),
     "tool_saw": (lambda: tool("saw"), 59),

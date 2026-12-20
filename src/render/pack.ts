@@ -47,6 +47,7 @@ export const EXTRA_MODELS = [
   'tree_stump', 'tree_stump_pine', 'tree_stump_birch', 'felled_log', 'sapling',
   'rock_chipped', 'rock_chipped_2', 'rock_chipped_3', 'rubble',
   'carry_logs', 'carry_stone', 'wheelbarrow', 'tool_axe', 'tool_pickaxe', 'tool_saw',
+  'tool_shovel', 'dirt_mound', 'dirt_mound_2', 'ditch_stakes', 'ditch', 'ditch_corner',
   // The signpost on wild land that can be bought.
   'land_sign',
 ] as const;

@@ -1794,6 +1794,57 @@ def cart():
 generate("cart",cart,1,400)
 
 
+def ditch_stakes():
+    for x in (-.406,.406):
+        box((.058,.058,.324),(x,0,.162),wood)
+        box((.064,.064,.071),(x,0,.297),"roof_red")
+        box((.076,.076,.036),(x,0,.228),"plaster_warm")
+        beam((x,0,.228),(0,0,.19),.018,"cloth_white")
+
+
+def ditch(corner=False):
+    # Same turns and overlays as fence_tile. Keep the bed below water (.012)
+    # and the gaps between banks below the bed so crossing arms stay open.
+    bed = [(-.5,-.21),(.5,-.21),(.5,.21),(-.5,.21)]
+    if corner:
+        bed = [(-.5,-.21),(.21,-.21),(.21,.5),(-.21,.5),(-.21,.21),(-.5,.21)]
+    c.mesh([(x,y,.008) for x,y in bed],[tuple(range(len(bed)))],"soil_dark")
+
+    # Each section runs from the cut face across the broken rim to the grass.
+    def bank(rows):
+        verts = [v for row in rows for v in row]
+        faces = [(i,i+4,i+5,i+1) for i in range(len(verts)-4) if i%4!=3]
+        obj = c.mesh(verts,faces)
+        for color in ("soil","#BB824B","soil_light"):
+            obj.data.materials.append(c.mat(color))
+        for face in obj.data.polygons:
+            face.material_index = face.index%3
+        return obj
+
+    edge = [(-.5,.21,.008),(-.5,.252,.061),(-.5,.304,.068),(-.5,.384,0)]
+    ridge = [(-.336,.21,.008),(-.361,.271,.074),(-.327,.321,.093),(-.35,.404,0)]
+    gap = [(-.21,.21,.008),(-.21,.255,.006),(-.21,.292,.004),(-.21,.377,0)]
+    if not corner:
+        rows = [edge,ridge,gap]
+        rows += [[(-x,y,z) for x,y,z in row] for row in reversed(rows)]
+        bank(rows)
+        turn([bank(rows)],math.pi)
+        return
+
+    # West to north. Mitre the inside bank and round the outside of the bend.
+    inside = [(-d,d,z) for d,z in ((.21,.008),(.248,.06),(.286,.068),(.353,0))]
+    bank([edge,inside,[(-y,-x,z) for x,y,z in edge]])
+    outside = [[(x,-y,z) for x,y,z in row] for row in (edge,ridge,gap)]
+    outside.append([(.185,-.21,.008),(.188,-.261,.006),(.194,-.312,.004),(.202,-.366,0)])
+    bend = [(.21,-.21,.008),(.238,-.238,.043),(.267,-.267,.052),(.312,-.312,0)]
+    bank([[(-y,-x,z) for x,y,z in row] for row in outside]+[bend]+outside[::-1])
+
+
+generate("ditch_stakes",ditch_stakes,1,100)
+generate("ditch",ditch,1,100)
+generate("ditch_corner",lambda: ditch(True),1,100)
+
+
 def fence_tile(corner=False):
     # Corner arms point west and north (-X, +Y in Blender).
     for z in (.147,.353):
