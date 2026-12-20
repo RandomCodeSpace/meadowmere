@@ -325,6 +325,12 @@ class Game {
     this.guide = new Guide(renderer, this.settings.placeTips ?? 0, () => {
       this.settings.placeTips = (this.settings.placeTips ?? 0) + 1;
       writeJson(SETTINGS_KEY, this.settings);
+    }, (kind, x, y) => {
+      if (this.tool.type !== 'build' || this.tool.kind !== kind || this.stroke || this.renderer.eraAnimating) return;
+      const error = this.build(kind, x, y, 0);
+      if (error) this.refuse(error, kind);
+      this.guide.update(this.state, this.guideContext());
+      this.showSuggestion();
     });
 
     this.controls = new Controls(canvas, renderer, {

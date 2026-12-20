@@ -677,7 +677,7 @@ export class Guide {
   private tipShift = 0;
   private searchedAt = 0;
 
-  constructor(private projector: Projector, placeTipsSeen: number, private onPlaceTip: () => void) {
+  constructor(private projector: Projector, placeTipsSeen: number, private onPlaceTip: () => void, onBuild: (kind: BuildingKind, x: number, y: number) => void) {
     this.placeTipsLeft = Math.max(0, 3 - placeTipsSeen);
     this.root.id = 'guide';
     this.root.hidden = true;
@@ -689,8 +689,13 @@ export class Guide {
     this.placeTip.hidden = true;
     this.placeTip.textContent = 'Lift to build here. Slide onto the menu to cancel.';
     this.ui.append(this.root, this.placeTip);
-    // Any touch counts as the player being busy; the pointer waits until they pause.
-    document.addEventListener('pointerdown', () => {
+    this.root.addEventListener('click', () => {
+      const at = this.preview();
+      if (at) onBuild(at.kind, at.x, at.y);
+    });
+    // Keep the placement prompt alive between the finger going down and its click.
+    document.addEventListener('pointerdown', (e) => {
+      if (this.root.contains(e.target as Node)) return;
       this.lastPress = performance.now();
       this.pressing = true;
     }, { capture: true, passive: true });
@@ -744,6 +749,7 @@ export class Guide {
       this.spot = null;
       this.searchedAt = 0;
       this.asked = this.asked && !!step;
+      this.root.classList.toggle('place', step?.kind === 'place');
       setText(this.tip, step?.text ?? '');
       this.tipWidth = 0;
     }

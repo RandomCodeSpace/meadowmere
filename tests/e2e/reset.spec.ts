@@ -39,6 +39,7 @@ test('start over from the settings: a new village, and the tools back at their d
   await page.locator('#btn-settings').tap();
   const sheet = page.locator('#sheet');
   await expect(sheet).toBeVisible();
+  await page.locator('[data-settings="Village"]').tap();
   await sheet.locator('[data-act="reset"]').tap();
   // A second, explicit confirmation; nothing is erased yet.
   await expect(sheet.locator('[data-act="reset-confirm"]')).toBeVisible();

@@ -35,6 +35,23 @@ async function nextPointer(page: Page): Promise<Pointer> {
   return (await pointer(page))!;
 }
 
+for (const part of ['tip', 'hand']) {
+  test(`the mobile placement ${part} builds the cottage at the suggested spot`, async ({ page }) => {
+    await openGame(page);
+    await page.locator('#toolbar [data-tool="build"]').tap();
+    const target = page.locator(`#guide.place .${part}`);
+    await expect(target).toBeVisible();
+    const at = await page.evaluate(() => {
+      const game = (window as GameWindow).meadowmere! as unknown as { guide: { preview(): { x: number; y: number } } };
+      return game.guide.preview();
+    });
+    const box = (await target.boundingBox())!;
+    await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+    await expect.poll(async () => (await snapshot(page)).buildings.filter(b => b.kind === 'cottage'))
+      .toMatchObject([{ x: at.x, y: at.y }]);
+  });
+}
+
 test('the guide leads a new player from a fresh village to a built cottage', async ({ page }) => {
   await openGame(page);
   const start = await snapshot(page);

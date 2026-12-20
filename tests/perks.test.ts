@@ -326,6 +326,21 @@ describe('pens and ponds', () => {
 });
 
 describe('workplaces', () => {
+  it('keeps building timber when automatic sawmills and the cart are active', () => {
+    const state = village(4);
+    const sawmill = put(state, 'sawmill', 4);
+    give(state, 'cart');
+    const batch = BUILDINGS.sawmill.produce!;
+    const reserve = BUILDINGS.workshop.wood!;
+    state.goods.wood = reserve + batch.input!.count;
+    at(state, 1000);
+    at(state, 2000);
+    expect(state.goods.wood).toBe(reserve);
+    expect(state.goods.planks).toBe(batch.goods);
+    expect(collectProduce(state, sawmill.id)).not.toBeNull();
+    expect(state.goods.wood).toBe(0);
+  });
+
   it('stores wood even with full wheat and sells only the wood above its own limit', () => {
     const state = village();
     put(state, 'woodcutter_lodge', 4);

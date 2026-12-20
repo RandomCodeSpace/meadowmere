@@ -24,6 +24,7 @@ import {
 } from '../sim/state';
 import { buyError, canFill, caravanHere, merchantHere, merchantOffer } from '../sim/trade';
 import { stage } from './stage';
+import { fitSheet, prepareSheet } from './pages';
 import { withIcons } from '../icons';
 import { dayPhase, forecast, seasonAt, seasonDay, spellAt, spellSeason, spellWind, sunUp, timeOfDay, weatherAt } from '../sim/weather';
 import {
@@ -138,6 +139,7 @@ function setHtml(el: Element, html: string): void {
   if (lastText.get(el) === html) return;
   lastText.set(el, html);
   el.innerHTML = withIcons(html);
+  if (el instanceof HTMLElement && el.id === 'sheet-card') prepareSheet(el);
 }
 
 const number = (n: number): string => {
@@ -398,7 +400,7 @@ function eraSection(state: GameState): string {
   let html = `<p class="era-now"><b>${now.emoji} ${now.name}</b> · era ${state.era + 1} of ${ERAS.length} · ${limit}</p>`;
   const next = ERAS[state.era + 1];
   if (!next) return `${html}<p>Your village is a city: the last era. 🎉</p>`;
-  html += `<h3 class="era-next">Next: ${next.emoji} ${next.name}</h3><p>${next.desc}</p><ul class="era-needs">`;
+  html += `<h3 class="era-next">Next: ${next.emoji} ${next.name}</h3><ul class="era-needs">`;
   eraNeeds(state, state.era + 1).forEach((need, i) => {
     html += `<li class="${need.met ? 'met' : 'todo'}" data-dyn="era-need-${i}"><i>${need.met ? '✅' : need.emoji}</i>`
       + `<span>${need.text}</span><b data-dyn="era-have-${i}"></b></li>`;
@@ -490,7 +492,7 @@ function perkPrice(perk: PerkKind): string {
 
 /** The crop cards a field with the seed drill picks the crop it keeps from, the first being none. */
 function keepCards(state: GameState, b: Building, baseUrl: string): string {
-  const cards = [`<button class="card${b.assign ? '' : ' active'}" data-act="assign" data-crop=""><span class="glyph">✋</span>By hand</button>`];
+  const cards = [`<button class="card${b.assign ? '' : ' active'}" data-act="assign" data-crop=""><span class="glyph">✋</span>Once</button>`];
   for (const crop of CROP_ORDER) {
     const def = CROPS[crop];
     const locked = state.level < def.level;
@@ -770,6 +772,7 @@ export class Hud {
       handlers.click();
       this.showSettings();
     });
+    new ResizeObserver(() => fitSheet(this.sheetCard)).observe(this.sheet);
     this.sheet.addEventListener('pointerdown', () => {
       this.sheetPressed = true;
     });
@@ -1250,6 +1253,7 @@ export class Hud {
         if (p.input) {
           const inp = GOOD_INFO[p.input.good];
           facts.push(`Uses ${p.input.count} ${inp.emoji} ${inp.name.toLowerCase()}`);
+          if (p.input.good === 'wood' && automated(state, b)) facts.push(`Keeps ${BUILDINGS.workshop.wood} wood for building`);
         }
         if (def.jobs) facts.push(`🔨 Work for ${def.jobs}`);
         if (pace) facts.push(pace);
@@ -1279,8 +1283,7 @@ export class Hud {
         if (def.beauty) facts.push(`🌳 Comfort +${def.beauty} within ${def.beautyRadius} tiles`);
         if (def.storage) facts.push(`🍞 +${def.storage} storage`);
         if (def.goodsStorage) facts.push(`📦 +${def.goodsStorage} per good`);
-        body = `<p>${def.desc}</p>${facts.length ? `<div class="facts">${facts.map((f) => `<span class="fact">${f}</span>`).join('')}</div>` : ''}`
-          + eraSection(state);
+        body = `<div class="facts">${facts.map(f => `<span class="fact">${f}</span>`).join('')}</div>` + eraSection(state);
         if (def.upgradeTo) {
           const next = ERAS[state.era + 1];
           actions = upgradeButton(state, b, next ? `${next.emoji} Become a ${next.name}` : `⬆️ ${BUILDINGS[def.upgradeTo].name}`);
@@ -1327,7 +1330,7 @@ export class Hud {
           ? `<button class="btn danger" data-act="remove-confirm">Tap again to clear</button>`
           : `<button class="btn plain" data-act="remove">🧹 Clear${refund ? `<span class="more"> (+${refund} 🪙)</span>` : ''}</button>`;
       }
-      if (automated(state, b)) title += ' <small class="auto-tag">⚙️ Looked after</small>';
+      if (automated(state, b)) title += ' <small class="auto-tag">⚙️ Auto</small>';
       // The colour of its roof, named: what the building is for.
       const family = familyOf(b.kind);
       // The town hall is its own family: its name already says so.
@@ -1587,10 +1590,12 @@ export class Hud {
     this.sheetToken++;
     this.pendingRestore = null;
     this.openSheetKind = kind;
-    setHtml(this.sheetCard, html);
-    this.sheetCard.scrollTop = 0;
     if (this.sheet.hidden) this.sheetPressed = false;
     this.sheet.hidden = false;
+    this.sheetCard.dataset.page = '0';
+    this.sheetCard.dataset.kind = kind;
+    lastText.delete(this.sheetCard);
+    setHtml(this.sheetCard, html);
   }
 
   /** Forgets what the player last picked. Call when a fresh village starts. */
@@ -1648,11 +1653,12 @@ export class Hud {
   }
 
   refreshCloud(): void {
-    if (this.sheetKind !== 'settings') return;
+    if (this.sheetKind !== 'settings' || this.settingsTab !== 'Cloud') return;
     const section = this.sheetCard.querySelector<HTMLElement>('.cloud');
     if (section) setHtml(section, this.cloudHtml());
     else if (this.cloud) setHtml(this.sheetCard, this.settingsHtml());
     this.showGoogle();
+    fitSheet(this.sheetCard);
   }
 
   cloudChoice(local: SaveData, remote?: SaveData): void {
@@ -1676,14 +1682,19 @@ export class Hud {
       + '<div class="sheet-actions"><button class="btn plain" data-act="settings-back">Back</button></div>', 'cloud');
   }
 
+  private settingsTab = 'Play';
+
   private settingsHtml(): string {
     const s = this.settings;
     const toggle = (key: keyof Settings, title: string, note: string): string =>
       `<div class="row"><span>${title}<small>${note}</small></span><button class="switch${s[key] ? ' on' : ''}" data-act="toggle" data-key="${key}" aria-label="${title}"></button></div>`;
     const speed = this.state?.speed ?? 1;
     const sharp: [Sharpness, string][] = [['full', 'Full'], ['balanced', 'Balanced'], ['saver', 'Saver']];
-    return `<button class="close" data-act="close" aria-label="Close">✕</button><h2>Settings</h2>`
-      + (this.cloud ? '<section class="cloud">' + this.cloudHtml() + '</section>' : '')
+    const tabs = ['Play', 'Village', ...(this.cloud ? ['Cloud'] : []), 'More'];
+    const head = '<button class="close" data-act="close" aria-label="Close">✕</button><h2>Settings</h2>'
+      + '<div class="settings-tabs">' + tabs.map(tab => `<button data-settings="${tab}" aria-pressed="${tab === this.settingsTab}">${tab}</button>`).join('') + '</div>';
+    if (this.settingsTab === 'Cloud' && this.cloud) return head + '<section class="cloud">' + this.cloudHtml() + '</section>';
+    if (this.settingsTab === 'Play') return head + '<div class="play-options">'
       + `<label class="row"><span>Game speed<small>Saved with your village, including time away</small></span>`
       + `<select class="btn plain small" data-role="speed" aria-label="Game speed">${Array.from({ length: MAX_SPEED }, (_, i) =>
         `<option value="${i + 1}"${speed === i + 1 ? ' selected' : ''}>${i + 1}×</option>`).join('')}</select></label>`
@@ -1694,10 +1705,12 @@ export class Hud {
       + toggle('roofColors', 'Colour-coded roofs', 'A roof\'s colour shows what the building is for. Reloads the game')
       + `<div class="row"><span>Sharpness<small>Lower saves battery</small></span><div class="segments">${sharp.map(([value, label]) =>
         `<button data-act="sharp" data-value="${value}" class="${s.sharpness === value ? 'active' : ''}">${label}</button>`).join('')}</div></div>`
+      + '</div>';
+    if (this.settingsTab === 'More') return head
       + toggle('perf', 'Frame-rate meter', 'Shows frames per second on screen')
       + `<div class="row"><span>Crowd test<small>Adds 500 wandering villagers to test speed</small></span><button class="switch${this.stressOn ? ' on' : ''}" data-act="stress" aria-label="Crowd test"></button></div>`
-      + `<div class="row"><span>Frame-rate test page<small>Measures what this phone really gives a web game</small></span><a class="link" href="${this.baseUrl}probe.html">Open</a></div>`
-      + `<div class="row"><span>What's new<small>Changes in the latest updates</small></span><button class="btn plain" data-act="whatsnew">Read</button></div>`
+      + `<div class="row"><span>Frame-rate test page<small>Measures what this phone really gives a web game</small></span><a class="link" href="${this.baseUrl}probe.html">Open</a></div>`;
+    return head + `<div class="row"><span>What's new<small>Changes in the latest updates</small></span><button class="btn plain" data-act="whatsnew">Read</button></div>`
       + `<div class="row"><span>Back up village<small>Save a code you can keep in Notes or a message</small></span><button class="btn plain" data-act="backup">Back up</button></div>`
       + `<div class="row"><span>Restore village<small>Load a village from a backup code</small></span><button class="btn plain" data-act="restore">Restore</button></div>`
       + `<div class="row safety-row"><span>Is my village safe?<small data-dyn="safety">${escapeHtml(safetyLine(this.storagePersisted, isStandalone()))}</small></span></div>`
@@ -1716,6 +1729,7 @@ export class Hud {
   }
 
   showSettings(): void {
+    if (this.sheet.hidden) this.settingsTab = 'Play';
     // A previously rendered Google button may carry an expired sign-in challenge.
     if (this.cloud && !this.cloud.connected) lastText.delete(this.sheetCard);
     this.openSheet(this.settingsHtml(), 'settings');
@@ -1883,17 +1897,25 @@ export class Hud {
 
   // ---- Trading sheets -------------------------------------------------------------
 
+  private selectedGood: GoodKind | null = null;
+
   private storehouseHtml(state: GameState): string {
-    const rows = GOODS.filter((g) => state.goods[g.kind] > 0).map((g) => {
-      const n = state.goods[g.kind];
-      return `<div class="row good-row"><span>${g.emoji} ${g.name} <b class="count">${n}/${state.goodsCapacity}</b><small>🪙 ${g.price} each</small></span>`
-        + `<span class="good-actions"><button class="btn plain" data-act="sell" data-good="${g.kind}" data-count="1">Sell 1</button>`
-        + `<button class="btn" data-act="sell" data-good="${g.kind}" data-count="${n}">Sell all · 🪙 ${number(n * g.price)}</button></span></div>`;
+    const capacity = state.goodsCapacity;
+    const slots = GOODS.map(g => {
+      const count = state.goods[g.kind];
+      return `<button data-act="inspect" data-good="${g.kind}" aria-label="${g.name} ${count} of ${capacity}" aria-pressed="${this.selectedGood === g.kind}"`
+        + ` class="slot${count === 0 ? ' empty' : count >= capacity ? ' full' : ''}">${g.emoji}<b>${compact(count)}</b></button>`;
     }).join('');
-    return `<button class="close" data-act="close" aria-label="Close">✕</button>`
-      + `<h2>📦 Storehouse</h2>`
-      + `<p>Each good has room for ${state.goodsCapacity}. The hands leave ${autoRoom(state)} spaces per good for manual collection. Surplus from manual collection is sold.</p>`
-      + (rows || '<p class="empty-note">Empty. Harvest a field, collect from a workplace, or clear wild trees and rocks.</p>')
+    const g = this.selectedGood && GOOD_INFO[this.selectedGood];
+    const n = g ? state.goods[g.kind] : 0;
+    const details = g ? `<strong>${g.emoji} ${g.name} · ${n}/${capacity}</strong>` + (n
+      ? `<button class="btn small plain" data-act="sell" data-good="${g.kind}" data-count="1">Sell 1 · 🪙 ${g.price}</button>`
+        + `<button class="btn small" data-act="sell" data-good="${g.kind}" data-count="${n}">Sell all · 🪙 ${number(n * g.price)}</button>`
+      : '<small>None in store</small>')
+      : `<span>Tap an item to sell. Workers leave ${autoRoom(state)} spaces per item for you.</span>`;
+    return '<button class="close" data-act="close" aria-label="Close">✕</button>'
+      + `<h2>📦 Storehouse <small>${capacity} per item</small></h2>`
+      + `<div class="stock">${slots}</div><div class="sale">${details}</div>`
       + `<div class="sheet-actions"><button class="btn plain" data-act="show-orders">📋 Order board</button>`
       + `<button class="btn plain" data-act="show-fishbook">📖 Fish book ${fishKindsCaught(state)}/${FISH_ORDER.length}</button>`
       + (merchantHere(state) ? `<button class="btn plain" data-act="show-merchant">🧳 Merchant</button>` : '')
@@ -1901,6 +1923,7 @@ export class Hud {
   }
 
   showStorehouse(): void {
+    this.selectedGood = null;
     this.boardCalm = performance.now() + 400;
     if (this.state) this.openSheet(this.storehouseHtml(this.state), 'storehouse');
   }
@@ -1964,7 +1987,7 @@ export class Hud {
       : '';
     return `<button class="close" data-act="close" aria-label="Close">✕</button>`
       + `<h2>📋 Order board</h2>`
-      + `<p>Bring what an order asks for and it pays far more than the storehouse. A thrown-away order is replaced after a while.</p>`
+      + `<p>Fill orders for extra coins. A new order replaces each one you skip.</p>`
       + hallButton(state)
       + `<div class="orders">${cards}</div>`
       + `<div class="sheet-actions"><button class="btn plain" data-act="show-storehouse">📦 Storehouse</button>${merchant}</div>`;
@@ -2048,6 +2071,21 @@ export class Hud {
     if (el === this.sheet) {
       // A click with no press (detail 0) comes from a keyboard or a screen reader.
       if (this.sheetPressed || (e as MouseEvent).detail === 0) this.closeSheet();
+      return;
+    }
+    const turn = el.closest<HTMLElement>('[data-turn]');
+    if (turn) {
+      this.handlers.click();
+      fitSheet(this.sheetCard, Number(this.sheetCard.dataset.page) + Number(turn.dataset.turn));
+      return;
+    }
+    const tab = el.closest<HTMLElement>('[data-settings]');
+    if (tab) {
+      this.handlers.click();
+      this.settingsTab = tab.dataset.settings!;
+      this.openSheet(this.settingsHtml(), 'settings');
+      this.showGoogle();
+      this.refreshStorageStatus();
       return;
     }
     const cloudButton = el.closest<HTMLElement>('[data-cloud]');
@@ -2177,6 +2215,10 @@ export class Hud {
       case 'reset-confirm':
         this.closeSheet();
         this.handlers.reset();
+        return;
+      case 'inspect':
+        this.selectedGood = target.dataset.good as GoodKind;
+        if (this.state) setHtml(this.sheetCard, this.storehouseHtml(this.state));
         return;
       case 'sell':
         if (performance.now() < this.boardCalm) return;

@@ -207,6 +207,8 @@ export function stepPerks(state: GameState, rain: number): void {
     }
     const auto = autoPerk(b.kind);
     if (!auto || !perkOn(state, b, auto) || !produceReady(state, b)) continue;
+    // Automatic milling must leave enough timber for a building. Manual collection still works.
+    if (produce.input?.good === 'wood' && state.goods.wood - produce.input.count < BUILDINGS.workshop.wood!) continue;
     if (!fits(state, b, produce.good, batchGoods(state, b))) {
       b.stuck = true;
       continue;

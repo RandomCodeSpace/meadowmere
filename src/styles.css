@@ -1234,9 +1234,8 @@ html.installed body {
   opacity: 0.5;
 }
 
-/* ---- Perks: a building's switches, a field's crop to keep, the overview ---- */
+/* ---- Field crops and town automation ---- */
 
-.perks,
 .keep {
   display: flex;
   flex-wrap: wrap;
@@ -1256,107 +1255,17 @@ html.installed body {
   font-weight: 900;
 }
 
-.perks-title span {
-  color: var(--wood);
-}
-
-.perk-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 36px;
-  padding: 3px 6px 3px 10px;
-  border-radius: 12px;
-  background: #fff;
-  border: 2px solid var(--cream-deep);
-  color: var(--ink);
-  font-weight: 800;
-  font-size: 12.5px;
-  line-height: 1.15;
-  text-align: left;
-}
-
-.perk-chip small {
-  color: var(--ink-soft);
-  font-size: 11.5px;
-  white-space: nowrap;
-}
-
-.perk-chip .switch {
-  width: 38px;
-  height: 22px;
-}
-
-.perk-chip .switch::after {
-  top: 2px;
-  left: 2px;
-  width: 18px;
-  height: 18px;
-}
-
-.perk-chip .switch.on::after {
-  transform: translateX(16px);
-}
-
-.perk-chip.on {
-  border-color: var(--green-dark);
-  background: #e9f8d6;
-}
-
-.perk-chip.buy {
-  border-color: var(--wood);
-  background: var(--cream-deep);
-  padding-right: 10px;
-}
-
-.perk-chip.buy.armed {
-  border-color: var(--green-dark);
-  background: var(--green);
-  color: #fff;
-}
-
-.perk-chip.buy.armed small {
-  color: #fff;
-}
-
-.perk-chip.poor small {
-  color: var(--red);
-}
-
-.perk-chip[disabled] {
-  opacity: 0.7;
-}
-
-.perk-chip.locked {
-  opacity: 0.6;
-  filter: grayscale(1);
-  padding-right: 10px;
-}
-
-.perk-chip.more {
-  border: none;
-  background: none;
-  color: var(--wood);
-  padding: 3px 6px;
-}
-
 .keep-cards {
-  display: flex;
-  gap: 6px;
-  max-width: 100%;
-  padding: 2px;
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
-  scrollbar-width: none;
-  touch-action: pan-x;
-}
-
-.keep-cards::-webkit-scrollbar {
-  display: none;
+  display: grid;
+  flex: 1;
+  grid-template-columns: repeat(9, minmax(0, 1fr));
+  gap: 3px;
 }
 
 .keep .card {
-  width: 76px;
+  width: 100%;
+  min-width: 0;
+  font-size: 10px;
 }
 
 .keep .card img,
@@ -1432,6 +1341,12 @@ html.installed body {
 }
 
 /* Pointing at a button in a sheet: over the sheet and its shade. */
+#guide.place .tip, #guide.place .hand {
+  pointer-events: auto;
+  touch-action: manipulation;
+  cursor: pointer;
+}
+
 #guide.in-sheet {
   z-index: 11;
 }
@@ -1675,17 +1590,17 @@ html.installed body {
 
 #sheet-card {
   position: relative;
-  width: min(100%, 420px);
+  display: flex;
+  flex-direction: column;
+  width: min(100%, 570px);
   max-height: 100%;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  -webkit-overflow-scrolling: touch;
+  overflow: clip;
   padding: 18px 18px 16px;
   background: var(--cream);
   border: 3px solid var(--wood);
   border-radius: 24px;
   box-shadow: 0 6px 0 rgba(74, 47, 23, 0.35), 0 16px 40px rgba(20, 10, 0, 0.35);
-  touch-action: pan-y;
+  touch-action: manipulation;
   animation: toast-in 0.2s ease-out;
 }
 
@@ -1871,7 +1786,6 @@ a.link {
   font-weight: 900;
 }
 
-.good-row .count,
 .fish-row .count {
   margin-left: 2px;
 }
@@ -1884,17 +1798,6 @@ a.link {
   display: inline;
   color: #b07a00;
   font-weight: 800;
-}
-
-.good-actions {
-  display: flex;
-  flex: none;
-  gap: 6px;
-}
-
-.good-actions .btn {
-  min-height: 36px;
-  padding: 0 10px;
 }
 
 .btn.small {
@@ -2302,18 +2205,12 @@ a.link {
     text-align: center;
   }
 
-  /* A building's details: as low as they fit, and scrolling past that. */
   #panel {
     padding: 8px 12px 10px;
-    max-height: calc(100cqh - var(--safe-top) - var(--safe-bottom) - 208px);
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    touch-action: pan-y;
-    scrollbar-width: none;
+    width: min(100%, 690px);
   }
 
-  #panel::-webkit-scrollbar,
-  .hint::-webkit-scrollbar {
+  #ui:has(#panel:not([hidden])) #quest {
     display: none;
   }
 
@@ -2392,58 +2289,6 @@ a.link {
     font-size: 12.5px;
   }
 
-  /* A building with perks: its details on the left, the perks stacked on the
-     right, from beside the close button down. */
-  #panel.perky:not([hidden]) {
-    display: grid;
-    grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.9fr);
-    column-gap: 12px;
-    align-items: start;
-  }
-
-  #panel.perky > .main {
-    grid-column: 1;
-    min-width: 0;
-  }
-
-  #panel.perky > .close {
-    z-index: 1;
-  }
-
-  #panel.perky > .perks {
-    grid-column: 2;
-    flex-direction: column;
-    flex-wrap: nowrap;
-    align-items: stretch;
-    gap: 4px;
-    margin: 0;
-  }
-
-  #panel.perky .perks-title {
-    min-height: 34px;
-    margin: 0 44px 0 0;
-    text-align: left;
-  }
-
-  #panel.perky .perk-chip {
-    justify-content: space-between;
-    min-height: 32px;
-    padding-top: 2px;
-    padding-bottom: 2px;
-    font-size: 12px;
-  }
-
-  #panel.perky .perk-chip.buy,
-  #panel.perky .perk-chip.locked {
-    flex-wrap: wrap;
-    column-gap: 6px;
-    row-gap: 0;
-  }
-
-  #panel.perky h2 {
-    margin-right: 0;
-  }
-
   .keep {
     flex-wrap: nowrap;
     gap: 6px;
@@ -2456,7 +2301,7 @@ a.link {
   }
 
   .keep .card {
-    width: 66px;
+    width: 100%;
   }
 
   .keep .card img,
@@ -2479,8 +2324,8 @@ a.link {
   }
 
   #sheet-card {
-    width: min(100%, 480px);
-    padding: 14px 16px 12px;
+    width: min(100%, 570px);
+    padding: 10px 14px;
   }
 
   #sheet-card h2 {
@@ -2540,15 +2385,7 @@ a.link {
     width: var(--vvh, 100%);
   }
 
-  /* Scrolling lists: allow a drag either way. The finger moves across the page
-     while the list scrolls along the turned stage, and which of the two
-     touch-action reads is not something to rely on. */
-  #cards,
-  #panel,
-  #palette,
-  #sheet-card {
-    touch-action: pan-x pan-y;
-  }
+
 }
 
 /* A caravan's big order, at the top of the order board. */
@@ -2626,4 +2463,144 @@ a.link {
   .card.family::before {
     height: 4px;
   }
+}
+
+/* The village book. Turn whole pages, keeping the title and exit in reach. */
+#sheet {
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+}
+
+#sheet-card {
+  box-shadow: inset 0 3px #fffdf5, 0 5px var(--wood-dark), 0 14px 30px #25150050;
+}
+
+#sheet-card > *, .whatsnew li, .summary > *, .orders > * { flex-shrink: 0; }
+#sheet-card .off-page, .page-turn[hidden] { display: none; }
+#sheet-card .orders, #sheet-card .summary, #sheet-card .whatsnew, .whatsnew ul { display: contents; }
+#sheet-card .order { margin: 3px 0; }
+.whatsnew li { margin-left: 19px; }
+.summary > div { margin: 3px 0; font-weight: 800; }
+#sheet-card.paged { height: 100%; max-height: 680px; }
+#sheet-card.paged h2 { margin-right: 182px; min-height: 34px; display: flex; gap: 6px; align-items: center; }
+#sheet-card.paged > .sheet-actions:last-child { margin-top: auto; padding-top: 6px; }
+#sheet-card .row { padding: 5px 0; }
+#sheet-card .fish-row > span:first-child > .art {
+  float: left;
+  width: 34px;
+  height: 34px;
+  margin: 0 9px 0 0;
+}
+.page-turn {
+  position: absolute;
+  right: 56px;
+  top: 7px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+}
+.page-turn b { min-width: 42px; text-align: center; }
+.page-turn button, .settings-tabs button {
+  min-height: 36px;
+  min-width: 38px;
+  border-radius: 14px;
+  background: var(--cream-deep);
+  color: var(--ink);
+  font-weight: 900;
+  box-shadow: 0 3px #bea16d, inset 0 2px #ffffff80;
+}
+.page-turn button { border-radius: 50%; font-size: 24px; line-height: 1; }
+.page-turn button:enabled, .settings-tabs button[aria-pressed="true"] {
+  background: linear-gradient(#76c765, #339961);
+  box-shadow: 0 3px #256342, inset 0 2px #ffffff60;
+  color: white;
+}
+.page-turn button:active, .settings-tabs button:active { transform: translateY(2px); }
+.settings-tabs {
+  display: flex;
+  gap: 7px;
+  margin: 3px 0 10px;
+}
+.settings-tabs button { flex: 1; font-size: 14px; }
+.play-options {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 16px;
+}
+.play-options .row:last-child { grid-column: 1 / -1; }
+#sheet-card .play-options .row { min-height: 44px; gap: 6px; }
+#sheet-card .play-options small { display: none; }
+#sheet-card .play-options .row > span { font-size: 14px; }
+#sheet-card .cloud { padding: 0; gap: 6px; }
+#sheet-card .sheet-actions .btn, #sheet-card .cloud .btn { min-height: 36px; padding: 4px 10px; font-size: 13px; }
+#sheet-card .sheet-actions { gap: 6px; }
+
+@container stage (height <= 540px) {
+  #sheet-card h2 { min-height: 30px; line-height: 1.2; }
+  #sheet-card .row small { font-size: 11.5px; }
+  #sheet-card .row .btn { min-height: 36px; }
+  #sheet-card .order { padding: 6px 9px; gap: 5px; }
+  #sheet-card .order .btn { min-height: 34px; }
+  #sheet-card .want { font-size: 13px; }
+  #sheet-card .sheet-actions { margin-top: 4px; }
+  #sheet-card .sheet-actions + .orders > .order { margin-top: 6px; }
+}
+
+/* One cubby for each good. Selecting a cubby never sells its contents. */
+#sheet-card[data-kind="storehouse"] { width: min(100%, 610px); }
+#sheet-card h2 small { font-size: 13px; color: var(--ink-soft); }
+.stock {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 5px;
+  padding: 5px;
+  background: #b57a43;
+  border: 2px solid #955833;
+  border-radius: 16px;
+  box-shadow: inset 0 3px #7b472e72;
+}
+.stock .slot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 1px;
+  min-height: 44px;
+  border-radius: 10px;
+  color: #53301b;
+  background: linear-gradient(#fff4ca, #f7cc88);
+  box-shadow: inset 0 2px #fff9df, 0 2px #744122;
+  line-height: 1;
+  font-size: 12px;
+}
+.slot .art { width: clamp(30px, 10cqh, 48px); height: clamp(30px, 10cqh, 48px); }
+.slot.empty { background: #db9f64; box-shadow: inset 0 3px 4px #6a361e63; }
+.slot.empty .art { opacity: .55; }
+.slot.full { background: #ffb292; }
+.slot[aria-pressed="true"] { background: #cbf297; outline: 3px solid #509344; }
+.sale {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 42px;
+  font-size: 13px;
+  font-weight: 800;
+}
+.sale strong { flex: 1; }
+#panel .keep .card { padding-inline: 0; }
+#panel .keep .card .cost { font-size: 10px; }
+#panel .keep .perks-title { display: none; }
+#panel .keep .card .art { width: 1.1em; height: 1.1em; }
+#panel .keep .card .glyph { display: grid; place-content: center; }
+@container stage (height <= 370px) {
+  #sheet-card .row { padding: 3px 0; }
+  #sheet-card .row small { line-height: 1.15; }
+  #sheet-card .play-options .row { min-height: 40px; }
+  .stock { gap: 4px; padding: 4px; }
+  .slot .art { width: 30px; height: 30px; }
+  .sale { min-height: 39px; }
+  #panel .facts { margin-bottom: 4px; }
+  #panel h3.era-next { margin: 3px 0; }
+  #panel .actions .btn { padding-inline: 8px; min-height: 36px; }
 }

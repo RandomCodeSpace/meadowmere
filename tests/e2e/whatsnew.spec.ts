@@ -29,6 +29,7 @@ test('a returning player sees What\'s new once after an update, and can read it 
 
   // Settings → What's new opens it again.
   await page.locator('#btn-settings').click();
+  await page.locator('[data-settings="Village"]').tap();
   await page.locator('[data-act="whatsnew"]').click();
   await expect(sheet.locator('h2')).toHaveText("What's new");
 });
