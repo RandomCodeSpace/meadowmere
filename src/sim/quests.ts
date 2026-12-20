@@ -100,7 +100,7 @@ export const QUESTS: Quest[] = [
   { id: 'caravan1', text: "Fill a caravan's order", reward: 800, progress: (s) => [Math.min(s.stats.caravans, 1), 1] },
   { id: 'mine', text: 'Dig a mine in the hills', reward: 1500, progress: (s) => [Math.min(owned(s, 'mine'), 1), 1] },
   { id: 'regions4', text: 'Own land in all four regions', reward: 2500, progress: (s) => [regionsOwned(s).size, 4] },
-  // Last, because the merchant comes only every few hours: it never holds up another goal.
+  // Last, because the merchant comes only every hour or two: it never holds up another goal.
   { id: 'merchant', text: 'Trade with the travelling merchant', reward: 300, progress: (s) => [Math.min(s.stats.traded, 1), 1] },
 ];
 

@@ -1,13 +1,15 @@
 // The simulation step: economy, happiness, population, and villagers.
 
 import {
-  ALLOWANCE_BELOW, ALLOWANCE_RATE, BEAUTY_TARGET, BUILDINGS, EAT_SECONDS, HUNGRY_HAPPINESS, LEAVE_HAPPINESS,
+  ALLOWANCE_BELOW, ALLOWANCE_RATE, BEAUTY_TARGET, BUILDINGS, EAT_SECONDS, HUNGRY_HAPPINESS, LARDER_LOW_SECONDS, LEAVE_HAPPINESS,
   MAX_OFFLINE_SECONDS, MOVE_IN_HAPPINESS, NEED_ORDER, NEED_WEIGHTS, RAIN_GROWTH, SUNNY_HAPPINESS, TAX_RATE, WEATHER, CROPS,
 } from './defs';
 import { VISITABLE, removeCitizenOf, spawnCitizen, stepCitizens } from './citizens';
 import { checkQuests } from './quests';
 import { caravanHere, stepTrade } from './trade';
-import { cropStage, produceReady, refreshCapacity, type Building, type GameState, type Needs } from './state';
+import {
+  besides, buildingAt, cropStage, produceReady, refreshCapacity, villagersBringIn, type Building, type GameState, type Needs,
+} from './state';
 import { sunUp, timeOfDay, weatherAt } from './weather';
 import { stepWaterside, waterBonus, waterHappiness } from './water';
 
@@ -56,16 +58,62 @@ export function recompute(state: GameState): void {
   state.population = population;
   state.places = places;
 
+  // What each pretty thing gives: its comfort, more beside a path (a birch along the way).
+  const worth: number[] = [];
+  for (const p of pretty) {
+    const def = BUILDINGS[p.kind];
+    worth.push(def.beauty! + (def.pathBeauty && besides(state, 'road', p.x, p.y, def.w, def.h) ? def.pathBeauty : 0));
+  }
   for (const home of homes) {
     home.needs.water = wells.some((w) => within(home, w, BUILDINGS[w.kind].waterRadius!)) ? 1 : 0;
     home.needs.market = markets.some((m) => within(home, m, BUILDINGS[m.kind].marketRadius!)) ? 1 : 0;
-    let beauty = 0;
-    for (const p of pretty) {
+    let beauty = doorstep(state, home);
+    let night = 0;
+    let rain = 0;
+    for (let i = 0; i < pretty.length; i++) {
+      const p = pretty[i]!;
       const def = BUILDINGS[p.kind];
-      if (within(home, p, def.beautyRadius!)) beauty += def.beauty!;
+      if (!within(home, p, def.beautyRadius!)) continue;
+      beauty += worth[i]!;
+      night += def.light ?? 0;
+      rain += def.shelter ?? 0;
     }
+    home.comfort = beauty;
+    home.comfortNight = night;
+    home.comfortRain = rain;
     home.needs.beauty = clamp01(beauty / BEAUTY_TARGET);
   }
+}
+
+/**
+ * Comfort a home gets from the way to its door: the best path or arch (see
+ * `BuildingDef.doorstep`) touching one of its sides, counted once.
+ */
+export function doorstep(state: GameState, home: Building): number {
+  const def = BUILDINGS[home.kind];
+  let best = 0;
+  const test = (x: number, y: number): void => {
+    const b = buildingAt(state, x, y);
+    const value = b ? BUILDINGS[b.kind].doorstep ?? 0 : 0;
+    if (value > best) best = value;
+  };
+  for (let d = 0; d < def.w; d++) {
+    test(home.x + d, home.y - 1);
+    test(home.x + d, home.y + def.h);
+  }
+  for (let d = 0; d < def.h; d++) {
+    test(home.x - 1, home.y + d);
+    test(home.x + def.w, home.y + d);
+  }
+  return best;
+}
+
+/**
+ * The comfort need of a home right now: its comfort at any hour, with its
+ * lights after dark and its shelter in the rain.
+ */
+export function comfortNow(home: Building, night: boolean, rain: boolean): number {
+  return clamp01((home.comfort + (night ? home.comfortNight : 0) + (rain ? home.comfortRain : 0)) / BEAUTY_TARGET);
 }
 
 /** How well fed the village is, from 0 to 1. The same for every home. */
@@ -88,6 +136,8 @@ export function settleNeeds(state: GameState): void {
   recompute(state);
   const food = foodNeed(state);
   const jobs = jobsNeed(state);
+  const night = !sunUp(timeOfDay(state));
+  const rain = WEATHER[weatherAt(state)].rain > 0;
   let weighted = 0;
   let potential = 0;
   let homes = 0;
@@ -95,6 +145,7 @@ export function settleNeeds(state: GameState): void {
     if (!BUILDINGS[b.kind].housing) continue;
     b.needs.food = food;
     b.needs.jobs = jobs;
+    b.needs.beauty = comfortNow(b, night, rain);
     homes++;
     potential += b.happiness;
     weighted += b.happiness * b.residents;
@@ -122,6 +173,10 @@ function waterCrops(state: GameState, rain: number): void {
 
 /** Runs once per game second: needs, happiness, people moving in and out, goals. */
 function needsTick(state: GameState): void {
+  // Running low, villagers bring in a ripe harvest themselves.
+  if (state.population > 0 && state.food < (state.population * LARDER_LOW_SECONDS) / EAT_SECONDS && villagersBringIn(state)) {
+    state.tended++;
+  }
   const food = foodNeed(state);
   const jobs = jobsNeed(state);
   const rain = WEATHER[weatherAt(state)].rain;
@@ -129,6 +184,7 @@ function needsTick(state: GameState): void {
   const sunny = weatherHappiness(state);
   stepWaterside(state);
   const water = waterBonus(state);
+  const night = !sunUp(timeOfDay(state));
 
   let weighted = 0;
   let potential = 0;
@@ -139,6 +195,7 @@ function needsTick(state: GameState): void {
     if (!capacity) continue;
     b.needs.food = food;
     b.needs.jobs = jobs;
+    b.needs.beauty = comfortNow(b, night, rain > 0);
     const target = Math.min(100, happinessTarget(b.needs) + sunny + waterHappiness(state, b, water));
     b.happiness += Math.max(-4, Math.min(4, target - b.happiness));
 
@@ -250,6 +307,10 @@ export interface AwaySummary {
   merchant: 'here' | 'came' | null;
   /** True when a caravan waits at the stop on return. */
   caravan: boolean;
+  /** Harvests and batches the villagers brought in themselves while the food store ran low. */
+  tended: number;
+  /** Coins they paid for seed to sow those fields again. */
+  seedCoins: number;
 }
 
 /**
@@ -264,6 +325,8 @@ export function fastForward(state: GameState, seconds: number): AwaySummary {
   const orders = state.nextOrderId;
   const before = state.events.length;
   const merchantWasHere = state.merchant.leavesAt > 0;
+  const tended = state.tended;
+  const seed = state.tendedSeed;
   const income: EconomyIncome = { taxes: 0, allowance: 0 };
   let left = total;
   while (left > 0) {
@@ -314,5 +377,7 @@ export function fastForward(state: GameState, seconds: number): AwaySummary {
     orders: state.nextOrderId - orders,
     merchant: state.merchant.leavesAt > 0 ? 'here' : merchantCame ? 'came' : null,
     caravan: caravanHere(state),
+    tended: state.tended - tended,
+    seedCoins: state.tendedSeed - seed,
   };
 }

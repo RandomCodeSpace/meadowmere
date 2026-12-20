@@ -10,8 +10,8 @@ import {
   isKind, type BuildingKind, type CropKind, type GoodKind, type NeedKind, type Trade, PLOT_COUNT,
 } from '../sim/defs';
 import {
-  cropStage, hash2, inBounds, landLevel, landPrice, onWildLand, plotBordersOwned, plotRect, plotsBought, produceReady,
-  regionAt, riverPhase, tileIndex, type Building, type Citizen, type GameState,
+  cropStage, hash2, inBounds, landError, landLevel, landPrice, onWildLand, plotRect, plotsBought, produceReady,
+  regionAt, ringPlotsBought, ringPriceFor, riverPhase, tileIndex, type Building, type Citizen, type GameState,
 } from '../sim/state';
 import { animalModel, petOf, citizenBody, citizenHead, homeTrades, isChild, modelFor, wearsJobHead } from '../sim/variants';
 import { WAGON_H, WAGON_W, anyOrderFillable, caravanHere, cartSpot, merchantHere, onWagon } from '../sim/trade';
@@ -633,6 +633,7 @@ export class GameRenderer {
   private cachedBought = 0;
   private cachedLandLevel = 0;
   private cachedLandPrice = 0;
+  private cachedRingPrice = 0;
   private roofHeights = new Map<string, number>();
   private lastPaths = 0;
   private groundKey = 0;
@@ -1715,18 +1716,20 @@ export class GameRenderer {
 
     // A signpost on every plot of wild land that can be bought right now. Laid
     // out again only when that changes: land bought, the map changed, or the
-    // purse or level crossing what the next plot needs.
+    // purse or level crossing what the next plot needs (valley and ring plots have prices of their own).
     if (this.landStatsDirty) {
       this.landStatsDirty = false;
       this.cachedBought = plotsBought(state);
       this.cachedLandLevel = landLevel(state);
       this.cachedLandPrice = landPrice(state);
+      this.cachedRingPrice = ringPriceFor(ringPlotsBought(state));
     }
-    const buyable = state.level >= this.cachedLandLevel && state.coins >= this.cachedLandPrice;
-    const signKey = buyable ? state.rev * 64 + this.cachedBought : -1;
+    const valley = state.level >= this.cachedLandLevel && state.coins >= this.cachedLandPrice;
+    const ring = state.coins >= this.cachedRingPrice;
+    const signKey = valley || ring ? (state.rev * 64 + this.cachedBought) * 4 + (valley ? 1 : 0) + (ring ? 2 : 0) : -1;
     if (signKey !== this.signKey) {
       this.signKey = signKey;
-      this.placeSigns(state, buyable);
+      this.placeSigns(state, signKey >= 0);
     }
   }
 
@@ -1739,7 +1742,7 @@ export class GameRenderer {
     pool.clear();
     if (!buyable) return;
     for (let plot = 0; plot < PLOT_COUNT; plot++) {
-      if (state.owned[plot] || !plotBordersOwned(state, plot)) continue;
+      if (landError(state, plot) !== null) continue;
       const r = plotRect(plot);
       const cx = r.x + Math.floor(r.w / 2);
       const cy = r.y + Math.floor(r.h / 2);

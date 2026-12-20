@@ -13,7 +13,7 @@ import type { Cloud, Earlier } from '../cloud/sync';
 import type { AwaySummary } from '../sim/sim';
 import {
   cropProgress, cropStage, goodsStored, produceProgress, produceReady, produceWaiting, refundOf, townHall, upgradeError, upgradePrice,
-  xpForLevel, landError, landLevel, landPrice, plotsOwned, plotRect, regionAt,
+  xpForLevel, landError, plotLevel, plotPrice, plotsOwned, plotRect, regionAt,
   type Building, type GameState, type GoodCount, type Needs,
 } from '../sim/state';
 import { buyError, canFill, caravanHere, merchantHere, merchantOffer } from '../sim/trade';
@@ -316,6 +316,10 @@ export function welcomeBackLines(summary: AwaySummary, level?: number): string[]
   if (summary.goals > 0) lines.push(`🎯 ${summary.goals} goal${summary.goals === 1 ? '' : 's'} completed, +${number(summary.goalCoins)} coins`);
   if (summary.coins > 0) lines.push(`🪙 +${number(summary.coins)} coins in taxes`);
   if (summary.allowance > 0) lines.push(`🏛️ +${number(summary.allowance)} coins from the town hall allowance`);
+  if (summary.tended > 0) {
+    const seed = summary.seedCoins > 0 ? `, −${number(summary.seedCoins)} coins of seed` : '';
+    lines.push(`🧺 Villagers brought in ${summary.tended} harvest${summary.tended === 1 ? '' : 's'} themselves when the food ran low${seed}`);
+  }
   if (summary.ripe > 0) lines.push(`🌾 ${summary.ripe} field${summary.ripe === 1 ? ' is' : 's are'} ready to harvest`);
   if (summary.pens > 0) lines.push(`🥚 ${summary.pens} pen${summary.pens === 1 ? ' has' : 's have'} something to collect`);
   if (summary.villagers > 0) lines.push(`👋 ${summary.villagers} new villager${summary.villagers === 1 ? '' : 's'} moved in`);
@@ -682,8 +686,8 @@ export class Hud {
 
   private refreshPlotPanel(state: GameState, plot: number): void {
     const error = landError(state, plot);
-    const price = landPrice(state);
-    const level = landLevel(state);
+    const price = plotPrice(state, plot);
+    const level = plotLevel(state, plot);
     const key = `plot|${plot}|${error}|${price}|${level}`;
     if (key === this.panelKey) return;
     this.panelKey = key;
@@ -779,6 +783,11 @@ export class Hud {
         if (def.goodsStorage) facts.push(`📦 +${def.goodsStorage} goods`);
         if (def.harvestBonus) facts.push(`🌾 +${Math.round(def.harvestBonus * 100)}% harvests`);
         if (def.beauty) facts.push(`🌳 Comfort +${def.beauty} within ${def.beautyRadius} tiles`);
+        if (def.light) facts.push(`🏮 +${def.light} more after dark`);
+        if (def.shelter) facts.push(`🌧️ +${def.shelter} more in the rain`);
+        if (def.pathBeauty) facts.push(`🛤️ +${def.pathBeauty} more beside a path`);
+        if (def.doorstep) facts.push(`🚪 Comfort +${def.doorstep} for a home it touches`);
+        if (def.penGoods) facts.push(`🐔 +${def.penGoods} goods a batch for pens within ${def.beautyRadius} tiles`);
         body = `<p>${def.desc}</p>${facts.length ? `<div class="facts">${facts.map((f) => `<span class="fact">${f}</span>`).join('')}</div>` : ''}`;
         if (def.upgradeTo) {
           const next = BUILDINGS[def.upgradeTo];
@@ -1294,7 +1303,7 @@ export class Hud {
   private merchantHtml(state: GameState): string {
     const close = `<button class="close" data-act="close" aria-label="Close">✕</button><h2>🧳 Travelling merchant</h2>`;
     if (!merchantHere(state)) {
-      return `${close}<p>The merchant has moved on. He comes by every few hours and parks his wagon beside the town hall.</p>`
+      return `${close}<p>The merchant has moved on. He comes by every hour or two and parks his wagon beside the town hall.</p>`
         + `<div class="sheet-actions"><button class="btn" data-act="close">Back to the village</button></div>`;
     }
     const m = state.merchant;

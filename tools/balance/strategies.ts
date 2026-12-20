@@ -5,11 +5,12 @@ import {
 } from '../../src/sim/defs';
 import { QUESTS, currentQuest } from '../../src/sim/quests';
 import { activeFish, catchFish, fishingSpot, type Fish } from '../../src/sim/water';
-import { fastForward, recompute, stepEconomy } from '../../src/sim/sim';
+import { doorstep, fastForward, recompute, stepEconomy } from '../../src/sim/sim';
 import {
-  buyPlot, centreOf, collectProduce, cropStage, goodsStored, harvestCrop, landError, landLevel, landPrice, newGame, onWildLand, plotOfTile, plotRect,
+  buyPlot, centreOf, collectProduce, cropStage, goodsStored, harvestCrop, landError, landLevel, landPrice, newGame, onWildLand, plotOfTile,
+  plotPrice, plotRect, ringPlotsBought, ringPriceFor,
   regionAt,
-  placeBuilding, plantCrop, plotsBought, plotsOwned, produceReady, removeBuilding, sellGoods,
+  placeBuilding, placementError, plantCrop, plotsBought, plotsOwned, produceReady, removeBuilding, sellGoods,
   upgradeBuilding, upgradeError, upgradePrice,
   type Building, type GameState,
 } from '../../src/sim/state';
@@ -747,6 +748,26 @@ export function pickUpgradeCandidate(
   return best;
 }
 
+/**
+ * Lays one path tile against the side of a home that has no path or arch to
+ * its door (see `doorstep`), on the free tile nearest the hall side. Returns
+ * true when it laid one.
+ */
+export function layDoorstep(state: GameState): boolean {
+  for (const home of getHomes(state)) {
+    if (doorstep(state, home) > 0) continue;
+    const def = BUILDINGS[home.kind];
+    const spots: { x: number; y: number }[] = [];
+    for (let d = 0; d < def.w; d++) spots.push({ x: home.x + d, y: home.y + def.h }, { x: home.x + d, y: home.y - 1 });
+    for (let d = 0; d < def.h; d++) spots.push({ x: home.x + def.w, y: home.y + d }, { x: home.x - 1, y: home.y + d });
+    for (const spot of spots) {
+      if (placementError(state, 'road', spot.x, spot.y) !== null) continue;
+      if (placeBuilding(state, 'road', spot.x, spot.y)) return true;
+    }
+  }
+  return false;
+}
+
 // ---- Generic beauty & decoration decision helper (exported for unit tests) ----
 
 export interface BeautyPick {
@@ -882,8 +903,9 @@ export function evaluateLandBuy(
   },
 ): { plot: number; price: number; reason: LandMark['reason'] } | null {
   if (!opts.buyLand || plotsOwned(state) >= PLOT_COUNT) return null;
-  const price = landPrice(state);
-  if (state.level < landLevel(state) || state.coins - opts.reserve < price) return null;
+  // Valley plots and ring plots have prices of their own: start from the cheaper of the two.
+  const price = Math.min(landPrice(state), ringPriceFor(ringPlotsBought(state)));
+  if (state.coins - opts.reserve < price) return null;
 
   const cq = currentQuest(state);
   const qText = cq?.quest.text.toLowerCase() ?? '';
@@ -907,7 +929,9 @@ export function evaluateLandBuy(
   const middle = centroid(state, getHomes(state));
   const plot = choosePlotToBuy(state, middle, reason === 'water' || (opts.wantWater && !ownsWater(state)));
   if (plot < 0) return null;
-  return { plot, price, reason };
+  const cost = plotPrice(state, plot);
+  if (state.coins - opts.reserve < cost) return null;
+  return { plot, price: cost, reason };
 }
 
 // ---- Core action execution ----------------------------------------------------
@@ -994,15 +1018,15 @@ function tryBuyTowardsRegion(ctx: ActionCtx, reserve: number): boolean {
   if (!explores || spec.buyLand === false) return false;
   const region = nextRegion(state);
   if (!region) return false;
-  const price = landPrice(state);
   // Out to a region when a goal asks for it, or with coins to spare: not before the village's own needs.
   const goal = ['wilds', 'forager', 'fishing', 'watermill', 'quarry', 'caravan', 'regions4'].includes(currentQuest(state)?.quest.id ?? '');
   // A player who drops in now and then goes when the goal banner says so.
   const casual = spec.session.awaySchedule.length > 0;
   if (casual && !goal) return false;
-  if (state.level < landLevel(state) || state.coins - reserve < price * (goal ? 1 : 2)) return false;
   const plot = plotTowards(state, region);
-  if (plot < 0 || buyPlot(state, plot) === null) return false;
+  if (plot < 0) return false;
+  const price = plotPrice(state, plot);
+  if (state.coins - reserve < price * (goal ? 1 : 2) || buyPlot(state, plot) === null) return false;
   ctx.landTimes.push({
     bought: plotsBought(state), price, level: state.level, reason: 'region', wallTime: state.time, activeTime: ctx.activeTime,
   });
@@ -1034,8 +1058,14 @@ function tryBuyLand(ctx: ActionCtx, reserve: number): boolean {
   return true;
 }
 
-function collectOneReadyPen(ctx: ActionCtx): boolean {
+/**
+ * Collects one ready pen or workplace. Wild berry bushes on bought land come
+ * last (`wild`), after everything else a session has to do: there can be
+ * dozens, and a player picks them when there is nothing better to tap.
+ */
+function collectOneReadyPen(ctx: ActionCtx, wild = false): boolean {
   for (const b of getPens(ctx.state)) {
+    if (ctx.wildIds.has(b.id) !== wild) continue;
     if (produceReady(ctx.state, b)) {
       if (collectProduce(ctx.state, b.id)) {
         ctx.totalActions++;
@@ -1496,6 +1526,12 @@ function takeOneAction(ctx: ActionCtx): boolean {
     }
   }
 
+  // A path to every home's door: the cheapest comfort there is.
+  if (spec.buildBeauty !== false && state.coins - optionalReserve >= BUILDINGS.road.cost * 4 && layDoorstep(state)) {
+    ctx.totalActions++;
+    return true;
+  }
+
   // Proactive decorating (landmarks, newer props, bridges/jetties) for builder/decorator or wealthy attentive players.
   if (spec.buildBeauty !== false && (spec.proactiveDecor || (spec.kind === 'attentive' && state.coins > 1200))) {
     const decorReserve = spec.proactiveDecor ? Math.max(optionalReserve, 120) : Math.max(optionalReserve, 800);
@@ -1506,9 +1542,10 @@ function takeOneAction(ctx: ActionCtx): boolean {
     }
   }
 
-  // Finally, harvest ripe crops, plant empty fields, and tidy the storehouse.
+  // Finally, harvest ripe crops, plant empty fields, pick wild berries, and tidy the storehouse.
   if (harvestOneRipe(ctx)) return true;
   if (fields.some((f) => !f.crop) && plantOneEmpty(ctx)) return true;
+  if (collectOneReadyPen(ctx, true)) return true;
   return spec.trade !== false && pickTradeAction(ctx, true);
 }
 

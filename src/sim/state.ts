@@ -5,6 +5,7 @@ import {
   BASE_GOODS_STORAGE, BASE_STORAGE, BUILDINGS, CROPS, GOODS, GOOD_INFO, LEVEL_XP, MAP_H, MAP_W, MAX_HARVEST_BONUS,
   MAX_LEVEL, ORDER_SLOTS, REFUND, START_COINS, START_FOOD, SURPLUS_PRICE, isKind, LAND_LEVEL_CAP, LAND_LEVEL_FIRST,
   LAND_PLOTS_PER_LEVEL, LAND_PRICE_BASE, LAND_PRICE_GROWTH, LAND_PRICE_ROUND, LAND_PRICE_STEP, LAND_XP_SHARE,
+  RING_PRICE_BASE, RING_PRICE_STEP,
   ORIGINAL_MAP_SIZE, VALLEY_MAP_SIZE, PLOT_COUNT, PLOT_SIZE, PLOTS_X, PLOTS_Y, RING, START_PLOT_X, START_PLOT_Y,
   type BuildingKind, type CropKind, type FishKind, type GoodKind, type NeedKind, type ProduceDef, type Region,
 } from './defs';
@@ -32,6 +33,14 @@ export interface Building {
   needs: Needs;
   moveTimer: number;
   leaveTimer: number;
+  /**
+   * Homes only, derived from what stands around them (never saved): comfort
+   * points at any hour, the extra after dark from lights, and the extra while
+   * it rains from shelter. See `recompute` in sim.ts.
+   */
+  comfort: number;
+  comfortNight: number;
+  comfortRain: number;
 }
 
 export type CitizenState = 'home' | 'going' | 'visiting' | 'returning';
@@ -208,6 +217,10 @@ export interface GameState {
   /** 1 for every plot of land the player owns, by plot index (see `plotIndex`). */
   owned: Uint8Array;
   waterside: Waterside;
+  /** Harvests and batches villagers have brought in themselves (see `villagersBringIn`). A running count, never saved. */
+  tended: number;
+  /** Coins villagers have paid for seed to sow again what they brought in. A running count, never saved. */
+  tendedSeed: number;
 }
 
 export const tileIndex = (x: number, y: number): number => y * MAP_W + x;
@@ -357,6 +370,7 @@ function makeBuilding(id: number, kind: BuildingKind, x: number, y: number): Bui
   return {
     id, kind, x, y, crop: null, batchStart: 0,
     residents: 0, happiness: 50, needs: emptyNeeds(), moveTimer: 0, leaveTimer: 0,
+    comfort: 0, comfortNight: 0, comfortRain: 0,
   };
 }
 
@@ -396,6 +410,7 @@ export function emptyState(seed: number): GameState {
     // A blank map owns all its land; `newGame` keeps only the middle.
     owned: new Uint8Array(PLOT_COUNT).fill(1),
     waterside: emptyWaterside(),
+    tended: 0, tendedSeed: 0,
   };
 }
 
@@ -566,25 +581,70 @@ export function plotsBought(state: GameState): number {
   return n;
 }
 
-/** Coins the n-th plot bought costs (n from 0). */
+/** The region a plot belongs to: the region at its middle (a corner plot goes with the edge that wins there). */
+export function plotRegion(plot: number): Region {
+  const r = plotRect(plot);
+  return regionAt(r.x + Math.floor(r.w / 2), r.y + Math.floor(r.h / 2));
+}
+
+/** 1 for every plot of the outer ring, by plot index. Worked out once: it depends only on the map. */
+const RING_PLOTS = ((): Uint8Array => {
+  const ring = new Uint8Array(PLOT_COUNT);
+  for (let plot = 0; plot < PLOT_COUNT; plot++) if (plotRegion(plot) !== 'valley') ring[plot] = 1;
+  return ring;
+})();
+
+/** True for a plot of the outer ring, which has prices of its own (see RING_PRICE_BASE). */
+export function isRingPlot(plot: number): boolean {
+  return RING_PLOTS[plot] === 1;
+}
+
+/** Plots of the outer ring bought so far. */
+export function ringPlotsBought(state: GameState): number {
+  let n = 0;
+  for (let plot = 0; plot < PLOT_COUNT; plot++) if (state.owned[plot] && RING_PLOTS[plot]) n++;
+  return n;
+}
+
+/** Plots of the valley bought so far: what valley prices go up with. */
+export function valleyPlotsBought(state: GameState): number {
+  return plotsBought(state) - ringPlotsBought(state);
+}
+
+/** Coins the n-th valley plot bought costs (n from 0). */
 export function landPriceFor(n: number): number {
   const raw = LAND_PRICE_BASE + LAND_PRICE_STEP * n + LAND_PRICE_GROWTH * n * n;
   return Math.round(raw / LAND_PRICE_ROUND) * LAND_PRICE_ROUND;
 }
 
-/** Level the n-th plot bought needs (n from 0). */
+/** Coins the m-th plot of the outer ring bought costs (m from 0). */
+export function ringPriceFor(m: number): number {
+  return Math.round((RING_PRICE_BASE + RING_PRICE_STEP * m) / LAND_PRICE_ROUND) * LAND_PRICE_ROUND;
+}
+
+/** Level the n-th valley plot bought needs (n from 0). */
 export function landLevelFor(n: number): number {
   return Math.min(LAND_LEVEL_CAP, MAX_LEVEL, LAND_LEVEL_FIRST + Math.floor(n / LAND_PLOTS_PER_LEVEL));
 }
 
-/** What the next plot costs, whichever it is. */
+/** What the next valley plot costs, whichever it is. */
 export function landPrice(state: GameState): number {
-  return landPriceFor(plotsBought(state));
+  return landPriceFor(valleyPlotsBought(state));
 }
 
-/** Level the next plot needs, whichever it is. */
+/** Level the next valley plot needs, whichever it is. */
 export function landLevel(state: GameState): number {
-  return landLevelFor(plotsBought(state));
+  return landLevelFor(valleyPlotsBought(state));
+}
+
+/** What this plot costs now: a valley price, or a ring price for a plot of the outer ring. */
+export function plotPrice(state: GameState, plot: number): number {
+  return isRingPlot(plot) ? ringPriceFor(ringPlotsBought(state)) : landPrice(state);
+}
+
+/** Level this plot needs now. */
+export function plotLevel(state: GameState, plot: number): number {
+  return isRingPlot(plot) ? LAND_LEVEL_FIRST : landLevel(state);
 }
 
 /** True when a plot shares an edge with one the player owns. */
@@ -604,15 +664,15 @@ export function landError(state: GameState, plot: number): LandError | null {
   if (!Number.isInteger(plot) || plot < 0 || plot >= PLOT_COUNT) return 'nowhere';
   if (state.owned[plot]) return 'owned';
   if (!plotBordersOwned(state, plot)) return 'adjacent';
-  if (state.level < landLevel(state)) return 'level';
-  if (state.coins < landPrice(state)) return 'coins';
+  if (state.level < plotLevel(state, plot)) return 'level';
+  if (state.coins < plotPrice(state, plot)) return 'coins';
   return null;
 }
 
 /** Buys a plot of wild land. Returns the coins paid, or null if it could not be bought. */
 export function buyPlot(state: GameState, plot: number): number | null {
   if (landError(state, plot)) return null;
-  const price = landPrice(state);
+  const price = plotPrice(state, plot);
   state.coins -= price;
   state.owned[plot] = 1;
   addXp(state, Math.round(price * LAND_XP_SHARE));
@@ -918,20 +978,25 @@ export interface HarvestResult {
   xp: number;
 }
 
-export function harvestCrop(state: GameState, id: number): HarvestResult | null {
-  const b = state.byId.get(id);
-  if (!b || !b.crop || cropStage(state, b) !== 3) return null;
-  const def = CROPS[b.crop.kind];
+/** Takes in a ripe crop: food and goods into the store, the field left empty. No experience, no counting. */
+function takeHarvest(state: GameState, b: Building): HarvestResult {
+  const def = CROPS[b.crop!.kind];
   const food = Math.round(def.food * (1 + state.harvestBonus));
   // Whatever does not fit in storage is sold on the spot.
   let coins = storeFood(state, food);
   const goods = storeGoods(state, def.kind, def.goods);
   coins += goods.coins;
   state.produced[def.kind] = state.time;
-  state.stats.harvested++;
-  const result: HarvestResult = { crop: b.crop.kind, food, goods: goods.stored, coins, xp: def.xp };
   b.crop = null;
-  addXp(state, def.xp);
+  return { crop: def.kind, food, goods: goods.stored, coins, xp: def.xp };
+}
+
+export function harvestCrop(state: GameState, id: number): HarvestResult | null {
+  const b = state.byId.get(id);
+  if (!b || !b.crop || cropStage(state, b) !== 3) return null;
+  const result = takeHarvest(state, b);
+  state.stats.harvested++;
+  addXp(state, result.xp);
   return result;
 }
 
@@ -975,23 +1040,74 @@ export interface CollectResult {
   xp: number;
 }
 
-/** Collects a pen's finished batch and starts the next one at once. */
-export function collectProduce(state: GameState, id: number): CollectResult | null {
-  const b = state.byId.get(id);
-  if (!b || !produceReady(state, b)) return null;
+/** Extra goods a batch of this pen gives: from the best fodder (a haystack) within its reach, for animals only. */
+export function penBonus(state: GameState, b: Building): number {
+  if (!BUILDINGS[b.kind].produce?.animal) return 0;
+  const c = centreOf(b);
+  let best = 0;
+  for (const o of state.buildings) {
+    const def = BUILDINGS[o.kind];
+    if (!def.penGoods || def.penGoods <= best) continue;
+    const oc = centreOf(o);
+    const r = def.beautyRadius ?? 0;
+    if ((oc.x - c.x) ** 2 + (oc.y - c.y) ** 2 <= r * r) best = def.penGoods;
+  }
+  return best;
+}
+
+/** Takes a pen's finished batch and starts the next one. No experience, no counting. */
+function takeBatch(state: GameState, b: Building): CollectResult {
   const produce = BUILDINGS[b.kind].produce!;
   if (produce.input) state.goods[produce.input.good] -= produce.input.count;
   // The windmill only helps crops.
   const food = produce.food;
   // Whatever does not fit is sold on the spot, as at harvest.
   let coins = storeFood(state, food);
-  const goods = storeGoods(state, produce.good, produce.goods);
+  const goods = storeGoods(state, produce.good, produce.goods + penBonus(state, b));
   coins += goods.coins;
   state.produced[produce.good] = state.time;
-  state.stats.collected++;
   b.batchStart = state.time;
-  addXp(state, produce.xp);
   return { kind: b.kind, food, goods: goods.stored, coins, xp: produce.xp };
+}
+
+/** Collects a pen's finished batch and starts the next one at once. */
+export function collectProduce(state: GameState, id: number): CollectResult | null {
+  const b = state.byId.get(id);
+  if (!b || !produceReady(state, b)) return null;
+  const result = takeBatch(state, b);
+  state.stats.collected++;
+  addXp(state, result.xp);
+  return result;
+}
+
+/**
+ * When the food store runs low (see LARDER_LOW_SECONDS), villagers bring in
+ * one ripe harvest themselves, or failing that one pen's batch, and sow the
+ * same seed again if the purse allows. Returns true when they did. They bring
+ * in the food only: the goods (for orders and selling) and the experience
+ * come only from what the player harvests and collects, and no goal counts it.
+ */
+export function villagersBringIn(state: GameState): boolean {
+  for (const b of state.buildings) {
+    if (!b.crop || cropStage(state, b) !== 3) continue;
+    const crop = CROPS[b.crop.kind];
+    storeFood(state, Math.round(crop.food * (1 + state.harvestBonus)));
+    b.crop = null;
+    if (state.coins >= crop.cost) {
+      state.coins -= crop.cost;
+      state.tendedSeed += crop.cost;
+      b.crop = { kind: crop.kind, plantedAt: state.time };
+    }
+    return true;
+  }
+  for (const b of state.buildings) {
+    const produce = BUILDINGS[b.kind].produce;
+    if (!produce || produce.food <= 0 || !produceReady(state, b)) continue;
+    storeFood(state, produce.food);
+    b.batchStart = state.time;
+    return true;
+  }
+  return false;
 }
 
 export function xpForLevel(level: number): number {

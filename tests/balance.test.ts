@@ -13,7 +13,7 @@ import {
 } from '../src/sim/state';
 import { stepTrade } from '../src/sim/trade';
 import {
-  analyzeBuildings, analyzeUpgrades, buildCatalog, computeUpgradeTiers, evaluateBuildingVerdicts,
+  analyzeBuildings, analyzeUpgrades, buildCatalog, computeUpgradeTiers, decorNiche, evaluateBuildingVerdicts,
 } from '../tools/balance/catalog';
 import { buildReport, formatTextReport } from '../tools/balance/report';
 import {
@@ -359,7 +359,7 @@ describe('balance trading, beauty, land, and stall helpers', () => {
     expect(text).toContain('## Goal stalls');
     expect(text).toContain('## Buildings never worth building');
 
-    // Road has 0 simulation benefit, so neverWorthBuilding flags it.
+    // Paths give comfort at a home's door now, and the bot lays them: no longer flagged.
     const catalog = buildCatalog();
     const verdicts = evaluateBuildingVerdicts(
       catalog,
@@ -367,7 +367,12 @@ describe('balance trading, beauty, land, and stall helpers', () => {
       analyzeUpgrades(catalog),
       r1.strategies,
     );
-    expect(verdicts.neverWorthBuilding.some((v) => v.kind === 'road')).toBe(true);
+    expect(verdicts.neverWorthBuilding.some((v) => v.kind === 'road')).toBe(false);
+    // A decoration with a niche of its own (light, shelter, fodder, storage) is never called dominated.
+    for (const kind of ['tree_birch', 'tree_pine', 'haystack', 'lantern_post', 'barrel_stack', 'crate_stack', 'flower_arch'] as const) {
+      expect(decorNiche(BUILDINGS[kind])).not.toBeNull();
+      expect(analyzeBuildings(catalog).find((r) => r.kind === kind)?.dominatedDecorBy).toEqual([]);
+    }
 
     // Sanity check goodsStored matches finalGoods on a direct runStrategy call.
     const spec = defaultStrategies(0.1, 1, 24)[0]!;

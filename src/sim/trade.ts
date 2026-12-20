@@ -3,7 +3,7 @@
 
 import {
   BUILDINGS, CARAVAN_FIRST, CARAVAN_MAX_GAP, CARAVAN_MAX_SHARE, CARAVAN_MIN_GAP, CARAVAN_PREMIUM_MAX, CARAVAN_PREMIUM_MIN,
-  CARAVAN_REGION_SHARE, CARAVAN_STAY, CARAVAN_VALUE, CARAVAN_XP_SCALE, GOODS, GOOD_INFO, MERCHANT_BUY_PREMIUM, isKind, MERCHANT_BUY_VALUE, MERCHANT_MAX_GAP, MERCHANT_MIN_GAP,
+  CARAVAN_REGION_SHARE, CARAVAN_STAY, CARAVAN_VALUE, CARAVAN_XP_SCALE, GOODS, GOOD_INFO, MERCHANT_BUY_PREMIUM, isKind, MERCHANT_BUY_VALUE, MERCHANT_FIRST_MAX, MERCHANT_FIRST_MIN, MERCHANT_MAX_GAP, MERCHANT_MIN_GAP,
   MERCHANT_SELL_MIN_HELD, MERCHANT_SELL_PREMIUM, MERCHANT_STAY, ORDER_DISCARD_SECONDS, ORDER_EXTRA_SLOT_LEVEL,
   ORDER_MAX_SHARE, ORDER_PREMIUM_MAX, ORDER_PREMIUM_MIN, ORDER_REFILL_SECONDS, ORDER_SLOTS, ORDER_VALUE_BASE,
   ORDER_RECENT_SHARE, ORDER_VALUE_PER_LEVEL, ORDER_VALUE_SPREAD, ORDER_XP_PER_VALUE, RECENT_GOODS_SECONDS,
@@ -271,8 +271,9 @@ export function merchantHere(state: GameState): boolean {
   return state.merchant.leavesAt > 0;
 }
 
-function planNextVisit(state: GameState, from: number): void {
-  state.merchant.nextAt = from + MERCHANT_MIN_GAP + (MERCHANT_MAX_GAP - MERCHANT_MIN_GAP) * random(state);
+function planNextVisit(state: GameState, from: number, first = false): void {
+  const [min, max] = first ? [MERCHANT_FIRST_MIN, MERCHANT_FIRST_MAX] : [MERCHANT_MIN_GAP, MERCHANT_MAX_GAP];
+  state.merchant.nextAt = from + min + (max - min) * random(state);
 }
 
 function arrive(state: GameState): void {
@@ -391,7 +392,9 @@ export function stepTrade(state: GameState): void {
   stepCaravan(state);
 
   const m = state.merchant;
-  if (m.nextAt <= 0) planNextVisit(state, state.time);
+  if (m.nextAt <= 0) planNextVisit(state, state.time, true);
+  // A visit planned further off than visits now come (by an older version of the game) comes sooner.
+  else if (m.nextAt > state.time + MERCHANT_MAX_GAP) m.nextAt = state.time + MERCHANT_MAX_GAP;
   if (merchantHere(state)) {
     if (state.time >= m.leavesAt) leave(state);
   } else if (state.time >= m.nextAt) {

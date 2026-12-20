@@ -18,7 +18,7 @@ import { fastForward, step, type AwaySummary } from './sim/sim';
 import {
   TOWNHALL_X, TOWNHALL_Y, buildingAt, centreOf, cropStage, harvestCrop, newGame, placeBuilding,
   placementError, plantCrop, plantError, produceReady, removeBuilding, sellGoods, townHall, upgradeBuilding, buyPlot,
-  inBounds, landError, landPrice, onWildLand, plotOfTile, plotRect, regionAt, tileIndex, tileOwned,
+  inBounds, landError, plotPrice, onWildLand, plotOfTile, plotRect, regionAt, tileIndex, tileOwned,
   type Building, type GameState, type PlaceError,
 } from './sim/state';
 import { Guide, goalBlocker, goalTool, goalWaiting, guideStep, type GuideContext } from './ui/guide';
@@ -987,7 +987,7 @@ class Game {
 
   /** Buys a plot of wild land, if it is still the one on show at the price shown. */
   private buy(plot: number, price: number): void {
-    if (plot !== this.selectedPlot || price !== landPrice(this.state)) return;
+    if (plot !== this.selectedPlot || price !== plotPrice(this.state, plot)) return;
     const error = landError(this.state, plot);
     if (error) {
       if (error !== 'owned') {

@@ -384,6 +384,23 @@ export function analyzeUpgrades(catalog: Catalog): UpgradeAnalysisRow[] {
   return rows;
 }
 
+/**
+ * The niche a decoration fills beyond plain comfort (light after dark, shelter
+ * in the rain, more beside a path, a path to a door, fodder for pens, a little
+ * storage), or null for plain comfort. A niche cannot be compared on comfort
+ * per coin alone, so such decor is never called dominated.
+ */
+export function decorNiche(d: BuildingDef): string | null {
+  if (d.light) return `light +${d.light} after dark`;
+  if (d.shelter) return `shelter +${d.shelter} in rain`;
+  if (d.pathBeauty) return `+${d.pathBeauty} beside a path`;
+  if (d.doorstep) return `doorstep +${d.doorstep}`;
+  if (d.penGoods) return `+${d.penGoods} goods for nearby pens`;
+  if (d.storage) return `+${d.storage} food storage`;
+  if (d.goodsStorage) return `+${d.goodsStorage} goods storage`;
+  return null;
+}
+
 export function analyzeBuildings(catalog: Catalog): BuildingAnalysisRow[] {
   const maxMult = 0.4 + 0.8;
   const rows: BuildingAnalysisRow[] = catalog.buildable.map((d) => {
@@ -419,9 +436,10 @@ export function analyzeBuildings(catalog: Catalog): BuildingAnalysisRow[] {
   });
 
   // Check pure-decor domination (land decor only, so water bridges/jetties are compared separately).
-  // Decor that also gives work or leisure on the water (a boathouse) is more than its beauty: left out.
+  // Decor that also gives work or leisure on the water (a boathouse) is more than its beauty: left out,
+  // as is decor with a niche of its own (see `decorNiche`).
   const pureDecor = rows.filter((r) => r.category === 'decor' && r.beauty > 0 && !BUILDINGS[r.kind].onWater
-    && !BUILDINGS[r.kind].jobs && !BUILDINGS[r.kind].leisure);
+    && !BUILDINGS[r.kind].jobs && !BUILDINGS[r.kind].leisure && !decorNiche(BUILDINGS[r.kind]));
   for (const r of pureDecor) {
     for (const o of pureDecor) {
       if (o.kind === r.kind || o.level > r.level) continue;
@@ -443,7 +461,9 @@ export function analyzeBuildings(catalog: Catalog): BuildingAnalysisRow[] {
       && r.marketRadius === 0
       && r.harvestBonus === 0
       && !isFieldDef(BUILDINGS[r.kind])
-      && !BUILDINGS[r.kind].produce,
+      && !BUILDINGS[r.kind].produce
+      // A workplace of the outer regions does something of its own (a caravan stop brings caravans).
+      && !BUILDINGS[r.kind].region,
   );
   for (const r of pureJobs) {
     for (const o of pureJobs) {
@@ -514,6 +534,7 @@ export function evaluateBuildingVerdicts(
       || (def.beauty ?? 0) > 0
       || (def.harvestBonus ?? 0) > 0
       || def.produce !== undefined
+      || decorNiche(def) !== null
       || isFieldDef(def);
 
     if (!hasEconomyRole && def.xp === 0) {

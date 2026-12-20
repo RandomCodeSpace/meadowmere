@@ -17,8 +17,8 @@ import {
   valueOf,
 } from '../sim/trade';
 import {
-  buildingAt, cropStage, goodsStored, onWildLand, placementError, plotBordersOwned, plotRect, produceReady, regionAt, tileOwned,
-  townHall, upgradeError,
+  buildingAt, cropStage, goodsStored, landError, onWildLand, placementError, plotRect, produceReady, regionAt,
+  tileOwned, townHall, upgradeError,
   type Building, type GameState, landLevel, landPrice,
 } from '../sim/state';
 import type { SheetKind, Tool } from './hud';
@@ -309,13 +309,12 @@ function ordersFlow(state: GameState, ctx: GuideContext): GuideStep | null {
 
 /** Plots of wild land that can be bought now, nearest the town hall first; empty when none can. */
 export function buyablePlots(state: GameState): number[] {
-  if (state.level < landLevel(state) || state.coins < landPrice(state)) return [];
   const h = hall(state);
   const hx = h ? h.x + 1.5 : MAP_W / 2;
   const hy = h ? h.y + 1.5 : MAP_H / 2;
   const out: { plot: number; d: number }[] = [];
   for (let plot = 0; plot < PLOT_COUNT; plot++) {
-    if (state.owned[plot] || !plotBordersOwned(state, plot)) continue;
+    if (landError(state, plot) !== null) continue;
     const r = plotRect(plot);
     out.push({ plot, d: Math.hypot(r.x + r.w / 2 - hx, r.y + r.h / 2 - hy) });
   }
@@ -519,7 +518,7 @@ export function goalWaiting(state: GameState): string {
       ? '🐫 A caravan waits at the stop. Gather what it asks for, then tap the stop to fill its order.'
       : '🐫 Caravans stop on the western road every hour or so. Its big order shows on the board.';
   }
-  if (id === 'merchant') return '🧳 A travelling merchant comes every few hours and parks his wagon beside the town hall. Tap the wagon to trade.';
+  if (id === 'merchant') return '🧳 A travelling merchant comes every hour or two and parks his wagon beside the town hall. Tap the wagon to trade.';
   if (PEOPLE_GOALS[id]) return '👋 Villagers move into happy homes with food in store. Give it a moment.';
   return goalBlocker(state) ?? '🎯 Keep going: this goal comes with time.';
 }

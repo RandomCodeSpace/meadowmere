@@ -39,6 +39,15 @@ export const HUNGRY_HAPPINESS = 0.5;
  */
 export const ALLOWANCE_BELOW = 40;
 export const ALLOWANCE_RATE = 0.2;
+/**
+ * When the food store holds less than this many seconds of eating, villagers
+ * bring in a ripe harvest (or a pen's batch) themselves, one a second, and sow
+ * the same seed again if the purse allows: a village with a well-kept farm
+ * stays fed, if not well fed, while the player is away. They bring in only the
+ * food: no goods, no experience, no goal. The store stays low, so homes stay
+ * content rather than happy until the player comes back to farm.
+ */
+export const LARDER_LOW_SECONDS = 45;
 /** Surplus food beyond storage is sold for this many coins each. */
 export const SURPLUS_PRICE = 0.5;
 /** Fraction of the build cost returned when a building is removed. */
@@ -181,6 +190,20 @@ export interface BuildingDef {
    * it, or (for a kind something improves into) to improve into it.
    */
   stone?: number;
+  // Small niches, so no decoration is merely a cheaper or dearer copy of another.
+  /** Comfort it adds after dark, on top of `beauty`, to homes within `beautyRadius`: a light. */
+  light?: number;
+  /** Comfort it adds while it rains, on top of `beauty`, to homes within `beautyRadius`: shelter from the weather. */
+  shelter?: number;
+  /** Comfort it adds, on top of `beauty`, when it stands beside a path. */
+  pathBeauty?: number;
+  /**
+   * Comfort a home gets when this touches its side: a path to the door. Each
+   * home counts the best one beside it, once.
+   */
+  doorstep?: number;
+  /** Extra units of goods every animal pen within `beautyRadius` gives per batch (the best one counts). */
+  penGoods?: number;
 }
 
 export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
@@ -271,8 +294,8 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   },
   road: {
     kind: 'road', name: 'Path', emoji: '🟨', w: 1, h: 1, cost: 4, level: 1,
-    category: 'services', xp: 0, paint: true, walkable: true, flat: true,
-    desc: 'Villagers walk faster on paths.',
+    category: 'services', xp: 0, paint: true, walkable: true, flat: true, doorstep: 1,
+    desc: 'Villagers walk faster on paths, and a home with a path to its door is a little cosier.',
   },
   market: {
     kind: 'market', name: 'Market', emoji: '🛒', w: 2, h: 2, cost: 250, level: 2,
@@ -308,8 +331,8 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   },
   tree_birch: {
     kind: 'tree_birch', name: 'Birch Tree', emoji: '🌳', w: 1, h: 1, cost: 15, level: 2,
-    category: 'decor', xp: 1, beauty: 1, beautyRadius: 3, paint: true,
-    desc: 'Slim and pale, pretty along a path.',
+    category: 'decor', xp: 1, beauty: 1, beautyRadius: 3, paint: true, pathBeauty: 1,
+    desc: 'Slim and pale, and twice as pretty beside a path.',
   },
   bench: {
     kind: 'bench', name: 'Bench', emoji: '🪑', w: 1, h: 1, cost: 30, level: 2,
@@ -328,13 +351,13 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   },
   haystack: {
     kind: 'haystack', name: 'Haystack', emoji: '🌾', w: 1, h: 1, cost: 15, level: 3,
-    category: 'decor', xp: 1, beauty: 1, beautyRadius: 3,
-    desc: 'Golden bales that make a farm look busy.',
+    category: 'decor', xp: 1, beauty: 1, beautyRadius: 3, penGoods: 1,
+    desc: 'Golden bales of fodder: animal pens within 3 tiles give one more of their goods a batch.',
   },
   lamp: {
     kind: 'lamp', name: 'Lamp Post', emoji: '💡', w: 1, h: 1, cost: 45, level: 3,
-    category: 'decor', xp: 2, beauty: 2, beautyRadius: 4,
-    desc: 'A warm light that reaches a little further than flowers do.',
+    category: 'decor', xp: 2, beauty: 2, beautyRadius: 4, light: 2,
+    desc: 'A warm light that reaches a little further than flowers do, and cheers homes more after dark.',
   },
   tree_apple: {
     kind: 'tree_apple', name: 'Apple Tree', emoji: '🍎', w: 1, h: 1, cost: 45, level: 4,
@@ -353,8 +376,8 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   },
   tree_pine: {
     kind: 'tree_pine', name: 'Pine Tree', emoji: '🌲', w: 1, h: 1, cost: 15, level: 3,
-    category: 'decor', xp: 1, beauty: 1, beautyRadius: 3, paint: true,
-    desc: 'Evergreen and tidy.',
+    category: 'decor', xp: 1, beauty: 1, beautyRadius: 3, paint: true, shelter: 2,
+    desc: 'Evergreen and tidy. Homes sheltered by pines stay cosy when it rains.',
   },
   garden: {
     kind: 'garden', name: 'Garden', emoji: '🪴', w: 2, h: 2, cost: 200, level: 4,
@@ -433,23 +456,23 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   },
   barrel_stack: {
     kind: 'barrel_stack', name: 'Barrels', emoji: '🛢️', w: 1, h: 1, cost: 20, level: 2,
-    category: 'decor', xp: 1, beauty: 1, beautyRadius: 2,
-    desc: 'A few barrels stacked by a door.',
+    category: 'decor', xp: 1, beauty: 1, beautyRadius: 2, storage: 25,
+    desc: 'A few barrels stacked by a door. They keep 25 more food.',
   },
   crate_stack: {
     kind: 'crate_stack', name: 'Crates', emoji: '📦', w: 1, h: 1, cost: 20, level: 2,
-    category: 'decor', xp: 1, beauty: 1, beautyRadius: 2,
-    desc: 'Wooden crates, packed and waiting.',
+    category: 'decor', xp: 1, beauty: 1, beautyRadius: 2, goodsStorage: 5,
+    desc: 'Wooden crates, packed and waiting. They hold 5 more goods.',
   },
   lantern_post: {
     kind: 'lantern_post', name: 'Lantern Post', emoji: '🏮', w: 1, h: 1, cost: 35, level: 3,
-    category: 'decor', xp: 2, beauty: 2, beautyRadius: 3,
-    desc: 'A lantern on a short post to light the way home.',
+    category: 'decor', xp: 2, beauty: 2, beautyRadius: 3, light: 3,
+    desc: 'A lantern on a short post to light the way home: much cosier after dark.',
   },
   flower_arch: {
     kind: 'flower_arch', name: 'Flower Arch', emoji: '💐', w: 1, h: 1, cost: 60, level: 4,
-    category: 'decor', xp: 3, beauty: 3, beautyRadius: 3,
-    desc: 'An arch covered in climbing roses.',
+    category: 'decor', xp: 3, beauty: 3, beautyRadius: 3, walkable: true, doorstep: 2,
+    desc: 'An arch of climbing roses to walk through. Over the way to a door, it makes that home cosier still.',
   },
   bridge: {
     kind: 'bridge', name: 'Footbridge', emoji: '🌉', w: 1, h: 3, cost: 120, level: 4,
@@ -497,8 +520,8 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   },
   lantern_string: {
     kind: 'lantern_string', name: 'Lantern String', emoji: '🏮', w: 1, h: 1, cost: 30, level: 5,
-    category: 'decor', xp: 2, beauty: 2, beautyRadius: 4, paint: true,
-    desc: 'Drag to hang paper lanterns from post to post.',
+    category: 'decor', xp: 2, beauty: 2, beautyRadius: 4, paint: true, light: 1,
+    desc: 'Drag to hang paper lanterns from post to post. They glow after dark.',
   },
   pie_stall: {
     kind: 'pie_stall', name: 'Pie Stall', emoji: '🥧', w: 1, h: 1, cost: 90, level: 5,
@@ -741,9 +764,15 @@ export const ORDER_DISCARD_SECONDS = 120;
 export const RECENT_GOODS_SECONDS = 3 * 3600;
 export const ORDER_RECENT_SHARE = 0.75;
 
-/** The travelling merchant arrives every 3 to 5 hours of game time and stays half an hour. */
-export const MERCHANT_MIN_GAP = 3 * 3600;
-export const MERCHANT_MAX_GAP = 5 * 3600;
+/**
+ * The travelling merchant first comes between MERCHANT_FIRST_MIN and _MAX
+ * after his visits are first planned, then every MIN to MAX seconds of game
+ * time, and stays half an hour.
+ */
+export const MERCHANT_FIRST_MIN = 20 * 60;
+export const MERCHANT_FIRST_MAX = 40 * 60;
+export const MERCHANT_MIN_GAP = 60 * 60;
+export const MERCHANT_MAX_GAP = 110 * 60;
 export const MERCHANT_STAY = 30 * 60;
 /** He buys one kind of good at this multiple of its base price… */
 export const MERCHANT_BUY_PREMIUM = 2.5;
@@ -967,6 +996,15 @@ export const LAND_PLOTS_PER_LEVEL = 4;
 export const LAND_LEVEL_CAP = 10;
 /** Share of a plot's price paid back as experience. */
 export const LAND_XP_SHARE = 0.1;
+/**
+ * Plots of the outer ring (see `Region`) have prices of their own, and do not
+ * count towards the valley's: the m-th ring plot bought (m from 0) costs
+ * RING_BASE + RING_STEP·m, rounded to the nearest LAND_PRICE_ROUND, and needs
+ * only level LAND_LEVEL_FIRST. Walking out to the regions should not use up
+ * the coins a village needs to grow.
+ */
+export const RING_PRICE_BASE = 300;
+export const RING_PRICE_STEP = 100;
 
 // ---- Day, night and weather ---------------------------------------------------
 

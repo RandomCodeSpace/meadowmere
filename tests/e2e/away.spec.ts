@@ -11,7 +11,7 @@
 // game's own fastForward run here on the same save must agree line for line.
 
 import { expect } from '@playwright/test';
-import { BEAUTY_TARGET, BUILDINGS, MAX_OFFLINE_SECONDS, type BuildingKind } from '../../src/sim/defs';
+import { BEAUTY_TARGET, BUILDINGS, CROPS, LARDER_LOW_SECONDS, MAX_OFFLINE_SECONDS, type BuildingKind } from '../../src/sim/defs';
 import { QUESTS } from '../../src/sim/quests';
 import { deserialize, serialize, type SaveData } from '../../src/sim/save';
 import { fastForward, settleNeeds } from '../../src/sim/sim';
@@ -19,6 +19,7 @@ import {
   TOWNHALL_X, TOWNHALL_Y, cropStage, newGame, placeBuilding, placementError, plantCrop, produceReady, xpForLevel,
   type GameState,
 } from '../../src/sim/state';
+import { welcomeBackLines } from '../../src/ui/hud';
 import { SAVE_KEY, openGame, snapshot, tapTool, test, waitForGame, type GameWindow } from './helpers';
 
 test.use({ serviceWorkers: 'block' });
@@ -105,8 +106,10 @@ test('after hours away the welcome-back sheet reports what really changed, and c
   expect(away.coins, 'taxes were paid').toBeGreaterThan(0);
   expect(away.goals, 'a goal was reached').toBeGreaterThan(0);
   expect(away.levels, 'a level was reached').toBeGreaterThan(0);
-  expect(away.ripe, 'a field ripened').toBeGreaterThan(0);
-  expect(away.pens, 'a pen filled').toBeGreaterThan(0);
+  // Villagers bring in ripe harvests and batches themselves when the food runs low,
+  // so the field and the pen may have been emptied for food: one or the other shows.
+  expect(away.ripe + away.tended, 'a field ripened, or villagers brought it in').toBeGreaterThan(0);
+  expect(away.pens + away.tended, 'a pen filled, or villagers brought it in').toBeGreaterThan(0);
 
   // ---- The sheet ----
   const sheet = page.locator('#sheet');
@@ -115,16 +118,18 @@ test('after hours away the welcome-back sheet reports what really changed, and c
   await expect(sheet).toContainText('2h 0m');
   const lines = sheet.locator('.summary > div');
   const line = (pattern: RegExp) => lines.filter({ hasText: pattern });
-  // One line for each count above, and one more if the food ran out meanwhile.
-  await expect(lines).toHaveCount(6 + (away.hungry ? 1 : 0));
+  // One line for each count that is not zero (the merchant may have come by too), and one more if the food ran out.
+  await expect(lines).toHaveCount(welcomeBackLines(away, expected.level).length);
+  await expect(line(/brought in/)).toHaveCount(away.tended > 0 ? 1 : 0);
+  if (away.tended > 0) await expect(line(/brought in/)).toContainText(String(away.tended));
   await expect(line(/🍞/)).toHaveCount(away.hungry ? 1 : 0);
   const n = (value: number): string => value.toLocaleString('en-US');
   await expect(line(/reached level/)).toContainText(`level ${expected.level}`);
   await expect(line(/goals? completed/)).toContainText(`${away.goals} goal`);
   await expect(line(/goals? completed/)).toContainText(`+${n(away.goalCoins)}`);
   await expect(line(/in taxes/)).toContainText(`+${n(away.coins)}`);
-  await expect(line(/ready to harvest/)).toContainText(String(away.ripe));
-  await expect(line(/to collect/)).toContainText(String(away.pens));
+  if (away.ripe > 0) await expect(line(/ready to harvest/)).toContainText(String(away.ripe));
+  if (away.pens > 0) await expect(line(/to collect/)).toContainText(String(away.pens));
   await expect(line(/moved in/)).toContainText(String(away.villagers));
 
   // ---- And the sheet agrees with what changed in the running game ----
@@ -134,20 +139,30 @@ test('after hours away the welcome-back sheet reports what really changed, and c
   expect(now.quest - before.quest).toBe(away.goals);
   expect(QUESTS.slice(before.quest, now.quest).reduce((sum, q) => sum + q.reward, 0)).toBe(away.goalCoins);
   expect(now.time).toBeGreaterThanOrEqual(before.time + MAX_OFFLINE_SECONDS);
-  // Coins only grow after the sheet was written (more taxes), never fall short of it.
-  expect(now.coins).toBeGreaterThanOrEqual(before.coins + away.coins + away.goalCoins);
+  // Coins only grow after the sheet was written (more taxes), never fall short of it,
+  // less what villagers paid for seed (and may still pay, sowing again for food).
+  expect(now.coins).toBeGreaterThanOrEqual(before.coins + away.coins + away.goalCoins - away.seedCoins - 5 * CROPS.wheat.cost);
   const counts = await page.evaluate(() => {
     const s = (window as GameWindow).meadowmere!.state;
     return { residents: s.buildings.reduce((sum, b) => sum + b.residents, 0) };
   });
   expect(counts.residents).toBeGreaterThanOrEqual(before.population + away.villagers);
-  // Ripe fields and full pens stay that way until the player gathers them.
+  // Ripe fields and full pens stay that way until the player gathers them, unless
+  // the food is low and the villagers bring them in (then there are fewer, never more).
   const gameState = deserialize(JSON.parse((await page.evaluate((key) => {
     (window as GameWindow).meadowmere!.save();
     return localStorage.getItem(key);
   }, SAVE_KEY))!))!;
-  expect(gameState.buildings.filter((b) => cropStage(gameState, b) === 3)).toHaveLength(away.ripe);
-  expect(gameState.buildings.filter((b) => produceReady(gameState, b))).toHaveLength(away.pens);
+  const low = gameState.food * 30 < gameState.population * LARDER_LOW_SECONDS + 1;
+  const ripeNow = gameState.buildings.filter((b) => cropStage(gameState, b) === 3).length;
+  const pensNow = gameState.buildings.filter((b) => produceReady(gameState, b)).length;
+  if (low || away.tended > 0) {
+    expect(ripeNow).toBeLessThanOrEqual(Math.max(away.ripe, 1));
+    expect(pensNow).toBeLessThanOrEqual(Math.max(away.pens, 1));
+  } else {
+    expect(ripeNow).toBe(away.ripe);
+    expect(pensNow).toBe(away.pens);
+  }
   // Goals and levels reached while away are on the sheet, not announced again as toasts.
   await expect(page.locator('#toasts .toast')).toHaveCount(0);
 

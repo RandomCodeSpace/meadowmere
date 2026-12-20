@@ -4,7 +4,7 @@
 
 import { expect, type Page } from '@playwright/test';
 import { BUILDINGS, MAP_H, MAP_W, PLOT_SIZE, PLOTS_X, type BuildingKind } from '../../src/sim/defs';
-import { landPriceFor, plotIndex, plotRect, regionAt } from '../../src/sim/state';
+import { ringPriceFor, plotIndex, plotRect, regionAt } from '../../src/sim/state';
 import { openGame, pickBuilding, tapMap, test, type GameWindow } from './helpers';
 
 test.use({ serviceWorkers: 'block' });
@@ -122,12 +122,9 @@ test('buy a plot of the forest, build a forager\'s hut there from the Wilds tab,
   await tapMap(page, point);
   const panel = page.locator('#panel');
   await expect(panel.locator('h2')).toContainText('Southern Forest');
-  const bought = await page.evaluate(() => {
-    const s = (window as GameWindow).meadowmere!.state;
-    return s.owned.reduce((n, o) => n + o, 0) - 4;
-  });
+  // The first plot of the outer ring: ring plots have prices of their own.
   const buy = panel.locator('[data-act="buy"]');
-  await expect(buy).toHaveAttribute('data-price', String(landPriceFor(bought)));
+  await expect(buy).toHaveAttribute('data-price', String(ringPriceFor(0)));
   await buy.tap();
   await expect(page.locator('#toasts')).toContainText('The land is yours');
   expect(await page.evaluate((p) => (window as GameWindow).meadowmere!.state.owned[p], plot)).toBe(1);

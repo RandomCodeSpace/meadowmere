@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   ALLOWANCE_BELOW, BASE_GOODS_STORAGE, BASE_STORAGE, BUILDINGS, CROPS, GOODS, GOOD_INFO, LEAVE_HAPPINESS, LEVEL_XP, MAP_H, MAP_W,
-  MAX_OFFLINE_SECONDS, MERCHANT_BUY_PREMIUM, MERCHANT_MAX_GAP, MERCHANT_MIN_GAP, MERCHANT_SELL_PREMIUM, MERCHANT_STAY,
+  MAX_OFFLINE_SECONDS, MERCHANT_BUY_PREMIUM, MERCHANT_MAX_GAP, MERCHANT_FIRST_MAX, MERCHANT_FIRST_MIN, MERCHANT_MIN_GAP, MERCHANT_SELL_PREMIUM, MERCHANT_STAY,
   MOVE_IN_HAPPINESS, ORDER_DISCARD_SECONDS, ORDER_MAX_SHARE, ORDER_PREMIUM_MAX, ORDER_PREMIUM_MIN, ORDER_REFILL_SECONDS,
   START_COINS, SURPLUS_PRICE, TICK, ANIMAL_VARIANTS, ANIMAL_VARIANT_SHARE, BASE_KIND, CITIZEN_BODIES, CITIZEN_HEADS,
   CITIZEN_JOB_HEADS, JOB_HEAD_SHARE, PET_SHARE,
@@ -1730,11 +1730,11 @@ describe('trading', () => {
     expect(state.orders[3]!.order).not.toBeNull();
   });
 
-  it('brings the merchant every 3 to 5 hours for half an hour, and says so', () => {
+  it('brings the merchant first within the hour, then every hour or two for half an hour, and says so', () => {
     const state = market();
     const first = state.merchant.nextAt;
-    expect(first).toBeGreaterThanOrEqual(MERCHANT_MIN_GAP);
-    expect(first).toBeLessThanOrEqual(MERCHANT_MAX_GAP + 2);
+    expect(first).toBeGreaterThanOrEqual(MERCHANT_FIRST_MIN);
+    expect(first).toBeLessThanOrEqual(MERCHANT_FIRST_MAX + 2);
     expect(merchantHere(state)).toBe(false);
     run(state, first - state.time - 1);
     expect(merchantHere(state)).toBe(false);
@@ -1906,8 +1906,15 @@ describe('trading', () => {
       expect(loaded.merchant.leavesAt).toBe(0);
       run(loaded, 1.1);
       expect(loaded.orders.every((s) => s.order)).toBe(true);
-      expect(loaded.merchant.nextAt).toBeGreaterThanOrEqual(500 + MERCHANT_MIN_GAP);
+      expect(loaded.merchant.nextAt).toBeGreaterThanOrEqual(500 + MERCHANT_FIRST_MIN);
     }
+  });
+
+  it('brings the merchant sooner to a village whose visit was planned hours off by an older version', () => {
+    const state = market();
+    state.merchant.nextAt = state.time + 5 * 3600;
+    run(state, 1.1);
+    expect(state.merchant.nextAt).toBeLessThanOrEqual(state.time + MERCHANT_MAX_GAP);
   });
 
   it('drops goods and orders no longer in the game from an ordinary save', () => {
