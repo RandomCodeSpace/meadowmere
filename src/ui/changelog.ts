@@ -18,7 +18,8 @@ export const CHANGELOG: ChangeEntry[] = [
     date: '21 December',
     items: [
       'Tap the pointing hand or its build prompt to place your cottage on the glowing spot.',
-      'Tap the arrows to browse Build and Plant. The Town Hall steps aside while your village transforms.',
+      'Tap the arrows to browse Build and Plant. Home details close when you pick a tool.',
+      'The Town Hall panel steps aside while your village transforms.',
       'See all your goods at once. Tap an item for its price, or pick a crop right on the field.',
       'The smaller clock shows your level. Tap it for XP and the forecast.',
       'Town Hall upgrades now bring free replanting, harvesting, collection and faster production. The Market cart stays optional.',

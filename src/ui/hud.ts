@@ -1148,7 +1148,7 @@ export class Hud {
     const padX = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
     const measured = this.cardsWrap.clientWidth - padX;
     const avail = measured > 0 ? measured : (this.cardsWrapWidth > 0 ? this.cardsWrapWidth : (phone ? 380 : 600));
-    const minCardW = phone ? 84 : 90;
+    const minCardW = phone ? 92 : 90;
     const gap = phone ? 5 : 8;
     const arrowsReserve = phone ? 62 : 76;
     const fitsOneRow = total * minCardW + Math.max(0, total - 1) * gap <= avail;
@@ -1254,6 +1254,7 @@ export class Hud {
   // ---- Selected building panel ------------------------------------------------
 
   select(building: Building | null): void {
+    if (building) this.toasts.querySelectorAll('.toast.info').forEach(el => el.remove());
     this.selected = building;
     this.plot = null;
     this.panelKey = '';

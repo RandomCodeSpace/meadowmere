@@ -2466,7 +2466,7 @@ a.link {
 
   /* A home: how it is doing on the left, its name and buttons on the right
      (where the close button is). */
-  #panel.home {
+  #panel.home:not([hidden]) {
     display: grid;
     grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
     grid-template-rows: auto auto 1fr;
