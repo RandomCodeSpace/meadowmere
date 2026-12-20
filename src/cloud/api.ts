@@ -45,8 +45,12 @@ const prepared = new Map<string, Prepared>();
 const REFETCH_AFTER = 60000;
 const USABLE_FOR = 100000;
 
+// Passkeys need the published https game (or a cloud server on this computer);
+// a local test page talking to the real server would only be refused.
+const local = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(base ?? '');
+
 export function preparePasskey(): void {
-  if (!enabled) return;
+  if (!enabled || (!local && location.protocol !== 'https:')) return;
   for (const path of ['/register', '/login']) {
     const slot = prepared.get(path);
     if (slot && (slot.loading || Date.now() - slot.at < REFETCH_AFTER)) continue;
