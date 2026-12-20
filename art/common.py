@@ -13,8 +13,8 @@ Conventions (the game depends on these, do not change them):
   * The camera looks from (+X, -Y, +Z). The front of a building (door) faces -Y,
     so the -Y face and the +X face are the two walls the player sees.
   * Workers use an adult citizen_body and citizen_head at the same origin.
-    Sleeves belong to the body, hands to the head. Put tool_axe, tool_pickaxe
-    or tool_saw at the +X hand (.127, -.02, .146), i.e. (.127, .146, .02)
+    Sleeves belong to the body, hands to the head. Put tool_axe, tool_pickaxe,
+    tool_shovel or tool_saw at the +X hand (.127, -.02, .146), i.e. (.127, .146, .02)
     in glTF. Rotate around local X at the grip (negative lifts the blade),
     or slide the saw along the facing direction. The tool origin is the
     grip, so its blade can extend below local zero. Attach carry_logs,
