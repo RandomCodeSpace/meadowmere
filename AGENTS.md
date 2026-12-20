@@ -60,12 +60,20 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   `CITIZEN_HEADS` in `defs.ts`) each tree, rock, animal and villager is drawn with, from a hash.
   Buildings improve in place along `upgradeTo` (cottage, town hall, market, tavern); code that
   looks for a kind by name uses `isKind(kind, 'market')` or `townHall(state)` so every tier counts.
+  `weather.ts` is the time of day and the weather: both follow from the seed and `state.time` alone
+  (nothing saved), except that "Follow my clock" sets `state.localClock` every frame. Rain waters
+  crops and clear daytime skies lift happiness (numbers in `defs.ts`).
 - `src/render/` — three.js only. Reads the game state, never changes it. `renderer.ts` draws the
   village; `effects.ts` the pond surface and particles; `ground.ts` grass colours, tufts and
   flowers; `animals.ts` the animals in their pens; `life.ts` the ducks, lily pads and reeds on the
   ponds and the pets at homes; `wild.ts` the darker look of land not yet bought; `instances.ts`
   and `models.ts` the models;
-  `boundaries.ts` which piece (straight, turned, corner) each fence and wall tile shows.
+  `boundaries.ts` which piece (straight, turned, corner) each fence and wall tile shows;
+  `sky.ts` the sun and moon, the colour of the hour, cloud shadows, wet ground, mist, lit windows and
+  the wind in everything that sways, all as uniforms in the valley's materials (no extra passes);
+  `outdoors.ts` rain streaks, lamp glows, fireflies and birds (one draw each, none while absent).
+  Window panes and lamp glass glow after dark: the packer marks the colours in `LIT_COLORS`
+  (`pack.ts`) and `models.ts` adds `LIT_MARK` to their red, which the shaders read and remove.
   `instances.ts` splits every model's instances into 12×12-tile chunks that three.js leaves out
   when off screen; zoomed far out it draws one mesh per model for the whole map instead, and the
   shadow map always draws whole-map copies on their own layer. `visible.ts` finds the triangles of

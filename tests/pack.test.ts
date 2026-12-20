@@ -117,6 +117,22 @@ describe('model pack', () => {
     expect(packed.get('windmill__sails')?.part?.offset).toEqual([0, 1.85, 0.7]);
   });
 
+  it('marks the window panes and lamp glass that glow after dark, and nothing else', () => {
+    const { bytes } = buildModelPack({ compress: false });
+    const models = decodePack(bytes.slice().buffer as ArrayBuffer);
+    const lit = new Map(models.map((m) => [m.name, m.lit ? m.lit.reduce((a, b) => a + b, 0) : 0]));
+    for (const key of ['cottage', 'cottage_2', 'cottage_3', 'tavern', 'townhall', 'bakery', 'lamp', 'lantern_post']) {
+      expect(lit.get(key), key).toBeGreaterThan(0);
+    }
+    for (const key of ['tree_oak', 'tree_pine', 'field', 'road', 'well', 'rock', 'citizen_body']) expect(lit.get(key) ?? 0, key).toBe(0);
+    // Every marked vertex came from a lit material, whatever its shading.
+    for (const model of models) {
+      if (!model.lit) continue;
+      const baked = bakeGlb(readModel(model.name)!)!;
+      for (let v = 0; v < model.lit.length; v++) expect(model.lit[v], model.name).toBe(baked.lit[v]);
+    }
+  });
+
   it('bakes each GLB exactly as GLTFLoader and the old bake did', async () => {
     for (const key of keys) {
       const bytes = readModel(key)!;

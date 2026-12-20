@@ -12,6 +12,7 @@ import {
 import { hash2, type GameState } from './state';
 
 const smooth = (t: number): number => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
+const lerp = (a: number, b: number, t: number): number => a + (b - a) * t;
 const clamp01 = (v: number): number => (v < 0 ? 0 : v > 1 ? 1 : v);
 
 /** Smooth noise along one axis: a hashed value every whole step, eased in between. */
@@ -139,13 +140,13 @@ export function skyAt(state: Pick<GameState, 'seed' | 'time' | 'localClock'>, ou
   const blend = smooth((into - (WEATHER_SPELL_SECONDS - WEATHER_BLEND_SECONDS)) / WEATHER_BLEND_SECONDS);
   const a = WEATHER[spellWeather(seed, k)];
   const b = WEATHER[spellWeather(seed, k + 1)];
-  const mix = (x: number, y: number): number => x + (y - x) * blend;
   out.kind = weatherAt(state);
   out.day = timeOfDay(state);
-  out.rain = mix(a.rain, b.rain);
-  out.cloud = mix(a.cloud, b.cloud);
-  out.storm = mix(a.kind === 'storm' ? 1 : 0, b.kind === 'storm' ? 1 : 0);
-  out.wind = mix(spellWind(seed, k), spellWind(seed, k + 1));
+  // Called every frame: no closures, nothing made.
+  out.rain = lerp(a.rain, b.rain, blend);
+  out.cloud = lerp(a.cloud, b.cloud, blend);
+  out.storm = lerp(a.kind === 'storm' ? 1 : 0, b.kind === 'storm' ? 1 : 0, blend);
+  out.wind = lerp(spellWind(seed, k), spellWind(seed, k + 1), blend);
   out.mist = mistAt(seed, dayCount(state)) * clamp01(1 - out.rain * 2);
   out.windAngle = windAngle(seed, time);
   return out;

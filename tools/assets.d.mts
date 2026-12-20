@@ -10,6 +10,8 @@ export interface BakedModel {
   normals: Float64Array;
   /** Linear RGB. */
   colors: Float64Array;
+  /** Per vertex, 1 where its material is one of LIT_COLORS (it glows after dark). */
+  lit: Uint8Array;
 }
 
 export function bakeGlb(bytes: Uint8Array): BakedModel | null;
