@@ -1,0 +1,189 @@
+// World interactivity: tapping villagers, animals, trees on owned land, crops
+// in progress, decor, paths, ponds and ducks triggers reactions and anchored
+// speech bubbles positioned through src/ui/stage.ts.
+
+import { expect, type Page } from '@playwright/test';
+import { BUILDINGS, CROPS, MAP_H, MAP_W } from '../../src/sim/defs';
+import { xpForLevel } from '../../src/sim/state';
+import {
+  at, findSpot, openGame, pickBuilding, putToolAway, setState, snapshot, tapMap, tapTool, test, type GameWindow,
+} from './helpers';
+
+test.use({ serviceWorkers: 'block' });
+
+interface ViewRenderer {
+  view: { x: number; z: number; span: number };
+  applyView(): void;
+  animalScreen(penId: number, index: number, height: number, out: { x: number; y: number }): boolean;
+  groundToScreen(x: number, y: number, height?: number): { x: number; y: number };
+}
+
+async function lookAt(page: Page, wx: number, wy: number, span = 12): Promise<{ x: number; y: number }> {
+  return page.evaluate(({ wx, wy, span }) => {
+    const game = (window as GameWindow).meadowmere!;
+    const r = game.renderer as unknown as ViewRenderer;
+    r.view.x = wx;
+    r.view.z = wy;
+    r.view.span = span;
+    r.applyView();
+    return game.pagePoint(wx, wy);
+  }, { wx, wy, span });
+}
+
+test('tapping villagers, animals, trees, crops, decor and ponds opens anchored bubbles and acts', async ({ page }) => {
+  await openGame(page);
+  await setState(page, { level: 5, xp: xpForLevel(5), coins: 5000 });
+  const bubble = page.locator('#bubble');
+
+  // ---- Place a tree on owned land and tap it -> bubble + one-tap Clear ----
+  const treeSpot = await findSpot(page, 1, 1);
+  await pickBuilding(page, 'tree_oak', 'decor');
+  await tapMap(page, treeSpot.centres[0]!);
+  await expect.poll(async () => at(await snapshot(page), treeSpot.x, treeSpot.y)?.kind).toBe('tree_oak');
+  await putToolAway(page);
+
+  await tapMap(page, treeSpot.centres[0]!);
+  await expect(bubble).toBeVisible();
+  await expect(bubble).toHaveAttribute('data-kind', 'nature');
+  await expect(bubble).toContainText(BUILDINGS.tree_oak.name);
+  await expect(bubble).toContainText('Clear');
+  await bubble.locator('[data-bubble="clear"]').tap();
+  await expect(bubble).toBeHidden();
+  await expect.poll(async () => at(await snapshot(page), treeSpot.x, treeSpot.y)).toBeUndefined();
+
+  // ---- Plant a crop and tap while growing -> crop bubble (no #panel) ----
+  const fieldSpot = await findSpot(page, BUILDINGS.field.w, BUILDINGS.field.h);
+  await pickBuilding(page, 'field', 'farm');
+  await tapMap(page, fieldSpot.centres[0]!);
+  await expect.poll(async () => at(await snapshot(page), fieldSpot.x, fieldSpot.y)?.kind).toBe('field');
+  await tapTool(page, 'seed');
+  await page.locator('#cards .card[data-crop="wheat"]').tap();
+  await tapMap(page, fieldSpot.centres[0]!);
+  await expect.poll(async () => at(await snapshot(page), fieldSpot.x, fieldSpot.y)?.crop).toBe('wheat');
+  await putToolAway(page);
+
+  await tapMap(page, fieldSpot.centres[0]!);
+  await expect(bubble).toBeVisible();
+  await expect(bubble).toHaveAttribute('data-kind', 'crop');
+  await expect(bubble).toContainText(CROPS.wheat.name);
+  await expect(bubble).toContainText('left');
+  await expect(page.locator('#panel')).toBeHidden();
+
+  // ---- Place a bench (decor) and tap it -> beauty and happiness bubble ----
+  const benchSpot = await findSpot(page, 1, 1);
+  await pickBuilding(page, 'bench', 'decor');
+  await tapMap(page, benchSpot.centres[0]!);
+  await expect.poll(async () => at(await snapshot(page), benchSpot.x, benchSpot.y)?.kind).toBe('bench');
+  await putToolAway(page);
+
+  await tapMap(page, benchSpot.centres[0]!);
+  await expect(bubble).toBeVisible();
+  await expect(bubble).toHaveAttribute('data-kind', 'decor');
+  await expect(bubble).toContainText('Beauty');
+  await expect(bubble).toContainText('happiness');
+  await bubble.locator('[data-bubble="close"]').tap();
+  await expect(bubble).toBeHidden();
+
+  // ---- Build a coop and tap an animal inside while not ready -> animal bubble ----
+  const coopSpot = await findSpot(page, BUILDINGS.coop.w, BUILDINGS.coop.h);
+  await pickBuilding(page, 'coop', 'farm');
+  await tapMap(page, coopSpot.centres[0]!);
+  await expect.poll(async () => at(await snapshot(page), coopSpot.x, coopSpot.y)?.kind).toBe('coop');
+  await putToolAway(page);
+
+  // Let one frame draw the animals so the herd records their screen positions.
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  const henPt = await page.evaluate(({ x, y }) => {
+    const game = (window as GameWindow).meadowmere!;
+    const r = game.renderer as unknown as ViewRenderer;
+    const pen = game.state.buildings.find((b) => b.x === x && b.y === y)!;
+    const stagePt = { x: 0, y: 0 };
+    if (!r.animalScreen(pen.id, 0, 0.12, stagePt)) return null;
+    // Convert stage CSS px to page px using the same helper as ground points.
+    const g = (r as unknown as { screenToGround(x: number, y: number): { x: number; y: number } }).screenToGround(stagePt.x, stagePt.y);
+    return game.pagePoint(g.x, g.y);
+  }, { x: coopSpot.x, y: coopSpot.y });
+  expect(henPt, 'projected position of a hen in the coop').not.toBeNull();
+  await tapMap(page, henPt!);
+  await expect(bubble).toBeVisible();
+  await expect(bubble).toHaveAttribute('data-kind', 'animal');
+  await expect(bubble).toContainText(/eggs/i);
+  await expect(bubble).toContainText('Next ready in');
+
+  // ---- Make a cottage with a walking villager and tap the villager ----
+  const homeSpot = await findSpot(page, BUILDINGS.cottage.w, BUILDINGS.cottage.h);
+  await pickBuilding(page, 'cottage', 'homes');
+  await tapMap(page, homeSpot.centres[0]!);
+  await expect.poll(async () => at(await snapshot(page), homeSpot.x, homeSpot.y)?.kind).toBe('cottage');
+  await putToolAway(page);
+
+  // Make the cottage welcoming so a villager moves in right away.
+  const villagerPt = await page.evaluate(({ x, y }) => {
+    const game = (window as GameWindow).meadowmere!;
+    const home = game.state.buildings.find((b) => b.x === x && b.y === y)!;
+    game.state.food = 200;
+    home.happiness = 85;
+    home.moveTimer = 14;
+    game.advance(2);
+    const c = game.state.citizens[0];
+    if (!c) return null;
+    // Ensure visible and clear of buildings for a deterministic tap.
+    c.x = c.px = home.x + 1.0;
+    c.y = c.py = home.y + 2.5;
+    c.hidden = false;
+    c.walking = true;
+    c.state = 'visiting';
+    c.timer = 10;
+    return { id: c.id, pt: game.pagePoint(c.x, c.y, 0.45) };
+  }, { x: homeSpot.x, y: homeSpot.y });
+  expect(villagerPt, 'visible villager to tap').not.toBeNull();
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  await tapMap(page, villagerPt!.pt);
+  await expect(bubble).toBeVisible();
+  await expect(bubble).toHaveAttribute('data-kind', 'villager');
+  await expect(bubble).toContainText('Mood:');
+  await expect(bubble).toContainText(BUILDINGS.cottage.name);
+  const paused = await page.evaluate((id) => {
+    const c = (window as GameWindow).meadowmere!.state.citizens.find((x) => x.id === id)!;
+    return { walking: c.walking, greetTimer: c.greetTimer ?? 0 };
+  }, villagerPt!.id);
+  expect(paused.walking).toBe(false);
+  expect(paused.greetTimer).toBeGreaterThan(0);
+
+  // ---- Tap a shore pond tile (away from ducks) on owned land -> pond bubble ----
+  const waterTile = await page.evaluate(({ mapW, mapH }) => {
+    const s = (window as GameWindow).meadowmere!.state;
+    const isShoreWater = (x: number, y: number): boolean => {
+      const i = y * mapW + x;
+      if (s.water[i] !== 1 || s.grid[i] !== 0) return false;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+        const nx = x + dx, ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= mapW || ny >= mapH || s.water[ny * mapW + nx] !== 1) return true;
+      }
+      return false;
+    };
+    for (let y = 0; y < mapH; y++) {
+      for (let x = 0; x < mapW; x++) {
+        if (isShoreWater(x, y) && s.owned[Math.floor(y / 12) * 6 + Math.floor(x / 12)] === 1) {
+          return { x, y };
+        }
+      }
+    }
+    for (let y = 0; y < mapH; y++) {
+      for (let x = 0; x < mapW; x++) {
+        if (isShoreWater(x, y)) {
+          s.owned[Math.floor(y / 12) * 6 + Math.floor(x / 12)] = 1;
+          return { x, y };
+        }
+      }
+    }
+    return null;
+  }, { mapW: MAP_W, mapH: MAP_H });
+  expect(waterTile, 'a water tile to tap').not.toBeNull();
+  const pondPt = await lookAt(page, waterTile!.x + 0.5, waterTile!.y + 0.5, 12);
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  await tapMap(page, pondPt);
+  await expect(bubble).toBeVisible();
+  await expect(bubble).toHaveAttribute('data-kind', 'pond');
+  await expect(bubble).toContainText('Pond');
+});

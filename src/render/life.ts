@@ -8,7 +8,7 @@ import * as THREE from 'three';
 import { BUILDINGS, DUCKS_MAX, DUCKS_MIN, DUCK_TILES, LILY_SHARE, MAP_H, MAP_W, REED_SHARE } from '../sim/defs';
 import { hash2, inBounds, tileIndex, type Building, type GameState } from '../sim/state';
 import { petOf } from '../sim/variants';
-import { placeWalker, type Gait, type WalkerPose, type Yard } from './animals';
+import { applyPoke, placeWalker, type Gait, type WalkerPose, type Yard } from './animals';
 import type { ModelLibrary } from './models';
 import { uploadFirst } from './upload';
 
@@ -245,6 +245,10 @@ export class Critters {
   private list: Wanderer[] = [];
   /** Index into MODELS of each entry in `list`. */
   private kinds = new Int32Array(0);
+  private posX = new Float32Array(0);
+  private posZ = new Float32Array(0);
+  private pokes = new Map<number, number>();
+  visible = 0;
 
   constructor(private scene: THREE.Scene, private models: ModelLibrary, private material: THREE.Material) {
     this.shadowGeometry = new THREE.CircleGeometry(0.5, 14).rotateX(-Math.PI / 2);
@@ -268,6 +272,8 @@ export class Critters {
   set(list: Wanderer[]): void {
     this.list = list;
     this.kinds = new Int32Array(list.length);
+    this.posX = new Float32Array(list.length);
+    this.posZ = new Float32Array(list.length);
     const counts = this.counts;
     counts.fill(0);
     let shadows = 0;
@@ -306,18 +312,54 @@ export class Critters {
       const k = this.kinds[i]!;
       const gait = GAITS[w.model];
       const out = this.meshes[k]!.instanceMatrix.array as Float32Array;
+      const offset = counts[k]! * 16;
       const casts = gait.shadowW > 0;
-      placeWalker(out, counts[k]! * 16, casts ? shadows : null, s * 16, w.yard, gait, w.id, w.i ?? 0, w.n ?? 1, 0, 0, time);
+      placeWalker(out, offset, casts ? shadows : null, s * 16, w.yard, gait, w.id, w.i ?? 0, w.n ?? 1, 0, 0, time);
+      this.posX[i] = out[offset + 12]!;
+      this.posZ[i] = out[offset + 14]!;
       if (pose && pose.id === w.id && pose.key === w.model) {
-        pose.mesh.matrix.fromArray(out, counts[k]! * 16);
+        pose.mesh.matrix.fromArray(out, offset);
         pose.mesh.matrixWorldNeedsUpdate = true;
         pose.mesh.visible = true;
-      } else counts[k]!++;
+      } else {
+        const pokeKey = w.model === 'duck' ? -w.id : w.id;
+        const pokedAt = this.pokes.get(pokeKey);
+        if (pokedAt !== undefined) {
+          const age = time - pokedAt;
+          if (age >= 1.6) this.pokes.delete(pokeKey);
+          else if (age >= 0) applyPoke(out, offset, age, w.model !== 'duck');
+        }
+        counts[k]!++;
+      }
       if (casts) s++;
     }
     for (let k = 0; k < MODELS.length; k++) upload(this.meshes[k]!, counts[k]!);
     upload(this.shadow, s);
+    this.visible = this.list.length;
     return this.list.length;
+  }
+
+  /** Makes a duck or pet bounce (pets also look up toward the camera). */
+  poke(id: number, model: CritterModel, time: number): void {
+    // Key ducks separately so a duck id never collides with a home id.
+    this.pokes.set(model === 'duck' ? -id : id, time);
+  }
+
+  slotX(i: number): number { return this.posX[i]!; }
+  slotZ(i: number): number { return this.posZ[i]!; }
+  slotId(i: number): number { return this.list[i]!.id; }
+  slotModel(i: number): CritterModel { return this.list[i]!.model; }
+
+  find(model: CritterModel, id: number, out: { x: number; y: number }): boolean {
+    for (let i = 0; i < this.list.length; i++) {
+      const w = this.list[i]!;
+      if (w.model === model && w.id === id) {
+        out.x = this.posX[i]!;
+        out.y = this.posZ[i]!;
+        return true;
+      }
+    }
+    return false;
   }
 }
 

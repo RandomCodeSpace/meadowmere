@@ -56,6 +56,8 @@ export interface Citizen {
   tint: number;
   hidden: boolean;
   walking: boolean;
+  /** Transient pause timer (seconds) after the player taps this villager to say hello. Not saved. */
+  greetTimer?: number;
 }
 
 export type GameEvent =

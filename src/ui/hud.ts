@@ -16,6 +16,7 @@ import {
   type Building, type GameState, type GoodCount, type Needs,
 } from '../sim/state';
 import { buyError, canFill, merchantHere, merchantOffer } from '../sim/trade';
+import { stage } from './stage';
 
 export type Tool =
   | { type: 'none' }
@@ -36,6 +37,19 @@ export interface Settings {
 
 // The frame-rate meter is for testing; a new player should not meet it on the first screen.
 export const DEFAULT_SETTINGS: Settings = { sound: true, perf: false, shadows: true, sharpness: 'full', placeTips: 0 };
+
+export type BubbleAction = 'clear' | 'harvest' | 'collect' | 'open';
+
+export type BubbleKind = 'villager' | 'animal' | 'pet' | 'duck' | 'crop' | 'nature' | 'decor' | 'pond';
+
+export interface BubbleData {
+  kind: BubbleKind;
+  title: string;
+  lines: string[];
+  action?: { label: string; act: BubbleAction; danger?: boolean };
+  /** Small ephemeral speech bubble (e.g. duck quack) with no close button. */
+  ephemeral?: boolean;
+}
 
 export interface HudHandlers {
   setTool(tool: Tool): void;
@@ -70,6 +84,10 @@ export interface HudHandlers {
   sellToMerchant(count: number): void;
   /** Buys the merchant's bundle for the order with this id. */
   buyFromMerchant(orderId: number): void;
+  /** Action button inside the anchored world bubble (Clear / Harvest / Collect). */
+  bubbleAction(act: BubbleAction): void;
+  /** Close button on the anchored world bubble. */
+  bubbleClose(): void;
   /** Any interface press, for the click sound. */
   click(): void;
 }
@@ -247,6 +265,14 @@ export class Hud {
   private perf = $('#perf');
   private toasts = $('#toasts');
   private floaters = $('#floaters');
+  private bubble = $('#bubble');
+  private bubbleKey = '';
+  private bubbleW = 0;
+  private bubbleH = 0;
+  private bubblePosX = NaN;
+  private bubblePosY = NaN;
+  private bubbleBelow = false;
+  private bubbleTail = NaN;
   private panel = $('#panel');
   private palette = $('#palette');
   private tabs = $('#tabs');
@@ -331,6 +357,14 @@ export class Hud {
     });
 
     this.panel.addEventListener('click', (e) => this.onPanelClick(e));
+    this.bubble.addEventListener('click', (e) => {
+      const target = (e.target as Element).closest<HTMLElement>('[data-bubble]');
+      if (!target) return;
+      handlers.click();
+      const act = target.dataset.bubble;
+      if (act === 'close') handlers.bubbleClose();
+      else if (act === 'clear' || act === 'harvest' || act === 'collect' || act === 'open') handlers.bubbleAction(act);
+    });
     this.happy.addEventListener('click', () => {
       handlers.click();
       this.showHappiness();
@@ -706,6 +740,84 @@ export class Hud {
     el.style.top = `${Math.round(y)}px`;
     el.addEventListener('animationend', () => el.remove());
     this.floaters.append(el);
+  }
+
+  // ---- Anchored world bubble -------------------------------------------------
+
+  showBubble(data: BubbleData | null): void {
+    if (!data) {
+      if (!this.bubble.hidden) {
+        this.bubble.hidden = true;
+        this.bubbleKey = '';
+        this.bubblePosX = this.bubblePosY = this.bubbleTail = NaN;
+      }
+      return;
+    }
+    const key = `${data.kind}|${data.ephemeral ? 1 : 0}|${data.lines.length}|${data.action?.act ?? ''}|${data.action?.label ?? ''}|${data.action?.danger ? 1 : 0}`;
+    if (key !== this.bubbleKey) {
+      this.bubbleKey = key;
+      this.bubble.dataset.kind = data.kind;
+      this.bubble.classList.toggle('compact', !!data.ephemeral);
+      const close = data.ephemeral ? '' : '<button class="bubble-close" data-bubble="close" aria-label="Close">✕</button>';
+      const lines = data.lines
+        .map((_, i) => `<div class="bubble-line${i === 0 && data.kind === 'villager' ? ' mood' : ''}" data-bline="${i}"></div>`)
+        .join('');
+      const action = data.action
+        ? `<button class="btn${data.action.danger ? ' danger' : ''} bubble-act" data-bubble="${data.action.act}">${escapeHtml(data.action.label)}</button>`
+        : '';
+      this.bubble.innerHTML = `<div class="bubble-title"><span data-btitle></span>${close}</div>${lines}${action}`;
+      this.bubblePosX = this.bubblePosY = this.bubbleTail = NaN;
+    }
+    let resized = false;
+    const titleEl = this.bubble.querySelector('[data-btitle]');
+    if (titleEl && lastText.get(titleEl) !== data.title) {
+      setText(titleEl, data.title);
+      resized = true;
+    }
+    for (let i = 0; i < data.lines.length; i++) {
+      const el = this.bubble.querySelector(`[data-bline="${i}"]`);
+      const text = data.lines[i]!;
+      if (el && lastText.get(el) !== text) {
+        setText(el, text);
+        resized = true;
+      }
+    }
+    if (this.bubble.hidden || resized || this.bubbleW === 0) {
+      this.bubble.hidden = false;
+      const r = stage.rect(this.bubble.getBoundingClientRect());
+      this.bubbleW = r.width;
+      this.bubbleH = r.height;
+    }
+  }
+
+  /** Anchors the visible bubble to a stage-space screen point (CSS px inside `#stage`). Zero allocations. */
+  positionBubble(sx: number, sy: number): void {
+    if (this.bubble.hidden) return;
+    const w = this.bubbleW || 160;
+    const h = this.bubbleH || 54;
+    const pad = 10;
+    const topSafe = 54;
+    const rightSafe = stage.height <= 540 ? stage.width - 90 : stage.width - pad;
+    const half = w / 2;
+    const rawX = sx - half;
+    const maxX = Math.max(pad, rightSafe - w);
+    const x = Math.round(Math.min(maxX, Math.max(pad, rawX)));
+    const below = sy - h - 18 < topSafe;
+    const y = Math.round(below ? Math.min(stage.height - h - pad, sy + 16) : Math.max(pad, sy - h - 14));
+    const tail = Math.round(Math.max(-half + 16, Math.min(half - 16, sx - (x + half))));
+    if (below !== this.bubbleBelow) {
+      this.bubbleBelow = below;
+      this.bubble.classList.toggle('below', below);
+    }
+    if (x !== this.bubblePosX || y !== this.bubblePosY) {
+      this.bubblePosX = x;
+      this.bubblePosY = y;
+      this.bubble.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+    }
+    if (tail !== this.bubbleTail) {
+      this.bubbleTail = tail;
+      this.bubble.style.setProperty('--tail-shift', `${tail}px`);
+    }
   }
 
   // ---- Sheets --------------------------------------------------------------------

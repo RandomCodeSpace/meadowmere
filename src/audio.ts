@@ -12,7 +12,14 @@ export type Sfx =
   | 'error'    // action refused (not enough coins, blocked tile)
   | 'movein'   // a new villager arrives
   | 'quest'    // a goal completed
-  | 'levelup'; // the player reaches a new level
+  | 'levelup'  // the player reaches a new level
+  | 'rustle'   // leaves brushed on a tree, bush or growing crop
+  | 'clink'    // soft tap on a rock
+  | 'splash'   // plop and ripple on a pond
+  | 'quack'    // a duck on the pond
+  | 'chirp'    // animal or pet greeting
+  | 'voice'    // soft villager greeting
+  | 'sparkle'; // chime on decor or path
 
 export interface GameAudio {
   /** Call from a user gesture (first pointerdown). Creates/resumes the AudioContext. Safe to call repeatedly. */
@@ -204,6 +211,35 @@ const RECIPES: Record<Sfx, (v: Voice) => void> = {
     tone(v, { freq: E6, at: at + 0.01, dur: 0.46, gain: 0.14 });
     tone(v, { freq: G6, at: at + 0.02, dur: 0.42, gain: 0.12, partial: 2, partialGain: 0.1 });
     noise(v, { freq: 7000, filter: 'highpass', at, dur: 0.3, gain: 0.035, attack: 0.02 });
+  },
+  rustle: (v) => {
+    noise(v, { freq: 2400, q: 0.9, dur: 0.14, gain: 0.2, sweep: 0.6, attack: 0.01 });
+    noise(v, { freq: 3800, q: 1.2, at: 0.04, dur: 0.11, gain: 0.12, sweep: 0.55, attack: 0.01 });
+  },
+  clink: (v) => {
+    tone(v, { freq: 920, glide: 0.85, dur: 0.06, type: 'triangle', gain: 0.22, partial: 2.7, partialGain: 0.2 });
+    noise(v, { freq: 1100, filter: 'lowpass', dur: 0.05, gain: 0.14 });
+  },
+  splash: (v) => {
+    tone(v, { freq: 310, glide: 2.1, dur: 0.09, gain: 0.22, attack: 0.006 });
+    noise(v, { freq: 1900, q: 0.7, at: 0.015, dur: 0.16, gain: 0.14, sweep: 0.45, attack: 0.01 });
+  },
+  quack: (v) => {
+    tone(v, { freq: 440, glide: 0.78, dur: 0.085, type: 'sawtooth', gain: 0.11, attack: 0.008 });
+    tone(v, { freq: 510, glide: 0.72, dur: 0.09, at: 0.095, type: 'sawtooth', gain: 0.09, attack: 0.008 });
+    noise(v, { freq: 1600, q: 2.5, dur: 0.08, gain: 0.06, sweep: 0.8 });
+  },
+  chirp: (v) => {
+    tone(v, { freq: 620, glide: 1.35, dur: 0.08, gain: 0.2, attack: 0.006 });
+    tone(v, { freq: 780, glide: 1.15, dur: 0.09, at: 0.065, gain: 0.16, attack: 0.006 });
+  },
+  voice: (v) => {
+    tone(v, { freq: 460, glide: 1.18, dur: 0.08, type: 'triangle', gain: 0.16, attack: 0.012 });
+    tone(v, { freq: 560, glide: 0.92, dur: 0.09, at: 0.075, type: 'triangle', gain: 0.14, attack: 0.012 });
+  },
+  sparkle: (v) => {
+    tone(v, { freq: C6, dur: 0.12, gain: 0.16, partial: 4, partialGain: 0.15 });
+    tone(v, { freq: E6, dur: 0.14, at: 0.05, gain: 0.13, partial: 3, partialGain: 0.12 });
   },
 };
 

@@ -7,19 +7,24 @@ import { Cloud } from './cloud/sync';
 import { Controls, type Point } from './input/controls';
 import { ModelLibrary } from './render/models';
 import { GameRenderer } from './render/renderer';
-import { setStressWalkers } from './sim/citizens';
-import { BUILDINGS, CROPS, GOOD_INFO, TICK, isKind, type BuildingKind, type CropKind, type GoodKind } from './sim/defs';
+import { greetCitizen, setStressWalkers } from './sim/citizens';
+import { BASE_KIND, BUILDINGS, CROPS, GOOD_INFO, TICK, isKind, type BuildingKind, type CropKind, type GoodKind } from './sim/defs';
+import {
+  animalInfo, cropInfo, decorInfo, isClearableNature, isDecorOrPath, natureInfo, petInfo, pondLine, villagerInfo,
+} from './sim/inspect';
 import { decodeBackup, deserialize, encodeBackup, serialize, type SaveData } from './sim/save';
 import { fastForward, step, type AwaySummary } from './sim/sim';
 import {
   TOWNHALL_X, TOWNHALL_Y, buildingAt, centreOf, collectProduce, cropStage, harvestCrop, newGame, placeBuilding,
   placementError, plantCrop, plantError, produceReady, removeBuilding, sellGoods, townHall, upgradeBuilding, buyPlot,
-  inBounds, landError, landPrice, onWildLand, plotOfTile, plotRect, tileOwned,
+  inBounds, landError, landPrice, onWildLand, plotOfTile, plotRect, tileIndex, tileOwned,
   type Building, type GameState, type PlaceError,
 } from './sim/state';
 import { Guide, goalBlocker, goalTool, goalWaiting, guideStep, type GuideContext } from './ui/guide';
 import { buyFromMerchant, discardOrder, fillOrder, merchantHere, sellToMerchant } from './sim/trade';
-import { DEFAULT_SETTINGS, Hud, type Settings, type Sharpness, type Tool } from './ui/hud';
+import {
+  DEFAULT_SETTINGS, Hud, formatTime, type BubbleAction, type BubbleData, type Settings, type Sharpness, type Tool,
+} from './ui/hud';
 import { stage, type StageRect } from './ui/stage';
 
 const SAVE_KEY = 'meadowmere.save.v1';
@@ -48,6 +53,29 @@ type Stroke = { start: Point; begun: boolean } & (
   | { type: 'harvest'; count: number }
 );
 
+/** Moving part reaction played on tap (PR #41 split models), keyed by BASE_KIND. */
+const TAP_PARTS: Partial<Record<BuildingKind, [string, 'swing' | 'shake' | 'spin']>> = {
+  tree_oak: ['canopy', 'shake'],
+  tree_pine: ['canopy', 'shake'],
+  tree_birch: ['canopy', 'shake'],
+  tree_apple: ['canopy', 'shake'],
+  cottage: ['door', 'swing'],
+  townhall: ['door', 'swing'],
+  tavern: ['door', 'swing'],
+  bakery: ['door', 'swing'],
+  windmill: ['door', 'swing'],
+  clock_tower: ['door', 'swing'],
+  barn: ['door_left', 'swing'],
+  coop: ['gate', 'swing'],
+  sheep_pen: ['gate', 'swing'],
+  cow_pen: ['gate', 'swing'],
+  well: ['bucket', 'swing'],
+  school: ['bell', 'swing'],
+  chapel: ['bell', 'swing'],
+  workshop: ['mallet', 'swing'],
+  cart: ['wheels', 'spin'],
+};
+
 /** How far (CSS pixels) a finger moves before a drag starts acting. */
 const STROKE_SLOP = 8;
 
@@ -68,12 +96,28 @@ function writeJson(key: string, value: unknown): void {
   }
 }
 
+type BubbleTarget =
+  | { type: 'citizen'; id: number }
+  | { type: 'animal'; penId: number; index: number }
+  | { type: 'pet'; homeId: number; model: 'dog' | 'cat' }
+  | { type: 'duck'; id: number }
+  | { type: 'building'; id: number }
+  | { type: 'tile'; gx: number; gy: number; wx: number; wy: number; data: BubbleData };
+
+interface ActiveBubble {
+  target: BubbleTarget;
+  /** Game render clock time to auto-hide, or 0 to stay open until dismissed. */
+  until: number;
+}
+
 class Game {
   state: GameState;
   private tool: Tool = { type: 'none' };
   private selected: Building | null = null;
   /** The plot of wild land whose panel is open, or null. */
   private selectedPlot: number | null = null;
+  private bubble: ActiveBubble | null = null;
+  private bubblePt = { x: 0, y: 0 };
   private stroke: Stroke | null = null;
   private audio = createAudio();
   private hud: Hud;
@@ -150,6 +194,8 @@ class Game {
         this.audio.play('place');
         this.hud.toast(`🧳 Bought for ${price} 🪙. The order can be filled now.`, 'good');
       },
+      bubbleAction: (act) => this.onBubbleAction(act),
+      bubbleClose: () => this.closeBubble(),
       click: () => {
         this.audio.unlock();
         this.audio.play('tap');
@@ -256,6 +302,7 @@ class Game {
     this.lastFrame = performance.now();
     this.hiddenAt = 0;
     this.hud.reset();
+    this.closeBubble();
     this.setTool({ type: 'none' });
     this.select(null);
     this.centreOnTown();
@@ -268,6 +315,7 @@ class Game {
     this.state = newGame((Math.random() * 0x7fffffff) | 0);
     this.stroke = null;
     this.hud.reset();
+    this.closeBubble();
     this.setTool({ type: 'none' });
     this.select(null);
     this.centreOnTown();
@@ -338,17 +386,237 @@ class Game {
     this.renderer.setGhost(null);
     this.renderer.setGridVisible(tool.type !== 'none');
     this.hud.setTool(tool);
-    if (tool.type !== 'none' && (this.selected || this.selectedPlot !== null)) this.select(null);
+    if (tool.type !== 'none') {
+      this.closeBubble();
+      if (this.selected || this.selectedPlot !== null) this.select(null);
+    }
   }
 
   private select(building: Building | null): void {
-    if (building && this.tool.type !== 'none') this.setTool({ type: 'none' });
+    if (building) {
+      this.closeBubble();
+      if (this.tool.type !== 'none') this.setTool({ type: 'none' });
+    }
     this.selected = building;
     this.selectedPlot = null;
     this.renderer.setSelection(building);
     this.renderer.setPlotSelection(null);
     this.hud.select(building);
     if (building) this.reveal(building);
+  }
+
+  private openBubble(target: BubbleTarget, autoHideSeconds = 0): void {
+    this.bubble = { target, until: autoHideSeconds > 0 ? this.clock + autoHideSeconds : 0 };
+    this.refreshBubble();
+    this.placeBubble();
+  }
+
+  private closeBubble(): void {
+    if (!this.bubble) return;
+    this.bubble = null;
+    this.hud.showBubble(null);
+  }
+
+  private onBubbleAction(act: BubbleAction): void {
+    const bubble = this.bubble;
+    if (!bubble) return;
+    if (act === 'open' && bubble.target.type === 'animal') {
+      const pen = this.state.byId.get(bubble.target.penId) ?? null;
+      this.closeBubble();
+      if (pen) this.select(pen);
+      return;
+    }
+    if (bubble.target.type !== 'building') return;
+    const b = this.state.byId.get(bubble.target.id) ?? null;
+    if (!b) {
+      this.closeBubble();
+      return;
+    }
+    if (act === 'clear') {
+      this.remove(b);
+      this.closeBubble();
+    } else if (act === 'harvest') {
+      this.harvest(b);
+      this.closeBubble();
+    } else if (act === 'collect') {
+      this.collect(b);
+      this.closeBubble();
+    }
+  }
+
+  private buildBubbleData(target: BubbleTarget): BubbleData | null {
+    const s = this.state;
+    switch (target.type) {
+      case 'citizen': {
+        const c = s.citizens.find((x) => x.id === target.id);
+        if (!c || c.hidden) return null;
+        const info = villagerInfo(s, c, this.renderer.tradesMap);
+        return {
+          kind: 'villager',
+          title: `${info.moodEmoji} ${info.name}`,
+          lines: [
+            `${info.ageGroup} · ${info.job} · ${info.homeName}`,
+            `Mood: ${info.mood} (${info.happiness}%)`,
+            info.hint,
+          ],
+        };
+      }
+      case 'animal': {
+        const pen = s.byId.get(target.penId);
+        if (!pen) return null;
+        const info = animalInfo(s, pen);
+        if (!info) return null;
+        const reward = `+${info.goods} ${info.produceEmoji}${info.food > 0 ? ` +${info.food} 🍞` : ''}`;
+        if (info.ready) {
+          return {
+            kind: 'animal',
+            title: `${info.emoji} ${info.label}`,
+            lines: [`${info.produceEmoji} ${info.produceName} ready (${reward}).`],
+            action: { label: `Collect ${reward}`, act: 'collect' },
+          };
+        }
+        return {
+          kind: 'animal',
+          title: `${info.emoji} ${info.label}`,
+          lines: [`Produces ${info.produceEmoji} ${info.produceName.toLowerCase()} (${reward}).`, `Next ready in ${formatTime(info.timeLeft)}.`],
+          action: { label: `${BUILDINGS[pen.kind].name} details`, act: 'open' },
+        };
+      }
+      case 'pet': {
+        const info = petInfo(s, target.homeId, target.model);
+        return {
+          kind: 'pet',
+          title: `${info.emoji} ${info.name}`,
+          lines: [`${info.label} · lives at the ${info.ownerHome}.`],
+        };
+      }
+      case 'duck':
+        return { kind: 'duck', title: '🦆 Quack!', lines: [], ephemeral: true };
+      case 'tile':
+        return target.data;
+      case 'building': {
+        const b = s.byId.get(target.id);
+        if (!b) return null;
+        if (b.kind === 'field' && b.crop) {
+          const info = cropInfo(s, b);
+          if (!info) return null;
+          if (info.ready) {
+            return {
+              kind: 'crop',
+              title: `${info.emoji} ${info.name}`,
+              lines: [`Ready to harvest! +${info.goods} ${info.emoji} +${info.food} 🍞`],
+              action: { label: `Harvest ${info.emoji}`, act: 'harvest' },
+            };
+          }
+          return {
+            kind: 'crop',
+            title: `${info.emoji} ${info.name}`,
+            lines: [
+              `${formatTime(info.timeLeft)} left · ${Math.round(info.progress * 100)}% grown`,
+              `Yields +${info.goods} ${info.emoji} +${info.food} 🍞`,
+            ],
+          };
+        }
+        if (isClearableNature(b.kind)) {
+          const info = natureInfo(s, b);
+          const clearText = info.refund > 0
+            ? `Free to clear · refunds ${info.refund} 🪙.`
+            : 'Free to clear · gives nothing.';
+          const lines = [clearText];
+          if (info.beauty > 0) lines.push(`Beauty +${info.beauty} within ${info.beautyRadius} tiles.`);
+          return {
+            kind: 'nature',
+            title: `${info.emoji} ${info.name}`,
+            lines,
+            action: { label: info.refund > 0 ? `Clear (+${info.refund} 🪙)` : 'Clear', act: 'clear', danger: true },
+          };
+        }
+        if (isDecorOrPath(b.kind)) {
+          const info = decorInfo(s, b);
+          if (info.isPath) {
+            return {
+              kind: 'decor',
+              title: `${info.emoji} ${info.name}`,
+              lines: ['Villagers walk faster on paths.', 'No beauty effect.'],
+            };
+          }
+          const lines = [`Beauty +${info.beauty} within ${info.beautyRadius} tiles.`];
+          if (info.homesNearby > 0) {
+            lines.push(`${info.homesNearby} home${info.homesNearby === 1 ? '' : 's'} nearby (up to +${info.happinessBoost} happiness).`);
+          } else {
+            lines.push(`No homes within ${info.beautyRadius} tiles yet (up to +${info.happinessBoost} happiness).`);
+          }
+          return { kind: 'decor', title: `${info.emoji} ${info.name}`, lines };
+        }
+        return null;
+      }
+    }
+  }
+
+  private refreshBubble(): void {
+    const bubble = this.bubble;
+    if (!bubble) return;
+    if (bubble.until > 0 && this.clock >= bubble.until) {
+      this.closeBubble();
+      return;
+    }
+    const data = this.buildBubbleData(bubble.target);
+    if (!data) {
+      this.closeBubble();
+      return;
+    }
+    this.hud.showBubble(data);
+  }
+
+  private placeBubble(): void {
+    const bubble = this.bubble;
+    if (!bubble) return;
+    const t = bubble.target;
+    const pt = this.bubblePt;
+    switch (t.type) {
+      case 'citizen': {
+        const c = this.state.citizens.find((x) => x.id === t.id);
+        if (!c || c.hidden) {
+          this.closeBubble();
+          return;
+        }
+        this.renderer.groundToScreen(c.x, c.y, 1.05, pt);
+        break;
+      }
+      case 'animal':
+        if (!this.renderer.animalScreen(t.penId, t.index, 0.72, pt)) {
+          this.closeBubble();
+          return;
+        }
+        break;
+      case 'pet':
+        if (!this.renderer.critterScreen(t.model, t.homeId, 0.58, pt)) {
+          this.closeBubble();
+          return;
+        }
+        break;
+      case 'duck':
+        if (!this.renderer.critterScreen('duck', t.id, 0.42, pt)) {
+          this.closeBubble();
+          return;
+        }
+        break;
+      case 'building': {
+        const b = this.state.byId.get(t.id);
+        if (!b) {
+          this.closeBubble();
+          return;
+        }
+        const c = centreOf(b);
+        const h = b.kind === 'field' ? 0.55 : isClearableNature(b.kind) && b.kind !== 'rock' ? 1.35 : b.kind === 'road' ? 0.15 : 0.85;
+        this.renderer.groundToScreen(c.x, c.y, h, pt);
+        break;
+      }
+      case 'tile':
+        this.renderer.groundToScreen(t.wx, t.wy, 0.15, pt);
+        break;
+    }
+    this.hud.positionBubble(pt.x, pt.y);
   }
 
   /**
@@ -428,6 +696,7 @@ class Game {
 
   /** Opens the panel for a plot of wild land. */
   private selectPlot(plot: number): void {
+    this.closeBubble();
     this.select(null);
     this.selectedPlot = plot;
     this.renderer.setPlotSelection(plot);
@@ -502,7 +771,11 @@ class Game {
     const result = b ? collectProduce(this.state, b.id) : null;
     if (!b || !result) return false;
     const c = centreOf(b);
+    this.reactBuilding(b, 'bounce');
     this.renderer.collectBurst(c.x, c.y, result.kind);
+    this.renderer.heartBurst(c.x, c.y, 0.85, 2);
+    const count = BUILDINGS[result.kind].produce?.count ?? 0;
+    for (let i = 0; i < count; i++) this.renderer.pokeAnimal(b.id, i);
     this.float(c.x, c.y, 1.1, this.gained(food, BUILDINGS[result.kind].produce!.good, result.goods, result.coins));
     this.audio.play('harvest', { pitch: 1 + Math.min(run, 10) * 0.06 });
     return true;
@@ -725,19 +998,85 @@ class Game {
     this.renderer.setGhost(null);
   }
 
+  private reactBuilding(b: Building, fallback: 'bounce' | 'sway' | 'shake' = 'bounce'): void {
+    const part = TAP_PARTS[BASE_KIND[b.kind]];
+    if (part && this.renderer.animatePart(b.id, part[0], part[1])) return;
+    this.renderer.pokeBuilding(b, fallback);
+  }
+
   private tap(p: Point): void {
     const gx = Math.floor(p.gx);
     const gy = Math.floor(p.gy);
+
+    // Moving creatures win over the ground or buildings under them (cheap screen-space pick).
+    if (this.tool.type === 'none') {
+      const hit = this.renderer.pickEntity(p.sx, p.sy, this.state);
+      if (hit) {
+        this.select(null);
+        if (hit.type === 'citizen') {
+          const citizen = greetCitizen(this.state, hit.id);
+          if (citizen) {
+            const info = villagerInfo(this.state, citizen, this.renderer.tradesMap);
+            this.renderer.pokeCitizen(hit.id);
+            this.renderer.heartBurst(citizen.x, citizen.y, 1.0, 1);
+            const pitch = info.ageGroup === 'Child' ? 1.18 : info.ageGroup === 'Elder' ? 0.86 : 1.0;
+            this.audio.play('voice', { pitch });
+            this.openBubble({ type: 'citizen', id: hit.id });
+            return;
+          }
+        } else if (hit.type === 'animal') {
+          if (!this.renderer.animatePart(hit.penId, 'head', 'swing', hit.index)) {
+            this.renderer.pokeAnimal(hit.penId, hit.index);
+          }
+          this.renderer.heartBurst(hit.x, hit.y, 0.65, 2);
+          const pitch = hit.animal === 'chicken' ? 1.32 : hit.animal === 'sheep' ? 0.95 : 0.68;
+          const pen = this.state.byId.get(hit.penId);
+          if (pen && produceReady(this.state, pen)) {
+            this.collect(pen);
+            this.audio.play('chirp', { pitch, volume: 0.75 });
+            this.openBubble({ type: 'animal', penId: hit.penId, index: hit.index }, 2.6);
+          } else {
+            this.audio.play('chirp', { pitch });
+            this.openBubble({ type: 'animal', penId: hit.penId, index: hit.index });
+          }
+          return;
+        } else if (hit.type === 'pet') {
+          if (!this.renderer.animatePart(hit.homeId, 'head', 'swing')) {
+            this.renderer.pokeCritter(hit.homeId, hit.model);
+          }
+          this.renderer.heartBurst(hit.x, hit.y, 0.55, 2);
+          this.audio.play('chirp', { pitch: hit.model === 'cat' ? 1.35 : 0.85 });
+          this.openBubble({ type: 'pet', homeId: hit.homeId, model: hit.model });
+          return;
+        } else if (hit.type === 'duck') {
+          if (!this.renderer.animatePart(hit.id, 'duck_head', 'swing')) {
+            this.renderer.pokeCritter(hit.id, 'duck');
+          }
+          this.renderer.rippleBurst(hit.x, hit.y, true);
+          this.audio.play('quack');
+          this.openBubble({ type: 'duck', id: hit.id }, 2.0);
+          return;
+        }
+      }
+    }
+
     if (this.tool.type === 'none' && merchantHere(this.state) && this.renderer.onCart(gx, gy)) {
+      this.closeBubble();
       this.select(null);
+      if (!this.renderer.animatePart(-1, 'head', 'swing')) this.renderer.pokeCart();
+      const cart = this.renderer.cartTile;
+      if (cart) this.renderer.sparkleBurst(cart.x + 1, cart.y + 0.5, 1.0, 6);
+      this.audio.play('tap');
       this.hud.showMerchant();
       return;
     }
     const under = buildingAt(this.state, gx, gy);
     // Wild land: with no tool, a tap shows what the plot costs; tools cannot touch it.
     if (inBounds(gx, gy) && !tileOwned(this.state, gx, gy)) {
-      if (this.tool.type === 'none') this.selectPlot(plotOfTile(gx, gy));
-      else if (this.tool.type === 'remove') this.hud.toast(PLACE_MESSAGES.wild, 'info');
+      if (this.tool.type === 'none') {
+        this.closeBubble();
+        this.selectPlot(plotOfTile(gx, gy));
+      } else if (this.tool.type === 'remove') this.hud.toast(PLACE_MESSAGES.wild, 'info');
       return;
     }
     if (this.tool.type === 'remove') {
@@ -747,17 +1086,79 @@ class Game {
       else this.select(under);
       return;
     }
-    if (!under || BUILDINGS[under.kind].flat) {
-      if (this.tool.type === 'none') this.select(null);
+    if (this.tool.type === 'none') {
+      if (!under) {
+        if (inBounds(gx, gy) && this.state.water[tileIndex(gx, gy)]) {
+          this.select(null);
+          this.renderer.rippleBurst(p.gx, p.gy, true);
+          this.audio.play('splash');
+          this.openBubble({
+            type: 'tile', gx, gy, wx: p.gx, wy: p.gy,
+            data: { kind: 'pond', title: '💧 Pond', lines: [pondLine(this.state, gx, gy)] },
+          }, 4.0);
+        } else {
+          this.closeBubble();
+          this.select(null);
+        }
+        return;
+      }
+      if (isClearableNature(under.kind)) {
+        const c = centreOf(under);
+        this.select(null);
+        if (under.kind === 'rock') {
+          this.reactBuilding(under, 'shake');
+          this.renderer.rockDustBurst(c.x, c.y);
+          this.audio.play('clink');
+        } else {
+          this.reactBuilding(under, 'sway');
+          this.renderer.leafBurst(c.x, c.y, under.kind === 'tree_apple');
+          this.audio.play('rustle');
+        }
+        this.openBubble({ type: 'building', id: under.id });
+        return;
+      }
+      if (isDecorOrPath(under.kind)) {
+        const c = centreOf(under);
+        this.select(null);
+        if (under.kind === 'road') {
+          this.renderer.sparkleBurst(p.gx, p.gy, 0.25, 5);
+          this.audio.play('sparkle', { pitch: 1.15 });
+        } else {
+          this.reactBuilding(under, 'bounce');
+          this.renderer.sparkleBurst(c.x, c.y, 0.65, 6);
+          this.audio.play('sparkle');
+        }
+        this.openBubble({ type: 'building', id: under.id });
+        return;
+      }
+      if (under.kind === 'field' && under.crop) {
+        const c = centreOf(under);
+        this.select(null);
+        this.renderer.pokeBuilding(under, 'sway', true);
+        this.renderer.leafBurst(c.x, c.y, false, 0.45);
+        this.audio.play('rustle', { pitch: 1.15, volume: 0.7 });
+        this.openBubble({ type: 'building', id: under.id });
+        return;
+      }
+      // The town hall is where the order board hangs.
+      if (isKind(under.kind, 'townhall')) {
+        const c = centreOf(under);
+        this.closeBubble();
+        this.select(null);
+        this.reactBuilding(under, 'bounce');
+        this.renderer.sparkleBurst(c.x, c.y, 1.8, 5);
+        this.audio.play('tap');
+        this.hud.showOrders();
+        return;
+      }
+      this.closeBubble();
+      this.reactBuilding(under, 'bounce');
+      this.audio.play('tap');
+      this.select(under);
       return;
     }
+    if (!under || BUILDINGS[under.kind].flat) return;
     if (this.tool.type === 'seed' && under.kind !== 'field') return;
-    // The town hall is where the order board hangs.
-    if (isKind(under.kind, 'townhall') && this.tool.type === 'none') {
-      this.select(null);
-      this.hud.showOrders();
-      return;
-    }
     this.select(under);
   }
 
@@ -861,11 +1262,13 @@ class Game {
     }
     this.clock += dt;
     this.renderer.render(this.state, this.accumulator / TICK, this.clock, dt);
+    this.placeBubble();
 
     if (this.settings.perf) this.meter(now, raw);
     if (now - this.lastHud > 120) {
       this.lastHud = now;
       this.hud.update(this.state);
+      this.refreshBubble();
       this.guide.update(this.state, this.guideContext());
       this.showSuggestion();
     }

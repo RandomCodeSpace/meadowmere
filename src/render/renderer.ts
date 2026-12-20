@@ -17,7 +17,7 @@ import { animalModel, petOf, citizenBody, citizenHead, homeTrades, isChild, mode
 import { WAGON_H, WAGON_W, anyOrderFillable, cartSpot, merchantHere, onWagon } from '../sim/trade';
 import { Herd, type WalkerPose } from './animals';
 import { boundaryLook } from './boundaries';
-import { MAX_PARTICLES, Particles, Water } from './effects';
+import { Hearts, MAX_PARTICLES, Particles, Ripples, Water } from './effects';
 import { Critters, POND_Y, petYards, pondDecor, type Spot } from './life';
 import { GroundCover, cornerIndex, grassAt, grassColors } from './ground';
 import { Detail, ModelPool, SHADOW_LAYER } from './instances';
@@ -216,11 +216,43 @@ interface Pop {
   start: number;
 }
 
+export type WiggleMode = 'bounce' | 'sway' | 'shake';
+
+/** A tapped building, tree, rock, decor piece or crop doing a quick reaction wiggle. */
+interface Wiggle {
+  building: Building | null; // null for the merchant's wagon
+  mode: WiggleMode;
+  crop: boolean;
+  start: number;
+}
+
+const WIGGLE_SECONDS = 0.4;
+const LEAF_COLORS = [0x6bb847, 0x8ed45e, 0xc3e069];
+const APPLE_COLOR = 0xe8483c;
+const ROCK_DUST_COLORS = [0xb9b0a1, 0xd8d1c5];
+const SPLASH_COLOR = 0xdff5ff;
+
+export type PickedEntity =
+  | { type: 'citizen'; id: number; x: number; y: number }
+  | { type: 'animal'; penId: number; index: number; animal: 'chicken' | 'sheep' | 'cow'; x: number; y: number }
+  | { type: 'pet'; homeId: number; model: 'dog' | 'cat'; x: number; y: number }
+  | { type: 'duck'; id: number; x: number; y: number };
+
+const pickPt = { x: 0, y: 0 };
+// Finger-sized screen-space hit radii (CSS px), sized to each creature so pets
+// and pen animals do not steal taps meant for the building beside/behind them.
+const PICK_CITIZEN_PX = 18;
+const PICK_ANIMAL_PX = 11;
+const PICK_PET_PX = 13;
+const PICK_DUCK_PX = 18;
+
 const tmpMatrix = new THREE.Matrix4();
+const tmpTiltMatrix = new THREE.Matrix4();
 const tmpPosition = new THREE.Vector3();
 const tmpQuaternion = new THREE.Quaternion();
 const tmpScale = new THREE.Vector3();
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
+const Z_AXIS = new THREE.Vector3(0, 0, 1);
 /**
  * The second piece of a fence or wall junction is drawn this much larger, so
  * where it lies along the first the two never share a surface (which would
@@ -331,6 +363,7 @@ class Crowd {
   private headCounts = new Int32Array(HEADS.length);
   private capacity = 0;
   private yaw = new WeakMap<Citizen, number>();
+  private pokes = new Map<number, number>();
   private tints = TUNIC_COLORS.map(srgb);
   private shadowGeometry: THREE.BufferGeometry;
   private shadowMaterial: THREE.Material;
@@ -373,6 +406,11 @@ class Crowd {
     this.capacity = capacity;
   }
 
+  /** Makes one villager do a quick friendly hop and squash-and-stretch. */
+  poke(id: number, time: number): void {
+    this.pokes.set(id, time);
+  }
+
   /** `trades`: the trade of each home near a workplace (see `homeTrades`); some of its villagers wear its hat. */
   update(citizens: Citizen[], trades: ReadonlyMap<number, Trade>, alpha: number, time: number, dt: number): number {
     if (citizens.length > this.capacity) {
@@ -400,9 +438,24 @@ class Crowd {
       this.yaw.set(c, yaw);
       const child = isChild(c);
       // Children take quicker, smaller steps.
-      const bob = c.walking ? Math.abs(Math.sin(time * (child ? 13 : 9) + c.id)) * (child ? 0.035 : 0.045) : 0;
-      const cos = Math.cos(yaw) * CITIZEN_SCALE;
-      const sin = Math.sin(yaw) * CITIZEN_SCALE;
+      let bob = c.walking ? Math.abs(Math.sin(time * (child ? 13 : 9) + c.id)) * (child ? 0.035 : 0.045) : 0;
+      let wide = CITIZEN_SCALE;
+      let tall = CITIZEN_SCALE;
+      const pokedAt = this.pokes.get(c.id);
+      if (pokedAt !== undefined) {
+        const age = time - pokedAt;
+        if (age >= WIGGLE_SECONDS) {
+          this.pokes.delete(c.id);
+        } else if (age >= 0) {
+          const p = age / WIGGLE_SECONDS;
+          const wave = Math.sin(p * Math.PI * 2.5) * (1 - p);
+          wide *= 1 - wave * 0.16;
+          tall *= 1 + wave * 0.24;
+          bob += Math.max(0, Math.sin(p * Math.PI)) * 0.14;
+        }
+      }
+      const cos = Math.cos(yaw) * wide;
+      const sin = Math.sin(yaw) * wide;
 
       const bi = child ? CHILD_BODY_INDEX : citizenBody(c.id);
       const body = this.bodies[bi]!;
@@ -410,7 +463,7 @@ class Crowd {
       const bn = bodyCounts[bi]!++;
       const o = bn * 16;
       bodies[o] = cos; bodies[o + 1] = 0; bodies[o + 2] = -sin; bodies[o + 3] = 0;
-      bodies[o + 4] = 0; bodies[o + 5] = CITIZEN_SCALE; bodies[o + 6] = 0; bodies[o + 7] = 0;
+      bodies[o + 4] = 0; bodies[o + 5] = tall; bodies[o + 6] = 0; bodies[o + 7] = 0;
       bodies[o + 8] = sin; bodies[o + 9] = 0; bodies[o + 10] = cos; bodies[o + 11] = 0;
       bodies[o + 12] = x; bodies[o + 13] = bob; bodies[o + 14] = z; bodies[o + 15] = 1;
       const tint = this.tints[c.tint % this.tints.length]!;
@@ -506,7 +559,14 @@ export class GameRenderer {
   private ground: GroundCover;
   private grass: Float32Array | null = null;
   private particles: Particles;
+  private hearts: Hearts;
+  private ripples: Ripples;
   private pops: Pop[] = [];
+  private wiggles: Wiggle[] = [];
+  private leafColors = LEAF_COLORS.map(srgb);
+  private appleColor = srgb(APPLE_COLOR);
+  private rockDustColors = ROCK_DUST_COLORS.map(srgb);
+  private splashColor = srgb(SPLASH_COLOR);
   private clock = 0;
   private smokers: Building[] = [];
   private smokeClock = 0;
@@ -620,6 +680,8 @@ export class GameRenderer {
     this.camera.lookAt(0, 0, 0);
     this.iconFacing.copy(this.camera.quaternion);
     this.particles = new Particles(this.scene, this.camera.quaternion);
+    this.hearts = new Hearts(this.scene, this.camera.quaternion);
+    this.ripples = new Ripples(this.scene);
     for (const kind of Object.keys(CROP_COLORS) as CropKind[]) {
       this.cropColors.set(kind, [srgb(CROP_COLORS[kind][0]), srgb(CROP_COLORS[kind][1])]);
     }
@@ -993,6 +1055,7 @@ export class GameRenderer {
       this.signs.clear();
       this.signKey = NaN;
       this.pops.length = 0;
+      this.wiggles.length = 0;
       this.border.length = 0;
       this.water.rebuild(state.water);
       this.grass = grassColors(state.seed);
@@ -1253,6 +1316,62 @@ export class GameRenderer {
     }
   }
 
+  /** Animates quick squash-and-stretch/shake reactions on tapped items without dirtying shadows. */
+  private animateWiggles(): void {
+    const wiggles = this.wiggles;
+    if (wiggles.length === 0) return;
+    for (let i = wiggles.length - 1; i >= 0; i--) {
+      const w = wiggles[i]!;
+      const t = (this.clock - w.start) / WIGGLE_SECONDS;
+      const done = t >= 1;
+      const p = done ? 1 : Math.max(0, t);
+      const decay = 1 - p;
+      const wave = done ? 0 : Math.sin(p * Math.PI * 3) * decay;
+      const wide = w.mode === 'shake' ? 1 - wave * 0.08 : 1 - wave * 0.14;
+      const tall = w.mode === 'shake' ? 1 + wave * 0.08 : 1 + wave * 0.2;
+      const tilt = done ? 0 : w.mode === 'sway' ? Math.sin(p * Math.PI * 4) * decay * 0.12 : w.mode === 'shake' ? Math.sin(p * Math.PI * 6) * decay * 0.09 : 0;
+
+      if (!w.building) {
+        if (this.cart) {
+          tmpPosition.set(this.cart.x + WAGON_W / 2, 0, this.cart.y + WAGON_H / 2);
+          tmpQuaternion.identity();
+          tmpScale.set(wide, tall, wide);
+          this.pool(MERCHANT_WAGON).add(CART_ID, tmpMatrix.compose(tmpPosition, tmpQuaternion, tmpScale));
+        }
+        if (done) {
+          wiggles[i] = wiggles[wiggles.length - 1]!;
+          wiggles.pop();
+        }
+        continue;
+      }
+
+      const drawn = this.drawn.get(w.building.id);
+      const key = drawn ? (w.crop ? drawn.cropKey : drawn.key) : null;
+      if (!key || !drawn) {
+        wiggles[i] = wiggles[wiggles.length - 1]!;
+        wiggles.pop();
+        continue;
+      }
+      const m = this.placeMatrix(w.building, wide, tall, w.crop ? 0 : drawn.turns);
+      if (tilt !== 0) {
+        tmpQuaternion.setFromAxisAngle(Z_AXIS, tilt);
+        // Apply tilt in local space without overwriting `m` (which aliases `tmpMatrix`).
+        m.multiply(tmpTiltMatrix.makeRotationFromQuaternion(tmpQuaternion));
+      }
+      if (w.crop) {
+        this.pool(key).add(w.building.id, m);
+      } else {
+        this.pool(drawn.key).add(w.building.id, m);
+        if (drawn.extraKey) {
+          this.pool(drawn.extraKey).add(-w.building.id, this.placeMatrix(w.building, wide, tall, drawn.extraTurns, EXTRA_PIECE_SCALE));
+        }
+      }
+      if (done) {
+        wiggles[i] = wiggles[wiggles.length - 1]!;
+        wiggles.pop();
+      }
+    }
+  }
   /** True when tile (x, y) is dry and nothing but a path stands on it: room for a crate. */
   private static clear(state: GameState, x: number, y: number): boolean {
     if (!inBounds(x, y)) return false;
@@ -1602,6 +1721,200 @@ export class GameRenderer {
     }
   }
 
+  /** Fluttering leaves falling from a tapped tree, bush or growing crop. */
+  leafBurst(x: number, y: number, apple = false, height = 1.0): void {
+    for (let i = 0; i < 8; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const speed = 0.45 + Math.random() * 0.95;
+      const color = apple && i === 0 ? this.appleColor : this.leafColors[i % this.leafColors.length]!;
+      this.particles.spawn(
+        x + Math.cos(angle) * 0.28, height + Math.random() * 0.45, y + Math.sin(angle) * 0.28,
+        Math.cos(angle) * speed, 0.8 + Math.random() * 0.9, Math.sin(angle) * speed,
+        0.85 + Math.random() * 0.45, 0.12 + Math.random() * 0.06, 0.28, 1.8, color,
+      );
+    }
+  }
+
+  /** Soft stone dust puff when a rock is tapped. */
+  rockDustBurst(x: number, y: number): void {
+    for (let i = 0; i < 8; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const speed = 0.5 + Math.random() * 0.8;
+      this.particles.spawn(
+        x + Math.cos(angle) * 0.25, 0.15 + Math.random() * 0.2, y + Math.sin(angle) * 0.25,
+        Math.cos(angle) * speed, 0.65 + Math.random() * 0.6, Math.sin(angle) * speed,
+        0.45 + Math.random() * 0.25, 0.18 + Math.random() * 0.12, 0.05, 3.2, this.rockDustColors[i % 2]!,
+      );
+    }
+  }
+
+  /** Floating hearts rising from a tapped animal, pet or friendly villager. */
+  heartBurst(x: number, y: number, height = 0.75, count = 2): void {
+    for (let i = 0; i < count; i++) {
+      this.hearts.spawn(
+        x + (Math.random() - 0.5) * 0.28, height + i * 0.14, y + (Math.random() - 0.5) * 0.28,
+        (Math.random() - 0.5) * 0.22, 0.65 + Math.random() * 0.25, (Math.random() - 0.5) * 0.22,
+        0.95 + Math.random() * 0.25, 0.34 + Math.random() * 0.08,
+      );
+    }
+  }
+
+  /** Expanding water ripples and optional droplet splash on a pond. */
+  rippleBurst(x: number, y: number, splash = true): void {
+    this.ripples.spawn(x, y, 0.9, 1.35, 0);
+    this.ripples.spawn(x, y, 1.0, 1.85, 0.18);
+    if (!splash) return;
+    for (let i = 0; i < 6; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const speed = 0.35 + Math.random() * 0.65;
+      this.particles.spawn(
+        x, 0.05, y,
+        Math.cos(angle) * speed, 1.4 + Math.random() * 0.9, Math.sin(angle) * speed,
+        0.42 + Math.random() * 0.18, 0.09 + Math.random() * 0.04, 1, 0.5, this.splashColor,
+      );
+    }
+  }
+
+  /** Twinkling sparkles above a tapped decoration or path. */
+  sparkleBurst(x: number, y: number, height = 0.45, count = 6): void {
+    for (let i = 0; i < count; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const speed = 0.25 + Math.random() * 0.45;
+      this.particles.spawn(
+        x + Math.cos(angle) * 0.22, height + Math.random() * 0.35, y + Math.sin(angle) * 0.22,
+        Math.cos(angle) * speed, 0.8 + Math.random() * 0.7, Math.sin(angle) * speed,
+        0.55 + Math.random() * 0.25, 0.11 + Math.random() * 0.05, -0.05, 2.2, this.sparkleColor,
+      );
+    }
+  }
+
+  // ---- Interactive reactions & picking ---------------------------------------
+
+  get tradesMap(): ReadonlyMap<number, Trade> {
+    return this.trades;
+  }
+
+  /** Triggers a quick wiggle/bounce on a building, tree, rock, decor piece or crop. */
+  pokeBuilding(b: Building, mode: WiggleMode = 'bounce', cropOnly = false): void {
+    if (BUILDINGS[b.kind].flat) return;
+    if (cropOnly && !this.drawn.get(b.id)?.cropKey) return;
+    for (const w of this.wiggles) {
+      if (w.building === b && w.crop === cropOnly) {
+        w.start = this.clock;
+        w.mode = mode;
+        return;
+      }
+    }
+    this.wiggles.push({ building: b, mode, crop: cropOnly, start: this.clock });
+  }
+
+  pokeCart(): void {
+    if (!this.cart) return;
+    for (const w of this.wiggles) {
+      if (w.building === null) {
+        w.start = this.clock;
+        return;
+      }
+    }
+    this.wiggles.push({ building: null, mode: 'bounce', crop: false, start: this.clock });
+  }
+
+  pokeCitizen(id: number): void {
+    this.crowd.poke(id, this.clock);
+  }
+
+  pokeAnimal(penId: number, index: number): void {
+    this.herd.poke(penId, index, this.clock);
+  }
+
+  pokeCritter(id: number, model: 'duck' | 'dog' | 'cat'): void {
+    this.critters.poke(id, model, this.clock);
+  }
+
+  /**
+   * Cheap screen-space picking for moving creatures (villagers, farm animals,
+   * pets, ducks): projects only those candidates and picks the nearest inside a
+   * finger-sized radius. Allocates nothing beyond the returned match.
+   */
+  pickEntity(sx: number, sy: number, state: GameState): PickedEntity | null {
+    // Compare normalized distance (d / radius)^2 so each creature keeps its own tight hit radius.
+    let bestScore = 1;
+    let bestKind: 0 | 1 | 2 | 3 | 4 = 0; // 1=citizen 2=animal 3=pet 4=duck
+    let bestId = 0;
+    let bestPen = 0;
+    let bestIdx = 0;
+    let bestAnimal: 'chicken' | 'sheep' | 'cow' = 'chicken';
+    let bestCritter: 'duck' | 'dog' | 'cat' = 'duck';
+    let bestX = 0;
+    let bestY = 0;
+
+    for (const c of state.citizens) {
+      if (c.hidden) continue;
+      this.groundToScreen(c.x, c.y, 0.45, pickPt);
+      const dx = pickPt.x - sx;
+      const dy = pickPt.y - sy;
+      const score = (dx * dx + dy * dy) / (PICK_CITIZEN_PX * PICK_CITIZEN_PX);
+      if (score < bestScore) {
+        bestScore = score; bestKind = 1; bestId = c.id; bestX = c.x; bestY = c.y;
+      }
+    }
+
+    const herd = this.herd;
+    for (let s = 0; s < herd.visible; s++) {
+      const x = herd.slotX(s);
+      const z = herd.slotZ(s);
+      const animal = herd.slotAnimal(s);
+      const h = animal === 'chicken' ? 0.12 : animal === 'sheep' ? 0.22 : 0.3;
+      this.groundToScreen(x, z, h, pickPt);
+      const dx = pickPt.x - sx;
+      const dy = pickPt.y - sy;
+      const score = (dx * dx + dy * dy) / (PICK_ANIMAL_PX * PICK_ANIMAL_PX);
+      if (score < bestScore) {
+        bestScore = score; bestKind = 2;
+        bestPen = herd.slotPen(s); bestIdx = herd.slotIndex(s); bestAnimal = animal;
+        bestX = x; bestY = z;
+      }
+    }
+
+    const critters = this.critters;
+    for (let i = 0; i < critters.visible; i++) {
+      const x = critters.slotX(i);
+      const z = critters.slotZ(i);
+      const model = critters.slotModel(i);
+      const rad = model === 'duck' ? PICK_DUCK_PX : PICK_PET_PX;
+      this.groundToScreen(x, z, model === 'duck' ? 0.16 : 0.18, pickPt);
+      const dx = pickPt.x - sx;
+      const dy = pickPt.y - sy;
+      const score = (dx * dx + dy * dy) / (rad * rad);
+      if (score < bestScore) {
+        bestScore = score;
+        bestKind = model === 'duck' ? 4 : 3;
+        bestId = critters.slotId(i); bestCritter = model;
+        bestX = x; bestY = z;
+      }
+    }
+
+    if (bestKind === 1) return { type: 'citizen', id: bestId, x: bestX, y: bestY };
+    if (bestKind === 2) return { type: 'animal', penId: bestPen, index: bestIdx, animal: bestAnimal, x: bestX, y: bestY };
+    if (bestKind === 3) return { type: 'pet', homeId: bestId, model: bestCritter as 'dog' | 'cat', x: bestX, y: bestY };
+    if (bestKind === 4) return { type: 'duck', id: bestId, x: bestX, y: bestY };
+    return null;
+  }
+
+  /** Projects a moving animal's current screen position into `out`, or returns false if gone. */
+  animalScreen(penId: number, index: number, height: number, out: { x: number; y: number }): boolean {
+    if (!this.herd.find(penId, index, out)) return false;
+    this.groundToScreen(out.x, out.y, height, out);
+    return true;
+  }
+
+  /** Projects a duck or pet's current screen position into `out`, or returns false if gone. */
+  critterScreen(model: 'duck' | 'dog' | 'cat', id: number, height: number, out: { x: number; y: number }): boolean {
+    if (!this.critters.find(model, id, out)) return false;
+    this.groundToScreen(out.x, out.y, height, out);
+    return true;
+  }
+
   // ---- Frame ---------------------------------------------------------------
 
   render(state: GameState, alpha: number, time: number, dt: number): void {
@@ -1612,6 +1925,7 @@ export class GameRenderer {
     this.syncGround(state);
     this.syncCrops(state);
     this.animatePops();
+    this.animateWiggles();
     this.updateDetail();
     if (this.detail === Detail.Chunks) {
       for (const pool of this.animated) pool.animate(time);
@@ -1625,6 +1939,8 @@ export class GameRenderer {
     this.swayPhase.set((time * 1.1) % (Math.PI * 2), (time * 0.8) % (Math.PI * 2));
     this.puffSmoke(dt);
     this.particles.update(dt);
+    this.hearts.update(dt);
+    this.ripples.update(dt);
     this.visibleCitizens = this.crowd.update(state.citizens, this.trades, alpha, time, dt);
     this.visibleAnimals = this.herd.update(this.pens, time, walker);
     this.visibleCritters = this.critters.update(time, walker);

@@ -148,8 +148,12 @@ test('improve a chicken coop from its panel, which says what the hen house adds'
   await putToolAway(page);
 
   // Its panel names the improvement, and the level it waits for.
+  // If a hen is under the tap, her bubble links straight to the pen panel.
   await tapMap(page, spot.centres[0]!);
   const panel = page.locator('#panel');
+  const openPen = page.locator('#bubble [data-bubble="open"]');
+  await expect(panel.locator('h2').or(openPen)).toBeVisible();
+  if (await openPen.isVisible()) await openPen.tap();
   await expect(panel.locator('h2')).toHaveText(BUILDINGS[from].name);
   await expect(panel.locator('[data-act="upgrade"]')).toHaveCount(0);
   await expect(panel.locator('button[disabled]', { hasText: `level ${BUILDINGS[to].level}` })).toBeVisible();

@@ -239,6 +239,23 @@ function reroute(state: GameState, c: Citizen): void {
   else sendHome(state, c);
 }
 
+/** Seconds a villager pauses and faces the camera after being tapped. */
+export const GREET_SECONDS = 2.5;
+
+/** Unit direction pointing from the map toward the fixed isometric camera. */
+const CAMERA_DIR = Math.SQRT1_2;
+
+/** Stops a visible villager briefly so they turn toward the camera and wave hello. */
+export function greetCitizen(state: GameState, id: number): Citizen | null {
+  const c = state.citizens.find((x) => x.id === id);
+  if (!c || c.hidden) return null;
+  c.greetTimer = GREET_SECONDS;
+  c.walking = false;
+  c.dirX = CAMERA_DIR;
+  c.dirY = CAMERA_DIR;
+  return c;
+}
+
 export function stepCitizens(state: GameState, dt: number): void {
   budget = PATHS_PER_STEP;
   for (const c of state.citizens) {
@@ -248,8 +265,15 @@ export function stepCitizens(state: GameState, dt: number): void {
 
     if (!c.hidden && !isWalkable(state, Math.floor(c.x), Math.floor(c.y))) {
       // A building was placed where this villager stood.
+      c.greetTimer = 0;
       if (walker) relocateWalker(state, c);
       else sendHome(state, c);
+      continue;
+    }
+
+    if ((c.greetTimer ?? 0) > 0) {
+      c.greetTimer = Math.max(0, c.greetTimer! - dt);
+      c.walking = false;
       continue;
     }
 

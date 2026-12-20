@@ -107,6 +107,56 @@ export interface WalkerPose {
   mesh: THREE.Object3D;
 }
 
+export interface AnimalSpot {
+  penId: number;
+  index: number;
+  animal: AnimalKind;
+  x: number;
+  z: number;
+}
+
+/** Duration of the bounce when an animal or pet is tapped, in seconds. */
+const POKE_SECONDS = 0.42;
+/** Duration an animal keeps its head lifted toward the player after being tapped. */
+const LOOK_SECONDS = 1.6;
+
+/**
+ * Applies a quick squash-and-stretch bounce and optional head-lift pitch
+ * straight to a walker's instance matrix. Allocates nothing.
+ */
+export function applyPoke(
+  out: Float32Array, o: number, age: number, lookUp: boolean,
+): void {
+  if (age < POKE_SECONDS) {
+    const t = age / POKE_SECONDS;
+    const wave = Math.sin(t * Math.PI * 2.5) * (1 - t);
+    const wide = 1 - wave * 0.16;
+    const tall = 1 + wave * 0.24;
+    const hop = Math.max(0, Math.sin(t * Math.PI)) * 0.12;
+    out[o] = out[o]! * wide; out[o + 1] = out[o + 1]! * wide; out[o + 2] = out[o + 2]! * wide;
+    out[o + 4] = out[o + 4]! * tall; out[o + 5] = out[o + 5]! * tall; out[o + 6] = out[o + 6]! * tall;
+    out[o + 8] = out[o + 8]! * wide; out[o + 9] = out[o + 9]! * wide; out[o + 10] = out[o + 10]! * wide;
+    out[o + 13] = out[o + 13]! + hop;
+  }
+  if (lookUp && age < LOOK_SECONDS) {
+    const t = age / LOOK_SECONDS;
+    const env = t < 0.15 ? t / 0.15 : t > 0.7 ? (1 - t) / 0.3 : 1;
+    // Negative pitch around local X tilts the nose upward toward the sky/camera.
+    const a = -0.34 * env;
+    const c = Math.cos(a);
+    const s = Math.sin(a);
+    // Multiply columns 1 (up) and 2 (forward) by Rx(a).
+    const m4 = out[o + 4]!, m5 = out[o + 5]!, m6 = out[o + 6]!;
+    const m8 = out[o + 8]!, m9 = out[o + 9]!, m10 = out[o + 10]!;
+    out[o + 4] = m4 * c + m8 * s;
+    out[o + 5] = m5 * c + m9 * s;
+    out[o + 6] = m6 * c + m10 * s;
+    out[o + 8] = m8 * c - m4 * s;
+    out[o + 9] = m9 * c - m5 * s;
+    out[o + 10] = m10 * c - m6 * s;
+  }
+}
+
 export class Herd {
   private meshes: THREE.InstancedMesh[] = [];
   private capacity: number[] = MODELS.map(() => 8);
@@ -115,6 +165,12 @@ export class Herd {
   private counts = new Int32Array(MODELS.length);
   private shadowGeometry: THREE.BufferGeometry;
   private shadowMaterial: THREE.Material;
+  private posX = new Float32Array(16);
+  private posZ = new Float32Array(16);
+  private penIds = new Int32Array(16);
+  private indices = new Int32Array(16);
+  private kinds = new Uint8Array(16);
+  private pokes = new Map<number, number>();
   visible = 0;
 
   constructor(private scene: THREE.Scene, private models: ModelLibrary, private material: THREE.Material) {
@@ -177,6 +233,15 @@ export class Herd {
       total += counts[k]!;
     }
     if (total > this.shadowCapacity) this.growShadow(total);
+    if (total > this.posX.length) {
+      let cap = this.posX.length;
+      while (cap < total) cap *= 2;
+      this.posX = new Float32Array(cap);
+      this.posZ = new Float32Array(cap);
+      this.penIds = new Int32Array(cap);
+      this.indices = new Int32Array(cap);
+      this.kinds = new Uint8Array(cap);
+    }
 
     counts.fill(0);
     const shadows = this.shadow!.instanceMatrix.array as Float32Array;
@@ -186,7 +251,8 @@ export class Herd {
       const produce = def.produce;
       const yard = YARDS[pen.kind];
       if (!produce || !yard) continue;
-      const first = FIRST_MODEL[KINDS.indexOf(produce.animal)]!;
+      const animalIdx = KINDS.indexOf(produce.animal);
+      const first = FIRST_MODEL[animalIdx]!;
       const gait = GAITS[produce.animal];
       const cx = pen.x + def.w / 2;
       const cz = pen.y + def.h / 2;
@@ -194,12 +260,27 @@ export class Herd {
       for (let i = 0; i < n; i++) {
         const k = first + animalVariant(pen.id, i);
         const array = this.meshes[k]!.instanceMatrix.array as Float32Array;
-        placeWalker(array, counts[k]! * 16, shadows, s * 16, yard, gait, pen.id, i, n, cx, cz, time);
+        const offset = counts[k]! * 16;
+        placeWalker(array, offset, shadows, s * 16, yard, gait, pen.id, i, n, cx, cz, time);
+        this.posX[s] = array[offset + 12]!;
+        this.posZ[s] = array[offset + 14]!;
+        this.penIds[s] = pen.id;
+        this.indices[s] = i;
+        this.kinds[s] = animalIdx;
         if (pose && pose.id === pen.id && pose.index === i && pose.key === MODELS[k]) {
-          pose.mesh.matrix.fromArray(array, counts[k]! * 16);
+          pose.mesh.matrix.fromArray(array, offset);
           pose.mesh.matrixWorldNeedsUpdate = true;
           pose.mesh.visible = true;
-        } else counts[k]!++;
+        } else {
+          const key = pen.id * 16 + i;
+          const pokedAt = this.pokes.get(key);
+          if (pokedAt !== undefined) {
+            const age = time - pokedAt;
+            if (age >= LOOK_SECONDS) this.pokes.delete(key);
+            else if (age >= 0) applyPoke(array, offset, age, true);
+          }
+          counts[k]!++;
+        }
         s++;
       }
     }
@@ -208,6 +289,30 @@ export class Herd {
     this.upload(this.shadow!, s);
     this.visible = s;
     return s;
+  }
+
+  /** Makes one animal bounce and look up toward the camera. */
+  poke(penId: number, index: number, time: number): void {
+    this.pokes.set(penId * 16 + index, time);
+  }
+
+  /** Reads the last drawn position of slot `s` (0 <= s < visible) without allocating. */
+  slotX(s: number): number { return this.posX[s]!; }
+  slotZ(s: number): number { return this.posZ[s]!; }
+  slotPen(s: number): number { return this.penIds[s]!; }
+  slotIndex(s: number): number { return this.indices[s]!; }
+  slotAnimal(s: number): AnimalKind { return KINDS[this.kinds[s]!]!; }
+
+  /** Finds the current ground position of a specific animal, writing into `out`. */
+  find(penId: number, index: number, out: { x: number; y: number }): boolean {
+    for (let s = 0; s < this.visible; s++) {
+      if (this.penIds[s] === penId && this.indices[s] === index) {
+        out.x = this.posX[s]!;
+        out.y = this.posZ[s]!;
+        return true;
+      }
+    }
+    return false;
   }
 
   /** Uploads only the part of a buffer in use, and nothing at all when it is empty. */

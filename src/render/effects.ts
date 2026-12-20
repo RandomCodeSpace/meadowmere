@@ -307,3 +307,192 @@ export class Particles {
     }
   }
 }
+
+// ---- Hearts ------------------------------------------------------------------
+
+const MAX_HEARTS = 24;
+
+function heartTexture(): THREE.CanvasTexture {
+  const size = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  ctx.translate(size / 2, size / 2 + 4);
+  ctx.beginPath();
+  ctx.moveTo(0, 18);
+  ctx.bezierCurveTo(-24, 2, -28, -20, -12, -22);
+  ctx.bezierCurveTo(-4, -23, 0, -16, 0, -12);
+  ctx.bezierCurveTo(0, -16, 4, -23, 12, -22);
+  ctx.bezierCurveTo(28, -20, 24, 2, 0, 18);
+  ctx.closePath();
+  ctx.fillStyle = '#ff6b81';
+  ctx.fill();
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = '#ffffff';
+  ctx.stroke();
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+/** Floating camera-facing hearts for patted animals, pets and friendly villagers. One draw call when active. */
+export class Hearts {
+  private mesh: THREE.InstancedMesh;
+  private alive = 0;
+  private x = new Float32Array(MAX_HEARTS);
+  private y = new Float32Array(MAX_HEARTS);
+  private z = new Float32Array(MAX_HEARTS);
+  private vx = new Float32Array(MAX_HEARTS);
+  private vy = new Float32Array(MAX_HEARTS);
+  private vz = new Float32Array(MAX_HEARTS);
+  private age = new Float32Array(MAX_HEARTS);
+  private life = new Float32Array(MAX_HEARTS);
+  private size = new Float32Array(MAX_HEARTS);
+  private facing = new Float32Array(9);
+
+  constructor(scene: THREE.Scene, cameraQuaternion: THREE.Quaternion) {
+    const material = new THREE.MeshBasicMaterial({
+      map: heartTexture(), transparent: true, depthTest: false, depthWrite: false,
+    });
+    this.mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), material, MAX_HEARTS);
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 22;
+    this.mesh.count = 0;
+    this.mesh.visible = false;
+    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    scene.add(this.mesh);
+    const e = new THREE.Matrix4().makeRotationFromQuaternion(cameraQuaternion).elements;
+    this.facing.set([e[0]!, e[1]!, e[2]!, e[4]!, e[5]!, e[6]!, e[8]!, e[9]!, e[10]!]);
+  }
+
+  spawn(x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number, size: number): void {
+    if (this.alive >= MAX_HEARTS) return;
+    const i = this.alive++;
+    this.x[i] = x; this.y[i] = y; this.z[i] = z;
+    this.vx[i] = vx; this.vy[i] = vy; this.vz[i] = vz;
+    this.age[i] = 0; this.life[i] = life; this.size[i] = size;
+  }
+
+  update(dt: number): void {
+    if (this.alive === 0) {
+      this.mesh.count = 0;
+      this.mesh.visible = false;
+      return;
+    }
+    const matrices = this.mesh.instanceMatrix.array as Float32Array;
+    const f = this.facing;
+    let i = 0;
+    while (i < this.alive) {
+      this.age[i]! += dt;
+      if (this.age[i]! >= this.life[i]!) {
+        const last = --this.alive;
+        if (i !== last) {
+          this.x[i] = this.x[last]!; this.y[i] = this.y[last]!; this.z[i] = this.z[last]!;
+          this.vx[i] = this.vx[last]!; this.vy[i] = this.vy[last]!; this.vz[i] = this.vz[last]!;
+          this.age[i] = this.age[last]!; this.life[i] = this.life[last]!; this.size[i] = this.size[last]!;
+        }
+        continue;
+      }
+      const t = this.age[i]! / this.life[i]!;
+      this.x[i]! += this.vx[i]! * dt + Math.sin(t * 9 + i) * 0.14 * dt;
+      this.y[i]! += this.vy[i]! * dt;
+      this.z[i]! += this.vz[i]! * dt;
+      const pop = t < 0.2 ? t / 0.2 : 1;
+      const fade = t > 0.65 ? 1 - (t - 0.65) / 0.35 : 1;
+      const s = this.size[i]! * pop * fade;
+      const o = i * 16;
+      matrices[o] = f[0]! * s; matrices[o + 1] = f[1]! * s; matrices[o + 2] = f[2]! * s; matrices[o + 3] = 0;
+      matrices[o + 4] = f[3]! * s; matrices[o + 5] = f[4]! * s; matrices[o + 6] = f[5]! * s; matrices[o + 7] = 0;
+      matrices[o + 8] = f[6]! * s; matrices[o + 9] = f[7]! * s; matrices[o + 10] = f[8]! * s; matrices[o + 11] = 0;
+      matrices[o + 12] = this.x[i]!; matrices[o + 13] = this.y[i]!; matrices[o + 14] = this.z[i]!; matrices[o + 15] = 1;
+      i++;
+    }
+    this.mesh.count = this.alive;
+    this.mesh.visible = this.alive > 0;
+    if (this.alive > 0) uploadFirst(this.mesh.instanceMatrix, this.alive, 16);
+  }
+}
+
+// ---- Water ripples -----------------------------------------------------------
+
+const MAX_RIPPLES = 16;
+
+function rippleTexture(): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const half = size / 2;
+  ctx.beginPath();
+  ctx.arc(half, half, half - 8, 0, Math.PI * 2);
+  ctx.lineWidth = 5;
+  ctx.strokeStyle = 'rgba(244, 251, 255, 0.9)';
+  ctx.stroke();
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+/** Expanding rings on the pond surface. One draw call when active. */
+export class Ripples {
+  private mesh: THREE.InstancedMesh;
+  private alive = 0;
+  private x = new Float32Array(MAX_RIPPLES);
+  private z = new Float32Array(MAX_RIPPLES);
+  private age = new Float32Array(MAX_RIPPLES);
+  private life = new Float32Array(MAX_RIPPLES);
+  private maxSize = new Float32Array(MAX_RIPPLES);
+
+  constructor(scene: THREE.Scene) {
+    const geometry = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+    const material = new THREE.MeshBasicMaterial({
+      map: rippleTexture(), transparent: true, opacity: 0.72, depthWrite: false,
+    });
+    this.mesh = new THREE.InstancedMesh(geometry, material, MAX_RIPPLES);
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 14;
+    this.mesh.count = 0;
+    this.mesh.visible = false;
+    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    scene.add(this.mesh);
+  }
+
+  spawn(x: number, z: number, life: number, maxSize: number, delay = 0): void {
+    if (this.alive >= MAX_RIPPLES) return;
+    const i = this.alive++;
+    this.x[i] = x; this.z[i] = z;
+    this.age[i] = -delay; this.life[i] = life; this.maxSize[i] = maxSize;
+  }
+
+  update(dt: number): void {
+    if (this.alive === 0) {
+      this.mesh.count = 0;
+      this.mesh.visible = false;
+      return;
+    }
+    const matrices = this.mesh.instanceMatrix.array as Float32Array;
+    let i = 0;
+    while (i < this.alive) {
+      this.age[i]! += dt;
+      if (this.age[i]! >= this.life[i]!) {
+        const last = --this.alive;
+        if (i !== last) {
+          this.x[i] = this.x[last]!; this.z[i] = this.z[last]!;
+          this.age[i] = this.age[last]!; this.life[i] = this.life[last]!; this.maxSize[i] = this.maxSize[last]!;
+        }
+        continue;
+      }
+      const raw = this.age[i]! / this.life[i]!;
+      const s = raw <= 0 ? 0.001 : this.maxSize[i]! * (0.2 + 0.8 * (1 - (1 - raw) * (1 - raw)));
+      const o = i * 16;
+      matrices[o] = s; matrices[o + 1] = 0; matrices[o + 2] = 0; matrices[o + 3] = 0;
+      matrices[o + 4] = 0; matrices[o + 5] = 1; matrices[o + 6] = 0; matrices[o + 7] = 0;
+      matrices[o + 8] = 0; matrices[o + 9] = 0; matrices[o + 10] = s; matrices[o + 11] = 0;
+      matrices[o + 12] = this.x[i]!; matrices[o + 13] = WATER_Y + 0.01; matrices[o + 14] = this.z[i]!; matrices[o + 15] = 1;
+      i++;
+    }
+    this.mesh.count = this.alive;
+    this.mesh.visible = this.alive > 0;
+    if (this.alive > 0) uploadFirst(this.mesh.instanceMatrix, this.alive, 16);
+  }
+}

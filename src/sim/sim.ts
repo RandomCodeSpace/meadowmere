@@ -20,7 +20,7 @@ export function happinessTarget(needs: Needs): number {
 }
 
 /** True when the centres of two buildings are at most `radius` tiles apart. */
-function within(a: Building, b: Building, radius: number): boolean {
+export function within(a: Building, b: Building, radius: number): boolean {
   const da = BUILDINGS[a.kind];
   const db = BUILDINGS[b.kind];
   const dx = a.x + da.w / 2 - (b.x + db.w / 2);
