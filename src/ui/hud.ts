@@ -4,13 +4,13 @@
 import { CHANGELOG, type ChangeEntry } from './changelog';
 import {
   DAY_PHASES, SEASONS, IRRIGATION_GROWTH, SUNNY_HAPPINESS, WEATHER, ERAS, isKind, type Season,
-  BASE_GOODS_STORAGE, BUILDINGS, CATEGORIES, CROPS, CROP_ORDER, GOODS, GOOD_INFO, MAX_LEVEL, MAX_SPEED, MOVE_IN_HAPPINESS, LEAVE_HAPPINESS, NEED_INFO,
+  BUILDINGS, CATEGORIES, CROPS, CROP_ORDER, GOODS, GOOD_INFO, MAX_LEVEL, MAX_SPEED, MOVE_IN_HAPPINESS, LEAVE_HAPPINESS, NEED_INFO,
   MATERIALS, NEED_ORDER, NEED_WEIGHTS, REFUND, REGION_INFO, TREE_REGROW_SECONDS, STAND_INS, type BuildingDef, type BuildingKind, type Category, type CropKind, type GoodKind,
   type NeedKind, type ProduceDef, PLOT_COUNT, FAMILY_COLORS, familyName, familyOf, type Family,
   AUTO_DELAY, AUTO_ROOM, AUTO_XP, CART_PRICE, PERKS, PERK_FAMILY_INFO, PERK_ORDER,
   type PerkFamily, type PerkKind,
 } from '../sim/defs';
-import { automated, perkError, perkFamily, perkOn, perksFor, perksOfFamily, speedOf } from '../sim/perks';
+import { automated, autoRoom, perkError, perkFamily, perkOn, perksFor, perksOfFamily, speedOf } from '../sim/perks';
 import { currentQuest } from '../sim/quests';
 import { kindOpen, kindsIn, tabLock, type TabLock } from '../sim/categories';
 import { eraNeeds, populationCap, regionEra, type EraNeed } from '../sim/eras';
@@ -265,8 +265,10 @@ export function upgradeGains(from: BuildingDef, to: BuildingDef): string {
   if ((to.beauty ?? 0) > (from.beauty ?? 0) || (to.beautyRadius ?? 0) > (from.beautyRadius ?? 0)) {
     gains.push(`comfort +${to.beauty} within ${to.beautyRadius} tiles`);
   }
-  if ((to.storage ?? 0) > (from.storage ?? 0)) gains.push(`🍞 +${to.storage} storage`);
-  if ((to.goodsStorage ?? 0) > (from.goodsStorage ?? 0)) gains.push(`📦 +${to.goodsStorage} goods`);
+  const food = (to.storage ?? 0) - (from.storage ?? 0);
+  const goods = (to.goodsStorage ?? 0) - (from.goodsStorage ?? 0);
+  if (food > 0) gains.push(`🍞 +${food} food storage`);
+  if (goods > 0) gains.push(`📦 +${goods} per good`);
   const a = from.produce;
   const b = to.produce;
   if (b) {
@@ -544,7 +546,7 @@ export function welcomeBackLines(summary: AwaySummary, level?: number): string[]
     lines.push(`🧺 Villagers brought in ${summary.tended} harvest${summary.tended === 1 ? '' : 's'} themselves when the food ran low${seed}`);
   }
   if (summary.automated > 0) lines.push(`⚙️ The hands brought in ${summary.automated} harvest${summary.automated === 1 ? '' : 's'} and batch${summary.automated === 1 ? '' : 'es'} for you`);
-  if (summary.stuck > 0) lines.push(`📦 The storehouse is full: ${summary.stuck} building${summary.stuck === 1 ? ' waits' : 's wait'} for room. Sell some goods.`);
+  if (summary.stuck > 0) lines.push(`📦 Storage limits reached. ${summary.stuck} building${summary.stuck === 1 ? ' waits' : 's wait'} for room. Sell some goods.`);
   if (summary.ripe > 0) lines.push(`🌾 ${summary.ripe} field${summary.ripe === 1 ? ' is' : 's are'} ready to harvest`);
   if (summary.pens > 0) lines.push(`🥚 ${summary.pens} pen${summary.pens === 1 ? ' has' : 's have'} something to collect`);
   if (summary.villagers > 0) lines.push(`👋 ${summary.villagers} new villager${summary.villagers === 1 ? '' : 's'} moved in`);
@@ -853,8 +855,8 @@ export class Hud {
     const foodLow = state.population > 0 && state.food < state.population * 3;
     if (this.food.classList.contains('low') !== foodLow) this.food.classList.toggle('low', foodLow);
     const stored = goodsStored(state);
-    setHtml(this.goodsVal, `${stored}<small>/${state.goodsCapacity}</small>`);
-    const goodsFull = stored >= state.goodsCapacity;
+    setText(this.goodsVal, compact(stored));
+    const goodsFull = GOODS.some(g => state.goods[g.kind] >= state.goodsCapacity);
     if (this.goods.classList.contains('low') !== goodsFull) this.goods.classList.toggle('low', goodsFull);
     // Homes beyond what the era houses stand empty: the count says so, until the hall is raised.
     const cap = populationCap(state.era);
@@ -1321,7 +1323,7 @@ export class Hud {
         if (def.jobs) facts.push(`🔨 Work for ${def.jobs}`);
         if (def.beauty) facts.push(`🌳 Comfort +${def.beauty} within ${def.beautyRadius} tiles`);
         if (def.storage) facts.push(`🍞 +${def.storage} storage`);
-        if (def.goodsStorage) facts.push(`📦 +${def.goodsStorage} goods`);
+        if (def.goodsStorage) facts.push(`📦 +${def.goodsStorage} per good`);
         body = `<p>${def.desc}</p>${facts.length ? `<div class="facts">${facts.map((f) => `<span class="fact">${f}</span>`).join('')}</div>` : ''}`
           + eraSection(state);
         if (def.upgradeTo) {
@@ -1336,7 +1338,7 @@ export class Hud {
         if (def.waterRadius) facts.push(`💧 Water within ${def.waterRadius} tiles`);
         if (def.marketRadius) facts.push(`🛒 Shopping within ${def.marketRadius} tiles`);
         if (def.storage) facts.push(`🍞 +${def.storage} storage`);
-        if (def.goodsStorage) facts.push(`📦 +${def.goodsStorage} goods`);
+        if (def.goodsStorage) facts.push(`📦 +${def.goodsStorage} per good`);
         if (def.harvestBonus) facts.push(`🌾 +${Math.round(def.harvestBonus * 100)}% harvests`);
         if (def.beauty) facts.push(`🌳 Comfort +${def.beauty} within ${def.beautyRadius} tiles`);
         if (def.light) facts.push(`🏮 +${def.light} more after dark`);
@@ -1354,8 +1356,9 @@ export class Hud {
         }
       }
       if (perks.length) {
-        if (b.stuck) {
-          body = `<p class="stuck">📦 The storehouse is full: the hands wait here until there is room.</p>${body}`;
+        if (b.stuck && (b.crop || def.produce)) {
+          const good = b.crop?.kind ?? def.produce!.good;
+          body = `<p class="stuck">📦 Make room for ${GOOD_INFO[good].name.toLowerCase()} or collect by hand.</p>${body}`;
           actions = `<button class="btn plain" data-act="storehouse">📦 Sell goods</button>${actions}`;
         }
         side = perkChips(state, b, perkArmed);
@@ -1934,7 +1937,7 @@ export class Hud {
       + `<h2>⚙️ Perks</h2>`
       + `<p>A perk is bought once for every building of its family, now and later; switch it off for one in its details. `
       + `The hands keep working while you are away. They come a while after something is ready (${Math.round(AUTO_DELAY * 100)}% of its time), `
-      + `earn ${Math.round(AUTO_XP * 100)}% of the experience, and leave ${Math.round(AUTO_ROOM * 100)}% of the storehouse for your own taps.</p>`
+      + `earn ${Math.round(AUTO_XP * 100)}% of the experience, and leave ${Math.round(AUTO_ROOM * 100)}% of each good’s space for your own taps.</p>`
       + families
       + `<h3>🏘️ Everything above</h3><p class="perk-family">The market cart sells for ${Math.round(CART_PRICE * 100)}% of the price.</p>${shared.map(row).join('')}`;
   }
@@ -1954,16 +1957,15 @@ export class Hud {
   // ---- Trading sheets -------------------------------------------------------------
 
   private storehouseHtml(state: GameState): string {
-    const stored = goodsStored(state);
     const rows = GOODS.filter((g) => state.goods[g.kind] > 0).map((g) => {
       const n = state.goods[g.kind];
-      return `<div class="row good-row"><span>${g.emoji} ${g.name} <b class="count">×${n}</b><small>🪙 ${g.price} each</small></span>`
+      return `<div class="row good-row"><span>${g.emoji} ${g.name} <b class="count">${n}/${state.goodsCapacity}</b><small>🪙 ${g.price} each</small></span>`
         + `<span class="good-actions"><button class="btn plain" data-act="sell" data-good="${g.kind}" data-count="1">Sell 1</button>`
         + `<button class="btn" data-act="sell" data-good="${g.kind}" data-count="${n}">Sell all · 🪙 ${number(n * g.price)}</button></span></div>`;
     }).join('');
     return `<button class="close" data-act="close" aria-label="Close">✕</button>`
-      + `<h2>📦 Storehouse ${stored}/${state.goodsCapacity}</h2>`
-      + `<p>Harvests, pens and workshops fill it. Whatever does not fit is sold at these prices. Orders at the town hall pay more${state.goodsCapacity > BASE_GOODS_STORAGE ? '' : `; each barn holds ${BUILDINGS.barn.goodsStorage} more`}.</p>`
+      + `<h2>📦 Storehouse</h2>`
+      + `<p>Each good has room for ${state.goodsCapacity}. The hands leave ${autoRoom(state)} spaces per good for manual collection. Surplus from manual collection is sold.</p>`
       + (rows || '<p class="empty-note">Empty. Harvest a field, collect from a workplace, or clear wild trees and rocks.</p>')
       + `<div class="sheet-actions"><button class="btn plain" data-act="show-orders">📋 Order board</button>`
       + `<button class="btn plain" data-act="show-fishbook">📖 Fish book ${fishKindsCaught(state)}/${FISH_ORDER.length}</button>`

@@ -12,7 +12,7 @@ import { backupCodeOf, decodeBackup, deserialize, serialize, type SaveData } fro
 import { fastForward, recompute } from '../src/sim/sim';
 import {
   TOWNHALL_X, TOWNHALL_Y, collectProduce, cropStage, goodsStored, harvestCrop, insertBuilding, newGame, plantCrop,
-  produceReady, refreshCapacity, removeBuilding, townHall, type Building, type GameState,
+  produceReady, refreshCapacity, removeBuilding, townHall, villagersBringIn, type Building, type GameState,
 } from '../src/sim/state';
 
 const SEED = 777;
@@ -206,6 +206,28 @@ describe('fields', () => {
     expect(state.automated).toBe(1);
   });
 
+  it('pauses only the full crop, then resumes when its own storage has room', () => {
+    const state = village();
+    const wheat = put(state, 'field', 4);
+    const corn = put(state, 'field', 8);
+    give(state, 'harvest');
+    plantCrop(state, wheat.id, 'wheat');
+    plantCrop(state, corn.id, 'corn');
+    state.goods.wheat = state.goodsCapacity;
+    at(state, 1000);
+    expect(wheat.stuck).toBe(true);
+    expect(wheat.crop?.kind).toBe('wheat');
+    expect(state.goods.corn).toBe(CROPS.corn.goods);
+    expect(corn.stuck).toBe(false);
+    villagersBringIn(state);
+    expect(wheat.crop?.kind).toBe('wheat');
+    state.goods.wheat -= autoRoom(state) + CROPS.wheat.goods;
+    at(state, 1001);
+    expect(wheat.stuck).toBe(false);
+    expect(wheat.crop).toBeNull();
+    expect(state.goods.wheat).toBe(state.goodsCapacity - autoRoom(state));
+  });
+
   it('with both perks, keep going round on their own', () => {
     const state = village();
     const field = put(state, 'field', 4);
@@ -270,17 +292,18 @@ describe('pens and ponds', () => {
     const free = autoRoom(state);
     expect(free).toBe(Math.floor(state.goodsCapacity * AUTO_ROOM));
     expect(free).toBeGreaterThan(0);
-    state.goods.wheat = state.goodsCapacity - free - goods + 1;
+    state.goods.wheat = state.goodsCapacity;
+    state.goods.eggs = state.goodsCapacity - free - goods + 1;
     at(state, 1000);
-    expect(state.goods.eggs).toBe(0);
+    expect(state.goods.eggs).toBe(state.goodsCapacity - free - goods + 1);
     expect(coop.stuck).toBe(true);
     expect(stuckCount(state)).toBe(1);
     // Room again: collected.
-    state.goods.wheat -= 1;
+    state.goods.eggs -= 1;
     at(state, 1001);
-    expect(state.goods.eggs).toBe(goods);
+    expect(state.goods.wheat).toBe(state.goodsCapacity);
     expect(coop.stuck).toBe(false);
-    expect(goodsStored(state)).toBe(state.goodsCapacity - free);
+    expect(state.goods.eggs).toBe(state.goodsCapacity - free);
     // A tap still fills the room the hands left.
     const pond = put(state, 'fish_pond', 12);
     state.time += BUILDINGS.fish_pond.produce!.seconds;
@@ -294,7 +317,7 @@ describe('pens and ponds', () => {
     at(state, 3000);
     expect(coop.stuck).toBe(false);
     expect(state.coins - coins).toBe(Math.round(goods * GOOD_INFO.eggs.price * CART_PRICE));
-    expect(goodsStored(state)).toBe(state.goodsCapacity - free);
+    expect(state.goods.eggs).toBe(state.goodsCapacity - free);
     // Switched off on this coop, the cart no longer sells for it.
     switchPerk(state, coop.id, 'cart', false);
     at(state, 5000);
@@ -314,6 +337,23 @@ describe('pens and ponds', () => {
 });
 
 describe('workplaces', () => {
+  it('stores wood even with full wheat and sells only the wood above its own limit', () => {
+    const state = village();
+    put(state, 'woodcutter_lodge', 4);
+    give(state, 'haul', 'cart');
+    state.goods.wheat = state.goodsCapacity;
+    const coins = state.coins;
+    at(state, 1000);
+    expect(state.goods.wood).toBe(BUILDINGS.woodcutter_lodge.produce!.goods);
+    expect(state.coins).toBe(coins);
+    const limit = state.goodsCapacity - autoRoom(state);
+    state.goods.wood = limit - 1;
+    at(state, 2000);
+    expect(state.goods.wood).toBe(limit);
+    expect(state.goods.wheat).toBe(state.goodsCapacity);
+    expect(state.coins - coins).toBe(Math.round((BUILDINGS.woodcutter_lodge.produce!.goods - 1) * GOOD_INFO.wood.price * CART_PRICE));
+  });
+
   it('are hauled in by the carters, and the water mill starts again whenever there is wheat', () => {
     const state = village();
     const mill = put(state, 'water_mill', 4);
@@ -381,7 +421,8 @@ describe('while the game is closed', () => {
     const state = farm(true);
     const summary = fastForward(state, 2 * 3600);
     // The storehouse fills long before two hours are up, short of the room left for the player; nothing is sold over its head.
-    expect(goodsStored(state)).toBeLessThanOrEqual(state.goodsCapacity - autoRoom(state));
+    expect(goodsStored(state)).toBeGreaterThan(state.goodsCapacity);
+    for (const count of Object.values(state.goods)) expect(count).toBeLessThanOrEqual(state.goodsCapacity - autoRoom(state));
     expect(summary.stuck).toBeGreaterThan(0);
   });
 });

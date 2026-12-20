@@ -470,7 +470,7 @@ const STONE_KEEP = Math.max(0, ...Object.values(BUILDINGS).map((d) => d.stone ??
  * Sells spare goods not needed by active orders or the current merchant.
  * Returns coins earned from selling one kind, or 0 if nothing sold.
  */
-function sellOneSpareGood(state: GameState, minUnitsToFree = 0): number {
+function sellOneSpareGood(state: GameState, fullShare: number): number {
   const demand = orderDemand(state);
   // Sell lowest-price spare goods first so higher-value goods stay for future orders.
   const ordered = [...GOODS].sort((a, b) => a.price - b.price);
@@ -478,10 +478,10 @@ function sellOneSpareGood(state: GameState, minUnitsToFree = 0): number {
     if (merchantHere(state) && state.merchant.want === g.kind && state.merchant.wantLeft > 0) continue;
     // Stone is kept back for the improvements and buildings that need it.
     const keep = g.kind === 'stone' ? STONE_KEEP : 0;
+    if (state.goods[g.kind] < state.goodsCapacity * fullShare) continue;
     const spare = state.goods[g.kind] - (demand.get(g.kind) ?? 0) - keep;
     if (spare <= 0) continue;
-    const toSell = minUnitsToFree > 0 ? Math.min(spare, minUnitsToFree) : spare;
-    const coins = sellGoods(state, g.kind, toSell);
+    const coins = sellGoods(state, g.kind, spare);
     if (coins > 0) return coins;
   }
   return 0;
@@ -489,7 +489,7 @@ function sellOneSpareGood(state: GameState, minUnitsToFree = 0): number {
 
 /**
  * Executes one sensible trading action (fill order, sell to merchant, buy profitable
- * merchant bundle — freeing storehouse space first if needed — discard stale order,
+ * merchant bundle, discard stale order,
  * or sell surplus goods).
  */
 export function pickTradeAction(ctx: ActionCtx, late: boolean): boolean {
@@ -546,19 +546,7 @@ export function pickTradeAction(ctx: ActionCtx, late: boolean): boolean {
     const merchantQuestActive = currentQuest(state)?.quest.id === 'merchant';
     const profitable = offer && order && (order.coins > offer.price || (merchantQuestActive && order.coins + 300 > offer.price));
     if (offer && order && profitable && state.coins >= offer.price + 20) {
-      const err = buyError(state, offer.orderId);
-      if (err === 'space') {
-        // Free just enough spare storehouse space so the profitable merchant bundle fits.
-        const unitsNeeded = offer.items.reduce((acc, it) => acc + it.count, 0);
-        const deficit = goodsStored(state) + unitsNeeded - state.goodsCapacity;
-        const coins = sellOneSpareGood(state, Math.max(1, deficit));
-        if (coins > 0) {
-          trade.soldCoins += coins;
-          ctx.totalActions++;
-          ctx.sheetTap = true;
-          return true;
-        }
-      } else if (err === null) {
+      if (buyError(state, offer.orderId) === null) {
         const paid = buyFromMerchant(state, offer.orderId);
         if (paid !== null) {
           trade.merchantBoughtCoins += paid;
@@ -589,8 +577,8 @@ function tidyGoods(ctx: ActionCtx, fullShare: number, patience: number): boolean
     }
   }
 
-  if (goodsStored(state) >= state.goodsCapacity * fullShare || ctx.beforeOffline) {
-    const coins = sellOneSpareGood(state, 0);
+  if (ctx.beforeOffline || GOODS.some(g => state.goods[g.kind] >= state.goodsCapacity * fullShare)) {
+    const coins = sellOneSpareGood(state, ctx.beforeOffline ? 0 : fullShare);
     if (coins > 0) {
       trade.soldCoins += coins;
       ctx.totalActions++;
@@ -1581,7 +1569,7 @@ function takeOneAction(ctx: ActionCtx): boolean {
 
   // Trader & farmer storehouse / goods capacity check (build barns when storehouse gets tight).
   const wantGoodsCap = spec.wantGoodsCapacity ?? (spec.kind === 'trader' ? 180 : 120);
-  const goodsTight = goodsStored(state) >= state.goodsCapacity * 0.72 || state.goodsCapacity < Math.min(wantGoodsCap, 60 + state.level * 20);
+  const goodsTight = GOODS.some(g => state.goods[g.kind] >= state.goodsCapacity * 0.72) || state.goodsCapacity < Math.min(wantGoodsCap, 60 + state.level * 20);
   const foodStorageTight = state.population >= 10 && state.storage < state.population * 12;
 
   // Animal pens / producers (discovered from defs.ts `produce`): farmers & traders build them early.
@@ -1792,7 +1780,7 @@ function recordSnapshot(state: GameState, activeTime: number): Snapshot {
     food: Math.round(state.food * 10) / 10,
     storage: state.storage,
     goods: goodsStored(state),
-    goodsCapacity: state.goodsCapacity,
+    goodsCapacity: state.goodsCapacity * GOODS.length,
     population: state.population,
     housing: state.housing,
     jobs: state.jobs,
@@ -2039,7 +2027,7 @@ export function runStrategy(
     finalFood: Math.round(state.food * 10) / 10,
     finalStorage: state.storage,
     finalGoods: goodsStored(state),
-    finalGoodsCapacity: state.goodsCapacity,
+    finalGoodsCapacity: state.goodsCapacity * GOODS.length,
     finalPopulation: state.population,
     finalHousing: state.housing,
     finalHappiness: Math.round(state.happiness * 10) / 10,

@@ -158,7 +158,7 @@ export interface BuildingDef {
   upgradeTo?: BuildingKind;
   jobs?: number;
   storage?: number;
-  /** Units of goods the storehouse holds in addition. */
+  /** Extra capacity for each good. */
   goodsStorage?: number;
   waterRadius?: number;
   marketRadius?: number;
@@ -284,12 +284,12 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   barn: {
     kind: 'barn', name: 'Barn', emoji: '🛖', w: 2, h: 2, cost: 300, level: 3,
     category: 'storage', xp: 25, jobs: 2, storage: 250, goodsStorage: 60, upgradeTo: 'barn_2',
-    desc: 'Stores 250 more food and 60 more goods, and gives work to 2 villagers.',
+    desc: 'Stores 250 more food and 60 more of each good, and gives work to 2 villagers.',
   },
   barn_2: {
     kind: 'barn_2', name: 'Big Barn', emoji: '🛖', w: 2, h: 2, cost: 750, level: 5, planks: 4,
     category: null, xp: 40, jobs: 3, storage: 550, goodsStorage: 140,
-    desc: 'A raised hay loft. Stores 550 more food and 140 more goods, and gives work to 3 villagers.',
+    desc: 'A raised hay loft. Stores 550 food and 140 of each good, and gives work to 3 villagers.',
   },
   windmill: {
     kind: 'windmill', name: 'Windmill', emoji: '🌬️', w: 2, h: 2, cost: 500, level: 4,
@@ -501,7 +501,7 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   crate_stack: {
     kind: 'crate_stack', name: 'Crates', emoji: '📦', w: 1, h: 1, cost: 20, level: 2,
     category: 'storage', xp: 1, beauty: 1, beautyRadius: 2, goodsStorage: 5,
-    desc: 'Wooden crates, packed and waiting. They hold 5 more goods.',
+    desc: 'Wooden crates, packed and waiting. They hold 5 more of each good.',
   },
   lantern_post: {
     kind: 'lantern_post', name: 'Lantern Post', emoji: '🏮', w: 1, h: 1, cost: 35, level: 3,
@@ -855,7 +855,7 @@ export const GOODS: GoodDef[] = [
 ];
 export const GOOD_INFO = Object.fromEntries(GOODS.map((g) => [g.kind, g])) as Record<GoodKind, GoodDef>;
 
-/** Units of goods the storehouse holds before any barn. Each barn adds its `goodsStorage`. */
+/** Capacity per good before any barn. Each barn adds its `goodsStorage`. */
 export const BASE_GOODS_STORAGE = 60;
 
 /** Orders on the board at once, and one more from `ORDER_EXTRA_SLOT_LEVEL`. */
@@ -1599,7 +1599,7 @@ export const PERKS: Record<PerkKind, PerkDef> = {
   },
   cart: {
     kind: 'cart', bit: 128, name: 'Market cart', emoji: '🛒', effect: 'sell', families: ['fields', 'pens', 'works'], era: 4, cost: 3000,
-    desc: 'When the storehouse is full, what the hands bring in is sold at a lower price instead of waiting.',
+    desc: 'When a good runs out of space, the hands sell its surplus at a lower price.',
   },
 };
 export const PERK_ORDER: PerkKind[] = ['replant', 'harvest', 'herd', 'haul', 'soil', 'fodder', 'tools', 'cart'];
@@ -1613,7 +1613,7 @@ export const AUTO_DELAY = 0.2;
 /** Share of the experience a harvest or batch gives when automation brings it in. */
 export const AUTO_XP = 0.2;
 /**
- * Share of the storehouse automation leaves empty, for what the player brings
+ * Share of each good’s capacity automation leaves empty, for what the player brings
  * in by hand: the hands never crowd out a tap (a quarry's stone, an order's crop).
  */
 export const AUTO_ROOM = 0.2;

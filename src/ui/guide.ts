@@ -8,7 +8,7 @@
 // on screen.
 
 import {
-  BUILDINGS, CATEGORIES, CROPS, ERAS, GOOD_INFO, GOODS, LANTERN_LEVEL, MAP_H, MAP_W, MOVE_IN_HAPPINESS, PERKS, PLOT_COUNT, REGION_INFO,
+  BUILDINGS, CATEGORIES, CROPS, ERAS, GOOD_INFO, LANTERN_LEVEL, MAP_H, MAP_W, MOVE_IN_HAPPINESS, PERKS, PLOT_COUNT, REGION_INFO,
   SEASONS, type BuildingKind, type CropKind, type GoodKind, type PerkKind, type Region,
 } from '../sim/defs';
 import { perkError, perkFamily, perkOn } from '../sim/perks';
@@ -17,10 +17,9 @@ import { QUESTS, currentQuest, isEraGoal, regionsOwned } from '../sim/quests';
 import { cropSeason, cropsIn, listWords } from '../sim/seasons';
 import {
   WAGON_H, WAGON_W, anyOrderFillable, buyError, canFill, caravanHere, caravanStop, cartSpot, makes, merchantHere, merchantOffer,
-  valueOf,
 } from '../sim/trade';
 import {
-  buildingAt, cropStage, goodsStored, landError, onWildLand, placementError, plotRect, produceReady, regionAt,
+  buildingAt, cropStage, landError, onWildLand, placementError, plotRect, produceReady, regionAt,
   tileOwned, townHall, upgradeError,
   type Building, type GameState, landLevel, landPrice,
 } from '../sim/state';
@@ -42,10 +41,7 @@ export type GuideStep =
   /** A button in the open building or land panel; a seed button names its crop, a perk's its perk. */
   | { kind: 'panel'; act: string; text: string; crop?: CropKind; perk?: PerkKind }
   | { kind: 'happy'; text: string }
-  /** The storehouse number in the top bar. */
-  | { kind: 'goods'; text: string }
-  /** A button in the open trading sheet; a sell button names its good. */
-  | { kind: 'sheet'; act: string; text: string; good?: GoodKind }
+  | { kind: 'sheet'; act: string; text: string }
   /** Wild land for sale: the first of these plots that is in sight, nearest the town hall first. */
   | { kind: 'plot'; plots: number[]; text: string }
   /** The merchant's wagon, at this point on the ground (tile units). */
@@ -290,45 +286,16 @@ function canMake(state: GameState, good: GoodKind): boolean {
   return state.level >= info.level;
 }
 
-/** A good in the storehouse that no order on the board asks for, the one worth most in all, or null. */
-function spareGood(state: GameState): GoodKind | null {
-  let best: GoodKind | null = null;
-  let bestValue = 0;
-  for (const g of GOODS) {
-    const have = state.goods[g.kind];
-    if (have <= 0 || state.orders.some((slot) => slot.order?.items.some((item) => item.good === g.kind))) continue;
-    const value = valueOf([{ good: g.kind, count: have }]);
-    if (value > bestValue) {
-      bestValue = value;
-      best = g.kind;
-    }
-  }
-  return best;
-}
-
-/**
- * The order board: open it at the town hall when an order can be filled and
- * point at Fill; otherwise make what the closest order is missing (harvest,
- * sow or collect it), and when the storehouse is full, sell what no order wants.
- */
+/** Fill a ready order or guide the player to the missing good. */
 function ordersFlow(state: GameState, ctx: GuideContext): GuideStep | null {
   const h = hall(state);
   if (!h) return null;
   const fillable = anyOrderFillable(state);
-  const full = goodsStored(state) >= state.goodsCapacity;
   if (ctx.sheet === 'orders') return fillable ? { kind: 'sheet', act: 'fill', text: 'Tap Fill' } : null;
-  if (ctx.sheet === 'storehouse') {
-    const spare = full && !fillable ? spareGood(state) : null;
-    return spare ? { kind: 'sheet', act: 'sell', good: spare, text: `Sell the ${GOOD_INFO[spare].name.toLowerCase()}` } : null;
-  }
   if (ctx.sheet) return null;
   if (fillable) {
     if (ctx.tool.type !== 'none') return doneStep(ctx.tool);
     return ctx.selected ? null : { kind: 'tile', id: h.id, text: 'Tap for orders' };
-  }
-  if (full && spareGood(state)) {
-    if (ctx.tool.type !== 'none') return doneStep(ctx.tool);
-    return ctx.selected ? null : { kind: 'goods', text: 'Storehouse full: sell some' };
   }
   const good = neededGood(state);
   if (!good) return null;
@@ -661,8 +628,7 @@ function stepKey(step: GuideStep | null): string {
     case 'panel': return `panel:${step.act}:${step.crop ?? ''}:${step.perk ?? ''}`;
     case 'happy': return 'happy';
     case 'seed': return `seed:${step.crop}`;
-    case 'goods': return 'goods';
-    case 'sheet': return `sheet:${step.act}:${step.good ?? ''}`;
+    case 'sheet': return `sheet:${step.act}`;
     case 'plot': return 'plot';
     case 'wagon': return 'wagon';
   }
@@ -821,12 +787,11 @@ export class Guide {
             : document.querySelector(`#panel [data-act="${step.act}"]${step.crop ? `[data-crop="${step.crop}"]` : ''}`);
           break;
         case 'happy': target = document.getElementById('stat-happy'); break;
-        case 'goods': target = document.getElementById('stat-goods'); break;
         case 'seed': target = document.querySelector(`#cards [data-crop="${step.crop}"]`); break;
         case 'sheet': {
           // The last enabled one: "Sell all" rather than "Sell 1", the bigger sale to the merchant.
           const buttons = document.querySelectorAll(
-            `#sheet-card [data-act="${step.act}"]${step.good ? `[data-good="${step.good}"]` : ''}:not([disabled])`,
+            `#sheet-card [data-act="${step.act}"]:not([disabled])`,
           );
           target = buttons[buttons.length - 1] ?? null;
           break;
