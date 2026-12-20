@@ -1232,9 +1232,17 @@ html.installed body {
 
 .perks-title {
   flex: none;
+  min-height: 36px;
   margin-right: 2px;
+  padding: 0 6px 0 0;
+  background: none;
+  color: var(--ink);
   font-size: 12.5px;
   font-weight: 900;
+}
+
+.perks-title span {
+  color: var(--wood);
 }
 
 .perk-chip {
@@ -2364,6 +2372,83 @@ a.link {
   .needs {
     gap: 2px 6px;
     font-size: 12.5px;
+  }
+
+  /* A building with perks: its details on the left, the perks stacked on the
+     right, from beside the close button down. */
+  #panel.perky:not([hidden]) {
+    display: grid;
+    grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.9fr);
+    column-gap: 12px;
+    align-items: start;
+  }
+
+  #panel.perky > .main {
+    grid-column: 1;
+    min-width: 0;
+  }
+
+  #panel.perky > .close {
+    z-index: 1;
+  }
+
+  #panel.perky > .perks {
+    grid-column: 2;
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: stretch;
+    gap: 4px;
+    margin: 0;
+  }
+
+  #panel.perky .perks-title {
+    min-height: 34px;
+    margin: 0 44px 0 0;
+    text-align: left;
+  }
+
+  #panel.perky .perk-chip {
+    justify-content: space-between;
+    min-height: 32px;
+    padding-top: 2px;
+    padding-bottom: 2px;
+    font-size: 12px;
+  }
+
+  #panel.perky .perk-chip.buy,
+  #panel.perky .perk-chip.locked {
+    flex-wrap: wrap;
+    column-gap: 6px;
+    row-gap: 0;
+  }
+
+  #panel.perky h2 {
+    margin-right: 0;
+  }
+
+  .keep {
+    flex-wrap: nowrap;
+    gap: 6px;
+    margin-bottom: 6px;
+  }
+
+  .keep-cards {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .keep .card {
+    width: 66px;
+  }
+
+  .keep .card img,
+  .keep .card .glyph {
+    width: 36px;
+    height: 36px;
+  }
+
+  .keep .card .cost {
+    top: 24px;
   }
 
   .needs .tip {

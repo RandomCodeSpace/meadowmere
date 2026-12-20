@@ -54,4 +54,10 @@ how many seeds reached it, and active time for away schedules); in JSON it is
 `strategies[*].upgradeMedianWall[<era hall>]` (`townhall_2` … `townhall_5`). Eras pace over hours
 for active styles, so use a longer horizon to see the City, e.g. `--hours 8 --away-hours 168`.
 
+The **Perks** table gives when each style bought each perk (`runs[*].perkTimes`) and how many harvests
+and batches the hands brought in (`runs[*].totalAutomated`). Styles buy a perk a goal asks for at once,
+any other once they have enough buildings for it and coins to spare (`perkAction` in
+`strategies.ts`); casual styles give every field a crop to keep, active styles half of them. Set
+`perks: false` on a strategy to play without them.
+
 Compare `strategies[*].levelMedianWall`, `strategies[*].upgradeMedianWall`, `strategies[*].stallSummary`, `strategies[*].curves`, and `neverWorthBuilding` across the two files.

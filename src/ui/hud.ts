@@ -377,7 +377,8 @@ function hallButton(state: GameState): string {
   if (!hall) return '';
   const def = BUILDINGS[hall.kind];
   const label = def.upgradeTo && upgradeError(state, hall) === null ? `⬆️ Improve the ${def.name}` : `🏛️ ${def.name}`;
-  return `<div class="sheet-actions"><button class="btn plain small" data-act="show-hall">${label}</button></div>`;
+  return `<div class="sheet-actions"><button class="btn plain small" data-act="show-hall">${label}</button>`
+    + '<button class="btn plain small" data-act="show-perks">⚙️ Perks</button></div>';
 }
 
 /**
@@ -515,7 +516,7 @@ function perkChips(state: GameState, b: Building, armed: PerkKind | null): strin
     return `<button class="perk-chip buy${error ? ' poor' : ''}" data-act="perk-buy" data-perk="${p}"${error ? ' disabled' : ''}>`
       + `<span>${def.emoji} ${def.name}</span><small>${perkPrice(p)}</small></button>`;
   }).join('');
-  return `<div class="perks"><b class="perks-title">⚙️ Perks</b>${chips}<button class="perk-chip more" data-act="perks">All perks ›</button></div>`;
+  return `<div class="perks"><button class="perks-title" data-act="perks">⚙️ Perks <span>›</span></button>${chips}</div>`;
 }
 
 /** The crop cards a field with the seed drill picks the crop it keeps from, the first being none. */
@@ -1199,6 +1200,9 @@ export class Hud {
     const moment = momentAt(state);
     const pace = b.crop && stage !== 3 ? cropPaceNote(b.crop.kind, moment)
       : def.produce && !ready && !waiting ? producePaceNote(def.produce.good, moment) : '';
+    // A building with perks lists them beside its details on a phone.
+    const perky = perksFor(b.kind).length > 0;
+    if (perky !== this.panel.classList.contains('perky')) this.panel.classList.toggle('perky', perky);
     // The town hall's list of needs is rebuilt only when one is met or lost.
     const needs = !site && isKind(b.kind, 'townhall') ? eraNeeds(state, state.era + 1) : null;
     const met = needs ? `${state.era}:${needs.map((n) => (n.met ? 1 : 0)).join('')}` : '';
@@ -1217,6 +1221,7 @@ export class Hud {
       this.panel.classList.toggle('site', !!site);
       let body = '';
       let actions = '';
+      let side = '';
       let title = b.kind === 'field' && b.crop ? `${CROPS[b.crop.kind].name} field` : def.name;
       if (site) {
         const target = BUILDINGS[site.kind];
@@ -1340,7 +1345,7 @@ export class Hud {
           body = `<p class="stuck">📦 The storehouse is full: the hands wait here until there is room.</p>${body}`;
           actions = `<button class="btn plain" data-act="storehouse">📦 Sell goods</button>${actions}`;
         }
-        body += perkChips(state, b, perkArmed);
+        side = perkChips(state, b, perkArmed);
       }
       if (!site && def.removable !== false) {
         const refund = refundOf(state, b);
@@ -1355,7 +1360,10 @@ export class Hud {
       const css = family === 'hall' ? '' : this.familyCss(family);
       // Drawn after the name by the stylesheet, so the heading's text stays the building's name.
       const tag = css ? ` data-family="${familyName(family!)}" style="--family:${css}"` : '';
-      this.panel.innerHTML = `<button class="close" data-act="close" aria-label="Close">✕</button><h2${tag}>${title}</h2>${body}<div class="actions">${actions}</div>`;
+      const main = `<h2${tag}>${title}</h2>${body}<div class="actions">${actions}</div>`;
+      // With perks, the details and the perks are two columns (side by side on a phone).
+      this.panel.innerHTML = `<button class="close" data-act="close" aria-label="Close">✕</button>`
+        + (side ? `<div class="main">${main}</div>${side}` : main);
     }
 
     // Values that change every moment are written into the existing elements,
@@ -1911,9 +1919,9 @@ export class Hud {
     const shared = PERK_ORDER.filter((p) => PERKS[p].families.length > 1);
     return `<button class="close" data-act="close" aria-label="Close">✕</button>`
       + `<h2>⚙️ Perks</h2>`
-      + `<p>Buy a perk once and it works on every building of its family, now and later. Switch it off for one building in that building's details. `
-      + `The hands bring things in a little after they are ready (a tap is ${Math.round(AUTO_DELAY * 100)}% quicker), for ${Math.round(AUTO_XP * 100)}% of the experience, `
-      + `and leave ${Math.round(AUTO_ROOM * 100)}% of the storehouse free for what you bring in yourself: past that they wait. They keep working while you are away.</p>`
+      + `<p>A perk is bought once for every building of its family, now and later; switch it off for one in its details. `
+      + `The hands keep working while you are away. They come a while after something is ready (${Math.round(AUTO_DELAY * 100)}% of its time), `
+      + `earn ${Math.round(AUTO_XP * 100)}% of the experience, and leave ${Math.round(AUTO_ROOM * 100)}% of the storehouse for your own taps.</p>`
       + families
       + `<h3>🏘️ Everything above</h3><p class="perk-family">The market cart sells for ${Math.round(CART_PRICE * 100)}% of the price.</p>${shared.map(row).join('')}`;
   }
@@ -2276,6 +2284,9 @@ export class Hud {
         }
         return;
       }
+      case 'show-perks':
+        this.showPerks();
+        return;
       case 'show-hall': {
         // The hall itself: what it gives, and its next improvement.
         const hall = this.state ? townHall(this.state) : undefined;
