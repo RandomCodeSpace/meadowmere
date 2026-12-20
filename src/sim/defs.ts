@@ -1573,15 +1573,15 @@ export const PERKS: Record<PerkKind, PerkDef> = {
     desc: 'Give a field a crop to keep: it is sown again with it as soon as it is empty, the seed paid from the purse.',
   },
   harvest: {
-    kind: 'harvest', bit: 2, name: 'Harvest hands', emoji: '🧺', effect: 'auto', families: ['fields'], era: 2, cost: 1500,
+    kind: 'harvest', bit: 2, name: 'Harvest hands', emoji: '🧺', effect: 'auto', families: ['fields'], era: 2, cost: 2000,
     desc: 'Ripe crops are brought into the store without a tap, a little after they ripen.',
   },
   herd: {
-    kind: 'herd', bit: 4, name: 'Herders', emoji: '🧑‍🌾', effect: 'auto', families: ['pens'], era: 2, cost: 1200,
+    kind: 'herd', bit: 4, name: 'Herders', emoji: '🧑‍🌾', effect: 'auto', families: ['pens'], era: 2, cost: 1500,
     desc: 'Eggs, wool, milk and fish are collected from pens and ponds without a tap, a little after they are ready.',
   },
   haul: {
-    kind: 'haul', bit: 8, name: 'Carters', emoji: '🛞', effect: 'auto', families: ['works'], era: 3, cost: 2500, stone: 20,
+    kind: 'haul', bit: 8, name: 'Carters', emoji: '🛞', effect: 'auto', families: ['works'], era: 3, cost: 3000, stone: 20,
     desc: 'Workplaces send in what they make without a tap, a little after it is ready. The water mill starts again whenever there is wheat.',
   },
   soil: {
@@ -1605,12 +1605,17 @@ export const PERK_ORDER: PerkKind[] = ['replant', 'harvest', 'herd', 'haul', 'so
 
 /**
  * Automation takes what is ready only once it has waited this share of its
- * time again (a crop of 10 minutes is brought in 1.5 minutes after it ripens),
- * so tapping still pays: about 87% of the output of a player who taps at once.
+ * time again (a crop of 10 minutes is brought in 2 minutes after it ripens),
+ * so tapping still pays: about 83% of the output of a player who taps at once.
  */
-export const AUTO_DELAY = 0.15;
+export const AUTO_DELAY = 0.2;
 /** Share of the experience a harvest or batch gives when automation brings it in. */
-export const AUTO_XP = 0.5;
+export const AUTO_XP = 0.2;
+/**
+ * Share of the storehouse automation leaves empty, for what the player brings
+ * in by hand: the hands never crowd out a tap (a quarry's stone, an order's crop).
+ */
+export const AUTO_ROOM = 0.2;
 /** How much faster a 'speed' perk makes crops grow or batches come (0.15 = 15% faster). */
 export const PERK_SPEED = 0.15;
 /** Share of a good's price the market cart gets for what the storehouse cannot hold. */

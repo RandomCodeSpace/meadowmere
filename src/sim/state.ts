@@ -276,6 +276,8 @@ export interface GameState {
   producers: Building[];
   /** Harvests and batches automation has brought in. A running count, never saved. */
   automated: number;
+  /** Bumps whenever a perk is bought, switched or a field given a crop to keep. Never saved. */
+  perkRev: number;
 }
 
 export const tileIndex = (x: number, y: number): number => y * MAP_W + x;
@@ -508,7 +510,7 @@ export function emptyState(seed: number, waterVersion = 1): GameState {
     owned: new Uint8Array(PLOT_COUNT).fill(1),
     waterside: emptyWaterside(),
     tended: 0, tendedSeed: 0,
-    perks: new Set(), producers: [], automated: 0,
+    perks: new Set(), producers: [], automated: 0, perkRev: 0,
   };
 }
 
@@ -1250,13 +1252,24 @@ export function goodsRoom(state: GameState): number {
 }
 
 /**
- * Puts goods into the storehouse. What does not fit is sold at once, at the
- * base price times `sellShare`. Returns the units that went in; the coins are already paid.
+ * How what does not fit in the storehouse is handled, when not by a player's
+ * tap: sold for `sellShare` of its price, with `keepFree` units of room left
+ * empty (see AUTO_ROOM).
  */
-export function storeGoods(state: GameState, good: GoodKind, count: number, sellShare = 1): { stored: number; coins: number } {
-  const stored = Math.max(0, Math.min(count, state.goodsCapacity - goodsStored(state)));
+export interface StoreRule {
+  sellShare: number;
+  keepFree: number;
+}
+const BY_HAND: StoreRule = { sellShare: 1, keepFree: 0 };
+
+/**
+ * Puts goods into the storehouse. What does not fit is sold at once, at the
+ * base price (or as `rule` says). Returns the units that went in; the coins are already paid.
+ */
+export function storeGoods(state: GameState, good: GoodKind, count: number, rule = BY_HAND): { stored: number; coins: number } {
+  const stored = Math.max(0, Math.min(count, state.goodsCapacity - rule.keepFree - goodsStored(state)));
   state.goods[good] += stored;
-  const coins = Math.round((count - stored) * GOOD_INFO[good].price * sellShare);
+  const coins = Math.round((count - stored) * GOOD_INFO[good].price * rule.sellShare);
   state.coins += coins;
   return { stored, coins };
 }
@@ -1293,14 +1306,14 @@ export interface HarvestResult {
 
 /**
  * Takes in a ripe crop: food and goods into the store, the field left empty.
- * Goods that do not fit are sold at their price times `sellShare`. No experience, no counting.
+ * Goods that do not fit are sold (see `storeGoods`). No experience, no counting.
  */
-export function takeHarvest(state: GameState, b: Building, sellShare = 1): HarvestResult {
+export function takeHarvest(state: GameState, b: Building, rule = BY_HAND): HarvestResult {
   const def = CROPS[b.crop!.kind];
   const food = Math.round(def.food * (1 + state.harvestBonus));
   // Whatever does not fit in storage is sold on the spot.
   let coins = storeFood(state, food);
-  const goods = storeGoods(state, def.kind, def.goods, sellShare);
+  const goods = storeGoods(state, def.kind, def.goods, rule);
   coins += goods.coins;
   state.produced[def.kind] = state.time;
   b.crop = null;
@@ -1382,16 +1395,16 @@ export function batchGoods(state: GameState, b: Building): number {
 
 /**
  * Takes a pen's finished batch and starts the next one. Goods that do not fit
- * are sold at their price times `sellShare`. No experience, no counting.
+ * are sold (see `storeGoods`). No experience, no counting.
  */
-export function takeBatch(state: GameState, b: Building, sellShare = 1): CollectResult {
+export function takeBatch(state: GameState, b: Building, rule = BY_HAND): CollectResult {
   const produce = BUILDINGS[b.kind].produce!;
   if (produce.input) state.goods[produce.input.good] -= produce.input.count;
   // The windmill only helps crops.
   const food = produce.food;
   // Whatever does not fit is sold on the spot, as at harvest.
   let coins = storeFood(state, food);
-  const goods = storeGoods(state, produce.good, batchGoods(state, b), sellShare);
+  const goods = storeGoods(state, produce.good, batchGoods(state, b), rule);
   coins += goods.coins;
   state.produced[produce.good] = state.time;
   b.batchStart = state.time;

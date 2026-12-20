@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
-  AUTO_DELAY, AUTO_XP, BASE_KIND, BUILDINGS, CART_PRICE, CROPS, ERAS, GOOD_INFO, PERK_FAMILY, PERK_ORDER, PERK_SPEED, PERKS,
+  AUTO_DELAY, AUTO_ROOM, AUTO_XP, BASE_KIND, BUILDINGS, CART_PRICE, CROPS, ERAS, GOOD_INFO, PERK_FAMILY, PERK_ORDER, PERK_SPEED, PERKS,
   RAIN_GROWTH, type BuildingKind, type PerkKind,
 } from '../src/sim/defs';
 import {
-  assignCrop, assignError, automated, buyPerk, perkError, perkFamily, perkOn, perksFor, perksOfFamily, speedOf, stepPerks,
+  assignCrop, assignError, autoRoom, automated, buyPerk, perkError, perkFamily, perkOn, perksFor, perksOfFamily, speedOf, stepPerks,
   stuckCount, switchPerk,
 } from '../src/sim/perks';
 import { QUESTS, checkQuests, currentQuest } from '../src/sim/quests';
@@ -88,7 +88,7 @@ describe('perk data', () => {
     for (const perk of ['soil', 'fodder', 'tools', 'cart'] as const) expect(PERKS[perk].era).toBe(ERAS.length - 1);
     // Automation is a little behind a player who taps.
     expect(AUTO_DELAY).toBeGreaterThan(0.1);
-    expect(AUTO_DELAY).toBeLessThan(0.2);
+    expect(AUTO_DELAY).toBeLessThanOrEqual(0.25);
     expect(CART_PRICE).toBeLessThan(1);
   });
 });
@@ -266,7 +266,11 @@ describe('pens and ponds', () => {
     const coop = put(state, 'coop', 4);
     give(state, 'herd');
     const goods = BUILDINGS.coop.produce!.goods;
-    state.goods.wheat = state.goodsCapacity - goods + 1;
+    // The hands leave a share of the storehouse free for the player's own taps.
+    const free = autoRoom(state);
+    expect(free).toBe(Math.floor(state.goodsCapacity * AUTO_ROOM));
+    expect(free).toBeGreaterThan(0);
+    state.goods.wheat = state.goodsCapacity - free - goods + 1;
     at(state, 1000);
     expect(state.goods.eggs).toBe(0);
     expect(coop.stuck).toBe(true);
@@ -276,7 +280,13 @@ describe('pens and ponds', () => {
     at(state, 1001);
     expect(state.goods.eggs).toBe(goods);
     expect(coop.stuck).toBe(false);
-    expect(goodsStored(state)).toBe(state.goodsCapacity);
+    expect(goodsStored(state)).toBe(state.goodsCapacity - free);
+    // A tap still fills the room the hands left.
+    const pond = put(state, 'fish_pond', 12);
+    state.time += BUILDINGS.fish_pond.produce!.seconds;
+    expect(collectProduce(state, pond.id)!.goods).toBe(BUILDINGS.fish_pond.produce!.goods);
+    state.goods.fish = 0;
+    switchPerk(state, pond.id, 'herd', false);
 
     // Full to the brim with the market cart: sold, for less than the storehouse pays.
     give(state, 'cart');
@@ -284,7 +294,7 @@ describe('pens and ponds', () => {
     at(state, 3000);
     expect(coop.stuck).toBe(false);
     expect(state.coins - coins).toBe(Math.round(goods * GOOD_INFO.eggs.price * CART_PRICE));
-    expect(goodsStored(state)).toBe(state.goodsCapacity);
+    expect(goodsStored(state)).toBe(state.goodsCapacity - free);
     // Switched off on this coop, the cart no longer sells for it.
     switchPerk(state, coop.id, 'cart', false);
     at(state, 5000);
@@ -370,8 +380,8 @@ describe('while the game is closed', () => {
   it('stops at the storehouse\'s walls', () => {
     const state = farm(true);
     const summary = fastForward(state, 2 * 3600);
-    // The storehouse fills long before two hours are up; nothing is sold over its head.
-    expect(goodsStored(state)).toBeLessThanOrEqual(state.goodsCapacity);
+    // The storehouse fills long before two hours are up, short of the room left for the player; nothing is sold over its head.
+    expect(goodsStored(state)).toBeLessThanOrEqual(state.goodsCapacity - autoRoom(state));
     expect(summary.stuck).toBeGreaterThan(0);
   });
 });

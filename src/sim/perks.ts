@@ -4,11 +4,12 @@
 // place the rules apply them; the numbers are in defs.ts (PERKS and below).
 
 import {
-  AUTO_DELAY, AUTO_XP, BASE_KIND, BUILDINGS, CART_PRICE, CROPS, PERK_FAMILY, PERK_ORDER, PERK_SPEED, PERKS, RAIN_GROWTH,
+  AUTO_DELAY, AUTO_ROOM, AUTO_XP, BASE_KIND, BUILDINGS, CART_PRICE, CROPS, PERK_FAMILY, PERK_ORDER, PERK_SPEED, PERKS, RAIN_GROWTH,
   type BuildingKind, type CropKind, type PerkFamily, type PerkKind,
 } from './defs';
 import {
   addXp, batchGoods, goodsRoom, onWildLand, produceReady, takeBatch, takeHarvest, type Building, type GameState,
+  type StoreRule,
 } from './state';
 
 /** The perk family a building of this kind belongs to, or null when it makes nothing. */
@@ -16,15 +17,22 @@ export function perkFamily(kind: BuildingKind): PerkFamily | null {
   return PERK_FAMILY[BASE_KIND[kind]] ?? null;
 }
 
-/** The perks that work on a building of this kind, in the overview's order. */
-export function perksFor(kind: BuildingKind): PerkKind[] {
-  const family = perkFamily(kind);
-  return family ? PERK_ORDER.filter((p) => PERKS[p].families.includes(family)) : [];
-}
-
 /** The perks that work on a family, in the overview's order. */
 export function perksOfFamily(family: PerkFamily): PerkKind[] {
   return PERK_ORDER.filter((p) => PERKS[p].families.includes(family));
+}
+
+/** Worked out once, so the rules and the picture can ask every frame without making anything. */
+const FOR_KIND = Object.fromEntries((Object.keys(BUILDINGS) as BuildingKind[]).map((kind) => {
+  const family = perkFamily(kind);
+  const perks = family ? perksOfFamily(family) : [];
+  const find = (effect: string): PerkKind | null => perks.find((p) => PERKS[p].effect === effect) ?? null;
+  return [kind, { perks, auto: find('auto'), speed: find('speed') }];
+})) as unknown as Record<BuildingKind, { perks: readonly PerkKind[]; auto: PerkKind | null; speed: PerkKind | null }>;
+
+/** The perks that work on a building of this kind, in the overview's order. */
+export function perksFor(kind: BuildingKind): readonly PerkKind[] {
+  return FOR_KIND[kind].perks;
 }
 
 /** True when the village has bought the perk. */
@@ -41,14 +49,12 @@ export function perkOn(state: GameState, b: Building, perk: PerkKind): boolean {
 
 /** The perk that brings in what this building makes without a tap (harvest hands, herders, carters), if any. */
 export function autoPerk(kind: BuildingKind): PerkKind | null {
-  for (const perk of perksFor(kind)) if (PERKS[perk].effect === 'auto') return perk;
-  return null;
+  return FOR_KIND[kind].auto;
 }
 
 /** The perk that makes this building quicker (rich soil, good fodder, better tools), if any. */
 export function speedPerk(kind: BuildingKind): PerkKind | null {
-  for (const perk of perksFor(kind)) if (PERKS[perk].effect === 'speed') return perk;
-  return null;
+  return FOR_KIND[kind].speed;
 }
 
 /**
@@ -57,8 +63,9 @@ export function speedPerk(kind: BuildingKind): PerkKind | null {
  */
 export function automated(state: GameState, b: Building): boolean {
   const auto = autoPerk(b.kind);
-  if (auto && perkOn(state, b, auto)) return true;
-  return b.kind === 'field' && b.assign !== null && perkOn(state, b, 'replant');
+  const on = (auto !== null && perkOn(state, b, auto)) || (b.kind === 'field' && b.assign !== null && perkOn(state, b, 'replant'));
+  // What grows wild on land not yet bought is nobody's to look after.
+  return on && !onWildLand(state, b);
 }
 
 /** How much faster than usual this building grows its crop or makes its batch: 1, or more with a 'speed' perk. */
@@ -86,6 +93,7 @@ export function buyPerk(state: GameState, perk: PerkKind): boolean {
   state.coins -= def.cost;
   state.goods.stone -= def.stone ?? 0;
   state.perks.add(perk);
+  state.perkRev++;
   return true;
 }
 
@@ -96,6 +104,7 @@ export function switchPerk(state: GameState, id: number, perk: PerkKind, on: boo
   const bit = PERKS[perk].bit;
   b.perksOff = on ? b.perksOff & ~bit : b.perksOff | bit;
   if (on) b.stuck = false;
+  state.perkRev++;
   return true;
 }
 
@@ -117,6 +126,7 @@ export function assignCrop(state: GameState, id: number, crop: CropKind | null):
   const b = state.byId.get(id);
   if (assignError(state, b, crop) || !b) return false;
   b.assign = crop;
+  state.perkRev++;
   if (crop) sow(state, b);
   return true;
 }
@@ -131,17 +141,22 @@ function sow(state: GameState, b: Building): boolean {
   return true;
 }
 
-/**
- * Room the storehouse must have before automation takes `goods` units in: all
- * of them, unless the market cart sells what does not fit (then none).
- */
-function fits(state: GameState, b: Building, goods: number): boolean {
-  return goodsRoom(state) >= goods || perkOn(state, b, 'cart');
+/** Units of room automation leaves free in the storehouse (see AUTO_ROOM). */
+export function autoRoom(state: GameState): number {
+  return Math.floor(state.goodsCapacity * AUTO_ROOM);
 }
 
-/** Share of a good's price what does not fit is sold for, when automation brings it in. */
-function sellShare(state: GameState, b: Building): number {
-  return perkOn(state, b, 'cart') ? CART_PRICE : 1;
+/**
+ * True when automation may take `goods` units in: the storehouse has room for
+ * all of them besides what it leaves free, or the market cart sells what does not fit.
+ */
+function fits(state: GameState, b: Building, goods: number): boolean {
+  return goodsRoom(state) - autoRoom(state) >= goods || perkOn(state, b, 'cart');
+}
+
+/** How automation stores what it brings in: the room it leaves free, and the market cart's price for the rest. */
+function storeRule(state: GameState, b: Building): StoreRule {
+  return { sellShare: perkOn(state, b, 'cart') ? CART_PRICE : 1, keepFree: autoRoom(state) };
 }
 
 /**
@@ -175,7 +190,7 @@ export function stepPerks(state: GameState, rain: number): void {
         b.stuck = true;
         continue;
       }
-      takeHarvest(state, b, sellShare(state, b));
+      takeHarvest(state, b, storeRule(state, b));
       addXp(state, Math.round(def.xp * AUTO_XP));
       state.automated++;
       sow(state, b);
@@ -195,7 +210,7 @@ export function stepPerks(state: GameState, rain: number): void {
       b.stuck = true;
       continue;
     }
-    takeBatch(state, b, sellShare(state, b));
+    takeBatch(state, b, storeRule(state, b));
     addXp(state, Math.round(produce.xp * AUTO_XP));
     state.automated++;
   }

@@ -1,8 +1,9 @@
 import {
   ALLOWANCE_BELOW, ALLOWANCE_RATE, BUILDINGS, CROPS, EAT_SECONDS, ERAS, GOODS, MAX_HARVEST_BONUS,
-  MAP_H, MAP_W, MAX_LEVEL, MAX_OFFLINE_SECONDS, MOVE_IN_HAPPINESS, PLOT_COUNT, SURPLUS_PRICE, TAX_RATE, TICK, isKind,
-  type BuildingDef, type BuildingKind, type CropDef, type CropKind, type GoodKind, type Region,
+  MAP_H, MAP_W, MAX_LEVEL, MAX_OFFLINE_SECONDS, MOVE_IN_HAPPINESS, PERK_ORDER, PERKS, PLOT_COUNT, SURPLUS_PRICE, TAX_RATE, TICK, isKind,
+  type BuildingDef, type BuildingKind, type CropDef, type CropKind, type GoodKind, type PerkKind, type Region,
 } from '../../src/sim/defs';
+import { assignCrop, buyPerk, perkError, perkFamily } from '../../src/sim/perks';
 import { QUESTS, currentQuest, isEraGoal } from '../../src/sim/quests';
 import { activeFish, catchFish, fishingSpot, type Fish } from '../../src/sim/water';
 import { cropSeason } from '../../src/sim/seasons';
@@ -31,7 +32,7 @@ import {
 } from './planner';
 import type {
   CropBenchmarkRow, DeadEndProbe, EndReason, GoalStall, HappinessStats, LandMark, LevelMark, QuestMark,
-  RunSummary, SessionConfig, Snapshot, UpgradeMark,
+  PerkMark, RunSummary, SessionConfig, Snapshot, UpgradeMark,
 } from './types';
 
 export interface UpgradeWeights {
@@ -95,6 +96,8 @@ export interface StrategySpec {
   landSpareMultiple?: number;
   /** Uses the storehouse, the order board and the merchant (default true). */
   trade?: boolean;
+  /** Buys perks and gives fields a crop to keep (default true). */
+  perks?: boolean;
   /** Seconds before discarding an unfilled order not waiting on growing crops. */
   orderPatienceSeconds?: number;
   /** Fraction of storehouse capacity at which unneeded goods are sold early. */
@@ -151,6 +154,7 @@ interface ActionCtx {
   nextAwaySeconds: number;
   sheetTap: boolean;
   beautyCache: BeautyCache;
+  perkTimes: PerkMark[];
 }
 
 /** A tap in an open sheet takes this share of the time of an action on the map. */
@@ -1186,6 +1190,56 @@ function plantOneEmpty(ctx: ActionCtx): boolean {
   return false;
 }
 
+/**
+ * Buildings of the village (on its own land) each perk would work on: worth
+ * buying once there are enough of them. The market cart counts everything.
+ */
+export function perkWorth(state: GameState, perk: PerkKind): number {
+  let n = 0;
+  for (const b of state.producers) {
+    const family = perkFamily(b.kind);
+    if (family && PERKS[perk].families.includes(family) && b.id >= state.wildBelow && !onWildLand(state, b)) n++;
+  }
+  return n;
+}
+
+/** How many buildings of its families make a perk worth its price, for a player who is not asked to buy it by a goal. */
+const PERK_WORTH: Record<PerkKind, number> = { replant: 4, harvest: 4, herd: 2, haul: 2, soil: 6, fodder: 3, tools: 3, cart: 8 };
+
+/**
+ * Perks: buys one the goal asks for as soon as it can, any other once the
+ * village has enough buildings for it and coins to spare; then gives fields a
+ * crop to keep. A casual player gives every field one, an active player half
+ * (the rest stay free for what the orders ask).
+ */
+function perkAction(ctx: ActionCtx, reserve: number): boolean {
+  const { state, spec, catalog } = ctx;
+  if (spec.perks === false) return false;
+  const goalPerk = currentQuest(state)?.quest.perk;
+  for (const perk of PERK_ORDER) {
+    if (perkError(state, perk)) continue;
+    const def = PERKS[perk];
+    const forGoal = perk === goalPerk;
+    if (!forGoal && (perkWorth(state, perk) < PERK_WORTH[perk] || state.coins < def.cost * 1.5 + reserve)) continue;
+    if (!buyPerk(state, perk)) continue;
+    ctx.perkTimes.push({ perk, wallTime: state.time, activeTime: ctx.activeTime });
+    ctx.totalActions++;
+    return true;
+  }
+  if (!state.perks.has('replant')) return false;
+  const isCasual = spec.session.awaySchedule.length > 0;
+  const fields = getFields(state).filter((f) => !onWildLand(state, f));
+  const kept = fields.filter((f) => f.assign).length;
+  if (kept >= (isCasual || goalPerk === 'replant' && kept === 0 ? fields.length : Math.ceil(fields.length / 2))) return false;
+  const mode = isCasual && !state.perks.has('harvest') && spec.offlineCropMode ? spec.offlineCropMode : spec.cropMode;
+  const crop = pickCropToPlant(state, catalog, { mode, preferOrders: false, preferMerchant: false, maxOrderGrowTime: Infinity });
+  if (!crop) return false;
+  const field = fields.find((f) => !f.assign);
+  if (!field || !assignCrop(state, field.id, crop.kind)) return false;
+  ctx.totalActions++;
+  return true;
+}
+
 function bestUnlocked(list: BuildingDef[], level: number, coins: number, era = Infinity): BuildingDef | null {
   const avail = unlockedBuildings(list, level, era).filter((d) => d.cost <= coins);
   return avail.length > 0 ? avail[0]! : null;
@@ -1429,6 +1483,7 @@ function takeOneAction(ctx: ActionCtx): boolean {
 
   // Quests and land purchases.
   if (spec.followQuests !== false && questBuildAction(ctx)) return true;
+  if (perkAction(ctx, Math.max(reserveForSeeds, eraReserve))) return true;
   if (tryBuyLand(ctx, Math.max(reserveForSeeds, eraReserve))) return true;
 
   // When the active goal asks for a land plot we have unlocked, save coins for it instead of spending down on extras.
@@ -1836,6 +1891,7 @@ export function runStrategy(
     },
     landTimes: [],
     beautyCache: { key: '', spots: new Map() },
+    perkTimes: [],
   };
 
   const levelTimes: LevelMark[] = [];
@@ -2009,6 +2065,8 @@ export function runStrategy(
     landTimes: ctx.landTimes,
     upgradeTimes: ctx.upgradeTimes,
     upgradeCounts: ctx.upgradeCounts,
+    perkTimes: ctx.perkTimes,
+    totalAutomated: state.automated,
     goalStalls: stallTracker.stalls,
     totalStallActiveSeconds,
     totalStallWallSeconds,

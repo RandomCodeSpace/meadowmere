@@ -9,11 +9,12 @@ import { GameRenderer, MAX_SPAN } from './render/renderer';
 import { greetCitizen, setStressWalkers } from './sim/citizens';
 import {
   BASE_KIND, BUILDINGS, CANAL_DIG_SECONDS, CROPS, ERAS, FISH, FISH_REACH, GOOD_INFO, IRRIGATION_GROWTH,
-  IRRIGATION_RADIUS, MAP_H, MAP_W, REFUND, REGION_INFO, ROCK_STONE, TREE_REGROW_SECONDS, TREE_WOOD, TICK, isKind, type BuildingKind, type CropKind, type GoodKind,
+  IRRIGATION_RADIUS, MAP_H, MAP_W, REFUND, REGION_INFO, PERKS, type PerkKind, ROCK_STONE, TREE_REGROW_SECONDS, TREE_WOOD, TICK, isKind, type BuildingKind, type CropKind, type GoodKind,
 } from './sim/defs';
 import { catchError, catchFish, collectBatch, fishNear } from './sim/water';
 import { regionEra } from './sim/eras';
 import { isEraGoal } from './sim/quests';
+import { assignCrop, buyPerk, perkError, switchPerk } from './sim/perks';
 import {
   animalInfo, cropInfo, decorInfo, isClearableNature, isDecorOrPath, natureInfo, petInfo, pondLine, villagerInfo,
 } from './sim/inspect';
@@ -253,6 +254,15 @@ class Game {
         if (this.plant(this.state.byId.get(id) ?? null, crop, 0)) this.setTool({ type: 'seed', crop });
       },
       remove: (id) => this.remove(this.state.byId.get(id) ?? null),
+      buyPerk: (perk) => this.buyPerk(perk),
+      switchPerk: (id, perk, on) => {
+        if (switchPerk(this.state, id, perk, on)) this.hud.update(this.state);
+      },
+      assign: (id, crop) => {
+        if (!assignCrop(this.state, id, crop)) return;
+        if (crop) this.audio.play('plant');
+        this.hud.update(this.state);
+      },
       upgrade: (id, to) => this.upgrade(this.state.byId.get(id) ?? null, to),
       buy: (plot, price) => this.buy(plot, price),
       settings: (settings) => this.applySettings(settings),
@@ -1183,6 +1193,26 @@ class Game {
     if (!isKind(def.kind, 'townhall')) {
       this.hud.toast(def.housing ? `⬆️ ${def.name}: room for ${def.housing} villagers` : `⬆️ The ${was.name} is now the ${def.name}`, 'good');
     }
+    this.hud.update(this.state);
+  }
+
+  /** Buys a perk for its whole family of buildings. */
+  private buyPerk(perk: PerkKind): void {
+    const def = PERKS[perk];
+    const error = perkError(this.state, perk);
+    if (error) {
+      if (error === 'coins') this.hud.toast(`${def.name} costs ${def.cost} 🪙`, 'bad');
+      else if (error === 'stone') this.hud.toast(`${def.name} needs ${def.stone} 🪨 stone from the quarry`, 'bad');
+      return;
+    }
+    buyPerk(this.state, perk);
+    this.audio.play('place', { pitch: 1.2 });
+    const hall = townHall(this.state);
+    if (hall) {
+      const c = centreOf(hall);
+      this.float(c.x, c.y, 2.6, `−${def.cost} 🪙`);
+    }
+    this.hud.toast(`${def.emoji} ${def.name}: ${def.desc}`, 'good');
     this.hud.update(this.state);
   }
 
