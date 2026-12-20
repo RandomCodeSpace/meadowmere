@@ -608,34 +608,35 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
     category: 'wilds', xp: 80, jobs: 3, region: 'road', beside: 'road',
     desc: 'A yard by the western road. Caravans from the next town stop here with big orders. Work for 3.',
   },
-  // Life on the water. Unlock levels are plain numbers; the eras map them.
+  // Life on the water. The ponds' trades open with the village (as the river
+  // does); the boathouse and the water mill, bigger works, with the town.
   fish_pond: {
     kind: 'fish_pond', name: 'Fish Pond', emoji: '🎏', w: 2, h: 2, cost: 280, level: 4,
-    category: 'farm', xp: 25, jobs: 1,
+    category: 'farm', xp: 25, jobs: 1, era: 1,
     produce: { count: 0, name: 'Fish', one: 'Fish', emoji: '🐟', seconds: 300, food: 22, good: 'fish', goods: 2, price: 11, xp: 6 },
     desc: 'A dug pond stocked with carp. Net a few fish whenever they have grown.',
   },
   duck_house: {
     kind: 'duck_house', name: 'Duck House', emoji: '🦆', w: 1, h: 1, cost: 140, level: 3,
-    category: 'farm', xp: 14, beside: 'water',
+    category: 'farm', xp: 14, beside: 'water', era: 1,
     produce: { count: 0, name: 'Duck eggs', one: 'Duck egg', emoji: '🪺', seconds: 150, food: 10, good: 'duck_eggs', goods: 3, price: 5, xp: 4 },
     desc: 'A little house on the bank for the ducks. They leave big blue eggs in the straw.',
   },
   basket_weaver: {
     kind: 'basket_weaver', name: "Weaver's Hut", emoji: '🧺', w: 2, h: 2, cost: 320, level: 4,
-    category: 'farm', xp: 30, jobs: 2, beside: 'water',
+    category: 'farm', xp: 30, jobs: 2, beside: 'water', era: 1,
     produce: { count: 0, name: 'Baskets', one: 'Basket', emoji: '🧺', seconds: 270, food: 0, good: 'baskets', goods: 2, price: 17, xp: 7 },
     desc: 'Reeds and lily stems cut from the shallows, woven into baskets and mats. Must stand by water. Work for 2.',
   },
   boathouse: {
     kind: 'boathouse', name: 'Boathouse', emoji: '🚣', w: 2, h: 2, cost: 450, level: 5,
     category: 'decor', xp: 40, jobs: 2, beauty: 6, beautyRadius: 7, beside: 'water', fishing: true,
-    leisure: 'boat', leisureRadius: 10,
+    leisure: 'boat', leisureRadius: 10, era: 2,
     desc: 'Rowing boats for fair days: homes within 10 tiles are happier when the boats are out. Fish from its slip. Must stand by water.',
   },
   water_mill: {
     kind: 'water_mill', name: 'Water Mill', emoji: '🎡', w: 2, h: 2, cost: 700, level: 5,
-    category: 'wilds', xp: 60, jobs: 3, region: 'river', beside: 'water',
+    category: 'wilds', xp: 60, jobs: 3, region: 'river', beside: 'water', era: 2,
     produce: {
       count: 0, name: 'Flour', one: 'Flour', emoji: '🫓', seconds: 200, food: 0, good: 'flour', goods: 3, price: 16, xp: 8,
       input: { good: 'wheat', count: 8 },
@@ -1040,12 +1041,12 @@ export const ERAS: readonly EraDef[] = [
   {
     name: 'Village', emoji: '🏡', hall: 'townhall_2', population: 80,
     needs: { population: 20, happiness: 65, buildings: ['market'] }, style: 'timber', path: 'dirt', regions: ['forest', 'river'],
-    desc: 'Timber-framed houses. Opens the forest and the river, the school, the chapel and the bandstand, and the Grand House.',
+    desc: 'Timber-framed houses. Opens the forest and the river, the school, the chapel and the bandstand, the Grand House, and the fish pond, the duck house and the weaver\'s hut.',
   },
   {
     name: 'Town', emoji: '🏘️', hall: 'townhall_3', population: 150,
     needs: { population: 55, happiness: 70, buildings: ['tavern', 'school'] }, style: 'stone', path: 'gravel', regions: ['hills'],
-    desc: 'Stone houses and gravel streets. Opens the hills, the clock tower, the Inn and the Bakehouse.',
+    desc: 'Stone houses and gravel streets. Opens the hills, the clock tower, the Inn, the Bakehouse, the boathouse and the water mill.',
   },
   {
     name: 'Market Town', emoji: '🏬', hall: 'townhall_4', population: 240,

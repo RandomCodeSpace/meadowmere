@@ -6,7 +6,7 @@ import {
 } from './defs';
 import { spawnCitizen } from './citizens';
 import { eraForPopulation, eraOfHall, LAST_ERA } from './eras';
-import { QUESTS, isKnownQuestId, questFromSave, questId } from './quests';
+import { QUESTS, isKnownQuestId, questFromSave, questId, questInEra } from './quests';
 import { madeRecently } from './trade';
 import { settleNeeds } from './sim';
 import {
@@ -254,7 +254,9 @@ function loadLand(land: unknown, made: { x: number; y: number; w: number; h: num
  * tier, or in the first era that houses all its villagers if that is later:
  * its hall is raised to that era for nothing, so nobody has to move out. A
  * village that had finished every goal before eras came goes on to the last
- * era's goal. Saves made since never need either.
+ * era's goal. Saves made since never need either. A village saved on a goal
+ * that has since moved after the Town goal, and not yet a town, goes back to
+ * the goal it had next (see `questInEra`).
  */
 function placeInEra(state: GameState): void {
   const hall = state.buildings.find((b) => isKind(b.kind, 'townhall'));
@@ -265,6 +267,7 @@ function placeInEra(state: GameState): void {
   hall.kind = ERAS[era]!.hall;
   state.rev++;
   if (state.quest >= QUESTS.length && era < LAST_ERA) state.quest = QUESTS.findIndex((q) => q.id === 'city');
+  state.quest = questInEra(state.quest, era);
 }
 
 export function deserialize(data: unknown, strict = false): GameState | null {

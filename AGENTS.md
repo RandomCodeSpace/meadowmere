@@ -64,7 +64,9 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   City). The era is the town hall's tier (`state.era`, derived): raising the hall needs the era's
   villagers, happiness and buildings (`eraNeeds`); each era caps the population, opens buildings
   (`BuildingDef.era`) and outer regions (`REGION_ERA`). Saves from before eras are placed in the era
-  their hall and head count call for. `ERA_LOOKS` names each kind's model per era style
+  their hall and head count call for. Goals (`quests.ts`) name the building (`Quest.building`) or
+  era (`Quest.era`) they ask for; a goal never asks for a building its era has not opened yet.
+  `ERA_LOOKS` names each kind's model per era style
   (`<kind>_<style>`, e.g. `cottage_timber`): a model the art has not made yet falls back to the
   last earlier style, then the kind's own (`modelsFor` in `variants.ts`; the packer takes those present).
   `weather.ts` is the time of day and the weather: both follow from the seed and `state.time` alone

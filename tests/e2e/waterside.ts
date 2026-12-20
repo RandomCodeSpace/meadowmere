@@ -1,12 +1,14 @@
 // A village set up for life on the water, worked out with the game's own rules
-// (so no positions are hard-coded): all the land bought, a jetty, a boathouse
+// (so no positions are hard-coded): a town (every water building is open), all
+// the land bought, a jetty, a boathouse
 // and a duck house by the pond nearest the town hall, a fishing dock, a water
 // mill and a weaver's hut on the river bank, and moments of the day with the
 // weather each scene needs.
 
-import { BUILDINGS, DAY_SECONDS, DAY_START, MAP_H, MAP_W, type BuildingKind } from '../../src/sim/defs';
+import { BUILDINGS, DAY_SECONDS, DAY_START, ERAS, MAP_H, MAP_W, type BuildingKind } from '../../src/sim/defs';
 import {
-  TOWNHALL_X, TOWNHALL_Y, buildingAt, insertBuilding, newGame, placementError, removeBuilding, tileIndex, xpForLevel,
+  TOWNHALL_X, TOWNHALL_Y, buildingAt, insertBuilding, newGame, placementError, refreshCapacity, removeBuilding, tileIndex,
+  townHall, xpForLevel,
   type GameState,
 } from '../../src/sim/state';
 import { lanternNight } from '../../src/sim/water';
@@ -117,6 +119,10 @@ export interface Waterside {
 
 export function waterside(seed = 20261220): Waterside {
   const state = newGame(seed);
+  // A town: the boathouse and the water mill open with it.
+  townHall(state)!.kind = ERAS[2]!.hall;
+  state.rev++;
+  refreshCapacity(state);
   state.owned.fill(1);
   state.level = 10;
   state.xp = xpForLevel(10);

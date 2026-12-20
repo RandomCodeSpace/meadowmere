@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 import {
-  BASE_STORAGE, BUILDINGS, ERAS, ERA_LOOKS, MAX_LEVEL, PLOT_COUNT, REGION_ERA, TICK, isKind, type BuildingKind, type Region,
+  BASE_STORAGE, BUILDINGS, ERAS, ERA_LOOKS, MAP_H, MAP_W, MAX_LEVEL, PLOT_COUNT, REGION_ERA, TICK, isKind, type BuildingKind, type Region,
 } from '../src/sim/defs';
 import { atLeast, eraForPopulation, eraNeeds, eraNeedsMet, eraOfHall, hasAtLeast, populationCap, regionEra } from '../src/sim/eras';
 import { QUESTS, checkQuests, currentQuest } from '../src/sim/quests';
@@ -163,6 +163,70 @@ describe('the eras', () => {
     expect(placementError(state, 'statue', 40, 50)).toBeNull();
   });
 
+  it('open the water buildings with the village (the ponds\' trades) and the town (the boathouse and the water mill)', () => {
+    const opens: [BuildingKind, number][] = [
+      ['fish_pond', 1], ['duck_house', 1], ['basket_weaver', 1], ['boathouse', 2], ['water_mill', 2],
+    ];
+    const state = ready();
+    // Streams every eighth column, so there is a bank in every region.
+    for (let y = 0; y < MAP_H; y++) for (let x = 0; x < MAP_W; x += 8) state.water[y * MAP_W + x] = 1;
+    state.owned.fill(1);
+    for (const [kind, era] of opens) {
+      const def = BUILDINGS[kind];
+      expect(def.era, kind).toBe(era);
+      // Never before its region opens.
+      if (def.region) expect(def.era, kind).toBeGreaterThanOrEqual(REGION_ERA[def.region]);
+      inEra(state, ERAS.length - 1);
+      let spot: { x: number; y: number } | null = null;
+      for (let y = 0; y < MAP_H && !spot; y++) {
+        for (let x = 0; x < MAP_W && !spot; x++) if (placementError(state, kind, x, y) === null) spot = { x, y };
+      }
+      expect(spot, kind).not.toBeNull();
+      for (let e = 0; e < ERAS.length; e++) {
+        inEra(state, e);
+        expect(placementError(state, kind, spot!.x, spot!.y), `${kind} in era ${e}`).toBe(e >= era ? null : 'era');
+      }
+    }
+  });
+
+  it('never set a goal for a building the village cannot build yet in the era it reaches that goal in', () => {
+    let era = 0;
+    for (const quest of QUESTS) {
+      // An era goal is done once the hall is raised: what comes after it is in that era.
+      if (quest.era !== undefined) {
+        expect(quest.era, quest.id).toBe(era + 1);
+        era = quest.era;
+        continue;
+      }
+      const kind = quest.building;
+      if (!kind) continue;
+      const def = BUILDINGS[kind];
+      expect(def.era ?? 0, `${quest.id} (${kind}) needs ${ERAS[def.era ?? 0]!.name}, reached ${ERAS[era]!.name}`).toBeLessThanOrEqual(era);
+      if (def.region) expect(regionEra(def.region), `${quest.id} is in the ${def.region}`).toBeLessThanOrEqual(era);
+    }
+    // The goals that ask for a building say which.
+    const ids = (kinds: string[]): string[] => QUESTS.filter((q) => q.building && kinds.includes(q.building)).map((q) => q.id);
+    expect(ids(['duck_house', 'boathouse', 'water_mill'])).toEqual(['duckhouse', 'boathouse', 'watermill']);
+    // The boathouse and the water mill, which open with the town, come right after the Town goal.
+    const order = QUESTS.map((q) => q.id);
+    expect(order.slice(order.indexOf('town'), order.indexOf('town') + 3)).toEqual(['town', 'boathouse', 'watermill']);
+  });
+
+  it('get every building goal done by building its building', () => {
+    for (const quest of QUESTS) {
+      if (!quest.building) continue;
+      const state = emptyState(SEED);
+      state.owned.fill(1);
+      insertBuilding(state, 'townhall', TOWNHALL_X, TOWNHALL_Y);
+      recompute(state);
+      expect(quest.progress(state)[0], quest.id).toBe(0);
+      insertBuilding(state, quest.building, 60, 60);
+      recompute(state);
+      const [after, target] = quest.progress(state);
+      expect(after, quest.id).toBe(target);
+    }
+  });
+
   it('open the outer regions one era at a time', () => {
     const state = newGame(SEED);
     state.level = MAX_LEVEL;
@@ -265,6 +329,18 @@ describe('a village saved before eras', () => {
     const again = deserialize(JSON.parse(JSON.stringify(serialize(state, 1))))!;
     expect(again.era).toBe(state.era);
     expect(townHall(again)!.kind).toBe(townHall(state)!.kind);
+  });
+
+  it('goes on from the goal after the last it finished when saved on a water goal that now comes after the Town goal', () => {
+    for (const strict of [false, true]) {
+      // Saved on the boathouse goal, which came after the fish book: the lantern goal is next.
+      expect(QUESTS[deserialize(oldSave('townhall_2', 30, 'boathouse'), strict)!.quest]!.id).toBe('lanterns');
+      // Saved on the water mill goal, which came after the fishing dock: the Town goal is next.
+      expect(QUESTS[deserialize(oldSave('townhall_2', 30, 'watermill'), strict)!.quest]!.id).toBe('town');
+      // A town reached them in today's order, and stays on them.
+      expect(QUESTS[deserialize(oldSave('townhall_3', 60, 'boathouse'), strict)!.quest]!.id).toBe('boathouse');
+      expect(QUESTS[deserialize(oldSave('townhall_3', 60, 'watermill'), strict)!.quest]!.id).toBe('watermill');
+    }
   });
 
   it('goes on to the city goal if it had finished every goal', () => {

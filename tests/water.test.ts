@@ -1,14 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
   BOAT_HAPPINESS, BUILDINGS, DAY_SECONDS, FISH, FISH_CYCLE, FISH_ORDER, FISH_REACH, FISH_STAY, GOODS, LANTERN_HAPPINESS,
-  LANTERN_LEVEL, MAP_W, SWIM_HAPPINESS, type DayPhase, type WeatherKind,
+  ERAS, LANTERN_LEVEL, MAP_W, SWIM_HAPPINESS, type DayPhase, type WeatherKind,
 } from '../src/sim/defs';
 import { QUESTS, checkQuests } from '../src/sim/quests';
 import { deserialize, serialize } from '../src/sim/save';
 import { fastForward, stepEconomy } from '../src/sim/sim';
 import {
   TOWNHALL_X, TOWNHALL_Y, collectProduce, inBounds, insertBuilding, newGame, placementError, produceReady,
-  produceWaiting, tileIndex, type Building, type GameState,
+  produceWaiting, refreshCapacity, tileIndex, townHall, type Building, type GameState,
 } from '../src/sim/state';
 import {
   activeFish, catchError, catchFish, collectBatch, fishAtPlace, fishKindsCaught, fishNear, fishThatBite, fishingSpot,
@@ -254,6 +254,9 @@ describe('water buildings', () => {
 
   it('stand by the water where they must', () => {
     const state = village();
+    // A town, which has every water building open.
+    townHall(state)!.kind = ERAS[2]!.hall;
+    refreshCapacity(state);
     const hall = { x: TOWNHALL_X, y: TOWNHALL_Y };
     expect(placementError(state, 'duck_house', hall.x + 5, hall.y + 5)).toBe('beside');
     expect(placementError(state, 'boathouse', hall.x + 5, hall.y + 5)).toBe('beside');

@@ -12,7 +12,7 @@ import {
   type BuildingKind, type CropKind, type GoodKind, type Region,
 } from '../sim/defs';
 import { eraNeeds } from '../sim/eras';
-import { QUESTS, currentQuest, regionsOwned } from '../sim/quests';
+import { QUESTS, currentQuest, isEraGoal, regionsOwned } from '../sim/quests';
 import {
   WAGON_H, WAGON_W, anyOrderFillable, buyError, canFill, caravanHere, caravanStop, cartSpot, makes, merchantHere, merchantOffer,
   valueOf,
@@ -57,13 +57,10 @@ export interface GuideContext {
   plot?: number | null;
 }
 
-/** The goals that ask for one building, and which building. */
-const BUILD_GOALS: Record<string, BuildingKind> = {
-  cottage: 'cottage', well: 'well', field: 'field', market: 'market', coop: 'coop', barn: 'barn',
-  windmill: 'windmill', tavern: 'tavern',
-  forager: 'forager_hut', fishing: 'fishing_dock', quarry: 'quarry', caravan: 'caravan_stop', mine: 'mine',
-  duckhouse: 'duck_house', boathouse: 'boathouse', watermill: 'water_mill',
-};
+/** The goals that ask for one building, and which building (`Quest.building`). */
+const BUILD_GOALS: Readonly<Record<string, BuildingKind>> = Object.fromEntries(
+  QUESTS.flatMap((q) => (q.building ? [[q.id, q.building]] : [])),
+);
 
 /** The owned water tile nearest the town hall, for something that must stand by the water; null when none is owned. */
 function waterNearHall(state: GameState): { x: number; y: number } | null {
@@ -406,7 +403,7 @@ export function guideStep(state: GameState, ctx: GuideContext): GuideStep | null
   // Every other goal happens on the map: nothing to point at while a sheet covers it.
   if (ctx.sheet) return null;
 
-  if (ERA_GOALS[id] !== undefined) return eraFlow(state, ctx);
+  if (quest.quest.era !== undefined) return eraFlow(state, ctx);
 
   const kind = BUILD_GOALS[id];
   // A building of the outer regions needs land there first.
@@ -484,15 +481,13 @@ export function goalBlocker(state: GameState): string | null {
   if (!kind) return null;
   const def = BUILDINGS[kind];
   if (state.level < def.level) return `The ${def.name} opens at level ${def.level}`;
+  if (state.era < (def.era ?? 0)) return `The ${def.name} opens in the ${ERAS[def.era!]!.name} era`;
   const short = Math.ceil(def.cost - state.coins);
   if (short > 0) return `The ${def.name} costs ${def.cost} 🪙: ${short} more to go`;
   const stone = (def.stone ?? 0) - state.goods.stone;
   if (stone > 0) return `The ${def.name} needs ${def.stone} 🪨 stone from the quarry: ${stone} more to go`;
   return null;
 }
-
-/** The goals of reaching an era, and the era each asks for. */
-const ERA_GOALS: Record<string, number> = { village: 1, town: 2, market_town: 3, city: 4 };
 
 /**
  * Reaching the next era: the town hall when it can be raised, else the first
@@ -530,7 +525,7 @@ function eraWaiting(state: GameState): string {
 /** What to tell a player who asks about a goal the guide has nothing to point at right now. */
 export function goalWaiting(state: GameState): string {
   const id = currentQuest(state)?.quest.id ?? '';
-  if (ERA_GOALS[id] !== undefined) return eraWaiting(state);
+  if (isEraGoal(state)) return eraWaiting(state);
   if (id.startsWith('harvest') || id === 'plant' || id === 'fields4') {
     if (state.buildings.some((b) => b.crop)) return '🌾 Your crops are growing. Harvest them when they turn golden.';
     return '🌱 Build a field, then plant seeds in it.';

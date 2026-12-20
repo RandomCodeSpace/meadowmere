@@ -9,6 +9,10 @@ export interface Quest {
   id: string;
   text: string;
   reward: number;
+  /** The building the goal asks for, when it asks for one built. */
+  building?: BuildingKind;
+  /** For a goal of reaching an era: which (see `eraGoal`). */
+  era?: number;
   /** [current, target] */
   progress(state: GameState): [number, number];
 }
@@ -57,23 +61,23 @@ function growing(state: GameState): number {
 function eraGoal(id: string, era: number, reward: number): Quest {
   const def = ERAS[era]!;
   return {
-    id, reward, text: `Become a ${def.name}: raise the ${BUILDINGS[def.hall].name}`,
+    id, reward, era, text: `Become a ${def.name}: raise the ${BUILDINGS[def.hall].name}`,
     progress: (s) => [Math.min(s.era, era), era],
   };
 }
 
 export const QUESTS: Quest[] = [
-  { id: 'cottage', text: 'Build a cottage', reward: 40, progress: (s) => [Math.min(homes(s), 1), 1] },
-  { id: 'well', text: 'Dig a well near the cottage', reward: 40, progress: (s) => [count(s, 'well'), 1] },
-  { id: 'field', text: 'Lay out a field', reward: 30, progress: (s) => [count(s, 'field'), 1] },
+  { id: 'cottage', building: 'cottage', text: 'Build a cottage', reward: 40, progress: (s) => [Math.min(homes(s), 1), 1] },
+  { id: 'well', building: 'well', text: 'Dig a well near the cottage', reward: 40, progress: (s) => [count(s, 'well'), 1] },
+  { id: 'field', building: 'field', text: 'Lay out a field', reward: 30, progress: (s) => [count(s, 'field'), 1] },
   { id: 'plant', text: 'Plant wheat in the field', reward: 20, progress: (s) => [Math.min(s.stats.planted, 1), 1] },
   { id: 'harvest1', text: 'Harvest your first crop', reward: 50, progress: (s) => [Math.min(s.stats.harvested, 1), 1] },
   { id: 'pop4', text: 'Welcome 4 villagers', reward: 80, progress: (s) => [Math.min(s.population, 4), 4] },
   { id: 'harvest10', text: 'Harvest 10 crops', reward: 80, progress: (s) => [Math.min(s.stats.harvested, 10), 10] },
   { id: 'order1', text: 'Fill your first order', reward: 60, progress: (s) => [Math.min(s.stats.filled, 1), 1] },
   { id: 'pop8', text: 'Grow to 8 villagers', reward: 120, progress: (s) => [Math.min(s.population, 8), 8] },
-  { id: 'market', text: 'Open a market', reward: 150, progress: (s) => [count(s, 'market'), 1] },
-  { id: 'coop', text: 'Build a chicken coop', reward: 120, progress: (s) => [count(s, 'coop'), 1] },
+  { id: 'market', building: 'market', text: 'Open a market', reward: 150, progress: (s) => [count(s, 'market'), 1] },
+  { id: 'coop', building: 'coop', text: 'Build a chicken coop', reward: 120, progress: (s) => [count(s, 'coop'), 1] },
   { id: 'fields4', text: 'Have 4 fields growing', reward: 120, progress: (s) => [Math.min(growing(s), 4), 4] },
   { id: 'collect5', text: 'Collect from your animals 5 times', reward: 150, progress: (s) => [Math.min(s.stats.collected, 5), 5] },
   { id: 'land1', text: 'Buy a plot of wild land', reward: 150, progress: (s) => [Math.min(plotsBought(s), 1), 1] },
@@ -81,20 +85,19 @@ export const QUESTS: Quest[] = [
     id: 'happy80', text: 'Reach 80% happiness with 12 villagers', reward: 300,
     progress: (s) => [s.population >= 12 ? Math.min(Math.round(s.happiness), 80) : 0, 80],
   },
-  { id: 'barn', text: 'Build a barn', reward: 200, progress: (s) => [count(s, 'barn'), 1] },
+  { id: 'barn', building: 'barn', text: 'Build a barn', reward: 200, progress: (s) => [count(s, 'barn'), 1] },
   // Life on the water, introduced a little at a time.
   { id: 'fish1', text: 'Catch a fish from a jetty', reward: 120, progress: (s) => [Math.min(s.waterside.caught, 1), 1] },
   { id: 'orders10', text: 'Fill 10 orders', reward: 250, progress: (s) => [Math.min(s.stats.filled, 10), 10] },
   { id: 'upgrade', text: 'Upgrade a cottage', reward: 250, progress: (s) => [Math.min(s.stats.upgraded, 1), 1] },
   eraGoal('village', 1, 400),
   { id: 'pop24', text: 'Grow to 24 villagers', reward: 350, progress: (s) => [Math.min(s.population, 24), 24] },
-  { id: 'windmill', text: 'Build a windmill', reward: 300, progress: (s) => [count(s, 'windmill'), 1] },
-  { id: 'duckhouse', text: 'Build a duck house by the water', reward: 200, progress: (s) => [count(s, 'duck_house'), 1] },
+  { id: 'windmill', building: 'windmill', text: 'Build a windmill', reward: 300, progress: (s) => [count(s, 'windmill'), 1] },
+  { id: 'duckhouse', building: 'duck_house', text: 'Build a duck house by the water', reward: 200, progress: (s) => [count(s, 'duck_house'), 1] },
   { id: 'harvest60', text: 'Harvest 60 crops', reward: 400, progress: (s) => [Math.min(s.stats.harvested, 60), 60] },
   { id: 'land8', text: 'Own 8 plots of land', reward: 500, progress: (s) => [Math.min(plotsOwned(s), 8), 8] },
-  { id: 'tavern', text: 'Open a tavern', reward: 400, progress: (s) => [count(s, 'tavern'), 1] },
+  { id: 'tavern', building: 'tavern', text: 'Open a tavern', reward: 400, progress: (s) => [count(s, 'tavern'), 1] },
   { id: 'fishbook4', text: 'Catch 4 kinds of fish for the fish book', reward: 400, progress: (s) => [Math.min(fishKindsCaught(s), 4), 4] },
-  { id: 'boathouse', text: 'Build a boathouse by the water', reward: 450, progress: (s) => [count(s, 'boathouse'), 1] },
   { id: 'lanterns', text: 'Float lanterns on a lantern night', reward: 350, progress: (s) => [Math.min(s.waterside.lanternNights, 1), 1] },
   {
     id: 'happy90', text: 'Reach 90% happiness with 40 villagers', reward: 1000,
@@ -102,15 +105,17 @@ export const QUESTS: Quest[] = [
   },
   // The outer regions, one after another, in the order they unlock.
   { id: 'wilds', text: 'Buy land in the outer wilds', reward: 800, progress: (s) => [Math.min(regionsOwned(s).size, 1), 1] },
-  { id: 'forager', text: `Build a forager's hut in the ${REGION_INFO.forest.name}`, reward: 500, progress: (s) => [Math.min(owned(s, 'forager_hut'), 1), 1] },
-  { id: 'fishing', text: `Build a fishing dock on the ${REGION_INFO.river.name}`, reward: 700, progress: (s) => [Math.min(owned(s, 'fishing_dock'), 1), 1] },
-  { id: 'watermill', text: `Build a water mill on the ${REGION_INFO.river.name}`, reward: 900, progress: (s) => [Math.min(owned(s, 'water_mill'), 1), 1] },
+  { id: 'forager', building: 'forager_hut', text: `Build a forager's hut in the ${REGION_INFO.forest.name}`, reward: 500, progress: (s) => [Math.min(owned(s, 'forager_hut'), 1), 1] },
+  { id: 'fishing', building: 'fishing_dock', text: `Build a fishing dock on the ${REGION_INFO.river.name}`, reward: 700, progress: (s) => [Math.min(owned(s, 'fishing_dock'), 1), 1] },
   eraGoal('town', 2, 800),
-  { id: 'quarry', text: `Open a quarry in the ${REGION_INFO.hills.name}`, reward: 900, progress: (s) => [Math.min(owned(s, 'quarry'), 1), 1] },
+  // Bigger works on the water, which open with the town.
+  { id: 'boathouse', building: 'boathouse', text: 'Build a boathouse by the water', reward: 450, progress: (s) => [count(s, 'boathouse'), 1] },
+  { id: 'watermill', building: 'water_mill', text: `Build a water mill on the ${REGION_INFO.river.name}`, reward: 900, progress: (s) => [Math.min(owned(s, 'water_mill'), 1), 1] },
+  { id: 'quarry', building: 'quarry', text: `Open a quarry in the ${REGION_INFO.hills.name}`, reward: 900, progress: (s) => [Math.min(owned(s, 'quarry'), 1), 1] },
   eraGoal('market_town', 3, 1500),
-  { id: 'caravan', text: `Build a caravan stop on the ${REGION_INFO.road.name}`, reward: 1000, progress: (s) => [Math.min(owned(s, 'caravan_stop'), 1), 1] },
+  { id: 'caravan', building: 'caravan_stop', text: `Build a caravan stop on the ${REGION_INFO.road.name}`, reward: 1000, progress: (s) => [Math.min(owned(s, 'caravan_stop'), 1), 1] },
   { id: 'caravan1', text: "Fill a caravan's order", reward: 800, progress: (s) => [Math.min(s.stats.caravans, 1), 1] },
-  { id: 'mine', text: 'Dig a mine in the hills', reward: 1500, progress: (s) => [Math.min(owned(s, 'mine'), 1), 1] },
+  { id: 'mine', building: 'mine', text: 'Dig a mine in the hills', reward: 1500, progress: (s) => [Math.min(owned(s, 'mine'), 1), 1] },
   { id: 'regions4', text: 'Own land in all four regions', reward: 2500, progress: (s) => [regionsOwned(s).size, 4] },
   // Last, because the merchant comes only every hour or two: it never holds up another goal.
   { id: 'merchant', text: 'Trade with the travelling merchant', reward: 300, progress: (s) => [Math.min(s.stats.traded, 1), 1] },
@@ -120,8 +125,7 @@ export const QUESTS: Quest[] = [
 
 /** True while the goal being worked on is reaching the next era. */
 export function isEraGoal(state: GameState): boolean {
-  const id = QUESTS[state.quest]?.id;
-  return id === 'village' || id === 'town' || id === 'market_town' || id === 'city';
+  return QUESTS[state.quest]?.era !== undefined;
 }
 
 /** What a save stores for the goal the player is working on. */
@@ -190,6 +194,26 @@ export function questFromSave(
   const goal = known[Math.floor(position)];
   if (goal !== undefined) return Math.max(0, indexOf(goal));
   return afterFinished(known);
+}
+
+/**
+ * Goals that came before the Town goal until their buildings opened only in a
+ * town, and where a village saved on one of them then goes on from: the goal
+ * after the last one it had finished, in today's order. The boathouse goal came
+ * after the fish book (the lantern goal is next today); the water mill goal
+ * after the fishing dock (the Town goal is next).
+ */
+const MOVED_PAST_TOWN: Readonly<Record<string, string>> = { boathouse: 'lanterns', watermill: 'town' };
+
+/**
+ * Where a loaded village in `era` goes on from, given the goal its save named.
+ * Today a village reaches those goals only once it is a town; a village on one
+ * of them that is not a town yet was saved when they came earlier.
+ */
+export function questInEra(quest: number, era: number): number {
+  const moved = MOVED_PAST_TOWN[QUESTS[quest]?.id ?? ''];
+  if (moved === undefined || era >= QUESTS.find((q) => q.id === 'town')!.era!) return quest;
+  return QUESTS.findIndex((q) => q.id === moved);
 }
 
 export function currentQuest(state: GameState): { quest: Quest; current: number; target: number } | null {
