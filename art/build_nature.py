@@ -507,9 +507,9 @@ def sprout():
     rng = random.Random(11)
     for x, y in rows(7, rng):
         a = rng.uniform(-.1, 1.58) + rng.choice((0, math.pi))
-        h = rng.uniform(.098, .12)
-        parts.append(leaf((x, y, .07), a, .099, h, .082, "sprout"))
-        parts.append(leaf((x, y, .07), a+3, .095, h*.825, .078, "wheat_green"))
+        h = rng.uniform(.132, .177)
+        parts.append(leaf((x, y, .07), a, .131, h, .116, "sprout"))
+        parts.append(leaf((x, y, .07), a+3, .115, h*.825, .093, "wheat_green"))
     return parts
 
 
@@ -520,7 +520,7 @@ def wheat_mid():
         a = rng.uniform(0, tau)
         for i in range(5):
             color = "corn_leaf" if i%2 else rng.choice(("wheat_green", "#BECB50"))
-            reach, h = (.144, .218) if i%2 else (.097, .294)
+            reach, h = (.157, .286) if i%2 else (.107, .364)
             parts.append(leaf((x, y, .07), a+tau*i/5, reach,
                               h+rng.uniform(-.032, .032), .089, color))
     return parts
@@ -531,9 +531,9 @@ def wheat_ripe():
     rng = random.Random(73)
     for x, y in rows(8, rng):
         for side in (-1, 1):
-            h = rng.uniform(.44, .54)
+            h = rng.uniform(.49, .711)
             verts, faces = [], []
-            for k, (z, r) in enumerate([(0, .05), (h-.215, .028), (h-.16, .084),
+            for k, (z, r) in enumerate([(0, .05), (h-.215, .028), (h-.16, .096),
                                         (h-.064, .074)]):
                 for i in range(3):
                     a = tau*i/3 + y
@@ -544,7 +544,7 @@ def wheat_ripe():
             verts.append((side*.085+.04, side*h*.105, h))
             faces.extend([(9, 10, 12), (10, 11, 12), (11, 9, 12)])
             ear = c.mesh(verts, faces, "roof_thatch_dark", (x, y, .07))
-            ear.data.materials.append(c.mat(rng.choice(("#FFB531", "gold", "#FFDD62"))))
+            ear.data.materials.append(c.mat(rng.choice(("#FF9B21", "#FFCE36", "#FFEC75"))))
             for p in list(ear.data.polygons)[3:]:
                 p.material_index = 1
             ear.data.materials.append(c.mat("#FFE793"))
@@ -575,21 +575,21 @@ def carrot_ripe():
     rng = random.Random(63)
     for x, y in rows(6, rng):
         a = rng.uniform(0, tau)
-        verts = [(0, 0, .192)]
+        verts = [(0, 0, .245)]
         faces = []
         for i in range(5):
             u = a+tau*i/5
             verts.extend([(.047*cos(u), .047*sin(u), .07),
-                          (.106*cos(u), .106*sin(u), .151)])
+                          (.126*cos(u), .126*sin(u), .203)])
             j, m = i*2+1, (i+1)%5*2+1
             faces.extend([(j, m, m+1, j+1), (j+1, m+1, 0)])
-        parts.append(c.mesh(verts, faces, "carrot", (x, y, 0)))
+        parts.append(facets(c.mesh(verts, faces, "#F46819", (x, y, 0)), "#FFB338", 2))
         for i in range(3):
             angle = a+i*tau/3
             h = rng.uniform(.154, .195)
-            parts.append(leaf((x, y, .17), angle, .12, h, .063, "carrot_leaf"))
+            parts.append(leaf((x, y, .212), angle, .133, h, .092, "carrot_leaf"))
             if i < 2:
-                base = (x+.055*cos(angle), y+.055*sin(angle), .17+h*.6)
+                base = (x+.055*cos(angle), y+.055*sin(angle), .212+h*.6)
                 parts.append(leaf(base, angle+1, .092, .06, .059, "leaf_light"))
     return parts
 
@@ -613,16 +613,16 @@ def corn_ripe():
     parts = []
     rng = random.Random(95)
     for x, y in rows(4, rng):
-        h = rng.uniform(.62, .7)
+        h = rng.uniform(.67, .854)
         parts.append(c.cone(.044, .018, h, (x, y, .07+h/2), "leaf_dark", 4))
         a = rng.uniform(.2, 1.3)
         for i in range(6):
             parts.append(leaf((x, y, .18+i*.077), 1.98 if i==4 else a+i*3.05,
                               .24-.012*i, .111,
                               .115, "corn_leaf" if i<4 else "sprout", arch=.069))
-        cob = c.sphere(.076, (x+.08, y-.023, h-.106), "corn", 1, (1, 1, 2.02))
+        cob = c.sphere(.098, (x+.102, y-.051, h-.116), "#FFB422", 1, (1, 1, 1.91))
         cob.rotation_euler = (.14, rng.uniform(.42, .59), 0)
-        parts.append(cob)
+        parts.append(facets(cob, "#FFE453", 3))
         for i in range(3):
             parts.append(leaf((x, y, h+.051), .73+i*math.pi, .079 if i<2 else .01,
                               .089 if i<2 else .135, .042, "roof_thatch"))

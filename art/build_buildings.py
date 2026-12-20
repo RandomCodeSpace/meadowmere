@@ -79,22 +79,23 @@ def window(x, y, z, w=.32, h=.32, side=False, shutters=None, flowers=False):
     def board(a, b, t, u, d, v, col):
         box((t,a,b) if side else (a,t,b),pos(u,d,v),col)
 
-    board(w+.024,h+.024,.05,0,.012,0,dark)
-    board(w-.06,h-.06,.025,0,.041,0,"glass")
-    board(.034,h-.04,.025,0,.056,0,dark)
-    board(w-.04,.034,.026,0,.058,.012,dark)
-    board(w+.096,.065,.141,0,.054,-h/2,light)
+    # Sunlit panes, deep casings and a pale projecting stone sill.
+    board(w+.048,h+.044,.064,0,.018,0,"#53372A")
+    board(w-.025,h-.025,.033,0,.054,0,"#FFC35B" if side else "#FFDE86")
+    board(.037,h-.024,.034,0,.075,0,"#935131")
+    board(w-.021,.041,.036,0,.079,.019,"#935131")
+    board(w+.127,.083,.182,0,.079,-h/2,"#FFEBBA")
     if shutters:
         for s in (-1,1):
-            board(w*.32,h,.045,s*w*.69,.015,0,shutters)
+            board(w*.37,h+.044,.073,s*w*.76,.031,0,"#1E8880" if shutters=="pine_light" else shutters)
             for v in (-.32,.32):
-                board(w*.34,.03,.024,s*w*.69,.045,h*v,"pine")
+                board(w*.37,.044,.032,s*w*.76,.075,h*v,"#174E49")
     if flowers:
-        board(w+.06,.10,.13,0,.094,-h/2-.03,"brick")
-        board(w+.082,.035,.15,0,.094,-h/2+.011,"roof_orange")
-        ball(.082,pos(0,.107,-h/2+.045),"leaf",scale=(w*6,1,.77))
+        board(w+.104,.127,.173,0,.138,-h/2-.034,"#B34B34")
+        board(w+.129,.048,.187,0,.138,-h/2+.013,"#EF9342")
+        ball(.097,pos(0,.149,-h/2+.046),"leaf_dark",scale=(w*6,1,.77))
         for i,col in enumerate(("flower_pink","flower_yellow","flower_red")):
-            ball(.056,pos((i-1)*w*.358,.129,-h/2+.093+.026*(i%2)),col)
+            ball(.078,pos((i-1)*w*.408,.184,-h/2+.103+.044*(i%2)),col)
 
 
 def barrel(x,y,r=.13,z=0):
@@ -115,7 +116,7 @@ def tiles(x,y,z,span,depth,rise,rows,cols,colors):
     length = math.hypot(span,rise)
     for s in (-1,1):
         rot = (0,s*angle,0)
-        box((length,depth,.148),(x+s*span/2,y,z+rise/2),dark,rot)
+        box((length+.064,depth+.053,.158),(x+s*span/2,y,z+rise/2),"#D9954D",rot)
         box((length*.24,depth-.01,.057),(x+s*span*.12,y,z+rise*.88+.065),colors[0],rot)
         for i in range(rows):
             f = (i+.5)/rows
@@ -125,7 +126,7 @@ def tiles(x,y,z,span,depth,rise,rows,cols,colors):
                 size = depth/cols if s>0 else depth
                 tint = colors[(i*3+j*7+i*j)%len(colors)]
                 # Expose only the top, downhill lip and outer ends of each shingle.
-                u, v = length/rows/2+.021, size/2-.002
+                u, v = length/rows/2+.026, size/2-.007
                 verts = [(dx,dy,dz) for dz in (-.038,.038)
                          for dx,dy in ((-u,-v),(u,-v),(u,v),(-u,v))]
                 faces = [(4,5,6,7), (1,2,6,5) if s>0 else (3,0,4,7)]
@@ -136,6 +137,8 @@ def tiles(x,y,z,span,depth,rise,rows,cols,colors):
                 if j == cols-1 or s<0:
                     faces.append((2,3,7,6))
                 tile = c.mesh(verts,faces,tint,(a,y-depth/2+size*(j+.5),b))
+                tile.data.materials.append(c.mat(dark))
+                tile.data.polygons[1].material_index = 1
                 tile.rotation_euler.y = s*math.radians(angle-5)
     cyl(.097,depth+.05,(x,y,z+rise+.061),colors[0],8,(90,0,0))
 
@@ -147,7 +150,7 @@ def chimney(x,y,base,top):
 
 
 def cottage():
-    box((1.55,1.44,.17),(0,0,.085),stone)
+    box((1.56,1.445,.211),(0,0,.106),slate)
     box((1.5,1.4,.69),(0,0,.5),"plaster")
     c.gable_roof(1.5,1.4,.62,(0,0,.845),"plaster","y")
     for x in (-.72,.72,-.045):
@@ -162,21 +165,27 @@ def cottage():
             box((.072,.023,.49),(-.38+i*.09,-.765,.347),light if i==0 else "#BC8148")
     for i in range(2):
         box((.55-i*.06,.28-i*.11,.06),(-.38,-.846+i*.054,.03+.06*i),pale)
+    # A little teal shingle hood over the front step.
+    for i in (-1,0,1):
+        box((.21,.315,.074),(-.38+i*.207,-.843,.801),"#248980" if i else "#37A597",(19,0,0))
+    box((.655,.071,.078),(-.38,-.989,.745),"#FFDC98")
+    for x in (-.641,-.119):
+        beam((x,-.733,.53),(x,-.943,.737),.052,dark)
     window(.335,-.7,.515,shutters="pine_light",flowers=True)
     for y in (-.335,.335):
         window(.75,y,.486,side=True,shutters="pine_light",flowers=True)
     cyl(.135,.052,(0,-.723,1.07),dark,12,(90,0,0))
-    cyl(.096,.025,(0,-.758,1.07),"glass",12,(90,0,0))
+    cyl(.096,.025,(0,-.758,1.07),"#FFCF55",12,(90,0,0))
     for w,h in ((.196,.026),(.026,.196)):
         box((w,.032,h),(0,-.774,1.07),dark)
     for s in (-1,1):
         beam((s*.23,-.707,.85),(s*.49,-.707,1.063),.056,dark)
-    tiles(0,0,.79,.91,1.71,.731,5,7,["roof_red","#D96643","#CC5635","#C94F30"])
+    tiles(0,0,.79,.91,1.71,.731,5,7,["#A5352A","#F27C45","#CB4730","#E35C35"])
     chimney(.36,.39,1.11,1.675)
     for i in range(5):
-        box((.242,.04,.114),(.32*i-.64,-.721,.082),pale if i%2 else slate)
+        box((.297,.102,.169),(.32*i-.64,-.735,.104),"#EBD8B4" if i%2 else "#AB9980")
     for i in range(5):
-        box((.04,.245,.114),(.773,.286*i-.572,.08),pale if i%2 else slate)
+        box((.108,.263,.169),(.778,.286*i-.572,.104),"#EBD8B4" if i%2 else "#AB9980")
     for k in range(3):
         box((.088,.032,.044),(.306+.082*(k%2),.267,1.35+k*.096),"roof_orange")
         box((.032,.095,.044),(.478,.35+.08*(k%2),1.34+k*.096),"roof_red_dark")
@@ -565,9 +574,9 @@ def windmill():
         cone(r1,r2,h,(0,.1,z+h/2),color,8,(0,0,22.5))
 
     tier(.675,.654,0,.13,slate)
-    tier(.642,.593,.13,.334,stone)
+    tier(.642,.593,.13,.334,"#796354")
     tier(.601,.431,.464,1.246,"plaster")
-    tier(.622,.612,.407,.093,light)
+    tier(.635,.625,.407,.106,"#AD4127")
     tier(.475,.47,1.604,.106,dark)
     tier(.564,.564,1.651,.068,light)
     tier(.493,.486,1.71,.291,wood)
@@ -609,12 +618,16 @@ def windmill():
             a = i*math.pi/4
             r = .583-.022*j
             t = (-1)**(i+j)*.093
-            box((.238,.048,.115),(r*math.sin(a)+t*math.cos(a),.1-r*math.cos(a)+t*math.sin(a),
-                                   .201+j*.139),pale if i%2 else slate,(0,0,i*45))
-    for x,y in ((.589,-.389),(.741,-.166)):
-        ball(.143,(x,y,.161),"plaster_warm",2,(.89,.89,1.12))
-        cone(.045,.08,.076,(x,y,.314),"roof_thatch",8)
-        cyl(.071,.033,(x,y,.292),dark,8)
+            box((.309,.112,.126),(r*math.sin(a)+t*math.cos(a),.1-r*math.cos(a)+t*math.sin(a),
+                                   .201+j*.139),"#EFDCBB" if (i+j)%2 else "#C1AC89",(0,0,i*45))
+    # A striped cap over the doorway, below the sails' sweep.
+    for i in range(-2,3):
+        box((.143,.223,.057),(.143*i,-.541,.774),"#CA4330" if i%2 else "cloth_white",(18,0,0))
+    for x,y in ((.664,-.418),(.867,-.116)):
+        ball(.194,(x,y,.217),"#FFE6AE",2,(.91,.91,1.12))
+        cone(.063,.108,.108,(x,y,.438),"roof_thatch",8)
+        cyl(.087,.05,(x,y,.397),dark,8)
+        cyl(.18,.067,(x,y,.205),"#347B86",8)
     with moving("door", (-.1725,-.591,.062), UP):
         for i in (-1,0,1):
             box((.068,.023,.435),(.085*i,-.589,.284),"#BB8546")
@@ -634,8 +647,8 @@ def blades():
             box((.027,.036,.702),(x,0,.655),wood)
         for j in range(6):
             box((.291,.034,.029),(.126,-.013,.318+j*.134),light)
-        for a,b,col in ((.324,.839,white),(.839,.914,"cloth_red"),(.914,.984,white)):
-            box((.166,.022,b-a),(.174,-.037,(a+b)/2),col)
+        for a,b,col in ((.324,.74,white),(.74,.889,"#CC3929"),(.889,.984,white)):
+            box((.212,.022,b-a),(.153,-.037,(a+b)/2),col)
         for obj in set(parts())-start:
             angle = math.radians(i*90+32)
             x,y,z = obj.location
@@ -1003,7 +1016,7 @@ def upgraded_home(grand):
     cyl(.104,.031,(0,-.776,z+.231),"glass",8,(90,0,0))
     for w,h in ((.207,.028),(.028,.207)):
         box((w,.032,h),(0,-.791,z+.231),trim)
-    tiles(0,0,z-.038,.93,1.768,.747,5,8,["roof_red","#DB6845","#CA5037","#B94933"])
+    tiles(0,0,z-.038,.93,1.768,.747,5,8,["#AC352D","#ED7949","#DD5234","#BA392F"])
     chimney(.247 if grand else .387,.44,z+.254,z+.879)
     if grand:
         # Cross-gabled dormer facing the camera's right.
@@ -1383,6 +1396,10 @@ def bakery(upgraded=False):
         for j in (-1,0,1):
             box((.125,.026,.021),(x,-.827+.075*j,.52-.017*abs(j)),"plaster_warm",(0,0,21))
         ball(.088,(x,-.619,.543),"#FFC764")
+    if not upgraded:
+        for i in range(3):
+            box((.256,.05,.188),(-.049+i*.312,-.956,.212),"#338078")
+            box((.116,.054,.116),(-.049+i*.312,-.989,.212),gold,(0,45,0))
     # A loaf on a painted oval above the awning.
     box((.362,.132,.13),(0,-.47,1.287+lift),dark)
     with moving("sign", (0,-.521,1.6+lift), ACROSS):
@@ -1406,10 +1423,10 @@ def bakery(upgraded=False):
     barrel(-.767,-.803,.171)
     if not upgraded:
         # Flour sack with a gathered neck and a blue mill stripe.
-        ball(.169,(.926,-.61,.198),"plaster",1,(.86,.89,1.17))
+        ball(.178,(.926,-.61,.209),"plaster",1,(.86,.89,1.17))
         cone(.043,.081,.092,(.926,-.61,.39),"roof_thatch",7)
         cyl(.057,.036,(.926,-.61,.352),dark,7)
-        box((.065,.028,.176),(.926,-.739,.191),"cloth_blue")
+        cyl(.161,.071,(.926,-.61,.212),"cloth_blue",8)
 
 
 generate("bakery",bakery,2,2500)
@@ -1463,6 +1480,13 @@ def workshop(upgraded=False):
     box((1.026,.137,.101),(.132,-.718,.411),wood)
     for i in range(2):
         box((1.194,.147,.052),(.135+i*.104,-.718,.489+i*.054),light if i else "plaster_warm",(0,0,6-i*11))
+    # A painted caddy of long-handled chisels beside the trestle.
+    box((.255,.231,.287),(-.526,-.867,.144),"#277771")
+    box((.277,.248,.06),(-.526,-.867,.279),light)
+    for i in (-1,0,1):
+        x = -.526+i*.086
+        box((.048,.05,.278),(x,-.867,.42),"metal_dark",(0,i*12,0))
+        box((.076,.072,.144),(x+i*.039,-.867,.57+.057*(i==0)),"roof_red" if i else gold,(0,i*12,0))
     box((.117,.386,.086),(.457,-.731,.602),"metal",(-8,0,-19))
     box((.166,.122,.105),(.504,-.875,.633),"roof_red_dark",(0,0,-19))
     # Carpenter's mallet on the sawhorse.

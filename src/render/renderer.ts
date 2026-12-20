@@ -13,9 +13,9 @@ import {
   cropStage, hash2, inBounds, landLevel, landPrice, plotBordersOwned, plotRect, plotsBought, produceReady, smoothNoise, tileIndex,
   type Building, type Citizen, type GameState,
 } from '../sim/state';
-import { citizenBody, citizenHead, homeTrades, isChild, modelFor, wearsJobHead } from '../sim/variants';
+import { animalModel, petOf, citizenBody, citizenHead, homeTrades, isChild, modelFor, wearsJobHead } from '../sim/variants';
 import { WAGON_H, WAGON_W, anyOrderFillable, cartSpot, merchantHere, onWagon } from '../sim/trade';
-import { Herd } from './animals';
+import { Herd, type WalkerPose } from './animals';
 import { boundaryLook } from './boundaries';
 import { MAX_PARTICLES, Particles, Water } from './effects';
 import { Critters, POND_Y, petYards, pondDecor, type Spot } from './life';
@@ -185,6 +185,15 @@ export interface Quality {
   shadows: boolean;
   /** Upper limit on device pixel ratio (3 = full iPhone sharpness). */
   maxPixelRatio: number;
+}
+
+interface PartMotion extends WalkerPose {
+  start: number;
+  pool?: ModelPool;
+  leaf: THREE.Mesh;
+  axis: THREE.Vector3;
+  kind: 'swing' | 'shake' | 'spin';
+  angle: number;
 }
 
 interface Drawn {
@@ -477,6 +486,7 @@ export class GameRenderer {
   private fields: Building[] = [];
   private homes: Building[] = [];
   private animated: ModelPool[] = [];
+  private motion: PartMotion | null = null;
   /** Buildings with animals in them. */
   private pens: Building[] = [];
   private herd: Herd;
@@ -801,27 +811,100 @@ export class GameRenderer {
   private pool(key: string): ModelPool {
     let pool = this.pools.get(key);
     if (!pool) {
-      const canopy = key.endsWith('__canopy');
+      const partOnly = key.includes('__');
       const sails = key.endsWith('__sails');
       const lighten = LIGHTENED.has(key);
       const screen = lighten ? this.models.screen(key) : this.models.get(key);
       pool = new ModelPool(this.scene, {
         near: screen,
+        chunk: this.models.still.get(key),
+        chunksOnly: partOnly,
         // Zoomed far out: the artist's distance model where there is one, else a coarser copy made in code.
         far: lighten ? this.models.handFar(key) ?? this.models.far(key) : screen,
-        shadow: key === 'field' || sails || key === LILY ? null : this.models.get(key),
-        material: canopy || key === 'bush' ? this.swaying : this.material,
+        shadow: key === 'field' || partOnly || key === LILY ? null : this.models.get(key),
+        material: key.startsWith('tree_') || key === 'bush' ? this.swaying : this.material,
         spins: sails,
       });
       pool.setDetail(this.detail);
       this.pools.set(key, pool);
-      const parts = this.models.parts.get(key);
-      if (parts) {
-        for (const part of parts) pool.attach(part, this.pool(part.key));
-        if (parts.some((p) => p.key.endsWith('__sails') || p.key.includes('__flag'))) this.animated.push(pool);
+      if (this.models.still.has(key)) {
+        for (const part of this.models.parts.get(key)!) {
+          if (part.idle) pool.attach(part, this.pool(part.key));
+        }
+        this.animated.push(pool);
       }
     }
     return pool;
+  }
+
+  /**
+   * Play one short reaction at a time. Use the manifest suffix (e.g. door_left or canopy).
+   * For a head use the pen id and animal index, or the pet's home id. The wagon uses -1.
+   * A duck uses its pond wanderer id and duck_head, since those ids overlap building ids.
+   */
+  animatePart(id: number, name: string, kind: PartMotion['kind'] = 'swing', index = 0): boolean {
+    if (this.detail !== Detail.Chunks) return false;
+    const b = this.lastState?.byId.get(id);
+    let key = id === CART_ID ? MERCHANT_WAGON : this.drawn.get(id)?.key;
+    const walker = (name === 'head' && id !== CART_ID) || name === 'duck_head';
+    if (name === 'duck_head') {
+      key = 'duck';
+      name = 'head';
+    } else if (walker && b) {
+      const pen = BUILDINGS[b.kind].produce;
+      key = pen && index >= 0 && index < pen.count ? animalModel(pen.animal, id, index) : petOf(b) ?? undefined;
+    }
+    if (!key) return false;
+    const parts = this.models.parts.get(key);
+    const target = parts?.find((p) => p.key === `${key}__${name}`);
+    if (!parts || !target) return false;
+    const pool = walker ? undefined : this.pool(target.idle ? target.key : key);
+    if (pool && !pool.has(id)) return false;
+    this.endPartMotion();
+    // The idle parts already have their own draws. Leave those running while a door swings.
+    const mesh = new THREE.Group();
+    mesh.matrixAutoUpdate = false;
+    mesh.visible = false;
+    const leaf = new THREE.Mesh(this.models.get(target.key), this.material);
+    mesh.add(leaf);
+    if (!target.idle) {
+      mesh.add(new THREE.Mesh(this.models.bases.get(key)!, this.material));
+      for (const part of parts) {
+        if (part.idle) continue;
+        const child = part === target ? leaf : new THREE.Mesh(this.models.get(part.key), this.material);
+        child.position.setFromMatrixPosition(part.rest);
+        if (child !== leaf) mesh.add(child);
+      }
+    }
+    for (const child of mesh.children) child.receiveShadow = true;
+    this.scene.add(mesh);
+    const angle = name === 'door_right' ? 1 : name.startsWith('door') || name === 'gate' ? -1 : -0.34;
+    this.motion = { id, key, index, start: this.clock, mesh, pool, leaf, kind, angle, axis: target.axis };
+    return true;
+  }
+
+  private endPartMotion(): void {
+    const m = this.motion;
+    if (!m) return;
+    m.pool?.replaceChunk(m.id, null);
+    this.scene.remove(m.mesh);
+    this.motion = null;
+  }
+
+  private updatePartMotion(): WalkerPose | undefined {
+    const m = this.motion;
+    if (!m) return;
+    const t = (this.clock - m.start) / 0.8;
+    if (t >= 1 || this.detail !== Detail.Chunks || (m.pool && !m.pool.has(m.id))) {
+      this.endPartMotion();
+      return;
+    }
+    const angle = m.kind === 'spin' ? Math.PI * 2 * t :
+      m.kind === 'shake' ? 0.16 * Math.sin(t * 6 * Math.PI) * (1 - t) : m.angle * Math.sin(t * Math.PI);
+    m.leaf.quaternion.setFromAxisAngle(m.axis, angle);
+    m.mesh.visible = !!m.pool;
+    if (!m.pool) return m;
+    m.pool.replaceChunk(m.id, m.mesh);
   }
 
   /** Picks how every model is drawn (see `Detail`) by how far the camera is zoomed out. */
@@ -903,6 +986,7 @@ export class GameRenderer {
   private syncBuildings(state: GameState): void {
     if (state !== this.lastState) {
       // A different village was loaded: start from nothing.
+      this.endPartMotion();
       for (const pool of this.pools.values()) pool.clear();
       this.drawn.clear();
       // The signposts' key (rev and plots bought) can repeat in another village.
@@ -1405,17 +1489,7 @@ export class GameRenderer {
       // A fence or wall shows the piece it would be, joined to the row it is added to.
       const look = this.lastState ? boundaryLook(this.lastState, kind, ghost.x, ghost.y) : null;
       const key = look ? look.main.model : modelFor(kind, ghost.x, ghost.y, this.lastState?.seed ?? 0);
-      if (this.ghostMesh.name !== key) {
-        this.ghostMesh.name = key;
-        this.ghostMesh.geometry = this.models.get(key);
-        this.ghostMesh.clear();
-        for (const part of this.models.parts.get(key) ?? []) {
-          const child = new THREE.Mesh(this.models.get(part.key), this.ghostMaterial);
-          child.position.setFromMatrixPosition(part.rest);
-          child.renderOrder = this.ghostMesh.renderOrder;
-          this.ghostMesh.add(child);
-        }
-      }
+      this.ghostMesh.geometry = this.models.get(key);
       const turns = look ? look.main.turns : this.lastState ? GameRenderer.waterTurns(this.lastState, kind, ghost.x, ghost.y) : 0;
       this.ghostMesh.rotation.y = turns * (Math.PI / 2);
       this.ghostMesh.position.set(x, 0.02, z);
@@ -1538,7 +1612,11 @@ export class GameRenderer {
     this.syncGround(state);
     this.syncCrops(state);
     this.animatePops();
-    for (const pool of this.animated) pool.animate(time);
+    this.updateDetail();
+    if (this.detail === Detail.Chunks) {
+      for (const pool of this.animated) pool.animate(time);
+    }
+    const walker = this.updatePartMotion();
     this.water.update(time);
     // Land just bought: the picture is redrawn once, then its darkness fades.
     this.wild.sync(state.owned, time, true);
@@ -1548,11 +1626,10 @@ export class GameRenderer {
     this.puffSmoke(dt);
     this.particles.update(dt);
     this.visibleCitizens = this.crowd.update(state.citizens, this.trades, alpha, time, dt);
-    this.visibleAnimals = this.herd.update(this.pens, time);
-    this.visibleCritters = this.critters.update(time);
+    this.visibleAnimals = this.herd.update(this.pens, time, walker);
+    this.visibleCritters = this.critters.update(time, walker);
     this.updateIcons(state, time);
     this.updateOverlays(time);
-    this.updateDetail();
     if (this.shadowsDirty && this.quality.shadows) {
       this.renderer.shadowMap.needsUpdate = true;
       this.shadowsDirty = false;

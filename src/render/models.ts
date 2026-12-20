@@ -2,8 +2,9 @@
 // vertex-coloured geometry, so every model can be drawn with a single shared material.
 
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { BUILDINGS } from '../sim/defs';
-import { allModelKeys, decodePack, isGzip } from './pack';
+import { allModelKeys, decodePack, isGzip, type PackedModel } from './pack';
 import { clusterTriangles, visibleTriangleSteps, type ViewSet } from './visible';
 
 /** The pack's bytes, unwrapped from gzip when the server did not already do that. */
@@ -96,10 +97,15 @@ export interface ModelPart {
   key: string;
   axis: THREE.Vector3;
   rest: THREE.Matrix4;
+  idle: boolean;
 }
 
 export class ModelLibrary {
   readonly parts = new Map<string, ModelPart[]>();
+  /** Only used while a single instance is reacting. */
+  readonly bases = new Map<string, THREE.BufferGeometry>();
+  /** Buildings with continuously moving parts omit those triangles in chunk draws. */
+  readonly still = new Map<string, THREE.BufferGeometry>();
   private geometries = new Map<string, THREE.BufferGeometry>();
   /** What the screen draws of each model (see `screen`). */
   private screens = new Map<string, THREE.BufferGeometry>();
@@ -115,7 +121,7 @@ export class ModelLibrary {
 
   /** The hand-made distance model of `key` (`<key>_far`) when the pack has one, else null. */
   handFar(key: string): THREE.BufferGeometry | null {
-    const far = key.includes('__') ? key.replace('__', '_far__') : `${key}_far`;
+    const far = `${key}_far`;
     return this.has(far) ? this.get(far) : null;
   }
 
@@ -214,28 +220,57 @@ export class ModelLibrary {
     };
   }
 
+  /** Reassemble once. Whole-map draws, shadows, ghosts and walking animals all use get(). */
+  assemble(models: PackedModel[]): void {
+    for (const model of models) {
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.BufferAttribute(model.positions, 3));
+      geometry.setAttribute('normal', new THREE.BufferAttribute(model.normals, 3));
+      geometry.setAttribute('color', new THREE.BufferAttribute(model.colors, 3));
+      geometry.computeBoundingBox();
+      geometry.computeBoundingSphere();
+      this.geometries.set(model.name, geometry);
+      if (model.part) {
+        const parent = model.name.split('__')[0]!;
+        const parts = this.parts.get(parent) ?? [];
+        parts.push({
+          key: model.name,
+          idle: /__(sails|flag|banner)/.test(model.name),
+          axis: new THREE.Vector3(...model.part.axis),
+          rest: new THREE.Matrix4().makeTranslation(...model.part.offset),
+        });
+        this.parts.set(parent, parts);
+      }
+    }
+    for (const [key, parts] of this.parts) {
+      const base = this.get(key);
+      this.bases.set(key, base);
+      // Idle parts go last so the chunk draw can share the assembled buffers.
+      parts.sort((a, b) => Number(a.idle) - Number(b.idle));
+      const pieces = [base];
+      let count = base.getAttribute('position').count;
+      for (const part of parts) {
+        const piece = this.get(part.key).clone().applyMatrix4(part.rest);
+        pieces.push(piece);
+        if (!part.idle) count += piece.getAttribute('position').count;
+      }
+      const full = mergeGeometries(pieces)!;
+      full.computeBoundingBox();
+      full.computeBoundingSphere();
+      this.geometries.set(key, full);
+      if (count < full.getAttribute('position').count) {
+        const still = new THREE.BufferGeometry();
+        for (const name of ['position', 'normal', 'color']) still.setAttribute(name, full.getAttribute(name));
+        still.setDrawRange(0, count);
+        this.still.set(key, still);
+      }
+    }
+  }
+
   async load(baseUrl: string, onProgress?: (done: number, total: number) => void): Promise<void> {
     const keys = allModelKeys();
     try {
-      for (const model of decodePack(await fetchPack(`${baseUrl}models.bin`, onProgress))) {
-        const geometry = new THREE.BufferGeometry();
-        geometry.setAttribute('position', new THREE.BufferAttribute(model.positions, 3));
-        geometry.setAttribute('normal', new THREE.BufferAttribute(model.normals, 3));
-        geometry.setAttribute('color', new THREE.BufferAttribute(model.colors, 3));
-        geometry.computeBoundingBox();
-        geometry.computeBoundingSphere();
-        this.geometries.set(model.name, geometry);
-        if (model.part) {
-          const parent = model.name.split('__')[0]!;
-          const parts = this.parts.get(parent) ?? [];
-          parts.push({
-            key: model.name,
-            axis: new THREE.Vector3(...model.part.axis),
-            rest: new THREE.Matrix4().makeTranslation(...model.part.offset),
-          });
-          this.parts.set(parent, parts);
-        }
-      }
+      this.assemble(decodePack(await fetchPack(`${baseUrl}models.bin`, onProgress)));
     } catch (error) {
       console.warn('Could not load the models; drawing placeholder blocks.', error);
     }

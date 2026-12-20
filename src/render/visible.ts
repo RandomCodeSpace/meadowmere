@@ -16,9 +16,7 @@ export const NATURE: ReadonlySet<BuildingKind> = new Set<BuildingKind>([
  * Models of those, every look-alike included: the camera can never see some of
  * their triangles, which the screen then leaves out.
  */
-export const LIGHTENED: ReadonlySet<string> = new Set([...NATURE]
-  .flatMap((kind) => MODEL_VARIANTS[kind] ?? [kind])
-  .flatMap((key) => key.startsWith('tree_') ? [key, `${key}__canopy`] : [key]));
+export const LIGHTENED: ReadonlySet<string> = new Set([...NATURE].flatMap((kind) => MODEL_VARIANTS[kind] ?? [kind]));
 
 /** The view directions a model is seen along, in its own frame (y up): the camera's, turned by each quarter turn. */
 export interface ViewSet {

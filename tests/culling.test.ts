@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { MAP_H, MAP_W } from '../src/sim/defs';
+import { ModelLibrary } from '../src/render/models';
 import { decodePack } from '../src/render/pack';
 import { CHUNK, CHUNKS_X, CHUNKS_Y, Detail, ModelPool, SHADOW_LAYER, chunkAt } from '../src/render/instances';
 import { LIGHTENED, clusterTriangles, quarterTurnViews, visibleTriangles, type ViewSet } from '../src/render/visible';
@@ -96,11 +97,29 @@ describe('lightened trees and rocks', () => {
   // Exactly the models the renderer lightens: every look-alike of the trees,
   // bushes and rocks, and the flowerbed and haystack, but not their hand-made
   // distance models (`*_far`), which are drawn as they are.
-  const nature = models.filter((m) => LIGHTENED.has(m.name));
+  const library = new ModelLibrary();
+  library.assemble(models);
+  it('draws complete assemblies and omits only the idle parts from their chunk geometry', () => {
+    for (const [key, parts] of library.parts) {
+      const count = (model: string) => library.get(model).getAttribute('position').count;
+      const base = library.bases.get(key)!.getAttribute('position').count;
+      expect(count(key), key).toBe(base + parts.reduce((sum, p) => sum + count(p.key), 0));
+      const idle = parts.filter((p) => p.idle).reduce((sum, p) => sum + count(p.key), 0);
+      expect(library.still.get(key)?.drawRange.count ?? count(key), key).toBe(count(key) - idle);
+    }
+    expect(library.still.has('windmill')).toBe(true);
+    for (const key of ['tree_oak', 'cow', 'cottage', 'well', 'barn', 'merchant_wagon']) {
+      expect(library.still.has(key), key).toBe(false);
+    }
+  });
+
+  const nature = models.filter((m) => LIGHTENED.has(m.name)).map(({ name }) => ({
+    name, positions: library.get(name).getAttribute('position').array as Float32Array,
+  }));
 
   it('look the same from every quarter turn, sampled on a grid of their own', () => {
     expect(new Set(nature.map((m) => m.name))).toEqual(LIGHTENED);
-    expect(LIGHTENED.has('tree_oak__canopy')).toBe(true);
+    expect(library.get('tree_oak').getAttribute('position').count).toBeGreaterThan(library.get('tree_oak__canopy').getAttribute('position').count);
     expect(nature.some((m) => m.name.includes('_far'))).toBe(false);
     expect(nature.map((m) => m.name)).toEqual(expect.arrayContaining(['flowerbed', 'haystack']));
     expect(nature.length).toBeGreaterThanOrEqual(8);
@@ -173,9 +192,9 @@ describe('map chunks', () => {
     const near = new THREE.BoxGeometry();
     const options = { near, far: near, shadow: null, material: new THREE.MeshBasicMaterial() };
     const parent = new ModelPool(scene, options);
-    const sails = new ModelPool(scene, options);
+    const sails = new ModelPool(scene, { ...options, chunksOnly: true });
     const rest = new THREE.Matrix4().makeTranslation(0, 1.85, 0.7);
-    parent.attach({ key: 'windmill__sails', rest, axis: new THREE.Vector3(0, 0, 1) }, sails);
+    parent.attach({ key: 'windmill__sails', idle: true, rest, axis: new THREE.Vector3(0, 0, 1) }, sails);
     const matrix = new THREE.Matrix4().makeRotationY(Math.PI / 2).scale(new THREE.Vector3(0.8, 0.5, 0.8));
     matrix.setPosition(11.9, 0, 6);
     parent.add(3, matrix);
@@ -188,8 +207,30 @@ describe('map chunks', () => {
     mesh.getMatrixAt(0, actual);
     expected.multiply(new THREE.Matrix4().makeRotationZ(3.9));
     actual.elements.forEach((x, i) => expect(x).toBeCloseTo(expected.elements[i]!, 5));
+    parent.setDetail(Detail.Whole);
+    sails.setDetail(Detail.Whole);
+    expect(scene.children.filter((m) => m.visible)).toHaveLength(1);
     parent.remove(3);
     expect(sails.count).toBe(0);
+  });
+
+  it('swaps just the reacting instance out of its chunk and keeps its complete shadow', () => {
+    const scene = new THREE.Scene();
+    const near = new THREE.BoxGeometry();
+    const pool = new ModelPool(scene, { near, far: near, shadow: near, material: new THREE.MeshBasicMaterial() });
+    const pos = new THREE.Matrix4().makeTranslation(2, 0, 3);
+    pool.add(1, pos);
+    pool.add(2, new THREE.Matrix4().makeTranslation(4, 0, 5));
+    const mesh = new THREE.Group();
+    const visible = () => (scene.children as THREE.InstancedMesh[]).filter((m) => m.visible).map((m) => m.count);
+    pool.replaceChunk(1, mesh);
+    expect(mesh.matrix.equals(pos)).toBe(true);
+    expect(visible()).toEqual([2, 1]);
+    pool.replaceChunk(1, null);
+    expect(visible()).toEqual([2, 2]);
+    pool.remove(1);
+    pool.replaceChunk(1, null);
+    expect(visible()).toEqual([1, 1]);
   });
 
   it('draws a model per chunk on screen, for the whole map zoomed out, and always for the shadow map', () => {

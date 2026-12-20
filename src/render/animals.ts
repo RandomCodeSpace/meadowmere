@@ -99,51 +99,16 @@ function turnBetween(a: number, b: number): number {
   return d;
 }
 
-const headMatrix = new THREE.Matrix4();
-
-/** Pens, pets and ducks use dynamic whole-map batches. A head follows the same slot as its body. */
-export class WalkerMesh extends THREE.InstancedMesh {
-  private head?: THREE.InstancedMesh;
-  private rest?: THREE.Matrix4;
-
-  constructor(scene: THREE.Scene, models: ModelLibrary, key: string, material: THREE.Material, capacity: number) {
-    super(models.get(key), material, capacity);
-    this.frustumCulled = false;
-    this.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.visible = false;
-    const part = models.parts.get(key)?.find((p) => p.key.endsWith('__head'));
-    if (part) {
-      this.rest = part.rest;
-      this.head = new THREE.InstancedMesh(models.get(part.key), material, capacity);
-      this.head.frustumCulled = false;
-      this.head.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-      this.add(this.head);
-    }
-    scene.add(this);
-  }
-
-  upload(count: number): void {
-    this.count = count;
-    this.visible = count > 0;
-    if (!count) return;
-    uploadFirst(this.instanceMatrix, count, 16);
-    if (!this.head) return;
-    this.head.count = count;
-    for (let i = 0; i < count; i++) {
-      this.getMatrixAt(i, headMatrix);
-      this.head.setMatrixAt(i, headMatrix.multiply(this.rest!));
-    }
-    uploadFirst(this.head.instanceMatrix, count, 16);
-  }
-
-  override dispose(): void {
-    this.head?.dispose();
-    super.dispose();
-  }
+/** A single walker drawn separately while its head turns. */
+export interface WalkerPose {
+  id: number;
+  key: string;
+  index: number;
+  mesh: THREE.Object3D;
 }
 
 export class Herd {
-  private meshes: WalkerMesh[] = [];
+  private meshes: THREE.InstancedMesh[] = [];
   private capacity: number[] = MODELS.map(() => 8);
   private shadow: THREE.InstancedMesh | null = null;
   private shadowCapacity = 0;
@@ -157,7 +122,7 @@ export class Herd {
     this.shadowMaterial = new THREE.MeshBasicMaterial({
       color: 0x1d2a12, transparent: true, opacity: 0.26, depthWrite: false,
     });
-    for (let m = 0; m < MODELS.length; m++) this.meshes.push(new WalkerMesh(scene, models, MODELS[m]!, material, 8));
+    for (let m = 0; m < MODELS.length; m++) this.meshes.push(this.make(this.models.get(MODELS[m]!), this.material, 8));
     this.shadow = this.make(this.shadowGeometry, this.shadowMaterial, 16);
     this.shadow.renderOrder = 1;
     this.shadowCapacity = 16;
@@ -181,7 +146,7 @@ export class Herd {
     const old = this.meshes[k]!;
     this.scene.remove(old);
     old.dispose();
-    this.meshes[k] = new WalkerMesh(this.scene, this.models, MODELS[k]!, this.material, capacity);
+    this.meshes[k] = this.make(this.models.get(MODELS[k]!), this.material, capacity);
     this.capacity[k] = capacity;
   }
 
@@ -197,7 +162,7 @@ export class Herd {
   }
 
   /** Places every animal of every pen in `pens` for the moment `time` (seconds). Returns how many were drawn. */
-  update(pens: Building[], time: number): number {
+  update(pens: Building[], time: number, pose?: WalkerPose): number {
     const counts = this.counts;
     counts.fill(0);
     for (const pen of pens) {
@@ -230,12 +195,16 @@ export class Herd {
         const k = first + animalVariant(pen.id, i);
         const array = this.meshes[k]!.instanceMatrix.array as Float32Array;
         placeWalker(array, counts[k]! * 16, shadows, s * 16, yard, gait, pen.id, i, n, cx, cz, time);
-        counts[k]!++;
+        if (pose && pose.id === pen.id && pose.index === i && pose.key === MODELS[k]) {
+          pose.mesh.matrix.fromArray(array, counts[k]! * 16);
+          pose.mesh.matrixWorldNeedsUpdate = true;
+          pose.mesh.visible = true;
+        } else counts[k]!++;
         s++;
       }
     }
 
-    for (let k = 0; k < MODELS.length; k++) this.meshes[k]!.upload(counts[k]!);
+    for (let k = 0; k < MODELS.length; k++) this.upload(this.meshes[k]!, counts[k]!);
     this.upload(this.shadow!, s);
     this.visible = s;
     return s;

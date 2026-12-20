@@ -103,6 +103,10 @@ class InstancePool {
     return this.ids[slot]!;
   }
 
+  matrixOf(id: number, matrix: THREE.Matrix4): void {
+    this.meshes[0]!.getMatrixAt(this.slots.get(id)!, matrix);
+  }
+
   /** Shows or hides one of the on-screen meshes, by its place in the list it was made with. */
   setShown(mesh: number, shown: boolean): void {
     if (shown === this.shown[mesh]) return;
@@ -186,6 +190,9 @@ class InstancePool {
 }
 
 export interface ModelPoolOptions {
+  /** Separate the moving pieces only for chunk draws. */
+  chunk?: THREE.BufferGeometry;
+  chunksOnly?: boolean;
   /** What the screen draws up close. */
   near: THREE.BufferGeometry;
   /** What the screen draws zoomed far out (may be `near`). */
@@ -230,10 +237,10 @@ export class ModelPool {
   animate(time: number): void {
     for (const { part, pool } of this.parts) {
       const sails = part.key.endsWith('__sails');
-      if (!sails && !part.key.includes('__flag')) continue;
+      const amplitude = part.key.includes('__banner') ? 0.07 : 0.21;
       for (let i = 0; i < this.count; i++) {
         const id = this.whole.read(i, partMatrix);
-        const angle = sails ? time * 0.9 + id : Math.sin(time * 2.6 + id) * 0.21;
+        const angle = sails ? time * 0.9 + id : Math.sin(time * 2.6 + id) * amplitude;
         partMatrix.multiply(part.rest).multiply(rotation.makeRotationAxis(part.axis, angle));
         pool.add(id, partMatrix, undefined, this.chunkOf.get(id));
       }
@@ -281,7 +288,7 @@ export class ModelPool {
   private showDetail(): void {
     const chunks = this.detail === Detail.Chunks;
     const far = this.detail === Detail.Far && this.farMesh !== 0;
-    this.whole.setShown(0, !chunks && !far);
+    this.whole.setShown(0, !chunks && !far && !this.options.chunksOnly);
     if (this.farMesh) this.whole.setShown(this.farMesh, far);
     for (const chunk of this.chunks) chunk?.setShown(0, chunks);
   }
@@ -292,7 +299,7 @@ export class ModelPool {
     if (!pool) {
       const box = new THREE.Box3();
       this.boxes[c] = box;
-      pool = new InstancePool(this.parent, [{ geometry: this.options.near, material: this.options.material, shadow: false, box }], !!this.options.colors);
+      pool = new InstancePool(this.parent, [{ geometry: this.options.chunk ?? this.options.near, material: this.options.material, shadow: false, box }], !!this.options.colors);
       pool.setShown(0, this.detail === Detail.Chunks);
       this.chunks[c] = pool;
     }
@@ -331,6 +338,21 @@ export class ModelPool {
     this.chunks[c]!.remove(id);
     this.whole.remove(id);
     for (const { pool } of this.parts) pool.remove(id);
+  }
+
+  /** Swap only the chunk copy. The assembled shadow and whole-map buffers stay intact. */
+  replaceChunk(id: number, replacement: THREE.Object3D | null): void {
+    const c = this.chunkOf.get(id);
+    if (c === undefined) return;
+    const chunk = this.chunks[c]!;
+    if (replacement) {
+      this.whole.matrixOf(id, replacement.matrix);
+      replacement.matrixWorldNeedsUpdate = true;
+      chunk.remove(id);
+    } else {
+      this.whole.matrixOf(id, partMatrix);
+      chunk.add(id, partMatrix);
+    }
   }
 
   has(id: number): boolean {
