@@ -286,6 +286,7 @@ export function upgradeGains(from: BuildingDef, to: BuildingDef): string {
 }
 
 type MaterialKind = typeof MATERIALS[number];
+const STORE_GOODS = [...MATERIALS.map(m => GOOD_INFO[m]), ...GOODS.filter(g => !MATERIALS.some(m => m === g.kind))];
 
 export interface MaterialNeed {
   good: MaterialKind;
@@ -2078,10 +2079,12 @@ export class Hud {
 
   private storehouseHtml(state: GameState): string {
     const capacity = state.goodsCapacity;
-    const slots = GOODS.map(g => {
+    const slots = STORE_GOODS.map((g, i) => {
       const count = state.goods[g.kind];
+      const material = i < MATERIALS.length;
+      const label = material ? `${g.name}<br>${count}/${capacity}` : compact(count);
       return `<button data-act="inspect" data-good="${g.kind}" aria-label="${g.name} ${count} of ${capacity}" aria-pressed="${this.selectedGood === g.kind}"`
-        + ` class="slot${count === 0 ? ' empty' : count >= capacity ? ' full' : ''}">${g.emoji}<b>${compact(count)}</b></button>`;
+        + ` class="slot${material ? ' material' : ''}${count === 0 ? ' empty' : count >= capacity ? ' full' : ''}">${g.emoji}<b>${label}</b></button>`;
     }).join('');
     const g = this.selectedGood && GOOD_INFO[this.selectedGood];
     const n = g ? state.goods[g.kind] : 0;

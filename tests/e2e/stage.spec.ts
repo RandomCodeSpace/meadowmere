@@ -140,11 +140,14 @@ test('all goods fit together and selecting wood does not sell it', async ({ page
   await page.evaluate(() => {
     const s = (window as GameWindow).meadowmere!.state;
     s.goods.wood = 12;
+    s.goods.stone = 9;
     s.goods.wheat = s.goodsCapacity;
   });
   await page.locator('#btn-bag').tap();
   const book = page.locator('#sheet-card');
   await expect(book.locator('.slot:visible')).toHaveCount(GOODS.length);
+  await expect(book.locator('.slot.material')).toHaveText(['Wood12/60', 'Stone9/60', 'Planks0/60']);
+  await expect(book.locator('.slot.material .art:visible')).toHaveCount(3);
   await book.locator('[data-act="inspect"][data-good="wood"]').tap();
   await expect(book.locator('.sale')).toContainText('Wood · 12/');
   await expect(book.locator('[data-act="sell"][data-count="1"]')).toBeVisible();
@@ -527,7 +530,7 @@ test('the palette fits all build tabs without scrolling and pages cards with arr
 
   // All tabs fit in one row inside #palette with no scrolling or clipped labels.
   await expect(page.locator('#tabs [data-category]')).toHaveCount(CATEGORIES.length);
-  await expect(page.locator('#cards [data-kind="cottage"] .quota')).toHaveText('0/28');
+  await expect(page.locator('#cards [data-kind="cottage"] .quota')).toHaveText('0/23');
   const tabProblems = await page.evaluate(() => {
     const out: string[] = [];
     const tabs = document.getElementById('tabs')!;
