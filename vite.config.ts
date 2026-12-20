@@ -49,5 +49,7 @@ export default defineConfig({
   build: { target: 'es2022', chunkSizeWarningLimit: 900 },
   server: { host: true },
   preview: { host: true },
-  test: { include: ['tests/**/*.test.ts'], environment: 'node' },
+  // Some tests render every model or play the balance bot: about a second on a
+  // laptop, several on a shared CI runner, so give them room past the 5 s default.
+  test: { include: ['tests/**/*.test.ts'], environment: 'node', testTimeout: 30000 },
 });
