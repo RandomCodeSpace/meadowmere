@@ -4,7 +4,7 @@
 import { CHANGELOG, type ChangeEntry } from './changelog';
 import {
   DAY_PHASES, SEASONS, IRRIGATION_GROWTH, SUNNY_HAPPINESS, WEATHER, ERAS, isKind, type Season,
-  BUILDINGS, CATEGORIES, CROPS, CROP_ORDER, GOODS, GOOD_INFO, MAX_LEVEL, MAX_SPEED, MOVE_IN_HAPPINESS, LEAVE_HAPPINESS, NEED_INFO,
+  BUILDINGS, BUILD_LIMITS, CATEGORIES, CROPS, CROP_ORDER, GOODS, GOOD_INFO, MAX_LEVEL, MAX_SPEED, MOVE_IN_HAPPINESS, LEAVE_HAPPINESS, NEED_INFO,
   MATERIALS, NEED_ORDER, NEED_WEIGHTS, REFUND, REGION_INFO, TREE_REGROW_SECONDS, STAND_INS, type BuildingDef, type BuildingKind, type Category, type CropKind, type GoodKind,
   type NeedKind, type ProduceDef, PLOT_COUNT, FAMILY_COLORS, familyName, familyOf, type Family,
   CART_PRICE, PERKS, PERK_ORDER,
@@ -18,7 +18,7 @@ import type { BackupResult, BackupSummary, SaveData } from '../sim/save';
 import type { Cloud, Earlier } from '../cloud/sync';
 import { cropGrowthRate, weatherGrowthRate, weatherHappiness, type AwaySummary } from '../sim/sim';
 import {
-  cropProgress, cropStage, goodsStored, isIrrigated, produceProgress, produceReady, produceWaiting, refundOf, townHall, upgradeError, upgradePrice,
+  atBuildLimit, buildingCount, cropProgress, cropStage, goodsStored, isIrrigated, produceProgress, produceReady, produceWaiting, refundOf, townHall, upgradeError, upgradePrice,
   xpForLevel, landError, plotLevel, plotPrice, plotsOwned, plotRect, regionAt,
   type Building, type GameState, type GoodCount, type Needs,
 } from '../sim/state';
@@ -396,7 +396,7 @@ function hallButton(state: GameState): string {
 function eraSection(state: GameState): string {
   const now = ERAS[state.era]!;
   const cap = populationCap(state.era);
-  const limit = Number.isFinite(cap) ? `up to ${cap} villagers` : 'no limit to the villagers';
+  const limit = `up to ${cap} villagers`;
   let html = `<p class="era-now"><b>${now.emoji} ${now.name}</b> · era ${state.era + 1} of ${ERAS.length} · ${limit}</p>`;
   const next = ERAS[state.era + 1];
   if (!next) return `${html}<p>Your village is a city: the last era. 🎉</p>`;
@@ -750,6 +750,13 @@ export class Hud {
       if (card.dataset.kind) {
         const kind = card.dataset.kind as BuildingKind;
         const def = BUILDINGS[kind];
+        if (atBuildLimit(this.state, kind)) {
+          const existing = this.readyUpgrades.find(b => isKind(b.kind, kind))
+            ?? this.state.buildings.find(b => isKind(b.kind, kind) && BUILDINGS[b.kind].upgradeTo);
+          if (existing) handlers.select(existing);
+          else this.toast(`${name} limit reached for this Town Hall.`, 'info');
+          return;
+        }
         const shortCoins = Math.ceil(def.cost - this.state.coins);
         const missingMats = materialCost(def).filter((m) => this.state!.goods[m.good] < m.count);
         if (missingMats.length > 0) {
@@ -849,9 +856,9 @@ export class Hud {
   /** The card a tab opens on: the one last picked there, else its first open card, else its first. */
   private kindFor(category: Category): BuildingKind {
     const remembered = this.lastKind[category];
-    if (remembered) return remembered;
+    if (remembered && this.state && !atBuildLimit(this.state, remembered)) return remembered;
     const kinds = kindsIn(category);
-    return (this.state && kinds.find((kind) => kindOpen(this.state!, kind))) || kinds[0]!;
+    return (this.state && kinds.find((kind) => kindOpen(this.state!, kind) && !atBuildLimit(this.state!, kind))) || remembered || kinds[0]!;
   }
 
   // ---- Per-frame-ish refresh ------------------------------------------------
@@ -1036,8 +1043,9 @@ export class Hud {
             : `<img src="${this.baseUrl}thumbs/${kind}.png" alt="" draggable="false">`;
           const family = this.familyCss(familyOf(kind));
           const longName = def.name.length > 14 ? ' long' : '';
+          const badge = locked ? `<span class="lock">${lock}</span>` : BUILD_LIMITS[kind] ? '<span class="lock quota"></span>' : '';
           html += `<button class="card${kind === tool.kind ? ' active' : ''}${locked ? ' locked' : ''}${family ? ' family' : ''}${longName}" data-kind="${kind}" data-level="${def.level}" data-cost="${def.cost}"${eraLocked ? ` data-era="${def.era}"` : ''}${family ? ` style="--family:${family}"` : ''}>`
-            + `${picture}<span class="name">${def.name}</span><span class="cost">🪙 ${def.cost}</span>${matsHtml}${locked ? `<span class="lock">${lock}</span>` : ''}</button>`;
+            + `${picture}<span class="name">${def.name}</span><span class="cost">🪙 ${def.cost}</span>${matsHtml}${badge}</button>`;
         }
       } else if (tool.type === 'seed') {
         const season = seasonAt(state);
@@ -1088,11 +1096,28 @@ export class Hud {
       let how = '';
       let hint = '';
       if (tool.type === 'build') {
+        for (const { el } of this.paletteCards) {
+          const badge = el.querySelector('.quota');
+          if (!badge) continue;
+          const kind = el.dataset.kind as BuildingKind;
+          const count = buildingCount(state, kind);
+          const limit = BUILD_LIMITS[kind]![state.era]!;
+          setText(badge, `${count}/${limit}`);
+          badge.classList.toggle('full', count >= limit);
+        }
         const def = BUILDINGS[tool.kind];
         how = tool.kind === 'canal'
           ? 'Tap beside water, or drag a route.'
           : def.paint ? 'Tap the map, or drag to lay several.' : 'Tap the map to build, or press and slide.';
         hint = [buildCostLine(state, def), whereLine(def), def.desc, def.produce ? produceLine(def.produce) : ''].filter(Boolean).join(' ');
+        if (atBuildLimit(state, tool.kind)) {
+          how = `${def.name} limit reached.`;
+          const count = buildingCount(state, tool.kind);
+          const more = BUILD_LIMITS[tool.kind]!.findIndex(limit => limit > count);
+          hint = state.buildings.some(b => isKind(b.kind, tool.kind) && BUILDINGS[b.kind].upgradeTo)
+            ? 'Tap the card to see upgrades.'
+            : more > state.era ? `Become a ${ERAS[more]!.name} to build more.` : 'Choose another building.';
+        }
       } else if (tool.type === 'seed') {
         const def = CROPS[tool.crop];
         how = 'Tap an empty field, or sweep across several.';

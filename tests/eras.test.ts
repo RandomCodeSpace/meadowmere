@@ -2,15 +2,15 @@
 
 import { describe, expect, it } from 'vitest';
 import {
-  BASE_STORAGE, BUILDINGS, ERAS, ERA_LOOKS, MAP_H, MAP_W, MAX_LEVEL, PLOT_COUNT, REGION_ERA, TICK, isKind, type BuildingKind, type Region,
+  BASE_STORAGE, BUILDINGS, BUILD_LIMITS, ERAS, ERA_LOOKS, MAP_H, MAP_W, MAX_LEVEL, PLOT_COUNT, REGION_ERA, TICK, isKind, type BuildingKind, type Region,
 } from '../src/sim/defs';
 import { atLeast, eraForPopulation, eraNeeds, eraNeedsMet, eraOfHall, hasAtLeast, populationCap, regionEra } from '../src/sim/eras';
 import { QUESTS, checkQuests, currentQuest } from '../src/sim/quests';
 import { deserialize, serialize } from '../src/sim/save';
 import { recompute, step } from '../src/sim/sim';
 import {
-  TOWNHALL_X, TOWNHALL_Y, emptyState, insertBuilding, landError, newGame, placeBuilding, placementError, plotBordersOwned,
-  plotRegion, refreshCapacity, tileIndex, townHall, upgradeBuilding, upgradeError, type GameState,
+  TOWNHALL_X, TOWNHALL_Y, buildingCount, emptyState, insertBuilding, landError, newGame, placeBuilding, placementError, plotBordersOwned,
+  plotRegion, refreshCapacity, removeBuilding, tileIndex, townHall, upgradeBuilding, upgradeError, type GameState,
 } from '../src/sim/state';
 import { modelsFor } from '../src/sim/variants';
 
@@ -45,6 +45,65 @@ function ready(): GameState {
   return state;
 }
 
+describe('Town Hall building limits', () => {
+  it('allows a barn upgrade in place after reaching Village, and raises capacity for each good', () => {
+    const state = ready();
+    state.goods.planks = 10;
+    const barn = placeBuilding(state, 'barn', 20, 20)!;
+    expect(placementError(state, 'barn', 24, 20)).toBe('limit');
+    expect(upgradeError(state, barn)).toBe('era');
+    inEra(state, 1);
+    expect(placeBuilding(state, 'barn', 24, 20)).not.toBeNull();
+    const { storage, goodsCapacity } = state;
+    expect(upgradeBuilding(state, barn.id)).not.toBeNull();
+    expect(state.storage).toBe(storage + 300);
+    expect(state.goodsCapacity).toBe(goodsCapacity + 80);
+    expect(buildingCount(state, 'barn')).toBe(2);
+    expect(placeBuilding(state, 'barn', 28, 20)).toBeNull();
+    removeBuilding(state, barn.id);
+    expect(placementError(state, 'barn', 28, 20)).toBeNull();
+  });
+
+  it('reserves places during construction and releases more only with the next hall', () => {
+    const state = ready();
+    state.goods.wood = 50;
+    const site = placeBuilding(state, 'sawmill', 20, 20)!;
+    expect(site.construction?.kind).toBe('sawmill');
+    expect(placementError(state, 'sawmill', 24, 20)).toBe('limit');
+    run(state, 50);
+    expect(site.kind).toBe('sawmill');
+    expect(placementError(state, 'sawmill', 24, 20)).toBe('limit');
+    inEra(state, 1);
+    expect(placementError(state, 'sawmill', 24, 20)).toBeNull();
+  });
+
+  it('counts homes of every size but keeps existing buildings and wild resources', () => {
+    const state = ready();
+    insertBuilding(state, 'berry_bush', 20, 10);
+    state.wildBelow = state.nextId;
+    expect(buildingCount(state, 'berry_bush')).toBe(0);
+    for (let i = 0; i < 9; i++) insertBuilding(state, 'cottage_2', 20 + 3 * i, 20);
+    expect(buildingCount(state, 'cottage')).toBe(9);
+    expect(placementError(state, 'cottage', 20, 24)).toBe('limit');
+    inEra(state, 1);
+    expect(placementError(state, 'cottage', 20, 24)).toBeNull();
+    expect(buildingCount(state, 'cottage')).toBe(9);
+  });
+
+  it('leaves paths, fences and decor free and makes each population milestone reachable', () => {
+    for (const def of Object.values(BUILDINGS)) {
+      if (def.category === 'paths' || def.category === 'decor') expect(BUILD_LIMITS[def.kind], def.kind).toBeUndefined();
+      if (def.category && (def.produce || def.jobs || def.housing || def.storage || def.goodsStorage || def.kind === 'field')) {
+        expect(BUILD_LIMITS[def.kind], def.kind).toBeDefined();
+      }
+    }
+    for (const [i, era] of ERAS.entries()) {
+      const beds = Math.max(...Object.values(BUILDINGS).filter(d => (d.era ?? 0) <= i).map(d => d.housing ?? 0));
+      expect(BUILD_LIMITS.cottage![i]! * beds).toBeGreaterThanOrEqual(era.population);
+    }
+  });
+});
+
 describe('the eras', () => {
   it('run Hamlet, Village, Town, Market Town, City, each with its own hall, one tier up from the last', () => {
     expect(ERAS.map((e) => e.name)).toEqual(['Hamlet', 'Village', 'Town', 'Market Town', 'City']);
@@ -70,7 +129,7 @@ describe('the eras', () => {
       const opens = Object.values(BUILDINGS).filter((d) => d.era === i).length + now.regions.length;
       expect(opens, now.name).toBeGreaterThan(0);
     }
-    expect(populationCap(ERAS.length - 1)).toBe(Infinity);
+    expect(populationCap(ERAS.length - 1)).toBe(200);
     // Every region opens in some era, and what an era asks for is open by then.
     for (const region of ['hills', 'river', 'forest', 'road'] as const) expect(REGION_ERA[region]).toBeGreaterThan(0);
     ERAS.forEach((era, i) => {
@@ -103,6 +162,16 @@ describe('the eras', () => {
     inEra(state, 1);
     run(state, 600);
     expect(state.population).toBe(Math.min(state.housing, populationCap(1)));
+    expect(state.citizens).toHaveLength(state.population);
+    let peak = 0;
+    for (let i = 0; i < 300; i++) {
+      step(state, TICK);
+      for (const home of homes) {
+        const out = state.citizens.filter(c => c.home === home.id && !c.hidden);
+        peak = Math.max(peak, out.length);
+      }
+    }
+    expect(peak).toBe(2);
   });
 
   it('are raised by improving the town hall once the village meets the needs, with a celebration to announce it', () => {
@@ -308,10 +377,23 @@ describe('a village saved before eras', () => {
     return { v: 1, seed: SEED, rng: 1, time: 5000, coins: 100, food: 100, xp: 0, level: 6, nextId: 100, quest: 0, q, stats, savedAt: 1, b };
   }
 
-  it('is in the era of its hall, or the first era that houses all its villagers if that is later', () => {
+  it('admits the 200th City resident and leaves the remaining beds vacant', () => {
+    const state = deserialize(oldSave('townhall_5', 199))!;
+    expect(state.housing).toBeGreaterThan(200);
+    const home = state.buildings.find(b => b.kind === 'cottage_3' && b.residents < 9)!;
+    home.moveTimer = 14;
+    run(state, 2);
+    expect(state.population).toBe(200);
+    home.moveTimer = 14;
+    run(state, 2);
+    expect(state.population).toBe(200);
+    expect(state.citizens).toHaveLength(200);
+  });
+
+  it('restores the hall using the original population thresholds', () => {
     const cases: [BuildingKind, number, number][] = [
       ['townhall', 10, 0], ['townhall', 32, 0], ['townhall', 33, 1], ['townhall', 100, 2],
-      ['townhall_2', 10, 1], ['townhall_2', 200, 3], ['townhall_3', 5, 2], ['townhall', 300, 4],
+      ['townhall_2', 10, 1], ['townhall_2', 200, 3], ['townhall_4', 211, 3], ['townhall_3', 5, 2], ['townhall', 300, 4],
     ];
     for (const [hall, residents, era] of cases) {
       for (const strict of [false, true]) {
@@ -325,11 +407,11 @@ describe('a village saved before eras', () => {
     }
   });
 
-  it('keeps its villagers: the era it is placed in houses them all', () => {
-    for (const residents of [1, 33, 81, 151, 241, 500]) {
+  it('keeps every resident across saves, even above the new limits', () => {
+    for (const residents of [1, 33, 81, 151, 211, 241, 500]) {
       const state = deserialize(oldSave('townhall', residents))!;
       expect(state.population).toBe(residents);
-      expect(populationCap(state.era)).toBeGreaterThanOrEqual(residents);
+      expect(deserialize(serialize(state, 1))!.population).toBe(residents);
     }
   });
 

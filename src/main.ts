@@ -50,6 +50,7 @@ function beyondSide(x: number, y: number): number {
 }
 
 const PLACE_MESSAGES: Record<PlaceError, string> = {
+  limit: 'All slots for this building are in use.',
   bounds: 'That is off the edge of the map',
   wild: 'That land is not yours yet. Tap it to buy it',
   water: 'You cannot build on water',

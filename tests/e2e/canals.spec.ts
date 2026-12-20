@@ -5,6 +5,7 @@
 import { expect } from '@playwright/test';
 import { BUILDINGS, CANAL_DIG_SECONDS, CROPS, MAP_H, MAP_W, REFUND, WATER_VERSION } from '../../src/sim/defs';
 import { spawnCitizen } from '../../src/sim/citizens';
+import { checkQuests } from '../../src/sim/quests';
 import { serialize } from '../../src/sim/save';
 import {
   TOWNHALL_X, TOWNHALL_Y, buildingAt, emptyState, insertBuilding, plantCrop, refreshCapacity, removeBuilding,
@@ -94,6 +95,8 @@ function buildPlan(): CanalPlan {
         clearAt(state, field.x, field.y);
         insertBuilding(state, 'field', field.x, field.y);
         refreshCapacity(state);
+        // Pay the existing cottage goal before measuring the cost of the canal.
+        checkQuests(state);
         return { state, c1, c2, disconnected, field };
       }
     }

@@ -1315,7 +1315,7 @@ describe('goals', () => {
 describe('landmarks, workplaces and new decorations', () => {
   const NEW: [BuildingKind, Category, number, number][] = [
     ['workshop', 'crafts', 360, 3], ['bakery', 'crafts', 480, 4], ['school', 'services', 900, 6],
-    ['bandstand', 'services', 550, 5], ['chapel', 'services', 800, 6], ['clock_tower', 'services', 1000, 7],
+    ['bandstand', 'decor', 550, 5], ['chapel', 'decor', 800, 6], ['clock_tower', 'services', 1000, 7],
     ['fence', 'paths', 10, 2], ['stone_wall', 'paths', 20, 4], ['cart', 'decor', 30, 3],
     ['pumpkin_patch_decor', 'decor', 25, 5], ['well_bucket', 'decor', 10, 2],
   ];
@@ -2813,6 +2813,7 @@ describe('round seven improvements', () => {
 
   it('gives a big barn more room for food and goods', () => {
     const state = valley(5);
+    inEra(state, BUILDINGS.barn_2.era);
     const barn = placeBuilding(state, 'barn', 4, 4)!;
     const [food, goods] = [state.storage, state.goodsCapacity];
     expect(upgradeError(state, barn)).toBe('planks');
@@ -3074,7 +3075,7 @@ describe('round nine: villagers and festival decorations', () => {
   ];
 
   it('puts the ten new pieces in the Garden, Paths and Decor tabs, the tent 2×2 and the strings paintable', () => {
-    const tabs: Partial<Record<BuildingKind, Category>> = { rose_bush: 'garden', topiary: 'garden', lantern_string: 'paths' };
+    const tabs: Partial<Record<BuildingKind, Category>> = { lantern_string: 'paths' };
     for (const kind of NEW_DECOR) {
       const def = BUILDINGS[kind];
       expect(def.category, kind).toBe(tabs[kind] ?? 'decor');

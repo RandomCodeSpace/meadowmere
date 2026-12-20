@@ -1055,6 +1055,10 @@ html.installed body {
   font-size: 10.5px;
 }
 
+.card .quota.full {
+  background: var(--red);
+}
+
 /* In season, or slow this season: a seed card's tag (src/sim/seasons.ts). */
 .card .tag {
   position: absolute;
