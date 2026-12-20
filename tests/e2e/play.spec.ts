@@ -6,6 +6,7 @@
 
 import { expect } from '@playwright/test';
 import { BUILDINGS, CROPS, type CropKind } from '../../src/sim/defs';
+import { slowestCropRate } from '../../src/sim/seasons';
 import {
   at, expectCoins, findSpot, layout, ofKind, openGame, questRewards, slide, snapshot, tapTool, test, waitForGame,
   type GameWindow,
@@ -94,7 +95,7 @@ test('build a cottage and a farm, plant, grow, harvest, and keep it all after a 
   await expect(page.locator('#palette')).toBeHidden();
 
   // ---- Run the village forward until the crop is ripe ----
-  await page.evaluate((seconds) => (window as GameWindow).meadowmere!.advance(seconds), CROPS[crop].growTime + 1);
+  await page.evaluate((seconds) => (window as GameWindow).meadowmere!.advance(seconds), CROPS[crop].growTime / slowestCropRate(crop) + 1);
   const ripe = await snapshot(page);
   for (const t of fieldTiles) {
     const field = at(ripe, t.x, t.y)!;

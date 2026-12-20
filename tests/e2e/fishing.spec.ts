@@ -5,6 +5,7 @@
 
 import { expect } from '@playwright/test';
 import { BUILDINGS } from '../../src/sim/defs';
+import { slowestProduceRate } from '../../src/sim/seasons';
 import { serialize } from '../../src/sim/save';
 import { placementError, type GameState } from '../../src/sim/state';
 import { activeFish, fishingSpot, type Fish } from '../../src/sim/water';
@@ -101,7 +102,7 @@ test('build a duck house on the bank from the Animals tab, and collect its eggs'
 
   // Eggs after a while; tap the house and collect them.
   const p = BUILDINGS.duck_house.produce!;
-  await page.evaluate((s) => (window as GameWindow).meadowmere!.advance(s), p.seconds + 1);
+  await page.evaluate((s) => (window as GameWindow).meadowmere!.advance(s), p.seconds / slowestProduceRate(p.good) + 1);
   const eggs = await page.evaluate(() => (window as GameWindow).meadowmere!.state.goods.duck_eggs);
   // A tap on a house with eggs waiting gathers them (or opens it, with a Collect button).
   await tapMap(page, await lookAt(page, spot!.x + 0.5, spot!.y + 0.5));

@@ -3,7 +3,7 @@
 
 import { CHANGELOG, type ChangeEntry } from './changelog';
 import {
-  DAY_PHASES, IRRIGATION_GROWTH, RAIN_GROWTH, SUNNY_HAPPINESS, WEATHER, ERAS, isKind,
+  DAY_PHASES, SEASONS, IRRIGATION_GROWTH, SUNNY_HAPPINESS, WEATHER, ERAS, isKind, type Season,
   BASE_GOODS_STORAGE, BUILDINGS, CATEGORIES, CROPS, CROP_ORDER, GOODS, GOOD_INFO, MAX_LEVEL, MOVE_IN_HAPPINESS, LEAVE_HAPPINESS, NEED_INFO,
   MATERIALS, NEED_ORDER, NEED_WEIGHTS, REFUND, REGION_INFO, TREE_REGROW_SECONDS, STAND_INS, type BuildingDef, type BuildingKind, type Category, type CropKind, type GoodKind,
   type NeedKind, type ProduceDef, PLOT_COUNT, FAMILY_COLORS, familyName, familyOf, type Family,
@@ -21,7 +21,10 @@ import {
 } from '../sim/state';
 import { buyError, canFill, caravanHere, merchantHere, merchantOffer } from '../sim/trade';
 import { stage } from './stage';
-import { dayPhase, forecast, spellAt, spellWind, sunUp, timeOfDay, weatherAt } from '../sim/weather';
+import { dayPhase, forecast, seasonAt, seasonDay, spellAt, spellSeason, spellWind, sunUp, timeOfDay, weatherAt } from '../sim/weather';
+import {
+  boostLines, cropPaceNote, cropSeasonLine, cropTag, momentAt, producePaceNote, produceRate, seasonArrival,
+} from '../sim/seasons';
 import { fishKindsCaught, waterBonus } from '../sim/water';
 import { FISH, FISH_ORDER } from '../sim/defs';
 
@@ -203,8 +206,15 @@ export function skyLines(state: GameState): string {
   const t = timeOfDay(state);
   const phase = DAY_PHASES.find((p) => p.phase === dayPhase(t))!.name;
   const step = state.localClock === null ? 10 : 1;
-  const parts = [`${skyEmoji(state)} ${def.name} · ${phase}, ${clockText(t, step)} · ${windWord(spellWind(state.seed, spellAt(state.time)))}.`];
-  if (def.rain > 0) parts.push(`🌱 The rain is watering the crops: they grow ${Math.round(RAIN_GROWTH * def.rain * 100)}% faster.`);
+  const k = spellAt(state.time);
+  const season = SEASONS[seasonAt(state)];
+  const { day, of } = seasonDay(state);
+  const parts = [
+    `${season.emoji} ${season.name}, day ${day} of ${of}.`,
+    `${skyEmoji(state)} ${def.name} · ${phase}, ${clockText(t, step)} · ${windWord(spellWind(state.seed, k, spellSeason(state, k)))}.`,
+  ];
+  // What the season, the weather and the hour do for the farm, a line each.
+  parts.push(...boostLines(momentAt(state)));
   if (weatherHappiness(state) > 0) parts.push(`😊 Sunshine lifts everyone's mood (+${SUNNY_HAPPINESS}).`);
   const ahead = forecast(state, 2);
   if (ahead.length > 0) {
@@ -489,6 +499,10 @@ export class Hud {
   private happyIco = this.happy.querySelector('.ico')!;
   private happyVal = this.happy.querySelector('b')!;
   private sky = $('#sky');
+  private skySeason = this.sky.querySelector('.season')!;
+  /** The season last shown, to say so when a new one comes (null until the first frame of a village). */
+  private shownSeason: Season | null = null;
+  private seasonState: GameState | null = null;
   private skyIco = this.sky.querySelector('.ico')!;
   private skyVal = this.sky.querySelector('b')!;
   private goods = $('#stat-goods');
@@ -732,7 +746,17 @@ export class Hud {
     setText(this.happyIco, moodEmoji(state.happiness));
     setText(this.happyVal, `${Math.round(state.happiness)}%`);
 
-    // The weather and the hour: to ten game minutes on the game's clock, to the minute on the phone's.
+    // The season, the weather and the hour: to ten game minutes on the game's clock, to the minute on the phone's.
+    const season = seasonAt(state);
+    setText(this.skySeason, SEASONS[season].emoji);
+    // A new season is news (not on the first frame of a village, loaded or new).
+    if (state !== this.seasonState) {
+      this.seasonState = state;
+      this.shownSeason = season;
+    } else if (season !== this.shownSeason) {
+      this.shownSeason = season;
+      this.toast(seasonArrival(season), 'good');
+    }
     setText(this.skyIco, skyEmoji(state));
     setText(this.skyVal, clockText(timeOfDay(state), state.localClock === null ? 10 : 1));
     const night = dayPhase(timeOfDay(state)) === 'night';
@@ -843,7 +867,7 @@ export class Hud {
     if (tool.type === 'none') return;
 
     // The stage's size too: how much of a description fits depends on it.
-    const key = `${tool.type}|${tool.type === 'build' ? `${this.category}|${tool.kind}|${this.ownedBits}` : tool.type === 'seed' ? tool.crop : ''}|${state.level}|${state.era}|${stage.width}x${stage.height}`;
+    const key = `${tool.type}|${tool.type === 'build' ? `${this.category}|${tool.kind}|${this.ownedBits}` : tool.type === 'seed' ? tool.crop : ''}|${state.level}|${state.era}|${seasonAt(state)}|${stage.width}x${stage.height}`;
     const rebuilt = key !== this.paletteKey;
     if (rebuilt) {
       this.paletteKey = key;
@@ -868,12 +892,15 @@ export class Hud {
             + `${picture}${def.name}<span class="cost">🪙 ${def.cost}</span>${matsHtml}${locked ? `<span class="lock">${lock}</span>` : ''}</button>`;
         }
       } else if (tool.type === 'seed') {
+        const season = seasonAt(state);
         for (const crop of CROP_ORDER) {
           const def = CROPS[crop];
           const locked = state.level < def.level;
-          html += `<button class="card${crop === tool.crop ? ' active' : ''}${locked ? ' locked' : ''}" data-crop="${crop}" data-level="${def.level}" data-cost="${def.cost}">`
+          const tag = locked ? null : cropTag(crop, season);
+          html += `<button class="card${crop === tool.crop ? ' active' : ''}${locked ? ' locked' : ''}" data-crop="${crop}" data-level="${def.level}" data-cost="${def.cost}"${tag ? ` data-season="${tag.cls}"` : ''}>`
             + `<img src="${this.baseUrl}thumbs/${crop}_ripe.png" alt="" draggable="false">${def.name}`
-            + `<span class="cost">🪙 ${def.cost} · ${formatTime(def.growTime)}</span>${locked ? `<span class="lock">🔒 Lv ${def.level}</span>` : ''}</button>`;
+            + `<span class="cost">🪙 ${def.cost} · ${formatTime(def.growTime)}</span>${locked ? `<span class="lock">🔒 Lv ${def.level}</span>` : ''}`
+            + `${tag ? `<span class="tag ${tag.cls}">${tag.text}</span>` : ''}</button>`;
         }
       }
       this.cards.innerHTML = html;
@@ -912,7 +939,7 @@ export class Hud {
       } else if (tool.type === 'seed') {
         const def = CROPS[tool.crop];
         how = 'Tap an empty field, or sweep across several.';
-        hint = `${def.name}: +${def.goods} ${def.emoji} (🪙 ${def.price} each) and +${def.food} 🍞 per field.`;
+        hint = `${def.name}: +${def.goods} ${def.emoji} (🪙 ${def.price} each) and +${def.food} 🍞 per field. ${cropSeasonLine(tool.crop, seasonAt(state))}`;
       } else {
         how = 'Tap something to clear it.';
         hint = `Refunds ${Math.round(REFUND * 100)}% of coins for buildings. Clear wild rocks for stone and trees for wood. Trees grow back in ${formatTime(TREE_REGROW_SECONDS)} on open ground.`;
@@ -1046,11 +1073,15 @@ export class Hud {
     const ready = !site && produceReady(state, b);
     const waiting = !site && produceWaiting(state, b);
     const waitHave = waiting && def.produce?.input ? state.goods[def.produce.input.good] : '';
+    // What the season, the weather and the hour do to its pace now (see seasons.ts).
+    const moment = momentAt(state);
+    const pace = b.crop && stage !== 3 ? cropPaceNote(b.crop.kind, moment)
+      : def.produce && !ready && !waiting ? producePaceNote(def.produce.good, moment) : '';
     // The town hall's list of needs is rebuilt only when one is met or lost.
     const needs = !site && isKind(b.kind, 'townhall') ? eraNeeds(state, state.era + 1) : null;
     const met = needs ? `${state.era}:${needs.map((n) => (n.met ? 1 : 0)).join('')}` : '';
     const siteKey = site ? `${site.kind}:${site.startedAt}` : '';
-    const key = `${b.id}|${b.kind}|${siteKey}|${b.crop?.kind ?? ''}|${stage === 3 ? 'ripe' : stage ? 'growing' : ''}|${state.level}|${armed}|${state.harvestBonus}|${upgrade}|${ready}|${waiting}|${waitHave}|${met}`;
+    const key = `${b.id}|${b.kind}|${siteKey}|${b.crop?.kind ?? ''}|${stage === 3 ? 'ripe' : stage ? 'growing' : ''}|${state.level}|${armed}|${state.harvestBonus}|${upgrade}|${ready}|${waiting}|${waitHave}|${met}|${pace}|${b.kind === 'field' && !b.crop ? seasonAt(state) : ''}`;
 
     if (key !== this.panelKey) {
       this.panelKey = key;
@@ -1091,9 +1122,11 @@ export class Hud {
         const irrNote = irrigated ? `<div class="facts"><span class="fact">💧 Irrigated (+${Math.round(IRRIGATION_GROWTH * 100)}% growth)</span></div>` : '';
         if (!b.crop) {
           body = `${irrNote}<p>Nothing planted. Pick a seed:</p>`;
+          const season = seasonAt(state);
           actions = CROP_ORDER.filter((crop) => state.level >= CROPS[crop].level).map((crop) => {
             const c = CROPS[crop];
-            return `<button class="btn" data-act="plant" data-crop="${crop}">${c.emoji} ${c.name} · 🪙${c.cost}</button>`;
+            const tag = cropTag(crop, season);
+            return `<button class="btn" data-act="plant" data-crop="${crop}"${tag ? ` data-season="${tag.cls}"` : ''}>${c.emoji} ${c.name} · 🪙${c.cost}${tag?.cls === 'good' ? ' 🌱' : ''}</button>`;
           }).join('');
         } else if (stage === 3) {
           const c = CROPS[b.crop.kind];
@@ -1101,7 +1134,8 @@ export class Hud {
           actions = `<button class="btn" data-act="harvest">Harvest +${c.goods} ${c.emoji} +${Math.round(c.food * (1 + state.harvestBonus))} 🍞</button>`;
         } else {
           const c = CROPS[b.crop.kind];
-          body = `${irrNote}<p>${c.emoji} ${c.name} growing. <span data-dyn="left"></span></p><div class="bar green" style="margin-bottom:10px"><i data-dyn="growth"></i></div>`;
+          body = `${irrNote}<p>${c.emoji} ${c.name} growing. <span data-dyn="left"></span></p><div class="bar green" style="margin-bottom:10px"><i data-dyn="growth"></i></div>`
+            + (pace ? `<div class="facts"><span class="fact pace">${pace}</span></div>` : '');
         }
       } else if (def.produce) {
         const p = def.produce;
@@ -1111,6 +1145,7 @@ export class Hud {
           facts.push(`Uses ${p.input.count} ${inp.emoji} ${inp.name.toLowerCase()}`);
         }
         if (def.jobs) facts.push(`🔨 Work for ${def.jobs}`);
+        if (pace) facts.push(pace);
         body = `<p>${def.desc}</p><div class="facts">${facts.map((f) => `<span class="fact">${f}</span>`).join('')}</div>`;
         if (ready) {
           body += `<p>${p.emoji} ${p.name} ready to collect.</p>`;
@@ -1215,7 +1250,8 @@ export class Hud {
     } else if (def.produce && !ready && !waiting) {
       const progress = produceProgress(state, b);
       dyn('growth')!.style.width = `${Math.round(progress * 100)}%`;
-      setText(dyn('left')!, `${formatTime(def.produce.seconds * (1 - progress))} left`);
+      const rate = produceRate(def.produce.good, moment);
+      setText(dyn('left')!, rate > 0 ? `${formatTime((def.produce.seconds * (1 - progress)) / rate)} left` : 'Resting for now');
     } else if (b.crop && stage !== 3) {
       const growth = cropProgress(state, b);
       const rate = cropGrowthRate(state, b);

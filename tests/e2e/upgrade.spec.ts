@@ -2,6 +2,7 @@
 
 import { expect } from '@playwright/test';
 import { BUILDINGS } from '../../src/sim/defs';
+import { slowestProduceRate } from '../../src/sim/seasons';
 import { upgradePrice, xpForLevel } from '../../src/sim/state';
 import {
   at, expectCoins, findSpot, ofKind, openGame, pickBuilding, putToolAway, setState, snapshot, tapMap, test, waitForGame,
@@ -135,7 +136,9 @@ test('improve a chicken coop from its panel, which says what the hen house adds'
   await expect(panel).toContainText(`+${BUILDINGS[to].produce!.goods} ${BUILDINGS[to].produce!.emoji} +${BUILDINGS[to].produce!.food} 🍞 a batch`);
 
   // Once the eggs are ready, Collect comes first and the improvement after it.
-  await page.evaluate((s) => (window as GameWindow).meadowmere!.advance(s), BUILDINGS[from].produce!.seconds + 1);
+  // Long enough at the slowest the hens ever lay (rain, winter: see src/sim/seasons.ts).
+  const batch = BUILDINGS[from].produce!.seconds / slowestProduceRate(BUILDINGS[from].produce!.good) + 1;
+  await page.evaluate((s) => (window as GameWindow).meadowmere!.advance(s), batch);
   await setState(page, { level: BUILDINGS[to].level, xp: xpForLevel(BUILDINGS[to].level), coins: price + 7 });
   const acts = panel.locator('.actions button');
   await expect(acts.nth(0)).toHaveAttribute('data-act', 'collect');

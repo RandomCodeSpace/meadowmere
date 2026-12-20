@@ -1,17 +1,18 @@
 // The simulation step: economy, happiness, population, and villagers.
 
 import {
-  ALLOWANCE_BELOW, ALLOWANCE_RATE, BEAUTY_TARGET, BUILDINGS, EAT_SECONDS, HUNGRY_HAPPINESS, IRRIGATION_GROWTH,
+  ALLOWANCE_BELOW, ALLOWANCE_RATE, BEAUTY_TARGET, BUILDINGS, EAT_SECONDS, HUNGRY_HAPPINESS,
   LARDER_LOW_SECONDS, LEAVE_HAPPINESS, MAX_OFFLINE_SECONDS, MOVE_IN_HAPPINESS, NEED_ORDER, NEED_WEIGHTS, RAIN_GROWTH,
-  SUNNY_HAPPINESS, TAX_RATE, WEATHER, CROPS,
+  SUNNY_HAPPINESS, TAX_RATE, WEATHER,
 } from './defs';
 import { VISITABLE, digCanalsOffline, removeCitizenOf, spawnCitizen, stepCitizens } from './citizens';
 import { populationCap } from './eras';
 import { checkQuests } from './quests';
 import { caravanHere, stepTrade } from './trade';
 import {
-  besides, buildingAt, cropStage, isIrrigated, produceReady, stepConstruction, refreshCapacity, villagersBringIn, type Building, type GameState, type Needs,
+  besides, buildingAt, cropStage, produceReady, stepConstruction, refreshCapacity, villagersBringIn, type Building, type GameState, type Needs,
 } from './state';
+import { momentAt, tendGrowth } from './seasons';
 import { sunUp, timeOfDay, weatherAt } from './weather';
 import { stepWaterside, waterBonus, waterHappiness } from './water';
 
@@ -168,26 +169,7 @@ export function weatherGrowthRate(rain: number): number {
   return 1 + RAIN_GROWTH * rain;
 }
 
-/** Total growth speed multiplier for a field right now (weather/season × irrigation). */
-export function cropGrowthRate(state: GameState, b: Building, rain = WEATHER[weatherAt(state)].rain): number {
-  const irrigated = b.kind === 'field' && isIrrigated(state, b.x, b.y);
-  return weatherGrowthRate(rain) * (irrigated ? 1 + IRRIGATION_GROWTH : 1);
-}
-
-/**
- * Rain and irrigation speed up growing crops: each growing crop is moved
- * further along for each second of game time (its planting time shifts back,
- * so a save needs nothing new).
- */
-function boostCrops(state: GameState, rain: number): void {
-  const weather = weatherGrowthRate(rain);
-  for (const b of state.buildings) {
-    const crop = b.crop;
-    if (!crop || state.time - crop.plantedAt >= CROPS[crop.kind].growTime) continue;
-    const rate = weather * (isIrrigated(state, b.x, b.y) ? 1 + IRRIGATION_GROWTH : 1);
-    if (rate > 1) crop.plantedAt = Math.max(0, crop.plantedAt - (rate - 1));
-  }
-}
+export { cropGrowthRate } from './seasons';
 
 /** Runs once per game second: needs, happiness, people moving in and out, goals. */
 function needsTick(state: GameState): void {
@@ -197,8 +179,10 @@ function needsTick(state: GameState): void {
   }
   const food = foodNeed(state);
   const jobs = jobsNeed(state);
-  const rain = WEATHER[weatherAt(state)].rain;
-  boostCrops(state, rain);
+  // The season, the weather and the hour speed up or slow down what grows (see seasons.ts).
+  const moment = momentAt(state);
+  tendGrowth(state, moment);
+  const rain = WEATHER[moment.weather].rain;
   const sunny = weatherHappiness(state);
   stepWaterside(state);
   const water = waterBonus(state);

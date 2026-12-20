@@ -558,7 +558,7 @@ describe('animals', () => {
     const loaded = deserialize(JSON.parse(JSON.stringify(old)))!;
     expect(loaded).not.toBeNull();
     expect(loaded.buildings).toHaveLength(3);
-    expect(loaded.stats).toEqual({ planted: 2, harvested: 1, built: 3, upgraded: 0, collected: 0, filled: 0, traded: 0, caravans: 0 });
+    expect(loaded.stats).toEqual({ planted: 2, harvested: 1, built: 3, upgraded: 0, collected: 0, filled: 0, traded: 0, caravans: 0, seasonal: 0 });
     expect(loaded.byId.get(3)!.crop).toEqual({ kind: 'wheat', plantedAt: 480 });
     // The old save can then gain a pen, which starts a batch at the current time.
     loaded.coins = 5000;

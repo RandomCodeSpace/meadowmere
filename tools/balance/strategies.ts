@@ -5,6 +5,8 @@ import {
 } from '../../src/sim/defs';
 import { QUESTS, currentQuest, isEraGoal } from '../../src/sim/quests';
 import { activeFish, catchFish, fishingSpot, type Fish } from '../../src/sim/water';
+import { cropSeason } from '../../src/sim/seasons';
+import { seasonAt } from '../../src/sim/weather';
 import { doorstep, fastForward, recompute, stepEconomy } from '../../src/sim/sim';
 import { LAST_ERA, eraNeeds, populationCap, regionEra } from '../../src/sim/eras';
 import {
@@ -368,8 +370,16 @@ export function pickCropToPlant(
   if (opts.forcedCrop) {
     return pickBestCrop(catalog, state.level, state.coins, opts.mode, opts.forcedCrop);
   }
+  const season = seasonAt(state);
 
   const fields = getFields(state);
+
+  // 0. A goal of harvesting in season: sow what thrives now, as the guide says, unless some already grows.
+  const goal = QUESTS[state.quest]?.id ?? '';
+  if (goal.startsWith('harvest_season') && !fields.some((f) => f.crop && cropSeason(f.crop.kind, season) === 'best')) {
+    const inSeason = pickBestCrop(catalog, state.level, state.coins, opts.mode, undefined, season, true);
+    if (inSeason) return inSeason;
+  }
 
   // 1. If the travelling merchant is here and wants a crop we can grow before he leaves, plant it (2.5x value).
   if (opts.preferMerchant !== false && merchantHere(state) && state.merchant.want && state.merchant.wantLeft > 0) {
@@ -428,7 +438,7 @@ export function pickCropToPlant(
     if (best) return best;
   }
 
-  return pickBestCrop(catalog, state.level, state.coins, opts.mode);
+  return pickBestCrop(catalog, state.level, state.coins, opts.mode, undefined, season);
 }
 
 /**

@@ -280,8 +280,13 @@ body {
   inset: -10px -3px;
 }
 
-#sky .ico {
+#sky .ico,
+#sky .season {
   font-size: 14px;
+}
+
+#sky .season {
+  margin-right: -1px;
 }
 
 #sky.night {
@@ -822,6 +827,26 @@ body {
   background: var(--wood);
   color: #fff;
   font-size: 10.5px;
+}
+
+/* In season, or slow this season: a seed card's tag (src/sim/seasons.ts). */
+.card .tag {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  padding: 1px 6px;
+  border-radius: 9px;
+  color: #fff;
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.card .tag.good {
+  background: var(--green-dark);
+}
+
+.card .tag.slow {
+  background: #8a7a66;
 }
 
 .hint {
@@ -1868,6 +1893,13 @@ a.link {
     top: 2px;
     right: 2px;
     font-size: 10px;
+  }
+
+  .card .tag {
+    top: 2px;
+    left: 2px;
+    padding: 0 5px;
+    font-size: 9.5px;
   }
 
   /* What the chosen one does, beside the cards and as high as they are (it

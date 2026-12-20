@@ -12,6 +12,7 @@ import {
   cropProgress, cropStage, hash2, isIrrigated, produceProgress, produceReady, refundOf, tileIndex,
   type Building, type Citizen, type GameState,
 } from './state';
+import { cropPaceNote, momentAt, producePaceNote, produceRate } from './seasons';
 import { citizenHead, isChild, wearsJobHead } from './variants';
 
 /** Natural props on owned land whose tap bubble offers one-tap clearing. */
@@ -183,7 +184,10 @@ export interface AnimalInfo {
   food: number;
   ready: boolean;
   progress: number;
+  /** Seconds until ready at the pace of this moment (see seasons.ts); Infinity while resting. */
   timeLeft: number;
+  /** What the season, weather or hour does to the pace now, e.g. "📉 −20% now · Rain", or ''. */
+  pace: string;
 }
 
 export function animalInfo(state: GameState, pen: Building): AnimalInfo | null {
@@ -193,6 +197,7 @@ export function animalInfo(state: GameState, pen: Building): AnimalInfo | null {
   const progress = produceProgress(state, pen);
   const ready = produceReady(state, pen);
   const meta = ANIMAL_LABELS[p.animal];
+  const moment = momentAt(state);
   return {
     penId: pen.id,
     animal: p.animal,
@@ -204,8 +209,14 @@ export function animalInfo(state: GameState, pen: Building): AnimalInfo | null {
     food: p.food,
     ready,
     progress,
-    timeLeft: ready ? 0 : Math.max(0, p.seconds * (1 - progress)),
+    timeLeft: ready ? 0 : atPace(p.seconds * (1 - progress), produceRate(p.good, moment)),
+    pace: ready ? '' : producePaceNote(p.good, moment),
   };
+}
+
+/** Seconds left at a pace (1 as listed): Infinity while it rests. */
+function atPace(seconds: number, rate: number): number {
+  return rate > 0 ? Math.max(0, seconds / rate) : Infinity;
 }
 
 export interface NatureInfo {
@@ -284,7 +295,10 @@ export interface CropInfo {
   stage: 1 | 2 | 3;
   ready: boolean;
   progress: number;
+  /** Seconds until ripe at the pace of this moment (see seasons.ts). */
   timeLeft: number;
+  /** What the season and weather do to its pace now, e.g. "📈 +15% now · Spring", or ''. */
+  pace: string;
   goods: number;
   food: number;
   irrigated: boolean;
@@ -300,6 +314,7 @@ export function cropInfo(state: GameState, b: Building): CropInfo | null {
   const ready = stage === 3;
   const irrigated = isIrrigated(state, b.x, b.y);
   const growthRate = cropGrowthRate(state, b);
+  const moment = momentAt(state);
   return {
     id: b.id,
     crop: def.kind,
@@ -309,6 +324,7 @@ export function cropInfo(state: GameState, b: Building): CropInfo | null {
     ready,
     progress,
     timeLeft: ready ? 0 : Math.max(0, (def.growTime * (1 - progress)) / growthRate),
+    pace: ready ? '' : cropPaceNote(def.kind, moment),
     goods: def.goods,
     food: Math.round(def.food * (1 + state.harvestBonus)),
     irrigated,

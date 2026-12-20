@@ -9,8 +9,8 @@ import {
   TOWNHALL_X, TOWNHALL_Y, cropProgress, insertBuilding, newGame, plantCrop, type GameState,
 } from '../src/sim/state';
 import {
-  dayCount, dayPhase, emptySky, forecast, isNight, localDays, mistAt, skyAt, spellAt, spellWeather, spellWind, sunUp,
-  timeOfDay, weatherAt,
+  dayCount, dayPhase, emptySky, forecast, isNight, localDays, mistAt, seasonAt, skyAt, spellAt, spellWeather, spellWind,
+  sunUp, timeOfDay, weatherAt,
 } from '../src/sim/weather';
 
 const SEED = 1234;
@@ -181,11 +181,13 @@ describe('weather and the rules', () => {
   it('rain waters the crops: they ripen sooner than in dry weather', () => {
     const wet = findSpell(SEED, 'rain', 3);
     const dry = findSpell(SEED, 'clear', 3);
-    const rainy = fieldAt(wet * WEATHER_SPELL_SECONDS + 1);
-    const sunny = fieldAt(dry * WEATHER_SPELL_SECONDS + 1);
+    // Cabbages, which grow at their usual pace in spring, when both spells fall.
+    const rainy = fieldAt(wet * WEATHER_SPELL_SECONDS + 1, 'cabbage');
+    const sunny = fieldAt(dry * WEATHER_SPELL_SECONDS + 1, 'cabbage');
+    for (const v of [rainy, sunny]) expect(seasonAt(v.state)).toBe('spring');
     // Half a spell, all of it inside the one weather.
     for (const v of [rainy, sunny]) stepEconomy(v.state, 100);
-    const grow = CROPS.pumpkin.growTime;
+    const grow = CROPS.cabbage.growTime;
     const sunnyProgress = cropProgress(sunny.state, sunny.state.byId.get(sunny.id)!);
     const rainyProgress = cropProgress(rainy.state, rainy.state.byId.get(rainy.id)!);
     expect(sunnyProgress).toBeCloseTo(100 / grow, 4);
@@ -212,15 +214,16 @@ describe('weather and the rules', () => {
 
   it('rain that falls while the game is closed waters the crops the same as live play', () => {
     const wet = findSpell(SEED, 'rain', 3);
-    const away = fieldAt(wet * WEATHER_SPELL_SECONDS - 60);
-    const live = fieldAt(wet * WEATHER_SPELL_SECONDS - 60);
+    const away = fieldAt(wet * WEATHER_SPELL_SECONDS - 60, 'cabbage');
+    const live = fieldAt(wet * WEATHER_SPELL_SECONDS - 60, 'cabbage');
     fastForward(away.state, 600);
     for (let i = 0; i < 6000; i++) stepEconomy(live.state, TICK);
     const a = away.state.byId.get(away.id)!.crop!.plantedAt;
     const b = live.state.byId.get(live.id)!.crop!.plantedAt;
     expect(a).toBeLessThan(wet * WEATHER_SPELL_SECONDS - 60);
-    // Catching up checks the weather every five seconds instead of every tenth: within a second of growth.
-    expect(Math.abs(a - b)).toBeLessThan(1);
+    // Catching up checks the weather every five seconds instead of every tenth: at each change of
+    // weather it may count up to five seconds at the new pace, so within a couple of seconds of growth.
+    expect(Math.abs(a - b)).toBeLessThan(2);
   });
 
   it('clear skies lift happiness while the sun is up, and only then', () => {

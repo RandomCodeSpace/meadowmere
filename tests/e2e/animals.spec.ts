@@ -6,6 +6,7 @@
 
 import { expect, type Page } from '@playwright/test';
 import { BUILDINGS, CROPS, type BuildingKind, type CropKind } from '../../src/sim/defs';
+import { slowestCropRate, slowestProduceRate } from '../../src/sim/seasons';
 import { collectProduce, harvestCrop, produceReady, xpForLevel, type GameState } from '../../src/sim/state';
 import {
   at, findRow, openGame, pickBuilding, putToolAway, savedCopy, setState, slide, snapshot, tapMap, tapTool, test,
@@ -50,7 +51,8 @@ test('a coop is collected with a tap, three pens and a field with one sweep, and
   await buildWithTap(page, 'coop', coopSpot);
   await putToolAway(page);
   const coop = at(await snapshot(page), coopSpot.x, coopSpot.y)!;
-  await advance(page, BUILDINGS.coop.produce!.seconds + 1);
+  // Long enough at the slowest the hens ever lay (rain, winter: see src/sim/seasons.ts).
+  await advance(page, BUILDINGS.coop.produce!.seconds / slowestProduceRate('eggs') + 1);
 
   const tapOracle = await savedCopy(page);
   expect(produceReady(tapOracle, tapOracle.byId.get(coop.id)!)).toBe(true);
@@ -80,7 +82,10 @@ test('a coop is collected with a tap, three pens and a field with one sweep, and
   await putToolAway(page);
 
   // Long enough for the crop and every pen.
-  await advance(page, Math.max(CROPS[crop].growTime, ...PENS.map((k) => BUILDINGS[k].produce!.seconds)) + 1);
+  await advance(page, Math.max(
+    CROPS[crop].growTime / slowestCropRate(crop),
+    ...PENS.map((k) => BUILDINGS[k].produce!.seconds / slowestProduceRate(BUILDINGS[k].produce!.good)),
+  ) + 1);
 
   // What the sweep should pay, in the order it crosses them.
   const sweepOracle = await savedCopy(page);

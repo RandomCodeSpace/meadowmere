@@ -1,0 +1,81 @@
+// The seasons on screen: the chip shows the season beside the weather, a tap
+// lists what the season and the weather are doing for the farm, a new season
+// is announced, and the seed cards say which crops are in season. Every
+// season and snow are drawn for a moment with no console errors.
+
+import { expect, type Page } from '@playwright/test';
+import { DAY_SECONDS, DAY_START, SEASONS, SEASON_DAYS, WEATHER_SPELL_SECONDS, type Season, type WeatherKind } from '../../src/sim/defs';
+import { seasonAt, spellAt, spellWeather } from '../../src/sim/weather';
+import { openGame, setState, snapshot, tapTool, test, type GameWindow } from './helpers';
+
+test.use({ serviceWorkers: 'block' });
+
+const SEASON_SECONDS = SEASON_DAYS * DAY_SECONDS;
+
+/** Game time a little into the first spell of `kind` in `season` (in year `year`), by day. */
+function timeOf(seed: number, season: Season, kind: WeatherKind, year = 1): number {
+  const yearStart = year * 4 * SEASON_SECONDS - DAY_START * DAY_SECONDS;
+  for (let k = spellAt(yearStart); k < spellAt(yearStart) + 400; k++) {
+    const time = k * WEATHER_SPELL_SECONDS + 30;
+    if (seasonAt({ time, localClock: null }) !== season || spellWeather(seed, k) !== kind) continue;
+    const day = (time / DAY_SECONDS + DAY_START) % 1;
+    if (day > 0.36 && day < 0.62) return time;
+  }
+  throw new Error(`no ${kind} by day in ${season}`);
+}
+
+async function jumpTo(page: Page, time: number): Promise<void> {
+  await page.evaluate((t) => {
+    const game = (window as GameWindow).meadowmere!;
+    game.state.time = t;
+    game.advance(1);
+  }, time);
+  await page.waitForTimeout(400);
+}
+
+test('the chip shows the season, and a tap lists what the season and the weather do for the farm', async ({ page }) => {
+  await openGame(page);
+  const chip = page.locator('#sky');
+  await expect(chip.locator('.season')).toHaveText(SEASONS.spring.emoji);
+  await chip.tap();
+  const toasts = page.locator('#toasts');
+  await expect(toasts).toContainText('Spring, day 1 of 3');
+  await expect(toasts).toContainText('carrots and strawberries thrive');
+
+  // Rain in autumn: the new season is announced, and the chip's list says what the rain does.
+  const { seed } = await snapshot(page);
+  await jumpTo(page, timeOf(seed, 'autumn', 'rain'));
+  await expect(chip.locator('.season')).toHaveText(SEASONS.autumn.emoji);
+  await expect(toasts).toContainText('Autumn has come');
+  await chip.tap();
+  await expect(toasts).toContainText('Rain: crops grow faster');
+  await expect(toasts).toContainText('hens lay less');
+  await expect(toasts).toContainText('fish are biting');
+  await expect(toasts).toContainText('mushrooms everywhere');
+});
+
+test('the seed cards say which crops are in season and which grow slowly', async ({ page }) => {
+  await openGame(page);
+  await setState(page, { level: 10, coins: 5000 });
+  const { seed } = await snapshot(page);
+  await jumpTo(page, timeOf(seed, 'autumn', 'cloudy'));
+  await tapTool(page, 'seed');
+  await expect(page.locator('.card[data-crop="pumpkin"] .tag')).toHaveText('In season');
+  await expect(page.locator('.card[data-crop="strawberry"] .tag')).toHaveText('Slow now');
+  await expect(page.locator('.card[data-crop="carrot"] .tag')).toHaveCount(0);
+  // Spring the next year: the cards change with it.
+  await jumpTo(page, timeOf(seed, 'spring', 'clear', 2));
+  await expect(page.locator('.card[data-crop="strawberry"] .tag')).toHaveText('In season');
+  await expect(page.locator('.card[data-crop="pumpkin"] .tag')).toHaveText('Slow now');
+});
+
+test('every season and snow are drawn with nothing going wrong', async ({ page }) => {
+  await openGame(page);
+  const { seed } = await snapshot(page);
+  for (const [season, kind] of [['summer', 'clear'], ['autumn', 'cloudy'], ['winter', 'snow'], ['winter', 'cloudy'], ['spring', 'rain']] as const) {
+    await jumpTo(page, timeOf(seed, season, kind));
+    await expect(page.locator('#sky .season')).toHaveText(SEASONS[season].emoji);
+    await page.evaluate(() => (window as GameWindow).meadowmere!.advance(3));
+    await page.waitForTimeout(300);
+  }
+});
