@@ -1454,7 +1454,7 @@ export class Hud {
         const facts: string[] = [];
         if (def.jobs) facts.push(`🔨 Work for ${def.jobs}`);
         if (def.beauty) facts.push(`🌳 Comfort +${def.beauty} within ${def.beautyRadius} tiles`);
-        if (def.storage) facts.push(`🍞 +${def.storage} storage`);
+        if (def.storage) facts.push(`🍞 +${def.storage} food storage`);
         if (def.goodsStorage) facts.push(`📦 +${def.goodsStorage} per good`);
         body = `<div class="facts">${facts.map(f => `<span class="fact">${f}</span>`).join('')}</div>` + eraSection(state);
         if (def.upgradeTo) {
@@ -1468,7 +1468,7 @@ export class Hud {
         if (def.jobs) facts.push(`🔨 Work for ${def.jobs}`);
         if (def.waterRadius) facts.push(`💧 Water within ${def.waterRadius} tiles`);
         if (def.marketRadius) facts.push(`🛒 Shopping within ${def.marketRadius} tiles`);
-        if (def.storage) facts.push(`🍞 +${def.storage} storage`);
+        if (def.storage) facts.push(`🍞 +${def.storage} food storage`);
         if (def.goodsStorage) facts.push(`📦 +${def.goodsStorage} per good`);
         if (def.harvestBonus) facts.push(`🌾 +${Math.round(def.harvestBonus * 100)}% harvests`);
         if (def.beauty) facts.push(`🌳 Comfort +${def.beauty} within ${def.beautyRadius} tiles`);
@@ -1477,7 +1477,8 @@ export class Hud {
         if (def.pathBeauty) facts.push(`🛤️ +${def.pathBeauty} more beside a path`);
         if (def.doorstep) facts.push(`🚪 Comfort +${def.doorstep} for a home it touches`);
         if (def.penGoods) facts.push(`🐔 +${def.penGoods} goods a batch for pens within ${def.beautyRadius} tiles`);
-        body = `<p>${def.desc}</p>${facts.length ? `<div class="facts">${facts.map((f) => `<span class="fact">${f}</span>`).join('')}</div>` : ''}`;
+        body = isKind(b.kind, 'barn') ? '' : `<p>${def.desc}</p>`;
+        if (facts.length) body += `<div class="facts">${facts.map((f) => `<span class="fact">${f}</span>`).join('')}</div>`;
         if (def.upgradeTo) {
           const next = BUILDINGS[def.upgradeTo];
           actions = upgradeButton(state, b, `⬆️ ${next.name}`);

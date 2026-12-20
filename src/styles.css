@@ -33,7 +33,7 @@ body {
   overscroll-behavior: none;
   background: #86b85a;
   color: var(--ink);
-  font-family: ui-rounded, 'SF Pro Rounded', 'Nunito', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
   font-size: 15px;
   -webkit-user-select: none;
   user-select: none;
@@ -41,6 +41,10 @@ body {
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
   touch-action: none;
+}
+
+#panel h2, #sheet-card h2, #sheet-card h3, #quest, .btn, #level-badge, #toolbar, #btn-upgrades {
+  font-family: ui-rounded, system-ui, sans-serif;
 }
 
 button {
@@ -210,7 +214,7 @@ html.installed body {
 }
 
 .stat b {
-  font-weight: 900;
+  font-weight: 700;
   text-shadow: 0 1px 2px #183318;
 }
 
@@ -309,7 +313,7 @@ html.installed body {
   box-shadow: var(--ivory);
   pointer-events: auto;
   font-size: 11px;
-  font-weight: 900;
+  font-weight: 700;
 }
 
 #btn-upgrades img {
@@ -377,7 +381,7 @@ html.installed body {
   align-items: center;
   font-size: clamp(13px, 1.8cqw, 16px);
   font-variant-numeric: tabular-nums;
-  font-weight: 900;
+  font-weight: 600;
   white-space: nowrap;
   pointer-events: auto;
 }
@@ -447,7 +451,7 @@ html.installed body {
   background: #fff8e4f7;
   border-radius: 22px;
   box-shadow: var(--ivory);
-  font-weight: 700;
+  font-weight: 600;
   font-size: 13.5px;
   line-height: 1.25;
 }
@@ -737,7 +741,7 @@ html.installed body {
   border-radius: 32%;
   background: linear-gradient(#fffcec, #fff2ce);
   box-shadow: var(--ivory);
-  font-weight: 900;
+  font-weight: 700;
   font-size: 12px;
   transition: transform .08s;
 }
@@ -808,7 +812,7 @@ html.installed body {
   padding: 0 2px;
   border-radius: 12px;
   background: var(--cream-deep);
-  font-weight: 800;
+  font-weight: 700;
   font-size: 10.5px;
   line-height: 1.1;
   letter-spacing: -0.01em;
@@ -993,7 +997,7 @@ html.installed body {
   border-radius: 14px;
   background: #fff;
   border: 2px solid var(--cream-deep);
-  font-weight: 800;
+  font-weight: 700;
   font-size: 12px;
   line-height: 1.2;
   text-align: center;
@@ -1083,7 +1087,7 @@ html.installed body {
   padding: 0 12px 8px;
   color: var(--ink-soft);
   font-size: 12.5px;
-  font-weight: 700;
+  font-weight: 600;
   text-align: center;
 }
 
@@ -1091,7 +1095,7 @@ html.installed body {
   display: block;
   color: var(--ink);
   font-size: 13.5px;
-  font-weight: 900;
+  font-weight: 700;
 }
 
 #panel {
@@ -1205,13 +1209,13 @@ html.installed body {
 #panel h2 {
   margin: 0 40px 2px 0;
   font-size: 17px;
-  font-weight: 900;
+  font-weight: 700;
 }
 
 #panel p {
   margin: 2px 0 8px;
   color: var(--ink-soft);
-  font-weight: 700;
+  font-weight: 500;
   font-size: 13px;
   line-height: 1.3;
 }
@@ -1247,7 +1251,7 @@ html.installed body {
   padding: 3px 9px;
   border-radius: 10px;
   background: var(--cream-deep);
-  font-weight: 800;
+  font-weight: 600;
   font-size: 12.5px;
 }
 
@@ -1257,7 +1261,7 @@ html.installed body {
   gap: 5px 8px;
   align-items: center;
   margin-bottom: 8px;
-  font-weight: 800;
+  font-weight: 600;
   font-size: 13px;
 }
 
@@ -1303,7 +1307,7 @@ html.installed body {
   border: 2px solid var(--green-dark);
   box-shadow: 0 3px 0 var(--green-dark);
   color: #fff;
-  font-weight: 900;
+  font-weight: 700;
   font-size: 14px;
 }
 
@@ -1702,12 +1706,12 @@ html.installed body {
 #sheet-card h2 {
   margin: 0 40px 10px 0;
   font-size: 20px;
-  font-weight: 900;
+  font-weight: 700;
 }
 
 #sheet-card p {
   margin: 0 0 12px;
-  font-weight: 700;
+  font-weight: 500;
   line-height: 1.35;
   color: var(--ink-soft);
 }
@@ -1719,13 +1723,13 @@ html.installed body {
   gap: 12px;
   padding: 9px 0;
   border-top: 2px solid var(--cream-deep);
-  font-weight: 800;
+  font-weight: 600;
 }
 
 .row small {
   display: block;
   color: var(--ink-soft);
-  font-weight: 700;
+  font-weight: 500;
   font-size: 12px;
 }
 
@@ -1878,7 +1882,7 @@ a.link {
 #sheet-card h3 {
   margin: 14px 0 6px;
   font-size: 15px;
-  font-weight: 900;
+  font-weight: 700;
 }
 
 .fish-row .count {
@@ -2071,8 +2075,14 @@ a.link {
    numbers, the goal and the tools. */
 
 @container stage (max-height: 540px) {
+  #ui { --overview-width: clamp(234px, 31cqw, 246px); font-size: 14px; }
+  #progress { gap: 5px; }
+  #sky { font-size: 14px; }
+  #sky .ico { width: 19px; }
+  #level-badge { width: 30px; font-size: 16px; }
+  #quest { min-height: 36px; padding: 4px 6px 4px 9px; font-size: 12.5px; }
+  #btn-town, #btn-orders { width: clamp(54px, 7cqw, 68px); }
   #ui.menu-open :is(#btn-town, #btn-orders) { display: none; }
-  #ui.menu-open #quest { min-height: 35px; }
 
   /* With a menu open the goal keeps to one line, so the menu fits below it. */
   #ui.menu-open #quest .what {
@@ -2087,9 +2097,9 @@ a.link {
     padding: 0 calc(var(--safe-right) + 8px) calc(var(--safe-bottom) + 6px) calc(var(--safe-left) + 8px);
   }
 
-  #toolbar { padding: 5px 12px; }
-  #toolbar button { width: 55px; height: 54px; font-size: 10px; }
-  #toolbar .ico { width: 38px; }
+  #toolbar { padding: 4px 9px; gap: 4px; }
+  #toolbar button { width: 50px; height: 48px; font-size: 10px; }
+  #toolbar .ico { width: 33px; }
   #ui.menu-open #toolbar { padding-block: 3px; }
   #ui.menu-open #toolbar button { height: 44px; }
   #ui.menu-open #toolbar .ico { width: 30px; }
@@ -2117,12 +2127,13 @@ a.link {
   }
 
   #palette {
-    width: min(100%, 640px);
+    width: min(100%, 610px);
     border-radius: 18px;
   }
 
   #panel {
-    width: min(100%, 600px);
+    width: min(100%, 524px);
+    padding: 6px 10px 8px;
     border-radius: 18px;
   }
 
@@ -2130,7 +2141,7 @@ a.link {
      arrows when needed, and what the chosen one does beside them. */
   #palette:not([hidden]) {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) clamp(152px, 26cqw, 174px);
+    grid-template-columns: minmax(0, 1fr) 156px;
   }
 
   #tabs {
@@ -2409,8 +2420,7 @@ a.link {
     text-align: center;
   }
 
-  #panel {
-    padding: 8px 12px 10px;
+  #panel.site, #panel:has(.keep, .era-now) {
     width: min(100%, 690px);
   }
 
@@ -2419,27 +2429,44 @@ a.link {
   }
 
   #panel h2 {
-    margin-bottom: 4px;
-    font-size: 16px;
+    margin-bottom: 3px;
+    font-size: 15px;
   }
 
   #panel p {
-    margin: 2px 0 6px;
+    margin: 2px 0 5px;
     font-size: 12.5px;
+    line-height: 1.2;
   }
 
+  #panel h2 + :is(p, .facts) { margin-right: 38px; }
+
   #panel .facts {
-    margin-bottom: 6px;
+    gap: 4px;
+    margin-bottom: 4px;
   }
 
   #panel .fact {
-    font-size: 12px;
+    font-size: 11.5px;
+    padding: 2px 6px;
   }
 
   #panel .actions .btn {
     min-height: 40px;
     padding: 0 12px;
     font-size: 13px;
+  }
+
+  #panel:has([data-act="plant"]) { width: min(100%, 596px); }
+  #panel .actions:has([data-act="plant"]) {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  #panel.home .actions .btn, #panel .actions:has([data-act="plant"]) .btn {
+    font-size: 12px;
+    padding-inline: 6px;
+    gap: 3px;
   }
 
   #panel .close {
@@ -2472,9 +2499,10 @@ a.link {
      (where the close button is). */
   #panel.home:not([hidden]) {
     display: grid;
-    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+    width: min(100%, 636px);
+    grid-template-columns: minmax(0, .79fr) minmax(0, 1fr);
     grid-template-rows: auto auto 1fr;
-    column-gap: 16px;
+    column-gap: 12px;
     align-items: start;
   }
 
@@ -2528,13 +2556,15 @@ a.link {
   }
 
   #sheet-card {
-    width: min(100%, 570px);
-    padding: 10px 14px;
+    width: min(100%, 510px);
+    padding: 7px 10px 10px;
   }
+
+  #sheet-card .close { top: 1px; }
 
   #sheet-card h2 {
     margin-bottom: 6px;
-    font-size: 18px;
+    font-size: 16px;
   }
 
   #sheet-card p {
@@ -2747,7 +2777,7 @@ a.link {
 #sheet-card .sheet-actions { gap: 6px; }
 
 @container stage (height <= 540px) {
-  #sheet-card h2 { min-height: 30px; line-height: 1.2; }
+  #sheet-card h2 { min-height: 32px; line-height: 1.2; }
   #sheet-card .row small { font-size: 11.5px; }
   #sheet-card .row .btn { min-height: 36px; }
   #sheet-card .order { padding: 6px 9px; gap: 5px; }
@@ -2802,7 +2832,7 @@ a.link {
   gap: 6px;
   min-height: 42px;
   font-size: 13px;
-  font-weight: 800;
+  font-weight: 500;
 }
 .sale strong { flex: 1; }
 #panel .keep .card { padding-inline: 0; }
@@ -2810,14 +2840,20 @@ a.link {
 #panel .keep .perks-title { display: none; }
 #panel .keep .card .art { width: 1.1em; height: 1.1em; }
 #panel .keep .card .glyph { display: grid; place-content: center; }
+@container stage (max-height: 540px) {
+  #sheet-card[data-kind="storehouse"] { width: min(100%, 532px); }
+  .stock { gap: 4px; padding: 4px; }
+  .stock .slot { font-size: 11px; }
+  .stock .material { gap: 3px; }
+  .slot .art { width: 30px; height: 30px; }
+  .sale { font-size: 12px; }
+  .sale:not(:has(button)) { min-height: 30px; }
+}
 @container stage (height <= 370px) {
   #sheet-card .row { padding: 3px 0; }
   #sheet-card .row small { line-height: 1.15; }
   #sheet-card .play-options .row { min-height: 40px; }
-  .stock { gap: 4px; padding: 4px; }
-  .slot .art { width: 30px; height: 30px; }
   .sale { min-height: 39px; }
-  #panel .facts { margin-bottom: 4px; }
   #panel h3.era-next { margin: 3px 0; }
   #panel .actions .btn { padding-inline: 8px; min-height: 36px; }
 }
