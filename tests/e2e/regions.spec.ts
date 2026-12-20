@@ -109,6 +109,36 @@ async function freeIn(page: Page, plot: number, kind: BuildingKind): Promise<{ x
       return { x, y, at };
     }
   }
+  // A thick forest can leave no free ground at all on some seeds: clear the
+  // wild trees off the first dry stretch of the region, as a player would.
+  for (let y = r.y + 1; y + def.h < r.y + r.h - 1; y++) {
+    for (let x = r.x + 1; x + def.w < r.x + r.w - 1; x++) {
+      const cells: number[] = [];
+      let dry = true;
+      for (let dy = 0; dy < def.h && dry; dy++) {
+        for (let dx = 0; dx < def.w && dry; dx++) {
+          const i = (y + dy) * MAP_W + x + dx;
+          if (water[i] || regionAt(x + dx, y + dy) !== def.region) dry = false;
+          cells.push(i);
+        }
+      }
+      if (!dry) continue;
+      const cleared = await page.evaluate((cells) => {
+        const game = (window as GameWindow).meadowmere! as unknown as {
+          state: { grid: ArrayLike<number>; buildings: { id: number }[] }; remove(b: unknown): void;
+        };
+        for (const i of cells) {
+          const id = game.state.grid[i];
+          if (id) game.remove(game.state.buildings.find((b) => b.id === id) ?? null);
+        }
+        return cells.every((i) => !game.state.grid[i]);
+      }, cells);
+      if (!cleared) continue;
+      await setView(page, { x: x + def.w / 2, z: y + def.h / 2, span: 14 });
+      const at = await page.evaluate(({ x, y }) => ((window as GameWindow).meadowmere as unknown as Handle).pagePoint(x, y), { x: x + def.w / 2, y: y + def.h / 2 });
+      return { x, y, at };
+    }
+  }
   throw new Error(`no free ground for ${kind} in plot ${plot}`);
 }
 
