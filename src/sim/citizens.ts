@@ -2,9 +2,10 @@
 // and come back. They make the village feel alive; the economy does not depend
 // on where they are standing.
 
-import { BUILDINGS, MAP_H, MAP_W, TUNIC_COLORS, type BuildingKind } from './defs';
+import { BUILDINGS, MAP_H, MAP_W, NIGHT_OUTING_CHANCE, TUNIC_COLORS, type BuildingKind } from './defs';
 import { findPath, isRoad, isWalkable, type Rect } from './path';
 import { centreOf, random, tileIndex, type Building, type Citizen, type GameState } from './state';
+import { isNight, timeOfDay } from './weather';
 
 const SPEED_GRASS = 1.1;
 const SPEED_ROAD = 1.6;
@@ -258,6 +259,9 @@ export function greetCitizen(state: GameState, id: number): Citizen | null {
 
 export function stepCitizens(state: GameState, dt: number): void {
   budget = PATHS_PER_STEP;
+  // After dark most villagers who come home stay in until morning; the few
+  // still out finish their visit and walk home as usual.
+  const night = isNight(timeOfDay(state));
   for (const c of state.citizens) {
     c.px = c.x;
     c.py = c.y;
@@ -280,7 +284,9 @@ export function stepCitizens(state: GameState, dt: number): void {
     switch (c.state) {
       case 'home':
         c.timer -= dt;
-        if (c.timer <= 0) startTrip(state, c);
+        if (c.timer > 0) break;
+        if (night && random(state) >= NIGHT_OUTING_CHANCE) c.timer = 6 + random(state) * 10;
+        else startTrip(state, c);
         break;
       case 'visiting':
         c.timer -= dt;

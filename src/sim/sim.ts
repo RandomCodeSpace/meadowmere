@@ -2,12 +2,13 @@
 
 import {
   ALLOWANCE_BELOW, ALLOWANCE_RATE, BEAUTY_TARGET, BUILDINGS, EAT_SECONDS, HUNGRY_HAPPINESS, LEAVE_HAPPINESS,
-  MAX_OFFLINE_SECONDS, MOVE_IN_HAPPINESS, NEED_ORDER, NEED_WEIGHTS, TAX_RATE,
+  MAX_OFFLINE_SECONDS, MOVE_IN_HAPPINESS, NEED_ORDER, NEED_WEIGHTS, RAIN_GROWTH, SUNNY_HAPPINESS, TAX_RATE, WEATHER, CROPS,
 } from './defs';
 import { VISITABLE, removeCitizenOf, spawnCitizen, stepCitizens } from './citizens';
 import { checkQuests } from './quests';
 import { stepTrade } from './trade';
 import { cropStage, produceReady, refreshCapacity, type Building, type GameState, type Needs } from './state';
+import { sunUp, timeOfDay, weatherAt } from './weather';
 
 const clamp01 = (v: number): number => (v < 0 ? 0 : v > 1 ? 1 : v);
 
@@ -100,10 +101,31 @@ export function settleNeeds(state: GameState): void {
   state.happiness = state.population > 0 ? weighted / state.population : homes > 0 ? potential / homes : 50;
 }
 
+/** Points of happiness the weather adds to every home right now: some for clear skies while the sun is up. */
+export function weatherHappiness(state: GameState): number {
+  return weatherAt(state) === 'clear' && sunUp(timeOfDay(state)) ? SUNNY_HAPPINESS : 0;
+}
+
+/**
+ * Rain waters the crops: every growing crop is a little further on for each
+ * second of rain (its planting time moves back, so a save needs nothing new).
+ */
+function waterCrops(state: GameState, rain: number): void {
+  const extra = RAIN_GROWTH * rain;
+  for (const b of state.buildings) {
+    const crop = b.crop;
+    if (!crop || state.time - crop.plantedAt >= CROPS[crop.kind].growTime) continue;
+    crop.plantedAt = Math.max(0, crop.plantedAt - extra);
+  }
+}
+
 /** Runs once per game second: needs, happiness, people moving in and out, goals. */
 function needsTick(state: GameState): void {
   const food = foodNeed(state);
   const jobs = jobsNeed(state);
+  const rain = WEATHER[weatherAt(state)].rain;
+  if (rain > 0) waterCrops(state, rain);
+  const sunny = weatherHappiness(state);
 
   let weighted = 0;
   let potential = 0;
@@ -114,7 +136,7 @@ function needsTick(state: GameState): void {
     if (!capacity) continue;
     b.needs.food = food;
     b.needs.jobs = jobs;
-    const target = happinessTarget(b.needs);
+    const target = Math.min(100, happinessTarget(b.needs) + sunny);
     b.happiness += Math.max(-4, Math.min(4, target - b.happiness));
 
     if (b.residents < capacity && b.happiness >= MOVE_IN_HAPPINESS) {

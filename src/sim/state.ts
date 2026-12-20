@@ -121,6 +121,12 @@ export interface GameState {
   rng: number;
   /** Game time in seconds. Keeps running (capped) while the game is closed. */
   time: number;
+  /**
+   * The phone's clock as local days since 1970 (see `localDays` in weather.ts)
+   * while the player has chosen to follow it, else null: the time of day then
+   * comes from `time`. Set by the game every frame; never saved.
+   */
+  localClock: number | null;
   coins: number;
   food: number;
   xp: number;
@@ -294,7 +300,7 @@ export function insertBuilding(state: GameState, kind: BuildingKind, x: number, 
 
 export function emptyState(seed: number): GameState {
   return {
-    seed, rng: seed | 0, time: 0,
+    seed, rng: seed | 0, time: 0, localClock: null,
     coins: START_COINS, food: START_FOOD, xp: 0, level: 1, nextId: 1,
     buildings: [], byId: new Map(), grid: new Int32Array(MAP_W * MAP_H),
     water: createWater(seed), citizens: [],

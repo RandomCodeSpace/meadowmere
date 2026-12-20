@@ -753,3 +753,78 @@ export const LAND_PLOTS_PER_LEVEL = 4;
 export const LAND_LEVEL_CAP = 10;
 /** Share of a plot's price paid back as experience. */
 export const LAND_XP_SHARE = 0.1;
+
+// ---- Day, night and weather ---------------------------------------------------
+
+/** Real seconds in one game day, while the game keeps its own clock (about twenty minutes). */
+export const DAY_SECONDS = 1200;
+/** Time of day a new village starts at (0 midnight, 0.5 noon): about eight in the morning. */
+export const DAY_START = 0.33;
+
+export type DayPhase = 'night' | 'dawn' | 'sunrise' | 'day' | 'golden' | 'dusk';
+/** Where each part of the day begins, as a fraction of the day from midnight, in order. */
+export const DAY_PHASES: readonly { phase: DayPhase; from: number; name: string }[] = [
+  { phase: 'night', from: 0, name: 'Night' },
+  { phase: 'dawn', from: 0.2, name: 'Dawn' },
+  { phase: 'sunrise', from: 0.25, name: 'Sunrise' },
+  { phase: 'day', from: 0.32, name: 'Day' },
+  { phase: 'golden', from: 0.66, name: 'Golden hour' },
+  { phase: 'dusk', from: 0.74, name: 'Dusk' },
+  { phase: 'night', from: 0.8, name: 'Night' },
+];
+/** The sun is up between these times of day. */
+export const SUNRISE = 0.25;
+export const SUNSET = 0.76;
+
+export type WeatherKind = 'clear' | 'cloudy' | 'mist' | 'drizzle' | 'rain' | 'storm';
+
+export interface WeatherDef {
+  kind: WeatherKind;
+  name: string;
+  emoji: string;
+  /** How hard it rains, from 0 (dry) to 1. */
+  rain: number;
+  /** How much of the sky is cloud, from 0 to 1. */
+  cloud: number;
+  /** How hard the wind blows before each spell's own gusts, from 0 (calm) to 1. */
+  wind: number;
+}
+
+export const WEATHER: Record<WeatherKind, WeatherDef> = {
+  clear: { kind: 'clear', name: 'Clear', emoji: '☀️', rain: 0, cloud: 0.12, wind: 0.3 },
+  cloudy: { kind: 'cloudy', name: 'Cloudy', emoji: '⛅', rain: 0, cloud: 0.6, wind: 0.42 },
+  mist: { kind: 'mist', name: 'Misty', emoji: '🌫️', rain: 0, cloud: 0.4, wind: 0.08 },
+  drizzle: { kind: 'drizzle', name: 'Light rain', emoji: '🌦️', rain: 0.35, cloud: 0.72, wind: 0.36 },
+  rain: { kind: 'rain', name: 'Rain', emoji: '🌧️', rain: 0.75, cloud: 0.88, wind: 0.55 },
+  storm: { kind: 'storm', name: 'Thunderstorm', emoji: '⛈️', rain: 1, cloud: 1, wind: 0.85 },
+};
+
+/** Weather comes in spells this long (game seconds); each spell has one kind of weather. */
+export const WEATHER_SPELL_SECONDS = 240;
+/** The last seconds of a spell, in which the sky turns into the next spell's weather (in the picture only). */
+export const WEATHER_BLEND_SECONDS = 50;
+/**
+ * A spell's weather comes from a smooth "wetness" between 0 and 1 that drifts
+ * from spell to spell (see src/sim/weather.ts): below the first number it is
+ * clear, below the second cloudy, below the third light rain, else rain.
+ */
+export const WEATHER_WETNESS = [0.5, 0.68, 0.8] as const;
+/** Above this wetness, after a spell that was at least cloudy, rain may be a thunderstorm instead... */
+export const STORM_WETNESS = 0.9;
+/** ...this share of the time. */
+export const STORM_SHARE = 0.5;
+/** Share of days that start with mist, on a dry morning. */
+export const MIST_CHANCE = 0.4;
+/** Mist lies from dawn until this time of the morning. */
+export const MIST_UNTIL = 0.36;
+/** Each spell's wind is its weather's, give or take half of this. */
+export const WIND_SPREAD = 0.3;
+/** The wind slowly turns: it takes about this long (game seconds) to swing to a new direction. */
+export const WIND_TURN_SECONDS = 900;
+
+/** Rain waters the crops: at full rain they grow this much faster (0.5 = half as fast again). */
+export const RAIN_GROWTH = 0.5;
+/** Clear skies while the sun is up lift every home's happiness by this many points. */
+export const SUNNY_HAPPINESS = 4;
+/** At night a villager waking at home goes out only this share of the time. */
+export const NIGHT_OUTING_CHANCE = 0.12;
