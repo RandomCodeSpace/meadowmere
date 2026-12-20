@@ -789,13 +789,22 @@ body {
   white-space: nowrap;
 }
 
+.card .mats {
+  margin-top: 1px;
+  color: var(--ink-soft);
+  font-size: 11px;
+  line-height: 1.15;
+  white-space: nowrap;
+}
+
 .card.active {
   border-color: var(--green-dark);
   background: #e9f8d6;
   box-shadow: 0 0 0 2px var(--green-dark) inset;
 }
 
-.card.poor .cost {
+.card.poor-coins .cost,
+.card.poor-mats .mats {
   color: var(--red);
 }
 
@@ -952,6 +961,15 @@ body {
   font-weight: 700;
   font-size: 13px;
   line-height: 1.3;
+}
+
+#panel p.cost-note {
+  color: var(--ink);
+  font-size: 12px;
+}
+
+#panel p.cost-note[hidden] {
+  display: none;
 }
 
 .close {
@@ -1837,6 +1855,21 @@ a.link {
     line-height: 15px;
   }
 
+  .card .mats {
+    position: absolute;
+    left: 2px;
+    top: 18px;
+    margin: 0;
+    padding: 0 4px;
+    border-radius: 7px;
+    background: rgba(255, 246, 226, 0.92);
+    font-size: 9.5px;
+    line-height: 14px;
+    max-width: calc(100% - 4px);
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
   .card .lock {
     top: 2px;
     right: 2px;
@@ -1970,6 +2003,27 @@ a.link {
     right: 2px;
   }
 
+  #panel.site {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 16px;
+  }
+
+  #panel.site > :not(.actions, .close) {
+    grid-column: 1;
+  }
+
+  #panel.site .actions {
+    grid-column: 2;
+    grid-row: 2 / span 3;
+    margin-right: 40px;
+    align-self: center;
+  }
+
+  #panel.site .facts {
+    margin: 6px 0 0;
+  }
+
   /* A home: how it is doing on the left, its name and buttons on the right
      (where the close button is). */
   #panel.home {
@@ -1982,7 +2036,7 @@ a.link {
 
   #panel > .needs {
     grid-column: 1;
-    grid-row: 1 / span 3;
+    grid-row: 1 / span 4;
     margin: 2px 0 0;
   }
 

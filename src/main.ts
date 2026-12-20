@@ -9,7 +9,7 @@ import { GameRenderer } from './render/renderer';
 import { greetCitizen, setStressWalkers } from './sim/citizens';
 import {
   BASE_KIND, BUILDINGS, CANAL_DIG_SECONDS, CROPS, ERAS, FISH, FISH_REACH, GOOD_INFO, IRRIGATION_GROWTH,
-  IRRIGATION_RADIUS, REFUND, REGION_INFO, TICK, isKind, type BuildingKind, type CropKind, type GoodKind,
+  IRRIGATION_RADIUS, REFUND, REGION_INFO, ROCK_STONE, TREE_REGROW_SECONDS, TREE_WOOD, TICK, isKind, type BuildingKind, type CropKind, type GoodKind,
 } from './sim/defs';
 import { catchError, catchFish, collectBatch, fishNear } from './sim/water';
 import { regionEra } from './sim/eras';
@@ -28,7 +28,7 @@ import {
 import { Guide, goalBlocker, goalTool, goalWaiting, guideStep, type GuideContext } from './ui/guide';
 import { buyFromMerchant, caravanHere, discardOrder, fillOrder, merchantHere, sellToMerchant } from './sim/trade';
 import {
-  DEFAULT_SETTINGS, Hud, formatTime, type BubbleAction, type BubbleData, type Settings, type Sharpness, type Tool,
+  DEFAULT_SETTINGS, Hud, formatTime, materialCost, shortMaterialToast, type BubbleAction, type BubbleData, type Settings, type Sharpness, type Tool,
 } from './ui/hud';
 import { stage, type StageRect } from './ui/stage';
 
@@ -46,7 +46,9 @@ const PLACE_MESSAGES: Record<PlaceError, string> = {
   region: 'That is built only in its own region',
   beside: 'It needs to stand beside the water',
   connect: 'A canal must connect to water or another canal tile',
-  stone: 'Not enough stone. Quarry some in the hills',
+  wood: "Not enough wood. Clear wild trees or build a Woodcutter's Lodge",
+  stone: 'Not enough stone. Clear wild rocks or build a Stone Yard',
+  planks: 'Not enough planks. Build a Sawmill to saw wood',
   coins: 'Not enough coins',
   level: 'Not unlocked yet',
   era: 'Opens in a later era: raise the town hall',
@@ -683,9 +685,11 @@ class Game {
         }
         if (isClearableNature(b.kind)) {
           const info = natureInfo(s, b);
-          const clearText = info.refund > 0
-            ? `Free to clear · refunds ${info.refund} 🪙.`
-            : 'Free to clear · gives nothing.';
+          let clearText = info.refund > 0 ? `Clear for a refund of ${info.refund} 🪙.` : 'Free to clear.';
+          if (b.id < s.wildBelow && b.kind === 'rock') clearText = `Clear for ${ROCK_STONE} 🪨 stone.`;
+          if (b.id < s.wildBelow && b.kind.startsWith('tree_')) {
+            clearText = `Clear for ${TREE_WOOD} 🪵 wood. Grows back in ${formatTime(TREE_REGROW_SECONDS)} on open ground.`;
+          }
           const lines = [clearText];
           if (info.beauty > 0) lines.push(`Beauty +${info.beauty} within ${info.beautyRadius} tiles.`);
           return {
@@ -925,7 +929,8 @@ class Game {
       : error === 'era' ? `${def.name} opens when you become a ${ERAS[def.era ?? 0]!.name}: raise the town hall`
       : error === 'region' && def.region ? `Build it in the ${REGION_INFO[def.region].name}`
         : error === 'beside' ? (def.beside === 'road' ? 'Build it beside the road' : 'Build it on the river bank, beside the water')
-          : error === 'stone' ? `It needs ${def.stone} 🪨 stone. Quarry some in the hills`
+          : error === 'wood' || error === 'stone' || error === 'planks'
+            ? shortMaterialToast(this.state, def.name, error, def[error] ?? 0)
             : error === 'water' && kind === 'canal' ? 'Already water or marked for a canal'
               : PLACE_MESSAGES[error];
     this.hud.toast(message, 'bad');
@@ -947,7 +952,13 @@ class Game {
     this.audio.play('place', { pitch: 1 + Math.min(run, 8) * 0.04 });
     const c = centreOf(built);
     if (!def.flat) this.renderer.dustBurst(c.x, c.y, def.w, def.h);
-    if (def.cost >= 50) this.float(c.x, c.y, 1.4, `−${def.cost} 🪙`);
+    const spent: string[] = [];
+    if (def.cost >= 50) spent.push(`−${def.cost} 🪙`);
+    for (const m of materialCost(def)) spent.push(`−${m.count} ${GOOD_INFO[m.good].emoji}`);
+    if (spent.length > 0) this.float(c.x, c.y, 1.4, spent.join('  '));
+    if (built.construction && def.buildSeconds) {
+      this.hud.toast(`🚧 Building ${def.name} · ${formatTime(def.buildSeconds)}`, 'info');
+    }
     return null;
   }
 
@@ -1094,7 +1105,8 @@ class Game {
     const c = centreOf(b);
     this.audio.play('place', { pitch: 1.2 });
     this.renderer.dustBurst(c.x, c.y, def.w, def.h);
-    this.float(c.x, c.y, 1.6, `−${price} 🪙`);
+    const spent = [`−${price} 🪙`, ...materialCost(def).map((m) => `−${m.count} ${GOOD_INFO[m.good].emoji}`)];
+    this.float(c.x, c.y, 1.6, spent.join('  '));
     // A town hall raised brings a new era, announced with its own celebration (see handleEvents).
     if (!isKind(def.kind, 'townhall')) {
       this.hud.toast(def.housing ? `⬆️ ${def.name}: room for ${def.housing} villagers` : `⬆️ The ${was.name} is now the ${def.name}`, 'good');
@@ -1134,6 +1146,11 @@ class Game {
       return;
     }
     const c = centreOf(b);
+    const wasNature = isClearableNature(b.kind) || b.kind === 'outcrop';
+    const siteKind = b.construction?.kind;
+    const coinsBefore = this.state.coins;
+    const woodBefore = this.state.goods.wood;
+    const stoneBefore = this.state.goods.stone;
     const refund = removeBuilding(this.state, b.id);
     if (refund === null) {
       this.hud.toast(`The ${BUILDINGS[b.kind].name.toLowerCase()} stays where it is`, 'info');
@@ -1142,7 +1159,20 @@ class Game {
     this.audio.play('remove');
     const def = BUILDINGS[b.kind];
     if (!def.flat) this.renderer.dustBurst(c.x, c.y, def.w, def.h);
-    if (refund > 0) this.float(c.x, c.y, 0.8, `+${refund} 🪙`);
+    const gainedWood = this.state.goods.wood - woodBefore;
+    const gainedStone = this.state.goods.stone - stoneBefore;
+    const extraCoins = Math.round(this.state.coins - coinsBefore - refund);
+    const gains: string[] = [];
+    if (gainedWood > 0) gains.push(`+${gainedWood} ${GOOD_INFO.wood.emoji}`);
+    if (gainedStone > 0) gains.push(`+${gainedStone} ${GOOD_INFO.stone.emoji}`);
+    const totalCoins = refund + Math.max(0, extraCoins);
+    if (totalCoins > 0) gains.push(`+${totalCoins} 🪙`);
+    if (gains.length > 0) this.float(c.x, c.y, 0.8, gains.join('  '));
+    if (siteKind) {
+      this.hud.toast(`🚧 ${BUILDINGS[siteKind].name} cancelled${refund > 0 ? ` (+${refund} 🪙)` : ''}`, 'info');
+    } else if (wasNature && extraCoins > 0) {
+      this.hud.toast(`Storehouse full. Sold the surplus for ${extraCoins} 🪙.`, 'good');
+    }
     if (this.selected === b) this.select(null);
   }
 
@@ -1206,8 +1236,8 @@ class Game {
       stroke.last = key;
       const error = this.build(stroke.kind, at.x, at.y, stroke.placed);
       if (!error) stroke.placed++;
-      // Only complain about the first tap, or once when the coins run out.
-      else if (!stroke.warned && (error === 'coins' || error === 'level' || stroke.placed === 0)) {
+      // Only complain about the first tap, or once when coins or materials run out.
+      else if (!stroke.warned && (error === 'coins' || error === 'wood' || error === 'stone' || error === 'planks' || error === 'level' || stroke.placed === 0)) {
         stroke.warned = true;
         this.refuse(error, stroke.kind);
       }
@@ -1358,8 +1388,8 @@ class Game {
         if (inBounds(gx, gy) && this.state.canals.has(tileIndex(gx, gy))) this.fillCanal(gx, gy);
         return;
       }
-      // Cheap things go at once; anything costly or lived-in asks first.
-      if (BUILDINGS[under.kind].cost <= 30 && under.residents === 0 && !under.crop) this.remove(under);
+      // Cheap things go at once; anything costly, lived-in or under construction asks first.
+      if (!under.construction && BUILDINGS[under.kind].cost <= 30 && under.residents === 0 && !under.crop) this.remove(under);
       else this.select(under);
       return;
     }
