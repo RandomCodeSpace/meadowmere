@@ -27,7 +27,7 @@
 // Node runs this file directly in the build tool, so the import names the file in full.
 import {
   ANIMAL_VARIANTS, BOUNDARY_CORNERS, BUILDINGS, FAR_MODELS, CITIZEN_BODIES, CITIZEN_CHILD_BODY, CITIZEN_CHILD_HEAD, CITIZEN_HEADS,
-  CITIZEN_JOB_HEADS, CROP_ORDER, MODEL_VARIANTS, STAND_INS,
+  CITIZEN_JOB_HEADS, CROP_ORDER, ERA_LOOKS, MODEL_VARIANTS, STAND_INS,
   type BuildingKind,
 } from '../sim/defs.ts';
 
@@ -80,6 +80,17 @@ export function allModelKeys(): string[] {
   // Hand-made distance models of trees, rocks and bushes.
   for (const model of FAR_MODELS) keys.push(`${model}_far`);
   return [...new Set(keys)];
+}
+
+/**
+ * Models of the eras' looks (see ERA_LOOKS): `<kind>_<style>`. None is
+ * required: the packer takes those the art has made, and the renderer falls
+ * back to the last earlier look, so an art round drops them in by name.
+ */
+export function eraModelKeys(): string[] {
+  const keys: string[] = [];
+  for (const [kind, styles] of Object.entries(ERA_LOOKS)) for (const style of styles!) keys.push(`${kind}_${style}`);
+  return keys;
 }
 
 /**

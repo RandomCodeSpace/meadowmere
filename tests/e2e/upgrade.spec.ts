@@ -1,7 +1,7 @@
 // Home upgrades: a cottage is improved in place from its panel.
 
 import { expect } from '@playwright/test';
-import { BUILDINGS, type BuildingKind } from '../../src/sim/defs';
+import { BUILDINGS } from '../../src/sim/defs';
 import { upgradePrice, xpForLevel } from '../../src/sim/state';
 import {
   at, expectCoins, findSpot, ofKind, openGame, pickBuilding, putToolAway, setState, snapshot, tapMap, test, waitForGame,
@@ -75,7 +75,7 @@ test('select a cottage, upgrade it from its panel, and keep the bigger home afte
   await expect(page.locator('#stat-pop small')).toHaveText(`/${after.housing}`);
 });
 
-test('reach the town hall from its order board and improve it twice, with no way to clear it', async ({ page }) => {
+test('reach the town hall from its order board, where it lists what the next era needs, with no way to clear it', async ({ page }) => {
   await openGame(page);
   const hallAt = (): Promise<{ id: number; kind: string; x: number; y: number }> => page.evaluate(() => {
     const b = (window as GameWindow).meadowmere!.state.buildings.find((x) => x.kind.startsWith('townhall'))!;
@@ -96,43 +96,13 @@ test('reach the town hall from its order board and improve it twice, with no way
   const panel = page.locator('#panel');
   await expect(panel).toBeVisible();
   await expect(panel.locator('h2')).toHaveText(BUILDINGS.townhall.name);
-  // Only the improvement, and not before its level.
+  // No clearing it, and no raising it before its level; the next era's needs are listed (see eras.spec.ts).
   await expect(panel.locator('[data-act="remove"]')).toHaveCount(0);
   await expect(panel.locator('[data-act="upgrade"]')).toHaveCount(0);
   await expect(panel.locator('button[disabled]', { hasText: `level ${BUILDINGS.townhall_2.level}` })).toBeVisible();
-
-  let kind: BuildingKind = 'townhall';
-  while (BUILDINGS[kind].upgradeTo) {
-    const to: BuildingKind = BUILDINGS[kind].upgradeTo!;
-    const price = upgradePrice(kind)!;
-    await setState(page, { level: BUILDINGS[to].level, xp: xpForLevel(BUILDINGS[to].level), coins: price + 3 });
-    // The Grand Hall is built with stone from the hills as well.
-    const stone = BUILDINGS[to].stone ?? 0;
-    await page.evaluate((stone) => { (window as GameWindow).meadowmere!.state.goods.stone = stone; }, stone);
-    const button = panel.locator('[data-act="upgrade"]');
-    await expect(button).toBeEnabled();
-    await expect(button).toContainText(BUILDINGS[to].name);
-    await expect(button).toContainText(String(price));
-    const before = await snapshot(page);
-    await button.tap();
-    await expect.poll(async () => (await hallAt()).kind).toBe(to);
-    const after = await snapshot(page);
-    expect((await hallAt()).id).toBe(hall.id);
-    expectCoins(before, after, -price);
-    // A hall is not a home: the cottage goal does not count it.
-    expect(after.stats.upgraded).toBe(before.stats.upgraded);
-    await expect(panel.locator('h2')).toHaveText(BUILDINGS[to].name);
-    await expect(panel.locator('[data-act="remove"]')).toHaveCount(0);
-    kind = to;
-  }
-  // At the top there is nothing left to press.
-  await expect(panel.locator('.actions button')).toHaveCount(0);
-
-  // A reload keeps the grand hall, and its order board still opens from it.
-  await page.reload();
-  await waitForGame(page);
-  expect((await hallAt()).kind).toBe(kind);
-  await tapMap(page, centre);
+  await expect(panel.locator('.era-needs li')).not.toHaveCount(0);
+  // Its panel leads back to the order board.
+  await panel.locator('[data-act="orders"]').tap();
   await expect(page.locator('#sheet h2')).toHaveText('📋 Order board');
 });
 

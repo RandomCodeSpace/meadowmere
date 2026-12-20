@@ -188,8 +188,9 @@ export function buildCatalog(): Catalog {
   };
 }
 
-export function unlockedBuildings(list: BuildingDef[], level: number): BuildingDef[] {
-  return list.filter((d) => d.level <= level);
+/** What a player at `level`, in settlement era `era` (see ERAS), can build from `list`. */
+export function unlockedBuildings(list: BuildingDef[], level: number, era = Infinity): BuildingDef[] {
+  return list.filter((d) => d.level <= level && (d.era ?? 0) <= era);
 }
 
 export function unlockedCrops(catalog: Catalog, level: number): CropDef[] {

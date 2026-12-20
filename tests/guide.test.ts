@@ -2,10 +2,10 @@
 // Pure rules over the game state; what it looks like is checked in tests/e2e.
 
 import { describe, expect, it } from 'vitest';
-import { BUILDINGS, CROPS, type GoodKind } from '../src/sim/defs';
+import { BUILDINGS, CROPS, ERAS, type GoodKind } from '../src/sim/defs';
 import { QUESTS, checkQuests } from '../src/sim/quests';
 import {
-  TOWNHALL_X, TOWNHALL_Y, landError, landPrice, newGame, placeBuilding, plotIndex, plantCrop, townHall, upgradeBuilding,
+  TOWNHALL_X, TOWNHALL_Y, landError, landPrice, newGame, placeBuilding, plotIndex, plantCrop, townHall,
   type Building, type GameState,
 } from '../src/sim/state';
 import { cartSpot } from '../src/sim/trade';
@@ -93,10 +93,10 @@ describe('first-time guide', () => {
     state.orders[0] = { order: { id: 1, items: [{ good: 'wheat', count: 2 }], coins: 20, xp: 2 }, readyAt: 0 };
     state.goods.wheat = 5;
     const hall = townHall(state)!;
-    for (const kind of ['townhall', 'townhall_2', 'townhall_3']) {
-      expect(hall.kind).toBe(kind);
-      expect(guideStep(state, none), kind).toEqual({ kind: 'tile', id: hall.id, text: 'Tap for orders' });
-      upgradeBuilding(state, hall.id);
+    for (const era of ERAS) {
+      hall.kind = era.hall;
+      state.rev++;
+      expect(guideStep(state, none), era.hall).toEqual({ kind: 'tile', id: hall.id, text: 'Tap for orders' });
     }
   });
 });

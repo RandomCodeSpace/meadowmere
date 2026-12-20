@@ -1,6 +1,6 @@
 // A short chain of goals that teaches the game and gives the player direction.
 
-import { BUILDINGS, PLOT_COUNT, REGION_INFO, isKind, type BuildingKind, type Region } from './defs';
+import { BUILDINGS, ERAS, PLOT_COUNT, REGION_INFO, isKind, type BuildingKind, type Region } from './defs';
 import { addXp, onWildLand, plotRect, plotsBought, plotsOwned, regionAt, type GameState } from './state';
 import { fishKindsCaught } from './water';
 
@@ -53,6 +53,15 @@ function growing(state: GameState): number {
   return n;
 }
 
+/** The goal of reaching an era: raise the town hall to it. */
+function eraGoal(id: string, era: number, reward: number): Quest {
+  const def = ERAS[era]!;
+  return {
+    id, reward, text: `Become a ${def.name}: raise the ${BUILDINGS[def.hall].name}`,
+    progress: (s) => [Math.min(s.era, era), era],
+  };
+}
+
 export const QUESTS: Quest[] = [
   { id: 'cottage', text: 'Build a cottage', reward: 40, progress: (s) => [Math.min(homes(s), 1), 1] },
   { id: 'well', text: 'Dig a well near the cottage', reward: 40, progress: (s) => [count(s, 'well'), 1] },
@@ -77,6 +86,7 @@ export const QUESTS: Quest[] = [
   { id: 'fish1', text: 'Catch a fish from a jetty', reward: 120, progress: (s) => [Math.min(s.waterside.caught, 1), 1] },
   { id: 'orders10', text: 'Fill 10 orders', reward: 250, progress: (s) => [Math.min(s.stats.filled, 10), 10] },
   { id: 'upgrade', text: 'Upgrade a cottage', reward: 250, progress: (s) => [Math.min(s.stats.upgraded, 1), 1] },
+  eraGoal('village', 1, 400),
   { id: 'pop24', text: 'Grow to 24 villagers', reward: 350, progress: (s) => [Math.min(s.population, 24), 24] },
   { id: 'windmill', text: 'Build a windmill', reward: 300, progress: (s) => [count(s, 'windmill'), 1] },
   { id: 'duckhouse', text: 'Build a duck house by the water', reward: 200, progress: (s) => [count(s, 'duck_house'), 1] },
@@ -95,14 +105,24 @@ export const QUESTS: Quest[] = [
   { id: 'forager', text: `Build a forager's hut in the ${REGION_INFO.forest.name}`, reward: 500, progress: (s) => [Math.min(owned(s, 'forager_hut'), 1), 1] },
   { id: 'fishing', text: `Build a fishing dock on the ${REGION_INFO.river.name}`, reward: 700, progress: (s) => [Math.min(owned(s, 'fishing_dock'), 1), 1] },
   { id: 'watermill', text: `Build a water mill on the ${REGION_INFO.river.name}`, reward: 900, progress: (s) => [Math.min(owned(s, 'water_mill'), 1), 1] },
+  eraGoal('town', 2, 800),
   { id: 'quarry', text: `Open a quarry in the ${REGION_INFO.hills.name}`, reward: 900, progress: (s) => [Math.min(owned(s, 'quarry'), 1), 1] },
+  eraGoal('market_town', 3, 1500),
   { id: 'caravan', text: `Build a caravan stop on the ${REGION_INFO.road.name}`, reward: 1000, progress: (s) => [Math.min(owned(s, 'caravan_stop'), 1), 1] },
   { id: 'caravan1', text: "Fill a caravan's order", reward: 800, progress: (s) => [Math.min(s.stats.caravans, 1), 1] },
   { id: 'mine', text: 'Dig a mine in the hills', reward: 1500, progress: (s) => [Math.min(owned(s, 'mine'), 1), 1] },
   { id: 'regions4', text: 'Own land in all four regions', reward: 2500, progress: (s) => [regionsOwned(s).size, 4] },
   // Last, because the merchant comes only every hour or two: it never holds up another goal.
   { id: 'merchant', text: 'Trade with the travelling merchant', reward: 300, progress: (s) => [Math.min(s.stats.traded, 1), 1] },
+  // Last of all, so a village that had finished every goal before eras came goes on to it.
+  eraGoal('city', 4, 4000),
 ];
+
+/** True while the goal being worked on is reaching the next era. */
+export function isEraGoal(state: GameState): boolean {
+  const id = QUESTS[state.quest]?.id;
+  return id === 'village' || id === 'town' || id === 'market_town' || id === 'city';
+}
 
 /** What a save stores for the goal the player is working on. */
 export function questId(state: GameState): string {

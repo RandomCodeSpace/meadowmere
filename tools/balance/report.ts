@@ -1,4 +1,4 @@
-import { MAX_LEVEL } from '../../src/sim/defs';
+import { ERAS, MAX_LEVEL } from '../../src/sim/defs';
 import { QUESTS } from '../../src/sim/quests';
 import {
   analyzeBuildings, analyzeCrops, analyzeProduce, analyzeUpgrades, buildCatalog,
@@ -245,6 +245,20 @@ export function formatTextReport(
         `   away capped ${fmtTime(r0.awaySecondsApplied)} / ${fmtTime(r0.awaySecondsRaw)} raw `
         + `(${Math.round((r0.awaySecondsApplied / r0.awaySecondsRaw) * 100)}%), awayTax=${Math.round(median(agg.runs.map((r) => r.awayCoinsEarned)))}`,
       );
+    }
+  }
+  lines.push('');
+
+  // 2b. Time to each settlement era (the town hall raised to that era's tier).
+  lines.push('## Era pacing (median wall time to each era, runs that reached it /seeds; active time below for away schedules)');
+  lines.push([pad('strategy', 18), ...ERAS.slice(1).map((e) => pad(e.name, 15, true))].join(' '));
+  for (const agg of report.strategies) {
+    const reached = (hall: string): number => agg.runs.filter((r) => r.upgradeTimes.some((m) => m.to === hall)).length;
+    const cell = (hall: string, t: number | null | undefined): string =>
+      t === null || t === undefined ? `- 0/${agg.runs.length}` : `${fmtTime(t)} ${reached(hall)}/${agg.runs.length}`;
+    lines.push([pad(agg.strategy, 18), ...ERAS.slice(1).map((e) => pad(cell(e.hall, agg.upgradeMedianWall[e.hall]), 15, true))].join(' '));
+    if (agg.session.awaySchedule.length > 0) {
+      lines.push([pad('  (active)', 18), ...ERAS.slice(1).map((e) => pad(fmtTime(agg.upgradeMedianActive[e.hall]), 15, true))].join(' '));
     }
   }
   lines.push('');

@@ -7,9 +7,11 @@ import { ModelLibrary } from './render/models';
 import { GameRenderer } from './render/renderer';
 import { greetCitizen, setStressWalkers } from './sim/citizens';
 import {
-  BASE_KIND, BUILDINGS, CROPS, FISH, FISH_REACH, GOOD_INFO, REGION_INFO, TICK, isKind, type BuildingKind, type CropKind, type GoodKind,
+  BASE_KIND, BUILDINGS, CROPS, ERAS, FISH, FISH_REACH, GOOD_INFO, REGION_INFO, TICK, isKind, type BuildingKind, type CropKind, type GoodKind,
 } from './sim/defs';
 import { catchError, catchFish, collectBatch, fishNear } from './sim/water';
+import { regionEra } from './sim/eras';
+import { isEraGoal } from './sim/quests';
 import {
   animalInfo, cropInfo, decorInfo, isClearableNature, isDecorOrPath, natureInfo, petInfo, pondLine, villagerInfo,
 } from './sim/inspect';
@@ -44,6 +46,7 @@ const PLACE_MESSAGES: Record<PlaceError, string> = {
   stone: 'Not enough stone. Quarry some in the hills',
   coins: 'Not enough coins',
   level: 'Not unlocked yet',
+  era: 'Opens in a later era: raise the town hall',
 };
 
 /**
@@ -789,6 +792,7 @@ class Game {
       if (step?.kind === 'happy') this.hud.showHappiness();
       else if (step?.kind === 'goods') this.hud.showStorehouse();
       else if (step?.kind === 'wagon') this.hud.showMerchant();
+      else if (isEraGoal(this.state)) this.select(townHall(this.state) ?? null);
       else if (step?.kind === 'tile' && step.id === townHall(this.state)?.id) this.hud.showOrders();
       else if (step?.kind === 'plot') this.selectPlot(step.plots[0]!);
       else if (!step) this.hud.toast(goalWaiting(this.state), 'info');
@@ -828,6 +832,7 @@ class Game {
   private refuse(error: PlaceError, kind: BuildingKind): void {
     const def = BUILDINGS[kind];
     const message = error === 'level' ? `${def.name} unlocks at level ${def.level}`
+      : error === 'era' ? `${def.name} opens when you become a ${ERAS[def.era ?? 0]!.name}: raise the town hall`
       : error === 'region' && def.region ? `Build it in the ${REGION_INFO[def.region].name}`
         : error === 'beside' ? (def.beside === 'road' ? 'Build it beside the road' : 'Build it on the river bank, beside the water')
           : error === 'stone' ? `It needs ${def.stone} 🪨 stone. Quarry some in the hills`
@@ -981,7 +986,10 @@ class Game {
     this.audio.play('place', { pitch: 1.2 });
     this.renderer.dustBurst(c.x, c.y, def.w, def.h);
     this.float(c.x, c.y, 1.6, `−${price} 🪙`);
-    this.hud.toast(def.housing ? `⬆️ ${def.name}: room for ${def.housing} villagers` : `⬆️ The ${was.name} is now the ${def.name}`, 'good');
+    // A town hall raised brings a new era, announced with its own celebration (see handleEvents).
+    if (!isKind(def.kind, 'townhall')) {
+      this.hud.toast(def.housing ? `⬆️ ${def.name}: room for ${def.housing} villagers` : `⬆️ The ${was.name} is now the ${def.name}`, 'good');
+    }
     this.hud.update(this.state);
   }
 
@@ -991,7 +999,11 @@ class Game {
     const error = landError(this.state, plot);
     if (error) {
       if (error !== 'owned') {
-        this.hud.toast(error === 'coins' ? 'Not enough coins' : error === 'level' ? 'Not unlocked yet' : 'Buy the land beside it first', 'bad');
+        const r = plotRect(plot);
+        const region = regionAt(r.x + Math.floor(r.w / 2), r.y + Math.floor(r.h / 2));
+        this.hud.toast(error === 'coins' ? 'Not enough coins' : error === 'level' ? 'Not unlocked yet'
+          : error === 'era' && region !== 'valley' ? `The ${REGION_INFO[region].name} opens when you become a ${ERAS[regionEra(region)]!.name}`
+            : 'Buy the land beside it first', 'bad');
         this.audio.play('error');
       }
       return;
@@ -1295,10 +1307,15 @@ class Game {
       if (isKind(under.kind, 'townhall') || (isKind(under.kind, 'caravan_stop') && caravanHere(this.state))) {
         const c = centreOf(under);
         this.closeBubble();
-        this.select(null);
         this.reactBuilding(under, 'bounce');
         this.renderer.sparkleBurst(c.x, c.y, 1.8, 5);
         this.audio.play('tap');
+        // While the goal is the next era, the hall shows what that era needs (its panel has the orders too).
+        if (isKind(under.kind, 'townhall') && isEraGoal(this.state)) {
+          this.select(under);
+          return;
+        }
+        this.select(null);
         this.hud.showOrders();
         return;
       }
@@ -1340,6 +1357,19 @@ class Game {
           this.hud.toast(`🎯 Done: ${event.text}  +${event.reward} 🪙`, 'good');
           this.audio.play('quest');
           break;
+        case 'era': {
+          // A new era: fireworks over the hall, a fanfare, and what it opens.
+          const era = ERAS[event.era]!;
+          const hall = townHall(this.state);
+          if (hall) {
+            const c = centreOf(hall);
+            this.renderer.eraBurst(c.x, c.y);
+          }
+          this.audio.play('era');
+          this.hud.celebrate(event.era);
+          this.hud.toast(`${era.emoji} You are a ${era.name}! ${era.desc}`, 'good');
+          break;
+        }
         case 'merchant':
           if (event.arrived) {
             this.hud.toast('🧳 A travelling merchant has parked by the town hall. Tap his wagon!', 'good');

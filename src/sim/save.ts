@@ -1,11 +1,12 @@
 // Turning the game state into a small JSON object, a hand-carried backup code, and back.
 
 import {
-  BUILDINGS, CROPS, FISH, GOODS, GOOD_INFO, type FishKind, MAP_H, MAP_W, MAX_LEVEL, isKind, type BuildingKind, type CropKind,
+  BUILDINGS, CROPS, ERAS, FISH, GOODS, GOOD_INFO, type FishKind, MAP_H, MAP_W, MAX_LEVEL, isKind, type BuildingKind, type CropKind,
   type GoodKind, ORIGINAL_MAP_SIZE, PLOT_COUNT, PLOTS_X, PLOTS_Y, START_PLOT_X, START_PLOT_Y,
 } from './defs';
 import { spawnCitizen } from './citizens';
-import { isKnownQuestId, questFromSave, questId } from './quests';
+import { eraForPopulation, eraOfHall, LAST_ERA } from './eras';
+import { QUESTS, isKnownQuestId, questFromSave, questId } from './quests';
 import { madeRecently } from './trade';
 import { settleNeeds } from './sim';
 import {
@@ -248,6 +249,24 @@ function loadLand(land: unknown, made: { x: number; y: number; w: number; h: num
 }
 
 /** Rebuilds a game from saved data, or returns null if the data is not usable. */
+/**
+ * A village saved before settlement eras is in the era of its town hall's
+ * tier, or in the first era that houses all its villagers if that is later:
+ * its hall is raised to that era for nothing, so nobody has to move out. A
+ * village that had finished every goal before eras came goes on to the last
+ * era's goal. Saves made since never need either.
+ */
+function placeInEra(state: GameState): void {
+  const hall = state.buildings.find((b) => isKind(b.kind, 'townhall'));
+  if (!hall) return;
+  let population = 0;
+  for (const b of state.buildings) population += b.residents;
+  const era = Math.max(eraOfHall(hall.kind), eraForPopulation(population));
+  hall.kind = ERAS[era]!.hall;
+  state.rev++;
+  if (state.quest >= QUESTS.length && era < LAST_ERA) state.quest = QUESTS.findIndex((q) => q.id === 'city');
+}
+
 export function deserialize(data: unknown, strict = false): GameState | null {
   if (typeof data !== 'object' || data === null || Array.isArray(data)) return null;
   const d = data as Partial<SaveData>;
@@ -363,6 +382,7 @@ export function deserialize(data: unknown, strict = false): GameState | null {
     maxId = Math.max(maxId, id);
   }
   if (strict && townhalls !== 1) return null;
+  placeInEra(state);
   state.nextId = Math.max(nextIdVal, maxId + 1);
   if (strict) {
     if (d.wb !== undefined && (!isInt(d.wb) || d.wb < 0 || d.wb > state.nextId)) return null;

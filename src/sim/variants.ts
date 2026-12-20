@@ -3,7 +3,7 @@
 // model, so nothing here is saved. Only the picture depends on it.
 
 import {
-  ANIMAL_VARIANTS, ANIMAL_VARIANT_SHARE, BASE_KIND, BUILDINGS, CHILD_SHARE, CITIZEN_BODIES, CITIZEN_HEADS, JOB_HEAD_REACH,
+  ANIMAL_VARIANTS, ANIMAL_VARIANT_SHARE, BASE_KIND, BUILDINGS, CHILD_SHARE, CITIZEN_BODIES, CITIZEN_HEADS, ERAS, ERA_LOOKS, JOB_HEAD_REACH,
   JOB_HEAD_SHARE, MODEL_VARIANTS, PET_DOG_SHARE, PET_SHARE,
   type AnimalKind, type BuildingKind, type Trade,
 } from './defs';
@@ -14,6 +14,33 @@ export function modelFor(kind: BuildingKind, x: number, y: number, seed: number)
   const variants = MODEL_VARIANTS[kind];
   if (!variants) return kind;
   return variants[Math.floor(hash2(x, y, seed + 409) * variants.length)]!;
+}
+
+/** The models `modelsFor` names, worked out once for every kind and era. */
+const ERA_MODELS = new Map<BuildingKind, string[][]>();
+for (const kind of Object.keys(BUILDINGS) as BuildingKind[]) {
+  const styles = ERA_LOOKS[kind] ?? [];
+  ERA_MODELS.set(kind, ERAS.map((_, era) => {
+    const names: string[] = [];
+    for (let e = era; e > 0; e--) {
+      const style = ERAS[e]!.style;
+      const name = `${kind}_${style}`;
+      if (styles.includes(style) && !names.includes(name)) names.push(name);
+    }
+    names.push(kind);
+    return names;
+  }));
+}
+
+/**
+ * The models a building of `kind` may be drawn with in `era`, best first: its
+ * era's style (`<kind>_<style>`, see ERA_LOOKS), then each earlier era's, then
+ * its own model. The renderer draws the first the art has made, so an era's
+ * models drop in by name. Never allocates.
+ */
+export function modelsFor(kind: BuildingKind, era: number): readonly string[] {
+  const table = ERA_MODELS.get(kind)!;
+  return table[Math.max(0, Math.min(table.length - 1, era))]!;
 }
 
 /** Index into ANIMAL_VARIANTS for animal `i` in the pen with id `pen`: the usual coat (0) or the other one (1). */

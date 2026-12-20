@@ -60,6 +60,13 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   `CITIZEN_HEADS` in `defs.ts`) each tree, rock, animal and villager is drawn with, from a hash.
   Buildings improve in place along `upgradeTo` (cottage, town hall, market, tavern); code that
   looks for a kind by name uses `isKind(kind, 'market')` or `townHall(state)` so every tier counts.
+  `eras.ts` is the five settlement eras (`ERAS` in `defs.ts`: Hamlet, Village, Town, Market Town,
+  City). The era is the town hall's tier (`state.era`, derived): raising the hall needs the era's
+  villagers, happiness and buildings (`eraNeeds`); each era caps the population, opens buildings
+  (`BuildingDef.era`) and outer regions (`REGION_ERA`). Saves from before eras are placed in the era
+  their hall and head count call for. `ERA_LOOKS` names each kind's model per era style
+  (`<kind>_<style>`, e.g. `cottage_timber`): a model the art has not made yet falls back to the
+  last earlier style, then the kind's own (`modelsFor` in `variants.ts`; the packer takes those present).
   `weather.ts` is the time of day and the weather: both follow from the seed and `state.time` alone
   (nothing saved), except that "Follow my clock" sets `state.localClock` every frame. Rain waters
   crops and clear daytime skies lift happiness (numbers in `defs.ts`).

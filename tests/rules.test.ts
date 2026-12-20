@@ -9,7 +9,7 @@ import {
 import { comfortNow, doorstep, fastForward, recompute, step } from '../src/sim/sim';
 import {
   TOWNHALL_X, TOWNHALL_Y, buyPlot, collectProduce, cropStage, emptyState, goodsStored, insertBuilding, isRingPlot, landError, landPrice,
-  newGame, placeBuilding, plotIndex, plotLevel, plotPrice, plotsBought, ringPlotsBought, ringPriceFor, villagersBringIn,
+  newGame, placeBuilding, plotIndex, plotLevel, plotPrice, plotsBought, refreshCapacity, ringPlotsBought, ringPriceFor, townHall, villagersBringIn,
   type GameState,
 } from '../src/sim/state';
 import { welcomeBackLines } from '../src/ui/hud';
@@ -196,6 +196,8 @@ describe('land in the outer ring', () => {
     const state = newGame(SEED);
     state.coins = 1e6;
     state.level = MAX_LEVEL;
+    townHall(state)!.kind = 'townhall_5';
+    refreshCapacity(state);
     for (let n = 1; n < START_PLOT_X; n++) expect(buyPlot(state, west(n))).not.toBeNull();
     const valley = landPrice(state);
     const ring = west(START_PLOT_X);
@@ -213,6 +215,8 @@ describe('land in the outer ring', () => {
     const state = newGame(SEED);
     state.level = MAX_LEVEL;
     for (let plot = 0; plot < PLOT_COUNT; plot++) state.owned[plot] = isRingPlot(plot) ? 0 : 1;
+    townHall(state)!.kind = 'townhall_5';
+    refreshCapacity(state);
     state.coins = RING_PRICE_BASE;
     expect(landError(state, west(START_PLOT_X))).toBeNull();
   });

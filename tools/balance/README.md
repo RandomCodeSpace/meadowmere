@@ -49,4 +49,9 @@ pnpm balance -- --hours 4 --seeds 101,202,303 --out /tmp/before.json
 pnpm balance -- --hours 4 --seeds 101,202,303 --out /tmp/after.json
 ```
 
+The text report's **Era pacing** table gives each style's median time to each settlement era (with
+how many seeds reached it, and active time for away schedules); in JSON it is
+`strategies[*].upgradeMedianWall[<era hall>]` (`townhall_2` … `townhall_5`). Eras pace over hours
+for active styles, so use a longer horizon to see the City, e.g. `--hours 8 --away-hours 168`.
+
 Compare `strategies[*].levelMedianWall`, `strategies[*].upgradeMedianWall`, `strategies[*].stallSummary`, `strategies[*].curves`, and `neverWorthBuilding` across the two files.

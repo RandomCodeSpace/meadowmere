@@ -8,9 +8,10 @@
 // on screen.
 
 import {
-  BUILDINGS, CATEGORIES, CROPS, GOOD_INFO, GOODS, LANTERN_LEVEL, MAP_H, MAP_W, MOVE_IN_HAPPINESS, PLOT_COUNT, REGION_INFO,
+  BUILDINGS, CATEGORIES, CROPS, ERAS, GOOD_INFO, GOODS, LANTERN_LEVEL, MAP_H, MAP_W, MOVE_IN_HAPPINESS, PLOT_COUNT, REGION_INFO,
   type BuildingKind, type CropKind, type GoodKind, type Region,
 } from '../sim/defs';
+import { eraNeeds } from '../sim/eras';
 import { QUESTS, currentQuest, regionsOwned } from '../sim/quests';
 import {
   WAGON_H, WAGON_W, anyOrderFillable, buyError, canFill, caravanHere, caravanStop, cartSpot, makes, merchantHere, merchantOffer,
@@ -405,6 +406,8 @@ export function guideStep(state: GameState, ctx: GuideContext): GuideStep | null
   // Every other goal happens on the map: nothing to point at while a sheet covers it.
   if (ctx.sheet) return null;
 
+  if (ERA_GOALS[id] !== undefined) return eraFlow(state, ctx);
+
   const kind = BUILD_GOALS[id];
   // A building of the outer regions needs land there first.
   const region = kind ? BUILDINGS[kind].region : undefined;
@@ -488,9 +491,46 @@ export function goalBlocker(state: GameState): string | null {
   return null;
 }
 
+/** The goals of reaching an era, and the era each asks for. */
+const ERA_GOALS: Record<string, number> = { village: 1, town: 2, market_town: 3, city: 4 };
+
+/**
+ * Reaching the next era: the town hall when it can be raised, else the first
+ * building the era asks for that can be built now. Waiting on villagers,
+ * happiness, a level or coins, nothing to point at (see `goalWaiting`).
+ */
+function eraFlow(state: GameState, ctx: GuideContext): GuideStep | null {
+  const hall = townHall(state);
+  if (!hall) return null;
+  if (upgradeError(state, hall) === null) {
+    const next = ERAS[state.era + 1];
+    return gatherFlow(ctx, hall, 'upgrade', 'Raise the town hall', next ? `Become a ${next.name}` : 'Tap to raise');
+  }
+  for (const need of eraNeeds(state, state.era + 1)) {
+    if (need.kind !== 'building' || need.met || !need.building) continue;
+    const def = BUILDINGS[need.building];
+    // A tier above the first (a covered market) is an improvement, not a building.
+    if (!def.category || state.level < def.level || state.era < (def.era ?? 0)) continue;
+    if (def.region && !ownedIn(state, def.region)) return landFlow(state, ctx, def.region);
+    return buildFlow(state, ctx, need.building);
+  }
+  return null;
+}
+
+/** What the next era still needs, in words, e.g. "Town needs: 55 villagers (41), a School". */
+function eraWaiting(state: GameState): string {
+  const next = ERAS[state.era + 1];
+  if (!next) return '🏙️ Your village is a city.';
+  const missing = eraNeeds(state, state.era + 1).filter((n) => !n.met)
+    .map((n) => (n.kind === 'building' ? `a ${n.text}` : `${n.text} (${Math.floor(n.have)} now)`));
+  if (missing.length === 0) return `${next.emoji} Tap the town hall, then raise it to become a ${next.name}.`;
+  return `${next.emoji} To become a ${next.name}, the village needs ${missing.join(', ')}. Tap the town hall to see the list.`;
+}
+
 /** What to tell a player who asks about a goal the guide has nothing to point at right now. */
 export function goalWaiting(state: GameState): string {
   const id = currentQuest(state)?.quest.id ?? '';
+  if (ERA_GOALS[id] !== undefined) return eraWaiting(state);
   if (id.startsWith('harvest') || id === 'plant' || id === 'fields4') {
     if (state.buildings.some((b) => b.crop)) return '🌾 Your crops are growing. Harvest them when they turn golden.';
     return '🌱 Build a field, then plant seeds in it.';

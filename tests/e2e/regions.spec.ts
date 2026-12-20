@@ -79,6 +79,9 @@ async function roadToForest(page: Page): Promise<number> {
     for (const p of owned) s.owned[p] = 1;
     s.level = 10;
     s.coins = 200_000;
+    // The forest opens to a village (see ERAS): raise the hall that far.
+    s.buildings.find((b) => b.kind === 'townhall')!.kind = 'townhall_2';
+    s.rev++;
   }, { owned: owned.filter((p) => { const r = plotRect(p); return r.y >= MAP_H / 2 - PLOT_SIZE; }) });
   return forest;
 }

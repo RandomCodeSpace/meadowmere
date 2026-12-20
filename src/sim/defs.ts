@@ -63,7 +63,7 @@ export type BuildingKind =
   | 'coop' | 'sheep_pen' | 'cow_pen'
   | 'workshop' | 'bakery' | 'school' | 'bandstand' | 'chapel' | 'clock_tower'
   | 'fence' | 'stone_wall' | 'cart' | 'pumpkin_patch_decor' | 'well_bucket'
-  | 'townhall_2' | 'townhall_3' | 'market_2' | 'tavern_2'
+  | 'townhall_2' | 'townhall_3' | 'townhall_4' | 'townhall_5' | 'market_2' | 'tavern_2'
   | 'barrel_stack' | 'crate_stack' | 'lantern_post' | 'flower_arch'
   | 'barn_2' | 'coop_2' | 'well_2' | 'bakery_2' | 'workshop_2'
   | 'bridge' | 'jetty'
@@ -190,6 +190,11 @@ export interface BuildingDef {
    * it, or (for a kind something improves into) to improve into it.
    */
   stone?: number;
+  /**
+   * Settlement era (index into ERAS) the village must have reached to build
+   * it or, for a kind something improves into, to improve into it.
+   */
+  era?: number;
   // Small niches, so no decoration is merely a cheaper or dearer copy of another.
   /** Comfort it adds after dark, on top of `beauty`, to homes within `beautyRadius`: a light. */
   light?: number;
@@ -207,20 +212,37 @@ export interface BuildingDef {
 }
 
 export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
+  // The town hall is improved once for each settlement era (see ERAS): each
+  // tier gives more work, comfort and storage, and is raised only once the
+  // village meets the next era's needs.
   townhall: {
     kind: 'townhall', name: 'Town Hall', emoji: '🏛️', w: 3, h: 3, cost: 0, level: 99,
     category: null, xp: 0, jobs: 4, beauty: 3, beautyRadius: 7, removable: false, upgradeTo: 'townhall_2',
-    desc: 'The heart of your village. Gives work to 4 villagers.',
+    desc: 'The heart of your hamlet. Gives work to 4 villagers.',
   },
   townhall_2: {
-    kind: 'townhall_2', name: 'Clock Hall', emoji: '🏛️', w: 3, h: 3, cost: 1500, level: 5,
-    category: null, xp: 60, jobs: 6, beauty: 5, beautyRadius: 9, removable: false, upgradeTo: 'townhall_3',
-    desc: 'The town hall with a clock tower over the door. Work for 6 villagers.',
+    kind: 'townhall_2', name: 'Clock Hall', emoji: '🏛️', w: 3, h: 3, cost: 700, level: 4,
+    category: null, xp: 60, jobs: 6, beauty: 5, beautyRadius: 9, storage: 100, goodsStorage: 20, removable: false,
+    upgradeTo: 'townhall_3',
+    desc: 'The town hall with a clock tower over the door: the hall of a village. Work for 6 villagers.',
   },
   townhall_3: {
-    kind: 'townhall_3', name: 'Grand Hall', emoji: '🏛️', w: 3, h: 3, cost: 5500, level: 8,
-    category: null, xp: 150, jobs: 8, beauty: 7, beautyRadius: 11, removable: false, stone: 40,
-    desc: 'A copper roof, a balcony and a gilded lantern, built of hill stone. Work for 8 villagers.',
+    kind: 'townhall_3', name: 'Grand Hall', emoji: '🏛️', w: 3, h: 3, cost: 2700, level: 6,
+    category: null, xp: 150, jobs: 8, beauty: 7, beautyRadius: 11, storage: 250, goodsStorage: 50, removable: false,
+    upgradeTo: 'townhall_4',
+    desc: 'A copper roof, a balcony and a gilded lantern: the hall of a town. Work for 8 villagers.',
+  },
+  townhall_4: {
+    kind: 'townhall_4', name: 'Guildhall', emoji: '🏛️', w: 3, h: 3, cost: 7700, level: 8,
+    category: null, xp: 250, jobs: 10, beauty: 9, beautyRadius: 13, storage: 500, goodsStorage: 100, removable: false,
+    upgradeTo: 'townhall_5', stone: 30,
+    desc: 'Brick and hill stone, with a weighing room for the merchants: the hall of a market town. Work for 10.',
+  },
+  townhall_5: {
+    kind: 'townhall_5', name: 'City Hall', emoji: '🏛️', w: 3, h: 3, cost: 17700, level: 10,
+    category: null, xp: 400, jobs: 12, beauty: 11, beautyRadius: 15, storage: 900, goodsStorage: 180, removable: false,
+    stone: 60,
+    desc: 'A dome over a colonnade and a bell heard across the map: the hall of a city. Work for 12.',
   },
   cottage: {
     kind: 'cottage', name: 'Cottage', emoji: '🏡', w: 2, h: 2, cost: 120, level: 1,
@@ -234,7 +256,7 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   },
   cottage_3: {
     kind: 'cottage_3', name: 'Grand House', emoji: '🏘️', w: 2, h: 2, cost: 480, level: 6,
-    category: null, xp: 40, housing: 9,
+    category: null, xp: 40, housing: 9, era: 1,
     desc: 'The finest home in the valley. Home for 9 villagers.',
   },
   field: {
@@ -316,7 +338,7 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   },
   tavern_2: {
     kind: 'tavern_2', name: 'Inn', emoji: '🍺', w: 2, h: 2, cost: 1500, level: 7,
-    category: null, xp: 60, jobs: 4, beauty: 8, beautyRadius: 10, stone: 12,
+    category: null, xp: 60, jobs: 4, beauty: 8, beautyRadius: 10, stone: 12, era: 2,
     desc: 'Rooms upstairs and tables outside. Comfort for homes within 10 tiles.',
   },
   tree_oak: {
@@ -366,8 +388,8 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   },
   statue: {
     kind: 'statue', name: 'Statue', emoji: '🗿', w: 1, h: 1, cost: 320, level: 7,
-    category: 'decor', xp: 35, beauty: 7, beautyRadius: 7,
-    desc: 'A proud landmark. The biggest comfort boost there is.',
+    category: 'decor', xp: 35, beauty: 7, beautyRadius: 7, era: 4,
+    desc: 'The founders in bronze, raised when the village becomes a city. The biggest comfort boost there is.',
   },
   flowerbed: {
     kind: 'flowerbed', name: 'Flower Bed', emoji: '🌷', w: 1, h: 1, cost: 30, level: 2,
@@ -406,27 +428,27 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   },
   bakery_2: {
     kind: 'bakery_2', name: 'Bakehouse', emoji: '🥖', w: 2, h: 2, cost: 1150, level: 7,
-    category: null, xp: 70, jobs: 9,
+    category: null, xp: 70, jobs: 9, era: 2,
     desc: 'An upper floor and a second oven. Work for 9 villagers.',
   },
   school: {
     kind: 'school', name: 'School', emoji: '🏫', w: 3, h: 3, cost: 900, level: 6,
-    category: 'services', xp: 90, jobs: 6, beauty: 6, beautyRadius: 9,
+    category: 'services', xp: 90, jobs: 6, beauty: 6, beautyRadius: 9, era: 1,
     desc: 'Lessons and a bell. Work for 6 villagers, and homes within 9 tiles are proud of it.',
   },
   bandstand: {
     kind: 'bandstand', name: 'Bandstand', emoji: '🎺', w: 2, h: 2, cost: 550, level: 5,
-    category: 'decor', xp: 80, beauty: 8, beautyRadius: 8,
+    category: 'decor', xp: 80, beauty: 8, beautyRadius: 8, era: 1,
     desc: 'Music on summer evenings. A big comfort boost within 8 tiles.',
   },
   chapel: {
     kind: 'chapel', name: 'Chapel', emoji: '⛪', w: 2, h: 3, cost: 800, level: 6,
-    category: 'decor', xp: 110, beauty: 9, beautyRadius: 9,
+    category: 'decor', xp: 110, beauty: 9, beautyRadius: 9, era: 1,
     desc: 'A quiet place with a bell tower. Comfort for homes within 9 tiles.',
   },
   clock_tower: {
     kind: 'clock_tower', name: 'Clock Tower', emoji: '🕰️', w: 2, h: 2, cost: 1000, level: 7,
-    category: 'decor', xp: 140, beauty: 10, beautyRadius: 12,
+    category: 'decor', xp: 140, beauty: 10, beautyRadius: 12, era: 2,
     desc: 'Seen from every corner of the valley. Comfort for homes within 12 tiles.',
   },
   fence: {
@@ -535,7 +557,7 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   },
   festival_tent: {
     kind: 'festival_tent', name: 'Festival Tent', emoji: '🎪', w: 2, h: 2, cost: 400, level: 6,
-    category: 'decor', xp: 45, beauty: 7, beautyRadius: 7,
+    category: 'decor', xp: 45, beauty: 7, beautyRadius: 7, era: 3,
     desc: 'A striped tent for the summer fair. Comfort for homes within 7 tiles.',
   },
   rock: {
@@ -577,7 +599,7 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   },
   mine: {
     kind: 'mine', name: 'Mine', emoji: '💎', w: 2, h: 2, cost: 2200, level: 8,
-    category: 'wilds', xp: 120, jobs: 6, region: 'hills', stone: 30,
+    category: 'wilds', xp: 120, jobs: 6, region: 'hills', stone: 30, era: 3,
     produce: { count: 0, name: 'Gems', one: 'Gem', emoji: '💎', seconds: 600, food: 0, good: 'gems', goods: 2, price: 70, xp: 30 },
     desc: 'A shaft deep into the hills, shored up with quarry stone. Gems are worth a fortune. Work for 6.',
   },
@@ -887,6 +909,18 @@ export const STAND_INS: Partial<Record<BuildingKind, readonly StandInPart[]>> = 
     { model: 'cart', x: 0.66, z: 0.2, turns: 1, scale: 0.9 },
     { model: 'crate_stack', x: -0.62, z: 0.66, scale: 0.7 },
   ],
+  // The halls of the last two eras, until their own models land (see ERA_LOOKS and the era art list).
+  townhall_4: [
+    { model: 'townhall_3', z: -0.12, scale: 0.94 },
+    { model: 'lamp', x: -1.25, z: 1.25 },
+    { model: 'lamp', x: 1.25, z: 1.25 },
+  ],
+  townhall_5: [
+    { model: 'townhall_3', x: -0.2, z: -0.1, scale: 0.9 },
+    { model: 'clock_tower', x: 1.0, z: -0.95, scale: 0.62 },
+    { model: 'statue', x: 1.15, z: 1.15, scale: 0.7 },
+    { model: 'lamp', x: -1.25, z: 1.3 },
+  ],
 };
 
 /**
@@ -1005,6 +1039,108 @@ export const LAND_XP_SHARE = 0.1;
  */
 export const RING_PRICE_BASE = 300;
 export const RING_PRICE_STEP = 100;
+
+// ---- Settlement eras ----------------------------------------------------------
+
+/** How the village's buildings are built in an era (see ERA_LOOKS). */
+export type EraStyle = 'thatch' | 'timber' | 'stone' | 'brick';
+/** What its paths are laid with. */
+export type PathStyle = 'dirt' | 'gravel' | 'cobbles';
+
+export interface EraDef {
+  name: string;
+  emoji: string;
+  /** The town hall of this era: the village is in the era its hall was raised to. */
+  hall: BuildingKind;
+  /** Most villagers the village houses in this era; Infinity for no limit. */
+  population: number;
+  /**
+   * What the village needs before its hall can be raised to this era, besides
+   * the hall's own level, coins and stone: villagers, overall happiness (%),
+   * and buildings it must have (any tier at or above the one named).
+   */
+  needs: { population: number; happiness: number; buildings: readonly BuildingKind[] };
+  style: EraStyle;
+  path: PathStyle;
+  /** Outer regions whose land can be bought from this era on. */
+  regions: readonly Exclude<Region, 'valley'>[];
+  desc: string;
+}
+
+/**
+ * The five settlement eras, in order. A village is in era 0 (a hamlet) until
+ * it raises its town hall; each era raises the most villagers it can house,
+ * gives more storage (through the hall), opens buildings (`BuildingDef.era`)
+ * and outer regions, and changes how the village is built and paved.
+ */
+export const ERAS: readonly EraDef[] = [
+  {
+    name: 'Hamlet', emoji: '🛖', hall: 'townhall', population: 32,
+    needs: { population: 0, happiness: 0, buildings: [] }, style: 'thatch', path: 'dirt', regions: [],
+    desc: 'A few thatched cottages and dirt paths around the town hall.',
+  },
+  {
+    name: 'Village', emoji: '🏡', hall: 'townhall_2', population: 80,
+    needs: { population: 20, happiness: 65, buildings: ['market'] }, style: 'timber', path: 'dirt', regions: ['forest', 'river'],
+    desc: 'Timber-framed houses. Opens the forest and the river, the school, the chapel and the bandstand, and the Grand House.',
+  },
+  {
+    name: 'Town', emoji: '🏘️', hall: 'townhall_3', population: 150,
+    needs: { population: 55, happiness: 70, buildings: ['tavern', 'school'] }, style: 'stone', path: 'gravel', regions: ['hills'],
+    desc: 'Stone houses and gravel streets. Opens the hills, the clock tower, the Inn and the Bakehouse.',
+  },
+  {
+    name: 'Market Town', emoji: '🏬', hall: 'townhall_4', population: 240,
+    needs: { population: 90, happiness: 75, buildings: ['market_2', 'quarry'] }, style: 'brick', path: 'gravel',
+    regions: ['road'],
+    desc: 'Brick houses. Opens the western road and its caravans, the mine and the festival tent.',
+  },
+  {
+    name: 'City', emoji: '🏙️', hall: 'townhall_5', population: Infinity,
+    needs: { population: 150, happiness: 80, buildings: ['clock_tower', 'caravan_stop'] }, style: 'brick', path: 'cobbles',
+    regions: [],
+    desc: 'Cobbled streets and no limit to the people. Opens the founders\' statue.',
+  },
+];
+
+/** The era from which each outer region's land can be bought. */
+export const REGION_ERA = ((): Record<Exclude<Region, 'valley'>, number> => {
+  const out = {} as Record<Exclude<Region, 'valley'>, number>;
+  ERAS.forEach((era, i) => { for (const region of era.regions) out[region] = i; });
+  return out;
+})();
+
+/**
+ * How each kind is drawn in each style after the first (thatch, today's
+ * models). For a style the art has made, the model is named
+ * `<kind>_<style>` (cottage_timber, market_2_brick); a style with no model
+ * yet falls back to the last earlier style that has one, and at last to the
+ * kind's own model. The art list for an era round is every name here.
+ */
+export const ERA_LOOKS: Partial<Record<BuildingKind, readonly EraStyle[]>> = {
+  cottage: ['timber', 'stone', 'brick'],
+  cottage_2: ['timber', 'stone', 'brick'],
+  cottage_3: ['timber', 'stone', 'brick'],
+  market: ['timber', 'stone', 'brick'],
+  market_2: ['timber', 'stone', 'brick'],
+  tavern: ['timber', 'stone', 'brick'],
+  tavern_2: ['stone', 'brick'],
+  bakery: ['timber', 'stone', 'brick'],
+  bakery_2: ['stone', 'brick'],
+  workshop: ['timber', 'stone', 'brick'],
+  workshop_2: ['timber', 'stone', 'brick'],
+  barn: ['timber', 'stone', 'brick'],
+  barn_2: ['timber', 'stone', 'brick'],
+  well_2: ['stone', 'brick'],
+  school: ['stone', 'brick'],
+};
+
+/** Path colours (sRGB), a light and a dark for the checkerboard, for each path style. */
+export const PATH_COLORS: Record<PathStyle, readonly [number, number]> = {
+  dirt: [0xe2cc97, 0xd2b982],
+  gravel: [0xcfc8b8, 0xbdb5a3],
+  cobbles: [0xb4aca2, 0x9c948a],
+};
 
 // ---- Day, night and weather ---------------------------------------------------
 

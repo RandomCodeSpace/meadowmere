@@ -211,12 +211,15 @@ describe('balance upgrade decision helper', () => {
     });
     expect(barnPick?.to).toBe('barn_2');
 
-    // Only townhall left with ample coins -> upgrades townhall -> townhall_2.
+    // Only townhall left with ample coins, and the village ready for the next era -> townhall -> townhall_2.
     const hallOnly = emptyState(7);
     hallOnly.level = 8;
     hallOnly.coins = 5000;
     insertBuilding(hallOnly, 'townhall', TOWNHALL_X, TOWNHALL_Y);
+    insertBuilding(hallOnly, 'market', TOWNHALL_X + 5, TOWNHALL_Y);
     recompute(hallOnly);
+    hallOnly.population = 40;
+    hallOnly.happiness = 90;
     const hallPick = pickUpgradeCandidate(hallOnly, {
       weights: defaultWeights,
       reserve: 40,

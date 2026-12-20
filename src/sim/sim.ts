@@ -5,6 +5,7 @@ import {
   MAX_OFFLINE_SECONDS, MOVE_IN_HAPPINESS, NEED_ORDER, NEED_WEIGHTS, RAIN_GROWTH, SUNNY_HAPPINESS, TAX_RATE, WEATHER, CROPS,
 } from './defs';
 import { VISITABLE, removeCitizenOf, spawnCitizen, stepCitizens } from './citizens';
+import { populationCap } from './eras';
 import { checkQuests } from './quests';
 import { caravanHere, stepTrade } from './trade';
 import {
@@ -189,6 +190,8 @@ function needsTick(state: GameState): void {
   let weighted = 0;
   let potential = 0;
   let homes = 0;
+  // No more move in than the era houses: raise the town hall to grow past it.
+  const cap = populationCap(state.era);
 
   for (const b of state.buildings) {
     const capacity = BUILDINGS[b.kind].housing;
@@ -199,7 +202,7 @@ function needsTick(state: GameState): void {
     const target = Math.min(100, happinessTarget(b.needs) + sunny + waterHappiness(state, b, water));
     b.happiness += Math.max(-4, Math.min(4, target - b.happiness));
 
-    if (b.residents < capacity && b.happiness >= MOVE_IN_HAPPINESS) {
+    if (b.residents < capacity && b.happiness >= MOVE_IN_HAPPINESS && state.population < cap) {
       // Happier homes fill faster: from 14 s per villager down to 5 s.
       const wait = 14 - 9 * clamp01((b.happiness - MOVE_IN_HAPPINESS) / (100 - MOVE_IN_HAPPINESS));
       if (++b.moveTimer >= wait) {

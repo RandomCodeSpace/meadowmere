@@ -9,6 +9,7 @@ import {
   ORIGINAL_MAP_SIZE, VALLEY_MAP_SIZE, PLOT_COUNT, PLOT_SIZE, PLOTS_X, PLOTS_Y, RING, START_PLOT_X, START_PLOT_Y,
   type BuildingKind, type CropKind, type FishKind, type GoodKind, type NeedKind, type ProduceDef, type Region,
 } from './defs';
+import { eraNeedsMet, eraOfHall, regionEra } from './eras';
 
 export interface Crop {
   kind: CropKind;
@@ -76,7 +77,9 @@ export type GameEvent =
   | { type: 'quest'; text: string; reward: number }
   | { type: 'merchant'; arrived: boolean }
   | { type: 'caravan'; arrived: boolean }
-  | { type: 'lanterns' };
+  | { type: 'lanterns' }
+  /** The town hall was raised: the village is now in this era (see ERAS). */
+  | { type: 'era'; era: number };
 
 /** One kind of good and a number of units of it. */
 export interface GoodCount {
@@ -201,6 +204,8 @@ export interface GameState {
   merchant: Merchant;
   caravan: Caravan;
   harvestBonus: number;
+  /** The settlement era (index into ERAS), from the town hall's tier. Derived. */
+  era: number;
   happiness: number;
   quest: number;
   stats: Stats;
@@ -400,7 +405,7 @@ export function emptyState(seed: number): GameState {
     buildings: [], byId: new Map(), grid: new Int32Array(MAP_W * MAP_H),
     water: createWater(seed), citizens: [],
     rev: 1, derivedRev: 0,
-    population: 0, housing: 0, jobs: 0, storage: BASE_STORAGE, harvestBonus: 0,
+    population: 0, housing: 0, jobs: 0, storage: BASE_STORAGE, harvestBonus: 0, era: 0,
     goods: emptyGoods(), goodsCapacity: BASE_GOODS_STORAGE, orders: emptyOrders(0), nextOrderId: 1, produced: {},
     merchant: { nextAt: 0, leavesAt: 0, want: null, wantLeft: 0, wantPrice: 0, sold: false },
     caravan: { nextAt: 0, leavesAt: 0, order: null },
@@ -657,13 +662,15 @@ export function plotBordersOwned(state: GameState, plot: number): boolean {
     || (py < PLOTS_Y - 1 && state.owned[plot + PLOTS_X] === 1);
 }
 
-export type LandError = 'nowhere' | 'owned' | 'adjacent' | 'level' | 'coins';
+/** `era`: land of an outer region the village's era has not opened yet (see ERAS). */
+export type LandError = 'nowhere' | 'owned' | 'adjacent' | 'era' | 'level' | 'coins';
 
 /** Why a plot cannot be bought right now, or null when it can. */
 export function landError(state: GameState, plot: number): LandError | null {
   if (!Number.isInteger(plot) || plot < 0 || plot >= PLOT_COUNT) return 'nowhere';
   if (state.owned[plot]) return 'owned';
   if (!plotBordersOwned(state, plot)) return 'adjacent';
+  if (state.era < regionEra(plotRegion(plot))) return 'era';
   if (state.level < plotLevel(state, plot)) return 'level';
   if (state.coins < plotPrice(state, plot)) return 'coins';
   return null;
@@ -683,7 +690,8 @@ export function buyPlot(state: GameState, plot: number): number | null {
  * `shore`: a bridge or jetty that does not sit across the water the way it
  * must (see `BuildingDef.onWater`).
  */
-export type PlaceError = 'bounds' | 'wild' | 'water' | 'occupied' | 'shore' | 'region' | 'beside' | 'stone' | 'coins' | 'level';
+export type PlaceError =
+  | 'bounds' | 'wild' | 'water' | 'occupied' | 'shore' | 'region' | 'beside' | 'stone' | 'coins' | 'level' | 'era';
 
 /** True when tile (x, y) is on the map and dry. */
 function dry(state: GameState, x: number, y: number): boolean {
@@ -744,6 +752,7 @@ export function placementError(state: GameState, kind: BuildingKind, x: number, 
   if (def.beside && !besides(state, def.beside, x, y, def.w, def.h)) return 'beside';
   if (!free) {
     if (state.level < def.level) return 'level';
+    if (state.era < (def.era ?? 0)) return 'era';
     if (state.coins < def.cost) return 'coins';
     if (state.goods.stone < (def.stone ?? 0)) return 'stone';
   }
@@ -775,8 +784,11 @@ export function refreshCapacity(state: GameState): void {
   let storage = BASE_STORAGE;
   let goodsStorage = BASE_GOODS_STORAGE;
   let bonus = 0;
+  // A map without a town hall (only ever a test's or a tool's) keeps the era it was given.
+  let era = state.era;
   for (const b of state.buildings) {
     const def = BUILDINGS[b.kind];
+    if (isKind(b.kind, 'townhall')) era = eraOfHall(b.kind);
     housing += def.housing ?? 0;
     jobs += def.jobs ?? 0;
     storage += def.storage ?? 0;
@@ -788,6 +800,7 @@ export function refreshCapacity(state: GameState): void {
   state.storage = storage;
   state.goodsCapacity = goodsStorage;
   state.harvestBonus = Math.min(bonus, MAX_HARVEST_BONUS);
+  state.era = era;
 }
 
 export function placeBuilding(state: GameState, kind: BuildingKind, x: number, y: number): Building | null {
@@ -844,7 +857,11 @@ export function removeBuilding(state: GameState, id: number): number | null {
   return refund;
 }
 
-export type UpgradeError = 'top' | 'level' | 'coins' | 'stone';
+/**
+ * `era`: the improvement opens in a later era. `needs`: a town hall whose next
+ * era the village is not ready for (villagers, happiness, buildings; see ERAS).
+ */
+export type UpgradeError = 'top' | 'level' | 'era' | 'needs' | 'coins' | 'stone';
 
 /** Coins it costs to improve a building of this kind, or null when it cannot be improved. */
 export function upgradePrice(kind: BuildingKind): number | null {
@@ -857,6 +874,8 @@ export function upgradeError(state: GameState, b: Building): UpgradeError | null
   const next = BUILDINGS[b.kind].upgradeTo;
   if (!next) return 'top';
   if (state.level < BUILDINGS[next].level) return 'level';
+  if (state.era < (BUILDINGS[next].era ?? 0)) return 'era';
+  if (isKind(next, 'townhall') && !eraNeedsMet(state, eraOfHall(next))) return 'needs';
   if (state.coins < upgradePrice(b.kind)!) return 'coins';
   if (state.goods.stone < (BUILDINGS[next].stone ?? 0)) return 'stone';
   return null;
@@ -879,6 +898,7 @@ export function upgradeBuilding(state: GameState, id: number): number | null {
   state.rev++;
   refreshCapacity(state);
   addXp(state, BUILDINGS[next].xp);
+  if (isKind(next, 'townhall')) state.events.push({ type: 'era', era: state.era });
   return price;
 }
 

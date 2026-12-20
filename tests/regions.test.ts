@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 import {
-  BUILDINGS, CARAVAN_FIRST, CARAVAN_MAX_GAP, CARAVAN_MIN_GAP, CARAVAN_STAY, CARAVAN_VALUE, MAP_H, MAP_W, PLOT_COUNT, PLOT_SIZE,
+  BUILDINGS, CARAVAN_FIRST, CARAVAN_MAX_GAP, ERAS, CARAVAN_MIN_GAP, CARAVAN_STAY, CARAVAN_VALUE, MAP_H, MAP_W, PLOT_COUNT, PLOT_SIZE,
   RING, TICK, VALLEY_MAP_SIZE, type BuildingKind, type Region,
 } from '../src/sim/defs';
 import { QUESTS, checkQuests, questFromSave, regionsOwned } from '../src/sim/quests';
@@ -11,7 +11,8 @@ import { deserialize, serialize } from '../src/sim/save';
 import { fastForward, step } from '../src/sim/sim';
 import {
   ROAD_Y, TOWNHALL_X, TOWNHALL_Y, buyPlot, collectProduce, inBounds, newGame, onWildLand, placeBuilding, placementError,
-  plotOfTile, plotRect, produceReady, refundOf, regionAt, removeBuilding, riverCentre, tileIndex, townHallAt, upgradeBuilding,
+  plotOfTile, plotRect, produceReady, refreshCapacity, refundOf, regionAt, removeBuilding, riverCentre, tileIndex, townHall,
+  townHallAt, upgradeBuilding,
   upgradeError, type GameState,
 } from '../src/sim/state';
 import { availableGoods, caravanHere, fillOrder, makes, orderValue, valueOf } from '../src/sim/trade';
@@ -25,12 +26,20 @@ function run(state: GameState, seconds: number): void {
   for (let i = 0; i < steps; i++) step(state, TICK);
 }
 
-/** A village that owns the whole map, rich and at the top level. */
+/** Raises the village's town hall to `era`'s (see ERAS). */
+function inEra(state: GameState, era: number): void {
+  townHall(state)!.kind = ERAS[era]!.hall;
+  state.rev++;
+  refreshCapacity(state);
+}
+
+/** A village that owns the whole map, rich, at the top level and in the last era. */
 function everywhere(seed = SEED): GameState {
   const state = newGame(seed);
   state.owned.fill(1);
   state.level = 10;
   state.coins = 1_000_000;
+  inEra(state, ERAS.length - 1);
   return state;
 }
 
@@ -207,23 +216,33 @@ describe('region workplaces', () => {
     expect(refundOf(state, bush)).toBe(0);
   });
 
-  it('makes the Grand Hall, the Inn and the mine need stone, never a home or a workplace that gives jobs early', () => {
+  it('makes the Guildhall, the City Hall, the Inn and the mine need stone, never a home or a workplace that gives jobs early', () => {
     for (const def of Object.values(BUILDINGS)) if (def.housing) expect(def.stone, def.kind).toBeUndefined();
     expect(BUILDINGS.workshop_2.stone).toBeUndefined();
     expect(BUILDINGS.bakery_2.stone).toBeUndefined();
-    for (const kind of ['townhall_3', 'tavern_2', 'mine'] as BuildingKind[]) {
+    for (const kind of ['townhall_4', 'townhall_5', 'tavern_2', 'mine'] as BuildingKind[]) {
       expect(BUILDINGS[kind].stone, kind).toBeGreaterThan(0);
     }
+    // The halls before them do not: the hills open only once the village is a town.
+    for (const kind of ['townhall_2', 'townhall_3'] as BuildingKind[]) expect(BUILDINGS[kind].stone, kind).toBeUndefined();
   });
 
-  it('makes the Grand Hall need stone from the hills', () => {
+  it('makes the Guildhall need stone from the hills', () => {
     const state = everywhere();
-    const hall = state.buildings.find((b) => b.kind === 'townhall')!;
-    expect(upgradeBuilding(state, hall.id)).not.toBeNull();
+    inEra(state, 2);
+    const hall = townHall(state)!;
+    clear(state, 40, 3, 2, 2);
+    placeBuilding(state, 'quarry', 40, 3);
+    clear(state, TOWNHALL_X + 5, TOWNHALL_Y, 2, 2);
+    const market = placeBuilding(state, 'market', TOWNHALL_X + 5, TOWNHALL_Y)!;
+    upgradeBuilding(state, market.id);
+    state.population = 500;
+    state.happiness = 100;
     expect(upgradeError(state, hall)).toBe('stone');
-    state.goods.stone = BUILDINGS.townhall_3.stone!;
+    state.goods.stone = BUILDINGS.townhall_4.stone!;
     expect(upgradeBuilding(state, hall.id)).not.toBeNull();
-    expect(hall.kind).toBe('townhall_3');
+    expect(hall.kind).toBe('townhall_4');
+    expect(state.goods.stone).toBe(0);
   });
 });
 
@@ -303,18 +322,21 @@ describe('caravans', () => {
 });
 
 describe('goals of the outer regions', () => {
-  it('come after the valley goals, before the merchant, and pull the player out one region at a time', () => {
+  it('come after the valley goals, before the merchant, and pull the player out one region at a time, era by era', () => {
     const ids = QUESTS.map((q) => q.id);
     const at = (id: string): number => ids.indexOf(id);
     expect(at('happy90')).toBeLessThan(at('wilds'));
-    expect(ids.slice(at('wilds'), at('merchant'))).toEqual(['wilds', 'forager', 'fishing', 'watermill', 'quarry', 'caravan', 'caravan1', 'mine', 'regions4']);
-    expect(ids[ids.length - 1]).toBe('merchant');
+    expect(ids.slice(at('wilds'), at('merchant'))).toEqual([
+      'wilds', 'forager', 'fishing', 'watermill', 'town', 'quarry', 'market_town', 'caravan', 'caravan1', 'mine', 'regions4',
+    ]);
+    expect(ids.slice(-2)).toEqual(['merchant', 'city']);
   });
 
   it('count land in a region bought plot by plot', () => {
     const state = newGame(SEED);
     state.level = 10;
     state.coins = 1e7;
+    inEra(state, 1);
     state.quest = QUESTS.findIndex((q) => q.id === 'wilds');
     // Out from the middle to the forest: two plots of valley, then the forest.
     const col = Math.floor(TOWNHALL_X / PLOT_SIZE);

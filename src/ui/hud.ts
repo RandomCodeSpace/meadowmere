@@ -2,12 +2,13 @@
 // a selected building, toasts, and the settings sheets. Plain DOM over the canvas.
 
 import {
-  DAY_PHASES, RAIN_GROWTH, SUNNY_HAPPINESS, WEATHER,
+  DAY_PHASES, RAIN_GROWTH, SUNNY_HAPPINESS, WEATHER, ERAS, isKind,
   BASE_GOODS_STORAGE, BUILDINGS, CATEGORIES, CROPS, CROP_ORDER, GOODS, GOOD_INFO, MAX_LEVEL, MOVE_IN_HAPPINESS, LEAVE_HAPPINESS, NEED_INFO,
   NEED_ORDER, NEED_WEIGHTS, REFUND, REGION_INFO, STAND_INS, type BuildingDef, type BuildingKind, type Category, type CropKind, type GoodKind,
   type NeedKind, type ProduceDef, PLOT_COUNT,
 } from '../sim/defs';
 import { currentQuest } from '../sim/quests';
+import { eraNeeds, populationCap, regionEra, type EraNeed } from '../sim/eras';
 import type { BackupResult, BackupSummary, SaveData } from '../sim/save';
 import type { Cloud, Earlier } from '../cloud/sync';
 import type { AwaySummary } from '../sim/sim';
@@ -258,9 +259,11 @@ function upgradeButton(state: GameState, b: Building, label: string): string {
   if (!to) return '';
   const why = upgradeError(state, b);
   const stone = BUILDINGS[to].stone ? ` · 🪨 ${BUILDINGS[to].stone}` : '';
-  return why === 'level'
-    ? `<button class="btn plain" disabled>${label} at level ${BUILDINGS[to].level}</button>`
-    : `<button class="btn" data-act="upgrade" data-to="${to}"${why === 'coins' || why === 'stone' ? ' disabled' : ''}>${label} · 🪙 ${upgradePrice(b.kind)}${stone}</button>`;
+  if (why === 'level') return `<button class="btn plain" disabled>${label} at level ${BUILDINGS[to].level}</button>`;
+  if (why === 'era') return `<button class="btn plain" disabled>${label} as a ${ERAS[BUILDINGS[to].era ?? 0]!.name}</button>`;
+  // A town hall whose next era the village is not ready for: its list says what is missing.
+  if (why === 'needs') return `<button class="btn plain" disabled>${label}: not ready yet</button>`;
+  return `<button class="btn" data-act="upgrade" data-to="${to}"${why === 'coins' || why === 'stone' ? ' disabled' : ''}>${label} · 🪙 ${upgradePrice(b.kind)}${stone}</button>`;
 }
 
 /**
@@ -275,7 +278,36 @@ function hallButton(state: GameState): string {
   return `<div class="sheet-actions"><button class="btn plain small" data-act="show-hall">${label}</button></div>`;
 }
 
+/**
+ * The town hall's era section: which era the village is in and what it
+ * houses, then what the next era opens and everything it needs, each ticked
+ * off as it is met. Numbers that move (villagers, happiness, coins) are
+ * written in by `eraFigures`, so the list is not rebuilt every moment.
+ */
+function eraSection(state: GameState): string {
+  const now = ERAS[state.era]!;
+  const cap = populationCap(state.era);
+  const limit = Number.isFinite(cap) ? `up to ${cap} villagers` : 'no limit to the villagers';
+  let html = `<p class="era-now"><b>${now.emoji} ${now.name}</b> · era ${state.era + 1} of ${ERAS.length} · ${limit}</p>`;
+  const next = ERAS[state.era + 1];
+  if (!next) return `${html}<p>Your village is a city: the last era. 🎉</p>`;
+  html += `<h3 class="era-next">Next: ${next.emoji} ${next.name}</h3><p>${next.desc}</p><ul class="era-needs">`;
+  eraNeeds(state, state.era + 1).forEach((need, i) => {
+    html += `<li class="${need.met ? 'met' : 'todo'}" data-dyn="era-need-${i}"><i>${need.met ? '✅' : need.emoji}</i>`
+      + `<span>${need.text}</span><b data-dyn="era-have-${i}"></b></li>`;
+  });
+  return `${html}</ul>`;
+}
+
+/** What the town hall's list shows next to each need: how far along the village is. */
+function eraFigure(need: EraNeed): string {
+  if (need.kind === 'building') return need.met ? '' : 'to build';
+  if (need.met) return '✓';
+  return `${number(Math.floor(need.have))}/${number(need.need)}`;
+}
+
 export type SheetKind = 'settings' | 'cloud' | 'happiness' | 'storehouse' | 'orders' | 'merchant' | 'fishbook' | 'other';
+
 
 /** One line for a build card: what the animals or workers make, how often, and what it pays. */
 function produceLine(p: ProduceDef): string {
@@ -427,6 +459,11 @@ export class Hud {
       if (!card || !this.state) return;
       handlers.click();
       const name = card.dataset.kind ? BUILDINGS[card.dataset.kind as BuildingKind].name : CROPS[card.dataset.crop as CropKind].name;
+      if (card.classList.contains('locked') && card.dataset.era && this.state.level >= Number(card.dataset.level)) {
+        const era = ERAS[Number(card.dataset.era)]!;
+        this.toast(`🔒 ${name} opens when you become a ${era.name}. Tap the town hall to see what it needs.`, 'info');
+        return;
+      }
       if (card.classList.contains('locked')) {
         const level = Number(card.dataset.level);
         const xp = Math.max(0, Math.ceil(xpForLevel(level) - this.state.xp));
@@ -515,7 +552,12 @@ export class Hud {
     setHtml(this.goodsVal, `${stored}<small>/${state.goodsCapacity}</small>`);
     const goodsFull = stored >= state.goodsCapacity;
     if (this.goods.classList.contains('low') !== goodsFull) this.goods.classList.toggle('low', goodsFull);
-    setHtml(this.popVal, `${state.population}<small>/${state.housing}</small>`);
+    // Homes beyond what the era houses stand empty: the count says so, until the hall is raised.
+    const cap = populationCap(state.era);
+    const capped = state.housing > cap;
+    setHtml(this.popVal, `${state.population}<small>/${capped ? cap : state.housing}</small>`);
+    const full = capped && state.population >= cap;
+    if (this.pop.classList.contains('low') !== full) this.pop.classList.toggle('low', full);
     setText(this.happyIco, moodEmoji(state.happiness));
     setText(this.happyVal, `${Math.round(state.happiness)}%`);
 
@@ -600,7 +642,7 @@ export class Hud {
     this.palette.hidden = tool.type === 'none';
     if (tool.type === 'none') return;
 
-    const key = `${tool.type}|${tool.type === 'build' ? `${this.category}|${tool.kind}` : tool.type === 'seed' ? tool.crop : ''}|${state.level}`;
+    const key = `${tool.type}|${tool.type === 'build' ? `${this.category}|${tool.kind}` : tool.type === 'seed' ? tool.crop : ''}|${state.level}|${state.era}`;
     if (key !== this.paletteKey) {
       this.paletteKey = key;
       this.tabs.innerHTML = tool.type === 'build'
@@ -612,13 +654,15 @@ export class Hud {
       if (tool.type === 'build') {
         for (const kind of this.kindsIn(this.category)) {
           const def = BUILDINGS[kind];
-          const locked = state.level < def.level;
+          const eraLocked = state.era < (def.era ?? 0);
+          const locked = state.level < def.level || eraLocked;
+          const lock = state.level < def.level ? `🔒 Lv ${def.level}` : `🔒 ${ERAS[def.era ?? 0]!.name}`;
           // A kind still drawn with a stand-in model has no picture of its own yet.
           const picture = def.flat || STAND_INS[kind]
             ? `<span class="glyph">${def.emoji}</span>`
             : `<img src="${this.baseUrl}thumbs/${kind}.png" alt="" draggable="false">`;
-          html += `<button class="card${kind === tool.kind ? ' active' : ''}${locked ? ' locked' : ''}" data-kind="${kind}" data-level="${def.level}" data-cost="${def.cost}">`
-            + `${picture}${def.name}<span class="cost">🪙 ${def.cost}</span>${locked ? `<span class="lock">🔒 Lv ${def.level}</span>` : ''}</button>`;
+          html += `<button class="card${kind === tool.kind ? ' active' : ''}${locked ? ' locked' : ''}" data-kind="${kind}" data-level="${def.level}" data-cost="${def.cost}"${eraLocked ? ` data-era="${def.era}"` : ''}>`
+            + `${picture}${def.name}<span class="cost">🪙 ${def.cost}</span>${locked ? `<span class="lock">${lock}</span>` : ''}</button>`;
         }
         const def = BUILDINGS[tool.kind];
         how = def.paint ? 'Tap the map, or drag to lay several.' : 'Tap the map to build, or press and slide.';
@@ -699,6 +743,7 @@ export class Hud {
     const body = (info ? `<p>${info.desc} Not yours yet: buy it to build here.</p>` : `<p>Wild land, not yours yet. Buy it to build, farm and clear its trees.</p>`)
       + `<div class="facts">${facts.map((f) => `<span class="fact">${f}</span>`).join('')}</div>`;
     const reason = error === 'adjacent' ? 'Buy the land beside it first'
+      : error === 'era' && region !== 'valley' ? `Opens when you become a ${ERAS[regionEra(region)]!.name}`
       : error === 'level' ? `Buy it at level ${level}`
         : error === 'coins' ? `Not enough coins · 🪙 ${number(price)}`
           : error === 'owned' ? 'Yours already' : '';
@@ -723,7 +768,10 @@ export class Hud {
     const upgrade = def.upgradeTo ? upgradeError(state, b) ?? 'ok' : '';
     const ready = produceReady(state, b);
     const waiting = produceWaiting(state, b);
-    const key = `${b.id}|${b.kind}|${b.crop?.kind ?? ''}|${stage === 3 ? 'ripe' : stage ? 'growing' : ''}|${state.level}|${armed}|${state.harvestBonus}|${upgrade}|${ready}|${waiting}`;
+    // The town hall's list of needs is rebuilt only when one is met or lost.
+    const needs = isKind(b.kind, 'townhall') ? eraNeeds(state, state.era + 1) : null;
+    const met = needs ? `${state.era}:${needs.map((n) => (n.met ? 1 : 0)).join('')}` : '';
+    const key = `${b.id}|${b.kind}|${b.crop?.kind ?? ''}|${stage === 3 ? 'ripe' : stage ? 'growing' : ''}|${state.level}|${armed}|${state.harvestBonus}|${upgrade}|${ready}|${waiting}|${met}`;
 
     if (key !== this.panelKey) {
       this.panelKey = key;
@@ -774,6 +822,19 @@ export class Hud {
           const gains = upgradeGains(def, next);
           if (gains) body += `<p>${gains}</p>`;
         }
+      } else if (isKind(b.kind, 'townhall')) {
+        const facts: string[] = [];
+        if (def.jobs) facts.push(`🔨 Work for ${def.jobs}`);
+        if (def.beauty) facts.push(`🌳 Comfort +${def.beauty} within ${def.beautyRadius} tiles`);
+        if (def.storage) facts.push(`🍞 +${def.storage} storage`);
+        if (def.goodsStorage) facts.push(`📦 +${def.goodsStorage} goods`);
+        body = `<p>${def.desc}</p>${facts.length ? `<div class="facts">${facts.map((f) => `<span class="fact">${f}</span>`).join('')}</div>` : ''}`
+          + eraSection(state);
+        if (def.upgradeTo) {
+          const next = ERAS[state.era + 1];
+          actions = upgradeButton(state, b, next ? `${next.emoji} Become a ${next.name}` : `⬆️ ${BUILDINGS[def.upgradeTo].name}`);
+        }
+        actions += '<button class="btn plain" data-act="orders">📋 Orders</button>';
       } else {
         const facts: string[] = [];
         if (def.jobs) facts.push(`🔨 Work for ${def.jobs}`);
@@ -809,6 +870,12 @@ export class Hud {
     // Values that change every moment are written into the existing elements,
     // so buttons are never replaced under the player's finger.
     const dyn = (name: string): HTMLElement | null => this.panel.querySelector(`[data-dyn="${name}"]`);
+    if (needs) {
+      needs.forEach((need, i) => {
+        const el = dyn(`era-have-${i}`);
+        if (el) setText(el, eraFigure(need));
+      });
+    }
     if (def.housing) {
       setText(dyn('residents')!, `👥 ${b.residents}/${def.housing}`);
       setText(dyn('mood')!, `${moodEmoji(b.happiness)} ${Math.round(b.happiness)}% happy`);
@@ -858,10 +925,39 @@ export class Hud {
         break;
       case 'remove-confirm': this.handlers.remove(b.id); break;
       case 'upgrade': this.handlers.upgrade(b.id, target.dataset.to as BuildingKind); break;
+      case 'orders':
+        this.handlers.select(null);
+        this.showOrders();
+        break;
     }
   }
 
   // ---- Toasts and floating rewards ---------------------------------------------
+
+  /**
+   * A banner across the middle of the screen for a new era, gone again after a
+   * few seconds. One element, reused; it never takes a touch.
+   */
+  celebrate(era: number): void {
+    const def = ERAS[era];
+    if (!def) return;
+    let banner = this.ui.querySelector<HTMLElement>('#era-banner');
+    if (!banner) {
+      banner = document.createElement('div');
+      banner.id = 'era-banner';
+      banner.setAttribute('aria-live', 'polite');
+      banner.addEventListener('animationend', (e) => {
+        if (e.animationName === 'era-out') banner!.hidden = true;
+      });
+      this.ui.append(banner);
+    }
+    banner.innerHTML = `<span class="era-emoji">${def.emoji}</span><b>${def.name}</b><small>Era ${era + 1} of ${ERAS.length}</small>`;
+    banner.hidden = false;
+    // Restart the animation when a second era comes before the first banner is gone.
+    banner.classList.remove('show');
+    void banner.offsetWidth;
+    banner.classList.add('show');
+  }
 
   toast(text: string, kind: 'good' | 'bad' | 'info' = 'info'): void {
     const el = document.createElement('div');

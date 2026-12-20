@@ -13,6 +13,7 @@ export type Sfx =
   | 'movein'   // a new villager arrives
   | 'quest'    // a goal completed
   | 'levelup'  // the player reaches a new level
+  | 'era'      // the village reaches a new settlement era: a fanfare and fireworks
   | 'rustle'   // leaves brushed on a tree, bush or growing crop
   | 'clink'    // soft tap on a rock
   | 'splash'   // plop and ripple on a pond
@@ -211,6 +212,20 @@ const RECIPES: Record<Sfx, (v: Voice) => void> = {
     tone(v, { freq: E6, at: at + 0.01, dur: 0.46, gain: 0.14 });
     tone(v, { freq: G6, at: at + 0.02, dur: 0.42, gain: 0.12, partial: 2, partialGain: 0.1 });
     noise(v, { freq: 7000, filter: 'highpass', at, dur: 0.3, gain: 0.035, attack: 0.02 });
+  },
+  era: (v) => {
+    // A rising fanfare, a held chord, and three soft firework pops with their crackle.
+    [G5, C6, E6, G6].forEach((freq, i) => {
+      tone(v, { freq, at: i * 0.11, dur: 0.24, gain: 0.22, partial: 4, partialGain: 0.16 });
+    });
+    const at = 0.5;
+    tone(v, { freq: C6, at, dur: 0.9, gain: 0.2, partial: 4, partialGain: 0.2 });
+    tone(v, { freq: E6, at: at + 0.01, dur: 0.85, gain: 0.15 });
+    tone(v, { freq: G6, at: at + 0.02, dur: 0.8, gain: 0.13, partial: 2, partialGain: 0.1 });
+    for (const pop of [0.75, 1.1, 1.4]) {
+      noise(v, { freq: 900, filter: 'lowpass', at: pop, dur: 0.12, gain: 0.3, attack: 0.002 });
+      noise(v, { freq: 6500, filter: 'highpass', at: pop + 0.05, dur: 0.4, gain: 0.05, attack: 0.02 });
+    }
   },
   rustle: (v) => {
     noise(v, { freq: 2400, q: 0.9, dur: 0.14, gain: 0.2, sweep: 0.6, attack: 0.01 });

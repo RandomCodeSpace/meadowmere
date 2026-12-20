@@ -6,14 +6,14 @@
 import * as THREE from 'three';
 import {
   BUILDINGS, CITIZEN_BODIES, CITIZEN_CHILD_BODY, CITIZEN_CHILD_HEAD, CITIZEN_HEADS, CITIZEN_JOB_HEADS, MAP_H, MAP_W,
-  NEED_ORDER, NEED_INFO, NEED_WEIGHTS, TUNIC_COLORS, CROPS,
+  NEED_ORDER, NEED_INFO, NEED_WEIGHTS, TUNIC_COLORS, CROPS, ERAS, ERA_LOOKS, PATH_COLORS,
   isKind, type BuildingKind, type CropKind, type GoodKind, type NeedKind, type Trade, PLOT_COUNT,
 } from '../sim/defs';
 import {
   cropStage, hash2, inBounds, landError, landLevel, landPrice, onWildLand, plotRect, plotsBought, produceReady,
   regionAt, ringPlotsBought, ringPriceFor, riverPhase, tileIndex, type Building, type Citizen, type GameState,
 } from '../sim/state';
-import { animalModel, petOf, citizenBody, citizenHead, homeTrades, isChild, modelFor, wearsJobHead } from '../sim/variants';
+import { animalModel, petOf, citizenBody, citizenHead, homeTrades, isChild, modelFor, modelsFor, wearsJobHead } from '../sim/variants';
 import { WAGON_H, WAGON_W, anyOrderFillable, caravanHere, cartSpot, merchantHere, onWagon } from '../sim/trade';
 import { Herd, type WalkerPose } from './animals';
 import { boundaryLook } from './boundaries';
@@ -193,6 +193,13 @@ const FOREST_FLOOR = 0x5d9742;
 const SPARKLE_COLOR = 0xfff7c9;
 /** Colours of the leaves and petals thrown up when a plot of land is bought (sRGB hex). */
 const LAND_COLORS = [0x8ed45e, 0xb5e07a, 0xffe08a, 0xf6a6c1];
+/** Confetti and firework colours for a new era (sRGB hex). */
+const FESTIVE_COLORS = [0xff6b6b, 0xffd166, 0x6bd0ff, 0x8ef0a0, 0xd59bff, 0xffffff];
+/** Firework shells over the town hall when the village reaches a new era, and how far apart they go off (seconds). */
+const ERA_SHELLS = 7;
+const ERA_SHELL_GAP = 0.42;
+/** Sparks in each shell. */
+const SHELL_SPARKS = 34;
 
 /** Eases from 0 to 1, overshooting a little before it settles. */
 function springOut(t: number): number {
@@ -703,6 +710,12 @@ export class GameRenderer {
   /** What the signs were last laid out for (see `placeSigns`); -1 while none show. */
   private signKey = NaN;
   private landColors = LAND_COLORS.map(srgb);
+  private festiveColors = FESTIVE_COLORS.map(srgb);
+  /** Firework shells still to burst: x, height, z and seconds left, ERA_SHELLS at most. Allocated once. */
+  private shells = new Float32Array(ERA_SHELLS * 4);
+  private shellCount = 0;
+  /** The era whose paths the ground was last painted for. */
+  private pathEra = -1;
   private selectedPlot: number | null = null;
 
   private ghostMesh: THREE.Mesh;
@@ -940,8 +953,10 @@ export class GameRenderer {
     // The pond bed, seen faintly through the water surface drawn on top of it.
     // One even colour: tile-sized patches would show through as squares.
     const bed = srgb(0x4f8fb4);
-    const road = srgb(0xe2cc97);
-    const roadDark = srgb(0xd2b982);
+    // Paths are laid with what the era paves them with: dirt, then gravel, then cobbles.
+    const [light, dark] = PATH_COLORS[ERAS[Math.min(state.era, ERAS.length - 1)]!.path];
+    const road = srgb(light);
+    const roadDark = srgb(dark);
     const color = new THREE.Color();
     const grass = this.grass ?? (this.grass = grassColors(state.seed));
     const colors = this.terrainColors;
@@ -978,6 +993,17 @@ export class GameRenderer {
   }
 
   // ---- Buildings and crops -------------------------------------------------
+
+  /**
+   * The model a building of `kind` is drawn with: a tree or rock's look-alike
+   * for its tile, or a building's look for the era, the best the art has made
+   * (see ERA_LOOKS and `modelsFor`).
+   */
+  private modelOf(kind: BuildingKind, x: number, y: number, seed: number, era: number): string {
+    if (!ERA_LOOKS[kind]) return modelFor(kind, x, y, seed);
+    for (const name of modelsFor(kind, era)) if (this.models.has(name)) return name;
+    return kind;
+  }
 
   private pool(key: string): ModelPool {
     let pool = this.pools.get(key);
@@ -1234,7 +1260,7 @@ export class GameRenderer {
       // their neighbours. Trees and rocks are drawn with one of a few
       // look-alikes, chosen by their tile.
       const look = boundaryLook(state, b.kind, b.x, b.y);
-      const key = look ? look.main.model : modelFor(b.kind, b.x, b.y, state.seed);
+      const key = look ? look.main.model : this.modelOf(b.kind, b.x, b.y, state.seed, state.era);
       const turns = look ? look.main.turns : GameRenderer.waterTurns(state, b.kind, b.x, b.y);
       const extraKey = look?.extra?.model ?? null;
       const extraTurns = look?.extra?.turns ?? 0;
@@ -1262,9 +1288,10 @@ export class GameRenderer {
 
     if (waterChanged) this.waterKey = -1;
     this.syncWater(state);
-    // The ground only looks different when the paths on it change.
-    if (loading || paths !== this.lastPaths) {
+    // The ground only looks different when the paths on it change, or the era paves them anew.
+    if (loading || paths !== this.lastPaths || state.era !== this.pathEra) {
       this.lastPaths = paths;
+      this.pathEra = state.era;
       this.paintTerrain(state);
     }
     if (loading) {
@@ -1816,7 +1843,7 @@ export class GameRenderer {
     if (ghost && !def.flat) {
       // A fence or wall shows the piece it would be, joined to the row it is added to.
       const look = this.lastState ? boundaryLook(this.lastState, kind, ghost.x, ghost.y) : null;
-      const key = look ? look.main.model : modelFor(kind, ghost.x, ghost.y, this.lastState?.seed ?? 0);
+      const key = look ? look.main.model : this.modelOf(kind, ghost.x, ghost.y, this.lastState?.seed ?? 0, this.lastState?.era ?? 0);
       this.ghostMesh.geometry = this.models.get(key);
       const turns = look ? look.main.turns : this.lastState ? GameRenderer.waterTurns(this.lastState, kind, ghost.x, ghost.y) : 0;
       this.ghostMesh.rotation.y = turns * (Math.PI / 2);
@@ -1912,6 +1939,64 @@ export class GameRenderer {
         1.2 + Math.random() * 0.8, 0.2 + Math.random() * 0.14, -0.05, 1.5, this.sparkleColor,
       );
     }
+  }
+
+  /**
+   * The village has reached a new era: confetti thrown up from the town hall
+   * centred at (x, y), and a run of firework shells bursting over it. All of it
+   * from the one pool of particles; nothing is allocated.
+   */
+  eraBurst(x: number, y: number): void {
+    const colors = this.festiveColors;
+    for (let i = 0; i < 110; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const speed = 0.6 + Math.random() * 1.6;
+      this.particles.spawn(
+        x + Math.cos(angle) * 1.2, 1.2 + Math.random() * 0.8, y + Math.sin(angle) * 1.2,
+        Math.cos(angle) * speed, 3.2 + Math.random() * 2.6, Math.sin(angle) * speed,
+        1.6 + Math.random() * 0.9, 0.14 + Math.random() * 0.08, 0.35, 0.9, colors[i % colors.length]!, 0.6, 1.5 + Math.random() * 2,
+      );
+    }
+    this.shellCount = 0;
+    for (let i = 0; i < ERA_SHELLS; i++) {
+      const o = i * 4;
+      this.shells[o] = x + (Math.random() - 0.5) * 7;
+      this.shells[o + 1] = 5 + Math.random() * 2.5;
+      this.shells[o + 2] = y + (Math.random() - 0.5) * 7;
+      this.shells[o + 3] = 0.25 + i * ERA_SHELL_GAP;
+      this.shellCount++;
+    }
+  }
+
+  /** Bursts the firework shells whose time has come. */
+  private burstShells(dt: number): void {
+    if (this.shellCount === 0) return;
+    let live = 0;
+    for (let i = 0; i < ERA_SHELLS; i++) {
+      const o = i * 4;
+      const left = this.shells[o + 3]!;
+      if (left <= 0) continue;
+      const now = left - dt;
+      this.shells[o + 3] = now;
+      if (now > 0) {
+        live++;
+        continue;
+      }
+      const color = this.festiveColors[i % this.festiveColors.length]!;
+      for (let k = 0; k < SHELL_SPARKS; k++) {
+        // Evenly round a sphere, so the burst reads as a firework.
+        const up = 1 - (2 * (k + 0.5)) / SHELL_SPARKS;
+        const ring = Math.sqrt(1 - up * up);
+        const turn = k * 2.39996;
+        const speed = 2.6 + Math.random() * 0.5;
+        this.particles.spawn(
+          this.shells[o]!, this.shells[o + 1]!, this.shells[o + 2]!,
+          Math.cos(turn) * ring * speed, up * speed + 0.6, Math.sin(turn) * ring * speed,
+          1.0 + Math.random() * 0.4, 0.16 + Math.random() * 0.06, 0.25, 1.6, k % 5 === 0 ? this.sparkleColor : color,
+        );
+      }
+    }
+    this.shellCount = live;
   }
 
   /** A ring of dust puffs around a footprint of `w` by `h` tiles centred at (x, y). */
@@ -2309,6 +2394,7 @@ export class GameRenderer {
     if (this.wild.sync(state.owned, time, true)) this.landStatsDirty = true;
     this.wild.update(time);
     this.puffSmoke(dt);
+    this.burstShells(dt);
     this.particles.update(dt);
     this.hearts.update(dt);
     this.ripples.update(dt);
