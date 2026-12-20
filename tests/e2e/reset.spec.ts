@@ -8,7 +8,7 @@ import {
 import { isDecoration, kindsIn } from '../../src/sim/categories';
 import { xpForLevel } from '../../src/sim/state';
 import {
-  findSpot, ofKind, openGame, pickBuilding, putToolAway, setState, snapshot, tapMap, tapTool, test, waitForGame,
+  findSpot, ofKind, openGame, pickBuilding, pickCrop, putToolAway, setState, snapshot, tapMap, tapTool, test, waitForGame,
 } from './helpers';
 
 test.use({ serviceWorkers: 'block' });
@@ -26,11 +26,9 @@ test('start over from the settings: a new village, and the tools back at their d
   await tapMap(page, spot.centres[0]!);
   await expect.poll(async () => ofKind(await snapshot(page), 'cottage').length).toBe(1);
   await pickBuilding(page, 'coop');
-  await tapTool(page, 'seed');
   const otherCrop = CROP_ORDER[CROP_ORDER.length - 1]!;
   expect(otherCrop).not.toBe(CROP_ORDER[0]);
-  await page.locator(`#cards .card[data-crop="${otherCrop}"]`).tap();
-  await expect(page.locator(`#cards .card[data-crop="${otherCrop}"]`)).toHaveClass(/active/);
+  await pickCrop(page, otherCrop);
   await putToolAway(page);
   const old = await snapshot(page);
   expect(old.stats.built).toBe(1);
@@ -39,6 +37,7 @@ test('start over from the settings: a new village, and the tools back at their d
   await page.locator('#btn-settings').tap();
   const sheet = page.locator('#sheet');
   await expect(sheet).toBeVisible();
+  await page.locator('[data-settings="Village"]').tap();
   await sheet.locator('[data-act="reset"]').tap();
   // A second, explicit confirmation; nothing is erased yet.
   await expect(sheet.locator('[data-act="reset-confirm"]')).toBeVisible();

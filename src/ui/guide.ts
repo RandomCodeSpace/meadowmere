@@ -11,7 +11,6 @@ import {
   BUILDINGS, CATEGORIES, CROPS, ERAS, GOOD_INFO, LANTERN_LEVEL, MAP_H, MAP_W, MOVE_IN_HAPPINESS, PERKS, PLOT_COUNT, REGION_INFO,
   SEASONS, type BuildingKind, type CropKind, type GoodKind, type PerkKind, type Region,
 } from '../sim/defs';
-import { perkError, perkFamily, perkOn } from '../sim/perks';
 import { eraNeeds } from '../sim/eras';
 import { QUESTS, currentQuest, isEraGoal, regionsOwned } from '../sim/quests';
 import { cropSeason, cropsIn, listWords } from '../sim/seasons';
@@ -38,8 +37,8 @@ export type GuideStep =
   | { kind: 'place'; building: BuildingKind; near: { x: number; y: number }; text: string }
   /** Something already on the map. */
   | { kind: 'tile'; id: number; text: string }
-  /** A button in the open building or land panel; a seed button names its crop, a perk's its perk. */
-  | { kind: 'panel'; act: string; text: string; crop?: CropKind; perk?: PerkKind }
+  /** A button in the open building or land panel; a seed button names its crop. */
+  | { kind: 'panel'; act: string; text: string; crop?: CropKind }
   | { kind: 'happy'; text: string }
   | { kind: 'sheet'; act: string; text: string }
   /** Wild land for sale: the first of these plots that is in sight, nearest the town hall first. */
@@ -203,29 +202,12 @@ function gatherFlow(ctx: GuideContext, target: Building, act: string, text: stri
   return { kind: 'tile', id: target.id, text };
 }
 
-/**
- * A perk goal (`Quest.perk`): tap one of the buildings it works on, buy the
- * perk there (tapped twice: it is bought for the whole family), then use it.
- * Waiting on coins or stone, nothing to point at (see `goalWaiting`).
- */
 function perkFlow(state: GameState, ctx: GuideContext, perk: PerkKind): GuideStep | null {
-  const family = PERKS[perk].families[0]!;
-  const target = (ctx.selected && perkFamily(ctx.selected.kind) === family && !onWildLand(state, ctx.selected) ? ctx.selected : null)
-    ?? nearest(state, (b) => perkFamily(b.kind) === family && !onWildLand(state, b) && b.id >= state.wildBelow);
-  if (!target) return family === 'fields' ? buildFlow(state, ctx, 'field') : null;
-  const tap = family === 'fields' ? 'Tap a field' : 'Tap a pen';
-  if (!state.perks.has(perk)) {
-    if (perkError(state, perk)) return null;
-    if (ctx.selected?.id === target.id) return { kind: 'panel', act: 'perk-buy', perk, text: `Buy the ${PERKS[perk].name.toLowerCase()}` };
-    if (ctx.tool.type !== 'none') return doneStep(ctx.tool);
-    return ctx.selected ? null : { kind: 'tile', id: target.id, text: tap };
-  }
-  if (ctx.selected?.id !== target.id) {
-    if (ctx.tool.type !== 'none') return doneStep(ctx.tool);
-    return ctx.selected ? null : { kind: 'tile', id: target.id, text: tap };
-  }
-  if (perk === 'replant') return { kind: 'panel', act: 'assign', crop: 'wheat', text: 'Pick a crop to keep' };
-  return perkOn(state, target, perk) ? null : { kind: 'panel', act: 'perk-switch', perk, text: 'Switch it on' };
+  if (!state.perks.has(perk)) return null;
+  if (perk === 'herd') return buildFlow(state, ctx, 'coop');
+  if (ctx.selected?.kind === 'field') return { kind: 'panel', act: 'assign', crop: 'wheat', text: 'Pick a crop to keep' };
+  const field = nearest(state, (b) => b.kind === 'field');
+  return field ? gatherFlow(ctx, field, 'assign', 'Tap a field', 'Pick a crop to keep') : buildFlow(state, ctx, 'field');
 }
 
 /** Sowing an empty field, or building one first when the village has none (the player cleared them). */
@@ -561,12 +543,9 @@ export function goalWaiting(state: GameState): string {
   const perk = currentQuest(state)?.quest.perk;
   if (perk) {
     const def = PERKS[perk];
-    const what = perk === 'replant' ? 'a field' : 'a pen';
-    const error = perkError(state, perk);
-    if (error === 'coins') return `${def.emoji} The ${def.name} costs ${def.cost} 🪙: ${Math.ceil(def.cost - state.coins)} more to go. Then tap ${what} to buy it.`;
-    if (error === 'era') return `${def.emoji} The ${def.name} opens in the ${ERAS[def.era]!.name} era.`;
-    if (perk !== 'replant' && !state.buildings.some((b) => perkFamily(b.kind) === 'pens')) return '🐔 Build a pen first: a chicken coop will do.';
-    return `${def.emoji} Tap ${what}: its perks are at the bottom of its details. ${def.desc}`;
+    if (!state.perks.has(perk)) return `${def.emoji} The ${def.name} opens in the ${ERAS[def.era]!.name} era.`;
+    if (perk === 'herd') return '🐔 Build a pen. Its goods are collected automatically.';
+    return '🌱 Plant a crop or choose one in a field’s details to grow it again after each harvest.';
   }
   if (id === 'fish1' || id === 'fishbook4') {
     return `🎣 Tap a fish swimming near your jetty. Different fish bite in ponds and the river, by day and night, in sun and rain.`;
@@ -625,7 +604,7 @@ function stepKey(step: GuideStep | null): string {
     case 'card': return `card:${step.building}`;
     case 'place': return `place:${step.building}`;
     case 'tile': return `tile:${step.id}`;
-    case 'panel': return `panel:${step.act}:${step.crop ?? ''}:${step.perk ?? ''}`;
+    case 'panel': return `panel:${step.act}:${step.crop ?? ''}`;
     case 'happy': return 'happy';
     case 'seed': return `seed:${step.crop}`;
     case 'sheet': return `sheet:${step.act}`;
@@ -698,7 +677,7 @@ export class Guide {
   private tipShift = 0;
   private searchedAt = 0;
 
-  constructor(private projector: Projector, placeTipsSeen: number, private onPlaceTip: () => void) {
+  constructor(private projector: Projector, placeTipsSeen: number, private onPlaceTip: () => void, onBuild: (kind: BuildingKind, x: number, y: number) => void) {
     this.placeTipsLeft = Math.max(0, 3 - placeTipsSeen);
     this.root.id = 'guide';
     this.root.hidden = true;
@@ -710,8 +689,18 @@ export class Guide {
     this.placeTip.hidden = true;
     this.placeTip.textContent = 'Lift to build here. Slide onto the menu to cancel.';
     this.ui.append(this.root, this.placeTip);
-    // Any touch counts as the player being busy; the pointer waits until they pause.
-    document.addEventListener('pointerdown', () => {
+    // A map tap can move the guide under the finger before Safari dispatches
+    // its click. Only a press that started on this same prompt can place it.
+    let pressed: ReturnType<Guide['preview']> = null;
+    this.root.addEventListener('click', () => {
+      const at = this.preview();
+      const start = pressed;
+      pressed = null;
+      if (at && start && start.kind === at.kind && start.x === at.x && start.y === at.y) onBuild(at.kind, at.x, at.y);
+    });
+    document.addEventListener('pointerdown', (e) => {
+      pressed = this.root.contains(e.target as Node) && e.isPrimary && e.button === 0 ? this.preview() : null;
+      if (pressed) return;
       this.lastPress = performance.now();
       this.pressing = true;
     }, { capture: true, passive: true });
@@ -719,7 +708,7 @@ export class Guide {
       this.pressing = false;
     };
     document.addEventListener('pointerup', up, { capture: true, passive: true });
-    document.addEventListener('pointercancel', up, { capture: true, passive: true });
+    document.addEventListener('pointercancel', () => { pressed = null; up(); }, { capture: true, passive: true });
   }
 
   /** The player asked (tapped the goal): show the pointer now, whatever the goal. */
@@ -765,6 +754,7 @@ export class Guide {
       this.spot = null;
       this.searchedAt = 0;
       this.asked = this.asked && !!step;
+      this.root.classList.toggle('place', step?.kind === 'place');
       setText(this.tip, step?.text ?? '');
       this.tipWidth = 0;
     }
@@ -781,10 +771,7 @@ export class Guide {
         case 'tab': target = document.querySelector(`#tabs [data-category="${step.category}"]`); break;
         case 'card': target = document.querySelector(`#cards [data-kind="${step.building}"]`); break;
         case 'panel':
-          // A perk's chip, whether it offers the perk or (tapped once) asks to confirm it.
-          target = step.perk
-            ? document.querySelector(`#panel .perk-chip[data-perk="${step.perk}"]`)
-            : document.querySelector(`#panel [data-act="${step.act}"]${step.crop ? `[data-crop="${step.crop}"]` : ''}`);
+          target = document.querySelector(`#panel [data-act="${step.act}"]${step.crop ? `[data-crop="${step.crop}"]` : ''}`);
           break;
         case 'happy': target = document.getElementById('stat-happy'); break;
         case 'seed': target = document.querySelector(`#cards [data-crop="${step.crop}"]`); break;
@@ -831,6 +818,11 @@ export class Guide {
             this.ground = { x: this.spot.x + def.w / 2, y: this.spot.y + def.h / 2, h: 0 };
           }
           break;
+        }
+      }
+      if (target) {
+        if ((step.kind === 'tab' || step.kind === 'card' || step.kind === 'seed') && this.paletteEl?.querySelector('.hint.open')) {
+          target = null;
         }
       }
       if (target) {
@@ -1109,6 +1101,10 @@ export class Guide {
   private keepCardInView(card: Element): void {
     const list = card.parentElement;
     if (!list) return;
+    if ((card as HTMLElement).hidden && list.id === 'cards') {
+      list.dispatchEvent(new CustomEvent('reveal-card', { detail: card }));
+      return;
+    }
     const r = card.getBoundingClientRect();
     const box = list.getBoundingClientRect();
     if (r.left < box.left || r.right > box.right || r.top < box.top || r.bottom > box.bottom) {

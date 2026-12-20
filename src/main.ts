@@ -325,6 +325,12 @@ class Game {
     this.guide = new Guide(renderer, this.settings.placeTips ?? 0, () => {
       this.settings.placeTips = (this.settings.placeTips ?? 0) + 1;
       writeJson(SETTINGS_KEY, this.settings);
+    }, (kind, x, y) => {
+      if (this.tool.type !== 'build' || this.tool.kind !== kind || this.stroke || this.renderer.eraAnimating) return;
+      const error = this.build(kind, x, y, 0);
+      if (error) this.refuse(error, kind);
+      this.guide.update(this.state, this.guideContext());
+      this.showSuggestion();
     });
 
     this.controls = new Controls(canvas, renderer, {
@@ -1699,6 +1705,8 @@ class Game {
       this.finishEra(this.pendingEra);
     }
     this.pendingEra = toEra;
+    // Leave the map clear for the wave and the tap that skips it.
+    if (this.selected && isKind(this.selected.kind, 'townhall')) this.hud.select(null);
     this.eraPopped = 0;
     this.lastEraPopAt = 0;
     this.renderer.startEraTransition(fromEra, toEra);
@@ -1735,6 +1743,7 @@ class Game {
 
   private finishEra(era: number): void {
     this.pendingEra = null;
+    if (this.selected && isKind(this.selected.kind, 'townhall')) this.hud.select(this.selected);
     const def = ERAS[era];
     if (!def) return;
     const hall = townHall(this.state);

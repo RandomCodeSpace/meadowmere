@@ -570,7 +570,8 @@ function readPerks(state: GameState, d: Partial<SaveData>, idShift: number, stri
         continue;
       }
       b.assign = crop === 0 ? null : crop as CropKind;
-      b.perksOff = off;
+      // Old saves can have individual switches for the now automatic upgrades.
+      b.perksOff = off & PERKS.cart.bit;
     }
   }
   return true;

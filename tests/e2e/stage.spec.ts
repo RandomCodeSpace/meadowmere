@@ -6,7 +6,7 @@
 // the fingers all agree, and that turning the phone mid-game keeps the map.
 
 import { expect, type Page } from '@playwright/test';
-import { BUILDINGS } from '../../src/sim/defs';
+import { BUILDINGS, GOODS } from '../../src/sim/defs';
 import { findSpot, openGame, tapMap, test, type GameWindow } from './helpers';
 
 test.use({ serviceWorkers: 'block' });
@@ -134,6 +134,30 @@ test('the tool belt and corner buttons open water, goods, orders and return to t
   expect(await view(page)).toEqual(start);
 });
 
+test('all goods fit together and selecting wood does not sell it', async ({ page }) => {
+  await openGame(page);
+  await page.evaluate(() => {
+    const s = (window as GameWindow).meadowmere!.state;
+    s.goods.wood = 12;
+    s.goods.wheat = s.goodsCapacity;
+  });
+  await page.locator('#btn-bag').tap();
+  const book = page.locator('#sheet-card');
+  await expect(book.locator('.slot:visible')).toHaveCount(GOODS.length);
+  await book.locator('[data-act="inspect"][data-good="wood"]').tap();
+  await expect(book.locator('.sale')).toContainText('Wood · 12/');
+  await expect(book.locator('[data-act="sell"][data-count="1"]')).toBeVisible();
+  expect(await book.evaluate(el => el.scrollHeight <= el.clientHeight + 1 && el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  await book.locator('[data-act="show-fishbook"]').tap();
+  const next = book.locator('[data-turn="1"]');
+  if (await next.isVisible()) {
+    await next.tap();
+    await expect(book.locator('.page-turn b')).toHaveText(/^2 \//);
+    await book.locator('[data-turn="-1"]').tap();
+    await expect(book.locator('.page-turn b')).toHaveText(/^1 \//);
+  }
+});
+
 test('panning, zooming and taps land where the finger is', async ({ page }) => {
   await openGame(page);
   const spot = await findSpot(page, BUILDINGS.field.w, BUILDINGS.field.h);
@@ -173,6 +197,7 @@ test('panning, zooming and taps land where the finger is', async ({ page }) => {
   await tapMap(page, await pagePoint(page, hall));
   const sheet = page.locator('#sheet');
   await expect(sheet.locator('h2')).toHaveText('Order board');
+  await expect(sheet).toBeVisible();
   await sheet.locator('[data-act="show-hall"]').tap();
   await expect(sheet).toBeHidden();
   const panel = page.locator('#panel');
@@ -286,6 +311,29 @@ const hudBoxes = (page: Page): Promise<{ w: number; h: number; boxes: Box[] }> =
   return { w: stage.clientWidth, h, boxes };
 });
 
+test('level, XP and weather share one row clear of Town Hall and the stats on a short phone', async ({ page }) => {
+  const { width, height } = page.viewportSize()!;
+  await page.setViewportSize(width < height ? { width: 320, height: 568 } : { width: 568, height: 320 });
+  await openGame(page);
+  const { boxes } = await hudBoxes(page);
+  const find = (name: string): Box => boxes.find((b) => b.name === name)!;
+  const level = find('level');
+  const hall = find('upgrades');
+  expect(level.right).toBeLessThan(hall.left);
+  expect(hall.right).toBeLessThan(find('stat 0').left);
+  expect(Math.max(level.bottom, hall.bottom)).toBeLessThan(find('goal').top);
+  const row = await page.locator('#sky').evaluate((el) => {
+    const middle = el.clientHeight / 2;
+    return [...el.children].every((child) => {
+      const item = child as HTMLElement;
+      return item.offsetTop <= middle && item.offsetTop + item.offsetHeight >= middle && item.offsetWidth > 0;
+    }) && el.scrollWidth <= el.clientWidth;
+  });
+  expect(row).toBe(true);
+  await page.locator('#btn-upgrades').tap();
+  await expect(page.locator('#sheet')).toBeVisible();
+});
+
 test('the tools sit in one row at the bottom middle, inside the safe areas, and nothing on screen lies on anything else', async ({ page }) => {
   const upright = page.viewportSize()!.height > page.viewportSize()!.width;
   const inset = upright ? UPRIGHT_INSETS : SIDEWAYS_INSETS;
@@ -378,8 +426,8 @@ test('the tools sit in one row at the bottom middle, inside the safe areas, and 
   // Low enough that most of the map's height shows above it.
   const { h } = await hudBoxes(page);
   expect(menu.top).toBeGreaterThan(h * 0.4);
-  // Its cards scroll sideways in one row.
-  const rows = await page.evaluate(() => new Set([...document.querySelectorAll('#cards .card')].map((c) => Math.round((c as HTMLElement).offsetTop))).size);
+  // Its visible cards sit in one row with no horizontal scroll.
+  const rows = await page.evaluate(() => new Set([...document.querySelectorAll('#cards .card:not([hidden])')].map((c) => Math.round((c as HTMLElement).offsetTop))).size);
   expect(rows).toBe(1);
   await page.locator('#toolbar [data-tool="build"]').tap();
 
@@ -453,4 +501,153 @@ test('the build menu shows every description whole: cut at a line with an ellips
     return out;
   });
   expect(problems).toEqual([]);
+});
+
+test('the palette fits all build tabs without scrolling and pages cards with arrows, indicator and zero clipping', async ({ page }) => {
+  await openGame(page);
+  await page.evaluate(() => {
+    const s = (window as GameWindow).meadowmere!.state;
+    s.level = 10;
+    s.coins = 1e6;
+    s.owned.fill(1);
+    s.buildings.find((b) => b.kind === 'townhall')!.kind = 'townhall_5';
+    s.rev++;
+  });
+
+  // Also test with Dynamic Island / home indicator safe areas active.
+  const upright = page.viewportSize()!.height > page.viewportSize()!.width;
+  const s = upright
+    ? { top: UPRIGHT_INSETS.right, right: UPRIGHT_INSETS.bottom, bottom: UPRIGHT_INSETS.left, left: UPRIGHT_INSETS.top }
+    : SIDEWAYS_INSETS;
+  await page.addStyleTag({ content: `:root, :root:root { --safe-top: ${s.top}px !important; --safe-right: ${s.right}px !important; --safe-bottom: ${s.bottom}px !important; --safe-left: ${s.left}px !important; }` });
+
+  await page.locator('#toolbar [data-tool="build"]').tap();
+  await expect(page.locator('#palette')).toBeVisible();
+
+  // All 11 tabs fit in one row inside #palette with no scrolling or clipped labels.
+  const tabProblems = await page.evaluate(() => {
+    const out: string[] = [];
+    const tabs = document.getElementById('tabs')!;
+    if (tabs.scrollWidth > tabs.clientWidth + 1) out.push(`#tabs scrolls horizontally (${tabs.scrollWidth} > ${tabs.clientWidth})`);
+    const buttons = [...tabs.querySelectorAll<HTMLElement>('button[data-category]')];
+    if (buttons.length !== 11) out.push(`expected 11 tabs, got ${buttons.length}`);
+    const tops = new Set(buttons.map((b) => Math.round(b.offsetTop)));
+    if (tops.size !== 1) out.push(`tabs wrapped onto ${tops.size} rows`);
+    for (const b of buttons) {
+      if (b.offsetLeft < 0 || b.offsetLeft + b.offsetWidth > tabs.clientWidth + 0.5) out.push(`tab ${b.dataset.category} overflows #tabs`);
+      const lbl = b.querySelector<HTMLElement>('.lbl')!;
+      if (lbl.scrollWidth > lbl.clientWidth + 1) out.push(`tab ${b.dataset.category} label clips (${lbl.scrollWidth} > ${lbl.clientWidth})`);
+    }
+    return out;
+  });
+  expect(tabProblems).toEqual([]);
+
+  // Single-page category (Homes: 2 cards): no arrows or page indicator.
+  await expect(page.locator('#cards-row [data-page="prev"]')).toBeHidden();
+  await expect(page.locator('#cards-row [data-page="next"]')).toBeHidden();
+  await expect(page.locator('#cards-pager')).toBeHidden();
+
+  // Multi-page category (Decor: 13 cards): arrows + page indicator, tap through every page, no scrolling or clipping.
+  await page.locator('#tabs [data-category="decor"]').tap();
+  const prev = page.locator('#cards-row [data-page="prev"]');
+  const next = page.locator('#cards-row [data-page="next"]');
+  const pager = page.locator('#cards-pager');
+  await expect(prev).toBeVisible();
+  await expect(next).toBeVisible();
+  await expect(pager).toBeVisible();
+  await expect(prev).toBeDisabled();
+  await expect(next).toBeEnabled();
+  await expect(pager.locator('.pager-count')).toHaveText(/^1\/\d+$/);
+
+  const seen = new Set<string>();
+  const totalPages = await pager.locator('.pager-dot').count();
+  expect(totalPages).toBeGreaterThan(1);
+  for (let p = 0; p < totalPages; p++) {
+    await expect(pager.locator('.pager-count')).toHaveText(`${p + 1}/${totalPages}`);
+    const pageCheck = await page.evaluate(() => {
+      const palette = document.getElementById('palette')!;
+      const cards = document.getElementById('cards')!;
+      const problems: string[] = [];
+      if (cards.scrollWidth > cards.clientWidth + 1) problems.push(`#cards scrolls (${cards.scrollWidth} > ${cards.clientWidth})`);
+      const visible = [...cards.querySelectorAll<HTMLElement>('.card:not([hidden])')];
+      const rows = new Set(visible.map((c) => Math.round(c.offsetTop)));
+      if (rows.size !== 1) problems.push(`visible cards wrapped onto ${rows.size} rows`);
+      for (const c of visible) {
+        if (c.offsetLeft - cards.offsetLeft + c.offsetWidth > cards.clientWidth + 1) problems.push(`${c.dataset.kind} overflows #cards`);
+        const name = c.querySelector<HTMLElement>('.name');
+        if (name && name.scrollWidth > name.clientWidth + 1) problems.push(`${c.dataset.kind} name clips (${name.scrollWidth} > ${name.clientWidth})`);
+      }
+      if (palette.scrollWidth > palette.clientWidth + 1) problems.push(`#palette scrolls horizontally`);
+      return { problems, kinds: visible.map((c) => c.dataset.kind!) };
+    });
+    expect(pageCheck.problems).toEqual([]);
+    for (const k of pageCheck.kinds) seen.add(k);
+    if (p < totalPages - 1) await next.tap();
+  }
+  await expect(next).toBeDisabled();
+  await expect(prev).toBeEnabled();
+  expect(seen.size).toBe(13);
+
+  // Tapping Prev steps back to the previous page.
+  await prev.tap();
+  await expect(pager.locator('.pager-count')).toHaveText(`${totalPages - 1}/${totalPages}`);
+
+  // Selecting a building on the first page jumps back so the selected card is visible.
+  await page.evaluate(() => {
+    ((window as GameWindow).meadowmere! as unknown as { setTool(t: { type: 'build'; kind: string }): void }).setTool({ type: 'build', kind: 'bench' });
+  });
+  await expect(page.locator('#cards .card[data-kind="bench"]')).toBeVisible();
+  await expect(pager.locator('.pager-count')).toHaveText(`1/${totalPages}`);
+
+  // Check every build tab (including crafts with Woodcutter's Lodge, water, wilds) and Plant (all crops) for zero scroll/clip and readable hints.
+  const allProblems = await page.evaluate(async () => {
+    const wait = (): Promise<void> => new Promise((done) => requestAnimationFrame(() => setTimeout(done, 20)));
+    const out: string[] = [];
+    const palette = document.getElementById('palette')!;
+    const cards = document.getElementById('cards')!;
+    const checkCurrent = (label: string): void => {
+      if (cards.scrollWidth > cards.clientWidth + 1) out.push(`${label}: #cards scrolls`);
+      for (const c of cards.querySelectorAll<HTMLElement>('.card:not([hidden])')) {
+        const name = c.querySelector<HTMLElement>('.name');
+        if (name && name.scrollWidth > name.clientWidth + 1) out.push(`${label}/${c.dataset.kind ?? c.dataset.crop}: name clips (${name.scrollWidth} > ${name.clientWidth})`);
+      }
+    };
+    for (const tab of [...document.querySelectorAll<HTMLElement>('#tabs [data-category]')].map((t) => t.dataset.category!)) {
+      document.querySelector<HTMLElement>(`#tabs [data-category="${tab}"]`)!.click();
+      await wait();
+      const nextBtn = document.querySelector<HTMLButtonElement>('#cards-row [data-page="next"]')!;
+      checkCurrent(tab);
+      while (!nextBtn.hidden && !nextBtn.disabled) {
+        nextBtn.click();
+        await wait();
+        checkCurrent(tab);
+      }
+    }
+    // Plant (seed) palette: pages all crops with readable hints.
+    document.querySelector<HTMLElement>('#toolbar [data-tool="seed"]')!.click();
+    await wait();
+    const nextBtn = document.querySelector<HTMLButtonElement>('#cards-row [data-page="next"]')!;
+    checkCurrent('seed');
+    while (!nextBtn.hidden && !nextBtn.disabled) {
+      nextBtn.click();
+      await wait();
+      checkCurrent('seed');
+    }
+    // Open the hint on seed palette if clamped, verify full text fits without scrolling.
+    const hint = palette.querySelector<HTMLElement>('.hint')!;
+    if (hint.classList.contains('more')) {
+      hint.click();
+      await wait();
+      if (hint.scrollHeight > hint.clientHeight + 1) out.push('seed: opened hint does not fit');
+      hint.click();
+      await wait();
+    }
+    // Clear tool: no cards, full-width readable hint.
+    document.querySelector<HTMLElement>('#toolbar [data-tool="remove"]')!.click();
+    await wait();
+    const clearHint = palette.querySelector<HTMLElement>('.hint')!;
+    if (clearHint.scrollHeight > clearHint.clientHeight + 1) out.push('remove: hint clips');
+    return out;
+  });
+  expect(allProblems).toEqual([]);
 });

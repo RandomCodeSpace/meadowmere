@@ -65,6 +65,10 @@ test('select a cottage, upgrade it from its panel, and keep the bigger home afte
   // The panel now shows the new kind.
   await expect(panel.locator('h2')).toHaveText(BUILDINGS[to].name);
 
+  // Switching to a well must clear the home's needs from the map.
+  await pickBuilding(page, 'well');
+  await expect(panel).toBeHidden();
+
   // ---- Reload: still the bigger home ----
   await page.reload();
   await waitForGame(page);

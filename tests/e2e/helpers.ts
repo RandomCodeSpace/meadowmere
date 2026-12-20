@@ -202,25 +202,30 @@ export async function findRow(page: Page, pieces: Piece[]): Promise<Placed[]> {
             }
           }
           if (!free) continue;
-          if (phone) {
-            // Show the row's middle in the band above the menus, right of the goal.
-            const want = r.screenToGround(stage.clientWidth * 0.72, band * 0.70);
-            r.view.x += x + width / 2 - want.x;
-            r.view.z += y + height / 2 - want.y;
-            r.applyView();
-            hallAt = game.renderer.groundToScreen(hall.x + 1.5, hall.y + 1.5);
+          // The placement hand and its text can now receive taps. Try another
+          // camera position if either covers the intended patch of ground.
+          for (const fraction of phone ? [0.72, 0.81, 0.63] : [0.72]) {
+            if (phone) {
+              // Show the row's middle in the band above the menus, right of the goal.
+              const want = r.screenToGround(stage.clientWidth * fraction, band * 0.70);
+              r.view.x += x + width / 2 - want.x;
+              r.view.z += y + height / 2 - want.y;
+              r.applyView();
+              (game as unknown as { guide: { frame(): void } }).guide.frame();
+              hallAt = game.renderer.groundToScreen(hall.x + 1.5, hall.y + 1.5);
+            }
+            const placed: { x: number; y: number; centre: { x: number; y: number } }[] = [];
+            let px = x;
+            for (const p of pieces) {
+              const centre = onMap(px + p.w / 2, y + p.h / 2);
+              if (!centre) break;
+              placed.push({ x: px, y, centre });
+              px += p.w;
+            }
+            // Also the ground just around the row, where a slide starts or passes.
+            const around = [onMap(x - 0.5, y + height + 0.5), onMap(x + width / 2, y + 1)];
+            if (placed.length === pieces.length && around.every(Boolean)) return placed;
           }
-          const placed: { x: number; y: number; centre: { x: number; y: number } }[] = [];
-          let px = x;
-          for (const p of pieces) {
-            const centre = onMap(px + p.w / 2, y + p.h / 2);
-            if (!centre) break;
-            placed.push({ x: px, y, centre });
-            px += p.w;
-          }
-          // Also the ground just around the row, where a slide starts or passes.
-          const around = [onMap(x - 0.5, y + height + 0.5), onMap(x + width / 2, y + 1)];
-          if (placed.length === pieces.length && around.every(Boolean)) return placed;
         }
       }
     }
@@ -305,6 +310,21 @@ export async function putToolAway(page: Page): Promise<void> {
   await expect(page.locator('#palette')).toBeHidden();
 }
 
+/** Pages through `#cards` using the pager arrows until `card` is visible. */
+export async function revealPaletteCard(page: Page, card: Locator): Promise<void> {
+  if (await card.isVisible()) return;
+  const next = page.locator('#cards-row [data-page="next"]');
+  const prev = page.locator('#cards-row [data-page="prev"]');
+  for (let i = 0; i < 10 && !(await card.isVisible()); i++) {
+    if (await next.isVisible() && await next.isEnabled()) await next.tap();
+    else break;
+  }
+  for (let i = 0; i < 10 && !(await card.isVisible()); i++) {
+    if (await prev.isVisible() && await prev.isEnabled()) await prev.tap();
+    else break;
+  }
+}
+
 /** Opens the Build menu on `kind`'s tab (its `category`) and picks its card. */
 export async function pickBuilding(page: Page, kind: BuildingKind): Promise<Locator> {
   const build = page.locator('#toolbar [data-tool="build"]');
@@ -314,6 +334,20 @@ export async function pickBuilding(page: Page, kind: BuildingKind): Promise<Loca
   await tab.tap();
   await expect(tab).toHaveClass(/active/);
   const card = page.locator(`#cards .card[data-kind="${kind}"]`);
+  await revealPaletteCard(page, card);
+  await card.tap();
+  await expect(card).toHaveClass(/active/);
+  await expect(card).not.toHaveClass(/locked/);
+  return card;
+}
+
+/** Opens the Plant menu and picks `crop`'s card, paging to it if needed. */
+export async function pickCrop(page: Page, crop: CropKind): Promise<Locator> {
+  const seed = page.locator('#toolbar [data-tool="seed"]');
+  if (!(await seed.getAttribute('class'))?.includes('active')) await seed.tap();
+  await expect(page.locator('#palette')).toBeVisible();
+  const card = page.locator(`#cards .card[data-crop="${crop}"]`);
+  await revealPaletteCard(page, card);
   await card.tap();
   await expect(card).toHaveClass(/active/);
   await expect(card).not.toHaveClass(/locked/);

@@ -35,6 +35,35 @@ async function nextPointer(page: Page): Promise<Pointer> {
   return (await pointer(page))!;
 }
 
+async function homeScreen(page: Page): Promise<void> {
+  // iOS gives the installed game's page the screen less the status bar.
+  const vp = page.viewportSize()!;
+  await page.addInitScript(({ short, long }) => {
+    Object.defineProperty(navigator, 'standalone', { get: () => true });
+    Object.defineProperty(screen, 'width', { get: () => short });
+    Object.defineProperty(screen, 'height', { get: () => long });
+  }, { short: Math.min(vp.width, vp.height), long: Math.max(vp.width, vp.height) + 20 });
+}
+
+for (const installed of [false, true]) for (const part of ['tip', 'hand']) {
+  test(`the mobile placement ${part} builds the cottage at the suggested spot${installed ? ' from the home screen' : ''}`, async ({ page }) => {
+    if (installed) await homeScreen(page);
+    await openGame(page);
+    if (installed) await safeAreasLate(page);
+    await page.locator('#toolbar [data-tool="build"]').tap();
+    const target = page.locator(`#guide.place .${part}`);
+    await expect(target).toBeVisible();
+    const at = await page.evaluate(() => {
+      const game = (window as GameWindow).meadowmere! as unknown as { guide: { preview(): { x: number; y: number } } };
+      return game.guide.preview();
+    });
+    const box = (await target.boundingBox())!;
+    await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+    await expect.poll(async () => (await snapshot(page)).buildings.filter(b => b.kind === 'cottage'))
+      .toMatchObject([{ x: at.x, y: at.y }]);
+  });
+}
+
 test('the guide leads a new player from a fresh village to a built cottage', async ({ page }) => {
   await openGame(page);
   const start = await snapshot(page);
@@ -43,7 +72,8 @@ test('the guide leads a new player from a fresh village to a built cottage', asy
   // First sight: the numbers say what they are, the debug meter is not there.
   await expect(page.locator('#ui')).toHaveClass(/newbie/);
   await expect(page.locator('#perf')).toBeHidden();
-  await expect(page.locator('#xp-text')).toHaveText(/XP to level 2/);
+  await page.locator('#level-badge').tap();
+  await expect(page.locator('#toasts')).toContainText(`Level 1, ${start.xp} XP. ${xpForLevel(2) - start.xp} XP to level 2`);
 
   // Step 1: the pointer is on the Build button.
   const first = await nextPointer(page);
@@ -59,6 +89,9 @@ test('the guide leads a new player from a fresh village to a built cottage', asy
   // Step 2: the pointer is on free ground on the map; tapping there builds the cottage.
   await expect.poll(async () => (await pointer(page))?.text).toBe('Tap here to build');
   const spot = (await pointer(page))!;
+  // Safari may dispatch a click to the guide after the original map tap.
+  await page.locator('#guide .tip').dispatchEvent('click');
+  expect((await snapshot(page)).buildings.filter(b => b.kind === 'cottage')).toHaveLength(0);
   expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.id, spot)).toBe('game');
   await page.touchscreen.tap(spot.x, spot.y);
   await expect.poll(async () => (await snapshot(page)).buildings.filter((b) => b.kind === 'cottage').length).toBe(1);
@@ -234,15 +267,7 @@ function setGoal(page: Page, id: string): Promise<void> {
 
 for (const installed of [false, true]) {
   test(`the ring fits round the button it points at, with the safe areas arriving late${installed ? ', installed on the home screen' : ''}`, async ({ page }) => {
-    if (installed) {
-      // iOS gives the installed game's page the screen less the status bar; the game sizes itself to the screen.
-      const vp = page.viewportSize()!;
-      await page.addInitScript(({ short, long }) => {
-        Object.defineProperty(navigator, 'standalone', { get: () => true });
-        Object.defineProperty(screen, 'width', { get: () => short });
-        Object.defineProperty(screen, 'height', { get: () => long });
-      }, { short: Math.min(vp.width, vp.height), long: Math.max(vp.width, vp.height) + 20 });
-    }
+    if (installed) await homeScreen(page);
     await openVillage(page);
     const ringFits = async (text: string, button: string): Promise<void> => {
       await expect.poll(async () => (await pointer(page))?.text, { message: `the guide says "${text}"`, timeout: 20_000 }).toBe(text);
@@ -262,6 +287,13 @@ for (const installed of [false, true]) {
     // Animals opens on the coop, its first card: pick another, so the guide points back at the coop.
     await page.locator('#cards [data-kind="haystack"]').tap();
     await ringFits(`Pick the ${BUILDINGS.coop.name}`, '#cards [data-kind="coop"]');
+    // Even if the player pages away to another page of Animals, the guide flips back to keep its target visible.
+    const nextPage = page.locator('#cards-row [data-page="next"]');
+    if (await nextPage.isVisible() && await nextPage.isEnabled()) {
+      await nextPage.tap();
+      await expect(page.locator('#cards [data-kind="coop"]')).toBeHidden();
+      await ringFits(`Pick the ${BUILDINGS.coop.name}`, '#cards [data-kind="coop"]');
+    }
     await page.locator('#toolbar [data-tool="build"]').tap();
 
     // The Plant tool, for the empty field.

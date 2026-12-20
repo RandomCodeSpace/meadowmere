@@ -3,7 +3,7 @@
 
 import {
   BASE_GOODS_STORAGE, BASE_STORAGE, BUILDINGS, CROPS, GOODS, GOOD_INFO, IRRIGATION_RADIUS, LEVEL_XP, MAP_H, MAP_W,
-  MAX_HARVEST_BONUS, MAX_LEVEL, ORDER_SLOTS, REFUND, START_COINS, START_FOOD, SURPLUS_PRICE, WATER_VERSION, isKind,
+  MAX_HARVEST_BONUS, MAX_LEVEL, ORDER_SLOTS, PERKS, PERK_ORDER, REFUND, START_COINS, START_FOOD, SURPLUS_PRICE, WATER_VERSION, isKind,
   LAND_LEVEL_CAP, LAND_LEVEL_FIRST, LAND_PLOTS_PER_LEVEL, LAND_PRICE_BASE, LAND_PRICE_GROWTH, LAND_PRICE_ROUND,
   LAND_PRICE_STEP, LAND_XP_SHARE, RING_PRICE_BASE, RING_PRICE_STEP,
   MATERIALS, OUTCROP_STONE, ROCK_STONE, TREE_REGROW_SECONDS, TREE_WOOD,
@@ -270,7 +270,7 @@ export interface GameState {
   tended: number;
   /** Coins villagers have paid for seed to sow again what they brought in. A running count, never saved. */
   tendedSeed: number;
-  /** The perks the village has bought (see PERKS). */
+  /** The perks the village has unlocked (see PERKS). */
   perks: Set<PerkKind>;
   /** Fields and everything with a batch to make, for the perks to look after. Derived. */
   producers: Building[];
@@ -1043,7 +1043,18 @@ export function refreshCapacity(state: GameState): void {
   state.storage = storage;
   state.goodsCapacity = goodsStorage;
   state.harvestBonus = Math.min(bonus, MAX_HARVEST_BONUS);
-  state.era = era;
+  if (state.era !== era) {
+    state.era = era;
+    // Applies to hall upgrades and to older villages loading for the first time.
+    for (const kind of PERK_ORDER) {
+      if (kind === 'cart' || PERKS[kind].era > era || state.perks.has(kind)) continue;
+      state.perks.add(kind);
+      if (kind === 'replant') {
+        for (const b of state.buildings) if (b.crop && !b.assign) b.assign = b.crop.kind;
+      }
+    }
+    state.perkRev++;
+  }
 }
 
 export function placeBuilding(state: GameState, kind: BuildingKind, x: number, y: number): Building | null {
@@ -1229,6 +1240,7 @@ export function plantCrop(state: GameState, id: number, kind: CropKind): boolean
   if (plantError(state, b, kind) || !b) return false;
   state.coins -= CROPS[kind].cost;
   b.crop = { kind, plantedAt: state.time };
+  if (state.perks.has('replant')) b.assign = kind;
   state.stats.planted++;
   return true;
 }

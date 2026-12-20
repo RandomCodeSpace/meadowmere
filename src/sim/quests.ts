@@ -14,7 +14,7 @@ export interface Quest {
   building?: BuildingKind;
   /** For a goal of reaching an era: which (see `eraGoal`). */
   era?: number;
-  /** The perk a goal asks the player to use, which must be bought first. */
+  /** The perk a goal asks the player to use, unlocked by the town hall. */
   perk?: PerkKind;
   /** [current, target] */
   progress(state: GameState): [number, number];
@@ -134,7 +134,7 @@ export const QUESTS: Quest[] = [
   // Bigger works on the water, which open with the town.
   { id: 'boathouse', building: 'boathouse', text: 'Build a boathouse by the water', reward: 450, progress: (s) => [count(s, 'boathouse'), 1] },
   { id: 'watermill', building: 'water_mill', text: `Build a water mill on the ${REGION_INFO.river.name}`, reward: 900, progress: (s) => [Math.min(owned(s, 'water_mill'), 1), 1] },
-  { id: 'autocollect', perk: 'herd', text: 'Turn on auto-collect for a pen', reward: 600, progress: (s) => [Math.min(herded(s), 1), 1] },
+  { id: 'autocollect', perk: 'herd', text: 'Have a pen with automatic collection', reward: 600, progress: (s) => [Math.min(herded(s), 1), 1] },
   { id: 'quarry', building: 'quarry', text: `Open a quarry in the ${REGION_INFO.hills.name}`, reward: 900, progress: (s) => [Math.min(owned(s, 'quarry'), 1), 1] },
   eraGoal('market_town', 3, 1500),
   { id: 'caravan', building: 'caravan_stop', text: `Build a caravan stop on the ${REGION_INFO.road.name}`, reward: 1000, progress: (s) => [Math.min(owned(s, 'caravan_stop'), 1), 1] },

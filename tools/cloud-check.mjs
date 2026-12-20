@@ -52,7 +52,10 @@ for (const engine of [webkit, chromium]) {
     page.on('pageerror', e => console.error(e.message));
     page.on('response', r => { if (r.url().startsWith(api)) console.log(r.status(), r.url()); });
     const click = act => page.locator('[data-cloud="' + act + '"]').click();
-    const settings = () => page.locator('#btn-settings').click();
+    const settings = async () => {
+      await page.locator('#btn-settings').click();
+      await page.locator('[data-settings="Cloud"]').click();
+    };
     const game = () => page.waitForFunction(() => !!window.meadowmere);
     const shot = async name => {
       await page.waitForTimeout(350);

@@ -7,10 +7,10 @@ import {
   BUILDINGS, CATEGORIES, CROPS, CROP_ORDER, GOODS, GOOD_INFO, MAX_LEVEL, MAX_SPEED, MOVE_IN_HAPPINESS, LEAVE_HAPPINESS, NEED_INFO,
   MATERIALS, NEED_ORDER, NEED_WEIGHTS, REFUND, REGION_INFO, TREE_REGROW_SECONDS, STAND_INS, type BuildingDef, type BuildingKind, type Category, type CropKind, type GoodKind,
   type NeedKind, type ProduceDef, PLOT_COUNT, FAMILY_COLORS, familyName, familyOf, type Family,
-  AUTO_DELAY, AUTO_ROOM, AUTO_XP, CART_PRICE, PERKS, PERK_FAMILY_INFO, PERK_ORDER,
-  type PerkFamily, type PerkKind,
+  CART_PRICE, PERKS, PERK_ORDER,
+  type PerkKind,
 } from '../sim/defs';
-import { automated, autoRoom, perkError, perkFamily, perkOn, perksFor, perksOfFamily, speedOf } from '../sim/perks';
+import { automated, autoRoom, perkError, perkOn, perksFor, speedOf } from '../sim/perks';
 import { currentQuest } from '../sim/quests';
 import { kindOpen, kindsIn, tabLock, type TabLock } from '../sim/categories';
 import { eraNeeds, populationCap, regionEra, type EraNeed } from '../sim/eras';
@@ -24,6 +24,7 @@ import {
 } from '../sim/state';
 import { buyError, canFill, caravanHere, merchantHere, merchantOffer } from '../sim/trade';
 import { stage } from './stage';
+import { fitSheet, prepareSheet } from './pages';
 import { withIcons } from '../icons';
 import { dayPhase, forecast, seasonAt, seasonDay, spellAt, spellSeason, spellWind, sunUp, timeOfDay, weatherAt } from '../sim/weather';
 import {
@@ -138,6 +139,7 @@ function setHtml(el: Element, html: string): void {
   if (lastText.get(el) === html) return;
   lastText.set(el, html);
   el.innerHTML = withIcons(html);
+  if (el instanceof HTMLElement && el.id === 'sheet-card') prepareSheet(el);
 }
 
 const number = (n: number): string => {
@@ -382,7 +384,7 @@ function hallButton(state: GameState): string {
   const def = BUILDINGS[hall.kind];
   const label = def.upgradeTo && upgradeError(state, hall) === null ? `⬆️ Improve the ${def.name}` : `🏛️ ${def.name}`;
   return `<div class="sheet-actions"><button class="btn plain small" data-act="show-hall">${label}</button>`
-    + '<button class="btn plain small" data-act="show-perks">⚙️ Perks</button></div>';
+    + '<button class="btn plain small" data-act="show-perks">⚙️ Automation</button></div>';
 }
 
 /**
@@ -398,7 +400,7 @@ function eraSection(state: GameState): string {
   let html = `<p class="era-now"><b>${now.emoji} ${now.name}</b> · era ${state.era + 1} of ${ERAS.length} · ${limit}</p>`;
   const next = ERAS[state.era + 1];
   if (!next) return `${html}<p>Your village is a city: the last era. 🎉</p>`;
-  html += `<h3 class="era-next">Next: ${next.emoji} ${next.name}</h3><p>${next.desc}</p><ul class="era-needs">`;
+  html += `<h3 class="era-next">Next: ${next.emoji} ${next.name}</h3><ul class="era-needs">`;
   eraNeeds(state, state.era + 1).forEach((need, i) => {
     html += `<li class="${need.met ? 'met' : 'todo'}" data-dyn="era-need-${i}"><i>${need.met ? '✅' : need.emoji}</i>`
       + `<span>${need.text}</span><b data-dyn="era-have-${i}"></b></li>`;
@@ -488,44 +490,9 @@ function perkPrice(perk: PerkKind): string {
   return `🪙 ${number(def.cost)}${def.stone ? ` · 🪨 ${def.stone}` : ''}`;
 }
 
-/** The families a perk works on, in words: "every field", "every pen, pond and workplace". */
-function perkReach(perk: PerkKind): string {
-  const names: Record<PerkFamily, string> = { fields: 'field', pens: 'pen and pond', works: 'workplace' };
-  const fams = PERKS[perk].families;
-  return fams.length === 3 ? 'every field, pen, pond and workplace' : `every ${fams.map((f) => names[f]).join(' and ')}`;
-}
-
-/**
- * A building's perks, for its panel: a switch for each one the village owns,
- * the price (bought for the whole family) for one it can buy, and the era for
- * one still locked. `armed` is the perk waiting for a second tap to buy.
- */
-function perkChips(state: GameState, b: Building, armed: PerkKind | null): string {
-  const perks = perksFor(b.kind);
-  if (perks.length === 0) return '';
-  const chips = perks.map((p) => {
-    const def = PERKS[p];
-    if (state.perks.has(p)) {
-      const on = perkOn(state, b, p);
-      return `<button class="perk-chip${on ? ' on' : ''}" data-act="perk-switch" data-perk="${p}" aria-pressed="${on}">`
-        + `<span>${def.emoji} ${def.name}</span><i class="switch${on ? ' on' : ''}"></i></button>`;
-    }
-    const error = perkError(state, p);
-    if (error === 'era') {
-      return `<span class="perk-chip locked"><span>${def.emoji} ${def.name}</span><small>🔒 ${ERAS[def.era]!.name}</small></span>`;
-    }
-    if (armed === p) {
-      return `<button class="perk-chip buy armed" data-act="perk-confirm" data-perk="${p}"><span>Buy for ${perkReach(p)}?</span><small>${perkPrice(p)}</small></button>`;
-    }
-    return `<button class="perk-chip buy${error ? ' poor' : ''}" data-act="perk-buy" data-perk="${p}"${error ? ' disabled' : ''}>`
-      + `<span>${def.emoji} ${def.name}</span><small>${perkPrice(p)}</small></button>`;
-  }).join('');
-  return `<div class="perks"><button class="perks-title" data-act="perks">⚙️ Perks <span>›</span></button>${chips}</div>`;
-}
-
 /** The crop cards a field with the seed drill picks the crop it keeps from, the first being none. */
 function keepCards(state: GameState, b: Building, baseUrl: string): string {
-  const cards = [`<button class="card${b.assign ? '' : ' active'}" data-act="assign" data-crop=""><span class="glyph">✋</span>By hand</button>`];
+  const cards = [`<button class="card${b.assign ? '' : ' active'}" data-act="assign" data-crop=""><span class="glyph">✋</span>Once</button>`];
   for (const crop of CROP_ORDER) {
     const def = CROPS[crop];
     const locked = state.level < def.level;
@@ -587,7 +554,6 @@ export class Hud {
   private upgradeKey = '';
   private readyUpgrades: Building[] = [];
   private xpFill = $('#xp-fill');
-  private xpText = $('#xp-text');
   private ui = $('#ui');
   private quest = $('#quest');
   private perf = $('#perf');
@@ -606,8 +572,18 @@ export class Hud {
   private panel = $('#panel');
   private palette = $('#palette');
   private tabs = $('#tabs');
+  private cardsWrap = $('#cards-wrap');
   private cards = $('#cards');
+  private cardsPager = $('#cards-pager');
+  private pagerPrev = $('#cards-row [data-page="prev"]') as HTMLButtonElement;
+  private pagerNext = $('#cards-row [data-page="next"]') as HTMLButtonElement;
   private paletteCards: { el: HTMLElement; cost: number; wood: number; stone: number; planks: number }[] = [];
+  private palettePage = 0;
+  private palettePerPage = 0;
+  private palettePageScope = '';
+  private paletteSelectedKey = '';
+  private palettePagerKey = '';
+  private cardsWrapWidth = 0;
   private lastPaletteCoins = -1;
   private lastPaletteWood = -1;
   private lastPaletteStone = -1;
@@ -634,9 +610,6 @@ export class Hud {
   private removeArmed = 0;
   private removeKind?: BuildingKind;
   private upgradeNoteKey = '';
-  /** The perk waiting for a second tap to be bought, and until when. */
-  private perkArmed: PerkKind | null = null;
-  private perkArmedUntil = 0;
   private lastCoins = 0;
   private state: GameState | null = null;
   private stressOn = false;
@@ -658,7 +631,7 @@ export class Hud {
    * only a press that starts on the panel may press its buttons.
    */
   private panelPressed = false;
-  /** The same for the shade around a sheet, which closes it: a sheet opened by a tap on the map must not close at once. */
+  /** A map tap can open a sheet under the finger before WebKit sends its click. */
   private sheetPressed = false;
   private buttonPointer: number | null = null;
 
@@ -723,6 +696,39 @@ export class Hud {
       handlers.click();
       hint.classList.toggle('open');
     });
+
+    this.pagerPrev.addEventListener('click', () => {
+      handlers.click();
+      this.setPalettePage(this.palettePage - 1);
+    });
+    this.pagerNext.addEventListener('click', () => {
+      handlers.click();
+      this.setPalettePage(this.palettePage + 1);
+    });
+    this.cardsPager.addEventListener('click', (e) => {
+      const dot = (e.target as Element).closest<HTMLElement>('[data-page-index]');
+      if (!dot) return;
+      handlers.click();
+      this.setPalettePage(Number(dot.dataset.pageIndex));
+    });
+    // The goal guide dispatches this when its target card is on another page.
+    this.cards.addEventListener('reveal-card', (e) => {
+      const card = (e as CustomEvent<Element>).detail;
+      const idx = this.paletteCards.findIndex((c) => c.el === card);
+      if (idx >= 0 && this.palettePerPage > 0) this.setPalettePage(Math.floor(idx / this.palettePerPage));
+    });
+    if (typeof ResizeObserver !== 'undefined') {
+      new ResizeObserver((entries) => {
+        const w = Math.floor(entries[0]?.contentRect.width ?? 0);
+        if (w <= 0 || w === this.cardsWrapWidth) return;
+        this.cardsWrapWidth = w;
+        if (!this.palette.hidden && this.paletteCards.length > 0) {
+          const active = this.cards.querySelector<HTMLElement>('.card.active');
+          this.layoutCardsPage(!!active && !active.hidden);
+          this.reclampHint();
+        }
+      }).observe(this.cardsWrap);
+    }
 
     this.cards.addEventListener('click', (e) => {
       const card = (e.target as Element).closest<HTMLElement>('.card');
@@ -802,16 +808,22 @@ export class Hud {
     });
     this.sky.addEventListener('click', () => {
       handlers.click();
-      if (this.state) this.toast(skyLines(this.state), 'info');
+      if (!this.state) return;
+      const { xp, level } = this.state;
+      const next = level >= MAX_LEVEL ? 'Top level' : `${Math.max(0, Math.ceil(xpForLevel(level + 1) - xp))} XP to level ${level + 1}`;
+      this.toast(`Level ${level}, ${xp} XP. ${next}. ${skyLines(this.state)}`, 'info');
     });
     $('#btn-settings').addEventListener('click', () => {
       handlers.click();
       this.showSettings();
     });
+    new ResizeObserver(() => fitSheet(this.sheetCard)).observe(this.sheet);
     this.sheet.addEventListener('pointerdown', () => {
       this.sheetPressed = true;
     });
-    this.sheet.addEventListener('click', (e) => this.onSheetClick(e));
+    this.sheet.addEventListener('click', (e) => {
+      if (this.sheetPressed || e.detail === 0) this.onSheetClick(e);
+    });
     this.sheet.addEventListener('change', (e) => {
       const select = e.target as HTMLSelectElement;
       if (select.matches('[data-role="speed"]')) {
@@ -893,7 +905,6 @@ export class Hud {
     const fill = to > from ? Math.min(1, (state.xp - from) / (to - from)) : 1;
     const width = `${Math.round(fill * 100)}%`;
     if (this.xpFill.style.width !== width) this.xpFill.style.width = width;
-    setText(this.xpText, to > from ? `${Math.max(0, Math.ceil(to - state.xp))} XP to level ${state.level + 1}` : 'Top level');
     // Words under the top-bar numbers while the player is new to them.
     const newbie = state.level < 3;
     if (this.ui.classList.contains('newbie') !== newbie) this.ui.classList.toggle('newbie', newbie);
@@ -967,14 +978,14 @@ export class Hud {
       setText(label, active ? 'Done' : button.dataset.lbl);
     }
     this.paletteKey = '';
+    this.paletteSelectedKey = '';
     if (this.state) this.refreshPalette(this.state);
   }
 
   /**
    * The tabs of the build menu: an icon over a short name, greyed with what
-   * opens it while a tab has nothing to build yet. Rewritten only when one of
-   * them changes, so the row keeps where it was scrolled; the chosen tab is
-   * always scrolled into sight.
+   * opens it while a tab has nothing to build yet. Every tab fits in one row
+   * with no scrolling.
    */
   private refreshTabs(state: GameState, show: boolean): void {
     const key = show ? `${this.category}|${state.level}|${state.era}|${this.ownedBits}` : '';
@@ -994,7 +1005,6 @@ export class Hud {
         + `${lock ? `<span class="lock" aria-hidden="true">${tabLockBadge(lock)}</span>` : ''}</button>`;
     }
     this.tabs.innerHTML = withIcons(html);
-    this.tabs.querySelector('.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 
   private refreshPalette(state: GameState): void {
@@ -1003,7 +1013,7 @@ export class Hud {
     this.markOpen();
     if (tool.type === 'none') return;
 
-    // The stage's size too: how much of a description fits depends on it.
+    // The stage's size too: how many cards fit per page and how much description fits depend on it.
     const key = `${tool.type}|${tool.type === 'build' ? `${this.category}|${tool.kind}|${this.ownedBits}` : tool.type === 'seed' ? tool.crop : ''}|${state.level}|${state.era}|${seasonAt(state)}|${stage.width}x${stage.height}`;
     const rebuilt = key !== this.paletteKey;
     if (rebuilt) {
@@ -1025,8 +1035,9 @@ export class Hud {
             ? `<span class="glyph">${def.emoji}</span>`
             : `<img src="${this.baseUrl}thumbs/${kind}.png" alt="" draggable="false">`;
           const family = this.familyCss(familyOf(kind));
-          html += `<button class="card${kind === tool.kind ? ' active' : ''}${locked ? ' locked' : ''}${family ? ' family' : ''}" data-kind="${kind}" data-level="${def.level}" data-cost="${def.cost}"${eraLocked ? ` data-era="${def.era}"` : ''}${family ? ` style="--family:${family}"` : ''}>`
-            + `${picture}${def.name}<span class="cost">🪙 ${def.cost}</span>${matsHtml}${locked ? `<span class="lock">${lock}</span>` : ''}</button>`;
+          const longName = def.name.length > 14 ? ' long' : '';
+          html += `<button class="card${kind === tool.kind ? ' active' : ''}${locked ? ' locked' : ''}${family ? ' family' : ''}${longName}" data-kind="${kind}" data-level="${def.level}" data-cost="${def.cost}"${eraLocked ? ` data-era="${def.era}"` : ''}${family ? ` style="--family:${family}"` : ''}>`
+            + `${picture}<span class="name">${def.name}</span><span class="cost">🪙 ${def.cost}</span>${matsHtml}${locked ? `<span class="lock">${lock}</span>` : ''}</button>`;
         }
       } else if (tool.type === 'seed') {
         const season = seasonAt(state);
@@ -1035,14 +1046,15 @@ export class Hud {
           const locked = state.level < def.level;
           const tag = locked ? null : cropTag(crop, season);
           html += `<button class="card${crop === tool.crop ? ' active' : ''}${locked ? ' locked' : ''}" data-crop="${crop}" data-level="${def.level}" data-cost="${def.cost}"${tag ? ` data-season="${tag.cls}"` : ''}>`
-            + `<img src="${cropThumb(this.baseUrl, crop)}" alt="" draggable="false">${def.name}`
+            + `<img src="${cropThumb(this.baseUrl, crop)}" alt="" draggable="false"><span class="name">${def.name}</span>`
             + `<span class="cost">🪙 ${def.cost} · ${formatTime(def.growTime)}</span>${locked ? `<span class="lock">🔒 Lv ${def.level}</span>` : ''}`
             + `${tag ? `<span class="tag ${tag.cls}">${tag.text}</span>` : ''}</button>`;
         }
       }
       this.cards.innerHTML = withIcons(html);
-      this.cards.hidden = html === '';
-      this.cards.querySelector('.card.active')?.scrollIntoView({ block: 'nearest', inline: 'center' });
+      const hasCards = html !== '';
+      this.cards.hidden = !hasCards;
+      this.cardsWrap.hidden = !hasCards;
       this.paletteCards = [...this.cards.querySelectorAll<HTMLElement>('.card')].map((el) => {
         const def = el.dataset.kind ? BUILDINGS[el.dataset.kind as BuildingKind] : null;
         return {
@@ -1053,6 +1065,14 @@ export class Hud {
           planks: def?.planks ?? 0,
         };
       });
+      const scope = tool.type === 'build' ? `build:${this.category}` : tool.type;
+      const selectedKey = tool.type === 'build' ? `build:${tool.kind}` : tool.type === 'seed' ? `seed:${tool.crop}` : tool.type;
+      const followSelection = scope !== this.palettePageScope || selectedKey !== this.paletteSelectedKey;
+      this.palettePageScope = scope;
+      this.paletteSelectedKey = selectedKey;
+      this.palettePagerKey = '';
+      if (hasCards) this.layoutCardsPage(followSelection);
+      else this.cardsWrap.classList.remove('paged');
       this.lastPaletteCoins = -1;
       this.lastPaletteWood = -1;
       this.lastPaletteStone = -1;
@@ -1117,21 +1137,112 @@ export class Hud {
   }
 
   /**
+   * Fits all cards on one row when they fit; otherwise splits them into
+   * tap-through pages with prev/next arrows and a page indicator, zero scroll.
+   */
+  private layoutCardsPage(followSelection: boolean): void {
+    const total = this.paletteCards.length;
+    if (total === 0) return;
+    const phone = stage.height <= 540;
+    const style = getComputedStyle(this.cardsWrap);
+    const padX = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
+    const measured = this.cardsWrap.clientWidth - padX;
+    const avail = measured > 0 ? measured : (this.cardsWrapWidth > 0 ? this.cardsWrapWidth : (phone ? 380 : 600));
+    const minCardW = phone ? 92 : 90;
+    const gap = phone ? 5 : 8;
+    const arrowsReserve = phone ? 62 : 76;
+    const fitsOneRow = total * minCardW + Math.max(0, total - 1) * gap <= avail;
+    const perPage = fitsOneRow
+      ? total
+      : Math.max(1, Math.floor((avail - arrowsReserve + gap) / (minCardW + gap)));
+    const pageCount = Math.ceil(total / perPage);
+    this.palettePerPage = perPage;
+
+    if (followSelection) {
+      const activeIdx = this.paletteCards.findIndex((c) => c.el.classList.contains('active'));
+      this.palettePage = activeIdx >= 0 ? Math.floor(activeIdx / perPage) : 0;
+    } else if (this.palettePage >= pageCount) {
+      this.palettePage = Math.max(0, pageCount - 1);
+    }
+
+    this.cards.style.setProperty('--cols', String(perPage));
+    this.cardsWrap.classList.toggle('paged', pageCount > 1);
+    this.applyPalettePage(pageCount);
+  }
+
+  private setPalettePage(page: number): void {
+    const total = this.paletteCards.length;
+    if (total === 0 || this.palettePerPage <= 0) return;
+    const pageCount = Math.ceil(total / this.palettePerPage);
+    const clamped = Math.max(0, Math.min(pageCount - 1, page));
+    if (clamped === this.palettePage) return;
+    this.palettePage = clamped;
+    this.applyPalettePage(pageCount);
+  }
+
+  private applyPalettePage(pageCount: number): void {
+    const paged = pageCount > 1;
+    const start = this.palettePage * this.palettePerPage;
+    const end = start + this.palettePerPage;
+    for (let i = 0; i < this.paletteCards.length; i++) {
+      const hide = i < start || i >= end;
+      const el = this.paletteCards[i]!.el;
+      if (el.hidden !== hide) el.hidden = hide;
+    }
+    this.pagerPrev.hidden = !paged;
+    this.pagerNext.hidden = !paged;
+    this.cardsPager.hidden = !paged;
+    if (!paged) {
+      this.palettePagerKey = '';
+      return;
+    }
+    this.pagerPrev.disabled = this.palettePage <= 0;
+    this.pagerNext.disabled = this.palettePage >= pageCount - 1;
+    const pagerKey = `${this.palettePage}/${pageCount}`;
+    if (pagerKey === this.palettePagerKey) return;
+    this.palettePagerKey = pagerKey;
+    let dots = '';
+    for (let i = 0; i < pageCount; i++) {
+      dots += `<button class="pager-dot${i === this.palettePage ? ' active' : ''}" data-page-index="${i}" aria-label="Page ${i + 1} of ${pageCount}" aria-current="${i === this.palettePage ? 'page' : 'false'}"></button>`;
+    }
+    this.cardsPager.innerHTML = `<span class="pager-dots">${dots}</span><span class="pager-count">${this.palettePage + 1}/${pageCount}</span>`;
+  }
+
+  private reclampHint(): void {
+    const hintEl = this.palette.querySelector<HTMLElement>('.hint');
+    if (!hintEl) return;
+    const wasOpen = hintEl.classList.contains('open');
+    hintEl.classList.remove('more', 'open');
+    this.clampHint(hintEl);
+    if (wasOpen && hintEl.classList.contains('more')) hintEl.classList.add('open');
+  }
+
+  /**
    * On a low sheet the description beside the cards has only the cards' height:
    * what does not fit is cut at the last whole line with an ellipsis, and the
    * description is marked to open in full when tapped. Measured only when the
    * menu's contents or the stage's size change, never per frame.
    */
   private clampHint(hint: HTMLElement): void {
-    if (hint.scrollHeight <= hint.clientHeight + 1) return;
     const desc = hint.querySelector<HTMLElement>('.desc');
+    if (desc) desc.style.removeProperty('--lines');
     const how = hint.querySelector<HTMLElement>('b');
     if (!desc || !how) return;
     const style = getComputedStyle(hint);
-    const room = hint.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom) - how.offsetHeight;
+    const padBottom = parseFloat(style.paddingBottom) || 0;
+    const overflows = hint.scrollHeight > hint.clientHeight + 1
+      || desc.offsetTop - hint.offsetTop + desc.offsetHeight > hint.clientHeight - padBottom + 0.5;
+    if (!overflows) return;
+    const room = hint.clientHeight - (parseFloat(style.paddingTop) || 0) - padBottom - how.offsetHeight;
     const line = parseFloat(getComputedStyle(desc).lineHeight) || 14;
-    desc.style.setProperty('--lines', String(Math.max(1, Math.floor(room / line))));
+    let lines = Math.max(1, Math.floor(room / line));
+    desc.style.setProperty('--lines', String(lines));
     hint.classList.add('more');
+    // Inline village artwork icons can make a line slightly taller than plain text.
+    while (lines > 1 && desc.offsetTop - hint.offsetTop + desc.offsetHeight > hint.clientHeight - padBottom + 0.5) {
+      lines--;
+      desc.style.setProperty('--lines', String(lines));
+    }
   }
 
   /** Marks while a menu or a building's details are open along the bottom: on a short screen the goal keeps to one line then. */
@@ -1143,12 +1254,12 @@ export class Hud {
   // ---- Selected building panel ------------------------------------------------
 
   select(building: Building | null): void {
+    if (building) this.toasts.querySelectorAll('.toast.info').forEach(el => el.remove());
     this.selected = building;
     this.plot = null;
     this.panelKey = '';
     this.panelPressed = false;
     this.removeArmed = 0;
-    this.perkArmed = null;
     if (this.state) this.refreshPanel(this.state);
   }
 
@@ -1215,19 +1326,12 @@ export class Hud {
     const moment = momentAt(state);
     const pace = b.crop && stage !== 3 ? cropPaceNote(b.crop.kind, moment)
       : def.produce && !ready && !waiting ? producePaceNote(def.produce.good, moment) : '';
-    // A building with perks lists them beside its details on a phone.
-    const perky = perksFor(b.kind).length > 0;
-    if (perky !== this.panel.classList.contains('perky')) this.panel.classList.toggle('perky', perky);
     // The town hall's list of needs is rebuilt only when one is met or lost.
     const needs = !site && isKind(b.kind, 'townhall') ? eraNeeds(state, state.era + 1) : null;
     const met = needs ? `${state.era}:${needs.map((n) => (n.met ? 1 : 0)).join('')}` : '';
     const siteKey = site ? `${site.kind}:${site.startedAt}` : '';
-    const perkArmed = this.perkArmedUntil > performance.now() ? this.perkArmed : null;
-    // The perks: which are owned or switched, which the purse allows, whether the hands are held up.
     const perks = perksFor(b.kind);
-    const perkKey = perks.length
-      ? `${state.perkRev}|${b.stuck}|${perkArmed}|${perks.map((p) => perkError(state, p)?.[0] ?? 'y').join('')}|${state.era}`
-      : '';
+    const perkKey = perks.length ? `${state.perkRev}|${b.stuck}|${state.era}` : '';
     const key = `${b.id}|${b.kind}|${siteKey}|${b.crop?.kind ?? ''}|${stage === 3 ? 'ripe' : stage ? 'growing' : ''}|${state.level}|${armed}|${state.harvestBonus}|${upgrade}|${ready}|${waiting}|${waitHave}|${met}|${pace}|${b.kind === 'field' && !b.crop ? seasonAt(state) : ''}|${perkKey}`;
 
     if (key !== this.panelKey) {
@@ -1236,7 +1340,6 @@ export class Hud {
       this.panel.classList.toggle('site', !!site);
       let body = '';
       let actions = '';
-      let side = '';
       let title = b.kind === 'field' && b.crop ? `${CROPS[b.crop.kind].name} field` : def.name;
       if (site) {
         const target = BUILDINGS[site.kind];
@@ -1271,6 +1374,8 @@ export class Hud {
         const keeps = b.assign && perkOn(state, b, 'replant') ? CROPS[b.assign] : null;
         if (!b.crop && keeps) {
           body = `${irrNote}<p>${keeps.emoji} Sown with ${keeps.name.toLowerCase()} again as soon as the purse has 🪙 ${keeps.cost}.</p>`;
+        } else if (!b.crop && state.perks.has('replant')) {
+          body = `${irrNote}<p>Pick a crop to plant and grow again after each harvest.</p>`;
         } else if (!b.crop) {
           body = `${irrNote}<p>Nothing planted. Pick a seed:</p>`;
           const season = seasonAt(state);
@@ -1295,12 +1400,13 @@ export class Hud {
         if (p.input) {
           const inp = GOOD_INFO[p.input.good];
           facts.push(`Uses ${p.input.count} ${inp.emoji} ${inp.name.toLowerCase()}`);
+          if (p.input.good === 'wood' && automated(state, b)) facts.push(`Keeps ${BUILDINGS.workshop.wood} wood for building`);
         }
         if (def.jobs) facts.push(`🔨 Work for ${def.jobs}`);
         if (pace) facts.push(pace);
         body = `<p>${def.desc}</p><div class="facts">${facts.map((f) => `<span class="fact">${f}</span>`).join('')}</div>`;
         if (ready) {
-          body += `<p>${p.emoji} ${p.name} ready to collect.</p>`;
+          if (!b.stuck) body += `<p>${p.emoji} ${p.name} ready to collect.</p>`;
           actions = `<button class="btn" data-act="collect">Collect ${payLine(p)}</button>`;
         } else if (waiting && p.input) {
           const input = GOOD_INFO[p.input.good];
@@ -1324,14 +1430,13 @@ export class Hud {
         if (def.beauty) facts.push(`🌳 Comfort +${def.beauty} within ${def.beautyRadius} tiles`);
         if (def.storage) facts.push(`🍞 +${def.storage} storage`);
         if (def.goodsStorage) facts.push(`📦 +${def.goodsStorage} per good`);
-        body = `<p>${def.desc}</p>${facts.length ? `<div class="facts">${facts.map((f) => `<span class="fact">${f}</span>`).join('')}</div>` : ''}`
-          + eraSection(state);
+        body = `<div class="facts">${facts.map(f => `<span class="fact">${f}</span>`).join('')}</div>` + eraSection(state);
         if (def.upgradeTo) {
           const next = ERAS[state.era + 1];
           actions = upgradeButton(state, b, next ? `${next.emoji} Become a ${next.name}` : `⬆️ ${BUILDINGS[def.upgradeTo].name}`);
         }
         actions += '<button class="btn plain" data-act="orders">📋 Orders</button>';
-        actions += '<button class="btn plain" data-act="perks">⚙️ Perks</button>';
+        actions += '<button class="btn plain" data-act="perks">⚙️ Automation</button>';
       } else {
         const facts: string[] = [];
         if (def.jobs) facts.push(`🔨 Work for ${def.jobs}`);
@@ -1359,9 +1464,12 @@ export class Hud {
         if (b.stuck && (b.crop || def.produce)) {
           const good = b.crop?.kind ?? def.produce!.good;
           body = `<p class="stuck">📦 Make room for ${GOOD_INFO[good].name.toLowerCase()} or collect by hand.</p>${body}`;
-          actions = `<button class="btn plain" data-act="storehouse">📦 Sell goods</button>${actions}`;
+          actions = `<button class="btn plain" data-act="storehouse">📦 Goods</button>${actions}`;
         }
-        side = perkChips(state, b, perkArmed);
+        if (state.perks.has('cart')) {
+          const on = perkOn(state, b, 'cart');
+          actions += `<button class="btn plain" data-act="perk-switch" data-perk="cart" aria-pressed="${on}">🛒 Sell excess: ${on ? 'On' : 'Off'}</button>`;
+        }
       }
       if (!site && def.removable !== false) {
         const refund = refundOf(state, b);
@@ -1369,7 +1477,7 @@ export class Hud {
           ? `<button class="btn danger" data-act="remove-confirm">Tap again to clear</button>`
           : `<button class="btn plain" data-act="remove">🧹 Clear${refund ? `<span class="more"> (+${refund} 🪙)</span>` : ''}</button>`;
       }
-      if (automated(state, b)) title += ' <small class="auto-tag">⚙️ Looked after</small>';
+      if (automated(state, b)) title += ' <small class="auto-tag">⚙️ Auto</small>';
       // The colour of its roof, named: what the building is for.
       const family = familyOf(b.kind);
       // The town hall is its own family: its name already says so.
@@ -1377,9 +1485,7 @@ export class Hud {
       // Drawn after the name by the stylesheet, so the heading's text stays the building's name.
       const tag = css ? ` data-family="${familyName(family!)}" style="--family:${css}"` : '';
       const main = `<h2${tag}>${title}</h2>${body}<div class="actions">${actions}</div>`;
-      // With perks, the details and the perks are two columns (side by side on a phone).
-      this.panel.innerHTML = withIcons(`<button class="close" data-act="close" aria-label="Close">✕</button>`
-        + (side ? `<div class="main">${main}</div>${side}` : main));
+      this.panel.innerHTML = withIcons(`<button class="close" data-act="close" aria-label="Close">✕</button>${main}`);
     }
 
     // Values that change every moment are written into the existing elements,
@@ -1480,16 +1586,6 @@ export class Hud {
         this.handlers.switchPerk(b.id, perk, !perkOn(this.state!, b, perk));
         break;
       }
-      case 'perk-buy':
-        // Bought for the whole family: a second tap confirms.
-        this.perkArmed = target.dataset.perk as PerkKind;
-        this.perkArmedUntil = performance.now() + 3000;
-        this.panelKey = '';
-        break;
-      case 'perk-confirm':
-        this.perkArmed = null;
-        this.handlers.buyPerk(target.dataset.perk as PerkKind);
-        break;
       case 'assign': {
         const crop = (target.dataset.crop || null) as CropKind | null;
         this.handlers.assign(b.id, crop);
@@ -1641,10 +1737,12 @@ export class Hud {
     this.sheetToken++;
     this.pendingRestore = null;
     this.openSheetKind = kind;
-    setHtml(this.sheetCard, html);
-    this.sheetCard.scrollTop = 0;
     if (this.sheet.hidden) this.sheetPressed = false;
     this.sheet.hidden = false;
+    this.sheetCard.dataset.page = '0';
+    this.sheetCard.dataset.kind = kind;
+    lastText.delete(this.sheetCard);
+    setHtml(this.sheetCard, html);
   }
 
   /** Forgets what the player last picked. Call when a fresh village starts. */
@@ -1652,6 +1750,10 @@ export class Hud {
     this.category = 'homes';
     this.lastKind = {};
     this.lastCrop = 'wheat';
+    this.palettePage = 0;
+    this.palettePageScope = '';
+    this.paletteSelectedKey = '';
+    this.palettePagerKey = '';
     this.stressOn = false;
     this.lastCoins = 0;
   }
@@ -1702,11 +1804,12 @@ export class Hud {
   }
 
   refreshCloud(): void {
-    if (this.sheetKind !== 'settings') return;
+    if (this.sheetKind !== 'settings' || this.settingsTab !== 'Cloud') return;
     const section = this.sheetCard.querySelector<HTMLElement>('.cloud');
     if (section) setHtml(section, this.cloudHtml());
     else if (this.cloud) setHtml(this.sheetCard, this.settingsHtml());
     this.showGoogle();
+    fitSheet(this.sheetCard);
   }
 
   cloudChoice(local: SaveData, remote?: SaveData): void {
@@ -1730,14 +1833,19 @@ export class Hud {
       + '<div class="sheet-actions"><button class="btn plain" data-act="settings-back">Back</button></div>', 'cloud');
   }
 
+  private settingsTab = 'Play';
+
   private settingsHtml(): string {
     const s = this.settings;
     const toggle = (key: keyof Settings, title: string, note: string): string =>
       `<div class="row"><span>${title}<small>${note}</small></span><button class="switch${s[key] ? ' on' : ''}" data-act="toggle" data-key="${key}" aria-label="${title}"></button></div>`;
     const speed = this.state?.speed ?? 1;
     const sharp: [Sharpness, string][] = [['full', 'Full'], ['balanced', 'Balanced'], ['saver', 'Saver']];
-    return `<button class="close" data-act="close" aria-label="Close">✕</button><h2>Settings</h2>`
-      + (this.cloud ? '<section class="cloud">' + this.cloudHtml() + '</section>' : '')
+    const tabs = ['Play', 'Village', ...(this.cloud ? ['Cloud'] : []), 'More'];
+    const head = '<button class="close" data-act="close" aria-label="Close">✕</button><h2>Settings</h2>'
+      + '<div class="settings-tabs">' + tabs.map(tab => `<button data-settings="${tab}" aria-pressed="${tab === this.settingsTab}">${tab}</button>`).join('') + '</div>';
+    if (this.settingsTab === 'Cloud' && this.cloud) return head + '<section class="cloud">' + this.cloudHtml() + '</section>';
+    if (this.settingsTab === 'Play') return head + '<div class="play-options">'
       + `<label class="row"><span>Game speed<small>Saved with your village, including time away</small></span>`
       + `<select class="btn plain small" data-role="speed" aria-label="Game speed">${Array.from({ length: MAX_SPEED }, (_, i) =>
         `<option value="${i + 1}"${speed === i + 1 ? ' selected' : ''}>${i + 1}×</option>`).join('')}</select></label>`
@@ -1748,14 +1856,17 @@ export class Hud {
       + toggle('roofColors', 'Colour-coded roofs', 'A roof\'s colour shows what the building is for. Reloads the game')
       + `<div class="row"><span>Sharpness<small>Lower saves battery</small></span><div class="segments">${sharp.map(([value, label]) =>
         `<button data-act="sharp" data-value="${value}" class="${s.sharpness === value ? 'active' : ''}">${label}</button>`).join('')}</div></div>`
+      + '</div>';
+    if (this.settingsTab === 'More') return head
       + toggle('perf', 'Frame-rate meter', 'Shows frames per second on screen')
       + `<div class="row"><span>Crowd test<small>Adds 500 wandering villagers to test speed</small></span><button class="switch${this.stressOn ? ' on' : ''}" data-act="stress" aria-label="Crowd test"></button></div>`
-      + `<div class="row"><span>Frame-rate test page<small>Measures what this phone really gives a web game</small></span><a class="link" href="${this.baseUrl}probe.html">Open</a></div>`
-      + `<div class="row"><span>What's new<small>Changes in the latest updates</small></span><button class="btn plain" data-act="whatsnew">Read</button></div>`
-      + `<div class="row"><span>Back up village<small>Save a code you can keep in Notes or a message</small></span><button class="btn plain" data-act="backup">Back up</button></div>`
-      + `<div class="row"><span>Restore village<small>Load a village from a backup code</small></span><button class="btn plain" data-act="restore">Restore</button></div>`
-      + `<div class="row safety-row"><span>Is my village safe?<small data-dyn="safety">${escapeHtml(safetyLine(this.storagePersisted, isStandalone()))}</small></span></div>`
-      + `<div class="row"><span>Start over<small>Erases this village for good</small></span><button class="btn danger" data-act="reset">Erase</button></div>`;
+      + `<div class="row"><span>Frame-rate test page<small>Measures what this phone really gives a web game</small></span><a class="link" href="${this.baseUrl}probe.html">Open</a></div>`;
+    return head + '<div class="village-actions">'
+      + '<button class="btn plain" data-act="whatsnew">📖 What’s new</button>'
+      + '<button class="btn plain" data-act="backup">📦 Back up village</button>'
+      + '<button class="btn plain" data-act="restore">🏡 Restore from code</button>'
+      + '<button class="btn danger" data-act="reset">Start over</button></div>'
+      + `<div class="row safety-row"><span>Is my village safe?<small data-dyn="safety">${escapeHtml(safetyLine(this.storagePersisted, isStandalone()))}</small></span></div>`;
   }
 
   /** What changed in the latest updates. `fromSettings` adds a way back to Settings. */
@@ -1770,6 +1881,7 @@ export class Hud {
   }
 
   showSettings(): void {
+    if (this.sheet.hidden) this.settingsTab = 'Play';
     // A previously rendered Google button may carry an expired sign-in challenge.
     if (this.cloud && !this.cloud.connected) lastText.delete(this.sheetCard);
     this.openSheet(this.settingsHtml(), 'settings');
@@ -1909,37 +2021,18 @@ export class Hud {
       + `<div class="sheet-actions"><button class="btn plain" data-act="show-storehouse">📦 Storehouse</button></div>`;
   }
 
-  /**
-   * Every family of buildings and its perks: what each does, and whether the
-   * village has it, can buy it now, or must wait for an era.
-   */
   private perksHtml(state: GameState): string {
-    const counts: Record<PerkFamily, number> = { fields: 0, pens: 0, works: 0 };
-    for (const b of state.producers) {
-      const family = perkFamily(b.kind);
-      if (family && b.id >= state.wildBelow) counts[family]++;
-    }
-    const row = (perk: PerkKind): string => {
-      const def = PERKS[perk];
-      const error = perkError(state, perk);
-      const status = error === 'owned' ? '<span class="perk-owned">✓ Yours</span>'
-        : error === 'era' ? `<span class="perk-lock">🔒 ${ERAS[def.era]!.emoji} ${ERAS[def.era]!.name}</span>`
-          : `<button class="btn small" data-act="perk-buy" data-perk="${perk}"${error ? ' disabled' : ''}>${perkPrice(perk)}</button>`;
-      return `<div class="row perk-row${error === 'owned' ? ' owned' : ''}"><span>${def.emoji} ${def.name}<small>${def.desc}</small></span>${status}</div>`;
-    };
-    const families = (Object.keys(PERK_FAMILY_INFO) as PerkFamily[]).map((family) => {
-      const info = PERK_FAMILY_INFO[family];
-      const own = perksOfFamily(family).filter((p) => PERKS[p].families.length === 1);
-      return `<h3>${info.emoji} ${info.name} <small>(${counts[family]})</small></h3><p class="perk-family">${info.desc}</p>${own.map(row).join('')}`;
+    const milestones = ERAS.slice(1).map((era, i) => {
+      const names = PERK_ORDER.filter(p => p !== 'cart' && PERKS[p].era === i + 1).map(p => PERKS[p].name);
+      return `<div class="row perk-row${state.era > i ? ' owned' : ''}"><span>${era.emoji} ${era.name}<small>${names.join(' · ')}</small></span>`
+        + (state.era > i ? '<span class="perk-owned">Active</span>' : '<span class="perk-lock">🔒</span>') + '</div>';
     }).join('');
-    const shared = PERK_ORDER.filter((p) => PERKS[p].families.length > 1);
-    return `<button class="close" data-act="close" aria-label="Close">✕</button>`
-      + `<h2>⚙️ Perks</h2>`
-      + `<p>A perk is bought once for every building of its family, now and later; switch it off for one in its details. `
-      + `The hands keep working while you are away. They come a while after something is ready (${Math.round(AUTO_DELAY * 100)}% of its time), `
-      + `earn ${Math.round(AUTO_XP * 100)}% of the experience, and leave ${Math.round(AUTO_ROOM * 100)}% of each good’s space for your own taps.</p>`
-      + families
-      + `<h3>🏘️ Everything above</h3><p class="perk-family">The market cart sells for ${Math.round(CART_PRICE * 100)}% of the price.</p>${shared.map(row).join('')}`;
+    const cart = perkError(state, 'cart');
+    return '<button class="close" data-act="close" aria-label="Close">✕</button><h2>⚙️ Automation</h2>'
+      + '<p>Upgrade your Town Hall and villagers will take care of these jobs, even while you’re away.</p>'
+      + milestones
+      + `<div class="row"><span>🛒 Market cart<small>Optional at City. Sells new excess for ${Math.round(CART_PRICE * 100)}% of its price.</small></span>`
+      + (cart === 'owned' ? '<span class="perk-owned">Owned</span>' : `<button class="btn small" data-act="perk-buy" data-perk="cart"${cart ? ' disabled' : ''}>${perkPrice('cart')}</button>`) + '</div>';
   }
 
   showPerks(): void {
@@ -1956,17 +2049,25 @@ export class Hud {
 
   // ---- Trading sheets -------------------------------------------------------------
 
+  private selectedGood: GoodKind | null = null;
+
   private storehouseHtml(state: GameState): string {
-    const rows = GOODS.filter((g) => state.goods[g.kind] > 0).map((g) => {
-      const n = state.goods[g.kind];
-      return `<div class="row good-row"><span>${g.emoji} ${g.name} <b class="count">${n}/${state.goodsCapacity}</b><small>🪙 ${g.price} each</small></span>`
-        + `<span class="good-actions"><button class="btn plain" data-act="sell" data-good="${g.kind}" data-count="1">Sell 1</button>`
-        + `<button class="btn" data-act="sell" data-good="${g.kind}" data-count="${n}">Sell all · 🪙 ${number(n * g.price)}</button></span></div>`;
+    const capacity = state.goodsCapacity;
+    const slots = GOODS.map(g => {
+      const count = state.goods[g.kind];
+      return `<button data-act="inspect" data-good="${g.kind}" aria-label="${g.name} ${count} of ${capacity}" aria-pressed="${this.selectedGood === g.kind}"`
+        + ` class="slot${count === 0 ? ' empty' : count >= capacity ? ' full' : ''}">${g.emoji}<b>${compact(count)}</b></button>`;
     }).join('');
-    return `<button class="close" data-act="close" aria-label="Close">✕</button>`
-      + `<h2>📦 Storehouse</h2>`
-      + `<p>Each good has room for ${state.goodsCapacity}. The hands leave ${autoRoom(state)} spaces per good for manual collection. Surplus from manual collection is sold.</p>`
-      + (rows || '<p class="empty-note">Empty. Harvest a field, collect from a workplace, or clear wild trees and rocks.</p>')
+    const g = this.selectedGood && GOOD_INFO[this.selectedGood];
+    const n = g ? state.goods[g.kind] : 0;
+    const details = g ? `<strong>${g.emoji} ${g.name} · ${n}/${capacity}</strong>` + (n
+      ? `<button class="btn small plain" data-act="sell" data-good="${g.kind}" data-count="1">Sell 1 · 🪙 ${g.price}</button>`
+        + `<button class="btn small" data-act="sell" data-good="${g.kind}" data-count="${n}">Sell all · 🪙 ${number(n * g.price)}</button>`
+      : '<small>None in store</small>')
+      : `<span>Tap an item to sell. Workers leave ${autoRoom(state)} spaces per item for you.</span>`;
+    return '<button class="close" data-act="close" aria-label="Close">✕</button>'
+      + `<h2>📦 Storehouse <small>${capacity} per item</small></h2>`
+      + `<div class="stock">${slots}</div><div class="sale">${details}</div>`
       + `<div class="sheet-actions"><button class="btn plain" data-act="show-orders">📋 Order board</button>`
       + `<button class="btn plain" data-act="show-fishbook">📖 Fish book ${fishKindsCaught(state)}/${FISH_ORDER.length}</button>`
       + (merchantHere(state) ? `<button class="btn plain" data-act="show-merchant">🧳 Merchant</button>` : '')
@@ -1974,6 +2075,7 @@ export class Hud {
   }
 
   showStorehouse(): void {
+    this.selectedGood = null;
     this.boardCalm = performance.now() + 400;
     if (this.state) this.openSheet(this.storehouseHtml(this.state), 'storehouse');
   }
@@ -2037,7 +2139,6 @@ export class Hud {
       : '';
     return `<button class="close" data-act="close" aria-label="Close">✕</button>`
       + `<h2>📋 Order board</h2>`
-      + `<p>Bring what an order asks for and it pays far more than the storehouse. A thrown-away order is replaced after a while.</p>`
       + hallButton(state)
       + `<div class="orders">${cards}</div>`
       + `<div class="sheet-actions"><button class="btn plain" data-act="show-storehouse">📦 Storehouse</button>${merchant}</div>`;
@@ -2119,8 +2220,22 @@ export class Hud {
   private onSheetClick(e: Event): void {
     const el = e.target as Element;
     if (el === this.sheet) {
-      // A click with no press (detail 0) comes from a keyboard or a screen reader.
-      if (this.sheetPressed || (e as MouseEvent).detail === 0) this.closeSheet();
+      this.closeSheet();
+      return;
+    }
+    const turn = el.closest<HTMLElement>('[data-turn]');
+    if (turn) {
+      this.handlers.click();
+      fitSheet(this.sheetCard, Number(this.sheetCard.dataset.page) + Number(turn.dataset.turn));
+      return;
+    }
+    const tab = el.closest<HTMLElement>('[data-settings]');
+    if (tab) {
+      this.handlers.click();
+      this.settingsTab = tab.dataset.settings!;
+      this.openSheet(this.settingsHtml(), 'settings');
+      this.showGoogle();
+      this.refreshStorageStatus();
       return;
     }
     const cloudButton = el.closest<HTMLElement>('[data-cloud]');
@@ -2250,6 +2365,10 @@ export class Hud {
       case 'reset-confirm':
         this.closeSheet();
         this.handlers.reset();
+        return;
+      case 'inspect':
+        this.selectedGood = target.dataset.good as GoodKind;
+        if (this.state) setHtml(this.sheetCard, this.storehouseHtml(this.state));
         return;
       case 'sell':
         if (performance.now() < this.boardCalm) return;

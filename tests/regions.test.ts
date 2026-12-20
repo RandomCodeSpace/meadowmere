@@ -182,7 +182,8 @@ describe('region workplaces', () => {
     expect(bank).not.toBeNull();
     expect(inland).not.toBeNull();
     const dock = placeBuilding(state, 'fishing_dock', bank!.x, bank!.y)!;
-    run(state, BUILDINGS.fishing_dock.produce!.seconds + 1);
+    // Collect at the ready time, before the upgraded town's carters arrive.
+    state.time += BUILDINGS.fishing_dock.produce!.seconds;
     const food = state.food;
     collectProduce(state, dock.id);
     expect(state.goods.fish).toBe(BUILDINGS.fishing_dock.produce!.goods);
