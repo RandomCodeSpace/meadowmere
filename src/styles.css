@@ -1,15 +1,17 @@
 :root {
-  --cream: #fff6e2;
-  --cream-deep: #f3e2c0;
-  --wood: #8a5a2b;
-  --wood-dark: #5b3a1a;
-  --ink: #4a2f17;
-  --ink-soft: #8a6d4f;
-  --green: #5fa53f;
-  --green-dark: #44802c;
-  --gold: #f2b83a;
-  --red: #d9534f;
-  --shadow: 0 3px 0 rgba(74, 47, 23, 0.28), 0 6px 14px rgba(40, 30, 10, 0.18);
+  --cream: #fff8e4;
+  --cream-deep: #f2e5bc;
+  --wood: #407758;
+  --wood-dark: #23462b;
+  --ink: #25452d;
+  --ink-soft: #587053;
+  --green: #4da562;
+  --green-dark: #296942;
+  --gold: #ffbb36;
+  --red: #e95439;
+  --shadow: 0 3px 0 #264a3538, 0 6px 12px #203b2338;
+  --ivory: inset 0 2px 2px #fff, inset 0 -3px 4px #e1b37180, 0 2px 1px #5b552844, 0 4px 7px #233c2738;
+
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-left: env(safe-area-inset-left, 0px);
@@ -102,59 +104,94 @@ body {
   container: stage / size;
 }
 
+/* The tool and status artwork shares a four-by-four atlas. */
+.toy,
+.stat:not(#stat-happy) .ico,
+#level::after,
+#toolbar::after {
+  background-image: url('/icons/hud.webp');
+  background-size: 400% 400%;
+  background-repeat: no-repeat;
+  background-position: var(--x, 0%) var(--y, 0%);
+  color: transparent;
+  font-size: 0;
+}
+
+#stat-coins .ico { --y: 66.667%; }
+#stat-food .ico { --x: 33.333%; --y: 66.667%; }
+#stat-goods .ico { --x: 66.667%; --y: 66.667%; clip-path: inset(0 8% 0 0); }
+#stat-pop .ico { --x: 100%; --y: 66.667%; }
+#stat-happy .ico { --y: 100%; }
+#sky .toy { --x: 33.333%; --y: 100%; }
+#btn-settings .toy { --x: 100%; --y: 33.333%; display: block; width: 66%; height: 66%; }
+#level::after, #toolbar::after { --x: 66.667%; --y: 100%; }
+#toolbar [data-tool="seed"] .ico { --x: 33.333%; }
+#btn-water .ico { --x: 66.667%; }
+#toolbar [data-tool="remove"] .ico { --x: 100%; }
+#btn-bag .ico { --y: 33.333%; }
+#btn-orders { --x: 33.333%; --y: 33.333%; left: calc(var(--safe-left) + 12px); }
+#btn-town { --x: 66.667%; --y: 33.333%; right: calc(var(--safe-right) + 12px); }
+
+#btn-orders,
+#btn-town {
+  position: absolute;
+  bottom: calc(var(--safe-bottom) + 10px);
+  width: clamp(58px, 9cqw, 108px);
+  aspect-ratio: 1;
+  filter: drop-shadow(0 4px 3px #294d334d);
+}
+
+#btn-orders:active,
+#btn-town:active {
+  transform: scale(.94);
+}
+
 /* ---- Top bar ---------------------------------------------------------- */
 
 #top {
   position: absolute;
   top: calc(var(--safe-top) + 8px);
-  left: calc(var(--safe-left) + 8px);
-  right: calc(var(--safe-right) + 8px);
+  left: calc(var(--safe-left) + clamp(280px, 33cqw, 335px));
+  right: calc(var(--safe-right) + 10px);
+  container: resources / inline-size;
   display: flex;
-  gap: 6px;
+  justify-content: flex-end;
+  gap: 10px;
   align-items: center;
   pointer-events: none !important;
 }
 
 .stats {
   display: flex;
-  flex: 1;
-  gap: 3px;
-  min-width: 0;
-  /* The game is always landscape: on a phone the stage is at least 568 px wide, so this is 15 px. */
-  font-size: clamp(12.5px, 3.3cqw, 15px);
+  gap: clamp(4px, 1.25cqw, 16px);
+  font-size: clamp(12px, 2.6cqw, 19px);
 }
 
 .stat {
+  position: relative;
   display: flex;
-  flex: none;
   align-items: center;
   gap: 3px;
-  height: 32px;
-  padding: 0 7px 0 4px;
-  background: var(--cream);
-  border: 2px solid var(--wood);
-  border-radius: 16px;
-  box-shadow: var(--shadow);
-  font-size: inherit;
-  font-weight: 800;
+  height: 1.8em;
+  padding-right: .53em;
+  color: #fffbe9;
+  background: linear-gradient(#436c38e8, #234b2aeb);
+  box-shadow: inset 0 2px 3px #10250c59, 0 2px 3px #15341640;
+  border-radius: 2em;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   pointer-events: auto;
 }
 
 .stat b {
-  font-weight: 800;
-}
-
-/* Stats are 32 px chips but take a 44 px touch. */
-.stat {
-  position: relative;
+  font-weight: 900;
+  text-shadow: 0 1px 2px #183318;
 }
 
 .stat::before {
   content: '';
   position: absolute;
-  inset: -6px -2px;
+  inset: -9px -2px;
 }
 
 /* While the player is new, each number says what it is. */
@@ -172,22 +209,22 @@ body {
   pointer-events: none;
 }
 
-#ui.newbie #progress {
-  top: calc(var(--safe-top) + 62px);
-}
-
 .stat small {
-  font-size: 0.8em;
-  font-weight: 700;
-  color: var(--ink-soft);
+  font-size: .78em;
+  color: #e6f3c9;
 }
 
 .stat .ico {
-  font-size: 1.1em;
+  display: grid;
+  place-items: center;
+  width: clamp(23px, 5.5cqw, 42px);
+  aspect-ratio: 1;
+  margin-left: -2px;
+  filter: drop-shadow(0 2px 2px #2c361d50);
 }
 
 .stat.low b {
-  color: var(--red);
+  color: #ffba93;
 }
 
 .stat.bump {
@@ -205,13 +242,13 @@ body {
 
 .round {
   flex: none;
-  width: 44px;
-  height: 44px;
+  display: grid;
+  place-items: center;
+  width: clamp(44px, 4.5cqw, 60px);
+  aspect-ratio: 1;
   border-radius: 50%;
   background: var(--cream);
-  border: 2px solid var(--wood);
-  box-shadow: var(--shadow);
-  font-size: 16px;
+  box-shadow: var(--ivory);
   pointer-events: auto;
 }
 
@@ -219,29 +256,95 @@ body {
 
 #progress {
   position: absolute;
-  top: calc(var(--safe-top) + 50px);
-  left: calc(var(--safe-left) + 8px);
-  right: calc(var(--safe-right) + 8px);
+  top: calc(var(--safe-top) + 9px);
+  left: calc(var(--safe-left) + 10px);
+  max-width: min(46cqw, 480px);
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 6px;
+  gap: 9px;
+}
+
+#overview {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+#btn-upgrades {
+  position: relative;
+  min-width: 46px;
+  min-height: 46px;
+  padding: 3px 6px;
+  border-radius: 17px;
+  background: var(--cream);
+  box-shadow: var(--ivory);
+  pointer-events: auto;
+  font-size: 11px;
+  font-weight: 900;
+}
+
+#btn-upgrades img {
+  display: block;
+  width: 32px;
+  height: 27px;
+  object-fit: contain;
+  margin: 0 auto;
+}
+
+#btn-upgrades b {
+  position: absolute;
+  right: -6px;
+  top: -4px;
+  padding: 2px 5px;
+  border-radius: 14px;
+  color: white;
+  background: #cc4824;
+  font-size: 12px;
 }
 
 #level {
-  display: flex;
+  position: relative;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  grid-template-rows: 1fr 16px;
   align-items: center;
-  width: min(290px, 60cqw);
+  column-gap: 6px;
+  padding: 4px 14px 7px 4px;
+  border-radius: 36px 28px 29px 33px;
+  background: var(--cream);
+  box-shadow: var(--ivory);
+}
+
+#level::after,
+#toolbar::after {
+  content: '';
+  position: absolute;
+  width: 23px;
+  height: 23px;
+  transform: rotate(25deg);
+  right: 1px;
+  top: -7px;
+  pointer-events: none;
 }
 
 #level .bar {
-  height: 18px;
+  grid-area: 2 / 2;
+  height: 16px;
+  width: clamp(114px, 13cqw, 155px);
+  border: 0;
   border-radius: 9px;
+  background: #617d48;
+  box-shadow: inset 0 2px 2px #162f2440;
+}
+
+#level .bar i {
+  background: linear-gradient(#90de5c, #5ba540);
 }
 
 #xp-text {
   position: absolute;
-  inset: 0 0 0 10px;
+  inset: 0;
   display: grid;
   place-items: center;
   color: #fff;
@@ -252,59 +355,52 @@ body {
   text-shadow: 0 1px 0 var(--wood-dark), 0 0 3px rgba(40, 20, 0, 0.6);
 }
 
-/* The weather and the hour, beside the level bar; a tap tells the forecast. */
 #sky {
   position: relative;
-  flex: none;
+  grid-area: 1 / 2;
   display: flex;
+  gap: 4px;
+  justify-content: center;
   align-items: center;
-  gap: 3px;
-  height: 24px;
-  margin-left: 6px;
-  padding: 0 7px 0 4px;
-  border-radius: 12px;
-  background: var(--cream);
-  border: 2px solid var(--wood);
-  box-shadow: var(--shadow);
-  font-size: 12px;
-  font-weight: 800;
+  font-size: clamp(15px, 2cqw, 22px);
   font-variant-numeric: tabular-nums;
+  font-weight: 900;
   white-space: nowrap;
   pointer-events: auto;
 }
 
-/* A 44 px touch on a 24 px chip. */
 #sky::before {
   content: '';
   position: absolute;
-  inset: -10px -3px;
+  inset: -6px -4px -14px;
 }
 
-#sky .ico,
 #sky .season {
   font-size: 14px;
 }
 
-#sky .season {
-  margin-right: -1px;
-}
-
-#sky.night {
-  background: #dfe4f6;
-}
-
-#level-badge {
-  z-index: 1;
+#sky .ico {
+  width: clamp(23px, 3cqw, 32px);
+  aspect-ratio: 1;
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
-  margin-right: -8px;
-  border-radius: 50%;
-  background: var(--gold);
-  border: 2px solid var(--wood);
+}
+
+#sky.night { color: #334d77; }
+
+#level-badge {
+  grid-area: 1 / 1 / span 2;
+  display: grid;
+  place-items: center;
+  width: clamp(40px, 5.7cqw, 62px);
+  aspect-ratio: 1;
+  border-radius: 42%;
+  color: #fffbde;
+  background: linear-gradient(#6ecd80, #37a25f);
+  text-shadow: 0 2px 2px #24533099;
+  box-shadow: inset 0 2px 4px #c1ffab, inset 0 -3px 3px #217848, 0 2px 3px #48673766;
   font-weight: 900;
-  font-size: 14px;
+  font-size: clamp(21px, 3cqw, 32px);
 }
 
 .bar {
@@ -341,10 +437,9 @@ body {
   text-align: left;
   pointer-events: auto;
   padding: 6px 8px 6px 11px;
-  background: rgba(255, 246, 226, 0.94);
-  border: 2px solid var(--wood);
-  border-radius: 14px;
-  box-shadow: var(--shadow);
+  background: #fff8e4f7;
+  border-radius: 22px;
+  box-shadow: var(--ivory);
   font-weight: 700;
   font-size: 13.5px;
   line-height: 1.25;
@@ -607,49 +702,64 @@ body {
 
 /* The bar itself takes no touch: a finger between two buttons reaches the map. */
 #toolbar {
+  position: relative;
   display: flex;
-  gap: 8px;
+  gap: clamp(6px, .8cqw, 12px);
+  padding: 7px 16px 8px;
+  border-radius: 42px 42px 29px 29px;
+  background: linear-gradient(#a2ec9a, #59c887 75%, #3aa36e);
+  box-shadow: inset 0 3px 4px #ddffb8b3, inset 0 -4px 5px #16735070, 0 4px 9px #13322266;
   pointer-events: none !important;
+}
+
+#toolbar::after {
+  top: auto;
+  bottom: 0;
+  right: -8px;
+  transform: rotate(40deg);
+  width: 30px;
+  height: 30px;
 }
 
 #toolbar button {
   pointer-events: auto;
+  display: grid;
+  place-items: center;
+  width: clamp(64px, 7.6cqw, 94px);
+  height: clamp(64px, 7.4cqw, 90px);
+  border-radius: 32%;
+  background: linear-gradient(#fffcec, #fff2ce);
+  box-shadow: var(--ivory);
+  font-weight: 900;
+  font-size: 12px;
+  transition: transform .08s;
 }
 
-#toolbar button {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 1px;
-  width: 78px;
-  height: 58px;
-  border-radius: 18px;
-  background: var(--cream);
-  border: 2px solid var(--wood);
-  box-shadow: var(--shadow);
-  font-weight: 800;
-  font-size: 13px;
-  transition: transform 0.08s;
+#toolbar .ico {
+  width: 74%;
+  aspect-ratio: 1;
+  filter: drop-shadow(0 2px 1px #61401236);
 }
 
-#toolbar button .ico {
-  font-size: 22px;
+#toolbar .lbl {
+  line-height: 1;
+  padding-bottom: 5px;
 }
 
-#toolbar button:active {
-  transform: translateY(2px);
-}
+#toolbar button:active { transform: translateY(2px); }
 
 #toolbar button.active {
-  background: var(--green);
-  border-color: var(--green-dark);
   color: #fff;
+  background: linear-gradient(#ff8662, #e45133);
+  box-shadow: inset 0 2px 4px #ffd492, 0 0 0 3px #ffe765, 0 3px 5px #83442888;
 }
 
-#toolbar button[data-tool='remove'].active {
-  background: var(--red);
-  border-color: #a8322f;
+#toolbar button.active .ico {
+  font-size: 23px;
+  display: grid;
+  place-items: center;
+  color: inherit;
+  background: none;
 }
 
 #palette,
@@ -1716,11 +1826,23 @@ a.link {
   color: var(--ink-soft);
 }
 
-@container stage (min-width: 700px) {
-  #top {
-    right: auto;
-    width: 520px;
-  }
+@container resources (max-width: 510px) {
+  .stat small { display: none; }
+  #ui.newbie .stat::after { font-size: 9px; }
+}
+
+@container resources (max-width: 365px) {
+  .stats { gap: 3px; }
+  .stat { padding-right: 4px; gap: 1px; }
+  #ui.newbie .stat::after { display: none; }
+}
+
+@container stage (max-width: 820px) {
+  #top { left: calc(var(--safe-left) + 242px); gap: 5px; }
+  #level { column-gap: 2px; padding-right: 8px; }
+  #level .bar { width: 106px; }
+  #btn-upgrades { font-size: 10px; padding-inline: 3px; }
+  #xp-text { font-size: 9px; }
 }
 
 /* ---- Phone ------------------------------------------------------------------
@@ -1734,19 +1856,8 @@ a.link {
    numbers, the goal and the tools. */
 
 @container stage (max-height: 540px) {
-  #top {
-    right: calc(var(--safe-right) + 8px);
-    width: auto;
-  }
-
-  #progress {
-    right: auto;
-    max-width: 46cqw;
-  }
-
-  #ui.newbie #progress {
-    top: calc(var(--safe-top) + 60px);
-  }
+  #ui.menu-open :is(#btn-town, #btn-orders) { display: none; }
+  #ui.menu-open #quest { min-height: 35px; }
 
   /* With a menu open the goal keeps to one line, so the menu fits below it. */
   #ui.menu-open #quest .what {
@@ -1761,18 +1872,14 @@ a.link {
     padding: 0 calc(var(--safe-right) + 8px) calc(var(--safe-bottom) + 6px) calc(var(--safe-left) + 8px);
   }
 
-  #toolbar button {
-    flex-direction: row;
-    gap: 6px;
-    width: 104px;
-    height: 46px;
-    border-radius: 16px;
-    font-size: 14px;
-  }
-
-  #toolbar button .ico {
-    font-size: 20px;
-  }
+  #toolbar { padding: 5px 12px; }
+  #toolbar button { width: 55px; height: 54px; font-size: 10px; }
+  #toolbar .ico { width: 38px; }
+  #ui.menu-open #toolbar { padding-block: 3px; }
+  #ui.menu-open #toolbar button { height: 44px; }
+  #ui.menu-open #toolbar .ico { width: 30px; }
+  #ui.menu-open #toolbar .lbl { padding-bottom: 3px; }
+  #ui.menu-open #toolbar button.active .ico { font-size: 18px; }
 
   /* Fixed, so it is placed against the stage, not the menus at the bottom. */
   #toasts {

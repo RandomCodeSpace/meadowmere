@@ -269,6 +269,12 @@ class Game {
       restore: (state) => this.restore(state),
       reset: () => this.reset(),
       goal: () => this.goalHelp(),
+      centreOnTown: () => {
+        this.closeBubble();
+        this.setTool({ type: 'none' });
+        this.select(null);
+        this.centreOnTown();
+      },
       sell: (good, count) => this.sell(good, count),
       fill: (id) => this.fill(id),
       discard: (id) => {

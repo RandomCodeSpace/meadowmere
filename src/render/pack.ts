@@ -199,10 +199,10 @@ export function borderModelKeys(): string[] {
 /**
  * The pictures the menus show (see src/ui/hud.ts): a card for every kind the
  * player can build, drawn as a model, and the ripe crop on every seed card.
- * Only these thumbnails are shipped.
+ * The upgrade shortcut also shows the town hall.
  */
 export function thumbnailKeys(): string[] {
-  const keys: string[] = [];
+  const keys: string[] = ['townhall'];
   for (const kind of Object.keys(BUILDINGS) as BuildingKind[]) {
     if (BUILDINGS[kind].category !== null && !BUILDINGS[kind].flat && !STAND_INS[kind]) keys.push(kind);
   }

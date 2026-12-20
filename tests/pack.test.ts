@@ -277,12 +277,12 @@ describe('model pack', () => {
 
 describe('thumbnails', () => {
   it('ships exactly the pictures the menus can show', () => {
-    // Every thumbnail the HUD loads is either a buildable kind's card or a ripe crop.
+    // Build cards, ripe crops and the town hall shortcut.
     const uses = [...hudSource.matchAll(/thumbs\/([^"'`]+)\.png/g)].map((m) => m[1]);
-    expect(uses.sort()).toEqual(['${crop}_ripe', '${kind}']);
+    expect(uses.sort()).toEqual(['${crop}_ripe', '${kind}', 'townhall']);
     expect(thumbnailKeys()).toContain('cottage');
     expect(thumbnailKeys()).toContain('wheat_ripe');
-    expect(thumbnailKeys()).not.toContain('townhall');
+    expect(thumbnailKeys()).toContain('townhall');
     expect(thumbnailKeys()).not.toContain('wheat_mid');
   });
 

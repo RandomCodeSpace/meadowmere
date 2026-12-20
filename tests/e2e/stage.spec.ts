@@ -114,6 +114,26 @@ test('a page position and the stage position the browser draws it at agree', asy
   }
 });
 
+test('the tool belt and corner buttons open water, goods, orders and return to town', async ({ page }) => {
+  await openGame(page);
+  const start = await view(page);
+  await page.locator('#btn-water').tap();
+  await expect(page.locator('#tabs .active')).toHaveAttribute('data-category', 'water');
+  await page.locator('#btn-water').tap();
+  await expect(page.locator('#palette')).toBeHidden();
+  for (const [button, heading] of [['#btn-bag', 'Storehouse'], ['#btn-orders', 'Order board']] as const) {
+    await page.locator(button).tap();
+    await expect(page.locator('#sheet h2')).toContainText(heading);
+    await page.locator('#sheet [data-act="close"]').first().tap();
+  }
+  await page.evaluate(() => {
+    const renderer = (window as GameWindow).meadowmere!.renderer as unknown as Renderer;
+    renderer.view.x += 4;
+  });
+  await page.locator('#btn-town').tap();
+  expect(await view(page)).toEqual(start);
+});
+
 test('panning, zooming and taps land where the finger is', async ({ page }) => {
   await openGame(page);
   const spot = await findSpot(page, BUILDINGS.field.w, BUILDINGS.field.h);
@@ -245,8 +265,11 @@ const hudBoxes = (page: Page): Promise<{ w: number; h: number; boxes: Box[] }> =
   document.querySelectorAll('#top .stat').forEach((el, i) => add(`stat ${i}`, el));
   add('settings', document.getElementById('btn-settings'));
   add('level', document.getElementById('level'));
+  add('upgrades', document.getElementById('btn-upgrades'));
   add('goal', document.getElementById('quest'));
-  document.querySelectorAll('#toolbar [data-tool]').forEach((el) => add(`tool ${(el as HTMLElement).dataset.tool}`, el));
+  add('orders', document.getElementById('btn-orders'));
+  add('town', document.getElementById('btn-town'));
+  document.querySelectorAll<HTMLElement>('#toolbar button').forEach((el) => add(`tool ${el.dataset.tool ?? el.id}`, el));
   add('menu', document.getElementById('palette'));
   add('panel', document.getElementById('panel'));
   document.querySelectorAll('#toasts .toast').forEach((el, i) => add(`toast ${i}`, el));
@@ -297,13 +320,13 @@ test('the tools sit in one row at the bottom middle, inside the safe areas, and 
     }
     // The tools: one row, along the bottom, in the middle of the safe width.
     const tools = boxes.filter((b) => b.name.startsWith('tool '));
-    expect(tools.map((b) => b.name)).toEqual(['tool build', 'tool seed', 'tool remove']);
+    expect(tools.map((b) => b.name)).toEqual(['tool build', 'tool seed', 'tool btn-water', 'tool remove', 'tool btn-bag']);
     for (const t of tools) {
       expect(Math.abs(t.top - tools[0]!.top), `${what}: the tools in one row`).toBeLessThan(1);
       expect(h - s.bottom - t.bottom, `${what}: ${t.name} at the bottom`).toBeLessThanOrEqual(16);
       expect(t.bottom - t.top, `${what}: ${t.name} big enough for a thumb`).toBeGreaterThanOrEqual(44);
     }
-    const middle = (tools[0]!.left + tools[2]!.right) / 2;
+    const middle = (tools[0]!.left + tools.at(-1)!.right) / 2;
     expect(Math.abs(middle - (s.left + (w - s.right)) / 2), `${what}: the tools in the middle`).toBeLessThan(2);
     // No two pieces on top of each other.
     for (let i = 0; i < boxes.length; i++) {

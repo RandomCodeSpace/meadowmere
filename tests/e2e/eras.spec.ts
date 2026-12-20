@@ -158,6 +158,35 @@ async function ready(page: Page, era: number): Promise<void> {
   await expect.poll(() => page.evaluate(() => (window as GameWindow).meadowmere!.state.population)).toBeGreaterThanOrEqual(def.needs.population);
 }
 
+test('only affordable upgrades appear and unmet town hall requirements stay visible', async ({ page }) => {
+  const s = newGame(1234);
+  s.level = 5;
+  s.xp = xpForLevel(5);
+  s.coins = upgradePrice('barn')!;
+  put(s, 'barn', TOWNHALL_X - 3, TOWNHALL_Y);
+  const planks = BUILDINGS.barn_2.planks!;
+  s.goods.planks = planks - 1;
+  await page.addInitScript(({ key, save }) => localStorage.setItem(key, JSON.stringify(save)),
+    { key: SAVE_KEY, save: serialize(s, Date.now()) });
+  await openGame(page);
+  const button = page.locator('#btn-upgrades');
+  await expect(button).toHaveText('Town Hall');
+  await button.tap();
+  const sheet = page.locator('#sheet');
+  await expect(sheet).toContainText('Build Market');
+  await expect(sheet).toContainText('20 villagers');
+  await expect(sheet.locator('[data-act="view-upgrade"]')).toHaveCount(0);
+  await page.evaluate(n => { (window as GameWindow).meadowmere!.state.goods.planks = n; }, planks);
+  await expect(button.locator('b')).toHaveText('1');
+  await expect(sheet).toContainText('Barn → Big Barn');
+  await page.evaluate(() => { (window as GameWindow).meadowmere!.state.coins--; });
+  await expect(sheet.locator('[data-act="view-upgrade"]')).toHaveCount(0);
+  await page.evaluate(() => { (window as GameWindow).meadowmere!.state.coins++; });
+  await sheet.locator('[data-act="view-upgrade"]').tap();
+  await expect(page.locator('#panel [data-act="upgrade"]')).toBeEnabled();
+  expect(await page.evaluate(() => (window as GameWindow).meadowmere!.state.goods.planks)).toBe(planks);
+});
+
 test('raise the town hall era by era, from the list of what each needs to a city, with a celebration each time', async ({ page }, info) => {
   const landscape = info.project.name.includes('landscape');
   const village = serialize(hamlet(), Date.now());
