@@ -343,11 +343,105 @@ describe('a village saved before eras', () => {
     }
   });
 
+  it('is paid for the boathouse goal once, saved on either side of where that goal used to come', () => {
+    const boathouse = QUESTS.findIndex((q) => q.id === 'boathouse');
+    const withBoathouse = (q: string): GameState => {
+      const save = oldSave('townhall_2', 30, q) as { b: unknown[] };
+      save.b.push([99, 'boathouse', 70, 70, 0, 50, 0, 0]);
+      return deserialize(save)!;
+    };
+    // Saved after it in the old list (lanterns, the water mill goal): it was paid, and is not paid again.
+    for (const q of ['lanterns', 'fishing', 'watermill']) {
+      const state = withBoathouse(q);
+      expect(state.goalsPaid, q).toContain('boathouse');
+      state.quest = boathouse;
+      const coins = state.coins;
+      const xp = state.xp;
+      state.events.length = 0;
+      checkQuests(state);
+      expect(QUESTS[state.quest]!.id, q).toBe('watermill');
+      expect(state.coins, q).toBe(coins);
+      expect(state.xp, q).toBe(xp);
+      expect(state.events).toContainEqual({ type: 'quest', text: QUESTS[boathouse]!.text, reward: 0 });
+    }
+    // Saved on it, or before it: not paid yet, so paid when it comes.
+    for (const q of ['boathouse', 'fishbook4']) {
+      const state = withBoathouse(q);
+      expect(state.goalsPaid, q).not.toContain('boathouse');
+      state.quest = boathouse;
+      const coins = state.coins;
+      checkQuests(state);
+      expect(state.coins, q).toBe(coins + QUESTS[boathouse]!.reward);
+    }
+  });
+
   it('goes on to the city goal if it had finished every goal', () => {
     const state = deserialize(oldSave('townhall_3', 40, 'done'))!;
     expect(QUESTS[state.quest]!.id).toBe('city');
     const city = deserialize(oldSave('townhall', 400, 'done'))!;
     expect(city.era).toBe(ERAS.length - 1);
     expect(city.quest).toBe(QUESTS.length);
+  });
+});
+
+describe('goal rewards', () => {
+  /** A hamlet on the barn goal, which it has just built. */
+  function onBarn(): GameState {
+    const state = ready();
+    state.owned.fill(1);
+    insertBuilding(state, 'barn', 60, 60);
+    recompute(state);
+    state.quest = QUESTS.findIndex((q) => q.id === 'barn');
+    return state;
+  }
+
+  it('are paid once: a goal that comes round again is passed over without paying', () => {
+    const state = onBarn();
+    const coins = state.coins;
+    checkQuests(state);
+    const reward = QUESTS.find((q) => q.id === 'barn')!.reward;
+    expect(state.coins).toBe(coins + reward);
+    expect(state.goalsPaid).toEqual(['barn']);
+    // The goal comes round again (as when the list is reordered under a saved village).
+    state.quest = QUESTS.findIndex((q) => q.id === 'barn');
+    const xp = state.xp;
+    checkQuests(state);
+    expect(state.coins).toBe(coins + reward);
+    expect(state.xp).toBe(xp);
+    expect(state.goalsPaid).toEqual(['barn']);
+    expect(QUESTS[state.quest]!.id).not.toBe('barn');
+  });
+
+  it('are remembered through a save and a load: those paid ahead of the current goal are saved by id', () => {
+    const state = onBarn();
+    checkQuests(state);
+    const now = state.quest;
+    // Back before the barn goal, as a reordered list could put it.
+    state.quest = QUESTS.findIndex((q) => q.id === 'collect5');
+    const save = JSON.parse(JSON.stringify(serialize(state, 1)));
+    expect(save.gp).toEqual(['barn']);
+    for (const strict of [false, true]) {
+      const again = deserialize(save, strict)!;
+      expect(again.goalsPaid).toContain('barn');
+      expect(again.goalsPaid).toContain('cottage');
+      expect(again.goalsPaid).not.toContain('collect5');
+      again.quest = QUESTS.findIndex((q) => q.id === 'barn');
+      const coins = again.coins;
+      checkQuests(again);
+      expect(again.coins).toBe(coins);
+    }
+    // Every goal before the current one counts as paid, so nothing more is saved.
+    state.quest = now;
+    expect(serialize(state, 1).gp).toEqual([]);
+  });
+
+  it('are read from a save only as ids of goals: a strict load refuses anything else', () => {
+    const save = JSON.parse(JSON.stringify(serialize(onBarn(), 1)));
+    for (const gp of [['nonsense'], [3], 'barn', ['barn', 'barn']]) {
+      expect(deserialize({ ...save, gp }, true), JSON.stringify(gp)).toBeNull();
+      const loose = deserialize({ ...save, gp });
+      if (Array.isArray(gp)) expect(loose!.goalsPaid.filter((id) => id === 'barn').length).toBeLessThanOrEqual(1);
+      else expect(loose).toBeNull();
+    }
   });
 });

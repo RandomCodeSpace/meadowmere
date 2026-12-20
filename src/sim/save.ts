@@ -6,7 +6,7 @@ import {
 } from './defs';
 import { spawnCitizen } from './citizens';
 import { eraForPopulation, eraOfHall, LAST_ERA } from './eras';
-import { QUESTS, isKnownQuestId, questFromSave, questId, questInEra } from './quests';
+import { QUESTS, goalsPaidOnLoad, isKnownQuestId, paidAhead, questFromSave, questId, questInEra } from './quests';
 import { madeRecently } from './trade';
 import { settleNeeds } from './sim';
 import {
@@ -96,6 +96,11 @@ export interface SaveData {
   cv?: SavedCaravan;
   /** Life on the water. Missing in saves from before it, which start with an empty fish book. */
   w?: SavedWaterside;
+  /**
+   * Ids of goals paid for from the current goal on (every goal before it is
+   * paid). Missing in saves from before rewards were recorded.
+   */
+  gp?: string[];
 }
 
 /**
@@ -176,6 +181,7 @@ export function serialize(state: GameState, now: number): SaveData {
     nextId: state.nextId,
     quest: state.quest,
     q: questId(state),
+    gp: paidAhead(state),
     stats: { ...state.stats },
     wb: state.wildBelow,
     land: ownedLand(state),
@@ -386,6 +392,15 @@ export function deserialize(data: unknown, strict = false): GameState | null {
   }
   if (strict && townhalls !== 1) return null;
   placeInEra(state);
+  // Goals paid for: ids of today's goals only, each once.
+  let ahead: string[] | undefined;
+  if (d.gp !== undefined) {
+    if (!Array.isArray(d.gp) || d.gp.length > QUESTS.length) return null;
+    const ids = d.gp.filter((id): id is string => typeof id === 'string' && id !== 'done' && isKnownQuestId(id));
+    if (strict && (ids.length !== d.gp.length || new Set(ids).size !== ids.length)) return null;
+    ahead = [...new Set(ids)];
+  }
+  state.goalsPaid = goalsPaidOnLoad(state.quest, ahead, d.q);
   state.nextId = Math.max(nextIdVal, maxId + 1);
   if (strict) {
     if (d.wb !== undefined && (!isInt(d.wb) || d.wb < 0 || d.wb > state.nextId)) return null;

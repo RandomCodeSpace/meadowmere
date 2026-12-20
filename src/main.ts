@@ -1419,7 +1419,7 @@ class Game {
           break;
         }
         case 'quest':
-          this.hud.toast(`🎯 Done: ${event.text}  +${event.reward} 🪙`, 'good');
+          this.hud.toast(`🎯 Done: ${event.text}${event.reward ? `  +${event.reward} 🪙` : ''}`, 'good');
           this.audio.play('quest');
           break;
         case 'era': {

@@ -66,6 +66,8 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   (`BuildingDef.era`) and outer regions (`REGION_ERA`). Saves from before eras are placed in the era
   their hall and head count call for. Goals (`quests.ts`) name the building (`Quest.building`) or
   era (`Quest.era`) they ask for; a goal never asks for a building its era has not opened yet.
+  A goal's reward is paid once (`state.goalsPaid`, saved as `gp`): a goal a reordered list brings
+  round again is passed over without paying.
   `ERA_LOOKS` names each kind's model per era style
   (`<kind>_<style>`, e.g. `cottage_timber`): a model the art has not made yet falls back to the
   last earlier style, then the kind's own (`modelsFor` in `variants.ts`; the packer takes those present).

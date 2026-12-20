@@ -208,6 +208,12 @@ export interface GameState {
   era: number;
   happiness: number;
   quest: number;
+  /**
+   * Ids of the goals whose reward has been paid. A goal's reward is paid once:
+   * a goal that comes round again (the list was reordered) is passed over
+   * without paying.
+   */
+  goalsPaid: string[];
   stats: Stats;
   events: GameEvent[];
   coinFrac: number;
@@ -409,7 +415,7 @@ export function emptyState(seed: number): GameState {
     goods: emptyGoods(), goodsCapacity: BASE_GOODS_STORAGE, orders: emptyOrders(0), nextOrderId: 1, produced: {},
     merchant: { nextAt: 0, leavesAt: 0, want: null, wantLeft: 0, wantPrice: 0, sold: false },
     caravan: { nextAt: 0, leavesAt: 0, order: null },
-    happiness: 50, quest: 0,
+    happiness: 50, quest: 0, goalsPaid: [],
     stats: { planted: 0, harvested: 0, built: 0, upgraded: 0, collected: 0, filled: 0, traded: 0, caravans: 0 },
     events: [], coinFrac: 0, needsTimer: 0, places: [], wildBelow: 0,
     // A blank map owns all its land; `newGame` keeps only the middle.

@@ -229,9 +229,43 @@ export function checkQuests(state: GameState): void {
     if (!quest) return;
     const [current, target] = quest.progress(state);
     if (current < target) return;
-    state.coins += quest.reward;
+    // Never paid twice: a goal the list moved after where the village had got to comes round again.
+    const reward = state.goalsPaid.includes(quest.id) ? 0 : quest.reward;
     state.quest++;
-    state.events.push({ type: 'quest', text: quest.text, reward: quest.reward });
-    addXp(state, Math.round(quest.reward / 10));
+    if (reward > 0) {
+      state.coins += reward;
+      state.goalsPaid.push(quest.id);
+    }
+    state.events.push({ type: 'quest', text: quest.text, reward });
+    if (reward > 0) addXp(state, Math.round(reward / 10));
   }
+}
+
+/** What a save stores of the goals paid: those from the current goal on (every goal before it is paid). */
+export function paidAhead(state: GameState): string[] {
+  const before = new Set(QUESTS.slice(0, state.quest).map((q) => q.id));
+  return state.goalsPaid.filter((id) => !before.has(id));
+}
+
+/**
+ * Goals that came after the boathouse goal until it moved after the Town goal
+ * (the water mill goal moved with it): a village saved on one of them then had
+ * been paid for the boathouse goal.
+ */
+const AFTER_OLD_BOATHOUSE: readonly string[] = ['lanterns', 'happy90', 'wilds', 'forager', 'fishing', 'watermill'];
+
+/**
+ * The goals a loaded village has been paid for: every goal before the one it
+ * goes on from (`quest`), and those after it that its save names (`ahead`). A
+ * save from before rewards were recorded names none: it was made with the list
+ * as it was then (`saved` is the goal it was on), so one saved past where the
+ * boathouse goal used to come counts that goal paid. (A village saved there in
+ * the short while the moved list was out without this record loses that
+ * reward rather than risk it being paid twice.)
+ */
+export function goalsPaidOnLoad(quest: number, ahead: readonly string[] | undefined, saved: unknown): string[] {
+  const paid = QUESTS.slice(0, quest).map((q) => q.id);
+  const more = ahead ?? (typeof saved === 'string' && AFTER_OLD_BOATHOUSE.includes(saved) ? ['boathouse'] : []);
+  for (const id of more) if (!paid.includes(id)) paid.push(id);
+  return paid;
 }
