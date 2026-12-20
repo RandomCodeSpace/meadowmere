@@ -23,6 +23,10 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      VITE_CLOUD_URL: ${{ vars.CLOUD_URL }}
+    outputs:
+      deploy_worker: ${{ steps.credentials.outputs.available }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -42,6 +46,10 @@ jobs:
 
       - name: Unit tests
         run: pnpm test
+
+      - name: Worker tests
+        working-directory: worker
+        run: pnpm install --frozen-lockfile && pnpm test
 
       - name: Build
         run: pnpm build
@@ -68,6 +76,38 @@ jobs:
         uses: actions/upload-pages-artifact@v5
         with:
           path: dist
+
+      - name: Check Worker deployment credentials
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        id: credentials
+        env:
+          AVAILABLE: ${{ secrets.CLOUDFLARE_API_TOKEN != '' && secrets.CLOUDFLARE_ACCOUNT_ID != '' }}
+        run: echo "available=$AVAILABLE" >> "$GITHUB_OUTPUT"
+
+  deploy-worker:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.test.outputs.deploy_worker == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: worker
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 12.30.1
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - run: pnpm install --frozen-lockfile
+      - name: Migrate D1 and deploy the Worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: pnpm run migrate:remote && pnpm run deploy
 
   publish:
     name: Publish to GitHub Pages

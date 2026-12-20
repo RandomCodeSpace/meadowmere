@@ -34,7 +34,8 @@ self.addEventListener('message', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const request = event.request;
-  if (request.method !== 'GET' || new URL(request.url).origin !== self.location.origin) return;
+  if (request.method !== 'GET' || request.headers.has('Authorization')
+      || new URL(request.url).origin !== self.location.origin) return;
   event.respondWith(
     caches.open(CACHE).then((cache) => cache.match(request, { ignoreSearch: true })).then((cached) => {
       if (cached) return cached;

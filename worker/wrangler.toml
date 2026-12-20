@@ -1,0 +1,10 @@
+name = "meadowmere-cloud"
+account_id = "57c0f4a8927a9864d71e7eec958fba35"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+compatibility_flags = ["nodejs_compat"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "meadowmere"
+database_id = "e738675a-6110-4a60-8c7e-43ce0f58807d"

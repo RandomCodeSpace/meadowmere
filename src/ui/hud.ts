@@ -7,7 +7,8 @@ import {
   type NeedKind, type ProduceDef, PLOT_COUNT,
 } from '../sim/defs';
 import { currentQuest } from '../sim/quests';
-import type { BackupResult, BackupSummary } from '../sim/save';
+import type { BackupResult, BackupSummary, SaveData } from '../sim/save';
+import type { Cloud, Earlier } from '../cloud/sync';
 import type { AwaySummary } from '../sim/sim';
 import {
   cropProgress, cropStage, goodsStored, produceProgress, produceReady, refundOf, townHall, upgradeError, upgradePrice,
@@ -187,7 +188,7 @@ function hallButton(state: GameState): string {
   return `<div class="sheet-actions"><button class="btn plain small" data-act="show-hall">${label}</button></div>`;
 }
 
-export type SheetKind = 'settings' | 'happiness' | 'storehouse' | 'orders' | 'merchant' | 'other';
+export type SheetKind = 'settings' | 'cloud' | 'happiness' | 'storehouse' | 'orders' | 'merchant' | 'other';
 
 /** One line for a build card: what the animals make, how often, and what it pays. */
 function produceLine(p: ProduceDef): string {
@@ -755,12 +756,55 @@ export class Hud {
     navigator.storage.persisted().then(apply, () => apply(null));
   }
 
+  cloud?: Cloud;
+
+  private cloudHtml(): string {
+    const cloud = this.cloud!;
+    const button = (act: string, label: string, style = 'plain') =>
+      `<button class="btn ${style}" data-cloud="${act}"${cloud.busy ? ' disabled' : ''}>${label}</button>`;
+    const note = cloud.status || 'Use Face ID or your screen lock to bring your village to a new phone.';
+    return '<h3>Cloud save</h3><p role="status">' + escapeHtml(note) + '</p>'
+      + (cloud.connected
+        ? (cloud.needsChoice ? button('choose', 'Compare villages', '') : button('history', 'Restore an earlier save'))
+          + '<div class="sheet-actions">' + button('signout', 'Sign out') + button('confirm', 'Delete cloud save', 'danger') + '</div>'
+        : '<input aria-label="Village name" placeholder="Village name (optional)" maxlength="32" autocomplete="off">'
+          + button('create', 'Keep my village safe with a passkey', '')
+          + button('login', 'I already have a cloud save'));
+  }
+
+  refreshCloud(): void {
+    if (this.sheetKind !== 'settings') return;
+    const section = this.sheetCard.querySelector<HTMLElement>('.cloud');
+    if (section) setHtml(section, this.cloudHtml());
+  }
+
+  cloudChoice(local: SaveData, remote: SaveData): void {
+    const option = (title: string, save: SaveData, act: string) => {
+      const villagers = save.b.reduce((count, b) => count + Number(b[4]), 0);
+      return `<div class="row"><span>${title}<small>Level ${Number(save.level)} &middot; ${number(save.coins)} coins &middot; ${villagers} villagers</small>`
+        + `<small>Last played ${escapeHtml(formatSavedAt(save.savedAt))}</small></span>`
+        + `<button class="btn" data-cloud="${act}">Keep this</button></div>`;
+    };
+    this.openSheet('<h2>Which village should you keep?</h2><p>The other village will stay in your cloud history.</p>'
+      + option('This phone', local, 'local') + option('Cloud save', remote, 'restore')
+      + '<div class="sheet-actions"><button class="btn plain" data-act="close">Decide later</button></div>', 'cloud');
+  }
+
+  cloudHistory(rows: Earlier[]): void {
+    this.openSheet('<h2>Restore an earlier save</h2>'
+      + (rows.length ? '<p>Your current village will stay in your cloud history.</p>' : '<p>No earlier saves yet.</p>')
+      + rows.map(row => `<div class="row"><span>Level ${Number(row.level)}<small>${escapeHtml(formatSavedAt(row.savedAt))}</small></span>`
+        + `<button class="btn" data-cloud="restore" data-revision="${Number(row.revision)}">Restore</button></div>`).join('')
+      + '<div class="sheet-actions"><button class="btn plain" data-act="settings-back">Back</button></div>', 'cloud');
+  }
+
   private settingsHtml(): string {
     const s = this.settings;
     const toggle = (key: keyof Settings, title: string, note: string): string =>
       `<div class="row"><span>${title}<small>${note}</small></span><button class="switch${s[key] ? ' on' : ''}" data-act="toggle" data-key="${key}" aria-label="${title}"></button></div>`;
     const sharp: [Sharpness, string][] = [['full', 'Full'], ['balanced', 'Balanced'], ['saver', 'Saver']];
     return `<button class="close" data-act="close" aria-label="Close">✕</button><h2>Settings</h2>`
+      + (this.cloud ? '<section class="cloud">' + this.cloudHtml() + '</section>' : '')
       + toggle('sound', 'Sound', 'Follows the iPhone silent switch')
       + toggle('shadows', 'Shadows', 'Turn off if the game feels slow')
       + `<div class="row"><span>Sharpness<small>Lower saves battery</small></span><div class="segments">${sharp.map(([value, label]) =>
@@ -1006,6 +1050,19 @@ export class Hud {
     const el = e.target as Element;
     if (el === this.sheet) {
       this.closeSheet();
+      return;
+    }
+    const cloudButton = el.closest<HTMLElement>('[data-cloud]');
+    if (cloudButton && this.cloud) {
+      this.handlers.click();
+      const { cloud, revision } = cloudButton.dataset;
+      if (cloud === 'confirm') {
+        this.openSheet('<h2>Delete cloud save?</h2><p>This permanently deletes your cloud village and all earlier saves. The village on this phone stays here.</p>'
+          + '<div class="sheet-actions"><button class="btn plain" data-act="settings-back">Cancel</button>'
+          + '<button class="btn danger" data-cloud="delete">Delete cloud save</button></div>', 'cloud');
+      } else {
+        this.cloud.action(cloud!, this.sheetCard.querySelector('input')?.value, revision ? Number(revision) : undefined);
+      }
       return;
     }
     const target = el.closest<HTMLElement>('[data-act]');

@@ -2,12 +2,14 @@
 // fixed-step simulation, and turns touches into game actions.
 
 import { createAudio } from './audio';
+import { enabled } from './cloud/api';
+import { Cloud } from './cloud/sync';
 import { Controls, type Point } from './input/controls';
 import { ModelLibrary } from './render/models';
 import { GameRenderer } from './render/renderer';
 import { setStressWalkers } from './sim/citizens';
 import { BUILDINGS, CROPS, GOOD_INFO, TICK, isKind, type BuildingKind, type CropKind, type GoodKind } from './sim/defs';
-import { decodeBackup, deserialize, encodeBackup, serialize } from './sim/save';
+import { decodeBackup, deserialize, encodeBackup, serialize, type SaveData } from './sim/save';
 import { fastForward, step, type AwaySummary } from './sim/sim';
 import {
   TOWNHALL_X, TOWNHALL_Y, buildingAt, centreOf, collectProduce, cropStage, harvestCrop, newGame, placeBuilding,
@@ -104,7 +106,7 @@ class Game {
     this.settings = { ...DEFAULT_SETTINGS, ...(readJson(SETTINGS_KEY) as Partial<Settings> | null) };
 
     let away: AwaySummary | null = null;
-    const saved = readJson(SAVE_KEY) as { savedAt?: number } | null;
+    const saved = readJson(SAVE_KEY) as SaveData | null;
     const loaded = deserialize(saved);
     if (loaded) {
       this.state = loaded;
@@ -153,6 +155,11 @@ class Game {
         this.audio.play('tap');
       },
     }, this.settings, import.meta.env.BASE_URL);
+    if (enabled) {
+      this.hud.cloud = new Cloud(this.hud,
+        () => serialize(this.state, this.contextLost ? this.frozenAt : Date.now()),
+        state => this.restore(state), loaded ? saved : null);
+    }
 
     this.guide = new Guide(renderer, this.settings.placeTips ?? 0, () => {
       this.settings.placeTips = (this.settings.placeTips ?? 0) + 1;
@@ -183,7 +190,7 @@ class Game {
     window.visualViewport?.addEventListener('scroll', () => this.syncViewport());
 
     document.addEventListener('visibilitychange', () => this.onVisibility());
-    window.addEventListener('pagehide', () => this.save());
+    window.addEventListener('pagehide', () => this.save(true));
     canvas.addEventListener('webglcontextlost', (e) => {
       e.preventDefault();
       this.save();
@@ -197,6 +204,7 @@ class Game {
     this.hud.update(this.state);
     this.hud.loaded();
     if (away && away.seconds > 120) this.hud.showWelcomeBack(away);
+    this.hud.cloud?.sync('resume');
     requestAnimationFrame(this.frame);
   }
 
@@ -232,11 +240,13 @@ class Game {
     this.renderer.applyView();
   }
 
-  save(): void {
+  save(hide = false): void {
     // While the graphics are gone the village stands still, so the save keeps
     // the moment it stopped; the reload that follows then catches it up.
-    writeJson(SAVE_KEY, serialize(this.state, this.contextLost ? this.frozenAt : Date.now()));
+    const data = serialize(this.state, this.contextLost ? this.frozenAt : Date.now());
+    writeJson(SAVE_KEY, data);
     this.lastSave = performance.now();
+    this.hud.cloud?.saved(data, hide);
   }
 
   private restore(state: GameState): void {
@@ -268,7 +278,7 @@ class Game {
 
   private onVisibility(): void {
     if (document.hidden) {
-      this.save();
+      this.save(true);
       this.hiddenAt = Date.now();
       return;
     }
@@ -290,6 +300,7 @@ class Game {
     }
     this.lastFrame = performance.now();
     this.accumulator = 0;
+    this.hud.cloud?.sync('resume');
   }
 
   /** Shows a notice when some or all 3D models failed to load. */

@@ -1,0 +1,241 @@
+import { deserialize, type SaveData } from '../sim/save';
+import { fastForward } from '../sim/sim';
+import type { GameState } from '../sim/state';
+import type { Hud } from '../ui/hud';
+import { CloudError, passkey, request, sessionKey } from './api';
+import { contents, decide } from './decision';
+
+interface Session {
+  token: string;
+  base: number | null;
+  saved: number;
+}
+interface Revision { revision: number; created: number }
+interface Head extends Revision { save: SaveData }
+export interface Earlier { revision: number; savedAt: number; level: number }
+
+function readSession(): Session | null {
+  try {
+    const stored = JSON.parse(localStorage.getItem(sessionKey) ?? 'null');
+    return typeof stored?.token === 'string' ? stored : null;
+  } catch { return null; }
+}
+
+const nudgeKey = 'meadowmere.cloud.nudged';
+
+export class Cloud {
+  private session = readSession();
+  private conflict?: Head;
+  private unreadable?: number;
+  private running = false;
+  private pending?: 'resume' | 'hide';
+  private retry = 0;
+  private timer?: number;
+  private lastUpload = 0;
+  private lastState = '';
+  private nudged = false;
+  message = '';
+  busy = false;
+
+  constructor(private hud: Hud, private snapshot: () => SaveData, private restore: (state: GameState) => void,
+    private startup: SaveData | null) {
+    if (!this.session) this.startup = null;
+    try { this.nudged = !!localStorage.getItem(nudgeKey); } catch { this.nudged = true; }
+    window.addEventListener('online', () => this.sync('resume'));
+  }
+
+  get connected() { return !!this.session; }
+  get needsChoice() { return !!this.conflict; }
+
+  get status() {
+    if (this.message) return this.message;
+    if (this.conflict) return 'Choose which village to keep.';
+    if (!this.session?.saved) return this.session ? 'Checking your cloud save...' : '';
+    const minutes = Math.floor((Date.now() - this.session.saved) / 60000);
+    const when = minutes < 1 ? 'just now' : minutes < 60 ? minutes + (minutes === 1 ? ' minute ago' : ' minutes ago')
+      : 'on ' + new Date(this.session.saved).toLocaleString();
+    return 'Saved to the cloud ' + when;
+  }
+
+  private persist() {
+    try {
+      if (this.session) localStorage.setItem(sessionKey, JSON.stringify(this.session));
+      else localStorage.removeItem(sessionKey);
+    } catch { this.message = 'This phone cannot remember your sign-in.'; }
+  }
+
+  saved(data: SaveData, hide: boolean) {
+    if (!this.session) {
+      if (!this.nudged && data.quest >= 3 && !hide && !this.hud.sheetKind) {
+        this.nudged = true;
+        try { localStorage.setItem(nudgeKey, '1'); } catch { /* Once this visit. */ }
+        this.hud.toast('Keep your village safe with a passkey in Settings.', 'info');
+      }
+      return;
+    }
+    if (hide) this.sync('hide');
+    else if (!this.retry && Date.now() - this.lastUpload >= 60000) this.sync('tick');
+    else this.hud.refreshCloud();
+  }
+
+  sync(reason: 'resume' | 'hide' | 'tick') {
+    if (!this.session || this.conflict || this.unreadable) return;
+    if (this.running) {
+      if (reason !== 'tick') this.pending = reason;
+      return;
+    }
+    void this.run(async () => {
+      if (reason === 'resume' || this.session!.base === null) {
+        await this.check();
+      } else {
+        await this.upload(this.session!.base, reason === 'hide');
+      }
+    });
+  }
+
+  private async check() {
+    const session = this.session!;
+    const head = await request<Head>('/save', session.token);
+    // A pagehide PUT may finish after the browser stops running JavaScript.
+    // The exact village on disk, before catch-up, proves we have that copy.
+    if (this.startup && head.save && contents(this.startup) === contents(head.save)) {
+      this.mark(head, head.save);
+      return;
+    }
+    this.startup = null;
+    const local = this.snapshot();
+    switch (decide(local, session.base, head.revision)) {
+      case 'current':
+      case 'upload':
+        return this.upload(head.revision, document.hidden);
+      case 'download':
+        return this.apply(head);
+      case 'choose':
+        if (!deserialize(head.save, true)) this.cannotRead(head);
+        this.conflict = head;
+        this.showChoice();
+    }
+  }
+
+  private showChoice() {
+    if (this.conflict) this.hud.cloudChoice(this.snapshot(), this.conflict.save);
+  }
+
+  private mark(head: Revision, data: SaveData) {
+    this.startup = null;
+    this.session!.base = head.revision;
+    this.session!.saved = head.created;
+    this.lastUpload = Date.now();
+    this.lastState = contents(data);
+    this.conflict = undefined;
+    this.unreadable = undefined;
+    this.persist();
+  }
+
+  private async upload(base: number, hide: boolean) {
+    const save = this.snapshot();
+    if (!this.conflict && this.lastState === contents(save)) return;
+    const head = await request<Revision>('/save', this.session!.token, 'PUT', { base, save }, hide);
+    this.mark(head, save);
+  }
+
+  private cannotRead(head: Head): never {
+    // Keep uploads paused but allow a deliberate rollback from history.
+    this.unreadable = head.revision;
+    this.conflict = undefined;
+    throw new CloudError(422);
+  }
+
+  private apply(head: Head) {
+    const state = deserialize(head.save, true);
+    if (!state) this.cannotRead(head);
+    fastForward(state, Math.max(0, (Date.now() - head.save.savedAt) / 1000));
+    state.events.length = 0;
+    this.hud.closeSheet();
+    this.restore(state);
+    this.mark(head, this.snapshot());
+  }
+
+  action(action: string, name?: string, revision?: number) {
+    if (action === 'choose') return this.showChoice();
+    if (this.running) return;
+    void this.run(async () => {
+      if (action === 'create' || action === 'login') {
+        const { token } = await passkey(action === 'create', name);
+        this.session = { token, base: null, saved: 0 };
+        this.persist();
+        return this.check();
+      }
+      const session = this.session!;
+      if (action === 'signout' || action === 'delete') {
+        await request(action === 'delete' ? '/account' : '/session', session.token, 'DELETE');
+        this.disconnect();
+        if (this.hud.sheetKind === 'cloud') this.hud.showSettings();
+      } else if (action === 'history') {
+        const rows = await request<Earlier[]>('/history', session.token);
+        if (this.hud.sheetKind === 'settings') this.hud.cloudHistory(rows.slice(1));
+      } else if (action === 'local') {
+        await this.upload(this.conflict!.revision, false);
+        if (this.hud.sheetKind === 'cloud') this.hud.closeSheet();
+      } else if (action === 'restore') {
+        const base = this.conflict?.revision ?? this.unreadable ?? session.base;
+        const head = await request<Head>('/restore', session.token, 'POST', {
+          base, revision: revision ?? base, local: this.snapshot(),
+        });
+        // If play resumed during the request, never replace the new progress.
+        if (this.hud.sheetKind === 'cloud') this.apply(head);
+        else {
+          this.conflict = head;
+          this.showChoice();
+        }
+      }
+    }, true);
+  }
+
+  private disconnect() {
+    this.startup = null;
+    this.unreadable = undefined;
+    this.session = null;
+    this.conflict = undefined;
+    this.lastState = '';
+    this.persist();
+  }
+
+  private async run(task: () => Promise<void>, manual = false) {
+    this.running = true;
+    this.busy = manual;
+    this.message = '';
+    clearTimeout(this.timer);
+    this.hud.refreshCloud();
+    try {
+      try {
+        await task();
+      } catch (e) {
+        if (!(e instanceof CloudError && e.status === 409)) throw e;
+        this.conflict = undefined;
+        await this.check();
+      }
+      this.retry = 0;
+    } catch (e) {
+      if (!this.session) {
+        this.message = 'Passkey sign-in did not finish. Try again when online.';
+      } else if (e instanceof CloudError && e.status === 401) {
+        this.disconnect();
+        this.message = 'Please sign in again. Your village is still here.';
+      } else if (e instanceof CloudError && e.status === 422) {
+        this.message = 'Cannot read this save. Check for a game update.';
+      } else {
+        this.message = manual ? 'Could not finish. Please try again.' : 'Cloud save paused. Trying again soon.';
+        this.retry = Math.min(this.retry * 2 || 10000, 300000);
+        this.timer = window.setTimeout(() => this.sync('resume'), this.retry);
+      }
+      if (this.hud.sheetKind === 'cloud') this.hud.showSettings();
+    } finally {
+      this.running = this.busy = false;
+      this.hud.refreshCloud();
+      const pending = this.pending;
+      this.pending = undefined;
+      if (pending) this.sync(pending);
+    }
+  }
+}

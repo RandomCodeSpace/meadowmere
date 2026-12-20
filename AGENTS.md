@@ -1,8 +1,8 @@
 # Meadowmere
 
 A cozy single-player village and farm builder, played as an installed web app (PWA) on iPhone.
-Real-time 3D with three.js behind a fixed isometric camera. No server: the game runs entirely
-on the device and saves to local storage.
+Real-time 3D with three.js behind a fixed isometric camera. The game runs entirely
+on the device and saves to local storage. An optional passkey protects a cloud copy.
 
 ## Commands
 
@@ -22,6 +22,35 @@ on the device and saves to local storage.
   (or `art/build_nature.py`). Blender is installed on the MacBook only.
 - `node tools/assets.mjs <folder>` writes what the build ships from `art/` (the model pack and the
   menu thumbnails) into a folder, to look at them. `pnpm dev` and `pnpm build` do this themselves.
+
+## Cloud save
+
+- Without `VITE_CLOUD_URL` the game hides cloud controls and makes no cloud requests.
+  CI builds Pages with the repository variable `CLOUD_URL` set to
+  `https://meadowmere-cloud.randomcodespace.workers.dev`. Never put secrets in Vite variables.
+- `src/cloud/` handles passkeys, revision checks and retries. `worker/` is a separate
+  TypeScript package with its own lockfile. Run `pnpm install --frozen-lockfile` and
+  `pnpm test` there for type checking, a dry build and Miniflare tests.
+- Local only, create an ignored `worker/.dev.vars` containing `LOCAL_DEV=true` and
+  `SESSION_KEY=<random secret>` on separate lines. Generate a fresh value with
+  `openssl rand -hex 32`. In worker run `pnpm exec wrangler d1 migrations apply meadowmere --local`
+  and `pnpm exec wrangler dev --local --port 8788`. From the repo root set
+  `VITE_CLOUD_URL=http://127.0.0.1:8788` and run `pnpm dev --port 5186`. Use
+  `http://localhost:5186` for the game. With Playwright WebKit and Chromium installed,
+  `node tools/cloud-check.mjs` exercises the local flow and writes screenshots under test-results/cloud.
+- Production trusts only `https://randomcodespace.github.io` (RP ID `randomcodespace.github.io`).
+  All projects sharing that origin can access its browser storage. Keep that origin trusted.
+  Never set `LOCAL_DEV` remotely. Sessions use bearer tokens and expire after a year.
+  Rotating the Worker secret invalidates every session. Passkeys still work.
+- Deploy from worker after `pnpm exec wrangler login`. Set a unique random secret once with
+  `pnpm exec wrangler secret put SESSION_KEY`. Run `pnpm run migrate:remote` (auto-confirms
+  pending migrations in worker/migrations) and `pnpm run deploy`. CI runs these commands
+  after tests on pushes to main only when both repository secrets `CLOUDFLARE_API_TOKEN`
+  and `CLOUDFLARE_ACCOUNT_ID` are present. Otherwise deploy manually before publishing Pages.
+- D1 keeps the latest ten revisions plus the last per UTC day within thirty days, pruned
+  on write. Restore appends a revision, preserving the displaced village. The 512 KiB
+  request limit includes JSON overhead and applies after decompression. A full map of
+  5,037 buildings in tests/cloud.test.ts measured 219,672 bytes.
 
 ## Layout
 
