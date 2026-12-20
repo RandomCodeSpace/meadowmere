@@ -20,6 +20,7 @@ import {
   type Building, type GameState, landLevel, landPrice,
 } from '../sim/state';
 import type { SheetKind, Tool } from './hud';
+import { stage } from './stage';
 
 export type GuideStep =
   /** A toolbar button. Seeds, when the goal wants a particular crop, open on it. */
@@ -445,6 +446,8 @@ export class Guide {
   /** Screen band between the goal banner and the menus at the bottom, measured a few times a second. */
   private topLimit = 0;
   private bottomLimit = 0;
+  /** Left edge of the menus when they stand as a column at the right (a phone, always landscape). */
+  private rightLimit = 0;
   private lastPress = performance.now();
   private asked = false;
   private pressing = false;
@@ -545,8 +548,8 @@ export class Guide {
           for (const plot of step.plots) {
             const r = plotRect(plot);
             const p = this.projector.groundToScreen(r.x + r.w / 2, r.y + r.h / 2);
-            if (p.x < 30 || p.x > innerWidth - 30 || p.y < this.topLimit + 20 || p.y > this.bottomLimit - 20) continue;
-            if (document.elementFromPoint(p.x, p.y) !== this.canvas) continue;
+            if (p.x < 30 || p.x > this.rightLimit - 30 || p.y < this.topLimit + 20 || p.y > this.bottomLimit - 20) continue;
+            if (stage.elementAt(p.x, p.y) !== this.canvas) continue;
             this.ground = { x: r.x + r.w / 2, y: r.y + r.h / 2, h: 0 };
             break;
           }
@@ -576,13 +579,13 @@ export class Guide {
       }
       if (target) {
         if (step.kind === 'card' || step.kind === 'seed' || (step.kind === 'panel' && step.crop)) this.keepCardInView(target);
-        const r = target.getBoundingClientRect();
+        const r = stage.rect(target.getBoundingClientRect());
         if (r.width === 0 || (target as HTMLElement).closest('[hidden]')) show = false;
         else this.moveTo(r.left + r.width / 2, r.top + r.height / 2);
       } else if (this.ground) {
         // Hidden while the spot is under the menus (the map was moved).
         const p = this.projector.groundToScreen(this.ground.x, this.ground.y, this.ground.h);
-        if (document.elementFromPoint(p.x, p.y) !== this.canvas) {
+        if (stage.elementAt(p.x, p.y) !== this.canvas) {
           show = false;
           // A suggested spot that went out of sight: look for one in sight next time.
           if (step.kind === 'place') this.spot = null;
@@ -617,15 +620,19 @@ export class Guide {
   /** Where the map is clear of the interface, for choosing spots and which side the hand goes. */
   private measure(): void {
     const quest = document.getElementById('quest');
-    const q = quest && !quest.hidden ? quest.getBoundingClientRect() : null;
+    const q = quest && !quest.hidden ? stage.rect(quest.getBoundingClientRect()) : null;
     this.topLimit = Math.max(90, q ? q.bottom : 120);
-    let bottom = innerHeight;
+    let bottom = stage.height;
+    let right = stage.width;
     for (const el of document.querySelectorAll('#panel, #palette, #toolbar')) {
-      const r = el.getBoundingClientRect();
-      // Only what sits across the bottom; sideways the menus are a column at the right edge.
-      if (r.height > 0 && r.left < innerWidth * 0.4) bottom = Math.min(bottom, r.top);
+      const r = stage.rect(el.getBoundingClientRect());
+      if (r.height === 0) continue;
+      // Across the bottom on a big screen; on a phone the menus are a column at the right edge.
+      if (r.left < stage.width * 0.4) bottom = Math.min(bottom, r.top);
+      else right = Math.min(right, r.left);
     }
     this.bottomLimit = bottom;
+    this.rightLimit = right;
   }
 
   /** For a building the guide suggests placing: where, so the map can show it there. */
@@ -644,8 +651,8 @@ export class Guide {
     // The hand and its label go on whichever side has room: above the target
     // (pointing down) near the menus at the bottom, below it near the top.
     const roomAbove = y - this.topLimit;
-    const roomBelow = (y > this.bottomLimit ? innerHeight : this.bottomLimit) - y;
-    const below = roomAbove < 110 ? roomBelow > roomAbove : roomBelow >= 110 && y < innerHeight * 0.45;
+    const roomBelow = (y > this.bottomLimit ? stage.height : this.bottomLimit) - y;
+    const below = roomAbove < 110 ? roomBelow > roomAbove : roomBelow >= 110 && y < stage.height * 0.45;
     if (below !== this.below) {
       this.below = below;
       this.root.classList.toggle('below', below);
@@ -656,7 +663,7 @@ export class Guide {
     this.root.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
     // Keep the label inside the screen when the target is near an edge.
     const half = this.tipWidth / 2;
-    const shift = Math.round(Math.max(8 + half - x, Math.min(0, innerWidth - 8 - half - x)));
+    const shift = Math.round(Math.max(8 + half - x, Math.min(0, stage.width - 8 - half - x)));
     if (shift !== this.tipShift) {
       this.tipShift = shift;
       this.root.style.setProperty('--tip-shift', `${shift}px`);
@@ -697,8 +704,9 @@ export class Guide {
           }
           if (!clear) continue;
           const p = this.projector.groundToScreen(x + def.w / 2, y + def.h / 2);
-          if (p.x < 40 || p.x > innerWidth - 40 || p.y < top || p.y > bottom) continue;
-          if (document.elementFromPoint(p.x, p.y) !== this.canvas) continue;
+          // Room on the right too: a slide that starts there must not run onto the menu.
+          if (p.x < 40 || p.x > this.rightLimit - 70 || p.y < top || p.y > bottom) continue;
+          if (stage.elementAt(p.x, p.y) !== this.canvas) continue;
           return { x, y };
         }
       }

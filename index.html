@@ -16,53 +16,56 @@
     <link rel="stylesheet" href="./src/styles.css" />
   </head>
   <body>
-    <canvas id="game" aria-label="Village map"></canvas>
+    <!-- Always laid out landscape; on an upright screen styles.css turns it a quarter (see src/ui/stage.ts). -->
+    <div id="stage">
+      <canvas id="game" aria-label="Village map"></canvas>
 
-    <div id="ui">
-      <header id="top">
-        <div class="stats">
-          <button class="stat" id="stat-coins" data-label="coins" data-tip="🪙 Coins: spend them on buildings and seeds. Villagers pay taxes, and goals pay too."><span class="ico">🪙</span><b>0</b></button>
-          <button class="stat" id="stat-food" data-label="food" data-tip="🍞 Food in store, and how much fits. Villagers eat it; harvest crops to fill it up."><span class="ico">🍞</span><b>0</b></button>
-          <button class="stat" id="stat-goods" data-label="goods"><span class="ico">📦</span><b>0</b></button>
-          <button class="stat" id="stat-pop" data-label="villagers" data-tip="👥 Villagers, and beds for them. Build homes for more; they move in when a home is a happy one."><span class="ico">👥</span><b>0</b></button>
-          <button class="stat" id="stat-happy" data-label="happiness"><span class="ico">🙂</span><b>50%</b></button>
+      <div id="ui">
+        <header id="top">
+          <div class="stats">
+            <button class="stat" id="stat-coins" data-label="coins" data-tip="🪙 Coins: spend them on buildings and seeds. Villagers pay taxes, and goals pay too."><span class="ico">🪙</span><b>0</b></button>
+            <button class="stat" id="stat-food" data-label="food" data-tip="🍞 Food in store, and how much fits. Villagers eat it; harvest crops to fill it up."><span class="ico">🍞</span><b>0</b></button>
+            <button class="stat" id="stat-goods" data-label="goods"><span class="ico">📦</span><b>0</b></button>
+            <button class="stat" id="stat-pop" data-label="villagers" data-tip="👥 Villagers, and beds for them. Build homes for more; they move in when a home is a happy one."><span class="ico">👥</span><b>0</b></button>
+            <button class="stat" id="stat-happy" data-label="happiness"><span class="ico">🙂</span><b>50%</b></button>
+          </div>
+          <button id="btn-settings" class="round" aria-label="Settings">⚙️</button>
+        </header>
+
+        <div id="progress">
+          <div id="level"><span id="level-badge">1</span><div class="bar"><i id="xp-fill"></i><span id="xp-text"></span></div></div>
+          <button id="quest" hidden></button>
+          <div id="perf" hidden></div>
         </div>
-        <button id="btn-settings" class="round" aria-label="Settings">⚙️</button>
-      </header>
 
-      <div id="progress">
-        <div id="level"><span id="level-badge">1</span><div class="bar"><i id="xp-fill"></i><span id="xp-text"></span></div></div>
-        <button id="quest" hidden></button>
-        <div id="perf" hidden></div>
+        <div id="floaters"></div>
+
+        <div id="bottom">
+          <div id="toasts" aria-live="polite"></div>
+          <section id="panel" hidden></section>
+          <section id="palette" hidden>
+            <div id="tabs"></div>
+            <div id="cards"></div>
+          </section>
+          <nav id="toolbar">
+            <button data-tool="build"><span class="ico">🔨</span><span class="lbl">Build</span></button>
+            <button data-tool="seed"><span class="ico">🌱</span><span class="lbl">Plant</span></button>
+            <button data-tool="remove"><span class="ico">🧹</span><span class="lbl">Clear</span></button>
+          </nav>
+        </div>
+
+        <div id="sheet" hidden>
+          <div id="sheet-card" role="dialog" aria-modal="true"></div>
+        </div>
       </div>
 
-      <div id="floaters"></div>
-
-      <div id="bottom">
-        <div id="toasts" aria-live="polite"></div>
-        <section id="panel" hidden></section>
-        <section id="palette" hidden>
-          <div id="tabs"></div>
-          <div id="cards"></div>
-        </section>
-        <nav id="toolbar">
-          <button data-tool="build"><span class="ico">🔨</span><span class="lbl">Build</span></button>
-          <button data-tool="seed"><span class="ico">🌱</span><span class="lbl">Plant</span></button>
-          <button data-tool="remove"><span class="ico">🧹</span><span class="lbl">Clear</span></button>
-        </nav>
-      </div>
-
-      <div id="sheet" hidden>
-        <div id="sheet-card" role="dialog" aria-modal="true"></div>
-      </div>
-    </div>
-
-    <div id="loading">
-      <div class="loading-card">
-        <img class="splash" src="./icons/splash.png" alt="" width="900" height="600" />
-        <h1>Meadowmere</h1>
-        <div class="bar"><i id="loading-fill"></i></div>
-        <p id="loading-text">Unpacking the village…</p>
+      <div id="loading">
+        <div class="loading-card">
+          <img class="splash" src="./icons/splash.png" alt="" width="900" height="600" />
+          <h1>Meadowmere</h1>
+          <div class="bar"><i id="loading-fill"></i></div>
+          <p id="loading-text">Unpacking the village…</p>
+        </div>
       </div>
     </div>
 

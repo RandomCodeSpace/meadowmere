@@ -8,8 +8,9 @@ on the device and saves to local storage.
 
 - `pnpm install` once, then `pnpm dev` (local server), `pnpm test` (simulation tests),
   `pnpm build` (type-check + production build into `dist/`), `pnpm preview` (serve `dist/`).
-- `pnpm test:e2e` plays the production build in Playwright's WebKit with an iPhone profile
-  (build, plant, harvest, reload, offline start) and fails on any console error. Run
+- `pnpm test:e2e` plays the production build in Playwright's WebKit with an iPhone profile, held
+  upright (the stage turned) and sideways (build, plant, harvest, reload, offline start), and fails
+  on any console error. Run
   `pnpm exec playwright install webkit` once per machine. It serves on port 4174.
 - `pnpm balance` runs the balance bot (`tools/balance/`): scripted players play the real rules
   for simulated hours and report pacing, e.g. `pnpm balance -- --hours 2 --seeds 101`. Use it to
@@ -42,7 +43,11 @@ on the device and saves to local storage.
   trees and rocks the fixed camera can never see (left out on screen, kept for shadows) and makes
   their coarser far models.
 - `src/input/` — touch and mouse gestures.
-- `src/ui/` — the DOM interface drawn over the canvas.
+- `src/ui/` — the DOM interface drawn over the canvas. The game is always landscape: canvas and
+  interface sit on one `#stage`, which `styles.css` turns a quarter clockwise on an upright screen
+  (iOS home-screen apps cannot lock orientation). Layout inside reads the stage (`@container stage`,
+  `cqw`/`cqh`), never the viewport; page positions (`clientX`, `getBoundingClientRect`,
+  `elementFromPoint`) go through `stage` in `src/ui/stage.ts`.
 - `src/main.ts` — wires the above together: game loop, saving, tools.
 - `art/` — Blender Python that generates every model. `art/common.py` holds the conventions
   (1 unit = 1 tile, front faces -Y, flat colours only). Outputs land in `art/models` (GLB) and

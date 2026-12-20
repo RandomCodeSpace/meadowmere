@@ -2,12 +2,13 @@
 // two fingers pan and zoom, the mouse wheel zooms.
 
 import type { GameRenderer } from '../render/renderer';
+import { stage } from '../ui/stage';
 
 export interface Point {
   /** Ground position in tile units. */
   gx: number;
   gy: number;
-  /** Screen position in CSS pixels. */
+  /** Position on the stage (the landscape game screen) in CSS pixels. */
   sx: number;
   sy: number;
 }
@@ -44,9 +45,8 @@ export class Controls {
   private lastMoveTime = 0;
   private pinchDistance = 1;
   private pinchSpan = 1;
-  /** Where the canvas sits on the page. Measured on resize, not on every finger move. */
-  private left = 0;
-  private top = 0;
+  /** Scratch for turning page positions into stage positions. */
+  private at = { x: 0, y: 0 };
 
   constructor(private canvas: HTMLCanvasElement, private renderer: GameRenderer, private handlers: ControlHandlers) {
     canvas.addEventListener('pointerdown', this.onDown);
@@ -71,14 +71,6 @@ export class Controls {
       if (document.hidden) this.reset();
     });
     window.addEventListener('blur', () => this.reset());
-    this.resize();
-  }
-
-  /** Call when the canvas may have moved or changed size. */
-  resize(): void {
-    const rect = this.canvas.getBoundingClientRect();
-    this.left = rect.left;
-    this.top = rect.top;
   }
 
   /** Abandons whatever gesture is in progress. */
@@ -89,11 +81,15 @@ export class Controls {
     this.velocity.x = this.velocity.z = 0;
   }
 
+  /**
+   * A page position (clientX/clientY) as a game point. The canvas fills the
+   * stage from its corner, so a stage position is a canvas position; on an
+   * upright screen the stage is turned, and this turns the finger with it.
+   */
   private point(x: number, y: number): Point {
-    const sx = x - this.left;
-    const sy = y - this.top;
-    const g = this.renderer.screenToGround(sx, sy);
-    return { gx: g.x, gy: g.y, sx, sy };
+    const s = stage.fromPage(x, y, this.at);
+    const g = this.renderer.screenToGround(s.x, s.y);
+    return { gx: g.x, gy: g.y, sx: s.x, sy: s.y };
   }
 
   private onDown = (e: PointerEvent): void => {

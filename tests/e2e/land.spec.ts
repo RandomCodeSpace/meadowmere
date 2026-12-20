@@ -18,15 +18,14 @@ const INSIDE = { x: START_PLOT_X * PLOT_SIZE - 3.5, y: (START_PLOT_Y + 1) * PLOT
 async function lookAt(page: Page, at: { x: number; y: number }): Promise<{ x: number; y: number }> {
   return page.evaluate((at) => {
     const game = (window as GameWindow).meadowmere as unknown as {
-      renderer: { view: { x: number; z: number; span: number }; applyView(): void; groundToScreen(x: number, y: number): { x: number; y: number } };
+      renderer: { view: { x: number; z: number; span: number }; applyView(): void };
+      pagePoint(x: number, y: number): { x: number; y: number };
     };
     game.renderer.view.x = at.x;
     game.renderer.view.z = at.y;
     game.renderer.view.span = 14;
     game.renderer.applyView();
-    const rect = document.getElementById('game')!.getBoundingClientRect();
-    const p = game.renderer.groundToScreen(at.x, at.y);
-    return { x: p.x + rect.left, y: p.y + rect.top };
+    return game.pagePoint(at.x, at.y);
   }, at);
 }
 

@@ -4,7 +4,7 @@
 // 'mouse'), because Playwright has no touch drag. Taps on the map itself by touch
 // are covered in touch.spec.ts.
 
-import { devices, expect } from '@playwright/test';
+import { expect } from '@playwright/test';
 import { BUILDINGS, CROPS, type CropKind } from '../../src/sim/defs';
 import {
   at, expectCoins, findSpot, layout, ofKind, openGame, questRewards, slide, snapshot, tapTool, test, waitForGame,
@@ -37,8 +37,12 @@ test('build a cottage and a farm, plant, grow, harvest, and keep it all after a 
   const home = await findSpot(page, BUILDINGS.cottage.w, BUILDINGS.cottage.h);
   const homeCentre = home.centres[0]!;
   const beforeCottage = await snapshot(page);
-  // Press a little off to one side, slide onto the spot, let go.
-  await slide(page, { x: homeCentre.x - 30, y: homeCentre.y + 20 }, homeCentre);
+  // Press a little off to one side (the ground just past the spot's corner, which
+  // findSpot made sure is in sight), slide onto the spot, let go.
+  const beside = await page.evaluate(({ x, y }) => (window as GameWindow).meadowmere!.pagePoint(x, y), {
+    x: home.x - 0.5, y: home.y + BUILDINGS.cottage.h + 0.5,
+  });
+  await slide(page, beside, homeCentre);
   await expect.poll(async () => ofKind(await snapshot(page), 'cottage').length).toBe(1);
   const afterCottage = await snapshot(page);
   expect(at(afterCottage, home.x, home.y)?.kind).toBe('cottage');
@@ -124,52 +128,4 @@ test('build a cottage and a farm, plant, grow, harvest, and keep it all after a 
   expect(restored.coins).toBeGreaterThanOrEqual(kept.coins);
   expect(restored.coins).not.toBe(start.coins);
   await expect(page.locator('#stat-coins b')).not.toHaveText(String(start.coins));
-});
-
-test('turning the phone to landscape keeps the map drawn and the toolbar usable', async ({ page }) => {
-  await openGame(page);
-  const portrait = page.viewportSize()!;
-  expect(portrait.height).toBeGreaterThan(portrait.width);
-
-  const landscape = devices['iPhone 17 landscape']!.viewport;
-  await page.setViewportSize(landscape);
-
-  // The canvas follows the new size and its drawing buffer turns wide.
-  await expect.poll(() => page.evaluate(() => {
-    const canvas = document.getElementById('game') as HTMLCanvasElement;
-    return { cssW: canvas.clientWidth, cssH: canvas.clientHeight, wide: canvas.width > canvas.height };
-  })).toEqual({ cssW: landscape.width, cssH: landscape.height, wide: true });
-
-  // The game keeps running (frames advance the clock) and the town hall is still on screen.
-  const t0 = (await snapshot(page)).time;
-  await expect.poll(async () => (await snapshot(page)).time).toBeGreaterThan(t0 + 0.5);
-  const hall = await page.evaluate(() => {
-    const game = (window as GameWindow).meadowmere!;
-    const b = game.state.buildings.find((x) => x.kind === 'townhall')!;
-    return game.renderer.groundToScreen(b.x + 1.5, b.y + 1.5);
-  });
-  expect(hall.x).toBeGreaterThan(0);
-  expect(hall.x).toBeLessThan(landscape.width);
-  expect(hall.y).toBeGreaterThan(0);
-  expect(hall.y).toBeLessThan(landscape.height);
-
-  // Every toolbar button is fully on screen.
-  const buttons = page.locator('#toolbar [data-tool]');
-  await expect(buttons).toHaveCount(3);
-  for (const button of await buttons.all()) {
-    const box = (await button.boundingBox())!;
-    expect(box.x).toBeGreaterThanOrEqual(0);
-    expect(box.y).toBeGreaterThanOrEqual(0);
-    expect(box.x + box.width).toBeLessThanOrEqual(landscape.width);
-    expect(box.y + box.height).toBeLessThanOrEqual(landscape.height);
-  }
-
-  // And tappable: open the Build menu, then close it again.
-  const build = await tapTool(page, 'build');
-  await expect(build).toHaveClass(/active/);
-  await expect(page.locator('#palette')).toBeVisible();
-  await expect(page.locator('#cards .card').first()).toBeInViewport();
-  await build.tap();
-  await expect(build).not.toHaveClass(/active/);
-  await expect(page.locator('#palette')).toBeHidden();
 });

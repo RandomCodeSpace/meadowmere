@@ -20,6 +20,8 @@ export interface GameHandle {
   advance(seconds: number): void;
   save(): void;
   renderer: { groundToScreen(x: number, y: number, height?: number): { x: number; y: number } };
+  /** Page position (what a finger touches) of a ground point; follows the stage's turn on an upright screen. */
+  pagePoint(x: number, y: number, height?: number): { x: number; y: number };
 }
 export type GameWindow = Window & { meadowmere?: GameHandle };
 
@@ -144,11 +146,13 @@ export async function findRow(page: Page, pieces: Piece[]): Promise<Placed[]> {
     const game = (window as GameWindow).meadowmere!;
     const s = game.state;
     const canvas = document.getElementById('game')!;
-    const rect = canvas.getBoundingClientRect();
+    const stage = document.getElementById('stage')!;
+    // On a phone the menus open as a column at the right of the (landscape)
+    // stage: keep the row out of where they will be, not only where they are.
+    const menus = stage.clientHeight <= 540 ? 340 : 0;
     const onMap = (gx: number, gy: number): { x: number; y: number } | null => {
-      const p = game.renderer.groundToScreen(gx, gy);
-      const x = p.x + rect.left;
-      const y = p.y + rect.top;
+      if (game.renderer.groundToScreen(gx, gy).x > stage.clientWidth - menus) return null;
+      const { x, y } = game.pagePoint(gx, gy);
       // Keep clear of the screen edges, and make sure nothing covers the spot.
       if (x < 24 || y < 24 || x > innerWidth - 24 || y > innerHeight - 24) return null;
       return document.elementFromPoint(x, y) === canvas ? { x, y } : null;

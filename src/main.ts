@@ -18,6 +18,7 @@ import {
 import { Guide, goalBlocker, goalTool, goalWaiting, guideStep, type GuideContext } from './ui/guide';
 import { buyFromMerchant, discardOrder, fillOrder, merchantHere, sellToMerchant } from './sim/trade';
 import { DEFAULT_SETTINGS, Hud, type Settings, type Sharpness, type Tool } from './ui/hud';
+import { stage, type StageRect } from './ui/stage';
 
 const SAVE_KEY = 'meadowmere.save.v1';
 const SETTINGS_KEY = 'meadowmere.settings.v1';
@@ -79,7 +80,7 @@ class Game {
   /** The camera gliding to show a building the player picked (see `reveal`). */
   private glide: { fromX: number; fromZ: number; toX: number; toZ: number; t: number } | null = null;
   /** Where the menus are while a building is slid into place: letting go over them cancels. */
-  private cancelRects: DOMRect[] = [];
+  private cancelRects: StageRect[] = [];
   private overMenu = false;
   /** A mouse is over the map (desktop), drawing its own preview. */
   private hovering = false;
@@ -176,6 +177,9 @@ class Game {
     this.resize();
     window.addEventListener('resize', () => this.resize());
     window.visualViewport?.addEventListener('resize', () => this.resize());
+    // The phone turned, or rotation lock was switched: lay out again. The view
+    // (position and zoom) is kept, and the stage is landscape either way.
+    stage.onTurn(() => this.resize());
     window.visualViewport?.addEventListener('scroll', () => this.syncViewport());
 
     document.addEventListener('visibilitychange', () => this.onVisibility());
@@ -214,16 +218,17 @@ class Game {
   }
 
   private resize(): void {
+    stage.measure();
     this.syncViewport();
+    // The canvas's own (untransformed) size: the landscape size even while the stage is turned.
     this.renderer.resize(this.canvas.clientWidth, this.canvas.clientHeight);
-    this.controls.resize();
   }
 
   private centreOnTown(): void {
     const view = this.renderer.view;
     view.x = TOWNHALL_X + 1.5;
     view.z = TOWNHALL_Y + 1.5;
-    view.span = window.innerWidth < window.innerHeight ? 12 : 16;
+    view.span = stage.width < stage.height ? 12 : 16;
     this.renderer.applyView();
   }
 
@@ -305,6 +310,15 @@ class Game {
     for (let t = 0; t < seconds; t += TICK) step(this.state, TICK);
   }
 
+  /**
+   * Where on the page (clientX/clientY, what a finger touches) a point of the
+   * ground shows. Used by automated checks; follows the stage's turn.
+   */
+  pagePoint(x: number, y: number, height = 0): { x: number; y: number } {
+    const s = this.renderer.groundToScreen(x, y, height);
+    return stage.toPage(s.x, s.y, { x: 0, y: 0 });
+  }
+
   // ---- Tools and selection --------------------------------------------------
 
   private setTool(tool: Tool): void {
@@ -328,14 +342,14 @@ class Game {
 
   /**
    * Glides the map so a building the player picked is not hidden behind its
-   * own panel: above it when the phone is upright, beside it when sideways.
+   * own panel: above it on a big screen, beside it on a phone (menus at the right).
    */
   private reveal(b: Building): void {
-    const panel = document.getElementById('panel')!.getBoundingClientRect();
+    const panel = stage.rect(document.getElementById('panel')!.getBoundingClientRect());
     if (!panel.height) return;
     const w = this.canvas.clientWidth;
     const h = this.canvas.clientHeight;
-    const quest = document.getElementById('quest')!.getBoundingClientRect();
+    const quest = stage.rect(document.getElementById('quest')!.getBoundingClientRect());
     const top = Math.max(quest.bottom, 60) + 12;
     const beside = panel.left > w * 0.4;
     const free = beside
@@ -597,7 +611,7 @@ class Game {
 
     if (tool.type === 'build') {
       this.cancelRects = [...document.querySelectorAll('#palette, #toolbar')]
-        .map((el) => el.getBoundingClientRect()).filter((r) => r.width > 0);
+        .map((el) => stage.rect(el.getBoundingClientRect())).filter((r) => r.width > 0);
       this.overMenu = false;
       const origin = this.anchor(tool.kind, p);
       this.stroke = { type: 'build', kind: tool.kind, origin, last: '', placed: 0, warned: false, start: p, begun: false };
@@ -889,6 +903,7 @@ function registerServiceWorker(game: Game): void {
 
 async function boot(): Promise<void> {
   const canvas = document.getElementById('game') as HTMLCanvasElement;
+  stage.measure();
   const fill = document.getElementById('loading-fill');
   const text = document.getElementById('loading-text');
   try {

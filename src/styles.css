@@ -78,6 +78,30 @@ button {
   pointer-events: none !important;
 }
 
+/* ---- The stage ----------------------------------------------------------------
+   Everything the player sees (map, interface, loading screen) is on one stage
+   that is always laid out landscape. iOS home-screen apps cannot lock the
+   orientation and rotation lock pins the page upright, so on an upright screen
+   the stage is turned a quarter clockwise: the phone is then held in the usual
+   landscape grip, top of the phone (Dynamic Island) to the left and the home
+   indicator to the right. src/ui/stage.ts turns page positions to match.
+   Layout inside reads the stage's size (container queries, cqw and cqh), never
+   the viewport's. */
+
+body {
+  container-type: size;
+}
+
+#stage {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  container: stage / size;
+}
+
 /* ---- Top bar ---------------------------------------------------------- */
 
 #top {
@@ -96,8 +120,8 @@ button {
   flex: 1;
   gap: 3px;
   min-width: 0;
-  /* Sized so four stats and the settings button fit a 375 px wide phone. */
-  font-size: clamp(12.5px, 3.3vw, 15px);
+  /* The game is always landscape: on a phone the stage is at least 568 px wide, so this is 15 px. */
+  font-size: clamp(12.5px, 3.3cqw, 15px);
 }
 
 .stat {
@@ -207,7 +231,7 @@ button {
 #level {
   display: flex;
   align-items: center;
-  width: min(200px, 54vw);
+  width: min(200px, 54cqw);
 }
 
 #level .bar {
@@ -1180,7 +1204,7 @@ a.link {
   flex-direction: column;
   align-items: center;
   gap: 10px;
-  width: min(280px, 80vw);
+  width: min(280px, 80cqw);
   text-align: center;
 }
 
@@ -1188,7 +1212,7 @@ a.link {
    screen, never taller than a third of a short one (a small phone sideways). */
 .loading-card .splash {
   display: block;
-  width: min(420px, 92vw, 52vh * 1.5);
+  width: min(420px, 92cqw, 52cqh * 1.5);
   height: auto;
   margin: -12px 0 -6px;
   filter: drop-shadow(0 8px 10px rgba(40, 60, 20, 0.22));
@@ -1211,201 +1235,20 @@ a.link {
   color: var(--ink-soft);
 }
 
-/* A phone held upright: five stats and the settings button share 375 px, so the
-   pills draw closer together and the food store shows only what it holds (it
-   still turns red when it runs low; wider screens show its capacity too). */
-@media (max-width: 430px) {
-  .stats {
-    gap: 2px;
-  }
-
-  .stat {
-    gap: 2px;
-    padding: 0 5px 0 3px;
-  }
-
-  #stat-food small {
-    display: none;
-  }
-}
-
-@media (min-width: 700px) {
+@container stage (min-width: 700px) {
   #top {
     right: auto;
     width: 520px;
   }
 }
 
-/* ---- Phone held upright ------------------------------------------------------
-   The menus at the bottom share the height with the map, so they are kept
-   short: smaller cards in one scrolling row, a two-line hint, the five needs
-   of a home side by side, and seed buttons in a row that scrolls. On a
-   375×667 phone the map stays in sight above the build menu and any panel. */
-
-@media (orientation: portrait) and (max-width: 520px) {
-  #bottom {
-    gap: 6px;
-  }
-
-  #tabs {
-    gap: 3px;
-    padding: 6px 6px 0;
-  }
-
-  #tabs button {
-    height: 36px;
-    font-size: 12.5px;
-  }
-
-  #cards {
-    gap: 6px;
-    padding: 6px;
-  }
-
-  .card {
-    width: 76px;
-    padding: 3px 3px 5px;
-    font-size: 11.5px;
-    line-height: 1.15;
-  }
-
-  .card img,
-  .card .glyph {
-    width: 50px;
-    height: 50px;
-  }
-
-  .card .glyph {
-    font-size: 30px;
-  }
-
-  .card .cost {
-    font-size: 11px;
-  }
-
-  .hint {
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    overflow: hidden;
-    padding: 0 10px 6px;
-    font-size: 12px;
-    line-height: 1.3;
-  }
-
-  .hint b {
-    display: inline;
-    font-size: 12.5px;
-  }
-
-  #panel {
-    max-height: 46vh;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    touch-action: pan-y;
-    padding: 9px 12px 10px;
-  }
-
-  #panel h2 {
-    font-size: 16px;
-  }
-
-  #panel .facts {
-    margin-bottom: 6px;
-  }
-
-  /* The five needs side by side: the sign and name over a short bar and the share. */
-  #panel .needs {
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-    grid-template-rows: auto auto auto;
-    grid-auto-flow: column;
-    gap: 2px 6px;
-    margin-bottom: 6px;
-    text-align: center;
-  }
-
-  #panel .need-label {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    font-size: 10.5px;
-    line-height: 1.1;
-    white-space: nowrap;
-  }
-
-  #panel .need-label i {
-    font-size: 15px;
-  }
-
-  #panel .needs .bar {
-    height: 7px;
-  }
-
-  #panel .needs .state {
-    font-size: 11px;
-  }
-
-  #panel .needs .tip {
-    grid-row: 4;
-    margin: 2px 0 0;
-    text-align: left;
-  }
-
-  /* Many seeds to choose from: one row that scrolls sideways, not a wall of buttons. */
-  #panel .actions:has(> [data-act='plant']) {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    margin: 0 -12px;
-    padding: 0 12px 3px;
-    scrollbar-width: none;
-    touch-action: pan-x;
-  }
-
-  #panel .actions:has(> [data-act='plant'])::-webkit-scrollbar {
-    display: none;
-  }
-
-  #panel .actions > .btn {
-    flex: none;
-    padding: 0 11px;
-    font-size: 13.5px;
-  }
-
-  #panel .btn .more {
-    display: none;
-  }
-}
-
-/* A short phone upright (375×667 and the like): smaller tools too. */
-@media (orientation: portrait) and (max-height: 760px) {
-  #toolbar button {
-    width: 72px;
-    height: 50px;
-    border-radius: 16px;
-    font-size: 12px;
-  }
-
-  #toolbar button .ico {
-    font-size: 19px;
-  }
-
-  .card {
-    width: 70px;
-  }
-
-  .card img,
-  .card .glyph {
-    width: 44px;
-    height: 44px;
-  }
-}
-
-/* ---- Phone held sideways ---------------------------------------------------
-   Height is the scarce direction, so the tools move to the right edge and the
+/* ---- Phone ------------------------------------------------------------------
+   The game is always landscape (an upright phone has the whole stage turned,
+   see "The stage" above), so on a phone height is the scarce direction, so the tools move to the right edge and the
    build menu and building details become a column beside them. The map keeps
    the whole height on the left. */
 
-@media (orientation: landscape) and (max-height: 540px) {
+@container stage (max-height: 540px) {
   #top {
     right: calc(var(--safe-right) + 8px);
     width: auto;
@@ -1413,7 +1256,7 @@ a.link {
 
   #progress {
     right: auto;
-    max-width: 46vw;
+    max-width: 46cqw;
   }
 
   #ui.newbie #progress {
@@ -1440,7 +1283,7 @@ a.link {
     left: calc(var(--safe-left) + 8px);
     bottom: calc(var(--safe-bottom) + 8px);
     width: auto;
-    max-width: min(46vw, 360px);
+    max-width: min(46cqw, 360px);
     align-items: flex-start;
   }
 
@@ -1541,5 +1384,49 @@ a.link {
 
   .sheet-actions {
     margin-top: 8px;
+  }
+}
+
+/* ---- An upright screen: the stage turned (see "The stage" above) ----------
+   Last in the file, so it wins over the rules it turns. */
+
+@media (orientation: portrait) {
+  /* The safe areas turn with the stage: its left edge is the top of the phone
+     (status bar and Dynamic Island), its right edge the bottom (home indicator). */
+  :root {
+    --safe-top: env(safe-area-inset-right, 0px);
+    --safe-right: env(safe-area-inset-bottom, 0px);
+    --safe-bottom: env(safe-area-inset-left, 0px);
+    --safe-left: env(safe-area-inset-top, 0px);
+  }
+
+  #stage {
+    /* Width is the page's height and height its width (vh and vw where size queries are missing). */
+    width: 100vh;
+    height: 100vw;
+    width: 100cqh;
+    height: 100cqw;
+    transform-origin: 0 0;
+    transform: rotate(90deg) translateY(-100%);
+  }
+
+  /* With the on-screen keyboard up, the visible band of the page runs across
+     the turned stage: from its left edge rather than its top. */
+  #sheet {
+    top: 0;
+    height: 100%;
+    left: var(--vvt, 0px);
+    right: auto;
+    width: var(--vvh, 100%);
+  }
+
+  /* Scrolling lists: allow a drag either way. The finger moves across the page
+     while the list scrolls along the turned stage, and which of the two
+     touch-action reads is not something to rely on. */
+  #cards,
+  #panel,
+  #palette,
+  #sheet-card {
+    touch-action: pan-x pan-y;
   }
 }

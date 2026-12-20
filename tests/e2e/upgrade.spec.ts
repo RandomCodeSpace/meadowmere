@@ -85,9 +85,7 @@ test('reach the town hall from its order board and improve it twice, with no way
   expect(hall.kind).toBe('townhall');
   const centre = await page.evaluate(({ x, y }) => {
     const game = (window as GameWindow).meadowmere!;
-    const rect = document.getElementById('game')!.getBoundingClientRect();
-    const p = game.renderer.groundToScreen(x, y);
-    return { x: p.x + rect.left, y: p.y + rect.top };
+    return game.pagePoint(x, y);
   }, { x: hall.x + 1.5, y: hall.y + 1.5 });
 
   // A tap on the hall opens the order board; the board leads to the hall itself.

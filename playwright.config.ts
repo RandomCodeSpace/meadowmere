@@ -23,9 +23,16 @@ export default defineConfig({
     video: 'off',
   },
   projects: [
+    // Held upright (or rotation lock on): the game turns its stage a quarter
+    // (src/ui/stage.ts), so this plays the turned layout.
     {
       name: 'iphone-webkit',
       use: { ...devices['iPhone 17'], browserName: 'webkit' },
+    },
+    // Held sideways: the same game, not turned.
+    {
+      name: 'iphone-webkit-landscape',
+      use: { ...devices['iPhone 17 landscape'], browserName: 'webkit' },
     },
   ],
   webServer: {

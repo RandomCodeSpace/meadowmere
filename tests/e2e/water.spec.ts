@@ -72,17 +72,13 @@ async function tapPiece(page: Parameters<typeof tapMap>[0], step: Step): Promise
   const cx = step.x + def.w / 2;
   const cy = step.y + def.h / 2;
   const p = await page.evaluate(({ cx, cy }) => {
-    const r = (window as GameWindow).meadowmere!.renderer as unknown as {
-      view: { x: number; z: number; span: number }; applyView(): void;
-      groundToScreen(x: number, y: number): { x: number; y: number };
-    };
+    const game = (window as GameWindow).meadowmere!;
+    const r = game.renderer as unknown as { view: { x: number; z: number; span: number }; applyView(): void };
     r.view.x = cx;
     r.view.z = cy;
     r.view.span = 12;
     r.applyView();
-    const q = r.groundToScreen(cx, cy);
-    const rect = document.getElementById('game')!.getBoundingClientRect();
-    return { x: q.x + rect.left, y: q.y + rect.top };
+    return game.pagePoint(cx, cy);
   }, { cx, cy });
   await tapMap(page, p);
 }
