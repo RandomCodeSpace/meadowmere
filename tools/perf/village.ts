@@ -12,7 +12,7 @@ import { serialize, type SaveData } from '../../src/sim/save';
 import { recompute, settleNeeds, step } from '../../src/sim/sim';
 import {
   TOWNHALL_X, TOWNHALL_Y, newGame, placeBuilding, placementError,
-  plantCrop, plotColumn, plotRow, regionAt, removeBuilding, tileIndex, townHall,
+  plantCrop, plotColumn, plotRow, refreshCapacity, regionAt, removeBuilding, tileIndex, townHall,
   upgradeBuilding, type Building, type GameState,
 } from '../../src/sim/state';
 import { emptySky, skyAt, spellAt, spellWeather, timeOfDay, weatherAt } from '../../src/sim/weather';
@@ -98,11 +98,13 @@ export function buildBenchmarkVillage(seed = BENCH_SEED): GameState {
     state.owned[p] = corner ? 0 : 1;
   }
 
-  // Upgrade the town hall to Grand Hall.
+  // A market town (see ERAS), so everything the village builds below is open: its hall is
+  // raised directly, since the benchmark does not play its way to the era's needs.
   const hall = townHall(state);
   if (hall) {
-    upgradeBuilding(state, hall.id);
-    upgradeBuilding(state, hall.id);
+    hall.kind = 'townhall_4';
+    state.rev++;
+    refreshCapacity(state);
   }
 
   // Clear scattered wild trees/rocks inside the central valley to make realistic
