@@ -1175,8 +1175,9 @@ export class Hud {
       const family = familyOf(b.kind);
       // The town hall is its own family: its name already says so.
       const css = family === 'hall' ? '' : this.familyCss(family);
-      const tag = css ? ` <span class="family" style="--family:${css}">${familyName(family!)}</span>` : '';
-      this.panel.innerHTML = `<button class="close" data-act="close" aria-label="Close">✕</button><h2>${title}${tag}</h2>${body}<div class="actions">${actions}</div>`;
+      // Drawn after the name by the stylesheet, so the heading's text stays the building's name.
+      const tag = css ? ` data-family="${familyName(family!)}" style="--family:${css}"` : '';
+      this.panel.innerHTML = `<button class="close" data-act="close" aria-label="Close">✕</button><h2${tag}>${title}</h2>${body}<div class="actions">${actions}</div>`;
     }
 
     // Values that change every moment are written into the existing elements,

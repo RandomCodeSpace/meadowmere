@@ -2175,28 +2175,19 @@ a.link {
   background: var(--family);
 }
 
-#panel h2 .family {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
+#panel h2[data-family]::after {
+  content: attr(data-family);
+  display: inline-block;
   margin-left: 6px;
-  padding: 1px 8px 1px 5px;
+  padding: 1px 8px 1px 19px;
   border-radius: 9px;
-  background: var(--cream-deep);
+  background: radial-gradient(circle at 10px 50%, var(--family) 4.5px, rgba(0, 0, 0, 0.18) 5px, transparent 5.5px), var(--cream-deep);
   color: var(--ink-soft);
   font-size: 11px;
   font-weight: 800;
+  line-height: 17px;
   vertical-align: 2px;
   white-space: nowrap;
-}
-
-#panel h2 .family::before {
-  content: '';
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: var(--family);
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.18);
 }
 
 @container stage (max-height: 540px) {
