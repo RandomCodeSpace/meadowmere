@@ -9,7 +9,7 @@ import hudSource from '../src/ui/hud.ts?raw';
 import { allModelKeys, decodePack, isGzip, thumbnailKeys } from '../src/render/pack';
 import { FAR_MODELS } from '../src/sim/defs';
 import {
-  THUMB_SIZE, bakeGlb, buildModelPack, buildThumbnail, decodePng, encodePng, readModel,
+  THUMB_SIZE, bakeGlb, buildModelPack, buildThumbnail, decodePng, encodePng, packedThumbnails, readModel,
 } from '../tools/assets.mjs';
 
 /** What the game did before the pack: GLTFLoader, then this bake (src/render/models.ts at f9f06e9). */
@@ -58,11 +58,34 @@ function srgb(linear: number): number {
   return x <= 0.0031308 ? x * 12.92 : 1.055 * x ** (1 / 2.4) - 0.055;
 }
 
-const keys = [...allModelKeys(), ...Object.keys(parts)];
+const keys = [...allModelKeys(), ...Object.keys(parts).filter((key) => !key.startsWith('mil_'))];
 
 describe('model pack', () => {
   it('has a GLB for every model the game draws', () => {
     for (const key of keys) expect(readModel(key), key).not.toBeNull();
+  });
+
+  it('only packs military models, moving parts and thumbnails on request', () => {
+    const militaryKeys = (keys: string[]) => keys.filter((key) => key.startsWith('mil_'));
+    for (const military of [false, true]) {
+      const { bytes, missing } = buildModelPack({ compress: false, military });
+      expect(missing).toEqual([]);
+      const models = decodePack(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer);
+      const keys = militaryKeys(models.map((m) => m.name));
+      const thumbs = militaryKeys(packedThumbnails(military));
+      if (!military) {
+        expect(keys).toEqual([]);
+        expect(thumbs).toEqual([]);
+        continue;
+      }
+      expect(keys).toEqual(expect.arrayContaining(['mil_gatehouse', 'mil_gatehouse_far', 'mil_archer__bow', 'mil_rider__horse']));
+      expect(thumbs).toEqual(keys.filter((key) => !key.includes('__') && !key.endsWith('_far')));
+      const count = (name: string) => models.filter((m) => m.name === name || m.name.startsWith(name + '__'))
+        .reduce((n, m) => n + m.positions.length, 0);
+      for (const key of keys.filter((key) => key.endsWith('_far'))) {
+        expect(count(key), key).toBeLessThan(count(key.slice(0, -4)) / 2);
+      }
+    }
   });
 
   it('holds the hand-made distance model of every tree, rock and bush that has one, and far fewer triangles in it', () => {
@@ -79,7 +102,7 @@ describe('model pack', () => {
   });
 
   it('ships every moving part at its hinge with its parent and matching distance model', () => {
-    const { bytes } = buildModelPack({ compress: false });
+    const { bytes } = buildModelPack({ compress: false, military: true });
     const models = decodePack(bytes.slice().buffer as ArrayBuffer);
     const packed = new Map(models.map((m) => [m.name, m]));
     expect(Object.fromEntries(models.filter((m) => m.part).map((m) => [m.name, m.part]))).toEqual(parts);

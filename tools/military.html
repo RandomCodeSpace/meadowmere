@@ -1,0 +1,119 @@
+<!doctype html>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Meadowmere · Defence study</title>
+<style>
+  body { margin: 0; background: #f6f0dc; color: #30433d; font: 15px system-ui }
+  header { display: flex; align-items: center; flex-wrap: wrap; gap: 16px; padding: 16px }
+  section { display: grid; grid-template-columns: repeat(auto-fit, minmax(178px, 1fr)); gap: 8px; padding: 8px }
+  h2 { margin: 16px 12px 0; font: bold 24px Georgia }
+  figure { margin: 0; background: #e2e9c8; border-radius: 12px; overflow: hidden }
+  canvas { display: block; width: 100% }
+  figcaption { padding: 8px; text-align: center; background: #eee5ce; font-weight: 600 }
+  small { display: block; font-weight: normal }
+</style>
+<header>
+  <strong>Meadowmere</strong>
+  <label>Turn <input id="turn" type="range" min="0" max="360" value="0"></label>
+  <label>Team <input id="team" type="color" value="#00b9a5"></label>
+  <label><input id="walls" type="checkbox"> Show adjoining walls</label>
+</header>
+<main>Loading models…</main>
+<script type="module">
+  import * as T from 'three';
+  import { ModelLibrary } from '../src/render/models.ts';
+
+  const models = new ModelLibrary();
+  await models.load('/');
+  const main = document.querySelector('main');
+  if (!models.has('mil_archer')) {
+    main.textContent = 'Start the dev server with MEADOWMERE_MILITARY=1 pnpm dev';
+    throw Error(main.textContent);
+  }
+  main.replaceChildren();
+  const renderer = new T.WebGLRenderer({ antialias: true });
+  renderer.setSize(420, 420);
+  renderer.shadowMap.enabled = true;
+  const scene = new T.Scene();
+  const sun = new T.DirectionalLight(0xfff1d6, 2.6);
+  sun.position.set(-4.5, 10, 5.5);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(1024, 1024);
+  sun.shadow.bias = -0.0006;
+  sun.shadow.normalBias = 0.012;
+  scene.add(new T.HemisphereLight(0xdcefff, 0x9c8a5c, 2.1), sun);
+  const floor = new T.Mesh(new T.PlaneGeometry(20, 20), new T.MeshLambertMaterial({ color: 0xacc77e }));
+  floor.rotation.x = -Math.PI / 2;
+  floor.receiveShadow = true;
+  scene.add(floor);
+  const camera = new T.OrthographicCamera(-1, 1, 1, -1, .01, 50);
+  const material = new T.MeshLambertMaterial({ vertexColors: true });
+  const names = Object.keys(import.meta.glob('../art/thumbs/mil_*.png')).map(path => path.split('/').pop().slice(0, -4));
+  const groups = { Buildings: [], 'Distance models': [], 'Units and siege': [], 'Damage and rubble': [] };
+  for (const key of names) {
+    const group = key.endsWith('_far') ? 'Distance models' : names.includes(key + '_far') ? 'Buildings'
+      : /damage|rubble/.test(key) ? 'Damage and rubble' : 'Units and siege';
+    groups[group].push(key);
+  }
+
+  const views = [];
+  const cloth = [];
+  for (const [title, keys] of Object.entries(groups)) {
+    const sheet = document.createElement('article');
+    sheet.innerHTML = '<h2>' + title + '</h2><section></section>';
+    main.append(sheet);
+    for (const key of keys) {
+      const root = new T.Group();
+      let triangles = 0;
+      function attach(name, position) {
+        const geometry = models.get(name);
+        const mesh = new T.Mesh(geometry, material);
+        mesh.position.fromArray(position);
+        mesh.castShadow = mesh.receiveShadow = true;
+        root.add(mesh);
+        const colors = geometry.attributes.color;
+        triangles += colors.count / 3;
+        for (let i = 0; i < colors.count; i++) {
+          if (!colors.getX(i)) cloth.push([colors, i, colors.getY(i) / new T.Color(0x00b9a5).g]);
+        }
+        return mesh;
+      }
+      attach(key, [0, 0, 0]);
+      const figure = document.createElement('figure');
+      figure.innerHTML = `<canvas width="420" height="420"></canvas><figcaption>${key.slice(4).replaceAll('_', ' ')}<small>${triangles} triangles</small></figcaption>`;
+      sheet.querySelector('section').append(figure);
+      const joins = [];
+      if (key.includes('gatehouse')) joins.push(attach('stone_wall', [-2,0,0]), attach('stone_wall', [2,0,0]));
+      if (key.includes('wall_tower')) {
+        joins.push(attach('stone_wall', [-1,0,0]), attach('stone_wall', [0,0,-1]));
+        joins[1].rotation.y = Math.PI / 2;
+      }
+      views.push({ root, joins, ctx: figure.querySelector('canvas').getContext('2d') });
+    }
+  }
+
+  function draw() {
+    const tint = new T.Color(document.querySelector('#team').value);
+    for (const [colors, i, ao] of cloth) {
+      colors.setXYZ(i, tint.r * ao, tint.g * ao, tint.b * ao);
+      colors.needsUpdate = true;
+    }
+    for (const { root, joins, ctx } of views) {
+      for (const wall of joins) wall.visible = document.querySelector('#walls').checked;
+      root.rotation.y = Number(document.querySelector('#turn').value) * Math.PI / 180;
+      scene.add(root);
+      const bounds = new T.Box3();
+      root.updateMatrixWorld();
+      for (const mesh of root.children) if (mesh.visible) bounds.expandByObject(mesh, true);
+      const center = bounds.getCenter(new T.Vector3());
+      camera.position.set(7, 7, 7).add(center);
+      camera.lookAt(center);
+      camera.zoom = 1.69 / bounds.getSize(new T.Vector3()).length();
+      camera.updateProjectionMatrix();
+      renderer.render(scene, camera);
+      ctx.drawImage(renderer.domElement, 0, 0);
+      scene.remove(root);
+    }
+  }
+  document.querySelector('header').onchange = draw;
+  draw();
+</script>

@@ -5,7 +5,8 @@
 // Plain Node with no dependencies. The Vite plugin at the bottom runs it for
 // `pnpm dev` and `pnpm build`, so the shipped files are always made from the
 // GLBs and PNGs in art/ and cannot fall behind them. To look at the output:
-//   node tools/assets.mjs <folder>
+//   node tools/assets.mjs [--military] <folder>
+//   MEADOWMERE_MILITARY=1 pnpm dev  (optional art viewer at /tools/military.html)
 
 import { readFileSync, readdirSync, statSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -322,16 +323,28 @@ export function readModel(key) {
   return existsSync(path) ? new Uint8Array(readFileSync(path)) : null;
 }
 
+function militaryKeys() {
+  return readdirSync(MODELS_DIR).filter((f) => /^mil_.*\.glb$/.test(f)).sort().map((f) => f.slice(0, -4));
+}
+
+export function packedThumbnails(military = false) {
+  const keys = thumbnailKeys();
+  if (military) keys.push(...militaryKeys().filter((key) => !key.includes('__') && !key.endsWith('_far')));
+  return keys;
+}
+
 /**
  * Builds the model pack from art/models.
- * @param {{ compress?: boolean }} [options] compress (default true) wraps it in gzip.
+ * @param {{ compress?: boolean, military?: boolean }} [options] compress (default true) wraps it in gzip.
  * @returns {{ bytes: Uint8Array, missing: string[], count: number }}
  */
 export function buildModelPack(options = {}) {
   const missing = [];
   const models = [];
   const parts = JSON.parse(readFileSync(PARTS_FILE, 'utf8'));
-  for (const key of [...allModelKeys(), ...Object.keys(parts)]) {
+  const keys = [...allModelKeys(), ...Object.keys(parts).filter((key) => !key.startsWith('mil_'))];
+  if (options.military) keys.push(...militaryKeys());
+  for (const key of keys) {
     const glb = readModel(key);
     const baked = glb && bakeGlb(glb);
     if (!baked) {
@@ -595,11 +608,12 @@ function sourceStamp(dir) {
  * @returns {import('vite').Plugin}
  */
 export function gameAssets() {
+  const military = process.env.MEADOWMERE_MILITARY === '1';
   let pack = null;
   const thumbs = new Map();
   const currentPack = () => {
     const stamp = sourceStamp(MODELS_DIR) + statSync(PARTS_FILE).mtimeMs;
-    if (!pack || pack.stamp !== stamp) pack = { stamp, ...buildModelPack() };
+    if (!pack || pack.stamp !== stamp) pack = { stamp, ...buildModelPack({ military }) };
     return pack;
   };
   const currentThumb = (key) => {
@@ -614,7 +628,7 @@ export function gameAssets() {
   return {
     name: 'meadowmere-assets',
     configureServer(server) {
-      const shown = new Set(thumbnailKeys());
+      const shown = new Set(packedThumbnails(military));
       server.middlewares.use((req, res, next) => {
         const path = (req.url ?? '').split('?')[0];
         let body = null;
@@ -638,10 +652,10 @@ export function gameAssets() {
       });
     },
     generateBundle() {
-      const { bytes, missing } = buildModelPack();
+      const { bytes, missing } = buildModelPack({ military });
       if (missing.length) this.warn(`no GLB for: ${missing.join(', ')} (the game draws placeholder blocks)`);
       this.emitFile({ type: 'asset', fileName: 'models.bin', source: bytes });
-      for (const key of thumbnailKeys()) {
+      for (const key of packedThumbnails(military)) {
         this.emitFile({ type: 'asset', fileName: `thumbs/${key}.png`, source: buildThumbnail(key) });
       }
     },
@@ -652,23 +666,25 @@ export function gameAssets() {
 // Command line: node tools/assets.mjs <folder>
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  const out = process.argv[2];
+  const flag = process.argv[2] === '--military';
+  const military = flag || process.env.MEADOWMERE_MILITARY === '1';
+  const out = process.argv[flag ? 3 : 2];
   if (!out) {
-    console.error('usage: node tools/assets.mjs <output folder>');
+    console.error('usage: node tools/assets.mjs [--military] <output folder>');
     process.exit(1);
   }
   mkdirSync(join(out, 'thumbs'), { recursive: true });
   const t0 = performance.now();
-  const { bytes, missing, count } = buildModelPack();
+  const { bytes, missing, count } = buildModelPack({ military });
   writeFileSync(join(out, 'models.bin'), bytes);
   console.log(`models.bin: ${bytes.length} bytes, ${count} models, ${Math.round(performance.now() - t0)} ms`);
   if (missing.length) console.log(`missing: ${missing.join(', ')}`);
   const t1 = performance.now();
   let total = 0;
-  for (const key of thumbnailKeys()) {
+  for (const key of packedThumbnails(military)) {
     const png = buildThumbnail(key);
     total += png.length;
     writeFileSync(join(out, 'thumbs', `${key}.png`), png);
   }
-  console.log(`thumbs: ${thumbnailKeys().length} files, ${total} bytes, ${Math.round(performance.now() - t1)} ms`);
+  console.log(`thumbs: ${packedThumbnails(military).length} files, ${total} bytes, ${Math.round(performance.now() - t1)} ms`);
 }

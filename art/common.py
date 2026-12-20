@@ -63,6 +63,10 @@ PALETTE = {
     "skin": "#F2C6A0", "hair_brown": "#6B4226", "hair_dark": "#3B2A20",
     "metal": "#8E99A3", "metal_dark": "#5F6870", "gold": "#F2C14E",
     "glass": "#9FD3E6", "window_dark": "#3F5566", "door": "#7B4A2A",
+    # mil_* only. After packing, red == 0 identifies team cloth (all other
+    # colours have red > 0). Multiply the player's linear RGB by green /
+    # hex_rgb("00B9A5")[1] to retain the original COLOR_0 occlusion.
+    "team": "#00B9A5",
     "white": "#FFFFFF", "black": "#2B2622",
 }
 
