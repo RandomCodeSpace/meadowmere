@@ -166,8 +166,10 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   automatically, or you can run `scripts/queue-pr <number>` yourself. The merge queue tests each
   entry on top of the entries ahead of it and squash-merges it into `main`, with GitHub signing the
   squash commit. If the queue drops a pull request for a real merge conflict, its author must rebase
-  onto `origin/main` and push again. Check a pull request shows as merged before deleting its branch,
-  and never delete a branch you did not create.
+  onto `origin/main` and push again.
+- **Clean up remote branches after merge.** Confirm the pull request merged and GitHub removed
+  its branch from `origin`. If your branch remains at the merged head, delete it from `origin`.
+  Never manually delete someone else's branch or a branch with newer work. Leave local branches alone.
 - **Target is iPhone Safari at 60 fps, 120 where the phone allows.** Keep per-frame work free of
   allocations, keep draw calls low (one instanced draw per model per visible chunk, one per model when zoomed
   far out), and do not add dependencies
