@@ -3,7 +3,7 @@
 import {
   BUILDINGS, CANAL_DIG_SECONDS, CROPS, ERAS, FISH, GOODS, GOOD_INFO, type FishKind, MAP_H, MAP_W, MAX_LEVEL, MAX_SPEED,
   WATER_VERSION, isKind, type BuildingKind, type CropKind, type GoodKind, ORIGINAL_MAP_SIZE, PLOT_COUNT, PLOTS_X,
-  PLOTS_Y, START_PLOT_X, START_PLOT_Y,
+  PLOTS_Y, START_PLOT_X, START_PLOT_Y, PERKS, type PerkKind,
 } from './defs';
 import { spawnCitizen } from './citizens';
 import { eraForPopulation, eraOfHall, LAST_ERA } from './eras';
@@ -110,6 +110,14 @@ export interface SaveData {
   wv?: number;
   /** Canal tiles as [dx, dy, phase (0=planned, 1=dug, 2=filled), progress] from town hall corner. */
   cn?: [number, number, 0 | 1 | 2, number][];
+  /** The perks bought. Missing in saves from before perks, and while none is bought. */
+  pk?: PerkKind[];
+  /**
+   * Each building's own perk settings, only where there are any, as [id, the
+   * crop a field keeps or 0, the perks switched off as PerkDef bits].
+   * Missing in saves from before perks.
+   */
+  ab?: [number, CropKind | 0, number][];
 }
 
 /**
@@ -214,6 +222,10 @@ export function serialize(state: GameState, now: number): SaveData {
       n: state.waterside.lanternNights,
       l: state.waterside.lastLanternNight,
     },
+    ...(state.perks.size > 0 ? { pk: [...state.perks] } : {}),
+    ...(state.buildings.some((b) => b.assign || b.perksOff) ? {
+      ab: state.buildings.filter((b) => b.assign || b.perksOff).map((b): [number, CropKind | 0, number] => [b.id, b.assign ?? 0, b.perksOff]),
+    } : {}),
     oi: state.nextOrderId,
     pr: Object.fromEntries(GOODS.filter((g) => madeRecently(state, g.kind)).map((g) => [g.kind, state.produced[g.kind]])),
     m: [
@@ -501,6 +513,7 @@ export function deserialize(data: unknown, strict = false): GameState | null {
   }
   if (!readTrade(state, d, strict)) return null;
   if (!readWaterside(state, d.w, strict)) return null;
+  if (!readPerks(state, d, idShift, strict)) return null;
 
   // Villagers are not saved; they are put back at home. Doing so draws random
   // numbers for their clothes, which must not disturb the saved sequence.
@@ -518,6 +531,49 @@ function onWaterAt(state: GameState, x: number, y: number, w: number, h: number)
     for (let dx = 0; dx < w; dx++) if (state.water[tileIndex(x + dx, y + dy)]) return true;
   }
   return false;
+}
+
+/** Every perk bit there is: a save naming any other is broken. */
+const PERK_BITS = Object.values(PERKS).reduce((all, p) => all | p.bit, 0);
+
+/**
+ * Reads the perks bought and each building's own settings into `state`, which
+ * already has its buildings (with ids moved up by `idShift`). False when they
+ * are present but broken. A perk no longer in the game, or settings for a
+ * building that is not there, are dropped, except by the strict loader.
+ */
+function readPerks(state: GameState, d: Partial<SaveData>, idShift: number, strict: boolean): boolean {
+  if (d.pk !== undefined) {
+    if (!Array.isArray(d.pk) || d.pk.length > 64) return false;
+    for (const perk of d.pk as unknown[]) {
+      if (typeof perk !== 'string') return false;
+      if (!Object.hasOwn(PERKS, perk)) {
+        if (strict) return false;
+        continue;
+      }
+      state.perks.add(perk as PerkKind);
+    }
+  }
+  if (d.ab !== undefined) {
+    if (!Array.isArray(d.ab) || d.ab.length > MAP_W * MAP_H) return false;
+    for (const entry of d.ab as unknown[]) {
+      if (!Array.isArray(entry) || entry.length !== 3) return false;
+      const [id, crop, off] = entry as unknown[];
+      if (!isInt(id) || !isInt(off) || off < 0 || (off & ~PERK_BITS) !== 0) return false;
+      if (crop !== 0 && (typeof crop !== 'string' || !Object.hasOwn(CROPS, crop))) {
+        if (strict) return false;
+        continue;
+      }
+      const b = state.byId.get(id + idShift);
+      if (!b || (crop !== 0 && b.kind !== 'field')) {
+        if (strict) return false;
+        continue;
+      }
+      b.assign = crop === 0 ? null : crop as CropKind;
+      b.perksOff = off;
+    }
+  }
+  return true;
 }
 
 /** Reads life on the water into `state`. False when it is present but broken. */

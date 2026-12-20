@@ -7,6 +7,7 @@ import {
 } from './defs';
 import { VISITABLE, digCanalsOffline, removeCitizenOf, spawnCitizen, stepCitizens } from './citizens';
 import { populationCap } from './eras';
+import { stepPerks, stuckCount } from './perks';
 import { checkQuests } from './quests';
 import { caravanHere, stepTrade } from './trade';
 import {
@@ -47,10 +48,12 @@ export function recompute(state: GameState): void {
   const markets: Building[] = [];
   const pretty: Building[] = [];
   const places: number[] = [];
+  const producers: Building[] = [];
 
   for (const b of state.buildings) {
     const def = BUILDINGS[b.kind];
     population += b.residents;
+    if (def.produce || b.kind === 'field') producers.push(b);
     if (def.housing) homes.push(b);
     if (def.waterRadius) wells.push(b);
     if (def.marketRadius) markets.push(b);
@@ -60,6 +63,7 @@ export function recompute(state: GameState): void {
 
   state.population = population;
   state.places = places;
+  state.producers = producers;
 
   // What each pretty thing gives: its comfort, more beside a path (a birch along the way).
   const worth: number[] = [];
@@ -173,6 +177,10 @@ export { cropGrowthRate } from './seasons';
 
 /** Runs once per game second: needs, happiness, people moving in and out, goals. */
 function needsTick(state: GameState): void {
+  const moment = momentAt(state);
+  const rain = WEATHER[moment.weather].rain;
+  // The perks' hands work first; then, if the store is still low, the villagers.
+  stepPerks(state, rain);
   // Running low, villagers bring in a ripe harvest themselves.
   if (state.population > 0 && state.food < (state.population * LARDER_LOW_SECONDS) / EAT_SECONDS && villagersBringIn(state)) {
     state.tended++;
@@ -180,9 +188,7 @@ function needsTick(state: GameState): void {
   const food = foodNeed(state);
   const jobs = jobsNeed(state);
   // The season, the weather and the hour speed up or slow down what grows (see seasons.ts).
-  const moment = momentAt(state);
   tendGrowth(state, moment);
-  const rain = WEATHER[moment.weather].rain;
   const sunny = weatherHappiness(state);
   stepWaterside(state);
   const water = waterBonus(state);
@@ -317,6 +323,10 @@ export interface AwaySummary {
   tended: number;
   /** Coins they paid for seed to sow those fields again. */
   seedCoins: number;
+  /** Harvests and batches the perks' hands brought in. */
+  automated: number;
+  /** Buildings whose hands are waiting for room in the storehouse on return. */
+  stuck: number;
 }
 
 /**
@@ -333,6 +343,7 @@ export function fastForward(state: GameState, seconds: number): AwaySummary {
   const merchantWasHere = state.merchant.leavesAt > 0;
   const tended = state.tended;
   const seed = state.tendedSeed;
+  const automated = state.automated;
   const income: EconomyIncome = { taxes: 0, allowance: 0 };
   let left = total;
   while (left > 0) {
@@ -386,5 +397,7 @@ export function fastForward(state: GameState, seconds: number): AwaySummary {
     caravan: caravanHere(state),
     tended: state.tended - tended,
     seedCoins: state.tendedSeed - seed,
+    automated: state.automated - automated,
+    stuck: stuckCount(state),
   };
 }

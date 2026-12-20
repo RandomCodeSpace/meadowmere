@@ -1,6 +1,7 @@
 // A short chain of goals that teaches the game and gives the player direction.
 
-import { BUILDINGS, ERAS, PLOT_COUNT, REGION_INFO, isKind, type BuildingKind, type Region } from './defs';
+import { BUILDINGS, ERAS, PLOT_COUNT, REGION_INFO, isKind, type BuildingKind, type PerkKind, type Region } from './defs';
+import { perkFamily, perkOn } from './perks';
 import { addXp, filledCanalCount, onWildLand, plotRect, plotsBought, plotsOwned, regionAt, type GameState } from './state';
 import { fishKindsCaught } from './water';
 
@@ -13,6 +14,8 @@ export interface Quest {
   building?: BuildingKind;
   /** For a goal of reaching an era: which (see `eraGoal`). */
   era?: number;
+  /** The perk a goal asks the player to use, which must be bought first. */
+  perk?: PerkKind;
   /** [current, target] */
   progress(state: GameState): [number, number];
 }
@@ -57,6 +60,20 @@ function growing(state: GameState): number {
   return n;
 }
 
+/** Fields given a crop to keep, sown again by the seed drill. */
+function assigned(state: GameState): number {
+  let n = 0;
+  for (const b of state.buildings) if (b.kind === 'field' && b.assign && perkOn(state, b, 'replant')) n++;
+  return n;
+}
+
+/** Pens and ponds whose batches the herders collect. */
+function herded(state: GameState): number {
+  let n = 0;
+  for (const b of state.buildings) if (perkFamily(b.kind) === 'pens' && perkOn(state, b, 'herd')) n++;
+  return n;
+}
+
 /** The goal of reaching an era: raise the town hall to it. */
 function eraGoal(id: string, era: number, reward: number): Quest {
   const def = ERAS[era]!;
@@ -97,6 +114,8 @@ export const QUESTS: Quest[] = [
   { id: 'pop24', text: 'Grow to 24 villagers', reward: 350, progress: (s) => [Math.min(s.population, 24), 24] },
   { id: 'windmill', building: 'windmill', text: 'Build a windmill', reward: 300, progress: (s) => [count(s, 'windmill'), 1] },
   { id: 'duckhouse', building: 'duck_house', text: 'Build a duck house by the water', reward: 200, progress: (s) => [count(s, 'duck_house'), 1] },
+  // Perks, as each era opens them: a field that sows itself, then pens that are collected without a tap.
+  { id: 'assign', perk: 'replant', text: 'Assign a crop to a field', reward: 300, progress: (s) => [Math.min(assigned(s), 1), 1] },
   { id: 'harvest60', text: 'Harvest 60 crops', reward: 400, progress: (s) => [Math.min(s.stats.harvested, 60), 60] },
   { id: 'harvest_season10', text: 'Harvest 10 crops grown in their season', reward: 400, progress: (s) => [Math.min(s.stats.seasonal, 10), 10] },
   { id: 'land8', text: 'Own 8 plots of land', reward: 500, progress: (s) => [Math.min(plotsOwned(s), 8), 8] },
@@ -115,6 +134,7 @@ export const QUESTS: Quest[] = [
   // Bigger works on the water, which open with the town.
   { id: 'boathouse', building: 'boathouse', text: 'Build a boathouse by the water', reward: 450, progress: (s) => [count(s, 'boathouse'), 1] },
   { id: 'watermill', building: 'water_mill', text: `Build a water mill on the ${REGION_INFO.river.name}`, reward: 900, progress: (s) => [Math.min(owned(s, 'water_mill'), 1), 1] },
+  { id: 'autocollect', perk: 'herd', text: 'Turn on auto-collect for a pen', reward: 600, progress: (s) => [Math.min(herded(s), 1), 1] },
   { id: 'quarry', building: 'quarry', text: `Open a quarry in the ${REGION_INFO.hills.name}`, reward: 900, progress: (s) => [Math.min(owned(s, 'quarry'), 1), 1] },
   eraGoal('market_town', 3, 1500),
   { id: 'caravan', building: 'caravan_stop', text: `Build a caravan stop on the ${REGION_INFO.road.name}`, reward: 1000, progress: (s) => [Math.min(owned(s, 'caravan_stop'), 1), 1] },
