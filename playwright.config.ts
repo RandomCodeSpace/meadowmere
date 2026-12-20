@@ -14,7 +14,7 @@ export default defineConfig({
   // On CI a test that fails is tried twice more: the shared runners are slow and a few
   // play tests race walking villagers or short-lived messages. A test that passes on
   // a retry is reported as flaky, so it still shows up to be made steady.
-  retries: process.env.CI ? 2 : 0,
+  retries: (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.CI ? 2 : 0,
   timeout: 90_000,
   expect: { timeout: 15_000 },
   reporter: [['list'], ['html', { open: 'never' }]],
