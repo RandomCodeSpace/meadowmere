@@ -31,7 +31,7 @@ export const CHANGELOG: ChangeEntry[] = [
       '👆 Tap anything in the world. With Build or Plant open, a tap on something ready collects it.',
       '⏩ Choose game speed in Settings. It follows your village across devices and while you are away.',
       '🖱️ On a computer, a right click or Escape puts the Build, Plant or Clear tool away.',
-      '📱 Always landscape, with the tools along the bottom.',
+      '📱 The installed game keeps its landscape view and Settings in reach when you turn the phone.',
     ],
   },
 ];

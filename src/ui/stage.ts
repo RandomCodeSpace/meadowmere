@@ -35,17 +35,21 @@ export interface StageRect {
  * iOS is always given upright, whichever way the phone is turned.
  */
 function fillScreen(upright: boolean): void {
-  const installed = (navigator as Navigator & { standalone?: boolean }).standalone === true;
-  const body = document.body;
-  if (!installed || !body || !screen.width || !screen.height) return;
+  const installed = (navigator as Navigator & { standalone?: boolean }).standalone === true
+    || matchMedia('(display-mode: standalone)').matches;
+  if (!installed || !screen.width || !screen.height) return;
   const short = Math.min(screen.width, screen.height);
   const long = Math.max(screen.width, screen.height);
-  const width = (upright ? short : long) + 'px';
-  const height = (upright ? long : short) + 'px';
-  if (body.style.width === width && body.style.height === height) return;
-  body.style.right = body.style.bottom = 'auto';
-  body.style.width = width;
-  body.style.height = height;
+  // A screen-sized body can still be clipped by a shorter fixed root.
+  const root = document.documentElement;
+  root.classList.add('installed');
+  root.style.width = (upright ? short : long) + 'px';
+  root.style.height = (upright ? long : short) + 'px';
+  // Keep the controls inside the part WebKit actually accepts taps on.
+  const end = Math.max(0, long - (upright ? innerHeight : innerWidth));
+  root.style.setProperty('--safe-right', upright
+    ? `max(env(safe-area-inset-bottom, 0px), env(safe-area-inset-top, 0px), ${end}px)`
+    : `max(env(safe-area-inset-right, 0px), ${end}px)`);
 }
 
 class Stage {

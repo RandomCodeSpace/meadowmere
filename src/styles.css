@@ -92,6 +92,14 @@ body {
   container-type: size;
 }
 
+/* Let the installed game paint through the status-bar area on a turn. */
+html.installed,
+html.installed body {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
 #stage {
   position: absolute;
   top: 0;
