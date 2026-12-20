@@ -1258,7 +1258,8 @@ function questBuildAction(ctx: ActionCtx): boolean {
         const radius = def.waterRadius ?? def.marketRadius ?? def.beautyRadius ?? 0;
         const b = def.housing
           ? tryBuildHome(state, def, spec.buildWater !== false)
-          : tryBuild(state, def.kind, centroid(state, homes), homes, radius);
+          : tryBuild(state, def.kind, centroid(state, homes), homes, radius)
+            ?? (def.beside === 'water' ? buildByWater(state, def.kind, centroid(state, homes)) : null);
         if (b) {
           ctx.totalActions++;
           return true;
@@ -1277,6 +1278,25 @@ function questBuildAction(ctx: ActionCtx): boolean {
     }
   }
   return false;
+}
+
+/**
+ * Builds `kind` where it can stand beside the water, on the free spot nearest
+ * `at` anywhere on the player's land, for when the usual search near the homes
+ * finds no shore. Returns the building, or null when there is no such spot.
+ */
+function buildByWater(state: GameState, kind: BuildingKind, at: { x: number; y: number }): Building | null {
+  let best: { x: number; y: number } | null = null;
+  let bestD = Infinity;
+  for (let y = 0; y < MAP_H; y++) {
+    for (let x = 0; x < MAP_W; x++) {
+      const d = (x - at.x) ** 2 + (y - at.y) ** 2;
+      if (d >= bestD || placementError(state, kind, x, y) !== null) continue;
+      best = { x, y };
+      bestD = d;
+    }
+  }
+  return best ? placeBuilding(state, kind, best.x, best.y) : null;
 }
 
 /** The owned water tile nearest a point, or null when the village owns no water. */
