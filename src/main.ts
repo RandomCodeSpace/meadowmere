@@ -239,6 +239,19 @@ class Game {
     // The phone turned, or rotation lock was switched: lay out again. The view
     // (position and zoom) is kept, and the stage is landscape either way.
     stage.onTurn(() => this.resize());
+    // An installed iPhone game can report the turn before the page has its new
+    // size, which left the picture stretched to the new shape. Whenever the
+    // canvas itself ends up a different size, size the picture to it again.
+    if (typeof ResizeObserver === 'function') {
+      let seenW = this.canvas.clientWidth;
+      let seenH = this.canvas.clientHeight;
+      new ResizeObserver(() => {
+        if (this.canvas.clientWidth === seenW && this.canvas.clientHeight === seenH) return;
+        seenW = this.canvas.clientWidth;
+        seenH = this.canvas.clientHeight;
+        this.resize();
+      }).observe(this.canvas);
+    }
     window.visualViewport?.addEventListener('scroll', () => this.syncViewport());
 
     document.addEventListener('visibilitychange', () => this.onVisibility());

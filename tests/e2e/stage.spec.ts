@@ -197,3 +197,20 @@ test('installed on the home screen, the game covers the whole screen, not the pa
   if (size.upright) expect(size.bottom).toBe(size.long);
   else expect(size.right).toBe(size.long);
 });
+
+test('when the page changes size without a resize event, the picture follows instead of stretching', async ({ page }) => {
+  // On an installed iPhone the turn can be reported before the page has its
+  // new size. Change the page's size with no resize event and check that the
+  // drawing buffer takes the canvas's new shape.
+  await openGame(page);
+  const shape = await page.evaluate(async () => {
+    const canvas = document.getElementById('game') as HTMLCanvasElement;
+    const body = document.body;
+    body.style.right = body.style.bottom = 'auto';
+    body.style.width = Math.round(innerWidth * 0.7) + 'px';
+    body.style.height = Math.round(innerHeight * 0.9) + 'px';
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    return { css: canvas.clientWidth / canvas.clientHeight, buffer: canvas.width / canvas.height };
+  });
+  expect(Math.abs(shape.css - shape.buffer)).toBeLessThan(0.02);
+});
