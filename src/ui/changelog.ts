@@ -17,10 +17,6 @@ export const CHANGELOG: ChangeEntry[] = [
     id: '2026-12-20',
     date: '20 December',
     items: [
-      '🌸 Seasons: spring, summer, autumn and winter, with snow. Crops grow faster in their season; the Plant menu says which.',
-      '🌧️ Weather and time matter: hens lay less in rain, fish bite more at dawn, dusk and in rain, honey comes in summer.',
-      '🪣 Villagers dig canals: mark a route from water and they dig it. Fields beside water grow faster.',
-      '💧 New villages start with more ponds and a brook nearby.',
       '🏛️ Five eras from Hamlet to City, raised at the town hall; homes and shops change from timber to stone to brick.',
       '🎣 Water: fishing and a fish book, boats, a water mill, duck eggs, swimming and lantern nights.',
       '🗺️ A bigger world: hills, a river, a forest and a road around the valley, each with its own buildings.',
