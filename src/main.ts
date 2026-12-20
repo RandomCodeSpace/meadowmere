@@ -220,7 +220,7 @@ class Game {
       this.state = loaded;
       this.syncClock();
       const beforeEra = loaded.era;
-      away = fastForward(loaded, (Date.now() - (saved?.savedAt ?? Date.now())) / 1000);
+      away = fastForward(loaded, (Date.now() - (saved?.savedAt ?? Date.now())) / 1000 * loaded.speed);
       // The welcome-back sheet lists goals and levels; do not announce them twice.
       if (away.seconds > 120) {
         loaded.events.length = 0;
@@ -245,6 +245,13 @@ class Game {
       upgrade: (id, to) => this.upgrade(this.state.byId.get(id) ?? null, to),
       buy: (plot, price) => this.buy(plot, price),
       settings: (settings) => this.applySettings(settings),
+      speed: (speed) => {
+        if (speed === this.state.speed) return;
+        this.state.speed = speed;
+        this.syncClock();
+        this.save();
+        this.hud.cloud?.sync('speed');
+      },
       stress: (on) => setStressWalkers(this.state, on ? STRESS_WALKERS : 0),
       backup: () => encodeBackup(this.state, Date.now()),
       inspectBackup: (code) => decodeBackup(code),
@@ -374,7 +381,7 @@ class Game {
    * (see `GameState.localClock`), else leaves the game's own clock in charge.
    */
   private syncClock(): void {
-    if (!this.settings.followClock || TEST_SPEED > 1) {
+    if (!this.settings.followClock || this.state.speed > 1) {
       this.state.localClock = null;
       return;
     }
@@ -460,6 +467,7 @@ class Game {
 
   private restore(state: GameState): void {
     this.state = state;
+    this.syncClock();
     this.pendingEra = null;
     this.deferredEra = null;
     this.eraCam = null;
@@ -508,11 +516,11 @@ class Game {
     }
     const away = this.hiddenAt ? (Date.now() - this.hiddenAt) / 1000 : 0;
     this.syncClock();
-    if (away > 3) {
+    if (away * this.state.speed > 3) {
       const beforeEra = this.state.era;
-      const summary = fastForward(this.state, away);
+      const summary = fastForward(this.state, away * this.state.speed);
       // Only two announcements fit on screen at once; more than that goes in the sheet.
-      if (away > 120 || summary.goals + summary.levels > 2) {
+      if (summary.seconds > 120 || summary.goals + summary.levels > 2) {
         if (this.state.era > beforeEra) {
           this.deferredEra = { from: beforeEra, to: this.state.era };
           this.renderer.holdEra(beforeEra);
@@ -1711,9 +1719,9 @@ class Game {
     const dt = Math.min(0.1, raw / 1000);
 
     this.syncClock();
-    this.accumulator += dt * TEST_SPEED;
+    this.accumulator += dt * this.state.speed;
     let steps = 0;
-    while (this.accumulator >= TICK && steps < 4 * TEST_SPEED) {
+    while (this.accumulator >= TICK && steps < 4 * this.state.speed) {
       step(this.state, TICK);
       this.accumulator -= TICK;
       steps++;
@@ -1829,34 +1837,8 @@ function registerServiceWorker(game: Game): void {
 
 const WHATS_NEW_KEY = 'meadowmere.whatsnew.seen';
 
-/**
- * Playtesting only: `?speed=10` in the address runs the whole village that many
- * times faster (crops, batches, day and night, seasons, visitors), so a tester can
- * reach later goals in one sitting. The rules and their numbers are untouched, so
- * normal play is not affected; a badge shows while it is on. 1 to 60, default 1.
- */
-const TEST_SPEED = ((): number => {
-  const asked = Number(new URLSearchParams(location.search).get('speed'));
-  return Number.isFinite(asked) && asked > 1 ? Math.min(60, Math.round(asked)) : 1;
-})();
-
-function showTestSpeed(): void {
-  if (TEST_SPEED <= 1) return;
-  const badge = document.createElement('div');
-  badge.id = 'test-speed';
-  badge.textContent = `TEST ×${TEST_SPEED}`;
-  badge.setAttribute('aria-label', `Playtest speed: ${TEST_SPEED} times faster`);
-  Object.assign(badge.style, {
-    position: 'absolute', left: '50%', top: 'calc(var(--safe-top, 0px) + 4px)', transform: 'translateX(-50%)',
-    padding: '2px 8px', borderRadius: '8px', background: '#c0392b', color: '#fff',
-    font: '700 12px system-ui, sans-serif', zIndex: '50', pointerEvents: 'none',
-  });
-  (document.getElementById('stage') ?? document.body).appendChild(badge);
-}
-
 async function boot(): Promise<void> {
   const canvas = document.getElementById('game') as HTMLCanvasElement;
-  showTestSpeed();
   stage.measure();
   const fill = document.getElementById('loading-fill');
   const text = document.getElementById('loading-text');

@@ -4,7 +4,7 @@
 import { CHANGELOG, type ChangeEntry } from './changelog';
 import {
   DAY_PHASES, SEASONS, IRRIGATION_GROWTH, SUNNY_HAPPINESS, WEATHER, ERAS, isKind, type Season,
-  BASE_GOODS_STORAGE, BUILDINGS, CATEGORIES, CROPS, CROP_ORDER, GOODS, GOOD_INFO, MAX_LEVEL, MOVE_IN_HAPPINESS, LEAVE_HAPPINESS, NEED_INFO,
+  BASE_GOODS_STORAGE, BUILDINGS, CATEGORIES, CROPS, CROP_ORDER, GOODS, GOOD_INFO, MAX_LEVEL, MAX_SPEED, MOVE_IN_HAPPINESS, LEAVE_HAPPINESS, NEED_INFO,
   MATERIALS, NEED_ORDER, NEED_WEIGHTS, REFUND, REGION_INFO, TREE_REGROW_SECONDS, STAND_INS, type BuildingDef, type BuildingKind, type Category, type CropKind, type GoodKind,
   type NeedKind, type ProduceDef, PLOT_COUNT, FAMILY_COLORS, familyName, familyOf, type Family,
 } from '../sim/defs';
@@ -82,6 +82,7 @@ export interface HudHandlers {
   /** Buy a plot of wild land at `price`, the price its button showed. */
   buy(plot: number, price: number): void;
   settings(settings: Settings): void;
+  speed(value: number): void;
   /** Turns the 500-walker performance test on or off. */
   stress(on: boolean): void;
   /** Encodes the current village into a hand-carried backup code. */
@@ -699,6 +700,14 @@ export class Hud {
       this.sheetPressed = true;
     });
     this.sheet.addEventListener('click', (e) => this.onSheetClick(e));
+    this.sheet.addEventListener('change', (e) => {
+      const select = e.target as HTMLSelectElement;
+      if (select.matches('[data-role="speed"]')) {
+        this.handlers.speed(Number(select.value));
+        setHtml(this.sheetCard, this.settingsHtml());
+        this.showGoogle();
+      }
+    });
     this.sheet.addEventListener('input', (e) => {
       if (!(e.target as Element).matches('[data-role="restore-input"]')) return;
       const errorEl = this.sheetCard.querySelector<HTMLElement>('[data-dyn="restore-error"]');
@@ -1520,7 +1529,7 @@ export class Hud {
     const option = (title: string, save: SaveData, act: string) => {
       const villagers = save.b.reduce((count, b) => count + Number(b[4]), 0);
       return `<div class="row"><span>${title}<small>Level ${Number(save.level)} &middot; ${number(save.coins)} coins &middot; ${villagers} villagers</small>`
-        + `<small>Last played ${escapeHtml(formatSavedAt(save.savedAt))}</small></span>`
+        + `<small>Last played ${escapeHtml(formatSavedAt(save.savedAt))} · ${Number(save.speed ?? 1)}×</small></span>`
         + `<button class="btn" data-cloud="${act}">${act === 'local' ? 'Back up current' : 'Pull from account'}</button></div>`;
     };
     const note = remote ? 'The other village stays in your cloud history.' : 'No village is saved to this account yet.';
@@ -1541,13 +1550,17 @@ export class Hud {
     const s = this.settings;
     const toggle = (key: keyof Settings, title: string, note: string): string =>
       `<div class="row"><span>${title}<small>${note}</small></span><button class="switch${s[key] ? ' on' : ''}" data-act="toggle" data-key="${key}" aria-label="${title}"></button></div>`;
+    const speed = this.state?.speed ?? 1;
     const sharp: [Sharpness, string][] = [['full', 'Full'], ['balanced', 'Balanced'], ['saver', 'Saver']];
     return `<button class="close" data-act="close" aria-label="Close">✕</button><h2>Settings</h2>`
       + (this.cloud ? '<section class="cloud">' + this.cloudHtml() + '</section>' : '')
+      + `<label class="row"><span>Game speed<small>Saved with your village, including time away</small></span>`
+      + `<select class="btn plain small" data-role="speed" aria-label="Game speed">${Array.from({ length: MAX_SPEED }, (_, i) =>
+        `<option value="${i + 1}"${speed === i + 1 ? ' selected' : ''}>${i + 1}×</option>`).join('')}</select></label>`
       + toggle('sound', 'Sound', 'Follows the iPhone silent switch')
       + toggle('shadows', 'Shadows', 'Turn off if the game feels slow')
       + toggle('weatherFx', 'Weather effects', 'Rain, leaves, fireflies and birds. Turn off to save battery')
-      + toggle('followClock', 'Follow my clock', 'Day and night follow the time on this phone')
+      + toggle('followClock', 'Follow my clock', speed > 1 ? 'Paused above 1× speed' : 'Day and night follow the time on this phone')
       + toggle('roofColors', 'Colour-coded roofs', 'A roof\'s colour shows what the building is for. Reloads the game')
       + `<div class="row"><span>Sharpness<small>Lower saves battery</small></span><div class="segments">${sharp.map(([value, label]) =>
         `<button data-act="sharp" data-value="${value}" class="${s.sharpness === value ? 'active' : ''}">${label}</button>`).join('')}</div></div>`
@@ -1850,7 +1863,7 @@ export class Hud {
 
   showWelcomeBack(summary: AwaySummary): void {
     const lines = welcomeBackLines(summary, this.state?.level);
-    this.openSheet(`<h2>Welcome back</h2><p>While you were away (${formatTime(summary.seconds)}):</p>`
+    this.openSheet(`<h2>Welcome back</h2><p>While you were away (${formatTime(summary.seconds)} of game time):</p>`
       + `<div class="summary">${lines.map((l) => `<div>${l}</div>`).join('')}</div>`
       + `<div class="sheet-actions"><button class="btn" data-act="close">Back to the village</button></div>`, 'welcome');
   }

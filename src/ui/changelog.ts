@@ -28,6 +28,7 @@ export const CHANGELOG: ChangeEntry[] = [
       '🧱 The build menu has eleven tabs: Homes, Farm, Town, Animals, Storage, Crafts, Garden, Paths, Decor, Water and Wilds. A tab not open yet says what opens it.',
       '🍂 Seasons change what grows best. Check the forecast and look for seasonal hints on seeds.',
       '👆 Tap anything in the world. With Build or Plant open, a tap on something ready collects it.',
+      '⏩ Choose game speed in Settings. It follows your village across devices and while you are away.',
       '🖱️ On a computer, a right click or Escape puts the Build, Plant or Clear tool away.',
       '📱 Always landscape, with the tools along the bottom.',
     ],

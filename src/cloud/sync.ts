@@ -9,6 +9,8 @@ interface Session {
   token: string;
   base: number | null;
   saved: number;
+  /** Local save confirmed by the server before this device went to sleep. */
+  syncedAt?: number;
 }
 interface Revision { revision: number; created: number }
 interface Head extends Revision { save: SaveData }
@@ -28,7 +30,7 @@ export class Cloud {
   private conflict?: Head | { revision: 0; save?: undefined };
   private unreadable?: number;
   private running = false;
-  private pending?: 'resume' | 'hide';
+  private pending?: 'resume' | 'hide' | 'speed';
   private retry = 0;
   private timer?: number;
   private lastUpload = 0;
@@ -42,6 +44,11 @@ export class Cloud {
     if (!this.session) this.startup = null;
     try { this.nudged = !!localStorage.getItem(nudgeKey); } catch { this.nudged = true; }
     window.addEventListener('online', () => this.sync('resume'));
+    // Once play has started a delayed response must never replace local moves.
+    const playing = () => { this.startup = null; };
+    window.addEventListener('pointerdown', playing, true);
+    window.addEventListener('keydown', playing, true);
+    window.addEventListener('change', playing, true);
   }
 
   get connected() { return !!this.session; }
@@ -73,12 +80,14 @@ export class Cloud {
       }
       return;
     }
-    if (hide) this.sync('hide');
-    else if (!this.retry && Date.now() - this.lastUpload >= 60000) this.sync('tick');
+    if (hide) {
+      this.startup = data;
+      this.sync('hide');
+    } else if (!this.retry && Date.now() - this.lastUpload >= 60000) this.sync('tick');
     else this.hud.refreshCloud();
   }
 
-  sync(reason: 'resume' | 'hide' | 'tick') {
+  sync(reason: 'resume' | 'hide' | 'tick' | 'speed') {
     if (!this.session || this.conflict || this.unreadable) return;
     if (this.running) {
       if (reason !== 'tick') this.pending = reason;
@@ -100,9 +109,17 @@ export class Cloud {
     // The exact village on disk, before catch-up, proves we have that copy.
     if (!compare && session.base !== null && this.startup && head.save && contents(this.startup) === contents(head.save)) {
       this.mark(head, head.save);
+      this.startup = null;
       return;
     }
+    const before = this.startup;
     this.startup = null;
+    // An untouched device can follow its own village on resume without writing
+    // another revision. A different village or any unconfirmed edits still ask.
+    if (!compare && session.base !== null && session.syncedAt !== undefined && head.revision > session.base && head.save
+        && before && before.seed === head.save.seed && before.savedAt === session.syncedAt) {
+      return this.apply(head);
+    }
     if (!compare && decide(session.base, head.revision) === 'current') {
       return this.upload(head.revision, document.hidden);
     }
@@ -116,11 +133,12 @@ export class Cloud {
   }
 
   private mark(head: Revision, data: SaveData) {
-    this.startup = null;
     this.session!.base = head.revision;
     this.session!.saved = head.created;
     this.lastUpload = Date.now();
     this.lastState = contents(data);
+    this.session!.syncedAt = this.startup && contents(this.startup) === this.lastState
+      ? this.startup.savedAt : undefined;
     this.conflict = undefined;
     this.unreadable = undefined;
     this.persist();
@@ -128,7 +146,13 @@ export class Cloud {
 
   private async upload(base: number, hide: boolean) {
     const save = this.snapshot();
-    if (!this.conflict && this.lastState === contents(save)) return;
+    if (!this.conflict && this.lastState === contents(save)) {
+      if (hide && this.startup && contents(this.startup) === this.lastState) {
+        this.session!.syncedAt = this.startup.savedAt;
+        this.persist();
+      }
+      return;
+    }
     const head = await request<Revision>('/save', this.session!.token, 'PUT', { base, save }, hide);
     this.mark(head, save);
   }
@@ -143,7 +167,7 @@ export class Cloud {
   private apply(head: Head) {
     const state = deserialize(head.save, true);
     if (!state) this.cannotRead(head);
-    fastForward(state, Math.max(0, (Date.now() - head.save.savedAt) / 1000));
+    fastForward(state, Math.max(0, (Date.now() - head.save.savedAt) / 1000 * state.speed));
     state.events.length = 0;
     this.hud.closeSheet();
     this.restore(state);

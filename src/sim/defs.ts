@@ -17,6 +17,7 @@ export const VALLEY_MAP_SIZE = 72;
 
 /** Fixed simulation step in seconds. Rendering interpolates between steps. */
 export const TICK = 0.1;
+export const MAX_SPEED = 60;
 
 export const START_COINS = 400;
 export const START_FOOD = 80;

@@ -77,6 +77,9 @@ for (const engine of [webkit, chromium]) {
     assert.equal(await page.locator('[data-cloud="restore"]').count(), 0);
     await click('local');
     await saved();
+    const speedPut = page.waitForResponse(r => r.url() === api + '/save' && r.request().method() === 'PUT' && r.ok());
+    await page.getByLabel('Game speed').selectOption('10');
+    assert.equal((await speedPut).request().postDataJSON().save.speed, 10);
     await shot('connected');
     await page.locator('[data-act="close"]').click();
     await page.locator('#toolbar [data-tool="build"]').click();
@@ -109,12 +112,35 @@ for (const engine of [webkit, chromium]) {
     assert.notEqual(await page.evaluate(() => window.meadowmere.state.seed), seed);
     await click('restore');
     await page.waitForFunction(seed => window.meadowmere.state.seed === seed && window.meadowmere.state.stats.built === 1, seed);
-    console.log('Restored cottage after wiping storage');
+    assert.equal(await page.evaluate(() => window.meadowmere.state.speed), 10);
+    console.log('Restored cottage and speed after wiping storage');
+    // Leave a confirmed save, then change the speed on the other device.
+    await page.evaluate(() => {
+      window.meadowmere.advance(2);
+      window.dispatchEvent(new Event('pagehide'));
+    });
+    await page.waitForFunction(api => {
+      const session = JSON.parse(localStorage.getItem('meadowmere.cloud.' + api));
+      return session.syncedAt === JSON.parse(localStorage.getItem('meadowmere.save.v1')).savedAt;
+    }, api);
+    await page.evaluate(async api => {
+      const { token, base } = JSON.parse(localStorage.getItem('meadowmere.cloud.' + api));
+      const headers = { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' };
+      const { save } = await (await fetch(api + '/save', { headers })).json();
+      save.speed = 2;
+      const result = await fetch(api + '/save', { method: 'PUT', headers, body: JSON.stringify({ base, save }) });
+      if (!result.ok) throw Error('Second device speed change failed');
+      document.dispatchEvent(new Event('visibilitychange'));
+    }, api);
+    await page.waitForFunction(() => window.meadowmere.state.speed === 2);
+    assert.equal(await page.locator('[data-cloud="restore"]').isVisible(), false);
     const { remote, local } = await page.evaluate(async api => {
       const { token, base } = JSON.parse(localStorage.getItem('meadowmere.cloud.' + api));
       const headers = { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' };
       const { save } = await (await fetch(api + '/save', { headers })).json();
       save.coins += 1000;
+      save.speed = 3;
+      save.savedAt = Date.now();
       const result = await fetch(api + '/save', { method: 'PUT', headers, body: JSON.stringify({ base, save }) });
       if (!result.ok) throw Error('Second device write failed');
       window.meadowmere.state.coins += 25;
@@ -124,11 +150,15 @@ for (const engine of [webkit, chromium]) {
     await page.locator('[data-cloud="local"]').waitFor();
     await shot('conflict');
     await click('restore');
-    await page.waitForFunction(coins => window.meadowmere.state.coins === coins, remote);
+    // Taxes continue accruing during catch-up. The saved speeds identify the two revisions exactly.
+    await page.waitForFunction(() => window.meadowmere.state.speed === 3);
+    assert.ok(await page.evaluate(() => window.meadowmere.state.coins) >= remote);
     await settings();
     await click('history');
     await page.locator('[data-revision]').first().click();
-    await page.waitForFunction(coins => window.meadowmere.state.coins === coins, local);
+    await page.waitForFunction(() => window.meadowmere.state.speed === 2);
+    const restored = await page.evaluate(() => window.meadowmere.state.coins);
+    assert.ok(restored >= local && restored < remote);
     await settings();
     await click('signout');
     await google.click();
