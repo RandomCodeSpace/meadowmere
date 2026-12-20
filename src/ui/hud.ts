@@ -7,7 +7,7 @@ import {
   BUILDINGS, CATEGORIES, CROPS, CROP_ORDER, GOODS, GOOD_INFO, MAX_LEVEL, MAX_SPEED, MOVE_IN_HAPPINESS, LEAVE_HAPPINESS, NEED_INFO,
   MATERIALS, NEED_ORDER, NEED_WEIGHTS, REFUND, REGION_INFO, TREE_REGROW_SECONDS, STAND_INS, type BuildingDef, type BuildingKind, type Category, type CropKind, type GoodKind,
   type NeedKind, type ProduceDef, PLOT_COUNT, FAMILY_COLORS, familyName, familyOf, type Family,
-  AUTO_DELAY, AUTO_ROOM, AUTO_XP, CART_PRICE, PERKS, PERK_ORDER,
+  CART_PRICE, PERKS, PERK_ORDER,
   type PerkKind,
 } from '../sim/defs';
 import { automated, autoRoom, perkError, perkOn, perksFor, speedOf } from '../sim/perks';
@@ -1260,7 +1260,7 @@ export class Hud {
         if (pace) facts.push(pace);
         body = `<p>${def.desc}</p><div class="facts">${facts.map((f) => `<span class="fact">${f}</span>`).join('')}</div>`;
         if (ready) {
-          body += `<p>${p.emoji} ${p.name} ready to collect.</p>`;
+          if (!b.stuck) body += `<p>${p.emoji} ${p.name} ready to collect.</p>`;
           actions = `<button class="btn" data-act="collect">Collect ${payLine(p)}</button>`;
         } else if (waiting && p.input) {
           const input = GOOD_INFO[p.input.good];
@@ -1318,7 +1318,7 @@ export class Hud {
         if (b.stuck && (b.crop || def.produce)) {
           const good = b.crop?.kind ?? def.produce!.good;
           body = `<p class="stuck">📦 Make room for ${GOOD_INFO[good].name.toLowerCase()} or collect by hand.</p>${body}`;
-          actions = `<button class="btn plain" data-act="storehouse">📦 Sell goods</button>${actions}`;
+          actions = `<button class="btn plain" data-act="storehouse">📦 Goods</button>${actions}`;
         }
         if (state.perks.has('cart')) {
           const on = perkOn(state, b, 'cart');
@@ -1711,11 +1711,12 @@ export class Hud {
       + toggle('perf', 'Frame-rate meter', 'Shows frames per second on screen')
       + `<div class="row"><span>Crowd test<small>Adds 500 wandering villagers to test speed</small></span><button class="switch${this.stressOn ? ' on' : ''}" data-act="stress" aria-label="Crowd test"></button></div>`
       + `<div class="row"><span>Frame-rate test page<small>Measures what this phone really gives a web game</small></span><a class="link" href="${this.baseUrl}probe.html">Open</a></div>`;
-    return head + `<div class="row"><span>What's new<small>Changes in the latest updates</small></span><button class="btn plain" data-act="whatsnew">Read</button></div>`
-      + `<div class="row"><span>Back up village<small>Save a code you can keep in Notes or a message</small></span><button class="btn plain" data-act="backup">Back up</button></div>`
-      + `<div class="row"><span>Restore village<small>Load a village from a backup code</small></span><button class="btn plain" data-act="restore">Restore</button></div>`
-      + `<div class="row safety-row"><span>Is my village safe?<small data-dyn="safety">${escapeHtml(safetyLine(this.storagePersisted, isStandalone()))}</small></span></div>`
-      + `<div class="row"><span>Start over<small>Erases this village for good</small></span><button class="btn danger" data-act="reset">Erase</button></div>`;
+    return head + '<div class="village-actions">'
+      + '<button class="btn plain" data-act="whatsnew">📖 What’s new</button>'
+      + '<button class="btn plain" data-act="backup">📦 Back up village</button>'
+      + '<button class="btn plain" data-act="restore">🏡 Restore from code</button>'
+      + '<button class="btn danger" data-act="reset">Start over</button></div>'
+      + `<div class="row safety-row"><span>Is my village safe?<small data-dyn="safety">${escapeHtml(safetyLine(this.storagePersisted, isStandalone()))}</small></span></div>`;
   }
 
   /** What changed in the latest updates. `fromSettings` adds a way back to Settings. */
@@ -1878,7 +1879,7 @@ export class Hud {
     }).join('');
     const cart = perkError(state, 'cart');
     return '<button class="close" data-act="close" aria-label="Close">✕</button><h2>⚙️ Automation</h2>'
-      + `<p>Town Hall upgrades unlock these automatically. Workers collect after a ${Math.round(AUTO_DELAY * 100)}% delay, earn ${Math.round(AUTO_XP * 100)}% XP and leave ${Math.round(AUTO_ROOM * 100)}% of each store for you.</p>`
+      + '<p>Upgrade your Town Hall and villagers will take care of these jobs, even while you’re away.</p>'
       + milestones
       + `<div class="row"><span>🛒 Market cart<small>Optional at City. Sells new excess for ${Math.round(CART_PRICE * 100)}% of its price.</small></span>`
       + (cart === 'owned' ? '<span class="perk-owned">Owned</span>' : `<button class="btn small" data-act="perk-buy" data-perk="cart"${cart ? ' disabled' : ''}>${perkPrice('cart')}</button>`) + '</div>';
@@ -1988,7 +1989,6 @@ export class Hud {
       : '';
     return `<button class="close" data-act="close" aria-label="Close">✕</button>`
       + `<h2>📋 Order board</h2>`
-      + `<p>Fill orders for extra coins. A new order replaces each one you skip.</p>`
       + hallButton(state)
       + `<div class="orders">${cards}</div>`
       + `<div class="sheet-actions"><button class="btn plain" data-act="show-storehouse">📦 Storehouse</button>${merchant}</div>`;

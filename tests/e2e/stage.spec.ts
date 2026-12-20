@@ -6,7 +6,7 @@
 // the fingers all agree, and that turning the phone mid-game keeps the map.
 
 import { expect, type Page } from '@playwright/test';
-import { BUILDINGS } from '../../src/sim/defs';
+import { BUILDINGS, GOODS } from '../../src/sim/defs';
 import { findSpot, openGame, tapMap, test, type GameWindow } from './helpers';
 
 test.use({ serviceWorkers: 'block' });
@@ -132,6 +132,30 @@ test('the tool belt and corner buttons open water, goods, orders and return to t
   });
   await page.locator('#btn-town').tap();
   expect(await view(page)).toEqual(start);
+});
+
+test('all goods fit together and selecting wood does not sell it', async ({ page }) => {
+  await openGame(page);
+  await page.evaluate(() => {
+    const s = (window as GameWindow).meadowmere!.state;
+    s.goods.wood = 12;
+    s.goods.wheat = s.goodsCapacity;
+  });
+  await page.locator('#btn-bag').tap();
+  const book = page.locator('#sheet-card');
+  await expect(book.locator('.slot:visible')).toHaveCount(GOODS.length);
+  await book.locator('[data-act="inspect"][data-good="wood"]').tap();
+  await expect(book.locator('.sale')).toContainText('Wood · 12/');
+  await expect(book.locator('[data-act="sell"][data-count="1"]')).toBeVisible();
+  expect(await book.evaluate(el => el.scrollHeight <= el.clientHeight + 1 && el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  await book.locator('[data-act="show-fishbook"]').tap();
+  const next = book.locator('[data-turn="1"]');
+  if (await next.isVisible()) {
+    await next.tap();
+    await expect(book.locator('.page-turn b')).toHaveText(/^2 \//);
+    await book.locator('[data-turn="-1"]').tap();
+    await expect(book.locator('.page-turn b')).toHaveText(/^1 \//);
+  }
 });
 
 test('panning, zooming and taps land where the finger is', async ({ page }) => {

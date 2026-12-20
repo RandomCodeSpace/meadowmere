@@ -1031,9 +1031,7 @@ html.installed body {
 .era-needs li span {
   flex: 1;
   min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 
 .era-needs li b {
@@ -2514,11 +2512,12 @@ a.link {
   margin: 3px 0 10px;
 }
 .settings-tabs button { flex: 1; font-size: 14px; }
-.play-options {
+.village-actions, .play-options {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 0 16px;
 }
+.village-actions { gap: 10px; margin-bottom: 9px; }
 .play-options .row:last-child { grid-column: 1 / -1; }
 #sheet-card .play-options .row { min-height: 44px; gap: 6px; }
 #sheet-card .play-options small { display: none; }
@@ -2594,4 +2593,23 @@ a.link {
   #panel .facts { margin-bottom: 4px; }
   #panel h3.era-next { margin: 3px 0; }
   #panel .actions .btn { padding-inline: 8px; min-height: 36px; }
+}
+
+@container stage (width < 680px) {
+  #panel .keep .card { font-size: 9px; }
+  #panel .keep .card .cost { padding-inline: 1px; }
+  #panel .actions .btn { font-size: 12px; padding-inline: 6px; gap: 3px; }
+  #panel .actions .more { display: none; }
+  .era-needs li { padding: 2px 4px; gap: 3px; }
+  #panel .facts { gap: 3px; }
+  #panel .fact { padding: 2px 4px; }
+  .sale strong { font-size: 12px; }
+}
+@container stage (height < 350px) {
+  #ui:has(#panel:not([hidden])) :is(#progress, #top) { visibility: hidden; }
+  #panel .era-now { margin: 0; }
+  #panel .facts { margin-bottom: 2px; }
+  #panel p { margin-bottom: 3px; }
+  #panel .actions { gap: 4px; }
+  #sheet-card .row small { line-height: 1.1; }
 }

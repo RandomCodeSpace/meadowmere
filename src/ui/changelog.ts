@@ -18,7 +18,8 @@ export const CHANGELOG: ChangeEntry[] = [
     date: '21 December',
     items: [
       'Tap the pointing hand or its build prompt to place your cottage on the glowing spot.',
-      'Tap through the village book, find your favourite settings by tab and pick crops right on the field.',
+      'See all your goods at once. Tap an item for its price, or pick a crop right on the field.',
+      'The smaller clock shows your level. Tap it for XP and the forecast.',
       'Town Hall upgrades now bring free replanting, harvesting, collection and faster production. The Market cart stays optional.',
       'New hand-drawn symbols mark crops, goods and village needs. Swallows are smaller overhead.',
       'Each good has its own storage. Full wheat stores no longer stop wood, stone or eggs from coming in.',
