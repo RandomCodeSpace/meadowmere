@@ -17,6 +17,7 @@ export const CHANGELOG: ChangeEntry[] = [
     id: '2026-12-21',
     date: '21 December',
     items: [
+      'The game checks for updates when you return or reconnect.',
       'Lighter labels and smaller phone menus leave more of your village in view.',
       'Grow one barn through five stages. Improve your woodcutter, Stone Yard, Sawmill and Joinery in place. Existing buildings stay put.',
       'Wood, stone and planks now show their own storage limits at the front of the Storehouse.',

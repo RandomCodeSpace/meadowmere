@@ -101,11 +101,19 @@ async function waitForWaitingVersion(page: Page): Promise<void> {
   await expect.poll(() => page.evaluate(async () => !!(await navigator.serviceWorker.getRegistration())?.waiting), { timeout: 60_000 }).toBe(true);
 }
 
-test('an installed game offers a new version, and tapping the offer reloads into it with the village kept', async ({ page }) => {
+test('returning to an installed game offers a new version and tapping it keeps the village', async ({ page }) => {
   await page.goto(site.url);
   await waitForGame(page);
   expect(await page.evaluate(() => window.isSecureContext)).toBe(true);
   await waitForController(page);
+
+  // Resume from the stored copy before making changes to the village.
+  await page.reload();
+  await waitForGame(page);
+  expect(await page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+  expect(await release(page)).toBe('first');
+  const firstCaches = await cacheNames(page);
+  expect(firstCaches).toHaveLength(1);
 
   // A village worth keeping: one cottage.
   await pickBuilding(page, 'cottage');
@@ -114,17 +122,9 @@ test('an installed game offers a new version, and tapping the offer reloads into
   await expect.poll(async () => ofKind(await snapshot(page), 'cottage').length).toBe(1);
   await putToolAway(page);
 
-  // Next start: the game runs from its stored copy.
-  await page.reload();
-  await waitForGame(page);
-  expect(await page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
-  expect(await release(page)).toBe('first');
-  const firstCaches = await cacheNames(page);
-  expect(firstCaches).toHaveLength(1);
-
-  // ---- A new version is published and found ----
+  // The app stays open while a new version is published. Bring it back to the foreground.
   await site.publishSecondVersion();
-  await checkForUpdate(page);
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   const offer = page.locator('#update');
   await expect(offer).toBeVisible();
   // It waits for the player: the page still runs the first version.
@@ -149,7 +149,7 @@ test('an installed game offers a new version, and tapping the offer reloads into
   await expect(page.locator('#update')).toHaveCount(0);
 });
 
-test('the session that first installed the game can still take an update later', async ({ page }) => {
+test('the session that first installed the game checks for an update when it comes back online', async ({ page }) => {
   await page.goto(site.url);
   await waitForGame(page);
   await mark(page);
@@ -159,8 +159,9 @@ test('the session that first installed the game can still take an update later',
   await expect(page.locator('#update')).toHaveCount(0);
   const kept = await snapshot(page);
 
+  await page.context().setOffline(true);
   await site.publishSecondVersion();
-  await checkForUpdate(page);
+  await page.context().setOffline(false);
   const offer = page.locator('#update');
   await expect(offer).toBeVisible();
   await offer.tap();
