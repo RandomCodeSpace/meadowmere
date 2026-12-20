@@ -599,6 +599,7 @@ export class Guide {
   private panelEl = document.getElementById('panel');
   private paletteEl = document.getElementById('palette');
   private toolbarEl = document.getElementById('toolbar');
+  private progressEl = document.getElementById('progress');
   private sheetEl = document.getElementById('sheet');
 
   private step: GuideStep | null = null;
@@ -787,11 +788,17 @@ export class Guide {
       }
       if (target) {
         const dynamicTarget = step.kind === 'card' || step.kind === 'seed' || step.kind === 'panel' || step.kind === 'sheet';
-        const posKey = `${key}|${this.chromeKey}`;
+        // Where the button is now, not where it was when the step began: the
+        // phone's safe areas can arrive after the first layout (an installed
+        // app's home indicator), and they move the buttons with no other sign.
+        let r = stage.rect(target.getBoundingClientRect());
+        const posKey = `${key}|${this.chromeKey}|${Math.round(r.left)},${Math.round(r.top)},${Math.round(r.width)},${Math.round(r.height)}`;
         if (dynamicTarget || chromeChanged || posKey !== this.targetPosKey) {
           this.targetPosKey = posKey;
-          if (step.kind === 'card' || step.kind === 'seed' || (step.kind === 'panel' && step.crop)) this.keepCardInView(target);
-          const r = stage.rect(target.getBoundingClientRect());
+          if (step.kind === 'card' || step.kind === 'seed' || (step.kind === 'panel' && step.crop)) {
+            this.keepCardInView(target);
+            r = stage.rect(target.getBoundingClientRect());
+          }
           this.targetPos.ok = r.width !== 0 && !(target as HTMLElement).closest('[hidden]');
           this.targetPos.x = r.left + r.width / 2;
           this.targetPos.y = r.top + r.height / 2;
@@ -850,7 +857,11 @@ export class Guide {
     const newbie = this.ui.classList.contains('newbie');
     // The goal's length too: a longer goal is a wider banner.
     const goal = qHidden || !this.questEl ? 0 : this.questEl.textContent?.length ?? 0;
-    const nextKey = `${stage.width}|${stage.height}|${qHidden ? 1 : 0}|${pHidden ? 1 : 0}|${palHidden ? 1 : 0}|${sHidden ? 1 : 0}|${newbie ? 1 : 0}|${goal}`;
+    // Where the toolbar and the goal stand, which the safe areas move (and may arrive late).
+    const tools = this.toolbarEl ? this.toolbarEl.getBoundingClientRect() : null;
+    const top = this.progressEl ? this.progressEl.getBoundingClientRect() : null;
+    const placed = `${Math.round(tools?.left ?? 0)},${Math.round(tools?.top ?? 0)},${Math.round(top?.left ?? 0)},${Math.round(top?.top ?? 0)}`;
+    const nextKey = `${stage.width}|${stage.height}|${qHidden ? 1 : 0}|${pHidden ? 1 : 0}|${palHidden ? 1 : 0}|${sHidden ? 1 : 0}|${newbie ? 1 : 0}|${goal}|${placed}`;
     if (nextKey === this.chromeKey) return false;
     this.chromeKey = nextKey;
     const q = !qHidden && this.questEl ? stage.rect(this.questEl.getBoundingClientRect()) : null;

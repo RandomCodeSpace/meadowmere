@@ -114,7 +114,8 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   `elementFromPoint`) go through `stage` in `src/ui/stage.ts`. On a phone (the stage at most 540 px
   tall) the tools are one row at the bottom middle, clear of the safe areas, and the build menu
   and a building's details open as a low sheet just above them; messages show at the top right.
-  The guide (`guide.ts`) keeps its hand and label off the button it points at and its row, and off
+  The guide (`guide.ts`) reads where its button is on every update (safe areas can arrive late and
+  move the buttons), keeps its hand and label off the button it points at and its row, and off
   the goal (between the goal and a low menu it shrinks the hand to fit). On the low sheet, what the
   chosen building does is cut at a whole line with an ellipsis when it does not fit beside the
   cards, and a tap shows it in full over the menu.

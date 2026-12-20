@@ -5,7 +5,12 @@
 import { expect, type Page } from '@playwright/test';
 import { BUILDINGS } from '../../src/sim/defs';
 import { QUESTS } from '../../src/sim/quests';
-import { openGame, snapshot, test, type GameWindow } from './helpers';
+import { serialize } from '../../src/sim/save';
+import { TOWNHALL_X, TOWNHALL_Y, newGame, xpForLevel } from '../../src/sim/state';
+import { SAVE_KEY, openGame, snapshot, test, type GameWindow } from './helpers';
+import { placeNear } from './waterside';
+
+const SEED = 2026;
 
 test.use({ serviceWorkers: 'block' });
 
@@ -170,3 +175,121 @@ test('pointing at a tab of the build menu, the hand and its label stay off the g
   await expect.poll(async () => (await pointer(page))?.text).toBe('Open Farm');
   expect(await clear('farm')).toEqual([]);
 });
+
+// Where an iPhone with a Dynamic Island keeps clear, in the stage's own directions
+// (as tests/e2e/stage.spec.ts acts them out): sideways the island side, the far
+// side and the home indicator along the bottom; upright, turned with the stage.
+const SIDEWAYS = { top: 0, right: 62, bottom: 21, left: 62 };
+const UPRIGHT_TURNED = { top: 0, right: 34, bottom: 0, left: 62 };
+
+/** The phone's safe areas, arriving after the game has started (as an installed app's can). */
+async function safeAreasLate(page: Page): Promise<void> {
+  const upright = page.viewportSize()!.height > page.viewportSize()!.width;
+  const s = upright ? UPRIGHT_TURNED : SIDEWAYS;
+  await page.addStyleTag({ content: `:root, :root:root { --safe-top: ${s.top}px !important; --safe-right: ${s.right}px !important; --safe-bottom: ${s.bottom}px !important; --safe-left: ${s.left}px !important; }` });
+}
+
+/** How far the ring is from fitting round `button` (it stands 4 px out all round); null when it fits. */
+function ringOff(page: Page, button: string): Promise<string | null> {
+  return page.evaluate((selector) => {
+    const guide = document.getElementById('guide');
+    if (!guide || guide.hidden) return 'no ring';
+    const ring = guide.querySelector('.ring')!.getBoundingClientRect();
+    const target = [...document.querySelectorAll(selector)].filter((el) => el.getBoundingClientRect().width > 0).pop();
+    if (!target) return `no ${selector}`;
+    const b = target.getBoundingClientRect();
+    const off = Math.max(
+      Math.abs(ring.left - (b.left - 4)), Math.abs(ring.top - (b.top - 4)),
+      Math.abs(ring.right - (b.right + 4)), Math.abs(ring.bottom - (b.bottom + 4)),
+    );
+    return off <= 2 ? null : `ring ${[ring.left, ring.top, ring.right, ring.bottom].map(Math.round)} round button ${[b.left, b.top, b.right, b.bottom].map(Math.round)}`;
+  }, button);
+}
+
+/** A village with a cottage, a well and an empty field, saved where the game will find it on opening. */
+async function openVillage(page: Page): Promise<void> {
+  const state = newGame(SEED);
+  state.coins = 5000;
+  state.level = 3;
+  state.xp = xpForLevel(3);
+  for (const kind of ['cottage', 'well', 'field'] as const) placeNear(state, kind, TOWNHALL_X + 6, TOWNHALL_Y + 4);
+  state.quest = QUESTS.findIndex((q) => q.id === 'coop');
+  const save = serialize(state, Date.now());
+  await page.addInitScript(({ key, save }) => {
+    if (sessionStorage.getItem('e2e.seeded')) return;
+    sessionStorage.setItem('e2e.seeded', '1');
+    localStorage.setItem(key, JSON.stringify(save));
+  }, { key: SAVE_KEY, save });
+  await openGame(page);
+}
+
+/** Sets the goal being worked on, and anything else the step needs. */
+function setGoal(page: Page, id: string): Promise<void> {
+  return page.evaluate((at) => {
+    const s = (window as GameWindow).meadowmere!.state;
+    s.quest = at;
+    s.rev++;
+  }, QUESTS.findIndex((q) => q.id === id));
+}
+
+for (const installed of [false, true]) {
+  test(`the ring fits round the button it points at, with the safe areas arriving late${installed ? ', installed on the home screen' : ''}`, async ({ page }) => {
+    if (installed) {
+      // iOS gives the installed game's page the screen less the status bar; the game sizes itself to the screen.
+      const vp = page.viewportSize()!;
+      await page.addInitScript(({ short, long }) => {
+        Object.defineProperty(navigator, 'standalone', { get: () => true });
+        Object.defineProperty(screen, 'width', { get: () => short });
+        Object.defineProperty(screen, 'height', { get: () => long });
+      }, { short: Math.min(vp.width, vp.height), long: Math.max(vp.width, vp.height) + 20 });
+    }
+    await openVillage(page);
+    const ringFits = async (text: string, button: string): Promise<void> => {
+      await expect.poll(async () => (await pointer(page))?.text, { message: `the guide says "${text}"`, timeout: 20_000 }).toBe(text);
+      await expect.poll(() => ringOff(page, button), { message: `the ring on "${text}"` }).toBeNull();
+    };
+
+    // A tool along the bottom, measured before the safe areas come. Past the
+    // first goals the guide shows once the player pauses (asking would open the menu itself).
+    await expect.poll(async () => (await pointer(page))?.text, { timeout: 20_000 }).toBe('Tap Build');
+    await safeAreasLate(page);
+    await ringFits('Tap Build', '#toolbar [data-tool="build"]');
+
+    // A tab of the build menu, then a card in it.
+    await page.locator('#toolbar [data-tool="build"]').tap();
+    await ringFits('Open Farm', '#tabs [data-category="farm"]');
+    await page.locator('#tabs [data-category="farm"]').tap();
+    await ringFits(`Pick the ${BUILDINGS.coop.name}`, '#cards [data-kind="coop"]');
+    await page.locator('#toolbar [data-tool="build"]').tap();
+
+    // The Plant tool, for the empty field.
+    await setGoal(page, 'plant');
+    await ringFits('Tap Plant', '#toolbar [data-tool="seed"]');
+
+    // A button in a building's details: buying wild land.
+    await page.evaluate(() => {
+      (window as GameWindow).meadowmere!.state.level = 5;
+    });
+    await setGoal(page, 'land1');
+    await page.locator('#quest').tap();
+    await expect(page.locator('#panel h2', { hasText: 'Wild land' })).toBeVisible();
+    await ringFits('Tap to buy', '#panel [data-act="buy"]');
+    await page.evaluate(() => ((window as GameWindow).meadowmere! as unknown as { select(b: unknown): void }).select(null));
+    await expect(page.locator('#panel')).toBeHidden();
+
+    // A button in a sheet: filling an order.
+    await page.evaluate((at) => {
+      const s = (window as GameWindow).meadowmere!.state;
+      s.quest = at;
+      for (const slot of s.orders) {
+        slot.order = null;
+        slot.readyAt = 1e9;
+      }
+      s.orders[0] = { order: { id: s.nextOrderId++, items: [{ good: 'wheat', count: 2 }], coins: 30, xp: 3 }, readyAt: 0 };
+      s.goods.wheat = 2;
+    }, QUESTS.findIndex((q) => q.id === 'order1'));
+    await page.locator('#quest').tap();
+    await expect(page.locator('#sheet-card h2', { hasText: 'Order board' })).toBeVisible();
+    await ringFits('Tap Fill', '#sheet-card [data-act="fill"]:not([disabled])');
+  });
+}
