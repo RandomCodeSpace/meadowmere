@@ -137,9 +137,19 @@ test('tapping villagers, animals, trees, crops, decor and ponds opens anchored b
     return { id: c.id, pt: game.pagePoint(c.x, c.y, 0.45) };
   }, { x: homeSpot.x, y: homeSpot.y });
   expect(villagerPt, 'visible villager to tap').not.toBeNull();
-  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
-  await tapMap(page, villagerPt!.pt);
-  await expect(bubble).toBeVisible();
+  // The villager walks while the test talks to the page, and a slow machine can
+  // let it get well past the point read a moment ago; so read where it is now,
+  // tap there, and try again (a few times) if the finger came down behind it.
+  await expect(async () => {
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    const now = await page.evaluate((id) => {
+      const game = (window as GameWindow).meadowmere!;
+      const c = game.state.citizens.find((x) => x.id === id)!;
+      return game.pagePoint(c.x, c.y, 0.45);
+    }, villagerPt!.id);
+    await tapMap(page, now);
+    await expect(bubble).toBeVisible({ timeout: 2000 });
+  }).toPass({ timeout: 20000 });
   await expect(bubble).toHaveAttribute('data-kind', 'villager');
   await expect(bubble).toContainText('Mood:');
   await expect(bubble).toContainText(BUILDINGS.cottage.name);
