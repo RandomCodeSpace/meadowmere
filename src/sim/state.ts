@@ -2,7 +2,7 @@
 // Pure data and logic: nothing here touches the DOM or the renderer.
 
 import {
-  BASE_GOODS_STORAGE, BASE_STORAGE, BUILDINGS, CROPS, GOODS, GOOD_INFO, IRRIGATION_RADIUS, LEVEL_XP, MAP_H, MAP_W,
+  BASE_GOODS_STORAGE, BASE_STORAGE, BASE_KIND, BUILDINGS, BUILD_LIMITS, CROPS, GOODS, GOOD_INFO, IRRIGATION_RADIUS, LEVEL_XP, MAP_H, MAP_W,
   MAX_HARVEST_BONUS, MAX_LEVEL, ORDER_SLOTS, PERKS, PERK_ORDER, REFUND, START_COINS, START_FOOD, SURPLUS_PRICE, WATER_VERSION, isKind,
   LAND_LEVEL_CAP, LAND_LEVEL_FIRST, LAND_PLOTS_PER_LEVEL, LAND_PRICE_BASE, LAND_PRICE_GROWTH, LAND_PRICE_ROUND,
   LAND_PRICE_STEP, LAND_XP_SHARE, RING_PRICE_BASE, RING_PRICE_STEP,
@@ -787,7 +787,7 @@ export function buyPlot(state: GameState, plot: number): number | null {
  * `connect`: a canal tile that does not touch water or another canal tile.
  */
 export type PlaceError =
-  | 'bounds' | 'wild' | 'water' | 'occupied' | 'shore' | 'region' | 'beside' | 'connect' | 'wood' | 'stone' | 'planks' | 'coins' | 'level' | 'era';
+  | 'limit' | 'bounds' | 'wild' | 'water' | 'occupied' | 'shore' | 'region' | 'beside' | 'connect' | 'wood' | 'stone' | 'planks' | 'coins' | 'level' | 'era';
 
 /** True when tile (x, y) is a dug/planned/filled canal tile. */
 export function isCanal(state: GameState, x: number, y: number): boolean {
@@ -964,6 +964,21 @@ export function spansWater(state: GameState, kind: BuildingKind, x: number, y: n
   return false;
 }
 
+/** Count player buildings, including sites and all upgrade tiers, against the same allowance. */
+export function buildingCount(state: GameState, kind: BuildingKind): number {
+  const base = BASE_KIND[kind];
+  let count = 0;
+  for (const b of state.buildings) {
+    if (b.id >= state.wildBelow && BASE_KIND[b.construction?.kind ?? b.kind] === base) count++;
+  }
+  return count;
+}
+
+export function atBuildLimit(state: GameState, kind: BuildingKind): boolean {
+  const cap = BUILD_LIMITS[BASE_KIND[kind]]?.[state.era];
+  return cap !== undefined && buildingCount(state, kind) >= cap;
+}
+
 /** Why `kind` cannot go at (x, y), or null when it can. */
 export function placementError(state: GameState, kind: BuildingKind, x: number, y: number, free = false): PlaceError | null {
   const def = BUILDINGS[kind];
@@ -996,6 +1011,7 @@ export function placementError(state: GameState, kind: BuildingKind, x: number, 
   if (!free) {
     if (state.level < def.level) return 'level';
     if (state.era < (def.era ?? 0)) return 'era';
+    if (atBuildLimit(state, kind)) return 'limit';
     if (state.coins < def.cost) return 'coins';
     for (const m of MATERIALS) if (state.goods[m] < (def[m] ?? 0)) return m;
   }

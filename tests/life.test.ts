@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { BUILDINGS, DUCKS_MAX, DUCKS_MIN, MAP_H, MAP_W } from '../src/sim/defs';
-import { emptyState, insertBuilding, newGame, placeBuilding, placementError, tileIndex, type GameState } from '../src/sim/state';
+import { emptyState, insertBuilding, newGame, placeBuilding, placementError, refreshCapacity, tileIndex, townHall, type GameState } from '../src/sim/state';
 import { petOf } from '../src/sim/variants';
 import { petYards, pondDecor } from '../src/render/life';
 import { keepsGrass } from '../src/render/ground';
@@ -88,6 +88,8 @@ describe('pond life', () => {
 
   it('clears pads, reeds and ducks from under a bridge or jetty', () => {
     const state = newGame(SEED);
+    townHall(state)!.kind = 'townhall_5';
+    refreshCapacity(state);
     state.level = 10;
     state.coins = 100_000;
     // All the land bought, so the ponds are open to building on.

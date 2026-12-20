@@ -18,7 +18,7 @@ import {
   WAGON_H, WAGON_W, anyOrderFillable, buyError, canFill, caravanHere, caravanStop, cartSpot, makes, merchantHere, merchantOffer,
 } from '../sim/trade';
 import {
-  buildingAt, cropStage, landError, onWildLand, placementError, plotRect, produceReady, regionAt,
+  atBuildLimit, buildingAt, cropStage, landError, onWildLand, placementError, plotRect, produceReady, regionAt,
   tileOwned, townHall, upgradeError,
   type Building, type GameState, landLevel, landPrice,
 } from '../sim/state';
@@ -159,7 +159,7 @@ function nearest(state: GameState, test: (b: Building) => boolean): Building | n
 
 function buildFlow(state: GameState, ctx: GuideContext, kind: BuildingKind): GuideStep | null {
   const def = BUILDINGS[kind];
-  if (state.level < def.level || state.era < (def.era ?? 0) || state.coins < def.cost || !hasMaterials(state, def) || !def.category) return null;
+  if (state.level < def.level || state.era < (def.era ?? 0) || state.coins < def.cost || !hasMaterials(state, def) || !def.category || atBuildLimit(state, kind)) return null;
   if (state.sites.some((b) => b.construction?.kind === kind)) return null;
   const tool = ctx.tool;
   if (tool.type !== 'build') return ctx.selected ? null : { kind: 'tool', tool: 'build', text: 'Tap Build' };

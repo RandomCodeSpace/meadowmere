@@ -80,6 +80,22 @@ test('select a cottage, upgrade it from its panel, and keep the bigger home afte
   await expect(page.locator('#stat-pop small')).toHaveText(`/${after.housing}`);
 });
 
+test('at the barn limit its Build card opens the existing barn and its next upgrade', async ({ page }) => {
+  await openGame(page);
+  await setState(page, { level: 5, xp: xpForLevel(5), coins: 2000 });
+  const barn = await pickBuilding(page, 'barn');
+  await expect(barn.locator('.quota')).toHaveText('0/1');
+  const spot = await findSpot(page, BUILDINGS.barn.w, BUILDINGS.barn.h);
+  await tapMap(page, spot.centres[0]!);
+  await expect(barn.locator('.quota.full')).toHaveText('1/1');
+  await barn.tap();
+  await expect(page.locator('#palette')).toBeHidden();
+  await expect(page.locator('#panel h2')).toHaveText('Barn');
+  await expect(page.locator('#panel button[disabled]')).toContainText('Big Barn as a Village');
+  await expect(page.locator('#panel')).toContainText('+80 per good');
+  expect(ofKind(await snapshot(page), 'barn')).toHaveLength(1);
+});
+
 test('reach the town hall from its order board, where it lists what the next era needs, with no way to clear it', async ({ page }) => {
   await openGame(page);
   const hallAt = (): Promise<{ id: number; kind: string; x: number; y: number }> => page.evaluate(() => {

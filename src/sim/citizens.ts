@@ -2,7 +2,7 @@
 // and come back. They make the village feel alive; the economy does not depend
 // on where they are standing.
 
-import { BUILDINGS, CANAL_DIG_SECONDS, CANAL_MAX_WORKERS, MAP_H, MAP_W, NIGHT_OUTING_CHANCE, TUNIC_COLORS, type BuildingKind } from './defs';
+import { BUILDINGS, CANAL_DIG_SECONDS, CANAL_MAX_WORKERS, MAP_H, MAP_W, NIGHT_OUTING_CHANCE, OUT_PER_HOME, TUNIC_COLORS, type BuildingKind } from './defs';
 import { findPath, isRoad, isWalkable, type Rect } from './path';
 import {
   addXp, centreOf, floodCanals, hasAdjacentWater, inBounds, random, tileIndex,
@@ -147,13 +147,22 @@ function setPath(c: Citizen, path: number[], state: Citizen['state']): void {
   c.hidden = false;
 }
 
+/** Only check when leaving home. Residents already outside can still take a digging job. */
+function canGoOut(state: GameState, home: number): boolean {
+  let out = 0;
+  for (const c of state.citizens) {
+    if (c.home === home && !c.hidden && ++out >= OUT_PER_HOME) return false;
+  }
+  return true;
+}
+
 function startTrip(state: GameState, c: Citizen): void {
   if (budget <= 0) {
     c.timer = 0.2 + random(state) * 0.6;
     return;
   }
   const home = state.byId.get(c.home);
-  if (!home || state.places.length === 0) {
+  if (!home || state.places.length === 0 || !canGoOut(state, c.home)) {
     c.timer = 5;
     return;
   }
@@ -364,7 +373,7 @@ function assignDiggers(state: GameState): void {
         worker = c;
         break;
       }
-      if (c.state === 'home' && !worker) worker = c;
+      if (c.state === 'home' && !worker && canGoOut(state, c.home)) worker = c;
     }
     if (!worker) break;
     let sx: number;

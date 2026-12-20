@@ -17,6 +17,9 @@ export const CHANGELOG: ChangeEntry[] = [
     id: '2026-12-21',
     date: '21 December',
     items: [
+      'Build shows how many you can place. At the limit, tap a card to see upgrades. Trees and ornaments are in Decor.',
+      'Reach Village to improve barns, markets and workshops. A Big Barn adds space for 300 food and 80 more of each good.',
+      'Families take turns going out, up to two at a time. A City welcomes up to 200 villagers.',
       'Tap the pointing hand or its build prompt to place your cottage on the glowing spot.',
       'Tap the arrows to browse Build and Plant. Home details close when you pick a tool.',
       'The Town Hall panel steps aside while your village transforms.',

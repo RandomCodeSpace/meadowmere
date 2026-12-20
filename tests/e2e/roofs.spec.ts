@@ -18,7 +18,7 @@ test('roofs are colour-coded, the menu says by what, and Settings turns it off',
   await page.locator('[data-tool="build"]').tap();
   const homes = `#${FAMILY_COLORS.homes!.toString(16).padStart(6, '0')}`;
   await expect(page.locator('#tabs [data-category="homes"] .swatch')).toHaveAttribute('style', `--family:${homes}`);
-  await expect(page.locator('#tabs [data-category="garden"] .swatch')).toHaveCount(0);
+  await expect(page.locator('#tabs [data-category="decor"] .swatch')).toHaveCount(0);
   await expect(page.locator('#cards .card[data-kind="cottage"]')).toHaveClass(/family/);
   await page.locator('[data-tool="build"]').tap();
 

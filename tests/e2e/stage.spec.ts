@@ -6,7 +6,8 @@
 // the fingers all agree, and that turning the phone mid-game keeps the map.
 
 import { expect, type Page } from '@playwright/test';
-import { BUILDINGS, GOODS } from '../../src/sim/defs';
+import { kindsIn } from '../../src/sim/categories';
+import { BUILDINGS, CATEGORIES, GOODS } from '../../src/sim/defs';
 import { findSpot, openGame, tapMap, test, type GameWindow } from './helpers';
 
 test.use({ serviceWorkers: 'block' });
@@ -524,13 +525,14 @@ test('the palette fits all build tabs without scrolling and pages cards with arr
   await page.locator('#toolbar [data-tool="build"]').tap();
   await expect(page.locator('#palette')).toBeVisible();
 
-  // All 11 tabs fit in one row inside #palette with no scrolling or clipped labels.
+  // All tabs fit in one row inside #palette with no scrolling or clipped labels.
+  await expect(page.locator('#tabs [data-category]')).toHaveCount(CATEGORIES.length);
+  await expect(page.locator('#cards [data-kind="cottage"] .quota')).toHaveText('0/28');
   const tabProblems = await page.evaluate(() => {
     const out: string[] = [];
     const tabs = document.getElementById('tabs')!;
     if (tabs.scrollWidth > tabs.clientWidth + 1) out.push(`#tabs scrolls horizontally (${tabs.scrollWidth} > ${tabs.clientWidth})`);
     const buttons = [...tabs.querySelectorAll<HTMLElement>('button[data-category]')];
-    if (buttons.length !== 11) out.push(`expected 11 tabs, got ${buttons.length}`);
     const tops = new Set(buttons.map((b) => Math.round(b.offsetTop)));
     if (tops.size !== 1) out.push(`tabs wrapped onto ${tops.size} rows`);
     for (const b of buttons) {
@@ -547,7 +549,7 @@ test('the palette fits all build tabs without scrolling and pages cards with arr
   await expect(page.locator('#cards-row [data-page="next"]')).toBeHidden();
   await expect(page.locator('#cards-pager')).toBeHidden();
 
-  // Multi-page category (Decor: 13 cards): arrows + page indicator, tap through every page, no scrolling or clipping.
+  // Multi-page category (Decor): arrows + page indicator, tap through every page, no scrolling or clipping.
   await page.locator('#tabs [data-category="decor"]').tap();
   const prev = page.locator('#cards-row [data-page="prev"]');
   const next = page.locator('#cards-row [data-page="next"]');
@@ -586,7 +588,7 @@ test('the palette fits all build tabs without scrolling and pages cards with arr
   }
   await expect(next).toBeDisabled();
   await expect(prev).toBeEnabled();
-  expect(seen.size).toBe(13);
+  expect(seen).toEqual(new Set(kindsIn('decor')));
 
   // Tapping Prev steps back to the previous page.
   await prev.tap();
@@ -594,9 +596,9 @@ test('the palette fits all build tabs without scrolling and pages cards with arr
 
   // Selecting a building on the first page jumps back so the selected card is visible.
   await page.evaluate(() => {
-    ((window as GameWindow).meadowmere! as unknown as { setTool(t: { type: 'build'; kind: string }): void }).setTool({ type: 'build', kind: 'bench' });
+    ((window as GameWindow).meadowmere! as unknown as { setTool(t: { type: 'build'; kind: string }): void }).setTool({ type: 'build', kind: 'tree_oak' });
   });
-  await expect(page.locator('#cards .card[data-kind="bench"]')).toBeVisible();
+  await expect(page.locator('#cards .card[data-kind="tree_oak"]')).toBeVisible();
   await expect(pager.locator('.pager-count')).toHaveText(`1/${totalPages}`);
 
   // Check every build tab (including crafts with Woodcutter's Lodge, water, wilds) and Plant (all crops) for zero scroll/clip and readable hints.

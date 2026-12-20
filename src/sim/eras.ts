@@ -2,7 +2,7 @@
 // next, and what a saved village from before eras is placed in.
 // Pure rules over the data in defs.ts (ERAS); nothing here changes the state.
 
-import { BUILDINGS, ERAS, REGION_ERA, isKind, type BuildingKind, type Region } from './defs';
+import { BUILDINGS, ERAS, LEGACY_MARKET_TOWN_CAP, REGION_ERA, isKind, type BuildingKind, type Region } from './defs';
 import type { GameState } from './state';
 
 /** The era each town hall tier belongs to, by kind. */
@@ -21,9 +21,12 @@ export function populationCap(era: number): number {
   return ERAS[Math.max(0, Math.min(LAST_ERA, era))]!.population;
 }
 
-/** The first era whose limit houses `population` villagers. */
+/** Keep the original population thresholds when restoring a legacy village. */
 export function eraForPopulation(population: number): number {
-  for (let i = 0; i < ERAS.length; i++) if (population <= ERAS[i]!.population) return i;
+  for (let i = 0; i < ERAS.length; i++) {
+    const cap = ERAS[i]!.hall === 'townhall_4' ? LEGACY_MARKET_TOWN_CAP : ERAS[i]!.population;
+    if (population <= cap) return i;
+  }
   return LAST_ERA;
 }
 

@@ -79,6 +79,7 @@ describe('construction supplies', () => {
       expect(s.goods.wood).toBe(0);
     }
     const barn = placeBuilding(s, 'barn', 8, 2)!;
+    s.era = 1;
     expect(upgradeBuilding(s, barn.id)).not.toBeNull();
     expect(s.goods.planks).toBe(0);
   });

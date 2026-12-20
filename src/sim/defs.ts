@@ -84,7 +84,7 @@ export type BuildingKind =
  */
 export type Category =
   | 'homes' | 'farm' | 'services' | 'animals' | 'storage' | 'crafts'
-  | 'garden' | 'paths' | 'decor' | 'water' | 'wilds';
+  | 'paths' | 'decor' | 'water' | 'wilds';
 
 /**
  * The land of the map. The valley is the middle; the outer ring, `RING` tiles
@@ -288,7 +288,7 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   },
   barn_2: {
     kind: 'barn_2', name: 'Big Barn', emoji: '🛖', w: 2, h: 2, cost: 750, level: 5, planks: 4,
-    category: null, xp: 40, jobs: 3, storage: 550, goodsStorage: 140,
+    category: null, xp: 40, jobs: 3, storage: 550, goodsStorage: 140, era: 1,
     desc: 'A raised hay loft. Stores 550 food and 140 of each good, and gives work to 3 villagers.',
   },
   windmill: {
@@ -344,7 +344,7 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   },
   market_2: {
     kind: 'market_2', name: 'Covered Market', emoji: '🛒', w: 2, h: 2, cost: 850, level: 5,
-    category: null, xp: 40, jobs: 5, marketRadius: 11,
+    category: null, xp: 40, jobs: 5, marketRadius: 11, era: 1,
     desc: 'Stalls under one big roof. Shopping for homes within 11 tiles, and work for 5 villagers.',
   },
   tavern: {
@@ -360,17 +360,17 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   },
   tree_oak: {
     kind: 'tree_oak', name: 'Oak Tree', emoji: '🌳', w: 1, h: 1, cost: 15, level: 1,
-    category: 'garden', xp: 1, beauty: 1, beautyRadius: 3, paint: true,
+    category: 'decor', xp: 1, beauty: 1, beautyRadius: 3, paint: true,
     desc: 'A little shade makes nearby homes nicer.',
   },
   bush: {
     kind: 'bush', name: 'Flowering Bush', emoji: '🌸', w: 1, h: 1, cost: 12, level: 1,
-    category: 'garden', xp: 1, beauty: 1, beautyRadius: 2, paint: true,
+    category: 'decor', xp: 1, beauty: 1, beautyRadius: 2, paint: true,
     desc: 'Small and cheap. Brightens the homes right beside it.',
   },
   tree_birch: {
     kind: 'tree_birch', name: 'Birch Tree', emoji: '🌳', w: 1, h: 1, cost: 15, level: 2,
-    category: 'garden', xp: 1, beauty: 1, beautyRadius: 3, paint: true, pathBeauty: 1,
+    category: 'decor', xp: 1, beauty: 1, beautyRadius: 3, paint: true, pathBeauty: 1,
     desc: 'Slim and pale, and twice as pretty beside a path.',
   },
   bench: {
@@ -380,12 +380,12 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   },
   scarecrow: {
     kind: 'scarecrow', name: 'Scarecrow', emoji: '🧑‍🌾', w: 1, h: 1, cost: 30, level: 2,
-    category: 'farm', xp: 2, beauty: 2, beautyRadius: 3,
+    category: 'decor', xp: 2, beauty: 2, beautyRadius: 3,
     desc: 'A friendly face among the fields.',
   },
   hedge: {
     kind: 'hedge', name: 'Hedge', emoji: '🌿', w: 1, h: 1, cost: 10, level: 3,
-    category: 'paths', xp: 1, beauty: 1, beautyRadius: 2, paint: true,
+    category: 'decor', xp: 1, beauty: 1, beautyRadius: 2, paint: true,
     desc: 'Drag to grow a tidy green wall.',
   },
   haystack: {
@@ -400,7 +400,7 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   },
   tree_apple: {
     kind: 'tree_apple', name: 'Apple Tree', emoji: '🍎', w: 1, h: 1, cost: 45, level: 4,
-    category: 'garden', xp: 2, beauty: 3, beautyRadius: 3, paint: true,
+    category: 'decor', xp: 2, beauty: 3, beautyRadius: 3, paint: true,
     desc: 'Heavy with red apples.',
   },
   statue: {
@@ -410,17 +410,17 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   },
   flowerbed: {
     kind: 'flowerbed', name: 'Flower Bed', emoji: '🌷', w: 1, h: 1, cost: 30, level: 2,
-    category: 'garden', xp: 2, beauty: 2, beautyRadius: 3, paint: true,
+    category: 'decor', xp: 2, beauty: 2, beautyRadius: 3, paint: true,
     desc: 'Bright flowers. Good comfort for the price.',
   },
   tree_pine: {
     kind: 'tree_pine', name: 'Pine Tree', emoji: '🌲', w: 1, h: 1, cost: 15, level: 3,
-    category: 'garden', xp: 1, beauty: 1, beautyRadius: 3, paint: true, shelter: 2,
+    category: 'decor', xp: 1, beauty: 1, beautyRadius: 3, paint: true, shelter: 2,
     desc: 'Evergreen and tidy. Homes sheltered by pines stay cosy when it rains.',
   },
   garden: {
     kind: 'garden', name: 'Garden', emoji: '🪴', w: 2, h: 2, cost: 200, level: 4,
-    category: 'garden', xp: 18, beauty: 6, beautyRadius: 5,
+    category: 'decor', xp: 18, beauty: 6, beautyRadius: 5,
     desc: 'A small park. Strong comfort boost within 5 tiles.',
   },
   fountain: {
@@ -435,7 +435,7 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   },
   workshop_2: {
     kind: 'workshop_2', name: 'Joinery', emoji: '🔨', w: 2, h: 2, cost: 900, level: 6, planks: 6,
-    category: null, xp: 60, jobs: 7,
+    category: null, xp: 60, jobs: 7, era: 1,
     desc: 'A dormer loft over the benches. Work for 7 villagers.',
   },
   bakery: {
@@ -455,12 +455,12 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   },
   bandstand: {
     kind: 'bandstand', name: 'Bandstand', emoji: '🎺', w: 2, h: 2, cost: 550, level: 5,
-    category: 'services', xp: 80, beauty: 8, beautyRadius: 8, era: 1,
+    category: 'decor', xp: 80, beauty: 8, beautyRadius: 8, era: 1,
     desc: 'Music on summer evenings. A big comfort boost within 8 tiles.',
   },
   chapel: {
     kind: 'chapel', name: 'Chapel', emoji: '⛪', w: 2, h: 3, cost: 800, level: 6,
-    category: 'services', xp: 110, beauty: 9, beautyRadius: 9, era: 1,
+    category: 'decor', xp: 110, beauty: 9, beautyRadius: 9, era: 1,
     desc: 'A quiet place with a bell tower. Comfort for homes within 9 tiles.',
   },
   clock_tower: {
@@ -534,7 +534,7 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   },
   rose_bush: {
     kind: 'rose_bush', name: 'Rose Bush', emoji: '🌹', w: 1, h: 1, cost: 28, level: 4,
-    category: 'garden', xp: 2, beauty: 2, beautyRadius: 3, paint: true,
+    category: 'decor', xp: 2, beauty: 2, beautyRadius: 3, paint: true,
     desc: 'A round bush full of roses. Drag to plant a row.',
   },
   bird_bath: {
@@ -549,7 +549,7 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   },
   topiary: {
     kind: 'topiary', name: 'Topiary', emoji: '🌲', w: 1, h: 1, cost: 60, level: 5,
-    category: 'garden', xp: 4, beauty: 3, beautyRadius: 4,
+    category: 'decor', xp: 4, beauty: 3, beautyRadius: 4,
     desc: 'A yew clipped into neat round tiers.',
   },
   sundial: {
@@ -729,13 +729,12 @@ export function isKind(kind: BuildingKind, base: BuildingKind): boolean {
 export const CATEGORIES: { id: Category; name: string; emoji: string; what: string }[] = [
   { id: 'homes', name: 'Homes', emoji: '🏡', what: 'cottages and wells' },
   { id: 'farm', name: 'Farm', emoji: '🌾', what: 'fields and what helps them grow' },
-  { id: 'services', name: 'Town', emoji: '🏛️', what: 'markets, taverns, schools and the like' },
   { id: 'animals', name: 'Animals', emoji: '🐔', what: 'coops, pens, ponds and hives' },
   { id: 'storage', name: 'Storage', emoji: '📦', what: 'barns, barrels and crates' },
   { id: 'crafts', name: 'Crafts', emoji: '🔨', what: 'workshops, bakeries and mills' },
-  { id: 'garden', name: 'Garden', emoji: '🌳', what: 'trees, flowers and gardens' },
+  { id: 'services', name: 'Town', emoji: '🏛️', what: 'markets, taverns, schools and trade' },
   { id: 'paths', name: 'Paths', emoji: '🧱', what: 'paths, fences, walls and lamps' },
-  { id: 'decor', name: 'Decor', emoji: '🪑', what: 'benches, fountains, statues and fair things' },
+  { id: 'decor', name: 'Decor', emoji: '🪑', what: 'trees, flowers, landmarks and ornaments' },
   { id: 'water', name: 'Water', emoji: '🌊', what: 'jetties, bridges, canals and boathouses' },
   { id: 'wilds', name: 'Wilds', emoji: '⛏️', what: 'quarries, mines and foragers in the outer wilds' },
 ];
@@ -759,7 +758,7 @@ export const FAMILY_COLORS: Partial<Record<Family, number>> = {
   hall: 0x5e3a86, // royal plum, under the hall's gold
   homes: 0xe0703f, // terracotta
   farm: 0xebc04a, // wheat gold
-  services: 0x2a7048, // deep green: markets, taverns, school and chapel
+  services: 0x2a7048, // deep green: markets, taverns and schools
   animals: 0xf4b2c2, // rose
   storage: 0x5c2c22, // dark oxblood
   crafts: 0x4d82c4, // cornflower blue
@@ -1109,7 +1108,7 @@ export interface EraDef {
   emoji: string;
   /** The town hall of this era: the village is in the era its hall was raised to. */
   hall: BuildingKind;
-  /** Most villagers the village houses in this era; Infinity for no limit. */
+  /** New residents stop moving in at this population. */
   population: number;
   /**
    * What the village needs before its hall can be raised to this era, besides
@@ -1139,7 +1138,7 @@ export const ERAS: readonly EraDef[] = [
   {
     name: 'Village', emoji: '🏡', hall: 'townhall_2', population: 80,
     needs: { population: 20, happiness: 65, buildings: ['market'] }, style: 'timber', path: 'dirt', regions: ['forest', 'river'],
-    desc: 'Timber-framed houses. Opens the forest and the river, the school, the chapel and the bandstand, the Grand House, and the fish pond, the duck house and the weaver\'s hut.',
+    desc: 'The forest and river open. Upgrade your house, barn, market and workshop. Build a school, keep ducks or raise fish.',
   },
   {
     name: 'Town', emoji: '🏘️', hall: 'townhall_3', population: 150,
@@ -1147,18 +1146,44 @@ export const ERAS: readonly EraDef[] = [
     desc: 'Stone houses and gravel streets. Opens the hills, the clock tower, the Inn, the Bakehouse, the boathouse and the water mill.',
   },
   {
-    name: 'Market Town', emoji: '🏬', hall: 'townhall_4', population: 240,
+    name: 'Market Town', emoji: '🏬', hall: 'townhall_4', population: 180,
     needs: { population: 90, happiness: 75, buildings: ['market_2', 'quarry'] }, style: 'brick', path: 'gravel',
     regions: ['road'],
     desc: 'Brick houses. Opens the western road and its caravans, the mine and the festival tent.',
   },
   {
-    name: 'City', emoji: '🏙️', hall: 'townhall_5', population: Infinity,
+    name: 'City', emoji: '🏙️', hall: 'townhall_5', population: 200,
     needs: { population: 150, happiness: 80, buildings: ['clock_tower', 'caravan_stop'] }, style: 'brick', path: 'cobbles',
     regions: [],
-    desc: 'Cobbled streets and no limit to the people. Opens the founders\' statue.',
+    desc: 'Cobbled streets and room for 200 villagers. Opens the founders\' statue.',
   },
 ];
+
+/** Old saves used this limit to decide which hall their population needed. */
+export const LEGACY_MARKET_TOWN_CAP = 240;
+
+/** Residents take turns on outings. Everyone still counts towards food, jobs and happiness. */
+export const OUT_PER_HOME = 2;
+
+// One allowance per family, from Hamlet through City. The usual unlock rules still apply.
+type Allowance = readonly [number, number, number, number, number];
+const livestock: Allowance = [2, 3, 4, 5, 6];
+const workshop: Allowance = [1, 2, 3, 4, 5];
+const landmark: Allowance = [1, 1, 1, 1, 1];
+export const BUILD_LIMITS: Partial<Record<BuildingKind, Allowance>> = {
+  cottage: [8, 14, 20, 24, 28],
+  field: [8, 12, 18, 24, 30],
+  well: [3, 4, 5, 6, 8],
+  windmill: [1, 2, 2, 2, 2],
+  barn: workshop, barrel_stack: livestock, crate_stack: livestock,
+  coop: livestock, sheep_pen: livestock, cow_pen: livestock, beehive: livestock,
+  duck_house: livestock, fish_pond: livestock, berry_bush: [4, 6, 8, 10, 12],
+  bakery: workshop, workshop, basket_weaver: workshop, water_mill: workshop,
+  sawmill: workshop, woodcutter_lodge: workshop, stonecutter_yard: workshop,
+  forager_hut: workshop, quarry: workshop, mine: workshop, fishing_dock: workshop,
+  market: [2, 3, 4, 4, 5], tavern: workshop, school: workshop,
+  clock_tower: landmark, caravan_stop: landmark, jetty: livestock, boathouse: workshop,
+};
 
 /** The era from which each outer region's land can be bought. */
 export const REGION_ERA = ((): Record<Exclude<Region, 'valley'>, number> => {

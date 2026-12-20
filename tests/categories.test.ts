@@ -22,7 +22,7 @@ describe('build menu tabs', () => {
     for (const c of CATEGORIES) {
       const n = kindsIn(c.id).length;
       expect(n, c.id).toBeGreaterThanOrEqual(2);
-      expect(n, c.id).toBeLessThanOrEqual(16);
+      if (c.id !== 'decor') expect(n, c.id).toBeLessThanOrEqual(16);
       expect(c.name.length, c.id).toBeLessThanOrEqual(8);
       expect(c.emoji, c.id).not.toBe('');
     }
@@ -30,12 +30,15 @@ describe('build menu tabs', () => {
   });
 
   it('keeps farming and storage apart, and animals, crafts and the water in their own tabs', () => {
-    expect(kindsIn('farm')).toEqual(expect.arrayContaining(['field', 'windmill', 'scarecrow']));
+    expect(kindsIn('farm')).toEqual(['field', 'windmill']);
+    expect(kindsIn('decor')).toEqual(expect.arrayContaining([
+      'tree_oak', 'tree_birch', 'tree_pine', 'tree_apple', 'garden', 'hedge', 'scarecrow', 'bandstand', 'chapel',
+    ]));
     expect(kindsIn('storage')).toEqual(expect.arrayContaining(['barn', 'barrel_stack', 'crate_stack']));
     expect(kindsIn('animals')).toEqual(expect.arrayContaining(['coop', 'sheep_pen', 'cow_pen', 'duck_house', 'fish_pond', 'beehive', 'haystack']));
     expect(kindsIn('crafts')).toEqual(expect.arrayContaining(['workshop', 'bakery', 'water_mill', 'basket_weaver']));
     expect(kindsIn('water')).toEqual(expect.arrayContaining(['jetty', 'bridge', 'boathouse', 'fishing_dock', 'canal']));
-    expect(kindsIn('services')).toEqual(expect.arrayContaining(['market', 'tavern', 'school', 'chapel', 'caravan_stop']));
+    expect(kindsIn('services')).toEqual(expect.arrayContaining(['market', 'tavern', 'school', 'clock_tower', 'caravan_stop']));
     expect(kindsIn('homes')).toEqual(['cottage', 'well']);
     // Everything that holds food or goods and does nothing else is in Storage.
     for (const k of ALL) {
@@ -59,10 +62,10 @@ describe('build menu tabs', () => {
     expect(CATEGORIES[CATEGORIES.length - 1]!.id).toBe('wilds');
   });
 
-  it('opens Homes, Farm, Garden and Paths in a new village and keeps the rest closed with what opens them', () => {
+  it('opens Homes, Farm, Paths and Decor in a new village and keeps the rest closed with what opens them', () => {
     const state = newGame(3);
     const open = CATEGORIES.filter((c) => tabLock(state, c.id) === null).map((c) => c.id);
-    expect(open).toEqual(['homes', 'farm', 'garden', 'paths']);
+    expect(open).toEqual(['homes', 'farm', 'paths', 'decor']);
     expect(tabLock(state, 'services')).toEqual({ need: 'level', level: 2, building: 'market' });
     expect(tabLock(state, 'crafts')).toEqual({ need: 'level', level: 3, building: 'workshop' });
     expect(tabLock(state, 'water')).toEqual({ need: 'level', level: 3, building: 'jetty' });
@@ -86,8 +89,8 @@ describe('build menu tabs', () => {
   it('counts as decorations exactly the pieces built for their looks, whichever tab they are in', () => {
     const decorations = ALL.filter(isDecoration);
     const tabs = new Set(decorations.map((k) => BUILDINGS[k].category));
-    // Every card of Garden, Paths (but the bare path) and Decor is one.
-    for (const c of ['garden', 'paths', 'decor'] as const) {
+    // Every card of Paths (but the bare path) and Decor is one.
+    for (const c of ['paths', 'decor'] as const) {
       for (const k of kindsIn(c)) if (k !== 'road') expect(isDecoration(k), k).toBe(true);
     }
     // And so are a few that live by what they belong with.

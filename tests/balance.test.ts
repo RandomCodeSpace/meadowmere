@@ -161,7 +161,7 @@ describe('balance upgrade decision helper', () => {
   it('picks producer, storage, and townhall prestige upgrades when appropriate and respects coin reserve', () => {
     const state = emptyState(7);
     state.level = 8;
-    insertBuilding(state, 'townhall', TOWNHALL_X, TOWNHALL_Y);
+    insertBuilding(state, 'townhall_2', TOWNHALL_X, TOWNHALL_Y);
     insertBuilding(state, 'coop', TOWNHALL_X + 5, TOWNHALL_Y);
     insertBuilding(state, 'barn', TOWNHALL_X - 5, TOWNHALL_Y);
     recompute(state);

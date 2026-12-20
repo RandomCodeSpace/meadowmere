@@ -12,7 +12,7 @@ import { QUESTS } from '../../src/sim/quests';
 import { serialize } from '../../src/sim/save';
 import { recompute } from '../../src/sim/sim';
 import {
-  TOWNHALL_X, TOWNHALL_Y, insertBuilding, newGame, placementError, upgradePrice, xpForLevel, type GameState,
+  TOWNHALL_X, TOWNHALL_Y, insertBuilding, newGame, placementError, townHall, upgradePrice, xpForLevel, type GameState,
 } from '../../src/sim/state';
 import { modelsFor } from '../../src/sim/variants';
 import { SAVE_KEY, openGame, tapMap, test, waitForGame, type GameWindow } from './helpers';
@@ -152,6 +152,7 @@ async function ready(page: Page, era: number): Promise<void> {
 
 test('only affordable upgrades appear and unmet town hall requirements stay visible', async ({ page }) => {
   const s = newGame(1234);
+  townHall(s)!.kind = 'townhall_2';
   s.level = 5;
   s.xp = xpForLevel(5);
   s.coins = upgradePrice('barn')!;
@@ -165,8 +166,8 @@ test('only affordable upgrades appear and unmet town hall requirements stay visi
   await expect(button).toHaveText('Town Hall');
   await button.tap();
   const sheet = page.locator('#sheet');
-  await expect(sheet).toContainText('Build Market');
-  await expect(sheet).toContainText('20 villagers');
+  await expect(sheet).toContainText('Build Tavern and School');
+  await expect(sheet).toContainText('55 villagers');
   await expect(sheet.locator('[data-act="view-upgrade"]')).toHaveCount(0);
   await page.evaluate(n => { (window as GameWindow).meadowmere!.state.goods.planks = n; }, planks);
   await expect(button.locator('b')).toHaveText('1');
