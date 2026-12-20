@@ -17,6 +17,7 @@ export const CHANGELOG: ChangeEntry[] = [
     id: '2026-12-20',
     date: '20 December',
     items: [
+      'Buttons in the upgrade list and other menus now stay in place while you press them.',
       '☁️ Sign in with Google in Settings, then pull your saved village or back up the one on this device.',
       '🐟 Look for ten different fish by their shapes and colors, and watch swallows flap and glide over town.',
       '🐦 Tap the bluebird for orders, the map to return to town, or the new tool belt for water buildings and stored goods.',
