@@ -9,6 +9,7 @@ import { checkQuests } from './quests';
 import { caravanHere, stepTrade } from './trade';
 import { cropStage, produceReady, refreshCapacity, type Building, type GameState, type Needs } from './state';
 import { sunUp, timeOfDay, weatherAt } from './weather';
+import { stepWaterside, waterBonus, waterHappiness } from './water';
 
 const clamp01 = (v: number): number => (v < 0 ? 0 : v > 1 ? 1 : v);
 
@@ -126,6 +127,8 @@ function needsTick(state: GameState): void {
   const rain = WEATHER[weatherAt(state)].rain;
   if (rain > 0) waterCrops(state, rain);
   const sunny = weatherHappiness(state);
+  stepWaterside(state);
+  const water = waterBonus(state);
 
   let weighted = 0;
   let potential = 0;
@@ -136,7 +139,7 @@ function needsTick(state: GameState): void {
     if (!capacity) continue;
     b.needs.food = food;
     b.needs.jobs = jobs;
-    const target = Math.min(100, happinessTarget(b.needs) + sunny);
+    const target = Math.min(100, happinessTarget(b.needs) + sunny + waterHappiness(state, b, water));
     b.happiness += Math.max(-4, Math.min(4, target - b.happiness));
 
     if (b.residents < capacity && b.happiness >= MOVE_IN_HAPPINESS) {
@@ -290,7 +293,7 @@ export function fastForward(state: GameState, seconds: number): AwaySummary {
   // Caravans that came and went while away are not news; one waiting now is told in the summary.
   for (let i = before; i < state.events.length; i++) {
     const event = state.events[i]!;
-    if (event.type === 'movein' || event.type === 'leave' || event.type === 'caravan') continue;
+    if (event.type === 'movein' || event.type === 'leave' || event.type === 'caravan' || event.type === 'lanterns') continue;
     if (event.type === 'merchant' && i !== keepMerchant) continue;
     if (event.type === 'quest') {
       goals++;

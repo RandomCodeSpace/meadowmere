@@ -1,7 +1,7 @@
 // Turning the game state into a small JSON object, a hand-carried backup code, and back.
 
 import {
-  BUILDINGS, CROPS, GOODS, GOOD_INFO, MAP_H, MAP_W, MAX_LEVEL, isKind, type BuildingKind, type CropKind,
+  BUILDINGS, CROPS, FISH, GOODS, GOOD_INFO, type FishKind, MAP_H, MAP_W, MAX_LEVEL, isKind, type BuildingKind, type CropKind,
   type GoodKind, ORIGINAL_MAP_SIZE, PLOT_COUNT, PLOTS_X, PLOTS_Y, START_PLOT_X, START_PLOT_Y,
 } from './defs';
 import { spawnCitizen } from './citizens';
@@ -93,7 +93,25 @@ export interface SaveData {
   pr?: Partial<Record<GoodKind, number>>;
   /** Caravans. Missing in saves from before the outer regions. */
   cv?: SavedCaravan;
+  /** Life on the water. Missing in saves from before it, which start with an empty fish book. */
+  w?: SavedWaterside;
 }
+
+/**
+ * The fish book (kinds with none left out), fish caught by hand, the showings
+ * caught as [place, showing] (see src/sim/water.ts), lantern nights held and
+ * the number of the last.
+ */
+interface SavedWaterside {
+  b: Partial<Record<FishKind, number>>;
+  c: number;
+  t: [number, number][];
+  n: number;
+  l: number;
+}
+
+/** Most places a fish may show that a save remembers. */
+const MAX_SAVED_PLACES = 4096;
 
 export type BackupErrorCode =
   | 'empty'
@@ -169,6 +187,13 @@ export function serialize(state: GameState, now: number): SaveData {
       slot.order ? savedOrder(slot.order) : 0,
     ]),
     cv: [state.caravan.nextAt, state.caravan.leavesAt, state.caravan.order ? savedOrder(state.caravan.order) : 0],
+    w: {
+      b: { ...state.waterside.book },
+      c: state.waterside.caught,
+      t: [...state.waterside.taken],
+      n: state.waterside.lanternNights,
+      l: state.waterside.lastLanternNight,
+    },
     oi: state.nextOrderId,
     pr: Object.fromEntries(GOODS.filter((g) => madeRecently(state, g.kind)).map((g) => [g.kind, state.produced[g.kind]])),
     m: [
@@ -359,6 +384,7 @@ export function deserialize(data: unknown, strict = false): GameState | null {
   }
 
   if (!readTrade(state, d, strict)) return null;
+  if (!readWaterside(state, d.w, strict)) return null;
 
   // Villagers are not saved; they are put back at home. Doing so draws random
   // numbers for their clothes, which must not disturb the saved sequence.
@@ -376,6 +402,35 @@ function onWaterAt(state: GameState, x: number, y: number, w: number, h: number)
     for (let dx = 0; dx < w; dx++) if (state.water[tileIndex(x + dx, y + dy)]) return true;
   }
   return false;
+}
+
+/** Reads life on the water into `state`. False when it is present but broken. */
+function readWaterside(state: GameState, raw: unknown, strict: boolean): boolean {
+  if (raw === undefined) return true;
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return false;
+  const w = raw as Partial<Record<keyof SavedWaterside, unknown>>;
+  if (typeof w.b !== 'object' || w.b === null || Array.isArray(w.b)) return false;
+  for (const [kind, count] of Object.entries(w.b)) {
+    if (!isInt(count) || count < 0 || count > MAX_SAVE_VALUE) return false;
+    if (!Object.hasOwn(FISH, kind)) {
+      if (strict) return false;
+      continue;
+    }
+    if (count > 0) state.waterside.book[kind as FishKind] = count;
+  }
+  if (!isInt(w.c) || w.c < 0 || w.c > MAX_SAVE_VALUE) return false;
+  if (!isInt(w.n) || w.n < 0 || w.n > MAX_SAVE_VALUE) return false;
+  if (!isInt(w.l) || w.l < -1 || w.l > MAX_SAVE_TIME) return false;
+  if (!Array.isArray(w.t) || w.t.length > MAX_SAVED_PLACES) return false;
+  for (const entry of w.t as unknown[]) {
+    if (!Array.isArray(entry) || entry.length !== 2 || !isInt(entry[0]) || !isInt(entry[1])) return false;
+    if (entry[0] < 0 || entry[1] < 0) return false;
+    state.waterside.taken.set(entry[0], entry[1]);
+  }
+  state.waterside.caught = w.c;
+  state.waterside.lanternNights = w.n;
+  state.waterside.lastLanternNight = w.l;
+  return true;
 }
 
 const isGood = (v: unknown): v is GoodKind => typeof v === 'string' && Object.hasOwn(GOOD_INFO, v);

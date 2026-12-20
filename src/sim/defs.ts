@@ -61,7 +61,9 @@ export type BuildingKind =
   | 'rose_bush' | 'topiary' | 'bird_bath' | 'sundial' | 'picnic_blanket' | 'maypole' | 'pie_stall' | 'festival_tent'
   | 'bunting' | 'lantern_string'
   // The four regions of the outer ring (see `Region`).
-  | 'berry_bush' | 'forager_hut' | 'beehive' | 'fishing_dock' | 'quarry' | 'mine' | 'caravan_stop' | 'outcrop';
+  | 'berry_bush' | 'forager_hut' | 'beehive' | 'fishing_dock' | 'quarry' | 'mine' | 'caravan_stop' | 'outcrop'
+  // Life on the water (see src/sim/water.ts).
+  | 'fish_pond' | 'duck_house' | 'basket_weaver' | 'boathouse' | 'water_mill';
 
 export type Category = 'homes' | 'farm' | 'services' | 'decor' | 'wilds';
 
@@ -108,6 +110,11 @@ export interface ProduceDef {
   /** Base price of one unit of the good, in coins. */
   price: number;
   xp: number;
+  /**
+   * What a batch is made from (a water mill grinds wheat): taken from the
+   * storehouse when the batch is collected, which waits until it is there.
+   */
+  input?: { good: GoodKind; count: number };
 }
 
 export interface BuildingDef {
@@ -161,6 +168,14 @@ export interface BuildingDef {
   region?: Exclude<Region, 'valley'>;
   /** Must stand beside this: open water (a river bank) or a path. */
   beside?: 'water' | 'road';
+  /** Somewhere to fish from: fish within FISH_REACH tiles of it can be caught (see src/sim/water.ts). */
+  fishing?: boolean;
+  /**
+   * Leisure on the water for homes within `leisureRadius`: swimming off it on
+   * warm clear days, or boats out on fair ones (see src/sim/water.ts).
+   */
+  leisure?: 'swim' | 'boat';
+  leisureRadius?: number;
   /**
    * Stone it costs, taken from the storehouse, on top of the coins: to build
    * it, or (for a kind something improves into) to improve into it.
@@ -438,13 +453,14 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   },
   bridge: {
     kind: 'bridge', name: 'Footbridge', emoji: '🌉', w: 1, h: 3, cost: 120, level: 4,
-    category: 'decor', xp: 10, beauty: 2, beautyRadius: 3, walkable: true, onWater: 'bridge',
+    category: 'decor', xp: 10, beauty: 2, beautyRadius: 3, walkable: true, onWater: 'bridge', fishing: true,
     desc: 'An arched bridge across the pond. Each end must reach the shore or a jetty.',
   },
   jetty: {
     kind: 'jetty', name: 'Jetty', emoji: '🛶', w: 1, h: 3, cost: 60, level: 3,
-    category: 'decor', xp: 5, beauty: 2, beautyRadius: 3, walkable: true, onWater: 'jetty',
-    desc: 'Planks out over the water from the shore. A fine spot to watch the ducks.',
+    category: 'decor', xp: 5, beauty: 2, beautyRadius: 3, walkable: true, onWater: 'jetty', fishing: true,
+    leisure: 'swim', leisureRadius: 8,
+    desc: 'Planks out over the water: fish from the end, and villagers nearby swim off it on warm clear days.',
   },
   // Garden pieces and festival decorations (art round nine). Each has its own
   // place among the others: none gives as much comfort for its price, as far
@@ -526,9 +542,9 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   },
   fishing_dock: {
     kind: 'fishing_dock', name: 'Fishing Dock', emoji: '🐟', w: 2, h: 2, cost: 420, level: 4,
-    category: 'wilds', xp: 35, jobs: 3, region: 'river', beside: 'water',
+    category: 'wilds', xp: 35, jobs: 3, region: 'river', beside: 'water', fishing: true,
     produce: { count: 0, name: 'Fish', one: 'Fish', emoji: '🐟', seconds: 240, food: 40, good: 'fish', goods: 3, price: 11, xp: 10 },
-    desc: 'Nets and a landing stage on the river bank: plenty of food and fish to trade. Work for 3.',
+    desc: 'Nets and a landing stage on the river bank: plenty of food, fish to trade, and new kinds for the fish book. Work for 3.',
   },
   quarry: {
     kind: 'quarry', name: 'Quarry', emoji: '⛏️', w: 2, h: 2, cost: 650, level: 5,
@@ -546,6 +562,40 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
     kind: 'caravan_stop', name: 'Caravan Stop', emoji: '🐫', w: 2, h: 2, cost: 900, level: 6,
     category: 'wilds', xp: 80, jobs: 3, region: 'road', beside: 'road',
     desc: 'A yard by the western road. Caravans from the next town stop here with big orders. Work for 3.',
+  },
+  // Life on the water. Unlock levels are plain numbers; the eras map them.
+  fish_pond: {
+    kind: 'fish_pond', name: 'Fish Pond', emoji: '🎏', w: 2, h: 2, cost: 280, level: 4,
+    category: 'farm', xp: 25, jobs: 1,
+    produce: { count: 0, name: 'Fish', one: 'Fish', emoji: '🐟', seconds: 300, food: 22, good: 'fish', goods: 2, price: 11, xp: 6 },
+    desc: 'A dug pond stocked with carp. Net a few fish whenever they have grown.',
+  },
+  duck_house: {
+    kind: 'duck_house', name: 'Duck House', emoji: '🦆', w: 1, h: 1, cost: 140, level: 3,
+    category: 'farm', xp: 14, beside: 'water',
+    produce: { count: 0, name: 'Duck eggs', one: 'Duck egg', emoji: '🪺', seconds: 150, food: 10, good: 'duck_eggs', goods: 3, price: 5, xp: 4 },
+    desc: 'A little house on the bank for the ducks. They leave big blue eggs in the straw.',
+  },
+  basket_weaver: {
+    kind: 'basket_weaver', name: "Weaver's Hut", emoji: '🧺', w: 2, h: 2, cost: 320, level: 4,
+    category: 'farm', xp: 30, jobs: 2, beside: 'water',
+    produce: { count: 0, name: 'Baskets', one: 'Basket', emoji: '🧺', seconds: 270, food: 0, good: 'baskets', goods: 2, price: 17, xp: 7 },
+    desc: 'Reeds and lily stems cut from the shallows, woven into baskets and mats. Must stand by water. Work for 2.',
+  },
+  boathouse: {
+    kind: 'boathouse', name: 'Boathouse', emoji: '🚣', w: 2, h: 2, cost: 420, level: 5,
+    category: 'decor', xp: 40, jobs: 2, beauty: 4, beautyRadius: 6, beside: 'water', fishing: true,
+    leisure: 'boat', leisureRadius: 10,
+    desc: 'Rowing boats for fair days: homes within 10 tiles are happier when the boats are out. Fish from its slip. Must stand by water.',
+  },
+  water_mill: {
+    kind: 'water_mill', name: 'Water Mill', emoji: '🎡', w: 2, h: 2, cost: 700, level: 5,
+    category: 'wilds', xp: 60, jobs: 3, region: 'river', beside: 'water',
+    produce: {
+      count: 0, name: 'Flour', one: 'Flour', emoji: '🫓', seconds: 200, food: 0, good: 'flour', goods: 3, price: 16, xp: 8,
+      input: { good: 'wheat', count: 8 },
+    },
+    desc: 'The river turns its wheel to grind wheat into flour, which fetches far more. Each batch takes 8 wheat. Work for 3.',
   },
   outcrop: {
     kind: 'outcrop', name: 'Outcrop', emoji: '⛰️', w: 2, h: 2, cost: 10, level: 99,
@@ -623,7 +673,9 @@ export const CROP_ORDER: CropKind[] = ['wheat', 'carrot', 'potato', 'strawberry'
 // ---- Goods and trading --------------------------------------------------------
 
 /** Goods that pens of animals and the outer regions' workplaces make (see `ProduceDef.good`). */
-export type ProduceGood = 'eggs' | 'wool' | 'milk' | 'berries' | 'mushrooms' | 'honey' | 'fish' | 'stone' | 'gems';
+export type ProduceGood =
+  | 'eggs' | 'wool' | 'milk' | 'berries' | 'mushrooms' | 'honey' | 'fish' | 'stone' | 'gems'
+  | 'duck_eggs' | 'baskets' | 'flour';
 /** Everything the storehouse holds: every crop and every animal product. */
 export type GoodKind = CropKind | ProduceGood;
 
@@ -649,8 +701,10 @@ export const GOODS: GoodDef[] = [
     const c = CROPS[kind];
     return { kind, name: c.name, one: c.one, emoji: c.emoji, price: c.price, batch: c.goods, level: c.level };
   }),
-  // One entry per good: an improved pen (a hen house) makes the same eggs as the coop it was.
-  ...Object.values(BUILDINGS).filter((d) => d.produce && BASE_KIND[d.kind] === d.kind).map((d): GoodDef => {
+  // One entry per good: an improved pen (a hen house) makes the same eggs as the coop it was, and
+  // a fish pond the same fish as a fishing dock.
+  ...Object.values(BUILDINGS).filter((d, i, all) => d.produce && BASE_KIND[d.kind] === d.kind
+    && all.findIndex((o) => o.produce?.good === d.produce!.good) === i).map((d): GoodDef => {
     const p = d.produce!;
     return { kind: p.good, name: p.name, one: p.one, emoji: p.emoji, price: p.price, batch: p.goods, level: d.level, pen: d.kind };
   }),
@@ -774,7 +828,37 @@ export interface StandInPart {
  * A kind listed here shows its emoji, not a thumbnail, on its build card.
  * Remove its entry once art/models/<kind>.glb and art/thumbs/<kind>.png exist.
  */
-export const STAND_INS: Partial<Record<BuildingKind, readonly StandInPart[]>> = {};
+export const STAND_INS: Partial<Record<BuildingKind, readonly StandInPart[]>> = {
+  // Life on the water (art for the next round: see the pull request's art list).
+  // The fish pond's water is drawn by the pond surface itself (see effects.ts).
+  fish_pond: [
+    { model: 'reeds', x: -0.62, z: -0.6 },
+    { model: 'reeds', x: 0.66, z: 0.58, turns: 2 },
+    { model: 'lily_pads', x: 0.12, z: -0.05, scale: 0.9 },
+    { model: 'rock', x: 0.7, z: -0.68, scale: 0.45 },
+    { model: 'rock_2', x: -0.72, z: 0.66, scale: 0.4 },
+  ],
+  duck_house: [
+    { model: 'coop', z: -0.04, scale: 0.46 },
+    { model: 'haystack', x: 0.32, z: 0.34, scale: 0.3 },
+  ],
+  basket_weaver: [
+    { model: 'cottage', x: -0.18, z: -0.2, scale: 0.7 },
+    { model: 'haystack', x: 0.6, z: 0.55, scale: 0.55 },
+    { model: 'picnic_blanket', x: -0.5, z: 0.6, scale: 0.7 },
+    { model: 'reeds', x: 0.65, z: -0.62 },
+  ],
+  boathouse: [
+    { model: 'barn', x: -0.15, z: -0.15, scale: 0.72 },
+    { model: 'barrel_stack', x: 0.66, z: 0.62, scale: 0.75 },
+    { model: 'lantern_post', x: -0.7, z: 0.7 },
+  ],
+  water_mill: [
+    { model: 'workshop', x: -0.2, z: -0.12, scale: 0.8 },
+    { model: 'cart', x: 0.66, z: 0.2, turns: 1, scale: 0.9 },
+    { model: 'crate_stack', x: -0.62, z: 0.66, scale: 0.7 },
+  ],
+};
 
 /**
  * Boundaries drawn as runs that follow the row, and the corner piece of each.
@@ -962,3 +1046,104 @@ export const RAIN_GROWTH = 0.5;
 export const SUNNY_HAPPINESS = 4;
 /** At night a villager waking at home goes out only this share of the time. */
 export const NIGHT_OUTING_CHANCE = 0.12;
+
+// ---- Life on the water (see src/sim/water.ts) ------------------------------------
+
+export type FishKind =
+  | 'minnow' | 'perch' | 'carp' | 'trout' | 'pike' | 'catfish' | 'eel' | 'sunscale' | 'moonfin' | 'stormrunner';
+
+export interface FishDef {
+  kind: FishKind;
+  name: string;
+  emoji: string;
+  /** Where it swims: still ponds, the flowing river, or either. */
+  water: 'pond' | 'river' | 'any';
+  /** The parts of the day it bites in, or null for any time. */
+  phases: readonly DayPhase[] | null;
+  /** The weather it bites in, or null for any. */
+  weather: readonly WeatherKind[] | null;
+  /** How often it is the fish, against the others that bite at that moment. */
+  weight: number;
+  /** A rare fish: a bigger, brighter shadow, worth coins. */
+  rare?: boolean;
+  /** Given for each one caught: food, units of fish for the storehouse, coins and experience. */
+  food: number;
+  goods: number;
+  coins: number;
+  xp: number;
+  /** One line for the fish book. */
+  note: string;
+}
+
+export const FISH: Record<FishKind, FishDef> = {
+  minnow: {
+    kind: 'minnow', name: 'Minnow', emoji: '🐟', water: 'any', phases: null, weather: null, weight: 9,
+    food: 3, goods: 1, coins: 0, xp: 1, note: 'Tiny and everywhere, at any hour.',
+  },
+  perch: {
+    kind: 'perch', name: 'Striped Perch', emoji: '🐠', water: 'pond', phases: ['sunrise', 'day', 'golden'], weather: null, weight: 7,
+    food: 6, goods: 1, coins: 0, xp: 2, note: 'Ponds, in daylight.',
+  },
+  carp: {
+    kind: 'carp', name: 'Mud Carp', emoji: '🎏', water: 'pond', phases: null, weather: ['cloudy', 'mist', 'drizzle', 'rain'], weight: 7,
+    food: 9, goods: 1, coins: 0, xp: 2, note: 'Ponds, under grey skies.',
+  },
+  trout: {
+    kind: 'trout', name: 'Brook Trout', emoji: '🐟', water: 'river', phases: ['sunrise', 'day', 'golden'], weather: ['clear', 'cloudy'], weight: 7,
+    food: 7, goods: 1, coins: 0, xp: 2, note: 'The river, on a fair day.',
+  },
+  pike: {
+    kind: 'pike', name: 'Reed Pike', emoji: '🐟', water: 'river', phases: ['dawn', 'sunrise', 'golden', 'dusk'], weather: null, weight: 4,
+    food: 12, goods: 2, coins: 0, xp: 4, note: 'The river, as the light comes and goes.',
+  },
+  catfish: {
+    kind: 'catfish', name: 'Whiskered Catfish', emoji: '🐡', water: 'any', phases: ['dusk', 'night'], weather: null, weight: 6,
+    food: 10, goods: 1, coins: 0, xp: 3, note: 'Anywhere, after dark.',
+  },
+  eel: {
+    kind: 'eel', name: 'Silver Eel', emoji: '🐟', water: 'river', phases: null, weather: ['drizzle', 'rain', 'storm'], weight: 5,
+    food: 8, goods: 1, coins: 0, xp: 3, note: 'The river, in the rain.',
+  },
+  sunscale: {
+    kind: 'sunscale', name: 'Sunscale Koi', emoji: '🌟', water: 'pond', phases: ['golden'], weather: ['clear'], weight: 1.2, rare: true,
+    food: 4, goods: 0, coins: 90, xp: 20, note: 'Rare. A clear golden hour on a pond.',
+  },
+  moonfin: {
+    kind: 'moonfin', name: 'Moonfin', emoji: '🌙', water: 'any', phases: ['night'], weather: ['clear'], weight: 1, rare: true,
+    food: 4, goods: 0, coins: 110, xp: 25, note: 'Rare. Only on a clear night.',
+  },
+  stormrunner: {
+    kind: 'stormrunner', name: 'Stormrunner', emoji: '⚡', water: 'river', phases: null, weather: ['rain', 'storm'], weight: 1, rare: true,
+    food: 6, goods: 0, coins: 130, xp: 30, note: 'Rare. Leaps up the river in heavy rain.',
+  },
+};
+/** The fish book's order: common first. */
+export const FISH_ORDER: FishKind[] = ['minnow', 'perch', 'carp', 'trout', 'pike', 'catfish', 'eel', 'sunscale', 'moonfin', 'stormrunner'];
+
+/**
+ * Fish rise in every pond and along the river. Each body of water has one
+ * place a fish may show for every FISH_TILES of its tiles, within these
+ * limits. A place shows a fish for FISH_STAY seconds out of every FISH_CYCLE,
+ * at its own moment and on its own tile each time, until it is caught.
+ */
+export const FISH_TILES = 12;
+export const FISH_PLACES_MIN = 1;
+export const FISH_PLACES_MAX = 6;
+export const FISH_CYCLE = 50;
+export const FISH_STAY = 32;
+/** A fish can be caught when somewhere to fish from (`fishing`) is within this many tiles of it. */
+export const FISH_REACH = 6;
+
+/** Swimming off a jetty on a warm clear day (the day phase, clear sky) lifts homes nearby this many points. */
+export const SWIM_HAPPINESS = 3;
+/** Boats out from a boathouse on a fair day (clear or cloudy, sun up) lift homes nearby this many points. */
+export const BOAT_HAPPINESS = 3;
+/**
+ * Lantern nights: on this share of nights, if the night is dry and the village
+ * has a jetty or a boathouse, villagers float lanterns on the water, which
+ * lifts every home this many points until dawn.
+ */
+export const LANTERN_NIGHT_SHARE = 0.4;
+export const LANTERN_HAPPINESS = 5;
+/** Lantern nights begin from this level. */
+export const LANTERN_LEVEL = 4;

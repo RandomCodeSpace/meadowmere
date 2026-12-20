@@ -2,6 +2,7 @@
 
 import { BUILDINGS, PLOT_COUNT, REGION_INFO, isKind, type BuildingKind, type Region } from './defs';
 import { addXp, onWildLand, plotRect, plotsBought, plotsOwned, regionAt, type GameState } from './state';
+import { fishKindsCaught } from './water';
 
 export interface Quest {
   /** Never changes and is never reused: saves remember the current goal by it. */
@@ -72,13 +73,19 @@ export const QUESTS: Quest[] = [
     progress: (s) => [s.population >= 12 ? Math.min(Math.round(s.happiness), 80) : 0, 80],
   },
   { id: 'barn', text: 'Build a barn', reward: 200, progress: (s) => [count(s, 'barn'), 1] },
+  // Life on the water, introduced a little at a time.
+  { id: 'fish1', text: 'Catch a fish from a jetty', reward: 120, progress: (s) => [Math.min(s.waterside.caught, 1), 1] },
   { id: 'orders10', text: 'Fill 10 orders', reward: 250, progress: (s) => [Math.min(s.stats.filled, 10), 10] },
   { id: 'upgrade', text: 'Upgrade a cottage', reward: 250, progress: (s) => [Math.min(s.stats.upgraded, 1), 1] },
   { id: 'pop24', text: 'Grow to 24 villagers', reward: 350, progress: (s) => [Math.min(s.population, 24), 24] },
   { id: 'windmill', text: 'Build a windmill', reward: 300, progress: (s) => [count(s, 'windmill'), 1] },
+  { id: 'duckhouse', text: 'Build a duck house by the water', reward: 200, progress: (s) => [count(s, 'duck_house'), 1] },
   { id: 'harvest60', text: 'Harvest 60 crops', reward: 400, progress: (s) => [Math.min(s.stats.harvested, 60), 60] },
   { id: 'land8', text: 'Own 8 plots of land', reward: 500, progress: (s) => [Math.min(plotsOwned(s), 8), 8] },
   { id: 'tavern', text: 'Open a tavern', reward: 400, progress: (s) => [count(s, 'tavern'), 1] },
+  { id: 'fishbook4', text: 'Catch 4 kinds of fish for the fish book', reward: 400, progress: (s) => [Math.min(fishKindsCaught(s), 4), 4] },
+  { id: 'boathouse', text: 'Build a boathouse by the water', reward: 450, progress: (s) => [count(s, 'boathouse'), 1] },
+  { id: 'lanterns', text: 'Float lanterns on a lantern night', reward: 350, progress: (s) => [Math.min(s.waterside.lanternNights, 1), 1] },
   {
     id: 'happy90', text: 'Reach 90% happiness with 40 villagers', reward: 1000,
     progress: (s) => [s.population >= 40 ? Math.min(Math.round(s.happiness), 90) : 0, 90],
@@ -87,6 +94,7 @@ export const QUESTS: Quest[] = [
   { id: 'wilds', text: 'Buy land in the outer wilds', reward: 800, progress: (s) => [Math.min(regionsOwned(s).size, 1), 1] },
   { id: 'forager', text: `Build a forager's hut in the ${REGION_INFO.forest.name}`, reward: 500, progress: (s) => [Math.min(owned(s, 'forager_hut'), 1), 1] },
   { id: 'fishing', text: `Build a fishing dock on the ${REGION_INFO.river.name}`, reward: 700, progress: (s) => [Math.min(owned(s, 'fishing_dock'), 1), 1] },
+  { id: 'watermill', text: `Build a water mill on the ${REGION_INFO.river.name}`, reward: 900, progress: (s) => [Math.min(owned(s, 'water_mill'), 1), 1] },
   { id: 'quarry', text: `Open a quarry in the ${REGION_INFO.hills.name}`, reward: 900, progress: (s) => [Math.min(owned(s, 'quarry'), 1), 1] },
   { id: 'caravan', text: `Build a caravan stop on the ${REGION_INFO.road.name}`, reward: 1000, progress: (s) => [Math.min(owned(s, 'caravan_stop'), 1), 1] },
   { id: 'caravan1', text: "Fill a caravan's order", reward: 800, progress: (s) => [Math.min(s.stats.caravans, 1), 1] },

@@ -6,7 +6,7 @@ import {
   MAX_LEVEL, ORDER_SLOTS, REFUND, START_COINS, START_FOOD, SURPLUS_PRICE, isKind, LAND_LEVEL_CAP, LAND_LEVEL_FIRST,
   LAND_PLOTS_PER_LEVEL, LAND_PRICE_BASE, LAND_PRICE_GROWTH, LAND_PRICE_ROUND, LAND_PRICE_STEP, LAND_XP_SHARE,
   ORIGINAL_MAP_SIZE, VALLEY_MAP_SIZE, PLOT_COUNT, PLOT_SIZE, PLOTS_X, PLOTS_Y, RING, START_PLOT_X, START_PLOT_Y,
-  type BuildingKind, type CropKind, type GoodKind, type NeedKind, type Region,
+  type BuildingKind, type CropKind, type FishKind, type GoodKind, type NeedKind, type ProduceDef, type Region,
 } from './defs';
 
 export interface Crop {
@@ -66,7 +66,8 @@ export type GameEvent =
   | { type: 'leave'; building: number }
   | { type: 'quest'; text: string; reward: number }
   | { type: 'merchant'; arrived: boolean }
-  | { type: 'caravan'; arrived: boolean };
+  | { type: 'caravan'; arrived: boolean }
+  | { type: 'lanterns' };
 
 /** One kind of good and a number of units of it. */
 export interface GoodCount {
@@ -132,6 +133,19 @@ export interface Stats {
   caravans: number;
 }
 
+/** Life on the water that the village remembers (see src/sim/water.ts). */
+export interface Waterside {
+  /** Fish caught of each kind, by the player or the fishers: the fish book. */
+  book: Partial<Record<FishKind, number>>;
+  /** Fish the player has caught by hand. */
+  caught: number;
+  /** For each place a fish shows (see `fishPlaces`), the last showing of it that was caught. */
+  taken: Map<number, number>;
+  /** Lantern nights held, and the number of the last (see `lanternNightNumber`), or -1. */
+  lanternNights: number;
+  lastLanternNight: number;
+}
+
 export interface GameState {
   seed: number;
   rng: number;
@@ -193,6 +207,7 @@ export interface GameState {
   wildBelow: number;
   /** 1 for every plot of land the player owns, by plot index (see `plotIndex`). */
   owned: Uint8Array;
+  waterside: Waterside;
 }
 
 export const tileIndex = (x: number, y: number): number => y * MAP_W + x;
@@ -378,7 +393,12 @@ export function emptyState(seed: number): GameState {
     events: [], coinFrac: 0, needsTimer: 0, places: [], wildBelow: 0,
     // A blank map owns all its land; `newGame` keeps only the middle.
     owned: new Uint8Array(PLOT_COUNT).fill(1),
+    waterside: emptyWaterside(),
   };
+}
+
+export function emptyWaterside(): Waterside {
+  return { book: {}, caught: 0, taken: new Map(), lanternNights: 0, lastLanternNight: -1 };
 }
 
 export const TOWNHALL_X = townHallAt(MAP_W);
@@ -867,7 +887,7 @@ export function storeGoods(state: GameState, good: GoodKind, count: number): { s
 }
 
 /** Food into the store; what does not fit is sold. Returns the coins that brought. */
-function storeFood(state: GameState, food: number): number {
+export function storeFood(state: GameState, food: number): number {
   state.food += food;
   if (state.food <= state.storage) return 0;
   const coins = Math.round((state.food - state.storage) * SURPLUS_PRICE);
@@ -929,7 +949,18 @@ export function produceProgress(state: GameState, b: Building): number {
  */
 export function produceReady(state: GameState, b: Building): boolean {
   const produce = BUILDINGS[b.kind].produce;
-  return !!produce && state.time - b.batchStart >= produce.seconds && !onWildLand(state, b);
+  return !!produce && state.time - b.batchStart >= produce.seconds && !onWildLand(state, b) && hasInput(state, produce);
+}
+
+/** True when the storehouse holds what a batch is made from (a water mill's wheat), or it needs nothing. */
+export function hasInput(state: GameState, produce: ProduceDef): boolean {
+  return !produce.input || state.goods[produce.input.good] >= produce.input.count;
+}
+
+/** True when a batch has finished but waits for what it is made from. */
+export function produceWaiting(state: GameState, b: Building): boolean {
+  const produce = BUILDINGS[b.kind].produce;
+  return !!produce && state.time - b.batchStart >= produce.seconds && !onWildLand(state, b) && !hasInput(state, produce);
 }
 
 export interface CollectResult {
@@ -947,6 +978,7 @@ export function collectProduce(state: GameState, id: number): CollectResult | nu
   const b = state.byId.get(id);
   if (!b || !produceReady(state, b)) return null;
   const produce = BUILDINGS[b.kind].produce!;
+  if (produce.input) state.goods[produce.input.good] -= produce.input.count;
   // The windmill only helps crops.
   const food = produce.food;
   // Whatever does not fit is sold on the spot, as at harvest.
