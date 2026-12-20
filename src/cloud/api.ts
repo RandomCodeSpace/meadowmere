@@ -35,11 +35,45 @@ function encode(value: ArrayBuffer) {
   return btoa(String.fromCharCode(...new Uint8Array(value))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
+type PasskeyOptions = PublicKeyCredentialCreationOptionsJSON & PublicKeyCredentialRequestOptionsJSON;
+interface Prepared { at: number; options?: PasskeyOptions; loading: boolean }
+
+// Safari only lets a page ask for a passkey straight after a tap. Waiting for the
+// server first can use that up, so the request is fetched ahead, while Settings is
+// open, and a tap goes to Face ID at once. The server keeps a request for 2 minutes.
+const prepared = new Map<string, Prepared>();
+const REFETCH_AFTER = 60000;
+const USABLE_FOR = 100000;
+
+export function preparePasskey(): void {
+  if (!enabled) return;
+  for (const path of ['/register', '/login']) {
+    const slot = prepared.get(path);
+    if (slot && (slot.loading || Date.now() - slot.at < REFETCH_AFTER)) continue;
+    const next: Prepared = { at: slot?.at ?? 0, options: slot?.options, loading: true };
+    prepared.set(path, next);
+    request<PasskeyOptions>(path + '/options', undefined, 'POST', {}).then((options) => {
+      next.options = options;
+      next.at = Date.now();
+    }, () => { next.options = undefined; }).finally(() => { next.loading = false; });
+  }
+}
+
+function takePrepared(path: string): PasskeyOptions | undefined {
+  const slot = prepared.get(path);
+  if (!slot?.options || Date.now() - slot.at > USABLE_FOR) return undefined;
+  prepared.delete(path);
+  return slot.options;
+}
+
 export async function passkey(create: boolean, name?: string) {
   const path = create ? '/register' : '/login';
-  const options = await request<PublicKeyCredentialCreationOptionsJSON & PublicKeyCredentialRequestOptionsJSON>(
-    path + '/options', undefined, 'POST', { name },
-  );
+  // No await before the passkey prompt when a request is ready (see above).
+  const options = takePrepared(path) ?? await request<PasskeyOptions>(path + '/options', undefined, 'POST', {});
+  const label = name?.trim().slice(0, 32);
+  if (label && options.user) {
+    options.user = { ...options.user, name: label + ' ' + options.user.name.slice(-6), displayName: label };
+  }
   const challenge = decode(options.challenge);
   // Both ceremonies use discoverable credentials. There are no credential lists to decode.
   const key = (create

@@ -2,7 +2,7 @@ import { deserialize, type SaveData } from '../sim/save';
 import { fastForward } from '../sim/sim';
 import type { GameState } from '../sim/state';
 import type { Hud } from '../ui/hud';
-import { CloudError, passkey, request, sessionKey } from './api';
+import { CloudError, passkey, preparePasskey, request, sessionKey } from './api';
 import { contents, decide } from './decision';
 
 interface Session {
@@ -42,6 +42,18 @@ export class Cloud {
     if (!this.session) this.startup = null;
     try { this.nudged = !!localStorage.getItem(nudgeKey); } catch { this.nudged = true; }
     window.addEventListener('online', () => this.sync('resume'));
+  }
+
+  private prepareTimer?: number;
+
+  /** Fetch passkey requests ahead while the signed-out cloud section is on screen. */
+  prepare() {
+    if (this.session) return;
+    preparePasskey();
+    clearTimeout(this.prepareTimer);
+    this.prepareTimer = window.setTimeout(() => {
+      if (this.hud.sheetKind === 'settings') this.prepare();
+    }, 70000);
   }
 
   get connected() { return !!this.session; }
@@ -218,7 +230,11 @@ export class Cloud {
       this.retry = 0;
     } catch (e) {
       if (!this.session) {
-        this.message = 'Passkey sign-in did not finish. Try again when online.';
+        const name = e instanceof DOMException ? e.name : e instanceof CloudError ? 'server ' + e.status : 'network';
+        this.message = name === 'NotAllowedError'
+          ? 'The passkey was cancelled or timed out. Please try again. (' + name + ')'
+          : 'Passkey sign-in did not finish. Please try again. (' + name + ')';
+        preparePasskey();
       } else if (e instanceof CloudError && e.status === 401) {
         this.disconnect();
         this.message = 'Please sign in again. Your village is still here.';

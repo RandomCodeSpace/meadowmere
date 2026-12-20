@@ -935,6 +935,7 @@ export class Hud {
     const button = (act: string, label: string, style = 'plain') =>
       `<button class="btn ${style}" data-cloud="${act}"${cloud.busy ? ' disabled' : ''}>${label}</button>`;
     const note = cloud.status || 'Use Face ID or your screen lock to bring your village to a new phone.';
+    if (!cloud.connected) cloud.prepare();
     return '<h3>Cloud save</h3><p role="status">' + escapeHtml(note) + '</p>'
       + (cloud.connected
         ? (cloud.needsChoice ? button('choose', 'Compare villages', '') : button('history', 'Restore an earlier save'))
