@@ -94,16 +94,7 @@ async function tapBuilding(page: Page, b: { x: number; y: number }, kind: Buildi
   await expect(page.locator('#panel')).toBeVisible();
 }
 
-/** Buys a perk from the open panel: its chip, then the chip again to confirm (it is bought for the whole family). */
-async function buyFromPanel(page: Page, perk: keyof typeof PERKS): Promise<void> {
-  const panel = page.locator('#panel');
-  await panel.locator(`[data-act="perk-buy"][data-perk="${perk}"]`).tap();
-  await expect(panel.locator(`[data-act="perk-confirm"][data-perk="${perk}"]`)).toContainText('Buy for every');
-  await panel.locator(`[data-act="perk-confirm"][data-perk="${perk}"]`).tap();
-  await expect(panel.locator(`[data-act="perk-switch"][data-perk="${perk}"]`)).toHaveClass(/on/);
-}
-
-test('assign a crop that sows and harvests itself, turn on the herders, see every perk and the signs on the map', async ({ page }, info) => {
+test('assign a crop that sows and harvests itself, collect eggs automatically, see every perk and the signs on the map', async ({ page }, info) => {
   const landscape = info.project.name.includes('landscape');
   const { state, field, coop } = town();
   await page.addInitScript(({ key, save }) => {
@@ -115,15 +106,11 @@ test('assign a crop that sows and harvests itself, turn on the herders, see ever
   const ids = { field: field.id, coop: coop.id };
   await expect(page.locator('#quest')).toContainText('Assign a crop to a field');
 
-  // ---- A field: its perks at the foot of its details, the later ones locked to their era ----
   await tapBuilding(page, field, 'field');
   const panel = page.locator('#panel');
   await expect(panel.locator('h2')).toContainText(BUILDINGS.field.name);
-  await expect(panel.locator('.perks')).toBeVisible();
-  await expect(panel.locator('.perk-chip.locked', { hasText: PERKS.soil.name })).toContainText(ERAS[PERKS.soil.era]!.name);
-  const before = await seen(page, ids);
-  await buyFromPanel(page, 'replant');
-  expect((await seen(page, ids)).coins).toBe(before.coins - PERKS.replant.cost);
+  await expect(panel.locator('[data-act="perk-buy"], [data-act="perk-switch"]')).toHaveCount(0);
+  expect((await seen(page, ids)).perks.sort()).toEqual(['harvest', 'herd', 'replant']);
 
   // ---- The seed drill: the crop cards, as in the seed menu; wheat is sown at once ----
   const wheat = panel.locator('.keep [data-act="assign"][data-crop="wheat"]');
@@ -136,7 +123,6 @@ test('assign a crop that sows and harvests itself, turn on the herders, see ever
   await expect(page.locator('#quest')).not.toContainText('Assign a crop to a field');
 
   // ---- Harvest hands: the field is brought in a little after it ripens, and sown again ----
-  await buyFromPanel(page, 'harvest');
   if (landscape) await page.screenshot({ path: shot('field-panel') });
   const sown = await seen(page, ids);
   await advance(page, CROPS.wheat.growTime * (1 + AUTO_DELAY) + 2);
@@ -150,23 +136,15 @@ test('assign a crop that sows and harvests itself, turn on the herders, see ever
   await panel.locator('[data-act="close"]').tap();
   await expect(panel).toBeHidden();
 
-  // ---- A coop: buy the herders and its eggs are collected without a tap ----
+  // ---- A coop: its eggs are collected without a tap ----
   await tapBuilding(page, coop, 'coop');
   await expect(panel.locator('h2')).toContainText(BUILDINGS.coop.name);
-  await expect(panel.locator('.perk-chip', { hasText: PERKS.herd.name })).toContainText(String(PERKS.herd.cost.toLocaleString('en-US')));
-  await buyFromPanel(page, 'herd');
+  await expect(panel.locator('h2 .auto-tag')).toBeVisible();
   if (landscape) await page.screenshot({ path: shot('pen-panel') });
   const herded = await seen(page, ids);
   await advance(page, BUILDINGS.coop.produce!.seconds * (1 + AUTO_DELAY) + 2);
   await expect.poll(async () => (await seen(page, ids)).eggs).toBeGreaterThan(herded.eggs);
   expect((await seen(page, ids)).coop.batchStart).toBeGreaterThan(herded.coop.batchStart);
-
-  // Switched off for this coop alone: it waits for a tap again.
-  await panel.locator('[data-act="perk-switch"][data-perk="herd"]').tap();
-  await expect(panel.locator('[data-act="perk-switch"][data-perk="herd"]')).not.toHaveClass(/on/);
-  expect((await seen(page, ids)).coop.perksOff).toBe(PERKS.herd.bit);
-  await panel.locator('[data-act="perk-switch"][data-perk="herd"]').tap();
-  await expect(panel.locator('[data-act="perk-switch"][data-perk="herd"]')).toHaveClass(/on/);
 
   // ---- Every perk, from the town hall ----
   await panel.locator('[data-act="close"]').tap();
@@ -180,10 +158,12 @@ test('assign a crop that sows and harvests itself, turn on the herders, see ever
   const sheet = page.locator('#sheet-card');
   await expect(sheet.locator('h2')).toContainText('Order board');
   await sheet.locator('[data-act="show-perks"]').tap();
-  await expect(sheet.locator('h2')).toContainText('Perks');
+  await expect(sheet.locator('h2')).toContainText('Automation');
   for (const perk of Object.values(PERKS)) await expect(sheet).toContainText(perk.name);
-  await expect(sheet.locator('.perk-row.owned')).toHaveCount(3);
-  await expect(sheet.locator('.perk-lock', { hasText: ERAS[4]!.name })).toHaveCount(4);
+  await expect(sheet.locator('.perk-row.owned')).toHaveCount(2);
+  await expect(sheet.locator('.perk-lock')).toHaveCount(2);
+  await expect(sheet.locator('[data-act="perk-buy"]')).toHaveCount(1);
+  await expect(sheet.locator('[data-perk="cart"]')).toBeDisabled();
   if (landscape) await page.screenshot({ path: shot('perks-overview') });
   await sheet.locator('[data-act="close"]').first().tap();
   await expect(page.locator('#sheet')).toBeHidden();

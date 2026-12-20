@@ -17,6 +17,7 @@ export const CHANGELOG: ChangeEntry[] = [
     id: '2026-12-21',
     date: '21 December',
     items: [
+      'Town Hall upgrades now bring free replanting, harvesting, collection and faster production. The Market cart stays optional.',
       'New hand-drawn symbols mark crops, goods and village needs. Swallows are smaller overhead.',
       'Each good has its own storage. Full wheat stores no longer stop wood, stone or eggs from coming in.',
     ],

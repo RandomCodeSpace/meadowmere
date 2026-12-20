@@ -18,14 +18,16 @@ import {
 const SEED = 777;
 
 /** A village in `era` that owns all its land, at the top level, with coins to spare. */
-function village(era = ERAS.length - 1): GameState {
+function village(era?: number): GameState {
   const state = newGame(SEED);
   state.owned.fill(1);
   state.level = 10;
   state.coins = 100000;
-  townHall(state)!.kind = ERAS[era]!.hall;
+  townHall(state)!.kind = ERAS[era ?? ERAS.length - 1]!.hall;
   state.rev++;
   refreshCapacity(state);
+  // Isolate individual perks at full capacity unless testing a specific era.
+  if (era === undefined) state.perks.clear();
   return state;
 }
 
@@ -93,47 +95,37 @@ describe('perk data', () => {
   });
 });
 
-describe('buying perks', () => {
-  it('waits for the era, the coins and the stone, then takes them once', () => {
+describe('town hall automation', () => {
+  it('unlocks work for existing and new buildings without charging for the perks', () => {
     const state = village(0);
-    state.coins = 10;
+    const field = put(state, 'field', 4);
+    const coop = put(state, 'coop', 8);
+    plantCrop(state, field.id, 'wheat');
+    expect(automated(state, coop)).toBe(false);
     expect(perkError(state, 'replant')).toBe('era');
-    townHall(state)!.kind = 'townhall_2';
-    state.rev++;
-    refreshCapacity(state);
-    expect(perkError(state, 'replant')).toBe('coins');
-    state.coins = PERKS.replant.cost;
-    expect(buyPerk(state, 'replant')).toBe(true);
-    expect(state.coins).toBe(0);
-    expect(perkError(state, 'replant')).toBe('owned');
-    expect(buyPerk(state, 'replant')).toBe(false);
-
-    const later = village(3);
-    later.goods.stone = 0;
-    expect(perkError(later, 'haul')).toBe('stone');
-    later.goods.stone = PERKS.haul.stone!;
-    const coins = later.coins;
-    expect(buyPerk(later, 'haul')).toBe(true);
-    expect(later.goods.stone).toBe(0);
-    expect(later.coins).toBe(coins - PERKS.haul.cost);
+    state.coins = 0;
+    state.goods.stone = 0;
+    for (let era = 1; era < ERAS.length; era++) {
+      townHall(state)!.kind = ERAS[era]!.hall;
+      refreshCapacity(state);
+      expect([...state.perks]).toEqual(PERK_ORDER.filter(p => p !== 'cart' && PERKS[p].era <= era));
+      expect(automated(state, coop)).toBe(era >= 2);
+      expect(field.assign).toBe('wheat');
+      expect(state.coins).toBe(0);
+      expect(state.goods.stone).toBe(0);
+    }
+    expect(automated(state, put(state, 'cow_pen', 12))).toBe(true);
+    expect(switchPerk(state, coop.id, 'herd', false)).toBe(false);
+    expect(automated(state, coop)).toBe(true);
   });
 
-  it('works on every building of the family, built before or after, until switched off on one', () => {
-    const state = village();
-    const a = put(state, 'coop', 4);
-    buyPerk(state, 'herd');
-    const b = put(state, 'cow_pen', 8);
-    expect(perkOn(state, a, 'herd')).toBe(true);
-    expect(perkOn(state, b, 'herd')).toBe(true);
-    expect(automated(state, a)).toBe(true);
-    expect(switchPerk(state, a.id, 'herd', false)).toBe(true);
-    expect(perkOn(state, a, 'herd')).toBe(false);
-    expect(perkOn(state, b, 'herd')).toBe(true);
-    // A perk of another family is not this building's to switch.
-    expect(switchPerk(state, a.id, 'harvest', false)).toBe(false);
-    expect(perkOn(state, a, 'harvest')).toBe(false);
-    expect(switchPerk(state, a.id, 'herd', true)).toBe(true);
-    expect(perkOn(state, a, 'herd')).toBe(true);
+  it('keeps only the Market cart optional and charges for it once', () => {
+    expect(perkError(village(3), 'cart')).toBe('era');
+    const state = village(4);
+    state.coins = PERKS.cart.cost;
+    expect(buyPerk(state, 'cart')).toBe(true);
+    expect(state.coins).toBe(0);
+    expect(buyPerk(state, 'cart')).toBe(false);
   });
 });
 
@@ -143,7 +135,7 @@ describe('fields', () => {
     const field = put(state, 'field', 4);
     expect(assignError(state, field, 'carrot')).toBe('perk');
     expect(assignCrop(state, field.id, 'carrot')).toBe(false);
-    buyPerk(state, 'replant');
+    give(state, 'replant');
     state.level = 1;
     expect(assignError(state, field, 'carrot')).toBe('level');
     state.level = 10;
@@ -171,14 +163,10 @@ describe('fields', () => {
     at(state, 2 * CROPS.carrot.growTime + 3);
     expect(field.crop?.kind).toBe('carrot');
 
-    // Switched off, or given no crop, the field is left alone.
+    // A field with no crop selected is left alone.
     harvestCrop(state, field.id);
     at(state, 3 * CROPS.carrot.growTime + 10);
     harvestCrop(state, field.id);
-    switchPerk(state, field.id, 'replant', false);
-    at(state, 3 * CROPS.carrot.growTime + 11);
-    expect(field.crop).toBeNull();
-    switchPerk(state, field.id, 'replant', true);
     assignCrop(state, field.id, null);
     at(state, 3 * CROPS.carrot.growTime + 12);
     expect(field.crop).toBeNull();
@@ -309,7 +297,8 @@ describe('pens and ponds', () => {
     state.time += BUILDINGS.fish_pond.produce!.seconds;
     expect(collectProduce(state, pond.id)!.goods).toBe(BUILDINGS.fish_pond.produce!.goods);
     state.goods.fish = 0;
-    switchPerk(state, pond.id, 'herd', false);
+    removeBuilding(state, pond.id);
+    recompute(state);
 
     // Full to the brim with the market cart: sold, for less than the storehouse pays.
     give(state, 'cart');
@@ -429,23 +418,23 @@ describe('while the game is closed', () => {
 
 describe('saving', () => {
   it('keeps the perks bought and each building\'s own settings', () => {
-    const state = village();
+    const state = village(0);
     const field = put(state, 'field', 4);
     const coop = put(state, 'coop', 8);
     give(state, 'replant', 'herd', 'cart');
     assignCrop(state, field.id, 'potato');
-    switchPerk(state, coop.id, 'herd', false);
+    coop.perksOff = PERKS.herd.bit | PERKS.cart.bit; // An older save.
     const data = JSON.parse(JSON.stringify(serialize(state, 1))) as SaveData;
     expect(data.pk).toEqual(['replant', 'herd', 'cart']);
     const loaded = deserialize(data, true)!;
     expect([...loaded.perks]).toEqual(['replant', 'herd', 'cart']);
     expect(loaded.byId.get(field.id)!.assign).toBe('potato');
-    expect(loaded.byId.get(coop.id)!.perksOff).toBe(PERKS.herd.bit);
-    expect(perkOn(loaded, loaded.byId.get(coop.id)!, 'herd')).toBe(false);
+    expect(loaded.byId.get(coop.id)!.perksOff).toBe(PERKS.cart.bit);
+    expect(perkOn(loaded, loaded.byId.get(coop.id)!, 'herd')).toBe(true);
   });
 
   it('leaves the new fields out until there is something in them, and loads saves from before perks', () => {
-    const state = village();
+    const state = village(0);
     put(state, 'field', 4);
     const data = serialize(state, 1);
     expect(data.pk).toBeUndefined();
@@ -456,7 +445,7 @@ describe('saving', () => {
   });
 
   it('drops what it does not know, and the strict loader refuses it', async () => {
-    const state = village();
+    const state = village(0);
     const field = put(state, 'field', 4);
     const data = JSON.parse(JSON.stringify(serialize(state, 1))) as SaveData;
     const odd = { ...data, pk: ['replant', 'teleport'], ab: [[field.id, 'mango', 0], [999999, 0, 1]] } as unknown as SaveData;
@@ -493,7 +482,7 @@ describe('goals', () => {
     const coop = put(state, 'coop', 8);
     state.quest = QUESTS.findIndex((q) => q.id === 'assign');
     expect(currentQuest(state)).toMatchObject({ current: 0, target: 1 });
-    buyPerk(state, 'replant');
+    give(state, 'replant');
     checkQuests(state);
     expect(QUESTS[state.quest]!.id).toBe('assign');
     assignCrop(state, field.id, 'wheat');
@@ -501,11 +490,10 @@ describe('goals', () => {
     expect(QUESTS[state.quest]!.id).not.toBe('assign');
 
     state.quest = QUESTS.findIndex((q) => q.id === 'autocollect');
-    buyPerk(state, 'herd');
-    switchPerk(state, coop.id, 'herd', false);
+    expect(automated(state, coop)).toBe(false);
     checkQuests(state);
     expect(QUESTS[state.quest]!.id).toBe('autocollect');
-    switchPerk(state, coop.id, 'herd', true);
+    give(state, 'herd');
     checkQuests(state);
     expect(QUESTS[state.quest]!.id).not.toBe('autocollect');
   });

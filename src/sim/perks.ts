@@ -35,7 +35,7 @@ export function perksFor(kind: BuildingKind): readonly PerkKind[] {
   return FOR_KIND[kind].perks;
 }
 
-/** True when the village has bought the perk. */
+/** True when the village has unlocked the perk. */
 export function hasPerk(state: GameState, perk: PerkKind): boolean {
   return state.perks.has(perk);
 }
@@ -79,8 +79,8 @@ export type PerkError = 'owned' | 'era' | 'coins' | 'stone';
 /** Why the village cannot buy a perk right now, or null when it can. */
 export function perkError(state: GameState, perk: PerkKind): PerkError | null {
   const def = PERKS[perk];
-  if (state.perks.has(perk)) return 'owned';
   if (state.era < def.era) return 'era';
+  if (perk !== 'cart' || state.perks.has(perk)) return 'owned';
   if (state.coins < def.cost) return 'coins';
   if (state.goods.stone < (def.stone ?? 0)) return 'stone';
   return null;
@@ -100,7 +100,7 @@ export function buyPerk(state: GameState, perk: PerkKind): boolean {
 /** Switches a bought perk on or off for one building. Returns true when it now is as asked. */
 export function switchPerk(state: GameState, id: number, perk: PerkKind, on: boolean): boolean {
   const b = state.byId.get(id);
-  if (!b || !perksFor(b.kind).includes(perk) || !state.perks.has(perk)) return false;
+  if (perk !== 'cart' || !b || !perksFor(b.kind).includes(perk) || !state.perks.has(perk)) return false;
   const bit = PERKS[perk].bit;
   b.perksOff = on ? b.perksOff & ~bit : b.perksOff | bit;
   if (on) b.stuck = false;
