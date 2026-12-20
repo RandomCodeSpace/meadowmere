@@ -1,0 +1,173 @@
+// End-to-end: the outer regions. Zoomed fully out the screen is all map, at
+// every edge; a plot of a region is bought through its panel; a region
+// workplace is built from the Wilds tab and gives what it makes.
+
+import { expect, type Page } from '@playwright/test';
+import { BUILDINGS, MAP_H, MAP_W, PLOT_SIZE, PLOTS_X, type BuildingKind } from '../../src/sim/defs';
+import { landPriceFor, plotIndex, plotRect, regionAt } from '../../src/sim/state';
+import { openGame, pickBuilding, tapMap, test, type GameWindow } from './helpers';
+
+test.use({ serviceWorkers: 'block' });
+
+interface View { x: number; z: number; span: number }
+type Handle = {
+  renderer: { view: View; applyView(): void; screenToGround(x: number, y: number): { x: number; y: number } };
+  pagePoint(x: number, y: number, height?: number): { x: number; y: number };
+  advance(seconds: number): void;
+};
+
+/** The map's ground under each corner of the game screen, in tile units. */
+function corners(page: Page): Promise<{ x: number; y: number }[]> {
+  return page.evaluate(() => {
+    const game = (window as GameWindow).meadowmere as unknown as Handle;
+    const canvas = document.getElementById('game')!;
+    const w = canvas.clientWidth;
+    const h = canvas.clientHeight;
+    return [[0, 0], [w, 0], [0, h], [w, h]].map(([x, y]) => game.renderer.screenToGround(x!, y!));
+  });
+}
+
+function setView(page: Page, view: Partial<View>): Promise<View> {
+  return page.evaluate((v) => {
+    const r = ((window as GameWindow).meadowmere as unknown as Handle).renderer;
+    Object.assign(r.view, v);
+    r.applyView();
+    return { ...r.view };
+  }, view);
+}
+
+test('zoomed fully out, every corner of the screen is on the map, wherever the view is pushed', async ({ page }) => {
+  await openGame(page);
+  // Zoom out with the wheel (a pinch, as the game sees it), as far as it goes. Playwright has
+  // no wheel on a phone, so the event is sent to the canvas the way the browser would.
+  let span = 0;
+  for (let i = 0; i < 40; i++) {
+    await page.evaluate(() => {
+      const canvas = document.getElementById('game')!;
+      const r = canvas.getBoundingClientRect();
+      canvas.dispatchEvent(new WheelEvent('wheel', { clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, deltaY: 400, cancelable: true }));
+    });
+    const now = await page.evaluate(() => ((window as GameWindow).meadowmere as unknown as Handle).renderer.view.span);
+    if (now === span) break;
+    span = now;
+  }
+  expect(span).toBeGreaterThan(20);
+  const inside = (p: { x: number; y: number }): boolean => p.x >= -0.01 && p.y >= -0.01 && p.x <= MAP_W + 0.01 && p.y <= MAP_H + 0.01;
+  for (const c of await corners(page)) expect(inside(c), `corner at ${c.x.toFixed(2)}, ${c.y.toFixed(2)}`).toBe(true);
+  // Pushed against each edge and corner of the map, still nothing beyond it shows.
+  for (const [x, z] of [[-99, MAP_H / 2], [MAP_W + 99, MAP_H / 2], [MAP_W / 2, -99], [MAP_W / 2, MAP_H + 99], [-99, -99], [MAP_W + 99, MAP_H + 99]]) {
+    for (const s of [999, 14, 5]) {
+      await setView(page, { x, z, span: s });
+      for (const c of await corners(page)) expect(inside(c), `view ${x},${z} span ${s}: ${c.x.toFixed(2)}, ${c.y.toFixed(2)}`).toBe(true);
+    }
+  }
+  // At the widest, a corner of the screen touches the map's edge: it shows all it can.
+  await setView(page, { x: MAP_W / 2, z: MAP_H / 2, span: 999 });
+  const touched = (await corners(page)).some((c) => Math.min(c.x, c.y, MAP_W - c.x, MAP_H - c.y) < 0.05);
+  expect(touched).toBe(true);
+});
+
+/** Owns every plot from the middle straight down to the one before the forest, and returns the forest plot below them. */
+async function roadToForest(page: Page): Promise<number> {
+  const col = Math.floor(MAP_W / 2 / PLOT_SIZE);
+  const rows = MAP_H / PLOT_SIZE;
+  const forest = plotIndex(col, rows - 1);
+  const owned: number[] = [];
+  for (let row = 0; row < rows - 1; row++) owned.push(plotIndex(col, row));
+  await page.evaluate(({ owned }) => {
+    const s = (window as GameWindow).meadowmere!.state;
+    for (const p of owned) s.owned[p] = 1;
+    s.level = 10;
+    s.coins = 200_000;
+  }, { owned: owned.filter((p) => { const r = plotRect(p); return r.y >= MAP_H / 2 - PLOT_SIZE; }) });
+  return forest;
+}
+
+/** Free dry ground for a `w`×`h` building inside `plot`, all in its region, shown on the map near the middle of the screen. */
+async function freeIn(page: Page, plot: number, kind: BuildingKind): Promise<{ x: number; y: number; at: { x: number; y: number } }> {
+  const def = BUILDINGS[kind];
+  const r = plotRect(plot);
+  const { grid, water } = await page.evaluate(() => {
+    const s = (window as GameWindow).meadowmere!.state;
+    return { grid: Array.from(s.grid), water: Array.from(s.water) };
+  });
+  for (let y = r.y + 1; y + def.h < r.y + r.h - 1; y++) {
+    for (let x = r.x + 1; x + def.w < r.x + r.w - 1; x++) {
+      let ok = true;
+      for (let dy = 0; dy < def.h && ok; dy++) {
+        for (let dx = 0; dx < def.w && ok; dx++) {
+          const i = (y + dy) * MAP_W + x + dx;
+          if (grid[i] || water[i] || regionAt(x + dx, y + dy) !== def.region) ok = false;
+        }
+      }
+      if (!ok) continue;
+      await setView(page, { x: x + def.w / 2, z: y + def.h / 2, span: 14 });
+      const at = await page.evaluate(({ x, y }) => ((window as GameWindow).meadowmere as unknown as Handle).pagePoint(x, y), { x: x + def.w / 2, y: y + def.h / 2 });
+      return { x, y, at };
+    }
+  }
+  throw new Error(`no free ground for ${kind} in plot ${plot}`);
+}
+
+test('buy a plot of the forest, build a forager\'s hut there from the Wilds tab, and collect what it makes', async ({ page }) => {
+  await openGame(page);
+  const plot = await roadToForest(page);
+  expect(plot % PLOTS_X).toBe(Math.floor(MAP_W / 2 / PLOT_SIZE));
+
+  // Tap the forest's wild land: its panel names the region and offers it.
+  const r = plotRect(plot);
+  const mid = { x: r.x + r.w / 2, y: r.y + 3.5 };
+  await setView(page, { x: mid.x, z: mid.y, span: 16 });
+  const point = await page.evaluate(({ x, y }) => ((window as GameWindow).meadowmere as unknown as Handle).pagePoint(x, y), mid);
+  await tapMap(page, point);
+  const panel = page.locator('#panel');
+  await expect(panel.locator('h2')).toContainText('Southern Forest');
+  const bought = await page.evaluate(() => {
+    const s = (window as GameWindow).meadowmere!.state;
+    return s.owned.reduce((n, o) => n + o, 0) - 4;
+  });
+  const buy = panel.locator('[data-act="buy"]');
+  await expect(buy).toHaveAttribute('data-price', String(landPriceFor(bought)));
+  await buy.tap();
+  await expect(page.locator('#toasts')).toContainText('The land is yours');
+  expect(await page.evaluate((p) => (window as GameWindow).meadowmere!.state.owned[p], plot)).toBe(1);
+
+  // Wild berries there can be picked now.
+  expect(await page.evaluate(() => {
+    const s = (window as GameWindow).meadowmere!.state;
+    return s.buildings.some((b) => b.kind === 'berry_bush');
+  })).toBe(true);
+
+  // A forager's hut from the Wilds tab, on free forest ground.
+  const spot = await freeIn(page, plot, 'forager_hut');
+  await pickBuilding(page, 'forager_hut', 'wilds');
+  await expect(page.locator('#palette .hint')).toContainText('Southern Forest');
+  await tapMap(page, spot.at);
+  const hut = await page.evaluate(() => {
+    const s = (window as GameWindow).meadowmere!.state;
+    const b = s.buildings.find((b) => b.kind === 'forager_hut');
+    return b ? { id: b.id, x: b.x, y: b.y } : null;
+  });
+  expect(hut).not.toBeNull();
+  expect([hut!.x, hut!.y]).toEqual([spot.x, spot.y]);
+  await page.locator('#toolbar [data-tool="build"]').tap();
+  await expect(page.locator('#palette')).toBeHidden();
+
+  // It makes mushrooms: wait for a batch, tap the hut, collect.
+  await page.evaluate((s) => ((window as GameWindow).meadowmere as unknown as Handle).advance(s), BUILDINGS.forager_hut.produce!.seconds + 1);
+  const before = await page.evaluate(() => (window as GameWindow).meadowmere!.state.goods.mushrooms);
+  await setView(page, { x: spot.x + 1, z: spot.y + 1, span: 14 });
+  const at = await page.evaluate(({ x, y }) => ((window as GameWindow).meadowmere as unknown as Handle).pagePoint(x, y, 0.5), { x: spot.x + 1, y: spot.y + 1 });
+  // A tap on a workplace with a batch waiting collects it, as with a pen.
+  await tapMap(page, at);
+  await expect.poll(() => page.evaluate(() => (window as GameWindow).meadowmere!.state.goods.mushrooms))
+    .toBe(before + BUILDINGS.forager_hut.produce!.goods);
+
+  // A quarry is refused outside the hills, with a message naming them.
+  await setView(page, { x: spot.x + 1, z: spot.y - 3, span: 14 });
+  const free = await freeIn(page, plot, 'forager_hut');
+  await pickBuilding(page, 'quarry', 'wilds');
+  await tapMap(page, free.at);
+  await expect(page.locator('#toasts')).toContainText('Northern Hills');
+  expect(await page.evaluate(() => (window as GameWindow).meadowmere!.state.buildings.some((b) => b.kind === 'quarry'))).toBe(false);
+});

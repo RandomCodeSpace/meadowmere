@@ -50,8 +50,9 @@ test('start over from the settings: a new village, and the tools back at their d
   // ---- A new village ----
   const fresh = await snapshot(page);
   expect(fresh.seed).not.toBe(old.seed);
-  // Nothing but the town hall and the wild trees and rocks a new valley starts with.
-  const wild = (k: BuildingKind): boolean => BUILDINGS[k].category === 'decor' || k === 'rock';
+  // Nothing but the town hall and what grows wild in a new valley and its regions:
+  // trees, rocks, crags and berries, and the western road.
+  const wild = (k: BuildingKind): boolean => BUILDINGS[k].category === 'decor' || ['rock', 'outcrop', 'berry_bush', 'road'].includes(k);
   expect(fresh.buildings.filter((b) => !wild(b.kind)).map((b) => b.kind)).toEqual(['townhall']);
   expect(fresh).toMatchObject({
     coins: START_COINS, food: START_FOOD, storage: BASE_STORAGE, level: 1, xp: 0, quest: 0, population: 0,

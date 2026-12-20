@@ -106,6 +106,9 @@ test('reach the town hall from its order board and improve it twice, with no way
     const to: BuildingKind = BUILDINGS[kind].upgradeTo!;
     const price = upgradePrice(kind)!;
     await setState(page, { level: BUILDINGS[to].level, xp: xpForLevel(BUILDINGS[to].level), coins: price + 3 });
+    // The Grand Hall is built with stone from the hills as well.
+    const stone = BUILDINGS[to].stone ?? 0;
+    await page.evaluate((stone) => { (window as GameWindow).meadowmere!.state.goods.stone = stone; }, stone);
     const button = panel.locator('[data-act="upgrade"]');
     await expect(button).toBeEnabled();
     await expect(button).toContainText(BUILDINGS[to].name);
