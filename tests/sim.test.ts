@@ -16,6 +16,7 @@ import {
 import { doorTile, setStressWalkers, stressWalkerCount } from '../src/sim/citizens';
 import { findPath, isWalkable } from '../src/sim/path';
 import { QUESTS, checkQuests, currentQuest, questFromSave, questId } from '../src/sim/quests';
+import { isDecoration } from '../src/sim/categories';
 import {
   BACKUP_PREFIX, BACKUP_VERSION, MAX_BACKUP_LENGTH, MAX_DECOMPRESSED_BYTES, MAX_SAFE_ID, MAX_SAVE_TIME, MAX_SAVE_VALUE,
   backupCodeOf, decodeBackup, deserialize, encodeBackup, encodeBackupSync, serialize, type SaveData,
@@ -425,10 +426,10 @@ describe('animals', () => {
     return state;
   }
 
-  it('defines a pen of each kind in the farm tab with sensible numbers', () => {
+  it('defines a pen of each kind in the Animals tab with sensible numbers', () => {
     for (const kind of PENS) {
       const def = BUILDINGS[kind];
-      expect(def.category).toBe('farm');
+      expect(def.category).toBe('animals');
       expect(def.produce).toBeDefined();
       expect(def.produce!.count).toBeGreaterThan(0);
       expect(def.produce!.seconds).toBeGreaterThan(0);
@@ -1313,9 +1314,9 @@ describe('goals', () => {
 
 describe('landmarks, workplaces and new decorations', () => {
   const NEW: [BuildingKind, Category, number, number][] = [
-    ['workshop', 'services', 360, 3], ['bakery', 'services', 480, 4], ['school', 'services', 900, 6],
-    ['bandstand', 'decor', 550, 5], ['chapel', 'decor', 800, 6], ['clock_tower', 'decor', 1000, 7],
-    ['fence', 'decor', 10, 2], ['stone_wall', 'decor', 20, 4], ['cart', 'decor', 30, 3],
+    ['workshop', 'crafts', 360, 3], ['bakery', 'crafts', 480, 4], ['school', 'services', 900, 6],
+    ['bandstand', 'services', 550, 5], ['chapel', 'services', 800, 6], ['clock_tower', 'services', 1000, 7],
+    ['fence', 'paths', 10, 2], ['stone_wall', 'paths', 20, 4], ['cart', 'decor', 30, 3],
     ['pumpkin_patch_decor', 'decor', 25, 5], ['well_bucket', 'decor', 10, 2],
   ];
 
@@ -2269,15 +2270,16 @@ describe('improving the town hall, the market and the tavern', () => {
 });
 
 describe('round five decorations', () => {
-  const PROPS: [BuildingKind, number, number, number, number][] = [
-    ['barrel_stack', 20, 2, 1, 2], ['crate_stack', 20, 2, 1, 2], ['lantern_post', 35, 3, 2, 3], ['flower_arch', 60, 4, 3, 3],
+  const PROPS: [BuildingKind, Category, number, number, number, number][] = [
+    ['barrel_stack', 'storage', 20, 2, 1, 2], ['crate_stack', 'storage', 20, 2, 1, 2],
+    ['lantern_post', 'paths', 35, 3, 2, 3], ['flower_arch', 'paths', 60, 4, 3, 3],
   ];
 
-  it('are in the Decor tab at their price and level, and make nearby homes comfortable', () => {
-    for (const [kind, cost, level, beauty, radius] of PROPS) {
+  it('are in their tabs at their price and level, and make nearby homes comfortable', () => {
+    for (const [kind, category, cost, level, beauty, radius] of PROPS) {
       const def = BUILDINGS[kind];
       expect([def.category, def.cost, def.level, def.beauty, def.beautyRadius, def.w, def.h], kind)
-        .toEqual(['decor', cost, level, beauty, radius, 1, 1]);
+        .toEqual([category, cost, level, beauty, radius, 1, 1]);
       expect(def.desc.length, kind).toBeGreaterThan(10);
       const state = newGame(SEED);
       state.coins = cost;
@@ -2868,10 +2870,10 @@ describe('bridges and jetties', () => {
     return state;
   }
 
-  it('are in the Decor tab, three tiles long and walkable', () => {
+  it('are in the Water tab, three tiles long and walkable', () => {
     for (const kind of ['bridge', 'jetty'] as BuildingKind[]) {
       const def = BUILDINGS[kind];
-      expect([def.category, def.w, def.h, def.walkable, def.onWater], kind).toEqual(['decor', 1, 3, true, kind]);
+      expect([def.category, def.w, def.h, def.walkable, def.onWater], kind).toEqual(['water', 1, 3, true, kind]);
     }
   });
 
@@ -3045,10 +3047,11 @@ describe('round nine: villagers and festival decorations', () => {
     'rose_bush', 'topiary', 'bird_bath', 'sundial', 'picnic_blanket', 'maypole', 'pie_stall', 'festival_tent', 'bunting', 'lantern_string',
   ];
 
-  it('puts the ten new pieces in the Decor tab, the tent 2×2 and the strings paintable', () => {
+  it('puts the ten new pieces in the Garden, Paths and Decor tabs, the tent 2×2 and the strings paintable', () => {
+    const tabs: Partial<Record<BuildingKind, Category>> = { rose_bush: 'garden', topiary: 'garden', lantern_string: 'paths' };
     for (const kind of NEW_DECOR) {
       const def = BUILDINGS[kind];
-      expect(def.category, kind).toBe('decor');
+      expect(def.category, kind).toBe(tabs[kind] ?? 'decor');
       expect(def.beauty, kind).toBeGreaterThan(0);
       expect(def.level, kind).toBeLessThanOrEqual(MAX_LEVEL);
     }
@@ -3065,7 +3068,7 @@ describe('round nine: villagers and festival decorations', () => {
   it('makes no older decoration pointless, and none of the new ones is pointless either', () => {
     // The balance bot's rule: a piece is dominated by one open at the same level or
     // earlier that gives at least as much comfort per coin, as far, and per tile, and more of one.
-    const decor = (Object.keys(BUILDINGS) as BuildingKind[]).filter((k) => BUILDINGS[k].category === 'decor' && BUILDINGS[k].beauty);
+    const decor = (Object.keys(BUILDINGS) as BuildingKind[]).filter((k) => isDecoration(k));
     const stats = (k: BuildingKind): [number, number, number] => {
       const d = BUILDINGS[k];
       return [d.beauty! / d.cost, d.beautyRadius!, d.beauty! / (d.w * d.h)];

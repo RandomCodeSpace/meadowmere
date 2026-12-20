@@ -23,7 +23,7 @@ const advance = (page: Page, seconds: number): Promise<void> =>
 const idAt = (state: GameState, p: Placed): number => state.buildings.find((b) => b.x === p.x && b.y === p.y)!.id;
 
 async function buildWithTap(page: Page, kind: BuildingKind, spot: Placed): Promise<void> {
-  await pickBuilding(page, kind, 'farm');
+  await pickBuilding(page, kind);
   await tapMap(page, spot.centre);
   await expect.poll(async () => at(await snapshot(page), spot.x, spot.y)?.kind).toBe(kind);
 }

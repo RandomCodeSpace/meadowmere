@@ -3,8 +3,9 @@
 
 import { expect } from '@playwright/test';
 import {
-  BASE_STORAGE, BUILDINGS, CROP_ORDER, MAX_LEVEL, START_COINS, START_FOOD, type BuildingKind,
+  BASE_STORAGE, BUILDINGS, CATEGORIES, CROP_ORDER, MAX_LEVEL, START_COINS, START_FOOD, type BuildingKind,
 } from '../../src/sim/defs';
+import { isDecoration, kindsIn } from '../../src/sim/categories';
 import { xpForLevel } from '../../src/sim/state';
 import {
   findSpot, ofKind, openGame, pickBuilding, putToolAway, setState, snapshot, tapMap, tapTool, test, waitForGame,
@@ -13,20 +14,18 @@ import {
 test.use({ serviceWorkers: 'block' });
 
 /** What the Build menu opens on in a new game: the first tab, and its first piece by level. */
-const firstHome = (Object.keys(BUILDINGS) as BuildingKind[])
-  .filter((k) => BUILDINGS[k].category === 'homes')
-  .sort((a, b) => BUILDINGS[a].level - BUILDINGS[b].level)[0]!;
+const firstHome = kindsIn(CATEGORIES[0]!.id)[0]!;
 
 test('start over from the settings: a new village, and the tools back at their defaults', async ({ page }) => {
   await openGame(page);
   await setState(page, { level: MAX_LEVEL, xp: xpForLevel(MAX_LEVEL), coins: 5000 });
 
   // ---- Play a little, and leave the tools on something other than their defaults ----
-  await pickBuilding(page, 'cottage', 'homes');
+  await pickBuilding(page, 'cottage');
   const spot = await findSpot(page, BUILDINGS.cottage.w, BUILDINGS.cottage.h);
   await tapMap(page, spot.centres[0]!);
   await expect.poll(async () => ofKind(await snapshot(page), 'cottage').length).toBe(1);
-  await pickBuilding(page, 'coop', 'farm');
+  await pickBuilding(page, 'coop');
   await tapTool(page, 'seed');
   const otherCrop = CROP_ORDER[CROP_ORDER.length - 1]!;
   expect(otherCrop).not.toBe(CROP_ORDER[0]);
@@ -52,7 +51,7 @@ test('start over from the settings: a new village, and the tools back at their d
   expect(fresh.seed).not.toBe(old.seed);
   // Nothing but the town hall and what grows wild in a new valley and its regions:
   // trees, rocks, crags and berries, and the western road.
-  const wild = (k: BuildingKind): boolean => BUILDINGS[k].category === 'decor' || ['rock', 'outcrop', 'berry_bush', 'road'].includes(k);
+  const wild = (k: BuildingKind): boolean => isDecoration(k) || ['rock', 'outcrop', 'berry_bush', 'road'].includes(k);
   expect(fresh.buildings.filter((b) => !wild(b.kind)).map((b) => b.kind)).toEqual(['townhall']);
   expect(fresh).toMatchObject({
     coins: START_COINS, food: START_FOOD, storage: BASE_STORAGE, level: 1, xp: 0, quest: 0, population: 0,

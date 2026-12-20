@@ -4,6 +4,7 @@ import {
   MOVE_IN_HAPPINESS, NEED_WEIGHTS, PLOT_COUNT, PLOT_SIZE, REFUND, START_COINS, START_FOOD, SURPLUS_PRICE, TAX_RATE,
   type BuildingDef, type BuildingKind, type CropDef, type CropKind, type GoodDef,
 } from '../../src/sim/defs';
+import { isDecoration } from '../../src/sim/categories';
 import { upgradePrice } from '../../src/sim/state';
 import type {
   BuildingAnalysisRow, BuildingVerdict, CropAnalysisRow, ProduceAnalysisRow, StrategyAggregate, UpgradeAnalysisRow,
@@ -116,7 +117,8 @@ export function buildCatalog(): Catalog {
   const waterDecor = buildable
     .filter((d) => d.onWater !== undefined)
     .sort((a, b) => a.level - b.level || a.cost - b.cost);
-  const landDecor = buildable.filter((d) => d.category === 'decor' && !d.onWater && (d.beauty ?? 0) > 0);
+  // Decorations from every tab (garden, paths, decor and the rest), not only the Decor tab.
+  const landDecor = buildable.filter((d) => isDecoration(d.kind) && !d.onWater);
   const decorLandmarks = landDecor
     .filter((d) => (d.beautyRadius ?? 0) >= 5 || (d.beauty ?? 0) >= 5)
     .sort((a, b) => a.level - b.level || a.cost - b.cost);
@@ -439,7 +441,7 @@ export function analyzeBuildings(catalog: Catalog): BuildingAnalysisRow[] {
   // Check pure-decor domination (land decor only, so water bridges/jetties are compared separately).
   // Decor that also gives work or leisure on the water (a boathouse) is more than its beauty: left out,
   // as is decor with a niche of its own (see `decorNiche`).
-  const pureDecor = rows.filter((r) => r.category === 'decor' && r.beauty > 0 && !BUILDINGS[r.kind].onWater
+  const pureDecor = rows.filter((r) => isDecoration(r.kind) && !BUILDINGS[r.kind].onWater
     && !BUILDINGS[r.kind].jobs && !BUILDINGS[r.kind].leisure && !decorNiche(BUILDINGS[r.kind]));
   for (const r of pureDecor) {
     for (const o of pureDecor) {

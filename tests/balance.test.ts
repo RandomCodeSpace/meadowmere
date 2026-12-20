@@ -6,6 +6,7 @@ import {
   BASE_KIND, BUILDINGS, CROPS, GOODS, MAX_LEVEL, PLOT_COUNT,
   type BuildingKind,
 } from '../src/sim/defs';
+import { isDecoration } from '../src/sim/categories';
 import { recompute } from '../src/sim/sim';
 import {
   TOWNHALL_X, TOWNHALL_Y, buyPlot, emptyState, goodsStored, insertBuilding, landError, landLevel,
@@ -291,7 +292,7 @@ describe('balance trading, beauty, land, and stall helpers', () => {
 
     const proactive = pickProactiveDecor(state, catalog, 100);
     expect(proactive).not.toBeNull();
-    expect(proactive?.def.category).toBe('decor');
+    expect(proactive && isDecoration(proactive.def.kind)).toBe(true);
   });
 
   it('buys land on goal, room, or spare coins, and respects level and reserve', () => {

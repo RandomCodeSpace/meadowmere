@@ -1,0 +1,103 @@
+// The tabs of the build menu (src/sim/categories.ts, CATEGORIES in defs.ts):
+// every buildable kind in exactly one tab, tabs of a sensible size in the
+// order they come to matter, and what opens a tab that has nothing yet.
+
+import { describe, expect, it } from 'vitest';
+import { BUILDINGS, CATEGORIES, MAP_H, MAP_W, type BuildingKind, type Category } from '../src/sim/defs';
+import { isDecoration, kindsIn, tabLock } from '../src/sim/categories';
+import { newGame, plotOfTile, type GameState } from '../src/sim/state';
+
+const ALL = Object.keys(BUILDINGS) as BuildingKind[];
+const firstLevel = (c: Category): number => Math.min(...kindsIn(c).map((k) => BUILDINGS[k].level));
+
+describe('build menu tabs', () => {
+  it('puts every kind the player can build in exactly one tab, and none of the others', () => {
+    const listed = CATEGORIES.flatMap((c) => kindsIn(c.id));
+    expect(new Set(listed).size).toBe(listed.length);
+    expect(new Set(listed)).toEqual(new Set(ALL.filter((k) => BUILDINGS[k].category !== null)));
+    expect(new Set(CATEGORIES.map((c) => c.id)).size).toBe(CATEGORIES.length);
+  });
+
+  it('keeps each tab to a sensible handful: never a lone card, never a long scroll', () => {
+    for (const c of CATEGORIES) {
+      const n = kindsIn(c.id).length;
+      expect(n, c.id).toBeGreaterThanOrEqual(2);
+      expect(n, c.id).toBeLessThanOrEqual(16);
+      expect(c.name.length, c.id).toBeLessThanOrEqual(8);
+      expect(c.emoji, c.id).not.toBe('');
+    }
+    expect(new Set(CATEGORIES.map((c) => c.emoji)).size).toBe(CATEGORIES.length);
+  });
+
+  it('keeps farming and storage apart, and animals, crafts and the water in their own tabs', () => {
+    expect(kindsIn('farm')).toEqual(expect.arrayContaining(['field', 'windmill', 'scarecrow']));
+    expect(kindsIn('storage')).toEqual(expect.arrayContaining(['barn', 'barrel_stack', 'crate_stack']));
+    expect(kindsIn('animals')).toEqual(expect.arrayContaining(['coop', 'sheep_pen', 'cow_pen', 'duck_house', 'fish_pond', 'beehive', 'haystack']));
+    expect(kindsIn('crafts')).toEqual(expect.arrayContaining(['workshop', 'bakery', 'water_mill', 'basket_weaver']));
+    expect(kindsIn('water')).toEqual(expect.arrayContaining(['jetty', 'bridge', 'boathouse', 'fishing_dock', 'canal']));
+    expect(kindsIn('services')).toEqual(expect.arrayContaining(['market', 'tavern', 'school', 'chapel', 'caravan_stop']));
+    expect(kindsIn('homes')).toEqual(['cottage', 'well']);
+    // Everything that holds food or goods and does nothing else is in Storage.
+    for (const k of ALL) {
+      const d = BUILDINGS[k];
+      if (d.category && (d.storage || d.goodsStorage) && !d.produce) expect(d.category, k).toBe('storage');
+    }
+    // Every pen of animals is in Animals.
+    for (const k of ALL) if (BUILDINGS[k].category && BUILDINGS[k].produce?.animal) expect(BUILDINGS[k].category, k).toBe('animals');
+  });
+
+  it('lists each tab in the order its cards open, and the tabs from what a new village needs first', () => {
+    for (const c of CATEGORIES) {
+      const levels = kindsIn(c.id).map((k) => BUILDINGS[k].level);
+      expect(levels, c.id).toEqual([...levels].sort((a, b) => a - b));
+    }
+    // The first goals: a cottage and its well (Homes), then a field (Farm).
+    expect(CATEGORIES.slice(0, 2).map((c) => c.id)).toEqual(['homes', 'farm']);
+    expect(firstLevel('homes')).toBe(1);
+    expect(firstLevel('farm')).toBe(1);
+    // The outer wilds come last.
+    expect(CATEGORIES[CATEGORIES.length - 1]!.id).toBe('wilds');
+  });
+
+  it('opens Homes, Farm, Garden and Paths in a new village and keeps the rest closed with what opens them', () => {
+    const state = newGame(3);
+    const open = CATEGORIES.filter((c) => tabLock(state, c.id) === null).map((c) => c.id);
+    expect(open).toEqual(['homes', 'farm', 'garden', 'paths']);
+    expect(tabLock(state, 'services')).toEqual({ need: 'level', level: 2, building: 'market' });
+    expect(tabLock(state, 'crafts')).toEqual({ need: 'level', level: 3, building: 'workshop' });
+    expect(tabLock(state, 'water')).toEqual({ need: 'level', level: 3, building: 'jetty' });
+    state.level = 3;
+    expect(tabLock(state, 'crafts')).toBeNull();
+  });
+
+  it('keeps the Wilds closed until the village owns land in a region where one of them can stand', () => {
+    const state: GameState = newGame(3);
+    expect(tabLock(state, 'wilds')).toMatchObject({ need: 'level', level: 3 });
+    state.level = 5;
+    expect(tabLock(state, 'wilds')).toMatchObject({ need: 'land', region: 'forest', building: 'berry_bush' });
+    // Land in the river does not help: nothing in the Wilds stands there.
+    state.owned[plotOfTile(MAP_W - 1, MAP_H / 2)] = 1;
+    expect(tabLock(state, 'wilds')).toMatchObject({ need: 'land' });
+    // Land in the hills does: a quarry can go there.
+    state.owned[plotOfTile(MAP_W / 2, 0)] = 1;
+    expect(tabLock(state, 'wilds')).toBeNull();
+  });
+
+  it('counts as decorations exactly the pieces built for their looks, whichever tab they are in', () => {
+    const decorations = ALL.filter(isDecoration);
+    const tabs = new Set(decorations.map((k) => BUILDINGS[k].category));
+    // Every card of Garden, Paths (but the bare path) and Decor is one.
+    for (const c of ['garden', 'paths', 'decor'] as const) {
+      for (const k of kindsIn(c)) if (k !== 'road') expect(isDecoration(k), k).toBe(true);
+    }
+    // And so are a few that live by what they belong with.
+    for (const k of ['scarecrow', 'haystack', 'barrel_stack', 'crate_stack', 'bandstand', 'chapel', 'clock_tower', 'bridge', 'jetty', 'boathouse'] as const) {
+      expect(isDecoration(k), k).toBe(true);
+    }
+    // Homes, workplaces and the things that make goods are not.
+    for (const k of ['cottage', 'well', 'road', 'market', 'tavern', 'school', 'workshop', 'coop', 'barn', 'quarry', 'fishing_dock', 'townhall'] as const) {
+      expect(isDecoration(k), k).toBe(false);
+    }
+    expect(tabs.has(null)).toBe(false);
+  });
+});

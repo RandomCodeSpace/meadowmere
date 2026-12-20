@@ -65,9 +65,9 @@ test('the guide leads a new player from a fresh village to a built cottage', asy
   const built = await snapshot(page);
   expect(built.coins).toBe(start.coins - BUILDINGS.cottage.cost + (built.quest > start.quest ? 40 : 0));
 
-  // And on to the next goal: a well, which lives in another part of the menu.
+  // And on to the next goal: a well, the next card along in Homes.
   await expect.poll(async () => (await snapshot(page)).quest).toBe(1);
-  await expect.poll(async () => (await pointer(page))?.text).toBe('Open Village');
+  await expect.poll(async () => (await pointer(page))?.text).toBe(`Pick the ${BUILDINGS.well.name}`);
 });
 
 test('a building slid back onto the menu is put back, not built', async ({ page }) => {
@@ -257,8 +257,10 @@ for (const installed of [false, true]) {
 
     // A tab of the build menu, then a card in it.
     await page.locator('#toolbar [data-tool="build"]').tap();
-    await ringFits('Open Farm', '#tabs [data-category="farm"]');
-    await page.locator('#tabs [data-category="farm"]').tap();
+    await ringFits('Open Animals', '#tabs [data-category="animals"]');
+    await page.locator('#tabs [data-category="animals"]').tap();
+    // Animals opens on the coop, its first card: pick another, so the guide points back at the coop.
+    await page.locator('#cards [data-kind="haystack"]').tap();
     await ringFits(`Pick the ${BUILDINGS.coop.name}`, '#cards [data-kind="coop"]');
     await page.locator('#toolbar [data-tool="build"]').tap();
 

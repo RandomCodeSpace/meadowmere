@@ -1,4 +1,4 @@
-// Bridges and jetties: the only things that stand on water. Laid from the Decor
+// Bridges and jetties: the only things that stand on water. Laid from the Water
 // tab across a pond, refused on dry land, and still there after a reload.
 
 import { expect } from '@playwright/test';
@@ -75,7 +75,7 @@ async function tapPiece(page: Parameters<typeof tapMap>[0], step: Step): Promise
   await tapMap(page, p);
 }
 
-test('lay a jetty and a bridge across a pond from the Decor tab; dry land is refused; both stay after a reload', async ({ page }) => {
+test('lay a jetty and a bridge across a pond from the Water tab; dry land is refused; both stay after a reload', async ({ page }) => {
   const { state, steps } = crossing();
   const save = serialize(state, Date.now());
   await page.addInitScript(({ key, save }) => {
@@ -86,7 +86,7 @@ test('lay a jetty and a bridge across a pond from the Decor tab; dry land is ref
   await openGame(page);
 
   // ---- A jetty on dry ground is refused, with a reason ----
-  await pickBuilding(page, 'jetty', 'decor');
+  await pickBuilding(page, 'jetty');
   const dry = await findSpot(page, BUILDINGS.jetty.w, BUILDINGS.jetty.h);
   const before = await snapshot(page);
   await tapMap(page, dry.centres[0]!);
@@ -95,7 +95,7 @@ test('lay a jetty and a bridge across a pond from the Decor tab; dry land is ref
 
   // ---- Across the pond: jetty, (jetty,) bridge ----
   for (const step of steps) {
-    await pickBuilding(page, step.kind, 'decor');
+    await pickBuilding(page, step.kind);
     await tapPiece(page, step);
     await expect.poll(async () => at(await snapshot(page), step.x, step.y)?.kind, `${step.kind} at ${step.x},${step.y}`)
       .toBe(step.kind);

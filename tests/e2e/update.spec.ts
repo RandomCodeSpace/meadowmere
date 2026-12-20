@@ -108,7 +108,7 @@ test('an installed game offers a new version, and tapping the offer reloads into
   await waitForController(page);
 
   // A village worth keeping: one cottage.
-  await pickBuilding(page, 'cottage', 'homes');
+  await pickBuilding(page, 'cottage');
   const spot = await findSpot(page, BUILDINGS.cottage.w, BUILDINGS.cottage.h);
   await tapMap(page, spot.centres[0]!);
   await expect.poll(async () => ofKind(await snapshot(page), 'cottage').length).toBe(1);

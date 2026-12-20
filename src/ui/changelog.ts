@@ -21,6 +21,7 @@ export const CHANGELOG: ChangeEntry[] = [
       '🎣 Water: fishing and a fish book, boats, a water mill, duck eggs, swimming and lantern nights.',
       '🗺️ A bigger world: hills, a river, a forest and a road around the valley, each with its own buildings.',
       '☀️ Day and night, weather and wind.',
+      '🧱 The build menu has eleven tabs: Homes, Farm, Town, Animals, Storage, Crafts, Garden, Paths, Decor, Water and Wilds. A tab not open yet says what opens it.',
       '👆 Tap anything in the world. With Build or Plant open, a tap on something ready collects it.',
       '🖱️ On a computer, a right click or Escape puts the Build, Plant or Clear tool away.',
       '📱 Always landscape, with the tools along the bottom; cloud save with a passkey in Settings.',

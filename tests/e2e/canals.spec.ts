@@ -111,7 +111,7 @@ test('mark a canal from a pond to a field, villagers dig and fill it, field irri
   }, { key: SAVE_KEY, baseSave: save });
 
   await openGame(page);
-  await pickBuilding(page, 'canal', 'services');
+  await pickBuilding(page, 'canal');
 
   // Disconnected tile is refused with a clear message.
   const discPt = await showAt(page, { x: disconnected.x + 0.5, y: disconnected.y + 0.5 }, 14);

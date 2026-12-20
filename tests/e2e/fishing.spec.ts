@@ -1,6 +1,6 @@
 // Life on the water: a fish caught by tapping its shadow from beside a jetty,
 // landing in the fish book; and a duck house built on a pond's bank from the
-// Farm tab, laying eggs that are collected. Positions come from the game's
+// Animals tab, laying eggs that are collected. Positions come from the game's
 // own rules (see waterside.ts), never hard-coded.
 
 import { expect } from '@playwright/test';
@@ -73,7 +73,7 @@ test('tap a fish shadow by the jetty to catch it; it goes into the fish book', a
   await expect(page.locator('.fish-row:not(.unknown)')).toHaveCount(1);
 });
 
-test('build a duck house on the bank from the Farm tab, and collect its eggs', async ({ page }) => {
+test('build a duck house on the bank from the Animals tab, and collect its eggs', async ({ page }) => {
   const w = waterside();
   w.state.time = momentWith(w.state, 0.45, 'cloudy');
   await seed(page, w.state);
@@ -92,7 +92,7 @@ test('build a duck house on the bank from the Farm tab, and collect its eggs', a
     }
   }
   expect(spot, 'somewhere on the bank for a duck house').not.toBeNull();
-  await pickBuilding(page, 'duck_house', 'farm');
+  await pickBuilding(page, 'duck_house');
   // Shown above the build menu, which on a phone opens along the bottom.
   await tapMap(page, await showAt(page, { x: spot!.x + 0.5, y: spot!.y + 0.5 }, 9));
   await expect.poll(() => page.evaluate(({ x, y }) =>

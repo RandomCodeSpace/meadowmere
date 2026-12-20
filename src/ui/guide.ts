@@ -787,7 +787,7 @@ export class Guide {
         }
       }
       if (target) {
-        const dynamicTarget = step.kind === 'card' || step.kind === 'seed' || step.kind === 'panel' || step.kind === 'sheet';
+        const dynamicTarget = step.kind === 'tab' || step.kind === 'card' || step.kind === 'seed' || step.kind === 'panel' || step.kind === 'sheet';
         // Where the button is now, not where it was when the step began: the
         // phone's safe areas can arrive after the first layout (an installed
         // app's home indicator), and they move the buttons with no other sign.
@@ -795,7 +795,8 @@ export class Guide {
         const posKey = `${key}|${this.chromeKey}|${Math.round(r.left)},${Math.round(r.top)},${Math.round(r.width)},${Math.round(r.height)}`;
         if (dynamicTarget || chromeChanged || posKey !== this.targetPosKey) {
           this.targetPosKey = posKey;
-          if (step.kind === 'card' || step.kind === 'seed' || (step.kind === 'panel' && step.crop)) {
+          // Tabs and cards both sit in rows that scroll sideways: bring the one pointed at into sight.
+          if (step.kind === 'tab' || step.kind === 'card' || step.kind === 'seed' || (step.kind === 'panel' && step.crop)) {
             this.keepCardInView(target);
             r = stage.rect(target.getBoundingClientRect());
           }

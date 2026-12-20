@@ -76,7 +76,13 @@ export type BuildingKind =
   // Canal tool (marked route dug by villagers into water; see src/sim/state.ts).
   | 'canal';
 
-export type Category = 'homes' | 'farm' | 'services' | 'decor' | 'wilds';
+/**
+ * A tab of the build menu. `services` is the Town tab (the id is older than
+ * the name). See CATEGORIES for their order, names and icons.
+ */
+export type Category =
+  | 'homes' | 'farm' | 'services' | 'animals' | 'storage' | 'crafts'
+  | 'garden' | 'paths' | 'decor' | 'water' | 'wilds';
 
 /**
  * The land of the map. The valley is the middle; the outer ring, `RING` tiles
@@ -268,7 +274,7 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   },
   barn: {
     kind: 'barn', name: 'Barn', emoji: '🛖', w: 2, h: 2, cost: 300, level: 3,
-    category: 'farm', xp: 25, jobs: 2, storage: 250, goodsStorage: 60, upgradeTo: 'barn_2',
+    category: 'storage', xp: 25, jobs: 2, storage: 250, goodsStorage: 60, upgradeTo: 'barn_2',
     desc: 'Stores 250 more food and 60 more goods, and gives work to 2 villagers.',
   },
   barn_2: {
@@ -283,7 +289,7 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   },
   coop: {
     kind: 'coop', name: 'Chicken Coop', emoji: '🐔', w: 2, h: 2, cost: 160, level: 2,
-    category: 'farm', xp: 18, jobs: 2,
+    category: 'animals', xp: 18, jobs: 2,
     upgradeTo: 'coop_2',
     produce: { animal: 'chicken', count: 3, name: 'Eggs', one: 'Egg', emoji: '🥚', seconds: 90, food: 14, good: 'eggs', goods: 3, price: 4, xp: 4 },
     desc: 'A few hens who lay eggs. Tap the coop when they are ready.',
@@ -296,19 +302,19 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   },
   sheep_pen: {
     kind: 'sheep_pen', name: 'Sheep Pen', emoji: '🐑', w: 3, h: 3, cost: 360, level: 4,
-    category: 'farm', xp: 35, jobs: 3,
+    category: 'animals', xp: 35, jobs: 3,
     produce: { animal: 'sheep', count: 3, name: 'Wool', one: 'Wool', emoji: '🧶', seconds: 300, food: 0, good: 'wool', goods: 3, price: 28, xp: 12 },
     desc: 'Sheep whose wool fetches a good price.',
   },
   cow_pen: {
     kind: 'cow_pen', name: 'Cow Pen', emoji: '🐄', w: 3, h: 3, cost: 550, level: 6,
-    category: 'farm', xp: 55, jobs: 4,
+    category: 'animals', xp: 55, jobs: 4,
     produce: { animal: 'cow', count: 2, name: 'Milk', one: 'Milk', emoji: '🥛', seconds: 240, food: 60, good: 'milk', goods: 3, price: 15, xp: 14 },
     desc: 'Cows give milk: plenty of food and some to trade.',
   },
   well: {
     kind: 'well', name: 'Well', emoji: '💧', w: 1, h: 1, cost: 80, level: 1,
-    category: 'services', xp: 8, waterRadius: 6, upgradeTo: 'well_2',
+    category: 'homes', xp: 8, waterRadius: 6, upgradeTo: 'well_2',
     desc: 'Fresh water for every home within 6 tiles.',
   },
   well_2: {
@@ -318,7 +324,7 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   },
   road: {
     kind: 'road', name: 'Path', emoji: '🟨', w: 1, h: 1, cost: 4, level: 1,
-    category: 'services', xp: 0, paint: true, walkable: true, flat: true, doorstep: 1,
+    category: 'paths', xp: 0, paint: true, walkable: true, flat: true, doorstep: 1,
     desc: 'Villagers walk faster on paths, and a home with a path to its door is a little cosier.',
   },
   market: {
@@ -345,17 +351,17 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   },
   tree_oak: {
     kind: 'tree_oak', name: 'Oak Tree', emoji: '🌳', w: 1, h: 1, cost: 15, level: 1,
-    category: 'decor', xp: 1, beauty: 1, beautyRadius: 3, paint: true,
+    category: 'garden', xp: 1, beauty: 1, beautyRadius: 3, paint: true,
     desc: 'A little shade makes nearby homes nicer.',
   },
   bush: {
     kind: 'bush', name: 'Flowering Bush', emoji: '🌸', w: 1, h: 1, cost: 12, level: 1,
-    category: 'decor', xp: 1, beauty: 1, beautyRadius: 2, paint: true,
+    category: 'garden', xp: 1, beauty: 1, beautyRadius: 2, paint: true,
     desc: 'Small and cheap. Brightens the homes right beside it.',
   },
   tree_birch: {
     kind: 'tree_birch', name: 'Birch Tree', emoji: '🌳', w: 1, h: 1, cost: 15, level: 2,
-    category: 'decor', xp: 1, beauty: 1, beautyRadius: 3, paint: true, pathBeauty: 1,
+    category: 'garden', xp: 1, beauty: 1, beautyRadius: 3, paint: true, pathBeauty: 1,
     desc: 'Slim and pale, and twice as pretty beside a path.',
   },
   bench: {
@@ -365,27 +371,27 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   },
   scarecrow: {
     kind: 'scarecrow', name: 'Scarecrow', emoji: '🧑‍🌾', w: 1, h: 1, cost: 30, level: 2,
-    category: 'decor', xp: 2, beauty: 2, beautyRadius: 3,
+    category: 'farm', xp: 2, beauty: 2, beautyRadius: 3,
     desc: 'A friendly face among the fields.',
   },
   hedge: {
     kind: 'hedge', name: 'Hedge', emoji: '🌿', w: 1, h: 1, cost: 10, level: 3,
-    category: 'decor', xp: 1, beauty: 1, beautyRadius: 2, paint: true,
+    category: 'paths', xp: 1, beauty: 1, beautyRadius: 2, paint: true,
     desc: 'Drag to grow a tidy green wall.',
   },
   haystack: {
     kind: 'haystack', name: 'Haystack', emoji: '🌾', w: 1, h: 1, cost: 15, level: 3,
-    category: 'decor', xp: 1, beauty: 1, beautyRadius: 3, penGoods: 1,
+    category: 'animals', xp: 1, beauty: 1, beautyRadius: 3, penGoods: 1,
     desc: 'Golden bales of fodder: animal pens within 3 tiles give one more of their goods a batch.',
   },
   lamp: {
     kind: 'lamp', name: 'Lamp Post', emoji: '💡', w: 1, h: 1, cost: 45, level: 3,
-    category: 'decor', xp: 2, beauty: 2, beautyRadius: 4, light: 2,
+    category: 'paths', xp: 2, beauty: 2, beautyRadius: 4, light: 2,
     desc: 'A warm light that reaches a little further than flowers do, and cheers homes more after dark.',
   },
   tree_apple: {
     kind: 'tree_apple', name: 'Apple Tree', emoji: '🍎', w: 1, h: 1, cost: 45, level: 4,
-    category: 'decor', xp: 2, beauty: 3, beautyRadius: 3, paint: true,
+    category: 'garden', xp: 2, beauty: 3, beautyRadius: 3, paint: true,
     desc: 'Heavy with red apples.',
   },
   statue: {
@@ -395,17 +401,17 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   },
   flowerbed: {
     kind: 'flowerbed', name: 'Flower Bed', emoji: '🌷', w: 1, h: 1, cost: 30, level: 2,
-    category: 'decor', xp: 2, beauty: 2, beautyRadius: 3, paint: true,
+    category: 'garden', xp: 2, beauty: 2, beautyRadius: 3, paint: true,
     desc: 'Bright flowers. Good comfort for the price.',
   },
   tree_pine: {
     kind: 'tree_pine', name: 'Pine Tree', emoji: '🌲', w: 1, h: 1, cost: 15, level: 3,
-    category: 'decor', xp: 1, beauty: 1, beautyRadius: 3, paint: true, shelter: 2,
+    category: 'garden', xp: 1, beauty: 1, beautyRadius: 3, paint: true, shelter: 2,
     desc: 'Evergreen and tidy. Homes sheltered by pines stay cosy when it rains.',
   },
   garden: {
     kind: 'garden', name: 'Garden', emoji: '🪴', w: 2, h: 2, cost: 200, level: 4,
-    category: 'decor', xp: 18, beauty: 6, beautyRadius: 5,
+    category: 'garden', xp: 18, beauty: 6, beautyRadius: 5,
     desc: 'A small park. Strong comfort boost within 5 tiles.',
   },
   fountain: {
@@ -415,7 +421,7 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   },
   workshop: {
     kind: 'workshop', name: 'Workshop', emoji: '🔨', w: 2, h: 2, cost: 360, level: 3,
-    category: 'services', xp: 45, jobs: 4, upgradeTo: 'workshop_2',
+    category: 'crafts', xp: 45, jobs: 4, upgradeTo: 'workshop_2',
     desc: 'Benches, tools and sawdust. Work for 4 villagers.',
   },
   workshop_2: {
@@ -425,7 +431,7 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   },
   bakery: {
     kind: 'bakery', name: 'Bakery', emoji: '🥖', w: 2, h: 2, cost: 480, level: 4,
-    category: 'services', xp: 50, jobs: 6, upgradeTo: 'bakery_2',
+    category: 'crafts', xp: 50, jobs: 6, upgradeTo: 'bakery_2',
     desc: 'Warm bread every morning. Work for 6 villagers.',
   },
   bakery_2: {
@@ -440,27 +446,27 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   },
   bandstand: {
     kind: 'bandstand', name: 'Bandstand', emoji: '🎺', w: 2, h: 2, cost: 550, level: 5,
-    category: 'decor', xp: 80, beauty: 8, beautyRadius: 8, era: 1,
+    category: 'services', xp: 80, beauty: 8, beautyRadius: 8, era: 1,
     desc: 'Music on summer evenings. A big comfort boost within 8 tiles.',
   },
   chapel: {
     kind: 'chapel', name: 'Chapel', emoji: '⛪', w: 2, h: 3, cost: 800, level: 6,
-    category: 'decor', xp: 110, beauty: 9, beautyRadius: 9, era: 1,
+    category: 'services', xp: 110, beauty: 9, beautyRadius: 9, era: 1,
     desc: 'A quiet place with a bell tower. Comfort for homes within 9 tiles.',
   },
   clock_tower: {
     kind: 'clock_tower', name: 'Clock Tower', emoji: '🕰️', w: 2, h: 2, cost: 1000, level: 7,
-    category: 'decor', xp: 140, beauty: 10, beautyRadius: 12, era: 2,
+    category: 'services', xp: 140, beauty: 10, beautyRadius: 12, era: 2,
     desc: 'Seen from every corner of the valley. Comfort for homes within 12 tiles.',
   },
   fence: {
     kind: 'fence', name: 'Fence', emoji: '🪵', w: 1, h: 1, cost: 10, level: 2,
-    category: 'decor', xp: 1, beauty: 1, beautyRadius: 2, paint: true,
+    category: 'paths', xp: 1, beauty: 1, beautyRadius: 2, paint: true,
     desc: 'Drag to run a wooden fence along a field or a path.',
   },
   stone_wall: {
     kind: 'stone_wall', name: 'Stone Wall', emoji: '🧱', w: 1, h: 1, cost: 20, level: 4,
-    category: 'decor', xp: 1, beauty: 2, beautyRadius: 2, paint: true,
+    category: 'paths', xp: 1, beauty: 2, beautyRadius: 2, paint: true,
     desc: 'Drag to build a low wall of old stones.',
   },
   well_bucket: {
@@ -480,32 +486,32 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   },
   barrel_stack: {
     kind: 'barrel_stack', name: 'Barrels', emoji: '🛢️', w: 1, h: 1, cost: 20, level: 2,
-    category: 'decor', xp: 1, beauty: 1, beautyRadius: 2, storage: 25,
+    category: 'storage', xp: 1, beauty: 1, beautyRadius: 2, storage: 25,
     desc: 'A few barrels stacked by a door. They keep 25 more food.',
   },
   crate_stack: {
     kind: 'crate_stack', name: 'Crates', emoji: '📦', w: 1, h: 1, cost: 20, level: 2,
-    category: 'decor', xp: 1, beauty: 1, beautyRadius: 2, goodsStorage: 5,
+    category: 'storage', xp: 1, beauty: 1, beautyRadius: 2, goodsStorage: 5,
     desc: 'Wooden crates, packed and waiting. They hold 5 more goods.',
   },
   lantern_post: {
     kind: 'lantern_post', name: 'Lantern Post', emoji: '🏮', w: 1, h: 1, cost: 35, level: 3,
-    category: 'decor', xp: 2, beauty: 2, beautyRadius: 3, light: 3,
+    category: 'paths', xp: 2, beauty: 2, beautyRadius: 3, light: 3,
     desc: 'A lantern on a short post to light the way home: much cosier after dark.',
   },
   flower_arch: {
     kind: 'flower_arch', name: 'Flower Arch', emoji: '💐', w: 1, h: 1, cost: 60, level: 4,
-    category: 'decor', xp: 3, beauty: 3, beautyRadius: 3, walkable: true, doorstep: 2,
+    category: 'paths', xp: 3, beauty: 3, beautyRadius: 3, walkable: true, doorstep: 2,
     desc: 'An arch of climbing roses to walk through. Over the way to a door, it makes that home cosier still.',
   },
   bridge: {
     kind: 'bridge', name: 'Footbridge', emoji: '🌉', w: 1, h: 3, cost: 120, level: 4,
-    category: 'decor', xp: 10, beauty: 2, beautyRadius: 3, walkable: true, onWater: 'bridge', fishing: true,
+    category: 'water', xp: 10, beauty: 2, beautyRadius: 3, walkable: true, onWater: 'bridge', fishing: true,
     desc: 'An arched bridge across the pond. Each end must reach the shore or a jetty.',
   },
   jetty: {
     kind: 'jetty', name: 'Jetty', emoji: '🛶', w: 1, h: 3, cost: 60, level: 3,
-    category: 'decor', xp: 5, beauty: 2, beautyRadius: 3, walkable: true, onWater: 'jetty', fishing: true,
+    category: 'water', xp: 5, beauty: 2, beautyRadius: 3, walkable: true, onWater: 'jetty', fishing: true,
     leisure: 'swim', leisureRadius: 8,
     desc: 'Planks out over the water: fish from the end, and villagers nearby swim off it on warm clear days.',
   },
@@ -519,7 +525,7 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   },
   rose_bush: {
     kind: 'rose_bush', name: 'Rose Bush', emoji: '🌹', w: 1, h: 1, cost: 28, level: 4,
-    category: 'decor', xp: 2, beauty: 2, beautyRadius: 3, paint: true,
+    category: 'garden', xp: 2, beauty: 2, beautyRadius: 3, paint: true,
     desc: 'A round bush full of roses. Drag to plant a row.',
   },
   bird_bath: {
@@ -534,7 +540,7 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   },
   topiary: {
     kind: 'topiary', name: 'Topiary', emoji: '🌲', w: 1, h: 1, cost: 60, level: 5,
-    category: 'decor', xp: 4, beauty: 3, beautyRadius: 4,
+    category: 'garden', xp: 4, beauty: 3, beautyRadius: 4,
     desc: 'A yew clipped into neat round tiers.',
   },
   sundial: {
@@ -544,7 +550,7 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   },
   lantern_string: {
     kind: 'lantern_string', name: 'Lantern String', emoji: '🏮', w: 1, h: 1, cost: 30, level: 5,
-    category: 'decor', xp: 2, beauty: 2, beautyRadius: 4, paint: true, light: 1,
+    category: 'paths', xp: 2, beauty: 2, beautyRadius: 4, paint: true, light: 1,
     desc: 'Drag to hang paper lanterns from post to post. They glow after dark.',
   },
   pie_stall: {
@@ -583,13 +589,13 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   },
   beehive: {
     kind: 'beehive', name: 'Beehive', emoji: '🍯', w: 1, h: 1, cost: 150, level: 5,
-    category: 'wilds', xp: 10, region: 'forest',
+    category: 'animals', xp: 10, region: 'forest',
     produce: { count: 0, name: 'Honey', one: 'Honey', emoji: '🍯', seconds: 360, food: 0, good: 'honey', goods: 2, price: 22, xp: 6 },
     desc: 'Bees among the forest flowers. Honey fetches a fine price.',
   },
   fishing_dock: {
     kind: 'fishing_dock', name: 'Fishing Dock', emoji: '🐟', w: 2, h: 2, cost: 420, level: 4,
-    category: 'wilds', xp: 35, jobs: 3, region: 'river', beside: 'water', fishing: true,
+    category: 'water', xp: 35, jobs: 3, region: 'river', beside: 'water', fishing: true,
     produce: { count: 0, name: 'Fish', one: 'Fish', emoji: '🐟', seconds: 240, food: 40, good: 'fish', goods: 3, price: 11, xp: 10 },
     desc: 'Nets and a landing stage on the river bank: plenty of food, fish to trade, and new kinds for the fish book. Work for 3.',
   },
@@ -607,38 +613,38 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   },
   caravan_stop: {
     kind: 'caravan_stop', name: 'Caravan Stop', emoji: '🐫', w: 2, h: 2, cost: 900, level: 6,
-    category: 'wilds', xp: 80, jobs: 3, region: 'road', beside: 'road',
+    category: 'services', xp: 80, jobs: 3, region: 'road', beside: 'road',
     desc: 'A yard by the western road. Caravans from the next town stop here with big orders. Work for 3.',
   },
   // Life on the water. The ponds' trades open with the village (as the river
   // does); the boathouse and the water mill, bigger works, with the town.
   fish_pond: {
     kind: 'fish_pond', name: 'Fish Pond', emoji: '🎏', w: 2, h: 2, cost: 280, level: 4,
-    category: 'farm', xp: 25, jobs: 1, era: 1,
+    category: 'animals', xp: 25, jobs: 1, era: 1,
     produce: { count: 0, name: 'Fish', one: 'Fish', emoji: '🐟', seconds: 300, food: 22, good: 'fish', goods: 2, price: 11, xp: 6 },
     desc: 'A dug pond stocked with carp. Net a few fish whenever they have grown.',
   },
   duck_house: {
     kind: 'duck_house', name: 'Duck House', emoji: '🦆', w: 1, h: 1, cost: 140, level: 3,
-    category: 'farm', xp: 14, beside: 'water', era: 1,
+    category: 'animals', xp: 14, beside: 'water', era: 1,
     produce: { count: 0, name: 'Duck eggs', one: 'Duck egg', emoji: '🪺', seconds: 150, food: 10, good: 'duck_eggs', goods: 3, price: 5, xp: 4 },
     desc: 'A little house on the bank for the ducks. They leave big blue eggs in the straw.',
   },
   basket_weaver: {
     kind: 'basket_weaver', name: "Weaver's Hut", emoji: '🧺', w: 2, h: 2, cost: 320, level: 4,
-    category: 'farm', xp: 30, jobs: 2, beside: 'water', era: 1,
+    category: 'crafts', xp: 30, jobs: 2, beside: 'water', era: 1,
     produce: { count: 0, name: 'Baskets', one: 'Basket', emoji: '🧺', seconds: 270, food: 0, good: 'baskets', goods: 2, price: 17, xp: 7 },
     desc: 'Reeds and lily stems cut from the shallows, woven into baskets and mats. Must stand by water. Work for 2.',
   },
   boathouse: {
     kind: 'boathouse', name: 'Boathouse', emoji: '🚣', w: 2, h: 2, cost: 450, level: 5,
-    category: 'decor', xp: 40, jobs: 2, beauty: 6, beautyRadius: 7, beside: 'water', fishing: true,
+    category: 'water', xp: 40, jobs: 2, beauty: 6, beautyRadius: 7, beside: 'water', fishing: true,
     leisure: 'boat', leisureRadius: 10, era: 2,
     desc: 'Rowing boats for fair days: homes within 10 tiles are happier when the boats are out. Fish from its slip. Must stand by water.',
   },
   water_mill: {
     kind: 'water_mill', name: 'Water Mill', emoji: '🎡', w: 2, h: 2, cost: 700, level: 5,
-    category: 'wilds', xp: 60, jobs: 3, region: 'river', beside: 'water', era: 2,
+    category: 'crafts', xp: 60, jobs: 3, region: 'river', beside: 'water', era: 2,
     produce: {
       count: 0, name: 'Flour', one: 'Flour', emoji: '🫓', seconds: 200, food: 0, good: 'flour', goods: 3, price: 16, xp: 8,
       input: { good: 'wheat', count: 8 },
@@ -647,7 +653,7 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   },
   canal: {
     kind: 'canal', name: 'Canal', emoji: '⛏️', w: 1, h: 1, cost: 25, level: 3, era: 1,
-    category: 'services', xp: 2, paint: true, flat: true,
+    category: 'water', xp: 2, paint: true, flat: true,
     desc: 'Mark a route from water for villagers to dig. Fields within 2 tiles grow 35% faster.',
   },
   outcrop: {
@@ -680,12 +686,24 @@ export function isKind(kind: BuildingKind, base: BuildingKind): boolean {
   return BASE_KIND[kind] === base;
 }
 
-export const CATEGORIES: { id: Category; name: string; emoji: string }[] = [
-  { id: 'homes', name: 'Homes', emoji: '🏡' },
-  { id: 'farm', name: 'Farm', emoji: '🌾' },
-  { id: 'services', name: 'Village', emoji: '💧' },
-  { id: 'decor', name: 'Decor', emoji: '🌳' },
-  { id: 'wilds', name: 'Wilds', emoji: '🧭' },
+/**
+ * The tabs of the build menu, in the order they come to matter: what a new
+ * village needs first, then the work that feeds it, then what makes it lovely,
+ * then the water and the outer wilds. `what` says in a few words what is in
+ * each, for a tab that is still closed.
+ */
+export const CATEGORIES: { id: Category; name: string; emoji: string; what: string }[] = [
+  { id: 'homes', name: 'Homes', emoji: '🏡', what: 'cottages and wells' },
+  { id: 'farm', name: 'Farm', emoji: '🌾', what: 'fields and what helps them grow' },
+  { id: 'services', name: 'Town', emoji: '🏛️', what: 'markets, taverns, schools and the like' },
+  { id: 'animals', name: 'Animals', emoji: '🐔', what: 'coops, pens, ponds and hives' },
+  { id: 'storage', name: 'Storage', emoji: '📦', what: 'barns, barrels and crates' },
+  { id: 'crafts', name: 'Crafts', emoji: '🔨', what: 'workshops, bakeries and mills' },
+  { id: 'garden', name: 'Garden', emoji: '🌳', what: 'trees, flowers and gardens' },
+  { id: 'paths', name: 'Paths', emoji: '🧱', what: 'paths, fences, walls and lamps' },
+  { id: 'decor', name: 'Decor', emoji: '🪑', what: 'benches, fountains, statues and fair things' },
+  { id: 'water', name: 'Water', emoji: '🌊', what: 'jetties, bridges, canals and boathouses' },
+  { id: 'wilds', name: 'Wilds', emoji: '⛏️', what: 'quarries, mines and foragers in the outer wilds' },
 ];
 
 export type CropKind = 'wheat' | 'carrot' | 'potato' | 'corn' | 'strawberry' | 'cabbage' | 'pumpkin' | 'sunflower';

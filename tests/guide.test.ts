@@ -37,8 +37,9 @@ describe('first-time guide', () => {
     const state = newGame(7);
     const home = place(state, 'cottage', 5, 0);
     expect(state.quest).toBe(1);
-    expect(guideStep(state, building('cottage'))).toMatchObject({ kind: 'tab', category: 'services', text: 'Open Village' });
-    expect(guideStep(state, building('road'))).toMatchObject({ kind: 'card', building: 'well' });
+    // The well is in Homes, beside the cottage: from another tab, back to Homes; from the cottage, its card.
+    expect(guideStep(state, building('road'))).toMatchObject({ kind: 'tab', category: 'homes', text: 'Open Homes' });
+    expect(guideStep(state, building('cottage'))).toMatchObject({ kind: 'card', building: 'well' });
     const step = guideStep(state, building('well'));
     expect(step).toMatchObject({ kind: 'place', building: 'well' });
     if (step?.kind === 'place') expect(step.near).toEqual({ x: home.x + 1, y: home.y + 1 });
