@@ -63,6 +63,12 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   `weather.ts` is the time of day and the weather: both follow from the seed and `state.time` alone
   (nothing saved), except that "Follow my clock" sets `state.localClock` every frame. Rain waters
   crops and clear daytime skies lift happiness (numbers in `defs.ts`).
+  The map is 96×96: the 72×72 valley in the middle (it grows wild exactly as the 72×72 map did),
+  and an outer ring one plot deep of four regions (`regionAt`: hills north, river east, forest
+  south, road west). Region buildings carry `region` (and `beside` water or road) and are built
+  only there; the quarry's stone (a good) pays for `stone` costs. Caravans (`trade.ts`) come to a
+  caravan stop with one big order. Kinds with no model yet are drawn from pieces of others
+  (`STAND_INS` in `defs.ts`): remove an entry once its GLB and thumbnail are in `art/`.
 - `src/render/` — three.js only. Reads the game state, never changes it. `renderer.ts` draws the
   village; `effects.ts` the pond surface and particles; `ground.ts` grass colours, tufts and
   flowers; `animals.ts` the animals in their pens; `life.ts` the ducks, lily pads and reeds on the
@@ -74,6 +80,7 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   `outdoors.ts` rain streaks, lamp glows, fireflies and birds (one draw each, none while absent).
   Window panes and lamp glass glow after dark: the packer marks the colours in `LIT_COLORS`
   (`pack.ts`) and `models.ts` adds `LIT_MARK` to their red, which the shaders read and remove.
+  `view.ts` how far the camera may zoom out and pan: never past the map's edge.
   `instances.ts` splits every model's instances into 12×12-tile chunks that three.js leaves out
   when off screen; zoomed far out it draws one mesh per model for the whole map instead, and the
   shadow map always draws whole-map copies on their own layer. `visible.ts` finds the triangles of
@@ -94,7 +101,7 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   ships 192 px copies of only the thumbnails the menus show. Nothing generated is committed, so it
   cannot fall behind the GLBs, and a machine without Blender builds the game from what is in `art/`.
 - `public/probe.html` — standalone page that measures the real frame rate on a phone.
-- `tests/sim.test.ts` — the rules. `tests/boundaries.test.ts` — fence and wall pieces. `tests/pack.test.ts` — the model pack and thumbnails against
+- `tests/sim.test.ts` — the rules. `tests/regions.test.ts` — the outer regions, caravans, the camera limits. `tests/boundaries.test.ts` — fence and wall pieces. `tests/pack.test.ts` — the model pack and thumbnails against
   their sources in `art/`. `tests/e2e/` — the browser play tests.
 
 ## Rules for every agent, on every machine

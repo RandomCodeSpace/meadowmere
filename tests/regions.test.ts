@@ -11,7 +11,7 @@ import { deserialize, serialize } from '../src/sim/save';
 import { fastForward, step } from '../src/sim/sim';
 import {
   ROAD_Y, TOWNHALL_X, TOWNHALL_Y, buyPlot, collectProduce, inBounds, newGame, onWildLand, placeBuilding, placementError,
-  plotOfTile, produceReady, refundOf, regionAt, removeBuilding, riverCentre, tileIndex, townHallAt, upgradeBuilding,
+  plotOfTile, plotRect, produceReady, refundOf, regionAt, removeBuilding, riverCentre, tileIndex, townHallAt, upgradeBuilding,
   upgradeError, type GameState,
 } from '../src/sim/state';
 import { availableGoods, caravanHere, fillOrder, makes, orderValue, valueOf } from '../src/sim/trade';
@@ -424,5 +424,27 @@ describe('the camera', () => {
     // At span s on a square screen, half the screen is s/2 across and s/2 up;
     // up the screen is √3 longer on the ground, and both run at 45° to x and z.
     expect(groundReach(2, 100, 100)).toBeCloseTo((1 + Math.sqrt(3)) / Math.SQRT2);
+  });
+});
+
+describe('the guide out to the regions', () => {
+  it('leads to land towards the region a goal needs, then to its building there', async () => {
+    const { guideStep } = await import('../src/ui/guide');
+    const state = newGame(SEED);
+    state.level = 10;
+    state.coins = 1e6;
+    state.quest = QUESTS.findIndex((q) => q.id === 'forager');
+    const none = { tool: { type: 'none' as const }, selected: null };
+    const step = guideStep(state, none);
+    expect(step?.kind).toBe('plot');
+    // The first plot it offers lies towards the forest (south, larger y) of the middle.
+    const first = plotRect((step as { plots: number[] }).plots[0]!);
+    expect(first.y).toBeGreaterThan(TOWNHALL_Y);
+    // Owning forest land, it opens the build menu for the hut.
+    for (let p = 0; p < PLOT_COUNT; p++) {
+      const r = plotRect(p);
+      if (regionAt(r.x + 6, r.y + 6) === 'forest') state.owned[p] = 1;
+    }
+    expect(guideStep(state, none)).toEqual({ kind: 'tool', tool: 'build', text: 'Tap Build' });
   });
 });
