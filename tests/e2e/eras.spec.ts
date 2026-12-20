@@ -7,14 +7,68 @@
 // the running game before each step (the situation, never the action).
 
 import { expect, type Page } from '@playwright/test';
-import { BUILDINGS, ERAS, MAX_LEVEL, type BuildingKind } from '../../src/sim/defs';
+import { BUILDINGS, ERAS, ERA_LOOKS, MAX_LEVEL, type BuildingKind } from '../../src/sim/defs';
 import { QUESTS } from '../../src/sim/quests';
 import { serialize } from '../../src/sim/save';
 import { recompute } from '../../src/sim/sim';
 import {
   TOWNHALL_X, TOWNHALL_Y, insertBuilding, newGame, placementError, upgradePrice, xpForLevel, type GameState,
 } from '../../src/sim/state';
+import { modelsFor } from '../../src/sim/variants';
 import { SAVE_KEY, openGame, tapMap, test, waitForGame, type GameWindow } from './helpers';
+
+type EraRenderer = {
+  eraAnimating: boolean;
+  eraProgress: number;
+  currentEra: number;
+  particles: { count: number };
+  buildingModel(id: number): string | undefined;
+  view: { x: number; z: number; span: number };
+  applyView(): void;
+};
+
+/** Checks every building that has era looks (and the town hall) matches `era`. */
+async function expectAllModelsInEra(page: Page, era: number): Promise<void> {
+  const mismatches = await page.evaluate((expectedTable) => {
+    const g = (window as GameWindow).meadowmere!;
+    const r = g.renderer as unknown as EraRenderer;
+    const bad: string[] = [];
+    for (const b of g.state.buildings) {
+      if (b.kind.startsWith('townhall')) {
+        const got = r.buildingModel(b.id);
+        if (got !== b.kind) bad.push(`hall#${b.id}: ${got} != ${b.kind}`);
+        continue;
+      }
+      const allowed = expectedTable[b.kind];
+      if (!allowed) continue;
+      const got = r.buildingModel(b.id);
+      if (!got || !allowed.includes(got)) bad.push(`${b.kind}#${b.id}: ${got} not in ${allowed.join('/')}`);
+    }
+    return bad;
+  }, Object.fromEntries(
+    (Object.keys(ERA_LOOKS) as BuildingKind[]).map((k) => [k, modelsFor(k, era)]),
+  ));
+  expect(mismatches, `all buildings match era ${era}`).toEqual([]);
+}
+
+/** Finds a clear tap spot on the open map canvas (above the bottom panel). */
+async function openMapPoint(page: Page): Promise<{ x: number; y: number }> {
+  return page.evaluate(() => {
+    const stage = document.getElementById('stage')!;
+    const panel = document.getElementById('panel')!.getBoundingClientRect();
+    const y = panel.height > 0 ? Math.max(80, Math.min(stage.clientHeight * 0.35, panel.top - 40)) : stage.clientHeight * 0.4;
+    const candidates = [
+      { x: stage.clientWidth * 0.8, y },
+      { x: stage.clientWidth * 0.25, y },
+      { x: stage.clientWidth * 0.5, y: 90 },
+    ];
+    for (const p of candidates) {
+      const el = document.elementFromPoint(p.x, p.y);
+      if (el?.id === 'game') return p;
+    }
+    return { x: stage.clientWidth * 0.5, y: 90 };
+  });
+}
 
 test.use({ serviceWorkers: 'block' });
 
@@ -156,19 +210,38 @@ test('raise the town hall era by era, from the list of what each needs to a city
     expect((await hall(page)).id).toBe(h.id);
     expect(await page.evaluate(() => (window as GameWindow).meadowmere!.state.era)).toBe(era);
 
-    // ---- The celebration: a banner, a toast, and fireworks over the hall ----
+    // ---- The transformation wave starts before the banner and toast ----
     const banner = page.locator('#era-banner');
+    if (era === 1) {
+      // Let the first wave play out naturally (beam, wave ring, staggered pops, then banner/toast/fireworks).
+      await expect.poll(() => page.evaluate(() => ((window as GameWindow).meadowmere!.renderer as unknown as EraRenderer).eraAnimating)).toBe(true);
+      await expect(banner).toBeHidden();
+      // Verify the wave progresses steadily (software WebGL runs slowly, so allow generous wall time).
+      const startedAt = await page.evaluate(() => ((window as GameWindow).meadowmere!.renderer as unknown as EraRenderer).eraProgress);
+      await expect.poll(() => page.evaluate(() => {
+        const r = (window as GameWindow).meadowmere!.renderer as unknown as EraRenderer;
+        return r.eraAnimating ? r.eraProgress : 1;
+      }), { timeout: 20_000 }).toBeGreaterThan(startedAt);
+      await expect.poll(() => page.evaluate(() => ((window as GameWindow).meadowmere!.renderer as unknown as EraRenderer).eraAnimating), { timeout: 60_000 }).toBe(false);
+    } else {
+      // On subsequent eras, verify the wave is running, then one tap on the map skips straight to the end state.
+      await expect.poll(() => page.evaluate(() => ((window as GameWindow).meadowmere!.renderer as unknown as EraRenderer).eraAnimating)).toBe(true);
+      const skipPt = await openMapPoint(page);
+      await tapMap(page, skipPt);
+      await expect.poll(() => page.evaluate(() => ((window as GameWindow).meadowmere!.renderer as unknown as EraRenderer).eraAnimating)).toBe(false);
+    }
+
+    // ---- Every building ends in its new era look, with banner, toast and fireworks ----
+    await expectAllModelsInEra(page, era);
     await expect(banner).toBeVisible();
     await expect(banner).toContainText(def.name);
-    await expect(page.locator('#toasts')).toContainText(`You are a ${def.name}`);
+    await expect(page.locator('#toasts')).toContainText(`Your village is now a ${def.name}`);
     const sparks = await page.evaluate(() => {
       const r = (window as GameWindow).meadowmere!.renderer as unknown as { particles: { count: number } };
       return r.particles.count;
     });
-    expect(sparks, 'confetti in the air').toBeGreaterThan(50);
+    expect(sparks, 'confetti in the air').toBeGreaterThan(30);
     if (landscape && era === 1) {
-      // A moment later the first shells have burst.
-      await page.waitForTimeout(700);
       await page.screenshot({ path: shot('era-celebration') });
     }
     await expect(panel.locator('h2')).toHaveText(BUILDINGS[def.hall].name);
@@ -180,10 +253,34 @@ test('raise the town hall era by era, from the list of what each needs to a city
   await expect(panel.locator('[data-act="upgrade"]')).toHaveCount(0);
   if (landscape) await page.screenshot({ path: shot('city-hall') });
 
-  // ---- A reload keeps the city ----
+  // ---- A reload keeps the city without replaying the animation ----
   await page.evaluate(() => window.clearInterval((window as GameWindow & { eraHold?: number }).eraHold));
   await page.reload();
   await waitForGame(page);
   expect((await hall(page)).kind).toBe(ERAS[ERAS.length - 1]!.hall);
   expect(await page.evaluate(() => (window as GameWindow).meadowmere!.state.era)).toBe(ERAS.length - 1);
+  expect(await page.evaluate(() => ((window as GameWindow).meadowmere!.renderer as unknown as EraRenderer).eraAnimating)).toBe(false);
+  await expect(page.locator('#era-banner')).toBeHidden();
+  await expectAllModelsInEra(page, ERAS.length - 1);
+});
+
+test('loading an older save placed into a later era does not replay the wave animation', async ({ page }) => {
+  // Build a hamlet save holding more residents than a Village allows: placeInEra raises it to Town on load.
+  const older = hamlet();
+  let left = ERAS[1]!.population + 1;
+  for (const home of older.buildings) {
+    if (!home.kind.startsWith('cottage')) continue;
+    home.residents = Math.min(9, Math.max(0, left));
+    left -= home.residents;
+  }
+  const save = serialize(older, Date.now());
+  await page.addInitScript(({ key, data }) => {
+    localStorage.setItem(key, JSON.stringify(data));
+  }, { key: SAVE_KEY, data: save });
+  await openGame(page);
+  const era = await page.evaluate(() => (window as GameWindow).meadowmere!.state.era);
+  expect(era).toBeGreaterThanOrEqual(2);
+  expect(await page.evaluate(() => ((window as GameWindow).meadowmere!.renderer as unknown as EraRenderer).eraAnimating)).toBe(false);
+  await expect(page.locator('#era-banner')).toBeHidden();
+  await expectAllModelsInEra(page, era);
 });

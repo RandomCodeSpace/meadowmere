@@ -13,6 +13,8 @@ export type Sfx =
   | 'movein'   // a new villager arrives
   | 'quest'    // a goal completed
   | 'levelup'  // the player reaches a new level
+  | 'erawave'  // rising flourish as a new era's wave spreads from the town hall
+  | 'erapop'   // soft pitched pop as a building shifts into its new era look
   | 'era'      // the village reaches a new settlement era: a fanfare and fireworks
   | 'rustle'   // leaves brushed on a tree, bush or growing crop
   | 'clink'    // soft tap on a rock
@@ -212,6 +214,18 @@ const RECIPES: Record<Sfx, (v: Voice) => void> = {
     tone(v, { freq: E6, at: at + 0.01, dur: 0.46, gain: 0.14 });
     tone(v, { freq: G6, at: at + 0.02, dur: 0.42, gain: 0.12, partial: 2, partialGain: 0.1 });
     noise(v, { freq: 7000, filter: 'highpass', at, dur: 0.3, gain: 0.035, attack: 0.02 });
+  },
+  erawave: (v) => {
+    // A warm chime at the town hall, followed by a shimmering rising sweep as the wave departs.
+    tone(v, { freq: 261.63, glide: 1.5, dur: 0.45, type: 'triangle', gain: 0.24, attack: 0.015 });
+    tone(v, { freq: C5, dur: 0.28, at: 0.06, gain: 0.2, partial: 4, partialGain: 0.14 });
+    tone(v, { freq: G5, dur: 0.34, at: 0.18, gain: 0.18, partial: 3, partialGain: 0.12 });
+    noise(v, { freq: 1200, q: 1.4, dur: 0.55, at: 0.04, gain: 0.12, sweep: 2.8, attack: 0.06 });
+  },
+  erapop: (v) => {
+    // Soft pitched marimba pop; caller raises `pitch` across the wave.
+    tone(v, { freq: C5, dur: 0.14, gain: 0.16, partial: 4, partialGain: 0.14 });
+    noise(v, { freq: 1800, filter: 'bandpass', q: 1.2, dur: 0.05, gain: 0.08, sweep: 1.4 });
   },
   era: (v) => {
     // A rising fanfare, a held chord, and three soft firework pops with their crackle.

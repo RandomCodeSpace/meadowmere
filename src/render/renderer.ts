@@ -204,6 +204,89 @@ const ERA_SHELLS = 7;
 const ERA_SHELL_GAP = 0.42;
 /** Sparks in each shell. */
 const SHELL_SPARKS = 34;
+/** Era transformation timing (seconds) and ground-wave band width (tiles). */
+const ERA_HALL_SWAP = 0.28;
+const ERA_HALL_POP = 0.56;
+const ERA_BEAM_SECONDS = 1.05;
+const ERA_WAVE_START = 0.3;
+const ERA_MIN_WAVE = 1.85;
+const ERA_MAX_WAVE = 3.0;
+const ERA_SQUASH_SEC = 0.16;
+const ERA_POP_SEC = 0.42;
+const ERA_WAVE_FEATHER = 2.4;
+const ERA_RING_BAND = 3.2;
+const ERA_SHADOW_STEP = 0.16;
+
+const ERA_BEAM_VERTEX = /* glsl */ `
+varying vec2 vUv;
+void main() {
+  vUv = uv;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}`;
+
+const ERA_BEAM_FRAGMENT = /* glsl */ `
+uniform float uOpacity;
+uniform float uTime;
+varying vec2 vUv;
+void main() {
+  float fadeY = pow(1.0 - vUv.y, 1.65);
+  float shimmer = 0.8 + 0.2 * sin(vUv.x * 37.699 + uTime * 3.5);
+  float base = smoothstep(0.0, 0.12, vUv.y) * 0.55 + 0.45;
+  vec3 color = mix(vec3(1.0, 0.96, 0.8), vec3(1.0, 0.84, 0.4), vUv.y);
+  gl_FragColor = vec4(color, fadeY * shimmer * base * uOpacity);
+}`;
+
+const ERA_RING_VERTEX = /* glsl */ `
+varying vec2 vLocal;
+void main() {
+  vLocal = position.xz;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}`;
+
+const ERA_RING_FRAGMENT = /* glsl */ `
+uniform float uOpacity;
+uniform float uRadius;
+uniform float uOuter;
+uniform float uBand;
+varying vec2 vLocal;
+void main() {
+  float d = length(vLocal) * uOuter;
+  float diff = d - uRadius;
+  float crest = exp(-(diff * diff) / (0.28 * uBand * uBand));
+  float trail = smoothstep(-uBand, 0.0, diff) * step(diff, 0.25) * 0.35;
+  vec3 color = mix(vec3(1.0, 0.78, 0.25), vec3(1.0, 0.94, 0.62), crest);
+  gl_FragColor = vec4(color, clamp(crest * 0.85 + trail, 0.0, 1.0) * uOpacity);
+}`;
+
+interface EraItem {
+  building: Building;
+  oldKey: string;
+  newKey: string;
+  turns: number;
+  extraKey: string | null;
+  extraTurns: number;
+  delay: number;
+  /** 0 waiting in old model, 1 squashing old model, 2 popping new model, 3 settled in new model. */
+  phase: 0 | 1 | 2 | 3;
+  isHall: boolean;
+  cx: number;
+  cy: number;
+  w: number;
+  h: number;
+  roof: number;
+}
+
+interface EraTransition {
+  originX: number;
+  originZ: number;
+  fromEra: number;
+  toEra: number;
+  start: number;
+  waveDur: number;
+  maxRadius: number;
+  settleAt: number;
+  shadowAt: number;
+}
 
 /** Eases from 0 to 1, overshooting a little before it settles. */
 function springOut(t: number): number {
@@ -740,6 +823,7 @@ export class GameRenderer {
 
   private terrain: THREE.Mesh;
   private terrainColors: Float32Array;
+  private terrainPathShade: Float32Array;
   private grid: THREE.LineSegments;
 
   private pools = new Map<string, ModelPool>();
@@ -854,6 +938,26 @@ export class GameRenderer {
   private shellCount = 0;
   /** The era whose paths the ground was last painted for. */
   private pathEra = -1;
+  /** Era currently shown by building models and paths. */
+  private shownEra = -1;
+  /** While set, load/sync displays this era instead of `state.era` (offline catch-up before welcome-back closes). */
+  private heldEra: number | null = null;
+  private pendingEraStart: { from: number; to: number } | null = null;
+  private eraTransition: EraTransition | null = null;
+  private eraItems: EraItem[] = [];
+  private eraBeam: THREE.Mesh | null = null;
+  private eraBeamMat: THREE.ShaderMaterial | null = null;
+  private eraRing: THREE.Mesh | null = null;
+  private eraRingMat: THREE.ShaderMaterial | null = null;
+  private eraWaveUniforms = {
+    uEraWave: { value: new THREE.Vector4(0, 0, -1, ERA_WAVE_FEATHER) },
+    uOldRoadA: { value: new THREE.Color() },
+    uOldRoadB: { value: new THREE.Color() },
+  };
+  private eraWavePopCount = 0;
+  private eraCompleted: number | null = null;
+  private eraScaffoldColor = srgb(0xffe08a);
+  private eraDustColor = srgb(0xf2e6c8);
   private selectedPlot: number | null = null;
 
   private ghostMesh: THREE.Mesh;
@@ -909,10 +1013,11 @@ export class GameRenderer {
     outer.matrixAutoUpdate = false;
     this.scene.add(outer);
 
-    const { mesh, colors } = this.buildTerrain();
+    const { mesh, colors, pathShade } = this.buildTerrain();
     this.terrain = mesh;
     this.terrain.matrixAutoUpdate = false;
     this.terrainColors = colors;
+    this.terrainPathShade = pathShade;
     this.scene.add(this.terrain);
 
     this.grid = this.buildGrid();
@@ -1075,11 +1180,12 @@ export class GameRenderer {
 
   // ---- Terrain -------------------------------------------------------------
 
-  private buildTerrain(): { mesh: THREE.Mesh; colors: Float32Array } {
+  private buildTerrain(): { mesh: THREE.Mesh; colors: Float32Array; pathShade: Float32Array } {
     const tiles = MAP_W * MAP_H;
     const positions = new Float32Array(tiles * 12);
     const normals = new Float32Array(tiles * 12);
     const colors = new Float32Array(tiles * 12);
+    const pathShade = new Float32Array(tiles * 4);
     const indices = new Uint32Array(tiles * 6);
     for (let y = 0; y < MAP_H; y++) {
       for (let x = 0; x < MAP_W; x++) {
@@ -1094,10 +1200,35 @@ export class GameRenderer {
     geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
     geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geometry.setAttribute('aPathShade', new THREE.BufferAttribute(pathShade, 1));
     geometry.setIndex(new THREE.BufferAttribute(indices, 1));
-    const mesh = new THREE.Mesh(geometry, this.wild.apply(new THREE.MeshLambertMaterial({ vertexColors: true })));
+    const material = new THREE.MeshLambertMaterial({ vertexColors: true });
+    const waveUniforms = this.eraWaveUniforms;
+    material.onBeforeCompile = (shader) => {
+      this.wild.patch(shader);
+      Object.assign(shader.uniforms, waveUniforms);
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nattribute float aPathShade;\nvarying float vPathShade;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPathShade = aPathShade;');
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nuniform vec4 uEraWave;\nuniform vec3 uOldRoadA;\nuniform vec3 uOldRoadB;\nvarying float vPathShade;')
+        .replace(
+          '#include <color_fragment>',
+          `#include <color_fragment>
+          if (uEraWave.z >= 0.0 && vPathShade != 0.0) {
+            float wd = length(vWildAt - uEraWave.xy);
+            float wt = smoothstep(uEraWave.z - uEraWave.w, uEraWave.z + uEraWave.w, wd);
+            vec3 oldRoad = (vPathShade > 0.0 ? uOldRoadA : uOldRoadB) * abs(vPathShade);
+            diffuseColor.rgb = mix(diffuseColor.rgb, oldRoad, wt);
+            float rim = exp(-pow((wd - uEraWave.z) / max(0.35, uEraWave.w), 2.0));
+            diffuseColor.rgb += vec3(0.26, 0.21, 0.1) * rim;
+          }`,
+        );
+    };
+    material.customProgramCacheKey = () => 'wild-terrain';
+    const mesh = new THREE.Mesh(geometry, material);
     mesh.receiveShadow = true;
-    return { mesh, colors };
+    return { mesh, colors, pathShade };
   }
 
   private buildGrid(): THREE.LineSegments {
@@ -1115,7 +1246,7 @@ export class GameRenderer {
     this.grid.visible = visible;
   }
 
-  private paintTerrain(state: GameState): void {
+  private paintTerrain(state: GameState, era = state.era): void {
     // The pond bed, seen faintly through the water surface drawn on top of it.
     // One even colour: tile-sized patches would show through as squares.
     const bed = srgb(0x4f8fb4);
@@ -1123,12 +1254,13 @@ export class GameRenderer {
     const ditchB = srgb(0x5d432b);
     const plannedTint = srgb(0x8c7b4f);
     // Paths are laid with what the era paves them with: dirt, then gravel, then cobbles.
-    const [light, dark] = PATH_COLORS[ERAS[Math.min(state.era, ERAS.length - 1)]!.path];
+    const [light, dark] = PATH_COLORS[ERAS[Math.max(0, Math.min(era, ERAS.length - 1))]!.path];
     const road = srgb(light);
     const roadDark = srgb(dark);
     const color = new THREE.Color();
     const grass = this.grass ?? (this.grass = grassColors(state.seed));
     const colors = this.terrainColors;
+    const pathShade = this.terrainPathShade;
 
     for (let y = 0; y < MAP_H; y++) {
       for (let x = 0; x < MAP_W; x++) {
@@ -1137,6 +1269,7 @@ export class GameRenderer {
         const kind = id ? state.byId.get(id)?.kind : undefined;
         const canal = state.canals.get(t);
         const o = t * 12;
+        const po = t * 4;
         const wet = state.water[t] || kind === 'fish_pond';
         if (!wet && kind !== 'road' && !canal) {
           // Grass takes its colour corner by corner, so it blends from tile to
@@ -1147,13 +1280,21 @@ export class GameRenderer {
             colors[o + k * 3] = grass[c]! * shade;
             colors[o + k * 3 + 1] = grass[c + 1]! * shade;
             colors[o + k * 3 + 2] = grass[c + 2]! * shade;
+            pathShade[po + k] = 0;
           }
           continue;
         }
-        if (wet) color.copy(bed);
-        else if (canal?.phase === 'dug') color.copy((x + y) % 2 ? ditchA : ditchB);
-        else if (canal?.phase === 'planned') color.copy(plannedTint);
-        else color.copy((x + y) % 2 ? road : roadDark).multiplyScalar(0.96 + hash2(x, y, state.seed + 5) * 0.08);
+        if (wet || canal) {
+          if (wet) color.copy(bed);
+          else if (canal?.phase === 'dug') color.copy((x + y) % 2 ? ditchA : ditchB);
+          else color.copy(plannedTint);
+          for (let k = 0; k < 4; k++) pathShade[po + k] = 0;
+        } else {
+          const shade = 0.96 + hash2(x, y, state.seed + 5) * 0.08;
+          color.copy((x + y) % 2 ? road : roadDark).multiplyScalar(shade);
+          const signed = (x + y) % 2 ? shade : -shade;
+          for (let k = 0; k < 4; k++) pathShade[po + k] = signed;
+        }
         for (let k = 0; k < 4; k++) {
           colors[o + k * 3] = color.r;
           colors[o + k * 3 + 1] = color.g;
@@ -1162,6 +1303,7 @@ export class GameRenderer {
       }
     }
     this.terrain.geometry.getAttribute('color').needsUpdate = true;
+    this.terrain.geometry.getAttribute('aPathShade').needsUpdate = true;
   }
 
   // ---- Buildings and crops -------------------------------------------------
@@ -1371,6 +1513,7 @@ export class GameRenderer {
     if (state !== this.lastState) {
       // A different village was loaded: start from nothing.
       this.endPartMotion();
+      this.clearEraTransition();
       for (const pool of this.pools.values()) pool.clear();
       this.drawn.clear();
       // The signposts' key (rev and plots bought) can repeat in another village.
@@ -1390,11 +1533,20 @@ export class GameRenderer {
       this.waterLights.reset();
       this.lastState = state;
       this.lastRev = -1;
+      this.shownEra = this.heldEra ?? state.era;
     }
-    if (state.rev === this.lastRev) return;
+    if (state.rev === this.lastRev && !this.pendingEraStart) return;
     // Buildings that were already there when the village loaded just appear;
     // ones placed afterwards spring up.
     const loading = this.lastRev === -1;
+    const pending = !loading ? this.pendingEraStart : null;
+    if (pending) {
+      this.pendingEraStart = null;
+      this.heldEra = null;
+      if (this.eraTransition) this.finishEraTransition(false);
+    }
+    const holdEra = this.heldEra;
+    const displayEra = loading ? (holdEra ?? state.era) : pending ? pending.to : (holdEra ?? state.era);
     this.lastRev = state.rev;
     let waterChanged = loading;
     this.herdRev++;
@@ -1406,6 +1558,11 @@ export class GameRenderer {
       if (drawn.extraKey) this.pool(drawn.extraKey).remove(-id);
       if (drawn.cropKey) this.pool(drawn.cropKey).remove(id);
       this.drawn.delete(id);
+      if (this.eraItems.length > 0) {
+        for (let i = 0; i < this.eraItems.length; i++) {
+          if (this.eraItems[i]!.building.id === id) this.eraItems[i]!.phase = 3;
+        }
+      }
     }
 
     // Stumps and young trees leave the ground free for building.
@@ -1447,7 +1604,10 @@ export class GameRenderer {
       // look-alikes, chosen by their tile.
       const look = boundaryLook(state, b.kind, b.x, b.y);
       const frame = b.construction && state.time - b.construction.startedAt >= BUILDINGS[b.construction.kind].buildSeconds! / 2;
-      const key = frame ? 'construction_frame' : look ? look.main.model : this.modelOf(b.kind, b.x, b.y, state.seed, state.era);
+      const modelKind = holdEra !== null && isKind(b.kind, 'townhall')
+        ? ERAS[Math.max(0, Math.min(holdEra, ERAS.length - 1))]!.hall
+        : b.kind;
+      const key = frame ? 'construction_frame' : look ? look.main.model : this.modelOf(modelKind, b.x, b.y, state.seed, displayEra);
       const turns = look ? look.main.turns : GameRenderer.waterTurns(state, b.kind, b.x, b.y);
       const extraKey = look?.extra?.model ?? null;
       const extraTurns = look?.extra?.turns ?? 0;
@@ -1455,8 +1615,25 @@ export class GameRenderer {
       let pop = !loading;
       if (drawn) {
         if (drawn.key === key && drawn.turns === turns && drawn.extraKey === extraKey && drawn.extraTurns === extraTurns) continue;
+        // During an era transformation, keep each changing building in its old model until the wave reaches it.
+        if (pending && !look) {
+          this.dropPopAndWiggle(b.id);
+          const isHall = isKind(b.kind, 'townhall');
+          const roof = Math.max(this.roofTop(drawn.key, 1.4), this.roofTop(key, 1.4));
+          this.eraItems.push({
+            building: b, oldKey: drawn.key, newKey: key, turns, extraKey, extraTurns,
+            delay: 0, phase: 0, isHall, cx: b.x + def.w / 2, cy: b.y + def.h / 2, w: def.w, h: def.h, roof,
+          });
+          if (hasWaterChannel(key)) waterChanged = true;
+          continue;
+        }
         // Improved into another kind, or a fence whose neighbours changed: swap its model.
         // Only an improvement bounces; a row being drawn should not shake the pieces already laid.
+        if (this.eraItems.length > 0) {
+          for (let i = 0; i < this.eraItems.length; i++) {
+            if (this.eraItems[i]!.building.id === b.id) this.eraItems[i]!.phase = 3;
+          }
+        }
         pop &&= !look;
         this.pool(drawn.key).remove(b.id);
         if (drawn.extraKey) this.pool(drawn.extraKey).remove(-b.id);
@@ -1473,6 +1650,10 @@ export class GameRenderer {
       if (pop) this.pops.push({ building: b, crop: false, start: this.clock });
     }
 
+    if (pending) {
+      this.beginEraWave(pending.from, pending.to);
+    }
+
     const canalChanged = state.waterRev !== this.lastWaterRev;
     if (waterChanged || canalChanged) this.waterKey = -1;
     this.syncWater(state);
@@ -1480,13 +1661,14 @@ export class GameRenderer {
       this.syncCanals(state, loading);
     }
     // The ground only looks different when the paths, era or canals/water change.
-    if (loading || paths !== this.lastPaths || state.era !== this.pathEra || canalChanged) {
+    if (loading || paths !== this.lastPaths || displayEra !== this.pathEra || canalChanged) {
       this.lastPaths = paths;
-      this.pathEra = state.era;
+      this.pathEra = displayEra;
       this.lastWaterRev = state.waterRev;
-      this.paintTerrain(state);
+      this.paintTerrain(state, displayEra);
     }
     if (loading) {
+      this.shownEra = displayEra;
       this.ground.rebuild(state);
       this.groundKey = occupied;
       this.groundDue = false;
@@ -2278,6 +2460,370 @@ export class GameRenderer {
     }
   }
 
+  // ---- Era transition wave -------------------------------------------------
+
+  /** Era currently shown by building models and paths. */
+  get currentEra(): number {
+    return this.shownEra;
+  }
+
+  /** True while an era transformation wave is running or queued. */
+  get eraAnimating(): boolean {
+    return this.eraTransition !== null || this.pendingEraStart !== null;
+  }
+
+  /** Progress of the current era transformation (0..1), or 1 when idle. */
+  get eraProgress(): number {
+    const tr = this.eraTransition;
+    if (!tr) return this.pendingEraStart ? 0 : 1;
+    return Math.min(1, Math.max(0, (this.clock - tr.start) / tr.settleAt));
+  }
+
+  /** Number of buildings that have popped into their new era model so far in the current/last wave. */
+  get eraPops(): number {
+    return this.eraWavePopCount;
+  }
+
+  /** Drawn model key for a building id (used by automated tests). */
+  buildingModel(id: number): string | undefined {
+    return this.drawn.get(id)?.key;
+  }
+
+  /** Holds the displayed village at `era` until `startEraTransition` releases it (offline catch-up). */
+  holdEra(era: number): void {
+    this.heldEra = Math.max(0, Math.min(ERAS.length - 1, era));
+  }
+
+  /** Queues an era transformation wave from `fromEra` to `toEra`, starting on the next render frame. */
+  startEraTransition(fromEra: number, toEra: number): void {
+    const from = Math.max(0, Math.min(ERAS.length - 1, fromEra));
+    const to = Math.max(0, Math.min(ERAS.length - 1, toEra));
+    this.eraCompleted = null;
+    this.eraWavePopCount = 0;
+    this.pendingEraStart = { from, to };
+  }
+
+  /** Returns the era that just finished animating naturally (once), or null. */
+  consumeEraFinished(): number | null {
+    const done = this.eraCompleted;
+    this.eraCompleted = null;
+    return done;
+  }
+
+  /** Jumps an active or queued era transition straight to its final state. Returns true if one was active. */
+  skipEraTransition(): boolean {
+    if (!this.eraTransition && !this.pendingEraStart) return false;
+    this.heldEra = null;
+    if (this.pendingEraStart) {
+      const to = this.pendingEraStart.to;
+      this.pendingEraStart = null;
+      this.shownEra = to;
+      if (this.lastState) {
+        this.lastRev = -1;
+        this.syncBuildings(this.lastState);
+      }
+      return true;
+    }
+    this.finishEraTransition(false);
+    return true;
+  }
+
+  private clearEraTransition(): void {
+    this.pendingEraStart = null;
+    this.eraTransition = null;
+    this.eraItems.length = 0;
+    this.eraCompleted = null;
+    this.eraWavePopCount = 0;
+    this.eraWaveUniforms.uEraWave.value.z = -1;
+    if (this.eraBeam) this.eraBeam.visible = false;
+    if (this.eraRing) this.eraRing.visible = false;
+  }
+
+  private dropPopAndWiggle(id: number): void {
+    for (let i = this.pops.length - 1; i >= 0; i--) {
+      if (this.pops[i]!.building.id === id) {
+        this.pops[i] = this.pops[this.pops.length - 1]!;
+        this.pops.pop();
+      }
+    }
+    for (let i = this.wiggles.length - 1; i >= 0; i--) {
+      if (this.wiggles[i]!.building?.id === id) {
+        this.wiggles[i] = this.wiggles[this.wiggles.length - 1]!;
+        this.wiggles.pop();
+      }
+    }
+  }
+
+  private ensureEraMeshes(): void {
+    if (!this.eraBeam) {
+      const beamGeo = new THREE.CylinderGeometry(0.95, 1.65, 7.5, 24, 1, true);
+      beamGeo.translate(0, 3.75, 0);
+      this.eraBeamMat = new THREE.ShaderMaterial({
+        vertexShader: ERA_BEAM_VERTEX,
+        fragmentShader: ERA_BEAM_FRAGMENT,
+        uniforms: { uOpacity: { value: 0 }, uTime: { value: 0 } },
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+      });
+      this.eraBeam = new THREE.Mesh(beamGeo, this.eraBeamMat);
+      this.eraBeam.frustumCulled = false;
+      this.eraBeam.renderOrder = 16;
+      this.eraBeam.visible = false;
+      this.scene.add(this.eraBeam);
+    }
+    if (!this.eraRing) {
+      const ringGeo = new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2);
+      this.eraRingMat = new THREE.ShaderMaterial({
+        vertexShader: ERA_RING_VERTEX,
+        fragmentShader: ERA_RING_FRAGMENT,
+        uniforms: {
+          uOpacity: { value: 0 },
+          uRadius: { value: 0 },
+          uOuter: { value: 1 },
+          uBand: { value: ERA_RING_BAND },
+        },
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      });
+      this.eraRing = new THREE.Mesh(ringGeo, this.eraRingMat);
+      this.eraRing.frustumCulled = false;
+      this.eraRing.renderOrder = 7;
+      this.eraRing.visible = false;
+      this.scene.add(this.eraRing);
+    }
+  }
+
+  private beginEraWave(fromEra: number, toEra: number): void {
+    this.endPartMotion();
+    const hall = this.hall;
+    const originX = hall ? hall.x + BUILDINGS[hall.kind].w / 2 : MAP_W / 2;
+    const originZ = hall ? hall.y + BUILDINGS[hall.kind].h / 2 : MAP_H / 2;
+    let maxDist = 0;
+    for (let i = 0; i < this.eraItems.length; i++) {
+      const item = this.eraItems[i]!;
+      if (item.isHall) continue;
+      const d = Math.hypot(item.cx - originX, item.cy - originZ);
+      if (d > maxDist) maxDist = d;
+    }
+    for (let i = 0; i < this.roads.length; i++) {
+      const r = this.roads[i]!;
+      const d = Math.hypot(r.x + 0.5 - originX, r.y + 0.5 - originZ);
+      if (d > maxDist) maxDist = d;
+    }
+    const maxRadius = Math.max(12, maxDist + 2.5);
+    const waveDur = Math.min(ERA_MAX_WAVE, Math.max(ERA_MIN_WAVE, 1.5 + maxDist * 0.045));
+    for (let i = 0; i < this.eraItems.length; i++) {
+      const item = this.eraItems[i]!;
+      if (item.isHall) {
+        item.delay = 0;
+      } else {
+        const d = Math.hypot(item.cx - originX, item.cy - originZ);
+        item.delay = ERA_WAVE_START + (d / maxRadius) * waveDur;
+      }
+    }
+    const settleAt = Math.max(ERA_BEAM_SECONDS, ERA_HALL_SWAP + ERA_HALL_POP, ERA_WAVE_START + waveDur + ERA_POP_SEC);
+    this.eraTransition = {
+      originX, originZ, fromEra, toEra, start: this.clock, waveDur, maxRadius, settleAt, shadowAt: this.clock - ERA_SHADOW_STEP,
+    };
+    const [oldLight, oldDark] = PATH_COLORS[ERAS[Math.max(0, Math.min(fromEra, ERAS.length - 1))]!.path];
+    this.eraWaveUniforms.uOldRoadA.value.setHex(oldLight);
+    this.eraWaveUniforms.uOldRoadB.value.setHex(oldDark);
+    this.eraWaveUniforms.uEraWave.value.set(originX, originZ, 0, ERA_WAVE_FEATHER);
+    this.shownEra = toEra;
+    this.ensureEraMeshes();
+    this.eraBeam!.position.set(originX, 0.02, originZ);
+    this.eraBeam!.visible = true;
+    this.eraRing!.position.set(originX, 0.045, originZ);
+    this.eraRing!.visible = false;
+  }
+
+  private spawnEraDust(x: number, y: number, w: number, h: number, count: number): void {
+    const budget = MAX_PARTICLES - 18 - this.particles.count;
+    const n = Math.min(count, budget);
+    if (n <= 0) return;
+    for (let i = 0; i < n; i++) {
+      const angle = (i / n) * Math.PI * 2 + Math.random() * 0.6;
+      const cos = Math.cos(angle);
+      const sin = Math.sin(angle);
+      const speed = 0.7 + Math.random() * 0.75;
+      this.particles.spawn(
+        x + cos * w * 0.48, 0.06 + Math.random() * 0.12, y + sin * h * 0.48,
+        cos * speed, 0.45 + Math.random() * 0.6, sin * speed,
+        0.4 + Math.random() * 0.22, 0.2 + Math.random() * 0.14, 0, 3.2, this.eraDustColor,
+      );
+    }
+  }
+
+  private spawnEraSparkles(x: number, y: number, height: number, spread: number, count: number): void {
+    const budget = MAX_PARTICLES - 6 - this.particles.count;
+    const n = Math.min(count, budget);
+    if (n <= 0) return;
+    for (let i = 0; i < n; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const r = Math.random() * spread;
+      this.particles.spawn(
+        x + Math.cos(angle) * r, height + Math.random() * 0.5, y + Math.sin(angle) * r,
+        Math.cos(angle) * (0.35 + Math.random() * 0.5), 1.0 + Math.random() * 1.1, Math.sin(angle) * (0.35 + Math.random() * 0.5),
+        0.55 + Math.random() * 0.3, 0.13 + Math.random() * 0.07, -0.05, 2.2,
+        i % 3 === 0 ? this.eraScaffoldColor : this.sparkleColor,
+      );
+    }
+  }
+
+  private animateEraTransition(): void {
+    const tr = this.eraTransition;
+    if (!tr) return;
+    const elapsed = Math.max(0, this.clock - tr.start);
+
+    // Town hall vertical beam
+    if (this.eraBeam && this.eraBeamMat) {
+      if (elapsed < ERA_BEAM_SECONDS) {
+        const bt = elapsed / ERA_BEAM_SECONDS;
+        const fadeIn = Math.min(1, bt / 0.14);
+        const fadeOut = bt < 0.36 ? 1 : Math.max(0, 1 - (bt - 0.36) / 0.64);
+        const pulse = 0.92 + 0.14 * Math.sin(bt * Math.PI * 2);
+        this.eraBeam.visible = true;
+        this.eraBeam.scale.set(pulse * (0.9 + bt * 0.45), 1, pulse * (0.9 + bt * 0.45));
+        this.eraBeamMat.uniforms.uOpacity!.value = fadeIn * fadeOut * fadeOut * 0.54;
+        this.eraBeamMat.uniforms.uTime!.value = this.clock;
+      } else {
+        this.eraBeam.visible = false;
+      }
+    }
+
+    // Expanding ground wave ring + terrain path colour uniform
+    if (elapsed >= ERA_WAVE_START) {
+      const wt = Math.min(1, (elapsed - ERA_WAVE_START) / tr.waveDur);
+      const radius = wt * tr.maxRadius;
+      this.eraWaveUniforms.uEraWave.value.set(tr.originX, tr.originZ, radius, ERA_WAVE_FEATHER);
+      if (this.eraRing && this.eraRingMat) {
+        const outer = radius + ERA_RING_BAND * 1.4;
+        this.eraRing.visible = wt < 1;
+        this.eraRing.scale.set(outer, 1, outer);
+        this.eraRingMat.uniforms.uRadius!.value = radius;
+        this.eraRingMat.uniforms.uOuter!.value = outer;
+        const fadeIn = Math.min(1, (elapsed - ERA_WAVE_START) / 0.16);
+        const fadeOut = wt < 0.72 ? 1 : Math.max(0, (1 - wt) / 0.28);
+        this.eraRingMat.uniforms.uOpacity!.value = fadeIn * fadeOut * 0.58;
+      }
+    }
+
+    // Staggered building transformations
+    let anyPending = false;
+    let casting = false;
+    let settled = false;
+    const state = this.lastState;
+    for (let i = 0; i < this.eraItems.length; i++) {
+      const item = this.eraItems[i]!;
+      if (item.phase === 3) continue;
+      if (state && !state.byId.has(item.building.id)) {
+        item.phase = 3;
+        continue;
+      }
+      const squashDur = item.isHall ? ERA_HALL_SWAP : ERA_SQUASH_SEC;
+      const popDur = item.isHall ? ERA_HALL_POP : ERA_POP_SEC;
+      const local = elapsed - item.delay;
+      if (local < 0) {
+        anyPending = true;
+        continue;
+      }
+      if (local < squashDur) {
+        if (item.phase === 0) {
+          item.phase = 1;
+          this.spawnEraDust(item.cx, item.cy, item.w, item.h, item.isHall ? 14 : 4);
+          this.spawnEraSparkles(item.cx, item.cy, item.roof * 0.45, Math.max(item.w, item.h) * 0.55, item.isHall ? 16 : 2);
+        }
+        const p = local / squashDur;
+        const wide = 1 + (item.isHall ? 0.18 : 0.16) * p * p;
+        const tall = 1 - (item.isHall ? 0.56 : 0.55) * p * p;
+        this.pool(item.oldKey).add(item.building.id, this.placeMatrix(item.building, wide, tall, item.turns));
+        anyPending = true;
+        casting = true;
+        continue;
+      }
+      if (item.phase < 2) {
+        item.phase = 2;
+        this.pool(item.oldKey).remove(item.building.id);
+        const drawn = this.drawn.get(item.building.id);
+        if (drawn) {
+          drawn.key = item.newKey;
+          drawn.turns = item.turns;
+          drawn.extraKey = item.extraKey;
+          drawn.extraTurns = item.extraTurns;
+        }
+        this.eraWavePopCount++;
+        this.spawnEraSparkles(item.cx, item.cy, item.roof * 0.65, Math.max(item.w, item.h) * 0.6, item.isHall ? 24 : 4);
+      }
+      const pt = (local - squashDur) / popDur;
+      if (pt < 1) {
+        const from = item.isHall ? 0.3 : 0.32;
+        const tall = from + (1 - from) * springOut(pt);
+        const wide = 0.72 + 0.28 * springOut(pt * 1.32);
+        const pool = this.pool(item.newKey);
+        pool.add(item.building.id, this.placeMatrix(item.building, wide, tall, item.turns));
+        if (item.extraKey) {
+          this.pool(item.extraKey).add(-item.building.id, this.placeMatrix(item.building, wide, tall, item.extraTurns, EXTRA_PIECE_SCALE));
+        }
+        anyPending = true;
+        casting = true;
+      } else {
+        this.pool(item.newKey).add(item.building.id, this.placeMatrix(item.building, 1, 1, item.turns));
+        if (item.extraKey) {
+          this.pool(item.extraKey).add(-item.building.id, this.placeMatrix(item.building, 1, 1, item.extraTurns, EXTRA_PIECE_SCALE));
+        }
+        item.phase = 3;
+        settled = true;
+      }
+    }
+
+    if (settled || (casting && this.clock - tr.shadowAt > ERA_SHADOW_STEP)) {
+      tr.shadowAt = this.clock;
+      this.shadowsDirty = true;
+    }
+
+    if (!anyPending && elapsed >= tr.settleAt) {
+      this.finishEraTransition(true);
+    }
+  }
+
+  private finishEraTransition(notify: boolean): void {
+    const tr = this.eraTransition;
+    const state = this.lastState;
+    for (let i = 0; i < this.eraItems.length; i++) {
+      const item = this.eraItems[i]!;
+      if (item.phase === 3) continue;
+      if (state && !state.byId.has(item.building.id)) {
+        item.phase = 3;
+        continue;
+      }
+      if (item.phase < 2) {
+        this.pool(item.oldKey).remove(item.building.id);
+        const drawn = this.drawn.get(item.building.id);
+        if (drawn) {
+          drawn.key = item.newKey;
+          drawn.turns = item.turns;
+          drawn.extraKey = item.extraKey;
+          drawn.extraTurns = item.extraTurns;
+        }
+      }
+      this.pool(item.newKey).add(item.building.id, this.placeMatrix(item.building, 1, 1, item.turns));
+      if (item.extraKey) {
+        this.pool(item.extraKey).add(-item.building.id, this.placeMatrix(item.building, 1, 1, item.extraTurns, EXTRA_PIECE_SCALE));
+      }
+      item.phase = 3;
+    }
+    this.eraItems.length = 0;
+    this.eraTransition = null;
+    this.eraWaveUniforms.uEraWave.value.z = -1;
+    if (this.eraBeam) this.eraBeam.visible = false;
+    if (this.eraRing) this.eraRing.visible = false;
+    this.shadowsDirty = true;
+    if (notify && tr) this.eraCompleted = tr.toEra;
+  }
+
   /** A ring of dust puffs around a footprint of `w` by `h` tiles centred at (x, y). */
   dustBurst(x: number, y: number, w: number, h: number): void {
     const count = Math.min(18, 6 + Math.round((w + h) * 2));
@@ -2662,6 +3208,7 @@ export class GameRenderer {
     this.syncCrops(state);
     this.animatePops();
     this.animateWiggles();
+    this.animateEraTransition();
     this.updateDetail();
     this.updateWeather(state, time, dt);
     if (this.detail === Detail.Chunks) {
@@ -2724,6 +3271,7 @@ export class GameRenderer {
    * draws the measured frame with `dt = 0`.
    */
   renderSteady(state: GameState, clock = 0): void {
+    this.skipEraTransition();
     this.pops.length = 0;
     this.wiggles.length = 0;
     this.endPartMotion();

@@ -5,7 +5,7 @@ import { NEWEST_CHANGE, unseenChanges, type ChangeEntry } from './ui/changelog';
 import type { GameAudio, Sfx } from './audio';
 import { Controls, type Point } from './input/controls';
 import { ModelLibrary } from './render/models';
-import { GameRenderer } from './render/renderer';
+import { GameRenderer, MAX_SPAN } from './render/renderer';
 import { greetCitizen, setStressWalkers } from './sim/citizens';
 import {
   BASE_KIND, BUILDINGS, CANAL_DIG_SECONDS, CROPS, ERAS, FISH, FISH_REACH, GOOD_INFO, IRRIGATION_GROWTH,
@@ -176,6 +176,14 @@ class Game {
   /** `cover`: the menus' new height at the bottom, taken once the view is back within it (see syncCover). */
   private glide: { fromX: number; fromZ: number; toX: number; toZ: number; t: number; cover?: number } | null = null;
   private fitted = { x: 0, z: 0, span: 0 };
+  /** Era announcement waiting for the transformation wave to finish (or be skipped). */
+  private pendingEra: number | null = null;
+  /** Era change that happened while away, held until the welcome-back sheet closes. */
+  private deferredEra: { from: number; to: number } | null = null;
+  private eraPopped = 0;
+  private lastEraPopAt = 0;
+  /** Gentle camera ease-out and back during the era transformation wave. */
+  private eraCam: { fromX: number; fromZ: number; fromSpan: number; toX: number; toZ: number; toSpan: number; t: number; dur: number } | null = null;
   /** Where the menus are while a building is slid into place: letting go over them cancels. */
   private cancelRects: StageRect[] = [];
   private overMenu = false;
@@ -211,9 +219,16 @@ class Game {
     if (loaded) {
       this.state = loaded;
       this.syncClock();
+      const beforeEra = loaded.era;
       away = fastForward(loaded, (Date.now() - (saved?.savedAt ?? Date.now())) / 1000);
       // The welcome-back sheet lists goals and levels; do not announce them twice.
-      if (away.seconds > 120) loaded.events.length = 0;
+      if (away.seconds > 120) {
+        loaded.events.length = 0;
+        if (loaded.era > beforeEra) {
+          this.deferredEra = { from: beforeEra, to: loaded.era };
+          this.renderer.holdEra(beforeEra);
+        }
+      }
     } else {
       this.state = newGame((Math.random() * 0x7fffffff) | 0);
     }
@@ -253,6 +268,7 @@ class Game {
       },
       bubbleAction: (act) => this.onBubbleAction(act),
       bubbleClose: () => this.closeBubble(),
+      welcomeClosed: () => this.onWelcomeClosed(),
       click: () => {
         this.audio.unlock();
         this.audio.play('tap');
@@ -282,6 +298,10 @@ class Game {
         this.audio.unlock();
         // The player took hold of the map: stop any glide towards a building.
         this.glide = null;
+      },
+      cameraMove: () => {
+        this.glide = null;
+        this.eraCam = null;
       },
       strokeStart: (p) => this.strokeStart(p),
       strokeMove: (p) => this.strokeMove(p),
@@ -435,6 +455,10 @@ class Game {
 
   private restore(state: GameState): void {
     this.state = state;
+    this.pendingEra = null;
+    this.deferredEra = null;
+    this.eraCam = null;
+    this.renderer.skipEraTransition();
     this.stroke = null;
     this.accumulator = 0;
     this.lastFrame = performance.now();
@@ -451,6 +475,10 @@ class Game {
 
   private reset(): void {
     this.state = newGame((Math.random() * 0x7fffffff) | 0);
+    this.pendingEra = null;
+    this.deferredEra = null;
+    this.eraCam = null;
+    this.renderer.skipEraTransition();
     this.stroke = null;
     this.hud.reset();
     this.closeBubble();
@@ -476,9 +504,14 @@ class Game {
     const away = this.hiddenAt ? (Date.now() - this.hiddenAt) / 1000 : 0;
     this.syncClock();
     if (away > 3) {
+      const beforeEra = this.state.era;
       const summary = fastForward(this.state, away);
       // Only two announcements fit on screen at once; more than that goes in the sheet.
       if (away > 120 || summary.goals + summary.levels > 2) {
+        if (this.state.era > beforeEra) {
+          this.deferredEra = { from: beforeEra, to: this.state.era };
+          this.renderer.holdEra(beforeEra);
+        }
         this.hud.update(this.state);
         this.hud.showWelcomeBack(summary);
         // The sheet lists goals and levels; do not announce them twice.
@@ -522,6 +555,10 @@ class Game {
     const loaded = deserialize(save);
     if (!loaded) return false;
     this.state = loaded;
+    this.pendingEra = null;
+    this.deferredEra = null;
+    this.eraCam = null;
+    this.renderer.skipEraTransition();
     this.syncClock();
     this.stroke = null;
     this.accumulator = 0;
@@ -1183,6 +1220,7 @@ class Game {
   }
 
   private strokeStart(p: Point): boolean {
+    if (this.renderer.eraAnimating) return false;
     const under = buildingAt(this.state, Math.floor(p.gx), Math.floor(p.gy));
     const tool = this.tool;
 
@@ -1306,6 +1344,8 @@ class Game {
   }
 
   private tap(p: Point): void {
+    // One tap jumps an active era transformation straight to its end state.
+    if (this.skipEra()) return;
     const gx = Math.floor(p.gx);
     const gy = Math.floor(p.gy);
 
@@ -1536,16 +1576,8 @@ class Game {
           this.audio.play('quest');
           break;
         case 'era': {
-          // A new era: fireworks over the hall, a fanfare, and what it opens.
-          const era = ERAS[event.era]!;
-          const hall = townHall(this.state);
-          if (hall) {
-            const c = centreOf(hall);
-            this.renderer.eraBurst(c.x, c.y);
-          }
-          this.audio.play('era');
-          this.hud.celebrate(event.era);
-          this.hud.toast(`${era.emoji} You are a ${era.name}! ${era.desc}`, 'good');
+          const from = this.renderer.currentEra >= 0 ? this.renderer.currentEra : Math.max(0, event.era - 1);
+          this.beginEraTransition(from, event.era);
           break;
         }
         case 'merchant':
@@ -1580,6 +1612,66 @@ class Game {
       }
     }
     events.length = 0;
+  }
+
+  private onWelcomeClosed(): void {
+    if (!this.deferredEra) return;
+    const { from, to } = this.deferredEra;
+    this.deferredEra = null;
+    this.beginEraTransition(from, to);
+  }
+
+  private beginEraTransition(fromEra: number, toEra: number): void {
+    if (this.pendingEra !== null && this.pendingEra !== toEra) {
+      this.finishEra(this.pendingEra);
+    }
+    this.pendingEra = toEra;
+    this.eraPopped = 0;
+    this.lastEraPopAt = 0;
+    this.renderer.startEraTransition(fromEra, toEra);
+    this.audio.play('erawave');
+    const hall = townHall(this.state);
+    if (hall) {
+      const c = centreOf(hall);
+      const view = this.renderer.view;
+      const fromX = view.x;
+      const fromZ = view.z;
+      const fromSpan = view.span;
+      const toX = fromX + (c.x - fromX) * 0.55;
+      const toZ = fromZ + (c.y - fromZ) * 0.55;
+      const toSpan = Math.min(MAX_SPAN, Math.max(fromSpan, Math.min(fromSpan * 1.32, 26)));
+      this.eraCam = { fromX, fromZ, fromSpan, toX, toZ, toSpan, t: 0, dur: 3.4 };
+    }
+  }
+
+  private skipEra(): boolean {
+    if (!this.renderer.eraAnimating && this.pendingEra === null) return false;
+    const era = this.pendingEra ?? this.state.era;
+    this.renderer.skipEraTransition();
+    if (this.eraCam) {
+      const view = this.renderer.view;
+      view.x = this.eraCam.fromX;
+      view.z = this.eraCam.fromZ;
+      view.span = this.eraCam.fromSpan;
+      this.renderer.applyView();
+      this.eraCam = null;
+    }
+    this.finishEra(era);
+    return true;
+  }
+
+  private finishEra(era: number): void {
+    this.pendingEra = null;
+    const def = ERAS[era];
+    if (!def) return;
+    const hall = townHall(this.state);
+    if (hall) {
+      const c = centreOf(hall);
+      this.renderer.eraBurst(c.x, c.y);
+    }
+    this.audio.play('era');
+    this.hud.celebrate(era);
+    this.hud.toast(`${def.emoji} Your village is now a ${def.name}! ${def.desc}`, 'good');
   }
 
   private meter(now: number, raw: number): void {
@@ -1635,8 +1727,37 @@ class Game {
         this.glide = null;
       }
     }
+    const eraCam = this.eraCam;
+    if (eraCam && !glide) {
+      eraCam.t = Math.min(1, eraCam.t + dt / eraCam.dur);
+      let k = 1;
+      if (eraCam.t < 0.3) {
+        const u = eraCam.t / 0.3;
+        k = 1 - (1 - u) ** 3;
+      } else if (eraCam.t > 0.68) {
+        const u = (eraCam.t - 0.68) / 0.32;
+        k = 1 - u * u * (3 - 2 * u);
+      }
+      const view = this.renderer.view;
+      view.x = eraCam.fromX + (eraCam.toX - eraCam.fromX) * k;
+      view.z = eraCam.fromZ + (eraCam.toZ - eraCam.fromZ) * k;
+      view.span = eraCam.fromSpan + (eraCam.toSpan - eraCam.fromSpan) * k;
+      this.renderer.applyView();
+      if (eraCam.t >= 1) this.eraCam = null;
+    }
     this.clock += dt;
     this.renderer.render(this.state, this.accumulator / TICK, this.clock, dt);
+    if (this.renderer.eraAnimating) {
+      const pops = this.renderer.eraPops;
+      if (pops > this.eraPopped && this.clock - this.lastEraPopAt >= 0.09) {
+        this.eraPopped = pops;
+        this.lastEraPopAt = this.clock;
+        const pitch = 0.8 + Math.min(1, this.renderer.eraProgress) * 0.65;
+        this.audio.play('erapop', { pitch, volume: 0.7 });
+      }
+    }
+    const doneEra = this.renderer.consumeEraFinished();
+    if (doneEra !== null) this.finishEra(doneEra);
     if (this.bubble) this.placeBubble();
 
     if (this.settings.perf) this.meter(now, raw);

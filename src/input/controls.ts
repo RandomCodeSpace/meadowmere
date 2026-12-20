@@ -30,6 +30,8 @@ export interface ControlHandlers {
   press(): void;
   /** A right click or Escape (desktop only): put the tool away, or close what is open. */
   cancel(): void;
+  /** The player manually panned, pinched or scrolled the camera. */
+  cameraMove?(): void;
 }
 
 const TAP_SLOP = 9;
@@ -153,6 +155,7 @@ export class Controls {
 
   /** Moves the view so that `anchor` sits under the given screen point. */
   private pin(clientX: number, clientY: number): void {
+    this.handlers.cameraMove?.();
     const p = this.point(clientX, clientY);
     const view = this.renderer.view;
     const beforeX = view.x;
@@ -238,6 +241,8 @@ export class Controls {
 
   private onWheel = (e: WheelEvent): void => {
     e.preventDefault();
+    this.handlers.press();
+    this.handlers.cameraMove?.();
     const p = this.point(e.clientX, e.clientY);
     this.anchor = { x: p.gx, y: p.gy };
     // Trackpad pinches arrive as ctrl+wheel with small deltas.

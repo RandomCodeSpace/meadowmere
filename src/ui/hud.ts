@@ -101,6 +101,8 @@ export interface HudHandlers {
   bubbleAction(act: BubbleAction): void;
   /** Close button on the anchored world bubble. */
   bubbleClose(): void;
+  /** The welcome-back sheet was closed. */
+  welcomeClosed?: () => void;
   /** Any interface press, for the click sound. */
   click(): void;
 }
@@ -383,7 +385,7 @@ function eraFigure(need: EraNeed): string {
   return `${number(Math.floor(need.have))}/${number(need.need)}`;
 }
 
-export type SheetKind = 'settings' | 'cloud' | 'happiness' | 'storehouse' | 'orders' | 'merchant' | 'fishbook' | 'other';
+export type SheetKind = 'settings' | 'cloud' | 'happiness' | 'storehouse' | 'orders' | 'merchant' | 'fishbook' | 'welcome' | 'other';
 
 
 /** One line for a build card: what the animals or workers make, how often, and what it pays. */
@@ -1410,11 +1412,13 @@ export class Hud {
   }
 
   closeSheet(): void {
+    const wasWelcome = this.openSheetKind === 'welcome';
     this.sheetToken++;
     this.backupCode = '';
     this.pendingRestore = null;
     this.openSheetKind = null;
     this.sheet.hidden = true;
+    if (wasWelcome) this.handlers.welcomeClosed?.();
   }
 
   private refreshStorageStatus(): void {
@@ -1795,7 +1799,7 @@ export class Hud {
     const lines = welcomeBackLines(summary, this.state?.level);
     this.openSheet(`<h2>Welcome back</h2><p>While you were away (${formatTime(summary.seconds)}):</p>`
       + `<div class="summary">${lines.map((l) => `<div>${l}</div>`).join('')}</div>`
-      + `<div class="sheet-actions"><button class="btn" data-act="close">Back to the village</button></div>`, 'other');
+      + `<div class="sheet-actions"><button class="btn" data-act="close">Back to the village</button></div>`, 'welcome');
   }
 
   private onSheetClick(e: Event): void {
