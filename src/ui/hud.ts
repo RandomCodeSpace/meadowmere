@@ -6,7 +6,7 @@ import {
   DAY_PHASES, IRRIGATION_GROWTH, RAIN_GROWTH, SUNNY_HAPPINESS, WEATHER, ERAS, isKind,
   BASE_GOODS_STORAGE, BUILDINGS, CATEGORIES, CROPS, CROP_ORDER, GOODS, GOOD_INFO, MAX_LEVEL, MOVE_IN_HAPPINESS, LEAVE_HAPPINESS, NEED_INFO,
   MATERIALS, NEED_ORDER, NEED_WEIGHTS, REFUND, REGION_INFO, TREE_REGROW_SECONDS, STAND_INS, type BuildingDef, type BuildingKind, type Category, type CropKind, type GoodKind,
-  type NeedKind, type ProduceDef, PLOT_COUNT,
+  type NeedKind, type ProduceDef, PLOT_COUNT, FAMILY_COLORS, familyName, familyOf, type Family,
 } from '../sim/defs';
 import { currentQuest } from '../sim/quests';
 import { kindOpen, kindsIn, tabLock, type TabLock } from '../sim/categories';
@@ -42,13 +42,15 @@ export interface Settings {
   followClock: boolean;
   /** Rain, leaves, dust, fireflies and birds. Off for low-power play. */
   weatherFx: boolean;
+  /** Roofs painted in their building's family colour (FAMILY_COLORS) rather than the art's own. */
+  roofColors: boolean;
   /** How many times the "lift to build" tip has been shown while placing (it stops after a few). */
   placeTips: number;
 }
 
 // The frame-rate meter is for testing; a new player should not meet it on the first screen.
 export const DEFAULT_SETTINGS: Settings = {
-  sound: true, perf: false, shadows: true, sharpness: 'full', followClock: false, weatherFx: true, placeTips: 0,
+  sound: true, perf: false, shadows: true, sharpness: 'full', followClock: false, weatherFx: true, roofColors: true, placeTips: 0,
 };
 
 export type BubbleAction = 'clear' | 'harvest' | 'collect' | 'open' | 'fill-canal';
@@ -689,6 +691,12 @@ export class Hud {
     this.perf.hidden = !settings.perf;
   }
 
+  /** A family's roof colour as CSS, or '' when it has none or roofs keep the art's colours (see FAMILY_COLORS). */
+  private familyCss(family: Family | null): string {
+    const hex = family && this.settings.roofColors ? FAMILY_COLORS[family] : undefined;
+    return hex === undefined ? '' : `#${hex.toString(16).padStart(6, '0')}`;
+  }
+
   /** The card a tab opens on: the one last picked there, else its first open card, else its first. */
   private kindFor(category: Category): BuildingKind {
     const remembered = this.lastKind[category];
@@ -819,6 +827,7 @@ export class Hud {
       const label = lock ? `${c.name}: ${tabLockText(state, c.id, lock)}` : `${c.name}: ${c.what}`;
       html += `<button data-category="${c.id}" class="${c.id === this.category ? 'active' : ''}${lock ? ' locked' : ''}" aria-label="${escapeHtml(label)}" title="${escapeHtml(label)}">`
         + `<span class="ico" aria-hidden="true">${c.emoji}</span><span class="lbl">${c.name}</span>`
+        + `${this.familyCss(c.id) ? `<span class="swatch" style="--family:${this.familyCss(c.id)}" aria-hidden="true"></span>` : ''}`
         + `${lock ? `<span class="lock" aria-hidden="true">${tabLockBadge(lock)}</span>` : ''}</button>`;
     }
     this.tabs.innerHTML = html;
@@ -852,7 +861,8 @@ export class Hud {
           const picture = def.flat || STAND_INS[kind]
             ? `<span class="glyph">${def.emoji}</span>`
             : `<img src="${this.baseUrl}thumbs/${kind}.png" alt="" draggable="false">`;
-          html += `<button class="card${kind === tool.kind ? ' active' : ''}${locked ? ' locked' : ''}" data-kind="${kind}" data-level="${def.level}" data-cost="${def.cost}"${eraLocked ? ` data-era="${def.era}"` : ''}>`
+          const family = this.familyCss(familyOf(kind));
+          html += `<button class="card${kind === tool.kind ? ' active' : ''}${locked ? ' locked' : ''}${family ? ' family' : ''}" data-kind="${kind}" data-level="${def.level}" data-cost="${def.cost}"${eraLocked ? ` data-era="${def.era}"` : ''}${family ? ` style="--family:${family}"` : ''}>`
             + `${picture}${def.name}<span class="cost">🪙 ${def.cost}</span>${matsHtml}${locked ? `<span class="lock">${lock}</span>` : ''}</button>`;
         }
       } else if (tool.type === 'seed') {
@@ -1161,7 +1171,12 @@ export class Hud {
           ? `<button class="btn danger" data-act="remove-confirm">Tap again to clear</button>`
           : `<button class="btn plain" data-act="remove">🧹 Clear${refund ? `<span class="more"> (+${refund} 🪙)</span>` : ''}</button>`;
       }
-      this.panel.innerHTML = `<button class="close" data-act="close" aria-label="Close">✕</button><h2>${title}</h2>${body}<div class="actions">${actions}</div>`;
+      // The colour of its roof, named: what the building is for.
+      const family = familyOf(b.kind);
+      // The town hall is its own family: its name already says so.
+      const css = family === 'hall' ? '' : this.familyCss(family);
+      const tag = css ? ` <span class="family" style="--family:${css}">${familyName(family!)}</span>` : '';
+      this.panel.innerHTML = `<button class="close" data-act="close" aria-label="Close">✕</button><h2>${title}${tag}</h2>${body}<div class="actions">${actions}</div>`;
     }
 
     // Values that change every moment are written into the existing elements,
@@ -1492,6 +1507,7 @@ export class Hud {
       + toggle('shadows', 'Shadows', 'Turn off if the game feels slow')
       + toggle('weatherFx', 'Weather effects', 'Rain, leaves, fireflies and birds. Turn off to save battery')
       + toggle('followClock', 'Follow my clock', 'Day and night follow the time on this phone')
+      + toggle('roofColors', 'Colour-coded roofs', 'A roof\'s colour shows what the building is for. Reloads the game')
       + `<div class="row"><span>Sharpness<small>Lower saves battery</small></span><div class="segments">${sharp.map(([value, label]) =>
         `<button data-act="sharp" data-value="${value}" class="${s.sharpness === value ? 'active' : ''}">${label}</button>`).join('')}</div></div>`
       + toggle('perf', 'Frame-rate meter', 'Shows frames per second on screen')

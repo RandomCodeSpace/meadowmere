@@ -870,7 +870,7 @@ export class GameRenderer {
   pixelRatio = 1;
   visibleCitizens = 0;
 
-  constructor(canvas: HTMLCanvasElement, private models: ModelLibrary) {
+  constructor(canvas: HTMLCanvasElement, readonly models: ModelLibrary) {
     this.renderer = new THREE.WebGLRenderer({
       canvas, antialias: (window.devicePixelRatio || 1) < 2.5, powerPreference: 'high-performance', alpha: false,
     });
