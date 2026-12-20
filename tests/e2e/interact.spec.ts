@@ -3,7 +3,7 @@
 // speech bubbles positioned through src/ui/stage.ts.
 
 import { expect, type Page } from '@playwright/test';
-import { BUILDINGS, CROPS, MAP_H, MAP_W } from '../../src/sim/defs';
+import { BUILDINGS, CROPS, MAP_H, MAP_W, PLOTS_X, RING } from '../../src/sim/defs';
 import { xpForLevel } from '../../src/sim/state';
 import {
   at, findSpot, openGame, pickBuilding, putToolAway, setState, snapshot, tapMap, tapTool, test, type GameWindow,
@@ -151,9 +151,11 @@ test('tapping villagers, animals, trees, crops, decor and ponds opens anchored b
   expect(paused.greetTimer).toBeGreaterThan(0);
 
   // ---- Tap a shore pond tile (away from ducks) on owned land -> pond bubble ----
-  const waterTile = await page.evaluate(({ mapW, mapH }) => {
+  const waterTile = await page.evaluate(({ mapW, mapH, plotsX, ring }) => {
     const s = (window as GameWindow).meadowmere!.state;
     const isShoreWater = (x: number, y: number): boolean => {
+      // A pond in the valley, not the river of the outer ring.
+      if (x < ring || y < ring || x >= mapW - ring || y >= mapH - ring) return false;
       const i = y * mapW + x;
       if (s.water[i] !== 1 || s.grid[i] !== 0) return false;
       for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
@@ -164,7 +166,7 @@ test('tapping villagers, animals, trees, crops, decor and ponds opens anchored b
     };
     for (let y = 0; y < mapH; y++) {
       for (let x = 0; x < mapW; x++) {
-        if (isShoreWater(x, y) && s.owned[Math.floor(y / 12) * 6 + Math.floor(x / 12)] === 1) {
+        if (isShoreWater(x, y) && s.owned[Math.floor(y / 12) * plotsX + Math.floor(x / 12)] === 1) {
           return { x, y };
         }
       }
@@ -172,13 +174,13 @@ test('tapping villagers, animals, trees, crops, decor and ponds opens anchored b
     for (let y = 0; y < mapH; y++) {
       for (let x = 0; x < mapW; x++) {
         if (isShoreWater(x, y)) {
-          s.owned[Math.floor(y / 12) * 6 + Math.floor(x / 12)] = 1;
+          s.owned[Math.floor(y / 12) * plotsX + Math.floor(x / 12)] = 1;
           return { x, y };
         }
       }
     }
     return null;
-  }, { mapW: MAP_W, mapH: MAP_H });
+  }, { mapW: MAP_W, mapH: MAP_H, plotsX: PLOTS_X, ring: RING });
   expect(waterTile, 'a water tile to tap').not.toBeNull();
   const pondPt = await lookAt(page, waterTile!.x + 0.5, waterTile!.y + 0.5, 12);
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
