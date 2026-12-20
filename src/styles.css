@@ -1602,3 +1602,20 @@ a.link {
     touch-action: pan-x pan-y;
   }
 }
+
+/* A caravan's big order, at the top of the order board. */
+.order.caravan {
+  border-color: #e0a84a;
+  background: #fff6e2;
+}
+
+.order.caravan.ready {
+  border-color: var(--green);
+  background: #f2fbe8;
+}
+
+.caravan-head {
+  font-weight: 900;
+  font-size: 13.5px;
+  color: var(--ink-soft);
+}

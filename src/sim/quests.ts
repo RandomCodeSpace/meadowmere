@@ -1,7 +1,7 @@
 // A short chain of goals that teaches the game and gives the player direction.
 
-import { BUILDINGS, isKind, type BuildingKind } from './defs';
-import { addXp, plotsBought, plotsOwned, type GameState } from './state';
+import { BUILDINGS, PLOT_COUNT, REGION_INFO, isKind, type BuildingKind, type Region } from './defs';
+import { addXp, onWildLand, plotRect, plotsBought, plotsOwned, regionAt, type GameState } from './state';
 
 export interface Quest {
   /** Never changes and is never reused: saves remember the current goal by it. */
@@ -24,6 +24,25 @@ function homes(state: GameState): number {
   let n = 0;
   for (const b of state.buildings) if (BUILDINGS[b.kind].housing) n++;
   return n;
+}
+
+/** Buildings of `kind` on the player's own land: wild berry bushes in the forest do not count. */
+function owned(state: GameState, kind: BuildingKind): number {
+  let n = 0;
+  for (const b of state.buildings) if (isKind(b.kind, kind) && !onWildLand(state, b)) n++;
+  return n;
+}
+
+/** The regions of the outer ring in which the player owns at least one plot (a corner plot counts for the region at its middle). */
+export function regionsOwned(state: GameState): Set<Exclude<Region, 'valley'>> {
+  const out = new Set<Exclude<Region, 'valley'>>();
+  for (let plot = 0; plot < PLOT_COUNT; plot++) {
+    if (!state.owned[plot]) continue;
+    const r = plotRect(plot);
+    const region = regionAt(r.x + Math.floor(r.w / 2), r.y + Math.floor(r.h / 2));
+    if (region !== 'valley') out.add(region);
+  }
+  return out;
 }
 
 /** Fields with a crop in them, ripe or not. */
@@ -64,6 +83,15 @@ export const QUESTS: Quest[] = [
     id: 'happy90', text: 'Reach 90% happiness with 40 villagers', reward: 1000,
     progress: (s) => [s.population >= 40 ? Math.min(Math.round(s.happiness), 90) : 0, 90],
   },
+  // The outer regions, one after another, in the order they unlock.
+  { id: 'wilds', text: 'Buy land in the outer wilds', reward: 400, progress: (s) => [Math.min(regionsOwned(s).size, 1), 1] },
+  { id: 'forager', text: `Build a forager's hut in the ${REGION_INFO.forest.name}`, reward: 300, progress: (s) => [Math.min(owned(s, 'forager_hut'), 1), 1] },
+  { id: 'fishing', text: `Build a fishing dock on the ${REGION_INFO.river.name}`, reward: 400, progress: (s) => [Math.min(owned(s, 'fishing_dock'), 1), 1] },
+  { id: 'quarry', text: `Open a quarry in the ${REGION_INFO.hills.name}`, reward: 500, progress: (s) => [Math.min(owned(s, 'quarry'), 1), 1] },
+  { id: 'caravan', text: `Build a caravan stop on the ${REGION_INFO.road.name}`, reward: 600, progress: (s) => [Math.min(owned(s, 'caravan_stop'), 1), 1] },
+  { id: 'caravan1', text: "Fill a caravan's order", reward: 800, progress: (s) => [Math.min(s.stats.caravans, 1), 1] },
+  { id: 'mine', text: 'Dig a mine in the hills', reward: 1000, progress: (s) => [Math.min(owned(s, 'mine'), 1), 1] },
+  { id: 'regions4', text: 'Own land in all four regions', reward: 1500, progress: (s) => [regionsOwned(s).size, 4] },
   // Last, because the merchant comes only every few hours: it never holds up another goal.
   { id: 'merchant', text: 'Trade with the travelling merchant', reward: 300, progress: (s) => [Math.min(s.stats.traded, 1), 1] },
 ];
@@ -88,6 +116,8 @@ const ORIGINAL = [
   'happy80', 'barn', 'pop24', 'windmill', 'harvest60', 'tavern', 'happy90',
 ];
 const WITH_UPGRADES = [...ORIGINAL.slice(0, 12), 'upgrade', ...ORIGINAL.slice(12)];
+/** The goals of the outer regions, which came in after trading, between 'happy90' and 'merchant'. */
+const REGION_GOALS = ['wilds', 'forager', 'fishing', 'quarry', 'caravan', 'caravan1', 'mine', 'regions4'];
 const WITH_ANIMALS = [
   ...WITH_UPGRADES.slice(0, 9), 'coop', 'fields4', 'collect5', ...WITH_UPGRADES.slice(10),
 ];
@@ -113,9 +143,14 @@ function afterFinished(known: readonly string[]): number {
  * moves on to the first new one after them (see `afterFinished`).
  */
 export function questFromSave(
-  id: unknown, position: unknown, stats: { upgraded?: unknown; collected?: unknown; filled?: unknown } | undefined,
+  id: unknown, position: unknown,
+  stats: { upgraded?: unknown; collected?: unknown; filled?: unknown; caravans?: unknown } | undefined,
 ): number {
   const indexOf = (goal: string): number => QUESTS.findIndex((q) => q.id === goal);
+  // A village saved on the merchant goal before the outer regions came has
+  // finished none of the region goals, which now come before it: it starts on
+  // them, and the merchant waits at the end as before.
+  if (id === 'merchant' && stats?.caravans === undefined) return indexOf(REGION_GOALS[0]!);
   if (typeof id === 'string') {
     // A village saved before trading had finished the goals it knew then, not the trading ones.
     if (id === DONE) return stats?.filled !== undefined ? QUESTS.length : afterFinished(WITH_ANIMALS);

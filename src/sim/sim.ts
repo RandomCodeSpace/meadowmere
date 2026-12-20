@@ -6,7 +6,7 @@ import {
 } from './defs';
 import { VISITABLE, removeCitizenOf, spawnCitizen, stepCitizens } from './citizens';
 import { checkQuests } from './quests';
-import { stepTrade } from './trade';
+import { caravanHere, stepTrade } from './trade';
 import { cropStage, produceReady, refreshCapacity, type Building, type GameState, type Needs } from './state';
 import { sunUp, timeOfDay, weatherAt } from './weather';
 
@@ -245,6 +245,8 @@ export interface AwaySummary {
   orders: number;
   /** The travelling merchant: still here on return, came and went, or neither. */
   merchant: 'here' | 'came' | null;
+  /** True when a caravan waits at the stop on return. */
+  caravan: boolean;
 }
 
 /**
@@ -285,9 +287,10 @@ export function fastForward(state: GameState, seconds: number): AwaySummary {
   const last = lastMerchant >= 0 ? state.events[lastMerchant] : undefined;
   const keepMerchant = last?.type === 'merchant' && (last.arrived || (merchantWasHere && !merchantCame)) ? lastMerchant : -1;
   let kept = before;
+  // Caravans that came and went while away are not news; one waiting now is told in the summary.
   for (let i = before; i < state.events.length; i++) {
     const event = state.events[i]!;
-    if (event.type === 'movein' || event.type === 'leave') continue;
+    if (event.type === 'movein' || event.type === 'leave' || event.type === 'caravan') continue;
     if (event.type === 'merchant' && i !== keepMerchant) continue;
     if (event.type === 'quest') {
       goals++;
@@ -307,5 +310,6 @@ export function fastForward(state: GameState, seconds: number): AwaySummary {
     hungry: state.population > 0 && state.food <= 0,
     orders: state.nextOrderId - orders,
     merchant: state.merchant.leavesAt > 0 ? 'here' : merchantCame ? 'came' : null,
+    caravan: caravanHere(state),
   };
 }

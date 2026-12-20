@@ -2,26 +2,44 @@
 // Goods themselves (the storehouse, selling at base price) live in state.ts.
 
 import {
-  BUILDINGS, GOODS, GOOD_INFO, MERCHANT_BUY_PREMIUM, MERCHANT_BUY_VALUE, MERCHANT_MAX_GAP, MERCHANT_MIN_GAP,
+  BUILDINGS, CARAVAN_FIRST, CARAVAN_MAX_GAP, CARAVAN_MAX_SHARE, CARAVAN_MIN_GAP, CARAVAN_PREMIUM_MAX, CARAVAN_PREMIUM_MIN,
+  CARAVAN_REGION_SHARE, CARAVAN_STAY, CARAVAN_VALUE, CARAVAN_XP_SCALE, GOODS, GOOD_INFO, MERCHANT_BUY_PREMIUM, isKind, MERCHANT_BUY_VALUE, MERCHANT_MAX_GAP, MERCHANT_MIN_GAP,
   MERCHANT_SELL_MIN_HELD, MERCHANT_SELL_PREMIUM, MERCHANT_STAY, ORDER_DISCARD_SECONDS, ORDER_EXTRA_SLOT_LEVEL,
   ORDER_MAX_SHARE, ORDER_PREMIUM_MAX, ORDER_PREMIUM_MIN, ORDER_REFILL_SECONDS, ORDER_SLOTS, ORDER_VALUE_BASE,
   ORDER_RECENT_SHARE, ORDER_VALUE_PER_LEVEL, ORDER_VALUE_SPREAD, ORDER_XP_PER_VALUE, RECENT_GOODS_SECONDS,
   type GoodDef, type GoodKind,
 } from './defs';
-import { addXp, goodsStored, inBounds, random, tileIndex, townHall, type GameState, type GoodCount, type Order } from './state';
+import {
+  addXp, goodsStored, inBounds, onWildLand, random, tileIndex, townHall, type Building, type GameState, type GoodCount, type Order,
+} from './state';
 
 // ---- Which goods can be asked for --------------------------------------------
 
 /**
+ * True when the village has something on its own land that makes this good:
+ * a pen, a workplace, or a berry bush. Wild bushes on land not yet bought do
+ * not count.
+ */
+export function makes(state: GameState, good: GoodKind): boolean {
+  return state.buildings.some((b) => BUILDINGS[b.kind].produce?.good === good && !onWildLand(state, b));
+}
+
+/**
  * Goods the player can make right now: crops unlocked by level, and the
- * products of pens the village has. Orders and the merchant only deal in these.
+ * products of pens and workplaces the village has. Orders and the merchant
+ * only deal in these.
  */
 export function availableGoods(state: GameState): GoodDef[] {
   const out: GoodDef[] = [];
   for (const g of GOODS) {
-    if (g.pen ? state.buildings.some((b) => BUILDINGS[b.kind].produce?.good === g.kind) : state.level >= g.level) out.push(g);
+    if (g.pen ? makes(state, g.kind) : state.level >= g.level) out.push(g);
   }
   return out;
+}
+
+/** True for a good made only in the outer regions (fish, stone, berries…). */
+export function isRegionGood(good: GoodDef): boolean {
+  return !!good.pen && !!BUILDINGS[good.pen].region;
 }
 
 /** True when the village made this good (harvested or collected it) within `RECENT_GOODS_SECONDS`. */
@@ -95,9 +113,10 @@ export function makeOrder(state: GameState): Order {
   };
 }
 
-/** The order with this id, if it is on the board. */
+/** The order with this id, if it is on the board or with the caravan at the stop. */
 export function findOrder(state: GameState, id: number): Order | null {
   for (const slot of state.orders) if (slot.order?.id === id) return slot.order;
+  if (state.caravan.order?.id === id) return state.caravan.order;
   return null;
 }
 
@@ -113,12 +132,113 @@ export function anyOrderFillable(state: GameState): boolean {
   return false;
 }
 
+// ---- Caravans --------------------------------------------------------------------
+
+/** The village's caravan stop, if it has one. */
+export function caravanStop(state: GameState): Building | undefined {
+  return state.buildings.find((b) => isKind(b.kind, 'caravan_stop'));
+}
+
+export function caravanHere(state: GameState): boolean {
+  return state.caravan.leavesAt > 0 && state.caravan.order !== null;
+}
+
+/**
+ * A caravan's order: worth `CARAVAN_VALUE` ordinary orders, two or three kinds,
+ * each a good of the outer regions (with `CARAVAN_REGION_SHARE`, when the
+ * village makes any), otherwise one the village made recently (see
+ * `madeRecently`), or any good the player can make when it made none. Drawn
+ * from the game's random generator.
+ */
+export function makeCaravanOrder(state: GameState): Order {
+  const pool = availableGoods(state);
+  const kinds = Math.min(pool.length, 2 + Math.floor(random(state) * 2));
+  const budget = orderValue(state.level) * CARAVAN_VALUE;
+  const items: GoodCount[] = [];
+  for (let k = 0; k < kinds; k++) {
+    const fromRegion = random(state) < CARAVAN_REGION_SHARE;
+    const fits = fromRegion ? (g: GoodDef): boolean => isRegionGood(g) : (g: GoodDef): boolean => madeRecently(state, g.kind);
+    let matching = 0;
+    for (const g of pool) if (fits(g)) matching++;
+    let index: number;
+    if (matching > 0) {
+      let n = Math.floor(random(state) * matching);
+      index = pool.findIndex((g) => fits(g) && n-- === 0);
+    } else {
+      index = Math.floor(random(state) * pool.length);
+    }
+    const pick = pool.splice(index, 1)[0]!;
+    items.push({ good: pick.kind, count: Math.max(1, Math.round(budget / kinds / pick.price)) });
+  }
+  const most = Math.max(items.length, Math.floor(state.goodsCapacity * CARAVAN_MAX_SHARE));
+  let units = 0;
+  for (const item of items) units += item.count;
+  if (units > most) {
+    for (const item of items) item.count = Math.max(1, Math.floor((item.count * most) / units));
+  }
+  items.sort((a, b) => GOODS.indexOf(GOOD_INFO[a.good]) - GOODS.indexOf(GOOD_INFO[b.good]));
+  const value = valueOf(items);
+  const premium = CARAVAN_PREMIUM_MIN + (CARAVAN_PREMIUM_MAX - CARAVAN_PREMIUM_MIN) * random(state);
+  return {
+    id: state.nextOrderId++,
+    items,
+    coins: Math.round(value * premium),
+    xp: Math.max(1, Math.round(value * ORDER_XP_PER_VALUE * CARAVAN_XP_SCALE)),
+  };
+}
+
+/** The caravan at the stop moves on, filled or not, and the next one is planned. */
+function caravanLeaves(state: GameState, announce: boolean): void {
+  const c = state.caravan;
+  c.order = null;
+  c.leavesAt = 0;
+  c.nextAt = state.time + CARAVAN_MIN_GAP + (CARAVAN_MAX_GAP - CARAVAN_MIN_GAP) * random(state);
+  if (announce) state.events.push({ type: 'caravan', arrived: false });
+}
+
+/** Caravans coming and going. Runs once per game second, also during time away. */
+function stepCaravan(state: GameState): void {
+  const c = state.caravan;
+  if (!caravanStop(state)) {
+    // No stop (never built, or cleared): no caravan comes, and one at the stop leaves quietly.
+    c.order = null;
+    c.leavesAt = 0;
+    c.nextAt = 0;
+    return;
+  }
+  if (c.nextAt <= 0 && c.leavesAt <= 0) {
+    c.nextAt = state.time + CARAVAN_FIRST;
+    return;
+  }
+  if (caravanHere(state)) {
+    if (state.time >= c.leavesAt) caravanLeaves(state, true);
+  } else if (c.nextAt > 0 && state.time >= c.nextAt) {
+    c.order = makeCaravanOrder(state);
+    c.leavesAt = c.nextAt + CARAVAN_STAY;
+    c.nextAt = 0;
+    state.events.push({ type: 'caravan', arrived: true });
+    // Caught up after a long time away: it may already have gone again.
+    if (state.time >= c.leavesAt) caravanLeaves(state, true);
+  }
+}
+
 /**
  * Fills the order with this id: takes the goods, pays the coins and experience,
  * and the slot gets a new order after a short wait. Returns the order, or null
  * if it is not on the board (already filled, thrown away) or goods are missing.
  */
 export function fillOrder(state: GameState, id: number): Order | null {
+  const caravan = state.caravan;
+  if (caravan.order?.id === id) {
+    const order = caravan.order;
+    if (!canFill(state, order)) return null;
+    for (const item of order.items) state.goods[item.good] -= item.count;
+    state.coins += order.coins;
+    state.stats.caravans++;
+    caravanLeaves(state, false);
+    addXp(state, order.xp);
+    return order;
+  }
   for (const slot of state.orders) {
     const order = slot.order;
     if (order?.id !== id) continue;
@@ -267,6 +387,8 @@ export function stepTrade(state: GameState): void {
   for (const slot of state.orders) {
     if (!slot.order && state.time >= slot.readyAt) slot.order = makeOrder(state);
   }
+
+  stepCaravan(state);
 
   const m = state.merchant;
   if (m.nextAt <= 0) planNextVisit(state, state.time);

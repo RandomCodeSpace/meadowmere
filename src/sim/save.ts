@@ -37,6 +37,8 @@ type SavedOrder = [number, number, number, ...[GoodKind, number][]];
 type SavedSlot = [number, SavedOrder | 0];
 /** The merchant: [next arrival, leaves at (0 = away), wanted good or 0, how many more, price each, sold (0/1)]. */
 type SavedMerchant = [number, number, GoodKind | 0, number, number, number];
+/** Caravans: [next arrival (0 = none planned), leaves at (0 = none here), its order or 0]. */
+type SavedCaravan = [number, number, SavedOrder | 0];
 
 /** Longest order board a save may hold, and most kinds of goods in one order. */
 const MAX_SAVED_SLOTS = 8;
@@ -55,7 +57,8 @@ export interface SaveData {
   quest: number;
   /** Id of the goal being worked on, or 'done'. Older saves have only `quest`. */
   q?: string;
-  stats: Stats;
+  /** `caravans` is missing in saves from before the outer regions. */
+  stats: Omit<Stats, 'caravans'> & { caravans?: number };
   /** Ids below this grew wild (see `GameState.wildBelow`). Missing in older saves. */
   wb?: number;
   /**
@@ -88,6 +91,8 @@ export interface SaveData {
    * RECENT_GOODS_SECONDS. Missing in older saves, which start with none.
    */
   pr?: Partial<Record<GoodKind, number>>;
+  /** Caravans. Missing in saves from before the outer regions. */
+  cv?: SavedCaravan;
 }
 
 export type BackupErrorCode =
@@ -161,8 +166,9 @@ export function serialize(state: GameState, now: number): SaveData {
     g: Object.fromEntries(GOODS.filter((g) => state.goods[g.kind] > 0).map((g) => [g.kind, state.goods[g.kind]])),
     o: state.orders.map((slot): SavedSlot => [
       slot.readyAt,
-      slot.order ? [slot.order.id, slot.order.coins, slot.order.xp, ...slot.order.items.map((i): [GoodKind, number] => [i.good, i.count])] : 0,
+      slot.order ? savedOrder(slot.order) : 0,
     ]),
+    cv: [state.caravan.nextAt, state.caravan.leavesAt, state.caravan.order ? savedOrder(state.caravan.order) : 0],
     oi: state.nextOrderId,
     pr: Object.fromEntries(GOODS.filter((g) => madeRecently(state, g.kind)).map((g) => [g.kind, state.produced[g.kind]])),
     m: [
@@ -175,6 +181,10 @@ export function serialize(state: GameState, now: number): SaveData {
       ...(BUILDINGS[b.kind].produce ? [b.batchStart] : []),
     ] as SavedBuilding),
   };
+}
+
+function savedOrder(order: Order): SavedOrder {
+  return [order.id, order.coins, order.xp, ...order.items.map((i): [GoodKind, number] => [i.good, i.count])];
 }
 
 function ownedLand(state: GameState): [number, number][] {
@@ -250,11 +260,11 @@ export function deserialize(data: unknown, strict = false): GameState | null {
   const owned = loadLand(d.land, { x: shiftX, y: shiftY, w: madeW, h: madeH });
   if (!owned) return null;
 
-  const stats: Stats = { planted: 0, harvested: 0, built: 0, upgraded: 0, collected: 0, filled: 0, traded: 0 };
+  const stats: Stats = { planted: 0, harvested: 0, built: 0, upgraded: 0, collected: 0, filled: 0, traded: 0, caravans: 0 };
   if (d.stats !== undefined) {
     if (typeof d.stats !== 'object' || d.stats === null || Array.isArray(d.stats)) return null;
     const rawStats = d.stats as Partial<Record<keyof Stats, unknown>>;
-    for (const key of ['planted', 'harvested', 'built', 'upgraded', 'collected', 'filled', 'traded'] as const) {
+    for (const key of ['planted', 'harvested', 'built', 'upgraded', 'collected', 'filled', 'traded', 'caravans'] as const) {
       const val = optionalInt(rawStats[key], 0, 0, MAX_SAVE_VALUE);
       if (val === null) return null;
       stats[key] = val;
@@ -371,6 +381,32 @@ function onWaterAt(state: GameState, x: number, y: number, w: number, h: number)
 const isGood = (v: unknown): v is GoodKind => typeof v === 'string' && Object.hasOwn(GOOD_INFO, v);
 
 /**
+ * A saved order (see `SavedOrder`): false when broken; its id with a null
+ * order when it asks for goods no longer in the game (dropped, except by the
+ * strict loader, which refuses it).
+ */
+function readOrder(raw: unknown, strict: boolean): { id: number; order: Order | null } | false {
+  if (!Array.isArray(raw) || raw.length < 4 || raw.length > 3 + MAX_ORDER_ITEMS) return false;
+  const [id, coins, xp, ...rawItems] = raw as unknown[];
+  if (!isInt(id) || id < 1 || !isInt(coins) || coins < 0 || !isInt(xp) || xp < 0) return false;
+  const items: GoodCount[] = [];
+  let unknown = false;
+  for (const item of rawItems) {
+    if (!Array.isArray(item) || item.length !== 2) return false;
+    const [good, count] = item as unknown[];
+    if (!isInt(count) || count < 1) return false;
+    if (!isGood(good)) {
+      unknown = true;
+      continue;
+    }
+    if (items.some((i) => i.good === good)) return false;
+    items.push({ good, count });
+  }
+  if (unknown && strict) return false;
+  return { id, order: items.length > 0 && !unknown ? { id, coins, xp, items } : null };
+}
+
+/**
  * Reads the storehouse, the order board and the merchant into `state`, which
  * already has its buildings. Returns false when they are present but broken.
  * Goods no longer in the game are dropped, except by the strict loader (backup
@@ -397,34 +433,26 @@ function readTrade(state: GameState, d: Partial<SaveData>, strict: boolean): boo
       if (!Array.isArray(entry) || entry.length !== 2) return false;
       const [readyAt, raw] = entry as unknown[];
       if (!isFiniteNumber(readyAt) || readyAt < 0) return false;
-      let order: Order | null = null;
-      if (raw !== 0) {
-        if (!Array.isArray(raw) || raw.length < 4 || raw.length > 3 + MAX_ORDER_ITEMS) return false;
-        const [id, coins, xp, ...rawItems] = raw as unknown[];
-        if (!isInt(id) || id < 1 || !isInt(coins) || coins < 0 || !isInt(xp) || xp < 0) return false;
-        const items: GoodCount[] = [];
-        let unknown = false;
-        for (const item of rawItems) {
-          if (!Array.isArray(item) || item.length !== 2) return false;
-          const [good, count] = item as unknown[];
-          if (!isInt(count) || count < 1) return false;
-          if (!isGood(good)) {
-            unknown = true;
-            continue;
-          }
-          if (items.some((i) => i.good === good)) return false;
-          items.push({ good, count });
-        }
-        if (unknown && strict) return false;
-        // An order for goods no longer in the game is dropped; its slot gets a fresh one.
-        if (items.length > 0 && !unknown) order = { id, coins, xp, items };
-        maxOrderId = Math.max(maxOrderId, id);
-      }
+      const parsed = raw === 0 ? null : readOrder(raw, strict);
+      if (parsed === false) return false;
+      const order = parsed?.order ?? null;
+      if (parsed) maxOrderId = Math.max(maxOrderId, parsed.id);
       slots.push({ order, readyAt });
     }
     state.orders = slots;
   } else {
     state.orders = emptyOrders(state.time);
+  }
+  if (d.cv !== undefined) {
+    if (!Array.isArray(d.cv) || d.cv.length !== 3) return false;
+    const [nextAt, leavesAt, raw] = d.cv as unknown[];
+    if (!isFiniteNumber(nextAt) || nextAt < 0 || !isFiniteNumber(leavesAt) || leavesAt < 0) return false;
+    const parsed = raw === 0 ? null : readOrder(raw, strict);
+    if (parsed === false) return false;
+    if (parsed) maxOrderId = Math.max(maxOrderId, parsed.id);
+    const order = parsed?.order ?? null;
+    // A caravan whose order was dropped (its goods left the game) just moves on; the next is planned afresh.
+    state.caravan = order && leavesAt > 0 ? { nextAt: 0, leavesAt, order } : { nextAt: order ? 0 : nextAt, leavesAt: 0, order: null };
   }
   const nextOrderId = optionalNumber(d.oi, 1, 1);
   if (nextOrderId === null || !Number.isInteger(nextOrderId)) return false;

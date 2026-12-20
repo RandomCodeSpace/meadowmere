@@ -8,7 +8,7 @@ import { Controls, type Point } from './input/controls';
 import { ModelLibrary } from './render/models';
 import { GameRenderer } from './render/renderer';
 import { greetCitizen, setStressWalkers } from './sim/citizens';
-import { BASE_KIND, BUILDINGS, CROPS, GOOD_INFO, TICK, isKind, type BuildingKind, type CropKind, type GoodKind } from './sim/defs';
+import { BASE_KIND, BUILDINGS, CROPS, GOOD_INFO, REGION_INFO, TICK, isKind, type BuildingKind, type CropKind, type GoodKind } from './sim/defs';
 import {
   animalInfo, cropInfo, decorInfo, isClearableNature, isDecorOrPath, natureInfo, petInfo, pondLine, villagerInfo,
 } from './sim/inspect';
@@ -17,11 +17,11 @@ import { fastForward, step, type AwaySummary } from './sim/sim';
 import {
   TOWNHALL_X, TOWNHALL_Y, buildingAt, centreOf, collectProduce, cropStage, harvestCrop, newGame, placeBuilding,
   placementError, plantCrop, plantError, produceReady, removeBuilding, sellGoods, townHall, upgradeBuilding, buyPlot,
-  inBounds, landError, landPrice, onWildLand, plotOfTile, plotRect, tileIndex, tileOwned,
+  inBounds, landError, landPrice, onWildLand, plotOfTile, plotRect, regionAt, tileIndex, tileOwned,
   type Building, type GameState, type PlaceError,
 } from './sim/state';
 import { Guide, goalBlocker, goalTool, goalWaiting, guideStep, type GuideContext } from './ui/guide';
-import { buyFromMerchant, discardOrder, fillOrder, merchantHere, sellToMerchant } from './sim/trade';
+import { buyFromMerchant, caravanHere, discardOrder, fillOrder, merchantHere, sellToMerchant } from './sim/trade';
 import {
   DEFAULT_SETTINGS, Hud, formatTime, type BubbleAction, type BubbleData, type Settings, type Sharpness, type Tool,
 } from './ui/hud';
@@ -38,6 +38,9 @@ const PLACE_MESSAGES: Record<PlaceError, string> = {
   water: 'You cannot build on water',
   occupied: 'Something is in the way',
   shore: 'Lay it across the water from the shore',
+  region: 'That is built only in its own region',
+  beside: 'It needs to stand beside the water',
+  stone: 'Not enough stone. Quarry some in the hills',
   coins: 'Not enough coins',
   level: 'Not unlocked yet',
 };
@@ -748,7 +751,12 @@ class Game {
   }
 
   private refuse(error: PlaceError, kind: BuildingKind): void {
-    const message = error === 'level' ? `${BUILDINGS[kind].name} unlocks at level ${BUILDINGS[kind].level}` : PLACE_MESSAGES[error];
+    const def = BUILDINGS[kind];
+    const message = error === 'level' ? `${def.name} unlocks at level ${def.level}`
+      : error === 'region' && def.region ? `Build it in the ${REGION_INFO[def.region].name}`
+        : error === 'beside' ? (def.beside === 'road' ? 'Build it beside the road' : 'Build it on the river bank, beside the water')
+          : error === 'stone' ? `It needs ${def.stone} 🪨 stone. Quarry some in the hills`
+            : PLACE_MESSAGES[error];
     this.hud.toast(message, 'bad');
     this.audio.play('error');
   }
@@ -825,11 +833,12 @@ class Game {
 
   /** Fills the order with this id: only the order the button showed, and only once. */
   private fill(id: number): void {
+    const caravan = this.state.caravan.order?.id === id;
     const order = fillOrder(this.state, id);
     if (!order) return;
     this.paid(order.coins);
     this.audio.play('quest');
-    this.hud.toast(`📋 Order filled  +${order.coins} 🪙 +${order.xp} ⭐`, 'good');
+    this.hud.toast(`${caravan ? '🐫 Caravan' : '📋 Order'} filled  +${order.coins} 🪙 +${order.xp} ⭐`, 'good');
   }
 
   /** True when a finger on this building should start a harvest stroke: a ripe field or a pen with something to collect. */
@@ -1119,7 +1128,11 @@ class Game {
           this.audio.play('splash');
           this.openBubble({
             type: 'tile', gx, gy, wx: p.gx, wy: p.gy,
-            data: { kind: 'pond', title: '💧 Pond', lines: [pondLine(this.state, gx, gy)] },
+            data: {
+              kind: 'pond',
+              title: regionAt(gx, gy) === 'river' ? `${REGION_INFO.river.emoji} River` : '💧 Pond',
+              lines: [pondLine(this.state, gx, gy)],
+            },
           }, 4.0);
         } else {
           this.closeBubble();
@@ -1165,8 +1178,8 @@ class Game {
         this.openBubble({ type: 'building', id: under.id });
         return;
       }
-      // The town hall is where the order board hangs.
-      if (isKind(under.kind, 'townhall')) {
+      // The town hall is where the order board hangs; a caravan's order shows there too, and at its stop.
+      if (isKind(under.kind, 'townhall') || (isKind(under.kind, 'caravan_stop') && caravanHere(this.state))) {
         const c = centreOf(under);
         this.closeBubble();
         this.select(null);
@@ -1220,6 +1233,14 @@ class Game {
             this.audio.play('movein');
           } else {
             this.hud.toast('🧳 The travelling merchant has moved on', 'info');
+          }
+          break;
+        case 'caravan':
+          if (event.arrived) {
+            this.hud.toast('🐫 A caravan has stopped on the western road with a big order. Tap the stop!', 'good');
+            this.audio.play('movein');
+          } else {
+            this.hud.toast('🐫 The caravan has moved on', 'info');
           }
           break;
         case 'movein':

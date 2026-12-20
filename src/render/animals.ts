@@ -223,7 +223,7 @@ export class Herd {
     counts.fill(0);
     for (const pen of pens) {
       const produce = BUILDINGS[pen.kind].produce;
-      if (!produce || !YARDS[pen.kind]) continue;
+      if (!produce?.animal || !YARDS[pen.kind]) continue;
       const first = FIRST_MODEL[KINDS.indexOf(produce.animal)]!;
       for (let i = 0; i < produce.count; i++) counts[first + animalVariant(pen.id, i)]!++;
     }
@@ -250,7 +250,7 @@ export class Herd {
       const def = BUILDINGS[pen.kind];
       const produce = def.produce;
       const yard = YARDS[pen.kind];
-      if (!produce || !yard) continue;
+      if (!produce?.animal || !yard) continue;
       const animalIdx = KINDS.indexOf(produce.animal);
       const first = FIRST_MODEL[animalIdx]!;
       const gait = GAITS[produce.animal];

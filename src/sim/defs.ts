@@ -1,13 +1,19 @@
 // Static game data: map size, buildings, crops, levels. No logic lives here.
 
-export const MAP_W = 72;
-export const MAP_H = 72;
+export const MAP_W = 96;
+export const MAP_H = 96;
 /**
  * The size of the map before it grew to MAP_W × MAP_H. Saves that do not say
  * which map they were made on were made on this one; they are moved onto the
  * bigger map with the town hall at its centre.
  */
 export const ORIGINAL_MAP_SIZE = 48;
+/**
+ * The size of the map before the outer regions were added around it. The
+ * valley inside the ring grows wild exactly as this map did, so a new village
+ * starts in the same valley as before.
+ */
+export const VALLEY_MAP_SIZE = 72;
 
 /** Fixed simulation step in seconds. Rendering interpolates between steps. */
 export const TICK = 0.1;
@@ -53,16 +59,39 @@ export type BuildingKind =
   | 'barn_2' | 'coop_2' | 'well_2' | 'bakery_2' | 'workshop_2'
   | 'bridge' | 'jetty'
   | 'rose_bush' | 'topiary' | 'bird_bath' | 'sundial' | 'picnic_blanket' | 'maypole' | 'pie_stall' | 'festival_tent'
-  | 'bunting' | 'lantern_string';
+  | 'bunting' | 'lantern_string'
+  // The four regions of the outer ring (see `Region`).
+  | 'berry_bush' | 'forager_hut' | 'beehive' | 'fishing_dock' | 'quarry' | 'mine' | 'caravan_stop' | 'outcrop';
 
-export type Category = 'homes' | 'farm' | 'services' | 'decor';
+export type Category = 'homes' | 'farm' | 'services' | 'decor' | 'wilds';
+
+/**
+ * The land of the map. The valley is the middle; the outer ring, `RING` tiles
+ * deep, holds four regions, one along each edge, each with its own ground and
+ * its own buildings. Corners are split along the diagonal between the two
+ * edges that meet there.
+ */
+export type Region = 'valley' | 'hills' | 'river' | 'forest' | 'road';
+/** Tiles from the map's edge that belong to a region: one plot deep. */
+export const RING = 12;
+
+export const REGION_INFO: Record<Exclude<Region, 'valley'>, { name: string; emoji: string; desc: string }> = {
+  hills: { name: 'Northern Hills', emoji: '⛰️', desc: 'Stony hills: quarry stone here, and later dig a mine for gems.' },
+  river: { name: 'Eastern River', emoji: '🏞️', desc: 'A river runs through it: build fishing docks on its banks.' },
+  forest: { name: 'Southern Forest', emoji: '🌲', desc: 'Deep woods full of berries: foragers and beehives work here.' },
+  road: { name: 'Western Road', emoji: '🛤️', desc: 'The road to the next town: caravans stop here with big orders.' },
+};
 
 export type AnimalKind = 'chicken' | 'sheep' | 'cow';
 
-/** What a pen of animals makes. One batch at a time; it waits to be collected. */
+/**
+ * What a pen of animals, or a workplace of the outer regions, makes. One batch
+ * at a time; it waits to be collected.
+ */
 export interface ProduceDef {
-  animal: AnimalKind;
-  /** How many animals live in the pen. */
+  /** The animals that live in a pen; none for a workplace. */
+  animal?: AnimalKind;
+  /** How many animals live in the pen (0 for a workplace). */
   count: number;
   /** Plural, as in "Eggs are ready". */
   name: string;
@@ -128,6 +157,15 @@ export interface BuildingDef {
    * A jetty has one end tile on dry ground and the other two on water.
    */
   onWater?: 'bridge' | 'jetty';
+  /** Only built where every tile it covers lies in this region. */
+  region?: Exclude<Region, 'valley'>;
+  /** Must stand beside this: open water (a river bank) or a path. */
+  beside?: 'water' | 'road';
+  /**
+   * Stone it costs, taken from the storehouse, on top of the coins: to build
+   * it, or (for a kind something improves into) to improve into it.
+   */
+  stone?: number;
 }
 
 export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
@@ -143,8 +181,8 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   },
   townhall_3: {
     kind: 'townhall_3', name: 'Grand Hall', emoji: '🏛️', w: 3, h: 3, cost: 5500, level: 8,
-    category: null, xp: 150, jobs: 8, beauty: 7, beautyRadius: 11, removable: false,
-    desc: 'A copper roof, a balcony and a gilded lantern. Work for 8 villagers.',
+    category: null, xp: 150, jobs: 8, beauty: 7, beautyRadius: 11, removable: false, stone: 40,
+    desc: 'A copper roof, a balcony and a gilded lantern, built of hill stone. Work for 8 villagers.',
   },
   cottage: {
     kind: 'cottage', name: 'Cottage', emoji: '🏡', w: 2, h: 2, cost: 120, level: 1,
@@ -158,8 +196,8 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   },
   cottage_3: {
     kind: 'cottage_3', name: 'Grand House', emoji: '🏘️', w: 2, h: 2, cost: 480, level: 6,
-    category: null, xp: 40, housing: 9,
-    desc: 'The finest home in the valley. Home for 9 villagers.',
+    category: null, xp: 40, housing: 9, stone: 4,
+    desc: 'The finest home in the valley, with stone walls. Home for 9 villagers.',
   },
   field: {
     kind: 'field', name: 'Field', emoji: '🟫', w: 2, h: 2, cost: 30, level: 1,
@@ -466,6 +504,54 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
     category: null, xp: 0,
     desc: 'Old boulders. Clear them to make room.',
   },
+  // The outer regions. Each workplace makes a good of its own, collected like
+  // a pen's batch; each is built only in its region (see `region`, `beside`).
+  berry_bush: {
+    kind: 'berry_bush', name: 'Berry Bush', emoji: '🫐', w: 1, h: 1, cost: 40, level: 3,
+    category: 'wilds', xp: 2, region: 'forest', paint: true,
+    produce: { count: 0, name: 'Berries', one: 'Berry', emoji: '🫐', seconds: 150, food: 8, good: 'berries', goods: 2, price: 5, xp: 2 },
+    desc: 'Brambles heavy with berries. They grow wild in the forest too: buy the land and pick them.',
+  },
+  forager_hut: {
+    kind: 'forager_hut', name: "Forager's Hut", emoji: '🍄', w: 2, h: 2, cost: 260, level: 3,
+    category: 'wilds', xp: 25, jobs: 2, region: 'forest',
+    produce: { count: 0, name: 'Mushrooms', one: 'Mushroom', emoji: '🍄', seconds: 180, food: 24, good: 'mushrooms', goods: 3, price: 7, xp: 6 },
+    desc: 'Foragers bring baskets of mushrooms out of the forest. Work for 2.',
+  },
+  beehive: {
+    kind: 'beehive', name: 'Beehive', emoji: '🍯', w: 1, h: 1, cost: 150, level: 5,
+    category: 'wilds', xp: 10, region: 'forest',
+    produce: { count: 0, name: 'Honey', one: 'Honey', emoji: '🍯', seconds: 360, food: 0, good: 'honey', goods: 2, price: 22, xp: 6 },
+    desc: 'Bees among the forest flowers. Honey fetches a fine price.',
+  },
+  fishing_dock: {
+    kind: 'fishing_dock', name: 'Fishing Dock', emoji: '🐟', w: 2, h: 2, cost: 420, level: 4,
+    category: 'wilds', xp: 35, jobs: 3, region: 'river', beside: 'water',
+    produce: { count: 0, name: 'Fish', one: 'Fish', emoji: '🐟', seconds: 240, food: 40, good: 'fish', goods: 3, price: 11, xp: 10 },
+    desc: 'Nets and a landing stage on the river bank: plenty of food and fish to trade. Work for 3.',
+  },
+  quarry: {
+    kind: 'quarry', name: 'Quarry', emoji: '⛏️', w: 2, h: 2, cost: 650, level: 5,
+    category: 'wilds', xp: 50, jobs: 4, region: 'hills',
+    produce: { count: 0, name: 'Stone', one: 'Stone', emoji: '🪨', seconds: 240, food: 0, good: 'stone', goods: 4, price: 8, xp: 10 },
+    desc: 'Cut stone from the hills. Grand Houses, the Grand Hall and the mine are built with it. Work for 4.',
+  },
+  mine: {
+    kind: 'mine', name: 'Mine', emoji: '💎', w: 2, h: 2, cost: 2200, level: 8,
+    category: 'wilds', xp: 120, jobs: 6, region: 'hills', stone: 30,
+    produce: { count: 0, name: 'Gems', one: 'Gem', emoji: '💎', seconds: 600, food: 0, good: 'gems', goods: 2, price: 70, xp: 30 },
+    desc: 'A shaft deep into the hills, shored up with quarry stone. Gems are worth a fortune. Work for 6.',
+  },
+  caravan_stop: {
+    kind: 'caravan_stop', name: 'Caravan Stop', emoji: '🐫', w: 2, h: 2, cost: 900, level: 6,
+    category: 'wilds', xp: 80, jobs: 3, region: 'road', beside: 'road',
+    desc: 'A yard by the western road. Caravans from the next town stop here with big orders. Work for 3.',
+  },
+  outcrop: {
+    kind: 'outcrop', name: 'Outcrop', emoji: '⛰️', w: 2, h: 2, cost: 10, level: 99,
+    category: null, xp: 0,
+    desc: 'A crag of old hill stone. Clear it to make room.',
+  },
 };
 
 /**
@@ -496,6 +582,7 @@ export const CATEGORIES: { id: Category; name: string; emoji: string }[] = [
   { id: 'farm', name: 'Farm', emoji: '🌾' },
   { id: 'services', name: 'Village', emoji: '💧' },
   { id: 'decor', name: 'Decor', emoji: '🌳' },
+  { id: 'wilds', name: 'Wilds', emoji: '🧭' },
 ];
 
 export type CropKind = 'wheat' | 'carrot' | 'potato' | 'corn' | 'strawberry' | 'cabbage' | 'pumpkin' | 'sunflower';
@@ -535,8 +622,8 @@ export const CROP_ORDER: CropKind[] = ['wheat', 'carrot', 'potato', 'strawberry'
 
 // ---- Goods and trading --------------------------------------------------------
 
-/** Goods that pens of animals make (see `ProduceDef.good`). */
-export type ProduceGood = 'eggs' | 'wool' | 'milk';
+/** Goods that pens of animals and the outer regions' workplaces make (see `ProduceDef.good`). */
+export type ProduceGood = 'eggs' | 'wool' | 'milk' | 'berries' | 'mushrooms' | 'honey' | 'fish' | 'stone' | 'gems';
 /** Everything the storehouse holds: every crop and every animal product. */
 export type GoodKind = CropKind | ProduceGood;
 
@@ -613,6 +700,27 @@ export const MERCHANT_SELL_PREMIUM = 1.5;
 /** …but only for an order that is at least this far along (share of its base value already held). */
 export const MERCHANT_SELL_MIN_HELD = 0.4;
 
+/**
+ * Caravans, while the village has a caravan stop: the first comes this long
+ * after the stop is built, then one every MIN to MAX seconds, and each waits
+ * at the stop for CARAVAN_STAY with one big order.
+ */
+export const CARAVAN_FIRST = 5 * 60;
+export const CARAVAN_MIN_GAP = 45 * 60;
+export const CARAVAN_MAX_GAP = 75 * 60;
+export const CARAVAN_STAY = 3 * 3600;
+/** A caravan's order is worth this many ordinary orders at base prices… */
+export const CARAVAN_VALUE = 3;
+/** …pays between these multiples of that value… */
+export const CARAVAN_PREMIUM_MIN = 2.2;
+export const CARAVAN_PREMIUM_MAX = 2.6;
+/** …and this many times an ordinary order's experience per coin of value. */
+export const CARAVAN_XP_SCALE = 1.5;
+/** Each kind a caravan asks for is a good of the outer regions with this chance, when the village makes any. */
+export const CARAVAN_REGION_SHARE = 0.7;
+/** A caravan never asks for more than this share of the storehouse. */
+export const CARAVAN_MAX_SHARE = 0.8;
+
 /** XP needed to reach each level; index 0 is level 1. */
 export const LEVEL_XP = [0, 40, 150, 450, 1100, 2400, 4500, 7500, 12000, 18000];
 export const MAX_LEVEL = LEVEL_XP.length;
@@ -647,6 +755,58 @@ export const MODEL_VARIANTS: Partial<Record<BuildingKind, readonly string[]>> = 
   tree_pine: ['tree_pine', 'tree_pine_2'],
   tree_birch: ['tree_birch', 'tree_birch_2'],
   rock: ['rock', 'rock_2', 'rock_3'],
+};
+
+/** One piece of a stand-in: an existing model, moved (tiles from the centre), turned (quarter turns) and scaled. */
+export interface StandInPart {
+  model: string;
+  x?: number;
+  z?: number;
+  turns?: number;
+  scale?: number;
+}
+
+/**
+ * Kinds that have no model of their own yet, drawn with pieces of existing
+ * ones until the artist's model lands (see the art list for the next round).
+ * A kind listed here shows its emoji, not a thumbnail, on its build card.
+ * Remove its entry once art/models/<kind>.glb and art/thumbs/<kind>.png exist.
+ */
+export const STAND_INS: Partial<Record<BuildingKind, readonly StandInPart[]>> = {
+  berry_bush: [{ model: 'rose_bush', scale: 0.9 }],
+  forager_hut: [
+    { model: 'cottage', x: -0.1, z: -0.15, scale: 0.72 },
+    { model: 'picnic_blanket', x: 0.5, z: 0.55, scale: 0.8 },
+    { model: 'bush', x: -0.6, z: 0.6, scale: 0.8 },
+  ],
+  beehive: [{ model: 'haystack', scale: 0.7 }, { model: 'flowerbed', x: 0.25, z: 0.3, scale: 0.5 }],
+  fishing_dock: [
+    { model: 'pie_stall', x: -0.45, z: -0.4, scale: 0.95 },
+    { model: 'barrel_stack', x: 0.5, z: -0.45, scale: 0.9 },
+    { model: 'crate_stack', x: 0.5, z: 0.45, scale: 0.9 },
+    { model: 'well_bucket', x: -0.45, z: 0.5, scale: 1 },
+  ],
+  quarry: [
+    { model: 'rock_3', x: -0.35, z: -0.35, scale: 1.7 },
+    { model: 'rock_2', x: 0.5, z: -0.3, scale: 1.2 },
+    { model: 'cart', x: 0.45, z: 0.5, turns: 1 },
+    { model: 'crate_stack', x: -0.5, z: 0.5, scale: 0.9 },
+  ],
+  mine: [
+    { model: 'rock_3', x: 0, z: -0.3, scale: 2.2 },
+    { model: 'lantern_post', x: 0.65, z: 0.6 },
+    { model: 'lantern_post', x: -0.65, z: 0.6 },
+    { model: 'cart', x: 0, z: 0.6, turns: 1, scale: 0.9 },
+  ],
+  caravan_stop: [
+    { model: 'festival_tent', x: -0.1, z: -0.1, scale: 0.85 },
+    { model: 'barrel_stack', x: 0.65, z: 0.65, scale: 0.9 },
+  ],
+  outcrop: [
+    { model: 'rock_3', x: -0.3, z: -0.25, scale: 2.0 },
+    { model: 'rock_2', x: 0.45, z: 0.35, scale: 1.4 },
+    { model: 'rock', x: -0.4, z: 0.55, scale: 1 },
+  ],
 };
 
 /**
@@ -718,6 +878,8 @@ export const DUCKS_MAX = 4;
 /** Share of the pond's tiles with lily pads, and of its shore with reeds. */
 export const LILY_SHARE = 0.14;
 export const REED_SHARE = 0.3;
+/** On the river those shares are this much smaller: it flows, and its banks run long. */
+export const RIVER_LIFE = 0.25;
 
 /** Clothing colours for villagers (sRGB hex). */
 export const TUNIC_COLORS = [0xd9534f, 0x4a90c2, 0x6baa4f, 0xf0c348, 0xa77bd6, 0xe58f3a, 0x4fb3a5, 0xd97aa6];

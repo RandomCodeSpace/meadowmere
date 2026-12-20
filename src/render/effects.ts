@@ -135,8 +135,10 @@ export class Water {
 
   /** Rebuilds the surface for a map. Call when a village is loaded, not every frame. */
   rebuild(water: Uint8Array): void {
+    // Past the map's edge the water carries on as it was at the edge, so the
+    // river flows off the map instead of ending in a beach along the border.
     const wet = (x: number, y: number): number =>
-      x >= 0 && y >= 0 && x < MAP_W && y < MAP_H ? water[tileIndex(x, y)]! : 0;
+      water[tileIndex(Math.min(MAP_W - 1, Math.max(0, x)), Math.min(MAP_H - 1, Math.max(0, y)))]!;
 
     // Per corner: share of the four touching tiles that are water (the outline),
     // and share of the wider 6x6 block (how far from the shore it is).

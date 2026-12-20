@@ -187,7 +187,8 @@ export interface AnimalInfo {
 
 export function animalInfo(state: GameState, pen: Building): AnimalInfo | null {
   const p = BUILDINGS[pen.kind].produce;
-  if (!p) return null;
+  // Workplaces of the outer regions have no animals to tell of.
+  if (!p?.animal) return null;
   const progress = produceProgress(state, pen);
   const ready = produceReady(state, pen);
   const meta = ANIMAL_LABELS[p.animal];

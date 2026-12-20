@@ -10,23 +10,27 @@ import {
   isKind, type BuildingKind, type CropKind, type GoodKind, type NeedKind, type Trade, PLOT_COUNT,
 } from '../sim/defs';
 import {
-  cropStage, hash2, inBounds, landLevel, landPrice, plotBordersOwned, plotRect, plotsBought, produceReady, smoothNoise, tileIndex,
+  cropStage, hash2, inBounds, landLevel, landPrice, plotBordersOwned, plotRect, plotsBought, produceReady, tileIndex,
   type Building, type Citizen, type GameState,
 } from '../sim/state';
 import { animalModel, petOf, citizenBody, citizenHead, homeTrades, isChild, modelFor, wearsJobHead } from '../sim/variants';
-import { WAGON_H, WAGON_W, anyOrderFillable, cartSpot, merchantHere, onWagon } from '../sim/trade';
+import { WAGON_H, WAGON_W, anyOrderFillable, caravanHere, cartSpot, merchantHere, onWagon } from '../sim/trade';
 import { Herd, type WalkerPose } from './animals';
 import { boundaryLook } from './boundaries';
 import { Hearts, MAX_PARTICLES, Particles, Ripples, Water } from './effects';
 import { Critters, POND_Y, petYards, pondDecor, type Spot } from './life';
-import { GroundCover, cornerIndex, grassAt, grassColors } from './ground';
+import { GroundCover, cornerIndex, grassColors } from './ground';
 import { Detail, ModelPool, SHADOW_LAYER } from './instances';
 import { Birds, Fireflies, LampGlows, MAX_FIREFLIES, Rain } from './outdoors';
 import { Atmosphere, type SwayShape } from './sky';
 import { emptySky, skyAt, type Sky } from '../sim/weather';
 import { uploadFirst } from './upload';
-import { LIGHTENED, NATURE, quarterTurnViews } from './visible';
+import { LIGHTENED, LIGHTENED_STAND_INS, NATURE, quarterTurnViews } from './visible';
+
+/** True for models made lighter in the background (see ModelLibrary.lighten). */
+const lightened = (key: string): boolean => LIGHTENED.has(key) || LIGHTENED_STAND_INS.has(key);
 import { WildLand } from './wild';
+import { fitView } from './view';
 import type { ModelLibrary } from './models';
 
 // The camera never rotates, so its axes are constants.
@@ -38,7 +42,11 @@ const CAMERA_DISTANCE = 90;
 
 
 export const MIN_SPAN = 5;
-/** Zoomed fully out, the whole map fits across the short side of the screen (38 on the original 48×48). */
+/**
+ * The furthest zoom out, before the screen's own limit: zoomed out, the camera
+ * stops where the screen's corners reach the map's edge (see view.ts), which
+ * on a phone held sideways is well before this.
+ */
 export const MAX_SPAN = Math.round(Math.max(MAP_W, MAP_H) * 0.8);
 
 /**
@@ -63,7 +71,7 @@ const VISIBILITY_RES = 384;
  * where it switched, so a pinch that rests near the line does not flicker.
  */
 const WHOLE_FROM = 20;
-const FAR_FROM = 40;
+const FAR_FROM = 28;
 const DETAIL_MARGIN = 2;
 /** Vertices of a far model closer than this (tiles) are merged. */
 const FAR_CELL = 0.24;
@@ -123,6 +131,12 @@ const PRODUCT_COLORS: Partial<Record<BuildingKind, [number, number]>> = {
   coop_2: [0xf7ecd6, 0xd9a86a],
   sheep_pen: [0xfbf8f1, 0xe3d9c6],
   cow_pen: [0xffffff, 0xcfe4f2],
+  berry_bush: [0x4a5fc1, 0xc2384f],
+  forager_hut: [0xc99a6b, 0xf1e3c8],
+  beehive: [0xf2b53a, 0xffe08a],
+  fishing_dock: [0x9fc3d6, 0xdfeef5],
+  quarry: [0xb8b2a6, 0x8d8679],
+  mine: [0x6fd3e8, 0xc57be0],
 };
 const DUST_COLOR = 0xe9dcbb;
 const SMOKE_COLOR = 0xf4f1ea;
@@ -172,10 +186,6 @@ function swayMaterial(wild: WildLand, atmosphere: Atmosphere, shape: SwayShape):
   return material;
 }
 
-/** How many tiles of woodland are drawn beyond the edge of the map. */
-const BORDER_TREES = 4;
-/** How far past the edge the ground keeps its grass colours before it is all distant forest. */
-const APRON = 12;
 const FOREST_FLOOR = 0x5d9742;
 const SPARKLE_COLOR = 0xfff7c9;
 /** Colours of the leaves and petals thrown up when a plot of land is bought (sRGB hex). */
@@ -612,16 +622,16 @@ export class GameRenderer {
   private smokeClock = 0;
   private smokeRound = 0;
   private smokeColor = srgb(SMOKE_COLOR);
-  /** Trees beyond the map's edge: scenery only, not part of the game. */
-  private border: { key: string; id: number }[] = [];
-  private apron: THREE.Mesh;
   private cropColors = new Map<CropKind, [THREE.Color, THREE.Color]>();
   private dustColor = srgb(DUST_COLOR);
   private sparkleColor = srgb(SPARKLE_COLOR);
   private icons = new Map<string, IconLayer>();
   private ordersIcon: IconLayer;
   private merchantIcon: IconLayer;
+  private caravanIcon: IconLayer;
   private hall: Building | null = null;
+  /** The village's caravan stop, if it has one. */
+  private stop: Building | null = null;
   private markets: Building[] = [];
   /** The merchant's wagon: where it stands (null while he is away), and what that was worked out from. */
   private cart: { x: number; y: number } | null = null;
@@ -696,12 +706,6 @@ export class GameRenderer {
     );
     outer.position.set(MAP_W / 2, -0.03, MAP_H / 2);
     this.scene.add(outer);
-    // The strip just outside the map, where the meadow fades into that forest floor.
-    this.apron = new THREE.Mesh(new THREE.BufferGeometry(), this.wild.apply(new THREE.MeshLambertMaterial({ vertexColors: true })));
-    this.apron.position.y = -0.015;
-    this.apron.receiveShadow = true;
-    this.apron.frustumCulled = false;
-    this.scene.add(this.apron);
 
     const { mesh, colors } = this.buildTerrain();
     this.terrain = mesh;
@@ -718,7 +722,7 @@ export class GameRenderer {
     this.water = new Water(this.scene, this.wild, this.atmosphere.unlit);
     this.ground = new GroundCover(this.scene, this.grassSway);
     // Lighten the trees and rocks in the background; they look the same before and after.
-    models.lighten([...LIGHTENED], quarterTurnViews(SWAY_LEAN, POP_SQUASH), VISIBILITY_RES, FAR_CELL, FAR_RES);
+    models.lighten([...LIGHTENED, ...LIGHTENED_STAND_INS], quarterTurnViews(SWAY_LEAN, POP_SQUASH), VISIBILITY_RES, FAR_CELL, FAR_RES);
 
     this.camera.position.copy(ISO).multiplyScalar(CAMERA_DISTANCE);
     this.camera.lookAt(0, 0, 0);
@@ -738,6 +742,8 @@ export class GameRenderer {
     this.merchantIcon = new IconLayer(this.scene, '🧳', '#fff3c4');
     this.icons.set('orders', this.ordersIcon);
     this.icons.set('merchant', this.merchantIcon);
+    this.caravanIcon = new IconLayer(this.scene, '🐫', '#fff3c4');
+    this.icons.set('caravan', this.caravanIcon);
     for (const crop of Object.values(CROPS)) this.icons.set(crop.kind, new IconLayer(this.scene, crop.emoji, '#fff3c4'));
     for (const def of Object.values(BUILDINGS)) {
       if (!def.produce) continue;
@@ -786,12 +792,10 @@ export class GameRenderer {
     this.applyView();
   }
 
-  /** Keeps the view inside the map and updates the camera to match it. */
+  /** Keeps the whole screen on the map (see view.ts) and updates the camera to match the view. */
   applyView(): void {
     const v = this.view;
-    v.span = Math.min(MAX_SPAN, Math.max(MIN_SPAN, v.span));
-    v.x = Math.min(MAP_W, Math.max(0, v.x));
-    v.z = Math.min(MAP_H, Math.max(0, v.z));
+    fitView(v, this.width, this.height, MAP_W, MAP_H, MIN_SPAN, MAX_SPAN);
     const short = Math.min(this.width, this.height);
     this.halfW = (v.span * this.width) / short / 2;
     this.halfH = (v.span * this.height) / short / 2;
@@ -922,7 +926,7 @@ export class GameRenderer {
     if (!pool) {
       const partOnly = key.includes('__');
       const sails = key.endsWith('__sails');
-      const lighten = LIGHTENED.has(key);
+      const lighten = lightened(key);
       const screen = lighten ? this.models.screen(key) : this.models.get(key);
       pool = new ModelPool(this.scene, {
         near: screen,
@@ -961,7 +965,7 @@ export class GameRenderer {
       name = 'head';
     } else if (walker && b) {
       const pen = BUILDINGS[b.kind].produce;
-      key = pen && index >= 0 && index < pen.count ? animalModel(pen.animal, id, index) : petOf(b) ?? undefined;
+      key = pen?.animal && index >= 0 && index < pen.count ? animalModel(pen.animal, id, index) : petOf(b) ?? undefined;
     }
     if (!key) return false;
     const parts = this.models.parts.get(key);
@@ -1103,10 +1107,8 @@ export class GameRenderer {
       this.signKey = NaN;
       this.pops.length = 0;
       this.wiggles.length = 0;
-      this.border.length = 0;
       this.water.rebuild(state.water);
       this.grass = grassColors(state.seed);
-      this.buildSurroundings(state.seed);
       // A village was loaded: its land shows as it is, without a fade, under its own sky.
       this.wild.sync(state.owned, this.clock, false);
       this.atmosphere.reset();
@@ -1135,6 +1137,7 @@ export class GameRenderer {
     this.roads.length = 0;
     this.markets.length = 0;
     this.hall = null;
+    this.stop = null;
     let paths = 0;
     let occupied = 0;
     for (const b of state.buildings) {
@@ -1150,6 +1153,7 @@ export class GameRenderer {
       if (b.kind.startsWith('tree_') || b.kind === 'bush') this.trees.push(b);
       else if (b.kind === 'road') this.roads.push(b);
       if (isKind(b.kind, 'townhall')) this.hall = b;
+      if (isKind(b.kind, 'caravan_stop')) this.stop ??= b;
       if (isKind(b.kind, 'market')) this.markets.push(b);
       if (def.flat) continue;
       // Fences and walls follow their row: straight, turned or a corner, from
@@ -1251,55 +1255,6 @@ export class GameRenderer {
       }
       drawn.cropSeen = true;
     }
-  }
-
-  /**
-   * What lies beyond the map: the meadow's colours carry on a little way and
-   * fade into forest floor, and a band of trees hides the edge. Scenery only.
-   */
-  private buildSurroundings(seed: number): void {
-    for (const tree of this.border) this.pool(tree.key).remove(tree.id);
-    this.border.length = 0;
-
-    const positions: number[] = [];
-    const colors: number[] = [];
-    const floor = srgb(FOREST_FLOOR);
-    const color = new THREE.Color();
-    // Colour at a corner: the same grass as inside the map, darkening with distance from its edge.
-    const corner = (x: number, y: number): void => {
-      const out = Math.max(-x, x - MAP_W, -y, y - MAP_H, 0);
-      grassAt(x, y, seed, color);
-      const t = Math.min(1, out / (APRON - 2));
-      color.lerp(floor, t * t * (3 - 2 * t));
-      positions.push(x, 0, y);
-      colors.push(color.r, color.g, color.b);
-    };
-    let treeId = -1;
-    for (let y = -APRON; y < MAP_H + APRON; y++) {
-      for (let x = -APRON; x < MAP_W + APRON; x++) {
-        if (x >= 0 && y >= 0 && x < MAP_W && y < MAP_H) continue;
-        corner(x, y); corner(x + 1, y + 1); corner(x + 1, y);
-        corner(x, y); corner(x, y + 1); corner(x + 1, y + 1);
-
-        // Trees: thick against the map's edge, thinning outwards.
-        const out = Math.max(-x, x - (MAP_W - 1), -y, y - (MAP_H - 1));
-        if (out > BORDER_TREES || hash2(x, y, seed + 301) > 0.52 - out * 0.06) continue;
-        const pine = smoothNoise(x, y, 9, seed + 37) > 0.5;
-        const key = modelFor(pine ? 'tree_pine' : hash2(x, y, seed + 53) < 0.22 ? 'tree_birch' : 'tree_oak', x, y, seed);
-        tmpPosition.set(x + 0.5, 0, y + 0.5);
-        this.scatter(x, y);
-        this.pool(key).add(treeId, tmpMatrix.compose(tmpPosition, tmpQuaternion, tmpScale));
-        this.border.push({ key, id: treeId-- });
-      }
-    }
-    const geometry = new THREE.BufferGeometry();
-    const normals = new Float32Array(positions.length);
-    for (let i = 1; i < normals.length; i += 3) normals[i] = 1;
-    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
-    geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-    this.apron.geometry.dispose();
-    this.apron.geometry = geometry;
   }
 
   /** Smoke from the chimneys of lived-in homes and the tavern. */
@@ -1558,6 +1513,12 @@ export class GameRenderer {
       const top = this.models.get(this.hall.kind).boundingBox?.max.y ?? 2.5;
       const bob = Math.sin(time * 2.6) * 0.08;
       this.ordersIcon.push(this.hall.x + def.w / 2, top + 0.5 + bob, this.hall.y + def.h / 2, size * 1.15, this.iconFacing);
+    }
+    // A caravan waiting with its order: a camel over the stop.
+    if (this.stop && caravanHere(state)) {
+      const top = this.models.get(this.stop.kind).boundingBox?.max.y ?? 1.8;
+      const bob = Math.sin(time * 2.6 + 0.9) * 0.08;
+      this.caravanIcon.push(this.stop.x + 1, top + 0.5 + bob, this.stop.y + 1, size * 1.15, this.iconFacing);
     }
     if (this.cart) {
       const top = this.models.get(MERCHANT_WAGON).boundingBox?.max.y ?? 1.2;

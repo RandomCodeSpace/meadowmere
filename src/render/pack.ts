@@ -27,7 +27,7 @@
 // Node runs this file directly in the build tool, so the import names the file in full.
 import {
   ANIMAL_VARIANTS, BOUNDARY_CORNERS, BUILDINGS, FAR_MODELS, CITIZEN_BODIES, CITIZEN_CHILD_BODY, CITIZEN_CHILD_HEAD, CITIZEN_HEADS,
-  CITIZEN_JOB_HEADS, CROP_ORDER, MODEL_VARIANTS,
+  CITIZEN_JOB_HEADS, CROP_ORDER, MODEL_VARIANTS, STAND_INS,
   type BuildingKind,
 } from '../sim/defs.ts';
 
@@ -60,7 +60,10 @@ export const LIT_COLORS: readonly number[] = [
 export function allModelKeys(): string[] {
   const keys: string[] = [];
   for (const kind of Object.keys(BUILDINGS) as BuildingKind[]) {
-    if (!BUILDINGS[kind].flat) keys.push(kind);
+    // A kind with no model of its own yet is drawn with pieces of others (see STAND_INS).
+    const standIn = STAND_INS[kind];
+    if (standIn) keys.push(...standIn.map((part) => part.model));
+    else if (!BUILDINGS[kind].flat) keys.push(kind);
   }
   for (const crop of CROP_ORDER) keys.push(`${crop}_mid`, `${crop}_ripe`);
   keys.push(...EXTRA_MODELS);
@@ -87,7 +90,7 @@ export function allModelKeys(): string[] {
 export function thumbnailKeys(): string[] {
   const keys: string[] = [];
   for (const kind of Object.keys(BUILDINGS) as BuildingKind[]) {
-    if (BUILDINGS[kind].category !== null && !BUILDINGS[kind].flat) keys.push(kind);
+    if (BUILDINGS[kind].category !== null && !BUILDINGS[kind].flat && !STAND_INS[kind]) keys.push(kind);
   }
   for (const crop of CROP_ORDER) keys.push(`${crop}_ripe`);
   return keys;

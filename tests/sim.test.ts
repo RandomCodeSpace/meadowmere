@@ -240,7 +240,12 @@ describe('improving homes', () => {
     expect(upgradeBuilding(state, cottage.id)).not.toBeNull();
     expect(upgradeError(state, cottage)).toBe('coins');
     state.coins = 5000;
+    // The Grand House is built with stone from the hills.
+    expect(upgradeError(state, cottage)).toBe('stone');
+    expect(upgradeBuilding(state, cottage.id)).toBeNull();
+    state.goods.stone = BUILDINGS.cottage_3.stone! + 1;
     expect(upgradeBuilding(state, cottage.id)).not.toBeNull();
+    expect(state.goods.stone).toBe(1);
     expect(cottage.kind).toBe('cottage_3');
     expect(upgradeError(state, cottage)).toBe('top');
     expect(upgradePrice('cottage_3')).toBeNull();
@@ -540,7 +545,7 @@ describe('animals', () => {
     const loaded = deserialize(JSON.parse(JSON.stringify(old)))!;
     expect(loaded).not.toBeNull();
     expect(loaded.buildings).toHaveLength(3);
-    expect(loaded.stats).toEqual({ planted: 2, harvested: 1, built: 3, upgraded: 0, collected: 0, filled: 0, traded: 0 });
+    expect(loaded.stats).toEqual({ planted: 2, harvested: 1, built: 3, upgraded: 0, collected: 0, filled: 0, traded: 0, caravans: 0 });
     expect(loaded.byId.get(3)!.crop).toEqual({ kind: 'wheat', plantedAt: 480 });
     // The old save can then gain a pen, which starts a batch at the current time.
     loaded.coins = 5000;
@@ -818,6 +823,7 @@ describe('backup codes', () => {
     state.xp = 1350;
     state.coins = 25000;
     state.food = 180;
+    state.goods.stone = 40;
 
     const c1 = placeBuilding(state, 'cottage', ...spot(4, 0))!;
     const c2 = placeBuilding(state, 'cottage', ...spot(4, -3))!;
@@ -1274,8 +1280,8 @@ describe('goals', () => {
       b: [[1, 'townhall', 22, 22, 0, 50, 0, 0]],
     })!;
     // It moves on to the first goal it has never seen that comes after all it knew,
-    // so no goal it finished can come round again and pay twice.
-    expect(QUESTS[state.quest]!.id).toBe('merchant');
+    // so no goal it finished can come round again and pay twice: the outer regions.
+    expect(QUESTS[state.quest]!.id).toBe('wilds');
     expect(fastForward(state, 1).goalCoins).toBe(0);
   });
 
@@ -1979,9 +1985,10 @@ describe('trading', () => {
     expect(fastForward(state, 2).goalCoins).toBe(0);
     expect(QUESTS[state.quest]!.id).toBe('pop8');
 
-    // A village that had finished every goal before trading moves on to the merchant goal only.
+    // A village that had finished every goal before trading moves on to the goals added since:
+    // the outer regions, then the merchant.
     const finished = make('done', older);
-    expect(QUESTS[finished.quest]!.id).toBe('merchant');
+    expect(QUESTS[finished.quest]!.id).toBe('wilds');
     expect(fastForward(finished, 2).goalCoins).toBe(0);
     // One that finished every goal with trading stays finished.
     expect(make('done', { ...older, filled: 30, traded: 1 }).quest).toBe(QUESTS.length);
@@ -2010,6 +2017,7 @@ describe('improving the town hall, the market and the tavern', () => {
     const state = newGame(SEED);
     state.level = level;
     state.coins = 100_000;
+    state.goods.stone = 100;
     recompute(state);
     return state;
   }
@@ -2097,7 +2105,11 @@ describe('improving the town hall, the market and the tavern', () => {
 
     expect(upgradeError(state, hall)).toBe('level');
     state.level = 8;
+    // The Grand Hall takes stone from the hills too.
+    expect(upgradeError(state, hall)).toBe('stone');
+    state.goods.stone = BUILDINGS.townhall_3.stone!;
     expect(upgradeBuilding(state, hall.id)).toBe(4000);
+    expect(state.goods.stone).toBe(0);
     expect(hall.kind).toBe('townhall_3');
     expect(state.jobs).toBe(jobs + 4);
     expect(upgradeError(state, hall)).toBe('top');
@@ -2497,7 +2509,7 @@ describe('a village saved on the original, smaller map', () => {
     const added = state.buildings.filter(outside);
     expect(added.length).toBeGreaterThan(50);
     for (const b of added) {
-      expect(['tree_oak', 'tree_pine', 'tree_birch', 'rock']).toContain(b.kind);
+      expect(['tree_oak', 'tree_pine', 'tree_birch', 'rock', 'outcrop', 'berry_bush', 'road']).toContain(b.kind);
       expect(refundOf(state, b)).toBe(0);
       expect(state.water[tileIndex(b.x, b.y)]).toBe(0);
     }

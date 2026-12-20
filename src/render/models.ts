@@ -3,7 +3,7 @@
 
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { BUILDINGS } from '../sim/defs';
+import { BUILDINGS, STAND_INS, type BuildingKind } from '../sim/defs';
 import { allModelKeys, decodePack, isGzip, type PackedModel } from './pack';
 import { clusterTriangles, visibleTriangleSteps, type ViewSet } from './visible';
 
@@ -289,6 +289,50 @@ export class ModelLibrary {
     for (const key of keys) {
       if (!this.geometries.has(key)) this.missing.push(key);
     }
+    this.buildStandIns();
     onProgress?.(keys.length, keys.length);
+  }
+
+  /**
+   * Models for kinds that have none of their own yet: their pieces of other
+   * models (see STAND_INS), moved, turned and scaled into one geometry. A kind
+   * whose own model is in the pack is drawn with that instead.
+   */
+  private buildStandIns(): void {
+    const matrix = new THREE.Matrix4();
+    const turn = new THREE.Matrix4();
+    for (const [kind, parts] of Object.entries(STAND_INS) as [BuildingKind, NonNullable<(typeof STAND_INS)[BuildingKind]>][]) {
+      if (this.geometries.has(kind)) continue;
+      const pieces: THREE.BufferGeometry[] = [];
+      for (const part of parts) {
+        if (!this.geometries.has(part.model)) continue;
+        const g = this.get(part.model).clone();
+        const scale = part.scale ?? 1;
+        matrix.makeScale(scale, scale, scale);
+        turn.makeRotationY((part.turns ?? 0) * (Math.PI / 2));
+        matrix.premultiply(turn);
+        matrix.setPosition(part.x ?? 0, 0, part.z ?? 0);
+        g.applyMatrix4(matrix);
+        pieces.push(g);
+      }
+      if (pieces.length === 0) continue;
+      const merged = new THREE.BufferGeometry();
+      for (const name of ['position', 'normal', 'color']) {
+        let total = 0;
+        for (const p of pieces) total += (p.getAttribute(name)?.array.length ?? 0);
+        const out = new Float32Array(total);
+        let o = 0;
+        for (const p of pieces) {
+          const a = p.getAttribute(name)?.array as Float32Array | undefined;
+          if (!a) continue;
+          out.set(a, o);
+          o += a.length;
+        }
+        merged.setAttribute(name, new THREE.BufferAttribute(out, 3));
+      }
+      merged.computeBoundingBox();
+      merged.computeBoundingSphere();
+      this.geometries.set(kind, merged);
+    }
   }
 }

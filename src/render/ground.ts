@@ -3,8 +3,8 @@
 // scattered on every free tile. Decoration only; nothing here affects the rules.
 
 import * as THREE from 'three';
-import { MAP_H, MAP_W, isKind } from '../sim/defs';
-import { hash2, smoothNoise, tileIndex, type GameState } from '../sim/state';
+import { MAP_H, MAP_W, RING, isKind } from '../sim/defs';
+import { hash2, regionAt, smoothNoise, tileIndex, type GameState } from '../sim/state';
 import { CHUNK, CHUNKS_X, CHUNKS_Y, chunkAt } from './instances';
 import { uploadFirst } from './upload';
 
@@ -30,13 +30,60 @@ export function grassAt(x: number, y: number, seed: number, out: THREE.Color): v
   out.multiplyScalar(0.94 + fine * 0.12);
 }
 
-/** Grass colour at every tile corner of the map, so neighbouring tiles blend into each other. */
+/** Ground of the outer regions, north, east, south, west: stony heath, riverside green, forest floor, open country. */
+const HILLS = new THREE.Color(0x9ea46c);
+const STONY = new THREE.Color(0xb0a58c);
+const RIVERSIDE = new THREE.Color(0x6db44c);
+const FOREST = new THREE.Color(0x5b9440);
+const ROADSIDE = new THREE.Color(0xa6c862);
+/** Tiles over which the valley's grass gives way to a region's ground. */
+const BLEND = 4;
+
+/**
+ * Grass at a corner, turned towards the ground of the regions near it. Each
+ * edge of the map pulls the colour towards its region as the corner nears it,
+ * so regions fade in from the valley and into each other at the corners.
+ */
+export function groundAt(x: number, y: number, seed: number, out: THREE.Color): void {
+  grassAt(x, y, seed, out);
+  // Corners, so a tile's far edge counts: distance from each edge in corner units.
+  const edges = [y, MAP_W - x, MAP_H - y, x];
+  let sum = 0;
+  let most = 0;
+  let r = 0;
+  let g = 0;
+  let b = 0;
+  for (let e = 0; e < 4; e++) {
+    const t = Math.min(1, Math.max(0, (RING + 1 - edges[e]!) / BLEND));
+    if (t <= 0) continue;
+    const w = t * t * (3 - 2 * t);
+    let c = e === 0 ? HILLS : e === 1 ? RIVERSIDE : e === 2 ? FOREST : ROADSIDE;
+    if (e === 0) {
+      // Bare stone shows through the heath in patches.
+      tmp.copy(HILLS).lerp(STONY, Math.max(0, smoothNoise(x, y, 3.5, seed + 151) - 0.35) * 1.6);
+      c = tmp;
+    }
+    r += c.r * w;
+    g += c.g * w;
+    b += c.b * w;
+    sum += w;
+    most = Math.max(most, w);
+  }
+  if (sum === 0) return;
+  const fine = 0.94 + smoothNoise(x, y, 2.6, seed + 131) * 0.12;
+  mixed.setRGB((r / sum) * fine, (g / sum) * fine, (b / sum) * fine);
+  out.lerp(mixed, most);
+}
+const tmp = new THREE.Color();
+const mixed = new THREE.Color();
+
+/** Ground colour at every tile corner of the map, so neighbouring tiles blend into each other. */
 export function grassColors(seed: number): Float32Array {
   const color = new THREE.Color();
   const out = new Float32Array(CORNERS_W * (MAP_H + 1) * 3);
   for (let y = 0; y <= MAP_H; y++) {
     for (let x = 0; x <= MAP_W; x++) {
-      grassAt(x, y, seed, color);
+      groundAt(x, y, seed, color);
       out.set([color.r, color.g, color.b], (y * CORNERS_W + x) * 3);
     }
   }
@@ -236,8 +283,11 @@ export class GroundCover {
         const c = chunkAt(x, y);
         const chunkTufts = this.chunkTufts[c]!.instanceMatrix.array as Float32Array;
         // Meadow patches are thick with grass and flowers; elsewhere it is sparse.
-        const meadow = smoothNoise(x, y, 7, seed + 211);
-        const count = meadow > 0.62 ? 3 : meadow > 0.4 ? 2 : hash2(x, y, seed + 223) < 0.55 ? 1 : 0;
+        // The stony hills and the shade of the forest grow little of either.
+        const region = regionAt(x, y);
+        const bare = region === 'hills' || region === 'forest';
+        const meadow = bare ? 0 : smoothNoise(x, y, 7, seed + 211);
+        const count = meadow > 0.62 ? 3 : meadow > 0.4 ? 2 : hash2(x, y, seed + 223) < (bare ? 0.3 : 0.55) ? 1 : 0;
         for (let i = 0; i < count && nTufts < MAX_TUFTS; i++) {
           const px = x + 0.12 + hash2(x * 4 + i, y, seed + 227) * 0.76;
           const pz = y + 0.12 + hash2(x, y * 4 + i, seed + 229) * 0.76;

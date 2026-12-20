@@ -8,15 +8,16 @@
 // on screen.
 
 import {
-  BUILDINGS, CATEGORIES, CROPS, GOOD_INFO, GOODS, MAP_H, MAP_W, MOVE_IN_HAPPINESS, PLOT_COUNT,
-  type BuildingKind, type CropKind, type GoodKind,
+  BUILDINGS, CATEGORIES, CROPS, GOOD_INFO, GOODS, MAP_H, MAP_W, MOVE_IN_HAPPINESS, PLOT_COUNT, REGION_INFO,
+  type BuildingKind, type CropKind, type GoodKind, type Region,
 } from '../sim/defs';
-import { QUESTS, currentQuest } from '../sim/quests';
+import { QUESTS, currentQuest, regionsOwned } from '../sim/quests';
 import {
-  WAGON_H, WAGON_W, anyOrderFillable, buyError, canFill, cartSpot, merchantHere, merchantOffer, valueOf,
+  WAGON_H, WAGON_W, anyOrderFillable, buyError, canFill, caravanHere, caravanStop, cartSpot, makes, merchantHere, merchantOffer,
+  valueOf,
 } from '../sim/trade';
 import {
-  buildingAt, cropStage, goodsStored, placementError, plotBordersOwned, plotRect, produceReady, townHall, upgradeError,
+  buildingAt, cropStage, goodsStored, placementError, plotBordersOwned, plotRect, produceReady, regionAt, townHall, upgradeError,
   type Building, type GameState, landLevel, landPrice,
 } from '../sim/state';
 import type { SheetKind, Tool } from './hud';
@@ -58,7 +59,46 @@ export interface GuideContext {
 const BUILD_GOALS: Record<string, BuildingKind> = {
   cottage: 'cottage', well: 'well', field: 'field', market: 'market', coop: 'coop', barn: 'barn',
   windmill: 'windmill', tavern: 'tavern',
+  forager: 'forager_hut', fishing: 'fishing_dock', quarry: 'quarry', caravan: 'caravan_stop', mine: 'mine',
 };
+
+type RingRegion = Exclude<Region, 'valley'>;
+
+/** The region a plot lies in, by the tile at its middle. */
+function plotRegion(plot: number): Region {
+  const r = plotRect(plot);
+  return regionAt(r.x + Math.floor(r.w / 2), r.y + Math.floor(r.h / 2));
+}
+
+/** The middle of the owned plot of `region` nearest the town hall, or null when the player owns none there. */
+function ownedIn(state: GameState, region: RingRegion): { x: number; y: number } | null {
+  const h = hall(state);
+  const hx = h ? h.x + 1.5 : MAP_W / 2;
+  const hy = h ? h.y + 1.5 : MAP_H / 2;
+  let best: { x: number; y: number } | null = null;
+  let bestD = Infinity;
+  for (let plot = 0; plot < PLOT_COUNT; plot++) {
+    if (!state.owned[plot] || plotRegion(plot) !== region) continue;
+    const r = plotRect(plot);
+    const c = { x: r.x + r.w / 2, y: r.y + r.h / 2 };
+    const d = Math.hypot(c.x - hx, c.y - hy);
+    if (d < bestD) {
+      bestD = d;
+      best = c;
+    }
+  }
+  return best;
+}
+
+/** Where the middle of a region's edge of the map is, to lead the player towards it. */
+function regionMiddle(region: RingRegion): { x: number; y: number } {
+  switch (region) {
+    case 'hills': return { x: MAP_W / 2, y: 0 };
+    case 'river': return { x: MAP_W, y: MAP_H / 2 };
+    case 'forest': return { x: MAP_W / 2, y: MAP_H };
+    case 'road': return { x: 0, y: MAP_H / 2 };
+  }
+}
 
 /** Goals that ask for villagers, and how many. */
 const PEOPLE_GOALS: Record<string, { people: number; happy?: number }> = {
@@ -109,9 +149,11 @@ function buildFlow(state: GameState, ctx: GuideContext, kind: BuildingKind): Gui
     return { kind: 'tab', category: tab.id, text: `Open ${tab.name}` };
   }
   if (tool.kind !== kind) return { kind: 'card', building: kind, text: `Pick the ${def.name}` };
-  // A well belongs by the homes it serves; everything else near the town hall.
+  // A well belongs by the homes it serves; a building of the outer regions in
+  // its region; everything else near the town hall.
   const home = kind === 'well' ? nearest(state, (b) => !!BUILDINGS[b.kind].housing) : null;
-  const near = home ? centre(home) : hall(state) ? centre(hall(state)!) : { x: MAP_W / 2, y: MAP_H / 2 };
+  const region = def.region ? ownedIn(state, def.region) : null;
+  const near = region ?? (home ? centre(home) : hall(state) ? centre(hall(state)!) : { x: MAP_W / 2, y: MAP_H / 2 });
   return { kind: 'place', building: kind, near, text: def.paint ? 'Tap here, or drag for more' : 'Tap here to build' };
 }
 
@@ -183,7 +225,7 @@ export function neededGood(state: GameState): GoodKind | null {
 
 function canMake(state: GameState, good: GoodKind): boolean {
   const info = GOOD_INFO[good];
-  if (info.pen) return state.buildings.some((b) => BUILDINGS[b.kind].produce?.good === good);
+  if (info.pen) return makes(state, good);
   return state.level >= info.level;
 }
 
@@ -258,10 +300,22 @@ export function buyablePlots(state: GameState): number[] {
   return out.map((p) => p.plot);
 }
 
-/** Buying land: tap wild land beside the village, then Buy in its panel. */
-function landFlow(state: GameState, ctx: GuideContext): GuideStep | null {
-  const plots = buyablePlots(state);
+/**
+ * Buying land: tap wild land beside the village, then Buy in its panel. With
+ * `towards`, plots in that region come first, then the rest nearest to it, so
+ * the pointer leads out to the region one plot at a time.
+ */
+function landFlow(state: GameState, ctx: GuideContext, towards?: RingRegion): GuideStep | null {
+  let plots = buyablePlots(state);
   if (plots.length === 0) return null;
+  if (towards) {
+    const goal = regionMiddle(towards);
+    const score = (plot: number): number => {
+      const r = plotRect(plot);
+      return (plotRegion(plot) === towards ? 0 : 1000) + Math.hypot(r.x + r.w / 2 - goal.x, r.y + r.h / 2 - goal.y);
+    };
+    plots = [...plots].sort((a, b) => score(a) - score(b) || a - b);
+  }
   // Buy only on a plot that can be bought; on any other, lead to one that can.
   if (ctx.plot !== undefined && ctx.plot !== null) {
     return plots.includes(ctx.plot) ? { kind: 'panel', act: 'buy', text: 'Tap to buy' } : { kind: 'plot', plots, text: 'Tap the wild land beside the village' };
@@ -289,6 +343,18 @@ function merchantFlow(state: GameState, ctx: GuideContext): GuideStep | null {
   return spot ? { kind: 'wagon', x: spot.x + WAGON_W / 2, y: spot.y + WAGON_H / 2, text: 'Tap the wagon' } : null;
 }
 
+/** A caravan's order: its stop while one waits there, then Fill on the board. */
+function caravanFlow(state: GameState, ctx: GuideContext): GuideStep | null {
+  const stop = caravanStop(state);
+  const order = state.caravan.order;
+  if (!stop || !order || !caravanHere(state)) return null;
+  const ready = canFill(state, order);
+  if (ctx.sheet === 'orders') return ready ? { kind: 'sheet', act: 'fill', text: 'Fill the caravan' } : null;
+  if (ctx.sheet || !ready) return null;
+  if (ctx.tool.type !== 'none') return doneStep(ctx.tool);
+  return ctx.selected ? null : { kind: 'tile', id: stop.id, text: 'Tap the caravan' };
+}
+
 /** What the player should tap next for the current goal, or null when there is nothing to point at. */
 export function guideStep(state: GameState, ctx: GuideContext): GuideStep | null {
   const quest = currentQuest(state);
@@ -303,6 +369,14 @@ export function guideStep(state: GameState, ctx: GuideContext): GuideStep | null
     case 'land1':
     case 'land8':
       return landFlow(state, ctx);
+    case 'wilds':
+    case 'regions4': {
+      const owned = regionsOwned(state);
+      const next = (['forest', 'river', 'hills', 'road'] as const).find((r) => !owned.has(r));
+      return next ? landFlow(state, ctx, next) : null;
+    }
+    case 'caravan1':
+      return caravanFlow(state, ctx);
     case 'merchant':
       return merchantFlow(state, ctx);
   }
@@ -310,6 +384,9 @@ export function guideStep(state: GameState, ctx: GuideContext): GuideStep | null
   if (ctx.sheet) return null;
 
   const kind = BUILD_GOALS[id];
+  // A building of the outer regions needs land there first.
+  const region = kind ? BUILDINGS[kind].region : undefined;
+  if (region && !ownedIn(state, region)) return landFlow(state, ctx, region);
   if (kind) return buildFlow(state, ctx, kind);
 
   switch (id) {
@@ -378,6 +455,8 @@ export function goalBlocker(state: GameState): string | null {
   if (state.level < def.level) return `The ${def.name} opens at level ${def.level}`;
   const short = Math.ceil(def.cost - state.coins);
   if (short > 0) return `The ${def.name} costs ${def.cost} 🪙: ${short} more to go`;
+  const stone = (def.stone ?? 0) - state.goods.stone;
+  if (stone > 0) return `The ${def.name} needs ${def.stone} 🪨 stone from the quarry: ${stone} more to go`;
   return null;
 }
 
@@ -394,6 +473,19 @@ export function goalWaiting(state: GameState): string {
   }
   if (id === 'upgrade') return `⬆️ Tap a cottage to upgrade it once you reach level ${BUILDINGS.cottage_2.level} and have the coins.`;
   if (id === 'order1' || id === 'orders10') return '📋 Tap the town hall for the order board. Harvest what an order asks for, then fill it there.';
+  const kind = BUILD_GOALS[id];
+  const region = kind ? BUILDINGS[kind].region : undefined;
+  if (region && !ownedIn(state, region)) {
+    return `${REGION_INFO[region].emoji} Buy land in the ${REGION_INFO[region].name} first: ${landPrice(state)} 🪙 a plot at level ${landLevel(state)}, on the way there.`;
+  }
+  if (id === 'wilds' || id === 'regions4') {
+    return `🧭 The outer wilds lie past the valley's edge: hills, river, forest and road. Buy the land on the way there: ${landPrice(state)} 🪙 at level ${landLevel(state)}.`;
+  }
+  if (id === 'caravan1') {
+    return caravanHere(state)
+      ? '🐫 A caravan waits at the stop. Gather what it asks for, then tap the stop to fill its order.'
+      : '🐫 Caravans stop on the western road every hour or so. Its big order shows on the board.';
+  }
   if (id === 'merchant') return '🧳 A travelling merchant comes every few hours and parks his wagon beside the town hall. Tap the wagon to trade.';
   if (PEOPLE_GOALS[id]) return '👋 Villagers move into happy homes with food in store. Give it a moment.';
   return goalBlocker(state) ?? '🎯 Keep going: this goal comes with time.';

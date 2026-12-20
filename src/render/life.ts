@@ -5,8 +5,8 @@
 // is game state and nothing is saved.
 
 import * as THREE from 'three';
-import { BUILDINGS, DUCKS_MAX, DUCKS_MIN, DUCK_TILES, LILY_SHARE, MAP_H, MAP_W, REED_SHARE } from '../sim/defs';
-import { hash2, inBounds, tileIndex, type Building, type GameState } from '../sim/state';
+import { BUILDINGS, DUCKS_MAX, DUCKS_MIN, DUCK_TILES, LILY_SHARE, MAP_H, MAP_W, REED_SHARE, RIVER_LIFE } from '../sim/defs';
+import { hash2, inBounds, regionAt, tileIndex, type Building, type GameState } from '../sim/state';
 import { petOf } from '../sim/variants';
 import { applyPoke, placeWalker, type Gait, type WalkerPose, type Yard } from './animals';
 import type { ModelLibrary } from './models';
@@ -85,8 +85,10 @@ export function pondDecor(state: GameState): PondDecor {
       if (!wet(x, y + 1)) ly++;
       const shore = !wet(x - 1, y) || !wet(x + 1, y) || !wet(x, y - 1) || !wet(x, y + 1);
       const turn = hash2(x, y, seed + 611) * Math.PI * 2;
+      // A flowing river has far fewer reeds and lily pads than a still pond.
+      const still = regionAt(x, y) === 'valley' ? 1 : RIVER_LIFE;
       if (shore) {
-        if (hash2(x, y, seed + 613) >= REED_SHARE) continue;
+        if (hash2(x, y, seed + 613) >= REED_SHARE * still) continue;
         // Reeds grow in the shallows at the foot of the bank.
         const len = Math.hypot(lx, ly) || 1;
         reeds.push({
@@ -94,7 +96,7 @@ export function pondDecor(state: GameState): PondDecor {
           z: y + 0.5 + (ly / len) * 0.28 + (hash2(x, y, seed + 619) - 0.5) * 0.12,
           turn, size: 0.85 + hash2(x, y, seed + 621) * 0.3,
         });
-      } else if (hash2(x, y, seed + 601) < LILY_SHARE) {
+      } else if (hash2(x, y, seed + 601) < LILY_SHARE * still) {
         lilies.push({
           x: x + 0.5 + (hash2(x, y, seed + 603) - 0.5) * 0.3,
           z: y + 0.5 + (hash2(x, y, seed + 607) - 0.5) * 0.3,

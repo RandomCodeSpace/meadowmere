@@ -5,8 +5,8 @@ import {
   BASE_GOODS_STORAGE, BASE_STORAGE, BUILDINGS, CROPS, GOODS, GOOD_INFO, LEVEL_XP, MAP_H, MAP_W, MAX_HARVEST_BONUS,
   MAX_LEVEL, ORDER_SLOTS, REFUND, START_COINS, START_FOOD, SURPLUS_PRICE, isKind, LAND_LEVEL_CAP, LAND_LEVEL_FIRST,
   LAND_PLOTS_PER_LEVEL, LAND_PRICE_BASE, LAND_PRICE_GROWTH, LAND_PRICE_ROUND, LAND_PRICE_STEP, LAND_XP_SHARE,
-  ORIGINAL_MAP_SIZE, PLOT_COUNT, PLOT_SIZE, PLOTS_X, PLOTS_Y, START_PLOT_X, START_PLOT_Y,
-  type BuildingKind, type CropKind, type GoodKind, type NeedKind,
+  ORIGINAL_MAP_SIZE, VALLEY_MAP_SIZE, PLOT_COUNT, PLOT_SIZE, PLOTS_X, PLOTS_Y, RING, START_PLOT_X, START_PLOT_Y,
+  type BuildingKind, type CropKind, type GoodKind, type NeedKind, type Region,
 } from './defs';
 
 export interface Crop {
@@ -65,7 +65,8 @@ export type GameEvent =
   | { type: 'movein'; building: number }
   | { type: 'leave'; building: number }
   | { type: 'quest'; text: string; reward: number }
-  | { type: 'merchant'; arrived: boolean };
+  | { type: 'merchant'; arrived: boolean }
+  | { type: 'caravan'; arrived: boolean };
 
 /** One kind of good and a number of units of it. */
 export interface GoodCount {
@@ -86,6 +87,19 @@ export interface Order {
 export interface OrderSlot {
   order: Order | null;
   readyAt: number;
+}
+
+/**
+ * Caravans from the next town, while the village has a caravan stop. One at a
+ * time; it waits at the stop with one big order until it is filled or it leaves.
+ */
+export interface Caravan {
+  /** Game time of the next arrival; 0 while none is planned (no stop yet). */
+  nextAt: number;
+  /** Game time it leaves; 0 while none is here. */
+  leavesAt: number;
+  /** What the caravan here asks for; null while none is here. */
+  order: Order | null;
 }
 
 /** The travelling merchant. Away while `leavesAt` is 0. */
@@ -114,6 +128,8 @@ export interface Stats {
   filled: number;
   /** Trades with the travelling merchant, selling or buying. */
   traded: number;
+  /** Caravan orders filled. */
+  caravans: number;
 }
 
 export interface GameState {
@@ -160,6 +176,7 @@ export interface GameState {
    */
   produced: Partial<Record<GoodKind, number>>;
   merchant: Merchant;
+  caravan: Caravan;
   harvestBonus: number;
   happiness: number;
   quest: number;
@@ -225,6 +242,49 @@ export const GROWN_X = townHallAt(MAP_W) - townHallAt(ORIGINAL_MAP_SIZE);
 export const GROWN_Y = townHallAt(MAP_H) - townHallAt(ORIGINAL_MAP_SIZE);
 
 /**
+ * Which region of the map a tile lies in (see `Region`): the valley in the
+ * middle, or the region of the nearest edge within `RING` tiles of it. Where
+ * two edges are equally near (the diagonal of a corner) the first of north
+ * (y = 0), east (x = MAP_W - 1), south and west wins.
+ */
+export function regionAt(x: number, y: number): Region {
+  const north = y;
+  const east = MAP_W - 1 - x;
+  const south = MAP_H - 1 - y;
+  const west = x;
+  const near = Math.min(north, east, south, west);
+  if (near >= RING) return 'valley';
+  if (near === north) return 'hills';
+  if (near === east) return 'river';
+  if (near === south) return 'forest';
+  return 'road';
+}
+
+/** How many tiles into the ring a tile lies: 0 in the valley, up to RING at the map's edge. */
+export function ringDepth(x: number, y: number): number {
+  return Math.max(0, RING - Math.min(y, MAP_W - 1 - x, MAP_H - 1 - y, x));
+}
+
+/**
+ * The middle of the river at row y, in tiles: it winds down the eastern
+ * region from the top of the map to the bottom, never nearer the valley than
+ * two tiles, so it never floods land a village moved from a smaller map had.
+ */
+export function riverCentre(y: number, seed: number): number {
+  const phase = hash2(seed, 7, 613) * Math.PI * 2;
+  return MAP_W - RING + 6 + 1.6 * Math.sin(y / 7.5 + phase) + 0.7 * Math.sin(y / 3.1 + phase * 2);
+}
+/** Half the river's width, in tiles. */
+const RIVER_HALF = 1.45;
+
+/** Where the valley's own map (VALLEY_MAP_SIZE) starts on today's map. */
+const VALLEY_X = townHallAt(MAP_W) - townHallAt(VALLEY_MAP_SIZE);
+const VALLEY_Y = townHallAt(MAP_H) - townHallAt(VALLEY_MAP_SIZE);
+
+/** The row the western road runs along, from the map's edge to the valley: through the town hall's middle. */
+export const ROAD_Y = townHallAt(MAP_H) + 1;
+
+/**
  * Ponds, placed from the middle of the map. The first two were on the
  * original map and keep their place around the town hall; the third lies
  * wholly in the land the bigger valley added (below row 60 of today's map,
@@ -248,6 +308,10 @@ export function createWater(seed: number): Uint8Array {
         const dx = (x + 0.5 - MAP_W / 2 - p.cx) / p.rx;
         const dy = (y + 0.5 - MAP_H / 2 - p.cy) / p.ry;
         if (dx * dx + dy * dy + wobble < 1) water[tileIndex(x, y)] = 1;
+      }
+      // The river, in the eastern region only.
+      if (x >= MAP_W - RING && Math.abs(x + 0.5 - riverCentre(y + 0.5, seed)) < RIVER_HALF + (hash2(x, y, seed + 617) - 0.5) * 0.2) {
+        water[tileIndex(x, y)] = 1;
       }
     }
   }
@@ -308,8 +372,9 @@ export function emptyState(seed: number): GameState {
     population: 0, housing: 0, jobs: 0, storage: BASE_STORAGE, harvestBonus: 0,
     goods: emptyGoods(), goodsCapacity: BASE_GOODS_STORAGE, orders: emptyOrders(0), nextOrderId: 1, produced: {},
     merchant: { nextAt: 0, leavesAt: 0, want: null, wantLeft: 0, wantPrice: 0, sold: false },
+    caravan: { nextAt: 0, leavesAt: 0, order: null },
     happiness: 50, quest: 0,
-    stats: { planted: 0, harvested: 0, built: 0, upgraded: 0, collected: 0, filled: 0, traded: 0 },
+    stats: { planted: 0, harvested: 0, built: 0, upgraded: 0, collected: 0, filled: 0, traded: 0, caravans: 0 },
     events: [], coinFrac: 0, needsTimer: 0, places: [], wildBelow: 0,
     // A blank map owns all its land; `newGame` keeps only the middle.
     owned: new Uint8Array(PLOT_COUNT).fill(1),
@@ -319,28 +384,91 @@ export function emptyState(seed: number): GameState {
 export const TOWNHALL_X = townHallAt(MAP_W);
 export const TOWNHALL_Y = townHallAt(MAP_H);
 
+/** A tree of the valley's mix for this tile: pine woods in patches, broadleaf elsewhere with the odd birch. */
+function treeAt(x: number, y: number, seed: number): BuildingKind {
+  const pine = smoothNoise(x, y, 9, seed + 37) > 0.5;
+  return pine ? 'tree_pine' : hash2(x, y, seed + 53) < 0.22 ? 'tree_birch' : 'tree_oak';
+}
+
+/** True when the 2×2 block from (x, y) is on the map, dry, free and all in `region`. */
+function freeBlock(state: GameState, x: number, y: number, region: Region): boolean {
+  for (let dy = 0; dy < 2; dy++) {
+    for (let dx = 0; dx < 2; dx++) {
+      const tx = x + dx;
+      const ty = y + dy;
+      if (!inBounds(tx, ty) || regionAt(tx, ty) !== region) return false;
+      const i = tileIndex(tx, ty);
+      if (state.water[i] || state.grid[i]) return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * What grows wild on a free tile of the outer ring: stony hills with crags
+ * and the odd pine; a meadow by the river; deep forest with wild berries; open
+ * country along the western road, which is already laid to the valley.
+ */
+function growRegion(state: GameState, region: Exclude<Region, 'valley'>, x: number, y: number, id?: number): Building | null {
+  const roll = hash2(x, y, state.seed + 23);
+  const seed = state.seed;
+  switch (region) {
+    case 'hills': {
+      if (roll < 0.035 && freeBlock(state, x, y, 'hills')) return insertBuilding(state, 'outcrop', x, y, id);
+      if (roll < 0.15) return insertBuilding(state, 'rock', x, y, id);
+      if (roll < 0.15 + 0.12 * smoothNoise(x, y, 5, seed + 71)) return insertBuilding(state, 'tree_pine', x, y, id);
+      return null;
+    }
+    case 'river': {
+      // Trees along the banks, thinning away from the water.
+      const bank = Math.abs(x + 0.5 - riverCentre(y + 0.5, seed));
+      const chance = bank < 3.2 ? 0.16 : 0.06;
+      if (roll < chance) return insertBuilding(state, hash2(x, y, seed + 53) < 0.4 ? 'tree_birch' : 'tree_oak', x, y, id);
+      if (roll > 0.995) return insertBuilding(state, 'rock', x, y, id);
+      return null;
+    }
+    case 'forest': {
+      // Thick woods with clearings, and wild berries in the undergrowth.
+      const thick = smoothNoise(x, y, 5, seed + 79) > 0.32 ? 0.42 : 0.1;
+      if (roll < thick) return insertBuilding(state, treeAt(x, y, seed), x, y, id);
+      if (roll > 0.975) return insertBuilding(state, 'berry_bush', x, y, id);
+      return null;
+    }
+    case 'road': {
+      if (y === ROAD_Y) return insertBuilding(state, 'road', x, y, id);
+      // A verge kept clear either side of the road.
+      if (Math.abs(y - ROAD_Y) <= 2) return null;
+      if (roll < 0.07) return insertBuilding(state, treeAt(x, y, seed), x, y, id);
+      if (roll > 0.993) return insertBuilding(state, 'rock', x, y, id);
+      return null;
+    }
+  }
+}
+
 /**
  * What grows wild on a free tile when the valley is made: woods in patches,
- * thicker towards the edge, the odd rock, and a clearing around the town hall.
- * Decided by the tile and the seed alone. Returns what was put there, if anything.
+ * the odd rock, and a clearing around the town hall; in the outer ring, each
+ * region's own (see `growRegion`). Decided by the tile and the seed alone.
+ * Returns what was put there, if anything.
  */
 export function growWild(state: GameState, x: number, y: number, id?: number): Building | null {
   const i = tileIndex(x, y);
   if (state.water[i] || state.grid[i]) return null;
+  const region = regionAt(x, y);
+  if (region !== 'valley') return growRegion(state, region, x, y, id);
   // Keep a clearing around the town hall for the player's first buildings.
   const fromCentre = Math.max(Math.abs(x + 0.5 - MAP_W / 2), Math.abs(y + 0.5 - MAP_H / 2));
   if (fromCentre < 7.5) return null;
-  const edge = Math.min(x, y, MAP_W - 1 - x, MAP_H - 1 - y);
-  const forest = smoothNoise(x, y, 6, state.seed + 11);
+  // Worked out on the valley's own map (see VALLEY_MAP_SIZE), so it grows as it always did:
+  // woods in patches, thicker towards its edge, where it meets the ring.
+  const vx = x - VALLEY_X;
+  const vy = y - VALLEY_Y;
+  const edge = Math.min(vx, vy, VALLEY_MAP_SIZE - 1 - vx, VALLEY_MAP_SIZE - 1 - vy);
+  const forest = smoothNoise(vx, vy, 6, state.seed + 11);
   let chance = forest > 0.6 ? 0.42 : 0.012;
   if (edge < 3) chance += 0.2;
-  const roll = hash2(x, y, state.seed + 23);
-  if (roll < chance) {
-    const pine = smoothNoise(x, y, 9, state.seed + 37) > 0.5;
-    // Among the broadleaf woods, the odd birch.
-    const birch = !pine && hash2(x, y, state.seed + 53) < 0.22;
-    return insertBuilding(state, pine ? 'tree_pine' : birch ? 'tree_birch' : 'tree_oak', x, y, id);
-  }
+  const roll = hash2(vx, vy, state.seed + 23);
+  if (roll < chance) return insertBuilding(state, treeAt(vx, vy, state.seed), x, y, id);
   if (roll > 0.992) return insertBuilding(state, 'rock', x, y, id);
   return null;
 }
@@ -473,7 +601,7 @@ export function buyPlot(state: GameState, plot: number): number | null {
  * `shore`: a bridge or jetty that does not sit across the water the way it
  * must (see `BuildingDef.onWater`).
  */
-export type PlaceError = 'bounds' | 'wild' | 'water' | 'occupied' | 'shore' | 'coins' | 'level';
+export type PlaceError = 'bounds' | 'wild' | 'water' | 'occupied' | 'shore' | 'region' | 'beside' | 'stone' | 'coins' | 'level';
 
 /** True when tile (x, y) is on the map and dry. */
 function dry(state: GameState, x: number, y: number): boolean {
@@ -526,11 +654,32 @@ export function placementError(state: GameState, kind: BuildingKind, x: number, 
     }
   }
   if (def.onWater && !spansWater(state, kind, x, y)) return 'shore';
+  if (def.region) {
+    for (let dy = 0; dy < def.h; dy++) {
+      for (let dx = 0; dx < def.w; dx++) if (regionAt(x + dx, y + dy) !== def.region) return 'region';
+    }
+  }
+  if (def.beside && !besides(state, def.beside, x, y, def.w, def.h)) return 'beside';
   if (!free) {
     if (state.level < def.level) return 'level';
     if (state.coins < def.cost) return 'coins';
+    if (state.goods.stone < (def.stone ?? 0)) return 'stone';
   }
   return null;
+}
+
+/** True when a tile touching the side of the `w` × `h` block from (x, y) is open water, or a path. */
+export function besides(state: GameState, what: 'water' | 'road', x: number, y: number, w: number, h: number): boolean {
+  const test = (tx: number, ty: number): boolean => {
+    if (!inBounds(tx, ty)) return false;
+    const i = tileIndex(tx, ty);
+    if (what === 'water') return state.water[i] === 1 && state.grid[i] === 0;
+    const id = state.grid[i];
+    return !!id && state.byId.get(id)?.kind === 'road';
+  };
+  for (let d = 0; d < w; d++) if (test(x + d, y - 1) || test(x + d, y + h)) return true;
+  for (let d = 0; d < h; d++) if (test(x - 1, y + d) || test(x + w, y + d)) return true;
+  return false;
 }
 
 /**
@@ -563,6 +712,7 @@ export function placeBuilding(state: GameState, kind: BuildingKind, x: number, y
   if (placementError(state, kind, x, y)) return null;
   const def = BUILDINGS[kind];
   state.coins -= def.cost;
+  state.goods.stone -= def.stone ?? 0;
   state.stats.built++;
   const b = insertBuilding(state, kind, x, y);
   refreshCapacity(state);
@@ -612,7 +762,7 @@ export function removeBuilding(state: GameState, id: number): number | null {
   return refund;
 }
 
-export type UpgradeError = 'top' | 'level' | 'coins';
+export type UpgradeError = 'top' | 'level' | 'coins' | 'stone';
 
 /** Coins it costs to improve a building of this kind, or null when it cannot be improved. */
 export function upgradePrice(kind: BuildingKind): number | null {
@@ -626,6 +776,7 @@ export function upgradeError(state: GameState, b: Building): UpgradeError | null
   if (!next) return 'top';
   if (state.level < BUILDINGS[next].level) return 'level';
   if (state.coins < upgradePrice(b.kind)!) return 'coins';
+  if (state.goods.stone < (BUILDINGS[next].stone ?? 0)) return 'stone';
   return null;
 }
 
@@ -639,6 +790,7 @@ export function upgradeBuilding(state: GameState, id: number): number | null {
   const price = upgradePrice(b.kind)!;
   const next = BUILDINGS[b.kind].upgradeTo!;
   state.coins -= price;
+  state.goods.stone -= BUILDINGS[next].stone ?? 0;
   b.kind = next;
   // The goal asks for a bigger home; a market or a hall improved does not count.
   if (BUILDINGS[next].housing) state.stats.upgraded++;
@@ -770,10 +922,14 @@ export function produceProgress(state: GameState, b: Building): number {
   return Math.min(1, Math.max(0, (state.time - b.batchStart) / produce.seconds));
 }
 
-/** True when a pen has a finished batch waiting to be collected. */
+/**
+ * True when a pen or workplace has a finished batch waiting to be collected.
+ * What grows wild on land the player has not bought (a berry bush in the
+ * forest) cannot be picked until the land is theirs.
+ */
 export function produceReady(state: GameState, b: Building): boolean {
   const produce = BUILDINGS[b.kind].produce;
-  return !!produce && state.time - b.batchStart >= produce.seconds;
+  return !!produce && state.time - b.batchStart >= produce.seconds && !onWildLand(state, b);
 }
 
 export interface CollectResult {

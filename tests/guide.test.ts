@@ -88,6 +88,7 @@ describe('first-time guide', () => {
     const state = newGame(7);
     state.level = 10;
     state.coins = 100_000;
+    state.goods.stone = 100;
     state.quest = QUESTS.findIndex((q) => q.id === 'order1');
     state.orders[0] = { order: { id: 1, items: [{ good: 'wheat', count: 2 }], coins: 20, xp: 2 }, readyAt: 0 };
     state.goods.wheat = 5;

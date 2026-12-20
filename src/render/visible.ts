@@ -6,17 +6,28 @@
 //
 // Works on plain arrays (no three.js) so the tests can check it.
 
-import { MODEL_VARIANTS, type BuildingKind } from '../sim/defs';
+import { MODEL_VARIANTS, STAND_INS, type BuildingKind } from '../sim/defs';
 
 /** Wild things and garden pieces, always drawn in quarter turns. */
 export const NATURE: ReadonlySet<BuildingKind> = new Set<BuildingKind>([
   'tree_oak', 'tree_pine', 'tree_birch', 'tree_apple', 'bush', 'rock', 'flowerbed', 'haystack',
+  // What grows wild in the outer regions.
+  'berry_bush', 'outcrop',
 ]);
 /**
  * Models of those, every look-alike included: the camera can never see some of
  * their triangles, which the screen then leaves out.
  */
-export const LIGHTENED: ReadonlySet<string> = new Set([...NATURE].flatMap((kind) => MODEL_VARIANTS[kind] ?? [kind]));
+export const LIGHTENED: ReadonlySet<string> = new Set([...NATURE]
+  // A kind still drawn with a stand-in (pieces of other models) is not in the pack to be worked on.
+  .filter((kind) => !STAND_INS[kind])
+  .flatMap((kind) => MODEL_VARIANTS[kind] ?? [kind]));
+/**
+ * Wild things still drawn with stand-ins (see STAND_INS): not in the pack, but
+ * made lighter the same way once their stand-in is put together, so the many
+ * that grow in the outer regions get coarse far models too.
+ */
+export const LIGHTENED_STAND_INS: ReadonlySet<string> = new Set([...NATURE].filter((kind) => !!STAND_INS[kind]));
 
 /** The view directions a model is seen along, in its own frame (y up): the camera's, turned by each quarter turn. */
 export interface ViewSet {

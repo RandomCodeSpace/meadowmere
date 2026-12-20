@@ -4,7 +4,7 @@
 import {
   DAY_PHASES, RAIN_GROWTH, SUNNY_HAPPINESS, WEATHER,
   BASE_GOODS_STORAGE, BUILDINGS, CATEGORIES, CROPS, CROP_ORDER, GOODS, GOOD_INFO, MAX_LEVEL, MOVE_IN_HAPPINESS, LEAVE_HAPPINESS, NEED_INFO,
-  NEED_ORDER, NEED_WEIGHTS, REFUND, type BuildingDef, type BuildingKind, type Category, type CropKind, type GoodKind,
+  NEED_ORDER, NEED_WEIGHTS, REFUND, REGION_INFO, STAND_INS, type BuildingDef, type BuildingKind, type Category, type CropKind, type GoodKind,
   type NeedKind, type ProduceDef, PLOT_COUNT,
 } from '../sim/defs';
 import { currentQuest } from '../sim/quests';
@@ -13,10 +13,10 @@ import type { Cloud, Earlier } from '../cloud/sync';
 import type { AwaySummary } from '../sim/sim';
 import {
   cropProgress, cropStage, goodsStored, produceProgress, produceReady, refundOf, townHall, upgradeError, upgradePrice,
-  xpForLevel, landError, landLevel, landPrice, plotsOwned,
+  xpForLevel, landError, landLevel, landPrice, plotsOwned, plotRect, regionAt,
   type Building, type GameState, type GoodCount, type Needs,
 } from '../sim/state';
-import { buyError, canFill, merchantHere, merchantOffer } from '../sim/trade';
+import { buyError, canFill, caravanHere, merchantHere, merchantOffer } from '../sim/trade';
 import { stage } from './stage';
 import { weatherHappiness } from '../sim/sim';
 import { dayPhase, forecast, spellAt, spellWind, sunUp, timeOfDay, weatherAt } from '../sim/weather';
@@ -224,7 +224,7 @@ export function upgradeGains(from: BuildingDef, to: BuildingDef): string {
   const a = from.produce;
   const b = to.produce;
   if (b) {
-    if (b.count > (a?.count ?? 0)) gains.push(`${b.count} ${b.animal === 'sheep' ? 'sheep' : `${b.animal}s`}`);
+    if (b.animal && b.count > (a?.count ?? 0)) gains.push(`${b.count} ${b.animal === 'sheep' ? 'sheep' : `${b.animal}s`}`);
     const batch: string[] = [];
     if (b.goods > (a?.goods ?? 0)) batch.push(`+${b.goods} ${b.emoji}`);
     if (b.food > (a?.food ?? 0)) batch.push(`+${b.food} 🍞`);
@@ -238,9 +238,10 @@ function upgradeButton(state: GameState, b: Building, label: string): string {
   const to = BUILDINGS[b.kind].upgradeTo;
   if (!to) return '';
   const why = upgradeError(state, b);
+  const stone = BUILDINGS[to].stone ? ` · 🪨 ${BUILDINGS[to].stone}` : '';
   return why === 'level'
     ? `<button class="btn plain" disabled>${label} at level ${BUILDINGS[to].level}</button>`
-    : `<button class="btn" data-act="upgrade" data-to="${to}"${why === 'coins' ? ' disabled' : ''}>${label} · 🪙 ${upgradePrice(b.kind)}</button>`;
+    : `<button class="btn" data-act="upgrade" data-to="${to}"${why === 'coins' || why === 'stone' ? ' disabled' : ''}>${label} · 🪙 ${upgradePrice(b.kind)}${stone}</button>`;
 }
 
 /**
@@ -257,9 +258,18 @@ function hallButton(state: GameState): string {
 
 export type SheetKind = 'settings' | 'cloud' | 'happiness' | 'storehouse' | 'orders' | 'merchant' | 'other';
 
-/** One line for a build card: what the animals make, how often, and what it pays. */
+/** One line for a build card: what the animals or workers make, how often, and what it pays. */
 function produceLine(p: ProduceDef): string {
-  return `${p.count} ${p.animal === 'sheep' ? 'sheep' : `${p.animal}s`}: ${p.emoji} ${p.name.toLowerCase()} every ${formatTime(p.seconds)}, ${payLine(p)}.`;
+  const who = p.animal ? `${p.count} ${p.animal === 'sheep' ? 'sheep' : `${p.animal}s`}: ` : '';
+  return `${who}${p.emoji} ${p.name.toLowerCase()} every ${formatTime(p.seconds)}, ${payLine(p)}.`;
+}
+
+/** Where a building of the outer regions goes, for its build card, e.g. "Only in the Northern Hills." */
+function whereLine(def: BuildingDef): string {
+  if (!def.region) return '';
+  const side = def.beside === 'water' ? ', on the river bank' : def.beside === 'road' ? ', beside the road' : '';
+  const stone = def.stone ? ` Needs 🪨 ${def.stone} stone.` : '';
+  return `${REGION_INFO[def.region].emoji} Only in the ${REGION_INFO[def.region].name}${side}.${stone}`;
 }
 
 export function moodEmoji(happiness: number): string {
@@ -294,6 +304,7 @@ export function welcomeBackLines(summary: AwaySummary, level?: number): string[]
   if (summary.orders > 0) lines.push(`📋 ${summary.orders} new order${summary.orders === 1 ? '' : 's'} at the town hall`);
   if (summary.merchant === 'here') lines.push('🧳 A travelling merchant is parked by the town hall');
   if (summary.merchant === 'came') lines.push('🧳 A travelling merchant came by while you were away');
+  if (summary.caravan) lines.push('🐫 A caravan waits at the stop on the western road with a big order');
   if (lines.length === 0) lines.push('All quiet. Nothing changed.');
   // Taxes stop when the food runs out, so say so when that is why there were few.
   if (summary.hungry) lines.push('🍞 The food store ran empty, so taxes stopped. Harvest to get them going.');
@@ -556,7 +567,8 @@ export class Hud {
         for (const kind of this.kindsIn(this.category)) {
           const def = BUILDINGS[kind];
           const locked = state.level < def.level;
-          const picture = def.flat
+          // A kind still drawn with a stand-in model has no picture of its own yet.
+          const picture = def.flat || STAND_INS[kind]
             ? `<span class="glyph">${def.emoji}</span>`
             : `<img src="${this.baseUrl}thumbs/${kind}.png" alt="" draggable="false">`;
           html += `<button class="card${kind === tool.kind ? ' active' : ''}${locked ? ' locked' : ''}" data-kind="${kind}" data-level="${def.level}" data-cost="${def.cost}">`
@@ -564,7 +576,7 @@ export class Hud {
         }
         const def = BUILDINGS[tool.kind];
         how = def.paint ? 'Tap the map, or drag to lay several.' : 'Tap the map to build, or press and slide.';
-        hint = `${def.desc} ${def.produce ? produceLine(def.produce) : ''}`;
+        hint = `${whereLine(def)} ${def.desc} ${def.produce ? produceLine(def.produce) : ''}`;
       } else if (tool.type === 'seed') {
         for (const crop of CROP_ORDER) {
           const def = CROPS[crop];
@@ -624,7 +636,11 @@ export class Hud {
     if (key === this.panelKey) return;
     this.panelKey = key;
     const facts = [`🪙 ${number(price)}`, `⭐ Level ${level}`, `🗺️ ${plotsOwned(state)}/${PLOT_COUNT} plots owned`];
-    const body = `<p>Wild land, not yours yet. Buy it to build, farm and clear its trees.</p>`
+    const r = plotRect(plot);
+    const region = regionAt(r.x + Math.floor(r.w / 2), r.y + Math.floor(r.h / 2));
+    const info = region === 'valley' ? null : REGION_INFO[region];
+    const title = info ? `${info.emoji} ${info.name}` : '🪧 Wild land';
+    const body = (info ? `<p>${info.desc} Not yours yet: buy it to build here.</p>` : `<p>Wild land, not yours yet. Buy it to build, farm and clear its trees.</p>`)
       + `<div class="facts">${facts.map((f) => `<span class="fact">${f}</span>`).join('')}</div>`;
     const reason = error === 'adjacent' ? 'Buy the land beside it first'
       : error === 'level' ? `Buy it at level ${level}`
@@ -633,7 +649,7 @@ export class Hud {
     const action = error
       ? `<button class="btn plain" disabled>${reason}</button>`
       : `<button class="btn" data-act="buy" data-plot="${plot}" data-price="${price}">🪧 Buy this land · 🪙 ${number(price)}</button>`;
-    this.panel.innerHTML = `<button class="close" data-act="close" aria-label="Close">✕</button><h2>🪧 Wild land</h2>${body}<div class="actions">${action}</div>`;
+    this.panel.innerHTML = `<button class="close" data-act="close" aria-label="Close">✕</button><h2>${title}</h2>${body}<div class="actions">${action}</div>`;
   }
 
   private refreshPanel(state: GameState): void {
@@ -1130,7 +1146,15 @@ export class Hud {
   }
 
   private ordersHtml(state: GameState): string {
-    const cards = state.orders.map((slot, i) => {
+    const c = state.caravan;
+    const caravan = caravanHere(state) && c.order
+      ? `<div class="order caravan${canFill(state, c.order) ? ' ready' : ''}">`
+        + `<div class="caravan-head">🐫 Caravan from the next town · leaves in <span data-dyn="caravan-left"></span></div>`
+        + `<div class="wants">${c.order.items.map((item) => this.wantHtml(state, item)).join('')}</div>`
+        + `<div class="order-foot"><span class="reward">+${number(c.order.coins)} 🪙 +${c.order.xp} ⭐</span>`
+        + `<button class="btn" data-act="fill" data-order="${c.order.id}"${canFill(state, c.order) ? '' : ' disabled'}>Fill</button></div></div>`
+      : '';
+    const cards = caravan + state.orders.map((slot, i) => {
       const order = slot.order;
       if (!order) return `<div class="order empty">New order in <span data-dyn="slot-${i}"></span></div>`;
       const ready = canFill(state, order);
@@ -1154,6 +1178,8 @@ export class Hud {
   private refreshOrders(state: GameState): void {
     setHtml(this.sheetCard, this.ordersHtml(state));
     // Countdowns tick in place, so the buttons are not replaced every second.
+    const left = this.sheetCard.querySelector('[data-dyn="caravan-left"]');
+    if (left) setText(left, formatTime(state.caravan.leavesAt - state.time));
     state.orders.forEach((slot, i) => {
       const el = this.sheetCard.querySelector(`[data-dyn="slot-${i}"]`);
       if (el && !slot.order) setText(el, formatTime(slot.readyAt - state.time));
