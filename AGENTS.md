@@ -16,8 +16,8 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   for simulated hours and report pacing, e.g. `pnpm balance -- --hours 2 --seeds 101`. Use it to
   put numbers behind any change to `src/sim/defs.ts` or to the rules.
 - GitHub Actions (`.github/workflows/ci.yml`) runs the tests, the build and the browser tests on
-  every pull request and on pushes to `main`. A push to `main` that passes is published to GitHub
-  Pages at https://randomcodespace.github.io/meadowmere/.
+  every pull request, on every merge queue entry and on pushes to `main`. A push to `main` that
+  passes is published to GitHub Pages at https://randomcodespace.github.io/meadowmere/.
 - Models: `/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python art/build_buildings.py`
   (or `art/build_nature.py`). Blender is installed on the MacBook only.
 - `node tools/assets.mjs <folder>` writes what the build ships from `art/` (the model pack and the
@@ -137,9 +137,14 @@ on the device and saves to local storage. An optional passkey protects a cloud c
 
 - **Commits are signed and carry no co-author line.** No `Co-Authored-By`, no "generated with"
   footers. If this machine cannot produce a signature GitHub verifies, say so instead of pushing.
-- **Work on a branch and open a pull request** unless you were told to commit to `main`.
-  Rebase onto `origin/main` before opening it. Check a pull request shows as merged before
-  deleting its branch, and never delete a branch you did not create.
+- **Land through a pull request and the merge queue; never push to `main`.** Work on a branch
+  rebased onto `origin/main`, push signed commits, open a pull request, and make sure CI is green.
+  The queue bot in `.github/workflows/auto-queue.yml` puts ready pull requests into the merge queue
+  automatically, or you can run `scripts/queue-pr <number>` yourself. The merge queue tests each
+  entry on top of the entries ahead of it and squash-merges it into `main`, with GitHub signing the
+  squash commit. If the queue drops a pull request for a real merge conflict, its author must rebase
+  onto `origin/main` and push again. Check a pull request shows as merged before deleting its branch,
+  and never delete a branch you did not create.
 - **Target is iPhone Safari at 60 fps, 120 where the phone allows.** Keep per-frame work free of
   allocations, keep draw calls low (one instanced draw per model per visible chunk, one per model when zoomed
   far out), and do not add dependencies

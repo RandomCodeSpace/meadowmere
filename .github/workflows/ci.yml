@@ -1,20 +1,22 @@
-# Checks every push and pull request: unit tests, production build, and the
-# end-to-end play test in WebKit with an iPhone profile. A push to main that
-# passes all of that is then published to GitHub Pages.
+# Checks every push, pull request and merge queue entry: unit tests, production
+# build, and the end-to-end play test in WebKit with an iPhone profile. A push
+# to main that passes all of that is then published to GitHub Pages.
 name: CI
 
-# Pushes to main and every pull request. Branch pushes are covered by their
-# pull request, so they are not run twice.
+# Pushes to main, every pull request, and every merge queue entry. Branch
+# pushes are covered by their pull request, so they are not run twice.
 on:
   push:
     branches: [main]
   pull_request:
+  merge_group:
 
 permissions:
   contents: read
 
-# A newer push to a pull request replaces the run in progress. Runs on main are
-# never cut short, so a publish is not abandoned half way.
+# A newer push to a pull request replaces the run in progress. Runs on main and
+# merge queue entries are never cut short, so neither a queue check nor a
+# publish is abandoned half way.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
