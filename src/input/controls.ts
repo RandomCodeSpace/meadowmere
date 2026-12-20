@@ -28,6 +28,8 @@ export interface ControlHandlers {
   hover(p: Point | null): void;
   /** Any press, used to unlock sound on the first touch. */
   press(): void;
+  /** A right click or Escape (desktop only): put the tool away, or close what is open. */
+  cancel(): void;
 }
 
 const TAP_SLOP = 9;
@@ -57,7 +59,20 @@ export class Controls {
       if (e.pointerType === 'mouse' && this.pointers.size === 0) handlers.hover(null);
     });
     canvas.addEventListener('wheel', this.onWheel, { passive: false });
-    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    // A right click (desktop) puts the tool away instead of opening the browser's menu.
+    // The press itself does it (onDown); the menu event covers a Control-click on a Mac,
+    // which presses the main button, and is skipped when the press already did.
+    canvas.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      if (performance.now() - this.cancelledAt < 600) return;
+      this.cancel();
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape' || e.repeat) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) return;
+      this.cancel();
+    });
     // Stop Safari from zooming or scrolling the page itself.
     for (const type of ['gesturestart', 'gesturechange', 'gestureend']) {
       document.addEventListener(type, (e) => e.preventDefault(), { passive: false });
@@ -71,6 +86,16 @@ export class Controls {
       if (document.hidden) this.reset();
     });
     window.addEventListener('blur', () => this.reset());
+  }
+
+  /** When a right click last put things away (performance.now()). */
+  private cancelledAt = -Infinity;
+
+  /** A right click or Escape: drop the gesture in progress and let the game put the tool away. */
+  private cancel(): void {
+    this.cancelledAt = performance.now();
+    this.reset();
+    this.handlers.cancel();
   }
 
   /** Abandons whatever gesture is in progress. */
@@ -93,6 +118,10 @@ export class Controls {
   }
 
   private onDown = (e: PointerEvent): void => {
+    if (e.pointerType === 'mouse' && e.button === 2) {
+      this.cancel();
+      return;
+    }
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     this.canvas.setPointerCapture(e.pointerId);
     this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });

@@ -281,6 +281,16 @@ class Game {
       strokeEnd: (p, cancelled) => this.strokeEnd(p, cancelled),
       tap: (p) => this.tap(p),
       hover: (p) => this.hover(p),
+      // Right click or Escape: put Build, Plant or Clear away; with none out,
+      // close an open sheet, panel or bubble.
+      cancel: () => {
+        if (this.tool.type !== 'none') this.setTool({ type: 'none' });
+        else if (this.hud.sheetKind) this.hud.closeSheet();
+        else {
+          this.closeBubble();
+          this.select(null);
+        }
+      },
     });
 
     this.applySettings(this.settings);
