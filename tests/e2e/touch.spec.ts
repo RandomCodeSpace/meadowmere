@@ -98,3 +98,45 @@ test('by touch: tap the toolbar, tap the map to lay a field, plant it, and tap i
   expect(onButtons).toHaveLength(12);
   for (const p of seen) expect(p, 'every pointer is a trusted touch').toMatch(/^pointer(down|up):touch:true:/);
 });
+
+test('a tap on something ready to collect puts Build or Plant away and collects it', async ({ page }) => {
+  await openGame(page);
+  const build = page.locator('#toolbar [data-tool="build"]');
+  const plant = page.locator('#toolbar [data-tool="seed"]');
+
+  // Lay a field and plant it, and leave the Plant menu open.
+  await touch(page, build);
+  await touch(page, page.locator('#tabs [data-category="farm"]'));
+  await touch(page, page.locator('#cards .card[data-kind="field"]'));
+  const spot = await findSpot(page, BUILDINGS.field.w, BUILDINGS.field.h);
+  await tapMap(page, spot.centres[0]!);
+  await expect.poll(async () => at(await snapshot(page), spot.x, spot.y)?.kind).toBe('field');
+  await touch(page, plant);
+  const cropCard = page.locator('#cards .card[data-crop]:not(.locked)').first();
+  await touch(page, cropCard);
+  const crop = (await cropCard.getAttribute('data-crop')) as CropKind;
+  await tapMap(page, spot.centres[0]!);
+  await expect.poll(async () => at(await snapshot(page), spot.x, spot.y)?.crop).toBe(crop);
+
+  // Ripe, with Plant still open: one tap harvests and puts the menu away.
+  await page.evaluate((seconds) => (window as GameWindow).meadowmere!.advance(seconds), CROPS[crop].growTime + 1);
+  let before = await snapshot(page);
+  await tapMap(page, spot.centres[0]!);
+  await expect.poll(async () => (await snapshot(page)).stats.harvested).toBe(before.stats.harvested + 1);
+  await expect(plant).not.toHaveClass(/active/);
+  await expect(page.locator('#palette')).toBeHidden();
+
+  // The same with the Build menu open.
+  await touch(page, plant);
+  await touch(page, cropCard);
+  await tapMap(page, spot.centres[0]!);
+  await expect.poll(async () => at(await snapshot(page), spot.x, spot.y)?.crop).toBe(crop);
+  await touch(page, build);
+  await expect(build).toHaveClass(/active/);
+  await page.evaluate((seconds) => (window as GameWindow).meadowmere!.advance(seconds), CROPS[crop].growTime + 1);
+  before = await snapshot(page);
+  await tapMap(page, spot.centres[0]!);
+  await expect.poll(async () => (await snapshot(page)).stats.harvested).toBe(before.stats.harvested + 1);
+  await expect(build).not.toHaveClass(/active/);
+  await expect(page.locator('#palette')).toBeHidden();
+});

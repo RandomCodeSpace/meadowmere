@@ -1112,6 +1112,14 @@ class Game {
     const under = buildingAt(this.state, Math.floor(p.gx), Math.floor(p.gy));
     const tool = this.tool;
 
+    // Something ready to collect under the finger while building or planting:
+    // put the tool away and collect it, so the menu need not be closed first.
+    if ((tool.type === 'build' || tool.type === 'seed') && this.gatherable(under)) {
+      this.setTool({ type: 'none' });
+      this.stroke = { type: 'harvest', count: 0, start: p, begun: false };
+      return true;
+    }
+
     if (tool.type === 'build') {
       this.cancelRects = [...document.querySelectorAll('#palette, #toolbar')]
         .map((el) => stage.rect(el.getBoundingClientRect())).filter((r) => r.width > 0);
