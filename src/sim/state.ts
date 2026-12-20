@@ -343,7 +343,15 @@ export function riverCentre(y: number, seed: number): number {
 /** Where along its bends the river starts, for a seed (see `riverCentre`). */
 export const riverPhase = (seed: number): number => hash2(seed, 7, 613) * Math.PI * 2;
 /** Half the river's width, in tiles. */
-const RIVER_HALF = 1.45;
+export const RIVER_HALF = 1.45;
+
+/**
+ * True when the river covers tile (x, y), its bends worked out from the seed.
+ * Defined past the map's edge too, where the scenery carries the river on.
+ */
+export function riverTile(x: number, y: number, seed: number): boolean {
+  return Math.abs(x + 0.5 - riverCentre(y + 0.5, seed)) < RIVER_HALF + (hash2(x, y, seed + 617) - 0.5) * 0.2;
+}
 
 /** Where the valley's own map (VALLEY_MAP_SIZE) starts on today's map. */
 const VALLEY_X = townHallAt(MAP_W) - townHallAt(VALLEY_MAP_SIZE);
@@ -407,7 +415,7 @@ export function createWater(seed: number, version = 1): Uint8Array {
         }
       }
       // The river, in the eastern region only.
-      if (x >= MAP_W - RING && Math.abs(x + 0.5 - riverCentre(y + 0.5, seed)) < RIVER_HALF + (hash2(x, y, seed + 617) - 0.5) * 0.2) {
+      if (x >= MAP_W - RING && riverTile(x, y, seed)) {
         water[tileIndex(x, y)] = 1;
       }
     }

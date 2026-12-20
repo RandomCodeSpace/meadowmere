@@ -12,8 +12,14 @@ const TAU = Math.PI * 2;
 
 // ---- Water -------------------------------------------------------------------
 
-const FIELD_W = MAP_W + 1;
-const FIELD_H = MAP_H + 1;
+/**
+ * Tiles past each edge of the map the water may carry on into the scenery
+ * there (see border.ts): the surface and its field cover the map and this
+ * much round it.
+ */
+export const WATER_MARGIN = 60;
+const FIELD_W = MAP_W + 2 * WATER_MARGIN + 1;
+const FIELD_H = MAP_H + 2 * WATER_MARGIN + 1;
 /** Height of the water surface above the ground mesh, in tiles. */
 const WATER_Y = 0.012;
 
@@ -71,7 +77,7 @@ vec3 current(float along, float side) {
 }
 
 void main() {
-  vec2 uvField = (vTile + 0.5) / vec2(${FIELD_W}.0, ${FIELD_H}.0);
+  vec2 uvField = (vTile + ${WATER_MARGIN}.5) / vec2(${FIELD_W}.0, ${FIELD_H}.0);
   vec4 field = texture2D(uField, uvField);
   float cover = field.r;
   // A soft-edged beach reaches a little way past the waterline.
@@ -195,10 +201,10 @@ export interface WaterLight {
 }
 
 const CHUNK_SIZE = 12;
-const CHUNKS_X = MAP_W / CHUNK_SIZE;
-const CHUNKS_Y = MAP_H / CHUNK_SIZE;
+const CHUNKS_X = (FIELD_W - 1) / CHUNK_SIZE;
+const CHUNKS_Y = (FIELD_H - 1) / CHUNK_SIZE;
 const CHUNK_COUNT = CHUNKS_X * CHUNKS_Y;
-const MAX_WATER_TILES = MAP_W * MAP_H;
+const MAX_WATER_TILES = (FIELD_W - 1) * (FIELD_H - 1);
 
 /**
  * The surface of every pond and the river: one mesh over the water tiles, one
@@ -219,7 +225,6 @@ export class Water {
   private screen = new THREE.Vector2(1, 1);
   private uniforms: Record<string, THREE.IUniform>;
   /** The maps the surface was last built for, for incremental dirty-box updates. */
-  private initialized = false;
   private wetMap = new Uint8Array(MAX_WATER_TILES);
   private riverMap = new Uint8Array(MAX_WATER_TILES);
   private postsMap = new Uint8Array(MAX_WATER_TILES);
@@ -229,7 +234,7 @@ export class Water {
   private chunkQuads = new Int32Array(CHUNK_COUNT);
   /** Pre-allocated buffers for the single merged mesh geometry. */
   private posBuffer = new Float32Array(MAX_WATER_TILES * 12);
-  private idxBuffer = new Uint16Array(MAX_WATER_TILES * 6);
+  private idxBuffer = new Uint32Array(MAX_WATER_TILES * 6);
   private posAttr: THREE.BufferAttribute;
   private idxAttr: THREE.BufferAttribute;
   /** Number of 12×12 chunks rebuilt on the last call that changed geometry. */
@@ -285,41 +290,43 @@ export class Water {
    * its bank (jetty/bridge posts, canal crossings, rocks), and `riverPhase`
    * where along its bends the river starts (see riverCentre in src/sim/state.ts).
    */
-  rebuild(water: Uint8Array, river: Uint8Array, posts: Uint8Array, riverPhase: number): void {
-    // Past the map's edge the water carries on as it was at the edge, so the
-    // river flows off the map instead of ending in a beach along the border.
+  rebuild(water: Uint8Array, river: Uint8Array, posts: Uint8Array, riverPhase: number,
+          beyond: (x: number, y: number) => boolean): void {
+    const w = FIELD_W - 1;
+    const h = FIELD_H - 1;
+    const m = WATER_MARGIN;
     const clampTile = (x: number, y: number): number =>
-      tileIndex(Math.min(MAP_W - 1, Math.max(0, x)), Math.min(MAP_H - 1, Math.max(0, y)));
-    const wet = (x: number, y: number): number => water[clampTile(x, y)]!;
+      Math.min(h - 1, Math.max(0, y)) * w + Math.min(w - 1, Math.max(0, x));
+    const wet = (x: number, y: number): number => this.wetMap[clampTile(x, y)]!;
 
-    let minX = MAP_W;
+    // The scenery only changes on village load. Edits to canals still update just nearby chunks.
+    const full = riverPhase !== this.lastRiverPhase;
+    let minX = w;
     let maxX = -1;
-    let minY = MAP_H;
+    let minY = h;
     let maxY = -1;
     let wetChanged = false;
-
-    if (!this.initialized) {
-      this.initialized = true;
-      minX = 0; maxX = MAP_W - 1; minY = 0; maxY = MAP_H - 1;
-      wetChanged = true;
-    } else {
-      for (let i = 0; i < MAX_WATER_TILES; i++) {
-        const wDiff = this.wetMap[i] !== water[i];
-        if (!wDiff && this.riverMap[i] === river[i] && this.postsMap[i] === posts[i]) continue;
+    for (let y = full ? 0 : m; y < (full ? h : m + MAP_H); y++) {
+      for (let x = full ? 0 : m; x < (full ? w : m + MAP_W); x++) {
+        const g = y * w + x;
+        const inside = x >= m && y >= m && x < m + MAP_W && y < m + MAP_H;
+        const t = tileIndex(x - m, y - m);
+        const waterHere = inside ? water[t]! : Number(beyond(x - m, y - m));
+        const flow = inside ? river[t]! : waterHere;
+        const post = inside ? posts[t]! : 0;
+        const wDiff = this.wetMap[g] !== waterHere;
+        if (!full && !wDiff && this.riverMap[g] === flow && this.postsMap[g] === post) continue;
         if (wDiff) wetChanged = true;
-        const x = i % MAP_W;
-        const y = (i / MAP_W) | 0;
+        this.wetMap[g] = waterHere;
+        this.riverMap[g] = flow;
+        this.postsMap[g] = post;
         if (x < minX) minX = x;
         if (x > maxX) maxX = x;
         if (y < minY) minY = y;
         if (y > maxY) maxY = y;
       }
-      if (maxX < 0 && riverPhase === this.lastRiverPhase) return;
     }
-
-    this.wetMap.set(water);
-    this.riverMap.set(river);
-    this.postsMap.set(posts);
+    if (maxX < 0) return;
     this.lastRiverPhase = riverPhase;
     this.flow.x = riverPhase;
 
@@ -337,8 +344,8 @@ export class Water {
           for (let dy = -3; dy < 3; dy++) {
             for (let dx = -3; dx < 3; dx++) wide += wet(i + dx, j + dy);
           }
-          const flowing = river[clampTile(i - 1, j - 1)]! | river[clampTile(i, j - 1)]! | river[clampTile(i - 1, j)]! | river[clampTile(i, j)]!;
-          const stands = posts[clampTile(i - 1, j - 1)]! + posts[clampTile(i, j - 1)]! + posts[clampTile(i - 1, j)]! + posts[clampTile(i, j)]!;
+          const flowing = this.riverMap[clampTile(i - 1, j - 1)]! | this.riverMap[clampTile(i, j - 1)]! | this.riverMap[clampTile(i - 1, j)]! | this.riverMap[clampTile(i, j)]!;
+          const stands = this.postsMap[clampTile(i - 1, j - 1)]! + this.postsMap[clampTile(i, j - 1)]! + this.postsMap[clampTile(i - 1, j)]! + this.postsMap[clampTile(i, j)]!;
           const o = (j * FIELD_W + i) * 4;
           data[o] = Math.round((near / 4) * 255);
           data[o + 1] = Math.round((wide / 36) * 255);
@@ -393,10 +400,10 @@ export class Water {
           this.chunkVerts[ci] = verts;
         }
         const o = q * 12;
-        verts[o] = x; verts[o + 1] = WATER_Y; verts[o + 2] = y;
-        verts[o + 3] = x + 1; verts[o + 4] = WATER_Y; verts[o + 5] = y;
-        verts[o + 6] = x + 1; verts[o + 7] = WATER_Y; verts[o + 8] = y + 1;
-        verts[o + 9] = x; verts[o + 10] = WATER_Y; verts[o + 11] = y + 1;
+        verts[o] = x - WATER_MARGIN; verts[o + 1] = WATER_Y; verts[o + 2] = y - WATER_MARGIN;
+        verts[o + 3] = x - WATER_MARGIN + 1; verts[o + 4] = WATER_Y; verts[o + 5] = y - WATER_MARGIN;
+        verts[o + 6] = x - WATER_MARGIN + 1; verts[o + 7] = WATER_Y; verts[o + 8] = y - WATER_MARGIN + 1;
+        verts[o + 9] = x - WATER_MARGIN; verts[o + 10] = WATER_Y; verts[o + 11] = y - WATER_MARGIN + 1;
         q++;
       }
     }

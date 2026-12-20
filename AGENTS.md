@@ -115,8 +115,17 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   hall apart), keeping the art's shade; the menu tabs, cards and building panel show the same
   colour. A new roofed kind lists its roof colours in `ROOF_COLORS`. Settings can keep the art's
   colours (it reloads). The menu thumbnails keep the art's colours.
-  `view.ts` how far the camera may zoom out and pan: never past the map's edge (with a menu open
-  along the bottom, as much further down the map as the menu hides).
+  `view.ts` how far the camera may zoom out and pan: the middle of the screen anywhere on the map,
+  so every tile, corners included, can be brought to the middle at any zoom (with a menu open
+  along the bottom, half the menu further down, to the middle of what shows above it); zoomed
+  fully out over the middle the screen just fits the map. `border.ts` is the scenery past the
+  edge that fills what the screen can then show (`BORDER` tiles, from `borderReach`): fells and
+  peaks north, river meadows east, deep woods south, farms and the road west, the river carried on
+  north and south (the water surface covers the border too). Not part of the game: a tap there only
+  shows a word on it. Same materials as the valley, muted and hazed with distance in `wild.ts`;
+  ground and still things in one draw per block, trees instanced per chunk, culled exactly against
+  the fixed camera; it uses the art's `border_*` and `far_farm*` models when the pack has them
+  (`borderModelKeys` in `pack.ts`, optional) and a height field otherwise.
   `instances.ts` splits every model's instances into 12×12-tile chunks that three.js leaves out
   when off screen; zoomed far out it draws one mesh per model for the whole map instead, and the
   shadow map always draws whole-map copies on their own layer. `visible.ts` finds the triangles of

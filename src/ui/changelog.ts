@@ -24,6 +24,7 @@ export const CHANGELOG: ChangeEntry[] = [
       '🎣 Water: fishing and a fish book, boats, a water mill, duck eggs, swimming and lantern nights.',
       '🗺️ A bigger world: hills, a river, a forest and a road around the valley, each with its own buildings.',
       '🎨 Roofs are colour-coded by what a building is for, matching the build menu tabs. Settings can turn it off.',
+      '🌄 Pan to the edge of your land to see the countryside beyond it.',
       '☀️ Day and night, weather and wind.',
       '🧱 The build menu has eleven tabs: Homes, Farm, Town, Animals, Storage, Crafts, Garden, Paths, Decor, Water and Wilds. A tab not open yet says what opens it.',
       '🍂 Seasons change what grows best. Check the forecast and look for seasonal hints on seeds.',
