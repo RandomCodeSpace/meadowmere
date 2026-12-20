@@ -6,12 +6,15 @@ import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { GroundCover } from '../src/render/ground';
 import { Detail, ModelPool } from '../src/render/instances';
+import { ModelLibrary } from '../src/render/models';
 import { uploadFirst } from '../src/render/upload';
+import { quarterTurnViews } from '../src/render/visible';
 import { BUILDINGS } from '../src/sim/defs';
 import { findPath } from '../src/sim/path';
 import { serialize } from '../src/sim/save';
-import { regionAt } from '../src/sim/state';
-import { BENCH_SEED, buildBenchmarkVillage } from '../tools/perf/village';
+import { cropStage, produceReady, regionAt } from '../src/sim/state';
+import { merchantHere } from '../src/sim/trade';
+import { BENCH_SEED, buildBenchmarkVillage, shiftVillageTime, weatherTimes } from '../tools/perf/village';
 
 describe('performance budgets on the benchmark village', () => {
   const state = buildBenchmarkVillage(BENCH_SEED);
@@ -125,5 +128,57 @@ describe('performance budgets on the benchmark village', () => {
     } finally {
       state.byId.get = origGet;
     }
+  });
+
+  it('shifts village weather times without altering crop stages, pen readiness or merchant presence', () => {
+    const copy = buildBenchmarkVillage(BENCH_SEED);
+    const times = weatherTimes(BENCH_SEED);
+    const snapshot = () => ({
+      crops: copy.buildings.filter((b) => b.kind === 'field').map((b) => cropStage(copy, b)),
+      pens: copy.buildings.filter((b) => BUILDINGS[b.kind].produce).map((b) => produceReady(copy, b)),
+      merchant: merchantHere(copy),
+    });
+    const baseline = snapshot();
+    for (const t of [times.clearDay, times.night, times.heavyRain, times.clearDay]) {
+      copy.localClock = 0.5;
+      shiftVillageTime(copy, t);
+      expect(copy.time).toBe(t);
+      expect(copy.localClock).toBeNull();
+      expect(snapshot()).toEqual(baseline);
+    }
+  });
+
+  it('bases ModelPool chunking threshold on shadow geometry so background lightening cannot change chunking', () => {
+    const scene = new THREE.Scene();
+    const full = new THREE.BoxGeometry(1, 1, 1).toNonIndexed(); // 12 triangles
+    const light = new THREE.BufferGeometry();
+    light.setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3)); // 1 triangle
+    const pool = new ModelPool(scene, {
+      near: light,
+      far: light,
+      shadow: full,
+      material: new THREE.MeshBasicMaterial(),
+      minChunkTris: 24,
+    });
+    const m = new THREE.Matrix4();
+    pool.add(1, m.makeTranslation(2, 0, 2));
+    pool.add(2, m.makeTranslation(16, 0, 2));
+    // 2 * 12 = 24 >= minChunkTris (would be 2 * 1 < 24 if based on lightened `near`).
+    const screenMeshes = (scene.children as THREE.InstancedMesh[]).filter((c) => c.layers.mask === 1);
+    expect(screenMeshes.length).toBe(3); // whole + 2 chunks
+  });
+
+  it('drains queued background lightening jobs synchronously via finishLightening', () => {
+    const lib = new ModelLibrary();
+    const box = new THREE.BoxGeometry(1, 1, 1).toNonIndexed();
+    const pos = box.getAttribute('position').array as Float32Array;
+    const nor = box.getAttribute('normal').array as Float32Array;
+    const col = new Float32Array(pos.length).fill(0.5);
+    lib.assemble([{ name: 'test_tree', positions: pos, normals: nor, colors: col, lit: null }]);
+    lib.lighten(['test_tree'], quarterTurnViews(), 32, 0.25, 16);
+    expect(lib.lightening).toBe(true);
+    lib.finishLightening();
+    expect(lib.lightening).toBe(false);
+    expect(lib.triangles('test_tree').screen).toBeLessThan(lib.triangles('test_tree').full);
   });
 });

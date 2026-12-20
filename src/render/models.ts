@@ -257,28 +257,37 @@ export class ModelLibrary {
     }
   }
 
+  private advanceJob(): void {
+    const job = this.queue[0]!;
+    if (!job.steps) {
+      const fullPos = this.get(job.key).getAttribute('position').array as Float32Array;
+      if (job.farCell > 0) {
+        const coarse = clusterTriangles(fullPos, job.farCell);
+        job.positions = coarse.positions;
+        job.from = coarse.from;
+      } else {
+        job.positions = fullPos;
+      }
+      job.steps = visibleTriangleSteps(job.positions, job.views, job.res);
+    }
+    const step = job.steps.next();
+    if (!step.done) return;
+    this.queue.shift();
+    finish(job, this.get(job.key), step.value);
+  }
+
   private work = (): void => {
     const until = performance.now() + SLICE_MS;
     while (this.queue.length > 0 && performance.now() < until) {
-      const job = this.queue[0]!;
-      if (!job.steps) {
-        const fullPos = this.get(job.key).getAttribute('position').array as Float32Array;
-        if (job.farCell > 0) {
-          const coarse = clusterTriangles(fullPos, job.farCell);
-          job.positions = coarse.positions;
-          job.from = coarse.from;
-        } else {
-          job.positions = fullPos;
-        }
-        job.steps = visibleTriangleSteps(job.positions, job.views, job.res);
-      }
-      const step = job.steps.next();
-      if (!step.done) continue;
-      this.queue.shift();
-      finish(job, this.get(job.key), step.value);
+      this.advanceJob();
     }
     if (this.queue.length > 0) this.scheduleWork(0);
   };
+
+  /** Runs any remaining background lightening jobs to completion now. Used by deterministic checks. */
+  finishLightening(): void {
+    while (this.queue.length > 0) this.advanceJob();
+  }
 
   /** True while models are still being made lighter. */
   get lightening(): boolean {

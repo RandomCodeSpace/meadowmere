@@ -315,6 +315,27 @@ export function buildBenchmarkVillage(seed = BENCH_SEED): GameState {
   return state;
 }
 
+/**
+ * Moves the village's clock to `targetTime` (clearing `localClock`) while
+ * shifting every crop, production batch and trader timer by the same delta.
+ * Changing weather or time of day then leaves crop stages, pen readiness and
+ * trader presence identical, so render counts isolate the sky and weather.
+ */
+export function shiftVillageTime(state: GameState, targetTime: number): void {
+  const delta = targetTime - state.time;
+  state.time = targetTime;
+  state.localClock = null;
+  if (delta === 0) return;
+  for (const b of state.buildings) {
+    if (b.crop) b.crop.plantedAt += delta;
+    if (b.batchStart > 0) b.batchStart += delta;
+  }
+  if (state.merchant.leavesAt > 0) state.merchant.leavesAt += delta;
+  if (state.merchant.nextAt > 0) state.merchant.nextAt += delta;
+  if (state.caravan.leavesAt > 0) state.caravan.leavesAt += delta;
+  if (state.caravan.nextAt > 0) state.caravan.nextAt += delta;
+}
+
 export function buildBenchmarkSave(seed = BENCH_SEED, now = 1700000000000): {
   save: SaveData;
   summary: { buildings: number; villagers: number; ownedPlots: number; seed: number; times: WeatherTimes };

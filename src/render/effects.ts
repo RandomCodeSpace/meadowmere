@@ -424,6 +424,13 @@ export class Particles {
     return this.alive;
   }
 
+  /** Removes every live particle without allocating. */
+  clear(): void {
+    this.alive = 0;
+    this.colorDirty = false;
+    this.mesh.count = 0;
+  }
+
   /** The wind that carries leaves and smoke, along the map in tiles per second. */
   setWind(x: number, z: number): void {
     this.windX = x;

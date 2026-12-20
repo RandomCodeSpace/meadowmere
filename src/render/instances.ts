@@ -310,7 +310,7 @@ export class ModelPool {
     if (shadow) specs.push({ geometry: shadow, material, shadow: true, box: null });
     this.whole = new InstancePool(parent, specs, !!options.colors);
     this.castsShadow = !!shadow;
-    this.triCount = near.getAttribute('position').count / 3;
+    this.triCount = (shadow ?? near).getAttribute('position').count / 3;
     this.minChunkTris = options.minChunkTris ?? 0;
     this.chunked = this.minChunkTris <= 0 || !!options.chunksOnly || !!options.chunk;
     this.showDetail();

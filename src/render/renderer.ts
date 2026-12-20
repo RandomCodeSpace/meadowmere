@@ -1215,6 +1215,8 @@ export class GameRenderer {
       this.wild.sync(state.owned, this.clock, false);
       this.landStatsDirty = true;
       this.atmosphere.reset();
+      this.boaters.reset();
+      this.waterLights.reset();
       this.lastState = state;
       this.lastRev = -1;
     }
@@ -2429,5 +2431,39 @@ export class GameRenderer {
   /** True while background visibility culling for trees and rocks is still running. */
   get lightening(): boolean {
     return this.models.lightening;
+  }
+
+  /** Runs any remaining background visibility culling and coarse far-model jobs immediately. */
+  finishLightening(): void {
+    this.models.finishLightening();
+  }
+
+  /**
+   * Renders a deterministic steady-state frame at the current camera view and
+   * `state.time`: clears transient effects, snaps weather and water life to the
+   * current moment, settles any shadow-map rebuild on a warmup pass, and then
+   * draws the measured frame with `dt = 0`.
+   */
+  renderSteady(state: GameState, clock = 0): void {
+    this.pops.length = 0;
+    this.wiggles.length = 0;
+    this.endPartMotion();
+    this.particles.clear();
+    this.birds.clear();
+    this.leafDue = 0;
+    this.splashDue = 0;
+    this.dustDue = 0;
+    this.smokeClock = 0;
+    this.smokeRound = 0;
+    this.sailAngle = 0;
+    this.flagPhase = 0;
+    this.wheelAngle = 0;
+    this.atmosphere.reset();
+    this.boaters.reset();
+    this.waterLights.reset();
+    // Pass 1 snaps sky, sun/moon shadow map, detail LOD, water life and lazy layers.
+    this.render(state, 0, clock, 0);
+    // Pass 2 draws the steady-state frame without a shadow-map rebuild.
+    this.render(state, 0, clock, 0);
   }
 }

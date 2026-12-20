@@ -208,11 +208,17 @@ export class Boaters {
   /** How far out each is, from 0 (all in) to 1, easing as the weather turns. */
   private boatsOut = 0;
   private swimOut = 0;
+  private first = true;
   visible = 0;
 
   constructor(scene: THREE.Scene, models: ModelLibrary, material: THREE.Material) {
     this.boats = floatingMesh(scene, models.get('rowing_boat'), material, MAX_BOATS);
     this.swimmers = floatingMesh(scene, models.get('swimmer'), material, MAX_SWIMMERS);
+  }
+
+  /** Snaps boats and swimmers to the current weather on the next update without easing. */
+  reset(): void {
+    this.first = true;
   }
 
   /** Where the boats and swimmers keep to. Called when the map changes. */
@@ -222,8 +228,14 @@ export class Boaters {
   }
 
   update(time: number, dt: number, boating: boolean, swimming: boolean): number {
-    this.boatsOut = Math.max(0, Math.min(1, this.boatsOut + (boating ? dt : -dt) / 3));
-    this.swimOut = Math.max(0, Math.min(1, this.swimOut + (swimming ? dt : -dt) / 3));
+    if (this.first) {
+      this.boatsOut = boating ? 1 : 0;
+      this.swimOut = swimming ? 1 : 0;
+      this.first = false;
+    } else {
+      this.boatsOut = Math.max(0, Math.min(1, this.boatsOut + (boating ? dt : -dt) / 3));
+      this.swimOut = Math.max(0, Math.min(1, this.swimOut + (swimming ? dt : -dt) / 3));
+    }
     const b = this.place(this.boats, this.boatList, BOAT_GAIT, this.boatsOut, time);
     const s = this.place(this.swimmers, this.swimList, SWIM_GAIT, this.swimOut, time);
     this.visible = b + s;
@@ -333,6 +345,7 @@ export class WaterLights {
     uStrength: { value: new THREE.Vector2() },
   };
   private lanternsOut = 0;
+  private first = true;
   visible = 0;
 
   constructor(scene: THREE.Scene, right: THREE.Vector3, up: THREE.Vector3, models: ModelLibrary, surface: THREE.Material) {
@@ -387,9 +400,19 @@ export class WaterLights {
     this.lanterns = lanterns.slice(0, MAX_PATCHES);
   }
 
+  /** Snaps floating lanterns to the current weather on the next update without easing. */
+  reset(): void {
+    this.first = true;
+  }
+
   /** `lights`: how lit the lamps and windows are (0 to 1); `lanternNight`: whether lanterns are out on the water. */
   update(time: number, dt: number, lights: number, lanternNight: boolean): number {
-    this.lanternsOut = Math.max(0, Math.min(1, this.lanternsOut + (lanternNight ? dt : -dt) / 4));
+    if (this.first) {
+      this.lanternsOut = lanternNight ? 1 : 0;
+      this.first = false;
+    } else {
+      this.lanternsOut = Math.max(0, Math.min(1, this.lanternsOut + (lanternNight ? dt : -dt) / 4));
+    }
     const lanterns = this.lanternsOut > 0.001 ? this.lanterns.length * LANTERNS_PER_PATCH : 0;
     const reflections = lights > 0.02 ? this.still.length / 4 : 0;
     this.rafts.count = 0;

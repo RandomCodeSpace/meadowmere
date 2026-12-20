@@ -187,6 +187,7 @@ class Game {
   private hiddenAt = 0;
   /** True while the phone has taken the graphics memory away. */
   private contextLost = false;
+  private paused = false;
   private frozenAt = 0;
 
   private frames: number[] = [];
@@ -472,6 +473,28 @@ class Game {
   /** Runs the village forward at once. Used by automated checks. */
   advance(seconds: number): void {
     for (let t = 0; t < seconds; t += TICK) step(this.state, TICK);
+  }
+
+  /** Pauses or resumes the live simulation and render loop. Used by automated checks. */
+  setPaused(paused: boolean): void {
+    this.paused = paused;
+    if (!paused) {
+      this.lastFrame = performance.now();
+      this.accumulator = 0;
+    }
+  }
+
+  /** Replaces the village from a save without offline catch-up or UI toasts. Used by automated checks. */
+  loadSave(save: SaveData): boolean {
+    const loaded = deserialize(save);
+    if (!loaded) return false;
+    this.state = loaded;
+    this.syncClock();
+    this.stroke = null;
+    this.accumulator = 0;
+    this.select(null);
+    this.closeBubble();
+    return true;
   }
 
   /**
@@ -1425,7 +1448,7 @@ class Game {
   private frame = (now: number): void => {
     requestAnimationFrame(this.frame);
     // Nothing can be drawn until the graphics come back (the page then reloads).
-    if (this.contextLost) return;
+    if (this.contextLost || this.paused) return;
     const raw = now - this.lastFrame;
     this.lastFrame = now;
     const dt = Math.min(0.1, raw / 1000);
