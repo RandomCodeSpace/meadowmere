@@ -3,7 +3,7 @@
 // cancelled via normal removal for half its coin cost (materials spent).
 
 import { expect, type Page } from '@playwright/test';
-import { BUILDINGS, GOOD_INFO, REFUND } from '../../src/sim/defs';
+import { BUILDINGS, REFUND } from '../../src/sim/defs';
 import { xpForLevel } from '../../src/sim/state';
 import {
   findSpot, openGame, pickBuilding, putToolAway, setState, tapMap, test, waitForGame, type GameWindow,
@@ -57,8 +57,9 @@ test('place a workshop with seeded materials, inspect its construction site, and
   // ---- Before seeding materials, the build card and hint explain what is short ----
   const card = await pickBuilding(page, 'workshop');
   await expect(card).toHaveClass(/poor/);
-  await expect(card.locator('.mats')).toContainText(`${GOOD_INFO.wood.emoji}${woodNeed}`);
-  await expect(card.locator('.mats')).toContainText(`${GOOD_INFO.stone.emoji}${stoneNeed}`);
+  await expect(card.locator('.mats')).toHaveText(`${woodNeed} ${stoneNeed}`);
+  await expect(card.locator('.mats .art').nth(0)).toHaveAttribute('aria-label', 'wood');
+  await expect(card.locator('.mats .art').nth(1)).toHaveAttribute('aria-label', 'stone');
   await expect(page.locator('#palette .hint')).toContainText('have 0');
   await expect(page.locator('#palette .hint')).toContainText("Woodcutter's Lodge");
 

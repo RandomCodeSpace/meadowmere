@@ -24,7 +24,7 @@ import {
   type Building, type GameState, landLevel, landPrice,
 } from '../sim/state';
 import { seasonAt } from '../sim/weather';
-import { formatTime, hasMaterials, materialCost, materialSource, type SheetKind, type Tool } from './hud';
+import { setText, formatTime, hasMaterials, materialCost, materialSource, type SheetKind, type Tool } from './hud';
 import { stage, type StageRect } from './stage';
 
 export type GuideStep =
@@ -765,7 +765,7 @@ export class Guide {
       this.spot = null;
       this.searchedAt = 0;
       this.asked = this.asked && !!step;
-      this.tip.textContent = step?.text ?? '';
+      setText(this.tip, step?.text ?? '');
       this.tipWidth = 0;
     }
     this.step = step;

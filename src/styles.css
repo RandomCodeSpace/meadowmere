@@ -129,8 +129,23 @@ html.installed body {
 #stat-food .ico { --x: 33.333%; --y: 66.667%; }
 #stat-goods .ico { --x: 66.667%; --y: 66.667%; clip-path: inset(0 8% 0 0); }
 #stat-pop .ico { --x: 100%; --y: 66.667%; }
-#stat-happy .ico { --y: 100%; }
-#sky .toy { --x: 33.333%; --y: 100%; }
+/* Each tile shares its source rectangle with the matching map marker. */
+.art, #guide .hand::before {
+  display: inline-block;
+  width: 1.24em;
+  height: 1.24em;
+  vertical-align: -0.25em;
+  flex: none;
+  pointer-events: none;
+  background: url('/icons/village.svg') no-repeat;
+  background-size: 1000% 1000%;
+}
+
+#stat-happy .art, #sky .ico .art {
+  width: 100%;
+  height: 100%;
+}
+
 #btn-settings .toy { --x: 100%; --y: 33.333%; display: block; width: 66%; height: 66%; }
 #level::after, #toolbar::after { --x: 66.667%; --y: 100%; }
 #toolbar [data-tool="seed"] .ico { --x: 33.333%; }
@@ -1460,7 +1475,10 @@ html.installed body {
 }
 
 #guide .hand::before {
-  content: '👇';
+  content: '';
+  width: 1em;
+  height: 1em;
+  background-position: 0 100%;
 }
 
 #guide .tip {
@@ -1486,7 +1504,7 @@ html.installed body {
 }
 
 #guide.below .hand::before {
-  content: '👆';
+  rotate: 180deg;
 }
 
 #guide.below .tip {
@@ -1540,7 +1558,7 @@ html.installed body {
 }
 
 #guide.side .hand::before {
-  content: '👈';
+  rotate: 90deg;
 }
 
 #guide.side .tip {
@@ -1558,7 +1576,7 @@ html.installed body {
 }
 
 #guide.side.flip .hand::before {
-  content: '👉';
+  rotate: -90deg;
 }
 
 #guide.side.flip .tip {

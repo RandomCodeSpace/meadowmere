@@ -17,6 +17,7 @@ export const CHANGELOG: ChangeEntry[] = [
     id: '2026-12-21',
     date: '21 December',
     items: [
+      'New hand-drawn symbols mark crops, goods and village needs. Swallows are smaller overhead.',
       'Each good has its own storage. Full wheat stores no longer stop wood, stone or eggs from coming in.',
     ],
   },

@@ -214,7 +214,7 @@ test('raise the town hall era by era, from the list of what each needs to a city
   const panel = page.locator('#panel');
   await expect(panel.locator('h2')).toHaveText(BUILDINGS.townhall.name);
   await expect(panel).toContainText('Hamlet');
-  await expect(panel).toContainText(`Next: ${ERAS[1]!.emoji} Village`);
+  await expect(panel).toContainText('Next: Village');
   const needs = panel.locator('.era-needs li');
   await expect(needs.first()).toContainText(`${ERAS[1]!.needs.population} villagers`);
   await expect(needs.first()).toHaveClass(/todo/);
@@ -231,7 +231,7 @@ test('raise the town hall era by era, from the list of what each needs to a city
     await expect(button).toBeEnabled();
     await expect(button).toContainText(`Become a ${def.name}`);
     await expect(button).toContainText(String(upgradePrice(ERAS[era - 1]!.hall)));
-    await expect(needs.filter({ hasNot: page.locator('i', { hasText: '✅' }) })).toHaveCount(0);
+    await expect(needs.filter({ hasNot: page.locator('i [aria-label="check"]') })).toHaveCount(0);
     if (landscape && era === 1) {
       await button.scrollIntoViewIfNeeded();
       await page.screenshot({ path: shot('hall-ready') });

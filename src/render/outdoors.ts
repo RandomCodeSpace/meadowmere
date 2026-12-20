@@ -393,7 +393,7 @@ export class Birds {
     }
     this.turn.setFromAxisAngle(Y, Math.atan2(f.dx, f.dz));
     const bird = Math.max(0.9, span / 14);
-    this.scale.setScalar(bird);
+    this.scale.setScalar(bird * 0.55);
     for (let i = 0; i < f.size; i++) {
       // A V: the leader in front, the others behind to either side.
       const rank = Math.ceil(i / 2);
