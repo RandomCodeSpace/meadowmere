@@ -572,8 +572,18 @@ export class Hud {
   private panel = $('#panel');
   private palette = $('#palette');
   private tabs = $('#tabs');
+  private cardsWrap = $('#cards-wrap');
   private cards = $('#cards');
+  private cardsPager = $('#cards-pager');
+  private pagerPrev = $('#cards-row [data-page="prev"]') as HTMLButtonElement;
+  private pagerNext = $('#cards-row [data-page="next"]') as HTMLButtonElement;
   private paletteCards: { el: HTMLElement; cost: number; wood: number; stone: number; planks: number }[] = [];
+  private palettePage = 0;
+  private palettePerPage = 0;
+  private palettePageScope = '';
+  private paletteSelectedKey = '';
+  private palettePagerKey = '';
+  private cardsWrapWidth = 0;
   private lastPaletteCoins = -1;
   private lastPaletteWood = -1;
   private lastPaletteStone = -1;
@@ -686,6 +696,39 @@ export class Hud {
       handlers.click();
       hint.classList.toggle('open');
     });
+
+    this.pagerPrev.addEventListener('click', () => {
+      handlers.click();
+      this.setPalettePage(this.palettePage - 1);
+    });
+    this.pagerNext.addEventListener('click', () => {
+      handlers.click();
+      this.setPalettePage(this.palettePage + 1);
+    });
+    this.cardsPager.addEventListener('click', (e) => {
+      const dot = (e.target as Element).closest<HTMLElement>('[data-page-index]');
+      if (!dot) return;
+      handlers.click();
+      this.setPalettePage(Number(dot.dataset.pageIndex));
+    });
+    // The goal guide dispatches this when its target card is on another page.
+    this.cards.addEventListener('reveal-card', (e) => {
+      const card = (e as CustomEvent<Element>).detail;
+      const idx = this.paletteCards.findIndex((c) => c.el === card);
+      if (idx >= 0 && this.palettePerPage > 0) this.setPalettePage(Math.floor(idx / this.palettePerPage));
+    });
+    if (typeof ResizeObserver !== 'undefined') {
+      new ResizeObserver((entries) => {
+        const w = Math.floor(entries[0]?.contentRect.width ?? 0);
+        if (w <= 0 || w === this.cardsWrapWidth) return;
+        this.cardsWrapWidth = w;
+        if (!this.palette.hidden && this.paletteCards.length > 0) {
+          const active = this.cards.querySelector<HTMLElement>('.card.active');
+          this.layoutCardsPage(!!active && !active.hidden);
+          this.reclampHint();
+        }
+      }).observe(this.cardsWrap);
+    }
 
     this.cards.addEventListener('click', (e) => {
       const card = (e.target as Element).closest<HTMLElement>('.card');
@@ -935,14 +978,14 @@ export class Hud {
       setText(label, active ? 'Done' : button.dataset.lbl);
     }
     this.paletteKey = '';
+    this.paletteSelectedKey = '';
     if (this.state) this.refreshPalette(this.state);
   }
 
   /**
    * The tabs of the build menu: an icon over a short name, greyed with what
-   * opens it while a tab has nothing to build yet. Rewritten only when one of
-   * them changes, so the row keeps where it was scrolled; the chosen tab is
-   * always scrolled into sight.
+   * opens it while a tab has nothing to build yet. Every tab fits in one row
+   * with no scrolling.
    */
   private refreshTabs(state: GameState, show: boolean): void {
     const key = show ? `${this.category}|${state.level}|${state.era}|${this.ownedBits}` : '';
@@ -962,7 +1005,6 @@ export class Hud {
         + `${lock ? `<span class="lock" aria-hidden="true">${tabLockBadge(lock)}</span>` : ''}</button>`;
     }
     this.tabs.innerHTML = withIcons(html);
-    this.tabs.querySelector('.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 
   private refreshPalette(state: GameState): void {
@@ -971,7 +1013,7 @@ export class Hud {
     this.markOpen();
     if (tool.type === 'none') return;
 
-    // The stage's size too: how much of a description fits depends on it.
+    // The stage's size too: how many cards fit per page and how much description fits depend on it.
     const key = `${tool.type}|${tool.type === 'build' ? `${this.category}|${tool.kind}|${this.ownedBits}` : tool.type === 'seed' ? tool.crop : ''}|${state.level}|${state.era}|${seasonAt(state)}|${stage.width}x${stage.height}`;
     const rebuilt = key !== this.paletteKey;
     if (rebuilt) {
@@ -993,8 +1035,9 @@ export class Hud {
             ? `<span class="glyph">${def.emoji}</span>`
             : `<img src="${this.baseUrl}thumbs/${kind}.png" alt="" draggable="false">`;
           const family = this.familyCss(familyOf(kind));
-          html += `<button class="card${kind === tool.kind ? ' active' : ''}${locked ? ' locked' : ''}${family ? ' family' : ''}" data-kind="${kind}" data-level="${def.level}" data-cost="${def.cost}"${eraLocked ? ` data-era="${def.era}"` : ''}${family ? ` style="--family:${family}"` : ''}>`
-            + `${picture}${def.name}<span class="cost">🪙 ${def.cost}</span>${matsHtml}${locked ? `<span class="lock">${lock}</span>` : ''}</button>`;
+          const longName = def.name.length > 14 ? ' long' : '';
+          html += `<button class="card${kind === tool.kind ? ' active' : ''}${locked ? ' locked' : ''}${family ? ' family' : ''}${longName}" data-kind="${kind}" data-level="${def.level}" data-cost="${def.cost}"${eraLocked ? ` data-era="${def.era}"` : ''}${family ? ` style="--family:${family}"` : ''}>`
+            + `${picture}<span class="name">${def.name}</span><span class="cost">🪙 ${def.cost}</span>${matsHtml}${locked ? `<span class="lock">${lock}</span>` : ''}</button>`;
         }
       } else if (tool.type === 'seed') {
         const season = seasonAt(state);
@@ -1003,14 +1046,15 @@ export class Hud {
           const locked = state.level < def.level;
           const tag = locked ? null : cropTag(crop, season);
           html += `<button class="card${crop === tool.crop ? ' active' : ''}${locked ? ' locked' : ''}" data-crop="${crop}" data-level="${def.level}" data-cost="${def.cost}"${tag ? ` data-season="${tag.cls}"` : ''}>`
-            + `<img src="${cropThumb(this.baseUrl, crop)}" alt="" draggable="false">${def.name}`
+            + `<img src="${cropThumb(this.baseUrl, crop)}" alt="" draggable="false"><span class="name">${def.name}</span>`
             + `<span class="cost">🪙 ${def.cost} · ${formatTime(def.growTime)}</span>${locked ? `<span class="lock">🔒 Lv ${def.level}</span>` : ''}`
             + `${tag ? `<span class="tag ${tag.cls}">${tag.text}</span>` : ''}</button>`;
         }
       }
       this.cards.innerHTML = withIcons(html);
-      this.cards.hidden = html === '';
-      this.cards.querySelector('.card.active')?.scrollIntoView({ block: 'nearest', inline: 'center' });
+      const hasCards = html !== '';
+      this.cards.hidden = !hasCards;
+      this.cardsWrap.hidden = !hasCards;
       this.paletteCards = [...this.cards.querySelectorAll<HTMLElement>('.card')].map((el) => {
         const def = el.dataset.kind ? BUILDINGS[el.dataset.kind as BuildingKind] : null;
         return {
@@ -1021,6 +1065,14 @@ export class Hud {
           planks: def?.planks ?? 0,
         };
       });
+      const scope = tool.type === 'build' ? `build:${this.category}` : tool.type;
+      const selectedKey = tool.type === 'build' ? `build:${tool.kind}` : tool.type === 'seed' ? `seed:${tool.crop}` : tool.type;
+      const followSelection = scope !== this.palettePageScope || selectedKey !== this.paletteSelectedKey;
+      this.palettePageScope = scope;
+      this.paletteSelectedKey = selectedKey;
+      this.palettePagerKey = '';
+      if (hasCards) this.layoutCardsPage(followSelection);
+      else this.cardsWrap.classList.remove('paged');
       this.lastPaletteCoins = -1;
       this.lastPaletteWood = -1;
       this.lastPaletteStone = -1;
@@ -1085,21 +1137,112 @@ export class Hud {
   }
 
   /**
+   * Fits all cards on one row when they fit; otherwise splits them into
+   * tap-through pages with prev/next arrows and a page indicator, zero scroll.
+   */
+  private layoutCardsPage(followSelection: boolean): void {
+    const total = this.paletteCards.length;
+    if (total === 0) return;
+    const phone = stage.height <= 540;
+    const style = getComputedStyle(this.cardsWrap);
+    const padX = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
+    const measured = this.cardsWrap.clientWidth - padX;
+    const avail = measured > 0 ? measured : (this.cardsWrapWidth > 0 ? this.cardsWrapWidth : (phone ? 380 : 600));
+    const minCardW = phone ? 84 : 90;
+    const gap = phone ? 5 : 8;
+    const arrowsReserve = phone ? 62 : 76;
+    const fitsOneRow = total * minCardW + Math.max(0, total - 1) * gap <= avail;
+    const perPage = fitsOneRow
+      ? total
+      : Math.max(1, Math.floor((avail - arrowsReserve + gap) / (minCardW + gap)));
+    const pageCount = Math.ceil(total / perPage);
+    this.palettePerPage = perPage;
+
+    if (followSelection) {
+      const activeIdx = this.paletteCards.findIndex((c) => c.el.classList.contains('active'));
+      this.palettePage = activeIdx >= 0 ? Math.floor(activeIdx / perPage) : 0;
+    } else if (this.palettePage >= pageCount) {
+      this.palettePage = Math.max(0, pageCount - 1);
+    }
+
+    this.cards.style.setProperty('--cols', String(perPage));
+    this.cardsWrap.classList.toggle('paged', pageCount > 1);
+    this.applyPalettePage(pageCount);
+  }
+
+  private setPalettePage(page: number): void {
+    const total = this.paletteCards.length;
+    if (total === 0 || this.palettePerPage <= 0) return;
+    const pageCount = Math.ceil(total / this.palettePerPage);
+    const clamped = Math.max(0, Math.min(pageCount - 1, page));
+    if (clamped === this.palettePage) return;
+    this.palettePage = clamped;
+    this.applyPalettePage(pageCount);
+  }
+
+  private applyPalettePage(pageCount: number): void {
+    const paged = pageCount > 1;
+    const start = this.palettePage * this.palettePerPage;
+    const end = start + this.palettePerPage;
+    for (let i = 0; i < this.paletteCards.length; i++) {
+      const hide = i < start || i >= end;
+      const el = this.paletteCards[i]!.el;
+      if (el.hidden !== hide) el.hidden = hide;
+    }
+    this.pagerPrev.hidden = !paged;
+    this.pagerNext.hidden = !paged;
+    this.cardsPager.hidden = !paged;
+    if (!paged) {
+      this.palettePagerKey = '';
+      return;
+    }
+    this.pagerPrev.disabled = this.palettePage <= 0;
+    this.pagerNext.disabled = this.palettePage >= pageCount - 1;
+    const pagerKey = `${this.palettePage}/${pageCount}`;
+    if (pagerKey === this.palettePagerKey) return;
+    this.palettePagerKey = pagerKey;
+    let dots = '';
+    for (let i = 0; i < pageCount; i++) {
+      dots += `<button class="pager-dot${i === this.palettePage ? ' active' : ''}" data-page-index="${i}" aria-label="Page ${i + 1} of ${pageCount}" aria-current="${i === this.palettePage ? 'page' : 'false'}"></button>`;
+    }
+    this.cardsPager.innerHTML = `<span class="pager-dots">${dots}</span><span class="pager-count">${this.palettePage + 1}/${pageCount}</span>`;
+  }
+
+  private reclampHint(): void {
+    const hintEl = this.palette.querySelector<HTMLElement>('.hint');
+    if (!hintEl) return;
+    const wasOpen = hintEl.classList.contains('open');
+    hintEl.classList.remove('more', 'open');
+    this.clampHint(hintEl);
+    if (wasOpen && hintEl.classList.contains('more')) hintEl.classList.add('open');
+  }
+
+  /**
    * On a low sheet the description beside the cards has only the cards' height:
    * what does not fit is cut at the last whole line with an ellipsis, and the
    * description is marked to open in full when tapped. Measured only when the
    * menu's contents or the stage's size change, never per frame.
    */
   private clampHint(hint: HTMLElement): void {
-    if (hint.scrollHeight <= hint.clientHeight + 1) return;
     const desc = hint.querySelector<HTMLElement>('.desc');
+    if (desc) desc.style.removeProperty('--lines');
     const how = hint.querySelector<HTMLElement>('b');
     if (!desc || !how) return;
     const style = getComputedStyle(hint);
-    const room = hint.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom) - how.offsetHeight;
+    const padBottom = parseFloat(style.paddingBottom) || 0;
+    const overflows = hint.scrollHeight > hint.clientHeight + 1
+      || desc.offsetTop - hint.offsetTop + desc.offsetHeight > hint.clientHeight - padBottom + 0.5;
+    if (!overflows) return;
+    const room = hint.clientHeight - (parseFloat(style.paddingTop) || 0) - padBottom - how.offsetHeight;
     const line = parseFloat(getComputedStyle(desc).lineHeight) || 14;
-    desc.style.setProperty('--lines', String(Math.max(1, Math.floor(room / line))));
+    let lines = Math.max(1, Math.floor(room / line));
+    desc.style.setProperty('--lines', String(lines));
     hint.classList.add('more');
+    // Inline village artwork icons can make a line slightly taller than plain text.
+    while (lines > 1 && desc.offsetTop - hint.offsetTop + desc.offsetHeight > hint.clientHeight - padBottom + 0.5) {
+      lines--;
+      desc.style.setProperty('--lines', String(lines));
+    }
   }
 
   /** Marks while a menu or a building's details are open along the bottom: on a short screen the goal keeps to one line then. */
@@ -1606,6 +1749,10 @@ export class Hud {
     this.category = 'homes';
     this.lastKind = {};
     this.lastCrop = 'wheat';
+    this.palettePage = 0;
+    this.palettePageScope = '';
+    this.paletteSelectedKey = '';
+    this.palettePagerKey = '';
     this.stressOn = false;
     this.lastCoins = 0;
   }

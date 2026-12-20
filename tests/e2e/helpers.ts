@@ -310,6 +310,21 @@ export async function putToolAway(page: Page): Promise<void> {
   await expect(page.locator('#palette')).toBeHidden();
 }
 
+/** Pages through `#cards` using the pager arrows until `card` is visible. */
+export async function revealPaletteCard(page: Page, card: Locator): Promise<void> {
+  if (await card.isVisible()) return;
+  const next = page.locator('#cards-row [data-page="next"]');
+  const prev = page.locator('#cards-row [data-page="prev"]');
+  for (let i = 0; i < 10 && !(await card.isVisible()); i++) {
+    if (await next.isVisible() && await next.isEnabled()) await next.tap();
+    else break;
+  }
+  for (let i = 0; i < 10 && !(await card.isVisible()); i++) {
+    if (await prev.isVisible() && await prev.isEnabled()) await prev.tap();
+    else break;
+  }
+}
+
 /** Opens the Build menu on `kind`'s tab (its `category`) and picks its card. */
 export async function pickBuilding(page: Page, kind: BuildingKind): Promise<Locator> {
   const build = page.locator('#toolbar [data-tool="build"]');
@@ -319,6 +334,20 @@ export async function pickBuilding(page: Page, kind: BuildingKind): Promise<Loca
   await tab.tap();
   await expect(tab).toHaveClass(/active/);
   const card = page.locator(`#cards .card[data-kind="${kind}"]`);
+  await revealPaletteCard(page, card);
+  await card.tap();
+  await expect(card).toHaveClass(/active/);
+  await expect(card).not.toHaveClass(/locked/);
+  return card;
+}
+
+/** Opens the Plant menu and picks `crop`'s card, paging to it if needed. */
+export async function pickCrop(page: Page, crop: CropKind): Promise<Locator> {
+  const seed = page.locator('#toolbar [data-tool="seed"]');
+  if (!(await seed.getAttribute('class'))?.includes('active')) await seed.tap();
+  await expect(page.locator('#palette')).toBeVisible();
+  const card = page.locator(`#cards .card[data-crop="${crop}"]`);
+  await revealPaletteCard(page, card);
   await card.tap();
   await expect(card).toHaveClass(/active/);
   await expect(card).not.toHaveClass(/locked/);

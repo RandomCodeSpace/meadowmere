@@ -57,7 +57,14 @@
           <section id="panel" hidden></section>
           <section id="palette" hidden>
             <div id="tabs"></div>
-            <div id="cards"></div>
+            <div id="cards-wrap">
+              <div id="cards-row">
+                <button class="pager-btn" data-page="prev" aria-label="Previous page" hidden>‹</button>
+                <div id="cards"></div>
+                <button class="pager-btn" data-page="next" aria-label="Next page" hidden>›</button>
+              </div>
+              <div id="cards-pager" hidden></div>
+            </div>
           </section>
           <nav id="toolbar">
             <button data-tool="build"><span class="ico toy"></span><span class="lbl">Build</span></button>

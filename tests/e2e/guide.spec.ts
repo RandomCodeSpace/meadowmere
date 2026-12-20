@@ -283,6 +283,13 @@ for (const installed of [false, true]) {
     // Animals opens on the coop, its first card: pick another, so the guide points back at the coop.
     await page.locator('#cards [data-kind="haystack"]').tap();
     await ringFits(`Pick the ${BUILDINGS.coop.name}`, '#cards [data-kind="coop"]');
+    // Even if the player pages away to another page of Animals, the guide flips back to keep its target visible.
+    const nextPage = page.locator('#cards-row [data-page="next"]');
+    if (await nextPage.isVisible() && await nextPage.isEnabled()) {
+      await nextPage.tap();
+      await expect(page.locator('#cards [data-kind="coop"]')).toBeHidden();
+      await ringFits(`Pick the ${BUILDINGS.coop.name}`, '#cards [data-kind="coop"]');
+    }
     await page.locator('#toolbar [data-tool="build"]').tap();
 
     // The Plant tool, for the empty field.

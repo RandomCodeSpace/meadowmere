@@ -779,23 +779,17 @@ html.installed body {
   box-shadow: var(--shadow);
 }
 
-/* The tabs of the build menu: an icon over a short name, in one row that
-   scrolls sideways when they do not all fit (src/ui/hud.ts keeps the chosen
-   one in sight). A tab with nothing to build yet is greyed, with what opens
+#palette {
+  width: min(100%, 640px);
+}
+
+/* The tabs of the build menu: an icon over a short name, all fitting in one row
+   with no scrolling. A tab with nothing to build yet is greyed, with what opens
    it in a badge. */
 #tabs {
   display: flex;
-  gap: 4px;
+  gap: 3px;
   padding: 8px 8px 0;
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
-  scrollbar-width: none;
-  touch-action: pan-x;
-  -webkit-overflow-scrolling: touch;
-}
-
-#tabs::-webkit-scrollbar {
-  display: none;
 }
 
 #tabs:empty {
@@ -804,25 +798,31 @@ html.installed body {
 
 #tabs button {
   position: relative;
-  flex: 1 0 auto;
+  flex: 1 1 0;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  min-width: 52px;
   height: 46px;
-  padding: 0 6px;
+  padding: 0 2px;
   border-radius: 12px;
   background: var(--cream-deep);
   font-weight: 800;
-  font-size: 11.5px;
+  font-size: 10.5px;
   line-height: 1.1;
+  letter-spacing: -0.01em;
   white-space: nowrap;
 }
 
 #tabs .ico {
-  font-size: 18px;
+  font-size: 17px;
   line-height: 1.15;
+}
+
+#tabs .lbl {
+  display: block;
+  max-width: 100%;
 }
 
 #tabs button.active {
@@ -845,12 +845,16 @@ html.installed body {
   position: absolute;
   top: 1px;
   right: 1px;
-  padding: 0 4px;
+  padding: 0 3.5px;
   border-radius: 7px;
   background: var(--wood);
   color: #fff;
-  font-size: 8.5px;
-  line-height: 13px;
+  font-size: 8px;
+  line-height: 12px;
+}
+
+#tabs .lock .art {
+  vertical-align: -0.15em;
 }
 
 #tabs button.active .lock {
@@ -858,19 +862,124 @@ html.installed body {
   color: var(--ink);
 }
 
-#cards {
+#cards-wrap {
   display: flex;
-  gap: 8px;
+  flex-direction: column;
+  gap: 6px;
   padding: 8px;
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
-  scrollbar-width: none;
-  touch-action: pan-x;
-  -webkit-overflow-scrolling: touch;
+  min-width: 0;
 }
 
-#cards::-webkit-scrollbar {
+#cards-wrap[hidden] {
   display: none;
+}
+
+#cards-row {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  min-width: 0;
+}
+
+#cards {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: repeat(var(--cols, 5), minmax(0, 108px));
+  gap: 8px;
+}
+
+#cards-wrap.paged #cards {
+  grid-template-columns: repeat(var(--cols, 5), minmax(0, 1fr));
+}
+
+#cards .card {
+  width: auto;
+  min-width: 0;
+}
+
+#cards .card[hidden] {
+  display: none;
+}
+
+#cards .card .name {
+  display: block;
+  max-width: 100%;
+}
+
+.pager-btn {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  border-radius: 12px;
+  background: var(--cream-deep);
+  border: 2px solid #d9c89f;
+  color: var(--ink);
+  font-size: 22px;
+  font-weight: 900;
+  line-height: 1;
+  transition: transform 0.08s, opacity 0.12s;
+}
+
+.pager-btn:not([disabled]):active {
+  transform: scale(0.94);
+  background: #e8d6ab;
+}
+
+.pager-btn[disabled] {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.pager-btn[hidden] {
+  display: none;
+}
+
+#cards-pager {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 16px;
+}
+
+#cards-pager[hidden] {
+  display: none;
+}
+
+.pager-dots {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.pager-dot {
+  position: relative;
+  width: 6px;
+  height: 6px;
+  border-radius: 4px;
+  background: #cbb88d;
+  transition: width 0.15s, background 0.15s;
+}
+
+.pager-dot::before {
+  content: '';
+  position: absolute;
+  inset: -6px -3px;
+}
+
+.pager-dot.active {
+  width: 16px;
+  background: var(--wood);
+}
+
+.pager-count {
+  font-size: 10.5px;
+  font-weight: 900;
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
 }
 
 .card {
@@ -2003,48 +2112,71 @@ a.link {
     text-align: right;
   }
 
-  #palette,
+  #palette {
+    width: min(100%, 640px);
+    border-radius: 18px;
+  }
+
   #panel {
     width: min(100%, 600px);
     border-radius: 18px;
   }
 
-  /* The build menu: tabs along the top, the cards in one row that scrolls
-     sideways, and what the chosen one does beside them. */
+  /* The build menu: all tabs along the top, the cards in one paged row with
+     arrows when needed, and what the chosen one does beside them. */
   #palette:not([hidden]) {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 188px;
+    grid-template-columns: minmax(0, 1fr) clamp(152px, 26cqw, 174px);
   }
 
   #tabs {
     grid-column: 1 / -1;
-    gap: 3px;
-    padding: 6px 6px 0;
+    gap: 2px;
+    padding: 4px 6px 0;
   }
 
-  /* As low as the one-line tabs were: the icon small over the name. */
+  /* Every build category fits in one row with no scrolling: compact icon over name. */
   #tabs button {
-    min-width: 46px;
-    height: 34px;
-    padding: 0 5px;
-    border-radius: 10px;
-    font-size: 9.5px;
+    min-width: 0;
+    height: 32px;
+    padding: 0 1px;
+    border-radius: 9px;
+    font-size: 9px;
     line-height: 1.05;
+    letter-spacing: -0.02em;
   }
 
   #tabs .ico {
-    font-size: 14px;
+    font-size: 13.5px;
+    line-height: 1.1;
   }
 
   #tabs .lock {
-    font-size: 7.5px;
-    line-height: 11px;
-    padding: 0 3px;
+    font-size: 7px;
+    line-height: 10px;
+    padding: 0 2.5px;
+  }
+
+  #cards-wrap {
+    gap: 2px;
+    padding: 4px 6px;
+  }
+
+  #cards-wrap.paged {
+    padding: 4px 6px 3px;
+  }
+
+  #cards-row {
+    gap: 4px;
   }
 
   #cards {
-    gap: 6px;
-    padding: 6px;
+    grid-template-columns: repeat(var(--cols, 4), minmax(0, 96px));
+    gap: 5px;
+  }
+
+  #cards-wrap.paged #cards {
+    grid-template-columns: repeat(var(--cols, 4), minmax(0, 1fr));
   }
 
   #cards[hidden] {
@@ -2111,6 +2243,87 @@ a.link {
     font-size: 9.5px;
   }
 
+  /* Compact, uniform palette cards leaving room for the page indicator without growing the sheet. */
+  #cards .card {
+    width: auto;
+    padding: 2px 2px 3px;
+    border-radius: 11px;
+    font-size: 10px;
+    line-height: 1.15;
+    letter-spacing: -0.015em;
+  }
+
+  #cards .card.long .name {
+    font-size: 8.4px;
+    letter-spacing: -0.035em;
+  }
+
+  #cards .card img,
+  #cards .card .glyph {
+    width: 38px;
+    height: 38px;
+  }
+
+  #cards .card .glyph {
+    font-size: 25px;
+  }
+
+  #cards .card .cost {
+    top: 26px;
+    padding: 0 4px;
+    border-radius: 7px;
+    font-size: 9.5px;
+    line-height: 14px;
+  }
+
+  #cards .card .mats {
+    top: 13px;
+    padding: 0 4px;
+    border-radius: 6px;
+    font-size: 9px;
+    line-height: 13px;
+  }
+
+  #cards .card .lock {
+    padding: 0 4px;
+    font-size: 9px;
+    line-height: 13px;
+  }
+
+  #cards .card .tag {
+    padding: 0 4px;
+    font-size: 9px;
+    line-height: 13px;
+  }
+
+  .pager-btn {
+    width: 27px;
+    border-radius: 10px;
+    font-size: 19px;
+  }
+
+  #cards-pager {
+    height: 12px;
+    gap: 5px;
+  }
+
+  .pager-dots {
+    gap: 4px;
+  }
+
+  .pager-dot {
+    width: 5px;
+    height: 5px;
+  }
+
+  .pager-dot.active {
+    width: 13px;
+  }
+
+  .pager-count {
+    font-size: 9.5px;
+  }
+
   /* What the chosen one does, beside the cards and as high as they are (it
      never makes the sheet taller: size containment). Centred when it fits;
      when it does not, src/ui/hud.ts cuts the description at the last whole
@@ -2120,9 +2333,9 @@ a.link {
     flex-direction: column;
     contain: size;
     overflow: hidden;
-    padding: 6px 10px 6px 4px;
-    font-size: 11.5px;
-    line-height: 1.25;
+    padding: 5px 9px 5px 3px;
+    font-size: 11px;
+    line-height: 1.24;
     text-align: left;
   }
 
@@ -2135,7 +2348,7 @@ a.link {
   }
 
   .hint b {
-    font-size: 12px;
+    font-size: 11.5px;
   }
 
   .hint.more {
@@ -2156,18 +2369,16 @@ a.link {
     z-index: 3;
     inset: 0;
     contain: none;
-    padding: 10px 40px 10px 14px;
+    padding: 8px 36px 8px 12px;
     border-radius: 16px;
     background: rgb(255, 246, 226);
-    font-size: 13px;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    touch-action: pan-y;
-    scrollbar-width: none;
+    font-size: 12px;
+    line-height: 1.24;
+    overflow: hidden;
   }
 
   .hint.open b {
-    font-size: 13.5px;
+    font-size: 12.5px;
   }
 
   .hint.open .desc {
@@ -2179,15 +2390,15 @@ a.link {
   .hint.open::after {
     content: '✕';
     position: absolute;
-    top: 8px;
-    right: 12px;
+    top: 6px;
+    right: 11px;
     color: var(--ink);
-    font-size: 15px;
+    font-size: 14px;
     font-weight: 900;
   }
 
   /* Clearing has no cards: the hint takes the whole sheet. */
-  #cards[hidden] + .hint {
+  #cards-wrap[hidden] + .hint {
     grid-column: 1 / -1;
     contain: none;
     padding: 8px 12px;
@@ -2374,7 +2585,6 @@ a.link {
     width: var(--vvh, 100%);
   }
 
-
 }
 
 /* A caravan's big order, at the top of the order board. */
@@ -2444,13 +2654,19 @@ a.link {
 
 @container stage (max-height: 540px) {
   #tabs .swatch {
-    left: 8px;
-    right: 8px;
+    left: 6px;
+    right: 6px;
     height: 3px;
   }
 
   .card.family::before {
     height: 4px;
+  }
+
+  #cards .card.family::before {
+    left: 10px;
+    right: 10px;
+    height: 3px;
   }
 }
 

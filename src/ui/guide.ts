@@ -821,6 +821,11 @@ export class Guide {
         }
       }
       if (target) {
+        if ((step.kind === 'tab' || step.kind === 'card' || step.kind === 'seed') && this.paletteEl?.querySelector('.hint.open')) {
+          target = null;
+        }
+      }
+      if (target) {
         const dynamicTarget = step.kind === 'tab' || step.kind === 'card' || step.kind === 'seed' || step.kind === 'panel' || step.kind === 'sheet';
         // Where the button is now, not where it was when the step began: the
         // phone's safe areas can arrive after the first layout (an installed
@@ -1096,6 +1101,10 @@ export class Guide {
   private keepCardInView(card: Element): void {
     const list = card.parentElement;
     if (!list) return;
+    if ((card as HTMLElement).hidden && list.id === 'cards') {
+      list.dispatchEvent(new CustomEvent('reveal-card', { detail: card }));
+      return;
+    }
     const r = card.getBoundingClientRect();
     const box = list.getBoundingClientRect();
     if (r.left < box.left || r.right > box.right || r.top < box.top || r.bottom > box.bottom) {
