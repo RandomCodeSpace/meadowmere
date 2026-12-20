@@ -10,7 +10,7 @@ import { deserialize, serialize } from '../src/sim/save';
 import { recompute, step } from '../src/sim/sim';
 import {
   TOWNHALL_X, TOWNHALL_Y, emptyState, insertBuilding, landError, newGame, placeBuilding, placementError, plotBordersOwned,
-  plotRegion, refreshCapacity, townHall, upgradeBuilding, upgradeError, type GameState,
+  plotRegion, refreshCapacity, tileIndex, townHall, upgradeBuilding, upgradeError, type GameState,
 } from '../src/sim/state';
 import { modelsFor } from '../src/sim/variants';
 
@@ -220,7 +220,16 @@ describe('the eras', () => {
       insertBuilding(state, 'townhall', TOWNHALL_X, TOWNHALL_Y);
       recompute(state);
       expect(quest.progress(state)[0], quest.id).toBe(0);
-      insertBuilding(state, quest.building, 60, 60);
+      if (quest.building === 'canal') {
+        const tx = TOWNHALL_X + 3;
+        const ty = TOWNHALL_Y;
+        state.water[tileIndex(tx - 1, ty)] = 1;
+        state.canals.set(tileIndex(tx, ty), { phase: 'filled', progress: 8, worker: 0 });
+        state.water[tileIndex(tx, ty)] = 1;
+        state.waterRev++;
+      } else {
+        insertBuilding(state, quest.building, 60, 60);
+      }
       recompute(state);
       const [after, target] = quest.progress(state);
       expect(after, quest.id).toBe(target);

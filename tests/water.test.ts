@@ -7,7 +7,7 @@ import { QUESTS, checkQuests } from '../src/sim/quests';
 import { deserialize, serialize } from '../src/sim/save';
 import { fastForward, stepEconomy } from '../src/sim/sim';
 import {
-  TOWNHALL_X, TOWNHALL_Y, collectProduce, inBounds, insertBuilding, newGame, placementError, produceReady,
+  TOWNHALL_X, TOWNHALL_Y, collectProduce, emptyState, inBounds, insertBuilding, newGame, placementError, produceReady,
   produceWaiting, refreshCapacity, tileIndex, townHall, type Building, type GameState,
 } from '../src/sim/state';
 import {
@@ -72,11 +72,16 @@ function firstFish(state: GameState, pond: boolean): Fish {
 }
 
 describe('water bodies', () => {
-  it('finds the three ponds and the river, and knows which is the river', () => {
+  it('finds the ponds and the river, and knows which is the river', () => {
+    const oldState = emptyState(SEED, 1);
+    const oldBodies = waterBodies(oldState.water);
+    expect(oldBodies.filter((b) => b.river)).toHaveLength(1);
+    expect(oldBodies.filter((b) => !b.river)).toHaveLength(3);
+
     const state = village();
-    const bodies = waterBodies(state.water);
+    const bodies = waterBodies(state.water, state.waterRev);
     expect(bodies.filter((b) => b.river)).toHaveLength(1);
-    expect(bodies.filter((b) => !b.river)).toHaveLength(3);
+    expect(bodies.filter((b) => !b.river).length).toBeGreaterThanOrEqual(5);
     let tiles = 0;
     for (const b of bodies) {
       tiles += b.tiles.length;
@@ -84,8 +89,8 @@ describe('water bodies', () => {
       for (const t of b.tiles) expect(state.water[t]).toBe(1);
     }
     expect(tiles).toBe(state.water.reduce((a, v) => a + v, 0));
-    // Worked out once per map.
-    expect(waterBodies(state.water)).toBe(bodies);
+    // Worked out once per water revision.
+    expect(waterBodies(state.water, state.waterRev)).toBe(bodies);
   });
 });
 

@@ -138,7 +138,7 @@ describe('inspect helpers', () => {
     const young = cropInfo(state, field)!;
     expect(young.ready).toBe(false);
     expect(young.name).toBe(CROPS.wheat.name);
-    expect(young.timeLeft).toBeCloseTo(CROPS.wheat.growTime, 4);
+    expect(young.timeLeft).toBeCloseTo(CROPS.wheat.growTime / young.growthRate, 4);
 
     state.time += CROPS.wheat.growTime;
     const ripe = cropInfo(state, field)!;

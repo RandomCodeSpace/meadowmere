@@ -1,7 +1,7 @@
 // A short chain of goals that teaches the game and gives the player direction.
 
 import { BUILDINGS, ERAS, PLOT_COUNT, REGION_INFO, isKind, type BuildingKind, type Region } from './defs';
-import { addXp, onWildLand, plotRect, plotsBought, plotsOwned, regionAt, type GameState } from './state';
+import { addXp, filledCanalCount, onWildLand, plotRect, plotsBought, plotsOwned, regionAt, type GameState } from './state';
 import { fishKindsCaught } from './water';
 
 export interface Quest {
@@ -91,6 +91,7 @@ export const QUESTS: Quest[] = [
   { id: 'orders10', text: 'Fill 10 orders', reward: 250, progress: (s) => [Math.min(s.stats.filled, 10), 10] },
   { id: 'upgrade', text: 'Upgrade a cottage', reward: 250, progress: (s) => [Math.min(s.stats.upgraded, 1), 1] },
   eraGoal('village', 1, 400),
+  { id: 'canal', building: 'canal', text: 'Dig a canal from the pond to your fields', reward: 160, progress: (s) => [Math.min(filledCanalCount(s), 1), 1] },
   { id: 'pop24', text: 'Grow to 24 villagers', reward: 350, progress: (s) => [Math.min(s.population, 24), 24] },
   { id: 'windmill', building: 'windmill', text: 'Build a windmill', reward: 300, progress: (s) => [count(s, 'windmill'), 1] },
   { id: 'duckhouse', building: 'duck_house', text: 'Build a duck house by the water', reward: 200, progress: (s) => [count(s, 'duck_house'), 1] },

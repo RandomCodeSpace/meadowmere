@@ -2,9 +2,13 @@
 // and come back. They make the village feel alive; the economy does not depend
 // on where they are standing.
 
-import { BUILDINGS, MAP_H, MAP_W, NIGHT_OUTING_CHANCE, TUNIC_COLORS, type BuildingKind } from './defs';
+import { BUILDINGS, CANAL_DIG_SECONDS, CANAL_MAX_WORKERS, MAP_H, MAP_W, NIGHT_OUTING_CHANCE, TUNIC_COLORS, type BuildingKind } from './defs';
 import { findPath, isRoad, isWalkable, type Rect } from './path';
-import { centreOf, random, tileIndex, type Building, type Citizen, type GameState } from './state';
+import {
+  addXp, centreOf, floodCanals, hasAdjacentWater, inBounds, random, tileIndex,
+  type Building, type Citizen, type GameState,
+} from './state';
+import { isChild } from './variants';
 import { isNight, timeOfDay } from './weather';
 
 const SPEED_GRASS = 1.1;
@@ -57,10 +61,21 @@ export function spawnCitizen(state: GameState, home: Building): Citizen {
   return c;
 }
 
+/** Releases any planned canal tile assigned to `c`. */
+function releaseDig(state: GameState, c: Citizen): void {
+  if (c.digTile === undefined) return;
+  const canal = state.canals.get(c.digTile);
+  if (canal && canal.worker === c.id) canal.worker = 0;
+  c.digTile = undefined;
+}
+
 /** Removes one villager living in `homeId`. */
 export function removeCitizenOf(state: GameState, homeId: number): void {
   const i = state.citizens.findIndex((c) => c.home === homeId);
-  if (i >= 0) state.citizens.splice(i, 1);
+  if (i >= 0) {
+    releaseDig(state, state.citizens[i]!);
+    state.citizens.splice(i, 1);
+  }
 }
 
 export function stressWalkerCount(state: GameState): number {
@@ -92,6 +107,7 @@ export function setStressWalkers(state: GameState, count: number): void {
 }
 
 function sendHome(state: GameState, c: Citizen): void {
+  releaseDig(state, c);
   const home = state.byId.get(c.home);
   if (home) {
     const centre = centreOf(home);
@@ -227,6 +243,20 @@ function advance(state: GameState, c: Citizen, dt: number): Progress {
 }
 
 function reroute(state: GameState, c: Citizen): void {
+  if (c.digTile !== undefined) {
+    const canal = state.canals.get(c.digTile);
+    if (canal && canal.phase === 'planned' && budget > 0) {
+      budget--;
+      const tx = c.digTile % MAP_W;
+      const ty = (c.digTile / MAP_W) | 0;
+      const path = findPath(state, Math.floor(c.x), Math.floor(c.y), { x: tx, y: ty, w: 1, h: 1 });
+      if (path) {
+        setPath(c, path, 'going');
+        return;
+      }
+    }
+    releaseDig(state, c);
+  }
   const target = state.byId.get(c.state === 'returning' ? c.home : c.dest);
   if (target && budget > 0) {
     budget--;
@@ -257,8 +287,159 @@ export function greetCitizen(state: GameState, id: number): Citizen | null {
   return c;
 }
 
+/** Points a villager standing next to tile index `tile` towards its middle. */
+function faceTile(c: Citizen, tile: number): void {
+  const tx = (tile % MAP_W) + 0.5;
+  const ty = ((tile / MAP_W) | 0) + 0.5;
+  const dx = tx - c.x;
+  const dy = ty - c.y;
+  const len = Math.hypot(dx, dy);
+  if (len > 1e-6) {
+    c.dirX = dx / len;
+    c.dirY = dy / len;
+  }
+}
+
+/** Priority for which planned canal tile to dig first: touching water, then touching dug ditch, then lowest index. */
+function digPriority(state: GameState, i: number): number {
+  const x = i % MAP_W;
+  const y = (i / MAP_W) | 0;
+  if (hasAdjacentWater(state, x, y)) return 0;
+  const dirs: [number, number][] = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+  for (const [dx, dy] of dirs) {
+    const nx = x + dx;
+    const ny = y + dy;
+    if (inBounds(nx, ny) && state.canals.get(tileIndex(nx, ny))?.phase === 'dug') return 1;
+  }
+  return 2;
+}
+
+/** Finishes digging a planned canal tile, awarding XP and flooding connected ditches. */
+function finishDig(state: GameState, i: number): void {
+  const canal = state.canals.get(i);
+  if (!canal || canal.phase !== 'planned') return;
+  canal.phase = 'dug';
+  canal.progress = CANAL_DIG_SECONDS;
+  canal.worker = 0;
+  addXp(state, BUILDINGS.canal.xp);
+  state.rev++;
+  state.waterRev++;
+  floodCanals(state);
+}
+
+/** Assigns free adult villagers to unassigned planned canal tiles. */
+function assignDiggers(state: GameState): void {
+  if (state.canals.size === 0 || budget <= 0) return;
+  // Clear stale worker ids (e.g. after loading a save) and count active diggers.
+  let active = 0;
+  const planned: number[] = [];
+  for (const [i, canal] of state.canals) {
+    if (canal.phase !== 'planned') {
+      canal.worker = 0;
+      continue;
+    }
+    if (canal.worker) {
+      const w = state.citizens.find((c) => c.id === canal.worker);
+      if (w && w.digTile === i) {
+        active++;
+        continue;
+      }
+      canal.worker = 0;
+    }
+    planned.push(i);
+  }
+  if (planned.length === 0 || active >= CANAL_MAX_WORKERS) return;
+  planned.sort((a, b) => digPriority(state, a) - digPriority(state, b) || a - b);
+
+  for (const tile of planned) {
+    if (active >= CANAL_MAX_WORKERS || budget <= 0) break;
+    const tx = tile % MAP_W;
+    const ty = (tile / MAP_W) | 0;
+    const canal = state.canals.get(tile)!;
+    // Prefer a free adult already out visiting, then one at home.
+    let worker: Citizen | null = null;
+    for (const c of state.citizens) {
+      if (c.home === 0 || isChild(c) || c.digTile !== undefined || (c.greetTimer ?? 0) > 0) continue;
+      if (c.state === 'visiting') {
+        worker = c;
+        break;
+      }
+      if (c.state === 'home' && !worker) worker = c;
+    }
+    if (!worker) break;
+    let sx: number;
+    let sy: number;
+    if (worker.state === 'home') {
+      const home = state.byId.get(worker.home);
+      const door = home ? doorTile(state, home) : -1;
+      if (door < 0) continue;
+      sx = door % MAP_W;
+      sy = (door / MAP_W) | 0;
+    } else {
+      sx = Math.floor(worker.x);
+      sy = Math.floor(worker.y);
+    }
+    budget--;
+    const path = findPath(state, sx, sy, { x: tx, y: ty, w: 1, h: 1 });
+    if (!path) continue;
+    worker.x = worker.px = sx + 0.5;
+    worker.y = worker.py = sy + 0.5;
+    worker.digTile = tile;
+    canal.worker = worker.id;
+    active++;
+    if (path.length === 0) {
+      worker.state = 'digging';
+      worker.walking = false;
+      worker.hidden = false;
+      worker.path = [];
+      worker.pi = 0;
+      faceTile(worker, tile);
+    } else {
+      setPath(worker, path, 'going');
+    }
+  }
+}
+
+/**
+ * Offline catch-up for planned canals: fastForward does not step citizens, so
+ * free adult villagers dig planned tiles (nearest to water first) and flood
+ * connected ditches over time.
+ */
+export function digCanalsOffline(state: GameState, dt: number): void {
+  if (state.canals.size === 0 || dt <= 0) return;
+  let workers = 0;
+  for (const c of state.citizens) {
+    if (c.home !== 0 && !isChild(c)) workers++;
+  }
+  workers = Math.min(workers, CANAL_MAX_WORKERS);
+  if (workers === 0) return;
+
+  const planned: number[] = [];
+  for (const [i, canal] of state.canals) {
+    if (canal.phase === 'planned') planned.push(i);
+  }
+  if (planned.length === 0) return;
+  planned.sort((a, b) => digPriority(state, a) - digPriority(state, b) || a - b);
+
+  let remaining = workers * dt;
+  for (const tile of planned) {
+    if (remaining <= 0) break;
+    const canal = state.canals.get(tile);
+    if (!canal || canal.phase !== 'planned') continue;
+    const need = CANAL_DIG_SECONDS - canal.progress;
+    if (remaining >= need) {
+      remaining -= need;
+      finishDig(state, tile);
+    } else {
+      canal.progress += remaining;
+      remaining = 0;
+    }
+  }
+}
+
 export function stepCitizens(state: GameState, dt: number): void {
   budget = PATHS_PER_STEP;
+  assignDiggers(state);
   // After dark most villagers who come home stay in until morning; the few
   // still out finish their visit and walk home as usual.
   const night = isNight(timeOfDay(state));
@@ -295,8 +476,36 @@ export function stepCitizens(state: GameState, dt: number): void {
           else headHome(state, c);
         }
         break;
+      case 'digging': {
+        const tile = c.digTile;
+        const canal = tile !== undefined ? state.canals.get(tile) : undefined;
+        if (tile === undefined || !canal || canal.phase !== 'planned' || canal.worker !== c.id) {
+          releaseDig(state, c);
+          c.state = 'visiting';
+          c.timer = 0.5;
+          break;
+        }
+        c.walking = false;
+        faceTile(c, tile);
+        canal.progress += dt;
+        if (canal.progress >= CANAL_DIG_SECONDS) {
+          c.digTile = undefined;
+          finishDig(state, tile);
+          c.state = 'visiting';
+          c.timer = 0.2;
+        }
+        break;
+      }
       case 'going':
       case 'returning': {
+        if (c.digTile !== undefined) {
+          const canal = state.canals.get(c.digTile);
+          if (!canal || canal.phase !== 'planned' || canal.worker !== c.id) {
+            releaseDig(state, c);
+            headHome(state, c);
+            break;
+          }
+        }
         const progress = advance(state, c, dt);
         if (progress === 'blocked') {
           reroute(state, c);
@@ -304,6 +513,9 @@ export function stepCitizens(state: GameState, dt: number): void {
           c.walking = false;
           if (c.state === 'returning') {
             sendHome(state, c);
+          } else if (c.digTile !== undefined) {
+            c.state = 'digging';
+            faceTile(c, c.digTile);
           } else {
             c.state = 'visiting';
             c.timer = walker ? 0.5 + random(state) * 3 : 2 + random(state) * 5;
