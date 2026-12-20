@@ -8,14 +8,17 @@ import { Controls, type Point } from './input/controls';
 import { ModelLibrary } from './render/models';
 import { GameRenderer } from './render/renderer';
 import { greetCitizen, setStressWalkers } from './sim/citizens';
-import { BASE_KIND, BUILDINGS, CROPS, GOOD_INFO, REGION_INFO, TICK, isKind, type BuildingKind, type CropKind, type GoodKind } from './sim/defs';
+import {
+  BASE_KIND, BUILDINGS, CROPS, FISH, FISH_REACH, GOOD_INFO, REGION_INFO, TICK, isKind, type BuildingKind, type CropKind, type GoodKind,
+} from './sim/defs';
+import { catchError, catchFish, collectBatch, fishNear } from './sim/water';
 import {
   animalInfo, cropInfo, decorInfo, isClearableNature, isDecorOrPath, natureInfo, petInfo, pondLine, villagerInfo,
 } from './sim/inspect';
 import { decodeBackup, deserialize, encodeBackup, serialize, type SaveData } from './sim/save';
 import { fastForward, step, type AwaySummary } from './sim/sim';
 import {
-  TOWNHALL_X, TOWNHALL_Y, buildingAt, centreOf, collectProduce, cropStage, harvestCrop, newGame, placeBuilding,
+  TOWNHALL_X, TOWNHALL_Y, buildingAt, centreOf, cropStage, harvestCrop, newGame, placeBuilding,
   placementError, plantCrop, plantError, produceReady, removeBuilding, sellGoods, townHall, upgradeBuilding, buyPlot,
   inBounds, landError, landPrice, onWildLand, plotOfTile, plotRect, regionAt, tileIndex, tileOwned,
   type Building, type GameState, type PlaceError,
@@ -816,7 +819,7 @@ class Game {
   /** Collects a pen's finished batch: eggs, wool or milk. */
   private collect(b: Building | null, run = 0): boolean {
     const food = this.state.food;
-    const result = b ? collectProduce(this.state, b.id) : null;
+    const result = b ? collectBatch(this.state, b.id) : null;
     if (!b || !result) return false;
     const c = centreOf(b);
     this.reactBuilding(b, 'bounce');
@@ -826,6 +829,40 @@ class Game {
     for (let i = 0; i < count; i++) this.renderer.pokeAnimal(b.id, i);
     this.float(c.x, c.y, 1.1, this.gained(food, BUILDINGS[result.kind].produce!.good, result.goods, result.coins));
     this.audio.play('harvest', { pitch: 1 + Math.min(run, 10) * 0.06 });
+    // The fishers bring a fish home for the fish book.
+    if (result.fish && result.first) this.hud.toast(`📖 New in the fish book: ${FISH[result.fish].emoji} ${FISH[result.fish].name}, landed by the fishers`, 'good');
+    return true;
+  }
+
+  /**
+   * A tap on a fish's shadow: caught, when somewhere to fish from is near;
+   * otherwise it darts off and the player is told what fishing needs.
+   */
+  private fish(gx: number, gy: number): boolean {
+    const fish = fishNear(this.state, gx, gy, 0.95);
+    if (!fish) return false;
+    this.select(null);
+    this.closeBubble();
+    const x = fish.x + 0.5;
+    const y = fish.y + 0.5;
+    if (catchError(this.state, fish.place) === 'reach') {
+      this.renderer.rippleBurst(x, y, true);
+      this.audio.play('splash');
+      this.hud.toast(`🎣 Fish from a jetty, a bridge, a fishing dock or a boathouse within ${FISH_REACH} tiles of the fish.`, 'info');
+      return true;
+    }
+    const food = this.state.food;
+    const result = catchFish(this.state, fish.place);
+    if (!result) return false;
+    const def = FISH[result.kind];
+    this.renderer.fishCatch(x, y, !!def.rare);
+    this.audio.play('splash');
+    this.audio.play('harvest', { pitch: def.rare ? 1.4 : 1.15 });
+    const parts = [`${def.emoji} ${def.name}`];
+    const gain = this.gained(food, 'fish', result.goods, result.coins);
+    if (gain) parts.push(gain);
+    this.float(x, y, 0.8, parts.join('  '));
+    if (result.first) this.hud.toast(`📖 New in the fish book: ${def.emoji} ${def.name}${def.rare ? ' (rare!)' : ''}`, 'good');
     return true;
   }
 
@@ -1109,6 +1146,9 @@ class Game {
       }
     }
 
+    // A fish's shadow under the finger: try to catch it.
+    if (this.tool.type === 'none' && this.fish(p.gx, p.gy)) return;
+
     if (this.tool.type === 'none' && merchantHere(this.state) && this.renderer.onCart(gx, gy)) {
       this.closeBubble();
       this.select(null);
@@ -1257,6 +1297,10 @@ class Game {
           } else {
             this.hud.toast('🐫 The caravan has moved on', 'info');
           }
+          break;
+        case 'lanterns':
+          this.hud.toast('🏮 Lantern night! The villagers float lanterns on the water.', 'good');
+          this.audio.play('movein', { volume: 0.6 });
           break;
         case 'movein':
         case 'leave': {

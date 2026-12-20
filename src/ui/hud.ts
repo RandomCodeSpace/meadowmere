@@ -12,7 +12,7 @@ import type { BackupResult, BackupSummary, SaveData } from '../sim/save';
 import type { Cloud, Earlier } from '../cloud/sync';
 import type { AwaySummary } from '../sim/sim';
 import {
-  cropProgress, cropStage, goodsStored, produceProgress, produceReady, refundOf, townHall, upgradeError, upgradePrice,
+  cropProgress, cropStage, goodsStored, produceProgress, produceReady, produceWaiting, refundOf, townHall, upgradeError, upgradePrice,
   xpForLevel, landError, landLevel, landPrice, plotsOwned, plotRect, regionAt,
   type Building, type GameState, type GoodCount, type Needs,
 } from '../sim/state';
@@ -20,6 +20,8 @@ import { buyError, canFill, caravanHere, merchantHere, merchantOffer } from '../
 import { stage } from './stage';
 import { weatherHappiness } from '../sim/sim';
 import { dayPhase, forecast, spellAt, spellWind, sunUp, timeOfDay, weatherAt } from '../sim/weather';
+import { fishKindsCaught, waterBonus } from '../sim/water';
+import { FISH, FISH_ORDER } from '../sim/defs';
 
 export type Tool =
   | { type: 'none' }
@@ -256,7 +258,7 @@ function hallButton(state: GameState): string {
   return `<div class="sheet-actions"><button class="btn plain small" data-act="show-hall">${label}</button></div>`;
 }
 
-export type SheetKind = 'settings' | 'cloud' | 'happiness' | 'storehouse' | 'orders' | 'merchant' | 'other';
+export type SheetKind = 'settings' | 'cloud' | 'happiness' | 'storehouse' | 'orders' | 'merchant' | 'fishbook' | 'other';
 
 /** One line for a build card: what the animals or workers make, how often, and what it pays. */
 function produceLine(p: ProduceDef): string {
@@ -510,6 +512,7 @@ export class Hud {
     // Rewritten only when a number changed, so the close button is not replaced under a finger.
     if (this.openSheetKind === 'happiness') setHtml(this.sheetCard, this.happinessHtml(state));
     else if (this.openSheetKind === 'storehouse') setHtml(this.sheetCard, this.storehouseHtml(state));
+    else if (this.openSheetKind === 'fishbook') setHtml(this.sheetCard, this.fishBookHtml(state));
     else if (this.openSheetKind === 'orders') this.refreshOrders(state);
     else if (this.openSheetKind === 'merchant') this.refreshMerchant(state);
   }
@@ -666,7 +669,8 @@ export class Hud {
     const armed = this.removeArmed > performance.now();
     const upgrade = def.upgradeTo ? upgradeError(state, b) ?? 'ok' : '';
     const ready = produceReady(state, b);
-    const key = `${b.id}|${b.kind}|${b.crop?.kind ?? ''}|${stage === 3 ? 'ripe' : stage ? 'growing' : ''}|${state.level}|${armed}|${state.harvestBonus}|${upgrade}|${ready}`;
+    const waiting = produceWaiting(state, b);
+    const key = `${b.id}|${b.kind}|${b.crop?.kind ?? ''}|${stage === 3 ? 'ripe' : stage ? 'growing' : ''}|${state.level}|${armed}|${state.harvestBonus}|${upgrade}|${ready}|${waiting}`;
 
     if (key !== this.panelKey) {
       this.panelKey = key;
@@ -705,6 +709,9 @@ export class Hud {
         if (ready) {
           body += `<p>${p.emoji} ${p.name} ready to collect.</p>`;
           actions = `<button class="btn" data-act="collect">Collect ${payLine(p)}</button>`;
+        } else if (waiting && p.input) {
+          const input = GOOD_INFO[p.input.good];
+          body += `<p>${p.emoji} Waiting for ${p.input.count} ${input.emoji} ${input.name.toLowerCase()} in the storehouse (${state.goods[p.input.good]} there now).</p>`;
         } else {
           body += `<p>${p.emoji} ${p.name} on the way. <span data-dyn="left"></span></p><div class="bar green" style="margin-bottom:10px"><i data-dyn="growth"></i></div>`;
         }
@@ -754,7 +761,7 @@ export class Hud {
       }
       const worst = worstNeed(b.needs);
       setText(dyn('tip')!, worst ? `Needs ${NEED_INFO[worst].name.toLowerCase()}: ${NEED_INFO[worst].hint}` : '');
-    } else if (def.produce && !ready) {
+    } else if (def.produce && !ready && !waiting) {
       const progress = produceProgress(state, b);
       dyn('growth')!.style.width = `${Math.round(progress * 100)}%`;
       setText(dyn('left')!, `${formatTime(def.produce.seconds * (1 - progress))} left`);
@@ -1107,7 +1114,47 @@ export class Hud {
       + `<div class="needs">${rows}</div>`
       + (worst ? `<p><b>Best next step:</b> ${NEED_INFO[worst].hint}</p>` : '<p>Everyone has what they need.</p>')
       + (weatherHappiness(state) > 0 ? `<p>☀️ The sunshine is lifting everyone's mood a little (+${SUNNY_HAPPINESS}).</p>` : '')
+      + this.waterLines(state)
       + `<p>Villagers move into homes above ${MOVE_IN_HAPPINESS}% and start leaving below ${LEAVE_HAPPINESS}%. Happier villagers pay more in taxes; hungry ones pay none, and nobody moves into a hungry village.</p>`;
+  }
+
+  /** What life on the water is adding to the homes' mood right now, if anything. */
+  private waterLines(state: GameState): string {
+    const bonus = waterBonus(state);
+    const lines: string[] = [];
+    if (bonus.lanterns > 0) lines.push(`🏮 Lanterns float on the water tonight (+${bonus.lanterns} for every home).`);
+    let swim = 0;
+    let boat = 0;
+    for (const b of state.buildings) {
+      if (!BUILDINGS[b.kind].housing) continue;
+      if (bonus.swim > 0 && bonus.homes.swim.has(b.id)) swim++;
+      if (bonus.boat > 0 && bonus.homes.boat.has(b.id)) boat++;
+    }
+    if (swim > 0) lines.push(`🏊 A warm day for a swim off the jetty (+${bonus.swim} for ${swim} home${swim === 1 ? '' : 's'}).`);
+    if (boat > 0) lines.push(`🚣 The boats are out (+${bonus.boat} for ${boat} home${boat === 1 ? '' : 's'}).`);
+    return lines.map((l) => `<p>${l}</p>`).join('');
+  }
+
+  // ---- The fish book ----------------------------------------------------------------
+
+  private fishBookHtml(state: GameState): string {
+    const book = state.waterside.book;
+    const rows = FISH_ORDER.map((kind) => {
+      const def = FISH[kind];
+      const n = book[kind] ?? 0;
+      return n > 0
+        ? `<div class="row fish-row"><span>${def.emoji} ${def.name}${def.rare ? ' <small class="rare">rare</small>' : ''} <b class="count">×${n}</b><small>${def.note}</small></span></div>`
+        : `<div class="row fish-row unknown"><span>❔ ???<small>${def.note}</small></span></div>`;
+    }).join('');
+    return `<button class="close" data-act="close" aria-label="Close">✕</button>`
+      + `<h2>📖 Fish book ${fishKindsCaught(state)}/${FISH_ORDER.length}</h2>`
+      + `<p>Tap a fish's shadow in the water to catch it, from within reach of a jetty, a bridge, a fishing dock or a boathouse. Different fish bite in ponds and the river, by day and night, in sun and rain.</p>`
+      + rows
+      + `<div class="sheet-actions"><button class="btn plain" data-act="show-storehouse">📦 Storehouse</button></div>`;
+  }
+
+  showFishBook(): void {
+    if (this.state) this.openSheet(this.fishBookHtml(this.state), 'fishbook');
   }
 
   showHappiness(): void {
@@ -1129,6 +1176,7 @@ export class Hud {
       + `<p>Harvests and animals fill it. Whatever does not fit is sold at these prices. Orders at the town hall pay more${state.goodsCapacity > BASE_GOODS_STORAGE ? '' : `; each barn holds ${BUILDINGS.barn.goodsStorage} more`}.</p>`
       + (rows || '<p class="empty-note">Empty. Harvest a field or collect from your animals.</p>')
       + `<div class="sheet-actions"><button class="btn plain" data-act="show-orders">📋 Order board</button>`
+      + `<button class="btn plain" data-act="show-fishbook">📖 Fish book ${fishKindsCaught(state)}/${FISH_ORDER.length}</button>`
       + (merchantHere(state) ? `<button class="btn plain" data-act="show-merchant">🧳 Merchant</button>` : '')
       + `</div>`;
   }
@@ -1409,6 +1457,9 @@ export class Hud {
         return;
       case 'show-merchant':
         this.showMerchant();
+        return;
+      case 'show-fishbook':
+        this.showFishBook();
         return;
       case 'show-storehouse':
         this.showStorehouse();

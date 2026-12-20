@@ -1253,8 +1253,19 @@ a.link {
   font-weight: 900;
 }
 
-.good-row .count {
+.good-row .count,
+.fish-row .count {
   margin-left: 2px;
+}
+
+.fish-row.unknown {
+  opacity: 0.55;
+}
+
+.fish-row .rare {
+  display: inline;
+  color: #b07a00;
+  font-weight: 800;
 }
 
 .good-actions {

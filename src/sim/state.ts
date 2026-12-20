@@ -286,9 +286,11 @@ export function ringDepth(x: number, y: number): number {
  * two tiles, so it never floods land a village moved from a smaller map had.
  */
 export function riverCentre(y: number, seed: number): number {
-  const phase = hash2(seed, 7, 613) * Math.PI * 2;
+  const phase = riverPhase(seed);
   return MAP_W - RING + 6 + 1.6 * Math.sin(y / 7.5 + phase) + 0.7 * Math.sin(y / 3.1 + phase * 2);
 }
+/** Where along its bends the river starts, for a seed (see `riverCentre`). */
+export const riverPhase = (seed: number): number => hash2(seed, 7, 613) * Math.PI * 2;
 /** Half the river's width, in tiles. */
 const RIVER_HALF = 1.45;
 

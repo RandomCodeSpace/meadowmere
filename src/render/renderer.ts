@@ -10,14 +10,16 @@ import {
   isKind, type BuildingKind, type CropKind, type GoodKind, type NeedKind, type Trade, PLOT_COUNT,
 } from '../sim/defs';
 import {
-  cropStage, hash2, inBounds, landLevel, landPrice, plotBordersOwned, plotRect, plotsBought, produceReady, tileIndex,
-  type Building, type Citizen, type GameState,
+  cropStage, hash2, inBounds, landLevel, landPrice, onWildLand, plotBordersOwned, plotRect, plotsBought, produceReady,
+  regionAt, riverPhase, tileIndex, type Building, type Citizen, type GameState,
 } from '../sim/state';
 import { animalModel, petOf, citizenBody, citizenHead, homeTrades, isChild, modelFor, wearsJobHead } from '../sim/variants';
 import { WAGON_H, WAGON_W, anyOrderFillable, caravanHere, cartSpot, merchantHere, onWagon } from '../sim/trade';
 import { Herd, type WalkerPose } from './animals';
 import { boundaryLook } from './boundaries';
 import { Hearts, MAX_PARTICLES, Particles, Ripples, Water } from './effects';
+import { Boaters, FishShadows, WaterLights, waterPatches, windowsByWater } from './waterlife';
+import { boatingWeather, lanternNight, swimmingWeather } from '../sim/water';
 import { Critters, POND_Y, petYards, pondDecor, type Spot } from './life';
 import { GroundCover, cornerIndex, grassColors } from './ground';
 import { Detail, ModelPool, SHADOW_LAYER } from './instances';
@@ -607,6 +609,16 @@ export class GameRenderer {
 
   private crowd: Crowd;
   private water: Water;
+  /** Every tile of water as the picture shows it: the ponds, the river and dug fish ponds. */
+  private wet = new Uint8Array(MAP_W * MAP_H);
+  /** What the water surface was last built for (fish ponds, posts and rocks in it). */
+  private waterKey = -1;
+  private fishShadows: FishShadows;
+  private boaters: Boaters;
+  private waterLights: WaterLights;
+  /** How far the water mill's wheel has turned. */
+  private wheelAngle = 0;
+  visibleWaterLife = 0;
   private ground: GroundCover;
   private grass: Float32Array | null = null;
   private particles: Particles;
@@ -721,6 +733,8 @@ export class GameRenderer {
     this.herd = new Herd(this.scene, models, this.material);
     this.critters = new Critters(this.scene, models, this.material);
     this.water = new Water(this.scene, this.wild, this.atmosphere.unlit);
+    this.fishShadows = new FishShadows(this.scene);
+    this.boaters = new Boaters(this.scene, models, this.material);
     this.ground = new GroundCover(this.scene, this.grassSway);
     // Lighten the trees and rocks in the background; they look the same before and after.
     models.lighten([...LIGHTENED, ...LIGHTENED_STAND_INS], quarterTurnViews(SWAY_LEAN, POP_SQUASH), VISIBILITY_RES, FAR_CELL, FAR_RES);
@@ -733,6 +747,7 @@ export class GameRenderer {
     this.ripples = new Ripples(this.scene);
     this.rain = new Rain(this.scene, RIGHT);
     this.lampGlows = new LampGlows(this.scene, RIGHT, UP);
+    this.waterLights = new WaterLights(this.scene, RIGHT, UP);
     this.fireflies = new Fireflies(this.scene, RIGHT, UP);
     this.birds = new Birds(this.scene);
     for (const kind of Object.keys(CROP_COLORS) as CropKind[]) {
@@ -790,6 +805,7 @@ export class GameRenderer {
     this.pixelRatio = Math.min(window.devicePixelRatio || 1, this.quality.maxPixelRatio);
     this.renderer.setPixelRatio(this.pixelRatio);
     this.renderer.setSize(this.width, this.height, false);
+    this.water.setScreen(this.width * this.pixelRatio, this.height * this.pixelRatio);
     this.applyView();
   }
 
@@ -896,7 +912,8 @@ export class GameRenderer {
         const id = state.grid[t]!;
         const kind = id ? state.byId.get(id)?.kind : undefined;
         const o = t * 12;
-        if (!state.water[t] && kind !== 'road') {
+        const wet = state.water[t] || kind === 'fish_pond';
+        if (!wet && kind !== 'road') {
           // Grass takes its colour corner by corner, so it blends from tile to
           // tile. A whisper of checkerboard keeps the tiles countable.
           const shade = (x + y) % 2 ? 1.012 : 0.988;
@@ -908,7 +925,7 @@ export class GameRenderer {
           }
           continue;
         }
-        if (state.water[t]) color.copy(bed);
+        if (wet) color.copy(bed);
         else color.copy((x + y) % 2 ? road : roadDark).multiplyScalar(0.96 + hash2(x, y, state.seed + 5) * 0.08);
         for (let k = 0; k < 4; k++) {
           colors[o + k * 3] = color.r;
@@ -1119,6 +1136,7 @@ export class GameRenderer {
       this.signKey = NaN;
       this.pops.length = 0;
       this.wiggles.length = 0;
+      this.waterKey = -1;
       this.grass = grassColors(state.seed);
       // A village was loaded: its land shows as it is, without a fade, under its own sky.
       this.wild.sync(state.owned, this.clock, false);
@@ -1157,7 +1175,7 @@ export class GameRenderer {
       const def = BUILDINGS[b.kind];
       // Ids are never reused, so these sums change whenever something is laid or lifted,
       // and stay the same when a building is only improved in place.
-      if (def.flat) paths += b.id;
+      if (def.flat || b.kind === 'fish_pond') paths += b.id;
       occupied += b.id;
       if (b.kind === 'field') this.fields.push(b);
       if (def.housing) this.homes.push(b);
@@ -1199,18 +1217,8 @@ export class GameRenderer {
       if (pop) this.pops.push({ building: b, crop: false, start: this.clock });
     }
 
-    if (waterChanged) {
-      // Let the river run into the slip. The two tiles under the boat stay land for placement.
-      const water = state.water.slice();
-      for (const b of state.buildings) {
-        if (b.kind !== 'fishing_dock') continue;
-        const turn = this.drawn.get(b.id)!.turns;
-        const start = tileIndex(b.x + (turn === 1 ? 1 : 0), b.y + (turn === 0 ? 1 : 0));
-        water[start] = water[start + (turn % 2 ? MAP_W : 1)] = 1;
-      }
-      this.water.rebuild(water);
-    }
-
+    if (waterChanged) this.waterKey = -1;
+    this.syncWater(state);
     // The ground only looks different when the paths on it change.
     if (loading || paths !== this.lastPaths) {
       this.lastPaths = paths;
@@ -1227,6 +1235,78 @@ export class GameRenderer {
       this.syncLife(state);
     }
     this.shadowsDirty = true;
+  }
+
+  /**
+   * The water surface, built again when what stands in the water changes: a
+   * fish pond dug, a jetty or bridge laid (their posts make foam), a rock on
+   * the bank cleared.
+   */
+  private syncWater(state: GameState): void {
+    let key = 0;
+    for (const b of state.buildings) {
+      const def = BUILDINGS[b.kind];
+      if (b.kind === 'fish_pond' || def.onWater) key += b.id;
+      else if ((b.kind === 'rock' || b.kind === 'outcrop') && this.byWater(state, b)) key += b.id;
+    }
+    if (key === this.waterKey) return;
+    this.waterKey = key;
+    const wet = this.wet;
+    wet.set(state.water);
+    const river = new Uint8Array(MAP_W * MAP_H);
+    const posts = new Uint8Array(MAP_W * MAP_H);
+    for (let y = 0; y < MAP_H; y++) {
+      for (let x = 0; x < MAP_W; x++) if (state.water[tileIndex(x, y)] && regionAt(x, y) === 'river') river[tileIndex(x, y)] = 1;
+    }
+    for (const b of state.buildings) {
+      const def = BUILDINGS[b.kind];
+      const dug = b.kind === 'fish_pond';
+      const stands = !!def.onWater || ((b.kind === 'rock' || b.kind === 'outcrop') && this.byWater(state, b));
+      if (!dug && !stands) continue;
+      for (let dy = 0; dy < def.h; dy++) {
+        for (let dx = 0; dx < def.w; dx++) {
+          const t = tileIndex(b.x + dx, b.y + dy);
+          if (dug) wet[t] = 1;
+          else posts[t] = 1;
+        }
+      }
+    }
+    // Let the river run into each fishing dock's slip. The two tiles under the boat stay land for placement.
+    for (const b of state.buildings) {
+      if (b.kind !== 'fishing_dock') continue;
+      const turn = this.drawn.get(b.id)?.turns ?? 0;
+      const start = tileIndex(b.x + (turn === 1 ? 1 : 0), b.y + (turn === 0 ? 1 : 0));
+      wet[start] = wet[start + (turn % 2 ? MAP_W : 1)] = 1;
+      river[start] = river[start + (turn % 2 ? MAP_W : 1)] = 1;
+    }
+    this.water.rebuild(wet, river, posts, riverPhase(state.seed));
+  }
+
+  /** True when water touches a building's side. */
+  private byWater(state: GameState, b: Building): boolean {
+    const def = BUILDINGS[b.kind];
+    for (let y = b.y - 1; y <= b.y + def.h; y++) {
+      for (let x = b.x - 1; x <= b.x + def.w; x++) if (inBounds(x, y) && state.water[tileIndex(x, y)]) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Who is out on the water, laid out again when something is built or
+   * cleared: boats by each boathouse, swimmers off each jetty, the patches
+   * lanterns float on, and the lights mirrored in the water.
+   */
+  private layoutWaterLife(state: GameState): void {
+    const boathouses: Building[] = [];
+    const jetties: Building[] = [];
+    for (const b of state.buildings) {
+      const leisure = BUILDINGS[b.kind].leisure;
+      if (!leisure || onWildLand(state, b)) continue;
+      (leisure === 'boat' ? boathouses : jetties).push(b);
+    }
+    const wet = this.wet;
+    this.boaters.set(waterPatches(state, wet, boathouses, 5, 2), waterPatches(state, wet, jetties, 3, 3, 4));
+    this.waterLights.set(this.glowSpots, windowsByWater(state, wet), wet, waterPatches(state, wet, [...jetties, ...boathouses], 5, 1, 8));
   }
 
   /**
@@ -1817,6 +1897,13 @@ export class GameRenderer {
     }
   }
 
+  /** A fish caught: a splash and rings where it was, and a flash of sparkles for a rare one. */
+  fishCatch(x: number, y: number, rare: boolean): void {
+    this.rippleBurst(x, y, true);
+    this.ripples.spawn(x, y, 1.2, 2.4, 0.32);
+    this.sparkleBurst(x, y, 0.2, rare ? 14 : 5);
+  }
+
   /** Twinkling sparkles above a tapped decoration or path. */
   sparkleBurst(x: number, y: number, height = 0.45, count = 6): void {
     for (let i = 0; i < count; i++) {
@@ -1992,6 +2079,7 @@ export class GameRenderer {
       }
     }
     this.lampGlows.set(spots);
+    this.layoutWaterLife(state);
   }
 
   /** True when a point on the map is within `margin` tiles of what is on screen (roughly). */
@@ -2029,7 +2117,11 @@ export class GameRenderer {
     this.particles.setWind(windX, windZ);
     const fx = this.effects;
     const rain = fx ? sky.rain : 0;
-    this.water.update(time, rain);
+    this.water.update(time, rain, atmo.waterLight);
+    // Boats out on a fair day, swimmers on a warm one, lanterns on a lantern night.
+    this.visibleWaterLife = this.boaters.update(time, dt, boatingWeather(state), swimmingWeather(state))
+      + this.waterLights.update(time, dt, atmo.lights * (0.3 + 0.7 * atmo.night), lanternNight(state));
+    this.wheelAngle = (this.wheelAngle + dt * 1.2) % (Math.PI * 2000);
     this.rain.update(rain, windX, windZ, this.view.x, this.view.z, this.view.span, time, atmo.unlit);
     this.layoutGlows(state);
     this.lampGlows.update(atmo.lights * (0.3 + 0.7 * atmo.night), time);
@@ -2123,7 +2215,7 @@ export class GameRenderer {
     this.updateWeather(state, time, dt);
     if (this.detail === Detail.Chunks) {
       const gust = this.sky.wind;
-      for (const pool of this.animated) pool.animate(this.sailAngle, this.flagPhase, gust);
+      for (const pool of this.animated) pool.animate(this.sailAngle, this.flagPhase, gust, this.wheelAngle);
     }
     const walker = this.updatePartMotion();
     // Land just bought: the picture is redrawn once, then its darkness fades.
@@ -2133,6 +2225,7 @@ export class GameRenderer {
     this.particles.update(dt);
     this.hearts.update(dt);
     this.ripples.update(dt);
+    this.visibleWaterLife += this.fishShadows.update(state, time, true);
     this.visibleCitizens = this.crowd.update(state.citizens, this.trades, alpha, time, dt);
     this.visibleAnimals = this.herd.update(this.pens, time, walker);
     this.visibleCritters = this.critters.update(time, walker);

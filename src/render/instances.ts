@@ -237,16 +237,19 @@ export class ModelPool {
    * Compose from the current parent each frame, including any placement bounce.
    * The wind drives them: `sail` is how far the sails have turned (radians),
    * `flutter` the phase flags and banners flap at, `gust` how hard (0 to 1).
+   * A water wheel (`__wheel`) turns with the river instead: `wheel` radians.
    */
-  animate(sail: number, flutter: number, gust: number): void {
+  animate(sail: number, flutter: number, gust: number, wheel = 0): void {
     for (const { part, pool } of this.parts) {
-      const sails = part.key.endsWith('__sails');
+      const wheels = part.key.endsWith('__wheel');
+      const sails = wheels || part.key.endsWith('__sails');
+      const turned = wheels ? wheel : sail;
       const bees = part.key.endsWith('__bees');
       const boat = part.key.endsWith('__boat');
       const amplitude = (part.key.includes('__banner') ? 0.07 : 0.21) * (0.45 + 0.9 * gust);
       for (let i = 0; i < this.count; i++) {
         const id = this.whole.read(i, partMatrix);
-        const angle = sails ? sail + id : bees ? flutter + id :
+        const angle = sails ? turned + id : bees ? flutter + id :
           boat ? 0.058 * Math.sin(flutter * 0.6 + id) : Math.sin(flutter + id) * amplitude;
         partMatrix.multiply(part.rest).multiply(rotation.makeRotationAxis(part.axis, angle));
         if (boat) partMatrix.elements[13] += 0.021 * Math.cos(flutter * 0.6 + id);

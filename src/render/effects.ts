@@ -25,8 +25,11 @@ void main() {
 }`;
 
 // The pond's outline comes from a tiny texture holding, for every tile corner,
-// how much of its surroundings is water. Sampling it smoothly rounds off the
-// square tiles; the same value gives the shore foam and the darker middle.
+// how much of its surroundings is water (r), how far from the shore (g), whether
+// it is the flowing river (b), and how much of it stands in the water: posts of
+// jetties and bridges, rocks on the bank (a). Sampling it smoothly rounds off the
+// square tiles; the same values give the shore foam, the darker middle, the
+// current and the wakes.
 const WATER_FRAGMENT = /* glsl */ `
 ${WildLand.glsl}
 uniform sampler2D uField;
@@ -37,6 +40,12 @@ uniform vec3 uFoam;
 uniform vec3 uSand;
 uniform vec3 uLight;
 uniform vec2 uRain;
+uniform vec4 uFlow;      // the river's bend phase, the current's clock, its cross-fade, how dark it is (0 day, 1 night)
+uniform vec3 uSkyTint;   // the sky the water mirrors
+uniform vec4 uSun;       // towards the sun or moon (xyz), strength of its glints (w)
+uniform vec3 uSunColor;
+uniform vec4 uSheen;     // dullness (rain), path strength, path centre across the screen, sparkle
+uniform vec2 uScreen;    // drawing-buffer size in pixels
 varying vec2 vTile;
 
 // Rain on the pond: rings spreading from where drops land, one possible drop per
@@ -51,20 +60,33 @@ float rainRings(vec2 p, float time, float salt) {
   return (1.0 - t) * smoothstep(0.05, 0.0, abs(d - t * 0.42));
 }
 
+// Ripples of the current at one moment of its clock: streaks drawn out along
+// the flow, and their slope across it for the glints.
+vec3 current(float along, float side) {
+  float wob = sin(along * 0.9 + side * 2.3) * 0.6;
+  float a = sin(side * 6.5 + wob + sin(along * 1.7) * 0.9);
+  float b = sin(along * 2.6 - side * 1.3 + wob);
+  float streak = smoothstep(0.55, 1.0, a) * (0.45 + 0.55 * b);
+  return vec3(streak, cos(side * 6.5 + wob) * 0.5, cos(along * 2.6 - side * 1.3) * 0.35);
+}
+
 void main() {
-  vec4 field = texture2D(uField, (vTile + 0.5) / vec2(${FIELD_W}.0, ${FIELD_H}.0));
+  vec2 uvField = (vTile + 0.5) / vec2(${FIELD_W}.0, ${FIELD_H}.0);
+  vec4 field = texture2D(uField, uvField);
   float cover = field.r;
   // A soft-edged beach reaches a little way past the waterline.
   float beach = smoothstep(0.13, 0.27, cover);
   if (beach < 0.004) discard;
   float inside = smoothstep(0.455, 0.515, cover);
   float depth = smoothstep(0.35, 0.9, field.g);
-  vec3 color = mix(uShallow, uDeep, depth);
+  float river = field.b;
+  // Deeper still in the river's channel.
+  vec3 color = mix(uShallow, uDeep, clamp(depth * (1.0 + 0.25 * river), 0.0, 1.0));
 
   // Slow swell: two crossing waves that brighten and darken broad patches.
   vec2 p = vTile;
   float swell = sin(p.x * 0.9 + p.y * 0.5 + uPhase.x) * sin(p.y * 1.1 - p.x * 0.4 + uPhase.y);
-  color *= 1.0 + swell * 0.05;
+  color *= 1.0 + swell * 0.05 * (1.0 - river);
 
   // Glints: thin wavy bright lines, broken into short drifting dashes.
   float lineA = sin(p.y * 4.6 + sin(p.x * 1.7 + uPhase.z) * 1.1 + uPhase.x * 2.0);
@@ -73,29 +95,109 @@ void main() {
   float dashB = sin(p.y * 1.6 - p.x * 0.5 + uPhase.x * 3.0);
   float glint = smoothstep(0.955, 0.995, lineA) * smoothstep(0.1, 0.7, dashA)
     + smoothstep(0.965, 0.998, lineB) * smoothstep(0.2, 0.8, dashB) * 0.7;
-  color = mix(color, uFoam, glint * (0.35 + 0.4 * depth));
+  // The surface's tilt, for what it mirrors: from the same waves.
+  vec2 tilt = vec2(cos(p.y * 4.6 + uPhase.x * 2.0) * 0.12 + swell * 0.05, cos(p.x * 3.8 - p.y * 2.2 - uPhase.y) * 0.1);
 
-  // Foam: a bright rim on the shore, and a band that laps in and out.
+  // The river runs down the map, bending as its channel bends, faster in the
+  // middle than by the banks. Two copies of the ripples, half a beat apart,
+  // fade into each other so the current never jumps.
+  float wake = 0.0;
+  if (river > 0.01) {
+    float y = p.y;
+    float slope = 0.2133 * cos(y / 7.5 + uFlow.x) + 0.2258 * cos(y / 3.1 + uFlow.x * 2.0);
+    vec2 dir = normalize(vec2(slope, 1.0));
+    vec2 across = vec2(dir.y, -dir.x);
+    float speed = mix(0.3, 1.0, depth);
+    float along = dot(p, dir);
+    float side = dot(p, across);
+    vec3 c0 = current(along - uFlow.y * speed, side);
+    vec3 c1 = current(along - uFlow.z * speed + 1.7, side + 0.37);
+    float w = abs(1.0 - 2.0 * fract(uFlow.y * 0.25));
+    vec3 c = mix(c0, c1, w);
+    color = mix(color, uFoam, c.x * 0.3 * river * (0.4 + 0.6 * depth));
+    tilt = mix(tilt, vec2(c.y * dir.y - c.z * dir.x, c.y * -dir.x + c.z * dir.y) * 0.5, river);
+    glint *= 1.0 - 0.6 * river;
+    glint += smoothstep(0.82, 1.0, c.x) * 0.55 * river;
+    // Wakes trail downstream of posts and rocks in the current.
+    float up = texture2D(uField, uvField - dir * vec2(0.55 / ${FIELD_W}.0, 0.55 / ${FIELD_H}.0) * 1.0).a;
+    float up2 = texture2D(uField, uvField - dir * vec2(1.3 / ${FIELD_W}.0, 1.3 / ${FIELD_H}.0)).a;
+    wake = max(up, up2 * 0.7) * river * (0.55 + 0.45 * sin(along * 9.0 - uFlow.y * 6.0 + side * 3.0));
+  }
+  color = mix(color, uFoam, glint * (0.35 + 0.4 * depth) * (1.0 - uSheen.x * 0.7) * (1.0 - 0.6 * uFlow.w));
+
+  // Foam: a bright rim on the shore, and a band that laps in and out; on the
+  // river, broken lines of it drawn along the banks by the current.
   float shore = 1.0 - smoothstep(0.5, 0.74, cover);
   float lap = 0.5 + 0.5 * sin(uPhase.w + p.x * 0.8 + p.y * 0.6);
   float band = smoothstep(0.30, 0.42, shore) * (1.0 - smoothstep(0.50 + lap * 0.22, 0.60 + lap * 0.22, shore));
   float rim = smoothstep(0.80, 0.93, shore);
-  color = mix(color, uFoam, clamp(band * 0.55 + rim * 0.85, 0.0, 1.0));
+  float posts = smoothstep(0.08, 0.45, field.a);
+  float foam = band * 0.55 * (1.0 - river * 0.4) + rim * 0.85 + posts * 0.6 + wake * 0.5;
+  if (river > 0.01) {
+    float streaks = smoothstep(0.35, 0.95, sin(p.y * 2.3 - uFlow.y * 2.2 + sin(p.x * 3.0) * 1.5)) * smoothstep(0.15, 0.55, shore);
+    foam += streaks * 0.4 * river;
+  }
+  color = mix(color, uFoam, clamp(foam, 0.0, 1.0));
   if (uRain.x > 0.0) {
     float rings = rainRings(p * 1.7, uRain.y, 0.0) + rainRings(p * 1.7 + 0.5, uRain.y + 0.37, 9.0);
     color = mix(color, uFoam, clamp(rings, 0.0, 1.0) * 0.55);
   }
 
+  // The sky mirrored in it: more of it where the ripples tip the surface
+  // towards the camera, greyer and duller in the rain.
+  vec3 n = normalize(vec3(-tilt.x, 1.0, -tilt.y));
+  vec3 toEye = vec3(0.57735);
+  float facing = dot(n, toEye);
+  float fresnel = 0.1 + 0.5 * pow(1.0 - facing, 2.0);
+  color = mix(color, uSkyTint, fresnel * inside * (1.0 - 0.35 * depth * (1.0 - river)));
+
   // Wet sand darkens just before the water starts.
   vec3 sand = uSand * (1.0 - 0.16 * smoothstep(0.36, 0.46, cover));
   float waterAlpha = inside * mix(0.80, 0.93, depth);
-  gl_FragColor = vec4(mix(sand, color, inside) * uLight, max(waterAlpha, beach * 0.88 * (1.0 - inside)));
+  vec3 lit = mix(sand, color, inside) * uLight;
+
+  // Light off the water: the sun's glitter where the ripples catch it, and
+  // when the sun is low before the camera (or the moon is out) a path of
+  // sparkles across the water towards it. Not dimmed by the hour: it is the light.
+  vec3 r = reflect(-toEye, n);
+  float spec = pow(max(dot(r, uSun.xyz), 0.0), 90.0) * 1.6 + pow(max(dot(r, uSun.xyz), 0.0), 9.0) * 0.12;
+  float across = gl_FragCoord.x / uScreen.x - uSheen.z;
+  float path = exp(-across * across * 28.0) * uSheen.y;
+  float sparkle = smoothstep(0.5, 1.0, glint + swell * 0.2);
+  // A low sun or the moon also warms (or silvers) the whole surface a little, more where it glitters.
+  float broad = uSheen.y * 0.3 * (0.35 + sparkle * 1.2);
+  vec3 shine = uSunColor * (spec * uSun.w + glint * uSun.w * 0.35 + path * (0.1 + sparkle * uSheen.w) + broad) * (1.0 - uSheen.x);
+  lit += shine * inside;
+
+  gl_FragColor = vec4(lit, max(waterAlpha, beach * 0.88 * (1.0 - inside)));
   // On wild land the pond and its beach are muted like the ground around them.
   gl_FragColor.rgb = wildShade(gl_FragColor.rgb, vTile);
   #include <colorspace_fragment>
 }`;
 
-/** The pond surface: one small mesh over the water tiles, one draw call. */
+/** What the water mirrors and how it shines, set each frame from the sky (see sky.ts). */
+export interface WaterLight {
+  /** Colour of the sky over it. */
+  sky: THREE.Color;
+  /** Towards the sun by day, the moon by night (unit length). */
+  toLight: THREE.Vector3;
+  /** Colour of that light. */
+  lightColor: THREE.Color;
+  /** How strong its glitter is, 0 to about 1. */
+  glitter: number;
+  /** How strong the path of sparkles towards a low sun or the moon is, 0 to 1, and where across the screen (0 to 1). */
+  path: number;
+  pathAt: number;
+  /** How much the rain dulls the water, 0 to 1. */
+  dull: number;
+  /** How dark it is, 0 (day) to 1 (night). */
+  night: number;
+}
+
+/**
+ * The surface of every pond and the river: one mesh over the water tiles, one
+ * material, one draw call.
+ */
 export class Water {
   private mesh: THREE.Mesh;
   private material: THREE.ShaderMaterial;
@@ -104,26 +206,40 @@ export class Water {
   private phase = new THREE.Vector4();
   /** How hard it is raining on the ponds (0 to 1), and the rings' own clock. */
   private rain = new THREE.Vector2();
+  private flow = new THREE.Vector4();
+  private sun = new THREE.Vector4(0, 1, 0, 0);
+  private sheen = new THREE.Vector4();
+  private screen = new THREE.Vector2(1, 1);
+  private uniforms: Record<string, THREE.IUniform>;
+  /** The map the surface was last built for, and what stands in the water. */
+  private wetMap: Uint8Array | null = null;
 
   constructor(scene: THREE.Scene, wild: WildLand, light: THREE.Color) {
     this.field = new THREE.DataTexture(this.fieldData, FIELD_W, FIELD_H, THREE.RGBAFormat, THREE.UnsignedByteType);
     this.field.magFilter = this.field.minFilter = THREE.LinearFilter;
     this.field.wrapS = this.field.wrapT = THREE.ClampToEdgeWrapping;
+    this.uniforms = {
+      uField: { value: this.field },
+      uPhase: { value: this.phase },
+      uShallow: { value: new THREE.Color(0x6cc3e8) },
+      uDeep: { value: new THREE.Color(0x3b93cf) },
+      uFoam: { value: new THREE.Color(0xf4fbff) },
+      uSand: { value: new THREE.Color(0xe6d6a0) },
+      // The pond is not lit like the rest; it takes the light of the hour from this.
+      uLight: { value: light },
+      uRain: { value: this.rain },
+      uFlow: { value: this.flow },
+      uSkyTint: { value: new THREE.Color(0xdcefff) },
+      uSun: { value: this.sun },
+      uSunColor: { value: new THREE.Color(1, 1, 1) },
+      uSheen: { value: this.sheen },
+      uScreen: { value: this.screen },
+      ...wild.uniforms,
+    };
     this.material = new THREE.ShaderMaterial({
       vertexShader: WATER_VERTEX,
       fragmentShader: WATER_FRAGMENT,
-      uniforms: {
-        uField: { value: this.field },
-        uPhase: { value: this.phase },
-        uShallow: { value: new THREE.Color(0x6cc3e8) },
-        uDeep: { value: new THREE.Color(0x3b93cf) },
-        uFoam: { value: new THREE.Color(0xf4fbff) },
-        uSand: { value: new THREE.Color(0xe6d6a0) },
-        // The pond is not lit like the rest; it takes the light of the hour from this.
-        uLight: { value: light },
-        uRain: { value: this.rain },
-        ...wild.uniforms,
-      },
+      uniforms: this.uniforms,
       transparent: true,
       depthWrite: false,
     });
@@ -133,15 +249,23 @@ export class Water {
     scene.add(this.mesh);
   }
 
-  /** Rebuilds the surface for a map. Call when a village is loaded, not every frame. */
-  rebuild(water: Uint8Array): void {
+  /**
+   * Rebuilds the surface for a map. `water` is 1 on every tile of water (the
+   * ponds, the river and any dug fish ponds), `river` 1 on the river's tiles,
+   * `posts` 1 where something stands in the water or on its bank (jetty and
+   * bridge posts, rocks), and `riverPhase` where along its bends the river
+   * starts (see riverCentre in src/sim/state.ts). Call when the map changes,
+   * not every frame.
+   */
+  rebuild(water: Uint8Array, river: Uint8Array, posts: Uint8Array, riverPhase: number): void {
     // Past the map's edge the water carries on as it was at the edge, so the
     // river flows off the map instead of ending in a beach along the border.
-    const wet = (x: number, y: number): number =>
-      water[tileIndex(Math.min(MAP_W - 1, Math.max(0, x)), Math.min(MAP_H - 1, Math.max(0, y)))]!;
+    const clampTile = (x: number, y: number): number => tileIndex(Math.min(MAP_W - 1, Math.max(0, x)), Math.min(MAP_H - 1, Math.max(0, y)));
+    const wet = (x: number, y: number): number => water[clampTile(x, y)]!;
 
     // Per corner: share of the four touching tiles that are water (the outline),
-    // and share of the wider 6x6 block (how far from the shore it is).
+    // share of the wider 6x6 block (how far from the shore it is), whether the
+    // river flows there, and whether a post or rock stands in it.
     const data = this.fieldData;
     for (let j = 0; j < FIELD_H; j++) {
       for (let i = 0; i < FIELD_W; i++) {
@@ -150,14 +274,19 @@ export class Water {
         for (let dy = -3; dy < 3; dy++) {
           for (let dx = -3; dx < 3; dx++) wide += wet(i + dx, j + dy);
         }
+        const flowing = river[clampTile(i - 1, j - 1)]! | river[clampTile(i, j - 1)]! | river[clampTile(i - 1, j)]! | river[clampTile(i, j)]!;
+        const stands = posts[clampTile(i - 1, j - 1)]! + posts[clampTile(i, j - 1)]! + posts[clampTile(i - 1, j)]! + posts[clampTile(i, j)]!;
         const o = (j * FIELD_W + i) * 4;
         data[o] = Math.round((near / 4) * 255);
         data[o + 1] = Math.round((wide / 36) * 255);
-        data[o + 2] = 0;
-        data[o + 3] = 255;
+        data[o + 2] = flowing ? 255 : 0;
+        data[o + 3] = Math.round((stands / 4) * 255);
       }
     }
     this.field.needsUpdate = true;
+    this.flow.x = riverPhase;
+    if (this.wetMap && this.sameWet(water)) return;
+    this.wetMap = water.slice();
 
     // A quad for every tile that is water or touches water, corners included.
     const positions: number[] = [];
@@ -187,10 +316,34 @@ export class Water {
     this.mesh.visible = indices.length > 0;
   }
 
-  /** Moves the waves on. The phases wrap, so they stay exact however long the game runs. `rain` from 0 to 1. */
-  update(time: number, rain: number): void {
+  private sameWet(water: Uint8Array): boolean {
+    const known = this.wetMap!;
+    for (let i = 0; i < water.length; i++) if (known[i] !== water[i]) return false;
+    return true;
+  }
+
+  /** The size of the drawing buffer in pixels, for the path of light across the screen. */
+  setScreen(width: number, height: number): void {
+    this.screen.set(Math.max(1, width), Math.max(1, height));
+  }
+
+  /**
+   * Moves the waves and the current on, and lights the water for the hour and
+   * the weather. The phases wrap, so they stay exact however long the game
+   * runs. `rain` from 0 to 1.
+   */
+  update(time: number, rain: number, light: WaterLight): void {
     this.phase.set((time * 0.55) % TAU, (time * 0.4) % TAU, (time * 0.27) % TAU, (time * 1.1) % TAU);
     this.rain.set(rain * 0.9, time % 1000);
+    // The current's clock runs over four seconds; the second copy half a beat behind.
+    const beat = (time % 4) / 4;
+    this.flow.y = beat * 4;
+    this.flow.z = ((beat + 0.5) % 1) * 4;
+    (this.uniforms.uSkyTint!.value as THREE.Color).copy(light.sky);
+    (this.uniforms.uSunColor!.value as THREE.Color).copy(light.lightColor);
+    this.sun.set(light.toLight.x, light.toLight.y, light.toLight.z, light.glitter);
+    this.sheen.set(light.dull, light.path, light.pathAt, 1.1 - light.dull);
+    this.flow.w = light.night;
   }
 }
 

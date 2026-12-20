@@ -8,7 +8,7 @@
 // on screen.
 
 import {
-  BUILDINGS, CATEGORIES, CROPS, GOOD_INFO, GOODS, MAP_H, MAP_W, MOVE_IN_HAPPINESS, PLOT_COUNT, REGION_INFO,
+  BUILDINGS, CATEGORIES, CROPS, GOOD_INFO, GOODS, LANTERN_LEVEL, MAP_H, MAP_W, MOVE_IN_HAPPINESS, PLOT_COUNT, REGION_INFO,
   type BuildingKind, type CropKind, type GoodKind, type Region,
 } from '../sim/defs';
 import { QUESTS, currentQuest, regionsOwned } from '../sim/quests';
@@ -17,7 +17,8 @@ import {
   valueOf,
 } from '../sim/trade';
 import {
-  buildingAt, cropStage, goodsStored, placementError, plotBordersOwned, plotRect, produceReady, regionAt, townHall, upgradeError,
+  buildingAt, cropStage, goodsStored, onWildLand, placementError, plotBordersOwned, plotRect, produceReady, regionAt, tileOwned,
+  townHall, upgradeError,
   type Building, type GameState, landLevel, landPrice,
 } from '../sim/state';
 import type { SheetKind, Tool } from './hud';
@@ -60,7 +61,28 @@ const BUILD_GOALS: Record<string, BuildingKind> = {
   cottage: 'cottage', well: 'well', field: 'field', market: 'market', coop: 'coop', barn: 'barn',
   windmill: 'windmill', tavern: 'tavern',
   forager: 'forager_hut', fishing: 'fishing_dock', quarry: 'quarry', caravan: 'caravan_stop', mine: 'mine',
+  duckhouse: 'duck_house', boathouse: 'boathouse', watermill: 'water_mill',
 };
+
+/** The owned water tile nearest the town hall, for something that must stand by the water; null when none is owned. */
+function waterNearHall(state: GameState): { x: number; y: number } | null {
+  const h = hall(state);
+  const hx = h ? h.x + 1.5 : MAP_W / 2;
+  const hy = h ? h.y + 1.5 : MAP_H / 2;
+  let best: { x: number; y: number } | null = null;
+  let bestD = Infinity;
+  for (let y = 0; y < MAP_H; y++) {
+    for (let x = 0; x < MAP_W; x++) {
+      if (!state.water[y * MAP_W + x] || !tileOwned(state, x, y)) continue;
+      const d = (x + 0.5 - hx) ** 2 + (y + 0.5 - hy) ** 2;
+      if (d < bestD) {
+        bestD = d;
+        best = { x: x + 0.5, y: y + 0.5 };
+      }
+    }
+  }
+  return best;
+}
 
 type RingRegion = Exclude<Region, 'valley'>;
 
@@ -153,7 +175,8 @@ function buildFlow(state: GameState, ctx: GuideContext, kind: BuildingKind): Gui
   // its region; everything else near the town hall.
   const home = kind === 'well' ? nearest(state, (b) => !!BUILDINGS[b.kind].housing) : null;
   const region = def.region ? ownedIn(state, def.region) : null;
-  const near = region ?? (home ? centre(home) : hall(state) ? centre(hall(state)!) : { x: MAP_W / 2, y: MAP_H / 2 });
+  const water = !region && (def.beside === 'water' || def.onWater) ? waterNearHall(state) : null;
+  const near = region ?? water ?? (home ? centre(home) : hall(state) ? centre(hall(state)!) : { x: MAP_W / 2, y: MAP_H / 2 });
   return { kind: 'place', building: kind, near, text: def.paint ? 'Tap here, or drag for more' : 'Tap here to build' };
 }
 
@@ -409,6 +432,12 @@ export function guideStep(state: GameState, ctx: GuideContext): GuideStep | null
       const home = nearest(state, (b) => b.kind === 'cottage' && upgradeError(state, b) === null);
       return home ? gatherFlow(ctx, home, 'upgrade', 'Tap the cottage', 'Tap to upgrade') : null;
     }
+    case 'fish1':
+    case 'fishbook4':
+    case 'lanterns':
+      // Somewhere to fish from (and to float lanterns from) comes first: a jetty.
+      if (!state.buildings.some((b) => BUILDINGS[b.kind].fishing && !onWildLand(state, b))) return buildFlow(state, ctx, 'jetty');
+      return null;
   }
 
   const people = PEOPLE_GOALS[id];
@@ -468,6 +497,10 @@ export function goalWaiting(state: GameState): string {
     return '🌱 Build a field, then plant seeds in it.';
   }
   if (id === 'collect5') return '🥚 The animals are busy. Collect when their bubble shows over the pen.';
+  if (id === 'fish1' || id === 'fishbook4') {
+    return `🎣 Watch the water near your jetty for a fish's dark shadow and tap it. Different fish bite in ponds and the river, by day and night, in sun and rain.`;
+  }
+  if (id === 'lanterns') return `🏮 On some dry nights the villagers float lanterns from the jetty. Keep an eye out after dark (from level ${LANTERN_LEVEL}).`;
   if (id === 'land1' || id === 'land8') {
     return `🪧 Tap the darker wild land beside your village to buy a plot: ${landPrice(state)} 🪙 at level ${landLevel(state)}.`;
   }

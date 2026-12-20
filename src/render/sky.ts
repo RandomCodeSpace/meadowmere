@@ -8,6 +8,7 @@
 import * as THREE from 'three';
 import { SUNRISE, SUNSET } from '../sim/defs';
 import type { Sky } from '../sim/weather';
+import type { WaterLight } from './effects';
 
 const TAU = Math.PI * 2;
 const DEG = Math.PI / 180;
@@ -68,6 +69,13 @@ const SWING = 55 * DEG;
 const LOW_ELEVATION = 7 * DEG;
 /** The moon stands still: high, from the other side of the sky to the evening sun. */
 const MOON_FROM = new THREE.Vector3(Math.cos(105 * DEG), Math.tan(52 * DEG), Math.sin(105 * DEG)).normalize();
+/** Along the ground, the way the camera looks (it stands towards +x, +z), and across the screen to its right. */
+const LOOK_X = -Math.SQRT1_2;
+const LOOK_Z = -Math.SQRT1_2;
+const SCREEN_RIGHT_X = Math.SQRT1_2;
+const SCREEN_RIGHT_Z = -Math.SQRT1_2;
+/** The water's path of light lies this far across the screen by moonlight. */
+const MOON_PATH_AT = 0.62;
 /** The shadow map is redrawn once the light has moved this far (radians), not every frame. */
 const SHADOW_STEP = 1.1 * DEG;
 
@@ -259,6 +267,10 @@ export class Atmosphere {
   flash = 0;
   /** Set when the light has moved far enough that the shadow map should be redrawn. */
   shadowsMoved = false;
+  /** What the water mirrors and how it shines (see effects.ts). */
+  readonly waterLight: WaterLight = {
+    sky: new THREE.Color(), toLight: new THREE.Vector3(0, 1, 0), lightColor: new THREE.Color(), glitter: 0, path: 0, pathAt: 0.5, dull: 0, night: 0,
+  };
 
   private lightDir = new THREE.Vector3().copy(MOON_FROM);
   private wantDir = new THREE.Vector3();
@@ -405,6 +417,33 @@ export class Atmosphere {
     this.swayTime.copy(this.flutter);
 
     this.fair = day ? clamp01(1 - sky.cloud * 1.4) * (1 - sky.rain) : 0;
+
+    // ---- The water: the sky it mirrors, the sun's glitter, and a path of
+    // sparkles towards a low sun in front of the camera, or the moon.
+    const water = this.waterLight;
+    // By night the water mirrors a darker sky than the light the village is lit by.
+    water.sky.copy(this.skyColor).lerp(WHITE, 0.15 * (1 - this.night)).multiplyScalar(1 - 0.5 * this.night);
+    water.night = this.night;
+    water.toLight.copy(this.wantDir).normalize();
+    water.lightColor.copy(this.sunColor);
+    const clearSky = (1 - overcast * 0.85) * (1 - sky.rain);
+    water.dull = clamp01(sky.rain * 0.9 + overcast * 0.25);
+    const flat = Math.hypot(this.wantDir.x, this.wantDir.z) || 1;
+    const fx = this.wantDir.x / flat;
+    const fz = this.wantDir.z / flat;
+    if (day) {
+      const front = clamp01(fx * LOOK_X + fz * LOOK_Z);
+      const elevation = Math.asin(clamp01(this.wantDir.y / this.wantDir.length()));
+      const low = 1 - smooth((elevation - 4 * DEG) / (32 * DEG));
+      const strength = clamp01(sunPower / 2.6);
+      water.glitter = strength * clearSky;
+      water.path = front * low * strength * clearSky;
+      water.pathAt = 0.5 + 0.25 * (fx * SCREEN_RIGHT_X + fz * SCREEN_RIGHT_Z);
+    } else {
+      water.glitter = 0.2 * clearSky * this.night;
+      water.path = 0.35 * clearSky * this.night;
+      water.pathAt = MOON_PATH_AT;
+    }
     this.first = false;
   }
 
