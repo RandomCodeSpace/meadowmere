@@ -160,8 +160,8 @@ function flowerGeometry(): THREE.BufferGeometry {
   return geometryFrom(positions, colors);
 }
 
-// Room for as much cover as the map can hold (6000 and 900 on the original 48×48).
-const MAX_TUFTS = Math.ceil(MAP_W * MAP_H * 2.6);
+// Room for as much cover as the map can hold: the whole-map copy has at most one tuft a tile.
+const MAX_TUFTS = MAP_W * MAP_H;
 const MAX_FLOWERS = Math.ceil(MAP_W * MAP_H * 0.4);
 const PETALS = [0xffffff, 0xffe27a, 0xf7a8c8, 0xc9a7f2, 0xff9d7a];
 
@@ -288,11 +288,13 @@ export class GroundCover {
         const bare = region === 'hills' || region === 'forest';
         const meadow = bare ? 0 : smoothNoise(x, y, 7, seed + 211);
         const count = meadow > 0.62 ? 3 : meadow > 0.4 ? 2 : hash2(x, y, seed + 223) < (bare ? 0.3 : 0.55) ? 1 : 0;
-        for (let i = 0; i < count && nTufts < MAX_TUFTS; i++) {
+        for (let i = 0; i < count; i++) {
           const px = x + 0.12 + hash2(x * 4 + i, y, seed + 227) * 0.76;
           const pz = y + 0.12 + hash2(x, y * 4 + i, seed + 229) * 0.76;
           const size = 0.7 + hash2(x + i * 5, y + i * 11, seed + 239) * 0.8;
-          put(tufts, nTufts++, size, px, pz);
+          // Zoomed out (the whole-map copy) a tuft is a pixel or two: one a little
+          // larger stands for the tile's few, so the bigger map costs no more to draw.
+          if (i === 0) put(tufts, nTufts++, size * 1.25, px, pz);
           put(chunkTufts, tuftCounts[c]!++, size, px, pz);
         }
 
