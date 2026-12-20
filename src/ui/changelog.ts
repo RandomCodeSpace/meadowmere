@@ -29,6 +29,7 @@ export const CHANGELOG: ChangeEntry[] = [
       '🎨 Roofs are colour-coded by what a building is for, matching the build menu tabs. Settings can turn it off.',
       '🌄 Pan to the edge of your land to see the countryside beyond it.',
       '☀️ Day and night, weather and wind.',
+      '⚙️ Buy perks to let farmhands tend fields, pens and workshops while you are away.',
       '🧱 The build menu has eleven tabs: Homes, Farm, Town, Animals, Storage, Crafts, Garden, Paths, Decor, Water and Wilds. A tab not open yet says what opens it.',
       '🍂 Seasons change what grows best. Check the forecast and look for seasonal hints on seeds.',
       '👆 Tap anything in the world. With Build or Plant open, a tap on something ready collects it.',

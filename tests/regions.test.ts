@@ -327,7 +327,7 @@ describe('goals of the outer regions', () => {
     const at = (id: string): number => ids.indexOf(id);
     expect(at('happy90')).toBeLessThan(at('wilds'));
     expect(ids.slice(at('wilds'), at('merchant'))).toEqual([
-      'wilds', 'forager', 'fishing', 'town', 'boathouse', 'watermill', 'quarry', 'market_town', 'caravan', 'caravan1', 'mine', 'regions4',
+      'wilds', 'forager', 'fishing', 'town', 'boathouse', 'watermill', 'autocollect', 'quarry', 'market_town', 'caravan', 'caravan1', 'mine', 'regions4',
     ]);
     expect(ids.slice(-2)).toEqual(['merchant', 'city']);
   });

@@ -1,4 +1,4 @@
-import { ERAS, MAX_LEVEL } from '../../src/sim/defs';
+import { ERAS, MAX_LEVEL, PERK_ORDER } from '../../src/sim/defs';
 import { QUESTS } from '../../src/sim/quests';
 import {
   analyzeBuildings, analyzeCrops, analyzeProduce, analyzeUpgrades, buildCatalog,
@@ -260,6 +260,19 @@ export function formatTextReport(
     if (agg.session.awaySchedule.length > 0) {
       lines.push([pad('  (active)', 18), ...ERAS.slice(1).map((e) => pad(fmtTime(agg.upgradeMedianActive[e.hall]), 15, true))].join(' '));
     }
+  }
+  lines.push('');
+
+  // 2c. Perks: when each was bought, and how much the hands brought in.
+  lines.push('## Perks (median wall time to buy each, runs that bought it /seeds; median harvests and batches brought in by the hands)');
+  lines.push([pad('strategy', 14), ...PERK_ORDER.map((p) => pad(p, 11, true)), pad('auto', 6, true)].join(' '));
+  for (const agg of report.strategies) {
+    const cell = (perk: string): string => {
+      const walls = agg.runs.flatMap((r) => (r.perkTimes ?? []).filter((m) => m.perk === perk).map((m) => m.wallTime));
+      return walls.length ? `${fmtTime(median(walls))} ${walls.length}/${agg.runs.length}` : '-';
+    };
+    const auto = median(agg.runs.map((r) => r.totalAutomated ?? 0));
+    lines.push([pad(agg.strategy, 14), ...PERK_ORDER.map((p) => pad(cell(p), 11, true)), pad(Math.round(auto), 6, true)].join(' '));
   }
   lines.push('');
 

@@ -1506,3 +1506,118 @@ export const LANTERN_NIGHT_SHARE = 0.4;
 export const LANTERN_HAPPINESS = 5;
 /** Lantern nights begin from this level. */
 export const LANTERN_LEVEL = 4;
+
+// ---- Perks: buildings that look after themselves (see src/sim/perks.ts) -----------
+
+/**
+ * The families of buildings that make something, each with its own perks:
+ * fields; pens of animals and the ponds' stock; and the workplaces of the
+ * wilds and the water. A perk is bought once for its whole family, so every
+ * building of it, built before or after, has it; each building can then have
+ * it switched off on its own.
+ */
+export type PerkFamily = 'fields' | 'pens' | 'works';
+
+export const PERK_FAMILY_INFO: Record<PerkFamily, { name: string; emoji: string; desc: string }> = {
+  fields: { name: 'Fields', emoji: '🌾', desc: 'Every field.' },
+  pens: { name: 'Pens & ponds', emoji: '🐔', desc: 'Chicken coops, sheep and cow pens, duck houses and fish ponds.' },
+  works: { name: 'Workplaces', emoji: '⛏️', desc: 'Berry bushes, foragers, beehives, fishing docks, the weaver, the quarry, the mine, the water mill, woodcutters, stone yards and sawmills.' },
+};
+
+/** The family of each kind that makes something, by the kind it was first built as (see BASE_KIND). */
+export const PERK_FAMILY: Partial<Record<BuildingKind, PerkFamily>> = {
+  field: 'fields',
+  coop: 'pens', sheep_pen: 'pens', cow_pen: 'pens', duck_house: 'pens', fish_pond: 'pens',
+  berry_bush: 'works', forager_hut: 'works', beehive: 'works', fishing_dock: 'works', basket_weaver: 'works',
+  quarry: 'works', mine: 'works', water_mill: 'works',
+  woodcutter_lodge: 'works', stonecutter_yard: 'works', sawmill: 'works',
+};
+
+export type PerkKind = 'replant' | 'harvest' | 'herd' | 'haul' | 'soil' | 'fodder' | 'tools' | 'cart';
+
+/** What a perk does, which tells the rules how to apply it (see src/sim/perks.ts). */
+export type PerkEffect =
+  /** A field keeps the crop it was given and is sown again with it whenever it is empty. */
+  | 'replant'
+  /** What is ready is brought into the storehouse without a tap, a little late (AUTO_DELAY). */
+  | 'auto'
+  /** Crops grow, or batches come, this much faster (PERK_SPEED). */
+  | 'speed'
+  /** What automation brings in that the storehouse cannot hold is sold (CART_PRICE) instead of waiting. */
+  | 'sell';
+
+export interface PerkDef {
+  kind: PerkKind;
+  /** The bit a building's saved switches use for it. Never changed, never reused. */
+  bit: number;
+  name: string;
+  emoji: string;
+  desc: string;
+  effect: PerkEffect;
+  /** The families of buildings it works on. */
+  families: readonly PerkFamily[];
+  /** Settlement era (index into ERAS) the village must have reached to buy it. */
+  era: number;
+  cost: number;
+  /** Stone it costs too, from the storehouse. */
+  stone?: number;
+}
+
+/**
+ * The perks, in the order the overview lists them: each family's automation
+ * first (opening with the eras), the City's quicker work, then the market cart.
+ * Prices are tuned with the balance bot.
+ */
+export const PERKS: Record<PerkKind, PerkDef> = {
+  replant: {
+    kind: 'replant', bit: 1, name: 'Seed drill', emoji: '🌱', effect: 'replant', families: ['fields'], era: 1, cost: 500,
+    desc: 'Give a field a crop to keep: it is sown again with it as soon as it is empty, the seed paid from the purse.',
+  },
+  harvest: {
+    kind: 'harvest', bit: 2, name: 'Harvest hands', emoji: '🧺', effect: 'auto', families: ['fields'], era: 2, cost: 2000,
+    desc: 'Ripe crops are brought into the store without a tap, a little after they ripen.',
+  },
+  herd: {
+    kind: 'herd', bit: 4, name: 'Herders', emoji: '🧑‍🌾', effect: 'auto', families: ['pens'], era: 2, cost: 1500,
+    desc: 'Eggs, wool, milk and fish are collected from pens and ponds without a tap, a little after they are ready.',
+  },
+  haul: {
+    kind: 'haul', bit: 8, name: 'Carters', emoji: '🛞', effect: 'auto', families: ['works'], era: 3, cost: 3000, stone: 20,
+    desc: 'Workplaces send in what they make without a tap, a little after it is ready. The water mill starts again whenever there is wheat.',
+  },
+  soil: {
+    kind: 'soil', bit: 16, name: 'Rich soil', emoji: '🪱', effect: 'speed', families: ['fields'], era: 4, cost: 5000,
+    desc: 'Crops grow faster.',
+  },
+  fodder: {
+    kind: 'fodder', bit: 32, name: 'Good fodder', emoji: '🌿', effect: 'speed', families: ['pens'], era: 4, cost: 4000,
+    desc: 'Pens and ponds have their batches ready sooner.',
+  },
+  tools: {
+    kind: 'tools', bit: 64, name: 'Better tools', emoji: '🛠️', effect: 'speed', families: ['works'], era: 4, cost: 5000, stone: 40,
+    desc: 'Workplaces have their batches ready sooner.',
+  },
+  cart: {
+    kind: 'cart', bit: 128, name: 'Market cart', emoji: '🛒', effect: 'sell', families: ['fields', 'pens', 'works'], era: 4, cost: 3000,
+    desc: 'When the storehouse is full, what the hands bring in is sold at a lower price instead of waiting.',
+  },
+};
+export const PERK_ORDER: PerkKind[] = ['replant', 'harvest', 'herd', 'haul', 'soil', 'fodder', 'tools', 'cart'];
+
+/**
+ * Automation takes what is ready only once it has waited this share of its
+ * time again (a crop of 10 minutes is brought in 2 minutes after it ripens),
+ * so tapping still pays: about 83% of the output of a player who taps at once.
+ */
+export const AUTO_DELAY = 0.2;
+/** Share of the experience a harvest or batch gives when automation brings it in. */
+export const AUTO_XP = 0.2;
+/**
+ * Share of the storehouse automation leaves empty, for what the player brings
+ * in by hand: the hands never crowd out a tap (a quarry's stone, an order's crop).
+ */
+export const AUTO_ROOM = 0.2;
+/** How much faster a 'speed' perk makes crops grow or batches come (0.15 = 15% faster). */
+export const PERK_SPEED = 0.15;
+/** Share of a good's price the market cart gets for what the storehouse cannot hold. */
+export const CART_PRICE = 0.6;

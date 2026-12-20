@@ -8,9 +8,10 @@
 // on screen.
 
 import {
-  BUILDINGS, CATEGORIES, CROPS, ERAS, GOOD_INFO, GOODS, LANTERN_LEVEL, MAP_H, MAP_W, MOVE_IN_HAPPINESS, PLOT_COUNT, REGION_INFO,
-  SEASONS, type BuildingKind, type CropKind, type GoodKind, type Region,
+  BUILDINGS, CATEGORIES, CROPS, ERAS, GOOD_INFO, GOODS, LANTERN_LEVEL, MAP_H, MAP_W, MOVE_IN_HAPPINESS, PERKS, PLOT_COUNT, REGION_INFO,
+  SEASONS, type BuildingKind, type CropKind, type GoodKind, type PerkKind, type Region,
 } from '../sim/defs';
+import { perkError, perkFamily, perkOn } from '../sim/perks';
 import { eraNeeds } from '../sim/eras';
 import { QUESTS, currentQuest, isEraGoal, regionsOwned } from '../sim/quests';
 import { cropSeason, cropsIn, listWords } from '../sim/seasons';
@@ -38,8 +39,8 @@ export type GuideStep =
   | { kind: 'place'; building: BuildingKind; near: { x: number; y: number }; text: string }
   /** Something already on the map. */
   | { kind: 'tile'; id: number; text: string }
-  /** A button in the open building or land panel; a seed button names its crop. */
-  | { kind: 'panel'; act: string; text: string; crop?: CropKind }
+  /** A button in the open building or land panel; a seed button names its crop, a perk's its perk. */
+  | { kind: 'panel'; act: string; text: string; crop?: CropKind; perk?: PerkKind }
   | { kind: 'happy'; text: string }
   /** The storehouse number in the top bar. */
   | { kind: 'goods'; text: string }
@@ -204,6 +205,31 @@ function gatherFlow(ctx: GuideContext, target: Building, act: string, text: stri
   if (ctx.tool.type !== 'none') return doneStep(ctx.tool);
   if (ctx.selected) return null;
   return { kind: 'tile', id: target.id, text };
+}
+
+/**
+ * A perk goal (`Quest.perk`): tap one of the buildings it works on, buy the
+ * perk there (tapped twice: it is bought for the whole family), then use it.
+ * Waiting on coins or stone, nothing to point at (see `goalWaiting`).
+ */
+function perkFlow(state: GameState, ctx: GuideContext, perk: PerkKind): GuideStep | null {
+  const family = PERKS[perk].families[0]!;
+  const target = (ctx.selected && perkFamily(ctx.selected.kind) === family && !onWildLand(state, ctx.selected) ? ctx.selected : null)
+    ?? nearest(state, (b) => perkFamily(b.kind) === family && !onWildLand(state, b) && b.id >= state.wildBelow);
+  if (!target) return family === 'fields' ? buildFlow(state, ctx, 'field') : null;
+  const tap = family === 'fields' ? 'Tap a field' : 'Tap a pen';
+  if (!state.perks.has(perk)) {
+    if (perkError(state, perk)) return null;
+    if (ctx.selected?.id === target.id) return { kind: 'panel', act: 'perk-buy', perk, text: `Buy the ${PERKS[perk].name.toLowerCase()}` };
+    if (ctx.tool.type !== 'none') return doneStep(ctx.tool);
+    return ctx.selected ? null : { kind: 'tile', id: target.id, text: tap };
+  }
+  if (ctx.selected?.id !== target.id) {
+    if (ctx.tool.type !== 'none') return doneStep(ctx.tool);
+    return ctx.selected ? null : { kind: 'tile', id: target.id, text: tap };
+  }
+  if (perk === 'replant') return { kind: 'panel', act: 'assign', crop: 'wheat', text: 'Pick a crop to keep' };
+  return perkOn(state, target, perk) ? null : { kind: 'panel', act: 'perk-switch', perk, text: 'Switch it on' };
 }
 
 /** Sowing an empty field, or building one first when the village has none (the player cleared them). */
@@ -419,6 +445,8 @@ export function guideStep(state: GameState, ctx: GuideContext): GuideStep | null
 
   if (quest.quest.era !== undefined) return eraFlow(state, ctx);
 
+  if (quest.quest.perk) return perkFlow(state, ctx, quest.quest.perk);
+
   const kind = BUILD_GOALS[id];
   // A building of the outer regions needs land there first.
   const region = kind ? BUILDINGS[kind].region : undefined;
@@ -563,6 +591,16 @@ export function goalWaiting(state: GameState): string {
     return '🌱 Build a field, then plant seeds in it.';
   }
   if (id === 'collect5') return '🥚 The animals are busy. Collect when their bubble shows over the pen.';
+  const perk = currentQuest(state)?.quest.perk;
+  if (perk) {
+    const def = PERKS[perk];
+    const what = perk === 'replant' ? 'a field' : 'a pen';
+    const error = perkError(state, perk);
+    if (error === 'coins') return `${def.emoji} The ${def.name} costs ${def.cost} 🪙: ${Math.ceil(def.cost - state.coins)} more to go. Then tap ${what} to buy it.`;
+    if (error === 'era') return `${def.emoji} The ${def.name} opens in the ${ERAS[def.era]!.name} era.`;
+    if (perk !== 'replant' && !state.buildings.some((b) => perkFamily(b.kind) === 'pens')) return '🐔 Build a pen first: a chicken coop will do.';
+    return `${def.emoji} Tap ${what}: its perks are at the bottom of its details. ${def.desc}`;
+  }
   if (id === 'fish1' || id === 'fishbook4') {
     return `🎣 Tap a fish swimming near your jetty. Different fish bite in ponds and the river, by day and night, in sun and rain.`;
   }
@@ -620,7 +658,7 @@ function stepKey(step: GuideStep | null): string {
     case 'card': return `card:${step.building}`;
     case 'place': return `place:${step.building}`;
     case 'tile': return `tile:${step.id}`;
-    case 'panel': return `panel:${step.act}:${step.crop ?? ''}`;
+    case 'panel': return `panel:${step.act}:${step.crop ?? ''}:${step.perk ?? ''}`;
     case 'happy': return 'happy';
     case 'seed': return `seed:${step.crop}`;
     case 'goods': return 'goods';
@@ -777,7 +815,10 @@ export class Guide {
         case 'tab': target = document.querySelector(`#tabs [data-category="${step.category}"]`); break;
         case 'card': target = document.querySelector(`#cards [data-kind="${step.building}"]`); break;
         case 'panel':
-          target = document.querySelector(`#panel [data-act="${step.act}"]${step.crop ? `[data-crop="${step.crop}"]` : ''}`);
+          // A perk's chip, whether it offers the perk or (tapped once) asks to confirm it.
+          target = step.perk
+            ? document.querySelector(`#panel .perk-chip[data-perk="${step.perk}"]`)
+            : document.querySelector(`#panel [data-act="${step.act}"]${step.crop ? `[data-crop="${step.crop}"]` : ''}`);
           break;
         case 'happy': target = document.getElementById('stat-happy'); break;
         case 'goods': target = document.getElementById('stat-goods'); break;

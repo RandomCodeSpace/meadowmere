@@ -7,13 +7,16 @@ import {
   BASE_GOODS_STORAGE, BUILDINGS, CATEGORIES, CROPS, CROP_ORDER, GOODS, GOOD_INFO, MAX_LEVEL, MAX_SPEED, MOVE_IN_HAPPINESS, LEAVE_HAPPINESS, NEED_INFO,
   MATERIALS, NEED_ORDER, NEED_WEIGHTS, REFUND, REGION_INFO, TREE_REGROW_SECONDS, STAND_INS, type BuildingDef, type BuildingKind, type Category, type CropKind, type GoodKind,
   type NeedKind, type ProduceDef, PLOT_COUNT, FAMILY_COLORS, familyName, familyOf, type Family,
+  AUTO_DELAY, AUTO_ROOM, AUTO_XP, CART_PRICE, PERKS, PERK_FAMILY_INFO, PERK_ORDER,
+  type PerkFamily, type PerkKind,
 } from '../sim/defs';
+import { automated, perkError, perkFamily, perkOn, perksFor, perksOfFamily, speedOf } from '../sim/perks';
 import { currentQuest } from '../sim/quests';
 import { kindOpen, kindsIn, tabLock, type TabLock } from '../sim/categories';
 import { eraNeeds, populationCap, regionEra, type EraNeed } from '../sim/eras';
 import type { BackupResult, BackupSummary, SaveData } from '../sim/save';
 import type { Cloud, Earlier } from '../cloud/sync';
-import { cropGrowthRate, weatherHappiness, type AwaySummary } from '../sim/sim';
+import { cropGrowthRate, weatherGrowthRate, weatherHappiness, type AwaySummary } from '../sim/sim';
 import {
   cropProgress, cropStage, goodsStored, isIrrigated, produceProgress, produceReady, produceWaiting, refundOf, townHall, upgradeError, upgradePrice,
   xpForLevel, landError, plotLevel, plotPrice, plotsOwned, plotRect, regionAt,
@@ -76,6 +79,12 @@ export interface HudHandlers {
   /** Collects what a pen of animals has made. */
   collect(id: number): void;
   plant(id: number, crop: CropKind): void;
+  /** Buys a perk for its whole family. */
+  buyPerk(perk: PerkKind): void;
+  /** Switches a perk on or off for one building. */
+  switchPerk(id: number, perk: PerkKind, on: boolean): void;
+  /** Gives a field a crop to keep, or none. */
+  assign(id: number, crop: CropKind | null): void;
   remove(id: number): void;
   /** Improve a home into `to`, the kind its button showed. */
   upgrade(id: number, to: BuildingKind): void;
@@ -368,7 +377,8 @@ function hallButton(state: GameState): string {
   if (!hall) return '';
   const def = BUILDINGS[hall.kind];
   const label = def.upgradeTo && upgradeError(state, hall) === null ? `⬆️ Improve the ${def.name}` : `🏛️ ${def.name}`;
-  return `<div class="sheet-actions"><button class="btn plain small" data-act="show-hall">${label}</button></div>`;
+  return `<div class="sheet-actions"><button class="btn plain small" data-act="show-hall">${label}</button>`
+    + '<button class="btn plain small" data-act="show-perks">⚙️ Perks</button></div>';
 }
 
 /**
@@ -399,7 +409,7 @@ function eraFigure(need: EraNeed): string {
   return `${number(Math.floor(need.have))}/${number(need.need)}`;
 }
 
-export type SheetKind = 'settings' | 'cloud' | 'happiness' | 'storehouse' | 'orders' | 'merchant' | 'fishbook' | 'welcome' | 'upgrades' | 'other';
+export type SheetKind = 'settings' | 'cloud' | 'happiness' | 'storehouse' | 'orders' | 'merchant' | 'fishbook' | 'welcome' | 'upgrades' | 'perks' | 'other';
 
 
 /** One line for a build card: what the animals or workers make, how often, and what it pays. */
@@ -465,6 +475,63 @@ export function worstNeed(needs: Needs): NeedKind | null {
   return worst;
 }
 
+/** The picture of a ripe crop, as on the seed cards. */
+const cropThumb = (baseUrl: string, crop: CropKind): string => `${baseUrl}thumbs/${crop}_ripe.png`;
+
+/** What a perk costs, in words: "🪙 1,500" or "🪙 2,500 · 🪨 20". */
+function perkPrice(perk: PerkKind): string {
+  const def = PERKS[perk];
+  return `🪙 ${number(def.cost)}${def.stone ? ` · 🪨 ${def.stone}` : ''}`;
+}
+
+/** The families a perk works on, in words: "every field", "every pen, pond and workplace". */
+function perkReach(perk: PerkKind): string {
+  const names: Record<PerkFamily, string> = { fields: 'field', pens: 'pen and pond', works: 'workplace' };
+  const fams = PERKS[perk].families;
+  return fams.length === 3 ? 'every field, pen, pond and workplace' : `every ${fams.map((f) => names[f]).join(' and ')}`;
+}
+
+/**
+ * A building's perks, for its panel: a switch for each one the village owns,
+ * the price (bought for the whole family) for one it can buy, and the era for
+ * one still locked. `armed` is the perk waiting for a second tap to buy.
+ */
+function perkChips(state: GameState, b: Building, armed: PerkKind | null): string {
+  const perks = perksFor(b.kind);
+  if (perks.length === 0) return '';
+  const chips = perks.map((p) => {
+    const def = PERKS[p];
+    if (state.perks.has(p)) {
+      const on = perkOn(state, b, p);
+      return `<button class="perk-chip${on ? ' on' : ''}" data-act="perk-switch" data-perk="${p}" aria-pressed="${on}">`
+        + `<span>${def.emoji} ${def.name}</span><i class="switch${on ? ' on' : ''}"></i></button>`;
+    }
+    const error = perkError(state, p);
+    if (error === 'era') {
+      return `<span class="perk-chip locked"><span>${def.emoji} ${def.name}</span><small>🔒 ${ERAS[def.era]!.name}</small></span>`;
+    }
+    if (armed === p) {
+      return `<button class="perk-chip buy armed" data-act="perk-confirm" data-perk="${p}"><span>Buy for ${perkReach(p)}?</span><small>${perkPrice(p)}</small></button>`;
+    }
+    return `<button class="perk-chip buy${error ? ' poor' : ''}" data-act="perk-buy" data-perk="${p}"${error ? ' disabled' : ''}>`
+      + `<span>${def.emoji} ${def.name}</span><small>${perkPrice(p)}</small></button>`;
+  }).join('');
+  return `<div class="perks"><button class="perks-title" data-act="perks">⚙️ Perks <span>›</span></button>${chips}</div>`;
+}
+
+/** The crop cards a field with the seed drill picks the crop it keeps from, the first being none. */
+function keepCards(state: GameState, b: Building, baseUrl: string): string {
+  const cards = [`<button class="card${b.assign ? '' : ' active'}" data-act="assign" data-crop=""><span class="glyph">✋</span>By hand</button>`];
+  for (const crop of CROP_ORDER) {
+    const def = CROPS[crop];
+    const locked = state.level < def.level;
+    cards.push(`<button class="card${b.assign === crop ? ' active' : ''}${locked ? ' locked' : ''}" data-act="assign" data-crop="${crop}"${locked ? ' disabled' : ''}>`
+      + `<img src="${cropThumb(baseUrl, crop)}" alt="" draggable="false">${def.name}`
+      + `<span class="cost">🪙 ${def.cost}</span>${locked ? `<span class="lock">🔒 Lv ${def.level}</span>` : ''}</button>`);
+  }
+  return `<div class="keep"><b class="perks-title">🌱 Keeps</b><div class="keep-cards">${cards.join('')}</div></div>`;
+}
+
 /** Lines shown in the welcome-back sheet for an away summary. */
 export function welcomeBackLines(summary: AwaySummary, level?: number): string[] {
   const lines: string[] = [];
@@ -476,6 +543,8 @@ export function welcomeBackLines(summary: AwaySummary, level?: number): string[]
     const seed = summary.seedCoins > 0 ? `, −${number(summary.seedCoins)} coins of seed` : '';
     lines.push(`🧺 Villagers brought in ${summary.tended} harvest${summary.tended === 1 ? '' : 's'} themselves when the food ran low${seed}`);
   }
+  if (summary.automated > 0) lines.push(`⚙️ The hands brought in ${summary.automated} harvest${summary.automated === 1 ? '' : 's'} and batch${summary.automated === 1 ? '' : 'es'} for you`);
+  if (summary.stuck > 0) lines.push(`📦 The storehouse is full: ${summary.stuck} building${summary.stuck === 1 ? ' waits' : 's wait'} for room. Sell some goods.`);
   if (summary.ripe > 0) lines.push(`🌾 ${summary.ripe} field${summary.ripe === 1 ? ' is' : 's are'} ready to harvest`);
   if (summary.pens > 0) lines.push(`🥚 ${summary.pens} pen${summary.pens === 1 ? ' has' : 's have'} something to collect`);
   if (summary.villagers > 0) lines.push(`👋 ${summary.villagers} new villager${summary.villagers === 1 ? '' : 's'} moved in`);
@@ -561,6 +630,9 @@ export class Hud {
   private removeArmed = 0;
   private removeKind?: BuildingKind;
   private upgradeNoteKey = '';
+  /** The perk waiting for a second tap to be bought, and until when. */
+  private perkArmed: PerkKind | null = null;
+  private perkArmedUntil = 0;
   private lastCoins = 0;
   private state: GameState | null = null;
   private stressOn = false;
@@ -815,7 +887,7 @@ export class Hud {
     for (let p = 0; p < PLOT_COUNT; p++) if (state.owned[p]) ownedBits = (ownedBits * 31 + p + 1) | 0;
     this.ownedBits = ownedBits;
     const st = state.stats;
-    const qSnap = `${state.rev}|${state.quest}|${state.population}|${Math.round(state.happiness)}|${ownedBits}|${st.planted}|${st.harvested}|${st.filled}|${st.collected}|${st.upgraded}|${st.traded}|${st.caravans}`;
+    const qSnap = `${state.rev}|${state.quest}|${state.population}|${Math.round(state.happiness)}|${ownedBits}|${st.planted}|${st.harvested}|${st.filled}|${st.collected}|${st.upgraded}|${st.traded}|${st.caravans}|${state.perkRev}`;
     if (state !== this.questState || qSnap !== this.questSnap) {
       this.questState = state;
       this.questSnap = qSnap;
@@ -844,6 +916,7 @@ export class Hud {
     if (this.openSheetKind === 'happiness') setHtml(this.sheetCard, this.happinessHtml(state));
     else if (this.openSheetKind === 'storehouse') setHtml(this.sheetCard, this.storehouseHtml(state));
     else if (this.openSheetKind === 'fishbook') setHtml(this.sheetCard, this.fishBookHtml(state));
+    else if (this.openSheetKind === 'perks') setHtml(this.sheetCard, this.perksHtml(state));
     else if (this.openSheetKind === 'orders') this.refreshOrders(state);
     else if (this.openSheetKind === 'merchant') this.refreshMerchant(state);
   }
@@ -947,7 +1020,7 @@ export class Hud {
           const locked = state.level < def.level;
           const tag = locked ? null : cropTag(crop, season);
           html += `<button class="card${crop === tool.crop ? ' active' : ''}${locked ? ' locked' : ''}" data-crop="${crop}" data-level="${def.level}" data-cost="${def.cost}"${tag ? ` data-season="${tag.cls}"` : ''}>`
-            + `<img src="${this.baseUrl}thumbs/${crop}_ripe.png" alt="" draggable="false">${def.name}`
+            + `<img src="${cropThumb(this.baseUrl, crop)}" alt="" draggable="false">${def.name}`
             + `<span class="cost">🪙 ${def.cost} · ${formatTime(def.growTime)}</span>${locked ? `<span class="lock">🔒 Lv ${def.level}</span>` : ''}`
             + `${tag ? `<span class="tag ${tag.cls}">${tag.text}</span>` : ''}</button>`;
         }
@@ -1060,6 +1133,7 @@ export class Hud {
     this.panelKey = '';
     this.panelPressed = false;
     this.removeArmed = 0;
+    this.perkArmed = null;
     if (this.state) this.refreshPanel(this.state);
   }
 
@@ -1126,11 +1200,20 @@ export class Hud {
     const moment = momentAt(state);
     const pace = b.crop && stage !== 3 ? cropPaceNote(b.crop.kind, moment)
       : def.produce && !ready && !waiting ? producePaceNote(def.produce.good, moment) : '';
+    // A building with perks lists them beside its details on a phone.
+    const perky = perksFor(b.kind).length > 0;
+    if (perky !== this.panel.classList.contains('perky')) this.panel.classList.toggle('perky', perky);
     // The town hall's list of needs is rebuilt only when one is met or lost.
     const needs = !site && isKind(b.kind, 'townhall') ? eraNeeds(state, state.era + 1) : null;
     const met = needs ? `${state.era}:${needs.map((n) => (n.met ? 1 : 0)).join('')}` : '';
     const siteKey = site ? `${site.kind}:${site.startedAt}` : '';
-    const key = `${b.id}|${b.kind}|${siteKey}|${b.crop?.kind ?? ''}|${stage === 3 ? 'ripe' : stage ? 'growing' : ''}|${state.level}|${armed}|${state.harvestBonus}|${upgrade}|${ready}|${waiting}|${waitHave}|${met}|${pace}|${b.kind === 'field' && !b.crop ? seasonAt(state) : ''}`;
+    const perkArmed = this.perkArmedUntil > performance.now() ? this.perkArmed : null;
+    // The perks: which are owned or switched, which the purse allows, whether the hands are held up.
+    const perks = perksFor(b.kind);
+    const perkKey = perks.length
+      ? `${state.perkRev}|${b.stuck}|${perkArmed}|${perks.map((p) => perkError(state, p)?.[0] ?? 'y').join('')}|${state.era}`
+      : '';
+    const key = `${b.id}|${b.kind}|${siteKey}|${b.crop?.kind ?? ''}|${stage === 3 ? 'ripe' : stage ? 'growing' : ''}|${state.level}|${armed}|${state.harvestBonus}|${upgrade}|${ready}|${waiting}|${waitHave}|${met}|${pace}|${b.kind === 'field' && !b.crop ? seasonAt(state) : ''}|${perkKey}`;
 
     if (key !== this.panelKey) {
       this.panelKey = key;
@@ -1138,6 +1221,7 @@ export class Hud {
       this.panel.classList.toggle('site', !!site);
       let body = '';
       let actions = '';
+      let side = '';
       let title = b.kind === 'field' && b.crop ? `${CROPS[b.crop.kind].name} field` : def.name;
       if (site) {
         const target = BUILDINGS[site.kind];
@@ -1169,7 +1253,10 @@ export class Hud {
       } else if (b.kind === 'field') {
         const irrigated = isIrrigated(state, b.x, b.y);
         const irrNote = irrigated ? `<div class="facts"><span class="fact">💧 Irrigated (+${Math.round(IRRIGATION_GROWTH * 100)}% growth)</span></div>` : '';
-        if (!b.crop) {
+        const keeps = b.assign && perkOn(state, b, 'replant') ? CROPS[b.assign] : null;
+        if (!b.crop && keeps) {
+          body = `${irrNote}<p>${keeps.emoji} Sown with ${keeps.name.toLowerCase()} again as soon as the purse has 🪙 ${keeps.cost}.</p>`;
+        } else if (!b.crop) {
           body = `${irrNote}<p>Nothing planted. Pick a seed:</p>`;
           const season = seasonAt(state);
           actions = CROP_ORDER.filter((crop) => state.level >= CROPS[crop].level).map((crop) => {
@@ -1186,6 +1273,7 @@ export class Hud {
           body = `${irrNote}<p>${c.emoji} ${c.name} growing. <span data-dyn="left"></span></p><div class="bar green" style="margin-bottom:10px"><i data-dyn="growth"></i></div>`
             + (pace ? `<div class="facts"><span class="fact pace">${pace}</span></div>` : '');
         }
+        if (state.perks.has('replant')) body += keepCards(state, b, this.baseUrl);
       } else if (def.produce) {
         const p = def.produce;
         const facts = [`${p.emoji} ${payLine(p)}`, `⏱️ Every ${formatTime(p.seconds)}`];
@@ -1228,6 +1316,7 @@ export class Hud {
           actions = upgradeButton(state, b, next ? `${next.emoji} Become a ${next.name}` : `⬆️ ${BUILDINGS[def.upgradeTo].name}`);
         }
         actions += '<button class="btn plain" data-act="orders">📋 Orders</button>';
+        actions += '<button class="btn plain" data-act="perks">⚙️ Perks</button>';
       } else {
         const facts: string[] = [];
         if (def.jobs) facts.push(`🔨 Work for ${def.jobs}`);
@@ -1251,19 +1340,30 @@ export class Hud {
           body += '<p class="cost-note" data-dyn="upgrade-note" hidden></p>';
         }
       }
+      if (perks.length) {
+        if (b.stuck) {
+          body = `<p class="stuck">📦 The storehouse is full: the hands wait here until there is room.</p>${body}`;
+          actions = `<button class="btn plain" data-act="storehouse">📦 Sell goods</button>${actions}`;
+        }
+        side = perkChips(state, b, perkArmed);
+      }
       if (!site && def.removable !== false) {
         const refund = refundOf(state, b);
         actions += armed
           ? `<button class="btn danger" data-act="remove-confirm">Tap again to clear</button>`
           : `<button class="btn plain" data-act="remove">🧹 Clear${refund ? `<span class="more"> (+${refund} 🪙)</span>` : ''}</button>`;
       }
+      if (automated(state, b)) title += ' <small class="auto-tag">⚙️ Looked after</small>';
       // The colour of its roof, named: what the building is for.
       const family = familyOf(b.kind);
       // The town hall is its own family: its name already says so.
       const css = family === 'hall' ? '' : this.familyCss(family);
       // Drawn after the name by the stylesheet, so the heading's text stays the building's name.
       const tag = css ? ` data-family="${familyName(family!)}" style="--family:${css}"` : '';
-      this.panel.innerHTML = `<button class="close" data-act="close" aria-label="Close">✕</button><h2${tag}>${title}</h2>${body}<div class="actions">${actions}</div>`;
+      const main = `<h2${tag}>${title}</h2>${body}<div class="actions">${actions}</div>`;
+      // With perks, the details and the perks are two columns (side by side on a phone).
+      this.panel.innerHTML = `<button class="close" data-act="close" aria-label="Close">✕</button>`
+        + (side ? `<div class="main">${main}</div>${side}` : main);
     }
 
     // Values that change every moment are written into the existing elements,
@@ -1299,11 +1399,11 @@ export class Hud {
     } else if (def.produce && !ready && !waiting) {
       const progress = produceProgress(state, b);
       dyn('growth')!.style.width = `${Math.round(progress * 100)}%`;
-      const rate = produceRate(def.produce.good, moment);
+      const rate = produceRate(def.produce.good, moment) + (speedOf(state, b) - 1);
       setText(dyn('left')!, rate > 0 ? `${formatTime((def.produce.seconds * (1 - progress)) / rate)} left` : 'Resting for now');
     } else if (b.crop && stage !== 3) {
       const growth = cropProgress(state, b);
-      const rate = cropGrowthRate(state, b);
+      const rate = cropGrowthRate(state, b) + (speedOf(state, b) - 1) * weatherGrowthRate(WEATHER[weatherAt(state)].rain);
       dyn('growth')!.style.width = `${Math.round(growth * 100)}%`;
       setText(dyn('left')!, `${formatTime((CROPS[b.crop.kind].growTime * (1 - growth)) / rate)} left`);
     }
@@ -1351,6 +1451,34 @@ export class Hud {
         this.handlers.select(null);
         this.showOrders();
         break;
+      case 'perks':
+        this.handlers.select(null);
+        this.showPerks();
+        break;
+      case 'storehouse':
+        this.handlers.select(null);
+        this.showStorehouse();
+        break;
+      case 'perk-switch': {
+        const perk = target.dataset.perk as PerkKind;
+        this.handlers.switchPerk(b.id, perk, !perkOn(this.state!, b, perk));
+        break;
+      }
+      case 'perk-buy':
+        // Bought for the whole family: a second tap confirms.
+        this.perkArmed = target.dataset.perk as PerkKind;
+        this.perkArmedUntil = performance.now() + 3000;
+        this.panelKey = '';
+        break;
+      case 'perk-confirm':
+        this.perkArmed = null;
+        this.handlers.buyPerk(target.dataset.perk as PerkKind);
+        break;
+      case 'assign': {
+        const crop = (target.dataset.crop || null) as CropKind | null;
+        this.handlers.assign(b.id, crop);
+        break;
+      }
     }
   }
 
@@ -1765,6 +1893,43 @@ export class Hud {
       + `<div class="sheet-actions"><button class="btn plain" data-act="show-storehouse">📦 Storehouse</button></div>`;
   }
 
+  /**
+   * Every family of buildings and its perks: what each does, and whether the
+   * village has it, can buy it now, or must wait for an era.
+   */
+  private perksHtml(state: GameState): string {
+    const counts: Record<PerkFamily, number> = { fields: 0, pens: 0, works: 0 };
+    for (const b of state.producers) {
+      const family = perkFamily(b.kind);
+      if (family && b.id >= state.wildBelow) counts[family]++;
+    }
+    const row = (perk: PerkKind): string => {
+      const def = PERKS[perk];
+      const error = perkError(state, perk);
+      const status = error === 'owned' ? '<span class="perk-owned">✓ Yours</span>'
+        : error === 'era' ? `<span class="perk-lock">🔒 ${ERAS[def.era]!.emoji} ${ERAS[def.era]!.name}</span>`
+          : `<button class="btn small" data-act="perk-buy" data-perk="${perk}"${error ? ' disabled' : ''}>${perkPrice(perk)}</button>`;
+      return `<div class="row perk-row${error === 'owned' ? ' owned' : ''}"><span>${def.emoji} ${def.name}<small>${def.desc}</small></span>${status}</div>`;
+    };
+    const families = (Object.keys(PERK_FAMILY_INFO) as PerkFamily[]).map((family) => {
+      const info = PERK_FAMILY_INFO[family];
+      const own = perksOfFamily(family).filter((p) => PERKS[p].families.length === 1);
+      return `<h3>${info.emoji} ${info.name} <small>(${counts[family]})</small></h3><p class="perk-family">${info.desc}</p>${own.map(row).join('')}`;
+    }).join('');
+    const shared = PERK_ORDER.filter((p) => PERKS[p].families.length > 1);
+    return `<button class="close" data-act="close" aria-label="Close">✕</button>`
+      + `<h2>⚙️ Perks</h2>`
+      + `<p>A perk is bought once for every building of its family, now and later; switch it off for one in its details. `
+      + `The hands keep working while you are away. They come a while after something is ready (${Math.round(AUTO_DELAY * 100)}% of its time), `
+      + `earn ${Math.round(AUTO_XP * 100)}% of the experience, and leave ${Math.round(AUTO_ROOM * 100)}% of the storehouse for your own taps.</p>`
+      + families
+      + `<h3>🏘️ Everything above</h3><p class="perk-family">The market cart sells for ${Math.round(CART_PRICE * 100)}% of the price.</p>${shared.map(row).join('')}`;
+  }
+
+  showPerks(): void {
+    if (this.state) this.openSheet(this.perksHtml(this.state), 'perks');
+  }
+
   showFishBook(): void {
     if (this.state) this.openSheet(this.fishBookHtml(this.state), 'fishbook');
   }
@@ -1963,6 +2128,9 @@ export class Hud {
       case 'close':
         this.closeSheet();
         return;
+      case 'perk-buy':
+        this.handlers.buyPerk(target.dataset.perk as PerkKind);
+        return;
       case 'toggle': {
         const key = target.dataset.key as 'sound' | 'perf' | 'shadows' | 'followClock' | 'weatherFx';
         this.settings[key] = !this.settings[key];
@@ -2116,6 +2284,9 @@ export class Hud {
         }
         return;
       }
+      case 'show-perks':
+        this.showPerks();
+        return;
       case 'show-hall': {
         // The hall itself: what it gives, and its next improvement.
         const hall = this.state ? townHall(this.state) : undefined;

@@ -94,6 +94,14 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   boathouse) into the fish book (`state.waterside`, saved as `w`). Jetties (`leisure: 'swim'`) and
   boathouses (`'boat'`) lift nearby homes on warm or fair days; lantern nights lift every home.
   A batch can need an `input` from the storehouse (the water mill grinds wheat into flour).
+  `perks.ts` is the one place perks are applied: buildings that look after themselves. A perk
+  (`PERKS` in `defs.ts`) is bought once for a family (`PERK_FAMILY`: fields, pens and ponds,
+  workplaces), opens with an era, and can be switched off per building (`Building.perksOff`); a
+  field keeps a crop (`Building.assign`) with the seed drill. `stepPerks` runs once a game second,
+  so also in `fastForward`: the hands take what is ready `AUTO_DELAY` late, for `AUTO_XP` of the
+  experience, never into the last `AUTO_ROOM` of the storehouse (a building waiting for room is
+  `stuck`, drawn with a crate), and 'speed' perks multiply with the rain's growth. Saved as `pk`
+  and `ab`, both optional.
 - `src/render/` — three.js only. Reads the game state, never changes it. `renderer.ts` draws the
   village; `effects.ts` the pond surface and particles; `ground.ts` grass colours, tufts and
   flowers; `animals.ts` the animals in their pens; `life.ts` the ducks, lily pads and reeds on the
@@ -153,7 +161,7 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   ships 192 px copies of only the thumbnails the menus show. Nothing generated is committed, so it
   cannot fall behind the GLBs, and a machine without Blender builds the game from what is in `art/`.
 - `public/probe.html` — standalone page that measures the real frame rate on a phone.
-- `tests/sim.test.ts` — the rules. `tests/regions.test.ts` — the outer regions, caravans, the camera limits. `tests/water.test.ts` — fish, the fish book, water buildings, leisure on the water. `tests/boundaries.test.ts` — fence and wall pieces. `tests/pack.test.ts` — the model pack and thumbnails against
+- `tests/sim.test.ts` — the rules. `tests/regions.test.ts` — the outer regions, caravans, the camera limits. `tests/water.test.ts` — fish, the fish book, water buildings, leisure on the water. `tests/perks.test.ts` — perks, automation, storage caps, catch-up, saves. `tests/boundaries.test.ts` — fence and wall pieces. `tests/pack.test.ts` — the model pack and thumbnails against
   their sources in `art/`. `tests/e2e/` — the browser play tests.
 
 ## Rules for every agent, on every machine

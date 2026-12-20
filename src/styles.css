@@ -1219,6 +1219,190 @@ html.installed body {
   opacity: 0.5;
 }
 
+/* ---- Perks: a building's switches, a field's crop to keep, the overview ---- */
+
+.perks,
+.keep {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin: 0 0 8px;
+}
+
+.perks-title {
+  flex: none;
+  min-height: 36px;
+  margin-right: 2px;
+  padding: 0 6px 0 0;
+  background: none;
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 900;
+}
+
+.perks-title span {
+  color: var(--wood);
+}
+
+.perk-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 3px 6px 3px 10px;
+  border-radius: 12px;
+  background: #fff;
+  border: 2px solid var(--cream-deep);
+  color: var(--ink);
+  font-weight: 800;
+  font-size: 12.5px;
+  line-height: 1.15;
+  text-align: left;
+}
+
+.perk-chip small {
+  color: var(--ink-soft);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.perk-chip .switch {
+  width: 38px;
+  height: 22px;
+}
+
+.perk-chip .switch::after {
+  top: 2px;
+  left: 2px;
+  width: 18px;
+  height: 18px;
+}
+
+.perk-chip .switch.on::after {
+  transform: translateX(16px);
+}
+
+.perk-chip.on {
+  border-color: var(--green-dark);
+  background: #e9f8d6;
+}
+
+.perk-chip.buy {
+  border-color: var(--wood);
+  background: var(--cream-deep);
+  padding-right: 10px;
+}
+
+.perk-chip.buy.armed {
+  border-color: var(--green-dark);
+  background: var(--green);
+  color: #fff;
+}
+
+.perk-chip.buy.armed small {
+  color: #fff;
+}
+
+.perk-chip.poor small {
+  color: var(--red);
+}
+
+.perk-chip[disabled] {
+  opacity: 0.7;
+}
+
+.perk-chip.locked {
+  opacity: 0.6;
+  filter: grayscale(1);
+  padding-right: 10px;
+}
+
+.perk-chip.more {
+  border: none;
+  background: none;
+  color: var(--wood);
+  padding: 3px 6px;
+}
+
+.keep-cards {
+  display: flex;
+  gap: 6px;
+  max-width: 100%;
+  padding: 2px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  touch-action: pan-x;
+}
+
+.keep-cards::-webkit-scrollbar {
+  display: none;
+}
+
+.keep .card {
+  width: 76px;
+}
+
+.keep .card img,
+.keep .card .glyph {
+  width: 44px;
+  height: 44px;
+}
+
+.keep .card .glyph {
+  font-size: 26px;
+}
+
+#panel h2 .auto-tag {
+  margin-left: 4px;
+  padding: 1px 7px;
+  border-radius: 9px;
+  background: #e9f8d6;
+  color: var(--green-dark);
+  font-size: 11.5px;
+  font-weight: 800;
+  vertical-align: 2px;
+  white-space: nowrap;
+}
+
+#panel p.stuck {
+  padding: 4px 8px;
+  border-radius: 10px;
+  background: #ffe1d6;
+  color: #a8322f;
+}
+
+.perk-row.owned > span:first-child {
+  opacity: 0.8;
+}
+
+.perk-owned {
+  flex: none;
+  color: var(--green-dark);
+  font-weight: 900;
+  white-space: nowrap;
+}
+
+.perk-lock {
+  flex: none;
+  padding: 3px 9px;
+  border-radius: 10px;
+  background: var(--cream-deep);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+#sheet-card h3 small {
+  color: var(--ink-soft);
+  font-size: 12.5px;
+}
+
+#sheet-card p.perk-family {
+  margin: -4px 0 4px;
+  font-size: 12.5px;
+}
+
 /* ---- The first-time guide and placing tips ---------------------------- */
 
 /* Placed at the target by a transform from src/ui/guide.ts; the parts sit around that point. */
@@ -2188,6 +2372,83 @@ a.link {
   .needs {
     gap: 2px 6px;
     font-size: 12.5px;
+  }
+
+  /* A building with perks: its details on the left, the perks stacked on the
+     right, from beside the close button down. */
+  #panel.perky:not([hidden]) {
+    display: grid;
+    grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.9fr);
+    column-gap: 12px;
+    align-items: start;
+  }
+
+  #panel.perky > .main {
+    grid-column: 1;
+    min-width: 0;
+  }
+
+  #panel.perky > .close {
+    z-index: 1;
+  }
+
+  #panel.perky > .perks {
+    grid-column: 2;
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: stretch;
+    gap: 4px;
+    margin: 0;
+  }
+
+  #panel.perky .perks-title {
+    min-height: 34px;
+    margin: 0 44px 0 0;
+    text-align: left;
+  }
+
+  #panel.perky .perk-chip {
+    justify-content: space-between;
+    min-height: 32px;
+    padding-top: 2px;
+    padding-bottom: 2px;
+    font-size: 12px;
+  }
+
+  #panel.perky .perk-chip.buy,
+  #panel.perky .perk-chip.locked {
+    flex-wrap: wrap;
+    column-gap: 6px;
+    row-gap: 0;
+  }
+
+  #panel.perky h2 {
+    margin-right: 0;
+  }
+
+  .keep {
+    flex-wrap: nowrap;
+    gap: 6px;
+    margin-bottom: 6px;
+  }
+
+  .keep-cards {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .keep .card {
+    width: 66px;
+  }
+
+  .keep .card img,
+  .keep .card .glyph {
+    width: 36px;
+    height: 36px;
+  }
+
+  .keep .card .cost {
+    top: 24px;
   }
 
   .needs .tip {

@@ -27,6 +27,7 @@ import { Detail, ModelPool, SHADOW_LAYER } from './instances';
 import { Birds, Fireflies, LampGlows, MAX_FIREFLIES, Rain } from './outdoors';
 import { Atmosphere, type SwayShape } from './sky';
 import { emptySky, skyAt, type Sky } from '../sim/weather';
+import { automated } from '../sim/perks';
 import { uploadFirst } from './upload';
 import { LIGHTENED, LIGHTENED_STAND_INS, NATURE, quarterTurnViews } from './visible';
 
@@ -916,6 +917,9 @@ export class GameRenderer {
   private ordersIcon: IconLayer;
   private merchantIcon: IconLayer;
   private caravanIcon: IconLayer;
+  /** A small gear over what the perks look after, and a crate over what waits for room in the storehouse. */
+  private autoIcon: IconLayer;
+  private fullIcon: IconLayer;
   private hall: Building | null = null;
   /** The village's caravan stop, if it has one. */
   private stop: Building | null = null;
@@ -1079,6 +1083,10 @@ export class GameRenderer {
     this.icons.set('merchant', this.merchantIcon);
     this.caravanIcon = new IconLayer(this.scene, '🐫', '#fff3c4');
     this.icons.set('caravan', this.caravanIcon);
+    this.autoIcon = new IconLayer(this.scene, '⚙️', '#e9f8d6');
+    this.fullIcon = new IconLayer(this.scene, '📦', '#ffc9b8');
+    this.icons.set('auto', this.autoIcon);
+    this.icons.set('full', this.fullIcon);
     for (const crop of Object.values(CROPS)) this.icons.set(crop.kind, new IconLayer(this.scene, crop.emoji, '#fff3c4'));
     for (const def of Object.values(BUILDINGS)) {
       if (!def.produce) continue;
@@ -2151,17 +2159,34 @@ export class GameRenderer {
     // Icons keep a readable size on screen however far the camera is zoomed out.
     const size = Math.max(0.55, this.view.span * 0.055);
 
+    // Waiting for room in the storehouse: a crate, clearly. Looked after by the perks: a small
+    // gear low over the corner, steady, only while nothing else shows there.
+    const small = size * 0.5;
     for (const field of this.fields) {
-      if (!field.crop || cropStage(state, field) !== 3) continue;
-      const bob = Math.sin(time * 3 + field.id) * 0.08;
-      this.icons.get(field.crop.kind)!.push(field.x + 1, 1.25 + bob, field.y + 1, size, this.iconFacing);
+      if (field.stuck) {
+        this.fullIcon.push(field.x + 1, 1.25, field.y + 1, size, this.iconFacing);
+        continue;
+      }
+      if (field.crop && cropStage(state, field) === 3) {
+        const bob = Math.sin(time * 3 + field.id) * 0.08;
+        this.icons.get(field.crop.kind)!.push(field.x + 1, 1.25 + bob, field.y + 1, size, this.iconFacing);
+      } else if (state.perks.size > 0 && automated(state, field)) {
+        this.autoIcon.push(field.x + 1.6, 0.55, field.y + 1.6, small, this.iconFacing);
+      }
     }
 
     for (const pen of this.pens) {
-      if (!produceReady(state, pen)) continue;
       const def = BUILDINGS[pen.kind];
-      const bob = Math.sin(time * 3 + pen.id) * 0.08;
-      this.icons.get(pen.kind)!.push(pen.x + def.w / 2, 1.35 + bob, pen.y + def.h / 2, size, this.iconFacing);
+      if (pen.stuck) {
+        this.fullIcon.push(pen.x + def.w / 2, 1.35, pen.y + def.h / 2, size, this.iconFacing);
+        continue;
+      }
+      if (produceReady(state, pen)) {
+        const bob = Math.sin(time * 3 + pen.id) * 0.08;
+        this.icons.get(pen.kind)!.push(pen.x + def.w / 2, 1.35 + bob, pen.y + def.h / 2, size, this.iconFacing);
+      } else if (state.perks.size > 0 && automated(state, pen)) {
+        this.autoIcon.push(pen.x + def.w - 0.3, 0.75, pen.y + def.h - 0.3, small, this.iconFacing);
+      }
     }
 
     for (const home of this.homes) {

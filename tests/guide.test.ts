@@ -9,6 +9,7 @@ import {
   type Building, type GameState,
 } from '../src/sim/state';
 import { cartSpot } from '../src/sim/trade';
+import { buyPerk, switchPerk } from '../src/sim/perks';
 import { buyablePlots, goalBlocker, goalTool, goalWaiting, guideStep, neededGood, type GuideContext } from '../src/ui/guide';
 
 const none: GuideContext = { tool: { type: 'none' }, selected: null };
@@ -207,5 +208,43 @@ describe('the guide for trading, land and the merchant', () => {
   it('shows nothing for map goals while a sheet covers the map', () => {
     const state = newGame(7);
     expect(guideStep(state, { ...none, sheet: 'happiness' })).toBeNull();
+  });
+});
+
+describe('the guide for perks', () => {
+  /** A village of the era a perk opens in, rich enough for it, on the goal that asks for it. */
+  function onGoal(id: string, era: number): GameState {
+    const state = newGame(7);
+    state.level = 10;
+    state.coins = 20000;
+    townHall(state)!.kind = ERAS[era]!.hall;
+    state.rev++;
+    state.quest = QUESTS.findIndex((q) => q.id === id);
+    return state;
+  }
+
+  it('leads to a field, its seed drill (bought for every field), then a crop to keep', () => {
+    const state = onGoal('assign', 1);
+    const field = place(state, 'field', 5, 0);
+    expect(guideStep(state, none)).toMatchObject({ kind: 'tile', id: field.id });
+    expect(guideStep(state, { ...none, selected: field })).toMatchObject({ kind: 'panel', act: 'perk-buy', perk: 'replant' });
+    buyPerk(state, 'replant');
+    expect(guideStep(state, { ...none, selected: field })).toMatchObject({ kind: 'panel', act: 'assign', crop: 'wheat' });
+    // Short of coins: nothing to point at, and the goal says what it costs.
+    const poor = onGoal('assign', 1);
+    place(poor, 'field', 5, 0);
+    poor.coins = 10;
+    expect(guideStep(poor, none)).toBeNull();
+    expect(goalWaiting(poor)).toContain('Seed drill');
+  });
+
+  it('leads to a pen, its herders, and switches them back on if they were turned off', () => {
+    const state = onGoal('autocollect', 2);
+    const coop = place(state, 'coop', 5, 0);
+    expect(guideStep(state, none)).toMatchObject({ kind: 'tile', id: coop.id });
+    expect(guideStep(state, { ...none, selected: coop })).toMatchObject({ kind: 'panel', perk: 'herd' });
+    buyPerk(state, 'herd');
+    switchPerk(state, coop.id, 'herd', false);
+    expect(guideStep(state, { ...none, selected: coop })).toMatchObject({ kind: 'panel', act: 'perk-switch', perk: 'herd' });
   });
 });
