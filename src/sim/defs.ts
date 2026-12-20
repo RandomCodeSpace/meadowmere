@@ -880,35 +880,6 @@ export interface StandInPart {
  * Remove its entry once art/models/<kind>.glb and art/thumbs/<kind>.png exist.
  */
 export const STAND_INS: Partial<Record<BuildingKind, readonly StandInPart[]>> = {
-  // Life on the water (art for the next round: see the pull request's art list).
-  // The fish pond's water is drawn by the pond surface itself (see effects.ts).
-  fish_pond: [
-    { model: 'reeds', x: -0.62, z: -0.6 },
-    { model: 'reeds', x: 0.66, z: 0.58, turns: 2 },
-    { model: 'lily_pads', x: 0.12, z: -0.05, scale: 0.9 },
-    { model: 'rock', x: 0.7, z: -0.68, scale: 0.45 },
-    { model: 'rock_2', x: -0.72, z: 0.66, scale: 0.4 },
-  ],
-  duck_house: [
-    { model: 'coop', z: -0.04, scale: 0.46 },
-    { model: 'haystack', x: 0.32, z: 0.34, scale: 0.3 },
-  ],
-  basket_weaver: [
-    { model: 'cottage', x: -0.18, z: -0.2, scale: 0.7 },
-    { model: 'haystack', x: 0.6, z: 0.55, scale: 0.55 },
-    { model: 'picnic_blanket', x: -0.5, z: 0.6, scale: 0.7 },
-    { model: 'reeds', x: 0.65, z: -0.62 },
-  ],
-  boathouse: [
-    { model: 'barn', x: -0.15, z: -0.15, scale: 0.72 },
-    { model: 'barrel_stack', x: 0.66, z: 0.62, scale: 0.75 },
-    { model: 'lantern_post', x: -0.7, z: 0.7 },
-  ],
-  water_mill: [
-    { model: 'workshop', x: -0.2, z: -0.12, scale: 0.8 },
-    { model: 'cart', x: 0.66, z: 0.2, turns: 1, scale: 0.9 },
-    { model: 'crate_stack', x: -0.62, z: 0.66, scale: 0.7 },
-  ],
   // The halls of the last two eras, until their own models land (see ERA_LOOKS and the era art list).
   townhall_4: [
     { model: 'townhall_3', z: -0.12, scale: 0.94 },

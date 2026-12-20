@@ -122,6 +122,7 @@
   "tree_pine_2_far__canopy": {"pivot": [0, 0, 0], "axis": [0, 0, 1], "offset": [0, 0.45, 0]},
   "tree_pine__canopy": {"pivot": [0, 0, 0], "axis": [0, 0, 1], "offset": [0, 0.45, 0]},
   "tree_pine_far__canopy": {"pivot": [0, 0, 0], "axis": [0, 0, 1], "offset": [0, 0.45, 0]},
+  "water_mill__wheel": {"pivot": [0, 0, 0], "axis": [1, 0, 0], "offset": [0.712, 0.752, 0]},
   "well_2__bucket": {"pivot": [0, 0, 0], "axis": [1, 0, 0], "offset": [-0.086, 0.52, -0.017]},
   "well_2__crank": {"pivot": [0, 0, 0], "axis": [1, 0, 0], "offset": [0, 0.536, -0.067]},
   "well__bucket": {"pivot": [0, 0, 0], "axis": [1, 0, 0], "offset": [-0.086, 0.52, -0.017]},

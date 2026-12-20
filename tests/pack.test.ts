@@ -114,6 +114,7 @@ describe('model pack', () => {
       expect(packed.get(key)!.positions.length, key).toBeGreaterThan(0);
       if (packed.has(`${parent}_far`)) expect(packed.get(`${parent}_far__${suffix}`)?.part).toEqual(part);
     }
+    expect(packed.get('water_mill__wheel')?.part?.axis).toEqual([1, 0, 0]);
     expect(packed.get('windmill__sails')?.part?.offset).toEqual([0, 1.85, 0.7]);
   });
 
@@ -121,7 +122,8 @@ describe('model pack', () => {
     const { bytes } = buildModelPack({ compress: false });
     const models = decodePack(bytes.slice().buffer as ArrayBuffer);
     const lit = new Map(models.map((m) => [m.name, m.lit ? m.lit.reduce((a, b) => a + b, 0) : 0]));
-    for (const key of ['cottage', 'cottage_2', 'cottage_3', 'tavern', 'townhall', 'bakery', 'lamp', 'lantern_post', 'forager_hut', 'mine__lantern']) {
+    for (const key of ['cottage', 'cottage_2', 'cottage_3', 'tavern', 'townhall', 'bakery', 'lamp', 'lantern_post', 'forager_hut', 'mine__lantern',
+      'boathouse', 'water_mill', 'basket_weaver', 'duck_house', 'floating_lantern']) {
       expect(lit.get(key), key).toBeGreaterThan(0);
     }
     for (const key of ['tree_oak', 'tree_pine', 'field', 'road', 'well', 'rock', 'citizen_body']) expect(lit.get(key) ?? 0, key).toBe(0);

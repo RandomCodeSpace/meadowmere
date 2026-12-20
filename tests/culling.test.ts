@@ -108,6 +108,7 @@ describe('lightened trees and rocks', () => {
       expect(library.still.get(key)?.drawRange.count ?? count(key), key).toBe(count(key) - idle);
     }
     expect(library.still.has('windmill')).toBe(true);
+    expect(library.still.has('water_mill')).toBe(true);
     for (const key of ['tree_oak', 'cow', 'cottage', 'well', 'barn', 'merchant_wagon']) {
       expect(library.still.has(key), key).toBe(false);
     }

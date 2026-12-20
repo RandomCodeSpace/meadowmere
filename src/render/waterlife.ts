@@ -183,68 +183,19 @@ export class FishShadows {
 
 // ---- Boats and swimmers -------------------------------------------------------------
 
-/** A box of flat colour, as triangles with normals and colours, moved to (x, y, z). */
-function box(w: number, h: number, l: number, x: number, y: number, z: number, color: number): THREE.BufferGeometry {
-  const g = new THREE.BoxGeometry(w, h, l).toNonIndexed();
-  g.translate(x, y, z);
-  const c = new THREE.Color(color);
-  const count = g.getAttribute('position').count;
-  const colors = new Float32Array(count * 3);
-  for (let i = 0; i < count; i++) colors.set([c.r, c.g, c.b], i * 3);
-  g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  g.deleteAttribute('uv');
-  return g;
-}
-
-/** One geometry from many: their positions, normals and colours one after another. */
-function merge(pieces: THREE.BufferGeometry[]): THREE.BufferGeometry {
-  const merged = new THREE.BufferGeometry();
-  for (const name of ['position', 'normal', 'color']) {
-    let total = 0;
-    for (const p of pieces) total += p.getAttribute(name)?.array.length ?? 0;
-    const out = new Float32Array(total);
-    let o = 0;
-    for (const p of pieces) {
-      const a = p.getAttribute(name)?.array as Float32Array | undefined;
-      if (!a) continue;
-      out.set(a, o);
-      o += a.length;
-    }
-    merged.setAttribute(name, new THREE.BufferAttribute(out, 3));
-  }
-  merged.computeBoundingSphere();
-  return merged;
-}
-
-/**
- * A little rowing boat with a villager at the oars, made in code until the
- * artist's model lands (see the art list): a hull, its thwart, two oars, and
- * a villager's body and head from the pack. Its bow points along +z.
- */
-export function boatGeometry(models: ModelLibrary): THREE.BufferGeometry {
-  const pieces = [
-    box(0.3, 0.07, 0.58, 0, 0.035, 0, 0x8a5a33),
-    box(0.22, 0.09, 0.5, 0, 0.075, 0, 0x6e4526),
-    box(0.34, 0.045, 0.2, 0, 0.1, -0.21, 0xa06a3c),
-    box(0.34, 0.045, 0.2, 0, 0.1, 0.21, 0xa06a3c),
-    box(0.24, 0.03, 0.06, 0, 0.12, 0.02, 0xc9935a),
-    box(0.62, 0.018, 0.03, 0, 0.13, 0.06, 0xd9b27a),
-    box(0.06, 0.01, 0.12, -0.31, 0.12, 0.06, 0xd9b27a),
-    box(0.06, 0.01, 0.12, 0.31, 0.12, 0.06, 0xd9b27a),
-  ];
-  for (const key of ['citizen_body', 'citizen_head']) {
-    if (!models.has(key)) continue;
-    const g = models.get(key).clone();
-    g.scale(0.62, 0.62, 0.62);
-    // Facing the stern, as a rower sits.
-    g.rotateY(Math.PI);
-    g.translate(0, 0.07, 0.04);
-    pieces.push(g);
-  }
-  return merge(pieces);
+function floatingMesh(scene: THREE.Scene, geometry: THREE.BufferGeometry, material: THREE.Material, capacity: number): THREE.InstancedMesh {
+  const mesh = new THREE.InstancedMesh(geometry, material, capacity);
+  mesh.frustumCulled = false;
+  mesh.count = 0;
+  mesh.visible = false;
+  mesh.castShadow = false;
+  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  scene.add(mesh);
+  return mesh;
 }
 
 const BOAT_GAIT: Gait = { leg: 11, speed: 0.22, turn: 1.6, step: 0, cadence: 0, shadowW: 0, shadowL: 0, base: 0.0, float: 0.012 };
+const SWIM_GAIT: Gait = { leg: 7, speed: 0.12, turn: 0.9, step: 0, cadence: 0, shadowW: 0, shadowL: 0, base: 0, float: 0.012 };
 const MAX_BOATS = 24;
 const MAX_SWIMMERS = 24;
 
@@ -254,32 +205,14 @@ export class Boaters {
   private swimmers: THREE.InstancedMesh;
   private boatList: Float[] = [];
   private swimList: Float[] = [];
-  private swimGait: Gait;
   /** How far out each is, from 0 (all in) to 1, easing as the weather turns. */
   private boatsOut = 0;
   private swimOut = 0;
   visible = 0;
 
   constructor(scene: THREE.Scene, models: ModelLibrary, material: THREE.Material) {
-    this.boats = this.make(scene, boatGeometry(models), material, MAX_BOATS);
-    // A swimmer is a head just above the water.
-    const head = models.get('citizen_head');
-    if (!head.boundingBox) head.computeBoundingBox();
-    const bottom = head.boundingBox!.min.y;
-    const top = head.boundingBox!.max.y;
-    this.swimGait = { leg: 7, speed: 0.12, turn: 0.9, step: 0, cadence: 0, shadowW: 0, shadowL: 0, base: -bottom - (top - bottom) * 0.42, float: 0.018 };
-    this.swimmers = this.make(scene, head, material, MAX_SWIMMERS);
-  }
-
-  private make(scene: THREE.Scene, geometry: THREE.BufferGeometry, material: THREE.Material, capacity: number): THREE.InstancedMesh {
-    const mesh = new THREE.InstancedMesh(geometry, material, capacity);
-    mesh.frustumCulled = false;
-    mesh.count = 0;
-    mesh.visible = false;
-    mesh.castShadow = false;
-    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    scene.add(mesh);
-    return mesh;
+    this.boats = floatingMesh(scene, models.get('rowing_boat'), material, MAX_BOATS);
+    this.swimmers = floatingMesh(scene, models.get('swimmer'), material, MAX_SWIMMERS);
   }
 
   /** Where the boats and swimmers keep to. Called when the map changes. */
@@ -292,7 +225,7 @@ export class Boaters {
     this.boatsOut = Math.max(0, Math.min(1, this.boatsOut + (boating ? dt : -dt) / 3));
     this.swimOut = Math.max(0, Math.min(1, this.swimOut + (swimming ? dt : -dt) / 3));
     const b = this.place(this.boats, this.boatList, BOAT_GAIT, this.boatsOut, time);
-    const s = this.place(this.swimmers, this.swimList, this.swimGait, this.swimOut, time);
+    const s = this.place(this.swimmers, this.swimList, SWIM_GAIT, this.swimOut, time);
     this.visible = b + s;
     return this.visible;
   }
@@ -376,11 +309,12 @@ void main() {
 const MAX_LIGHTS = 256;
 /** Lanterns floating at once on each patch of water on a lantern night. */
 const LANTERNS_PER_PATCH = 7;
+const MAX_PATCHES = 16;
 
 /**
  * Floating lanterns on a lantern night, and the reflections of every lamp,
  * lit window and lantern in the water after dark: soft warm glows over the
- * picture, the reflections drawn out and shivering. One draw for all of them.
+ * picture, the reflections drawn out and shivering. One draw for the light, one for the paper lanterns.
  */
 export class WaterLights {
   private mesh: THREE.InstancedMesh;
@@ -388,6 +322,7 @@ export class WaterLights {
   private data: Float32Array;
   /** Reflections of lights that stay put (lamps and windows by the water), four numbers each. */
   private still: number[] = [];
+  private rafts: THREE.InstancedMesh;
   private lanterns: Float[] = [];
   private uniforms = {
     uRight: { value: new THREE.Vector3() },
@@ -400,7 +335,8 @@ export class WaterLights {
   private lanternsOut = 0;
   visible = 0;
 
-  constructor(scene: THREE.Scene, right: THREE.Vector3, up: THREE.Vector3) {
+  constructor(scene: THREE.Scene, right: THREE.Vector3, up: THREE.Vector3, models: ModelLibrary, surface: THREE.Material) {
+    this.rafts = floatingMesh(scene, models.get('floating_lantern'), surface, MAX_PATCHES * LANTERNS_PER_PATCH);
     this.uniforms.uRight.value.copy(right);
     this.uniforms.uUp.value.copy(up);
     const geometry = new THREE.InstancedBufferGeometry();
@@ -447,8 +383,8 @@ export class WaterLights {
       const c = centreOf(b);
       mirror(c.x, 0.65 * Math.min(def.w, def.h), c.y, 0.55);
     }
-    this.still = still.slice(0, (MAX_LIGHTS - LANTERNS_PER_PATCH * 16) * 4);
-    this.lanterns = lanterns.slice(0, 16);
+    this.still = still.slice(0, (MAX_LIGHTS - LANTERNS_PER_PATCH * MAX_PATCHES) * 4);
+    this.lanterns = lanterns.slice(0, MAX_PATCHES);
   }
 
   /** `lights`: how lit the lamps and windows are (0 to 1); `lanternNight`: whether lanterns are out on the water. */
@@ -456,6 +392,8 @@ export class WaterLights {
     this.lanternsOut = Math.max(0, Math.min(1, this.lanternsOut + (lanternNight ? dt : -dt) / 4));
     const lanterns = this.lanternsOut > 0.001 ? this.lanterns.length * LANTERNS_PER_PATCH : 0;
     const reflections = lights > 0.02 ? this.still.length / 4 : 0;
+    this.rafts.count = 0;
+    this.rafts.visible = lanterns > 0;
     const n = Math.min(MAX_LIGHTS, reflections + lanterns * 2);
     if (n === 0) {
       this.mesh.count = 0;
@@ -483,12 +421,17 @@ export class WaterLights {
         const x = y.x0 + (y.x1 - y.x0) * u;
         const z = y.z0 + (y.z1 - y.z0) * v;
         const h = 0.07 + Math.sin(time * 1.3 + a) * 0.015;
+        const m = this.rafts.instanceMatrix.array;
+        const i = this.rafts.count++ * 16;
+        m[i] = m[i + 5] = m[i + 10] = size;
+        m[i + 12] = x; m[i + 13] = WATER_Y; m[i + 14] = z;
         const o = k * 4;
         d[o] = x; d[o + 1] = h + 0.05; d[o + 2] = z; d[o + 3] = 0.6 * size;
         d[o + 4] = x + h; d[o + 5] = WATER_Y + 0.02; d[o + 6] = z + h; d[o + 7] = -0.5 * size;
         k += 2;
       }
     }
+    if (this.rafts.count) uploadFirst(this.rafts.instanceMatrix, this.rafts.count, 16);
     this.spots.clearUpdateRanges();
     this.spots.addUpdateRange(0, k * 4);
     this.spots.needsUpdate = true;

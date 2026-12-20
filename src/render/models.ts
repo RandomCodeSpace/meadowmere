@@ -312,7 +312,7 @@ export class ModelLibrary {
         const parts = this.parts.get(parent) ?? [];
         parts.push({
           key: model.name,
-          idle: /__(sails|flag|banner|bees|boat|rack)/.test(model.name),
+          idle: /__(sails|wheel$|flag|banner|bees|boat|rack)/.test(model.name),
           axis: new THREE.Vector3(...model.part.axis),
           rest: new THREE.Matrix4().makeTranslation(...model.part.offset),
         });

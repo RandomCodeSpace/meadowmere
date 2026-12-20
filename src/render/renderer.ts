@@ -43,6 +43,8 @@ const UP = new THREE.Vector3().crossVectors(RIGHT, FORWARD).normalize();
 const CAMERA_DISTANCE = 90;
 
 
+const hasWaterChannel = (kind: string): boolean => kind === 'fishing_dock' || kind === 'boathouse' || kind === 'water_mill';
+
 export const MIN_SPAN = 5;
 /**
  * The furthest zoom out, before the screen's own limit: zoomed out, the camera
@@ -161,6 +163,7 @@ const SMOKE_STEP = 0.35;
  * tile before any turn: x, height, z and the size of the glow.
  */
 const GLOWS: Partial<Record<BuildingKind, readonly (readonly [number, number, number, number])[]>> = {
+  boathouse: [[0.739, 0.742, 0.852, 1.1]],
   mine: [[0.727, 0.768, 0.59, 0.91]],
   lamp: [[0, 1.12, 0, 1.6]],
   lantern_post: [[0, 0.6, 0, 1.2]],
@@ -800,7 +803,7 @@ export class GameRenderer {
     this.ripples = new Ripples(this.scene);
     this.rain = new Rain(this.scene, RIGHT);
     this.lampGlows = new LampGlows(this.scene, RIGHT, UP);
-    this.waterLights = new WaterLights(this.scene, RIGHT, UP);
+    this.waterLights = new WaterLights(this.scene, RIGHT, UP, models, this.material);
     this.fireflies = new Fireflies(this.scene, RIGHT, UP);
     this.birds = new Birds(this.scene);
     for (const kind of Object.keys(CROP_COLORS) as CropKind[]) {
@@ -1009,7 +1012,6 @@ export class GameRenderer {
     let pool = this.pools.get(key);
     if (!pool) {
       const partOnly = key.includes('__');
-      const sails = key.endsWith('__sails');
       const lighten = lightened(key);
       const screen = lighten ? this.models.screen(key) : this.models.get(key);
       pool = new ModelPool(this.scene, {
@@ -1020,7 +1022,7 @@ export class GameRenderer {
         far: lighten ? this.models.handFar(key) ?? this.models.far(key) : screen,
         shadow: key === 'field' || partOnly || key === LILY ? null : this.models.get(key),
         material: key.startsWith('tree_') || key === 'bush' ? this.swaying : CROP_KEYS.has(key) ? this.cropSway : this.material,
-        spins: sails,
+        spins: key.endsWith('__sails') || key.endsWith('__wheel'),
         minChunkTris: 6000,
       });
       pool.setDetail(this.detail);
@@ -1166,19 +1168,23 @@ export class GameRenderer {
   /**
    * Quarter turns of a jetty: the model runs from the shore at its north end
    * (smaller y) out over the water, so one with its shore end to the south is
-   * turned right round. A dock faces its slip toward the longest wet edge.
+   * turned right round. Slips, ramps and mill wheels face the longest wet edge.
    */
   private static waterTurns(state: GameState, kind: BuildingKind, x: number, y: number): number {
-    if (kind === 'fishing_dock') {
+    if (hasWaterChannel(kind) || kind === 'duck_house') {
       const wet = (u: number, v: number): number => {
         const i = tileIndex(u, v);
         return inBounds(u, v) && state.water[i] && !state.grid[i] ? 1 : 0;
       };
-      const edges = [
+      const edges = kind === 'duck_house' ? [
+        wet(x, y + 1), wet(x + 1, y), wet(x, y - 1), wet(x - 1, y),
+      ] : [
         wet(x, y + 2) + wet(x + 1, y + 2), wet(x + 2, y) + wet(x + 2, y + 1),
         wet(x, y - 1) + wet(x + 1, y - 1), wet(x - 1, y) + wet(x - 1, y + 1),
       ];
-      return edges.indexOf(Math.max(...edges));
+      const turn = edges.indexOf(Math.max(...edges));
+      // The wheel is on +X, a quarter turn ahead of the slips on +Z.
+      return kind === 'water_mill' ? (turn + 3) % 4 : turn;
     }
     if (BUILDINGS[kind].onWater !== 'jetty') return 0;
     const i = tileIndex(x, y);
@@ -1222,7 +1228,7 @@ export class GameRenderer {
 
     for (const [id, drawn] of this.drawn) {
       if (state.byId.has(id)) continue;
-      if (drawn.key === 'fishing_dock') waterChanged = true;
+      if (hasWaterChannel(drawn.key)) waterChanged = true;
       this.pool(drawn.key).remove(id);
       if (drawn.extraKey) this.pool(drawn.extraKey).remove(-id);
       if (drawn.cropKey) this.pool(drawn.cropKey).remove(id);
@@ -1281,7 +1287,7 @@ export class GameRenderer {
         drawn = { key, turns, extraKey, extraTurns, cropKey: null, cropSeen: !loading };
         this.drawn.set(b.id, drawn);
       }
-      if (key === 'fishing_dock') waterChanged = true;
+      if (hasWaterChannel(key)) waterChanged = true;
       this.drawPieces(b, drawn);
       if (pop) this.pops.push({ building: b, crop: false, start: this.clock });
     }
@@ -1341,13 +1347,14 @@ export class GameRenderer {
         }
       }
     }
-    // Let the river run into each fishing dock's slip. The two tiles under the boat stay land for placement.
+    // Extend the surface into the slip or under the wheel. These tiles stay land for placement.
     for (const b of state.buildings) {
-      if (b.kind !== 'fishing_dock') continue;
-      const turn = this.drawn.get(b.id)?.turns ?? 0;
+      if (!hasWaterChannel(b.kind)) continue;
+      const turns = this.drawn.get(b.id)?.turns ?? 0;
+      const turn = b.kind === 'water_mill' ? (turns + 1) % 4 : turns;
       const start = tileIndex(b.x + (turn === 1 ? 1 : 0), b.y + (turn === 0 ? 1 : 0));
       wet[start] = wet[start + (turn % 2 ? MAP_W : 1)] = 1;
-      river[start] = river[start + (turn % 2 ? MAP_W : 1)] = 1;
+      if (regionAt(b.x, b.y) === 'river') river[start] = river[start + (turn % 2 ? MAP_W : 1)] = 1;
     }
     this.water.rebuild(wet, river, posts, riverPhase(state.seed));
   }

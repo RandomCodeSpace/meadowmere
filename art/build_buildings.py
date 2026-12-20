@@ -72,8 +72,10 @@ def entrance(x, y, z, w, h, color=wood):
         ball(.034,(x+w*.22,y-.08,z+h*.39),gold)
 
 
-def window(x, y, z, w=.32, h=.32, side=False, shutters=None, flowers=False):
+def window(x, y, z, w=.32, h=.32, side=False, shutters=None, flowers=False, reverse=False):
     def pos(u, d, v):
+        if reverse:
+            d = -d
         return (x+d,y+u,z+v) if side else (x+u,y-d,z+v)
 
     def board(a, b, t, u, d, v, col):
@@ -2945,3 +2947,247 @@ def caravan_stop():
 
 
 generate("caravan_stop",caravan_stop,2,2500)
+
+
+def fish_pond():
+    from build_nature import river_reeds
+    # Two courses of stone around the shader's water, with a low landing.
+    ring(16,.799,.979,0,.089,[slate,stone,"#938F88"],.5)
+    ring(16,.766,1,.089,.097,[stone,pale,"#AAA69A",stone,"#CFC0A8"])
+    for x,y,size in ((-.74,-.48,.82),(.46,.735,1)):
+        for obj in river_reeds():
+            obj.scale *= size
+            obj.location *= size
+            obj.location += Vector((x,y,.14))
+    for i in range(4):
+        box((.142,.637,.063),(.43+.15*i,-.546,.216),(wood,light,"#C6894B",light)[i])
+    for y in (-.81,-.29):
+        cyl(.052,.337,(.9,y,.169),dark,7)
+        cyl(.044,.016,(.9,y,.342),light,7)
+    cone(.112,.156,.248,(.617,-.573,.372),wood,9)
+    for z,r in ((.29,.129),(.463,.164)):
+        cyl(r,.04,(.617,-.573,z),"metal_dark",9)
+    cyl(.122,.014,(.617,-.573,.497),"#365E72",9)
+    for s in (-1,1):
+        beam((.617+s*.146,-.573,.443),(.617+s*.093,-.573,.642),.022,dark)
+    box((.212,.036,.035),(.617,-.573,.644),light)
+    # A little red carp windsock marks the net pegs.
+    for x,y,h in ((-.8,.241,.691),(-.434,.761,1.123)):
+        cyl(.043,h,(x,y,h/2),wood,7)
+        cyl(.055,.079,(x,y,h-.105),"roof_thatch",7)
+        ball(.062,(x,y,h),gold)
+    for i in range(6):
+        t = i/5
+        knot = (-.8+.366*t,.241+.52*t,.59+.43*t-.19*math.sin(math.pi*t))
+        if i:
+            beam(last,knot,.021,light)
+        last = knot
+        ball(.062,knot,
+             "cloth_white" if i%2 else "roof_orange")
+    x,y,z = -.434,.761,.996
+    cone(.122,.053,.456,(x+.272,y,z),"cloth_red",8,(0,90,0))
+    cyl(.13,.048,(x+.061,y,z),"cloth_white",8,(0,90,0))
+    cone(.05,.134,.148,(x+.557,y,z),"roof_red",4,(0,90,0))
+    for s in (-1,1):
+        ball(.042,(x+.156,y+s*.102,z+.019),"white")
+        ball(.024,(x+.146,y+s*.132,z+.019),"black")
+        ball(.077,(x+.297,y+s*.084,z-.022),"roof_orange",scale=(1,.45,.62))
+
+
+generate("fish_pond",fish_pond,2,1500)
+
+
+def duck_house():
+    for x in (-.278,.278):
+        for y in (-.128,.407):
+            cyl(.046,.278,(x,y,.139),dark,7)
+        beam((x,-.128,.072),(x,.073,.233),.047,wood)
+    box((.787,.782,.068),(0,.097,.242),light)
+    box((.577,.529,.367),(0,.161,.455),"#2F827C")
+    c.gable_roof(.576,.53,.244,(0,.161,.635),light,"y")
+    for s in (-1,1):
+        for y in (-.091,.408):
+            box((.064,.066,.394),(s*.287,y,.46),wood)
+        box((.656,.042,.051),(0,.158+s*.277,.632),"plaster")
+        for z in (.361,.463,.565):
+            box((.033,.458,.016),(s*.289,.158,z),"#256059")
+    arch(0,-.123,.273,.308,.326,"plaster")
+    arch(0,-.148,.273,.247,.285,"#402C24")
+    cyl(.065,.586,(0,.157,.716),dark,8,(90,0,0))
+    cyl(.042,.597,(0,.157,.716),"#FFCF55",8,(90,0,0))
+    for s in (-1,1):
+        for i in range(3):
+            for j in range(4):
+                box((.191,.176,.053),(s*(.068+i*.122),-.108+.18*j,.878-.095*i),
+                    ("roof_red","#D66239","#E67942")[(i+j*2)%3],(0,42*s,0))
+        beam((s*.401,-.203,.586),(0,-.203,.897),.052,light)
+    cyl(.048,.751,(0,.158,.922),"roof_red_dark",7,(90,0,0))
+    # Cleated gangplank and a clutch of duck eggs.
+    for x in (-.096,.013):
+        box((.104,.417,.032),(x,-.427,.143),light,(38,0,0))
+    for i in range(4):
+        box((.226,.036,.02),(-.042,-.576+i*.082,.055+i*.064),wood,(38,0,0))
+    for i in range(9):
+        a = i*math.tau/9
+        box((.123,.043,.051),(.245+.104*math.cos(a),-.191+.08*math.sin(a),.314+.015*(i%2)),
+            "wheat" if i%2 else "roof_thatch",(0,14,math.degrees(a)+90))
+    for x,y in ((.221,-.207),(.267,-.148),(.295,-.22)):
+        ball(.052,(x,y,.358),"#C9F4E9",scale=(1,1,1.32))
+
+
+generate("duck_house",duck_house,1,1100)
+
+
+def basket_weaver():
+    x,y = -.241,.212
+    cyl(.622,.121,(x,y,.061),slate,10)
+    cone(.596,.542,.841,(x,y,.517),"plaster_warm",10)
+    for i in range(10):
+        a = math.tau*(i+.5)/10
+        cyl(.043,.86,(x+.562*math.cos(a),y+.562*math.sin(a),.511),wood,6)
+    arch(x,-.357,.067,.393,.695,dark,.085)
+    arch(x,-.401,.067,.304,.628,"#45312C")
+    box((.439,.207,.068),(x,-.443,.036),stone)
+    window(.319,.212,.524,.247,.301,side=True,shutters="pine_light")
+    # Layered thatch with bundles peeking out under each skirt.
+    for i,(r,h,col) in enumerate(((.807,.83,"#C68B36"),(.672,1.024,"roof_thatch"),(.48,1.216,"#E8BE60"))):
+        cone(r,r-.287,.298,(x,y,h+.149),col,12,(0,0,15))
+        cone(r-.032,r,.089,(x,y,h-.044),"#AD7032",12,(0,0,15))
+        for j in range(8):
+            a = j*math.tau/8
+            beam((x+r*.97*math.cos(a),y+r*.97*math.sin(a),h-.038-.041*math.sin(7*j)),
+                 (x+r*.69*math.cos(a),y+r*.69*math.sin(a),h+r*.28),.062,"#F2CA72" if j%3 else light)
+    cone(.18,.235,.239,(x,y,1.534),"roof_thatch",9)
+    cyl(.193,.067,(x,y,1.494),"cloth_red",9)
+    # Bound sheaves, their green tips fanning out above the lashings.
+    for u,v,h in ((.64,.611,.9),(.814,.318,.741),(.659,.041,.59)):
+        cone(.144,.079,h*.55,(u,v,h*.275),"#BC973C",7)
+        for j in range(7):
+            a = j*math.tau/7
+            beam((u,v,h*.357),(u+.138*math.cos(a),v+.138*math.sin(a),h+.063*math.cos(4*j)),
+                 .05,("wheat_green","roof_thatch","#E7BE61")[j%3])
+        cyl(.106,.075,(u,v,h*.49),"cloth_red",7)
+    for i in range(4):
+        box((.567,.344,.059),(.596,-.646,.038+.062*i),("roof_thatch",light)[i%2],(0,0,4*i-6))
+    for u in (.395,.446,.748,.799):
+        box((.032,.346,.01),(u,-.646+.103*(u-.596),.259),"#A44332",(0,0,6))
+    for u,v,z,r in ((-.728,-.499,0,.211),(-.601,-.791,0,.144),(.108,-.627,0,.175),(.607,-.629,.263,.15)):
+        cone(.674*r,r,r,(u,v,z+r/2),"#D08A3F",9)
+        for f in (.32,.66,1):
+            # The raised bands only need the outer weave.
+            verts = [(u+r*a*math.cos(i*math.tau/9),v+r*a*math.sin(i*math.tau/9),z+r*b)
+                     for a,b in ((.76+.314*f,f-.075),(.76+.314*f,f+.075))
+                     for i in range(9)]
+            c.mesh(verts,[(i,(i+1)%9,(i+1)%9+9,i+9) for i in range(9)],"#FFD57D")
+        cyl(r*.847,.011,(u,v,z+r*1.075),dark,9)
+        points = [(u+r*math.cos(i*math.pi/6),v,z+r*(1+math.sin(i*math.pi/6))) for i in range(7)]
+        for a,b in zip(points,points[1:]):
+            beam(a,b,.031,wood)
+
+
+generate("basket_weaver",basket_weaver,2,2400)
+
+
+def boathouse():
+    # The front half is an open slip. Boardwalks run down both sides.
+    for i in range(9):
+        box((.202,.992,.096),(-.84+.21*i,.491,.16),light if i%3 else wood)
+    for s in (-1,1):
+        x = s*.739
+        box((.32,1.941,.091),(x,0,.086),dark)
+        for i in range(6):
+            box((.49,.163,.087),(x,-.927+.169*i,.174),(light,"#BC8046","#D39B5A")[i%3])
+        for y in (-.934,-.539,.762):
+            cyl(.082,.398,(x,y,.199),dark,7)
+            cyl(.065,.031,(x,y,.397),light,7)
+            cyl(.094,.058,(x,y,.33),"roof_thatch",7)
+        for y in (-.546,.143,.762):
+            box((.111,.115,.919),(x,y,.745),wood)
+        for i in range(6):
+            box((.077,.923,.126),(x,.409,.309+i*.135),"#A55935" if i%3 else "#BE6C3C")
+        beam((x,-.542,.667),(x,-.183,1.042),.089,light)
+        window(s*.778,.407,.721,.27,.289,side=True,reverse=s<0)
+        beam((s*.74,-.563,.693),(s*.378,-.563,1.036),.092,light)
+    box((1.474,.099,.872),(0,.753,.644),wood)
+    for y in (-.558,.766):
+        c.gable_roof(1.54,.103,.466,(0,y,1.041),"#287977","y")
+        box((1.654,.142,.127),(0,y,1.049),dark)
+        for s in (-1,1):
+            beam((0,y-.044,1.519),(s*.84,y-.044,.997),.071,"plaster")
+        cyl(.144,.15,(0,y,1.258),dark,10,(90,0,0))
+        cyl(.104,.159,(0,y,1.258),"#FFCF55",10,(90,0,0))
+    tiles(0,.112,.991,.927,1.596,.599,4,7,["#27777C","#33898C","#3B9593","#236267"])
+    # Crossed paddle blades hung from the lintel.
+    for s in (-1,1):
+        y = -.667+.025*s
+        beam((-.488*s,y,1.207),(.446*s,y,.893),.034,light)
+        box((.299,.045,.104),(.46*s,y,.888),"roof_orange",(0,s*18.6,0))
+        box((.041,.049,.109),(.519*s,y,.868),"plaster",(0,s*18.6,0))
+    barrel(-.727,-.759,.134,.218)
+    beam((.739,-.581,.971),(.739,-.902,.971),.052,dark)
+    cyl(.018,.131,(.739,-.852,.923),dark,5)
+    cone(.097,.113,.204,(.739,-.852,.742),"#FFD46B",6)
+    cyl(.109,.041,(.739,-.852,.634),"metal_dark",6)
+    cone(.144,.047,.083,(.739,-.852,.874),"metal_dark",6)
+
+
+generate("boathouse",boathouse,2,1900)
+
+
+def water_mill():
+    # A narrow stone mill with a projecting timber loft.
+    x = -.328
+    box((1.191,1.528,.147),(x,0,.074),slate)
+    box((1.137,1.457,.836),(x,0,.55),stone)
+    for s in (-1,1):
+        for t in (-1,1):
+            for i in range(5):
+                box((.218 if i%2 else .159,.16 if i%2 else .226,.151),
+                    (x+s*.501,t*.66,.229+i*.162),pale if i%3 else slate)
+        arch(x,s*.742,.087,.478,.787,dark,.074)
+        arch(x,s*.781,.089,.384,.697,"#267578",.047)
+        for z in (.254,.546):
+            box((.331,.038,.04),(x,s*.81,z),"#205058")
+        ball(.034,(x+.102,s*.84,.408),gold)
+        box((.55,.219,.106),(x,s*.862,.055),pale)
+    box((1.274,1.599,.123),(x,0,1.009),dark)
+    box((1.203,1.527,.537),(x,0,1.317),"plaster")
+    c.gable_roof(1.204,1.527,.503,(x,0,1.565),"plaster_warm","y")
+    for s in (-1,1):
+        window(x,s*.763,1.317,.308,.313,shutters="pine_light",reverse=s>0)
+        for t in (-1,1):
+            u = x+t*.555
+            box((.093,.097,.513),(u,s*.751,1.317),wood)
+            beam((u,s*.767,1.097),(x+t*.318,s*.767,1.531),.064,wood)
+            window(x+t*.599,s*.38,1.311,.238,.29,side=True,reverse=t<0)
+        box((1.238,.101,.093),(x,s*.751,1.569),dark)
+    cyl(.138,1.59,(x,0,1.764),dark,10,(90,0,0))
+    cyl(.096,1.606,(x,0,1.764),"#FFCF55",10,(90,0,0))
+    tiles(x,0,1.513,.684,1.897,.617,5,8,["#993F30","#C35432","#D7693B","#B9472D"])
+    chimney(-.675,.428,1.629,2.308)
+    for u,v,r in ((.068,-.891,.143),(.314,-.833,.115)):
+        ball(r,(u,v,r*1.25),"plaster_warm",scale=(1,1,1.25))
+        cone(.047,.091,.112,(u,v,r*2.4),"roof_thatch",7)
+        cyl(.064,.045,(u,v,r*2.203),dark,7)
+    # The axle is local X. Two segmented felloes sandwich twelve scoop boards.
+    with moving("wheel",(.712,0,.752),ACROSS):
+        cyl(.104,.883,(.605,0,.752),dark,10,(0,90,0))
+        cyl(.175,.55,(.712,0,.752),wood,10,(0,90,0))
+        cyl(.117,.058,(.992,0,.752),"metal_dark",8,(0,90,0))
+        cyl(.064,.054,(1.038,0,.752),gold,6,(0,90,0))
+        for u in (.516,.908):
+            for i in range(4):
+                box((.071,1.27,.078),(u,0,.752),light,(i*45,0,0))
+            for i in range(12):
+                a = i*math.pi/6
+                box((.095,.331,.113),(u,-.604*math.sin(a),.752+.604*math.cos(a)),
+                    "#A3592F" if i%2 else wood,(30*i,0,0))
+                if u > .7:
+                    cyl(.033,.109,(u,-.606*math.sin(a),.752+.606*math.cos(a)),"metal_dark",5,(0,90,0))
+        for i in range(12):
+            a = (i+.5)*math.pi/6
+            box((.548,.064,.182),(.712,-.648*math.sin(a),.752+.648*math.cos(a)),
+                light if i%2 else "#D78640",(30*i+15,0,0))
+
+
+generate("water_mill",water_mill,2,2600)

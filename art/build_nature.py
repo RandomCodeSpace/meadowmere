@@ -986,7 +986,7 @@ def child_body():
     return parts
 
 
-def citizen_head(style=1):
+def citizen_head(style=1, hands=True):
     skin = ("skin", "#975738", "#D99665", "#AD633F", "skin", "#DB9162",
             "#C28158", "#F0B889", "#E9AF88", "#814429")[style-1]
     parts = [c.bevel(c.box((.216, .19, .173), (0, -.009, .36), skin), .204)]
@@ -1054,7 +1054,8 @@ def citizen_head(style=1):
         parts[-1].rotation_euler.y = .45
         parts[-2].rotation_euler.y = -.19
     for s in (-1, 1):
-        parts.append(c.sphere(.037, (s*.127, -.02, .146), skin))
+        if hands:
+            parts.append(c.sphere(.037, (s*.127, -.02, .146), skin))
         parts.append(c.sphere(.029, (s*.105, -.038, .339), skin))
         parts.append(c.sphere(.016, (s*.042, -.105, .346), "black", 1, (1, .8, 1.28)))
     if style == 8:
@@ -1160,7 +1161,57 @@ def river_rocks():
             ledge(.22,.17,.121,.105,.086,.78,True)]
 
 
+def rowing_boat():
+    # Bow to -Y, the rower faces the squared stern. Raised ends and a cream gunwale.
+    outline = [(0,-.326),(.115,-.222),(.154,-.048),(.138,.185),(.092,.283),
+               (-.092,.283),(-.138,.185),(-.154,-.048),(-.115,-.222)]
+    rings = [[(x*r,y*r,z+.039*(y/.326)**4) for x,y in outline]
+             for r,z in ((.76,0),(.98,.077),(1,.108),(.89,.11),(.74,.042))]
+    parts = [c.mesh(rings[-1],[tuple(range(9))],"wood_dark")]
+    for a,b,col in zip(rings,rings[1:],("#A64B30","#178181","plaster","wood")):
+        parts.append(c.mesh(a+b,[(i,(i+1)%9,(i+1)%9+9,i+9) for i in range(9)],col))
+    for y in (-.164,.018):
+        parts.append(c.box((.238,.052,.016),(0,y,.092),"wood_light"))
+    parts.append(c.cone(.065,.057,.103,(0,0,.152),"cloth_red",7))
+    head = citizen_head(3, hands=False)
+    for obj in head:
+        obj.rotation_euler.z += math.pi
+        obj.scale *= .65
+        obj.location = Vector((0,0,.017)) + Vector(
+            (-obj.location.x,-obj.location.y,obj.location.z))*.65
+    for s in (-1,1):
+        parts.extend([c.cylinder(.027,.089,(.059*s,.037,.166),"cloth_white",6,(-66,0,0)),
+                      c.sphere(.026,(.06*s,.085,.15),"#D99665"),
+                      c.cylinder(.011,.255,(.169*s,.053,.103),"wood_light",5,(0,110*s,-16*s)),
+                      c.box((.116,.048,.015),(.315*s,.012,.048),"roof_orange",(0,20*s,-16*s))])
+    return parts+head
+
+
+def swimmer():
+    head = citizen_head(2, hands=False)
+    for obj in head:
+        obj.location.z -= .226
+        obj.location *= .81
+        obj.scale *= .81
+    shoulders = c.cone(.135,.067,.062,(0,0,.031),"#975738",8)
+    shoulders.scale.y = .62
+    return head+[shoulders]
+
+
+def floating_lantern():
+    parts = [leaf((0,0,.015),i*tau/5,.155,.028,.127,"leaf" if i%2 else "pine_light")
+             for i in range(5)]
+    parts.extend([c.cone(.073,.084,.118,(0,0,.096),"#FFD46B",6),
+                  c.cylinder(.08,.019,(0,0,.04),"roof_red",6),
+                  c.cylinder(.088,.014,(0,0,.159),"roof_red",6),
+                  c.cylinder(.066,.006,(0,0,.167),"#FFDE86",6)])
+    return parts
+
+
 MODELS = {
+    "rowing_boat": (rowing_boat, 540),
+    "swimmer": (swimmer, 300),
+    "floating_lantern": (floating_lantern, 120),
     "berry_bush": (bramble, 800),
     "berry_bush_2": (lambda: bramble(True), 800),
     "berry_bush_far": (lambda: bramble(False, True), 60),
