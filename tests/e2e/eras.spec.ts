@@ -55,18 +55,10 @@ async function expectAllModelsInEra(page: Page, era: number): Promise<void> {
 async function openMapPoint(page: Page): Promise<{ x: number; y: number }> {
   return page.evaluate(() => {
     const stage = document.getElementById('stage')!;
-    const panel = document.getElementById('panel')!.getBoundingClientRect();
-    const y = panel.height > 0 ? Math.max(80, Math.min(stage.clientHeight * 0.35, panel.top - 40)) : stage.clientHeight * 0.4;
-    const candidates = [
-      { x: stage.clientWidth * 0.8, y },
-      { x: stage.clientWidth * 0.25, y },
-      { x: stage.clientWidth * 0.5, y: 90 },
-    ];
-    for (const p of candidates) {
-      const el = document.elementFromPoint(p.x, p.y);
-      if (el?.id === 'game') return p;
-    }
-    return { x: stage.clientWidth * 0.5, y: 90 };
+    // Stay well clear of the goal button, including WebKit's touch target margin.
+    const x = Math.round(stage.clientWidth * 0.72);
+    const y = Math.round(stage.clientHeight * 0.35);
+    return innerHeight > innerWidth ? { x: stage.clientHeight - y, y: x } : { x, y };
   });
 }
 
