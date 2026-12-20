@@ -175,3 +175,25 @@ test('panning, zooming and taps land where the finger is', async ({ page }) => {
   await sheet.locator('[data-act="close"]').tap();
   await expect(sheet).toBeHidden();
 });
+
+test('installed on the home screen, the game covers the whole screen, not the page iOS shortens by the status bar', async ({ page }) => {
+  // iOS gives an installed game with a see-through status bar a page shorter
+  // than the screen by the bar's height; act that out, then check the stage
+  // reaches the screen's far edge either way up.
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'standalone', { get: () => true });
+    const short = Math.min(innerWidth, innerHeight);
+    const long = Math.max(innerWidth, innerHeight) + 59;
+    Object.defineProperty(screen, 'width', { get: () => short });
+    Object.defineProperty(screen, 'height', { get: () => long });
+  });
+  await openGame(page);
+  const size = await page.evaluate(() => {
+    const r = document.getElementById('stage')!.getBoundingClientRect();
+    const upright = innerHeight > innerWidth;
+    return { bottom: Math.round(r.bottom), right: Math.round(r.right), upright,
+      long: Math.max(screen.width, screen.height), short: Math.min(screen.width, screen.height) };
+  });
+  if (size.upright) expect(size.bottom).toBe(size.long);
+  else expect(size.right).toBe(size.long);
+});

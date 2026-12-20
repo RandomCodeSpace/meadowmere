@@ -27,6 +27,27 @@ export interface StageRect {
   height: number;
 }
 
+/**
+ * An installed iPhone game draws under a see-through status bar, but iOS still
+ * makes the page shorter by the status bar's height, which left a strip of
+ * page background along the bottom of an upright phone. Installed, the game
+ * owns the whole screen, so size the page to the screen itself. `screen` on
+ * iOS is always given upright, whichever way the phone is turned.
+ */
+function fillScreen(upright: boolean): void {
+  const installed = (navigator as Navigator & { standalone?: boolean }).standalone === true;
+  const body = document.body;
+  if (!installed || !body || !screen.width || !screen.height) return;
+  const short = Math.min(screen.width, screen.height);
+  const long = Math.max(screen.width, screen.height);
+  const width = (upright ? short : long) + 'px';
+  const height = (upright ? long : short) + 'px';
+  if (body.style.width === width && body.style.height === height) return;
+  body.style.right = body.style.bottom = 'auto';
+  body.style.width = width;
+  body.style.height = height;
+}
+
 class Stage {
   /** True while the stage is turned a quarter clockwise on an upright screen. */
   turned = false;
@@ -38,6 +59,7 @@ class Stage {
   /** Reads the turn and the size again. Call on resize and when the screen turns. */
   measure(): void {
     this.query ??= typeof matchMedia === 'function' ? matchMedia(UPRIGHT) : null;
+    fillScreen(!!this.query?.matches);
     const el = document.getElementById('stage');
     this.turned = !!this.query?.matches && !!el;
     this.width = Math.max(1, el ? el.clientWidth : innerWidth);
