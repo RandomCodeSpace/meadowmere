@@ -656,8 +656,20 @@ export class Hud {
   private panelPressed = false;
   /** The same for the shade around a sheet, which closes it: a sheet opened by a tap on the map must not close at once. */
   private sheetPressed = false;
+  private buttonPointer: number | null = null;
 
   constructor(private handlers: HudHandlers, private settings: Settings, private baseUrl: string) {
+    // Replacing a button between press and release cancels the browser's click.
+    this.ui.addEventListener('pointerdown', (e) => {
+      if ((e.target as Element).closest('button')) this.buttonPointer = e.pointerId;
+    }, true);
+    const release = (e: PointerEvent) => {
+      if (this.buttonPointer === e.pointerId) this.buttonPointer = null;
+    };
+    window.addEventListener('pointerup', release, true);
+    window.addEventListener('pointercancel', release, true);
+    window.addEventListener('blur', () => { this.buttonPointer = null; });
+
     this.toolbar.addEventListener('click', (e) => {
       const button = (e.target as Element).closest<HTMLElement>('[data-tool]');
       if (!button) return;
@@ -829,6 +841,7 @@ export class Hud {
   // ---- Per-frame-ish refresh ------------------------------------------------
 
   update(state: GameState): void {
+    if (this.buttonPointer !== null && state === this.state) return;
     if (state !== this.state) this.upgradeKey = '';
     this.state = state;
     const coins = Math.floor(state.coins);
@@ -906,7 +919,7 @@ export class Hud {
         if (BUILDINGS[b.kind].upgradeTo && !upgradeError(state, b)) this.readyUpgrades.push(b);
       }
       const count = this.readyUpgrades.length;
-      setHtml(this.upgrades, `<img src="${this.baseUrl}thumbs/townhall.png" alt="">`
+      setHtml(this.upgrades, `<img src="${this.baseUrl}thumbs/townhall.png" alt="" draggable="false">`
         + (count ? `Upgrades<b>${count}</b>` : 'Town Hall'));
       if (this.openSheetKind === 'upgrades') setHtml(this.sheetCard, this.upgradesHtml(state));
     }
@@ -2278,7 +2291,8 @@ export class Hud {
         return;
       case 'view-upgrade': {
         const b = this.state?.byId.get(Number(target.dataset.id));
-        if (b && this.state && !upgradeError(this.state, b)) {
+        // If supplies changed during the press, the details show what is missing.
+        if (b) {
           this.closeSheet();
           this.handlers.select(b);
         }
