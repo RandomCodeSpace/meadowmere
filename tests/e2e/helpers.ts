@@ -164,8 +164,10 @@ export async function findRow(page: Page, pieces: Piece[]): Promise<Placed[]> {
     // are. As a player would, the map is moved to show each row tried there.
     const phone = stage.clientHeight <= 540;
     const band = phone ? stage.clientHeight - 235 : stage.clientHeight;
+    const width = pieces.reduce((sum, p) => sum + p.w, 0);
     if (phone) {
-      r.view.span = Math.max(r.view.span, 20);
+      // Long rows run diagonally. Zoom out enough to keep both ends below the resource buttons.
+      r.view.span = Math.max(r.view.span, 20, width * 2.2);
       r.applyView();
     }
     const hall = s.buildings.find((b) => b.kind.startsWith('townhall'))!;
@@ -182,7 +184,6 @@ export async function findRow(page: Page, pieces: Piece[]): Promise<Placed[]> {
       if (x < 24 || y < 24 || x > innerWidth - 24 || y > innerHeight - 24) return null;
       return document.elementFromPoint(x, y) === canvas ? { x, y } : null;
     };
-    const width = pieces.reduce((sum, p) => sum + p.w, 0);
     const height = Math.max(...pieces.map((p) => p.h));
     for (let d = 1; d < 12; d++) {
       for (let y = hall.y - d; y <= hall.y + d; y++) {
@@ -203,7 +204,7 @@ export async function findRow(page: Page, pieces: Piece[]): Promise<Placed[]> {
           if (!free) continue;
           if (phone) {
             // Show the row's middle in the band above the menus, right of the goal.
-            const want = r.screenToGround(stage.clientWidth * 0.72, band * 0.62);
+            const want = r.screenToGround(stage.clientWidth * 0.72, band * 0.70);
             r.view.x += x + width / 2 - want.x;
             r.view.z += y + height / 2 - want.y;
             r.applyView();
