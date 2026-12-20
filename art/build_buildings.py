@@ -2619,3 +2619,329 @@ if c.requested(["icon"]):
     render_icon(icons)
 if c.requested(["splash"]):
     render_splash(icons)
+
+
+# Outer regions
+def forager_hut():
+    from build_nature import clump, leaf
+
+    x = -.18
+    moss = ("#32633B", "#B2C843")
+    # Log ends and a deep barrel vault of overlapping strips of bark.
+    for i in range(6):
+        z = .096+.139*i
+        for s in (-1,1):
+            cyl(.095,1.24,(x+.516*s,.21,z),wood if i%2 else light,6,(90,0,0))
+            cyl(.071,.019,(x+.516*s,-.413,z),"#E3B273",5,(90,0,0))
+    arch(x,.21,0,1.034,1.322,"#98572F",1.08)
+    for i in range(9):
+        a = math.pi*i/9
+        b = a+math.pi/9
+        def point(t,r):
+            return x+r*math.cos(t), .777+r*math.sin(t)
+        prism([point(a,.548),point(a,.71),point(b,.71),point(b,.548)],.21,1.43,"#5F3929")
+        for j in range(3):
+            r = .754+.024*math.sin(i*5+j)
+            prism([point(a,.69),point(a,r),point(b,r),point(b,.69)],
+                  -.278+j*.491,.487,("#AA5130","#BB6536","#91482C","#C77539")[(i*7+j*j+i*j)%4])
+        ax,az = point(a,.64)
+        bx,bz = point(b,.64)
+        beam((ax,-.523,az),(bx,-.523,bz),.081,light)
+    for j in range(6):
+        clump(x+.155*math.sin(2*j),-.35+j*.212,1.48,.193,.091,moss,.47,5,True)
+    for i in range(3):
+        clump(.504,.61-.184*i,.835+.114*i,.165,.13,moss,.48,5,True)
+    arch(x-.125,-.375,.036,.491,.801,dark,.104)
+    arch(x-.125,-.437,.042,.387,.732,"#257267")
+    for z in (.18,.505):
+        box((.158,.038,.043),(x-.237,-.461,z),"#233B3A")
+    ball(.041,(x-.02,-.483,.354),gold)
+    window(x+.292,-.345,.513,.245,.284)
+    cyl(.152,.066,(x,-.376,1.031),dark,10,(90,0,0))
+    cyl(.112,.052,(x,-.419,1.031),"#FFCF55",10,(90,0,0))
+    box((.035,.025,.232),(x,-.46,1.031),dark)
+    box((.235,.025,.035),(x,-.46,1.031),dark)
+    c.bevel(box((.556,.29,.086),(x-.123,-.559,.043),stone),.028)
+    # Wicker baskets of ceps and chanterelles.
+    for bx,by,r in ((.264,-.691,.187),(-.759,-.621,.151)):
+        cone(r*.76,r,.2,(bx,by,.1),"#BE742E",9)
+        for z in (.061,.177):
+            cyl(r*(.89 if z<.1 else 1.05),.036,(bx,by,z),"#F3BF64",9)
+        for i in range(3):
+            a = i*math.tau/3
+            u,v = bx+.56*r*math.cos(a),by+.56*r*math.sin(a)
+            z = .27+.052*i
+            cone(.053,.035,z-.19,(u,v,(z+.19)/2),"plaster",6)
+            ball(.082,(u,v,z),"#E85325" if i!=1 else "#FFAC33",scale=(1.16,1.16,.81))
+    for y in (-.326,.667):
+        cyl(.043,.764,(.756,y,.382),dark,6)
+    cyl(.046,1.14,(.756,.17,.723),light,7,(90,0,0))
+    with moving("rack",(.756,.17,.723),FRONT):
+        for i in range(4):
+            y = -.213+i*.253
+            box((.032,.039,.228),(.756,y,.627),"roof_thatch")
+            for j in range(3):
+                leaf((.756,y,.548),j*2.09,.134,-.243,.116,"leaf_light" if j%2 else "pine_light")
+            ball(.092,(.768,y,.314),"flower_purple" if i%2 else "wheat_green",scale=(1,1,1.5))
+    cone(.188,.138,.322,(.725,-.659,.161),"trunk",8)
+    cyl(.118,.026,(.725,-.659,.322),light,8)
+    for i in range(3):
+        clump(.607+i*.107,-.574,.289,.092,.072,moss,.54,5,True)
+    for u,v in ((-.803,.523),(.637,.801),(.885,-.52)):
+        clump(u,v,.134,.196,.134,moss,.38,6)
+
+
+def beehive():
+    from build_nature import leaf
+    for s in (-1,1):
+        for y in (-.133,.257):
+            box((.078,.078,.25),(.351*s,y,.125),dark)
+        box((.957,.278,.064),(0,.065+s*.145,.25),light if s<0 else wood)
+    for x,k in ((-.225,1.13),(.222,.89)):
+        for i,r in enumerate((.207,.211,.207,.195,.172,.135,.079)):
+            z = .28+.062*i*k
+            cone(r,r*.912,.072*k,(x,.066,z+.036*k),"#F8BF42" if i%2 else "#E59A24",10)
+        cyl(.049,.046,(x,-.129,.28+.118*k),"#412A23",8,(90,0,0))
+        box((.159,.093,.026),(x,-.163,.28+.065*k),dark)
+    for i,(x,y) in enumerate(((-.341,-.309),(.136,-.322),(.391,-.313),(.32,.343))):
+        for j in range(4):
+            leaf((x,y,0),j*1.57,.136,.17+.048*math.cos(j),.092,"leaf")
+        ball(.059,(x,y,.209),"flower_white" if i%2 else "flower_pink",scale=(1,1,.6))
+        ball(.035,(x,y,.235),gold)
+    with moving("bees",(0,0,.713),UP):
+        for x,y,z in ((.282,-.304,.789),(-.396,-.164,.88),(.017,.382,.729)):
+            ball(.037,(x,y,z),"black",scale=(1.44,.89,.86))
+            cyl(.034,.027,(x,y,z),"gold",6,(0,90,0))
+            ball(.03,(x,y,z+.031),"flower_white",scale=(.64,1.69,.4))
+
+
+generate("forager_hut",forager_hut,2,2500)
+generate("beehive",beehive,1,1200)
+
+
+def fishing_dock():
+    # The skiff lies in a slip on the -Y edge, turned to the river in waterTurns.
+    for x in (-.823,.823):
+        box((.21,1.977,.102),(x,.023,.117),dark)
+        for y in (-.896,-.278,.813):
+            cyl(.081,.421,(x,y,.211),wood,8)
+            cyl(.066,.024,(x,y,.42),light,8)
+            cyl(.091,.069,(x,y,.32),"roof_thatch",8)
+    for i in range(10):
+        box((.172,1.202+.052*math.sin(i*4),.089),(-.799+i*.178,.314,.179),
+            (light,"#BB7B48","#D6A262",wood)[i%4])
+    for s in (-1,1):
+        for j in range(4):
+            box((.324,.18,.079),(s*.863,-.384-.19*j,.19),light if j%2 else wood)
+        cyl(.042,1.076,(-.315+s*.49,.497,.754),dark,7)
+        cyl(.053,.085,(-.315+s*.49,.497,1.21),"roof_thatch",7)
+    # Slung diamond mesh, finished with cork floats.
+    def knot(i,j):
+        return -.805+.1225*i,.497-.042*math.sin(i*.3927),1.155-.118*j-.133*math.sin(i*.3927)
+    for i in range(8):
+        beam(knot(i,0),knot(i+1,0),.026,light)
+        if not i%2:
+            ball(.054,knot(i,0),"roof_orange" if i%4 else "cloth_white")
+        for j in range(5):
+            k = (i+j)%2
+            beam(knot(i,j+k),knot(i+1,j+1-k),.015,"#E0D3A8")
+    barrel(.572,.321,.205,.222)
+    for i in range(3):
+        x,y = .49+i*.077,.343-.048*(i%2)
+        ball(.078,(x,y,.657),"#669DAC",scale=(.72,.93,1.62))
+        cone(.022,.074,.112,(x,y,.813-.031*(i%2)),"#345879",4,(0,13*i-12,0))
+    beam((.86,-.294,.326),(.61,-.593,.269),.024,"roof_thatch")
+    with moving("boat",(0,-.644,.146),ACROSS):
+        # Flared clinker hull, painted strake, gunwale, floor and two thwarts.
+        outline = [(-.677,0),(-.426,-.222),(.15,-.268),(.526,-.212),(.645,-.134),
+                   (.645,.134),(.526,.212),(.15,.268),(-.426,.222)]
+        def rim(scale,z):
+            return [(x*scale,-.644+y*scale,z+.083*(abs(x)/.68)**4) for x,y in outline]
+        rings = [rim(.73,.034),rim(.98,.191),rim(1,.254),rim(.909,.265),rim(.714,.092)]
+        for a,b,color in zip(rings,rings[1:],("#883E28","#287F87","plaster",wood)):
+            c.mesh(a+b,[(i,(i+1)%9,(i+1)%9+9,i+9) for i in range(9)],color)
+        c.mesh(rings[-1],[tuple(range(9))],dark)
+        for x in (-.251,.289):
+            box((.114,.432,.034),(x,-.644,.216),light)
+        beam((-.485,-.818,.333),(.369,-.438,.337),.03,"roof_thatch")
+        box((.211,.077,.032),(-.463,-.807,.337),"roof_orange",(0,0,24))
+
+
+generate("fishing_dock",fishing_dock,2,2200)
+
+
+def quarry():
+    # Sunken working floor between staggered benches of freshly split stone.
+    c.bevel(box((1.925,1.89,.086),(0,0,.043),"#8A8080"),.036)
+    for i in range(3):
+        z = .202+i*.225
+        for j in range(3):
+            x = -.62+j*.613
+            c.bevel(box((.601,.923-.263*i,.261),(x,.468+.129*i,z),
+                        ("#A9AAB2","#BBBAC0","#9395A0")[(i+j)%3]),.024)
+        for j in range(2):
+            c.bevel(box((.681-.183*i,.458,.241),(-.604-.091*i,-.235-j*.464,z),
+                        "#A2A2AD" if (i+j)%2 else "#C1BEB9"),.023)
+    # Derrick on a capped mast. The whole jib slews with the suspended load.
+    x,y = -.575,.535
+    cyl(.176,.863,(x,y,.985),dark,8)
+    cyl(.13,.843,(x,y,1.417),wood,8)
+    for z in (1.07,1.417,1.81):
+        cyl(.148,.075,(x,y,z),"metal_dark",8)
+    with moving("crane",(x,y,1.62),UP):
+        tip = (.688,y,1.687)
+        box((1.598,.152,.144),(-.021,y,1.687),light)
+        beam((x,y,1.072),(.241,y,1.606),.105,wood)
+        for u in (-.747,.662):
+            cyl(.122,.196,(u,y,1.684),dark,9,(90,0,0))
+            cyl(.057,.22,(u,y,1.684),gold,7,(90,0,0))
+        for offset in (-.07,.07):
+            beam((x-.179,y+offset,1.776),(.694,y+offset,1.776),.032,"roof_thatch")
+        beam(tip,(.688,y,1.228),.032,"roof_thatch")
+        ball(.059,(.688,y,1.235),"metal_dark")
+        c.bevel(box((.398,.282,.219),(.688,y,1.022),pale),.019)
+        for s in (-1,1):
+            beam((.688,y,1.238),(.688+.146*s,y,1.13),.026,dark)
+            box((.035,.306,.235),(.688+.146*s,y,1.022),dark)
+    for i in range(3):
+        for j in range(2 if i<2 else 1):
+            c.bevel(box((.443,.254,.16),(.614,-.488-j*.263,.169+.164*i),pale if (i+j)%2 else stone),.016)
+    # Iron-rimmed wheelbarrow with long handles and a load of offcuts.
+    cyl(.154,.092,(-.049,-.735,.231),"metal_dark",10,(0,90,0))
+    cyl(.096,.104,(-.049,-.735,.231),light,8,(0,90,0))
+    for s in (-1,1):
+        beam((-.049+.099*s,-.748,.225),(-.049+.19*s,.085,.479),.051,dark)
+        box((.044,.059,.247),(-.049+.128*s,-.265,.205),wood)
+    box((.383,.462,.141),(-.049,-.433,.403),wood)
+    box((.439,.512,.088),(-.049,-.433,.513),light)
+    for i in range(4):
+        ball(.103,(-.143+.185*(i%2),-.509+.168*(i//2),.572+.048*(i%2)),stone if i%2 else slate)
+
+
+def mine():
+    from build_nature import ledge, clump
+    for i,slab in enumerate(((-.29,.43,.601,.489,1.411),(.243,.441,.585,.512,1.197),
+                             (-.661,.116,.326,.47,.933),(.671,.185,.371,.52,.962),
+                             (.662,-.29,.313,.279,.522),(-.707,-.387,.282,.334,.47))):
+        ledge(*slab,i*.683)
+    for x,y,z in ((-.606,-.381,.451),(.576,.204,.958),(-.487,.517,1.388)):
+        clump(x,y,z,.226,.105,("#39613B","#A8BA47"),.61,6)
+    prism([(-.44,0),(.44,0),(.44,.762),(.271,1),(-.271,1),(-.44,.762)],-.151,.273,"#261F2B")
+    for s in (-1,1):
+        box((.144,.202,1.073),(s*.434,-.33,.537),wood,(0,-4*s,0))
+        for z in (.154,.817):
+            box((.173,.224,.084),(s*(.465-.061*z),-.33,z),"metal_dark")
+        beam((.419*s,-.389,.575),(.138*s,-.389,.923),.089,dark)
+    box((1.255,.282,.159),(0,-.339,.977),light)
+    for s in (-1,1):
+        ball(.047,(s*.421,-.484,.965),"metal_dark")
+        box((.061,.29,.175),(s*.551,-.339,.977),dark)
+    for i in range(6):
+        box((.601,.092,.057),(0,-.929+i*.136,.029),dark)
+    for s in (-1,1):
+        box((.034,.834,.06),(s*.186,-.598,.085),"metal")
+    # Tapered iron skip on the track, heaped with quartz and bright crystals.
+    for x in (-.182,.182):
+        for y in (-.77,-.468):
+            cyl(.09,.065,(x,y,.205),"metal_dark",8,(0,90,0))
+            cyl(.038,.078,(x,y,.205),gold,6,(0,90,0))
+    cone(.281,.386,.268,(0,-.621,.377),"#505769",4,(0,0,45))
+    box((.587,.586,.068),(0,-.621,.517),"metal")
+    for i in range(5):
+        a = i*math.tau/5
+        ball(.136,(.147*math.cos(a),-.61+.154*math.sin(a),.537),"#343747")
+    for x,y,h,color in ((-.121,-.769,.193,"#37D4CA"),(.11,-.668,.266,"#5FDAFF"),(-.071,-.537,.31,"#AF80FA")):
+        cyl(.082,h,(x,y,.544+h/2),color,5)
+        cone(.082,0,.092,(x,y,.544+h+.046),"#CDFFFF",5)
+    beam((.553,-.396,1.03),(.727,-.59,1.012),.067,dark)
+    with moving("lantern",(.727,-.59,1.012),FRONT):
+        cyl(.022,.145,(.727,-.59,.944),"metal_dark",5)
+        cyl(.098,.194,(.727,-.59,.768),"#FFD46B",6)
+        cone(.14,.047,.084,(.727,-.59,.901),"#3E424D",6)
+        cyl(.124,.048,(.727,-.59,.662),"metal_dark",6)
+        for dx in (-.083,.083):
+            box((.016,.021,.22),(.727+dx,-.641,.768),dark)
+
+
+generate("quarry",quarry,2,2300)
+generate("mine",mine,2,2300)
+
+
+def caravan_stop():
+    x = -.352
+    teal, red = "#20656B", "#BC4135"
+    box((.819,1.248,.19),(x,.274,.409),teal)
+    for s in (-1,1):
+        box((.059,1.291,.064),(x+.402*s,.274,.531),light)
+        for y in (-.116,.669):
+            u = x+.463*s
+            cyl(.241,.073,(u,y,.241),"#443236",12,(0,90,0))
+            cyl(.202,.08,(u,y,.241),dark,12,(0,90,0))
+            for a in (0,45,90,135):
+                box((.026,.391,.041),(u+.045*s,y,.241),light,(a,0,0))
+            cyl(.062,.126,(u,y,.241),gold,7,(0,90,0))
+    # Canvas stretched over bowed hoops. The front is open above the tailboard.
+    arc = [(x+.453*math.cos(i*math.pi/10),.847+.474*math.sin(i*math.pi/10)) for i in range(11)]
+    outline = [(x+.425,.536), *arc, (x-.425,.536)]
+    for i in range(7):
+        y = -.284+i*.166
+        verts = [(u,v,z) for v in (y,y+.166) for u,z in outline]
+        color = ("#A3322F","cloth_white",red,"plaster",red,"cloth_white","#A3322F")[i]
+        c.mesh(verts,[(j,j+13,j+14,j+1) for j in range(12)],color)
+    prism(outline,.875,.035,"plaster")
+    prism(outline,-.143,.019,"#583130")
+    for (u,z),(v,h) in zip(outline,outline[1:]):
+        beam((u,-.284,z),(v,-.284,h),.045,teal)
+    box((.931,.156,.071),(x,-.356,.541),light)
+    for s in (-1,1):
+        ball(.065,(x+s*.431,-.294,.785),gold)
+        cone(.063,.023,.146,(x+s*.431,-.294,.676),"roof_orange",6)
+    for u,v,z in ((-.431,-.714,.159),(-.031,-.627,.159),(-.327,-.648,.473)):
+        box((.359,.342,.312),(u,v,z),wood)
+        for h in (-.117,.117):
+            box((.381,.363,.045),(u,v,z+h),light)
+        box((.347,.024,.043),(u,v-.179,z),light,(0,-33,0))
+        box((.046,.341,.025),(u,v,z+.161),light)
+    # Westward fingerboard and hitching rail.
+    cyl(.05,1.14,(-.837,-.59,.57),dark,7)
+    prism([(-1.069,.918),(-.922,.783),(-.407,.783),(-.407,1.053),(-.922,1.053)],-.609,.078,wood)
+    prism([(-1.004,.918),(-.895,.844),(-.895,.888),(-.488,.888),(-.488,.947),
+           (-.895,.947),(-.895,.989)],-.655,.015,"plaster")
+    for u in (.352,.894):
+        cyl(.042,.51,(u,-.779,.255),dark,6)
+    cyl(.046,.719,(.62,-.779,.438),light,7,(0,90,0))
+    # A dun mule with a pale muzzle, long dark-tipped ears and twin panniers.
+    x = .581
+    coat,mane = "#A97350","#483038"
+    for s in (-1,1):
+        for y in (-.082,.517):
+            u = x+s*.121
+            v = y+s*.041
+            cone(.044,.069,.359,(u,v,.233),coat,6)
+            cyl(.053,.093,(u,v,.047),mane,6)
+    ball(.26,(x,.236,.472),coat,2,(.817,1.875,.911))
+    beam((x,.626,.57),(x,.793,.223),.064,mane)
+    ball(.077,(x,.811,.203),mane,scale=(.67,.78,1.51))
+    neck = ball(.196,(x,-.121,.641),coat,2,(.763,.938,1.626))
+    neck.rotation_euler.x = .436
+    beam((x,.062,.668),(x,-.142,.993),.082,mane)
+    ball(.177,(x,-.316,.862),coat,2,(.917,1.232,1))
+    ball(.149,(x,-.487,.789),"#E4C397",2,(.93,.951,.782))
+    box((.451,.355,.126),(x,.264,.667),teal)
+    cyl(.095,.468,(x,.391,.779),red,8,(0,90,0))
+    for s in (-1,1):
+        u = x+.122*s
+        cone(.066,.023,.241,(x+.106*s,-.249,1.088),mane,6,(-16,s*16,0))
+        cone(.034,.01,.168,(x+.106*s,-.296,1.089),"#DF916F",5,(-16,s*16,0))
+        ball(.034,(u,-.428,.901),"black")
+        ball(.023,(x+.061*s,-.607,.817),mane)
+        beam((u,-.298,.961),(u,-.495,.76),.027,red)
+        ball(.029,(u,-.502,.769),gold)
+        box((.151,.349,.267),(x+s*.211,.236,.517),"#DB9A4C")
+        box((.169,.366,.056),(x+s*.211,.236,.644),light)
+        box((.181,.062,.29),(x+s*.212,.236,.517),dark)
+        cyl(.101,.038,(u,.391,.779),gold,8,(0,90,0))
+    beam((x,-.55,.766),(x+.042,-.779,.439),.021,"roof_thatch")
+
+
+generate("caravan_stop",caravan_stop,2,2500)

@@ -51,6 +51,8 @@ const PET_MARGIN = 0.3;
 export interface PondDecor {
   lilies: Spot[];
   reeds: Spot[];
+  riverReeds: Spot[];
+  riverRocks: Spot[];
   /** One yard per duck. */
   ducks: Wanderer[];
 }
@@ -73,6 +75,8 @@ export function pondDecor(state: GameState): PondDecor {
 
   const lilies: Spot[] = [];
   const reeds: Spot[] = [];
+  const riverReeds: Spot[] = [];
+  const riverRocks: Spot[] = [];
   for (let y = 0; y < MAP_H; y++) {
     for (let x = 0; x < MAP_W; x++) {
       if (!open(x, y)) continue;
@@ -86,12 +90,14 @@ export function pondDecor(state: GameState): PondDecor {
       const shore = !wet(x - 1, y) || !wet(x + 1, y) || !wet(x, y - 1) || !wet(x, y + 1);
       const turn = hash2(x, y, seed + 611) * Math.PI * 2;
       // A flowing river has far fewer reeds and lily pads than a still pond.
-      const still = regionAt(x, y) === 'valley' ? 1 : RIVER_LIFE;
+      const river = regionAt(x, y) !== 'valley';
+      const still = river ? RIVER_LIFE : 1;
       if (shore) {
         if (hash2(x, y, seed + 613) >= REED_SHARE * still) continue;
         // Reeds grow in the shallows at the foot of the bank.
         const len = Math.hypot(lx, ly) || 1;
-        reeds.push({
+        const bank = !river ? reeds : hash2(x, y, seed + 623) < 0.5 ? riverReeds : riverRocks;
+        bank.push({
           x: x + 0.5 + (lx / len) * 0.28 + (hash2(x, y, seed + 617) - 0.5) * 0.12,
           z: y + 0.5 + (ly / len) * 0.28 + (hash2(x, y, seed + 619) - 0.5) * 0.12,
           turn, size: 0.85 + hash2(x, y, seed + 621) * 0.3,
@@ -170,7 +176,7 @@ export function pondDecor(state: GameState): PondDecor {
       ducks.push({ model: 'duck', yard: { x0: x0 + 0.2, x1: x1 + 0.8, z0: y0 + 0.2, z1: y1 + 0.8 }, id: pond * 64 + k + 1 });
     }
   }
-  return { lilies, reeds, ducks };
+  return { lilies, reeds, riverReeds, riverRocks, ducks };
 }
 
 /**

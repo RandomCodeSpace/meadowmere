@@ -755,6 +755,8 @@ export const MODEL_VARIANTS: Partial<Record<BuildingKind, readonly string[]>> = 
   tree_pine: ['tree_pine', 'tree_pine_2'],
   tree_birch: ['tree_birch', 'tree_birch_2'],
   rock: ['rock', 'rock_2', 'rock_3'],
+  berry_bush: ['berry_bush', 'berry_bush_2'],
+  outcrop: ['outcrop', 'outcrop_2', 'outcrop_3'],
 };
 
 /** One piece of a stand-in: an existing model, moved (tiles from the centre), turned (quarter turns) and scaled. */
@@ -772,42 +774,7 @@ export interface StandInPart {
  * A kind listed here shows its emoji, not a thumbnail, on its build card.
  * Remove its entry once art/models/<kind>.glb and art/thumbs/<kind>.png exist.
  */
-export const STAND_INS: Partial<Record<BuildingKind, readonly StandInPart[]>> = {
-  berry_bush: [{ model: 'rose_bush', scale: 0.9 }],
-  forager_hut: [
-    { model: 'cottage', x: -0.1, z: -0.15, scale: 0.72 },
-    { model: 'picnic_blanket', x: 0.5, z: 0.55, scale: 0.8 },
-    { model: 'bush', x: -0.6, z: 0.6, scale: 0.8 },
-  ],
-  beehive: [{ model: 'haystack', scale: 0.7 }, { model: 'flowerbed', x: 0.25, z: 0.3, scale: 0.5 }],
-  fishing_dock: [
-    { model: 'pie_stall', x: -0.45, z: -0.4, scale: 0.95 },
-    { model: 'barrel_stack', x: 0.5, z: -0.45, scale: 0.9 },
-    { model: 'crate_stack', x: 0.5, z: 0.45, scale: 0.9 },
-    { model: 'well_bucket', x: -0.45, z: 0.5, scale: 1 },
-  ],
-  quarry: [
-    { model: 'rock_3', x: -0.35, z: -0.35, scale: 1.7 },
-    { model: 'rock_2', x: 0.5, z: -0.3, scale: 1.2 },
-    { model: 'cart', x: 0.45, z: 0.5, turns: 1 },
-    { model: 'crate_stack', x: -0.5, z: 0.5, scale: 0.9 },
-  ],
-  mine: [
-    { model: 'rock_3', x: 0, z: -0.3, scale: 2.2 },
-    { model: 'lantern_post', x: 0.65, z: 0.6 },
-    { model: 'lantern_post', x: -0.65, z: 0.6 },
-    { model: 'cart', x: 0, z: 0.6, turns: 1, scale: 0.9 },
-  ],
-  caravan_stop: [
-    { model: 'festival_tent', x: -0.1, z: -0.1, scale: 0.85 },
-    { model: 'barrel_stack', x: 0.65, z: 0.65, scale: 0.9 },
-  ],
-  outcrop: [
-    { model: 'rock_3', x: -0.3, z: -0.25, scale: 2.0 },
-    { model: 'rock_2', x: 0.45, z: 0.35, scale: 1.4 },
-    { model: 'rock', x: -0.4, z: 0.55, scale: 1 },
-  ],
-};
+export const STAND_INS: Partial<Record<BuildingKind, readonly StandInPart[]>> = {};
 
 /**
  * Boundaries drawn as runs that follow the row, and the corner piece of each.
@@ -832,6 +799,7 @@ export const BOUNDARY_CORNERS: Partial<Record<BuildingKind, string | null>> = {
 export const FAR_MODELS: readonly string[] = [
   'tree_oak', 'tree_oak_2', 'tree_pine', 'tree_pine_2', 'tree_birch', 'tree_birch_2', 'tree_apple',
   'rock', 'rock_2', 'rock_3', 'bush',
+  'berry_bush', 'berry_bush_2', 'outcrop', 'outcrop_2', 'outcrop_3',
 ];
 
 /** Coats for the animals in a pen, picked per animal. The first is the usual one. */

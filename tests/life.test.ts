@@ -19,7 +19,7 @@ function deep(state: GameState, x: number, y: number): boolean {
 describe('pond life', () => {
   it('floats lily pads on open water and grows reeds only in the shallows', () => {
     const state = newGame(SEED);
-    const { lilies, reeds } = pondDecor(state);
+    const { lilies, reeds, riverReeds, riverRocks } = pondDecor(state);
     expect(lilies.length).toBeGreaterThan(3);
     expect(reeds.length).toBeGreaterThan(5);
     for (const pad of lilies) {
@@ -29,7 +29,9 @@ describe('pond life', () => {
       // Not against the bank.
       for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) expect(state.water[tileIndex(x + dx!, y + dy!)]).toBe(1);
     }
-    for (const reed of reeds) {
+    expect(riverReeds.length).toBeGreaterThan(0);
+    expect(riverRocks.length).toBeGreaterThan(0);
+    for (const reed of [...reeds, ...riverReeds, ...riverRocks]) {
       // Nudged toward the bank, but rooted in a water tile that touches it.
       const x = Math.round(reed.x - 0.5);
       const y = Math.round(reed.z - 0.5);

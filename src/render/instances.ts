@@ -241,11 +241,15 @@ export class ModelPool {
   animate(sail: number, flutter: number, gust: number): void {
     for (const { part, pool } of this.parts) {
       const sails = part.key.endsWith('__sails');
+      const bees = part.key.endsWith('__bees');
+      const boat = part.key.endsWith('__boat');
       const amplitude = (part.key.includes('__banner') ? 0.07 : 0.21) * (0.45 + 0.9 * gust);
       for (let i = 0; i < this.count; i++) {
         const id = this.whole.read(i, partMatrix);
-        const angle = sails ? sail + id : Math.sin(flutter + id) * amplitude;
+        const angle = sails ? sail + id : bees ? flutter + id :
+          boat ? 0.058 * Math.sin(flutter * 0.6 + id) : Math.sin(flutter + id) * amplitude;
         partMatrix.multiply(part.rest).multiply(rotation.makeRotationAxis(part.axis, angle));
+        if (boat) partMatrix.elements[13] += 0.021 * Math.cos(flutter * 0.6 + id);
         pool.add(id, partMatrix, undefined, this.chunkOf.get(id));
       }
     }

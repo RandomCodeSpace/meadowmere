@@ -159,6 +159,7 @@ const SMOKE_STEP = 0.35;
  * tile before any turn: x, height, z and the size of the glow.
  */
 const GLOWS: Partial<Record<BuildingKind, readonly (readonly [number, number, number, number])[]>> = {
+  mine: [[0.727, 0.768, 0.59, 0.91]],
   lamp: [[0, 1.12, 0, 1.6]],
   lantern_post: [[0, 0.6, 0, 1.2]],
   lantern_string: [[-0.308, 0.8, 0, 0.7], [0, 0.74, 0, 0.7], [0.308, 0.8, 0, 0.7]],
@@ -1081,9 +1082,20 @@ export class GameRenderer {
   /**
    * Quarter turns of a jetty: the model runs from the shore at its north end
    * (smaller y) out over the water, so one with its shore end to the south is
-   * turned right round. Anything else is not turned.
+   * turned right round. A dock faces its slip toward the longest wet edge.
    */
   private static waterTurns(state: GameState, kind: BuildingKind, x: number, y: number): number {
+    if (kind === 'fishing_dock') {
+      const wet = (u: number, v: number): number => {
+        const i = tileIndex(u, v);
+        return inBounds(u, v) && state.water[i] && !state.grid[i] ? 1 : 0;
+      };
+      const edges = [
+        wet(x, y + 2) + wet(x + 1, y + 2), wet(x + 2, y) + wet(x + 2, y + 1),
+        wet(x, y - 1) + wet(x + 1, y - 1), wet(x - 1, y) + wet(x - 1, y + 1),
+      ];
+      return edges.indexOf(Math.max(...edges));
+    }
     if (BUILDINGS[kind].onWater !== 'jetty') return 0;
     const i = tileIndex(x, y);
     return inBounds(x, y) && !state.water[i] ? 0 : 2;
@@ -1107,7 +1119,6 @@ export class GameRenderer {
       this.signKey = NaN;
       this.pops.length = 0;
       this.wiggles.length = 0;
-      this.water.rebuild(state.water);
       this.grass = grassColors(state.seed);
       // A village was loaded: its land shows as it is, without a fade, under its own sky.
       this.wild.sync(state.owned, this.clock, false);
@@ -1120,9 +1131,11 @@ export class GameRenderer {
     // ones placed afterwards spring up.
     const loading = this.lastRev === -1;
     this.lastRev = state.rev;
+    let waterChanged = loading;
 
     for (const [id, drawn] of this.drawn) {
       if (state.byId.has(id)) continue;
+      if (drawn.key === 'fishing_dock') waterChanged = true;
       this.pool(drawn.key).remove(id);
       if (drawn.extraKey) this.pool(drawn.extraKey).remove(-id);
       if (drawn.cropKey) this.pool(drawn.cropKey).remove(id);
@@ -1181,8 +1194,21 @@ export class GameRenderer {
         drawn = { key, turns, extraKey, extraTurns, cropKey: null, cropSeen: !loading };
         this.drawn.set(b.id, drawn);
       }
+      if (key === 'fishing_dock') waterChanged = true;
       this.drawPieces(b, drawn);
       if (pop) this.pops.push({ building: b, crop: false, start: this.clock });
+    }
+
+    if (waterChanged) {
+      // Let the river run into the slip. The two tiles under the boat stay land for placement.
+      const water = state.water.slice();
+      for (const b of state.buildings) {
+        if (b.kind !== 'fishing_dock') continue;
+        const turn = this.drawn.get(b.id)!.turns;
+        const start = tileIndex(b.x + (turn === 1 ? 1 : 0), b.y + (turn === 0 ? 1 : 0));
+        water[start] = water[start + (turn % 2 ? MAP_W : 1)] = 1;
+      }
+      this.water.rebuild(water);
     }
 
     // The ground only looks different when the paths on it change.
@@ -1213,6 +1239,8 @@ export class GameRenderer {
     const pond = pondDecor(state);
     this.placeStill(LILY, pond.lilies, POND_Y);
     this.placeStill(REEDS, pond.reeds, 0);
+    this.placeStill('river_reeds', pond.riverReeds, 0);
+    this.placeStill('river_rocks', pond.riverRocks, 0);
     this.critters.set([...pond.ducks, ...petYards(state)]);
   }
 

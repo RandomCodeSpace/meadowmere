@@ -39,7 +39,7 @@ export const EXTRA_MODELS = [
   // The merchant's wagon and the crates of goods by it and by the markets.
   'merchant_wagon', 'produce_crate_wheat', 'produce_crate_eggs', 'produce_crate_wool',
   // Pond life and pets (src/render/life.ts).
-  'duck', 'lily_pads', 'reeds', 'dog', 'cat',
+  'duck', 'lily_pads', 'reeds', 'river_reeds', 'river_rocks', 'dog', 'cat',
   // The signpost on wild land that can be bought.
   'land_sign',
 ] as const;

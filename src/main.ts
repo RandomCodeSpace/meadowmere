@@ -77,6 +77,8 @@ const TAP_PARTS: Partial<Record<BuildingKind, [string, 'swing' | 'shake' | 'spin
   chapel: ['bell', 'swing'],
   workshop: ['mallet', 'swing'],
   cart: ['wheels', 'spin'],
+  quarry: ['crane', 'swing'],
+  mine: ['lantern', 'swing'],
 };
 
 /** How far (CSS pixels) a finger moves before a drag starts acting. */

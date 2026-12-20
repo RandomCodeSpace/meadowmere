@@ -1068,7 +1068,111 @@ def citizen_head(style=1):
     return parts
 
 
+def bramble(black=False, far=False):
+    greens = ("#153F3D", "#75AD48") if black else ("#154237", "#90B941")
+    berries = ("#29203E", "#494079", "#B13952") if black else ("#243065", "#5359AC", "#E13946")
+    if far:
+        return [clump(0, 0, .28, .48, .36, greens, .46, 7, True),
+                clump(.26, -.19, .22, .24, .21, greens, .46, 5, True),
+                c.cone(.095, .04, .105, (.19, -.24, .5), berries[0], 4),
+                c.cone(.087, .04, .1, (-.21, -.14, .52), berries[2], 4)]
+    result = [clump(-.056, .024, .36, .32, .33, greens, .58, 7)]
+    for i in range(6):
+        a = i*tau/6 + (.68 if black else .22)
+        x, y = cos(a), sin(a)
+        z = .23 + .074*(i % 2)
+        result.append(clump(.26*x, .26*y, z, .218, .227, greens, .36+.08*(i%2), 5))
+        result.append(leaf((.29*x,.29*y,z+.145), a+.55, .166,.121,.113,"leaf"))
+        result.append(leaf((.29*x,.29*y,z+.145), a-.55, .173,.081,.123,"leaf_light"))
+        for j in range(3):
+            u = .05*(j-1)
+            r = .425 if j == 1 else .393
+            color = berries[2 if i%3 == 1 and j != 1 else (i+j)%2]
+            result.append(c.sphere(.066,(r*x-u*y,r*y+u*x,z+(.039 if j == 1 else .131)),color))
+    result.append(sprig(result[0], .6))
+    for i in range(3):
+        a = i*tau/3
+        result.append(c.sphere(.066,(.13+.058*cos(a),-.11+.058*sin(a),.604),berries[i]))
+    return result
+
+
+def ledge(x, y, radius, depth, height, angle, far=False):
+    # Each dark seam cuts back into the same split, slanting slab.
+    n = 5 if far else 7
+    levels = [(0,1),(.94,.72)] if far else [
+        (0,1),(.45,.93),(.51,.8),(.55,.93),(.89,.83),(1,.65)]
+    verts, faces = [], []
+    for k,(t,r) in enumerate(levels):
+        for i in range(n):
+            a = i*tau/n+angle
+            w = r*(1+.105*sin(3*a+angle))
+            verts.append((radius*(w*cos(a)-.09*t),depth*(w*sin(a)+.07*t),
+                          height*t*(1+.095*cos(a+.5)+.04*sin(2*a))))
+            if k:
+                u, v = k*n+i, k*n+(i+1)%n
+                faces.append((u-n,v-n,v,u))
+    faces.append(tuple(range(len(verts)-n,len(verts))))
+    rock = c.mesh(verts,faces,"#898797",(x,y,0))
+    for color in ("#686879","#ABA8AA","#C7C2B4","#787885"):
+        rock.data.materials.append(c.mat(color))
+    for p in rock.data.polygons:
+        k = p.index//n
+        p.material_index = (3 if p.index == len(faces)-1 else 1 if k in (1,2)
+                            else 2 if k == 4 else 4 if p.index%3 == 1 else 0)
+    return rock
+
+
+def outcrop(style, far=False):
+    slabs = [
+        [(-.24,.21,.66,.65,1.31),(.39,.24,.49,.52,.86),(-.17,-.44,.56,.4,.55),(.55,-.39,.31,.33,.32)],
+        [(.21,.19,.54,.61,1.36),(-.4,.18,.44,.63,1.03),(.38,-.38,.42,.41,.69),(-.32,-.47,.51,.36,.4)],
+        [(-.31,-.14,.52,.66,1.14),(.13,.34,.56,.48,1.19),(.43,-.24,.47,.52,.78),(-.51,.45,.31,.33,.45)],
+    ][style-1]
+    result = [ledge(*s, style*.7+i, far) for i,s in enumerate(slabs)]
+    if far:
+        return result
+    for i,(x,y,r,d,h) in enumerate(slabs[1:]):
+        if style == 3 and i == 2:
+            continue
+        result.append(clump(x-.05,y+.04,h*.99,r*.56,.109,("#507143","#ACBA51"),.59,5))
+        for j in range(3):
+            result.append(leaf((x+.07,y,h+.052), j*2.2+i,.14,.23-.038*j,.075,"wheat_green"))
+    for i,(x,y) in enumerate(((-.68,-.56),(.08,-.76),(.74,-.16),(.69,.57))):
+        result.append(c.sphere(.146,(x,y,.103),"stone" if i%2 else "stone_dark",scale=(1.21,1,.7)))
+    return result
+
+
+def river_reeds():
+    result = []
+    for i in range(7):
+        a = i*2.4
+        x,y = .103*cos(a),.103*sin(a)
+        result.append(leaf((x,y,0),a,.17,.36+.105*sin(i),.086,"wheat_green" if i%2 else "leaf"))
+        if i < 3:
+            h = .52+.09*cos(2*i)
+            result.append(c.cylinder(.014,h,(x,y,h/2),"leaf_dark",4))
+            result.append(c.cylinder(.036,.156,(x,y,h),"#8E4C31",5))
+    return result
+
+
+def river_rocks():
+    return [ledge(-.12,.04,.24,.195,.147,.62,True), ledge(.18,-.13,.16,.132,.108,.26,True),
+            ledge(.22,.17,.121,.105,.086,.78,True)]
+
+
 MODELS = {
+    "berry_bush": (bramble, 800),
+    "berry_bush_2": (lambda: bramble(True), 800),
+    "berry_bush_far": (lambda: bramble(False, True), 60),
+    "berry_bush_2_far": (lambda: bramble(True, True), 60),
+    "outcrop": (lambda: outcrop(1), 600),
+    "outcrop_2": (lambda: outcrop(2), 600),
+    "outcrop_3": (lambda: outcrop(3), 600),
+    "outcrop_far": (lambda: outcrop(1, True), 60),
+    "outcrop_2_far": (lambda: outcrop(2, True), 60),
+    "outcrop_3_far": (lambda: outcrop(3, True), 60),
+    "river_reeds": (river_reeds, 150),
+    "river_rocks": (river_rocks, 40),
     "dog": (dog, 300),
     "cat": (cat, 300),
     "duck": (duck, 200),
@@ -1143,7 +1247,7 @@ if __name__ == "__main__":
         build, budget = MODELS[name]
         c.reset_scene()
         crop = name == "sprout" or name.endswith(("_mid", "_ripe"))
-        size = 2 if crop or name == "field" else 1
+        size = 2 if crop or name == "field" or name.startswith("outcrop") else 1
         c.finish_model(name, build(), footprint=(size, size), max_tris=budget)
         if crop:
             c.reset_scene()

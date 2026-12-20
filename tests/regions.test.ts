@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   BUILDINGS, CARAVAN_FIRST, CARAVAN_MAX_GAP, CARAVAN_MIN_GAP, CARAVAN_STAY, CARAVAN_VALUE, MAP_H, MAP_W, PLOT_COUNT, PLOT_SIZE,
-  RING, STAND_INS, TICK, VALLEY_MAP_SIZE, type BuildingKind, type Region,
+  RING, TICK, VALLEY_MAP_SIZE, type BuildingKind, type Region,
 } from '../src/sim/defs';
 import { QUESTS, checkQuests, questFromSave, regionsOwned } from '../src/sim/quests';
 import { deserialize, serialize } from '../src/sim/save';
@@ -390,17 +390,16 @@ describe('saves from the smaller maps', () => {
   });
 });
 
-describe('art stand-ins', () => {
-  it('draw every region kind with pieces of models the pack holds, and keep their thumbnails out until real ones exist', () => {
-    const keys = new Set(allModelKeys());
-    for (const [kind, parts] of Object.entries(STAND_INS)) {
-      expect(keys.has(kind), kind).toBe(false);
-      expect(thumbnailKeys()).not.toContain(kind);
-      for (const part of parts!) expect(keys.has(part.model), `${kind}: ${part.model}`).toBe(true);
+describe('region art', () => {
+  it('packs every region model and a thumbnail for each build card', () => {
+    const models = allModelKeys();
+    const thumbs = thumbnailKeys();
+    for (const kind of ['berry_bush', 'forager_hut', 'beehive', 'fishing_dock', 'quarry', 'mine', 'caravan_stop']) {
+      expect(models).toContain(kind);
+      expect(thumbs).toContain(kind);
     }
-    for (const kind of ['berry_bush', 'forager_hut', 'beehive', 'fishing_dock', 'quarry', 'mine', 'caravan_stop', 'outcrop']) {
-      expect(STAND_INS[kind as BuildingKind], kind).toBeDefined();
-    }
+    expect(models).toContain('outcrop');
+    expect(thumbs).not.toContain('outcrop');
   });
 });
 
