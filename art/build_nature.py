@@ -135,7 +135,7 @@ def boughs(height, radius, lean, far):
     return parts
 
 
-def tree_oak(low=False, far=False):
+def tree_oak(low=False, far=False, static=False):
     palette = ("#236543", "#B8DC4C") if low else ("#195B42", "#97D64F")
     h = .81 if low else 1.03
     parts = boughs(h, .144 if low else .132, -.086 if low else .076, far)
@@ -154,7 +154,8 @@ def tree_oak(low=False, far=False):
             leaves.append(clump(s*.175, s*.088, h+.288+s*(.052 if low else -.081),
                                 .358, .294 if low else .339, palette, .62+.09*s))
             leaves.append(sprig(leaves[-1], s*1.03))
-    canopy(leaves)
+    if not static:
+        canopy(leaves)
     return parts+leaves
 
 
@@ -188,7 +189,7 @@ def tree_birch(forked=False, far=False):
     return parts+leaves
 
 
-def tree_pine(twin=False, far=False):
+def tree_pine(twin=False, far=False, static=False):
     palette = ("#133E43", "#69B894") if twin else ("#15483E", "#82C26B")
     parts = trunk(.82, .112, .031, far=far)
     tiers = [(.55, .54, .83), (.84, .473, .79), (1.12, .38, .71), (1.38, .277, .601)]
@@ -218,7 +219,8 @@ def tree_pine(twin=False, far=False):
         loc = (.274, .215, z) if k >= 5 else (0, 0, z)
         tier = c.mesh(verts, faces, "white", loc)
         leaves.append(foliage(tier, palette, lambda p: .115+.233*z+.614*p.z/h))
-    canopy(leaves)
+    if not static:
+        canopy(leaves)
     return parts+leaves
 
 

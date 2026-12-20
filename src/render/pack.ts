@@ -50,6 +50,9 @@ export const EXTRA_MODELS = [
   'tool_shovel', 'dirt_mound', 'dirt_mound_2', 'ditch_stakes', 'ditch', 'ditch_corner',
   // The signpost on wild land that can be bought.
   'land_sign',
+  // Scenery beyond the valley.
+  'border_ridge', 'border_ridge_2', 'border_mountain', 'border_mountain_2', 'border_cliff',
+  'far_farmland', 'far_farmland_2', 'far_farmhouse', 'road_sign_west', 'forest_clump', 'forest_clump_2',
 ] as const;
 
 /**
