@@ -1438,15 +1438,21 @@ export class Hud {
     const cloud = this.cloud!;
     const button = (act: string, label: string, style = 'plain') =>
       `<button class="btn ${style}" data-cloud="${act}"${cloud.busy ? ' disabled' : ''}>${label}</button>`;
-    const note = cloud.status || 'Use Face ID or your screen lock to bring your village to a new phone.';
+    const note = cloud.status || 'Use the same sign-in method on each device to bring your village with you.';
     if (!cloud.connected) cloud.prepare();
     return '<h3>Cloud save</h3><p role="status">' + escapeHtml(note) + '</p>'
       + (cloud.connected
         ? (cloud.needsChoice ? button('choose', 'Compare villages', '') : button('history', 'Restore an earlier save'))
           + '<div class="sheet-actions">' + button('signout', 'Sign out') + button('confirm', 'Delete cloud save', 'danger') + '</div>'
-        : '<input aria-label="Village name" placeholder="Village name (optional)" maxlength="32" autocomplete="off">'
+        : (cloud.busy ? '' : '<div data-google hidden></div>')
+          + '<input aria-label="Village name" placeholder="Village name for passkey (optional)" maxlength="32" autocomplete="off">'
           + button('create', 'Keep my village safe with a passkey', '')
-          + button('login', 'I already have a cloud save'));
+          + button('login', 'Sign in with an existing passkey'));
+  }
+
+  private showGoogle(): void {
+    const parent = this.sheetCard.querySelector<HTMLElement>('[data-google]');
+    if (parent && !parent.hasChildNodes()) this.cloud?.showGoogle(parent);
   }
 
   refreshCloud(): void {
@@ -1454,6 +1460,7 @@ export class Hud {
     const section = this.sheetCard.querySelector<HTMLElement>('.cloud');
     if (section) setHtml(section, this.cloudHtml());
     else if (this.cloud) setHtml(this.sheetCard, this.settingsHtml());
+    this.showGoogle();
   }
 
   cloudChoice(local: SaveData, remote: SaveData): void {
@@ -1464,7 +1471,7 @@ export class Hud {
         + `<button class="btn" data-cloud="${act}">Keep this</button></div>`;
     };
     this.openSheet('<h2>Which village should you keep?</h2><p>The other village will stay in your cloud history.</p>'
-      + option('This phone', local, 'local') + option('Cloud save', remote, 'restore')
+      + option('This device', local, 'local') + option('Cloud save', remote, 'restore')
       + '<div class="sheet-actions"><button class="btn plain" data-act="close">Decide later</button></div>', 'cloud');
   }
 
@@ -1511,7 +1518,10 @@ export class Hud {
   }
 
   showSettings(): void {
+    // A previously rendered Google button may carry an expired sign-in challenge.
+    if (this.cloud && !this.cloud.connected) lastText.delete(this.sheetCard);
     this.openSheet(this.settingsHtml(), 'settings');
+    this.showGoogle();
     this.refreshStorageStatus();
   }
 
@@ -1973,6 +1983,7 @@ export class Hud {
     this.perf.hidden = !this.settings.perf;
     this.handlers.settings(this.settings);
     setHtml(this.sheetCard, this.settingsHtml());
+    this.showGoogle();
   }
 
   /** Shows a button offering to switch to a freshly downloaded version. */

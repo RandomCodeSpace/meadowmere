@@ -49,6 +49,51 @@ const USABLE_FOR = 100000;
 // a local test page talking to the real server would only be refused.
 const local = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(base ?? '');
 
+interface GoogleIdentity {
+  initialize(config: { client_id: string; nonce: string; callback: (result: { credential: string }) => void }): void;
+  renderButton(parent: HTMLElement, options: { text: string; size: string; width: number }): void;
+}
+
+let googleScript: Promise<GoogleIdentity> | undefined;
+
+function loadGoogle() {
+  return googleScript ??= new Promise<GoogleIdentity>((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = 'https://accounts.google.com/gsi/client';
+    script.onload = () => {
+      const { google } = window as Window & { google?: { accounts: { id: GoogleIdentity } } };
+      if (google?.accounts?.id) resolve(google.accounts.id);
+      else reject();
+    };
+    script.onerror = () => reject();
+    document.head.append(script);
+  }).catch((error) => {
+    googleScript = undefined;
+    throw error;
+  });
+}
+
+export async function googleButton(parent: HTMLElement, signIn: (challenge: string, credential: string) => void) {
+  if (!enabled || (!local && location.protocol !== 'https:')) return;
+  try {
+    const { clientId, challenge } = await request<{ clientId?: string; challenge: string }>('/google/options', undefined, 'POST', {});
+    if (!clientId || !parent.isConnected) return;
+    const identity = await loadGoogle();
+    if (!parent.isConnected || parent.closest('#sheet[hidden]')) return;
+    identity.initialize({
+      client_id: clientId, nonce: challenge,
+      callback: ({ credential }) => {
+        if (parent.isConnected) signIn(challenge, credential);
+      },
+    });
+    parent.hidden = false;
+    identity.renderButton(parent, { text: 'continue_with', size: 'large', width: Math.min(parent.clientWidth, 400) });
+  } catch {
+    parent.hidden = false;
+    parent.textContent = 'Google sign-in is unavailable. Reopen Settings to retry.';
+  }
+}
+
 export function preparePasskey(): void {
   if (!enabled || (!local && location.protocol !== 'https:')) return;
   for (const path of ['/register', '/login']) {

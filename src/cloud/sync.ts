@@ -2,7 +2,7 @@ import { deserialize, type SaveData } from '../sim/save';
 import { fastForward } from '../sim/sim';
 import type { GameState } from '../sim/state';
 import type { Hud } from '../ui/hud';
-import { CloudError, passkey, preparePasskey, request, sessionKey } from './api';
+import { CloudError, googleButton, passkey, preparePasskey, request, sessionKey } from './api';
 import { contents, decide } from './decision';
 
 interface Session {
@@ -81,7 +81,7 @@ export class Cloud {
       if (!this.nudged && data.quest >= 3 && !hide && !this.hud.sheetKind) {
         this.nudged = true;
         try { localStorage.setItem(nudgeKey, '1'); } catch { /* Once this visit. */ }
-        this.hud.toast('Keep your village safe with a passkey in Settings.', 'info');
+        this.hud.toast('Save your village to the cloud in Settings.', 'info');
       }
       return;
     }
@@ -168,15 +168,29 @@ export class Cloud {
     this.mark(head, this.snapshot());
   }
 
+  showGoogle(parent: HTMLElement) {
+    void googleButton(parent, (challenge, credential) => {
+      if (this.running || this.session || this.hud.sheetKind !== 'settings') return;
+      void this.run(async () => {
+        const { token } = await request<{ token: string }>('/google/verify', undefined, 'POST', { challenge, credential });
+        await this.connect(token);
+      }, true, 'Google');
+    });
+  }
+
+  private connect(token: string) {
+    this.session = { token, base: null, saved: 0 };
+    this.persist();
+    return this.check();
+  }
+
   action(action: string, name?: string, revision?: number) {
     if (action === 'choose') return this.showChoice();
     if (this.running) return;
     void this.run(async () => {
       if (action === 'create' || action === 'login') {
         const { token } = await passkey(action === 'create', name);
-        this.session = { token, base: null, saved: 0 };
-        this.persist();
-        return this.check();
+        return this.connect(token);
       }
       const session = this.session!;
       if (action === 'signout' || action === 'delete') {
@@ -213,7 +227,7 @@ export class Cloud {
     this.persist();
   }
 
-  private async run(task: () => Promise<void>, manual = false) {
+  private async run(task: () => Promise<void>, manual = false, provider = 'Passkey') {
     this.running = true;
     this.busy = manual;
     this.message = '';
@@ -231,9 +245,9 @@ export class Cloud {
     } catch (e) {
       if (!this.session) {
         const name = e instanceof DOMException ? e.name : e instanceof CloudError ? 'server ' + e.status : 'network';
-        this.message = name === 'NotAllowedError'
+        this.message = provider === 'Passkey' && name === 'NotAllowedError'
           ? 'The passkey was cancelled or timed out. Please try again. (' + name + ')'
-          : 'Passkey sign-in did not finish. Please try again. (' + name + ')';
+          : provider + ' sign-in did not finish. Please try again. (' + name + ')';
         preparePasskey();
       } else if (e instanceof CloudError && e.status === 401) {
         this.disconnect();

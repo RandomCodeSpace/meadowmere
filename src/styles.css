@@ -1447,6 +1447,11 @@ body {
   margin: 0;
 }
 
+.cloud [data-google] {
+  width: min(100%, 400px);
+  justify-self: center;
+}
+
 .cloud input {
   border: 2px solid var(--cream-deep);
   border-radius: 12px;
