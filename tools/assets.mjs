@@ -13,7 +13,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateSync, gzipSync, inflateSync, constants } from 'node:zlib';
 import {
-  LIT_COLORS, PACK_MAGIC, PACK_VERSION, allModelKeys, eraModelKeys, octDecode, roofColorsFor, thumbnailKeys,
+  LIT_COLORS, PACK_MAGIC, PACK_VERSION, allModelKeys, borderModelKeys, eraModelKeys, octDecode, roofColorsFor, thumbnailKeys,
 } from '../src/render/pack.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -394,6 +394,8 @@ export function buildModelPack(options = {}) {
   const keys = [...allModelKeys(), ...Object.keys(parts).filter((key) => !key.startsWith('mil_'))];
   // The eras' looks the art has made so far; the rest are drawn as the last earlier look.
   keys.push(...eraModelKeys().filter((key) => readModel(key) !== null && !keys.includes(key)));
+  // The scenery past the map's edge the art has made so far.
+  keys.push(...borderModelKeys().filter((key) => readModel(key) !== null && !keys.includes(key)));
   if (options.military) keys.push(...militaryKeys());
   for (const key of keys) {
     const glb = readModel(key);

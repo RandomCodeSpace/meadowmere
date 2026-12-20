@@ -11,13 +11,13 @@ import { deserialize, serialize } from '../src/sim/save';
 import { fastForward, step } from '../src/sim/sim';
 import {
   ROAD_Y, TOWNHALL_X, TOWNHALL_Y, buyPlot, collectProduce, inBounds, newGame, onWildLand, placeBuilding, placementError,
-  plotOfTile, plotRect, produceReady, refreshCapacity, refundOf, regionAt, removeBuilding, riverCentre, tileIndex, townHall,
+  plotOfTile, plotRect, produceReady, refreshCapacity, refundOf, regionAt, removeBuilding, riverCentre, riverTile, tileIndex, townHall,
   townHallAt, upgradeBuilding,
   upgradeError, type GameState,
 } from '../src/sim/state';
 import { availableGoods, caravanHere, fillOrder, makes, orderValue, valueOf } from '../src/sim/trade';
 import { allModelKeys, thumbnailKeys } from '../src/render/pack';
-import { fitView, groundReach, widestSpan } from '../src/render/view';
+import { borderReach, fitView, groundReach, widestSpan } from '../src/render/view';
 
 const SEED = 4321;
 
@@ -429,50 +429,59 @@ describe('the camera', () => {
   // Screens the game is laid out on: always landscape (an upright phone turns the stage).
   const SCREENS: [number, number][] = [[874, 402], [844, 390], [1280, 720], [1024, 768], [2000, 900]];
 
-  it('never shows ground beyond the map, zoomed out as far as it goes or panned to any edge', () => {
+  it('can bring any tile to the middle of the screen, at any zoom, and never shows more than the border beyond the map', () => {
+    const border = borderReach(MAP_W, MAP_H);
     for (const [w, h] of SCREENS) {
+      for (const [x, z] of [[0.5, 0.5], [MAP_W - 0.5, 0.5], [0.5, MAP_H - 0.5], [MAP_W - 0.5, MAP_H - 0.5], [MAP_W / 2, 0.5], [MAP_W - 0.5, MAP_H / 2]] as [number, number][]) {
+        for (const span of [5, 16, 30, 999]) {
+          const view = { x, z, span };
+          fitView(view, w, h, MAP_W, MAP_H, 5, 77);
+          // The tile stays where it was asked to be: in the middle of the screen.
+          expect(view.x, `${w}×${h} span ${span}`).toBeCloseTo(x, 9);
+          expect(view.z).toBeCloseTo(z, 9);
+        }
+      }
       for (const [x, z] of [[-50, -50], [MAP_W / 2, MAP_H / 2], [MAP_W + 50, 3], [2, MAP_H + 9]] as [number, number][]) {
         for (const span of [5, 16, 30, 999]) {
           const view = { x, z, span };
           fitView(view, w, h, MAP_W, MAP_H, 5, 77);
           const reach = groundReach(view.span, w, h);
-          expect(view.x - reach, `${w}×${h} span ${span}`).toBeGreaterThanOrEqual(-1e-9);
-          expect(view.x + reach).toBeLessThanOrEqual(MAP_W + 1e-9);
-          expect(view.z - reach).toBeGreaterThanOrEqual(-1e-9);
-          expect(view.z + reach).toBeLessThanOrEqual(MAP_H + 1e-9);
+          // The middle stays on the map, and the screen within the border round it.
+          expect(view.x).toBeGreaterThanOrEqual(0);
+          expect(view.x).toBeLessThanOrEqual(MAP_W);
+          expect(view.z).toBeGreaterThanOrEqual(0);
+          expect(view.z).toBeLessThanOrEqual(MAP_H);
+          expect(view.x - reach, `${w}×${h} span ${span}`).toBeGreaterThanOrEqual(-border - 1e-9);
+          expect(view.x + reach).toBeLessThanOrEqual(MAP_W + border + 1e-9);
+          expect(view.z - reach).toBeGreaterThanOrEqual(-border - 1e-9);
+          expect(view.z + reach).toBeLessThanOrEqual(MAP_H + border + 1e-9);
         }
       }
-      // Zoomed fully out on a phone, the screen just fits: its corners touch the map's edges.
-      const view = { x: 0, z: 0, span: 999 };
+      // Zoomed fully out in the middle, the screen just fits: its corners touch the map's edges.
+      const view = { x: MAP_W / 2, z: MAP_H / 2, span: 999 };
       fitView(view, w, h, MAP_W, MAP_H, 5, 999);
       expect(view.span).toBeCloseTo(widestSpan(MAP_W, MAP_H, w, h));
-      expect(groundReach(view.span, w, h)).toBeCloseTo(MAP_W / 2);
+      expect(groundReach(view.span, w, h)).toBeCloseTo(border);
     }
   });
 
-  it('with a menu over the bottom, goes as much further down the map as it hides, and the rest of the screen stays on the map', () => {
+  it('with a menu over the bottom, brings the map\'s lower edges to the middle of what shows above it', () => {
     for (const [w, h] of SCREENS) {
       for (const cover of [0, 120, 205]) {
         for (const span of [5, 14, 30]) {
           const view = { x: MAP_W + 50, z: MAP_H + 50, span };
           fitView(view, w, h, MAP_W, MAP_H, 5, 77, cover);
-          // The part of the screen above the menu: as tall as what is left, its
-          // middle higher up the screen by half the menu, which is back along -x and -z.
+          // The part of the screen above the menu has its middle higher up the
+          // screen by half the menu, which is back along -x and -z.
           const short = Math.min(w, h);
-          const halfW = (view.span * w) / short / 2;
-          const halfH = (view.span * (h - cover)) / short / 2;
           const up = (Math.sqrt(3) * ((cover / 2) * view.span) / short) / Math.SQRT2;
-          const reach = (halfW + Math.sqrt(3) * halfH) / Math.SQRT2;
-          expect(view.x - up + reach, `${w}×${h} cover ${cover} span ${span}`).toBeCloseTo(MAP_W, 6);
-          expect(view.z - up + reach).toBeCloseTo(MAP_H, 6);
-          // Further than with nothing open, by as much as the menu hides.
-          const open = { x: MAP_W + 50, z: MAP_H + 50, span };
-          fitView(open, w, h, MAP_W, MAP_H, 5, 77);
-          expect(view.x - open.x).toBeCloseTo(2 * up, 6);
+          expect(view.x - up, `${w}×${h} cover ${cover} span ${span}`).toBeCloseTo(MAP_W, 6);
+          expect(view.z - up).toBeCloseTo(MAP_H, 6);
           // The top and left edges stay as they were.
           const low = { x: -50, z: -50, span };
           fitView(low, w, h, MAP_W, MAP_H, 5, 77, cover);
-          expect(low.x).toBeCloseTo(groundReach(low.span, w, h), 6);
+          expect(low.x).toBe(0);
+          expect(low.z).toBe(0);
         }
       }
     }
@@ -482,6 +491,35 @@ describe('the camera', () => {
     // At span s on a square screen, half the screen is s/2 across and s/2 up;
     // up the screen is √3 longer on the ground, and both run at 45° to x and z.
     expect(groundReach(2, 100, 100)).toBeCloseTo((1 + Math.sqrt(3)) / Math.SQRT2);
+  });
+});
+
+describe('the scenery past the edge', () => {
+  it('is deep enough for anything the screen can show, flat where it meets the map, and never hides the map', async () => {
+    const { BORDER, BorderLand } = await import('../src/render/border');
+    expect(BORDER).toBeGreaterThanOrEqual(borderReach(MAP_W, MAP_H));
+    for (const peaks of [true, false]) {
+      const land = new BorderLand(SEED, peaks);
+      for (let k = 0; k <= MAP_W; k += 3) {
+        // Level with the map all round its edge.
+        for (const [x, z] of [[k, 0], [k, MAP_H], [0, k], [MAP_W, k]]) expect(land.height(x!, z!)).toBeCloseTo(0, 6);
+        for (let d = 1; d <= BORDER; d += 1.5) {
+          // South and east of the map the camera looks over the land at the map, so
+          // nothing there may stand taller than it is far from the edge.
+          expect(land.height(k, MAP_H + d), `south ${k} ${d}`).toBeLessThan(Math.max(0.01, d - 1));
+          expect(land.height(MAP_W + d, k), `east ${k} ${d}`).toBeLessThan(Math.max(0.01, d - 1));
+        }
+      }
+    }
+  });
+
+  it('carries the river on past the north and south edges where it leaves the map', () => {
+    const state = newGame(SEED);
+    for (const [y, beyond] of [[0, -1], [MAP_H - 1, MAP_H]] as [number, number][]) {
+      for (let x = MAP_W - RING; x < MAP_W; x++) {
+        if (state.water[tileIndex(x, y)]) expect(riverTile(x, beyond, SEED) || riverTile(x - 1, beyond, SEED) || riverTile(x + 1, beyond, SEED)).toBe(true);
+      }
+    }
   });
 });
 

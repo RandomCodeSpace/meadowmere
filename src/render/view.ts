@@ -1,6 +1,12 @@
-// How far the fixed isometric camera may zoom out and pan: never so far that
-// any part of the screen shows ground beyond the map's edge. Pure maths, no
+// How far the fixed isometric camera may zoom out and pan. Pure maths, no
 // three.js, so it can be tested on its own.
+//
+// The middle of the screen may go anywhere on the map, right out to its edges
+// and corners, so every tile can be brought to the middle of the screen at any
+// zoom. Past the map's edge lies scenery (see border.ts), deep enough to fill
+// everything the screen can then show: zoomed fully out the screen reaches half
+// the map beyond its middle, so with the middle on an edge it reaches that far
+// past the edge (`borderReach`), and never shows empty space.
 //
 // The camera looks along -(1, 1, 1). A screen of `halfW` × `halfH` world units
 // (half its width and height) covers a rectangle of ground turned 45°: across
@@ -18,31 +24,42 @@ export function groundReach(span: number, width: number, height: number): number
   return (halfW + SQRT3 * halfH) / Math.SQRT2;
 }
 
-/** The widest span (tiles across the short side of the screen) that keeps the whole screen on a map `mapW` × `mapH`. */
+/**
+ * The widest span (tiles across the short side of the screen): where the
+ * screen, its middle on the middle of a map `mapW` × `mapH`, just reaches the
+ * map's edges. Zoomed out that far the whole screen is still the game.
+ */
 export function widestSpan(mapW: number, mapH: number, width: number, height: number): number {
   return Math.min(mapW, mapH) / 2 / groundReach(1, width, height);
 }
 
 /**
- * Keeps a view on the map: the span between `minSpan` and the widest the
- * screen allows (and `maxSpan`), and the middle far enough from every edge
- * that no corner of the screen leaves the map. Changes `view` in place.
+ * The furthest beyond the map's edge (tiles, along x or z) that any part of
+ * the screen not hidden by a menu can show, whatever the screen's shape: the
+ * reach at the widest span, with the middle of the screen on the edge.
+ */
+export function borderReach(mapW: number, mapH: number): number {
+  return Math.min(mapW, mapH) / 2;
+}
+
+/**
+ * Keeps a view in bounds: the span between `minSpan` and the widest the screen
+ * allows (and `maxSpan`), and the middle on the map. Changes `view` in place.
  *
  * `coverBottom` is how many pixels at the bottom of the screen a menu hides.
- * The screen's two bottom corners are the ones furthest along +x and +z
- * (across runs along (1, 0, -1), up along -(1, 0, 1)), so it is the
- * uncovered part's bottom corners that must stay on the map: the view may go
- * that much further along +x and +z, and ground at the map's lower edges can
- * be brought up above the menu.
+ * What is left above it has its middle higher up the screen by half the menu,
+ * which on the ground is back along -x and -z (up the screen runs along
+ * -(1, 0, 1)); so the view may go that much further along +x and +z, and
+ * ground at the map's lower edges can still be brought to the middle of what
+ * shows above the menu.
  */
 export function fitView(
   view: { x: number; z: number; span: number }, width: number, height: number,
   mapW: number, mapH: number, minSpan: number, maxSpan: number, coverBottom = 0,
 ): void {
   view.span = Math.min(maxSpan, widestSpan(mapW, mapH, width, height), Math.max(minSpan, view.span));
-  const reach = groundReach(view.span, width, height);
   const hidden = (Math.min(Math.max(0, coverBottom), height) * view.span) / Math.min(width, height);
-  const further = (SQRT3 * hidden) / Math.SQRT2;
-  view.x = Math.min(mapW - reach + further, Math.max(reach, view.x));
-  view.z = Math.min(mapH - reach + further, Math.max(reach, view.z));
+  const up = (SQRT3 * hidden) / 2 / Math.SQRT2;
+  view.x = Math.min(mapW + up, Math.max(0, view.x));
+  view.z = Math.min(mapH + up, Math.max(0, view.z));
 }

@@ -6,6 +6,7 @@ import { expect, type Page } from '@playwright/test';
 import { BUILDINGS, MAP_H, MAP_W, PLOT_SIZE, PLOTS_X, type BuildingKind } from '../../src/sim/defs';
 import { ringPriceFor, plotIndex, plotRect, regionAt } from '../../src/sim/state';
 import { openGame, pickBuilding, showAt, tapMap, test, type GameWindow } from './helpers';
+import { borderReach } from '../../src/render/view';
 
 test.use({ serviceWorkers: 'block' });
 
@@ -36,7 +37,7 @@ function setView(page: Page, view: Partial<View>): Promise<View> {
   }, view);
 }
 
-test('zoomed fully out, every corner of the screen is on the map, wherever the view is pushed', async ({ page }) => {
+test('zoomed fully out over the middle the screen just fits the map; pushed anywhere, it shows no further than the border past it', async ({ page }) => {
   await openGame(page);
   // Zoom out with the wheel (a pinch, as the game sees it), as far as it goes. Playwright has
   // no wheel on a phone, so the event is sent to the canvas the way the browser would.
@@ -52,13 +53,21 @@ test('zoomed fully out, every corner of the screen is on the map, wherever the v
     span = now;
   }
   expect(span).toBeGreaterThan(20);
+  // Over the middle of the map, the whole screen is the map.
+  await setView(page, { x: MAP_W / 2, z: MAP_H / 2 });
   const inside = (p: { x: number; y: number }): boolean => p.x >= -0.01 && p.y >= -0.01 && p.x <= MAP_W + 0.01 && p.y <= MAP_H + 0.01;
   for (const c of await corners(page)) expect(inside(c), `corner at ${c.x.toFixed(2)}, ${c.y.toFixed(2)}`).toBe(true);
-  // Pushed against each edge and corner of the map, still nothing beyond it shows.
+  // Pushed past each edge and corner of the map, the middle of the screen stops on the map's
+  // edge, and the screen shows no further past it than the scenery there reaches (src/render/border.ts).
+  const border = borderReach(MAP_W, MAP_H);
+  const near = (p: { x: number; y: number }): boolean =>
+    p.x >= -border - 0.01 && p.y >= -border - 0.01 && p.x <= MAP_W + border + 0.01 && p.y <= MAP_H + border + 0.01;
   for (const [x, z] of [[-99, MAP_H / 2], [MAP_W + 99, MAP_H / 2], [MAP_W / 2, -99], [MAP_W / 2, MAP_H + 99], [-99, -99], [MAP_W + 99, MAP_H + 99]]) {
     for (const s of [999, 14, 5]) {
-      await setView(page, { x, z, span: s });
-      for (const c of await corners(page)) expect(inside(c), `view ${x},${z} span ${s}: ${c.x.toFixed(2)}, ${c.y.toFixed(2)}`).toBe(true);
+      const v = await setView(page, { x, z, span: s });
+      expect(v.x).toBe(Math.min(MAP_W, Math.max(0, x!)));
+      expect(v.z).toBe(Math.min(MAP_H, Math.max(0, z!)));
+      for (const c of await corners(page)) expect(near(c), `view ${x},${z} span ${s}: ${c.x.toFixed(2)}, ${c.y.toFixed(2)}`).toBe(true);
     }
   }
   // At the widest, a corner of the screen touches the map's edge: it shows all it can.

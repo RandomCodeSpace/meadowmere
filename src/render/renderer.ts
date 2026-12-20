@@ -11,7 +11,7 @@ import {
 } from '../sim/defs';
 import {
   cropStage, hash2, inBounds, landError, landLevel, landPrice, onWildLand, plotRect, plotsBought, produceReady,
-  regionAt, ringPlotsBought, ringPriceFor, riverPhase, tileIndex,
+  regionAt, ringPlotsBought, ringPriceFor, riverPhase, riverTile, tileIndex,
   type Building, type CanalPhase, type Citizen, type GameState,
 } from '../sim/state';
 import { animalModel, petOf, citizenBody, citizenHead, homeTrades, isChild, modelFor, modelsFor, wearsJobHead } from '../sim/variants';
@@ -34,6 +34,7 @@ import { LIGHTENED, LIGHTENED_STAND_INS, NATURE, quarterTurnViews } from './visi
 const lightened = (key: string): boolean => LIGHTENED.has(key) || LIGHTENED_STAND_INS.has(key);
 import { WildLand } from './wild';
 import { fitView } from './view';
+import { Border } from './border';
 import type { ModelLibrary } from './models';
 
 // The camera never rotates, so its axes are constants.
@@ -738,6 +739,8 @@ export class GameRenderer {
   private halfW = 1;
   private halfH = 1;
 
+  /** The scenery past the map's edge (see border.ts). */
+  private border: Border;
   private terrain: THREE.Mesh;
   private terrainColors: Float32Array;
   private grid: THREE.LineSegments;
@@ -914,6 +917,7 @@ export class GameRenderer {
     this.terrain.matrixAutoUpdate = false;
     this.terrainColors = colors;
     this.scene.add(this.terrain);
+    this.border = new Border(this.scene, models, (m) => this.wild.apply(m), this.terrain.material as THREE.Material, this.swaying);
 
     this.grid = this.buildGrid();
     this.grid.matrixAutoUpdate = false;
@@ -998,7 +1002,7 @@ export class GameRenderer {
     this.quality = quality;
     this.renderer.shadowMap.enabled = quality.shadows;
     this.sun.castShadow = quality.shadows;
-    for (const material of [this.material, this.swaying, this.cropSway, this.grassSway]) material.needsUpdate = true;
+    for (const material of [this.material, this.swaying, this.cropSway, this.grassSway, this.border.groundMaterial]) material.needsUpdate = true;
     this.shadowsDirty = true;
     this.resize(this.width, this.height);
   }
@@ -1040,6 +1044,7 @@ export class GameRenderer {
     this.camera.top = this.halfH;
     this.camera.bottom = -this.halfH;
     this.camera.position.set(v.x, 0, v.z).addScaledVector(ISO, CAMERA_DISTANCE);
+    this.border.setView(this.camera.position, this.halfW, this.halfH);
     this.camera.updateProjectionMatrix();
     this.camera.updateMatrixWorld();
   }
@@ -1289,6 +1294,7 @@ export class GameRenderer {
     for (const pool of this.pools.values()) pool.setDetail(detail);
     this.signs.setDetail(detail);
     this.ground.setWide(detail !== Detail.Chunks);
+    this.border.setFar(detail !== Detail.Chunks);
   }
 
   /**
@@ -1382,6 +1388,7 @@ export class GameRenderer {
       this.lastWaterRev = -1;
       this.canalPhases.clear();
       this.grass = grassColors(state.seed);
+      this.border.build(state.seed);
       // A village was loaded: its land shows as it is, without a fade, under its own sky.
       this.wild.sync(state.owned, this.clock, false);
       this.landStatsDirty = true;
@@ -1547,7 +1554,9 @@ export class GameRenderer {
       wet[start] = wet[start + (turn % 2 ? MAP_W : 1)] = 1;
       if (regionAt(b.x, b.y) === 'river') river[start] = river[start + (turn % 2 ? MAP_W : 1)] = 1;
     }
-    this.water.rebuild(wet, river, posts, riverPhase(state.seed));
+    // Past the map's edge the river runs on through the scenery (see border.ts).
+    const seed = state.seed;
+    this.water.rebuild(wet, river, posts, riverPhase(seed), (x, y) => (y < 0 || y >= MAP_H) && riverTile(x, y, seed));
   }
 
   /** Draws stakes on planned canal tiles, dirt mounds while digging, and plank crossings where paths cross canals. */

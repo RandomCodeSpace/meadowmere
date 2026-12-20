@@ -9,7 +9,7 @@ import { GameRenderer } from './render/renderer';
 import { greetCitizen, setStressWalkers } from './sim/citizens';
 import {
   BASE_KIND, BUILDINGS, CANAL_DIG_SECONDS, CROPS, ERAS, FISH, FISH_REACH, GOOD_INFO, IRRIGATION_GROWTH,
-  IRRIGATION_RADIUS, REFUND, REGION_INFO, ROCK_STONE, TREE_REGROW_SECONDS, TREE_WOOD, TICK, isKind, type BuildingKind, type CropKind, type GoodKind,
+  IRRIGATION_RADIUS, MAP_H, MAP_W, REFUND, REGION_INFO, ROCK_STONE, TREE_REGROW_SECONDS, TREE_WOOD, TICK, isKind, type BuildingKind, type CropKind, type GoodKind,
 } from './sim/defs';
 import { catchError, catchFish, collectBatch, fishNear } from './sim/water';
 import { regionEra } from './sim/eras';
@@ -36,6 +36,17 @@ const SAVE_KEY = 'meadowmere.save.v1';
 const SETTINGS_KEY = 'meadowmere.settings.v1';
 const PIXEL_RATIO: Record<Sharpness, number> = { full: 3, balanced: 2, saver: 1.5 };
 const STRESS_WALKERS = 500;
+
+/** What lies past each edge of the map, north, east, south and west (see src/render/border.ts). */
+const BEYOND: readonly string[] = ['⛰️ The high fells, beyond the valley', '🌾 River meadows, beyond the valley', '🌲 The deep woods, beyond the valley', '🛤️ The road west, beyond the valley'];
+
+/** Which edge of the map a point past it lies beyond: north, east, south or west, by which it is furthest past. */
+function beyondSide(x: number, y: number): number {
+  const past = [-y, x - MAP_W, y - MAP_H, -x];
+  let best = 0;
+  for (let i = 1; i < 4; i++) if (past[i]! > past[best]!) best = i;
+  return best;
+}
 
 const PLACE_MESSAGES: Record<PlaceError, string> = {
   bounds: 'That is off the edge of the map',
@@ -1313,6 +1324,15 @@ class Game {
   private tap(p: Point): void {
     const gx = Math.floor(p.gx);
     const gy = Math.floor(p.gy);
+
+    // Past the map's edge is only scenery (see src/render/border.ts): a word on where the land goes, nothing more.
+    if (!inBounds(gx, gy)) {
+      this.select(null);
+      if (this.tool.type !== 'none') return;
+      const side = beyondSide(p.gx, p.gy);
+      this.openBubble({ type: 'tile', gx, gy, wx: p.gx, wy: p.gy, data: { kind: 'nature', title: BEYOND[side]!, lines: [], ephemeral: true } }, 2.4);
+      return;
+    }
 
     // Moving creatures win over the ground or buildings under them (cheap screen-space pick).
     if (this.tool.type === 'none') {

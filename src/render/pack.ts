@@ -182,6 +182,21 @@ export function eraModelKeys(): string[] {
 }
 
 /**
+ * The scenery past the map's edge (see border.ts): distant mountains, ridges,
+ * crags, fields and farms. None is required: the packer takes those the art
+ * has made, and the border draws what is there (a height field stands in for
+ * the mountains), so an art round drops them in by name.
+ */
+export function borderModelKeys(): string[] {
+  const keys: string[] = [];
+  for (const base of ['border_mountain', 'border_ridge', 'border_cliff', 'far_farmland', 'far_farmhouse']) {
+    keys.push(base, `${base}_2`, `${base}_3`);
+  }
+  keys.push('road_sign_west');
+  return keys;
+}
+
+/**
  * The pictures the menus show (see src/ui/hud.ts): a card for every kind the
  * player can build, drawn as a model, and the ripe crop on every seed card.
  * Only these thumbnails are shipped.
