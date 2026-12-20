@@ -10,7 +10,7 @@ import {
   type GoodDef, type GoodKind,
 } from './defs';
 import {
-  addXp, goodsStored, inBounds, onWildLand, random, tileIndex, townHall, type Building, type GameState, type GoodCount, type Order,
+  addXp, goodsRoom, inBounds, onWildLand, random, tileIndex, townHall, type Building, type GameState, type GoodCount, type Order,
 } from './state';
 
 // ---- Which goods can be asked for --------------------------------------------
@@ -341,9 +341,7 @@ export function buyError(state: GameState, orderId: number): BuyError | null {
   const offer = merchantOffer(state);
   if (!offer || offer.orderId !== orderId) return 'gone';
   if (state.coins < offer.price) return 'coins';
-  let units = 0;
-  for (const item of offer.items) units += item.count;
-  if (goodsStored(state) + units > state.goodsCapacity) return 'space';
+  for (const item of offer.items) if (item.count > goodsRoom(state, item.good)) return 'space';
   return null;
 }
 

@@ -191,10 +191,11 @@ test('assign a crop that sows and harvests itself, turn on the herders, see ever
   // ---- Signs on the map: a gear over what is looked after, a crate where the storehouse is full ----
   await page.evaluate(() => {
     const s = (window as GameWindow).meadowmere!.state;
-    s.goods.wheat = s.goodsCapacity;
+    s.goods.eggs = s.goodsCapacity;
   });
   await advance(page, BUILDINGS.coop.produce!.seconds * (1 + AUTO_DELAY) + 2);
   await expect.poll(async () => (await seen(page, ids)).coop.stuck).toBe(true);
+  expect((await seen(page, ids)).field.stuck).toBe(false);
   // Drawn on the next frame.
   await expect.poll(() => page.evaluate(() => {
     const r = (window as GameWindow).meadowmere!.renderer as unknown as { icons: Map<string, { count: number }> };
@@ -206,7 +207,7 @@ test('assign a crop that sows and harvests itself, turn on the herders, see ever
   if (landscape) await page.screenshot({ path: shot('map-signs') });
   // Room again: the coop is collected and the crate goes.
   await page.evaluate(() => {
-    (window as GameWindow).meadowmere!.state.goods.wheat = 0;
+    (window as GameWindow).meadowmere!.state.goods.eggs = 0;
   });
   await advance(page, 2);
   await expect.poll(async () => (await seen(page, ids)).coop.stuck).toBe(false);

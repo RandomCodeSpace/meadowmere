@@ -143,13 +143,13 @@ describe('the guide for trading, land and the merchant', () => {
     expect(guideStep(state, { ...none, sheet: 'settings' })).toBeNull();
   });
 
-  it('sends a full storehouse to be sold, a good no order wants', () => {
+  it('keeps guiding the player to corn even with a full wheat store', () => {
     const state = at('order1');
     order(state, [{ good: 'corn', count: 5 }]);
-    state.goods.wheat = state.goodsCapacity - 2;
-    state.goods.corn = 2;
-    expect(guideStep(state, none)).toEqual({ kind: 'goods', text: 'Storehouse full: sell some' });
-    expect(guideStep(state, { ...none, sheet: 'storehouse' })).toEqual({ kind: 'sheet', act: 'sell', good: 'wheat', text: 'Sell the wheat' });
+    place(state, 'field', -4, 4);
+    state.goods.wheat = state.goodsCapacity;
+    expect(guideStep(state, none)).toMatchObject({ kind: 'tool', tool: 'seed', crop: 'corn' });
+    expect(guideStep(state, { ...none, sheet: 'storehouse' })).toBeNull();
   });
 
   it('leads to wild land for sale nearest the town hall, then to Buy', () => {

@@ -966,7 +966,6 @@ class Game {
     } else {
       const step = guideStep(this.state, { tool: this.tool, selected: this.selected, plot: this.selectedPlot });
       if (step?.kind === 'happy') this.hud.showHappiness();
-      else if (step?.kind === 'goods') this.hud.showStorehouse();
       else if (step?.kind === 'wagon') this.hud.showMerchant();
       else if (isEraGoal(this.state)) this.select(townHall(this.state) ?? null);
       else if (step?.kind === 'tile' && step.id === townHall(this.state)?.id) this.hud.showOrders();
@@ -1273,7 +1272,7 @@ class Game {
     if (siteKind) {
       this.hud.toast(`🚧 ${BUILDINGS[siteKind].name} cancelled${refund > 0 ? ` (+${refund} 🪙)` : ''}`, 'info');
     } else if (wasNature && extraCoins > 0) {
-      this.hud.toast(`Storehouse full. Sold the surplus for ${extraCoins} 🪙.`, 'good');
+      this.hud.toast(`Sold the surplus for ${extraCoins} 🪙.`, 'good');
     }
     if (this.selected === b) this.select(null);
   }

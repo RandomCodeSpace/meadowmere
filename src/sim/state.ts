@@ -225,7 +225,7 @@ export interface GameState {
   storage: number;
   /** Units of each good in the storehouse. */
   goods: Record<GoodKind, number>;
-  /** Units the storehouse holds in all. Derived from the buildings. */
+  /** Capacity for each kind of good. Derived from the buildings. */
   goodsCapacity: number;
   /** The order board. */
   orders: OrderSlot[];
@@ -1135,14 +1135,10 @@ export function removeBuilding(state: GameState, id: number): number | null {
     state.coins += Math.round((state.food - state.storage) * SURPLUS_PRICE);
     state.food = state.storage;
   }
-  // So are goods, from the last kinds in the list back.
-  let over = goodsStored(state) - state.goodsCapacity;
-  for (let i = GOODS.length - 1; i >= 0 && over > 0; i--) {
-    const g = GOODS[i]!;
-    const sold = Math.min(over, state.goods[g.kind]);
-    state.goods[g.kind] -= sold;
-    state.coins += sold * g.price;
-    over -= sold;
+  // Clearing storage only sells the excess of each individual good.
+  for (const g of GOODS) {
+    const over = state.goods[g.kind] - state.goodsCapacity;
+    if (over > 0) sellGoods(state, g.kind, over);
   }
   return refund;
 }
@@ -1246,9 +1242,9 @@ export function goodsStored(state: GameState): number {
   return total;
 }
 
-/** Units of goods the storehouse has room for. */
-export function goodsRoom(state: GameState): number {
-  return Math.max(0, state.goodsCapacity - goodsStored(state));
+/** Space left for this good, independent of the other goods. */
+export function goodsRoom(state: GameState, good: GoodKind): number {
+  return Math.max(0, state.goodsCapacity - state.goods[good]);
 }
 
 /**
@@ -1267,7 +1263,7 @@ const BY_HAND: StoreRule = { sellShare: 1, keepFree: 0 };
  * base price (or as `rule` says). Returns the units that went in; the coins are already paid.
  */
 export function storeGoods(state: GameState, good: GoodKind, count: number, rule = BY_HAND): { stored: number; coins: number } {
-  const stored = Math.max(0, Math.min(count, state.goodsCapacity - rule.keepFree - goodsStored(state)));
+  const stored = Math.max(0, Math.min(count, goodsRoom(state, good) - rule.keepFree));
   state.goods[good] += stored;
   const coins = Math.round((count - stored) * GOOD_INFO[good].price * rule.sellShare);
   state.coins += coins;
@@ -1430,7 +1426,7 @@ export function collectProduce(state: GameState, id: number): CollectResult | nu
  */
 export function villagersBringIn(state: GameState): boolean {
   for (const b of state.buildings) {
-    if (!b.crop || cropStage(state, b) !== 3) continue;
+    if (b.stuck || !b.crop || cropStage(state, b) !== 3) continue;
     const crop = CROPS[b.crop.kind];
     storeFood(state, Math.round(crop.food * (1 + state.harvestBonus)));
     b.crop = null;
@@ -1443,7 +1439,7 @@ export function villagersBringIn(state: GameState): boolean {
   }
   for (const b of state.buildings) {
     const produce = BUILDINGS[b.kind].produce;
-    if (!produce || produce.food <= 0 || !produceReady(state, b)) continue;
+    if (b.stuck || !produce || produce.food <= 0 || !produceReady(state, b)) continue;
     storeFood(state, produce.food);
     b.batchStart = state.time;
     return true;

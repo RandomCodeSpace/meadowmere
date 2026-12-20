@@ -1536,24 +1536,30 @@ describe('trading', () => {
     expect(goodsStored(state)).toBe(CROPS.wheat.goods);
   });
 
-  it('holds 60 goods, 60 more per barn, and sells what does not fit at base price', () => {
+  it('holds 60 of each good, 60 more per barn, and sells what does not fit at base price', () => {
     const state = market();
     expect(state.goodsCapacity).toBe(BASE_GOODS_STORAGE);
-    state.goods.carrot = BASE_GOODS_STORAGE - 2;
+    state.goods.carrot = BASE_GOODS_STORAGE;
+    expect(storeGoods(state, 'wood', 3)).toEqual({ stored: 3, coins: 0 });
+    state.goods.wheat = BASE_GOODS_STORAGE - 2;
     const coins = state.coins;
     const { stored, coins: paid } = storeGoods(state, 'wheat', 5);
     expect(stored).toBe(2);
     expect(paid).toBe(3 * GOOD_INFO.wheat.price);
     expect(state.coins).toBe(coins + paid);
-    expect(goodsStored(state)).toBe(BASE_GOODS_STORAGE);
+    expect(state.goods.wheat).toBe(BASE_GOODS_STORAGE);
 
     const barn = placeBuilding(state, 'barn', ...spot(4, 0))!;
     expect(state.goodsCapacity).toBe(BASE_GOODS_STORAGE + BUILDINGS.barn.goodsStorage!);
-    state.goods.corn = BUILDINGS.barn.goodsStorage!;
+    state.goods.corn = state.goodsCapacity;
+    expect(deserialize(serialize(state, Date.now()), true)!.goods).toEqual(state.goods);
     // Clearing the barn sells what no longer fits, at base price.
     const beforeClear = state.coins;
     const refund = removeBuilding(state, barn.id)!;
-    expect(goodsStored(state)).toBe(BASE_GOODS_STORAGE);
+    expect(state.goods.wheat).toBe(BASE_GOODS_STORAGE);
+    expect(state.goods.carrot).toBe(BASE_GOODS_STORAGE);
+    expect(state.goods.corn).toBe(BASE_GOODS_STORAGE);
+    expect(state.goods.wood).toBe(3);
     expect(state.coins).toBe(beforeClear + refund + BUILDINGS.barn.goodsStorage! * GOOD_INFO.corn.price);
   });
 
@@ -1861,7 +1867,10 @@ describe('trading', () => {
     poor.coins = 1;
     expect(buyError(poor, pid)).toBe('coins');
     poor.coins = 100000;
-    poor.goods.corn = poor.goodsCapacity - 10;
+    poor.goods.corn = poor.goodsCapacity;
+    expect(buyError(poor, pid)).toBeNull();
+    poor.goods.carrot = poor.goodsCapacity - 1;
+    poor.orders[0]!.order!.items[1]!.count = poor.goodsCapacity + 1;
     expect(buyError(poor, pid)).toBe('space');
   });
 
@@ -2042,8 +2051,8 @@ describe('improving the town hall, the market and the tavern', () => {
       if (def.upgradeTo && !def.housing) expect(upgradeGains(def, BUILDINGS[def.upgradeTo]), def.kind).not.toBe('');
     }
     expect(upgradeGains(BUILDINGS.well, BUILDINGS.well_2)).toContain(`water within ${BUILDINGS.well_2.waterRadius} tiles`);
-    expect(upgradeGains(BUILDINGS.barn, BUILDINGS.barn_2)).toContain(`🍞 +${BUILDINGS.barn_2.storage} storage`);
-    expect(upgradeGains(BUILDINGS.barn, BUILDINGS.barn_2)).toContain(`📦 +${BUILDINGS.barn_2.goodsStorage} goods`);
+    expect(upgradeGains(BUILDINGS.barn, BUILDINGS.barn_2)).toContain(`🍞 +300 food storage`);
+    expect(upgradeGains(BUILDINGS.barn, BUILDINGS.barn_2)).toContain(`📦 +80 per good`);
     const hens = BUILDINGS.coop_2.produce!;
     expect(upgradeGains(BUILDINGS.coop, BUILDINGS.coop_2)).toContain(`${hens.count} chickens`);
     expect(upgradeGains(BUILDINGS.coop, BUILDINGS.coop_2)).toContain(`+${hens.goods} ${hens.emoji} +${hens.food} 🍞 a batch`);

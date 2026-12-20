@@ -5,7 +5,7 @@
 
 import {
   AUTO_DELAY, AUTO_ROOM, AUTO_XP, BASE_KIND, BUILDINGS, CART_PRICE, CROPS, PERK_FAMILY, PERK_ORDER, PERK_SPEED, PERKS, RAIN_GROWTH,
-  type BuildingKind, type CropKind, type PerkFamily, type PerkKind,
+  type BuildingKind, type CropKind, type GoodKind, type PerkFamily, type PerkKind,
 } from './defs';
 import {
   addXp, batchGoods, goodsRoom, onWildLand, produceReady, takeBatch, takeHarvest, type Building, type GameState,
@@ -141,7 +141,7 @@ function sow(state: GameState, b: Building): boolean {
   return true;
 }
 
-/** Units of room automation leaves free in the storehouse (see AUTO_ROOM). */
+/** Room automation leaves free for each good (see AUTO_ROOM). */
 export function autoRoom(state: GameState): number {
   return Math.floor(state.goodsCapacity * AUTO_ROOM);
 }
@@ -150,8 +150,8 @@ export function autoRoom(state: GameState): number {
  * True when automation may take `goods` units in: the storehouse has room for
  * all of them besides what it leaves free, or the market cart sells what does not fit.
  */
-function fits(state: GameState, b: Building, goods: number): boolean {
-  return goodsRoom(state) - autoRoom(state) >= goods || perkOn(state, b, 'cart');
+function fits(state: GameState, b: Building, good: GoodKind, goods: number): boolean {
+  return goodsRoom(state, good) - autoRoom(state) >= goods || perkOn(state, b, 'cart');
 }
 
 /** How automation stores what it brings in: the room it leaves free, and the market cart's price for the rest. */
@@ -185,11 +185,12 @@ export function stepPerks(state: GameState, rain: number): void {
         if (perkOn(state, b, 'soil')) crop.plantedAt = Math.max(0, crop.plantedAt - PERK_SPEED * (1 + RAIN_GROWTH * rain));
         continue;
       }
-      if (!perkOn(state, b, 'harvest') || age < def.growTime * (1 + AUTO_DELAY)) continue;
-      if (!fits(state, b, def.goods)) {
+      if (!perkOn(state, b, 'harvest')) continue;
+      if (!fits(state, b, def.kind, def.goods)) {
         b.stuck = true;
         continue;
       }
+      if (age < def.growTime * (1 + AUTO_DELAY)) continue;
       takeHarvest(state, b, storeRule(state, b));
       addXp(state, Math.round(def.xp * AUTO_XP));
       state.automated++;
@@ -205,11 +206,12 @@ export function stepPerks(state: GameState, rain: number): void {
       continue;
     }
     const auto = autoPerk(b.kind);
-    if (!auto || !perkOn(state, b, auto) || age < produce.seconds * (1 + AUTO_DELAY) || !produceReady(state, b)) continue;
-    if (!fits(state, b, batchGoods(state, b))) {
+    if (!auto || !perkOn(state, b, auto) || !produceReady(state, b)) continue;
+    if (!fits(state, b, produce.good, batchGoods(state, b))) {
       b.stuck = true;
       continue;
     }
+    if (age < produce.seconds * (1 + AUTO_DELAY)) continue;
     takeBatch(state, b, storeRule(state, b));
     addXp(state, Math.round(produce.xp * AUTO_XP));
     state.automated++;
