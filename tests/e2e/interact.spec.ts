@@ -145,6 +145,12 @@ test('tapping villagers, animals, trees, crops, decor and ponds opens anchored b
     const now = await page.evaluate((id) => {
       const game = (window as GameWindow).meadowmere!;
       const c = game.state.citizens.find((x) => x.id === id)!;
+      // Bring the villager to the middle of the screen, clear of the top bar,
+      // goal banner and buttons, before reading where to tap.
+      const r = game.renderer as unknown as { view: { x: number; z: number }; applyView(): void };
+      r.view.x = c.x;
+      r.view.z = c.y;
+      r.applyView();
       return game.pagePoint(c.x, c.y, 0.45);
     }, villagerPt!.id);
     await tapMap(page, now);
