@@ -4,6 +4,7 @@
 // numbers each frame with nothing made or thrown away per frame.
 
 import * as THREE from 'three';
+import { uploadFirst } from './upload';
 
 // ---- Rain ------------------------------------------------------------------------
 
@@ -76,6 +77,7 @@ export class Rain {
     });
     this.mesh = new THREE.InstancedMesh(geometry, material, MAX_DROPS);
     this.mesh.frustumCulled = false;
+    this.mesh.matrixAutoUpdate = false;
     this.mesh.renderOrder = 16;
     this.mesh.count = 0;
     this.mesh.visible = false;
@@ -104,7 +106,10 @@ export class Rain {
 
 // ---- Glows -----------------------------------------------------------------------
 
+let sharedGlowTexture: THREE.CanvasTexture | null = null;
+
 function glowTexture(): THREE.CanvasTexture {
+  if (sharedGlowTexture) return sharedGlowTexture;
   const size = 64;
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = size;
@@ -118,6 +123,7 @@ function glowTexture(): THREE.CanvasTexture {
   ctx.fillRect(0, 0, size, size);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
+  sharedGlowTexture = texture;
   return texture;
 }
 
@@ -180,6 +186,7 @@ export class LampGlows {
     });
     this.mesh = new THREE.InstancedMesh(this.geometry, material, this.capacity);
     this.mesh.frustumCulled = false;
+    this.mesh.matrixAutoUpdate = false;
     this.mesh.renderOrder = 17;
     this.mesh.count = 0;
     this.mesh.visible = false;
@@ -249,6 +256,7 @@ export class Fireflies {
     });
     this.mesh = new THREE.InstancedMesh(geometry, material, MAX_FIREFLIES);
     this.mesh.frustumCulled = false;
+    this.mesh.matrixAutoUpdate = false;
     this.mesh.renderOrder = 18;
     this.mesh.count = 0;
     this.mesh.visible = false;
@@ -287,8 +295,7 @@ export class Fireflies {
       spots[o + 2] = h[i * 3 + 2]! + Math.cos(time * 0.47 + k * 1.3) * 0.7 + Math.cos(time * 1.13 + k) * 0.18;
       spots[o + 3] = (0.1 + 0.32 * blink * blink) * scale;
     }
-    this.spots.addUpdateRange(0, count * 4);
-    this.spots.needsUpdate = true;
+    uploadFirst(this.spots, count, 4);
     this.uniforms.uTime.value = time % 1000;
   }
 }
@@ -324,6 +331,7 @@ export class Birds {
     this.material = new THREE.MeshBasicMaterial({ color: 0x3a3a46, side: THREE.DoubleSide });
     this.mesh = new THREE.InstancedMesh(geometry, this.material, FLOCK);
     this.mesh.frustumCulled = false;
+    this.mesh.matrixAutoUpdate = false;
     this.mesh.count = 0;
     this.mesh.visible = false;
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -383,7 +391,7 @@ export class Birds {
     }
     this.mesh.count = f.size;
     this.mesh.visible = true;
-    this.mesh.instanceMatrix.needsUpdate = true;
+    uploadFirst(this.mesh.instanceMatrix, f.size, 16);
   }
 
   /** Sends the flock away at once (weather effects were turned off). */

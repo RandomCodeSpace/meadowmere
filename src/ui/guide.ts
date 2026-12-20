@@ -557,6 +557,11 @@ export class Guide {
   private placeTip = document.createElement('div');
   private ui = document.getElementById('ui')!;
   private canvas = document.getElementById('game')!;
+  private questEl = document.getElementById('quest');
+  private panelEl = document.getElementById('panel');
+  private paletteEl = document.getElementById('palette');
+  private toolbarEl = document.getElementById('toolbar');
+  private sheetEl = document.getElementById('sheet');
 
   private step: GuideStep | null = null;
   private key = '';
@@ -568,11 +573,19 @@ export class Guide {
   private shownX = NaN;
   private shownY = NaN;
   private below = false;
-  /** Screen band between the goal banner and the menus at the bottom, measured a few times a second. */
+  /** Screen band between the goal banner and the menus at the bottom, measured when chrome changes. */
   private topLimit = 0;
   private bottomLimit = 0;
   /** Left edge of the menus when they stand as a column at the right (a phone, always landscape). */
   private rightLimit = 0;
+  private chromeKey = '';
+  private targetPosKey = '';
+  private targetPos = { x: 0, y: 0, ok: false };
+  private groundHitKey = '';
+  private groundHitClear = false;
+  private stepCacheState: GameState | null = null;
+  private stepCacheKey = '';
+  private stepCacheValue: GuideStep | null = null;
   private lastPress = performance.now();
   private asked = false;
   private pressing = false;
@@ -623,8 +636,24 @@ export class Guide {
    * frame. While a sheet is open (`ctx.sheet`) only a step inside it shows.
    */
   update(state: GameState, ctx: GuideContext): void {
-    let step = guideStep(state, ctx);
-    if (ctx.sheet && step?.kind !== 'sheet') step = null;
+    const tutorial = state.quest < TUTORIAL_GOALS;
+    const waited = performance.now() - this.lastPress > IDLE_MS;
+    const active = !this.pressing && (tutorial || waited || this.asked);
+    let step: GuideStep | null = null;
+    if (active && state.quest < QUESTS.length) {
+      const toolKey = ctx.tool.type === 'build' ? `b:${ctx.tool.kind}` : ctx.tool.type === 'seed' ? `s:${ctx.tool.crop}` : ctx.tool.type;
+      const st = state.stats;
+      const cacheKey = `${state.rev}|${state.quest}|${state.level}|${Math.floor(state.coins)}|${state.population}|${Math.floor(state.time)}|${st.planted}|${st.harvested}|${st.filled}|${st.collected}|${st.upgraded}|${st.caravans}|${toolKey}|${ctx.selected?.id ?? 0}|${ctx.plot ?? -1}|${ctx.sheet ?? ''}`;
+      if (state === this.stepCacheState && cacheKey === this.stepCacheKey) {
+        step = this.stepCacheValue;
+      } else {
+        this.stepCacheState = state;
+        this.stepCacheKey = cacheKey;
+        step = guideStep(state, ctx);
+        this.stepCacheValue = step;
+      }
+      if (ctx.sheet && step?.kind !== 'sheet') step = null;
+    }
     const key = stepKey(step);
     if (key !== this.key) {
       // The player did the last thing: the next one is new, so the tutorial
@@ -639,13 +668,11 @@ export class Guide {
     }
     this.step = step;
 
-    const tutorial = state.quest < TUTORIAL_GOALS;
-    const waited = performance.now() - this.lastPress > IDLE_MS;
-    let show = !!step && !this.pressing && (tutorial || waited || this.asked);
+    let show = !!step && active;
     this.ground = null;
 
     if (show && step) {
-      this.measure();
+      const chromeChanged = this.measure();
       let target: Element | null = null;
       switch (step.kind) {
         case 'tool': target = document.querySelector(`#toolbar [data-tool="${step.tool}"]`); break;
@@ -672,7 +699,7 @@ export class Guide {
           // The nearest plot for sale whose middle is in sight, clear of the interface.
           for (const plot of step.plots) {
             const r = plotRect(plot);
-            const p = this.projector.groundToScreen(r.x + r.w / 2, r.y + r.h / 2);
+            const p = this.projector.groundToScreen(r.x + r.w / 2, r.y + r.h / 2, 0, this.screen);
             if (p.x < 30 || p.x > this.rightLimit - 30 || p.y < this.topLimit + 20 || p.y > this.bottomLimit - 20) continue;
             if (stage.elementAt(p.x, p.y) !== this.canvas) continue;
             this.ground = { x: r.x + r.w / 2, y: r.y + r.h / 2, h: 0 };
@@ -703,14 +730,27 @@ export class Guide {
         }
       }
       if (target) {
-        if (step.kind === 'card' || step.kind === 'seed' || (step.kind === 'panel' && step.crop)) this.keepCardInView(target);
-        const r = stage.rect(target.getBoundingClientRect());
-        if (r.width === 0 || (target as HTMLElement).closest('[hidden]')) show = false;
-        else this.moveTo(r.left + r.width / 2, r.top + r.height / 2);
+        const dynamicTarget = step.kind === 'card' || step.kind === 'seed' || step.kind === 'panel' || step.kind === 'sheet';
+        const posKey = `${key}|${this.chromeKey}`;
+        if (dynamicTarget || chromeChanged || posKey !== this.targetPosKey) {
+          this.targetPosKey = posKey;
+          if (step.kind === 'card' || step.kind === 'seed' || (step.kind === 'panel' && step.crop)) this.keepCardInView(target);
+          const r = stage.rect(target.getBoundingClientRect());
+          this.targetPos.ok = r.width !== 0 && !(target as HTMLElement).closest('[hidden]');
+          this.targetPos.x = r.left + r.width / 2;
+          this.targetPos.y = r.top + r.height / 2;
+        }
+        if (!this.targetPos.ok) show = false;
+        else this.moveTo(this.targetPos.x, this.targetPos.y);
       } else if (this.ground) {
         // Hidden while the spot is under the menus (the map was moved).
-        const p = this.projector.groundToScreen(this.ground.x, this.ground.y, this.ground.h);
-        if (stage.elementAt(p.x, p.y) !== this.canvas) {
+        const p = this.projector.groundToScreen(this.ground.x, this.ground.y, this.ground.h, this.screen);
+        const hitKey = `${Math.round(p.x / 4)}|${Math.round(p.y / 4)}|${this.chromeKey}`;
+        if (chromeChanged || hitKey !== this.groundHitKey) {
+          this.groundHitKey = hitKey;
+          this.groundHitClear = stage.elementAt(p.x, p.y) === this.canvas;
+        }
+        if (!this.groundHitClear) {
           show = false;
           // A suggested spot that went out of sight: look for one in sight next time.
           if (step.kind === 'place') this.spot = null;
@@ -742,14 +782,21 @@ export class Guide {
     this.moveTo(p.x, p.y);
   }
 
-  /** Where the map is clear of the interface, for choosing spots and which side the hand goes. */
-  private measure(): void {
-    const quest = document.getElementById('quest');
-    const q = quest && !quest.hidden ? stage.rect(quest.getBoundingClientRect()) : null;
+  /** Where the map is clear of the interface, measured only when stage size or panel visibility changes. */
+  private measure(): boolean {
+    const qHidden = !this.questEl || this.questEl.hidden;
+    const pHidden = !this.panelEl || this.panelEl.hidden;
+    const palHidden = !this.paletteEl || this.paletteEl.hidden;
+    const sHidden = !this.sheetEl || this.sheetEl.hidden;
+    const nextKey = `${stage.width}|${stage.height}|${qHidden ? 1 : 0}|${pHidden ? 1 : 0}|${palHidden ? 1 : 0}|${sHidden ? 1 : 0}`;
+    if (nextKey === this.chromeKey) return false;
+    this.chromeKey = nextKey;
+    const q = !qHidden && this.questEl ? stage.rect(this.questEl.getBoundingClientRect()) : null;
     this.topLimit = Math.max(90, q ? q.bottom : 120);
     let bottom = stage.height;
     let right = stage.width;
-    for (const el of document.querySelectorAll('#panel, #palette, #toolbar')) {
+    for (const el of [this.panelEl, this.paletteEl, this.toolbarEl]) {
+      if (!el || el.hidden) continue;
       const r = stage.rect(el.getBoundingClientRect());
       if (r.height === 0) continue;
       // Across the bottom on a big screen; on a phone the menus are a column at the right edge.
@@ -758,6 +805,7 @@ export class Guide {
     }
     this.bottomLimit = bottom;
     this.rightLimit = right;
+    return true;
   }
 
   /** For a building the guide suggests placing: where, so the map can show it there. */

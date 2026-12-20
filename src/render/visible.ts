@@ -78,6 +78,12 @@ export function quarterTurnViews(lean: readonly [number, number] = [0, 0], squas
   return { axes };
 }
 
+// Shared raster scratch buffers (reused within one view between yields, so
+// interleaved generators never alias them and background jobs do not allocate
+// ~600 KB per model).
+let scratchDepth = new Float32Array(0);
+let scratchOwner = new Int32Array(0);
+
 /**
  * Marks the triangles of a triangle list (three vertices of x, y, z each) that
  * show in at least one of the views: front-facing (counter-clockwise on
@@ -87,65 +93,121 @@ export function quarterTurnViews(lean: readonly [number, number] = [0, 0], squas
 export function* visibleTriangleSteps(positions: Float32Array, views: ViewSet, res: number): Generator<void, Uint8Array> {
   const count = positions.length / 9;
   const seen = new Uint8Array(count);
-  const sx = new Float64Array(positions.length / 3);
-  const sy = new Float64Array(positions.length / 3);
-  const sz = new Float64Array(positions.length / 3);
-  const depth = new Float32Array(res * res);
+  const verts = positions.length / 3;
+  const sx = new Float64Array(verts);
+  const sy = new Float64Array(verts);
+  const sz = new Float64Array(verts);
+  const pixels = res * res;
   // Depths closer than this count as a tie: either triangle may win on the GPU.
   const EPS = 1e-4;
   for (const ax of views.axes) {
+    if (scratchDepth.length < pixels) {
+      scratchDepth = new Float32Array(pixels);
+      scratchOwner = new Int32Array(pixels);
+    }
+    const depth = scratchDepth;
+    const owner = scratchOwner;
+    const a0 = ax[0]!, a1 = ax[1]!, a2 = ax[2]!;
+    const a3 = ax[3]!, a4 = ax[4]!, a5 = ax[5]!;
+    const a6 = ax[6]!, a7 = ax[7]!, a8 = ax[8]!;
     let minX = Infinity; let minY = Infinity; let maxX = -Infinity; let maxY = -Infinity;
-    for (let v = 0; v < sx.length; v++) {
-      const x = positions[v * 3]!; const y = positions[v * 3 + 1]!; const z = positions[v * 3 + 2]!;
-      sx[v] = x * ax[0]! + y * ax[1]! + z * ax[2]!;
-      sy[v] = x * ax[3]! + y * ax[4]! + z * ax[5]!;
+    for (let v = 0; v < verts; v++) {
+      const o = v * 3;
+      const x = positions[o]!; const y = positions[o + 1]!; const z = positions[o + 2]!;
+      const px = x * a0 + y * a1 + z * a2;
+      const py = x * a3 + y * a4 + z * a5;
+      sx[v] = px;
+      sy[v] = py;
       // Larger is nearer the camera.
-      sz[v] = x * ax[6]! + y * ax[7]! + z * ax[8]!;
-      minX = Math.min(minX, sx[v]!); maxX = Math.max(maxX, sx[v]!);
-      minY = Math.min(minY, sy[v]!); maxY = Math.max(maxY, sy[v]!);
+      sz[v] = x * a6 + y * a7 + z * a8;
+      if (px < minX) minX = px;
+      if (px > maxX) maxX = px;
+      if (py < minY) minY = py;
+      if (py > maxY) maxY = py;
     }
     const k = res / (Math.max(maxX - minX, maxY - minY) * 1.0001 + 1e-9);
-    for (let v = 0; v < sx.length; v++) {
+    for (let v = 0; v < verts; v++) {
       sx[v] = (sx[v]! - minX) * k;
       sy[v] = (sy[v]! - minY) * k;
     }
-    // Twice over: first find the nearest depth at every sample, then mark every
-    // triangle that reaches it there.
-    depth.fill(-Infinity);
-    for (let pass = 0; pass < 2; pass++) {
-      for (let t = 0; t < count; t++) {
-        const a = t * 3;
-        const ax0 = sx[a]!; const ay0 = sy[a]!;
-        const bx = sx[a + 1]! - ax0; const by = sy[a + 1]! - ay0;
-        const cx = sx[a + 2]! - ax0; const cy = sy[a + 2]! - ay0;
-        const area = bx * cy - by * cx;
-        // Facing away (or edge-on): the GPU never draws it, so it hides nothing either.
-        if (area <= 0) continue;
-        if (pass === 1 && seen[t]) continue;
-        const x0 = Math.max(0, Math.ceil(Math.min(ax0, sx[a + 1]!, sx[a + 2]!) - 0.5));
-        const x1 = Math.min(res - 1, Math.floor(Math.max(ax0, sx[a + 1]!, sx[a + 2]!) - 0.5));
-        const y0 = Math.max(0, Math.ceil(Math.min(ay0, sy[a + 1]!, sy[a + 2]!) - 0.5));
-        const y1 = Math.min(res - 1, Math.floor(Math.max(ay0, sy[a + 1]!, sy[a + 2]!) - 0.5));
-        const za = sz[a]!; const zb = sz[a + 1]! - za; const zc = sz[a + 2]! - za;
-        const inv = 1 / area;
-        let hit = false;
-        for (let py = y0; py <= y1 && !hit; py++) {
-          const qy = py + 0.5 - ay0;
-          for (let px = x0; px <= x1; px++) {
-            const qx = px + 0.5 - ax0;
-            // Barycentric weights of the second and third vertex.
-            const u = (qx * cy - qy * cx) * inv;
-            const w = (bx * qy - by * qx) * inv;
-            if (u < 0 || w < 0 || u + w > 1) continue;
-            const d = za + u * zb + w * zc;
-            const i = py * res + px;
-            if (pass === 0) {
-              if (d > depth[i]!) depth[i] = d;
-            } else if (d >= depth[i]! - EPS) {
-              seen[t] = 1;
-              hit = true;
-              break;
-            }
+    // Pass 0: build the depth buffer and record the winning triangle per pixel.
+    depth.fill(-Infinity, 0, pixels);
+    owner.fill(-1, 0, pixels);
+    for (let t = 0; t < count; t++) {
+      const a = t * 3;
+      const ax0 = sx[a]!; const ay0 = sy[a]!;
+      const ax1 = sx[a + 1]!; const ay1 = sy[a + 1]!;
+      const ax2 = sx[a + 2]!; const ay2 = sy[a + 2]!;
+      const bx = ax1 - ax0; const by = ay1 - ay0;
+      const cx = ax2 - ax0; const cy = ay2 - ay0;
+      const area = bx * cy - by * cx;
+      // Facing away (or edge-on): the GPU never draws it, so it hides nothing either.
+      if (area <= 0) continue;
+      const x0 = Math.max(0, Math.ceil((ax0 < ax1 ? (ax0 < ax2 ? ax0 : ax2) : (ax1 < ax2 ? ax1 : ax2)) - 0.5));
+      const x1 = Math.min(res - 1, Math.floor((ax0 > ax1 ? (ax0 > ax2 ? ax0 : ax2) : (ax1 > ax2 ? ax1 : ax2)) - 0.5));
+      const y0 = Math.max(0, Math.ceil((ay0 < ay1 ? (ay0 < ay2 ? ay0 : ay2) : (ay1 < ay2 ? ay1 : ay2)) - 0.5));
+      const y1 = Math.min(res - 1, Math.floor((ay0 > ay1 ? (ay0 > ay2 ? ay0 : ay2) : (ay1 > ay2 ? ay1 : ay2)) - 0.5));
+      if (x0 > x1 || y0 > y1) continue;
+      const za = sz[a]!; const zb = sz[a + 1]! - za; const zc = sz[a + 2]! - za;
+      const inv = 1 / area;
+      const du = cy * inv;
+      const dw = -by * inv;
+      const qxStart = x0 + 0.5 - ax0;
+      for (let py = y0; py <= y1; py++) {
+        const qy = py + 0.5 - ay0;
+        let u = (qxStart * cy - qy * cx) * inv;
+        let w = (bx * qy - by * qxStart) * inv;
+        let i = py * res + x0;
+        for (let px = x0; px <= x1; px++, i++, u += du, w += dw) {
+          if (u < 0 || w < 0 || u + w > 1) continue;
+          const d = za + u * zb + w * zc;
+          if (d > depth[i]!) {
+            depth[i] = d;
+            owner[i] = t;
+          }
+        }
+      }
+    }
+    // Every triangle owning a pixel is guaranteed visible; mark them before pass 1
+    // so pass 1 only checks remaining tie-case candidates.
+    for (let i = 0; i < pixels; i++) {
+      const t = owner[i]!;
+      if (t >= 0) seen[t] = 1;
+    }
+    // Pass 1: check only unseen front-facing triangles for depth ties within EPS.
+    for (let t = 0; t < count; t++) {
+      if (seen[t]) continue;
+      const a = t * 3;
+      const ax0 = sx[a]!; const ay0 = sy[a]!;
+      const ax1 = sx[a + 1]!; const ay1 = sy[a + 1]!;
+      const ax2 = sx[a + 2]!; const ay2 = sy[a + 2]!;
+      const bx = ax1 - ax0; const by = ay1 - ay0;
+      const cx = ax2 - ax0; const cy = ay2 - ay0;
+      const area = bx * cy - by * cx;
+      if (area <= 0) continue;
+      const x0 = Math.max(0, Math.ceil((ax0 < ax1 ? (ax0 < ax2 ? ax0 : ax2) : (ax1 < ax2 ? ax1 : ax2)) - 0.5));
+      const x1 = Math.min(res - 1, Math.floor((ax0 > ax1 ? (ax0 > ax2 ? ax0 : ax2) : (ax1 > ax2 ? ax1 : ax2)) - 0.5));
+      const y0 = Math.max(0, Math.ceil((ay0 < ay1 ? (ay0 < ay2 ? ay0 : ay2) : (ay1 < ay2 ? ay1 : ay2)) - 0.5));
+      const y1 = Math.min(res - 1, Math.floor((ay0 > ay1 ? (ay0 > ay2 ? ay0 : ay2) : (ay1 > ay2 ? ay1 : ay2)) - 0.5));
+      if (x0 > x1 || y0 > y1) continue;
+      const za = sz[a]!; const zb = sz[a + 1]! - za; const zc = sz[a + 2]! - za;
+      const inv = 1 / area;
+      const du = cy * inv;
+      const dw = -by * inv;
+      const qxStart = x0 + 0.5 - ax0;
+      let hit = false;
+      for (let py = y0; py <= y1 && !hit; py++) {
+        const qy = py + 0.5 - ay0;
+        let u = (qxStart * cy - qy * cx) * inv;
+        let w = (bx * qy - by * qxStart) * inv;
+        let i = py * res + x0;
+        for (let px = x0; px <= x1; px++, i++, u += du, w += dw) {
+          if (u < 0 || w < 0 || u + w > 1) continue;
+          const d = za + u * zb + w * zc;
+          if (d >= depth[i]! - EPS) {
+            seen[t] = 1;
+            hit = true;
+            break;
           }
         }
       }
@@ -173,11 +235,16 @@ export function visibleTriangles(positions: Float32Array, views: ViewSet, res: n
  */
 export function clusterTriangles(positions: Float32Array, cell: number): { positions: Float32Array; from: Int32Array } {
   const n = positions.length / 3;
-  const cells = new Map<string, number>();
+  const invCell = 1 / cell;
+  const cells = new Map<number, number>();
   const sums: number[] = [];
   const cellOf = new Int32Array(n);
   for (let v = 0; v < n; v++) {
-    const key = `${Math.floor(positions[v * 3]! / cell)},${Math.floor(positions[v * 3 + 1]! / cell)},${Math.floor(positions[v * 3 + 2]! / cell)}`;
+    const o = v * 3;
+    const gx = Math.floor(positions[o]! * invCell) + 512;
+    const gy = Math.floor(positions[o + 1]! * invCell) + 512;
+    const gz = Math.floor(positions[o + 2]! * invCell) + 512;
+    const key = ((gx & 1023) << 20) | ((gy & 1023) << 10) | (gz & 1023);
     let c = cells.get(key);
     if (c === undefined) {
       c = cells.size;
@@ -185,24 +252,41 @@ export function clusterTriangles(positions: Float32Array, cell: number): { posit
       sums.push(0, 0, 0, 0);
     }
     cellOf[v] = c;
-    sums[c * 4]! += positions[v * 3]!;
-    sums[c * 4 + 1]! += positions[v * 3 + 1]!;
-    sums[c * 4 + 2]! += positions[v * 3 + 2]!;
-    sums[c * 4 + 3]!++;
+    const s = c * 4;
+    sums[s]! += positions[o]!;
+    sums[s + 1]! += positions[o + 1]!;
+    sums[s + 2]! += positions[o + 2]!;
+    sums[s + 3]!++;
+  }
+  const cellCount = cells.size;
+  const avg = new Float32Array(cellCount * 3);
+  for (let c = 0; c < cellCount; c++) {
+    const inv = 1 / sums[c * 4 + 3]!;
+    avg[c * 3] = sums[c * 4]! * inv;
+    avg[c * 3 + 1] = sums[c * 4 + 1]! * inv;
+    avg[c * 3 + 2] = sums[c * 4 + 2]! * inv;
   }
   const out: number[] = [];
   const from: number[] = [];
-  const faces = new Set<string>();
+  const faces = new Set<number>();
+  const stride = Math.max(1, cellCount);
+  const stride2 = stride * stride;
   for (let t = 0; t < n / 3; t++) {
     const a = cellOf[t * 3]!; const b = cellOf[t * 3 + 1]!; const c = cellOf[t * 3 + 2]!;
     if (a === b || b === c || a === c) continue;
     // The same three cells in the same turning order make the same triangle.
-    const first = Math.min(a, b, c);
-    const id = first === a ? `${a},${b},${c}` : first === b ? `${b},${c},${a}` : `${c},${a},${b}`;
+    let id: number;
+    if (a < b && a < c) id = a * stride2 + b * stride + c;
+    else if (b < a && b < c) id = b * stride2 + c * stride + a;
+    else id = c * stride2 + a * stride + b;
     if (faces.has(id)) continue;
     faces.add(id);
     from.push(t);
-    for (const k of [a, b, c]) out.push(sums[k * 4]! / sums[k * 4 + 3]!, sums[k * 4 + 1]! / sums[k * 4 + 3]!, sums[k * 4 + 2]! / sums[k * 4 + 3]!);
+    out.push(
+      avg[a * 3]!, avg[a * 3 + 1]!, avg[a * 3 + 2]!,
+      avg[b * 3]!, avg[b * 3 + 1]!, avg[b * 3 + 2]!,
+      avg[c * 3]!, avg[c * 3 + 1]!, avg[c * 3 + 2]!,
+    );
   }
   return { positions: Float32Array.from(out), from: Int32Array.from(from) };
 }

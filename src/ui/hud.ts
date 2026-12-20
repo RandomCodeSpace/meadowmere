@@ -118,7 +118,18 @@ function setHtml(el: Element, html: string): void {
   el.innerHTML = html;
 }
 
-const number = (n: number): string => Math.floor(n).toLocaleString('en-US');
+const number = (n: number): string => {
+  const v = Math.floor(n);
+  if (v >= 0 && v < 1000) return String(v);
+  const s = String(v);
+  const neg = s.charCodeAt(0) === 45 ? 1 : 0;
+  let out = '';
+  for (let i = s.length - 1, g = 0; i >= neg; i--, g++) {
+    if (g > 0 && g % 3 === 0) out = ',' + out;
+    out = s[i]! + out;
+  }
+  return neg ? '-' + out : out;
+};
 /** Short form for the narrow top bar: 12,345 becomes 12.3k. */
 const compact = (n: number): string => (n >= 10000 ? `${(Math.floor(n / 100) / 10).toFixed(1)}k` : number(n));
 
@@ -152,9 +163,15 @@ function formatSavedAt(ms: number): string {
 }
 
 /** A time of day (0 midnight) as the phone shows times, e.g. "8:40 PM". `step` rounds down to that many minutes. */
+let lastClockKey = -1;
+let lastClockText = '';
 export function clockText(day: number, step = 1): string {
   const minutes = Math.floor((day * 1440) / step) * step;
-  return clockFormat.format(new Date(2000, 0, 1, Math.floor(minutes / 60), minutes % 60));
+  const key = minutes * 16 + step;
+  if (key === lastClockKey) return lastClockText;
+  lastClockKey = key;
+  lastClockText = clockFormat.format(new Date(2000, 0, 1, Math.floor(minutes / 60), minutes % 60));
+  return lastClockText;
 }
 const clockFormat = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
 
@@ -315,11 +332,19 @@ export function welcomeBackLines(summary: AwaySummary, level?: number): string[]
 
 export class Hud {
   private coins = $('#stat-coins');
+  private coinsVal = this.coins.querySelector('b')!;
   private food = $('#stat-food');
+  private foodVal = this.food.querySelector('b')!;
   private pop = $('#stat-pop');
+  private popVal = this.pop.querySelector('b')!;
   private happy = $('#stat-happy');
+  private happyIco = this.happy.querySelector('.ico')!;
+  private happyVal = this.happy.querySelector('b')!;
   private sky = $('#sky');
+  private skyIco = this.sky.querySelector('.ico')!;
+  private skyVal = this.sky.querySelector('b')!;
   private goods = $('#stat-goods');
+  private goodsVal = this.goods.querySelector('b')!;
   private levelBadge = $('#level-badge');
   private xpFill = $('#xp-fill');
   private xpText = $('#xp-text');
@@ -340,6 +365,10 @@ export class Hud {
   private palette = $('#palette');
   private tabs = $('#tabs');
   private cards = $('#cards');
+  private paletteCards: { el: HTMLElement; cost: number }[] = [];
+  private lastPaletteCoins = -1;
+  private questState: GameState | null = null;
+  private questSnap = '';
   private toolbar = $('#toolbar');
   private sheet = $('#sheet');
   private sheetCard = $('#sheet-card');
@@ -471,22 +500,24 @@ export class Hud {
   update(state: GameState): void {
     this.state = state;
     const coins = Math.floor(state.coins);
-    setText(this.coins.querySelector('b')!, compact(coins));
+    setText(this.coinsVal, compact(coins));
     if (coins >= this.lastCoins + 5) this.bump(this.coins);
     this.lastCoins = coins;
 
-    setHtml(this.food.querySelector('b')!, `${number(state.food)}<small>/${state.storage}</small>`);
-    this.food.classList.toggle('low', state.population > 0 && state.food < state.population * 3);
+    setHtml(this.foodVal, `${number(state.food)}<small>/${state.storage}</small>`);
+    const foodLow = state.population > 0 && state.food < state.population * 3;
+    if (this.food.classList.contains('low') !== foodLow) this.food.classList.toggle('low', foodLow);
     const stored = goodsStored(state);
-    setHtml(this.goods.querySelector('b')!, `${stored}<small>/${state.goodsCapacity}</small>`);
-    this.goods.classList.toggle('low', stored >= state.goodsCapacity);
-    setHtml(this.pop.querySelector('b')!, `${state.population}<small>/${state.housing}</small>`);
-    setText(this.happy.querySelector('.ico')!, moodEmoji(state.happiness));
-    setText(this.happy.querySelector('b')!, `${Math.round(state.happiness)}%`);
+    setHtml(this.goodsVal, `${stored}<small>/${state.goodsCapacity}</small>`);
+    const goodsFull = stored >= state.goodsCapacity;
+    if (this.goods.classList.contains('low') !== goodsFull) this.goods.classList.toggle('low', goodsFull);
+    setHtml(this.popVal, `${state.population}<small>/${state.housing}</small>`);
+    setText(this.happyIco, moodEmoji(state.happiness));
+    setText(this.happyVal, `${Math.round(state.happiness)}%`);
 
     // The weather and the hour: to ten game minutes on the game's clock, to the minute on the phone's.
-    setText(this.sky.querySelector('.ico')!, skyEmoji(state));
-    setText(this.sky.querySelector('b')!, clockText(timeOfDay(state), state.localClock === null ? 10 : 1));
+    setText(this.skyIco, skyEmoji(state));
+    setText(this.skyVal, clockText(timeOfDay(state), state.localClock === null ? 10 : 1));
     const night = dayPhase(timeOfDay(state)) === 'night';
     if (this.sky.classList.contains('night') !== night) this.sky.classList.toggle('night', night);
 
@@ -501,10 +532,18 @@ export class Hud {
     const newbie = state.level < 3;
     if (this.ui.classList.contains('newbie') !== newbie) this.ui.classList.toggle('newbie', newbie);
 
-    const quest = currentQuest(state);
-    this.quest.hidden = !quest;
-    if (quest) {
-      setHtml(this.quest, `🎯 ${quest.quest.text} <em>${quest.current}/${quest.target} · +${quest.quest.reward}🪙</em><span class="go" aria-hidden="true">›</span>`);
+    let ownedBits = 0;
+    for (let p = 0; p < PLOT_COUNT; p++) if (state.owned[p]) ownedBits = (ownedBits * 31 + p + 1) | 0;
+    const st = state.stats;
+    const qSnap = `${state.rev}|${state.quest}|${state.population}|${Math.round(state.happiness)}|${ownedBits}|${st.planted}|${st.harvested}|${st.filled}|${st.collected}|${st.upgraded}|${st.traded}|${st.caravans}`;
+    if (state !== this.questState || qSnap !== this.questSnap) {
+      this.questState = state;
+      this.questSnap = qSnap;
+      const quest = currentQuest(state);
+      this.quest.hidden = !quest;
+      if (quest) {
+        setHtml(this.quest, `🎯 ${quest.quest.text} <em>${quest.current}/${quest.target} · +${quest.quest.reward}🪙</em><span class="go" aria-hidden="true">›</span>`);
+      }
     }
 
     this.refreshPalette(state);
@@ -606,9 +645,19 @@ export class Hud {
       // What to do first, in bold; what the thing is after.
       hintEl.innerHTML = `<b>${escapeHtml(how)}</b> ${escapeHtml(hint.trim())}`;
       this.cards.querySelector('.card.active')?.scrollIntoView({ block: 'nearest', inline: 'center' });
+      this.paletteCards = [...this.cards.querySelectorAll<HTMLElement>('.card')].map((el) => ({
+        el, cost: Number(el.dataset.cost),
+      }));
+      this.lastPaletteCoins = -1;
     }
-    for (const card of this.cards.querySelectorAll<HTMLElement>('.card')) {
-      card.classList.toggle('poor', state.coins < Number(card.dataset.cost));
+    const coins = Math.floor(state.coins);
+    if (coins !== this.lastPaletteCoins) {
+      this.lastPaletteCoins = coins;
+      for (let i = 0; i < this.paletteCards.length; i++) {
+        const c = this.paletteCards[i]!;
+        const poor = state.coins < c.cost;
+        if (c.el.classList.contains('poor') !== poor) c.el.classList.toggle('poor', poor);
+      }
     }
   }
 
@@ -972,6 +1021,7 @@ export class Hud {
     if (this.sheetKind !== 'settings') return;
     const section = this.sheetCard.querySelector<HTMLElement>('.cloud');
     if (section) setHtml(section, this.cloudHtml());
+    else if (this.cloud) setHtml(this.sheetCard, this.settingsHtml());
   }
 
   cloudChoice(local: SaveData, remote: SaveData): void {

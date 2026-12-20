@@ -15,6 +15,7 @@
 import * as THREE from 'three';
 import type { ModelPart } from './models';
 import { MAP_H, MAP_W } from '../sim/defs';
+import { uploadFirst } from './upload';
 
 /** Tiles along each side of a chunk: the size of a plot of land. */
 export const CHUNK = 12;
@@ -86,6 +87,7 @@ class InstancePool {
       }
       mesh.castShadow = spec.shadow;
       mesh.receiveShadow = !spec.shadow;
+      mesh.matrixAutoUpdate = false;
       if (spec.shadow) mesh.layers.set(SHADOW_LAYER);
       if (spec.renderOrder !== undefined) mesh.renderOrder = spec.renderOrder;
       this.parent.add(mesh);
@@ -103,8 +105,25 @@ class InstancePool {
     return this.ids[slot]!;
   }
 
+  readColor(slot: number, color: THREE.Color): boolean {
+    const mesh = this.meshes[0]!;
+    if (!mesh.instanceColor) return false;
+    mesh.getColorAt(slot, color);
+    return true;
+  }
+
   matrixOf(id: number, matrix: THREE.Matrix4): void {
     this.meshes[0]!.getMatrixAt(this.slots.get(id)!, matrix);
+  }
+
+  /** Updates an existing instance matrix in place; skips GPU upload when `upload` is false. */
+  setExistingMatrix(id: number, matrix: THREE.Matrix4, upload: boolean): boolean {
+    const slot = this.slots.get(id);
+    if (slot === undefined) return false;
+    const mesh = this.meshes[0]!;
+    mesh.setMatrixAt(slot, matrix);
+    if (upload) uploadFirst(mesh.instanceMatrix, this.ids.length, 16);
+    return true;
   }
 
   /** Shows or hides one of the on-screen meshes, by its place in the list it was made with. */
@@ -204,6 +223,11 @@ export interface ModelPoolOptions {
   colors?: boolean;
   /** The model turns about more than the vertical (the windmill's blades): bound it by a sphere. */
   spins?: boolean;
+  /**
+   * Minimum total whole-map triangles before splitting into per-chunk draws.
+   * Zero (default) always draws per chunk in `Detail.Chunks`.
+   */
+  minChunkTris?: number;
 }
 
 /** How a model is drawn: one draw per chunk on screen, one for the whole map, or one for the whole map with the far model. */
@@ -217,6 +241,7 @@ const SWAY_ROOM = 0.3;
 export class ModelPool {
   /** Meshes: the whole map up close, then far (when there is a far model), then the shadow. */
   private whole: InstancePool;
+  private wholeBox = new THREE.Box3();
   private farMesh: number;
   private chunks: (InstancePool | null)[] = new Array(CHUNKS_X * CHUNKS_Y).fill(null);
   private boxes: THREE.Box3[] = [];
@@ -226,6 +251,10 @@ export class ModelPool {
   private reach: number;
   private low: number;
   private high: number;
+  private readonly triCount: number;
+  private readonly minChunkTris: number;
+  /** True when per-chunk meshes are populated and used in `Detail.Chunks`. */
+  private chunked: boolean;
   readonly castsShadow: boolean;
   private parts: { part: ModelPart; pool: ModelPool }[] = [];
 
@@ -253,22 +282,37 @@ export class ModelPool {
           boat ? 0.058 * Math.sin(flutter * 0.6 + id) : Math.sin(flutter + id) * amplitude;
         partMatrix.multiply(part.rest).multiply(rotation.makeRotationAxis(part.axis, angle));
         if (boat) partMatrix.elements[13] += 0.021 * Math.cos(flutter * 0.6 + id);
-        pool.add(id, partMatrix, undefined, this.chunkOf.get(id));
+        pool.updatePart(id, partMatrix, this.chunkOf.get(id)!);
       }
     }
   }
 
+  /** Fast per-frame update for continuously animated `chunksOnly` parts: skips whole-map GPU upload and box recompute. */
+  private updatePart(id: number, matrix: THREE.Matrix4, c: number): void {
+    const chunk = this.chunks[c];
+    if (this.options.chunksOnly && chunk && this.chunkOf.get(id) === c) {
+      // Keep whole's JS matrix current without flagging an invisible buffer for GPU upload.
+      this.whole.setExistingMatrix(id, matrix, false);
+      chunk.setExistingMatrix(id, matrix, true);
+      return;
+    }
+    this.add(id, matrix, undefined, c);
+  }
+
   constructor(private parent: THREE.Object3D, private options: ModelPoolOptions) {
     const { near, far, shadow, material } = options;
-    const specs: MeshSpec[] = [{ geometry: near, material, shadow: false, box: null }];
+    const specs: MeshSpec[] = [{ geometry: near, material, shadow: false, box: this.wholeBox }];
     this.farMesh = 0;
     if (far !== near) {
       this.farMesh = specs.length;
-      specs.push({ geometry: far, material, shadow: false, box: null });
+      specs.push({ geometry: far, material, shadow: false, box: this.wholeBox });
     }
     if (shadow) specs.push({ geometry: shadow, material, shadow: true, box: null });
     this.whole = new InstancePool(parent, specs, !!options.colors);
     this.castsShadow = !!shadow;
+    this.triCount = near.getAttribute('position').count / 3;
+    this.minChunkTris = options.minChunkTris ?? 0;
+    this.chunked = this.minChunkTris <= 0 || !!options.chunksOnly || !!options.chunk;
     this.showDetail();
 
     const geometry = shadow ?? near;
@@ -297,13 +341,12 @@ export class ModelPool {
   }
 
   private showDetail(): void {
-    const chunks = this.detail === Detail.Chunks;
+    const chunks = this.detail === Detail.Chunks && this.chunked;
     const far = this.detail === Detail.Far && this.farMesh !== 0;
     this.whole.setShown(0, !chunks && !far && !this.options.chunksOnly);
     if (this.farMesh) this.whole.setShown(this.farMesh, far);
     for (const chunk of this.chunks) chunk?.setShown(0, chunks);
   }
-
 
   private chunk(c: number): InstancePool {
     let pool = this.chunks[c];
@@ -311,10 +354,33 @@ export class ModelPool {
       const box = new THREE.Box3();
       this.boxes[c] = box;
       pool = new InstancePool(this.parent, [{ geometry: this.options.chunk ?? this.options.near, material: this.options.material, shadow: false, box }], !!this.options.colors);
-      pool.setShown(0, this.detail === Detail.Chunks);
+      pool.setShown(0, this.detail === Detail.Chunks && this.chunked);
       this.chunks[c] = pool;
     }
     return pool;
+  }
+
+  private expandBox(box: THREE.Box3, matrix: THREE.Matrix4): void {
+    const e = matrix.elements;
+    const scale = Math.max(Math.hypot(e[0]!, e[1]!, e[2]!), Math.hypot(e[4]!, e[5]!, e[6]!), Math.hypot(e[8]!, e[9]!, e[10]!));
+    const across = this.reach * scale + SWAY_ROOM;
+    tmpLow.set(e[12]! - across, e[13]! + this.low * scale - SWAY_ROOM, e[14]! - across);
+    tmpHigh.set(e[12]! + across, e[13]! + this.high * scale + SWAY_ROOM, e[14]! + across);
+    box.expandByPoint(tmpLow).expandByPoint(tmpHigh);
+  }
+
+  /** Builds per-chunk meshes from `whole` when a sparse pool crosses the triangle threshold or starts a tap reaction. */
+  private materializeChunks(): void {
+    if (this.chunked) return;
+    this.chunked = true;
+    for (let i = 0; i < this.whole.count; i++) {
+      const id = this.whole.read(i, tmpMatrix);
+      const c = this.chunkOf.get(id)!;
+      const hasColor = this.whole.readColor(i, tmpColor);
+      this.chunk(c).add(id, tmpMatrix, hasColor ? tmpColor : undefined);
+      this.expandBox(this.boxes[c]!, tmpMatrix);
+    }
+    this.showDetail();
   }
 
   add(id: number, matrix: THREE.Matrix4, color?: THREE.Color, parentChunk?: number): void {
@@ -323,20 +389,20 @@ export class ModelPool {
     const c = parentChunk ?? chunkAt(e[12]!, e[14]!);
     const before = this.chunkOf.get(id);
     if (before !== c) {
-      if (before !== undefined) this.chunks[before]!.remove(id);
+      if (this.chunked && before !== undefined) this.chunks[before]!.remove(id);
       this.chunkOf.set(id, c);
     }
     this.whole.add(id, matrix, color);
-    const pool = this.chunk(c);
-    pool.add(id, matrix, color);
-    // Grow the chunk's box to hold this instance. It never shrinks while the
-    // village is loaded: a little too big only costs a draw now and then.
-    const scale = Math.max(Math.hypot(e[0]!, e[1]!, e[2]!), Math.hypot(e[4]!, e[5]!, e[6]!), Math.hypot(e[8]!, e[9]!, e[10]!));
-    const across = this.reach * scale + SWAY_ROOM;
-    const box = this.boxes[c]!;
-    tmpLow.set(e[12]! - across, e[13]! + this.low * scale - SWAY_ROOM, e[14]! - across);
-    tmpHigh.set(e[12]! + across, e[13]! + this.high * scale + SWAY_ROOM, e[14]! + across);
-    box.expandByPoint(tmpLow).expandByPoint(tmpHigh);
+    this.expandBox(this.wholeBox, matrix);
+    if (!this.chunked && this.whole.count * this.triCount >= this.minChunkTris) {
+      this.materializeChunks();
+    } else if (this.chunked) {
+      const pool = this.chunk(c);
+      pool.add(id, matrix, color);
+      // Grow the chunk's box to hold this instance. It never shrinks while the
+      // village is loaded: a little too big only costs a draw now and then.
+      this.expandBox(this.boxes[c]!, matrix);
+    }
     for (const { part, pool } of this.parts) {
       pool.add(id, partMatrix.multiplyMatrices(matrix, part.rest), color, c);
     }
@@ -346,7 +412,7 @@ export class ModelPool {
     const c = this.chunkOf.get(id);
     if (c === undefined) return;
     this.chunkOf.delete(id);
-    this.chunks[c]!.remove(id);
+    if (this.chunked) this.chunks[c]?.remove(id);
     this.whole.remove(id);
     for (const { pool } of this.parts) pool.remove(id);
   }
@@ -355,6 +421,8 @@ export class ModelPool {
   replaceChunk(id: number, replacement: THREE.Object3D | null): void {
     const c = this.chunkOf.get(id);
     if (c === undefined) return;
+    if (replacement && !this.chunked) this.materializeChunks();
+    if (!this.chunked) return;
     const chunk = this.chunks[c]!;
     if (replacement) {
       this.whole.matrixOf(id, replacement.matrix);
@@ -372,6 +440,7 @@ export class ModelPool {
 
   clear(): void {
     this.whole.clear();
+    this.wholeBox.makeEmpty();
     for (const chunk of this.chunks) chunk?.clear();
     for (const box of this.boxes) box?.makeEmpty();
     this.chunkOf.clear();

@@ -269,6 +269,7 @@ export class Critters {
   private make(geometry: THREE.BufferGeometry, material: THREE.Material, capacity: number): THREE.InstancedMesh {
     const mesh = new THREE.InstancedMesh(geometry, material, capacity);
     mesh.frustumCulled = false;
+    mesh.matrixAutoUpdate = false;
     mesh.count = 0;
     mesh.visible = false;
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);

@@ -10,25 +10,11 @@ export interface Rect {
   h: number;
 }
 
-export function isRoad(state: GameState, x: number, y: number): boolean {
-  if (!inBounds(x, y)) return false;
-  const id = state.grid[tileIndex(x, y)];
-  if (!id) return false;
-  const b = state.byId.get(id);
-  return !!b && BUILDINGS[b.kind].walkable === true;
-}
-
-export function isWalkable(state: GameState, x: number, y: number): boolean {
-  if (!inBounds(x, y)) return false;
-  const i = tileIndex(x, y);
-  // A bridge or jetty over the water is walked on like a path.
-  if (state.grid[i]) return isRoad(state, x, y);
-  return !state.water[i];
-}
-
 const COST_ROAD = 1;
 const COST_GRASS = 1.5;
 const DIAGONAL = Math.SQRT2;
+const DIAG_ROAD = COST_ROAD * DIAGONAL;
+const DIAG_GRASS = COST_GRASS * DIAGONAL;
 
 // Scratch buffers reused by every search. `stamp` marks which entries belong
 // to the current search, so nothing needs clearing between searches.
@@ -38,6 +24,42 @@ const cameFrom = new Int32Array(N);
 const stamp = new Uint32Array(N);
 const closed = new Uint32Array(N);
 let generation = 0;
+
+// Cached per-tile building walkability: 0 = empty, 1 = blocked building, 2 = walkable building (road/bridge/jetty).
+// Rebuilt only when the map revision changes, eliminating Map.get() lookups in A* while reading state.water live.
+const gridCache = new Uint8Array(N);
+let cachedState: GameState | null = null;
+let cachedRev = -1;
+
+function ensureGridCache(state: GameState): Uint8Array {
+  if (state === cachedState && state.rev === cachedRev) return gridCache;
+  cachedState = state;
+  cachedRev = state.rev;
+  const grid = state.grid;
+  const byId = state.byId;
+  for (let i = 0; i < N; i++) {
+    const id = grid[i]!;
+    if (id) {
+      const b = byId.get(id);
+      gridCache[i] = b && BUILDINGS[b.kind].walkable === true ? 2 : 1;
+    } else {
+      gridCache[i] = 0;
+    }
+  }
+  return gridCache;
+}
+
+export function isRoad(state: GameState, x: number, y: number): boolean {
+  if (!inBounds(x, y)) return false;
+  return ensureGridCache(state)[tileIndex(x, y)] === 2;
+}
+
+export function isWalkable(state: GameState, x: number, y: number): boolean {
+  if (!inBounds(x, y)) return false;
+  const i = tileIndex(x, y);
+  const c = ensureGridCache(state)[i]!;
+  return c === 2 || (c === 0 && !state.water[i]);
+}
 
 const heapF: number[] = [];
 const heapI: number[] = [];
@@ -79,9 +101,8 @@ function heapPop(): number {
   return top;
 }
 
-const NEIGHBOURS: readonly [number, number][] = [
-  [1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1],
-];
+const NDX = [1, -1, 0, 0, 1, 1, -1, -1] as const;
+const NDY = [0, 0, 1, -1, 1, -1, 1, -1] as const;
 
 /**
  * Shortest walk from (sx, sy) to any walkable tile touching `goal` (a tile
@@ -97,15 +118,11 @@ export function findPath(state: GameState, sx: number, sy: number, goal: Rect, m
   const gy0 = goal.y - 1;
   const gx1 = goal.x + goal.w;
   const gy1 = goal.y + goal.h;
-  const atGoal = (x: number, y: number): boolean => x >= gx0 && x <= gx1 && y >= gy0 && y <= gy1;
-  const estimate = (x: number, y: number): number => {
-    const dx = Math.max(gx0 - x, 0, x - gx1);
-    const dy = Math.max(gy0 - y, 0, y - gy1);
-    return Math.max(dx, dy) + (DIAGONAL - 1) * Math.min(dx, dy);
-  };
 
-  if (atGoal(sx, sy)) return [];
+  if (sx >= gx0 && sx <= gx1 && sy >= gy0 && sy <= gy1) return [];
 
+  const grid = ensureGridCache(state);
+  const water = state.water;
   generation++;
   heapF.length = 0;
   heapI.length = 0;
@@ -113,7 +130,11 @@ export function findPath(state: GameState, sx: number, sy: number, goal: Rect, m
   gScore[start] = 0;
   stamp[start] = generation;
   cameFrom[start] = -1;
-  heapPush(estimate(sx, sy), start);
+  {
+    const dx = sx < gx0 ? gx0 - sx : sx > gx1 ? sx - gx1 : 0;
+    const dy = sy < gy0 ? gy0 - sy : sy > gy1 ? sy - gy1 : 0;
+    heapPush((dx > dy ? dx : dy) + (DIAGONAL - 1) * (dx < dy ? dx : dy), start);
+  }
 
   let expansions = 0;
   while (heapF.length > 0) {
@@ -123,7 +144,7 @@ export function findPath(state: GameState, sx: number, sy: number, goal: Rect, m
     const cx = current % MAP_W;
     const cy = (current / MAP_W) | 0;
 
-    if (current !== start && atGoal(cx, cy)) {
+    if (current !== start && cx >= gx0 && cx <= gx1 && cy >= gy0 && cy <= gy1) {
       const path: number[] = [];
       for (let i = current; i !== start; i = cameFrom[i]!) path.push(i);
       path.reverse();
@@ -132,22 +153,34 @@ export function findPath(state: GameState, sx: number, sy: number, goal: Rect, m
     if (++expansions > maxExpansions) return null;
 
     const g = gScore[current]!;
-    for (const [dx, dy] of NEIGHBOURS) {
+    for (let dir = 0; dir < 8; dir++) {
+      const dx = NDX[dir]!;
+      const dy = NDY[dir]!;
       const nx = cx + dx;
       const ny = cy + dy;
       if (nx < 0 || ny < 0 || nx >= MAP_W || ny >= MAP_H) continue;
-      if (!isWalkable(state, nx, ny)) continue;
+      const ni = ny * MAP_W + nx;
+      const cell = grid[ni]!;
+      if (cell === 1 || (cell === 0 && water[ni])) continue;
       // No cutting across the corner of a building or pond.
-      if (dx !== 0 && dy !== 0 && (!isWalkable(state, cx + dx, cy) || !isWalkable(state, cx, cy + dy))) continue;
-      const ni = tileIndex(nx, ny);
+      if (dir >= 4) {
+        const ai = cy * MAP_W + nx;
+        const ac = grid[ai]!;
+        if (ac === 1 || (ac === 0 && water[ai])) continue;
+        const bi = ny * MAP_W + cx;
+        const bc = grid[bi]!;
+        if (bc === 1 || (bc === 0 && water[bi])) continue;
+      }
       if (closed[ni] === generation) continue;
-      const step = (isRoad(state, nx, ny) ? COST_ROAD : COST_GRASS) * (dx !== 0 && dy !== 0 ? DIAGONAL : 1);
+      const step = dir >= 4 ? (cell === 2 ? DIAG_ROAD : DIAG_GRASS) : (cell === 2 ? COST_ROAD : COST_GRASS);
       const ng = g + step;
       if (stamp[ni] !== generation || ng < gScore[ni]!) {
         stamp[ni] = generation;
         gScore[ni] = ng;
         cameFrom[ni] = current;
-        heapPush(ng + estimate(nx, ny), ni);
+        const hx = nx < gx0 ? gx0 - nx : nx > gx1 ? nx - gx1 : 0;
+        const hy = ny < gy0 ? gy0 - ny : ny > gy1 ? ny - gy1 : 0;
+        heapPush(ng + (hx > hy ? hx : hy) + (DIAGONAL - 1) * (hx < hy ? hx : hy), ni);
       }
     }
   }

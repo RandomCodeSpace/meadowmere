@@ -203,25 +203,36 @@ export function decodePack(buffer: ArrayBuffer): PackedModel[] {
   }
 
   let offset = 12 + tableLength;
-  /** The next `n` 16-bit numbers (low bytes, then high bytes). */
-  const u16 = (n: number): Uint16Array => {
+  // Reusable scratch buffers across all models in the pack to avoid thousands
+  // of short-lived TypedArray allocations at startup.
+  let u16Buf = new Uint16Array(0);
+  let piBuf = new Uint16Array(0);
+  let niBuf = new Uint16Array(0);
+  let ciBuf = new Uint16Array(0);
+  let oxBuf = new Uint16Array(0);
+  let oyBuf = new Uint16Array(0);
+  let posBuf = new Float32Array(0);
+  let norBuf = new Float32Array(0);
+  let colBuf = new Float32Array(0);
+  let litColorBuf = new Uint8Array(0);
+
+  /** Reads `n` 16-bit numbers (low bytes, then high bytes) into `dst`. */
+  const readU16Into = (n: number, dst: Uint16Array): void => {
     if (offset + n * 2 > bytes.length) throw new Error('Model pack is cut short');
-    const out = new Uint16Array(n);
-    for (let k = 0; k < n; k++) out[k] = bytes[offset + k]! | (bytes[offset + n + k]! << 8);
+    const hi = offset + n;
+    for (let k = 0; k < n; k++) dst[k] = bytes[offset + k]! | (bytes[hi + k]! << 8);
     offset += n * 2;
-    return out;
   };
-  /** The next index list, resolved to table positions. */
-  const indices = (n: number, size: number): Uint16Array => {
-    const codes = u16(n);
+  /** Reads an index list into `dst` and resolves codes to table positions. */
+  const readIndicesInto = (n: number, size: number, dst: Uint16Array): void => {
+    readU16Into(n, dst);
     let next = 0;
     for (let k = 0; k < n; k++) {
-      const at = next - codes[k]!;
+      const at = next - dst[k]!;
       if (at < 0 || at >= size) throw new Error('Model pack index out of range');
       if (at === next) next++;
-      codes[k] = at;
+      dst[k] = at;
     }
-    return codes;
   };
 
   const lut = linearTable();
@@ -229,57 +240,82 @@ export function decodePack(buffer: ArrayBuffer): PackedModel[] {
   for (const entry of table) {
     const needed = entry.p * 6 + entry.n * 4 + entry.c * 3 + entry.v * 6;
     if (needed > bytes.length - offset) throw new Error('Model pack is cut short');
+    if (u16Buf.length < entry.p) u16Buf = new Uint16Array(entry.p);
+    if (posBuf.length < entry.p * 3) posBuf = new Float32Array(entry.p * 3);
     // Position table: 16-bit steps across the box, stored as zigzag differences.
-    const pos = new Float32Array(entry.p * 3);
     for (let axis = 0; axis < 3; axis++) {
-      const deltas = u16(entry.p);
+      readU16Into(entry.p, u16Buf);
       const lo = entry.min[axis]!;
       const step = (entry.max[axis]! - lo) / 65535;
       let q = 0;
       for (let k = 0; k < entry.p; k++) {
-        const z = deltas[k]!;
+        const z = u16Buf[k]!;
         q = (q + ((z >>> 1) ^ -(z & 1))) & 0xffff;
-        pos[k * 3 + axis] = lo + q * step;
+        posBuf[k * 3 + axis] = lo + q * step;
       }
     }
-    const nor = new Float32Array(entry.n * 3);
-    const ox = u16(entry.n);
-    const oy = u16(entry.n);
-    for (let k = 0; k < entry.n; k++) octDecode((ox[k]! << 16) >> 16, (oy[k]! << 16) >> 16, nor, k * 3);
+    if (norBuf.length < entry.n * 3) norBuf = new Float32Array(entry.n * 3);
+    if (oxBuf.length < entry.n) oxBuf = new Uint16Array(entry.n);
+    if (oyBuf.length < entry.n) oyBuf = new Uint16Array(entry.n);
+    readU16Into(entry.n, oxBuf);
+    readU16Into(entry.n, oyBuf);
+    for (let k = 0; k < entry.n; k++) {
+      let x = Math.max(-1, ((oxBuf[k]! << 16) >> 16) / 32767);
+      let y = Math.max(-1, ((oyBuf[k]! << 16) >> 16) / 32767);
+      const z = 1 - Math.abs(x) - Math.abs(y);
+      if (z < 0) {
+        const fx = x;
+        x = (1 - Math.abs(y)) * (fx >= 0 ? 1 : -1);
+        y = (1 - Math.abs(fx)) * (y >= 0 ? 1 : -1);
+      }
+      const invLen = 1 / (Math.hypot(x, y, z) || 1);
+      const o = k * 3;
+      norBuf[o] = x * invLen;
+      norBuf[o + 1] = y * invLen;
+      norBuf[o + 2] = z * invLen;
+    }
     if (offset + entry.c * 3 > bytes.length) throw new Error('Model pack is cut short');
-    const col = new Float32Array(entry.c * 3);
+    if (colBuf.length < entry.c * 3) colBuf = new Float32Array(entry.c * 3);
     for (let channel = 0; channel < 3; channel++) {
-      for (let k = 0; k < entry.c; k++) col[k * 3 + channel] = lut[bytes[offset + k]!]!;
+      for (let k = 0; k < entry.c; k++) colBuf[k * 3 + channel] = lut[bytes[offset + k]!]!;
       offset += entry.c;
     }
 
-    const pi = indices(entry.v, entry.p);
-    const ni = indices(entry.v, entry.n);
-    const ci = indices(entry.v, entry.c);
+    if (piBuf.length < entry.v) {
+      piBuf = new Uint16Array(entry.v);
+      niBuf = new Uint16Array(entry.v);
+      ciBuf = new Uint16Array(entry.v);
+    }
+    readIndicesInto(entry.v, entry.p, piBuf);
+    readIndicesInto(entry.v, entry.n, niBuf);
+    readIndicesInto(entry.v, entry.c, ciBuf);
     const positions = new Float32Array(entry.v * 3);
     const normals = new Float32Array(entry.v * 3);
     const colors = new Float32Array(entry.v * 3);
-    let litColor: Uint8Array | null = null;
+    let hasLit = false;
     if (entry.lit && entry.lit.length > 0) {
-      litColor = new Uint8Array(entry.c);
-      for (const i of entry.lit) litColor[i] = 1;
+      hasLit = true;
+      if (litColorBuf.length < entry.c) litColorBuf = new Uint8Array(entry.c);
+      litColorBuf.fill(0, 0, entry.c);
+      for (const i of entry.lit) litColorBuf[i] = 1;
     }
-    const lit = litColor ? new Uint8Array(entry.v) : null;
+    const lit = hasLit ? new Uint8Array(entry.v) : null;
     for (let k = 0; k < entry.v; k++) {
       const o = k * 3;
-      const a = pi[k]! * 3;
-      const b = ni[k]! * 3;
-      const c = ci[k]! * 3;
-      positions[o] = pos[a]!;
-      positions[o + 1] = pos[a + 1]!;
-      positions[o + 2] = pos[a + 2]!;
-      normals[o] = nor[b]!;
-      normals[o + 1] = nor[b + 1]!;
-      normals[o + 2] = nor[b + 2]!;
-      colors[o] = col[c]!;
-      colors[o + 1] = col[c + 1]!;
-      colors[o + 2] = col[c + 2]!;
-      if (lit) lit[k] = litColor![ci[k]!]!;
+      const a = piBuf[k]! * 3;
+      const b = niBuf[k]! * 3;
+      const ci = ciBuf[k]!;
+      const c = ci * 3;
+      positions[o] = posBuf[a]!;
+      positions[o + 1] = posBuf[a + 1]!;
+      positions[o + 2] = posBuf[a + 2]!;
+      normals[o] = norBuf[b]!;
+      normals[o + 1] = norBuf[b + 1]!;
+      normals[o + 2] = norBuf[b + 2]!;
+      colors[o] = colBuf[c]!;
+      colors[o + 1] = colBuf[c + 1]!;
+      colors[o + 2] = colBuf[c + 2]!;
+      if (lit) lit[k] = litColorBuf[ci]!;
     }
     models.push({ name: entry.name, part: entry.part, positions, normals, colors, lit });
   }

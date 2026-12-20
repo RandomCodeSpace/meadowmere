@@ -245,6 +245,7 @@ export class Water {
     });
     this.mesh = new THREE.Mesh(new THREE.BufferGeometry(), this.material);
     this.mesh.frustumCulled = false;
+    this.mesh.matrixAutoUpdate = false;
     this.mesh.visible = false;
     scene.add(this.mesh);
   }
@@ -405,6 +406,7 @@ export class Particles {
     this.material = material;
     this.mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), material, MAX_PARTICLES);
     this.mesh.frustumCulled = false;
+    this.mesh.matrixAutoUpdate = false;
     this.mesh.renderOrder = 15;
     // Left visible with a count of zero: nothing is drawn, but the shader is
     // built on the first frame instead of stalling the first harvest.
@@ -547,7 +549,7 @@ function heartTexture(): THREE.CanvasTexture {
 
 /** Floating camera-facing hearts for patted animals, pets and friendly villagers. One draw call when active. */
 export class Hearts {
-  private mesh: THREE.InstancedMesh;
+  private mesh: THREE.InstancedMesh | null = null;
   private alive = 0;
   private x = new Float32Array(MAX_HEARTS);
   private y = new Float32Array(MAX_HEARTS);
@@ -560,23 +562,32 @@ export class Hearts {
   private size = new Float32Array(MAX_HEARTS);
   private facing = new Float32Array(9);
 
-  constructor(scene: THREE.Scene, cameraQuaternion: THREE.Quaternion) {
-    const material = new THREE.MeshBasicMaterial({
-      map: heartTexture(), transparent: true, depthTest: false, depthWrite: false,
-    });
-    this.mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), material, MAX_HEARTS);
-    this.mesh.frustumCulled = false;
-    this.mesh.renderOrder = 22;
-    this.mesh.count = 0;
-    this.mesh.visible = false;
-    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    scene.add(this.mesh);
+  constructor(private scene: THREE.Scene, cameraQuaternion: THREE.Quaternion) {
     const e = new THREE.Matrix4().makeRotationFromQuaternion(cameraQuaternion).elements;
     this.facing.set([e[0]!, e[1]!, e[2]!, e[4]!, e[5]!, e[6]!, e[8]!, e[9]!, e[10]!]);
   }
 
+  private ensureMesh(): THREE.InstancedMesh {
+    if (!this.mesh) {
+      const material = new THREE.MeshBasicMaterial({
+        map: heartTexture(), transparent: true, depthTest: false, depthWrite: false,
+      });
+      const mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), material, MAX_HEARTS);
+      mesh.frustumCulled = false;
+      mesh.matrixAutoUpdate = false;
+      mesh.renderOrder = 22;
+      mesh.count = 0;
+      mesh.visible = false;
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      this.scene.add(mesh);
+      this.mesh = mesh;
+    }
+    return this.mesh;
+  }
+
   spawn(x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number, size: number): void {
     if (this.alive >= MAX_HEARTS) return;
+    this.ensureMesh();
     const i = this.alive++;
     this.x[i] = x; this.y[i] = y; this.z[i] = z;
     this.vx[i] = vx; this.vy[i] = vy; this.vz[i] = vz;
@@ -584,12 +595,14 @@ export class Hearts {
   }
 
   update(dt: number): void {
+    const mesh = this.mesh;
+    if (!mesh) return;
     if (this.alive === 0) {
-      this.mesh.count = 0;
-      this.mesh.visible = false;
+      mesh.count = 0;
+      mesh.visible = false;
       return;
     }
-    const matrices = this.mesh.instanceMatrix.array as Float32Array;
+    const matrices = mesh.instanceMatrix.array as Float32Array;
     const f = this.facing;
     let i = 0;
     while (i < this.alive) {
@@ -617,9 +630,9 @@ export class Hearts {
       matrices[o + 12] = this.x[i]!; matrices[o + 13] = this.y[i]!; matrices[o + 14] = this.z[i]!; matrices[o + 15] = 1;
       i++;
     }
-    this.mesh.count = this.alive;
-    this.mesh.visible = this.alive > 0;
-    if (this.alive > 0) uploadFirst(this.mesh.instanceMatrix, this.alive, 16);
+    mesh.count = this.alive;
+    mesh.visible = this.alive > 0;
+    if (this.alive > 0) uploadFirst(mesh.instanceMatrix, this.alive, 16);
   }
 }
 
@@ -645,7 +658,7 @@ function rippleTexture(): THREE.CanvasTexture {
 
 /** Expanding rings on the pond surface. One draw call when active. */
 export class Ripples {
-  private mesh: THREE.InstancedMesh;
+  private mesh: THREE.InstancedMesh | null = null;
   private alive = 0;
   private x = new Float32Array(MAX_RIPPLES);
   private z = new Float32Array(MAX_RIPPLES);
@@ -653,34 +666,44 @@ export class Ripples {
   private life = new Float32Array(MAX_RIPPLES);
   private maxSize = new Float32Array(MAX_RIPPLES);
 
-  constructor(scene: THREE.Scene) {
-    const geometry = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
-    const material = new THREE.MeshBasicMaterial({
-      map: rippleTexture(), transparent: true, opacity: 0.72, depthWrite: false,
-    });
-    this.mesh = new THREE.InstancedMesh(geometry, material, MAX_RIPPLES);
-    this.mesh.frustumCulled = false;
-    this.mesh.renderOrder = 14;
-    this.mesh.count = 0;
-    this.mesh.visible = false;
-    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    scene.add(this.mesh);
+  constructor(private scene: THREE.Scene) {}
+
+  private ensureMesh(): THREE.InstancedMesh {
+    if (!this.mesh) {
+      const geometry = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+      const material = new THREE.MeshBasicMaterial({
+        map: rippleTexture(), transparent: true, opacity: 0.72, depthWrite: false,
+      });
+      const mesh = new THREE.InstancedMesh(geometry, material, MAX_RIPPLES);
+      mesh.frustumCulled = false;
+      mesh.matrixAutoUpdate = false;
+      mesh.renderOrder = 14;
+      mesh.count = 0;
+      mesh.visible = false;
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      this.scene.add(mesh);
+      this.mesh = mesh;
+    }
+    return this.mesh;
   }
 
   spawn(x: number, z: number, life: number, maxSize: number, delay = 0): void {
     if (this.alive >= MAX_RIPPLES) return;
+    this.ensureMesh();
     const i = this.alive++;
     this.x[i] = x; this.z[i] = z;
     this.age[i] = -delay; this.life[i] = life; this.maxSize[i] = maxSize;
   }
 
   update(dt: number): void {
+    const mesh = this.mesh;
+    if (!mesh) return;
     if (this.alive === 0) {
-      this.mesh.count = 0;
-      this.mesh.visible = false;
+      mesh.count = 0;
+      mesh.visible = false;
       return;
     }
-    const matrices = this.mesh.instanceMatrix.array as Float32Array;
+    const matrices = mesh.instanceMatrix.array as Float32Array;
     let i = 0;
     while (i < this.alive) {
       this.age[i]! += dt;
@@ -701,8 +724,8 @@ export class Ripples {
       matrices[o + 12] = this.x[i]!; matrices[o + 13] = WATER_Y + 0.01; matrices[o + 14] = this.z[i]!; matrices[o + 15] = 1;
       i++;
     }
-    this.mesh.count = this.alive;
-    this.mesh.visible = this.alive > 0;
-    if (this.alive > 0) uploadFirst(this.mesh.instanceMatrix, this.alive, 16);
+    mesh.count = this.alive;
+    mesh.visible = this.alive > 0;
+    if (this.alive > 0) uploadFirst(mesh.instanceMatrix, this.alive, 16);
   }
 }

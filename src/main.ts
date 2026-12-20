@@ -1,9 +1,7 @@
 // Wires everything together: loads models and the saved village, runs the
 // fixed-step simulation, and turns touches into game actions.
 
-import { createAudio } from './audio';
-import { enabled } from './cloud/api';
-import { Cloud } from './cloud/sync';
+import type { GameAudio, Sfx } from './audio';
 import { Controls, type Point } from './input/controls';
 import { ModelLibrary } from './render/models';
 import { GameRenderer } from './render/renderer';
@@ -118,6 +116,41 @@ interface ActiveBubble {
   until: number;
 }
 
+/** Defers loading the Web Audio synth until the first sound or user gesture. */
+function lazyAudio(): GameAudio {
+  let real: GameAudio | null = null;
+  let loading: Promise<GameAudio> | null = null;
+  let muted = false;
+  const load = (): Promise<GameAudio> => {
+    if (!loading) {
+      loading = import('./audio').then(({ createAudio }) => {
+        real = createAudio();
+        real.setMuted(muted);
+        return real;
+      });
+    }
+    return loading;
+  };
+  return {
+    unlock(): void {
+      if (real) real.unlock();
+      else void load().then((a) => a.unlock());
+    },
+    setMuted(m: boolean): void {
+      muted = m;
+      real?.setMuted(m);
+    },
+    isMuted(): boolean {
+      return muted;
+    },
+    play(name: Sfx, options?: { pitch?: number; volume?: number }): void {
+      if (muted) return;
+      if (real) real.play(name, options);
+      else void load().then((a) => a.play(name, options));
+    },
+  };
+}
+
 class Game {
   state: GameState;
   private tool: Tool = { type: 'none' };
@@ -127,7 +160,7 @@ class Game {
   private bubble: ActiveBubble | null = null;
   private bubblePt = { x: 0, y: 0 };
   private stroke: Stroke | null = null;
-  private audio = createAudio();
+  private audio = lazyAudio();
   private hud: Hud;
   private guide: Guide;
   private sheet = document.getElementById('sheet')!;
@@ -146,6 +179,8 @@ class Game {
   private clock = 0;
   private lastHud = 0;
   private lastSave = performance.now();
+  private savePending = false;
+  private guideCtx: GuideContext = { tool: this.tool, selected: null, plot: null, sheet: null };
   private hiddenAt = 0;
   /** True while the phone has taken the graphics memory away. */
   private contextLost = false;
@@ -210,10 +245,18 @@ class Game {
         this.audio.play('tap');
       },
     }, this.settings, import.meta.env.BASE_URL);
-    if (enabled) {
-      this.hud.cloud = new Cloud(this.hud,
-        () => serialize(this.state, this.contextLost ? this.frozenAt : Date.now()),
-        state => this.restore(state), loaded ? saved : null);
+    if (import.meta.env.VITE_CLOUD_URL?.replace(/\/+$/, '')) {
+      const startupSave = loaded ? saved : null;
+      void import('./cloud/sync').then(({ Cloud }) => {
+        this.hud.cloud = new Cloud(
+          this.hud,
+          () => serialize(this.state, this.contextLost ? this.frozenAt : Date.now()),
+          (state) => this.restore(state),
+          startupSave,
+        );
+        this.hud.cloud.sync('resume');
+        this.hud.refreshCloud();
+      });
     }
 
     this.guide = new Guide(renderer, this.settings.placeTips ?? 0, () => {
@@ -272,7 +315,6 @@ class Game {
     this.hud.update(this.state);
     this.hud.loaded();
     if (away && away.seconds > 120) this.hud.showWelcomeBack(away);
-    this.hud.cloud?.sync('resume');
     requestAnimationFrame(this.frame);
   }
 
@@ -332,12 +374,26 @@ class Game {
   }
 
   save(hide = false): void {
+    this.savePending = false;
     // While the graphics are gone the village stands still, so the save keeps
     // the moment it stopped; the reload that follows then catches it up.
     const data = serialize(this.state, this.contextLost ? this.frozenAt : Date.now());
     writeJson(SAVE_KEY, data);
     this.lastSave = performance.now();
     this.hud.cloud?.saved(data, hide);
+  }
+
+  /** Defers periodic autosave off the frame callback so serialization never spikes a render frame. */
+  private scheduleSave(): void {
+    if (this.savePending) return;
+    this.savePending = true;
+    const run = (): void => {
+      if (!this.savePending) return;
+      this.save();
+    };
+    const ric = (window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback;
+    if (ric) ric(run, { timeout: 2000 });
+    else setTimeout(run, 0);
   }
 
   private restore(state: GameState): void {
@@ -711,10 +767,11 @@ class Game {
 
   /** What the guide needs to know about what the player has open. */
   private guideContext(): GuideContext {
-    return {
-      tool: this.tool, selected: this.selected, plot: this.selectedPlot,
-      sheet: this.sheet.hidden ? null : this.hud.sheetKind,
-    };
+    this.guideCtx.tool = this.tool;
+    this.guideCtx.selected = this.selected;
+    this.guideCtx.plot = this.selectedPlot;
+    this.guideCtx.sheet = this.sheet.hidden ? null : this.hud.sheetKind;
+    return this.guideCtx;
   }
 
   /** The goal banner was tapped: open what the goal needs, or say what it is waiting for. */
@@ -1369,18 +1426,18 @@ class Game {
     }
     this.clock += dt;
     this.renderer.render(this.state, this.accumulator / TICK, this.clock, dt);
-    this.placeBubble();
+    if (this.bubble) this.placeBubble();
 
     if (this.settings.perf) this.meter(now, raw);
     if (now - this.lastHud > 120) {
       this.lastHud = now;
       this.hud.update(this.state);
-      this.refreshBubble();
+      if (this.bubble) this.refreshBubble();
       this.guide.update(this.state, this.guideContext());
       this.showSuggestion();
     }
     this.guide.frame();
-    if (now - this.lastSave > 10000) this.save();
+    if (now - this.lastSave > 10000) this.scheduleSave();
   };
 }
 

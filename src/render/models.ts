@@ -2,7 +2,6 @@
 // vertex-coloured geometry, so every model can be drawn with a single shared material.
 
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { BUILDINGS, STAND_INS, type BuildingKind } from '../sim/defs';
 import { allModelKeys, decodePack, isGzip, type PackedModel } from './pack';
 import { clusterTriangles, visibleTriangleSteps, type ViewSet } from './visible';
@@ -59,17 +58,63 @@ function placeholder(key: string): THREE.BufferGeometry {
 }
 
 /** How long the background work that lightens models may run in one frame, in ms. */
-const SLICE_MS = 3;
+const SLICE_MS = 2;
 
 /** Background work making one model lighter: which triangles of `positions` show, filled into `target`. */
 interface Job {
   key: string;
   target: THREE.BufferGeometry;
-  /** Triangles to test (three vertices of x, y, z each). */
-  positions: Float32Array;
+  views: ViewSet;
+  res: number;
+  farCell: number;
+  /** Initialised lazily when the job starts so startup never blocks on clustering. */
+  positions: Float32Array | null;
   /** The triangle of the full model each one came from (its colour and normal), or null when they are the same. */
   from: Int32Array | null;
-  steps: Generator<void, Uint8Array>;
+  steps: Generator<void, Uint8Array> | null;
+}
+
+/** Merges base geometry and translated part geometries without cloning buffers or importing BufferGeometryUtils. */
+function mergeWithOffsets(
+  base: THREE.BufferGeometry,
+  parts: readonly { geometry: THREE.BufferGeometry; offset: readonly [number, number, number] }[],
+): THREE.BufferGeometry {
+  let totalVerts = base.getAttribute('position').count;
+  for (const p of parts) totalVerts += p.geometry.getAttribute('position').count;
+  const positions = new Float32Array(totalVerts * 3);
+  const normals = new Float32Array(totalVerts * 3);
+  const colors = new Float32Array(totalVerts * 3);
+
+  const basePos = base.getAttribute('position').array as Float32Array;
+  const baseNor = base.getAttribute('normal').array as Float32Array;
+  const baseCol = base.getAttribute('color').array as Float32Array;
+  positions.set(basePos, 0);
+  normals.set(baseNor, 0);
+  colors.set(baseCol, 0);
+  let offset = basePos.length;
+
+  for (const p of parts) {
+    const pos = p.geometry.getAttribute('position').array as Float32Array;
+    const nor = p.geometry.getAttribute('normal').array as Float32Array;
+    const col = p.geometry.getAttribute('color').array as Float32Array;
+    const ox = p.offset[0];
+    const oy = p.offset[1];
+    const oz = p.offset[2];
+    for (let i = 0; i < pos.length; i += 3) {
+      positions[offset + i] = pos[i]! + ox;
+      positions[offset + i + 1] = pos[i + 1]! + oy;
+      positions[offset + i + 2] = pos[i + 2]! + oz;
+    }
+    normals.set(nor, offset);
+    colors.set(col, offset);
+    offset += pos.length;
+  }
+
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  out.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  out.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  return out;
 }
 
 /** Fills `job.target` with the triangles found to show. */
@@ -80,14 +125,15 @@ function finish(job: Job, full: THREE.BufferGeometry, keep: Uint8Array): void {
     const attribute = full.getAttribute(name) as THREE.BufferAttribute | undefined;
     if (!attribute) continue;
     const size = attribute.itemSize;
-    const src = name === 'position' ? job.positions : attribute.array as Float32Array;
-    const dst = new Float32Array(kept * 3 * size);
+    const stride = 3 * size;
+    const src = name === 'position' ? job.positions! : attribute.array as Float32Array;
+    const dst = new Float32Array(kept * stride);
     let o = 0;
     for (let t = 0; t < keep.length; t++) {
       if (!keep[t]) continue;
-      const f = name === 'position' || !job.from ? t : job.from[t]!;
-      dst.set(src.subarray(f * 3 * size, (f + 1) * 3 * size), o);
-      o += 3 * size;
+      const s = (name === 'position' || !job.from ? t : job.from[t]!) * stride;
+      for (let k = 0; k < stride; k++) dst[o + k] = src[s + k]!;
+      o += stride;
     }
     job.target.setAttribute(name, new THREE.BufferAttribute(dst, size));
   }
@@ -189,30 +235,49 @@ export class ModelLibrary {
   lighten(keys: readonly string[], views: ViewSet, res: number, farCell: number, farRes: number): void {
     const usable = keys.filter((key) => this.geometries.has(key) && !this.missing.includes(key));
     for (const key of usable) {
-      const positions = this.get(key).getAttribute('position').array as Float32Array;
-      this.queue.push({ key, target: this.screen(key), positions, from: null, steps: visibleTriangleSteps(positions, views, res) });
+      this.queue.push({ key, target: this.screen(key), views, res, farCell: 0, positions: null, from: null, steps: null });
     }
     for (const key of usable) {
       if (this.handFar(key)) continue;
-      const coarse = clusterTriangles(this.get(key).getAttribute('position').array as Float32Array, farCell);
-      this.queue.push({
-        key, target: this.far(key), positions: coarse.positions, from: coarse.from,
-        steps: visibleTriangleSteps(coarse.positions, views, farRes),
-      });
+      this.queue.push({ key, target: this.far(key), views, res: farRes, farCell, positions: null, from: null, steps: null });
     }
-    if (this.queue.length > 0) requestAnimationFrame(this.work);
+    if (this.queue.length > 0) this.scheduleWork(150);
+  }
+
+  private scheduleWork(delay = 0): void {
+    const ric = (typeof window !== 'undefined'
+      ? (window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback
+      : undefined);
+    if (delay > 0) {
+      setTimeout(() => this.scheduleWork(0), delay);
+    } else if (ric) {
+      ric(this.work, { timeout: 100 });
+    } else {
+      setTimeout(this.work, 8);
+    }
   }
 
   private work = (): void => {
     const until = performance.now() + SLICE_MS;
     while (this.queue.length > 0 && performance.now() < until) {
       const job = this.queue[0]!;
+      if (!job.steps) {
+        const fullPos = this.get(job.key).getAttribute('position').array as Float32Array;
+        if (job.farCell > 0) {
+          const coarse = clusterTriangles(fullPos, job.farCell);
+          job.positions = coarse.positions;
+          job.from = coarse.from;
+        } else {
+          job.positions = fullPos;
+        }
+        job.steps = visibleTriangleSteps(job.positions, job.views, job.res);
+      }
       const step = job.steps.next();
       if (!step.done) continue;
       this.queue.shift();
       finish(job, this.get(job.key), step.value);
     }
-    if (this.queue.length > 0) requestAnimationFrame(this.work);
+    if (this.queue.length > 0) this.scheduleWork(0);
   };
 
   /** True while models are still being made lighter. */
@@ -259,14 +324,15 @@ export class ModelLibrary {
       this.bases.set(key, base);
       // Idle parts go last so the chunk draw can share the assembled buffers.
       parts.sort((a, b) => Number(a.idle) - Number(b.idle));
-      const pieces = [base];
       let count = base.getAttribute('position').count;
+      const entries: { geometry: THREE.BufferGeometry; offset: [number, number, number] }[] = [];
       for (const part of parts) {
-        const piece = this.get(part.key).clone().applyMatrix4(part.rest);
-        pieces.push(piece);
-        if (!part.idle) count += piece.getAttribute('position').count;
+        const g = this.get(part.key);
+        const e = part.rest.elements;
+        entries.push({ geometry: g, offset: [e[12]!, e[13]!, e[14]!] });
+        if (!part.idle) count += g.getAttribute('position').count;
       }
-      const full = mergeGeometries(pieces)!;
+      const full = mergeWithOffsets(base, entries);
       full.computeBoundingBox();
       full.computeBoundingSphere();
       this.geometries.set(key, full);

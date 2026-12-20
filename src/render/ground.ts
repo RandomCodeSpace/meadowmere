@@ -165,9 +165,8 @@ const MAX_TUFTS = MAP_W * MAP_H;
 const MAX_FLOWERS = Math.ceil(MAP_W * MAP_H * 0.4);
 const PETALS = [0xffffff, 0xffe27a, 0xf7a8c8, 0xc9a7f2, 0xff9d7a];
 
-/** Most tufts and flowers one chunk can hold: three tufts and one flower a tile. */
+/** Most tufts one chunk can hold: three tufts a tile. */
 const TUFTS_PER_CHUNK = CHUNK * CHUNK * 3;
-const FLOWERS_PER_CHUNK = CHUNK * CHUNK;
 /** Height of the tallest tuft or flower, with room to spare. */
 const COVER_HEIGHT = 0.4;
 /** How far a tuft or flower near the edge of its chunk can reach past it, with room to spare. */
@@ -184,8 +183,9 @@ function put(array: Float32Array, i: number, size: number, px: number, pz: numbe
 
 /**
  * Tufts and flowers on every tile that has nothing on it. Rebuilt only when
- * something is built or cleared. Two draws per chunk on screen, or two for the
- * whole map when zoomed far out (see instances.ts).
+ * something is built or cleared. Tufts draw per chunk up close (three per
+ * lush tile) and as one whole-map draw zoomed out; flowers are only three
+ * triangles apiece, so one whole-map instanced draw covers every zoom level.
  */
 /**
  * Whether grass grows on a tile that holds building `id` (0 for none): bare
@@ -202,44 +202,53 @@ export function keepsGrass(state: Pick<GameState, 'wildBelow' | 'byId'>, id: num
 export class GroundCover {
   private tufts: THREE.InstancedMesh;
   private flowers: THREE.InstancedMesh;
-  private chunkTufts: THREE.InstancedMesh[] = [];
-  private chunkFlowers: THREE.InstancedMesh[] = [];
+  private chunkGroup = new THREE.Group();
+  private chunkTufts: (THREE.InstancedMesh | null)[] = new Array(CHUNKS_X * CHUNKS_Y).fill(null);
+  private chunkBoxes: THREE.Box3[] = [];
+  private tuftGeo: THREE.BufferGeometry;
   private tuftCounts = new Int32Array(CHUNKS_X * CHUNKS_Y);
-  private flowerCounts = new Int32Array(CHUNKS_X * CHUNKS_Y);
   private petals = PETALS.map((hex) => new THREE.Color(hex));
   private wide = false;
 
-  constructor(scene: THREE.Scene, material: THREE.Material) {
-    const make = (geometry: THREE.BufferGeometry, capacity: number, box: THREE.Box3 | null): THREE.InstancedMesh => {
-      const mesh = new THREE.InstancedMesh(geometry, material, capacity);
-      if (box) mesh.intersectsFrustum = (frustum: THREE.Frustum) => frustum.intersectsBox(box);
-      else mesh.frustumCulled = false;
-      mesh.receiveShadow = true;
-      mesh.count = 0;
-      mesh.visible = false;
-      scene.add(mesh);
-      return mesh;
-    };
-    const tuft = tuftGeometry();
-    const flower = flowerGeometry();
-    this.tufts = make(tuft, MAX_TUFTS, null);
-    this.flowers = make(flower, MAX_FLOWERS, null);
+  constructor(scene: THREE.Scene, private material: THREE.Material) {
+    this.chunkGroup.matrixAutoUpdate = false;
+    scene.add(this.chunkGroup);
+    this.tuftGeo = tuftGeometry();
+    this.tufts = this.makeMesh(scene, this.tuftGeo, MAX_TUFTS, null);
+    this.flowers = this.makeMesh(scene, flowerGeometry(), MAX_FLOWERS, null);
     this.flowers.setColorAt(0, this.petals[0]!);
     for (let cz = 0; cz < CHUNKS_Y; cz++) {
       for (let cx = 0; cx < CHUNKS_X; cx++) {
-        const box = new THREE.Box3(
+        this.chunkBoxes.push(new THREE.Box3(
           new THREE.Vector3(cx * CHUNK - COVER_REACH, 0, cz * CHUNK - COVER_REACH),
           new THREE.Vector3(Math.min(MAP_W, (cx + 1) * CHUNK) + COVER_REACH, COVER_HEIGHT, Math.min(MAP_H, (cz + 1) * CHUNK) + COVER_REACH),
-        );
-        this.chunkTufts.push(make(tuft, TUFTS_PER_CHUNK, box));
-        const flowers = make(flower, FLOWERS_PER_CHUNK, box);
-        flowers.setColorAt(0, this.petals[0]!);
-        this.chunkFlowers.push(flowers);
+        ));
       }
     }
   }
 
-  /** Draw one mesh of each for the whole map (zoomed far out), or one per chunk on screen. */
+  private makeMesh(parent: THREE.Object3D, geometry: THREE.BufferGeometry, capacity: number, box: THREE.Box3 | null): THREE.InstancedMesh {
+    const mesh = new THREE.InstancedMesh(geometry, this.material, capacity);
+    if (box) mesh.intersectsFrustum = (frustum: THREE.Frustum) => frustum.intersectsBox(box);
+    else mesh.frustumCulled = false;
+    mesh.matrixAutoUpdate = false;
+    mesh.receiveShadow = true;
+    mesh.count = 0;
+    mesh.visible = false;
+    parent.add(mesh);
+    return mesh;
+  }
+
+  private ensureChunkTuft(c: number): THREE.InstancedMesh {
+    let mesh = this.chunkTufts[c];
+    if (!mesh) {
+      mesh = this.makeMesh(this.chunkGroup, this.tuftGeo, TUFTS_PER_CHUNK, this.chunkBoxes[c]!);
+      this.chunkTufts[c] = mesh;
+    }
+    return mesh;
+  }
+
+  /** Draw one mesh of tufts for the whole map (zoomed far out), or one per chunk on screen. */
   setWide(wide: boolean): void {
     if (wide === this.wide) return;
     this.wide = wide;
@@ -249,10 +258,11 @@ export class GroundCover {
   private updateVisible(): void {
     const wide = this.wide;
     this.tufts.visible = wide && this.tufts.count > 0;
-    this.flowers.visible = wide && this.flowers.count > 0;
+    this.flowers.visible = this.flowers.count > 0;
+    this.chunkGroup.visible = !wide;
     for (let c = 0; c < this.chunkTufts.length; c++) {
-      this.chunkTufts[c]!.visible = !wide && this.tuftCounts[c]! > 0;
-      this.chunkFlowers[c]!.visible = !wide && this.flowerCounts[c]! > 0;
+      const t = this.chunkTufts[c];
+      if (t) t.visible = !wide && this.tuftCounts[c]! > 0;
     }
   }
 
@@ -261,9 +271,7 @@ export class GroundCover {
     const flowers = this.flowers.instanceMatrix.array as Float32Array;
     const tints = this.flowers.instanceColor!.array as Float32Array;
     const tuftCounts = this.tuftCounts;
-    const flowerCounts = this.flowerCounts;
     tuftCounts.fill(0);
-    flowerCounts.fill(0);
     let nTufts = 0;
     let nFlowers = 0;
     const seed = state.seed;
@@ -281,21 +289,23 @@ export class GroundCover {
           || wet(x - 1, y - 1) || wet(x + 1, y - 1) || wet(x - 1, y + 1) || wet(x + 1, y + 1)) continue;
 
         const c = chunkAt(x, y);
-        const chunkTufts = this.chunkTufts[c]!.instanceMatrix.array as Float32Array;
         // Meadow patches are thick with grass and flowers; elsewhere it is sparse.
         // The stony hills and the shade of the forest grow little of either.
         const region = regionAt(x, y);
         const bare = region === 'hills' || region === 'forest';
         const meadow = bare ? 0 : smoothNoise(x, y, 7, seed + 211);
         const count = meadow > 0.62 ? 3 : meadow > 0.4 ? 2 : hash2(x, y, seed + 223) < (bare ? 0.3 : 0.55) ? 1 : 0;
-        for (let i = 0; i < count; i++) {
-          const px = x + 0.12 + hash2(x * 4 + i, y, seed + 227) * 0.76;
-          const pz = y + 0.12 + hash2(x, y * 4 + i, seed + 229) * 0.76;
-          const size = 0.7 + hash2(x + i * 5, y + i * 11, seed + 239) * 0.8;
-          // Zoomed out (the whole-map copy) a tuft is a pixel or two: one a little
-          // larger stands for the tile's few, so the bigger map costs no more to draw.
-          if (i === 0) put(tufts, nTufts++, size * 1.25, px, pz);
-          put(chunkTufts, tuftCounts[c]!++, size, px, pz);
+        if (count > 0) {
+          const chunkTufts = this.ensureChunkTuft(c).instanceMatrix.array as Float32Array;
+          for (let i = 0; i < count; i++) {
+            const px = x + 0.12 + hash2(x * 4 + i, y, seed + 227) * 0.76;
+            const pz = y + 0.12 + hash2(x, y * 4 + i, seed + 229) * 0.76;
+            const size = 0.7 + hash2(x + i * 5, y + i * 11, seed + 239) * 0.8;
+            // Zoomed out (the whole-map copy) a tuft is a pixel or two: one a little
+            // larger stands for the tile's few, so the bigger map costs no more to draw.
+            if (i === 0) put(tufts, nTufts++, size * 1.25, px, pz);
+            put(chunkTufts, tuftCounts[c]!++, size, px, pz);
+          }
         }
 
         const roll = hash2(x, y, seed + 241);
@@ -306,14 +316,10 @@ export class GroundCover {
           // Flowers of one colour grow together in drifts.
           const drift = Math.floor(smoothNoise(x, y, 4, seed + 269) * this.petals.length * 0.999);
           const tint = this.petals[drift]!;
-          const chunk = this.chunkFlowers[c]!;
-          const n = flowerCounts[c]!++;
           put(flowers, nFlowers, size, px, pz);
-          put(chunk.instanceMatrix.array as Float32Array, n, size, px, pz);
-          const chunkTints = chunk.instanceColor!.array as Float32Array;
-          tints[nFlowers * 3] = chunkTints[n * 3] = tint.r;
-          tints[nFlowers * 3 + 1] = chunkTints[n * 3 + 1] = tint.g;
-          tints[nFlowers * 3 + 2] = chunkTints[n * 3 + 2] = tint.b;
+          tints[nFlowers * 3] = tint.r;
+          tints[nFlowers * 3 + 1] = tint.g;
+          tints[nFlowers * 3 + 2] = tint.b;
           nFlowers++;
         }
       }
@@ -327,14 +333,10 @@ export class GroundCover {
       uploadFirst(this.flowers.instanceColor!, nFlowers, 3);
     }
     for (let c = 0; c < this.chunkTufts.length; c++) {
-      const chunkTufts = this.chunkTufts[c]!;
-      const chunkFlowers = this.chunkFlowers[c]!;
-      chunkTufts.count = tuftCounts[c]!;
-      chunkFlowers.count = flowerCounts[c]!;
-      if (tuftCounts[c]! > 0) uploadFirst(chunkTufts.instanceMatrix, tuftCounts[c]!, 16);
-      if (flowerCounts[c]! > 0) {
-        uploadFirst(chunkFlowers.instanceMatrix, flowerCounts[c]!, 16);
-        uploadFirst(chunkFlowers.instanceColor!, flowerCounts[c]!, 3);
+      const chunkTufts = this.chunkTufts[c];
+      if (chunkTufts) {
+        chunkTufts.count = tuftCounts[c]!;
+        if (tuftCounts[c]! > 0) uploadFirst(chunkTufts.instanceMatrix, tuftCounts[c]!, 16);
       }
     }
     this.updateVisible();

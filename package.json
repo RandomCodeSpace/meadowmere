@@ -13,6 +13,7 @@
     "test:e2e": "playwright test",
     "test": "vitest run",
     "balance": "node tools/balance/run.mjs",
+    "perf": "node tools/perf/run.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

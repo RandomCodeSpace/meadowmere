@@ -62,7 +62,6 @@ export class WildLand {
   /** Which plots were owned when the texture was last drawn. */
   private drawn = new Uint8Array(PLOT_COUNT).fill(2);
   private liftStart = -1;
-  private wobble = new Float32Array(TEX_W * TEX_H);
 
   constructor() {
     this.texture = new THREE.DataTexture(this.data, TEX_W, TEX_H, THREE.RGBAFormat, THREE.UnsignedByteType);
@@ -74,12 +73,6 @@ export class WildLand {
       uWildLift: { value: 1 },
       uWildSize: { value: new THREE.Vector2(MAP_W, MAP_H) },
     };
-    // A gentle wave along the edge so it does not look ruled. Fixed, so it is worked out once.
-    for (let j = 0; j < TEX_H; j++) {
-      for (let i = 0; i < TEX_W; i++) {
-        this.wobble[j * TEX_W + i] = (smoothNoise((i + 0.5) / RES, (j + 0.5) / RES, 1.8, 977) - 0.5) * 1.1;
-      }
-    }
   }
 
   /**
@@ -115,10 +108,10 @@ export class WildLand {
    * darkness from what was just bought over a moment; otherwise (a village
    * was loaded) the new look shows at once.
    */
-  sync(owned: Uint8Array, clock: number, fade: boolean): void {
+  sync(owned: Uint8Array, clock: number, fade: boolean): boolean {
     let same = true;
     for (let p = 0; p < PLOT_COUNT; p++) if (owned[p] !== this.drawn[p]) same = false;
-    if (same) return;
+    if (same) return false;
     this.drawn.set(owned);
     const data = this.data;
     // The old picture moves to the first layer, the new one is drawn into the second.
@@ -147,7 +140,8 @@ export class WildLand {
               near = Math.min(near, Math.hypot(ex, ey));
             }
           }
-          const t = Math.min(1, Math.max(0, (near + this.wobble[j * TEX_W + i]! - 0.25) / RAMP));
+          const wobble = (smoothNoise(tx, ty, 1.8, 977) - 0.5) * 1.1;
+          const t = Math.min(1, Math.max(0, (near + wobble - 0.25) / RAMP));
           wild = t * t * (3 - 2 * t);
         }
         data[o + 1] = Math.round(wild * 255);
@@ -159,6 +153,7 @@ export class WildLand {
     this.texture.needsUpdate = true;
     this.liftStart = fade ? clock : -1;
     this.uniforms.uWildLift.value = fade ? 0 : 1;
+    return true;
   }
 
   /** Moves the fade on. Costs nothing once it has finished. */

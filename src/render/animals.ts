@@ -171,6 +171,7 @@ export class Herd {
   private indices = new Int32Array(16);
   private kinds = new Uint8Array(16);
   private pokes = new Map<number, number>();
+  private sizedRev = -1;
   visible = 0;
 
   constructor(private scene: THREE.Scene, private models: ModelLibrary, private material: THREE.Material) {
@@ -189,6 +190,7 @@ export class Herd {
     // Animals are spread over the map, and they never cast real shadows: the
     // shadow map is only redrawn when something is built.
     mesh.frustumCulled = false;
+    mesh.matrixAutoUpdate = false;
     mesh.count = 0;
     mesh.visible = false;
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -218,29 +220,32 @@ export class Herd {
   }
 
   /** Places every animal of every pen in `pens` for the moment `time` (seconds). Returns how many were drawn. */
-  update(pens: Building[], time: number, pose?: WalkerPose): number {
+  update(pens: Building[], time: number, pose?: WalkerPose, rev = -1): number {
     const counts = this.counts;
-    counts.fill(0);
-    for (const pen of pens) {
-      const produce = BUILDINGS[pen.kind].produce;
-      if (!produce?.animal || !YARDS[pen.kind]) continue;
-      const first = FIRST_MODEL[KINDS.indexOf(produce.animal)]!;
-      for (let i = 0; i < produce.count; i++) counts[first + animalVariant(pen.id, i)]!++;
-    }
-    let total = 0;
-    for (let k = 0; k < MODELS.length; k++) {
-      if (counts[k]! > this.capacity[k]!) this.grow(k, counts[k]!);
-      total += counts[k]!;
-    }
-    if (total > this.shadowCapacity) this.growShadow(total);
-    if (total > this.posX.length) {
-      let cap = this.posX.length;
-      while (cap < total) cap *= 2;
-      this.posX = new Float32Array(cap);
-      this.posZ = new Float32Array(cap);
-      this.penIds = new Int32Array(cap);
-      this.indices = new Int32Array(cap);
-      this.kinds = new Uint8Array(cap);
+    if (rev < 0 || rev !== this.sizedRev) {
+      this.sizedRev = rev;
+      counts.fill(0);
+      for (const pen of pens) {
+        const produce = BUILDINGS[pen.kind].produce;
+        if (!produce?.animal || !YARDS[pen.kind]) continue;
+        const first = FIRST_MODEL[KINDS.indexOf(produce.animal)]!;
+        for (let i = 0; i < produce.count; i++) counts[first + animalVariant(pen.id, i)]!++;
+      }
+      let total = 0;
+      for (let k = 0; k < MODELS.length; k++) {
+        if (counts[k]! > this.capacity[k]!) this.grow(k, counts[k]!);
+        total += counts[k]!;
+      }
+      if (total > this.shadowCapacity) this.growShadow(total);
+      if (total > this.posX.length) {
+        let cap = this.posX.length;
+        while (cap < total) cap *= 2;
+        this.posX = new Float32Array(cap);
+        this.posZ = new Float32Array(cap);
+        this.penIds = new Int32Array(cap);
+        this.indices = new Int32Array(cap);
+        this.kinds = new Uint8Array(cap);
+      }
     }
 
     counts.fill(0);

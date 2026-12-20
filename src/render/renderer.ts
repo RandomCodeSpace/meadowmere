@@ -314,24 +314,34 @@ function iconTexture(emoji: string, background: string): THREE.CanvasTexture {
   return texture;
 }
 
-/** Camera-facing icons floating over the map, one draw call per icon. */
+/** Shared quad geometry for every floating icon layer. */
+let iconQuad: THREE.PlaneGeometry | null = null;
+
+/** Camera-facing icons floating over the map, one draw call per icon. Lazily initialised on first use. */
 class IconLayer {
-  private mesh: THREE.InstancedMesh;
+  private mesh: THREE.InstancedMesh | null = null;
   private capacity = 64;
-  private geometry = new THREE.PlaneGeometry(1, 1);
-  private material: THREE.MeshBasicMaterial;
+  private material: THREE.MeshBasicMaterial | null = null;
+  private hadAny = false;
   count = 0;
 
-  constructor(private scene: THREE.Scene, emoji: string, background: string) {
-    this.material = new THREE.MeshBasicMaterial({
-      map: iconTexture(emoji, background), transparent: true, depthTest: false, depthWrite: false,
-    });
-    this.mesh = this.make(this.capacity);
+  constructor(private scene: THREE.Scene, private emoji: string, private background: string) {}
+
+  private ensureMesh(): THREE.InstancedMesh {
+    if (!this.mesh) {
+      iconQuad ??= new THREE.PlaneGeometry(1, 1);
+      this.material = new THREE.MeshBasicMaterial({
+        map: iconTexture(this.emoji, this.background), transparent: true, depthTest: false, depthWrite: false,
+      });
+      this.mesh = this.make(this.capacity);
+    }
+    return this.mesh;
   }
 
   private make(capacity: number): THREE.InstancedMesh {
-    const mesh = new THREE.InstancedMesh(this.geometry, this.material, capacity);
+    const mesh = new THREE.InstancedMesh(iconQuad!, this.material!, capacity);
     mesh.frustumCulled = false;
+    mesh.matrixAutoUpdate = false;
     mesh.renderOrder = 20;
     mesh.count = 0;
     mesh.visible = false;
@@ -345,26 +355,37 @@ class IconLayer {
   }
 
   push(x: number, y: number, z: number, size: number, facing: THREE.Quaternion): void {
+    let mesh = this.ensureMesh();
     if (this.count >= this.capacity) {
       // A big village can have more of one icon than fit: make room, keeping what is already placed.
-      const old = this.mesh;
+      const old = mesh;
       this.capacity *= 2;
-      this.mesh = this.make(this.capacity);
-      (this.mesh.instanceMatrix.array as Float32Array).set(old.instanceMatrix.array as Float32Array);
+      mesh = this.make(this.capacity);
+      this.mesh = mesh;
+      (mesh.instanceMatrix.array as Float32Array).set(old.instanceMatrix.array as Float32Array);
       this.scene.remove(old);
       old.dispose();
     }
     tmpPosition.set(x, y, z);
     tmpScale.set(size, size, size);
     tmpMatrix.compose(tmpPosition, facing, tmpScale);
-    this.mesh.setMatrixAt(this.count++, tmpMatrix);
+    mesh.setMatrixAt(this.count++, tmpMatrix);
   }
 
   end(): void {
+    if (!this.mesh) return;
+    if (this.count === 0) {
+      if (this.hadAny) {
+        this.mesh.count = 0;
+        this.mesh.visible = false;
+        this.hadAny = false;
+      }
+      return;
+    }
+    this.hadAny = true;
     this.mesh.count = this.count;
-    // With no icons showing there is nothing to draw and nothing to upload.
-    this.mesh.visible = this.count > 0;
-    if (this.count > 0) uploadFirst(this.mesh.instanceMatrix, this.count, 16);
+    this.mesh.visible = true;
+    uploadFirst(this.mesh.instanceMatrix, this.count, 16);
   }
 }
 
@@ -415,6 +436,7 @@ class Crowd {
     const make = (geometry: THREE.BufferGeometry, material: THREE.Material): THREE.InstancedMesh => {
       const mesh = new THREE.InstancedMesh(geometry, material, capacity);
       mesh.frustumCulled = false;
+      mesh.matrixAutoUpdate = false;
       mesh.count = 0;
       mesh.visible = false;
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -599,6 +621,19 @@ export class GameRenderer {
   private productColors = new Map<BuildingKind, [THREE.Color, THREE.Color]>();
   visibleAnimals = 0;
   private lastRev = -1;
+  private herdRev = 0;
+  private cropState: GameState | null = null;
+  private cropRev = -1;
+  private cropPlanted = -1;
+  private cropHarvested = -1;
+  private lastCropTime = -1;
+  private nextCropAt = 0;
+  private lastRainCropSec = -1;
+  private landStatsDirty = true;
+  private cachedBought = 0;
+  private cachedLandLevel = 0;
+  private cachedLandPrice = 0;
+  private roofHeights = new Map<string, number>();
   private lastPaths = 0;
   private groundKey = 0;
   private groundDue = false;
@@ -718,14 +753,18 @@ export class GameRenderer {
       this.wild.apply(new THREE.MeshLambertMaterial({ color: FOREST_FLOOR })),
     );
     outer.position.set(MAP_W / 2, -0.03, MAP_H / 2);
+    outer.updateMatrix();
+    outer.matrixAutoUpdate = false;
     this.scene.add(outer);
 
     const { mesh, colors } = this.buildTerrain();
     this.terrain = mesh;
+    this.terrain.matrixAutoUpdate = false;
     this.terrainColors = colors;
     this.scene.add(this.terrain);
 
     this.grid = this.buildGrid();
+    this.grid.matrixAutoUpdate = false;
     this.grid.visible = false;
     this.scene.add(this.grid);
 
@@ -955,6 +994,7 @@ export class GameRenderer {
         shadow: key === 'field' || partOnly || key === LILY ? null : this.models.get(key),
         material: key.startsWith('tree_') || key === 'bush' ? this.swaying : CROP_KEYS.has(key) ? this.cropSway : this.material,
         spins: sails,
+        minChunkTris: 6000,
       });
       pool.setDetail(this.detail);
       this.pools.set(key, pool);
@@ -1140,6 +1180,7 @@ export class GameRenderer {
       this.grass = grassColors(state.seed);
       // A village was loaded: its land shows as it is, without a fade, under its own sky.
       this.wild.sync(state.owned, this.clock, false);
+      this.landStatsDirty = true;
       this.atmosphere.reset();
       this.lastState = state;
       this.lastRev = -1;
@@ -1150,6 +1191,7 @@ export class GameRenderer {
     const loading = this.lastRev === -1;
     this.lastRev = state.rev;
     let waterChanged = loading;
+    this.herdRev++;
 
     for (const [id, drawn] of this.drawn) {
       if (state.byId.has(id)) continue;
@@ -1350,6 +1392,25 @@ export class GameRenderer {
   }
 
   private syncCrops(state: GameState): void {
+    const rainSec = this.sky.rain > 0 ? Math.floor(state.time) : -1;
+    if (
+      state === this.cropState
+      && state.rev === this.cropRev
+      && state.stats.planted === this.cropPlanted
+      && state.stats.harvested === this.cropHarvested
+      && state.time >= this.lastCropTime
+      && state.time < this.nextCropAt
+      && (rainSec < 0 || rainSec === this.lastRainCropSec)
+    ) {
+      return;
+    }
+    this.cropState = state;
+    this.cropRev = state.rev;
+    this.cropPlanted = state.stats.planted;
+    this.cropHarvested = state.stats.harvested;
+    this.lastCropTime = state.time;
+    this.lastRainCropSec = rainSec;
+    let nextAt = Infinity;
     for (const field of this.fields) {
       const drawn = this.drawn.get(field.id);
       if (!drawn) continue;
@@ -1362,7 +1423,15 @@ export class GameRenderer {
         this.shadowsDirty = true;
       }
       drawn.cropSeen = true;
+      if (field.crop) {
+        const grow = CROPS[field.crop.kind].growTime;
+        const midAt = field.crop.plantedAt + grow * 0.3;
+        const ripeAt = field.crop.plantedAt + grow;
+        if (state.time < midAt && midAt < nextAt) nextAt = midAt;
+        else if (state.time < ripeAt && ripeAt < nextAt) nextAt = ripeAt;
+      }
     }
+    this.nextCropAt = nextAt;
   }
 
   /** Smoke from the chimneys of lived-in homes and the tavern. */
@@ -1579,6 +1648,15 @@ export class GameRenderer {
 
   // ---- Icons ---------------------------------------------------------------
 
+  private roofTop(key: string, fallback: number): number {
+    let top = this.roofHeights.get(key);
+    if (top === undefined) {
+      top = this.models.get(key).boundingBox?.max.y ?? fallback;
+      this.roofHeights.set(key, top);
+    }
+    return top;
+  }
+
   private updateIcons(state: GameState, time: number): void {
     for (const layer of this.icons.values()) layer.begin();
     // Icons keep a readable size on screen however far the camera is zoomed out.
@@ -1611,25 +1689,25 @@ export class GameRenderer {
       if (!worst) continue;
       const bob = Math.sin(time * 2.2 + home.id) * 0.06;
       // Taller homes carry the icon higher, clear of the roof.
-      const top = this.models.get(home.kind).boundingBox?.max.y ?? 1.9;
+      const top = this.roofTop(home.kind, 1.9);
       this.icons.get(worst)!.push(home.x + 1, top + 0.45 + bob, home.y + 1, size * 1.1, this.iconFacing);
     }
 
     // An order that can be filled right now: a board over the town hall.
     if (this.hall && anyOrderFillable(state)) {
       const def = BUILDINGS[this.hall.kind];
-      const top = this.models.get(this.hall.kind).boundingBox?.max.y ?? 2.5;
+      const top = this.roofTop(this.hall.kind, 2.5);
       const bob = Math.sin(time * 2.6) * 0.08;
       this.ordersIcon.push(this.hall.x + def.w / 2, top + 0.5 + bob, this.hall.y + def.h / 2, size * 1.15, this.iconFacing);
     }
     // A caravan waiting with its order: a camel over the stop.
     if (this.stop && caravanHere(state)) {
-      const top = this.models.get(this.stop.kind).boundingBox?.max.y ?? 1.8;
+      const top = this.roofTop(this.stop.kind, 1.8);
       const bob = Math.sin(time * 2.6 + 0.9) * 0.08;
       this.caravanIcon.push(this.stop.x + 1, top + 0.5 + bob, this.stop.y + 1, size * 1.15, this.iconFacing);
     }
     if (this.cart) {
-      const top = this.models.get(MERCHANT_WAGON).boundingBox?.max.y ?? 1.2;
+      const top = this.roofTop(MERCHANT_WAGON, 1.2);
       const bob = Math.sin(time * 2.6 + 1.7) * 0.08;
       this.merchantIcon.push(this.cart.x + WAGON_W / 2, top + 0.6 + bob, this.cart.y + WAGON_H / 2, size * 1.1, this.iconFacing);
     }
@@ -1638,8 +1716,14 @@ export class GameRenderer {
     // A signpost on every plot of wild land that can be bought right now. Laid
     // out again only when that changes: land bought, the map changed, or the
     // purse or level crossing what the next plot needs.
-    const buyable = state.level >= landLevel(state) && state.coins >= landPrice(state);
-    const signKey = buyable ? state.rev * 64 + plotsBought(state) : -1;
+    if (this.landStatsDirty) {
+      this.landStatsDirty = false;
+      this.cachedBought = plotsBought(state);
+      this.cachedLandLevel = landLevel(state);
+      this.cachedLandPrice = landPrice(state);
+    }
+    const buyable = state.level >= this.cachedLandLevel && state.coins >= this.cachedLandPrice;
+    const signKey = buyable ? state.rev * 64 + this.cachedBought : -1;
     if (signKey !== this.signKey) {
       this.signKey = signKey;
       this.placeSigns(state, buyable);
@@ -2219,7 +2303,7 @@ export class GameRenderer {
     }
     const walker = this.updatePartMotion();
     // Land just bought: the picture is redrawn once, then its darkness fades.
-    this.wild.sync(state.owned, time, true);
+    if (this.wild.sync(state.owned, time, true)) this.landStatsDirty = true;
     this.wild.update(time);
     this.puffSmoke(dt);
     this.particles.update(dt);
@@ -2227,7 +2311,7 @@ export class GameRenderer {
     this.ripples.update(dt);
     this.visibleWaterLife += this.fishShadows.update(state, time, true);
     this.visibleCitizens = this.crowd.update(state.citizens, this.trades, alpha, time, dt);
-    this.visibleAnimals = this.herd.update(this.pens, time, walker);
+    this.visibleAnimals = this.herd.update(this.pens, time, walker, this.herdRev);
     this.visibleCritters = this.critters.update(time, walker);
     this.updateIcons(state, time);
     this.updateOverlays(time);
@@ -2244,5 +2328,10 @@ export class GameRenderer {
 
   get triangles(): number {
     return this.renderer.info.render.triangles;
+  }
+
+  /** True while background visibility culling for trees and rocks is still running. */
+  get lightening(): boolean {
+    return this.models.lightening;
   }
 }
