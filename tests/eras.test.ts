@@ -46,35 +46,60 @@ function ready(): GameState {
 }
 
 describe('Town Hall building limits', () => {
-  it('allows a barn upgrade in place after reaching Village, and raises capacity for each good', () => {
+  it('grows a single barn with each hall and preserves the final tier through a save', () => {
     const state = ready();
-    state.goods.planks = 10;
+    state.goods.planks = 60;
     const barn = placeBuilding(state, 'barn', 20, 20)!;
-    expect(placementError(state, 'barn', 24, 20)).toBe('limit');
-    expect(upgradeError(state, barn)).toBe('era');
-    inEra(state, 1);
-    expect(placeBuilding(state, 'barn', 24, 20)).not.toBeNull();
-    const { storage, goodsCapacity } = state;
-    expect(upgradeBuilding(state, barn.id)).not.toBeNull();
-    expect(state.storage).toBe(storage + 300);
-    expect(state.goodsCapacity).toBe(goodsCapacity + 80);
-    expect(buildingCount(state, 'barn')).toBe(2);
-    expect(placeBuilding(state, 'barn', 28, 20)).toBeNull();
+    for (let era = 1; era < ERAS.length; era++) {
+      expect(placementError(state, 'barn', 24, 20)).toBe('limit');
+      expect(upgradeError(state, barn)).toBe('era');
+      inEra(state, era);
+      const { storage, goodsCapacity } = state;
+      expect(upgradeBuilding(state, barn.id)).not.toBeNull();
+      expect(state.storage).toBeGreaterThan(storage);
+      expect(state.goodsCapacity).toBeGreaterThan(goodsCapacity);
+      expect(buildingCount(state, 'barn')).toBe(1);
+    }
+    expect(upgradeError(state, barn)).toBe('top');
+    expect(placementError(state, 'barn', 28, 20)).toBe('limit');
+    const restored = deserialize(serialize(state, 1))!;
+    expect(restored.byId.get(barn.id)?.kind).toBe('barn_5');
+    expect(restored.goodsCapacity).toBe(state.goodsCapacity);
     removeBuilding(state, barn.id);
     expect(placementError(state, 'barn', 28, 20)).toBeNull();
   });
 
-  it('reserves places during construction and releases more only with the next hall', () => {
+  it('keeps every barn and its supplies when an older village exceeds the new limit', () => {
+    const state = newGame(SEED);
+    inEra(state, 2);
+    for (const dx of [-4, 4]) insertBuilding(state, 'barn_2', TOWNHALL_X + dx, TOWNHALL_Y);
+    refreshCapacity(state);
+    state.goods.wood = state.goods.stone = state.goodsCapacity;
+    const restored = deserialize(serialize(state, 1), true)!;
+    expect(buildingCount(restored, 'barn')).toBe(2);
+    expect(restored.goodsCapacity).toBe(state.goodsCapacity);
+    expect(restored.goods.wood).toBe(state.goodsCapacity);
+    expect(restored.goods.stone).toBe(state.goodsCapacity);
+    restored.level = 6;
+    restored.coins = 1000;
+    restored.goods.planks = 8;
+    expect(upgradeBuilding(restored, restored.buildings.find(b => b.kind === 'barn_2')!.id)).toBe(950);
+    expect(buildingCount(restored, 'barn')).toBe(2);
+    expect(restored.goodsCapacity).toBe(state.goodsCapacity + 140);
+  });
+
+  it('reserves places during construction and opens a second workshop at Town', () => {
     const state = ready();
     state.goods.wood = 50;
-    const site = placeBuilding(state, 'sawmill', 20, 20)!;
-    expect(site.construction?.kind).toBe('sawmill');
-    expect(placementError(state, 'sawmill', 24, 20)).toBe('limit');
-    run(state, 50);
-    expect(site.kind).toBe('sawmill');
-    expect(placementError(state, 'sawmill', 24, 20)).toBe('limit');
+    const site = placeBuilding(state, 'workshop', 20, 20)!;
+    expect(site.construction?.kind).toBe('workshop');
+    expect(placementError(state, 'workshop', 24, 20)).toBe('limit');
+    run(state, 61);
+    expect(site.kind).toBe('workshop');
     inEra(state, 1);
-    expect(placementError(state, 'sawmill', 24, 20)).toBeNull();
+    expect(placementError(state, 'workshop', 24, 20)).toBe('limit');
+    inEra(state, 2);
+    expect(placementError(state, 'workshop', 24, 20)).toBeNull();
   });
 
   it('counts homes of every size but keeps existing buildings and wild resources', () => {
@@ -216,10 +241,13 @@ describe('the eras', () => {
 
   it('open buildings and improvements only in their era', () => {
     const state = ready();
+    removeBuilding(state, state.buildings.find(b => b.kind === 'school')!.id);
     const school = BUILDINGS.school;
     expect(placementError(state, 'school', 40, 40)).toBe('era');
     inEra(state, school.era!);
     expect(placementError(state, 'school', 40, 40)).toBeNull();
+    placeBuilding(state, 'school', 40, 40);
+    expect(placementError(state, 'school', 45, 40)).toBe('limit');
     const cottage = placeBuilding(state, 'cottage', 50, 40)!;
     inEra(state, 0);
     expect(upgradeBuilding(state, cottage.id)).not.toBeNull();

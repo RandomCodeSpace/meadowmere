@@ -17,6 +17,9 @@ export const CHANGELOG: ChangeEntry[] = [
     id: '2026-12-21',
     date: '21 December',
     items: [
+      'Lighter labels and smaller phone menus leave more of your village in view.',
+      'Grow one barn through five stages. Improve your woodcutter, Stone Yard, Sawmill and Joinery in place. Existing buildings stay put.',
+      'Wood, stone and planks now show their own storage limits at the front of the Storehouse.',
       'Build shows how many you can place. At the limit, tap a card to see upgrades. Trees and ornaments are in Decor.',
       'Reach Village to improve barns, markets and workshops. A Big Barn adds space for 300 food and 80 more of each good.',
       'Families take turns going out, up to two at a time. A City welcomes up to 200 villagers.',

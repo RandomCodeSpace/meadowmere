@@ -67,6 +67,8 @@ export type BuildingKind =
   | 'fence' | 'stone_wall' | 'cart' | 'pumpkin_patch_decor' | 'well_bucket'
   | 'townhall_2' | 'townhall_3' | 'townhall_4' | 'townhall_5' | 'market_2' | 'tavern_2'
   | 'barrel_stack' | 'crate_stack' | 'lantern_post' | 'flower_arch'
+  | 'barn_3' | 'barn_4' | 'barn_5' | 'workshop_3'
+  | 'woodcutter_lodge_2' | 'woodcutter_lodge_3' | 'stonecutter_yard_2' | 'stonecutter_yard_3' | 'sawmill_2' | 'sawmill_3'
   | 'barn_2' | 'coop_2' | 'well_2' | 'bakery_2' | 'workshop_2'
   | 'bridge' | 'jetty'
   | 'rose_bush' | 'topiary' | 'bird_bath' | 'sundial' | 'picnic_blanket' | 'maypole' | 'pie_stall' | 'festival_tent'
@@ -144,6 +146,8 @@ export interface BuildingDef {
   w: number;
   h: number;
   cost: number;
+  /** An improvement that keeps an existing building's art, including its era styles. */
+  model?: BuildingKind;
   /** Player level needed to build it. */
   level: number;
   /** Build-menu tab, or null when the player cannot build it. */
@@ -228,6 +232,13 @@ export const TREE_WOOD = 4;
 export const ROCK_STONE = 3;
 export const OUTCROP_STONE = 8;
 
+const WOOD_BATCH: ProduceDef = { count: 0, name: 'Wood', one: 'Log', emoji: '🪵', seconds: 60, food: 0, good: 'wood', goods: 4, price: 3, xp: 2 };
+const STONE_BATCH: ProduceDef = { count: 0, name: 'Stone', one: 'Stone', emoji: '🪨', seconds: 90, food: 0, good: 'stone', goods: 3, price: 8, xp: 2 };
+const PLANK_BATCH: ProduceDef = {
+  count: 0, name: 'Planks', one: 'Plank', emoji: '🪚', seconds: 90, food: 0, good: 'planks', goods: 2, price: 10, xp: 5,
+  input: { good: 'wood', count: 4 },
+};
+
 export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   // The town hall is improved once for each settlement era (see ERAS): each
   // tier gives more work, comfort and storage, and is raised only once the
@@ -288,8 +299,23 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   },
   barn_2: {
     kind: 'barn_2', name: 'Big Barn', emoji: '🛖', w: 2, h: 2, cost: 750, level: 5, planks: 4,
-    category: null, xp: 40, jobs: 3, storage: 550, goodsStorage: 140, era: 1,
+    category: null, xp: 40, jobs: 3, storage: 550, goodsStorage: 140, era: 1, upgradeTo: 'barn_3',
     desc: 'A raised hay loft. Stores 550 food and 140 of each good, and gives work to 3 villagers.',
+  },
+  barn_3: {
+    kind: 'barn_3', name: 'Loft Barn', emoji: '🛖', model: 'barn_2', w: 2, h: 2, cost: 1700, level: 6, planks: 8, stone: 12,
+    category: null, xp: 70, jobs: 5, storage: 1100, goodsStorage: 280, era: 2, upgradeTo: 'barn_4',
+    desc: 'A second loft keeps grain dry and leaves more room for building supplies.',
+  },
+  barn_4: {
+    kind: 'barn_4', name: 'Granary', emoji: '🛖', model: 'barn_2', w: 2, h: 2, cost: 3500, level: 8, planks: 14, stone: 24,
+    category: null, xp: 110, jobs: 8, storage: 1750, goodsStorage: 450, era: 3, upgradeTo: 'barn_5',
+    desc: 'Stone-lined bins hold the harvest. Racks above keep timber and trade goods safe.',
+  },
+  barn_5: {
+    kind: 'barn_5', name: 'City Granary', emoji: '🛖', model: 'barn_2', w: 2, h: 2, cost: 6900, level: 10, planks: 24, stone: 40,
+    category: null, xp: 180, jobs: 12, storage: 2750, goodsStorage: 700, era: 4,
+    desc: 'Hoists bring full carts of provisions up to the top floor.',
   },
   windmill: {
     kind: 'windmill', name: 'Windmill', emoji: '🌬️', w: 2, h: 2, cost: 500, level: 4,
@@ -435,8 +461,13 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   },
   workshop_2: {
     kind: 'workshop_2', name: 'Joinery', emoji: '🔨', w: 2, h: 2, cost: 900, level: 6, planks: 6,
-    category: null, xp: 60, jobs: 7, era: 1,
+    category: null, xp: 60, jobs: 7, era: 1, upgradeTo: 'workshop_3',
     desc: 'A dormer loft over the benches. Work for 7 villagers.',
+  },
+  workshop_3: {
+    kind: 'workshop_3', name: 'Master Joinery', emoji: '🔨', model: 'workshop_2', w: 2, h: 2, cost: 2200, level: 8, planks: 12, stone: 8,
+    category: null, xp: 100, jobs: 14, era: 3,
+    desc: 'Master carpenters and their apprentices share a new floor of workbenches.',
   },
   bakery: {
     kind: 'bakery', name: 'Bakery', emoji: '🥖', w: 2, h: 2, cost: 480, level: 4, wood: 4, stone: 4, buildSeconds: 90,
@@ -668,23 +699,50 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   woodcutter_lodge: {
     kind: 'woodcutter_lodge', name: "Woodcutter's Lodge", emoji: '🪓', w: 2, h: 2, cost: 90, level: 3,
     category: 'crafts', xp: 8, jobs: 2,
-    produce: { count: 0, name: 'Wood', one: 'Log', emoji: '🪵', seconds: 60, food: 0, good: 'wood', goods: 4, price: 3, xp: 2 },
+    produce: WOOD_BATCH, upgradeTo: 'woodcutter_lodge_2',
     desc: 'Cuts logs from its own woodlot. You can also clear wild trees for wood. They grow back on open ground.',
+  },
+  woodcutter_lodge_2: {
+    kind: 'woodcutter_lodge_2', name: 'Timber Lodge', emoji: '🪓', model: 'woodcutter_lodge', w: 2, h: 2, cost: 390, level: 4, wood: 8, stone: 4,
+    category: null, xp: 25, jobs: 4, era: 1, produce: { ...WOOD_BATCH, goods: 8 }, upgradeTo: 'woodcutter_lodge_3',
+    desc: 'A second crew brings in twice as many logs.',
+  },
+  woodcutter_lodge_3: {
+    kind: 'woodcutter_lodge_3', name: 'Timber Guild', emoji: '🪓', model: 'woodcutter_lodge', w: 2, h: 2, cost: 1290, level: 8, planks: 8, stone: 12,
+    category: null, xp: 65, jobs: 8, era: 3, produce: { ...WOOD_BATCH, goods: 16 },
+    desc: 'Foresters and teamsters bring logs straight to the lodge.',
   },
   stonecutter_yard: {
     kind: 'stonecutter_yard', name: 'Stone Yard', emoji: '⛏️', w: 2, h: 2, cost: 100, level: 3,
     category: 'crafts', xp: 8, jobs: 2,
-    produce: { count: 0, name: 'Stone', one: 'Stone', emoji: '🪨', seconds: 90, food: 0, good: 'stone', goods: 3, price: 8, xp: 2 },
+    produce: STONE_BATCH, upgradeTo: 'stonecutter_yard_2',
     desc: 'Cuts building stone here in the valley. Clearing wild rocks gives stone too.',
+  },
+  stonecutter_yard_2: {
+    kind: 'stonecutter_yard_2', name: 'Masonry Yard', emoji: '⛏️', model: 'stonecutter_yard', w: 2, h: 2, cost: 400, level: 4, wood: 8, stone: 4,
+    category: null, xp: 25, jobs: 4, era: 1, produce: { ...STONE_BATCH, goods: 6 }, upgradeTo: 'stonecutter_yard_3',
+    desc: 'Another cutting bench doubles the supply of building stone.',
+  },
+  stonecutter_yard_3: {
+    kind: 'stonecutter_yard_3', name: 'Masons’ Guild', emoji: '⛏️', model: 'stonecutter_yard', w: 2, h: 2, cost: 1300, level: 8, planks: 8, stone: 12,
+    category: null, xp: 65, jobs: 8, era: 3, produce: { ...STONE_BATCH, goods: 12 },
+    desc: 'Master masons cut and dress stone for the whole settlement.',
   },
   sawmill: {
     kind: 'sawmill', name: 'Sawmill', emoji: '🪚', w: 2, h: 2, cost: 250, level: 3, wood: 4, stone: 2, buildSeconds: 45,
     category: 'crafts', xp: 25, jobs: 3,
-    produce: {
-      count: 0, name: 'Planks', one: 'Plank', emoji: '🪚', seconds: 90, food: 0, good: 'planks', goods: 2, price: 10, xp: 5,
-      input: { good: 'wood', count: 4 },
-    },
+    produce: PLANK_BATCH, upgradeTo: 'sawmill_2',
     desc: 'Saws 4 wood into 2 planks for the Clock Tower and building upgrades.',
+  },
+  sawmill_2: {
+    kind: 'sawmill_2', name: 'Twin Sawmill', emoji: '🪚', model: 'sawmill', w: 2, h: 2, cost: 750, level: 5, planks: 4, stone: 6,
+    category: null, xp: 40, jobs: 5, era: 1, produce: { ...PLANK_BATCH, goods: 3 }, upgradeTo: 'sawmill_3',
+    desc: 'A finer blade makes 3 planks from the same 4 logs.',
+  },
+  sawmill_3: {
+    kind: 'sawmill_3', name: 'Precision Sawmill', emoji: '🪚', model: 'sawmill', w: 2, h: 2, cost: 1950, level: 8, planks: 10, stone: 16,
+    category: null, xp: 80, jobs: 9, era: 3, produce: { ...PLANK_BATCH, goods: 4 },
+    desc: 'Precision guides turn 4 logs into 4 planks with less waste.',
   },
   construction_site: {
     kind: 'construction_site', name: 'Construction Site', emoji: '🚧', w: 2, h: 2, cost: 0, level: 99,
@@ -1167,22 +1225,23 @@ export const OUT_PER_HOME = 2;
 
 // One allowance per family, from Hamlet through City. The usual unlock rules still apply.
 type Allowance = readonly [number, number, number, number, number];
-const livestock: Allowance = [2, 3, 4, 5, 6];
-const workshop: Allowance = [1, 2, 3, 4, 5];
-const landmark: Allowance = [1, 1, 1, 1, 1];
+const single: Allowance = [1, 1, 1, 1, 1];
+const pair: Allowance = [1, 1, 2, 2, 2];
+const pens: Allowance = [1, 2, 2, 3, 3];
 export const BUILD_LIMITS: Partial<Record<BuildingKind, Allowance>> = {
-  cottage: [8, 14, 20, 24, 28],
-  field: [8, 12, 18, 24, 30],
-  well: [3, 4, 5, 6, 8],
+  cottage: [6, 10, 17, 20, 23],
+  field: [6, 9, 13, 16, 20],
+  well: [2, 3, 4, 4, 5],
   windmill: [1, 2, 2, 2, 2],
-  barn: workshop, barrel_stack: livestock, crate_stack: livestock,
-  coop: livestock, sheep_pen: livestock, cow_pen: livestock, beehive: livestock,
-  duck_house: livestock, fish_pond: livestock, berry_bush: [4, 6, 8, 10, 12],
-  bakery: workshop, workshop, basket_weaver: workshop, water_mill: workshop,
-  sawmill: workshop, woodcutter_lodge: workshop, stonecutter_yard: workshop,
-  forager_hut: workshop, quarry: workshop, mine: workshop, fishing_dock: workshop,
-  market: [2, 3, 4, 4, 5], tavern: workshop, school: workshop,
-  clock_tower: landmark, caravan_stop: landmark, jetty: livestock, boathouse: workshop,
+  barn: single, barrel_stack: pair, crate_stack: pair,
+  coop: pens, sheep_pen: pens, cow_pen: pens, beehive: pens, duck_house: pens, fish_pond: pens,
+  berry_bush: [2, 2, 3, 4, 4],
+  bakery: pair, workshop: pair, basket_weaver: single, water_mill: single,
+  sawmill: single, woodcutter_lodge: single, stonecutter_yard: single,
+  forager_hut: single, quarry: pair, mine: single, fishing_dock: pair,
+  market: [1, 2, 2, 3, 3], tavern: pair, school: pair,
+  // A footbridge can span a wide pond between two opposing jetties.
+  clock_tower: single, caravan_stop: single, jetty: [2, 2, 2, 2, 2], boathouse: single,
 };
 
 /** The era from which each outer region's land can be bought. */

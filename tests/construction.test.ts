@@ -3,11 +3,41 @@ import { BUILDINGS, MATERIALS, ROCK_STONE, TREE_REGROW_SECONDS, TREE_WOOD } from
 import { deserialize, serialize } from '../src/sim/save';
 import { fastForward, stepEconomy } from '../src/sim/sim';
 import {
-  buildingAt, collectProduce, emptyState, insertBuilding, markCanal, newGame, onWildLand, placeBuilding, placementError,
+  buildingAt, collectProduce, emptyState, goodsRoom, insertBuilding, markCanal, newGame, onWildLand, placeBuilding, placementError,
   produceReady, produceWaiting, removeBuilding, tileIndex, TOWNHALL_X, TOWNHALL_Y, upgradeBuilding,
 } from '../src/sim/state';
 
 describe('construction supplies', () => {
+  it('keeps wood, stone and planks independent while growing a single set of producers', () => {
+    const state = emptyState(1);
+    state.water.fill(0);
+    state.level = 10;
+    state.coins = 10000;
+    const lodge = insertBuilding(state, 'woodcutter_lodge', 2, 2);
+    const yard = insertBuilding(state, 'stonecutter_yard', 4, 2);
+    const mill = insertBuilding(state, 'sawmill', 6, 2);
+    state.goods.wheat = state.goodsCapacity;
+    state.goods.wood = state.goodsCapacity;
+    expect(goodsRoom(state, 'wood')).toBe(0);
+    expect(goodsRoom(state, 'stone')).toBe(state.goodsCapacity);
+    expect(goodsRoom(state, 'planks')).toBe(state.goodsCapacity);
+
+    for (const [era, logs, stone, planks] of [[1, 8, 6, 3], [3, 16, 12, 4]] as const) {
+      state.goods.wood = state.goods.stone = state.goods.planks = 40;
+      for (const b of [lodge, yard, mill]) expect(upgradeBuilding(state, b.id)).toBeNull();
+      state.era = era;
+      for (const b of [lodge, yard, mill]) expect(upgradeBuilding(state, b.id)).not.toBeNull();
+      state.time += 90;
+      expect(collectProduce(state, lodge.id)?.goods).toBe(logs);
+      expect(collectProduce(state, yard.id)?.goods).toBe(stone);
+      const before = state.goods.wood;
+      expect(collectProduce(state, mill.id)?.goods).toBe(planks);
+      expect(state.goods.wood).toBe(before - 4);
+      expect(placementError(state, 'sawmill', 10, 2)).toBe('limit');
+      expect(state.goods.wheat).toBe(state.goodsCapacity);
+    }
+  });
+
   it('returns the same wild tree after a save and time away, unless its ground was built on', () => {
     const state = newGame(1234);
     const [first, second] = state.buildings.filter(b => b.kind.startsWith('tree_') && !onWildLand(state, b));

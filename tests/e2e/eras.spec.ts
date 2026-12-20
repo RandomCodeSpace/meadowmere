@@ -150,6 +150,39 @@ async function ready(page: Page, era: number): Promise<void> {
   await expect.poll(() => page.evaluate(() => (window as GameWindow).meadowmere!.state.population)).toBeGreaterThanOrEqual(def.needs.population);
 }
 
+test('one barn grows to the City Granary on the same plot and keeps its art and storage after reload', async ({ page }) => {
+  const s = newGame(1234);
+  townHall(s)!.kind = 'townhall_5';
+  s.level = MAX_LEVEL;
+  s.xp = xpForLevel(MAX_LEVEL);
+  s.coins = 10000;
+  s.goods.planks = 50;
+  s.goods.stone = 100;
+  const id = put(s, 'barn', TOWNHALL_X + 4, TOWNHALL_Y);
+  await page.addInitScript(({ key, save }) => {
+    if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify(save));
+  }, { key: SAVE_KEY, save: serialize(s, Date.now()) });
+  await openGame(page);
+  await page.locator('#toolbar [data-tool="build"]').tap();
+  await page.locator('#tabs [data-category="storage"]').tap();
+  await page.locator('#cards [data-kind="barn"]').tap();
+  for (const tier of ['barn_2', 'barn_3', 'barn_4', 'barn_5']) {
+    await page.locator(`#panel [data-to="${tier}"]`).tap();
+  }
+  await expect(page.locator('#panel h2')).toHaveText('City Granary');
+  await page.evaluate(() => (window as GameWindow).meadowmere!.save());
+  await page.reload();
+  await waitForGame(page);
+  const restored = await page.evaluate(id => {
+    const g = (window as GameWindow).meadowmere!;
+    return { kind: g.state.byId.get(id)?.kind, capacity: g.state.goodsCapacity,
+      model: (g.renderer as unknown as EraRenderer).buildingModel(id) };
+  }, id);
+  expect(restored.kind).toBe('barn_5');
+  expect(restored.capacity).toBe(940);
+  expect(modelsFor('barn_2', 4)).toContain(restored.model);
+});
+
 test('only affordable upgrades appear and unmet town hall requirements stay visible', async ({ page }) => {
   const s = newGame(1234);
   townHall(s)!.kind = 'townhall_2';

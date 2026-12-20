@@ -286,6 +286,7 @@ export function upgradeGains(from: BuildingDef, to: BuildingDef): string {
 }
 
 type MaterialKind = typeof MATERIALS[number];
+const STORE_GOODS = [...MATERIALS.map(m => GOOD_INFO[m]), ...GOODS.filter(g => !MATERIALS.some(m => m === g.kind))];
 
 export interface MaterialNeed {
   good: MaterialKind;
@@ -1453,7 +1454,7 @@ export class Hud {
         const facts: string[] = [];
         if (def.jobs) facts.push(`🔨 Work for ${def.jobs}`);
         if (def.beauty) facts.push(`🌳 Comfort +${def.beauty} within ${def.beautyRadius} tiles`);
-        if (def.storage) facts.push(`🍞 +${def.storage} storage`);
+        if (def.storage) facts.push(`🍞 +${def.storage} food storage`);
         if (def.goodsStorage) facts.push(`📦 +${def.goodsStorage} per good`);
         body = `<div class="facts">${facts.map(f => `<span class="fact">${f}</span>`).join('')}</div>` + eraSection(state);
         if (def.upgradeTo) {
@@ -1467,7 +1468,7 @@ export class Hud {
         if (def.jobs) facts.push(`🔨 Work for ${def.jobs}`);
         if (def.waterRadius) facts.push(`💧 Water within ${def.waterRadius} tiles`);
         if (def.marketRadius) facts.push(`🛒 Shopping within ${def.marketRadius} tiles`);
-        if (def.storage) facts.push(`🍞 +${def.storage} storage`);
+        if (def.storage) facts.push(`🍞 +${def.storage} food storage`);
         if (def.goodsStorage) facts.push(`📦 +${def.goodsStorage} per good`);
         if (def.harvestBonus) facts.push(`🌾 +${Math.round(def.harvestBonus * 100)}% harvests`);
         if (def.beauty) facts.push(`🌳 Comfort +${def.beauty} within ${def.beautyRadius} tiles`);
@@ -1476,7 +1477,8 @@ export class Hud {
         if (def.pathBeauty) facts.push(`🛤️ +${def.pathBeauty} more beside a path`);
         if (def.doorstep) facts.push(`🚪 Comfort +${def.doorstep} for a home it touches`);
         if (def.penGoods) facts.push(`🐔 +${def.penGoods} goods a batch for pens within ${def.beautyRadius} tiles`);
-        body = `<p>${def.desc}</p>${facts.length ? `<div class="facts">${facts.map((f) => `<span class="fact">${f}</span>`).join('')}</div>` : ''}`;
+        body = isKind(b.kind, 'barn') ? '' : `<p>${def.desc}</p>`;
+        if (facts.length) body += `<div class="facts">${facts.map((f) => `<span class="fact">${f}</span>`).join('')}</div>`;
         if (def.upgradeTo) {
           const next = BUILDINGS[def.upgradeTo];
           actions = upgradeButton(state, b, `⬆️ ${next.name}`);
@@ -2078,10 +2080,12 @@ export class Hud {
 
   private storehouseHtml(state: GameState): string {
     const capacity = state.goodsCapacity;
-    const slots = GOODS.map(g => {
+    const slots = STORE_GOODS.map((g, i) => {
       const count = state.goods[g.kind];
+      const material = i < MATERIALS.length;
+      const label = material ? `${g.name}<br>${count}/${capacity}` : compact(count);
       return `<button data-act="inspect" data-good="${g.kind}" aria-label="${g.name} ${count} of ${capacity}" aria-pressed="${this.selectedGood === g.kind}"`
-        + ` class="slot${count === 0 ? ' empty' : count >= capacity ? ' full' : ''}">${g.emoji}<b>${compact(count)}</b></button>`;
+        + ` class="slot${material ? ' material' : ''}${count === 0 ? ' empty' : count >= capacity ? ' full' : ''}">${g.emoji}<b>${label}</b></button>`;
     }).join('');
     const g = this.selectedGood && GOOD_INFO[this.selectedGood];
     const n = g ? state.goods[g.kind] : 0;

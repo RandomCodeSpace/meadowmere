@@ -1345,6 +1345,7 @@ export class GameRenderer {
    * (see ERA_LOOKS and `modelsFor`).
    */
   private modelOf(kind: BuildingKind, x: number, y: number, seed: number, era: number): string {
+    kind = BUILDINGS[kind].model ?? kind;
     if (!ERA_LOOKS[kind]) return modelFor(kind, x, y, seed);
     for (const name of modelsFor(kind, era)) if (this.models.has(name)) return name;
     return kind;
