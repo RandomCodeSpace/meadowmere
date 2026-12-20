@@ -6,7 +6,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import parts from '../art/parts.json';
 import hudSource from '../src/ui/hud.ts?raw';
-import { allModelKeys, decodePack, isGzip, thumbnailKeys } from '../src/render/pack';
+import { allModelKeys, decodePack, eraModelKeys, isGzip, thumbnailKeys } from '../src/render/pack';
 import { FAR_MODELS } from '../src/sim/defs';
 import {
   THUMB_SIZE, bakeGlb, buildModelPack, buildThumbnail, decodePng, encodePng, packedThumbnails, readModel,
@@ -58,7 +58,7 @@ function srgb(linear: number): number {
   return x <= 0.0031308 ? x * 12.92 : 1.055 * x ** (1 / 2.4) - 0.055;
 }
 
-const keys = [...allModelKeys(), ...Object.keys(parts).filter((key) => !key.startsWith('mil_'))];
+const keys = [...allModelKeys(), ...Object.keys(parts).filter((key) => !key.startsWith('mil_')), ...eraModelKeys()];
 
 describe('model pack', () => {
   it('has a GLB for every model the game draws', () => {

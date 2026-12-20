@@ -72,20 +72,86 @@ def entrance(x, y, z, w, h, color=wood):
         ball(.034,(x+w*.22,y-.08,z+h*.39),gold)
 
 
-def window(x, y, z, w=.32, h=.32, side=False, shutters=None, flowers=False, reverse=False):
+ROOFS = {
+    "timber": ["#824528","#E6A754","#C27C39","#D28B46"],
+    "stone": ["#293F5B","#597B99","#456180","#698DA7"],
+    "brick": ["#822E32","#DD5934","#A93629","#F47745"],
+}
+WALLS = {"timber": "#FFD38A", "stone": "#A69F92", "brick": "#B34B36"}
+
+
+def wall(style, size, loc, original):
+    box(size,loc,WALLS.get(style,original))
+    if not style:
+        return
+    w,d,h = size
+    x,y,z = loc
+    # Broad horizontal siding, broken courses of hill stone, or running bond.
+    # Only the south and east elevations need the individual faces.
+    width,height,colors = {
+        "timber": (3,.14,("#F4BA69","#E9A15B")),
+        "stone": (.32,.174,("#C6C1AE","#B3B3A8","#D7CDB5","#BAB6A4")),
+        "brick": (.225,.106,("#DA6545","#CC5136","#B64734","#E47853")),
+    }[style]
+    for side,length in ((False,w),(True,d)):
+        verts,faces,indices = [],[],[]
+        rows = round(h/height)
+        for i in range(rows):
+            a = -length/2
+            j = 0
+            while a < length/2-.015:
+                step = width
+                if style == "stone":
+                    step += .057*((3*i+2*j)%5-2)
+                if style != "timber" and i%2 and j == 0:
+                    step *= .5
+                b = min(length/2,a+step)
+                if style != "timber" and (i+2*j)%3 == 0:
+                    a = b
+                    j += 1
+                    continue
+                lo = -h/2+h*i/rows+.007
+                hi = -h/2+h*(i+1)/rows-.007
+                k = len(verts)
+                for u,v in ((a+.007,lo),(b-.007,lo),(b-.007,hi),(a+.007,hi)):
+                    verts.append((w/2+.004,u,v) if side else (u,-d/2-.004,v))
+                faces.append((k,k+1,k+2,k+3))
+                indices.append((i*3+j*7+i*j)%len(colors))
+                a = b
+                j += 1
+        panel = c.mesh(verts,faces,loc=(x,y,z))
+        for col in colors:
+            panel.data.materials.append(c.mat(col))
+        for p,index in zip(panel.data.polygons,indices):
+            p.material_index = index
+
+
+def window(x, y, z, w=.32, h=.32, side=False, shutters=None, flowers=False, reverse=False, style=None):
     def pos(u, d, v):
         if reverse:
             d = -d
         return (x+d,y+u,z+v) if side else (x+u,y-d,z+v)
 
     def board(a, b, t, u, d, v, col):
-        box((t,a,b) if side else (a,t,b),pos(u,d,v),col)
+        if style and t < .04:
+            # The thin glazing bars and shutter straps sit flush against the face.
+            c.mesh([pos(u+i*a/2,d+t/2,v+j*b/2) for i,j in ((-1,-1),(1,-1),(1,1),(-1,1))],
+                   [(0,1,2,3)],col)
+        else:
+            box((t,a,b) if side else (a,t,b),pos(u,d,v),col)
 
     # Sunlit panes, deep casings and a pale projecting stone sill.
     board(w+.048,h+.044,.064,0,.018,0,"#53372A")
     board(w-.025,h-.025,.033,0,.054,0,"#FFC35B" if side else "#FFDE86")
-    board(.037,h-.024,.034,0,.075,0,"#935131")
-    board(w-.021,.041,.036,0,.079,.019,"#935131")
+    sash = style == "brick"
+    frame = "#FFF1CB" if sash else "#935131"
+    board(.037,h-.024,.034,0,.075,0,frame)
+    board(w-.021,.052 if sash else .041,.036,0,.079,.019,frame)
+    if sash:
+        board(w+.075,.058,.105,0,.045,h/2,frame)
+        shutters = None
+    elif style == "stone" and shutters:
+        shutters = "#425779"
     board(w+.127,.083,.182,0,.079,-h/2,"#FFEBBA")
     if shutters:
         for s in (-1,1):
@@ -151,10 +217,10 @@ def chimney(x,y,base,top):
     box((.17,.18,.025),(x,y,top),"soil_dark")
 
 
-def cottage():
+def cottage(style=None):
     box((1.56,1.445,.211),(0,0,.106),slate)
-    box((1.5,1.4,.69),(0,0,.5),"plaster")
-    c.gable_roof(1.5,1.4,.62,(0,0,.845),"plaster","y")
+    wall(style,(1.5,1.4,.69),(0,0,.5),"plaster")
+    c.gable_roof(1.5,1.4,.62,(0,0,.845),WALLS.get(style,"plaster"),"y")
     for x in (-.72,.72,-.045):
         box((.078,.08,.74),(x,-.69,.51),dark)
     for y in (0,.66):
@@ -173,16 +239,19 @@ def cottage():
     box((.655,.071,.078),(-.38,-.989,.745),"#FFDC98")
     for x in (-.641,-.119):
         beam((x,-.733,.53),(x,-.943,.737),.052,dark)
-    window(.335,-.7,.515,shutters="pine_light",flowers=True)
+    window(.335,-.7,.515,shutters="pine_light",flowers=True,style=style)
     for y in (-.335,.335):
-        window(.75,y,.486,side=True,shutters="pine_light",flowers=True)
+        window(.75,y,.486,side=True,shutters="pine_light",flowers=True,style=style)
     cyl(.135,.052,(0,-.723,1.07),dark,12,(90,0,0))
     cyl(.096,.025,(0,-.758,1.07),"#FFCF55",12,(90,0,0))
     for w,h in ((.196,.026),(.026,.196)):
         box((w,.032,h),(0,-.774,1.07),dark)
     for s in (-1,1):
         beam((s*.23,-.707,.85),(s*.49,-.707,1.063),.056,dark)
-    tiles(0,0,.79,.91,1.71,.731,5,7,["#A5352A","#F27C45","#CB4730","#E35C35"])
+    tiles(0,0,.79,.91,1.71,.731,5,7,ROOFS.get(style,["#A5352A","#F27C45","#CB4730","#E35C35"]))
+    if style:
+        for s in (-1,1):
+            beam((0,-.9,1.56),(s*.931,-.9,.811),.082,pale if style != "timber" else dark)
     chimney(.36,.39,1.11,1.675)
     for i in range(5):
         box((.297,.102,.169),(.32*i-.64,-.735,.104),"#EBD8B4" if i%2 else "#AB9980")
@@ -191,8 +260,8 @@ def cottage():
     for k in range(3):
         box((.088,.032,.044),(.306+.082*(k%2),.267,1.35+k*.096),"roof_orange")
         box((.032,.095,.044),(.478,.35+.08*(k%2),1.34+k*.096),"roof_red_dark")
-    for j in range(1,6):
-        cyl(.104,.039,(0,-.855+j*.285,1.582),"roof_red_dark",8,(90,0,0))
+    for j in range(1,6,2 if style else 1):
+        cyl(.104,.039,(0,-.855+j*.285,1.582),gold if style else "roof_red_dark",8,(90,0,0))
     barrel(.844,-.8)
     shrub(-.78,-.824,.164)
     shrub(.83,.8,.145)
@@ -210,7 +279,13 @@ def generate(name, build, size, budget, yard=None):
         c.finish_model(name,parts(),(size,size),budget,yard=yard)
 
 
-generate("cottage",cottage,2,2500)
+def era_models(name, build, size=2, styles=ROOFS, budget=2500):
+    generate(name,build,size,budget)
+    for style in styles:
+        generate(name+"_"+style,lambda: build(style),size,budget)
+
+
+era_models("cottage",cottage)
 
 blue = "roof_blue"
 navy = "#324E72"
@@ -319,15 +394,18 @@ def ring(n, inner, outer, z, h, colors, offset=0):
         c.mesh(verts,[(4,5,6,7),(0,1,5,4),(1,2,6,5),(2,3,7,6),(3,0,4,7)],colors[i%len(colors)])
 
 
-def well(upgraded=False):
+def well(upgraded=False,style=None):
     n = 9 if upgraded else 12
     ring(n,.26,.353,0,.09,[slate,stone,slate])
-    ring(n,.26,.35,.09,.116,[stone,slate,stone],.5)
+    ring(n,.26,.35,.09,.116,["brick","roof_red"] if style == "brick" else [stone,slate,stone],.5)
     ring(n,.253,.365,.206,.091,[pale,stone,pale])
     cyl(.264,.035,(0,0,.227),"water",12)
     for s in (-1,1):
         if upgraded:
-            box((.142,.247,.881),(s*.358,.067,.441),pale)
+            wall(style,(.142,.247,.881),(s*.358,.067,.441),pale)
+            if style:
+                for z in (.387,.684):
+                    box((.178,.272,.048),(s*.358,.067,z),pale)
             for z,h,col in ((.161,.322,slate),(.353,.063,stone),(.727,.047,stone),(.864,.105,slate)):
                 box((.193,.292,h),(s*.358,.067,z),col)
             beam((s*.358,-.015,.624),(s*.358,-.264,.939),.069,wood)
@@ -351,7 +429,7 @@ def well(upgraded=False):
     if upgraded:
         # Octagonal lantern roof, with overlapping courses of fired clay.
         cyl(.505,.085,(0,.025,.934),dark,8,(0,0,22.5))
-        for i,col in enumerate(("#D96737","roof_red","#D96737","roof_red_dark")):
+        for i,col in enumerate(ROOFS.get(style,("#D96737","roof_red","#D96737","roof_red_dark"))):
             r = .554-.105*i
             cone(r,r-.136,.117,(0,.025,1.028+i*.09),col,8,(0,0,22.5))
         cone(.119,.048,.153,(0,.025,1.418),"metal_dark",8)
@@ -378,23 +456,68 @@ def well(upgraded=False):
 
 
 generate("well",well,1,1200)
-generate("well_2",lambda: well(True),1,1200)
+era_models("well_2",lambda style=None: well(True,style),1,("stone","brick"),1200)
 
-def market():
+def arcade(x,y,z,r,depth,style):
+    # A shallow arch between the piers, with a projecting limestone key.
+    curve = [(x+r*math.cos(i*math.pi/8),z+.274*math.sin(i*math.pi/8)) for i in range(8,-1,-1)]
+    prism(curve+[(x+r,z+.365),(x-r,z+.365)],y,depth,WALLS[style])
+    prism([(x-.059,z+.227),(x+.059,z+.227),(x+.094,z+.377),(x-.094,z+.377)],y,depth+.04,pale)
+
+
+def market(style=None):
+    if style:
+        # A common roof spans both counters, just below the two pennants.
+        for x in (-.887,0,.887):
+            for y in (-.797,.672):
+                box((.122,.126,.977),(x,y,.489),WALLS[style] if style != "timber" else dark)
+                box((.162,.163,.141),(x,y,.071),pale)
+        if style == "timber":
+            for x in (-.887,.887):
+                beam((x,-.797,.647),(x*.657,-.797,.943),.083,wood)
+            box((1.97,.108,.111),(0,-.797,.931),dark)
+        else:
+            for x in (-.443,.443):
+                arcade(x,-.811,.611,.443,.128,style)
+            start = set(parts())
+            arcade(-.062,-.887,.611,.734,.128,style)
+            turn(set(parts())-start,math.pi/2)
+        c.gable_roof(1.926,1.684,.268,(0,-.061,.94),WALLS[style],"y")
+        for s in (-1,1):
+            for j in range(4):
+                box((.307,1.877,.053),(s*(.127+j*.257),-.061,1.219-j*.072),
+                    ROOFS[style][j],(0,s*12,0))
+            beam((0,-1.013,1.247),(s*1.043,-1.013,.954),.067,light)
+        box((.078,1.966,.058),(0,-.061,1.259),ROOFS[style][0])
+        box((.176,.047,.176),(0,-.94,1.062),gold,(0,45,0))
+        box((.089,.052,.275),(.868,.563,1.039),dark)
+        for i in range(6):
+            box((1.069,.028,.039),(.525,-.825+i*.306,1.142),ROOFS[style][0],(0,15.6,0))
+        for j in range(6):
+            x = -.869+j*.151
+            tint = "cloth_red" if j%2 else "cloth_white"
+            box((.151,.217,.04),(x,-.943,.909),tint,(18,0,0))
+            box((.151,.032,.097),(x,-1.041,.836),tint)
+            box((.029,.156,.113),(.951,-.634+j*.17,.876),"cloth_blue" if j%2 else "cloth_white")
+
     for x,y,cloth,goods in ((-.497,-.364,"cloth_red",("pumpkin","leaf_light","corn")),
                             (.466,.395,"cloth_blue",("carrot_leaf","flower_red","carrot"))):
         for s in (-1,1):
-            box((.062,.062,1.12),(x+s*.402,y+.163,.56),dark)
-            box((.062,.062,.938),(x+s*.402,y-.292,.469),wood)
+            if not style:
+                box((.062,.062,1.12),(x+s*.402,y+.163,.56),dark)
+                box((.062,.062,.938),(x+s*.402,y-.292,.469),wood)
             box((.078,.57,.277),(x+s*.35,y-.259,.14),dark)
         box((.879,.544,.064),(x,y-.265,.293),wood)
         box((.794,.046,.186),(x,y-.486,.176),light)
-        box((.921,.069,.066),(x,y+.161,1.074),light)
-        for s in (-1,1):
-            beam((x+s*.404,y+.162,.816),(x+s*.404,y-.21,.974),.047,light)
+        if not style:
+            box((.921,.069,.066),(x,y+.161,1.074),light)
+            for s in (-1,1):
+                beam((x+s*.404,y+.162,.816),(x+s*.404,y-.21,.974),.047,light)
         for j in range(7):
             c.mesh([(-.047,0,.089),(.047,0,.089),(.047,0,.267),(-.047,0,.267)],
                    [(0,1,2,3)],wood if j%2 else "#B9834D",(x+.099*(j-3),y-.517,0))
+            if style:
+                continue
             a = x+(j-3)*.134
             tint = cloth if j%2==0 else "cloth_white"
             box((.134,.636,.044),(a,y-.114,1.023),tint,(20,0,0))
@@ -413,12 +536,13 @@ def market():
             box((.139,.025,.102),(a,y-.553,.369),"plaster")
             c.mesh([(.036*math.cos(i*math.pi/3),0,.036*math.sin(i*math.pi/3)) for i in range(6)],
                    [tuple(range(6))],"roof_orange",(a,y-.569,.369))
-        for s in (-1,1):
-            ball(.055,(x+s*.402,y+.168,1.161),gold)
-        # A contrasting braid and tassels across the front valance.
-        box((.948,.031,.029),(x,y-.427,.909),gold)
-        for i in (-3,-1,1,3):
-            cone(.041,.017,.081,(x+i*.134,y-.414,.804),gold,5)
+        if not style:
+            for s in (-1,1):
+                ball(.055,(x+s*.402,y+.168,1.161),gold)
+            # A contrasting braid and tassels across the front valance.
+            box((.948,.031,.029),(x,y-.427,.909),gold)
+            for i in (-3,-1,1,3):
+                cone(.041,.017,.081,(x+i*.134,y-.414,.804),gold,5)
         cyl(.017,.296,(x+.402,y+.168,1.296),dark,5)
         with moving("flag_left" if x<0 else "flag_right", (x+.402,y+.168,1.37), UP):
             prism([(x+.41,1.303),(x+.618,1.37),(x+.41,1.447)],y+.168,.021,cloth)
@@ -439,7 +563,7 @@ def market():
         cone(.037,.073,.078,(x,y,.282),"roof_thatch",5)
 
 
-generate("market",market,2,2500)
+era_models("market",market)
 
 white = "cloth_white"
 
@@ -454,7 +578,8 @@ def bale(x,y,z):
         c.mesh(verts,[(i,i+8,i+9,i+1) for i in range(1,6)],"roof_thatch_dark")
 
 
-def barn(upgraded=False):
+def barn(upgraded=False,style=None):
+    roof,cap = ROOFS[style][:2] if style else (navy,blue)
     # Louvered hayloft vent and weather vane.
     box((.312,.317,.307),(0,.307,1.718),white)
     for z in (1.708,1.763,1.818):
@@ -476,16 +601,21 @@ def barn(upgraded=False):
             box((.043,.248,.193),(.346,(i-2)*.297,1.738),"glass")
         for s in (-1,1):
             box((.194,.038,.174),(s*.131,-.793,1.766),"window_dark")
-            box((.458,1.69,.073),(s*.194,0,2.024),blue,(0,s*27,0))
+            box((.458,1.69,.073),(s*.194,0,2.024),cap,(0,s*27,0))
             beam((0,-.85,2.122),(s*.403,-.85,1.916),.073,white)
             box((.046,1.684,.056),(s*.391,0,1.891),navy)
         c.gable_roof(.73,1.59,.19,(0,0,1.892),"roof_red","y")
-        cyl(.062,1.807,(0,0,2.133),navy,8,(90,0,0))
+        cyl(.062,1.807,(0,0,2.133),roof,8,(90,0,0))
         box((.136,.035,.136),(0,-.806,1.982),gold,(0,45,0))
-    red = "#B73E35"
+    red = WALLS.get(style,"#B73E35")
     prism([(-.693,0),(.693,0),(.693,.88),(.449,1.343),(0,1.597),
            (-.449,1.343),(-.693,.88)],0,1.396,red)
-    for j in range(13):
+    if style:
+        wall(style,(1.391,1.399,.883),(0,0,.442),red)
+        for s in (-1,1):
+            beam((s*.234,-.721,.837),(s*.492,-.721,1.321),.062,white)
+        box((.082,1.409,.081),(.692,0,.813),white)
+    for j in range(0 if style else 13):
         x = (j-6)*.104
         h = min(1.584-abs(x)*.58,2.147-abs(x)*1.908)
         box((.098,.033,h),(x,-.704,h/2),"#D24E3E" if j%3 else "#C84739")
@@ -495,9 +625,14 @@ def barn(upgraded=False):
         for a,b,h,k in ((0,.492,1.649,1.379),(.492,.805,1.379,.819)):
             angle = math.degrees(math.atan2(h-k,b-a))
             length = math.hypot(b-a,h-k)
-            box((length+.046,1.68,.091),(s*(a+b)/2,0,(h+k)/2),navy,(0,s*angle,0))
+            box((length+.046,1.68,.091),(s*(a+b)/2,0,(h+k)/2),cap if style else navy,(0,s*angle,0))
             beam((s*a,-.856,h),(s*b,-.856,k),.109,white)
-            if s>0:
+            if style and s>0:
+                for j in range(3):
+                    f = (j+.5)/3
+                    box((length/3+.039,1.701,.055),(a+(b-a)*f+.042,0,h+(k-h)*f+.053),
+                        ROOFS[style][j+1],(0,angle-6,0))
+            elif s>0:
                 for j in range(7):
                     box((length+.02,.035,.054),((a+b)/2+.031,(j-3)*.25,(h+k)/2+.042),
                         "#486283",(0,angle,0))
@@ -521,7 +656,7 @@ def barn(upgraded=False):
     box((.022,.038,.298),(0,-.808,1.122),dark)
     box((.076,1.388,.115),(.69,0,.058),white)
     for y in (-.352,.352):
-        window(.71,y,.506,.373,.292,True)
+        window(.71,y,.506,.373,.292,True,style=style)
     for x,h in ((-.492,1.379),(.492,1.379),(0,1.649)):
         cyl(.067,.079,(x,-.875,h),white,8,(90,0,0))
         cyl(.026,.028,(x,-.917,h),slate,8,(90,0,0))
@@ -544,17 +679,17 @@ def barn(upgraded=False):
         beam((x,-1.013,.013),(x,-.737,.803),.044,light)
     for i in range(5):
         box((.243,.038,.043),(.656,-.997+.052*i,.097+.15*i),wood)
-    for y in (() if upgraded else (-.561,-.075,.405)):
+    for y in (() if upgraded or style else (-.561,-.075,.405)):
         for x,z,a in ((.246,1.561,29),(.688,1.124,61)):
             box((.074,.449,.026),(x,y,z),"#5C7999",(0,a,0))
     if not upgraded:
-        cyl(.074,1.732,(0,0,1.657),"metal_dark",8,(90,0,0))
+        cyl(.074,1.732,(0,0,1.657),roof if style else "metal_dark",8,(90,0,0))
     else:
         box((.084,1.746,.094),(.806,0,.823),white)
         for y in (-.66,0,.66):
             box((.072,.081,.81),(.722,y,.443),white)
         for y in (-.58,-.29,0,.29,.58):
-            box((.46,.032,.039),(.213,y,2.065),navy,(0,27,0))
+            box((.46,.032,.039),(.213,y,2.065),roof,(0,27,0))
         for z in (0,.216):
             bale(.868,.361,z)
     for y in (-.453,-.046):
@@ -565,8 +700,8 @@ def barn(upgraded=False):
             box((.132-.027*(j%2),.026,.023),(.872,y-.194,z+.063+.045*j),"roof_thatch")
 
 
-generate("barn",barn,2,2500)
-generate("barn_2",lambda: barn(True),2,2500)
+era_models("barn",lambda style=None: barn(False,style))
+era_models("barn_2",lambda style=None: barn(True,style))
 
 HUB = (0,-.70,1.85)
 
@@ -689,13 +824,19 @@ def lamp(x,y,z):
     ball(.035,(x,y,z+.144),gold)
 
 
-def tavern():
+def tavern(style=None):
     box((1.31,1.23,.122),(0,0,.061),slate)
-    box((1.265,1.199,.537),(0,0,.387),"plaster_warm")
+    wall(style,(1.265,1.199,.537),(0,0,.387),"plaster_warm")
     box((1.568,1.406,.092),(0,0,.68),dark)
-    box((1.49,1.37,.507),(0,0,.976),"plaster")
-    c.gable_roof(1.49,1.37,.471,(0,0,1.229),"plaster","y")
-    tiles(0,0,1.166,.903,1.668,.574,4,7,["roof_orange","#DF8434","#C57630","#E09947"])
+    wall(style,(1.49,1.37,.507),(0,0,.976),"plaster")
+    c.gable_roof(1.49,1.37,.471,(0,0,1.229),WALLS.get(style,"plaster"),"y")
+    tiles(0,0,1.166,.903,1.668,.574,4,7,ROOFS.get(style,["roof_orange","#DF8434","#C57630","#E09947"]))
+    if style == "timber":
+        for s in (-1,1):
+            beam((s*.939,-.872,1.188),(-s*.159,-.872,1.887),.087,dark)
+            ball(.073,(s*.159,-.872,1.887),gold)
+            box((.226,.161,.072),(s*.719,-.787,1.172),light)
+        box((.526,.354,.071),(-.294,-.738,.69),"#248980",(13,0,0))
     chimney(.399,.322,1.356,1.854)
     for x in (-.601,.016,.601):
         box((.078,.077,.642),(x,-.596,.321),dark)
@@ -705,27 +846,27 @@ def tavern():
         beam((.623,y,.477),(.761,y,.653),.062,wood)
     entrance(-.294,-.607,.076,.411,.545)
     box((.496,.256,.082),(-.294,-.741,.041),pale)
-    window(.323,-.6,.417,.312,.26)
+    window(.323,-.6,.417,.312,.26,style=style)
     for s in (-1,1):
         box((.117,.029,.197),(.323+s*.076,-.643,.417),"#FFBD57")
     for x in (-.596,.59):
         box((.106,.109,.152),(x,-.593,.076),stone)
-    window(.632,.289,.37,.299,.28,True)
+    window(.632,.289,.37,.299,.28,True,style=style)
     for x in (-.712,-.236,.236,.712):
         box((.076,.072,.541),(x,-.679,.975),dark)
     for y in (-.225,.225,.656):
         box((.072,.076,.534),(.731,y,.974),dark)
     for i in (-1,0,1):
-        window(i*.47,-.685,.973,.287,.297,flowers=i!=0)
-        window(.745,i*.432,.966,.273,.308,True)
+        window(i*.47,-.685,.973,.287,.297,flowers=i!=0,style=style)
+        window(.745,i*.432,.966,.273,.308,True,style=style)
     box((1.504,.095,.079),(0,-.686,1.212),dark)
     box((.082,.088,.503),(0,-.69,1.455),dark)
     for s in (-1,1):
         beam((s*.195,-.692,1.212),(s*.413,-.692,1.444),.068,dark)
     for x in (-.473,.473):
         box((.069,.076,.194),(x,-.682,1.306),dark)
-    for j in range(-2,3):
-        cyl(.102,.056,(0,j*.309,1.793),"roof_red_dark",8,(90,0,0))
+    for j in range(-2,3,2 if style else 1):
+        cyl(.102,.056,(0,j*.309,1.793),gold if style else "roof_red_dark",8,(90,0,0))
     box((1.577,1.417,.043),(0,0,.681),light)
     bench(.304,-.821)
     barrel(.829,.41,.148)
@@ -756,7 +897,7 @@ def tavern():
         ball(.054,(s*.709,-.743,1.21),light)
 
 
-generate("tavern",tavern,2,2500)
+era_models("tavern",tavern)
 
 def fountain():
     # Use a single revolved profile for each bowl, including its water surface.
@@ -985,15 +1126,15 @@ generate("coop_2",lambda: coop(True),2,1500,(-.16,-.7,.7,-.03))
 generate("sheep_pen",lambda: paddock(False),3,1500,(-1.035,-1.035,1.035,.166))
 generate("cow_pen",lambda: paddock(True),3,1500,(-.89,-.89,.89,.034))
 
-def upgraded_home(grand):
+def upgraded_home(grand,style=None):
     # Keep the original off-centre entrance, green shutters and round attic light.
     z = 1.48 if grand else 1.327
-    trim = "#633C2D"
+    trim = "#FFE5B2" if style == "brick" else "#633C2D"
     box((1.57,1.412,.161),(0,0,.0805),slate)
-    box((1.5,1.354,.61),(0,0,.439),stone if grand else "plaster_warm")
+    wall(style,(1.5,1.354,.61),(0,0,.439),stone if grand else "plaster_warm")
     box((1.67,1.5,.096),(0,0,.743),trim)
-    box((1.6,1.44,z-.758),(0,0,(z+.758)/2),"plaster")
-    c.gable_roof(1.6,1.44,.657,(0,0,z),"plaster","y")
+    wall(style,(1.6,1.44,z-.758),(0,0,(z+.758)/2),"plaster")
+    c.gable_roof(1.6,1.44,.657,(0,0,z),WALLS.get(style,"plaster"),"y")
     for x in (-.75,0,.75):
         box((.081,.08,z-.726),(x,-.719,(z+.726)/2),trim)
         box((.092,.09,.641),(x*.926,-.673,.42),trim)
@@ -1001,15 +1142,15 @@ def upgraded_home(grand):
         box((.08,.083,z-.726),(.789,y,(z+.726)/2),trim)
         box((.086,.086,.644),(.735,y,.41),trim)
     for s in (-1,1):
-        window(.381*s,-.723,(z+.8)/2,.332,.345,shutters="pine_light",flowers=True)
-        window(.8,.327*s,(z+.8)/2,.326,.346,True,"pine_light",grand)
-        window(.75,.327*s,.423,.302,.301,True)
+        window(.381*s,-.723,(z+.8)/2,.332,.345,shutters="pine_light",flowers=True,style=style)
+        window(.8,.327*s,(z+.8)/2,.326,.346,True,"pine_light",grand,style=style)
+        window(.75,.327*s,.423,.302,.301,True,style=style)
         beam((s*.207,-.729,z),(s*.46,-.729,z+.238),.063,trim)
         if grand:
             for i in range(4):
                 box((.204 if i%2 else .139,.161 if i%2 else .22,.137),
                     (s*.683,-.612,.223+i*.141),pale if i%2 else stone)
-    window(.362,-.679,.432,.345,.315,shutters="pine_light")
+    window(.362,-.679,.432,.345,.315,shutters="pine_light",style=style)
     entrance(-.362,-.676,.092,.441,.577)
     box((.61,.352,.092),(-.362,-.849,.046),pale)
     box((1.63,.095,.079),(0,-.721,z),trim)
@@ -1018,15 +1159,18 @@ def upgraded_home(grand):
     cyl(.104,.031,(0,-.776,z+.231),"glass",8,(90,0,0))
     for w,h in ((.207,.028),(.028,.207)):
         box((w,.032,h),(0,-.791,z+.231),trim)
-    tiles(0,0,z-.038,.93,1.768,.747,5,8,["#AC352D","#ED7949","#DD5234","#BA392F"])
+    tiles(0,0,z-.038,.93,1.768,.747,5,8,ROOFS.get(style,["#AC352D","#ED7949","#DD5234","#BA392F"]))
+    if style:
+        for s in (-1,1):
+            beam((0,-.92,z+.759),(s*.947,-.92,z-.013),.08,trim)
     chimney(.247 if grand else .387,.44,z+.254,z+.879)
     if grand:
         # Cross-gabled dormer facing the camera's right.
         box((.49,.536,.411),(.51,-.088,z+.326),"plaster")
         c.gable_roof(.49,.536,.208,(.51,-.088,z+.53),"plaster")
-        window(.755,-.088,z+.397,.292,.271,True)
+        window(.755,-.088,z+.397,.292,.271,True,style=style)
         for s in (-1,1):
-            box((.589,.455,.067),(.557,-.088+s*.165,z+.645),"roof_red_dark",(-s*32,0,0))
+            box((.589,.455,.067),(.557,-.088+s*.165,z+.645),ROOFS[style][0] if style else "roof_red_dark",(-s*32,0,0))
             beam((.853,-.088,z+.76),(.853,-.088+s*.354,z+.534),.052,light)
             box((.062,.067,.624),(-.362+.294*s,-.949,.39),trim)
             box((.092,.093,.121),(-.362+.294*s,-.949,.135),pale)
@@ -1049,8 +1193,8 @@ def upgraded_home(grand):
             box((.226,.049,.116),(.301*i-.602,-.707,.078),pale if i%2 else stone)
 
 
-generate("cottage_2",lambda: upgraded_home(False),2,2500)
-generate("cottage_3",lambda: upgraded_home(True),2,2500)
+era_models("cottage_2",lambda style=None: upgraded_home(False,style))
+era_models("cottage_3",lambda style=None: upgraded_home(True,style))
 
 def park_bench():
     bench(0,0)
@@ -1352,21 +1496,21 @@ if c.requested(["chapel"]):
     c.finish_model("chapel",parts(),(2,3),3500)
 
 
-def bakery(upgraded=False):
+def bakery(upgraded=False,style=None):
     lift = .648 if upgraded else 0
     box((1.57,1.319,.152),(0,.214,.076),slate)
-    box((1.48,1.25,.929),(0,.214,.598),"plaster_warm")
-    c.gable_roof(1.48,1.25,.559,(0,.214,1.062+lift),"plaster","y")
-    tiles(0,.214,.942+lift,.909,1.541,.705,5,7,["roof_red","#CB5534","#D86A41","roof_red_dark"])
+    wall(style,(1.48,1.25,.929),(0,.214,.598),"plaster_warm")
+    c.gable_roof(1.48,1.25,.559,(0,.214,1.062+lift),WALLS.get(style,"plaster"),"y")
+    tiles(0,.214,.942+lift,.909,1.541,.705,5,5 if style == "brick" else 7,ROOFS.get(style,["roof_red","#CB5534","#D86A41","roof_red_dark"]))
     if upgraded:
-        box((1.48,1.25,lift),(0,.214,1.062+lift/2),"plaster")
+        wall(style,(1.48,1.25,lift),(0,.214,1.062+lift/2),"plaster")
         for z in (1.085,1.667):
             box((1.562,1.339,.081),(0,.214,z),dark)
         for x in (-.702,0,.702):
             box((.072,.083,.553),(x,-.421,1.371),wood)
         for x in (-.351,.351):
-            window(x,-.422,1.392,.339,.369,flowers=True)
-        window(.745,-.069,1.359,.398,.332,True,deep_teal)
+            window(x,-.422,1.392,.339,.369,flowers=True,style=style)
+        window(.745,-.069,1.359,.398,.332,True,deep_teal,style=style)
         for s in (-1,1):
             beam((s*.905,-.572,1.59),(0,-.572,2.291),.072,"plaster_warm")
         box((.085,.081,.568),(.73,-.403,1.37),dark)
@@ -1379,9 +1523,11 @@ def bakery(upgraded=False):
     box((.81,.082,.546),(.261,-.427,.562),dark)
     for i in range(3):
         box((.206,.036,.431),(.01+i*.249,-.482,.566),"#FFCE71")
+    if style == "brick":
+        box((.799,.038,.048),(.261,-.512,.575),"plaster")
     for i in range(7):
         x = .262+(i-3)*.163
-        tint = "roof_orange" if i%2==0 else white
+        tint = (deep_teal if style else "roof_orange") if i%2==0 else white
         box((.163,.482,.055),(x,-.649,1.001),tint,(18,0,0))
         prism([(x-.081,.823),(x-.048,.77),(x+.048,.77),(x+.081,.823),
                (x+.081,.904),(x-.081,.904)],-.877,.045,tint)
@@ -1419,9 +1565,9 @@ def bakery(upgraded=False):
         box((.031,.143,.061),(.799,.454+i%2*.145,1.431+.096*i+lift),"roof_orange")
     box((.292,.626,.246),(.877,.52,.143),stone)
     for r,x,col in ((.295,.832,"brick"),(.22,.906,"black"),(.132,.946,"roof_orange")):
-        cyl(r,.146,(x,.52,.3),col,12,(0,90,0))
+        cyl(r,.146,(x,.52,.3),col,8 if style == "brick" else 12,(0,90,0))
     box((.316,.664,.064),(.882,.52,.271),slate)
-    window(.741,-.102,.568,.363,.406,True,flowers=True)
+    window(.741,-.102,.568,.363,.406,True,flowers=True,style=style)
     barrel(-.767,-.803,.171)
     if not upgraded:
         # Flour sack with a gathered neck and a blue mill stripe.
@@ -1431,24 +1577,30 @@ def bakery(upgraded=False):
         cyl(.161,.071,(.926,-.61,.212),"cloth_blue",8)
 
 
-generate("bakery",bakery,2,2500)
-generate("bakery_2",lambda: bakery(True),2,2500)
+era_models("bakery",lambda style=None: bakery(False,style))
+era_models("bakery_2",lambda style=None: bakery(True,style),styles=("stone","brick"))
 
 
-def workshop(upgraded=False):
+def workshop(upgraded=False,style=None):
+    post = WALLS.get(style,dark)
     box((1.754,1.21,.129),(0,.289,.065),wood)
-    box((1.627,.088,1.021),(0,.821,.614),wood)
+    box((1.627,.088,1.021),(0,.821,.614),WALLS.get(style,wood))
     for x in (-.764,.764):
         for y in (-.267,.798):
-            box((.129,.131,1.044),(x,y,.55),dark)
+            box((.129,.131,1.044),(x,y,.55),post)
             box((.169,.171,.201),(x,y,.101),stone)
             beam((x,y,.768),(x*.574,y,1.046),.084,light)
         box((.127,1.239,.101),(x,.282,1.017),wood)
-    for i in range(7):
-        box((.069,.544,.11),(.768,.512,.195+i*.12),light if i%2 else wood)
+    if style:
+        wall(style,(.112,.544,.836),(.747,.512,.554),wood)
+        for x in (-.764,.764):
+            box((.166,.17,.093),(x,-.267,.948),pale)
+    else:
+        for i in range(7):
+            box((.069,.544,.11),(.768,.512,.195+i*.12),light if i%2 else wood)
     box((1.72,.141,.106),(0,-.277,1.049),dark)
-    c.gable_roof(1.651,1.204,.477,(0,.287,1.089),wood,"y")
-    tiles(0,.287,1.019,.961,1.497,.559,4,6,["pine","#417E67","#4A926E","#40745B"])
+    c.gable_roof(1.651,1.204,.477,(0,.287,1.089),WALLS.get(style,wood),"y")
+    tiles(0,.287,1.019,.961,1.497,.559,4,6,ROOFS.get(style,["pine","#417E67","#4A926E","#40745B"]))
     for s in (-1,1):
         beam((0,-.476,1.576),(s*.965,-.476,1.014),.068,light)
     # Crossed mallet and chisel.
@@ -1497,26 +1649,26 @@ def workshop(upgraded=False):
         box((.108,.224,.1),(.105,-.739,.612),light)
     if upgraded:
         # A broad cross-gable brings light into the timber loft.
-        box((.777,.877,.53),(.383,.281,1.451),wood)
-        c.gable_roof(.776,.877,.329,(.383,.281,1.716),light)
+        wall(style,(.777,.877,.53),(.383,.281,1.451),wood)
+        c.gable_roof(.776,.877,.329,(.383,.281,1.716),WALLS.get(style,light))
         for s in (-1,1):
-            box((.978,.668,.079),(.386,.281+s*.256,1.865),"#346D58",(-s*36,0,0))
+            box((.978,.668,.079),(.386,.281+s*.256,1.865),ROOFS[style][0] if style else "#346D58",(-s*36,0,0))
             beam((.887,.281,2.053),(.887,.281+s*.531,1.668),.069,light)
             for i in range(4):
                 box((.217,.656,.038),(.056+i*.227,.281+s*.278,1.923),
-                    ("pine","#4A926E")[i%2],(-s*36,0,0))
-            window(.778,.281+s*.202,1.524,.333,.334,True)
+                    ROOFS.get(style,("pine","#4A926E"))[i%2],(-s*36,0,0))
+            window(.778,.281+s*.202,1.524,.333,.334,True,style=style)
             box((.078,.068,.469),(.776,.281+s*.428,1.492),dark)
-        cyl(.058,1.069,(.374,.281,2.092),"pine",7,(0,90,0))
+        cyl(.058,1.069,(.374,.281,2.092),gold if style else "pine",7,(0,90,0))
         box((.169,1.049,.085),(.759,.281,1.321),light)
         cyl(.106,.062,(.785,.281,1.829),dark,9,(0,90,0))
         cyl(.073,.039,(.824,.281,1.829),gold,9,(0,90,0))
         # Saw-blade trade sign and projecting porch.
-        box((1.713,.497,.071),(0,-.599,1.085),"pine",(12,0,0))
+        box((1.713,.497,.071),(0,-.599,1.085),ROOFS[style][0] if style else "pine",(12,0,0))
         box((1.789,.089,.087),(0,-.848,1.038),light)
         for s in (-1,1):
             beam((s*.77,-.283,.683),(s*.77,-.791,1.011),.075,dark)
-            box((.109,.091,.938),(s*.794,-.81,.474),wood)
+            box((.109,.091,.938),(s*.794,-.81,.474),WALLS.get(style,wood))
             box((.165,.155,.167),(s*.794,-.81,.087),stone)
         beam((0,-.365,1.397),(0,-.819,1.397),.114,dark)
         with moving("saw", (0,-.864,1.434), FRONT):
@@ -1531,16 +1683,16 @@ def workshop(upgraded=False):
             cyl(.089,.043,(0,-.979,1.434),gold,8,(90,0,0))
 
 
-generate("workshop",workshop,2,2500)
-generate("workshop_2",lambda: workshop(True),2,2500)
+era_models("workshop",lambda style=None: workshop(False,style))
+era_models("workshop_2",lambda style=None: workshop(True,style))
 
 
-def school():
+def school(style=None):
     box((2.356,1.726,.198),(0,.441,.099),slate)
-    box((2.242,1.615,1.083),(0,.441,.729),"brick")
-    c.gable_roof(2.242,1.615,.612,(0,.441,1.27),"roof_red")
+    wall(style,(2.242,1.615,1.083),(0,.441,.729),"brick")
+    c.gable_roof(2.242,1.615,.612,(0,.441,1.27),WALLS.get(style,"roof_red"))
     start = set(parts())
-    tiles(0,0,1.18,.984,2.646,.732,5,9,[navy,"#496687","#44577A","#425B7D"])
+    tiles(0,0,1.18,.984,2.646,.732,5,9,ROOFS.get(style,[navy,"#496687","#44577A","#425B7D"]))
     for obj in set(parts())-start:
         obj.location.x,obj.location.y = obj.location.y,.441-obj.location.x
         obj.rotation_euler.z -= math.pi/2
@@ -1548,9 +1700,9 @@ def school():
         for t in (-1,1):
             box((.116,.117,1.123),(s*1.085,.441+t*.779,.724),"plaster")
         for x in (.528,.906):
-            window(s*x,-.368,.727,.299,.581)
+            window(s*x,-.368,.727,.299,.581,style=style)
             box((.336,.087,.079),(s*x,-.401,1.028),"plaster")
-        window(1.122,.441+s*.386,.731,.442,.576,True)
+        window(1.122,.441+s*.386,.731,.442,.576,True,style=style)
         box((.091,.491,.086),(1.143,.441+s*.386,1.021),"plaster")
         beam((1.168,.441+s*.904,1.214),(1.168,.441,1.868),.084,"plaster")
     box((.089,1.723,.096),(1.134,.441,1.229),"plaster")
@@ -1559,14 +1711,24 @@ def school():
     for i in (-1,0,1):
         box((.047,.196,.025),(1.218,.441,1.485+i*.068),light)
     # Projecting entrance and open school bell.
-    box((.796,.641,1.455),(0,-.512,.812),"roof_red")
+    wall(style,(.796,.641,1.455),(0,-.512,.812),"roof_red")
     for s in (-1,1):
         box((.094,.113,1.359),(s*.363,-.806,.853),"plaster")
         box((.091,.096,.538),(s*.242,-.701,1.811),"plaster")
         box((.091,.096,.538),(s*.242,-.309,1.811),"plaster")
     for w,h,z,col in ((.909,.105,1.556,white),(.747,.079,1.637,navy),(.78,.088,2.087,white)):
         box((w,w,h),(0,-.512,z),col)
-    cone(.631,.071,.379,(0,-.512,2.309),navy,4,(0,0,45))
+    if style == "stone":
+        for s in (-1,1):
+            for i in range(5):
+                box((.162,.155,.141),(s*.342,-.804,.311+i*.258),pale)
+        box((.923,.923,.091),(0,-.512,2.13),pale)
+    if style == "brick":
+        cyl(.433,.073,(0,-.512,2.158),gold,8)
+        cone(.439,.333,.174,(0,-.512,2.277),deep_teal,8)
+        cone(.333,.085,.144,(0,-.512,2.436),verdigris,8)
+    else:
+        cone(.631,.071,.379,(0,-.512,2.309),navy,4,(0,0,45))
     ball(.069,(0,-.512,2.521),gold)
     box((.117,.364,.062),(0,-.763,2.053),dark)
     bell(0,-.853,1.683)
@@ -1587,7 +1749,7 @@ def school():
     ball(.101,(-1.036,-.811,.101),"cloth_blue")
 
 
-generate("school",school,3,2500)
+era_models("school",school,3,("stone","brick"))
 
 
 def land_sign():
@@ -1857,23 +2019,148 @@ generate("townhall_2",lambda: grand_hall(False),3,2500)
 generate("townhall_3",lambda: grand_hall(True),3,2500)
 
 
-def market_hall():
+def civic_hall(city):
+    # The Grand Hall's openings stay in place behind the new facade.
+    trim = "#FFE7B6"
+    body = "#EBCC99" if city else "brick"
+    cloth = "cloth_red" if city else "#127276"
+    box((2.85,2.756,.128),(0,-.071,.064),slate)
+    box((2.588,1.758,.822),(0,.297,.532),stone)
+    if city:
+        box((2.516,1.757,1.025),(0,.297,1.4075),body)
+    else:
+        wall("brick",(2.516,1.757,1.025),(0,.297,1.4075),body)
+    box((2.653,1.832,.097),(0,.297,.932),pale)
+    for y in (.244,.897):
+        window(1.295,y,.532,.361,.417,True,style="brick")
+        window(1.263,y,1.427,.385,.759,True,style="brick")
+    for s in (-1,1):
+        x = s*.956
+        box((.777,.764,1.81),(x,-.542,1.015),body)
+        for w,h,z,col in ((.822,.184,.202,pale),(.842,.105,.929,trim),(.88,.111,1.901,pale)):
+            box((w,w,h),(x,-.542,z),col)
+        window(x,-.925,.562,.42,.428,style="brick")
+        if s>0:
+            window(1.347,-.542,.561,.388,.417,True,style="brick")
+            window(1.347,-.542,1.421,.394,.736,True,style="brick")
+        box((.477,.077,.058),(x,-.957,1.787),gold)
+        with moving("banner_left" if s<0 else "banner_right", (x,-.957,1.787), ACROSS):
+            prism([(x-.184,1.121),(x,1.015),(x+.184,1.121),(x+.184,1.804),(x-.184,1.804)],
+                  -.959,.053,cloth)
+            box((.205,.031,.205),(x,-1.001,1.432),gold,(0,45,0))
+            box((.371,.029,.052),(x,-.995,1.708),gold)
+    box((1.074,1.019,2.89),(0,-.49,1.563),body)
+    for y in (-.775,-.554,-.333):
+        box((.048,.157,.441),(.547,y,2.403),navy)
+        box((.029,.091,.346),(.578,y,2.403),"glass")
+    for w,z,h,col in ((1.17,1.24,.118,pale),(1.2,1.914,.084,trim),(1.212,2.963,.094,gold)):
+        box((w,w,h),(0,-.49,z),col)
+    civic_clock(.367 if city else .464,2.552 if city else 2.403,-1.021)
+    arch(0,-1.037,.282,.806,.953,pale,.089)
+    entrance(0,-1.101,.287,.686,.849)
+    for i in range(3):
+        box(((2.964 if city else 1.33)-.084*i,.54-.105*i,.094),(0,-1.262+.0525*i,.047+.094*i),trim)
+        box((.531,.116,.099),(0,-1.477+.105*i,.052+.094*i),cloth)
+    if city:
+        # A limestone colonnade, an open bell stage and a ribbed copper dome.
+        for x in (-1.306,-.61,.61,1.306):
+            cyl(.107,1.486,(x,-1.135,1.134),"plaster",8)
+            for z in (.349,1.84):
+                box((.273,.281,.147),(x,-1.135,z),pale)
+        box((2.958,2.721,.148),(0,0,1.967),trim)
+        box((2.891,2.672,.068),(0,0,2.074),gold)
+        cone(2.021,1.352,.092,(0,0,2.152),deep_teal,4,(0,0,45))
+        for x in (-1.217,1.217):
+            for y in (-1.123,1.123):
+                box((.22,.22,.117),(x,y,2.204),trim)
+                ball(.115,(x,y,2.343),gold)
+        for x in (-.475,.475):
+            for y in (-.924,-.056):
+                box((.131,.131,.491),(x,y,3.242),trim)
+        box((.681,.56,.065),(0,-1.021,3.032),navy)
+        box((.093,.557,.087),(0,-1.048,3.466),dark)
+        bell(0,-1.247,3.108)
+        cyl(.897,.094,(0,-.49,3.508),gold,12)
+        for r1,r2,z,h,col in ((.891,.829,3.691,.287,deep_teal),(.829,.637,3.972,.275,verdigris),
+                              (.637,.312,4.211,.205,"#58ABA1"),(.312,.103,4.361,.095,gold)):
+            cone(r1,r2,h,(0,-.49,z),col,12)
+        for i in range(12):
+            a = i*math.pi/6
+            rib = [(r*math.cos(a),-.49+r*math.sin(a),z)
+                   for r,z in ((.891,3.55),(.829,3.835),(.637,4.109),(.312,4.314))]
+            for p,q in zip(rib,rib[1:]):
+                beam(p,q,.028,gold)
+        peak = 4.397
+    else:
+        # Stepped gables and the weighing room's balance over the public counter.
+        c.gable_roof(2.65,1.901,.851,(0,.297,1.931),"brick")
+        for s in (-1,1):
+            box((2.884,1.473,.135),(0,.297+s*.537,2.346),navy,(-s*39,0,0))
+            for i in range(4):
+                box((2.946,.145,.063),(0,.297+s*(.133+i*.274),2.721-i*.219),blue,(-s*39,0,0))
+            x = s*.956
+            cone(.675,.061,.684,(x,-.542,2.298),"roof_red_dark",4,(0,0,45))
+            for i in range(3):
+                box((.823-.248*i,.133,.235),(x,-.947,2.058+i*.212),trim)
+            ball(.091,(x,-.947,2.631),gold)
+            for dx in (-.322,.322):
+                box((.097,.097,1.772),(x+dx,-.911,1.03),pale)
+            box((.754,.414,.29),(x,-1.141,.265),stone)
+            box((.784,.448,.074),(x,-1.141,.442),light)
+        for s in (-1,1):
+            beam((1.331,.297,2.789),(1.331,.297+s*.977,1.932),.088,trim)
+        cyl(.147,.053,(1.343,.297,2.189),gold,8,(0,90,0))
+        box((.201,.176,.412),(.956,-1.182,.681),dark)
+        box((.637,.057,.046),(.956,-1.244,.846),gold)
+        for x in (.729,1.183):
+            beam((x,-1.244,.854),(x,-1.244,.619),.019,gold)
+            cone(.046,.131,.082,(x,-1.244,.615),gold,8)
+        for x in (-1.115,-.857):
+            box((.211,.231,.204),(x,-1.154,.581),wood)
+            box((.052,.24,.216),(x,-1.154,.581),gold)
+        cone(.941,.449,.451,(0,-.49,3.222),"roof_red",4,(0,0,45))
+        box((.7,.7,.089),(0,-.49,3.472),gold)
+        cone(.551,.053,.538,(0,-.49,3.777),navy,4,(0,0,45))
+        peak = 4.045
+    with moving("banner", (0,-1.272,1.69), ACROSS):
+        box((.424,.066,.357),(0,-1.272,1.51),cloth)
+        box((.169,.037,.169),(0,-1.319,1.516),gold,(0,45,0))
+    box((.675,.346,.067),(0,-1.149,1.716),trim)
+    cyl(.029,.405,(0,-.49,peak+.18),dark,6)
+    with moving("flag", (0,-.49,peak+.26), UP):
+        prism([(0,peak+.145),(.637,peak+.16),(.476,peak+.266),(.666,peak+.364),(0,peak+.37)],
+              -.49,.028,cloth)
+    ball(.058,(0,-.49,peak+.389),gold)
+
+
+generate("townhall_4",lambda: civic_hall(False),3,2500)
+generate("townhall_5",lambda: civic_hall(True),3,2500)
+
+
+def market_hall(style=None):
     # Open timber hall, with trading counters on the south and east sides.
     box((1.823,1.812,.105),(0,.01,.053),stone)
     for x in (-.773,.773):
         for y in (-.637,.768):
-            box((.111,.114,1.101),(x,y,.633),wood)
+            box((.141 if style else .111,.144 if style else .114,1.101),(x,y,.633),WALLS.get(style,wood))
             box((.167,.169,.246),(x,y,.191),slate)
             box((.146,.155,.086),(x,y,1.097),light)
             beam((x,y,.887),(x*.61,y,1.161),.061,dark)
             beam((x,y,.887),(x,y*.601,1.161),.061,dark)
+    if style:
+        c.gable_roof(1.655,1.431,.548,(0,.069,1.142),WALLS[style],"y")
+        if style != "timber":
+            arcade(0,-.78,.801,.773,.199,style)
+            start = set(parts())
+            arcade(.066,-.878,.801,.704,.182,style)
+            turn(set(parts())-start,math.pi/2)
     for s in (-1,1):
         box((.126,1.62,.096),(s*.773,.063,1.151),dark)
         beam((s*.976,-.81,1.148),(0,-.81,1.829),.094,light)
         beam((s*.763,-.671,1.166),(0,-.671,1.676),.078,dark)
         box((1.841,.107,.078),(0,.065+s*.729,1.166),wood)
     box((.101,1.726,.122),(0,.063,1.71),dark)
-    tiles(0,.066,1.089,.966,1.672,.624,4,7,["pine","#3B815E","#499878","#377664"])
+    tiles(0,.066,1.089,.966,1.672,.624,4,7,ROOFS.get(style,["pine","#3B815E","#499878","#377664"]))
     for y in (-.735,.858):
         ball(.087,(0,y,1.843),gold)
     # A painted apple in the gable.
@@ -1886,7 +2173,7 @@ def market_hall():
         start = set(parts())
         tint = "cloth_blue" if side else "cloth_red"
         offset = .165 if side else 0
-        for i in range(8 if side else 9):
+        for i in range(0 if style in ("stone","brick") else 8 if side else 9):
             x = .194*(i-4)+(.328 if side else 0)
             col = tint if i%2==0 else white
             box((.194,.384,.043),(x,-.786,1.152),col,(22,0,0))
@@ -1913,17 +2200,17 @@ def market_hall():
         lamp(x,-.652,.835)
 
 
-generate("market_2",market_hall,2,2500)
+era_models("market_2",market_hall)
 
 
-def inn():
+def inn(style=None):
     # Taller half-timbered lodging over a stone taproom.
     box((1.591,1.245,.134),(0,.249,.067),slate)
-    box((1.532,1.177,.664),(0,.249,.45),stone)
+    wall(style,(1.532,1.177,.664),(0,.249,.45),stone)
     box((1.752,1.371,.095),(0,.241,.791),dark)
-    box((1.637,1.313,.834),(0,.241,1.233),"plaster_warm")
-    c.gable_roof(1.637,1.313,.583,(0,.241,1.65),"plaster","y")
-    tiles(0,.241,1.532,.978,1.567,.748,5,7,["roof_orange","#C46A34","#DB8D3F","#DF7F37"])
+    wall(style,(1.637,1.313,.834),(0,.241,1.233),"plaster_warm")
+    c.gable_roof(1.637,1.313,.583,(0,.241,1.65),WALLS.get(style,"plaster"),"y")
+    tiles(0,.241,1.532,.978,1.567,.748,5,7,ROOFS.get(style,["roof_orange","#C46A34","#DB8D3F","#DF7F37"]))
     chimney(.554,.512,1.731,2.494)
     for i in range(3):
         box((.071,.091,.057),(.647,.469+i%2*.083,2.098+.089*i),"roof_red_dark")
@@ -1933,21 +2220,21 @@ def inn():
             box((.081,.094,.873),(s*.803,y,1.207),dark)
         for x in (.301,.776):
             box((.087,.083,.892),(s*x,-.406,1.239),dark)
-        window(s*.539,-.419,1.247,.333,.397,flowers=True)
+        window(s*.539,-.419,1.247,.333,.397,flowers=True,style=style)
         beam((s*.746,-.426,1.623),(s*.135,-.426,2.118),.066,dark)
         beam((s*.284,-.431,1.632),(s*.556,-.431,1.82),.051,wood)
-        window(.822,.231+s*.32,1.242,.369,.444,True)
-        window(.769,.255+s*.293,.482,.348,.32,True)
+        window(.822,.231+s*.32,1.242,.369,.444,True,style=style)
+        window(.769,.255+s*.293,.482,.348,.32,True,style=style)
     box((1.669,.101,.1),(0,-.421,1.624),dark)
     box((.098,1.387,.099),(.808,.245,1.624),dark)
-    window(0,-.421,1.248,.349,.47,shutters="pine")
+    window(0,-.421,1.248,.349,.47,shutters="pine",style=style)
     cyl(.166,.063,(0,-.468,1.86),dark,10,(90,0,0))
     cyl(.116,.047,(0,-.508,1.86),gold,10,(90,0,0))
     for a in (0,90):
         box((.245,.026,.032),(0,-.537,1.86),wood,(0,a,0))
     entrance(-.349,-.345,.099,.467,.638,"roof_red_dark")
     box((.612,.346,.102),(-.347,-.509,.051),pale)
-    window(.277,-.343,.477,.438,.366)
+    window(.277,-.343,.477,.438,.366,style=style)
     lamp(-.014,-.482,.534)
     box((.521,.059,.069),(.769,-.409,.827),dark)
     with moving("sign", (.893,-.419,.79), ACROSS):
@@ -1970,7 +2257,7 @@ def inn():
     barrel(.929,.468,.136)
 
 
-generate("tavern_2",inn,2,2500)
+era_models("tavern_2",inn,styles=("stone","brick"))
 
 
 def barrel_stack():

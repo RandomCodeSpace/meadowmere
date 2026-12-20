@@ -879,20 +879,7 @@ export interface StandInPart {
  * A kind listed here shows its emoji, not a thumbnail, on its build card.
  * Remove its entry once art/models/<kind>.glb and art/thumbs/<kind>.png exist.
  */
-export const STAND_INS: Partial<Record<BuildingKind, readonly StandInPart[]>> = {
-  // The halls of the last two eras, until their own models land (see ERA_LOOKS and the era art list).
-  townhall_4: [
-    { model: 'townhall_3', z: -0.12, scale: 0.94 },
-    { model: 'lamp', x: -1.25, z: 1.25 },
-    { model: 'lamp', x: 1.25, z: 1.25 },
-  ],
-  townhall_5: [
-    { model: 'townhall_3', x: -0.2, z: -0.1, scale: 0.9 },
-    { model: 'clock_tower', x: 1.0, z: -0.95, scale: 0.62 },
-    { model: 'statue', x: 1.15, z: 1.15, scale: 0.7 },
-    { model: 'lamp', x: -1.25, z: 1.3 },
-  ],
-};
+export const STAND_INS: Partial<Record<BuildingKind, readonly StandInPart[]>> = {};
 
 /**
  * Boundaries drawn as runs that follow the row, and the corner piece of each.
