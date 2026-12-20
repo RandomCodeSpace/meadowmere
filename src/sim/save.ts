@@ -28,9 +28,9 @@ export const MAX_SAVE_VALUE = 1e12;
 
 /**
  * [id, kind, x, y, residents, happiness, crop kind or 0, planted-at time, batch start]
- * The batch start (pens only) was added later; older saves stop after the planted-at time.
+ * Sites use the batch slot for the start time, followed by the building being made.
  */
-type SavedBuilding = [number, BuildingKind, number, number, number, number, CropKind | 0, number, number?];
+type SavedBuilding = [number, BuildingKind, number, number, number, number, CropKind | 0, number, number?, BuildingKind?];
 
 /** An order: [id, coins, xp, [good, count], …]. */
 type SavedOrder = [number, number, number, ...[GoodKind, number][]];
@@ -44,6 +44,8 @@ type SavedCaravan = [number, number, SavedOrder | 0];
 /** Longest order board a save may hold, and most kinds of goods in one order. */
 const MAX_SAVED_SLOTS = 8;
 const MAX_ORDER_ITEMS = 3;
+
+const TREE_KINDS: readonly BuildingKind[] = ['tree_oak', 'tree_pine', 'tree_birch'];
 
 export interface SaveData {
   v: number;
@@ -62,6 +64,8 @@ export interface SaveData {
   stats: Omit<Stats, 'caravans'> & { caravans?: number };
   /** Ids below this grew wild (see `GameState.wildBelow`). Missing in older saves. */
   wb?: number;
+  /** Trees returning on cleared tiles: id, species index, tile, time felled. */
+  trees?: [number, number, number, number][];
   /**
    * Plots of land owned, each as [column, row] counted from the corner of the
    * 2×2 block of plots in the middle of the map, where the town hall stands.
@@ -188,6 +192,7 @@ export function serialize(state: GameState, now: number): SaveData {
     gp: paidAhead(state),
     stats: { ...state.stats },
     wb: state.wildBelow,
+    trees: state.regrowth.map((t) => [t.id, TREE_KINDS.indexOf(t.kind), tileIndex(t.x, t.y), t.cutAt]),
     land: ownedLand(state),
     mw: MAP_W,
     mh: MAP_H,
@@ -216,7 +221,7 @@ export function serialize(state: GameState, now: number): SaveData {
     b: state.buildings.map((b) => [
       b.id, b.kind, b.x, b.y, b.residents, Math.round(b.happiness),
       b.crop ? b.crop.kind : 0, b.crop ? b.crop.plantedAt : 0,
-      ...(BUILDINGS[b.kind].produce ? [b.batchStart] : []),
+      ...(b.construction ? [b.construction.startedAt, b.construction.kind] : BUILDINGS[b.kind].produce ? [b.batchStart] : []),
     ] as SavedBuilding),
   };
 }
@@ -386,7 +391,7 @@ export function deserialize(data: unknown, strict = false): GameState | null {
   let townhalls = 0;
   for (const entry of d.b) {
     if (!Array.isArray(entry) || entry.length < 8) return null;
-    if (strict && entry.length > 9) return null;
+    if (strict && entry.length > 9 && entry[1] !== 'construction_site') return null;
     const [id, kind, savedX, savedY, residents, happiness, cropKind, plantedAt] = entry as unknown[];
     if (!isInt(id) || id < 1 || id > MAX_SAFE_ID || state.byId.has(id + idShift)) return null;
     if (!isInt(savedX) || !isInt(savedY)) return null;
@@ -424,11 +429,18 @@ export function deserialize(data: unknown, strict = false): GameState | null {
       }
     }
     const batchStart = entry[8];
-    if (strict && entry.length > 8 && !def.produce) return null;
+    if (strict && entry.length > 8 && !def.produce && kind !== 'construction_site') return null;
     if (batchStart !== undefined && (!isFiniteNumber(batchStart) || batchStart < 0 || batchStart > MAX_SAVE_TIME)) return null;
 
     if (isKind(kind as BuildingKind, 'townhall')) townhalls++;
     const b = insertBuilding(state, kind as BuildingKind, x, y, id + idShift);
+    if (kind === 'construction_site') {
+      const target = entry[9];
+      if (entry.length !== 10 || typeof target !== 'string' || !BUILDINGS[target as BuildingKind]?.buildSeconds
+        || typeof batchStart !== 'number' || batchStart > timeVal) return null;
+      b.construction = { kind: target as BuildingKind, startedAt: batchStart };
+      state.sites.push(b);
+    }
     b.residents = residents;
     b.happiness = happiness;
     if (typeof cropKind === 'string' && cropKind in CROPS) b.crop = { kind: cropKind as CropKind, plantedAt };
@@ -467,6 +479,21 @@ export function deserialize(data: unknown, strict = false): GameState | null {
     }
   }
 
+  if (d.trees !== undefined) {
+    if (!Array.isArray(d.trees) || d.trees.length > MAP_W * MAP_H) return null;
+    const ids = new Set<number>();
+    const tiles = new Set<number>();
+    for (const tree of d.trees) {
+      if (!Array.isArray(tree) || tree.length !== 4) return null;
+      const [id, species, tile, cutAt] = tree;
+      if (!isInt(id) || id < 1 || id >= state.wildBelow || state.byId.has(id) || ids.has(id)
+        || !isInt(species) || !TREE_KINDS[species] || !isFiniteNumber(cutAt) || cutAt < 0 || cutAt > timeVal
+        || !isInt(tile) || tile < 0 || tile >= MAP_W * MAP_H || tiles.has(tile) || state.grid[tile] || state.water[tile]) return null;
+      ids.add(id);
+      tiles.add(tile);
+      state.regrowth.push({ id, kind: TREE_KINDS[species]!, x: tile % MAP_W, y: Math.floor(tile / MAP_W), cutAt });
+    }
+  }
   if (!readTrade(state, d, strict)) return null;
   if (!readWaterside(state, d.w, strict)) return null;
 

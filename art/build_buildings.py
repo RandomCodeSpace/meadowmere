@@ -3724,3 +3724,52 @@ for key,build in (("woodcutter_lodge",woodcutter_lodge),("sawmill",sawmill),
     size = 1 if key == "timber_store" else 2
     generate(key,lambda: build(False),size,2000)
     generate(key+"_far",lambda: build(True),size,600)
+
+
+def construction_site(frame):
+    # Pegged foundation, an open doorway and a mason's stack beside it.
+    box((1.88,1.84,.052),(0,0,.026),"#B79060")
+    for y in (-.57,.65):
+        for i in range(6):
+            if y < 0 and i in (2,3):
+                continue
+            box((.244,.16,.14),((i-2.5)*.25,y,.121),(pale,stone,stone)[i%3])
+    for x in (-.67,.67):
+        for i in range(4):
+            box((.16,.26,.14),(x,-.36+i*.265,.121),(stone,pale)[i%2])
+        for y in (-.57,.65):
+            h = 1.03 if frame else .24
+            box((.1,.1,h),(x,y,.19+h/2),wood)
+            box((.108,.108,.042),(x,y,.19+h-.065),dark)
+    for i in range(3):
+        box((.63,.13,.064),(-.44,-.774,.085+.066*i),(light,wood,light)[i])
+    for i in range(5):
+        box((.16,.17,.12),(.33+.17*(i%3)+.08*(i//3),-.804,.112+.122*(i//3)),(pale,slate,stone)[i%3])
+    if frame:
+        for y in (-.57,.65):
+            box((1.56,.13,.1),(0,y,1.23),dark)
+            for side in (-1,1):
+                beam((side*.78,y,1.18),(0,y,1.71),.095,light)
+                beam((side*.67,y,.75),(side*.26,y,1.21),.066,wood)
+        for x in (-.67,.67):
+            box((.105,1.46,.1),(x,.04,1.16),wood)
+        box((.091,1.56,.1),(0,.04,1.665),wood)
+        beam((.67,-.57,.23),(.67,.65,1.13),.077,light)
+        # A ladder leans against the side beam.
+        for y in (-.4,-.12):
+            beam((.947,y,.055),(.672,y,1.34),.042,dark)
+        for i in range(7):
+            box((.054,.278,.037),(.918-.036*i,-.26,.19+.166*i),light)
+    else:
+        for y in (-.57,.65):
+            box((1.34,.014,.014),(0,y,.34),"#FFF0B3")
+        for i in range(3):
+            sawlog(.018,.26+.174*(i%2),.14+.148*(i//2),.086,.87,True)
+        box((.08,.08,.7),(.86,-.62,.396),wood)
+        box((.36,.07,.24),(.807,-.645,.62),"#EF9536")
+        for x in (.71,.89):
+            box((.053,.012,.228),(x,-.684,.62),"#FFF5CE",(0,22,0))
+
+
+generate("construction_site",lambda: construction_site(False),2,900)
+generate("construction_frame",lambda: construction_site(True),2,1100)

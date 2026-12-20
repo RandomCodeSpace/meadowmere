@@ -199,6 +199,7 @@ describe('balance upgrade decision helper', () => {
 
     // When goods storage is tight and coins allow barn_2, barn_2 is eligible; when only townhall remains with ample coins, townhall_2 is chosen.
     state.coins = 4000;
+    state.goods.planks = BUILDINGS.barn_2.planks!;
     const barnPick = pickUpgradeCandidate(state, {
       weights: { ...defaultWeights, produce: 0, goodsStorage: 5 },
       reserve: 40,

@@ -6,7 +6,7 @@
 import * as THREE from 'three';
 import {
   BUILDINGS, CANAL_DIG_SECONDS, CITIZEN_BODIES, CITIZEN_CHILD_BODY, CITIZEN_CHILD_HEAD, CITIZEN_HEADS, CITIZEN_JOB_HEADS, MAP_H, MAP_W,
-  NEED_ORDER, NEED_INFO, NEED_WEIGHTS, TUNIC_COLORS, CROPS, ERAS, ERA_LOOKS, PATH_COLORS,
+  TREE_REGROW_SECONDS, NEED_ORDER, NEED_INFO, NEED_WEIGHTS, TUNIC_COLORS, CROPS, ERAS, ERA_LOOKS, PATH_COLORS,
   isKind, type BuildingKind, type CropKind, type GoodKind, type NeedKind, type Trade, PLOT_COUNT,
 } from '../sim/defs';
 import {
@@ -1408,6 +1408,13 @@ export class GameRenderer {
       this.drawn.delete(id);
     }
 
+    // Stumps and young trees leave the ground free for building.
+    this.pools.get('tree_stump')?.clear();
+    this.pools.get('sapling')?.clear();
+    for (const tree of state.regrowth) {
+      const key = state.time - tree.cutAt < TREE_REGROW_SECONDS / 2 ? 'tree_stump' : 'sapling';
+      this.pool(key).add(tree.id, tmpMatrix.makeTranslation(tree.x + 0.5, 0, tree.y + 0.5));
+    }
     this.fields.length = 0;
     this.homes.length = 0;
     this.pens.length = 0;
@@ -1439,7 +1446,8 @@ export class GameRenderer {
       // their neighbours. Trees and rocks are drawn with one of a few
       // look-alikes, chosen by their tile.
       const look = boundaryLook(state, b.kind, b.x, b.y);
-      const key = look ? look.main.model : this.modelOf(b.kind, b.x, b.y, state.seed, state.era);
+      const frame = b.construction && state.time - b.construction.startedAt >= BUILDINGS[b.construction.kind].buildSeconds! / 2;
+      const key = frame ? 'construction_frame' : look ? look.main.model : this.modelOf(b.kind, b.x, b.y, state.seed, state.era);
       const turns = look ? look.main.turns : GameRenderer.waterTurns(state, b.kind, b.x, b.y);
       const extraKey = look?.extra?.model ?? null;
       const extraTurns = look?.extra?.turns ?? 0;

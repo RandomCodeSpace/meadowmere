@@ -6,6 +6,7 @@ import {
   MAX_HARVEST_BONUS, MAX_LEVEL, ORDER_SLOTS, REFUND, START_COINS, START_FOOD, SURPLUS_PRICE, WATER_VERSION, isKind,
   LAND_LEVEL_CAP, LAND_LEVEL_FIRST, LAND_PLOTS_PER_LEVEL, LAND_PRICE_BASE, LAND_PRICE_GROWTH, LAND_PRICE_ROUND,
   LAND_PRICE_STEP, LAND_XP_SHARE, RING_PRICE_BASE, RING_PRICE_STEP,
+  MATERIALS, OUTCROP_STONE, ROCK_STONE, TREE_REGROW_SECONDS, TREE_WOOD,
   ORIGINAL_MAP_SIZE, VALLEY_MAP_SIZE, PLOT_COUNT, PLOT_SIZE, PLOTS_X, PLOTS_Y, RING, START_PLOT_X, START_PLOT_Y,
   type BuildingKind, type CropKind, type FishKind, type GoodKind, type NeedKind, type ProduceDef, type Region,
 } from './defs';
@@ -26,6 +27,7 @@ export interface Building {
   x: number;
   y: number;
   crop: Crop | null;
+  construction?: { kind: BuildingKind; startedAt: number };
   /** Pens only: game time (seconds) when the batch now being made was started. */
   batchStart: number;
   // The rest is only meaningful for homes.
@@ -241,9 +243,12 @@ export interface GameState {
   places: number[];
   /**
    * Everything with an id below this grew wild when the valley was made
-   * (trees, rocks). The player did not pay for it, so clearing it pays nothing.
+   * (trees, rocks). Clearing it can yield materials but never a coin refund.
    */
   wildBelow: number;
+  sites: Building[];
+  /** A felled wild tree keeps its original id, but the tile is free to build on. */
+  regrowth: { id: number; kind: BuildingKind; x: number; y: number; cutAt: number }[];
   /** 1 for every plot of land the player owns, by plot index (see `plotIndex`). */
   owned: Uint8Array;
   waterside: Waterside;
@@ -448,6 +453,10 @@ export function insertBuilding(state: GameState, kind: BuildingKind, x: number, 
   state.buildings.push(b);
   state.byId.set(b.id, b);
   occupy(state, b, b.id);
+  for (let i = state.regrowth.length - 1; i >= 0; i--) {
+    const tree = state.regrowth[i]!;
+    if (state.grid[tileIndex(tree.x, tree.y)] === b.id) state.regrowth.splice(i, 1);
+  }
   state.rev++;
   return b;
 }
@@ -465,7 +474,7 @@ export function emptyState(seed: number, waterVersion = 1): GameState {
     caravan: { nextAt: 0, leavesAt: 0, order: null },
     happiness: 50, quest: 0, goalsPaid: [],
     stats: { planted: 0, harvested: 0, built: 0, upgraded: 0, collected: 0, filled: 0, traded: 0, caravans: 0 },
-    events: [], coinFrac: 0, needsTimer: 0, places: [], wildBelow: 0,
+    events: [], coinFrac: 0, needsTimer: 0, places: [], wildBelow: 0, sites: [], regrowth: [],
     // A blank map owns all its land; `newGame` keeps only the middle.
     owned: new Uint8Array(PLOT_COUNT).fill(1),
     waterside: emptyWaterside(),
@@ -746,7 +755,7 @@ export function buyPlot(state: GameState, plot: number): number | null {
  * `connect`: a canal tile that does not touch water or another canal tile.
  */
 export type PlaceError =
-  | 'bounds' | 'wild' | 'water' | 'occupied' | 'shore' | 'region' | 'beside' | 'connect' | 'stone' | 'coins' | 'level' | 'era';
+  | 'bounds' | 'wild' | 'water' | 'occupied' | 'shore' | 'region' | 'beside' | 'connect' | 'wood' | 'stone' | 'planks' | 'coins' | 'level' | 'era';
 
 /** True when tile (x, y) is a dug/planned/filled canal tile. */
 export function isCanal(state: GameState, x: number, y: number): boolean {
@@ -806,6 +815,8 @@ export function isIrrigated(state: GameState, x: number, y: number): boolean {
 export function markCanal(state: GameState, x: number, y: number): boolean {
   if (placementError(state, 'canal', x, y)) return false;
   state.coins -= BUILDINGS.canal.cost;
+  const regrowing = state.regrowth.findIndex(t => t.x === x && t.y === y);
+  if (regrowing !== -1) state.regrowth.splice(regrowing, 1);
   state.canals.set(tileIndex(x, y), { phase: 'planned', progress: 0, worker: 0 });
   state.rev++;
   state.waterRev++;
@@ -954,7 +965,7 @@ export function placementError(state: GameState, kind: BuildingKind, x: number, 
     if (state.level < def.level) return 'level';
     if (state.era < (def.era ?? 0)) return 'era';
     if (state.coins < def.cost) return 'coins';
-    if (state.goods.stone < (def.stone ?? 0)) return 'stone';
+    for (const m of MATERIALS) if (state.goods[m] < (def[m] ?? 0)) return m;
   }
   return null;
 }
@@ -1007,7 +1018,13 @@ export function placeBuilding(state: GameState, kind: BuildingKind, x: number, y
   if (placementError(state, kind, x, y)) return null;
   const def = BUILDINGS[kind];
   state.coins -= def.cost;
-  state.goods.stone -= def.stone ?? 0;
+  for (const m of MATERIALS) state.goods[m] -= def[m] ?? 0;
+  if (def.buildSeconds) {
+    const site = insertBuilding(state, 'construction_site', x, y);
+    site.construction = { kind, startedAt: state.time };
+    state.sites.push(site);
+    return site;
+  }
   state.stats.built++;
   const b = insertBuilding(state, kind, x, y);
   refreshCapacity(state);
@@ -1015,10 +1032,42 @@ export function placeBuilding(state: GameState, kind: BuildingKind, x: number, y
   return b;
 }
 
+/** Only active projects and cleared tiles need a clock. Also runs during offline catch-up. */
+export function stepConstruction(state: GameState, previousTime: number): void {
+  for (let i = state.sites.length - 1; i >= 0; i--) {
+    const b = state.sites[i]!;
+    const { kind, startedAt } = b.construction!;
+    const def = BUILDINGS[kind];
+    const duration = def.buildSeconds!;
+    const age = state.time - startedAt;
+    if (age + 1e-8 < duration) {
+      if (age >= duration / 2 && previousTime - startedAt < duration / 2) state.rev++;
+      continue;
+    }
+    state.sites.splice(i, 1);
+    b.kind = kind;
+    delete b.construction;
+    b.batchStart = startedAt + duration;
+    state.stats.built++;
+    state.rev++;
+    addXp(state, def.xp);
+  }
+  for (let i = state.regrowth.length - 1; i >= 0; i--) {
+    const t = state.regrowth[i]!;
+    const age = state.time - t.cutAt;
+    if (age + 1e-8 < TREE_REGROW_SECONDS) {
+      if (age >= TREE_REGROW_SECONDS / 2 && previousTime - t.cutAt < TREE_REGROW_SECONDS / 2) state.rev++;
+      continue;
+    }
+    state.regrowth.splice(i, 1);
+    if (!state.grid[tileIndex(t.x, t.y)]) insertBuilding(state, t.kind, t.x, t.y, t.id);
+  }
+}
+
 /** Coins the player gets back for clearing a building: part of its cost, or nothing for what grew wild. */
 export function refundOf(state: GameState, b: Building): number {
   if (b.id < state.wildBelow) return 0;
-  return Math.floor(BUILDINGS[b.kind].cost * REFUND);
+  return Math.floor(BUILDINGS[b.construction?.kind ?? b.kind].cost * REFUND);
 }
 
 /** Removes a building and returns the coins refunded, or null if it cannot be removed. */
@@ -1035,6 +1084,15 @@ export function removeBuilding(state: GameState, id: number): number | null {
   if (b.residents > 0) {
     state.citizens = state.citizens.filter((c) => c.home !== id);
     state.population -= b.residents;
+  }
+  if (b.construction) state.sites.splice(state.sites.indexOf(b), 1);
+  if (b.id < state.wildBelow) {
+    if (b.kind === 'tree_oak' || b.kind === 'tree_pine' || b.kind === 'tree_birch') {
+      storeGoods(state, 'wood', TREE_WOOD);
+      state.regrowth.push({ id, kind: b.kind, x: b.x, y: b.y, cutAt: state.time });
+    } else if (b.kind === 'rock' || b.kind === 'outcrop') {
+      storeGoods(state, 'stone', b.kind === 'rock' ? ROCK_STONE : OUTCROP_STONE);
+    }
   }
   const refund = refundOf(state, b);
   state.coins += refund;
@@ -1061,7 +1119,7 @@ export function removeBuilding(state: GameState, id: number): number | null {
  * `era`: the improvement opens in a later era. `needs`: a town hall whose next
  * era the village is not ready for (villagers, happiness, buildings; see ERAS).
  */
-export type UpgradeError = 'top' | 'level' | 'era' | 'needs' | 'coins' | 'stone';
+export type UpgradeError = 'top' | 'level' | 'era' | 'needs' | 'coins' | 'wood' | 'stone' | 'planks';
 
 /** Coins it costs to improve a building of this kind, or null when it cannot be improved. */
 export function upgradePrice(kind: BuildingKind): number | null {
@@ -1077,7 +1135,7 @@ export function upgradeError(state: GameState, b: Building): UpgradeError | null
   if (state.era < (BUILDINGS[next].era ?? 0)) return 'era';
   if (isKind(next, 'townhall') && !eraNeedsMet(state, eraOfHall(next))) return 'needs';
   if (state.coins < upgradePrice(b.kind)!) return 'coins';
-  if (state.goods.stone < (BUILDINGS[next].stone ?? 0)) return 'stone';
+  for (const m of MATERIALS) if (state.goods[m] < (BUILDINGS[next][m] ?? 0)) return m;
   return null;
 }
 
@@ -1091,7 +1149,7 @@ export function upgradeBuilding(state: GameState, id: number): number | null {
   const price = upgradePrice(b.kind)!;
   const next = BUILDINGS[b.kind].upgradeTo!;
   state.coins -= price;
-  state.goods.stone -= BUILDINGS[next].stone ?? 0;
+  for (const m of MATERIALS) state.goods[m] -= BUILDINGS[next][m] ?? 0;
   b.kind = next;
   // The goal asks for a bigger home; a market or a hall improved does not count.
   if (BUILDINGS[next].housing) state.stats.upgraded++;

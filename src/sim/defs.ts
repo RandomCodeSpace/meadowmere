@@ -57,6 +57,7 @@ export const MAX_OFFLINE_SECONDS = 2 * 3600;
 
 export type BuildingKind =
   | 'townhall' | 'cottage' | 'cottage_2' | 'cottage_3' | 'field' | 'road' | 'well' | 'market' | 'barn'
+  | 'woodcutter_lodge' | 'stonecutter_yard' | 'sawmill' | 'construction_site'
   | 'windmill' | 'tavern' | 'fountain' | 'garden'
   | 'tree_oak' | 'tree_pine' | 'tree_birch' | 'tree_apple' | 'bush' | 'hedge' | 'flowerbed'
   | 'bench' | 'lamp' | 'statue' | 'scarecrow' | 'haystack' | 'rock'
@@ -193,11 +194,12 @@ export interface BuildingDef {
    */
   leisure?: 'swim' | 'boat';
   leisureRadius?: number;
-  /**
-   * Stone it costs, taken from the storehouse, on top of the coins: to build
-   * it, or (for a kind something improves into) to improve into it.
-   */
+  /** Paid from the storehouse when building or improving into this kind. */
+  wood?: number;
   stone?: number;
+  planks?: number;
+  /** Timed projects use the 2×2 construction site until finished. */
+  buildSeconds?: number;
   /**
    * Settlement era (index into ERAS) the village must have reached to build
    * it or, for a kind something improves into, to improve into it.
@@ -218,6 +220,12 @@ export interface BuildingDef {
   /** Extra units of goods every animal pen within `beautyRadius` gives per batch (the best one counts). */
   penGoods?: number;
 }
+
+export const MATERIALS = ['wood', 'stone', 'planks'] as const;
+export const TREE_REGROW_SECONDS = 10 * 60;
+export const TREE_WOOD = 4;
+export const ROCK_STONE = 3;
+export const OUTCROP_STONE = 8;
 
 export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   // The town hall is improved once for each settlement era (see ERAS): each
@@ -278,7 +286,7 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
     desc: 'Stores 250 more food and 60 more goods, and gives work to 2 villagers.',
   },
   barn_2: {
-    kind: 'barn_2', name: 'Big Barn', emoji: '🛖', w: 2, h: 2, cost: 750, level: 5,
+    kind: 'barn_2', name: 'Big Barn', emoji: '🛖', w: 2, h: 2, cost: 750, level: 5, planks: 4,
     category: null, xp: 40, jobs: 3, storage: 550, goodsStorage: 140,
     desc: 'A raised hay loft. Stores 550 more food and 140 more goods, and gives work to 3 villagers.',
   },
@@ -420,22 +428,22 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
     desc: 'The pride of the village square.',
   },
   workshop: {
-    kind: 'workshop', name: 'Workshop', emoji: '🔨', w: 2, h: 2, cost: 360, level: 3,
+    kind: 'workshop', name: 'Workshop', emoji: '🔨', w: 2, h: 2, cost: 360, level: 3, wood: 4, stone: 2, buildSeconds: 60,
     category: 'crafts', xp: 45, jobs: 4, upgradeTo: 'workshop_2',
     desc: 'Benches, tools and sawdust. Work for 4 villagers.',
   },
   workshop_2: {
-    kind: 'workshop_2', name: 'Joinery', emoji: '🔨', w: 2, h: 2, cost: 900, level: 6,
+    kind: 'workshop_2', name: 'Joinery', emoji: '🔨', w: 2, h: 2, cost: 900, level: 6, planks: 6,
     category: null, xp: 60, jobs: 7,
     desc: 'A dormer loft over the benches. Work for 7 villagers.',
   },
   bakery: {
-    kind: 'bakery', name: 'Bakery', emoji: '🥖', w: 2, h: 2, cost: 480, level: 4,
+    kind: 'bakery', name: 'Bakery', emoji: '🥖', w: 2, h: 2, cost: 480, level: 4, wood: 4, stone: 4, buildSeconds: 90,
     category: 'crafts', xp: 50, jobs: 6, upgradeTo: 'bakery_2',
     desc: 'Warm bread every morning. Work for 6 villagers.',
   },
   bakery_2: {
-    kind: 'bakery_2', name: 'Bakehouse', emoji: '🥖', w: 2, h: 2, cost: 1150, level: 7,
+    kind: 'bakery_2', name: 'Bakehouse', emoji: '🥖', w: 2, h: 2, cost: 1150, level: 7, planks: 4,
     category: null, xp: 70, jobs: 9, era: 2,
     desc: 'An upper floor and a second oven. Work for 9 villagers.',
   },
@@ -455,7 +463,7 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
     desc: 'A quiet place with a bell tower. Comfort for homes within 9 tiles.',
   },
   clock_tower: {
-    kind: 'clock_tower', name: 'Clock Tower', emoji: '🕰️', w: 2, h: 2, cost: 1000, level: 7,
+    kind: 'clock_tower', name: 'Clock Tower', emoji: '🕰️', w: 2, h: 2, cost: 1000, level: 7, planks: 6, stone: 8, buildSeconds: 180,
     category: 'services', xp: 140, beauty: 10, beautyRadius: 12, era: 2,
     desc: 'Seen from every corner of the valley. Comfort for homes within 12 tiles.',
   },
@@ -602,7 +610,7 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   quarry: {
     kind: 'quarry', name: 'Quarry', emoji: '⛏️', w: 2, h: 2, cost: 650, level: 5,
     category: 'wilds', xp: 50, jobs: 4, region: 'hills',
-    produce: { count: 0, name: 'Stone', one: 'Stone', emoji: '🪨', seconds: 240, food: 0, good: 'stone', goods: 4, price: 8, xp: 10 },
+    produce: { count: 0, name: 'Stone', one: 'Stone', emoji: '🪨', seconds: 120, food: 0, good: 'stone', goods: 6, price: 8, xp: 10 },
     desc: 'Cut stone from the hills. The Inn, the Grand Hall and the mine are built with it. Work for 4.',
   },
   mine: {
@@ -655,6 +663,31 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
     kind: 'canal', name: 'Canal', emoji: '⛏️', w: 1, h: 1, cost: 25, level: 3, era: 1,
     category: 'water', xp: 2, paint: true, flat: true,
     desc: 'Mark a route from water for villagers to dig. Fields within 2 tiles grow 35% faster.',
+  },
+  woodcutter_lodge: {
+    kind: 'woodcutter_lodge', name: "Woodcutter's Lodge", emoji: '🪓', w: 2, h: 2, cost: 90, level: 3,
+    category: 'crafts', xp: 8, jobs: 2,
+    produce: { count: 0, name: 'Wood', one: 'Log', emoji: '🪵', seconds: 60, food: 0, good: 'wood', goods: 4, price: 3, xp: 2 },
+    desc: 'Cuts logs from its own woodlot. You can also clear wild trees for wood. They grow back on open ground.',
+  },
+  stonecutter_yard: {
+    kind: 'stonecutter_yard', name: 'Stone Yard', emoji: '⛏️', w: 2, h: 2, cost: 100, level: 3,
+    category: 'crafts', xp: 8, jobs: 2,
+    produce: { count: 0, name: 'Stone', one: 'Stone', emoji: '🪨', seconds: 90, food: 0, good: 'stone', goods: 3, price: 8, xp: 2 },
+    desc: 'Cuts building stone here in the valley. Clearing wild rocks gives stone too.',
+  },
+  sawmill: {
+    kind: 'sawmill', name: 'Sawmill', emoji: '🪚', w: 2, h: 2, cost: 250, level: 3, wood: 4, stone: 2, buildSeconds: 45,
+    category: 'crafts', xp: 25, jobs: 3,
+    produce: {
+      count: 0, name: 'Planks', one: 'Plank', emoji: '🪚', seconds: 90, food: 0, good: 'planks', goods: 2, price: 10, xp: 5,
+      input: { good: 'wood', count: 4 },
+    },
+    desc: 'Saws 4 wood into 2 planks for the Clock Tower and building upgrades.',
+  },
+  construction_site: {
+    kind: 'construction_site', name: 'Construction Site', emoji: '🚧', w: 2, h: 2, cost: 0, level: 99,
+    category: null, xp: 0, desc: 'The builders are at work.',
   },
   outcrop: {
     kind: 'outcrop', name: 'Outcrop', emoji: '⛰️', w: 2, h: 2, cost: 10, level: 99,
@@ -746,7 +779,7 @@ export const CROP_ORDER: CropKind[] = ['wheat', 'carrot', 'potato', 'strawberry'
 /** Goods that pens of animals and the outer regions' workplaces make (see `ProduceDef.good`). */
 export type ProduceGood =
   | 'eggs' | 'wool' | 'milk' | 'berries' | 'mushrooms' | 'honey' | 'fish' | 'stone' | 'gems'
-  | 'duck_eggs' | 'baskets' | 'flour';
+  | 'duck_eggs' | 'baskets' | 'flour' | 'wood' | 'planks';
 /** Everything the storehouse holds: every crop and every animal product. */
 export type GoodKind = CropKind | ProduceGood;
 

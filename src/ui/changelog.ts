@@ -17,6 +17,7 @@ export const CHANGELOG: ChangeEntry[] = [
     id: '2026-12-20',
     date: '20 December',
     items: [
+      '🪵 Clear wild trees and rocks for supplies. Trees grow back on open ground. Cut planks at the sawmill and watch new buildings take shape.',
       '🏛️ Five eras from Hamlet to City, raised at the town hall; homes and shops change from timber to stone to brick.',
       '🎣 Water: fishing and a fish book, boats, a water mill, duck eggs, swimming and lantern nights.',
       '🗺️ A bigger world: hills, a river, a forest and a road around the valley, each with its own buildings.',
