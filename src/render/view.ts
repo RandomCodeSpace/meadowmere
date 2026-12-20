@@ -27,13 +27,22 @@ export function widestSpan(mapW: number, mapH: number, width: number, height: nu
  * Keeps a view on the map: the span between `minSpan` and the widest the
  * screen allows (and `maxSpan`), and the middle far enough from every edge
  * that no corner of the screen leaves the map. Changes `view` in place.
+ *
+ * `coverBottom` is how many pixels at the bottom of the screen a menu hides.
+ * The screen's two bottom corners are the ones furthest along +x and +z
+ * (across runs along (1, 0, -1), up along -(1, 0, 1)), so it is the
+ * uncovered part's bottom corners that must stay on the map: the view may go
+ * that much further along +x and +z, and ground at the map's lower edges can
+ * be brought up above the menu.
  */
 export function fitView(
   view: { x: number; z: number; span: number }, width: number, height: number,
-  mapW: number, mapH: number, minSpan: number, maxSpan: number,
+  mapW: number, mapH: number, minSpan: number, maxSpan: number, coverBottom = 0,
 ): void {
   view.span = Math.min(maxSpan, widestSpan(mapW, mapH, width, height), Math.max(minSpan, view.span));
   const reach = groundReach(view.span, width, height);
-  view.x = Math.min(mapW - reach, Math.max(reach, view.x));
-  view.z = Math.min(mapH - reach, Math.max(reach, view.z));
+  const hidden = (Math.min(Math.max(0, coverBottom), height) * view.span) / Math.min(width, height);
+  const further = (SQRT3 * hidden) / Math.SQRT2;
+  view.x = Math.min(mapW - reach + further, Math.max(reach, view.x));
+  view.z = Math.min(mapH - reach + further, Math.max(reach, view.z));
 }

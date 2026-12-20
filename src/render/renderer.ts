@@ -865,10 +865,25 @@ export class GameRenderer {
     this.applyView();
   }
 
+  /**
+   * Pixels at the bottom of the screen hidden by an open menu: the view may go
+   * that much further down the map, so its lower edges can be brought above it.
+   */
+  coverBottom = 0;
+
+  /** Where the view would be kept with `cover` pixels hidden at the bottom, written into `out`; the view itself stays. */
+  fittedView(cover: number, out: { x: number; z: number; span: number }): { x: number; z: number; span: number } {
+    out.x = this.view.x;
+    out.z = this.view.z;
+    out.span = this.view.span;
+    fitView(out, this.width, this.height, MAP_W, MAP_H, MIN_SPAN, MAX_SPAN, cover);
+    return out;
+  }
+
   /** Keeps the whole screen on the map (see view.ts) and updates the camera to match the view. */
   applyView(): void {
     const v = this.view;
-    fitView(v, this.width, this.height, MAP_W, MAP_H, MIN_SPAN, MAX_SPAN);
+    fitView(v, this.width, this.height, MAP_W, MAP_H, MIN_SPAN, MAX_SPAN, this.coverBottom);
     const short = Math.min(this.width, this.height);
     this.halfW = (v.span * this.width) / short / 2;
     this.halfH = (v.span * this.height) / short / 2;

@@ -450,6 +450,34 @@ describe('the camera', () => {
     }
   });
 
+  it('with a menu over the bottom, goes as much further down the map as it hides, and the rest of the screen stays on the map', () => {
+    for (const [w, h] of SCREENS) {
+      for (const cover of [0, 120, 205]) {
+        for (const span of [5, 14, 30]) {
+          const view = { x: MAP_W + 50, z: MAP_H + 50, span };
+          fitView(view, w, h, MAP_W, MAP_H, 5, 77, cover);
+          // The part of the screen above the menu: as tall as what is left, its
+          // middle higher up the screen by half the menu, which is back along -x and -z.
+          const short = Math.min(w, h);
+          const halfW = (view.span * w) / short / 2;
+          const halfH = (view.span * (h - cover)) / short / 2;
+          const up = (Math.sqrt(3) * ((cover / 2) * view.span) / short) / Math.SQRT2;
+          const reach = (halfW + Math.sqrt(3) * halfH) / Math.SQRT2;
+          expect(view.x - up + reach, `${w}×${h} cover ${cover} span ${span}`).toBeCloseTo(MAP_W, 6);
+          expect(view.z - up + reach).toBeCloseTo(MAP_H, 6);
+          // Further than with nothing open, by as much as the menu hides.
+          const open = { x: MAP_W + 50, z: MAP_H + 50, span };
+          fitView(open, w, h, MAP_W, MAP_H, 5, 77);
+          expect(view.x - open.x).toBeCloseTo(2 * up, 6);
+          // The top and left edges stay as they were.
+          const low = { x: -50, z: -50, span };
+          fitView(low, w, h, MAP_W, MAP_H, 5, 77, cover);
+          expect(low.x).toBeCloseTo(groundReach(low.span, w, h), 6);
+        }
+      }
+    }
+  });
+
   it('measures the screen on the ground as the camera sees it', () => {
     // At span s on a square screen, half the screen is s/2 across and s/2 up;
     // up the screen is √3 longer on the ground, and both run at 45° to x and z.

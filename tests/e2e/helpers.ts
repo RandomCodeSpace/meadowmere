@@ -7,7 +7,7 @@
 // (src/sim) and the page, and find free ground and its screen position at run time.
 
 import { expect, test as base, type Locator, type Page } from '@playwright/test';
-import { MAP_H, MAP_W, type BuildingKind, type CropKind } from '../../src/sim/defs';
+import { MAP_H, MAP_W, PLOT_SIZE, PLOTS_X, type BuildingKind, type CropKind } from '../../src/sim/defs';
 import { QUESTS } from '../../src/sim/quests';
 import { deserialize } from '../../src/sim/save';
 import type { GameState } from '../../src/sim/state';
@@ -142,28 +142,44 @@ export interface Placed {
  * them) land on the map itself, not under the interface.
  */
 export async function findRow(page: Page, pieces: Piece[]): Promise<Placed[]> {
-  const row = await page.evaluate(({ pieces, mapW, mapH }) => {
+  const row = await page.evaluate(({ pieces, mapW, mapH, plotSize, plotsX }) => {
     const game = (window as GameWindow).meadowmere!;
     const s = game.state;
     const canvas = document.getElementById('game')!;
     const stage = document.getElementById('stage')!;
-    // On a phone the menus open as a column at the right of the (landscape)
-    // stage: keep the row out of where they will be, not only where they are.
-    const menus = stage.clientHeight <= 540 ? 340 : 0;
+    const r = game.renderer as unknown as {
+      view: { x: number; z: number; span: number }; applyView(): void; screenToGround(x: number, y: number): { x: number; y: number };
+    };
+    // On a phone the menus open as a low sheet along the bottom of the
+    // (landscape) stage, above the tools, and the level and goal stand at the
+    // top left: keep the row out of where they will be, not only where they
+    // are. As a player would, the map is moved to show each row tried there.
+    const phone = stage.clientHeight <= 540;
+    const band = phone ? stage.clientHeight - 235 : stage.clientHeight;
+    if (phone) {
+      r.view.span = Math.max(r.view.span, 20);
+      r.applyView();
+    }
+    const hall = s.buildings.find((b) => b.kind.startsWith('townhall'))!;
+    let hallAt = { x: -999, y: -999 };
     const onMap = (gx: number, gy: number): { x: number; y: number } | null => {
-      if (game.renderer.groundToScreen(gx, gy).x > stage.clientWidth - menus) return null;
+      const at = game.renderer.groundToScreen(gx, gy);
+      if (phone) {
+        if (at.y > band - 8 || (at.x < stage.clientWidth * 0.5 && at.y < 180)) return null;
+        // Not behind the town hall, whose roof stands up over the ground beyond it.
+        if (Math.abs(at.x - hallAt.x) < 60 && at.y < hallAt.y + 10 && at.y > hallAt.y - 110) return null;
+      }
       const { x, y } = game.pagePoint(gx, gy);
       // Keep clear of the screen edges, and make sure nothing covers the spot.
       if (x < 24 || y < 24 || x > innerWidth - 24 || y > innerHeight - 24) return null;
       return document.elementFromPoint(x, y) === canvas ? { x, y } : null;
     };
-    const hall = s.buildings.find((b) => b.kind.startsWith('townhall'))!;
     const width = pieces.reduce((sum, p) => sum + p.w, 0);
     const height = Math.max(...pieces.map((p) => p.h));
-    for (let r = 1; r < 12; r++) {
-      for (let y = hall.y - r; y <= hall.y + r; y++) {
-        for (let x = hall.x - r; x <= hall.x + r; x++) {
-          if (Math.max(Math.abs(x - hall.x), Math.abs(y - hall.y)) !== r) continue;
+    for (let d = 1; d < 12; d++) {
+      for (let y = hall.y - d; y <= hall.y + d; y++) {
+        for (let x = hall.x - d; x <= hall.x + d; x++) {
+          if (Math.max(Math.abs(x - hall.x), Math.abs(y - hall.y)) !== d) continue;
           if (x < 0 || y < 0 || x + width > mapW || y + height > mapH) continue;
           let free = true;
           // One spare tile all round, so pieces never touch something already there.
@@ -172,9 +188,19 @@ export async function findRow(page: Page, pieces: Piece[]): Promise<Placed[]> {
               if (tx < 0 || ty < 0 || tx >= mapW || ty >= mapH) continue;
               const i = ty * mapW + tx;
               if (s.grid[i] || s.water[i]) free = false;
+              else if (ty >= y && ty < y + height && tx >= x && tx < x + width
+                && !s.owned[Math.floor(ty / plotSize) * plotsX + Math.floor(tx / plotSize)]) free = false;
             }
           }
           if (!free) continue;
+          if (phone) {
+            // Show the row's middle in the band above the menus, right of the goal.
+            const want = r.screenToGround(stage.clientWidth * 0.72, band * 0.62);
+            r.view.x += x + width / 2 - want.x;
+            r.view.z += y + height / 2 - want.y;
+            r.applyView();
+            hallAt = game.renderer.groundToScreen(hall.x + 1.5, hall.y + 1.5);
+          }
           const placed: { x: number; y: number; centre: { x: number; y: number } }[] = [];
           let px = x;
           for (const p of pieces) {
@@ -190,9 +216,40 @@ export async function findRow(page: Page, pieces: Piece[]): Promise<Placed[]> {
       }
     }
     return null;
-  }, { pieces, mapW: MAP_W, mapH: MAP_H });
+  }, { pieces, mapW: MAP_W, mapH: MAP_H, plotSize: PLOT_SIZE, plotsX: PLOTS_X });
   expect(row, `free ground for ${pieces.map((p) => `${p.w}×${p.h}`).join(' + ')} near the town hall`).not.toBeNull();
   return row!;
+}
+
+/**
+ * Moves the map to show a ground point where a finger can reach it with a menu
+ * open: the middle of the screen, or on a phone (menus along the bottom half)
+ * the band above them, by default right of the goal (`where` in fractions of the
+ * stage's width and of the band's height). Returns its page position.
+ */
+export async function showAt(
+  page: Page, at: { x: number; y: number }, span: number, where = { fx: 0.62, fy: 0.7 },
+): Promise<{ x: number; y: number }> {
+  // The game looks at the open menus a few times a second to let the view go further down the map.
+  await page.waitForTimeout(250);
+  return page.evaluate(({ at, span, where }) => {
+    const game = (window as GameWindow).meadowmere!;
+    const r = game.renderer as unknown as {
+      view: { x: number; z: number; span: number }; applyView(): void; screenToGround(x: number, y: number): { x: number; y: number };
+    };
+    const stage = document.getElementById('stage')!;
+    r.view.x = at.x;
+    r.view.z = at.y;
+    r.view.span = span;
+    r.applyView();
+    if (stage.clientHeight <= 540) {
+      const want = r.screenToGround(stage.clientWidth * where.fx, (stage.clientHeight - 235) * where.fy);
+      r.view.x += at.x - want.x;
+      r.view.z += at.y - want.y;
+      r.applyView();
+    }
+    return game.pagePoint(at.x, at.y);
+  }, { at, span, where });
 }
 
 /** Free ground for `count` pieces of `w`×`h` in a row along x. */

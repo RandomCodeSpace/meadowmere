@@ -8,7 +8,7 @@ import { BUILDINGS } from '../../src/sim/defs';
 import { serialize } from '../../src/sim/save';
 import { placementError, type GameState } from '../../src/sim/state';
 import { activeFish, fishingSpot, type Fish } from '../../src/sim/water';
-import { SAVE_KEY, openGame, pickBuilding, putToolAway, savedCopy, tapMap, test, type GameWindow } from './helpers';
+import { SAVE_KEY, openGame, pickBuilding, putToolAway, savedCopy, showAt, tapMap, test, type GameWindow } from './helpers';
 import { momentWith, waterside } from './waterside';
 
 test.use({ serviceWorkers: 'block' });
@@ -93,7 +93,8 @@ test('build a duck house on the bank from the Farm tab, and collect its eggs', a
   }
   expect(spot, 'somewhere on the bank for a duck house').not.toBeNull();
   await pickBuilding(page, 'duck_house', 'farm');
-  await tapMap(page, await lookAt(page, spot!.x + 0.5, spot!.y + 0.5));
+  // Shown above the build menu, which on a phone opens along the bottom.
+  await tapMap(page, await showAt(page, { x: spot!.x + 0.5, y: spot!.y + 0.5 }, 9));
   await expect.poll(() => page.evaluate(({ x, y }) =>
     (window as GameWindow).meadowmere!.state.buildings.some((b) => b.kind === 'duck_house' && b.x === x && b.y === y), spot!)).toBe(true);
   await putToolAway(page);

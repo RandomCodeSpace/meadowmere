@@ -168,7 +168,9 @@ class Game {
   private guide: Guide;
   private sheet = document.getElementById('sheet')!;
   /** The camera gliding to show a building the player picked (see `reveal`). */
-  private glide: { fromX: number; fromZ: number; toX: number; toZ: number; t: number } | null = null;
+  /** `cover`: the menus' new height at the bottom, taken once the view is back within it (see syncCover). */
+  private glide: { fromX: number; fromZ: number; toX: number; toZ: number; t: number; cover?: number } | null = null;
+  private fitted = { x: 0, z: 0, span: 0 };
   /** Where the menus are while a building is slid into place: letting go over them cancels. */
   private cancelRects: StageRect[] = [];
   private overMenu = false;
@@ -282,8 +284,9 @@ class Game {
     });
 
     this.applySettings(this.settings);
-    this.centreOnTown();
+    // Measured first: where the town goes depends on the screen's shape.
     this.resize();
+    this.centreOnTown();
     window.addEventListener('resize', () => this.resize());
     window.visualViewport?.addEventListener('resize', () => this.resize());
     // The phone turned, or rotation lock was switched: lay out again. The view
@@ -375,6 +378,14 @@ class Game {
     view.z = TOWNHALL_Y + 1.5;
     view.span = stage.width < stage.height ? 12 : 16;
     this.renderer.applyView();
+    // On a short screen the menus open along the bottom half: start with the hall above the middle.
+    if (stage.height <= 540) {
+      const mid = this.renderer.screenToGround(stage.width / 2, stage.height / 2);
+      const above = this.renderer.screenToGround(stage.width / 2, stage.height * 0.38);
+      view.x += mid.x - above.x;
+      view.z += mid.y - above.y;
+      this.renderer.applyView();
+    }
   }
 
   save(hide = false): void {
@@ -748,20 +759,51 @@ class Game {
   }
 
   /**
+   * Lets the view go as far down the map as the open menus hide (see fitView),
+   * so ground at the map's lower edges can be brought up above them. When a
+   * menu closes, the view glides back onto the map before the limit narrows.
+   */
+  private syncCover(): void {
+    let top = stage.height;
+    for (const el of this.menuEls) {
+      if (el.hidden) continue;
+      const r = stage.rect(el.getBoundingClientRect());
+      if (r.height) top = Math.min(top, r.top);
+    }
+    const cover = Math.max(0, Math.round(stage.height - top));
+    const r = this.renderer;
+    if (cover > r.coverBottom) {
+      r.coverBottom = cover;
+      // A menu opened again while the view was gliding back: it may stay where it is.
+      if (this.glide?.cover !== undefined) this.glide = null;
+      return;
+    }
+    if (cover === r.coverBottom || this.glide) return;
+    const to = r.fittedView(cover, this.fitted);
+    if (Math.abs(to.x - r.view.x) < 1e-6 && Math.abs(to.z - r.view.z) < 1e-6) {
+      r.coverBottom = cover;
+      return;
+    }
+    this.glide = { fromX: r.view.x, fromZ: r.view.z, toX: to.x, toZ: to.z, t: 0, cover };
+  }
+
+  private menuEls = [document.getElementById('palette')!, document.getElementById('panel')!];
+
+  /**
    * Glides the map so a building the player picked is not hidden behind its
-   * own panel: above it on a big screen, beside it on a phone (menus at the right).
+   * own panel, which opens along the bottom: above the panel, under the goal,
+   * or on a short screen (a phone sideways) beside the goal where that leaves more room.
    */
   private reveal(b: Building): void {
     const panel = stage.rect(document.getElementById('panel')!.getBoundingClientRect());
     if (!panel.height) return;
+    this.syncCover();
     const w = this.canvas.clientWidth;
-    const h = this.canvas.clientHeight;
-    const quest = stage.rect(document.getElementById('quest')!.getBoundingClientRect());
-    const top = Math.max(quest.bottom, 60) + 12;
-    const beside = panel.left > w * 0.4;
-    const free = beside
-      ? { l: 12, t: top, r: panel.left - 12, b: h - 12 }
-      : { l: 12, t: top, r: w - 12, b: panel.top - 12 };
+    const progress = stage.rect(document.getElementById('progress')!.getBoundingClientRect());
+    const top = stage.rect(document.getElementById('top')!.getBoundingClientRect());
+    let free = { l: 12, t: Math.max(progress.bottom, 60) + 12, r: w - 12, b: panel.top - 12 };
+    const beside = { l: progress.right + 12, t: top.bottom + 24, r: w - 12, b: panel.top - 12 };
+    if (beside.r - beside.l >= 160 && beside.b - beside.t > free.b - free.t) free = beside;
     if (free.r - free.l < 60 || free.b - free.t < 60) return;
     const c = centreOf(b);
     const s = this.renderer.groundToScreen(c.x, c.y, BUILDINGS[b.kind].flat ? 0 : 0.6);
@@ -1475,7 +1517,10 @@ class Game {
       view.x = glide.fromX + (glide.toX - glide.fromX) * e;
       view.z = glide.fromZ + (glide.toZ - glide.fromZ) * e;
       this.renderer.applyView();
-      if (glide.t >= 1) this.glide = null;
+      if (glide.t >= 1) {
+        if (glide.cover !== undefined) this.renderer.coverBottom = glide.cover;
+        this.glide = null;
+      }
     }
     this.clock += dt;
     this.renderer.render(this.state, this.accumulator / TICK, this.clock, dt);
@@ -1485,6 +1530,7 @@ class Game {
     if (now - this.lastHud > 120) {
       this.lastHud = now;
       this.hud.update(this.state);
+      this.syncCover();
       if (this.bubble) this.refreshBubble();
       this.guide.update(this.state, this.guideContext());
       this.showSuggestion();

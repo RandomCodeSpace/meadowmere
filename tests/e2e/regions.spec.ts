@@ -5,7 +5,7 @@
 import { expect, type Page } from '@playwright/test';
 import { BUILDINGS, MAP_H, MAP_W, PLOT_SIZE, PLOTS_X, type BuildingKind } from '../../src/sim/defs';
 import { ringPriceFor, plotIndex, plotRect, regionAt } from '../../src/sim/state';
-import { openGame, pickBuilding, tapMap, test, type GameWindow } from './helpers';
+import { openGame, pickBuilding, showAt, tapMap, test, type GameWindow } from './helpers';
 
 test.use({ serviceWorkers: 'block' });
 
@@ -104,9 +104,21 @@ async function freeIn(page: Page, plot: number, kind: BuildingKind): Promise<{ x
         }
       }
       if (!ok) continue;
-      await setView(page, { x: x + def.w / 2, z: y + def.h / 2, span: 14 });
-      const at = await page.evaluate(({ x, y }) => ((window as GameWindow).meadowmere as unknown as Handle).pagePoint(x, y), { x: x + def.w / 2, y: y + def.h / 2 });
-      return { x, y, at };
+      // Near the map's edge the view cannot bring ground up to the middle above the
+      // menus; it can to the corner beside them, as a player would see it.
+      const tries = [[14, 0.62, 0.7], [14, 0.06, 1.05], [22, 0.06, 1.05], [22, 0.94, 1.05]] as const;
+      for (const [span, fx, fy] of tries) {
+        const at = await showAt(page, { x: x + def.w / 2, y: y + def.h / 2 }, span, { fx, fy });
+        const clear = await page.evaluate(({ x, y }) => {
+          const stage = document.getElementById('stage')!;
+          const el = document.elementFromPoint(x, y);
+          // Upright the stage is turned a quarter: its bottom is the page's left.
+          const sy = innerHeight > innerWidth ? stage.clientHeight - x : y;
+          // Clear of the menu (open now) and of the screen's edges.
+          return el?.id === 'game' && sy > 24 && sy < stage.clientHeight - 24;
+        }, at);
+        if (clear) return { x, y, at };
+      }
     }
   }
   // A thick forest can leave no free ground at all on some seeds: clear the
@@ -169,9 +181,9 @@ test('buy a plot of the forest, build a forager\'s hut there from the Wilds tab,
   })).toBe(true);
 
   // A forager's hut from the Wilds tab, on free forest ground.
-  const spot = await freeIn(page, plot, 'forager_hut');
   await pickBuilding(page, 'forager_hut', 'wilds');
   await expect(page.locator('#palette .hint')).toContainText('Southern Forest');
+  const spot = await freeIn(page, plot, 'forager_hut');
   await tapMap(page, spot.at);
   const hut = await page.evaluate(() => {
     const s = (window as GameWindow).meadowmere!.state;
@@ -195,8 +207,8 @@ test('buy a plot of the forest, build a forager\'s hut there from the Wilds tab,
 
   // A quarry is refused outside the hills, with a message naming them.
   await setView(page, { x: spot.x + 1, z: spot.y - 3, span: 14 });
-  const free = await freeIn(page, plot, 'forager_hut');
   await pickBuilding(page, 'quarry', 'wilds');
+  const free = await freeIn(page, plot, 'forager_hut');
   await tapMap(page, free.at);
   await expect(page.locator('#toasts')).toContainText('Northern Hills');
   expect(await page.evaluate(() => (window as GameWindow).meadowmere!.state.buildings.some((b) => b.kind === 'quarry'))).toBe(false);

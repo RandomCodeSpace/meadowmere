@@ -214,3 +214,150 @@ test('when the page changes size without a resize event, the picture follows ins
   });
   expect(Math.abs(shape.css - shape.buffer)).toBeLessThan(0.02);
 });
+
+// Where the phone's own things sit over the page, roughly as an iPhone with a
+// Dynamic Island reports them (Playwright cannot emulate safe areas). Upright,
+// the island is at the top of the page and the home indicator at the bottom;
+// sideways, the island side and the far side both keep clear, and the home
+// indicator runs along the bottom.
+const UPRIGHT_INSETS = { top: 62, right: 0, bottom: 34, left: 0 };
+const SIDEWAYS_INSETS = { top: 0, right: 62, bottom: 21, left: 62 };
+
+interface Box { name: string; left: number; top: number; right: number; bottom: number }
+
+/** Stage rectangles (the landscape layout, turned or not) of the interface's pieces on show. */
+const hudBoxes = (page: Page): Promise<{ w: number; h: number; boxes: Box[] }> => page.evaluate(() => {
+  const stage = document.getElementById('stage')!;
+  const turned = matchMedia('(orientation: portrait)').matches;
+  const h = stage.clientHeight;
+  const rect = (el: Element): Omit<Box, 'name'> => {
+    const r = el.getBoundingClientRect();
+    return turned
+      ? { left: r.top, top: h - r.right, right: r.bottom, bottom: h - r.left }
+      : { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+  };
+  const boxes: Box[] = [];
+  const add = (name: string, el: Element | null): void => {
+    if (!el || (el as HTMLElement).closest('[hidden]')) return;
+    const r = el.getBoundingClientRect();
+    if (r.width && r.height) boxes.push({ name, ...rect(el) });
+  };
+  document.querySelectorAll('#top .stat').forEach((el, i) => add(`stat ${i}`, el));
+  add('settings', document.getElementById('btn-settings'));
+  add('level', document.getElementById('level'));
+  add('goal', document.getElementById('quest'));
+  document.querySelectorAll('#toolbar [data-tool]').forEach((el) => add(`tool ${(el as HTMLElement).dataset.tool}`, el));
+  add('menu', document.getElementById('palette'));
+  add('panel', document.getElementById('panel'));
+  document.querySelectorAll('#toasts .toast').forEach((el, i) => add(`toast ${i}`, el));
+  return { w: stage.clientWidth, h, boxes };
+});
+
+test('the tools sit in one row at the bottom middle, inside the safe areas, and nothing on screen lies on anything else', async ({ page }) => {
+  const upright = page.viewportSize()!.height > page.viewportSize()!.width;
+  const inset = upright ? UPRIGHT_INSETS : SIDEWAYS_INSETS;
+  await openGame(page);
+
+  // The safe areas turn with the stage: upright, its left edge is the page's
+  // top (the island) and its right edge the page's bottom (the home indicator).
+  const mapping = await page.evaluate(() => {
+    for (const sheet of document.styleSheets) {
+      for (const rule of sheet.cssRules) {
+        if (!(rule instanceof CSSMediaRule) || !rule.conditionText.includes('portrait')) continue;
+        for (const inner of rule.cssRules) {
+          if (inner instanceof CSSStyleRule && inner.selectorText === ':root') {
+            const v = (name: string): string => inner.style.getPropertyValue(name).replace(/\s+/g, '');
+            return { top: v('--safe-top'), right: v('--safe-right'), bottom: v('--safe-bottom'), left: v('--safe-left') };
+          }
+        }
+      }
+    }
+    return null;
+  });
+  expect(mapping).toEqual({
+    top: 'env(safe-area-inset-right,0px)', right: 'env(safe-area-inset-bottom,0px)',
+    bottom: 'env(safe-area-inset-left,0px)', left: 'env(safe-area-inset-top,0px)',
+  });
+
+  // Act out the phone's safe areas, in the stage's own directions as that turn gives them.
+  const s = upright
+    ? { top: inset.right, right: inset.bottom, bottom: inset.left, left: inset.top }
+    : inset;
+  await page.addStyleTag({ content: `:root, :root:root { --safe-top: ${s.top}px !important; --safe-right: ${s.right}px !important; --safe-bottom: ${s.bottom}px !important; --safe-left: ${s.left}px !important; }` });
+
+  const check = async (what: string): Promise<Box[]> => {
+    await page.waitForTimeout(350);
+    const { w, h, boxes } = await hudBoxes(page);
+    // Everything clear of the island, the notch and the home indicator.
+    for (const b of boxes) {
+      expect(b.left, `${what}: ${b.name} clear of the left safe area`).toBeGreaterThanOrEqual(s.left - 0.5);
+      expect(b.right, `${what}: ${b.name} clear of the right safe area`).toBeLessThanOrEqual(w - s.right + 0.5);
+      expect(b.top, `${what}: ${b.name} clear of the top safe area`).toBeGreaterThanOrEqual(s.top - 0.5);
+      expect(b.bottom, `${what}: ${b.name} clear of the bottom safe area`).toBeLessThanOrEqual(h - s.bottom + 0.5);
+    }
+    // The tools: one row, along the bottom, in the middle of the safe width.
+    const tools = boxes.filter((b) => b.name.startsWith('tool '));
+    expect(tools.map((b) => b.name)).toEqual(['tool build', 'tool seed', 'tool remove']);
+    for (const t of tools) {
+      expect(Math.abs(t.top - tools[0]!.top), `${what}: the tools in one row`).toBeLessThan(1);
+      expect(h - s.bottom - t.bottom, `${what}: ${t.name} at the bottom`).toBeLessThanOrEqual(16);
+      expect(t.bottom - t.top, `${what}: ${t.name} big enough for a thumb`).toBeGreaterThanOrEqual(44);
+    }
+    const middle = (tools[0]!.left + tools[2]!.right) / 2;
+    expect(Math.abs(middle - (s.left + (w - s.right)) / 2), `${what}: the tools in the middle`).toBeLessThan(2);
+    // No two pieces on top of each other.
+    for (let i = 0; i < boxes.length; i++) {
+      for (let j = i + 1; j < boxes.length; j++) {
+        const a = boxes[i]!;
+        const b = boxes[j]!;
+        const overlap = Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5
+          && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5;
+        expect(overlap, `${what}: ${a.name} and ${b.name} overlap`).toBe(false);
+      }
+    }
+    return boxes;
+  };
+
+  // A fresh village: the numbers labelled, the goal, the tools, and a message.
+  await page.locator('#stat-coins').tap();
+  await expect(page.locator('#toasts .toast')).toHaveCount(1);
+  const fresh = await check('fresh');
+
+  // A finger between two tools, or beside the row, reaches the map.
+  const gaps = await page.evaluate(() => {
+    const [a, b] = [...document.querySelectorAll('#toolbar [data-tool]')].map((el) => el.getBoundingClientRect());
+    const turned = matchMedia('(orientation: portrait)').matches;
+    // Halfway between the first two buttons, and well to the side of the row.
+    const between = turned ? { x: a!.left + a!.width / 2, y: (a!.bottom + b!.top) / 2 } : { x: (a!.right + b!.left) / 2, y: a!.top + a!.height / 2 };
+    const beside = turned ? { x: between.x, y: a!.top - 60 } : { x: a!.left - 60, y: between.y };
+    return [between, beside].map((p) => document.elementFromPoint(p.x, p.y)?.id ?? null);
+  });
+  expect(gaps).toEqual(['game', 'game']);
+
+  // The build menu opens just above the tools, below the goal.
+  await page.locator('#toolbar [data-tool="build"]').tap();
+  await expect(page.locator('#palette')).toBeVisible();
+  const building = await check('build menu');
+  const menu = building.find((b) => b.name === 'menu')!;
+  const toolTop = Math.min(...building.filter((b) => b.name.startsWith('tool ')).map((b) => b.top));
+  expect(toolTop - menu.bottom).toBeLessThanOrEqual(12);
+  expect(toolTop - menu.bottom).toBeGreaterThanOrEqual(0);
+  // Low enough that most of the map's height shows above it.
+  const { h } = await hudBoxes(page);
+  expect(menu.top).toBeGreaterThan(h * 0.4);
+  // Its cards scroll sideways in one row.
+  const rows = await page.evaluate(() => new Set([...document.querySelectorAll('#cards .card')].map((c) => Math.round((c as HTMLElement).offsetTop))).size);
+  expect(rows).toBe(1);
+  await page.locator('#toolbar [data-tool="build"]').tap();
+
+  // A building's details, the same way.
+  await page.evaluate(() => {
+    const game = (window as GameWindow).meadowmere! as unknown as { state: { buildings: { kind: string }[] }; select(b: unknown): void };
+    game.select(game.state.buildings.find((b) => b.kind.startsWith('townhall')));
+  });
+  await expect(page.locator('#panel')).toBeVisible();
+  const details = await check('building panel');
+  const panel = details.find((b) => b.name === 'panel')!;
+  expect(toolTop - panel.bottom).toBeLessThanOrEqual(12);
+  expect(fresh.length).toBeGreaterThan(8);
+});

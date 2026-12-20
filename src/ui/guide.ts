@@ -23,7 +23,7 @@ import {
   type Building, type GameState, landLevel, landPrice,
 } from '../sim/state';
 import type { SheetKind, Tool } from './hud';
-import { stage } from './stage';
+import { stage, type StageRect } from './stage';
 
 export type GuideStep =
   /** A toolbar button. Seeds, when the goal wants a particular crop, open on it. */
@@ -611,12 +611,24 @@ export class Guide {
   private visible = false;
   private shownX = NaN;
   private shownY = NaN;
-  private below = false;
-  /** Screen band between the goal banner and the menus at the bottom, measured when chrome changes. */
+  /** Where the hand is: above the target pointing down, below it pointing up, or beside it pointing back. */
+  private side: 'up' | 'down' | 'side' | 'side-left' = 'up';
+  /** How far from the target's middle the hand starts, so it never lies on the target or the buttons beside it. */
+  private reach = 18;
+  private ringW = 56;
+  private ringH = 56;
+  private shownSide = '';
+  private shownReach = NaN;
+  private shownRingW = NaN;
+  private shownRingH = NaN;
+  /** Below the goal banner: the top of the map, for which side the hand goes. Measured when chrome changes. */
   private topLimit = 0;
+  /** Top of the lowest menus (the toolbar, and a sheet open above it). */
   private bottomLimit = 0;
-  /** Left edge of the menus when they stand as a column at the right (a phone, always landscape). */
-  private rightLimit = 0;
+  /** Where the interface stands over the map: the numbers along the top, the level and goal, the menus at the bottom. */
+  private topBar: StageRect | null = null;
+  private progress: StageRect | null = null;
+  private menus: StageRect[] = [];
   private chromeKey = '';
   private targetPosKey = '';
   private targetPos = { x: 0, y: 0, ok: false };
@@ -632,6 +644,9 @@ export class Guide {
   private screen = { x: 0, y: 0 };
   /** Measured once per step, so the label can be kept on screen without layout reads per frame. */
   private tipWidth = 0;
+  private tipHeight = 0;
+  /** Where the label goes when above (or below) the hand it would lie on the numbers or the goal: beside the hand. */
+  private tipAt: '' | 'right' | 'left' = '';
   private tipShift = 0;
   private searchedAt = 0;
 
@@ -739,7 +754,7 @@ export class Guide {
           for (const plot of step.plots) {
             const r = plotRect(plot);
             const p = this.projector.groundToScreen(r.x + r.w / 2, r.y + r.h / 2, 0, this.screen);
-            if (p.x < 30 || p.x > this.rightLimit - 30 || p.y < this.topLimit + 20 || p.y > this.bottomLimit - 20) continue;
+            if (!this.clearOfInterface(p.x, p.y, 30, 20, 20)) continue;
             if (stage.elementAt(p.x, p.y) !== this.canvas) continue;
             this.ground = { x: r.x + r.w / 2, y: r.y + r.h / 2, h: 0 };
             break;
@@ -778,10 +793,12 @@ export class Guide {
           this.targetPos.ok = r.width !== 0 && !(target as HTMLElement).closest('[hidden]');
           this.targetPos.x = r.left + r.width / 2;
           this.targetPos.y = r.top + r.height / 2;
+          if (this.targetPos.ok) this.aim(target, r);
         }
         if (!this.targetPos.ok) show = false;
-        else this.moveTo(this.targetPos.x, this.targetPos.y);
+        else this.moveTo(this.targetPos.x, this.targetPos.y, true);
       } else if (this.ground) {
+        this.ringW = this.ringH = 56;
         // Hidden while the spot is under the menus (the map was moved).
         const p = this.projector.groundToScreen(this.ground.x, this.ground.y, this.ground.h, this.screen);
         const hitKey = `${Math.round(p.x / 4)}|${Math.round(p.y / 4)}|${this.chromeKey}`;
@@ -809,8 +826,9 @@ export class Guide {
     if (inSheet !== this.root.classList.contains('in-sheet')) this.root.classList.toggle('in-sheet', inSheet);
     if (show && this.tipWidth === 0) {
       this.tipWidth = this.tip.offsetWidth;
+      this.tipHeight = this.tip.offsetHeight;
       this.shownX = NaN;
-      this.moveTo(this.lastX, this.lastY);
+      this.moveTo(this.lastX, this.lastY, this.lastUi);
     }
   }
 
@@ -821,30 +839,89 @@ export class Guide {
     this.moveTo(p.x, p.y);
   }
 
-  /** Where the map is clear of the interface, measured only when stage size or panel visibility changes. */
+  /** Where the map is clear of the interface, measured only when the stage's size or what is open changes. */
   private measure(): boolean {
     const qHidden = !this.questEl || this.questEl.hidden;
     const pHidden = !this.panelEl || this.panelEl.hidden;
     const palHidden = !this.paletteEl || this.paletteEl.hidden;
     const sHidden = !this.sheetEl || this.sheetEl.hidden;
-    const nextKey = `${stage.width}|${stage.height}|${qHidden ? 1 : 0}|${pHidden ? 1 : 0}|${palHidden ? 1 : 0}|${sHidden ? 1 : 0}`;
+    const newbie = this.ui.classList.contains('newbie');
+    // The goal's length too: a longer goal is a wider banner.
+    const goal = qHidden || !this.questEl ? 0 : this.questEl.textContent?.length ?? 0;
+    const nextKey = `${stage.width}|${stage.height}|${qHidden ? 1 : 0}|${pHidden ? 1 : 0}|${palHidden ? 1 : 0}|${sHidden ? 1 : 0}|${newbie ? 1 : 0}|${goal}`;
     if (nextKey === this.chromeKey) return false;
     this.chromeKey = nextKey;
     const q = !qHidden && this.questEl ? stage.rect(this.questEl.getBoundingClientRect()) : null;
     this.topLimit = Math.max(90, q ? q.bottom : 120);
-    let bottom = stage.height;
-    let right = stage.width;
-    for (const el of [this.panelEl, this.paletteEl, this.toolbarEl]) {
-      if (!el || el.hidden) continue;
+    const box = (el: Element | null): StageRect | null => {
+      if (!el || (el as HTMLElement).hidden) return null;
       const r = stage.rect(el.getBoundingClientRect());
-      if (r.height === 0) continue;
-      // Across the bottom on a big screen; on a phone the menus are a column at the right edge.
-      if (r.left < stage.width * 0.4) bottom = Math.min(bottom, r.top);
-      else right = Math.min(right, r.left);
+      return r.width && r.height ? r : null;
+    };
+    this.topBar = box(document.querySelector('#top .stats'));
+    // The numbers are labelled underneath while the player is new.
+    if (this.topBar && newbie) this.topBar.bottom += 16;
+    this.progress = box(document.getElementById('progress'));
+    // The toolbar and the menus open above it, all along the bottom.
+    this.menus.length = 0;
+    let bottom = stage.height;
+    for (const el of [this.panelEl, this.paletteEl, this.toolbarEl, document.getElementById('btn-settings')]) {
+      const r = box(el);
+      if (!r) continue;
+      this.menus.push(r);
+      if (r.bottom > stage.height / 2) bottom = Math.min(bottom, r.top);
     }
     this.bottomLimit = bottom;
-    this.rightLimit = right;
     return true;
+  }
+
+  /**
+   * True when a point on the screen is clear of the interface: `side` from the
+   * screen's edges and every piece of it, `above` more below the top of the
+   * screen's furniture (a roof stands up from its spot), and `slide` above the
+   * menus (a finger sliding from there must not run onto them).
+   */
+  private clearOfInterface(x: number, y: number, side: number, above: number, slide: number): boolean {
+    if (x < side || x > stage.width - side || y < side || y > stage.height - side) return false;
+    const inside = (r: StageRect | null, top: number, bottom: number): boolean =>
+      !!r && x > r.left - side && x < r.right + side && y > r.top - top && y < r.bottom + bottom;
+    if (inside(this.topBar, side, above) || inside(this.progress, side, above)) return false;
+    for (const r of this.menus) if (inside(r, slide, side)) return false;
+    return true;
+  }
+
+  /**
+   * For a button: which side of it the hand goes and how far out, so the hand
+   * and its label lie outside the row (or menu) the button is in and never on
+   * the button or its neighbours, and a ring that fits the button.
+   */
+  private aim(target: Element, r: StageRect): void {
+    this.ringW = Math.round(r.width + 8);
+    this.ringH = Math.round(r.height + 8);
+    const cx = r.left + r.width / 2;
+    const cy = r.top + r.height / 2;
+    // In a sheet the button that matters is the last in its row, and in a
+    // building's details often the only one: point from its right when nothing is there.
+    const next = target.nextElementSibling;
+    const lastInRow = !next || next.getBoundingClientRect().width === 0 || stage.rect(next.getBoundingClientRect()).top >= r.bottom;
+    if (target.closest('#sheet-card') || (target.closest('#panel') && lastInRow)) {
+      this.reach = Math.round(r.width / 2 + 10);
+      if (cx + this.reach + 44 + this.tipWidth < stage.width - 8) {
+        this.side = 'side';
+        return;
+      }
+    }
+    const group = target.closest('#palette, #toolbar, #panel, #top, #progress') ?? target;
+    const g = group === target ? r : stage.rect(group.getBoundingClientRect());
+    if (g.top + g.height / 2 < stage.height / 2) {
+      this.side = 'down';
+      // Below the numbers' labels too while they show.
+      const labels = group.id === 'top' && this.ui.classList.contains('newbie') ? 16 : 0;
+      this.reach = Math.round(g.bottom - cy + 4 + labels);
+    } else {
+      this.side = 'up';
+      this.reach = Math.round(cy - g.top + 4);
+    }
   }
 
   /** For a building the guide suggests placing: where, so the map can show it there. */
@@ -856,30 +933,81 @@ export class Guide {
 
   private lastX = 0;
   private lastY = 0;
+  private lastUi = false;
 
-  private moveTo(x: number, y: number): void {
+  /** Puts the ring at `x, y`; `ui` when it is a button, already aimed by `aim`. Writes only what changed. */
+  private moveTo(x: number, y: number, ui = false): void {
     this.lastX = x;
     this.lastY = y;
-    // The hand and its label go on whichever side has room: above the target
-    // (pointing down) near the menus at the bottom, below it near the top.
-    const roomAbove = y - this.topLimit;
-    const roomBelow = (y > this.bottomLimit ? stage.height : this.bottomLimit) - y;
-    const below = roomAbove < 110 ? roomBelow > roomAbove : roomBelow >= 110 && y < stage.height * 0.45;
-    if (below !== this.below) {
-      this.below = below;
-      this.root.classList.toggle('below', below);
+    this.lastUi = ui;
+    if (!ui) {
+      // A spot on the map: the hand and its label go on whichever side has
+      // room, above it (pointing down) near the menus at the bottom, below it near the top.
+      // On a short screen with a menu open neither may have room for the hand
+      // and its label without lying on the menu: then they go beside the spot.
+      const need = 100;
+      const roomAbove = y - this.topLimit;
+      const roomBelow = (y > this.bottomLimit ? stage.height : this.bottomLimit) - y;
+      if (roomAbove >= need && !(roomBelow >= need && y < stage.height * 0.45)) this.side = 'up';
+      else if (roomBelow >= need) this.side = 'down';
+      else if (x + 70 + this.tipWidth < stage.width - 8) this.side = 'side';
+      else if (x - 70 - this.tipWidth > 8) this.side = 'side-left';
+      else this.side = roomBelow > roomAbove ? 'down' : 'up';
+      this.reach = this.side === 'side' || this.side === 'side-left' ? 26 : 18;
     }
+    if (this.side !== this.shownSide) {
+      this.shownSide = this.side;
+      this.root.classList.toggle('below', this.side === 'down');
+      this.root.classList.toggle('side', this.side === 'side' || this.side === 'side-left');
+      this.root.classList.toggle('flip', this.side === 'side-left');
+      this.shownX = NaN;
+    }
+    if (this.reach !== this.shownReach) {
+      this.shownReach = this.reach;
+      this.root.style.setProperty('--reach', `${this.reach}px`);
+    }
+    if (this.ringW !== this.shownRingW || this.ringH !== this.shownRingH) {
+      this.shownRingW = this.ringW;
+      this.shownRingH = this.ringH;
+      this.root.style.setProperty('--ring-w', `${this.ringW}px`);
+      this.root.style.setProperty('--ring-h', `${this.ringH}px`);
+    }
+    if (ui !== this.root.classList.contains('ui')) this.root.classList.toggle('ui', ui);
     if (Math.abs(x - this.shownX) < 0.5 && Math.abs(y - this.shownY) < 0.5) return;
     this.shownX = x;
     this.shownY = y;
     this.root.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
-    // Keep the label inside the screen when the target is near an edge.
+    // Keep the label inside the screen when the target is near an edge (beside it, it already is).
     const half = this.tipWidth / 2;
-    const shift = Math.round(Math.max(8 + half - x, Math.min(0, stage.width - 8 - half - x)));
+    const beside = this.side === 'side' || this.side === 'side-left';
+    const shift = beside ? 0 : Math.round(Math.max(8 + half - x, Math.min(0, stage.width - 8 - half - x)));
+    // A label above (or below) the hand that would lie on the numbers or the goal goes beside the hand.
+    let tipAt: '' | 'right' | 'left' = '';
+    if (!beside) {
+      const near = this.reach + 40;
+      const top = this.side === 'up' ? y - near - this.tipHeight : y + near;
+      const left = x + shift - half;
+      if (this.overlapsTop(left, top, left + this.tipWidth, top + this.tipHeight)) {
+        tipAt = x + 30 + this.tipWidth < stage.width - 8 ? 'right' : 'left';
+      }
+    }
+    if (tipAt !== this.tipAt) {
+      this.tipAt = tipAt;
+      this.root.classList.toggle('tip-right', tipAt === 'right');
+      this.root.classList.toggle('tip-left', tipAt === 'left');
+    }
     if (shift !== this.tipShift) {
       this.tipShift = shift;
       this.root.style.setProperty('--tip-shift', `${shift}px`);
     }
+  }
+
+  /** True when a box on the stage lies on the numbers along the top or the level and goal. */
+  private overlapsTop(left: number, top: number, right: number, bottom: number): boolean {
+    const a = this.topBar;
+    const b = this.progress;
+    return (!!a && left < a.right && right > a.left && top < a.bottom && bottom > a.top)
+      || (!!b && left < b.right && right > b.left && top < b.bottom && bottom > b.top);
   }
 
   private keepCardInView(card: Element): void {
@@ -899,8 +1027,6 @@ export class Guide {
   /** Free ground for `kind` near `near`, with a tile to spare all round, that shows on screen clear of the menus. */
   private findSpot(state: GameState, kind: BuildingKind, near: { x: number; y: number }): { x: number; y: number } | null {
     const def = BUILDINGS[kind];
-    const top = this.topLimit + 30;
-    const bottom = this.bottomLimit - 50;
     const cx = Math.round(near.x - def.w / 2);
     const cy = Math.round(near.y - def.h / 2);
     for (let r = 1; r <= 12; r++) {
@@ -916,8 +1042,8 @@ export class Guide {
           }
           if (!clear) continue;
           const p = this.projector.groundToScreen(x + def.w / 2, y + def.h / 2);
-          // Room on the right too: a slide that starts there must not run onto the menu.
-          if (p.x < 40 || p.x > this.rightLimit - 70 || p.y < top || p.y > bottom) continue;
+          // Room for the roof above, and below: a slide that starts there must not run onto the menus.
+          if (!this.clearOfInterface(p.x, p.y, 40, 30, 50)) continue;
           if (stage.elementAt(p.x, p.y) !== this.canvas) continue;
           return { x, y };
         }

@@ -393,6 +393,8 @@ export class Hud {
   private bubbleKey = '';
   private bubbleW = 0;
   private bubbleH = 0;
+  /** Top of the tools and menus along the bottom, measured with the bubble: it stays above them. */
+  private bubbleFloor = 0;
   private bubblePosX = NaN;
   private bubblePosY = NaN;
   private bubbleBelow = false;
@@ -433,6 +435,15 @@ export class Hud {
    * what now lies under the finger) and just after an order goes.
    */
   private boardCalm = 0;
+  /**
+   * True once a finger has gone down on the building panel since it opened.
+   * The tap on the map that opens a panel along the bottom ends with a click
+   * where the finger is, which can be on the panel's new Buy or Clear button:
+   * only a press that starts on the panel may press its buttons.
+   */
+  private panelPressed = false;
+  /** The same for the shade around a sheet, which closes it: a sheet opened by a tap on the map must not close at once. */
+  private sheetPressed = false;
 
   constructor(private handlers: HudHandlers, private settings: Settings, private baseUrl: string) {
     this.toolbar.addEventListener('click', (e) => {
@@ -489,7 +500,13 @@ export class Hud {
       handlers.goal();
     });
 
-    this.panel.addEventListener('click', (e) => this.onPanelClick(e));
+    this.panel.addEventListener('pointerdown', () => {
+      this.panelPressed = true;
+    });
+    this.panel.addEventListener('click', (e) => {
+      // A click with no press (detail 0) comes from a keyboard or a screen reader.
+      if (this.panelPressed || (e as MouseEvent).detail === 0) this.onPanelClick(e);
+    });
     this.bubble.addEventListener('click', (e) => {
       const target = (e.target as Element).closest<HTMLElement>('[data-bubble]');
       if (!target) return;
@@ -513,6 +530,9 @@ export class Hud {
     $('#btn-settings').addEventListener('click', () => {
       handlers.click();
       this.showSettings();
+    });
+    this.sheet.addEventListener('pointerdown', () => {
+      this.sheetPressed = true;
     });
     this.sheet.addEventListener('click', (e) => this.onSheetClick(e));
     this.sheet.addEventListener('input', (e) => {
@@ -588,7 +608,7 @@ export class Hud {
       const quest = currentQuest(state);
       this.quest.hidden = !quest;
       if (quest) {
-        setHtml(this.quest, `🎯 ${quest.quest.text} <em>${quest.current}/${quest.target} · +${quest.quest.reward}🪙</em><span class="go" aria-hidden="true">›</span>`);
+        setHtml(this.quest, `<span class="what">🎯 ${quest.quest.text}</span> <em>${quest.current}/${quest.target} · +${quest.quest.reward}🪙</em><span class="go" aria-hidden="true">›</span>`);
       }
     }
 
@@ -640,6 +660,7 @@ export class Hud {
   private refreshPalette(state: GameState): void {
     const tool = this.tool;
     this.palette.hidden = tool.type === 'none';
+    this.markOpen();
     if (tool.type === 'none') return;
 
     const key = `${tool.type}|${tool.type === 'build' ? `${this.category}|${tool.kind}` : tool.type === 'seed' ? tool.crop : ''}|${state.level}|${state.era}`;
@@ -709,12 +730,19 @@ export class Hud {
     }
   }
 
+  /** Marks while a menu or a building's details are open along the bottom: on a short screen the goal keeps to one line then. */
+  private markOpen(): void {
+    const open = !this.palette.hidden || !this.panel.hidden;
+    if (open !== this.ui.classList.contains('menu-open')) this.ui.classList.toggle('menu-open', open);
+  }
+
   // ---- Selected building panel ------------------------------------------------
 
   select(building: Building | null): void {
     this.selected = building;
     this.plot = null;
     this.panelKey = '';
+    this.panelPressed = false;
     this.removeArmed = 0;
     if (this.state) this.refreshPanel(this.state);
   }
@@ -724,6 +752,7 @@ export class Hud {
     this.selected = null;
     this.plot = plot;
     this.panelKey = '';
+    this.panelPressed = false;
     this.removeArmed = 0;
     if (this.state) this.refreshPanel(this.state);
   }
@@ -756,13 +785,18 @@ export class Hud {
   private refreshPanel(state: GameState): void {
     if (this.plot !== null) {
       this.panel.hidden = false;
+      this.panel.classList.remove('home');
+      this.markOpen();
       this.refreshPlotPanel(state, this.plot);
       return;
     }
     const b = this.selected;
     this.panel.hidden = !b;
+    this.markOpen();
     if (!b) return;
     const def = BUILDINGS[b.kind];
+    // A home lays out its needs beside its name and buttons.
+    if (!!def.housing !== this.panel.classList.contains('home')) this.panel.classList.toggle('home', !!def.housing);
     const stage = b.kind === 'field' ? cropStage(state, b) : 0;
     const armed = this.removeArmed > performance.now();
     const upgrade = def.upgradeTo ? upgradeError(state, b) ?? 'ok' : '';
@@ -1024,6 +1058,13 @@ export class Hud {
       const r = stage.rect(this.bubble.getBoundingClientRect());
       this.bubbleW = r.width;
       this.bubbleH = r.height;
+      let floor = stage.height;
+      for (const el of [this.toolbar, this.palette, this.panel]) {
+        if (el.hidden) continue;
+        const m = stage.rect(el.getBoundingClientRect());
+        if (m.height && m.bottom > stage.height / 2) floor = Math.min(floor, m.top);
+      }
+      this.bubbleFloor = floor;
     }
   }
 
@@ -1034,13 +1075,13 @@ export class Hud {
     const h = this.bubbleH || 54;
     const pad = 10;
     const topSafe = 54;
-    const rightSafe = stage.height <= 540 ? stage.width - 90 : stage.width - pad;
+    const floor = (this.bubbleFloor || stage.height) - pad;
     const half = w / 2;
     const rawX = sx - half;
-    const maxX = Math.max(pad, rightSafe - w);
+    const maxX = Math.max(pad, stage.width - pad - w);
     const x = Math.round(Math.min(maxX, Math.max(pad, rawX)));
     const below = sy - h - 18 < topSafe;
-    const y = Math.round(below ? Math.min(stage.height - h - pad, sy + 16) : Math.max(pad, sy - h - 14));
+    const y = Math.round(below ? Math.min(floor - h, sy + 16) : Math.max(pad, Math.min(floor - h, sy - h - 14)));
     const tail = Math.round(Math.max(-half + 16, Math.min(half - 16, sx - (x + half))));
     if (below !== this.bubbleBelow) {
       this.bubbleBelow = below;
@@ -1070,6 +1111,7 @@ export class Hud {
     this.openSheetKind = kind;
     setHtml(this.sheetCard, html);
     this.sheetCard.scrollTop = 0;
+    if (this.sheet.hidden) this.sheetPressed = false;
     this.sheet.hidden = false;
   }
 
@@ -1454,7 +1496,8 @@ export class Hud {
   private onSheetClick(e: Event): void {
     const el = e.target as Element;
     if (el === this.sheet) {
-      this.closeSheet();
+      // A click with no press (detail 0) comes from a keyboard or a screen reader.
+      if (this.sheetPressed || (e as MouseEvent).detail === 0) this.closeSheet();
       return;
     }
     const cloudButton = el.closest<HTMLElement>('[data-cloud]');

@@ -97,7 +97,8 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   mirrored in the water (one draw each, none while absent).
   Window panes and lamp glass glow after dark: the packer marks the colours in `LIT_COLORS`
   (`pack.ts`) and `models.ts` adds `LIT_MARK` to their red, which the shaders read and remove.
-  `view.ts` how far the camera may zoom out and pan: never past the map's edge.
+  `view.ts` how far the camera may zoom out and pan: never past the map's edge (with a menu open
+  along the bottom, as much further down the map as the menu hides).
   `instances.ts` splits every model's instances into 12×12-tile chunks that three.js leaves out
   when off screen; zoomed far out it draws one mesh per model for the whole map instead, and the
   shadow map always draws whole-map copies on their own layer. `visible.ts` finds the triangles of
@@ -108,7 +109,10 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   interface sit on one `#stage`, which `styles.css` turns a quarter clockwise on an upright screen
   (iOS home-screen apps cannot lock orientation). Layout inside reads the stage (`@container stage`,
   `cqw`/`cqh`), never the viewport; page positions (`clientX`, `getBoundingClientRect`,
-  `elementFromPoint`) go through `stage` in `src/ui/stage.ts`.
+  `elementFromPoint`) go through `stage` in `src/ui/stage.ts`. On a phone (the stage at most 540 px
+  tall) the tools are one row at the bottom middle, clear of the safe areas, and the build menu
+  and a building's details open as a low sheet just above them; messages show at the top right.
+  The guide (`guide.ts`) keeps its hand and label off the button it points at and its row.
 - `src/main.ts` — wires the above together: game loop, saving, tools.
 - `art/` — Blender Python that generates every model. `art/common.py` holds the conventions
   (1 unit = 1 tile, front faces -Y, flat colours only). Outputs land in `art/models` (GLB) and
