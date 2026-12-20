@@ -27,26 +27,6 @@ export async function request<T>(path: string, token?: string, method = 'GET', d
   return response.json();
 }
 
-function decode(value: string) {
-  return Uint8Array.from(atob(value.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
-}
-
-function encode(value: ArrayBuffer) {
-  return btoa(String.fromCharCode(...new Uint8Array(value))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
-
-type PasskeyOptions = PublicKeyCredentialCreationOptionsJSON & PublicKeyCredentialRequestOptionsJSON;
-interface Prepared { at: number; options?: PasskeyOptions; loading: boolean }
-
-// Safari only lets a page ask for a passkey straight after a tap. Waiting for the
-// server first can use that up, so the request is fetched ahead, while Settings is
-// open, and a tap goes to Face ID at once. The server keeps a request for 2 minutes.
-const prepared = new Map<string, Prepared>();
-const REFETCH_AFTER = 60000;
-const USABLE_FOR = 100000;
-
-// Passkeys need the published https game (or a cloud server on this computer);
-// a local test page talking to the real server would only be refused.
 const local = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(base ?? '');
 
 interface GoogleIdentity {
@@ -92,64 +72,4 @@ export async function googleButton(parent: HTMLElement, signIn: (challenge: stri
     parent.hidden = false;
     parent.textContent = 'Google sign-in is unavailable. Reopen Settings to retry.';
   }
-}
-
-export function preparePasskey(): void {
-  if (!enabled || (!local && location.protocol !== 'https:')) return;
-  for (const path of ['/register', '/login']) {
-    const slot = prepared.get(path);
-    if (slot && (slot.loading || Date.now() - slot.at < REFETCH_AFTER)) continue;
-    const next: Prepared = { at: slot?.at ?? 0, options: slot?.options, loading: true };
-    prepared.set(path, next);
-    request<PasskeyOptions>(path + '/options', undefined, 'POST', {}).then((options) => {
-      next.options = options;
-      next.at = Date.now();
-    }, () => { next.options = undefined; }).finally(() => { next.loading = false; });
-  }
-}
-
-function takePrepared(path: string): PasskeyOptions | undefined {
-  const slot = prepared.get(path);
-  if (!slot?.options || Date.now() - slot.at > USABLE_FOR) return undefined;
-  prepared.delete(path);
-  return slot.options;
-}
-
-export async function passkey(create: boolean, name?: string) {
-  const path = create ? '/register' : '/login';
-  // No await before the passkey prompt when a request is ready (see above).
-  const options = takePrepared(path) ?? await request<PasskeyOptions>(path + '/options', undefined, 'POST', {});
-  const label = name?.trim().slice(0, 32);
-  if (label && options.user) {
-    options.user = { ...options.user, name: label + ' ' + options.user.name.slice(-6), displayName: label };
-  }
-  const challenge = decode(options.challenge);
-  // Both ceremonies use discoverable credentials. There are no credential lists to decode.
-  const key = (create
-    ? await navigator.credentials.create({ publicKey: {
-      ...options, challenge, user: { ...options.user, id: decode(options.user.id) },
-      excludeCredentials: [], extensions: {}, attestation: 'none',
-    } })
-    : await navigator.credentials.get({ publicKey: {
-      ...options, challenge, allowCredentials: [], extensions: {}, userVerification: 'required',
-    } })) as PublicKeyCredential | null;
-  if (!key) throw new CloudError(401);
-  const r = key.response;
-  const response = r instanceof AuthenticatorAttestationResponse
-    ? { attestationObject: encode(r.attestationObject) }
-    : assertion(r as AuthenticatorAssertionResponse);
-  return request<{ token: string }>(path + '/verify', undefined, 'POST', {
-    challenge: options.challenge,
-    credential: {
-      id: key.id, rawId: encode(key.rawId), type: key.type, clientExtensionResults: key.getClientExtensionResults(),
-      response: { ...response, clientDataJSON: encode(r.clientDataJSON) },
-    },
-  });
-}
-
-function assertion(r: AuthenticatorAssertionResponse) {
-  return {
-    authenticatorData: encode(r.authenticatorData), signature: encode(r.signature),
-    userHandle: r.userHandle ? encode(r.userHandle) : undefined,
-  };
 }

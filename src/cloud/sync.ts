@@ -2,7 +2,7 @@ import { deserialize, type SaveData } from '../sim/save';
 import { fastForward } from '../sim/sim';
 import type { GameState } from '../sim/state';
 import type { Hud } from '../ui/hud';
-import { CloudError, googleButton, passkey, preparePasskey, request, sessionKey } from './api';
+import { CloudError, googleButton, request, sessionKey } from './api';
 import { contents, decide } from './decision';
 
 interface Session {
@@ -25,7 +25,7 @@ const nudgeKey = 'meadowmere.cloud.nudged';
 
 export class Cloud {
   private session = readSession();
-  private conflict?: Head;
+  private conflict?: Head | { revision: 0; save?: undefined };
   private unreadable?: number;
   private running = false;
   private pending?: 'resume' | 'hide';
@@ -44,24 +44,12 @@ export class Cloud {
     window.addEventListener('online', () => this.sync('resume'));
   }
 
-  private prepareTimer?: number;
-
-  /** Fetch passkey requests ahead while the signed-out cloud section is on screen. */
-  prepare() {
-    if (this.session) return;
-    preparePasskey();
-    clearTimeout(this.prepareTimer);
-    this.prepareTimer = window.setTimeout(() => {
-      if (this.hud.sheetKind === 'settings') this.prepare();
-    }, 70000);
-  }
-
   get connected() { return !!this.session; }
   get needsChoice() { return !!this.conflict; }
 
   get status() {
     if (this.message) return this.message;
-    if (this.conflict) return 'Choose which village to keep.';
+    if (this.conflict) return 'Auto-save is paused until you choose a village.';
     if (!this.session?.saved) return this.session ? 'Checking your cloud save...' : '';
     const minutes = Math.floor((Date.now() - this.session.saved) / 60000);
     const when = minutes < 1 ? 'just now' : minutes < 60 ? minutes + (minutes === 1 ? ' minute ago' : ' minutes ago')
@@ -105,28 +93,22 @@ export class Cloud {
     });
   }
 
-  private async check() {
+  private async check(compare = false) {
     const session = this.session!;
-    const head = await request<Head>('/save', session.token);
+    const head = await request<Head | { revision: 0; save?: undefined }>('/save', session.token);
     // A pagehide PUT may finish after the browser stops running JavaScript.
     // The exact village on disk, before catch-up, proves we have that copy.
-    if (this.startup && head.save && contents(this.startup) === contents(head.save)) {
+    if (!compare && session.base !== null && this.startup && head.save && contents(this.startup) === contents(head.save)) {
       this.mark(head, head.save);
       return;
     }
     this.startup = null;
-    const local = this.snapshot();
-    switch (decide(local, session.base, head.revision)) {
-      case 'current':
-      case 'upload':
-        return this.upload(head.revision, document.hidden);
-      case 'download':
-        return this.apply(head);
-      case 'choose':
-        if (!deserialize(head.save, true)) this.cannotRead(head);
-        this.conflict = head;
-        this.showChoice();
+    if (!compare && decide(session.base, head.revision) === 'current') {
+      return this.upload(head.revision, document.hidden);
     }
+    if (head.save && !deserialize(head.save, true)) this.cannotRead(head);
+    this.conflict = head;
+    this.showChoice();
   }
 
   private showChoice() {
@@ -173,26 +155,18 @@ export class Cloud {
       if (this.running || this.session || this.hud.sheetKind !== 'settings') return;
       void this.run(async () => {
         const { token } = await request<{ token: string }>('/google/verify', undefined, 'POST', { challenge, credential });
-        await this.connect(token);
-      }, true, 'Google');
+        this.session = { token, base: null, saved: 0 };
+        this.persist();
+        await this.check();
+      }, true);
     });
   }
 
-  private connect(token: string) {
-    this.session = { token, base: null, saved: 0 };
-    this.persist();
-    return this.check();
-  }
-
-  action(action: string, name?: string, revision?: number) {
-    if (action === 'choose') return this.showChoice();
+  action(action: string, revision?: number) {
     if (this.running) return;
     void this.run(async () => {
-      if (action === 'create' || action === 'login') {
-        const { token } = await passkey(action === 'create', name);
-        return this.connect(token);
-      }
       const session = this.session!;
+      if (action === 'choose') return this.check(true);
       if (action === 'signout' || action === 'delete') {
         await request(action === 'delete' ? '/account' : '/session', session.token, 'DELETE');
         this.disconnect();
@@ -202,7 +176,7 @@ export class Cloud {
         if (this.hud.sheetKind === 'settings') this.hud.cloudHistory(rows.slice(1));
       } else if (action === 'local') {
         await this.upload(this.conflict!.revision, false);
-        if (this.hud.sheetKind === 'cloud') this.hud.closeSheet();
+        if (this.hud.sheetKind === 'cloud') this.hud.showSettings();
       } else if (action === 'restore') {
         const base = this.conflict?.revision ?? this.unreadable ?? session.base;
         const head = await request<Head>('/restore', session.token, 'POST', {
@@ -227,7 +201,7 @@ export class Cloud {
     this.persist();
   }
 
-  private async run(task: () => Promise<void>, manual = false, provider = 'Passkey') {
+  private async run(task: () => Promise<void>, manual = false) {
     this.running = true;
     this.busy = manual;
     this.message = '';
@@ -245,10 +219,7 @@ export class Cloud {
     } catch (e) {
       if (!this.session) {
         const name = e instanceof DOMException ? e.name : e instanceof CloudError ? 'server ' + e.status : 'network';
-        this.message = provider === 'Passkey' && name === 'NotAllowedError'
-          ? 'The passkey was cancelled or timed out. Please try again. (' + name + ')'
-          : provider + ' sign-in did not finish. Please try again. (' + name + ')';
-        preparePasskey();
+        this.message = 'Google sign-in did not finish. Please try again. (' + name + ')';
       } else if (e instanceof CloudError && e.status === 401) {
         this.disconnect();
         this.message = 'Please sign in again. Your village is still here.';

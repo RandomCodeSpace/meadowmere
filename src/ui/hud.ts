@@ -1438,16 +1438,13 @@ export class Hud {
     const cloud = this.cloud!;
     const button = (act: string, label: string, style = 'plain') =>
       `<button class="btn ${style}" data-cloud="${act}"${cloud.busy ? ' disabled' : ''}>${label}</button>`;
-    const note = cloud.status || 'Use the same sign-in method on each device to bring your village with you.';
-    if (!cloud.connected) cloud.prepare();
+    const note = cloud.status || (cloud.busy ? 'Signing in…' : 'Use the same Google account on each device to bring your village with you.');
     return '<h3>Cloud save</h3><p role="status">' + escapeHtml(note) + '</p>'
       + (cloud.connected
-        ? (cloud.needsChoice ? button('choose', 'Compare villages', '') : button('history', 'Restore an earlier save'))
+        ? button('choose', 'Pull or back up village', '')
+          + (cloud.needsChoice ? '' : button('history', 'Restore an earlier save'))
           + '<div class="sheet-actions">' + button('signout', 'Sign out') + button('confirm', 'Delete cloud save', 'danger') + '</div>'
-        : (cloud.busy ? '' : '<div data-google hidden></div>')
-          + '<input aria-label="Village name" placeholder="Village name for passkey (optional)" maxlength="32" autocomplete="off">'
-          + button('create', 'Keep my village safe with a passkey', '')
-          + button('login', 'Sign in with an existing passkey'));
+        : cloud.busy ? '' : '<div data-google hidden></div>');
   }
 
   private showGoogle(): void {
@@ -1463,15 +1460,16 @@ export class Hud {
     this.showGoogle();
   }
 
-  cloudChoice(local: SaveData, remote: SaveData): void {
+  cloudChoice(local: SaveData, remote?: SaveData): void {
     const option = (title: string, save: SaveData, act: string) => {
       const villagers = save.b.reduce((count, b) => count + Number(b[4]), 0);
       return `<div class="row"><span>${title}<small>Level ${Number(save.level)} &middot; ${number(save.coins)} coins &middot; ${villagers} villagers</small>`
         + `<small>Last played ${escapeHtml(formatSavedAt(save.savedAt))}</small></span>`
-        + `<button class="btn" data-cloud="${act}">Keep this</button></div>`;
+        + `<button class="btn" data-cloud="${act}">${act === 'local' ? 'Back up current' : 'Pull from account'}</button></div>`;
     };
-    this.openSheet('<h2>Which village should you keep?</h2><p>The other village will stay in your cloud history.</p>'
-      + option('This device', local, 'local') + option('Cloud save', remote, 'restore')
+    const note = remote ? 'The other village stays in your cloud history.' : 'No village is saved to this account yet.';
+    this.openSheet('<h2>Choose a village</h2><p>' + note + ' Your choice turns on automatic cloud saves.</p>'
+      + option('This device', local, 'local') + (remote ? option('Google account', remote, 'restore') : '')
       + '<div class="sheet-actions"><button class="btn plain" data-act="close">Decide later</button></div>', 'cloud');
   }
 
@@ -1816,7 +1814,7 @@ export class Hud {
           + '<div class="sheet-actions"><button class="btn plain" data-act="settings-back">Cancel</button>'
           + '<button class="btn danger" data-cloud="delete">Delete cloud save</button></div>', 'cloud');
       } else {
-        this.cloud.action(cloud!, this.sheetCard.querySelector('input')?.value, revision ? Number(revision) : undefined);
+        this.cloud.action(cloud!, revision ? Number(revision) : undefined);
       }
       return;
     }
