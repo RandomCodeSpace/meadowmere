@@ -151,6 +151,13 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   visible, look at it running in the WebKit iPhone profile (`window.meadowmere` is the running
   game, `window.meadowmere.advance(seconds)` runs the village forward). Say plainly what you
   could not check (nobody but the owner can test on the real iPhone).
+- **Tell players what changed.** Every pull request that changes something a player can see or
+  feel adds a short plain line to `src/ui/changelog.ts` (the top entry if it is still the same
+  day, else a new entry with a new id at the top). The game shows unread entries as "What's new"
+  after an update, and in Settings.
+- **Playtesting at speed:** `?speed=10` in the address (1–60) runs the whole village that many
+  times faster with a "TEST ×10" badge, for human or AI playtesters. Never change numbers in
+  `defs.ts` to make testing quicker.
 - **Numbers live in `src/sim/defs.ts`.** Costs, times, yields and levels are tuned there by the
   balance bot; do not scatter them through the code.
 

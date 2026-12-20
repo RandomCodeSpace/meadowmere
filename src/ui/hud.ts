@@ -1,6 +1,7 @@
 // The on-screen interface: stats, goal, build and seed palettes, the panel for
 // a selected building, toasts, and the settings sheets. Plain DOM over the canvas.
 
+import { CHANGELOG, type ChangeEntry } from './changelog';
 import {
   DAY_PHASES, RAIN_GROWTH, SUNNY_HAPPINESS, WEATHER, ERAS, isKind,
   BASE_GOODS_STORAGE, BUILDINGS, CATEGORIES, CROPS, CROP_ORDER, GOODS, GOOD_INFO, MAX_LEVEL, MOVE_IN_HAPPINESS, LEAVE_HAPPINESS, NEED_INFO,
@@ -1236,10 +1237,22 @@ export class Hud {
       + toggle('perf', 'Frame-rate meter', 'Shows frames per second on screen')
       + `<div class="row"><span>Crowd test<small>Adds 500 wandering villagers to test speed</small></span><button class="switch${this.stressOn ? ' on' : ''}" data-act="stress" aria-label="Crowd test"></button></div>`
       + `<div class="row"><span>Frame-rate test page<small>Measures what this phone really gives a web game</small></span><a class="link" href="${this.baseUrl}probe.html">Open</a></div>`
+      + `<div class="row"><span>What's new<small>Changes in the latest updates</small></span><button class="btn plain" data-act="whatsnew">Read</button></div>`
       + `<div class="row"><span>Back up village<small>Save a code you can keep in Notes or a message</small></span><button class="btn plain" data-act="backup">Back up</button></div>`
       + `<div class="row"><span>Restore village<small>Load a village from a backup code</small></span><button class="btn plain" data-act="restore">Restore</button></div>`
       + `<div class="row safety-row"><span>Is my village safe?<small data-dyn="safety">${escapeHtml(safetyLine(this.storagePersisted, isStandalone()))}</small></span></div>`
       + `<div class="row"><span>Start over<small>Erases this village for good</small></span><button class="btn danger" data-act="reset">Erase</button></div>`;
+  }
+
+  /** What changed in the latest updates. `fromSettings` adds a way back to Settings. */
+  showWhatsNew(entries: ChangeEntry[], fromSettings = false): void {
+    if (entries.length === 0) return;
+    this.openSheet(
+      `<button class="close" data-act="close" aria-label="Close">✕</button><h2>What's new</h2>`
+      + `<div class="whatsnew">${entries.map((e) => `<h3>${escapeHtml(e.date)}</h3><ul>${e.items.map((i) => `<li>${escapeHtml(i)}</li>`).join('')}</ul>`).join('')}</div>`
+      + `<div class="sheet-actions">${fromSettings ? '<button class="btn plain" data-act="settings-back">Back</button>' : ''}<button class="btn" data-act="close">Play</button></div>`,
+      'other',
+    );
   }
 
   showSettings(): void {
@@ -1566,6 +1579,9 @@ export class Hud {
         return;
       case 'backup':
         this.showBackup();
+        return;
+      case 'whatsnew':
+        this.showWhatsNew(CHANGELOG.slice(0, 5), true);
         return;
       case 'backup-copy': {
         const code = this.backupCode;

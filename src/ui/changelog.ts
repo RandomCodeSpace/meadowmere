@@ -1,0 +1,42 @@
+// What's new, shown in the game after an update (newest first).
+//
+// Every pull request that changes something a player can see or feel adds a
+// line here: to the top entry if it is still today's, otherwise a new entry at
+// the top with a new id. Write for players, in a few plain words each.
+
+export interface ChangeEntry {
+  /** Unique and never reused; the game remembers the newest id a player has seen. */
+  id: string;
+  /** Shown as the heading, e.g. "20 December". */
+  date: string;
+  items: string[];
+}
+
+export const CHANGELOG: ChangeEntry[] = [
+  {
+    id: '2026-12-20',
+    date: '20 December',
+    items: [
+      '🌸 Seasons: spring, summer, autumn and winter, with snow. Crops grow faster in their season; the Plant menu says which.',
+      '🌧️ Weather and time matter: hens lay less in rain, fish bite more at dawn, dusk and in rain, honey comes in summer.',
+      '🪣 Villagers dig canals: mark a route from water and they dig it. Fields beside water grow faster.',
+      '💧 New villages start with more ponds and a brook nearby.',
+      '🏛️ Five eras from Hamlet to City, raised at the town hall; homes and shops change from timber to stone to brick.',
+      '🎣 Water: fishing and a fish book, boats, a water mill, duck eggs, swimming and lantern nights.',
+      '🗺️ A bigger world: hills, a river, a forest and a road around the valley, each with its own buildings.',
+      '☀️ Day and night, weather and wind.',
+      '👆 Tap anything in the world. With Build or Plant open, a tap on something ready collects it.',
+      '🖱️ On a computer, a right click or Escape puts the Build, Plant or Clear tool away.',
+      '📱 Always landscape, with the tools along the bottom; cloud save with a passkey in Settings.',
+    ],
+  },
+];
+
+/** The entries a player has not seen yet, given the newest id they saw (all of them capped at `max`). */
+export function unseenChanges(lastSeen: string | null, max = 3): ChangeEntry[] {
+  const at = lastSeen ? CHANGELOG.findIndex((e) => e.id === lastSeen) : -1;
+  const fresh = at === -1 ? CHANGELOG : CHANGELOG.slice(0, at);
+  return fresh.slice(0, max);
+}
+
+export const NEWEST_CHANGE = CHANGELOG[0]?.id ?? '';

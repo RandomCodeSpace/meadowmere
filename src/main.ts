@@ -1,6 +1,7 @@
 // Wires everything together: loads models and the saved village, runs the
 // fixed-step simulation, and turns touches into game actions.
 
+import { NEWEST_CHANGE, unseenChanges, type ChangeEntry } from './ui/changelog';
 import type { GameAudio, Sfx } from './audio';
 import { Controls, type Point } from './input/controls';
 import { ModelLibrary } from './render/models';
@@ -194,6 +195,8 @@ class Game {
 
   private frames: number[] = [];
   private perfSince = performance.now();
+  /** Updates this player has not read about yet, shown once nothing else is open. */
+  private whatsNew: ChangeEntry[] = [];
 
   constructor(private canvas: HTMLCanvasElement, readonly renderer: GameRenderer) {
     this.settings = { ...DEFAULT_SETTINGS, ...(readJson(SETTINGS_KEY) as Partial<Settings> | null) };
@@ -332,6 +335,11 @@ class Game {
     this.hud.update(this.state);
     this.hud.loaded();
     if (away && away.seconds > 120) this.hud.showWelcomeBack(away);
+    // What's new since this player's last version; a brand-new village needs no history.
+    try {
+      if (saved) this.whatsNew = unseenChanges(localStorage.getItem(WHATS_NEW_KEY));
+      else localStorage.setItem(WHATS_NEW_KEY, NEWEST_CHANGE);
+    } catch { /* No storage: skip the note. */ }
     requestAnimationFrame(this.frame);
   }
 
@@ -342,7 +350,7 @@ class Game {
    * (see `GameState.localClock`), else leaves the game's own clock in charge.
    */
   private syncClock(): void {
-    if (!this.settings.followClock) {
+    if (!this.settings.followClock || TEST_SPEED > 1) {
       this.state.localClock = null;
       return;
     }
@@ -1514,9 +1522,9 @@ class Game {
     const dt = Math.min(0.1, raw / 1000);
 
     this.syncClock();
-    this.accumulator += dt;
+    this.accumulator += dt * TEST_SPEED;
     let steps = 0;
-    while (this.accumulator >= TICK && steps < 4) {
+    while (this.accumulator >= TICK && steps < 4 * TEST_SPEED) {
       step(this.state, TICK);
       this.accumulator -= TICK;
       steps++;
@@ -1545,6 +1553,11 @@ class Game {
     if (this.bubble) this.placeBubble();
 
     if (this.settings.perf) this.meter(now, raw);
+    if (this.whatsNew.length && !this.hud.sheetKind) {
+      this.hud.showWhatsNew(this.whatsNew);
+      this.whatsNew = [];
+      try { localStorage.setItem(WHATS_NEW_KEY, NEWEST_CHANGE); } catch { /* Shown again next time. */ }
+    }
     if (now - this.lastHud > 120) {
       this.lastHud = now;
       this.hud.update(this.state);
@@ -1596,8 +1609,36 @@ function registerServiceWorker(game: Game): void {
   }).catch(() => undefined);
 }
 
+const WHATS_NEW_KEY = 'meadowmere.whatsnew.seen';
+
+/**
+ * Playtesting only: `?speed=10` in the address runs the whole village that many
+ * times faster (crops, batches, day and night, seasons, visitors), so a tester can
+ * reach later goals in one sitting. The rules and their numbers are untouched, so
+ * normal play is not affected; a badge shows while it is on. 1 to 60, default 1.
+ */
+const TEST_SPEED = ((): number => {
+  const asked = Number(new URLSearchParams(location.search).get('speed'));
+  return Number.isFinite(asked) && asked > 1 ? Math.min(60, Math.round(asked)) : 1;
+})();
+
+function showTestSpeed(): void {
+  if (TEST_SPEED <= 1) return;
+  const badge = document.createElement('div');
+  badge.id = 'test-speed';
+  badge.textContent = `TEST ×${TEST_SPEED}`;
+  badge.setAttribute('aria-label', `Playtest speed: ${TEST_SPEED} times faster`);
+  Object.assign(badge.style, {
+    position: 'absolute', left: '50%', top: 'calc(var(--safe-top, 0px) + 4px)', transform: 'translateX(-50%)',
+    padding: '2px 8px', borderRadius: '8px', background: '#c0392b', color: '#fff',
+    font: '700 12px system-ui, sans-serif', zIndex: '50', pointerEvents: 'none',
+  });
+  (document.getElementById('stage') ?? document.body).appendChild(badge);
+}
+
 async function boot(): Promise<void> {
   const canvas = document.getElementById('game') as HTMLCanvasElement;
+  showTestSpeed();
   stage.measure();
   const fill = document.getElementById('loading-fill');
   const text = document.getElementById('loading-text');

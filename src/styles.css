@@ -2034,3 +2034,8 @@ a.link {
   font-size: 13.5px;
   color: var(--ink-soft);
 }
+
+/* What's new after an update (src/ui/changelog.ts). */
+.whatsnew h3 { margin: 6px 0 2px; font-size: 14px; }
+.whatsnew ul { margin: 0 0 8px; padding-left: 18px; }
+.whatsnew li { margin: 3px 0; line-height: 1.35; }

@@ -6,6 +6,7 @@
 // hard-code prices, positions or sizes: they read them from the game's own data
 // (src/sim) and the page, and find free ground and its screen position at run time.
 
+import { NEWEST_CHANGE } from '../../src/ui/changelog';
 import { expect, test as base, type Locator, type Page } from '@playwright/test';
 import { MAP_H, MAP_W, PLOT_SIZE, PLOTS_X, type BuildingKind, type CropKind } from '../../src/sim/defs';
 import { QUESTS } from '../../src/sim/quests';
@@ -50,6 +51,13 @@ export const test = base.extend<{ pageErrors: string[] }>({
       if (message.type() === 'error') errors.push(`console.error: ${message.text()}`);
     });
     page.on('pageerror', (error) => errors.push(`uncaught: ${error.message}`));
+    // Tests start from saves of their own: mark the latest "What's new" as read so
+    // its note does not cover the game (tests/e2e/whatsnew.spec.ts checks the note).
+    await page.addInitScript((id) => {
+      try {
+        if (!localStorage.getItem('meadowmere.whatsnew.seen')) localStorage.setItem('meadowmere.whatsnew.seen', id);
+      } catch { /* No storage. */ }
+    }, NEWEST_CHANGE);
     await use(errors);
     expect(errors, 'console errors or uncaught exceptions on the page').toEqual([]);
   }, { auto: true }],
