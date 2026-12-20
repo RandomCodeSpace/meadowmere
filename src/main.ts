@@ -1897,6 +1897,13 @@ function registerServiceWorker(game: Game): void {
         if (update && worker.state === 'installed') offer(worker);
       });
     });
+    // A Home Screen app can resume the same page for days without a navigation.
+    const checkForUpdate = (): void => {
+      if (document.hidden || !navigator.onLine || !registration.active || registration.installing) return;
+      void registration.update().catch(() => undefined);
+    };
+    document.addEventListener('visibilitychange', checkForUpdate);
+    window.addEventListener('online', checkForUpdate);
   }).catch(() => undefined);
 }
 
