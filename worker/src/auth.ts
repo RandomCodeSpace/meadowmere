@@ -2,10 +2,12 @@ import {
   generateAuthenticationOptions, generateRegistrationOptions, verifyAuthenticationResponse,
   verifyRegistrationResponse, type AuthenticationResponseJSON, type RegistrationResponseJSON,
 } from '@simplewebauthn/server';
+import { createRemoteJWKSet, errors, jwtVerify } from 'jose';
 
 export interface Env {
   DB: D1Database;
   SESSION_KEY: string;
+  GOOGLE_CLIENT_ID?: string;
   LOCAL_DEV?: string;
 }
 
@@ -37,11 +39,15 @@ export async function session(env: Env, request: Request) {
   return { hash, account: row.account };
 }
 
-export async function options(db: D1Database, origin: string, ceremony: string, name: unknown) {
+export async function options(env: Env, origin: string, ceremony: string, name: unknown) {
+  const db = env.DB;
+  if (ceremony === 'google' && !env.GOOGLE_CLIENT_ID) return {};
   const rpID = new URL(origin).hostname;
   const account = crypto.randomUUID();
   const label = typeof name === 'string' && name.trim() ? name.trim().slice(0, 32) : 'Meadowmere';
-  const result = ceremony === 'register'
+  const result = ceremony === 'google'
+    ? { clientId: env.GOOGLE_CLIENT_ID, challenge: crypto.randomUUID() }
+    : ceremony === 'register'
     ? await generateRegistrationOptions({
       rpID, rpName: 'Meadowmere', userID: encoder.encode(account),
       userName: label + ' ' + account.slice(0, 6), userDisplayName: label,
@@ -53,15 +59,32 @@ export async function options(db: D1Database, origin: string, ceremony: string, 
   await db.batch([
     db.prepare('DELETE FROM challenges WHERE expires <= ?').bind(now),
     db.prepare('DELETE FROM sessions WHERE expires <= ?').bind(now),
-    db.prepare('INSERT INTO challenges VALUES (?, ?, ?, ?, ?)').bind(result.challenge, origin, ceremony, account, now + 120000),
+    db.prepare('INSERT INTO challenges VALUES (?, ?, ?, ?, ?)').bind(result.challenge, origin, ceremony, account,
+      now + (ceremony === 'google' ? 600000 : 120000)),
   ]);
   return result;
+}
+
+const googleKeys = createRemoteJWKSet(new URL('https://www.googleapis.com/oauth2/v3/certs'));
+
+async function googleSubject(clientId: string | undefined, credential: unknown, challenge: string) {
+  const denied = new Failure(401, 'Google sign-in did not finish');
+  if (!clientId || typeof credential !== 'string') throw denied;
+  const { payload } = await jwtVerify(credential, googleKeys, {
+    algorithms: ['RS256'], issuer: ['https://accounts.google.com', 'accounts.google.com'],
+    audience: clientId, requiredClaims: ['exp', 'sub'],
+  }).catch((error) => {
+    if (error instanceof errors.JOSEError) throw denied;
+    throw error;
+  });
+  if (payload.nonce !== challenge || !payload.sub) throw denied;
+  return payload.sub;
 }
 
 export async function verify(env: Env, origin: string, ceremony: string, body: Record<string, unknown>) {
   const db = env.DB;
   const challenge = body.challenge;
-  const denied = new Failure(401, 'Invalid or expired passkey request');
+  const denied = new Failure(401, 'Invalid or expired sign-in request');
   if (typeof challenge !== 'string') throw denied;
   const ticket = await db.prepare(`DELETE FROM challenges
     WHERE challenge = ? AND origin = ? AND ceremony = ? AND expires > ? RETURNING account`)
@@ -74,8 +97,17 @@ export async function verify(env: Env, origin: string, ceremony: string, body: R
   const token = crypto.randomUUID() + crypto.randomUUID();
   const hash = await digest(env.SESSION_KEY, token);
   let account = ticket.account;
-  let statement: D1PreparedStatement;
-  if (ceremony === 'register') {
+  let statement: D1PreparedStatement | undefined;
+  if (ceremony === 'google') {
+    const sub = await googleSubject(env.GOOGLE_CLIENT_ID, body.credential, challenge);
+    // Passkey IDs are base64url and cannot contain a colon. Google supplies no local public key.
+    // Concurrent first sign-ins must resolve to the same account.
+    const row = await db.prepare(`INSERT INTO accounts (id, credential, public_key, counter)
+      VALUES (?, ?, X'', 0) ON CONFLICT(credential) DO UPDATE SET credential = excluded.credential RETURNING id`)
+      .bind(account, 'google:' + sub).first<{ id: string }>();
+    if (!row) throw denied;
+    account = row.id;
+  } else if (ceremony === 'register') {
     const result = await verifyRegistrationResponse({
       ...checks, response: body.credential as RegistrationResponseJSON, supportedAlgorithmIDs: [-7, -257],
     }).catch(() => null);
@@ -85,7 +117,7 @@ export async function verify(env: Env, origin: string, ceremony: string, body: R
   } else {
     const response = body.credential as AuthenticationResponseJSON;
     if (typeof response?.id !== 'string') throw denied;
-    const user = await db.prepare('SELECT * FROM accounts WHERE credential = ?').bind(response.id)
+    const user = await db.prepare('SELECT * FROM accounts WHERE credential = ? AND length(public_key) > 0').bind(response.id)
       .first<{ id: string; public_key: number[]; counter: number }>();
     if (!user) throw denied;
     account = user.id;
@@ -96,7 +128,9 @@ export async function verify(env: Env, origin: string, ceremony: string, body: R
     statement = db.prepare('UPDATE accounts SET counter = max(counter, ?) WHERE id = ?')
       .bind(result.authenticationInfo.newCounter, account);
   }
-  await db.batch([statement, db.prepare('INSERT INTO sessions (digest, account, expires) VALUES (?, ?, ?)')
-    .bind(hash, account, Date.now() + 365 * day)]);
+  const sessionInsert = db.prepare('INSERT INTO sessions (digest, account, expires) VALUES (?, ?, ?)')
+    .bind(hash, account, Date.now() + 365 * day);
+  if (statement) await db.batch([statement, sessionInsert]);
+  else await sessionInsert.run();
   return { token };
 }

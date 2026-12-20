@@ -4,14 +4,11 @@ import { MAP_H, MAP_W } from '../src/sim/defs';
 import { deserialize, serialize } from '../src/sim/save';
 import { emptyState, insertBuilding, newGame, tileIndex, TOWNHALL_X, TOWNHALL_Y } from '../src/sim/state';
 
-test('only an untouched phone automatically takes an existing cloud village', () => {
-  const fresh = serialize(newGame(42), Date.now());
-  expect(decide(fresh, null, 3)).toBe('download');
-  expect(decide({ ...fresh, coins: fresh.coins + 1 }, null, 3)).toBe('choose');
-  expect(decide({ ...fresh, b: fresh.b.slice(0, -1) }, null, 3)).toBe('choose');
-  expect(decide(fresh, null, 0)).toBe('upload');
-  expect(decide(fresh, 3, 3)).toBe('current');
-  expect(decide(fresh, 3, 4)).toBe('choose');
+test('a new sign-in asks before either uploading or downloading', () => {
+  expect(decide(null, 0)).toBe('choose');
+  expect(decide(null, 3)).toBe('choose');
+  expect(decide(3, 3)).toBe('current');
+  expect(decide(3, 4)).toBe('choose');
 });
 
 test('a late background upload matches the disk copy only when the village is identical', () => {

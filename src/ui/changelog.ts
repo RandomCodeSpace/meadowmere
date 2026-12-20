@@ -17,6 +17,7 @@ export const CHANGELOG: ChangeEntry[] = [
     id: '2026-12-20',
     date: '20 December',
     items: [
+      '☁️ Sign in with Google in Settings, then pull your saved village or back up the one on this device.',
       '🪵 Clear wild trees and rocks for supplies. Trees grow back on open ground. Cut planks at the sawmill and watch new buildings take shape.',
       '🏛️ Five eras from Hamlet to City, raised at the town hall; homes and shops change from timber to stone to brick.',
       '🎣 Water: fishing and a fish book, boats, a water mill, duck eggs, swimming and lantern nights.',
@@ -25,7 +26,7 @@ export const CHANGELOG: ChangeEntry[] = [
       '🧱 The build menu has eleven tabs: Homes, Farm, Town, Animals, Storage, Crafts, Garden, Paths, Decor, Water and Wilds. A tab not open yet says what opens it.',
       '👆 Tap anything in the world. With Build or Plant open, a tap on something ready collects it.',
       '🖱️ On a computer, a right click or Escape puts the Build, Plant or Clear tool away.',
-      '📱 Always landscape, with the tools along the bottom; cloud save with a passkey in Settings.',
+      '📱 Always landscape, with the tools along the bottom.',
     ],
   },
 ];

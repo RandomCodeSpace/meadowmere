@@ -72,11 +72,11 @@ async function write(db: D1Database, account: string, body: Record<string, unkno
 
 async function route(request: Request, env: Env, origin: string) {
   const path = new URL(request.url).pathname;
-  const auth = /^\/(register|login)\/(options|verify)$/.exec(path);
+  const auth = /^\/(register|login|google)\/(options|verify)$/.exec(path);
   const db = env.DB;
   if (auth && request.method === 'POST') {
     const body = await read(request, 65536);
-    return auth[2] === 'options' ? options(db, origin, auth[1]!, body.name) : verify(env, origin, auth[1]!, body);
+    return auth[2] === 'options' ? options(env, origin, auth[1]!, body.name) : verify(env, origin, auth[1]!, body);
   }
   const { hash, account } = await session(env, request);
   switch (request.method + ' ' + path) {

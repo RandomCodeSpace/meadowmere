@@ -1447,15 +1447,9 @@ body {
   margin: 0;
 }
 
-.cloud input {
-  border: 2px solid var(--cream-deep);
-  border-radius: 12px;
-  padding: 8px 10px;
-  font: inherit;
-  font-size: 16px;
-  color: var(--ink);
-  user-select: text;
-  -webkit-user-select: text;
+.cloud [data-google] {
+  width: min(100%, 400px);
+  justify-self: center;
 }
 
 .summary {

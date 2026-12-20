@@ -2,12 +2,20 @@ import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto'
 import { readFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
+import { SignJWT } from 'jose';
 import { afterAll, beforeAll, expect, test } from 'vitest';
 
 const origin = 'https://randomcodespace.github.io';
+const clientId = 'test.apps.googleusercontent.com';
+const googleKey = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const mf = new Miniflare(convertV4MiniflareOptions({
   modules: true, scriptPath: 'dist/index.js', compatibilityDate: '2026-12-01',
-  compatibilityFlags: ['nodejs_compat'], d1Databases: ['DB'], bindings: { SESSION_KEY: 'x'.repeat(32) },
+  compatibilityFlags: ['nodejs_compat'], d1Databases: ['DB'],
+  bindings: { SESSION_KEY: 'x'.repeat(32), GOOGLE_CLIENT_ID: clientId },
+  outboundService: request => {
+    if (request.url !== 'https://www.googleapis.com/oauth2/v3/certs') throw Error('Unexpected request');
+    return Response.json({ keys: [{ ...googleKey.publicKey.export({ format: 'jwk' }), kid: 'test' }] });
+  },
 }));
 let db;
 beforeAll(async () => {
@@ -64,6 +72,37 @@ function authenticator() {
 }
 const register = async () => (await call('POST', 'register/verify', await authenticator()('register'))).token;
 const save = coins => ({ v: 1, savedAt: Date.now(), level: 1, b: [], coins });
+
+async function googleLogin(sub, overrides = {}, privateKey = googleKey.privateKey) {
+  const options = await call('POST', 'google/options', {});
+  expect(options.clientId).toBe(clientId);
+  const credential = await new SignJWT({
+    iss: 'https://accounts.google.com', aud: clientId, sub, nonce: options.challenge,
+    exp: Math.floor(Date.now() / 1000) + 600, ...overrides,
+  }).setProtectedHeader({ alg: 'RS256', kid: 'test' }).sign(privateKey);
+  return { challenge: options.challenge, credential };
+}
+
+test('Google sessions follow the verified subject across devices and keep separate saves', async () => {
+  const first = await googleLogin('123');
+  const { token } = await call('POST', 'google/verify', first);
+  await call('POST', 'google/verify', first, null, 401);
+  await call('PUT', 'save', { base: 0, save: save(82) }, token);
+  const other = await call('POST', 'google/verify', await googleLogin('456'));
+  expect(await call('GET', 'save', undefined, other.token)).toEqual({ revision: 0 });
+  const second = await call('POST', 'google/verify', await googleLogin('123'));
+  expect((await call('GET', 'save', undefined, second.token)).save.coins).toBe(82);
+  await call('DELETE', 'account', undefined, second.token);
+  await call('GET', 'save', undefined, token, 401);
+});
+
+test('Google requires the correct audience, issuer, expiry, nonce and signature', async () => {
+  for (const claims of [{ aud: 'other' }, { iss: 'wrong' }, { exp: 1 }, { nonce: 'different' }]) {
+    await call('POST', 'google/verify', await googleLogin('123', claims), null, 401);
+  }
+  const other = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  await call('POST', 'google/verify', await googleLogin('123', {}, other.privateKey), null, 401);
+});
 
 test('restricts origins, requires a session, consumes and expires challenges', async () => {
   await call('OPTIONS', 'save', undefined, null, 204);
