@@ -10,7 +10,7 @@ import {
   PRODUCE_BOOSTS, IRRIGATION_GROWTH, RAIN_GROWTH, SEASONS, SNOW_GROWTH, WEATHER,
   type Boost, type CropKind, type DayPhase, type ProduceGood, type Season, type WeatherKind,
 } from './defs';
-import { isIrrigated, type GameState } from './state';
+import { isIrrigated, type Building, type GameState } from './state';
 import { dayPhase, seasonAt, timeOfDay, weatherAt } from './weather';
 
 /** The season, the weather and the part of the day: everything a boost depends on. */
@@ -42,6 +42,13 @@ export function cropRate(kind: CropKind, m: Moment): number {
   const weather = WEATHER[m.weather];
   if (weather.snow > 0) rate *= SNOW_GROWTH;
   return rate + RAIN_GROWTH * weather.rain;
+}
+
+/** Current field growth, including the local irrigation multiplier. */
+export function cropGrowthRate(state: GameState, b: Building, rain?: number, m = momentAt(state)): number {
+  const rate = b.crop ? cropRate(b.crop.kind, m) : 1 + RAIN_GROWTH * WEATHER[m.weather].rain;
+  const adjusted = rain === undefined ? rate : rate + RAIN_GROWTH * (rain - WEATHER[m.weather].rain);
+  return adjusted * (isIrrigated(state, b.x, b.y) ? 1 + IRRIGATION_GROWTH : 1);
 }
 
 /**
@@ -99,7 +106,7 @@ export function tendGrowth(state: GameState, m: Moment): void {
     const crop = b.crop;
     if (crop) {
       if (time - crop.plantedAt >= CROPS[crop.kind].growTime) continue;
-      const extra = cropRate(crop.kind, m) * (isIrrigated(state, b.x, b.y) ? 1 + IRRIGATION_GROWTH : 1) - 1;
+      const extra = cropGrowthRate(state, b, undefined, m) - 1;
       if (extra !== 0) crop.plantedAt = Math.min(time, Math.max(0, crop.plantedAt - extra));
       continue;
     }

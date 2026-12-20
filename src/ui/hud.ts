@@ -927,7 +927,7 @@ export class Hud {
       } else if (tool.type === 'seed') {
         const def = CROPS[tool.crop];
         how = 'Tap an empty field, or sweep across several.';
-        hint = `${def.name}: +${def.goods} ${def.emoji} (🪙 ${def.price} each) and +${def.food} 🍞 per field. ${cropSeasonLine(tool.crop, season)}`;
+        hint = `${def.name}: +${def.goods} ${def.emoji} (🪙 ${def.price} each) and +${def.food} 🍞 per field. ${cropSeasonLine(tool.crop, seasonAt(state))}`;
       } else {
         how = 'Tap something to clear it.';
         hint = `Refunds ${Math.round(REFUND * 100)}% of coins for buildings. Clear wild rocks for stone and trees for wood. Trees grow back in ${formatTime(TREE_REGROW_SECONDS)} on open ground.`;
