@@ -22,7 +22,7 @@ import {
   tileOwned, townHall, upgradeError,
   type Building, type GameState, landLevel, landPrice,
 } from '../sim/state';
-import type { SheetKind, Tool } from './hud';
+import { formatTime, hasMaterials, materialCost, materialSource, type SheetKind, type Tool } from './hud';
 import { stage, type StageRect } from './stage';
 
 export type GuideStep =
@@ -161,7 +161,8 @@ function nearest(state: GameState, test: (b: Building) => boolean): Building | n
 
 function buildFlow(state: GameState, ctx: GuideContext, kind: BuildingKind): GuideStep | null {
   const def = BUILDINGS[kind];
-  if (state.level < def.level || state.coins < def.cost || !def.category) return null;
+  if (state.level < def.level || state.era < (def.era ?? 0) || state.coins < def.cost || !hasMaterials(state, def) || !def.category) return null;
+  if (state.buildings.some((b) => b.construction?.kind === kind)) return null;
   const tool = ctx.tool;
   if (tool.type !== 'build') return ctx.selected ? null : { kind: 'tool', tool: 'build', text: 'Tap Build' };
   if (BUILDINGS[tool.kind].category !== def.category) {
@@ -479,13 +480,19 @@ export function goalBlocker(state: GameState): string | null {
   const quest = currentQuest(state);
   const kind = quest ? BUILD_GOALS[quest.quest.id] : undefined;
   if (!kind) return null;
+  if (state.buildings.some((b) => b.construction?.kind === kind)) return null;
   const def = BUILDINGS[kind];
   if (state.level < def.level) return `The ${def.name} opens at level ${def.level}`;
   if (state.era < (def.era ?? 0)) return `The ${def.name} opens in the ${ERAS[def.era!]!.name} era`;
   const short = Math.ceil(def.cost - state.coins);
   if (short > 0) return `The ${def.name} costs ${def.cost} 🪙: ${short} more to go`;
-  const stone = (def.stone ?? 0) - state.goods.stone;
-  if (stone > 0) return `The ${def.name} needs ${def.stone} 🪨 stone from the quarry: ${stone} more to go`;
+  for (const m of materialCost(def)) {
+    const have = state.goods[m.good];
+    if (have < m.count) {
+      const g = GOOD_INFO[m.good];
+      return `The ${def.name} needs ${m.count} ${g.emoji} ${g.name.toLowerCase()} (have ${have}): ${materialSource(state, m.good)}`;
+    }
+  }
   return null;
 }
 
@@ -506,6 +513,7 @@ function eraFlow(state: GameState, ctx: GuideContext): GuideStep | null {
     const def = BUILDINGS[need.building];
     // A tier above the first (a covered market) is an improvement, not a building.
     if (!def.category || state.level < def.level || state.era < (def.era ?? 0)) continue;
+    if (state.buildings.some((b) => b.construction?.kind === need.building)) continue;
     if (def.region && !ownedIn(state, def.region)) return landFlow(state, ctx, def.region);
     return buildFlow(state, ctx, need.building);
   }
@@ -538,9 +546,18 @@ export function goalWaiting(state: GameState): string {
   if (id === 'land1' || id === 'land8') {
     return `🪧 Tap the darker wild land beside your village to buy a plot: ${landPrice(state)} 🪙 at level ${landLevel(state)}.`;
   }
-  if (id === 'upgrade') return `⬆️ Tap a cottage to upgrade it once you reach level ${BUILDINGS.cottage_2.level} and have the coins.`;
+  if (id === 'upgrade') {
+    const mats = materialCost(BUILDINGS.cottage_2).length > 0 ? ' and materials' : '';
+    return `⬆️ Tap a cottage to upgrade it once you reach level ${BUILDINGS.cottage_2.level} and have the coins${mats}.`;
+  }
   if (id === 'order1' || id === 'orders10') return '📋 Tap the town hall for the order board. Harvest what an order asks for, then fill it there.';
   const kind = BUILD_GOALS[id];
+  const site = kind ? state.buildings.find((b) => b.construction?.kind === kind) : undefined;
+  if (kind && site?.construction) {
+    const total = BUILDINGS[kind].buildSeconds ?? 0;
+    const left = Math.max(0, total - (state.time - site.construction.startedAt));
+    return `🚧 Your ${BUILDINGS[kind].name} is under construction (${formatTime(left)} left).`;
+  }
   const region = kind ? BUILDINGS[kind].region : undefined;
   if (region && !ownedIn(state, region)) {
     return `${REGION_INFO[region].emoji} Buy land in the ${REGION_INFO[region].name} first: ${landPrice(state)} 🪙 a plot at level ${landLevel(state)}, on the way there.`;
@@ -700,7 +717,7 @@ export class Guide {
     if (active && state.quest < QUESTS.length) {
       const toolKey = ctx.tool.type === 'build' ? `b:${ctx.tool.kind}` : ctx.tool.type === 'seed' ? `s:${ctx.tool.crop}` : ctx.tool.type;
       const st = state.stats;
-      const cacheKey = `${state.rev}|${state.quest}|${state.level}|${Math.floor(state.coins)}|${state.population}|${Math.floor(state.time)}|${st.planted}|${st.harvested}|${st.filled}|${st.collected}|${st.upgraded}|${st.caravans}|${toolKey}|${ctx.selected?.id ?? 0}|${ctx.plot ?? -1}|${ctx.sheet ?? ''}`;
+      const cacheKey = `${state.rev}|${state.quest}|${state.level}|${Math.floor(state.coins)}|${state.goods.wood}|${state.goods.stone}|${state.goods.planks}|${state.population}|${Math.floor(state.time)}|${st.planted}|${st.harvested}|${st.filled}|${st.collected}|${st.upgraded}|${st.caravans}|${toolKey}|${ctx.selected?.id ?? 0}|${ctx.plot ?? -1}|${ctx.sheet ?? ''}`;
       if (state === this.stepCacheState && cacheKey === this.stepCacheKey) {
         step = this.stepCacheValue;
       } else {
