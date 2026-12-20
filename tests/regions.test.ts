@@ -207,6 +207,15 @@ describe('region workplaces', () => {
     expect(refundOf(state, bush)).toBe(0);
   });
 
+  it('makes the Grand Hall, the Inn and the mine need stone, never a home or a workplace that gives jobs early', () => {
+    for (const def of Object.values(BUILDINGS)) if (def.housing) expect(def.stone, def.kind).toBeUndefined();
+    expect(BUILDINGS.workshop_2.stone).toBeUndefined();
+    expect(BUILDINGS.bakery_2.stone).toBeUndefined();
+    for (const kind of ['townhall_3', 'tavern_2', 'mine'] as BuildingKind[]) {
+      expect(BUILDINGS[kind].stone, kind).toBeGreaterThan(0);
+    }
+  });
+
   it('makes the Grand Hall need stone from the hills', () => {
     const state = everywhere();
     const hall = state.buildings.find((b) => b.kind === 'townhall')!;

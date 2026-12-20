@@ -1,18 +1,19 @@
 import {
   ALLOWANCE_BELOW, ALLOWANCE_RATE, BUILDINGS, CROPS, EAT_SECONDS, GOODS, MAX_HARVEST_BONUS,
-  MAX_LEVEL, MAX_OFFLINE_SECONDS, MOVE_IN_HAPPINESS, PLOT_COUNT, SURPLUS_PRICE, TAX_RATE, TICK, isKind,
-  type BuildingDef, type BuildingKind, type CropDef, type CropKind, type GoodKind,
+  MAP_H, MAP_W, MAX_LEVEL, MAX_OFFLINE_SECONDS, MOVE_IN_HAPPINESS, PLOT_COUNT, SURPLUS_PRICE, TAX_RATE, TICK, isKind,
+  type BuildingDef, type BuildingKind, type CropDef, type CropKind, type GoodKind, type Region,
 } from '../../src/sim/defs';
 import { QUESTS, currentQuest } from '../../src/sim/quests';
 import { fastForward, recompute, stepEconomy } from '../../src/sim/sim';
 import {
-  buyPlot, centreOf, collectProduce, cropStage, goodsStored, harvestCrop, landLevel, landPrice, newGame,
+  buyPlot, centreOf, collectProduce, cropStage, goodsStored, harvestCrop, landError, landLevel, landPrice, newGame, plotRect,
+  regionAt,
   placeBuilding, plantCrop, plotsBought, plotsOwned, produceReady, removeBuilding, sellGoods,
   upgradeBuilding, upgradeError, upgradePrice,
   type Building, type GameState,
 } from '../../src/sim/state';
 import {
-  buyError, buyFromMerchant, canFill, discardOrder, fillOrder, merchantHere, merchantOffer, sellToMerchant,
+  buyError, buyFromMerchant, canFill, caravanHere, discardOrder, fillOrder, merchantHere, merchantOffer, sellToMerchant,
 } from '../../src/sim/trade';
 import {
   pickBestCrop, unlockedBuildings, type Catalog, type CropSelectMode,
@@ -49,6 +50,12 @@ export interface StrategySpec {
   sensible?: boolean;
   session: SessionConfig;
   kind: 'attentive' | 'greedy' | 'farmer' | 'builder' | 'trader' | 'careless';
+  /**
+   * Buys land out towards each of the four outer regions once its first
+   * workplace unlocks, so their producers can be built there. Default: on for
+   * attentive, builder and trader styles.
+   */
+  explore?: boolean;
   /** Feature toggles for controlled experiments and style shaping. */
   buildWater?: boolean;
   buildMarket?: boolean;
@@ -107,6 +114,8 @@ export interface TradeTotals {
   merchantSoldCoins: number;
   merchantBoughtCoins: number;
   merchantTrades: number;
+  caravansFilled: number;
+  caravanCoins: number;
 }
 
 interface BeautyCache {
@@ -308,6 +317,10 @@ export function orderDemand(state: GameState): Map<GoodKind, number> {
     if (!slot.order) continue;
     for (const item of slot.order.items) demand.set(item.good, (demand.get(item.good) ?? 0) + item.count);
   }
+  // A caravan waiting at the stop: what it asks for is kept too.
+  if (caravanHere(state)) {
+    for (const item of state.caravan.order!.items) demand.set(item.good, (demand.get(item.good) ?? 0) + item.count);
+  }
   return demand;
 }
 
@@ -415,6 +428,9 @@ export function pickCropToPlant(
   return pickBestCrop(catalog, state.level, state.coins, opts.mode);
 }
 
+/** Stone a player keeps rather than sells: enough for the costliest thing built with it. */
+const STONE_KEEP = Math.max(0, ...Object.values(BUILDINGS).map((d) => d.stone ?? 0));
+
 /**
  * Sells spare goods not needed by active orders or the current merchant.
  * Returns coins earned from selling one kind, or 0 if nothing sold.
@@ -425,7 +441,9 @@ function sellOneSpareGood(state: GameState, minUnitsToFree = 0): number {
   const ordered = [...GOODS].sort((a, b) => a.price - b.price);
   for (const g of ordered) {
     if (merchantHere(state) && state.merchant.want === g.kind && state.merchant.wantLeft > 0) continue;
-    const spare = state.goods[g.kind] - (demand.get(g.kind) ?? 0);
+    // Stone is kept back for the improvements and buildings that need it.
+    const keep = g.kind === 'stone' ? STONE_KEEP : 0;
+    const spare = state.goods[g.kind] - (demand.get(g.kind) ?? 0) - keep;
     if (spare <= 0) continue;
     const toSell = minUnitsToFree > 0 ? Math.min(spare, minUnitsToFree) : spare;
     const coins = sellGoods(state, g.kind, toSell);
@@ -445,6 +463,16 @@ export function pickTradeAction(ctx: ActionCtx, late: boolean): boolean {
   const patience = spec.orderPatienceSeconds ?? DEFAULT_ORDER_PATIENCE;
 
   if (late) return tidyGoods(ctx, 0, patience);
+
+  // 0. A caravan's big order first: it leaves after a while.
+  const caravan = state.caravan.order;
+  if (caravan && caravanHere(state) && canFill(state, caravan) && fillOrder(state, caravan.id)) {
+    trade.caravansFilled++;
+    trade.caravanCoins += caravan.coins;
+    ctx.totalActions++;
+    ctx.sheetTap = true;
+    return true;
+  }
 
   // 1. Fill highest-paying fillable order.
   let bestFill: { id: number; coins: number } | null = null;
@@ -908,8 +936,82 @@ function executeUpgrade(ctx: ActionCtx, building: Building): boolean {
   return true;
 }
 
+// ---- The outer regions ------------------------------------------------------------
+
+type RingRegion = Exclude<Region, 'valley'>;
+
+/** The first workplace of each region, in the order a player reaches them. */
+const REGION_ORDER: { region: RingRegion; first: BuildingKind }[] = [
+  { region: 'forest', first: 'forager_hut' },
+  { region: 'river', first: 'fishing_dock' },
+  { region: 'hills', first: 'quarry' },
+  { region: 'road', first: 'caravan_stop' },
+];
+
+/** Middle of each region's edge of the map, to buy land towards. */
+const REGION_EDGE: Record<RingRegion, { x: number; y: number }> = {
+  hills: { x: MAP_W / 2, y: 0 }, river: { x: MAP_W, y: MAP_H / 2 }, forest: { x: MAP_W / 2, y: MAP_H }, road: { x: 0, y: MAP_H / 2 },
+};
+
+function plotRegion(plot: number): Region {
+  const r = plotRect(plot);
+  return regionAt(r.x + Math.floor(r.w / 2), r.y + Math.floor(r.h / 2));
+}
+
+/** The region a player would buy land towards next: the first whose workplace is unlocked and where they own nothing yet. */
+export function nextRegion(state: GameState): RingRegion | null {
+  for (const { region, first } of REGION_ORDER) {
+    if (state.level < BUILDINGS[first].level) continue;
+    let owns = false;
+    for (let plot = 0; plot < PLOT_COUNT && !owns; plot++) owns = state.owned[plot] === 1 && plotRegion(plot) === region;
+    if (!owns) return region;
+  }
+  return null;
+}
+
+/** The buyable plot nearest `region`'s edge, preferring one inside the region; -1 when none can be bought. */
+export function plotTowards(state: GameState, region: RingRegion): number {
+  const goal = REGION_EDGE[region];
+  let best = -1;
+  let bestScore = Infinity;
+  for (let plot = 0; plot < PLOT_COUNT; plot++) {
+    if (landError(state, plot) !== null) continue;
+    const r = plotRect(plot);
+    const score = (plotRegion(plot) === region ? 0 : 1000) + Math.hypot(r.x + r.w / 2 - goal.x, r.y + r.h / 2 - goal.y);
+    if (score < bestScore) {
+      bestScore = score;
+      best = plot;
+    }
+  }
+  return best;
+}
+
+/** Buys land one plot at a time out to the next region the player is ready to work. */
+function tryBuyTowardsRegion(ctx: ActionCtx, reserve: number): boolean {
+  const { state, spec } = ctx;
+  const explores = spec.explore ?? (spec.kind === 'attentive' || spec.kind === 'builder' || spec.kind === 'trader');
+  if (!explores || spec.buyLand === false) return false;
+  const region = nextRegion(state);
+  if (!region) return false;
+  const price = landPrice(state);
+  // Out to a region when a goal asks for it, or with coins to spare: not before the village's own needs.
+  const goal = ['wilds', 'forager', 'fishing', 'quarry', 'caravan', 'regions4'].includes(currentQuest(state)?.quest.id ?? '');
+  // A player who drops in now and then goes when the goal banner says so.
+  const casual = spec.session.awaySchedule.length > 0;
+  if (casual && !goal) return false;
+  if (state.level < landLevel(state) || state.coins - reserve < price * (goal ? 1 : 2)) return false;
+  const plot = plotTowards(state, region);
+  if (plot < 0 || buyPlot(state, plot) === null) return false;
+  ctx.landTimes.push({
+    bought: plotsBought(state), price, level: state.level, reason: 'region', wallTime: state.time, activeTime: ctx.activeTime,
+  });
+  ctx.totalActions++;
+  return true;
+}
+
 function tryBuyLand(ctx: ActionCtx, reserve: number): boolean {
   const { state, spec } = ctx;
+  if (tryBuyTowardsRegion(ctx, reserve)) return true;
   const pick = evaluateLandBuy(state, {
     buyLand: spec.buyLand !== false,
     reserve,
@@ -1530,6 +1632,8 @@ export function runStrategy(
       merchantSoldCoins: 0,
       merchantBoughtCoins: 0,
       merchantTrades: 0,
+      caravansFilled: 0,
+      caravanCoins: 0,
     },
     landTimes: [],
     beautyCache: { key: '', spots: new Map() },

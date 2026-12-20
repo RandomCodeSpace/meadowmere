@@ -240,12 +240,9 @@ describe('improving homes', () => {
     expect(upgradeBuilding(state, cottage.id)).not.toBeNull();
     expect(upgradeError(state, cottage)).toBe('coins');
     state.coins = 5000;
-    // The Grand House is built with stone from the hills.
-    expect(upgradeError(state, cottage)).toBe('stone');
-    expect(upgradeBuilding(state, cottage.id)).toBeNull();
-    state.goods.stone = BUILDINGS.cottage_3.stone! + 1;
+    // A home never needs stone: villagers' beds do not wait on the hills.
+    expect(BUILDINGS.cottage_3.stone).toBeUndefined();
     expect(upgradeBuilding(state, cottage.id)).not.toBeNull();
-    expect(state.goods.stone).toBe(1);
     expect(cottage.kind).toBe('cottage_3');
     expect(upgradeError(state, cottage)).toBe('top');
     expect(upgradePrice('cottage_3')).toBeNull();
@@ -2131,6 +2128,9 @@ describe('improving the town hall, the market and the tavern', () => {
     const jobs = state.jobs;
 
     expect(upgradeBuilding(state, market.id)).toBe(600);
+    // The inn is built with stone from the hills.
+    expect(upgradeError(state, tavern)).toBe('stone');
+    state.goods.stone = BUILDINGS.tavern_2.stone!;
     expect(upgradeBuilding(state, tavern.id)).toBe(900);
     recompute(state);
     expect(market.kind).toBe('market_2');

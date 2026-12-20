@@ -196,8 +196,8 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   },
   cottage_3: {
     kind: 'cottage_3', name: 'Grand House', emoji: '🏘️', w: 2, h: 2, cost: 480, level: 6,
-    category: null, xp: 40, housing: 9, stone: 4,
-    desc: 'The finest home in the valley, with stone walls. Home for 9 villagers.',
+    category: null, xp: 40, housing: 9,
+    desc: 'The finest home in the valley. Home for 9 villagers.',
   },
   field: {
     kind: 'field', name: 'Field', emoji: '🟫', w: 2, h: 2, cost: 30, level: 1,
@@ -278,7 +278,7 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   },
   tavern_2: {
     kind: 'tavern_2', name: 'Inn', emoji: '🍺', w: 2, h: 2, cost: 1500, level: 7,
-    category: null, xp: 60, jobs: 4, beauty: 8, beautyRadius: 10,
+    category: null, xp: 60, jobs: 4, beauty: 8, beautyRadius: 10, stone: 12,
     desc: 'Rooms upstairs and tables outside. Comfort for homes within 10 tiles.',
   },
   tree_oak: {
@@ -534,7 +534,7 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
     kind: 'quarry', name: 'Quarry', emoji: '⛏️', w: 2, h: 2, cost: 650, level: 5,
     category: 'wilds', xp: 50, jobs: 4, region: 'hills',
     produce: { count: 0, name: 'Stone', one: 'Stone', emoji: '🪨', seconds: 240, food: 0, good: 'stone', goods: 4, price: 8, xp: 10 },
-    desc: 'Cut stone from the hills. Grand Houses, the Grand Hall and the mine are built with it. Work for 4.',
+    desc: 'Cut stone from the hills. The Inn, the Grand Hall and the mine are built with it. Work for 4.',
   },
   mine: {
     kind: 'mine', name: 'Mine', emoji: '💎', w: 2, h: 2, cost: 2200, level: 8,

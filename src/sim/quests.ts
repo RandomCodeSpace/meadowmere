@@ -84,14 +84,14 @@ export const QUESTS: Quest[] = [
     progress: (s) => [s.population >= 40 ? Math.min(Math.round(s.happiness), 90) : 0, 90],
   },
   // The outer regions, one after another, in the order they unlock.
-  { id: 'wilds', text: 'Buy land in the outer wilds', reward: 400, progress: (s) => [Math.min(regionsOwned(s).size, 1), 1] },
-  { id: 'forager', text: `Build a forager's hut in the ${REGION_INFO.forest.name}`, reward: 300, progress: (s) => [Math.min(owned(s, 'forager_hut'), 1), 1] },
-  { id: 'fishing', text: `Build a fishing dock on the ${REGION_INFO.river.name}`, reward: 400, progress: (s) => [Math.min(owned(s, 'fishing_dock'), 1), 1] },
-  { id: 'quarry', text: `Open a quarry in the ${REGION_INFO.hills.name}`, reward: 500, progress: (s) => [Math.min(owned(s, 'quarry'), 1), 1] },
-  { id: 'caravan', text: `Build a caravan stop on the ${REGION_INFO.road.name}`, reward: 600, progress: (s) => [Math.min(owned(s, 'caravan_stop'), 1), 1] },
+  { id: 'wilds', text: 'Buy land in the outer wilds', reward: 800, progress: (s) => [Math.min(regionsOwned(s).size, 1), 1] },
+  { id: 'forager', text: `Build a forager's hut in the ${REGION_INFO.forest.name}`, reward: 500, progress: (s) => [Math.min(owned(s, 'forager_hut'), 1), 1] },
+  { id: 'fishing', text: `Build a fishing dock on the ${REGION_INFO.river.name}`, reward: 700, progress: (s) => [Math.min(owned(s, 'fishing_dock'), 1), 1] },
+  { id: 'quarry', text: `Open a quarry in the ${REGION_INFO.hills.name}`, reward: 900, progress: (s) => [Math.min(owned(s, 'quarry'), 1), 1] },
+  { id: 'caravan', text: `Build a caravan stop on the ${REGION_INFO.road.name}`, reward: 1000, progress: (s) => [Math.min(owned(s, 'caravan_stop'), 1), 1] },
   { id: 'caravan1', text: "Fill a caravan's order", reward: 800, progress: (s) => [Math.min(s.stats.caravans, 1), 1] },
-  { id: 'mine', text: 'Dig a mine in the hills', reward: 1000, progress: (s) => [Math.min(owned(s, 'mine'), 1), 1] },
-  { id: 'regions4', text: 'Own land in all four regions', reward: 1500, progress: (s) => [regionsOwned(s).size, 4] },
+  { id: 'mine', text: 'Dig a mine in the hills', reward: 1500, progress: (s) => [Math.min(owned(s, 'mine'), 1), 1] },
+  { id: 'regions4', text: 'Own land in all four regions', reward: 2500, progress: (s) => [regionsOwned(s).size, 4] },
   // Last, because the merchant comes only every few hours: it never holds up another goal.
   { id: 'merchant', text: 'Trade with the travelling merchant', reward: 300, progress: (s) => [Math.min(s.stats.traded, 1), 1] },
 ];

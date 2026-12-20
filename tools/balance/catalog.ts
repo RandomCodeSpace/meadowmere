@@ -306,7 +306,8 @@ export function analyzeProduce(catalog: Catalog): ProduceAnalysisRow[] {
     return {
       kind: d.kind,
       name: d.name,
-      animal: p.animal,
+      // A workplace of the outer regions has no animals: its region stands in.
+      animal: p.animal ?? d.region ?? '-',
       level: d.level,
       cost: d.cost,
       tiles: d.w * d.h,

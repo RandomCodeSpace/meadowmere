@@ -60,7 +60,7 @@ export interface LandMark {
   price: number;
   level: number;
   /** Why the bot bought it: room, spare coins, quest goal, tight free space, or pond access. */
-  reason: 'room' | 'spare' | 'goal' | 'tight' | 'water';
+  reason: 'room' | 'spare' | 'goal' | 'tight' | 'water' | 'region';
   wallTime: number;
   activeTime: number;
 }
@@ -167,6 +167,8 @@ export interface RunSummary {
     merchantSoldCoins: number;
     merchantBoughtCoins: number;
     merchantTrades: number;
+    caravansFilled: number;
+    caravanCoins: number;
   };
 }
 
