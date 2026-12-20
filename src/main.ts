@@ -839,6 +839,9 @@ class Game {
    * otherwise it darts off and the player is told what fishing needs.
    */
   private fish(gx: number, gy: number): boolean {
+    // A building on the bank under the finger wins over a fish beside it.
+    const under = buildingAt(this.state, Math.floor(gx), Math.floor(gy));
+    if (under && !BUILDINGS[under.kind].onWater) return false;
     const fish = fishNear(this.state, gx, gy, 0.95);
     if (!fish) return false;
     this.select(null);

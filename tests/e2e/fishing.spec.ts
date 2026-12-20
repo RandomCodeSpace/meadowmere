@@ -1,0 +1,110 @@
+// Life on the water: a fish caught by tapping its shadow from beside a jetty,
+// landing in the fish book; and a duck house built on a pond's bank from the
+// Farm tab, laying eggs that are collected. Positions come from the game's
+// own rules (see waterside.ts), never hard-coded.
+
+import { expect } from '@playwright/test';
+import { BUILDINGS } from '../../src/sim/defs';
+import { serialize } from '../../src/sim/save';
+import { placementError, type GameState } from '../../src/sim/state';
+import { activeFish, fishingSpot, type Fish } from '../../src/sim/water';
+import { SAVE_KEY, openGame, pickBuilding, putToolAway, savedCopy, tapMap, test, type GameWindow } from './helpers';
+import { momentWith, waterside } from './waterside';
+
+test.use({ serviceWorkers: 'block' });
+
+async function seed(page: Parameters<typeof openGame>[0], state: GameState): Promise<void> {
+  const save = serialize(state, Date.now());
+  await page.addInitScript(({ key, save }) => {
+    if (sessionStorage.getItem('e2e.seeded')) return;
+    sessionStorage.setItem('e2e.seeded', '1');
+    localStorage.setItem(key, JSON.stringify(save));
+  }, { key: SAVE_KEY, save });
+  await openGame(page);
+}
+
+/** Moves the camera over a point of the ground and returns where it shows on the page. */
+async function lookAt(page: Parameters<typeof openGame>[0], x: number, y: number, span = 9): Promise<{ x: number; y: number }> {
+  return page.evaluate(({ x, y, span }) => {
+    const game = (window as GameWindow).meadowmere!;
+    const r = game.renderer as unknown as { view: { x: number; z: number; span: number }; applyView(): void };
+    r.view.x = x;
+    r.view.z = y;
+    r.view.span = span;
+    r.applyView();
+    return game.pagePoint(x, y);
+  }, { x, y, span });
+}
+
+const waterside$ = (page: Parameters<typeof openGame>[0]) => page.evaluate(() => {
+  const w = (window as GameWindow).meadowmere!.state.waterside;
+  return { caught: w.caught, kinds: Object.keys(w.book).length };
+});
+
+test('tap a fish shadow by the jetty to catch it; it goes into the fish book', async ({ page }) => {
+  const w = waterside();
+  w.state.time = momentWith(w.state, 0.5, 'clear');
+  await seed(page, w.state);
+  expect(await waterside$(page)).toEqual({ caught: 0, kinds: 0 });
+
+  // A fish in reach of somewhere to fish from, with time left to tap it.
+  let fish: Fish | null = null;
+  for (let tries = 0; tries < 40 && !fish; tries++) {
+    const copy = await savedCopy(page);
+    const all: Fish[] = [];
+    const n = activeFish(copy, all);
+    fish = all.slice(0, n).find((f) => f.left > 12 && fishingSpot(copy, f.x, f.y)) ?? null;
+    if (!fish) await page.evaluate(() => (window as GameWindow).meadowmere!.advance(5));
+  }
+  expect(fish, 'a fish within reach of the jetty').not.toBeNull();
+  const at = await lookAt(page, fish!.x + 0.5, fish!.y + 0.5);
+  await page.waitForTimeout(200);
+  const goodsBefore = await page.evaluate(() => (window as GameWindow).meadowmere!.state.goods.fish);
+  await tapMap(page, at);
+  await expect.poll(() => waterside$(page)).toEqual({ caught: 1, kinds: 1 });
+  await expect(page.locator('#toasts')).toContainText(/fish book/i);
+  const goodsAfter = await page.evaluate(() => (window as GameWindow).meadowmere!.state.goods.fish);
+  expect(goodsAfter).toBeGreaterThanOrEqual(goodsBefore);
+
+  // The fish book shows it, from the storehouse.
+  await page.locator('#stat-goods').tap();
+  await page.locator('[data-act="show-fishbook"]').tap();
+  await expect(page.locator('#sheet-card h2')).toContainText('1/');
+  await expect(page.locator('.fish-row:not(.unknown)')).toHaveCount(1);
+});
+
+test('build a duck house on the bank from the Farm tab, and collect its eggs', async ({ page }) => {
+  const w = waterside();
+  w.state.time = momentWith(w.state, 0.45, 'cloudy');
+  await seed(page, w.state);
+  const copy = await savedCopy(page);
+  // A spot by the pond the rules accept, nearest the pond's middle.
+  let spot: { x: number; y: number } | null = null;
+  let best = Infinity;
+  for (let y = w.pond.y - 10; y <= w.pond.y + 10; y++) {
+    for (let x = w.pond.x - 10; x <= w.pond.x + 10; x++) {
+      if (placementError(copy, 'duck_house', x, y) !== null) continue;
+      const d = (x - w.pond.x) ** 2 + (y - w.pond.y) ** 2;
+      if (d < best) {
+        best = d;
+        spot = { x, y };
+      }
+    }
+  }
+  expect(spot, 'somewhere on the bank for a duck house').not.toBeNull();
+  await pickBuilding(page, 'duck_house', 'farm');
+  await tapMap(page, await lookAt(page, spot!.x + 0.5, spot!.y + 0.5));
+  await expect.poll(() => page.evaluate(({ x, y }) =>
+    (window as GameWindow).meadowmere!.state.buildings.some((b) => b.kind === 'duck_house' && b.x === x && b.y === y), spot!)).toBe(true);
+  await putToolAway(page);
+
+  // Eggs after a while; tap the house and collect them.
+  const p = BUILDINGS.duck_house.produce!;
+  await page.evaluate((s) => (window as GameWindow).meadowmere!.advance(s), p.seconds + 1);
+  const eggs = await page.evaluate(() => (window as GameWindow).meadowmere!.state.goods.duck_eggs);
+  // A tap on a house with eggs waiting gathers them (or opens it, with a Collect button).
+  await tapMap(page, await lookAt(page, spot!.x + 0.5, spot!.y + 0.5));
+  const collect = page.locator('#panel [data-act="collect"], #bubble [data-bubble="collect"]');
+  if (await collect.first().isVisible().catch(() => false)) await collect.first().tap();
+  await expect.poll(() => page.evaluate(() => (window as GameWindow).meadowmere!.state.goods.duck_eggs)).toBe(eggs + p.goods);
+});

@@ -4,9 +4,10 @@ import {
   type BuildingDef, type BuildingKind, type CropDef, type CropKind, type GoodKind, type Region,
 } from '../../src/sim/defs';
 import { QUESTS, currentQuest } from '../../src/sim/quests';
+import { activeFish, catchFish, fishingSpot, type Fish } from '../../src/sim/water';
 import { fastForward, recompute, stepEconomy } from '../../src/sim/sim';
 import {
-  buyPlot, centreOf, collectProduce, cropStage, goodsStored, harvestCrop, landError, landLevel, landPrice, newGame, plotRect,
+  buyPlot, centreOf, collectProduce, cropStage, goodsStored, harvestCrop, landError, landLevel, landPrice, newGame, onWildLand, plotRect,
   regionAt,
   placeBuilding, plantCrop, plotsBought, plotsOwned, produceReady, removeBuilding, sellGoods,
   upgradeBuilding, upgradeError, upgradePrice,
@@ -995,7 +996,7 @@ function tryBuyTowardsRegion(ctx: ActionCtx, reserve: number): boolean {
   if (!region) return false;
   const price = landPrice(state);
   // Out to a region when a goal asks for it, or with coins to spare: not before the village's own needs.
-  const goal = ['wilds', 'forager', 'fishing', 'quarry', 'caravan', 'regions4'].includes(currentQuest(state)?.quest.id ?? '');
+  const goal = ['wilds', 'forager', 'fishing', 'watermill', 'quarry', 'caravan', 'regions4'].includes(currentQuest(state)?.quest.id ?? '');
   // A player who drops in now and then goes when the goal banner says so.
   const casual = spec.session.awaySchedule.length > 0;
   if (casual && !goal) return false;
@@ -1040,6 +1041,35 @@ function collectOneReadyPen(ctx: ActionCtx): boolean {
         ctx.totalActions++;
         return true;
       }
+    }
+  }
+  return false;
+}
+
+const fishSeen: Fish[] = [];
+
+/**
+ * While a goal asks for fish (or for lanterns, which float from a jetty): a
+ * jetty first if there is nowhere to fish from, then any fish showing within
+ * reach, tapped as a player would.
+ */
+function fishAction(ctx: ActionCtx): boolean {
+  const { state } = ctx;
+  const id = currentQuest(state)?.quest.id ?? '';
+  if (id !== 'fish1' && id !== 'fishbook4' && id !== 'lanterns') return false;
+  if (!state.buildings.some((b) => BUILDINGS[b.kind].fishing && !onWildLand(state, b))) {
+    if (state.coins < BUILDINGS.jetty.cost || state.level < BUILDINGS.jetty.level) return false;
+    if (!tryBuild(state, 'jetty')) return false;
+    ctx.totalActions++;
+    return true;
+  }
+  if (id === 'lanterns') return false;
+  const n = activeFish(state, fishSeen);
+  for (let i = 0; i < n; i++) {
+    const f = fishSeen[i]!;
+    if (fishingSpot(state, f.x, f.y) && catchFish(state, f.place)) {
+      ctx.totalActions++;
+      return true;
     }
   }
   return false;
@@ -1166,6 +1196,7 @@ function takeOneAction(ctx: ActionCtx): boolean {
 
   // 2. Collect ready animal produce right away.
   if (collectOneReadyPen(ctx)) return true;
+  if (fishAction(ctx)) return true;
 
   const fields = getFields(state);
   const reserveForSeeds = Math.min(fields.length * catalog.minCropCost, 40);
