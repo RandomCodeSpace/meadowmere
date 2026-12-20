@@ -202,25 +202,30 @@ export async function findRow(page: Page, pieces: Piece[]): Promise<Placed[]> {
             }
           }
           if (!free) continue;
-          if (phone) {
-            // Show the row's middle in the band above the menus, right of the goal.
-            const want = r.screenToGround(stage.clientWidth * 0.72, band * 0.70);
-            r.view.x += x + width / 2 - want.x;
-            r.view.z += y + height / 2 - want.y;
-            r.applyView();
-            hallAt = game.renderer.groundToScreen(hall.x + 1.5, hall.y + 1.5);
+          // The placement hand and its text can now receive taps. Try another
+          // camera position if either covers the intended patch of ground.
+          for (const fraction of phone ? [0.72, 0.81, 0.63] : [0.72]) {
+            if (phone) {
+              // Show the row's middle in the band above the menus, right of the goal.
+              const want = r.screenToGround(stage.clientWidth * fraction, band * 0.70);
+              r.view.x += x + width / 2 - want.x;
+              r.view.z += y + height / 2 - want.y;
+              r.applyView();
+              (game as unknown as { guide: { frame(): void } }).guide.frame();
+              hallAt = game.renderer.groundToScreen(hall.x + 1.5, hall.y + 1.5);
+            }
+            const placed: { x: number; y: number; centre: { x: number; y: number } }[] = [];
+            let px = x;
+            for (const p of pieces) {
+              const centre = onMap(px + p.w / 2, y + p.h / 2);
+              if (!centre) break;
+              placed.push({ x: px, y, centre });
+              px += p.w;
+            }
+            // Also the ground just around the row, where a slide starts or passes.
+            const around = [onMap(x - 0.5, y + height + 0.5), onMap(x + width / 2, y + 1)];
+            if (placed.length === pieces.length && around.every(Boolean)) return placed;
           }
-          const placed: { x: number; y: number; centre: { x: number; y: number } }[] = [];
-          let px = x;
-          for (const p of pieces) {
-            const centre = onMap(px + p.w / 2, y + p.h / 2);
-            if (!centre) break;
-            placed.push({ x: px, y, centre });
-            px += p.w;
-          }
-          // Also the ground just around the row, where a slide starts or passes.
-          const around = [onMap(x - 0.5, y + height + 0.5), onMap(x + width / 2, y + 1)];
-          if (placed.length === pieces.length && around.every(Boolean)) return placed;
         }
       }
     }
