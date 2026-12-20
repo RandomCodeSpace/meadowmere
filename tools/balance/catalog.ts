@@ -1,39 +1,110 @@
 import {
-  BASE_STORAGE, BEAUTY_TARGET, BUILDINGS, CROPS, CROP_ORDER, EAT_SECONDS,
-  LEAVE_HAPPINESS, LEVEL_XP, MAX_HARVEST_BONUS, MAX_LEVEL, MAX_OFFLINE_SECONDS, MOVE_IN_HAPPINESS,
-  NEED_WEIGHTS, REFUND, START_COINS, START_FOOD, SURPLUS_PRICE, TAX_RATE,
-  type BuildingDef, type BuildingKind, type CropDef, type CropKind,
+  BASE_GOODS_STORAGE, BASE_KIND, BASE_STORAGE, BEAUTY_TARGET, BUILDINGS, CROPS, CROP_ORDER, EAT_SECONDS,
+  GOODS, LEAVE_HAPPINESS, LEVEL_XP, MAP_H, MAP_W, MAX_HARVEST_BONUS, MAX_LEVEL, MAX_OFFLINE_SECONDS,
+  MOVE_IN_HAPPINESS, NEED_WEIGHTS, PLOT_COUNT, PLOT_SIZE, REFUND, START_COINS, START_FOOD, SURPLUS_PRICE, TAX_RATE,
+  type BuildingDef, type BuildingKind, type CropDef, type CropKind, type GoodDef,
 } from '../../src/sim/defs';
 import { upgradePrice } from '../../src/sim/state';
-import type { BuildingAnalysisRow, CropAnalysisRow, ProduceAnalysisRow, UpgradeAnalysisRow } from './types';
+import type {
+  BuildingAnalysisRow, BuildingVerdict, CropAnalysisRow, ProduceAnalysisRow, StrategyAggregate, UpgradeAnalysisRow,
+} from './types';
+
+export interface UpgradeTargetInfo {
+  from: BuildingKind;
+  to: BuildingKind;
+  base: BuildingKind;
+  tier: number;
+  def: BuildingDef;
+  price: number;
+}
 
 export interface Catalog {
   buildable: BuildingDef[];
+  /** Every building that can be improved into another via `upgradeTo`. */
+  upgradable: BuildingDef[];
+  /** Every upgrade target reachable via `upgradeTo`, ordered by unlock level then tier. */
+  upgradeTargets: UpgradeTargetInfo[];
+  /** Tier depth (1 = base, 2 = first upgrade, 3 = second upgrade, ...). */
+  tierOf: Record<BuildingKind, number>;
   homes: BuildingDef[];
   upgradableHomes: BuildingDef[];
   fields: BuildingDef[];
+  /** Every buildable producer (animal pens and any future `produce`-based buildings). */
   pens: BuildingDef[];
   waterProviders: BuildingDef[];
   marketProviders: BuildingDef[];
   beautyProviders: BuildingDef[];
+  /** Pure decor items with high reach/beauty (landmarks). */
+  decorLandmarks: BuildingDef[];
+  /** Pure decor props placed on land (smaller reach/beauty). */
+  decorProps: BuildingDef[];
+  /** Buildings placed on water/shore (bridges, jetties, future docks). */
+  waterDecor: BuildingDef[];
   storageProviders: BuildingDef[];
+  goodsStorageProviders: BuildingDef[];
   harvestBonusProviders: BuildingDef[];
   jobProviders: BuildingDef[];
+  /** Workplaces whose primary role is jobs (not homes, fields, pens, storage, water, market, harvest bonus). */
+  pureWorkplaces: BuildingDef[];
   walkableDecor: BuildingDef[];
   nonProductive: BuildingDef[];
   crops: CropDef[];
+  goods: GoodDef[];
   minCropCost: number;
   minFieldAndCropCost: number;
 }
 
-/** Derives all building and crop roles directly from defs.ts. */
+/** Computes the upgrade tier depth (1 for base buildings, 2+ for upgrades) from `BUILDINGS`. */
+export function computeUpgradeTiers(): Record<BuildingKind, number> {
+  const parent = new Map<BuildingKind, BuildingKind>();
+  for (const def of Object.values(BUILDINGS)) {
+    if (def.upgradeTo) parent.set(def.upgradeTo, def.kind);
+  }
+  const tierOf = {} as Record<BuildingKind, number>;
+  for (const kind of Object.keys(BUILDINGS) as BuildingKind[]) {
+    let tier = 1;
+    let cur = kind;
+    const seen = new Set<BuildingKind>([cur]);
+    while (parent.has(cur)) {
+      cur = parent.get(cur)!;
+      if (seen.has(cur)) break;
+      seen.add(cur);
+      tier++;
+    }
+    tierOf[kind] = tier;
+  }
+  return tierOf;
+}
+
+/** True when a building def is a plantable field (discovered by kind or farm capability). */
+export function isFieldDef(d: BuildingDef): boolean {
+  return d.kind === 'field';
+}
+
+/** Derives all building, upgrade, good and crop roles directly from `src/sim/defs.ts`. */
 export function buildCatalog(): Catalog {
   const all = Object.values(BUILDINGS);
+  const tierOf = computeUpgradeTiers();
   const buildable = all.filter((d) => d.category !== null);
+  const upgradable = all.filter((d) => d.upgradeTo !== undefined);
+  const upgradeTargets: UpgradeTargetInfo[] = upgradable
+    .map((d) => {
+      const to = d.upgradeTo!;
+      const next = BUILDINGS[to];
+      return {
+        from: d.kind,
+        to,
+        base: BASE_KIND[to],
+        tier: tierOf[to],
+        def: next,
+        price: upgradePrice(d.kind) ?? 0,
+      };
+    })
+    .sort((a, b) => a.def.level - b.def.level || a.tier - b.tier || a.price - b.price);
+
   const homes = buildable.filter((d) => (d.housing ?? 0) > 0).sort((a, b) => a.level - b.level || a.cost - b.cost);
   const upgradableHomes = all.filter((d) => (d.housing ?? 0) > 0 && d.upgradeTo !== undefined);
-  // Field is currently the only plantable building type.
-  const fields = buildable.filter((d) => d.kind === 'field').sort((a, b) => a.cost - b.cost);
+  const fields = buildable.filter(isFieldDef).sort((a, b) => a.cost - b.cost);
   const pens = buildable
     .filter((d) => d.produce !== undefined)
     .sort((a, b) => a.level - b.level || a.cost - b.cost);
@@ -42,14 +113,46 @@ export function buildCatalog(): Catalog {
   const beautyProviders = buildable
     .filter((d) => (d.beauty ?? 0) > 0)
     .sort((a, b) => a.cost / (a.beauty ?? 1) - b.cost / (b.beauty ?? 1));
+  const waterDecor = buildable
+    .filter((d) => d.onWater !== undefined)
+    .sort((a, b) => a.level - b.level || a.cost - b.cost);
+  const landDecor = buildable.filter((d) => d.category === 'decor' && !d.onWater && (d.beauty ?? 0) > 0);
+  const decorLandmarks = landDecor
+    .filter((d) => (d.beautyRadius ?? 0) >= 5 || (d.beauty ?? 0) >= 5)
+    .sort((a, b) => a.level - b.level || a.cost - b.cost);
+  const decorProps = landDecor
+    .filter((d) => (d.beautyRadius ?? 0) < 5 && (d.beauty ?? 0) < 5)
+    .sort((a, b) => a.level - b.level || a.cost - b.cost);
   const storageProviders = buildable.filter((d) => (d.storage ?? 0) > 0).sort((a, b) => a.cost - b.cost);
+  const goodsStorageProviders = buildable.filter((d) => (d.goodsStorage ?? 0) > 0).sort((a, b) => a.cost - b.cost);
   const harvestBonusProviders = buildable
     .filter((d) => (d.harvestBonus ?? 0) > 0)
     .sort((a, b) => a.cost / (a.harvestBonus ?? 1) - b.cost / (b.harvestBonus ?? 1));
   const jobProviders = buildable.filter((d) => (d.jobs ?? 0) > 0).sort((a, b) => a.cost / (a.jobs ?? 1) - b.cost / (b.jobs ?? 1));
-  const walkableDecor = buildable.filter((d) => d.walkable === true).sort((a, b) => a.cost - b.cost);
+  const pureWorkplaces = jobProviders.filter(
+    (d) =>
+      !isFieldDef(d)
+      && !d.housing
+      && !d.produce
+      && !d.harvestBonus
+      && !d.storage
+      && !d.goodsStorage
+      && !d.marketRadius
+      && !d.waterRadius,
+  );
+  const walkableDecor = buildable.filter((d) => d.walkable === true && !d.onWater).sort((a, b) => a.cost - b.cost);
   const nonProductive = buildable
-    .filter((d) => !(d.housing ?? 0) && d.kind !== 'field' && !d.produce && !(d.jobs ?? 0) && !(d.storage ?? 0) && !(d.harvestBonus ?? 0))
+    .filter(
+      (d) =>
+        !(d.housing ?? 0)
+        && !isFieldDef(d)
+        && !d.produce
+        && !(d.jobs ?? 0)
+        && !(d.storage ?? 0)
+        && !(d.goodsStorage ?? 0)
+        && !(d.harvestBonus ?? 0)
+        && !d.onWater,
+    )
     .sort((a, b) => a.cost - b.cost);
 
   const crops = CROP_ORDER.map((k) => CROPS[k]);
@@ -57,9 +160,31 @@ export function buildCatalog(): Catalog {
   const minFieldCost = fields.length > 0 ? Math.min(...fields.map((f) => f.cost)) : Infinity;
 
   return {
-    buildable, homes, upgradableHomes, fields, pens, waterProviders, marketProviders, beautyProviders,
-    storageProviders, harvestBonusProviders, jobProviders, walkableDecor, nonProductive,
-    crops, minCropCost, minFieldAndCropCost: minFieldCost + minCropCost,
+    buildable,
+    upgradable,
+    upgradeTargets,
+    tierOf,
+    homes,
+    upgradableHomes,
+    fields,
+    pens,
+    waterProviders,
+    marketProviders,
+    beautyProviders,
+    decorLandmarks,
+    decorProps,
+    waterDecor,
+    storageProviders,
+    goodsStorageProviders,
+    harvestBonusProviders,
+    jobProviders,
+    pureWorkplaces,
+    walkableDecor,
+    nonProductive,
+    crops,
+    goods: GOODS,
+    minCropCost,
+    minFieldAndCropCost: minFieldCost + minCropCost,
   };
 }
 
@@ -71,11 +196,13 @@ export function unlockedCrops(catalog: Catalog, level: number): CropDef[] {
   return catalog.crops.filter((c) => c.level <= level);
 }
 
+export type CropSelectMode = 'coins' | 'surplus' | 'food' | 'xp' | 'harvest' | 'surplus_harvest' | 'balanced';
+
 export function pickBestCrop(
   catalog: Catalog,
   level: number,
   coins: number,
-  mode: 'coins' | 'surplus' | 'food' | 'xp' | 'harvest' | 'surplus_harvest' | 'balanced',
+  mode: CropSelectMode,
   forced?: CropKind,
 ): CropDef | null {
   if (forced) {
@@ -136,23 +263,19 @@ export function analyzeCrops(catalog: Catalog): CropAnalysisRow[] {
       if (o.kind === r.kind) continue;
       if (o.level > r.level) continue;
       const geAll =
-        o.foodPerSec >= r.foodPerSec &&
-        o.netCoinsPerSec >= r.netCoinsPerSec &&
-        o.surplusCoinsPerSec >= r.surplusCoinsPerSec &&
-        o.xpPerSec >= r.xpPerSec;
+        o.foodPerSec >= r.foodPerSec
+        && o.netCoinsPerSec >= r.netCoinsPerSec
+        && o.surplusCoinsPerSec >= r.surplusCoinsPerSec
+        && o.xpPerSec >= r.xpPerSec;
       const gtAny =
-        o.foodPerSec > r.foodPerSec ||
-        o.netCoinsPerSec > r.netCoinsPerSec ||
-        o.surplusCoinsPerSec > r.surplusCoinsPerSec ||
-        o.xpPerSec > r.xpPerSec;
+        o.foodPerSec > r.foodPerSec
+        || o.netCoinsPerSec > r.netCoinsPerSec
+        || o.surplusCoinsPerSec > r.surplusCoinsPerSec
+        || o.xpPerSec > r.xpPerSec;
       if (geAll && gtAny) r.strictlyDominatedByAtActive.push(o.kind);
     }
   }
 
-  // A player who looks in every T seconds gets one harvest per max(grow, T):
-  // per second while looking all the time, per harvest once T is longer than
-  // both crops grow. Between the two the comparison moves from one to the
-  // other, so these two ends decide it.
   const measures = (r: CropAnalysisRow): number[] => [r.netCoins, r.food, r.xp, r.surplusCoinsPerHarvest];
   for (const r of rows) {
     for (const o of rows) {
@@ -169,9 +292,13 @@ export function analyzeCrops(catalog: Catalog): CropAnalysisRow[] {
 }
 
 export function analyzeProduce(catalog: Catalog): ProduceAnalysisRow[] {
-  return catalog.pens.map((d) => {
+  // Include upgraded producers too (e.g. coop_2) so their marginal economics are visible.
+  const allProducers = Object.values(BUILDINGS)
+    .filter((d) => d.produce !== undefined)
+    .sort((a, b) => a.level - b.level || a.cost - b.cost);
+  const list = allProducers.length > 0 ? allProducers : catalog.pens;
+  return list.map((d) => {
     const p = d.produce!;
-    // Goods valued at their base price: what selling them at the storehouse pays.
     const coins = p.goods * p.price;
     const surplusPerCollection = coins + p.food * SURPLUS_PRICE;
     const coinsPerSec = coins / p.seconds;
@@ -199,37 +326,65 @@ export function analyzeProduce(catalog: Catalog): ProduceAnalysisRow[] {
   });
 }
 
-export function analyzeUpgrades(): UpgradeAnalysisRow[] {
+/** Analyzes every `upgradeTo` step in `BUILDINGS`, not just homes. */
+export function analyzeUpgrades(catalog: Catalog): UpgradeAnalysisRow[] {
   const maxMult = 0.4 + 0.8;
   const rows: UpgradeAnalysisRow[] = [];
-  for (const def of Object.values(BUILDINGS)) {
-    // Homes only: the report weighs added beds against the price.
-    if (!def.upgradeTo || !def.housing) continue;
-    const next = BUILDINGS[def.upgradeTo];
-    const cost = upgradePrice(def.kind)!;
+  for (const target of catalog.upgradeTargets) {
+    const def = BUILDINGS[target.from];
+    const next = target.def;
+    const cost = target.price;
     const addedHousing = (next.housing ?? 0) - (def.housing ?? 0);
+    const addedJobs = (next.jobs ?? 0) - (def.jobs ?? 0);
+    const addedStorage = (next.storage ?? 0) - (def.storage ?? 0);
+    const addedGoodsStorage = (next.goodsStorage ?? 0) - (def.goodsStorage ?? 0);
+    const addedWaterRadius = (next.waterRadius ?? 0) - (def.waterRadius ?? 0);
+    const addedMarketRadius = (next.marketRadius ?? 0) - (def.marketRadius ?? 0);
+    const addedBeauty = (next.beauty ?? 0) - (def.beauty ?? 0);
+    const addedBeautyRadius = (next.beautyRadius ?? 0) - (def.beautyRadius ?? 0);
+    const addedHarvestBonus = (next.harvestBonus ?? 0) - (def.harvestBonus ?? 0);
+    const curProduceCoins = def.produce ? (def.produce.goods * def.produce.price + def.produce.food * SURPLUS_PRICE) / def.produce.seconds : 0;
+    const nextProduceCoins = next.produce ? (next.produce.goods * next.produce.price + next.produce.food * SURPLUS_PRICE) / next.produce.seconds : 0;
+    const curProduceFood = def.produce ? def.produce.food / def.produce.seconds : 0;
+    const nextProduceFood = next.produce ? next.produce.food / next.produce.seconds : 0;
+    const addedProduceCoinsPerSec = nextProduceCoins - curProduceCoins;
+    const addedProduceFoodPerSec = nextProduceFood - curProduceFood;
     const addedMaxTaxPerSec = addedHousing * TAX_RATE * maxMult;
+    const directCoinsPerSec = addedMaxTaxPerSec + Math.max(0, addedProduceCoinsPerSec);
     rows.push({
       from: def.kind,
       to: next.kind,
       fromName: def.name,
       toName: next.name,
+      tier: target.tier,
+      category: BUILDINGS[target.base].category,
       level: next.level,
       upgradeCost: cost,
       totalCost: next.cost,
+      xp: next.xp,
+      xpPerCoin: cost > 0 ? next.xp / cost : 0,
       addedHousing,
+      addedJobs,
+      addedStorage,
+      addedGoodsStorage,
+      addedWaterRadius,
+      addedMarketRadius,
+      addedBeauty,
+      addedBeautyRadius,
+      addedHarvestBonus,
+      addedProduceCoinsPerSec,
+      addedProduceFoodPerSec,
       costPerAddedVillager: addedHousing > 0 ? cost / addedHousing : 0,
       totalCostPerVillager: (next.housing ?? 0) > 0 ? next.cost / (next.housing ?? 1) : 0,
-      xp: next.xp,
       addedMaxTaxPerSec,
-      upgradePaybackSeconds: addedMaxTaxPerSec > 0 ? cost / addedMaxTaxPerSec : null,
+      upgradePaybackSeconds: directCoinsPerSec > 0 ? cost / directCoinsPerSec : null,
     });
   }
   return rows;
 }
 
 export function analyzeBuildings(catalog: Catalog): BuildingAnalysisRow[] {
-  const maxMult = 0.4 + 0.8; // happiness = 100
+  const maxMult = 0.4 + 0.8;
   const rows: BuildingAnalysisRow[] = catalog.buildable.map((d) => {
     const tiles = d.w * d.h;
     const housing = d.housing ?? 0;
@@ -247,6 +402,7 @@ export function analyzeBuildings(catalog: Catalog): BuildingAnalysisRow[] {
       housing,
       jobs: d.jobs ?? 0,
       storage: d.storage ?? 0,
+      goodsStorage: d.goodsStorage ?? 0,
       harvestBonus: d.harvestBonus ?? 0,
       waterRadius: d.waterRadius ?? 0,
       marketRadius: d.marketRadius ?? 0,
@@ -255,13 +411,14 @@ export function analyzeBuildings(catalog: Catalog): BuildingAnalysisRow[] {
       beautyPerCoin: d.cost > 0 ? beauty / d.cost : 0,
       beautyPerTile: tiles > 0 ? beauty / tiles : 0,
       dominatedDecorBy: [],
+      dominatedWorkplaceBy: [],
       maxTaxPerSec,
       paybackSeconds: maxTaxPerSec > 0 ? d.cost / maxTaxPerSec : null,
     };
   });
 
-  // Check pure-decor domination (category === 'decor' with no jobs/storage/housing/etc).
-  const pureDecor = rows.filter((r) => r.category === 'decor' && r.beauty > 0);
+  // Check pure-decor domination (land decor only, so water bridges/jetties are compared separately).
+  const pureDecor = rows.filter((r) => r.category === 'decor' && r.beauty > 0 && !BUILDINGS[r.kind].onWater);
   for (const r of pureDecor) {
     for (const o of pureDecor) {
       if (o.kind === r.kind || o.level > r.level) continue;
@@ -270,14 +427,163 @@ export function analyzeBuildings(catalog: Catalog): BuildingAnalysisRow[] {
       if (ge && gt) r.dominatedDecorBy.push(o.kind);
     }
   }
+
+  // Check pure-workplace domination (buildings offering only jobs, no beauty/service/storage/produce).
+  const pureJobs = rows.filter(
+    (r) =>
+      r.jobs > 0
+      && r.housing === 0
+      && r.beauty === 0
+      && r.storage === 0
+      && r.goodsStorage === 0
+      && r.waterRadius === 0
+      && r.marketRadius === 0
+      && r.harvestBonus === 0
+      && !isFieldDef(BUILDINGS[r.kind])
+      && !BUILDINGS[r.kind].produce,
+  );
+  for (const r of pureJobs) {
+    for (const o of pureJobs) {
+      if (o.kind === r.kind || o.level > r.level) continue;
+      const oPerCoin = o.jobs / o.cost;
+      const rPerCoin = r.jobs / r.cost;
+      const oPerTile = o.jobs / o.tiles;
+      const rPerTile = r.jobs / r.tiles;
+      if (oPerCoin >= rPerCoin && oPerTile >= rPerTile && (oPerCoin > rPerCoin || oPerTile > rPerTile)) {
+        r.dominatedWorkplaceBy.push(o.kind);
+      }
+    }
+  }
+
   return rows;
+}
+
+/**
+ * Evaluates every buildable building and upgrade target against both static defs
+ * and observed usage across sensible human styles, flagging items that are
+ * never worth building (dominated, zero economy benefit, or never chosen).
+ */
+export function evaluateBuildingVerdicts(
+  catalog: Catalog,
+  buildingAnalysis: BuildingAnalysisRow[],
+  upgradeAnalysis: UpgradeAnalysisRow[],
+  aggregates: StrategyAggregate[],
+): { all: BuildingVerdict[]; neverWorthBuilding: BuildingVerdict[] } {
+  const sensible = aggregates.filter((a) => a.sensible);
+  const analysisByKind = new Map(buildingAnalysis.map((r) => [r.kind, r]));
+  void upgradeAnalysis;
+
+  const countInAgg = (agg: StrategyAggregate, kind: BuildingKind, isUpgrade: boolean): number => {
+    let total = 0;
+    for (const run of agg.runs) {
+      if (isUpgrade) {
+        total += run.upgradeCounts[kind] ?? 0;
+      } else {
+        // Count buildings of this kind OR upgraded versions whose base is this kind.
+        for (const [k, n] of Object.entries(run.buildingCounts)) {
+          if (BASE_KIND[k as BuildingKind] === kind) total += n ?? 0;
+        }
+      }
+    }
+    return total;
+  };
+
+  const verdicts: BuildingVerdict[] = [];
+
+  for (const def of catalog.buildable) {
+    const row = analysisByKind.get(def.kind);
+    const builtByStrategies: Partial<Record<string, number>> = {};
+    let totalBuiltAcrossStyles = 0;
+    for (const agg of sensible) {
+      const c = countInAgg(agg, def.kind, false);
+      if (c > 0) builtByStrategies[agg.strategy] = c;
+      totalBuiltAcrossStyles += c;
+    }
+
+    const reasons: string[] = [];
+    const hasEconomyRole =
+      (def.housing ?? 0) > 0
+      || (def.jobs ?? 0) > 0
+      || (def.storage ?? 0) > 0
+      || (def.goodsStorage ?? 0) > 0
+      || (def.waterRadius ?? 0) > 0
+      || (def.marketRadius ?? 0) > 0
+      || (def.beauty ?? 0) > 0
+      || (def.harvestBonus ?? 0) > 0
+      || def.produce !== undefined
+      || isFieldDef(def);
+
+    if (!hasEconomyRole && def.xp === 0) {
+      reasons.push('no simulation benefit (0 xp, no housing/jobs/beauty/storage/services)');
+    }
+    if (row && row.dominatedDecorBy.length > 0) {
+      reasons.push(`strictly dominated decor by ${row.dominatedDecorBy.slice(0, 3).join(', ')}`);
+    }
+    if (row && row.dominatedWorkplaceBy.length > 0) {
+      reasons.push(`strictly dominated workplace by ${row.dominatedWorkplaceBy.join(', ')}`);
+    }
+    if (totalBuiltAcrossStyles === 0) {
+      reasons.push('never built by any sensible strategy');
+    }
+
+    const worthBuilding =
+      reasons.length === 0
+      || (totalBuiltAcrossStyles > 0 && hasEconomyRole && (!row || (row.dominatedDecorBy.length === 0 && row.dominatedWorkplaceBy.length === 0)));
+
+    verdicts.push({
+      kind: def.kind,
+      name: def.name,
+      category: def.category,
+      level: def.level,
+      cost: def.cost,
+      isUpgrade: false,
+      builtByStrategies,
+      totalBuiltAcrossStyles,
+      worthBuilding,
+      reasons,
+    });
+  }
+
+  for (const target of catalog.upgradeTargets) {
+    const builtByStrategies: Partial<Record<string, number>> = {};
+    let totalBuiltAcrossStyles = 0;
+    for (const agg of sensible) {
+      const c = countInAgg(agg, target.to, true);
+      if (c > 0) builtByStrategies[agg.strategy] = c;
+      totalBuiltAcrossStyles += c;
+    }
+    const reasons: string[] = [];
+    if (totalBuiltAcrossStyles === 0) {
+      reasons.push(`upgrade never bought by any sensible strategy (cost ${target.price}, level ${target.def.level})`);
+    }
+    verdicts.push({
+      kind: target.to,
+      name: target.def.name,
+      category: BUILDINGS[target.base].category,
+      level: target.def.level,
+      cost: target.price,
+      isUpgrade: true,
+      builtByStrategies,
+      totalBuiltAcrossStyles,
+      worthBuilding: totalBuiltAcrossStyles > 0 && reasons.length === 0,
+      reasons,
+    });
+  }
+
+  const neverWorthBuilding = verdicts.filter((v) => !v.worthBuilding);
+  return { all: verdicts, neverWorthBuilding };
 }
 
 export function exportConstants(): Record<string, number> {
   return {
+    MAP_W,
+    MAP_H,
+    PLOT_SIZE,
+    PLOT_COUNT,
     START_COINS,
     START_FOOD,
     BASE_STORAGE,
+    BASE_GOODS_STORAGE,
     EAT_SECONDS,
     TAX_RATE,
     SURPLUS_PRICE,

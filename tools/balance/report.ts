@@ -1,10 +1,17 @@
 import { MAX_LEVEL } from '../../src/sim/defs';
 import { QUESTS } from '../../src/sim/quests';
+import {
+  analyzeBuildings, analyzeCrops, analyzeProduce, analyzeUpgrades, buildCatalog,
+  evaluateBuildingVerdicts, exportConstants, type Catalog,
+} from './catalog';
+import {
+  defaultStrategies, runCropComparison, runDeadEndProbes, runStrategy, type StrategySpec,
+} from './strategies';
 import type {
-  BalanceReport, BuildingAnalysisRow, CropAnalysisRow, DeadEndProbe,
-  ProduceAnalysisRow, RunSummary, StrategyAggregate, UpgradeAnalysisRow,
+  BalanceConfig, BalanceReport, BuildingAnalysisRow, BuildingVerdict, CropAnalysisRow, CropBenchmarkRow,
+  CurvePoint, DeadEndProbe, HappinessStats, ProduceAnalysisRow, RunSummary, StallSummary, StalledQuestSummary,
+  StrategyAggregate, UpgradeAnalysisRow,
 } from './types';
-import type { CropBenchmarkRow, StrategySpec } from './strategies';
 
 function median(values: number[]): number {
   if (values.length === 0) return 0;
@@ -20,7 +27,89 @@ export function fmtTime(seconds: number | null | undefined): string {
   return `${(seconds / 3600).toFixed(2)}h`;
 }
 
-export function aggregateStrategy(spec: StrategySpec, runs: RunSummary[]): StrategyAggregate {
+function fmtPct(share: number): string {
+  return `${Math.round(share * 100)}%`;
+}
+
+function buildMedianCurves(runs: RunSummary[]): CurvePoint[] {
+  if (runs.length === 0) return [];
+  const maxLen = Math.max(...runs.map((r) => r.snapshots.length));
+  if (maxLen === 0) return [];
+  // Subsample to <= 12 evenly spaced points for compact, diffable curves.
+  const step = Math.max(1, Math.ceil(maxLen / 10));
+  const indices: number[] = [];
+  for (let i = 0; i < maxLen; i += step) indices.push(i);
+  if (indices[indices.length - 1] !== maxLen - 1) indices.push(maxLen - 1);
+
+  return indices.map((idx) => {
+    const picks = runs.map((r) => r.snapshots[Math.min(idx, r.snapshots.length - 1)]!);
+    return {
+      time: Math.round(median(picks.map((s) => s.time))),
+      activeTime: Math.round(median(picks.map((s) => s.activeTime))),
+      level: Math.round(median(picks.map((s) => s.level)) * 10) / 10,
+      coins: Math.round(median(picks.map((s) => s.coins))),
+      food: Math.round(median(picks.map((s) => s.food)) * 10) / 10,
+      storage: Math.round(median(picks.map((s) => s.storage))),
+      goods: Math.round(median(picks.map((s) => s.goods))),
+      goodsCapacity: Math.round(median(picks.map((s) => s.goodsCapacity))),
+      population: Math.round(median(picks.map((s) => s.population))),
+      happiness: Math.round(median(picks.map((s) => s.happiness)) * 10) / 10,
+    };
+  });
+}
+
+function aggregateHappiness(runs: RunSummary[]): HappinessStats {
+  return {
+    final: Math.round(median(runs.map((r) => r.happinessStats.final)) * 10) / 10,
+    mean: Math.round(median(runs.map((r) => r.happinessStats.mean)) * 10) / 10,
+    min: Math.round(median(runs.map((r) => r.happinessStats.min)) * 10) / 10,
+    max: Math.round(median(runs.map((r) => r.happinessStats.max)) * 10) / 10,
+    shareAbove80: Math.round(median(runs.map((r) => r.happinessStats.shareAbove80)) * 1000) / 1000,
+    shareAbove90: Math.round(median(runs.map((r) => r.happinessStats.shareAbove90)) * 1000) / 1000,
+    shareBelowMoveIn: Math.round(median(runs.map((r) => r.happinessStats.shareBelowMoveIn)) * 1000) / 1000,
+  };
+}
+
+function aggregateStalls(runs: RunSummary[], thresholdSeconds: number): StallSummary {
+  const byQuest = new Map<number, { questId: string; questText: string; activeDurs: number[]; wallDurs: number[]; runs: Set<number> }>();
+  let maxStallActive = 0;
+
+  runs.forEach((run, runIdx) => {
+    for (const s of run.goalStalls) {
+      if (s.activeDuration > maxStallActive) maxStallActive = s.activeDuration;
+      let entry = byQuest.get(s.questIndex);
+      if (!entry) {
+        entry = { questId: s.questId, questText: s.questText, activeDurs: [], wallDurs: [], runs: new Set() };
+        byQuest.set(s.questIndex, entry);
+      }
+      entry.activeDurs.push(s.activeDuration);
+      entry.wallDurs.push(s.wallDuration);
+      entry.runs.add(runIdx);
+    }
+  });
+
+  const stalledQuests: StalledQuestSummary[] = [...byQuest.entries()]
+    .map(([questIndex, v]) => ({
+      questIndex,
+      questId: v.questId,
+      questText: v.questText,
+      runsStalled: v.runs.size,
+      medianActiveDuration: Math.round(median(v.activeDurs)),
+      medianWallDuration: Math.round(median(v.wallDurs)),
+    }))
+    .sort((a, b) => b.runsStalled - a.runsStalled || b.medianActiveDuration - a.medianActiveDuration || a.questIndex - b.questIndex);
+
+  return {
+    stallThresholdSeconds: thresholdSeconds,
+    medianStallCount: Math.round(median(runs.map((r) => r.goalStalls.length)) * 10) / 10,
+    medianStallActiveSeconds: Math.round(median(runs.map((r) => r.totalStallActiveSeconds))),
+    medianStallWallSeconds: Math.round(median(runs.map((r) => r.totalStallWallSeconds))),
+    maxStallActiveSeconds: Math.round(maxStallActive),
+    stalledQuests,
+  };
+}
+
+export function aggregateStrategy(spec: StrategySpec, runs: RunSummary[], catalog: Catalog): StrategyAggregate {
   const levelMedianWall: Record<number, number | null> = {};
   const levelMedianActive: Record<number, number | null> = {};
   for (let lv = 2; lv <= MAX_LEVEL; lv++) {
@@ -36,21 +125,41 @@ export function aggregateStrategy(spec: StrategySpec, runs: RunSummary[]): Strat
     questMedianWall[q] = walls.length > 0 ? median(walls) : null;
   }
 
+  const upgradeMedianWall: Record<string, number | null> = {};
+  const upgradeMedianActive: Record<string, number | null> = {};
+  for (const target of catalog.upgradeTargets) {
+    const walls = runs.map((r) => r.upgradeTimes.find((m) => m.to === target.to)?.wallTime).filter((v): v is number => v !== undefined);
+    const actives = runs.map((r) => r.upgradeTimes.find((m) => m.to === target.to)?.activeTime).filter((v): v is number => v !== undefined);
+    upgradeMedianWall[target.to] = walls.length > 0 ? median(walls) : null;
+    upgradeMedianActive[target.to] = actives.length > 0 ? median(actives) : null;
+  }
+
   return {
     strategy: spec.id,
     description: spec.description,
+    sensible: spec.sensible !== false,
     session: spec.session,
     seeds: runs.map((r) => r.seed),
     runs,
     levelMedianWall,
     levelMedianActive,
     questMedianWall,
+    upgradeMedianWall,
+    upgradeMedianActive,
     deadEndCount: runs.filter((r) => r.endReason === 'dead_end').length,
     medianFinalLevel: median(runs.map((r) => r.finalLevel)),
     medianFinalCoins: Math.round(median(runs.map((r) => r.finalCoins))),
+    medianFinalFood: Math.round(median(runs.map((r) => r.finalFood)) * 10) / 10,
+    medianFinalGoods: Math.round(median(runs.map((r) => r.finalGoods))),
+    medianFinalGoodsCapacity: Math.round(median(runs.map((r) => r.finalGoodsCapacity))),
     medianFinalPop: Math.round(median(runs.map((r) => r.finalPopulation))),
     medianFinalHappiness: Math.round(median(runs.map((r) => r.finalHappiness)) * 10) / 10,
     medianFinalQuest: Math.round(median(runs.map((r) => r.finalQuest))),
+    medianUpgradeCount: Math.round(median(runs.map((r) => r.totalUpgradesAll))),
+    medianPlotsBought: Math.round(median(runs.map((r) => r.landTimes.length))),
+    happinessStats: aggregateHappiness(runs),
+    stallSummary: aggregateStalls(runs, spec.stallSeconds ?? 600),
+    curves: buildMedianCurves(runs),
   };
 }
 
@@ -61,141 +170,37 @@ function pad(s: string | number, w: number, right = false): string {
 
 export function formatTextReport(
   report: BalanceReport,
-  cropBenchmarks: CropBenchmarkRow[],
   jsonPath: string,
 ): string {
   const lines: string[] = [];
   lines.push('Meadowmere Balance Report');
-  lines.push(`Generated: ${report.generatedAt}`);
+  lines.push(`Generated: ${report.generatedAt} | Runtime: ${(report.runtimeMs / 1000).toFixed(2)}s`);
+  lines.push(
+    `Config: hours=${report.config.activeHours}h, awayHours=${report.config.awayHours}h, `
+    + `seeds=[${report.config.seeds.join(',')}], apm=${report.config.apm}, stall=${report.config.stallMinutes}m`,
+  );
   lines.push(`JSON report: ${jsonPath}`);
   lines.push('');
 
-  // 1. Crop economics table.
-  lines.push('## Crops (derived from src/sim/defs.ts)');
-  lines.push(
-    [
-      pad('crop', 9), pad('lv', 2, true), pad('grow', 5, true), pad('cost', 4, true),
-      pad('net$', 4, true), pad('food', 4, true), pad('xp', 3, true),
-      pad('net$/s', 7, true), pad('surp$/s', 7, true), pad('food/s', 6, true),
-      pad('xp/s', 6, true), pad('surp$/h', 7, true), pad('dominated(active)', 44), 'dominated(every style)',
-    ].join(' '),
-  );
-  for (const c of report.cropAnalysis) {
-    lines.push(
-      [
-        pad(c.kind, 9), pad(c.level, 2, true), pad(`${c.growTime}s`, 5, true), pad(c.cost, 4, true),
-        pad(c.netCoins, 4, true), pad(c.food, 4, true), pad(c.xp, 3, true),
-        pad(c.netCoinsPerSec.toFixed(3), 7, true), pad(c.surplusCoinsPerSec.toFixed(3), 7, true),
-        pad(c.foodPerSec.toFixed(3), 6, true), pad(c.xpPerSec.toFixed(3), 6, true),
-        pad(c.surplusCoinsPerHarvest.toFixed(0), 7, true),
-        pad(c.strictlyDominatedByAtActive.length > 0 ? c.strictlyDominatedByAtActive.join(',') : '-', 44),
-        c.strictlyDominatedEverywhere.length > 0 ? c.strictlyDominatedEverywhere.join(',') : '-',
-      ].join(' '),
-    );
-  }
-  lines.push('');
-
-  // 2. Crop head-to-head benchmark.
-  lines.push('## Crop head-to-head (4 fixed fields, full storage, level max)');
-  lines.push(
-    [pad('crop', 9), pad('mode', 14), pad('coinsΔ', 8, true), pad('xpΔ', 6, true), pad('harvests', 8, true)].join(' '),
-  );
-  for (const b of cropBenchmarks) {
-    lines.push(
-      [
-        pad(b.crop, 9), pad(b.mode, 14),
-        pad(b.coinsDelta >= 0 ? `+${b.coinsDelta}` : b.coinsDelta, 8, true),
-        pad(`+${b.xpDelta}`, 6, true), pad(b.harvested, 8, true),
-      ].join(' '),
-    );
-  }
-  lines.push('');
-
-  // 2b. Animal produce table.
-  lines.push('## Animal pens (derived from src/sim/defs.ts `produce`)');
-  lines.push(
-    [
-      pad('kind', 10), pad('lv', 2, true), pad('cost', 4, true), pad('sz', 3, true),
-      pad('job', 3, true), pad('time', 5, true), pad('food', 4, true), pad('coin', 4, true),
-      pad('xp', 3, true), pad('$/s', 6, true), pad('surp$/s', 7, true), pad('food/s', 6, true),
-      pad('xp/s', 6, true), pad('payback(surp)', 13, true),
-    ].join(' '),
-  );
-  for (const p of report.produceAnalysis) {
-    lines.push(
-      [
-        pad(p.kind, 10), pad(p.level, 2, true), pad(p.cost, 4, true), pad(p.tiles, 3, true),
-        pad(p.jobs, 3, true), pad(`${p.seconds}s`, 5, true), pad(p.food, 4, true), pad(p.coins, 4, true),
-        pad(p.xp, 3, true), pad(p.coinsPerSec.toFixed(3), 6, true), pad(p.surplusCoinsPerSec.toFixed(3), 7, true),
-        pad(p.foodPerSec.toFixed(3), 6, true), pad(p.xpPerSec.toFixed(3), 6, true),
-        pad(fmtTime(p.paybackSecondsSurplus), 13, true),
-      ].join(' '),
-    );
-  }
-  lines.push('');
-
-  // 2c. Home upgrade table.
-  lines.push('## Home upgrades (derived from src/sim/defs.ts `upgradeTo`)');
-  lines.push(
-    [
-      pad('upgrade', 22), pad('lv', 2, true), pad('price', 5, true), pad('total', 5, true),
-      pad('+hou', 4, true), pad('$/+pop', 6, true), pad('tot$/p', 6, true), pad('xp', 3, true),
-      pad('payback(maxHap)', 15, true),
-    ].join(' '),
-  );
-  for (const u of report.upgradeAnalysis) {
-    lines.push(
-      [
-        pad(`${u.from}->${u.to}`, 22), pad(u.level, 2, true), pad(u.upgradeCost, 5, true),
-        pad(u.totalCost, 5, true), pad(`+${u.addedHousing}`, 4, true),
-        pad(Math.round(u.costPerAddedVillager), 6, true), pad(Math.round(u.totalCostPerVillager), 6, true),
-        pad(u.xp, 3, true), pad(fmtTime(u.upgradePaybackSeconds), 15, true),
-      ].join(' '),
-    );
-  }
-  lines.push('');
-
-  // 3. Building value table.
-  lines.push('## Buildings (derived from src/sim/defs.ts)');
-  lines.push(
-    [
-      pad('kind', 10), pad('lv', 2, true), pad('cost', 4, true), pad('sz', 3, true),
-      pad('xp', 3, true), pad('xp/$', 5, true), pad('hou', 3, true), pad('job', 3, true),
-      pad('sto', 3, true), pad('bon', 4, true), pad('bty', 3, true), pad('rad', 3, true),
-      pad('bty/$', 6, true), pad('bty/t', 5, true), pad('payback', 8, true), 'decor dominated by',
-    ].join(' '),
-  );
-  for (const b of report.buildingAnalysis) {
-    lines.push(
-      [
-        pad(b.kind, 10), pad(b.level, 2, true), pad(b.cost, 4, true), pad(b.tiles, 3, true),
-        pad(b.xp, 3, true), pad(b.xpPerCoin.toFixed(2), 5, true), pad(b.housing, 3, true), pad(b.jobs, 3, true),
-        pad(b.storage, 3, true), pad(b.harvestBonus > 0 ? `+${Math.round(b.harvestBonus * 100)}%` : '-', 4, true),
-        pad(b.beauty, 3, true), pad(b.waterRadius || b.marketRadius || b.beautyRadius, 3, true),
-        pad(b.beauty > 0 ? b.beautyPerCoin.toFixed(3) : '-', 6, true),
-        pad(b.beauty > 0 ? b.beautyPerTile.toFixed(1) : '-', 5, true),
-        pad(b.paybackSeconds !== null ? fmtTime(b.paybackSeconds) : '-', 8, true),
-        b.dominatedDecorBy.length > 0 ? b.dominatedDecorBy.join(',') : '-',
-      ].join(' '),
-    );
-  }
-  lines.push('');
-
-  // 4. Level pacing summary across strategies (median wall time, plus active time for casual).
-  lines.push('## Level pacing (median wall time across seeds; active time in brackets for away schedules)');
-  const lvHeader = [pad('strategy', 22), ...Array.from({ length: MAX_LEVEL - 1 }, (_, i) => pad(`L${i + 2}`, 7, true)), pad('end', 10)];
+  // 1. Level pacing summary across strategies.
+  lines.push('## Level pacing (median wall time across seeds; active time below for away schedules)');
+  const lvHeader = [
+    pad('strategy', 16),
+    ...Array.from({ length: MAX_LEVEL - 1 }, (_, i) => pad(`L${i + 2}`, 7, true)),
+    pad('end', 10),
+  ];
   lines.push(lvHeader.join(' '));
   for (const agg of report.strategies) {
     const isCasual = agg.session.awaySchedule.length > 0;
     const cols = [
-      pad(agg.strategy, 22),
+      pad(agg.strategy, 16),
       ...Array.from({ length: MAX_LEVEL - 1 }, (_, i) => pad(fmtTime(agg.levelMedianWall[i + 2]), 7, true)),
       pad(agg.deadEndCount > 0 ? `DEAD(${agg.deadEndCount})` : agg.runs[0]?.endReason ?? '-', 10),
     ];
     lines.push(cols.join(' '));
     if (isCasual) {
       const actCols = [
-        pad('  (active time)', 22),
+        pad('  (active)', 16),
         ...Array.from({ length: MAX_LEVEL - 1 }, (_, i) => pad(fmtTime(agg.levelMedianActive[i + 2]), 7, true)),
         pad(`q=${agg.medianFinalQuest}/${QUESTS.length}`, 10),
       ];
@@ -204,54 +209,81 @@ export function formatTextReport(
   }
   lines.push('');
 
-  // 5. Final state summary & quest pacing per strategy.
+  // 2. Strategy summaries (coins, food, goods, happiness, upgrades, land, quests).
   lines.push('## Strategy summaries (median across seeds)');
   lines.push(
     [
-      pad('strategy', 22), pad('wall', 7, true), pad('active', 7, true),
-      pad('lv', 3, true), pad('coins', 7, true), pad('pop', 4, true),
-      pad('hap', 5, true), pad('quest', 6, true), pad('harv', 5, true),
-      pad('coll', 4, true), pad('upg', 3, true), pad('away$', 6, true), pad('awQ$', 5, true),
+      pad('strategy', 14), pad('wall', 7, true), pad('act', 6, true),
+      pad('lv', 3, true), pad('coins', 7, true), pad('food', 5, true),
+      pad('goods', 7, true), pad('pop', 4, true), pad('hap(m/f)', 11, true),
+      pad('>=80%', 5, true), pad('quest', 6, true), pad('upgs', 4, true),
+      pad('plots', 5, true), pad('stalls', 6, true),
     ].join(' '),
   );
   for (const agg of report.strategies) {
-    const r0 = agg.runs[0]!;
     lines.push(
       [
-        pad(agg.strategy, 22),
+        pad(agg.strategy, 14),
         pad(fmtTime(median(agg.runs.map((r) => r.wallTime))), 7, true),
-        pad(fmtTime(median(agg.runs.map((r) => r.activeTime))), 7, true),
+        pad(fmtTime(median(agg.runs.map((r) => r.activeTime))), 6, true),
         pad(agg.medianFinalLevel, 3, true),
         pad(agg.medianFinalCoins, 7, true),
+        pad(Math.round(agg.medianFinalFood), 5, true),
+        pad(`${agg.medianFinalGoods}/${agg.medianFinalGoodsCapacity}`, 7, true),
         pad(agg.medianFinalPop, 4, true),
-        pad(agg.medianFinalHappiness.toFixed(1), 5, true),
+        pad(`${agg.happinessStats.mean.toFixed(0)}/${agg.happinessStats.final.toFixed(0)}`, 11, true),
+        pad(fmtPct(agg.happinessStats.shareAbove80), 5, true),
         pad(`${agg.medianFinalQuest}/${QUESTS.length}`, 6, true),
-        pad(Math.round(median(agg.runs.map((r) => r.totalHarvested))), 5, true),
-        pad(Math.round(median(agg.runs.map((r) => r.totalCollected))), 4, true),
-        pad(Math.round(median(agg.runs.map((r) => r.totalUpgraded))), 3, true),
-        pad(Math.round(median(agg.runs.map((r) => r.awayCoinsEarned))), 6, true),
-        pad(Math.round(median(agg.runs.map((r) => r.awayGoalCoinsEarned))), 5, true),
+        pad(agg.medianUpgradeCount, 4, true),
+        pad(agg.medianPlotsBought, 5, true),
+        pad(agg.stallSummary.medianStallCount, 6, true),
       ].join(' '),
     );
-    if (r0.awaySecondsRaw > r0.awaySecondsApplied) {
-      lines.push(`   note: away capped ${fmtTime(r0.awaySecondsApplied)} / ${fmtTime(r0.awaySecondsRaw)} raw (${Math.round((r0.awaySecondsApplied / r0.awaySecondsRaw) * 100)}%)`);
+    const r0 = agg.runs[0];
+    if (r0 && r0.awaySecondsRaw > r0.awaySecondsApplied) {
+      lines.push(
+        `   away capped ${fmtTime(r0.awaySecondsApplied)} / ${fmtTime(r0.awaySecondsRaw)} raw `
+        + `(${Math.round((r0.awaySecondsApplied / r0.awaySecondsRaw) * 100)}%), awayTax=${Math.round(median(agg.runs.map((r) => r.awayCoinsEarned)))}`,
+      );
     }
   }
   lines.push('');
 
-  // 5b. Trading per strategy.
+  // 3. Time to each upgrade tier across strategies.
+  lines.push('## Upgrade tier pacing (median wall time to first upgrade of each tier)');
+  const stratCols = report.strategies;
+  lines.push(
+    [
+      pad('upgrade', 22), pad('lv', 2, true), pad('price', 5, true),
+      ...stratCols.map((s) => pad(s.strategy.slice(0, 10), 10, true)),
+    ].join(' '),
+  );
+  for (const u of report.upgradeAnalysis) {
+    lines.push(
+      [
+        pad(`${u.from}->${u.to}`, 22),
+        pad(u.level, 2, true),
+        pad(u.upgradeCost, 5, true),
+        ...stratCols.map((s) => pad(fmtTime(s.upgradeMedianWall[u.to]), 10, true)),
+      ].join(' '),
+    );
+  }
+  lines.push('');
+
+  // 4. Trading summary per style.
   lines.push('## Trading (median across seeds)');
   lines.push(
     [
-      pad('strategy', 22), pad('orders', 6, true), pad('thrown', 6, true), pad('order$', 7, true),
+      pad('strategy', 14), pad('orders', 6, true), pad('thrown', 6, true), pad('order$', 7, true),
       pad('sold$', 7, true), pad('merch$', 7, true), pad('bought$', 7, true), pad('trades', 6, true),
+      pad('harv', 5, true), pad('coll', 5, true),
     ].join(' '),
   );
   for (const agg of report.strategies) {
     const m = (pick: (r: RunSummary) => number): number => Math.round(median(agg.runs.map(pick)));
     lines.push(
       [
-        pad(agg.strategy, 22),
+        pad(agg.strategy, 14),
         pad(m((r) => r.trade.ordersFilled), 6, true),
         pad(m((r) => r.trade.ordersDiscarded), 6, true),
         pad(m((r) => r.trade.orderCoins), 7, true),
@@ -259,86 +291,259 @@ export function formatTextReport(
         pad(m((r) => r.trade.merchantSoldCoins), 7, true),
         pad(m((r) => r.trade.merchantBoughtCoins), 7, true),
         pad(m((r) => r.trade.merchantTrades), 6, true),
+        pad(m((r) => r.totalHarvested), 5, true),
+        pad(m((r) => r.totalCollected), 5, true),
       ].join(' '),
     );
   }
   lines.push('');
 
-  // 6. Goal pacing (median wall time for selected key strategies).
+  // 5. Goal stalls (no progress for N active minutes).
+  lines.push(`## Goal stalls (no progress for >= ${report.config.stallMinutes}m active time)`);
+  lines.push(
+    [
+      pad('strategy', 14), pad('stalls', 6, true), pad('totAct', 7, true), pad('totWall', 8, true),
+      pad('maxAct', 7, true), 'top stalled goals',
+    ].join(' '),
+  );
+  for (const agg of report.strategies) {
+    const st = agg.stallSummary;
+    const top = st.stalledQuests
+      .slice(0, 3)
+      .map((q) => `#${q.questIndex} ${q.questId} (${fmtTime(q.medianActiveDuration)}, ${q.runsStalled}/${agg.runs.length})`)
+      .join('; ');
+    lines.push(
+      [
+        pad(agg.strategy, 14),
+        pad(st.medianStallCount, 6, true),
+        pad(fmtTime(st.medianStallActiveSeconds), 7, true),
+        pad(fmtTime(st.medianStallWallSeconds), 8, true),
+        pad(fmtTime(st.maxStallActiveSeconds), 7, true),
+        top || '-',
+      ].join(' '),
+    );
+  }
+  lines.push('');
+
+  // 6. Goal pacing table across key styles.
   lines.push('## Goal pacing (median wall time)');
-  const questStrats = ['attentive', 'attentive_no_comfort', 'attentive_no_services', 'greedy', 'casual_30m', 'casual_120m']
-    .map((id) => report.strategies.find((s) => s.strategy === id))
-    .filter((s): s is StrategyAggregate => Boolean(s));
-  lines.push([pad('#', 2, true), pad('goal', 38), ...questStrats.map((s) => pad(s.strategy.slice(0, 10), 10, true))].join(' '));
+  const questStrats = report.strategies.filter((s) => s.sensible).slice(0, 7);
+  lines.push([pad('#', 2, true), pad('goal', 36), ...questStrats.map((s) => pad(s.strategy.slice(0, 10), 10, true))].join(' '));
   for (let q = 0; q < QUESTS.length; q++) {
     lines.push(
       [
         pad(q, 2, true),
-        pad(QUESTS[q]!.text.slice(0, 38), 38),
+        pad(QUESTS[q]!.text.slice(0, 36), 36),
         ...questStrats.map((s) => pad(fmtTime(s.questMedianWall[q]), 10, true)),
       ].join(' '),
     );
   }
   lines.push('');
 
-  // 6b. Land: when each plot was bought (median across seeds that got that far).
-  lines.push('## Land purchases (median wall time, active time in brackets; price and why, first seed)');
+  // 7. Coins / food / goods / happiness curves per style (median across seeds).
+  lines.push('## Coins / food / goods / happiness curves (median across seeds)');
   for (const agg of report.strategies) {
-    const most = Math.max(0, ...agg.runs.map((r) => r.landTimes.length));
-    if (most === 0) continue;
-    lines.push(`### ${agg.strategy}: ${agg.runs.map((r) => r.landTimes.length).join('/')} plots bought by seed`);
-    const first = agg.runs[0]!;
-    for (let n = 1; n <= most; n++) {
-      const marks = agg.runs.map((r) => r.landTimes[n - 1]).filter((m): m is NonNullable<typeof m> => m !== undefined);
-      const mark = first.landTimes[n - 1];
-      lines.push([
-        pad(`#${n}`, 4),
-        pad(fmtTime(median(marks.map((m) => m.wallTime))), 8, true),
-        pad(`(${fmtTime(median(marks.map((m) => m.activeTime)))})`, 10, true),
-        pad(mark ? `🪙${mark.price}` : '', 8, true),
-        pad(mark ? `lv${mark.level}` : '', 5, true),
-        mark ? mark.reason : '',
-        marks.length < agg.runs.length ? `(${marks.length}/${agg.runs.length} seeds)` : '',
-      ].join(' '));
-    }
-  }
-  lines.push('');
-
-  // 7. Time-series snapshots (seed 0) for main strategies.
-  lines.push('## Progression snapshots (first seed)');
-  for (const id of ['attentive', 'greedy', 'farmer', 'casual_30m', 'casual_120m', 'casual_240m']) {
-    const agg = report.strategies.find((s) => s.strategy === id);
-    if (!agg) continue;
-    const run = agg.runs[0]!;
-    lines.push(`### ${id} (seed ${run.seed}) — ${run.endReason}: ${run.endDetail}`);
-    lines.push([pad('time', 7, true), pad('act', 6, true), pad('lv', 2, true), pad('pop', 3, true), pad('hap', 5, true), pad('coins', 7, true), pad('food', 6, true), pad('fld', 3, true), pad('hom', 3, true), pad('q', 2, true)].join(' '));
-    // Subsample to <= 12 rows.
-    const step = Math.max(1, Math.ceil(run.snapshots.length / 10));
-    const shown = run.snapshots.filter((_, idx) => idx === 0 || idx === run.snapshots.length - 1 || idx % step === 0);
-    for (const sn of shown) {
+    const run0 = agg.runs[0]!;
+    lines.push(`### ${agg.strategy} (hap mean=${agg.happinessStats.mean} min=${agg.happinessStats.min} >=80%=${fmtPct(agg.happinessStats.shareAbove80)})`);
+    lines.push(
+      [
+        pad('wall', 7, true), pad('act', 6, true), pad('lv', 4, true), pad('coins', 7, true),
+        pad('food/sto', 10, true), pad('goods/cap', 9, true), pad('pop', 4, true), pad('hap', 5, true),
+      ].join(' '),
+    );
+    for (const pt of agg.curves) {
       lines.push(
         [
-          pad(fmtTime(sn.time), 7, true), pad(fmtTime(sn.activeTime), 6, true), pad(sn.level, 2, true),
-          pad(sn.population, 3, true), pad(sn.happiness.toFixed(1), 5, true), pad(sn.coins, 7, true),
-          pad(sn.food.toFixed(0), 6, true), pad(sn.fields, 3, true), pad(sn.homes, 3, true), pad(sn.quest, 2, true),
+          pad(fmtTime(pt.time), 7, true),
+          pad(fmtTime(pt.activeTime), 6, true),
+          pad(pt.level.toFixed(0), 4, true),
+          pad(pt.coins, 7, true),
+          pad(`${Math.round(pt.food)}/${pt.storage}`, 10, true),
+          pad(`${pt.goods}/${pt.goodsCapacity}`, 9, true),
+          pad(pt.population, 4, true),
+          pad(pt.happiness.toFixed(1), 5, true),
         ].join(' '),
       );
     }
-    const builtStr = Object.entries(run.buildingCounts).sort((a, b) => (b[1] ?? 0) - (a[1] ?? 0)).map(([k, v]) => `${k}:${v}`).join(' ');
-    const cropStr = Object.entries(run.cropPlantCounts).map(([k, v]) => `${k}:${v}`).join(' ');
-    lines.push(`   buildings: ${builtStr || '-'}`);
-    lines.push(`   planted:   ${cropStr || '-'}`);
+    const builtStr = Object.entries(run0.buildingCounts)
+      .sort((a, b) => (b[1] ?? 0) - (a[1] ?? 0))
+      .slice(0, 14)
+      .map(([k, v]) => `${k}:${v}`)
+      .join(' ');
+    const upgStr = Object.entries(run0.upgradeCounts)
+      .sort((a, b) => (b[1] ?? 0) - (a[1] ?? 0))
+      .map(([k, v]) => `${k}:${v}`)
+      .join(' ');
+    lines.push(`   buildings(s0): ${builtStr || '-'}`);
+    lines.push(`   upgrades(s0):  ${upgStr || '-'}`);
   }
   lines.push('');
 
-  // 8. Dead-end probes.
+  // 8. Buildings never worth building (static + empirical across sensible styles).
+  lines.push('## Buildings never worth building (static dominance / 0 economy value / unbuilt by sensible styles)');
+  if (report.neverWorthBuilding.length === 0) {
+    lines.push('None — every buildable building and upgrade tier was worth building.');
+  } else {
+    lines.push([pad('kind', 20), pad('cat', 8), pad('lv', 2, true), pad('cost', 5, true), pad('built', 5, true), 'reason'].join(' '));
+    for (const v of report.neverWorthBuilding) {
+      lines.push(
+        [
+          pad(v.isUpgrade ? `${v.kind} (upg)` : v.kind, 20),
+          pad(v.category ?? '-', 8),
+          pad(v.level, 2, true),
+          pad(v.cost, 5, true),
+          pad(v.totalBuiltAcrossStyles, 5, true),
+          v.reasons.join('; '),
+        ].join(' '),
+      );
+    }
+  }
+  lines.push('');
+
+  // 9. Static tables: crops, animal pens, all upgrades.
+  lines.push('## Crops (derived from src/sim/defs.ts)');
+  lines.push(
+    [
+      pad('crop', 10), pad('lv', 2, true), pad('grow', 5, true), pad('cost', 4, true),
+      pad('net$', 4, true), pad('food', 4, true), pad('xp', 3, true),
+      pad('surp$/s', 7, true), pad('xp/s', 6, true), pad('surp$/h', 7, true), 'dominated(every style)',
+    ].join(' '),
+  );
+  for (const c of report.cropAnalysis) {
+    lines.push(
+      [
+        pad(c.kind, 10), pad(c.level, 2, true), pad(`${c.growTime}s`, 5, true), pad(c.cost, 4, true),
+        pad(c.netCoins, 4, true), pad(c.food, 4, true), pad(c.xp, 3, true),
+        pad(c.surplusCoinsPerSec.toFixed(3), 7, true), pad(c.xpPerSec.toFixed(3), 6, true),
+        pad(c.surplusCoinsPerHarvest.toFixed(0), 7, true),
+        c.strictlyDominatedEverywhere.length > 0 ? c.strictlyDominatedEverywhere.join(',') : '-',
+      ].join(' '),
+    );
+  }
+  lines.push('');
+
+  lines.push('## All building upgrades (derived from src/sim/defs.ts `upgradeTo`)');
+  lines.push(
+    [
+      pad('upgrade', 22), pad('lv', 2, true), pad('price', 5, true), pad('xp', 3, true),
+      pad('+hou', 4, true), pad('+job', 4, true), pad('+sto', 4, true), pad('+gds', 4, true),
+      pad('+rad', 4, true), pad('+bty', 4, true), pad('payback', 9, true),
+    ].join(' '),
+  );
+  for (const u of report.upgradeAnalysis) {
+    const rad = u.addedWaterRadius || u.addedMarketRadius || u.addedBeautyRadius;
+    lines.push(
+      [
+        pad(`${u.from}->${u.to}`, 22), pad(u.level, 2, true), pad(u.upgradeCost, 5, true), pad(u.xp, 3, true),
+        pad(u.addedHousing ? `+${u.addedHousing}` : '-', 4, true),
+        pad(u.addedJobs ? `+${u.addedJobs}` : '-', 4, true),
+        pad(u.addedStorage ? `+${u.addedStorage}` : '-', 4, true),
+        pad(u.addedGoodsStorage ? `+${u.addedGoodsStorage}` : '-', 4, true),
+        pad(rad ? `+${rad}` : '-', 4, true),
+        pad(u.addedBeauty ? `+${u.addedBeauty}` : '-', 4, true),
+        pad(fmtTime(u.upgradePaybackSeconds), 9, true),
+      ].join(' '),
+    );
+  }
+  lines.push('');
+
+  lines.push('## Animal pens / producers (derived from src/sim/defs.ts `produce`)');
+  lines.push(
+    [
+      pad('kind', 10), pad('lv', 2, true), pad('cost', 4, true), pad('time', 5, true),
+      pad('food', 4, true), pad('coin', 4, true), pad('xp', 3, true),
+      pad('surp$/s', 7, true), pad('payback', 9, true),
+    ].join(' '),
+  );
+  for (const p of report.produceAnalysis) {
+    lines.push(
+      [
+        pad(p.kind, 10), pad(p.level, 2, true), pad(p.cost, 4, true), pad(`${p.seconds}s`, 5, true),
+        pad(p.food, 4, true), pad(p.coins, 4, true), pad(p.xp, 3, true),
+        pad(p.surplusCoinsPerSec.toFixed(3), 7, true), pad(fmtTime(p.paybackSecondsSurplus), 9, true),
+      ].join(' '),
+    );
+  }
+  lines.push('');
+
+  // 10. Dead-end probes.
   lines.push('## Dead-end probes (seed 0)');
   for (const p of report.deadEndProbes) {
-    lines.push(`- ${p.name}: coins=${p.coins}, food=${p.food}, pop=${p.population}, planted=${p.plantedCrops}, inc/s=${p.incomePerSec.toFixed(3)}, playerRefund=${p.removablePlayerRefund}, wild=${p.wildRemovableCount} (${p.wildRemovableRefund}g)`);
-    lines.push(`  deadEnd(noWild)=${p.deadEndIgnoringWild}, deadEnd(withWild)=${p.deadEndWithWild} | ${p.steps.join(' ')}`);
+    lines.push(
+      `- ${p.name}: coins=${p.coins}, food=${p.food}, pop=${p.population}, `
+      + `deadEnd(noWild)=${p.deadEndIgnoringWild}, deadEnd(withWild)=${p.deadEndWithWild}`,
+    );
   }
 
   return lines.join('\n');
 }
 
-export type { CropAnalysisRow, BuildingAnalysisRow, DeadEndProbe, ProduceAnalysisRow, UpgradeAnalysisRow };
+export function assembleReport(
+  config: BalanceConfig,
+  strategies: StrategySpec[],
+  runsByStrategy: Map<string, RunSummary[]>,
+  cropBenchmarks: CropBenchmarkRow[],
+  deadEndProbes: DeadEndProbe[],
+  runtimeMs: number,
+  catalog: Catalog = buildCatalog(),
+): BalanceReport {
+  const aggregates = strategies.map((spec) => aggregateStrategy(spec, runsByStrategy.get(spec.id) ?? [], catalog));
+  const cropAnalysis = analyzeCrops(catalog);
+  const produceAnalysis = analyzeProduce(catalog);
+  const upgradeAnalysis = analyzeUpgrades(catalog);
+  const buildingAnalysis = analyzeBuildings(catalog);
+  const { all: buildingVerdicts, neverWorthBuilding } = evaluateBuildingVerdicts(
+    catalog,
+    buildingAnalysis,
+    upgradeAnalysis,
+    aggregates,
+  );
+
+  return {
+    schemaVersion: 2,
+    generatedAt: new Date().toISOString(),
+    runtimeMs,
+    config,
+    constants: exportConstants(),
+    cropAnalysis,
+    produceAnalysis,
+    upgradeAnalysis,
+    buildingAnalysis,
+    buildingVerdicts,
+    neverWorthBuilding,
+    deadEndProbes,
+    strategies: aggregates,
+    cropBenchmarks,
+  };
+}
+
+/** Synchronous, pure report generator (no Node builtins; safe for browser/tests). */
+export function buildReport(
+  config: BalanceConfig,
+  styles?: string[] | null,
+  opts?: { includeCropBenchmarks?: boolean; includeDeadEndProbes?: boolean },
+): BalanceReport {
+  const t0 = performance.now();
+  const catalog = buildCatalog();
+  let strategies = defaultStrategies(config.activeHours, config.awayHours, config.apm, config.stallMinutes);
+  if (styles && styles.length > 0) {
+    const wanted = new Set(styles);
+    strategies = strategies.filter((s) => wanted.has(s.id));
+  }
+  const runsByStrategy = new Map<string, RunSummary[]>();
+  for (const spec of strategies) {
+    runsByStrategy.set(spec.id, config.seeds.map((seed) => runStrategy(spec, catalog, seed)));
+  }
+  const cropBenchmarks = opts?.includeCropBenchmarks === false
+    ? []
+    : runCropComparison(catalog, config.seeds[0] ?? 101, config.apm);
+  const deadEndProbes = opts?.includeDeadEndProbes === false
+    ? []
+    : runDeadEndProbes(catalog, config.seeds[0] ?? 101);
+  return assembleReport(config, strategies, runsByStrategy, cropBenchmarks, deadEndProbes, Math.round(performance.now() - t0), catalog);
+}
+
+export type {
+  BuildingAnalysisRow, BuildingVerdict, CropAnalysisRow, CropBenchmarkRow, DeadEndProbe, ProduceAnalysisRow,
+  UpgradeAnalysisRow,
+};

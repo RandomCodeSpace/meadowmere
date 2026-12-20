@@ -1,22 +1,28 @@
 import { writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { availableParallelism, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { analyzeBuildings, analyzeCrops, analyzeProduce, analyzeUpgrades, buildCatalog, exportConstants } from './catalog';
-import { aggregateStrategy, formatTextReport } from './report';
-import { defaultStrategies, runCropComparison, runDeadEndProbes, runStrategy } from './strategies';
-import type { BalanceReport } from './types';
+import { performance } from 'node:perf_hooks';
+import { Worker, isMainThread, parentPort } from 'node:worker_threads';
+import { buildCatalog } from './catalog';
+import { assembleReport, buildReport, formatTextReport } from './report';
+import {
+  defaultStrategies, runCropComparison, runDeadEndProbes, runStrategy,
+  type StrategySpec,
+} from './strategies';
+import type { BalanceConfig, BalanceReport, CropBenchmarkRow, DeadEndProbe, RunSummary } from './types';
 
-function parseArgs(argv: string[]): {
-  seeds: number[];
-  activeHours: number;
-  awayHours: number;
-  apm: number;
+export interface CliOptions extends BalanceConfig {
+  styles: string[] | null;
   outPath: string;
-} {
+}
+
+export function parseArgs(argv: string[]): CliOptions {
   let seeds = [101, 202, 303];
   let activeHours = 2;
   let awayHours = 72;
   let apm = 24;
+  let stallMinutes = 10;
+  let styles: string[] | null = null;
   let outPath = join(tmpdir(), 'meadowmere-balance.json');
 
   for (let i = 0; i < argv.length; i++) {
@@ -34,38 +40,150 @@ function parseArgs(argv: string[]): {
     } else if (arg === '--apm' && next) {
       apm = Number.parseFloat(next);
       i++;
+    } else if (arg === '--stall-minutes' && next) {
+      stallMinutes = Number.parseFloat(next);
+      i++;
+    } else if (arg === '--styles' && next) {
+      styles = next.split(',').map((s) => s.trim()).filter(Boolean);
+      i++;
     } else if (arg === '--out' && next) {
       outPath = next;
       i++;
     }
   }
-  return { seeds, activeHours, awayHours, apm, outPath };
+  return { seeds, activeHours, awayHours, apm, stallMinutes, styles, outPath };
 }
 
-export async function main(argv: string[] = process.argv.slice(2)): Promise<void> {
-  const { seeds, activeHours, awayHours, apm, outPath } = parseArgs(argv);
-  const catalog = buildCatalog();
-  const strategies = defaultStrategies(activeHours, awayHours, apm);
+function selectStrategies(opts: CliOptions): StrategySpec[] {
+  let strategies = defaultStrategies(opts.activeHours, opts.awayHours, opts.apm, opts.stallMinutes);
+  if (opts.styles && opts.styles.length > 0) {
+    const wanted = new Set(opts.styles);
+    strategies = strategies.filter((s) => wanted.has(s.id));
+  }
+  return strategies;
+}
 
-  const aggregates = strategies.map((spec) => {
-    const runs = seeds.map((seed) => runStrategy(spec, catalog, seed));
-    return aggregateStrategy(spec, runs);
+type WorkerJob =
+  | { id: number; kind: 'strategy'; spec: StrategySpec; seed: number }
+  | { id: number; kind: 'crops'; seed: number; apm: number }
+  | { id: number; kind: 'probes'; seed: number };
+
+type WorkerReply =
+  | { id: number; kind: 'strategy'; result: RunSummary }
+  | { id: number; kind: 'crops'; result: CropBenchmarkRow[] }
+  | { id: number; kind: 'probes'; result: DeadEndProbe[] };
+
+if (!isMainThread && parentPort) {
+  const catalog = buildCatalog();
+  parentPort.on('message', (job: WorkerJob) => {
+    if (job.kind === 'strategy') {
+      parentPort!.postMessage({ id: job.id, kind: 'strategy', result: runStrategy(job.spec, catalog, job.seed) } satisfies WorkerReply);
+    } else if (job.kind === 'crops') {
+      parentPort!.postMessage({ id: job.id, kind: 'crops', result: runCropComparison(catalog, job.seed, job.apm) } satisfies WorkerReply);
+    } else if (job.kind === 'probes') {
+      parentPort!.postMessage({ id: job.id, kind: 'probes', result: runDeadEndProbes(catalog, job.seed) } satisfies WorkerReply);
+    }
+  });
+}
+
+async function runParallel(opts: CliOptions, workerEntry: string): Promise<BalanceReport> {
+  const t0 = performance.now();
+  const strategies = selectStrategies(opts);
+
+  // Schedule heaviest jobs (long away schedules) first so all cores finish together.
+  const jobs: WorkerJob[] = [];
+  let nextId = 0;
+  const strategyJobs: Array<{ jobId: number; strategyId: string; seedIndex: number }> = [];
+  const orderedSpecs = [...strategies].sort((a, b) => b.session.horizonSeconds - a.session.horizonSeconds);
+  for (const spec of orderedSpecs) {
+    opts.seeds.forEach((seed, seedIndex) => {
+      const jobId = nextId++;
+      jobs.push({ id: jobId, kind: 'strategy', spec, seed });
+      strategyJobs.push({ jobId, strategyId: spec.id, seedIndex });
+    });
+  }
+  const cropsJobId = nextId++;
+  jobs.push({ id: cropsJobId, kind: 'crops', seed: opts.seeds[0] ?? 101, apm: opts.apm });
+  const probesJobId = nextId++;
+  jobs.push({ id: probesJobId, kind: 'probes', seed: opts.seeds[0] ?? 101 });
+
+  const workerCount = Math.max(1, Math.min(availableParallelism(), jobs.length));
+  if (workerCount <= 1) {
+    return buildReport(
+      { seeds: opts.seeds, activeHours: opts.activeHours, awayHours: opts.awayHours, apm: opts.apm, stallMinutes: opts.stallMinutes },
+      opts.styles,
+    );
+  }
+
+  const results = new Map<number, WorkerReply>();
+  let cursor = 0;
+
+  await new Promise<void>((resolve, reject) => {
+    let settled = false;
+    let remaining = jobs.length;
+    const workers: Worker[] = [];
+
+    const finish = (err?: Error): void => {
+      if (settled) return;
+      settled = true;
+      for (const w of workers) void w.terminate();
+      if (err) reject(err);
+      else resolve();
+    };
+
+    const dispatch = (w: Worker): void => {
+      if (cursor >= jobs.length) return;
+      w.postMessage(jobs[cursor++]);
+    };
+
+    for (let i = 0; i < workerCount; i++) {
+      const w = new Worker(workerEntry);
+      workers.push(w);
+      w.on('message', (reply: WorkerReply) => {
+        results.set(reply.id, reply);
+        remaining--;
+        if (remaining === 0) finish();
+        else dispatch(w);
+      });
+      w.on('error', (err: Error) => finish(err));
+      w.on('exit', (code: number) => {
+        if (!settled && code !== 0) finish(new Error(`Balance worker exited with code ${code}`));
+      });
+      dispatch(w);
+    }
   });
 
-  const cropBenchmarks = runCropComparison(catalog, seeds[0] ?? 101, apm);
-  const deadEndProbes = runDeadEndProbes(catalog, seeds[0] ?? 101);
+  const runsByStrategy = new Map<string, RunSummary[]>();
+  for (const spec of strategies) runsByStrategy.set(spec.id, new Array<RunSummary>(opts.seeds.length));
+  for (const meta of strategyJobs) {
+    const reply = results.get(meta.jobId);
+    if (reply?.kind === 'strategy') {
+      runsByStrategy.get(meta.strategyId)![meta.seedIndex] = reply.result;
+    }
+  }
+  const cropReply = results.get(cropsJobId);
+  const probeReply = results.get(probesJobId);
+  const cropBenchmarks = cropReply?.kind === 'crops' ? cropReply.result : [];
+  const deadEndProbes = probeReply?.kind === 'probes' ? probeReply.result : [];
 
-  const report: BalanceReport = {
-    generatedAt: new Date().toISOString(),
-    constants: exportConstants(),
-    cropAnalysis: analyzeCrops(catalog),
-    produceAnalysis: analyzeProduce(catalog),
-    upgradeAnalysis: analyzeUpgrades(),
-    buildingAnalysis: analyzeBuildings(catalog),
+  return assembleReport(
+    { seeds: opts.seeds, activeHours: opts.activeHours, awayHours: opts.awayHours, apm: opts.apm, stallMinutes: opts.stallMinutes },
+    strategies,
+    runsByStrategy,
+    cropBenchmarks,
     deadEndProbes,
-    strategies: aggregates,
-  };
+    Math.round(performance.now() - t0),
+  );
+}
 
-  writeFileSync(outPath, JSON.stringify({ ...report, cropBenchmarks }, null, 2));
-  console.log(formatTextReport(report, cropBenchmarks, outPath));
+export async function main(argv: string[] = process.argv.slice(2), workerEntry?: string): Promise<void> {
+  const opts = parseArgs(argv);
+  const report = workerEntry
+    ? await runParallel(opts, workerEntry)
+    : buildReport(
+        { seeds: opts.seeds, activeHours: opts.activeHours, awayHours: opts.awayHours, apm: opts.apm, stallMinutes: opts.stallMinutes },
+        opts.styles,
+      );
+  writeFileSync(opts.outPath, JSON.stringify(report, null, 2));
+  console.log(formatTextReport(report, opts.outPath));
 }

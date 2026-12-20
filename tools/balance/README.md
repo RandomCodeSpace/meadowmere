@@ -1,0 +1,52 @@
+# Balance bot
+
+The balance bot runs scripted human players against the real simulation in `src/sim/` (`stepEconomy`, `fastForward`, `placeBuilding`, `upgradeBuilding`, `buyPlot`, `fillOrder`, `sellToMerchant`, `buyFromMerchant`). It reports pacing, resource curves, upgrade tier timing, goal stalls, and building value in both terminal text and JSON.
+
+## Usage
+
+```bash
+pnpm balance -- --hours 2 --seeds 101
+pnpm balance -- --hours 4 --seeds 101,202,303 --out /tmp/balance.json
+```
+
+Flags:
+
+- `--hours <n>`: simulated horizon in hours for active styles (default `2`).
+- `--away-hours <n>`: simulated wall-clock horizon in hours for casual styles with offline catch-up (default `72`).
+- `--seeds <a,b,c>`: comma-separated world seeds (default `101,202,303`).
+- `--apm <n>`: maximum actions per active minute for active styles; casual styles act at half this rate (default `24`).
+- `--stall-minutes <n>`: active minutes without goal progress before recording a stall (default `10`).
+- `--styles <a,b>`: optional comma-separated subset of strategy IDs to run.
+- `--out <path>`: destination path for the JSON report (default `<tmpdir>/meadowmere-balance.json`).
+
+## Generic discovery from `defs.ts`
+
+`tools/balance/catalog.ts` derives all roles from `src/sim/defs.ts` instead of hard-coding names:
+
+- **Upgrade tiers**: walked from `BuildingDef.upgradeTo` and `BASE_KIND`. Any new tier (such as tier 3 or tier 4 buildings) appears automatically in `upgradeAnalysis`, `upgradeMedianWall`, and `pickUpgradeCandidate`.
+- **Producers**: any buildable with `produce` is collected, traded, built, and analyzed automatically (animal pens, quarries, fisheries, or foragers).
+- **Storage and goods capacity**: discovered from `storage` and `goodsStorage`.
+- **Services and decor**: discovered from `waterRadius`, `marketRadius`, `beauty`, `beautyRadius`, `onWater`, and `category`.
+- **Crops and goods**: discovered from `CROPS`, `CROP_ORDER`, and `GOODS`.
+- **Map size and land**: `tools/balance/planner.ts` reads `MAP_W`, `MAP_H`, `PLOT_SIZE`, `PLOT_COUNT`, and `plotRect`, scanning inside owned plot bounds so larger maps (such as 96x96) and new regions require no planner edits.
+
+## Adding a strategy
+
+1. Add a new `StrategySpec` entry to `defaultStrategies()` in `tools/balance/strategies.ts`:
+   - Set `id`, `description`, `sensible` (`true` for human styles included in building verdicts, `false` for diagnostic baselines), and `kind` (`'attentive' | 'farmer' | 'builder' | 'trader' | 'greedy' | 'careless'`).
+   - Configure `session` (`activeSeconds`, `awaySchedule` for `fastForward` offline gaps, `horizonSeconds`, `actionsPerMinute`, `lookIntervalSeconds`).
+   - Tune behavior with `maxHomes`, `targetFieldsMin`, `targetFieldsMax`, `preferWorkplaces`, `decorVariety`, `proactiveDecor`, `landTightShare`, `landSpareMultiple`, `orderPatienceSeconds`, `sellWhenFull`, `wantGoodsCapacity`, `cropMode`, `offlineCropMode`, and `upgradeWeights`.
+2. If the strategy needs new decision logic, add a pure helper in `tools/balance/strategies.ts` and export it so `tests/balance.test.ts` can cover it directly.
+3. Run `pnpm test` and `pnpm balance -- --hours 2 --seeds 101 --styles <your-id>` to check pacing and runtime.
+
+## Diffing before and after a rule change
+
+Save a baseline JSON report before editing `src/sim/defs.ts` or `src/sim/`, then run again after the change:
+
+```bash
+pnpm balance -- --hours 4 --seeds 101,202,303 --out /tmp/before.json
+# make rule or defs.ts changes
+pnpm balance -- --hours 4 --seeds 101,202,303 --out /tmp/after.json
+```
+
+Compare `strategies[*].levelMedianWall`, `strategies[*].upgradeMedianWall`, `strategies[*].stallSummary`, `strategies[*].curves`, and `neverWorthBuilding` across the two files.

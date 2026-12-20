@@ -21,6 +21,8 @@ export interface Snapshot {
   coins: number;
   food: number;
   storage: number;
+  goods: number;
+  goodsCapacity: number;
   population: number;
   housing: number;
   jobs: number;
@@ -31,6 +33,19 @@ export interface Snapshot {
   quest: number;
   harvested: number;
   built: number;
+}
+
+export interface CurvePoint {
+  time: number;
+  activeTime: number;
+  level: number;
+  coins: number;
+  food: number;
+  storage: number;
+  goods: number;
+  goodsCapacity: number;
+  population: number;
+  happiness: number;
 }
 
 export interface LevelMark {
@@ -44,17 +59,51 @@ export interface LandMark {
   bought: number;
   price: number;
   level: number;
-  /** Why the bot bought it: it had run out of room, had coins to spare, or a goal asked for it. */
-  reason: 'room' | 'spare' | 'goal';
+  /** Why the bot bought it: room, spare coins, quest goal, tight free space, or pond access. */
+  reason: 'room' | 'spare' | 'goal' | 'tight' | 'water';
   wallTime: number;
   activeTime: number;
 }
 
 export interface QuestMark {
   index: number;
+  id: string;
   text: string;
   wallTime: number;
   activeTime: number;
+}
+
+export interface UpgradeMark {
+  from: BuildingKind;
+  to: BuildingKind;
+  tier: number;
+  wallTime: number;
+  activeTime: number;
+}
+
+export interface GoalStall {
+  questIndex: number;
+  questId: string;
+  questText: string;
+  startWallTime: number;
+  endWallTime: number;
+  wallDuration: number;
+  activeDuration: number;
+  /** True when the goal had still not progressed by the end of the run. */
+  unresolved: boolean;
+}
+
+export interface HappinessStats {
+  final: number;
+  mean: number;
+  min: number;
+  max: number;
+  /** Share of active time with homes present where happiness >= 80. */
+  shareAbove80: number;
+  /** Share of active time with homes present where happiness >= 90. */
+  shareAbove90: number;
+  /** Share of active time with homes present where happiness < MOVE_IN_HAPPINESS. */
+  shareBelowMoveIn: number;
 }
 
 export type EndReason =
@@ -75,9 +124,12 @@ export interface RunSummary {
   finalCoins: number;
   finalFood: number;
   finalStorage: number;
+  finalGoods: number;
+  finalGoodsCapacity: number;
   finalPopulation: number;
   finalHousing: number;
   finalHappiness: number;
+  happinessStats: HappinessStats;
   finalQuest: number;
   totalHarvested: number;
   totalPlanted: number;
@@ -92,10 +144,18 @@ export interface RunSummary {
   awayGoalCoinsEarned: number;
   awayGoalsCompleted: number;
   totalCollected: number;
+  /** Home upgrades (matches state.stats.upgraded). */
   totalUpgraded: number;
+  /** All building upgrades across every upgradeable kind. */
+  totalUpgradesAll: number;
   levelTimes: LevelMark[];
   questTimes: QuestMark[];
   landTimes: LandMark[];
+  upgradeTimes: UpgradeMark[];
+  upgradeCounts: Partial<Record<BuildingKind, number>>;
+  goalStalls: GoalStall[];
+  totalStallActiveSeconds: number;
+  totalStallWallSeconds: number;
   snapshots: Snapshot[];
   buildingCounts: Partial<Record<BuildingKind, number>>;
   cropPlantCounts: Partial<Record<CropKind, number>>;
@@ -134,9 +194,7 @@ export interface CropAnalysisRow {
   strictlyDominatedByAtActive: CropKind[];
   /**
    * Crops at least as good on every measure (net coins, food, experience, coins
-   * with food sold) for a player who checks in at any interval: per second
-   * when looking all the time, per harvest when away longer than either grows,
-   * and in between. Any level, so a later crop that makes this one pointless counts.
+   * with food sold) for a player who checks in at any interval.
    */
   strictlyDominatedEverywhere: CropKind[];
 }
@@ -153,6 +211,7 @@ export interface BuildingAnalysisRow {
   housing: number;
   jobs: number;
   storage: number;
+  goodsStorage: number;
   harvestBonus: number;
   waterRadius: number;
   marketRadius: number;
@@ -160,29 +219,73 @@ export interface BuildingAnalysisRow {
   beautyRadius: number;
   beautyPerCoin: number;
   beautyPerTile: number;
-  /** True if another unlocked-at-same-or-lower-level pure decor item strictly beats this one on beauty/cost, radius, and tile efficiency. */
+  /** Same-or-lower-level pure decor items that strictly dominate this one on beauty/cost, radius, and beauty/tile. */
   dominatedDecorBy: BuildingKind[];
+  /** Same-or-lower-level pure workplaces that strictly dominate this one on jobs/cost and jobs/tile. */
+  dominatedWorkplaceBy: BuildingKind[];
   /** Estimated coin/sec added at full happiness from housing taxes (assuming 100% happiness). */
   maxTaxPerSec: number;
   /** Seconds for a single filled home to pay back build cost at max happiness. */
   paybackSeconds: number | null;
 }
 
+export interface BuildingVerdict {
+  kind: BuildingKind;
+  name: string;
+  category: string | null;
+  level: number;
+  cost: number;
+  isUpgrade: boolean;
+  builtByStrategies: Partial<Record<string, number>>;
+  totalBuiltAcrossStyles: number;
+  worthBuilding: boolean;
+  reasons: string[];
+}
+
+export interface StalledQuestSummary {
+  questIndex: number;
+  questId: string;
+  questText: string;
+  runsStalled: number;
+  medianActiveDuration: number;
+  medianWallDuration: number;
+}
+
+export interface StallSummary {
+  stallThresholdSeconds: number;
+  medianStallCount: number;
+  medianStallActiveSeconds: number;
+  medianStallWallSeconds: number;
+  maxStallActiveSeconds: number;
+  stalledQuests: StalledQuestSummary[];
+}
+
 export interface StrategyAggregate {
   strategy: string;
   description: string;
+  sensible: boolean;
   session: SessionConfig;
   seeds: number[];
   runs: RunSummary[];
   levelMedianWall: Record<number, number | null>;
   levelMedianActive: Record<number, number | null>;
   questMedianWall: Record<number, number | null>;
+  upgradeMedianWall: Record<string, number | null>;
+  upgradeMedianActive: Record<string, number | null>;
   deadEndCount: number;
   medianFinalLevel: number;
   medianFinalCoins: number;
+  medianFinalFood: number;
+  medianFinalGoods: number;
+  medianFinalGoodsCapacity: number;
   medianFinalPop: number;
   medianFinalHappiness: number;
   medianFinalQuest: number;
+  medianUpgradeCount: number;
+  medianPlotsBought: number;
+  happinessStats: HappinessStats;
+  stallSummary: StallSummary;
+  curves: CurvePoint[];
 }
 
 export interface DeadEndProbe {
@@ -229,24 +332,60 @@ export interface UpgradeAnalysisRow {
   to: BuildingKind;
   fromName: string;
   toName: string;
+  tier: number;
+  category: string | null;
   level: number;
   upgradeCost: number;
   totalCost: number;
+  xp: number;
+  xpPerCoin: number;
   addedHousing: number;
+  addedJobs: number;
+  addedStorage: number;
+  addedGoodsStorage: number;
+  addedWaterRadius: number;
+  addedMarketRadius: number;
+  addedBeauty: number;
+  addedBeautyRadius: number;
+  addedHarvestBonus: number;
+  addedProduceCoinsPerSec: number;
+  addedProduceFoodPerSec: number;
   costPerAddedVillager: number;
   totalCostPerVillager: number;
-  xp: number;
   addedMaxTaxPerSec: number;
   upgradePaybackSeconds: number | null;
 }
 
+export interface CropBenchmarkRow {
+  crop: CropKind;
+  mode: 'active_30m' | 'casual_30m_x4';
+  coinsDelta: number;
+  foodDelta: number;
+  xpDelta: number;
+  harvested: number;
+}
+
+export interface BalanceConfig {
+  seeds: number[];
+  activeHours: number;
+  awayHours: number;
+  apm: number;
+  stallMinutes: number;
+}
+
 export interface BalanceReport {
+  schemaVersion: number;
   generatedAt: string;
+  runtimeMs: number;
+  config: BalanceConfig;
   constants: Record<string, number>;
   cropAnalysis: CropAnalysisRow[];
   produceAnalysis: ProduceAnalysisRow[];
   upgradeAnalysis: UpgradeAnalysisRow[];
   buildingAnalysis: BuildingAnalysisRow[];
+  buildingVerdicts: BuildingVerdict[];
+  neverWorthBuilding: BuildingVerdict[];
   deadEndProbes: DeadEndProbe[];
   strategies: StrategyAggregate[];
+  cropBenchmarks: CropBenchmarkRow[];
 }
