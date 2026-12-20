@@ -131,3 +131,42 @@ test('the guide opens the order board and points at Fill inside it', async ({ pa
   await page.touchscreen.tap(at.x, at.y);
   await expect.poll(async () => (await snapshot(page)).stats.filled).toBe(1);
 });
+
+test('pointing at a tab of the build menu, the hand and its label stay off the goal', async ({ page }) => {
+  await openGame(page);
+  await page.locator('#toolbar [data-tool="build"]').tap();
+  await expect(page.locator('#palette')).toBeVisible();
+
+  /** Whether the hand or its label touches the goal (or the level above it), or the hand the tab, over a few bobs. */
+  const clear = (tab: string): Promise<string[]> => page.evaluate(async (category) => {
+    const box = (el: Element): DOMRect => el.getBoundingClientRect();
+    const hit = (a: DOMRect, b: DOMRect): boolean => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5
+      && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5;
+    const found = new Set<string>();
+    for (let i = 0; i < 12; i++) {
+      const hand = box(document.querySelector('#guide .hand')!);
+      const tip = box(document.querySelector('#guide .tip')!);
+      const goal = box(document.getElementById('progress')!);
+      if (hit(hand, goal)) found.add('hand on the goal');
+      if (hit(tip, goal)) found.add('label on the goal');
+      if (hit(hand, box(document.querySelector(`#tabs [data-category="${category}"]`)!))) found.add('hand on the tab');
+      await new Promise((done) => setTimeout(done, 80));
+    }
+    return [...found];
+  }, tab);
+
+  // The cottage goal with the farm open: back to the leftmost tab, under the goal.
+  await page.locator('#tabs [data-category="farm"]').tap();
+  await expect.poll(async () => (await pointer(page))?.text).toBe('Open Homes');
+  expect(await clear('homes')).toEqual([]);
+
+  // The field goal with the homes open: the next tab along.
+  await page.locator('#tabs [data-category="homes"]').tap();
+  await page.evaluate((goal) => {
+    const s = (window as GameWindow).meadowmere!.state;
+    s.quest = goal;
+    s.rev++;
+  }, QUESTS.findIndex((q) => q.id === 'field'));
+  await expect.poll(async () => (await pointer(page))?.text).toBe('Open Farm');
+  expect(await clear('farm')).toEqual([]);
+});

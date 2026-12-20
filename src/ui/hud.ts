@@ -465,6 +465,14 @@ export class Hud {
       handlers.setTool({ type: 'build', kind: this.kindFor(this.category) });
     });
 
+    // A description cut short on a low sheet shows in full when tapped, over the menu, until tapped again.
+    this.palette.addEventListener('click', (e) => {
+      const hint = (e.target as Element).closest<HTMLElement>('.hint');
+      if (!hint || !(hint.classList.contains('more') || hint.classList.contains('open'))) return;
+      handlers.click();
+      hint.classList.toggle('open');
+    });
+
     this.cards.addEventListener('click', (e) => {
       const card = (e.target as Element).closest<HTMLElement>('.card');
       if (!card || !this.state) return;
@@ -663,7 +671,8 @@ export class Hud {
     this.markOpen();
     if (tool.type === 'none') return;
 
-    const key = `${tool.type}|${tool.type === 'build' ? `${this.category}|${tool.kind}` : tool.type === 'seed' ? tool.crop : ''}|${state.level}|${state.era}`;
+    // The stage's size too: how much of a description fits depends on it.
+    const key = `${tool.type}|${tool.type === 'build' ? `${this.category}|${tool.kind}` : tool.type === 'seed' ? tool.crop : ''}|${state.level}|${state.era}|${stage.width}x${stage.height}`;
     if (key !== this.paletteKey) {
       this.paletteKey = key;
       this.tabs.innerHTML = tool.type === 'build'
@@ -705,14 +714,16 @@ export class Hud {
       }
       this.cards.innerHTML = html;
       this.cards.hidden = html === '';
-      let hintEl = this.palette.querySelector('.hint');
+      let hintEl = this.palette.querySelector<HTMLElement>('.hint');
       if (!hintEl) {
         hintEl = document.createElement('div');
         hintEl.className = 'hint';
         this.palette.append(hintEl);
       }
       // What to do first, in bold; what the thing is after.
-      hintEl.innerHTML = `<b>${escapeHtml(how)}</b> ${escapeHtml(hint.trim())}`;
+      hintEl.classList.remove('more', 'open');
+      hintEl.innerHTML = `<b>${escapeHtml(how)}</b> <span class="desc">${escapeHtml(hint.trim())}</span>`;
+      this.clampHint(hintEl);
       this.cards.querySelector('.card.active')?.scrollIntoView({ block: 'nearest', inline: 'center' });
       this.paletteCards = [...this.cards.querySelectorAll<HTMLElement>('.card')].map((el) => ({
         el, cost: Number(el.dataset.cost),
@@ -728,6 +739,24 @@ export class Hud {
         if (c.el.classList.contains('poor') !== poor) c.el.classList.toggle('poor', poor);
       }
     }
+  }
+
+  /**
+   * On a low sheet the description beside the cards has only the cards' height:
+   * what does not fit is cut at the last whole line with an ellipsis, and the
+   * description is marked to open in full when tapped. Measured only when the
+   * menu's contents or the stage's size change, never per frame.
+   */
+  private clampHint(hint: HTMLElement): void {
+    if (hint.scrollHeight <= hint.clientHeight + 1) return;
+    const desc = hint.querySelector<HTMLElement>('.desc');
+    const how = hint.querySelector<HTMLElement>('b');
+    if (!desc || !how) return;
+    const style = getComputedStyle(hint);
+    const room = hint.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom) - how.offsetHeight;
+    const line = parseFloat(getComputedStyle(desc).lineHeight) || 14;
+    desc.style.setProperty('--lines', String(Math.max(1, Math.floor(room / line))));
+    hint.classList.add('more');
   }
 
   /** Marks while a menu or a building's details are open along the bottom: on a short screen the goal keeps to one line then. */

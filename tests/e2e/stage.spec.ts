@@ -361,3 +361,63 @@ test('the tools sit in one row at the bottom middle, inside the safe areas, and 
   expect(toolTop - panel.bottom).toBeLessThanOrEqual(12);
   expect(fresh.length).toBeGreaterThan(8);
 });
+
+test('the build menu shows every description whole: cut at a line with an ellipsis, and in full when tapped', async ({ page }) => {
+  await openGame(page);
+  await page.evaluate(() => {
+    const s = (window as GameWindow).meadowmere!.state;
+    s.level = 10;
+    s.coins = 1e6;
+  });
+  await page.locator('#toolbar [data-tool="build"]').tap();
+  await expect(page.locator('#palette')).toBeVisible();
+
+  // The cottage's on the smallest screens does not fit beside the cards: the
+  // last line it has room for ends in an ellipsis, and a tap shows all of it.
+  const hint = page.locator('#palette .hint');
+  await expect(hint).toContainText(BUILDINGS.cottage.desc.slice(0, 20));
+  const cut = await hint.evaluate((el) => el.classList.contains('more'));
+  if (cut) {
+    await hint.tap();
+    await expect(hint).toHaveClass(/open/);
+    await expect(hint).toBeVisible();
+    await hint.tap();
+    await expect(hint).not.toHaveClass(/open/);
+  }
+
+  // Every building: measured in the stage's own layout, which turns with it.
+  const problems = await page.evaluate(async () => {
+    const game = (window as GameWindow).meadowmere! as unknown as { setTool(tool: { type: 'build'; kind: string }): void };
+    const wait = (): Promise<void> => new Promise((done) => requestAnimationFrame(() => setTimeout(done, 20)));
+    const out: string[] = [];
+    const palette = document.getElementById('palette')!;
+    for (const tab of [...document.querySelectorAll<HTMLElement>('#tabs [data-category]')].map((t) => t.dataset.category!)) {
+      document.querySelector<HTMLElement>(`#tabs [data-category="${tab}"]`)!.click();
+      await wait();
+      for (const kind of [...document.querySelectorAll<HTMLElement>('#cards .card')].map((c) => c.dataset.kind!)) {
+        game.setTool({ type: 'build', kind });
+        await wait();
+        const hint = palette.querySelector<HTMLElement>('.hint')!;
+        const desc = hint.querySelector<HTMLElement>('.desc')!;
+        const padding = parseFloat(getComputedStyle(hint).paddingBottom);
+        // No line, or part of one, below what the hint shows.
+        const end = desc.offsetTop - hint.offsetTop + desc.offsetHeight;
+        if (end > hint.clientHeight - padding + 0.5) out.push(`${kind}: the description runs ${Math.round(end - hint.clientHeight + padding)} px past the bottom`);
+        if (hint.scrollHeight > hint.clientHeight + 1) out.push(`${kind}: the hint is cut off`);
+        if (!hint.classList.contains('more')) continue;
+        // Cut short: a tap shows it all, inside the menu.
+        hint.click();
+        await wait();
+        if (!hint.classList.contains('open')) out.push(`${kind}: a tap does not open the description`);
+        if (hint.scrollHeight > hint.clientHeight + 1) out.push(`${kind}: the opened description does not fit`);
+        if (desc.scrollHeight > desc.clientHeight + 1) out.push(`${kind}: the opened description is still cut`);
+        if (hint.offsetLeft < 0 || hint.offsetTop < 0 || hint.offsetLeft + hint.offsetWidth > palette.clientWidth + 0.5
+          || hint.offsetTop + hint.offsetHeight > palette.clientHeight + 0.5) out.push(`${kind}: the opened description is outside the menu`);
+        hint.click();
+        await wait();
+      }
+    }
+    return out;
+  });
+  expect(problems).toEqual([]);
+});

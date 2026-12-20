@@ -1117,6 +1117,20 @@ body {
   bottom: auto;
 }
 
+/* Squeezed between the goal and the menu below it on a short screen
+   (src/ui/guide.ts, fitBelowTop): a smaller hand, fingertip in place, and a
+   smaller label beside it in the same gap. */
+#guide.tight .hand {
+  scale: var(--hand-scale, 1);
+  transform-origin: 40% 100%;
+}
+
+#guide.tight .tip {
+  padding: 2px 9px;
+  border-radius: 10px;
+  font-size: 12.5px;
+}
+
 /* Beside a button in a sheet: to its right, pointing back at it. */
 #guide.side .hand {
   top: 0;
@@ -1770,24 +1784,85 @@ a.link {
     font-size: 10px;
   }
 
+  /* What the chosen one does, beside the cards and as high as they are (it
+     never makes the sheet taller: size containment). Centred when it fits;
+     when it does not, src/ui/hud.ts cuts the description at the last whole
+     line (--lines) with an ellipsis, and a tap shows it in full. */
   .hint {
-    align-self: center;
-    max-height: 70px;
-    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    contain: size;
+    overflow: hidden;
     padding: 6px 10px 6px 4px;
     font-size: 11.5px;
     line-height: 1.25;
     text-align: left;
-    scrollbar-width: none;
+  }
+
+  .hint > :first-child {
+    margin-top: auto;
+  }
+
+  .hint > :last-child {
+    margin-bottom: auto;
   }
 
   .hint b {
     font-size: 12px;
   }
 
+  .hint.more {
+    cursor: pointer;
+  }
+
+  .hint.more .desc {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: var(--lines, 2);
+    line-clamp: var(--lines, 2);
+    overflow: hidden;
+  }
+
+  /* Tapped: the whole description, over the menu, until tapped again. */
+  .hint.open {
+    position: absolute;
+    z-index: 3;
+    inset: 0;
+    contain: none;
+    padding: 10px 40px 10px 14px;
+    border-radius: 16px;
+    background: rgb(255, 246, 226);
+    font-size: 13px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+    scrollbar-width: none;
+  }
+
+  .hint.open b {
+    font-size: 13.5px;
+  }
+
+  .hint.open .desc {
+    display: block;
+    -webkit-line-clamp: none;
+    line-clamp: none;
+  }
+
+  .hint.open::after {
+    content: '✕';
+    position: absolute;
+    top: 8px;
+    right: 12px;
+    color: var(--ink);
+    font-size: 15px;
+    font-weight: 900;
+  }
+
   /* Clearing has no cards: the hint takes the whole sheet. */
   #cards[hidden] + .hint {
     grid-column: 1 / -1;
+    contain: none;
     padding: 8px 12px;
     text-align: center;
   }

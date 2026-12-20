@@ -566,6 +566,10 @@ interface Projector {
 
 /** How long the player must pause, after the tutorial goals, before the pointer offers help. */
 const IDLE_MS = 5000;
+/** The hand's size on the stage (34 px type) and how far it bobs (styles.css, #guide .hand and guide-down). */
+const HAND_H = 34;
+const HAND_W = 47;
+const HAND_BOB = 8;
 
 function stepKey(step: GuideStep | null): string {
   if (!step) return '';
@@ -610,6 +614,9 @@ export class Guide {
   private side: 'up' | 'down' | 'side' | 'side-left' = 'up';
   /** How far from the target's middle the hand starts, so it never lies on the target or the buttons beside it. */
   private reach = 18;
+  /** Below 1, the hand is shrunk by this much to fit between the goal and the menu (see `fitBelowTop`). */
+  private tight = 1;
+  private shownTight = NaN;
   private ringW = 56;
   private ringH = 56;
   private shownSide = '';
@@ -891,6 +898,7 @@ export class Guide {
    * the button or its neighbours, and a ring that fits the button.
    */
   private aim(target: Element, r: StageRect): void {
+    this.tight = 1;
     this.ringW = Math.round(r.width + 8);
     this.ringH = Math.round(r.height + 8);
     const cx = r.left + r.width / 2;
@@ -916,7 +924,31 @@ export class Guide {
     } else {
       this.side = 'up';
       this.reach = Math.round(cy - g.top + 4);
+      this.fitBelowTop(r, g);
     }
+  }
+
+  /**
+   * Above a button low on the screen (a tab of the build menu), the hand and
+   * its bob may reach up onto the goal: on a short screen the gap between the
+   * goal and the menu is less than a hand. Then the hand shrinks to fit the
+   * gap, its fingertip just above the menu, and its label goes beside it in
+   * the same gap (`tight`), so neither lies on the goal.
+   */
+  private fitBelowTop(r: StageRect, g: StageRect): void {
+    this.tight = 1;
+    const cx = r.left + r.width / 2;
+    const bottom = g.top - 2;
+    const left = cx - HAND_W * 0.4;
+    const right = cx + HAND_W * 0.6;
+    if (!this.overlapsTop(left, bottom - HAND_H - HAND_BOB, right, bottom)) return;
+    let above = 0;
+    for (const t of [this.topBar, this.progress]) {
+      if (t && left < t.right && right > t.left && t.bottom < bottom) above = Math.max(above, t.bottom);
+    }
+    const room = bottom - above - 2;
+    this.tight = Math.max(0.5, Math.min(1, room / (HAND_H + HAND_BOB)));
+    this.reach = Math.round(r.top + r.height / 2 - bottom);
   }
 
   /** For a building the guide suggests placing: where, so the map can show it there. */
@@ -949,6 +981,13 @@ export class Guide {
       else if (x - 70 - this.tipWidth > 8) this.side = 'side-left';
       else this.side = roomBelow > roomAbove ? 'down' : 'up';
       this.reach = this.side === 'side' || this.side === 'side-left' ? 26 : 18;
+      this.tight = 1;
+    }
+    if (this.tight !== this.shownTight) {
+      this.shownTight = this.tight;
+      this.root.classList.toggle('tight', this.tight < 1);
+      this.root.style.setProperty('--hand-scale', this.tight.toFixed(3));
+      this.shownX = NaN;
     }
     if (this.side !== this.shownSide) {
       this.shownSide = this.side;
@@ -978,7 +1017,10 @@ export class Guide {
     const shift = beside ? 0 : Math.round(Math.max(8 + half - x, Math.min(0, stage.width - 8 - half - x)));
     // A label above (or below) the hand that would lie on the numbers or the goal goes beside the hand.
     let tipAt: '' | 'right' | 'left' = '';
-    if (!beside) {
+    if (!beside && this.tight < 1) {
+      // Squeezed under the goal: the label beside the hand, in the same gap.
+      tipAt = x + 30 + this.tipWidth < stage.width - 8 ? 'right' : 'left';
+    } else if (!beside) {
       const near = this.reach + 40;
       const top = this.side === 'up' ? y - near - this.tipHeight : y + near;
       const left = x + shift - half;
