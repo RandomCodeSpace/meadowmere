@@ -1052,7 +1052,7 @@ export class GameRenderer {
     this.stakeMesh = makeOverlay(proceduralStakeGeometry(), 512);
     this.moundMesh = makeOverlay(models.has('dirt_mound') ? models.get('dirt_mound') : proceduralDirtMoundGeometry(), 512);
     this.crossingMesh = makeOverlay(proceduralPlankCrossingGeometry(), 256);
-    this.fishShadows = new FishShadows(this.scene);
+    this.fishShadows = new FishShadows(this.scene, models.get('pond_fish'));
     this.boaters = new Boaters(this.scene, models, this.material);
     this.ground = new GroundCover(this.scene, this.grassSway);
     // Lighten the trees and rocks in the background; they look the same before and after.
@@ -1068,7 +1068,7 @@ export class GameRenderer {
     this.lampGlows = new LampGlows(this.scene, RIGHT, UP);
     this.waterLights = new WaterLights(this.scene, RIGHT, UP, models, this.material);
     this.fireflies = new Fireflies(this.scene, RIGHT, UP);
-    this.birds = new Birds(this.scene);
+    this.birds = new Birds(this.scene, models.get('swallow'));
     for (const kind of Object.keys(CROP_COLORS) as CropKind[]) {
       this.cropColors.set(kind, [srgb(CROP_COLORS[kind][0]), srgb(CROP_COLORS[kind][1])]);
     }

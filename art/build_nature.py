@@ -1165,6 +1165,72 @@ def river_rocks():
             ledge(.22,.17,.121,.105,.086,.78,True)]
 
 
+def swallow():
+    # Blue mantle, warm throat and a split tail. Wing roots hinge just outside the breast.
+    ink, blue, sky = "#172947", "#2C5294", "#5599C7"
+    parts = [
+        c.sphere(.103, (0, .008, .117), blue, 2, (.88, 1.87, .83)),
+        c.sphere(.089, (0, -.053, .081), "#FFF0C4", scale=(.98, 1.44, .82)),
+        c.sphere(.082, (0, -.144, .166), ink, 2, (1, 1.03, .97)),
+        c.sphere(.065, (0, -.19, .13), "#FF8343", scale=(1.08, .75, .92)),
+        c.cone(.047, .003, .102, (0, -.252, .163), "#F2AC36", 5, (90, 0, 0)),
+    ]
+    for side in (-1, 1):
+        parts.extend([
+            c.sphere(.027, (side*.067, -.187, .189), "#FFF4D6"),
+            c.sphere(.019, (side*.077, -.198, .193), "#101328"),
+        ])
+        # The pale coverts follow the leading edge above the long outer flight feathers.
+        def feathers(points, faces, color):
+            return c.mesh([(side*x, y, z) for x, y, z in points],
+                          [f if side == 1 else f[::-1] for f in faces], color)
+        parts.append(feathers([(.05,-.10,.15),(.23,-.12,.193),(.38,-.065,.174),(.54,.092,.137),
+                               (.39,.064,.15),(.426,.115,.145),(.30,.08,.158),(.324,.12,.15),
+                               (.178,.076,.139),(.07,.098,.126),(.22,-.012,.20)],
+                              [(10,i,(i+1)%10) for i in range(10)], ink))
+        parts.append(feathers([(.05,-.10,.154),(.23,-.12,.197),(.38,-.065,.178),(.295,.023,.19),
+                               (.17,.04,.19),(.065,.035,.171),(.22,-.012,.208)],
+                              [(6,i,(i+1)%6) for i in range(6)], blue))
+        parts.append(feathers([(.10,-.09,.187),(.23,-.114,.209),(.32,-.079,.207),(.205,-.045,.218)],
+                              [(0,1,2,3)], sky))
+        parts.append(feathers([(0,.12,.11),(.056,.105,.108),(.138,.362,.128),(.018,.246,.122),(0,.216,.121)],
+                              [(0,1,2,3),(0,3,4)], ink))
+    return parts
+
+
+def pond_fish():
+    # Model faces -Y (+Z in the game). Light scales accept a different tint for each species.
+    parts = []
+    rings = []
+    for y, width, height in [(-.35,.024,.029),(-.274,.093,.085),(-.156,.126,.118),(-.095,.125,.115),
+                             (-.004,.111,.105),(.062,.087,.084),
+                             (.19,.031,.04),(.228,.026,.03)]:
+        rings.append([(width*cos(i*tau/8), y, .126 + height*sin(i*tau/8)) for i in range(8)])
+    for i, (a,b) in enumerate(zip(rings,rings[1:])):
+        # Deeper blue bands on the back are picked up by the perch and koi shader.
+        for indices, color in [((0,3), "#B9E6E6"), ((1,2), "#386C85" if i in (2,4) else "#4F8999"),
+                               ((4,5,6,7), "#F8EBD1")]:
+            parts.append(c.mesh(a+b, [(j,j+8,(j+1)%8+8,(j+1)%8) for j in indices], color))
+    parts.extend([c.mesh(rings[0],[tuple(range(8))],"#E9A257"),
+                  c.mesh(rings[-1],[tuple(reversed(range(8)))],"#408797")])
+    for side in (-1, 1):
+        parts.extend([
+            c.sphere(.028, (side*.084,-.245,.18), "#FFECBB"),
+            c.sphere(.020, (side*.093,-.25,.193), "#112235"),
+            c.mesh([(side*x,y,z) for x,y,z in [(.084,-.15,.126),(.186,-.065,.114),(.216,.025,.104),
+                                                (.153,.009,.097),(.068,-.043,.09)]],
+                   [(0,1,2,3),(0,3,4)], "#FF9246"),
+            c.mesh([(side*x,y,z) for x,y,z in [(0,.18,.147),(.034,.189,.134),(.147,.367,.132),
+                                                (.074,.337,.151),(0,.286,.148)]],
+                   [(0,1,2,3),(0,3,4)], "#EF6D42"),
+            c.mesh([(side*.032,.21,.149),(side*.124,.35,.14),(side*.065,.313,.158)],
+                   [(0,1,2)], "#FFCA65"),
+        ])
+    parts.append(c.mesh([(0,-.108,.228),(0,.032,.305),(0,.098,.195),(0,.069,.175)],
+                        [(0,1,2,3)], "#257384"))
+    return parts
+
+
 def rowing_boat():
     # Bow to -Y, the rower faces the squared stern. Raised ends and a cream gunwale.
     outline = [(0,-.326),(.115,-.222),(.154,-.048),(.138,.185),(.092,.283),
@@ -1433,6 +1499,8 @@ MODELS = {
     "carry_logs": (carry_logs, 119),
     "carry_stone": (carry_stone, 119),
     "wheelbarrow": (wheelbarrow, 119),
+    "swallow": (swallow, 350),
+    "pond_fish": (pond_fish, 220),
     "rowing_boat": (rowing_boat, 540),
     "swimmer": (swimmer, 300),
     "floating_lantern": (floating_lantern, 120),

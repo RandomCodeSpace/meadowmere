@@ -333,21 +333,24 @@ export class Birds {
   private scale = new THREE.Vector3();
   private turn = new THREE.Quaternion();
   private flock = { active: false, x: 0, z: 0, dx: 0, dz: 0, age: 0, size: 0, wait: 6 };
-  private material: THREE.MeshBasicMaterial;
+  private flap = new THREE.InstancedBufferAttribute(new Float32Array(FLOCK), 1).setUsage(THREE.DynamicDrawUsage);
 
-  constructor(scene: THREE.Scene) {
-    // Two thin wings swept back from the body, as seen from above.
-    const wing = [0, 0, 0.05, 0.42, 0.14, -0.12, 0.36, 0.12, -0.2, 0, 0, -0.06];
-    const positions = [
-      0, 0, 0.05, wing[3]!, wing[4]!, wing[5]!, wing[6]!, wing[7]!, wing[8]!,
-      0, 0, 0.05, wing[6]!, wing[7]!, wing[8]!, 0, 0, -0.08,
-      0, 0, 0.05, -wing[6]!, wing[7]!, wing[8]!, -wing[3]!, wing[4]!, wing[5]!,
-      0, 0, 0.05, 0, 0, -0.08, -wing[6]!, wing[7]!, wing[8]!,
-    ];
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    this.material = new THREE.MeshBasicMaterial({ color: 0x3a3a46, side: THREE.DoubleSide });
-    this.mesh = new THREE.InstancedMesh(geometry, this.material, FLOCK);
+  constructor(scene: THREE.Scene, geometry: THREE.BufferGeometry) {
+    geometry.setAttribute('flap', this.flap);
+    const material = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+    material.onBeforeCompile = shader => {
+      // Hinge the wings just beyond the breast. The split tail stays level.
+      shader.vertexShader = 'attribute float flap;\n' + shader.vertexShader.replace('#include <begin_vertex>', `
+        #include <begin_vertex>
+        float reach = abs(position.x) - 0.09;
+        if (reach > 0.0 && position.z > -0.13) {
+          float angle = flap * (0.75 + reach * 0.7);
+          transformed.x = sign(position.x) * (0.09 + reach * cos(angle));
+          transformed.y += reach * sin(angle);
+        }
+      `);
+    };
+    this.mesh = new THREE.InstancedMesh(geometry, material, FLOCK);
     this.mesh.frustumCulled = false;
     this.mesh.matrixAutoUpdate = false;
     this.mesh.count = 0;
@@ -389,13 +392,14 @@ export class Birds {
       return;
     }
     this.turn.setFromAxisAngle(Y, Math.atan2(f.dx, f.dz));
-    const bird = Math.max(0.8, span / 14);
+    const bird = Math.max(0.9, span / 14);
+    this.scale.setScalar(bird);
     for (let i = 0; i < f.size; i++) {
       // A V: the leader in front, the others behind to either side.
       const rank = Math.ceil(i / 2);
       const side = i % 2 === 0 ? 1 : -1;
-      const back = rank * 0.9;
-      const across = rank * 0.75 * side;
+      const back = rank * bird;
+      const across = rank * 0.9 * side * bird;
       const wobble = Math.sin(time * 1.3 + i * 2.1) * 0.12;
       this.position.set(
         f.x - f.dx * back + f.dz * across + wobble, 7.5 + Math.sin(time * 0.8 + i) * 0.25, f.z - f.dz * back - f.dx * across,
@@ -403,13 +407,14 @@ export class Birds {
       // Beat the wings a few times, then glide.
       const beat = Math.sin(time * 11 + i * 0.7);
       const gliding = Math.sin(time * 0.9 + i * 0.4) > 0.3;
-      this.scale.set(bird, (gliding ? 0.25 : beat * 1.4) * bird, bird);
+      this.flap.setX(i, gliding ? 0.08 : beat * 0.82);
       this.matrix.compose(this.position, this.turn, this.scale);
       this.mesh.setMatrixAt(i, this.matrix);
     }
     this.mesh.count = f.size;
     this.mesh.visible = true;
     uploadFirst(this.mesh.instanceMatrix, f.size, 16);
+    uploadFirst(this.flap, f.size, 1);
   }
 
   /** Sends the flock away at once (weather effects were turned off). */

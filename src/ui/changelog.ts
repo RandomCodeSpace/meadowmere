@@ -18,6 +18,7 @@ export const CHANGELOG: ChangeEntry[] = [
     date: '20 December',
     items: [
       '☁️ Sign in with Google in Settings, then pull your saved village or back up the one on this device.',
+      '🐟 Look for ten different fish by their shapes and colors, and watch swallows flap and glide over town.',
       '🐦 Tap the bluebird for orders, the map to return to town, or the new tool belt for water buildings and stored goods.',
       '🏛️ Beside the clock, see which upgrades you can afford and what your next town hall still needs.',
       '🪵 Clear wild trees and rocks for supplies. Trees grow back on open ground. Cut planks at the sawmill and watch new buildings take shape.',

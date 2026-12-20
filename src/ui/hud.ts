@@ -1760,7 +1760,7 @@ export class Hud {
     }).join('');
     return `<button class="close" data-act="close" aria-label="Close">✕</button>`
       + `<h2>📖 Fish book ${fishKindsCaught(state)}/${FISH_ORDER.length}</h2>`
-      + `<p>Tap a fish's shadow in the water to catch it, from within reach of a jetty, a bridge, a fishing dock or a boathouse. Different fish bite in ponds and the river, by day and night, in sun and rain.</p>`
+      + `<p>Tap a fish swimming near a jetty, bridge, fishing dock or boathouse to catch it. Different fish bite in ponds and the river, by day and night, in sun and rain.</p>`
       + rows
       + `<div class="sheet-actions"><button class="btn plain" data-act="show-storehouse">📦 Storehouse</button></div>`;
   }

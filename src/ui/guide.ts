@@ -564,7 +564,7 @@ export function goalWaiting(state: GameState): string {
   }
   if (id === 'collect5') return '🥚 The animals are busy. Collect when their bubble shows over the pen.';
   if (id === 'fish1' || id === 'fishbook4') {
-    return `🎣 Watch the water near your jetty for a fish's dark shadow and tap it. Different fish bite in ponds and the river, by day and night, in sun and rain.`;
+    return `🎣 Tap a fish swimming near your jetty. Different fish bite in ponds and the river, by day and night, in sun and rain.`;
   }
   if (id === 'lanterns') return `🏮 On some dry nights the villagers float lanterns from the jetty. Keep an eye out after dark (from level ${LANTERN_LEVEL}).`;
   if (id === 'land1' || id === 'land8') {
