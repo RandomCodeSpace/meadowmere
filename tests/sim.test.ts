@@ -1337,6 +1337,9 @@ describe('landmarks, workplaces and new decorations', () => {
         expect(placementError(state, kind, ...spot(5, 0)), kind).toBe('era');
         inEra(state, def.era);
       }
+      state.goods.wood = def.wood ?? 0;
+      state.goods.stone = def.stone ?? 0;
+      state.goods.planks = def.planks ?? 0;
       expect(placeBuilding(state, kind, ...spot(5, 0)), kind).not.toBeNull();
       expect(state.coins).toBe(0);
     }
@@ -1349,9 +1352,13 @@ describe('landmarks, workplaces and new decorations', () => {
     inEra(state, BUILDINGS.school.era);
     recompute(state);
     const before = state.jobs;
+    state.goods.wood = 8;
+    state.goods.stone = 6;
     placeBuilding(state, 'workshop', ...spot(5, 0));
+    fastForward(state, BUILDINGS.workshop.buildSeconds!);
     expect(state.jobs).toBe(before + 4);
     placeBuilding(state, 'bakery', ...spot(5, 3));
+    fastForward(state, BUILDINGS.bakery.buildSeconds!);
     expect(state.jobs).toBe(before + 10);
     placeBuilding(state, 'school', ...spot(-4, 0));
     expect(state.jobs).toBe(before + 16);
@@ -2291,6 +2298,9 @@ describe('round five decorations', () => {
         expect(placementError(state, kind, ...spot(5, 0)), kind).toBe('era');
         inEra(state, def.era);
       }
+      state.goods.wood = def.wood ?? 0;
+      state.goods.stone = def.stone ?? 0;
+      state.goods.planks = def.planks ?? 0;
       expect(placeBuilding(state, kind, ...spot(5, 0)), kind).not.toBeNull();
       expect(state.coins).toBe(0);
     }
@@ -2796,7 +2806,10 @@ describe('round seven improvements', () => {
     const state = valley(5);
     const barn = placeBuilding(state, 'barn', 4, 4)!;
     const [food, goods] = [state.storage, state.goodsCapacity];
+    expect(upgradeError(state, barn)).toBe('planks');
+    state.goods.planks = BUILDINGS.barn_2.planks!;
     expect(upgradeBuilding(state, barn.id)).toBe(450);
+    expect(state.goods.planks).toBe(0);
     expect(barn.kind).toBe('barn_2');
     expect(state.storage).toBe(food + 300);
     expect(state.goodsCapacity).toBe(goods + 80);
@@ -2838,8 +2851,12 @@ describe('round seven improvements', () => {
   it('gives more work at an improved bakery and workshop', () => {
     const state = valley(7);
     inEra(state, BUILDINGS.bakery_2.era);
+    state.goods.wood = 8;
+    state.goods.stone = 6;
+    state.goods.planks = 10;
     const bakery = placeBuilding(state, 'bakery', 4, 4)!;
     const workshop = placeBuilding(state, 'workshop', 8, 4)!;
+    fastForward(state, BUILDINGS.bakery.buildSeconds!);
     const jobs = state.jobs;
     upgradeBuilding(state, bakery.id);
     upgradeBuilding(state, workshop.id);

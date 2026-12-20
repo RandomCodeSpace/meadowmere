@@ -41,7 +41,7 @@ export const EXTRA_MODELS = [
   // Pond life and pets (src/render/life.ts).
   'duck', 'lily_pads', 'reeds', 'river_reeds', 'river_rocks', 'dog', 'cat',
   'rowing_boat', 'swimmer', 'floating_lantern',
-  // Forestry and stoneworking. These have no building or job definitions yet.
+  'construction_frame',
   'woodcutter_lodge', 'woodcutter_lodge_far', 'sawmill', 'sawmill_far',
   'stonecutter_yard', 'stonecutter_yard_far', 'timber_store', 'timber_store_far',
   'tree_stump', 'tree_stump_pine', 'tree_stump_birch', 'felled_log', 'sapling',

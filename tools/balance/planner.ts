@@ -515,6 +515,8 @@ export function tryBuild(
 ): Building | null {
   const def = BUILDINGS[kind];
   if (state.level < def.level || state.coins < def.cost) return null;
+  // Wait for the current project before deciding to order another of its kind.
+  if (def.buildSeconds && state.sites.some(b => b.construction?.kind === kind)) return null;
   const cache = getCache(state);
   if (cache.noSpace.has(kind)) return null;
   const center = anchor ?? centroid(state, getHomes(state));

@@ -21,7 +21,8 @@ export const NATURE: ReadonlySet<BuildingKind> = new Set<BuildingKind>([
 export const LIGHTENED: ReadonlySet<string> = new Set([...NATURE]
   // A kind still drawn with a stand-in (pieces of other models) is not in the pack to be worked on.
   .filter((kind) => !STAND_INS[kind])
-  .flatMap((kind) => MODEL_VARIANTS[kind] ?? [kind]));
+  .flatMap((kind) => MODEL_VARIANTS[kind] ?? [kind])
+  .concat('tree_stump', 'sapling'));
 /**
  * Wild things still drawn with stand-ins (see STAND_INS): not in the pack, but
  * made lighter the same way once their stand-in is put together, so the many

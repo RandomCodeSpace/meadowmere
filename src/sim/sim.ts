@@ -10,7 +10,7 @@ import { populationCap } from './eras';
 import { checkQuests } from './quests';
 import { caravanHere, stepTrade } from './trade';
 import {
-  besides, buildingAt, cropStage, isIrrigated, produceReady, refreshCapacity, villagersBringIn, type Building, type GameState, type Needs,
+  besides, buildingAt, cropStage, isIrrigated, produceReady, stepConstruction, refreshCapacity, villagersBringIn, type Building, type GameState, type Needs,
 } from './state';
 import { sunUp, timeOfDay, weatherAt } from './weather';
 import { stepWaterside, waterBonus, waterHappiness } from './water';
@@ -261,7 +261,9 @@ interface EconomyIncome {
 }
 
 function stepEconomyCore(state: GameState, dt: number, income?: EconomyIncome): void {
+  const previousTime = state.time;
   state.time += dt;
+  stepConstruction(state, previousTime);
   recompute(state);
 
   const pop = state.population;
