@@ -13,6 +13,7 @@
 // redrawn when something changes, so it never depends on what is on screen.
 
 import * as THREE from 'three';
+import type { ModelPart } from './models';
 import { MAP_H, MAP_W } from '../sim/defs';
 
 /** Tiles along each side of a chunk: the size of a plot of land. */
@@ -31,6 +32,8 @@ export function chunkAt(x: number, z: number): number {
 
 const WHITE = new THREE.Color(1, 1, 1);
 const tmpMatrix = new THREE.Matrix4();
+const partMatrix = new THREE.Matrix4();
+const rotation = new THREE.Matrix4();
 const tmpColor = new THREE.Color();
 const tmpLow = new THREE.Vector3();
 const tmpHigh = new THREE.Vector3();
@@ -93,6 +96,11 @@ class InstancePool {
 
   get count(): number {
     return this.ids.length;
+  }
+
+  read(slot: number, matrix: THREE.Matrix4): number {
+    this.meshes[0]!.getMatrixAt(slot, matrix);
+    return this.ids[slot]!;
   }
 
   /** Shows or hides one of the on-screen meshes, by its place in the list it was made with. */
@@ -212,6 +220,25 @@ export class ModelPool {
   private low: number;
   private high: number;
   readonly castsShadow: boolean;
+  private parts: { part: ModelPart; pool: ModelPool }[] = [];
+
+  attach(part: ModelPart, pool: ModelPool): void {
+    this.parts.push({ part, pool });
+  }
+
+  /** Compose from the current parent each frame, including any placement bounce. */
+  animate(time: number): void {
+    for (const { part, pool } of this.parts) {
+      const sails = part.key.endsWith('__sails');
+      if (!sails && !part.key.includes('__flag')) continue;
+      for (let i = 0; i < this.count; i++) {
+        const id = this.whole.read(i, partMatrix);
+        const angle = sails ? time * 0.9 + id : Math.sin(time * 2.6 + id) * 0.21;
+        partMatrix.multiply(part.rest).multiply(rotation.makeRotationAxis(part.axis, angle));
+        pool.add(id, partMatrix, undefined, this.chunkOf.get(id));
+      }
+    }
+  }
 
   constructor(private parent: THREE.Object3D, private options: ModelPoolOptions) {
     const { near, far, shadow, material } = options;
@@ -272,9 +299,10 @@ export class ModelPool {
     return pool;
   }
 
-  add(id: number, matrix: THREE.Matrix4, color?: THREE.Color): void {
+  add(id: number, matrix: THREE.Matrix4, color?: THREE.Color, parentChunk?: number): void {
     const e = matrix.elements;
-    const c = chunkAt(e[12]!, e[14]!);
+    // An offset hinge can land across a boundary. Batch it with the parent.
+    const c = parentChunk ?? chunkAt(e[12]!, e[14]!);
     const before = this.chunkOf.get(id);
     if (before !== c) {
       if (before !== undefined) this.chunks[before]!.remove(id);
@@ -291,6 +319,9 @@ export class ModelPool {
     tmpLow.set(e[12]! - across, e[13]! + this.low * scale - SWAY_ROOM, e[14]! - across);
     tmpHigh.set(e[12]! + across, e[13]! + this.high * scale + SWAY_ROOM, e[14]! + across);
     box.expandByPoint(tmpLow).expandByPoint(tmpHigh);
+    for (const { part, pool } of this.parts) {
+      pool.add(id, partMatrix.multiplyMatrices(matrix, part.rest), color, c);
+    }
   }
 
   remove(id: number): void {
@@ -299,6 +330,7 @@ export class ModelPool {
     this.chunkOf.delete(id);
     this.chunks[c]!.remove(id);
     this.whole.remove(id);
+    for (const { pool } of this.parts) pool.remove(id);
   }
 
   has(id: number): boolean {

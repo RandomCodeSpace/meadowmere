@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import parts from '../art/parts.json';
 import hudSource from '../src/ui/hud.ts?raw';
 import { allModelKeys, decodePack, isGzip, thumbnailKeys } from '../src/render/pack';
 import { FAR_MODELS } from '../src/sim/defs';
@@ -57,24 +58,44 @@ function srgb(linear: number): number {
   return x <= 0.0031308 ? x * 12.92 : 1.055 * x ** (1 / 2.4) - 0.055;
 }
 
+const keys = [...allModelKeys(), ...Object.keys(parts)];
+
 describe('model pack', () => {
   it('has a GLB for every model the game draws', () => {
-    for (const key of allModelKeys()) expect(readModel(key), key).not.toBeNull();
+    for (const key of keys) expect(readModel(key), key).not.toBeNull();
   });
 
   it('holds the hand-made distance model of every tree, rock and bush that has one, and far fewer triangles in it', () => {
-    const keys = allModelKeys();
+    const size = (name: string) => keys.filter((k) => k === name || k.startsWith(name + '__'))
+      .reduce((n, k) => n + bakeGlb(readModel(k)!)!.positions.length / 9, 0);
     for (const model of FAR_MODELS) {
       expect(keys, model).toContain(model);
       expect(keys, model).toContain(`${model}_far`);
-      const near = bakeGlb(readModel(model)!)!.positions.length;
-      const far = bakeGlb(readModel(`${model}_far`)!)!.positions.length;
+      const near = size(model);
+      const far = size(`${model}_far`);
+      expect(far, model).toBeLessThanOrEqual(60);
       expect(far, model).toBeLessThan(near / 2);
     }
   });
 
+  it('ships every moving part at its hinge with its parent and matching distance model', () => {
+    const { bytes } = buildModelPack({ compress: false });
+    const models = decodePack(bytes.slice().buffer as ArrayBuffer);
+    const packed = new Map(models.map((m) => [m.name, m]));
+    expect(Object.fromEntries(models.filter((m) => m.part).map((m) => [m.name, m.part]))).toEqual(parts);
+    for (const [key, part] of Object.entries(parts)) {
+      const [parent, suffix] = key.split('__');
+      expect(packed.has(parent!), key).toBe(true);
+      expect(Math.hypot(...part.axis), key).toBeCloseTo(1);
+      expect(part.pivot, key).toEqual([0, 0, 0]);
+      expect(packed.get(key)!.positions.length, key).toBeGreaterThan(0);
+      if (packed.has(`${parent}_far`)) expect(packed.get(`${parent}_far__${suffix}`)?.part).toEqual(part);
+    }
+    expect(packed.get('windmill__sails')?.part?.offset).toEqual([0, 1.85, 0.7]);
+  });
+
   it('bakes each GLB exactly as GLTFLoader and the old bake did', async () => {
-    for (const key of allModelKeys()) {
+    for (const key of keys) {
       const bytes = readModel(key)!;
       const ours = bakeGlb(bytes)!;
       const ref = (await referenceBake(bytes))!;
@@ -93,7 +114,7 @@ describe('model pack', () => {
     const { bytes, missing } = buildModelPack({ compress: false });
     expect(missing).toEqual([]);
     const models = decodePack(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer);
-    expect(models.map((m) => m.name)).toEqual(allModelKeys());
+    expect(models.map((m) => m.name)).toEqual(keys);
     for (const model of models) {
       const baked = bakeGlb(readModel(model.name)!)!;
       const n = baked.positions.length / 3;

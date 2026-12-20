@@ -14,6 +14,7 @@ import { deflateSync, gzipSync, inflateSync, constants } from 'node:zlib';
 import { PACK_MAGIC, PACK_VERSION, allModelKeys, octDecode, thumbnailKeys } from '../src/render/pack.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const PARTS_FILE = join(ROOT, 'art', 'parts.json');
 export const MODELS_DIR = join(ROOT, 'art', 'models');
 export const THUMBS_DIR = join(ROOT, 'art', 'thumbs');
 /** Menu pictures are shown at most 64 CSS px wide, so 192 px covers a 3x screen. */
@@ -324,16 +325,22 @@ export function readModel(key) {
 /**
  * Builds the model pack from art/models.
  * @param {{ compress?: boolean }} [options] compress (default true) wraps it in gzip.
- * @returns {{ bytes: Uint8Array, missing: string[] }}
+ * @returns {{ bytes: Uint8Array, missing: string[], count: number }}
  */
 export function buildModelPack(options = {}) {
   const missing = [];
   const models = [];
-  for (const key of allModelKeys()) {
+  const parts = JSON.parse(readFileSync(PARTS_FILE, 'utf8'));
+  for (const key of [...allModelKeys(), ...Object.keys(parts)]) {
     const glb = readModel(key);
     const baked = glb && bakeGlb(glb);
-    if (baked) models.push(encodeModel(key, baked));
-    else missing.push(key);
+    if (!baked) {
+      missing.push(key);
+      continue;
+    }
+    const model = encodeModel(key, baked);
+    model.entry.part = parts[key];
+    models.push(model);
   }
   const table = new TextEncoder().encode(JSON.stringify(models.map((m) => m.entry)));
   const header = new Uint8Array(12);
@@ -343,10 +350,10 @@ export function buildModelPack(options = {}) {
   view.setUint16(6, models.length, true);
   view.setUint32(8, table.length, true);
   const raw = concat([header, table, ...models.map((m) => m.bytes)]);
-  if (options.compress === false) return { bytes: raw, missing };
+  if (options.compress === false) return { bytes: raw, missing, count: models.length };
   const gz = new Uint8Array(gzipSync(raw, { level: 9 }));
   gz[9] = 0xff; // "unknown OS", so every machine makes the same bytes
-  return { bytes: gz, missing };
+  return { bytes: gz, missing, count: models.length };
 }
 
 // ---------------------------------------------------------------------------
@@ -591,7 +598,7 @@ export function gameAssets() {
   let pack = null;
   const thumbs = new Map();
   const currentPack = () => {
-    const stamp = sourceStamp(MODELS_DIR);
+    const stamp = sourceStamp(MODELS_DIR) + statSync(PARTS_FILE).mtimeMs;
     if (!pack || pack.stamp !== stamp) pack = { stamp, ...buildModelPack() };
     return pack;
   };
@@ -652,9 +659,9 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   }
   mkdirSync(join(out, 'thumbs'), { recursive: true });
   const t0 = performance.now();
-  const { bytes, missing } = buildModelPack();
+  const { bytes, missing, count } = buildModelPack();
   writeFileSync(join(out, 'models.bin'), bytes);
-  console.log(`models.bin: ${bytes.length} bytes, ${allModelKeys().length - missing.length} models, ${Math.round(performance.now() - t0)} ms`);
+  console.log(`models.bin: ${bytes.length} bytes, ${count} models, ${Math.round(performance.now() - t0)} ms`);
   if (missing.length) console.log(`missing: ${missing.join(', ')}`);
   const t1 = performance.now();
   let total = 0;

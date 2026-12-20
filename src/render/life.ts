@@ -8,7 +8,7 @@ import * as THREE from 'three';
 import { BUILDINGS, DUCKS_MAX, DUCKS_MIN, DUCK_TILES, LILY_SHARE, MAP_H, MAP_W, REED_SHARE } from '../sim/defs';
 import { hash2, inBounds, tileIndex, type Building, type GameState } from '../sim/state';
 import { petOf } from '../sim/variants';
-import { placeWalker, type Gait, type Yard } from './animals';
+import { WalkerMesh, placeWalker, type Gait, type Yard } from './animals';
 import type { ModelLibrary } from './models';
 import { uploadFirst } from './upload';
 
@@ -235,7 +235,7 @@ function sideYard(b: Building, free: (x: number, y: number) => boolean): Yard | 
  * frame; allocates only when the map changes.
  */
 export class Critters {
-  private meshes: THREE.InstancedMesh[] = [];
+  private meshes: WalkerMesh[] = [];
   private capacity: number[] = MODELS.map(() => 8);
   private shadow: THREE.InstancedMesh;
   private shadowCapacity = 16;
@@ -249,7 +249,7 @@ export class Critters {
   constructor(private scene: THREE.Scene, private models: ModelLibrary, private material: THREE.Material) {
     this.shadowGeometry = new THREE.CircleGeometry(0.5, 14).rotateX(-Math.PI / 2);
     this.shadowMaterial = new THREE.MeshBasicMaterial({ color: 0x1d2a12, transparent: true, opacity: 0.26, depthWrite: false });
-    for (const key of MODELS) this.meshes.push(this.make(this.models.get(key), this.material, 8));
+    for (const key of MODELS) this.meshes.push(new WalkerMesh(scene, models, key, material, 8));
     this.shadow = this.make(this.shadowGeometry, this.shadowMaterial, this.shadowCapacity);
     this.shadow.renderOrder = 1;
   }
@@ -283,7 +283,7 @@ export class Critters {
       while (capacity < counts[k]!) capacity *= 2;
       this.scene.remove(this.meshes[k]!);
       this.meshes[k]!.dispose();
-      this.meshes[k] = this.make(this.models.get(MODELS[k]!), this.material, capacity);
+      this.meshes[k] = new WalkerMesh(this.scene, this.models, MODELS[k]!, this.material, capacity);
       this.capacity[k] = capacity;
     }
     if (shadows > this.shadowCapacity) {
@@ -311,7 +311,7 @@ export class Critters {
       counts[k]!++;
       if (casts) s++;
     }
-    for (let k = 0; k < MODELS.length; k++) upload(this.meshes[k]!, counts[k]!);
+    for (let k = 0; k < MODELS.length; k++) this.meshes[k]!.upload(counts[k]!);
     upload(this.shadow, s);
     return this.list.length;
   }

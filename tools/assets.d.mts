@@ -14,7 +14,7 @@ export interface BakedModel {
 
 export function bakeGlb(bytes: Uint8Array): BakedModel | null;
 export function readModel(key: string): Uint8Array | null;
-export function buildModelPack(options?: { compress?: boolean }): { bytes: Uint8Array; missing: string[] };
+export function buildModelPack(options?: { compress?: boolean }): { bytes: Uint8Array; missing: string[]; count: number };
 
 export function decodePng(bytes: Uint8Array): { width: number; height: number; rgba: Uint8Array };
 export function resizeRgba(src: Uint8Array, sw: number, sh: number, dw: number, dh: number): Uint8Array;

@@ -62,8 +62,6 @@ const FAR_CELL = 0.24;
 /** Samples across a far model when finding what the camera sees. */
 const FAR_RES = 160;
 
-/** Where the windmill's blades attach, relative to the building centre (y is up). */
-const WINDMILL_HUB = new THREE.Vector3(0, 1.85, 0.7);
 const CITIZEN_SCALE = 1.25;
 /** The signpost on wild land for sale, a little larger than life so it reads from far out. */
 const LAND_SIGN = 'land_sign';
@@ -131,11 +129,6 @@ const CHIMNEYS: Partial<Record<BuildingKind, [number, number, number]>> = {
 };
 /** Seconds between smoke rounds; each chimney puffs every third round. */
 const SMOKE_STEP = 0.35;
-
-/** Models whose tops move a little in the wind. */
-const SWAYING: ReadonlySet<string> = new Set([
-  'tree_oak', 'tree_oak_2', 'tree_pine', 'tree_pine_2', 'tree_birch', 'tree_birch_2', 'tree_apple', 'bush',
-]);
 
 /**
  * The shared model material with a breeze added: the higher a point is on the
@@ -219,7 +212,6 @@ const tmpPosition = new THREE.Vector3();
 const tmpQuaternion = new THREE.Quaternion();
 const tmpScale = new THREE.Vector3();
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
-const Z_AXIS = new THREE.Vector3(0, 0, 1);
 /**
  * The second piece of a fence or wall junction is drawn this much larger, so
  * where it lies along the first the two never share a surface (which would
@@ -484,7 +476,7 @@ export class GameRenderer {
   private drawn = new Map<number, Drawn>();
   private fields: Building[] = [];
   private homes: Building[] = [];
-  private windmills: Building[] = [];
+  private animated: ModelPool[] = [];
   /** Buildings with animals in them. */
   private pens: Building[] = [];
   private herd: Herd;
@@ -809,17 +801,25 @@ export class GameRenderer {
   private pool(key: string): ModelPool {
     let pool = this.pools.get(key);
     if (!pool) {
-      const screen = LIGHTENED.has(key) ? this.models.screen(key) : this.models.get(key);
+      const canopy = key.endsWith('__canopy');
+      const sails = key.endsWith('__sails');
+      const lighten = LIGHTENED.has(key);
+      const screen = lighten ? this.models.screen(key) : this.models.get(key);
       pool = new ModelPool(this.scene, {
         near: screen,
         // Zoomed far out: the artist's distance model where there is one, else a coarser copy made in code.
-        far: LIGHTENED.has(key) ? this.models.handFar(key) ?? this.models.far(key) : screen,
-        shadow: key === 'field' || key === 'windmill_blades' || key === LILY ? null : this.models.get(key),
-        material: SWAYING.has(key) ? this.swaying : this.material,
-        spins: key === 'windmill_blades',
+        far: lighten ? this.models.handFar(key) ?? this.models.far(key) : screen,
+        shadow: key === 'field' || sails || key === LILY ? null : this.models.get(key),
+        material: canopy || key === 'bush' ? this.swaying : this.material,
+        spins: sails,
       });
       pool.setDetail(this.detail);
       this.pools.set(key, pool);
+      const parts = this.models.parts.get(key);
+      if (parts) {
+        for (const part of parts) pool.attach(part, this.pool(part.key));
+        if (parts.some((p) => p.key.endsWith('__sails') || p.key.includes('__flag'))) this.animated.push(pool);
+      }
     }
     return pool;
   }
@@ -929,13 +929,11 @@ export class GameRenderer {
       this.pool(drawn.key).remove(id);
       if (drawn.extraKey) this.pool(drawn.extraKey).remove(-id);
       if (drawn.cropKey) this.pool(drawn.cropKey).remove(id);
-      if (drawn.key === 'windmill') this.pool('windmill_blades').remove(id);
       this.drawn.delete(id);
     }
 
     this.fields.length = 0;
     this.homes.length = 0;
-    this.windmills.length = 0;
     this.pens.length = 0;
     this.smokers.length = 0;
     this.markets.length = 0;
@@ -950,7 +948,6 @@ export class GameRenderer {
       occupied += b.id;
       if (b.kind === 'field') this.fields.push(b);
       if (def.housing) this.homes.push(b);
-      if (b.kind === 'windmill') this.windmills.push(b);
       if (def.produce) this.pens.push(b);
       if (CHIMNEYS[b.kind]) this.smokers.push(b);
       if (isKind(b.kind, 'townhall')) this.hall = b;
@@ -1169,22 +1166,6 @@ export class GameRenderer {
     if (settled || (casting && this.clock - this.shadowAt > 0.08)) {
       this.shadowAt = this.clock;
       this.shadowsDirty = true;
-    }
-  }
-
-  private spinWindmills(time: number): void {
-    if (this.windmills.length === 0) return;
-    const blades = this.pool('windmill_blades');
-    for (const mill of this.windmills) {
-      // While the mill is still bouncing into place its blades grow with it.
-      let grow = 1;
-      for (const pop of this.pops) {
-        if (pop.building === mill && !pop.crop) grow = Math.min(1, (this.clock - pop.start) / POP_SECONDS);
-      }
-      tmpScale.set(grow, grow, grow);
-      tmpPosition.set(mill.x + 1 + WINDMILL_HUB.x, WINDMILL_HUB.y * grow, mill.y + 1 + WINDMILL_HUB.z * grow);
-      tmpQuaternion.setFromAxisAngle(Z_AXIS, time * 0.9 + mill.id);
-      blades.add(mill.id, tmpMatrix.compose(tmpPosition, tmpQuaternion, tmpScale));
     }
   }
 
@@ -1423,7 +1404,18 @@ export class GameRenderer {
     if (ghost && !def.flat) {
       // A fence or wall shows the piece it would be, joined to the row it is added to.
       const look = this.lastState ? boundaryLook(this.lastState, kind, ghost.x, ghost.y) : null;
-      this.ghostMesh.geometry = this.models.get(look ? look.main.model : modelFor(kind, ghost.x, ghost.y, this.lastState?.seed ?? 0));
+      const key = look ? look.main.model : modelFor(kind, ghost.x, ghost.y, this.lastState?.seed ?? 0);
+      if (this.ghostMesh.name !== key) {
+        this.ghostMesh.name = key;
+        this.ghostMesh.geometry = this.models.get(key);
+        this.ghostMesh.clear();
+        for (const part of this.models.parts.get(key) ?? []) {
+          const child = new THREE.Mesh(this.models.get(part.key), this.ghostMaterial);
+          child.position.setFromMatrixPosition(part.rest);
+          child.renderOrder = this.ghostMesh.renderOrder;
+          this.ghostMesh.add(child);
+        }
+      }
       const turns = look ? look.main.turns : this.lastState ? GameRenderer.waterTurns(this.lastState, kind, ghost.x, ghost.y) : 0;
       this.ghostMesh.rotation.y = turns * (Math.PI / 2);
       this.ghostMesh.position.set(x, 0.02, z);
@@ -1546,7 +1538,7 @@ export class GameRenderer {
     this.syncGround(state);
     this.syncCrops(state);
     this.animatePops();
-    this.spinWindmills(time);
+    for (const pool of this.animated) pool.animate(time);
     this.water.update(time);
     // Land just bought: the picture is redrawn once, then its darkness fades.
     this.wild.sync(state.owned, time, true);

@@ -2,6 +2,7 @@
 import math
 import os
 import sys
+from contextlib import contextmanager
 
 import bpy
 from mathutils import Matrix, Vector
@@ -17,6 +18,18 @@ gold = "gold"
 
 def parts():
     return [o for o in bpy.context.scene.objects if o.type == "MESH"]
+
+
+UP = (0,0,1)
+ACROSS = (1,0,0)
+FRONT = (0,-1,0)
+
+
+@contextmanager
+def moving(name, pivot, axis):
+    before = set(parts())
+    yield
+    c.moving(name, pivot, axis, set(parts())-before)
 
 
 def turn(objects, angle):
@@ -51,11 +64,12 @@ def arch(x, y, z, w, h, color, depth=.04):
 
 
 def entrance(x, y, z, w, h, color=wood):
-    arch(x, y-.014, z, w, h, dark, .06)
-    arch(x, y-.047, z, w-.09, h-.05, color)
-    for dz in (.12, h*.56):
-        box((w*.24,.025,.032), (x-w*.29,y-.074,z+dz), "metal_dark")
-    ball(.034,(x+w*.22,y-.08,z+h*.39),gold)
+    arch(x, y-.014, z, w+.026, h+.014, dark, .06)
+    with moving("door", (x-w/2+.045,y-.067,z), UP):
+        arch(x, y-.052, z, w-.09, h-.05, color)
+        for dz in (.12, h*.56):
+            box((w*.24,.025,.032), (x-w*.29,y-.074,z+dz), "metal_dark")
+        ball(.034,(x+w*.22,y-.08,z+h*.39),gold)
 
 
 def window(x, y, z, w=.32, h=.32, side=False, shutters=None, flowers=False):
@@ -65,11 +79,11 @@ def window(x, y, z, w=.32, h=.32, side=False, shutters=None, flowers=False):
     def board(a, b, t, u, d, v, col):
         box((t,a,b) if side else (a,t,b),pos(u,d,v),col)
 
-    board(w,h,.05,0,.012,0,dark)
+    board(w+.024,h+.024,.05,0,.012,0,dark)
     board(w-.06,h-.06,.025,0,.041,0,"glass")
-    board(.026,h-.04,.025,0,.056,0,dark)
-    board(w-.04,.026,.026,0,.058,.012,dark)
-    board(w+.07,.045,.112,0,.043,-h/2,light)
+    board(.034,h-.04,.025,0,.056,0,dark)
+    board(w-.04,.034,.026,0,.058,.012,dark)
+    board(w+.096,.065,.141,0,.054,-h/2,light)
     if shutters:
         for s in (-1,1):
             board(w*.32,h,.045,s*w*.69,.015,0,shutters)
@@ -101,7 +115,7 @@ def tiles(x,y,z,span,depth,rise,rows,cols,colors):
     length = math.hypot(span,rise)
     for s in (-1,1):
         rot = (0,s*angle,0)
-        box((length,depth,.107),(x+s*span/2,y,z+rise/2),dark,rot)
+        box((length,depth,.148),(x+s*span/2,y,z+rise/2),dark,rot)
         box((length*.24,depth-.01,.057),(x+s*span*.12,y,z+rise*.88+.065),colors[0],rot)
         for i in range(rows):
             f = (i+.5)/rows
@@ -142,9 +156,10 @@ def cottage():
         box((.08,.08,.71),(.73,y,.51),dark)
     box((1.56,.08,.073),(0,-.7,.83),dark)
     box((.08,1.41,.073),(.74,0,.826),dark)
-    for i in (-1,0,1):
-        box((.072,.023,.49),(-.38+i*.09,-.765,.347),light if i==0 else "#BC8148")
     entrance(-.38,-.7,.1,.45,.665)
+    with moving("door", (-.56,-.767,.1), UP):
+        for i in (-1,0,1):
+            box((.072,.023,.49),(-.38+i*.09,-.765,.347),light if i==0 else "#BC8148")
     for i in range(2):
         box((.55-i*.06,.28-i*.11,.06),(-.38,-.846+i*.054,.03+.06*i),pale)
     window(.335,-.7,.515,shutters="pine_light",flowers=True)
@@ -213,13 +228,12 @@ def townhall():
         for i in range(4):
             box((.181 if i%2 else .237,.227 if i%2 else .167,.159),
                 (s*1.128,-.912,.245+i*.17),pale)
-        for z in (.327,.659):
-            box((.168,.032,.047),(s*.249,-1.132,z),"metal_dark")
     for y in (-.334,.334,.913):
         box((.15,.105,.71),(1.168,y,.479),pale)
     for y in (-.358,.358):
-        box((.064,.186,.451),(1.29,y,1.159),"cloth_red")
-        box((.03,.115,.115),(1.33,y,1.189),gold,(45,0,0))
+        with moving("banner_left" if y<0 else "banner_right", (1.29,y,1.394), FRONT):
+            box((.064,.186,.451),(1.29,y,1.159),"cloth_red")
+            box((.03,.115,.115),(1.33,y,1.189),gold,(45,0,0))
         box((.093,.246,.046),(1.29,y,1.394),gold)
     for x in (-1.23,-.611,.611,1.23):
         cyl(.108,.064,(x,0,2.076),gold,6,(0,90,0))
@@ -241,7 +255,8 @@ def townhall():
         box((.029,.058,.226),(.451,-1.119+s*.112,1.636),"glass")
     box((.104,.461,.076),(.422,-1.119,1.439),light)
     cyl(.026,.31,(0,-.896,2.422),dark,8)
-    prism([(0,2.381),(.51,2.407),(.381,2.489),(.51,2.575),(0,2.558)],-.896,.032,"cloth_red")
+    with moving("flag", (0,-.896,2.47), UP):
+        prism([(0,2.381),(.51,2.407),(.381,2.489),(.51,2.575),(0,2.558)],-.896,.032,"cloth_red")
     ball(.044,(0,-.896,2.555),gold)
     for x in (-.37,.37):
         box((.086,.08,1.06),(x,-1.332,1.407),dark)
@@ -268,10 +283,14 @@ def townhall():
         box((.117,.122,.694),(s*.387,-1.266,.539),pale)
         box((.164,.163,.098),(s*.387,-1.266,.819),stone)
     arch(0,-1,.189,.81,.783,dark,.15)
-    arch(0,-1.09,.189,.681,.718,wood,.062)
-    box((.037,.03,.715),(0,-1.127,.544),dark)
+    with moving("door", (-.34,-1.09,.189), UP):
+        arch(0,-1.09,.189,.681,.718,wood,.062)
+        box((.037,.03,.715),(0,-1.127,.544),dark)
+        for s in (-1,1):
+            ball(.041,(s*.087,-1.16,.487),gold)
+            for z in (.327,.659):
+                box((.168,.032,.047),(s*.249,-1.132,z),"metal_dark")
     for s in (-1,1):
-        ball(.041,(s*.087,-1.16,.487),gold)
         box((.135,.21,.88),(s*.447,-1.014,.44),pale)
         shrub(s*1.103,-1.216,.209)
         c.mesh([(0,0,-.087),(.087,0,0),(0,0,.087),(-.087,0,0)],
@@ -304,16 +323,18 @@ def well(upgraded=False):
         else:
             box((.079,.084,.78),(s*.358,.067,.39),wood)
             box((.113,.115,.133),(s*.358,.067,.067),dark)
-    cyl(.042,.883,(0,.067,.536),dark,8,(0,90,0))
-    cyl(.058,.128,(-.086,.067,.536),"roof_thatch",10,(0,90,0))
-    box((.042,.05,.167),(.443,.067,.477),dark)
-    cyl(.031,.086,(.455,.067,.403),light,8,(0,90,0))
+    with moving("crank", (0,.067,.536), ACROSS):
+        cyl(.042,.883,(0,.067,.536),dark,8,(0,90,0))
+        cyl(.058,.128,(-.086,.067,.536),"roof_thatch",10,(0,90,0))
+        box((.042,.05,.167),(.443,.067,.477),dark)
+        cyl(.031,.086,(.455,.067,.403),light,8,(0,90,0))
     for x in (-.41,.41):
         cyl(.063,.026,(x,.067,.536),"metal_dark",8,(0,90,0))
-    cyl( .016,.193,(-.086,.017,.424),light,6)
-    cone(.058,.081,.111,(-.086,.006,.319),wood,9)
-    cyl(.086,.027,(-.086,.006,.374),"metal_dark",9)
-    cyl(.066,.021,(-.086,.006,.384),"soil_dark",9)
+    with moving("bucket", (-.086,.017,.52), ACROSS):
+        cyl( .016,.193,(-.086,.017,.424),light,6)
+        cone(.058,.081,.111,(-.086,.006,.319),wood,9)
+        cyl(.086,.027,(-.086,.006,.374),"metal_dark",9)
+        cyl(.066,.021,(-.086,.006,.384),"soil_dark",9)
     for a,b in ((.079,-.132),(.138,-.064)):
         box((.079,.024,.022),(a,b,.236),"water_light")
     if upgraded:
@@ -388,7 +409,8 @@ def market():
         for i in (-3,-1,1,3):
             cone(.041,.017,.081,(x+i*.134,y-.414,.804),gold,5)
         cyl(.017,.296,(x+.402,y+.168,1.296),dark,5)
-        prism([(x+.41,1.303),(x+.618,1.37),(x+.41,1.447)],y+.168,.021,cloth)
+        with moving("flag_left" if x<0 else "flag_right", (x+.402,y+.168,1.37), UP):
+            prism([(x+.41,1.303),(x+.618,1.37),(x+.41,1.447)],y+.168,.021,cloth)
     box((.296,.275,.239),(.097,-.328,.1195),wood)
     for z in (.04,.218):
         box((.31,.293,.041),(.097,-.328,z),light)
@@ -429,9 +451,10 @@ def barn(upgraded=False):
         box((.036,.203,.024),(.16,.307,z),dark)
     cone(.321,.059,.173,(0,.307,1.949),navy,4,(0,0,45))
     cyl(.019,.263,(0,.307,2.126),dark,6)
-    box((.415,.026,.023),(0,.307,2.189),gold)
-    prism([(-.26,2.189),(-.117,2.125),(-.117,2.253)],.307,.037,gold)
-    box((.103,.037,.111),(.174,.307,2.189),gold)
+    with moving("vane", (0,.307,2.632 if upgraded else 2.189), UP):
+        box((.415,.026,.023),(0,.307,2.189),gold)
+        prism([(-.26,2.189),(-.117,2.125),(-.117,2.253)],.307,.037,gold)
+        box((.103,.037,.111),(.174,.307,2.189),gold)
     if upgraded:
         for obj in parts():
             obj.location.z += .443
@@ -467,18 +490,23 @@ def barn(upgraded=False):
                 for j in range(7):
                     box((length+.02,.035,.054),((a+b)/2+.031,(j-3)*.25,(h+k)/2+.042),
                         "#486283",(0,angle,0))
-        box((.416,.056,.741),(s*.221,-.746,.379),"roof_red_dark")
-        for j in (-1,1):
-            beam((s*.221-.185,-.784,.055 if j>0 else .699),
-                 (s*.221+.185,-.784,.699 if j>0 else .055),.048,white)
+        with moving("door_left" if s<0 else "door_right", (s*.429,-.774,0), UP):
+            box((.416,.056,.741),(s*.221,-.746,.379),"roof_red_dark")
+            for j in (-1,1):
+                beam((s*.221-.185,-.784,.055 if j>0 else .699),
+                     (s*.221+.185,-.784,.699 if j>0 else .055),.048,white)
+            box((.035,.028,.099),(s*.069,-.811,.404),"metal_dark")
+            for z in (.176,.59):
+                box((.158,.035,.044),(s*.365,-.811,z),"metal_dark")
+                ball(.025,(s*.396,-.833,z),gold)
+            if s<0:
+                box((.061,.064,.755),(0,-.774,.378),white)
         box((.055,.078,.806),(s*.454,-.754,.405),white)
-    box((.061,.064,.755),(0,-.774,.378),white)
     box((1.037,.11,.079),(0,-.751,.797),white)
     box((.453,.066,.378),(0,-.748,1.122),white)
     box((.364,.041,.296),(0,-.789,1.122),"roof_red_dark")
     for s in (-1,1):
         beam((s*.161,-.823,1.248),(0,-.823,.99),.032,white)
-        box((.035,.028,.099),(s*.069,-.811,.404),"metal_dark")
     box((.022,.038,.298),(0,-.808,1.122),dark)
     box((.076,1.388,.115),(.69,0,.058),white)
     for y in (-.352,.352):
@@ -491,18 +519,16 @@ def barn(upgraded=False):
     box((.079,.083,.847),(.682,.67,.425),white)
     barrel(-.71,-.86,.128)
     for s in (-1,1):
-        for z in (.176,.59):
-            box((.158,.035,.044),(s*.365,-.811,z),"metal_dark")
-            ball(.025,(s*.396,-.833,z),gold)
         box((.049,.439,.052),(.749,s*.352,.678),white)
         for j in (-1,1):
             box((.055,.083,.31),(.748,s*.352+j*.226,.507),"roof_red_dark")
     # A loft hoist above the doors and a ladder beside them.
     beam((0,-.734,1.338),(0,-.952,1.504),.05,dark)
     box((.081,.351,.076),(0,-.869,1.506),light)
-    cyl(.059,.078,(0,-1.009,1.448),"metal_dark",8,(0,90,0))
-    cyl(.013,.398,(0,-1.01,1.237),"roof_thatch",5)
-    ball(.041,(0,-1.01,1.031),dark)
+    with moving("hoist", (0,-1.01,1.448), ACROSS):
+        cyl(.059,.078,(0,-1.009,1.448),"metal_dark",8,(0,90,0))
+        cyl(.013,.398,(0,-1.01,1.237),"roof_thatch",5)
+        ball(.041,(0,-1.01,1.031),dark)
     for x in (.55,.761):
         beam((x,-1.013,.013),(x,-.737,.803),.044,light)
     for i in range(5):
@@ -589,16 +615,18 @@ def windmill():
         ball(.143,(x,y,.161),"plaster_warm",2,(.89,.89,1.12))
         cone(.045,.08,.076,(x,y,.314),"roof_thatch",8)
         cyl(.071,.033,(x,y,.292),dark,8)
-    for i in (-1,0,1):
-        box((.068,.023,.435),(.085*i,-.589,.284),"#BB8546")
+    with moving("door", (-.1725,-.591,.062), UP):
+        for i in (-1,0,1):
+            box((.068,.023,.435),(.085*i,-.589,.284),"#BB8546")
     shrub(.439,.66,.21)
     shrub(-.469,-.414,.187)
     cyl(.112,.35,(0,HUB[1]+.175,HUB[2]),dark,12,(90,0,0))
+    with moving("sails", HUB, FRONT):
+        blades()
 
-
-generate("windmill",windmill,2,2500)
 
 def blades():
+    before = set(parts())
     for i in range(4):
         start = set(parts())
         box((.06,.055,.956),(0,0,.534),dark)
@@ -615,32 +643,20 @@ def blades():
             obj.rotation_euler.y = angle
     cyl(.126,.074,(0,.004,0),wood,12,(90,0,0))
     cyl(.071,.026,(0,-.036,0),gold,10,(90,0,0))
-
-
-if c.requested(["windmill_blades"]):
-    c.reset_scene()
-    blades()
     bpy.context.view_layer.update()
-    for obj in parts():
+    for obj in set(parts())-before:
         for v in obj.data.vertices:
             x,y,z = obj.matrix_world @ v.co
             assert math.hypot(x,z) <= 1.05 and abs(y) <= .05
-    c.finish_model("windmill_blades",parts(),footprint=(2,2),max_tris=800,check_bounds=False)
-
-if c.requested(["windmill","mill_check"]):
-    c.reset_scene()
-    blades()
-    for obj in parts():
         obj.location += Vector(HUB)
+
+
+generate("windmill",windmill,2,3156)  # 2500 for the mill, 656 for the sails.
+if "--" in sys.argv and "mill_check" in sys.argv:
+    c.reset_scene()
     windmill()
-    mill = c._join(parts(),"mill_check")
-    c._bake_ao(mill.data,True)
-    c._preview_ao(mill.data)
-    c._setup_render(mill)
-    if c.requested(["windmill"]):
-        c._render(os.path.join(c.THUMBS_DIR,"windmill.png"),256)
-    if "--" in sys.argv and "mill_check" in sys.argv:
-        c._render(os.path.join(c.PREVIEW_DIR,"mill_check.png"),640)
+    c.preview_only("mill_check",parts())
+
 
 def bench(x,y):
     for s in (-1,1):
@@ -701,15 +717,16 @@ def tavern():
     barrel(.832,.112,.129)
     shrub(-.744,-.741,.176)
     box((.382,.056,.054),(.807,-.49,.671),dark)
-    for x in (.776,.941):
-        cyl(.015,.131,(x,-.49,.603),"metal_dark",6)
-    box((.278,.061,.242),(.856,-.49,.44),dark)
-    box((.234,.033,.202),(.856,-.527,.44),"pine")
-    box((.095,.034,.12),(.839,-.551,.429),gold)
-    box((.115,.035,.044),(.839,-.553,.49),white)
-    for z in (.397,.462):
-        box((.057,.024,.024),(.899,-.552,z),gold)
-    box((.024,.024,.087),(.922,-.552,.429),gold)
+    with moving("sign", (.856,-.49,.65), ACROSS):
+        for x in (.776,.941):
+            cyl(.015,.131,(x,-.49,.603),"metal_dark",6)
+        box((.278,.061,.242),(.856,-.49,.44),dark)
+        box((.234,.033,.202),(.856,-.527,.44),"pine")
+        box((.095,.034,.12),(.839,-.551,.429),gold)
+        box((.115,.035,.044),(.839,-.553,.49),white)
+        for z in (.397,.462):
+            box((.057,.024,.024),(.899,-.552,z),gold)
+        box((.024,.024,.087),(.922,-.552,.429),gold)
     box((.066,.255,.055),(.011,-.7,.618),dark)
     lamp(.011,-.754,.468)
     # Matching ale mugs on the bench and a hop emblem in the gable.
@@ -837,9 +854,17 @@ def fence(radius, height, width, color):
             cone(width*.78, width*.41, .048, (s*radius, u, height+.024), light, 4, (0,0,45))
         for z in (height*.31, height*.79):
             box((width*.64, radius*2, width*.78), (s*radius, 0, z), light)
-            box((radius*2, width*.64, width*.78), (0, s*radius, z), light)
-        beam((s*radius/3,-radius-.027,height*.3),(-s*radius/3,-radius-.027,height*.81),width*.59,wood)
-    box((.129,.073,.055),(radius/3,-radius-.043,height*.8),"metal_dark")
+            if s>0:
+                box((radius*2, width*.64, width*.78), (0, radius, z), light)
+            else:
+                for end in (-1,1):
+                    box((radius*2/3,width*.64,width*.78),(end*radius*2/3,-radius,z),light)
+    with moving("gate", (-radius/3,-radius,0), UP):
+        for z in (height*.31, height*.79):
+            box((radius*2/3-width, width*.64, width*.78), (0,-radius,z), light)
+        for s in (-1,1):
+            beam((s*radius/3,-radius-.027,height*.3),(-s*radius/3,-radius-.027,height*.81),width*.59,wood)
+        box((.129,.073,.055),(radius/3,-radius-.043,height*.8),"metal_dark")
 
 
 def coop(upgraded=False):
@@ -996,6 +1021,17 @@ def upgraded_home(grand):
         lamp(.041,-.843,.488)
     shrub(.821,-.787,.151)
     shrub(-.795,-.762,.138)
+    if not grand:
+        for x in (.06,.723):
+            box((.042,.042,.47),(x,-.968,.235),wood)
+        with moving("laundry", (.39,-.968,.455), ACROSS):
+            box((.676,.021,.021),(.39,-.968,.455),dark)
+            for i,tint in enumerate(("cloth_blue","cloth_white","cloth_yellow")):
+                x = .174+.211*i
+                box((.161,.027,.24), (x,-.968,.346),tint)
+                box((.164,.033,.039), (x,-.968,.274),"cloth_red" if i==1 else white)
+        for i in range(5):
+            box((.226,.049,.116),(.301*i-.602,-.707,.078),pale if i%2 else stone)
 
 
 generate("cottage_2",lambda: upgraded_home(False),2,2500)
@@ -1126,9 +1162,10 @@ def clock_tower():
                 (x,-.63,1.641) if not side else (.63,x,1.641),"glass")
     for side in (False,True):
         start = set(parts())
-        prism([(-.174,1.483),(0,1.307),(.174,1.483),(.174,2.11),(-.174,2.11)],-.677,.042,"cloth_red")
+        with moving("banner_side" if side else "banner", (.677,0,2.102) if side else (0,-.677,2.102), FRONT if side else ACROSS):
+            prism([(-.174,1.483),(0,1.307),(.174,1.483),(.174,2.11),(-.174,2.11)],-.677,.042,"cloth_red")
+            box((.175,.03,.175),(0,-.706,1.744),gold,(0,45,0))
         box((.45,.068,.064),(0,-.676,2.102),gold)
-        box((.175,.03,.175),(0,-.706,1.744),gold,(0,45,0))
         for r,d,col in ((.521,.735,deep_teal),(.482,.781,gold),(.413,.822,"flower_white")):
             cyl(r,.05,(0,-d,2.984),col,20,(90,0,0))
         for i in range(12):
@@ -1204,7 +1241,8 @@ def bandstand():
     cone(.221,.116,.134,(0,0,2.061),wine,8,(0,0,22.5))
     ball(.092,(0,0,2.144),gold)
     cyl(.022,.512,(0,0,2.382),dark,6)
-    prism([(0,2.269),(.485,2.309),(.359,2.4),(.504,2.485),(0,2.469)],0,.028,"cloth_red").location.z = .154
+    with moving("flag", (0,0,2.524), UP):
+        prism([(0,2.269),(.485,2.309),(.359,2.4),(.504,2.485),(0,2.469)],0,.028,"cloth_red").location.z = .154
     ball(.045,(0,0,2.65),gold)
     # A drum and a music stand on the stage.
     cyl(.188,.277,(.26,.153,.478),"cloth_red",10)
@@ -1221,11 +1259,12 @@ generate("bandstand",bandstand,2,3500)
 
 
 def bell(x,y,z):
-    ball(.061,(x,y,z),dark)
-    cone(.17,.113,.097,(x,y,z+.071),gold,10)
-    cone(.113,.087,.155,(x,y,z+.197),"#DE9432",10)
-    cyl(.166,.036,(x,y,z+.04),"#FFD977",10)
-    cyl(.037,.153,(x,y,z+.319),dark,6)
+    with moving("bell", (x,y,z+.392), ACROSS):
+        ball(.061,(x,y,z),dark)
+        cone(.17,.113,.097,(x,y,z+.071),gold,10)
+        cone(.113,.087,.155,(x,y,z+.197),"#DE9432",10)
+        cyl(.166,.036,(x,y,z+.04),"#FFD977",10)
+        cyl(.037,.153,(x,y,z+.319),dark,6)
 
 
 def chapel():
@@ -1259,12 +1298,14 @@ def chapel():
     arch(0,-1.107,.221,.986,1.005,stone,.17)
     arch(0,-1.192,.221,.814,.913,"plaster",.079)
     arch(0,-1.243,.221,.696,.837,dark,.061)
-    arch(0,-1.282,.221,.586,.763,"#984A37")
-    box((.034,.034,.769),(0,-1.313,.604),dark)
+    with moving("door", (-.293,-1.282,.221), UP):
+        arch(0,-1.282,.221,.586,.763,"#984A37")
+        box((.034,.034,.769),(0,-1.313,.604),dark)
+        for s in (-1,1):
+            for z in (.399,.744):
+                box((.175,.037,.047),(s*.214,-1.314,z),"black")
+            ball(.038,(s*.078,-1.337,.564),gold)
     for s in (-1,1):
-        for z in (.399,.744):
-            box((.175,.037,.047),(s*.214,-1.314,z),"black")
-        ball(.038,(s*.078,-1.337,.564),gold)
         lamp(s*.61,-1.174,.854)
         shrub(s*.779,-1.274,.229)
     # Stained glass sunburst with eight inset petals.
@@ -1344,11 +1385,12 @@ def bakery(upgraded=False):
         ball(.088,(x,-.619,.543),"#FFC764")
     # A loaf on a painted oval above the awning.
     box((.362,.132,.13),(0,-.47,1.287+lift),dark)
-    for r,y,tint in ((.273,-.521,dark),(.234,-.563,deep_teal)):
-        cyl(r,.061,(0,y,1.327+lift),tint,12,(90,0,0)).scale.x = 1.463
-    ball(.122,(0,-.605,1.324+lift),"roof_orange",1,(2.08,.466,1))
-    for i in (-1,0,1):
-        box((.032,.034,.085),(i*.094,-.662,1.362+lift),"plaster",(0,22,0))
+    with moving("sign", (0,-.521,1.6+lift), ACROSS):
+        for r,y,tint in ((.273,-.521,dark),(.234,-.563,deep_teal)):
+            cyl(r,.061,(0,y,1.327+lift),tint,12,(90,0,0)).scale.x = 1.463
+        ball(.122,(0,-.605,1.324+lift),"roof_orange",1,(2.08,.466,1))
+        for i in (-1,0,1):
+            box((.032,.034,.085),(i*.094,-.662,1.362+lift),"plaster",(0,22,0))
     # Brick oven flue and arched mouth on the east wall.
     box((.374,.463,1.979+lift),(.609,.52,1.001+lift/2),"brick")
     for w,z,h,col in ((.441,1.791,.081,"roof_red_dark"),(.478,1.987,.125,"plaster"),
@@ -1362,6 +1404,12 @@ def bakery(upgraded=False):
     box((.316,.664,.064),(.882,.52,.271),slate)
     window(.741,-.102,.568,.363,.406,True,flowers=True)
     barrel(-.767,-.803,.171)
+    if not upgraded:
+        # Flour sack with a gathered neck and a blue mill stripe.
+        ball(.169,(.926,-.61,.198),"plaster",1,(.86,.89,1.17))
+        cone(.043,.081,.092,(.926,-.61,.39),"roof_thatch",7)
+        cyl(.057,.036,(.926,-.61,.352),dark,7)
+        box((.065,.028,.176),(.926,-.739,.191),"cloth_blue")
 
 
 generate("bakery",bakery,2,2500)
@@ -1417,6 +1465,10 @@ def workshop(upgraded=False):
         box((1.194,.147,.052),(.135+i*.104,-.718,.489+i*.054),light if i else "plaster_warm",(0,0,6-i*11))
     box((.117,.386,.086),(.457,-.731,.602),"metal",(-8,0,-19))
     box((.166,.122,.105),(.504,-.875,.633),"roof_red_dark",(0,0,-19))
+    # Carpenter's mallet on the sawhorse.
+    with moving("mallet", (-.22,-.739,.594), ACROSS):
+        box((.351,.048,.046),(-.076,-.739,.594),dark)
+        box((.108,.224,.1),(.105,-.739,.612),light)
     if upgraded:
         # A broad cross-gable brings light into the timber loft.
         box((.777,.877,.53),(.383,.281,1.451),wood)
@@ -1441,15 +1493,16 @@ def workshop(upgraded=False):
             box((.109,.091,.938),(s*.794,-.81,.474),wood)
             box((.165,.155,.167),(s*.794,-.81,.087),stone)
         beam((0,-.365,1.397),(0,-.819,1.397),.114,dark)
-        teeth = []
-        for i in range(24):
-            a = i*math.pi/12
-            r = .366 if i%2 else .298
-            teeth.append((r*math.cos(a),1.434+r*math.sin(a)))
-        prism(teeth,-.864,.058,"metal")
-        cyl(.253,.053,(0,-.909,1.434),dark,12,(90,0,0))
-        cyl(.207,.039,(0,-.948,1.434),light,12,(90,0,0))
-        cyl(.089,.043,(0,-.979,1.434),gold,8,(90,0,0))
+        with moving("saw", (0,-.864,1.434), FRONT):
+            teeth = []
+            for i in range(24):
+                a = i*math.pi/12
+                r = .366 if i%2 else .298
+                teeth.append((r*math.cos(a),1.434+r*math.sin(a)))
+            prism(teeth,-.864,.058,"metal")
+            cyl(.253,.053,(0,-.909,1.434),dark,12,(90,0,0))
+            cyl(.207,.039,(0,-.948,1.434),light,12,(90,0,0))
+            cyl(.089,.043,(0,-.979,1.434),gold,8,(90,0,0))
 
 
 generate("workshop",workshop,2,2500)
@@ -1533,11 +1586,12 @@ generate("land_sign",land_sign,1,400)
 
 def cart():
     for s in (-1,1):
-        cyl(.224,.069,(s*.328,.123,.224),dark,10,(0,90,0))
-        verts = [(s*.364,.123+.177*math.cos(i*math.pi/5),.224+s*.177*math.sin(i*math.pi/5))
-                 for i in range(10)]
-        c.mesh(verts,[tuple(range(10))],light)
-        cyl(.073,.049,(s*.384,.123,.224),"metal_dark",6,(0,90,0))
+        with moving("wheels", (0,.123,.224), ACROSS):
+            cyl(.224,.069,(s*.328,.123,.224),dark,10,(0,90,0))
+            verts = [(s*.364,.123+.177*math.cos(i*math.pi/5),.224+s*.177*math.sin(i*math.pi/5))
+                     for i in range(10)]
+            c.mesh(verts,[tuple(range(10))],light)
+            cyl(.073,.049,(s*.384,.123,.224),"metal_dark",6,(0,90,0))
         box((.051,.939,.06),(s*.212,-.026,.225),dark)
         box((.048,.048,.214),(s*.211,-.142,.107),wood)
         box((.048,.668,.214),(s*.272,.134,.385),wood)
@@ -1706,9 +1760,10 @@ def grand_hall(grand):
         if s>0:
             window(1.347,-.542,.561,.388,.417,True)
             window(1.347,-.542,(top+.922)/2,.394,top-1.184,True)
-        prism([(x-.184,1.121),(x,1.015),(x+.184,1.121),(x+.184,top-.116),(x-.184,top-.116)],
-              -.959,.053,"cloth_red")
-        box((.19,.027,.19),(x,-1.001,(top+1)/2),gold,(0,45,0))
+        with moving("banner_left" if s<0 else "banner_right", (x,-.957,top-.133), ACROSS):
+            prism([(x-.184,1.121),(x,1.015),(x+.184,1.121),(x+.184,top-.116),(x-.184,top-.116)],
+                  -.959,.053,"cloth_red")
+            box((.19,.027,.19),(x,-1.001,(top+1)/2),gold,(0,45,0))
         box((.466,.086,.055),(x,-.957,top-.133),gold)
         cone(.703,.122,.48,(x,-.542,top+.262),blue,4,(0,0,45))
         if grand:
@@ -1740,8 +1795,9 @@ def grand_hall(grand):
         box((1.188,.066,.059),(0,-1.245,1.696),gold)
         for i in range(-3,4):
             box((.05,.047,.268),(i*.18,-1.245,1.547),navy)
-        box((.424,.066,.357),(0,-1.272,1.51),"cloth_red")
-        box((.169,.037,.169),(0,-1.319,1.516),gold,(0,45,0))
+        with moving("banner", (0,-1.272,1.69), ACROSS):
+            box((.424,.066,.357),(0,-1.272,1.51),"cloth_red")
+            box((.169,.037,.169),(0,-1.319,1.516),gold,(0,45,0))
         cone(.666,.302,.246,(0,-.49,eave+.28),verdigris,4,(0,0,45))
         cyl(.269,.062,(0,-.49,eave+.409),gold,8)
         cone(.291,.054,.244,(0,-.49,eave+.562),deep_teal,8)
@@ -1753,8 +1809,9 @@ def grand_hall(grand):
         else:
             beam((s*.448,-.938,eave+.189),(0,-.49,peak+.072),.037,gold)
     cyl(.029,.405,(0,-.49,peak+.18),dark,6)
-    prism([(0,peak+.145),(.637,peak+.16),(.476,peak+.266),(.666,peak+.364),(0,peak+.37)],
-          -.49,.028,"cloth_red")
+    with moving("flag", (0,-.49,peak+.26), UP):
+        prism([(0,peak+.145),(.637,peak+.16),(.476,peak+.266),(.666,peak+.364),(0,peak+.37)],
+              -.49,.028,"cloth_red")
     ball(.058,(0,-.49,peak+.389),gold)
     arch(0,-1.037,.282,.806,.953,pale,.089)
     entrance(0,-1.101,.287,.686,.849)
@@ -1867,11 +1924,12 @@ def inn():
     window(.277,-.343,.477,.438,.366)
     lamp(-.014,-.482,.534)
     box((.521,.059,.069),(.769,-.409,.827),dark)
-    box((.312,.078,.344),(.893,-.419,.598),dark)
-    box((.248,.048,.281),(.893,-.466,.598),"pine")
-    box((.112,.04,.154),(.869,-.499,.591),gold)
-    box((.141,.049,.052),(.869,-.507,.672),white)
-    box((.071,.039,.089),(.95,-.496,.59),gold)
+    with moving("sign", (.893,-.419,.79), ACROSS):
+        box((.312,.078,.344),(.893,-.419,.598),dark)
+        box((.248,.048,.281),(.893,-.466,.598),"pine")
+        box((.112,.04,.154),(.869,-.499,.591),gold)
+        box((.141,.049,.052),(.869,-.507,.672),white)
+        box((.071,.039,.089),(.95,-.496,.59),gold)
     # A garden table with two stools and foaming mugs.
     cyl(.096,.329,(.256,-.74,.178),dark,7)
     cyl(.271,.073,(.256,-.74,.351),light,10)
@@ -1965,28 +2023,29 @@ def festival_string(lanterns):
     def height(x):
         return .924+.608*x*x
 
-    for i in range(-3,3):
-        a,b = max(-.478,i/6),min(.478,(i+1)/6)
-        beam((a,0,height(a)),(b,0,height(b)),.023,dark)
-    if lanterns:
-        for i,x in enumerate((-.308,0,.308)):
-            z = height(x)
-            box((.035,.035,.373),(x,0,z-.186),dark)
-            # Closed, fluted paper body with contrasting end bands.
-            verts = [(x+r*math.cos(j*math.pi/3),r*math.sin(j*math.pi/3),z+dz)
-                     for r,dz in ((.068,-.306),(.076,-.271),(.126,-.184),(.076,-.091),(.068,-.059))
-                     for j in range(6)]
-            faces = [(k+j,k+(j+1)%6,k+6+(j+1)%6,k+6+j) for k in range(0,24,6) for j in range(6)]
-            obj = c.mesh(verts,faces+[tuple(range(5,-1,-1)),tuple(range(24,30))],festival_colors[i])
-            obj.data.materials.append(c.mat("roof_red_dark"))
-            for p in obj.data.polygons:
-                if p.index<6 or p.index>=18:
-                    p.material_index = 1
-    else:
-        for i,col in enumerate(festival_colors):
-            x = (i-2)*.18
-            prism([(x+.025,height(x)-.246),(x+.083,height(x+.083)),(x-.083,height(x-.083))],0,.018,col)
-            box((.061,.016,.061),(x,-.011,height(x)-.067),white,(0,45,0))
+    with moving("lanterns" if lanterns else "bunting", (0,0,1.063), ACROSS):
+        for i in range(-3,3):
+            a,b = max(-.478,i/6),min(.478,(i+1)/6)
+            beam((a,0,height(a)),(b,0,height(b)),.023,dark)
+        if lanterns:
+            for i,x in enumerate((-.308,0,.308)):
+                z = height(x)
+                box((.035,.035,.373),(x,0,z-.186),dark)
+                # Closed, fluted paper body with contrasting end bands.
+                verts = [(x+r*math.cos(j*math.pi/3),r*math.sin(j*math.pi/3),z+dz)
+                         for r,dz in ((.068,-.306),(.076,-.271),(.126,-.184),(.076,-.091),(.068,-.059))
+                         for j in range(6)]
+                faces = [(k+j,k+(j+1)%6,k+6+(j+1)%6,k+6+j) for k in range(0,24,6) for j in range(6)]
+                obj = c.mesh(verts,faces+[tuple(range(5,-1,-1)),tuple(range(24,30))],festival_colors[i])
+                obj.data.materials.append(c.mat("roof_red_dark"))
+                for p in obj.data.polygons:
+                    if p.index<6 or p.index>=18:
+                        p.material_index = 1
+        else:
+            for i,col in enumerate(festival_colors):
+                x = (i-2)*.18
+                prism([(x+.025,height(x)-.246),(x+.083,height(x+.083)),(x-.083,height(x-.083))],0,.018,col)
+                box((.061,.016,.061),(x,-.011,height(x)-.067),white,(0,45,0))
 
 
 def maypole():
@@ -2092,9 +2151,10 @@ def festival_tent():
     cone(.157,.062,.152,(0,.05,1.995),gold,10)
     cyl(.026,.422,(0,.05,2.229),dark,7)
     ball(.067,(0,.05,2.452),gold)
-    prism([(0,2.171),(.22,2.202),(.589,2.172),(.465,2.296),(.589,2.383),
-           (.237,2.418),(0,2.384)],.05,.033,deep_teal)
-    box((.12,.023,.12),(.162,.028,2.299),gold,(0,45,0))
+    with moving("flag", (0,.05,2.294), UP):
+        prism([(0,2.171),(.22,2.202),(.589,2.172),(.465,2.296),(.589,2.383),
+               (.237,2.418),(0,2.384)],.05,.033,deep_teal)
+        box((.12,.023,.12),(.162,.028,2.299),gold,(0,45,0))
 
 
 generate("festival_tent",festival_tent,2,2500)
@@ -2302,22 +2362,24 @@ def merchant_wagon():
     leather = "#A4332C"
     ball(.246,(.475,0,.392),bay,1,(1.36,.784,.916))
     ball(.199,(.679,0,.545),bay,1,(.71,.699,1.261)).rotation_euler.y = .404
-    ball(.159,(.819,0,.719),bay,1,(1.102,.909,1.037))
-    ball(.122,(.941,0,.635),"plaster_warm",1,(1.038,1,.821))
-    ball(.133,(.609,0,.636),mane,1,(.652,.729,1.666)).rotation_euler.y = .498
-    ball(.096,(.822,0,.828),mane,1,(1,.994,.703))
+    with moving("head", (.716,0,.64), FRONT):
+        ball(.159,(.819,0,.719),bay,1,(1.102,.909,1.037))
+        ball(.122,(.941,0,.635),"plaster_warm",1,(1.038,1,.821))
+        ball(.133,(.609,0,.636),mane,1,(.652,.729,1.666)).rotation_euler.y = .498
+        ball(.096,(.822,0,.828),mane,1,(1,.994,.703))
     ball(.103,(.181,0,.349),mane,1,(.881,.94,1.882)).rotation_euler.y = .388
     for s in (-1,1):
         for x in (.297,.637):
             box((.097,.091,.304),(x,s*.095,.251),bay)
             box((.091,.084,.093),(x,s*.095,.105),"plaster")
             box((.121,.101,.071),(x+.011,s*.095,.036),mane)
-        cone(.053,.012,.164,(.748,s*.078,.874),bay,5,(s*-17,-12,0))
-        ball(.027,(.878,s*.121,.736),"black")
-        ball(.017,(1.028,s*.068,.652),dark)
-        beam((.767,s*.102,.806),(.826,s*.148,.638),.037,leather)
-        beam((.822,s*.137,.649),(.946,s*.11,.608),.028,leather)
-        ball(.034,(.825,s*.151,.648),gold)
+        with moving("head", (.716,0,.64), FRONT):
+            cone(.053,.012,.164,(.748,s*.078,.874),bay,5,(s*-17,-12,0))
+            ball(.027,(.878,s*.121,.736),"black")
+            ball(.017,(1.028,s*.068,.652),dark)
+            beam((.767,s*.102,.806),(.826,s*.148,.638),.037,leather)
+            beam((.822,s*.137,.649),(.946,s*.11,.608),.028,leather)
+            ball(.034,(.825,s*.151,.648),gold)
         beam((.561,s*.184,.548),(.638,s*.176,.307),.066,dark)
         beam((-.15,s*.261,.281),(.631,s*.196,.377),.049,wood)
         ball(.039,(.61,s*.204,.382),gold)
@@ -2328,11 +2390,12 @@ def merchant_wagon():
     for s in (-1,1):
         box((1.064,.061,.052),(-.459,s*.338,.585),light)
         for x in (-.794,-.131):
-            cyl(.227,.077,(x,s*.401,.227),mane,10,(90,0,0))
-            cyl(.191,.082,(x,s*.401,.227),wood,10,(90,0,0))
-            for a in ((0,60,120) if s<0 else ()):
-                box((.357,.025,.036),(x,s*.452,.227),light,(0,a,0))
-            cyl(.068,.061,(x,s*.468,.227),gold,6,(90,0,0))
+            with moving("wheels_back" if x<-.5 else "wheels_front", (x,0,.227), FRONT):
+                cyl(.227,.077,(x,s*.401,.227),mane,10,(90,0,0))
+                cyl(.191,.082,(x,s*.401,.227),wood,10,(90,0,0))
+                for a in ((0,60,120) if s<0 else ()):
+                    box((.357,.025,.036),(x,s*.452,.227),light,(0,a,0))
+                cyl(.068,.061,(x,s*.468,.227),gold,6,(90,0,0))
     # Striped canvas hood with an open end over the produce.
     outline = [(-.349,.547),(-.349,.843),(-.278,1.019),(-.145,1.109),
                (0,1.136),(.145,1.109),(.278,1.019),(.349,.843),(.349,.547)]

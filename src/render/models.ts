@@ -92,7 +92,14 @@ function finish(job: Job, full: THREE.BufferGeometry, keep: Uint8Array): void {
   }
 }
 
+export interface ModelPart {
+  key: string;
+  axis: THREE.Vector3;
+  rest: THREE.Matrix4;
+}
+
 export class ModelLibrary {
+  readonly parts = new Map<string, ModelPart[]>();
   private geometries = new Map<string, THREE.BufferGeometry>();
   /** What the screen draws of each model (see `screen`). */
   private screens = new Map<string, THREE.BufferGeometry>();
@@ -108,7 +115,7 @@ export class ModelLibrary {
 
   /** The hand-made distance model of `key` (`<key>_far`) when the pack has one, else null. */
   handFar(key: string): THREE.BufferGeometry | null {
-    const far = `${key}_far`;
+    const far = key.includes('__') ? key.replace('__', '_far__') : `${key}_far`;
     return this.has(far) ? this.get(far) : null;
   }
 
@@ -218,6 +225,16 @@ export class ModelLibrary {
         geometry.computeBoundingBox();
         geometry.computeBoundingSphere();
         this.geometries.set(model.name, geometry);
+        if (model.part) {
+          const parent = model.name.split('__')[0]!;
+          const parts = this.parts.get(parent) ?? [];
+          parts.push({
+            key: model.name,
+            axis: new THREE.Vector3(...model.part.axis),
+            rest: new THREE.Matrix4().makeTranslation(...model.part.offset),
+          });
+          this.parts.set(parent, parts);
+        }
       }
     } catch (error) {
       console.warn('Could not load the models; drawing placeholder blocks.', error);

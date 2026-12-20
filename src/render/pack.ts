@@ -33,7 +33,7 @@ export const PACK_MAGIC = 0x4b504d4d; // "MMPK"
 export const PACK_VERSION = 1;
 
 export const EXTRA_MODELS = [
-  'sprout', 'citizen_body', 'citizen_head', 'windmill_blades',
+  'sprout', 'citizen_body', 'citizen_head',
   // The merchant's wagon and the crates of goods by it and by the markets.
   'merchant_wagon', 'produce_crate_wheat', 'produce_crate_eggs', 'produce_crate_wool',
   // Pond life and pets (src/render/life.ts).
@@ -42,7 +42,7 @@ export const EXTRA_MODELS = [
   'land_sign',
 ] as const;
 
-/** Every model the game draws, and so every model the pack holds. */
+/** Parent models. The packer appends their moving parts from art/parts.json. */
 export function allModelKeys(): string[] {
   const keys: string[] = [];
   for (const kind of Object.keys(BUILDINGS) as BuildingKind[]) {
@@ -79,7 +79,15 @@ export function thumbnailKeys(): string[] {
   return keys;
 }
 
+/** Part-local pivot and unit axis, and rest translation in the parent's Y-up frame. */
+export interface Part {
+  pivot: [number, number, number];
+  axis: [number, number, number];
+  offset: [number, number, number];
+}
+
 export interface PackEntry {
+  part?: Part;
   /** Model key, as `ModelLibrary.get` takes it. */
   name: string;
   /** Vertex count: three per triangle. */
@@ -94,6 +102,7 @@ export interface PackEntry {
 }
 
 export interface PackedModel {
+  part?: Part;
   name: string;
   positions: Float32Array;
   normals: Float32Array;
@@ -163,6 +172,7 @@ export function decodePack(buffer: ArrayBuffer): PackedModel[] {
     if (
       typeof e.name !== 'string' || e.name.length === 0
       || !isNonNegInt(e.v) || !isNonNegInt(e.p) || !isNonNegInt(e.n) || !isNonNegInt(e.c)
+      || (e.part !== undefined && (!e.part || !isVec3(e.part.pivot) || !isVec3(e.part.axis) || !isVec3(e.part.offset)))
       || !isVec3(e.min) || !isVec3(e.max)
     ) {
       throw new Error('Model pack table entry is invalid');
@@ -242,7 +252,7 @@ export function decodePack(buffer: ArrayBuffer): PackedModel[] {
       colors[o + 1] = col[c + 1]!;
       colors[o + 2] = col[c + 2]!;
     }
-    models.push({ name: entry.name, positions, normals, colors });
+    models.push({ name: entry.name, part: entry.part, positions, normals, colors });
   }
   if (offset !== bytes.length) throw new Error('Model pack has unexpected bytes at the end');
   return models;

@@ -25,6 +25,7 @@ import math
 import os
 import sys
 
+import bmesh
 import bpy
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
@@ -66,6 +67,7 @@ PALETTE = {
 }
 
 _mats = {}
+_parts = {}
 
 
 def _srgb_to_linear(c):
@@ -103,6 +105,64 @@ def reset_scene():
     """Empty scene. Call once at the start of every model."""
     bpy.ops.wm.read_factory_settings(use_empty=True)
     _mats.clear()
+    _parts.clear()
+
+
+def moving(name, pivot, axis, objects):
+    """Mark complete objects before joining, so AO and thumbnails see the assembly."""
+    _parts[name] = (pivot, axis)
+    for obj in objects:
+        group = obj.vertex_groups.new(name=name)
+        group.add(range(len(obj.data.vertices)), 1.0, 'REPLACE')
+
+
+def _export(obj, name):
+    bpy.ops.object.select_all(action="DESELECT")
+    obj.select_set(True)
+    bpy.context.view_layer.objects.active = obj
+    bpy.ops.export_scene.gltf(filepath=os.path.join(MODELS_DIR, f"{name}.glb"),
+                              export_format="GLB", use_selection=True, export_vertex_color="ACTIVE",
+                              export_apply=True, export_yup=True)
+
+
+def _export_parts(obj, name, tris):
+    path = os.path.join(ROOT, "art", "parts.json")
+    manifest = {}
+    if os.path.exists(path):
+        with open(path) as f:
+            manifest = {k: v for k, v in json.load(f).items() if not k.startswith(name+"__")}
+
+    # Blender Z-up to glTF Y-up. The pivot in part space is the origin.
+    def yup(v):
+        x, y, z = v
+        return [round(a, 6) if a else 0 for a in (x, z, -y)]
+
+    total = 0
+    for part in [None, *sorted(_parts)]:
+        key = name if part is None else name+"__"+part
+        piece = obj.copy()
+        piece.data = obj.data.copy()
+        bpy.context.collection.objects.link(piece)
+        bm = bmesh.new()
+        bm.from_mesh(piece.data)
+        groups = bm.verts.layers.deform.active
+        index = obj.vertex_groups[part].index if part else None
+        remove = [v for v in bm.verts if (index not in v[groups] if part else len(v[groups]) > 0)]
+        bmesh.ops.delete(bm, geom=remove, context='VERTS')
+        if part:
+            pivot, axis = _parts[part]
+            bmesh.ops.translate(bm, verts=bm.verts[:], vec=-Vector(pivot))
+            manifest[key] = {"pivot": [0, 0, 0], "axis": yup(axis), "offset": yup(pivot)}
+        bm.to_mesh(piece.data)
+        bm.free()
+        piece.data.calc_loop_triangles()
+        assert len(piece.data.loop_triangles), key
+        total += len(piece.data.loop_triangles)
+        _export(piece, key)
+        bpy.data.objects.remove(piece, do_unlink=True)
+    assert total == tris, (name, total, tris)
+    with open(path, "w") as f:
+        f.write("{\n" + ",\n".join(f'  "{k}": {json.dumps(manifest[k])}' for k in sorted(manifest)) + "\n}\n")
 
 
 def _assign(obj, material):
@@ -356,14 +416,12 @@ def finish_model(name, objs, footprint=(1, 1), max_tris=5000, check_bounds=True,
     if not me.materials:
         problems.append("no materials")
 
-    bpy.ops.object.select_all(action="DESELECT")
-    obj.select_set(True)
-    bpy.context.view_layer.objects.active = obj
     if bake_ao:
-        _bake_ao(me, name != "windmill_blades")
-    bpy.ops.export_scene.gltf(filepath=os.path.join(MODELS_DIR, f"{name}.glb"),
-                              export_format="GLB", use_selection=True, export_vertex_color="ACTIVE",
-                              export_apply=True, export_yup=True)
+        _bake_ao(me, True)
+    if _parts:
+        _export_parts(obj, name, tris)
+    else:
+        _export(obj, name)
 
     if bake_ao:
         _preview_ao(me)

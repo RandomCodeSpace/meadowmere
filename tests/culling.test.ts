@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { MAP_H, MAP_W } from '../src/sim/defs';
-import { allModelKeys, decodePack } from '../src/render/pack';
+import { decodePack } from '../src/render/pack';
 import { CHUNK, CHUNKS_X, CHUNKS_Y, Detail, ModelPool, SHADOW_LAYER, chunkAt } from '../src/render/instances';
 import { LIGHTENED, clusterTriangles, quarterTurnViews, visibleTriangles, type ViewSet } from '../src/render/visible';
 import { buildModelPack } from '../tools/assets.mjs';
@@ -99,9 +99,9 @@ describe('lightened trees and rocks', () => {
   const nature = models.filter((m) => LIGHTENED.has(m.name));
 
   it('look the same from every quarter turn, sampled on a grid of their own', () => {
-    expect(new Set(nature.map((m) => m.name))).toEqual(new Set([...LIGHTENED].filter((k) => allModelKeys().includes(k))));
-    for (const key of LIGHTENED) expect(allModelKeys(), key).toContain(key);
-    expect(nature.some((m) => m.name.endsWith('_far'))).toBe(false);
+    expect(new Set(nature.map((m) => m.name))).toEqual(LIGHTENED);
+    expect(LIGHTENED.has('tree_oak__canopy')).toBe(true);
+    expect(nature.some((m) => m.name.includes('_far'))).toBe(false);
     expect(nature.map((m) => m.name)).toEqual(expect.arrayContaining(['flowerbed', 'haystack']));
     expect(nature.length).toBeGreaterThanOrEqual(8);
     const views = quarterTurnViews([0.045, 0.027], [[0.72, 0.3], [0.85, 0.65]]);
@@ -167,6 +167,30 @@ describe('map chunks', () => {
       new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
     );
   }
+
+  it('keeps a hinged part on a turned and scaled parent through animation and removal', () => {
+    const scene = new THREE.Scene();
+    const near = new THREE.BoxGeometry();
+    const options = { near, far: near, shadow: null, material: new THREE.MeshBasicMaterial() };
+    const parent = new ModelPool(scene, options);
+    const sails = new ModelPool(scene, options);
+    const rest = new THREE.Matrix4().makeTranslation(0, 1.85, 0.7);
+    parent.attach({ key: 'windmill__sails', rest, axis: new THREE.Vector3(0, 0, 1) }, sails);
+    const matrix = new THREE.Matrix4().makeRotationY(Math.PI / 2).scale(new THREE.Vector3(0.8, 0.5, 0.8));
+    matrix.setPosition(11.9, 0, 6);
+    parent.add(3, matrix);
+    const mesh = scene.children[1] as THREE.InstancedMesh;
+    const expected = matrix.clone().multiply(rest);
+    const actual = new THREE.Matrix4();
+    mesh.getMatrixAt(0, actual);
+    expect(actual.elements).toEqual(Array.from(Float32Array.from(expected.elements)));
+    parent.animate(1);
+    mesh.getMatrixAt(0, actual);
+    expected.multiply(new THREE.Matrix4().makeRotationZ(3.9));
+    actual.elements.forEach((x, i) => expect(x).toBeCloseTo(expected.elements[i]!, 5));
+    parent.remove(3);
+    expect(sails.count).toBe(0);
+  });
 
   it('draws a model per chunk on screen, for the whole map zoomed out, and always for the shadow map', () => {
     const scene = new THREE.Scene();
