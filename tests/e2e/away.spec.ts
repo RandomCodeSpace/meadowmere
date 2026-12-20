@@ -122,7 +122,7 @@ test('after hours away the welcome-back sheet reports what really changed, and c
   await expect(lines).toHaveCount(welcomeBackLines(away, expected.level).length);
   await expect(line(/brought in/)).toHaveCount(away.tended > 0 ? 1 : 0);
   if (away.tended > 0) await expect(line(/brought in/)).toContainText(String(away.tended));
-  await expect(line(/🍞/)).toHaveCount(away.hungry ? 1 : 0);
+  await expect(line(/food store ran empty/)).toHaveCount(away.hungry ? 1 : 0);
   const n = (value: number): string => value.toLocaleString('en-US');
   await expect(line(/reached level/)).toContainText(`level ${expected.level}`);
   await expect(line(/goals? completed/)).toContainText(`${away.goals} goal`);

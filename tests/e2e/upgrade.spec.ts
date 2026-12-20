@@ -92,7 +92,7 @@ test('reach the town hall from its order board, where it lists what the next era
   // A tap on the hall opens the order board; the board leads to the hall itself.
   await tapMap(page, centre);
   const sheet = page.locator('#sheet');
-  await expect(sheet.locator('h2')).toHaveText('📋 Order board');
+  await expect(sheet.locator('h2')).toHaveText('Order board');
   await sheet.locator('[data-act="show-hall"]').tap();
   const panel = page.locator('#panel');
   await expect(panel).toBeVisible();
@@ -104,7 +104,7 @@ test('reach the town hall from its order board, where it lists what the next era
   await expect(panel.locator('.era-needs li')).not.toHaveCount(0);
   // Its panel leads back to the order board.
   await panel.locator('[data-act="orders"]').tap();
-  await expect(page.locator('#sheet h2')).toHaveText('📋 Order board');
+  await expect(page.locator('#sheet h2')).toHaveText('Order board');
 });
 
 test('improve a chicken coop from its panel, which says what the hen house adds', async ({ page }) => {
@@ -133,7 +133,9 @@ test('improve a chicken coop from its panel, which says what the hen house adds'
   await expect(panel.locator('button[disabled]', { hasText: `level ${BUILDINGS[to].level}` })).toBeVisible();
   // It says what the improvement brings: more hens and bigger batches.
   await expect(panel).toContainText(`${BUILDINGS[to].produce!.count} chickens`);
-  await expect(panel).toContainText(`+${BUILDINGS[to].produce!.goods} ${BUILDINGS[to].produce!.emoji} +${BUILDINGS[to].produce!.food} 🍞 a batch`);
+  await expect(panel).toContainText(`+${BUILDINGS[to].produce!.goods} +${BUILDINGS[to].produce!.food} a batch`);
+  await expect(panel.locator('.art[aria-label="egg"]').first()).toBeVisible();
+  await expect(panel.locator('.art[aria-label="food"]').first()).toBeVisible();
 
   // Once the eggs are ready, Collect comes first and the improvement after it.
   // Long enough at the slowest the hens ever lay (rain, winter: see src/sim/seasons.ts).

@@ -24,6 +24,7 @@ import {
 } from '../sim/state';
 import { buyError, canFill, caravanHere, merchantHere, merchantOffer } from '../sim/trade';
 import { stage } from './stage';
+import { withIcons } from '../icons';
 import { dayPhase, forecast, seasonAt, seasonDay, spellAt, spellSeason, spellWind, sunUp, timeOfDay, weatherAt } from '../sim/weather';
 import {
   boostLines, cropPaceNote, cropSeasonLine, cropTag, momentAt, producePaceNote, produceRate, seasonArrival,
@@ -126,16 +127,17 @@ export interface HudHandlers {
 const $ = <T extends HTMLElement>(selector: string): T => document.querySelector(selector) as T;
 
 const lastText = new WeakMap<Element, string>();
-function setText(el: Element, text: string): void {
+export function setText(el: Element, text: string): void {
   if (lastText.get(el) === text) return;
   lastText.set(el, text);
-  el.textContent = text;
+  if (/\p{Extended_Pictographic}/u.test(text)) el.innerHTML = withIcons(escapeHtml(text));
+  else el.textContent = text;
 }
 
 function setHtml(el: Element, html: string): void {
   if (lastText.get(el) === html) return;
   lastText.set(el, html);
-  el.innerHTML = html;
+  el.innerHTML = withIcons(html);
 }
 
 const number = (n: number): string => {
@@ -866,7 +868,6 @@ export class Hud {
     if (this.pop.classList.contains('low') !== full) this.pop.classList.toggle('low', full);
     const mood = moodEmoji(state.happiness);
     setText(this.happyIco, mood);
-    if (this.happyIco.classList.contains('toy') !== (mood === '🙂')) this.happyIco.classList.toggle('toy');
     setText(this.happyVal, `${Math.round(state.happiness)}%`);
 
     // The season, the weather and the hour: to ten game minutes on the game's clock, to the minute on the phone's.
@@ -882,7 +883,6 @@ export class Hud {
     }
     const weather = skyEmoji(state);
     setText(this.skyIco, weather);
-    if (this.skyIco.classList.contains('toy') !== (weather === '☀️')) this.skyIco.classList.toggle('toy');
     setText(this.skyVal, clockText(timeOfDay(state), state.localClock === null ? 10 : 1));
     const night = dayPhase(timeOfDay(state)) === 'night';
     if (this.sky.classList.contains('night') !== night) this.sky.classList.toggle('night', night);
@@ -993,7 +993,7 @@ export class Hud {
         + `${this.familyCss(c.id) ? `<span class="swatch" style="--family:${this.familyCss(c.id)}" aria-hidden="true"></span>` : ''}`
         + `${lock ? `<span class="lock" aria-hidden="true">${tabLockBadge(lock)}</span>` : ''}</button>`;
     }
-    this.tabs.innerHTML = html;
+    this.tabs.innerHTML = withIcons(html);
     this.tabs.querySelector('.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 
@@ -1040,7 +1040,7 @@ export class Hud {
             + `${tag ? `<span class="tag ${tag.cls}">${tag.text}</span>` : ''}</button>`;
         }
       }
-      this.cards.innerHTML = html;
+      this.cards.innerHTML = withIcons(html);
       this.cards.hidden = html === '';
       this.cards.querySelector('.card.active')?.scrollIntoView({ block: 'nearest', inline: 'center' });
       this.paletteCards = [...this.cards.querySelectorAll<HTMLElement>('.card')].map((el) => {
@@ -1090,7 +1090,7 @@ export class Hud {
       const wasOpen = !rebuilt && hintEl.classList.contains('open');
       // What to do first, in bold; what the thing is after.
       hintEl.classList.remove('more', 'open');
-      hintEl.innerHTML = `<b>${escapeHtml(how)}</b> <span class="desc">${escapeHtml(hint.trim())}</span>`;
+      hintEl.innerHTML = withIcons(`<b>${escapeHtml(how)}</b> <span class="desc">${escapeHtml(hint.trim())}</span>`);
       this.clampHint(hintEl);
       if (wasOpen && hintEl.classList.contains('more')) hintEl.classList.add('open');
     }
@@ -1185,7 +1185,7 @@ export class Hud {
     const action = error
       ? `<button class="btn plain" disabled>${reason}</button>`
       : `<button class="btn" data-act="buy" data-plot="${plot}" data-price="${price}">🪧 Buy this land · 🪙 ${number(price)}</button>`;
-    this.panel.innerHTML = `<button class="close" data-act="close" aria-label="Close">✕</button><h2>${title}</h2>${body}<div class="actions">${action}</div>`;
+    this.panel.innerHTML = withIcons(`<button class="close" data-act="close" aria-label="Close">✕</button><h2>${title}</h2>${body}<div class="actions">${action}</div>`);
   }
 
   private refreshPanel(state: GameState): void {
@@ -1378,8 +1378,8 @@ export class Hud {
       const tag = css ? ` data-family="${familyName(family!)}" style="--family:${css}"` : '';
       const main = `<h2${tag}>${title}</h2>${body}<div class="actions">${actions}</div>`;
       // With perks, the details and the perks are two columns (side by side on a phone).
-      this.panel.innerHTML = `<button class="close" data-act="close" aria-label="Close">✕</button>`
-        + (side ? `<div class="main">${main}</div>${side}` : main);
+      this.panel.innerHTML = withIcons(`<button class="close" data-act="close" aria-label="Close">✕</button>`
+        + (side ? `<div class="main">${main}</div>${side}` : main));
     }
 
     // Values that change every moment are written into the existing elements,
@@ -1517,7 +1517,7 @@ export class Hud {
       });
       this.ui.append(banner);
     }
-    banner.innerHTML = `<span class="era-emoji">${def.emoji}</span><b>${def.name}</b><small>Era ${era + 1} of ${ERAS.length}</small>`;
+    banner.innerHTML = withIcons(`<span class="era-emoji">${def.emoji}</span><b>${def.name}</b><small>Era ${era + 1} of ${ERAS.length}</small>`);
     banner.hidden = false;
     // Restart the animation when a second era comes before the first banner is gone.
     banner.classList.remove('show');
@@ -1528,7 +1528,7 @@ export class Hud {
   toast(text: string, kind: 'good' | 'bad' | 'info' = 'info'): void {
     const el = document.createElement('div');
     el.className = `toast ${kind}`;
-    el.textContent = text;
+    setText(el, text);
     this.toasts.append(el);
     while (this.toasts.children.length > 2) this.toasts.firstElementChild!.remove();
     setTimeout(() => el.remove(), 3100);
@@ -1538,7 +1538,7 @@ export class Hud {
     if (this.floaters.children.length > 40) return;
     const el = document.createElement('span');
     el.className = 'floater';
-    el.textContent = text;
+    setText(el, text);
     el.style.left = `${Math.round(x)}px`;
     el.style.top = `${Math.round(y)}px`;
     el.addEventListener('animationend', () => el.remove());
@@ -1568,7 +1568,7 @@ export class Hud {
       const action = data.action
         ? `<button class="btn${data.action.danger ? ' danger' : ''} bubble-act" data-bubble="${data.action.act}">${escapeHtml(data.action.label)}</button>`
         : '';
-      this.bubble.innerHTML = `<div class="bubble-title"><span data-btitle></span>${close}</div>${lines}${action}`;
+      this.bubble.innerHTML = withIcons(`<div class="bubble-title"><span data-btitle></span>${close}</div>${lines}${action}`);
       this.bubblePosX = this.bubblePosY = this.bubbleTail = NaN;
     }
     let resized = false;
@@ -2322,7 +2322,7 @@ export class Hud {
     if (document.getElementById('update')) return;
     const button = document.createElement('button');
     button.id = 'update';
-    button.textContent = '✨ New version ready. Tap to update';
+    setText(button, '✨ New version ready. Tap to update');
     button.addEventListener('click', () => {
       button.textContent = 'Updating…';
       accept();

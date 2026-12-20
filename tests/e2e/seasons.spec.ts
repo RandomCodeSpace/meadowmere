@@ -4,7 +4,7 @@
 // season and snow are drawn for a moment with no console errors.
 
 import { expect, type Page } from '@playwright/test';
-import { DAY_SECONDS, DAY_START, SEASONS, SEASON_DAYS, WEATHER_SPELL_SECONDS, type Season, type WeatherKind } from '../../src/sim/defs';
+import { DAY_SECONDS, DAY_START, SEASON_DAYS, WEATHER_SPELL_SECONDS, type Season, type WeatherKind } from '../../src/sim/defs';
 import { seasonAt, spellAt, spellWeather } from '../../src/sim/weather';
 import { openGame, setState, snapshot, tapTool, test, type GameWindow } from './helpers';
 
@@ -36,7 +36,7 @@ async function jumpTo(page: Page, time: number): Promise<void> {
 test('the chip shows the season, and a tap lists what the season and the weather do for the farm', async ({ page }) => {
   await openGame(page);
   const chip = page.locator('#sky');
-  await expect(chip.locator('.season')).toHaveText(SEASONS.spring.emoji);
+  await expect(chip.locator('.season .art')).toHaveAttribute('aria-label', 'spring');
   await chip.tap();
   const toasts = page.locator('#toasts');
   await expect(toasts).toContainText('Spring, day 1 of 3');
@@ -45,7 +45,7 @@ test('the chip shows the season, and a tap lists what the season and the weather
   // Rain in autumn: the new season is announced, and the chip's list says what the rain does.
   const { seed } = await snapshot(page);
   await jumpTo(page, timeOf(seed, 'autumn', 'rain'));
-  await expect(chip.locator('.season')).toHaveText(SEASONS.autumn.emoji);
+  await expect(chip.locator('.season .art')).toHaveAttribute('aria-label', 'autumn');
   await expect(toasts).toContainText('Autumn has come');
   await chip.tap();
   await expect(toasts).toContainText('Rain: crops grow faster');
@@ -74,7 +74,7 @@ test('every season and snow are drawn with nothing going wrong', async ({ page }
   const { seed } = await snapshot(page);
   for (const [season, kind] of [['summer', 'clear'], ['autumn', 'cloudy'], ['winter', 'snow'], ['winter', 'cloudy'], ['spring', 'rain']] as const) {
     await jumpTo(page, timeOf(seed, season, kind));
-    await expect(page.locator('#sky .season')).toHaveText(SEASONS[season].emoji);
+    await expect(page.locator('#sky .season .art')).toHaveAttribute('aria-label', season);
     await page.evaluate(() => (window as GameWindow).meadowmere!.advance(3));
     await page.waitForTimeout(300);
   }

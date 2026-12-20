@@ -4,6 +4,7 @@
 // something on the map changes.
 
 import * as THREE from 'three';
+import { iconIndex } from '../icons';
 import {
   BUILDINGS, CANAL_DIG_SECONDS, CITIZEN_BODIES, CITIZEN_CHILD_BODY, CITIZEN_CHILD_HEAD, CITIZEN_HEADS, CITIZEN_JOB_HEADS, MAP_H, MAP_W,
   TREE_REGROW_SECONDS, NEED_ORDER, NEED_INFO, NEED_WEIGHTS, TUNIC_COLORS, CROPS, ERAS, ERA_LOOKS, PATH_COLORS,
@@ -392,6 +393,8 @@ function srgb(hex: number): THREE.Color {
   return new THREE.Color(hex);
 }
 
+let atlas: HTMLImageElement | undefined;
+
 function iconTexture(emoji: string, background: string): THREE.CanvasTexture {
   const size = 128;
   const canvas = document.createElement('canvas');
@@ -405,11 +408,20 @@ function iconTexture(emoji: string, background: string): THREE.CanvasTexture {
   ctx.shadowOffsetY = 3;
   ctx.fill();
   ctx.shadowColor = 'transparent';
-  ctx.font = '64px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(emoji, size / 2, size / 2 + 5);
   const texture = new THREE.CanvasTexture(canvas);
+  if (!atlas) {
+    atlas = new Image();
+    atlas.src = import.meta.env.BASE_URL + 'icons/village.svg';
+  }
+  const image = atlas;
+  const tile = iconIndex(emoji);
+  const draw = () => {
+    const side = image.naturalWidth / 10;
+    ctx.drawImage(image, (tile % 10) * side, Math.floor(tile / 10) * side, side, side, 22, 22, 84, 84);
+    texture.needsUpdate = true;
+  };
+  if (image.complete && image.naturalWidth) draw();
+  else image.addEventListener('load', draw, { once: true });
   texture.colorSpace = THREE.SRGBColorSpace;
   return texture;
 }
