@@ -22,7 +22,7 @@ import { decodeBackup, deserialize, encodeBackup, serialize, type SaveData } fro
 import { fastForward, step, type AwaySummary } from './sim/sim';
 import {
   TOWNHALL_X, TOWNHALL_Y, buildingAt, cancelOrFillCanal, centreOf, cropStage, harvestCrop, markCanal, newGame,
-  placeBuilding, placementError, plantCrop, plantError, produceReady, removeBuilding, sellGoods, townHall,
+  placeBuilding, placementError, plantCrop, plantError, produceReady, refundOf, removeBuilding, sellGoods, townHall,
   upgradeBuilding, buyPlot, inBounds, landError, plotPrice, onWildLand, plotOfTile, plotRect, regionAt, tileIndex,
   tileOwned, type Building, type GameState, type PlaceError,
 } from './sim/state';
@@ -349,7 +349,7 @@ class Game {
       strokeEnd: (p, cancelled) => this.strokeEnd(p, cancelled),
       tap: (p) => this.tap(p),
       hover: (p) => this.hover(p),
-      // Right click or Escape: put Build, Plant or Clear away; with none out,
+      // Right click or Escape: put Build or Plant away; with neither out,
       // close an open sheet, panel or bubble.
       cancel: () => {
         if (this.tool.type !== 'none') this.setTool({ type: 'none' });
@@ -630,11 +630,12 @@ class Game {
     this.stroke = null;
     this.renderer.setGhost(null);
     this.renderer.setGridVisible(tool.type !== 'none');
-    this.hud.setTool(tool);
     if (tool.type !== 'none') {
       this.closeBubble();
       if (this.selected || this.selectedPlot !== null) this.select(null);
     }
+    // Measure the palette with the previous panel out of the shared row.
+    this.hud.setTool(tool);
   }
 
   private select(building: Building | null): void {
@@ -683,8 +684,9 @@ class Game {
       return;
     }
     if (act === 'clear') {
-      this.remove(b);
       this.closeBubble();
+      if (isClearableNature(b.kind)) this.remove(b);
+      else this.hud.requestRemoval(b);
     } else if (act === 'harvest') {
       this.harvest(b);
       this.closeBubble();
@@ -770,6 +772,7 @@ class Game {
               `${info.irrigated ? `💧 Irrigated (+${Math.round(IRRIGATION_GROWTH * 100)}%) · ` : ''}Yields +${info.goods} ${info.emoji} +${info.food} 🍞`,
               ...(info.pace ? [info.pace] : []),
             ],
+            action: { label: 'Clear field', act: 'clear', danger: true },
           };
         }
         if (isClearableNature(b.kind)) {
@@ -790,11 +793,14 @@ class Game {
         }
         if (isDecorOrPath(b.kind)) {
           const info = decorInfo(s, b);
+          const refund = refundOf(s, b);
+          const action: BubbleData['action'] = { label: refund ? `Clear (+${refund} 🪙)` : 'Clear', act: 'clear', danger: true };
           if (info.isPath) {
             return {
               kind: 'decor',
               title: `${info.emoji} ${info.name}`,
               lines: ['Villagers walk faster on paths.', 'No beauty effect.'],
+              action,
             };
           }
           const lines = [`Beauty +${info.beauty} within ${info.beautyRadius} tiles.`];
@@ -803,7 +809,7 @@ class Game {
           } else {
             lines.push(`No homes within ${info.beautyRadius} tiles yet (up to +${info.happinessBoost} happiness).`);
           }
-          return { kind: 'decor', title: `${info.emoji} ${info.name}`, lines };
+          return { kind: 'decor', title: `${info.emoji} ${info.name}`, lines, action };
         }
         return null;
       }
@@ -1500,17 +1506,7 @@ class Game {
       if (this.tool.type === 'none') {
         this.closeBubble();
         this.selectPlot(plotOfTile(gx, gy));
-      } else if (this.tool.type === 'remove') this.hud.toast(PLACE_MESSAGES.wild, 'info');
-      return;
-    }
-    if (this.tool.type === 'remove') {
-      if (!under) {
-        if (inBounds(gx, gy) && this.state.canals.has(tileIndex(gx, gy))) this.fillCanal(gx, gy);
-        return;
       }
-      // Cheap things go at once; anything costly, lived-in or under construction asks first.
-      if (!under.construction && BUILDINGS[under.kind].cost <= 30 && under.residents === 0 && !under.crop) this.remove(under);
-      else this.select(under);
       return;
     }
     if (this.tool.type === 'none') {

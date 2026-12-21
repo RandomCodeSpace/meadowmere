@@ -153,12 +153,13 @@ html.installed body {
 
 #btn-settings .toy { --x: 100%; --y: 33.333%; display: block; width: 66%; height: 66%; }
 #level::after, #toolbar::after { --x: 66.667%; --y: 100%; }
-#toolbar [data-tool="seed"] .ico { --x: 33.333%; }
-#btn-water .ico { --x: 66.667%; }
-#toolbar [data-tool="remove"] .ico { --x: 100%; }
-#btn-bag .ico { --y: 33.333%; }
-#btn-orders { --x: 33.333%; --y: 33.333%; left: calc(var(--safe-left) + 12px); }
-#btn-town { --x: 66.667%; --y: 33.333%; right: calc(var(--safe-right) + 12px); }
+#toolbar [data-tool="seed"] .ico, .icon-key .seed { --x: 33.333%; }
+#btn-water .ico, .icon-key .water { --x: 66.667%; }
+#btn-bag .ico, .icon-key .bag { --y: 33.333%; }
+#btn-orders, .icon-key .bird { --x: 33.333%; --y: 33.333%; }
+#btn-town, .icon-key .town { --x: 66.667%; --y: 33.333%; }
+#btn-orders { left: calc(var(--safe-left) + 12px); }
+#btn-town { right: calc(var(--safe-right) + 12px); }
 
 #btn-orders,
 #btn-town {
@@ -753,8 +754,11 @@ html.installed body {
 }
 
 #toolbar .lbl {
-  line-height: 1;
-  padding-bottom: 5px;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 
 #toolbar button:active { transform: translateY(2px); }
@@ -1335,46 +1339,24 @@ html.installed body {
 
 /* ---- Field crops and town automation ---- */
 
+#panel:has(.keep):has(.actions > [data-act="remove"]:only-child) h2 { min-height: 40px; }
+#panel:has(.keep) .actions:has(> [data-act="remove"]:only-child) {
+  position: absolute;
+  right: 54px;
+  top: 3px;
+}
 .keep {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 5px;
-  margin: 0 0 8px;
-}
-
-.perks-title {
-  flex: none;
-  min-height: 36px;
-  margin-right: 2px;
-  padding: 0 6px 0 0;
-  background: none;
-  color: var(--ink);
-  font-size: 12.5px;
-  font-weight: 900;
-}
-
-.keep-cards {
   display: grid;
-  flex: 1;
-  grid-template-columns: repeat(9, minmax(0, 1fr));
+  margin-bottom: 5px;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
   gap: 3px;
 }
 
 .keep .card {
   width: 100%;
   min-width: 0;
-  font-size: 10px;
-}
-
-.keep .card img,
-.keep .card .glyph {
-  width: 44px;
-  height: 44px;
-}
-
-.keep .card .glyph {
-  font-size: 26px;
+  justify-content: center;
 }
 
 #panel h2 .auto-tag {
@@ -1916,8 +1898,7 @@ a.link {
 
 .order {
   display: flex;
-  flex-direction: column;
-  justify-content: space-between;
+  align-items: center;
   gap: 8px;
   padding: 10px 12px;
   border: 2px solid var(--cream-deep);
@@ -1968,21 +1949,15 @@ a.link {
   color: var(--green-dark);
 }
 
-.order-foot {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.order-foot .btn {
-  white-space: nowrap;
-}
-
-.order-foot .reward {
-  flex: 1;
+.order > div { flex: 1; }
+.order .reward {
+  margin-top: 3px;
   font-weight: 900;
   white-space: nowrap;
 }
+.order [data-act="discard"] { background: #fff1da; }
+.order [data-act="fill"] { background: #e0f7c1; }
+.order [data-act="fill"]:disabled { filter: grayscale(1); }
 
 /* ---- Loading -------------------------------------------------------------- */
 
@@ -2067,44 +2042,97 @@ a.link {
 /* ---- Phone ------------------------------------------------------------------
    The game is always landscape (an upright phone has the whole stage turned,
    see "The stage" above), so on a phone height is the scarce direction. The
-   tools stay in one row along the bottom middle, where both thumbs reach and
-   nothing of the phone's own (the Dynamic Island, the camera notch, the home
-   indicator's corner) ever is; the build menu and a building's details open as
-   a low, wide sheet just above them, so the map keeps the top half and both
-   sides. Messages go to the top right, under the settings button, clear of the
-   numbers, the goal and the tools. */
+   bottom corners hold the tools, leaving the middle clear for the map.
+   A menu shares the bottom row with the tools. */
 
 @container stage (max-height: 540px) {
-  #ui { --overview-width: clamp(234px, 31cqw, 246px); font-size: 14px; }
-  #progress { gap: 5px; }
-  #sky { font-size: 14px; }
-  #sky .ico { width: 19px; }
-  #level-badge { width: 30px; font-size: 16px; }
+  #ui { --overview-width: 254px; font-size: 14px; }
+  #ui.newbie { --overview-width: 184px; }
+  #top, #progress { top: calc(var(--safe-top) + 5px); }
+  #progress { display: grid; grid-template-columns: 184px auto; gap: 4px; }
+  #progress > * { grid-column: 1 / -1; }
+  #overview { grid-column: 1; width: auto; gap: 4px; }
+  #level, #toolbar { background: none; box-shadow: none; }
+  #level::after, #toolbar::after { display: none; }
+  #sky {
+    position: relative;
+    gap: 2px;
+    font-size: 12px;
+    padding: 0;
+    color: #fffbe9;
+    text-shadow: 0 1px 2px #183318;
+  }
+  #sky::before {
+    content: '';
+    position: absolute;
+    inset: 7px 0 7px 8px;
+    border-radius: 16px;
+    background: linear-gradient(#395f37ed, #153e2df2);
+    box-shadow: 0 2px 4px #18331866;
+    z-index: -1;
+  }
+  #level { isolation: isolate; }
+  #level-badge { width: 32px; font-size: 16px; border-radius: 50%; border: 2px solid #fff3bf; }
+  #sky .season { font-size: 11px; }
+  #sky .ico { width: 16px; }
+  #sky b { margin: 0 auto 4px 1px; }
+  #sky.night b { color: #c1e4ff; }
+  #level .bar { position: absolute; bottom: 11px; left: 70px; right: 10px; height: 3px; background: #142a21; }
+  #btn-upgrades { flex: none; width: 44px; padding: 0; border-radius: 50%; }
+  #btn-upgrades img { width: 39px; height: 35px; }
+  #btn-upgrades b { top: -2px; right: -3px; font-size: 11px; }
+  #btn-upgrades span, #ui:not(.newbie) #quest :is(.what, em) > span:not(.art) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
   #quest { min-height: 36px; padding: 4px 6px 4px 9px; font-size: 12.5px; }
-  #btn-town, #btn-orders { width: clamp(54px, 7cqw, 68px); }
-  #ui.menu-open :is(#btn-town, #btn-orders) { display: none; }
-
-  /* With a menu open the goal keeps to one line, so the menu fits below it. */
-  #ui.menu-open #quest .what {
+  #ui:not(.newbie) #quest {
+    grid-area: 1 / 2;
+    position: relative;
+    align-self: center;
+    height: 30px;
+    min-height: 0;
+    gap: 2px;
+    padding: 0 7px 0 4px;
+    font-size: 11px;
+  }
+  #ui:not(.newbie) #quest::before { content: ''; position: absolute; inset: -7px 0; }
+  #ui:not(.newbie) #quest .what { font-size: 17px; }
+  #ui:not(.newbie) #quest .go { display: none; }
+  #ui.newbie.menu-open #quest .what {
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
+  #btn-orders, #btn-town { width: 46px; bottom: calc(var(--safe-bottom) + 8px); }
+  #btn-town { left: calc(var(--safe-left) + 65px); right: auto; }
+  #ui.menu-open :is(#btn-town, #btn-orders) { display: none; }
   #bottom {
-    gap: 6px;
-    padding: 0 calc(var(--safe-right) + 8px) calc(var(--safe-bottom) + 6px) calc(var(--safe-left) + 8px);
+    flex-direction: row;
+    align-items: flex-end;
+    justify-content: flex-end;
+    gap: 10px;
+    padding: 0 calc(var(--safe-right) + 10px) calc(var(--safe-bottom) + 8px) calc(var(--safe-left) + 10px);
   }
 
-  #toolbar { padding: 4px 9px; gap: 4px; }
-  #toolbar button { width: 50px; height: 48px; font-size: 10px; }
-  #toolbar .ico { width: 33px; }
-  #ui.menu-open #toolbar { padding-block: 3px; }
-  #ui.menu-open #toolbar button { height: 44px; }
-  #ui.menu-open #toolbar .ico { width: 30px; }
-  #ui.menu-open #toolbar .lbl { padding-bottom: 3px; }
-  #ui.menu-open #toolbar button.active .ico { font-size: 18px; }
+  #toolbar { flex: none; flex-direction: row-reverse; padding: 0; gap: 6px; }
+  #toolbar button { width: 46px; height: 46px; font-size: 10px; border-radius: 50%; }
+  #toolbar .ico { width: 37px; }
+  #toolbar [data-tool="build"]:not(.active) { background: linear-gradient(#fff4ae, #fabe53); }
+  #ui.menu-open #toolbar {
+    display: grid;
+    grid-template-columns: 46px 46px;
+    grid-template-areas: 'goods water' 'plant build';
+  }
+  #ui.menu-open [data-tool="build"] { grid-area: build; }
+  #ui.menu-open [data-tool="seed"] { grid-area: plant; }
+  #ui.menu-open #btn-bag { grid-area: goods; }
+  #ui.menu-open #btn-water { grid-area: water; }
 
   /* Fixed, so it is placed against the stage, not the menus at the bottom. */
   #toasts {
@@ -2127,12 +2155,14 @@ a.link {
   }
 
   #palette {
-    width: min(100%, 610px);
+    width: 560px;
+    min-width: 0;
     border-radius: 18px;
   }
 
   #panel {
-    width: min(100%, 524px);
+    width: 460px;
+    min-width: 0;
     padding: 6px 10px 8px;
     border-radius: 18px;
   }
@@ -2141,7 +2171,14 @@ a.link {
      arrows when needed, and what the chosen one does beside them. */
   #palette:not([hidden]) {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 156px;
+    grid-template-columns: minmax(0, 1fr) 146px;
+  }
+
+  #palette:has([data-crop]) #cards-wrap { grid-column: 1 / -1; }
+
+  #palette:has(#cards > .card:nth-child(2):last-child) {
+    width: 490px;
+    grid-template-columns: 212px minmax(0, 1fr);
   }
 
   #tabs {
@@ -2412,17 +2449,19 @@ a.link {
     font-weight: 900;
   }
 
-  /* Clearing has no cards: the hint takes the whole sheet. */
-  #cards-wrap[hidden] + .hint {
-    grid-column: 1 / -1;
-    contain: none;
-    padding: 8px 12px;
-    text-align: center;
+  #panel.site, #panel:has(.keep, .era-now) { width: 610px; }
+  #panel:has(.era-now):not([hidden]) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
   }
-
-  #panel.site, #panel:has(.keep, .era-now) {
-    width: min(100%, 690px);
-  }
+  #panel:has(.era-now) h2 { margin-right: 8px; }
+  #panel p.era-now { grid-area: 1 / 2; margin: 0 40px 3px 0; }
+  #panel:has(.era-now) > :is(.facts, .actions, .era-next, .era-needs, p:not(.era-now)) { grid-column: 1 / -1; }
+  #panel h3.era-next { margin: 0 0 3px; font-size: 13px; }
+  #panel .era-needs { grid-template-columns: repeat(auto-fit, minmax(136px, 1fr)); }
+  #panel .era-needs li { padding: 3px 5px; gap: 3px; font-size: 11.5px; }
+  #panel .era-needs li span { overflow-wrap: normal; }
 
   #ui:has(#panel:not([hidden])) #quest {
     display: none;
@@ -2457,13 +2496,7 @@ a.link {
     font-size: 13px;
   }
 
-  #panel:has([data-act="plant"]) { width: min(100%, 596px); }
-  #panel .actions:has([data-act="plant"]) {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-
-  #panel.home .actions .btn, #panel .actions:has([data-act="plant"]) .btn {
+  #panel.home .actions .btn {
     font-size: 12px;
     padding-inline: 6px;
     gap: 3px;
@@ -2499,8 +2532,8 @@ a.link {
      (where the close button is). */
   #panel.home:not([hidden]) {
     display: grid;
-    width: min(100%, 636px);
-    grid-template-columns: minmax(0, .79fr) minmax(0, 1fr);
+    width: 524px;
+    grid-template-columns: minmax(0, .68fr) minmax(0, 1fr);
     grid-template-rows: auto auto 1fr;
     column-gap: 12px;
     align-items: start;
@@ -2519,31 +2552,6 @@ a.link {
   .needs {
     gap: 2px 6px;
     font-size: 12.5px;
-  }
-
-  .keep {
-    flex-wrap: nowrap;
-    gap: 6px;
-    margin-bottom: 6px;
-  }
-
-  .keep-cards {
-    flex: 1;
-    min-width: 0;
-  }
-
-  .keep .card {
-    width: 100%;
-  }
-
-  .keep .card img,
-  .keep .card .glyph {
-    width: 36px;
-    height: 36px;
-  }
-
-  .keep .card .cost {
-    top: 24px;
   }
 
   .needs .tip {
@@ -2762,6 +2770,27 @@ a.link {
   margin: 3px 0 10px;
 }
 .settings-tabs button { flex: 1; font-size: 14px; }
+.crop-guide, .icon-key {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+}
+.crop-guide button {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  min-height: 44px;
+  padding: 0 4px;
+  background: var(--cream-deep);
+  border-radius: 12px;
+  font-size: 12px;
+  font-weight: 700;
+}
+.crop-guide .art { width: 26px; height: 26px; }
+.crop-guide button[aria-pressed="true"] { background: var(--green-dark); color: white; }
+.crop-notes { margin: 8px 0; font-size: 13px; line-height: 1.3; }
+.icon-key { font-size: 12px; font-weight: 700; }
+.icon-key :is(.toy, svg) { display: inline-block; width: 19px; height: 19px; vertical-align: middle; }
 .village-actions, .play-options {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -2781,10 +2810,8 @@ a.link {
   #sheet-card .row small { font-size: 11.5px; }
   #sheet-card .row .btn { min-height: 36px; }
   #sheet-card .order { padding: 6px 9px; gap: 5px; }
-  #sheet-card .order .btn { min-height: 34px; }
   #sheet-card .want { font-size: 13px; }
   #sheet-card .sheet-actions { margin-top: 4px; }
-  #sheet-card .sheet-actions + .orders > .order { margin-top: 6px; }
 }
 
 /* One cubby for each good. Selecting a cubby never sells its contents. */
@@ -2835,11 +2862,31 @@ a.link {
   font-weight: 500;
 }
 .sale strong { flex: 1; }
-#panel .keep .card { padding-inline: 0; }
-#panel .keep .card .cost { font-size: 10px; }
-#panel .keep .perks-title { display: none; }
-#panel .keep .card .art { width: 1.1em; height: 1.1em; }
-#panel .keep .card .glyph { display: grid; place-content: center; }
+#panel .keep .card, #cards .card[data-crop] { padding: 3px 0; }
+.card[data-crop] > .art { width: 34px; height: 34px; }
+#panel .keep .card .cost, #cards .card[data-crop] .cost {
+  position: static;
+  font-size: 11px;
+  line-height: 15px;
+  padding: 0;
+  background: none;
+}
+#panel .keep .tag, #cards .card[data-crop] .tag {
+  display: grid;
+  place-content: center;
+  inset: 0 0 auto auto;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  font-size: 11px;
+}
+#panel .actions .btn.shortcut, #sheet-card .btn.shortcut {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 6px;
+  border-radius: 50%;
+}
+.btn.shortcut :is(.art, svg) { width: 28px; height: 28px; }
 @container stage (max-height: 540px) {
   #sheet-card[data-kind="storehouse"] { width: min(100%, 532px); }
   .stock { gap: 4px; padding: 4px; }
@@ -2850,6 +2897,9 @@ a.link {
   .sale:not(:has(button)) { min-height: 30px; }
 }
 @container stage (height <= 370px) {
+  .icon-key { gap: 0; font-size: 11px; line-height: 14px; }
+  .icon-key :is(.toy, svg) { width: 15px; height: 15px; }
+  .crop-notes { margin: 4px 0; font-size: 12px; line-height: 1.2; }
   #sheet-card .row { padding: 3px 0; }
   #sheet-card .row small { line-height: 1.15; }
   #sheet-card .play-options .row { min-height: 40px; }

@@ -18,6 +18,7 @@ export const SAVE_KEY = 'meadowmere.save.v1';
 /** What the page exposes as `window.meadowmere` (the running Game in src/main.ts). */
 export interface GameHandle {
   state: GameState;
+  glide: unknown;
   advance(seconds: number): void;
   save(): void;
   renderer: { groundToScreen(x: number, y: number, height?: number): { x: number; y: number } };
@@ -150,6 +151,8 @@ export interface Placed {
  * them) land on the map itself, not under the interface.
  */
 export async function findRow(page: Page, pieces: Piece[]): Promise<Placed[]> {
+  // An unfinished selection glide would move the ground after we aim the camera.
+  await page.waitForFunction(() => !(window as GameWindow).meadowmere!.glide);
   const row = await page.evaluate(({ pieces, mapW, mapH, plotSize, plotsX }) => {
     const game = (window as GameWindow).meadowmere!;
     const s = game.state;
@@ -159,7 +162,7 @@ export async function findRow(page: Page, pieces: Piece[]): Promise<Placed[]> {
       view: { x: number; z: number; span: number }; applyView(): void; screenToGround(x: number, y: number): { x: number; y: number };
     };
     // On a phone the menus open as a low sheet along the bottom of the
-    // (landscape) stage, above the tools, and the level and goal stand at the
+    // (landscape) stage beside the tools, and the level and goal stand at the
     // top left: keep the row out of where they will be, not only where they
     // are. As a player would, the map is moved to show each row tried there.
     const phone = stage.clientHeight <= 540;
@@ -246,6 +249,7 @@ export async function showAt(
 ): Promise<{ x: number; y: number }> {
   // The game looks at the open menus a few times a second to let the view go further down the map.
   await page.waitForTimeout(250);
+  await page.waitForFunction(() => !(window as GameWindow).meadowmere!.glide);
   return page.evaluate(({ at, span, where }) => {
     const game = (window as GameWindow).meadowmere!;
     const r = game.renderer as unknown as {
@@ -296,7 +300,7 @@ export async function tapMap(page: Page, p: { x: number; y: number }): Promise<v
   await page.touchscreen.tap(p.x, p.y);
 }
 
-export async function tapTool(page: Page, tool: 'build' | 'seed' | 'remove'): Promise<Locator> {
+export async function tapTool(page: Page, tool: 'build' | 'seed'): Promise<Locator> {
   const button = page.locator(`#toolbar [data-tool="${tool}"]`);
   await button.tap();
   return button;

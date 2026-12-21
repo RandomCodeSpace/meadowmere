@@ -147,7 +147,7 @@ test('the guide leads to wild land for sale and to its Buy button', async ({ pag
   expect((await snapshot(page)).coins).toBeLessThan(before.coins);
 });
 
-test('the guide opens the order board and points at Fill inside it', async ({ page }) => {
+test('the guide points at the checkmark and the bin discards only its own order', async ({ page }) => {
   await openGame(page);
   await page.evaluate((goal) => {
     const s = (window as GameWindow).meadowmere!.state;
@@ -158,16 +158,28 @@ test('the guide opens the order board and points at Fill inside it', async ({ pa
       slot.readyAt = 1e9;
     }
     s.orders[0] = { order: { id: s.nextOrderId++, items: [{ good: 'wheat', count: 2 }], coins: 30, xp: 3 }, readyAt: 0 };
+    s.orders[1] = { order: { id: s.nextOrderId++, items: [{ good: 'wheat', count: 4 }], coins: 60, xp: 6 }, readyAt: 0 };
     s.goods.wheat = 2;
   }, QUESTS.findIndex((q) => q.id === 'order1'));
   await page.locator('#quest').tap();
   await expect(page.locator('#sheet-card h2', { hasText: 'Order board' })).toBeVisible();
-  await expect.poll(async () => (await pointer(page))?.text).toBe('Tap Fill');
+  await expect.poll(async () => (await pointer(page))?.text).toBe('Fill this order');
+  const fill = page.getByRole('button', { name: 'Fill', exact: true });
+  await expect(fill.first().locator('.art')).toBeVisible();
+  await expect(fill.last()).toBeDisabled();
+  await expect(fill.first()).toHaveText('');
   // The board ignores taps for a moment after it opens.
   await page.waitForTimeout(500);
   const at = (await pointer(page))!;
   await page.touchscreen.tap(at.x, at.y);
   await expect.poll(async () => (await snapshot(page)).stats.filled).toBe(1);
+  const discard = page.getByRole('button', { name: 'Throw away' });
+  await expect(discard.locator('svg')).toBeVisible();
+  await expect(discard).toHaveText('');
+  await page.waitForTimeout(500);
+  await discard.tap();
+  await expect(discard).toHaveCount(0);
+  expect((await snapshot(page)).stats.filled).toBe(1);
 });
 
 test('pointing at a tab of the build menu, the hand and its label stay off the goal', async ({ page }) => {
@@ -324,6 +336,6 @@ for (const installed of [false, true]) {
     }, QUESTS.findIndex((q) => q.id === 'order1'));
     await page.locator('#quest').tap();
     await expect(page.locator('#sheet-card h2', { hasText: 'Order board' })).toBeVisible();
-    await ringFits('Tap Fill', '#sheet-card [data-act="fill"]:not([disabled])');
+    await ringFits('Fill this order', '#sheet-card [data-act="fill"]:not([disabled])');
   });
 }

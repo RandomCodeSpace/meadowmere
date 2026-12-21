@@ -277,11 +277,11 @@ describe('model pack', () => {
 
 describe('thumbnails', () => {
   it('ships exactly the pictures the menus can show', () => {
-    // Build cards, ripe crops and the town hall shortcut.
+    // Build cards and the town hall shortcut. Plant uses the harvest icons.
     const uses = [...hudSource.matchAll(/thumbs\/([^"'`]+)\.png/g)].map((m) => m[1]);
-    expect(uses.sort()).toEqual(['${crop}_ripe', '${kind}', 'townhall']);
+    expect(uses.sort()).toEqual(['${kind}', 'townhall']);
     expect(thumbnailKeys()).toContain('cottage');
-    expect(thumbnailKeys()).toContain('wheat_ripe');
+    expect(thumbnailKeys()).not.toContain('wheat_ripe');
     expect(thumbnailKeys()).toContain('townhall');
     expect(thumbnailKeys()).not.toContain('wheat_mid');
   });

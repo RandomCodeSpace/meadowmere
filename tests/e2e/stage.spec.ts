@@ -7,7 +7,7 @@
 
 import { expect, type Page } from '@playwright/test';
 import { kindsIn } from '../../src/sim/categories';
-import { BUILDINGS, CATEGORIES, GOODS } from '../../src/sim/defs';
+import { BUILDINGS, CATEGORIES, CROP_ORDER, GOODS } from '../../src/sim/defs';
 import { findSpot, openGame, tapMap, test, type GameWindow } from './helpers';
 
 test.use({ serviceWorkers: 'block' });
@@ -210,11 +210,11 @@ test('panning, zooming and taps land where the finger is', async ({ page }) => {
   await expect(panel).toBeHidden();
 
   // ---- Every menu opens and closes where it is drawn ----
-  for (const tool of ['build', 'seed', 'remove'] as const) {
+  for (const tool of ['build', 'seed'] as const) {
     const button = page.locator(`#toolbar [data-tool="${tool}"]`);
     await button.tap();
     await expect(button).toHaveClass(/active/);
-    if (tool !== 'remove') await expect(page.locator('#palette')).toBeInViewport();
+    await expect(page.locator('#palette')).toBeInViewport();
     await button.tap();
     await expect(button).not.toHaveClass(/active/);
   }
@@ -326,19 +326,24 @@ test('level, XP and weather share one row clear of Town Hall and the stats on a 
   expect(level.right).toBeLessThan(hall.left);
   expect(hall.right).toBeLessThan(find('stat 0').left);
   expect(Math.max(level.bottom, hall.bottom)).toBeLessThan(find('goal').top);
-  const row = await page.locator('#sky').evaluate((el) => {
-    const middle = el.clientHeight / 2;
-    return [...el.children].every((child) => {
-      const item = child as HTMLElement;
-      return item.offsetTop <= middle && item.offsetTop + item.offsetHeight >= middle && item.offsetWidth > 0;
-    }) && el.scrollWidth <= el.clientWidth;
-  });
-  expect(row).toBe(true);
+  const sky = page.locator('#sky');
+  expect(await sky.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await expect(sky.locator('.bar')).toBeVisible();
+  await expect(sky.locator('.ico')).toBeVisible();
+  // After the first levels the target joins the clock, leaving the second row free.
+  await page.evaluate(() => { (window as GameWindow).meadowmere!.state.level = 3; });
+  await expect(page.locator('#ui')).not.toHaveClass(/newbie/);
+  const compact = (await hudBoxes(page)).boxes;
+  const target = compact.find(b => b.name === 'goal')!;
+  expect(target.top).toBeGreaterThanOrEqual(level.top);
+  expect(target.bottom).toBeLessThanOrEqual(level.bottom);
+  expect(target.right).toBeLessThan(compact.find(b => b.name === 'stat 0')!.left);
+  await expect(page.locator('#quest .art').first()).toBeVisible();
   await page.locator('#btn-upgrades').tap();
   await expect(page.locator('#sheet')).toBeVisible();
 });
 
-test('the tools sit in one row at the bottom middle, inside the safe areas, and nothing on screen lies on anything else', async ({ page }) => {
+test('the tools leave the centre free and share the bottom edge with menus inside the safe areas', async ({ page }) => {
   const upright = page.viewportSize()!.height > page.viewportSize()!.width;
   const inset = upright ? UPRIGHT_INSETS : SIDEWAYS_INSETS;
   await openGame(page);
@@ -380,16 +385,16 @@ test('the tools sit in one row at the bottom middle, inside the safe areas, and 
       expect(b.top, `${what}: ${b.name} clear of the top safe area`).toBeGreaterThanOrEqual(s.top - 0.5);
       expect(b.bottom, `${what}: ${b.name} clear of the bottom safe area`).toBeLessThanOrEqual(h - s.bottom + 0.5);
     }
-    // The tools: one row, along the bottom, in the middle of the safe width.
+    // All four tools stay available, with the two primary actions under the right thumb.
     const tools = boxes.filter((b) => b.name.startsWith('tool '));
-    expect(tools.map((b) => b.name)).toEqual(['tool build', 'tool seed', 'tool btn-water', 'tool remove', 'tool btn-bag']);
+    expect(tools.map((b) => b.name)).toEqual(['tool build', 'tool seed', 'tool btn-water', 'tool btn-bag']);
     for (const t of tools) {
-      expect(Math.abs(t.top - tools[0]!.top), `${what}: the tools in one row`).toBeLessThan(1);
-      expect(h - s.bottom - t.bottom, `${what}: ${t.name} at the bottom`).toBeLessThanOrEqual(16);
+      expect(t.left).toBeGreaterThan(w / 2);
+      expect(t.right - t.left).toBeGreaterThanOrEqual(44);
       expect(t.bottom - t.top, `${what}: ${t.name} big enough for a thumb`).toBeGreaterThanOrEqual(44);
     }
-    const middle = (tools[0]!.left + tools.at(-1)!.right) / 2;
-    expect(Math.abs(middle - (s.left + (w - s.right)) / 2), `${what}: the tools in the middle`).toBeLessThan(2);
+    expect(w - s.right - tools[0]!.right).toBeLessThanOrEqual(16);
+    expect(h - s.bottom - tools[0]!.bottom).toBeLessThanOrEqual(16);
     // No two pieces on top of each other.
     for (let i = 0; i < boxes.length; i++) {
       for (let j = i + 1; j < boxes.length; j++) {
@@ -414,22 +419,22 @@ test('the tools sit in one row at the bottom middle, inside the safe areas, and 
     const turned = matchMedia('(orientation: portrait)').matches;
     // Halfway between the first two buttons, and well to the side of the row.
     const between = turned ? { x: a!.left + a!.width / 2, y: (a!.bottom + b!.top) / 2 } : { x: (a!.right + b!.left) / 2, y: a!.top + a!.height / 2 };
-    const beside = turned ? { x: between.x, y: a!.top - 60 } : { x: a!.left - 60, y: between.y };
+    const beside = turned ? { x: between.x, y: innerHeight / 2 } : { x: innerWidth / 2, y: between.y };
     return [between, beside].map((p) => document.elementFromPoint(p.x, p.y)?.id ?? null);
   });
   expect(gaps).toEqual(['game', 'game']);
 
-  // The build menu opens just above the tools, below the goal.
+  // The build menu opens next to the tools, with no second row of controls below it.
   await page.locator('#toolbar [data-tool="build"]').tap();
   await expect(page.locator('#palette')).toBeVisible();
   const building = await check('build menu');
   const menu = building.find((b) => b.name === 'menu')!;
-  const toolTop = Math.min(...building.filter((b) => b.name.startsWith('tool ')).map((b) => b.top));
-  expect(toolTop - menu.bottom).toBeLessThanOrEqual(12);
-  expect(toolTop - menu.bottom).toBeGreaterThanOrEqual(0);
+  const tool = building.find((b) => b.name === 'tool build')!;
+  expect(menu.bottom).toBe(tool.bottom);
+  expect(menu.right).toBeLessThan(tool.left);
   // Low enough that most of the map's height shows above it.
   const { h } = await hudBoxes(page);
-  expect(menu.top).toBeGreaterThan(h * 0.4);
+  expect(menu.top).toBeGreaterThan(h * 0.6);
   // Its visible cards sit in one row with no horizontal scroll.
   const rows = await page.evaluate(() => new Set([...document.querySelectorAll('#cards .card:not([hidden])')].map((c) => Math.round((c as HTMLElement).offsetTop))).size);
   expect(rows).toBe(1);
@@ -443,7 +448,8 @@ test('the tools sit in one row at the bottom middle, inside the safe areas, and 
   await expect(page.locator('#panel')).toBeVisible();
   const details = await check('building panel');
   const panel = details.find((b) => b.name === 'panel')!;
-  expect(toolTop - panel.bottom).toBeLessThanOrEqual(12);
+  expect(panel.bottom).toBe(tool.bottom);
+  expect(panel.right).toBeLessThan(tool.left);
   expect(fresh.length).toBeGreaterThan(8);
 });
 
@@ -628,31 +634,25 @@ test('the palette fits all build tabs without scrolling and pages cards with arr
         checkCurrent(tab);
       }
     }
-    // Plant (seed) palette: pages all crops with readable hints.
+    // No paging or instructions take space away from the crop pictures.
     document.querySelector<HTMLElement>('#toolbar [data-tool="seed"]')!.click();
     await wait();
-    const nextBtn = document.querySelector<HTMLButtonElement>('#cards-row [data-page="next"]')!;
     checkCurrent('seed');
-    while (!nextBtn.hidden && !nextBtn.disabled) {
-      nextBtn.click();
-      await wait();
-      checkCurrent('seed');
+    if (palette.querySelector('.hint, .card .name')) out.push('Plant shows text instead of icons');
+    for (const c of cards.querySelectorAll<HTMLElement>('.card')) {
+      if (c.offsetWidth < 44 || !c.querySelector(':scope > .art') || !c.getAttribute('aria-label')) {
+        out.push(`Missing or small seed icon for ${c.dataset.crop}`);
+      }
     }
-    // Open the hint on seed palette if clamped, verify full text fits without scrolling.
-    const hint = palette.querySelector<HTMLElement>('.hint')!;
-    if (hint.classList.contains('more')) {
-      hint.click();
-      await wait();
-      if (hint.scrollHeight > hint.clientHeight + 1) out.push('seed: opened hint does not fit');
-      hint.click();
-      await wait();
-    }
-    // Clear tool: no cards, full-width readable hint.
-    document.querySelector<HTMLElement>('#toolbar [data-tool="remove"]')!.click();
-    await wait();
-    const clearHint = palette.querySelector<HTMLElement>('.hint')!;
-    if (clearHint.scrollHeight > clearHint.clientHeight + 1) out.push('remove: hint clips');
     return out;
   });
   expect(allProblems).toEqual([]);
+  await expect(page.locator('#cards [data-crop]:visible')).toHaveCount(CROP_ORDER.length);
+  await page.locator('#btn-settings').tap();
+  await page.locator('[data-settings="Guide"]').tap();
+  await expect(page.locator('.crop-guide button:visible')).toHaveCount(CROP_ORDER.length);
+  await page.locator('[data-guide-crop="strawberry"]').tap();
+  await expect(page.locator('.crop-notes')).toContainText('Strawberries');
+  await expect(page.locator('.icon-key')).toContainText('Automation');
+  expect(await page.locator('#sheet-card').evaluate(el => el.scrollHeight <= el.clientHeight + 1)).toBe(true);
 });

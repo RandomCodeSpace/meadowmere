@@ -137,7 +137,7 @@ describe('the guide for trading, land and the merchant', () => {
     // Now it can be filled: the town hall, then Fill on the board.
     const hall = townHall(state)!;
     expect(guideStep(state, none)).toEqual({ kind: 'tile', id: hall.id, text: 'Tap for orders' });
-    expect(guideStep(state, { ...none, sheet: 'orders' })).toEqual({ kind: 'sheet', act: 'fill', text: 'Tap Fill' });
+    expect(guideStep(state, { ...none, sheet: 'orders' })).toEqual({ kind: 'sheet', act: 'fill', text: 'Fill this order' });
     // Any other sheet: nothing to point at in it.
     expect(guideStep(state, { ...none, sheet: 'settings' })).toBeNull();
   });

@@ -60,13 +60,13 @@ test('the seed cards say which crops are in season and which grow slowly', async
   const { seed } = await snapshot(page);
   await jumpTo(page, timeOf(seed, 'autumn', 'cloudy'));
   await tapTool(page, 'seed');
-  await expect(page.locator('.card[data-crop="pumpkin"] .tag')).toHaveText('In season');
-  await expect(page.locator('.card[data-crop="strawberry"] .tag')).toHaveText('Slow now');
+  await expect(page.locator('.card[data-crop="pumpkin"] .tag')).toHaveAttribute('aria-label', 'In season');
+  await expect(page.locator('.card[data-crop="strawberry"] .tag')).toHaveAttribute('aria-label', 'Slow now');
   await expect(page.locator('.card[data-crop="carrot"] .tag')).toHaveCount(0);
   // Spring the next year: the cards change with it.
   await jumpTo(page, timeOf(seed, 'spring', 'clear', 2));
-  await expect(page.locator('.card[data-crop="strawberry"] .tag')).toHaveText('In season');
-  await expect(page.locator('.card[data-crop="pumpkin"] .tag')).toHaveText('Slow now');
+  await expect(page.locator('.card[data-crop="strawberry"] .tag')).toHaveAttribute('aria-label', 'In season');
+  await expect(page.locator('.card[data-crop="pumpkin"] .tag')).toHaveAttribute('aria-label', 'Slow now');
 });
 
 test('every season and snow are drawn with nothing going wrong', async ({ page }) => {
