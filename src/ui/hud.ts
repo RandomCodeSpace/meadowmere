@@ -4,7 +4,7 @@
 import { CHANGELOG, type ChangeEntry } from './changelog';
 import {
   DAY_PHASES, SEASONS, IRRIGATION_GROWTH, SUNNY_HAPPINESS, WEATHER, ERAS, isKind, type Season,
-  BUILDINGS, BUILD_LIMITS, CROPS, CROP_ORDER, GOODS, GOOD_INFO, MAX_LEVEL, MAX_SPEED, MOVE_IN_HAPPINESS, LEAVE_HAPPINESS, NEED_INFO,
+  BASE_KIND, BUILDINGS, BUILD_LIMITS, CROPS, CROP_ORDER, GOODS, GOOD_INFO, MAX_LEVEL, MAX_SPEED, MOVE_IN_HAPPINESS, LEAVE_HAPPINESS, NEED_INFO,
   MATERIALS, NEED_ORDER, NEED_WEIGHTS, REGION_INFO, STAND_INS, type BuildingDef, type BuildingKind, type Category, type CropKind, type GoodKind,
   type NeedKind, type ProduceDef, PLOT_COUNT, FAMILY_COLORS, familyName, familyOf, type Family,
   CART_PRICE, PERKS, PERK_ORDER,
@@ -1014,6 +1014,14 @@ export class Hud {
     this.tabs.innerHTML = withIcons(html);
   }
 
+  /** Upgrade cards use the same picture as their building in Build. */
+  private buildingPicture(kind: BuildingKind): string {
+    const def = BUILDINGS[kind];
+    return def.flat || STAND_INS[kind]
+      ? `<span class="glyph">${def.emoji}</span>`
+      : `<img src="${this.baseUrl}thumbs/${kind}.png" alt="" draggable="false">`;
+  }
+
   private refreshPalette(state: GameState): void {
     const tool = this.tool;
     this.palette.hidden = tool.type === 'none';
@@ -1037,15 +1045,11 @@ export class Hud {
           const matsHtml = mats.length > 0
             ? `<span class="mats">${mats.map((m) => `${GOOD_INFO[m.good].emoji}${m.count}`).join(' ')}</span>`
             : '';
-          // A kind still drawn with a stand-in model has no picture of its own yet.
-          const picture = def.flat || STAND_INS[kind]
-            ? `<span class="glyph">${def.emoji}</span>`
-            : `<img src="${this.baseUrl}thumbs/${kind}.png" alt="" draggable="false">`;
           const family = this.familyCss(familyOf(kind));
           const longName = def.name.length > 14 ? ' long' : '';
           const badge = locked ? `<span class="lock">${lock}</span>` : BUILD_LIMITS[kind] ? '<span class="lock quota"></span>' : '';
           html += `<button class="card${kind === tool.kind ? ' active' : ''}${locked ? ' locked' : ''}${family ? ' family' : ''}${longName}" data-kind="${kind}" data-level="${def.level}" data-cost="${def.cost}"${eraLocked ? ` data-era="${def.era}"` : ''}${family ? ` style="--family:${family}"` : ''}>`
-            + `${picture}<span class="name">${def.name}</span><span class="cost">🪙 ${def.cost}</span>${matsHtml}${badge}</button>`;
+            + `${this.buildingPicture(kind)}<span class="name">${def.name}</span><span class="cost">🪙 ${def.cost}</span>${matsHtml}${badge}</button>`;
         }
       } else if (tool.type === 'seed') {
         this.palette.querySelector('.hint')?.remove();
@@ -2072,7 +2076,9 @@ export class Hud {
   private wantHtml(state: GameState, item: GoodCount): string {
     const have = state.goods[item.good];
     const g = GOOD_INFO[item.good];
-    return `<span class="want${have >= item.count ? ' ok' : ''}" title="${g.name}">${g.emoji} ${item.count} <small>have ${have}</small></span>`;
+    const label = `${g.name} · ${have} in stock, ${item.count} needed`;
+    return `<span class="want${have >= item.count ? ' ok' : ''}" role="img" aria-label="${label}" title="${label}">`
+      + `${g.emoji}<span>${have}<small>/${item.count}</small></span></span>`;
   }
 
   private upgradesHtml(state: GameState): string {
@@ -2090,7 +2096,8 @@ export class Hud {
           const costLabel = `${price} coins` + costs.map(m => `, ${m.count} ${GOOD_INFO[m.good].name}`).join('');
           const label = `${def.name} → ${next.name} · Tile ${b.x}, ${b.y}`;
           html += `<button class="btn plain" data-act="view-upgrade" data-id="${b.id}" title="${label}" aria-label="${label} · ${costLabel}">`
-            + `<span>${def.emoji} ${next.name}</span><small>🪙 ${price} ${goodsLine(costs)}</small><small>🗺️ ${b.x}, ${b.y}</small></button>`;
+            + `${this.buildingPicture(BASE_KIND[b.kind])}<span>${next.name}</span><small>🗺️ ${b.x}, ${b.y}</small>`
+            + `<small class="price">🪙 ${price} ${goodsLine(costs)}</small></button>`;
         }
         html += '</div>';
       }
@@ -2112,8 +2119,8 @@ export class Hud {
       const ready = canFill(state, order);
       return `<div class="order${caravan ? ' caravan' : ''}${ready ? ' ready' : ''}"><div>`
         + (caravan ? '<div class="caravan-head">🐫 Caravan from the next town · leaves in <span data-dyn="caravan-left"></span></div>' : '')
-        + `<div class="wants">${order.items.map((item) => this.wantHtml(state, item)).join('')}</div>`
-        + `<div class="reward">+${number(order.coins)} 🪙 +${order.xp} ⭐</div></div>`
+        + `<div class="wants">${order.items.map((item) => this.wantHtml(state, item)).join('')}</div></div>`
+        + `<div class="reward"><span>🪙 +${number(order.coins)}</span><span>⭐ +${order.xp}</span></div>`
         + (caravan ? '' : `<button class="btn plain shortcut" data-act="discard" data-order="${order.id}" aria-label="Throw away" title="Throw away">${binIcon}</button>`)
         + `<button class="btn plain shortcut" data-act="fill" data-order="${order.id}" aria-label="Fill" title="Fill"${ready ? '' : ' disabled'}>✅</button></div>`;
     };

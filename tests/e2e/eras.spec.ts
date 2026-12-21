@@ -211,6 +211,7 @@ test('only affordable upgrades appear and unmet town hall requirements stay visi
   await page.evaluate(() => { (window as GameWindow).meadowmere!.state.coins++; });
   // The village can change the hall's requirements while a finger is on View.
   const view = sheet.locator('[data-act="view-upgrade"]');
+  await expect(view.locator('img')).toHaveAttribute('src', /thumbs\/barn\.png$/);
   await view.hover();
   await page.mouse.down();
   await page.evaluate(() => {

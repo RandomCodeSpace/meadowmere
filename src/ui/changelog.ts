@@ -17,6 +17,7 @@ export const CHANGELOG: ChangeEntry[] = [
     id: '2026-12-21',
     date: '21 December',
     items: [
+      'New wooden menus and a village crest. Orders show how many you have over how many you need.',
       'Build has six tabs. Tap the info button for details. Town Hall shows only what you still need.',
       'On the Order board, tap the green check to fill an order or the red bin to throw it away.',
       'Pick seeds by their pictures. Settings → Guide explains crops, seasons and the new shortcut icons.',

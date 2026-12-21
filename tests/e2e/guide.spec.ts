@@ -164,6 +164,8 @@ test('the guide points at the checkmark and the bin discards only its own order'
   await page.locator('#quest').tap();
   await expect(page.locator('#sheet-card h2', { hasText: 'Order board' })).toBeVisible();
   await expect.poll(async () => (await pointer(page))?.text).toBe('Fill this order');
+  await expect(page.locator('.order .want').first()).toHaveText('2/2');
+  await expect(page.locator('.order .want').last()).toHaveText('2/4');
   const fill = page.getByRole('button', { name: 'Fill', exact: true });
   await expect(fill.first().locator('.art')).toBeVisible();
   await expect(fill.last()).toBeDisabled();
