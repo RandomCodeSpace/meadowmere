@@ -4,13 +4,20 @@
 
 import { describe, expect, it } from 'vitest';
 import { BUILDINGS, CATEGORIES, MAP_H, MAP_W, type BuildingKind, type Category } from '../src/sim/defs';
-import { isDecoration, kindsIn, tabLock } from '../src/sim/categories';
+import { BUILD_TABS, buildTab, isDecoration, kindsIn, tabLock } from '../src/sim/categories';
 import { newGame, plotOfTile, type GameState } from '../src/sim/state';
 
 const ALL = Object.keys(BUILDINGS) as BuildingKind[];
 const firstLevel = (c: Category): number => Math.min(...kindsIn(c).map((k) => BUILDINGS[k].level));
 
 describe('build menu tabs', () => {
+  it('groups every buildable card exactly once across six tabs', () => {
+    expect(BUILD_TABS.map(t => t.name)).toEqual(['Village', 'Farm', 'Storage', 'Works', 'Routes', 'Decor']);
+    expect(BUILD_TABS.flatMap(t => t.kinds).sort()).toEqual(CATEGORIES.flatMap(c => kindsIn(c.id)).sort());
+    expect(buildTab('animals').id).toBe('farm');
+    expect(buildTab('services').id).toBe('homes');
+  });
+
   it('puts every kind the player can build in exactly one tab, and none of the others', () => {
     const listed = CATEGORIES.flatMap((c) => kindsIn(c.id));
     expect(new Set(listed).size).toBe(listed.length);

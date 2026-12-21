@@ -8,6 +8,7 @@
 
 import { NEWEST_CHANGE } from '../../src/ui/changelog';
 import { expect, test as base, type Locator, type Page } from '@playwright/test';
+import { buildTab } from '../../src/sim/categories';
 import { BUILDINGS, MAP_H, MAP_W, PLOT_SIZE, PLOTS_X, type BuildingKind, type CropKind } from '../../src/sim/defs';
 import { QUESTS } from '../../src/sim/quests';
 import { deserialize } from '../../src/sim/save';
@@ -334,7 +335,7 @@ export async function pickBuilding(page: Page, kind: BuildingKind): Promise<Loca
   const build = page.locator('#toolbar [data-tool="build"]');
   if (!(await build.getAttribute('class'))?.includes('active')) await build.tap();
   await expect(page.locator('#palette')).toBeVisible();
-  const tab = page.locator(`#tabs [data-category="${BUILDINGS[kind].category}"]`);
+  const tab = page.locator(`#tabs [data-category="${buildTab(BUILDINGS[kind].category!).id}"]`);
   await tab.tap();
   await expect(tab).toHaveClass(/active/);
   const card = page.locator(`#cards .card[data-kind="${kind}"]`);

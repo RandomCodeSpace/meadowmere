@@ -6,8 +6,8 @@
 // the fingers all agree, and that turning the phone mid-game keeps the map.
 
 import { expect, type Page } from '@playwright/test';
-import { kindsIn } from '../../src/sim/categories';
-import { BUILDINGS, CATEGORIES, CROP_ORDER, GOODS } from '../../src/sim/defs';
+import { BUILD_TABS, kindsIn } from '../../src/sim/categories';
+import { BUILDINGS, CROP_ORDER, GOODS } from '../../src/sim/defs';
 import { findSpot, openGame, tapMap, test, type GameWindow } from './helpers';
 
 test.use({ serviceWorkers: 'block' });
@@ -119,7 +119,10 @@ test('the tool belt and corner buttons open water, goods, orders and return to t
   await openGame(page);
   const start = await view(page);
   await page.locator('#btn-water').tap();
-  await expect(page.locator('#tabs .active')).toHaveAttribute('data-category', 'water');
+  await expect(page.locator('#tabs .active')).toHaveAttribute('data-category', 'paths');
+  const water = page.locator('#cards .card.active');
+  await expect(water).toBeVisible();
+  expect(kindsIn('water')).toContain(await water.getAttribute('data-kind'));
   await page.locator('#btn-water').tap();
   await expect(page.locator('#palette')).toBeHidden();
   for (const [button, heading] of [['#btn-bag', 'Storehouse'], ['#btn-orders', 'Order board']] as const) {
@@ -453,7 +456,7 @@ test('the tools leave the centre free and share the bottom edge with menus insid
   expect(fresh.length).toBeGreaterThan(8);
 });
 
-test('the build menu shows every description whole: cut at a line with an ellipsis, and in full when tapped', async ({ page }) => {
+test('the info button shows every building description in full over the cards', async ({ page }) => {
   await openGame(page);
   await page.evaluate(() => {
     const s = (window as GameWindow).meadowmere!.state;
@@ -463,18 +466,13 @@ test('the build menu shows every description whole: cut at a line with an ellips
   await page.locator('#toolbar [data-tool="build"]').tap();
   await expect(page.locator('#palette')).toBeVisible();
 
-  // The cottage's on the smallest screens does not fit beside the cards: the
-  // last line it has room for ends in an ellipsis, and a tap shows all of it.
-  const hint = page.locator('#palette .hint');
+  const hint = page.getByRole('button', { name: 'About Cottage' });
+  await expect(hint).toBeVisible();
+  await hint.tap();
+  await expect(hint).toHaveAttribute('aria-expanded', 'true');
   await expect(hint).toContainText(BUILDINGS.cottage.desc.slice(0, 20));
-  const cut = await hint.evaluate((el) => el.classList.contains('more'));
-  if (cut) {
-    await hint.tap();
-    await expect(hint).toHaveClass(/open/);
-    await expect(hint).toBeVisible();
-    await hint.tap();
-    await expect(hint).not.toHaveClass(/open/);
-  }
+  await hint.tap();
+  await expect(hint).toHaveAttribute('aria-expanded', 'false');
 
   // Every building: measured in the stage's own layout, which turns with it.
   const problems = await page.evaluate(async () => {
@@ -489,18 +487,12 @@ test('the build menu shows every description whole: cut at a line with an ellips
         game.setTool({ type: 'build', kind });
         await wait();
         const hint = palette.querySelector<HTMLElement>('.hint')!;
-        const desc = hint.querySelector<HTMLElement>('.desc')!;
-        const padding = parseFloat(getComputedStyle(hint).paddingBottom);
-        // No line, or part of one, below what the hint shows.
-        const end = desc.offsetTop - hint.offsetTop + desc.offsetHeight;
-        if (end > hint.clientHeight - padding + 0.5) out.push(`${kind}: the description runs ${Math.round(end - hint.clientHeight + padding)} px past the bottom`);
-        if (hint.scrollHeight > hint.clientHeight + 1) out.push(`${kind}: the hint is cut off`);
-        if (!hint.classList.contains('more')) continue;
-        // Cut short: a tap shows it all, inside the menu.
+        if (hint.offsetWidth < 44 || hint.offsetHeight < 44) out.push(`${kind}: small info button`);
         hint.click();
         await wait();
         if (!hint.classList.contains('open')) out.push(`${kind}: a tap does not open the description`);
         if (hint.scrollHeight > hint.clientHeight + 1) out.push(`${kind}: the opened description does not fit`);
+        const desc = hint.querySelector<HTMLElement>('.desc')!;
         if (desc.scrollHeight > desc.clientHeight + 1) out.push(`${kind}: the opened description is still cut`);
         if (hint.offsetLeft < 0 || hint.offsetTop < 0 || hint.offsetLeft + hint.offsetWidth > palette.clientWidth + 0.5
           || hint.offsetTop + hint.offsetHeight > palette.clientHeight + 0.5) out.push(`${kind}: the opened description is outside the menu`);
@@ -535,7 +527,7 @@ test('the palette fits all build tabs without scrolling and pages cards with arr
   await expect(page.locator('#palette')).toBeVisible();
 
   // All tabs fit in one row inside #palette with no scrolling or clipped labels.
-  await expect(page.locator('#tabs [data-category]')).toHaveCount(CATEGORIES.length);
+  await expect(page.locator('#tabs [data-category]')).toHaveCount(BUILD_TABS.length);
   await expect(page.locator('#cards [data-kind="cottage"] .quota')).toHaveText('0/23');
   const tabProblems = await page.evaluate(() => {
     const out: string[] = [];
@@ -553,7 +545,8 @@ test('the palette fits all build tabs without scrolling and pages cards with arr
   });
   expect(tabProblems).toEqual([]);
 
-  // Single-page category (Homes: 2 cards): no arrows or page indicator.
+  // Single-page category: no arrows or page indicator.
+  await page.locator('#tabs [data-category="storage"]').tap();
   await expect(page.locator('#cards-row [data-page="prev"]')).toBeHidden();
   await expect(page.locator('#cards-row [data-page="next"]')).toBeHidden();
   await expect(page.locator('#cards-pager')).toBeHidden();

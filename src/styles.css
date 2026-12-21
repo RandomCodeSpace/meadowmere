@@ -1112,20 +1112,13 @@ html.installed body {
   color: var(--ink);
 }
 
-#panel h3.era-next {
-  margin: 8px 0 0;
-  font-size: 14px;
-  font-weight: 900;
-}
-
 .era-needs {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  gap: 4px 6px;
-  margin: 0 0 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
   padding: 0;
+  margin: 4px 0;
   list-style: none;
-  font-size: 12.5px;
   font-weight: 800;
 }
 
@@ -1141,20 +1134,6 @@ html.installed body {
   line-height: 1.25;
 }
 
-.era-needs li.met {
-  background: #e9f8d6;
-}
-
-.era-needs li i {
-  font-style: normal;
-}
-
-.era-needs li span {
-  flex: 1;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
 .era-needs li b {
   color: var(--ink-soft);
   font-weight: 800;
@@ -1162,6 +1141,24 @@ html.installed body {
 }
 
 /* A new era: a banner across the middle of the stage that rises in and fades. */
+.upgrade-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+  margin: 3px 0;
+}
+
+#sheet-card .upgrade-row button {
+  min-height: 54px;
+  padding: 2px 1px;
+  gap: 1px;
+  flex-direction: column;
+  font-size: 12px;
+  line-height: 1.2;
+}
+
+.upgrade-row small { font-size: 11px; color: var(--ink-soft); }
+
 #era-banner {
   position: absolute;
   left: 50%;
@@ -1376,6 +1373,12 @@ html.installed body {
   border-radius: 10px;
   background: #ffe1d6;
   color: #a8322f;
+}
+
+.milestones, .fish-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  column-gap: 12px;
 }
 
 .perk-row.owned > span:first-child {
@@ -1867,19 +1870,21 @@ a.link {
   font-weight: 700;
 }
 
-.fish-row .count {
-  margin-left: 2px;
+.fish-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-top: 2px solid var(--cream-deep);
+  min-height: 43px;
+  font-size: 13px;
+  line-height: 1.15;
+  font-weight: 750;
 }
 
-.fish-row.unknown {
-  opacity: 0.55;
-}
-
-.fish-row .rare {
-  display: inline;
-  color: #b07a00;
-  font-weight: 800;
-}
+.fish-row > .art { width: 32px; height: 32px; }
+.fish-row small { display: block; font-size: 11.5px; font-weight: 500; color: var(--ink-soft); }
+.fish-row.unknown > .art { opacity: .65; }
+#sheet-card[data-kind="merchant"] .row p { margin: 6px 0; }
 
 .btn.small {
   min-height: 34px;
@@ -2168,18 +2173,15 @@ a.link {
   }
 
   /* The build menu: all tabs along the top, the cards in one paged row with
-     arrows when needed, and what the chosen one does beside them. */
+     arrows when needed, and an info button beside them. */
   #palette:not([hidden]) {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 146px;
+    grid-template-columns: minmax(0, 1fr) 50px;
   }
 
   #palette:has([data-crop]) #cards-wrap { grid-column: 1 / -1; }
 
-  #palette:has(#cards > .card:nth-child(2):last-child) {
-    width: 490px;
-    grid-template-columns: 212px minmax(0, 1fr);
-  }
+  #palette:has([data-crop]) { width: 450px; }
 
   #tabs {
     grid-column: 1 / -1;
@@ -2354,73 +2356,46 @@ a.link {
     font-size: 19px;
   }
 
+  /* The page count fits below the info button. Keep the full-height arrows on the cards. */
   #cards-pager {
+    position: absolute;
+    right: 6px;
+    bottom: 4px;
+    width: 44px;
     height: 12px;
-    gap: 5px;
   }
 
-  .pager-dots {
-    gap: 4px;
-  }
+  .pager-dots { display: none; }
+  .pager-count { font-size: 11px; }
+  #cards-wrap.paged + .hint:not(.open) { margin-bottom: 12px; }
 
-  .pager-dot {
-    width: 5px;
-    height: 5px;
-  }
-
-  .pager-dot.active {
-    width: 13px;
-  }
-
-  .pager-count {
-    font-size: 9.5px;
-  }
-
-  /* What the chosen one does, beside the cards and as high as they are (it
-     never makes the sheet taller: size containment). Centred when it fits;
-     when it does not, src/ui/hud.ts cuts the description at the last whole
-     line (--lines) with an ellipsis, and a tap shows it in full. */
-  .hint {
-    display: flex;
-    flex-direction: column;
-    contain: size;
-    overflow: hidden;
-    padding: 5px 9px 5px 3px;
-    font-size: 11px;
+  .hint.more {
+    align-self: center;
+    padding: 0;
+    color: var(--ink);
     line-height: 1.24;
+    font-size: 12px;
     text-align: left;
   }
 
-  .hint > :first-child {
-    margin-top: auto;
+  .hint.more:not(.open) {
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    background: var(--cream-deep);
+    box-shadow: inset 0 -3px #ae712642;
+    text-align: center;
   }
 
-  .hint > :last-child {
-    margin-bottom: auto;
-  }
-
-  .hint b {
-    font-size: 11.5px;
-  }
-
-  .hint.more {
-    cursor: pointer;
-  }
-
-  .hint.more .desc {
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: var(--lines, 2);
-    line-clamp: var(--lines, 2);
-    overflow: hidden;
-  }
+  .hint.more:not(.open) > * { display: none; }
+  .hint.more:not(.open)::before { content: 'i'; font: bold italic 24px Georgia, serif; }
 
   /* Tapped: the whole description, over the menu, until tapped again. */
   .hint.open {
     position: absolute;
     z-index: 3;
     inset: 0;
-    contain: none;
+    align-self: stretch;
     padding: 8px 36px 8px 12px;
     border-radius: 16px;
     background: rgb(255, 246, 226);
@@ -2433,12 +2408,6 @@ a.link {
     font-size: 12.5px;
   }
 
-  .hint.open .desc {
-    display: block;
-    -webkit-line-clamp: none;
-    line-clamp: none;
-  }
-
   .hint.open::after {
     content: '✕';
     position: absolute;
@@ -2449,7 +2418,8 @@ a.link {
     font-weight: 900;
   }
 
-  #panel.site, #panel:has(.keep, .era-now) { width: 610px; }
+  #panel:has(.keep) { width: 480px; }
+  #panel:has(.era-now) { width: 414px; }
   #panel:has(.era-now):not([hidden]) {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
@@ -2457,11 +2427,9 @@ a.link {
   }
   #panel:has(.era-now) h2 { margin-right: 8px; }
   #panel p.era-now { grid-area: 1 / 2; margin: 0 40px 3px 0; }
-  #panel:has(.era-now) > :is(.facts, .actions, .era-next, .era-needs, p:not(.era-now)) { grid-column: 1 / -1; }
-  #panel h3.era-next { margin: 0 0 3px; font-size: 13px; }
-  #panel .era-needs { grid-template-columns: repeat(auto-fit, minmax(136px, 1fr)); }
+  #panel:has(.era-now) > :is(.actions, .era-needs) { grid-column: 1 / -1; }
+  #panel .era-needs { margin-right: 34px; }
   #panel .era-needs li { padding: 3px 5px; gap: 3px; font-size: 11.5px; }
-  #panel .era-needs li span { overflow-wrap: normal; }
 
   #ui:has(#panel:not([hidden])) #quest {
     display: none;
@@ -2480,6 +2448,7 @@ a.link {
 
   #panel h2 + :is(p, .facts) { margin-right: 38px; }
 
+  #panel .bar:has([data-dyn="growth"]) { margin: 0 0 4px; }
   #panel .facts {
     gap: 4px;
     margin-bottom: 4px;
@@ -2732,12 +2701,6 @@ a.link {
 #sheet-card.paged h2 { margin-right: 182px; min-height: 34px; display: flex; gap: 6px; align-items: center; }
 #sheet-card.paged > .sheet-actions:last-child { margin-top: auto; padding-top: 6px; }
 #sheet-card .row { padding: 5px 0; }
-#sheet-card .fish-row > span:first-child > .art {
-  float: left;
-  width: 34px;
-  height: 34px;
-  margin: 0 9px 0 0;
-}
 .page-turn {
   position: absolute;
   right: 56px;
@@ -2809,9 +2772,25 @@ a.link {
   #sheet-card h2 { min-height: 32px; line-height: 1.2; }
   #sheet-card .row small { font-size: 11.5px; }
   #sheet-card .row .btn { min-height: 36px; }
-  #sheet-card .order { padding: 6px 9px; gap: 5px; }
-  #sheet-card .want { font-size: 13px; }
+  #sheet-card .order { padding: 3px 8px; gap: 5px; }
+  #sheet-card .want { font-size: 13px; padding: 2px 5px; }
   #sheet-card .sheet-actions { margin-top: 4px; }
+  #sheet-card .order.empty { padding: 12px; }
+
+  /* Share the header with the shortcuts when the page arrows don't need it. */
+  #sheet-card:is([data-kind="orders"], [data-kind="upgrades"], [data-kind="merchant"]):not(.paged) > h2 {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    min-height: 44px;
+  }
+  #sheet-card:is([data-kind="orders"], [data-kind="upgrades"], [data-kind="merchant"]):not(.paged) > .sheet-actions {
+    position: absolute;
+    top: 5px;
+    right: 60px;
+    margin: 0;
+  }
+  #sheet-card[data-kind="upgrades"] h3 { font-size: 13px; margin: 4px 0; }
 }
 
 /* One cubby for each good. Selecting a cubby never sells its contents. */
@@ -2903,8 +2882,12 @@ a.link {
   #sheet-card .row { padding: 3px 0; }
   #sheet-card .row small { line-height: 1.15; }
   #sheet-card .play-options .row { min-height: 40px; }
+  #sheet-card .order { padding: 1px 6px; margin: 2px 0; }
+  .order .reward { font-size: 13px; margin: 1px 0 0; }
+  .fish-row { min-height: 36px; }
+  .fish-row > .art { width: 25px; height: 25px; }
+  .fish-row small { font-size: 11px; }
   .sale { min-height: 39px; }
-  #panel h3.era-next { margin: 3px 0; }
   #panel .actions .btn { padding-inline: 8px; min-height: 36px; }
 }
 

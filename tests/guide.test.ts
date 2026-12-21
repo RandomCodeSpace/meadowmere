@@ -38,7 +38,7 @@ describe('first-time guide', () => {
     const home = place(state, 'cottage', 5, 0);
     expect(state.quest).toBe(1);
     // The well is in Homes, beside the cottage: from another tab, back to Homes; from the cottage, its card.
-    expect(guideStep(state, building('road'))).toMatchObject({ kind: 'tab', category: 'homes', text: 'Open Homes' });
+    expect(guideStep(state, building('road'))).toMatchObject({ kind: 'tab', category: 'homes', text: 'Open Village' });
     expect(guideStep(state, building('cottage'))).toMatchObject({ kind: 'card', building: 'well' });
     const step = guideStep(state, building('well'));
     expect(step).toMatchObject({ kind: 'place', building: 'well' });

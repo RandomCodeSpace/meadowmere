@@ -21,6 +21,28 @@ export function kindsIn(category: Category): readonly BuildingKind[] {
   return BY_CATEGORY.get(category) ?? [];
 }
 
+// Group related families in Build without changing roof colours or building rules.
+function buildGroup(id: Category, name: string, also?: Category) {
+  const families = also ? [id, also] : [id];
+  const kinds = families.flatMap(kindsIn).sort((a, b) => BUILDINGS[a].level - BUILDINGS[b].level);
+  const primary = CATEGORIES.find(c => c.id === id)!;
+  const what = families.map(f => CATEGORIES.find(c => c.id === f)!.what).join(', ');
+  return { id, name, emoji: primary.emoji, what, families, kinds };
+}
+
+export const BUILD_TABS = [
+  buildGroup('homes', 'Village', 'services'),
+  buildGroup('farm', 'Farm', 'animals'),
+  buildGroup('storage', 'Storage'),
+  buildGroup('crafts', 'Works', 'wilds'),
+  buildGroup('paths', 'Routes', 'water'),
+  buildGroup('decor', 'Decor'),
+];
+
+export function buildTab(category: Category) {
+  return BUILD_TABS.find(tab => tab.families.includes(category))!;
+}
+
 /** Whether the village can build `kind` now as far as level and era go (land in its region aside). */
 export function kindOpen(state: GameState, kind: BuildingKind): boolean {
   const def = BUILDINGS[kind];
@@ -38,8 +60,8 @@ export type TabLock =
  * opens it. A tab whose open cards all stand only in outer regions where the
  * player owns no land waits for land there.
  */
-export function tabLock(state: GameState, category: Category): TabLock | null {
-  const kinds = kindsIn(category);
+export function tabLock(state: GameState, category: Category | readonly BuildingKind[]): TabLock | null {
+  const kinds = typeof category === 'string' ? kindsIn(category) : category;
   const open = kinds.filter((kind) => kindOpen(state, kind));
   if (open.length > 0) {
     const regions = regionsOwned(state);

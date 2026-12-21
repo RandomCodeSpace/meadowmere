@@ -207,7 +207,7 @@ test('pointing at a tab of the build menu, the hand and its label stay off the g
 
   // The cottage goal with the farm open: back to the leftmost tab, under the goal.
   await page.locator('#tabs [data-category="farm"]').tap();
-  await expect.poll(async () => (await pointer(page))?.text).toBe('Open Homes');
+  await expect.poll(async () => (await pointer(page))?.text).toBe('Open Village');
   expect(await clear('homes')).toEqual([]);
 
   // The field goal with the homes open: the next tab along.
@@ -294,12 +294,10 @@ for (const installed of [false, true]) {
 
     // A tab of the build menu, then a card in it.
     await page.locator('#toolbar [data-tool="build"]').tap();
-    await ringFits('Open Animals', '#tabs [data-category="animals"]');
-    await page.locator('#tabs [data-category="animals"]').tap();
-    // Animals opens on the coop, its first card: pick another, so the guide points back at the coop.
-    await page.locator('#cards [data-kind="haystack"]').tap();
+    await ringFits('Open Farm', '#tabs [data-category="farm"]');
+    await page.locator('#tabs [data-category="farm"]').tap();
     await ringFits(`Pick the ${BUILDINGS.coop.name}`, '#cards [data-kind="coop"]');
-    // Even if the player pages away to another page of Animals, the guide flips back to keep its target visible.
+    // Even if the player pages away to another page of Farm, the guide flips back to keep its target visible.
     const nextPage = page.locator('#cards-row [data-page="next"]');
     if (await nextPage.isVisible() && await nextPage.isEnabled()) {
       await nextPage.tap();
