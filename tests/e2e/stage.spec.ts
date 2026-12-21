@@ -474,22 +474,19 @@ test('the info button shows every building description in full over the cards', 
   await hint.tap();
   await expect(hint).toHaveAttribute('aria-expanded', 'false');
 
-  // Every building: measured in the stage's own layout, which turns with it.
-  const problems = await page.evaluate(async () => {
+  // Tool selection and hint clicks update the DOM synchronously. Reading the
+  // dimensions forces layout without waiting for a WebGL frame per action.
+  const problems = await page.evaluate(() => {
     const game = (window as GameWindow).meadowmere! as unknown as { setTool(tool: { type: 'build'; kind: string }): void };
-    const wait = (): Promise<void> => new Promise((done) => requestAnimationFrame(() => setTimeout(done, 20)));
     const out: string[] = [];
     const palette = document.getElementById('palette')!;
     for (const tab of [...document.querySelectorAll<HTMLElement>('#tabs [data-category]')].map((t) => t.dataset.category!)) {
       document.querySelector<HTMLElement>(`#tabs [data-category="${tab}"]`)!.click();
-      await wait();
       for (const kind of [...document.querySelectorAll<HTMLElement>('#cards .card')].map((c) => c.dataset.kind!)) {
         game.setTool({ type: 'build', kind });
-        await wait();
         const hint = palette.querySelector<HTMLElement>('.hint')!;
         if (hint.offsetWidth < 44 || hint.offsetHeight < 44) out.push(`${kind}: small info button`);
         hint.click();
-        await wait();
         if (!hint.classList.contains('open')) out.push(`${kind}: a tap does not open the description`);
         if (hint.scrollHeight > hint.clientHeight + 1) out.push(`${kind}: the opened description does not fit`);
         const desc = hint.querySelector<HTMLElement>('.desc')!;
@@ -497,7 +494,6 @@ test('the info button shows every building description in full over the cards', 
         if (hint.offsetLeft < 0 || hint.offsetTop < 0 || hint.offsetLeft + hint.offsetWidth > palette.clientWidth + 0.5
           || hint.offsetTop + hint.offsetHeight > palette.clientHeight + 0.5) out.push(`${kind}: the opened description is outside the menu`);
         hint.click();
-        await wait();
       }
     }
     return out;
