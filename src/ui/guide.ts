@@ -8,10 +8,11 @@
 // on screen.
 
 import {
-  BUILDINGS, CATEGORIES, CROPS, ERAS, GOOD_INFO, LANTERN_LEVEL, MAP_H, MAP_W, MOVE_IN_HAPPINESS, PERKS, PLOT_COUNT, REGION_INFO,
+  BUILDINGS, CROPS, ERAS, GOOD_INFO, LANTERN_LEVEL, MAP_H, MAP_W, MOVE_IN_HAPPINESS, PERKS, PLOT_COUNT, REGION_INFO,
   SEASONS, type BuildingKind, type CropKind, type GoodKind, type PerkKind, type Region,
 } from '../sim/defs';
 import { eraNeeds } from '../sim/eras';
+import { buildTab } from '../sim/categories';
 import { QUESTS, currentQuest, isEraGoal, regionsOwned } from '../sim/quests';
 import { cropSeason, cropsIn, listWords } from '../sim/seasons';
 import {
@@ -28,7 +29,7 @@ import { stage, type StageRect } from './stage';
 
 export type GuideStep =
   /** A toolbar button. Seeds, when the goal wants a particular crop, open on it. */
-  | { kind: 'tool'; tool: 'build' | 'seed' | 'remove'; text: string; crop?: CropKind }
+  | { kind: 'tool'; tool: 'build' | 'seed'; text: string; crop?: CropKind }
   | { kind: 'tab'; category: string; text: string }
   | { kind: 'card'; building: BuildingKind; text: string }
   /** A seed card in the open seed menu. */
@@ -163,8 +164,8 @@ function buildFlow(state: GameState, ctx: GuideContext, kind: BuildingKind): Gui
   if (state.sites.some((b) => b.construction?.kind === kind)) return null;
   const tool = ctx.tool;
   if (tool.type !== 'build') return ctx.selected ? null : { kind: 'tool', tool: 'build', text: 'Tap Build' };
-  if (BUILDINGS[tool.kind].category !== def.category) {
-    const tab = CATEGORIES.find((c) => c.id === def.category)!;
+  const tab = buildTab(def.category);
+  if (!tab.kinds.includes(tool.kind)) {
     return { kind: 'tab', category: tab.id, text: `Open ${tab.name}` };
   }
   if (tool.kind !== kind) return { kind: 'card', building: kind, text: `Pick the ${def.name}` };
@@ -273,7 +274,7 @@ function ordersFlow(state: GameState, ctx: GuideContext): GuideStep | null {
   const h = hall(state);
   if (!h) return null;
   const fillable = anyOrderFillable(state);
-  if (ctx.sheet === 'orders') return fillable ? { kind: 'sheet', act: 'fill', text: 'Tap Fill' } : null;
+  if (ctx.sheet === 'orders') return fillable ? { kind: 'sheet', act: 'fill', text: 'Fill this order' } : null;
   if (ctx.sheet) return null;
   if (fillable) {
     if (ctx.tool.type !== 'none') return doneStep(ctx.tool);
@@ -915,7 +916,7 @@ export class Guide {
     // The numbers are labelled underneath while the player is new.
     if (this.topBar && newbie) this.topBar.bottom += 16;
     this.progress = box(document.getElementById('progress'));
-    // The toolbar and the menus open above it, all along the bottom.
+    // On phones, the menus and tools share the bottom edge.
     this.menus.length = 0;
     let bottom = stage.height;
     for (const el of [this.panelEl, this.paletteEl, this.toolbarEl, document.getElementById('btn-settings')]) {

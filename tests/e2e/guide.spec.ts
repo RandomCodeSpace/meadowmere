@@ -147,7 +147,7 @@ test('the guide leads to wild land for sale and to its Buy button', async ({ pag
   expect((await snapshot(page)).coins).toBeLessThan(before.coins);
 });
 
-test('the guide opens the order board and points at Fill inside it', async ({ page }) => {
+test('the guide points at the checkmark and the bin discards only its own order', async ({ page }) => {
   await openGame(page);
   await page.evaluate((goal) => {
     const s = (window as GameWindow).meadowmere!.state;
@@ -158,16 +158,28 @@ test('the guide opens the order board and points at Fill inside it', async ({ pa
       slot.readyAt = 1e9;
     }
     s.orders[0] = { order: { id: s.nextOrderId++, items: [{ good: 'wheat', count: 2 }], coins: 30, xp: 3 }, readyAt: 0 };
+    s.orders[1] = { order: { id: s.nextOrderId++, items: [{ good: 'wheat', count: 4 }], coins: 60, xp: 6 }, readyAt: 0 };
     s.goods.wheat = 2;
   }, QUESTS.findIndex((q) => q.id === 'order1'));
   await page.locator('#quest').tap();
   await expect(page.locator('#sheet-card h2', { hasText: 'Order board' })).toBeVisible();
-  await expect.poll(async () => (await pointer(page))?.text).toBe('Tap Fill');
+  await expect.poll(async () => (await pointer(page))?.text).toBe('Fill this order');
+  const fill = page.getByRole('button', { name: 'Fill', exact: true });
+  await expect(fill.first().locator('.art')).toBeVisible();
+  await expect(fill.last()).toBeDisabled();
+  await expect(fill.first()).toHaveText('');
   // The board ignores taps for a moment after it opens.
   await page.waitForTimeout(500);
   const at = (await pointer(page))!;
   await page.touchscreen.tap(at.x, at.y);
   await expect.poll(async () => (await snapshot(page)).stats.filled).toBe(1);
+  const discard = page.getByRole('button', { name: 'Throw away' });
+  await expect(discard.locator('svg')).toBeVisible();
+  await expect(discard).toHaveText('');
+  await page.waitForTimeout(500);
+  await discard.tap();
+  await expect(discard).toHaveCount(0);
+  expect((await snapshot(page)).stats.filled).toBe(1);
 });
 
 test('pointing at a tab of the build menu, the hand and its label stay off the goal', async ({ page }) => {
@@ -195,7 +207,7 @@ test('pointing at a tab of the build menu, the hand and its label stay off the g
 
   // The cottage goal with the farm open: back to the leftmost tab, under the goal.
   await page.locator('#tabs [data-category="farm"]').tap();
-  await expect.poll(async () => (await pointer(page))?.text).toBe('Open Homes');
+  await expect.poll(async () => (await pointer(page))?.text).toBe('Open Village');
   expect(await clear('homes')).toEqual([]);
 
   // The field goal with the homes open: the next tab along.
@@ -282,12 +294,10 @@ for (const installed of [false, true]) {
 
     // A tab of the build menu, then a card in it.
     await page.locator('#toolbar [data-tool="build"]').tap();
-    await ringFits('Open Animals', '#tabs [data-category="animals"]');
-    await page.locator('#tabs [data-category="animals"]').tap();
-    // Animals opens on the coop, its first card: pick another, so the guide points back at the coop.
-    await page.locator('#cards [data-kind="haystack"]').tap();
+    await ringFits('Open Farm', '#tabs [data-category="farm"]');
+    await page.locator('#tabs [data-category="farm"]').tap();
     await ringFits(`Pick the ${BUILDINGS.coop.name}`, '#cards [data-kind="coop"]');
-    // Even if the player pages away to another page of Animals, the guide flips back to keep its target visible.
+    // Even if the player pages away to another page of Farm, the guide flips back to keep its target visible.
     const nextPage = page.locator('#cards-row [data-page="next"]');
     if (await nextPage.isVisible() && await nextPage.isEnabled()) {
       await nextPage.tap();
@@ -324,6 +334,6 @@ for (const installed of [false, true]) {
     }, QUESTS.findIndex((q) => q.id === 'order1'));
     await page.locator('#quest').tap();
     await expect(page.locator('#sheet-card h2', { hasText: 'Order board' })).toBeVisible();
-    await ringFits('Tap Fill', '#sheet-card [data-act="fill"]:not([disabled])');
+    await ringFits('Fill this order', '#sheet-card [data-act="fill"]:not([disabled])');
   });
 }

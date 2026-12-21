@@ -17,6 +17,11 @@ export const CHANGELOG: ChangeEntry[] = [
     id: '2026-12-21',
     date: '21 December',
     items: [
+      'Build has six tabs. Tap the info button for details. Town Hall shows only what you still need.',
+      'On the Order board, tap the green check to fill an order or the red bin to throw it away.',
+      'Pick seeds by their pictures. Settings → Guide explains crops, seasons and the new shortcut icons.',
+      'Tap a tree, rock, path, decoration or building, then choose Clear from its menu.',
+      'Phone tools sit at the edges. Menus open beside them, and from level 3 the target shows your goal when tapped.',
       'The game checks for updates when you return or reconnect.',
       'Lighter labels and smaller phone menus leave more of your village in view.',
       'Grow one barn through five stages. Improve your woodcutter, Stone Yard, Sawmill and Joinery in place. Existing buildings stay put.',

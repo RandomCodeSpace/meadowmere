@@ -1,19 +1,19 @@
-// On a computer, a right click on the map (or Escape) puts Build, Plant or
-// Clear away, and with no tool out closes what is open.
+// On a computer, a right click on the map (or Escape) puts Build or Plant
+// away, and with no tool out closes what is open.
 
 import { expect } from '@playwright/test';
 import { expectMapAt, openGame, test } from './helpers';
 
 test.use({ serviceWorkers: 'block' });
 
-test('a right click or Escape puts the Build, Plant or Clear tool away', async ({ page }) => {
+test('a right click or Escape puts the Build or Plant tool away', async ({ page }) => {
   await openGame(page);
   const box = (await page.locator('#game').boundingBox())!;
   // A spot in the middle of the map, clear of the interface.
   const mid = { x: box.x + box.width / 2, y: box.y + box.height * 0.4 };
   await expectMapAt(page, mid);
 
-  for (const tool of ['build', 'seed', 'remove'] as const) {
+  for (const tool of ['build', 'seed'] as const) {
     const button = page.locator(`#toolbar [data-tool="${tool}"]`);
     await button.click();
     await expect(button).toHaveClass(/active/);

@@ -68,6 +68,10 @@ test('tapping villagers, animals, trees, crops, decor and ponds opens anchored b
   await expect(bubble).toContainText(CROPS.wheat.name);
   await expect(bubble).toContainText('left');
   await expect(page.locator('#panel')).toBeHidden();
+  await bubble.locator('[data-bubble="clear"]').tap();
+  await expect(page.locator('#panel [data-act="remove-confirm"]')).toBeVisible();
+  expect(at(await snapshot(page), fieldSpot.x, fieldSpot.y)?.crop).toBe('wheat');
+  await page.locator('#panel .close').tap();
 
   // ---- Place a bench (decor) and tap it -> beauty and happiness bubble ----
   const benchSpot = await findSpot(page, 1, 1);
@@ -81,8 +85,17 @@ test('tapping villagers, animals, trees, crops, decor and ponds opens anchored b
   await expect(bubble).toHaveAttribute('data-kind', 'decor');
   await expect(bubble).toContainText('Beauty');
   await expect(bubble).toContainText('happiness');
-  await bubble.locator('[data-bubble="close"]').tap();
+  await bubble.locator('[data-bubble="clear"]').tap();
   await expect(bubble).toBeHidden();
+  await expect.poll(async () => at(await snapshot(page), benchSpot.x, benchSpot.y)).toBeUndefined();
+
+  await pickBuilding(page, 'road');
+  await tapMap(page, benchSpot.centres[0]!);
+  await putToolAway(page);
+  await tapMap(page, benchSpot.centres[0]!);
+  await expect(bubble).toContainText('paths');
+  await bubble.locator('[data-bubble="clear"]').tap();
+  await expect.poll(async () => at(await snapshot(page), benchSpot.x, benchSpot.y)).toBeUndefined();
 
   // ---- Build a coop and tap an animal inside while not ready -> animal bubble ----
   const coopSpot = await findSpot(page, BUILDINGS.coop.w, BUILDINGS.coop.h);
@@ -210,4 +223,20 @@ test('tapping villagers, animals, trees, crops, decor and ponds opens anchored b
   await expect(bubble).toBeVisible();
   await expect(bubble).toHaveAttribute('data-kind', 'pond');
   await expect(bubble).toContainText('Pond');
+});
+
+test('planting from the field opens the matching seed row in place of the panel', async ({ page }) => {
+  await openGame(page);
+  await setState(page, { level: 5, xp: xpForLevel(5), coins: 5000 });
+  const field = await findSpot(page, BUILDINGS.field.w, BUILDINGS.field.h);
+  await pickBuilding(page, 'field');
+  await tapMap(page, field.centres[0]!);
+  await putToolAway(page);
+  await tapMap(page, field.centres[0]!);
+  const seed = page.locator('#panel [data-act="plant"][data-crop="strawberry"]');
+  await expect(seed.locator(':scope > .art')).toBeVisible();
+  await seed.tap();
+  await expect(page.locator('#panel')).toBeHidden();
+  await expect(page.locator('#cards .active[data-crop="strawberry"]')).toBeVisible();
+  expect(at(await snapshot(page), field.x, field.y)?.crop).toBe('strawberry');
 });

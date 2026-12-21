@@ -196,7 +196,7 @@ export function borderModelKeys(): string[] {
 
 /**
  * The pictures the menus show (see src/ui/hud.ts): a card for every kind the
- * player can build, drawn as a model, and the ripe crop on every seed card.
+ * player can build, drawn as a model. Seed cards use the harvest icons.
  * The upgrade shortcut also shows the town hall.
  */
 export function thumbnailKeys(): string[] {
@@ -204,7 +204,6 @@ export function thumbnailKeys(): string[] {
   for (const kind of Object.keys(BUILDINGS) as BuildingKind[]) {
     if (BUILDINGS[kind].category !== null && !BUILDINGS[kind].flat && !STAND_INS[kind]) keys.push(kind);
   }
-  for (const crop of CROP_ORDER) keys.push(`${crop}_ripe`);
   return keys;
 }
 
