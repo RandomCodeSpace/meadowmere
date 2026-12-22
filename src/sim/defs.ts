@@ -724,7 +724,7 @@ const BUILDING_ROWS: Record<FirstKind, BuildingRow> = {
   },
   // Presents (see REQUEST_GIFTS). A villager puts one beside their home.
   sunflowers: {
-    name: 'Sunflowers', emoji: '🌻', w: 1, h: 1, cost: 0, level: 1, gift: true,
+    name: 'Sunflowers', emoji: '🌷', w: 1, h: 1, cost: 0, level: 1, gift: true,
     category: null, xp: 0, beauty: 3, beautyRadius: 4,
     desc: 'Grown by a thankful villager. Nobody sells these.',
   },

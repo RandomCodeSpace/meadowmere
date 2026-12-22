@@ -42,7 +42,7 @@ Flags:
 
 ## The ages
 
-`tools/balance/ages.ts` keeps one row for each age (`strategies[*].ages`): how long it lasted, coins and taps a minute, the longest time between two taps, wishes an hour and their share of the coins, the coins left at the end and what the next hall waited for. The table "Ages" of the report is what the prices are tuned with: `IMPROVE_COINS`, `IMPROVE_MATERIAL` and the row of the town hall in `defs.ts`. The goal, for the attentive player over nine villages (`--seeds 101,202,303,404,505,606,707,808,909 --hours 26 --styles attentive`): Village 40 minutes, Town 2.5 hours, Steam Town 5.5, Electric City 10, Green City 16, Sky City 24.
+`tools/balance/ages.ts` keeps one row for each age (`runs[*].ages`): how long it lasted, coins and taps a minute, the longest time between two taps, wishes an hour and their share of the coins, the coins left at the end and what the next hall waited for. The table "Ages" of the report is what the prices are tuned with: `IMPROVE_COINS`, `IMPROVE_MATERIAL` and the row of the town hall in `defs.ts`. The goal, for the attentive player over nine villages (`--seeds 101,202,303,404,505,606,707,808,909 --hours 26 --styles attentive`): Village 40 minutes, Town 2.5 hours, Steam Town 5.5, Electric City 10, Green City 16, Sky City 24.
 
 ## Adding a strategy
 

@@ -768,6 +768,19 @@
 
 /* ---- The whole world, with pins on it (src/ui/map.ts) ------------------------------------- */
 
+/* Messages stand along the bottom there, in a place the pins keep clear of. */
+#ui.map-open #toasts {
+  top: auto;
+  bottom: calc(var(--safe-bottom) + 8 * var(--u));
+  right: calc(var(--menu-right) + 70 * var(--u));
+  left: calc(var(--menu-left) + 200 * var(--u));
+  align-items: center;
+  justify-content: flex-end;
+  max-width: none;
+  min-height: calc(28 * var(--u));
+}
+#ui.map-open .toast { text-align: center; }
+
 #ui.map-open :is(#places, #toolbar, #quest, #stat-pop, #stat-happy, #btn-settings, #perf) { display: none !important; }
 #map { position: absolute; inset: 0; pointer-events: none !important; }
 #map [hidden] { display: none; }
