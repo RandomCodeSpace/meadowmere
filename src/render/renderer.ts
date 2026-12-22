@@ -190,6 +190,10 @@ const GLOWS: Readonly<Record<string, readonly (readonly [number, number, number,
   lantern_post: [[0, 0.6, 0, 1.2]],
   lantern_string: [[-0.308, 0.8, 0, 0.7], [0, 0.74, 0, 0.7], [0.308, 0.8, 0, 0.7]],
 };
+/** The quickest the weather may change on screen (share of its range a second) and the wind come round (radians a second). */
+const WEATHER_PACE = 0.7;
+const WIND_TURN_PACE = 0.025;
+const towards = (from: number, to: number, step: number): number => (Math.abs(to - from) <= step ? to : from + Math.sign(to - from) * step);
 /** Wind strength (0 to 1) as tiles per second, for what it carries. */
 const WIND_SPEED = 2.2;
 /** Ambient bits (leaves, splashes, dust) only while fewer specks than this are alive, so bursts always have room. */
@@ -1690,6 +1694,7 @@ export class GameRenderer {
       this.wild.sync(state.owned, this.clock, false);
       this.landStatsDirty = true;
       this.atmosphere.reset();
+      this.skyFirst = true;
       this.boaters.reset();
       this.waterLights.reset();
       this.lastState = state;
@@ -3463,6 +3468,31 @@ export class GameRenderer {
 
   private spot = { x: 0, z: 0 };
 
+  /** The weather as last shown (see `ease`): rain, snow, cloud, storm, mist, wind, the wind's direction, fog. */
+  private shownSky = new Float64Array(8);
+  private skyFirst = true;
+
+  /**
+   * Holds what the picture shows of the weather to a pace the eye can follow, however fast the village's clock runs
+   * (Settings go up to 60x): a change of weather takes a second or more, and the wind comes round slowly, or every gust
+   * and swaying tree would race with it. At the usual speed the weather changes far slower than this. Changes `sky` in
+   * place and returns the fog. Snaps for a village just loaded and for a still picture (`dt` 0).
+   */
+  private ease(sky: Sky, fog: number, dt: number): number {
+    const s = this.shownSky;
+    const step = this.skyFirst || dt === 0 ? Infinity : dt * WEATHER_PACE;
+    const turn = this.skyFirst || dt === 0 ? Infinity : dt * WIND_TURN_PACE;
+    this.skyFirst = false;
+    sky.rain = s[0] = towards(s[0]!, sky.rain, step);
+    sky.snow = s[1] = towards(s[1]!, sky.snow, step);
+    sky.cloud = s[2] = towards(s[2]!, sky.cloud, step);
+    sky.storm = s[3] = towards(s[3]!, sky.storm, step);
+    sky.mist = s[4] = towards(s[4]!, sky.mist, step);
+    sky.wind = s[5] = towards(s[5]!, sky.wind, step * 0.5);
+    sky.windAngle = s[6] = towards(s[6]!, sky.windAngle, turn);
+    return (s[7] = towards(s[7]!, fog, step));
+  }
+
   /**
    * The weather on screen: the light and the sky, rain, rings on the ponds,
    * leaves and petals blown off the trees, raindrops splashing, dust off the
@@ -3471,8 +3501,9 @@ export class GameRenderer {
   private updateWeather(state: GameState, time: number, dt: number): void {
     const sky = skyAt(state, this.sky);
     const atmo = this.atmosphere;
-    const fog = this.effects ? seaFog(state) : 0;
+    const fog = this.ease(sky, this.effects ? seaFog(state) : 0, dt);
     atmo.span = this.view.span;
+    atmo.pace = state.speed;
     atmo.update(sky, dt, fog);
     const far = Math.min(1, Math.max(0, (this.view.span - 15) / 24));
     this.fogBanks.update(this.view.x, this.view.z, (this.halfW + Math.sqrt(3) * this.halfH) / Math.SQRT2);

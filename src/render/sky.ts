@@ -74,6 +74,8 @@ const OVERCAST_SKY = new THREE.Color(0xb4bcc6);
 const OVERCAST_GROUND = new THREE.Color(0x6f7068);
 const STORM_TINT = new THREE.Color(0x8d97ab);
 const WHITE = new THREE.Color(1, 1, 1);
+/** The least time between two flashes of lightning (seconds): more than two a second is unpleasant, and unsafe for some people. */
+const FLASH_GAP = 0.6;
 /** Lightning, cold and bright. */
 const FLASH = new THREE.Color(0xdde6ff);
 /** Lit windows and lanterns. */
@@ -416,6 +418,11 @@ export class Atmosphere {
   night = 0;
   /** How far the evening's rose and gold lies over everything, from 0 to 1 (a little of it at dawn). */
   dusk = 0;
+  /**
+   * How fast the village's clock runs (1 to 60): snow settles and the ground gets wet and dries that much sooner, or a
+   * short shower would leave no trace; up to a pace that still looks like weather.
+   */
+  pace = 1;
   /** The zoom of the view (tiles across the short side of the screen). Set before `update`. */
   span = 16;
   /** How far the lamps and windows are lit, from 0 to 1. */
@@ -529,7 +536,7 @@ export class Atmosphere {
         this.flash = 0.75 + Math.random() * 0.25;
         if (this.flashes > 0) {
           this.flashes--;
-          this.nextFlash = 0.12 + Math.random() * 0.1;
+          this.nextFlash = FLASH_GAP + Math.random() * 0.3;
         } else {
           this.flashes = Math.random() < 0.45 ? 1 : 0;
           this.nextFlash = 5 + Math.random() * 11;
@@ -576,7 +583,8 @@ export class Atmosphere {
     this.unlit.copy(this.skyColor).lerp(WHITE, 0.55).multiplyScalar(0.25 + 0.75 * level);
 
     // ---- Wet ground, lamps
-    const rate = sky.rain > 0.05 ? dt / 25 : -dt / 120;
+    const ground = dt * Math.min(10, Math.max(1, this.pace));
+    const rate = sky.rain > 0.05 ? ground / 25 : -ground / 120;
     this.wet = this.first ? (sky.rain > 0.05 ? 1 : 0) : clamp01(this.wet + rate);
     this.lights = this.first ? lightsTarget : this.lights + (lightsTarget - this.lights) * Math.min(1, dt * 0.8);
     this.uniforms.uWet.value = this.wet * 0.9;
@@ -605,7 +613,7 @@ export class Atmosphere {
     this.spring = s === 0 ? 1 - turn : s === 3 ? turn : 0;
     this.winter = s === 3 ? 1 - turn : s === 2 ? turn : 0;
     // Snow settles over a minute or so of snowfall and melts over a few minutes.
-    const settle = sky.snow > 0.05 ? dt / 50 : -dt / 200;
+    const settle = sky.snow > 0.05 ? ground / 50 : -ground / 200;
     this.snowCover = this.first ? (sky.snow > 0.05 ? 1 : 0) : clamp01(this.snowCover + settle);
     const line = SNOW_LINE[s]! + (SNOW_LINE[next]! - SNOW_LINE[s]!) * turn;
     // Fresh snow whitens the mountains from the top down before much lies in the valley.

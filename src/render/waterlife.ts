@@ -6,7 +6,7 @@
 // written straight into its buffers each frame without making anything.
 
 import * as THREE from 'three';
-import { BUILDINGS, FISH, MAP_W, type FishKind } from '../sim/defs';
+import { BUILDINGS, FISH, FISH_STAY, MAP_W, type FishKind } from '../sim/defs';
 import { centreOf, hash2, inBounds, tileIndex, type Building, type GameState } from '../sim/state';
 import { activeFish, type Fish } from '../sim/water';
 import { placeWalker, type Gait, type Yard } from './animals';
@@ -86,6 +86,8 @@ export function waterPatches(state: GameState, wet: Uint8Array, from: readonly B
 // ---- Fish --------------------------------------------------------------------------
 
 const MAX_FISH = 64;
+/** The shortest time (real seconds) a fish must show for to be drawn at all. */
+const SHORTEST_STAY = 2;
 
 // Head taper and tail spread shape the silhouette. Bands range from dark (-1) to white (+1).
 const FISH_LOOK: Record<FishKind, { color: THREE.Color; width: number; length: number; tail: number; head: number; bands: number }> = {
@@ -151,7 +153,10 @@ export class FishShadows {
 
   /** Places every fish showing at game time `state.time`, swimming by the render clock `time`. */
   update(state: GameState, time: number, on: boolean): number {
-    const n = on ? Math.min(MAX_FISH, activeFish(state, this.fish)) : 0;
+    // With the village's clock running fast fish come and go many times a second: then they rise and sink in real time
+    // still, and beyond that stay down.
+    const speed = Math.max(1, state.speed);
+    const n = on && FISH_STAY / speed > SHORTEST_STAY ? Math.min(MAX_FISH, activeFish(state, this.fish)) : 0;
     const out = this.mesh.instanceMatrix.array as Float32Array;
     for (let i = 0; i < n; i++) {
       const f = this.fish[i]!;
@@ -166,8 +171,8 @@ export class FishShadows {
       // Heading along the circle; the body points along +z of the model.
       const heading = Math.atan2(-Math.sin(a) * turn, Math.cos(a) * turn);
       // Rises and sinks away; a little wriggle as it swims.
-      const fade = smooth(f.age / 1.6) * smooth(f.left / 1.6);
-      const size = 0.25 + 0.75 * fade;
+      const fade = smooth(f.age / (1.6 * speed)) * smooth(f.left / (1.6 * speed));
+      const size = (0.25 + 0.75 * fade) * smooth(Math.min(f.age, f.left) / (0.3 * speed));
       const beat = Math.sin(time * 7 + f.place);
       this.fins.setXYZW(i, beat, look.tail, look.head, look.bands);
       const yaw = heading + beat * 0.12;
