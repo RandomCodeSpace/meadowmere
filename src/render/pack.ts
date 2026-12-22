@@ -113,7 +113,9 @@ export const LIT_COLORS: readonly number[] = [
  * colour of its use (`LAMPS` in art/agekit.py).
  */
 export const OWN_LIGHTS: readonly number[] = [
-  0x1fd868, 0x1e62ff, 0xff6a1f, 0xf2e600, // services, workshops, stores, farm
+  // Services, workshops, stores, farm: the rim of the lamp's glass, its pane and its heart (LAMPS in art/agekit.py).
+  0x2c8a55, 0x55cf86, 0xc2f5d2, 0x2f55b8, 0x5587f0, 0xc6daff, 0xb8531f, 0xf48a4e, 0xffddbe, 0xad9a10, 0xe8da4c, 0xfffac4,
+  0x1fd868, 0x1e62ff, 0xff6a1f, 0xf2e600, // the same in the models of the last two ages, until they are built anew
   0x6ff0f2, // the rings of light of the last age
 ];
 

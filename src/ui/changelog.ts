@@ -23,6 +23,7 @@ export const CHANGELOG: ChangeEntry[] = [
       'Look closely at your villagers: they hoe the fields, hammer in the workshop, sit on benches and fish from the jetty. Children play, and whoever is new or has a wish waves.',
       'The church, the fair, the bandstand and the garden light their lamps at night, and paper lanterns shine on the grass.',
       'Hedges, roses and gardens have the greens of the trees beside them, and some roofs and fences no longer flicker.',
+      'The lamps by the doors are softer glass now. A single path tile is a few stepping stones in the grass.',
     ],
   },
   {
