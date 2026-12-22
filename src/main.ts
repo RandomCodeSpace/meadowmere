@@ -12,6 +12,7 @@ import {
   IRRIGATION_RADIUS, MAP_H, MAP_W, REFUND, REGION_INFO, PERKS, type PerkKind, ROCK_STONE, TREE_REGROW_SECONDS, TREE_WOOD, TICK, isKind, type BuildingKind, type CropKind, type GoodKind,
 } from './sim/defs';
 import { SEA_VERSION } from './sim/coast';
+import { harbourOpen } from './sim/shore';
 import { catchError, catchFish, collectBatch, fishNear } from './sim/water';
 import { fairMorningSeed } from './sim/weather';
 import { regionEra } from './sim/eras';
@@ -1274,8 +1275,8 @@ class Game {
     const def = BUILDINGS[kind];
     const message = error === 'level' ? `${def.name} unlocks at level ${def.level}`
       : error === 'era' ? `${def.name} opens when you become a ${ERAS[def.era ?? 0]!.name}: raise the town hall`
-      : error === 'region' && def.region ? `Build it in the ${REGION_INFO[def.region].name}`
-        : error === 'beside' ? (def.beside === 'road' ? 'Build it beside the road' : 'Build it on the river bank, beside the water')
+      : error === 'region' && def.region ? `Build it in the ${REGION_INFO[def.region].name}${harbourOpen(this.state, kind) ? ' or by the sea' : ''}`
+        : error === 'beside' ? (def.beside === 'road' ? 'Build it beside the road' : 'Build it on the bank, beside the water')
           : error === 'wood' || error === 'stone' || error === 'planks'
             ? shortMaterialToast(this.state, def.name, error, def[error] ?? 0)
             : error === 'water' && kind === 'canal' ? 'Already water or marked for a canal'
