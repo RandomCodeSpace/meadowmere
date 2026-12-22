@@ -344,11 +344,13 @@ async function openVillage(page: Page): Promise<void> {
 
 /** Sets the goal being worked on, and anything else the step needs. */
 function setGoal(page: Page, id: string): Promise<void> {
-  return page.evaluate((at) => {
+  return page.evaluate(([at, id]) => {
     const s = (window as GameWindow).meadowmere!.state;
     s.quest = at;
+    // One that is paid is passed over.
+    s.goalsPaid = s.goalsPaid.filter((paid) => paid !== id);
     s.rev++;
-  }, QUESTS.findIndex((q) => q.id === id));
+  }, [QUESTS.findIndex((q) => q.id === id), id] as const);
 }
 
 for (const installed of [false, true]) {
@@ -397,9 +399,9 @@ for (const installed of [false, true]) {
     await expect(page.locator('#panel')).toBeHidden();
 
     // A button of the wishes: granting one.
-    await page.evaluate((at) => {
+    await setGoal(page, 'order1');
+    await page.evaluate(() => {
       const s = (window as GameWindow).meadowmere!.state;
-      s.quest = at;
       s.wood = 2;
       const { id, home } = s.citizens[0] ?? { id: 0, home: 0 };
       s.requests.slots[0] = { readyAt: 0, was: null, request: {
@@ -407,7 +409,7 @@ for (const installed of [false, true]) {
       } };
       // With the clock stopped it stays, though nobody lives here to have it.
       ((window as GameWindow).meadowmere! as unknown as { setPaused(on: boolean): void }).setPaused(true);
-    }, QUESTS.findIndex((q) => q.id === 'order1'));
+    });
     await askGoal(page);
     await expect(page.locator('#panel[data-view="orders"]')).toBeVisible();
     await ringFits('Give it', '#panel [data-act="fill"]:not([disabled])');
