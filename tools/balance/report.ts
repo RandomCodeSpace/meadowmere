@@ -1,6 +1,7 @@
 import { ERAS, MAX_LEVEL } from '../../src/sim/defs';
 import { landmarkTable } from './landmarks';
 import { researchTable } from './research';
+import { actsTable } from './acts';
 import { agesTable } from './ages';
 import { thingsTable } from './things';
 import { QUESTS } from '../../src/sim/quests';
@@ -269,6 +270,7 @@ export function formatTextReport(
 
   // 2d. What each age was like.
   lines.push(...agesTable(report.strategies.map((agg) => ({ name: agg.strategy, runs: agg.runs.map((r) => r.ages) })), median, fmtTime));
+  lines.push(...actsTable(report.strategies.map((agg) => ({ name: agg.strategy, runs: agg.runs.map((r) => r.acts) })), median, fmtTime));
 
   // 3. Time to each upgrade tier across strategies.
   lines.push('## Upgrade tier pacing (median wall time to first upgrade of each tier)');

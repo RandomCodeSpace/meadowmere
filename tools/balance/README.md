@@ -21,6 +21,8 @@ Flags:
 - `--apm <n>`: maximum actions per active minute for active styles; `casual_30m` plays 30-minute sittings at a slower pace and occasionally forgets checks, with no time passing between sittings (default `24`).
 - `--stall-minutes <n>`: active minutes without goal progress before recording a stall (default `10`).
 - `--no-landmarks`: the players leave the landmarks alone, to compare the pace with and without them.
+- `--saves <folder>`: leave each village there as it stood at the start and the end of each age: `<style>-<seed>-age<1..7>-<start|end>.json`
+  (the save) and `.txt` (a backup, to load in the game's Settings). At an end the next hall can be raised that moment.
 - `--styles <a,b>`: optional comma-separated subset of strategy IDs to run.
 - `--loopholes`: also run the generic loophole hunt (`tools/balance/loopholes.ts`) and include findings in the report.
 - `--loopholes-only`: run only the loophole hunt across saved states (fresh, early, mid, late) and exit.
@@ -83,5 +85,9 @@ of all seeds), how much of the time one was being worked on or could be, and whe
 top of what they save for the hall, or at once when the goal asks for it. Set `landmarks: false` on a strategy to play without;
 its players pass the landmark goals by, unpaid. Two villages alone move an era by some 3 minutes either way, so
 compare several before believing a difference.
+
+The **Taps** lines give, for each style and age, the ten most frequent things a tap did, what was built and improved most (a
+village's number), where the coins went, the longest time from one purchase to the next, and the dearest single thing in minutes of what
+comes in (`runs[*].acts`, kept by `tools/balance/acts.ts`). What costs less than half a minute of that is no purchase: nobody saves for it.
 
 Compare `strategies[*].levelMedianWall`, `strategies[*].upgradeMedianWall`, `strategies[*].stallSummary`, `strategies[*].curves`, and `neverWorthBuilding` across the two files.

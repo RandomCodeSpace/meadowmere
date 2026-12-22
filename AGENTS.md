@@ -71,7 +71,9 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   the age**: `barn` is of the Hamlet, `barn_2` of the Village, up to `barn_7`; what opens later starts later (`from`), so a
   mine is `mine` (age 4), then `mine_5`. `LEVEL_OF` and `BASE_KIND` read a kind; never cut its name apart.
   What an improvement costs comes from one number for each age (`IMPROVE_COINS`, `IMPROVE_MATERIAL`, `IMPROVE_XP`) times
-  the row's `size`: those tables, and the row of the town hall, are the pace of the game. `BuildingDef.improve` is the price
+  the row's `size`: those tables, and the row of the town hall, are the pace of the game. The hall costs little on purpose, no more than
+  four homes' improvements of its age: it is the last thing left to buy, and when it was dear a player saved up to 74 minutes for it
+  and bought nothing. Slow an age down with its improvements, never with the hall. `BuildingDef.improve` is the price
   of the step into a level; `cost`, `wood` and `stone` are the price of one built new at that level, which is all steps together.
   A village builds at the level of its age: `defNow(state, kind)` says what a kind is then, with its name, price and picture.
   Menus and prices read that, never `BUILDINGS[kind]`, and data names the first kind of a family.
@@ -99,7 +101,7 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   village has ever had at once (`state.raised`, saved as `xb`); the merchant's swaps lose a little.
   `pnpm balance -- --loopholes-only` hunts for ways round this in played villages, and must find none.
   `eras.ts` is the seven settlement eras, or ages (`ERAS` in `defs.ts`: Hamlet, Village, Town, Steam Town,
-  Electric City, Green City, Sky City; `AGES`). An attentive player reaches them after about 40 minutes, 2.5, 5.5, 10, 16 and
+  Electric City, Green City, Sky City; `AGES`). An attentive player reaches them after about 35 minutes, 2.5, 5.5, 10, 16 and
   24 hours of play: keep it so, and keep three useful things to do in every age (`tools/balance/README.md`). After the last age the
   hall earns stars (`STARS`): goals at the end of the list, paid once like any goal, so nothing more is saved (`hallStars`). The era is the town hall's tier (`state.era`, derived): raising the hall needs the era's
   villagers and happiness, and nothing left behind (`eraNeeds`). `leftBehind` is the one list of what is:

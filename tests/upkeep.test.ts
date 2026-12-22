@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from 'vitest';
 import {
-  BASE_KIND, BUILDINGS, BUILD_LIMITS, CROPS, ERAS, GROUPS, IMPROVE_SECONDS, LEVEL_OF, MAX_LEVEL, STORES, improveSeconds, isKind,
+  BASE_KIND, BUILDINGS, BUILD_LIMITS, CROPS, ERAS, GROUPS, IMPROVE_COINS, IMPROVE_SECONDS, LEVEL_OF, MAX_LEVEL, STORES, improveSeconds, isKind,
   type BuildingKind,
 } from '../src/sim/defs';
 import { LAST_ERA, eraNeeds, eraNeedsMet, essentials, upkeepGroup, leftBehind, regionEra, resourceInfo, upToDate } from '../src/sim/eras';
@@ -61,6 +61,12 @@ describe('the chains', () => {
       expect(upkeepGroup(to), to).toBe(upkeepGroup(BASE_KIND[kind]));
       const hall = ERAS[era + 1]?.hall;
       expect(BUILDINGS[to].level, to).toBeLessThanOrEqual(hall ? BUILDINGS[hall].level : MAX_LEVEL);
+    }
+  });
+
+  it('leave little to save for at the end of an age: the hall costs no more than four homes improved', () => {
+    for (let era = 1; era < ERAS.length; era++) {
+      expect(BUILDINGS[ERAS[era]!.hall].improve!.coins, ERAS[era]!.name).toBeLessThanOrEqual(4 * IMPROVE_COINS[era]!);
     }
   });
 
