@@ -152,6 +152,8 @@
   "forager_hut_a2__door": {"pivot": [0, 0, 0], "axis": [0, 1, 0], "offset": [-0.48705, 0.0693, 0.6685]},
   "forager_hut_a3__door": {"pivot": [0, 0, 0], "axis": [0, 1, 0], "offset": [-0.300825, 0.1075, 0.579685]},
   "forager_hut_a4__door": {"pivot": [0, 0, 0], "axis": [0, 1, 0], "offset": [-0.339025, 0.1075, 0.369585]},
+  "land_garden_a7__rings": {"pivot": [0, 0, 0], "axis": [0, 1.0, 0], "offset": [0, 0.47, 0]},
+  "land_turbine_a6__rotor": {"pivot": [0, 0, 0], "axis": [0, 0, -1], "offset": [0, 4.3, 0.3]},
   "lantern_string__lanterns": {"pivot": [0, 0, 0], "axis": [1, 0, 0], "offset": [0, 1.063, 0]},
   "market__flag_left": {"pivot": [0, 0, 0], "axis": [0, 1, 0], "offset": [-0.095, 1.37, 0.196]},
   "market__flag_right": {"pivot": [0, 0, 0], "axis": [0, 1, 0], "offset": [0.868, 1.37, -0.563]},
