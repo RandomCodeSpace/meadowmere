@@ -47,6 +47,9 @@ export const CHANGELOG: ChangeEntry[] = [
       'Timber Houses and Grand Houses come in different shapes and shades.',
       'Ponds and the river have soft light, small waves and natural banks.',
       'Fixed: a new village that follows your clock could fail to load in summer or autumn.',
+      'There are now four resources: coins, food, wood and stone. Goods your village had in store were paid out in coins at full price, and planks became wood again.',
+      'Before you raise your town hall, bring every building up to date. The town hall shows what is missing, and a tap takes you there.',
+      'Improvements and new town halls now take from 30 seconds to 30 minutes of play. Buildings keep working meanwhile. Stop the work to get everything back.',
     ],
   },
   {
