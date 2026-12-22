@@ -28,7 +28,7 @@ import { Critters, POND_Y, petYards, pondDecor, type Spot } from './life';
 import { GROUND_COLOR, GroundCover, cornerIndex, grassColors } from './ground';
 import { Detail, ModelPool, SHADOW_LAYER } from './instances';
 import { Birds, Fireflies, LampGlows, MAX_FIREFLIES, Rain } from './outdoors';
-import { Atmosphere, type SwayShape } from './sky';
+import { Atmosphere, skyBackdrop, type SwayShape } from './sky';
 import { emptySky, skyAt, type Sky } from '../sim/weather';
 import { automated } from '../sim/perks';
 import { missingNeed } from '../sim/places';
@@ -40,7 +40,7 @@ import { LIGHTENED, LIGHTENED_STAND_INS, NATURE, quarterTurnViews } from './visi
 const lightened = (key: string): boolean => LIGHTENED.has(key) || LIGHTENED_STAND_INS.has(key);
 import { WildLand } from './wild';
 import { fitView } from './view';
-import { Border } from './border';
+import { Border, landMaterial } from './border';
 import { UNMARK_VERTEX, type ModelLibrary } from './models';
 
 // The camera never rotates, so its axes are constants.
@@ -201,7 +201,6 @@ function swayMaterial(wild: WildLand, atmosphere: Atmosphere, shape: SwayShape, 
   return material;
 }
 
-const FOREST_FLOOR = 0x5d9742;
 const SPARKLE_COLOR = 0xfff7c9;
 /** Colours of the leaves and petals thrown up when a plot of land is bought (sRGB hex). */
 const LAND_COLORS = [0x8ed45e, 0xb5e07a, 0xffe08a, 0xf6a6c1];
@@ -888,6 +887,7 @@ export class GameRenderer {
   private halfW = 1;
   private halfH = 1;
 
+  private landMaterial = landMaterial(this.wild);
   /** The scenery past the map's edge (see border.ts). */
   private border: Border;
   private terrain: THREE.Mesh;
@@ -1053,7 +1053,6 @@ export class GameRenderer {
     });
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.autoUpdate = false;
-    this.scene.background = srgb(0x86b85a);
 
     // Every valley material gets the weather and the time of day along with the wild-land look.
     this.wild.also = (shader, snowHold) => this.atmosphere.patch(shader, snowHold);
@@ -1076,15 +1075,8 @@ export class GameRenderer {
     shadowCam.layers.set(SHADOW_LAYER);
     this.scene.add(this.sun, this.sun.target);
 
-    // Ground far beyond the map edge, so the camera never shows empty space.
-    const outer = new THREE.Mesh(
-      new THREE.PlaneGeometry(600, 600).rotateX(-Math.PI / 2),
-      this.wild.apply(new THREE.MeshLambertMaterial({ color: FOREST_FLOOR })),
-    );
-    outer.position.set(MAP_W / 2, -0.03, MAP_H / 2);
-    outer.updateMatrix();
-    outer.matrixAutoUpdate = false;
-    this.scene.add(outer);
+    // Where the land ends the sky shows (see border.ts).
+    this.scene.add(skyBackdrop(this.atmosphere.uniforms));
 
     const { mesh, colors, pathShade } = this.buildTerrain();
     this.terrain = mesh;
@@ -1092,7 +1084,7 @@ export class GameRenderer {
     this.terrainColors = colors;
     this.terrainPathShade = pathShade;
     this.scene.add(this.terrain);
-    this.border = new Border(this.scene, models, (m) => this.wild.apply(m), this.terrain.material as THREE.Material, this.swaying);
+    this.border = new Border(this.scene, models, this.landMaterial, this.swaying);
 
     this.grid = this.buildGrid();
     this.grid.matrixAutoUpdate = false;
@@ -1187,7 +1179,7 @@ export class GameRenderer {
     this.quality = quality;
     this.renderer.shadowMap.enabled = quality.shadows;
     this.sun.castShadow = quality.shadows;
-    for (const material of [this.material, this.moving, this.swaying, this.cropSway, this.grassSway, this.border.groundMaterial]) material.needsUpdate = true;
+    for (const material of [this.material, this.moving, this.swaying, this.cropSway, this.grassSway, this.landMaterial]) material.needsUpdate = true;
     this.shadowsDirty = true;
     this.resize(this.width, this.height);
   }
@@ -1199,6 +1191,7 @@ export class GameRenderer {
     this.renderer.setPixelRatio(this.pixelRatio);
     this.renderer.setSize(this.width, this.height, false);
     this.water.setScreen(this.width * this.pixelRatio, this.height * this.pixelRatio);
+    this.atmosphere.uniforms.uSkyScreen.value.set(this.width * this.pixelRatio, this.height * this.pixelRatio);
     this.applyView();
   }
 

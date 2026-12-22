@@ -35,16 +35,11 @@ vec3 wildShade(vec3 color, vec2 at, vec4 layers) {
   vec2 outside = max(max(-at, at - uWildSize), 0.0);
   // Past the edge it is all a little muted alike, owned land beside it or not: not part of the game.
   float beyond = max(outside.x, outside.y);
-  wild = max(wild * (1.0 - smoothstep(2.0, 11.0, beyond)), smoothstep(0.0, 8.0, beyond) * 0.5);
+  wild = max(wild * (1.0 - smoothstep(2.0, 11.0, beyond)), smoothstep(0.0, 8.0, beyond) * 0.12);
   float grey = dot(color, vec3(0.3, 0.59, 0.11));
   vec3 muted = mix(color, vec3(grey) * vec3(0.98, 1.0, 1.03), 0.45);
   vec3 shaded = mix(color, muted * 0.76, wild);
-  // The scenery past the edge fades into the distance, paler, softer and a
-  // little blue, so the valley stays the picture. Only ever a share of the
-  // colour itself, so it darkens with the evening like everything else.
-  float haze = smoothstep(3.0, 46.0, length(outside)) * 0.62;
-  float lum = dot(shaded, vec3(0.3, 0.59, 0.11));
-  return mix(shaded, vec3(lum) * vec3(0.9, 1.0, 1.14) * 1.12, haze);
+  return shaded;
 }
 vec3 wildShade(vec3 color, vec2 at) {
   return wildShade(color, at, texture2D(uWildMap, at / uWildSize));

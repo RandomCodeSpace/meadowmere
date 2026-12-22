@@ -18,7 +18,7 @@ import {
 } from '../src/sim/state';
 import { availableGoods, caravanHere, fillOrder, makes, orderValue, valueOf } from '../src/sim/trade';
 import { allModelKeys, thumbnailKeys } from '../src/render/pack';
-import { borderReach, fitView, groundReach, widestSpan } from '../src/render/view';
+import { MOUNTAIN_VIEW, borderReach, fitView, groundReach, widestSpan } from '../src/render/view';
 
 const SEED = 4321;
 
@@ -449,14 +449,14 @@ describe('the camera', () => {
           const view = { x, z, span };
           fitView(view, w, h, MAP_W, MAP_H, 5, 77);
           const reach = groundReach(view.span, w, h);
-          // The middle stays on the map, and the screen within the border round it.
-          expect(view.x).toBeGreaterThanOrEqual(0);
+          // The middle stays on the map or a little past it towards the mountains, and the screen within the border round it (behind the mountains is the sky).
+          expect(view.x).toBeGreaterThanOrEqual(-MOUNTAIN_VIEW);
           expect(view.x).toBeLessThanOrEqual(MAP_W);
-          expect(view.z).toBeGreaterThanOrEqual(0);
+          expect(view.z).toBeGreaterThanOrEqual(-MOUNTAIN_VIEW);
           expect(view.z).toBeLessThanOrEqual(MAP_H);
-          expect(view.x - reach, `${w}×${h} span ${span}`).toBeGreaterThanOrEqual(-border - 1e-9);
+          expect(view.x - reach, `${w}×${h} span ${span}`).toBeGreaterThanOrEqual(-border - MOUNTAIN_VIEW - 1e-9);
           expect(view.x + reach).toBeLessThanOrEqual(MAP_W + border + 1e-9);
-          expect(view.z - reach).toBeGreaterThanOrEqual(-border - 1e-9);
+          expect(view.z - reach).toBeGreaterThanOrEqual(-border - MOUNTAIN_VIEW - 1e-9);
           expect(view.z + reach).toBeLessThanOrEqual(MAP_H + border + 1e-9);
         }
       }
@@ -483,8 +483,8 @@ describe('the camera', () => {
           // The top and left edges stay as they were.
           const low = { x: -50, z: -50, span };
           fitView(low, w, h, MAP_W, MAP_H, 5, 77, cover);
-          expect(low.x).toBe(0);
-          expect(low.z).toBe(0);
+          expect(low.x).toBe(-MOUNTAIN_VIEW);
+          expect(low.z).toBe(-MOUNTAIN_VIEW);
         }
       }
     }
@@ -501,8 +501,8 @@ describe('the scenery past the edge', () => {
   it('is deep enough for anything the screen can show, flat where it meets the map, and never hides the map', async () => {
     const { BORDER, BorderLand } = await import('../src/render/border');
     expect(BORDER).toBeGreaterThanOrEqual(borderReach(MAP_W, MAP_H));
-    for (const peaks of [true, false]) {
-      const land = new BorderLand(SEED, peaks);
+    for (const seed of [SEED, SEED + 1]) {
+      const land = new BorderLand(seed);
       for (let k = 0; k <= MAP_W; k += 3) {
         // Level with the map all round its edge.
         for (const [x, z] of [[k, 0], [k, MAP_H], [0, k], [MAP_W, k]]) expect(land.height(x!, z!)).toBeCloseTo(0, 6);
