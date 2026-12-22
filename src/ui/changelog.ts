@@ -17,6 +17,9 @@ export const CHANGELOG: ChangeEntry[] = [
     id: '2026-12-22',
     date: '22 December',
     items: [
+      'The map button now flies up over your whole world. Tap a place or a pin to fly down there.',
+      'Orders, the merchant, the fish book and automation open as slim strips too.',
+      'Tap a tree, a crop or a villager: a short label shows what it is, with one button.',
       'The sea now lies in the east and snowy mountains stand behind the valley, with beaches, ships and a lighthouse.',
       'You see every weather on land and sea: fog rolls in, storms light the peaks, wind bends the trees, snow whitens it all.',
       'A new village has a harbour bay next to the town, with fish of its own and room for a fishing dock. Every village keeps all its land.',

@@ -9,8 +9,8 @@ import { loadLand } from './render/terrain';
 import { GameRenderer, MAX_SPAN } from './render/renderer';
 import { greetCitizen, setStressWalkers } from './sim/citizens';
 import {
-  BASE_KIND, BUILDINGS, CANAL_DIG_SECONDS, CROPS, ERAS, FISH, FISH_REACH, GOOD_INFO, IRRIGATION_GROWTH,
-  IRRIGATION_RADIUS, MAP_H, MAP_W, REFUND, REGION_INFO, PERKS, type PerkKind, ROCK_STONE, TREE_REGROW_SECONDS, TREE_WOOD, TICK, isKind, type BuildingKind, type CropKind, type GoodKind,
+  BASE_KIND, BUILDINGS, CROPS, ERAS, FISH, GOOD_INFO,
+  MAP_H, MAP_W, REGION_INFO, PERKS, type PerkKind, TICK, isKind, type BuildingKind, type CropKind, type GoodKind,
 } from './sim/defs';
 import { SEA_VERSION } from './sim/coast';
 import { harbourOpen } from './sim/shore';
@@ -22,7 +22,7 @@ import { edgePush, groundOffset } from './render/view';
 import { currentQuest, isEraGoal } from './sim/quests';
 import { assignCrop, buyPerk, perkError, switchPerk } from './sim/perks';
 import {
-  animalInfo, cropInfo, decorInfo, isClearableNature, isDecorOrPath, natureInfo, petInfo, pondLine, villagerInfo,
+  isClearableNature, isDecorOrPath, villagerInfo,
 } from './sim/inspect';
 import { decodeBackup, deserialize, encodeBackup, serialize, type SaveData } from './sim/save';
 import { step } from './sim/sim';
@@ -34,9 +34,8 @@ import {
 } from './sim/state';
 import { Guide, goalBlocker, goalSite, goalTool, goalWaiting, guideStep, type GuideContext } from './ui/guide';
 import { buyFromMerchant, caravanHere, discardOrder, fillOrder, merchantHere, sellToMerchant } from './sim/trade';
-import {
-  Hud, type BubbleAction, type BubbleData, type Tool,
-} from './ui/hud';
+import { Hud, type Tool } from './ui/hud';
+import { labelOf, type LabelAct, type LabelTarget } from './ui/labels';
 import { pictureOf } from './ui/build';
 import { formatTime } from './ui/dom';
 import { goalPlace, stepPlace } from './ui/goalplace';
@@ -54,8 +53,6 @@ const PIXEL_RATIO: Record<Sharpness, number> = { full: 3, balanced: 2, saver: 1.
 const STRESS_WALKERS = 500;
 
 /** What lies past each edge of the map, north, east, south and west (see src/render/border.ts). */
-const BEYOND: readonly string[] = ['⛰️ The high fells, beyond the valley', '🌊 The open sea, beyond the valley', '🌲 The deep woods, beyond the valley', '🛤️ The road west, beyond the valley'];
-
 /** Which edge of the map a point past it lies beyond: north, east, south or west, by which it is furthest past. */
 function beyondSide(x: number, y: number): number {
   const past = [-y, x - MAP_W, y - MAP_H, -x];
@@ -151,16 +148,8 @@ function writeJson(key: string, value: unknown): void {
   }
 }
 
-type BubbleTarget =
-  | { type: 'citizen'; id: number }
-  | { type: 'animal'; penId: number; index: number }
-  | { type: 'pet'; homeId: number; model: 'dog' | 'cat' }
-  | { type: 'duck'; id: number }
-  | { type: 'building'; id: number }
-  | { type: 'tile'; gx: number; gy: number; wx: number; wy: number; data: BubbleData };
-
 interface ActiveBubble {
-  target: BubbleTarget;
+  target: LabelTarget;
   /** Game render clock time to auto-hide, or 0 to stay open until dismissed. */
   until: number;
 }
@@ -304,14 +293,7 @@ class Game {
       restore: (state) => this.restore(state),
       reset: () => this.reset(),
       goal: () => this.goalHelp(),
-      map: () => {
-        if (this.map.isOpen) {
-          this.map.close();
-          return;
-        }
-        this.closeBubble();
-        this.map.open(this.state);
-      },
+      map: () => this.flyUp(),
       move: (building) => this.edit(building),
       mark: (ids) => renderer.setBehind(ids),
       show: (building) => this.goTo({ ...centreOf(building), count: 1, building }),
@@ -320,18 +302,16 @@ class Game {
       discard: (id) => {
         if (discardOrder(this.state, id)) this.audio.play('remove');
       },
-      sellToMerchant: (count) => {
-        const coins = sellToMerchant(this.state, count);
-        if (coins > 0) this.paid(coins);
-      },
-      buyFromMerchant: (id) => {
-        const price = buyFromMerchant(this.state, id);
-        if (price === null) return;
-        this.audio.play('place');
-        this.hud.toast(`🧳 Bought for ${price} 🪙. The order can be filled now.`, 'good');
+      deal: (deal, times) => {
+        if (deal.id === 'sell') {
+          const coins = sellToMerchant(this.state, times);
+          if (coins > 0) this.paid(coins);
+        } else if (buyFromMerchant(this.state, deal.order!) !== null) {
+          this.audio.play('place');
+          this.hud.toast('🧳 Bought. The order can be filled', 'good');
+        }
       },
       bubbleAction: (act) => this.onBubbleAction(act),
-      bubbleClose: () => this.closeBubble(),
       click: () => {
         this.audio.unlock();
         this.audio.play('tap');
@@ -363,20 +343,20 @@ class Game {
       this.showSuggestion();
     });
 
-    this.map = new VillageMap(document.getElementById('ui')!, import.meta.env.BASE_URL, {
+    this.map = new VillageMap(document.getElementById('ui')!, {
       go: (place, kind) => {
+        this.map.close();
         if (kind === 'hall') this.goHome();
         else this.goTo(place);
         if (kind === 'goal') this.guide.ask();
       },
-      look: (x, y) => {
-        this.glide = null;
-        renderer.view.x = x;
-        renderer.view.z = y;
-        renderer.applyView();
-      },
+      leave: () => this.flyBack(),
       goal: () => goalPlace(this.state),
-      edit: () => this.edit(),
+      edit: () => {
+        this.flyBack();
+        this.edit();
+      },
+      project: (x, y) => renderer.groundToScreen(x, y),
       click: () => {
         this.audio.unlock();
         this.audio.play('tap');
@@ -386,10 +366,10 @@ class Game {
     this.controls = new Controls(canvas, renderer, {
       press: () => {
         this.audio.unlock();
-        this.map.close();
-        // The player took hold of the map: stop any glide towards a building.
-        this.glide = null;
+        // The player took hold of the map: stop any glide towards a building. A flight from the whole world ends by itself.
+        if (!renderer.world) this.glide = null;
       },
+      world: () => renderer.world,
       cameraMove: () => {
         this.glide = null;
         this.leads = false;
@@ -398,14 +378,21 @@ class Game {
       strokeStart: (p) => (this.editor ? this.editor.strokeStart(p) : this.strokeStart(p)),
       strokeMove: (p) => (this.editor ? this.editor.strokeMove(p) : this.strokeMove(p)),
       strokeEnd: (p, cancelled) => (this.editor ? this.editor.strokeEnd(p, cancelled) : this.strokeEnd(p, cancelled)),
-      tap: (p) => (this.editor ? this.editor.tap(p) : this.tap(p)),
-      doubleTap: (p) => this.doubleTap(p),
+      tap: (p) => {
+        if (renderer.world) {
+          if (this.map.isOpen) this.map.tap(p.gx, p.gy);
+        } else if (this.editor) this.editor.tap(p);
+        else this.tap(p);
+      },
+      doubleTap: (p) => {
+        if (!renderer.world) this.doubleTap(p);
+      },
       hover: (p) => this.hover(p),
       // Right click or Escape: put Build or Plant away; with neither out,
       // close an open sheet, panel or bubble.
       cancel: () => {
         if (this.editor) this.editor.release();
-        else if (this.map.isOpen) this.map.close();
+        else if (this.map.isOpen) this.flyBack();
         else if (this.tool.type !== 'none') this.setTool({ type: 'none' });
         else if (this.hud.sheetKind) this.hud.closeSheet();
         else {
@@ -508,6 +495,10 @@ class Game {
     this.syncViewport();
     // The canvas's own (untransformed) size: the landscape size even while the stage is turned.
     this.renderer.resize(this.canvas.clientWidth, this.canvas.clientHeight);
+    if (this.map?.isOpen && !this.glide) {
+      this.renderer.worldView(this.renderer.view);
+      this.renderer.applyView();
+    }
   }
 
   private centreOnTown(): void {
@@ -676,7 +667,7 @@ class Game {
     this.renderer.setGhost(null);
     this.renderer.setGridVisible(tool.type !== 'none');
     if (tool.type !== 'none') {
-      this.map.close();
+      this.flyBack();
       this.closeBubble();
       if (this.selected || this.selectedPlot !== null) this.select(null);
     }
@@ -687,7 +678,7 @@ class Game {
 
   private select(building: Building | null): void {
     if (building) {
-      this.map.close();
+      this.flyBack();
       this.closeBubble();
       if (this.tool.type !== 'none') this.setTool({ type: 'none' });
     }
@@ -699,7 +690,7 @@ class Game {
     if (building) this.reveal(building);
   }
 
-  private openBubble(target: BubbleTarget, autoHideSeconds = 0): void {
+  private openBubble(target: LabelTarget, autoHideSeconds = 0): void {
     this.bubble = { target, until: autoHideSeconds > 0 ? this.clock + autoHideSeconds : 0 };
     this.refreshBubble();
     this.placeBubble();
@@ -711,7 +702,7 @@ class Game {
     this.hud.showBubble(null);
   }
 
-  private onBubbleAction(act: BubbleAction): void {
+  private onBubbleAction(act: LabelAct): void {
     const bubble = this.bubble;
     if (!bubble) return;
     if (act === 'open' && bubble.target.type === 'animal') {
@@ -720,7 +711,7 @@ class Game {
       if (pen) this.select(pen);
       return;
     }
-    if (act === 'fill-canal' && bubble.target.type === 'tile') {
+    if (act === 'fill-canal' && bubble.target.type === 'water') {
       this.fillCanal(bubble.target.gx, bubble.target.gy);
       this.closeBubble();
       return;
@@ -744,125 +735,6 @@ class Game {
     }
   }
 
-  private buildBubbleData(target: BubbleTarget): BubbleData | null {
-    const s = this.state;
-    switch (target.type) {
-      case 'citizen': {
-        const c = s.citizens.find((x) => x.id === target.id);
-        if (!c || c.hidden) return null;
-        const info = villagerInfo(s, c, this.renderer.tradesMap);
-        return {
-          kind: 'villager',
-          title: `${info.moodEmoji} ${info.name}`,
-          lines: [
-            `${info.ageGroup} · ${info.job} · ${info.homeName}`,
-            `Mood: ${info.mood} (${info.happiness}%)`,
-            info.hint,
-          ],
-        };
-      }
-      case 'animal': {
-        const pen = s.byId.get(target.penId);
-        if (!pen) return null;
-        const info = animalInfo(s, pen);
-        if (!info) return null;
-        const reward = `+${info.goods} ${info.produceEmoji}${info.food > 0 ? ` +${info.food} 🍞` : ''}`;
-        if (info.ready) {
-          return {
-            kind: 'animal',
-            title: `${info.emoji} ${info.label}`,
-            lines: [`${info.produceEmoji} ${info.produceName} ready (${reward}).`],
-            action: { label: `Collect ${reward}`, act: 'collect' },
-          };
-        }
-        return {
-          kind: 'animal',
-          title: `${info.emoji} ${info.label}`,
-          lines: [
-            `Produces ${info.produceEmoji} ${info.produceName.toLowerCase()} (${reward}).`,
-            Number.isFinite(info.timeLeft) ? `Next ready in ${formatTime(info.timeLeft)}.` : 'Resting for now.',
-            ...(info.pace ? [info.pace] : []),
-          ],
-          action: { label: `${BUILDINGS[pen.kind].name} details`, act: 'open' },
-        };
-      }
-      case 'pet': {
-        const info = petInfo(s, target.homeId, target.model);
-        return {
-          kind: 'pet',
-          title: `${info.emoji} ${info.name}`,
-          lines: [`${info.label} · lives at the ${info.ownerHome}.`],
-        };
-      }
-      case 'duck':
-        return { kind: 'duck', title: '🦆 Quack!', lines: [], ephemeral: true };
-      case 'tile':
-        return target.data;
-      case 'building': {
-        const b = s.byId.get(target.id);
-        if (!b) return null;
-        if (b.kind === 'field' && b.crop) {
-          const info = cropInfo(s, b);
-          if (!info) return null;
-          if (info.ready) {
-            return {
-              kind: 'crop',
-              title: `${info.emoji} ${info.name}`,
-              lines: [`Ready to harvest! +${info.goods} ${info.emoji} +${info.food} 🍞`],
-              action: { label: `Harvest ${info.emoji}`, act: 'harvest' },
-            };
-          }
-          return {
-            kind: 'crop',
-            title: `${info.emoji} ${info.name}`,
-            lines: [
-              `${formatTime(info.timeLeft)} left · ${Math.round(info.progress * 100)}% grown`,
-              `${info.irrigated ? `💧 Irrigated (+${Math.round(IRRIGATION_GROWTH * 100)}%) · ` : ''}Yields +${info.goods} ${info.emoji} +${info.food} 🍞`,
-              ...(info.pace ? [info.pace] : []),
-            ],
-            action: { label: 'Clear field', act: 'clear', danger: true },
-          };
-        }
-        if (isClearableNature(b.kind)) {
-          const info = natureInfo(s, b);
-          let clearText = info.refund > 0 ? `Clear for a refund of ${info.refund} 🪙.` : 'Free to clear.';
-          if (b.id < s.wildBelow && b.kind === 'rock') clearText = `Clear for ${ROCK_STONE} 🪨 stone.`;
-          if (b.id < s.wildBelow && b.kind.startsWith('tree_')) {
-            clearText = `Clear for ${TREE_WOOD} 🪵 wood. Grows back in ${formatTime(TREE_REGROW_SECONDS)} on open ground.`;
-          }
-          const lines = [clearText];
-          if (info.beauty > 0) lines.push(`Beauty +${info.beauty} within ${info.beautyRadius} tiles.`);
-          return {
-            kind: 'nature',
-            title: `${info.emoji} ${info.name}`,
-            lines,
-            action: { label: 'Clear', act: 'clear', danger: true },
-          };
-        }
-        if (isDecorOrPath(b.kind)) {
-          const info = decorInfo(s, b);
-          const action: BubbleData['action'] = { label: 'Clear', act: 'clear', danger: true };
-          if (info.isPath) {
-            return {
-              kind: 'decor',
-              title: `${info.emoji} ${info.name}`,
-              lines: ['Villagers walk faster on paths.', 'No beauty effect.'],
-              action,
-            };
-          }
-          const lines = [`Beauty +${info.beauty} within ${info.beautyRadius} tiles.`];
-          if (info.homesNearby > 0) {
-            lines.push(`${info.homesNearby} home${info.homesNearby === 1 ? '' : 's'} nearby (up to +${info.happinessBoost} happiness).`);
-          } else {
-            lines.push(`No homes within ${info.beautyRadius} tiles yet (up to +${info.happinessBoost} happiness).`);
-          }
-          return { kind: 'decor', title: `${info.emoji} ${info.name}`, lines, action };
-        }
-        return null;
-      }
-    }
-  }
-
   private refreshBubble(): void {
     const bubble = this.bubble;
     if (!bubble) return;
@@ -870,7 +742,7 @@ class Game {
       this.closeBubble();
       return;
     }
-    const data = this.buildBubbleData(bubble.target);
+    const data = labelOf(this.state, bubble.target, this.renderer.tradesMap);
     if (!data) {
       this.closeBubble();
       return;
@@ -922,7 +794,8 @@ class Game {
         this.renderer.groundToScreen(c.x, c.y, h, pt);
         break;
       }
-      case 'tile':
+      case 'water':
+      case 'beyond':
         this.renderer.groundToScreen(t.wx, t.wy, 0.15, pt);
         break;
     }
@@ -1017,10 +890,43 @@ class Game {
     this.glide = { fromX: view.x, fromZ: view.z, toX: view.x + from.x - to.x, toZ: view.z + from.y - to.y, t: 0 };
   }
 
+  /** Where the camera was when it set off to show the whole world. */
+  private before = { x: 0, z: 0, span: ZOOM_USUAL };
+
+  /** The map button: the camera flies up until the whole world shows, and the pins come out (see src/ui/map.ts). */
+  private flyUp(): void {
+    if (this.map.isOpen || this.editor || this.renderer.eraAnimating || this.pendingEra !== null) return;
+    this.setTool({ type: 'none' });
+    this.closeBubble();
+    this.select(null);
+    const r = this.renderer;
+    // On the way back down from the last look the camera has not been anywhere new.
+    if (!r.world) Object.assign(this.before, r.view);
+    this.eraCam = null;
+    this.leads = false;
+    r.coverBottom = 0;
+    r.world = true;
+    this.map.open(this.state);
+    const to = r.worldView(this.fitted);
+    this.fly(to.x, to.z, to.span, () => this.map.arrived());
+  }
+
+  /** Puts the map away, back to where the camera was. Does nothing while it is not open. */
+  private flyBack(): void {
+    if (!this.map.isOpen) return;
+    this.map.close();
+    this.fly(this.before.x, this.before.z, this.before.span);
+  }
+
+  private fly(x: number, z: number, span: number, end?: () => void): void {
+    const view = this.renderer.view;
+    this.glide = { fromX: view.x, fromZ: view.z, toX: x, toZ: z, t: 0, zoom: { from: view.span, to: span }, seconds: 0.8, end };
+  }
+
   /** Glides ground point (x, y) to the middle of the free part of the screen, coming closer when zoomed far out. */
   private glideTo(x: number, y: number, free = this.freeArea(), end?: () => void): void {
     const view = this.renderer.view;
-    const span = Math.min(view.span, ZOOM_USUAL);
+    const span = Math.min(this.renderer.world ? this.before.span : view.span, ZOOM_USUAL);
     const dx = free ? (free.l + free.r - stage.width) / 2 : 0;
     const dy = free ? (free.t + free.b - stage.height) / 2 : 0;
     const off = groundOffset(dx, dy, span, Math.min(stage.width, stage.height));
@@ -1194,7 +1100,7 @@ class Game {
     this.setTool({ type: 'none' });
     this.closeBubble();
     this.select(null);
-    this.map.close();
+    this.flyBack();
     this.eraCam = null;
     const r = this.renderer;
     const point = (sx: number, sy: number): Point => {
@@ -1375,7 +1281,7 @@ class Game {
     this.float(c.x, c.y, 1.1, this.gained(food, BUILDINGS[result.kind].produce!.good, result.goods, result.coins));
     this.audio.play('harvest', { pitch: 1 + Math.min(run, 10) * 0.06 });
     // The fishers bring a fish home for the fish book.
-    if (result.fish && result.first) this.hud.toast(`📖 New in the fish book: ${FISH[result.fish].emoji} ${FISH[result.fish].name}, landed by the fishers`, 'good');
+    if (result.fish && result.first) this.hud.toast(`📖 New in the fish book: ${FISH[result.fish].name}`, 'good');
     return true;
   }
 
@@ -1417,7 +1323,7 @@ class Game {
     const gain = this.gained(food, 'fish', result.goods, result.coins);
     if (gain) parts.push(gain);
     this.float(x, y, 0.8, parts.join('  '));
-    if (result.first) this.hud.toast(`📖 New in the fish book: ${def.emoji} ${def.name}${def.rare ? ' (rare!)' : ''}`, 'good');
+    if (result.first) this.hud.toast(`📖 New in the fish book: ${def.name}${def.rare ? ' (rare!)' : ''}`, 'good');
     return true;
   }
 
@@ -1504,7 +1410,7 @@ class Game {
       const c = centreOf(hall);
       this.float(c.x, c.y, 2.6, `−${def.cost} 🪙`);
     }
-    this.hud.toast(`${def.emoji} ${def.name}: ${def.desc}`, 'good');
+    this.hud.toast(`${def.emoji} ${def.name}: at work`, 'good');
     this.hud.update(this.state);
   }
 
@@ -1528,7 +1434,7 @@ class Game {
     this.renderer.landBurst(plot);
     this.audio.play('place', { pitch: 0.85 });
     this.float(r.x + r.w / 2, r.y + r.h / 2, 1.5, `−${price} 🪙`);
-    this.hud.toast('🪧 The land is yours. Room to build, farm and grow!', 'good');
+    this.hud.toast('🪧 The land is yours', 'good');
     this.select(null);
     this.hud.update(this.state);
   }
@@ -1767,8 +1673,7 @@ class Game {
     if (!standing && !inBounds(gx, gy)) {
       this.select(null);
       if (this.tool.type !== 'none') return;
-      const side = beyondSide(p.gx, p.gy);
-      this.openBubble({ type: 'tile', gx, gy, wx: p.gx, wy: p.gy, data: { kind: 'nature', title: BEYOND[side]!, lines: [], ephemeral: true } }, 2.4);
+      this.openBubble({ type: 'beyond', side: beyondSide(p.gx, p.gy), wx: p.gx, wy: p.gy }, 2.4);
       return;
     }
 
@@ -1852,48 +1757,15 @@ class Game {
     }
     if (this.tool.type === 'none') {
       if (!under) {
-        const canal = inBounds(gx, gy) ? this.state.canals.get(tileIndex(gx, gy)) : undefined;
-        if (canal) {
+        const at = { type: 'water', gx, gy } as const;
+        if (inBounds(gx, gy) && this.state.canals.has(tileIndex(gx, gy))) {
           this.select(null);
-          const pct = Math.min(100, Math.round((canal.progress / CANAL_DIG_SECONDS) * 100));
-          const title = canal.phase === 'planned' ? '⛏️ Planned canal'
-            : canal.phase === 'dug' ? '🕳️ Dug ditch (dry)'
-              : '💧 Canal';
-          const refund = canal.phase === 'planned' ? BUILDINGS.canal.cost : Math.floor(BUILDINGS.canal.cost * REFUND);
-          const lines = canal.phase === 'planned'
-            ? [`Waiting for a villager to dig (${pct}%).`, `Fields within ${IRRIGATION_RADIUS} tiles grow ${Math.round(IRRIGATION_GROWTH * 100)}% faster once filled.`]
-            : canal.phase === 'dug'
-              ? ['Dry ditch. Connects to water to fill automatically.']
-              : [`Water flows here. Fields within ${IRRIGATION_RADIUS} tiles grow ${Math.round(IRRIGATION_GROWTH * 100)}% faster.`];
-          this.openBubble({
-            type: 'tile', gx, gy, wx: gx + 0.5, wy: gy + 0.5,
-            data: {
-              kind: 'pond',
-              title,
-              lines,
-              action: {
-                label: canal.phase === 'planned' ? `Cancel (+${refund} 🪙)` : `Fill in (+${refund} 🪙)`,
-                act: 'fill-canal',
-                danger: true,
-              },
-            },
-          });
-          return;
-        }
-        if (inBounds(gx, gy) && this.state.water[tileIndex(gx, gy)]) {
+          this.openBubble({ ...at, wx: gx + 0.5, wy: gy + 0.5 });
+        } else if (inBounds(gx, gy) && this.state.water[tileIndex(gx, gy)]) {
           this.select(null);
           this.renderer.rippleBurst(p.gx, p.gy, true);
           this.audio.play('splash');
-          this.openBubble({
-            type: 'tile', gx, gy, wx: p.gx, wy: p.gy,
-            data: {
-              kind: 'pond',
-              title: regionAt(gx, gy) === 'river' ? `${REGION_INFO.river.emoji} River` : '💧 Pond',
-              lines: fishNear(this.state, p.gx, p.gy, 0.95)
-                ? [`🎣 A fish! Catch it from a jetty, a bridge, a fishing dock or a boathouse within ${FISH_REACH} tiles.`]
-                : [pondLine(this.state, gx, gy)],
-            },
-          }, 4.0);
+          this.openBubble({ ...at, wx: p.gx, wy: p.gy }, 4.0);
         } else {
           this.closeBubble();
           this.select(null);
@@ -2020,7 +1892,7 @@ class Game {
           }
           break;
         case 'lanterns':
-          this.hud.toast('🏮 Lantern night! The villagers float lanterns on the water.', 'good');
+          this.hud.toast('🏮 Lantern night on the water', 'good');
           this.audio.play('movein', { volume: 0.6 });
           break;
         case 'movein':
@@ -2038,6 +1910,14 @@ class Game {
   }
 
   private beginEraTransition(fromEra: number, toEra: number): void {
+    // Seen from where the player was, not from up over the whole world.
+    if (this.renderer.world) {
+      this.map.close();
+      this.glide = null;
+      this.renderer.world = false;
+      Object.assign(this.renderer.view, this.before);
+      this.renderer.applyView();
+    }
     if (this.pendingEra !== null && this.pendingEra !== toEra) {
       this.finishEra(this.pendingEra);
     }
@@ -2090,7 +1970,7 @@ class Game {
     }
     this.audio.play('era');
     this.hud.celebrate(era);
-    this.hud.toast(`${def.emoji} Your village is now a ${def.name}! ${def.desc}`, 'good');
+    this.hud.toast(`${def.emoji} Your village is now a ${def.name}!`, 'good');
   }
 
   private meter(now: number, raw: number): void {
@@ -2149,6 +2029,11 @@ class Game {
         glide.end?.();
       }
     }
+    // Down again from the whole world: from here on the view keeps to its limits.
+    if (this.renderer.world && !this.map.isOpen && !this.glide) {
+      this.renderer.world = false;
+      this.renderer.applyView();
+    }
     const eraCam = this.eraCam;
     if (eraCam && !glide) {
       eraCam.t = Math.min(1, eraCam.t + dt / eraCam.dur);
@@ -2196,11 +2081,10 @@ class Game {
       this.guide.update(this.state, this.guideContext());
       this.followGuide();
       this.showSuggestion();
-      if (this.hud.sheetKind) this.map.close();
+      if (this.hud.sheetKind) this.flyBack();
       this.map.update(this.state);
     }
     this.guide.frame();
-    this.map.follow(this.renderer.view);
     if (now - this.lastSave > 10000) this.scheduleSave();
   };
 }
@@ -2261,7 +2145,7 @@ async function boot(): Promise<void> {
     const models = new ModelLibrary();
     const land = loadLand(import.meta.env.BASE_URL);
     await models.load(import.meta.env.BASE_URL, (done, total) => {
-      if (fill) fill.style.width = `${Math.round((done / total) * 100)}%`;
+      if (fill) fill.style.transform = `scaleX(${done / total})`;
     });
     const renderer = new GameRenderer(canvas, models, await land);
     const game = new Game(canvas, renderer);

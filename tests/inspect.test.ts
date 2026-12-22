@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { BUILDINGS, CROPS } from '../src/sim/defs';
 import { GREET_SECONDS, greetCitizen, spawnCitizen, stepCitizens } from '../src/sim/citizens';
 import {
-  animalInfo, cropInfo, decorInfo, isClearableNature, isDecorOrPath, natureInfo, petInfo, petName, pondLine,
+  animalInfo, cropInfo, decorInfo, isClearableNature, isDecorOrPath, natureInfo, petInfo, petName,
   villagerAgeGroup, villagerInfo, villagerName,
 } from '../src/sim/inspect';
 import { momentAt, produceRate } from '../src/sim/seasons';
@@ -186,15 +186,5 @@ describe('inspect helpers', () => {
     expect(pInfo.isPath).toBe(true);
     expect(pInfo.beauty).toBe(0);
     expect(pInfo.homesNearby).toBe(0);
-  });
-
-  it('returns deterministic pond flavour lines on water tiles', () => {
-    const state = emptyState(2026);
-    const idx = state.water.findIndex((w) => w === 1);
-    expect(idx).toBeGreaterThanOrEqual(0);
-    const gx = idx % 72;
-    const gy = Math.floor(idx / 72);
-    expect(pondLine(state, gx, gy)).toBe(pondLine(state, gx, gy));
-    expect(pondLine(state, gx, gy).length).toBeGreaterThan(10);
   });
 });

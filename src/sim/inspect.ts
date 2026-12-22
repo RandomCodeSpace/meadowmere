@@ -9,7 +9,7 @@ import {
 import { isDecoration } from './categories';
 import { cropGrowthRate, within } from './sim';
 import {
-  cropProgress, cropStage, hash2, isIrrigated, produceProgress, produceReady, refundOf, tileIndex,
+  cropProgress, cropStage, hash2, isIrrigated, produceProgress, produceReady, refundOf,
   type Building, type Citizen, type GameState,
 } from './state';
 import { cropPaceNote, momentAt, producePaceNote, produceRate } from './seasons';
@@ -53,15 +53,6 @@ const ANIMAL_LABELS: Record<AnimalKind, { name: string; emoji: string }> = {
   sheep: { name: 'Sheep', emoji: '🐑' },
   cow: { name: 'Cow', emoji: '🐄' },
 };
-
-const POND_LINES = [
-  'Small minnows dart beneath the lily pads.',
-  'A quiet pond. The ducks seem right at home.',
-  'Cool water glints between the reeds.',
-  'Carp drift lazily through the shallow edge.',
-  'Dragonflies skim over the pond on warm days.',
-  'Smooth pebbles lie along the sandy bottom.',
-] as const;
 
 export function villagerName(id: number, seed: number): string {
   const index = Math.floor(hash2(id, 17, seed + 503) * VILLAGER_NAMES.length);
@@ -330,10 +321,4 @@ export function cropInfo(state: GameState, b: Building): CropInfo | null {
     irrigated,
     growthRate,
   };
-}
-
-export function pondLine(state: GameState, gx: number, gy: number): string {
-  const i = tileIndex(gx, gy);
-  if (!state.water[i]) return POND_LINES[0]!;
-  return POND_LINES[Math.floor(hash2(gx, gy, state.seed + 709) * POND_LINES.length)]!;
 }
