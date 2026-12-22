@@ -68,11 +68,11 @@ function useFor(state: GameState, what: Stored): Room | null {
   const old = nextLandmark(state);
   if (old && landmarkError(state, old) === null && nextStep(state, old)!.cost.what === what) return { text: `Your store is full. Restore the ${LANDMARKS[old].name}.`, landmark: old };
   if (what === 'food') return null;
-  // The one that takes the most of it; the barn before all others, because it makes room too.
-  const worth = (b: Building): number => (isKind(b.kind, 'barn') ? Infinity : improvementCost(state, b.kind)[what]);
-  const better = state.buildings.filter((b) => improvementCost(state, b.kind)[what] > 0 && !onWildLand(state, b) && upgradeError(state, b) === null)
-    .reduce<Building | null>((most, b) => (most && worth(most) >= worth(b) ? most : b), null);
-  if (!better || isKind(better.kind, 'barn')) return null;
+  // The one that takes the most of it. The barn comes after all of these: it makes room, but uses little.
+  const takes = (b: Building): number => improvementCost(state, b.kind)[what];
+  const better = state.buildings.filter((b) => takes(b) > 0 && !isKind(b.kind, 'barn') && !onWildLand(state, b) && upgradeError(state, b) === null)
+    .reduce<Building | null>((most, b) => (most && takes(most) >= takes(b) ? most : b), null);
+  if (!better) return null;
   return { text: `Your store is full. Improve the ${BUILDINGS[better.kind].name.toLowerCase()}.`, show: better };
 }
 

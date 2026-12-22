@@ -5,22 +5,30 @@
 // each other, and unload for a moment when they arrive.
 //
 // `Traffic` is the driving, without three.js, so the tests can check it;
-// `Vehicles` draws it: one instanced draw for the vehicles, one for the soft
-// shade under them.
+// `Vehicles` draws it: one instanced draw for each kind of vehicle the age has,
+// one for the soft shade under them all.
 
 import * as THREE from 'three';
 import { BUILDINGS, MAP_H, MAP_W, PATH_STYLES, isKind } from '../sim/defs';
 import { vehicleModel } from '../sim/looks';
-import { onWildLand, tileIndex, type Building, type Citizen, type GameState } from '../sim/state';
+import { onWildLand, tileIndex, townHall, type Building, type Citizen, type GameState } from '../sim/state';
 import { LANE, pathAt, pathCode } from './paths';
 import { uploadFirst } from './upload';
 import type { ModelLibrary } from './models';
+import { shadeDisc, shadeMaterial } from './shade';
 
 /** Vehicles on the road at once, and the fewest path tiles that must hang together for any. */
-export const MAX_VEHICLES = 6;
+export const MAX_VEHICLES = 20;
 export const MIN_NETWORK = 6;
-/** One vehicle for every this many tiles of path. */
-const TILES_EACH = 9;
+/** One vehicle for every this many tiles of path: a calm street, but never an empty town. */
+export const TILES_EACH = 15;
+/**
+ * Where an age has both rails and other vehicles, streets of at least `LINE_FROM` tiles have a tram line of their own:
+ * from the town hall two ways, `LINE_REACH` tiles each. Nothing else drives there, for the tram fills the path. Shorter streets are all the tram's.
+ */
+export const LINE_FROM = 40;
+export const LINE_REACH = 14;
+export const MAX_LINES = 2;
 /** Tiles to the right of the middle that vehicles keep, and villagers walking on a path. */
 export const KEEP_RIGHT = 0.2;
 /** Seconds a vehicle waits before it edges past whatever holds it up: longer than anyone stands to unload. */
@@ -30,17 +38,24 @@ const YIELD_AT = 0.55;
 /** How far from the middle of a vehicle a villager stands clear of it. */
 const BESIDE = 0.34;
 
-/** How each age drives: tiles a second, its length, and whether it needs rails (and so the middle of the lane). */
-export interface Drive { speed: number; length: number; rails: boolean }
-export const DRIVES: readonly Drive[] = [
-  { speed: 0.5, length: 1.35, rails: false },
-  { speed: 0.8, length: 1.35, rails: false },
-  { speed: 0.75, length: 1.35, rails: false },
-  { speed: 0.95, length: 1.26, rails: true },
-  { speed: 1.35, length: 1.0, rails: false },
-  { speed: 1.2, length: 1.2, rails: false },
-  { speed: 1.4, length: 1.2, rails: false },
+/** How a vehicle drives: tiles a second, its length, whether it needs rails (and so the middle of the lane), which model of its age it is, and where it blows off steam (how high, how far behind its middle). */
+export interface Drive { speed: number; length: number; rails: boolean; model: string; steam?: readonly [number, number] }
+/** What drives in each age, in the order the streets fill with it (over and over). */
+export const FLEETS: readonly (readonly Drive[])[] = [
+  [{ speed: 0.5, length: 1.35, rails: false, model: '' }],
+  [{ speed: 0.8, length: 1.35, rails: false, model: '' }],
+  [{ speed: 0.75, length: 1.35, rails: false, model: '' }],
+  [
+    { speed: 0.95, length: 1.26, rails: true, model: '', steam: [0.9, 0] },
+    { speed: 0.7, length: 1.35, rails: false, model: '_2' },
+    { speed: 1.05, length: 1.0, rails: false, model: '_3', steam: [0.9, 0.3] },
+  ],
+  [{ speed: 1.35, length: 1.0, rails: false, model: '' }],
+  [{ speed: 1.2, length: 1.2, rails: false, model: '' }],
+  [{ speed: 1.4, length: 1.2, rails: false, model: '' }],
 ];
+/** The most kinds an age has: as many draws at the most. */
+const KINDS = Math.max(...FLEETS.map((fleet) => fleet.length));
 
 /** The four sides of a tile in order: north, east, south, west (the bits of `SIDE` in paths.ts). */
 const DX = [0, 1, 0, -1] as const;
@@ -100,6 +115,9 @@ export interface Guest extends Place { size: number; length: number }
 
 export interface Vehicle extends Place {
   id: number;
+  drive: Drive;
+  /** That of its drive, as a guest of the road has one. */
+  length: number;
   /** The tile it is on, the side it came in by, the side it leaves by, and how far through it is. */
   tile: number;
   from: number;
@@ -126,11 +144,13 @@ export class Traffic {
   readonly vehicles: Vehicle[] = [];
   /** Who else is on the road now; everyone makes way for them. */
   readonly guests: Guest[] = [];
-  drive: Drive = DRIVES[0]!;
+  fleet: readonly Drive[] = FLEETS[0]!;
   /** For each tile the sides its path goes on to (bits as in paths.ts), 0 where nothing drives. */
   readonly links = new Uint8Array(MAP_W * MAP_H);
   /** For each tile the network it belongs to, from 1; 0 for paths too short to drive on. */
   readonly network = new Uint16Array(MAP_W * MAP_H);
+  /** By the number of a network, whether it is a tram line. */
+  private rails: boolean[] = [];
   /** Path tiles beside a place of trade or work, and all tiles, of the networks that are long enough. */
   readonly stops: number[] = [];
   readonly tiles: number[] = [];
@@ -145,7 +165,7 @@ export class Traffic {
 
   /** Reads the paths again: after something was built, cleared or moved, or a new era laid them anew. */
   read(state: GameState, age: number): void {
-    const drive = DRIVES[age - 1]!;
+    const fleet = FLEETS[age - 1]!;
     // Much changes in a village that is no matter to the streets, and at a high game speed all the time.
     let mark = 0;
     for (const b of state.buildings) {
@@ -154,31 +174,38 @@ export class Traffic {
     let land = 0;
     for (const plot of state.owned) land += plot;
     mark = (Math.imul(mark, 31) + land) | 0;
-    if (drive === this.drive && mark === this.mark) return;
+    if (fleet === this.fleet && mark === this.mark) return;
     this.mark = mark;
-    if (drive !== this.drive) this.vehicles.length = 0;
-    this.drive = drive;
+    if (fleet !== this.fleet) this.vehicles.length = 0;
+    this.fleet = fleet;
     this.links.fill(0);
     this.network.fill(0);
     this.stops.length = this.tiles.length = 0;
     const isPath = (x: number, y: number): boolean => pathAt(state, x, y);
     const roads: number[] = [];
+    // Of each tile, the sides its rails go on to, where an age has any.
+    const track = new Uint8Array(this.links.length);
+    const tram = fleet.some((d) => d.rails), others = fleet.some((d) => !d.rails);
     for (const b of state.buildings) {
       // The old road over wild land is nobody's street.
       if (b.kind !== 'road' || onWildLand(state, b)) continue;
       const code = pathCode(isPath, b.x, b.y);
       const t = tileIndex(b.x, b.y);
-      this.links[t] = (drive.rails ? code / LANE : code) & 15;
+      if (tram) track[t] = (code / LANE) & 15;
+      this.links[t] = others ? code & 15 : track[t]!;
       roads.push(t);
     }
     // A side that leads on to a bridge or into a square without rails leads nowhere.
     const has = new Uint8Array(this.links.length);
     for (const t of roads) has[t] = 1;
-    for (const t of roads) for (let s = 0; s < 4; s++) if (this.links[t]! & (1 << s) && !has[t + DX[s]! + DY[s]! * MAP_W]) this.links[t]! &= ~(1 << s);
+    for (const t of roads) for (let s = 0; s < 4; s++) if (!has[t + DX[s]! + DY[s]! * MAP_W]) { this.links[t]! &= ~(1 << s); track[t]! &= ~(1 << s); }
+    const lines = tram && others ? this.layLines(state, roads, track) : null;
+    this.rails.length = 0;
     let count = 0;
     for (const start of roads) {
       if (this.network[start] || !this.links[start]) continue;
       const size = this.flood(start, ++count);
+      this.rails[count] = tram && (!others || !!lines![start]);
       if (size >= MIN_NETWORK) {
         for (let i = 0; i < size; i++) this.tiles.push(this.queue[i]!);
       } else {
@@ -197,10 +224,88 @@ export class Traffic {
     // Whoever still stands on a path drives on, by a new way; the others are gone with theirs.
     for (let i = this.vehicles.length - 1; i >= 0; i--) {
       const v = this.vehicles[i]!;
-      const open = this.links[v.tile]!;
+      const open = v.drive.rails === !!this.rails[this.network[v.tile]!] ? this.links[v.tile]! : 0;
       if (open & (1 << v.from) && (v.rest > 0 || open & (1 << v.to))) v.route.length = 0;
       else this.vehicles.splice(i, 1);
     }
+  }
+
+  /**
+   * Gives the trams streets of their own where carts drive too (see `LINE_FROM`), and cuts those out of the paths of the
+   * others. Returns 1 for each of their tiles.
+   */
+  private layLines(state: GameState, roads: readonly number[], track: Uint8Array): Uint8Array {
+    const own = new Uint8Array(this.links.length);
+    const hall = townHall(state);
+    const hx = hall ? hall.x + 1 : MAP_W / 2, hy = hall ? hall.y + 1 : MAP_H / 2;
+    const seen = new Uint8Array(this.links.length);
+    const dist = new Int16Array(this.links.length).fill(-1);
+    /** The way over the rails to the tile farthest from `from`, at most `LINE_REACH` tiles on and clear of every line; `from` first. */
+    const leg = (from: number): number[] => {
+      const queue = [from];
+      dist[from] = 0;
+      for (let i = 0; i < queue.length; i++) {
+        const t = queue[i]!;
+        if (dist[t]! >= LINE_REACH) continue;
+        for (let s = 0; s < 4; s++) {
+          const next = t + DX[s]! + DY[s]! * MAP_W;
+          if (!(track[t]! & (1 << s)) || own[next] || dist[next] !== -1) continue;
+          dist[next] = dist[t]! + 1;
+          queue.push(next);
+        }
+      }
+      const way = [queue[queue.length - 1]!];
+      while (way[0] !== from) {
+        const t = way[0]!;
+        for (let s = 0; s < 4; s++) {
+          const before = t + DX[s]! + DY[s]! * MAP_W;
+          if (track[t]! & (1 << s) && dist[before] === dist[t]! - 1) { way.unshift(before); break; }
+        }
+      }
+      for (const t of queue) dist[t] = -1;
+      return way;
+    };
+    const lay = (way: readonly number[]): void => { for (const t of way) own[t] = 1; };
+    let laid = 0;
+    for (const start of roads) {
+      if (seen[start] || !this.links[start]) continue;
+      const size = this.flood(start, 1);
+      const net = Array.from(this.queue.subarray(0, size));
+      for (const t of net) { seen[t] = 1; this.network[t] = 0; }
+      if (size < LINE_FROM) {
+        // A short street is all the tram's, if its rails hang together.
+        const way = net.filter((t) => track[t]);
+        if (size >= MIN_NETWORK && way.length === size) lay(net);
+        continue;
+      }
+      for (; laid < MAX_LINES; laid++) {
+        // The first line passes the hall; the next begins as far from the lines as it can.
+        let from = -1, best = Infinity;
+        for (const t of net) {
+          if (!track[t] || own[t]) continue;
+          const x = t % MAP_W, y = (t / MAP_W) | 0;
+          let far = Math.abs(x + 0.5 - hx) + Math.abs(y + 0.5 - hy);
+          if (laid > 0) {
+            let near = Infinity;
+            for (const o of net) if (own[o]) near = Math.min(near, Math.abs((o % MAP_W) - x) + Math.abs(((o / MAP_W) | 0) - y));
+            far = Math.abs(near - LINE_REACH / 2);
+          }
+          if (far < best) { best = far; from = t; }
+        }
+        if (from < 0) break;
+        const there = leg(from);
+        lay(there);
+        const back = leg(from);
+        lay(back);
+        if (there.length + back.length - 1 < MIN_NETWORK) { for (const t of [...there, ...back]) own[t] = 0; break; }
+      }
+    }
+    // A line hangs together with itself alone, and carts turn round before it.
+    for (const t of roads) {
+      if (own[t]) this.links[t] = track[t]!;
+      for (let s = 0; s < 4; s++) if (own[t + DX[s]! + DY[s]! * MAP_W] !== own[t]) this.links[t]! &= ~(1 << s);
+    }
+    return own;
   }
 
   /** Marks everything that hangs together with `start`; its tiles are then the first of `queue`. */
@@ -221,15 +326,20 @@ export class Traffic {
     return n;
   }
 
-  /** How many vehicles these paths carry; fewer at night. Trams share one line, so each network has one. */
-  capacity(night: boolean): number {
+  /** How many vehicles these paths carry; fewer at night, and half as many to save the battery. A tram has its line to itself. */
+  capacity(night: boolean, sparing = false): number {
     let most = Math.min(MAX_VEHICLES, Math.ceil(this.tiles.length / TILES_EACH));
-    if (this.drive.rails) {
-      let nets = 0, last = 0;
-      for (const t of this.tiles) if (this.network[t] !== last) { nets++; last = this.network[t]!; }
-      most = Math.min(most, nets);
+    let trams = 0, last = 0, open = false;
+    for (const t of this.tiles) {
+      const net = this.network[t]!;
+      if (net === last) continue;
+      last = net;
+      if (this.rails[net]) trams++;
+      else open = true;
     }
-    return this.tiles.length === 0 ? 0 : night ? Math.ceil(most / 2) : most;
+    if (!open) most = Math.min(most, trams);
+    if (night) most = Math.ceil(most / 2);
+    return sparing ? Math.ceil(most / 2) : most;
   }
 
   /** One of `among` on the same network as `tile` and at least `far` tiles from it, each as likely as the next, or -1. */
@@ -271,7 +381,19 @@ export class Traffic {
   }
 
   private place(v: Vehicle): void {
-    wayPoint(v.tile % MAP_W, (v.tile / MAP_W) | 0, v.from, v.to, v.d, this.drive.rails ? 0 : KEEP_RIGHT, v);
+    wayPoint(v.tile % MAP_W, (v.tile / MAP_W) | 0, v.from, v.to, v.d, v.drive.rails ? 0 : KEEP_RIGHT, v);
+  }
+
+  /** What drives there next: the tram on its line, elsewhere the kind of which there are fewest. */
+  private kindFor(rails: boolean): Drive {
+    let best = this.fleet[0]!, fewest = Infinity;
+    for (const d of this.fleet) {
+      if (d.rails !== rails) continue;
+      let n = 0;
+      for (const v of this.vehicles) if (v.drive === d) n++;
+      if (n < fewest) { fewest = n; best = d; }
+    }
+    return best;
   }
 
   /** Puts one more vehicle on the road: on any street, the long ones more often, beside a place of trade if it has one. */
@@ -281,15 +403,17 @@ export class Traffic {
     // With few such places, others start from anywhere, so that they need not wait for each other.
     const tile = stop >= 0 && this.random() < 0.6 ? stop : street;
     const x = tile % MAP_W, y = (tile / MAP_W) | 0;
+    const rails = !!this.rails[this.network[tile]!];
     for (const o of this.vehicles) {
-      if (this.drive.rails ? this.network[o.tile] === this.network[tile] : Math.abs(o.x - x) + Math.abs(o.y - y) < 3) return;
+      if (rails ? this.network[o.tile] === this.network[tile] : Math.abs(o.x - x) + Math.abs(o.y - y) < 3) return;
     }
     let from = Math.floor(this.random() * 4);
     while (!(this.links[tile]! & (1 << from))) from = (from + 1) & 3;
     const route: number[] = [];
     if (!this.plan(tile, route)) return;
+    const drive = this.kindFor(rails);
     const v: Vehicle = {
-      id: this.nextId++, tile, from, to: route.pop()!, d: 0, route, rest: 0, held: 0, speed: 0, size: 0,
+      id: this.nextId++, drive, length: drive.length, tile, from, to: route.pop()!, d: 0, route, rest: 0, held: 0, speed: 0, size: 0,
       trips: 2 + Math.floor(this.random() * 4), x: 0, y: 0, dx: 0, dy: 0,
     };
     this.place(v);
@@ -298,7 +422,7 @@ export class Traffic {
 
   /** Tiles still to go on this one. */
   private left(v: Vehicle): number {
-    return wayLength(v.from, v.to, this.drive.rails ? 0 : KEEP_RIGHT) - v.d;
+    return wayLength(v.from, v.to, v.drive.rails ? 0 : KEEP_RIGHT) - v.d;
   }
 
   /**
@@ -335,14 +459,15 @@ export class Traffic {
   private blocked(v: Vehicle, citizens: readonly Citizen[]): boolean {
     if (this.crossingTaken(v)) return true;
     // The one in front, along the road and so round bends too.
-    const left = this.left(v), gap = this.drive.length + 0.15;
+    const left = this.left(v);
     const next = v.tile + DX[v.to]! + DY[v.to]! * MAP_W;
     for (const o of this.vehicles) {
       if (o === v) continue;
+      const gap = (v.length + o.length) / 2 + 0.15;
       if (o.tile === next && o.from === back(v.to) && left + o.d < gap) return true;
       if (o.tile === v.tile && o.from === v.from && o.d > v.d && o.d - v.d < gap) return true;
     }
-    const reach = this.drive.length / 2;
+    const reach = v.length / 2;
     for (const c of citizens) {
       if (c.hidden) continue;
       const onPath = this.keepsRight(c);
@@ -354,7 +479,7 @@ export class Traffic {
     for (const o of this.guests) {
       const ex = o.x - v.x, ey = o.y - v.y;
       const ahead = ex * v.dx + ey * v.dy;
-      if (ahead > 0 && ahead < (this.drive.length + o.length) / 2 + 0.25 && Math.abs(ey * v.dx - ex * v.dy) < 0.36) return true;
+      if (ahead > 0 && ahead < (v.length + o.length) / 2 + 0.25 && Math.abs(ey * v.dx - ex * v.dy) < 0.36) return true;
     }
     for (const o of this.vehicles) {
       if (o === v) continue;
@@ -363,7 +488,7 @@ export class Traffic {
       const facing = o.dx * v.dx + o.dy * v.dy;
       // One that comes the other way passes on its own side; of two that meet at a crossing the older one goes first.
       if (ahead <= 0 || facing < -0.5 || (facing < 0.5 && o.id > v.id)) continue;
-      if (ahead < this.drive.length + 0.2 && Math.abs(ey * v.dx - ex * v.dy) < 0.36) return true;
+      if (ahead < (v.length + o.length) / 2 + 0.2 && Math.abs(ey * v.dx - ex * v.dy) < 0.36) return true;
     }
     return false;
   }
@@ -385,7 +510,7 @@ export class Traffic {
     const all = this.vehicles.length + this.guests.length;
     for (let i = 0; i < all; i++) {
       const v = this.vehicles[i] ?? this.guests[i - this.vehicles.length]!;
-      const reach = ('length' in v ? v.length : this.drive.length) / 2 + 0.12;
+      const reach = v.length / 2 + 0.12;
       const ex = c.x + out.x - v.x, ey = c.y + out.y - v.y;
       const along = Math.abs(ex * v.dx + ey * v.dy);
       if (along > reach + 0.3) continue;
@@ -399,12 +524,13 @@ export class Traffic {
     return out;
   }
 
-  update(citizens: readonly Citizen[], dt: number, night: boolean): void {
+  update(citizens: readonly Citizen[], dt: number, night: boolean, sparing = false): void {
     const step = Math.min(dt, 0.1);
-    const most = this.capacity(night);
     this.due -= step;
     if (this.due <= 0) {
-      this.due = 2.5 + this.random() * 4;
+      const most = this.capacity(night, sparing);
+      // A large town fills as soon as a small one.
+      this.due = (2.5 + this.random() * 4) / Math.max(1, most / 6);
       if (this.vehicles.length < most) this.spawn();
     }
     for (let i = this.vehicles.length - 1; i >= 0; i--) {
@@ -426,10 +552,10 @@ export class Traffic {
       else if (v.held <= PATIENCE) v.held = 0;
       const waits = v.held > 0 && v.held <= PATIENCE;
       if (v.held > PATIENCE) v.held = v.held > PATIENCE + 1.5 ? 0 : v.held + step;
-      const want = waits ? 0 : this.drive.speed;
+      const want = waits ? 0 : v.drive.speed;
       v.speed += Math.max(-step * 4, Math.min(step * 1.2, want - v.speed));
       v.d += v.speed * step;
-      const length = wayLength(v.from, v.to, this.drive.rails ? 0 : KEEP_RIGHT);
+      const length = wayLength(v.from, v.to, v.drive.rails ? 0 : KEEP_RIGHT);
       if (v.d >= length) this.next(v, v.d - length);
       this.place(v);
     }
@@ -454,7 +580,7 @@ export class Traffic {
   private leave(v: Vehicle): boolean {
     if (!this.plan(v.tile, v.route)) return false;
     // Back the way it came: it turns round once nobody else is on the tile or about to be.
-    if (v.route[v.route.length - 1] === v.from && !this.drive.rails) {
+    if (v.route[v.route.length - 1] === v.from && !v.drive.rails) {
       for (const o of this.vehicles) {
         // Whoever stands right behind waits for it; of two that want to turn round here, the older one goes first.
         if (o === v || (o.rest > 0 && o.id > v.id) || (o.tile !== v.tile && (back(o.to) === v.from || o.tile + DX[o.to]! + DY[o.to]! * MAP_W !== v.tile || this.left(o) > 1))) continue;
@@ -474,12 +600,15 @@ export class Traffic {
   }
 }
 
-/** The models that must have arrived before an age drives (see `ModelLibrary.resolveAge`). */
+/** The model of a kind of vehicle in an age. */
+const modelOf = (drive: Drive, age: number): string => `${vehicleModel(age)}${drive.model}`;
+/** The model that must have arrived before an age drives (see `ModelLibrary.resolveAge`); its other kinds are in the same pack. */
 const VEHICLES = ['vehicle_a#'] as const;
 
 export class Vehicles {
   readonly traffic = new Traffic();
-  private mesh: THREE.InstancedMesh;
+  /** One for each kind the age has; the others stay empty and are not drawn. */
+  private meshes: THREE.InstancedMesh[] = [];
   private shade: THREE.InstancedMesh;
   private yaw = new Float32Array(MAX_VEHICLES);
   private who = new Int32Array(MAX_VEHICLES);
@@ -501,15 +630,13 @@ export class Vehicles {
       scene.add(mesh);
       return mesh;
     };
-    this.mesh = make(new THREE.BufferGeometry(), material);
-    this.shade = make(new THREE.CircleGeometry(0.5, 14).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({
-      color: 0x1d2a12, transparent: true, opacity: 0.26, depthWrite: false,
-    }));
+    for (let k = 0; k < KINDS; k++) this.meshes.push(make(new THREE.BufferGeometry(), material));
+    this.shade = make(shadeDisc(), shadeMaterial(0.26));
     this.shade.renderOrder = 1;
   }
 
-  /** `on`: false while the village is being rearranged, or for low-power play. Returns how many are out. */
-  update(state: GameState, age: number, dt: number, time: number, night: boolean, on: boolean): number {
+  /** `on`: false while the village is being rearranged, or for low-power play; `sparing`: half as many. Returns how many are out. */
+  update(state: GameState, age: number, dt: number, time: number, night: boolean, on: boolean, sparing = false): number {
     const traffic = this.traffic;
     if (state !== this.state) {
       traffic.clear();
@@ -521,23 +648,23 @@ export class Vehicles {
       this.wanted = age;
       this.modelsVersion = this.models.version;
       drawn = this.models.resolveAge(age, VEHICLES);
-      this.mesh.geometry = this.models.get(this.models.resolve(vehicleModel(drawn)));
+      FLEETS[drawn - 1]!.forEach((drive, k) => { this.meshes[k]!.geometry = this.models.get(this.models.resolve(modelOf(drive, drawn))); });
     }
     if (drawn !== this.age || state.rev !== this.rev) {
       this.age = drawn;
       this.rev = state.rev;
       traffic.read(state, drawn);
     }
-    if (on) traffic.update(state.citizens, dt, night);
+    if (on) traffic.update(state.citizens, dt, night, sparing);
     const count = on ? traffic.vehicles.length : 0;
-    this.mesh.count = this.shade.count = count;
-    this.mesh.visible = this.shade.visible = count > 0;
-    if (count === 0) return 0;
-    const m = this.mesh.instanceMatrix.array as Float32Array;
+    for (const mesh of this.meshes) mesh.count = 0;
+    this.shade.count = count;
+    this.shade.visible = count > 0;
     const s = this.shade.instanceMatrix.array as Float32Array;
     const turn = Math.min(1, dt * 7);
     for (let i = 0; i < count; i++) {
       const v = traffic.vehicles[i]!;
+      const mesh = this.meshes[traffic.fleet.indexOf(v.drive)]!;
       const target = Math.atan2(v.dx, v.dy);
       // A long vehicle swings round a little after its nose.
       if (this.who[i] !== v.id) { this.who[i] = v.id; this.yaw[i] = target; }
@@ -547,22 +674,27 @@ export class Vehicles {
       const size = Math.max(0.01, v.size);
       const cos = Math.cos(this.yaw[i]!) * size, sin = Math.sin(this.yaw[i]!) * size;
       const bob = v.speed > 0.05 ? Math.abs(Math.sin(time * 7 + v.id)) * 0.012 : 0;
+      const m = mesh.instanceMatrix.array as Float32Array;
+      const at = mesh.count++ * 16;
+      m[at] = cos; m[at + 1] = 0; m[at + 2] = -sin; m[at + 3] = 0;
+      m[at + 4] = 0; m[at + 5] = size; m[at + 6] = 0; m[at + 7] = 0;
+      m[at + 8] = sin; m[at + 9] = 0; m[at + 10] = cos; m[at + 11] = 0;
+      m[at + 12] = v.x; m[at + 13] = 0.01 + bob; m[at + 14] = v.y; m[at + 15] = 1;
       const o = i * 16;
-      m[o] = cos; m[o + 1] = 0; m[o + 2] = -sin; m[o + 3] = 0;
-      m[o + 4] = 0; m[o + 5] = size; m[o + 6] = 0; m[o + 7] = 0;
-      m[o + 8] = sin; m[o + 9] = 0; m[o + 10] = cos; m[o + 11] = 0;
-      m[o + 12] = v.x; m[o + 13] = 0.01 + bob; m[o + 14] = v.y; m[o + 15] = 1;
-      const wide = 0.56, long = traffic.drive.length * 1.08;
+      const wide = 0.56, long = v.length * 1.08;
       s[o] = cos * wide; s[o + 1] = 0; s[o + 2] = -sin * wide; s[o + 3] = 0;
       s[o + 4] = 0; s[o + 5] = 1; s[o + 6] = 0; s[o + 7] = 0;
       s[o + 8] = sin * long; s[o + 9] = 0; s[o + 10] = cos * long; s[o + 11] = 0;
       s[o + 12] = v.x; s[o + 13] = 0.012; s[o + 14] = v.y; s[o + 15] = 1;
     }
-    uploadFirst(this.mesh.instanceMatrix, count, 16);
-    uploadFirst(this.shade.instanceMatrix, count, 16);
+    for (const mesh of this.meshes) {
+      mesh.visible = mesh.count > 0;
+      if (mesh.count > 0) uploadFirst(mesh.instanceMatrix, mesh.count, 16);
+    }
+    if (count > 0) uploadFirst(this.shade.instanceMatrix, count, 16);
     return count;
   }
 }
 
 // The styles of paths and the ways of driving are both listed by age.
-if (DRIVES.length !== PATH_STYLES.length) throw new Error('every age needs a way of driving');
+if (FLEETS.length !== PATH_STYLES.length) throw new Error('every age needs a way of driving');

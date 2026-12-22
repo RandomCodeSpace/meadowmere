@@ -3,7 +3,7 @@
     Blender -b --factory-startup --python art/build_vehicles.py [-- vehicle_a1 merchant_wagon_a4 ...]
 
 A vehicle points to -Y, is at most 1.4 tiles long and .46 wide (two pass on one path), and stands on the ground at full
-size. All of it is one model, so all the traffic is one draw. The steam tram looks the same from both ends, because it
+size. All of it is one model, so all the traffic of a kind is one draw (Steam Town has three kinds: `vehicle_a4`, `_2`, `_3`). The steam tram looks the same from both ends, because it
 turns back without turning round. The merchant's is the same vehicle, larger, facing +X on two tiles, with a striped
 awning over its goods on the side that faces the player. A tram cannot leave its rails, so in
 Market Town he has a steam cart, and in the Town he keeps the covered wagon he always had.
@@ -121,6 +121,41 @@ def vehicle_4():
     cone(.055, .085, .07, (0, 0, .86), GOLD, 7)
 
 
+def dray():
+    """A brewer's dray behind a bay horse, with three barrels: it shares the streets of Steam Town with the tram."""
+    beast(-.56, "#8A5230", "#4A2B1C")
+    for s in (-1, 1):
+        beam((s*.1, -.44, .3), (s*.12, .0, .24), .026, b.wood)
+        for y in (.16, .5):
+            wheel(s*.19, y, .11, .11, .045, "#2F6B62", GOLD, IRON, s > 0)
+    box((.38, .74, .05), (0, .31, .25), TEAL)
+    box((.4, .03, .1), (0, .67, .31), "#2F8A7C")
+    for y in (.24, .42, .59):
+        cyl(.085, .3, (0, y, .36), "#A5663A", 8, (0, 90, 0))
+        for x in (-.09, .09):
+            cyl(.09, .03, (x, y, .36), "#4A4038", 8, (0, 90, 0))
+    box((.32, .1, .05), (0, .04, .37), b.wood)
+    driver(.04, .37, "#4B6E8E", "#3A3330")
+
+
+def steam_car():
+    """A steam carriage: a high seat in front, a boiler with its funnel behind."""
+    for s in (-1, 1):
+        wheel(s*.19, -.27, .11, .11, .045, IRON, CREAM, GOLD, s > 0)
+        wheel(s*.2, .24, .15, .15, .05, IRON, CREAM, GOLD, s > 0)
+        ball(.045, (s*.13, -.41, .3), LAMP)
+    side_shape([(-.4, .15), (.44, .15), (.44, .32), (-.1, .32), (-.26, .28), (-.4, .32)], -.15, .15, "#2F5E8C")
+    box((.31, .85, .025), (0, .02, .165), GOLD)
+    bar((.28, .08, .2), (0, .06, .42), "#8E2F28")
+    cyl(.12, .34, (0, .3, .47), COPPER[1], 9)
+    cyl(.13, .03, (0, .3, .42), GOLD, 9)
+    cone(.12, .05, .07, (0, .3, .67), COPPER[2], 9)
+    cyl(.04, .16, (0, .3, .76), IRON, 7)
+    cone(.045, .07, .05, (0, .3, .86), GOLD, 7)
+    beam((0, -.26, .28), (0, -.16, .44), .022, IRON)
+    driver(-.03, .33, "#7A4A6E", "#33302E")
+
+
 def vehicle_5():
     """An early motor car: open, red and brass, with a driver and a passenger."""
     for s in (-1, 1):
@@ -151,9 +186,7 @@ def vehicle_6():
         box((.41, .035, .24), (0, y, .4), WHITE)
     side_shape(ends(.6, .5, .6), -.215, .215, WHITE)
     for y in (-.24, .24):
-        box((.32, .4, .025), (0, y, .612), "#20426B")
-        for u in (-.08, .08):
-            box((.012, .4, .03), (u, y, .612), "#7FA8D6")
+        panel(0, y, .612, .32, .4, t=.025)
     for s in (-1, 1):
         ball(.035, (s*.13, -.585, .19), LAMP)
 
@@ -212,6 +245,7 @@ if __name__ == "__main__":
     vehicles = {1: vehicle_1, 2: vehicle_2, 3: vehicle_3, 4: vehicle_4, 5: vehicle_5, 6: vehicle_6, 7: vehicle_7}
     generate_exact({
         **{f"vehicle_a{i}": (f, (1, 1.4), 600) for i, f in vehicles.items()},
+        "vehicle_a4_2": (dray, (1, 1.4), 600), "vehicle_a4_3": (steam_car, (1, 1.4), 600),
         **{f"caravan_vehicle_a{i}": (caravan(i), (1 if i < 7 else 2, 2), 2400) for i in CARAVANS},
         **{f"merchant_wagon_a{i}": (merchant(i, f) if i != 4 else merchant(4, cart_4, 1.45), (2, 1), 1000) for i, f in vehicles.items() if i != 3},
     })

@@ -10,6 +10,7 @@ import type { Building } from '../sim/state';
 import { animalVariant } from '../sim/variants';
 import type { ModelLibrary } from './models';
 import { uploadFirst } from './upload';
+import { shadeDisc, shadeMaterial } from './shade';
 
 /** The open yard inside a pen where an animal's centre may be, relative to the pen's centre (x across, z down the map). */
 export interface Yard {
@@ -173,10 +174,8 @@ export class Herd {
   visible = 0;
 
   constructor(private scene: THREE.Scene, private models: ModelLibrary, private material: THREE.Material) {
-    this.shadowGeometry = new THREE.CircleGeometry(0.5, 14).rotateX(-Math.PI / 2);
-    this.shadowMaterial = new THREE.MeshBasicMaterial({
-      color: 0x1d2a12, transparent: true, opacity: 0.26, depthWrite: false,
-    });
+    this.shadowGeometry = shadeDisc();
+    this.shadowMaterial = shadeMaterial(0.26);
     for (let m = 0; m < MODELS.length; m++) this.meshes.push(this.make(this.models.get(MODELS[m]!), this.material, 8));
     this.shadow = this.make(this.shadowGeometry, this.shadowMaterial, 16);
     this.shadow.renderOrder = 1;

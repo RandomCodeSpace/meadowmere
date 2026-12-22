@@ -354,7 +354,6 @@ test('raise the town hall era by era, from the list of what each needs to a city
     await expectAllModelsInEra(page, era);
     await expect(banner).toBeVisible();
     await expect(banner).toContainText(def.name);
-    await expect(page.locator('#toasts')).toContainText(`Your village is now ${withA(def.name)}`);
     const sparks = await page.evaluate(() => {
       const w = window as GameWindow & { confetti?: number };
       const thrown = w.confetti ?? 0;
@@ -365,6 +364,10 @@ test('raise the town hall era by era, from the list of what each needs to a city
     if (landscape && era === 1) {
       await page.screenshot({ path: shot('era-celebration') });
     }
+    // Nothing else is on the screen while the age begins (a tap has ended it already); then all of it is back, with the news.
+    if (era === 1) await expect(page.locator('#ui')).toHaveClass(/hushed/);
+    await expect(page.locator('#ui')).not.toHaveClass(/hushed/, { timeout: 60_000 });
+    await expect(page.locator('#toasts')).toContainText(`Your village is now ${withA(def.name)}`);
     await expect(panel).toBeVisible();
     const after = ERAS[era + 1] ?? def;
     await expect(panel.locator('h2')).toHaveText(`${after.name} ${Math.min(era + 2, ERAS.length)}/${ERAS.length}`);
@@ -384,6 +387,63 @@ test('raise the town hall era by era, from the list of what each needs to a city
   expect(await page.evaluate(() => ((window as GameWindow).meadowmere!.renderer as unknown as EraRenderer).eraAnimating)).toBe(false);
   await expect(page.locator('#era-banner')).toBeHidden();
   await expectAllModelsInEra(page, ERAS.length - 1);
+});
+
+test('an age begins without taking a player away from an open strip, and quite still for less motion', async ({ page }) => {
+  await page.addInitScript(({ key, data }) => {
+    localStorage.setItem(key, JSON.stringify(data));
+  }, { key: SAVE_KEY, data: serialize(hamlet(), Date.now()) });
+  await openGame(page);
+  type Moment = { active: boolean; now: string | null };
+  const look = () => page.evaluate(() => {
+    const g = (window as GameWindow).meadowmere!;
+    const { x, z, span } = (g.renderer as unknown as EraRenderer).view;
+    return { at: [x, z, span].map((v) => Math.round(v * 100) / 100), ...{ now: (g as unknown as { moment: Moment }).moment.now } };
+  });
+  /** The builders are done with the next hall now. */
+  const raise = () => page.evaluate((halls) => {
+    const { state } = (window as GameWindow).meadowmere!;
+    const b = state.buildings.find((q) => q.kind.startsWith('townhall'))!;
+    b.improvement = { to: halls[halls.indexOf(b.kind) + 1]!, startedAt: state.time - 1e5 };
+    state.sites.push(b);
+    state.rev++;
+  }, ERAS.map((era) => era.hall));
+  const over = () => expect.poll(async () => (await look()).now, { timeout: 60_000 }).toBeNull();
+  const line = page.locator('#age-line');
+
+  // With Build open the light and the name come to where the player is.
+  await page.locator('[data-tool="build"]').tap();
+  await expect(page.locator('#palette')).toBeVisible();
+  const before = await look();
+  await raise();
+  await expect(page.locator('#era-banner')).toContainText(ERAS[1]!.name, { timeout: 60_000 });
+  await expect(page.locator('#palette')).toBeVisible();
+  expect((await look()).at).toEqual(before.at);
+  await over();
+  expect((await look()).at).toEqual(before.at);
+  await page.locator('#palette .close').tap();
+
+  // On a phone that asks for less motion too.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const still = await look();
+  await raise();
+  await expect(page.locator('#era-banner')).toContainText(ERAS[2]!.name, { timeout: 60_000 });
+  await over();
+  expect((await look()).at).toEqual(still.at);
+  await expect(line).toHaveCount(0);
+
+  // Otherwise the camera goes out to the first train, one line says so, and a tap there ends it by the hall.
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await raise();
+  await expect.poll(async () => (await look()).now, { timeout: 60_000 }).toBe('there');
+  await expect(line).toHaveText('The railway has reached your town.');
+  expect((await look()).at[0]).toBeLessThan(5);
+  await tapMap(page, await openMapPoint(page));
+  await over();
+  const h = await hall(page);
+  const [x, z] = (await look()).at;
+  expect(Math.hypot(x! - h.x - 1.5, z! - h.y - 1.5)).toBeLessThan(0.1);
+  await expect(page.locator('#ui')).not.toHaveClass(/hushed/);
 });
 
 test('loading an older save placed into a later era does not replay the wave animation', async ({ page }) => {

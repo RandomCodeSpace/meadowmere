@@ -2,7 +2,7 @@
 // for it. A tap on a group that is behind goes to the next building in it; the
 // buildings that are behind carry a small mark on the map while this is open.
 
-import { icon, iconName } from '../icons';
+import { emblem, icon, iconName } from '../icons';
 import { BUILDINGS, ERAS, STARS, STAR_TAXES, type BuildingKind, type Group } from '../sim/defs';
 import { eraNeeds, populationCap, type EraNeed } from '../sim/eras';
 import { toGive } from '../sim/requests';
@@ -76,7 +76,7 @@ export class HallView implements PanelView {
       const locked = why === 'level' ? `${icon('locked')}${icon('star')}<b>${to.level}</b>` : (why === 'needs' ? icon('locked') : '') + priceHtml(price);
       const says = why === 'level' ? `. Opens at level ${to.level}` : why === 'needs' ? '. The village is not ready yet' : why ? '. Not enough to pay for it' : '';
       return {
-        who: pictureOf(era.hall, state.era + (next ? 1 : 0), this.baseUrl), name: era.name, tags: ` <small>${state.era + (next ? 2 : 1)}/${ERAS.length}</small>`,
+        who: pictureOf(era.hall, state.era + (next ? 1 : 0), this.baseUrl), name: `${emblem(state.era + (next ? 2 : 1))}${era.name}`, tags: ` <small>${state.era + (next ? 2 : 1)}/${ERAS.length}</small>`,
         facts: factsHtml([{ icon: 'villagers', text: String(cap), label: `Room for ${cap} villagers` },
           ...(next ? [] : [{ icon: 'star' as const, text: `${stars}/${STARS.length}`, label: `${stars} of ${STARS.length} stars. Each one brings ${Math.round(STAR_TAXES * 100)}% more taxes` }])]),
         middle: work ? `<p class="about">${escapeHtml(era.desc)}</p>`

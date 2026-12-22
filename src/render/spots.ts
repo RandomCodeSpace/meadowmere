@@ -46,6 +46,8 @@ export class Spots {
   private material = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide });
   readonly mesh = new THREE.InstancedMesh(tileMark(), this.material, MOST);
 
+  private marked = false;
+
   constructor() {
     this.mesh.visible = false;
     this.mesh.frustumCulled = false;
@@ -53,7 +55,7 @@ export class Spots {
   }
 
   show(spots: WishSpots | null): void {
-    this.mesh.visible = !!spots;
+    this.marked = !!spots;
     if (!spots) return;
     const { home, tiles } = spots;
     const { w, h } = BUILDINGS[home.kind];
@@ -71,7 +73,9 @@ export class Spots {
     this.mesh.instanceColor!.needsUpdate = true;
   }
 
-  update(time: number): void {
+  /** `hushed`: something else has the player's eyes just now. */
+  update(time: number, hushed: boolean): void {
+    this.mesh.visible = this.marked && !hushed;
     if (this.mesh.visible) this.material.opacity = 0.85 + Math.sin(time * 4) * 0.15;
   }
 }

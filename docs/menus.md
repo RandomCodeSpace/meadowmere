@@ -133,6 +133,10 @@ at is out of sight, it points at the goal, which leads there. It stands right at
   from the start and only become visible, so nothing moves under a finger. Every other village shows everything.
 - **Newcomers say hello.** The first villager of each of the first five homes steps out, waves and says their name in a
   label without a button; later one in ten does. The camera never moves for it.
+- **An age begins** (`src/moment.ts`): the light runs over the town, the name stands under the new hall, then the camera goes
+  out for three seconds to what the age brings, with one line of at most seven words, and home to the hall. All numbers,
+  buttons, signs and news step aside for it (`Hud.hush`) and come back after it. One tap ends it at once. It never takes the
+  camera from a player who builds, sows or reads a strip, nor from one whose phone asks for less motion: they see the light and the name.
 - **Back after half an hour or more**, the player reads that the village waited, then the goal. Nothing happens while the game is closed,
   so no message ever says that something was lost or missed.
 - **What's new is a letter** beside the map. It never opens by itself, and goes once it is read.
