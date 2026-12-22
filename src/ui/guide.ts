@@ -722,7 +722,7 @@ function groupWaiting(state: GameState, g: GroupState): string {
 /** What the next era still needs, in words, e.g. "Town needs: 55 villagers (41), a School". */
 function eraWaiting(state: GameState): string {
   const next = ERAS[state.era + 1];
-  if (!next) return '🏙️ Your village is a city.';
+  if (!next) return `${ERAS[state.era]!.emoji} Your village is a ${ERAS[state.era]!.name}.`;
   const missing = eraNeeds(state, state.era + 1).filter((n) => !n.met)
     .map((n) => (n.kind === 'group' ? `${n.text.toLowerCase()} (${n.have} of ${n.need})` : `${n.text} (${Math.floor(n.have)} now)`));
   const hall = townHall(state);

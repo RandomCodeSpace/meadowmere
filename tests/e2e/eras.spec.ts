@@ -7,7 +7,7 @@
 // the running game before each step (the situation, never the action).
 
 import { expect, type Page } from '@playwright/test';
-import { BASE_STORAGE, BUILDINGS, ERAS, MAX_LEVEL, improveSeconds, type BuildingKind } from '../../src/sim/defs';
+import { BASE_STORAGE, BUILDINGS, ERAS, MAX_LEVEL, builtAs, improveSeconds, type BuildingKind } from '../../src/sim/defs';
 import { LAST_ERA, essentials, leftBehind } from '../../src/sim/eras';
 import { lookModel } from '../../src/sim/looks';
 import { QUESTS } from '../../src/sim/quests';
@@ -15,7 +15,7 @@ import { keyTechs } from '../../src/sim/research';
 import { serialize } from '../../src/sim/save';
 import { recompute } from '../../src/sim/sim';
 import {
-  TOWNHALL_X, TOWNHALL_Y, defNow, emptyState, hash2, insertBuilding, newGame, placementError, townHall, upgradePrice, xpForLevel, type GameState,
+  TOWNHALL_X, TOWNHALL_Y, emptyState, hash2, insertBuilding, newGame, placementError, townHall, upgradePrice, xpForLevel, type GameState,
 } from '../../src/sim/state';
 import { SAVE_KEY, openGame, tapMap, test, thumbSrc, waitForGame, type GameWindow, revealCard } from './helpers';
 
@@ -219,7 +219,7 @@ test('the hall says what the next age needs, and leads to a building that is beh
     const tile = needs.locator(`[data-group="${g.group}"]`);
     await expect(tile).toHaveClass(/low/);
     await expect(tile).toHaveText(`${g.ready}/${g.total}`);
-    for (const { kind } of g.missing) await expect(tile).toHaveAttribute('aria-label', new RegExp(`Still to build: .*${defNow(s, kind).name}`));
+    for (const { kind } of g.missing) await expect(tile).toHaveAttribute('aria-label', new RegExp(`Still to build: .*${BUILDINGS[builtAs(kind, 1)].name}`));
   }
   // With nothing behind in it, a group leads to Build, at what is missing.
   const services = needs.locator('[data-group="services"]');
