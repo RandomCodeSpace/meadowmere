@@ -86,6 +86,10 @@ top of what they save for the hall, or at once when the goal asks for it. Set `l
 its players pass the landmark goals by, unpaid. Two villages alone move an era by some 3 minutes either way, so
 compare several before believing a difference.
 
+The **Ages** lines give, for each style and age, how long it took, taps a minute and the longest time between two, what came in,
+the wishes, how much of the time the stores of food, wood and stone were full (what is made then is of no use), and what the
+next hall waited for (`runs[*].ages`, kept by `tools/balance/ages.ts`).
+
 The **Taps** lines give, for each style and age, the ten most frequent things a tap did, what was built and improved most (a
 village's number), where the coins went, the longest time from one purchase to the next, and the dearest single thing in minutes of what
 comes in (`runs[*].acts`, kept by `tools/balance/acts.ts`). What costs less than half a minute of that is no purchase: nobody saves for it.

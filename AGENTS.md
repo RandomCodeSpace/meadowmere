@@ -16,6 +16,12 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   for simulated hours and report pacing, e.g. `pnpm balance -- --hours 2 --seeds 101`. Use it to
   put numbers behind any change to `src/sim/defs.ts` or to the rules. `--jobs`, `--quick`
   (two villages) and `--compare <before.json> <after.json>` make that quick.
+- `pnpm looks <before> [<after>]` (`tools/looks/compare.mjs`) proves that a change which should not be seen is not seen: it
+  builds two commits (or `.`, the files as they are, the default for the second), takes the same eight still pictures of a
+  grown village from both (day, evening, night, rain, snow, fog, near and from high up) and compares them point by point, in
+  about 20 seconds. The same build twice gives exactly 0. It writes a page of the differences and ends with code 1 when there are
+  any. Run it for every change to `src/render/` that is only meant to be quicker or tidier. It sees neither the interface nor
+  what goes wrong only while something moves.
 - GitHub Actions (`.github/workflows/ci.yml`) runs the unit tests and the build on every push. The
   browser tests run on every pull request that is ready and on every merge queue entry, but not on
   drafts (their check is called `quick`), nor on `main` when the queue has tested that very commit.
@@ -272,6 +278,12 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   any game speed: they start early enough to park when `nextAt` comes, or simply appear, and drive off when gone. They keep to paths
   as far as those go (`driveOver`). While they drive they are `Traffic.guests`: vehicles wait for them, villagers step
   aside, and they wait for nobody, because the rules set their time.
+  `poses.ts` is what villagers do with their hands (wave, hoe, hammer, saw, sit, fish, play), chosen once for each stop
+  from where the rules have them (`choosePose`). No skeletons: the arms are found when a body loads (sleeves must stay
+  pieces of their own), the vertex shader turns them, and the pose travels in the whole parts of the cloth colour.
+  `GameRenderer.wave(id, seconds)` lets any villager wave; whoever has a wish does so now and then.
+  In the rules villagers stay `WORK_SECONDS` where there is something to do (`BUSY` in `citizens.ts`). They roll dice of their
+  own there, so where they walk never changes what trade, orders or happiness bring.
 - `src/input/` — touch and mouse gestures. A tap acts at once; a second one within `DOUBLE_TAP_MS` zooms.
 - `src/ui/` — the DOM interface drawn over the canvas. **Read `docs/menus.md` before you touch a menu.**
   The game is always landscape: canvas and interface sit on one `#stage`, which `styles.css` turns a quarter
@@ -297,6 +309,9 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   The guide (`guide.ts`): `guideStep` is the goal's next step, `handStep` that or, in the Hamlet era, the work there is while the
   goal waits; `tests/follow.test.ts` plays a player who only follows it. It reads where its button is on every update (safe areas can arrive late and
   move the buttons), and keeps its hand and label off the button it points at and its row, and off the goal.
+  `newcomer.ts` is who says hello by name on moving in: news until they have been out of the door once.
+  A new village starts quietly (`quiet.ts`): each button and number appears when it first means something; browser tests see
+  all of them unless they call `waitForGame(page, true)`.
   The village map (`map.ts`, opened by `#btn-town`) is the living world: `main.ts` flies the camera up to `renderer.worldView`
   (`flyUp`, `fitWorld`; `renderer.world` lets the view past the limits of play until it is down again) and the pins come out when it is there.
   They are laid out again only when something they show changed, never per frame. What they lead to comes from

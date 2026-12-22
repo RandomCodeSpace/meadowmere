@@ -11,15 +11,15 @@ import {
   type GameState,
 } from '../src/sim/state';
 import { startResearch } from '../src/sim/research';
-import { canGive, giveRequest } from '../src/sim/requests';
+import { giveRequest } from '../src/sim/requests';
 import { swapWithMerchant } from '../src/sim/trade';
 import { collectBatch } from '../src/sim/water';
 import { handStep, siteFor, type GuideContext, type GuideStep } from '../src/ui/guide';
 import { pass } from './helpers';
 
 const MINUTES = 15;
-/** What it takes to see the hand and tap there. */
-const TAP_SECONDS = 2;
+/** What it takes to see the hand and tap there: a quick player, and one who looks about. */
+const PACES = [2, 5];
 
 /** Does what the hand asks for, as a tap in the game would. */
 function obey(state: GameState, ctx: GuideContext, step: GuideStep): void {
@@ -70,7 +70,7 @@ function obey(state: GameState, ctx: GuideContext, step: GuideStep): void {
       else throw new Error(`the hand points at ${step.act}`);
       return rest();
     case 'sheet':
-      if (step.act === 'fill') giveRequest(state, state.requests.slots.find((s) => s.request && canGive(state, s.request))!.request!.id);
+      if (step.act === 'fill') expect(giveRequest(state, step.order!)).toBeTruthy();
       else swapWithMerchant(state);
       return;
     case 'plot': rest(); ctx.plot = step.plots[0]!; return;
@@ -78,32 +78,41 @@ function obey(state: GameState, ctx: GuideContext, step: GuideStep): void {
   }
 }
 
-/** Something waits for a tap: a ripe crop or a full pen with room for it, or an empty field. */
-const waiting = (state: GameState): boolean => state.buildings.some((b) => ((b.kind === 'field' && !b.crop) || cropStage(state, b) === 3 || produceReady(state, b))
+/** Something waits for a tap: a ripe crop or a full pen with room for it, or an empty field while food is wanted. (Fields may rest while coins are being saved: src/ui/guide.ts.) */
+const waiting = (state: GameState): boolean => state.buildings.some((b) => ((b.kind === 'field' && !b.crop && state.food < state.storage * 0.75) || cropStage(state, b) === 3 || produceReady(state, b))
   && !waitsForRoom(state, b) && b.id >= state.wildBelow);
 
 describe('following the hand', () => {
-  for (const seed of [7, 101, 2024]) {
-    it(`leads village ${seed} through its first quarter of an hour without a pause`, () => {
+  for (const pace of PACES) for (const seed of [5, 7, 33, 101, 404, 2024]) {
+    it(`leads village ${seed} through its first quarter of an hour without a pause, at ${pace} seconds a tap`, () => {
       const state = newGame(seed);
       const ctx: GuideContext = { tool: { type: 'none' }, selected: null, sheet: null, plot: null };
       const log: string[] = [];
+      /** Seconds without a step, while something waits for a tap and at all, and the longest of each. */
       let silent = 0;
       let longest = 0;
+      let quiet = 0;
+      let quietest = 0;
+      let most = 0;
       let last = '';
       let turns = 0;
       while (state.time < MINUTES * 60) {
         const step = handStep(state, ctx);
+        // Never led into hunger: nobody who moved in leaves again.
+        expect(state.food, log.slice(-8).join('\n')).toBeGreaterThan(0);
+        expect(state.population).toBeGreaterThanOrEqual(most);
+        most = state.population;
         const goal = currentQuest(state)?.quest.id ?? '';
         if (!step) {
           silent = waiting(state) ? silent + 1 : 0;
           longest = Math.max(longest, silent);
+          quietest = Math.max(quietest, ++quiet);
           pass(state, 1);
           if (log.at(-1)?.startsWith('...') !== true) log.push(`... ${goal}`);
           continue;
         }
         expect(step.text.split(' ').length, step.text).toBeLessThanOrEqual(5);
-        silent = 0;
+        silent = quiet = 0;
         // Never round in circles, opening and closing the same thing: soon something in the village must change.
         const village = [goal, state.rev, ...Object.values(state.stats)].join();
         turns = village === last ? turns + 1 : 0;
@@ -111,9 +120,11 @@ describe('following the hand', () => {
         expect(turns, log.slice(-6).join('\n')).toBeLessThan(6);
         log.push(`${Math.floor(state.time / 60)}:${String(Math.floor(state.time % 60)).padStart(2, '0')} ${goal}: ${step.kind} ${step.text}`);
         obey(state, ctx, step);
-        pass(state, TAP_SECONDS);
+        pass(state, pace);
       }
-      expect(longest).toBeLessThanOrEqual(20);
+      expect(longest).toBeLessThanOrEqual(5);
+      // Everything grows and nobody wants anything: soon something ripens.
+      expect(quietest).toBeLessThanOrEqual(40);
       expect(state.population).toBeGreaterThanOrEqual(8);
     });
   }
