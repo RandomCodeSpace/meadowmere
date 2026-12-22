@@ -79,13 +79,18 @@ export function groundAt(x: number, y: number, seed: number, out: THREE.Color): 
 const tmp = new THREE.Color();
 const mixed = new THREE.Color();
 
-/** Ground colour at every tile corner of the map, so neighbouring tiles blend into each other. */
-export function grassColors(seed: number): Float32Array {
+/** The beach along the sea, the colour of the sand round the ponds (see `uSand` in effects.ts). */
+const SAND = new THREE.Color(0xe6d6a0);
+
+/** Ground colour at every tile corner of the map, so neighbouring tiles blend into each other. `sand`: how sandy a corner is (0 to 1). */
+export function grassColors(seed: number, sand: (x: number, y: number) => number = () => 0): Float32Array {
   const color = new THREE.Color();
   const out = new Float32Array(CORNERS_W * (MAP_H + 1) * 3);
   for (let y = 0; y <= MAP_H; y++) {
     for (let x = 0; x <= MAP_W; x++) {
       groundAt(x, y, seed, color);
+      const beach = sand(x, y);
+      if (beach > 0) color.lerp(SAND, beach);
       out.set([color.r, color.g, color.b], (y * CORNERS_W + x) * 3);
     }
   }

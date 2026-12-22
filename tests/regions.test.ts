@@ -501,8 +501,9 @@ describe('the scenery past the edge', () => {
   it('is deep enough for anything the screen can show, flat where it meets the map, and never hides the map', async () => {
     const { BORDER, BorderLand } = await import('../src/render/border');
     expect(BORDER).toBeGreaterThanOrEqual(borderReach(MAP_W, MAP_H));
-    for (const seed of [SEED, SEED + 1]) {
-      const land = new BorderLand(seed);
+    // A bare map without a sea, a village from before the sea, and one made by it.
+    for (const village of [{ seed: SEED, waterVersion: 2, headlands: -1 }, { seed: SEED, waterVersion: 2, headlands: 0b100 }, { seed: SEED + 1, waterVersion: 3, headlands: 0 }]) {
+      const land = new BorderLand(village);
       for (let k = 0; k <= MAP_W; k += 3) {
         // Level with the map all round its edge.
         for (const [x, z] of [[k, 0], [k, MAP_H], [0, k], [MAP_W, k]]) expect(land.height(x!, z!)).toBeCloseTo(0, 6);

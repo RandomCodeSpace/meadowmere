@@ -62,13 +62,13 @@ export interface PondDecor {
  * each pond, chosen from the map and the seed. Tiles under a bridge or jetty
  * get none of these.
  */
-export function pondDecor(state: GameState): PondDecor {
+export function pondDecor(state: GameState, sea: (x: number, y: number) => boolean = () => false): PondDecor {
   const seed = state.seed;
   const wet = (x: number, y: number): boolean => inBounds(x, y) && state.water[tileIndex(x, y)] === 1;
   const open = (x: number, y: number): boolean => wet(x, y) && state.grid[tileIndex(x, y)] === 0;
   /** Water on every side, corners too, and nothing built over it: well away from the shore. */
   const interior = (x: number, y: number): boolean => {
-    if (!open(x, y)) return false;
+    if (!open(x, y) || sea(x, y)) return false;
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (!wet(x + dx, y + dy)) return false;
     return true;
   };
@@ -79,7 +79,8 @@ export function pondDecor(state: GameState): PondDecor {
   const riverRocks: Spot[] = [];
   for (let y = 0; y < MAP_H; y++) {
     for (let x = 0; x < MAP_W; x++) {
-      if (!open(x, y)) continue;
+      // Nothing of a pond grows in the sea.
+      if (!open(x, y) || sea(x, y)) continue;
       // Which way the land is, if it touches this tile at all.
       let lx = 0;
       let ly = 0;

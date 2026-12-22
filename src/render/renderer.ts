@@ -12,16 +12,17 @@ import {
 } from '../sim/defs';
 import {
   buildingAt, cropStage, hash2, inBounds, landError, landLevel, landPrice, onWildLand, plotRect, plotsBought, produceReady,
-  regionAt, ringPlotsBought, ringPriceFor, riverPhase, riverTile, tileIndex,
+  regionAt, ringPlotsBought, ringPriceFor, riverCentre, tileIndex,
   type Building, type CanalPhase, type Citizen, type GameState,
 } from '../sim/state';
+import { NO_SEA, SEA_VERSION, riverAt, riverLine, seaAt, type CoastVillage } from '../sim/coast';
 import { animalModel, petOf, citizenBody, citizenHead, homeTrades, isChild, modelFor, wearsJobHead } from '../sim/variants';
 import { lookModel } from '../sim/looks';
 import { motionOf } from './motion';
 import { WAGON_H, WAGON_W, anyOrderFillable, caravanHere, cartSpot, merchantHere, onWagon } from '../sim/trade';
 import { Herd, type WalkerPose } from './animals';
 import { boundaryLook } from './boundaries';
-import { Hearts, MAX_PARTICLES, Particles, Ripples, Water } from './effects';
+import { Hearts, MAX_PARTICLES, POST, Particles, RIVER, Ripples, SEA, WET, Water, type Shores } from './effects';
 import { Boaters, FishShadows, WaterLights, waterPatches, windowsByWater } from './waterlife';
 import { boatingWeather, lanternNight, swimmingWeather } from '../sim/water';
 import { Critters, POND_Y, petYards, pondDecor, type Spot } from './life';
@@ -39,8 +40,8 @@ import { LIGHTENED, LIGHTENED_STAND_INS, NATURE, quarterTurnViews } from './visi
 /** True for models made lighter in the background (see ModelLibrary.lighten). */
 const lightened = (key: string): boolean => LIGHTENED.has(key) || LIGHTENED_STAND_INS.has(key);
 import { WildLand } from './wild';
-import { fitView } from './view';
-import { Border, landMaterial } from './border';
+import { fitView, fitWorld } from './view';
+import { BORDER, Border, landMaterial } from './border';
 import { UNMARK_VERTEX, type ModelLibrary } from './models';
 
 // The camera never rotates, so its axes are constants.
@@ -415,6 +416,33 @@ const Z_AXIS = new THREE.Vector3(0, 0, 1);
 const EXTRA_PIECE_SCALE = 1.02;
 /** Tiles a piece being moved is brought towards the viewer: more than any roof is high. */
 const HELD_IN_FRONT = 8;
+
+/** What a village's coast follows from. A village whose rules know of no sea has none. */
+function coastOf(state: GameState): CoastVillage {
+  const { headlands = NO_SEA } = state as Partial<CoastVillage>;
+  return { seed: state.seed, waterVersion: state.waterVersion, headlands };
+}
+
+/** The sea and the river of a village, on the map and past it, for the water's surface. `stacks`: rocks standing in the sea. */
+function shoresOf(coast: CoastVillage, stacks: readonly (readonly number[])[]): Shores {
+  const rocks = new Set(stacks.map(([x, z]) => `${Math.floor(x!)} ${Math.floor(z!)}`));
+  // The old river runs down the map; the river of a village made by the sea runs up it and out.
+  const down = coast.waterVersion < SEA_VERSION;
+  return {
+    key: `${coast.seed} ${coast.waterVersion} ${coast.headlands}`,
+    tile: (x, y) => {
+      if (seaAt(coast, x, y)) return WET | SEA | (rocks.has(`${x} ${y}`) ? POST : 0);
+      return (y < 0 || y >= MAP_H) && riverAt(coast, x, y) ? WET | RIVER : 0;
+    },
+    flow: (y, out) => {
+      const line = down ? riverCentre : riverLine;
+      const slope = line(y + 0.5, coast.seed) - line(y - 0.5, coast.seed);
+      const length = Math.hypot(slope, 1) * (down ? 1 : -1);
+      out.x = slope / length;
+      out.y = 1 / length;
+    },
+  };
+}
 
 function srgb(hex: number): THREE.Color {
   return new THREE.Color(hex);
@@ -889,6 +917,9 @@ export class GameRenderer {
   private halfW = 1;
   private halfH = 1;
 
+  /** Where the village's land ends (see coast.ts in src/sim), and the water that follows from it. */
+  private coast: CoastVillage = { seed: 0, waterVersion: 1, headlands: NO_SEA };
+  private shores: Shores | null = null;
   private landMaterial = landMaterial(this.wild);
   /** The scenery past the map's edge (see border.ts). */
   private border: Border;
@@ -1096,7 +1127,7 @@ export class GameRenderer {
     this.crowd = new Crowd(this.scene, models, this.moving);
     this.herd = new Herd(this.scene, models, this.moving);
     this.critters = new Critters(this.scene, models, this.moving);
-    this.water = new Water(this.scene, this.wild, this.atmosphere.unlit);
+    this.water = new Water(this.scene, this.wild, this.atmosphere);
     const makeOverlay = (geo: THREE.BufferGeometry, cap: number): THREE.InstancedMesh => {
       const m = new THREE.InstancedMesh(geo, this.material, cap);
       m.frustumCulled = false;
@@ -1212,10 +1243,14 @@ export class GameRenderer {
     return out;
   }
 
-  /** Keeps the whole screen on the map (see view.ts) and updates the camera to match the view. */
+  /** The view from high up over the whole world, for the map: further out than play allows (see `fitWorld` in view.ts). */
+  world = false;
+
+  /** Keeps the screen on the map and its scenery (see view.ts) and updates the camera to match the view. */
   applyView(): void {
     const v = this.view;
-    fitView(v, this.width, this.height, MAP_W, MAP_H, MIN_SPAN, MAX_SPAN, this.coverBottom);
+    if (this.world) fitWorld(v, this.width, this.height, MAP_W, MAP_H, BORDER);
+    else fitView(v, this.width, this.height, MAP_W, MAP_H, MIN_SPAN, MAX_SPAN, this.coverBottom);
     const short = Math.min(this.width, this.height);
     this.halfW = (v.span * this.width) / short / 2;
     this.halfH = (v.span * this.height) / short / 2;
@@ -1326,6 +1361,8 @@ export class GameRenderer {
     // The pond bed, seen faintly through the water surface drawn on top of it.
     // One even colour: tile-sized patches would show through as squares.
     const bed = srgb(0x4f8fb4);
+    // Under the edge of the sea the beach runs on: sand, as far as it shows through.
+    const seabed = srgb(0xdccb98);
     const ditchA = srgb(0x6a4e32);
     const ditchB = srgb(0x5d432b);
     const plannedTint = srgb(0x8c7b4f);
@@ -1334,7 +1371,7 @@ export class GameRenderer {
     const road = srgb(light);
     const roadDark = srgb(dark);
     const color = new THREE.Color();
-    const grass = this.grass ?? (this.grass = grassColors(state.seed));
+    const grass = this.grass!;
     const colors = this.terrainColors;
     const pathShade = this.terrainPathShade;
 
@@ -1361,7 +1398,7 @@ export class GameRenderer {
           continue;
         }
         if (wet || canal) {
-          if (wet) color.copy(bed);
+          if (wet) color.copy(seaAt(this.coast, x, y) ? seabed : bed);
           else if (canal?.phase === 'dug') color.copy((x + y) % 2 ? ditchA : ditchB);
           else color.copy(plannedTint);
           for (let k = 0; k < 4; k++) pathShade[po + k] = 0;
@@ -1618,8 +1655,10 @@ export class GameRenderer {
       this.waterKey = -1;
       this.lastWaterRev = -1;
       this.canalPhases.clear();
-      this.grass = grassColors(state.seed);
-      this.border.build(state.seed);
+      this.coast = coastOf(state);
+      const land = this.border.build(this.coast);
+      this.grass = grassColors(state.seed, (x, y) => land.sand(x, y));
+      this.shores = shoresOf(this.coast, land.stacks());
       // A village was loaded: its land shows as it is, without a fade, under its own sky.
       this.wild.sync(state.owned, this.clock, false);
       this.landStatsDirty = true;
@@ -1810,7 +1849,7 @@ export class GameRenderer {
     const posts = this.posts;
     posts.fill(0);
     for (let y = 0; y < MAP_H; y++) {
-      for (let x = 0; x < MAP_W; x++) if (state.water[tileIndex(x, y)] && regionAt(x, y) === 'river') river[tileIndex(x, y)] = 1;
+      for (let x = 0; x < MAP_W; x++) if (state.water[tileIndex(x, y)] && regionAt(x, y) === 'river' && !seaAt(this.coast, x, y)) river[tileIndex(x, y)] = 1;
     }
     for (const b of state.buildings) {
       const def = BUILDINGS[b.kind];
@@ -1836,9 +1875,7 @@ export class GameRenderer {
       wet[start] = wet[start + (turn % 2 ? MAP_W : 1)] = 1;
       if (regionAt(b.x, b.y) === 'river') river[start] = river[start + (turn % 2 ? MAP_W : 1)] = 1;
     }
-    // Past the map's edge the river runs on through the scenery (see border.ts).
-    const seed = state.seed;
-    this.water.rebuild(wet, river, posts, riverPhase(seed), (x, y) => (y < 0 || y >= MAP_H) && riverTile(x, y, seed));
+    this.water.rebuild(wet, river, posts, this.shores!);
   }
 
   /** Draws stakes on planned canal tiles, dirt mounds while digging, and plank crossings where paths cross canals. */
@@ -1941,7 +1978,7 @@ export class GameRenderer {
    */
   private syncLife(state: GameState): void {
     this.trades = homeTrades(state);
-    const pond = pondDecor(state);
+    const pond = pondDecor(state, (x, y) => seaAt(this.coast, x, y));
     this.placeStill(LILY, pond.lilies, POND_Y);
     this.placeStill(REEDS, pond.reeds, 0);
     this.placeStill('river_reeds', pond.riverReeds, 0);
@@ -3344,7 +3381,7 @@ export class GameRenderer {
     this.particles.setWind(windX, windZ);
     const fx = this.effects;
     const rain = fx ? sky.rain : 0;
-    this.water.update(time, rain, atmo.waterLight);
+    this.water.update(time, rain, sky.wind, atmo.waterLight);
     // Boats out on a fair day, swimmers on a warm one, lanterns on a lantern night.
     this.visibleWaterLife = this.boaters.update(time, dt, boatingWeather(state), swimmingWeather(state))
       + this.waterLights.update(time, dt, atmo.lights * (0.3 + 0.7 * atmo.night), lanternNight(state));

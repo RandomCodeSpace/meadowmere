@@ -7,6 +7,7 @@ import { MAP_H, MAP_W } from '../sim/defs';
 import { tileIndex } from '../sim/state';
 import { uploadFirst } from './upload';
 import { noiseTexture } from './noise';
+import { SKY_GLSL, type Atmosphere } from './sky';
 import { WildLand } from './wild';
 
 const TAU = Math.PI * 2;
@@ -21,6 +22,10 @@ const TAU = Math.PI * 2;
 export const WATER_MARGIN = 60;
 const FIELD_W = MAP_W + 2 * WATER_MARGIN + 1;
 const FIELD_H = MAP_H + 2 * WATER_MARGIN + 1;
+/** How far out the sea past that goes on, in the same colours as at the field's edge. */
+const SEA_REACH = 220;
+/** The field counts tiles from the shore up to this many. */
+const SEA_DEEP = 24;
 /** Height of the water surface above the ground mesh, in tiles. */
 const WATER_Y = 0.012;
 
@@ -31,6 +36,22 @@ void main() {
   gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
 }`;
 
+/** What a tile past the map is (see `Shores`), as bits. */
+export const WET = 1;
+export const RIVER = 2;
+export const SEA = 4;
+export const POST = 8;
+
+/** The water that follows from the village's land alone: the sea, and what lies past the map's edges. */
+export interface Shores {
+  /** Changes when any of it does. */
+  key: string;
+  /** What tile (x, y) is, as the bits above: the whole of it past the map, on the map only whether it is SEA. */
+  tile: (x: number, y: number) => number;
+  /** Which way the river runs in row `y`, into `out` (unit length). */
+  flow: (y: number, out: { x: number; y: number }) => void;
+}
+
 // The pond's outline comes from a tiny texture holding, for every tile corner,
 // how much of its surroundings is water (r), how far from the shore (g), whether
 // it is the flowing river (b), and how much of it stands in the water: posts of
@@ -40,21 +61,31 @@ void main() {
 const WATER_FRAGMENT = /* glsl */ `
 ${WildLand.glsl}
 uniform sampler2D uField;
+uniform sampler2D uSea;  // tiles from the shore, out at sea (r), which way the river runs (g, b), and whether the water is the sea (a)
 uniform vec4 uPhase;
 uniform vec3 uShallow;
 uniform vec3 uDeep;
+uniform vec3 uReef;      // the sea by the beach, over the shelf, and far out
+uniform vec3 uShelf;
+uniform vec3 uOcean;
+uniform vec4 uCloud;     // clouds drifting over (see sky.ts)
+uniform vec3 uSkyLow;
+uniform vec3 uSkyTop;
+uniform vec2 uSkyScreen;
 uniform vec3 uFoam;
 uniform vec3 uSand;
 uniform vec3 uLight;
 uniform vec2 uRain;
-uniform vec4 uFlow;      // the river's bend phase, the current's clock, its cross-fade, how dark it is (0 day, 1 night)
+uniform vec4 uFlow;      // unused, the current's clock, its cross-fade, how dark it is (0 day, 1 night)
 uniform vec3 uSkyTint;   // the sky the water mirrors
 uniform vec4 uSun;       // towards the sun or moon (xyz), strength of its glints (w)
 uniform vec3 uSunColor;
 uniform vec4 uSheen;     // dullness (rain), path strength, path centre across the screen, sparkle
 uniform vec2 uScreen;    // drawing-buffer size in pixels
 uniform sampler2D uNoise; // soft tiling noise (noise.ts)
+uniform vec4 uTide;      // how far the swell has rolled in (xyz), and how many crests the wind raises on the sea (w)
 varying vec2 vTile;
+${SKY_GLSL}
 
 // Rain on the pond: rings spreading from where drops land, one possible drop per
 // cell of a small grid, each cell on its own beat. More cells land as it rains harder.
@@ -92,8 +123,13 @@ vec3 current(float along, float side) {
 void main() {
   vec2 uvField = (vTile + ${WATER_MARGIN}.5) / vec2(${FIELD_W}.0, ${FIELD_H}.0);
   vec4 field = texture2D(uField, uvField);
+  vec4 open = texture2D(uSea, uvField);
+  float salt = open.a;
   // The banks wander a little, so a straight run of tiles is no ruled line.
   float cover = field.r + (texture2D(uNoise, vTile * 0.105).r + texture2D(uNoise, vTile.yx * 0.27).r * 0.6 - 0.8) * 0.34 * (1.0 - abs(field.r * 2.0 - 1.0));
+  // The sea draws up the beach and back, no two places at once.
+  float wash = sin(uPhase.w + (texture2D(uNoise, vTile * 0.047).r - 0.5) * 9.0);
+  cover += salt * wash * 0.045 * (1.0 - smoothstep(0.55, 0.9, field.r));
   // A soft-edged beach reaches a little way past the waterline.
   float beach = smoothstep(0.13, 0.27, cover);
   if (beach < 0.004) discard;
@@ -112,7 +148,21 @@ void main() {
   float swell = (broadLight * 0.6 + fineLight * 0.4 - 0.5) * 3.0;
   color *= 1.0 + swell * 0.07 * (1.0 - 0.5 * river);
   color = mix(color, uShallow * 1.1, smoothstep(0.12, 0.6, swell) * 0.2 * (1.0 - river));
-  float glint = wavelets(p, 0.3, 0.0);
+  float off = open.r * ${SEA_DEEP}.0;
+  if (salt > 0.0) {
+    // The sea: turquoise by the beach, over a pale shelf into deep blue, in broad uneven patches.
+    float shelf = off + (broadLight - 0.5) * 7.0 * smoothstep(0.5, 5.0, off);
+    vec3 sea = mix(uReef, uShelf, smoothstep(0.6, 5.0, shelf));
+    sea = mix(sea, uOcean, smoothstep(4.0, 17.0, shelf));
+    // A slow swell rolls in from the open water: long soft backs of light, never a line.
+    float roll = texture2D(uNoise, vec2(p.x * 0.062 + uTide.x, p.y * 0.021 + uTide.y)).r * 0.65
+      + texture2D(uNoise, vec2(p.x * 0.118 + uTide.z, p.y * 0.047 - uTide.y)).r * 0.35;
+    sea *= 1.0 + (roll - 0.5) * 0.34 * smoothstep(0.0, 5.0, off) + swell * 0.02;
+    // By night it lies darker than the ponds: open water under an open sky.
+    color = mix(color, sea * (1.0 - 0.42 * uFlow.w), salt);
+    depth = mix(depth, smoothstep(0.0, 3.0, off), salt);
+  }
+  float glint = wavelets(p, mix(0.3, uTide.w, salt), 0.0);
   // The surface's tilt, for what it mirrors: from the same patches.
   vec2 tilt = vec2(fineLight - 0.5, broadLight - 0.5) * 0.42;
 
@@ -121,9 +171,7 @@ void main() {
   // fade into each other so the current never jumps.
   float wake = 0.0;
   if (river > 0.01) {
-    float y = p.y;
-    float slope = 0.2133 * cos(y / 7.5 + uFlow.x) + 0.2258 * cos(y / 3.1 + uFlow.x * 2.0);
-    vec2 dir = normalize(vec2(slope, 1.0));
+    vec2 dir = normalize(open.gb * 2.0 - 1.0 + vec2(0.0, 0.001));
     vec2 across = vec2(dir.y, -dir.x);
     float speed = mix(0.3, 1.0, depth);
     float along = dot(p, dir);
@@ -168,7 +216,8 @@ void main() {
 
   // Wet sand darkens just before the water starts.
   vec3 sand = uSand * (1.0 - 0.16 * smoothstep(0.36, 0.46, cover));
-  float waterAlpha = inside * mix(0.80, 0.93, depth);
+  // Nothing lies under the open sea, so there the water itself is all there is.
+  float waterAlpha = inside * mix(mix(0.80, 0.93, depth), mix(0.88, 1.0, smoothstep(0.0, 1.2, off)), salt);
   vec3 lit = mix(sand, color, inside) * uLight;
 
   // Light off the water: the sun's glitter where the ripples catch it, and
@@ -186,7 +235,16 @@ void main() {
 
   gl_FragColor = vec4(lit, max(waterAlpha, beach * 0.88 * (1.0 - inside)));
   // On wild land the pond and its beach are muted like the ground around them.
-  gl_FragColor.rgb = wildShade(gl_FragColor.rgb, vTile);
+  gl_FragColor.rgb = mix(wildShade(gl_FragColor.rgb, vTile), gl_FragColor.rgb, salt);
+  if (salt > 0.0) {
+    // Cloud shadows wander over the sea as over the land, and far off in the north it melts into the sky.
+    if (uCloud.w > 0.0) {
+      vec2 c = vTile + uCloud.xy;
+      float cloud = texture2D(uNoise, c * 0.021).r * 0.7 + texture2D(uNoise, c * 0.053 + 0.37).r * 0.3;
+      gl_FragColor.rgb *= 1.0 - 0.6 * uCloud.w * smoothstep(uCloud.z, uCloud.z + 0.14, cloud) * salt;
+    }
+    gl_FragColor.rgb = mix(gl_FragColor.rgb, skyBehind(), smoothstep(16.0, 40.0, -vTile.y - max(0.0, vTile.x - 60.0) * 0.6) * salt);
+  }
   #include <colorspace_fragment>
 }`;
 
@@ -225,6 +283,9 @@ export class Water {
   private material: THREE.ShaderMaterial;
   private fieldData = new Uint8Array(FIELD_W * FIELD_H * 4);
   private field: THREE.DataTexture;
+  private seaData = new Uint8Array(FIELD_W * FIELD_H * 4);
+  private sea: THREE.DataTexture;
+  private tide = new THREE.Vector4();
   private phase = new THREE.Vector4();
   /** How hard it is raining on the ponds (0 to 1), and the rings' own clock. */
   private rain = new THREE.Vector2();
@@ -237,31 +298,46 @@ export class Water {
   private wetMap = new Uint8Array(MAX_WATER_TILES);
   private riverMap = new Uint8Array(MAX_WATER_TILES);
   private postsMap = new Uint8Array(MAX_WATER_TILES);
-  private lastRiverPhase = NaN;
+  private lastShores = '';
+  /** Whether there is a sea, which goes on past the field (see `packGeometry`). */
+  private hasSea = false;
   /** Cached quads per 12×12 chunk (each quad = 4 vertices × 3 floats = 12 floats). */
   private chunkVerts: (Float32Array | null)[] = new Array(CHUNK_COUNT).fill(null);
   private chunkQuads = new Int32Array(CHUNK_COUNT);
   /** Pre-allocated buffers for the single merged mesh geometry. */
-  private posBuffer = new Float32Array(MAX_WATER_TILES * 12);
-  private idxBuffer = new Uint32Array(MAX_WATER_TILES * 6);
+  private posBuffer = new Float32Array((MAX_WATER_TILES + 3) * 12);
+  private idxBuffer = new Uint32Array((MAX_WATER_TILES + 3) * 6);
   private posAttr: THREE.BufferAttribute;
   private idxAttr: THREE.BufferAttribute;
   /** Number of 12×12 chunks rebuilt on the last call that changed geometry. */
   lastRebuiltChunks = 0;
 
-  constructor(scene: THREE.Scene, wild: WildLand, light: THREE.Color) {
+  constructor(scene: THREE.Scene, wild: WildLand, atmosphere: Atmosphere) {
+    this.sea = new THREE.DataTexture(this.seaData, FIELD_W, FIELD_H, THREE.RGBAFormat, THREE.UnsignedByteType);
+    this.sea.magFilter = this.sea.minFilter = THREE.LinearFilter;
+    this.sea.wrapS = this.sea.wrapT = THREE.ClampToEdgeWrapping;
+    const air = atmosphere.uniforms;
     this.field = new THREE.DataTexture(this.fieldData, FIELD_W, FIELD_H, THREE.RGBAFormat, THREE.UnsignedByteType);
     this.field.magFilter = this.field.minFilter = THREE.LinearFilter;
     this.field.wrapS = this.field.wrapT = THREE.ClampToEdgeWrapping;
     this.uniforms = {
       uField: { value: this.field },
+      uSea: { value: this.sea },
+      uTide: { value: this.tide },
+      uReef: { value: new THREE.Color(0x7fe3d4) },
+      uShelf: { value: new THREE.Color(0x4fc0e2) },
+      uOcean: { value: new THREE.Color(0x2b8fd2) },
+      uCloud: air.uCloud,
+      uSkyLow: air.uSkyLow,
+      uSkyTop: air.uSkyTop,
+      uSkyScreen: air.uSkyScreen,
       uPhase: { value: this.phase },
       uShallow: { value: new THREE.Color(0x6cc3e8) },
       uDeep: { value: new THREE.Color(0x3b93cf) },
       uFoam: { value: new THREE.Color(0xf4fbff) },
       uSand: { value: new THREE.Color(0xe6d6a0) },
       // The pond is not lit like the rest; it takes the light of the hour from this.
-      uLight: { value: light },
+      uLight: { value: atmosphere.unlit },
       uRain: { value: this.rain },
       uFlow: { value: this.flow },
       uSkyTint: { value: new THREE.Color(0xdcefff) },
@@ -295,13 +371,12 @@ export class Water {
   /**
    * Rebuilds the surface for a map, updating only the field texture corners and
    * 12×12 chunks affected by changes since the previous call. `water` is 1 on
-   * every tile of water (ponds, river, filled canals, dug fish ponds), `river`
-   * 1 on the river's tiles, `posts` 1 where something stands in the water or on
-   * its bank (jetty/bridge posts, canal crossings, rocks), and `riverPhase`
-   * where along its bends the river starts (see riverCentre in src/sim/state.ts).
+   * every tile of water (ponds, river, filled canals, dug fish ponds, the sea),
+   * `river` 1 on the river's tiles, `posts` 1 where something stands in the
+   * water or on its bank (jetty/bridge posts, canal crossings, rocks), and
+   * `shores` is the sea and the water past the map's edges.
    */
-  rebuild(water: Uint8Array, river: Uint8Array, posts: Uint8Array, riverPhase: number,
-          beyond: (x: number, y: number) => boolean): void {
+  rebuild(water: Uint8Array, river: Uint8Array, posts: Uint8Array, shores: Shores): void {
     const w = FIELD_W - 1;
     const h = FIELD_H - 1;
     const m = WATER_MARGIN;
@@ -309,8 +384,9 @@ export class Water {
       Math.min(h - 1, Math.max(0, y)) * w + Math.min(w - 1, Math.max(0, x));
     const wet = (x: number, y: number): number => this.wetMap[clampTile(x, y)]!;
 
-    // The scenery only changes on village load. Edits to canals still update just nearby chunks.
-    const full = riverPhase !== this.lastRiverPhase;
+    // The sea and the scenery only change on village load. Edits to canals still update just nearby chunks.
+    const full = shores.key !== this.lastShores;
+    if (full) this.chartSea(shores);
     let minX = w;
     let maxX = -1;
     let minY = h;
@@ -321,9 +397,10 @@ export class Water {
         const g = y * w + x;
         const inside = x >= m && y >= m && x < m + MAP_W && y < m + MAP_H;
         const t = tileIndex(x - m, y - m);
-        const waterHere = inside ? water[t]! : Number(beyond(x - m, y - m));
-        const flow = inside ? river[t]! : waterHere;
-        const post = inside ? posts[t]! : 0;
+        const beyond = inside ? 0 : shores.tile(x - m, y - m);
+        const waterHere = inside ? water[t]! : beyond & WET;
+        const flow = inside ? river[t]! : beyond & RIVER ? 1 : 0;
+        const post = inside ? posts[t]! : beyond & POST ? 1 : 0;
         const wDiff = this.wetMap[g] !== waterHere;
         if (!full && !wDiff && this.riverMap[g] === flow && this.postsMap[g] === post) continue;
         if (wDiff) wetChanged = true;
@@ -337,8 +414,7 @@ export class Water {
       }
     }
     if (maxX < 0) return;
-    this.lastRiverPhase = riverPhase;
-    this.flow.x = riverPhase;
+    this.lastShores = shores.key;
 
     if (maxX >= 0) {
       // Update only corners within the 3-tile depth kernel of the dirty box.
@@ -357,7 +433,14 @@ export class Water {
           const flowing = this.riverMap[clampTile(i - 1, j - 1)]! | this.riverMap[clampTile(i, j - 1)]! | this.riverMap[clampTile(i - 1, j)]! | this.riverMap[clampTile(i, j)]!;
           const stands = this.postsMap[clampTile(i - 1, j - 1)]! + this.postsMap[clampTile(i, j - 1)]! + this.postsMap[clampTile(i - 1, j)]! + this.postsMap[clampTile(i, j)]!;
           const o = (j * FIELD_W + i) * 4;
-          data[o] = Math.round((near / 4) * 255);
+          // The sea's shore is one long curve: rounded over a wider reach than a pond's bank.
+          let share = near / 4;
+          if (this.seaData[o + 3]! > 0) {
+            let round = 0;
+            for (let dy = -2; dy < 2; dy++) for (let dx = -2; dx < 2; dx++) round += wet(i + dx, j + dy);
+            share = share * 0.4 + (round / 16) * 0.6;
+          }
+          data[o] = Math.round(share * 255);
           data[o + 1] = Math.round((wide / 36) * 255);
           data[o + 2] = flowing ? 255 : 0;
           data[o + 3] = Math.round((stands / 4) * 255);
@@ -387,12 +470,68 @@ export class Water {
     this.packGeometry();
   }
 
+  /** Works out how far each corner lies from the shore, where the water is the sea, and which way the river runs. */
+  private chartSea(shores: Shores): void {
+    const w = FIELD_W - 1;
+    const h = FIELD_H - 1;
+    const m = WATER_MARGIN;
+    const off = new Float32Array(w * h);
+    this.hasSea = false;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        if (!(shores.tile(x - m, y - m) & SEA)) continue;
+        off[y * w + x] = 999;
+        this.hasSea = true;
+      }
+    }
+    // Two sweeps give every tile its distance to the nearest land.
+    const at = (x: number, y: number): number => (x < 0 || y < 0 || x >= w || y >= h ? 999 : off[y * w + x]!);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        if (off[y * w + x]) off[y * w + x] = Math.min(off[y * w + x]!, at(x - 1, y) + 1, at(x, y - 1) + 1, at(x - 1, y - 1) + 1.414, at(x + 1, y - 1) + 1.414);
+      }
+    }
+    for (let y = h - 1; y >= 0; y--) {
+      for (let x = w - 1; x >= 0; x--) {
+        if (off[y * w + x]) off[y * w + x] = Math.min(off[y * w + x]!, at(x + 1, y) + 1, at(x, y + 1) + 1, at(x + 1, y + 1) + 1.414, at(x - 1, y + 1) + 1.414);
+      }
+    }
+    const inner = (x: number, y: number): number => off[Math.min(h - 1, Math.max(0, y)) * w + Math.min(w - 1, Math.max(0, x))]!;
+    const dir = { x: 0, y: 1 };
+    const data = this.seaData;
+    for (let j = 0; j < FIELD_H; j++) {
+      shores.flow(j - m, dir);
+      for (let i = 0; i < FIELD_W; i++) {
+        const o = (j * FIELD_W + i) * 4;
+        const mean = (inner(i - 1, j - 1) + inner(i, j - 1) + inner(i - 1, j) + inner(i, j)) / 4;
+        data[o] = Math.round((Math.min(SEA_DEEP, mean) / SEA_DEEP) * 255);
+        data[o + 1] = Math.round((dir.x * 0.5 + 0.5) * 255);
+        data[o + 2] = Math.round((dir.y * 0.5 + 0.5) * 255);
+        // The sea begins a little inland of the first wave, so its beach is the sea's too.
+        let salt = 0;
+        for (let dy = -3; dy < 3 && !salt; dy++) for (let dx = -3; dx < 3; dx++) if (inner(i + dx, j + dy) > 0) salt = 255;
+        data[o + 3] = salt;
+      }
+    }
+    this.sea.needsUpdate = true;
+  }
+
   private rebuildChunk(cx: number, cy: number, wet: (x: number, y: number) => number): void {
     const ci = cy * CHUNKS_X + cx;
     const x0 = cx * CHUNK_SIZE;
     const y0 = cy * CHUNK_SIZE;
     let q = 0;
     let verts = this.chunkVerts[ci];
+    // All water, as most of the sea is: one large quad does.
+    let all = true;
+    for (let y = y0; y < y0 + CHUNK_SIZE && all; y++) for (let x = x0; x < x0 + CHUNK_SIZE; x++) if (!wet(x, y)) all = false;
+    if (all) {
+      const [a, b, c, d] = [x0 - WATER_MARGIN, y0 - WATER_MARGIN, x0 - WATER_MARGIN + CHUNK_SIZE, y0 - WATER_MARGIN + CHUNK_SIZE];
+      if (!verts) this.chunkVerts[ci] = verts = new Float32Array(CHUNK_SIZE * CHUNK_SIZE * 12);
+      verts.set([a, WATER_Y, b, c, WATER_Y, b, c, WATER_Y, d, a, WATER_Y, d]);
+      this.chunkQuads[ci] = 1;
+      return;
+    }
     for (let y = y0; y < y0 + CHUNK_SIZE; y++) {
       for (let x = x0; x < x0 + CHUNK_SIZE; x++) {
         let touches = false;
@@ -425,11 +564,8 @@ export class Water {
     const idx = this.idxBuffer;
     let vCount = 0;
     let iCount = 0;
-    for (let c = 0; c < CHUNK_COUNT; c++) {
-      const q = this.chunkQuads[c]!;
-      if (q === 0) continue;
-      const verts = this.chunkVerts[c]!;
-      pos.set(verts.subarray(0, q * 12), vCount * 3);
+    const put = (verts: ArrayLike<number>, q: number): void => {
+      pos.set(verts, vCount * 3);
       for (let k = 0; k < q; k++) {
         const v = vCount + k * 4;
         idx[iCount++] = v;
@@ -440,6 +576,18 @@ export class Water {
         idx[iCount++] = v + 2;
       }
       vCount += q * 4;
+    };
+    for (let c = 0; c < CHUNK_COUNT; c++) {
+      const q = this.chunkQuads[c]!;
+      if (q > 0) put(this.chunkVerts[c]!.subarray(0, q * 12), q);
+    }
+    if (this.hasSea) {
+      // The sea goes on past the field, north, east and south of it.
+      const m = WATER_MARGIN;
+      const far = MAP_W + SEA_REACH;
+      for (const [x0, z0, x1, z1] of [[MAP_W + m, -m, far, MAP_H + m], [MAP_W, -SEA_REACH, far, -m], [MAP_W, MAP_H + m, far, MAP_H + SEA_REACH]] as const) {
+        put([x0, WATER_Y, z0, x1, WATER_Y, z0, x1, WATER_Y, z1, x0, WATER_Y, z1], 1);
+      }
     }
     this.posAttr.clearUpdateRanges();
     this.idxAttr.clearUpdateRanges();
@@ -461,10 +609,12 @@ export class Water {
   /**
    * Moves the waves and the current on, and lights the water for the hour and
    * the weather. The phases wrap, so they stay exact however long the game
-   * runs. `rain` from 0 to 1.
+   * runs. `rain` and `wind` from 0 to 1.
    */
-  update(time: number, rain: number, light: WaterLight): void {
+  update(time: number, rain: number, wind: number, light: WaterLight): void {
     this.phase.set((time * 0.55) % TAU, (time * 0.4) % TAU, (time * 0.27) % TAU, (time * 1.1) % TAU);
+    // The noise repeats every whole number, so the swell can roll in for ever without a jump.
+    this.tide.set((time * 0.011) % 1, (time * 0.0023) % 1, (time * 0.017 + 0.4) % 1, 0.4 * Math.max(0, wind - 0.3));
     this.rain.set(rain * 0.9, time % 1000);
     // The current's clock runs over four seconds; the second copy half a beat behind.
     const beat = (time % 4) / 4;

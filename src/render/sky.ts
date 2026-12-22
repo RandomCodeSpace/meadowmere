@@ -155,7 +155,7 @@ float atmoPuddle = 0.0;
 `;
 
 /** The sky at a pixel. Whatever fades into the distance takes this same colour, so it melts into the sky behind it. */
-const SKY_GLSL = /* glsl */ `
+export const SKY_GLSL = /* glsl */ `
 vec3 skyBehind() {
   return mix(uSkyLow, uSkyTop, smoothstep(0.3, 1.05, gl_FragCoord.y / uSkyScreen.y));
 }`;
@@ -277,8 +277,8 @@ const ATMO_FRAGMENT = /* glsl */ `
     float low = 1.0 - smoothstep(0.0, 0.3 + bank * 1.3, vAtmo.y);
     gl_FragColor.rgb = mix(gl_FragColor.rgb, uMistColor, uMist.x * low * (0.12 + 0.88 * bank));
   }
-  // Far behind the northern and western edges the land melts into the sky, its low ground first and the tops last.
-  float behind = max(-vAtmo.x, -vAtmo.z) - max(vAtmo.y, 0.0) * 0.8;
+  // Far behind the northern and western edges the land melts into the sky, its low ground first and the tops last (by the sea further off).
+  float behind = max(-vAtmo.x, -vAtmo.z - max(0.0, vAtmo.x - 60.0) * 0.5) - max(vAtmo.y, 0.0) * 0.8;
   #ifdef LAND
     behind += min(vLand.y, 0.0) * 18.0; // the peaks stand out against the sky
   #endif

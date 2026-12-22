@@ -2,9 +2,11 @@
 // bought or tapped there. It is only there so the camera can bring the map's
 // edges and corners to the middle of the screen (see view.ts) and the world
 // seems to go on: in the north and the west broad steps of grass and rock with
-// snow peaks standing against the sky (see highland.ts), in the east river
-// meadows, in the south deep forest. The road leaves by a pass in the west, and
-// the river comes out of a gorge in the north and runs on into the woods.
+// snow peaks standing against the sky (see highland.ts), in the east the sea,
+// with sand along the shore and cliffs in the north-east where the high ground
+// ends (see coast.ts in src/sim for its line), in the south deep forest. The
+// road leaves by a pass in the west. A map without a sea has river meadows in
+// the east, and its river runs on north and south.
 //
 // It is drawn like the valley, so it takes the light of the hour, the weather
 // and the seasons with the rest. It is built once for a village's seed, in
@@ -18,8 +20,9 @@
 // what is on screen.
 
 import * as THREE from 'three';
+import { NO_SEA, RIVER_MOUTH_Y, SEA_VERSION, coastAt, riverAt, riverLine, type CoastVillage } from '../sim/coast';
 import { MAP_H, MAP_W } from '../sim/defs';
-import { RIVER_HALF, ROAD_Y, hash2, riverCentre, riverTile, smoothNoise } from '../sim/state';
+import { RIVER_HALF, ROAD_Y, hash2, riverCentre, smoothNoise } from '../sim/state';
 import { groundAt } from './ground';
 import { Band, Triangles, addPeak, addStepped, onTread, placePeaks, stepHeight, type Paint } from './highland';
 import type { ModelLibrary } from './models';
@@ -32,9 +35,12 @@ import type { WildLand } from './wild';
  */
 export const BORDER = Math.ceil(borderReach(MAP_W, MAP_H)) + 8;
 
-/** Tiles along a side of a chunk of border trees. */
+/** Tiles along a side of a chunk of border trees up close, and zoomed far out, when more of them show at once. */
 const CHUNK = 24;
-const CHUNKS = Math.ceil((Math.max(MAP_W, MAP_H) + 2 * BORDER) / CHUNK);
+const FAR_CHUNK = 72;
+
+/** The first row the shore is worked out for: a little past what the scenery shows. */
+const FIRST_ROW = -BORDER - 12;
 
 /** The four sides, in the order north (y < 0), east, south, west, as the regions inside them. */
 const NORTH = 0;
@@ -62,9 +68,11 @@ const PEAK_LIGHT = c(0xb5ae9f);
 const MEADOW = c(0x6db44c);
 const MEADOW_DRY = c(0xa9cf62);
 const FOREST_FLOOR = c(0x4f8a3a);
-const CANOPY = [c(0x3f8038), c(0x4b8f3c), c(0x5a9c42), c(0x357339)];
-const CANOPY_LIGHT = c(0x7fb651);
-const BED = c(0x4f8fb4);
+const CANOPY = [c(0x4a9040), c(0x5aa044), c(0x6fae48), c(0x3f8240), c(0x86b84e)];
+const CANOPY_LIGHT = c(0x9ccc5e);
+const BED = c(0xc4bb90);
+const SAND = c(0xe6d6a0);
+const WET_ROCK = c(0x7d766c);
 const DIRT = c(0xc9a46a);
 const DIRT_DARK = c(0xb08c58);
 const ROAD_SIGN = 'road_sign_west';
@@ -82,12 +90,48 @@ const CELL = 2;
  * tiles, as on the map (x across, z down); anything inside the map is flat.
  */
 export class BorderLand {
+  readonly seed: number;
+  /** Whether there is a sea in the east. */
+  readonly sea: boolean;
   private weights = [0, 0, 0, 0];
   private roadPhase: number;
   private mix = new THREE.Color();
+  /** Where the land ends in each row, from FIRST_ROW on, smoothed over a few rows so the shore is no staircase. */
+  private shores: Float64Array;
 
-  constructor(readonly seed: number) {
-    this.roadPhase = hash2(seed, 3, 811) * Math.PI * 2;
+  constructor(readonly village: CoastVillage) {
+    this.seed = village.seed;
+    this.sea = village.headlands !== NO_SEA;
+    this.roadPhase = hash2(village.seed, 3, 811) * Math.PI * 2;
+    const rows = MAP_H - 2 * FIRST_ROW;
+    this.shores = new Float64Array(rows);
+    for (let k = 0; k < rows; k++) {
+      let sum = 0;
+      for (let d = -2; d <= 2; d++) sum += coastAt(village, FIRST_ROW + k + d) * (3 - Math.abs(d));
+      this.shores[k] = sum / 9;
+    }
+  }
+
+  /** The x where the land ends at height `z`, a smooth line. Infinity without a sea. */
+  shore(z: number): number {
+    if (!this.sea) return Infinity;
+    const at = Math.min(this.shores.length - 1.001, Math.max(0, z - 0.5 - FIRST_ROW));
+    const k = Math.floor(at);
+    return this.shores[k]! + (this.shores[k + 1]! - this.shores[k]!) * (at - k);
+  }
+
+  /** Tiles from a point to the sea, below 0 out in it. */
+  inland(x: number, z: number): number {
+    if (!this.sea) return Infinity;
+    const slope = this.shore(z + 0.5) - this.shore(z - 0.5);
+    return (this.shore(z) - x) / Math.hypot(1, slope);
+  }
+
+  /** How sandy the ground is at a point: the beach along the sea, from 0 to 1. */
+  sand(x: number, z: number): number {
+    if (!this.sea || x < MAP_W - 24) return 0;
+    const wander = (smoothNoise(x, z, 3.5, this.seed + 661) - 0.5) * 1.1;
+    return 1 - smooth(1.1, 2.1, this.inland(x, z) + wander);
   }
 
   /**
@@ -134,9 +178,10 @@ export class BorderLand {
     return ROAD_Y + 0.5 + t * t * (2.4 * Math.sin(out / 11 + this.roadPhase) + 1.1 * Math.sin(out / 4.7 + this.roadPhase * 2) * smooth(10, 30, out));
   }
 
-  /** How far a point is from the river's middle, where the river runs (past the north and south edges). */
+  /** How far a point is from the river's middle, where the river runs past the map's edges. Infinity elsewhere. */
   riverDistance(x: number, z: number): number {
     if (z >= 0 && z <= MAP_H) return Infinity;
+    if (this.village.waterVersion >= SEA_VERSION) return z > RIVER_MOUTH_Y ? Math.abs(x - riverLine(z, this.seed)) : Infinity;
     return Math.abs(x - riverCentre(z, this.seed));
   }
 
@@ -163,8 +208,11 @@ export class BorderLand {
     const bay = smoothNoise(x, z, 13, this.seed + 401);
     const fine = smoothNoise(x, z, 5, this.seed + 409) - 0.5;
     const steep = 0.7 + 1.1 * smoothNoise(x, z, 19, this.seed + 419);
-    const rise = (d - 1) * steep - 6.5 * bay + fine * 5 * smooth(1, 5, d);
-    return rise * this.open(x, z);
+    const rise = ((d - 1) * steep - 6.5 * bay + fine * 5 * smooth(1, 5, d)) * this.open(x, z);
+    if (!this.sea || x < MAP_W - 14 || z > 0) return rise;
+    // The cape: a level headland above the sea for the lighthouse, whatever the hills do behind it.
+    const cape = 8.6 * smooth(MAP_W - 12, MAP_W - 4, x) * smooth(0.5, 2.6, -z) * (1 - smooth(9, 17, -z));
+    return Math.max(rise, cape * smooth(RIVER_HALF + 0.8, RIVER_HALF + 3.4, this.riverDistance(x, z)));
   }
 
   /** How thick the deep wood's canopy stands over a point in the south, from 0 to 1. Drawn as ground: single trees would cost too much. */
@@ -173,7 +221,7 @@ export class BorderLand {
     if (out <= 6) return 0;
     this.sides(x, z);
     return smooth(6, 10, out) * smooth(0.25, 0.6, this.weights[SOUTH]!) * smooth(RIVER_HALF + 0.7, RIVER_HALF + 4, this.riverDistance(x, z))
-      * (x < 0 ? 1 - smooth(-0.5, 1, this.rise(x, z)) : 1);
+      * (x < 0 ? 1 - smooth(-0.5, 1, this.rise(x, z)) : 1) * smooth(2.4, 5, this.inland(x, z));
   }
 
   height(x: number, z: number): number {
@@ -209,7 +257,7 @@ export class BorderLand {
     for (let side = 0; side < 4; side++) {
       const share = w[side]!;
       if (share <= 0) continue;
-      if (side === EAST) mix.copy(MEADOW).lerp(MEADOW_DRY, patch * 0.8);
+      if (side === EAST && !this.sea) mix.copy(MEADOW).lerp(MEADOW_DRY, patch * 0.8);
       else if (side === SOUTH) mix.copy(FOREST_FLOOR);
       else {
         // Greener below, paler higher up, and bare stone breaking through on the last step.
@@ -221,15 +269,48 @@ export class BorderLand {
       b += mix.b * share;
     }
     out.lerp(mix.setRGB(r, g, b), smooth(0, 5, d));
+    if (h < 0.3) out.lerp(SAND, this.sand(x, z));
     // The river's bed, seen through the water drawn over it.
     if (this.riverDistance(x, z) < RIVER_HALF + 1.5) {
       const xi = Math.floor(x);
       const zi = Math.floor(z);
-      const wet = Number(riverTile(xi - 1, zi - 1, s)) + Number(riverTile(xi, zi - 1, s))
-        + Number(riverTile(xi - 1, zi, s)) + Number(riverTile(xi, zi, s));
+      const v = this.village;
+      const wet = Number(riverAt(v, xi - 1, zi - 1)) + Number(riverAt(v, xi, zi - 1)) + Number(riverAt(v, xi - 1, zi)) + Number(riverAt(v, xi, zi));
       out.lerp(BED, Math.min(1, (wet / 4) * 1.5));
     }
   }
+
+  /** Rocks standing in the sea off the cape: x, z and size of each. */
+  stacks(): [number, number, number][] {
+    if (!this.sea) return [];
+    const out: [number, number, number][] = [];
+    for (const [z, off] of [[-1.2, 2.2], [-7.6, 2.6], [-12.4, 1.9], [-13.6, 3.6], [-21, 2.4], [-29, 3]] as const) {
+      const roll = hash2(Math.round(z * 10), 1, this.seed + 673);
+      const at = z + (roll - 0.5) * 1.6;
+      out.push([this.shore(at) + off + roll, at, 0.75 + hash2(Math.round(z * 10), 2, this.seed + 673) * 0.6]);
+    }
+    return out;
+  }
+}
+
+/** How far behind the shore the land stops where it ends in a cliff, in tiles: the cliff's own rock covers the rest. */
+const CLIFF_BACK = 0.95;
+
+/** A corner of the ground: x, z, its rise, and how far inside a line it lies. */
+type Corner = [number, number, number, number];
+
+/** The part of a triangle inside the line (its fourth number above 0). */
+function keepInland(tri: readonly Corner[]): Corner[] {
+  const out: Corner[] = [];
+  for (let k = 0; k < tri.length; k++) {
+    const a = tri[k]!;
+    const b = tri[(k + 1) % tri.length]!;
+    if (a[3] >= 0) out.push(a);
+    if (a[3] >= 0 === b[3] >= 0) continue;
+    const t = a[3] / (a[3] - b[3]);
+    out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t, 0]);
+  }
+  return out;
 }
 
 /** A thing placed in the scenery: a model, where it stands, its turn about the vertical and its size. */
@@ -308,52 +389,52 @@ export function landMaterial(wild: WildLand): THREE.MeshLambertMaterial {
   return material;
 }
 
-/** The border trees of one model in one chunk, and the model drawn up close and zoomed far out. */
-interface TreeMesh {
-  mesh: THREE.InstancedMesh;
-  near: THREE.BufferGeometry;
-  far: THREE.BufferGeometry;
-}
 
 export class Border {
   private group = new THREE.Group();
   private lands: THREE.Mesh[] = [];
-  private trees: TreeMesh[] = [];
-  private seed: number | null = null;
+  /** The trees in small chunks with the models drawn up close, and in large ones with their far models. */
+  private nearTrees: THREE.InstancedMesh[] = [];
+  private farTrees: THREE.InstancedMesh[] = [];
+  /** The village it is built for (see `build`), and its land. */
+  private built = '';
+  land: BorderLand | null = null;
   private far = false;
   /** The screen: along RIGHT and UP, and along ACROSS_X and ACROSS_Z. What shows is left in, all else out (see `cull`). */
   private screen = { r0: 0, r1: 0, u0: 0, u1: 0, x0: 0, x1: 0, z0: 0, z1: 0 };
-  /** Triangles in what was built, for the record. */
-  triangles = { land: 0, trees: 0 };
-
   /** `ground` draws the land and what never moves on it (see `landMaterial` in sky.ts), `swaying` the trees. */
   constructor(scene: THREE.Scene, private models: ModelLibrary, private ground: THREE.Material, private swaying: THREE.Material) {
     this.group.matrixAutoUpdate = false;
     scene.add(this.group);
   }
 
-  /** Builds the scenery for a village's seed. Does nothing when it is already built for it. */
-  build(seed: number): void {
-    if (seed === this.seed) return;
-    this.seed = seed;
+  /** Builds the scenery round a village. Does nothing when it is already built for one with the same land. Returns its land. */
+  build(village: CoastVillage): BorderLand {
+    const key = `${village.seed} ${village.waterVersion} ${village.headlands}`;
+    if (this.land && key === this.built) return this.land;
+    this.built = key;
     this.clear();
-    const land = new BorderLand(seed);
+    const land = this.land = new BorderLand({ seed: village.seed, waterVersion: village.waterVersion, headlands: village.headlands });
     const blocks = Array.from({ length: BLOCKS * BLOCKS }, () => new Triangles());
     this.layGround(land, blocks);
     this.raisePeaks(land, blocks);
+    if (land.sea) this.raiseCliffs(land, blocks);
     this.layRoad(land, blocks);
     const { props, trees } = this.place(land);
     this.layProps(props, blocks);
     this.buildLand(blocks);
-    this.buildTrees(trees);
+    this.buildTrees(trees, CHUNK, this.nearTrees, (key) => this.models.screen(key));
+    this.buildTrees(trees, FAR_CHUNK, this.farTrees, (key) => this.models.handFar(key) ?? this.models.far(key));
     this.setFar(this.far, true);
+    return land;
   }
 
   /** Draws the trees with their far models (zoomed far out), or as on screen up close. */
   setFar(far: boolean, force = false): void {
     if (far === this.far && !force) return;
     this.far = far;
-    for (const t of this.trees) t.mesh.geometry = far ? t.far : t.near;
+    for (const mesh of this.nearTrees) mesh.visible = !far;
+    for (const mesh of this.farTrees) mesh.visible = far;
   }
 
   /** Where the camera is and how much it shows (half the screen's width and height, world units). */
@@ -416,13 +497,13 @@ export class Border {
       mesh.geometry.dispose();
       this.group.remove(mesh);
     }
-    for (const t of this.trees) {
-      t.mesh.dispose();
-      this.group.remove(t.mesh);
+    for (const mesh of [...this.nearTrees, ...this.farTrees]) {
+      mesh.dispose();
+      this.group.remove(mesh);
     }
     this.lands = [];
-    this.trees = [];
-    this.triangles = { land: 0, trees: 0 };
+    this.nearTrees = [];
+    this.farTrees = [];
   }
 
   /** The land itself, cell by cell: a loose grid of large faces, cut into steps where it rises, lumpy with treetops in the deep south. */
@@ -468,7 +549,19 @@ export class Border {
         const c = corner(i + 1, j);
         const d = corner(i + 1, j + 1);
         const face = (j + 500) * 4000 + i * 4;
-        if (Math.max(a[2], b[2], c[2], d[2]) > 1) {
+        const high = Math.max(a[2], b[2], c[2], d[2]) > 1;
+        // The land runs on a little way under the sea; under a cliff it stops short of the rock (see `raiseCliffs`).
+        const inland = [a, b, c, d].map((p) => land.inland(p[0], p[1]));
+        if (Math.max(...inland) < (high ? CLIFF_BACK : -2)) continue;
+        if (high && Math.min(...inland) < CLIFF_BACK) {
+          const at = (p: [number, number, number], k: number): Corner => [p[0], p[1], p[2], inland[k]! - CLIFF_BACK];
+          for (const [k, tri] of [[at(a, 0), at(b, 1), at(c, 2)], [at(c, 2), at(b, 1), at(d, 3)]].entries()) {
+            const cut = keepInland(tri);
+            for (let n = 1; n + 1 < cut.length; n++) addStepped(out, [cut[0]!, cut[n]!, cut[n + 1]!], face + k, paint);
+          }
+          continue;
+        }
+        if (high) {
           if (hash2(i, j, s + 449) < 0.5) {
             addStepped(out, [a, b, c], face, paint);
             addStepped(out, [c, b, d], face + 1, paint);
@@ -547,7 +640,7 @@ export class Border {
   /** The snow peaks along the back of the high ground. */
   private raisePeaks(land: BorderLand, blocks: Triangles[]): void {
     const color = new THREE.Color();
-    for (const peak of placePeaks(land.seed, BORDER, MAP_W, MAP_H, (x, z) => land.open(x, z))) {
+    for (const peak of placePeaks(land.seed, BORDER, MAP_W, MAP_H, (x, z) => (land.inland(x, z) < 1 ? 0 : land.open(x, z)))) {
       const seed = Math.round(peak.roll * 9973);
       addPeak(blocks[blockOf(peak.x, peak.z)]!, peak, (face, share, out) => {
         color.copy(PEAK).lerp(PEAK_LIGHT, hash2(face, seed, 5)).multiplyScalar(0.96 + hash2(face, seed, 9) * 0.1);
@@ -557,6 +650,77 @@ export class Border {
         out[4] = color.g;
         out[5] = color.b;
       });
+    }
+  }
+
+  /**
+   * The cliffs where the high ground meets the sea: a ribbon of rock along the
+   * shore, as high as the land behind it, in uneven buttresses, with turf over
+   * its edge like the walls inland and dark wet rock at the waterline.
+   */
+  private raiseCliffs(land: BorderLand, blocks: Triangles[]): void {
+    const s = land.seed;
+    interface Post { x: number; z: number; nx: number; nz: number; h: number }
+    const posts: Post[] = [];
+    for (let k = 0, z = 1.2; z > -BORDER - 6; k++, z -= 1.25 + hash2(k, 3, s + 683) * 0.7) {
+      const slope = land.shore(z + 0.8) - land.shore(z - 0.8);
+      const length = Math.hypot(1.6, slope);
+      // Seaward: across the shore line.
+      const nx = 1.6 / length;
+      const nz = -slope / length;
+      const x = land.shore(z);
+      let h = 0;
+      for (const d of [-1, -0.4, 0.4, 1]) h = Math.max(h, stepHeight(land.rise(x - nx * 1.4 + nz * d, z - nz * 1.4 - nx * d)));
+      posts.push({ x, z, nx, nz, h });
+    }
+    const color = new THREE.Color();
+    const points = Array.from({ length: 2 }, () => Array.from({ length: 7 }, () => new Float64Array(8)));
+    /** The points down the cliff at a post, from under the turf behind it to below the water. */
+    const profile = (p: Post, k: number, to: Float64Array[]): void => {
+      const j = (salt: number): number => hash2(k, salt, s + 691) - 0.5;
+      const bulge = 0.35 * j(1) + (k % 2 ? 0.16 : -0.12);
+      const at = [
+        [-1.75, p.h - 0.5], [-1.2, p.h + 0.05], [-0.72 + bulge * 0.5, p.h + 0.03], [-0.66 + bulge * 0.5, p.h * 0.88 - 0.06],
+        [-0.36 + bulge + j(2) * 0.3, p.h * (0.5 + j(3) * 0.16)], [0.1 + bulge + j(4) * 0.3, 0.3], [0.3 + bulge, -0.5],
+      ] as const;
+      for (let i = 0; i < at.length; i++) {
+        const q = to[i]!;
+        q[0] = p.x + p.nx * at[i]![0];
+        q[1] = at[i]![1];
+        q[2] = p.z + p.nz * at[i]![0];
+        q[6] = 0;
+        q[7] = 0;
+      }
+    };
+    for (let k = 0; k + 1 < posts.length; k++) {
+      const a = posts[k]!;
+      const b = posts[k + 1]!;
+      if (Math.max(a.h, b.h) < 0.4) continue;
+      const out = blocks[blockOf(a.x, a.z)]!;
+      profile(a, k, points[0]!);
+      profile(b, k + 1, points[1]!);
+      for (let i = 0; i < 6; i++) {
+        const tone = 0.93 + hash2(k, i, s + 701) * 0.14;
+        if (i < 2) {
+          land.meadow(a.x - a.nx, a.z - a.nz, a.h, color);
+          if (i === 1) color.lerp(LIP, 0.6);
+        } else if (i === 2) color.copy(TURF).multiplyScalar(tone);
+        else if (i === 5) color.copy(WET_ROCK).multiplyScalar(tone);
+        else color.copy(ROCK).lerp(ROCK_LIGHT, i === 3 ? 0.4 + hash2(k, i, s + 703) * 0.6 : hash2(k, i, s + 703) * 0.4).multiplyScalar(tone);
+        const [p, q, r, t] = [points[0]![i]!, points[0]![i + 1]!, points[1]![i]!, points[1]![i + 1]!];
+        for (const v of [p, q, r, t]) {
+          v[3] = color.r;
+          v[4] = color.g;
+          v[5] = color.b;
+        }
+        if (k % 2) {
+          out.add(p, q, r);
+          out.add(r, q, t);
+        } else {
+          out.add(p, q, t);
+          out.add(p, t, r);
+        }
+      }
     }
   }
 
@@ -597,6 +761,8 @@ export class Border {
         const x = i + 0.5 + (hash2(i, j, s + 13) - 0.5) * 0.4;
         const z = j + 0.5 + (hash2(i, j, s + 17) - 0.5) * 0.4;
         if (land.distance(x, z) < 1) continue;
+        const inland = land.inland(x, z);
+        if (inland < 1.6) continue;
         const roll = hash2(i, j, s + 23);
         const turn = hash2(i, j, s + 47) * 6.3;
         const river = land.riverDistance(x, z);
@@ -607,10 +773,11 @@ export class Border {
         }
         if (x < 0 && Math.abs(z - land.roadZ(x)) < 1.8) continue;
         const side = land.sideAt(x + (hash2(i, j, s + 29) - 0.5) * 8, z + (hash2(i, j, s + 31) - 0.5) * 8);
-        if ((x < 0 || z < 0) && (side === NORTH || side === WEST)) {
+        if ((x < 0 || z < 0) && (side === NORTH || side === WEST || land.sea)) {
           // The high ground: pines in groves on the meadows between the walls, thinning out upwards; a few stones.
           const rise = land.rise(x, z);
           if (!onTread(rise) || river < RIVER_HALF + 2.5 || land.distance(x, z) > 20) continue;
+          if (inland < 2.6) continue;
           const y = stepHeight(rise);
           const grove = smooth(0.5, 0.72, smoothNoise(x, z, 6, s + 71));
           const kind = PINES[Math.floor(hash2(Math.floor((x + BORDER) / CHUNK), Math.floor((z + BORDER) / CHUNK), s + 73) * PINES.length)]!;
@@ -636,6 +803,7 @@ export class Border {
       }
     }
     prop(ROAD_SIGN, -1.6, 0, ROAD_Y - 0.4, 0, 1);
+    for (const [k, [x, z, size]] of land.stacks().entries()) prop(pick(['outcrop_far', 'outcrop_2_far', 'outcrop_3_far'], hash2(k, 5, s + 673)), x, 0, z, k * 1.7, size, 0.25);
     return { props, trees };
   }
 
@@ -672,7 +840,6 @@ export class Border {
       geometry.setAttribute('aLand', new THREE.BufferAttribute(block.take(9, 2), 2));
       geometry.computeBoundingBox();
       geometry.computeBoundingSphere();
-      this.triangles.land += block.count / 3;
       const mesh = new THREE.Mesh(geometry, this.ground);
       mesh.receiveShadow = true;
       mesh.matrixAutoUpdate = false;
@@ -682,11 +849,11 @@ export class Border {
     }
   }
 
-  /** Instanced trees: per model, one mesh per chunk, drawn with the far model when zoomed far out. */
-  private buildTrees(placed: Placed[]): void {
+  /** Instanced trees: per model, one mesh per chunk of `size` tiles, drawn as `shape` gives. */
+  private buildTrees(placed: readonly Placed[], size: number, into: THREE.InstancedMesh[], shape: (key: string) => THREE.BufferGeometry): void {
     const groups = new Map<string, Placed[]>();
     for (const p of placed) {
-      const chunk = Math.floor((p.z + BORDER) / CHUNK) * CHUNKS + Math.floor((p.x + BORDER) / CHUNK);
+      const chunk = Math.floor((p.z + BORDER) / size) * 1000 + Math.floor((p.x + BORDER) / size);
       const id = `${p.key}|${chunk}`;
       let list = groups.get(id);
       if (!list) groups.set(id, (list = []));
@@ -694,9 +861,7 @@ export class Border {
     }
     for (const [id, list] of groups) {
       const key = id.split('|')[0]!;
-      const near = this.models.screen(key);
-      const far = this.models.handFar(key) ?? this.models.far(key);
-      const mesh = new THREE.InstancedMesh(this.far ? far : near, this.swaying, list.length);
+      const mesh = new THREE.InstancedMesh(shape(key), this.swaying, list.length);
       const box = new THREE.Box3();
       const model = this.models.get(key);
       if (!model.boundingBox) model.computeBoundingBox();
@@ -715,8 +880,7 @@ export class Border {
       mesh.receiveShadow = true;
       mesh.matrixAutoUpdate = false;
       this.cull(mesh, box);
-      this.triangles.trees += list.length * (near.getAttribute('position').count / 3);
-      this.trees.push({ mesh, near, far });
+      into.push(mesh);
       this.group.add(mesh);
     }
   }

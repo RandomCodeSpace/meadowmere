@@ -72,6 +72,27 @@ export function fitView(
   view.z = Math.min(mapH + up, Math.max(-MOUNTAIN_VIEW, view.z));
 }
 
+/** The span (tiles across the short side of the screen) of the view from high up, over the whole world. */
+export const WORLD_SPAN = 60;
+
+/**
+ * Keeps the view from high up in bounds, changing `view` in place: from the
+ * widest span of the village up to `WORLD_SPAN`, wider than the map, with the
+ * sea to the right, the mountains and the sky along the top and the deep wood
+ * at the bottom left. Only the wood has an end (`border` tiles past the map),
+ * so only it holds the view back.
+ */
+export function fitWorld(
+  view: { x: number; z: number; span: number }, width: number, height: number, mapW: number, mapH: number, border: number,
+): void {
+  const widest = widestSpan(mapW, mapH, width, height);
+  view.span = Math.max(widest, Math.min(WORLD_SPAN, view.span));
+  const reach = groundReach(view.span, width, height);
+  const south = Math.min(mapH, mapH + border - reach);
+  view.x = Math.min(mapW, Math.max(0, view.x));
+  view.z = Math.min(south, Math.max(0, view.z));
+}
+
 /**
  * How far over the ground (tiles, along x and z) a point `dx`, `dy` pixels from
  * the middle of the screen lies from the ground at the middle. `short` is the

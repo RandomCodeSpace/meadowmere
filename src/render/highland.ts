@@ -156,7 +156,7 @@ function clip(from: Float64Array, n: number, at: number, above: boolean, to: Flo
  * Adds one triangle of the ground, cut into steps. Its corners are x, z and
  * rise, in the order that faces up (see `Triangles.add`).
  */
-export function addStepped(out: Triangles, corners: readonly [number, number, number][], face: number, paint: Paint): void {
+export function addStepped(out: Triangles, corners: readonly (readonly [x: number, z: number, rise: number, ...rest: number[]])[], face: number, paint: Paint): void {
   let low = Infinity;
   let high = -Infinity;
   for (const c of corners) {
@@ -168,7 +168,7 @@ export function addStepped(out: Triangles, corners: readonly [number, number, nu
     const next = CUTS[i + 1];
     if (cut.at >= high && i > 0) break;
     if (next && next.at <= low) continue;
-    for (let k = 0; k < 3; k++) polygon.set(corners[k]!, k * 3);
+    for (let k = 0; k < 9; k++) polygon[k] = corners[Math.floor(k / 3)]![k % 3]!;
     let n = 3;
     let source = polygon;
     if (cut.at > low) {

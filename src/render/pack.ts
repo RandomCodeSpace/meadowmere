@@ -51,9 +51,8 @@ export const EXTRA_MODELS = [
   'tool_shovel', 'dirt_mound', 'dirt_mound_2', 'ditch_stakes', 'ditch', 'ditch_corner',
   // The signpost on wild land that can be bought.
   'land_sign',
-  // Scenery beyond the valley.
-  'border_ridge', 'border_ridge_2', 'border_mountain', 'border_mountain_2', 'border_cliff',
-  'far_farmland', 'far_farmland_2', 'far_farmhouse', 'road_sign_west', 'forest_clump', 'forest_clump_2',
+  // Scenery beyond the valley: the rest of it is made in the game (src/render/border.ts).
+  'road_sign_west',
 ] as const;
 
 /**
@@ -101,21 +100,6 @@ export function allModelKeys(): string[] {
   // Hand-made distance models of trees, rocks and bushes.
   for (const model of FAR_MODELS) keys.push(`${model}_far`);
   return [...new Set(keys)];
-}
-
-/**
- * The scenery past the map's edge (see border.ts): distant mountains, ridges,
- * crags, fields and farms. None is required: the packer takes those the art
- * has made, and the border draws what is there (a height field stands in for
- * the mountains), so an art round drops them in by name.
- */
-export function borderModelKeys(): string[] {
-  const keys: string[] = [];
-  for (const base of ['border_mountain', 'border_ridge', 'border_cliff', 'far_farmland', 'far_farmhouse']) {
-    keys.push(base, `${base}_2`, `${base}_3`);
-  }
-  keys.push('road_sign_west');
-  return keys;
 }
 
 /**
