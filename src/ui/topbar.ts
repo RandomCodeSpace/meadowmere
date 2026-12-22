@@ -19,7 +19,7 @@ export function moodIcon(happiness: number): IconName {
 }
 
 const FIXED: readonly [string, IconName][] = [
-  ['#stat-pop', 'villagers'], ['#btn-settings', 'settings'], ['#btn-orders', 'orders'], ['#btn-town', 'map'],
+  ['#stat-pop', 'villagers'], ['#btn-settings', 'settings'], ['#btn-orders', 'orders'], ['#btn-town', 'map'], ['#btn-news', 'letter'],
   ['#toolbar [data-tool="seed"]', 'seeds'], ['#toolbar [data-tool="build"]', 'hammer'],
 ];
 

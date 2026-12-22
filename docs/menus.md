@@ -83,10 +83,23 @@ same button is pale and counts down; the quiet sweep over the strip stops the wo
 ## The hand
 
 While the village is a hamlet the hand (`src/ui/guide.ts`) always has a next step when there is something to do: the goal's,
-or while the goal waits, what is ripe, an empty field, an order that can be filled, one more field. It says so in at
+or while the goal waits, what is ripe, an empty field, a wish that can be granted, one more field, one more home, what
+homes miss. It never leads into hunger: food for five minutes stays in the store. It says so in at
 most five words. It shows at once to a player who follows it, and after a pause to one who does not. When what it points
 at is out of sight, it points at the goal, which leads there. It stands right at a card, in front of the tabs.
 `tests/follow.test.ts` plays a player who does only what the hand says.
+
+## Small moments
+
+- **A new village starts quietly** (`src/ui/quiet.ts`): only the level, the goal, the coins, Settings and Build are there. Each
+  other number and button appears when it first means something, with one short message. All of them have their place
+  from the start and only become visible, so nothing moves under a finger. Every other village shows everything.
+- **Newcomers say hello.** The first villager of each of the first five homes steps out, waves and says their name in a
+  label without a button; later one in ten does. The camera never moves for it.
+- **Back after half an hour or more**, the player reads that the village waited, then the goal. Nothing happens while the game is closed,
+  so no message ever says that something was lost or missed.
+- **What's new is a letter** beside the map. It never opens by itself, and goes once it is read.
+- **Open ground rustles** under a finger, a boat rings its bell. These sounds are softer than any other.
 
 ## The town hall
 

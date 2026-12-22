@@ -14,6 +14,16 @@ export interface ChangeEntry {
 
 export const CHANGELOG: ChangeEntry[] = [
   {
+    id: '2026-12-23',
+    date: '23 December',
+    items: [
+      'Newcomers tell you their name. Tap a boat or a ship, and it answers.',
+      'What’s new waits in a letter beside the map until you open it.',
+      'A new village starts quietly: buttons appear when you first need them.',
+      'Look closely at your villagers: they hoe the fields, hammer in the workshop, sit on benches and fish from the jetty. Children play, and whoever is new or has a wish waves.',
+    ],
+  },
+  {
     id: '2026-12-22',
     date: '22 December',
     items: [
