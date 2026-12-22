@@ -3941,6 +3941,11 @@ export class GameRenderer {
     this.renderer.render(this.scene, this.camera);
   }
 
+  /** How many times lightning has struck since the game began. */
+  get strikes(): number {
+    return this.atmosphere.strikes;
+  }
+
   get drawCalls(): number {
     return this.renderer.info.render.calls;
   }

@@ -14,6 +14,14 @@ export interface ChangeEntry {
 
 export const CHANGELOG: ChangeEntry[] = [
   {
+    id: '2026-12-23',
+    date: '23 December',
+    items: [
+      'The world has a sound of its own: waves by the sea, wind, rain, birds in the morning, crickets at night, and the murmur of your town.',
+      'Always softer than your taps. For quiet, turn off World sounds in Settings.',
+    ],
+  },
+  {
     id: '2026-12-22',
     date: '22 December',
     items: [

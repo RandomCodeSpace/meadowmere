@@ -1,6 +1,10 @@
 // Procedural sound effects for a cozy village/farm builder.
 // Everything is synthesized with the Web Audio API; no audio files.
 // Nothing runs at import time: call createAudio(), then unlock() from a user gesture.
+// The world behind the taps (waves, wind, birds and so on) is src/world-sounds.ts.
+
+import type { WorldMix } from './world-mix';
+import { WorldSounds } from './world-sounds';
 
 export type Sfx =
   | 'tap'      // UI button press
@@ -30,6 +34,11 @@ export interface GameAudio {
   play(name: Sfx, opts?: { pitch?: number; volume?: number }): void;
   setMuted(muted: boolean): void;
   isMuted(): boolean;
+  /**
+   * Keeps the sounds of the world going: call it a few times a second. `ask` says what is heard now, and is asked only
+   * while it can be; null for silence. Never starts sound by itself: that takes `unlock`.
+   */
+  world(ask: (() => WorldMix) | null): void;
 }
 
 // ---- Tuning knobs ----------------------------------------------------------
@@ -283,6 +292,8 @@ export function createAudio(): GameAudio {
   let noiseBuf: AudioBuffer | null = null;
   let muted = false;
   let failed = false;
+  let worldSounds: WorldSounds | null = null;
+  let worldFailed = false;
   let resumeAskedAt = -Infinity;
   const voices: Voice[] = []; // oldest first
   const lastPlayed = new Map<Sfx, number>();
@@ -294,7 +305,16 @@ export function createAudio(): GameAudio {
     try { ctx.resume().catch(() => undefined); } catch { /* ignore */ }
   };
 
-  const onVisible = (): void => { if (document.visibilityState === 'visible') resume(); };
+  /** Out of sight the game is silent, and the phone does no work for it: the world fades at once, then all sound rests. */
+  const rest = (): void => {
+    if (!ctx) return;
+    worldSounds?.stop(ctx.currentTime, 0.04);
+    setTimeout(() => {
+      if (document.visibilityState !== 'hidden' || ctx?.state !== 'running') return;
+      try { ctx.suspend().catch(() => undefined); } catch { /* ignore */ }
+    }, 300);
+  };
+  const onVisible = (): void => { if (document.visibilityState === 'visible') resume(); else rest(); };
   // Any later gesture also retries a resume (after calls, Siri, app switches).
   const onGesture = (): void => { if (ctx && ctx.state !== 'running') resume(); };
 
@@ -409,10 +429,25 @@ export function createAudio(): GameAudio {
     }
   }
 
+  function world(ask: (() => WorldMix) | null): void {
+    if (!ctx || worldFailed) return;
+    try {
+      if (!ask || muted) worldSounds?.stop(ctx.currentTime);
+      else if (ctx.state === 'running' && document.visibilityState === 'visible') {
+        // Straight out, past the taps' compressor: neither may push the other down.
+        worldSounds ??= new WorldSounds(ctx, ctx.destination);
+        worldSounds.update(ctx.currentTime, ask());
+      }
+    } catch {
+      worldFailed = true; // an old browser: the taps go on
+    }
+  }
+
   function setMuted(m: boolean): void {
     muted = m;
     if (!ctx || !master) return;
     try {
+      if (m) worldSounds?.stop(ctx.currentTime);
       const g = master.gain;
       const now = ctx.currentTime;
       g.cancelScheduledValues(now);
@@ -420,5 +455,5 @@ export function createAudio(): GameAudio {
     } catch { /* ignore */ }
   }
 
-  return { unlock, play, setMuted, isMuted: () => muted };
+  return { unlock, play, setMuted, isMuted: () => muted, world };
 }

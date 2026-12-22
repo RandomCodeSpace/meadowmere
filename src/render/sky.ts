@@ -444,6 +444,8 @@ export class Atmosphere {
   fair = 0;
   /** A flash of lightning, fading from 1. */
   flash = 0;
+  /** How many times lightning has struck (a double flash is one): each is followed by thunder. */
+  strikes = 0;
   /** Set when the light has moved far enough that the shadow map should be redrawn. */
   shadowsMoved = false;
   /** What the water mirrors and how it shines (see effects.ts). */
@@ -541,6 +543,7 @@ export class Atmosphere {
           this.flashes--;
           this.nextFlash = FLASH_GAP + Math.random() * 0.3;
         } else {
+          this.strikes++;
           this.flashes = Math.random() < 0.45 ? 1 : 0;
           this.nextFlash = 5 + Math.random() * 11;
         }

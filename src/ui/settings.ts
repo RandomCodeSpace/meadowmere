@@ -16,6 +16,8 @@ export type Sharpness = 'full' | 'balanced' | 'saver';
 
 export interface Settings {
   sound: boolean;
+  /** Waves, wind, rain, birds and the murmur of the town behind the taps, while `sound` is on. */
+  worldSounds: boolean;
   perf: boolean;
   shadows: boolean;
   sharpness: Sharpness;
@@ -31,7 +33,7 @@ export interface Settings {
 
 // The frame-rate meter is for testing; a new player should not meet it on the first screen.
 export const DEFAULT_SETTINGS: Settings = {
-  sound: true, perf: false, shadows: true, sharpness: 'full', followClock: false, weatherFx: true, saveBattery: false, placeTips: 0,
+  sound: true, worldSounds: true, perf: false, shadows: true, sharpness: 'full', followClock: false, weatherFx: true, saveBattery: false, placeTips: 0,
 };
 
 /** What the settings need from the rest of the interface. */
@@ -54,7 +56,7 @@ export interface SettingsHost {
 }
 
 export type SettingsTab = 'play' | 'looks' | 'village' | 'cloud';
-type Toggle = 'sound' | 'perf' | 'shadows' | 'followClock' | 'weatherFx' | 'saveBattery';
+type Toggle = 'sound' | 'worldSounds' | 'perf' | 'shadows' | 'followClock' | 'weatherFx' | 'saveBattery';
 
 const SHARPNESS: readonly [Sharpness, string][] = [['full', 'Full'], ['balanced', 'Balanced'], ['saver', 'Saver']];
 
@@ -130,6 +132,7 @@ export class SettingsView implements PanelView {
       case 'play': return `<label class="card opt">${icon('speed')}<span class="tag"><b>Speed</b><select data-role="speed" aria-label="Game speed">${Array.from({ length: MAX_SPEED }, (_, i) =>
         `<option value="${i + 1}"${speed === i + 1 ? ' selected' : ''}>${i + 1}×</option>`).join('')}</select></span></label>`
         + this.toggle('sound', 'sound', 'Sound', 'Follows the silent switch of the phone')
+        + this.toggle('worldSounds', 'bluebird', 'World sounds', 'Sea, wind, rain, birds and the town, while Sound is on')
         + this.toggle('followClock', 'time', 'My clock', speed > 1 ? 'Waits while the game runs faster' : 'Day and night follow the time on this phone');
       case 'looks': return this.toggle('weatherFx', 'rain', 'Weather', 'Rain, leaves, fireflies and birds. Off saves battery')
         + this.toggle('shadows', 'night', 'Shadows', 'Turn off if the game feels slow')

@@ -3,6 +3,7 @@
 
 import { NEWEST_CHANGE, unseenChanges, type ChangeEntry } from './ui/changelog';
 import type { GameAudio, Sfx } from './audio';
+import { emptyMix, worldMix, type WorldMix } from './world-mix';
 import { Controls, type Point } from './input/controls';
 import { ModelLibrary } from './render/models';
 import { loadLand } from './render/terrain';
@@ -192,6 +193,8 @@ function lazyAudio(): GameAudio {
       if (real) real.play(name, options);
       else void load().then((a) => a.play(name, options));
     },
+    // Before the first tap there is nothing to keep going.
+    world(ask): void { real?.world(ask); },
   };
 }
 
@@ -205,6 +208,10 @@ class Game {
   private bubblePt = { x: 0, y: 0 };
   private stroke: Stroke | null = null;
   private audio = lazyAudio();
+  private lastWorldSound = 0;
+  private worldHeard = emptyMix();
+  /** What the world sounds like from where the camera is. */
+  private heardNow = (): WorldMix => worldMix(this.state, this.renderer.view, this.renderer.strikes, this.worldHeard);
   private hud: Hud;
   private guide: Guide;
   /** The camera gliding to show a building the player picked (see `reveal`). */
@@ -2221,6 +2228,10 @@ class Game {
       this.hud.showWhatsNew(this.whatsNew);
       this.whatsNew = [];
       try { localStorage.setItem(WHATS_NEW_KEY, NEWEST_CHANGE); } catch { /* Shown again next time. */ }
+    }
+    if (now - this.lastWorldSound > 250) {
+      this.lastWorldSound = now;
+      this.audio.world(this.settings.worldSounds ? this.heardNow : null);
     }
     if (now - this.lastHud > 120) {
       this.lastHud = now;
