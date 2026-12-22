@@ -5,6 +5,11 @@ import { expect, type Page } from '@playwright/test';
 import { openGame, test, waitForGame, type GameWindow } from './helpers';
 
 interface Site { kind: string; x: number; z: number }
+interface Matrix { elements: number[]; clone(): Matrix; compose(p: unknown, q: unknown, s: unknown): Matrix; multiply(m: Matrix): Matrix }
+interface Object3D {
+  name: string; type: string; matrixAutoUpdate: boolean; matrix: Matrix; matrixWorld: Matrix; position: unknown; quaternion: unknown; scale: unknown;
+  parent: Object3D | null; traverse(each: (o: Object3D) => void): void;
+}
 type Game = {
   state: unknown;
   setPaused(paused: boolean): void;
@@ -16,9 +21,38 @@ type Game = {
     testLandmarks: Record<string, number> | null;
     landmarks: { shown: { site: Site; step: number; mesh: { visible: boolean } | null }[]; far: { visible: boolean } | null };
     models: { hasLandmarks: boolean };
+    icons: Map<string, { count: number }>;
+    landmarkSign: { kind: string; x: number; y: number; z: number } | null;
+    scene: Object3D;
+    camera: Object3D;
   };
 };
 const loaded = (page: Page): Promise<boolean> => page.evaluate(() => ((window as GameWindow).meadowmere as unknown as Game).renderer.models.hasLandmarks);
+
+/** Looks at a place, and says how many signs of a landmark are drawn. */
+const signs = (page: Page, at?: { x: number; z: number }): Promise<number> => page.evaluate(async (at) => {
+  const { renderer } = (window as GameWindow).meadowmere as unknown as Game;
+  if (at) {
+    Object.assign(renderer.view, { ...at, span: 18 });
+    renderer.applyView();
+  }
+  for (let frame = 0; frame < 3; frame++) await new Promise(requestAnimationFrame);
+  return renderer.icons.get('landmark')!.count;
+}, at);
+
+/** What stands on the screen where it no longer is: the game moves nothing by itself (`scene.matrixWorldAutoUpdate` is off). */
+const stale = (page: Page): Promise<string[]> => page.evaluate(() => {
+  const { scene, camera } = ((window as GameWindow).meadowmere as unknown as Game).renderer;
+  const out: string[] = [];
+  const check = (o: Object3D): void => {
+    const own = o.matrixAutoUpdate ? o.matrix.clone().compose(o.position, o.quaternion, o.scale) : o.matrix;
+    const right = o.parent ? o.parent.matrixWorld.clone().multiply(own) : own;
+    if (right.elements.some((v, i) => Math.abs(v - o.matrixWorld.elements[i]!) > 1e-3)) out.push(o.name || o.type);
+  };
+  scene.traverse(check);
+  check(camera);
+  return out;
+});
 
 test.describe('in the game', () => {
 test.use({ serviceWorkers: 'block' });
@@ -26,6 +60,23 @@ test.use({ serviceWorkers: 'block' });
 test('a new village sees its ruins, and a tap on one opens its strip, pays and sends villagers out', async ({ page }) => {
   await openGame(page);
   await expect.poll(() => loaded(page), { timeout: 30_000 }).toBe(true);
+  // One sign, beside the landmark that can be worked on: none over the village, and on the map its pin stands for it.
+  const sign = await page.evaluate(() => ((window as GameWindow).meadowmere as unknown as Game).renderer.landmarkSign);
+  expect(sign?.kind).toBe('hollow_tree');
+  expect(await signs(page)).toBe(0);
+  expect(await signs(page, sign!)).toBe(1);
+  const beside = await page.evaluate(({ x, y, z }) => ((window as GameWindow).meadowmere as unknown as Game).pagePoint(x, z, y), sign!);
+  await page.mouse.click(beside.x, beside.y);
+  await expect(page.locator('#panel[data-view="landmark"] .tale b')).toHaveText('Hollow Tree');
+  await page.locator('#panel .close').click();
+  await page.locator('#btn-town').click();
+  await expect(page.locator('#map')).toBeVisible();
+  await expect.poll(() => signs(page)).toBe(0);
+  await page.locator('#map').getByRole('button', { name: 'Close' }).click();
+  await expect(page.locator('#map')).toBeHidden();
+  // Down again: until then the camera is on its way.
+  await page.waitForFunction(() => !(window as GameWindow).meadowmere!.glide);
+
   // Into sight, then a tap on the tree itself.
   const at = await page.evaluate(() => {
     const m = (window as GameWindow).meadowmere as unknown as Game;
@@ -47,6 +98,8 @@ test('a new village sees its ruins, and a tap on one opens its strip, pays and s
   const before = await page.evaluate(() => (window as GameWindow).meadowmere!.state.coins);
   await go.click();
   await expect(panel.locator('.at-work')).toBeVisible();
+  // The villagers are at it: nothing else can be begun, so no sign.
+  await expect.poll(() => signs(page)).toBe(0);
   expect(await page.evaluate(() => (window as GameWindow).meadowmere!.state.coins)).toBeLessThan(before);
   // The work ends in play time, and the next step is offered.
   await page.evaluate(() => (window as GameWindow).meadowmere!.advance(150));
@@ -86,6 +139,11 @@ test('the test link shows every step, each can be brought to the middle, and a s
     const cave = r.landmarks.shown.find((s) => s.site.kind === 'ice_cave')!;
     return { step: cave.step, near: Math.hypot(r.view.x - cave.site.x, r.view.z - cave.site.z) < 0.5 };
   }), { timeout: 15_000 }).toEqual({ step: 3, near: true });
+  // While it springs up and after, with the light of its celebration: everything is drawn where it is.
+  for (let look = 0; look < 6; look++) {
+    expect(await stale(page)).toEqual([]);
+    await page.waitForTimeout(250);
+  }
   // Only to look at: the village itself has restored nothing.
   expect(await page.evaluate(() => (window as GameWindow).meadowmere!.state.landmarks)).toEqual({});
 });

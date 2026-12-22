@@ -100,7 +100,9 @@ export const comfortMore = (state: Knows, kind: BuildingKind): number => sumList
 /** Points of happiness for every home, more after dark. */
 export const happyMore = (state: Knows, night: boolean): number => sumOne(state, 'happy', 'day') + (night ? sumOne(state, 'happy', 'night') : 0);
 /** How much more coins an order or the taxes pay, or how much more experience everything gives. */
-export const payMore = (state: Knows, what: 'orders' | 'taxes' | 'xp'): number => sumOne(state, 'pay', what);
+export const payMore = (state: Knows, what: 'orders' | 'wishes' | 'taxes' | 'xp'): number =>
+  // What pays for all orders pays for the villagers' wishes too.
+  sumOne(state, 'pay', what) + (what === 'wishes' ? sumOne(state, 'pay', 'orders') : 0);
 /** How much more food a fish caught by hand gives. */
 export const catchMore = (state: Knows): number => sumOne(state, 'yield', 'fish');
 /** Rare fish that come by themselves in each season. */

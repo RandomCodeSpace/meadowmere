@@ -3,7 +3,7 @@
 // order they come to matter, and what opens a tab that has nothing yet.
 
 import { describe, expect, it } from 'vitest';
-import { BUILDINGS, CATEGORIES, MAP_H, MAP_W, type BuildingKind, type Category } from '../src/sim/defs';
+import { BUILDINGS, CATEGORIES, MAP_H, MAP_W, type BuildingKind, type Category, REQUEST_GIFTS } from '../src/sim/defs';
 import { BUILD_GROUPS, PRETTY_PARTS, groupOf, isDecoration, kindsIn, prettyPart, tabLock } from '../src/sim/categories';
 import { newGame, plotOfTile, type GameState } from '../src/sim/state';
 
@@ -124,7 +124,9 @@ describe('build menu tabs', () => {
   });
 
   it('counts as decorations exactly the pieces built for their looks, whichever tab they are in', () => {
-    const decorations = ALL.filter(isDecoration);
+    // A present from a villager is one too, and in no tab.
+    for (const k of REQUEST_GIFTS) expect(isDecoration(k), k).toBe(true);
+    const decorations = ALL.filter((k) => isDecoration(k) && !BUILDINGS[k].gift);
     const tabs = new Set(decorations.map((k) => BUILDINGS[k].category));
     // Every card of Paths (but the bare path) and Decor is one.
     for (const c of ['paths', 'decor'] as const) {

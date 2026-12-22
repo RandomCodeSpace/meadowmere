@@ -30,11 +30,12 @@ what it does ("Erase it"), close means no, and it takes no yes in its first mome
 |---|---|
 | the town hall | the next hall: one tile per group with its count, villagers, happiness, level and the price |
 | the school | what it teaches, see below |
-| the goal's flag | what the village asks for now, each with "Go" (a new player's flag shows the way at once) |
+| the goal's flag | what the village asks for now and what villagers wish for, each with "Go", or "Give" when the goods are there (a new player's flag shows the way at once) |
+| a villager with a letter | the wishes, theirs first: what each asks for, what it brings, and "Give" or "Show me" |
 | the level | the season, the coming weather, what grows faster and slower now |
 | the face | happiness: what lifts it and which need falls short |
 | the gear | Settings: Play, Looks, Village and Cloud |
-| the clipboard | orders, a caravan's first; over the strip the merchant while he is here and the fish book |
+| the clipboard | what villagers wish for, a caravan's order first; over the strip the merchant while he is here and the fish book |
 | the map | the whole world, see below |
 | a landmark, or its sign on the map | the camera glides there: its four steps, the price and the gift, see below |
 | something small in the village | a label straight over it |
@@ -60,7 +61,8 @@ What a building does by itself is switched on the building, not here.
 One strip (`src/ui/landmark.ts`). Over it stand the name and one line of story, at most twelve words. In the row are the
 four steps as pictures of the landmark itself with the present one larger, then the gift with its picture. The green
 button has the price and the time. While villagers work there, a bar and the time that is left stand in its place.
-What cannot be restored yet says the one thing it waits for. A gift whose rule the game does not have yet says so.
+What cannot be restored yet says the one thing it waits for. The next one that can be worked on has one small sign beside
+it, out there and on the map, never over the village; none while there is work. A gift whose rule the game does not have yet says so.
 
 ## The map is the world
 

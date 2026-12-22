@@ -4,8 +4,8 @@
 // player on 22 December 2026, at 1, 3 and 8 hours, when perks came with the era.
 import { describe, expect, it } from 'vitest';
 import {
-  BUILDINGS, CROPS, ERAS, GOAL_WAIT_MINUTES, GROUPS, IMPROVE_SECONDS, LEVEL_OF, OLD_PERKS, OLD_SCHOOL, ORDER_REFILL_SECONDS, REFUND, TECHS, TECH_LINES, TECH_ORDER, TEACHERS_QUICKER,
-  isKind, type BuildingKind, type TechEffectKind, type TechKind,
+  BUILDINGS, CROPS, ERAS, GOAL_WAIT_MINUTES, GROUPS, IMPROVE_SECONDS, LEVEL_OF, OLD_PERKS, OLD_SCHOOL, REFUND, REQUEST_GAP, TECHS, TECH_LINES, TECH_ORDER, TEACHERS_QUICKER,
+  VALUE, isKind, type BuildingKind, type Stored, type TechEffectKind, type TechKind,
 } from '../src/sim/defs';
 import { eraNeeds, eraNeedsMet, leftBehind } from '../src/sim/eras';
 import { QUESTS, checkQuests, currentQuest } from '../src/sim/quests';
@@ -13,6 +13,7 @@ import {
   LAST_TECH_AGE, bestSchool, improveTime, keyTechs, known, learn, nextTowards, openTechs, researchError, researchLeft, researchLines, researchTime,
   researchWaits, schoolAge, startResearch, stopResearch, teachers,
 } from '../src/sim/research';
+import { stepRequests } from '../src/sim/requests';
 import { flows } from '../src/sim/resources';
 import { decodeBackup, deserialize, encodeBackupSync, serialize, type SaveData } from '../src/sim/save';
 import { cropRate, momentAt, produceRate } from '../src/sim/seasons';
@@ -21,8 +22,8 @@ import {
   addXp, amountOf, cancelImprovement, collectProduce, emptyState, improvementCost, insertBuilding, limitOf, newGame, paidFor, plantCrop, placeBuilding, refreshCapacity,
   refundOf, removeBuilding, roomFor, townHall, upgradeBuilding, upgradeError, type GameState,
 } from '../src/sim/state';
-import { fillOrder, makeOrder } from '../src/sim/trade';
-import { catchUp, improve, pass, put } from './helpers';
+import { makeCaravanOrder } from '../src/sim/trade';
+import { catchUp, improve, orderGain, pass, put } from './helpers';
 
 const FILES = import.meta.glob<string>('./fixtures/before-research-*.json', { query: '?raw', import: 'default', eager: true });
 const read = (hours: number): SaveData => JSON.parse(FILES[`./fixtures/before-research-${hours}h.json`]!) as SaveData;
@@ -376,24 +377,25 @@ describe('what a technology does', () => {
     const site = placeBuilding(state, 'workshop', 60, 60)!;
     pass(state, Math.ceil(BUILDINGS.workshop.buildSeconds! * 0.7));
     expect(site.kind).toBe('workshop');
+    // A wish that goes away, with a villager who is not there: how long until the next.
     const refill = (): number => {
-      const slot = state.orders[0]!;
-      slot.order = makeOrder(state);
-      fillOrder(state, slot.order.id);
+      const slot = state.requests.slots[0]!;
+      slot.request = { id: 1, kind: 'fish', citizen: 0, home: 0, need: 1, from: 0, target: 0, what: null, tech: null, until: 0, coins: 0, xp: 0 };
+      stepRequests(state);
       return slot.readyAt - state.time;
     };
-    expect(refill()).toBeCloseTo(ORDER_REFILL_SECONDS);
+    expect(refill()).toBeCloseTo(REQUEST_GAP);
     learn(state, 'post');
-    expect(refill()).toBeCloseTo(ORDER_REFILL_SECONDS * 0.8);
+    expect(refill()).toBeCloseTo(REQUEST_GAP * 0.8);
   });
 
-  it('pay: more coins for orders, and more experience to the last point', () => {
+  it('pay: more coins for wishes and caravans, and more experience to the last point', () => {
     const state = village(1);
     const rng = state.rng;
-    const plain = makeOrder(state);
+    const plain = makeCaravanOrder(state);
     learn(state, 'writing');
     state.rng = rng;
-    const now = makeOrder(state);
+    const now = makeCaravanOrder(state);
     expect([now.want, now.count]).toEqual([plain.want, plain.count]);
     expect(now.coins / plain.coins).toBeCloseTo(1.05, 1);
     learn(state, 'stories');
@@ -501,7 +503,7 @@ describe.each([1, 3, 8])('a village from before research, at %i hours', (hours) 
       const state = deserialize(copy(old), strict)!;
       expect(state).not.toBeNull();
       expect([state.coins, state.food, state.wood, state.stone, state.xp, state.level, state.era]).toEqual(
-        [old.coins + back.coins, old.food, (old.g!.wood ?? 0) + back.wood, old.g!.stone ?? 0, old.xp, old.level, era]);
+        [old.coins + back.coins + orderGain(old.o!, state, (kind) => VALUE[kind as Stored]), old.food, (old.g!.wood ?? 0) + back.wood, old.g!.stone ?? 0, old.xp, old.level, era]);
       for (const { era: from, tech } of Object.values(OLD_PERKS)) expect(known(state, tech), tech).toBe(from <= era);
       expect(leftBehind(state).find((g) => g.group === 'research')!.techs.every((t) => TECHS[t].age === era + 1)).toBe(true);
       // Every building stands; the one school there was is what a village's is today.

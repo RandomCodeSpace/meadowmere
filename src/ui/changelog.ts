@@ -19,6 +19,10 @@ export const CHANGELOG: ChangeEntry[] = [
     items: [
       'Twelve old places wait beyond your land: a hollow tree, a sunken harbour, an ice cave and more. Restore them step by step.',
       'Each one you finish helps the whole village for good. Tap a ruin, or its sign on the map, to see its story and its gift.',
+      'Your villagers have wishes now, in place of the order board. Look for the letter over a villager, and tap them to see what they want.',
+      'A wish takes a few minutes: bring food or wood, catch a fish, plant a tree, improve a home. It pays coins and stars, and makes every home happier for a while.',
+      'Now and then a thankful villager puts a present by their home, which you cannot buy. A wish you leave goes away, and nothing is lost.',
+      'A new village has a long, dry first day, more to do in its first minutes, and small first wishes. The hand also points at ripe fields while you wait.',
       'Research at the school: 30 skills in five eras, from the digging stick to the radio. Each one helps in one plain way.',
       'The school can now be improved in every era. The more teachers it has, the quicker it works.',
       'A village from before already knows the key skills of its eras so far, and its school is a Village School.',

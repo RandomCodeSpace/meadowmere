@@ -40,10 +40,12 @@ import {
   tileOwned, type Building, type GameState, type PlaceError,
 } from './sim/state';
 import { Guide, goalBlocker, goalMood, goalSite, goalTool, goalWaiting, guideStep, handStep, type GuideContext } from './ui/guide';
-import { caravanHere, discardOrder, fillOrder, merchantHere, swapWithMerchant } from './sim/trade';
+import { giveRequest, requestOf, requestsOf } from './sim/requests';
+import { caravanHere, fillOrder, merchantHere, swapWithMerchant } from './sim/trade';
 import { Hud, type Tool } from './ui/hud';
 import { labelOf, type LabelAct, type LabelTarget } from './ui/labels';
 import { pictureOf } from './ui/build';
+import { wishHelp } from './ui/play';
 import { techIcon } from './ui/techs';
 import { formatTime } from './ui/dom';
 import { goalPlace, stepPlace } from './ui/goalplace';
@@ -237,9 +239,12 @@ class Game {
   private settings: Settings;
 
   private lastFrame = performance.now();
+  private lastInputAt = performance.now();
   private accumulator = 0;
   private clock = 0;
   private lastHud = 0;
+  private coverKey = '';
+  private coverDirty = true;
   private lastSave = performance.now();
   private savePending = false;
   private guideCtx: GuideContext = { tool: this.tool, selected: null, plot: null, sheet: null };
@@ -311,9 +316,7 @@ class Game {
       mark: (ids) => renderer.setBehind(ids),
       show: (building) => this.goTo({ ...centreOf(building), count: 1, building }),
       fill: (id) => this.fill(id),
-      discard: (id) => {
-        if (discardOrder(this.state, id)) this.audio.play('remove');
-      },
+      wish: (id) => this.wish(id),
       swap: () => this.swap(),
       bubbleAction: (act) => this.onBubbleAction(act),
       click: () => {
@@ -428,6 +431,11 @@ class Game {
         this.resize();
       }).observe(this.canvas);
     }
+    const markInput = (): void => { this.lastInputAt = performance.now(); };
+    window.addEventListener('pointerdown', markInput, { capture: true, passive: true });
+    window.addEventListener('pointermove', markInput, { capture: true, passive: true });
+    window.addEventListener('wheel', markInput, { capture: true, passive: true });
+    window.addEventListener('keydown', markInput, { capture: true, passive: true });
     window.visualViewport?.addEventListener('scroll', () => this.syncViewport());
 
     document.addEventListener('visibilitychange', () => this.onVisibility());
@@ -694,6 +702,8 @@ class Game {
       this.flyBack();
       this.closeBubble();
       if (this.selected || this.selectedPlot !== null) this.select(null);
+      // Any other strip makes room too.
+      this.hud.closeSheet();
     }
     // Measure the palette with the previous panel out of the shared row.
     this.hud.setTool(tool);
@@ -786,11 +796,12 @@ class Game {
     switch (t.type) {
       case 'citizen': {
         const c = this.state.citizens.find((x) => x.id === t.id);
-        if (!c || c.hidden) {
+        if (!c || (c.hidden && !requestOf(this.state, t.id))) {
           this.closeBubble();
           return;
         }
-        this.renderer.groundToScreen(c.x, c.y, 1.05, pt);
+        // Indoors they are asked at their home, and the bubble stands over its roof.
+        this.renderer.groundToScreen(c.x, c.y, c.hidden ? 1.9 : 1.05, pt);
         break;
       }
       case 'animal':
@@ -836,6 +847,10 @@ class Game {
    * menu closes, the view glides back onto the map before the limit narrows.
    */
   private syncCover(): void {
+    const key = `${stage.width}|${stage.height}|${this.menuEls[0]!.hidden ? 0 : 1}|${this.menuEls[1]!.hidden ? 0 : 1}|${this.hud.sheetKind ?? ''}|${this.tool.type}`;
+    if (!this.coverDirty && key === this.coverKey) return;
+    this.coverDirty = false;
+    this.coverKey = key;
     let top = stage.height;
     for (const el of this.menuEls) {
       if (el.hidden) continue;
@@ -850,7 +865,11 @@ class Game {
       if (this.glide?.cover !== undefined) this.glide = null;
       return;
     }
-    if (cover === r.coverBottom || this.glide) return;
+    if (cover === r.coverBottom) return;
+    if (this.glide) {
+      this.coverDirty = true;
+      return;
+    }
     const to = r.fittedView(cover, this.fitted);
     if (Math.abs(to.x - r.view.x) < 1e-6 && Math.abs(to.z - r.view.z) < 1e-6) {
       r.coverBottom = cover;
@@ -1385,14 +1404,37 @@ class Game {
     this.audio.play('harvest', { pitch: 1.25 });
   }
 
-  /** Fills the order with this id: only the order the button showed, and only once. */
+  /** Grants the wish or fills the caravan's order with this id: only the one the button showed, and only once. */
   private fill(id: number): void {
-    const caravan = this.state.caravan.order?.id === id;
     const order = fillOrder(this.state, id);
-    if (!order) return;
+    if (!order) {
+      // The villager's thanks come with the event (see `handleEvents`).
+      giveRequest(this.state, id);
+      return;
+    }
     this.paid(order.coins);
     this.audio.play('quest');
-    this.hud.toast(`${caravan ? '🐫 Caravan' : '📋 Order'} filled  +${order.coins} 🪙 +${order.xp} ⭐`, 'good');
+    this.hud.toast(`🐫 Caravan filled  +${order.coins} 🪙 +${order.xp} ⭐`, 'good');
+  }
+
+  /** Helps with a villager's wish: hands over the goods, opens what it takes, or goes to the villager. */
+  private wish(id: number): void {
+    const wish = requestsOf(this.state).find((r) => r.id === id);
+    if (!wish) return;
+    const { give, building, tool, merchant } = wishHelp(this.state, id);
+    if (give) this.fill(id);
+    else if (merchant) {
+      this.select(null);
+      this.hud.showMerchant();
+    } else if (building) this.goTo({ ...centreOf(building), count: 1, building });
+    else if (tool) {
+      this.setTool(tool);
+      const home = this.state.byId.get(wish.home);
+      if (home) this.showGoalPoint(centreOf(home).x, centreOf(home).y);
+    } else {
+      this.goTo({ x: wish.x, y: wish.y, count: 1 });
+      this.openBubble({ type: 'citizen', id: wish.citizen });
+    }
   }
 
   /** True when a finger on this building should start a harvest stroke: a ripe field or a pen with something to collect. */
@@ -1769,7 +1811,8 @@ class Game {
     const standing = touched.height > 0;
 
     // A landmark stands past the map's edge, and higher than what is before it.
-    const landmark = this.tool.type === 'none' && !standing ? this.renderer.pickLandmark(p.sx, p.sy) : null;
+    const landmark = this.tool.type !== 'none' ? null
+      : this.renderer.pickLandmarkSign(p.sx, p.sy) ?? (standing ? null : this.renderer.pickLandmark(p.sx, p.sy));
     if (landmark) {
       this.audio.play('tap');
       this.openLandmark(landmark);
@@ -1780,6 +1823,14 @@ class Game {
     if (!standing && !inBounds(gx, gy)) {
       this.select(null);
       this.openBubble({ type: 'beyond', side: beyondSide(p.gx, p.gy), wx: p.gx, wy: p.gy }, 2.4);
+      return;
+    }
+
+    // The letter over a villager with a wish.
+    if (touched?.citizen) {
+      this.select(null);
+      this.audio.play('tap');
+      this.hud.showOrders(requestOf(this.state, touched.citizen)?.id);
       return;
     }
 
@@ -1798,7 +1849,9 @@ class Game {
           this.renderer.heartBurst(citizen.x, citizen.y, 1.0, 1);
           const pitch = info.ageGroup === 'Child' ? 1.18 : info.ageGroup === 'Elder' ? 0.86 : 1.0;
           this.audio.play('voice', { pitch });
-          this.openBubble({ type: 'citizen', id: hit.id });
+          const wish = requestOf(this.state, hit.id);
+          if (wish) this.hud.showOrders(wish.id);
+          else this.openBubble({ type: 'citizen', id: hit.id });
           return;
         }
       } else if (hit.type === 'animal') {
@@ -2025,6 +2078,18 @@ class Game {
             this.hud.toast('🐫 The caravan has left', 'info');
           }
           break;
+        case 'request': {
+          const { request, gift } = event;
+          const home = this.state.byId.get(request.home);
+          if (home) {
+            const c = centreOf(home);
+            this.float(c.x, c.y, 2, `+${request.coins} 🪙`);
+            this.renderer.heartBurst(c.x, c.y, 1.4, 3);
+          }
+          this.hud.toast(`😊 Thank you!  +${request.coins} 🪙 +${request.xp} ⭐${gift ? `  ${BUILDINGS[gift].emoji} A present: ${BUILDINGS[gift].name}` : ''}`, 'good');
+          this.audio.play('quest');
+          break;
+        }
         case 'lanterns':
           this.hud.toast('🏮 Lantern night on the water', 'good');
           this.audio.play('movein', { volume: 0.6 });
@@ -2125,10 +2190,22 @@ class Game {
     this.perfSince = now;
   }
 
+  /** True when the player is interacting or a smooth animation needs the full frame rate. */
+  private needsFullRate(now: number): boolean {
+    return this.stroke !== null
+      || this.glide !== null
+      || this.eraCam !== null
+      || this.editor !== null
+      || this.controls.moving
+      || this.renderer.animating
+      || now - this.lastInputAt < 800;
+  }
+
   private frame = (now: number): void => {
     requestAnimationFrame(this.frame);
     // Nothing can be drawn until the graphics come back (the page then reloads).
     if (this.contextLost || this.paused) return;
+    if (this.settings.saveBattery && !this.needsFullRate(now) && now - this.lastFrame < 31) return;
     const raw = now - this.lastFrame;
     this.lastFrame = now;
     const dt = Math.min(0.1, raw / 1000);

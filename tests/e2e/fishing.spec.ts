@@ -69,7 +69,7 @@ test('tap a fish shadow by the jetty to catch it; it goes into the fish book', a
   // It is food (the villagers eat a little meanwhile).
   expect(await page.evaluate(() => (window as GameWindow).meadowmere!.state.food)).toBeGreaterThan(foodBefore);
 
-  // The fish book shows it, beside the orders.
+  // The fish book shows it, from the wishes.
   await page.locator('#btn-orders').tap();
   const book = page.locator('#panel');
   await book.getByRole('button', { name: 'Fish book' }).tap();

@@ -19,7 +19,7 @@ import { NO_SEA, SEA_VERSION, riverAt, riverLine, seaAt, type CoastVillage } fro
 import { animalModel, petOf, citizenBody, citizenHead, homeTrades, isChild, modelFor, wearsJobHead } from '../sim/variants';
 import { LAST_AGE, caravanModel, citizenModel, lookAge, lookModel, merchantModel } from '../sim/looks';
 import { motionOf } from './motion';
-import { WAGON_H, WAGON_W, anyOrderFillable, caravanHere, cartSpot, merchantHere, onWagon } from '../sim/trade';
+import { WAGON_H, WAGON_W, caravanHere, cartSpot, merchantHere, onWagon } from '../sim/trade';
 import { Herd, type WalkerPose } from './animals';
 import { boundaryLook } from './boundaries';
 import { LAMP_LIGHT, LampPools, POOL, POOLS } from './lamplight';
@@ -29,11 +29,12 @@ import { Boaters, FishShadows, WaterLights, waterPatches, windowsByWater } from 
 import { boatingWeather, lanternNight, swimmingWeather } from '../sim/water';
 import { Critters, POND_Y, petYards, pondDecor, type Spot } from './life';
 import { GroundCover, cornerIndex, grassColors } from './ground';
-import { Detail, ModelPool, SHADOW_LAYER } from './instances';
+import { Detail, ModelPool, SHADOW_LAYER, type PoolParents } from './instances';
 import { Birds, Fireflies, FogBanks, LampGlows, MAX_FIREFLIES, Rain, WindCurls } from './outdoors';
 import { Atmosphere, skyBackdrop, type SwayShape } from './sky';
 import { emptySky, isNight, skyAt, type Sky } from '../sim/weather';
 import { automated } from '../sim/hands';
+import { canGive } from '../sim/requests';
 import { buildTime, reachMore } from '../sim/research';
 import { seaFog } from '../sim/vista';
 import { missingNeed } from '../sim/places';
@@ -52,7 +53,7 @@ import type { LandFile } from './landfile';
 import { OWN_COLOR, patchSoil, soilUniforms } from './soil';
 import { LighthouseLight, Ships } from './harbour';
 import { Landmarks } from './landmarkview';
-import { FINISHED, type LandmarkSteps } from '../sim/landmarks';
+import { FINISHED, nextLandmark, type LandmarkSteps } from '../sim/landmarks';
 import { UNMARK_VERTEX, dyeCloth, type ModelLibrary } from './models';
 
 // The camera never rotates, so its axes are constants.
@@ -109,6 +110,8 @@ const SIGN_SCALE = 1.5;
 
 /** Instance id of the merchant's wagon, and of the crates beside it, in their pools. Buildings have ids from 1 up. */
 const CART_ID = -1;
+/** A villager's marker (their wish) is listed under minus their id, which is never as low as the wagon's. */
+const markOfCitizen = (id: number): number => -id;
 /** Display crates, in the order they stand in a row: beside a market while there is food in store, and in front of the merchant's wagon. */
 const CRATES: readonly string[] = ['produce_crate_wheat', 'produce_crate_eggs', 'produce_crate_wool'];
 /** The middle of the lane in front of a caravan stop, from the stop's own middle, and how high the lane lies by age (art/build_vehicles.py). */
@@ -124,6 +127,8 @@ const REEDS = 'reeds';
 const POP_SECONDS = 0.42;
 /** Crops changing growth stage give a smaller, quicker bounce. */
 const CROP_POP_SECONDS = 0.3;
+/** Shortest real time between crop-only shadow-map redraws, in seconds. */
+const CROP_SHADOW_SECONDS = 1.0;
 
 /** Colours of the bits that fly off a harvested field (sRGB hex): the crop, then its leaves. */
 const CROP_COLORS: Record<CropKind, [number, number]> = {
@@ -412,6 +417,8 @@ export interface Touched {
   cart: boolean;
   /** A picture floating over it was touched, not the thing itself. */
   marker?: boolean;
+  /** The villager whose wish floats there. */
+  citizen?: number;
 }
 
 const tmpMatrix = new THREE.Matrix4();
@@ -1073,7 +1080,7 @@ export class GameRenderer {
   private dustColor = srgb(DUST_COLOR);
   private sparkleColor = srgb(SPARKLE_COLOR);
   private icons = new Map<string, IconLayer>();
-  private ordersIcon: IconLayer;
+  private wishIcon: IconLayer;
   private merchantIcon: IconLayer;
   private caravanIcon: IconLayer;
   /** A small gear over a selected building that looks after itself, and a crate over what waits for room in the store. */
@@ -1082,6 +1089,7 @@ export class GameRenderer {
   /** A hammer over a building that is being improved. */
   private workIcon: IconLayer;
   private behindIcon: IconLayer;
+  private landmarkIcon: IconLayer;
   /** The buildings marked as behind the village's age, while the town hall's strip is open. */
   private behind: Building[] = [];
   private hall: Building | null = null;
@@ -1168,6 +1176,20 @@ export class GameRenderer {
   private ghost: Ghost | null = null;
 
   private shadowsDirty = true;
+  private cropShadowsDirty = false;
+  private cropShadowAt = -Infinity;
+  private chunksGroup = new THREE.Group();
+  private wholeGroup = new THREE.Group();
+  private alwaysWholeGroup = new THREE.Group();
+  private farGroup = new THREE.Group();
+  private shadowGroup = new THREE.Group();
+  private poolParents: PoolParents = {
+    chunks: this.chunksGroup,
+    whole: this.wholeGroup,
+    alwaysWhole: this.alwaysWholeGroup,
+    far: this.farGroup,
+    shadow: this.shadowGroup,
+  };
   private quality: Quality = { shadows: true, maxPixelRatio: 3 };
   pixelRatio = 1;
   visibleCitizens = 0;
@@ -1178,6 +1200,13 @@ export class GameRenderer {
     });
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.autoUpdate = false;
+    this.scene.matrixWorldAutoUpdate = false;
+    for (const group of [this.chunksGroup, this.wholeGroup, this.alwaysWholeGroup, this.farGroup, this.shadowGroup]) {
+      group.matrixAutoUpdate = false;
+      this.scene.add(group);
+    }
+    this.syncDetailGroups();
+    this.shadowGroup.visible = false;
 
     // Every valley material gets the weather and the time of day along with the wild-land look.
     this.wild.also = (shader, snowHold) => this.atmosphere.patch(shader, snowHold);
@@ -1186,6 +1215,10 @@ export class GameRenderer {
     // The sun moves through the day (see sky.ts); its first place is set on the first frame.
     this.sun.position.copy(centre).add(new THREE.Vector3(-0.45, 1, 0.55).normalize().multiplyScalar(90));
     this.sun.target.position.copy(centre);
+    this.sun.updateMatrixWorld();
+    this.sun.target.updateMatrixWorld();
+    // Where it stands is the way up: without it the sky lights walls and undersides like the ground.
+    this.hemi.updateMatrixWorld();
     this.sun.castShadow = true;
     const reach = Math.max(MAP_W, MAP_H) * 0.75;
     const shadowCam = this.sun.shadow.camera;
@@ -1251,6 +1284,7 @@ export class GameRenderer {
 
     this.camera.position.copy(ISO).multiplyScalar(CAMERA_DISTANCE);
     this.camera.lookAt(0, 0, 0);
+    this.camera.updateMatrixWorld();
     this.iconFacing.copy(this.camera.quaternion);
     this.particles = new Particles(this.scene, this.camera.quaternion);
     this.hearts = new Hearts(this.scene, this.camera.quaternion);
@@ -1266,9 +1300,9 @@ export class GameRenderer {
       this.cropColors.set(kind, [srgb(CROP_COLORS[kind][0]), srgb(CROP_COLORS[kind][1])]);
     }
     for (const need of NEED_ORDER) this.icons.set(need, new IconLayer(this.scene, NEED_INFO[need].emoji, '#ffffff'));
-    this.ordersIcon = new IconLayer(this.scene, '📋', '#fff3c4');
+    this.wishIcon = new IconLayer(this.scene, '✉️', '#fff3c4');
     this.merchantIcon = new IconLayer(this.scene, '🧳', '#fff3c4');
-    this.icons.set('orders', this.ordersIcon);
+    this.icons.set('wish', this.wishIcon);
     this.icons.set('merchant', this.merchantIcon);
     this.caravanIcon = new IconLayer(this.scene, '🐫', '#fff3c4');
     this.icons.set('caravan', this.caravanIcon);
@@ -1280,6 +1314,8 @@ export class GameRenderer {
     this.workIcon = new IconLayer(this.scene, '🔨', '#d9ecff');
     this.icons.set('work', this.workIcon);
     this.icons.set('behind', this.behindIcon);
+    this.landmarkIcon = new IconLayer(this.scene, '🚧', '#fff3c4');
+    this.icons.set('landmark', this.landmarkIcon);
     for (const crop of Object.values(CROPS)) this.icons.set(crop.kind, new IconLayer(this.scene, crop.emoji, '#fff3c4'));
     for (const def of Object.values(BUILDINGS)) {
       if (!def.produce) continue;
@@ -1291,7 +1327,7 @@ export class GameRenderer {
     // A signpost on wild land that can be bought now, in its own colours: the
     // wild land under it is drawn darker, the sign that invites a tap is not.
     const sign = models.get(LAND_SIGN);
-    this.signs = new ModelPool(this.scene, {
+    this.signs = new ModelPool(this.poolParents, {
       near: sign, far: sign, shadow: sign, material: new THREE.MeshLambertMaterial({ vertexColors: true }),
     });
     this.signs.setDetail(this.detail);
@@ -1537,7 +1573,7 @@ export class GameRenderer {
       const lighten = lightened(key);
       if (!this.models.has(key)) this.placeholderPools.add(key);
       const screen = lighten ? this.models.screen(key) : this.models.get(key);
-      pool = new ModelPool(this.scene, {
+      pool = new ModelPool(this.poolParents, {
         near: screen,
         chunk: this.models.still.get(key),
         chunksOnly: partOnly,
@@ -1546,7 +1582,8 @@ export class GameRenderer {
         shadow: key.startsWith('field_a') || partOnly || key === LILY ? null : this.models.get(key),
         material: key.startsWith('tree_') || key === 'bush' ? this.swaying : CROP_KEYS.has(key) ? this.cropSway : this.material,
         spins: SPINS.has(motionOf(key)?.way),
-        minChunkTris: 6000,
+        // Keep crops chunked so placement/growth bounces animate only the on-screen chunk while shadows stay at resting scale.
+        minChunkTris: CROP_KEYS.has(key) ? 0 : 6000,
       });
       pool.setDetail(this.detail);
       this.pools.set(key, pool);
@@ -1678,6 +1715,7 @@ export class GameRenderer {
       }
     }
     for (const child of mesh.children) child.receiveShadow = true;
+    mesh.updateMatrixWorld(true);
     this.scene.add(mesh);
     const angle = name === 'door_right' ? 1 : name.startsWith('door') || name === 'gate' ? -1 : -0.34;
     this.motion = { id, key, index, start: this.clock, mesh, pool, leaf, kind, angle, axis: target.axis };
@@ -1704,8 +1742,18 @@ export class GameRenderer {
       m.kind === 'shake' ? 0.16 * Math.sin(t * 6 * Math.PI) * (1 - t) : m.angle * Math.sin(t * Math.PI);
     m.leaf.quaternion.setFromAxisAngle(m.axis, angle);
     m.mesh.visible = !!m.pool;
-    if (!m.pool) return m;
+    if (!m.pool) {
+      m.leaf.updateMatrixWorld();
+      return m;
+    }
     m.pool.replaceChunk(m.id, m.mesh);
+  }
+
+  /** Shows only the pool groups used by the active detail level so three.js skips hidden meshes in one check. */
+  private syncDetailGroups(): void {
+    this.chunksGroup.visible = this.detail === Detail.Chunks;
+    this.wholeGroup.visible = this.detail !== Detail.Chunks;
+    this.farGroup.visible = this.detail === Detail.Far;
   }
 
   /** Picks how every model is drawn (see `Detail`) by how far the camera is zoomed out. */
@@ -1718,6 +1766,7 @@ export class GameRenderer {
     const detail = far ? Detail.Far : whole ? Detail.Whole : Detail.Chunks;
     if (detail === now) return;
     this.detail = detail;
+    this.syncDetailGroups();
     for (const pool of this.pools.values()) pool.setDetail(detail);
     this.signs.setDetail(detail);
     this.ground.setWide(detail !== Detail.Chunks);
@@ -1826,6 +1875,28 @@ export class GameRenderer {
   /** The landmarks (see landmarkview.ts), and the steps the test link gives them in place of the village's own. */
   readonly landmarks: Landmarks;
   testLandmarks: LandmarkSteps | null = null;
+  /** The sign beside the landmark that can be worked on now, or null: out there only, never over the village (on the map its pin stands for it). */
+  private landmarkSign: { kind: LandmarkKind; x: number; y: number; z: number } | null = null;
+  private landmarkSignKey = NaN;
+
+  /** Looks the sign's place up again only when another landmark can be next. */
+  private syncLandmarkSign(state: GameState): void {
+    const key = state.restoring || this.testLandmarks ? -1 : this.landmarks.rev * ERAS.length + state.era;
+    if (key === this.landmarkSignKey) return;
+    this.landmarkSignKey = key;
+    const kind = key < 0 ? null : nextLandmark(state);
+    const at = kind && this.landmarks.beside(kind);
+    this.landmarkSign = at ? { kind: kind!, ...at } : null;
+  }
+
+  /** The landmark whose sign is under a finger, or null. Like every floating marker it is drawn over all else, so it comes first. */
+  pickLandmarkSign(sx: number, sy: number): LandmarkKind | null {
+    const sign = this.landmarkSign;
+    if (!sign || this.world || this.arranging) return null;
+    const p = this.groundToScreen(sign.x, sign.z, sign.y);
+    return Math.hypot(p.x - sx, p.y - sy) < Math.max(PICK_MARKER_PX, (this.markerSize() * this.width) / 4 / this.halfW) ? sign.kind : null;
+  }
+
   /** The landmark under a finger, or null (see `pickBuilding`). */
   pickLandmark(sx: number, sy: number): LandmarkKind | null {
     return this.landmarks.pick(sx, sy, this.width / 2 / this.halfW, (x, y, height) => this.groundToScreen(x, y, height));
@@ -1848,6 +1919,8 @@ export class GameRenderer {
       this.signKey = NaN;
       this.pops.length = 0;
       this.wiggles.length = 0;
+      this.cropShadowsDirty = false;
+      this.cropShadowAt = -Infinity;
       this.waterKey = -1;
       this.lastWaterRev = -1;
       this.canalPhases.clear();
@@ -2276,7 +2349,7 @@ export class GameRenderer {
         if (key) this.pool(key).add(field.id, this.placeMatrix(field));
         if (key && drawn.cropSeen) this.pops.push({ building: field, crop: true, start: this.clock });
         drawn.cropKey = key;
-        this.shadowsDirty = true;
+        this.cropShadowsDirty = true;
       }
       drawn.cropSeen = true;
       if (field.crop) {
@@ -2392,11 +2465,15 @@ export class GameRenderer {
         const tall = t >= 1 ? 1 : from + (1 - from) * springOut(t);
         const wide = t >= 1 ? 1 : 0.72 + 0.28 * springOut(t * 1.35);
         const pool = this.pool(key);
-        if (pop.crop) pool.add(pop.building.id, this.placeMatrix(pop.building, wide, tall));
-        else this.drawPieces(pop.building, drawn!, wide, tall);
-        if (pool.castsShadow) {
-          casting = true;
-          if (t >= 1) settled = true;
+        if (pop.crop) {
+          const m = this.placeMatrix(pop.building, wide, tall);
+          if (!pool.setChunkMatrix(pop.building.id, m)) pool.add(pop.building.id, m);
+        } else {
+          this.drawPieces(pop.building, drawn!, wide, tall);
+          if (pool.castsShadow) {
+            casting = true;
+            if (t >= 1) settled = true;
+          }
         }
       }
       if (t >= 1 || !key) {
@@ -2635,7 +2712,7 @@ export class GameRenderer {
     this.behind = (ids ?? []).flatMap((id) => this.lastState?.byId.get(id) ?? []);
   }
 
-  private updateIcons(state: GameState, time: number): void {
+  private updateIcons(state: GameState, alpha: number, time: number): void {
     for (const layer of this.icons.values()) layer.begin();
     this.marks.count = 0;
     if (this.arranging || this.world) {
@@ -2703,13 +2780,16 @@ export class GameRenderer {
       this.workIcon.push(b.x + def.w - 0.2, 0.9, b.y + def.h - 0.2, size * 0.8, this.iconFacing);
     }
 
-    // An order that can be filled right now: a board over the town hall.
-    if (this.hall && anyOrderFillable(state)) {
-      const def = BUILDINGS[this.hall.kind];
-      const top = this.roofTop(this.drawn.get(this.hall.id)?.key ?? 'townhall_a1', 2.5);
-      const bob = Math.sin(time * 2.6) * 0.08;
-      this.ordersIcon.push(this.hall.x + def.w / 2, top + 0.5 + bob, this.hall.y + def.h / 2, size * 1.15, this.iconFacing);
-      this.mark(this.hall.id, this.hall.x + def.w / 2, top + 0.5, this.hall.y + def.h / 2);
+    // A villager with a wish: a letter over their head, or over the roof while they are indoors.
+    for (const { request } of state.requests.slots) {
+      const c = request && state.citizens.find((o) => o.id === request.citizen);
+      if (!c) continue;
+      const x = c.px + (c.x - c.px) * alpha;
+      const z = c.py + (c.y - c.py) * alpha;
+      const top = c.hidden ? this.roofTop(this.drawn.get(c.home)?.key ?? 'cottage_a1', 1.9) + 0.45 : 1.25;
+      const bob = Math.sin(time * 2.6 + c.id) * 0.08;
+      this.wishIcon.push(x, top + bob, z, size * (canGive(state, request) ? 1.15 : 0.95), this.iconFacing);
+      this.mark(markOfCitizen(c.id), x, top, z);
     }
     // A caravan waiting with its order: a camel over the stop.
     if (this.stop && caravanHere(state)) {
@@ -2724,6 +2804,9 @@ export class GameRenderer {
       this.merchantIcon.push(this.cart.x + WAGON_W / 2, top + 0.6 + bob, this.cart.y + WAGON_H / 2, size * 1.1, this.iconFacing);
       this.mark(CART_ID, this.cart.x + WAGON_W / 2, top + 0.6, this.cart.y + WAGON_H / 2);
     }
+    this.syncLandmarkSign(state);
+    const sign = this.landmarkSign;
+    if (sign && this.shows(sign.x, sign.z, 2)) this.landmarkIcon.push(sign.x, sign.y + Math.sin(time * 2.2) * 0.06, sign.z, size, this.iconFacing);
     for (const layer of this.icons.values()) layer.end();
 
     // A signpost on every plot of wild land that can be bought right now. Laid
@@ -2816,6 +2899,7 @@ export class GameRenderer {
         const pulse = 1 + Math.sin(time * 4) * 0.008;
         this.footprint.position.set(r.x + r.w / 2, 0.035, r.y + r.h / 2);
         this.footprint.scale.set(r.w * pulse, 1, r.h * pulse);
+        this.footprint.updateMatrixWorld();
         this.footprintMaterial.color.set(0xfff3c4);
         this.footprintMaterial.opacity = 0.2 + Math.sin(time * 4) * 0.05;
       }
@@ -2837,6 +2921,7 @@ export class GameRenderer {
       this.ghostMesh.rotation.y = turns * (Math.PI / 2);
       const up = ghost.lifted ? 0.42 + Math.sin(time * 5) * 0.04 : 0.02;
       this.ghostMesh.position.set(x + front, up + front, z + front);
+      this.ghostMesh.updateMatrixWorld(true);
       this.ghostMaterial.depthWrite = !!ghost.lifted;
       this.ghostMaterial.color.set(ghost.valid ? 0xffffff : 0xff7b6b);
       this.ghostMaterial.opacity = ghost.faint ? 0.5 : ghost.lifted ? 0.94 : 0.8;
@@ -2848,6 +2933,7 @@ export class GameRenderer {
     this.footprint.position.set(x + front, 0.035 + front, z + front);
     const pulse = selected && !ghost ? 1.04 + Math.sin(time * 5) * 0.03 : 1;
     this.footprint.scale.set(def.w * pulse, 1, def.h * pulse);
+    this.footprint.updateMatrixWorld();
     const validColor = kind === 'canal' ? 0x58d4ff : 0x9dff8a;
     this.footprintMaterial.color.set(ghost ? (ghost.valid ? validColor : 0xff5a4a) : 0xffffff);
     this.footprintMaterial.opacity = ghost ? 0.5 : 0.32;
@@ -2857,6 +2943,7 @@ export class GameRenderer {
     if (radius > 0) {
       this.ring.position.set(x, 0.04, z);
       this.ring.scale.set(radius, 1, radius);
+      this.ring.updateMatrixWorld();
     }
   }
 
@@ -3016,6 +3103,11 @@ export class GameRenderer {
   /** True while an era transformation wave is running or queued. */
   get eraAnimating(): boolean {
     return this.eraTransition !== null || this.pendingEraStart !== null;
+  }
+
+  /** True while a building bounce, tap wiggle, part reaction, or era wave needs full frame rate. */
+  get animating(): boolean {
+    return this.pops.some((p) => !p.crop) || this.wiggles.length > 0 || this.motion !== null || this.eraAnimating;
   }
 
   /** Progress of the current era transformation (0..1), or 1 when idle. */
@@ -3183,8 +3275,10 @@ export class GameRenderer {
     this.shownEra = toEra;
     this.ensureEraMeshes();
     this.eraBeam!.position.set(originX, 0.02, originZ);
+    this.eraBeam!.updateMatrixWorld();
     this.eraBeam!.visible = true;
     this.eraRing!.position.set(originX, 0.045, originZ);
+    this.eraRing!.updateMatrixWorld();
     this.eraRing!.visible = false;
   }
 
@@ -3235,6 +3329,7 @@ export class GameRenderer {
         const pulse = 0.92 + 0.14 * Math.sin(bt * Math.PI * 2);
         this.eraBeam.visible = true;
         this.eraBeam.scale.set(pulse * (0.9 + bt * 0.45), 1, pulse * (0.9 + bt * 0.45));
+        this.eraBeam.updateMatrixWorld();
         this.eraBeamMat.uniforms.uOpacity!.value = fadeIn * fadeOut * fadeOut * 0.54;
         this.eraBeamMat.uniforms.uTime!.value = this.clock;
       } else {
@@ -3251,6 +3346,7 @@ export class GameRenderer {
         const outer = radius + ERA_RING_BAND * 1.4;
         this.eraRing.visible = wt < 1;
         this.eraRing.scale.set(outer, 1, outer);
+        this.eraRing.updateMatrixWorld();
         this.eraRingMat.uniforms.uRadius!.value = radius;
         this.eraRingMat.uniforms.uOuter!.value = outer;
         const fadeIn = Math.min(1, (elapsed - ERA_WAVE_START) / 0.16);
@@ -3576,7 +3672,7 @@ export class GameRenderer {
     return null;
   }
 
-  /** Whose floating marker is within `reach` pixels of a finger: a building's id, CART_ID for the wagon, or 0. They are drawn over everything. */
+  /** Whose floating marker is within `reach` pixels of a finger: a building's id, CART_ID for the wagon, less for a villager (see `markOfCitizen`), or 0. They are drawn over everything. */
   private markerUnder(sx: number, sy: number, reach: number): number {
     const m = this.marks;
     let best = reach;
@@ -3636,6 +3732,7 @@ export class GameRenderer {
     const at = this.modelUnder(sx, sy, state);
     // Just beside a marker, on open ground: the finger meant the marker.
     if (!marked && at.height === 0) marked = this.markerUnder(sx, sy, Math.max(PICK_MARKER_PX, drawn));
+    if (marked < CART_ID) return { building: null, height: PICK_MARKER_HEIGHT, cart: false, marker: true, citizen: -marked };
     if (marked) return { building: state.byId.get(marked) ?? null, height: PICK_MARKER_HEIGHT, cart: marked === CART_ID, marker: true };
     if (at.building || at.cart) return at;
     for (let i = 0; i < 8; i++) {
@@ -3931,19 +4028,26 @@ export class GameRenderer {
     this.particles.update(dt);
     this.hearts.update(dt);
     this.ripples.update(dt);
-    this.visibleWaterLife += this.fishShadows.update(state, time, true);
+    this.visibleWaterLife += this.fishShadows.update(state, time, true, this.shows);
     this.updateVisitors(state, alpha, time, dt);
     this.crowd.dress(this.shownAge);
     this.visibleVehicles = this.vehicles.update(state, this.shownAge, dt, time, isNight(this.sky.day), this.effects && !this.arranging);
     this.visibleCitizens = this.crowd.update(state.citizens, this.trades, alpha, time, dt, this.vehicles.traffic);
     this.visibleAnimals = this.herd.update(this.pens, time, walker, this.herdRev);
     this.visibleCritters = this.critters.update(time, walker);
-    this.updateIcons(state, time);
+    this.updateIcons(state, alpha, time);
     this.updateOverlays(state, time);
-    if (this.shadowsDirty && this.quality.shadows) {
+    if (this.cropShadowsDirty && !this.shadowsDirty && (dt === 0 || this.clock - this.cropShadowAt >= CROP_SHADOW_SECONDS)) {
+      this.shadowsDirty = true;
+    }
+    const rebuildShadows = this.shadowsDirty && this.quality.shadows;
+    if (rebuildShadows) {
       this.renderer.shadowMap.needsUpdate = true;
       this.shadowsDirty = false;
+      this.cropShadowsDirty = false;
+      this.cropShadowAt = this.clock;
     }
+    this.shadowGroup.visible = rebuildShadows;
     this.renderer.render(this.scene, this.camera);
   }
 
