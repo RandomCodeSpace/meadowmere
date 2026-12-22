@@ -51,8 +51,8 @@ export const MOUNTAIN_VIEW = 12;
 
 /** Tiles past the southern and eastern edges the middle of the screen may go in a village with landmarks, to reach the ones that stand there. */
 export const LANDMARK_VIEW = 4;
-/** How far past its reach from the map's edge the scenery goes on (see BORDER in border.ts). */
-const SPARE = 8;
+/** How far past its reach from the map's edge (`borderReach`) the scenery goes on: `BORDER` in border.ts. */
+export const SPARE = 8;
 
 /**
  * Keeps a view in bounds: the span between `minSpan` and the widest the screen

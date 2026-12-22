@@ -304,6 +304,7 @@ class Game {
         if (switchHands(this.state, id, on)) this.hud.update(this.state);
       },
       research: (tech) => this.research(tech),
+      changingAge: () => this.pendingEra !== null,
       restoreLandmark: (kind) => this.restoreLandmark(kind),
       upgrade: (id, to) => this.upgrade(this.state.byId.get(id) ?? null, to),
       lend: (id) => this.lend(id),
@@ -480,10 +481,13 @@ class Game {
       if (saved) this.hud.offerNews(unseenChanges(localStorage.getItem(WHATS_NEW_KEY)));
       else this.newsRead();
     } catch { /* No storage: skip the note. */ }
-    if (loaded && saved) this.welcomeBack(Date.now() - saved.savedAt);
-    const word = NOT_WHOLE[how];
-    if (word) this.hud.toast(word, 'bad');
-    requestAnimationFrame(this.frame);
+    requestAnimationFrame((now) => {
+      this.frame(now);
+      // Said after the first picture: that one takes long on a slow phone, and the words would be gone before anybody could read them.
+      if (loaded && saved) this.welcomeBack(Date.now() - saved.savedAt);
+      const word = NOT_WHOLE[how];
+      if (word) this.hud.toast(word, 'bad');
+    });
   }
 
   // ---- Settings, saving, lifecycle ----------------------------------------
@@ -2302,7 +2306,7 @@ class Game {
     }
     this.audio.play('era');
     this.hud.celebrate(era);
-    this.hud.toast(`${def.emoji} Your village is now a ${def.name}!`, 'good');
+    this.hud.announce(`${def.emoji} Your village is now a ${def.name}!`);
   }
 
   private meter(now: number, raw: number): void {

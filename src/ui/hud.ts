@@ -85,6 +85,8 @@ export interface HudHandlers {
   mark(ids: readonly number[] | null): void;
   /** Lets a building collect itself, or not. */
   switchHands(id: number, on: boolean): void;
+  /** True while the village turns into its next age before the player's eyes. */
+  changingAge(): boolean;
   /** Pays for the next step of a landmark. */
   restoreLandmark(kind: LandmarkKind): void;
   /** Starts a research, or stops the one that runs. */
@@ -495,8 +497,15 @@ export class Hud {
     this.nextToast();
   }
 
-  /** Two at a time, and one over the map with its signs. */
+  /** The word about a new age: at once, and before all the news that came while the village changed. */
+  announce(text: string): void {
+    this.showToast(text, 'good', '');
+    this.nextToast();
+  }
+
+  /** Two at a time, and one over the map with its signs. None while the village changes: the word about its new age comes first. */
   private nextToast(): void {
+    if (this.handlers.changingAge()) return;
     const most = this.ui.classList.contains('map-open') ? 1 : 2;
     while (this.later.length && this.toasts.children.length < most) {
       const { text, kind, picture } = this.later.shift()!;

@@ -4,6 +4,7 @@ import { BEFORE_KEY, KEPT_KEY, SAVE_KEY, SPARE_PARTS, VERSION_KEY, openVillage, 
 import { deserialize, serialize, type SaveData } from '../src/sim/save';
 import { newGame } from '../src/sim/state';
 import old from './fixtures/before-research-8h.json';
+import late from './fixtures/sky-city-23h.json';
 
 function shelf(save?: unknown): Shelf & { kept: Map<string, string> } {
   const kept = new Map<string, string>();
@@ -13,6 +14,8 @@ function shelf(save?: unknown): Shelf & { kept: Map<string, string> } {
 
 /** A town of eight hours, as today's game saves it. */
 const town = (): SaveData => JSON.parse(JSON.stringify(serialize(deserialize(old)!, 0))) as SaveData;
+/** A Sky City with the landmarks and every other part a late save has, improving all of two kinds. */
+const skyCity = (): SaveData => JSON.parse(JSON.stringify({ ...serialize(deserialize(late)!, 0), ia: ['cottage', 'field'] })) as SaveData;
 const places = (save: SaveData): string[] => deserialize(save)!.buildings.map((b) => `${b.id} ${b.kind} ${b.x},${b.y}`).sort();
 
 describe('opening the village of this device', () => {
@@ -37,8 +40,8 @@ describe('opening the village of this device', () => {
     expect(openVillage({ getItem: blocked, setItem: blocked }, 'one').how).toBe('none');
   });
 
-  it('opens with every building in its place when any one part is damaged', () => {
-    const save = town();
+  it.each([['a town', town], ['a Sky City', skyCity]])('opens %s with every building in its place when any one part is damaged', (_, village) => {
+    const save = village();
     const whole = places(save);
     for (const part of SPARE_PARTS) {
       const device = shelf({ ...save, [part]: 'damaged' });
@@ -58,6 +61,23 @@ describe('opening the village of this device', () => {
     expect(how).toBe('mended');
     expect(state!.festivals.bars).toEqual([0, 0, 0, 0]);
     expect(state!.known).toEqual(deserialize(save)!.known);
+  });
+
+  it('leaves out the landmarks, or the list of what is being improved, and nothing else', () => {
+    const save = skyCity();
+    const whole = deserialize(save)!;
+    expect(Object.keys(whole.landmarks).length).toBeGreaterThan(5);
+    const ruins = openVillage(shelf({ ...save, lm: [{ hollow_tree: 9 }, 0, 0, 0] }), 'one');
+    expect(ruins.how).toBe('mended');
+    expect(ruins.state!.landmarks).toEqual({ old_lighthouse: 3 });
+    const list = openVillage(shelf({ ...save, ia: 7 }), 'one');
+    expect(list.state!.improveAll).toEqual([]);
+    expect(list.state!.landmarks).toEqual(whole.landmarks);
+    for (const { state } of [ruins, list]) {
+      expect(state!.known).toEqual(whole.known);
+      expect(state!.festivals.won).toEqual(whole.festivals.won);
+      expect(state!.era).toBe(6);
+    }
   });
 
   it('opens with several damaged parts, and without buildings of a newer game', () => {
