@@ -8,7 +8,7 @@
 // on screen.
 
 import {
-  BUILDINGS, CROPS, ERAS, GROUP_INFO, LANTERN_LEVEL, MAP_H, MAP_W, MOVE_IN_HAPPINESS, PLOT_COUNT, PLOT_SIZE, REGION_INFO,
+  BUILDINGS, CROPS, ERAS, GROUP_INFO, LANTERN_LEVEL, MAP_H, MAP_W, MOVE_IN_HAPPINESS, PLOT_COUNT, PLOT_SIZE, REGION_INFO, REQUESTS,
   SEASONS, TECHS, type BuildingKind, type CropKind, type Region, type TechKind,
 } from '../sim/defs';
 import { eraNeeds, leftBehind, resourceInfo, type GroupState } from '../sim/eras';
@@ -25,7 +25,7 @@ import {
   WAGON_H, WAGON_W, canFill, caravanHere, caravanStop, cartSpot, merchantHere, swapError,
 } from '../sim/trade';
 import {
-  atBuildLimit, buildingAt, cropStage, hasAdjacentWater, landError, onWildLand, placementError, plotLand, plotRect, produceReady, regionAt,
+  atBuildLimit, buildingAt, cropStage, hasAdjacentWater, isReady, landError, onWildLand, placementError, plotLand, plotRect, produceReady, regionAt,
   improvementCost, tileOwned, townHall, upgradeError, upgradePrice, waitsForRoom,
   type Building, type GameState, landLevel, landPrice,
 } from '../sim/state';
@@ -140,8 +140,8 @@ function regionMiddle(region: RingRegion): { x: number; y: number } {
 
 /** Goals that ask for villagers, and how many. */
 const PEOPLE_GOALS: Record<string, { people: number; happy?: number }> = {
-  pop4: { people: 4 }, pop8: { people: 8 }, pop24: { people: 24 },
-  happy80: { people: 12, happy: 80 }, happy90: { people: 40, happy: 90 },
+  pop4: { people: 4 }, pop8: { people: 8 }, pop12: { people: 12 }, pop24: { people: 24 },
+  happy80: { people: 16, happy: 80 }, happy90: { people: 40, happy: 90 },
 };
 
 /** Goals before this one are the tutorial: the guide shows for them straight away. */
@@ -177,7 +177,8 @@ function nearest(state: GameState, test: (b: Building) => boolean): Building | n
   return best;
 }
 
-function buildFlow(state: GameState, ctx: GuideContext, kind: BuildingKind): GuideStep | null {
+/** `by` is the home it is for, when it matters. */
+function buildFlow(state: GameState, ctx: GuideContext, kind: BuildingKind, by?: Building): GuideStep | null {
   const def = BUILDINGS[kind];
   if (state.level < def.level || state.era < (def.era ?? 0) || state.coins < def.cost || !hasMaterials(state, def) || !def.category || atBuildLimit(state, kind)) return null;
   if (state.sites.some((b) => b.construction?.kind === kind)) return null;
@@ -188,7 +189,7 @@ function buildFlow(state: GameState, ctx: GuideContext, kind: BuildingKind): Gui
   if (tool.kind !== kind) return { kind: 'card', building: kind, text: `Pick the ${def.name}` };
   // A well belongs by the homes it serves; a building of the outer regions in
   // its region; everything else near the town hall.
-  const home = kind === 'well' ? nearest(state, (b) => !!BUILDINGS[b.kind].housing) : null;
+  const home = by ?? (kind === 'well' ? nearest(state, (b) => !!BUILDINGS[b.kind].housing) : null);
   const region = def.region ? groundOf(state, kind) : null;
   const water = !region && (def.beside === 'water' || def.onWater || kind === 'canal') ? waterNearHall(state) : null;
   const near = region ?? water ?? (home ? centre(home) : hall(state) ? centre(hall(state)!) : { x: MAP_W / 2, y: MAP_H / 2 });
@@ -279,6 +280,13 @@ function harvestFlow(state: GameState, ctx: GuideContext): GuideStep | null {
   return sowFlow(state, ctx);
 }
 
+/** Harvesting a crop the goal names: a ripe one, else sowing it. */
+function cropFlow(state: GameState, ctx: GuideContext, want: CropKind): GuideStep | null {
+  const ripe = nearest(state, (b) => b.crop?.kind === want && cropStage(state, b) === 3);
+  if (ripe) return gatherFlow(ctx, ripe, 'harvest', 'Tap to harvest', 'Tap Harvest');
+  return state.buildings.some((b) => b.crop?.kind === want) ? null : sowFlow(state, ctx, want);
+}
+
 /** Harvesting a crop in its season: a ripe one if there is one, else sowing the dearest one in season the player can. */
 function seasonFlow(state: GameState, ctx: GuideContext): GuideStep | null {
   const season = seasonAt(state);
@@ -292,7 +300,7 @@ function seasonFlow(state: GameState, ctx: GuideContext): GuideStep | null {
 
 // ---- Trading, land and the merchant ---------------------------------------------
 
-/** A villager's wish: hand over what is there, else bring in what one asks for, or food, which somebody always wants. */
+/** A villager's wish: hand over what is there, build or improve what one is about, else bring in what one asks for, or food, which somebody always wants. */
 function wishFlow(state: GameState, ctx: GuideContext): GuideStep | null {
   const wishes = requestsOf(state);
   if (ctx.sheet === 'orders') return toGive(state) > 0 ? { kind: 'sheet', act: 'fill', text: 'Give it' } : null;
@@ -300,6 +308,16 @@ function wishFlow(state: GameState, ctx: GuideContext): GuideStep | null {
   if (toGive(state) > 0) {
     if (ctx.tool.type !== 'none') return doneStep(ctx.tool);
     return ctx.selected ? null : { kind: 'tool', tool: 'orders', text: 'Tap for wishes' };
+  }
+  for (const { kind, home, building } of wishes) {
+    const { ask } = REQUESTS[kind];
+    const kinds = ask.do === 'place' ? ask.kinds : ask.do === 'need' ? [ask.need === 'water' ? 'well' as const : 'market' as const] : [];
+    for (const k of kinds) {
+      const step = buildFlow(state, ctx, k, state.byId.get(home));
+      if (step) return step;
+    }
+    const b = ask.do === 'improve' ? state.byId.get(building) : undefined;
+    if (b && upgradeError(state, b) === null) return gatherFlow(ctx, b, 'upgrade', `Improve the ${BUILDINGS[b.kind].name}`, 'Tap to improve');
   }
   const what = wishes.find((w) => w.what)?.what ?? 'food';
   const maker = nearest(state, (b) => BUILDINGS[b.kind].produce?.gives === what && produceReady(state, b) && !waitsForRoom(state, b));
@@ -381,8 +399,25 @@ function caravanFlow(state: GameState, ctx: GuideContext): GuideStep | null {
   return ctx.selected ? null : { kind: 'tile', id: stop.id, text: 'Tap the caravan' };
 }
 
-/** What the player should tap next for the current goal, or null when there is nothing to point at. */
+/** Work on the farm that waits for a hand, for a player with nothing in it: a ripe field, a pen that is ready, a field to sow. */
+function farmFlow(state: GameState, ctx: GuideContext): GuideStep | null {
+  if (state.era > 0 || ctx.sheet || (ctx.tool.type !== 'none' && ctx.tool.type !== 'seed')) return null;
+  const ready = nearest(state, (b) => !onWildLand(state, b) && isReady(state, b) && !waitsForRoom(state, b));
+  if (ready) return ready.kind === 'field' ? gatherFlow(ctx, ready, 'harvest', 'Tap to harvest', 'Tap Harvest') : gatherFlow(ctx, ready, 'collect', 'Tap to collect', 'Tap Collect');
+  return plantFlow(state, ctx);
+}
+
+/**
+ * What the player should tap next, or null when there is nothing to point at:
+ * for the current goal, and in the first era, while that can only be waited
+ * for, for the farm.
+ */
 export function guideStep(state: GameState, ctx: GuideContext): GuideStep | null {
+  return goalStep(state, ctx) ?? (currentQuest(state) ? farmFlow(state, ctx) : null);
+}
+
+/** What the player should tap next for the current goal, or null when there is nothing to point at. */
+export function goalStep(state: GameState, ctx: GuideContext): GuideStep | null {
   const quest = currentQuest(state);
   // Done, and only waiting for the village to notice and pay out.
   if (!quest || quest.current >= quest.target) return null;
@@ -439,6 +474,7 @@ export function guideStep(state: GameState, ctx: GuideContext): GuideStep | null
     case 'harvest60':
       return harvestFlow(state, ctx);
     case 'harvest_season':
+      return cropFlow(state, ctx, 'potato');
     case 'harvest_season10':
       return seasonFlow(state, ctx);
     case 'fields4': {
@@ -485,7 +521,7 @@ export function guideStep(state: GameState, ctx: GuideContext): GuideStep | null
  * is not about building or planting.
  */
 export function goalTool(state: GameState): Tool | null {
-  const step = guideStep(state, { tool: { type: 'none' }, selected: null });
+  const step = goalStep(state, { tool: { type: 'none' }, selected: null });
   if (step?.kind !== 'tool' || step.tool === 'orders') return null;
   if (step.tool === 'seed') return { type: 'seed', crop: step.crop ?? 'wheat' };
   return step.building ? { type: 'build', kind: step.building } : null;
@@ -624,7 +660,7 @@ export function goalWaiting(state: GameState): string {
   if (group) return groupWaiting(state, leftBehind(state).find((g) => g.group === group)!);
   if (isEraGoal(state)) return eraWaiting(state);
   if (id === 'canal' && diggingFromWater(state)) return '⛏️ Villagers will dig it, then it fills with water.';
-  if (id === 'harvest_season' || id === 'harvest_season10') {
+  if (id === 'harvest_season10') {
     const season = SEASONS[seasonAt(state)];
     const best = cropsIn(season.kind, 'best').filter((k) => CROPS[k].level <= state.level);
     const names = listWords(best.map((k) => `${CROPS[k].emoji} ${CROPS[k].name.toLowerCase()}`));

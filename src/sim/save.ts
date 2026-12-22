@@ -13,6 +13,7 @@ import { QUESTS, backToSchoolGoal, goalsPaidOnLoad, isKnownQuestId, paidAhead, q
 import { requestsFromOrders, type OldOrder } from './requests';
 import { makeCaravanOrder, makeDeal } from './trade';
 import { settleNeeds } from './sim';
+import { LONG_DAY_END } from './weather';
 import { inSea, isSeaPlace, readSeaFish, savedWaterVersion, seaOfSave, seaToSave } from './shore';
 import {
   emptyRequests, emptyState, growWild, inBounds, insertBuilding, isStartPlot, plotColumn, plotIndex, plotRect, plotRow,
@@ -75,6 +76,8 @@ export interface SaveData {
   rng: number;
   speed?: number;
   time: number;
+  /** Still in the long first day of a new village (see `GameState.longDay`). Older saves never are. */
+  ld?: 1;
   coins: number;
   food: number;
   xp: number;
@@ -83,8 +86,8 @@ export interface SaveData {
   quest: number;
   /** Id of the goal being worked on, or 'done'. Older saves have only `quest`. */
   q?: string;
-  /** `caravans` is missing in saves from before the outer regions, `seasonal` from before the seasons. */
-  stats: Omit<Stats, 'caravans' | 'seasonal'> & { caravans?: number; seasonal?: number };
+  /** `caravans` is missing in saves from before the outer regions, `seasonal` from before the seasons, `potatoes` from before wishes. */
+  stats: Omit<Stats, 'caravans' | 'seasonal' | 'potatoes'> & Partial<Pick<Stats, 'caravans' | 'seasonal' | 'potatoes'>>;
   /** Ids below this grew wild (see `GameState.wildBelow`). Missing in older saves. */
   wb?: number;
   /** Trees returning on cleared tiles: id, species index, tile, time felled. */
@@ -232,6 +235,7 @@ export function serialize(state: GameState, now: number): SaveData {
     rng: state.rng,
     speed: state.speed,
     time: state.time,
+    ...(state.longDay && state.time < LONG_DAY_END ? { ld: 1 as const } : {}),
     coins: state.coins,
     food: state.food,
     xp: state.xp,
@@ -414,11 +418,11 @@ export function deserialize(data: unknown, strict = false): GameState | null {
   const owned = loadLand(d.land, { x: shiftX, y: shiftY, w: madeW, h: madeH });
   if (!owned) return null;
 
-  const stats: Stats = { planted: 0, harvested: 0, built: 0, upgraded: 0, collected: 0, filled: 0, traded: 0, caravans: 0, seasonal: 0 };
+  const stats: Stats = { planted: 0, harvested: 0, built: 0, upgraded: 0, collected: 0, filled: 0, traded: 0, caravans: 0, seasonal: 0, potatoes: 0 };
   if (d.stats !== undefined) {
     if (typeof d.stats !== 'object' || d.stats === null || Array.isArray(d.stats)) return null;
     const rawStats = d.stats as Partial<Record<keyof Stats, unknown>>;
-    for (const key of ['planted', 'harvested', 'built', 'upgraded', 'collected', 'filled', 'traded', 'caravans', 'seasonal'] as const) {
+    for (const key of ['planted', 'harvested', 'built', 'upgraded', 'collected', 'filled', 'traded', 'caravans', 'seasonal', 'potatoes'] as const) {
       const val = optionalInt(rawStats[key], 0, 0, MAX_SAVE_VALUE);
       if (val === null) return null;
       stats[key] = val;
@@ -435,6 +439,7 @@ export function deserialize(data: unknown, strict = false): GameState | null {
   const seaComes = d.sh !== 1;
   state.rng = rngVal;
   state.time = timeVal;
+  state.longDay = d.ld === 1;
   state.speed = speed;
   state.coins = coinsVal;
   state.food = foodVal;

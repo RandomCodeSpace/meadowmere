@@ -4,7 +4,7 @@
 // game sets `state.localClock`, which only `skyTime` reads. No rule does.
 
 import {
-  DAY_PHASES, DAY_SECONDS, DAY_START, MIST_UNTIL, SEASONS, SEASON_DAYS, SEASON_ORDER, SUNRISE,
+  DAY_PHASES, DAY_SECONDS, DAY_START, LONG_DAY_SUNSET, LONG_DAY_UNTIL, MIST_UNTIL, SEASONS, SEASON_DAYS, SEASON_ORDER, SUNRISE,
   SUNSET, WEATHER, WEATHER_BLEND_SECONDS, WEATHER_SPELL_SECONDS, WIND_SPREAD, WIND_TURN_SECONDS,
   type DayPhase, type Season, type WeatherKind,
 } from './defs';
@@ -25,19 +25,27 @@ function noise1(x: number, seed: number): number {
 
 // ---- The clock ------------------------------------------------------------------
 
+/** What tells the time in a village. */
+type Clock = Pick<GameState, 'time'> & Partial<Pick<GameState, 'longDay'>>;
+
+/** When the clock of a new village is again that of any other (game time). */
+export const LONG_DAY_END = (LONG_DAY_UNTIL - DAY_START) * DAY_SECONDS;
+
 /** Days since the village began, with the fraction of today after the point. */
-export function dayCount(state: Pick<GameState, 'time'>): number {
-  return state.time / DAY_SECONDS + DAY_START;
+export function dayCount({ time, longDay }: Clock): number {
+  if (!longDay || time >= LONG_DAY_END) return time / DAY_SECONDS + DAY_START;
+  if (time < LONG_DAY_SUNSET) return lerp(DAY_START, SUNSET, time / LONG_DAY_SUNSET);
+  return lerp(SUNSET, LONG_DAY_UNTIL, (time - LONG_DAY_SUNSET) / (LONG_DAY_END - LONG_DAY_SUNSET));
 }
 
 /** The time of day, from 0 (midnight) through 0.5 (noon) to just below 1. */
-export function timeOfDay(state: Pick<GameState, 'time'>): number {
+export function timeOfDay(state: Clock): number {
   const days = dayCount(state);
   return days - Math.floor(days);
 }
 
 /** The hour the sky shows: the time of day, or the phone's while the player follows it. For the picture only. */
-export function skyTime(state: Pick<GameState, 'time' | 'localClock'>): number {
+export function skyTime(state: Clock & Pick<GameState, 'localClock'>): number {
   return state.localClock === null ? timeOfDay(state) : state.localClock - Math.floor(state.localClock);
 }
 
@@ -66,21 +74,21 @@ const mod = (a: number, n: number): number => a - Math.floor(a / n) * n;
  * fraction how far into it. A season lasts SEASON_DAYS days and a new village
  * starts in spring.
  */
-export function yearPosition(state: Pick<GameState, 'time'>): number {
-  return mod((state.time / DAY_SECONDS + DAY_START) / SEASON_DAYS, 4);
+export function yearPosition(state: Clock): number {
+  return mod(dayCount(state) / SEASON_DAYS, 4);
 }
 
 /** The season of a year position (see `yearPosition`). */
 export const seasonOf = (year: number): Season => SEASON_ORDER[Math.floor(year) & 3]!;
 
 /** The season now. */
-export const seasonAt = (state: Pick<GameState, 'time'>): Season => seasonOf(yearPosition(state));
+export const seasonAt = (state: Clock): Season => seasonOf(yearPosition(state));
 
 /** The season at a moment of game time. */
 const seasonAtTime = (time: number): Season => seasonAt({ time });
 
 /** The day of the season it is, from 1, and how many days the season has. */
-export function seasonDay(state: Pick<GameState, 'time'>): { day: number; of: number } {
+export function seasonDay(state: Clock): { day: number; of: number } {
   const year = yearPosition(state);
   return { day: Math.min(SEASON_DAYS, Math.floor((year - Math.floor(year)) * SEASON_DAYS) + 1), of: SEASON_DAYS };
 }
@@ -116,11 +124,19 @@ export function spellWeather(seed: number, k: number, season?: Season): WeatherK
   return spellKinds[slot]!;
 }
 
-/** Pick a valley with two clear spells and no morning mist. Only for a fresh start. */
+/** The spells of the long first day that must be clear: the first two, and those of its evening and night. */
+const CLEAR_SPELLS: readonly number[] = [0, 1, ...Array.from(
+  { length: spellAt(LONG_DAY_END) - spellAt(LONG_DAY_SUNSET) }, (_, i) => spellAt(LONG_DAY_SUNSET) + i)];
+
+/**
+ * Picks a valley with a fair first day: no morning mist, a clear start, a
+ * clear evening and night, and dry between. Only for a fresh start: a village
+ * keeps its seed, and with it its weather.
+ */
 export function fairMorningSeed(seed: number): number {
-  while (mistyMorning(seed, 0, 'spring') || spellWeather(seed, 0) !== 'clear' || spellWeather(seed, 1) !== 'clear') {
-    seed = (seed + 1) & 0x7fffffff;
-  }
+  const fair = (): boolean => !mistyMorning(seed, 0, 'spring') && CLEAR_SPELLS.every((k) => spellWeather(seed, k) === 'clear')
+    && ['clear', 'cloudy', 'windy'].includes(spellWeather(seed, 2));
+  while (!fair()) seed = (seed + 1) & 0x7fffffff;
   return seed;
 }
 
@@ -145,7 +161,7 @@ export function mistAt(seed: number, days: number, season?: Season): number {
 }
 
 /** The weather now, as the rules see it: the spell's weather, or mist on a dry misty morning. */
-export function weatherAt(state: Pick<GameState, 'seed' | 'time'>): WeatherKind {
+export function weatherAt(state: Clock & Pick<GameState, 'seed'>): WeatherKind {
   const k = spellAt(state.time);
   const kind = spellWeather(state.seed, k);
   if ((kind === 'clear' || kind === 'cloudy') && mistAt(state.seed, dayCount(state), seasonAt(state)) > 0.35) return 'mist';
@@ -188,7 +204,7 @@ export const emptySky = (): Sky => ({
  * The sky right now, filled into `out`. Each spell turns into the next over
  * its last seconds, so rain comes on and eases off instead of switching.
  */
-export function skyAt(state: Pick<GameState, 'seed' | 'time' | 'localClock'>, out: Sky): Sky {
+export function skyAt(state: Clock & Pick<GameState, 'seed' | 'localClock'>, out: Sky): Sky {
   const { seed, time } = state;
   const k = spellAt(time);
   const into = time - k * WEATHER_SPELL_SECONDS;

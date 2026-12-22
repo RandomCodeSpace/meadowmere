@@ -5,7 +5,7 @@
 // other as soon as it is done. One nobody grants goes away, and that is all.
 
 import {
-  BUILDINGS, CROPS, LEVEL_OF, REFUND, REQUESTS, REQUEST_GAP, REQUEST_GIFTS, REQUEST_GIFT_EVERY, REQUEST_GLAD_MAX,
+  BUILDINGS, CROPS, LEVEL_OF, REFUND, REQUESTS, REQUEST_FIRST, REQUEST_GAP, REQUEST_GIFTS, REQUEST_GIFT_EVERY, REQUEST_GLAD_MAX,
   REQUEST_GLAD_SECONDS, REQUEST_HAPPINESS, REQUEST_IMPROVE_SECONDS, REQUEST_LEAN, REQUEST_MAX_SHARE, REQUEST_MINUTE_BASE,
   REQUEST_MINUTE_PER_LEVEL, REQUEST_NEAR, REQUEST_PREMIUM, REQUEST_REACH_MINUTES, REQUEST_STAY, REQUEST_VALUE_BASE,
   REQUEST_VALUE_PER_LEVEL, REQUEST_XP_PER_COIN, STORES, TECHS, VALUE, ERAS, improveSeconds,
@@ -144,10 +144,11 @@ function offer(state: GameState, kind: RequestKind, o: Outlook): Offer | null {
     case 'bring': {
       const tech = ask.what === 'lesson' ? newLesson(state) : null;
       if (ask.what === 'lesson' && !tech) return null;
-      const most = (): Stored => STORES.reduce((a, b) => (state[b] * VALUE[b] > state[a] * VALUE[a] ? b : a));
-      const what = tech ? lessonOf(tech)! : ask.what === 'most' ? most() : ask.what as Stored;
+      const plenty = (): Stored => STORES.reduce((a, b) => (state[b] * VALUE[b] > state[a] * VALUE[a] ? b : a));
+      const what = tech ? lessonOf(tech)! : ask.what === 'most' ? plenty() : ask.what as Stored;
       const value = (REQUEST_VALUE_BASE + REQUEST_VALUE_PER_LEVEL * state.level) * (0.75 + 0.5 * random(state));
-      const need = Math.max(1, Math.min(Math.round(value / VALUE[what]), Math.floor(limitOf(state, what) * REQUEST_MAX_SHARE)));
+      const most = what === 'food' && state.stats.filled < REQUEST_FIRST ? Math.round(CROPS.wheat.food * (1 + random(state))) : limitOf(state, what) * REQUEST_MAX_SHARE;
+      const need = Math.max(1, Math.min(Math.round(value / VALUE[what]), Math.floor(most)));
       if (!makes(state, what) || need - state[what] > o.income[what].income * REQUEST_REACH_MINUTES) return null;
       // What the next hall is short of is seldom wished for.
       return { ...by, need, what, ...(tech ? { tech } : {}), worth: need * VALUE[what], weight: weight / (o.short.has(what) ? REQUEST_LEAN : 1) };
@@ -349,7 +350,8 @@ export function stepRequests(state: GameState): void {
       else if (!isTime(state, r.kind)) clear(state, slot);
       // Work that has begun is waited for.
       else if (state.time >= r.until && !target?.improvement) clear(state, slot);
-    } else if (state.time >= slot.readyAt) {
+    } else if (state.time >= slot.readyAt && state.stats.harvested > 0) {
+      // Nobody asks before the first harvest is in.
       slot.request = makeRequest(state, slot.was);
       if (slot.request) state.requests.last = slot.request.kind;
       else slot.readyAt = state.time + REQUEST_GAP;

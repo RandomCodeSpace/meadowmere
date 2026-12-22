@@ -34,7 +34,7 @@ import {
   upgradeBuilding, buyPlot, inBounds, landError, plotPrice, onWildLand, plotOfTile, plotRect, regionAt, tileIndex,
   tileOwned, type Building, type GameState, type PlaceError,
 } from './sim/state';
-import { Guide, goalBlocker, goalSite, goalTool, goalWaiting, guideStep, type GuideContext } from './ui/guide';
+import { Guide, goalBlocker, goalSite, goalStep, goalTool, goalWaiting, guideStep, type GuideContext } from './ui/guide';
 import { giveRequest, requestOf, requestsOf } from './sim/requests';
 import { caravanHere, fillOrder, merchantHere, swapWithMerchant } from './sim/trade';
 import { Hud, type Tool } from './ui/hud';
@@ -1056,7 +1056,7 @@ class Game {
         if (site) this.showGoalPoint(site.x, site.y);
       }
     } else {
-      const step = guideStep(this.state, { tool: this.tool, selected: this.selected, plot: this.selectedPlot });
+      const step = goalStep(this.state, { tool: this.tool, selected: this.selected, plot: this.selectedPlot });
       if (step?.kind === 'happy') this.hud.showHappiness();
       else if (step?.kind === 'wagon') this.hud.showMerchant();
       else if (step?.kind === 'plot') {

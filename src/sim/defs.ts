@@ -1111,6 +1111,8 @@ export const REQUEST_REACH_MINUTES = 4;
 /** No wish asks for more than this share of what the store holds. */
 export const REQUEST_MAX_SHARE = 1 / 3;
 /** What a villager asks to be brought is worth about this much: `BASE + PER_LEVEL × level`. */
+/** The first wishes granted ask for no more food than one or two harvests of wheat give. */
+export const REQUEST_FIRST = 3;
 export const REQUEST_VALUE_BASE = 16;
 export const REQUEST_VALUE_PER_LEVEL = 16;
 /** A wish pays this many times what the goods it takes are worth (for something it asks to build, what clearing it again would lose)… */
@@ -1478,6 +1480,15 @@ export const PATH_COLORS: Record<PathStyle, readonly [number, number]> = {
 export const DAY_SECONDS = 1200;
 /** Time of day a new village starts at (0 midnight, 0.5 noon): about eight in the morning. */
 export const DAY_START = 0.33;
+
+/**
+ * The first day of a new village is a long one: its sun sets only after this
+ * many seconds of play, and the clock then catches up, a little faster, until
+ * it is noon of the second day and everything is as in any other village.
+ */
+export const LONG_DAY_SUNSET = 15 * 60;
+/** Until this day (see `dayCount`) the clock of a new village is its own. */
+export const LONG_DAY_UNTIL = 1.5;
 
 export type DayPhase = 'night' | 'dawn' | 'sunrise' | 'day' | 'golden' | 'dusk';
 /** Where each part of the day begins, as a fraction of the day from midnight, in order. */

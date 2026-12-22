@@ -230,6 +230,8 @@ export interface Stats {
   caravans: number;
   /** Crops the player harvested in their best season (see CROP_SEASONS). */
   seasonal: number;
+  /** Potatoes the player harvested. */
+  potatoes: number;
 }
 
 /** Life on the water that the village remembers (see src/sim/water.ts). */
@@ -258,6 +260,8 @@ export interface GameState {
    * (see `skyTime`): no rule reads it. Set by the game every frame; never saved.
    */
   localClock: number | null;
+  /** This village had the long first day of a new one (see LONG_DAY_SUNSET). Saved only until that is over. */
+  longDay: boolean;
   coins: number;
   /** In store, each up to `storage`. An older save may hold more: it is kept until used. */
   food: number;
@@ -578,7 +582,7 @@ export function insertBuilding(state: GameState, kind: BuildingKind, x: number, 
 
 export function emptyState(seed: number, waterVersion = 1, headlands = waterVersion >= SEA_VERSION ? 0 : NO_SEA): GameState {
   return {
-    seed, rng: seed | 0, speed: 1, time: 0, localClock: null,
+    seed, rng: seed | 0, speed: 1, time: 0, localClock: null, longDay: false,
     coins: START_COINS, food: START_FOOD, wood: 0, stone: 0, xp: 0, level: 1, nextId: 1,
     buildings: [], byId: new Map(), grid: new Int32Array(MAP_W * MAP_H),
     water: createWater(seed, waterVersion, headlands), canals: new Map(), waterRev: 1, waterVersion,
@@ -589,7 +593,7 @@ export function emptyState(seed: number, waterVersion = 1, headlands = waterVers
     merchant: { nextAt: 0, leavesAt: 0, deal: null, dealsLeft: 0 },
     caravan: { nextAt: 0, leavesAt: 0, order: null },
     happiness: 50, quest: 0, goalsPaid: [], goalUp: -1,
-    stats: { planted: 0, harvested: 0, built: 0, upgraded: 0, collected: 0, filled: 0, traded: 0, caravans: 0, seasonal: 0 },
+    stats: { planted: 0, harvested: 0, built: 0, upgraded: 0, collected: 0, filled: 0, traded: 0, caravans: 0, seasonal: 0, potatoes: 0 },
     events: [], coinFrac: 0, needsTimer: 0, places: [], wildBelow: 0, sites: [], regrowth: [],
     // A blank map owns all its land; `newGame` keeps only the middle.
     owned: new Uint8Array(PLOT_COUNT).fill(1),
@@ -704,6 +708,7 @@ export function newGame(seed: number): GameState {
   }
   state.wildBelow = state.nextId;
   state.owned = startingLand();
+  state.longDay = true;
   return state;
 }
 
@@ -1545,6 +1550,7 @@ export function harvestCrop(state: GameState, id: number): HarvestResult | null 
   const result = takeHarvest(state, b);
   state.stats.harvested++;
   if (ripenedInSeason(result.crop, ripeAt)) state.stats.seasonal++;
+  if (result.crop === 'potato') state.stats.potatoes++;
   addXp(state, result.xp);
   return result;
 }

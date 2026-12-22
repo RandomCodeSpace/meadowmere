@@ -7,7 +7,7 @@ import { DAY_PHASES, MIST_UNTIL, SEA_BANK, SEA_BANK_SHARE } from './defs';
 import { hash2, type GameState } from './state';
 import { dayCount, emptySky, mistyMorning, seasonAt, skyAt, windAngle, yearPosition } from './weather';
 
-type Clock = Pick<GameState, 'seed' | 'time' | 'localClock'>;
+type Clock = Pick<GameState, 'seed' | 'time' | 'localClock'> & Partial<Pick<GameState, 'longDay'>>;
 
 const smooth = (t: number): number => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
 const DAWN = DAY_PHASES.find((p) => p.phase === 'dawn')!.from;
