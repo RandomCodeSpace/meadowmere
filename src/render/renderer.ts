@@ -24,7 +24,7 @@ import { Herd, type WalkerPose } from './animals';
 import { boundaryLook } from './boundaries';
 import { LAMP_LIGHT, LampPools, POOL, POOLS } from './lamplight';
 import { PATH_LIGHT, PATH_PAINT_GLSL, pathAt, pathCode } from './paths';
-import { Hearts, MAX_PARTICLES, POST, Particles, RIVER, Ripples, SEA, WET, Water, type Shores } from './effects';
+import { Hearts, MAX_PARTICLES, POST, Particles, RIVER, Ripples, SEA, TREE_ROOTS, WET, Water, type Shores } from './effects';
 import { Boaters, FishShadows, WaterLights, waterPatches, windowsByWater } from './waterlife';
 import { boatingWeather, lanternNight, swimmingWeather } from '../sim/water';
 import { Critters, POND_Y, petYards, pondDecor, type Spot } from './life';
@@ -79,8 +79,10 @@ export const MAX_SPAN = Math.round(Math.max(MAP_W, MAP_H) * 0.8);
 const SWAY_LEAN: [number, number] = [0.27, 0.27];
 /** How trees and bushes, crops, and grass and flowers sway in the wind (see `SwayShape`). */
 const TREE_SWAY: SwayShape = { from: 0.3, lean: 0.26 };
+/** What stands on roots, which the drawn edge of the water keeps off. */
+const ROOTED = /^(tree_|bush$)/;
 const CROP_SWAY: SwayShape = { from: 0, lean: 0.24 };
-const GRASS_SWAY: SwayShape = { from: 0, lean: 0.7 };
+const GRASS_SWAY: SwayShape = { from: 0, lean: 0.7, sinks: 0.24 };
 /** How a model is stretched while it bounces into place, at its most (across, up). */
 const POP_SQUASH: [number, number][] = [[0.72, 0.3], [0.85, 0.65]];
 /** Samples across a model when finding what the camera sees: about one per screen pixel fully zoomed in. */
@@ -947,7 +949,7 @@ export class GameRenderer {
   /** What villagers wear: only the cloth takes their own colour. */
   private cloth = dyeCloth(this.wild.apply(new THREE.MeshLambertMaterial({ vertexColors: true }), 0));
   private swaying = swayMaterial(this.wild, this.atmosphere, TREE_SWAY);
-  private cropSway = swayMaterial(this.wild, this.atmosphere, CROP_SWAY, 0.6);
+  private cropSway = swayMaterial(this.wild, this.atmosphere, CROP_SWAY, 1.2);
   private grassSway = swayMaterial(this.wild, this.atmosphere, GRASS_SWAY, 0);
   /** Rain, birds and fireflies, leaves and dust; off for low-power play. */
   private effects = true;
@@ -1284,7 +1286,7 @@ export class GameRenderer {
     this.curls = new WindCurls(this.scene, RIGHT, UP);
     this.fogBanks = new FogBanks(this.scene, RIGHT, UP, this.atmosphere.uniforms);
     this.lampGlows = new LampGlows(this.scene, RIGHT, UP);
-    this.waterLights = new WaterLights(this.scene, RIGHT, UP, models, this.material);
+    this.waterLights = new WaterLights(this.scene, RIGHT, UP, models, this.material, this.water.shore);
     this.fireflies = new Fireflies(this.scene, RIGHT, UP);
     this.birds = new Birds(this.scene, models.get('swallow'));
     for (const kind of Object.keys(CROP_COLORS) as CropKind[]) {
@@ -2069,6 +2071,7 @@ export class GameRenderer {
         for (let turn = 0; turn < 4; turn++) if (this.slipFront(state, b, turn)) key += mark * (turn + 2);
       }
       else if ((b.kind === 'rock' || b.kind === 'outcrop') && this.byWater(state, b)) key += mark;
+      else if (ROOTED.test(b.kind) && this.byWater(state, b)) key += mark * 7;
     }
     if (key === this.waterKey) return;
     this.waterKey = key;
@@ -2087,6 +2090,7 @@ export class GameRenderer {
       const stands = !!def.onWater
         || (b.kind === 'road' && state.water[tileIndex(b.x, b.y)] === 1)
         || ((b.kind === 'rock' || b.kind === 'outcrop') && this.byWater(state, b));
+      if (ROOTED.test(b.kind) && this.byWater(state, b)) posts[tileIndex(b.x, b.y)] = TREE_ROOTS;
       if (!dug && !stands) continue;
       for (let dy = 0; dy < def.h; dy++) {
         for (let dx = 0; dx < def.w; dx++) {
@@ -3805,7 +3809,7 @@ export class GameRenderer {
     this.flagPhase = (this.flagPhase + dt * 2.6 * (0.7 + 1.3 * sky.wind)) % (Math.PI * 2000);
 
     this.ground.setBloom(atmo.winter < 0.6);
-    this.ground.setBuried(atmo.uniforms.uSnow.value.w > 0.72);
+    this.ground.setBuried(atmo.uniforms.uSnow.value.w > 0.88);
 
     // Fireflies over the grass and the ponds on a dry night, but not in winter.
     const flies = fx ? Math.round(MAX_FIREFLIES * Math.max(0, atmo.night - 0.3) / 0.7 * (1 - Math.min(1, sky.rain * 3)) * (1 - atmo.winter)) : 0;
@@ -3920,7 +3924,7 @@ export class GameRenderer {
     this.particles.update(dt);
     this.hearts.update(dt);
     this.ripples.update(dt);
-    this.visibleWaterLife += this.fishShadows.update(state, time, true, this.shows);
+    this.visibleWaterLife += this.fishShadows.update(state, time, true, this.shows, this.atmosphere.night);
     this.updateVisitors(state, alpha, time, dt);
     this.crowd.dress(this.shownAge);
     this.visibleVehicles = this.vehicles.update(state, this.shownAge, dt, time, isNight(this.sky.day), this.effects && !this.arranging);

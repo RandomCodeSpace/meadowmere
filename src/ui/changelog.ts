@@ -14,6 +14,15 @@ export interface ChangeEntry {
 
 export const CHANGELOG: ChangeEntry[] = [
   {
+    id: '2026-12-23',
+    date: '23 December',
+    items: [
+      'Snow now lies on your crops too, and covers the grass tuft by tuft.',
+      'The woods round your valley run out in bays and single trees, and the southern forest is made of real trees right to the corner of the map.',
+      'By night fish are calmer in colour, lamps are mirrored in the water only, and no tree stands with its foot in a pond.',
+    ],
+  },
+  {
     id: '2026-12-22',
     date: '22 December',
     items: [

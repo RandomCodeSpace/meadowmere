@@ -155,7 +155,7 @@ uniform float uSnowLine;  // height above which snow lies on the mountains (tile
 uniform vec3 uSkyLow;     // the sky just over the mountains, and high up
 uniform vec3 uSkyTop;
 uniform vec2 uSkyScreen;  // drawing-buffer size in pixels
-uniform float uSnowHold;  // how well snow stays on this material (1), or not at all (0: people, animals)
+uniform float uSnowHold;  // how well snow stays on this material (1), or not at all (0: people, animals); above 1 a standing crop
 // How much of a puddle a point of the ground is. Only the terrain sets it (see ground.ts).
 float atmoPuddle = 0.0;
 `;
@@ -272,12 +272,18 @@ const SEASON_COLOR = /* glsl */ `
  * Snow lying on whatever faces up: a white blanket on the ground, thinner on
  * the slope of a roof and the crown of a tree, with bare patches between while
  * only a little lies. It goes on before the light, so shadows fall on it.
- * Trodden ground (the blue of the wild map, see wild.ts) shows through.
+ * Trodden ground (the blue of the wild map, see wild.ts) shows through. A crop
+ * standing in it (`uSnowHold` above 1) pales to straw, and holds snow on its ears.
  */
 const SNOW_COLOR = /* glsl */ `
-  float snowOn = uSnow.w * uSnowHold;
+  float snowOn = min(1.0, uSnow.w * uSnowHold);
   if (snowOn > 0.0) {
     float up = clamp(vAtmo.w, 0.0, 1.0);
+    float ears = 0.0;
+    if (uSnowHold > 1.0) {
+      diffuseColor.rgb = mix(diffuseColor.rgb, dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11)) * vec3(1.2, 1.04, 0.72), 0.55 * smoothstep(0.0, 0.45, uSnow.w));
+      ears = smoothstep(0.24, 0.5, vAtmo.y);
+    }
     // Two sizes of drift that do not repeat together, so no pattern shows from far out.
     float fine = texture2D(uAtmoNoise, vAtmo.xz * 0.23).r - 0.5;
     float broad = texture2D(uAtmoNoise, vAtmo.zx * 0.041).r - 0.5;
@@ -288,7 +294,7 @@ const SNOW_COLOR = /* glsl */ `
     // Roofs and crowns keep at least part of their own colour, however much falls.
     float slope = smoothstep(0.02, 0.15, 1.0 - up);
     float lie = smoothstep(0.0, mix(0.16, 0.07, slope), snowOn * mix(0.5, 0.3, slope) + fine * mix(0.63, 1.0, slope) + broad * mix(0.63, 0.25, slope) - slope * 0.21 - worn2 * 0.42);
-    diffuseColor.rgb = mix(diffuseColor.rgb, uSnow.rgb, lie * smoothstep(0.0, 0.3, snowOn) * smoothstep(0.3, 0.55, up));
+    diffuseColor.rgb = mix(diffuseColor.rgb, uSnow.rgb, lie * smoothstep(0.0, 0.3, snowOn) * max(smoothstep(0.3, 0.55, up), 0.6 * ears));
   }
 `;
 
@@ -353,7 +359,7 @@ function patchShader(shader: THREE.WebGLProgramParametersWithUniforms, uniforms:
  * The wind in things that sway. Each instance leans the way the wind blows,
  * more in a gust, and gusts roll across the valley in the wind's direction.
  * `uSwayShape`: height the sway starts at, lean per unit of height above it at
- * full strength.
+ * full strength, and how far down it goes under deep snow (0: it stands out of it).
  */
 const SWAY_VERTEX = /* glsl */ `
   #ifdef USE_INSTANCING
@@ -375,6 +381,12 @@ const SWAY_VERTEX = /* glsl */ `
   // The push is along the map; the model may be turned and scaled.
   vec3 swayLocal = transpose(swayTurn) * vec3(push.x, 0.0, push.y) / dot(swayTurn[0], swayTurn[0]);
   transformed.xz += swayLocal.xz * swayReach;
+  if (uSwayShape.z > 0.0 && uSnow.w > 0.0) {
+    // Snow covers it tuft by tuft, each at a moment of its own, and first where drifts gather: never all at once, and never in rows.
+    float drift = sin(swayAt.x * 0.41 + 2.0 * sin(swayAt.z * 0.23)) * sin(swayAt.z * 0.37 + swayAt.x * 0.11);
+    float own = 0.5 * fract(sin(dot(swayAt.xz, vec2(12.9898, 78.233))) * 43758.5453) + 0.25 + 0.25 * drift;
+    transformed.y -= uSwayShape.z * smoothstep(own * 0.76, own * 0.76 + 0.12, uSnow.w);
+  }
 `;
 
 export interface SwayShape {
@@ -382,6 +394,8 @@ export interface SwayShape {
   from: number;
   /** Lean per unit of height above that, at full strength. */
   lean: number;
+  /** How far it sinks as snow covers it: its own height, for what is small enough. */
+  sinks?: number;
 }
 
 /**
@@ -470,7 +484,7 @@ export class Atmosphere {
 
   /**
    * Adds the weather and the lit windows to a Lambert material's shaders. Call from `onBeforeCompile`.
-   * `snowHold`: how well snow stays on it, from 0 to 1. Only a uniform, so the materials still share a program.
+   * `snowHold`: how well snow stays on it, from 0 to 1, or more for a standing crop (see SNOW_COLOR). Only a uniform, so the materials still share a program.
    */
   patch(shader: THREE.WebGLProgramParametersWithUniforms, snowHold = 1): void {
     patchShader(shader, this.uniforms);
@@ -481,9 +495,9 @@ export class Atmosphere {
   patchSway(shader: THREE.WebGLProgramParametersWithUniforms, shape: SwayShape): void {
     shader.uniforms.uWind = { value: this.wind };
     shader.uniforms.uSwayTime = { value: this.swayTime };
-    shader.uniforms.uSwayShape = { value: new THREE.Vector2(shape.from, shape.lean) };
+    shader.uniforms.uSwayShape = { value: new THREE.Vector3(shape.from, shape.lean, shape.sinks ?? 0) };
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nuniform vec4 uWind;\nuniform vec2 uSwayTime;\nuniform vec2 uSwayShape;')
+      .replace('#include <common>', '#include <common>\nuniform vec4 uWind;\nuniform vec2 uSwayTime;\nuniform vec3 uSwayShape;')
       .replace('#include <begin_vertex>', `#include <begin_vertex>\n${SWAY_VERTEX}`);
   }
 

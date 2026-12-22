@@ -67,6 +67,12 @@ const BED = c(0xc4bb90);
 const SAND = c(0xe6d6a0);
 const ROAD_SIGN = 'road_sign_west';
 
+/** How thick a wood stands at the map's edge, against one whose roof is closed: about as the trees on the map do. */
+const SPARSE = 0.34;
+/** How many of the trees of a closed wood stand on its roof in the south, and how much larger they are: enough to hide it. */
+const CROWNS = 0.36;
+const CROWN_SIZE = 1.3;
+
 /** Trees of the lower sides: river birches and oaks, the deep wood's mix. The high ground has pines only, one kind to a chunk. */
 const PINES = ['tree_pine', 'tree_pine_2'] as const;
 const ROUND_TREES = ['tree_oak', 'tree_oak_2'] as const;
@@ -208,12 +214,26 @@ export class BorderLand {
     return Math.max(rise, cape * smooth(RIVER_HALF + 0.8, RIVER_HALF + 3.4, this.riverDistance(x, z)));
   }
 
+  /**
+   * How far the woods have closed at a point `d` tiles past the map. The trees on the map stand apart, as the rules grow
+   * them; from there the wood thickens over some eight tiles, in bays that reach out here and draw back there, so that no
+   * line shows where the map ends. At first as thin as on the map (`SPARSE`). Where the ground rises the wood begins at
+   * once: there the foot of the hill is the line.
+   */
+  private closing(x: number, z: number, h: number, d: number): number {
+    const bays = smoothNoise(x, z, 9, this.seed + 74) * 0.7 + smoothNoise(x, z, 4, this.seed + 75) * 0.3;
+    const closed = Math.max(smooth(0, 5.5, d - 0.5 - 6.5 * smooth(0.25, 0.75, bays)), smooth(0.5, 1.3, h));
+    // Nor does it begin at one distance: the ground under it is darker, and would draw the line the trees no longer do.
+    const begins = 3.2 * smooth(0.3, 0.7, smoothNoise(x, z, 3.5, this.seed + 76));
+    return smooth(0.1, 1.3, d - begins) * (SPARSE + (1 - SPARSE) * closed);
+  }
+
   /** How thick the woods stand at a point of height `h` and steepness `slope`: dense, with clearings, up to where the snow begins. */
   wood(x: number, z: number, h: number, slope: number): number {
     const south = smooth(MAP_H - 2, MAP_H + 8, z);
     const n = smoothNoise(x, z, 15, this.seed + 71) * 0.62 + smoothNoise(x, z, 6, this.seed + 72) * 0.38 + south * 0.13;
     const d = this.distance(x, z);
-    return smooth(0.485, 0.525, n) * smooth(9, 6, h) * smooth(1.1, 0.7, slope) * smooth(0.5, 2.5, d) * smooth(1.5, 4, this.inland(x, z))
+    return smooth(0.485, 0.525, n) * smooth(9, 6, h) * smooth(1.1, 0.7, slope) * this.closing(x, z, h, d) * smooth(1.5, 4, this.inland(x, z))
       * smooth(RIVER_HALF + 1, RIVER_HALF + 3, this.riverDistance(x, z)) * (x < 0 ? smooth(1.8, 4, Math.abs(z - this.roadZ(x))) : 1);
   }
 
@@ -508,10 +528,12 @@ export class Border {
         const x = (i + 0.5 + (hash2(i, j, s + 13) - 0.5) * 0.7) * lattice;
         const z = (j + 0.5 + (hash2(i, j, s + 17) - 0.5) * 0.7) * lattice;
         if (x >= 0 && z >= 0 && x < MAP_W && z < MAP_H) continue;
-        // Out where the woods turn into raised land the last trees stand between its crowns.
+        // Out where the woods turn into raised land the last trees stand between its crowns. In the south that land lies
+        // nearest to the viewer, lower down the screen than all else, and shows as what it is: there trees stand on it to the end.
         const past = Math.max(-x, x - MAP_W, -z, z - MAP_H);
-        if (past > CANOPY_FULL) continue;
-        if (land.distance(x, z) < 1) continue;
+        const front = z > MAP_H;
+        if (past > CANOPY_FULL && !front) continue;
+        if (land.distance(x, z) < 0.7) continue;
         const inland = land.inland(x, z);
         if (inland < 1.6) continue;
         const roll = hash2(i, j, s + 23);
@@ -529,10 +551,11 @@ export class Border {
         if (y > 9) continue;
         const slope = Math.hypot(terrain.heightAt(x + 0.5, z) - terrain.heightAt(x - 0.5, z), terrain.heightAt(x, z + 0.5) - terrain.heightAt(x, z - 0.5));
         const chunk = hash2(Math.floor((x + BORDER) / CHUNK), Math.floor((z + BORDER) / CHUNK), s + 73);
-        if (slope < 1.1 && roll < Math.max(wood * 0.9 * (1 - 0.8 * canopyAt(past)), y < 5 ? 0.006 : 0.002)) {
+        const roof = canopyAt(past);
+        if ((slope < 1.1 || (front && roof > 0)) && roll < Math.max(wood * 0.9 * (1 - (front ? 1 - CROWNS : 0.8) * roof), y < 5 ? 0.006 : 0.002)) {
           const pines = 0.12 + 0.2 * y + 0.5 * smooth(0.42, 0.6, smoothNoise(x, z, 14, s + 79));
           const pine = hash2(i, j, s + 41) < pines;
-          tree(pine ? PINES[Math.floor(chunk * 2)]! : ROUND_TREES[Math.floor(chunk * 7.3) % ROUND_TREES.length]!, x, y - 0.05, z, i, j, (0.78 + 0.42 * hash2(i, j, s + 43)) * (y < 4 ? 1 : 0.82));
+          tree(pine ? PINES[Math.floor(chunk * 2)]! : ROUND_TREES[Math.floor(chunk * 7.3) % ROUND_TREES.length]!, x, y - 0.05 - (front ? 0.7 * roof : 0), z, i, j, (0.78 + 0.42 * hash2(i, j, s + 43)) * (front ? 1 + (CROWN_SIZE - 1) * roof : y < 4 ? 1 : 0.82));
         } else if (y < 4.5 && slope > 0.3 && slope < 0.95 && hash2(i, j, s + 33) > 0.986) {
           // What the mountain let fall: one boulder with smaller ones about it, all half in the ground.
           const n = 3 + Math.floor(hash2(i, j, s + 43) * 4);

@@ -189,6 +189,8 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   current, foam at banks and posts, depth, and the sky, sun and moon it mirrors (`WaterLight` from
   `sky.ts`). `waterlife.ts` draws fish shadows, boats, swimmers, floating lanterns and lights
   mirrored in the water (one draw each, none while absent).
+  The outline of ponds and rivers is `drawnCover` in `effects.ts`, over the shares of water at the tiles' corners (`bankShare`, which
+  keeps it off the trees): whatever must end where the water does asks that, never the square tile.
   Window panes and lamp glass glow after dark: the packer marks the colours in `LIT_COLORS`
   (`pack.ts`) and `models.ts` adds `LIT_MARK` to their red, which the shaders read and remove.
   Every building takes its own shade from where it stands (`markBuilding` in `models.ts`, read in `sky.ts`), homes most
@@ -211,7 +213,8 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   `shoreline.ts` rounds the coast of the rules into the curve that beach, cliffs, woods and the sea's edge all follow.
   `border.ts` puts it together (`BORDER` tiles past each edge, from `borderReach`): one mesh a block for the land and all
   that never moves on it, and trees instanced per chunk, culled exactly against the fixed camera. Past `CANOPY_FROM` tiles
-  the woods are the land itself, raised and coloured as one roof of leaves. Not part of the game: a tap there only shows a
+  the woods are the land itself, raised and coloured as one roof of leaves; in the south, nearest to the viewer, single trees
+  (`CROWNS`) stand on that roof to the end. `closing` lets the woods run out towards the map in bays, so that no line shows where it ends. Not part of the game: a tap there only shows a
   word on it. Far behind the north and west edges the land melts into the sky (`skyBehind` in `sky.ts`).
   The sea is part of the one water surface (`effects.ts`): how far it is from the shore, and which way the river runs, come
   from a second texture made once when a village loads (`chartSea`).
@@ -289,7 +292,7 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   ships 176 px copies of only the thumbnails the menus show. Nothing generated is committed, so it
   cannot fall behind the GLBs, and a machine without Blender builds the game from what is in `art/`.
 - `public/probe.html` — standalone page that measures the real frame rate on a phone.
-- `tests/sim.test.ts` — the rules. `tests/menus.test.ts` — what the menus read: resources, facts, pictures, font. `tests/regions.test.ts` — the outer regions, caravans, the camera limits. `tests/water.test.ts` — fish, the fish book, water buildings, leisure on the water. `tests/coast.test.ts`, `tests/shore.test.ts` — the coast, and saves from before the sea. `tests/vista.test.ts` — the weather's plan, fog, the snow line and wind. `tests/research.test.ts` — research, every effect, the hall's key technologies, saves from before it. `tests/hands.test.ts` — buildings that look after themselves, storage limits, saves. `tests/requests.test.ts` — what villagers wish for, each kind, saves, old order boards. `tests/first-minutes.test.ts` — the first 15 minutes of a player who only follows the guide (`tests/follower.ts`). `tests/resources.test.ts` — the four resources, helpers, and that nothing comes from nothing. `tests/upkeep.test.ts` — nothing left behind, improvements that take time. `tests/sim-cache.test.ts` — the indexes the rules look buildings up in. `tests/helpers.ts` — `improve`, `put`, `catchUp` and other small helpers for tests. `tests/old-saves.test.ts` — real saves from before the four resources (`tests/fixtures/`). `tests/boundaries.test.ts` — fence and wall pieces. `tests/pack.test.ts` — the model pack and thumbnails against
+- `tests/bank.test.ts`, `tests/woods.test.ts` — the drawn bank keeps off trees, the woods past the map close without a line. `tests/sim.test.ts` — the rules. `tests/menus.test.ts` — what the menus read: resources, facts, pictures, font. `tests/regions.test.ts` — the outer regions, caravans, the camera limits. `tests/water.test.ts` — fish, the fish book, water buildings, leisure on the water. `tests/coast.test.ts`, `tests/shore.test.ts` — the coast, and saves from before the sea. `tests/vista.test.ts` — the weather's plan, fog, the snow line and wind. `tests/research.test.ts` — research, every effect, the hall's key technologies, saves from before it. `tests/hands.test.ts` — buildings that look after themselves, storage limits, saves. `tests/requests.test.ts` — what villagers wish for, each kind, saves, old order boards. `tests/first-minutes.test.ts` — the first 15 minutes of a player who only follows the guide (`tests/follower.ts`). `tests/resources.test.ts` — the four resources, helpers, and that nothing comes from nothing. `tests/upkeep.test.ts` — nothing left behind, improvements that take time. `tests/sim-cache.test.ts` — the indexes the rules look buildings up in. `tests/helpers.ts` — `improve`, `put`, `catchUp` and other small helpers for tests. `tests/old-saves.test.ts` — real saves from before the four resources (`tests/fixtures/`). `tests/boundaries.test.ts` — fence and wall pieces. `tests/pack.test.ts` — the model pack and thumbnails against
   their sources in `art/`. `tests/places.test.ts` — the map's geometry, the places it lists, picking by line of sight. `tests/e2e/` — the browser play tests.
 
 ## Rules for every agent, on every machine

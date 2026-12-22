@@ -16,6 +16,38 @@ const TAU = Math.PI * 2;
 
 // ---- Water -------------------------------------------------------------------
 
+/** How much water the middle of a tile shows, 0 to 1, from the tiles round it: what the corners the outline is drawn from make of it. */
+function drawnOver(x: number, y: number, wet: (x: number, y: number) => number): number {
+  let sum = 0;
+  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) sum += wet(x + dx, y + dy) * (2 - Math.abs(dx)) * (2 - Math.abs(dy));
+  return sum / 16;
+}
+
+/** A tile that shows no more water than this in the middle is dry there. On a straight bank it is a quarter. */
+const DRY = 0.29;
+/** Water that shows less than this in the middle is thin (a ditch, a corner): nothing may be taken from it, or it would close. */
+const THIN = 0.6;
+
+/**
+ * How much of the four tiles round corner (x, y) is water, 0 to 1. Where a tree
+ * stands with water on two sides, less: the rounded bank would cut across the
+ * tree's own tile, and it would stand with its foot in the pond.
+ */
+export function bankShare(x: number, y: number, wet: (x: number, y: number) => number, tree: (x: number, y: number) => boolean): number {
+  let near = 0;
+  let keep = 1;
+  let thin = false;
+  for (let ty = y - 1; ty <= y; ty++) {
+    for (let tx = x - 1; tx <= x; tx++) {
+      if (wet(tx, ty)) {
+        near++;
+        thin ||= drawnOver(tx, ty, wet) < THIN;
+      } else if (tree(tx, ty)) keep = Math.min(keep, DRY / Math.max(DRY, drawnOver(tx, ty, wet)));
+    }
+  }
+  return (near / 4) * (thin ? 1 : keep);
+}
+
 /**
  * Tiles past each edge of the map the water may carry on into the scenery
  * there (see border.ts): the surface and its field cover the map and this
@@ -31,6 +63,15 @@ const SEA_DEEP = 24;
 /** Height of the water surface above the ground mesh, in tiles. */
 const WATER_Y = 0.012;
 
+/** Where in the field's textures a point of the map lies (GLSL). */
+export const fieldUv = (at: string): string => `(${at} + ${WATER_MARGIN}.5) / vec2(${FIELD_W}.0, ${FIELD_H}.0)`;
+/**
+ * The water's outline (GLSL): water where it passes a half. `share` is the field's own value at the point `at`, and the banks
+ * wander a little round it, so a straight run of tiles is no ruled line. Whatever must end where the water does asks this too.
+ */
+export const drawnCover = (share: string, at: string): string =>
+  `${share} + (texture2D(uNoise, ${at} * 0.105).r + texture2D(uNoise, ${at}.yx * 0.27).r * 0.6 - 0.8) * 0.34 * (1.0 - abs(${share} * 2.0 - 1.0))`;
+
 const WATER_VERTEX = /* glsl */ `
 varying vec2 vTile;
 void main() {
@@ -43,6 +84,8 @@ export const WET = 1;
 export const RIVER = 2;
 export const SEA = 4;
 export const POST = 8;
+/** In the map of posts: a tree, which the drawn water keeps off (see `bankShare`). */
+export const TREE_ROOTS = 2;
 
 /** The water that follows from the village's land alone: the sea, and what lies past the map's edges. */
 export interface Shores {
@@ -152,12 +195,11 @@ vec3 current(float along, float side) {
 }
 
 void main() {
-  vec2 uvField = (vTile + ${WATER_MARGIN}.5) / vec2(${FIELD_W}.0, ${FIELD_H}.0);
+  vec2 uvField = ${fieldUv('vTile')};
   vec4 field = texture2D(uField, uvField);
   vec4 open = texture2D(uSea, uvField);
   float salt = open.a;
-  // The banks wander a little, so a straight run of tiles is no ruled line.
-  float cover = field.r + (texture2D(uNoise, vTile * 0.105).r + texture2D(uNoise, vTile.yx * 0.27).r * 0.6 - 0.8) * 0.34 * (1.0 - abs(field.r * 2.0 - 1.0));
+  float cover = ${drawnCover('field.r', 'vTile')};
   // The sea draws up the beach and back, no two places at once.
   float wash = sin(uPhase.w + (texture2D(uNoise, vTile * 0.047).r - 0.5) * 9.0);
   cover += salt * wash * 0.045 * (1.0 - smoothstep(0.55, 0.9, field.r));
@@ -410,6 +452,8 @@ export class Water {
   private idxBuffer = new Uint32Array((MAX_WATER_TILES + 3) * 6);
   private posAttr: THREE.BufferAttribute;
   private idxAttr: THREE.BufferAttribute;
+  /** What the outline of the water is drawn from (see `drawnCover`). */
+  readonly shore: Record<'uField' | 'uNoise', THREE.IUniform>;
   /** Number of 12×12 chunks rebuilt on the last call that changed geometry. */
   lastRebuiltChunks = 0;
 
@@ -457,6 +501,7 @@ export class Water {
       uWaves: { value: waveTexture() },
       ...wild.uniforms,
     };
+    this.shore = { uField: this.uniforms.uField!, uNoise: this.uniforms.uNoise! };
     this.material = new THREE.ShaderMaterial({
       vertexShader: WATER_VERTEX,
       fragmentShader: WATER_FRAGMENT,
@@ -482,7 +527,7 @@ export class Water {
    * 12×12 chunks affected by changes since the previous call. `water` is 1 on
    * every tile of water (ponds, river, filled canals, dug fish ponds, the sea),
    * `river` 1 on the river's tiles, `posts` 1 where something stands in the
-   * water or on its bank (jetty/bridge posts, canal crossings, rocks), and
+   * water or on its bank (jetty/bridge posts, canal crossings, rocks) and TREE_ROOTS where a tree stands by it, and
    * `shores` is the sea and the water past the map's edges.
    */
   rebuild(water: Uint8Array, river: Uint8Array, posts: Uint8Array, shores: Shores): void {
@@ -492,6 +537,8 @@ export class Water {
     const clampTile = (x: number, y: number): number =>
       Math.min(h - 1, Math.max(0, y)) * w + Math.min(w - 1, Math.max(0, x));
     const wet = (x: number, y: number): number => this.wetMap[clampTile(x, y)]!;
+    const post = (x: number, y: number): number => this.postsMap[clampTile(x, y)]! & 1;
+    const tree = (x: number, y: number): boolean => (this.postsMap[clampTile(x, y)]! & TREE_ROOTS) !== 0;
 
     // The sea and the scenery only change on village load. Edits to canals still update just nearby chunks.
     const full = shores.key !== this.lastShores;
@@ -535,15 +582,14 @@ export class Water {
       const data = this.fieldData;
       for (let j = cj0; j <= cj1; j++) {
         for (let i = ci0; i <= ci1; i++) {
-          const near = wet(i - 1, j - 1) + wet(i, j - 1) + wet(i - 1, j) + wet(i, j);
           let wide = 0;
           for (let dy = -3; dy < 3; dy++) {
             for (let dx = -3; dx < 3; dx++) wide += wet(i + dx, j + dy);
           }
-          const stands = this.postsMap[clampTile(i - 1, j - 1)]! + this.postsMap[clampTile(i, j - 1)]! + this.postsMap[clampTile(i - 1, j)]! + this.postsMap[clampTile(i, j)]!;
+          const stands = post(i - 1, j - 1) + post(i, j - 1) + post(i - 1, j) + post(i, j);
           const flowing = this.riverMap[clampTile(i - 1, j - 1)]! | this.riverMap[clampTile(i, j - 1)]! | this.riverMap[clampTile(i - 1, j)]! | this.riverMap[clampTile(i, j)]!;
           const o = (j * FIELD_W + i) * 4;
-          let share = near / 4;
+          let share = bankShare(i, j, wet, tree);
           // The sea ends where its shore is drawn: one curve, not the tiles' own edge. Ponds and rivers keep theirs.
           if (this.hasSea && this.shoreAt[j * FIELD_W + i]! < 3) {
             const drawn = Math.min(1, Math.max(0, 0.5 - this.shoreAt[j * FIELD_W + i]! * 0.5));
