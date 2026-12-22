@@ -713,6 +713,18 @@
 .strip .fish.unknown > i { opacity: 0.3; filter: brightness(0) !important; }
 .strip .card.brim .tag { --tag: #ffd9c2; }
 
+/* The season's festival: its bar, what fills it, and the shadow of the one to win next in gold. */
+.strip .fills { display: flex; align-items: center; gap: calc(5 * var(--u)); font-size: calc(14 * var(--u)); }
+.strip .fills .art { width: calc(20 * var(--u)); height: calc(20 * var(--u)); }
+.strip .fills .bar { width: calc(66 * var(--u)); --bar: #e3a11d; }
+.strip .deeds { flex: none; display: grid; grid-template-columns: repeat(3, auto); gap: calc(3 * var(--u)) calc(9 * var(--u)); padding: calc(4 * var(--u)) calc(9 * var(--u)); border-radius: 7px; background: #fff0c4; font-size: calc(14 * var(--u)); }
+.strip .deeds .fact { gap: calc(2 * var(--u)); }
+.strip .deeds .art { width: calc(21 * var(--u)); height: calc(21 * var(--u)); }
+.strip .fish.unknown .tag { justify-content: center; }
+.strip .fish.unknown .tag .art { width: calc(18 * var(--u)); height: calc(18 * var(--u)); }
+.strip .fish.unknown.next > i { opacity: 0.85; filter: brightness(0) invert(72%) sepia(62%) saturate(560%) hue-rotate(358deg) !important; }
+.strip .fish.unknown.next .tag { --tag: #ffd36e; }
+
 /* A line or two of news, one card after the other. */
 .strip .card-note {
   flex: none;
