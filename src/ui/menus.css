@@ -458,7 +458,7 @@
 .strip .flow :is(.mini .pic, .from > .art, .to .art) { display: block; width: calc(38 * var(--u)); height: calc(38 * var(--u)); object-fit: contain; }
 .strip .flow .to .art { width: calc(30 * var(--u)); height: calc(30 * var(--u)); }
 .strip .flow .arrow { width: 0; border: calc(6 * var(--u)) solid #0000; border-left-color: #a9ba78; border-right: 0; }
-.strip .flow b:empty, .strip .flow b:empty + .to { display: none; }
+.strip .flow b:empty { display: none; }
 
 /* Buttons: one green one for the thing to do, paper ones beside it. Moving and clearing
    are quiet: only a picture, over the strip's right end. */
