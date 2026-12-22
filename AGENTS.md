@@ -63,6 +63,8 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   Code that means "a decoration" uses `isDecoration`, never a tab: decorations sit in several.
   `variants.ts` picks which look-alike model (`MODEL_VARIANTS`, `ANIMAL_VARIANTS`, `CITIZEN_BODIES`,
   `CITIZEN_HEADS` in `defs.ts`) each tree, rock, animal and villager is drawn with, from a hash.
+  `BUILDING_ROWS` in `defs.ts` has one row for each building with all its levels: a value is the same at every level, or a
+  list with one for each level (`null` where a level has none). `BUILDINGS` is made from it, a kind for each level (`barn`, `barn_2`, …).
   Buildings improve in place along `upgradeTo` (chains of any length: data in `defs.ts` only); code that
   looks for a kind by name uses `isKind(kind, 'market')` or `townHall(state)` so every tier counts.
   Improving takes time (`improveSeconds`: `IMPROVE_SECONDS` by level, `EraDef.raiseSeconds` for the hall;

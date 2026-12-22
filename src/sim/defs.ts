@@ -285,523 +285,484 @@ export const TREE_WOOD = 2;
 export const ROCK_STONE = 3;
 export const OUTCROP_STONE = 8;
 
-const WOOD_BATCH: ProduceDef = { count: 0, name: 'Logs', emoji: '🪵', seconds: 60, gives: 'wood', amount: 4, xp: 2 };
-const STONE_BATCH: ProduceDef = { count: 0, name: 'Stone', emoji: '🪨', seconds: 90, gives: 'stone', amount: 3, xp: 2 };
+/** A value of a building: the same at every level, or a list with one for each (null where a level has none). */
+type ByLevel<T> = T | readonly (T | null)[];
+type Columns<T> = { [K in keyof T]: ByLevel<T[K]> };
+/** A building with all its levels. `category` is the tab the first level is built from; the others are never in the menu. */
+type BuildingRow = Columns<Omit<BuildingDef, 'kind' | 'upgradeTo' | 'category' | 'produce' | 'helps'>>
+  & { category: Category | null; produce?: Columns<ProduceDef>; helps?: Columns<HelpDef> };
+/** A kind as it is first built; the higher levels are called `<kind>_2` and so on. */
+type FirstKind = Exclude<BuildingKind, `${string}_${2 | 3 | 4 | 5 | 6 | 7}`>;
 
 /**
+ * Every building, one row each. It has as many levels as its list of names.
+ *
  * Costs: coins, and at most one of wood and stone. Whatever opens with a
  * hamlet or a village takes wood, whatever opens with a town or later stone.
  */
-export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
+const BUILDING_ROWS: Record<FirstKind, BuildingRow> = {
   // The town hall is improved once for each settlement era (see ERAS): each
   // tier gives more work, comfort and storage, and is raised only once the
   // village meets the next era's needs.
   townhall: {
-    kind: 'townhall', name: 'Town Hall', emoji: '🏛️', w: 3, h: 3, cost: 0, level: 99,
-    category: null, xp: 0, jobs: 4, beauty: 3, beautyRadius: 7, removable: false, upgradeTo: 'townhall_2',
-    desc: 'The heart of your hamlet. Gives work to 4 villagers.',
-  },
-  townhall_2: {
-    kind: 'townhall_2', name: 'Clock Hall', emoji: '🏛️', w: 3, h: 3, cost: 700, level: 4,
-    category: null, xp: 60, jobs: 6, beauty: 5, beautyRadius: 9, storage: 200, wood: 40, removable: false,
-    upgradeTo: 'townhall_3',
-    desc: 'The town hall with a clock tower over the door: the hall of a village. Work for 6 villagers.',
-  },
-  townhall_3: {
-    kind: 'townhall_3', name: 'Grand Hall', emoji: '🏛️', w: 3, h: 3, cost: 2700, level: 6,
-    category: null, xp: 150, jobs: 8, beauty: 7, beautyRadius: 11, storage: 500, stone: 60, removable: false,
-    upgradeTo: 'townhall_4',
-    desc: 'A copper roof, a balcony and a gilded lantern: the hall of a town. Work for 8 villagers.',
-  },
-  townhall_4: {
-    kind: 'townhall_4', name: 'Guildhall', emoji: '🏛️', w: 3, h: 3, cost: 7700, level: 8,
-    category: null, xp: 250, jobs: 10, beauty: 9, beautyRadius: 13, storage: 1000, removable: false,
-    upgradeTo: 'townhall_5', stone: 250,
-    desc: 'Brick and hill stone, with a weighing room for the merchants: the hall of a market town. Work for 10.',
-  },
-  townhall_5: {
-    kind: 'townhall_5', name: 'City Hall', emoji: '🏛️', w: 3, h: 3, cost: 17700, level: 10,
-    category: null, xp: 400, jobs: 12, beauty: 11, beautyRadius: 15, storage: 2000, removable: false,
-    stone: 800,
-    desc: 'A dome over a colonnade and a bell heard across the map: the hall of a city. Work for 12.',
+    name: ['Town Hall', 'Clock Hall', 'Grand Hall', 'Guildhall', 'City Hall'], emoji: '🏛️', w: 3, h: 3,
+    category: null, level: [99, 4, 6, 8, 10], cost: [0, 700, 2700, 7700, 17700], wood: [null, 40, null, null, null],
+    stone: [null, null, 60, 250, 800], xp: [0, 60, 150, 250, 400],
+    jobs: [4, 6, 8, 10, 12], beauty: [3, 5, 7, 9, 11], beautyRadius: [7, 9, 11, 13, 15], removable: false,
+    storage: [null, 200, 500, 1000, 2000],
+    desc: [
+      'The heart of your hamlet. Gives work to 4 villagers.',
+      'The town hall with a clock tower over the door: the hall of a village. Work for 6 villagers.',
+      'A copper roof, a balcony and a gilded lantern: the hall of a town. Work for 8 villagers.',
+      'Brick and hill stone, with a weighing room for the merchants: the hall of a market town. Work for 10.',
+      'A dome over a colonnade and a bell heard across the map: the hall of a city. Work for 12.',
+    ],
   },
   cottage: {
-    kind: 'cottage', name: 'Cottage', emoji: '🏡', w: 2, h: 2, cost: 120, level: 1,
-    category: 'homes', xp: 10, housing: 4, upgradeTo: 'cottage_2',
-    desc: 'Home for 4 villagers. They move in when the home is a happy one.',
-  },
-  cottage_2: {
-    kind: 'cottage_2', name: 'Timber House', emoji: '🏠', w: 2, h: 2, cost: 240, level: 3,
-    category: null, xp: 20, housing: 6, wood: 10, upgradeTo: 'cottage_3',
-    desc: 'A cottage with a second storey. Home for 6 villagers.',
-  },
-  cottage_3: {
-    kind: 'cottage_3', name: 'Grand House', emoji: '🏘️', w: 2, h: 2, cost: 480, level: 6,
-    category: null, xp: 40, housing: 9, era: 1, wood: 20,
-    desc: 'The finest home in the valley. Home for 9 villagers.',
+    name: ['Cottage', 'Timber House', 'Grand House'], emoji: ['🏡', '🏠', '🏘️'], w: 2, h: 2,
+    category: 'homes', level: [1, 3, 6], era: [null, null, 1], cost: [120, 240, 480], wood: [null, 10, 20],
+    xp: [10, 20, 40],
+    housing: [4, 6, 9],
+    desc: [
+      'Home for 4 villagers. They move in when the home is a happy one.',
+      'A cottage with a second storey. Home for 6 villagers.',
+      'The finest home in the valley. Home for 9 villagers.',
+    ],
   },
   field: {
-    kind: 'field', name: 'Field', emoji: '🟫', w: 2, h: 2, cost: 30, level: 1,
-    category: 'farm', xp: 3, jobs: 1, paint: true,
+    name: 'Field', emoji: '🟫', w: 2, h: 2, category: 'farm', level: 1, cost: 30, xp: 3, jobs: 1, paint: true,
     desc: 'Plant crops here and harvest them for food.',
   },
   barn: {
-    kind: 'barn', name: 'Barn', emoji: '🛖', w: 2, h: 2, cost: 300, level: 3,
-    category: 'storage', xp: 25, jobs: 2, storage: 200, wood: 20, upgradeTo: 'barn_2',
-    desc: 'Room for 200 more food, 200 more wood and 200 more stone. Work for 2 villagers.',
-  },
-  barn_2: {
-    kind: 'barn_2', name: 'Big Barn', emoji: '🛖', w: 2, h: 2, cost: 750, level: 5, wood: 60,
-    category: null, xp: 40, jobs: 3, storage: 500, era: 1, upgradeTo: 'barn_3',
-    desc: 'A raised hay loft: room for 500 more of food, wood and stone. Work for 3 villagers.',
-  },
-  barn_3: {
-    kind: 'barn_3', name: 'Loft Barn', emoji: '🛖', model: 'barn_2', w: 2, h: 2, cost: 1700, level: 6, stone: 100,
-    category: null, xp: 70, jobs: 5, storage: 1000, era: 2, upgradeTo: 'barn_4',
-    desc: 'A second loft keeps everything dry: room for 1,000 more of food, wood and stone.',
-  },
-  barn_4: {
-    kind: 'barn_4', name: 'Granary', emoji: '🛖', model: 'barn_2', w: 2, h: 2, cost: 3500, level: 8, stone: 300,
-    category: null, xp: 110, jobs: 8, storage: 1800, era: 3, upgradeTo: 'barn_5',
-    desc: 'Stone-lined bins and tall racks: room for 1,800 more of food, wood and stone.',
-  },
-  barn_5: {
-    kind: 'barn_5', name: 'City Granary', emoji: '🛖', model: 'barn_2', w: 2, h: 2, cost: 6900, level: 10, stone: 700,
-    category: null, xp: 180, jobs: 12, storage: 3000, era: 4,
-    desc: 'Hoists bring full carts up to the top floor: room for 3,000 more of food, wood and stone.',
+    name: ['Barn', 'Big Barn', 'Loft Barn', 'Granary', 'City Granary'], emoji: '🛖', w: 2, h: 2,
+    model: [null, null, 'barn_2', 'barn_2', 'barn_2'],
+    category: 'storage', level: [3, 5, 6, 8, 10], era: [null, 1, 2, 3, 4], cost: [300, 750, 1700, 3500, 6900],
+    wood: [20, 60, null, null, null], stone: [null, null, 100, 300, 700], xp: [25, 40, 70, 110, 180],
+    jobs: [2, 3, 5, 8, 12], storage: [200, 500, 1000, 1800, 3000],
+    desc: [
+      'Room for 200 more food, 200 more wood and 200 more stone. Work for 2 villagers.',
+      'A raised hay loft: room for 500 more of food, wood and stone. Work for 3 villagers.',
+      'A second loft keeps everything dry: room for 1,000 more of food, wood and stone.',
+      'Stone-lined bins and tall racks: room for 1,800 more of food, wood and stone.',
+      'Hoists bring full carts up to the top floor: room for 3,000 more of food, wood and stone.',
+    ],
   },
   windmill: {
-    kind: 'windmill', name: 'Windmill', emoji: '🌬️', w: 2, h: 2, cost: 500, level: 4,
-    category: 'farm', xp: 40, jobs: 3, wood: 30, helps: { what: 'fields', bonus: 0.25 },
+    name: 'Windmill', emoji: '🌬️', w: 2, h: 2, category: 'farm', level: 4, cost: 500, wood: 30, xp: 40, jobs: 3,
+    helps: { what: 'fields', bonus: 0.25 },
     desc: 'Grinds the grain: every field gives 25% more food. Work for 3 villagers.',
   },
   coop: {
-    kind: 'coop', name: 'Chicken Coop', emoji: '🐔', w: 2, h: 2, cost: 160, level: 2,
-    category: 'animals', xp: 18, jobs: 2,
-    upgradeTo: 'coop_2',
-    produce: { animal: 'chicken', count: 3, name: 'Eggs', emoji: '🥚', seconds: 90, gives: 'food', amount: 24, xp: 4, boost: 'eggs' },
-    desc: 'A few hens who lay eggs: food. Tap the coop when they are ready.',
-  },
-  coop_2: {
-    kind: 'coop_2', name: 'Hen House', emoji: '🐔', w: 2, h: 2, cost: 420, level: 4, wood: 15,
-    category: null, xp: 25, jobs: 3,
-    produce: { animal: 'chicken', count: 5, name: 'Eggs', emoji: '🥚', seconds: 90, gives: 'food', amount: 40, xp: 6, boost: 'eggs' },
-    desc: 'A laying wing for more hens. Bigger batches of eggs.',
+    name: ['Chicken Coop', 'Hen House'], emoji: '🐔', w: 2, h: 2,
+    category: 'animals', level: [2, 4], cost: [160, 420], wood: [null, 15], xp: [18, 25],
+    jobs: [2, 3],
+    produce: { animal: 'chicken', count: [3, 5], name: 'Eggs', emoji: '🥚', seconds: 90, gives: 'food', amount: [24, 40], xp: [4, 6], boost: 'eggs' },
+    desc: [
+      'A few hens who lay eggs: food. Tap the coop when they are ready.',
+      'A laying wing for more hens. Bigger batches of eggs.',
+    ],
   },
   sheep_pen: {
-    kind: 'sheep_pen', name: 'Sheep Pen', emoji: '🐑', w: 3, h: 3, cost: 360, level: 4, wood: 20,
-    category: 'animals', xp: 35, jobs: 3,
+    name: 'Sheep Pen', emoji: '🐑', w: 3, h: 3, category: 'animals', level: 4, cost: 360, wood: 20, xp: 35, jobs: 3,
     produce: { animal: 'sheep', count: 3, name: 'Wool', emoji: '🧶', seconds: 300, gives: 'coins', amount: 90, xp: 12, boost: 'wool' },
     desc: 'Sheep whose wool is sold for coins as it is shorn.',
   },
   cow_pen: {
-    kind: 'cow_pen', name: 'Cow Pen', emoji: '🐄', w: 3, h: 3, cost: 550, level: 6, wood: 30,
-    category: 'animals', xp: 55, jobs: 4,
+    name: 'Cow Pen', emoji: '🐄', w: 3, h: 3, category: 'animals', level: 6, cost: 550, wood: 30, xp: 55, jobs: 4,
     produce: { animal: 'cow', count: 2, name: 'Milk', emoji: '🥛', seconds: 240, gives: 'food', amount: 110, xp: 14, boost: 'milk' },
     desc: 'Cows give milk: plenty of food in one go.',
   },
   well: {
-    kind: 'well', name: 'Well', emoji: '💧', w: 1, h: 1, cost: 80, level: 1,
-    category: 'homes', xp: 8, waterRadius: 6, upgradeTo: 'well_2',
-    desc: 'Fresh water for every home within 6 tiles.',
-  },
-  well_2: {
-    kind: 'well_2', name: 'Well House', emoji: '💧', w: 1, h: 1, cost: 260, level: 4,
-    category: null, xp: 15, waterRadius: 9,
-    desc: 'A stone well-house with a roof. Fresh water for every home within 9 tiles.',
+    name: ['Well', 'Well House'], emoji: '💧', w: 1, h: 1,
+    category: 'homes', level: [1, 4], cost: [80, 260], xp: [8, 15],
+    waterRadius: [6, 9],
+    desc: [
+      'Fresh water for every home within 6 tiles.',
+      'A stone well-house with a roof. Fresh water for every home within 9 tiles.',
+    ],
   },
   road: {
-    kind: 'road', name: 'Path', emoji: '🟨', w: 1, h: 1, cost: 4, level: 1,
-    category: 'paths', xp: 0, paint: true, walkable: true, flat: true, doorstep: 1,
+    name: 'Path', emoji: '🟨', w: 1, h: 1, category: 'paths', level: 1, cost: 4, xp: 0, paint: true, walkable: true,
+    flat: true, doorstep: 1,
     desc: 'Villagers walk faster on paths, and a home with a path to its door is a little cosier.',
   },
   market: {
-    kind: 'market', name: 'Market', emoji: '🛒', w: 2, h: 2, cost: 250, level: 2,
-    category: 'services', xp: 20, jobs: 3, marketRadius: 8,
-    upgradeTo: 'market_2',
-    desc: 'Shopping for homes within 8 tiles. Work for 3 villagers.',
-  },
-  market_2: {
-    kind: 'market_2', name: 'Covered Market', emoji: '🛒', w: 2, h: 2, cost: 850, level: 5, wood: 40,
-    category: null, xp: 40, jobs: 5, marketRadius: 11, era: 1,
-    desc: 'Stalls under one big roof. Shopping for homes within 11 tiles, and work for 5 villagers.',
+    name: ['Market', 'Covered Market'], emoji: '🛒', w: 2, h: 2,
+    category: 'services', level: [2, 5], era: [null, 1], cost: [250, 850], wood: [null, 40], xp: [20, 40],
+    jobs: [3, 5], marketRadius: [8, 11],
+    desc: [
+      'Shopping for homes within 8 tiles. Work for 3 villagers.',
+      'Stalls under one big roof. Shopping for homes within 11 tiles, and work for 5 villagers.',
+    ],
   },
   tavern: {
-    kind: 'tavern', name: 'Tavern', emoji: '🍺', w: 2, h: 2, cost: 600, level: 5, wood: 30,
-    category: 'services', xp: 45, jobs: 3, beauty: 6, beautyRadius: 8,
-    upgradeTo: 'tavern_2',
-    desc: 'A cheerful evening spot. Big comfort boost within 8 tiles.',
-  },
-  tavern_2: {
-    kind: 'tavern_2', name: 'Inn', emoji: '🍺', w: 2, h: 2, cost: 1500, level: 7,
-    category: null, xp: 60, jobs: 4, beauty: 8, beautyRadius: 10, stone: 60, era: 2,
-    desc: 'Rooms upstairs and tables outside. Comfort for homes within 10 tiles.',
+    name: ['Tavern', 'Inn'], emoji: '🍺', w: 2, h: 2,
+    category: 'services', level: [5, 7], era: [null, 2], cost: [600, 1500], wood: [30, null], stone: [null, 60],
+    xp: [45, 60],
+    jobs: [3, 4], beauty: [6, 8], beautyRadius: [8, 10],
+    desc: [
+      'A cheerful evening spot. Big comfort boost within 8 tiles.',
+      'Rooms upstairs and tables outside. Comfort for homes within 10 tiles.',
+    ],
   },
   tree_oak: {
-    kind: 'tree_oak', name: 'Oak Tree', emoji: '🌳', w: 1, h: 1, cost: 15, level: 1,
-    category: 'decor', xp: 1, beauty: 1, beautyRadius: 3, paint: true,
+    name: 'Oak Tree', emoji: '🌳', w: 1, h: 1, category: 'decor', level: 1, cost: 15, xp: 1, beauty: 1, beautyRadius: 3,
+    paint: true,
     desc: 'A little shade makes nearby homes nicer.',
   },
   bush: {
-    kind: 'bush', name: 'Flowering Bush', emoji: '🌸', w: 1, h: 1, cost: 12, level: 1,
-    category: 'decor', xp: 1, beauty: 1, beautyRadius: 2, paint: true,
+    name: 'Flowering Bush', emoji: '🌸', w: 1, h: 1, category: 'decor', level: 1, cost: 12, xp: 1, beauty: 1,
+    beautyRadius: 2, paint: true,
     desc: 'Small and cheap. Brightens the homes right beside it.',
   },
   tree_birch: {
-    kind: 'tree_birch', name: 'Birch Tree', emoji: '🌳', w: 1, h: 1, cost: 15, level: 2,
-    category: 'decor', xp: 1, beauty: 1, beautyRadius: 3, paint: true, pathBeauty: 1,
+    name: 'Birch Tree', emoji: '🌳', w: 1, h: 1, category: 'decor', level: 2, cost: 15, xp: 1, beauty: 1, beautyRadius: 3,
+    paint: true, pathBeauty: 1,
     desc: 'Slim and pale, and twice as pretty beside a path.',
   },
   bench: {
-    kind: 'bench', name: 'Bench', emoji: '🪑', w: 1, h: 1, cost: 30, level: 2,
-    category: 'decor', xp: 2, beauty: 2, beautyRadius: 3,
+    name: 'Bench', emoji: '🪑', w: 1, h: 1, category: 'decor', level: 2, cost: 30, xp: 2, beauty: 2, beautyRadius: 3,
     desc: 'Somewhere to sit. Villagers like to stop here.',
   },
   scarecrow: {
-    kind: 'scarecrow', name: 'Scarecrow', emoji: '🧑‍🌾', w: 1, h: 1, cost: 30, level: 2,
-    category: 'decor', xp: 2, beauty: 2, beautyRadius: 3,
+    name: 'Scarecrow', emoji: '🧑‍🌾', w: 1, h: 1, category: 'decor', level: 2, cost: 30, xp: 2, beauty: 2, beautyRadius: 3,
     desc: 'A friendly face among the fields.',
   },
   hedge: {
-    kind: 'hedge', name: 'Hedge', emoji: '🌿', w: 1, h: 1, cost: 10, level: 3,
-    category: 'decor', xp: 1, beauty: 1, beautyRadius: 2, paint: true,
+    name: 'Hedge', emoji: '🌿', w: 1, h: 1, category: 'decor', level: 3, cost: 10, xp: 1, beauty: 1, beautyRadius: 2,
+    paint: true,
     desc: 'Drag to grow a tidy green wall.',
   },
   haystack: {
-    kind: 'haystack', name: 'Haystack', emoji: '🌾', w: 1, h: 1, cost: 15, level: 3,
-    category: 'animals', xp: 1, beauty: 1, beautyRadius: 3, helps: { what: 'pens', bonus: 0.2, radius: 3 },
+    name: 'Haystack', emoji: '🌾', w: 1, h: 1, category: 'animals', level: 3, cost: 15, xp: 1, beauty: 1, beautyRadius: 3,
+    helps: { what: 'pens', bonus: 0.2, radius: 3 },
     desc: 'Golden bales of fodder: animal pens within 3 tiles give 20% more.',
   },
   lamp: {
-    kind: 'lamp', name: 'Lamp Post', emoji: '💡', w: 1, h: 1, cost: 45, level: 3,
-    category: 'paths', xp: 2, beauty: 2, beautyRadius: 4, light: 2,
+    name: 'Lamp Post', emoji: '💡', w: 1, h: 1, category: 'paths', level: 3, cost: 45, xp: 2, beauty: 2, beautyRadius: 4,
+    light: 2,
     desc: 'A warm light that reaches a little further than flowers do, and cheers homes more after dark.',
   },
   tree_apple: {
-    kind: 'tree_apple', name: 'Apple Tree', emoji: '🍎', w: 1, h: 1, cost: 45, level: 4,
-    category: 'decor', xp: 2, beauty: 3, beautyRadius: 3, paint: true,
+    name: 'Apple Tree', emoji: '🍎', w: 1, h: 1, category: 'decor', level: 4, cost: 45, xp: 2, beauty: 3, beautyRadius: 3,
+    paint: true,
     desc: 'Heavy with red apples.',
   },
   statue: {
-    kind: 'statue', name: 'Statue', emoji: '🗿', w: 1, h: 1, cost: 320, level: 7,
-    category: 'decor', xp: 35, beauty: 7, beautyRadius: 7, era: 4,
+    name: 'Statue', emoji: '🗿', w: 1, h: 1, category: 'decor', level: 7, era: 4, cost: 320, xp: 35, beauty: 7,
+    beautyRadius: 7,
     desc: 'The founders in bronze, raised when the village becomes a city. The biggest comfort boost there is.',
   },
   flowerbed: {
-    kind: 'flowerbed', name: 'Flower Bed', emoji: '🌷', w: 1, h: 1, cost: 30, level: 2,
-    category: 'decor', xp: 2, beauty: 2, beautyRadius: 3, paint: true,
+    name: 'Flower Bed', emoji: '🌷', w: 1, h: 1, category: 'decor', level: 2, cost: 30, xp: 2, beauty: 2, beautyRadius: 3,
+    paint: true,
     desc: 'Bright flowers. Good comfort for the price.',
   },
   tree_pine: {
-    kind: 'tree_pine', name: 'Pine Tree', emoji: '🌲', w: 1, h: 1, cost: 15, level: 3,
-    category: 'decor', xp: 1, beauty: 1, beautyRadius: 3, paint: true, shelter: 2,
+    name: 'Pine Tree', emoji: '🌲', w: 1, h: 1, category: 'decor', level: 3, cost: 15, xp: 1, beauty: 1, beautyRadius: 3,
+    paint: true, shelter: 2,
     desc: 'Evergreen and tidy. Homes sheltered by pines stay cosy when it rains.',
   },
   garden: {
-    kind: 'garden', name: 'Garden', emoji: '🪴', w: 2, h: 2, cost: 200, level: 4,
-    category: 'decor', xp: 18, beauty: 6, beautyRadius: 5,
+    name: 'Garden', emoji: '🪴', w: 2, h: 2, category: 'decor', level: 4, cost: 200, xp: 18, beauty: 6, beautyRadius: 5,
     desc: 'A small park. Strong comfort boost within 5 tiles.',
   },
   fountain: {
-    kind: 'fountain', name: 'Fountain', emoji: '⛲', w: 1, h: 1, cost: 240, level: 5,
-    category: 'decor', xp: 30, beauty: 6, beautyRadius: 6,
+    name: 'Fountain', emoji: '⛲', w: 1, h: 1, category: 'decor', level: 5, cost: 240, xp: 30, beauty: 6, beautyRadius: 6,
     desc: 'The pride of the village square.',
   },
   workshop: {
-    kind: 'workshop', name: 'Workshop', emoji: '🔨', w: 2, h: 2, cost: 360, level: 3, wood: 10, buildSeconds: 60,
-    category: 'crafts', xp: 45, jobs: 4, upgradeTo: 'workshop_2',
-    desc: 'Benches, tools and sawdust. Work for 4 villagers.',
-  },
-  workshop_2: {
-    kind: 'workshop_2', name: 'Joinery', emoji: '🔨', w: 2, h: 2, cost: 900, level: 6, wood: 40,
-    category: null, xp: 60, jobs: 7, era: 1, upgradeTo: 'workshop_3',
-    desc: 'A dormer loft over the benches. Work for 7 villagers.',
-  },
-  workshop_3: {
-    kind: 'workshop_3', name: 'Master Joinery', emoji: '🔨', model: 'workshop_2', w: 2, h: 2, cost: 2200, level: 8, stone: 120,
-    category: null, xp: 100, jobs: 14, era: 3,
-    desc: 'Master carpenters and their apprentices share a new floor of workbenches.',
+    name: ['Workshop', 'Joinery', 'Master Joinery'], emoji: '🔨', w: 2, h: 2, model: [null, null, 'workshop_2'],
+    category: 'crafts', level: [3, 6, 8], era: [null, 1, 3], cost: [360, 900, 2200], wood: [10, 40, null],
+    stone: [null, null, 120], buildSeconds: [60, null, null], xp: [45, 60, 100],
+    jobs: [4, 7, 14],
+    desc: [
+      'Benches, tools and sawdust. Work for 4 villagers.',
+      'A dormer loft over the benches. Work for 7 villagers.',
+      'Master carpenters and their apprentices share a new floor of workbenches.',
+    ],
   },
   bakery: {
-    kind: 'bakery', name: 'Bakery', emoji: '🥖', w: 2, h: 2, cost: 480, level: 4, wood: 20, buildSeconds: 90,
-    category: 'crafts', xp: 50, jobs: 6, helps: { what: 'taxes', bonus: 0.1 }, upgradeTo: 'bakery_2',
-    desc: 'Warm bread for every home, which pays 10% more taxes. Work for 6 villagers.',
-  },
-  bakery_2: {
-    kind: 'bakery_2', name: 'Bakehouse', emoji: '🥖', w: 2, h: 2, cost: 1150, level: 7, stone: 50,
-    category: null, xp: 70, jobs: 9, helps: { what: 'taxes', bonus: 0.15 }, era: 2,
-    desc: 'An upper floor and a second oven: homes pay 15% more taxes. Work for 9 villagers.',
+    name: ['Bakery', 'Bakehouse'], emoji: '🥖', w: 2, h: 2,
+    category: 'crafts', level: [4, 7], era: [null, 2], cost: [480, 1150], wood: [20, null], stone: [null, 50],
+    buildSeconds: [90, null], xp: [50, 70],
+    jobs: [6, 9], helps: { what: 'taxes', bonus: [0.1, 0.15] },
+    desc: [
+      'Warm bread for every home, which pays 10% more taxes. Work for 6 villagers.',
+      'An upper floor and a second oven: homes pay 15% more taxes. Work for 9 villagers.',
+    ],
   },
   school: {
-    kind: 'school', name: 'School', emoji: '🏫', w: 3, h: 3, cost: 900, level: 6, wood: 50,
-    category: 'services', xp: 90, jobs: 6, beauty: 6, beautyRadius: 9, era: 1,
+    name: 'School', emoji: '🏫', w: 3, h: 3, category: 'services', level: 6, era: 1, cost: 900, wood: 50, xp: 90, jobs: 6,
+    beauty: 6, beautyRadius: 9,
     desc: 'Lessons and a bell. Work for 6 villagers, and homes within 9 tiles are proud of it.',
   },
   bandstand: {
-    kind: 'bandstand', name: 'Bandstand', emoji: '🎺', w: 2, h: 2, cost: 550, level: 5,
-    category: 'decor', xp: 80, beauty: 8, beautyRadius: 8, era: 1,
+    name: 'Bandstand', emoji: '🎺', w: 2, h: 2, category: 'decor', level: 5, era: 1, cost: 550, xp: 80, beauty: 8,
+    beautyRadius: 8,
     desc: 'Music on summer evenings. A big comfort boost within 8 tiles.',
   },
   chapel: {
-    kind: 'chapel', name: 'Chapel', emoji: '⛪', w: 2, h: 3, cost: 800, level: 6,
-    category: 'decor', xp: 110, beauty: 9, beautyRadius: 9, era: 1,
+    name: 'Chapel', emoji: '⛪', w: 2, h: 3, category: 'decor', level: 6, era: 1, cost: 800, xp: 110, beauty: 9,
+    beautyRadius: 9,
     desc: 'A quiet place with a bell tower. Comfort for homes within 9 tiles.',
   },
   clock_tower: {
-    kind: 'clock_tower', name: 'Clock Tower', emoji: '🕰️', w: 2, h: 2, cost: 1000, level: 7, stone: 80, buildSeconds: 180,
-    category: 'services', xp: 140, beauty: 10, beautyRadius: 12, era: 2,
+    name: 'Clock Tower', emoji: '🕰️', w: 2, h: 2, category: 'services', level: 7, era: 2, cost: 1000, stone: 80,
+    buildSeconds: 180, xp: 140, beauty: 10, beautyRadius: 12,
     desc: 'Seen from every corner of the valley. Comfort for homes within 12 tiles.',
   },
   fence: {
-    kind: 'fence', name: 'Fence', emoji: '🪵', w: 1, h: 1, cost: 10, level: 2,
-    category: 'paths', xp: 1, beauty: 1, beautyRadius: 2, paint: true,
+    name: 'Fence', emoji: '🪵', w: 1, h: 1, category: 'paths', level: 2, cost: 10, xp: 1, beauty: 1, beautyRadius: 2,
+    paint: true,
     desc: 'Drag to run a wooden fence along a field or a path.',
   },
   stone_wall: {
-    kind: 'stone_wall', name: 'Stone Wall', emoji: '🧱', w: 1, h: 1, cost: 20, level: 4,
-    category: 'paths', xp: 1, beauty: 2, beautyRadius: 2, paint: true,
+    name: 'Stone Wall', emoji: '🧱', w: 1, h: 1, category: 'paths', level: 4, cost: 20, xp: 1, beauty: 2, beautyRadius: 2,
+    paint: true,
     desc: 'Drag to build a low wall of old stones.',
   },
   well_bucket: {
-    kind: 'well_bucket', name: 'Water Bucket', emoji: '🪣', w: 1, h: 1, cost: 10, level: 2,
-    category: 'decor', xp: 1, beauty: 1, beautyRadius: 2,
+    name: 'Water Bucket', emoji: '🪣', w: 1, h: 1, category: 'decor', level: 2, cost: 10, xp: 1, beauty: 1, beautyRadius: 2,
     desc: 'A full bucket left by the path.',
   },
   cart: {
-    kind: 'cart', name: 'Hand Cart', emoji: '🛞', w: 1, h: 1, cost: 30, level: 3,
-    category: 'decor', xp: 2, beauty: 2, beautyRadius: 3,
+    name: 'Hand Cart', emoji: '🛞', w: 1, h: 1, category: 'decor', level: 3, cost: 30, xp: 2, beauty: 2, beautyRadius: 3,
     desc: 'A little wooden cart, waiting for the next load.',
   },
   pumpkin_patch_decor: {
-    kind: 'pumpkin_patch_decor', name: 'Pumpkin Pile', emoji: '🎃', w: 1, h: 1, cost: 25, level: 5,
-    category: 'decor', xp: 2, beauty: 2, beautyRadius: 3,
+    name: 'Pumpkin Pile', emoji: '🎃', w: 1, h: 1, category: 'decor', level: 5, cost: 25, xp: 2, beauty: 2, beautyRadius: 3,
     desc: 'Pumpkins piled on a crate. Cheerful in autumn and all year.',
   },
   barrel_stack: {
-    kind: 'barrel_stack', name: 'Barrels', emoji: '🛢️', w: 1, h: 1, cost: 20, level: 2,
-    category: 'storage', xp: 1, beauty: 1, beautyRadius: 2, storage: 25,
+    name: 'Barrels', emoji: '🛢️', w: 1, h: 1, category: 'storage', level: 2, cost: 20, xp: 1, beauty: 1, beautyRadius: 2,
+    storage: 25,
     desc: 'A few barrels stacked by a door: room for 25 more of food, wood and stone.',
   },
   crate_stack: {
-    kind: 'crate_stack', name: 'Crates', emoji: '📦', w: 1, h: 1, cost: 20, level: 2,
-    category: 'storage', xp: 1, beauty: 1, beautyRadius: 2, storage: 25,
+    name: 'Crates', emoji: '📦', w: 1, h: 1, category: 'storage', level: 2, cost: 20, xp: 1, beauty: 1, beautyRadius: 2,
+    storage: 25,
     desc: 'Wooden crates, packed and waiting: room for 25 more of food, wood and stone.',
   },
   lantern_post: {
-    kind: 'lantern_post', name: 'Lantern Post', emoji: '🏮', w: 1, h: 1, cost: 35, level: 3,
-    category: 'paths', xp: 2, beauty: 2, beautyRadius: 3, light: 3,
+    name: 'Lantern Post', emoji: '🏮', w: 1, h: 1, category: 'paths', level: 3, cost: 35, xp: 2, beauty: 2, beautyRadius: 3,
+    light: 3,
     desc: 'A lantern on a short post to light the way home: much cosier after dark.',
   },
   flower_arch: {
-    kind: 'flower_arch', name: 'Flower Arch', emoji: '💐', w: 1, h: 1, cost: 60, level: 4,
-    category: 'paths', xp: 3, beauty: 3, beautyRadius: 3, walkable: true, doorstep: 2,
+    name: 'Flower Arch', emoji: '💐', w: 1, h: 1, category: 'paths', level: 4, cost: 60, xp: 3, beauty: 3, beautyRadius: 3,
+    walkable: true, doorstep: 2,
     desc: 'An arch of climbing roses to walk through. Over the way to a door, it makes that home cosier still.',
   },
   bridge: {
-    kind: 'bridge', name: 'Footbridge', emoji: '🌉', w: 1, h: 3, cost: 120, level: 4,
-    category: 'water', xp: 10, beauty: 2, beautyRadius: 3, walkable: true, onWater: 'bridge', fishing: true,
+    name: 'Footbridge', emoji: '🌉', w: 1, h: 3, category: 'water', level: 4, cost: 120, xp: 10, beauty: 2, beautyRadius: 3,
+    walkable: true, onWater: 'bridge', fishing: true,
     desc: 'An arched bridge across the pond. Each end must reach the shore or a jetty.',
   },
   jetty: {
-    kind: 'jetty', name: 'Jetty', emoji: '🛶', w: 1, h: 3, cost: 60, level: 3,
-    category: 'water', xp: 5, beauty: 2, beautyRadius: 3, walkable: true, onWater: 'jetty', fishing: true,
-    leisure: 'swim', leisureRadius: 8,
+    name: 'Jetty', emoji: '🛶', w: 1, h: 3, category: 'water', level: 3, cost: 60, xp: 5, beauty: 2, beautyRadius: 3,
+    walkable: true, onWater: 'jetty', fishing: true, leisure: 'swim', leisureRadius: 8,
     desc: 'Planks out over the water: fish from the end, and villagers nearby swim off it on warm clear days.',
   },
   // Garden pieces and festival decorations (art round nine). Each has its own
   // place among the others: none gives as much comfort for its price, as far
   // and as densely as an older one, so none makes another pointless.
   picnic_blanket: {
-    kind: 'picnic_blanket', name: 'Picnic Blanket', emoji: '🧺', w: 1, h: 1, cost: 25, level: 2,
-    category: 'decor', xp: 2, beauty: 2, beautyRadius: 2,
+    name: 'Picnic Blanket', emoji: '🧺', w: 1, h: 1, category: 'decor', level: 2, cost: 25, xp: 2, beauty: 2,
+    beautyRadius: 2,
     desc: 'A checked blanket and a basket on the grass.',
   },
   rose_bush: {
-    kind: 'rose_bush', name: 'Rose Bush', emoji: '🌹', w: 1, h: 1, cost: 28, level: 4,
-    category: 'decor', xp: 2, beauty: 2, beautyRadius: 3, paint: true,
+    name: 'Rose Bush', emoji: '🌹', w: 1, h: 1, category: 'decor', level: 4, cost: 28, xp: 2, beauty: 2, beautyRadius: 3,
+    paint: true,
     desc: 'A round bush full of roses. Drag to plant a row.',
   },
   bird_bath: {
-    kind: 'bird_bath', name: 'Bird Bath', emoji: '🐦', w: 1, h: 1, cost: 40, level: 4,
-    category: 'decor', xp: 3, beauty: 2, beautyRadius: 4,
+    name: 'Bird Bath', emoji: '🐦', w: 1, h: 1, category: 'decor', level: 4, cost: 40, xp: 3, beauty: 2, beautyRadius: 4,
     desc: 'A stone basin where the sparrows splash.',
   },
   bunting: {
-    kind: 'bunting', name: 'Bunting', emoji: '🎏', w: 1, h: 1, cost: 12, level: 4,
-    category: 'decor', xp: 1, beauty: 1, beautyRadius: 3, paint: true,
+    name: 'Bunting', emoji: '🎏', w: 1, h: 1, category: 'decor', level: 4, cost: 12, xp: 1, beauty: 1, beautyRadius: 3,
+    paint: true,
     desc: 'Drag to string flags from post to post. The rows join at the corners.',
   },
   topiary: {
-    kind: 'topiary', name: 'Topiary', emoji: '🌲', w: 1, h: 1, cost: 60, level: 5,
-    category: 'decor', xp: 4, beauty: 3, beautyRadius: 4,
+    name: 'Topiary', emoji: '🌲', w: 1, h: 1, category: 'decor', level: 5, cost: 60, xp: 4, beauty: 3, beautyRadius: 4,
     desc: 'A yew clipped into neat round tiers.',
   },
   sundial: {
-    kind: 'sundial', name: 'Sundial', emoji: '🕛', w: 1, h: 1, cost: 70, level: 5,
-    category: 'decor', xp: 5, beauty: 3, beautyRadius: 5,
+    name: 'Sundial', emoji: '🕛', w: 1, h: 1, category: 'decor', level: 5, cost: 70, xp: 5, beauty: 3, beautyRadius: 5,
     desc: 'Tells the time when the sun is out. Comfort reaches 5 tiles.',
   },
   lantern_string: {
-    kind: 'lantern_string', name: 'Lantern String', emoji: '🏮', w: 1, h: 1, cost: 30, level: 5,
-    category: 'paths', xp: 2, beauty: 2, beautyRadius: 4, paint: true, light: 1,
+    name: 'Lantern String', emoji: '🏮', w: 1, h: 1, category: 'paths', level: 5, cost: 30, xp: 2, beauty: 2,
+    beautyRadius: 4, paint: true, light: 1,
     desc: 'Drag to hang paper lanterns from post to post. They glow after dark.',
   },
   pie_stall: {
-    kind: 'pie_stall', name: 'Pie Stall', emoji: '🥧', w: 1, h: 1, cost: 90, level: 5,
-    category: 'decor', xp: 6, beauty: 4, beautyRadius: 4,
+    name: 'Pie Stall', emoji: '🥧', w: 1, h: 1, category: 'decor', level: 5, cost: 90, xp: 6, beauty: 4, beautyRadius: 4,
     desc: 'Warm pies under a striped awning.',
   },
   maypole: {
-    kind: 'maypole', name: 'Maypole', emoji: '🎀', w: 1, h: 1, cost: 150, level: 6,
-    category: 'decor', xp: 15, beauty: 5, beautyRadius: 6,
+    name: 'Maypole', emoji: '🎀', w: 1, h: 1, category: 'decor', level: 6, cost: 150, xp: 15, beauty: 5, beautyRadius: 6,
     desc: 'Ribbons to dance around. Comfort for homes within 6 tiles.',
   },
   festival_tent: {
-    kind: 'festival_tent', name: 'Festival Tent', emoji: '🎪', w: 2, h: 2, cost: 400, level: 6,
-    category: 'decor', xp: 45, beauty: 7, beautyRadius: 7, era: 3,
+    name: 'Festival Tent', emoji: '🎪', w: 2, h: 2, category: 'decor', level: 6, era: 3, cost: 400, xp: 45, beauty: 7,
+    beautyRadius: 7,
     desc: 'A striped tent for the summer fair. Comfort for homes within 7 tiles.',
   },
   rock: {
-    kind: 'rock', name: 'Rocks', emoji: '🪨', w: 1, h: 1, cost: 10, level: 99,
-    category: null, xp: 0,
+    name: 'Rocks', emoji: '🪨', w: 1, h: 1, category: null, level: 99, cost: 10, xp: 0,
     desc: 'Old boulders. Clear them to make room.',
   },
   // The outer regions. Each workplace makes a batch, collected like a pen's;
   // each is built only in its region (see `region`, `beside`).
   berry_bush: {
-    kind: 'berry_bush', name: 'Berry Bush', emoji: '🫐', w: 1, h: 1, cost: 40, level: 3,
-    category: 'wilds', xp: 2, region: 'forest', paint: true,
+    name: 'Berry Bush', emoji: '🫐', w: 1, h: 1, category: 'wilds', level: 3, cost: 40, xp: 2, region: 'forest',
+    paint: true,
     produce: { count: 0, name: 'Berries', emoji: '🫐', seconds: 150, gives: 'food', amount: 18, xp: 2, boost: 'berries' },
     desc: 'Brambles heavy with berries: food for the picking. They grow wild in the forest too: buy the land and pick them.',
   },
   forager_hut: {
-    kind: 'forager_hut', name: "Forager's Hut", emoji: '🍄', w: 2, h: 2, cost: 260, level: 3, wood: 15,
-    category: 'wilds', xp: 25, jobs: 2, region: 'forest',
+    name: "Forager's Hut", emoji: '🍄', w: 2, h: 2, category: 'wilds', level: 3, cost: 260, wood: 15, xp: 25, jobs: 2,
+    region: 'forest',
     produce: { count: 0, name: 'Mushrooms', emoji: '🍄', seconds: 180, gives: 'food', amount: 50, xp: 6, boost: 'mushrooms' },
     desc: 'Foragers bring mushrooms out of the forest: food without a field. Work for 2.',
   },
   beehive: {
-    kind: 'beehive', name: 'Beehive', emoji: '🍯', w: 1, h: 1, cost: 150, level: 5,
-    category: 'animals', xp: 10, era: 1, helps: { what: 'fields', bonus: 0.25, radius: 4 },
+    name: 'Beehive', emoji: '🍯', w: 1, h: 1, category: 'animals', level: 5, era: 1, cost: 150, xp: 10,
+    helps: { what: 'fields', bonus: 0.25, radius: 4 },
     desc: 'Bees for the blossom: fields within 4 tiles give 25% more food. One hive is enough for a field.',
   },
   fishing_dock: {
-    kind: 'fishing_dock', name: 'Fishing Dock', emoji: '🐟', w: 2, h: 2, cost: 420, level: 4, wood: 25,
-    category: 'water', xp: 35, jobs: 3, region: 'river', harbour: true, beside: 'water', fishing: true,
+    name: 'Fishing Dock', emoji: '🐟', w: 2, h: 2, category: 'water', level: 4, cost: 420, wood: 25, xp: 35, jobs: 3,
+    region: 'river', harbour: true, beside: 'water', fishing: true,
     produce: { count: 0, name: 'Fish', emoji: '🐟', seconds: 240, gives: 'food', amount: 80, xp: 10, boost: 'fish' },
     desc: 'Nets and a landing stage on the river bank: plenty of food, and new kinds for the fish book. Work for 3.',
   },
   quarry: {
-    kind: 'quarry', name: 'Quarry', emoji: '⛏️', w: 2, h: 2, cost: 650, level: 5,
-    category: 'wilds', xp: 50, jobs: 4, region: 'hills',
+    name: 'Quarry', emoji: '⛏️', w: 2, h: 2, category: 'wilds', level: 5, cost: 650, xp: 50, jobs: 4, region: 'hills',
     produce: { count: 0, name: 'Stone', emoji: '🪨', seconds: 120, gives: 'stone', amount: 6, xp: 10 },
     desc: 'Cut stone from the hills, faster than the yard in the valley can. Work for 4.',
   },
   mine: {
-    kind: 'mine', name: 'Mine', emoji: '💎', w: 2, h: 2, cost: 2200, level: 8,
-    category: 'wilds', xp: 120, jobs: 6, region: 'hills', stone: 80, era: 3,
+    name: 'Mine', emoji: '💎', w: 2, h: 2, category: 'wilds', level: 8, era: 3, cost: 2200, stone: 80, xp: 120, jobs: 6,
+    region: 'hills',
     produce: { count: 0, name: 'Gems', emoji: '💎', seconds: 600, gives: 'coins', amount: 150, xp: 30 },
     desc: 'A shaft deep into the hills. Its gems are sold for coins as they come up. Work for 6.',
   },
   caravan_stop: {
-    kind: 'caravan_stop', name: 'Caravan Stop', emoji: '🐫', w: 2, h: 2, cost: 900, level: 6,
-    category: 'services', xp: 80, jobs: 3, region: 'road', beside: 'road', stone: 60,
+    name: 'Caravan Stop', emoji: '🐫', w: 2, h: 2, category: 'services', level: 6, cost: 900, stone: 60, xp: 80, jobs: 3,
+    region: 'road', beside: 'road',
     desc: 'A yard by the western road. Caravans from the next town stop here, each with one big order. Work for 3.',
   },
   // Life on the water. The ponds' trades open with the village (as the river
   // does); the boathouse and the water mill, bigger works, with the town.
   fish_pond: {
-    kind: 'fish_pond', name: 'Fish Pond', emoji: '🎏', w: 2, h: 2, cost: 280, level: 4,
-    category: 'animals', xp: 25, jobs: 1, era: 1,
+    name: 'Fish Pond', emoji: '🎏', w: 2, h: 2, category: 'animals', level: 4, era: 1, cost: 280, xp: 25, jobs: 1,
     produce: { count: 0, name: 'Fish', emoji: '🐟', seconds: 300, gives: 'food', amount: 50, xp: 6, boost: 'fish' },
     desc: 'A dug pond stocked with carp. Net a few for the table whenever they have grown.',
   },
   duck_house: {
-    kind: 'duck_house', name: 'Duck House', emoji: '🦆', w: 1, h: 1, cost: 140, level: 3,
-    category: 'animals', xp: 14, beside: 'water', era: 1,
+    name: 'Duck House', emoji: '🦆', w: 1, h: 1, category: 'animals', level: 3, era: 1, cost: 140, xp: 14, beside: 'water',
     produce: { count: 0, name: 'Duck eggs', emoji: '🥚', seconds: 150, gives: 'food', amount: 28, xp: 4, boost: 'duck_eggs' },
     desc: 'A little house on the bank for the ducks. They leave big eggs in the straw: food, and more of it in the rain.',
   },
   basket_weaver: {
-    kind: 'basket_weaver', name: "Weaver's Hut", emoji: '🧺', w: 2, h: 2, cost: 320, level: 4,
-    category: 'crafts', xp: 30, jobs: 2, beside: 'water', era: 1,
+    name: "Weaver's Hut", emoji: '🧺', w: 2, h: 2, category: 'crafts', level: 4, era: 1, cost: 320, xp: 30, jobs: 2,
+    beside: 'water',
     produce: { count: 0, name: 'Baskets', emoji: '🧺', seconds: 270, gives: 'coins', amount: 36, xp: 7 },
     desc: 'Reeds from the shallows, woven into baskets that are sold for coins. Must stand by water. Work for 2.',
   },
   boathouse: {
-    kind: 'boathouse', name: 'Boathouse', emoji: '🚣', w: 2, h: 2, cost: 450, level: 5,
-    category: 'water', xp: 40, jobs: 2, beauty: 6, beautyRadius: 7, beside: 'water', fishing: true,
-    leisure: 'boat', leisureRadius: 10, era: 2,
+    name: 'Boathouse', emoji: '🚣', w: 2, h: 2, category: 'water', level: 5, era: 2, cost: 450, xp: 40, jobs: 2, beauty: 6,
+    beautyRadius: 7, beside: 'water', fishing: true, leisure: 'boat', leisureRadius: 10,
     desc: 'Rowing boats for fair days: homes within 10 tiles are happier when the boats are out. Fish from its slip. Must stand by water.',
   },
   water_mill: {
-    kind: 'water_mill', name: 'Water Mill', emoji: '🎡', w: 2, h: 2, cost: 700, level: 5,
-    category: 'crafts', xp: 60, jobs: 3, region: 'river', beside: 'water', era: 2, stone: 50, helps: { what: 'stone', bonus: 0.5 },
+    name: 'Water Mill', emoji: '🎡', w: 2, h: 2, category: 'crafts', level: 5, era: 2, cost: 700, stone: 50, xp: 60,
+    jobs: 3, region: 'river', beside: 'water', helps: { what: 'stone', bonus: 0.5 },
     desc: 'The river drives its great saws and hammers: stone yards and quarries give 50% more stone. Work for 3.',
   },
   canal: {
-    kind: 'canal', name: 'Canal', emoji: '⛏️', w: 1, h: 1, cost: 25, level: 3, era: 1,
-    category: 'water', xp: 2, paint: true, flat: true,
+    name: 'Canal', emoji: '⛏️', w: 1, h: 1, category: 'water', level: 3, era: 1, cost: 25, xp: 2, paint: true, flat: true,
     desc: 'Mark a route from water for villagers to dig. Fields within 2 tiles grow 35% faster.',
   },
   woodcutter_lodge: {
-    kind: 'woodcutter_lodge', name: "Woodcutter's Lodge", emoji: '🪓', w: 2, h: 2, cost: 90, level: 3,
-    category: 'crafts', xp: 8, jobs: 2,
-    produce: WOOD_BATCH, upgradeTo: 'woodcutter_lodge_2',
-    desc: 'Cuts logs from its own woodlot. You can also clear wild trees for wood. They grow back on open ground.',
-  },
-  woodcutter_lodge_2: {
-    kind: 'woodcutter_lodge_2', name: 'Timber Lodge', emoji: '🪓', model: 'woodcutter_lodge', w: 2, h: 2, cost: 390, level: 4, wood: 20,
-    category: null, xp: 25, jobs: 4, era: 1, produce: { ...WOOD_BATCH, amount: 8 }, upgradeTo: 'woodcutter_lodge_3',
-    desc: 'A second crew brings in twice as many logs.',
-  },
-  woodcutter_lodge_3: {
-    kind: 'woodcutter_lodge_3', name: 'Timber Guild', emoji: '🪓', model: 'woodcutter_lodge', w: 2, h: 2, cost: 1290, level: 8, stone: 100,
-    category: null, xp: 65, jobs: 8, era: 3, produce: { ...WOOD_BATCH, amount: 16 },
-    desc: 'Foresters and teamsters bring logs straight to the lodge.',
+    name: ["Woodcutter's Lodge", 'Timber Lodge', 'Timber Guild'], emoji: '🪓', w: 2, h: 2,
+    model: [null, 'woodcutter_lodge', 'woodcutter_lodge'],
+    category: 'crafts', level: [3, 4, 8], era: [null, 1, 3], cost: [90, 390, 1290], wood: [null, 20, null],
+    stone: [null, null, 100], xp: [8, 25, 65],
+    jobs: [2, 4, 8],
+    produce: { count: 0, name: 'Logs', emoji: '🪵', seconds: 60, gives: 'wood', amount: [4, 8, 16], xp: 2 },
+    desc: [
+      'Cuts logs from its own woodlot. You can also clear wild trees for wood. They grow back on open ground.',
+      'A second crew brings in twice as many logs.',
+      'Foresters and teamsters bring logs straight to the lodge.',
+    ],
   },
   stonecutter_yard: {
-    kind: 'stonecutter_yard', name: 'Stone Yard', emoji: '⛏️', w: 2, h: 2, cost: 100, level: 3,
-    category: 'crafts', xp: 8, jobs: 2, era: 1,
-    produce: STONE_BATCH, upgradeTo: 'stonecutter_yard_2',
-    desc: 'Cuts building stone here in the valley, for the halls and works of a town. Clearing wild rocks gives stone too.',
-  },
-  stonecutter_yard_2: {
-    kind: 'stonecutter_yard_2', name: 'Masonry Yard', emoji: '⛏️', model: 'stonecutter_yard', w: 2, h: 2, cost: 400, level: 4, wood: 30,
-    category: null, xp: 25, jobs: 4, era: 1, produce: { ...STONE_BATCH, amount: 6 }, upgradeTo: 'stonecutter_yard_3',
-    desc: 'Another cutting bench doubles the supply of building stone.',
-  },
-  stonecutter_yard_3: {
-    kind: 'stonecutter_yard_3', name: 'Masons’ Guild', emoji: '⛏️', model: 'stonecutter_yard', w: 2, h: 2, cost: 1300, level: 8, stone: 100,
-    category: null, xp: 65, jobs: 8, era: 3, produce: { ...STONE_BATCH, amount: 12 },
-    desc: 'Master masons cut and dress stone for the whole settlement.',
+    name: ['Stone Yard', 'Masonry Yard', 'Masons’ Guild'], emoji: '⛏️', w: 2, h: 2,
+    model: [null, 'stonecutter_yard', 'stonecutter_yard'],
+    category: 'crafts', level: [3, 4, 8], era: [1, 1, 3], cost: [100, 400, 1300], wood: [null, 30, null],
+    stone: [null, null, 100], xp: [8, 25, 65],
+    jobs: [2, 4, 8],
+    produce: { count: 0, name: 'Stone', emoji: '🪨', seconds: 90, gives: 'stone', amount: [3, 6, 12], xp: 2 },
+    desc: [
+      'Cuts building stone here in the valley, for the halls and works of a town. Clearing wild rocks gives stone too.',
+      'Another cutting bench doubles the supply of building stone.',
+      'Master masons cut and dress stone for the whole settlement.',
+    ],
   },
   sawmill: {
-    kind: 'sawmill', name: 'Sawmill', emoji: '🪚', w: 2, h: 2, cost: 250, level: 3, wood: 10, buildSeconds: 45,
-    category: 'crafts', xp: 25, jobs: 3,
-    helps: { what: 'wood', bonus: 0.5 }, upgradeTo: 'sawmill_2',
-    desc: 'Wastes less of every log: woodcutters bring in 50% more wood. Work for 3.',
-  },
-  sawmill_2: {
-    kind: 'sawmill_2', name: 'Twin Sawmill', emoji: '🪚', model: 'sawmill', w: 2, h: 2, cost: 750, level: 5, wood: 40,
-    category: null, xp: 40, jobs: 5, era: 1, helps: { what: 'wood', bonus: 0.75 }, upgradeTo: 'sawmill_3',
-    desc: 'A finer blade: woodcutters bring in 75% more wood.',
-  },
-  sawmill_3: {
-    kind: 'sawmill_3', name: 'Precision Sawmill', emoji: '🪚', model: 'sawmill', w: 2, h: 2, cost: 1950, level: 8, stone: 120,
-    category: null, xp: 80, jobs: 9, era: 3, helps: { what: 'wood', bonus: 1 },
-    desc: 'Precision guides waste nothing: woodcutters bring in twice the wood.',
+    name: ['Sawmill', 'Twin Sawmill', 'Precision Sawmill'], emoji: '🪚', w: 2, h: 2, model: [null, 'sawmill', 'sawmill'],
+    category: 'crafts', level: [3, 5, 8], era: [null, 1, 3], cost: [250, 750, 1950], wood: [10, 40, null],
+    stone: [null, null, 120], buildSeconds: [45, null, null], xp: [25, 40, 80],
+    jobs: [3, 5, 9], helps: { what: 'wood', bonus: [0.5, 0.75, 1] },
+    desc: [
+      'Wastes less of every log: woodcutters bring in 50% more wood. Work for 3.',
+      'A finer blade: woodcutters bring in 75% more wood.',
+      'Precision guides waste nothing: woodcutters bring in twice the wood.',
+    ],
   },
   construction_site: {
-    kind: 'construction_site', name: 'Construction Site', emoji: '🚧', w: 2, h: 2, cost: 0, level: 99,
-    category: null, xp: 0, desc: 'The builders are at work.',
+    name: 'Construction Site', emoji: '🚧', w: 2, h: 2, category: null, level: 99, cost: 0, xp: 0,
+    desc: 'The builders are at work.',
   },
   outcrop: {
-    kind: 'outcrop', name: 'Outcrop', emoji: '⛰️', w: 2, h: 2, cost: 10, level: 99,
-    category: null, xp: 0,
+    name: 'Outcrop', emoji: '⛰️', w: 2, h: 2, category: null, level: 99, cost: 10, xp: 0,
     desc: 'A crag of old hill stone. Clear it to make room.',
   },
 };
+
+/** What a row says about one level (0 is the first). */
+function atLevel<T extends object>(row: Columns<T>, level: number): T {
+  const out: Record<string, unknown> = {};
+  for (const [key, all] of Object.entries(row) as [string, unknown][]) {
+    const value = Array.isArray(all) ? all[level] : all;
+    if (value !== null && value !== undefined) out[key] = value;
+  }
+  return out as T;
+}
+
+/** Every kind of building: each level of a row is a kind of its own, and improves into the next. */
+export const BUILDINGS = ((): Record<BuildingKind, BuildingDef> => {
+  const out = {} as Record<BuildingKind, BuildingDef>;
+  for (const [first, row] of Object.entries(BUILDING_ROWS) as [FirstKind, BuildingRow][]) {
+    const { category, produce, helps, ...rest } = row;
+    const levels = Array.isArray(row.name) ? row.name.length : 1;
+    const kindAt = (level: number): BuildingKind => (level ? `${first}_${level + 1}` : first) as BuildingKind;
+    for (let level = 0; level < levels; level++) {
+      const def: BuildingDef = { ...atLevel(rest, level), kind: kindAt(level), category: level ? null : category };
+      if (produce) def.produce = atLevel(produce, level);
+      if (helps) def.helps = atLevel(helps, level);
+      if (level + 1 < levels) def.upgradeTo = kindAt(level + 1);
+      out[def.kind] = def;
+    }
+  }
+  return out;
+})();
 
 /**
  * The kind each building was first built as: an improved building names the
