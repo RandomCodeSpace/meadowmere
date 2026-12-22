@@ -24,6 +24,12 @@ test('an Electric City chooses a place for the Tower of Light, fills it from its
   }, { key: SAVE_KEY, save: serialize(s, Date.now()) });
   await openGame(page);
 
+  // It waits for its place: Pretty opens on its card, the first of the row.
+  await page.locator('#toolbar [data-tool="build"]').tap();
+  await page.locator('#tabs [data-group="pretty"]').tap();
+  await expect(page.locator('#cards .active')).toHaveAttribute('data-kind', 'tower_of_light');
+  await expect(page.locator('#cards .active')).toBeInViewport();
+  await page.locator('#palette .close').tap();
   const card = await pickBuilding(page, 'tower_of_light');
   await expect(card).toHaveAttribute('aria-label', 'Tower of Light, yours to put up');
   await tapMap(page, await showAt(page, { x: at!.x + 1.5, y: at!.y + 1.5 }, 14));
@@ -61,6 +67,13 @@ test('an Electric City chooses a place for the Tower of Light, fills it from its
     return [r.works.drawn('tower_of_light'), r.buildingModel(id) ?? null];
   }, place);
   await expect.poll(drawn, { timeout: 30_000 }).toEqual([1, null]);
+
+  // It stands: Pretty opens on something else that can be built.
+  await panel.locator('.close').tap();
+  await page.locator('#toolbar [data-tool="build"]').tap();
+  await expect(page.locator('#cards .active')).toHaveCount(1);
+  await expect(page.locator('#cards [data-kind="tower_of_light"]')).toHaveCount(0);
+  await page.locator('#palette .close').tap();
 
   await page.evaluate(() => (window as GameWindow).meadowmere!.save());
   await page.reload();

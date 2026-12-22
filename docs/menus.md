@@ -63,8 +63,9 @@ picture. In the row are the steps as pictures of the place itself with the prese
 Great Work how it stands and what it will be, with "4/8" beside its name. Then one crate for each thing the next step takes,
 with how much of it is there. **A crate is green while the stores can spare a load; a tap brings it.** A bar and the time
 that is left stand beside them: the work goes on as far as the goods reach. What is not open yet says the one thing it waits
-for. A Great Work that takes land first says "Choose a place": its card is then the first in Build, under Pretty, and costs nothing.
-Each place that goods can be brought to has one small sign beside it, and on the map; none while there is nothing to bring.
+for. A Great Work that takes land first says "Choose a place": its card is then the first in Build, under Pretty,
+which opens on it, and costs nothing.
+One small sign stands beside a place that goods can be brought to, one for all such places, and each has its pin on the map; none while there is nothing to bring.
 
 ## The map is the world
 

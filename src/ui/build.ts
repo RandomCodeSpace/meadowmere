@@ -11,7 +11,7 @@ import {
 import { regionEra } from '../sim/eras';
 import { isGreatWork } from '../sim/greatworks';
 import { cropTag } from '../sim/seasons';
-import { atBuildLimit, buildLimit, buildingCount, defNow, upgradeError, xpForLevel, type Building, type GameState } from '../sim/state';
+import { atBuildLimit, buildLimit, buildingCount, canPutUp, defNow, upgradeError, xpForLevel, type Building, type GameState } from '../sim/state';
 import { seasonAt } from '../sim/weather';
 import { withA } from '../sim/words';
 import { $, escapeHtml, forget, formatTime, number, setAttr, setHtml, toggle } from './dom';
@@ -171,11 +171,14 @@ export class BuildStrip {
     this.rowKey = '';
   }
 
-  /** The card a group opens on: the one last picked there, else its first open card, else its first. */
+  /** The card a group opens on: the one last picked there, else a Great Work that waits for its place, else its first open card, else its first. */
   private kindFor(group: GroupId): BuildingKind {
     const last = this.lastKind[group];
     const state = this.state;
-    if (last && state && !atBuildLimit(state, last)) return last;
+    // What is put up only once has no card any more when it stands.
+    if (last && state && !atBuildLimit(state, last) && (!BUILDINGS[last].gift || canPutUp(state, last))) return last;
+    const work = state && group === 'pretty' && toPutUp(state).find(isGreatWork);
+    if (work) return work;
     const kinds = BUILD_GROUPS.find((g) => g.id === group)!.kinds;
     return (state && kinds.find((kind) => kindOpen(state, kind) && !atBuildLimit(state, kind))) || last || kinds[0]!;
   }

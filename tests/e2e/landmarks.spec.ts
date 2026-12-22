@@ -23,7 +23,7 @@ type Game = {
     landmarks: { shown: { site: Site; step: number; mesh: { visible: boolean } | null }[]; far: { visible: boolean } | null };
     models: { hasLandmarks: boolean };
     icons: Map<string, { count: number }>;
-    signsUp: { kind: string; x: number; y: number; z: number }[];
+    takers: { kind: string; x: number; y: number; z: number }[];
     scene: Object3D;
     camera: Object3D;
   };
@@ -62,11 +62,11 @@ test('a new village sees its ruins, and a tap on one opens its strip and takes g
   await openGame(page);
   await expect.poll(() => loaded(page), { timeout: 30_000 }).toBe(true);
   // One sign, beside the landmark that goods can be brought to: none over the village, and on the map its pin stands for it.
-  const up = await page.evaluate(() => ((window as GameWindow).meadowmere as unknown as Game).renderer.signsUp);
+  const up = await page.evaluate(() => ((window as GameWindow).meadowmere as unknown as Game).renderer.takers);
   expect(up.map((s) => s.kind)).toEqual(['hollow_tree']);
   const [sign] = up;
   expect(await signs(page)).toBe(0);
-  expect(await signs(page, sign!)).toBe(1);
+  await expect.poll(() => signs(page, sign!)).toBe(1);
   const beside = await page.evaluate(({ x, y, z }) => ((window as GameWindow).meadowmere as unknown as Game).pagePoint(x, z, y), sign!);
   await page.mouse.click(beside.x, beside.y);
   await expect(page.locator('#panel[data-view="landmark"] .tale b')).toHaveText('Hollow Tree');

@@ -1335,7 +1335,7 @@ export class Guide {
           break;
         }
       }
-      if (!target && (step.kind === 'tile' || step.kind === 'place' || step.kind === 'plot' || step.kind === 'wagon' || step.kind === 'fish')) target = this.wayTo(step.kind === 'place', chromeChanged);
+      if (!target && (step.kind === 'tile' || step.kind === 'place' || step.kind === 'plot' || step.kind === 'wagon' || step.kind === 'fish' || step.kind === 'landmark')) target = this.wayTo(step.kind === 'place', chromeChanged);
       this.byGoal = !!target && target === this.questEl;
       const words = target?.classList.contains('close') ? 'Tap to close' : target && target === this.questEl ? 'Show me' : step.text;
       if (setText(this.tip, words)) this.tipWidth = 0;

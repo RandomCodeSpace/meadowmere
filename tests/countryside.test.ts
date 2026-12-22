@@ -12,6 +12,7 @@ import { ModelLibrary } from '../src/render/models';
 import { LAND_MODELS, allModelKeys, packAgeOf, type PackedModel } from '../src/render/pack';
 import { Terrain } from '../src/render/terrain';
 import { MAP_H, MAP_W } from '../src/sim/defs';
+import { GARDEN_HALF, windGardenSite } from '../src/sim/greatworks';
 import { newGame, RIVER_HALF } from '../src/sim/state';
 import { readModel } from '../tools/assets.mjs';
 
@@ -26,6 +27,18 @@ describe('the country round the town', () => {
     const land = landOf(seed);
     const terrain = new Terrain(file, land, (x, z, h, slope) => land.wood(x, z, h, slope));
     return { seed, land, terrain, plan: planCountry(land, (x, z) => terrain.heightAt(x, z), [], []) };
+  });
+
+  it('hangs no garden before a landmark or the Wind Garden, as the player sees it', () => {
+    for (const { seed, land, terrain, plan } of plans) {
+      const works = windGardenSite(land.village)!;
+      const sights = [...land.landmarks.map((l) => ({ ...l, y: Math.max(0, terrain.heightAt(l.x, l.z)), tall: 2 })), { ...works, kind: 'wind_garden', half: GARDEN_HALF, y: 0, tall: 7 }];
+      // On the screen a tile up is a tile back.
+      for (const g of plan.gardens) for (const s of sights) for (let up = 0; up <= s.tall; up += 0.5) {
+        const k = g.y - s.y - up;
+        expect(Math.hypot(g.x - k - s.x, g.z - k - s.z), `${seed} ${s.kind}`).toBeGreaterThan(s.half + 1.2);
+      }
+    }
   });
 
   it('stands past the edge of the map, clear of the landmarks, the river and each other', () => {

@@ -127,12 +127,17 @@ export function planCountry(land: BorderLand, heightAt: (x: number, z: number) =
     for (let z = g.z - g.d + 0.6; z <= g.z + g.d - 0.5; z += 1.7) rows.push({ x: g.x, y: heightAt(g.x, z), z, turn: 0 });
   }
 
-  // Gardens hang over the hills and out over the sea.
+  // Gardens hang over the hills and out over the sea, and never before a landmark or the Wind Garden: a tile up looks like a tile back.
+  const sights = [...land.landmarks.map((s) => ({ x: s.x, z: s.z, half: s.half, y: Math.max(0, heightAt(s.x, s.z)), tall: 2.5 })), ...(works ? [{ ...works, half: GARDEN_HALF, y: 0, tall: 8 }] : [])];
+  const hides = (x: number, z: number, y: number): boolean => sights.some((s) => {
+    for (let k = y - s.y - s.tall; k <= y - s.y + 1.5; k += 0.5) if (Math.hypot(x - k - s.x, z - k - s.z) < s.half + 1.8) return true;
+    return false;
+  });
   const gardens: Spot[] = [];
   const garden = (x: number, z: number, dx: number, dz: number, up: number, fits: (x: number, z: number) => boolean): void => {
     const at = best(x, z, dx, dz, (px, pz) => {
       for (const t of taken) if (Math.hypot(t.x - px, t.z - pz) < t.room + 3.2) return 0;
-      return fits(px, pz) ? 1 : 0;
+      return fits(px, pz) && !hides(px, pz, Math.max(0, heightAt(px, pz)) + up) ? 1 : 0;
     });
     if (!at) return;
     const ground = Math.max(0, ...[[0, 0], [1.4, 0], [-1.4, 0], [0, 1.4], [0, -1.4]].map(([a, b]) => heightAt(at.x + a!, at.z + b!)));

@@ -283,7 +283,7 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   the southern and eastern edges to reach them. `landmarkview.ts` draws them: one draw each up close, one for all from high up, one for
   all in the shadow map; their lamps and steam join the village's own. A step that goes up while the village runs is told of
   (`onStep`, the camera glides there) and springs up as the camera arrives. Whatever goods can be brought to now has a sign beside it
-  (`signsUp` in `renderer.ts`), as on the map. Their models are a pack of their own
+  (`takers` in `renderer.ts`, one sign for all of them), as on the map. Their models are a pack of their own
   (`models-landmarks.bin`), asked for after the first frame and kept offline once a village has them.
   **The Great Works** (`GREAT_WORK_KINDS` in `defs.ts`, `src/sim/greatworks.ts`: a tower and a lift of 3x3 tiles in the valley, a garden in
   the sea at `windGardenSite`, which the ships leave free) are built in eight steps, `<name>_1` to `_8` (their rules: `src/sim/greatworks.ts`).
@@ -305,7 +305,8 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   age has (`FLEETS`) and one for the shade. One vehicle for every `TILES_EACH` tiles of street. The tram needs rails, so only paths one
   tile wide carry it, and in a large town it has lines of its own by the hall (`layLines`).
   `countryside.ts` is what the late ages put on the land past the map's edge (`SEEN`: railway, pylons, turbines, sun panels, airships,
-  floating gardens): `planCountry` says where, from the land alone, never on land for sale nor before a building. The railway's line
+  floating gardens): `planCountry` says where, from the land alone, never on land for sale nor before a building,
+  and no garden before a landmark or the Wind Garden (on the screen a tile up is a tile back). The railway's line
   (`BorderLand.railZ`) is level ground in every age.
   `visitors.ts` drives the merchant and the caravan in and out over the old western road, at one pace on the screen at
   any game speed: they start early enough to park when `nextAt` comes, or simply appear, and drive off when gone. They keep to paths
