@@ -89,16 +89,6 @@ interface Job {
   steps: Generator<void, Uint8Array> | null;
 }
 
-/** Packs unit normals into normalized 16-bit signed integers (matching the pack's 16-bit precision at half the memory). */
-function packNormals(normals: Float32Array): THREE.BufferAttribute {
-  const out = new Int16Array(normals.length);
-  for (let i = 0; i < normals.length; i++) {
-    const v = normals[i]!;
-    out[i] = v >= 1 ? 32767 : v <= -1 ? -32767 : Math.round(v * 32767);
-  }
-  return new THREE.BufferAttribute(out, 3, true);
-}
-
 /** Vertex count drawn by a geometry (respecting drawRange when it is a shared view). */
 function drawnVerts(geometry: THREE.BufferGeometry): number {
   const count = geometry.getAttribute('position').count;
@@ -114,30 +104,21 @@ function mergeWithOffsets(
   let totalVerts = baseVerts;
   for (const p of parts) totalVerts += p.geometry.getAttribute('position').count;
   const positions = new Float32Array(totalVerts * 3);
-  const baseNorAttr = base.getAttribute('normal') as THREE.BufferAttribute;
-  const intNormals = baseNorAttr.array instanceof Int16Array && parts.every((p) => p.geometry.getAttribute('normal').array instanceof Int16Array);
-  const normals = intNormals ? new Int16Array(totalVerts * 3) : new Float32Array(totalVerts * 3);
+  const normals = new Float32Array(totalVerts * 3);
   const colors = new Float32Array(totalVerts * 3);
 
   const baseFloats = baseVerts * 3;
   const basePos = (base.getAttribute('position').array as Float32Array).subarray(0, baseFloats);
+  const baseNor = (base.getAttribute('normal').array as Float32Array).subarray(0, baseFloats);
   const baseCol = (base.getAttribute('color').array as Float32Array).subarray(0, baseFloats);
   positions.set(basePos, 0);
-  if (intNormals) {
-    (normals as Int16Array).set((baseNorAttr.array as Int16Array).subarray(0, baseFloats), 0);
-  } else {
-    for (let i = 0; i < baseVerts; i++) {
-      normals[i * 3] = baseNorAttr.getX(i);
-      normals[i * 3 + 1] = baseNorAttr.getY(i);
-      normals[i * 3 + 2] = baseNorAttr.getZ(i);
-    }
-  }
+  normals.set(baseNor, 0);
   colors.set(baseCol, 0);
   let offset = baseFloats;
 
   for (const p of parts) {
     const pos = p.geometry.getAttribute('position').array as Float32Array;
-    const norAttr = p.geometry.getAttribute('normal') as THREE.BufferAttribute;
+    const nor = p.geometry.getAttribute('normal').array as Float32Array;
     const col = p.geometry.getAttribute('color').array as Float32Array;
     const ox = p.offset[0];
     const oy = p.offset[1];
@@ -147,23 +128,14 @@ function mergeWithOffsets(
       positions[offset + i + 1] = pos[i + 1]! + oy;
       positions[offset + i + 2] = pos[i + 2]! + oz;
     }
-    if (intNormals) {
-      (normals as Int16Array).set(norAttr.array as Int16Array, offset);
-    } else {
-      const count = pos.length / 3;
-      for (let i = 0; i < count; i++) {
-        normals[offset + i * 3] = norAttr.getX(i);
-        normals[offset + i * 3 + 1] = norAttr.getY(i);
-        normals[offset + i * 3 + 2] = norAttr.getZ(i);
-      }
-    }
+    normals.set(nor, offset);
     colors.set(col, offset);
     offset += pos.length;
   }
 
   const out = new THREE.BufferGeometry();
   out.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  out.setAttribute('normal', new THREE.BufferAttribute(normals, 3, intNormals));
+  out.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
   out.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   return out;
 }
@@ -173,13 +145,12 @@ function finish(job: Job, full: THREE.BufferGeometry, keep: Uint8Array): void {
   let kept = 0;
   for (let t = 0; t < keep.length; t++) kept += keep[t]!;
   for (const name of ['position', 'normal', 'color']) {
-    const attribute = full.getAttribute(name) as THREE.BufferAttribute | undefined;
+    const attribute = full.getAttribute(name);
     if (!attribute) continue;
     const size = attribute.itemSize;
     const stride = 3 * size;
-    const isInt16 = name !== 'position' && attribute.array instanceof Int16Array;
-    const src = name === 'position' ? job.positions! : attribute.array as Float32Array | Int16Array;
-    const dst = isInt16 ? new Int16Array(kept * stride) : new Float32Array(kept * stride);
+    const src = name === 'position' ? job.positions! : attribute.array as Float32Array;
+    const dst = new Float32Array(kept * stride);
     let o = 0;
     for (let t = 0; t < keep.length; t++) {
       if (!keep[t]) continue;
@@ -187,7 +158,7 @@ function finish(job: Job, full: THREE.BufferGeometry, keep: Uint8Array): void {
       for (let k = 0; k < stride; k++) dst[o + k] = src[s + k]!;
       o += stride;
     }
-    job.target.setAttribute(name, new THREE.BufferAttribute(dst, size, isInt16 && attribute.normalized));
+    job.target.setAttribute(name, new THREE.BufferAttribute(dst, size));
   }
 }
 
@@ -546,7 +517,7 @@ export class ModelLibrary {
       }
       const geometry = new THREE.BufferGeometry();
       geometry.setAttribute('position', new THREE.BufferAttribute(model.positions, 3));
-      geometry.setAttribute('normal', packNormals(model.normals));
+      geometry.setAttribute('normal', new THREE.BufferAttribute(model.normals, 3));
       geometry.setAttribute('color', new THREE.BufferAttribute(model.colors, 3));
       geometry.computeBoundingBox();
       geometry.computeBoundingSphere();
@@ -870,16 +841,6 @@ export class ModelLibrary {
       for (const part of parts) {
         if (!this.geometries.has(part.model)) continue;
         const g = this.get(part.model).clone();
-        const norAttr = g.getAttribute('normal') as THREE.BufferAttribute | undefined;
-        if (norAttr && norAttr.array instanceof Int16Array) {
-          const flt = new Float32Array(norAttr.count * 3);
-          for (let i = 0; i < norAttr.count; i++) {
-            flt[i * 3] = norAttr.getX(i);
-            flt[i * 3 + 1] = norAttr.getY(i);
-            flt[i * 3 + 2] = norAttr.getZ(i);
-          }
-          g.setAttribute('normal', new THREE.BufferAttribute(flt, 3));
-        }
         const scale = part.scale ?? 1;
         matrix.makeScale(scale, scale, scale);
         turn.makeRotationY((part.turns ?? 0) * (Math.PI / 2));
@@ -901,7 +862,7 @@ export class ModelLibrary {
           out.set(a, o);
           o += a.length;
         }
-        merged.setAttribute(name, name === 'normal' ? packNormals(out) : new THREE.BufferAttribute(out, 3));
+        merged.setAttribute(name, new THREE.BufferAttribute(out, 3));
       }
       merged.computeBoundingBox();
       merged.computeBoundingSphere();

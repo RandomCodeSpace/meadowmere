@@ -41,10 +41,6 @@ describe('ModelLibrary buffer sharing and age/landmark release', () => {
 
     expect(still.getAttribute('position')).toBe(full.getAttribute('position'));
     expect(still.drawRange.count).toBe(6);
-
-    // Normals are stored as normalized Int16Array (half the memory of Float32Array).
-    expect(full.getAttribute('normal').array).toBeInstanceOf(Int16Array);
-    expect(full.getAttribute('normal').normalized).toBe(true);
   });
 
   it('releases unused age packs while preserving active and grace ages, then reloads cleanly on demand', async () => {
