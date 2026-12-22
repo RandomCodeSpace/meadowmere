@@ -1,26 +1,9 @@
 // Player-facing choices and hints. No DOM or layout, so any menu can use them.
 import { BUILDINGS, CROPS, GOOD_INFO, MATERIALS, MAX_LEVEL, SEASONS, SUNNY_HAPPINESS, WEATHER, type CropKind, type GoodKind } from '../sim/defs';
 import { boostLines, cropsIn, momentAt } from '../sim/seasons';
-import { weatherHappiness, type AwaySummary } from '../sim/sim';
+import { weatherHappiness } from '../sim/sim';
 import { cropStage, onWildLand, produceReady, refundOf, xpForLevel, type Building, type GameState } from '../sim/state';
 import { forecast, seasonAt, seasonDay, spellAt, spellSeason, spellWind, weatherAt } from '../sim/weather';
-
-/** What needs attention now, in priority order. Only recap income when there is room. */
-export function welcomeBackLines(s: AwaySummary, level?: number): string[] {
-  const lines: string[] = [];
-  if (s.hungry) lines.push('🍞 The food store ran empty. Harvest or collect food to restart taxes.');
-  if (s.stuck) lines.push('📦 Sell goods to make room for automatic collection.');
-  if (s.caravan) lines.push('🐫 Check the caravan order before it leaves.');
-  if (s.merchant === 'here') lines.push('🧳 Trade with the merchant by the town hall.');
-  if (s.ripe && !s.stuck) lines.push('🌾 Harvest ' + s.ripe + (s.ripe === 1 ? ' ripe field.' : ' ripe fields.'));
-  if (s.pens && !s.stuck) lines.push('🧺 Collect ' + s.pens + (s.pens === 1 ? ' ready batch.' : ' ready batches.'));
-  if (s.orders && !s.caravan) lines.push('📋 Check new orders at the town hall.');
-  if (s.levels && level) lines.push('⭐ Level ' + level + ' reached. Check Build for new choices.');
-  if (s.tended && !s.hungry) lines.push('🌾 Villagers brought in food. Plant more to keep them fed.');
-  if (s.allowance) lines.push('🏛️ +' + s.allowance + ' coins from the town hall allowance.');
-  if (!lines.length) lines.push('🎯 Tap the goal to see what to do next.');
-  return lines.slice(0, 3);
-}
 
 export function skyDetails(state: GameState) {
   const { level, xp } = state;
