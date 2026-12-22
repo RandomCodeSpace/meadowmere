@@ -1711,7 +1711,7 @@ export interface TechDef {
   kind: TechKind;
   name: string;
   emoji: string;
-  /** What it does: at most four words and one number. */
+  /** What it does: at most six words, with its one number. */
   short: string;
   /** The age it belongs to, from 1. The school must have that level, and the village must have reached that era (age - 1). */
   age: number;
@@ -1753,17 +1753,17 @@ const TECH_ROWS: readonly (readonly TechRow[])[] = [
   ],
   [
     ['crop_rotation', 'Crop rotation', '🌾', 'Crops +10%', 600, 'food', 250, 5, effect('yield', 'fields', 0.1)],
-    ['herders', 'Herders', '🐑', 'Pens collect themselves', 900, 'food', 300, 7, effect('hands', 'pens')],
+    ['herders', 'Herders', '🐑', 'Herders collect from pens', 900, 'food', 300, 7, effect('hands', 'pens')],
     ['water_power', 'Water power', '💧', 'Mills help 25% more', 700, 'stone', 40, 6, effect('help', ['sawmill', 'water_mill'], 0.25)],
     ['arches', 'Arches', '🧱', 'Upgrades −5% stone', 900, 'stone', 60, 15, effect('price', 'stone', 0.05)],
     ['aqueduct', 'Aqueduct', '⛲', 'Wells reach +2 tiles', 800, 'stone', 60, 13, effect('reach', 'well', 2)],
     ['printing', 'Printing', '📖', 'Research 10% quicker', 900, 'wood', 120, 16, effect('time', 'research', 0.1)],
   ],
   [
-    ['steam_thresher', 'Steam thresher', '🥄', 'Crops bring themselves in', 1500, 'wood', 120, 8, effect('hands', 'fields')],
+    ['steam_thresher', 'Steam thresher', '🥄', 'Ripe crops come in themselves', 1500, 'wood', 120, 8, effect('hands', 'fields')],
     ['canning', 'Canning', '📦', 'Stores hold +10%', 1800, 'food', 700, 18, effect('store', 'all', 0.1)],
     ['steam_engine', 'Steam engine', '⚙️', 'Workplaces 15% quicker', 1700, 'stone', 70, 9, effect('speed', 'works', 0.15)],
-    ['railway', 'Railway', '🛤️', 'Workplaces collect themselves', 2200, 'wood', 250, 20, effect('hands', 'works')],
+    ['railway', 'Railway', '🛤️', 'Goods come in by themselves', 2200, 'wood', 250, 20, effect('hands', 'works')],
     ['gas_light', 'Gas light', '💡', 'Nights +3 happy', 1800, 'stone', 100, 18, effect('happy', 'night', 3)],
     ['post', 'Post', '✉️', 'Trade comes 20% sooner', 2000, 'wood', 200, 22, effect('time', 'trade', 0.2)],
   ],
@@ -1781,7 +1781,7 @@ const TECH_ROWS: readonly (readonly TechRow[])[] = [
     ['clean_power', 'Sun and wind power', '☀️', 'Workplaces 15% quicker', 7500, 'stone', 600, 15, effect('speed', 'works', 0.15)],
     ['recycling', 'Recycling', '📦', 'Clearing gives everything back', 8000, 'wood', 900, 25, effect('refund', 'all', 0.5)],
     ['computers', 'Computers', '📱', 'Research 20% quicker', 9000, 'stone', 700, 26, effect('time', 'research', 0.2)],
-    ['parks', 'Parks', '🌳', 'Plants comfort +100%', 9000, 'wood', 900, 28, effect('comfort', PLANTS, 1)],
+    ['parks', 'Parks', '🌳', 'Plants lift homes twice as much', 9000, 'wood', 900, 28, effect('comfort', PLANTS, 1)],
   ],
   [
     ['garden_towers', 'Garden towers', '🌿', 'Crops +25%', 14000, 'stone', 1200, 15, effect('yield', 'fields', 0.25)],

@@ -193,7 +193,8 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   the bubble, the messages, and the sheets not yet moved to a strip (orders, merchant, fish book,
   automation). `strip.ts` is the shared strip: its row scrolls under the finger, a pull down closes it.
   `panel.ts` is the strip that shows one `PanelView` at a time: `details.ts` (a building, a plot, a resource),
-  `hall.ts` (the town hall and what the next one waits for), `goals.ts` (behind the goal's flag: anything that
+  `hall.ts` (the town hall and what the next one waits for), `school.ts` (what the school teaches, from `researchLines`;
+  `techs.ts` its pictures, in the order of `art/build_research_icons.py`), `goals.ts` (behind the goal's flag: anything that
   asks something of the player joins as a `Wish`), `sky.ts` (behind the level: season, weather, what grows faster),
   `mood.ts` (happiness), `settings.ts` (Settings, What's new, backup, cloud save) and `confirm.ts` (a question
   before something that cannot be undone). A view writes its strip with `panel.write(key, …)`, again only when
