@@ -210,7 +210,7 @@ export function borderModelKeys(): string[] {
 export function thumbnailKeys(): string[] {
   const keys: string[] = ['townhall'];
   for (const kind of Object.keys(BUILDINGS) as BuildingKind[]) {
-    if (BUILDINGS[kind].category !== null && !BUILDINGS[kind].flat && !STAND_INS[kind]) keys.push(kind);
+    if (BUILDINGS[kind].category !== null && !STAND_INS[kind]) keys.push(kind);
   }
   return keys;
 }

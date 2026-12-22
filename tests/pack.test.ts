@@ -299,6 +299,8 @@ describe('thumbnails', () => {
     expect(thumbnailKeys()).toContain('cottage');
     expect(thumbnailKeys()).not.toContain('wheat_ripe');
     expect(thumbnailKeys()).toContain('townhall');
+    expect(thumbnailKeys()).toContain('road');
+    expect(thumbnailKeys()).toContain('canal');
     expect(thumbnailKeys()).not.toContain('wheat_mid');
   });
 

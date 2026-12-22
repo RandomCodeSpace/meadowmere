@@ -634,13 +634,50 @@ export function encodePng(rgba, width, height, thorough = true) {
   return concat([PNG_SIGNATURE, chunk('IHDR', ihdr), chunk('IDAT', new Uint8Array(best)), chunk('IEND', new Uint8Array(0))]);
 }
 
+/** Frame the solid silhouette, retaining a small margin for antialiasing.
+ * Give low pieces more elevation on the card so the top stays legible. */
+function frameThumbnail({ rgba, width, height }, size) {
+  let left = width, right = -1, top = height, bottom = -1;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (rgba[(y * width + x) * 4 + 3] < 16) continue;
+      left = Math.min(left, x);
+      right = Math.max(right, x);
+      top = Math.min(top, y);
+      bottom = Math.max(bottom, y);
+    }
+  }
+  if (right < left) throw new Error('empty thumbnail');
+  const w = right - left + 1, h = bottom - top + 1;
+  const span = Math.max(w, h);
+  const pad = Math.ceil(span * 0.018);
+  const sw = span + 2 * pad;
+  const sh = Math.round(Math.min(span, Math.max(span / 1.32, h / 0.82))) + 2 * pad;
+  const crop = new Uint8Array(sw * sh * 4);
+  for (let y = 0; y < h; y++) {
+    const src = ((top + y) * width + left) * 4;
+    const dst = ((y + Math.floor((sh - h) / 2)) * sw + Math.floor((sw - w) / 2)) * 4;
+    crop.set(rgba.subarray(src, src + w * 4), dst);
+  }
+  const pixels = resizeRgba(crop, sw, sh, size, size);
+  // Restore sunlit faces and colour separation lost at card scale.
+  for (let i = 0; i < pixels.length; i += 4) {
+    if (!pixels[i + 3]) continue;
+    const grey = (pixels[i] + 2 * pixels[i + 1] + pixels[i + 2]) / 4;
+    for (let c = i; c < i + 3; c++) {
+      const value = pixels[c] * 1.1 - 9 + (pixels[c] - grey) * 0.12;
+      // Six bits per channel suppresses render noise without reducing alpha.
+      pixels[c] = Math.max(0, Math.min(255, Math.round(value / 4) * 4));
+    }
+  }
+  return pixels;
+}
+
 /** The shipped copy of one menu picture. Throws when its source PNG is missing. */
 export function buildThumbnail(key, thorough = true) {
   const source = decodePng(new Uint8Array(readFileSync(join(THUMBS_DIR, `${key}.png`))));
   const size = Math.min(THUMB_SIZE, source.width);
-  const height = Math.round((source.height * size) / source.width);
-  const rgba = size === source.width ? source.rgba : resizeRgba(source.rgba, source.width, source.height, size, height);
-  return encodePng(rgba, size, height, thorough);
+  return encodePng(frameThumbnail(source, size), size, size, thorough);
 }
 
 // ---------------------------------------------------------------------------

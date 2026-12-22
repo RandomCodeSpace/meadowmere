@@ -1017,7 +1017,7 @@ export class Hud {
   /** Upgrade cards use the same picture as their building in Build. */
   private buildingPicture(kind: BuildingKind): string {
     const def = BUILDINGS[kind];
-    return def.flat || STAND_INS[kind]
+    return STAND_INS[kind]
       ? `<span class="glyph">${def.emoji}</span>`
       : `<img src="${this.baseUrl}thumbs/${kind}.png" alt="" draggable="false">`;
   }
