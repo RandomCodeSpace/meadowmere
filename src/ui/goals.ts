@@ -1,9 +1,9 @@
 // The goal flag's strip: what the village could do next, one card each: the
-// current goal, then what villagers wish for. A festival can join the same row
-// by adding to `wishesOf`.
+// current goal, then what villagers wish for, and the season's festival.
 
 import { icon, iconName, type IconName } from '../icons';
-import { BUILDINGS } from '../sim/defs';
+import { BUILDINGS, FESTIVALS } from '../sim/defs';
+import { festivalOf } from '../sim/festivals';
 import { currentQuest } from '../sim/quests';
 import { requestsOf } from '../sim/requests';
 import type { GameState } from '../sim/state';
@@ -29,6 +29,11 @@ export function wishesOf(state: GameState, baseUrl: string): Wish[] {
     id: `wish-${r.id}`, picture: icon(iconName(r.emoji)), text: r.text, have: r.have, need: r.need, give: r.give,
     reward: [{ icon: 'coins', count: r.coins }, { icon: 'star', count: r.xp }],
   }));
+  const { kind: next, share, wait, left } = festivalOf(state);
+  if (wait === 0 && left === 0) asked.push({
+    id: 'festival', picture: pictureOf(next, state.era, baseUrl), text: FESTIVALS[next].name,
+    have: Math.floor(share * 100), need: 100, reward: [{ icon: 'festival', count: 1 }],
+  });
   const goal = currentQuest(state);
   if (!goal) return asked;
   const { quest, current, target } = goal;

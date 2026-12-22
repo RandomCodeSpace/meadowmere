@@ -4,9 +4,10 @@
 
 import { describe, expect, it } from 'vitest';
 import { isDecoration } from '../src/sim/categories';
-import { BUILDINGS, ERAS, type BuildingKind, type Group } from '../src/sim/defs';
+import { BUILDINGS, ERAS, FESTIVAL_POINTS, type BuildingKind, type Group } from '../src/sim/defs';
 import { ask } from './helpers';
 import { essentials, upToDate } from '../src/sim/eras';
+import { stepFestivals } from '../src/sim/festivals';
 import { QUESTS } from '../src/sim/quests';
 import { keyTechs } from '../src/sim/research';
 import { recompute } from '../src/sim/sim';
@@ -141,15 +142,21 @@ describe('the goal flag', () => {
     const state = newGame(7);
     state.quest = state.goalUp = QUESTS.findIndex((q) => q.id === 'orders10');
     state.stats.filled = 4;
-    expect(wishesOf(state, '/')).toMatchObject([{ id: 'goal', text: 'Grant 10 wishes', have: 4, need: 10, reward: [{ icon: 'coins', count: 250 }] }]);
-    // What villagers wish for stands beside it, also when every goal is done.
+    state.festivals.bars[0] = FESTIVAL_POINTS / 4;
+    const festival = { id: 'festival', text: 'Kite Festival', have: 25, need: 100 };
+    expect(wishesOf(state, '/')).toMatchObject([{ id: 'goal', text: 'Grant 10 wishes', have: 4, need: 10, reward: [{ icon: 'coins', count: 250 }] }, festival]);
+    // What villagers wish for stands beside it, also when every goal is done, and the season's festival at the end.
     ask(state, 'wood', 7);
     const wish = { text: 'I need 7 wood for repairs.', have: 0, need: 7, give: false, reward: [{ icon: 'coins', count: 100 }, { icon: 'star', count: 5 }] };
-    expect(wishesOf(state, '/')).toMatchObject([{ id: 'goal' }, wish]);
+    expect(wishesOf(state, '/')).toMatchObject([{ id: 'goal' }, wish, festival]);
     state.quest = QUESTS.length;
     state.wood = 9;
-    expect(wishesOf(state, '/')).toMatchObject([{ ...wish, have: 7, give: true }]);
+    expect(wishesOf(state, '/')).toMatchObject([{ ...wish, have: 7, give: true }, festival]);
     state.requests.slots[0]!.request = null;
+    expect(wishesOf(state, '/')).toMatchObject([festival]);
+    // While it is on there is nothing to fill.
+    state.festivals.bars[0] = FESTIVAL_POINTS;
+    stepFestivals(state);
     expect(wishesOf(state, '/')).toEqual([]);
   });
 

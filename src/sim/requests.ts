@@ -13,6 +13,7 @@ import {
 } from './defs';
 import { doorTile } from './citizens';
 import { leftBehind, resourceInfo } from './eras';
+import { cheer } from './festivals';
 import { handsOn } from './hands';
 import { hands, payMore, refundMore, timeShare } from './research';
 import { flows, payableWithin, type Flow } from './resources';
@@ -316,6 +317,7 @@ function grant(state: GameState, slot: RequestSlot, r: Request): void {
   clear(state, slot);
   state.coins += r.coins;
   state.stats.filled++;
+  cheer(state, 'wish');
   const q = state.requests;
   q.gladUntil = Math.min(state.time + REQUEST_GLAD_MAX, Math.max(state.time, q.gladUntil) + REQUEST_GLAD_SECONDS);
   const gift = state.stats.filled % REQUEST_GIFT_EVERY === 0 ? putGift(state, r.home) : null;
