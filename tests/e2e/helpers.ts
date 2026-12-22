@@ -430,3 +430,7 @@ export async function pickCrop(page: Page, crop: CropKind): Promise<Locator> {
 
 /** The coins a card's price tag shows. */
 export const shownPrice = async (card: Locator): Promise<number> => Number(await card.locator('[data-part="coins"] b').textContent());
+
+/** Matches a shipped thumbnail URL for `key`, with or without its build content hash. */
+export const thumbSrc = (key: string): RegExp =>
+  new RegExp(`thumbs/${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:\\.[0-9a-f]{8})?\\.png$`);

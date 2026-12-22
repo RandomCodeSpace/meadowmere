@@ -154,6 +154,9 @@ const SHIP_VERTEX = /* glsl */ `
 export class Ships {
   private mesh: THREE.InstancedMesh | null = null;
   private age = 0;
+  private drawnKey = '';
+  private modelsVersion = -1;
+  private hadReal = false;
   private lanes: Float32Array[] = [];
   /** Where the ships at anchor lie. */
   readonly berths: { x: number; z: number; heading: number }[] = [];
@@ -228,16 +231,32 @@ export class Ships {
     return true;
   }
 
-  /** The mesh for an age: the model as it is, its moving part marked. Only one age is ever kept. */
-  private load(age: number): void {
+  /** Drawn ship model key (for tests). */
+  get modelKey(): string {
+    return this.drawnKey;
+  }
+
+  /** Ensures the mesh holds the best loaded ship model for `age`, swapping when a new age pack arrives. */
+  private ensureLoaded(age: number): void {
+    if (age === this.age && this.modelsVersion === this.models.version) return;
     this.age = age;
+    this.modelsVersion = this.models.version;
+    const key = this.models.resolve(`ship_a${age}`);
+    const real = this.models.has(key);
+    if (key === this.drawnKey && (this.hadReal || !real)) return;
+    this.hadReal = real;
+    this.load(key);
+  }
+
+  /** The mesh for one resolved ship model, its moving part marked. Only one age is ever kept. */
+  private load(key: string): void {
+    this.drawnKey = key;
     if (this.mesh) {
       this.scene.remove(this.mesh);
       this.mesh.geometry.dispose();
       (this.mesh.material as THREE.Material).dispose();
       this.mesh.dispose();
     }
-    const key = `ship_a${age}`;
     const full = this.models.get(key);
     const still = this.models.still.get(key)?.drawRange.count;
     const geometry = new THREE.BufferGeometry();
@@ -251,6 +270,8 @@ export class Ships {
       this.uniforms.uPivot.value.setFromMatrixPosition(part.rest);
       this.uniforms.uAbout.value = part.axis.y > 0.5 ? 1 : 0;
       this.spins = motionOf(part.key)?.way === 'turn';
+    } else {
+      this.spins = false;
     }
     const material = new THREE.MeshLambertMaterial({ vertexColors: true });
     material.onBeforeCompile = (shader) => {
@@ -299,7 +320,7 @@ export class Ships {
       const x = line[i]! + (line[i + 1]! - line[i]!) * (k - i);
       const z = FROM + k;
       if (!shows(x, z, 10)) continue;
-      if (this.age !== age) this.load(age);
+      this.ensureLoaded(age);
       const slope = (line[i + 2]! - line[i]!) / 2;
       const length = Math.hypot(slope, 1) * lane.south;
       wake.set(x, z, slope / length, 1 / length);
@@ -308,7 +329,7 @@ export class Ships {
     for (let n = 0; n < this.berths.length; n++) {
       const b = this.berths[n]!;
       if (!shows(b.x, b.z, 4)) continue;
-      if (this.age !== age) this.load(age);
+      this.ensureLoaded(age);
       this.place(CROSSING + n, b.x, b.z, b.heading + Math.sin(time * 0.11 + n * 2) * 0.09, 1, time, sea * 0.7);
     }
     const mesh = this.mesh;

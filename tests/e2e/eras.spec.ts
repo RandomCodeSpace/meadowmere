@@ -16,7 +16,7 @@ import { recompute } from '../../src/sim/sim';
 import {
   TOWNHALL_X, TOWNHALL_Y, hash2, insertBuilding, newGame, placementError, townHall, upgradePrice, xpForLevel, type GameState,
 } from '../../src/sim/state';
-import { SAVE_KEY, openGame, tapMap, test, waitForGame, type GameWindow, revealCard } from './helpers';
+import { SAVE_KEY, openGame, tapMap, test, thumbSrc, waitForGame, type GameWindow, revealCard } from './helpers';
 
 type EraRenderer = {
   eraAnimating: boolean;
@@ -248,6 +248,7 @@ test('the hall says what the next age needs, and leads to a building that is beh
   });
   await page.mouse.up();
   await expect(page.locator('#panel h2')).toHaveText('Barn');
+  await expect(page.locator('#panel img.pic').first()).toHaveAttribute('src', thumbSrc('barn_a1'));
   await page.evaluate(() => { (window as GameWindow).meadowmere!.state.coins--; });
   await expect(page.locator('#panel [data-act="upgrade"]')).toBeDisabled();
   await page.evaluate(() => { (window as GameWindow).meadowmere!.state.coins++; });
