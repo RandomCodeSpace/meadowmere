@@ -127,7 +127,7 @@ export class SettingsView implements PanelView {
     switch (this.tab) {
       case 'play': return `<label class="card opt">${icon('speed')}<span class="tag"><b>Speed</b><select data-role="speed" aria-label="Game speed">${Array.from({ length: MAX_SPEED }, (_, i) =>
         `<option value="${i + 1}"${speed === i + 1 ? ' selected' : ''}>${i + 1}×</option>`).join('')}</select></span></label>`
-        + this.toggle('sound', 'bluebird', 'Sound', 'Follows the silent switch of the phone')
+        + this.toggle('sound', 'sound', 'Sound', 'Follows the silent switch of the phone')
         + this.toggle('followClock', 'time', 'My clock', speed > 1 ? 'Waits while the game runs faster' : 'Day and night follow the time on this phone');
       case 'looks': return this.toggle('weatherFx', 'rain', 'Weather', 'Rain, leaves, fireflies and birds. Off saves battery')
         + this.toggle('shadows', 'night', 'Shadows', 'Turn off if the game feels slow')
