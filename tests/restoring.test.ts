@@ -376,10 +376,25 @@ describe('a save', () => {
   it('that is broken is refused, and an unknown landmark is dropped', () => {
     const good = serialize(village(0), 1);
     const load = (lm: unknown, strict = false): GameState | null => deserialize({ ...JSON.parse(JSON.stringify(good)), lm }, strict);
-    for (const bad of [[], [{}, 0, 0], [{ hollow_tree: 4 }, 0, 0, -1], [{ hollow_tree: -1 }, 0, 0, -1], [{}, 5, 0, -1], [{}, 0, -3, -1], [{}, 0, 0, -2], [null, 0, 0, 0], [{}, 'hollow_tree', 0, -1, [1, 2]], [{}, 'hollow_tree', 0, -1, [1, 2, -3]]]) expect(load(bad), JSON.stringify(bad)).toBeNull();
+    for (const bad of [[], [{}, 0, 0], [{ hollow_tree: 4 }, 0, 0, -1], [{ hollow_tree: -1 }, 0, 0, -1], [{}, 5, 0, -1], [{}, 0, -3, -1], [{}, 0, 0, -2], [null, 0, 0, 0], [{}, 0, 0, -1, 0]]) expect(load(bad), JSON.stringify(bad)).toBeNull();
     expect(load([{ atlantis: 2, hollow_tree: 1 }, 0, 0, -1])!.landmarks).toEqual({ hollow_tree: 1 });
     expect(load([{ atlantis: 2 }, 0, 0, -1], true)).toBeNull();
     // Work on one that is finished is not work.
     expect(load([{ hollow_tree: 3 }, 'hollow_tree', 5, -1])!.restoring).toBeNull();
+  });
+
+  it('from the first version of landmarks has paid for its step, and that version reads a save of today', () => {
+    const state = village(3);
+    expect(bringToLandmark(state, 'ice_cave', 'food')).toBeGreaterThan(0);
+    const save = JSON.parse(JSON.stringify(serialize(state, 1)));
+    // That version takes four things in `lm`, and does not look at `lb`.
+    expect(save.lm).toHaveLength(4);
+    expect(save.lb).toEqual([state.restoring!.brought.food, 0, 0]);
+    for (const bad of [[1, 2], [1, 2, -3], 'food']) expect(deserialize({ ...save, lb: bad }), JSON.stringify(bad)).toBeNull();
+    delete save.lb;
+    const paid = deserialize(save, true)!;
+    expect(paid.restoring!.brought).toEqual({ food: 0, wood: 0, stone: 0, ...LANDMARKS.ice_cave.steps[0]!.goods });
+    pass(paid, LANDMARKS.ice_cave.steps[0]!.seconds + 1);
+    expect(paid.landmarks.ice_cave).toBe(1);
   });
 });

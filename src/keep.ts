@@ -36,7 +36,7 @@ export interface Opened {
  * where water, land and buildings are is not among them.
  */
 export const SPARE_PARTS = [
-  'ia', 'fe', 'rq', 'o', 'oi', 'lt', 'cf', 'md', 'm', 'cv', 'im', 'ab', 'pk', 'cn', 'trees', 'gp', 'q', 'stats', 'g', 'gw', 'lm', 'rs', 'w',
+  'ia', 'fe', 'rq', 'o', 'oi', 'lt', 'cf', 'md', 'm', 'cv', 'im', 'ab', 'pk', 'cn', 'trees', 'gp', 'q', 'stats', 'g', 'gw', 'lb', 'lm', 'rs', 'w',
 ] as const satisfies readonly (keyof SaveData)[];
 
 function read(data: unknown): GameState | null {

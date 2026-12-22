@@ -192,7 +192,7 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   (`Building.assign`) with the seed drill. `stepHands` runs once a game second: the hands take what is ready
   `AUTO_DELAY` late, for `AUTO_XP` of the experience (a building waiting for room is drawn with a crate).
   `landmarks.ts` is the twelve old places that a village restores: `state.landmarks` (name to step, 0 ruin to 3 finished; one not
-  named is a ruin), one at a time (`state.restoring`), saved as `lm`. All their numbers are the one table `LANDMARK_ROWS` in `defs.ts`;
+  named is a ruin), one at a time (`state.restoring`), saved as `lm`, and what was brought for its step as `lb` (without it the step is paid for). All their numbers are the one table `LANDMARK_ROWS` in `defs.ts`;
   two open in each of the first five ages, one in each of the last two. A finished one gives one number
   for good: a `TechEffect` like a technology's, read by the same functions of `research.ts` (`Source`). A village from before
   landmarks has its lighthouse (`OLD_LANDMARKS`).

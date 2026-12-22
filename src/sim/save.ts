@@ -171,10 +171,11 @@ export interface SaveData {
   rs?: [TechKind[], TechKind | 0, number];
   /**
    * Landmarks: the step each has reached (a ruin left out), the one being worked on (or 0) with how many seconds of its
-   * step are done, the last season that brought its rare fish, and the food, wood and stone brought
-   * for that step (not there: all it takes). Missing in saves from before them.
+   * step are done, and the last season that brought its rare fish. Missing in saves from before them.
    */
-  lm?: [LandmarkSteps, LandmarkKind | 0, number, number, SavedGoods?];
+  lm?: [LandmarkSteps, LandmarkKind | 0, number, number];
+  /** The food, wood and stone brought for that step. Without it all that the step takes is there: the first landmarks were paid for at once. */
+  lb?: SavedGoods;
   /** The Great Works begun: the steps done, the seconds of the next one, and the food, wood and stone brought for it. */
   gw?: Record<string, [number, number, ...SavedGoods]>;
   /**
@@ -292,7 +293,8 @@ export function serialize(state: GameState, now: number): SaveData {
       l: state.waterside.lastLanternNight,
     },
     rs: [[...state.known], state.research?.tech ?? 0, state.research?.done ?? 0],
-    lm: [{ ...state.landmarks }, state.restoring?.kind ?? 0, state.restoring?.done ?? 0, state.fishSeason, ...(state.restoring ? [savedGoods(state.restoring)] as [SavedGoods] : [] as [])],
+    lm: [{ ...state.landmarks }, state.restoring?.kind ?? 0, state.restoring?.done ?? 0, state.fishSeason],
+    ...(state.restoring ? { lb: savedGoods(state.restoring) } : {}),
     ...(Object.keys(state.works).length ? {
       gw: Object.fromEntries(Object.entries(state.works).map(([kind, work]) => [kind, [work.step, work.done, ...savedGoods(work)] as [number, number, ...SavedGoods]])),
     } : {}),
@@ -676,7 +678,7 @@ export function deserialize(data: unknown, strict = false): GameState | null {
   const gone = readTrade(state, d, strict);
   if (!gone) return null;
   if (!readWaterside(state, d.w, strict)) return null;
-  if (!readResearch(state, d, strict) || !readLandmarks(state, d.lm, strict) || !readWorks(state, d.gw, strict) || !readKept(state, d, idShift, strict)) return null;
+  if (!readResearch(state, d, strict) || !readLandmarks(state, d.lm, d.lb, strict) || !readWorks(state, d.gw, strict) || !readKept(state, d, idShift, strict)) return null;
   if (!readTimers(state, d, idShift) || !readImprovements(state, d.im, before, idShift)) return null;
   if (!readImproveAll(state, d.ia, strict)) return null;
   if (!readRequests(state, d.rq, idShift, strict) || !readFestivals(state, d.fe)) return null;
@@ -826,13 +828,13 @@ function readWorks(state: GameState, raw: unknown, strict: boolean): boolean {
  * it is present but broken. A landmark this game does not have is dropped,
  * except by the strict loader.
  */
-function readLandmarks(state: GameState, raw: unknown, strict: boolean): boolean {
+function readLandmarks(state: GameState, raw: unknown, goods: unknown, strict: boolean): boolean {
   if (raw === undefined) {
     state.landmarks = { ...OLD_LANDMARKS };
     return true;
   }
-  if (!Array.isArray(raw) || raw.length < 4 || raw.length > 5) return false;
-  const [steps, running, done, season, goods] = raw as unknown[];
+  if (!Array.isArray(raw) || raw.length !== 4) return false;
+  const [steps, running, done, season] = raw as unknown[];
   if (typeof steps !== 'object' || steps === null || Array.isArray(steps) || !isFiniteNumber(done) || done < 0 || !isInt(season) || season < -1) return false;
   for (const [kind, step] of Object.entries(steps)) {
     if (!isInt(step) || step < 0 || step > FINISHED) return false;
