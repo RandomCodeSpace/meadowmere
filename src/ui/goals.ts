@@ -27,7 +27,7 @@ export function wishesOf(state: GameState, baseUrl: string): Wish[] {
   const { quest, current, target } = goal;
   const kind = quest.building ?? (quest.era !== undefined ? 'townhall' : null);
   return [{
-    id: 'goal', picture: kind && BUILDINGS[kind] ? pictureOf(kind, baseUrl) : icon('goal'),
+    id: 'goal', picture: kind && BUILDINGS[kind] ? pictureOf(kind, state.era, baseUrl) : icon('goal'),
     text: quest.text, have: current, need: target, reward: [{ icon: 'coins', count: quest.reward }],
   }];
 }

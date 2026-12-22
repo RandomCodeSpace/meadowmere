@@ -129,13 +129,14 @@ export class MerchantView extends Stall {
     return `<div class="order"><span class="swap" role="img" aria-label="${words(d.gives)} for ${words(d.gets)}">${parts(d.gives)}<i class="arrow"></i>${parts(d.gets, '+')}</span>`
       + (d.why ? `<small class="why">${d.why}</small>` : '')
       + d.times.map((n, i) => button(i === d.times.length - 1 ? 'go' : 'also', `merchant-${d.id}`, `${verb} ${words(d.id === 'sell' ? d.gives : d.gets, n)}`,
-        `<span><b>${verb}${d.id === 'sell' ? ` ${number(n)}` : ''}</b></span>`, ` data-times="${n}"`)).join('')
+        `<span><b>${verb}${d.id === 'sell' ? ` ${number(n)}` : ''}</b></span>`, ` data-times="${n}" data-order="${d.order ?? ''}"`)).join('')
       + '</div>';
   }
 
   override act(act: string, target: HTMLElement, state: GameState): void {
     super.act(act, target, state);
-    const deal = dealsOf(state).find((d) => act === `merchant-${d.id}`);
+    // Only the deal the button shows: his offer follows the board, and may be another one by now.
+    const deal = dealsOf(state).find((d) => act === `merchant-${d.id}` && String(d.order ?? '') === target.dataset.order);
     if (deal) this.host.deal(deal, Number(target.dataset.times));
   }
 }

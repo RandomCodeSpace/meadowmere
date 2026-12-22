@@ -11,15 +11,15 @@ import { lookOf } from './resources';
 
 export class AutomationView implements PanelView {
   readonly id = 'perks';
-  private shown: PerkKind | null = null;
+  private shown: PerkKind = PERK_ORDER[0]!;
 
   constructor(private buy: (perk: PerkKind) => void) {}
 
   update(panel: Panel, state: GameState): void {
-    const shown = this.shown ?? PERK_ORDER.find((p) => !hasPerk(state, p)) ?? PERK_ORDER[0]!;
+    const { shown } = this;
     const def = PERKS[shown];
     const error = perkError(state, shown);
-    const wrote = panel.write(`perks|${shown}|${error}|${PERK_ORDER.map((p) => Number(hasPerk(state, p))).join('')}`, 'work', 'Automation', () => ({
+    panel.write(`perks|${shown}|${error}|${PERK_ORDER.map((p) => Number(hasPerk(state, p))).join('')}`, 'work', 'Automation', () => ({
       who: icon('automation'), name: 'Automation',
       facts: `<span class="fact">${icon('check')}<b>${PERK_ORDER.filter((p) => hasPerk(state, p)).length}/${PERK_ORDER.length}</b></span>`,
       middle: `<div class="opts">${PERK_ORDER.map((p) => {
@@ -35,7 +35,6 @@ export class AutomationView implements PanelView {
         + `${def.stone ? `<span class="cost${error === 'stone' ? ' short' : ''}">${icon(lookOf(state, 'wall').icon)}<b>${def.stone}</b></span>` : ''}</span></span>`, ` data-perk="${shown}"${error ? ' disabled' : ''}`),
       over: `<span class="note"><b class="line">${def.name}</b><b class="about">${def.desc}</b></span>`,
     }));
-    if (wrote) panel.reveal('.card.active');
   }
 
   act(act: string, target: HTMLElement): void {

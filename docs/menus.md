@@ -82,8 +82,7 @@ the age, so **no menu names one**: ask `src/ui/resources.ts`, the only file that
 ## Build
 
 Five groups by what the player wants to do (`BUILD_GROUPS` in `src/sim/categories.ts`): **Homes** and what villagers
-need near them, **Farm**, **Work**, **Water**, **Pretty** (plants, street, sights). Roof colours keep following a
-building's category.
+need near them, **Farm**, **Work**, **Water**, **Pretty** (plants, street, sights).
 
 ## Sizes
 

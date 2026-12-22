@@ -148,11 +148,6 @@ export class Panel {
     if (bar.style.transform !== fill) bar.style.transform = fill;
   }
 
-  /** Brings a card of the row into sight. */
-  reveal(selector: string): void {
-    this.find(selector)?.dispatchEvent(new CustomEvent('reveal', { bubbles: true }));
-  }
-
   find<T extends HTMLElement = HTMLElement>(selector: string): T | null {
     return this.root.querySelector<T>(selector);
   }

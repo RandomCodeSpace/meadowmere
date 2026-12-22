@@ -142,24 +142,16 @@ const ATMO_VERTEX = /* glsl */ `
   vAtmo = vec4(atmoPos.xyz, normalize(mat3(modelMatrix) * atmoNormal).y);
 `;
 
-/**
- * How far one roof's shade strays from its family's colour (multiplied with it):
- * a home from dim to bright and from brick red to apricot, all others only in
- * brightness. Kept close enough that every roof still reads as its family's
- * (tests/roofs.test.ts).
- */
-export const HOME_ROOFS = { dim: 0.86, bright: 1.12, brick: [1.0, 0.82, 1.0], apricot: [1.0, 1.5, 1.7] } as const;
-export const OTHER_ROOFS = { dim: 0.88, bright: 1.12 } as const;
+/** How far one building's brightness strays from the art's, so that no two are quite alike. */
+export const BUILDING_SHADE = { dim: 0.9, bright: 1.1 } as const;
 const glf = (v: number): string => v.toFixed(3);
-const glv = (v: readonly number[]): string => `vec3(${v.map(glf).join(', ')})`;
 
 /**
  * The marks on a model's colours (see models.ts), taken off again here. `vLit.x`
  * is 1 on a window whose building has its lights on: each building switches on
- * at its own moment as the evening comes. `vLit.y` is 1 on painted things (roofs,
- * the walls of homes), which the seasons do not turn. No two buildings are
- * painted quite alike: each roof takes its own shade of its family's colour, and
- * a home its own shade of wall, from a hash of where it stands.
+ * at its own moment as the evening comes. `vLit.y` is 1 on buildings, which the
+ * seasons do not turn. No two are quite alike: each takes its own shade, a home
+ * its own tint too, from a hash of where it stands.
  */
 const LIT_VERTEX = /* glsl */ `
   vLit = vec2(0.0);
@@ -179,9 +171,8 @@ const LIT_VERTEX = /* glsl */ `
         vLit.y = 1.0;
         float shade = fract(sin(dot(litAt, vec2(41.317, 27.163))) * 24634.6345);
         float hue = fract(sin(dot(litAt, vec2(17.071, 63.719))) * 35791.7123);
-        if (mark < 1.5) vColor.rgb *= mix(${glf(OTHER_ROOFS.dim)}, ${glf(OTHER_ROOFS.bright)}, shade);
-        else if (mark < 2.5) vColor.rgb *= (0.82 + 0.32 * hue) * mix(vec3(0.92, 1.02, 1.2), vec3(1.12, 0.97, 0.7), shade);
-        else vColor.rgb *= mix(${glf(HOME_ROOFS.dim)}, ${glf(HOME_ROOFS.bright)}, shade) * mix(${glv(HOME_ROOFS.brick)}, ${glv(HOME_ROOFS.apricot)}, hue);
+        if (mark < 1.5) vColor.rgb *= mix(${glf(BUILDING_SHADE.dim)}, ${glf(BUILDING_SHADE.bright)}, shade);
+        else vColor.rgb *= (0.86 + 0.26 * hue) * mix(vec3(0.94, 1.02, 1.14), vec3(1.1, 0.97, 0.78), shade);
       }
     }
   #endif

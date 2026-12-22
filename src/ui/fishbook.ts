@@ -16,12 +16,12 @@ const LOOKS: Record<FishKind, ['fish' | 'reef fish', number]> = {
 
 export class FishBookView extends Stall {
   readonly id = 'fishbook';
-  private kind: FishKind | null = null;
+  private shown: FishKind = FISH_ORDER[0]!;
 
   update(panel: Panel, state: GameState): void {
     const { book } = state.waterside;
-    const shown = this.kind ?? FISH_ORDER.find((k) => !book[k]) ?? FISH_ORDER[0]!;
-    const wrote = panel.write(`fish|${shown}|${FISH_ORDER.map((k) => book[k] ?? 0).join()}`, 'water', 'Fish book', () => ({
+    const { shown } = this;
+    panel.write(`fish|${shown}|${FISH_ORDER.map((k) => book[k] ?? 0).join()}`, 'water', 'Fish book', () => ({
       name: 'Fish book', facts: `<span class="fact">${icon('check')}<b>${fishKindsCaught(state)}/${FISH_ORDER.length}</b></span>`,
       middle: `<div class="opts">${FISH_ORDER.map((k) => {
         const def = FISH[k];
@@ -32,11 +32,10 @@ export class FishBookView extends Stall {
       }).join('')}</div>`,
       over: `${stallTabs(state, this.id)}<span class="note"><b class="line">${FISH[shown].note}</b></span>`,
     }));
-    if (wrote) panel.reveal('.card.active');
   }
 
   override act(act: string, target: HTMLElement, state: GameState): void {
     super.act(act, target, state);
-    if (act === 'fish') this.kind = target.dataset.fish as FishKind;
+    if (act === 'fish') this.shown = target.dataset.fish as FishKind;
   }
 }

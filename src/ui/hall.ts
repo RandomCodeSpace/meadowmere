@@ -65,7 +65,7 @@ export class HallView implements PanelView {
       const locked = why === 'level' ? `${icon('locked')}${icon('star')}<b>${to.level}</b>` : (why === 'needs' ? icon('locked') : '') + priceHtml(price);
       const says = why === 'level' ? `. Opens at level ${to.level}` : why === 'needs' ? '. The village is not ready yet' : why ? '. Not enough to pay for it' : '';
       return {
-        who: pictureOf(era.hall, this.baseUrl), name: era.name, tags: ` <small>${state.era + (next ? 2 : 1)}/${ERAS.length}</small>`,
+        who: pictureOf(era.hall, state.era + (next ? 1 : 0), this.baseUrl), name: era.name, tags: ` <small>${state.era + (next ? 2 : 1)}/${ERAS.length}</small>`,
         facts: factsHtml([{ icon: 'villagers', text: String(cap), label: `Room for ${cap} villagers` }]),
         middle: `<div class="needs">${this.groups.map((g) => this.tile(g)).join('')}${figures.map((n) => this.figure(n)).join('')}</div>`,
         actions: next ? button('go', 'upgrade', `Raise the town hall: become a ${era.name} for ${priceWords(price)}${says}`,
