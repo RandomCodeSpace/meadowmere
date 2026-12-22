@@ -82,8 +82,13 @@ test('with seeds in hand, a tap beside the fields shows which are empty, and one
 
 test('messages wait their turn, and why something cannot be done comes at once', async ({ page }) => {
   await openVillage(page);
-  await page.waitForTimeout(1500);
-  await expect.poll(() => messages(page), { timeout: 15_000 }).toEqual([]);
+  // The goals this village has done already are paid, and say so: until nothing more waits to be said.
+  await page.evaluate(() => (window as GameWindow).meadowmere!.advance(5));
+  await expect.poll(() => page.evaluate(() => {
+    const { hud } = (window as GameWindow).meadowmere! as unknown as { hud: { later: unknown[] } };
+    const { goalsPaid } = (window as GameWindow).meadowmere!.state;
+    return goalsPaid.length > 0 && hud.later.length === 0 && document.querySelectorAll('#toasts .toast').length === 0;
+  }), { timeout: 30_000 }).toBe(true);
   const say = (text: string, kind: 'good' | 'bad'): Promise<void> => page.evaluate(({ text, kind }) => {
     ((window as GameWindow).meadowmere! as unknown as { hud: { toast(text: string, kind: string): void } }).hud.toast(text, kind);
   }, { text, kind });
