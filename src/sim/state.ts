@@ -15,6 +15,7 @@ import {
 import {
   buildTime, hands, helpMore, improveTime, payMore, priceShare, reachMore, refundMore, storeMore, yieldMore,
 } from './research';
+import type { GreatWorks } from './greatworks';
 import type { LandmarkSteps } from './landmarks';
 import { bySea, harbourOpen } from './shore';
 import { atLeast, eraNeedsMet, eraOfHall, regionEra } from './eras';
@@ -383,6 +384,8 @@ export interface GameState {
   research: { tech: TechKind; done: number } | null;
   /** How far each landmark is restored (see src/sim/landmarks.ts): 0 a ruin to 3 finished. One not named is a ruin. */
   landmarks: LandmarkSteps;
+  /** The Great Works begun (see src/sim/greatworks.ts). Nothing sets it yet and it is not saved: the rules for them are still to come. */
+  works?: GreatWorks;
   /** The one being worked on, its step paid for, and how many of its seconds are done; or null. */
   restoring: { kind: LandmarkKind; done: number; /** When somebody is next sent out to work there. Never saved. */ callAt?: number } | null;
   /** The number of the last season that brought its rare fish (see `stepLandmarks`), or -1. */

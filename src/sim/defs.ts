@@ -2311,6 +2311,17 @@ export const TECH_ORDER = Object.keys(TECHS) as TechKind[];
 
 // ---- Landmarks ----------------------------------------------------------------------
 
+// The Great Works (see src/sim/greatworks.ts).
+/** In the order of their ages. Their models are `<name>_<step>`. */
+export const GREAT_WORK_KINDS = ['tower_of_light', 'wind_garden', 'sky_lift'] as const;
+export type GreatWorkKind = (typeof GREAT_WORK_KINDS)[number];
+/** The age each belongs to: Electric City, Green City, Sky City. */
+export const GREAT_WORK_AGE: Readonly<Record<GreatWorkKind, number>> = { tower_of_light: 5, wind_garden: 6, sky_lift: 7 };
+/** Steps of each: 0 is nothing yet, 1 to 7 are being built, 8 is finished. */
+export const GREAT_WORK_STEPS = 8;
+/** Tiles a work in the valley takes, each way. */
+export const GREAT_WORK_TILES = 3;
+
 /** Twelve old places in the outer regions, by area (see src/sim/landmarks.ts). Their models are `<name>_<step>`. */
 export const LANDMARK_AREAS = {
   coast: ['old_lighthouse', 'sunken_harbour', 'whale_bones'],

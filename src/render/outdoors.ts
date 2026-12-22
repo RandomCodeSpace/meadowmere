@@ -365,8 +365,9 @@ void main() {
   // A candle-like flicker, each lamp on its own.
   vBright = 0.88 + 0.12 * sin(uTime * 7.0 + glow.x * 3.1 + glow.z * 1.7) * sin(uTime * 3.3 + glow.z);
   // From far out a window is smaller than a pixel: its light must carry instead, wider and stronger the further the view.
+  // A great light (that of a Great Work) carries as it is.
   vBright *= glow.w < 0.0 ? 0.2 + 0.17 * uFar : 1.0 + 0.35 * uFar;
-  vec3 p = glow.xyz + (uRight * position.x + uUp * position.y) * abs(glow.w) * (1.0 + (glow.w < 0.0 ? 0.35 : 1.3) * uFar);
+  vec3 p = glow.xyz + (uRight * position.x + uUp * position.y) * abs(glow.w) * (1.0 + (glow.w < 0.0 ? 0.35 : 1.3 * min(1.0, 6.8 / (glow.w * glow.w))) * uFar);
   gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
 }`;
 
