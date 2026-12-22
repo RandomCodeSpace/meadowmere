@@ -3,7 +3,7 @@
 // cancelled via normal removal for half its coin cost (materials spent).
 
 import { expect, type Page } from '@playwright/test';
-import { BUILDINGS, REFUND } from '../../src/sim/defs';
+import { BUILDINGS } from '../../src/sim/defs';
 import { xpForLevel } from '../../src/sim/state';
 import {
   findSpot, openGame, pickBuilding, putToolAway, setState, tapMap, test, waitForGame, type GameWindow, sayYes,
@@ -29,13 +29,12 @@ function buildingAtTile(page: Page, x: number, y: number): Promise<SiteInfo | nu
   }, { x, y });
 }
 
-function goodsNow(page: Page): Promise<{ wood: number; stone: number; planks: number; coins: number; population: number }> {
+function storeNow(page: Page): Promise<{ wood: number; stone: number; coins: number; population: number }> {
   return page.evaluate(() => {
     const s = (window as GameWindow).meadowmere!.state;
     return {
-      wood: s.goods.wood,
-      stone: s.goods.stone,
-      planks: s.goods.planks,
+      wood: s.wood,
+      stone: s.stone,
       coins: s.coins,
       population: s.population,
     };
@@ -46,10 +45,7 @@ test('place a workshop with seeded materials, inspect its construction site, and
   const def = BUILDINGS.workshop;
   const buildSeconds = def.buildSeconds!;
   const woodNeed = def.wood!;
-  const stoneNeed = def.stone!;
-  expect(buildSeconds).toBe(60);
-  expect(woodNeed).toBe(4);
-  expect(stoneNeed).toBe(2);
+  expect(buildSeconds).toBeGreaterThan(20);
 
   await openGame(page);
   await setState(page, { level: def.level, xp: xpForLevel(def.level), coins: def.cost + 200 });
@@ -57,27 +53,22 @@ test('place a workshop with seeded materials, inspect its construction site, and
   // ---- Before seeding materials, the build card and hint explain what is short ----
   const card = await pickBuilding(page, 'workshop');
   await expect(card).toHaveClass(/poor/);
-  await expect(card).toHaveAttribute('aria-label', `${def.name}, ${def.cost} coins, ${woodNeed} wood, ${stoneNeed} stone`);
+  await expect(card).toHaveAttribute('aria-label', `${def.name}, ${def.cost} coins, ${woodNeed} wood`);
+  // One material at most: its picture and number, in coral while the village is short of it.
   const wood = card.locator('[data-part="frame"]');
-  const stone = card.locator('[data-part="wall"]');
+  await expect(card.locator('.cost')).toHaveCount(2);
   await expect(wood.locator('b')).toHaveText(String(woodNeed));
-  await expect(stone.locator('b')).toHaveText(String(stoneNeed));
-  for (const part of [wood, stone]) await expect(part).toHaveClass(/short/);
+  await expect(wood).toHaveClass(/short/);
   await expect(card.locator('[data-part="coins"]')).not.toHaveClass(/short/);
   // Picking it says where to get what is missing.
-  await expect(page.locator('#toasts')).toContainText(/clear wild rocks|Woodcutter's Lodge/);
+  await expect(page.locator('#toasts')).toContainText(/clear wild trees or build a Woodcutter's Lodge/);
 
   // ---- Seed inventory and place the workshop ----
   const extraWood = 3;
-  const extraStone = 2;
-  await page.evaluate(({ wood, stone }) => {
-    const s = (window as GameWindow).meadowmere!.state;
-    s.goods.wood = wood;
-    s.goods.stone = stone;
-  }, { wood: woodNeed + extraWood, stone: stoneNeed + extraStone });
+  await setState(page, { wood: woodNeed + extraWood });
 
   await expect(card).not.toHaveClass(/poor/);
-  for (const part of [wood, stone]) await expect(part).not.toHaveClass(/short/);
+  await expect(wood).not.toHaveClass(/short/);
 
   const spot = await findSpot(page, def.w, def.h);
   await tapMap(page, spot.centres[0]!);
@@ -87,9 +78,8 @@ test('place a workshop with seeded materials, inspect its construction site, and
   });
 
   const site = (await buildingAtTile(page, spot.x, spot.y))!;
-  const afterPlace = await goodsNow(page);
+  const afterPlace = await storeNow(page);
   expect(afterPlace.wood).toBe(extraWood);
-  expect(afterPlace.stone).toBe(extraStone);
 
   await putToolAway(page);
 
@@ -144,18 +134,12 @@ test('place a workshop with seeded materials, inspect its construction site, and
   });
 });
 
-test('cancel a workshop construction site for half coin refund with materials spent', async ({ page }) => {
+test('cancel a workshop construction site and get everything back', async ({ page }) => {
   const def = BUILDINGS.workshop;
   const woodNeed = def.wood!;
-  const stoneNeed = def.stone!;
 
   await openGame(page);
-  await setState(page, { level: def.level, xp: xpForLevel(def.level), coins: def.cost + 200 });
-  await page.evaluate(({ wood, stone }) => {
-    const s = (window as GameWindow).meadowmere!.state;
-    s.goods.wood = wood;
-    s.goods.stone = stone;
-  }, { wood: woodNeed + 1, stone: stoneNeed + 1 });
+  await setState(page, { level: def.level, xp: xpForLevel(def.level), coins: def.cost + 200, wood: woodNeed + 1 });
 
   await pickBuilding(page, 'workshop');
   const spot = await findSpot(page, def.w, def.h);
@@ -166,7 +150,7 @@ test('cancel a workshop construction site for half coin refund with materials sp
   });
   await putToolAway(page);
 
-  const beforeCancel = await goodsNow(page);
+  const beforeCancel = await storeNow(page);
   const sitePt = await page.evaluate(
     ({ x, y }) => (window as GameWindow).meadowmere!.pagePoint(x, y, 0.4),
     { x: spot.x + def.w / 2, y: spot.y + def.h / 2 },
@@ -181,18 +165,18 @@ test('cancel a workshop construction site for half coin refund with materials sp
   await expect(panel.getByRole('img', { name: /coins back/ })).toBeVisible();
   expect((await buildingAtTile(page, spot.x, spot.y))?.kind).toBe('construction_site');
 
-  // Second tap removes the site: half coin refund, materials stay spent.
+  // Second tap removes the site: nothing was built, so everything comes back.
   await sayYes(page);
   await expect(panel).toBeHidden();
   await expect.poll(() => buildingAtTile(page, spot.x, spot.y)).toBeNull();
 
-  const afterCancel = await goodsNow(page);
-  const expectedRefund = Math.floor(def.cost * REFUND);
+  const afterCancel = await storeNow(page);
+  const expectedRefund = def.cost;
   if (beforeCancel.population === 0 && afterCancel.population === 0) {
     expect(afterCancel.coins).toBe(beforeCancel.coins + expectedRefund);
   } else {
     expect(afterCancel.coins).toBeGreaterThanOrEqual(beforeCancel.coins + expectedRefund);
   }
-  expect(afterCancel.wood).toBe(beforeCancel.wood);
+  expect(afterCancel.wood).toBe(beforeCancel.wood + woodNeed);
   expect(afterCancel.stone).toBe(beforeCancel.stone);
 });

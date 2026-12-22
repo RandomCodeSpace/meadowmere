@@ -2,19 +2,19 @@
 // what comes, the crops that thrive, and what all that does on the farm.
 
 import { icon, iconName, type IconName } from '../icons';
-import { BUILDINGS, CROPS, CROP_ORDER, GOODS, SEASONS, WEATHER, type GoodKind } from '../sim/defs';
+import { BUILDINGS, CROPS, CROP_ORDER, SEASONS, WEATHER, type ProduceDef } from '../sim/defs';
 import { cropRate, momentAt, produceRate } from '../sim/seasons';
-import { xpForLevel, type GameState } from '../sim/state';
-import { sunUp, timeOfDay, weatherAt } from '../sim/weather';
+import { onWildLand, xpForLevel, type GameState } from '../sim/state';
+import { skyTime, sunUp, weatherAt } from '../sim/weather';
+import { cropIcon } from './build';
 import { clockText, number, setText } from './dom';
 import { dyn, type Panel, type PanelView } from './panel';
 import { skyDetails } from './play';
-import { goodIcon } from './resources';
 
 /** The weather's symbol, with the moon for the sun on a clear night. */
 export function skyEmoji(state: GameState): string {
   const kind = weatherAt(state);
-  return kind === 'clear' && !sunUp(timeOfDay(state)) ? '🌙' : WEATHER[kind].emoji;
+  return kind === 'clear' && !sunUp(skyTime(state)) ? '🌙' : WEATHER[kind].emoji;
 }
 
 interface Pace {
@@ -24,17 +24,21 @@ interface Pace {
   label: string;
 }
 
-/** What the season, the weather and the hour make quicker or slower now: crops, and goods the village makes. */
+/** What the season, the weather and the hour make quicker or slower now: crops, and what the village's buildings make. */
 export function pacesNow(state: GameState): Pace[] {
   const m = momentAt(state);
-  const made = new Set<GoodKind | undefined>(state.buildings.map((b) => BUILDINGS[b.kind].produce?.good));
-  const all: [GoodKind, string, number][] = [
-    ...CROP_ORDER.filter((c) => state.level >= CROPS[c].level).map((c): [GoodKind, string, number] => [c, CROPS[c].name, cropRate(c, m)]),
-    ...GOODS.filter((g) => g.pen && made.has(g.kind)).map((g): [GoodKind, string, number] => [g.kind, g.name, produceRate(g.kind as Parameters<typeof produceRate>[0], m)]),
+  const made = new Map<string, ProduceDef>();
+  for (const b of state.producers) {
+    const produce = BUILDINGS[b.kind].produce;
+    if (produce?.boost && !onWildLand(state, b)) made.set(produce.name, produce);
+  }
+  const all: [IconName, string, number][] = [
+    ...CROP_ORDER.filter((c) => state.level >= CROPS[c].level).map((c): [IconName, string, number] => [cropIcon(c), CROPS[c].name, cropRate(c, m)]),
+    ...[...made.values()].map((p): [IconName, string, number] => [iconName(p.emoji), p.name, produceRate(p.boost, m)]),
   ];
-  return all.filter(([, , rate]) => Math.abs(rate - 1) > 0.005).map(([good, name, rate]) => {
+  return all.filter(([, , rate]) => Math.abs(rate - 1) > 0.005).map(([picture, name, rate]) => {
     const by = Math.round((rate - 1) * 100);
-    return { icon: goodIcon(good), rate, label: `${name} ${by > 0 ? '+' : '−'}${Math.abs(by)}%` };
+    return { icon: picture, rate, label: `${name} ${by > 0 ? '+' : '−'}${Math.abs(by)}%` };
   });
 }
 
@@ -58,7 +62,7 @@ export class SkyView implements PanelView {
     const from = xpForLevel(level);
     panel.fill(remaining === null ? 1 : (xp - from) / (xp - from + remaining), 'xp');
     setText(panel.dyn('left')!, remaining === null ? 'Top' : `${number(remaining)} to go`);
-    setText(panel.dyn('clock')!, clockText(timeOfDay(state), state.localClock === null ? 10 : 1).replace(/[\s\u202f]?[AP]M/i, ''));
+    setText(panel.dyn('clock')!, clockText(skyTime(state), state.localClock === null ? 10 : 1).replace(/[\s\u202f]?[AP]M/i, ''));
     later.forEach((l, i) => setText(panel.dyn(`later-${i}`)!, `${l.minutes}m`));
   }
 }

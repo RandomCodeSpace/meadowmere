@@ -8,21 +8,21 @@
 // on screen.
 
 import {
-  BUILDINGS, CROPS, ERAS, GOOD_INFO, LANTERN_LEVEL, MAP_H, MAP_W, MOVE_IN_HAPPINESS, PERKS, PLOT_COUNT, PLOT_SIZE, REGION_INFO,
-  SEASONS, type BuildingKind, type CropKind, type GoodKind, type PerkKind, type Region,
+  BUILDINGS, CROPS, ERAS, GROUP_INFO, improveSeconds, LANTERN_LEVEL, MAP_H, MAP_W, MOVE_IN_HAPPINESS, PERKS, PLOT_COUNT, PLOT_SIZE, REGION_INFO,
+  SEASONS, type BuildingKind, type CropKind, type Stored, type PerkKind, type Region,
 } from '../sim/defs';
-import { eraNeeds } from '../sim/eras';
+import { eraNeeds, leftBehind, resourceInfo, type GroupState } from '../sim/eras';
 import { HARBOUR_Y } from '../sim/coast';
 import { harbourOpen, harbourPlots } from '../sim/shore';
 import { groupOf } from '../sim/categories';
 import { QUESTS, currentQuest, isEraGoal, regionsOwned } from '../sim/quests';
 import { cropSeason, cropsIn, listWords } from '../sim/seasons';
 import {
-  WAGON_H, WAGON_W, anyOrderFillable, canFill, caravanHere, caravanStop, cartSpot, makes, merchantHere,
+  WAGON_H, WAGON_W, anyOrderFillable, canFill, caravanHere, caravanStop, cartSpot, makes, merchantHere, swapError,
 } from '../sim/trade';
 import {
   atBuildLimit, buildingAt, cropStage, hasAdjacentWater, landError, onWildLand, placementError, plotLand, plotRect, produceReady, regionAt,
-  tileOwned, townHall, upgradeError,
+  tileOwned, townHall, upgradeError, upgradePrice, waitsForRoom,
   type Building, type GameState, landLevel, landPrice,
 } from '../sim/state';
 import { seasonAt } from '../sim/weather';
@@ -31,7 +31,6 @@ import type { Tool } from './hud';
 import { hasMaterials, materialCost, materialSource } from './resources';
 import { stage, type StageRect } from './stage';
 import { stripBox } from './strip';
-import { dealsOf } from './trade';
 
 export type GuideStep =
   /** A toolbar button. Seeds, when the goal wants a particular crop, open on it. */
@@ -254,39 +253,26 @@ function seasonFlow(state: GameState, ctx: GuideContext): GuideStep | null {
 // ---- Trading, land and the merchant ---------------------------------------------
 
 /**
- * The good to make next for the order board: the first missing good, that
- * the village can make now, of the order closest to complete. Null when no
- * order is waiting on something the village can make.
+ * The resource to bring in next for the order board: what the order closest to
+ * complete is short of. Null when no order is waiting on something the village
+ * makes now.
  */
-export function neededGood(state: GameState): GoodKind | null {
-  let best: GoodKind | null = null;
-  let bestMissing = Infinity;
+export function neededResource(state: GameState): Stored | null {
+  let best: Stored | null = null;
+  let bestDone = -1;
   for (const slot of state.orders) {
     const order = slot.order;
-    if (!order || canFill(state, order)) continue;
-    let missing = 0;
-    let first: GoodKind | null = null;
-    for (const item of order.items) {
-      const short = item.count - state.goods[item.good];
-      if (short <= 0) continue;
-      missing += short * GOOD_INFO[item.good].price;
-      if (!first && canMake(state, item.good)) first = item.good;
-    }
-    if (first && missing < bestMissing) {
-      bestMissing = missing;
-      best = first;
+    if (!order || canFill(state, order) || !makes(state, order.want)) continue;
+    const done = state[order.want] / order.count;
+    if (done > bestDone) {
+      bestDone = done;
+      best = order.want;
     }
   }
   return best;
 }
 
-function canMake(state: GameState, good: GoodKind): boolean {
-  const info = GOOD_INFO[good];
-  if (info.pen) return makes(state, good);
-  return state.level >= info.level;
-}
-
-/** Fill a ready order or guide the player to the missing good. */
+/** Fill a ready order or guide the player to what is missing. */
 function ordersFlow(state: GameState, ctx: GuideContext): GuideStep | null {
   const h = hall(state);
   if (!h) return null;
@@ -297,19 +283,15 @@ function ordersFlow(state: GameState, ctx: GuideContext): GuideStep | null {
     if (ctx.tool.type !== 'none') return doneStep(ctx.tool);
     return ctx.selected ? null : { kind: 'tool', tool: 'orders', text: 'Tap for orders' };
   }
-  const good = neededGood(state);
-  if (!good) return null;
-  const info = GOOD_INFO[good];
-  if (info.pen) {
-    const pen = nearest(state, (b) => BUILDINGS[b.kind].produce?.good === good && produceReady(state, b));
-    return pen ? gatherFlow(ctx, pen, 'collect', `Collect ${info.name.toLowerCase()} for an order`, 'Tap Collect') : null;
-  }
-  const crop = good as CropKind;
-  const ripe = nearest(state, (b) => b.kind === 'field' && b.crop?.kind === crop && cropStage(state, b) === 3);
-  if (ripe) return gatherFlow(ctx, ripe, 'harvest', `Harvest for an order`, 'Tap Harvest');
+  const what = neededResource(state);
+  if (!what) return null;
+  const maker = nearest(state, (b) => BUILDINGS[b.kind].produce?.gives === what && produceReady(state, b) && !waitsForRoom(state, b));
+  if (maker) return gatherFlow(ctx, maker, 'collect', `Collect ${what} for an order`, 'Tap Collect');
+  if (what !== 'food') return null;
+  const ripe = nearest(state, (b) => b.kind === 'field' && cropStage(state, b) === 3 && !waitsForRoom(state, b));
+  if (ripe) return gatherFlow(ctx, ripe, 'harvest', 'Harvest for an order', 'Tap Harvest');
   // Already growing: nothing to do but wait for it.
-  if (state.buildings.some((b) => b.crop?.kind === crop)) return null;
-  return sowFlow(state, ctx, crop);
+  return state.buildings.some((b) => b.crop) ? null : sowFlow(state, ctx);
 }
 
 /** Plots of wild land that can be bought now, nearest the town hall first; empty when none can. */
@@ -361,8 +343,7 @@ function landFlow(state: GameState, ctx: GuideContext, towards?: RingRegion, har
 function merchantFlow(state: GameState, ctx: GuideContext): GuideStep | null {
   if (!merchantHere(state)) return null;
   if (ctx.sheet === 'merchant') {
-    const deal = dealsOf(state).find((d) => d.times.length);
-    if (deal) return { kind: 'sheet', act: `merchant-${deal.id}`, text: deal.id === 'sell' ? 'Sell to him' : 'Buy what an order lacks' };
+    if (!swapError(state)) return { kind: 'sheet', act: 'merchant-swap', text: 'Swap with him' };
     return null;
   }
   if (ctx.sheet) return null;
@@ -413,6 +394,16 @@ export function guideStep(state: GameState, ctx: GuideContext): GuideStep | null
   if (ctx.sheet) return null;
 
   if (quest.quest.era !== undefined) return eraFlow(state, ctx);
+
+  if (quest.quest.group) {
+    const g = leftBehind(state).find((o) => o.group === quest.quest.group)!;
+    for (const { kind } of g.missing) {
+      const step = buildFlow(state, ctx, kind);
+      if (step) return step;
+    }
+    return improveFlow(state, ctx, [g]);
+  }
+
 
   if (quest.quest.perk) return perkFlow(state, ctx, quest.quest.perk);
 
@@ -521,9 +512,9 @@ export function goalBlocker(state: GameState): string | null {
   const short = Math.ceil(def.cost - state.coins);
   if (short > 0) return `The ${def.name} costs ${def.cost} 🪙: ${short} more to go`;
   for (const m of materialCost(def)) {
-    const have = state.goods[m.good];
+    const have = state[m.good];
     if (have < m.count) {
-      const g = GOOD_INFO[m.good];
+      const g = resourceInfo(m.good, state.era);
       return `The ${def.name} needs ${m.count} ${g.emoji} ${g.name.toLowerCase()} (have ${have}): ${materialSource(state, m.good)}`;
     }
   }
@@ -542,16 +533,45 @@ function eraFlow(state: GameState, ctx: GuideContext): GuideStep | null {
     const next = ERAS[state.era + 1];
     return gatherFlow(ctx, hall, 'upgrade', 'Raise the town hall', next ? `Become a ${next.name}` : 'Tap to raise');
   }
-  for (const need of eraNeeds(state, state.era + 1)) {
-    if (need.kind !== 'building' || need.met || !need.building) continue;
-    const def = BUILDINGS[need.building];
-    // A tier above the first (a covered market) is an improvement, not a building.
-    if (!def.category || state.level < def.level || state.era < (def.era ?? 0)) continue;
-    if (state.sites.some((b) => b.construction?.kind === need.building)) continue;
-    if (def.region && !groundOf(state, need.building)) return landFlow(state, ctx, def.region, harbourOpen(state, need.building));
-    return buildFlow(state, ctx, need.building);
+  // What still has to be built first: improving takes time, and can go on beside it.
+  const groups = leftBehind(state);
+  for (const g of groups) {
+    for (const { kind } of g.missing) {
+      const def = BUILDINGS[kind];
+      if (state.level < def.level || state.era < (def.era ?? 0)) continue;
+      const step = def.region && !groundOf(state, kind) ? landFlow(state, ctx, def.region, harbourOpen(state, kind)) : buildFlow(state, ctx, kind);
+      if (step) return step;
+    }
+  }
+  return improveFlow(state, ctx, groups);
+}
+
+/** The next building that is behind and can be improved now, the nearest to the hall first. */
+function improveFlow(state: GameState, ctx: GuideContext, groups: readonly GroupState[]): GuideStep | null {
+  for (const g of groups) {
+    // One already picked is as good as the nearest.
+    const ids = ctx.selected && g.behind.includes(ctx.selected.id) ? [ctx.selected.id, ...g.behind] : g.behind;
+    for (const id of ids) {
+      const b = state.byId.get(id)!;
+      if (upgradeError(state, b) !== null) continue;
+      return gatherFlow(ctx, b, 'upgrade', `Improve the ${BUILDINGS[b.kind].name}`, 'Tap to improve');
+    }
   }
   return null;
+}
+
+/** What holds a group back, in words: what to build, what is being worked on, and what the next improvement still needs. */
+function groupWaiting(state: GameState, g: GroupState): string {
+  const { emoji } = GROUP_INFO[g.group];
+  const build = g.missing.map((m) => (m.count > 1 ? `${m.count} more of the ${BUILDINGS[m.kind].name}` : `a ${BUILDINGS[m.kind].name}`));
+  if (build.length) return `${emoji} Still to build: ${listWords(build)}.`;
+  const waiting = g.behind.map((id) => state.byId.get(id)!);
+  const next = waiting.find((b) => !b.improvement && !b.construction);
+  if (!next) return `🔨 The work goes on: ${waiting.length} still to finish.`;
+  const to = BUILDINGS[BUILDINGS[next.kind].upgradeTo!];
+  if (state.level < to.level) return `${emoji} The ${to.name} opens at level ${to.level}.`;
+  const costs = [`${upgradePrice(next.kind)} 🪙`, ...materialCost(to).map((m) => `${m.count} ${resourceInfo(m.good, state.era).emoji}`)];
+  return `${emoji} Improve each to the ${to.name}: ${costs.join(' and ')}. ${g.ready} of ${g.total} are ready.`;
 }
 
 /** What the next era still needs, in words, e.g. "Town needs: 55 villagers (41), a School". */
@@ -559,7 +579,9 @@ function eraWaiting(state: GameState): string {
   const next = ERAS[state.era + 1];
   if (!next) return '🏙️ Your village is a city.';
   const missing = eraNeeds(state, state.era + 1).filter((n) => !n.met)
-    .map((n) => (n.kind === 'building' ? `a ${n.text}` : `${n.text} (${Math.floor(n.have)} now)`));
+    .map((n) => (n.kind === 'group' ? `${n.text.toLowerCase()} (${n.have} of ${n.need})` : `${n.text} (${Math.floor(n.have)} now)`));
+  const hall = townHall(state);
+  if (hall?.improvement) return `🔨 The town hall is being raised. ${formatTime(improveSeconds(hall.improvement.to) - (state.time - hall.improvement.startedAt))} to go.`;
   if (missing.length === 0) return `${next.emoji} Tap the town hall, then raise it to become a ${next.name}.`;
   return `${next.emoji} To become a ${next.name}, the village needs ${missing.join(', ')}. Tap the town hall to see the list.`;
 }
@@ -567,6 +589,8 @@ function eraWaiting(state: GameState): string {
 /** What to tell a player who asks about a goal the guide has nothing to point at right now. */
 export function goalWaiting(state: GameState): string {
   const id = currentQuest(state)?.quest.id ?? '';
+  const group = currentQuest(state)?.quest.group;
+  if (group) return groupWaiting(state, leftBehind(state).find((g) => g.group === group)!);
   if (isEraGoal(state)) return eraWaiting(state);
   if (id === 'canal' && diggingFromWater(state)) return '⛏️ Villagers will dig it, then it fills with water.';
   if (id === 'harvest_season' || id === 'harvest_season10') {
@@ -785,7 +809,7 @@ export class Guide {
     if (active && state.quest < QUESTS.length) {
       const toolKey = ctx.tool.type === 'build' ? `b:${ctx.tool.kind}` : ctx.tool.type === 'seed' ? `s:${ctx.tool.crop}` : ctx.tool.type;
       const st = state.stats;
-      const cacheKey = `${state.rev}|${state.quest}|${state.level}|${Math.floor(state.coins)}|${state.goods.wood}|${state.goods.stone}|${state.goods.planks}|${state.population}|${Math.floor(state.time)}|${st.planted}|${st.harvested}|${st.filled}|${st.collected}|${st.upgraded}|${st.caravans}|${toolKey}|${ctx.selected?.id ?? 0}|${ctx.plot ?? -1}|${ctx.sheet ?? ''}`;
+      const cacheKey = `${state.rev}|${state.quest}|${state.level}|${Math.floor(state.coins)}|${state.wood}|${state.stone}|${state.population}|${Math.floor(state.time)}|${st.planted}|${st.harvested}|${st.filled}|${st.collected}|${st.upgraded}|${st.caravans}|${toolKey}|${ctx.selected?.id ?? 0}|${ctx.plot ?? -1}|${ctx.sheet ?? ''}`;
       if (state === this.stepCacheState && cacheKey === this.stepCacheKey) {
         step = this.stepCacheValue;
       } else {

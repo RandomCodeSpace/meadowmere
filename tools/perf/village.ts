@@ -3,7 +3,7 @@
 // for repeatable performance benchmarks and regression tests.
 
 import {
-  BUILDINGS, CROP_ORDER, GOODS, MAP_H, MAP_W, MAX_LEVEL, PLOT_COUNT,
+  BUILDINGS, CROP_ORDER, MAP_H, MAP_W, MAX_LEVEL, PLOT_COUNT,
   TICK, WEATHER_BLEND_SECONDS, WEATHER_SPELL_SECONDS,
   type BuildingKind, type CropKind,
 } from '../../src/sim/defs';
@@ -13,7 +13,7 @@ import { recompute, settleNeeds, step } from '../../src/sim/sim';
 import {
   TOWNHALL_X, TOWNHALL_Y, newGame, placeBuilding, placementError,
   plantCrop, plotColumn, plotRow, refreshCapacity, regionAt, removeBuilding, tileIndex, townHall,
-  upgradeBuilding, type Building, type GameState,
+  finishImprovement, upgradeBuilding, type Building, type GameState,
 } from '../../src/sim/state';
 import { emptySky, skyAt, spellAt, spellWeather, timeOfDay, weatherAt } from '../../src/sim/weather';
 
@@ -87,7 +87,7 @@ export function buildBenchmarkVillage(seed = BENCH_SEED): GameState {
   state.food = 10_000;
   state.xp = 100_000;
   state.quest = 30;
-  for (const g of GOODS) state.goods[g.kind] = 80;
+  state.food = state.wood = state.stone = 80;
 
   // Own 60 of 64 plots: all valley and all 4 outer regions, leaving the 4 far corners wild
   // so wild-land shading and land signposts stay exercised too.
@@ -165,7 +165,7 @@ export function buildBenchmarkVillage(seed = BENCH_SEED): GameState {
           if (Math.max(Math.abs(dx), Math.abs(dy)) < r - stride + 1) continue;
           const b = tryPlace(state, kind, cx + dx, cy + dy);
           if (!b) continue;
-          for (let u = 0; u < upgrades; u++) upgradeBuilding(state, b.id);
+          for (let u = 0; u < upgrades; u++) if (upgradeBuilding(state, b.id) !== null) finishImprovement(state, b);
           out.push(b);
         }
       }
@@ -291,9 +291,7 @@ export function buildBenchmarkVillage(seed = BENCH_SEED): GameState {
   // Park merchant and caravan on the map so their models/crates/icons are active too.
   state.merchant.leavesAt = state.time + 1800;
   state.merchant.nextAt = state.time + 10000;
-  state.merchant.want = 'wheat';
-  state.merchant.wantLeft = 20;
-  state.merchant.wantPrice = 10;
+  state.merchant.deal = { take: 'food', takes: 48, give: 'wood', gives: 6 };
 
   recompute(state);
   settleNeeds(state);

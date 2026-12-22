@@ -1,11 +1,11 @@
 // Perks: a field given a crop to keep sows itself again and is harvested by the
 // hands; a pen is collected by the herders; the town hall lists every perk; the
-// map marks what is looked after, and what waits for room in the storehouse.
+// map marks what is looked after, and what waits for room in the store.
 //
 // The village is set up as a save, written before the game first starts: a town
 // with a field and a coop by the town hall, rich and experienced enough for the
-// perks. The test plays the buying, the switching and the assigning through the
-// panels, and lets the village run with `advance`.
+// perks. The test plays the assigning through the
+// panel, and lets the village run with `advance`.
 
 import { expect, type Page } from '@playwright/test';
 import { AUTO_DELAY, BUILDINGS, CROPS, ERAS, MAX_LEVEL, PERKS, type BuildingKind } from '../../src/sim/defs';
@@ -59,13 +59,12 @@ const advance = (page: Page, seconds: number): Promise<void> =>
 
 interface Seen {
   coins: number;
-  wheat: number;
-  eggs: number;
+  food: number;
   automated: number;
   harvested: number;
   perks: string[];
-  field: { crop: string | null; plantedAt: number; assign: string | null; stuck: boolean };
-  coop: { batchStart: number; perksOff: number; stuck: boolean };
+  field: { crop: string | null; plantedAt: number; assign: string | null; };
+  coop: { batchStart: number };
 }
 
 function seen(page: Page, ids: { field: number; coop: number }): Promise<Seen> {
@@ -74,10 +73,10 @@ function seen(page: Page, ids: { field: number; coop: number }): Promise<Seen> {
     const f = s.byId.get(field)!;
     const c = s.byId.get(coop)!;
     return {
-      coins: s.coins, wheat: s.goods.wheat, eggs: s.goods.eggs, automated: s.automated, harvested: s.stats.harvested,
+      coins: s.coins, food: s.food, automated: s.automated, harvested: s.stats.harvested,
       perks: [...s.perks],
-      field: { crop: f.crop?.kind ?? null, plantedAt: f.crop?.plantedAt ?? -1, assign: f.assign, stuck: f.stuck },
-      coop: { batchStart: c.batchStart, perksOff: c.perksOff, stuck: c.stuck },
+      field: { crop: f.crop?.kind ?? null, plantedAt: f.crop?.plantedAt ?? -1, assign: f.assign },
+      coop: { batchStart: c.batchStart },
     };
   }, ids);
 }
@@ -126,7 +125,7 @@ test('assign a crop that sows and harvests itself, collect eggs automatically, s
   if (landscape) await page.screenshot({ path: shot('field-panel') });
   const sown = await seen(page, ids);
   await advance(page, CROPS.wheat.growTime * (1 + AUTO_DELAY) + 2);
-  await expect.poll(async () => (await seen(page, ids)).wheat).toBeGreaterThanOrEqual(sown.wheat + CROPS.wheat.goods);
+  await expect.poll(async () => (await seen(page, ids)).food).toBeGreaterThanOrEqual(sown.food + CROPS.wheat.food);
   const after = await seen(page, ids);
   expect(after.automated).toBeGreaterThan(sown.automated);
   // Brought in by the hands, not by the player: no harvest counted for the goals.
@@ -143,7 +142,7 @@ test('assign a crop that sows and harvests itself, collect eggs automatically, s
   if (landscape) await page.screenshot({ path: shot('pen-panel') });
   const herded = await seen(page, ids);
   await advance(page, BUILDINGS.coop.produce!.seconds * (1 + AUTO_DELAY) + 2);
-  await expect.poll(async () => (await seen(page, ids)).eggs).toBeGreaterThan(herded.eggs);
+  await expect.poll(async () => (await seen(page, ids)).food).toBeGreaterThan(herded.food);
   expect((await seen(page, ids)).coop.batchStart).toBeGreaterThan(herded.coop.batchStart);
 
   // ---- Every perk, from the town hall ----
@@ -165,19 +164,16 @@ test('assign a crop that sows and harvests itself, collect eggs automatically, s
   await panel.locator('.perk.owned').first().tap();
   await expect(panel.locator('.note .line')).toHaveText(PERKS.replant.name);
   await expect(panel.locator('.note .about')).toHaveText(PERKS.replant.desc);
-  await expect(panel.locator('[data-act="perk-buy"]')).toHaveCount(0);
   if (landscape) await page.screenshot({ path: shot('perks-overview') });
   await panel.locator('.close').tap();
   await expect(panel).toBeHidden();
 
-  // ---- Signs on the map: a crate where the storehouse is full, a gear only over a selected building that is looked after ----
+  // ---- Signs on the map: a crate where the store is full, a gear only over a selected building that is looked after ----
   await page.evaluate(() => {
     const s = (window as GameWindow).meadowmere!.state;
-    s.goods.eggs = s.goodsCapacity;
+    s.food = s.storage;
   });
   await advance(page, BUILDINGS.coop.produce!.seconds * (1 + AUTO_DELAY) + 2);
-  await expect.poll(async () => (await seen(page, ids)).coop.stuck).toBe(true);
-  expect((await seen(page, ids)).field.stuck).toBe(false);
   // Drawn on the next frame.
   await expect.poll(() => page.evaluate(() => {
     const r = (window as GameWindow).meadowmere!.renderer as unknown as { icons: Map<string, { count: number }> };
@@ -189,10 +185,13 @@ test('assign a crop that sows and harvests itself, collect eggs automatically, s
   if (landscape) await page.screenshot({ path: shot('map-signs') });
   // Room again: the coop is collected and the crate goes.
   await page.evaluate(() => {
-    (window as GameWindow).meadowmere!.state.goods.eggs = 0;
+    (window as GameWindow).meadowmere!.state.food = 0;
   });
   await advance(page, 2);
-  await expect.poll(async () => (await seen(page, ids)).coop.stuck).toBe(false);
+  await expect.poll(() => page.evaluate(() => {
+    const r = (window as GameWindow).meadowmere!.renderer as unknown as { icons: Map<string, { count: number }> };
+    return r.icons.get('full')!.count;
+  })).toBe(0);
   const gears = () => page.evaluate(() => {
     const r = (window as GameWindow).meadowmere!.renderer as unknown as { icons: Map<string, { count: number }> };
     return r.icons.get('auto')!.count;
@@ -215,5 +214,4 @@ test('assign a crop that sows and harvests itself, collect eggs automatically, s
   const reloaded = await seen(page, ids);
   expect(reloaded.perks.sort()).toEqual(['harvest', 'herd', 'replant']);
   expect(reloaded.field.assign).toBe('wheat');
-  expect(reloaded.coop.perksOff).toBe(0);
 });

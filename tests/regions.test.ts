@@ -4,21 +4,22 @@
 import { lookModel } from '../src/sim/looks';
 import { describe, expect, it } from 'vitest';
 import {
-  BUILDINGS, CARAVAN_FIRST, CARAVAN_MAX_GAP, ERAS, CARAVAN_MIN_GAP, CARAVAN_STAY, CARAVAN_VALUE, MAP_H, MAP_W, PLOT_COUNT, PLOT_SIZE,
-  RING, TICK, VALLEY_MAP_SIZE, type BuildingKind, type Region,
+  BASE_STORAGE, BUILDINGS, CARAVAN_FIRST, CARAVAN_MAX_GAP, ERAS, CARAVAN_MIN_GAP, CARAVAN_STAY, CARAVAN_VALUE, MATERIALS, VALUE, MAP_H, MAP_W, PLOT_COUNT, PLOT_SIZE,
+  RING, TICK, VALLEY_MAP_SIZE, isKind, type BuildingKind, type Region,
 } from '../src/sim/defs';
 import { QUESTS, checkQuests, questFromSave, regionsOwned } from '../src/sim/quests';
 import { deserialize, serialize } from '../src/sim/save';
-import { fastForward, step } from '../src/sim/sim';
+import { step } from '../src/sim/sim';
 import {
   ROAD_Y, TOWNHALL_X, TOWNHALL_Y, buyPlot, collectProduce, inBounds, newGame, onWildLand, placeBuilding, placementError,
   emptyState, plotOfTile, plotRect, produceReady, refreshCapacity, refundOf, regionAt, removeBuilding, riverCentre, riverTile, tileIndex, townHall,
-  townHallAt, upgradeBuilding,
+  townHallAt,
   upgradeError, type GameState,
 } from '../src/sim/state';
-import { availableGoods, caravanHere, fillOrder, makes, orderValue, valueOf } from '../src/sim/trade';
+import { caravanHere, fillOrder, makes, orderValue } from '../src/sim/trade';
 import { allModelKeys, thumbnailKeys } from '../src/render/pack';
 import { MOUNTAIN_VIEW, borderReach, fitView, groundReach, widestSpan } from '../src/render/view';
+import { catchUp, improve, pass } from './helpers';
 
 const SEED = 4321;
 
@@ -40,6 +41,7 @@ function everywhere(seed = SEED): GameState {
   state.owned.fill(1);
   state.level = 10;
   state.coins = 1_000_000;
+  state.wood = state.stone = 1000;
   inEra(state, ERAS.length - 1);
   return state;
 }
@@ -109,7 +111,7 @@ describe('the map and its regions', () => {
     for (const b of state.buildings) {
       if (regionAt(b.x, b.y) !== 'valley') {
         expect(b.id).toBeLessThan(state.wildBelow);
-        expect(refundOf(state, b)).toBe(0);
+        expect(refundOf(state, b)).toEqual({ coins: 0, wood: 0, stone: 0 });
       }
     }
     // A new village owns only the middle, as before.
@@ -134,7 +136,7 @@ describe('region workplaces', () => {
   it('are built only in their own region, on land the player owns', () => {
     const state = everywhere();
     const valley: [number, number] = [TOWNHALL_X + 5, TOWNHALL_Y];
-    for (const kind of ['quarry', 'forager_hut', 'beehive', 'berry_bush', 'fishing_dock', 'caravan_stop'] as BuildingKind[]) {
+    for (const kind of ['quarry', 'forager_hut', 'berry_bush', 'fishing_dock', 'caravan_stop'] as BuildingKind[]) {
       expect(placementError(state, kind, ...valley), kind).toBe('region');
     }
     // On wild land, the land comes first.
@@ -144,7 +146,7 @@ describe('region workplaces', () => {
     expect(placementError(fresh, 'quarry', MAP_W / 2, 3)).toBe('wild');
   });
 
-  it('puts a quarry in the hills that makes stone, which pays for a Grand House and a mine', () => {
+  it('puts a quarry in the hills that makes stone, which pays for a mine; the mine fills the purse', () => {
     const state = everywhere();
     clear(state, 40, 3, 2, 2);
     const quarry = placeBuilding(state, 'quarry', 40, 3)!;
@@ -152,19 +154,22 @@ describe('region workplaces', () => {
     expect(regionAt(40, 3)).toBe('hills');
     // A mine needs stone as well as coins.
     clear(state, 50, 3, 2, 2);
+    state.stone = 0;
     expect(placementError(state, 'mine', 50, 3)).toBe('stone');
     run(state, BUILDINGS.quarry.produce!.seconds + 1);
     expect(produceReady(state, quarry)).toBe(true);
     const got = collectProduce(state, quarry.id)!;
-    expect(got.goods).toBe(BUILDINGS.quarry.produce!.goods);
-    expect(state.goods.stone).toBe(BUILDINGS.quarry.produce!.goods);
-    state.goods.stone = BUILDINGS.mine.stone!;
+    expect(got).toMatchObject({ gives: 'stone', amount: BUILDINGS.quarry.produce!.amount });
+    expect(state.stone).toBe(BUILDINGS.quarry.produce!.amount);
+    state.stone = BUILDINGS.mine.stone!;
     const coins = state.coins;
-    expect(placeBuilding(state, 'mine', 50, 3)).not.toBeNull();
-    expect(state.goods.stone).toBe(0);
+    const mine = placeBuilding(state, 'mine', 50, 3)!;
+    expect(mine).not.toBeNull();
+    expect(state.stone).toBe(0);
     expect(state.coins).toBe(coins - BUILDINGS.mine.cost);
-    expect(makes(state, 'gems')).toBe(true);
-    expect(availableGoods(state).map((g) => g.kind)).toEqual(expect.arrayContaining(['stone', 'gems']));
+    expect(makes(state, 'stone')).toBe(true);
+    state.time += BUILDINGS.mine.produce!.seconds;
+    expect(collectProduce(state, mine.id)).toMatchObject({ gives: 'coins', amount: BUILDINGS.mine.produce!.amount });
   });
 
   it('puts a fishing dock only on the river bank, beside open water', () => {
@@ -187,8 +192,7 @@ describe('region workplaces', () => {
     state.time += BUILDINGS.fishing_dock.produce!.seconds;
     const food = state.food;
     collectProduce(state, dock.id);
-    expect(state.goods.fish).toBe(BUILDINGS.fishing_dock.produce!.goods);
-    expect(state.food).toBeGreaterThan(food);
+    expect(state.food).toBe(food + BUILDINGS.fishing_dock.produce!.amount);
   });
 
   it('puts a caravan stop only beside a path in the west', () => {
@@ -199,7 +203,7 @@ describe('region workplaces', () => {
     expect(placementError(state, 'caravan_stop', 3, ROAD_Y + 4)).toBe('beside');
   });
 
-  it('lets wild berries be picked only once their land is bought, and counts them as made then', () => {
+  it('lets wild berries be picked only once their land is bought', () => {
     const state = newGame(SEED);
     state.level = 10;
     state.coins = 1e6;
@@ -208,25 +212,30 @@ describe('region workplaces', () => {
     expect(onWildLand(state, bush)).toBe(true);
     expect(produceReady(state, bush)).toBe(false);
     expect(collectProduce(state, bush.id)).toBeNull();
-    expect(makes(state, 'berries')).toBe(false);
-    expect(availableGoods(state).some((g) => g.kind === 'berries')).toBe(false);
     state.owned[plotOfTile(bush.x, bush.y)] = 1;
     expect(produceReady(state, bush)).toBe(true);
-    expect(collectProduce(state, bush.id)!.goods).toBe(BUILDINGS.berry_bush.produce!.goods);
-    expect(makes(state, 'berries')).toBe(true);
+    expect(collectProduce(state, bush.id)).toMatchObject({ gives: 'food', amount: BUILDINGS.berry_bush.produce!.amount });
     // It grew wild: clearing it pays nothing.
-    expect(refundOf(state, bush)).toBe(0);
+    expect(refundOf(state, bush).coins).toBe(0);
   });
 
-  it('makes the Guildhall, the City Hall, the Inn and the mine need stone, never a home or a workplace that gives jobs early', () => {
+  it('costs coins and at most one of wood and stone: wood up to the Village, stone from the Town on, and never more than the store can hold by then', () => {
+    let room = BASE_STORAGE;
+    ERAS.forEach((era, i) => {
+      room = BASE_STORAGE + (BUILDINGS[era.hall].storage ?? 0);
+      for (const def of Object.values(BUILDINGS)) {
+        if ((def.era ?? 0) !== i || isKind(def.kind, 'townhall')) continue;
+        expect(def.wood && def.stone, def.kind).toBeFalsy();
+        if (i >= 2) expect(def.wood, def.kind).toBeUndefined();
+        // (A region building opens with its region, whatever its own era says.)
+        if (i < 2 && !def.region) expect(def.stone && def.level <= 6, def.kind).toBeFalsy();
+        for (const m of MATERIALS) expect(def[m] ?? 0, def.kind).toBeLessThanOrEqual(room);
+      }
+      const next = ERAS[i + 1] && BUILDINGS[ERAS[i + 1]!.hall];
+      if (next) for (const m of MATERIALS) expect(next[m] ?? 0, next.kind).toBeLessThanOrEqual(room);
+    });
+    // Homes never wait for the hills.
     for (const def of Object.values(BUILDINGS)) if (def.housing) expect(def.stone, def.kind).toBeUndefined();
-    expect(BUILDINGS.workshop_2.stone).toBeUndefined();
-    expect(BUILDINGS.bakery_2.stone).toBeUndefined();
-    for (const kind of ['townhall_4', 'townhall_5', 'tavern_2', 'mine'] as BuildingKind[]) {
-      expect(BUILDINGS[kind].stone, kind).toBeGreaterThan(0);
-    }
-    // The halls before them do not: the hills open only once the village is a town.
-    for (const kind of ['townhall_2', 'townhall_3'] as BuildingKind[]) expect(BUILDINGS[kind].stone, kind).toBeUndefined();
   });
 
   it('makes the Guildhall need stone from the hills', () => {
@@ -235,16 +244,15 @@ describe('region workplaces', () => {
     const hall = townHall(state)!;
     clear(state, 40, 3, 2, 2);
     placeBuilding(state, 'quarry', 40, 3);
-    clear(state, TOWNHALL_X + 5, TOWNHALL_Y, 2, 2);
-    const market = placeBuilding(state, 'market', TOWNHALL_X + 5, TOWNHALL_Y)!;
-    upgradeBuilding(state, market.id);
+    catchUp(state);
     state.population = 500;
     state.happiness = 100;
+    state.stone = 0;
     expect(upgradeError(state, hall)).toBe('stone');
-    state.goods.stone = BUILDINGS.townhall_4.stone!;
-    expect(upgradeBuilding(state, hall.id)).not.toBeNull();
+    state.stone = BUILDINGS.townhall_4.stone!;
+    expect(improve(state, hall.id)).not.toBeNull();
     expect(hall.kind).toBe('townhall_4');
-    expect(state.goods.stone).toBe(0);
+    expect(state.stone).toBe(0);
   });
 });
 
@@ -272,15 +280,15 @@ describe('caravans', () => {
     expect(caravanHere(state)).toBe(true);
     expect(state.events.some((e) => e.type === 'caravan' && e.arrived)).toBe(true);
     const order = state.caravan.order!;
-    const value = valueOf(order.items);
-    expect(order.items.length).toBeGreaterThanOrEqual(2);
+    const value = order.count * VALUE[order.want];
     expect(value).toBeGreaterThan(orderValue(state.level) * CARAVAN_VALUE * 0.4);
     expect(order.coins).toBeGreaterThan(value * 2);
-    // Only goods the village can make; a region good among them.
-    const can = new Set(availableGoods(state).map((g) => g.kind));
-    for (const item of order.items) expect(can.has(item.good)).toBe(true);
+    // Something the village makes, and no more than its store can hold.
+    expect(makes(state, order.want)).toBe(true);
+    expect(order.count).toBeLessThanOrEqual(state.storage);
+    state[order.want] = order.count - 1;
     expect(fillOrder(state, order.id)).toBeNull();
-    for (const item of order.items) state.goods[item.good] = item.count;
+    state[order.want] = order.count;
     const coins = state.coins;
     expect(fillOrder(state, order.id)).toBe(order);
     expect(state.coins).toBe(coins + order.coins);
@@ -304,12 +312,11 @@ describe('caravans', () => {
     expect(loaded.caravan.leavesAt).toBe(state.caravan.leavesAt);
     // A strict backup reads it too.
     expect(deserialize(JSON.parse(JSON.stringify(serialize(state, 1))), true)!.caravan.order).toEqual(order);
-    // Time away is caught up two hours at most at once; the caravan is still there after the first.
-    expect(fastForward(loaded, CARAVAN_STAY / 2).caravan).toBe(true);
-    const summary = fastForward(loaded, CARAVAN_STAY / 2 + 5);
+    pass(loaded, CARAVAN_STAY / 2);
+    expect(caravanHere(loaded)).toBe(true);
+    pass(loaded, CARAVAN_STAY / 2 + 5);
     expect(caravanHere(loaded)).toBe(false);
-    expect(loaded.events.some((e) => e.type === 'caravan')).toBe(false);
-    expect(summary.caravan).toBe(false);
+    expect(loaded.events.filter((e) => e.type === 'caravan')).toEqual([{ type: 'caravan', arrived: false }]);
   });
 
   it('stop coming when the stop is cleared', () => {
@@ -328,8 +335,9 @@ describe('goals of the outer regions', () => {
     const ids = QUESTS.map((q) => q.id);
     const at = (id: string): number => ids.indexOf(id);
     expect(at('happy90')).toBeLessThan(at('wilds'));
-    expect(ids.slice(at('wilds'), at('merchant'))).toEqual([
-      'wilds', 'forager', 'fishing', 'town', 'boathouse', 'watermill', 'autocollect', 'quarry', 'market_town', 'caravan', 'caravan1', 'mine', 'regions4',
+    // The goals of bringing everything up to date come before each era goal (see upkeep.test.ts).
+    expect(ids.slice(at('wilds'), at('merchant')).filter((id) => !id.startsWith('ready_'))).toEqual([
+      'wilds', 'forager', 'fishing', 'town', 'boathouse', 'watermill', 'autocollect', 'quarry', 'market_town', 'clocktower', 'caravan', 'caravan1', 'mine', 'regions4',
     ]);
     expect(ids.slice(-2)).toEqual(['merchant', 'city']);
   });
@@ -385,7 +393,7 @@ describe('saves from the smaller maps', () => {
     expect([cottage.x, cottage.y]).toEqual([hall72 + 4 + 12, hall72 + 12]);
     const tree = state.buildings.find((b) => b.kind === 'tree_oak' && b.x === 12 && b.y === 12)!;
     expect(tree).toBeDefined();
-    expect(refundOf(state, tree)).toBe(0);
+    expect(refundOf(state, tree).coins).toBe(0);
     // The land it bought, counted from the middle, is still the land beside its town hall.
     expect(state.owned[plotOfTile(TOWNHALL_X - PLOT_SIZE, TOWNHALL_Y)]).toBe(1);
     expect(state.owned[plotOfTile(TOWNHALL_X - 2 * PLOT_SIZE, TOWNHALL_Y)]).toBe(1);
@@ -396,7 +404,7 @@ describe('saves from the smaller maps', () => {
     expect(river).toBeGreaterThan(MAP_H * 2);
     expect(state.byId.get(state.grid[tileIndex(0, ROAD_Y)]!)?.kind).toBe('road');
     expect(state.buildings.some((b) => b.kind === 'berry_bush')).toBe(true);
-    for (const b of state.buildings) if (regionAt(b.x, b.y) !== 'valley') expect(refundOf(state, b)).toBe(0);
+    for (const b of state.buildings) if (regionAt(b.x, b.y) !== 'valley') expect(refundOf(state, b)).toEqual({ coins: 0, wood: 0, stone: 0 });
     // Ids stay unique, and it is saved on today's map and not moved again.
     const ids = state.buildings.map((b) => b.id);
     expect(new Set(ids).size).toBe(ids.length);
@@ -514,6 +522,7 @@ describe('the guide out to the regions', () => {
     const state = newGame(SEED);
     state.level = 10;
     state.coins = 1e6;
+    state.wood = 400;
     state.quest = QUESTS.findIndex((q) => q.id === 'forager');
     const none = { tool: { type: 'none' as const }, selected: null };
     const step = guideStep(state, none);

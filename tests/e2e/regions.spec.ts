@@ -89,6 +89,7 @@ async function roadToForest(page: Page): Promise<number> {
     for (const p of owned) s.owned[p] = 1;
     s.level = 10;
     s.coins = 200_000;
+    s.wood = 500;
     // The forest opens to a village (see ERAS): raise the hall that far.
     s.buildings.find((b) => b.kind === 'townhall')!.kind = 'townhall_2';
     s.rev++;
@@ -206,30 +207,27 @@ test('buy a plot of the forest, build a forager\'s hut there from the Wilds tab,
   await expect(page.locator('#palette')).toBeHidden();
 
   // It makes mushrooms: wait for a batch, tap the hut, collect.
-  await page.evaluate((s) => ((window as GameWindow).meadowmere as unknown as Handle).advance(s), BUILDINGS.forager_hut.produce!.seconds / slowestProduceRate('mushrooms') + 1);
-  const before = await page.evaluate(() => (window as GameWindow).meadowmere!.state.goods.mushrooms);
+  await page.evaluate((s) => ((window as GameWindow).meadowmere as unknown as Handle).advance(s), BUILDINGS.forager_hut.produce!.seconds / slowestProduceRate(BUILDINGS.forager_hut.produce!.boost) + 1);
+  const before = await page.evaluate(() => (window as GameWindow).meadowmere!.state.stats.collected);
   // Forest trees right around the hut can stand between it and the camera,
   // and a tap picks what is nearest the finger: clear the hut's surroundings
   // first, as a player tidying the forest would, so the tap lands on the hut.
   await page.evaluate(({ x0, y0, hutX, hutY }) => {
     const game = (window as GameWindow).meadowmere! as unknown as {
-      state: { buildings: { id: number; kind: string; x: number; y: number }[]; goods: { wood: number } };
+      state: { buildings: { id: number; kind: string; x: number; y: number }[] };
       remove(b: unknown): void;
-      sell(good: 'wood', count: number): void;
     };
     for (const b of [...game.state.buildings]) {
       if (b.x === hutX && b.y === hutY) continue;
       if (b.x >= x0 && b.x <= x0 + 6 && b.y >= y0 && b.y <= y0 + 6) game.remove(b);
     }
-    // Logs from the clearing can fill the storehouse. Make room for the mushrooms.
-    if (game.state.goods.wood) game.sell('wood', game.state.goods.wood);
   }, { x0: spot.x - 2, y0: spot.y - 2, hutX: spot.x, hutY: spot.y });
   await setView(page, { x: spot.x + 1, z: spot.y + 1, span: 14 });
   const at = await page.evaluate(({ x, y }) => ((window as GameWindow).meadowmere as unknown as Handle).pagePoint(x, y, 0.5), { x: spot.x + 1, y: spot.y + 1 });
   // A tap on a workplace with a batch waiting collects it, as with a pen.
   await tapMap(page, at);
-  await expect.poll(() => page.evaluate(() => (window as GameWindow).meadowmere!.state.goods.mushrooms))
-    .toBe(before + BUILDINGS.forager_hut.produce!.goods);
+  await expect.poll(() => page.evaluate(() => (window as GameWindow).meadowmere!.state.stats.collected))
+    .toBe(before + 1);
 
   // A quarry is refused outside the hills, with a message naming them.
   await setView(page, { x: spot.x + 1, z: spot.y - 3, span: 14 });

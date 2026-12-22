@@ -125,7 +125,8 @@ test('tapping villagers, animals, trees, crops, decor and ponds opens anchored b
   await tapMap(page, henPt!);
   await expect(bubble).toBeVisible();
   await expect(bubble).toHaveAttribute('data-kind', 'animal');
-  await expect(bubble.getByRole('img', { name: /eggs/ })).toBeVisible();
+  // What the hens bring: food, and how much.
+  await expect(bubble.getByRole('img', { name: `${BUILDINGS.coop.produce!.amount} food`, exact: true })).toBeVisible();
   await expect(bubble.getByRole('img', { name: 'Time left' })).toBeVisible();
 
   // ---- Make a cottage with a walking villager and tap the villager ----
@@ -238,11 +239,11 @@ test('planting from the field opens the matching seed row in place of the panel'
   await tapMap(page, field.centres[0]!);
   await putToolAway(page);
   await tapMap(page, field.centres[0]!);
-  const seed = page.locator('#panel [data-act="plant"][data-crop="strawberry"]');
+  const seed = page.locator('#panel [data-act="plant"][data-crop="corn"]');
   await expect(seed.locator(':scope > .art')).toBeVisible();
   await revealCard(page, seed);
   await seed.tap();
   await expect(page.locator('#panel')).toBeHidden();
-  await expect(page.locator('#cards .active[data-crop="strawberry"]')).toBeVisible();
-  expect(at(await snapshot(page), field.x, field.y)?.crop).toBe('strawberry');
+  await expect(page.locator('#cards .active[data-crop="corn"]')).toBeVisible();
+  expect(at(await snapshot(page), field.x, field.y)?.crop).toBe('corn');
 });

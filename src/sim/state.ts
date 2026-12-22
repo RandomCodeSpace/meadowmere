@@ -2,16 +2,17 @@
 // Pure data and logic: nothing here touches the DOM or the renderer.
 
 import {
-  BASE_GOODS_STORAGE, BASE_STORAGE, BASE_KIND, BUILDINGS, BUILD_LIMITS, CROPS, GOODS, GOOD_INFO, IRRIGATION_RADIUS, LEVEL_XP, MAP_H, MAP_W,
-  MAX_HARVEST_BONUS, MAX_LEVEL, ORDER_SLOTS, PERKS, PERK_ORDER, REFUND, START_COINS, START_FOOD, SURPLUS_PRICE, WATER_VERSION, isKind,
+  BASE_STORAGE, BASE_KIND, BUILDINGS, BUILD_LIMITS, CROPS, IRRIGATION_RADIUS, LEVEL_XP, MAP_H, MAP_W,
+  MAX_HELP, MAX_LEVEL, ORDER_SLOTS, PERKS, PERK_ORDER, REFUND, START_COINS, START_FOOD, WATER_VERSION, improveSeconds, isKind,
   LAND_LEVEL_CAP, LAND_LEVEL_FIRST, LAND_PLOTS_PER_LEVEL, LAND_PRICE_BASE, LAND_PRICE_GROWTH, LAND_PRICE_ROUND,
   LAND_PRICE_STEP, LAND_XP_SHARE, RING_PRICE_BASE, RING_PRICE_STEP,
   MATERIALS, OUTCROP_STONE, ROCK_STONE, TREE_REGROW_SECONDS, TREE_WOOD,
   ORIGINAL_MAP_SIZE, VALLEY_MAP_SIZE, PLOT_COUNT, PLOT_MIN_LAND, PLOT_SIZE, PLOTS_X, PLOTS_Y, RING, START_PLOT_X, START_PLOT_Y,
-  type BuildingKind, type CropKind, type FishKind, type GoodKind, type NeedKind, type PerkKind, type ProduceDef, type Region,
+  type BuildingKind, type CropKind, type FishKind, type Helped, type NeedKind, type PerkKind, type Region, type Resource,
+  type Stored,
 } from './defs';
 import { bySea, harbourOpen } from './shore';
-import { eraNeedsMet, eraOfHall, regionEra } from './eras';
+import { atLeast, eraNeedsMet, eraOfHall, regionEra } from './eras';
 import { ripenedInSeason } from './seasons';
 import { HARBOUR_Y, NO_SEA, SEA_VERSION, coastRow, coastRows, riverAt, riverLine } from './coast';
 
@@ -31,6 +32,11 @@ export interface Building {
   y: number;
   crop: Crop | null;
   construction?: { kind: BuildingKind; startedAt: number };
+  /**
+   * Being improved into this kind. Until it is done the building stays what it
+   * was: its homes, its work and its room in the store all go on.
+   */
+  improvement?: { to: BuildingKind; startedAt: number };
   /** Pens only: game time (seconds) when the batch now being made was started. */
   batchStart: number;
   // The rest is only meaningful for homes.
@@ -52,10 +58,11 @@ export interface Building {
    * while the village has the seed drill (see src/sim/perks.ts), or null.
    */
   assign: CropKind | null;
-  /** The perks switched off for this building alone, as PerkDef bits. */
-  perksOff: number;
-  /** True while automation has something ready here that the storehouse has no room for. Derived, never saved. */
-  stuck: boolean;
+  /**
+   * How much more a harvest or batch here gives, from the helpers that reach
+   * it (0.5 = 50% more; see `HelpDef`). Derived, never saved.
+   */
+  bonus: number;
 }
 
 export type CitizenState = 'home' | 'going' | 'visiting' | 'returning' | 'digging';
@@ -105,20 +112,17 @@ export type GameEvent =
   | { type: 'merchant'; arrived: boolean }
   | { type: 'caravan'; arrived: boolean }
   | { type: 'lanterns' }
+  /** A building has become the next kind up. The town hall says so with `era` instead. */
+  | { type: 'improved'; building: number }
   /** The town hall was raised: the village is now in this era (see ERAS). */
   | { type: 'era'; era: number };
 
-/** One kind of good and a number of units of it. */
-export interface GoodCount {
-  good: GoodKind;
-  count: number;
-}
-
-/** A request on the order board: bring these goods, get these coins and experience. */
+/** A request on the order board: bring this much of one resource, get these coins and experience. */
 export interface Order {
   /** Never reused, so a button can name exactly the order it shows. */
   id: number;
-  items: GoodCount[];
+  want: Stored;
+  count: number;
   coins: number;
   xp: number;
 }
@@ -148,12 +152,24 @@ export interface Merchant {
   nextAt: number;
   /** Game time he leaves; 0 while he is away. */
   leavesAt: number;
-  /** While he is here: the good he buys, how many more he takes, and what he pays for each. */
-  want: GoodKind | null;
-  wantLeft: number;
-  wantPrice: number;
-  /** He sells one bundle per visit. */
-  sold: boolean;
+  /** What he swaps while he is here, and in how many more equal deals. */
+  deal: MerchantDeal | null;
+  dealsLeft: number;
+}
+
+/** What something costs, or gives back. */
+export interface Cost {
+  coins: number;
+  wood: number;
+  stone: number;
+}
+
+/** The merchant takes this much of one resource and gives that much of another. */
+export interface MerchantDeal {
+  take: Stored;
+  takes: number;
+  give: Stored;
+  gives: number;
 }
 
 export interface Stats {
@@ -166,7 +182,7 @@ export interface Stats {
   collected: number;
   /** Orders filled on the order board. */
   filled: number;
-  /** Trades with the travelling merchant, selling or buying. */
+  /** Swaps with the travelling merchant. */
   traded: number;
   /** Caravan orders filled. */
   caravans: number;
@@ -192,16 +208,19 @@ export interface GameState {
   rng: number;
   /** Simulation seconds per real second, shared by devices playing this village. */
   speed: number;
-  /** Game time in seconds. Keeps running (capped) while the game is closed. */
+  /** Game time in seconds. It runs only while the game is open and on screen. */
   time: number;
   /**
    * The phone's clock as local days since 1970 (see `localDays` in weather.ts)
-   * while the player has chosen to follow it, else null: the time of day then
-   * comes from `time`. Set by the game every frame; never saved.
+   * while the player has chosen to follow it, else null. It only sets the light
+   * (see `skyTime`): no rule reads it. Set by the game every frame; never saved.
    */
   localClock: number | null;
   coins: number;
+  /** In store, each up to `storage`. An older save may hold more: it is kept until used. */
   food: number;
+  wood: number;
+  stone: number;
   xp: number;
   level: number;
   nextId: number;
@@ -228,23 +247,21 @@ export interface GameState {
   population: number;
   housing: number;
   jobs: number;
+  /** The most food, wood and stone the store holds, each. Derived from the town hall and the barns. */
   storage: number;
-  /** Units of each good in the storehouse. */
-  goods: Record<GoodKind, number>;
-  /** Capacity for each kind of good. Derived from the buildings. */
-  goodsCapacity: number;
   /** The order board. */
   orders: OrderSlot[];
   /** Id the next order gets. */
   nextOrderId: number;
-  /**
-   * Game time each good was last made (harvested or collected). New orders
-   * favour goods made within `RECENT_GOODS_SECONDS` (see `recentGoods`).
-   */
-  produced: Partial<Record<GoodKind, number>>;
   merchant: Merchant;
   caravan: Caravan;
-  harvestBonus: number;
+  /** How much more taxes the homes pay, from the bakeries (0.1 = 10%). Derived. */
+  taxBonus: number;
+  /**
+   * The most buildings of each kind (or better) the village has had at once.
+   * Each counts and pays its experience once, however often it is cleared and built again.
+   */
+  raised: Partial<Record<BuildingKind, number>>;
   /** The settlement era (index into ERAS), from the town hall's tier. Derived. */
   era: number;
   happiness: number;
@@ -266,23 +283,20 @@ export interface GameState {
    * (trees, rocks). Clearing it can yield materials but never a coin refund.
    */
   wildBelow: number;
+  /** Buildings being built or improved, so only those need a clock. Derived. */
   sites: Building[];
   /** A felled wild tree keeps its original id, but the tile is free to build on. */
   regrowth: { id: number; kind: BuildingKind; x: number; y: number; cutAt: number }[];
   /** 1 for every plot of land the player owns, by plot index (see `plotIndex`). */
   owned: Uint8Array;
   waterside: Waterside;
-  /** Harvests and batches villagers have brought in themselves (see `villagersBringIn`). A running count, never saved. */
-  tended: number;
-  /** Coins villagers have paid for seed to sow again what they brought in. A running count, never saved. */
-  tendedSeed: number;
-  /** The perks the village has unlocked (see PERKS). */
+  /** The perks the village's eras have opened (see PERKS). */
   perks: Set<PerkKind>;
   /** Fields and everything with a batch to make, for the perks to look after. Derived. */
   producers: Building[];
   /** Harvests and batches automation has brought in. A running count, never saved. */
   automated: number;
-  /** Bumps whenever a perk is bought, switched or a field given a crop to keep. Never saved. */
+  /** Bumps whenever perks open or a field is given a crop to keep. Never saved. */
   perkRev: number;
 }
 
@@ -475,13 +489,6 @@ export function createWater(seed: number, version = 1, headlands = version >= SE
   return water;
 }
 
-/** A storehouse with nothing in it. */
-export function emptyGoods(): Record<GoodKind, number> {
-  const goods = {} as Record<GoodKind, number>;
-  for (const g of GOODS) goods[g.kind] = 0;
-  return goods;
-}
-
 /** A fresh order board: every slot empty, each getting an order from `time` on. */
 export function emptyOrders(time: number): OrderSlot[] {
   const slots: OrderSlot[] = [];
@@ -498,7 +505,7 @@ function makeBuilding(id: number, kind: BuildingKind, x: number, y: number): Bui
     id, kind, x, y, crop: null, batchStart: 0,
     residents: 0, happiness: 50, needs: emptyNeeds(), moveTimer: 0, leaveTimer: 0,
     comfort: 0, comfortNight: 0, comfortRain: 0,
-    assign: null, perksOff: 0, stuck: false,
+    assign: null, bonus: 0,
   };
 }
 
@@ -528,14 +535,14 @@ export function insertBuilding(state: GameState, kind: BuildingKind, x: number, 
 export function emptyState(seed: number, waterVersion = 1, headlands = waterVersion >= SEA_VERSION ? 0 : NO_SEA): GameState {
   return {
     seed, rng: seed | 0, speed: 1, time: 0, localClock: null,
-    coins: START_COINS, food: START_FOOD, xp: 0, level: 1, nextId: 1,
+    coins: START_COINS, food: START_FOOD, wood: 0, stone: 0, xp: 0, level: 1, nextId: 1,
     buildings: [], byId: new Map(), grid: new Int32Array(MAP_W * MAP_H),
     water: createWater(seed, waterVersion, headlands), canals: new Map(), waterRev: 1, waterVersion,
     headlands, coast: coastRows({ seed, waterVersion, headlands }), citizens: [],
     rev: 1, derivedRev: 0,
-    population: 0, housing: 0, jobs: 0, storage: BASE_STORAGE, harvestBonus: 0, era: 0,
-    goods: emptyGoods(), goodsCapacity: BASE_GOODS_STORAGE, orders: emptyOrders(0), nextOrderId: 1, produced: {},
-    merchant: { nextAt: 0, leavesAt: 0, want: null, wantLeft: 0, wantPrice: 0, sold: false },
+    population: 0, housing: 0, jobs: 0, storage: BASE_STORAGE, taxBonus: 0, raised: {}, era: 0,
+    orders: emptyOrders(0), nextOrderId: 1,
+    merchant: { nextAt: 0, leavesAt: 0, deal: null, dealsLeft: 0 },
     caravan: { nextAt: 0, leavesAt: 0, order: null },
     happiness: 50, quest: 0, goalsPaid: [],
     stats: { planted: 0, harvested: 0, built: 0, upgraded: 0, collected: 0, filled: 0, traded: 0, caravans: 0, seasonal: 0 },
@@ -543,7 +550,6 @@ export function emptyState(seed: number, waterVersion = 1, headlands = waterVers
     // A blank map owns all its land; `newGame` keeps only the middle.
     owned: new Uint8Array(PLOT_COUNT).fill(1),
     waterside: emptyWaterside(),
-    tended: 0, tendedSeed: 0,
     perks: new Set(), producers: [], automated: 0, perkRev: 0,
   };
 }
@@ -838,7 +844,7 @@ export function buyPlot(state: GameState, plot: number): number | null {
  * `connect`: a canal tile that does not touch water or another canal tile.
  */
 export type PlaceError =
-  | 'limit' | 'bounds' | 'wild' | 'water' | 'occupied' | 'shore' | 'region' | 'beside' | 'connect' | 'wood' | 'stone' | 'planks' | 'coins' | 'level' | 'era';
+  | 'limit' | 'bounds' | 'wild' | 'water' | 'occupied' | 'shore' | 'region' | 'beside' | 'connect' | 'wood' | 'stone' | 'coins' | 'level' | 'era';
 
 /** True when tile (x, y) is a dug/planned/filled canal tile. */
 export function isCanal(state: GameState, x: number, y: number): boolean {
@@ -1025,8 +1031,14 @@ export function buildingCount(state: GameState, kind: BuildingKind): number {
   return count;
 }
 
+/** How many of a kind (of any level) a village in `era` may have, or undefined for as many as it likes. */
+export function buildLimit(kind: BuildingKind, era: number): number | undefined {
+  const limits = BUILD_LIMITS[BASE_KIND[kind]];
+  return limits?.[Math.min(era, limits.length - 1)];
+}
+
 export function atBuildLimit(state: GameState, kind: BuildingKind): boolean {
-  const cap = BUILD_LIMITS[BASE_KIND[kind]]?.[state.era];
+  const cap = buildLimit(kind, state.era);
   return cap !== undefined && buildingCount(state, kind) >= cap;
 }
 
@@ -1064,7 +1076,7 @@ export function placementError(state: GameState, kind: BuildingKind, x: number, 
     if (state.era < (def.era ?? 0)) return 'era';
     if (atBuildLimit(state, kind)) return 'limit';
     if (state.coins < def.cost) return 'coins';
-    for (const m of MATERIALS) if (state.goods[m] < (def[m] ?? 0)) return m;
+    for (const m of MATERIALS) if (state[m] < (def[m] ?? 0)) return m;
   }
   return null;
 }
@@ -1086,14 +1098,12 @@ export function besides(state: GameState, what: 'water' | 'road', x: number, y: 
 /**
  * Totals that follow directly from which buildings exist. Refreshed at once
  * when the player builds or clears, so a harvest in the same moment already
- * counts the new barn or windmill.
+ * counts the new barn.
  */
 export function refreshCapacity(state: GameState): void {
   let housing = 0;
   let jobs = 0;
   let storage = BASE_STORAGE;
-  let goodsStorage = BASE_GOODS_STORAGE;
-  let bonus = 0;
   // A map without a town hall (only ever a test's or a tool's) keeps the era it was given.
   let era = state.era;
   for (const b of state.buildings) {
@@ -1102,19 +1112,15 @@ export function refreshCapacity(state: GameState): void {
     housing += def.housing ?? 0;
     jobs += def.jobs ?? 0;
     storage += def.storage ?? 0;
-    goodsStorage += def.goodsStorage ?? 0;
-    bonus += def.harvestBonus ?? 0;
   }
   state.housing = housing;
   state.jobs = jobs;
   state.storage = storage;
-  state.goodsCapacity = goodsStorage;
-  state.harvestBonus = Math.min(bonus, MAX_HARVEST_BONUS);
   if (state.era !== era) {
     state.era = era;
     // Applies to hall upgrades and to older villages loading for the first time.
     for (const kind of PERK_ORDER) {
-      if (kind === 'cart' || PERKS[kind].era > era || state.perks.has(kind)) continue;
+      if (PERKS[kind].era > era || state.perks.has(kind)) continue;
       state.perks.add(kind);
       if (kind === 'replant') {
         for (const b of state.buildings) if (b.crop && !b.assign) b.assign = b.crop.kind;
@@ -1124,28 +1130,86 @@ export function refreshCapacity(state: GameState): void {
   }
 }
 
+/** What a helper is for: the buildings its bonus goes to (see `HelpDef`), or null for a building nothing helps. */
+export function helpedBy(kind: BuildingKind): Helped | null {
+  if (kind === 'field') return 'fields';
+  const produce = BUILDINGS[kind].produce;
+  if (!produce) return null;
+  if (produce.animal) return 'pens';
+  return produce.gives === 'wood' || produce.gives === 'stone' ? produce.gives : null;
+}
+
+/**
+ * Works out what the helpers add, everywhere: those of the whole village add
+ * up, and of those that reach only so far the best one near a building counts.
+ */
+export function refreshBonuses(state: GameState): void {
+  const village: Record<Helped, number> = { fields: 0, pens: 0, wood: 0, stone: 0, taxes: 0 };
+  const near: Building[] = [];
+  for (const b of state.buildings) {
+    const helps = BUILDINGS[b.kind].helps;
+    if (helps?.radius) near.push(b);
+    else if (helps) village[helps.what] += helps.bonus;
+  }
+  state.taxBonus = Math.min(MAX_HELP, village.taxes);
+  for (const b of state.producers) {
+    const what = helpedBy(b.kind);
+    let best = 0;
+    const c = centreOf(b);
+    for (const helper of near) {
+      const helps = BUILDINGS[helper.kind].helps!;
+      if (helps.what !== what || helps.bonus <= best) continue;
+      const h = centreOf(helper);
+      if ((h.x - c.x) ** 2 + (h.y - c.y) ** 2 <= helps.radius! ** 2) best = helps.bonus;
+    }
+    b.bonus = what ? Math.min(MAX_HELP, village[what] + best) : 0;
+  }
+}
+
+/**
+ * Experience for a building just finished or improved into `kind`, once for
+ * each the village has ever had at the same time: clearing one and building it
+ * again pays nothing. Returns true when it paid.
+ */
+export function buildXp(state: GameState, kind: BuildingKind): boolean {
+  let count = 0;
+  for (const b of state.buildings) if (b.id >= state.wildBelow && atLeast(b.kind, kind)) count++;
+  return payRaised(state, kind, count);
+}
+
+/** Pays the experience of `kind` when the village now has more of them than ever before. */
+export function payRaised(state: GameState, kind: BuildingKind, count: number): boolean {
+  if (count <= (state.raised[kind] ?? 0)) return false;
+  state.raised[kind] = count;
+  addXp(state, BUILDINGS[kind].xp);
+  return true;
+}
+
 export function placeBuilding(state: GameState, kind: BuildingKind, x: number, y: number): Building | null {
   if (placementError(state, kind, x, y)) return null;
   const def = BUILDINGS[kind];
   state.coins -= def.cost;
-  for (const m of MATERIALS) state.goods[m] -= def[m] ?? 0;
+  for (const m of MATERIALS) state[m] -= def[m] ?? 0;
   if (def.buildSeconds) {
     const site = insertBuilding(state, 'construction_site', x, y);
     site.construction = { kind, startedAt: state.time };
     state.sites.push(site);
     return site;
   }
-  state.stats.built++;
   const b = insertBuilding(state, kind, x, y);
   refreshCapacity(state);
-  addXp(state, def.xp);
+  if (buildXp(state, kind)) state.stats.built++;
   return b;
 }
 
-/** Only active projects and cleared tiles need a clock. Also runs during offline catch-up. */
+/** Finishes what is being built and improved, and grows felled trees again: only those need a clock. */
 export function stepConstruction(state: GameState, previousTime: number): void {
   for (let i = state.sites.length - 1; i >= 0; i--) {
     const b = state.sites[i]!;
+    if (b.improvement) {
+      if (state.time - b.improvement.startedAt + 1e-8 >= improveSeconds(b.improvement.to)) finishImprovement(state, b);
+      continue;
+    }
     const { kind, startedAt } = b.construction!;
     const def = BUILDINGS[kind];
     const duration = def.buildSeconds!;
@@ -1158,9 +1222,8 @@ export function stepConstruction(state: GameState, previousTime: number): void {
     b.kind = kind;
     delete b.construction;
     b.batchStart = startedAt + duration;
-    state.stats.built++;
     state.rev++;
-    addXp(state, def.xp);
+    if (buildXp(state, kind)) state.stats.built++;
   }
   for (let i = state.regrowth.length - 1; i >= 0; i--) {
     const t = state.regrowth[i]!;
@@ -1174,20 +1237,55 @@ export function stepConstruction(state: GameState, previousTime: number): void {
   }
 }
 
-/** Coins the player gets back for clearing a building: part of its cost, or nothing for what grew wild. */
-export function refundOf(state: GameState, b: Building): number {
-  if (b.id < state.wildBelow) return 0;
-  return Math.floor(BUILDINGS[b.construction?.kind ?? b.kind].cost * REFUND);
+/** All that has been paid for a building of this kind: building it, and every improvement up to it. */
+export function paidFor(kind: BuildingKind): Cost {
+  const paid: Cost = { coins: BUILDINGS[kind].cost, wood: 0, stone: 0 };
+  for (let k: BuildingKind | undefined = BASE_KIND[kind]; k; k = k === kind ? undefined : BUILDINGS[k].upgradeTo) {
+    for (const m of MATERIALS) paid[m] += BUILDINGS[k][m] ?? 0;
+  }
+  return paid;
 }
 
-/** Removes a building and returns the coins refunded, or null if it cannot be removed. */
-export function removeBuilding(state: GameState, id: number): number | null {
+/**
+ * What the player gets back for clearing a building: everything while it is
+ * still being built, later REFUND of all that was paid (and everything for an
+ * improvement that is not finished), and the seed of a crop that is not ripe
+ * yet. Nothing for what grew wild.
+ */
+export function refundOf(state: GameState, b: Building): Cost {
+  if (b.id < state.wildBelow) return { coins: 0, wood: 0, stone: 0 };
+  if (b.construction) return paidFor(b.construction.kind);
+  const paid = paidFor(b.kind);
+  const seed = b.crop && cropStage(state, b) < 3 ? CROPS[b.crop.kind].cost : 0;
+  const open = improvementRefund(b);
+  return {
+    coins: Math.floor(paid.coins * REFUND) + seed + open.coins,
+    wood: Math.floor(paid.wood * REFUND) + open.wood,
+    stone: Math.floor(paid.stone * REFUND) + open.stone,
+  };
+}
+
+/** What the improvement of `from` into the next kind costs, or cost: coins and at most one material. */
+function improvementCost(from: BuildingKind): Cost {
+  const next = BUILDINGS[from].upgradeTo;
+  if (!next) return { coins: 0, wood: 0, stone: 0 };
+  return { coins: BUILDINGS[next].cost - BUILDINGS[from].cost, wood: BUILDINGS[next].wood ?? 0, stone: BUILDINGS[next].stone ?? 0 };
+}
+
+/** What stopping an improvement that is not finished gives back: all that was paid for it. */
+export function improvementRefund(b: Building): Cost {
+  return b.improvement ? improvementCost(b.kind) : { coins: 0, wood: 0, stone: 0 };
+}
+
+/** Removes a building and returns what it gave back, or null if it cannot be removed. */
+export function removeBuilding(state: GameState, id: number): Cost | null {
   const b = state.byId.get(id);
   if (!b) return null;
   const def = BUILDINGS[b.kind];
   if (def.removable === false) return null;
   // Trees and rocks on wild land stay until the land is bought.
   if (onWildLand(state, b)) return null;
+  const refund = refundOf(state, b);
   occupy(state, b, 0);
   state.byId.delete(id);
   state.buildings.splice(state.buildings.indexOf(b), 1);
@@ -1195,37 +1293,28 @@ export function removeBuilding(state: GameState, id: number): number | null {
     state.citizens = state.citizens.filter((c) => c.home !== id);
     state.population -= b.residents;
   }
-  if (b.construction) state.sites.splice(state.sites.indexOf(b), 1);
+  if (b.construction || b.improvement) state.sites.splice(state.sites.indexOf(b), 1);
   if (b.id < state.wildBelow) {
     if (b.kind === 'tree_oak' || b.kind === 'tree_pine' || b.kind === 'tree_birch') {
-      storeGoods(state, 'wood', TREE_WOOD);
+      state.wood += TREE_WOOD;
       state.regrowth.push({ id, kind: b.kind, x: b.x, y: b.y, cutAt: state.time });
     } else if (b.kind === 'rock' || b.kind === 'outcrop') {
-      storeGoods(state, 'stone', b.kind === 'rock' ? ROCK_STONE : OUTCROP_STONE);
+      state.stone += b.kind === 'rock' ? ROCK_STONE : OUTCROP_STONE;
     }
   }
-  const refund = refundOf(state, b);
-  state.coins += refund;
+  state.coins += refund.coins;
+  for (const m of MATERIALS) state[m] += refund[m];
   state.rev++;
   refreshCapacity(state);
-  // Food that no longer fits (a barn was cleared) is sold, as at harvest.
-  if (state.food > state.storage) {
-    state.coins += Math.round((state.food - state.storage) * SURPLUS_PRICE);
-    state.food = state.storage;
-  }
-  // Clearing storage only sells the excess of each individual good.
-  for (const g of GOODS) {
-    const over = state.goods[g.kind] - state.goodsCapacity;
-    if (over > 0) sellGoods(state, g.kind, over);
-  }
   return refund;
 }
 
 /**
- * `era`: the improvement opens in a later era. `needs`: a town hall whose next
- * era the village is not ready for (villagers, happiness, buildings; see ERAS).
+ * `busy`: it is being improved already. `era`: the improvement opens in a later
+ * era. `needs`: a town hall whose next era the village is not ready for
+ * (villagers, happiness, buildings; see `eraNeeds`).
  */
-export type UpgradeError = 'top' | 'level' | 'era' | 'needs' | 'coins' | 'wood' | 'stone' | 'planks';
+export type UpgradeError = 'top' | 'busy' | 'level' | 'era' | 'needs' | 'coins' | 'wood' | 'stone';
 
 /** Coins it costs to improve a building of this kind, or null when it cannot be improved. */
 export function upgradePrice(kind: BuildingKind): number | null {
@@ -1237,33 +1326,69 @@ export function upgradePrice(kind: BuildingKind): number | null {
 export function upgradeError(state: GameState, b: Building): UpgradeError | null {
   const next = BUILDINGS[b.kind].upgradeTo;
   if (!next) return 'top';
+  if (b.improvement) return 'busy';
   if (state.level < BUILDINGS[next].level) return 'level';
   if (state.era < (BUILDINGS[next].era ?? 0)) return 'era';
   if (isKind(next, 'townhall') && !eraNeedsMet(state, eraOfHall(next))) return 'needs';
   if (state.coins < upgradePrice(b.kind)!) return 'coins';
-  for (const m of MATERIALS) if (state.goods[m] < (BUILDINGS[next][m] ?? 0)) return m;
+  for (const m of MATERIALS) if (state[m] < (BUILDINGS[next][m] ?? 0)) return m;
   return null;
 }
 
 /**
- * Improves a building in place: same spot, same villagers, the next kind up.
- * Returns the coins spent, or null if it could not be done.
+ * What a batch has come to so far stays what it is when the building becomes
+ * one that makes more: it is a smaller share of the bigger batch.
+ */
+function scaleBatch(state: GameState, b: Building, next: BuildingKind): void {
+  const was = BUILDINGS[b.kind].produce;
+  const now = BUILDINGS[next].produce;
+  if (was && now) b.batchStart = state.time - produceProgress(state, b) * (was.amount / now.amount) * now.seconds;
+}
+
+/**
+ * Starts improving a building in place: same spot, same villagers, the next
+ * kind up once the work is done (see `improveSeconds`). Returns the coins
+ * spent, or null if it could not be done. Any number may go on at once.
  */
 export function upgradeBuilding(state: GameState, id: number): number | null {
   const b = state.byId.get(id);
   if (!b || upgradeError(state, b)) return null;
-  const price = upgradePrice(b.kind)!;
-  const next = BUILDINGS[b.kind].upgradeTo!;
-  state.coins -= price;
-  for (const m of MATERIALS) state.goods[m] -= BUILDINGS[next][m] ?? 0;
+  const cost = improvementCost(b.kind);
+  state.coins -= cost.coins;
+  for (const m of MATERIALS) state[m] -= cost[m];
+  b.improvement = { to: BUILDINGS[b.kind].upgradeTo!, startedAt: state.time };
+  state.sites.push(b);
+  state.rev++;
+  return cost.coins;
+}
+
+/** Stops an improvement that is not finished, and gives back all that was paid for it. Null when there is none. */
+export function cancelImprovement(state: GameState, id: number): Cost | null {
+  const b = state.byId.get(id);
+  if (!b?.improvement) return null;
+  const refund = improvementRefund(b);
+  state.coins += refund.coins;
+  for (const m of MATERIALS) state[m] += refund[m];
+  delete b.improvement;
+  state.sites.splice(state.sites.indexOf(b), 1);
+  state.rev++;
+  return refund;
+}
+
+/** The work is done: the building is the next kind from now on. */
+export function finishImprovement(state: GameState, b: Building): void {
+  if (!b.improvement) return;
+  const next = b.improvement.to;
+  delete b.improvement;
+  state.sites.splice(state.sites.indexOf(b), 1);
+  scaleBatch(state, b, next);
   b.kind = next;
   // The goal asks for a bigger home; a market or a hall improved does not count.
   if (BUILDINGS[next].housing) state.stats.upgraded++;
   state.rev++;
   refreshCapacity(state);
-  addXp(state, BUILDINGS[next].xp);
-  if (isKind(next, 'townhall')) state.events.push({ type: 'era', era: state.era });
-  return price;
+  buildXp(state, next);
+  state.events.push(isKind(next, 'townhall') ? { type: 'era', era: state.era } : { type: 'improved', building: b.id });
 }
 
 /** The town hall, at whatever tier it has been improved to. */
@@ -1312,102 +1437,68 @@ export function plantCrop(state: GameState, id: number, kind: CropKind): boolean
   return true;
 }
 
-// ---- Goods in the storehouse ----------------------------------------------------
+// ---- The store --------------------------------------------------------------------
 
-/** Units of goods in the storehouse, all kinds together. */
-export function goodsStored(state: GameState): number {
-  let total = 0;
-  for (const g of GOODS) total += state.goods[g.kind];
-  return total;
+/** Room left in the store for a resource. Never less than none, though an older save may hold more than fits. */
+export function roomFor(state: GameState, what: Stored): number {
+  return Math.max(0, state.storage - state[what]);
 }
 
-/** Space left for this good, independent of the other goods. */
-export function goodsRoom(state: GameState, good: GoodKind): number {
-  return Math.max(0, state.goodsCapacity - state.goods[good]);
+/** True when this much of a resource can be taken in whole. Coins always can. */
+export function fits(state: GameState, what: Resource, amount: number): boolean {
+  return what === 'coins' || amount <= roomFor(state, what);
 }
 
-/**
- * How what does not fit in the storehouse is handled, when not by a player's
- * tap: sold for `sellShare` of its price, with `keepFree` units of room left
- * empty (see AUTO_ROOM).
- */
-export interface StoreRule {
-  sellShare: number;
-  keepFree: number;
-}
-const BY_HAND: StoreRule = { sellShare: 1, keepFree: 0 };
-
-/**
- * Puts goods into the storehouse. What does not fit is sold at once, at the
- * base price (or as `rule` says). Returns the units that went in; the coins are already paid.
- */
-export function storeGoods(state: GameState, good: GoodKind, count: number, rule = BY_HAND): { stored: number; coins: number } {
-  const stored = Math.max(0, Math.min(count, goodsRoom(state, good) - rule.keepFree));
-  state.goods[good] += stored;
-  const coins = Math.round((count - stored) * GOOD_INFO[good].price * rule.sellShare);
-  state.coins += coins;
-  return { stored, coins };
+/** The resource this field's crop or this building's batch gives, or null when it makes nothing (now). */
+export function givesOf(b: Building): Resource | null {
+  return b.crop ? 'food' : BUILDINGS[b.kind].produce?.gives ?? null;
 }
 
-/** Food into the store; what does not fit is sold. Returns the coins that brought. */
-export function storeFood(state: GameState, food: number): number {
-  state.food += food;
-  if (state.food <= state.storage) return 0;
-  const coins = Math.round((state.food - state.storage) * SURPLUS_PRICE);
-  state.food = state.storage;
-  state.coins += coins;
-  return coins;
+/** How much of it a harvest or batch here gives, with the helpers that reach it. */
+export function amountOf(b: Building): number {
+  const base = b.crop ? CROPS[b.crop.kind].food : BUILDINGS[b.kind].produce?.amount ?? 0;
+  return Math.round(base * (1 + b.bonus));
 }
 
-/** Sells up to `count` units of a good from the storehouse at its base price. Returns the coins. */
-export function sellGoods(state: GameState, good: GoodKind, count: number): number {
-  const sold = Math.max(0, Math.min(Math.floor(count), state.goods[good] ?? 0));
-  if (sold === 0) return 0;
-  state.goods[good] -= sold;
-  const coins = sold * GOOD_INFO[good].price;
-  state.coins += coins;
-  return coins;
+/** True when a field's crop is ripe or a building's batch finished, whether or not there is room for it. */
+export function isReady(state: GameState, b: Building): boolean {
+  return b.crop ? cropStage(state, b) === 3 : produceReady(state, b);
+}
+
+/** True when what is ready here waits for room in the store. It keeps: nothing is lost, and nothing more is made. */
+export function waitsForRoom(state: GameState, b: Building): boolean {
+  const gives = givesOf(b);
+  return gives !== null && isReady(state, b) && !fits(state, gives, amountOf(b));
 }
 
 export interface HarvestResult {
   crop: CropKind;
   food: number;
-  /** Units of the crop that went into the storehouse. */
-  goods: number;
-  /** Coins from what did not fit, food or goods, sold on the spot. */
-  coins: number;
   xp: number;
 }
 
-/**
- * Takes in a ripe crop: food and goods into the store, the field left empty.
- * Goods that do not fit are sold (see `storeGoods`). No experience, no counting.
- */
-export function takeHarvest(state: GameState, b: Building, rule = BY_HAND): HarvestResult {
+/** Takes in a ripe crop and leaves the field empty. No experience, no counting. The caller has seen that it fits. */
+export function takeHarvest(state: GameState, b: Building): HarvestResult {
   const def = CROPS[b.crop!.kind];
-  const food = Math.round(def.food * (1 + state.harvestBonus));
-  // Whatever does not fit in storage is sold on the spot.
-  let coins = storeFood(state, food);
-  const goods = storeGoods(state, def.kind, def.goods, rule);
-  coins += goods.coins;
-  state.produced[def.kind] = state.time;
+  const food = amountOf(b);
+  state.food += food;
   b.crop = null;
-  return { crop: def.kind, food, goods: goods.stored, coins, xp: def.xp };
+  return { crop: def.kind, food, xp: def.xp };
 }
 
 export function harvestCrop(state: GameState, id: number): HarvestResult | null {
   const b = state.byId.get(id);
-  if (!b || !b.crop || cropStage(state, b) !== 3) return null;
+  if (!b || !b.crop || cropStage(state, b) !== 3 || waitsForRoom(state, b)) return null;
   // When it ripened: its planting time has moved with its pace (see seasons.ts), so exactly this.
   const ripeAt = b.crop.plantedAt + CROPS[b.crop.kind].growTime;
   const result = takeHarvest(state, b);
   state.stats.harvested++;
-  if (ripenedInSeason(state, result.crop, ripeAt)) state.stats.seasonal++;
+  if (ripenedInSeason(result.crop, ripeAt)) state.stats.seasonal++;
   addXp(state, result.xp);
   return result;
 }
 
-// ---- Animals ----------------------------------------------------------------
+// ---- Animals and workplaces -------------------------------------------------------
 
 /** How far a pen's current batch has come, from 0 (just started) to 1 (ready). 0 for anything else. */
 export function produceProgress(state: GameState, b: Building): number {
@@ -1423,107 +1514,33 @@ export function produceProgress(state: GameState, b: Building): number {
  */
 export function produceReady(state: GameState, b: Building): boolean {
   const produce = BUILDINGS[b.kind].produce;
-  return !!produce && state.time - b.batchStart >= produce.seconds && !onWildLand(state, b) && hasInput(state, produce);
-}
-
-/** True when the storehouse holds what a batch is made from (a water mill's wheat), or it needs nothing. */
-export function hasInput(state: GameState, produce: ProduceDef): boolean {
-  return !produce.input || state.goods[produce.input.good] >= produce.input.count;
-}
-
-/** True when a batch has finished but waits for what it is made from. */
-export function produceWaiting(state: GameState, b: Building): boolean {
-  const produce = BUILDINGS[b.kind].produce;
-  return !!produce && state.time - b.batchStart >= produce.seconds && !onWildLand(state, b) && !hasInput(state, produce);
+  return !!produce && state.time - b.batchStart >= produce.seconds && !onWildLand(state, b);
 }
 
 export interface CollectResult {
   kind: BuildingKind;
-  food: number;
-  /** Units of the pen's good that went into the storehouse. */
-  goods: number;
-  /** Coins from what did not fit, food or goods, sold on the spot. */
-  coins: number;
+  gives: Resource;
+  amount: number;
   xp: number;
 }
 
-/** Extra goods a batch of this pen gives: from the best fodder (a haystack) within its reach, for animals only. */
-export function penBonus(state: GameState, b: Building): number {
-  if (!BUILDINGS[b.kind].produce?.animal) return 0;
-  const c = centreOf(b);
-  let best = 0;
-  for (const o of state.buildings) {
-    const def = BUILDINGS[o.kind];
-    if (!def.penGoods || def.penGoods <= best) continue;
-    const oc = centreOf(o);
-    const r = def.beautyRadius ?? 0;
-    if ((oc.x - c.x) ** 2 + (oc.y - c.y) ** 2 <= r * r) best = def.penGoods;
-  }
-  return best;
-}
-
-/** Units of goods a pen's batch gives, with its fodder (see `penBonus`). */
-export function batchGoods(state: GameState, b: Building): number {
-  const produce = BUILDINGS[b.kind].produce;
-  return produce ? produce.goods + penBonus(state, b) : 0;
-}
-
-/**
- * Takes a pen's finished batch and starts the next one. Goods that do not fit
- * are sold (see `storeGoods`). No experience, no counting.
- */
-export function takeBatch(state: GameState, b: Building, rule = BY_HAND): CollectResult {
-  const produce = BUILDINGS[b.kind].produce!;
-  if (produce.input) state.goods[produce.input.good] -= produce.input.count;
-  // The windmill only helps crops.
-  const food = produce.food;
-  // Whatever does not fit is sold on the spot, as at harvest.
-  let coins = storeFood(state, food);
-  const goods = storeGoods(state, produce.good, batchGoods(state, b), rule);
-  coins += goods.coins;
-  state.produced[produce.good] = state.time;
+/** Takes in a finished batch and starts the next one. No experience, no counting. The caller has seen that it fits. */
+export function takeBatch(state: GameState, b: Building): CollectResult {
+  const { gives, xp } = BUILDINGS[b.kind].produce!;
+  const amount = amountOf(b);
+  state[gives] += amount;
   b.batchStart = state.time;
-  return { kind: b.kind, food, goods: goods.stored, coins, xp: produce.xp };
+  return { kind: b.kind, gives, amount, xp };
 }
 
-/** Collects a pen's finished batch and starts the next one at once. */
+/** Collects a finished batch, if the store has room for it, and starts the next one at once. */
 export function collectProduce(state: GameState, id: number): CollectResult | null {
   const b = state.byId.get(id);
-  if (!b || !produceReady(state, b)) return null;
+  if (!b || !produceReady(state, b) || waitsForRoom(state, b)) return null;
   const result = takeBatch(state, b);
   state.stats.collected++;
   addXp(state, result.xp);
   return result;
-}
-
-/**
- * When the food store runs low (see LARDER_LOW_SECONDS), villagers bring in
- * one ripe harvest themselves, or failing that one pen's batch, and sow the
- * same seed again if the purse allows. Returns true when they did. They bring
- * in the food only: the goods (for orders and selling) and the experience
- * come only from what the player harvests and collects, and no goal counts it.
- */
-export function villagersBringIn(state: GameState): boolean {
-  for (const b of state.buildings) {
-    if (b.stuck || !b.crop || cropStage(state, b) !== 3) continue;
-    const crop = CROPS[b.crop.kind];
-    storeFood(state, Math.round(crop.food * (1 + state.harvestBonus)));
-    b.crop = null;
-    if (state.coins >= crop.cost) {
-      state.coins -= crop.cost;
-      state.tendedSeed += crop.cost;
-      b.crop = { kind: crop.kind, plantedAt: state.time };
-    }
-    return true;
-  }
-  for (const b of state.buildings) {
-    const produce = BUILDINGS[b.kind].produce;
-    if (b.stuck || !produce || produce.food <= 0 || !produceReady(state, b)) continue;
-    storeFood(state, produce.food);
-    b.batchStart = state.time;
-    return true;
-  }
-  return false;
 }
 
 export function xpForLevel(level: number): number {

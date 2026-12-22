@@ -457,7 +457,7 @@
 .strip .flow :is(.from, .to) { display: flex; align-items: center; gap: calc(3 * var(--u)); }
 .strip .flow :is(.mini .pic, .from > .art, .to .art) { display: block; width: calc(38 * var(--u)); height: calc(38 * var(--u)); object-fit: contain; }
 .strip .flow .to .art { width: calc(30 * var(--u)); height: calc(30 * var(--u)); }
-.strip .flow b:empty, .strip .flow b:empty + .to { display: none; }
+.strip .flow b:empty { display: none; }
 
 /* Buttons: one green one for the thing to do, paper ones beside it. Moving and clearing
    are quiet: only a picture, over the strip's right end. */
@@ -501,7 +501,7 @@
 .strip .btn.go { padding: 0 calc(12 * var(--u)) 0 calc(6 * var(--u)); background: var(--leaf); box-shadow: 0 calc(3 * var(--u)) 0 var(--leaf-dark); color: var(--edge); }
 .strip .btn.go > span:first-child { padding-left: calc(6 * var(--u)); }
 .strip .btn.also:has(> span) { padding-right: calc(10 * var(--u)); }
-.strip .btn.quiet { width: max(44px, calc(46 * var(--u))); background: none; box-shadow: none; }
+.strip .btn.quiet { position: relative; width: max(44px, calc(46 * var(--u))); background: none; box-shadow: none; }
 .strip .btn.quiet > .art { width: calc(38 * var(--u)); height: calc(38 * var(--u)); }
 .strip .btn[aria-pressed="true"] { background: #cfe6a2; box-shadow: inset 0 0 0 2px var(--leaf); }
 .strip .btn[aria-pressed="false"] { opacity: 0.75; }
@@ -619,7 +619,7 @@
 .strip .card-note .art { flex: none; width: calc(28 * var(--u)); height: calc(28 * var(--u)); }
 .strip .news, .strip .opts { display: flex; align-items: center; gap: calc(6 * var(--u)); }
 .strip .news .date { padding: 0 calc(4 * var(--u)) 0 calc(12 * var(--u)); white-space: nowrap; }
-#panel:is([data-view="settings"], [data-view="orders"], [data-view="storehouse"], [data-view="fishbook"], [data-view="perks"]) .middle { justify-content: flex-start; }
+#panel:is([data-view="settings"], [data-view="orders"], [data-view="fishbook"], [data-view="perks"]) .middle { justify-content: flex-start; }
 .strip .opts { align-items: flex-end; align-self: flex-end; padding-bottom: calc(5 * var(--u)); }
 .strip .opt { color: var(--ink); text-decoration: none; }
 .strip .opt.card .tag { gap: calc(3 * var(--u)); }

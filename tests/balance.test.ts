@@ -3,31 +3,37 @@
 
 import { describe, expect, it } from 'vitest';
 import {
-  BASE_KIND, BUILDINGS, CROPS, GOODS, MAX_LEVEL, PLOT_COUNT,
+  BASE_KIND, BUILDINGS, CANAL_DIG_SECONDS, CROPS, MATERIALS, MAX_LEVEL, PLOT_COUNT, STORES,
   type BuildingKind,
 } from '../src/sim/defs';
+import { spawnCitizen } from '../src/sim/citizens';
 import { isDecoration } from '../src/sim/categories';
+import { QUESTS, checkQuests } from '../src/sim/quests';
 import { recompute } from '../src/sim/sim';
 import {
-  TOWNHALL_X, TOWNHALL_Y, buyPlot, emptyState, goodsStored, insertBuilding, landError, landLevel,
-  landPrice, newGame, placeBuilding, plotOfTile, plotsOwned, tileIndex, townHall,
+  ROAD_Y, TOWNHALL_X, TOWNHALL_Y, buyPlot, emptyState, filledCanalCount, insertBuilding, landError, landLevel,
+  landPrice, newGame, placeBuilding, plotOfTile, plotsOwned, refreshCapacity, tileIndex, townHall,
 } from '../src/sim/state';
-import { stepTrade } from '../src/sim/trade';
+import { serialize } from '../src/sim/save';
+import { catchUp } from './helpers';
 import {
   analyzeBuildings, analyzeUpgrades, buildCatalog, computeUpgradeTiers, decorNiche, evaluateBuildingVerdicts,
+  materialCostsOf, neededProducer,
 } from '../tools/balance/catalog';
+import { runLoopholeHunt } from '../tools/balance/loopholes';
 import { buildReport, formatTextReport } from '../tools/balance/report';
 import {
-  choosePlotToBuy, countPlayerKind, findUnhappyHomes, findWaterPlacement, layoutKey, outOfRoom,
+  choosePlotToBuy, countPlayerKind, findCanalSpot, findUnhappyHomes, findWaterPlacement, layoutKey, outOfRoom,
   ownsWater, tryBuild,
 } from '../tools/balance/planner';
 import {
-  GoalStallTracker, HappinessTracker, defaultStrategies, evaluateLandBuy, pickBeautyBuild,
-  pickCropToPlant, pickProactiveDecor, pickUpgradeCandidate, resolveUpgradeWeights, runStrategy,
+  GoalStallTracker, HappinessTracker, defaultStrategies, digCanals, evaluateLandBuy, markCanalTowardsFields, materialReserve,
+  nextRegion, pickBeautyBuild, pickCropToPlant, pickProactiveDecor, pickUpgradeCandidate, plotTowards,
+  resolveUpgradeWeights, runStrategy,
 } from '../tools/balance/strategies';
 
 describe('balance catalog discovery', () => {
-  it('discovers all upgrade chains, tiers, producers, goods storage, and water decor from defs.ts', () => {
+  it('discovers all upgrade chains, tiers, producers, storage, and water decor from defs.ts', () => {
     const catalog = buildCatalog();
     const tiers = computeUpgradeTiers();
 
@@ -44,17 +50,16 @@ describe('balance catalog discovery', () => {
     expect(tiers.townhall_2).toBe(2);
     expect(tiers.townhall_3).toBe(3);
 
-    // Every producer, goods-storage provider, and water decor item is discovered dynamically.
+    // Every producer, storage provider, and water decor item is discovered dynamically.
     expect(catalog.pens.map((p) => p.kind)).toEqual(
       expect.arrayContaining(Object.values(BUILDINGS).filter((d) => d.category !== null && d.produce).map((d) => d.kind)),
     );
-    expect(catalog.goodsStorageProviders.map((g) => g.kind)).toEqual(
-      expect.arrayContaining(Object.values(BUILDINGS).filter((d) => d.category !== null && (d.goodsStorage ?? 0) > 0).map((d) => d.kind)),
+    expect(catalog.storageProviders.map((g) => g.kind)).toEqual(
+      expect.arrayContaining(Object.values(BUILDINGS).filter((d) => d.category !== null && (d.storage ?? 0) > 0).map((d) => d.kind)),
     );
     expect(catalog.waterDecor.map((w) => w.kind)).toEqual(
       expect.arrayContaining(Object.values(BUILDINGS).filter((d) => d.category !== null && d.onWater).map((d) => d.kind)),
     );
-    expect(catalog.goods.length).toBe(GOODS.length);
   });
 
   it('analyzes every upgrade tier including non-home buildings', () => {
@@ -65,10 +70,8 @@ describe('balance catalog discovery', () => {
       if (def.upgradeTo) expect(targets.has(def.upgradeTo)).toBe(true);
     }
     const barn2 = rows.find((r) => r.to === 'barn_2');
-    expect(barn2?.addedGoodsStorage).toBeGreaterThan(0);
     expect(barn2?.addedStorage).toBeGreaterThan(0);
     const coop2 = rows.find((r) => r.to === 'coop_2');
-    expect(coop2?.addedProduceCoinsPerSec).toBeGreaterThan(0);
     expect(coop2?.upgradePaybackSeconds).toBeGreaterThan(0);
   });
 });
@@ -78,6 +81,7 @@ describe('balance planner helpers', () => {
     const state = newGame(101);
     state.level = MAX_LEVEL;
     state.coins = 50000;
+    state.wood = 100;
     const revBefore = state.rev;
     const keyBefore = layoutKey(state);
 
@@ -148,7 +152,6 @@ describe('balance upgrade decision helper', () => {
       unhappy,
       homesFilledAndHappy: false,
       wantMoreStorage: false,
-      wantMoreGoodsStorage: false,
       wantMoreJobs: false,
       upgradeQuestActive: false,
       allowPrestige: false,
@@ -175,13 +178,13 @@ describe('balance upgrade decision helper', () => {
         unhappy: { noWater: [], noMarket: [], lowBeauty: [] },
         homesFilledAndHappy: true,
         wantMoreStorage: false,
-        wantMoreGoodsStorage: false,
-        wantMoreJobs: false,
+          wantMoreJobs: false,
         upgradeQuestActive: false,
         allowPrestige: true,
       }),
     ).toBeNull();
 
+    state.wood = BUILDINGS.coop_2.wood!;
     // Enough for coop_2: selects coop -> coop_2 for produce gain.
     state.coins = 350;
     const coopPick = pickUpgradeCandidate(state, {
@@ -190,23 +193,21 @@ describe('balance upgrade decision helper', () => {
       unhappy: { noWater: [], noMarket: [], lowBeauty: [] },
       homesFilledAndHappy: true,
       wantMoreStorage: false,
-      wantMoreGoodsStorage: false,
       wantMoreJobs: false,
       upgradeQuestActive: false,
       allowPrestige: true,
     });
     expect(coopPick?.to).toBe('coop_2');
 
-    // When goods storage is tight and coins allow barn_2, barn_2 is eligible; when only townhall remains with ample coins, townhall_2 is chosen.
+    // When storage is tight and coins allow barn_2, barn_2 is eligible; when only townhall remains with ample coins, townhall_2 is chosen.
     state.coins = 4000;
-    state.goods.planks = BUILDINGS.barn_2.planks!;
+    state.wood = BUILDINGS.barn_2.wood!;
     const barnPick = pickUpgradeCandidate(state, {
-      weights: { ...defaultWeights, produce: 0, goodsStorage: 5 },
+      weights: { ...defaultWeights, produce: 0, storage: 5 },
       reserve: 40,
       unhappy: { noWater: [], noMarket: [], lowBeauty: [] },
       homesFilledAndHappy: false,
-      wantMoreStorage: false,
-      wantMoreGoodsStorage: true,
+      wantMoreStorage: true,
       wantMoreJobs: false,
       upgradeQuestActive: false,
       allowPrestige: false,
@@ -217,9 +218,9 @@ describe('balance upgrade decision helper', () => {
     const hallOnly = emptyState(7);
     hallOnly.level = 8;
     hallOnly.coins = 5000;
+    hallOnly.wood = BUILDINGS.townhall_2.wood!;
     insertBuilding(hallOnly, 'townhall', TOWNHALL_X, TOWNHALL_Y);
-    insertBuilding(hallOnly, 'market', TOWNHALL_X + 5, TOWNHALL_Y);
-    recompute(hallOnly);
+    catchUp(hallOnly);
     hallOnly.population = 40;
     hallOnly.happiness = 90;
     const hallPick = pickUpgradeCandidate(hallOnly, {
@@ -228,7 +229,6 @@ describe('balance upgrade decision helper', () => {
       unhappy: { noWater: [], noMarket: [], lowBeauty: [] },
       homesFilledAndHappy: true,
       wantMoreStorage: false,
-      wantMoreGoodsStorage: false,
       wantMoreJobs: false,
       upgradeQuestActive: false,
       allowPrestige: true,
@@ -239,40 +239,14 @@ describe('balance upgrade decision helper', () => {
 });
 
 describe('balance trading, beauty, land, and stall helpers', () => {
-  it('plants the travelling merchant wanted crop when time allows, and plants order crops within growTime limit', () => {
+  it('plants by the crop mode: the quickest for food while playing, the biggest harvest for few taps', () => {
     const catalog = buildCatalog();
     const state = emptyState(11);
     state.level = 5;
     state.coins = 500;
-    insertBuilding(state, 'townhall', TOWNHALL_X, TOWNHALL_Y);
-    insertBuilding(state, 'field', TOWNHALL_X + 4, TOWNHALL_Y);
-    stepTrade(state);
-
-    // Merchant arrives wanting carrots with 20 minutes remaining -> should pick carrot.
-    state.merchant.leavesAt = state.time + 1200;
-    state.merchant.want = 'carrot';
-    state.merchant.wantLeft = 10;
-    state.merchant.wantPrice = 15;
-    const merchCrop = pickCropToPlant(state, catalog, { mode: 'surplus', preferMerchant: true, preferOrders: true });
-    expect(merchCrop?.kind).toBe('carrot');
-
-    // Merchant leaves; an order wants pumpkins (1800s). Casual away window of 1800s should pick pumpkin; 60s window should not.
-    state.merchant.leavesAt = 0;
-    state.merchant.want = null;
-    state.orders = [{ order: { id: 99, items: [{ good: 'pumpkin', count: 5 }], coins: 220, xp: 10 }, readyAt: 0 }];
-    const awayCrop = pickCropToPlant(state, catalog, {
-      mode: 'surplus',
-      preferOrders: true,
-      maxOrderGrowTime: CROPS.pumpkin.growTime,
-    });
-    expect(awayCrop?.kind).toBe('pumpkin');
-
-    const shortCrop = pickCropToPlant(state, catalog, {
-      mode: 'surplus',
-      preferOrders: true,
-      maxOrderGrowTime: 60,
-    });
-    expect(shortCrop?.kind).not.toBe('pumpkin');
+    const quick = pickCropToPlant(state, catalog, { mode: 'food' })!;
+    const long = pickCropToPlant(state, catalog, { mode: 'harvest' })!;
+    expect(CROPS[quick.kind].growTime).toBeLessThan(CROPS[long.kind].growTime);
   });
 
   it('picks varied beauty builds and proactive decor including newer props', () => {
@@ -379,11 +353,114 @@ describe('balance trading, beauty, land, and stall helpers', () => {
       expect(analyzeBuildings(catalog).find((r) => r.kind === kind)?.dominatedDecorBy).toEqual([]);
     }
 
-    // Sanity check goodsStored matches finalGoods on a direct runStrategy call.
     const spec = defaultStrategies(0.1, 1, 24)[0]!;
     const run = runStrategy(spec, catalog, 101);
     expect(run.totalActions).toBeGreaterThan(0);
     expect(BASE_KIND['cottage_3' as BuildingKind]).toBe('cottage');
-    expect(goodsStored(newGame(1))).toBe(0);
+  });
+
+  it('marks canals towards fields, waits for digging, and completes the canal goal', () => {
+    const state = newGame(101);
+    state.level = 5;
+    state.coins = 1000;
+    townHall(state)!.kind = 'townhall_2';
+    refreshCapacity(state);
+    const home = insertBuilding(state, 'cottage', TOWNHALL_X + 4, TOWNHALL_Y);
+    home.residents = 2;
+    const worker = spawnCitizen(state, home);
+    worker.id = 9001; // adult
+    state.population = 2;
+    state.quest = QUESTS.findIndex((q) => q.id === 'canal');
+
+    const spot = findCanalSpot(state, { x: TOWNHALL_X, y: TOWNHALL_Y });
+    expect(spot).not.toBeNull();
+    // tryBuild must never place a dummy canal building.
+    expect(tryBuild(state, 'canal')).toBeNull();
+
+    expect(markCanalTowardsFields(state)).toBe(true);
+    expect(state.canals.size).toBe(1);
+    // Does not spam another tile while villagers are digging the planned one.
+    expect(markCanalTowardsFields(state)).toBe(false);
+
+    digCanals(state, CANAL_DIG_SECONDS);
+    checkQuests(state);
+    expect(filledCanalCount(state)).toBe(1);
+    expect(state.quest).toBeGreaterThan(QUESTS.findIndex((q) => q.id === 'canal'));
+  });
+
+  it('walks directly towards regions without detouring around the ring and targets the western road plot', () => {
+    const state = newGame(101);
+    state.level = MAX_LEVEL;
+    townHall(state)!.kind = 'townhall_4';
+    refreshCapacity(state);
+    // Buy straight south to the forest, leaving coins low so the next direct valley plot is unaffordable.
+    state.coins = 10000;
+    for (let i = 0; i < 3; i++) {
+      const p = plotTowards(state, 'forest');
+      expect(p).toBeGreaterThanOrEqual(0);
+      expect(buyPlot(state, p)).not.toBeNull();
+    }
+    // With only enough coins for a cheap ring plot (not the direct valley plot to hills),
+    // plotTowards('hills') still points straight north rather than snaking around the southern ring.
+    state.coins = 500;
+    const northPlot = plotTowards(state, 'hills');
+    expect(northPlot).toBeGreaterThanOrEqual(0);
+    expect(Math.floor(northPlot / 8)).toBe(2); // row 2 (directly north of starting rows 3..4)
+
+    // For the western road, owning a north-west corner road plot does not satisfy nextRegion('road');
+    // only the plot containing ROAD_Y counts.
+    state.owned[plotOfTile(0, 12)] = 1;
+    state.quest = QUESTS.findIndex((q) => q.id === 'caravan');
+    expect(nextRegion(state)).toBe('road');
+    state.owned[plotOfTile(0, ROAD_Y)] = 1;
+    expect(nextRegion(state)).not.toBe('road');
+  });
+
+  it('keeps back the material the goal asks for, and finds who makes it', () => {
+    const catalog = buildCatalog();
+    const state = emptyState(17);
+    state.level = 8;
+    insertBuilding(state, 'townhall_4', TOWNHALL_X, TOWNHALL_Y);
+    refreshCapacity(state);
+    state.quest = QUESTS.findIndex((q) => q.id === 'mine');
+    expect(materialReserve(state)).toEqual({ stone: BUILDINGS.mine.stone });
+    expect(materialCostsOf(BUILDINGS.mine)).toEqual([{ material: 'stone', count: BUILDINGS.mine.stone }]);
+
+    for (const material of MATERIALS) {
+      const maker = neededProducer(state, catalog, material)!;
+      expect(maker.produce?.gives).toBe(material);
+      insertBuilding(state, maker.kind, TOWNHALL_X + (material === 'wood' ? 6 : -6), TOWNHALL_Y);
+      expect(neededProducer(state, catalog, material)).toBeNull();
+    }
+  });
+
+  it('lets no time pass in the village of a casual player while the game is closed', () => {
+    const spec = defaultStrategies(1, 2, 24).find((s) => s.id === 'casual_30m')!;
+    const run = runStrategy(spec, buildCatalog(), 101);
+    expect(run.awaySeconds).toBeGreaterThan(3600);
+    expect(run.wallTime).toBeCloseTo(run.activeTime + run.awaySeconds, 3);
+    expect(run.activeTime).toBeLessThan(10 * 60);
+  });
+
+  it('finds no loophole in villages that were really played', () => {
+    const catalog = buildCatalog();
+    const mid = newGame(101);
+    runStrategy(defaultStrategies(0.5, 1, 24)[0]!, catalog, 101, mid);
+    const rich = newGame(101);
+    rich.level = MAX_LEVEL;
+    rich.coins = 5000;
+    townHall(rich)!.kind = 'townhall_5';
+    refreshCapacity(rich);
+    for (const what of STORES) rich[what] = rich.storage / 2;
+    insertBuilding(rich, 'cottage', TOWNHALL_X + 4, TOWNHALL_Y).residents = 4;
+    insertBuilding(rich, 'field', TOWNHALL_X - 4, TOWNHALL_Y);
+    insertBuilding(rich, 'barn', TOWNHALL_X, TOWNHALL_Y + 5);
+    recompute(rich);
+    const findings = runLoopholeHunt(catalog, 101, [
+      { label: 'fresh', save: serialize(newGame(101), 1_000_000) },
+      { label: 'mid_60m', save: serialize(mid, 2_000_000) },
+      { label: 'late_2h', save: serialize(rich, 3_000_000) },
+    ]);
+    expect(findings).toEqual([]);
   });
 });

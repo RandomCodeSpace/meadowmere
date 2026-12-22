@@ -9,7 +9,7 @@
 import { NEWEST_CHANGE } from '../../src/ui/changelog';
 import { expect, test as base, type Locator, type Page } from '@playwright/test';
 import { groupOf } from '../../src/sim/categories';
-import { MAP_H, MAP_W, PLOT_SIZE, PLOTS_X, type BuildingKind, type CropKind } from '../../src/sim/defs';
+import { MAP_H, MAP_W, PLOT_SIZE, PLOTS_X, improveSeconds, type BuildingKind, type CropKind } from '../../src/sim/defs';
 import { QUESTS } from '../../src/sim/quests';
 import { deserialize } from '../../src/sim/save';
 import type { GameState } from '../../src/sim/state';
@@ -105,7 +105,7 @@ export async function savedCopy(page: Page): Promise<GameState> {
 }
 
 /** Sets values on the running game's state (setting up a situation, never the action under test). */
-export async function setState(page: Page, values: Partial<Pick<GameState, 'coins' | 'level' | 'xp' | 'food'>>): Promise<void> {
+export async function setState(page: Page, values: Partial<Pick<GameState, 'coins' | 'level' | 'xp' | 'food' | 'wood' | 'stone'>>): Promise<void> {
   await page.evaluate((v) => Object.assign((window as GameWindow).meadowmere!.state, v), values);
 }
 
@@ -131,6 +131,12 @@ export function expectCoins(before: Snapshot, after: Snapshot, delta: number): v
   const expected = before.coins + delta + questRewards(before, after);
   if (before.population === 0 && after.population === 0) expect(after.coins).toBe(expected);
   else expect(after.coins).toBeGreaterThanOrEqual(expected);
+}
+
+/** Lets the improvement just started on the building at (x, y) finish, and checks what it became. */
+export async function finishWork(page: Page, x: number, y: number, to: BuildingKind): Promise<void> {
+  await page.evaluate((s) => (window as GameWindow).meadowmere!.advance(s), improveSeconds(to) + 1);
+  await expect.poll(async () => at(await snapshot(page), x, y)?.kind).toBe(to);
 }
 
 export interface Piece {

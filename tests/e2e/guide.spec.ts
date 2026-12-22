@@ -3,7 +3,7 @@
 // next goal. Taps go through Playwright's touchscreen at the pointer's ring.
 
 import { expect, type Page } from '@playwright/test';
-import { BUILDINGS } from '../../src/sim/defs';
+import { BUILDINGS, RESOURCE_INFO } from '../../src/sim/defs';
 import { QUESTS } from '../../src/sim/quests';
 import { serialize } from '../../src/sim/save';
 import { TOWNHALL_X, TOWNHALL_Y, newGame, townHall, xpForLevel } from '../../src/sim/state';
@@ -174,19 +174,23 @@ test('the canal goal shows a shore tile above the menu and waits after one tap',
   await expect(page.locator('#guide')).toBeHidden();
 });
 
-test('short goods lead to the field or producer without changing the order', async ({ page }) => {
+test('what an order lacks leads to the field or to who makes it, without changing the order', async ({ page }) => {
   await openGame(page);
   await page.evaluate(() => {
     const s = (window as GameWindow).meadowmere!.state;
     s.level = 3;
-    s.orders[0] = { order: { id: s.nextOrderId++, items: [{ good: 'carrot', count: 2 }, { good: 'eggs', count: 1 }], coins: 30, xp: 3 }, readyAt: 0 };
+    s.food = 5;
   });
-  for (const [good, kind] of [['carrot', 'field'], ['eggs', 'coop']] as const) {
+  for (const [want, kind] of [['food', 'field'], ['wood', 'woodcutter_lodge']] as const) {
+    await page.evaluate((want) => {
+      const s = (window as GameWindow).meadowmere!.state;
+      s.orders[0] = { order: { id: s.nextOrderId++, want, count: 200, coins: 30, xp: 3 }, readyAt: 0 };
+    }, want);
     await page.locator('#btn-orders').tap();
-    await page.locator('.order').first().locator('[data-good="' + good + '"]').tap();
-    await expect(page.locator('#sheet')).toBeHidden();
+    await page.locator('.order').first().locator('[data-want="' + want + '"]').tap();
+    await expect(page.locator('#panel')).toBeHidden();
     await expect(page.locator('#cards .active')).toHaveAttribute('data-kind', kind);
-    await expect(page.locator('#toasts')).toContainText(good === 'eggs' ? 'Chicken Coop' : 'carrots');
+    await expect(page.locator('#toasts')).toContainText(RESOURCE_INFO[want].from);
     await page.locator('#palette .close').tap();
   }
 });
@@ -201,9 +205,9 @@ test('the guide points at Fill, and the bin asks once and throws away only its o
       slot.order = null;
       slot.readyAt = 1e9;
     }
-    s.orders[0] = { order: { id: s.nextOrderId++, items: [{ good: 'wheat', count: 2 }], coins: 30, xp: 3 }, readyAt: 0 };
-    s.orders[1] = { order: { id: s.nextOrderId++, items: [{ good: 'wheat', count: 4 }], coins: 60, xp: 6 }, readyAt: 0 };
-    s.goods.wheat = 2;
+    s.orders[0] = { order: { id: s.nextOrderId++, want: 'wood', count: 2, coins: 30, xp: 3 }, readyAt: 0 };
+    s.orders[1] = { order: { id: s.nextOrderId++, want: 'wood', count: 4, coins: 60, xp: 6 }, readyAt: 0 };
+    s.wood = 2;
   }, QUESTS.findIndex((q) => q.id === 'order1'));
   await askGoal(page);
   await expect(page.locator('#panel[data-view="orders"]')).toBeVisible();
@@ -375,8 +379,8 @@ for (const installed of [false, true]) {
         slot.order = null;
         slot.readyAt = 1e9;
       }
-      s.orders[0] = { order: { id: s.nextOrderId++, items: [{ good: 'wheat', count: 2 }], coins: 30, xp: 3 }, readyAt: 0 };
-      s.goods.wheat = 2;
+      s.orders[0] = { order: { id: s.nextOrderId++, want: 'wood', count: 2, coins: 30, xp: 3 }, readyAt: 0 };
+      s.wood = 2;
     }, QUESTS.findIndex((q) => q.id === 'order1'));
     await askGoal(page);
     await expect(page.locator('#panel[data-view="orders"]')).toBeVisible();

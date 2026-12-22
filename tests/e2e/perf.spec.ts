@@ -59,7 +59,6 @@ test('stays within draw-call, triangle and GPU resource budgets on the benchmark
   const { save, summary } = buildBenchmarkSave(BENCH_SEED, FIXED_SAVED_AT);
   await page.addInitScript(({ key, baseSave }: { key: string; baseSave: SaveData }) => {
     if (!localStorage.getItem(key)) {
-      // Keep savedAt ahead of wall-clock boot time so fastForward runs 0 seconds.
       localStorage.setItem(key, JSON.stringify({ ...baseSave, savedAt: Date.now() + 600_000 }));
     }
   }, { key: SAVE_KEY, baseSave: save });
