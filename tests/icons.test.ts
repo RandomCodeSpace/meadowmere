@@ -1,22 +1,22 @@
 // No emoji may reach the screen: every symbol the source uses has a picture of its own.
-import { readFileSync, readdirSync, statSync } from 'node:fs';
-import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import page from '../index.html?raw';
 import { iconIndex, withIcons } from '../src/icons';
 
-const files = (dir: string): string[] => readdirSync(dir).flatMap((name) => {
-  const path = join(dir, name);
-  return statSync(path).isDirectory() ? files(path) : /\.(ts|html)$/.test(name) ? [path] : [];
-});
+const sources: Record<string, string> = {
+  ...import.meta.glob<string>('../src/**/*.ts', { query: '?raw', import: 'default', eager: true }),
+  'index.html': page,
+};
 
 describe('icons', () => {
   it('draws a picture for every symbol in the source', () => {
     const plain = new Set<string>();
-    for (const file of [...files('src'), 'index.html']) {
-      for (const [symbol] of readFileSync(file, 'utf8').matchAll(/\p{Emoji_Presentation}\uFE0F?|\p{Extended_Pictographic}\uFE0F/gu)) {
+    for (const [file, text] of Object.entries(sources)) {
+      for (const [symbol] of text.matchAll(/\p{Emoji_Presentation}\uFE0F?|\p{Extended_Pictographic}\uFE0F/gu)) {
         if (!withIcons(symbol).includes('class="art"')) plain.add(`${symbol} in ${file}`);
       }
     }
+    expect(Object.keys(sources).length).toBeGreaterThan(30);
     expect([...plain]).toEqual([]);
   });
 
