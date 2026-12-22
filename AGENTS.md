@@ -267,6 +267,9 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   shadow map always draws whole-map copies on their own layer. `visible.ts` finds the triangles of
   trees and rocks the fixed camera can never see (left out on screen, kept for shadows) and makes
   their coarser far models.
+  `spots.ts` marks the home a wish is for and the tiles that count (`wishSpots`), one draw, none while absent.
+  `signs.ts` (no three.js) chooses the signs over the village: one for each cause, at most `MOST_SIGNS`, wishes first.
+  `storeKeeper` in `src/sim/places.ts` is the building a full store shows on.
   **The landmarks** as pictures (their rules: `src/sim/landmarks.ts`): `?landmarks=3` or `?landmarks=hollow_tree:2,ice_cave:1` in the
   address shows them in these steps, whatever the village has.
   The ground is levelled for them in `terrain.ts` and kept clear of trees in `border.ts`; the camera may go `LANDMARK_VIEW` tiles past
@@ -319,7 +322,8 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   `facts.ts` turns what a building does into pictures with numbers. Styles: `menus.css`; `styles.css` holds the
   stage and the guide.
   The guide (`guide.ts`): `guideStep` is the goal's next step, `handStep` that or, in the Hamlet era, the work there is while the
-  goal waits; `tests/follow.test.ts` plays a player who only follows it. It reads where its button is on every update (safe areas can arrive late and
+  goal waits, and later what villagers wish for; `tests/follow.test.ts` plays a player who only follows it, and
+  "The hand" in `docs/menus.md` has its rules (never silent while a goal or a wish can be done). It reads where its button is on every update (safe areas can arrive late and
   move the buttons), and keeps its hand and label off the button it points at and its row, and off the goal.
   `newcomer.ts` is who says hello by name on moving in: news until they have been out of the door once.
   A new village starts quietly (`quiet.ts`): each button and number appears when it first means something; browser tests see
@@ -336,7 +340,7 @@ on the device and saves to local storage. An optional passkey protects a cloud c
 - `src/keep.ts` — opens the village on this device and never loses it. A save that cannot be read as a whole is put aside
   as it was (`meadowmere.save.kept`) and opens without the part that is wrong (`SPARE_PARTS`: every one may be missing, as in
   older saves) or without buildings nobody knows; if nothing helps, the copy from before the last update opens
-  (`meadowmere.save.before`). A new part of the save goes into `SPARE_PARTS` when a village can do without it.
+  (`meadowmere.save.before`). A village put aside comes back by itself when a newer version can read it and it was played for longer. A new part of the save goes into `SPARE_PARTS` when a village can do without it.
 - `art/` — Blender Python that generates every model. `art/common.py` holds the conventions
   (1 unit = 1 tile, front faces -Y, flat colours only). Outputs land in `art/models` (GLB) and
   `art/thumbs` (256 px PNG). These are the sources; the game never loads them directly.

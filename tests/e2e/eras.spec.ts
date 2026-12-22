@@ -17,6 +17,7 @@ import { recompute } from '../../src/sim/sim';
 import {
   TOWNHALL_X, TOWNHALL_Y, emptyState, hash2, insertBuilding, newGame, placementError, townHall, upgradePrice, xpForLevel, type GameState,
 } from '../../src/sim/state';
+import { withA } from '../../src/sim/words';
 import { SAVE_KEY, openGame, tapMap, test, thumbSrc, waitForGame, type GameWindow, revealCard } from './helpers';
 
 type EraRenderer = {
@@ -308,7 +309,7 @@ test('raise the town hall era by era, from the list of what each needs to a city
     await ready(page, era);
     const button = panel.locator('[data-act="upgrade"]');
     await expect(button).toBeEnabled();
-    await expect(button).toHaveAttribute('aria-label', new RegExp(`become a ${def.name} `));
+    await expect(button).toHaveAttribute('aria-label', new RegExp(`become ${withA(def.name)} `));
     await expect(panel.locator('h2')).toHaveText(`${def.name} ${era + 1}/${ERAS.length}`);
     await expect(button).toContainText(upgradePrice(emptyState(1), ERAS[era - 1]!.hall)!.toLocaleString('en-US'));
     await expect(people).not.toHaveClass(/low/);
@@ -353,7 +354,7 @@ test('raise the town hall era by era, from the list of what each needs to a city
     await expectAllModelsInEra(page, era);
     await expect(banner).toBeVisible();
     await expect(banner).toContainText(def.name);
-    await expect(page.locator('#toasts')).toContainText(`Your village is now a ${def.name}`);
+    await expect(page.locator('#toasts')).toContainText(`Your village is now ${withA(def.name)}`);
     const sparks = await page.evaluate(() => {
       const w = window as GameWindow & { confetti?: number };
       const thrown = w.confetti ?? 0;

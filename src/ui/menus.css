@@ -103,12 +103,18 @@
 /* A finger is wider than a number. */
 .stat::before { content: ''; position: absolute; inset: -6px calc(-5 * var(--u)) -8px; }
 #quest::before { content: ''; position: absolute; inset: 0 calc(-5 * var(--u)); }
+/* The last of the row, with only the edge of the screen beside it. */
+#btn-settings::before { right: calc(-11 * var(--u)); min-width: 44px; }
 #ruler { position: absolute; left: var(--menu-left); right: var(--menu-right); top: 0; height: 0; }
 .stat .art { width: calc(27 * var(--u)); height: calc(27 * var(--u)); }
 .stat .ico { display: flex; }
 .stat .v { display: grid; gap: calc(2 * var(--u)); line-height: 1; }
 .stat .bar { min-width: calc(38 * var(--u)); outline: calc(2 * var(--u)) solid var(--edge); box-shadow: var(--lift); }
-.stat.full .bar i { background: var(--sun); }
+#top .stat.full .bar i { background: var(--sun); }
+/* Something waits because no more fits: the one place that says so beside the barn's box. */
+#top .stat.stuck .bar i { background: var(--coral); }
+.stat.stuck .art { animation: stuck 1.8s ease-in-out infinite; }
+@keyframes stuck { 50% { transform: scale(1.12); } }
 .stat.low b { color: var(--coral); }
 .stat.bump { animation: bump 0.3s ease-out; }
 
@@ -152,7 +158,7 @@
 }
 
 #quest .art { width: calc(30 * var(--u)); height: calc(30 * var(--u)); }
-#quest .what { max-width: calc(118 * var(--u)); font-size: calc(13.5 * var(--u)); line-height: 1.2; }
+#quest .what { max-width: calc(130 * var(--u)); font-size: calc(13.5 * var(--u)); line-height: 1.2; }
 #quest .what, #quest .count {
   -webkit-text-stroke: calc(5 * var(--u)) var(--edge);
   paint-order: stroke fill;
@@ -163,6 +169,10 @@
    the numbers need the whole width, and the goal goes under the level. */
 #ui.narrow #top { gap: calc(8 * var(--u)); }
 #ui.narrow #progress { flex-direction: column; gap: calc(9 * var(--u)); }
+#ui.narrow #quest .what { max-width: calc(165 * var(--u)); }
+/* `goal-under` (topbar.ts): big numbers leave no room beside the flag, so the goal's words stand under it. */
+#ui.goal-under #top { gap: calc(8 * var(--u)); }
+#ui.goal-under #quest .what { position: absolute; top: calc(37 * var(--u)); left: 0; width: max-content; max-width: calc(150 * var(--u)); }
 
 /* ---- The tools in the bottom corners --------------------------------------------- */
 
@@ -217,7 +227,7 @@
 .badge .art { width: calc(16 * var(--u)); height: calc(16 * var(--u)); }
 
 /* An open menu takes the bottom of the screen; its close button stands where Build was. */
-#ui.menu-open :is(#places, #toolbar), #ui.menu-open #quest:not(.words) { display: none; }
+#ui.menu-open :is(#places, #toolbar) { display: none; }
 
 /* ---- The strip ------------------------------------------------------------------ */
 
@@ -700,8 +710,29 @@
 .strip :is(.wants, .swap, .until) { display: flex; align-items: center; gap: calc(3 * var(--u)); }
 .strip .order .asks { display: grid; justify-items: start; max-width: calc(170 * var(--u)); font-size: calc(14 * var(--u)); line-height: 1.15; }
 .strip .order .asks small { font-size: calc(13.5 * var(--u)); }
-/* Whose words they are: a ship's name. */
-.strip .order .who-asks { color: #9a5b16; font-size: calc(13.5 * var(--u)); font-weight: 800; }
+/* A wish, as warm as its bubble over the village: what it is about, who asks, what they say. */
+.strip .order.wish { padding-left: calc(5 * var(--u)); background: #fff0c4; box-shadow: 0 calc(2 * var(--u)) 0 #dcb75c; }
+.strip .wish .asks { max-width: calc(186 * var(--u)); }
+.strip .wish .who-asks { color: #9a5b16; font-size: calc(13.5 * var(--u)); font-weight: 800; }
+.strip .bubble {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  min-width: 46px;
+  height: calc(46 * var(--u));
+  border: calc(2 * var(--u)) solid var(--edge);
+  border-radius: 12px;
+  background: #ffd36e;
+  font-size: calc(13.5 * var(--u));
+  font-weight: 800;
+  line-height: 1;
+}
+.strip .bubble .art { width: calc(30 * var(--u)); height: calc(30 * var(--u)); }
+.strip .bubble.counts .art { width: calc(25 * var(--u)); height: calc(25 * var(--u)); }
+.strip .bubble.low { color: #a8371a; }
+.strip .bubble .enough { display: flex; align-items: center; gap: calc(2 * var(--u)); }
+.strip .bubble .enough .art { width: calc(15 * var(--u)); height: calc(15 * var(--u)); }
 .strip .order > .art { width: calc(34 * var(--u)); height: calc(34 * var(--u)); }
 .strip .want { display: grid; justify-items: center; align-content: center; min-width: 44px; height: calc(50 * var(--u)); color: var(--leaf-dark); font-size: calc(14 * var(--u)); line-height: 1.15; }
 .strip .want.low { border-radius: 6px; background: #fff1e2; box-shadow: inset 0 0 0 2px var(--coral); color: var(--coral); }
@@ -721,10 +752,23 @@
 .strip .why { max-width: calc(90 * var(--u)); color: var(--coral); font-size: calc(13.5 * var(--u)); line-height: 1.2; }
 
 .strip .fish > i { display: block; height: calc(40 * var(--u)); }
+.strip .fish small { font-size: calc(13.5 * var(--u)); }
 .strip .fish .art { width: calc(38 * var(--u)); height: calc(38 * var(--u)); }
 .strip .fish > i .art { filter: none; }
 .strip .fish.unknown > i { opacity: 0.3; filter: brightness(0) !important; }
 .strip .card.brim .tag { --tag: #ffd9c2; }
+
+/* The season's festival: its bar, what fills it, and the shadow of the one to win next in gold. */
+.strip .fills { display: flex; align-items: center; gap: calc(5 * var(--u)); font-size: calc(14 * var(--u)); }
+.strip .fills .art { width: calc(20 * var(--u)); height: calc(20 * var(--u)); }
+.strip .fills .bar { width: calc(66 * var(--u)); --bar: #e3a11d; }
+.strip .deeds { flex: none; display: grid; grid-template-columns: repeat(3, auto); gap: calc(3 * var(--u)) calc(9 * var(--u)); padding: calc(4 * var(--u)) calc(9 * var(--u)); border-radius: 7px; background: #fff0c4; font-size: calc(14 * var(--u)); }
+.strip .deeds .fact { gap: calc(2 * var(--u)); }
+.strip .deeds .art { width: calc(21 * var(--u)); height: calc(21 * var(--u)); }
+.strip .fish.unknown .tag { justify-content: center; }
+.strip .fish.unknown .tag .art { width: calc(18 * var(--u)); height: calc(18 * var(--u)); }
+.strip .fish.unknown.next > i { opacity: 0.85; filter: brightness(0) invert(72%) sepia(62%) saturate(560%) hue-rotate(358deg) !important; }
+.strip .fish.unknown.next .tag { --tag: #ffd36e; }
 
 /* A line or two of news, one card after the other. */
 .strip .card-note {

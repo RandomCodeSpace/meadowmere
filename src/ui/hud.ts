@@ -29,8 +29,8 @@ import { MoodView } from './mood';
 import { ShipsView } from './ships';
 import { MerchantView, OrdersView, type StallHost, type StallId } from './orders';
 import { Panel, type PanelView } from './panel';
-import { orderSource, removalDetails } from './play';
-import { RESOURCES, partsBack, type Resource } from './resources';
+import { orderSource, removalDetails, roomHelp } from './play';
+import { RESOURCES, partsBack, stuck, type Resource } from './resources';
 import { QuietStart } from './quiet';
 import { CloudView, NewsView, SettingsView, type Settings, type SettingsHost, type SettingsTab } from './settings';
 import { LandmarkView } from './landmark';
@@ -79,6 +79,8 @@ export interface HudHandlers {
   restore(state: GameState): void;
   reset(): void;
   /** The goal banner was tapped: help with the current goal. */
+  /** Shows the place the hand leads to, when it points at the goal's flag for that. */
+  showStep(): boolean;
   goal(): void;
   /** Opens or closes the village map. */
   map(): void;
@@ -172,7 +174,7 @@ export class Hud {
     }, baseUrl);
     this.panel = new Panel(() => handlers.select(null), () => handlers.click());
     this.settingsHost = {
-      settings, baseUrl, stress: false,
+      settings, baseUrl, stress: false, tests: false,
       open: (view) => this.open(view),
       toast: (text, kind) => this.toast(text, kind),
       apply: () => {
@@ -229,6 +231,8 @@ export class Hud {
     });
     $('#quest').addEventListener('click', () => {
       handlers.click();
+      // The hand sent the player here, for a place that is out of sight.
+      if (handlers.showStep()) return;
       // While the player is new the goal says what to do, and a tap on it helps at once.
       if ((this.state?.level ?? 1) < 3) handlers.goal();
       else this.open(new GoalsView(baseUrl, (id) => {
@@ -362,6 +366,13 @@ export class Hud {
     this.open(this.detailsOf({ type: 'resource', resource }));
   }
 
+  /** Opens the strip on the part of the store that is full. False when nothing waits for room. */
+  showStuck(): boolean {
+    const full = this.state && RESOURCES.find((id) => stuck(this.state!, id));
+    if (full) this.showResource(full);
+    return !!full;
+  }
+
   /** Opens the town hall's strip, wherever the hall is. */
   showHall(): void {
     const hall = this.state && townHall(this.state);
@@ -437,7 +448,18 @@ export class Hud {
       if (act === 'buy') this.handlers.buy(Number(target.dataset.plot), Number(target.dataset.price));
       return;
     }
-    if (subject.type !== 'building') return;
+    if (subject.type === 'resource') {
+      if (act === 'make') {
+        this.handlers.setTool({ type: 'build', kind: target.dataset.kind as BuildingKind });
+        return;
+      }
+      // The store is full: what makes room (see roomHelp).
+      const { improve, build, show } = roomHelp(this.state!);
+      if (act === 'upgrade' && improve) this.handlers.upgrade(improve.id, target.dataset.to as BuildingKind);
+      else if (act === 'make-room' && build) this.handlers.setTool({ type: 'build', kind: build });
+      else if (act === 'make-room' && show) this.handlers.show(show);
+      return;
+    }
     const b = subject.building;
     switch (act) {
       case 'need': {
@@ -569,6 +591,9 @@ export class Hud {
     this.bubbleFloor = Math.min(...[this.build.root, this.panel.root].map((el) => stripBox(el)?.top ?? stage.height));
   }
 
+  /** Where the label stands (CSS px inside `#stage`). */
+  readonly labelBox = { left: 0, top: 0, right: 0, bottom: 0 };
+
   /** Puts the label over a point of the stage (CSS px inside `#stage`), and under it near the top. Zero allocations. */
   positionBubble(sx: number, sy: number): void {
     if (this.bubble.hidden) return;
@@ -581,6 +606,7 @@ export class Hud {
     if (x === this.bubblePosX && y === this.bubblePosY) return;
     this.bubblePosX = x;
     this.bubblePosY = y;
+    Object.assign(this.labelBox, { left: x, top: y, right: x + w, bottom: y + h });
     this.bubble.style.transform = `translate3d(${x}px, ${y}px, 0)`;
   }
 

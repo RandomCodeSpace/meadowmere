@@ -1,0 +1,123 @@
+// The signs over the village (src/render/signs.ts), and a store that is full.
+
+import { describe, expect, it } from 'vitest';
+import { spawnCitizen } from '../src/sim/citizens';
+import { BUILDINGS, CROPS } from '../src/sim/defs';
+import { places, storeKeeper } from '../src/sim/places';
+import { emptyState, insertBuilding, limitOf, plantCrop, refreshCapacity, type Building, type GameState } from '../src/sim/state';
+import { FAR_SPAN, MOST_SIGNS, Signs, type Sight } from '../src/render/signs';
+import { roomHelp } from '../src/ui/play';
+import { stuck } from '../src/ui/resources';
+import { ask, put } from './helpers';
+
+const sight = (more: Partial<Sight> = {}): Sight => ({ sees: () => true, x: 48, y: 48, span: 18, wagon: null, caravan: null, ...more });
+const causes = (signs: Signs): string[] => signs.shown.map((s) => s.cause);
+
+/** `count` fields with ripe wheat, in a row. */
+function ripe(state: GameState, count: number): Building[] {
+  const fields = Array.from({ length: count }, (_, i) => insertBuilding(state, 'field', 40 + i * 3, 50));
+  state.coins = 1000;
+  for (const f of fields) plantCrop(state, f.id, 'wheat');
+  state.time += CROPS.wheat.growTime * 3;
+  return fields;
+}
+
+describe('signs over the village', () => {
+  it('are one for each cause, near the middle, and go on to the next when that is done', () => {
+    const state = emptyState(7);
+    const fields = ripe(state, 6);
+    const signs = new Signs();
+    signs.choose(state, sight({ x: 47, y: 51 }));
+    expect(causes(signs)).toEqual(['crop']);
+    expect(signs.shown[0]!.building).toBe(fields[2]);
+    // It stays while the map moves a little, and goes on beside where it was, not back to the middle.
+    signs.choose(state, sight({ x: 41, y: 51 }));
+    expect(signs.shown[0]!.building).toBe(fields[2]);
+    fields[2]!.crop = null;
+    state.rev++;
+    signs.choose(state, sight({ x: 56, y: 51 }));
+    expect([fields[1], fields[3]]).toContain(signs.shown[0]!.building);
+    // Only what shows on the screen has one.
+    signs.choose(state, sight({ sees: () => false }));
+    expect(signs.shown).toEqual([]);
+  });
+
+  it('are few, wishes and trade first, and from high up nothing else', () => {
+    const state = emptyState(7);
+    ripe(state, 3);
+    const homes = [0, 1, 2, 3].map((i) => insertBuilding(state, 'cottage', 40 + i * 4, 40));
+    homes.forEach((h, i) => Object.assign(h, { happiness: 20, needs: { food: 1, water: i < 2 ? 0 : 1, jobs: 1, market: i < 2 ? 1 : 0, beauty: 1 } }));
+    const signs = new Signs();
+    signs.choose(state, sight());
+    // Two homes without water are one cause, two without a market another.
+    expect(causes(signs)).toEqual(['crop', 'water', 'market']);
+    state.food = 100;
+    spawnCitizen(state, homes[0]!);
+    ask(state, 'food', 5);
+    signs.choose(state, sight({ wagon: { x: 50, y: 45 }, caravan: homes[3]! }));
+    expect(causes(signs)).toEqual(['wish', 'merchant', 'caravan', 'crop', 'water']);
+    expect(signs.shown).toHaveLength(MOST_SIGNS);
+    expect(signs.shown[0]).toMatchObject({ ready: true, building: null });
+    signs.choose(state, sight({ wagon: { x: 50, y: 45 }, span: FAR_SPAN + 1 }));
+    expect(causes(signs)).toEqual(['wish', 'merchant']);
+  });
+
+  it('show a full store once, over the barn, and nothing over the fields that wait', () => {
+    const state = emptyState(7);
+    ripe(state, 5);
+    const hall = put(state, 'townhall');
+    refreshCapacity(state);
+    state.food = limitOf(state, 'food');
+    const signs = new Signs();
+    signs.choose(state, sight());
+    expect(signs.shown).toMatchObject([{ cause: 'full', building: hall }]);
+    const barn = put(state, 'barn');
+    refreshCapacity(state);
+    state.food = limitOf(state, 'food');
+    signs.choose(state, sight());
+    expect(signs.shown).toMatchObject([{ cause: 'full', building: barn }]);
+    expect(storeKeeper(state)).toBe(barn);
+    expect(places(state).stuck).toEqual([expect.objectContaining({ building: barn, count: 5 })]);
+    expect(stuck(state, 'food')).toBe(true);
+    expect(stuck(state, 'frame')).toBe(false);
+    state.food = 0;
+    signs.choose(state, sight());
+    expect(causes(signs)).toEqual(['crop']);
+    expect(stuck(state, 'food')).toBe(false);
+  });
+
+  it('put the wish that can be granted before the others', () => {
+    const state = emptyState(7);
+    const home = insertBuilding(state, 'cottage', 48, 48);
+    state.food = 100;
+    spawnCitizen(state, home);
+    spawnCitizen(state, home);
+    const later = ask(state, 'wood', 5);
+    const now = ask(state, 'food', 5, 1);
+    const signs = new Signs();
+    signs.choose(state, sight());
+    expect(signs.shown.filter((s) => s.request).map((s) => [s.request!.id, s.ready])).toEqual([[now, true], [later, false]]);
+  });
+});
+
+describe('what helps when the store is full', () => {
+  it('is the barn: to build, to improve, to wait for, or the next hall', () => {
+    const state = emptyState(7);
+    const hall = put(state, 'townhall');
+    state.level = BUILDINGS.barn.level - 1;
+    expect(roomHelp(state)).toEqual({ text: `Your store is full. Use some: a barn opens at level ${BUILDINGS.barn.level}.` });
+    state.level = BUILDINGS.barn.level;
+    expect(roomHelp(state)).toEqual({ text: 'Your store is full. Build a barn.', build: 'barn' });
+    const barn = put(state, 'barn');
+    state.level = 10;
+    state.era = 0;
+    const next = BUILDINGS[BUILDINGS.barn.upgradeTo!];
+    if ((next.era ?? 0) > 0) expect(roomHelp(state)).toMatchObject({ show: hall });
+    state.era = next.era ?? 0;
+    // Said whether or not the purse is full: the button shows what is short.
+    state.coins = 0;
+    expect(roomHelp(state)).toEqual({ text: 'Your store is full. Improve the barn.', improve: barn });
+    barn.improvement = { to: next.kind, startedAt: 0, paid: { coins: 0, wood: 0, stone: 0 } } as Building['improvement'];
+    expect(roomHelp(state)).toMatchObject({ text: 'Your store is full. The barn is being improved.', show: barn });
+  });
+});

@@ -305,6 +305,8 @@ export interface ShipView {
   /** Which of the ships at anchor it is, from 0. */
   berth: number;
   emoji: string;
+  /** The picture of what it wants (see `shipPicture`). */
+  picture: string;
   name: string;
   text: string;
   /** The goods it asks for, or null for something to be done. */
@@ -323,6 +325,13 @@ export interface ShipView {
   good: boolean;
   /** Seconds until it stops asking, or until the race is over. */
   left: number;
+}
+
+/** The picture of what a ship wants: goods, fish, a building to see; for a place on a map, the sign of the ship. */
+export function shipPicture(state: GameState, ship: Ship): string {
+  const target = state.byId.get(ship.target);
+  if (ship.what) return resourceInfo(ship.what, state.era).emoji;
+  return target ? BUILDINGS[target.kind].emoji : SHIPS[ship.kind].emoji;
 }
 
 function shipText(state: GameState, ship: Ship): string {
@@ -360,7 +369,7 @@ export function shipsOf(state: GameState): ShipView[] {
     const { ask, name, emoji } = SHIPS[ship.kind];
     const why = ship.what ? shipError(state, ship) : null;
     return [{
-      id: ship.id, kind: ship.kind, berth, emoji, name, text: ship.startedAt > 0 ? 'The race is on!' : shipText(state, ship), what: ship.what, need: ship.need,
+      id: ship.id, kind: ship.kind, berth, emoji, picture: shipPicture(state, ship), name, text: ship.startedAt > 0 ? 'The race is on!' : shipText(state, ship), what: ship.what, need: ship.need,
       have: ship.what ? Math.min(ship.need, Math.floor(state[ship.what])) : ask.do === 'count' ? Math.min(ship.need, state.waterside.caught - ship.from) : 0,
       give: ship.what !== null && why === null, why, building: ship.target, place: ask.do === 'find' ? { x: ship.x + 0.5, y: ship.y + 0.5 } : null,
       gains: gainsOf(state, ship),

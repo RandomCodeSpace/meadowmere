@@ -4,15 +4,14 @@
 
 import { BUILD_GROUPS } from '../src/sim/categories';
 import { BUILDINGS, MAP_H, MAP_W, type BuildingKind } from '../src/sim/defs';
-import { currentQuest } from '../src/sim/quests';
 import { startResearch } from '../src/sim/research';
 import { giveRequest } from '../src/sim/requests';
 import { step } from '../src/sim/sim';
 import {
-  buyPlot, collectProduce, cropStage, harvestCrop, markCanal, placeBuilding, placementError, plantCrop, produceReady, upgradeBuilding, type GameState,
+  buyPlot, collectProduce, cropStage, harvestCrop, markCanal, placeBuilding, placementError, plantCrop, produceReady, removeBuilding, upgradeBuilding, type GameState,
 } from '../src/sim/state';
 import { swapWithMerchant } from '../src/sim/trade';
-import { activeFish, catchFish, fishingSpot, type Fish } from '../src/sim/water';
+import { catchFish, fishNear } from '../src/sim/water';
 import { handStep, type GuideContext, type GuideStep } from '../src/ui/guide';
 
 /** Seconds between two taps of somebody who reads along. */
@@ -42,7 +41,8 @@ function freePlace(state: GameState, kind: BuildingKind, near: { x: number; y: n
   return best;
 }
 
-function tap(p: Follower, s: GuideStep): void {
+/** Does what the guide points at. */
+export function tap(p: Pick<Follower, 'state' | 'ctx'>, s: GuideStep): void {
   const { state, ctx } = p;
   switch (s.kind) {
     case 'tool':
@@ -68,6 +68,8 @@ function tap(p: Follower, s: GuideStep): void {
         ctx.tool = { type: 'none' };
         if (!harvestCrop(state, b.id)) collectProduce(state, b.id);
       } else if (ctx.tool.type === 'seed') plantCrop(state, b.id, ctx.tool.crop);
+      // What grew wild has a label with its button, everything else a strip.
+      else if (b.kind === 'rock' || b.kind.startsWith('tree_')) ctx.label = b.id;
       else ctx.selected = b;
       break;
     }
@@ -89,17 +91,13 @@ function tap(p: Follower, s: GuideStep): void {
     }
     case 'plot': ctx.plot = s.plots[0]!; break;
     case 'wagon': ctx.sheet = 'merchant'; break;
-    case 'close': Object.assign(ctx, { tool: { type: 'none' }, selected: null, sheet: null, plot: null }); break;
+    case 'fish': catchFish(state, fishNear(state, s.x, s.y, 1)!.place); break;
+    case 'label': removeBuilding(state, ctx.label as number); ctx.label = false; break;
+    case 'close': putAway(ctx); break;
   }
 }
 
-/** Taps a fish that swims near the jetty, which is all a goal about fish says. */
-function tapFish(state: GameState): void {
-  if (!currentQuest(state)?.quest.id.startsWith('fish')) return;
-  const seen: Fish[] = [];
-  const n = activeFish(state, seen);
-  for (const f of seen.slice(0, n)) if (fishingSpot(state, f.x, f.y) && catchFish(state, f.place)) return;
-}
+const putAway = (ctx: GuideContext): void => { Object.assign(ctx, { tool: { type: 'none' }, selected: null, sheet: null, plot: null, label: false }); };
 
 /** Lets a second of play go by, with a tap when it is time for one. Returns what the guide points at. */
 export function follow(p: Follower): GuideStep | null {
@@ -108,10 +106,7 @@ export function follow(p: Follower): GuideStep | null {
   if (state.time >= p.nextTap) {
     p.nextTap = state.time + TAP_SECONDS;
     if (s) tap(p, s);
-    else {
-      Object.assign(ctx, { tool: { type: 'none' }, selected: null, sheet: null, plot: null });
-      tapFish(state);
-    }
+    else putAway(ctx);
   }
   for (let i = 0; i < 10; i++) step(state, 0.1);
   return s;

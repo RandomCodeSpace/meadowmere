@@ -32,7 +32,7 @@ test('the sign over a ship opens its strip, and a present from the sea is put up
   await expect(strip).toContainText('The Marigold');
   await expect(strip).toContainText('A present for you');
   // There is enough: only what is asked.
-  await expect(strip.locator('.want')).toHaveText('30');
+  await expect(strip.locator('.bubble')).toHaveText('30');
 
   // Closed, and opened again by the sign over the ship.
   await page.locator('#panel .close').tap();

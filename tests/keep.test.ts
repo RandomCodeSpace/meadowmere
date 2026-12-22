@@ -112,4 +112,21 @@ describe('opening the village of this device', () => {
     expect(openVillage(device, 'one').how).not.toBe('lost');
     expect(device.kept.get(KEPT_KEY)).toBe(cut);
   });
+
+  it('brings a village back that an older game put aside, and only when it was played for longer', () => {
+    const save = town();
+    const device = shelf(serialize(newGame(1), 0));
+    const young = device.kept.get(SAVE_KEY)!;
+    device.setItem(VERSION_KEY, 'old');
+    device.setItem(KEPT_KEY, JSON.stringify(save));
+    expect(openVillage(device, 'old').how).toBe('whole');
+    const { how, state } = openVillage(device, 'new');
+    expect(how).toBe('again');
+    expect(state!.buildings.length).toBe(save.b.length);
+    expect(JSON.parse(device.kept.get(SAVE_KEY)!).time).toBe(save.time);
+    expect(device.kept.get(KEPT_KEY)).toBe(young);
+    // Now the young one lies aside: it stays there.
+    expect(openVillage(device, 'newer').how).toBe('whole');
+    expect(JSON.parse(device.kept.get(SAVE_KEY)!).time).toBe(save.time);
+  });
 });

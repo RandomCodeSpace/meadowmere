@@ -26,7 +26,7 @@ describe('a player who only follows the guide', () => {
     let least = Infinity;
     const asked: number[] = [];
     let atBarn = 0;
-    while (state.time < 18 * 60) {
+    while (state.time < 22 * 60) {
       wait = follow(p) ? 0 : wait + 1;
       longest = Math.max(longest, wait);
       least = Math.min(least, state.food);

@@ -6,7 +6,7 @@ import type { Stored } from '../sim/defs';
 import { shipsOf, type ShipView } from '../sim/ships';
 import type { GameState } from '../sim/state';
 import { escapeHtml, formatTime, number, setText } from './dom';
-import { Stall, stallTabs, wantHtml, words, type StallHost } from './orders';
+import { Stall, bubbleHtml, stallTabs, type StallHost } from './orders';
 import { button, dyn, note, type Panel } from './panel';
 import { partOf } from './trade';
 
@@ -39,11 +39,9 @@ export class ShipsView extends Stall {
   private card(state: GameState, s: ShipView): string {
     const want = s.what && s.why !== 'on' ? partOf(state, s.what, s.need) : null;
     const why = s.why ? WHY[s.why] : undefined;
-    return `<div class="order ship"><span class="until">${icon(iconName(s.emoji))}${dyn(`left-${s.id}`)}</span>`
-      + `<span class="asks"><b class="who-asks">${escapeHtml(s.name)}</b><b>${escapeHtml(s.text)}</b>${!s.what && s.need > 1 ? `<small>${dyn(`have-${s.id}`)}/${s.need}</small>` : ''}${why ? `<small>${why}</small>` : ''}</span>`
-      + (!want ? '' : s.why === 'short' ? wantHtml(s.id, want, false)
-        // There is enough: only what is asked.
-        : `<span class="wants"><span class="want" role="img" aria-label="${words(want)}: enough">${icon(want.icon)}<b>${number(want.count)}</b></span></span>`)
+    return `<div class="order wish ship"><span class="until">${icon(iconName(s.emoji))}${dyn(`left-${s.id}`)}</span>`
+      + bubbleHtml({ id: s.id, emoji: s.picture, need: s.need, give: s.what !== null && s.why !== 'short', want })
+      + `<span class="asks"><b class="who-asks">${escapeHtml(s.name)}</b><b>${escapeHtml(s.text)}</b>${why ? `<small>${why}</small>` : ''}</span>`
       + `<span class="gain">${s.gains.map((g, i) => `<span class="cost">${icon(iconName(g.emoji))}${s.kind === 'trader' && i === 0 ? dyn(`price-${s.id}`) : `<b>${escapeHtml(g.text)}</b>`}${s.good && i === 0 ? icon('upgrade') : ''}</span>`).join('')}</span>`
       + (s.what ? button('go', 'ship', 'Give', `<span><b>Give</b></span>`, ` data-ship="${s.id}"${s.give ? '' : ' disabled'}`)
         : button('also', 'ship', 'Show me', '<span><b>Show me</b></span>', ` data-ship="${s.id}"`)) + '</div>';

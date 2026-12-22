@@ -42,7 +42,7 @@ export class MoodView implements PanelView {
       middle: homes.length ? `<div class="needs">${NEED_ORDER.map((need, i) => `<button class="need${met[i] === '1' ? '' : ' low'}" data-act="need" data-need="${need}" aria-label="${NEED_INFO[need].name}${met[i] === '1' ? ', every home has it' : `. ${NEED_INFO[need].hint}`}">`
         + `${icon(iconName(NEED_INFO[need].emoji))}<span class="bar"><i data-dyn="fill-${need}"></i></span>${met[i] === '1' ? `<b>${icon('check')}</b>` : dyn(`share-${need}`)}</button>`).join('')}</div>`
         : note('home', 'Build a cottage: villagers move in once it is a nice place to live.'),
-      over: `<span class="note"><b class="line">Move in above ${MOVE_IN_HAPPINESS}%, leave below ${LEAVE_HAPPINESS}%</b></span>`,
+      over: `<span class="note"><b class="line">New villagers come above ${MOVE_IN_HAPPINESS}%. Below ${LEAVE_HAPPINESS}% they leave.</b></span>`,
     }));
     setText(panel.dyn('mood')!, `Happiness ${Math.round(state.happiness)}%`);
     setText(panel.dyn('people')!, `${state.population}/${Math.min(populationCap(state.era), state.housing)}`);

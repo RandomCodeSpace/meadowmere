@@ -6,6 +6,7 @@ import {
   SHIP_MIN_GAP, SHIP_PARTS, SHIP_PAY, SHIP_PRICE_CYCLE, SHIP_PRICE_MAX, SHIP_PRICE_MIN, SHIP_RACE_SECONDS, SHIP_RESEARCH_SECONDS, SHIP_STAY,
   SHIP_WORK_SECONDS, SHIP_XP, SHIP_XP_GIFT, SIGHTS, STORES, VALUE, type FishKind, type ShipKind,
 } from '../src/sim/defs';
+import { resourceInfo } from '../src/sim/eras';
 import { iconName } from '../src/icons';
 import { toPutUp } from '../src/sim/categories';
 import { stepFestivals } from '../src/sim/festivals';
@@ -199,6 +200,10 @@ describe('helping a ship', () => {
       const state = village(eraOf(kind));
       const s = ship(state, kind);
       const { ask, gives } = SHIPS[kind];
+      // Its bubble shows what it wants: the goods, or the building.
+      const wants = s.what ? resourceInfo(s.what, state.era).emoji : s.target ? BUILDINGS[state.byId.get(s.target)!.kind].emoji : SHIPS[kind].emoji;
+      expect(shipsOf(state)[0]!.picture, kind).toBe(wants);
+      expect(iconName(wants), kind).not.toBe('unknown');
       const bar = state.festivals.bars.reduce((a, b) => a + b, 0);
       const xp = state.xp;
       let last = s;

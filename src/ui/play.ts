@@ -1,10 +1,11 @@
 // Player-facing choices and hints. No DOM or layout, so any menu can use them.
 import { BUILDINGS, CROPS, CROP_ORDER, MAX_LEVEL, REQUESTS, SEASONS, WEATHER, isKind, type BuildingKind, type Stored } from '../sim/defs';
 import { resourceInfo } from '../sim/eras';
+import { storeKeeper } from '../sim/places';
 import { requestsOf } from '../sim/requests';
 import { makersOf } from '../sim/resources';
 import { cropsIn } from '../sim/seasons';
-import { givesOf, improvementRefund, isReady, onWildLand, refundOf, xpForLevel, type Building, type GameState } from '../sim/state';
+import { atBuildLimit, givesOf, improvementRefund, isReady, onWildLand, refundOf, townHall, upgradeError, xpForLevel, type Building, type GameState } from '../sim/state';
 import { forecast, seasonAt, seasonDay, spellAt, spellWind, weatherAt } from '../sim/weather';
 
 export function skyDetails(state: GameState) {
@@ -57,6 +58,29 @@ export function wishHelp(state: GameState, id: number): { give?: true; building?
     case 'assign': return { building: state.buildings.find((b) => isKind(b.kind, 'field') && !b.assign && !onWildLand(state, b)) };
     case 'count': return ask.stat === 'traded' ? { merchant: true } : {};
   }
+}
+
+/** What makes room in a store that is full: in a few words, and what to open or build for it, or nothing but to use some. */
+export function roomHelp(state: GameState): { text: string; improve?: Building; build?: BuildingKind; show?: Building } {
+  const keeper = storeKeeper(state);
+  const name = (b: Building): string => BUILDINGS[b.kind].name.toLowerCase();
+  if (state.sites.some((b) => b.construction && isKind(b.construction.kind, 'barn'))) return { text: 'Your store is full. The barn is nearly built.' };
+  const barn = keeper && isKind(keeper.kind, 'barn') ? keeper : undefined;
+  const why = barn ? upgradeError(state, barn) : null;
+  if (barn && why === 'busy') return { text: `Your store is full. The ${name(barn)} is being improved.`, show: barn };
+  if (barn && why !== 'top' && why !== 'level' && why !== 'era') return { text: `Your store is full. Improve the ${name(barn)}.`, improve: barn };
+  const { level, era = 0 } = BUILDINGS.barn;
+  if (state.level >= level && state.era >= era && !atBuildLimit(state, 'barn')) return { text: `Your store is full. Build ${barn ? 'one more' : 'a'} barn.`, build: 'barn' };
+  const hall = townHall(state);
+  if (barn && why === 'era' && hall) return { text: 'Your store is full. The next town hall makes room.', show: hall };
+  return { text: `Your store is full. Use some${barn ? '' : `: a barn opens at level ${level}`}.` };
+}
+
+/** What to build when nothing in the village makes this yet, or null: something does or soon will, or it is not open yet. */
+export function firstMaker(state: GameState, what: Stored): BuildingKind | null {
+  const makers = makersOf(what);
+  if (state.buildings.some((b) => makers.some((kind) => isKind(b.construction?.kind ?? b.kind, kind)))) return null;
+  return makers.find((kind) => BUILDINGS[kind].category && BUILDINGS[kind].level <= state.level && (BUILDINGS[kind].era ?? 0) <= state.era) ?? null;
 }
 
 /** Where more of a resource comes from: a ready building first, else one that makes it, else what to sow or build. */

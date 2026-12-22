@@ -20,9 +20,10 @@ export type Shelf = Pick<Storage, 'getItem' | 'setItem'>;
 
 /**
  * How the village came: there is none yet; whole; without a part that was
- * wrong; as it was before the last update; or not at all.
+ * wrong; as it was before the last update; not at all; or back again, because
+ * this version of the game can read the one that was put aside.
  */
-export type Opening = 'none' | 'whole' | 'mended' | 'before' | 'lost';
+export type Opening = 'none' | 'whole' | 'mended' | 'before' | 'lost' | 'again';
 
 export interface Opened {
   how: Opening;
@@ -129,6 +130,15 @@ export function openVillage(shelf: Shelf, version: string): Opened {
     if (get(VERSION_KEY) !== version) {
       put(BEFORE_KEY, raw);
       put(VERSION_KEY, version);
+      // An older copy of the game may have put a village aside that this one can read. The one played for longer is the player's.
+      const aside = get(KEPT_KEY);
+      const back = parse(aside) as SaveData | null;
+      const again = read(back);
+      if (aside && again && again.time > whole.time) {
+        put(SAVE_KEY, aside);
+        put(KEPT_KEY, raw);
+        return { how: 'again', state: again, save: back };
+      }
     }
     return { how: 'whole', state: whole, save };
   }
