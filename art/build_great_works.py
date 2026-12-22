@@ -11,7 +11,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from landkit import *  # noqa: F401,F403
-from landkit import GAIN, build_all  # noqa: F401
+from landkit import GAIN, beam as wood_beam, build_all  # noqa: F401
 
 CORAL, APRICOT, CREAMY, AQUA = "#F59A7C", "#FFCBA2", "#FFF0DC", "#BDE8EA"
 PEARL, PEARL_D = "#FFF6E2", "#E9D6AE"
@@ -19,6 +19,13 @@ BULB = "#FFF0B8"
 FIRE = "#E8823A"  # polished copper
 SAIL = "#FFFFFF"
 EARTH, CLAY_D = "#8A6644", "#6B4E34"
+LEAST = .058  # no rope, rail or line of light is thinner: it would blink at the usual zoom
+# The petals of the Sky Lift lean out over their own shade, so they are painted lighter than the coral they show.
+PETALS = ("#FFB79C", "#FFE0C2")
+
+
+def beam(a, b_, wide, color):
+    return wood_beam(a, b_, max(wide, LEAST), color)
 
 
 def polar(r, a, z):
@@ -52,6 +59,8 @@ def band(points, wide, color, way, back=None):
     """A ribbon without thickness, seen from both sides; `back`: the colour of its other side."""
     p = [Vector(q) for q in points]
     m = len(p)-1
+    if not callable(wide):
+        wide = max(wide, LEAST)
     v = []
     for k, at in enumerate(p):
         w = way(k).normalized()*(wide(k/m) if callable(wide) else wide)/2
@@ -61,7 +70,11 @@ def band(points, wide, color, way, back=None):
 
 
 def rim_light(x, y, z, r, high, n, color, inside=False):
-    """A line of light or gold round something, seen from outside only (or from inside too)."""
+    """A line of light or gold round something, seen from outside only (or from inside too). One that lies on
+    the ground or the water is only painted: by night nothing shines there but lamps and windows."""
+    if color == GLOW and z+high < .3:
+        color = AQUA
+    high = max(high, .066)  # it stands upright, so the camera sees less of it
     v = [(x+r*cos(tau*i/n), y+r*sin(tau*i/n), z+h) for h in (0, high) for i in range(n)]
     f = [(i, (i+1) % n, n+(i+1) % n, n+i) for i in range(n)]
     c.mesh(v, f, color)
@@ -281,7 +294,6 @@ def tower_of_light_1():
     heap(-.55, -.55, .02, .3, "#A47C54")
     beam((-.62, -.2, .02), (-.42, -.42, .66), .04, b.light)
     stake(0, 0, .8, "#E2504A")
-    ladder((.1, -.95, .03), (.35, -1.2, .02), rungs=5)
 
 
 def tower_of_light_2():
@@ -441,7 +453,7 @@ def flat_bridge(a, r0, r1, n=4):
 def garden_middle():
     island(0, 0, 1.12, 3, .36)
     glasshouse()
-    rim_light(0, 0, .12, 1.13, .08, 10, "#6FF0F2")
+    rim_light(0, 0, .12, 1.13, .08, 10, GLOW)
 
 
 def glasshouse(glass=True):
@@ -491,7 +503,7 @@ def outer(k, bare=False, tall=1., rotor_=True, lit=True, tree=True):
         for dx, dy, dz, q, col in ((0, 0, .86, .24, "leaf"), (-.14, -.06, .72, .17, "leaf_dark"), (.13, -.08, .74, .17, "leaf_light")):
             ball(q, (x+dx, y+dy, dz), col, 1)
     if lit:
-        rim_light(p.x, p.y, .1, r*1.01, .07, 10, "#6FF0F2")
+        rim_light(p.x, p.y, .1, r*1.01, .07, 10, GLOW)
     if tall:
         mill(p.x, p.y, .4+(h-.4)*tall, k, .06+.012*h)
 
@@ -651,16 +663,16 @@ def petals(grown=1., which=range(6)):
             q *= .45+.55*grown
             v += [tuple(p-w*q/2-out*.07*q), tuple(p+out*.04), tuple(p+w*q/2-out*.07*q)]
         f = [(3*k+j, 3*k+j+1, 3*k+j+4, 3*k+j+3) for k in range(4) for j in range(2)]
-        for col, faces, move in ((CORAL if i % 2 else APRICOT, f, .0), (CREAMY, [tuple(reversed(q)) for q in f], -.03)):
+        for col, faces, move in ((PETALS[i % 2 == 0], f, .0), (CREAMY, [tuple(reversed(q)) for q in f], -.03)):
             c.shade_smooth(c.mesh([tuple(Vector(q)+out*move) for q in v], faces, col))
         edge = [Vector(v[3*k+j]) for j, ks in ((0, range(5)), (2, reversed(range(4)))) for k in ks]
-        band(edge, .05, "#6FF0F2", lambda k, a=a: Vector((cos(a), sin(a), .3)))
+        band(edge, .05, GLOW, lambda k, a=a: Vector((cos(a), sin(a), .3)))
 
 
 def lift_base(lit=True):
     turned([(1.47, 0), (1.45, .09), (.9, .16)], 0, 0, CREAMY, 18)
     if lit:
-        rim_light(0, 0, .03, 1.485, .05, 18, "#6FF0F2")
+        rim_light(0, 0, .03, 1.485, .05, 18, GLOW)
 
 
 def lift_ring():
@@ -693,7 +705,7 @@ def lift_ribbons(top=LIFT_TOP):
             turn.append(Vector((-sin(a), cos(a), 0)))
         share = (len(pts)-1)/28
         band(pts, lambda t: .56-.2*t*share, (SHELL, CREAMY, CORAL)[k], lambda i, q=turn: q[i])
-        band([p+Vector((p.x, p.y, 0)).normalized()*.02 for p in pts], lambda t: .16-.05*t*share, "#6FF0F2", lambda i, q=turn: q[i])
+        band([p+Vector((p.x, p.y, 0)).normalized()*.02 for p in pts], lambda t: .16-.05*t*share, GLOW, lambda i, q=turn: q[i])
 
 
 RINGS = (3.0, 6.4, 10.4, 15.0, 20.2)
@@ -739,7 +751,7 @@ def helper(x, y, z, carry=None):
     ball(.13, (x, y, z), SHELL, 1, scale=(1.3, 1.3, .6))
     for dx, dy in ((-.2, -.2), (.2, -.2), (-.2, .2), (.2, .2)):
         disc(x+dx, y+dy, z+.07, .11, GLASS_L, 6)
-    bulb((x, y, z-.11), .05, "#6FF0F2")
+    bulb((x, y, z-.11), .05, GLOW)
     if carry:
         beam((x, y, z-.1), (x, y, z-.4), .015, IRON)
         slab(x, y, z-.6, .24, .2, .2, carry, SHELL_D)
@@ -757,7 +769,7 @@ def collar(z, r=1.0):
 def sky_lift_1():
     # A ring of light on the ground shows where it will stand; helpers bring the first parts.
     disc(0, 0, .02, 1.46, EARTH, 16)
-    rim_light(0, 0, .02, 1.3, .06, 18, "#6FF0F2", True)
+    rim_light(0, 0, .02, 1.3, .06, 18, GLOW, True)
     disc(0, 0, .035, .7, CLAY_D, 12)
     for i in range(6):
         a = FACE+1.0+i*.42
@@ -773,7 +785,7 @@ def sky_lift_1():
 def sky_lift_2():
     # The shell of the foot is closed, two petals stand.
     lift_base()
-    petals(.55, (1, 4))
+    petals(.7, (0, 5))
     turned([(.6, .15), (.7, .36)], 0, 0, SHELL_D, 14)
     helper(.95, -1.0, 1.35, CORAL)
     helper(-.7, -.6, 1.7, APRICOT)
@@ -836,7 +848,7 @@ def sky_lift_7():
     lift_ring()
     lift_core(LIFT_TOP)
     lift_ribbons()
-    lift_rings(12)
+    lift_rings(17)
     lift_cabin()
 
 
@@ -885,7 +897,7 @@ def garden_far(step):
     for k in there:
         p, h = hub(k)
         green = not (step == 2 or (step == 3 and k == 4))
-        rim, top = "#6FF0F2" if step > 3 else PEARL, LEAF_M if green else EARTH
+        rim, top = AQUA if step > 3 else PEARL, LEAF_M if green else EARTH
         if k:
             disc(p.x, p.y, .1, .96, PEARL, 6)
             disc(p.x, p.y, .34, .84, top, 5)
@@ -904,7 +916,7 @@ def garden_far(step):
 
 
 def lift_far(step):
-    horn(0, 0, 0, 1.47, 1.3, .16, CREAMY if step > 1 else EARTH, 7, "#6FF0F2" if step == 1 else SHELL)
+    horn(0, 0, 0, 1.47, 1.3, .16, CREAMY if step > 1 else EARTH, 7, AQUA if step == 1 else SHELL)
     if step > 1:
         g = {2: .5, 3: .7}.get(step, 1)
         horn(0, 0, .1, .6, 1.2*(.6+.4*g), 1.5*g, CORAL, 6)
@@ -918,7 +930,7 @@ def lift_far(step):
             z = .8+(LIFT_TOP-.8)*i/n
             e = z+LIFT_TOP/n
             s = ACROSS*(.52-.05*i)*(-1)**i
-            flat([s+Vector((0, 0, z)), s+Vector((0, 0, z+.9)), -s+Vector((0, 0, e+.5)), -s+Vector((0, 0, e-.4))], "#6FF0F2" if i % 2 else CORAL)
+            flat([s+Vector((0, 0, z)), s+Vector((0, 0, z+.9)), -s+Vector((0, 0, e+.5)), -s+Vector((0, 0, e-.4))], GLOW if i % 2 else CORAL)
     if step == 8:
         # Bigger than up close: from there it must still be found.
         at = Vector((0, 0, LIFT_TOP+.6))

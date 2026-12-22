@@ -504,8 +504,10 @@ export class ModelLibrary {
       if (plain && plain.w * plain.h >= 4) markBuilding(model.colors, model.lit, false);
       // A fence keeps one shade along its whole row.
       if (look && BOUNDARY_CORNERS[look.kind] === undefined) markBuilding(model.colors, model.lit, familyOf(look.kind) === 'homes', look.age >= EVERGREEN_AGE ? 0 : LEAF_BLUE);
-      // A landmark and a Great Work keep their colours too, but the leaves on them turn with the seasons.
-      if (isLandmarkModel(model.name) || greatWorkOf(model.name)) markBuilding(model.colors, model.lit, false, LEAF_ON_LANDMARK);
+      // A landmark keeps its colours too, but the leaves on it turn with the seasons; so do those of the Tower of Light. The other Great Works are evergreen.
+      if (isLandmarkModel(model.name)) markBuilding(model.colors, model.lit, false, LEAF_ON_LANDMARK);
+      const work = greatWorkOf(model.name);
+      if (work) markBuilding(model.colors, model.lit, false, work === 'tower_of_light' ? LEAF_BLUE : 0);
       if (model.name.startsWith('citizen_body')) markDyed(model.colors);
       if (model.lit) {
         for (let v = 0; v < model.lit.length; v++) {
