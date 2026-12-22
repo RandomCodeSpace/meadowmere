@@ -239,7 +239,7 @@ class Game {
   private lastWorldSound = 0;
   private worldHeard = emptyMix();
   /** What the world sounds like from where the camera is. */
-  private heardNow = (): WorldMix => worldMix(this.state, this.renderer.view, this.renderer.strikes, this.worldHeard);
+  private heardNow = (): WorldMix => worldMix(this.state, this.renderer.view, this.renderer.happening, this.worldHeard);
   private hud: Hud;
   private guide: Guide;
   /** The camera gliding to show a building the player picked (see `reveal`). */

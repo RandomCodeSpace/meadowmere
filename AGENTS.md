@@ -338,13 +338,16 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   Edit mode (from the map or a panel's Move) is `editor.ts` (gestures and what the strip offers, `EditView`)
   and `editstrip.ts` (its markup only, on the shared strip). While it is open `main.ts` stops the clock and draws the draft
   (`renderer.continueWith`), and `this.state` stays the old village, so a save, reload or Cancel needs no undoing.
-- `src/audio.ts` — the taps' sounds and the one audio context (made at the first tap; iPhone's silent switch and the player's own
-  music are respected by the audio session `ambient`; suspended while the page is hidden). `src/world-mix.ts` says what one hears of
-  the world from where the camera is (pure numbers, 0 is no sound), `src/world-sounds.ts` makes it with Web Audio: no files, no nodes
-  for what is not heard, changes only by slow curves. Nobody can listen in a test: after a change there run `pnpm sounds <folder>`
-  (`tools/sounds.mjs`), which renders every layer and three scenes to WAV and measures loudness, peaks, clicks and loop seams. Keep
-  the loudest 0.05 s of every file at least 6 dB below the tap's, and the worst click below 6 (below 9 for
-  the town alone, whose voices have corners of their own).
+- `src/audio.ts` — the taps' sounds, the one audio context (made at the first tap; iPhone's silent switch and the player's own
+  music are respected by the audio session `ambient`) and the one rule for all sound: at most `MAX_VOICES` at once, the world's among them
+  (the one that is over soonest gives way), and nothing leaves over -1 dB (`ceiling`). Sound off, or the page hidden, suspends the context;
+  with sound off from the start there is none. `src/world-mix.ts` says what one hears of
+  the world from where the camera is (pure numbers, 0 is no sound; at most `MOST` layers, thunder counted as one), `src/world-sounds.ts` makes it with
+  Web Audio: no files, no nodes for what is not heard, changes only by slow curves. What only the picture knows (lightning, the train) comes
+  from `GameRenderer.happening`. Nobody can listen in a test: after a change there, or to a tap's sound, run `pnpm sounds <folder>`
+  (`tools/sounds.mjs`), which plays every layer, every tap and five scenes to WAV, measures loudness, peaks, clicks, voices and loop seams, and
+  ends with code 1 when a rule is broken: the loudest 0.05 s of the world at least 5 dB below the tap's (`UNDER_TAP`), the worst click below 6
+  (below 9 for the town and the fire, whose voices and sparks have corners of their own).
 - `src/moment.ts` — the order of things when an age begins (light, name, out, there, home) and where the camera is; no three.js, so
   `tests/moment.test.ts` plays it. What the age shows is `GameRenderer.stageAge`, `ageScene` and `raiseScene`: for the first two something in the
   village, from Steam Town on the countryside, where each thing waits for its cue (`Countryside.stage`, `raise`, `release`) and then goes on by itself.

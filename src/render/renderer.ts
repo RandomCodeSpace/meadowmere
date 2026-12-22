@@ -61,6 +61,7 @@ import { FINISHED, nextLandmark, type LandmarkSteps } from '../sim/landmarks';
 import { UNMARK_VERTEX, type ModelLibrary } from './models';
 import { POSE, choosePose, deckHeights, poseCloth, posedBody, posedHead, toWater, writeCloth, type Pose } from './poses';
 import { shadeMaterial } from './shade';
+import type { Happening } from '../world-mix';
 
 // The camera never rotates, so its axes are constants.
 const ISO = new THREE.Vector3(1, 1, 1).normalize();
@@ -4682,9 +4683,13 @@ export class GameRenderer {
     this.renderer.render(this.scene, this.camera);
   }
 
-  /** How many times lightning has struck since the game began. */
-  get strikes(): number {
-    return this.atmosphere.strikes;
+  private heard: Happening = { strikes: 0, train: null };
+
+  /** What only the picture knows of what one hears (src/world-mix.ts). The same object every time. */
+  get happening(): Happening {
+    this.heard.strikes = this.atmosphere.strikes;
+    this.heard.train = this.country.sounding;
+    return this.heard;
   }
 
   get drawCalls(): number {

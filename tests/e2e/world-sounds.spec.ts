@@ -61,11 +61,13 @@ test('the world is heard from the first tap on, follows its switch, and rests wh
   await world.tap();
   await expect.poll(() => loops(page)).toBeGreaterThan(0);
 
-  // Sound off is silence altogether.
+  // Sound off is silence altogether, and the phone does no work for it.
   const sound = settings.locator('[data-act="toggle"][data-key="sound"]');
   await sound.tap();
   await expect.poll(() => loops(page)).toBe(0);
+  await expect.poll(() => state(page)).toBe('suspended');
   await sound.tap();
+  await expect.poll(() => state(page)).toBe('running');
   await expect.poll(() => loops(page)).toBeGreaterThan(0);
 
   await show(page, false);

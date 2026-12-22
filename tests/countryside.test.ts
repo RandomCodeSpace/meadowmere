@@ -140,6 +140,19 @@ describe('the country round the town', () => {
       return country.visible;
     };
     expect([1, 2, 3].map((age) => draws(age))).toEqual([0, 0, 0]);
+    // The ear hears it wherever the eye looks: once around, one whistle, on its way in; nothing while it stands or is gone.
+    const heard = new Set<number>();
+    let quiet = 0;
+    for (let t = 200; t < 200 + 132; t += 0.5) {
+      country.update(t, 0.5, 4, 0.5, false, false, () => false);
+      const train = country.sounding;
+      if (!train) quiet += 0.5;
+      else { heard.add(train.calls); expect(train.pace).toBeLessThanOrEqual(1); }
+    }
+    expect(heard.size).toBe(2);
+    expect(quiet).toBeGreaterThan(60);
+    country.update(45, 0.1, 3, 0.5, false, false, () => true);
+    expect(country.sounding).toBeNull();
     // Track and train; those with wires; turbines and panels on three or four sides with their rotors; and what flies.
     expect(draws(4)).toBe(2);
     expect(draws(5)).toBe(3);
