@@ -418,80 +418,8 @@ html.installed body {
   padding: 0 calc(var(--safe-right) + 8px) calc(var(--safe-bottom) + 8px) calc(var(--safe-left) + 8px);
 }
 
-#sheet-card[data-kind="storehouse"],
-#sheet-card[data-kind="upgrades"] {
+#sheet-card[data-kind="storehouse"] {
   background: url('/icons/valley.svg') right 5px bottom 4px / 173px auto no-repeat, var(--paper);
-}
-
-/* The town hall's era list: where the village is, and what the next era needs. */
-.era-now b {
-  color: var(--ink);
-}
-
-.era-needs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  padding: 0;
-  margin: 4px 0;
-  list-style: none;
-  font-weight: 800;
-}
-
-.era-needs li {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  min-width: 0;
-  padding: 3px 8px;
-  border-radius: 10px;
-  background: var(--cream-deep);
-  font-size: 12px;
-  line-height: 1.25;
-}
-
-.era-needs li b {
-  color: var(--ink-soft);
-  font-weight: 800;
-  white-space: nowrap;
-}
-
-.upgrade-row {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 5px;
-  margin: 3px 0;
-}
-
-#sheet-card .upgrade-row button {
-  display: grid;
-  grid-template-columns: 28px minmax(0, 1fr);
-  grid-template-rows: 1fr auto auto;
-  min-height: 54px;
-  padding: 1px 2px 2px;
-  gap: 1px;
-  font-size: 11.5px;
-  letter-spacing: -.015em;
-  line-height: 1.1;
-  background: var(--paper);
-  border-color: #e0b274;
-  box-shadow: inset 0 2px #fff, 0 2px #b57940;
-}
-
-.upgrade-row img, .upgrade-row .glyph {
-  width: 28px;
-  height: 28px;
-  grid-row: span 2;
-  object-fit: contain;
-  pointer-events: none;
-}
-
-.upgrade-row small { font-size: 11px; color: var(--ink-soft); }
-.upgrade-row .price {
-  grid-column: 1 / -1;
-  border-radius: 8px;
-  background: #edce975c;
-  color: var(--ink);
 }
 
 /* A new era: a banner across the middle of the stage that rises in and fades. */
@@ -607,20 +535,6 @@ html.installed body {
   font-size: 12px;
 }
 
-.need-label i {
-  font-style: normal;
-}
-
-.need-label small {
-  font-size: inherit;
-}
-
-.actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
 .btn {
   display: inline-flex;
   align-items: center;
@@ -694,11 +608,6 @@ html.installed body {
 
 #sheet-card h3 small {
   color: var(--ink-soft);
-  font-size: 12.5px;
-}
-
-#sheet-card p.perk-family {
-  margin: -4px 0 4px;
   font-size: 12.5px;
 }
 
@@ -1004,144 +913,11 @@ html.installed body {
   white-space: nowrap;
 }
 
-.switch {
-  flex: none;
-  width: 52px;
-  height: 30px;
-  border-radius: 15px;
-  background: #bb946e;
-  box-shadow: inset 0 2px 4px #612a1866, 0 1px #ffffed;
-  position: relative;
-  transition: background 0.15s;
-}
-
-.switch::after {
-  content: '';
-  position: absolute;
-  top: 3px;
-  left: 3px;
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  background: radial-gradient(at 44% 20%, white, #ffecc1 70%);
-  box-shadow: inset 0 -2px #d9ac65, inset 0 2px white, 0 2px 3px #59271499;
-  transition: transform 0.15s;
-}
-
-.switch.on {
-  background: linear-gradient(#0d725d, #40bc82);
-}
-
-.switch.on::after {
-  transform: translateX(22px);
-}
-
-.segments {
-  display: flex;
-  flex: none;
-  border-radius: 12px;
-  overflow: hidden;
-  border: 2px solid var(--wood);
-}
-
-.segments button {
-  padding: 5px 9px;
-  background: var(--cream-deep);
-  font-weight: 800;
-  font-size: 12.5px;
-}
-
-.segments button.active {
-  background: var(--jade);
-  color: #fff;
-}
-
 .sheet-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 12px;
-}
-
-.cloud {
-  display: grid;
-  gap: 9px;
-  padding-bottom: 15px;
-}
-
-#sheet-card .cloud :is(h3, p, .sheet-actions) {
-  margin: 0;
-}
-
-.cloud [data-google] {
-  width: min(100%, 400px);
-  justify-self: center;
-}
-
-.summary {
-  display: grid;
-  gap: 6px;
-  margin-bottom: 14px;
-  font-weight: 800;
-  font-size: 16px;
-}
-
-a.link {
-  color: var(--green-dark);
-  font-weight: 800;
-}
-
-.code-box {
-  display: block;
-  width: 100%;
-  height: 112px;
-  padding: 10px 12px;
-  border: 2px solid var(--wood);
-  border-radius: 14px;
-  background: #fffdf7;
-  color: var(--ink);
-  font: 600 16px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace;
-  word-break: break-all;
-  resize: none;
-  -webkit-user-select: text;
-  user-select: text;
-  -webkit-touch-callout: default;
-  touch-action: auto;
-}
-
-.code-box:focus {
-  outline: 2px solid var(--green-dark);
-  outline-offset: 1px;
-}
-
-.backup-note {
-  margin: 8px 0 0 !important;
-  font-size: 13px;
-  color: var(--green-dark) !important;
-}
-
-.backup-note:empty {
-  display: none;
-}
-
-.backup-error {
-  margin-top: 8px;
-  padding: 8px 10px;
-  border: 2px solid var(--red);
-  border-radius: 12px;
-  background: #ffe1dc;
-  color: #8b2320;
-  font-weight: 800;
-  font-size: 13px;
-  line-height: 1.3;
-}
-
-.backup-warn {
-  color: #9b302d !important;
-}
-
-.safety-row {
-  align-items: flex-start;
 }
 
 /* ---- Trading: storehouse, order board, merchant ------------------------------ */
@@ -1172,10 +948,6 @@ a.link {
   min-height: 34px;
   padding: 0 10px;
   font-size: 13px;
-}
-
-.empty-note {
-  padding: 8px 0;
 }
 
 .orders {
@@ -1382,11 +1154,6 @@ button.want {
     padding: 7px 0;
   }
 
-  .code-box {
-    height: 76px;
-    padding: 8px 10px;
-  }
-
   .sheet-actions {
     margin-top: 8px;
   }
@@ -1444,23 +1211,16 @@ button.want {
   color: var(--ink-soft);
 }
 
-/* What's new after an update (src/ui/changelog.ts). */
-.whatsnew h3 { margin: 6px 0 2px; font-size: 14px; }
-.whatsnew ul { margin: 0 0 8px; padding-left: 18px; }
-.whatsnew li { margin: 3px 0; line-height: 1.35; }
-
 /* The village book. Turn whole pages, keeping the title and exit in reach. */
 #sheet {
   grid-template-rows: minmax(0, 1fr);
   grid-template-columns: minmax(0, 1fr);
 }
 
-#sheet-card > *, .whatsnew li, .summary > *, .orders > * { flex-shrink: 0; }
+#sheet-card > *, .orders > * { flex-shrink: 0; }
 #sheet-card .off-page, .page-turn[hidden] { display: none; }
-#sheet-card .orders, #sheet-card .summary, #sheet-card .whatsnew, .whatsnew ul { display: contents; }
+#sheet-card .orders { display: contents; }
 #sheet-card .order { margin: 3px 0; }
-.whatsnew li { margin-left: 19px; }
-.summary > div { margin: 3px 0; font-weight: 800; }
 #sheet-card.paged { height: 100%; max-height: 680px; }
 #sheet-card.paged h2 { margin-right: 182px; min-height: 34px; display: flex; gap: 6px; align-items: center; }
 #sheet-card.paged > .sheet-actions:last-child { margin-top: auto; padding-top: 6px; }
@@ -1476,7 +1236,7 @@ button.want {
 }
 .page-turn b { min-width: 42px; text-align: center; }
 .page-turn b { color: #fff7da; text-shadow: 0 1px #1e2116; }
-.page-turn button, .settings-tabs button {
+.page-turn button {
   min-height: 36px;
   min-width: 38px;
   border-radius: 14px;
@@ -1486,51 +1246,14 @@ button.want {
   box-shadow: 0 2px #b17034, inset 0 0 0 1px #dda95e, inset 0 -3px #e8b97475;
 }
 .page-turn button { border-radius: 50%; font-size: 24px; line-height: 1; }
-.page-turn button:enabled, .settings-tabs button[aria-pressed="true"] {
+.page-turn button:enabled {
   background: var(--jade);
   text-shadow: 0 1px 1px #073f39;
   box-shadow: 0 3px #16543d, inset 0 2px #b6ffe08c;
   color: white;
 }
-.page-turn button:active, .settings-tabs button:active { transform: translateY(2px); }
-.settings-tabs {
-  display: flex;
-  gap: 7px;
-  margin: 3px 0 10px;
-}
-.settings-tabs button { flex: 1; font-size: 14px; }
-.crop-guide, .icon-key {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 4px;
-}
-.crop-guide button {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  min-height: 44px;
-  padding: 0 4px;
-  background: var(--cream-deep);
-  border-radius: 12px;
-  font-size: 12px;
-  font-weight: 700;
-}
-.crop-guide .art { width: 26px; height: 26px; }
-.crop-guide button[aria-pressed="true"] { background: var(--green-dark); color: white; }
-.crop-notes { margin: 8px 0; font-size: 13px; line-height: 1.3; }
-.icon-key { font-size: 12px; font-weight: 700; }
-.village-actions, .play-options {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 0 16px;
-}
-.village-actions { gap: 10px; margin-bottom: 9px; }
-.play-options .row:last-child { grid-column: 1 / -1; }
-#sheet-card .play-options .row { min-height: 44px; gap: 6px; }
-#sheet-card .play-options small { display: none; }
-#sheet-card .play-options .row > span { font-size: 14px; }
-#sheet-card .cloud { padding: 0; gap: 6px; }
-#sheet-card .sheet-actions .btn, #sheet-card .cloud .btn { min-height: 36px; padding: 4px 10px; font-size: 13px; }
+.page-turn button:active { transform: translateY(2px); }
+#sheet-card .sheet-actions .btn { min-height: 36px; padding: 4px 10px; font-size: 13px; }
 #sheet-card .sheet-actions { gap: 6px; }
 
 @container stage (height <= 540px) {
@@ -1628,11 +1351,8 @@ button.want {
   .sale:not(:has(button)) { min-height: 30px; }
 }
 @container stage (height <= 370px) {
-  .icon-key { gap: 0; font-size: 11px; line-height: 14px; }
-  .crop-notes { margin: 4px 0; font-size: 12px; line-height: 1.2; }
   #sheet-card .row { padding: 3px 0; }
   #sheet-card .row small { line-height: 1.15; }
-  #sheet-card .play-options .row { min-height: 40px; }
   #sheet-card .order { padding: 1px 6px; margin: 2px 0; }
   .order .reward { font-size: 13px; }
   .fish-row { min-height: 36px; }
@@ -1642,7 +1362,6 @@ button.want {
 }
 
 @container stage (width < 680px) {
-  .era-needs li { padding: 2px 4px; gap: 3px; }
   .sale strong { font-size: 12px; }
 }
 @container stage (height < 350px) {
@@ -1657,25 +1376,6 @@ button.want {
   min-height: 44px;
   min-width: 44px;
 }
-.sky-xp, .sky-crops, .forecast {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 14px;
-  padding: 7px 2px;
-  font-weight: 700;
-}
-.sky-xp small { margin-left: auto; font-size: 13px; color: var(--ink-soft); }
-.sky-crops { flex-wrap: wrap; font-size: 13px; }
-.forecast {
-  border-block: 1px solid #d5b783;
-  text-align: center;
-  font-size: 12px;
-}
-.forecast > div { flex: 1; }
-.forecast > div + div { border-left: 1px solid #d5b783; }
-.forecast b { display: block; font-size: 14px; }
-.forecast .art { height: 28px; width: 28px; }
 
 /* A quiet, separate way out of a building. */
 #bubble .bubble-act.danger {

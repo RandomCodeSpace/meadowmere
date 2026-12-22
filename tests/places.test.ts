@@ -6,7 +6,6 @@ import { groundFor, isParticular, missingNeed, places } from '../src/sim/places'
 import {
   TOWNHALL_X, TOWNHALL_Y, centreOf, insertBuilding, landError, newGame, placementError, plotRect, regionAt, type GameState,
 } from '../src/sim/state';
-import { groupUpgrades, nextUpgrade } from '../src/ui/hud';
 import { fitMap, frameSize, fromCard, toCard } from '../src/ui/map';
 import * as THREE from 'three';
 
@@ -143,20 +142,5 @@ describe('what a finger touches', () => {
     tilesInSight(7.5, 7.5, (x, y) => seen.push(`${x},${y}`));
     expect(seen).toContain('10,10');
     expect(seen).toContain('7,7');
-  });
-});
-
-describe('the list of upgrades', () => {
-  it('puts equal buildings together and goes round them', () => {
-    const s = newGame(7);
-    const a = insertBuilding(s, 'cottage', 40, 40);
-    const w = insertBuilding(s, 'well', 44, 40);
-    const b = insertBuilding(s, 'cottage', 40, 44);
-    const ready = [a, w, b];
-    expect(groupUpgrades(ready)).toEqual([[a, b], [w]]);
-    expect(nextUpgrade(ready, 'cottage')).toBe(a);
-    expect(nextUpgrade(ready, 'cottage', a.id)).toBe(b);
-    expect(nextUpgrade(ready, 'cottage', b.id)).toBe(a);
-    expect(nextUpgrade([w], 'cottage', a.id)).toBeUndefined();
   });
 });

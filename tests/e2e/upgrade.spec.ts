@@ -104,7 +104,7 @@ test('at the barn limit its Build card opens the existing barn and its next upgr
   expect(ofKind(await snapshot(page), 'barn')).toHaveLength(1);
 });
 
-test('reach the town hall from its order board, where it lists what the next era needs, with no way to clear it', async ({ page }) => {
+test('a tap on the town hall lists what the next era needs, with no way to clear it', async ({ page }) => {
   await openGame(page);
   const hallAt = (): Promise<{ id: number; kind: string; x: number; y: number }> => page.evaluate(() => {
     const b = (window as GameWindow).meadowmere!.state.buildings.find((x) => x.kind.startsWith('townhall'))!;
@@ -117,20 +117,16 @@ test('reach the town hall from its order board, where it lists what the next era
     return game.pagePoint(x, y);
   }, { x: hall.x + 1.5, y: hall.y + 1.5 });
 
-  // A tap on the hall opens the order board; the board leads to the hall itself.
   await tapMap(page, centre);
-  const sheet = page.locator('#sheet');
-  await expect(sheet.locator('h2')).toHaveText('Order board');
-  await sheet.locator('[data-act="show-hall"]').tap();
   const panel = page.locator('#panel');
   await expect(panel).toBeVisible();
-  await expect(panel.locator('h2')).toContainText(ERAS[0]!.name);
+  await expect(panel.locator('h2')).toHaveText(`${ERAS[1]!.name} 2/${ERAS.length}`);
   // No clearing it, and no raising it before its level; the next era's needs are listed (see eras.spec.ts).
   await expect(panel.locator('[data-act="remove"]')).toHaveCount(0);
   await expect(panel.locator('[data-act="upgrade"]')).toBeDisabled();
   await expect(panel.locator('[data-act="upgrade"]')).toHaveAttribute('aria-label', /Opens at level \d+$|not ready yet$/);
-  await expect(panel.locator('.era-needs .need.low')).not.toHaveCount(0);
-  // Its panel leads back to the order board.
+  await expect(panel.locator('.need.low')).not.toHaveCount(0);
+  // Its strip leads to the order board.
   await panel.locator('[data-act="orders"]').tap();
   await expect(page.locator('#sheet h2')).toHaveText('Order board');
 });

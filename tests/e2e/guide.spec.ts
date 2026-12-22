@@ -7,7 +7,7 @@ import { BUILDINGS } from '../../src/sim/defs';
 import { QUESTS } from '../../src/sim/quests';
 import { serialize } from '../../src/sim/save';
 import { TOWNHALL_X, TOWNHALL_Y, newGame, townHall, xpForLevel } from '../../src/sim/state';
-import { SAVE_KEY, openGame, snapshot, test, type GameWindow, closeStrip, dragRow,
+import { SAVE_KEY, openGame, snapshot, test, type GameWindow, dragRow, askGoal,
 } from './helpers';
 import { placeNear } from './waterside';
 
@@ -74,8 +74,10 @@ test('the guide leads a new player from a fresh village to a built cottage', asy
   await expect(page.locator('#quest .what')).toHaveText(QUESTS[0]!.text);
   await expect(page.locator('#perf')).toBeHidden();
   await page.locator('#level-badge').tap();
-  await expect(page.locator('.sky-xp')).toContainText(`Level 1 · ${start.xp} XP ${xpForLevel(2) - start.xp} XP to level 2`);
-  await page.locator('#sheet-card .close').tap();
+  const sky = page.locator('#panel[data-view="sky"]');
+  await expect(sky.getByRole('img', { name: 'Level 1' })).toBeVisible();
+  await expect(sky.locator('[data-dyn="left"]')).toHaveText(`${xpForLevel(2) - start.xp} to go`);
+  await sky.locator('.close').tap();
 
   // Step 1: the pointer is on the Build button.
   const first = await nextPointer(page);
@@ -108,7 +110,7 @@ test('the guide leads a new player from a fresh village to a built cottage', asy
 
 test('a building slid back onto the menu is put back, not built', async ({ page }) => {
   await openGame(page);
-  await page.locator('#quest').tap();
+  await askGoal(page);
   await expect(page.locator('#cards .card[data-kind="cottage"]')).toHaveClass(/active/);
   const spot = await nextPointer(page);
   const menu = (await page.locator('#palette').boundingBox())!;
@@ -138,7 +140,7 @@ test('the guide leads to wild land for sale and to its Buy button', async ({ pag
   }, QUESTS.findIndex((q) => q.id === 'land1'));
   const before = await snapshot(page);
   // Asking (a tap on the goal) opens the nearest plot for sale; the pointer is on Buy.
-  await page.locator('#quest').tap();
+  await askGoal(page);
   await expect(page.locator('#panel h2', { hasText: 'Wild land' })).toBeVisible();
   await expect.poll(async () => (await pointer(page))?.text).toBe('Tap to buy');
   const buy = (await page.locator('#panel [data-act="buy"]').boundingBox())!;
@@ -159,7 +161,7 @@ test('the canal goal shows a shore tile above the menu and waits after one tap',
   await page.addInitScript(({ key, save }) => localStorage.setItem(key, JSON.stringify(save)),
     { key: SAVE_KEY, save: serialize(state, Date.now()) });
   await openGame(page);
-  await page.locator('#quest').tap();
+  await askGoal(page);
   await expect(page.locator('#toasts')).toContainText(/water.*Villagers dig/);
   await expect.poll(() => page.evaluate(() => !!(window as GameWindow).meadowmere!.glide)).toBe(false);
   await expect.poll(async () => (await pointer(page))?.text).toBe('Mark this tile');
@@ -167,8 +169,7 @@ test('the canal goal shows a shore tile above the menu and waits after one tap',
   await page.touchscreen.tap(tile.x, tile.y);
   await expect.poll(() => page.evaluate(() => (window as GameWindow).meadowmere!.state.canals.size)).toBe(1);
   // The goal's flag makes room for the open strip.
-  await closeStrip(page);
-  await page.locator('#quest').tap();
+  await askGoal(page);
   await expect(page.locator('#toasts')).toContainText('Villagers will dig');
   await expect(page.locator('#guide')).toBeHidden();
 });
@@ -204,7 +205,7 @@ test('the guide points at the checkmark and the bin discards only its own order'
     s.orders[1] = { order: { id: s.nextOrderId++, items: [{ good: 'wheat', count: 4 }], coins: 60, xp: 6 }, readyAt: 0 };
     s.goods.wheat = 2;
   }, QUESTS.findIndex((q) => q.id === 'order1'));
-  await page.locator('#quest').tap();
+  await askGoal(page);
   await expect(page.locator('#sheet-card h2', { hasText: 'Order board' })).toBeVisible();
   await expect.poll(async () => (await pointer(page))?.text).toBe('Fill this order');
   await expect(page.locator('.order .want').first()).toHaveText('2/2');
@@ -361,7 +362,7 @@ for (const installed of [false, true]) {
       (window as GameWindow).meadowmere!.state.level = 5;
     });
     await setGoal(page, 'land1');
-    await page.locator('#quest').tap();
+    await askGoal(page);
     await expect(page.locator('#panel h2', { hasText: 'Wild land' })).toBeVisible();
     await ringFits('Tap to buy', '#panel [data-act="buy"]');
     await page.evaluate(() => ((window as GameWindow).meadowmere! as unknown as { select(b: unknown): void }).select(null));
@@ -378,7 +379,7 @@ for (const installed of [false, true]) {
       s.orders[0] = { order: { id: s.nextOrderId++, items: [{ good: 'wheat', count: 2 }], coins: 30, xp: 3 }, readyAt: 0 };
       s.goods.wheat = 2;
     }, QUESTS.findIndex((q) => q.id === 'order1'));
-    await page.locator('#quest').tap();
+    await askGoal(page);
     await expect(page.locator('#sheet-card h2', { hasText: 'Order board' })).toBeVisible();
     await ringFits('Fill this order', '#sheet-card [data-act="fill"]:not([disabled])');
   });

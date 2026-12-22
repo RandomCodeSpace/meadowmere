@@ -26,8 +26,7 @@ export function kindsIn(category: Category): readonly BuildingKind[] {
  * The groups of the build menu, by what the player wants to do: give villagers
  * a home and what they need there, grow food, make things, build at the water,
  * or make the village pretty. A group follows from a building's category, with
- * a few that belong somewhere else set `APART`. Roof colours follow the
- * categories, not the groups.
+ * a few that belong somewhere else set `APART`.
  */
 export type GroupId = 'homes' | 'farm' | 'work' | 'water' | 'pretty';
 

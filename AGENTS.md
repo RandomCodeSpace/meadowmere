@@ -146,8 +146,10 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   `terrain.ts` cuts those into it for each village when it loads and makes two small textures: which way the land faces
   with its shade, and flow, woods, shore and stones. `Terrain.settle` keeps the last three true on the map as trees, rocks
   and water change. `soil.ts` is the one ground material for the map and the land past it: grass, needles, gravel, earth,
-  rock, sand and snow blended by those, over one tileable grain texture made when the game starts. Vertices with
-  `aPathShade` not 0 keep their own colour (paths, dug canals, things laid into the land).
+  rock, sand and snow blended by those, over one tileable grain texture made when the game starts. The
+  attribute `aPath` says what a vertex is: 0 open ground, a path code (`paths.ts`, painted over the soil by `paintPath`),
+  `OWN_COLOR` for what keeps its colour (dug canals, things laid into the land), and `ROAD_PAST` for the ribbon that
+  carries the old road on past the map's western edge in the style of the era.
   `shoreline.ts` rounds the coast of the rules into the curve that beach, cliffs, woods and the sea's edge all follow.
   `border.ts` puts it together (`BORDER` tiles past each edge, from `borderReach`): one mesh a block for the land and all
   that never moves on it, and trees instanced per chunk, culled exactly against the fixed camera. Past `CANOPY_FROM` tiles
@@ -176,8 +178,15 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   (`@container stage`, `cqw`/`cqh`, `--u`), never the viewport; page positions (`clientX`, `getBoundingClientRect`,
   `elementFromPoint`) go through `stage` in `src/ui/stage.ts`.
   `hud.ts` owns the interface: `topbar.ts` (level, goal, resources, tools), `build.ts` (the Build and Plant strips),
-  `details.ts` (the strip about a building, a plot or a resource), the bubble, the messages, and the sheets not yet
-  moved to a strip. `strip.ts` is the shared strip: its row scrolls under the finger, a pull down closes it.
+  the bubble, the messages, and the sheets not yet moved to a strip (orders, storehouse, merchant, fish book,
+  automation). `strip.ts` is the shared strip: its row scrolls under the finger, a pull down closes it.
+  `panel.ts` is the strip that shows one `PanelView` at a time: `details.ts` (a building, a plot, a resource),
+  `hall.ts` (the town hall and what the next one waits for), `goals.ts` (behind the goal's flag: anything that
+  asks something of the player joins as a `Wish`), `sky.ts` (behind the level: season, weather, what grows faster),
+  `mood.ts` (happiness), `settings.ts` (Settings, What's new, backup, cloud save) and `confirm.ts` (a question
+  before something that cannot be undone). A view writes its strip with `panel.write(key, …)`, again only when
+  the key changes, and what runs on in it through `panel.dyn`.
+  `progress.ts` is the only file that knows what the next town hall waits for, by group, and which buildings are behind.
   `resources.ts` is the only file that knows where the rules keep the four resources and what each is called.
   `facts.ts` turns what a building does into pictures with numbers. Styles: `menus.css`; `styles.css` holds the
   stage, the guide and the old sheets.
