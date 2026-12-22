@@ -183,12 +183,12 @@ export const QUESTS: Quest[] = [
   { id: 'harvest10', text: 'Harvest 6 crops', reward: 50, progress: (s) => [Math.min(s.stats.harvested, 6), 6] },
   { id: 'order1', text: "Grant a villager's wish", reward: 60, progress: (s) => [Math.min(s.stats.filled, 1), 1] },
   { id: 'pop8', text: 'Grow to 8 villagers', reward: 80, progress: (s) => [Math.min(s.population, 8), 8] },
-  // Life on the water, introduced a little at a time. Early, because from then on there is always a fish to look out for;
-  // but not before the second home, whose coins it would take.
-  { id: 'fish1', text: 'Catch a fish from a jetty', reward: 120, progress: (s) => [Math.min(s.waterside.caught, 1), 1] },
   { id: 'market', building: 'market', text: 'Open a market', reward: 80, progress: (s) => [count(s, 'market'), 1] },
   { id: 'coop', building: 'coop', text: 'Build a chicken coop', reward: 60, progress: (s) => [count(s, 'coop'), 1] },
   { id: 'fields4', text: 'Have 4 fields growing', reward: 60, progress: (s) => [Math.min(growing(s), 4), 4] },
+  // Life on the water, introduced a little at a time. Early, because from then on there is always a fish to look out for;
+  // but not before the market and the coop, whose coins it would take.
+  { id: 'fish1', text: 'Catch a fish from a jetty', reward: 120, progress: (s) => [Math.min(s.waterside.caught, 1), 1] },
   { id: 'pop12', text: 'Grow to 12 villagers', reward: 80, progress: (s) => [Math.min(s.population, 12), 12] },
   // The crop that thrives in the first spring, by its name (it asked for any crop in its season once; the id stays).
   { id: 'harvest_season', text: `Harvest ${CROPS.potato.name.toLowerCase()}`, reward: 120, progress: (s) => [Math.min(s.stats.potatoes, 1), 1] },
@@ -201,7 +201,6 @@ export const QUESTS: Quest[] = [
   },
   // Wood and stone: a lodge before the first building that takes wood, a stone yard once the village opens it.
   { id: 'woodcutter', building: 'woodcutter_lodge', text: "Build a woodcutter's lodge", reward: 120, progress: (s) => [count(s, 'woodcutter_lodge'), 1] },
-  landmarkGoal(1, 300),
   // The school, early: what it teaches takes time, and the first hall raised asks for the key skills.
   { id: 'school1', building: 'school', text: 'Build a school', reward: 100, progress: (s) => [Math.min(count(s, 'school'), 1), 1] },
   { id: 'research1', text: 'Research something at the school', reward: 100, progress: (s) => [Math.min(s.known.size, 1), 1] },
@@ -211,6 +210,7 @@ export const QUESTS: Quest[] = [
   { id: 'upgrade', text: 'Upgrade a cottage', reward: 250, waits: (s) => s.era < 1 || s.wood < BUILDINGS.cottage_2.improve!.wood, progress: (s) => [Math.min(s.stats.upgraded, 1), 1] },
   ...readyGoals(0),
   eraGoal('village', 1, 400),
+  landmarkGoal(1, 300),
   { id: 'stoneyard', building: 'stonecutter_yard', text: 'Build a stone yard', reward: 150, progress: (s) => [count(s, 'stonecutter_yard'), 1] },
   { id: 'canal', building: 'canal', text: 'Mark a canal tile beside water', reward: 160, progress: (s) => [Math.min(filledCanalCount(s), 1), 1] },
   { id: 'pop24', text: 'Grow to 24 villagers', reward: 350, progress: (s) => [Math.min(s.population, 24), 24] },

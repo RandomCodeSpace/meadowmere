@@ -272,11 +272,11 @@ describe('the goals', () => {
     checkQuests(state);
   };
 
-  it('ask for the first in the Hamlet, for more later on, and for the Great Works of the last three ages', () => {
+  it('ask for the first in the Village, for more later on, and for the Great Works of the last three ages', () => {
     const era = (id: string): number => QUESTS.slice(0, QUESTS.findIndex((q) => q.id === id)).filter((q) => q.era !== undefined).length;
     const goals = QUESTS.filter((q) => q.landmark);
     expect(goals.map((q) => [q.id, era(q.id)])).toEqual([
-      ['landmark1', 0], ['landmark3', 2], ['landmark5', 3], ['work_tower_of_light', 4], ['landmark8', 4], ['work_wind_garden', 5], ['work_sky_lift', 6], ['landmarks_all', 6],
+      ['landmark1', 1], ['landmark3', 2], ['landmark5', 3], ['work_tower_of_light', 4], ['landmark8', 4], ['work_wind_garden', 5], ['work_sky_lift', 6], ['landmarks_all', 6],
     ]);
   });
 
