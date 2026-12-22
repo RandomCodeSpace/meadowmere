@@ -237,6 +237,12 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   any game speed: they start early enough to park when `nextAt` comes, or simply appear, and drive off when gone. They keep to paths
   as far as those go (`driveOver`). While they drive they are `Traffic.guests`: vehicles wait for them, villagers step
   aside, and they wait for nobody, because the rules set their time.
+  `poses.ts` is what villagers do with their hands (wave, hoe, hammer, saw, sit, fish, play), chosen once for each stop
+  from where the rules have them (`choosePose`). No skeletons: the arms are found when a body loads (sleeves must stay
+  pieces of their own), the vertex shader turns them, and the pose travels in the whole parts of the cloth colour.
+  `GameRenderer.wave(id, seconds)` lets any villager wave; whoever has a wish does so now and then.
+  In the rules villagers stay `WORK_SECONDS` where there is something to do (`BUSY` in `citizens.ts`). They roll dice of their
+  own there, so where they walk never changes what trade, orders or happiness bring.
 - `src/input/` — touch and mouse gestures. A tap acts at once; a second one within `DOUBLE_TAP_MS` zooms.
 - `src/ui/` — the DOM interface drawn over the canvas. **Read `docs/menus.md` before you touch a menu.**
   The game is always landscape: canvas and interface sit on one `#stage`, which `styles.css` turns a quarter

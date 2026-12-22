@@ -2085,7 +2085,7 @@ class Game {
           this.float(c.x, c.y, 1.6, event.type === 'movein' ? '👋' : '😢');
           if (event.type === 'movein') {
             this.audio.play('movein', { volume: 0.7 });
-            this.awaitHello(home);
+            this.welcome(home);
           }
           break;
         }
@@ -2097,18 +2097,19 @@ class Game {
   /** Who has just moved in and will say hello on stepping out of the door, and until when that is news. */
   private newcomer = { id: 0, until: 0 };
 
-  /** Somebody moved in: the first of each of the first homes is going to say who they are, later only one now and then. */
-  private awaitHello(home: Building): void {
+  /** Somebody moved in: they wave on their first way out, and the first of each of the first homes says who they are; later only one now and then. */
+  private welcome(home: Building): void {
+    let id = 0;
+    for (const c of this.state.citizens) if (c.home === home.id) id = c.id;
+    this.renderer.wave(id, 5);
     let homes = 0;
     for (const b of this.state.buildings) if (b.residents > 0) homes++;
     if (homes <= GREET_HOMES ? home.residents !== 1 : this.state.population % GREET_EVERY !== 0) return;
-    let id = 0;
-    for (const c of this.state.citizens) if (c.home === home.id) id = c.id;
     this.newcomer.id = id;
     this.newcomer.until = this.clock + GREET_WITHIN;
   }
 
-  /** The newcomer is out of the door: a wave and their name, where the player can see it and has a moment. The camera stays. */
+  /** The newcomer is out of the door: their name, where the player can see it and has a moment. The camera stays. */
   private greetNewcomer(): void {
     const { id, until } = this.newcomer;
     if (!id) return;
