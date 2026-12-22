@@ -12,6 +12,7 @@ import type { Panel } from './panel';
 const LOOKS: Record<FishKind, ['fish' | 'reef fish', number]> = {
   minnow: ['fish', 0], perch: ['reef fish', 0], carp: ['reef fish', 190], trout: ['fish', 200], pike: ['fish', 265],
   catfish: ['reef fish', 60], eel: ['fish', 40], sunscale: ['reef fish', 25], moonfin: ['fish', 90], stormrunner: ['reef fish', 270],
+  mackerel: ['reef fish', 160], cod: ['fish', 220], flounder: ['reef fish', 330], lanternjaw: ['fish', 160],
 };
 
 export class FishBookView extends Stall {

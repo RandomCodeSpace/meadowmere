@@ -9,6 +9,7 @@ import {
 } from '../sim/defs';
 import { animalInfo, cropInfo, decorInfo, isClearableNature, isDecorOrPath, natureInfo, petInfo, villagerInfo } from '../sim/inspect';
 import { regionAt, tileIndex, type Building, type GameState } from '../sim/state';
+import { inSea } from '../sim/shore';
 import { fishNear } from '../sim/water';
 import { formatTime } from './dom';
 import type { Fact } from './facts';
@@ -38,7 +39,7 @@ export type LabelTarget =
 
 /** What lies past each edge of the map: north, east, south and west. */
 const BEYOND: readonly [IconName, string][] = [
-  ['mountains', 'The high fells'], ['wheat', 'River meadows'], ['pine', 'The deep woods'], ['path', 'The road west'],
+  ['mountains', 'The high fells'], ['waves', 'The open sea'], ['pine', 'The deep woods'], ['path', 'The road west'],
 ];
 
 const fact = (icon: IconName, text: string, label = text): Fact => ({ icon, text, label });
@@ -96,8 +97,9 @@ function water(state: GameState, gx: number, gy: number, wx: number, wy: number)
   const canal = state.canals.get(tileIndex(gx, gy));
   if (!canal) {
     if (!state.water[tileIndex(gx, gy)]) return null;
+    const title = inSea(state, gx, gy) ? 'Sea' : regionAt(gx, gy) === 'river' ? 'River' : 'Pond';
     return {
-      kind: 'pond', icon: regionAt(gx, gy) === 'river' ? 'waves' : 'water', title: regionAt(gx, gy) === 'river' ? 'River' : 'Pond',
+      kind: 'pond', icon: title === 'Pond' ? 'water' : 'waves', title,
       facts: fishNear(state, wx, wy, 0.95) ? [fact('fishing', 'Catch it from a jetty', 'A fish! Catch it from a jetty, a bridge, a fishing dock or a boathouse close by')] : [],
     };
   }

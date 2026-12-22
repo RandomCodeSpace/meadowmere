@@ -5,17 +5,20 @@ import { NEWEST_CHANGE, unseenChanges, type ChangeEntry } from './ui/changelog';
 import type { GameAudio, Sfx } from './audio';
 import { Controls, type Point } from './input/controls';
 import { ModelLibrary } from './render/models';
+import { loadLand } from './render/terrain';
 import { GameRenderer, MAX_SPAN } from './render/renderer';
 import { greetCitizen, setStressWalkers } from './sim/citizens';
 import {
   BASE_KIND, BUILDINGS, CROPS, ERAS, FISH, GOOD_INFO,
   MAP_H, MAP_W, REGION_INFO, PERKS, type PerkKind, TICK, isKind, type BuildingKind, type CropKind, type GoodKind,
 } from './sim/defs';
+import { SEA_VERSION } from './sim/coast';
+import { harbourOpen } from './sim/shore';
 import { catchError, catchFish, collectBatch, fishNear } from './sim/water';
 import { fairMorningSeed } from './sim/weather';
 import { regionEra } from './sim/eras';
 import { groundFor, isParticular, type Place } from './sim/places';
-import { edgePush, groundOffset, worldSpan } from './render/view';
+import { edgePush, groundOffset } from './render/view';
 import { currentQuest, isEraGoal } from './sim/quests';
 import { assignCrop, buyPerk, perkError, switchPerk } from './sim/perks';
 import {
@@ -118,8 +121,11 @@ const EDGE = 40;
 const EDGE_WAIT = 0.2;
 const EDGE_SPEED = 0.9;
 
-/** Tiles across the short side of the screen: as the game opens, and as near as a double tap goes. */
-const ZOOM_USUAL = 16;
+/**
+ * Tiles across the short side of the screen: the usual zoom, which the game opens at, a double tap goes back out to and
+ * a glide to a far place comes in to; and as near as a double tap goes.
+ */
+const ZOOM_USUAL = 18;
 const ZOOM_CLOSE = 8;
 
 /** How far (CSS pixels) a finger moves before a drag starts acting. */
@@ -361,9 +367,9 @@ class Game {
       press: () => {
         this.audio.unlock();
         // The player took hold of the map: stop any glide towards a building. A flight from the whole world ends by itself.
-        if (!renderer.overview) this.glide = null;
+        if (!renderer.world) this.glide = null;
       },
-      overview: () => renderer.overview,
+      world: () => renderer.world,
       cameraMove: () => {
         this.glide = null;
         this.leads = false;
@@ -373,13 +379,13 @@ class Game {
       strokeMove: (p) => (this.editor ? this.editor.strokeMove(p) : this.strokeMove(p)),
       strokeEnd: (p, cancelled) => (this.editor ? this.editor.strokeEnd(p, cancelled) : this.strokeEnd(p, cancelled)),
       tap: (p) => {
-        if (renderer.overview) {
+        if (renderer.world) {
           if (this.map.isOpen) this.map.tap(p.gx, p.gy);
         } else if (this.editor) this.editor.tap(p);
         else this.tap(p);
       },
       doubleTap: (p) => {
-        if (!renderer.overview) this.doubleTap(p);
+        if (!renderer.world) this.doubleTap(p);
       },
       hover: (p) => this.hover(p),
       // Right click or Escape: put Build or Plant away; with neither out,
@@ -490,7 +496,7 @@ class Game {
     // The canvas's own (untransformed) size: the landscape size even while the stage is turned.
     this.renderer.resize(this.canvas.clientWidth, this.canvas.clientHeight);
     if (this.map?.isOpen && !this.glide) {
-      this.renderer.view.span = worldSpan(MAP_W, MAP_H, stage.width, stage.height);
+      this.renderer.worldView(this.renderer.view);
       this.renderer.applyView();
     }
   }
@@ -499,9 +505,19 @@ class Game {
     const view = this.renderer.view;
     const hall = townHall(this.state);
     const at = hall ? centreOf(hall) : { x: MAP_W / 2, y: MAP_H / 2 };
+    view.span = ZOOM_USUAL;
+    if (this.state.waterVersion >= SEA_VERSION) {
+      // A village made by the sea opens with its hall in the upper left and the harbour bay filling the lower right
+      // (see src/sim/coast.ts), its shore clear of the buttons along the bottom.
+      const short = Math.min(stage.width, stage.height);
+      const from = groundOffset(-0.24 * stage.width, -0.21 * stage.height, view.span, short);
+      view.x = at.x - from.x;
+      view.z = at.y - from.z;
+      this.renderer.applyView();
+      return;
+    }
     view.x = at.x;
     view.z = at.y;
-    view.span = stage.width < stage.height ? 12 : ZOOM_USUAL;
     this.renderer.applyView();
     // On a short screen the menus open along the bottom half: start with the hall above the middle.
     if (stage.height <= 540) {
@@ -885,13 +901,14 @@ class Game {
     this.select(null);
     const r = this.renderer;
     // On the way back down from the last look the camera has not been anywhere new.
-    if (!r.overview) Object.assign(this.before, r.view);
+    if (!r.world) Object.assign(this.before, r.view);
     this.eraCam = null;
     this.leads = false;
     r.coverBottom = 0;
-    r.overview = true;
+    r.world = true;
     this.map.open(this.state);
-    this.fly(MAP_W / 2, MAP_H / 2, worldSpan(MAP_W, MAP_H, stage.width, stage.height), () => this.map.arrived());
+    const to = r.worldView(this.fitted);
+    this.fly(to.x, to.z, to.span, () => this.map.arrived());
   }
 
   /** Puts the map away, back to where the camera was. Does nothing while it is not open. */
@@ -909,7 +926,7 @@ class Game {
   /** Glides ground point (x, y) to the middle of the free part of the screen, coming closer when zoomed far out. */
   private glideTo(x: number, y: number, free = this.freeArea(), end?: () => void): void {
     const view = this.renderer.view;
-    const span = Math.min(this.renderer.overview ? this.before.span : view.span, 18);
+    const span = Math.min(this.renderer.world ? this.before.span : view.span, ZOOM_USUAL);
     const dx = free ? (free.l + free.r - stage.width) / 2 : 0;
     const dy = free ? (free.t + free.b - stage.height) / 2 : 0;
     const off = groundOffset(dx, dy, span, Math.min(stage.width, stage.height));
@@ -1179,8 +1196,8 @@ class Game {
     const def = BUILDINGS[kind];
     const message = error === 'level' ? `${def.name} unlocks at level ${def.level}`
       : error === 'era' ? `${def.name} opens when you become a ${ERAS[def.era ?? 0]!.name}: raise the town hall`
-      : error === 'region' && def.region ? `Build it in the ${REGION_INFO[def.region].name}`
-        : error === 'beside' ? (def.beside === 'road' ? 'Build it beside the road' : 'Build it on the river bank, beside the water')
+      : error === 'region' && def.region ? `Build it in the ${REGION_INFO[def.region].name}${harbourOpen(this.state, kind) ? ' or by the sea' : ''}`
+        : error === 'beside' ? (def.beside === 'road' ? 'Build it beside the road' : 'Build it on the bank, beside the water')
           : error === 'wood' || error === 'stone' || error === 'planks'
             ? shortMaterialToast(this.state, def.name, error, def[error] ?? 0)
             : error === 'water' && kind === 'canal' ? 'Already water or marked for a canal'
@@ -1266,6 +1283,17 @@ class Game {
     // The fishers bring a fish home for the fish book.
     if (result.fish && result.first) this.hud.toast(`📖 New in the fish book: ${FISH[result.fish].name}`, 'good');
     return true;
+  }
+
+  /** True when a finger is nearer to a fish's shadow than to the duck at ground point (x, y), as both show on the screen. */
+  private fishNearer(p: Point, x: number, y: number): boolean {
+    const fish = fishNear(this.state, p.gx, p.gy, 0.95);
+    if (!fish) return false;
+    const away = (gx: number, gy: number, height: number): number => {
+      const at = this.renderer.groundToScreen(gx, gy, height);
+      return Math.hypot(at.x - p.sx, at.y - p.sy);
+    };
+    return away(fish.x + 0.5, fish.y + 0.5, 0) < away(x, y, 0.16);
   }
 
   /**
@@ -1394,7 +1422,7 @@ class Game {
       if (error !== 'owned') {
         const r = plotRect(plot);
         const region = regionAt(r.x + Math.floor(r.w / 2), r.y + Math.floor(r.h / 2));
-        this.hud.toast(error === 'coins' ? 'Not enough coins' : error === 'level' ? 'Not unlocked yet'
+        this.hud.toast(error === 'sea' ? 'Out in the sea: not for sale' : error === 'coins' ? 'Not enough coins' : error === 'level' ? 'Not unlocked yet'
           : error === 'era' && region !== 'valley' ? `The ${REGION_INFO[region].name} opens when you become a ${ERAS[regionEra(region)]!.name}`
             : 'Buy the land beside it first', 'bad');
         this.audio.play('error');
@@ -1652,6 +1680,8 @@ class Game {
     // Moving creatures win over the ground or buildings under them (cheap screen-space pick).
     if (this.tool.type === 'none') {
       const hit = this.renderer.pickEntity(p.sx, p.sy, this.state);
+      // Except a duck beside the fish the finger is on: the duck stays, the fish is soon gone.
+      if (hit?.type === 'duck' && !standing && this.fishNearer(p, hit.x, hit.y) && this.fish(p.gx, p.gy)) return;
       if (hit && !(touched && this.renderer.hides(touched, p.sx, p.sy, hit.x, hit.y))) {
         this.greeted = true;
         this.select(null);
@@ -1881,10 +1911,10 @@ class Game {
 
   private beginEraTransition(fromEra: number, toEra: number): void {
     // Seen from where the player was, not from up over the whole world.
-    if (this.renderer.overview) {
+    if (this.renderer.world) {
       this.map.close();
       this.glide = null;
-      this.renderer.overview = false;
+      this.renderer.world = false;
       Object.assign(this.renderer.view, this.before);
       this.renderer.applyView();
     }
@@ -2000,8 +2030,8 @@ class Game {
       }
     }
     // Down again from the whole world: from here on the view keeps to its limits.
-    if (this.renderer.overview && !this.map.isOpen && !this.glide) {
-      this.renderer.overview = false;
+    if (this.renderer.world && !this.map.isOpen && !this.glide) {
+      this.renderer.world = false;
       this.renderer.applyView();
     }
     const eraCam = this.eraCam;
@@ -2113,10 +2143,11 @@ async function boot(): Promise<void> {
   const text = document.getElementById('loading-text');
   try {
     const models = new ModelLibrary();
+    const land = loadLand(import.meta.env.BASE_URL);
     await models.load(import.meta.env.BASE_URL, (done, total) => {
       if (fill) fill.style.transform = `scaleX(${done / total})`;
     });
-    const renderer = new GameRenderer(canvas, models);
+    const renderer = new GameRenderer(canvas, models, await land);
     const game = new Game(canvas, renderer);
     if (models.missing.length > 0) game.warnMissingModels();
     (window as unknown as { meadowmere: Game }).meadowmere = game;

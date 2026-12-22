@@ -1,27 +1,26 @@
 import { describe, expect, it } from 'vitest';
 import { sightHeight, tilesInSight } from '../src/render/pick';
-import { edgePush, worldSpan } from '../src/render/view';
-import { MAP_H, MAP_W, PLOT_COUNT } from '../src/sim/defs';
+import { edgePush } from '../src/render/view';
+import { PLOT_COUNT } from '../src/sim/defs';
 import { groundFor, isParticular, missingNeed, places } from '../src/sim/places';
 import {
   TOWNHALL_X, TOWNHALL_Y, centreOf, insertBuilding, landError, newGame, placementError, plotRect, regionAt, type GameState,
 } from '../src/sim/state';
-import { spread, type Box } from '../src/ui/map';
+import { inSea } from '../src/sim/shore';
+import { regionMiddles, spread, type Box } from '../src/ui/map';
 import * as THREE from 'three';
 
 const LANDSCAPE = { w: 756, h: 352 };
 
 describe('the village map', () => {
-  it('shows the whole world but for its tips, whatever the shape of the screen', () => {
-    for (const [w, h] of [[756, 352], [568, 320], [1024, 768], [400, 800]] as const) {
-      const span = worldSpan(MAP_W, MAP_H, w, h);
-      const scale = Math.min(w, h) / span;
-      // Every corner of the map, seen from its middle, in pixels.
-      const across = ((MAP_W + MAP_H) / 2 / Math.SQRT2) * scale;
-      const down = across / Math.sqrt(3);
-      expect(across).toBeLessThan(w * 0.54);
-      expect(down).toBeLessThan(h * 0.54);
-      expect(Math.max(across / w, down / h)).toBeGreaterThan(0.5);
+  it('names a region on its land, not out in the sea', () => {
+    for (const seed of [1, 7, 4321]) {
+      const state = newGame(seed);
+      const middles = regionMiddles(state);
+      for (const region of ['hills', 'river', 'forest', 'road'] as const) {
+        const at = middles[region]!;
+        expect(inSea(state, Math.floor(at.x), Math.floor(at.y)), `${region} of ${seed}`).toBe(false);
+      }
     }
   });
 

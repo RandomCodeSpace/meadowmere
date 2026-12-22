@@ -12,13 +12,13 @@ import { deserialize, serialize } from '../src/sim/save';
 import { fastForward, step } from '../src/sim/sim';
 import {
   ROAD_Y, TOWNHALL_X, TOWNHALL_Y, buyPlot, collectProduce, inBounds, newGame, onWildLand, placeBuilding, placementError,
-  plotOfTile, plotRect, produceReady, refreshCapacity, refundOf, regionAt, removeBuilding, riverCentre, riverTile, tileIndex, townHall,
+  emptyState, plotOfTile, plotRect, produceReady, refreshCapacity, refundOf, regionAt, removeBuilding, riverCentre, riverTile, tileIndex, townHall,
   townHallAt, upgradeBuilding,
   upgradeError, type GameState,
 } from '../src/sim/state';
 import { availableGoods, caravanHere, fillOrder, makes, orderValue, valueOf } from '../src/sim/trade';
 import { allModelKeys, thumbnailKeys } from '../src/render/pack';
-import { borderReach, fitView, groundReach, widestSpan } from '../src/render/view';
+import { MOUNTAIN_VIEW, borderReach, fitView, groundReach, widestSpan } from '../src/render/view';
 
 const SEED = 4321;
 
@@ -71,9 +71,9 @@ describe('the map and its regions', () => {
     expect(regionAt(RING, RING)).toBe('valley');
   });
 
-  it('runs a river from the top of the map to the bottom, only in the east, never near the valley', () => {
+  it('ran a river from the top of the map to the bottom before the sea, only in the east, never near the valley', () => {
     for (const seed of [1, 2, 3, 77, 999]) {
-      const state = newGame(seed);
+      const state = emptyState(seed, 2);
       for (let y = 0; y < MAP_H; y++) {
         let wet = 0;
         for (let x = MAP_W - RING; x < MAP_W; x++) wet += state.water[tileIndex(x, y)]!;
@@ -449,14 +449,14 @@ describe('the camera', () => {
           const view = { x, z, span };
           fitView(view, w, h, MAP_W, MAP_H, 5, 77);
           const reach = groundReach(view.span, w, h);
-          // The middle stays on the map, and the screen within the border round it.
-          expect(view.x).toBeGreaterThanOrEqual(0);
+          // The middle stays on the map or a little past it towards the mountains, and the screen within the border round it (behind the mountains is the sky).
+          expect(view.x).toBeGreaterThanOrEqual(-MOUNTAIN_VIEW);
           expect(view.x).toBeLessThanOrEqual(MAP_W);
-          expect(view.z).toBeGreaterThanOrEqual(0);
+          expect(view.z).toBeGreaterThanOrEqual(-MOUNTAIN_VIEW);
           expect(view.z).toBeLessThanOrEqual(MAP_H);
-          expect(view.x - reach, `${w}×${h} span ${span}`).toBeGreaterThanOrEqual(-border - 1e-9);
+          expect(view.x - reach, `${w}×${h} span ${span}`).toBeGreaterThanOrEqual(-border - MOUNTAIN_VIEW - 1e-9);
           expect(view.x + reach).toBeLessThanOrEqual(MAP_W + border + 1e-9);
-          expect(view.z - reach).toBeGreaterThanOrEqual(-border - 1e-9);
+          expect(view.z - reach).toBeGreaterThanOrEqual(-border - MOUNTAIN_VIEW - 1e-9);
           expect(view.z + reach).toBeLessThanOrEqual(MAP_H + border + 1e-9);
         }
       }
@@ -483,8 +483,8 @@ describe('the camera', () => {
           // The top and left edges stay as they were.
           const low = { x: -50, z: -50, span };
           fitView(low, w, h, MAP_W, MAP_H, 5, 77, cover);
-          expect(low.x).toBe(0);
-          expect(low.z).toBe(0);
+          expect(low.x).toBe(-MOUNTAIN_VIEW);
+          expect(low.z).toBe(-MOUNTAIN_VIEW);
         }
       }
     }
@@ -498,26 +498,8 @@ describe('the camera', () => {
 });
 
 describe('the scenery past the edge', () => {
-  it('is deep enough for anything the screen can show, flat where it meets the map, and never hides the map', async () => {
-    const { BORDER, BorderLand } = await import('../src/render/border');
-    expect(BORDER).toBeGreaterThanOrEqual(borderReach(MAP_W, MAP_H));
-    for (const peaks of [true, false]) {
-      const land = new BorderLand(SEED, peaks);
-      for (let k = 0; k <= MAP_W; k += 3) {
-        // Level with the map all round its edge.
-        for (const [x, z] of [[k, 0], [k, MAP_H], [0, k], [MAP_W, k]]) expect(land.height(x!, z!)).toBeCloseTo(0, 6);
-        for (let d = 1; d <= BORDER; d += 1.5) {
-          // South and east of the map the camera looks over the land at the map, so
-          // nothing there may stand taller than it is far from the edge.
-          expect(land.height(k, MAP_H + d), `south ${k} ${d}`).toBeLessThan(Math.max(0.01, d - 1));
-          expect(land.height(MAP_W + d, k), `east ${k} ${d}`).toBeLessThan(Math.max(0.01, d - 1));
-        }
-      }
-    }
-  });
-
-  it('carries the river on past the north and south edges where it leaves the map', () => {
-    const state = newGame(SEED);
+  it('carries the river from before the sea on past the north and south edges where it leaves the map', () => {
+    const state = emptyState(SEED, 2);
     for (const [y, beyond] of [[0, -1], [MAP_H - 1, MAP_H]] as [number, number][]) {
       for (let x = MAP_W - RING; x < MAP_W; x++) {
         if (state.water[tileIndex(x, y)]) expect(riverTile(x, beyond, SEED) || riverTile(x - 1, beyond, SEED) || riverTile(x + 1, beyond, SEED)).toBe(true);

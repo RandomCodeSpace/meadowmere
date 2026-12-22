@@ -34,15 +34,6 @@ export function widestSpan(mapW: number, mapH: number, width: number, height: nu
 }
 
 /**
- * The span at which the whole map shows, for the map button. A little less than
- * from tip to tip: the tips at the top and the bottom are only wild land.
- */
-export function worldSpan(mapW: number, mapH: number, width: number, height: number): number {
-  const across = (mapW + mapH) / Math.SQRT2;
-  return 0.94 * Math.max(across / width, across / SQRT3 / height) * Math.min(width, height);
-}
-
-/**
  * The furthest beyond the map's edge (tiles, along x or z) that any part of
  * the screen not hidden by a menu can show, whatever the screen's shape: the
  * reach at the widest span, with the middle of the screen on the edge.
@@ -52,8 +43,16 @@ export function borderReach(mapW: number, mapH: number): number {
 }
 
 /**
+ * Tiles past the northern and western edges the middle of the screen may go:
+ * there the mountains stand up the screen (see border.ts), and the view must
+ * reach up to their tops and the sky.
+ */
+export const MOUNTAIN_VIEW = 12;
+
+/**
  * Keeps a view in bounds: the span between `minSpan` and the widest the screen
- * allows (and `maxSpan`), and the middle on the map. Changes `view` in place.
+ * allows (and `maxSpan`), and the middle on the map or a little past it towards
+ * the mountains (`MOUNTAIN_VIEW`). Changes `view` in place.
  *
  * `coverBottom` is how many pixels at the bottom of the screen a menu hides.
  * What is left above it has its middle higher up the screen by half the menu,
@@ -69,8 +68,29 @@ export function fitView(
   view.span = Math.min(maxSpan, widestSpan(mapW, mapH, width, height), Math.max(minSpan, view.span));
   const hidden = (Math.min(Math.max(0, coverBottom), height) * view.span) / Math.min(width, height);
   const up = (SQRT3 * hidden) / 2 / Math.SQRT2;
-  view.x = Math.min(mapW + up, Math.max(0, view.x));
-  view.z = Math.min(mapH + up, Math.max(0, view.z));
+  view.x = Math.min(mapW + up, Math.max(-MOUNTAIN_VIEW, view.x));
+  view.z = Math.min(mapH + up, Math.max(-MOUNTAIN_VIEW, view.z));
+}
+
+/** The span (tiles across the short side of the screen) of the view from high up, over the whole world. */
+export const WORLD_SPAN = 60;
+
+/**
+ * Keeps the view from high up in bounds, changing `view` in place: from the
+ * widest span of the village up to `WORLD_SPAN`, wider than the map, with the
+ * sea to the right, the mountains and the sky along the top and the deep wood
+ * at the bottom left. Only the wood has an end (`border` tiles past the map),
+ * so only it holds the view back.
+ */
+export function fitWorld(
+  view: { x: number; z: number; span: number }, width: number, height: number, mapW: number, mapH: number, border: number,
+): void {
+  const widest = widestSpan(mapW, mapH, width, height);
+  view.span = Math.max(widest, Math.min(WORLD_SPAN, view.span));
+  const reach = groundReach(view.span, width, height);
+  const south = Math.min(mapH, mapH + border - reach);
+  view.x = Math.min(mapW, Math.max(0, view.x));
+  view.z = Math.min(south, Math.max(0, view.z));
 }
 
 /**

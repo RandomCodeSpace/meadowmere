@@ -7,6 +7,7 @@
 import { icon, type IconName } from '../icons';
 import { BUILDINGS, MAP_H, MAP_W, REGION_INFO, type Region } from '../sim/defs';
 import { places, type Place, type PlaceKind } from '../sim/places';
+import { inSea } from '../sim/shore';
 import { sunUp, timeOfDay } from '../sim/weather';
 import { landError, landPrice, plotOfTile, plotRect, regionAt, townHall, type GameState } from '../sim/state';
 import { number, setAttr, toggle } from './dom';
@@ -43,19 +44,19 @@ const PINS: { kind: Exclude<MapGoal, keyof typeof REGION_SIGNS>; icon: IconName;
   { kind: 'land', icon: 'coins', name: 'Land for sale' },
 ];
 
-/** The middle of every region, over all its tiles. */
-const REGION_AT = ((): Record<Region, { x: number; y: number }> => {
-  const sum: Record<string, { x: number; y: number; n: number }> = {};
+/** The middle of the land of every region of a village: what the sea took from it does not count. */
+export function regionMiddles(state: GameState): Partial<Record<Region, { x: number; y: number }>> {
+  const sum: Partial<Record<Region, { x: number; y: number; n: number }>> = {};
   for (let y = 0; y < MAP_H; y++) {
-    for (let x = 0; x < MAP_W; x++) {
+    for (let x = 0; x < MAP_W && !inSea(state, x, y); x++) {
       const s = (sum[regionAt(x, y)] ??= { x: 0, y: 0, n: 0 });
       s.x += x + 0.5;
       s.y += y + 0.5;
       s.n++;
     }
   }
-  return Object.fromEntries(Object.entries(sum).map(([r, s]) => [r, { x: s.x / s.n, y: s.y / s.n }])) as Record<Region, { x: number; y: number }>;
-})();
+  return Object.fromEntries(Object.entries(sum).map(([region, s]) => [region, { x: s.x / s.n, y: s.y / s.n }]));
+}
 
 /** A box on the screen: its middle, and half its size. */
 export interface Box {
@@ -126,7 +127,7 @@ export class VillageMap {
     for (const p of PINS) pin(p.kind, 'pin', p.name, `${icon(p.icon)}<em class="badge" hidden></em><b class="cut" hidden></b>`, null);
     for (const kind of Object.keys(REGION_SIGNS) as (keyof typeof REGION_SIGNS)[]) {
       const sign = REGION_SIGNS[kind];
-      pin(kind, 'pin region', REGION_INFO[kind].name, `${icon(sign.icon)}<b class="cut">${sign.text}</b>`, { ...REGION_AT[kind], count: 1 });
+      pin(kind, 'pin region', REGION_INFO[kind].name, `${icon(sign.icon)}<b class="cut">${sign.text}</b>`, null);
     }
     const edit = add('edit', 'Move buildings', `${icon('hammer')}<b class="cut">Move buildings</b>`);
     const close = add('close', 'Close', CROSS);
@@ -151,6 +152,13 @@ export class VillageMap {
     this.here = false;
     this.key = '';
     this.state = state;
+    const middles = regionMiddles(state);
+    for (const pin of this.pins) {
+      if (!(pin.kind in REGION_SIGNS)) continue;
+      const at = middles[pin.kind as Region];
+      pin.place = at ? { ...at, count: 1 } : null;
+      pin.el.hidden = !at;
+    }
     toggle(this.root, 'here', false);
     toggle(this.ui, 'map-open', true);
   }
