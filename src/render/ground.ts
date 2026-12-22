@@ -79,13 +79,18 @@ export function groundAt(x: number, y: number, seed: number, out: THREE.Color): 
 const tmp = new THREE.Color();
 const mixed = new THREE.Color();
 
-/** Ground colour at every tile corner of the map, so neighbouring tiles blend into each other. */
-export function grassColors(seed: number): Float32Array {
+/** The beach along the sea, the colour of the sand round the ponds (see `uSand` in effects.ts). */
+const SAND = new THREE.Color(0xe6d6a0);
+
+/** Ground colour at every tile corner of the map, so neighbouring tiles blend into each other. `sand`: how sandy a corner is (0 to 1). */
+export function grassColors(seed: number, sand: (x: number, y: number) => number = () => 0): Float32Array {
   const color = new THREE.Color();
   const out = new Float32Array(CORNERS_W * (MAP_H + 1) * 3);
   for (let y = 0; y <= MAP_H; y++) {
     for (let x = 0; x <= MAP_W; x++) {
       groundAt(x, y, seed, color);
+      const beach = sand(x, y);
+      if (beach > 0) color.lerp(SAND, beach);
       out.set([color.r, color.g, color.b], (y * CORNERS_W + x) * 3);
     }
   }
@@ -153,33 +158,6 @@ export function wearInto(state: Pick<GameState, 'wildBelow' | 'byId' | 'building
   }
 }
 
-/**
- * The ground up close, for the terrain's fragment shader (sky.ts and wild.ts
- * give it the noise and the map): broad drifts of lighter and deeper grass,
- * grass trodden thin and then to earth around what is built, the paths over it
- * (see paths.ts), a soft shade at the foot of what stands there, and where puddles
- * stand in the rain, mostly on worn ground.
- */
-export const GROUND_COLOR = /* glsl */ `
-  float broad = texture2D(uAtmoNoise, vWildAt * 0.043 + 0.31).r - 0.5;
-  float fine = texture2D(uAtmoNoise, vWildAt.yx * 0.21).r - 0.5;
-  float worn = groundWear(wildLayers.b, vWildAt, uPath, uEraWave);
-  diffuseColor.rgb *= 1.0 + broad * vec3(0.5, 0.26, 0.3) + fine * 0.16;
-  diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.18, 0.9, 0.85), smoothstep(0.05, 0.4, worn + fine * 0.35));
-  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.54, 0.38, 0.2) * (1.0 + fine * 0.5), 0.88 * smoothstep(0.36, 0.62, worn + fine * 0.7));
-  // The size of a pixel on the ground, in tiles.
-  vec2 pixel = fwidth(vWildAt);
-  float pathGlow;
-  diffuseColor.rgb = paintPath(diffuseColor.rgb, int(vPath + 0.5), vWildAt, max(pixel.x, pixel.y), fine, uPath, uEraWave, pathGlow);
-  diffuseColor.rgb *= 1.0 - 0.38 * wildLayers.a;
-  if (uWet > 0.0) {
-    float pool = broad * 0.75 + fine * 0.55 + worn * 0.07 - 0.2 + (1.0 - uWet) * 0.12;
-    atmoPuddle = smoothstep(0.0, 0.035, pool) * 0.62 * uWet;
-    // The rim is soaked darker before the water starts.
-    diffuseColor.rgb *= 1.0 - 0.22 * smoothstep(-0.05, 0.0, pool);
-  }
-`;
-
 // ---- Tufts, flowers, pebbles ------------------------------------------------
 
 function geometryFrom(positions: number[], colors: number[]): THREE.BufferGeometry {
@@ -198,8 +176,8 @@ function geometryFrom(positions: number[], colors: number[]): THREE.BufferGeomet
  * the blades are built facing it: their width runs across the screen.
  */
 function tuftGeometry(): THREE.BufferGeometry {
-  const base = new THREE.Color(0x5e9f3c);
-  const tip = new THREE.Color(0xa6dc6a);
+  const base = new THREE.Color(0x71904a);
+  const tip = new THREE.Color(0xb0c57c);
   const positions: number[] = [];
   const colors: number[] = [];
   // Across the screen, and towards the camera, as map directions.
@@ -277,13 +255,14 @@ function put(array: Float32Array, i: number, size: number, px: number, pz: numbe
 /**
  * Whether grass grows on a tile that holds building `id` (0 for none): bare
  * land and wild trees and rocks (whatever grew when the valley was made) keep
- * the grass at their feet; everything built does not. The town hall stands
- * from the start, so its id is below `wildBelow` too, but it was built.
+ * the grass at their feet; everything built does not. The town hall and the old
+ * western road are there from the start, so their ids are below `wildBelow` too,
+ * but they were built.
  */
 export function keepsGrass(state: Pick<GameState, 'wildBelow' | 'byId'>, id: number): boolean {
   if (id === 0) return true;
   const b = state.byId.get(id);
-  return !!b && id < state.wildBelow && !isKind(b.kind, 'townhall');
+  return !!b && id < state.wildBelow && b.kind !== 'road' && !isKind(b.kind, 'townhall');
 }
 
 export class GroundCover {
@@ -350,11 +329,20 @@ export class GroundCover {
     this.updateVisible();
   }
 
+  /** Whether the snow lies so deep that no blade stands out of it. */
+  setBuried(buried: boolean): void {
+    if (buried === this.buried) return;
+    this.buried = buried;
+    this.updateVisible();
+  }
+
+  private buried = false;
+
   private updateVisible(): void {
     const wide = this.wide;
-    this.tufts.visible = wide && this.tufts.count > 0;
+    this.tufts.visible = wide && !this.buried && this.tufts.count > 0;
     this.flowers.visible = this.bloom && this.flowers.count > 0;
-    this.chunkGroup.visible = !wide;
+    this.chunkGroup.visible = !wide && !this.buried;
     for (let c = 0; c < this.chunkTufts.length; c++) {
       const t = this.chunkTufts[c];
       if (t) t.visible = !wide && this.tuftCounts[c]! > 0;

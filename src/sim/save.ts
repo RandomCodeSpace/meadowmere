@@ -10,6 +10,7 @@ import { eraForPopulation, eraOfHall, LAST_ERA } from './eras';
 import { QUESTS, goalsPaidOnLoad, isKnownQuestId, paidAhead, questFromSave, questId, questInEra } from './quests';
 import { madeRecently } from './trade';
 import { settleNeeds } from './sim';
+import { inSea, isSeaPlace, readSeaFish, savedWaterVersion, seaOfSave, seaToSave } from './shore';
 import {
   emptyOrders, emptyState, growWild, inBounds, insertBuilding, isStartPlot, plotColumn, plotIndex, plotRect, plotRow,
   tileIndex, townHallAt, TOWNHALL_X, TOWNHALL_Y,
@@ -106,8 +107,13 @@ export interface SaveData {
    * paid). Missing in saves from before rewards were recorded.
    */
   gp?: string[];
-  /** Water map generator version. Missing in older saves, which keep version 1. */
+  /**
+   * Water map generator version. Missing in older saves, which keep version 1.
+   * Never above 2: a village made by the sea says so in `w` (see src/sim/shore.ts).
+   */
   wv?: number;
+  /** Saved by a game that knows the sea. An older one that saves the village leaves this out (see src/sim/shore.ts). */
+  sh?: 1;
   /** Canal tiles as [dx, dy, phase (0=planned, 1=dug, 2=filled), progress] from town hall corner. */
   cn?: [number, number, 0 | 1 | 2, number][];
   /** The perks bought. Missing in saves from before perks, and while none is bought. */
@@ -122,8 +128,8 @@ export interface SaveData {
 
 /**
  * The fish book (kinds with none left out), fish caught by hand, the showings
- * caught as [place, showing] (see src/sim/water.ts), lantern nights held and
- * the number of the last.
+ * caught as [place, showing] (see src/sim/water.ts) and after them the sea and
+ * its fish (see src/sim/shore.ts), lantern nights held and the number of the last.
  */
 interface SavedWaterside {
   b: Partial<Record<FishKind, number>>;
@@ -206,7 +212,8 @@ export function serialize(state: GameState, now: number): SaveData {
     land: ownedLand(state),
     mw: MAP_W,
     mh: MAP_H,
-    wv: state.waterVersion,
+    wv: savedWaterVersion(state),
+    sh: 1,
     ...(state.canals.size > 0 ? { cn: serializeCanals(state) } : {}),
     savedAt: now,
     g: Object.fromEntries(GOODS.filter((g) => state.goods[g.kind] > 0).map((g) => [g.kind, state.goods[g.kind]])),
@@ -216,9 +223,9 @@ export function serialize(state: GameState, now: number): SaveData {
     ]),
     cv: [state.caravan.nextAt, state.caravan.leavesAt, state.caravan.order ? savedOrder(state.caravan.order) : 0],
     w: {
-      b: { ...state.waterside.book },
+      b: riverBook(state),
       c: state.waterside.caught,
-      t: [...state.waterside.taken],
+      t: [...state.waterside.taken, ...seaToSave(state)],
       n: state.waterside.lanternNights,
       l: state.waterside.lastLanternNight,
     },
@@ -238,6 +245,11 @@ export function serialize(state: GameState, now: number): SaveData {
       ...(b.construction ? [b.construction.startedAt, b.construction.kind] : BUILDINGS[b.kind].produce ? [Math.max(0, b.batchStart)] : []),
     ] as SavedBuilding),
   };
+}
+
+/** The fish book without the fish of the sea, which an older game does not know (see `seaToSave`). */
+function riverBook(state: GameState): Partial<Record<FishKind, number>> {
+  return Object.fromEntries(Object.entries(state.waterside.book).filter(([kind]) => FISH[kind as FishKind].water !== 'sea'));
 }
 
 function savedOrder(order: Order): SavedOrder {
@@ -368,7 +380,11 @@ export function deserialize(data: unknown, strict = false): GameState | null {
   const waterVersion = optionalInt(d.wv, 1, 1, WATER_VERSION);
   if (waterVersion === null) return null;
 
-  const state = emptyState(d.seed, waterVersion);
+  const sea = seaOfSave(d, d.seed, waterVersion, owned, shiftX, shiftY, TOWNHALL_X, TOWNHALL_Y);
+  const state = emptyState(d.seed, sea.waterVersion, sea.headlands);
+  for (const i of sea.dry) state.water[i] = 0;
+  // The sea takes what grew wild where it comes.
+  const seaComes = d.sh !== 1;
   state.rng = rngVal;
   state.time = timeVal;
   state.speed = speed;
@@ -425,6 +441,7 @@ export function deserialize(data: unknown, strict = false): GameState | null {
     // no pond reaches the old map's land; if one ever does, it is left out
     // rather than kept standing in the pond.
     if (!strict && grown && id < savedWb && !def.onWater && onWaterAt(state, x, y, def.w, def.h)) continue;
+    if (seaComes && id < savedWb && inSea(state, x, y, def.w, def.h)) continue;
     for (let dy = 0; dy < def.h; dy++) {
       for (let dx = 0; dx < def.w; dx++) {
         const idx = tileIndex(x + dx, y + dy);
@@ -505,6 +522,7 @@ export function deserialize(data: unknown, strict = false): GameState | null {
     for (const tree of d.trees) {
       if (!Array.isArray(tree) || tree.length !== 4) return null;
       const [id, species, tile, cutAt] = tree;
+      if (seaComes && isInt(tile) && tile >= 0 && inSea(state, tile % MAP_W, Math.floor(tile / MAP_W))) continue;
       if (!isInt(id) || id < 1 || id >= state.wildBelow || state.byId.has(id) || ids.has(id)
         || !isInt(species) || !TREE_KINDS[species] || !isFiniteNumber(cutAt) || cutAt < 0 || cutAt > timeVal
         || !isInt(tile) || tile < 0 || tile >= MAP_W * MAP_H || tiles.has(tile) || state.grid[tile] || state.water[tile]) return null;
@@ -600,7 +618,8 @@ function readWaterside(state: GameState, raw: unknown, strict: boolean): boolean
   for (const entry of w.t as unknown[]) {
     if (!Array.isArray(entry) || entry.length !== 2 || !isInt(entry[0]) || !isInt(entry[1])) return false;
     if (entry[0] < 0 || entry[1] < 0) return false;
-    state.waterside.taken.set(entry[0], entry[1]);
+    if (isSeaPlace(entry[0])) readSeaFish(state, entry[0], entry[1]);
+    else state.waterside.taken.set(entry[0], entry[1]);
   }
   state.waterside.caught = w.c;
   state.waterside.lanternNights = w.n;
