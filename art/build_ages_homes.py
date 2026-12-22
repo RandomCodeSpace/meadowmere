@@ -527,7 +527,7 @@ def hall_6():
             a = i*tau/9+.4*k
             ball(.09, (dx+r*.96*math.cos(a), .4+r*.96*math.sin(a), z+h+.09), ("leaf", "leaf_light", "hedge")[i % 3])
         z += h+.06
-    clock(-.1, -.44, 1.36, .22)
+    clock(-.1, -.44, 1.36, .22, "#FFFBEF")
     # Sun sail and wind wheel on top.
     cyl(.03, .72, (.06, .4, z+.36), SHELL_D, 8)
     with b.moving("rotor", (.06, .34, z+.72), b.FRONT):

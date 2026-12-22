@@ -1276,7 +1276,7 @@ export const PATH_COLORS: Record<PathStyle, readonly [number, number]> = {
   cobbles: [0xbfb8ad, 0x97928b],
   setts: [0xc48f78, 0xa06d5b],
   street: [0x99a0a6, 0x868d94],
-  lane: [0xcfe3a6, 0xb7d38a],
+  lane: [0xcdc8b8, 0xb3ae9d],
   light: [0xf3dfc4, 0xe2c6a6],
 };
 

@@ -172,6 +172,8 @@ export const OWN_LIGHT_MARK = 4;
  */
 export const BUILDING_MARK = 2;
 export const HOME_MARK = 4;
+/** And for what no snow lies on (SNOW_FREE_COLORS in pack.ts). */
+export const BARE_MARK = 6;
 
 /** Marks a building's vertices, but for lit ones and the plants on it (yellowish greens), which the seasons turn. */
 export function markBuilding(colors: Float32Array, lit: Uint8Array | null, home: boolean): void {
@@ -488,7 +490,10 @@ export class ModelLibrary {
       if (look && BOUNDARY_CORNERS[look.kind] === undefined) markBuilding(model.colors, model.lit, familyOf(look.kind) === 'homes');
       if (model.name.startsWith('citizen_body')) markDyed(model.colors);
       if (model.lit) {
-        for (let v = 0; v < model.lit.length; v++) if (model.lit[v]) model.colors[v * 3]! += model.lit[v] === 2 ? OWN_LIGHT_MARK : LIT_MARK;
+        for (let v = 0; v < model.lit.length; v++) {
+          if (model.lit[v] === 3) model.colors[v * 3 + 2]! += BARE_MARK;
+          else if (model.lit[v]) model.colors[v * 3]! += model.lit[v] === 2 ? OWN_LIGHT_MARK : LIT_MARK;
+        }
       }
       const geometry = new THREE.BufferGeometry();
       geometry.setAttribute('position', new THREE.BufferAttribute(model.positions, 3));

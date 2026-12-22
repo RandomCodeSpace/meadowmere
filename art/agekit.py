@@ -136,9 +136,9 @@ def stepped_gable(x, y, z, w, h, n, color, cap=b.pale, depth=.14):
     box((w/n*.7, depth+.07, .06), (x, y, z+h+.02), cap)
 
 
-def clock(x, y, z, r):
+def clock(x, y, z, r, face=WHITE):
     cyl(r+.045, .07, (x, y, z), GOLD, 18, (90, 0, 0))
-    cyl(r, .05, (x, y-.022, z), WHITE, 18, (90, 0, 0))
+    cyl(r, .05, (x, y-.022, z), face, 18, (90, 0, 0))
     for i in range(4):
         a = i*tau/4
         box((.03, .02, .05), (x+r*.78*math.sin(a), y-.052, z+r*.78*math.cos(a)), b.dark, (0, math.degrees(a), 0))
@@ -276,7 +276,7 @@ PAINT = {
         (["#20525B", b.verdigris, "#58ABA1"], {"hall": "#5E3A86"})],
     6: [(CEDAR, {"hall": "#6A4590", "farm": "#DCAE42", "services": "#3F8A5E", "animals": "#D98E90", "storage": "#5E4A42",
                  "crafts": "#4678B8", "water": "#3FA5AC", "wilds": "#6A7078"}),
-        ([WHITE], {"hall": "#C3A9E2", "farm": "#F0D68C", "services": "#B4DBBE", "animals": "#F0C2C8", "storage": "#B49C8E",
+        ([WHITE], {"hall": "#74499F", "farm": "#F0D68C", "services": "#B4DBBE", "animals": "#F0C2C8", "storage": "#B49C8E",
                    "crafts": "#AECAF0", "water": "#A6DEE2", "wilds": "#C3C8CC"})],
     7: [(SHELLS, {"homes": "#FFE2CB", "hall": "#B79BDC", "farm": "#F0D27C", "services": "#9AD0AC", "animals": "#F2B8C0", "storage": "#B2988A",
                   "crafts": "#92B8EA", "water": "#8AD6DC", "wilds": "#AEB6BE"})],

@@ -105,6 +105,9 @@ export const OWN_LIGHTS: readonly number[] = [
   0x6ff0f2, // the rings of light of the last age
 ];
 
+/** Sun panels: they are warm, so no snow lies on them and a snowed-in Green City still shows its roofs. */
+export const SNOW_FREE_COLORS: readonly number[] = [0x20426b, 0x7fa8d6, 0x2c5688];
+
 /** The building a model draws, or null for a model that is no building of its own (a moving part, a crop, a tree). */
 export function modelKind(name: string): BuildingKind | null {
   if (name.includes('__')) return null;
@@ -185,6 +188,8 @@ export interface PackEntry {
   lit?: number[];
   /** Those that glow in a colour of their own (see OWN_LIGHTS), if any. */
   own?: number[];
+  /** Those that keep free of snow (see SNOW_FREE_COLORS), if any. */
+  bare?: number[];
 }
 
 export interface PackedModel {
@@ -194,7 +199,7 @@ export interface PackedModel {
   normals: Float32Array;
   /** Linear RGB, as the shared material expects. */
   colors: Float32Array;
-  /** Per vertex, 1 where it glows after dark (see LIT_COLORS), 2 where it does so in its own colour (OWN_LIGHTS); null when nothing does. */
+  /** Per vertex, 1 where it glows after dark (see LIT_COLORS), 2 where it does so in its own colour (OWN_LIGHTS), 3 where no snow lies (SNOW_FREE_COLORS); null when there is none of these. */
   lit: Uint8Array | null;
 }
 
@@ -262,7 +267,7 @@ export function decodePack(buffer: ArrayBuffer): PackedModel[] {
       || !isNonNegInt(e.v) || !isNonNegInt(e.p) || !isNonNegInt(e.n) || !isNonNegInt(e.c)
       || (e.part !== undefined && (!e.part || !isVec3(e.part.pivot) || !isVec3(e.part.axis) || !isVec3(e.part.offset)))
       || !isVec3(e.min) || !isVec3(e.max)
-      || [e.lit, e.own].some((list) => list !== undefined && (!Array.isArray(list) || !list.every((i) => isNonNegInt(i) && i < e.c!)))
+      || [e.lit, e.own, e.bare].some((list) => list !== undefined && (!Array.isArray(list) || !list.every((i) => isNonNegInt(i) && i < e.c!)))
     ) {
       throw new Error('Model pack table entry is invalid');
     }
@@ -360,12 +365,13 @@ export function decodePack(buffer: ArrayBuffer): PackedModel[] {
     const normals = new Float32Array(entry.v * 3);
     const colors = new Float32Array(entry.v * 3);
     let hasLit = false;
-    if (entry.lit?.length || entry.own?.length) {
+    if (entry.lit?.length || entry.own?.length || entry.bare?.length) {
       hasLit = true;
       if (litColorBuf.length < entry.c) litColorBuf = new Uint8Array(entry.c);
       litColorBuf.fill(0, 0, entry.c);
       for (const i of entry.lit ?? []) litColorBuf[i] = 1;
       for (const i of entry.own ?? []) litColorBuf[i] = 2;
+      for (const i of entry.bare ?? []) litColorBuf[i] = 3;
     }
     const lit = hasLit ? new Uint8Array(entry.v) : null;
     for (let k = 0; k < entry.v; k++) {
