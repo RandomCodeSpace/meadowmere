@@ -155,7 +155,8 @@ export function buildCatalog(): Catalog {
         && !(d.storage ?? 0)
         && !(d.goodsStorage ?? 0)
         && !(d.harvestBonus ?? 0)
-        && !d.onWater,
+        && !d.onWater
+        && d.kind !== 'canal',
     )
     .sort((a, b) => a.cost - b.cost);
 
@@ -551,7 +552,8 @@ export function evaluateBuildingVerdicts(
       || (def.harvestBonus ?? 0) > 0
       || def.produce !== undefined
       || decorNiche(def) !== null
-      || isFieldDef(def);
+      || isFieldDef(def)
+      || def.kind === 'canal';
 
     if (!hasEconomyRole && def.xp === 0) {
       reasons.push('no simulation benefit (0 xp, no housing/jobs/beauty/storage/services)');

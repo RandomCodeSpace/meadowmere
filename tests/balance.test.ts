@@ -3,14 +3,16 @@
 
 import { describe, expect, it } from 'vitest';
 import {
-  BASE_KIND, BUILDINGS, CROPS, GOODS, MAX_LEVEL, PLOT_COUNT,
+  BASE_KIND, BUILDINGS, CANAL_DIG_SECONDS, CROPS, GOODS, MAX_LEVEL, PLOT_COUNT,
   type BuildingKind,
 } from '../src/sim/defs';
+import { digCanalsOffline, spawnCitizen } from '../src/sim/citizens';
 import { isDecoration } from '../src/sim/categories';
+import { QUESTS, checkQuests } from '../src/sim/quests';
 import { recompute } from '../src/sim/sim';
 import {
-  TOWNHALL_X, TOWNHALL_Y, buyPlot, emptyState, goodsStored, insertBuilding, landError, landLevel,
-  landPrice, newGame, placeBuilding, plotOfTile, plotsOwned, tileIndex, townHall,
+  ROAD_Y, TOWNHALL_X, TOWNHALL_Y, buyPlot, emptyState, filledCanalCount, goodsStored, insertBuilding, landError, landLevel,
+  landPrice, newGame, placeBuilding, plotOfTile, plotsOwned, refreshCapacity, tileIndex, townHall,
 } from '../src/sim/state';
 import { stepTrade } from '../src/sim/trade';
 import {
@@ -18,12 +20,13 @@ import {
 } from '../tools/balance/catalog';
 import { buildReport, formatTextReport } from '../tools/balance/report';
 import {
-  choosePlotToBuy, countPlayerKind, findUnhappyHomes, findWaterPlacement, layoutKey, outOfRoom,
+  choosePlotToBuy, countPlayerKind, findCanalSpot, findUnhappyHomes, findWaterPlacement, layoutKey, outOfRoom,
   ownsWater, tryBuild,
 } from '../tools/balance/planner';
 import {
-  GoalStallTracker, HappinessTracker, defaultStrategies, evaluateLandBuy, pickBeautyBuild,
-  pickCropToPlant, pickProactiveDecor, pickUpgradeCandidate, resolveUpgradeWeights, runStrategy,
+  GoalStallTracker, HappinessTracker, defaultStrategies, evaluateLandBuy, markCanalTowardsFields, nextRegion,
+  pickBeautyBuild, pickCropToPlant, pickProactiveDecor, pickUpgradeCandidate, plotTowards, resolveUpgradeWeights,
+  runStrategy, stoneReserve,
 } from '../tools/balance/strategies';
 
 describe('balance catalog discovery', () => {
@@ -385,5 +388,82 @@ describe('balance trading, beauty, land, and stall helpers', () => {
     expect(run.totalActions).toBeGreaterThan(0);
     expect(BASE_KIND['cottage_3' as BuildingKind]).toBe('cottage');
     expect(goodsStored(newGame(1))).toBe(0);
+  });
+
+  it('marks canals towards fields, waits for digging, and completes the canal goal', () => {
+    const state = newGame(101);
+    state.level = 5;
+    state.coins = 1000;
+    townHall(state)!.kind = 'townhall_2';
+    refreshCapacity(state);
+    const home = insertBuilding(state, 'cottage', TOWNHALL_X + 4, TOWNHALL_Y);
+    home.residents = 2;
+    const worker = spawnCitizen(state, home);
+    worker.id = 9001; // adult
+    state.population = 2;
+    state.quest = QUESTS.findIndex((q) => q.id === 'canal');
+
+    const spot = findCanalSpot(state, { x: TOWNHALL_X, y: TOWNHALL_Y });
+    expect(spot).not.toBeNull();
+    // tryBuild must never place a dummy canal building.
+    expect(tryBuild(state, 'canal')).toBeNull();
+
+    expect(markCanalTowardsFields(state)).toBe(true);
+    expect(state.canals.size).toBe(1);
+    // Does not spam another tile while villagers are digging the planned one.
+    expect(markCanalTowardsFields(state)).toBe(false);
+
+    digCanalsOffline(state, CANAL_DIG_SECONDS * 2);
+    checkQuests(state);
+    expect(filledCanalCount(state)).toBe(1);
+    expect(state.quest).toBeGreaterThan(QUESTS.findIndex((q) => q.id === 'canal'));
+  });
+
+  it('walks directly towards regions without detouring around the ring and targets the western road plot', () => {
+    const state = newGame(101);
+    state.level = MAX_LEVEL;
+    townHall(state)!.kind = 'townhall_4';
+    refreshCapacity(state);
+    // Buy straight south to the forest, leaving coins low so the next direct valley plot is unaffordable.
+    state.coins = 10000;
+    for (let i = 0; i < 3; i++) {
+      const p = plotTowards(state, 'forest');
+      expect(p).toBeGreaterThanOrEqual(0);
+      expect(buyPlot(state, p)).not.toBeNull();
+    }
+    // With only enough coins for a cheap ring plot (not the direct valley plot to hills),
+    // plotTowards('hills') still points straight north rather than snaking around the southern ring.
+    state.coins = 500;
+    const northPlot = plotTowards(state, 'hills');
+    expect(northPlot).toBeGreaterThanOrEqual(0);
+    expect(Math.floor(northPlot / 8)).toBe(2); // row 2 (directly north of starting rows 3..4)
+
+    // For the western road, owning a north-west corner road plot does not satisfy nextRegion('road');
+    // only the plot containing ROAD_Y counts.
+    state.owned[plotOfTile(0, 12)] = 1;
+    state.quest = QUESTS.findIndex((q) => q.id === 'caravan');
+    expect(nextRegion(state)).toBe('road');
+    state.owned[plotOfTile(0, ROAD_Y)] = 1;
+    expect(nextRegion(state)).not.toBe('road');
+  });
+
+  it('plants crops for waiting caravans and reserves stone for the mine goal', () => {
+    const catalog = buildCatalog();
+    const state = emptyState(17);
+    state.level = 8;
+    state.coins = 1000;
+    insertBuilding(state, 'townhall_4', TOWNHALL_X, TOWNHALL_Y);
+    insertBuilding(state, 'field', TOWNHALL_X + 4, TOWNHALL_Y);
+    refreshCapacity(state);
+
+    // Waiting caravan asks for pumpkins: pickCropToPlant prioritizes pumpkins.
+    state.caravan.leavesAt = state.time + 3600;
+    state.caravan.order = { id: 50, items: [{ good: 'pumpkin', count: 5 }], coins: 800, xp: 40 };
+    const crop = pickCropToPlant(state, catalog, { mode: 'surplus', preferOrders: true });
+    expect(crop?.kind).toBe('pumpkin');
+
+    // Stone reserve protects mine stone while on the mine goal.
+    state.quest = QUESTS.findIndex((q) => q.id === 'mine');
+    expect(stoneReserve(state)).toBe(BUILDINGS.mine.stone);
   });
 });
