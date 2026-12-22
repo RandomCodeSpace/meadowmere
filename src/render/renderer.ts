@@ -16,7 +16,7 @@ import {
   type Building, type CanalPhase, type Citizen, type GameState,
 } from '../sim/state';
 import { animalModel, petOf, citizenBody, citizenHead, homeTrades, isChild, modelFor, wearsJobHead } from '../sim/variants';
-import { citizenModel, lookModel } from '../sim/looks';
+import { citizenModel, lookModel, merchantModel } from '../sim/looks';
 import { motionOf } from './motion';
 import { WAGON_H, WAGON_W, anyOrderFillable, caravanHere, cartSpot, merchantHere, onWagon } from '../sim/trade';
 import { Herd, type WalkerPose } from './animals';
@@ -31,10 +31,11 @@ import { GROUND_COLOR, GroundCover, cornerIndex, grassColors } from './ground';
 import { Detail, ModelPool, SHADOW_LAYER } from './instances';
 import { Birds, Fireflies, LampGlows, MAX_FIREFLIES, Rain } from './outdoors';
 import { Atmosphere, type SwayShape } from './sky';
-import { emptySky, skyAt, type Sky } from '../sim/weather';
+import { isNight, emptySky, skyAt, type Sky } from '../sim/weather';
 import { automated } from '../sim/perks';
 import { missingNeed } from '../sim/places';
 import { sightHeight, tilesInSight } from './pick';
+import { Vehicles, type Traffic } from './traffic';
 import { uploadFirst } from './upload';
 import { LIGHTENED, LIGHTENED_STAND_INS, NATURE, quarterTurnViews } from './visible';
 
@@ -99,8 +100,6 @@ const SIGN_SCALE = 1.5;
 
 /** Instance id of the merchant's wagon, and of the crates beside it, in their pools. Buildings have ids from 1 up. */
 const CART_ID = -1;
-/** The merchant's covered wagon, drawn by a pony facing +x. */
-const MERCHANT_WAGON = 'merchant_wagon';
 /**
  * Display crates for the goods that have one, in the order they stand in a
  * row: beside a market while the storehouse holds that good, and in front of
@@ -665,6 +664,9 @@ class Crowd {
   private headCounts = new Int32Array(HEADS.length);
   private capacity = 0;
   private yaw = new WeakMap<Citizen, number>();
+  /** How far each is drawn from where the rules have them, and how far they should be. */
+  private aside = new WeakMap<Citizen, { x: number; y: number }>();
+  private step = { x: 0, y: 0 };
   private pokes = new Map<number, number>();
   /** The age whose clothes they wear, and its colours. */
   private age = 1;
@@ -733,7 +735,7 @@ class Crowd {
   }
 
   /** `trades`: the trade of each home near a workplace (see `homeTrades`); some of its villagers wear its hat. */
-  update(citizens: Citizen[], trades: ReadonlyMap<number, Trade>, alpha: number, time: number, dt: number): number {
+  update(citizens: Citizen[], trades: ReadonlyMap<number, Trade>, alpha: number, time: number, dt: number, traffic: Traffic): number {
     if (citizens.length > this.capacity) {
       let capacity = this.capacity;
       while (capacity < citizens.length) capacity *= 2;
@@ -750,8 +752,14 @@ class Crowd {
     let n = 0;
     for (const c of citizens) {
       if (c.hidden) continue;
-      const x = c.px + (c.x - c.px) * alpha;
-      const z = c.py + (c.y - c.py) * alpha;
+      // They keep to the right on a path with traffic, and step out of the way of vehicles.
+      traffic.stepAside(c, this.step);
+      let aside = this.aside.get(c);
+      if (!aside) this.aside.set(c, aside = { x: 0, y: 0 });
+      aside.x += (this.step.x - aside.x) * Math.min(1, dt * 7);
+      aside.y += (this.step.y - aside.y) * Math.min(1, dt * 7);
+      const x = c.px + (c.x - c.px) * alpha + aside.x;
+      const z = c.py + (c.y - c.py) * alpha + aside.y;
       const target = Math.atan2(c.dirX, c.dirY);
       let yaw = this.yaw.get(c) ?? target;
       let delta = target - yaw;
@@ -1041,6 +1049,15 @@ export class GameRenderer {
   private pathEra = -1;
   /** Era currently shown by building models and paths. */
   private shownEra = -1;
+  /** The age it stands for, 1 for the first. */
+  private get shownAge(): number {
+    return Math.max(0, Math.min(this.shownEra, ERAS.length - 1)) + 1;
+  }
+  private vehicles: Vehicles;
+  /** Vehicles on the paths in the last frame. */
+  visibleVehicles = 0;
+  /** The merchant's vehicle, by age. */
+  private wagon = merchantModel(1);
   /** While set, load/sync displays this era instead of `state.era` (offline catch-up before welcome-back closes). */
   private heldEra: number | null = null;
   private pendingEraStart: { from: number; to: number } | null = null;
@@ -1130,6 +1147,7 @@ export class GameRenderer {
 
     this.crowd = new Crowd(this.scene, models, this.moving, this.cloth);
     this.herd = new Herd(this.scene, models, this.moving);
+    this.vehicles = new Vehicles(this.scene, models, this.moving);
     this.critters = new Critters(this.scene, models, this.moving);
     this.water = new Water(this.scene, this.wild, this.atmosphere.unlit);
     const makeOverlay = (geo: THREE.BufferGeometry, cap: number): THREE.InstancedMesh => {
@@ -1446,7 +1464,7 @@ export class GameRenderer {
   animatePart(id: number, name: string, kind: PartMotion['kind'] = 'swing', index = 0): boolean {
     if (this.detail !== Detail.Chunks) return false;
     const b = this.lastState?.byId.get(id);
-    let key = id === CART_ID ? MERCHANT_WAGON : this.drawn.get(id)?.key;
+    let key = id === CART_ID ? this.wagon : this.drawn.get(id)?.key;
     const walker = (name === 'head' && id !== CART_ID) || name === 'duck_head';
     if (name === 'duck_head') {
       key = 'duck';
@@ -2126,7 +2144,7 @@ export class GameRenderer {
           tmpPosition.set(this.cart.x + WAGON_W / 2, 0, this.cart.y + WAGON_H / 2);
           tmpQuaternion.identity();
           tmpScale.set(wide, tall, wide);
-          this.pool(MERCHANT_WAGON).add(CART_ID, tmpMatrix.compose(tmpPosition, tmpQuaternion, tmpScale));
+          this.pool(this.wagon).add(CART_ID, tmpMatrix.compose(tmpPosition, tmpQuaternion, tmpScale));
         }
         if (done) {
           wiggles[i] = wiggles[wiggles.length - 1]!;
@@ -2194,11 +2212,14 @@ export class GameRenderer {
    */
   private syncCart(state: GameState): void {
     const rev = merchantHere(state) ? state.rev : -1;
-    if (rev === this.cartRev && state === this.cartState) return;
+    const wagon = merchantModel(this.shownAge);
+    if (rev === this.cartRev && state === this.cartState && wagon === this.wagon) return;
+    if (wagon !== this.wagon) this.pool(this.wagon).remove(CART_ID);
+    this.wagon = wagon;
     this.cartRev = rev;
     this.cartState = state;
     this.cart = rev === -1 ? null : cartSpot(state);
-    const pool = this.pool(MERCHANT_WAGON);
+    const pool = this.pool(wagon);
     const cart = this.cart;
     this.cartCrates = !!cart && GameRenderer.clear(state, cart.x, cart.y + WAGON_H) && GameRenderer.clear(state, cart.x + 1, cart.y + WAGON_H);
     if (cart) {
@@ -2349,7 +2370,7 @@ export class GameRenderer {
       this.mark(this.stop.id, this.stop.x + 1, top + 0.5, this.stop.y + 1);
     }
     if (this.cart) {
-      const top = this.roofTop(MERCHANT_WAGON, 1.2);
+      const top = this.roofTop(this.wagon, 1.2);
       const bob = Math.sin(time * 2.6 + 1.7) * 0.08;
       this.merchantIcon.push(this.cart.x + WAGON_W / 2, top + 0.6 + bob, this.cart.y + WAGON_H / 2, size * 1.1, this.iconFacing);
       this.mark(CART_ID, this.cart.x + WAGON_W / 2, top + 0.6, this.cart.y + WAGON_H / 2);
@@ -3149,7 +3170,8 @@ export class GameRenderer {
 
     for (const c of state.citizens) {
       if (c.hidden) continue;
-      this.groundToScreen(c.x, c.y, 0.45, pickPt);
+      this.vehicles.traffic.stepAside(c, pickPt);
+      this.groundToScreen(c.x + pickPt.x, c.y + pickPt.y, 0.45, pickPt);
       const dx = pickPt.x - sx;
       const dy = pickPt.y - sy;
       const score = (dx * dx + dy * dy) / (PICK_CITIZEN_PX * PICK_CITIZEN_PX);
@@ -3240,7 +3262,7 @@ export class GameRenderer {
     });
     if (this.cart) {
       tmpMatrix.makeTranslation(-this.cart.x - WAGON_W / 2, 0, -this.cart.y - WAGON_H / 2);
-      const h = sightHeight(this.models.get(MERCHANT_WAGON), tmpMatrix, g.x, g.y);
+      const h = sightHeight(this.models.get(this.wagon), tmpMatrix, g.x, g.y);
       if (h > out.height) return { building: null, height: h, cart: true };
     }
     if (!out.building) out.building = buildingAt(state, Math.floor(g.x), Math.floor(g.y));
@@ -3496,8 +3518,9 @@ export class GameRenderer {
     this.hearts.update(dt);
     this.ripples.update(dt);
     this.visibleWaterLife += this.fishShadows.update(state, time, true);
-    this.crowd.dress(Math.max(0, Math.min(this.shownEra, ERAS.length - 1)) + 1);
-    this.visibleCitizens = this.crowd.update(state.citizens, this.trades, alpha, time, dt);
+    this.crowd.dress(this.shownAge);
+    this.visibleVehicles = this.vehicles.update(state, this.shownAge, dt, time, isNight(this.sky.day), this.effects && !this.arranging);
+    this.visibleCitizens = this.crowd.update(state.citizens, this.trades, alpha, time, dt, this.vehicles.traffic);
     this.visibleAnimals = this.herd.update(this.pens, time, walker, this.herdRev);
     this.visibleCritters = this.critters.update(time, walker);
     this.updateIcons(state, time);
@@ -3551,6 +3574,7 @@ export class GameRenderer {
     this.atmosphere.reset();
     this.boaters.reset();
     this.waterLights.reset();
+    this.vehicles.traffic.clear();
     // Pass 1 snaps sky, sun/moon shadow map, detail LOD, water life and lazy layers.
     this.render(state, 0, clock, 0);
     // Pass 2 draws the steady-state frame without a shadow-map rebuild.

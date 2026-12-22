@@ -30,7 +30,7 @@ import {
   CITIZEN_JOB_HEADS, CROP_ORDER, MODEL_VARIANTS, STAND_INS,
   type BuildingKind,
 } from '../sim/defs.ts';
-import { LAST_AGE, LOOK_FROM, citizenModel, cornerModel, familyBase, lookKeys, lookModel, lookOf } from '../sim/looks.ts';
+import { LAST_AGE, LOOK_FROM, citizenModel, cornerModel, merchantModel, vehicleModel, familyBase, lookKeys, lookModel, lookOf } from '../sim/looks.ts';
 
 export const PACK_MAGIC = 0x4b504d4d; // "MMPK"
 export const PACK_VERSION = 1;
@@ -38,7 +38,7 @@ export const PACK_VERSION = 1;
 export const EXTRA_MODELS = [
   'sprout',
   // The merchant's wagon and the crates of goods by it and by the markets.
-  'merchant_wagon', 'produce_crate_wheat', 'produce_crate_eggs', 'produce_crate_wool',
+  'produce_crate_wheat', 'produce_crate_eggs', 'produce_crate_wool',
   // Pond life and pets (src/render/life.ts).
   'duck', 'lily_pads', 'reeds', 'river_reeds', 'river_rocks', 'dog', 'cat',
   'swallow', 'pond_fish', 'rowing_boat', 'swimmer', 'floating_lantern',
@@ -93,6 +93,8 @@ export function allModelKeys(): string[] {
     const animal = BUILDINGS[kind].produce?.animal;
     if (animal) keys.push(...ANIMAL_VARIANTS[animal]);
   }
+  // What drives on the paths, and the merchant's vehicle.
+  for (let age = 1; age <= LAST_AGE; age++) keys.push(vehicleModel(age), merchantModel(age));
   // Look-alikes of homes, trees and rocks, and the villagers' other bodies and heads.
   for (const variants of Object.values(MODEL_VARIANTS)) keys.push(...variants!);
   for (let age = 1; age <= LAST_AGE; age++) for (const name of [...CITIZEN_BODIES, ...CITIZEN_HEADS]) keys.push(citizenModel(name, age));

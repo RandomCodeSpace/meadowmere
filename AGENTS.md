@@ -147,6 +147,10 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   path tile carries a code of its neighbours (`pathCode`), from which the shader draws kerbs, round corners, ruts,
   rails and lines, over the grass. `lamplight.ts` is the light lamps throw on the ground (a small texture, laid out
   with the glows of `GLOWS`, which are listed by model).
+  `traffic.ts` is what drives on the paths, only a picture: `Traffic` (no three.js) reads the path codes into networks
+  of at least six tiles and drives between markets, stores and workplaces, keeping right and stopping for villagers;
+  `stepAside` is where a villager is drawn so that nobody stands in a vehicle; `Vehicles` draws it in two draws.
+  The tram needs rails, so only paths one tile wide carry it.
 - `src/input/` — touch and mouse gestures. A tap acts at once; a second one within `DOUBLE_TAP_MS` zooms.
 - `src/ui/` — the DOM interface drawn over the canvas. **Read `docs/menus.md` before you touch a menu.**
   The game is always landscape: canvas and interface sit on one `#stage`, which `styles.css` turns a quarter
@@ -176,6 +180,7 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   age from it. A new building needs its looks there and a line in `LOOK_FROM`.
 - `art/build_people.py` — the villagers: two bodies and three hats for each age, and the heads every age shares. In a body
   plain white is the cloth that takes the villager's colour (`CLOTH_COLORS`); `markDyed` in `models.ts` keeps the rest.
+- `art/build_vehicles.py` — the vehicle of each age (one model each, so all the traffic is one draw) and the merchant's.
 - `tools/assets.mjs` — plain Node, no dependencies, run by a Vite plugin on every `pnpm dev` and
   `pnpm build`: packs every GLB into one gzipped `models.bin` (read by `src/render/pack.ts`) and
   ships 176 px copies of only the thumbnails the menus show. Nothing generated is committed, so it
