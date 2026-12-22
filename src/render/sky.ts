@@ -182,12 +182,14 @@ const LIT_VERTEX = /* glsl */ `
  * The season on whatever is green (leaves, grass, hedges, crops): turned
  * towards the season's colour, keeping its lightness. Things standing up
  * (leaves) take the leaf colour, the ground the grass colour; in autumn each
- * tree turns its own way, from gold to red.
+ * tree turns its own way, from gold to red. Evergreens are a bluer green, and
+ * stay as they are all year.
  */
 const SEASON_COLOR = /* glsl */ `
   if (uSeason.x + uSeason.y > 0.0 && vLit.y < 0.5) {
     vec3 c = diffuseColor.rgb;
-    float green = smoothstep(0.03, 0.22, (c.g - max(c.r, c.b)) / max(c.g, 0.001));
+    float green = smoothstep(0.03, 0.22, (c.g - max(c.r, c.b)) / max(c.g, 0.001))
+      * (1.0 - smoothstep(0.75, 1.0, c.b / max(c.r, 0.001)));
     if (green > 0.0) {
       float lum = dot(c, vec3(0.2126, 0.7152, 0.0722));
       float tall = smoothstep(0.04, 0.3, vAtmo.y);
