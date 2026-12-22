@@ -7,9 +7,10 @@
 
 import { expect, type Page } from '@playwright/test';
 import { BUILD_GROUPS } from '../../src/sim/categories';
-import { BASE_STORAGE, BUILDINGS, CROP_ORDER, FISH_ORDER, LANDMARK_KINDS } from '../../src/sim/defs';
-import type { GameState } from '../../src/sim/state';
-import { dragRow, findSpot, openGame, openSettings, revealCard, setState, tapMap, tapTool, test, type GameWindow } from './helpers';
+import { BASE_STORAGE, BUILDINGS, CROP_ORDER, ERAS, FISH_ORDER, GREAT_WORKS, GREAT_WORK_KINDS, GREAT_WORK_STEPS, LANDMARK_KINDS, MAX_LEVEL, type BuildingKind } from '../../src/sim/defs';
+import { serialize } from '../../src/sim/save';
+import { insertBuilding, newGame, placementError, townHall, xpForLevel, type GameState } from '../../src/sim/state';
+import { SAVE_KEY, dragRow, findSpot, openGame, openSettings, revealCard, setState, tapMap, tapTool, test, type GameWindow } from './helpers';
 
 test.use({ serviceWorkers: 'block' });
 
@@ -320,62 +321,84 @@ const hudBoxes = (page: Page): Promise<{ w: number; h: number; boxes: Box[] }> =
   if (document.querySelector('#ui.goal-under')) add('goal words', document.querySelector('#quest .what'));
   document.querySelectorAll('.tool').forEach((el) => add(`tool ${(el as HTMLElement).dataset.tool ?? el.id}`, el));
   // A strip runs from edge to edge; what it holds has to keep clear.
-  document.querySelectorAll('.strip .tab, .strip .note .line, .strip .close, .strip .btn, #panel .name, #panel .need, #panel .flow').forEach((el) =>
+  document.querySelectorAll('.strip .tab, .strip .note .line, .strip .close, .strip .btn, #panel .name, #panel .need, #panel .flow, #panel .tale, #panel .gift').forEach((el) =>
     add((el as HTMLElement).dataset.group ?? (el as HTMLElement).dataset.act ?? (el.className || el.id), el));
   document.querySelectorAll('#toasts .toast').forEach((el, i) => add(`toast ${i}`, el));
   return { w: stage.clientWidth, h, boxes };
 });
 
-test('on the smallest phone everything along the top and in the strips keeps apart, can be read and can be touched', async ({ page }) => {
+/** Text under 12 px, buttons a finger cannot hit, and pieces on top of each other. */
+const problemsOf = async (page: Page, what: string): Promise<string[]> => {
+  await page.waitForTimeout(250);
+  const found = await page.evaluate(() => {
+    const out: string[] = [];
+    const shown = (el: Element): boolean => !el.closest('[hidden]') && el.getClientRects().length > 0;
+    const walker = document.createTreeWalker(document.getElementById('ui')!, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const el = walker.currentNode.parentElement!;
+      if (!walker.currentNode.textContent!.trim() || !shown(el) || el.closest('#guide')) continue;
+      const size = parseFloat(getComputedStyle(el).fontSize);
+      if (size < 12) out.push(`${el.className || el.tagName} "${el.textContent!.slice(0, 20)}" is ${size} px`);
+    }
+    // 20 px from its middle every way, a finger still means the button (or the edge of the screen is nearer).
+    const turned = matchMedia('(orientation: portrait)').matches;
+    for (const el of document.querySelectorAll<HTMLElement>('#top .stat, #sky, #quest, .tool, .strip .tab, .strip .close, .strip .btn, .strip .need, .strip .study, .strip .known, .strip .want.low, #map button')) {
+      if (!shown(el)) continue;
+      const r = el.getBoundingClientRect();
+      const view = el.closest('.view')?.getBoundingClientRect();
+      if (view && (r.left < view.left || r.right > view.right || r.top < view.top || r.bottom > view.bottom)) continue;
+      const [w, h] = turned ? [r.height, r.width] : [r.width, r.height];
+      if (el.matches('.close, .btn, .tool, .tab, .need') && w < 43.5) out.push(`${el.className} is ${w} px wide`);
+      for (const d of [-20, 20]) {
+        const x = r.left + r.width / 2 + (turned ? d : 0);
+        const y = r.top + r.height / 2 + (turned ? 0 : d);
+        if (x < 0 || y < 0 || x > innerWidth || y > innerHeight) continue;
+        const hit = document.elementFromPoint(x, y);
+        if (!hit || !el.contains(hit)) out.push(`${el.id || el.className} (${w}×${h}) cannot be touched ${d} px from its middle, but ${hit?.id || hit?.className}`);
+      }
+    }
+    return out;
+  });
+  const { boxes } = await hudBoxes(page);
+  for (let i = 0; i < boxes.length; i++) {
+    for (let j = i + 1; j < boxes.length; j++) {
+      const a = boxes[i]!;
+      const b = boxes[j]!;
+      // Its words belong to the goal, wherever they stand.
+      if (a.name === 'goal' && b.name === 'goal words') continue;
+      if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1) found.push(`${a.name} lies on ${b.name}`);
+    }
+  }
+  return found.map((f) => `${what}: ${f}`);
+};
+
+const smallest = async (page: Page): Promise<void> => {
   const { width, height } = page.viewportSize()!;
   await page.setViewportSize(width < height ? { width: 320, height: 568 } : { width: 568, height: 320 });
+};
+
+/** Of these places, those whose strip does not show the whole gift, or has a row that must be moved to see all of it. */
+const cutOff = (page: Page, kinds: readonly string[]): Promise<string[]> => page.evaluate(async (kinds) => {
+  const game = (window as GameWindow).meadowmere! as unknown as { openSite(kind: string): void };
+  const cut: string[] = [];
+  for (const kind of kinds) {
+    game.openSite(kind);
+    for (let frame = 0; frame < 3; frame++) await new Promise(requestAnimationFrame);
+    const row = document.querySelector<HTMLElement>('#panel .middle')!;
+    const over = document.querySelector<HTMLElement>('#panel .over')!;
+    const gift = over.querySelector<HTMLElement>('.gift')!;
+    if (row.scrollWidth > row.clientWidth) cut.push(`${kind}: the row (${row.scrollWidth} in ${row.clientWidth})`);
+    if (over.scrollWidth > over.clientWidth || gift.scrollWidth > gift.clientWidth) cut.push(`${kind}: ${gift.textContent}`);
+  }
+  return cut;
+}, kinds);
+
+test('on the smallest phone everything along the top and in the strips keeps apart, can be read and can be touched', async ({ page }) => {
+  await smallest(page);
   await openGame(page);
   await setState(page, { coins: 98_765, level: 10 });
 
-  /** Text under 12 px, buttons a finger cannot hit, and pieces on top of each other. */
-  const problems = async (what: string): Promise<string[]> => {
-    await page.waitForTimeout(250);
-    const found = await page.evaluate(() => {
-      const out: string[] = [];
-      const shown = (el: Element): boolean => !el.closest('[hidden]') && el.getClientRects().length > 0;
-      const walker = document.createTreeWalker(document.getElementById('ui')!, NodeFilter.SHOW_TEXT);
-      while (walker.nextNode()) {
-        const el = walker.currentNode.parentElement!;
-        if (!walker.currentNode.textContent!.trim() || !shown(el) || el.closest('#guide')) continue;
-        const size = parseFloat(getComputedStyle(el).fontSize);
-        if (size < 12) out.push(`${el.className || el.tagName} "${el.textContent!.slice(0, 20)}" is ${size} px`);
-      }
-      // 20 px from its middle every way, a finger still means the button (or the edge of the screen is nearer).
-      const turned = matchMedia('(orientation: portrait)').matches;
-      for (const el of document.querySelectorAll<HTMLElement>('#top .stat, #sky, #quest, .tool, .strip .tab, .strip .close, .strip .btn, .strip .need, .strip .study, .strip .known, .strip .want.low, #map button')) {
-        if (!shown(el)) continue;
-        const r = el.getBoundingClientRect();
-        const view = el.closest('.view')?.getBoundingClientRect();
-        if (view && (r.left < view.left || r.right > view.right || r.top < view.top || r.bottom > view.bottom)) continue;
-        const [w, h] = turned ? [r.height, r.width] : [r.width, r.height];
-        if (el.matches('.close, .btn, .tool, .tab, .need') && w < 43.5) out.push(`${el.className} is ${w} px wide`);
-        for (const d of [-20, 20]) {
-          const x = r.left + r.width / 2 + (turned ? d : 0);
-          const y = r.top + r.height / 2 + (turned ? 0 : d);
-          if (x < 0 || y < 0 || x > innerWidth || y > innerHeight) continue;
-          const hit = document.elementFromPoint(x, y);
-          if (!hit || !el.contains(hit)) out.push(`${el.id || el.className} (${w}×${h}) cannot be touched ${d} px from its middle, but ${hit?.id || hit?.className}`);
-        }
-      }
-      return out;
-    });
-    const { boxes } = await hudBoxes(page);
-    for (let i = 0; i < boxes.length; i++) {
-      for (let j = i + 1; j < boxes.length; j++) {
-        const a = boxes[i]!;
-        const b = boxes[j]!;
-        // Its words belong to the goal, wherever they stand.
-        if (a.name === 'goal' && b.name === 'goal words') continue;
-        if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1) found.push(`${a.name} lies on ${b.name}`);
-      }
-    }
-    return found.map((f) => `${what}: ${f}`);
-  };
+  const problems = (what: string): Promise<string[]> => problemsOf(page, what);
   expect(await problems('resting')).toEqual([]);
   await setState(page, { level: 1 });
   await expect(page.locator('#quest .what')).toBeVisible();
@@ -415,29 +438,23 @@ test('on the smallest phone everything along the top and in the strips keeps apa
   await expect(page.locator('#panel .study.running')).toBeVisible();
   expect(await problems('school, studying')).toEqual([]);
   await page.locator('#panel .close').tap();
-  // A landmark: what it costs, villagers at work on it, and one of a later era with the longest name.
-  await page.evaluate(() => {
+  // A landmark: the crates it takes, villagers at work on it, and one of a later era with the longest name.
+  const store = (food: number, wood: number): Promise<void> => page.evaluate(({ food, wood }) => {
     const game = (window as GameWindow).meadowmere! as unknown as { state: GameState; openSite(kind: string): void };
-    Object.assign(game.state, { coins: 98_765, food: 80, wood: 60 });
+    Object.assign(game.state, { coins: 98_765, food, wood });
     game.openSite('hollow_tree');
-  });
-  await expect(page.locator('#panel [data-act="restore"]')).toBeEnabled();
+  }, { food, wood });
+  await store(BASE_STORAGE, 0);
+  const crates = page.locator('#panel [data-act="bring"]');
+  await expect(crates).toHaveCount(2);
+  await expect(crates.first()).toBeEnabled();
   expect(await problems('landmark')).toEqual([]);
-  // The gift can be read whole without moving the row, for every landmark.
-  const hidden = await page.evaluate(async (kinds) => {
-    const game = (window as GameWindow).meadowmere! as unknown as { openSite(kind: string): void };
-    const cut: string[] = [];
-    for (const kind of kinds) {
-      game.openSite(kind);
-      for (let frame = 0; frame < 3; frame++) await new Promise(requestAnimationFrame);
-      const row = document.querySelector<HTMLElement>('#panel .middle')!;
-      const gift = row.querySelector<HTMLElement>('.gift')!;
-      if (row.scrollWidth > row.clientWidth) cut.push(`${kind}: ${gift.textContent} (${row.scrollWidth} in ${row.clientWidth})`);
-    }
-    return cut;
-  }, [...LANDMARK_KINDS].reverse());
-  expect(hidden).toEqual([]);
-  await page.locator('#panel [data-act="restore"]').tap();
+  expect(await cutOff(page, [...LANDMARK_KINDS].reverse())).toEqual([]);
+  for (let trip = 0; trip < 12 && await crates.count() > 0; trip++) {
+    await store(BASE_STORAGE, BASE_STORAGE);
+    await page.locator('#panel [data-act="bring"]:not([disabled])').first().tap();
+  }
+  await expect(crates).toHaveCount(0);
   await expect(page.locator('#panel .at-work')).toBeVisible();
   expect(await problems('landmark, at work')).toEqual([]);
   await page.evaluate(() => ((window as GameWindow).meadowmere! as unknown as { openSite(kind: string): void }).openSite('ancient_gate'));
@@ -484,6 +501,33 @@ test('on the smallest phone everything along the top and in the strips keeps apa
     }
     await page.locator('#panel .close').tap();
   }
+});
+
+test('on the smallest phone the strips of the Great Works keep apart and show all they hold', async ({ page }) => {
+  await smallest(page);
+  const s = newGame(1234);
+  const hall = townHall(s)!;
+  hall.kind = ERAS[ERAS.length - 1]!.hall;
+  s.level = MAX_LEVEL;
+  s.xp = xpForLevel(MAX_LEVEL);
+  s.coins = 98_765;
+  for (const kind of ['tower_of_light', 'sky_lift'] as const) {
+    let stands = false;
+    for (let d = 4; d < 16 && !stands; d++) for (let x = hall.x - d; x <= hall.x + d && !stands; x++) if (placementError(s, kind, x, hall.y + d, true) === null) stands = !!insertBuilding(s, kind, x, hall.y + d);
+    expect(stands, kind).toBe(true);
+  }
+  // The step that takes the most, half brought; the garden and the lift with nothing there yet.
+  const { goods } = GREAT_WORKS.tower_of_light.steps[GREAT_WORK_STEPS - 1]!;
+  s.works.tower_of_light = { step: GREAT_WORK_STEPS - 1, done: 0, brought: { food: Math.floor(goods.food! / 2), wood: Math.floor((goods.wood ?? 0) / 2), stone: Math.floor((goods.stone ?? 0) / 2) } };
+  s.food = s.wood = s.stone = BASE_STORAGE;
+  await page.addInitScript(({ key, save }) => localStorage.setItem(key, JSON.stringify(save)), { key: SAVE_KEY, save: serialize(s, Date.now()) });
+  await openGame(page);
+  for (const kind of GREAT_WORK_KINDS) {
+    await page.evaluate((kind) => ((window as GameWindow).meadowmere! as unknown as { openSite(kind: string): void }).openSite(kind), kind);
+    await expect(page.locator('#panel[data-view="landmark"] .tale b')).toContainText(GREAT_WORKS[kind].name);
+    expect(await problemsOf(page, kind)).toEqual([]);
+  }
+  expect(await cutOff(page, GREAT_WORK_KINDS)).toEqual([]);
 });
 
 test('the tools leave the centre free and share the bottom edge with menus inside the safe areas', async ({ page }) => {
@@ -715,15 +759,17 @@ test('every card of Build and Plant can be brought into sight, its price whole a
   await expect(page.locator('#tabs [data-group]')).toHaveCount(BUILD_GROUPS.length);
   for (const g of BUILD_GROUPS) {
     await page.locator(`#tabs [data-group="${g.id}"]`).tap();
-    await expect(page.locator('#cards .card')).toHaveCount(g.kinds.length);
+    // The Great Works of the last age wait for their place: the first cards of Pretty.
+    const kinds: readonly BuildingKind[] = g.id === 'pretty' ? ['tower_of_light', 'sky_lift', ...g.kinds] : g.kinds;
+    await expect(page.locator('#cards .card')).toHaveCount(kinds.length);
     const seen = new Set<string>();
-    for (let i = 0; i < 20 && seen.size < g.kinds.length; i++) {
+    for (let i = 0; i < 20 && seen.size < kinds.length; i++) {
       const now = await look();
       expect(now.problems, g.id).toEqual([]);
       now.seen.forEach((k) => seen.add(k));
-      if (seen.size < g.kinds.length) await dragRow(page, 320);
+      if (seen.size < kinds.length) await dragRow(page, 320);
     }
-    expect(seen, g.id).toEqual(new Set(g.kinds));
+    expect(seen, g.id).toEqual(new Set(kinds));
   }
   // What the village has all it may of says so, readable to the end of the row.
   await page.evaluate(() => {
