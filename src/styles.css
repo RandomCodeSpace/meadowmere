@@ -176,6 +176,75 @@ html.installed body {
   filter: drop-shadow(0 4px 3px #294d334d);
 }
 
+/* ---- Village map (src/ui/map.ts) ---------------------------------------- */
+
+/* A card in the bottom left corner, beside the tools. The map is a diamond:
+   its corners are free for the buttons that go to places. */
+#map {
+  --map-w: min(520px, 100cqw - var(--safe-left) - var(--safe-right) - 32px, (100cqh - var(--safe-top) - var(--safe-bottom) - 210px) * 1.732);
+  position: absolute;
+  z-index: 8;
+  left: calc(var(--safe-left) + 10px);
+  bottom: calc(var(--safe-bottom) + 10px);
+  padding: 6px;
+  border-radius: 22px;
+  background: var(--timber);
+  box-shadow: var(--frame), 0 10px 22px #0f180e55;
+  pointer-events: auto;
+  animation: toast-in 0.18s ease-out;
+}
+#map[hidden], #map button[hidden] { display: none; }
+#map .view {
+  position: relative;
+  width: var(--map-w);
+  aspect-ratio: 1.732;
+  overflow: hidden;
+  border-radius: 16px;
+  background: radial-gradient(ellipse, #41805f, #235a4a);
+}
+#map canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+#map .frame {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border: 2px solid #fff;
+  border-radius: 5px;
+  box-shadow: 0 0 0 1px #3a1e0f, inset 0 0 0 1px #3a1e0f55;
+  pointer-events: none;
+}
+#map .chips { position: absolute; display: flex; flex-wrap: wrap; width: 92px; gap: 4px; pointer-events: none; }
+#map .chips.tl { top: 8px; left: 8px; }
+#map .chips.bl { bottom: 8px; left: 8px; flex-wrap: wrap-reverse; }
+#map .chips.br { bottom: 8px; right: 8px; flex-flow: row-reverse wrap-reverse; }
+#map .chips button {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  font-size: 23px;
+  border-radius: 50%;
+  background: var(--paper);
+  background-clip: content-box;
+  padding: 2px;
+  filter: drop-shadow(0 0 1px #6b3a17) drop-shadow(0 2px 1px #29160488);
+  pointer-events: auto;
+}
+#map .chips button:active { transform: scale(.94); }
+#map .chips .art { clip-path: inset(0 5%); }
+#map .chips b {
+  position: absolute;
+  right: -2px;
+  top: -2px;
+  min-width: 17px;
+  padding: 0 4px;
+  border-radius: 9px;
+  color: #fff;
+  background: #c9401f;
+  font-size: 11px;
+  line-height: 16px;
+}
+#map .chips b:empty { display: none; }
+#map .close { top: 6px; right: 6px; }
+
 #btn-orders:active,
 #btn-town:active {
   transform: scale(.94);
@@ -2227,6 +2296,12 @@ a.link {
   }
   #btn-town { left: calc(var(--safe-left) + 65px); right: auto; }
   #ui.menu-open :is(#btn-town, #btn-orders) { display: none; }
+  /* As large as leaves the tools beside it and the goal above it free. */
+  #map {
+    --map-w: min(400px, 100cqw - var(--safe-left) - var(--safe-right) - 246px, (100cqh - var(--safe-top) - var(--safe-bottom) - 76px) * 1.732);
+    bottom: calc(var(--safe-bottom) + 8px);
+  }
+  #ui.newbie #map { --map-w: min(400px, 100cqw - var(--safe-left) - var(--safe-right) - 246px, (100cqh - var(--safe-top) - var(--safe-bottom) - 118px) * 1.732); }
   #bottom {
     flex-direction: row;
     align-items: flex-end;

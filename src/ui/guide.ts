@@ -723,6 +723,14 @@ export class Guide {
     return this.visible ? this.step : null;
   }
 
+  /** True while the player follows the guide: in the first goals, or having asked by tapping the goal. */
+  private leading = false;
+
+  /** Where the building to place next belongs, while no spot for it shows on the screen; else null. */
+  get lost(): { x: number; y: number } | null {
+    return this.leading && !this.pressing && !this.spot && this.step?.kind === 'place' ? this.step.near : null;
+  }
+
   /**
    * Works out the step and where it is. Call a few times a second, not every
    * frame. While a sheet is open (`ctx.sheet`) only a step inside it shows.
@@ -731,6 +739,7 @@ export class Guide {
     const tutorial = state.quest < TUTORIAL_GOALS;
     const waited = performance.now() - this.lastPress > IDLE_MS;
     const active = !this.pressing && (tutorial || waited || this.asked);
+    this.leading = tutorial || this.asked;
     let step: GuideStep | null = null;
     if (active && state.quest < QUESTS.length) {
       const toolKey = ctx.tool.type === 'build' ? `b:${ctx.tool.kind}` : ctx.tool.type === 'seed' ? `s:${ctx.tool.crop}` : ctx.tool.type;

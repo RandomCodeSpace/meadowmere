@@ -63,3 +63,25 @@ export function fitView(
   view.x = Math.min(mapW + up, Math.max(0, view.x));
   view.z = Math.min(mapH + up, Math.max(0, view.z));
 }
+
+/**
+ * How far over the ground (tiles, along x and z) a point `dx`, `dy` pixels from
+ * the middle of the screen lies from the ground at the middle. `short` is the
+ * screen's shorter side in pixels.
+ */
+export function groundOffset(dx: number, dy: number, span: number, short: number): { x: number; z: number } {
+  const across = ((dx * span) / short) / Math.SQRT2;
+  const down = ((dy * span * SQRT3) / short) / Math.SQRT2;
+  return { x: across + down, z: down - across };
+}
+
+/**
+ * How hard a finger at `at` near either end of `from`..`to` pushes the map
+ * along: 0 in the middle, up to -1 at the start and 1 at the end, rising over
+ * the last `zone` pixels.
+ */
+export function edgePush(at: number, from: number, to: number, zone: number): number {
+  if (at < from + zone) return -Math.min(1, (from + zone - at) / zone);
+  if (at > to - zone) return Math.min(1, (at - to + zone) / zone);
+  return 0;
+}

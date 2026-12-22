@@ -25,6 +25,7 @@ import {
 import { buyError, canFill, caravanHere, merchantHere, merchantOffer } from '../sim/trade';
 import { stage } from './stage';
 import { fitSheet, prepareSheet } from './pages';
+import { keepMapTapsOff, onSwipe } from './swipe';
 import { withIcons } from '../icons';
 import { dayPhase, forecast, seasonAt, seasonDay, spellAt, spellSeason, spellWind, sunUp, timeOfDay, weatherAt } from '../sim/weather';
 import {
@@ -104,7 +105,10 @@ export interface HudHandlers {
   reset(): void;
   /** The goal banner was tapped: help with the current goal. */
   goal(): void;
-  centreOnTown(): void;
+  /** Opens or closes the village map. */
+  map(): void;
+  /** Goes to a building, wherever it is, and opens its panel. */
+  show(building: Building): void;
   /** Sells up to `count` units of a good from the storehouse at base price. */
   sell(good: GoodKind, count: number): void;
   /** Fills or throws away the order with this id, and only that one. */
@@ -282,6 +286,23 @@ export function upgradeGains(from: BuildingDef, to: BuildingDef): string {
     if (batch.length) gains.push(`${batch.join(' ')} a batch`);
   }
   return gains.length ? `Improved: ${gains.join(', ')}.` : '';
+}
+
+/** Buildings ready to improve, gathered by kind: each kind has the same upgrade at the same price. */
+export function groupUpgrades(ready: readonly Building[]): Building[][] {
+  const groups = new Map<BuildingKind, Building[]>();
+  for (const b of ready) {
+    const same = groups.get(b.kind);
+    if (same) same.push(b);
+    else groups.set(b.kind, [b]);
+  }
+  return [...groups.values()];
+}
+
+/** Of the buildings of `kind` ready to improve, the one after `shown` (the id shown last), going round. */
+export function nextUpgrade(ready: readonly Building[], kind: BuildingKind, shown?: number): Building | undefined {
+  const same = ready.filter((b) => b.kind === kind);
+  return same[(same.findIndex((b) => b.id === shown) + 1) % (same.length || 1)];
 }
 
 type MaterialKind = typeof MATERIALS[number];
@@ -547,6 +568,8 @@ export class Hud {
   private upgrades = $('#btn-upgrades');
   private upgradeKey = '';
   private readyUpgrades: Building[] = [];
+  /** Of several buildings with the same upgrade, the one shown last: the next tap shows the next one. */
+  private shownUpgrade: Partial<Record<BuildingKind, number>> = {};
   private xpFill = $('#xp-fill');
   private ui = $('#ui');
   private quest = $('#quest');
@@ -575,6 +598,9 @@ export class Hud {
   private palettePage = 0;
   private palettePerPage = 0;
   private palettePageScope = '';
+  /** The page each tab was left on, and whether the menu now opening goes back to it. */
+  private pageOf: Record<string, number> = {};
+  private returning = false;
   private paletteSelectedKey = '';
   private palettePagerKey = '';
   private cardsWrapWidth = 0;
@@ -630,6 +656,7 @@ export class Hud {
   private buttonPointer: number | null = null;
 
   constructor(private handlers: HudHandlers, private settings: Settings, private baseUrl: string) {
+    keepMapTapsOff(this.ui);
     // Replacing a button between press and release cancels the browser's click.
     this.ui.addEventListener('pointerdown', (e) => {
       if ((e.target as Element).closest('button')) this.buttonPointer = e.pointerId;
@@ -647,7 +674,7 @@ export class Hud {
       handlers.click();
       const type = button.dataset.tool as Tool['type'];
       if (this.tool.type === type) handlers.setTool({ type: 'none' });
-      else if (type === 'build') handlers.setTool({ type: 'build', kind: this.kindFor(this.category) });
+      else if (type === 'build') this.reopen(this.category);
       else if (type === 'seed') handlers.setTool({ type: 'seed', crop: this.lastCrop });
     });
 
@@ -663,7 +690,7 @@ export class Hud {
     });
     $('#btn-town').addEventListener('click', () => {
       handlers.click();
-      handlers.centreOnTown();
+      handlers.map();
     });
     this.upgrades.addEventListener('click', () => {
       if (!this.state) return;
@@ -679,7 +706,7 @@ export class Hud {
       // A tab with nothing to build yet still opens, to show what is coming, and says what opens it.
       const lock = this.state ? tabLock(this.state, buildTab(this.category).kinds) : null;
       if (lock && this.state) this.toast(tabLockText(this.state, this.category, lock), 'info');
-      handlers.setTool({ type: 'build', kind: this.kindFor(this.category) });
+      this.reopen(this.category);
     });
 
     // On phones, tap the info button to read the description over the cards.
@@ -703,6 +730,11 @@ export class Hud {
       if (!dot) return;
       handlers.click();
       this.setPalettePage(Number(dot.dataset.pageIndex));
+    });
+    onSwipe(this.cardsWrap, (by) => this.setPalettePage(this.palettePage + by), () => this.cards);
+    onSwipe(this.sheetCard, (by) => {
+      const button = this.sheetCard.querySelector<HTMLButtonElement>(`.page-turn:not([hidden]) [data-turn="${by}"]`);
+      button?.click();
     });
     // The goal guide dispatches this when its target card is on another page.
     this.cards.addEventListener('reveal-card', (e) => {
@@ -856,6 +888,14 @@ export class Hud {
     if (remembered && this.state && !atBuildLimit(this.state, remembered)) return remembered;
     const kinds = category === 'water' ? kindsIn('water') : buildTab(category).kinds;
     return (this.state && kinds.find((kind) => kindOpen(this.state!, kind) && !atBuildLimit(this.state!, kind))) || remembered || kinds[0]!;
+  }
+
+  /** Opens Build on a tab as it was left: the same card picked and the same page showing. */
+  private reopen(category: Category): void {
+    const kind = this.kindFor(category);
+    this.returning = kind === this.lastKind[category];
+    this.handlers.setTool({ type: 'build', kind });
+    this.returning = false;
   }
 
   // ---- Per-frame-ish refresh ------------------------------------------------
@@ -1075,7 +1115,9 @@ export class Hud {
       this.palettePageScope = scope;
       this.paletteSelectedKey = selectedKey;
       this.palettePagerKey = '';
-      if (hasCards) this.layoutCardsPage(followSelection);
+      const left = this.returning ? this.pageOf[scope] : undefined;
+      if (left !== undefined) this.palettePage = left;
+      if (hasCards) this.layoutCardsPage(followSelection && left === undefined);
       else this.cardsWrap.classList.remove('paged');
       this.lastPaletteCoins = -1;
       this.lastPaletteWood = -1;
@@ -1193,6 +1235,7 @@ export class Hud {
   }
 
   private applyPalettePage(pageCount: number): void {
+    this.pageOf[this.palettePageScope] = this.palettePage;
     const paged = pageCount > 1;
     const start = this.palettePage * this.palettePerPage;
     const end = start + this.palettePerPage;
@@ -1728,6 +1771,8 @@ export class Hud {
     this.lastKind = {};
     this.lastCrop = 'wheat';
     this.palettePage = 0;
+    this.pageOf = {};
+    this.shownUpgrade = {};
     this.palettePageScope = '';
     this.paletteSelectedKey = '';
     this.palettePagerKey = '';
@@ -1829,7 +1874,7 @@ export class Hud {
         `<button data-guide-crop="${crop}" aria-pressed="${crop === this.guideCrop}">${CROPS[crop].emoji} ${CROPS[crop].name}</button>`).join('') + '</div>'
         + `<div class="crop-notes"><b>${c.name}</b> · 🪙 ${c.cost} · ⏱️ ${formatTime(c.growTime)} · +${c.goods} ${c.emoji} (🪙 ${c.price} each) · +${c.food} 🍞<br>${cropSeasonLine(this.guideCrop, seasonAt(this.state))}</div>`
         + '<div class="icon-key"><span><i class="toy"></i> Build</span><span><i class="toy seed"></i> Plant</span><span><i class="toy water"></i> Water</span><span><i class="toy bag"></i> Goods</span>'
-        + '<span>📋 <i class="toy bird"></i> Orders</span><span>⚙️ Automation</span><span>🏛️ <i class="toy town"></i> Town Hall</span><span>📦 Storehouse</span>'
+        + '<span>📋 <i class="toy bird"></i> Orders</span><span>⚙️ Automation</span><span>🗺️ <i class="toy town"></i> Map</span><span>📦 Storehouse</span>'
         + '<span>🐟 Fish book</span><span>🧳 Merchant</span><span>✋ Stop replanting</span><span>🔒 Unlock level</span>'
         + `<span>📈 In season</span><span>📉 Slow now</span><span>${binIcon} Throw away</span><span>✅ Fill order</span></div>`;
     }
@@ -2086,17 +2131,20 @@ export class Hud {
     let html = '<button class="close" data-act="close" aria-label="Close">✕</button>';
     if (ready.length) {
       html += `<h2>Ready to upgrade · ${ready.length}</h2>`;
-      for (let i = 0; i < ready.length; i += 4) {
+      // One card for each kind of building, with how many there are; a tap goes to one of them on the map.
+      const cards = groupUpgrades(ready);
+      for (let i = 0; i < cards.length; i += 4) {
         html += '<div class="upgrade-row">';
-        for (const b of ready.slice(i, i + 4)) {
+        for (const same of cards.slice(i, i + 4)) {
+          const b = same[0]!;
           const def = BUILDINGS[b.kind];
           const next = BUILDINGS[def.upgradeTo!];
           const costs = materialCost(next);
           const price = upgradePrice(b.kind);
           const costLabel = `${price} coins` + costs.map(m => `, ${m.count} ${GOOD_INFO[m.good].name}`).join('');
-          const label = `${def.name} → ${next.name} · Tile ${b.x}, ${b.y}`;
+          const label = `${def.name} → ${next.name}${same.length > 1 ? ` · ${same.length} of them` : ''}`;
           html += `<button class="btn plain" data-act="view-upgrade" data-id="${b.id}" title="${label}" aria-label="${label} · ${costLabel}">`
-            + `${this.buildingPicture(BASE_KIND[b.kind])}<span>${next.name}</span><small>🗺️ ${b.x}, ${b.y}</small>`
+            + `${this.buildingPicture(BASE_KIND[b.kind])}<span>${next.name}</span><small>🗺️${same.length > 1 ? ` ×${same.length}` : ''}</small>`
             + `<small class="price">🪙 ${price} ${goodsLine(costs)}</small></button>`;
         }
         html += '</div>';
@@ -2402,8 +2450,10 @@ export class Hud {
         const b = this.state?.byId.get(Number(target.dataset.id));
         // If supplies changed during the press, the details show what is missing.
         if (b) {
+          const next = nextUpgrade(this.readyUpgrades, b.kind, this.shownUpgrade[b.kind]) ?? b;
+          this.shownUpgrade[b.kind] = next.id;
           this.closeSheet();
-          this.handlers.select(b);
+          this.handlers.show(next);
         }
         return;
       }
@@ -2414,7 +2464,7 @@ export class Hud {
         // The hall itself: what it gives, and its next improvement.
         const hall = this.state ? townHall(this.state) : undefined;
         this.closeSheet();
-        if (hall) this.handlers.select(hall);
+        if (hall) this.handlers.show(hall);
         return;
       }
     }

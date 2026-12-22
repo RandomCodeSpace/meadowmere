@@ -139,7 +139,10 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   shadow map always draws whole-map copies on their own layer. `visible.ts` finds the triangles of
   trees and rocks the fixed camera can never see (left out on screen, kept for shadows) and makes
   their coarser far models.
-- `src/input/` — touch and mouse gestures.
+  `pick.ts` finds what a finger touches: the nearest model as drawn along the line of sight
+  (`GameRenderer.pickBuilding`), floating markers first. With no tool in hand taps go through it, never
+  straight to the ground tile, which lies behind a roof; tools still work on the ground.
+- `src/input/` — touch and mouse gestures. A tap acts at once; a second one within `DOUBLE_TAP_MS` zooms.
 - `src/ui/` — the DOM interface drawn over the canvas. The game is always landscape: canvas and
   interface sit on one `#stage`, which `styles.css` turns a quarter clockwise on an upright screen
   (iOS home-screen apps cannot lock orientation). Layout inside reads the stage (`@container stage`,
@@ -152,6 +155,10 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   the goal (between the goal and a low menu it shrinks the hand to fit). On the low sheet, what the
   chosen building does is cut at a whole line with an ellipsis when it does not fit beside the
   cards, and a tap shows it in full over the menu.
+  The village map (`map.ts`, opened by `#btn-town`) is painted from the state only while open and when
+  something on it changed; its frame is an element moved with the camera. What it lists comes from
+  `src/sim/places.ts` (`places`), the goal's place from `goalplace.ts`. `swipe.ts` turns pages by swipe,
+  and stops the click WebKit sends to a button near a tap on the map.
 - `src/main.ts` — wires the above together: game loop, saving, tools.
 - `art/` — Blender Python that generates every model. `art/common.py` holds the conventions
   (1 unit = 1 tile, front faces -Y, flat colours only). Outputs land in `art/models` (GLB) and
@@ -162,7 +169,7 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   cannot fall behind the GLBs, and a machine without Blender builds the game from what is in `art/`.
 - `public/probe.html` — standalone page that measures the real frame rate on a phone.
 - `tests/sim.test.ts` — the rules. `tests/regions.test.ts` — the outer regions, caravans, the camera limits. `tests/water.test.ts` — fish, the fish book, water buildings, leisure on the water. `tests/perks.test.ts` — perks, automation, storage caps, catch-up, saves. `tests/boundaries.test.ts` — fence and wall pieces. `tests/pack.test.ts` — the model pack and thumbnails against
-  their sources in `art/`. `tests/e2e/` — the browser play tests.
+  their sources in `art/`. `tests/places.test.ts` — the map's geometry, the places it lists, picking by line of sight. `tests/e2e/` — the browser play tests.
 
 ## Rules for every agent, on every machine
 
