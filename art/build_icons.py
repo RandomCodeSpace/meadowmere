@@ -595,6 +595,16 @@ def mist():
     return puff((0, .16), .9, "#EEF3F5", "#D3DEE4")+[box(w, .1, .085, (x, -.1, z), col, b=.04) for w, x, z, col in ((.7, .08, -.14, "#BFCDD6"), (.8, -.05, -.29, "#D3DEE4"), (.5, .1, -.44, "#BFCDD6"))]
 
 
+@icon("windy", yaw=0, pitch=0)
+def windy():
+    """Three curls of wind and a leaf."""
+    def curl(z, x0, x1, r, col, y=0):
+        line = [(x0, y, z), ((x0+x1)/2, y, z+.03), (x1, y, z)]
+        hook = [(x1+r*math.sin(a), y, z+r-r*math.cos(a)) for a in [i*tau*.72/7 for i in range(1, 8)]]
+        return tube(line+hook, .052, col)
+    return [curl(.08, -.56, .2, .17, "#A6DDF5"), curl(-.14, -.42, .34, .13, "#7CC4E4"), curl(-.38, -.56, .02, .11, "#A6DDF5", .05), leaf((.02, -.42), .34, .2, 24, "#E8953A", .05, -.06)]
+
+
 @icon("lightning", yaw=16, pitch=4)
 def lightning():
     return [slab([(.1, .54), (-.3, -.06), (-.04, -.06), (-.14, -.54), (.3, .1), (.04, .1), (.26, .54)], .15, GOLD, 0, .025)]
