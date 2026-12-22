@@ -151,40 +151,49 @@ def sun_catcher():
 
 
 def whale():
-    """The Driftwood Whale: washed-up planks with gaps between them, and lamps inside."""
+    """The Driftwood Whale: long and low, washed-up planks with narrow gaps between them, and lamps inside."""
     cyl(1.0, .06, (0, 0, .03), "#E8D6A4", 13)
-    for x in (-.45, .4):
-        beam((x, -.5, .13), (x, .45, .13), .14, "#8C7B68")
+    ground = set(b.parts())
+    for x in (-.5, .35):
+        beam((x, -.3, .1), (x, .3, .1), .14, "#8C7B68")
     wood = ("#B9A68E", "#9C8A74", "#CDBDA6", "#A89680")
-    # Rings from the nose to the root of the tail: (along, height of the middle, half width, half height).
-    body = ((-1.12, .62, .1, .12), (-1.0, .66, .36, .36), (-.62, .74, .5, .53), (-.5, .74, .51, .53), (-.28, .74, .52, .52), (-.16, .73, .51, .51),
-            (.06, .72, .48, .47), (.17, .72, .45, .44), (.38, .73, .36, .36), (.48, .74, .32, .32), (.86, .9, .15, .16))
-    n = 12
+    # Rings from the blunt nose to the root of the tail: (along, height of the middle, half width, half height).
+    body = [(-1.36, .6, .2, .2), (-1.22, .62, .36, .4), (-.8, .66, .43, .47)]
+    for x in (-.42, -.12, .18):
+        k = (x+.42)/.6
+        body += [(x, .66-.02*k, .43-.07*k, .46-.1*k), (x+.055, .66-.02*k, .425-.07*k, .455-.1*k)]
+    body += [(.62, .66, .2, .2), (1.0, .8, .09, .1)]
+    n = 10
     ring = lambda k, i: (body[k][0], body[k][2]*math.sin(i*tau/n), body[k][1]+body[k][3]*math.cos(i*tau/n))
     for k in range(len(body)-1):
         for i in range(n):
-            # Between the ribs of the flanks planks are missing: there the light comes out.
-            gap = k in (2, 4, 6, 8) and i in (1, 2, 3, 8, 9, 10)
-            belly = 4 <= i <= 7
-            c.mesh([ring(k, i), ring(k+1, i), ring(k+1, i+1), ring(k, i+1)], [(0, 1, 2, 3)], HONEY if gap and not belly else "#EFE6D2" if belly else wood[(i+k) % 4])
+            gap, belly = k in (3, 5, 7) and i in (1, 2, 7, 8), i in (4, 5)
+            c.mesh([ring(k, i), ring(k+1, i), ring(k+1, i+1), ring(k, i+1)], [(0, 1, 2, 3)], HONEY if gap else "#EFE6D2" if belly else wood[(i+k//2) % 4])
     c.mesh([ring(0, i) for i in range(n)], [tuple(range(n))], wood[0])
     for s in (-1, 1):
-        ball(.07, (-.82, s*.44, .8), "#2F3A44", 1)
-    beam((-.35, -.42, .5), (-.05, -.86, .24), .13, wood[1])
-    cone(.09, .13, .16, (-.55, 0, 1.3), "#8FD0EE", 6)
+        ball(.075, (-.98, s*.41, .66), "#2F3A44", 1)
+        # A long smile, and a flipper that rests on the sand.
+        beam((-1.33, s*.21, .5), (-.86, s*.44, .47), .035, "#6E5F50")
+        sheet([(-.62, s*.4, .5), (-.38, s*.4, .46), (-.1, s*.82, .12), (-.34, s*.78, .14)], wood[1])
+    cone(.07, .1, .12, (-.66, 0, 1.16), "#8FD0EE", 5)
     for a in (-.5, .5):
-        beam((-.55, 0, 1.36), (-.55+a*.42, 0, 1.78), .07, ICE)
-    with b.moving("fluke", (.8, 0, .92), b.FRONT):
-        beam((.78, 0, .9), (1.02, 0, 1.24), .15, wood[2])
+        beam((-.66, 0, 1.2), (-.66+a*.44, 0, 1.6), .07, ICE)
+    with b.moving("fluke", (.95, 0, .8), b.FRONT):
+        beam((.94, 0, .78), (1.16, 0, 1.14), .15, wood[2])
+        # A broad fin, cut in the middle, that leans to the player.
         for s in (-1, 1):
-            c.mesh([(.92, 0, 1.18), (1.02, s*.56, 1.56), (1.24, s*.28, 1.44), (1.12, 0, 1.28), (.98, 0, 1.12)], [(0, 1, 2, 3), (4, 3, 2, 1), (0, 4, 1)] if s < 0 else [(3, 2, 1, 0), (1, 2, 3, 4), (1, 4, 0)], wood[0])
-    for x, y, col in ((-.75, -.55, ROSE_D), (.1, -.8, CREAM), (.72, -.42, "#F2B53C")):
+            lobe = [(1.14, 0, 1.06), (1.0, .3, 1.36), (1.08, .66, 1.68), (1.2, .36, 1.5), (1.24, 0, 1.3)]
+            sheet([(x+s*y*.62-(y*.2), s*y*.78, z) for x, y, z in lobe], wood[0 if s < 0 else 2])
+    for x, y, col in ((-.7, -.62, ROSE_D), (.0, -.86, CREAM), (.55, -.6, "#F2B53C")):
         cone(.1, .02, .09, (x, y, .1), col, 6)
+    # Its middle over the middle of the plot.
     for o in b.parts():
-        o.location.x -= .1
-    (x, y, z), axis = c._parts["fluke"]
-    c._parts["fluke"] = ((x-.1, y, z), axis)
-    face_camera(24)
+        if o not in ground:
+            o.location.x -= .03
+            o.location *= .92
+            o.scale *= .92
+    c._parts["fluke"] = ((.84, 0, .736), b.FRONT)
+    face_camera(42)
 
 
 def firefly_jar():
@@ -278,25 +287,26 @@ def harvest_crown():
         beam((x, y, 0), top+V((-x, -y, 0))*.1, .1, (LOG, LOG_D, LOG)[i])
         cone(.17, .26, .42, (x*.86, y*.86, .21), HAY[2], 5)
     cyl(.16, .14, (0, 0, 2.78), RED, 6)
-    n, R, z = 12, .8, 1.62
+    n, m, R, z, t = 18, 6, .84, 1.7, .25
     with b.moving("crown", (0, 0, 2.6), b.UP):
-        for i in range(n):
-            a = (i+.5)*tau/n
-            d = V((math.cos(a), math.sin(a), 0))
-            box((.2, R*tau/n*1.1, .24), d*R+V((0, 0, z)), HAY[(i*3) % 4], ((-1)**i*10, 0, math.degrees(a)))
-            # Plump ears stand up and lean out, green leaves between them.
-            if i % 3 == 1:
-                sheet([d*(R-.05)+V((0, 0, z+.1)), d*(R+.1)+V((-.12*math.sin(a), .12*math.cos(a), z+.26)), d*(R+.24)+V((0, 0, z+.42)), d*(R+.1)+V((.12*math.sin(a), -.12*math.cos(a), z+.26))], LEAF)
-            else:
-                cone(.07, .15, .2, d*(R+.05)+V((0, 0, z+.2)), HAY[1], 4, (0, 16, math.degrees(a)))
-                cone(.15, .05, .24, d*(R+.11)+V((0, 0, z+.41)), HAY[3], 4, (0, 16, math.degrees(a)))
+        # One thick wreath of ripe straw; its strands wind round it like a rope.
+        ring = [[((R+t*math.cos(j*tau/m+i*.35))*math.cos(i*tau/n), (R+t*math.cos(j*tau/m+i*.35))*math.sin(i*tau/n), z+t*.92*math.sin(j*tau/m+i*.35)) for j in range(m)] for i in range(n+1)]
+        for j in range(m):
+            v = [p for i in range(n+1) for p in (ring[i][j], ring[i][(j+1) % m])]
+            if n*.35 % tau:  # close the last turn on the first ring
+                v[-2:] = [ring[n][j], ring[n][(j+1) % m]]
+            c.mesh(v, [(2*i, 2*i+2, 2*i+3, 2*i+1) for i in range(n)], HAY[(1, 3, 2)[j % 3]])
         for i in range(6):
-            a = i*tau/6
+            a = (i+.5)*tau/6
             d = V((math.cos(a), math.sin(a), 0))
-            ball(.14, d*(R+.12)+V((0, 0, z-.02)), (RED, "#8B3A78")[i % 2], 1)
-            cone(.09, .15, .24, d*R+V((0, 0, z-.27)), HONEY, 4)
-        for x, y in around(3, 1):
-            beam((x*.8, y*.8, z+.1), (0, 0, 2.72), .03, "#B5553C")
+            if i % 2:
+                cyl(t+.03, .13, d*R+V((0, 0, z)), RED, 7, (90, 0, math.degrees(a)))
+            else:
+                for u, col in ((-.13, RED), (.0, "#8B3A78"), (.13, RED)):
+                    ball(.085, d*(R+t*.8)+V((-u*math.sin(a), u*math.cos(a), z+.13-abs(u)*.4)), col, 1)
+            cone(.07, .12, .2, (R*math.cos(i*tau/6), R*math.sin(i*tau/6), z-t-.12), HONEY, 4)
+        for x, y in around(3, 1, math.pi/6+tau/6):
+            beam((x*R, y*R, z+t*.8), (0, 0, 2.72), .03, "#B5553C")
 
 
 def leaf_owl():

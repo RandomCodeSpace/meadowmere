@@ -153,7 +153,7 @@
   "festival_straw_giant__arm": {"pivot": [0, 0, 0], "axis": [0.559193, 0, 0.829038], "offset": [-0.445232, 1.4636, -0.045269]},
   "festival_sun_catcher__rays": {"pivot": [0, 0, 0], "axis": [0.707107, 0, 0.707107], "offset": [0, 1.9029, 0]},
   "festival_tent__flag": {"pivot": [0, 0, 0], "axis": [0, 1, 0], "offset": [0, 2.294, -0.05]},
-  "festival_whale__fluke": {"pivot": [0, 0, 0], "axis": [0.406737, 0, 0.913545], "offset": [0.610705, 0.8906, -0.271903]},
+  "festival_whale__fluke": {"pivot": [0, 0, 0], "axis": [0.669131, 0, 0.743145], "offset": [0.596151, 0.71488, -0.536776]},
   "field_a4__wheel": {"pivot": [0, 0, 0], "axis": [0, 0, 1], "offset": [0.88815, 0.2985, -0.764]},
   "field_a7__drone": {"pivot": [0, 0, 0], "axis": [0, 1, 0], "offset": [0.33425, 0.776, -0.191]},
   "fish_pond_a4__wheel": {"pivot": [0, 0, 0], "axis": [0, 1, 0], "offset": [-0.1146, 0.2794, -0.382]},
