@@ -203,7 +203,8 @@ test('research at the school, a crop that sows and harvests itself, eggs that co
     s.food = s.storage;
   });
   await advance(page, BUILDINGS.coop.produce!.seconds * (1 + AUTO_DELAY) + 2);
-  // Drawn on the next frame.
+  // Over the hall, for there is no barn. Drawn on the next frame.
+  await showAt(page, { x: TOWNHALL_X + 1.5, y: TOWNHALL_Y + 1.5 }, 14, { fx: 0.55, fy: 1.2 });
   await expect.poll(() => page.evaluate(() => {
     const r = (window as GameWindow).meadowmere!.renderer as unknown as { icons: Map<string, { count: number }> };
     return r.icons.get('full')!.count;

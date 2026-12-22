@@ -4,7 +4,7 @@
 import { icon, iconName, type IconName } from '../icons';
 import {
   BUILDINGS, CROPS, CROP_ORDER, ERAS, HAND_SECONDS, IRRIGATION_GROWTH, NEED_INFO, NEED_ORDER, REGION_INFO, WEATHER, isKind,
-  type BuildingDef, type CropKind, type ProduceDef,
+  type BuildingDef, type BuildingKind, type CropKind, type ProduceDef,
 } from '../sim/defs';
 import { regionEra } from '../sim/eras';
 import { automated, handsFamily, handsOn, speedOf } from '../sim/hands';
@@ -17,13 +17,15 @@ import {
   regionAt, upgradeError, waitsForRoom, type Building, type GameState,
 } from '../sim/state';
 import { seasonAt, weatherAt } from '../sim/weather';
+import { withA } from '../sim/words';
 import { cropCard, cropIcon, markShort, pictureOf, priceHtml, priceWords } from './build';
 import { escapeHtml, formatTime, number, rate, setAttr, setText, toggle } from './dom';
 import { awningOf, factsHtml, factsOf, gainsOf, type Fact } from './facts';
 import {
-  flow, given, limit, lookOf, priceOf, sourcesOf, stock, type Resource,
+  flow, given, limit, lookOf, priceOf, ruleName, sourcesOf, stock, stuck, type Resource,
 } from './resources';
 import { button, dyn, note, type Panel, type PanelView, type Parts } from './panel';
+import { firstMaker, roomHelp } from './play';
 import { moodIcon } from './topbar';
 
 export type Subject =
@@ -41,8 +43,8 @@ function progress(picture: IconName, label: string, more = ''): string {
   return `<div class="work" role="group" aria-label="${label}">${icon(picture)}<span><span class="bar"><i data-dyn="growth"></i></span><span class="left">${dyn('left')}${more}</span></span></div>`;
 }
 
-/** A harvest or a batch goes in whole or waits: nothing is lost, and nothing goes in. */
-const NO_ROOM = note('crate', 'No room in store', true);
+/** A harvest or a batch goes in whole or waits. In place of the button that brings it in: the way to what helps (see roomHelp). */
+const MAKE_ROOM = button('go', 'room', 'No room in store. See what helps', `${icon('crate')}<span><b>Make room</b></span>`);
 
 const paceNote = (pace: string): string => {
   if (!pace) return '';
@@ -100,7 +102,7 @@ export function upgradeHtml(state: GameState, b: Building, baseUrl: string, rank
   const price = priceOf(state, improvementCost(state, b.kind));
   const locked = why === 'level' ? `${icon('locked')}${icon('star')}<b>${to.level}</b>`
     : why === 'era' ? `${icon('locked')}<b>${ERAS[to.era ?? 0]!.name}</b>` : why === 'needs' ? `${icon('locked')}${priceHtml(price)}` : '';
-  const says = why === 'level' ? `. Opens at level ${to.level}` : why === 'era' ? `. Opens when you become a ${ERAS[to.era ?? 0]!.name}`
+  const says = why === 'level' ? `. Opens at level ${to.level}` : why === 'era' ? `. Opens when you become ${withA(ERAS[to.era ?? 0]!.name)}`
     : why === 'needs' ? '. The village is not ready yet' : why ? '. Not enough to pay for it' : '';
   const gains = gainsOf(def, to, state.era);
   const name = isKind(b.kind, 'townhall') ? ERAS[state.era + 1]?.name ?? to.name : to.name;
@@ -198,7 +200,26 @@ export class DetailsView implements PanelView {
     const most = limit(state, resource);
     const look = lookOf(state, resource);
     const sources = sourcesOf(state, resource).slice(0, 4);
-    this.write(`resource|${resource}|${look.name}|${most}|${sources.join()}`, 'plant', () => {
+    // Full, and something waits: then what makes room is all there is to say.
+    const what = ruleName(resource);
+    const help = what !== 'coins' && stuck(state, resource) ? roomHelp(state, what) : null;
+    const barn = help?.improve;
+    // Nothing makes it yet: what does, one tap away.
+    const make = help || what === 'coins' ? null : firstMaker(state, what);
+    this.write(`resource|${resource}|${look.name}|${most}|${help ? `${help.text}|${barn && upgradeError(state, barn)}|${state.coins >= defNow(state, 'barn').cost}` : `${sources.join()}|${make}`}`, 'plant', () => {
+      /** Opens Build with it in hand. */
+      const buildButton = (kind: BuildingKind, act: string): string => button('go', act, `Build: ${defNow(state, kind).name}, ${number(defNow(state, kind).cost)} coins`,
+        `${pictureOf(defNow(state, kind).kind, this.era, this.baseUrl)}<span><b>${defNow(state, kind).name}</b><span class="price">${icon('coins')}<b>${number(defNow(state, kind).cost)}</b></span></span>`, ` data-kind="${kind}"`);
+      if (help) {
+        return {
+          who: icon(look.icon), name: look.name, facts: `<span class="fact">${dyn('stock')}</span>`, middle: note('crate', escapeHtml(help.text), true),
+          actions: barn ? upgradeHtml(state, barn, this.baseUrl)
+            : help.build ? buildButton(help.build, 'make-room')
+              : help.wish ? button('go', 'make-room', 'Show the wish', '<span><b>Show me</b></span>')
+                : help.site ? button('go', 'make-room', help.text.slice(help.text.indexOf('.') + 2), '<span><b>Show me</b></span>')
+                  : help.show ? button('go', 'make-room', `Show the ${BUILDINGS[help.show.kind].name}`, '<span><b>Show me</b></span>') : '',
+        };
+      }
       const from = sources.map((kind) => `<span class="mini" role="img" aria-label="${defNow(state, kind).name}">${pictureOf(defNow(state, kind).kind, this.era, this.baseUrl)}</span>`).join('');
       const uses: Fact[] = resource === 'food' ? [{ icon: 'villagers', text: '', label: 'Villagers eat it' }]
         : [{ icon: 'hammer', text: '', label: 'Building' }, { icon: 'upgrade', text: '', label: 'Upgrades' }];
@@ -208,11 +229,16 @@ export class DetailsView implements PanelView {
         facts: `<span class="fact">${dyn('stock')}</span>`,
         middle: `<div class="flow"><span class="from">${from}${look.wild ? icon(look.wild) : ''}</span>${dyn('gain')}<i class="arrow"></i>${icon(look.icon)}<i class="arrow"></i>`
           + `${dyn('use')}<span class="to">${uses.map((u) => `<span role="img" aria-label="${u.label}">${icon(u.icon)}</span>`).join('')}</span></div>`,
+        actions: make ? buildButton(make, 'make') : '',
       };
     });
-    const { gain, use } = flow(state, resource);
     const have = Math.floor(stock(state, resource));
     setText(this.dyn('stock')!, most === null ? number(have) : `${number(have)} / ${number(most)}`);
+    if (help) {
+      if (barn) refreshUpgrade(this.panel, state, barn);
+      return;
+    }
+    const { gain, use } = flow(state, resource);
     setText(this.dyn('gain')!, `+${rate(gain)}/min`);
     setText(this.dyn('use')!, use ? `−${rate(use)}/min` : '');
   }
@@ -316,8 +342,8 @@ export class DetailsView implements PanelView {
       return {
         who: crop ? icon(cropIcon(crop.kind)) : pictureOf(b.kind, this.era, this.baseUrl),
         name: crop ? crop.name : 'Field', tags: this.auto(state, b), facts: factsHtml(facts),
-        middle: (full ? NO_ROOM : '') + (crop && !ripe ? progress(cropIcon(crop.kind), 'Growing', paceNote(pace)) : '') + (row ? `<div class="keep">${row}</div>` : ''),
-        actions: (ripe ? button('go', 'harvest', `Harvest ${crop!.name.toLowerCase()}`, `${icon('sickle')}<span><b>Harvest</b></span>`, full ? ' disabled' : '') : '')
+        middle: (crop && !ripe ? progress(cropIcon(crop.kind), 'Growing', paceNote(pace)) : '') + (row ? `<div class="keep">${row}</div>` : ''),
+        actions: (full ? MAKE_ROOM : ripe ? button('go', 'harvest', `Harvest ${crop!.name.toLowerCase()}`, `${icon('sickle')}<span><b>Harvest</b></span>`) : '')
           + upgradeHtml(state, b, this.baseUrl, ripe ? 'also' : 'go'),
         over: this.all + quietHtml(b),
       };
@@ -341,9 +367,9 @@ export class DetailsView implements PanelView {
       const [first, ...more] = factsOf(def, state.era);
       return {
         who: pictureOf(b.kind, this.era, this.baseUrl), name: def.name, tags: this.auto(state, b), facts: factsHtml([first!, ...this.helped(b), ...more].slice(0, 3)),
-        middle: full ? NO_ROOM : ready ? '' : progress(gives.icon, `${p.name} on the way`, paceNote(pace)),
-        actions: (ready ? button('go', 'collect', `Collect ${amount} ${gives.name}`,
-          `<span><b>Collect</b><span class="price"><span class="cost">${icon(gives.icon)}<b>+${number(amount)}</b></span></span></span>`, full ? ' disabled' : '') : '')
+        middle: ready ? '' : progress(gives.icon, `${p.name} on the way`, paceNote(pace)),
+        actions: (full ? MAKE_ROOM : ready ? button('go', 'collect', `Collect ${amount} ${gives.name}`,
+          `<span><b>Collect</b><span class="price"><span class="cost">${icon(gives.icon)}<b>+${number(amount)}</b></span></span></span>`) : '')
           + upgradeHtml(state, b, this.baseUrl, ready ? 'also' : 'go'),
         over: this.all + quietHtml(b),
       };

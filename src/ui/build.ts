@@ -13,6 +13,7 @@ import { isGreatWork } from '../sim/greatworks';
 import { cropTag } from '../sim/seasons';
 import { atBuildLimit, buildLimit, buildingCount, defNow, upgradeError, xpForLevel, type Building, type GameState } from '../sim/state';
 import { seasonAt } from '../sim/weather';
+import { withA } from '../sim/words';
 import { $, escapeHtml, forget, formatTime, number, setAttr, setHtml, toggle } from './dom';
 import { factsHtml, factsOf, placeOf } from './facts';
 import type { Tool } from './hud';
@@ -73,10 +74,10 @@ function lockWords(state: GameState, group: BuildGroup, lock: TabLock): string {
   if (lock.need === 'level') {
     return `🔒 ${group.name} opens at level ${lock.level}: ${Math.max(0, Math.ceil(xpForLevel(lock.level) - state.xp))} ⭐ to go`;
   }
-  if (lock.need === 'era') return `🔒 ${group.name} opens when you become a ${ERAS[lock.era]!.name}`;
+  if (lock.need === 'era') return `🔒 ${group.name} opens when you become ${withA(ERAS[lock.era]!.name)}`;
   const region = REGION_INFO[lock.region];
   const era = regionEra(lock.region);
-  return `${region.emoji} Buy land in the ${region.name} first${state.era < era ? ', once you are a ' + ERAS[era]!.name : ''}`;
+  return `${region.emoji} Buy land in the ${region.name} first${state.era < era ? ', once you are ' + withA(ERAS[era]!.name) : ''}`;
 }
 
 export class BuildStrip {
@@ -197,7 +198,7 @@ export class BuildStrip {
       return;
     }
     if (state.era < (def.era ?? 0)) {
-      this.handlers.toast(`🔒 ${def.name} opens when you become a ${ERAS[def.era!]!.name}`, 'info');
+      this.handlers.toast(`🔒 ${def.name} opens when you become ${withA(ERAS[def.era!]!.name)}`, 'info');
       return;
     }
     if (atBuildLimit(state, kind)) {
@@ -206,7 +207,7 @@ export class BuildStrip {
       const better = same.find((b) => !upgradeError(state, b)) ?? same[0];
       const more = BUILD_LIMITS[kind]!.findIndex((most) => most > buildingCount(state, kind));
       if (better) this.handlers.select(better);
-      else this.handlers.toast(more > state.era ? `Become a ${ERAS[more]!.name} to build another ${def.name}` : `You have every ${def.name} there can be`, 'info');
+      else this.handlers.toast(more > state.era ? `Become ${withA(ERAS[more]!.name)} to build another ${def.name}` : `You have every ${def.name} there can be`, 'info');
       return;
     }
     // Still picked, so the player can see it, but say plainly why it will not build yet.
@@ -285,7 +286,7 @@ export class BuildStrip {
     const price = priceOf(state, def);
     const byLevel = state.level < def.level;
     const free = !locked && def.gift;
-    const label = free ? `${def.name}, yours to put up` : locked ? `${def.name}, opens ${byLevel ? `at level ${def.level}` : `when you become a ${ERAS[def.era ?? 0]!.name}`}` : `${def.name}, ${priceWords(price)}`;
+    const label = free ? `${def.name}, yours to put up` : locked ? `${def.name}, opens ${byLevel ? `at level ${def.level}` : `when you become ${withA(ERAS[def.era ?? 0]!.name)}`}` : `${def.name}, ${priceWords(price)}`;
     const tag = free ? icon(isGreatWork(kind) ? 'hammer' : 'festival') : locked ? `${icon('locked')}<b>${byLevel ? def.level : ERAS[def.era ?? 0]!.name}</b>`
       : priceHtml(price) + (BUILD_LIMITS[kind] ? `<span class="done">${icon('check')}<b class="quota"></b></span>` : '');
     return `<button class="card${locked ? ' locked' : ''}" data-kind="${kind}" aria-label="${escapeHtml(label)}">${pictureOf(def.kind, state.era, this.baseUrl)}<span class="tag">${tag}</span></button>`;

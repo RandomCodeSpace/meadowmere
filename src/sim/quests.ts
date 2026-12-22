@@ -10,6 +10,7 @@ import { payableWithin } from './resources';
 import { addXp, buildingIndex, filledCanalCount, improvementCost, landPrice, onWildLand, plotRect, plotsBought, plotsOwned, isStar, refreshBonuses, regionAt, type GameState } from './state';
 import { fishKindsCaught } from './water';
 import { dayCount } from './weather';
+import { withA } from './words';
 
 export interface Quest {
   /** Never changes and is never reused: saves remember the current goal by it. */
@@ -133,7 +134,7 @@ function workGoal(kind: GreatWorkKind, reward: number): Quest {
 function eraGoal(id: string, era: number, reward: number): Quest {
   const def = ERAS[era]!;
   return {
-    id, reward, era, text: `Become a ${def.name}: raise the ${BUILDINGS[def.hall].name}`,
+    id, reward, era, text: `Become ${withA(def.name)}: raise the ${BUILDINGS[def.hall].name}`,
     progress: (s) => [Math.min(s.era, era), era],
   };
 }

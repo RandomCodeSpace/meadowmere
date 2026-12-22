@@ -317,6 +317,7 @@ const hudBoxes = (page: Page): Promise<{ w: number; h: number; boxes: Box[] }> =
   document.querySelectorAll('#top .stat').forEach((el) => add(el.id, el));
   add('level', document.getElementById('sky'));
   add('goal', document.getElementById('quest'));
+  if (document.querySelector('#ui.goal-under')) add('goal words', document.querySelector('#quest .what'));
   document.querySelectorAll('.tool').forEach((el) => add(`tool ${(el as HTMLElement).dataset.tool ?? el.id}`, el));
   // A strip runs from edge to edge; what it holds has to keep clear.
   document.querySelectorAll('.strip .tab, .strip .note .line, .strip .close, .strip .btn, #panel .name, #panel .need, #panel .flow').forEach((el) =>
@@ -368,6 +369,8 @@ test('on the smallest phone everything along the top and in the strips keeps apa
       for (let j = i + 1; j < boxes.length; j++) {
         const a = boxes[i]!;
         const b = boxes[j]!;
+        // Its words belong to the goal, wherever they stand.
+        if (a.name === 'goal' && b.name === 'goal words') continue;
         if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1) found.push(`${a.name} lies on ${b.name}`);
       }
     }
@@ -414,18 +417,18 @@ test('on the smallest phone everything along the top and in the strips keeps apa
   await page.locator('#panel .close').tap();
   // A landmark: what it costs, villagers at work on it, and one of a later era with the longest name.
   await page.evaluate(() => {
-    const game = (window as GameWindow).meadowmere! as unknown as { state: GameState; openLandmark(kind: string): void };
+    const game = (window as GameWindow).meadowmere! as unknown as { state: GameState; openSite(kind: string): void };
     Object.assign(game.state, { coins: 98_765, food: 80, wood: 60 });
-    game.openLandmark('hollow_tree');
+    game.openSite('hollow_tree');
   });
   await expect(page.locator('#panel [data-act="restore"]')).toBeEnabled();
   expect(await problems('landmark')).toEqual([]);
   // The gift can be read whole without moving the row, for every landmark.
   const hidden = await page.evaluate(async (kinds) => {
-    const game = (window as GameWindow).meadowmere! as unknown as { openLandmark(kind: string): void };
+    const game = (window as GameWindow).meadowmere! as unknown as { openSite(kind: string): void };
     const cut: string[] = [];
     for (const kind of kinds) {
-      game.openLandmark(kind);
+      game.openSite(kind);
       for (let frame = 0; frame < 3; frame++) await new Promise(requestAnimationFrame);
       const row = document.querySelector<HTMLElement>('#panel .middle')!;
       const gift = row.querySelector<HTMLElement>('.gift')!;
@@ -437,7 +440,7 @@ test('on the smallest phone everything along the top and in the strips keeps apa
   await page.locator('#panel [data-act="restore"]').tap();
   await expect(page.locator('#panel .at-work')).toBeVisible();
   expect(await problems('landmark, at work')).toEqual([]);
-  await page.evaluate(() => ((window as GameWindow).meadowmere! as unknown as { openLandmark(kind: string): void }).openLandmark('ancient_gate'));
+  await page.evaluate(() => ((window as GameWindow).meadowmere! as unknown as { openSite(kind: string): void }).openSite('ancient_gate'));
   expect(await problems('landmark of a later era')).toEqual([]);
   await page.locator('#panel .close').tap();
   for (const [what, open] of [['goals', '#quest'], ['level and weather', '#sky'], ['happiness', '#stat-happy']] as const) {

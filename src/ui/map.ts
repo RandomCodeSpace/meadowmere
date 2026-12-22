@@ -38,7 +38,7 @@ const PINS: { kind: Exclude<MapGoal, keyof typeof REGION_SIGNS>; icon: IconName;
   { kind: 'goal', icon: 'goal', name: 'Goal' },
   { kind: 'ready', icon: 'basket', name: 'Ready to collect' },
   { kind: 'home', icon: 'sad', name: 'Homes missing something' },
-  { kind: 'stuck', icon: 'crate', name: 'Waiting for room in store' },
+  { kind: 'stuck', icon: 'crate', name: 'Your store is full' },
   { kind: 'caravan', icon: 'caravan', name: 'Caravan' },
   { kind: 'merchant', icon: 'merchant', name: 'Merchant' },
   { kind: 'landmark', icon: 'building', name: 'A place that needs goods' },

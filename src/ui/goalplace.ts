@@ -19,6 +19,7 @@ export function stepPlace(state: GameState, step: GuideStep | null): Place | nul
       return { x: r.x + r.w / 2, y: r.y + r.h / 2, count: 1, plot: step.plots[0]! };
     }
     case 'wagon':
+    case 'fish':
     case 'landmark':
       return { x: step.x, y: step.y, count: 1 };
     case 'place':

@@ -8,11 +8,12 @@ import { currentQuest } from '../src/sim/quests';
 import { startResearch } from '../src/sim/research';
 import { canGive, giveRequest } from '../src/sim/requests';
 import { step } from '../src/sim/sim';
+import { bringTo, siteOf, siteOfGoal, takerOf } from '../src/sim/sites';
 import {
-  buyPlot, collectProduce, cropStage, harvestCrop, markCanal, placeBuilding, placementError, plantCrop, produceReady, upgradeBuilding, type GameState,
+  buyPlot, collectProduce, cropStage, harvestCrop, markCanal, placeBuilding, placementError, plantCrop, produceReady, removeBuilding, upgradeBuilding, type GameState,
 } from '../src/sim/state';
 import { swapWithMerchant } from '../src/sim/trade';
-import { activeFish, catchFish, fishingSpot, type Fish } from '../src/sim/water';
+import { catchFish, fishNear } from '../src/sim/water';
 import { handStep, type GuideContext, type GuideStep } from '../src/ui/guide';
 
 /** Seconds between two taps of somebody who reads along. */
@@ -42,7 +43,15 @@ function freePlace(state: GameState, kind: BuildingKind, near: { x: number; y: n
   return best;
 }
 
-function tap(p: Follower, s: GuideStep): void {
+/** A tap on the crate the hand points at, in the strip of the place it led to. Returns how much was brought. */
+export function bringLoad(state: GameState, what: GuideStep & { kind: 'sheet' }): number {
+  const kind = what.what ? takerOf(state, what.what)?.kind : siteOfGoal(state, currentQuest(state)?.quest);
+  if (!kind) return 0;
+  return bringTo(state, kind, what.what ?? siteOf(state, kind).crates.filter((c) => c.now > 0).at(-1)!.what);
+}
+
+/** Does what the guide points at. */
+export function tap(p: Pick<Follower, 'state' | 'ctx'>, s: GuideStep): void {
   const { state, ctx } = p;
   switch (s.kind) {
     case 'tool':
@@ -68,6 +77,8 @@ function tap(p: Follower, s: GuideStep): void {
         ctx.tool = { type: 'none' };
         if (!harvestCrop(state, b.id)) collectProduce(state, b.id);
       } else if (ctx.tool.type === 'seed') plantCrop(state, b.id, ctx.tool.crop);
+      // What grew wild has a label with its button, everything else a strip.
+      else if (b.id < state.wildBelow) ctx.label = b.id;
       else ctx.selected = b;
       break;
     }
@@ -83,23 +94,21 @@ function tap(p: Follower, s: GuideStep): void {
     }
     case 'sheet': {
       if (s.act === 'merchant-swap') swapWithMerchant(state);
+      else if (s.act === 'bring') bringLoad(state, s);
       else for (const { request } of state.requests.slots) if (request && canGive(state, request)) { giveRequest(state, request.id); break; }
       ctx.sheet = null;
       break;
     }
     case 'plot': ctx.plot = s.plots[0]!; break;
     case 'wagon': ctx.sheet = 'merchant'; break;
-    case 'close': Object.assign(ctx, { tool: { type: 'none' }, selected: null, sheet: null, plot: null }); break;
+    case 'landmark': ctx.sheet = 'landmark'; break;
+    case 'fish': catchFish(state, fishNear(state, s.x, s.y, 1)!.place); break;
+    case 'label': removeBuilding(state, ctx.label as number); ctx.label = false; break;
+    case 'close': putAway(ctx); break;
   }
 }
 
-/** Taps a fish that swims near the jetty, which is all a goal about fish says. */
-function tapFish(state: GameState): void {
-  if (!currentQuest(state)?.quest.id.startsWith('fish')) return;
-  const seen: Fish[] = [];
-  const n = activeFish(state, seen);
-  for (const f of seen.slice(0, n)) if (fishingSpot(state, f.x, f.y) && catchFish(state, f.place)) return;
-}
+const putAway = (ctx: GuideContext): void => { Object.assign(ctx, { tool: { type: 'none' }, selected: null, sheet: null, plot: null, label: false }); };
 
 /** Lets a second of play go by, with a tap when it is time for one. Returns what the guide points at. */
 export function follow(p: Follower): GuideStep | null {
@@ -108,10 +117,7 @@ export function follow(p: Follower): GuideStep | null {
   if (state.time >= p.nextTap) {
     p.nextTap = state.time + TAP_SECONDS;
     if (s) tap(p, s);
-    else {
-      Object.assign(ctx, { tool: { type: 'none' }, selected: null, sheet: null, plot: null });
-      tapFish(state);
-    }
+    else putAway(ctx);
   }
   for (let i = 0; i < 10; i++) step(state, 0.1);
   return s;

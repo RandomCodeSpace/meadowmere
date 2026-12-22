@@ -2,10 +2,10 @@
 // where a building that goes only in certain places can stand. Pure rules over
 // the game state: nothing here is saved or changes anything.
 
-import { BUILDINGS, MAP_H, MAP_W, NEED_ORDER, NEED_WEIGHTS, PLOT_COUNT, isKind, type BuildingKind, type NeedKind } from './defs';
+import { BUILDINGS, MAP_H, MAP_W, NEED_ORDER, NEED_WEIGHTS, PLOT_COUNT, isKind, type BuildingKind, type NeedKind, type Stored } from './defs';
 import { automated } from './hands';
 import {
-  centreOf, cropStage, landError, placementError, plotRect, produceReady, townHall, waitsForRoom, type Building, type GameState,
+  buildingIndex, centreOf, cropStage, givesOf, landError, onWildLand, placementError, plotRect, produceReady, townHall, waitsForRoom, type Building, type GameState,
 } from './state';
 import { openSites, siteOf, siteSpot, type SiteKind } from './sites';
 import { caravanHere, caravanStop, cartSpot, merchantHere, WAGON_H, WAGON_W } from './trade';
@@ -48,6 +48,19 @@ export function missingNeed(home: Building): NeedKind | null {
   return worst;
 }
 
+/** Where the village keeps its food, wood and stone: the barn that holds the most, or the town hall before there is one. */
+export function storeKeeper(state: GameState): Building | undefined {
+  let best: Building | undefined;
+  for (const b of state.buildings) {
+    if (!isKind(b.kind, 'barn') || b.construction || onWildLand(state, b)) continue;
+    if (!best || BUILDINGS[b.kind].storage! > BUILDINGS[best.kind].storage!) best = b;
+  }
+  return best ?? townHall(state);
+}
+
+/** True when something the village has made cannot go in, because that part of the store is full. */
+export const isStuck = (state: GameState, what: Stored): boolean => buildingIndex(state).producers.some((b) => givesOf(b) === what && waitsForRoom(state, b));
+
 /** Gathers buildings standing close together into places, the biggest first. */
 function gather(buildings: readonly Building[]): Place[] {
   const out: Place[] = [];
@@ -83,6 +96,7 @@ export function places(state: GameState): Record<PlaceKind, Place[]> {
   const stop = caravanHere(state) ? caravanStop(state) : undefined;
   const cart = merchantHere(state) ? cartSpot(state) : null;
   const hall = townHall(state);
+  const keeper = storeKeeper(state);
   const from = hall ? centreOf(hall) : { x: MAP_W / 2, y: MAP_H / 2 };
   const land: Place[] = [];
   for (let plot = 0; plot < PLOT_COUNT; plot++) {
@@ -98,7 +112,8 @@ export function places(state: GameState): Record<PlaceKind, Place[]> {
   land.sort((a, b) => Math.hypot(a.x - from.x, a.y - from.y) - Math.hypot(b.x - from.x, b.y - from.y));
   return {
     ready: gather(ready),
-    stuck: gather(stuck),
+    // One cause, one place: where the store is.
+    stuck: stuck.length && keeper ? [{ ...centreOf(keeper), count: stuck.length, building: keeper }] : [],
     home: homes.map((h) => h.place),
     caravan: stop ? [{ ...centreOf(stop), count: 1 }] : [],
     merchant: cart ? [{ x: cart.x + WAGON_W / 2, y: cart.y + WAGON_H / 2, count: 1 }] : [],

@@ -4,17 +4,18 @@
 
 import { describe, expect, it } from 'vitest';
 import { groupOf } from '../src/sim/categories';
-import { BUILDINGS, type BuildingKind } from '../src/sim/defs';
+import { BUILDINGS, REQUESTS, type BuildingKind } from '../src/sim/defs';
 import { currentQuest } from '../src/sim/quests';
 import {
-  buyPlot, cropStage, harvestCrop, newGame, placeBuilding, plantCrop, plantError, produceReady, upgradeBuilding, waitsForRoom,
+  buyPlot, cropStage, harvestCrop, newGame, placeBuilding, plantCrop, plantError, produceReady, removeBuilding, upgradeBuilding, waitsForRoom,
   type GameState,
 } from '../src/sim/state';
 import { startResearch } from '../src/sim/research';
-import { giveRequest } from '../src/sim/requests';
+import { giveRequest, requestsOf, wishSpots } from '../src/sim/requests';
 import { swapWithMerchant } from '../src/sim/trade';
-import { collectBatch } from '../src/sim/water';
+import { catchFish, collectBatch, fishNear } from '../src/sim/water';
 import { handStep, siteFor, type GuideContext, type GuideStep } from '../src/ui/guide';
+import { bringLoad } from './follower';
 import { pass } from './helpers';
 
 const MINUTES = 15;
@@ -28,6 +29,7 @@ function obey(state: GameState, ctx: GuideContext, step: GuideStep): void {
     ctx.selected = null;
     ctx.sheet = null;
     ctx.plot = null;
+    ctx.label = false;
   };
   switch (step.kind) {
     case 'tool':
@@ -58,7 +60,9 @@ function obey(state: GameState, ctx: GuideContext, step: GuideStep): void {
       } else if (ctx.tool.type === 'seed' && !plantError(state, b, ctx.tool.crop)) plantCrop(state, b.id, ctx.tool.crop);
       else {
         rest();
-        ctx.selected = b;
+        // What grew wild has a label with its button, everything else a strip.
+        if (b.id < state.wildBelow) ctx.label = b.id;
+        else ctx.selected = b;
       }
       return;
     }
@@ -70,17 +74,28 @@ function obey(state: GameState, ctx: GuideContext, step: GuideStep): void {
       else throw new Error(`the hand points at ${step.act}`);
       return rest();
     case 'sheet':
-      if (step.act === 'fill') expect(giveRequest(state, step.order!)).toBeTruthy();
+      if (step.act === 'bring') expect(bringLoad(state, step)).toBeGreaterThan(0);
+      else if (step.act === 'fill') expect(giveRequest(state, step.order!)).toBeTruthy();
       else swapWithMerchant(state);
       return;
     case 'plot': rest(); ctx.plot = step.plots[0]!; return;
     case 'wagon': rest(); ctx.sheet = 'merchant'; return;
+    case 'landmark': rest(); ctx.sheet = 'landmark'; return;
+    case 'fish': rest(); expect(catchFish(state, fishNear(state, step.x, step.y, 1)!.place)).toBeTruthy(); return;
+    case 'label': expect(removeBuilding(state, ctx.label as number)).toBeTruthy(); return rest();
   }
 }
 
 /** Something waits for a tap: a ripe crop or a full pen with room for it, or an empty field while food is wanted. (Fields may rest while coins are being saved: src/ui/guide.ts.) */
 const waiting = (state: GameState): boolean => state.buildings.some((b) => ((b.kind === 'field' && !b.crop && state.food < state.storage * 0.75) || cropStage(state, b) === 3 || produceReady(state, b))
   && !waitsForRoom(state, b) && b.id >= state.wildBelow);
+
+/** Something the village can pay for now is wished for by a home with room beside it. */
+const wishWaits = (state: GameState): boolean => requestsOf(state).some((w) => {
+  const { ask } = REQUESTS[w.kind];
+  return ask.do === 'place' && ask.kinds.some((k) => state.level >= BUILDINGS[k].level && state.era >= (BUILDINGS[k].era ?? 0) && state.coins >= BUILDINGS[k].cost
+    && !BUILDINGS[k].wood && !BUILDINGS[k].stone && !!wishSpots(state, k, w.id)?.tiles.length);
+});
 
 describe('following the hand', () => {
   for (const pace of PACES) for (const seed of [5, 7, 33, 101, 404, 2024]) {
@@ -104,7 +119,7 @@ describe('following the hand', () => {
         most = state.population;
         const goal = currentQuest(state)?.quest.id ?? '';
         if (!step) {
-          silent = waiting(state) ? silent + 1 : 0;
+          silent = waiting(state) || wishWaits(state) ? silent + 1 : 0;
           longest = Math.max(longest, silent);
           quietest = Math.max(quietest, ++quiet);
           pass(state, 1);

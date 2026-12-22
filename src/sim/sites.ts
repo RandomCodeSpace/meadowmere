@@ -76,3 +76,11 @@ export const openSites = (state: GameState): SiteKind[] => {
   const next = nextLandmark(state);
   return [...(next ? [next] : []), ...openWorks(state)];
 };
+
+/** Where some of what the store has can go now: a place that takes a load of it, else a work that waits for its place and will. */
+export function takerOf(state: GameState, what: Stored): { kind: SiteKind; name: string; place: boolean } | null {
+  const sites = openSites(state).map((kind) => siteOf(state, kind));
+  const takes = sites.find((s) => s.why === null && s.crates.some((c) => c.what === what && c.now > 0));
+  const waits = takes ?? sites.find((s) => s.why === 'place' && s.crates.some((c) => c.what === what));
+  return waits ? { kind: waits.kind, name: waits.name, place: !takes } : null;
+}
