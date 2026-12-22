@@ -26,7 +26,7 @@
 
 // Node runs this file directly in the build tool, so the import names the file in full.
 import {
-  ANIMAL_VARIANTS, BOUNDARY_CORNERS, BUILDINGS, FAR_MODELS, CITIZEN_BODIES, CITIZEN_CHILD_HEAD, CITIZEN_HEADS,
+  ANIMAL_VARIANTS, BOUNDARY_CORNERS, BUILDINGS, FAR_MODELS, FESTIVALS, CITIZEN_BODIES, CITIZEN_CHILD_HEAD, CITIZEN_HEADS,
   CITIZEN_JOB_HEADS, CROP_ORDER, MODEL_VARIANTS, STAND_INS,
   type BuildingKind,
 } from '../sim/defs.ts';
@@ -100,12 +100,13 @@ export const LIT_COLORS: readonly number[] = [
 /**
  * Lit colours that keep their own hue after dark, where LIT_COLORS all glow in
  * the warm light of a window: the lamp at the door of a public building, in the
- * colour of its use (`LAMPS` in art/agekit.py).
+ * colour of its use (`LAMPS` in art/agekit.py), and the lights of the festivals.
  */
 export const OWN_LIGHTS: readonly number[] = [
   // Services, workshops, stores, farm: the rim of the lamp's glass, its pane and its heart (LAMPS in art/agekit.py).
   0x2c8a55, 0x55cf86, 0xc2f5d2, 0x2f55b8, 0x5587f0, 0xc6daff, 0xb8531f, 0xf48a4e, 0xffddbe, 0xad9a10, 0xe8da4c, 0xfffac4,
-  0x1fd868, 0x1e62ff, 0xff6a1f, 0xf2e600, // the same in the models of the last two ages, until they are built anew
+  0x1fd868, 0x1e62ff, 0xff6a1f, 0xf2e600, // the same, flat: the festivals, and the models of the last two ages until they are built anew
+  0x6fd8ff, 0xff6fa8, 0x9a6cff, 0xffd21f, // ice blue, rose, violet, honey (the festivals)
 ];
 
 /** The building a model draws, or null for a model that is no building of its own (a moving part, a crop, a tree). */
@@ -154,14 +155,17 @@ export function allModelKeys(): string[] {
 export function thumbnailKeys(): string[] {
   const keys: string[] = lookKeys(true);
   for (const kind of Object.keys(BUILDINGS) as BuildingKind[]) {
-    if (BUILDINGS[kind].category !== null && !STAND_INS[kind] && !LOOK_FROM[familyBase(kind)]) keys.push(kind);
+    if (pictured(kind) && !LOOK_FROM[familyBase(kind)]) keys.push(kind);
   }
   return keys;
 }
 
+/** A kind with a picture of its own: what the menus sell, and what the festivals give. */
+const pictured = (kind: BuildingKind): boolean => (BUILDINGS[kind].category !== null || Object.hasOwn(FESTIVALS, kind)) && !STAND_INS[kind];
+
 /** The picture file of a building in a village of this era (`thumbs/<key>.png`), or null for one that has none. */
 export function thumbnailOf(kind: BuildingKind, era: number): string | null {
-  return lookModel(kind, era) ?? (BUILDINGS[kind].category !== null && !STAND_INS[kind] ? kind : null);
+  return lookModel(kind, era) ?? (pictured(kind) ? kind : null);
 }
 
 /** Part-local pivot and unit axis, and rest translation in the parent's Y-up frame. */

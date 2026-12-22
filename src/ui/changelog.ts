@@ -17,6 +17,9 @@ export const CHANGELOG: ChangeEntry[] = [
     id: '2026-12-23',
     date: '23 December',
     items: [
+      'Every season has a festival now. Harvests, fish, wishes, improvements and research fill its bar, and then the whole village meets in the square.',
+      'Each of the twelve festivals gives a decoration that nothing else gives. Put it where you like, move it, or put it away for later.',
+      'A bar that is not full when the season ends waits for you until the next year. You cannot miss a festival.',
       'Newcomers tell you their name. Tap a boat or a ship, and it answers.',
       'What’s new waits in a letter beside the map until you open it.',
       'A new village starts quietly: buttons appear when you first need them.',
