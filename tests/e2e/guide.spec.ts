@@ -212,7 +212,7 @@ test('the guide points at the wish that can be granted, and granting it leaves t
   await askGoal(page);
   await expect(page.locator('#panel[data-view="orders"]')).toBeVisible();
   await expect.poll(async () => (await pointer(page))?.text).toBe('Give it');
-  await expect(page.locator('.order .bubble', { hasText: '2/2' })).toBeVisible();
+  await expect(page.locator('.order .bubble .enough', { hasText: '2' })).toBeVisible();
   await expect(page.locator('#panel [data-act="fill"]')).toHaveCount(1);
   const at = (await pointer(page))!;
   await page.touchscreen.tap(at.x, at.y);

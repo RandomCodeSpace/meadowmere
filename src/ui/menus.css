@@ -687,6 +687,8 @@
 .strip .bubble .art { width: calc(30 * var(--u)); height: calc(30 * var(--u)); }
 .strip .bubble.counts .art { width: calc(25 * var(--u)); height: calc(25 * var(--u)); }
 .strip .bubble.low { color: #a8371a; }
+.strip .bubble .enough { display: flex; align-items: center; gap: calc(2 * var(--u)); }
+.strip .bubble .enough .art { width: calc(15 * var(--u)); height: calc(15 * var(--u)); }
 .strip .order > .art { width: calc(34 * var(--u)); height: calc(34 * var(--u)); }
 .strip .want { display: grid; justify-items: center; align-content: center; min-width: 44px; height: calc(50 * var(--u)); color: var(--leaf-dark); font-size: calc(14 * var(--u)); line-height: 1.15; }
 .strip .want.low { border-radius: 6px; background: #fff1e2; box-shadow: inset 0 0 0 2px var(--coral); color: var(--coral); }

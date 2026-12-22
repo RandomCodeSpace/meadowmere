@@ -82,7 +82,7 @@ export class OrdersView extends Stall {
           || (caravan ? '' : note('orders', 'Nobody has a wish just now.'))),
       over: stallTabs(state, this.id),
     }));
-    for (const w of wishes) if (w.want || w.need > 1) setText(panel.dyn(`have-${w.id}`)!, number(Math.min(w.need, w.want ? w.want.have : w.have)));
+    for (const w of wishes) if (!w.give && (w.want || w.need > 1)) setText(panel.dyn(`have-${w.id}`)!, number(w.want ? w.want.have : w.have));
     if (!caravan) return;
     setText(panel.dyn(`have-${caravan.id}`)!, number(caravan.want.have));
     setText(panel.dyn('leaves')!, formatTime(caravan.leavesAt - state.time));
@@ -106,9 +106,14 @@ function wantHtml(id: number, w: TradePart, ready: boolean): string {
     : `<button class="want low" data-act="source" data-want="${w.what}" aria-label="${words(w)}: ${number(w.have)} in store. Where it comes from">${inside}</button>`}</span>`;
 }
 
-/** What a wish is about, as in its bubble over the village, with how much is there of how much; a tap on goods that are short shows where they come from. */
+/**
+ * What a wish is about, as in its bubble over the village. While something is
+ * missing, how much is there of how much, and a tap shows where goods come from;
+ * when it is all there, only how much, with the tick.
+ */
 function bubbleHtml(w: { id: number; emoji: string; text: string; need: number; give: boolean; want: TradePart | null }): string {
-  const count = w.need > 1 || w.want ? `<span>${dyn(`have-${w.id}`)}/${number(w.need)}</span>` : '';
+  const count = w.give ? `<span class="enough">${number(w.need)}${icon('check')}</span>`
+    : w.need > 1 || w.want ? `<span>${dyn(`have-${w.id}`)}/${number(w.need)}</span>` : '';
   const inside = `${icon(iconName(w.emoji))}${count}`;
   if (w.want && !w.give) {
     return `<button class="bubble counts low" data-act="source" data-want="${w.want.what}" aria-label="${words(w.want)}: ${number(w.want.have)} in store. Where it comes from">${inside}</button>`;
