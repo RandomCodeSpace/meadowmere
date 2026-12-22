@@ -24,7 +24,7 @@ export function removalDetails(state: GameState, b: Building) {
   if (b.improvement) {
     return {
       action: 'Stop work', question: 'Stop work on the ' + BUILDINGS[b.improvement.to].name + '?', loss: 'Nothing is lost.',
-      refund: improvementRefund(b),
+      refund: improvementRefund(state, b),
     };
   }
   const def = BUILDINGS[b.construction?.kind ?? b.kind];

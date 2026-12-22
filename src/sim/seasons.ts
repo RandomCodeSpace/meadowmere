@@ -9,7 +9,8 @@ import {
   PRODUCE_BOOSTS, IRRIGATION_GROWTH, RAIN_GROWTH, SEASONS, SNOW_GROWTH, WEATHER,
   type Boost, type BoostKind, type CropKind, type DayPhase, type Season, type WeatherKind,
 } from './defs';
-import { isIrrigated, type Building, type GameState } from './state';
+import { steady } from './research';
+import { buildingIndex, isIrrigated, type Building, type GameState } from './state';
 import { dayPhase, seasonAt, timeOfDay, weatherAt } from './weather';
 
 /** The season, the weather and the part of the day: everything a boost depends on. */
@@ -17,10 +18,16 @@ export interface Moment {
   season: Season;
   weather: WeatherKind;
   phase: DayPhase;
+  /** The village knows how to keep the seasons, or the weather, from slowing anything. */
+  steadySeasons?: boolean;
+  steadyWeather?: boolean;
 }
 
-export function momentAt(state: Pick<GameState, 'seed' | 'time'>): Moment {
-  return { season: seasonAt(state), weather: weatherAt(state), phase: dayPhase(timeOfDay(state)) };
+export function momentAt(state: Pick<GameState, 'seed' | 'time' | 'known'>): Moment {
+  return {
+    season: seasonAt(state), weather: weatherAt(state), phase: dayPhase(timeOfDay(state)),
+    steadySeasons: steady(state, 'seasons'), steadyWeather: steady(state, 'weather'),
+  };
 }
 
 // ---- Crops ------------------------------------------------------------------------
@@ -37,9 +44,9 @@ export function cropSeason(kind: CropKind, season: Season): 'best' | 'slow' | nu
  */
 export function cropRate(kind: CropKind, m: Moment): number {
   const fit = cropSeason(kind, m.season);
-  let rate = fit === 'best' ? IN_SEASON_GROWTH : fit === 'slow' ? OFF_SEASON_GROWTH : 1;
+  let rate = fit === 'best' ? IN_SEASON_GROWTH : fit === 'slow' && !m.steadySeasons ? OFF_SEASON_GROWTH : 1;
   const weather = WEATHER[m.weather];
-  if (weather.snow > 0) rate *= SNOW_GROWTH;
+  if (weather.snow > 0 && !m.steadyWeather) rate *= SNOW_GROWTH;
   return rate + RAIN_GROWTH * weather.rain;
 }
 
@@ -70,6 +77,7 @@ export function cropsIn(season: Season, fit: 'best' | 'slow'): CropKind[] {
 
 /** True when every condition of a boost holds at this moment. */
 export function boostHolds(b: Boost, m: Moment): boolean {
+  if (b.weather && b.rate < 1 && m.steadyWeather) return false;
   return (!b.seasons || b.seasons.includes(m.season))
     && (!b.weather || b.weather.includes(m.weather))
     && (!b.phases || b.phases.includes(m.phase));
@@ -99,7 +107,9 @@ export function boostsNow(boost: BoostKind | undefined, m: Moment): Boost[] {
  */
 export function tendGrowth(state: GameState, m: Moment): void {
   const time = state.time;
-  for (const b of state.buildings) {
+  const producers = buildingIndex(state).producers;
+  for (let i = 0; i < producers.length; i++) {
+    const b = producers[i]!;
     const crop = b.crop;
     if (crop) {
       if (time - crop.plantedAt >= CROPS[crop.kind].growTime) continue;

@@ -3,7 +3,7 @@
 // Nothing here touches the DOM or three.js, and nothing adds saved state.
 
 import {
-  BEAUTY_TARGET, BUILDINGS, CITIZEN_HEADS, CROPS, NEED_INFO, NEED_ORDER, NEED_WEIGHTS,
+  BEAUTY_TARGET, BUILDINGS, CITIZEN_HEADS, CROPS, NEED_INFO, NEED_ORDER, NEED_WEIGHTS, isKind,
   type AnimalKind, type BuildingKind, type CropKind, type NeedKind, type Resource, type Trade,
 } from './defs';
 import { isDecoration } from './categories';
@@ -121,7 +121,7 @@ export function villagerInfo(state: GameState, c: Citizen, trades: ReadonlyMap<n
   const home = c.home ? state.byId.get(c.home) : undefined;
   const ageGroup = villagerAgeGroup(c);
   const trade = home ? trades.get(home.id) : undefined;
-  const hasSchool = state.buildings.some((b) => b.kind === 'school');
+  const hasSchool = state.buildings.some((b) => isKind(b.kind, 'school'));
   const job = ageGroup === 'Child'
     ? (hasSchool ? 'Pupil' : 'Playing')
     : trade && wearsJobHead(c.id)

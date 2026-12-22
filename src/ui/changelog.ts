@@ -17,6 +17,10 @@ export const CHANGELOG: ChangeEntry[] = [
     id: '2026-12-22',
     date: '22 December',
     items: [
+      'Research at the school: 30 skills in five eras, from the digging stick to the radio. Each one helps in one plain way.',
+      'The school can now be improved in every era. The more teachers it has, the quicker it works.',
+      'A village from before already knows the key skills of its eras so far, and its school is a Village School.',
+      'Farmhands, herders and carters are skills now. What your village had, it still has. Tap the gear in a name to switch it off.',
       'The pointing hand always knows a next step: gather, sow, fill an order, or lay out one more field.',
       'With seeds or a building in hand, a tap on a house, a tree or wild land now opens that.',
       'Messages wait their turn, so you can read each one.',

@@ -8,7 +8,7 @@ import {
   type BuildingKind, type HelpDef, type Resource,
 } from './defs';
 import { resourceInfo } from './eras';
-import { speedOf } from './perks';
+import { speedOf } from './hands';
 import { cropGrowthRate, momentAt, produceRate } from './seasons';
 import { taxesPerSecond, weatherGrowthRate } from './sim';
 import { amountOf, givesOf, onWildLand, waitsForRoom, type Cost, type GameState } from './state';
@@ -52,7 +52,7 @@ export function flows(state: GameState): Record<Resource, Flow> {
     if (!gives || onWildLand(state, b) || waitsForRoom(state, b)) continue;
     if (b.crop) {
       const crop = CROPS[b.crop.kind];
-      // A quicker pace (rich soil) multiplies with the rain, as in `stepPerks`.
+      // A quicker pace (a tractor) multiplies with the rain, as in `stepHands`.
       const rate = cropGrowthRate(state, b, undefined, moment) + (speedOf(state, b) - 1) * weatherGrowthRate(WEATHER[moment.weather].rain);
       const rounds = (60 * rate) / crop.growTime;
       out.food.income += amountOf(b) * rounds;

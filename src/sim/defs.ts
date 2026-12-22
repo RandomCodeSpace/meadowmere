@@ -106,7 +106,7 @@ export type BuildingKind =
   | 'tree_oak' | 'tree_pine' | 'tree_birch' | 'tree_apple' | 'bush' | 'hedge' | 'flowerbed'
   | 'bench' | 'lamp' | 'statue' | 'scarecrow' | 'haystack' | 'rock'
   | 'coop' | 'sheep_pen' | 'cow_pen'
-  | 'workshop' | 'bakery' | 'school' | 'bandstand' | 'chapel' | 'clock_tower'
+  | 'workshop' | 'bakery' | 'school' | 'school_2' | 'school_3' | 'school_4' | 'school_5' | 'bandstand' | 'chapel' | 'clock_tower'
   | 'fence' | 'stone_wall' | 'cart' | 'pumpkin_patch_decor' | 'well_bucket'
   | 'townhall_2' | 'townhall_3' | 'townhall_4' | 'townhall_5' | 'market_2' | 'tavern_2'
   | 'barrel_stack' | 'crate_stack' | 'lantern_post' | 'flower_arch'
@@ -532,10 +532,31 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
     category: null, xp: 70, jobs: 9, helps: { what: 'taxes', bonus: 0.15 }, era: 2,
     desc: 'An upper floor and a second oven: homes pay 15% more taxes. Work for 9 villagers.',
   },
+  // The school has a level for each age: each teaches the technologies of its age (see TECHS).
   school: {
-    kind: 'school', name: 'School', emoji: '🏫', w: 3, h: 3, cost: 900, level: 6, wood: 50,
-    category: 'services', xp: 90, jobs: 6, beauty: 6, beautyRadius: 9, era: 1,
-    desc: 'Lessons and a bell. Work for 6 villagers, and homes within 9 tiles are proud of it.',
+    kind: 'school', name: 'School', emoji: '🏫', w: 3, h: 3, cost: 150, level: 2,
+    category: 'services', xp: 20, jobs: 2, beauty: 2, beautyRadius: 6, upgradeTo: 'school_2',
+    desc: 'A teacher and a fire to sit around. Research new skills here. Work for 2 villagers.',
+  },
+  school_2: {
+    kind: 'school_2', name: 'Village School', emoji: '🏫', model: 'school', w: 3, h: 3, cost: 500, level: 4, wood: 20,
+    category: null, xp: 90, jobs: 6, beauty: 6, beautyRadius: 9, era: 1, upgradeTo: 'school_3',
+    desc: 'Lessons and a bell: teaches the skills of a village. Work for 6, and homes within 9 tiles are proud of it.',
+  },
+  school_3: {
+    kind: 'school_3', name: 'Grammar School', emoji: '🏫', model: 'school', w: 3, h: 3, cost: 1700, level: 6, stone: 50,
+    category: null, xp: 110, jobs: 9, beauty: 7, beautyRadius: 10, era: 2, upgradeTo: 'school_4',
+    desc: 'Stone walls and a library: teaches the skills of a town. Work for 9.',
+  },
+  school_4: {
+    kind: 'school_4', name: 'Academy', emoji: '🏫', model: 'school', w: 3, h: 3, cost: 3900, level: 8, stone: 130,
+    category: null, xp: 150, jobs: 12, beauty: 8, beautyRadius: 11, era: 3, upgradeTo: 'school_5',
+    desc: 'Engineers study steam here: teaches the skills of a market town. Work for 12.',
+  },
+  school_5: {
+    kind: 'school_5', name: 'Institute', emoji: '🏫', model: 'school', w: 3, h: 3, cost: 7900, level: 10, stone: 400,
+    category: null, xp: 200, jobs: 15, beauty: 9, beautyRadius: 12, era: 4,
+    desc: 'Laboratories and bright halls: teaches the skills of a city. Work for 15.',
   },
   bandstand: {
     kind: 'bandstand', name: 'Bandstand', emoji: '🎺', w: 2, h: 2, cost: 550, level: 5,
@@ -1238,15 +1259,15 @@ export const ERAS: readonly EraDef[] = [
   },
   {
     name: 'Village', emoji: '🏡', hall: 'townhall_2', population: 80,
-    needs: { population: 20, happiness: 65, homes: 5, fields: 5, buildings: ['well', 'market', 'coop', 'woodcutter_lodge', 'barn'] },
+    needs: { population: 20, happiness: 65, homes: 5, fields: 5, buildings: ['well', 'market', 'coop', 'woodcutter_lodge', 'barn', 'school'] },
     raiseSeconds: 2 * 60, path: 'gravel', regions: ['forest', 'river'],
-    desc: 'The forest and river open. Upgrade your house, barn, market and workshop. Open a stone yard, build a school, keep ducks or raise fish.',
+    desc: 'The forest and river open. Upgrade your house, barn, market and workshop. Open a stone yard, research at the school, keep ducks or raise fish.',
   },
   {
     name: 'Town', emoji: '🏘️', hall: 'townhall_3', population: 150,
     needs: {
       population: 55, happiness: 70, homes: 9, fields: 8,
-      buildings: ['stonecutter_yard', 'windmill', 'sawmill', 'workshop', 'bakery', 'tavern', 'school'],
+      buildings: ['stonecutter_yard', 'windmill', 'sawmill', 'workshop', 'bakery', 'tavern'],
     },
     raiseSeconds: 10 * 60, path: 'cobbles', regions: ['hills'],
     desc: 'Stone houses and cobbled streets. Opens the hills, the clock tower, the Inn, the Bakehouse, the boathouse and the water mill.',
@@ -1279,13 +1300,15 @@ export function improveSeconds(kind: BuildingKind): number {
 }
 
 /** What a building is for in the village, for the list of what is left behind (see `upkeepGroup` in eras.ts). */
-export type Group = 'homes' | 'farm' | 'work' | 'services' | 'storage';
+export type Group = 'research' | 'homes' | 'farm' | 'work' | 'services' | 'storage';
 /** `goal`: the goal of bringing all of them up to date. */
 export const GROUP_INFO: Record<Group, { name: string; emoji: string; goal: string }> = {
+  /** Not buildings: the key technologies (see TECHS). First, because learning them takes the longest. */
+  research: { name: 'Key skills', emoji: '🏫', goal: 'Learn the key skills' },
   homes: { name: 'Homes', emoji: '🏠', goal: 'Improve every home' },
   farm: { name: 'Farm', emoji: '🌾', goal: 'Improve every farm building' },
   work: { name: 'Workplaces', emoji: '🔨', goal: 'Improve every workplace' },
-  services: { name: 'Services', emoji: '🛒', goal: 'Improve every well, market and tavern' },
+  services: { name: 'Services', emoji: '🛒', goal: 'Improve every well, market, tavern and the school' },
   storage: { name: 'Storage', emoji: '📦', goal: 'Improve the barn' },
 };
 export const GROUPS = Object.keys(GROUP_INFO) as Group[];
@@ -1312,7 +1335,7 @@ export const BUILD_LIMITS: Partial<Record<BuildingKind, Allowance>> = {
   bakery: pair, workshop: pair, basket_weaver: single, water_mill: single,
   sawmill: single, woodcutter_lodge: single, stonecutter_yard: single,
   forager_hut: single, quarry: pair, mine: single, fishing_dock: pair,
-  market: [1, 2, 2, 3, 3], tavern: pair, school: pair,
+  market: [1, 2, 2, 3, 3], tavern: pair, school: single,
   // A footbridge can span a wide pond between two opposing jetties.
   clock_tower: single, caravan_stop: single, jetty: [2, 2, 2, 2, 2], boathouse: single,
 };
@@ -1659,87 +1682,179 @@ export const LANTERN_HAPPINESS = 5;
 /** Lantern nights begin from this level. */
 export const LANTERN_LEVEL = 4;
 
-// ---- Perks: buildings that look after themselves (see src/sim/perks.ts) -----------
+// ---- Research at the school (see src/sim/research.ts) -----------------------------
 
 /**
- * The families of buildings that make something, each with its own perks:
- * fields; pens of animals and the ponds' stock; and the workplaces. A perk
- * works on every building of its family, built before or after it opened.
+ * Buildings that make something, by who brings it in without a tap once the
+ * village knows how: the harvest hands, the herders, the carters.
  */
-export type PerkFamily = 'fields' | 'pens' | 'works';
-
-export const PERK_FAMILY_INFO: Record<PerkFamily, { name: string; emoji: string; desc: string }> = {
-  fields: { name: 'Fields', emoji: '🌾', desc: 'Every field.' },
-  pens: { name: 'Pens & ponds', emoji: '🐔', desc: 'Chicken coops, sheep and cow pens, duck houses and fish ponds.' },
-  works: { name: 'Workplaces', emoji: '⛏️', desc: 'Woodcutters, stone yards, berry bushes, foragers, fishing docks, the weaver, the quarry and the mine.' },
-};
+export type HandsFamily = 'fields' | 'pens' | 'works';
 
 /** The family of each kind that makes something, by the kind it was first built as (see BASE_KIND). */
-export const PERK_FAMILY: Partial<Record<BuildingKind, PerkFamily>> = {
+export const HANDS_FAMILY: Partial<Record<BuildingKind, HandsFamily>> = {
   field: 'fields',
   coop: 'pens', sheep_pen: 'pens', cow_pen: 'pens', duck_house: 'pens', fish_pond: 'pens',
   berry_bush: 'works', forager_hut: 'works', fishing_dock: 'works', basket_weaver: 'works',
   quarry: 'works', mine: 'works', woodcutter_lodge: 'works', stonecutter_yard: 'works',
 };
 
-export type PerkKind = 'replant' | 'harvest' | 'herd' | 'haul' | 'soil' | 'fodder' | 'tools';
-
-/** What a perk does, which tells the rules how to apply it (see src/sim/perks.ts). */
-export type PerkEffect =
-  /** A field keeps the crop it was given and is sown again with it whenever it is empty. */
-  | 'replant'
-  /** What is ready is brought into the store without a tap, a little late (AUTO_DELAY). */
-  | 'auto'
-  /** Crops grow, or batches come, this much faster (PERK_SPEED). */
-  | 'speed';
-
-export interface PerkDef {
-  kind: PerkKind;
-  name: string;
-  emoji: string;
-  desc: string;
-  effect: PerkEffect;
-  /** The families of buildings it works on. */
-  families: readonly PerkFamily[];
-  /** Settlement era (index into ERAS) it comes with, for nothing. */
-  era: number;
-}
+export type TechLine = 'farm' | 'build' | 'life';
+export const TECH_LINES: readonly TechLine[] = ['farm', 'build', 'life'];
 
 /**
- * The perks, in the order the overview lists them: each family's automation
- * first, then the City's quicker work. Each comes with its era.
+ * What a technology can change. Each kind has one function in research.ts that
+ * the rules read, so a new technology is only a line of data here. `on` names
+ * what it changes, and `by` how much: a share (0.1 = 10%) unless said.
+ * - `yield`: how much a harvest or batch gives. On a kind (its first level), a
+ *   family of hands, or what helpers call it ('wood', 'stone').
+ * - `speed`: how fast it grows or is made. On the same.
+ * - `help`: how much more a helper helps. On a kind.
+ * - `store`: room in the store. On 'all', or one resource on top.
+ * - `reach`: how many tiles further a service or helper reaches. On a kind.
+ * - `happy`: points of happiness for every home. On 'day' (always) or 'night' (after dark, on top).
+ * - `comfort`: how much more comfort a pretty thing gives. On a kind.
+ * - `price`: how much less an improvement costs. On a resource.
+ * - `time`: how much sooner. On 'build' (building and improving), 'research', or 'trade' (orders, caravans, the merchant).
+ * - `pay`: how much more. On 'orders' (coins), or 'xp' (all experience).
+ * - `refund`: how much more of its price clearing a building gives back. On 'all'.
+ * - `hands`: work done without a tap. On a family, or 'sow' (a field sows itself again). `by` is not read.
+ * - `steady`: never slowed. On 'seasons' (crops) or 'weather' (everything). `by` is not read.
  */
-export const PERKS: Record<PerkKind, PerkDef> = {
-  replant: {
-    kind: 'replant', name: 'Seed drill', emoji: '🌱', effect: 'replant', families: ['fields'], era: 1,
-    desc: 'Give a field a crop to keep: it is sown again with it as soon as it is empty, the seed paid from the purse.',
-  },
-  harvest: {
-    kind: 'harvest', name: 'Harvest hands', emoji: '🧺', effect: 'auto', families: ['fields'], era: 2,
-    desc: 'Ripe crops are brought into the store without a tap, a little after they ripen.',
-  },
-  herd: {
-    kind: 'herd', name: 'Herders', emoji: '🧑‍🌾', effect: 'auto', families: ['pens'], era: 2,
-    desc: 'Eggs, wool, milk and fish are collected from pens and ponds without a tap, a little after they are ready.',
-  },
-  haul: {
-    kind: 'haul', name: 'Carters', emoji: '🛞', effect: 'auto', families: ['works'], era: 3,
-    desc: 'Workplaces send in what they make without a tap, a little after it is ready.',
-  },
-  soil: {
-    kind: 'soil', name: 'Rich soil', emoji: '🪱', effect: 'speed', families: ['fields'], era: 4,
-    desc: 'Crops grow faster.',
-  },
-  fodder: {
-    kind: 'fodder', name: 'Good fodder', emoji: '🌿', effect: 'speed', families: ['pens'], era: 4,
-    desc: 'Pens and ponds have their batches ready sooner.',
-  },
-  tools: {
-    kind: 'tools', name: 'Better tools', emoji: '🛠️', effect: 'speed', families: ['works'], era: 4,
-    desc: 'Workplaces have their batches ready sooner.',
-  },
+export type TechEffectKind =
+  | 'yield' | 'speed' | 'help' | 'store' | 'reach' | 'happy' | 'comfort' | 'price' | 'time' | 'pay' | 'refund' | 'hands' | 'steady';
+
+export interface TechEffect {
+  kind: TechEffectKind;
+  on: readonly string[];
+  by: number;
+}
+
+export type TechKind =
+  | 'digging_stick' | 'baskets' | 'stone_axe' | 'rope' | 'fire_keeping' | 'stories'
+  | 'plough' | 'seed_drill' | 'wheel' | 'two_man_saw' | 'writing' | 'herbs'
+  | 'crop_rotation' | 'herders' | 'water_power' | 'arches' | 'aqueduct' | 'printing'
+  | 'steam_thresher' | 'canning' | 'steam_engine' | 'railway' | 'gas_light' | 'post'
+  | 'tractor' | 'cold_store' | 'electricity' | 'crane' | 'tram' | 'radio'
+  | 'greenhouse' | 'drip_watering' | 'clean_power' | 'recycling' | 'computers' | 'parks'
+  | 'garden_towers' | 'pollinator_drones' | 'robots' | 'star_glass' | 'sky_trams' | 'weather_dome';
+
+export interface TechDef {
+  kind: TechKind;
+  name: string;
+  emoji: string;
+  /** What it does: at most six words, with its one number. */
+  short: string;
+  /** The age it belongs to, from 1. The school must have that level, and the village must have reached that era (age - 1). */
+  age: number;
+  line: TechLine;
+  /** What must be known first: the one before it in its line of the age. */
+  after?: TechKind;
+  /** The town hall asks for it before it is raised to the next era. */
+  key?: boolean;
+  /** Paid when it is started: coins and one resource. */
+  coins: number;
+  cost: { what: Stored; amount: number };
+  /** Play time it takes a school with nobody teaching; never above 30 minutes. */
+  seconds: number;
+  effect: TechEffect;
+}
+
+/** The six technologies of an age share its price range; each row: name, picture, words, coins, resource, amount, minutes, effect. */
+type TechRow = [TechKind, string, string, string, number, Stored, number, number, TechEffect];
+const effect = (kind: TechEffectKind, on: string | readonly string[], by = 1): TechEffect => ({ kind, on: typeof on === 'string' ? [on] : on, by });
+const PLANTS = ['tree_oak', 'tree_pine', 'tree_birch', 'tree_apple', 'bush', 'hedge', 'flowerbed', 'rose_bush', 'garden', 'topiary'];
+
+/** Ages in order; in each the lines in the order of TECH_LINES, two technologies in each. The first of farm and of build is a key. */
+const TECH_ROWS: readonly (readonly TechRow[])[] = [
+  [
+    ['digging_stick', 'Digging stick', '🌱', 'Crops +10%', 50, 'food', 30, 1, effect('yield', 'fields', 0.1)],
+    ['baskets', 'Baskets', '🧺', 'Berries and eggs +15%', 90, 'food', 50, 2, effect('yield', ['berry_bush', 'coop', 'duck_house'], 0.15)],
+    ['stone_axe', 'Stone axe', '🪓', 'Wood +15%', 60, 'wood', 6, 1.5, effect('yield', 'wood', 0.15)],
+    ['rope', 'Rope', '🔨', 'Building 10% sooner', 100, 'wood', 12, 2.5, effect('time', 'build', 0.1)],
+    ['fire_keeping', 'Fire keeping', '🏡', 'Homes +3 happy', 80, 'wood', 10, 2, effect('happy', 'day', 3)],
+    ['stories', 'Stories', '📖', 'Experience +5%', 100, 'food', 60, 3, effect('pay', 'xp', 0.05)],
+  ],
+  [
+    ['plough', 'Plough', '🟫', 'Crops +10%', 180, 'food', 100, 4, effect('yield', 'fields', 0.1)],
+    ['seed_drill', 'Seed drill', '🌱', 'Fields sow themselves', 280, 'wood', 15, 6, effect('hands', 'sow')],
+    ['wheel', 'Wheel', '🛞', 'Stores hold +10%', 250, 'wood', 15, 5, effect('store', 'all', 0.1)],
+    ['two_man_saw', 'Two-man saw', '🪚', 'Wood +15%', 350, 'food', 150, 11, effect('yield', 'wood', 0.15)],
+    ['writing', 'Writing', '📋', 'Orders pay +5%', 300, 'food', 120, 12, effect('pay', 'orders', 0.05)],
+    ['herbs', 'Herbs', '🌿', 'Homes +3 happy', 350, 'food', 160, 14, effect('happy', 'day', 3)],
+  ],
+  [
+    ['crop_rotation', 'Crop rotation', '🌾', 'Crops +10%', 600, 'food', 250, 5, effect('yield', 'fields', 0.1)],
+    ['herders', 'Herders', '🐑', 'Herders collect from pens', 900, 'food', 300, 7, effect('hands', 'pens')],
+    ['water_power', 'Water power', '💧', 'Mills help 25% more', 700, 'stone', 40, 6, effect('help', ['sawmill', 'water_mill'], 0.25)],
+    ['arches', 'Arches', '🧱', 'Upgrades −5% stone', 900, 'stone', 60, 15, effect('price', 'stone', 0.05)],
+    ['aqueduct', 'Aqueduct', '⛲', 'Wells reach +2 tiles', 800, 'stone', 60, 13, effect('reach', 'well', 2)],
+    ['printing', 'Printing', '📖', 'Research 10% quicker', 900, 'wood', 120, 16, effect('time', 'research', 0.1)],
+  ],
+  [
+    ['steam_thresher', 'Steam thresher', '🥄', 'Ripe crops come in themselves', 1500, 'wood', 120, 8, effect('hands', 'fields')],
+    ['canning', 'Canning', '📦', 'Stores hold +10%', 1800, 'food', 700, 18, effect('store', 'all', 0.1)],
+    ['steam_engine', 'Steam engine', '⚙️', 'Workplaces 15% quicker', 1700, 'stone', 70, 9, effect('speed', 'works', 0.15)],
+    ['railway', 'Railway', '🛤️', 'Goods come in by themselves', 2200, 'wood', 250, 20, effect('hands', 'works')],
+    ['gas_light', 'Gas light', '💡', 'Nights +3 happy', 1800, 'stone', 100, 18, effect('happy', 'night', 3)],
+    ['post', 'Post', '✉️', 'Trade comes 20% sooner', 2000, 'wood', 200, 22, effect('time', 'trade', 0.2)],
+  ],
+  [
+    ['tractor', 'Tractor', '🌽', 'Crops 15% quicker', 3500, 'food', 1200, 12, effect('speed', 'fields', 0.15)],
+    ['cold_store', 'Cold store', '❄️', 'Food store +25%', 4000, 'stone', 250, 20, effect('store', 'food', 0.25)],
+    ['electricity', 'Electricity', '⚡', 'Everything made 15% quicker', 3800, 'stone', 300, 13, effect('speed', ['works', 'pens'], 0.15)],
+    ['crane', 'Crane', '🚧', 'Building 20% sooner', 4200, 'stone', 300, 22, effect('time', 'build', 0.2)],
+    ['tram', 'Tram', '🛒', 'Markets, taverns +3 tiles', 4000, 'stone', 300, 22, effect('reach', ['market', 'tavern'], 3)],
+    ['radio', 'Radio', '🎺', 'Homes +4 happy', 4500, 'wood', 600, 25, effect('happy', 'day', 4)],
+  ],
+  [
+    ['greenhouse', 'Greenhouse', '🌷', 'Seasons never slow crops', 7000, 'stone', 500, 14, effect('steady', 'seasons')],
+    ['drip_watering', 'Drip watering', '💧', 'Crops +15%', 8000, 'stone', 500, 22, effect('yield', 'fields', 0.15)],
+    ['clean_power', 'Sun and wind power', '☀️', 'Workplaces 15% quicker', 7500, 'stone', 600, 15, effect('speed', 'works', 0.15)],
+    ['recycling', 'Recycling', '📦', 'Clearing gives everything back', 8000, 'wood', 900, 25, effect('refund', 'all', 0.5)],
+    ['computers', 'Computers', '📱', 'Research 20% quicker', 9000, 'stone', 700, 26, effect('time', 'research', 0.2)],
+    ['parks', 'Parks', '🌳', 'Plants lift homes twice as much', 9000, 'wood', 900, 28, effect('comfort', PLANTS, 1)],
+  ],
+  [
+    ['garden_towers', 'Garden towers', '🌿', 'Crops +25%', 14000, 'stone', 1200, 15, effect('yield', 'fields', 0.25)],
+    ['pollinator_drones', 'Pollinator drones', '🍯', 'Beehives reach every field', 15000, 'food', 2500, 26, effect('reach', 'beehive', Infinity)],
+    ['robots', 'Robots', '🛠️', 'Building 30% sooner', 15000, 'stone', 1300, 16, effect('time', 'build', 0.3)],
+    ['star_glass', 'Star glass', '🌟', 'Upgrades −10% cost', 16000, 'stone', 1500, 28, effect('price', ['coins', 'wood', 'stone'], 0.1)],
+    ['sky_trams', 'Sky trams', '☁️', 'Services reach every home', 17000, 'stone', 1500, 29, effect('reach', ['well', 'market', 'tavern'], Infinity)],
+    ['weather_dome', 'Weather dome', '⛅', 'Weather never slows anything', 18000, 'stone', 1500, 30, effect('steady', 'weather')],
+  ],
+];
+
+/** Every technology of all seven ages, in the order of the tree. The game offers those of the ages that exist (one for each of ERAS). */
+export const TECHS: Record<TechKind, TechDef> = Object.fromEntries(TECH_ROWS.flatMap((rows, a) =>
+  rows.map(([kind, name, emoji, short, coins, what, amount, minutes, does], i): [TechKind, TechDef] => {
+    const line = TECH_LINES[Math.floor(i / 2)]!;
+    const second = i % 2 === 1;
+    return [kind, {
+      kind, name, emoji, short, age: a + 1, line, coins, cost: { what, amount }, seconds: minutes * 60, effect: does,
+      ...(second ? { after: rows[i - 1]![0] } : line === 'life' ? {} : { key: true }),
+    }];
+  }))) as Record<TechKind, TechDef>;
+export const TECH_ORDER = Object.keys(TECHS) as TechKind[];
+
+/** With every post at the school filled, a research takes this much less time: a third at most. */
+export const TEACHERS_QUICKER = 1 / 3;
+/** Experience for finishing a research, for each age it belongs to. */
+export const RESEARCH_XP = 15;
+
+/**
+ * What the perks were, before there was research (see save.ts): each came with
+ * an era, and a village that had one knows this instead. Never remove an entry.
+ */
+export const OLD_PERKS: Readonly<Record<string, { era: number; tech: TechKind }>> = {
+  replant: { era: 1, tech: 'seed_drill' }, harvest: { era: 2, tech: 'steam_thresher' }, herd: { era: 2, tech: 'herders' },
+  haul: { era: 3, tech: 'railway' }, soil: { era: 4, tech: 'tractor' }, fodder: { era: 4, tech: 'electricity' }, tools: { era: 4, tech: 'steam_engine' },
 };
-export const PERK_ORDER: PerkKind[] = ['replant', 'harvest', 'herd', 'haul', 'soil', 'fodder', 'tools'];
+
+/** The goal of a better school comes up once at most this many minutes of what comes in are missing for it. */
+export const GOAL_WAIT_MINUTES = 5;
+
+/** What the one school there was before research cost: what a village's costs less today is given back (see save.ts). */
+export const OLD_SCHOOL = { coins: 900, wood: 50 } as const;
 
 /**
  * Automation takes what is ready only once it has waited this share of its
@@ -1749,5 +1864,3 @@ export const PERK_ORDER: PerkKind[] = ['replant', 'harvest', 'herd', 'haul', 'so
 export const AUTO_DELAY = 0.2;
 /** Share of the experience a harvest or batch gives when automation brings it in. */
 export const AUTO_XP = 0.2;
-/** How much faster a 'speed' perk makes crops grow or batches come (0.15 = 15% faster). */
-export const PERK_SPEED = 0.15;

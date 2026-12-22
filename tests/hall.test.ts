@@ -7,13 +7,14 @@ import { isDecoration } from '../src/sim/categories';
 import { BUILDINGS, ERAS, type BuildingKind, type Group } from '../src/sim/defs';
 import { essentials, upToDate } from '../src/sim/eras';
 import { QUESTS } from '../src/sim/quests';
+import { keyTechs } from '../src/sim/research';
 import { recompute } from '../src/sim/sim';
 import { centreOf, insertBuilding, newGame, onWildLand, townHall, type GameState } from '../src/sim/state';
 import { wishesOf } from '../src/ui/goals';
 import { HallView, type HallHandlers } from '../src/ui/hall';
 import { hallGroups, type HallGroup } from '../src/ui/progress';
 
-/** A village in `era` with these buildings on free ground of its own, in rows away from the hall. */
+/** A village in `era` with these buildings on free ground of its own, in rows away from the hall, that knows all the next hall asks for. */
 function village(era: number, kinds: BuildingKind[]): GameState {
   const state = newGame(7);
   state.owned.fill(1);
@@ -28,6 +29,7 @@ function village(era: number, kinds: BuildingKind[]): GameState {
       y += 4;
     }
   }
+  for (const tech of keyTechs(era)) state.known.add(tech);
   recompute(state);
   state.era = era;
   return state;
@@ -56,10 +58,18 @@ describe('nothing left behind', () => {
 
   it('leaves out what is only pretty, what grew wild, what is laid, and the hall itself', () => {
     const state = village(0, ['bench', 'tree_oak', 'fence', 'fountain', 'road', 'cottage']);
-    const counted = hallGroups(state).reduce((n, g) => n + g.need - stillToBuild(g), 0);
+    const counted = hallGroups(state).filter((g) => g.id !== 'research').reduce((n, g) => n + g.need - stillToBuild(g), 0);
     expect(counted).toBe(1);
     // There is far more on the player's land than that.
     expect(state.buildings.filter((b) => !onWildLand(state, b) && !isDecoration(b.kind)).length).toBeGreaterThan(3);
+  });
+
+  it('counts the key skills the next hall asks for', () => {
+    const state = village(1, ['cottage']);
+    const need = keyTechs(1).length;
+    expect(group(state, 'research')).toMatchObject({ have: need, need, behind: [], missing: [] });
+    state.known.delete('plough');
+    expect(group(state, 'research')).toMatchObject({ have: need - 1, need });
   });
 
   it('lists what is behind from the hall outwards', () => {

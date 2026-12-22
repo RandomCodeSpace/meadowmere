@@ -5,16 +5,17 @@ import {
   CARAVAN_STAY, CARAVAN_VALUE, CARAVAN_XP_SCALE, MERCHANT_DEALS, MERCHANT_FIRST_MAX, MERCHANT_FIRST_MIN, MERCHANT_MAX_GAP,
   MERCHANT_MIN_GAP, MERCHANT_RATE, MERCHANT_STAY, ORDER_DISCARD_SECONDS, ORDER_EXTRA_SLOT_LEVEL,
   ORDER_MAX_SHARE, ORDER_PREMIUM_MAX, ORDER_PREMIUM_MIN, ORDER_REFILL_SECONDS, ORDER_SLOTS, ORDER_VALUE_BASE,
-  ORDER_VALUE_PER_LEVEL, ORDER_VALUE_SPREAD, ORDER_XP_PER_VALUE, STORES, VALUE, isKind, type Stored,
+  ORDER_VALUE_PER_LEVEL, ORDER_VALUE_SPREAD, ORDER_XP_PER_VALUE, STORES, VALUE, type Stored,
 } from './defs';
+import { payMore, timeShare } from './research';
 import {
-  addXp, fits, inBounds, onWildLand, random, tileIndex, townHall,
+  addXp, buildingIndex, fits, inBounds, onWildLand, random, tileIndex, townHall,
   type Building, type GameState, type MerchantDeal, type Order,
 } from './state';
 
 /** True when the village makes this resource: it always grows food; wood and stone need a building of the player's. */
 export function makes(state: GameState, what: Stored): boolean {
-  return what === 'food' || state.buildings.some((b) => BUILDINGS[b.kind].produce?.gives === what && !onWildLand(state, b));
+  return what === 'food' || buildingIndex(state).materialProducers.some((b) => BUILDINGS[b.kind].produce?.gives === what && !onWildLand(state, b));
 }
 
 /** Orders on the board at once for a player of this level. */
@@ -39,7 +40,7 @@ function orderFor(state: GameState, budget: number, share: number, premium: read
     id: state.nextOrderId++,
     want,
     count,
-    coins: Math.round(value * (premium[0] + (premium[1] - premium[0]) * random(state))),
+    coins: Math.round(value * (premium[0] + (premium[1] - premium[0]) * random(state)) * (1 + payMore(state, 'orders'))),
     xp: Math.max(1, Math.round(value * ORDER_XP_PER_VALUE * xpScale)),
   };
 }
@@ -72,7 +73,7 @@ export function anyOrderFillable(state: GameState): boolean {
 
 /** The village's caravan stop, if it has one. */
 export function caravanStop(state: GameState): Building | undefined {
-  return state.buildings.find((b) => isKind(b.kind, 'caravan_stop'));
+  return buildingIndex(state).caravanStop;
 }
 
 export function caravanHere(state: GameState): boolean {
@@ -91,7 +92,7 @@ function caravanLeaves(state: GameState, announce: boolean): void {
   const c = state.caravan;
   c.order = null;
   c.leavesAt = 0;
-  c.nextAt = state.time + CARAVAN_MIN_GAP + (CARAVAN_MAX_GAP - CARAVAN_MIN_GAP) * random(state);
+  c.nextAt = state.time + (CARAVAN_MIN_GAP + (CARAVAN_MAX_GAP - CARAVAN_MIN_GAP) * random(state)) * timeShare(state, 'trade');
   if (announce) state.events.push({ type: 'caravan', arrived: false });
 }
 
@@ -144,7 +145,7 @@ export function fillOrder(state: GameState, id: number): Order | null {
     state.coins += order.coins;
     state.stats.filled++;
     slot.order = null;
-    slot.readyAt = state.time + ORDER_REFILL_SECONDS;
+    slot.readyAt = state.time + ORDER_REFILL_SECONDS * timeShare(state, 'trade');
     addXp(state, order.xp);
     return order;
   }
@@ -170,7 +171,7 @@ export function merchantHere(state: GameState): boolean {
 
 function planNextVisit(state: GameState, from: number, first = false): void {
   const [min, max] = first ? [MERCHANT_FIRST_MIN, MERCHANT_FIRST_MAX] : [MERCHANT_MIN_GAP, MERCHANT_MAX_GAP];
-  state.merchant.nextAt = from + min + (max - min) * random(state);
+  state.merchant.nextAt = from + (min + (max - min) * random(state)) * timeShare(state, 'trade');
 }
 
 /**
