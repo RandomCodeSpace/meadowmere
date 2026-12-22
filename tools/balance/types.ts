@@ -3,7 +3,7 @@ import type { BuildingKind, CropKind, PerkKind } from '../../src/sim/defs';
 export interface SessionConfig {
   /** Length of each active play window in seconds. */
   activeSeconds: number;
-  /** Away durations (seconds) cycled between active windows via fastForward. Empty = continuous active play. */
+  /** Away durations (seconds) the game is closed between active windows. Empty = continuous active play. */
   awaySchedule: number[];
   /** Total simulated wall-clock horizon in seconds. */
   horizonSeconds: number;
@@ -145,11 +145,8 @@ export interface RunSummary {
   wildCleared: number;
   sessions: number;
   totalActions: number;
-  awaySecondsRaw: number;
-  awaySecondsApplied: number;
-  awayCoinsEarned: number;
-  awayGoalCoinsEarned: number;
-  awayGoalsCompleted: number;
+  /** Time the game was closed. The village stood still. */
+  awaySeconds: number;
   totalCollected: number;
   /** Home upgrades (matches state.stats.upgraded). */
   totalUpgraded: number;
@@ -386,6 +383,20 @@ export interface BalanceConfig {
   stallMinutes: number;
 }
 
+export interface LoopholeFinding {
+  id: string;
+  category:
+    | 'build_clear' | 'upgrade_clear' | 'plant_clear' | 'move' | 'canal'
+    | 'merchant' | 'orders' | 'storage' | 'wild_regrowth' | 'save_load'
+    | 'time_away' | 'game_speed' | 'local_clock';
+  kind: 'gain' | 'loss' | 'corruption';
+  severity: 'critical' | 'high' | 'medium' | 'low';
+  stateLabel: string;
+  title: string;
+  steps: string[];
+  amounts: string;
+}
+
 export interface BalanceReport {
   schemaVersion: number;
   generatedAt: string;
@@ -399,6 +410,7 @@ export interface BalanceReport {
   buildingVerdicts: BuildingVerdict[];
   neverWorthBuilding: BuildingVerdict[];
   deadEndProbes: DeadEndProbe[];
+  loopholes?: LoopholeFinding[];
   strategies: StrategyAggregate[];
   cropBenchmarks: CropBenchmarkRow[];
 }

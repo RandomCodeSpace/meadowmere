@@ -1,59 +1,70 @@
 import { describe, expect, it } from 'vitest';
-import { BUILDINGS, MATERIALS, ROCK_STONE, TREE_REGROW_SECONDS, TREE_WOOD } from '../src/sim/defs';
+import { BASE_STORAGE, BUILDINGS, MATERIALS, ROCK_STONE, TREE_REGROW_SECONDS, TREE_WOOD } from '../src/sim/defs';
 import { deserialize, serialize } from '../src/sim/save';
-import { fastForward, stepEconomy } from '../src/sim/sim';
+import { stepEconomy } from '../src/sim/sim';
 import {
-  buildingAt, collectProduce, emptyState, goodsRoom, insertBuilding, markCanal, newGame, onWildLand, placeBuilding, placementError,
-  produceReady, produceWaiting, removeBuilding, tileIndex, TOWNHALL_X, TOWNHALL_Y, upgradeBuilding,
+  buildingAt, collectProduce, emptyState, insertBuilding, markCanal, newGame, onWildLand, placeBuilding, placementError,
+  refreshBonuses, removeBuilding, roomFor, tileIndex, TOWNHALL_X, TOWNHALL_Y,
 } from '../src/sim/state';
+import { improve, pass } from './helpers';
 
 describe('construction supplies', () => {
-  it('keeps wood, stone and planks independent while growing a single set of producers', () => {
+  it('fills wood and stone apart, up to one limit, from a single set of producers that grow', () => {
     const state = emptyState(1);
     state.water.fill(0);
     state.level = 10;
     state.coins = 10000;
     const lodge = insertBuilding(state, 'woodcutter_lodge', 2, 2);
     const yard = insertBuilding(state, 'stonecutter_yard', 4, 2);
-    const mill = insertBuilding(state, 'sawmill', 6, 2);
-    state.goods.wheat = state.goodsCapacity;
-    state.goods.wood = state.goodsCapacity;
-    expect(goodsRoom(state, 'wood')).toBe(0);
-    expect(goodsRoom(state, 'stone')).toBe(state.goodsCapacity);
-    expect(goodsRoom(state, 'planks')).toBe(state.goodsCapacity);
+    state.producers = [lodge, yard];
+    state.food = state.wood = BASE_STORAGE;
+    expect([roomFor(state, 'wood'), roomFor(state, 'stone')]).toEqual([0, BASE_STORAGE]);
 
-    for (const [era, logs, stone, planks] of [[1, 8, 6, 3], [3, 16, 12, 4]] as const) {
-      state.goods.wood = state.goods.stone = state.goods.planks = 40;
-      for (const b of [lodge, yard, mill]) expect(upgradeBuilding(state, b.id)).toBeNull();
-      state.era = era;
-      for (const b of [lodge, yard, mill]) expect(upgradeBuilding(state, b.id)).not.toBeNull();
-      state.time += 90;
-      expect(collectProduce(state, lodge.id)?.goods).toBe(logs);
-      expect(collectProduce(state, yard.id)?.goods).toBe(stone);
-      const before = state.goods.wood;
-      expect(collectProduce(state, mill.id)?.goods).toBe(planks);
-      expect(state.goods.wood).toBe(before - 4);
-      expect(placementError(state, 'sawmill', 10, 2)).toBe('limit');
-      expect(state.goods.wheat).toBe(state.goodsCapacity);
+    for (const era of [0, 1, 3]) {
+      if (era) {
+        for (const b of [lodge, yard]) expect(improve(state, b.id)).toBeNull();
+        state.era = era;
+        state.wood = state.stone = 200;
+        for (const b of [lodge, yard]) expect(improve(state, b.id)).not.toBeNull();
+      }
+      state.wood = state.stone = 0;
+      state.time += 200;
+      const [logs, stone] = [BUILDINGS[lodge.kind].produce!.amount, BUILDINGS[yard.kind].produce!.amount];
+      expect(collectProduce(state, lodge.id)).toMatchObject({ gives: 'wood', amount: logs });
+      expect(collectProduce(state, yard.id)).toMatchObject({ gives: 'stone', amount: stone });
+      expect([state.wood, state.stone, state.food]).toEqual([logs, stone, BASE_STORAGE]);
     }
   });
 
-  it('returns the same wild tree after a save and time away, unless its ground was built on', () => {
+  it('makes nothing from wood at a sawmill: it helps every woodcutter instead', () => {
+    const state = emptyState(1);
+    const lodge = insertBuilding(state, 'woodcutter_lodge', 2, 2);
+    const mill = insertBuilding(state, 'sawmill', 40, 40);
+    state.producers = [lodge];
+    refreshBonuses(state);
+    state.time += 1000;
+    expect(collectProduce(state, mill.id)).toBeNull();
+    const logs = BUILDINGS.woodcutter_lodge.produce!.amount * (1 + BUILDINGS.sawmill.helps!.bonus);
+    expect(collectProduce(state, lodge.id)!.amount).toBe(logs);
+    expect(state.wood).toBe(logs);
+  });
+
+  it('returns the same wild tree after a while, saved or not, unless its ground was built on', () => {
     const state = newGame(1234);
     const [first, second] = state.buildings.filter(b => b.kind.startsWith('tree_') && !onWildLand(state, b));
-    for (const tree of [first!, second!]) expect(removeBuilding(state, tree.id)).toBe(0);
-    expect(state.goods.wood).toBe(TREE_WOOD * 2);
+    for (const tree of [first!, second!]) expect(removeBuilding(state, tree.id)!.coins).toBe(0);
+    expect(state.wood).toBe(TREE_WOOD * 2);
     const road = placeBuilding(state, 'road', second!.x, second!.y)!;
     removeBuilding(state, road.id);
-    fastForward(state, TREE_REGROW_SECONDS / 2);
+    pass(state, TREE_REGROW_SECONDS / 2);
     const loaded = deserialize(serialize(state, 1), true)!;
     expect(loaded.regrowth).toHaveLength(1);
     expect(buildingAt(loaded, first!.x, first!.y)).toBeNull();
-    fastForward(loaded, TREE_REGROW_SECONDS / 2);
+    pass(loaded, TREE_REGROW_SECONDS / 2);
     expect(buildingAt(loaded, first!.x, first!.y)).toMatchObject({ id: first!.id, kind: first!.kind });
     expect(buildingAt(loaded, second!.x, second!.y)).toBeNull();
     removeBuilding(loaded, first!.id);
-    expect(loaded.goods.wood).toBe(TREE_WOOD * 3);
+    expect(loaded.wood).toBe(TREE_WOOD * 3);
   });
 
   it('keeps regrowth out of planned canals', () => {
@@ -73,45 +84,39 @@ describe('construction supplies', () => {
     const rock = insertBuilding(s, 'rock', 2, 2);
     s.wildBelow = s.nextId;
     removeBuilding(s, rock.id);
-    expect(s.goods.stone).toBe(ROCK_STONE);
+    expect(s.stone).toBe(ROCK_STONE);
     removeBuilding(s, insertBuilding(s, 'tree_oak', 4, 4).id);
     removeBuilding(s, insertBuilding(s, 'rock', 5, 4).id);
-    expect(s.goods.wood).toBe(0);
-    expect(s.goods.stone).toBe(ROCK_STONE);
+    expect(s.wood).toBe(0);
+    expect(s.stone).toBe(ROCK_STONE);
     expect(s.regrowth).toHaveLength(0);
     const actual = newGame(1234);
     const wild = actual.buildings.find(b => b.kind.startsWith('tree_') && onWildLand(actual, b))!;
     expect(removeBuilding(actual, wild.id)).toBeNull();
-    expect(actual.goods.wood).toBe(0);
+    expect(actual.wood).toBe(0);
   });
 
-  it('supplies a sawmill and an upgrade from scratch without trees or access to the hills', () => {
+  it('builds a lodge, a sawmill, a barn and its improvement from scratch, without a single wild tree', () => {
     const s = emptyState(1);
-    s.coins = 2000;
-    s.level = 3;
-    const lodge = placeBuilding(s, 'woodcutter_lodge', 2, 2)!;
-    const yard = placeBuilding(s, 'stonecutter_yard', 4, 2)!;
+    s.coins = 5000;
     s.level = 5;
-    fastForward(s, 90);
-    collectProduce(s, lodge.id);
-    collectProduce(s, yard.id);
+    const lodge = placeBuilding(s, 'woodcutter_lodge', 2, 2)!;
+    const cut = (wood: number): void => {
+      for (let i = 0; i < 100 && s.wood < wood; i++) {
+        pass(s, BUILDINGS.woodcutter_lodge.produce!.seconds);
+        collectProduce(s, lodge.id);
+      }
+      expect(s.wood).toBeGreaterThanOrEqual(wood);
+    };
+    cut(BUILDINGS.sawmill.wood!);
     const mill = placeBuilding(s, 'sawmill', 6, 2)!;
-    expect(s.goods.wood).toBe(0);
-    expect(s.goods.stone).toBe(1);
-    fastForward(s, BUILDINGS.sawmill.buildSeconds!);
+    pass(s, BUILDINGS.sawmill.buildSeconds!);
     expect(mill.kind).toBe('sawmill');
-    expect(produceReady(s, mill)).toBe(false);
-    for (let batch = 0; batch < 2; batch++) {
-      fastForward(s, BUILDINGS.sawmill.produce!.seconds);
-      expect(produceWaiting(s, mill)).toBe(true);
-      collectProduce(s, lodge.id);
-      expect(collectProduce(s, mill.id)?.goods).toBe(2);
-      expect(s.goods.wood).toBe(0);
-    }
+    cut(BUILDINGS.barn.wood!);
     const barn = placeBuilding(s, 'barn', 8, 2)!;
     s.era = 1;
-    expect(upgradeBuilding(s, barn.id)).not.toBeNull();
-    expect(s.goods.planks).toBe(0);
+    cut(BUILDINGS.barn_2.wood!);
+    expect(improve(s, barn.id)).not.toBeNull();
   });
 
   it('charges once, reserves the footprint and unlocks jobs and XP only on completion', () => {
@@ -120,14 +125,14 @@ describe('construction supplies', () => {
     const x = TOWNHALL_X + 5, y = TOWNHALL_Y;
     const def = BUILDINGS.workshop;
     expect(placementError(s, 'workshop', x, y)).toBe('wood');
-    s.goods.wood = def.wood!;
+    s.wood = def.wood! - 1;
     expect(placeBuilding(s, 'workshop', x, y)).toBeNull();
-    expect(s.goods.wood).toBe(def.wood);
-    s.goods.stone = def.stone!;
+    expect(s.wood).toBe(def.wood! - 1);
+    s.wood = def.wood!;
     const before = s.coins;
     const site = placeBuilding(s, 'workshop', x, y)!;
     expect(s.coins).toBe(before - def.cost);
-    expect(s.goods.wood + s.goods.stone).toBe(0);
+    expect(s.wood).toBe(0);
     expect(placementError(s, 'road', x + 1, y + 1)).toBe('occupied');
     stepEconomy(s, 30);
     const saved = serialize(s, 1);
@@ -135,7 +140,7 @@ describe('construction supplies', () => {
     const jobs = loaded.jobs;
     const xp = loaded.xp;
     expect(loaded.byId.get(site.id)?.construction?.kind).toBe('workshop');
-    fastForward(loaded, 30);
+    pass(loaded, 30);
     expect(loaded.byId.get(site.id)?.kind).toBe('workshop');
     expect(loaded.sites).toHaveLength(0);
     expect(loaded.jobs).toBe(jobs + def.jobs!);
@@ -148,26 +153,25 @@ describe('construction supplies', () => {
   it('cancels a project without resurrecting it when its timer expires', () => {
     const s = emptyState(1234);
     s.level = 4;
-    s.goods.wood = 4;
-    s.goods.stone = 2;
+    s.wood = BUILDINGS.workshop.wood!;
+    const before = { coins: s.coins, wood: s.wood };
     const site = placeBuilding(s, 'workshop', 4, 4)!;
-    expect(removeBuilding(s, site.id)).toBe(180);
-    fastForward(s, 120);
+    // Everything back: nothing has been built yet.
+    expect(removeBuilding(s, site.id)).toEqual({ coins: BUILDINGS.workshop.cost, wood: before.wood, stone: 0 });
+    expect({ coins: s.coins, wood: s.wood }).toEqual(before);
+    pass(s, 120);
     expect(buildingAt(s, 4, 4)).toBeNull();
     expect(s.sites).toHaveLength(0);
     expect(s.stats.built).toBe(0);
   });
 
-  it('keeps timed sites the right size and every material within 30 minutes of production', () => {
+  it('keeps timed sites the right size and a hall within half an hour of a single, helped producer', () => {
     for (const def of Object.values(BUILDINGS)) {
       if (def.buildSeconds) {
         expect([def.w, def.h]).toEqual([BUILDINGS.construction_site.w, BUILDINGS.construction_site.h]);
         expect(def.buildSeconds).toBeLessThanOrEqual(1800);
       }
-      for (const good of MATERIALS) {
-        const producer = BUILDINGS[good === 'stone' ? 'quarry' : good === 'wood' ? 'woodcutter_lodge' : 'sawmill'].produce!;
-        expect(Math.ceil((def[good] ?? 0) / producer.goods) * producer.seconds).toBeLessThanOrEqual(1800);
-      }
+      for (const m of MATERIALS) expect(def[m] ?? 0, def.kind).toBeLessThanOrEqual(1000);
     }
   });
 });

@@ -84,8 +84,8 @@ test('by touch: tap the toolbar, tap the map to lay a field, plant it, and tap i
   await expect.poll(async () => (await snapshot(page)).stats.harvested).toBe(beforeHarvest.stats.harvested + 1);
   const harvested = await snapshot(page);
   expect(at(harvested, spot.x, spot.y)?.crop).toBeNull();
-  // The harvest goes into the storehouse as goods to trade, rather than paying coins.
-  expect(await page.evaluate((c) => (window as GameWindow).meadowmere!.state.goods[c], crop)).toBe(CROPS[crop].goods);
+  // The harvest is food for the store.
+  expect(harvested.food).toBeGreaterThan(beforeHarvest.food);
   // The tap harvested; it did not also open the field's panel.
   await expect(page.locator('#panel')).toBeHidden();
 

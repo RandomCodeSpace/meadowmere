@@ -9,32 +9,33 @@ import { loadLand } from './render/terrain';
 import { GameRenderer, MAX_SPAN } from './render/renderer';
 import { greetCitizen, setStressWalkers } from './sim/citizens';
 import {
-  BASE_KIND, BUILDINGS, CROPS, ERAS, FISH, GOOD_INFO,
-  MAP_H, MAP_W, REGION_INFO, PERKS, type PerkKind, TICK, isKind, type BuildingKind, type CropKind, type GoodKind,
+  BASE_KIND, BUILDINGS, CROPS, ERAS, FISH,
+  MAP_H, MAP_W, REGION_INFO, TICK, improveSeconds, isKind, type BuildingKind, type CropKind,
 } from './sim/defs';
 import { SEA_VERSION } from './sim/coast';
 import { harbourOpen } from './sim/shore';
 import { catchError, catchFish, collectBatch, fishNear } from './sim/water';
 import { fairMorningSeed } from './sim/weather';
-import { regionEra } from './sim/eras';
+import { regionEra, resourceInfo } from './sim/eras';
 import { neededAges, nextAgeFor } from './sim/looks';
 import { groundFor, isParticular, type Place } from './sim/places';
 import { edgePush, groundOffset } from './render/view';
 import { currentQuest, isEraGoal } from './sim/quests';
-import { assignCrop, buyPerk, perkError, switchPerk } from './sim/perks';
+import { assignCrop } from './sim/perks';
 import {
   isClearableNature, isDecorOrPath, villagerInfo,
 } from './sim/inspect';
 import { decodeBackup, deserialize, encodeBackup, serialize, type SaveData } from './sim/save';
+import { refundText } from './sim/resources';
 import { step } from './sim/sim';
 import {
-  buildingAt, cancelOrFillCanal, centreOf, cropStage, harvestCrop, markCanal, newGame,
-  placeBuilding, placementError, plantCrop, plantError, produceReady, removeBuilding, sellGoods, townHall,
+  buildingAt, cancelImprovement, cancelOrFillCanal, centreOf, cropStage, harvestCrop, markCanal, newGame,
+  placeBuilding, placementError, plantCrop, plantError, produceReady, removeBuilding, townHall, waitsForRoom,
   upgradeBuilding, buyPlot, inBounds, landError, plotPrice, onWildLand, plotOfTile, plotRect, regionAt, tileIndex,
   tileOwned, type Building, type GameState, type PlaceError,
 } from './sim/state';
 import { Guide, goalBlocker, goalSite, goalTool, goalWaiting, guideStep, type GuideContext } from './ui/guide';
-import { buyFromMerchant, caravanHere, discardOrder, fillOrder, merchantHere, sellToMerchant } from './sim/trade';
+import { caravanHere, discardOrder, fillOrder, merchantHere, swapWithMerchant } from './sim/trade';
 import { Hud, type Tool } from './ui/hud';
 import { labelOf, type LabelAct, type LabelTarget } from './ui/labels';
 import { pictureOf } from './ui/build';
@@ -74,7 +75,6 @@ const PLACE_MESSAGES: Record<PlaceError, string> = {
   connect: 'A canal must connect to water or another canal tile',
   wood: "Not enough wood. Clear wild trees or build a Woodcutter's Lodge",
   stone: 'Not enough stone. Clear wild rocks or build a Stone Yard',
-  planks: 'Not enough planks. Build a Sawmill to saw wood',
   coins: 'Not enough coins',
   level: 'Not unlocked yet',
   era: 'Opens in a later era: raise the town hall',
@@ -274,10 +274,6 @@ class Game {
         if (this.plant(this.state.byId.get(id) ?? null, crop, 0)) this.setTool({ type: 'seed', crop });
       },
       remove: (id) => this.remove(this.state.byId.get(id) ?? null),
-      buyPerk: (perk) => this.buyPerk(perk),
-      switchPerk: (id, perk, on) => {
-        if (switchPerk(this.state, id, perk, on)) this.hud.update(this.state);
-      },
       assign: (id, crop) => {
         if (!assignCrop(this.state, id, crop)) return;
         if (crop) this.audio.play('plant');
@@ -303,20 +299,11 @@ class Game {
       move: (building) => this.edit(building),
       mark: (ids) => renderer.setBehind(ids),
       show: (building) => this.goTo({ ...centreOf(building), count: 1, building }),
-      sell: (good, count) => this.sell(good, count),
       fill: (id) => this.fill(id),
       discard: (id) => {
         if (discardOrder(this.state, id)) this.audio.play('remove');
       },
-      deal: (deal, times) => {
-        if (deal.id === 'sell') {
-          const coins = sellToMerchant(this.state, times);
-          if (coins > 0) this.paid(coins);
-        } else if (buyFromMerchant(this.state, deal.order!) !== null) {
-          this.audio.play('place');
-          this.hud.toast('🧳 Bought. The order can be filled', 'good');
-        }
-      },
+      swap: () => this.swap(),
       bubbleAction: (act) => this.onBubbleAction(act),
       click: () => {
         this.audio.unlock();
@@ -648,7 +635,7 @@ class Game {
     }
   }
 
-  /** Replaces the village from a save without offline catch-up or UI toasts. Used by automated checks. */
+  /** Replaces the village from a save without UI toasts. Used by automated checks. */
   loadSave(save: SaveData): boolean {
     const loaded = deserialize(save);
     if (!loaded) return false;
@@ -1215,7 +1202,7 @@ class Game {
       : error === 'era' ? `${def.name} opens when you become a ${ERAS[def.era ?? 0]!.name}: raise the town hall`
       : error === 'region' && def.region ? `Build it in the ${REGION_INFO[def.region].name}${harbourOpen(this.state, kind) ? ' or by the sea' : ''}`
         : error === 'beside' ? (def.beside === 'road' ? 'Build it beside the road' : 'Build it on the bank, beside the water')
-          : error === 'wood' || error === 'stone' || error === 'planks'
+          : error === 'wood' || error === 'stone'
             ? shortMaterialToast(this.state, def.name, error, def[error] ?? 0)
             : error === 'water' && kind === 'canal' ? 'Already water or marked for a canal'
               : PLACE_MESSAGES[error];
@@ -1240,7 +1227,7 @@ class Game {
     if (!def.flat) this.renderer.dustBurst(c.x, c.y, def.w, def.h);
     const spent: string[] = [];
     if (def.cost >= 50) spent.push(`−${def.cost} 🪙`);
-    for (const m of materialCost(def)) spent.push(`−${m.count} ${GOOD_INFO[m.good].emoji}`);
+    for (const m of materialCost(def)) spent.push(`−${m.count} ${resourceInfo(m.good, this.state.era).emoji}`);
     if (spent.length > 0) this.float(c.x, c.y, 1.4, spent.join('  '));
     if (built.construction && def.buildSeconds) {
       this.hud.toast(`🚧 Building ${def.name} · ${formatTime(def.buildSeconds)}`, 'info');
@@ -1261,32 +1248,28 @@ class Game {
   }
 
   private harvest(b: Building | null, run = 0): boolean {
-    const food = this.state.food;
+    if (b && waitsForRoom(this.state, b)) return this.noRoom(run);
     const result = b ? harvestCrop(this.state, b.id) : null;
     if (!b || !result) return false;
     const c = centreOf(b);
     this.renderer.harvestBurst(c.x, c.y, result.crop);
-    this.float(c.x, c.y, 0.9, this.gained(food, result.crop, result.goods, result.coins));
+    this.float(c.x, c.y, 0.9, `+${result.food} 🍞`);
     this.audio.play('harvest', { pitch: 1 + Math.min(run, 10) * 0.06 });
     return true;
   }
 
-  /**
-   * The reward text for a harvest or collection: the goods and the food that
-   * actually went into store, and the coins for whatever did not fit and was sold.
-   */
-  private gained(foodBefore: number, good: GoodKind, goods: number, coins: number): string {
-    const parts: string[] = [];
-    if (goods > 0) parts.push(`+${goods} ${GOOD_INFO[good].emoji}`);
-    const stored = Math.round(this.state.food - foodBefore);
-    if (stored > 0) parts.push(`+${stored} 🍞`);
-    if (coins > 0) parts.push(`+${coins} 🪙`);
-    return parts.join('  ');
+  /** The store is full: what is ready keeps, and the player is told once a stroke. */
+  private noRoom(run: number): boolean {
+    if (run === 0) {
+      this.hud.toast(`The store holds ${this.state.storage} of each. Use some, or build a barn: nothing is lost`, 'bad');
+      this.audio.play('error');
+    }
+    return false;
   }
 
   /** Collects a pen's finished batch: eggs, wool or milk. */
   private collect(b: Building | null, run = 0): boolean {
-    const food = this.state.food;
+    if (b && waitsForRoom(this.state, b)) return this.noRoom(run);
     const result = b ? collectBatch(this.state, b.id) : null;
     if (!b || !result) return false;
     const c = centreOf(b);
@@ -1295,7 +1278,7 @@ class Game {
     this.renderer.heartBurst(c.x, c.y, 0.85, 2);
     const count = BUILDINGS[result.kind].produce?.count ?? 0;
     for (let i = 0; i < count; i++) this.renderer.pokeAnimal(b.id, i);
-    this.float(c.x, c.y, 1.1, this.gained(food, BUILDINGS[result.kind].produce!.good, result.goods, result.coins));
+    this.float(c.x, c.y, 1.1, `+${result.amount} ${resourceInfo(result.gives, this.state.era).emoji}`);
     this.audio.play('harvest', { pitch: 1 + Math.min(run, 10) * 0.06 });
     // The fishers bring a fish home for the fish book.
     if (result.fish && result.first) this.hud.toast(`📖 New in the fish book: ${FISH[result.fish].name}`, 'good');
@@ -1329,17 +1312,13 @@ class Game {
     this.closeBubble();
     const x = fish.x + 0.5;
     const y = fish.y + 0.5;
-    const food = this.state.food;
     const result = catchFish(this.state, fish.place);
     if (!result) return false;
     const def = FISH[result.kind];
     this.renderer.fishCatch(x, y, !!def.rare);
     this.audio.play('splash');
     this.audio.play('harvest', { pitch: def.rare ? 1.4 : 1.15 });
-    const parts = [`${def.emoji} ${def.name}`];
-    const gain = this.gained(food, 'fish', result.goods, result.coins);
-    if (gain) parts.push(gain);
-    this.float(x, y, 0.8, parts.join('  '));
+    this.float(x, y, 0.8, `${def.emoji} ${def.name}  +${result.food} 🍞`);
     if (result.first) this.hud.toast(`📖 New in the fish book: ${def.name}${def.rare ? ' (rare!)' : ''}`, 'good');
     return true;
   }
@@ -1356,9 +1335,16 @@ class Game {
     this.audio.play('harvest', { pitch: 1.25 });
   }
 
-  private sell(good: GoodKind, count: number): void {
-    const coins = sellGoods(this.state, good, count);
-    if (coins > 0) this.paid(coins);
+  /** One of the merchant's deals: what came in floats up over the town hall. */
+  private swap(): void {
+    const deal = swapWithMerchant(this.state);
+    const hall = townHall(this.state);
+    if (!deal) return;
+    if (hall) {
+      const c = centreOf(hall);
+      this.float(c.x, c.y, 2.6, `−${deal.takes} ${resourceInfo(deal.take, this.state.era).emoji}  +${deal.gives} ${resourceInfo(deal.give, this.state.era).emoji}`);
+    }
+    this.audio.play('harvest', { pitch: 1.25 });
   }
 
   /** Fills the order with this id: only the order the button showed, and only once. */
@@ -1395,39 +1381,16 @@ class Game {
     // The button names what it buys. A second tap on a button that is already
     // out of date must not buy the next size up at a price the player never saw.
     if (!b || BUILDINGS[b.kind].upgradeTo !== to) return;
-    const was = BUILDINGS[b.kind];
     const price = upgradeBuilding(this.state, b.id);
     if (price === null) return;
-    const def = BUILDINGS[b.kind];
+    const def = BUILDINGS[to];
     const c = centreOf(b);
     this.audio.play('place', { pitch: 1.2 });
     this.renderer.dustBurst(c.x, c.y, def.w, def.h);
-    const spent = [`−${price} 🪙`, ...materialCost(def).map((m) => `−${m.count} ${GOOD_INFO[m.good].emoji}`)];
+    const spent = [`−${price} 🪙`, ...materialCost(def).map((m) => `−${m.count} ${resourceInfo(m.good, this.state.era).emoji}`)];
     this.float(c.x, c.y, 1.6, spent.join('  '));
-    // A town hall raised brings a new era, announced with its own celebration (see handleEvents).
-    if (!isKind(def.kind, 'townhall')) {
-      this.hud.toast(def.housing ? `⬆️ ${def.name}: room for ${def.housing} villagers` : `⬆️ The ${was.name} is now the ${def.name}`, 'good');
-    }
-    this.hud.update(this.state);
-  }
-
-  /** Buys a perk for its whole family of buildings. */
-  private buyPerk(perk: PerkKind): void {
-    const def = PERKS[perk];
-    const error = perkError(this.state, perk);
-    if (error) {
-      if (error === 'coins') this.hud.toast(`${def.name} costs ${def.cost} 🪙`, 'bad');
-      else if (error === 'stone') this.hud.toast(`${def.name} needs ${def.stone} 🪨 stone from the quarry`, 'bad');
-      return;
-    }
-    buyPerk(this.state, perk);
-    this.audio.play('place', { pitch: 1.2 });
-    const hall = townHall(this.state);
-    if (hall) {
-      const c = centreOf(hall);
-      this.float(c.x, c.y, 2.6, `−${def.cost} 🪙`);
-    }
-    this.hud.toast(`${def.emoji} ${def.name}: at work`, 'good');
+    // It becomes the new building once the work is done (see handleEvents).
+    this.hud.toast(`🔨 ${def.name}: ready in ${formatTime(improveSeconds(to))}`, 'info');
     this.hud.update(this.state);
   }
 
@@ -1463,11 +1426,17 @@ class Game {
       return;
     }
     const c = centreOf(b);
-    const wasNature = isClearableNature(b.kind) || b.kind === 'outcrop';
+    if (b.improvement) {
+      const { to } = b.improvement;
+      const back = refundText(cancelImprovement(this.state, b.id)!, this.state.era);
+      this.audio.play('remove');
+      this.float(c.x, c.y, 0.8, back);
+      this.hud.toast(`🔨 Work on the ${BUILDINGS[to].name} stopped (${back})`, 'info');
+      this.hud.update(this.state);
+      return;
+    }
     const siteKind = b.construction?.kind;
-    const coinsBefore = this.state.coins;
-    const woodBefore = this.state.goods.wood;
-    const stoneBefore = this.state.goods.stone;
+    const before = { coins: this.state.coins, wood: this.state.wood, stone: this.state.stone };
     const refund = removeBuilding(this.state, b.id);
     if (refund === null) {
       this.hud.toast(`The ${BUILDINGS[b.kind].name.toLowerCase()} stays where it is`, 'info');
@@ -1476,20 +1445,12 @@ class Game {
     this.audio.play('remove');
     const def = BUILDINGS[b.kind];
     if (!def.flat) this.renderer.dustBurst(c.x, c.y, def.w, def.h);
-    const gainedWood = this.state.goods.wood - woodBefore;
-    const gainedStone = this.state.goods.stone - stoneBefore;
-    const extraCoins = Math.round(this.state.coins - coinsBefore - refund);
-    const gains: string[] = [];
-    if (gainedWood > 0) gains.push(`+${gainedWood} ${GOOD_INFO.wood.emoji}`);
-    if (gainedStone > 0) gains.push(`+${gainedStone} ${GOOD_INFO.stone.emoji}`);
-    const totalCoins = refund + Math.max(0, extraCoins);
-    if (totalCoins > 0) gains.push(`+${totalCoins} 🪙`);
-    if (gains.length > 0) this.float(c.x, c.y, 0.8, gains.join('  '));
-    if (siteKind) {
-      this.hud.toast(`🚧 ${BUILDINGS[siteKind].name} cancelled${refund > 0 ? ` (+${refund} 🪙)` : ''}`, 'info');
-    } else if (wasNature && extraCoins > 0) {
-      this.hud.toast(`Sold the surplus for ${extraCoins} 🪙.`, 'good');
-    }
+    // The refund, or the wood or stone of what grew wild.
+    const gains = refundText({
+      coins: Math.round(this.state.coins - before.coins), wood: this.state.wood - before.wood, stone: this.state.stone - before.stone,
+    }, this.state.era);
+    if (gains) this.float(c.x, c.y, 0.8, gains);
+    if (siteKind) this.hud.toast(`🚧 ${BUILDINGS[siteKind].name} cancelled${gains ? ` (${gains})` : ''}`, 'info');
     if (this.selected === b) this.select(null);
   }
 
@@ -1558,7 +1519,7 @@ class Game {
       const error = this.build(stroke.kind, at.x, at.y, stroke.placed);
       if (!error) stroke.placed++;
       // Only complain about the first tap, or once when coins or materials run out.
-      else if (!stroke.warned && (error === 'coins' || error === 'wood' || error === 'stone' || error === 'planks' || error === 'level' || stroke.placed === 0)) {
+      else if (!stroke.warned && (error === 'coins' || error === 'wood' || error === 'stone' || error === 'level' || stroke.placed === 0)) {
         stroke.warned = true;
         this.refuse(error, stroke.kind);
       }
@@ -1887,6 +1848,17 @@ class Game {
           this.hud.toast(`🎯 Done: ${event.text}${event.reward ? `  +${event.reward} 🪙` : ''}`, 'good');
           this.audio.play('quest');
           break;
+        case 'improved': {
+          const b = this.state.byId.get(event.building);
+          if (!b) break;
+          const def = BUILDINGS[b.kind];
+          const c = centreOf(b);
+          this.renderer.dustBurst(c.x, c.y, def.w, def.h);
+          this.reactBuilding(b, 'bounce');
+          this.hud.toast(def.housing ? `⬆️ ${def.name}: room for ${def.housing} villagers` : `⬆️ Your ${def.name} is ready`, 'good');
+          this.audio.play('place', { pitch: 1.2, volume: 0.7 });
+          break;
+        }
         case 'era': {
           this.prefetchAges();
           const from = this.renderer.currentEra >= 0 ? this.renderer.currentEra : Math.max(0, event.era - 1);

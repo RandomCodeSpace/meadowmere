@@ -24,12 +24,12 @@ async function openVillage(page: Page): Promise<void> {
   await openGame(page);
 }
 
-/** Game time a little into the first spell of `kind` in `season` (in year `year`), by day. */
+/** Game time a little into the first spell of `kind` in `season`, by day, from year `year` on. */
 function timeOf(seed: number, season: Season, kind: WeatherKind, year = 1): number {
   const yearStart = year * 4 * SEASON_SECONDS - DAY_START * DAY_SECONDS;
-  for (let k = spellAt(yearStart); k < spellAt(yearStart) + 400; k++) {
+  for (let k = spellAt(yearStart); k < spellAt(yearStart) + 2000; k++) {
     const time = k * WEATHER_SPELL_SECONDS + 30;
-    if (seasonAt({ time, localClock: null }) !== season || spellWeather(seed, k) !== kind) continue;
+    if (seasonAt({ time }) !== season || spellWeather(seed, k) !== kind) continue;
     const day = (time / DAY_SECONDS + DAY_START) % 1;
     if (day > 0.36 && day < 0.62) return time;
   }
@@ -54,7 +54,7 @@ test('the chip shows the season, and a tap lists what the season and the weather
   const toasts = page.locator('#toasts');
   const panel = page.locator('#panel[data-view="sky"]');
   await expect(panel.locator('h2')).toHaveText('Spring 1/3');
-  await expect(panel.getByRole('group', { name: 'Faster now' }).getByRole('img', { name: /^Carrots \+\d+%$/ })).toBeVisible();
+  await expect(panel.getByRole('group', { name: 'Faster now' }).getByRole('img', { name: /^Potatoes \+\d+%$/ })).toBeVisible();
   await panel.locator('.close').tap();
 
   // Rain in autumn: the new season is announced, and the chip's list says what the rain does.
@@ -63,7 +63,7 @@ test('the chip shows the season, and a tap lists what the season and the weather
   await expect(toasts).toContainText('Autumn has come');
   await chip.tap();
   await expect(panel.getByRole('img', { name: 'Rain now' })).toBeVisible();
-  // The rain waters every crop. Of the goods, only what the village makes shows.
+  // The rain waters every crop. Of what buildings make, only what the village has shows.
   const faster = panel.getByRole('group', { name: 'Faster now' });
   await expect(faster.getByRole('img', { name: /^Wheat \+/ })).toBeVisible();
   await expect(faster.getByRole('img', { name: /^Mushrooms/ })).toHaveCount(0);
@@ -77,15 +77,15 @@ test('the seed cards say which crops are in season and which grow slowly', async
   const card = (crop: string) => page.locator(`#cards .card[data-crop="${crop}"]`);
   await expect(card('pumpkin').locator('.season')).toHaveClass(/good/);
   await expect(card('pumpkin')).toHaveAttribute('aria-label', /, in season$/);
-  await expect(card('strawberry').locator('.season')).toHaveClass(/slow/);
-  await expect(card('strawberry')).toHaveAttribute('aria-label', /, slow now$/);
-  await expect(card('carrot').locator('.season')).toHaveCount(0);
+  for (const crop of ['potato', 'corn']) await expect(card(crop).locator('.season')).toHaveCount(0);
   // Picked, a crop says so in words too.
   await pickCrop(page, 'pumpkin');
   await expect(page.locator('#palette .note')).toContainText('In season');
   // Spring the next year: the cards change with it.
   await jumpTo(page, timeOf(SEED, 'spring', 'clear', 2));
-  await expect(card('strawberry')).toHaveAttribute('aria-label', /, in season$/);
+  await expect(card('potato').locator('.season')).toHaveClass(/good/);
+  await expect(card('potato')).toHaveAttribute('aria-label', /, in season$/);
+  await expect(card('pumpkin').locator('.season')).toHaveClass(/slow/);
   await expect(card('pumpkin')).toHaveAttribute('aria-label', /, slow now$/);
 });
 

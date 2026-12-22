@@ -1,19 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import {
-  AUTO_DELAY, AUTO_ROOM, AUTO_XP, BASE_KIND, BUILDINGS, CART_PRICE, CROPS, ERAS, GOOD_INFO, PERK_FAMILY, PERK_ORDER, PERK_SPEED, PERKS,
+  AUTO_DELAY, AUTO_XP, BASE_KIND, BUILDINGS, CROPS, ERAS, PERK_FAMILY, PERK_ORDER, PERK_SPEED, PERKS,
   RAIN_GROWTH, type BuildingKind, type PerkKind,
 } from '../src/sim/defs';
 import {
-  assignCrop, assignError, autoRoom, automated, buyPerk, perkError, perkFamily, perkOn, perksFor, perksOfFamily, speedOf, stepPerks,
-  stuckCount, switchPerk,
+  assignCrop, assignError, automated, perkFamily, perkOn, perksFor, perksOfFamily, speedOf, stepPerks,
 } from '../src/sim/perks';
 import { QUESTS, checkQuests, currentQuest } from '../src/sim/quests';
 import { backupCodeOf, decodeBackup, deserialize, serialize, type SaveData } from '../src/sim/save';
-import { fastForward, recompute } from '../src/sim/sim';
+import { recompute } from '../src/sim/sim';
 import {
-  TOWNHALL_X, TOWNHALL_Y, collectProduce, cropStage, goodsStored, harvestCrop, insertBuilding, newGame, plantCrop,
-  produceReady, refreshCapacity, removeBuilding, townHall, villagersBringIn, type Building, type GameState,
+  TOWNHALL_X, TOWNHALL_Y, collectProduce, cropStage, harvestCrop, insertBuilding, newGame, plantCrop,
+  produceReady, refreshCapacity, removeBuilding, townHall, waitsForRoom, type Building, type GameState,
 } from '../src/sim/state';
+import { pass } from './helpers';
 
 const SEED = 777;
 
@@ -28,6 +28,8 @@ function village(era?: number): GameState {
   refreshCapacity(state);
   // Isolate individual perks at full capacity unless testing a specific era.
   if (era === undefined) state.perks.clear();
+  // The wild berries are the hands' too now: not ripe for a long while, so each test sees only its own.
+  for (const b of state.buildings) if (b.kind === 'berry_bush') b.batchStart = 1e6;
   return state;
 }
 
@@ -73,25 +75,20 @@ describe('perk data', () => {
       const effects = perksOfFamily(family).map((p) => PERKS[p].effect);
       expect(effects.filter((e) => e === 'auto'), family).toHaveLength(1);
       expect(effects.filter((e) => e === 'speed'), family).toHaveLength(1);
-      expect(effects).toContain('sell');
     }
-    expect(perksFor('field')).toEqual(['replant', 'harvest', 'soil', 'cart']);
+    expect(perksFor('field')).toEqual(['replant', 'harvest', 'soil']);
   });
 
-  it('gives every perk its own bit and opens them era by era', () => {
-    const bits = PERK_ORDER.map((p) => PERKS[p].bit);
-    expect(new Set(bits).size).toBe(bits.length);
-    for (const bit of bits) expect(Math.log2(bit) % 1).toBe(0);
+  it('opens them era by era', () => {
     expect(PERK_ORDER).toHaveLength(Object.keys(PERKS).length);
     expect(PERKS.replant.era).toBe(1);
     expect(PERKS.harvest.era).toBe(2);
     expect(PERKS.herd.era).toBe(2);
     expect(PERKS.haul.era).toBe(3);
-    for (const perk of ['soil', 'fodder', 'tools', 'cart'] as const) expect(PERKS[perk].era).toBe(ERAS.length - 1);
+    for (const perk of ['soil', 'fodder', 'tools'] as const) expect(PERKS[perk].era).toBe(ERAS.length - 1);
     // Automation is a little behind a player who taps.
     expect(AUTO_DELAY).toBeGreaterThan(0.1);
     expect(AUTO_DELAY).toBeLessThanOrEqual(0.25);
-    expect(CART_PRICE).toBeLessThan(1);
   });
 });
 
@@ -102,30 +99,17 @@ describe('town hall automation', () => {
     const coop = put(state, 'coop', 8);
     plantCrop(state, field.id, 'wheat');
     expect(automated(state, coop)).toBe(false);
-    expect(perkError(state, 'replant')).toBe('era');
+    expect(state.perks.size).toBe(0);
     state.coins = 0;
-    state.goods.stone = 0;
     for (let era = 1; era < ERAS.length; era++) {
       townHall(state)!.kind = ERAS[era]!.hall;
       refreshCapacity(state);
-      expect([...state.perks]).toEqual(PERK_ORDER.filter(p => p !== 'cart' && PERKS[p].era <= era));
+      expect([...state.perks]).toEqual(PERK_ORDER.filter(p => PERKS[p].era <= era));
       expect(automated(state, coop)).toBe(era >= 2);
       expect(field.assign).toBe('wheat');
       expect(state.coins).toBe(0);
-      expect(state.goods.stone).toBe(0);
     }
     expect(automated(state, put(state, 'cow_pen', 12))).toBe(true);
-    expect(switchPerk(state, coop.id, 'herd', false)).toBe(false);
-    expect(automated(state, coop)).toBe(true);
-  });
-
-  it('keeps only the Market cart optional and charges for it once', () => {
-    expect(perkError(village(3), 'cart')).toBe('era');
-    const state = village(4);
-    state.coins = PERKS.cart.cost;
-    expect(buyPerk(state, 'cart')).toBe(true);
-    expect(state.coins).toBe(0);
-    expect(buyPerk(state, 'cart')).toBe(false);
   });
 });
 
@@ -133,42 +117,42 @@ describe('fields', () => {
   it('keep their crop with the seed drill and sow it again whenever they are empty', () => {
     const state = village();
     const field = put(state, 'field', 4);
-    expect(assignError(state, field, 'carrot')).toBe('perk');
-    expect(assignCrop(state, field.id, 'carrot')).toBe(false);
+    expect(assignError(state, field, 'potato')).toBe('perk');
+    expect(assignCrop(state, field.id, 'potato')).toBe(false);
     give(state, 'replant');
     state.level = 1;
-    expect(assignError(state, field, 'carrot')).toBe('level');
+    expect(assignError(state, field, 'potato')).toBe('level');
     state.level = 10;
     const coins = state.coins;
-    expect(assignCrop(state, field.id, 'carrot')).toBe(true);
+    expect(assignCrop(state, field.id, 'potato')).toBe(true);
     // Sown at once, the seed paid.
-    expect(field.crop?.kind).toBe('carrot');
-    expect(state.coins).toBe(coins - CROPS.carrot.cost);
+    expect(field.crop?.kind).toBe('potato');
+    expect(state.coins).toBe(coins - CROPS.potato.cost);
     expect(automated(state, field)).toBe(true);
 
-    at(state, CROPS.carrot.growTime);
+    at(state, CROPS.potato.growTime);
     expect(harvestCrop(state, field.id)).not.toBeNull();
     expect(field.crop).toBeNull();
-    at(state, CROPS.carrot.growTime + 1);
-    expect(field.crop).toMatchObject({ kind: 'carrot', plantedAt: CROPS.carrot.growTime + 1 });
+    at(state, CROPS.potato.growTime + 1);
+    expect(field.crop).toMatchObject({ kind: 'potato', plantedAt: CROPS.potato.growTime + 1 });
 
     // No seed money: it waits, and sows once there is.
     harvestCrop(state, field.id);
-    at(state, 2 * CROPS.carrot.growTime + 1);
+    at(state, 2 * CROPS.potato.growTime + 1);
     harvestCrop(state, field.id);
     state.coins = 0;
-    at(state, 2 * CROPS.carrot.growTime + 2);
+    at(state, 2 * CROPS.potato.growTime + 2);
     expect(field.crop).toBeNull();
     state.coins = 100;
-    at(state, 2 * CROPS.carrot.growTime + 3);
-    expect(field.crop?.kind).toBe('carrot');
+    at(state, 2 * CROPS.potato.growTime + 3);
+    expect(field.crop?.kind).toBe('potato');
 
     // A field with no crop selected is left alone.
     harvestCrop(state, field.id);
-    at(state, 3 * CROPS.carrot.growTime + 10);
+    at(state, 3 * CROPS.potato.growTime + 10);
     harvestCrop(state, field.id);
     assignCrop(state, field.id, null);
-    at(state, 3 * CROPS.carrot.growTime + 12);
+    at(state, 3 * CROPS.potato.growTime + 12);
     expect(field.crop).toBeNull();
     expect(automated(state, field)).toBe(false);
   });
@@ -187,33 +171,26 @@ describe('fields', () => {
     const food = state.food;
     at(state, grow * (1 + AUTO_DELAY));
     expect(field.crop).toBeNull();
-    expect(state.goods.wheat).toBe(CROPS.wheat.goods);
-    expect(state.food).toBeGreaterThan(food);
+    expect(state.food).toBe(food + CROPS.wheat.food);
     expect(state.xp - xp).toBe(Math.round(CROPS.wheat.xp * AUTO_XP));
     expect(state.stats.harvested).toBe(0);
     expect(state.automated).toBe(1);
   });
 
-  it('pauses only the full crop, then resumes when its own storage has room', () => {
+  it('leaves a crop standing while the store is full, and brings it in once there is room', () => {
     const state = village();
     const wheat = put(state, 'field', 4);
-    const corn = put(state, 'field', 8);
-    give(state, 'harvest');
+    give(state, 'harvest', 'replant');
     plantCrop(state, wheat.id, 'wheat');
-    plantCrop(state, corn.id, 'corn');
-    state.goods.wheat = state.goodsCapacity;
+    state.food = state.storage - CROPS.wheat.food + 1;
     at(state, 1000);
-    expect(wheat.stuck).toBe(true);
+    expect(waitsForRoom(state, wheat)).toBe(true);
     expect(wheat.crop?.kind).toBe('wheat');
-    expect(state.goods.corn).toBe(CROPS.corn.goods);
-    expect(corn.stuck).toBe(false);
-    villagersBringIn(state);
-    expect(wheat.crop?.kind).toBe('wheat');
-    state.goods.wheat -= autoRoom(state) + CROPS.wheat.goods;
+    state.food -= 1;
     at(state, 1001);
-    expect(wheat.stuck).toBe(false);
-    expect(wheat.crop).toBeNull();
-    expect(state.goods.wheat).toBe(state.goodsCapacity - autoRoom(state));
+    expect(state.food).toBe(state.storage);
+    // Sown again: growing.
+    expect(wheat.crop?.plantedAt).toBe(1001);
   });
 
   it('with both perks, keep going round on their own', () => {
@@ -260,9 +237,9 @@ describe('pens and ponds', () => {
     at(state, produce.seconds);
     expect(produceReady(state, coop)).toBe(true);
     at(state, produce.seconds * (1 + AUTO_DELAY) - 0.5);
-    expect(state.goods.eggs).toBe(0);
+    const food = state.food;
     at(state, produce.seconds * (1 + AUTO_DELAY));
-    expect(state.goods.eggs).toBe(produce.goods);
+    expect(state.food).toBe(food + produce.amount);
     expect(coop.batchStart).toBe(state.time);
     expect(state.stats.collected).toBe(0);
     // A tap is still quicker: the player who collects at once gets a batch before the hands.
@@ -271,46 +248,22 @@ describe('pens and ponds', () => {
     expect(collectProduce(state, pond.id)).not.toBeNull();
   });
 
-  it('wait when the storehouse is full and say so, or sell with the market cart for less', () => {
+  it('wait when the store is full, and the others go on', () => {
     const state = village();
     const coop = put(state, 'coop', 4);
-    give(state, 'herd');
-    const goods = BUILDINGS.coop.produce!.goods;
-    // The hands leave a share of the storehouse free for the player's own taps.
-    const free = autoRoom(state);
-    expect(free).toBe(Math.floor(state.goodsCapacity * AUTO_ROOM));
-    expect(free).toBeGreaterThan(0);
-    state.goods.wheat = state.goodsCapacity;
-    state.goods.eggs = state.goodsCapacity - free - goods + 1;
+    const lodge = put(state, 'woodcutter_lodge', 8);
+    give(state, 'herd', 'haul');
+    const { amount } = BUILDINGS.coop.produce!;
+    state.food = state.storage - amount + 1;
     at(state, 1000);
-    expect(state.goods.eggs).toBe(state.goodsCapacity - free - goods + 1);
-    expect(coop.stuck).toBe(true);
-    expect(stuckCount(state)).toBe(1);
-    // Room again: collected.
-    state.goods.eggs -= 1;
+    expect([waitsForRoom(state, coop), waitsForRoom(state, lodge)]).toEqual([true, false]);
+    expect(lodge.batchStart).toBe(1000);
+    // A tap finds no more room than the hands do.
+    expect(collectProduce(state, coop.id)).toBeNull();
+    state.food -= 1;
     at(state, 1001);
-    expect(state.goods.wheat).toBe(state.goodsCapacity);
-    expect(coop.stuck).toBe(false);
-    expect(state.goods.eggs).toBe(state.goodsCapacity - free);
-    // A tap still fills the room the hands left.
-    const pond = put(state, 'fish_pond', 12);
-    state.time += BUILDINGS.fish_pond.produce!.seconds;
-    expect(collectProduce(state, pond.id)!.goods).toBe(BUILDINGS.fish_pond.produce!.goods);
-    state.goods.fish = 0;
-    removeBuilding(state, pond.id);
-    recompute(state);
-
-    // Full to the brim with the market cart: sold, for less than the storehouse pays.
-    give(state, 'cart');
-    const coins = state.coins;
-    at(state, 3000);
-    expect(coop.stuck).toBe(false);
-    expect(state.coins - coins).toBe(Math.round(goods * GOOD_INFO.eggs.price * CART_PRICE));
-    expect(state.goods.eggs).toBe(state.goodsCapacity - free);
-    // Switched off on this coop, the cart no longer sells for it.
-    switchPerk(state, coop.id, 'cart', false);
-    at(state, 5000);
-    expect(coop.stuck).toBe(true);
+    expect(state.food).toBe(state.storage);
+    expect(coop.batchStart).toBe(1001);
   });
 
   it('come sooner with good fodder', () => {
@@ -326,57 +279,20 @@ describe('pens and ponds', () => {
 });
 
 describe('workplaces', () => {
-  it('keeps building timber when automatic sawmills and the cart are active', () => {
-    const state = village(4);
-    const sawmill = put(state, 'sawmill', 4);
-    give(state, 'cart');
-    const batch = BUILDINGS.sawmill.produce!;
-    const reserve = BUILDINGS.workshop.wood!;
-    state.goods.wood = reserve + batch.input!.count;
-    at(state, 1000);
-    at(state, 2000);
-    expect(state.goods.wood).toBe(reserve);
-    expect(state.goods.planks).toBe(batch.goods);
-    expect(collectProduce(state, sawmill.id)).not.toBeNull();
-    expect(state.goods.wood).toBe(0);
-  });
-
-  it('stores wood even with full wheat and sells only the wood above its own limit', () => {
+  it('are hauled in by the carters: wood, stone, food and coins alike', () => {
     const state = village();
     put(state, 'woodcutter_lodge', 4);
-    give(state, 'haul', 'cart');
-    state.goods.wheat = state.goodsCapacity;
-    const coins = state.coins;
-    at(state, 1000);
-    expect(state.goods.wood).toBe(BUILDINGS.woodcutter_lodge.produce!.goods);
-    expect(state.coins).toBe(coins);
-    const limit = state.goodsCapacity - autoRoom(state);
-    state.goods.wood = limit - 1;
-    at(state, 2000);
-    expect(state.goods.wood).toBe(limit);
-    expect(state.goods.wheat).toBe(state.goodsCapacity);
-    expect(state.coins - coins).toBe(Math.round((BUILDINGS.woodcutter_lodge.produce!.goods - 1) * GOOD_INFO.wood.price * CART_PRICE));
-  });
-
-  it('are hauled in by the carters, and the water mill starts again whenever there is wheat', () => {
-    const state = village();
-    const mill = put(state, 'water_mill', 4);
-    const forager = put(state, 'forager_hut', 8);
+    put(state, 'stonecutter_yard', 7);
+    put(state, 'forager_hut', 10);
+    put(state, 'basket_weaver', 13);
     give(state, 'haul');
-    const produce = BUILDINGS.water_mill.produce!;
+    // Putting them down cleared a tree or two.
+    const { coins, food, wood, stone } = state;
     at(state, 1000);
-    // No wheat: the mill waits without being stuck.
-    expect(state.goods.flour).toBe(0);
-    expect(mill.stuck).toBe(false);
-    expect(state.goods.mushrooms).toBe(BUILDINGS.forager_hut.produce!.goods);
-    state.goods.wheat = produce.input!.count * 2;
-    at(state, 1001);
-    expect(state.goods.flour).toBe(produce.goods);
-    expect(state.goods.wheat).toBe(produce.input!.count);
-    at(state, 1001 + produce.seconds * (1 + AUTO_DELAY));
-    expect(state.goods.flour).toBe(produce.goods * 2);
-    expect(state.goods.wheat).toBe(0);
-    expect(forager.stuck).toBe(false);
+    expect(state.wood).toBe(wood + BUILDINGS.woodcutter_lodge.produce!.amount);
+    expect(state.stone).toBe(stone + BUILDINGS.stonecutter_yard.produce!.amount);
+    expect(state.food).toBe(food + BUILDINGS.forager_hut.produce!.amount);
+    expect(state.coins).toBe(coins + BUILDINGS.basket_weaver.produce!.amount);
   });
 
   it('leave what grows wild on land not yet bought', () => {
@@ -384,17 +300,18 @@ describe('workplaces', () => {
     const bush = put(state, 'berry_bush', 4);
     give(state, 'haul');
     state.owned.fill(0);
+    const { food } = state;
     at(state, 1000);
-    expect(state.goods.berries).toBe(0);
-    expect(bush.stuck).toBe(false);
+    expect(state.food).toBe(food);
+    expect(waitsForRoom(state, bush)).toBe(false);
   });
 });
 
-describe('while the game is closed', () => {
+describe('over a long while', () => {
   /** A farm of fields and pens; with the perks, if asked. */
   function farm(perks: boolean): GameState {
     const state = village();
-    state.food = 1000;
+    state.food = 100;
     for (let i = 0; i < 4; i++) {
       const field = put(state, 'field', -12 + 3 * i, 8);
       plantCrop(state, field.id, 'corn');
@@ -409,42 +326,43 @@ describe('while the game is closed', () => {
     return state;
   }
 
-  it('keeps the hands at work, and the summary says what they brought in', () => {
+  it('keeps the hands at work', () => {
     const idle = farm(false);
-    fastForward(idle, 2 * 3600);
+    pass(idle, 3600);
     const tended = farm(true);
-    const summary = fastForward(tended, 2 * 3600);
-    // Corn every ~6 minutes on four fields, eggs and milk: dozens of batches in two hours.
-    expect(summary.automated).toBeGreaterThan(40);
-    expect(tended.goods.corn).toBeGreaterThan(idle.goods.corn + 20);
-    expect(tended.goods.eggs + tended.goods.milk).toBeGreaterThan(idle.goods.eggs + idle.goods.milk);
-    expect(summary.stuck).toBe(stuckCount(tended));
+    pass(tended, 3600);
+    // Corn every ~6 minutes on four fields, eggs and milk: dozens of batches in an hour.
+    expect(tended.automated).toBeGreaterThan(25);
+    expect(tended.food).toBeGreaterThan(idle.food + 1000);
   });
 
-  it('stops at the storehouse\'s walls', () => {
+  it('stops at the walls of the store, with everything else waiting', () => {
     const state = farm(true);
-    const summary = fastForward(state, 2 * 3600);
-    // The storehouse fills long before two hours are up, short of the room left for the player; nothing is sold over its head.
-    expect(goodsStored(state)).toBeGreaterThan(state.goodsCapacity);
-    for (const count of Object.values(state.goods)) expect(count).toBeLessThanOrEqual(state.goodsCapacity - autoRoom(state));
-    expect(summary.stuck).toBeGreaterThan(0);
+    state.food = state.storage - 300;
+    const coins = state.coins;
+    pass(state, 3600);
+    expect(state.food).toBeLessThanOrEqual(state.storage);
+    expect(state.food).toBeGreaterThan(state.storage - 110);
+    expect(state.producers.filter((b) => waitsForRoom(state, b)).length).toBeGreaterThan(0);
+    // Nothing is sold over the player's head, and little is spent on seed.
+    expect(state.coins).toBeLessThanOrEqual(coins);
   });
 });
 
 describe('saving', () => {
-  it('keeps the perks bought and each building\'s own settings', () => {
+  it('keeps the perks and each field\'s crop, and forgets the switches older saves had', () => {
     const state = village(0);
     const field = put(state, 'field', 4);
     const coop = put(state, 'coop', 8);
-    give(state, 'replant', 'herd', 'cart');
+    give(state, 'replant', 'herd');
     assignCrop(state, field.id, 'potato');
-    coop.perksOff = PERKS.herd.bit | PERKS.cart.bit; // An older save.
     const data = JSON.parse(JSON.stringify(serialize(state, 1))) as SaveData;
-    expect(data.pk).toEqual(['replant', 'herd', 'cart']);
+    expect(data.pk).toEqual(['replant', 'herd']);
+    expect(data.ab).toEqual([[field.id, 'potato', 0]]);
+    data.ab!.push([coop.id, 0, 4 | 128]);
     const loaded = deserialize(data, true)!;
-    expect([...loaded.perks]).toEqual(['replant', 'herd', 'cart']);
+    expect([...loaded.perks]).toEqual(['replant', 'herd']);
     expect(loaded.byId.get(field.id)!.assign).toBe('potato');
-    expect(loaded.byId.get(coop.id)!.perksOff).toBe(PERKS.cart.bit);
     expect(perkOn(loaded, loaded.byId.get(coop.id)!, 'herd')).toBe(true);
   });
 
@@ -456,7 +374,7 @@ describe('saving', () => {
     expect(data.ab).toBeUndefined();
     const loaded = deserialize(JSON.parse(JSON.stringify(data)), true)!;
     expect(loaded.perks.size).toBe(0);
-    expect(loaded.buildings.every((b) => b.assign === null && b.perksOff === 0)).toBe(true);
+    expect(loaded.buildings.every((b) => b.assign === null)).toBe(true);
   });
 
   it('drops what it does not know, and the strict loader refuses it', async () => {

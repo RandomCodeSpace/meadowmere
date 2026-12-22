@@ -3,10 +3,11 @@ import {
   type BuildingDef, type BuildingKind,
 } from '../../src/sim/defs';
 import {
-  centreOf, landError, onWildLand, placeBuilding, placementError, plotRect, plotsOwned, refundOf,
+  atBuildLimit, centreOf, hasAdjacentWater, landError, onWildLand, placeBuilding, placementError, plotRect, plotsOwned, refundOf,
   removeBuilding, tileIndex, tileOwned, townHall,
   type Building, type GameState,
 } from '../../src/sim/state';
+import { hasMaterials } from './catalog';
 
 interface BuildingIndex {
   rev: number;
@@ -500,6 +501,33 @@ export function findBestBeautyPlacement(
   return best;
 }
 
+/** Finds a valid tile to mark as a canal (touching water or another canal), nearest `target`. */
+export function findCanalSpot(
+  state: GameState,
+  target: { x: number; y: number },
+  preferWaterEdge = true,
+): { x: number; y: number } | null {
+  const bounds = ownedTileBounds(state);
+  let best: { x: number; y: number } | null = null;
+  let bestScore = Infinity;
+  for (let y = bounds.minY; y <= bounds.maxY; y++) {
+    for (let x = bounds.minX; x <= bounds.maxX; x++) {
+      if (!tileOwned(state, x, y)) continue;
+      const idx = tileIndex(x, y);
+      if (state.water[idx] || state.grid[idx] || state.canals.has(idx)) continue;
+      if (placementError(state, 'canal', x, y, true) !== null) continue;
+      const dist = Math.hypot(x + 0.5 - target.x, y + 0.5 - target.y);
+      const waterPenalty = preferWaterEdge && !hasAdjacentWater(state, x, y) ? 100 : 0;
+      const score = waterPenalty + dist;
+      if (score < bestScore) {
+        bestScore = score;
+        best = { x, y };
+      }
+    }
+  }
+  return best;
+}
+
 /** True when, since the last building or land purchase, the planner wanted to build something and found no room. */
 export function outOfRoom(state: GameState): boolean {
   return getCache(state).noSpace.size > 0;
@@ -513,8 +541,11 @@ export function tryBuild(
   targetHomes: Building[] = [],
   radius = 0,
 ): Building | null {
+  if (kind === 'canal') return null;
   const def = BUILDINGS[kind];
-  if (state.level < def.level || state.coins < def.cost) return null;
+  if (state.level < def.level || state.era < (def.era ?? 0) || state.coins < def.cost) return null;
+  if (atBuildLimit(state, kind)) return null;
+  if (!hasMaterials(state, def)) return null;
   // Wait for the current project before deciding to order another of its kind.
   if (def.buildSeconds && state.sites.some(b => b.construction?.kind === kind)) return null;
   const cache = getCache(state);
@@ -523,7 +554,8 @@ export function tryBuild(
   let pos = findPlacement(state, kind, center, targetHomes, radius, 14);
   if (!pos) pos = findPlacement(state, kind, center, targetHomes, radius);
   if (!pos) {
-    cache.noSpace.add(kind);
+    // A region building with no spot yet means the player has not reached or cleared that region, not that the valley is full.
+    if (!def.region) cache.noSpace.add(kind);
     return null;
   }
   return placeBuilding(state, kind, pos.x, pos.y);
@@ -531,7 +563,8 @@ export function tryBuild(
 
 /** Tries to place a home where existing water/market/beauty already cover it when possible. */
 export function tryBuildHome(state: GameState, def: BuildingDef, preferServices: boolean): Building | null {
-  if (state.level < def.level || state.coins < def.cost) return null;
+  if (state.level < def.level || state.era < (def.era ?? 0) || state.coins < def.cost) return null;
+  if (atBuildLimit(state, def.kind)) return null;
   const hall = townHall(state);
   const anchor = centroid(state, hall ? [hall, ...getHomes(state)] : getHomes(state));
 
@@ -682,7 +715,7 @@ export function clearOwnedWildNear(
   }
   if (!target) return null;
   wildIds.delete(target.id);
-  return removeBuilding(state, target.id);
+  return removeBuilding(state, target.id)?.coins ?? null;
 }
 
 /** Removes one wild removable building on owned land furthest from the town centre. */
@@ -704,7 +737,7 @@ export function removeWildBuilding(state: GameState, wildIds: Set<number>): numb
   }
   if (!target) return null;
   wildIds.delete(target.id);
-  return removeBuilding(state, target.id);
+  return removeBuilding(state, target.id)?.coins ?? null;
 }
 
 /** Total refund available from player-placed removable buildings vs initial wild buildings. */
@@ -719,7 +752,7 @@ export function removableRefunds(state: GameState, wildIds: Set<number>): {
   for (const b of state.buildings) {
     const def = BUILDINGS[b.kind];
     if (def.removable === false) continue;
-    const refund = refundOf(state, b);
+    const refund = refundOf(state, b).coins;
     if (wildIds.has(b.id)) {
       wildCount++;
       wildRefund += refund;

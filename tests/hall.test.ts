@@ -1,15 +1,17 @@
 // What the town hall's strip shows: how much of each group is up to date for
-// the age, what is behind and what is missing (src/ui/progress.ts), and the
-// goal flag's row of things to do (src/ui/goals.ts).
+// the age, what is behind and what is missing (src/ui/progress.ts, from the
+// rules' own list), and the goal flag's row of things to do (src/ui/goals.ts).
 
 import { describe, expect, it } from 'vitest';
 import { isDecoration } from '../src/sim/categories';
-import { BUILDINGS, ERAS, type BuildingKind } from '../src/sim/defs';
+import { BUILDINGS, ERAS, type BuildingKind, type Group } from '../src/sim/defs';
+import { essentials, upToDate } from '../src/sim/eras';
 import { QUESTS } from '../src/sim/quests';
 import { recompute } from '../src/sim/sim';
 import { centreOf, insertBuilding, newGame, onWildLand, townHall, type GameState } from '../src/sim/state';
 import { wishesOf } from '../src/ui/goals';
-import { hallGroups, upToDate, type HallGroupId } from '../src/ui/progress';
+import { HallView, type HallHandlers } from '../src/ui/hall';
+import { hallGroups, type HallGroup } from '../src/ui/progress';
 
 /** A village in `era` with these buildings on free ground of its own, in rows away from the hall. */
 function village(era: number, kinds: BuildingKind[]): GameState {
@@ -31,26 +33,30 @@ function village(era: number, kinds: BuildingKind[]): GameState {
   return state;
 }
 
-const group = (state: GameState, id: HallGroupId) => hallGroups(state).find((g) => g.id === id);
+const group = (state: GameState, id: Group) => hallGroups(state).find((g) => g.id === id);
+const stillToBuild = (g: HallGroup): number => g.missing.reduce((n, m) => n + m.count, 0);
+const kindsMissing = (g: HallGroup): BuildingKind[] => g.missing.map((m) => m.kind);
 
 describe('nothing left behind', () => {
   it('counts what stands by group, and as up to date what this age has nothing better for', () => {
     const kinds: BuildingKind[] = ['cottage', 'cottage_2', 'cottage_3', 'well', 'market', 'barn', 'coop', 'field', 'windmill'];
     // Grand Houses open with the Village: before that, a Timber House is the best there is.
     expect(BUILDINGS.cottage_3.era).toBe(1);
-    expect(group(village(0, kinds), 'homes')).toMatchObject({ have: 2, need: 3 });
+    // The next hall asks for more homes than these three: those still to be built count too.
+    const need = (era: number): number => Math.max(3, ERAS[era + 1]!.needs.homes);
+    expect(group(village(0, kinds), 'homes')).toMatchObject({ have: 2, need: need(0) });
     const state = village(1, kinds);
-    expect(group(state, 'homes')).toMatchObject({ have: 1, need: 3 });
-    expect(upToDate(state, state.buildings.find((b) => b.kind === 'cottage_2')!)).toBe(false);
+    expect(group(state, 'homes')).toMatchObject({ have: 1, need: need(1) });
+    expect(upToDate('cottage_2', 1)).toBe(false);
     for (const g of hallGroups(state)) {
-      expect(g.have + g.behind.length + g.missing.length, g.id).toBe(g.need);
+      expect(g.have + g.behind.length + stillToBuild(g), g.id).toBe(g.need);
       expect(g.need, g.id).toBeGreaterThan(0);
     }
   });
 
   it('leaves out what is only pretty, what grew wild, what is laid, and the hall itself', () => {
     const state = village(0, ['bench', 'tree_oak', 'fence', 'fountain', 'road', 'cottage']);
-    const counted = hallGroups(state).reduce((n, g) => n + g.need - g.missing.length, 0);
+    const counted = hallGroups(state).reduce((n, g) => n + g.need - stillToBuild(g), 0);
     expect(counted).toBe(1);
     // There is far more on the player's land than that.
     expect(state.buildings.filter((b) => !onWildLand(state, b) && !isDecoration(b.kind)).length).toBeGreaterThan(3);
@@ -69,22 +75,53 @@ describe('nothing left behind', () => {
   });
 
   it('counts a building the next age asks for as missing, and as behind once a lower one stands', () => {
-    // Market Town asks for a covered market and a quarry.
+    // Market Town asks for a market and a quarry.
     const without = village(2, ['cottage']);
-    expect(group(without, 'services')!.missing).toContain('market');
-    expect(group(without, 'work')!.missing).toContain('quarry');
+    expect(kindsMissing(group(without, 'services')!)).toContain('market');
+    expect(kindsMissing(group(without, 'work')!)).toContain('quarry');
     const withMarket = village(2, ['cottage', 'market']);
     const services = group(withMarket, 'services')!;
-    expect(services.missing).not.toContain('market');
+    expect(kindsMissing(services)).not.toContain('market');
     expect(services.behind).toHaveLength(1);
     // A sight the age asks for has a place too: nothing the hall needs goes unsaid.
     const town = village(3, ['cottage']);
-    expect(hallGroups(town).flatMap((g) => g.missing)).toEqual(expect.arrayContaining(['clock_tower', 'caravan_stop']));
+    expect(hallGroups(town).flatMap(kindsMissing)).toEqual(expect.arrayContaining(['clock_tower', 'caravan_stop']));
+  });
+
+  it('shows with each tap the next building that is behind, then each kind still to be built, and goes round again', () => {
+    const state = village(2, ['cottage', 'market', 'market_2', 'market']);
+    const services = group(state, 'services')!;
+    expect(services.behind).toHaveLength(2);
+    expect(services.missing.length).toBeGreaterThan(1);
+    const seen: (number | BuildingKind)[] = [];
+    const see = (at: number | BuildingKind): void => { seen.push(at); };
+    const nothing = (): void => undefined;
+    const handlers: HallHandlers = { show: see, build: see, upgrade: nothing, mark: nothing, other: nothing };
+    const tap = (): void => new HallView(townHall(state)!, '/', turn, handlers).act('group', { dataset: { group: 'services' } } as unknown as HTMLElement, state);
+    const turn = {};
+    const round = [...services.behind, ...kindsMissing(services)];
+    for (let i = 0; i <= round.length; i++) tap();
+    expect(seen).toEqual([...round, round[0]]);
+    // One that is being worked on needs nothing more.
+    const [first, second] = services.behind;
+    state.byId.get(second!)!.improvement = { to: 'market_2', startedAt: state.time };
+    tap();
+    expect(seen.at(-1)).toBe(kindsMissing(services)[0]);
+    expect(seen.at(-2)).toBe(first);
   });
 
   it('has nothing left once every building is at its age’s best and nothing is missing', () => {
+    // The last age asks for nothing more, so only what stands counts.
     const state = village(4, ['cottage_3', 'market_2']);
-    for (const g of hallGroups(state)) expect(g.have, g.id).toBe(g.need);
+    for (const g of hallGroups(state)) expect(g, g.id).toMatchObject({ have: g.need, behind: [], missing: [] });
+    // Before it, all the next hall asks for has to stand, at its best.
+    const best = (kind: BuildingKind): BuildingKind => {
+      const next = BUILDINGS[kind].upgradeTo;
+      return next && (BUILDINGS[next].era ?? 0) <= 0 ? best(next) : kind;
+    };
+    const { homes, fields } = ERAS[1]!.needs;
+    const hamlet = village(0, [...Array<BuildingKind>(homes).fill('cottage'), ...Array<BuildingKind>(fields).fill('field'), ...essentials(1)].map(best));
+    for (const g of hallGroups(hamlet)) expect(g, g.id).toMatchObject({ have: g.need, behind: [], missing: [] });
   });
 });
 

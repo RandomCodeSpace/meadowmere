@@ -63,11 +63,34 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   Code that means "a decoration" uses `isDecoration`, never a tab: decorations sit in several.
   `variants.ts` picks which look-alike model (`MODEL_VARIANTS`, `ANIMAL_VARIANTS`, `CITIZEN_BODIES`,
   `CITIZEN_HEADS` in `defs.ts`) each tree, rock, animal and villager is drawn with, from a hash.
-  Buildings improve in place along `upgradeTo` (cottage, town hall, market, tavern); code that
+  Buildings improve in place along `upgradeTo` (chains of any length: data in `defs.ts` only); code that
   looks for a kind by name uses `isKind(kind, 'market')` or `townHall(state)` so every tier counts.
+  Improving takes time (`improveSeconds`: `IMPROVE_SECONDS` by level, `EraDef.raiseSeconds` for the hall;
+  never over 30 minutes), any number at once. `upgradeBuilding` pays and sets `Building.improvement`;
+  until `finishImprovement` the building stays what it was and keeps working. `cancelImprovement` gives
+  everything back. `state.sites` holds what is being built and improved (improvements are saved as `im`).
+  There are four resources (`RESOURCE_INFO` in `defs.ts`, the one table of where each comes from and what
+  it is for; read it through `resourceInfo(what, era)` in `eras.ts`, because the two materials can change
+  with the era: `EraDef.materials`): coins without limit, and food, wood and stone in one store
+  (`state.food`, `.wood`, `.stone`) with one limit for each (`state.storage`: `BASE_STORAGE`, the hall, barns).
+  One action gives one thing: a crop is food, a producer gives `produce.gives`. A harvest or batch goes in
+  whole or waits (`waitsForRoom`); trees, rocks, fish taken by hand and refunds always go in. Everything
+  costs coins and at most one of wood and stone. Buildings that make nothing themselves help others with
+  one number (`BuildingDef.helps`, worked out in `refreshBonuses`). `resources.ts` has the words and numbers
+  the interface shows (`flows`: income and use a minute).
+  Nothing comes from nothing: `refundOf` gives everything back for an unfinished building and half of all
+  that was paid (improvements too) for a finished one; experience for building is paid once for each the
+  village has ever had at once (`state.raised`, saved as `xb`); the merchant's swaps lose a little.
+  `pnpm balance -- --loopholes-only` hunts for ways round this in played villages, and must find none.
   `eras.ts` is the five settlement eras (`ERAS` in `defs.ts`: Hamlet, Village, Town, Market Town,
   City). The era is the town hall's tier (`state.era`, derived): raising the hall needs the era's
-  villagers, happiness and buildings (`eraNeeds`); each era caps the population, opens buildings
+  villagers and happiness, and nothing left behind (`eraNeeds`). `leftBehind` is the one list of what is:
+  by group (homes, farm, work, services, storage: `upkeepGroup`), every building without every improvement
+  its eras have opened or still being worked on, and every essential that does not stand
+  (`EraDef.needs`: homes, fields, and one of each building named so far). The rule, the hall's panel, the
+  goals (`Quest.group`, made by `readyGoals`) and the guide all read it. No improvement may need more than
+  the next hall does (`tests/upkeep.test.ts` checks every chain and era). `buildLimit(kind, era)` is how many
+  of a kind an era allows. Each era caps the population, opens buildings
   (`BuildingDef.era`) and outer regions (`REGION_ERA`). Saves from before eras are placed in the era
   their hall and head count call for. Goals (`quests.ts`) name the building (`Quest.building`) or
   era (`Quest.era`) they ask for; a goal never asks for a building its era has not opened yet.
@@ -83,13 +106,16 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   `models-base.bin`. Every caller in `src/render/` must pass age-keyed names through `models.resolve(key)` (or
   `models.resolveAge(age, templates)` when multiple parts such as a villager's body and head must share one loaded age),
   and re-check when `models.version` advances so fallbacks swap cleanly once the age pack arrives.
+  The village lives only while the game is open: there is no catch-up, `savedAt` is only for showing, and
+  every time in the rules is play time.
   `weather.ts` is the time of day and the weather: both follow from the seed and `state.time` alone
-  (nothing saved), except that "Follow my clock" sets `state.localClock` every frame. Rain waters
+  (nothing saved). "Follow my clock" sets `state.localClock` every frame, which changes only the light of
+  the hour (`skyTime`), never a rule. Rain waters
   crops and clear daytime skies lift happiness (numbers in `defs.ts`).
   The map is 96×96: the 72×72 valley in the middle (it grows wild exactly as the 72×72 map did),
   and an outer ring one plot deep of four regions (`regionAt`: hills north, river east, forest
   south, road west). Region buildings carry `region` (and `beside` water or road) and are built
-  only there; the quarry's stone (a good) pays for `stone` costs. Caravans (`trade.ts`) come to a
+  only there; the quarry gives stone. Caravans (`trade.ts`) come to a
   caravan stop with one big order. Kinds with no model yet are drawn from pieces of others
   (`STAND_INS` in `defs.ts`): remove an entry once its GLB and thumbnail are in `art/`.
   `coast.ts` is the sea in the east (water version 3): the shore, the harbour bay, the river mouth and
@@ -104,29 +130,29 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   `spells.ts` plans the weather: every `WEATHER_ROUND` spells has a storm, a cold snap and a windy spell.
   `vista.ts` is `seaFog`, `snowLine` and `windAt`, for the picture only.
   The seasons (`SEASONS`, `SEASON_DAYS` in `defs.ts`) follow from the clock too (`seasonAt`, `yearPosition`
-  in `weather.ts`; the calendar while following the phone's clock): they shift the weather's odds and turn
+  in `weather.ts`): they shift the weather's odds and turn
   rain to snow in winter (spring and autumn have a cold snap). `seasons.ts` is what the season, the weather and the hour do to the farm: each
-  crop's pace (`CROP_SEASONS`) and each good's (`PRODUCE_BOOSTS`), applied once a game second by moving
+  crop's pace (`CROP_SEASONS`) and each producer's (`produce.boost` in `PRODUCE_BOOSTS`), applied once a game second by moving
   `plantedAt` and `batchStart` (nothing new saved), and the plain words the weather chip and panels show.
   `water.ts` is life on the water: fish rise at places on every pond, the river and the sea (`activeFish`),
   from the seed and the clock alone, of a kind for the water, the hour and the weather (`FISH`);
   a tap catches one within `FISH_REACH` of a building with `fishing` (jetty, bridge, fishing dock,
   boathouse) into the fish book (`state.waterside`, saved as `w`). Jetties (`leisure: 'swim'`) and
   boathouses (`'boat'`) lift nearby homes on warm or fair days; lantern nights lift every home.
-  A batch can need an `input` from the storehouse (the water mill grinds wheat into flour).
   `perks.ts` is the one place perks are applied: buildings that look after themselves. A perk
-  (`PERKS` in `defs.ts`) is bought once for a family (`PERK_FAMILY`: fields, pens and ponds,
-  workplaces), opens with an era, and can be switched off per building (`Building.perksOff`); a
-  field keeps a crop (`Building.assign`) with the seed drill. `stepPerks` runs once a game second,
-  so also in `fastForward`: the hands take what is ready `AUTO_DELAY` late, for `AUTO_XP` of the
-  experience, never into the last `AUTO_ROOM` of the storehouse (a building waiting for room is
-  `stuck`, drawn with a crate), and 'speed' perks multiply with the rain's growth. Saved as `pk`
-  and `ab`, both optional.
+  (`PERKS` in `defs.ts`) opens for a whole family (`PERK_FAMILY`: fields, pens and ponds,
+  workplaces) with an era, for nothing; a field keeps a crop (`Building.assign`) with the seed drill.
+  `stepPerks` runs once a game second: the hands take what is ready `AUTO_DELAY` late, for `AUTO_XP` of the
+  experience (a building waiting for room is drawn with a crate), and 'speed' perks multiply with the
+  rain's growth.
   `arrange.ts` moves buildings about for nothing. The player edits a draft (`startEdit`: a copy of the
   village, never saved); `applyLayout` takes over the new places, all or none, checking every rule of
   placing for the whole result, and changes nothing but positions (`tests/arrange.test.ts` fuzzes this).
   What grew wild and canals stay put. Anything new that depends on where a building stands must follow a
   move: derive it from `state.rev`, or settle it in `applyLayout` as for the villagers' routes.
+  `save.ts` reads every older save: one without `xb` is from before the four resources, and `OLD_GOODS`,
+  `OLD_CROPS` and their like in `defs.ts` say what its goods, crops and perks become. `SAVE_VERSION` stays 1:
+  an older build starts a new village when it cannot read a save.
 - `src/render/` — three.js only. Reads the game state, never changes it. `renderer.ts` draws the
   village; `effects.ts` the pond surface and particles; `ground.ts` grass colours, tufts and
   flowers; `animals.ts` the animals in their pens; `life.ts` the ducks, lily pads and reeds on the
@@ -192,12 +218,13 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   `hall.ts` (the town hall and what the next one waits for), `goals.ts` (behind the goal's flag: anything that
   asks something of the player joins as a `Wish`), `sky.ts` (behind the level: season, weather, what grows faster),
   `mood.ts` (happiness), `settings.ts` (Settings, What's new, backup, cloud save) and `confirm.ts` (a question
-  before something that cannot be undone), `orders.ts` (orders, the merchant), `fishbook.ts`, `automation.ts` and
-  `storehouse.ts` (goes when the village has only the four resources). A view writes its strip with `panel.write(key, …)`, again only when
+  before something that cannot be undone), `orders.ts` (orders, the merchant), `fishbook.ts` and
+  `automation.ts`. A view writes its strip with `panel.write(key, …)`, again only when
   the key changes, and what runs on in it through `panel.dyn`.
-  `progress.ts` is the only file that knows what the next town hall waits for, by group, and which buildings are behind.
+  `progress.ts` gives each group of `leftBehind` (`src/sim/eras.ts`) its picture for the hall's strip: the only file
+  of the interface that knows what the next town hall waits for.
   `resources.ts` is the only file that knows where the rules keep the four resources and what each is called,
-  `trade.ts` the only one that knows how they write down an order and the merchant's deals.
+  `trade.ts` the only one that knows how they write down an order and the merchant's deal.
   `facts.ts` turns what a building does into pictures with numbers. Styles: `menus.css`; `styles.css` holds the
   stage and the guide.
   The guide (`guide.ts`) reads where its button is on every update (safe areas can arrive late and
@@ -226,7 +253,7 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   ships 176 px copies of only the thumbnails the menus show. Nothing generated is committed, so it
   cannot fall behind the GLBs, and a machine without Blender builds the game from what is in `art/`.
 - `public/probe.html` — standalone page that measures the real frame rate on a phone.
-- `tests/sim.test.ts` — the rules. `tests/menus.test.ts` — what the menus read: resources, facts, pictures, font. `tests/regions.test.ts` — the outer regions, caravans, the camera limits. `tests/water.test.ts` — fish, the fish book, water buildings, leisure on the water. `tests/coast.test.ts`, `tests/shore.test.ts` — the coast, and saves from before the sea. `tests/vista.test.ts` — the weather's plan, fog, the snow line and wind. `tests/perks.test.ts` — perks, automation, storage caps, catch-up, saves. `tests/boundaries.test.ts` — fence and wall pieces. `tests/pack.test.ts` — the model pack and thumbnails against
+- `tests/sim.test.ts` — the rules. `tests/menus.test.ts` — what the menus read: resources, facts, pictures, font. `tests/regions.test.ts` — the outer regions, caravans, the camera limits. `tests/water.test.ts` — fish, the fish book, water buildings, leisure on the water. `tests/coast.test.ts`, `tests/shore.test.ts` — the coast, and saves from before the sea. `tests/vista.test.ts` — the weather's plan, fog, the snow line and wind. `tests/perks.test.ts` — perks, automation, storage limits, saves. `tests/resources.test.ts` — the four resources, helpers, and that nothing comes from nothing. `tests/upkeep.test.ts` — nothing left behind, improvements that take time. `tests/helpers.ts` — `improve`, `put`, `catchUp` and other small helpers for tests. `tests/old-saves.test.ts` — real saves from before the four resources (`tests/fixtures/`). `tests/boundaries.test.ts` — fence and wall pieces. `tests/pack.test.ts` — the model pack and thumbnails against
   their sources in `art/`. `tests/places.test.ts` — the map's geometry, the places it lists, picking by line of sight. `tests/e2e/` — the browser play tests.
 
 ## Rules for every agent, on every machine

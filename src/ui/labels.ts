@@ -13,7 +13,7 @@ import { inSea } from '../sim/shore';
 import { fishNear } from '../sim/water';
 import { formatTime } from './dom';
 import type { Fact } from './facts';
-import { goodIcon, lookOf } from './resources';
+import { given, lookOf } from './resources';
 import { moodIcon } from './topbar';
 
 export type LabelKind = 'villager' | 'animal' | 'pet' | 'duck' | 'crop' | 'nature' | 'decor' | 'pond' | 'beyond';
@@ -70,12 +70,12 @@ export function labelOf(state: GameState, target: LabelTarget, trades: ReadonlyM
       const pen = state.byId.get(target.penId);
       const a = pen && animalInfo(state, pen);
       if (!pen || !a) return null;
-      const good = BUILDINGS[pen.kind].produce!.good;
-      const gives = [fact(goodIcon(good), `+${a.goods}`, `${a.goods} ${a.produceName.toLowerCase()}`), ...(a.food ? [fact('food', `+${a.food}`, `${a.food} food`)] : [])];
+      const { icon, name } = given(a.gives, state.era);
+      const gives = [fact(icon, `+${a.amount}`, `${a.amount} ${name}`)];
       return {
         kind: 'animal', icon: iconName(a.emoji), title: a.label,
         facts: a.ready ? [] : [fact('time', Number.isFinite(a.timeLeft) ? formatTime(a.timeLeft) : 'Resting', 'Time left'), ...gives, ...paceFact(a.pace)],
-        action: a.ready ? { act: 'collect', text: 'Collect', icon: goodIcon(good), label: `Collect ${a.produceName.toLowerCase()}`, gains: gives, go: true }
+        action: a.ready ? { act: 'collect', text: 'Collect', icon: iconName(a.produceEmoji), label: `Collect ${a.produceName.toLowerCase()}`, gains: gives, go: true }
           : { act: 'open', text: BUILDINGS[pen.kind].name, icon: iconName(a.emoji), label: `${BUILDINGS[pen.kind].name}: more`, gains: [] },
       };
     }
@@ -126,10 +126,9 @@ function standing(state: GameState, b: Building): Label | null {
   if (b.kind === 'field' && b.crop) {
     const c = cropInfo(state, b);
     if (!c) return null;
-    const good = goodIcon(c.crop);
-    const gives = [fact(good, `+${c.goods}`, `${c.goods} ${c.name.toLowerCase()}`), fact('food', `+${c.food}`, `${c.food} food`)];
+    const gives = [fact('food', `+${c.food}`, `${c.food} food`)];
     return {
-      kind: 'crop', icon: good, title: c.name,
+      kind: 'crop', icon: iconName(c.emoji), title: c.name,
       facts: c.ready ? [] : [fact('time', formatTime(c.timeLeft), 'Time left'), ...gives, ...(c.irrigated ? [fact('water', `+${Math.round(IRRIGATION_GROWTH * 100)}%`, 'Watered by a canal')] : []), ...paceFact(c.pace)],
       action: c.ready ? { act: 'harvest', text: 'Harvest', icon: 'sickle', label: `Harvest ${c.name.toLowerCase()}`, gains: gives, go: true } : clear([]),
     };

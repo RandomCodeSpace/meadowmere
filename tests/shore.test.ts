@@ -3,7 +3,7 @@
 // before there was a sea. Nothing in them may be lost.
 import { describe, expect, it } from 'vitest';
 import { HARBOUR_Y, NO_SEA } from '../src/sim/coast';
-import { BUILDINGS, ERAS, FISH_ORDER, MAP_H, MAP_W, PLOTS_X, PLOTS_Y, PLOT_COUNT, PLOT_MIN_LAND, PLOT_SIZE, START_PLOT_X, START_PLOT_Y, WATER_VERSION, type BuildingKind } from '../src/sim/defs';
+import { BUILDINGS, CROPS, ERAS, FISH_ORDER, MAP_H, MAP_W, OLD_CROPS, PLOTS_X, PLOTS_Y, PLOT_COUNT, PLOT_MIN_LAND, PLOT_SIZE, START_PLOT_X, START_PLOT_Y, WATER_VERSION, type BuildingKind } from '../src/sim/defs';
 import { groundFor } from '../src/sim/places';
 import { decodeBackup, deserialize, encodeBackupSync, serialize, type SaveData } from '../src/sim/save';
 import { regionEra } from '../src/sim/eras';
@@ -41,7 +41,12 @@ function keepsAll(old: SaveData, state: GameState): void {
       continue;
     }
     expect(b && [b.kind, b.x, b.y, b.residents]).toEqual([kind, x, y, residents]);
-    if (crop) expect(b!.crop).toEqual({ kind: crop, plantedAt });
+    if (crop) {
+      // Its crop may be one that is gone: then the field has the one it became, ripe at the same moment.
+      const { now, growTime } = OLD_CROPS[crop]!;
+      expect(b!.crop!.kind).toBe(now);
+      expect(b!.crop!.plantedAt + CROPS[now].growTime, crop).toBeCloseTo(plantedAt + growTime, 6);
+    }
     if (def.beside === 'water' && beside(before, b!)) expect(beside(state, b!), kind).toBe(true);
     for (let dy = 0; dy < def.h; dy++) {
       for (let dx = 0; dx < def.w; dx++) {
@@ -68,7 +73,9 @@ describe.each(NAMES)('a village from before the sea: %s', (name) => {
       const state = load(old, strict);
       keepsAll(old, state);
       expect(serialize(state, 1).land).toEqual(old.land);
-      expect([state.coins, state.food, state.level, state.time, state.waterVersion]).toEqual([old.coins, old.food, old.level, old.time, 2]);
+      expect([state.food, state.level, state.time, state.waterVersion]).toEqual([old.food, old.level, old.time, 2]);
+      // The goods of that time are paid out (tests/old-saves.test.ts counts them).
+      expect(state.coins).toBeGreaterThanOrEqual(old.coins);
     }
   });
 

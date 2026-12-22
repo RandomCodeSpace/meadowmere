@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { BUILDINGS, CROPS, ROCK_STONE, TREE_WOOD } from '../src/sim/defs';
 import { TOWNHALL_X, TOWNHALL_Y, emptyState, insertBuilding, newGame, type GameState } from '../src/sim/state';
 import { labelHtml, labelOf } from '../src/ui/labels';
-import { boardOf, dealsOf } from '../src/ui/trade';
+import { boardOf, dealOf } from '../src/ui/trade';
 
 const NO_TRADES = new Map();
 const about = (state: GameState, id: number) => labelOf(state, { type: 'building', id }, NO_TRADES);
@@ -30,8 +30,25 @@ describe('labels over small things', () => {
     expect(about(state, field.id)).toMatchObject({ kind: 'crop', title: CROPS.wheat.name, action: { act: 'clear' } });
     expect(about(state, field.id)!.facts[0]).toMatchObject({ icon: 'time' });
     field.crop.plantedAt = -1e6;
-    expect(about(state, field.id)).toMatchObject({ facts: [], action: { act: 'harvest', go: true } });
+    expect(about(state, field.id)).toMatchObject({ facts: [], action: { act: 'harvest', go: true, gains: [{ icon: 'food', text: `+${CROPS.wheat.food}` }] } });
     expect(labelHtml(about(state, field.id)!).match(/<button/g)).toHaveLength(1);
+  });
+
+  it('say what a hen, a sheep and a cow bring: the resource with its amount, and what is collected in words', () => {
+    const state = emptyState(7);
+    for (const [kind, title, icon, name, collect] of [
+      ['coop', 'Hen', 'food', 'food', 'Collect eggs'], ['sheep_pen', 'Sheep', 'coins', 'coins', 'Collect wool'], ['cow_pen', 'Cow', 'food', 'food', 'Collect milk'],
+    ] as const) {
+      const pen = insertBuilding(state, kind, TOWNHALL_X + 6, TOWNHALL_Y + 4 * state.buildings.length);
+      const { amount } = BUILDINGS[kind].produce!;
+      const brings = { icon, text: `+${amount}`, label: `${amount} ${name}` };
+      const label = () => labelOf(state, { type: 'animal', penId: pen.id, index: 0 }, NO_TRADES)!;
+      pen.batchStart = state.time;
+      expect(label()).toMatchObject({ title, action: { act: 'open' } });
+      expect(label().facts).toContainEqual(brings);
+      pen.batchStart = -1e6;
+      expect(label()).toMatchObject({ title, facts: [], action: { act: 'collect', label: collect, gains: [brings], go: true } });
+    }
   });
 
   it('keep to at most four facts for a home’s decoration, a villager’s needs and water', () => {
@@ -48,27 +65,31 @@ describe('labels over small things', () => {
 describe('trade as the menus read it', () => {
   it('puts the caravan first, and marks what can be filled', () => {
     const state = emptyState(7);
-    state.goods.wheat = 5;
+    state.food = 5.4;
     state.orders = [
-      { order: { id: 1, items: [{ good: 'wheat', count: 4 }], coins: 30, xp: 3 }, readyAt: 0 },
+      { order: { id: 1, want: 'food', count: 4, coins: 30, xp: 3 }, readyAt: 0 },
       { order: null, readyAt: 120 },
     ];
-    state.caravan.order = { id: 2, items: [{ good: 'wheat', count: 40 }], coins: 900, xp: 40 };
+    state.caravan.order = { id: 2, want: 'food', count: 40, coins: 900, xp: 40 };
     state.caravan.leavesAt = 500;
     expect(boardOf(state)).toMatchObject([
-      { id: 2, ready: false, leavesAt: 500, wants: [{ count: 40, have: 5, good: 'wheat' }] }, { id: 1, ready: true, coins: 30 }, { readyAt: 120 },
+      { id: 2, ready: false, leavesAt: 500, want: { count: 40, have: 5, what: 'food', name: 'food' } }, { id: 1, ready: true, coins: 30 }, { readyAt: 120 },
     ]);
   });
 
-  it('offers the merchant’s deals only while he is here, and says why one cannot be made', () => {
+  it('offers the merchant’s deal only while he is here and has some left, and says why it cannot be made', () => {
     const state = emptyState(7);
-    Object.assign(state.merchant, { want: 'eggs', wantLeft: 10, wantPrice: 14, leavesAt: 0 });
-    expect(dealsOf(state)).toEqual([]);
+    Object.assign(state.merchant, { deal: { take: 'food', takes: 40, give: 'wood', gives: 5 }, dealsLeft: 2, leavesAt: 0 });
+    state.food = 12;
+    state.wood = 0;
+    expect(dealOf(state)).toBeNull();
     state.merchant.leavesAt = 900;
-    expect(dealsOf(state)).toMatchObject([{ id: 'sell', times: [], why: 'None in store' }]);
-    state.goods.eggs = 1;
-    expect(dealsOf(state)[0]!.times).toEqual([1]);
-    state.goods.eggs = 30;
-    expect(dealsOf(state)[0]).toMatchObject({ times: [1, 10], gives: [{ count: 1 }], gets: [{ icon: 'coins', count: 14 }] });
+    expect(dealOf(state)).toMatchObject({ gives: { count: 40, name: 'food' }, gets: { count: 5, name: 'wood' }, left: 2, why: 'Only 12 in store' });
+    state.food = 40;
+    expect(dealOf(state)!.why).toBeUndefined();
+    state.wood = state.storage;
+    expect(dealOf(state)!.why).toBe('No room in store');
+    state.merchant.dealsLeft = 0;
+    expect(dealOf(state)).toBeNull();
   });
 });

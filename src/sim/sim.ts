@@ -2,16 +2,16 @@
 
 import {
   ALLOWANCE_BELOW, ALLOWANCE_RATE, BEAUTY_TARGET, BUILDINGS, EAT_SECONDS, HUNGRY_HAPPINESS,
-  LARDER_LOW_SECONDS, LEAVE_HAPPINESS, MAX_OFFLINE_SECONDS, MOVE_IN_HAPPINESS, NEED_ORDER, NEED_WEIGHTS, RAIN_GROWTH,
-  SUNNY_HAPPINESS, TAX_RATE, WEATHER,
+  LEAVE_HAPPINESS, LEAVE_SECONDS, MOVE_IN_HAPPINESS, NEED_ORDER, NEED_WEIGHTS, RAIN_GROWTH,
+  STORES, SUNNY_HAPPINESS, TAX_RATE, VALUE, WEATHER,
 } from './defs';
-import { VISITABLE, digCanalsOffline, removeCitizenOf, spawnCitizen, stepCitizens } from './citizens';
+import { VISITABLE, removeCitizenOf, spawnCitizen, stepCitizens } from './citizens';
 import { populationCap } from './eras';
-import { stepPerks, stuckCount } from './perks';
+import { stepPerks } from './perks';
 import { checkQuests } from './quests';
-import { caravanHere, stepTrade } from './trade';
+import { stepTrade } from './trade';
 import {
-  besides, buildingAt, cropStage, produceReady, stepConstruction, refreshCapacity, villagersBringIn, type Building, type GameState, type Needs,
+  besides, buildingAt, stepConstruction, refreshBonuses, refreshCapacity, type Building, type GameState, type Needs,
 } from './state';
 import { momentAt, tendGrowth } from './seasons';
 import { sunUp, timeOfDay, weatherAt } from './weather';
@@ -64,6 +64,7 @@ export function recompute(state: GameState): void {
   state.population = population;
   state.places = places;
   state.producers = producers;
+  refreshBonuses(state);
 
   // What each pretty thing gives: its comfort, more beside a path (a birch along the way).
   const worth: number[] = [];
@@ -179,12 +180,7 @@ export { cropGrowthRate } from './seasons';
 function needsTick(state: GameState): void {
   const moment = momentAt(state);
   const rain = WEATHER[moment.weather].rain;
-  // The perks' hands work first; then, if the store is still low, the villagers.
   stepPerks(state, rain);
-  // Running low, villagers bring in a ripe harvest themselves.
-  if (state.population > 0 && state.food < (state.population * LARDER_LOW_SECONDS) / EAT_SECONDS && villagersBringIn(state)) {
-    state.tended++;
-  }
   const food = foodNeed(state);
   const jobs = jobsNeed(state);
   // The season, the weather and the hour speed up or slow down what grows (see seasons.ts).
@@ -224,7 +220,7 @@ function needsTick(state: GameState): void {
     }
 
     if (b.residents > 0 && b.happiness < LEAVE_HAPPINESS) {
-      if (++b.leaveTimer >= 25) {
+      if (++b.leaveTimer >= LEAVE_SECONDS) {
         b.leaveTimer = 0;
         b.residents--;
         state.population--;
@@ -245,17 +241,23 @@ function needsTick(state: GameState): void {
   checkQuests(state);
 }
 
-interface EconomyIncome {
-  taxes: number;
-  allowance: number;
+/**
+ * Coins the homes pay each second. Villagers pay only as far as they are fed,
+ * and more when happy, so a village left alone earns until its food runs out.
+ */
+export function taxesPerSecond(state: GameState): number {
+  return state.population * TAX_RATE * foodNeed(state) * (0.4 + (0.8 * state.happiness) / 100) * (1 + state.taxBonus);
 }
 
-/** The taxes the village pays in a second: more people, fed and happy, pay more. */
-export function taxPerSecond(state: GameState): number {
-  return state.population * TAX_RATE * foodNeed(state) * (0.4 + (0.8 * state.happiness) / 100);
+/** What the village has in coins and in store, in coins. */
+export function wealth(state: GameState): number {
+  let sum = state.coins;
+  for (const what of STORES) sum += state[what] * VALUE[what];
+  return sum;
 }
 
-function stepEconomyCore(state: GameState, dt: number, income?: EconomyIncome): void {
+/** Everything except villagers walking around. Safe to call with a large `dt`. */
+export function stepEconomy(state: GameState, dt: number): void {
   const previousTime = state.time;
   state.time += dt;
   stepConstruction(state, previousTime);
@@ -264,23 +266,19 @@ function stepEconomyCore(state: GameState, dt: number, income?: EconomyIncome): 
   const pop = state.population;
   if (pop > 0) {
     state.food = Math.max(0, state.food - (pop * dt) / EAT_SECONDS);
-    // Villagers pay taxes only as far as they are fed, and more when happy.
-    // A village left alone therefore earns until its food runs out, no longer.
-    state.coinFrac += taxPerSecond(state) * dt;
+    state.coinFrac += taxesPerSecond(state) * dt;
     if (state.coinFrac >= 1) {
       const whole = Math.floor(state.coinFrac);
       state.coins += whole;
       state.coinFrac -= whole;
-      if (income) income.taxes += whole;
     }
   }
-  if (state.coins < ALLOWANCE_BELOW) {
+  if (wealth(state) < ALLOWANCE_BELOW) {
     state.coinFrac += ALLOWANCE_RATE * dt;
     if (state.coinFrac >= 1) {
       const whole = Math.floor(state.coinFrac);
       state.coins += whole;
       state.coinFrac -= whole;
-      if (income) income.allowance += whole;
     }
   }
 
@@ -291,118 +289,7 @@ function stepEconomyCore(state: GameState, dt: number, income?: EconomyIncome): 
   }
 }
 
-/** Everything except villagers walking around. Safe to call with a large `dt`. */
-export function stepEconomy(state: GameState, dt: number): void {
-  stepEconomyCore(state, dt);
-}
-
 export function step(state: GameState, dt: number): void {
   stepEconomy(state, dt);
   stepCitizens(state, dt);
-}
-
-export interface AwaySummary {
-  seconds: number;
-  /** Coins earned in taxes, not counting goal rewards or the allowance. */
-  coins: number;
-  /** Coins paid by the town hall allowance while the purse was low. */
-  allowance: number;
-  villagers: number;
-  ripe: number;
-  /** Goals completed while away, and the coins they paid. */
-  goals: number;
-  goalCoins: number;
-  /** Levels gained while away. */
-  levels: number;
-  /** Pens of animals with something to collect. */
-  pens: number;
-  /** True when there are villagers and the food store is empty on return. */
-  hungry: boolean;
-  /** New orders that appeared on the board. */
-  orders: number;
-  /** The travelling merchant: still here on return, came and went, or neither. */
-  merchant: 'here' | 'came' | null;
-  /** True when a caravan waits at the stop on return. */
-  caravan: boolean;
-  /** Harvests and batches the villagers brought in themselves while the food store ran low. */
-  tended: number;
-  /** Coins they paid for seed to sow those fields again. */
-  seedCoins: number;
-  /** Harvests and batches the perks' hands brought in. */
-  automated: number;
-  /** Buildings whose hands are waiting for room in the storehouse on return. */
-  stuck: number;
-}
-
-/**
- * Catches the village up after the game was closed or in the background.
- * Goals and level-ups reached meanwhile stay in `state.events` so the game can
- * still announce them; villagers coming and going are dropped as noise.
- */
-export function fastForward(state: GameState, seconds: number): AwaySummary {
-  const total = Number.isFinite(seconds) ? Math.max(0, Math.min(seconds, MAX_OFFLINE_SECONDS)) : 0;
-  const villagers = state.population;
-  const level = state.level;
-  const orders = state.nextOrderId;
-  const before = state.events.length;
-  const merchantWasHere = state.merchant.leavesAt > 0;
-  const tended = state.tended;
-  const seed = state.tendedSeed;
-  const automated = state.automated;
-  const income: EconomyIncome = { taxes: 0, allowance: 0 };
-  let left = total;
-  while (left > 0) {
-    const dt = Math.min(5, left);
-    digCanalsOffline(state, dt);
-    stepEconomyCore(state, dt, income);
-    left -= dt;
-  }
-
-  let goals = 0;
-  let goalCoins = 0;
-  let merchantCame = false;
-  let lastMerchant = -1;
-  for (let i = before; i < state.events.length; i++) {
-    const event = state.events[i]!;
-    if (event.type !== 'merchant') continue;
-    if (event.arrived) merchantCame = true;
-    lastMerchant = i;
-  }
-  // A short time away shows no welcome-back sheet, so the merchant's news is
-  // announced like any other: that he has parked, if he is here now, or that
-  // he moved on, if the player saw him before. A visit that came and went
-  // wholly while away is told only in the summary. (The sheet, which tells
-  // all of it, clears the announcements.)
-  const last = lastMerchant >= 0 ? state.events[lastMerchant] : undefined;
-  const keepMerchant = last?.type === 'merchant' && (last.arrived || (merchantWasHere && !merchantCame)) ? lastMerchant : -1;
-  let kept = before;
-  // Caravans that came and went while away are not news; one waiting now is told in the summary.
-  for (let i = before; i < state.events.length; i++) {
-    const event = state.events[i]!;
-    if (event.type === 'movein' || event.type === 'leave' || event.type === 'caravan' || event.type === 'lanterns') continue;
-    if (event.type === 'merchant' && i !== keepMerchant) continue;
-    if (event.type === 'quest') {
-      goals++;
-      goalCoins += event.reward;
-    }
-    state.events[kept++] = event;
-  }
-  state.events.length = kept;
-
-  let ripe = 0;
-  for (const b of state.buildings) if (cropStage(state, b) === 3) ripe++;
-  let pens = 0;
-  for (const b of state.buildings) if (produceReady(state, b)) pens++;
-  return {
-    seconds: total, coins: income.taxes, allowance: income.allowance, villagers: state.population - villagers, ripe,
-    goals, goalCoins, levels: state.level - level, pens,
-    hungry: state.population > 0 && state.food <= 0,
-    orders: state.nextOrderId - orders,
-    merchant: state.merchant.leavesAt > 0 ? 'here' : merchantCame ? 'came' : null,
-    caravan: caravanHere(state),
-    tended: state.tended - tended,
-    seedCoins: state.tendedSeed - seed,
-    automated: state.automated - automated,
-    stuck: stuckCount(state),
-  };
 }

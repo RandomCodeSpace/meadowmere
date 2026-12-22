@@ -61,7 +61,7 @@ export function splitModelKeys(keys: readonly string[]): { base: string[]; ages:
 
 export const EXTRA_MODELS = [
   'sprout',
-  // The merchant's wagon and the crates of goods by it and by the markets.
+  // The merchant's wagon and the crates by it and by the markets.
   'merchant_wagon', 'produce_crate_wheat', 'produce_crate_eggs', 'produce_crate_wool',
   // Pond life and pets (src/render/life.ts).
   'duck', 'lily_pads', 'reeds', 'river_reeds', 'river_rocks', 'dog', 'cat',

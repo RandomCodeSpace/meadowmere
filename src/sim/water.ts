@@ -5,13 +5,13 @@
 // nothing about a fish is saved but which showings were caught.
 
 import {
-  BUILDINGS, DAY_SECONDS, FISH, FISH_BITE_TWILIGHT, FISH_BITE_WET, FISH_CYCLE, FISH_ORDER, FISH_PLACES_MAX, FISH_PLACES_MIN,
+  BUILDINGS, FISH, FISH_BITE_TWILIGHT, FISH_BITE_WET, FISH_CYCLE, FISH_ORDER, FISH_PLACES_MAX, FISH_PLACES_MIN,
   FISH_REACH, FISH_STAY, RARE_FISH_TWILIGHT, RARE_FISH_WET,
   FISH_TILES, LANTERN_HAPPINESS, LANTERN_LEVEL, LANTERN_NIGHT_SHARE, MAP_H, MAP_W, BOAT_HAPPINESS, SWIM_HAPPINESS,
   WEATHER, type FishKind, type WeatherKind, type DayPhase,
 } from './defs';
 import {
-  addXp, centreOf, collectProduce, hash2, onWildLand, regionAt, storeFood, storeGoods,
+  addXp, centreOf, collectProduce, hash2, onWildLand, regionAt,
   type Building, type CollectResult, type GameState,
 } from './state';
 import { bySea } from './shore';
@@ -97,7 +97,7 @@ export interface Fish {
 const newFish = (): Fish => ({ place: 0, showing: 0, x: 0, y: 0, kind: 'minnow', river: false, sea: false, age: 0, left: 0 });
 
 /** Scratch for the moment a showing began: read without making anything. */
-const then = { seed: 0, time: 0, localClock: null as number | null };
+const then = { seed: 0, time: 0 };
 
 /** Which kinds bite on this water, in this part of the day, in this weather; in the fish book's order. */
 export function fishThatBite(river: boolean, phase: DayPhase, weather: WeatherKind, sea = false): FishKind[] {
@@ -170,7 +170,6 @@ function fishOf(state: GameState, body: WaterBody, k: number, out: Fish): boolea
   const rose = state.time - age;
   then.seed = seed;
   then.time = rose;
-  then.localClock = state.localClock === null ? null : state.localClock - age / DAY_SECONDS;
   const phase = dayPhase(timeOfDay(then));
   const weather = weatherAt(then);
   const stay = fishStay(phase, weather);
@@ -258,10 +257,6 @@ export type CatchError = 'gone' | 'reach';
 export interface CatchResult {
   kind: FishKind;
   food: number;
-  /** Units of fish that went into the storehouse. */
-  goods: number;
-  /** Coins: a rare fish's worth, and whatever did not fit and was sold. */
-  coins: number;
   xp: number;
   /** The first of its kind in the fish book. */
   first: boolean;
@@ -290,18 +285,9 @@ export function catchFish(state: GameState, place: number): CatchResult | null {
   state.waterside.taken.set(place, fish.showing);
   state.waterside.caught++;
   const first = logFish(state, fish.kind);
-  let coins = def.coins;
-  state.coins += def.coins;
-  coins += storeFood(state, def.food);
-  let goods = 0;
-  if (def.goods > 0) {
-    const stored = storeGoods(state, 'fish', def.goods);
-    goods = stored.stored;
-    coins += stored.coins;
-    state.produced.fish = state.time;
-  }
+  state.food += def.food;
   addXp(state, def.xp);
-  return { kind: fish.kind, food: def.food, goods, coins, xp: def.xp, first };
+  return { kind: fish.kind, food: def.food, xp: def.xp, first };
 }
 
 /**
@@ -314,7 +300,7 @@ export function collectBatch(state: GameState, id: number): (CollectResult & { f
   const started = b?.batchStart ?? 0;
   const result = collectProduce(state, id);
   if (!result || !b) return result;
-  if (BUILDINGS[b.kind].fishing && BUILDINGS[b.kind].produce?.good === 'fish') {
+  if (BUILDINGS[b.kind].fishing && BUILDINGS[b.kind].produce?.boost === 'fish') {
     const sea = bySea(state, b.x, b.y, BUILDINGS[b.kind].w, BUILDINGS[b.kind].h);
     const kind = pickFish(true, dayPhase(timeOfDay(state)), weatherAt(state), hash2(b.id, Math.floor(started), state.seed + 941), sea);
     return { ...result, fish: kind, first: logFish(state, kind) };
@@ -379,7 +365,7 @@ export function boatingWeather(state: GameState): boolean {
  * Nights are numbered so that a night's evening and the small hours after it
  * share a number: the night that began on day d is night d.
  */
-export function lanternNightNumber(state: Pick<GameState, 'time' | 'localClock'>): number {
+export function lanternNightNumber(state: Pick<GameState, 'time'>): number {
   return Math.floor(dayCount(state) - 0.5);
 }
 

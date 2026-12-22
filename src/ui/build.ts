@@ -2,7 +2,7 @@
 // standing over the strip, and a line on what is picked. See docs/menus.md.
 
 import { thumbFile } from '../assets';
-import { icon } from '../icons';
+import { icon, iconName, type IconName } from '../icons';
 import { thumbnailOf } from '../render/pack';
 import { BUILD_GROUPS, groupOf, kindOpen, prettyPart, tabLock, type BuildGroup, type GroupId, type TabLock } from '../sim/categories';
 import {
@@ -10,12 +10,12 @@ import {
 } from '../sim/defs';
 import { regionEra } from '../sim/eras';
 import { cropTag } from '../sim/seasons';
-import { atBuildLimit, buildingCount, upgradeError, xpForLevel, type Building, type GameState } from '../sim/state';
+import { atBuildLimit, buildLimit, buildingCount, upgradeError, xpForLevel, type Building, type GameState } from '../sim/state';
 import { seasonAt } from '../sim/weather';
 import { $, escapeHtml, forget, formatTime, number, setAttr, setHtml, toggle } from './dom';
 import { factsHtml, factsOf, placeOf } from './facts';
 import type { Tool } from './hud';
-import { goodIcon, materialSource, priceOf, purse, type PricePart } from './resources';
+import { given, materialSource, priceOf, purse, type PricePart } from './resources';
 import { CROSS, Strip } from './strip';
 
 export interface BuildHandlers {
@@ -51,6 +51,9 @@ export function markShort(el: Element, price: readonly PricePart[]): boolean {
 /** A price in words, for screen readers. */
 export const priceWords = (price: readonly PricePart[]): string => price.map((p) => `${p.need} ${p.name}`).join(', ');
 
+/** The picture of a crop: its harvest. */
+export const cropIcon = (crop: CropKind): IconName => iconName(CROPS[crop].emoji);
+
 /** A crop's card: in Plant, and in the details of a field, where `act` is what a tap on it does. */
 export function cropCard(state: GameState, crop: CropKind, active: boolean, act?: 'plant' | 'assign'): string {
   const def = CROPS[crop];
@@ -59,7 +62,7 @@ export function cropCard(state: GameState, crop: CropKind, active: boolean, act?
   const label = locked ? `${def.name}, opens at level ${def.level}`
     : `${def.name}, ${def.cost} coins, ${formatTime(def.growTime)}, ${def.food} food${season ? `, ${season.text.toLowerCase()}` : ''}`;
   return `<button class="card crop${active ? ' active' : ''}${locked ? ' locked' : ''}" aria-label="${label}" data-crop="${crop}"${act ? ` data-act="${act}"` : ''}`
-    + `${locked && act ? ' disabled' : ''}>${icon(goodIcon(crop))}`
+    + `${locked && act ? ' disabled' : ''}>${icon(cropIcon(crop))}`
     + (season ? `<span class="season ${season.cls}">${icon(season.cls === 'good' ? 'upgrade' : 'decline')}</span>` : '')
     + `<span class="tag">${locked ? `${icon('locked')}<b>${def.level}</b>` : `<span class="cost" data-part="coins">${icon('coins')}<b>${def.cost}</b></span><b class="time">${formatTime(def.growTime)}</b>`}</span></button>`;
 }
@@ -312,7 +315,7 @@ export class BuildStrip {
         continue;
       }
       toggle(el, 'poor', markShort(el, priceOf(state, BUILDINGS[kind])));
-      const most = BUILD_LIMITS[kind]?.[state.era];
+      const most = buildLimit(kind, state.era);
       if (most === undefined) continue;
       const count = buildingCount(state, kind);
       el.querySelector('.quota')!.textContent = `${count}/${most}`;
@@ -324,10 +327,10 @@ export class BuildStrip {
 
   private noteKind(state: GameState, kind: BuildingKind): void {
     const def = BUILDINGS[kind];
-    const most = BUILD_LIMITS[kind]?.[state.era];
+    const most = buildLimit(kind, state.era);
     // Where it goes comes first: with that wrong, nothing else matters.
     const place = placeOf(def);
-    const facts = [...(place ? [place] : []), ...factsOf(def)];
+    const facts = [...(place ? [place] : []), ...factsOf(def, state.era)];
     setHtml(this.note, `<span class="about cut">${escapeHtml(def.desc)}</span>`
       + `<span class="line"><b class="name">${escapeHtml(def.name)}</b>${factsHtml(facts.slice(0, 2))}`
       + (most === undefined ? '' : `<b class="quota" aria-label="${buildingCount(state, kind)} of ${most} built">${buildingCount(state, kind)}/${most}</b>`) + '</span>');
@@ -336,10 +339,10 @@ export class BuildStrip {
   private noteCrop(state: GameState, crop: CropKind): void {
     const def = CROPS[crop];
     const season = cropTag(crop, seasonAt(state));
+    const food = given('food', state.era);
     setHtml(this.note, `<span class="line"><b class="name">${def.name}</b>`
       + factsHtml([
-        { icon: 'food', text: `+${Math.round(def.food * (1 + state.harvestBonus))}`, label: `${def.food} food a harvest` },
-        { icon: goodIcon(crop), text: `+${def.goods}`, label: `${def.goods} ${def.name.toLowerCase()} a harvest` },
+        { icon: food.icon, text: `+${def.food}`, label: `${def.food} ${food.name} a harvest` },
         ...(season ? [{ icon: season.cls === 'good' ? 'upgrade' as const : 'decline' as const, text: season.text, label: season.text }] : []),
       ]) + '</span>');
   }

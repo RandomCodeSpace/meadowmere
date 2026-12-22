@@ -70,6 +70,10 @@ function village(seed = 7): GameState {
   // A stretch of path in the western region, for the caravan stop to stand by.
   for (let y = 44; y < 49; y++) put(s, 'road', 6, y);
   put(s, 'caravan_stop', 7, 45);
+  // Being improved while it is moved.
+  const barn = one(s, 'barn');
+  barn.improvement = { to: 'barn_2', startedAt: 4980 };
+  s.sites.push(barn);
   refreshCapacity(s);
   return s;
 }
@@ -326,7 +330,7 @@ describe('no sequence of edits changes anything but places', () => {
     const start = places(s);
     markCanal(s, ...canalSpot(s));
     const before = besidesPlaces(s);
-    const totals = { population: s.population, rng: s.rng, next: s.nextId, coins: s.coins, storage: s.storage, goods: s.goodsCapacity };
+    const totals = { population: s.population, rng: s.rng, next: s.nextId, coins: s.coins, storage: s.storage, stored: [s.food, s.wood, s.stone] };
     let r = seed * 7919;
     const rand = (n: number): number => {
       r = (Math.imul(r, 1103515245) + 12345) & 0x7fffffff;
@@ -364,7 +368,7 @@ describe('no sequence of edits changes anything but places', () => {
     expectSound(s);
     expect(besidesPlaces(s)).toEqual(before);
     refreshCapacity(s);
-    expect({ population: s.population, rng: s.rng, next: s.nextId, coins: s.coins, storage: s.storage, goods: s.goodsCapacity }).toEqual(totals);
+    expect({ population: s.population, rng: s.rng, next: s.nextId, coins: s.coins, storage: s.storage, stored: [s.food, s.wood, s.stone] }).toEqual(totals);
     // Undone to the end, the draft is the village it began as.
     while (undo(e));
     expect(places(e.state)).toEqual(start);
