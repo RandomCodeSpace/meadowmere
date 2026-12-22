@@ -241,6 +241,9 @@ def generate(models):
         b.bpy.context.view_layer.update()
         for o in b.parts():
             o.matrix_world = m @ o.matrix_world
+        # The pivots of moving parts shrink and rise with the model.
+        for part, (pivot, axis) in list(c._parts.items()):
+            c._parts[part] = (tuple(m @ b.Vector(pivot)), axis)
         b.bpy.context.view_layer.update()
         for o in b.parts():
             inverse = o.matrix_world.inverted()

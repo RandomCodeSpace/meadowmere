@@ -115,6 +115,8 @@ def home_3():
         ball(.065, (.14+.17*i, -.66+.06*(i % 2), .08), "leaf")
         ball(.045, (.14+.17*i, -.68+.06*(i % 2), .16), ("flower_purple", "flower_white", "flower_pink")[i % 3])
     b.shrub(-.88, .86, .13)
+    for o in b.parts():
+        o.location.x -= .045
 
 
 def home_4():
