@@ -63,6 +63,8 @@ export interface HudHandlers {
   upgrade(id: number, to: BuildingKind): void;
   /** Lends the builders at work on a building a hand. */
   lend(id: number): void;
+  /** Improves every building like this one, one after another as it can be paid, or begins no more of them. */
+  improveAll(kind: BuildingKind, on: boolean): void;
   /** Buy a plot of wild land at `price`, the price its button showed. */
   buy(plot: number, price: number): void;
   settings(settings: Settings): void;
@@ -84,6 +86,8 @@ export interface HudHandlers {
   mark(ids: readonly number[] | null): void;
   /** Lets a building collect itself, or not. */
   switchHands(id: number, on: boolean): void;
+  /** True while the village turns into its next age before the player's eyes. */
+  changingAge(): boolean;
   /** Brings goods to a landmark or a Great Work, or takes the work in hand to choose its place. */
   bringTo(kind: SiteKind, what: Stored): void;
   placeWork(kind: SiteKind): void;
@@ -441,6 +445,8 @@ export class Hud {
       case 'move': this.handlers.move(b); break;
       case 'upgrade': this.handlers.upgrade(b.id, target.dataset.to as BuildingKind); break;
       case 'lend': this.handlers.lend(b.id); break;
+      case 'improve-all': this.handlers.improveAll(b.kind, true); break;
+      case 'improve-stop': this.handlers.improveAll(b.kind, false); break;
       case 'hands': this.handlers.switchHands(b.id, target.getAttribute('aria-pressed') !== 'true'); break;
       case 'assign': this.handlers.assign(b.id, (target.dataset.crop || null) as CropKind | null); break;
     }
@@ -493,8 +499,15 @@ export class Hud {
     this.nextToast();
   }
 
-  /** Two at a time, and one over the map with its signs. */
+  /** The word about a new age: at once, and before all the news that came while the village changed. */
+  announce(text: string): void {
+    this.showToast(text, 'good', '');
+    this.nextToast();
+  }
+
+  /** Two at a time, and one over the map with its signs. None while the village changes: the word about its new age comes first. */
   private nextToast(): void {
+    if (this.handlers.changingAge()) return;
     const most = this.ui.classList.contains('map-open') ? 1 : 2;
     while (this.later.length && this.toasts.children.length < most) {
       const { text, kind, picture } = this.later.shift()!;

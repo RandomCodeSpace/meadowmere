@@ -10,6 +10,7 @@ import { GameRenderer, MAX_SPAN } from './render/renderer';
 import { stepsFromLink } from './render/landmarkview';
 import { worksFromLink } from './render/greatworkview';
 import { isGreatWork } from './sim/greatworks';
+import { improveAll, improveAllPlan, stopImproveAll } from './sim/improve';
 import { FINISHED } from './sim/landmarks';
 import { bringTo, siteOf, siteOfGoal, siteSpot, type SiteKind } from './sim/sites';
 import { STEP_WORDS } from './ui/landmark';
@@ -33,12 +34,13 @@ import { buildTime, bestSchool, improveTime, reasonText, researchError, startRes
 import {
   isClearableNature, isDecorOrPath, villagerInfo,
 } from './sim/inspect';
+import { SAVE_KEY, openVillage, type Opening } from './keep';
 import { decodeBackup, deserialize, encodeBackup, serialize, type SaveData } from './sim/save';
 import { refundText } from './sim/resources';
 import { step } from './sim/sim';
 import {
   buildingAt, improvementCost, lendHand, cancelImprovement, cancelOrFillCanal, centreOf, cropStage, harvestCrop, markCanal, newGame,
-  defNow, placeBuilding, placementError, plantCrop, plantError, produceReady, removeBuilding, townHall, waitsForRoom,
+  defNow, placeBuilding, placementError, plantCrop, plantError, produceReady, removeBuilding, townHall, upgradeError, waitsForRoom,
   upgradeBuilding, buyPlot, inBounds, landError, plotPrice, onWildLand, plotOfTile, plotRect, regionAt, tileIndex,
   tileOwned, type Building, type GameState, type PlaceError,
 } from './sim/state';
@@ -61,7 +63,6 @@ import { DEFAULT_SETTINGS, type Settings, type Sharpness } from './ui/settings';
 import { stage, type StageRect } from './ui/stage';
 import { stripBox } from './ui/strip';
 
-const SAVE_KEY = 'meadowmere.save.v1';
 const SETTINGS_KEY = 'meadowmere.settings.v1';
 const PIXEL_RATIO: Record<Sharpness, number> = { full: 3, balanced: 2, saver: 1.5 };
 const STRESS_WALKERS = 500;
@@ -163,6 +164,13 @@ function writeJson(key: string, value: unknown): void {
     // Storage can be full or blocked (private browsing); the game still plays.
   }
 }
+
+/** What the player reads when the save could not be opened as a whole (see src/keep.ts). */
+const NOT_WHOLE: Partial<Record<Opening, string>> = {
+  mended: 'A small part of your village could not be read and starts afresh. Everything else is here.',
+  before: 'Your last save could not be read. This is your village as it was before the update.',
+  lost: 'Your village could not be read. A copy of it is kept safe on this device.',
+};
 
 interface ActiveBubble {
   target: LabelTarget;
@@ -267,14 +275,13 @@ class Game {
   constructor(
     private canvas: HTMLCanvasElement,
     readonly renderer: GameRenderer,
-    initialState?: GameState | null,
-    initialSave?: SaveData | null,
+    loaded: GameState | null,
+    saved: SaveData | null,
+    how: Opening,
   ) {
     this.settings = { ...DEFAULT_SETTINGS, ...(readJson(SETTINGS_KEY) as Partial<Settings> | null) };
 
     // Time stands still while the game is closed: the village goes on from the moment it was saved.
-    const saved = initialSave !== undefined ? initialSave : (readJson(SAVE_KEY) as SaveData | null);
-    const loaded = initialState !== undefined ? initialState : deserialize(saved);
     if (loaded) {
       this.state = loaded;
       this.syncClock();
@@ -302,8 +309,10 @@ class Game {
       research: (tech) => this.research(tech),
       bringTo: (kind, what) => this.bringTo(kind, what),
       placeWork: (kind) => this.placeWork(kind),
+      changingAge: () => this.pendingEra !== null,
       upgrade: (id, to) => this.upgrade(this.state.byId.get(id) ?? null, to),
       lend: (id) => this.lend(id),
+      improveAll: (kind, on) => this.improveAll(kind, on),
       buy: (plot, price) => this.buy(plot, price),
       settings: (settings) => this.applySettings(settings),
       speed: (speed) => {
@@ -341,6 +350,7 @@ class Game {
           () => serialize(this.state, this.contextLost ? this.frozenAt : Date.now()),
           (state) => this.restore(state),
           startupSave,
+          how === 'before' || how === 'lost',
         );
         this.hud.cloud.sync('resume');
         this.hud.refreshCloud();
@@ -475,8 +485,13 @@ class Game {
       if (saved) this.hud.offerNews(unseenChanges(localStorage.getItem(WHATS_NEW_KEY)));
       else this.newsRead();
     } catch { /* No storage: skip the note. */ }
-    if (loaded && saved) this.welcomeBack(Date.now() - saved.savedAt);
-    requestAnimationFrame(this.frame);
+    requestAnimationFrame((now) => {
+      this.frame(now);
+      // Said after the first picture: that one takes long on a slow phone, and the words would be gone before anybody could read them.
+      if (loaded && saved) this.welcomeBack(Date.now() - saved.savedAt);
+      const word = NOT_WHOLE[how];
+      if (word) this.hud.toast(word, 'bad');
+    });
   }
 
   // ---- Settings, saving, lifecycle ----------------------------------------
@@ -1511,6 +1526,32 @@ class Game {
     this.hud.update(this.state);
   }
 
+  /** Improves every building like this one: as many as can be paid begin now, the rest as coins come in. Or begins no more of them. */
+  private improveAll(kind: BuildingKind, on: boolean): void {
+    const plan = improveAllPlan(this.state, kind);
+    if (!on) {
+      if (!stopImproveAll(this.state, kind)) return;
+      this.audio.play('tap');
+      this.hud.toast('🔨 Stopped. Work that has begun goes on', 'info');
+    } else {
+      if (!plan || !improveAll(this.state, kind)) return;
+      this.audio.play('place', { pitch: 1.2 });
+      for (const b of this.state.sites) {
+        if (!b.improvement || b.improvement.startedAt !== this.state.time) continue;
+        const c = centreOf(b);
+        const { w, h } = BUILDINGS[b.kind];
+        this.renderer.dustBurst(c.x, c.y, w, h);
+      }
+      // What the others wait for: coins, or the material that is short.
+      const why = this.state.buildings.map((b) => (BASE_KIND[b.kind] === plan.first ? upgradeError(this.state, b) : null)).find((e) => e === 'coins' || e === 'wood' || e === 'stone');
+      const rest = plan.count - plan.now;
+      const short = why === 'wood' || why === 'stone' ? resourceInfo(why, this.state.era).name.toLowerCase() : 'coins';
+      const started = plan.now ? `${rest ? '' : 'All '}${plan.now} started` : '';
+      this.hud.toast(`🔨 ${[started, rest ? `${rest} ${rest === 1 ? 'waits' : 'wait'} for ${short}` : ''].filter(Boolean).join(', ')}`, 'good');
+    }
+    this.hud.update(this.state);
+  }
+
   /** Lends the builders a hand: the work is ready a little sooner. */
   private lend(id: number): void {
     const b = this.state.byId.get(id);
@@ -2292,7 +2333,7 @@ class Game {
     }
     this.audio.play('era');
     this.hud.celebrate(era);
-    this.hud.toast(`${def.emoji} Your village is now a ${def.name}!`, 'good');
+    this.hud.announce(`${def.emoji} Your village is now a ${def.name}!`);
   }
 
   private meter(now: number, raw: number): void {
@@ -2482,8 +2523,11 @@ async function boot(): Promise<void> {
   const fill = document.getElementById('loading-fill');
   const text = document.getElementById('loading-text');
   try {
-    const saved = readJson(SAVE_KEY) as SaveData | null;
-    const loaded = deserialize(saved);
+    // The name of the built file is new with every version.
+    const { state: loaded, save: saved, how } = openVillage({
+      getItem: (key) => localStorage.getItem(key),
+      setItem: (key, value) => localStorage.setItem(key, value),
+    }, new URL(import.meta.url).pathname);
     const models = new ModelLibrary();
     const land = loadLand(import.meta.env.BASE_URL);
     await models.load(import.meta.env.BASE_URL, {
@@ -2497,7 +2541,7 @@ async function boot(): Promise<void> {
     renderer.testLandmarks = stepsFromLink(location.search);
     // `?works=5` shows every Great Work at step 5, `?works=tower_of_light:8` one: the same.
     renderer.testWorks = worksFromLink(location.search);
-    const game = new Game(canvas, renderer, loaded, saved);
+    const game = new Game(canvas, renderer, loaded, saved, how);
     if (models.missing.length > 0) game.warnMissingModels();
     (window as unknown as { meadowmere: Game }).meadowmere = game;
     void navigator.storage?.persist?.();

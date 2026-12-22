@@ -7,13 +7,17 @@ import { BUILDINGS, MAP_H, MAP_W, PLOT_SIZE, PLOTS_X, type BuildingKind } from '
 import { slowestProduceRate } from '../../src/sim/seasons';
 import { ringPriceFor, plotIndex, plotRect, regionAt } from '../../src/sim/state';
 import { openGame, pickBuilding, showAt, tapMap, test, type GameWindow } from './helpers';
-import { MOUNTAIN_VIEW, borderReach } from '../../src/render/view';
+import { LANDMARK_VIEW, MOUNTAIN_VIEW, SPARE, borderReach } from '../../src/render/view';
 
 test.use({ serviceWorkers: 'block' });
 
 interface View { x: number; z: number; span: number }
 type Handle = {
-  renderer: { view: View; applyView(): void; screenToGround(x: number, y: number): { x: number; y: number } };
+  state: { wildBelow: number };
+  renderer: {
+    view: View; applyView(): void; screenToGround(x: number, y: number): { x: number; y: number };
+    pickBuilding(sx: number, sy: number, state: unknown): { building: { id: number } | null };
+  };
   pagePoint(x: number, y: number, height?: number): { x: number; y: number };
   advance(seconds: number): void;
 };
@@ -58,16 +62,17 @@ test('zoomed fully out over the middle the screen just fits the map; pushed anyw
   await setView(page, { x: MAP_W / 2, z: MAP_H / 2 });
   const inside = (p: { x: number; y: number }): boolean => p.x >= -0.01 && p.y >= -0.01 && p.x <= MAP_W + 0.01 && p.y <= MAP_H + 0.01;
   for (const c of await corners(page)) expect(inside(c), `corner at ${c.x.toFixed(2)}, ${c.y.toFixed(2)}`).toBe(true);
-  // Pushed past each edge and corner of the map, the middle of the screen stops on the map's
-  // edge, or a little past it towards the mountains in the north and west, and the screen shows no further past it than the scenery there reaches (src/render/border.ts).
+  // Pushed past each edge and corner of the map, the middle of the screen stops a little past the map's edge, where the
+  // mountains (north and west) and the landmarks (south and east) stand. In the south and east the screen never shows
+  // anything past the scenery that is drawn there (src/render/border.ts); behind the mountains is the sky.
   const border = borderReach(MAP_W, MAP_H);
   const near = (p: { x: number; y: number }): boolean =>
-    p.x >= -border - MOUNTAIN_VIEW - 0.01 && p.y >= -border - MOUNTAIN_VIEW - 0.01 && p.x <= MAP_W + border + 0.01 && p.y <= MAP_H + border + 0.01;
+    p.x >= -border - MOUNTAIN_VIEW - 0.01 && p.y >= -border - MOUNTAIN_VIEW - 0.01 && p.x <= MAP_W + border + SPARE + 0.01 && p.y <= MAP_H + border + SPARE + 0.01;
   for (const [x, z] of [[-99, MAP_H / 2], [MAP_W + 99, MAP_H / 2], [MAP_W / 2, -99], [MAP_W / 2, MAP_H + 99], [-99, -99], [MAP_W + 99, MAP_H + 99]]) {
     for (const s of [999, 14, 5]) {
       const v = await setView(page, { x, z, span: s });
-      expect(v.x).toBe(Math.min(MAP_W, Math.max(-MOUNTAIN_VIEW, x!)));
-      expect(v.z).toBe(Math.min(MAP_H, Math.max(-MOUNTAIN_VIEW, z!)));
+      expect(v.x).toBe(Math.min(MAP_W + LANDMARK_VIEW, Math.max(-MOUNTAIN_VIEW, x!)));
+      expect(v.z).toBe(Math.min(MAP_H + LANDMARK_VIEW, Math.max(-MOUNTAIN_VIEW, z!)));
       for (const c of await corners(page)) expect(near(c), `view ${x},${z} span ${s}: ${c.x.toFixed(2)}, ${c.y.toFixed(2)}`).toBe(true);
     }
   }
@@ -124,9 +129,15 @@ async function freeIn(page: Page, plot: number, kind: BuildingKind): Promise<{ x
           const stage = document.getElementById('stage')!;
           const el = document.elementFromPoint(x, y);
           // Upright the stage is turned a quarter: its bottom is the page's left.
-          const sy = innerHeight > innerWidth ? stage.clientHeight - x : y;
+          const upright = innerHeight > innerWidth;
+          const sx = upright ? y : x;
+          const sy = upright ? stage.clientHeight - x : y;
           // Clear of the menu (open now) and of the screen's edges.
-          return el?.id === 'game' && sy > 24 && sy < stage.clientHeight - 24;
+          if (el?.id !== 'game' || sy <= 24 || sy >= stage.clientHeight - 24) return false;
+          // Not behind a building either: a tap there means the building whose roof shows, not the ground.
+          const game = (window as GameWindow).meadowmere as unknown as Handle;
+          const { building } = game.renderer.pickBuilding(sx, sy, game.state);
+          return !building || building.id < game.state.wildBelow;
         }, at);
         if (clear) return { x, y, at };
       }
