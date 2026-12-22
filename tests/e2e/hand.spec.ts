@@ -167,7 +167,7 @@ test('“Show me” leads to the end of a wish: the home is marked, and the tile
   await page.locator('#btn-orders').tap();
   await page.locator('#panel [data-act="wish"]').tap();
   await expect(page.locator('#palette [data-kind="bench"]')).toHaveClass(/active/);
-  expect(await marks()).toBeGreaterThan(10);
+  await expect.poll(marks).toBeGreaterThan(10);
   await expect.poll(async () => (await hand(page))?.kind, { timeout: 15_000 }).toBe('place');
   const { at } = (await hand(page))!;
   await tapMap(page, at!);
