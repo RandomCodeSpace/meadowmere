@@ -1,6 +1,7 @@
 // The outer ring: four regions bought plot by plot, their workplaces, stone,
 // caravans and their goals, and saves made on the smaller maps.
 
+import { lookModel } from '../src/sim/looks';
 import { describe, expect, it } from 'vitest';
 import {
   BASE_STORAGE, BUILDINGS, CARAVAN_FIRST, CARAVAN_MAX_GAP, ERAS, CARAVAN_MIN_GAP, CARAVAN_STAY, CARAVAN_VALUE, MATERIALS, VALUE, MAP_H, MAP_W, PLOT_COUNT, PLOT_SIZE,
@@ -425,9 +426,10 @@ describe('region art', () => {
   it('packs every region model and a thumbnail for each build card', () => {
     const models = allModelKeys();
     const thumbs = thumbnailKeys();
-    for (const kind of ['berry_bush', 'forager_hut', 'beehive', 'fishing_dock', 'quarry', 'mine', 'caravan_stop']) {
-      expect(models).toContain(kind);
-      expect(thumbs).toContain(kind);
+    for (const kind of ['berry_bush', 'forager_hut', 'beehive', 'fishing_dock', 'quarry', 'mine', 'caravan_stop'] as const) {
+      const key = lookModel(kind, 4) ?? kind;
+      expect(models).toContain(key);
+      expect(thumbs).toContain(key);
     }
     expect(models).toContain('outcrop');
     expect(thumbs).not.toContain('outcrop');

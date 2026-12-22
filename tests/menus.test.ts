@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 import page from '../index.html?raw';
 import { ICONS_FILE } from '../src/icons';
 import { thumbnailKeys, thumbnailOf } from '../src/render/pack';
-import { BUILDINGS, CROPS, ERAS, MATERIALS, RESOURCE_INFO, TICK, type BuildingKind } from '../src/sim/defs';
+import { BUILDINGS, CROPS, ERAS, MATERIALS, RESOURCE_INFO, TICK } from '../src/sim/defs';
 import { flows } from '../src/sim/resources';
 import { QUESTS } from '../src/sim/quests';
 import { cropGrowthRate, momentAt, produceRate } from '../src/sim/seasons';
@@ -172,11 +172,11 @@ describe('what the interface ships', () => {
     expect(new Set(thumbnailKeys()).size).toBe(thumbnailKeys().length);
     for (const def of ALL) {
       if (def.category === null && !Object.values(BUILDINGS).some((d) => d.upgradeTo === def.kind)) continue;
-      expect(shipped.has(thumbnailOf(def.kind)!), def.kind).toBe(true);
+      for (let era = 0; era < 5; era++) expect(shipped.has(thumbnailOf(def.kind, era)!), `${def.kind} in era ${era}`).toBe(true);
     }
-    expect(thumbnailOf('cottage_3')).toBe('cottage_3');
-    // A tier with no picture of its own shows the one before it.
-    expect(thumbnailOf('sawmill_2' as BuildingKind)).toBe('sawmill');
+    // In the look of its age, as the village draws it.
+    expect(thumbnailOf('cottage_3', 3)).toBe('cottage_a4');
+    expect(thumbnailOf('bench', 3)).toBe('bench');
   });
 
   it('bundles a small font with its licence, and loads it before the first text', () => {

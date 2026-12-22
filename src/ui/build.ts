@@ -26,9 +26,9 @@ export interface BuildHandlers {
   click(): void;
 }
 
-/** A building's picture for a card or a panel. */
-export function pictureOf(kind: BuildingKind, baseUrl: string): string {
-  const key = thumbnailOf(kind);
+/** A building's picture for a card or a panel, as a village of this era builds it. */
+export function pictureOf(kind: BuildingKind, era: number, baseUrl: string): string {
+  const key = thumbnailOf(kind, era);
   return key ? `<img class="pic" src="${baseUrl}thumbs/${key}.png" alt="" draggable="false">` : `<span class="pic">${BUILDINGS[kind].emoji}</span>`;
 }
 
@@ -280,7 +280,7 @@ export class BuildStrip {
     const label = locked ? `${def.name}, opens ${byLevel ? `at level ${def.level}` : `when you become a ${ERAS[def.era ?? 0]!.name}`}` : `${def.name}, ${priceWords(price)}`;
     const tag = locked ? `${icon('locked')}<b>${byLevel ? def.level : ERAS[def.era ?? 0]!.name}</b>`
       : priceHtml(price) + (BUILD_LIMITS[kind] ? `<span class="done">${icon('check')}<b class="quota"></b></span>` : '');
-    return `<button class="card${locked ? ' locked' : ''}" data-kind="${kind}" aria-label="${escapeHtml(label)}">${pictureOf(kind, this.baseUrl)}<span class="tag">${tag}</span></button>`;
+    return `<button class="card${locked ? ' locked' : ''}" data-kind="${kind}" aria-label="${escapeHtml(label)}">${pictureOf(kind, state.era, this.baseUrl)}<span class="tag">${tag}</span></button>`;
   }
 
   private refreshTabs(state: GameState, show: boolean, owned: number): void {

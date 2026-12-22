@@ -18,9 +18,7 @@
 //     then three index lists of v entries, pointing into the position, normal
 //     and colour tables
 //   A model's table entry may list `lit`: the colour-table entries of its window
-//   panes and lamp glass, which glow after dark (see LIT_COLORS); and `roof`:
-//   those of its roof, which the game paints in the building's family colour
-//   (see ROOF_COLORS).
+//   panes and lamp glass, which glow after dark (see LIT_COLORS).
 //   Every 16-bit list is stored as all its low bytes followed by all its high
 //   bytes, and an index is stored as (next unseen entry - index), so a vertex
 //   that brings a new value is 0 and one that reuses a recent value is small.
@@ -29,9 +27,10 @@
 // Node runs this file directly in the build tool, so the import names the file in full.
 import {
   ANIMAL_VARIANTS, BOUNDARY_CORNERS, BUILDINGS, FAR_MODELS, CITIZEN_BODIES, CITIZEN_CHILD_BODY, CITIZEN_CHILD_HEAD, CITIZEN_HEADS,
-  CITIZEN_JOB_HEADS, CROP_ORDER, ERA_LOOKS, MODEL_VARIANTS, STAND_INS,
-  type BuildingKind, type EraStyle,
+  CITIZEN_JOB_HEADS, CROP_ORDER, MODEL_VARIANTS, STAND_INS,
+  type BuildingKind,
 } from '../sim/defs.ts';
+import { LOOK_FROM, familyBase, lookKeys, lookModel, lookOf } from '../sim/looks.ts';
 
 export const PACK_MAGIC = 0x4b504d4d; // "MMPK"
 export const PACK_VERSION = 1;
@@ -67,87 +66,14 @@ export const LIT_COLORS: readonly number[] = [
   0xffdc98, 0xffcf55, // the cottage's fanlight and round gable window
   0xffce71, // the bakery's shop window
   0xffdc76, 0xffd46b, // lamp post and lantern post glass
+  0xffd65a, 0xfff0b8, 0xffd98a, // flames, light bulbs and rings of light (art/agekit.py)
+  0x6ff0f2, // the glow of the last age
 ];
 
-/**
- * Material colours (sRGB, as the art scripts write them) of each building's
- * roof as the art first made it: the shingles, thatch, slates or awning
- * cloth seen from above. The game paints them in the colour of the building's
- * family (FAMILY_COLORS in defs.ts) so a roof says what a building is for.
- * Only the roof of the model of that kind (and of its era looks) is marked;
- * the same colour elsewhere, or on another kind, is left alone.
- */
-export const ROOF_COLORS: Partial<Record<BuildingKind, readonly number[]>> = {
-  townhall: [0x4f7cac, 0x5d91bd, 0x5787b6, 0x416da2],
-  townhall_2: [0x4f7cac, 0x416998, 0x5c91c0, 0x4879a9],
-  townhall_3: [0x4f7cac, 0x416998, 0x5c91c0, 0x4879a9],
-  townhall_4: [0x324e72, 0x4f7cac],
-  townhall_5: [0x58aba1, 0x318683],
-  cottage: [0xa5352a, 0xf27c45, 0xcb4730, 0xe35c35],
-  cottage_2: [0xac352d, 0xed7949, 0xdd5234, 0xba392f],
-  cottage_3: [0xac352d, 0xed7949, 0xdd5234, 0xba392f],
-  barn: [0x324e72, 0x486283],
-  barn_2: [0x324e72, 0x4f7cac, 0xc4553a],
-  windmill: [0x9c3f2b, 0xc4553a, 0xdb6742],
-  coop: [0x324e72, 0x4f7cac],
-  coop_2: [0x324e72, 0x4f7cac],
-  sheep_pen: [0xd8b25a, 0xe6c24a, 0xb8923f],
-  cow_pen: [0xc4553a, 0xdc6841],
-  well: [0xe07944, 0xc4553a, 0xc34d32, 0x9c3f2b],
-  well_2: [0xd96737, 0xc4553a, 0x9c3f2b],
-  market: [0xd9534f, 0x4a90c2],
-  market_2: [0x2f6b45, 0x3b815e, 0x499878, 0x377664],
-  tavern: [0xd98a3d, 0xdf8434, 0xc57630, 0xe09947],
-  tavern_2: [0xd98a3d, 0xc46a34, 0xdb8d3f, 0xdf7f37],
-  workshop: [0x2f6b45, 0x417e67, 0x4a926e, 0x40745b],
-  workshop_2: [0x2f6b45, 0x417e67, 0x4a926e, 0x40745b, 0x346d58],
-  bakery: [0xc4553a, 0xcb5534, 0xd86a41, 0x9c3f2b],
-  bakery_2: [0xc4553a, 0xcb5534, 0xd86a41, 0x9c3f2b],
-  school: [0x324e72, 0x496687, 0x44577a, 0x425b7d],
-  clock_tower: [0x318683],
-  forager_hut: [0xaa5130, 0xbb6536, 0x91482c, 0xc77539],
-  caravan_stop: [0xa3322f, 0xbc4135],
-  duck_house: [0xc4553a, 0xe67942, 0xd66239],
-  basket_weaver: [0xc68b36, 0xd8b25a, 0xe8be60],
-  boathouse: [0x27777c, 0x33898c, 0x3b9593, 0x236267],
-  water_mill: [0x993f30, 0xc35432, 0xd7693b, 0xb9472d],
-};
-
-/** The roof colours of the eras' looks (`<model>_<style>`), the same for every kind (art/build_buildings.py `ROOFS`). */
-export const ERA_ROOF_COLORS: Partial<Record<EraStyle, readonly number[]>> = {
-  timber: [0x824528, 0xe6a754, 0xc27c39, 0xd28b46],
-  stone: [0x293f5b, 0x597b99, 0x456180, 0x698da7],
-  brick: [0x822e32, 0xdd5934, 0xa93629, 0xf47745],
-};
-
-// Each look-alike shares its building's plain and era roof palettes.
-const eraModels = new Map<string, BuildingKind>();
-for (const kind of Object.keys(ERA_LOOKS) as BuildingKind[]) {
-  for (const model of MODEL_VARIANTS[kind] ?? [kind]) eraModels.set(model, kind);
-}
-
-/**
- * The building kind a model draws and the era look it is in (`cottage_2_stone`
- * is a `cottage_2` in stone), or null for a model that is no building of its
- * own (a moving part, a crop, a tree).
- */
-export function modelKind(name: string): { kind: BuildingKind; style: EraStyle | null } | null {
+/** The building a model draws, or null for a model that is no building of its own (a moving part, a crop, a tree). */
+export function modelKind(name: string): BuildingKind | null {
   if (name.includes('__')) return null;
-  if (Object.hasOwn(BUILDINGS, name)) return { kind: name as BuildingKind, style: null };
-  const variant = eraModels.get(name);
-  if (variant) return { kind: variant, style: null };
-  const cut = name.lastIndexOf('_');
-  const kind = eraModels.get(name.slice(0, cut));
-  const style = name.slice(cut + 1) as EraStyle;
-  return kind && ERA_LOOKS[kind]?.includes(style) ? { kind, style } : null;
-}
-
-/** The roof colours the packer marks in a model (see ROOF_COLORS): none for a model that is not a building. */
-export function roofColorsFor(name: string): readonly number[] {
-  const model = modelKind(name);
-  if (!model) return [];
-  const own = ROOF_COLORS[model.kind] ?? [];
-  return model.style ? [...own, ...(ERA_ROOF_COLORS[model.style] ?? [])] : own;
+  return Object.hasOwn(BUILDINGS, name) ? name as BuildingKind : lookOf(name)?.kind ?? null;
 }
 
 /** Parent models. The packer appends their moving parts from art/parts.json. */
@@ -157,8 +83,9 @@ export function allModelKeys(): string[] {
     // A kind with no model of its own yet is drawn with pieces of others (see STAND_INS).
     const standIn = STAND_INS[kind];
     if (standIn) keys.push(...standIn.map((part) => part.model));
-    else if (!BUILDINGS[kind].flat) keys.push(BUILDINGS[kind].model ?? kind);
+    else if (!BUILDINGS[kind].flat && !LOOK_FROM[familyBase(kind)]) keys.push(BUILDINGS[kind].model ?? kind);
   }
+  keys.push(...lookKeys());
   for (const crop of CROP_ORDER) keys.push(`${crop}_mid`, `${crop}_ripe`);
   keys.push(...EXTRA_MODELS);
   // The animals that live in pens, in every coat.
@@ -177,17 +104,6 @@ export function allModelKeys(): string[] {
 }
 
 /**
- * Models of the eras' looks (see ERA_LOOKS): `<model>_<style>`. None is
- * required: the packer takes those the art has made, and the renderer falls
- * back to the last earlier look, so an art round drops them in by name.
- */
-export function eraModelKeys(): string[] {
-  const keys: string[] = [];
-  for (const [model, kind] of eraModels) for (const style of ERA_LOOKS[kind]!) keys.push(`${model}_${style}`);
-  return keys;
-}
-
-/**
  * The scenery past the map's edge (see border.ts): distant mountains, ridges,
  * crags, fields and farms. None is required: the packer takes those the art
  * has made, and the border draws what is there (a height field stands in for
@@ -202,32 +118,21 @@ export function borderModelKeys(): string[] {
   return keys;
 }
 
-/** The improved buildings with a picture of their own; the others show the last tier before them that has one. */
-const PICTURED_TIERS: readonly BuildingKind[] = [
-  'cottage_2', 'cottage_3', 'townhall_2', 'townhall_3', 'townhall_4', 'townhall_5', 'well_2', 'market_2', 'tavern_2',
-  'coop_2', 'barn_2', 'workshop_2', 'bakery_2',
-];
-
 /**
- * The pictures the menus show: every kind the player can build, the town hall,
- * and the improved buildings that have a picture. Crops use the harvest icons.
+ * The pictures the menus show: every kind the player can build, in the look of
+ * each age where it has them. Crops use the harvest icons.
  */
 export function thumbnailKeys(): string[] {
-  const keys: string[] = ['townhall'];
+  const keys: string[] = lookKeys(true);
   for (const kind of Object.keys(BUILDINGS) as BuildingKind[]) {
-    if (BUILDINGS[kind].category !== null && !STAND_INS[kind]) keys.push(kind);
+    if (BUILDINGS[kind].category !== null && !STAND_INS[kind] && !LOOK_FROM[familyBase(kind)]) keys.push(kind);
   }
-  keys.push(...PICTURED_TIERS);
   return keys;
 }
 
-const PICTURED = new Set(thumbnailKeys());
-const BEFORE = new Map(Object.values(BUILDINGS).flatMap((d) => (d.upgradeTo ? [[d.upgradeTo, d.kind] as const] : [])));
-
-/** The picture file of a building (`thumbs/<key>.png`), or null for one that has none. */
-export function thumbnailOf(kind: BuildingKind): string | null {
-  for (let k: BuildingKind | undefined = kind; k; k = BEFORE.get(k)) if (PICTURED.has(k)) return k;
-  return null;
+/** The picture file of a building in a village of this era (`thumbs/<key>.png`), or null for one that has none. */
+export function thumbnailOf(kind: BuildingKind, era: number): string | null {
+  return lookModel(kind, era) ?? (BUILDINGS[kind].category !== null && !STAND_INS[kind] ? kind : null);
 }
 
 /** Part-local pivot and unit axis, and rest translation in the parent's Y-up frame. */
@@ -252,8 +157,6 @@ export interface PackEntry {
   max: [number, number, number];
   /** Colour-table entries that glow after dark (window panes, lamp glass), if any. */
   lit?: number[];
-  /** Colour-table entries of the roof (see ROOF_COLORS), if any. */
-  roof?: number[];
 }
 
 export interface PackedModel {
@@ -265,8 +168,6 @@ export interface PackedModel {
   colors: Float32Array;
   /** Per vertex, 1 where it glows after dark (see LIT_COLORS); null when nothing does. */
   lit: Uint8Array | null;
-  /** Per vertex, 1 where it is roof (see ROOF_COLORS); null when nothing is. */
-  roof?: Uint8Array | null;
 }
 
 let srgbToLinear: Float32Array | null = null;
@@ -334,7 +235,6 @@ export function decodePack(buffer: ArrayBuffer): PackedModel[] {
       || (e.part !== undefined && (!e.part || !isVec3(e.part.pivot) || !isVec3(e.part.axis) || !isVec3(e.part.offset)))
       || !isVec3(e.min) || !isVec3(e.max)
       || (e.lit !== undefined && (!Array.isArray(e.lit) || !e.lit.every((i) => isNonNegInt(i) && i < e.c!)))
-      || (e.roof !== undefined && (!Array.isArray(e.roof) || !e.roof.every((i) => isNonNegInt(i) && i < e.c!)))
     ) {
       throw new Error('Model pack table entry is invalid');
     }
@@ -354,7 +254,6 @@ export function decodePack(buffer: ArrayBuffer): PackedModel[] {
   let norBuf = new Float32Array(0);
   let colBuf = new Float32Array(0);
   let litColorBuf = new Uint8Array(0);
-  let roofColorBuf = new Uint8Array(0);
 
   /** Reads `n` 16-bit numbers (low bytes, then high bytes) into `dst`. */
   const readU16Into = (n: number, dst: Uint16Array): void => {
@@ -440,13 +339,6 @@ export function decodePack(buffer: ArrayBuffer): PackedModel[] {
       for (const i of entry.lit) litColorBuf[i] = 1;
     }
     const lit = hasLit ? new Uint8Array(entry.v) : null;
-    let roof: Uint8Array | null = null;
-    if (entry.roof && entry.roof.length > 0) {
-      if (roofColorBuf.length < entry.c) roofColorBuf = new Uint8Array(entry.c);
-      roofColorBuf.fill(0, 0, entry.c);
-      for (const i of entry.roof) roofColorBuf[i] = 1;
-      roof = new Uint8Array(entry.v);
-    }
     for (let k = 0; k < entry.v; k++) {
       const o = k * 3;
       const a = piBuf[k]! * 3;
@@ -463,9 +355,8 @@ export function decodePack(buffer: ArrayBuffer): PackedModel[] {
       colors[o + 1] = colBuf[c + 1]!;
       colors[o + 2] = colBuf[c + 2]!;
       if (lit) lit[k] = litColorBuf[ci]!;
-      if (roof) roof[k] = roofColorBuf[ci]!;
     }
-    models.push({ name: entry.name, part: entry.part, positions, normals, colors, lit, roof });
+    models.push({ name: entry.name, part: entry.part, positions, normals, colors, lit });
   }
   if (offset !== bytes.length) throw new Error('Model pack has unexpected bytes at the end');
   return models;

@@ -1031,8 +1031,6 @@ export const LEAVE_SECONDS = 25;
  * have only their own.
  */
 export const MODEL_VARIANTS: Partial<Record<BuildingKind, readonly string[]>> = {
-  cottage_2: ['cottage_2', 'cottage_2_veranda'],
-  cottage_3: ['cottage_3', 'cottage_3_veranda', 'cottage_3_twin'],
   tree_oak: ['tree_oak', 'tree_oak_2'],
   tree_pine: ['tree_pine', 'tree_pine_2'],
   tree_birch: ['tree_birch', 'tree_birch_2'],
@@ -1177,8 +1175,6 @@ export const RING_PRICE_STEP = 100;
 
 // ---- Settlement eras ----------------------------------------------------------
 
-/** How the village's buildings are built in an era (see ERA_LOOKS). */
-export type EraStyle = 'thatch' | 'timber' | 'stone' | 'brick';
 /** What its paths are laid with. */
 export type PathStyle = 'dirt' | 'gravel' | 'cobbles';
 
@@ -1199,7 +1195,6 @@ export interface EraDef {
   needs: { population: number; happiness: number; homes: number; fields: number; buildings: readonly BuildingKind[] };
   /** How long raising the hall to this era takes. Play time, like every time here; never above 30 minutes. */
   raiseSeconds: number;
-  style: EraStyle;
   path: PathStyle;
   /** Outer regions whose land can be bought from this era on. */
   regions: readonly Exclude<Region, 'valley'>[];
@@ -1217,13 +1212,13 @@ export interface EraDef {
 export const ERAS: readonly EraDef[] = [
   {
     name: 'Hamlet', emoji: '🛖', hall: 'townhall', population: 32,
-    needs: { population: 0, happiness: 0, homes: 0, fields: 0, buildings: [] }, raiseSeconds: 0, style: 'thatch', path: 'dirt', regions: [],
+    needs: { population: 0, happiness: 0, homes: 0, fields: 0, buildings: [] }, raiseSeconds: 0, path: 'dirt', regions: [],
     desc: 'A few thatched cottages and dirt paths around the town hall.',
   },
   {
     name: 'Village', emoji: '🏡', hall: 'townhall_2', population: 80,
     needs: { population: 20, happiness: 65, homes: 5, fields: 5, buildings: ['well', 'market', 'coop', 'woodcutter_lodge', 'barn'] },
-    raiseSeconds: 2 * 60, style: 'timber', path: 'dirt', regions: ['forest', 'river'],
+    raiseSeconds: 2 * 60, path: 'dirt', regions: ['forest', 'river'],
     desc: 'The forest and river open. Upgrade your house, barn, market and workshop. Open a stone yard, build a school, keep ducks or raise fish.',
   },
   {
@@ -1232,19 +1227,19 @@ export const ERAS: readonly EraDef[] = [
       population: 55, happiness: 70, homes: 9, fields: 8,
       buildings: ['stonecutter_yard', 'windmill', 'sawmill', 'workshop', 'bakery', 'tavern', 'school'],
     },
-    raiseSeconds: 10 * 60, style: 'stone', path: 'gravel', regions: ['hills'],
+    raiseSeconds: 10 * 60, path: 'gravel', regions: ['hills'],
     desc: 'Stone houses and gravel streets. Opens the hills, the clock tower, the Inn, the Bakehouse, the boathouse and the water mill.',
   },
   {
     name: 'Market Town', emoji: '🏬', hall: 'townhall_4', population: 180,
     needs: { population: 90, happiness: 75, homes: 14, fields: 12, buildings: ['quarry', 'water_mill'] },
-    raiseSeconds: 20 * 60, style: 'brick', path: 'gravel', regions: ['road'],
+    raiseSeconds: 20 * 60, path: 'gravel', regions: ['road'],
     desc: 'Brick houses. Opens the western road and its caravans, the mine and the festival tent.',
   },
   {
     name: 'City', emoji: '🏙️', hall: 'townhall_5', population: 200,
     needs: { population: 150, happiness: 80, homes: 18, fields: 15, buildings: ['clock_tower', 'caravan_stop', 'mine'] },
-    raiseSeconds: 30 * 60, style: 'brick', path: 'cobbles', regions: [],
+    raiseSeconds: 30 * 60, path: 'cobbles', regions: [],
     desc: 'Cobbled streets and room for 200 villagers. Opens the founders\' statue.',
   },
 ];
@@ -1307,31 +1302,6 @@ export const REGION_ERA = ((): Record<Exclude<Region, 'valley'>, number> => {
   ERAS.forEach((era, i) => { for (const region of era.regions) out[region] = i; });
   return out;
 })();
-
-/**
- * How each kind is drawn in each style after the first (thatch, today's
- * models). For a style the art has made, the model is named
- * `<model>_<style>` (cottage_timber, cottage_3_twin_brick). A style with no model
- * yet falls back to the last earlier style that has one, and at last to the
- * kind's own model. The art list for an era round is every name here.
- */
-export const ERA_LOOKS: Partial<Record<BuildingKind, readonly EraStyle[]>> = {
-  cottage: ['timber', 'stone', 'brick'],
-  cottage_2: ['timber', 'stone', 'brick'],
-  cottage_3: ['timber', 'stone', 'brick'],
-  market: ['timber', 'stone', 'brick'],
-  market_2: ['timber', 'stone', 'brick'],
-  tavern: ['timber', 'stone', 'brick'],
-  tavern_2: ['stone', 'brick'],
-  bakery: ['timber', 'stone', 'brick'],
-  bakery_2: ['stone', 'brick'],
-  workshop: ['timber', 'stone', 'brick'],
-  workshop_2: ['timber', 'stone', 'brick'],
-  barn: ['timber', 'stone', 'brick'],
-  barn_2: ['timber', 'stone', 'brick'],
-  well_2: ['stone', 'brick'],
-  school: ['stone', 'brick'],
-};
 
 /** Path colours (sRGB), a light and a dark for the checkerboard, for each path style. */
 export const PATH_COLORS: Record<PathStyle, readonly [number, number]> = {

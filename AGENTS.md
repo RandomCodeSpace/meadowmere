@@ -94,9 +94,9 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   era (`Quest.era`) they ask for; a goal never asks for a building its era has not opened yet.
   A goal's reward is paid once (`state.goalsPaid`, saved as `gp`): a goal a reordered list brings
   round again is passed over without paying.
-  `ERA_LOOKS` names each kind's model per era style
-  (`<kind>_<style>`, e.g. `cottage_timber`): a model the art has not made yet falls back to the
-  last earlier style, then the kind's own (`modelsFor` in `variants.ts`; the packer takes those present).
+  `looks.ts` says which of the seven ages a building is drawn in: `<kind>_a<age>` (`LOOK_FROM` lists the kinds and
+  their first age). Kept up to date it wears its era's age, and each tier it is behind takes it one age back. Ages past
+  the last era stay out of the pack (`LAST_AGE`).
   The village lives only while the game is open: there is no catch-up, `savedAt` is only for showing, and
   every time in the rules is play time.
   `weather.ts` is the time of day and the weather: both follow from the seed and `state.time` alone
@@ -148,11 +148,8 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   mirrored in the water (one draw each, none while absent).
   Window panes and lamp glass glow after dark: the packer marks the colours in `LIT_COLORS`
   (`pack.ts`) and `models.ts` adds `LIT_MARK` to their red, which the shaders read and remove.
-  Roofs are colour-coded by what a building is for: the packer marks each kind's roof colours
-  (`ROOF_COLORS`, `ERA_ROOF_COLORS` in `pack.ts`) and `models.ts` paints them once at load in
-  the family's colour (`FAMILY_COLORS`, `familyOf` in `defs.ts`: a kind's category, the town
-  hall apart), keeping the art's shade. A new roofed kind lists its roof colours in `ROOF_COLORS`. Settings can keep the art's
-  colours (it reloads). The menu thumbnails keep the art's colours.
+  Every building takes its own shade from where it stands (`markBuilding` in `models.ts`, read in `sky.ts`), homes most
+  of all, and the seasons leave it alone. `motion.ts` says how each moving part moves, by the name the art gives it.
   `view.ts` how far the camera may zoom out and pan: the middle of the screen anywhere on the map,
   so every tile, corners included, can be brought to the middle at any zoom (with a menu open
   along the bottom, half the menu further down, to the middle of what shows above it); zoomed
@@ -197,6 +194,8 @@ on the device and saves to local storage. An optional passkey protects a cloud c
 - `art/` — Blender Python that generates every model. `art/common.py` holds the conventions
   (1 unit = 1 tile, front faces -Y, flat colours only). Outputs land in `art/models` (GLB) and
   `art/thumbs` (256 px PNG). These are the sources; the game never loads them directly.
+- `art/agekit.py` — the materials, pieces and rules of the seven ages; `art/build_ages_*.py` build every kind in every
+  age from it. A new building needs its looks there and a line in `LOOK_FROM`.
 - `tools/assets.mjs` — plain Node, no dependencies, run by a Vite plugin on every `pnpm dev` and
   `pnpm build`: packs every GLB into one gzipped `models.bin` (read by `src/render/pack.ts`) and
   ships 176 px copies of only the thumbnails the menus show. Nothing generated is committed, so it

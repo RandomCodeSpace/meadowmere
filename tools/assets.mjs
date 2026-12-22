@@ -13,15 +13,15 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateSync, gzipSync, inflateSync, constants } from 'node:zlib';
 import {
-  LIT_COLORS, PACK_MAGIC, PACK_VERSION, allModelKeys, borderModelKeys, eraModelKeys, octDecode, roofColorsFor, thumbnailKeys,
+  LIT_COLORS, PACK_MAGIC, PACK_VERSION, allModelKeys, borderModelKeys, octDecode, thumbnailKeys,
 } from '../src/render/pack.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const PARTS_FILE = join(ROOT, 'art', 'parts.json');
 export const MODELS_DIR = join(ROOT, 'art', 'models');
 export const THUMBS_DIR = join(ROOT, 'art', 'thumbs');
-/** Cards show a picture 44 to 60 CSS px wide, so 176 px covers a 3x screen; the one beside a building's name is a little larger. */
-export const THUMB_SIZE = 176;
+/** Cards show a picture 44 to 60 CSS px wide, so 160 px covers a 3x screen; the one beside a building's name is a little larger. */
+export const THUMB_SIZE = 160;
 
 const pad4 = (n) => (n + 3) & ~3;
 
@@ -123,18 +123,14 @@ function normalMatrix(m) {
  * with three's GLTFLoader (same meshes, same order, same maths).
  * @param {Uint8Array} bytes
  * `lit` marks the vertices whose material is one of LIT_COLORS (they glow after dark),
- * and `roof` those whose material is one of `roofColors` (sRGB, see ROOF_COLORS).
- * @param {readonly number[]} [roofColors]
- * @returns {{ positions: Float64Array, normals: Float64Array, colors: Float64Array, lit: Uint8Array, roof: Uint8Array } | null}
+ * @returns {{ positions: Float64Array, normals: Float64Array, colors: Float64Array, lit: Uint8Array } | null}
  */
-export function bakeGlb(bytes, roofColors = []) {
-  const roofLinear = roofColors.map(hexLinear);
+export function bakeGlb(bytes) {
   const { json: gltf, bin } = readGlb(bytes);
   const positions = [];
   const normals = [];
   const colors = [];
   const lit = [];
-  const roof = [];
   const visit = (nodeIndex, parent) => {
     const node = gltf.nodes[nodeIndex];
     const world = mul(parent, localMatrix(node));
@@ -149,7 +145,6 @@ export function bakeGlb(bytes, roofColors = []) {
         const material = prim.material !== undefined ? gltf.materials[prim.material] : null;
         const base = material?.pbrMetallicRoughness?.baseColorFactor ?? [1, 1, 1, 1];
         const glows = isLit(base) ? 1 : 0;
-        const roofed = roofLinear.some((rgb) => sameColor(rgb, base)) ? 1 : 0;
         const count = idx ? idx.count : pos.count;
         const start = positions.length / 3;
         for (let k = 0; k < count; k++) {
@@ -174,7 +169,6 @@ export function bakeGlb(bytes, roofColors = []) {
             base[2] * (col ? col.get(v, 2) : 1),
           );
           lit.push(glows);
-          roof.push(roofed);
         }
         if (!nor) faceNormals(positions, normals, start);
       }
@@ -187,7 +181,7 @@ export function bakeGlb(bytes, roofColors = []) {
   if (positions.length === 0) return null;
   return {
     positions: new Float64Array(positions), normals: new Float64Array(normals), colors: new Float64Array(colors),
-    lit: Uint8Array.from(lit), roof: Uint8Array.from(roof),
+    lit: Uint8Array.from(lit),
   };
 }
 
@@ -322,10 +316,9 @@ function encodeModel(name, baked) {
   for (let k = 0; k < n; k++) {
     P.push([0, 1, 2].map((c) => (max[c] > min[c] ? Math.round(((fpos[k * 3 + c] - min[c]) / (max[c] - min[c])) * 65535) : 0)));
     N.push(octEncode(baked.normals[k * 3], baked.normals[k * 3 + 1], baked.normals[k * 3 + 2]));
-    // A lit or roof vertex keeps its own table entry, even when a plain one shares its colour.
+    // A lit vertex keeps its own table entry, even when a plain one shares its colour.
     const color = [0, 1, 2].map((c) => linearToSrgbByte(baked.colors[k * 3 + c]));
     if (baked.lit?.[k]) color.push(1);
-    else if (baked.roof?.[k]) color.push(2);
     C.push(color);
   }
   const p = tabulate(P);
@@ -345,14 +338,11 @@ function encodeModel(name, baked) {
   for (let k = 0; k < 3; k++) parts.push(Uint8Array.from(c.table.map((row) => row[k])));
   for (const t of [p, nt, c]) parts.push(planes(indexCodes(t.index)));
   const lit = [];
-  const roof = [];
   c.table.forEach((row, i) => {
     if (row[3] === 1) lit.push(i);
-    if (row[3] === 2) roof.push(i);
   });
   const entry = { name, v: n, p: p.table.length, n: nt.table.length, c: c.table.length, min, max };
   if (lit.length > 0) entry.lit = lit;
-  if (roof.length > 0) entry.roof = roof;
   return { entry, bytes: concat(parts) };
 }
 
@@ -391,15 +381,15 @@ export function buildModelPack(options = {}) {
   const missing = [];
   const models = [];
   const parts = JSON.parse(readFileSync(PARTS_FILE, 'utf8'));
-  const keys = [...allModelKeys(), ...Object.keys(parts).filter((key) => !key.startsWith('mil_'))];
-  // The eras' looks the art has made so far; the rest are drawn as the last earlier look.
-  keys.push(...eraModelKeys().filter((key) => readModel(key) !== null && !keys.includes(key)));
+  const own = new Set(allModelKeys());
+  // The moving parts of the models it ships (looks of ages still to come stay in art/).
+  const keys = [...own, ...Object.keys(parts).filter((key) => own.has(key.split('__')[0]))];
   // The scenery past the map's edge the art has made so far.
   keys.push(...borderModelKeys().filter((key) => readModel(key) !== null && !keys.includes(key)));
   if (options.military) keys.push(...militaryKeys());
   for (const key of keys) {
     const glb = readModel(key);
-    const baked = glb && bakeGlb(glb, roofColorsFor(key));
+    const baked = glb && bakeGlb(glb);
     if (!baked) {
       missing.push(key);
       continue;
@@ -666,8 +656,8 @@ function frameThumbnail({ rgba, width, height }, size) {
     const grey = (pixels[i] + 2 * pixels[i + 1] + pixels[i + 2]) / 4;
     for (let c = i; c < i + 3; c++) {
       const value = pixels[c] * 1.1 - 9 + (pixels[c] - grey) * 0.12;
-      // Six bits per channel suppresses render noise without reducing alpha.
-      pixels[c] = Math.max(0, Math.min(255, Math.round(value / 4) * 4));
+      // Five bits per channel suppresses render noise without reducing alpha.
+      pixels[c] = Math.max(0, Math.min(255, Math.round(value / 8) * 8));
     }
   }
   return pixels;
