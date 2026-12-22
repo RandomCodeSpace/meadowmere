@@ -7,6 +7,7 @@ import { MAP_H, MAP_W } from '../sim/defs';
 import { tileIndex } from '../sim/state';
 import { uploadFirst } from './upload';
 import { noiseTexture } from './noise';
+import { waveTexture } from './soil';
 import { LAMP } from './harbour';
 import { FOG_GLSL, SKY_GLSL, type Atmosphere } from './sky';
 import { WildLand } from './wild';
@@ -88,6 +89,7 @@ uniform vec3 uSunColor;
 uniform vec4 uSheen;     // dullness (rain), path strength, path centre across the screen, sparkle
 uniform vec2 uScreen;    // drawing-buffer size in pixels
 uniform sampler2D uNoise; // soft tiling noise (noise.ts)
+uniform sampler2D uWaves; // how small waves tip the surface (soil.ts)
 uniform vec2 uBlow;      // how far the wind has carried the crests
 uniform vec4 uTide;      // how far the swell has rolled in (xyz), and how many crests the wind raises on the sea (w)
 uniform vec3 uBeam;      // the lighthouse's beam: the way it points, how bright
@@ -176,8 +178,8 @@ void main() {
   if (salt > 0.0) {
     // The sea: turquoise by the beach, over a pale shelf into deep blue, in broad uneven patches.
     float shelf = off + (broadLight - 0.5) * 7.0 * smoothstep(0.5, 5.0, off);
-    vec3 sea = mix(uReef, uShelf, smoothstep(0.6, 5.0, shelf));
-    sea = mix(sea, uOcean, smoothstep(4.0, 17.0, shelf));
+    vec3 sea = mix(uReef, uShelf, smoothstep(0.3, 4.5, shelf));
+    sea = mix(sea, uOcean, smoothstep(4.0, 15.0, shelf));
     // A slow swell rolls in from the open water: long soft backs of light, never a line.
     float roll = texture2D(uNoise, vec2(p.x * 0.062 + uTide.x, p.y * 0.021 + uTide.y)).r * 0.65
       + texture2D(uNoise, vec2(p.x * 0.118 + uTide.z, p.y * 0.047 - uTide.y)).r * 0.35;
@@ -198,6 +200,12 @@ void main() {
   if (salt * uTide.w > 0.0) glint = max(glint, salt * smoothstep(1.0, 4.0, off) * (crests(p - uBlow, uTide.w, 1.0) + 0.8 * crests(p * 1.45 - uBlow * 1.2 + 0.4, uTide.w * 0.8, 5.0)));
   // The surface's tilt, for what it mirrors: from the same patches.
   vec2 tilt = vec2(fineLight - 0.5, broadLight - 0.5) * 0.42;
+
+  // Small waves, two trains of them crossing.
+  vec2 ripple = texture2D(uWaves, mat2(0.86, 0.5, -0.5, 0.86) * p * 0.071 + vec2(-uTide.x, uTide.y * 2.0)).rg + texture2D(uWaves, mat2(0.62, -0.78, 0.78, 0.62) * p * 0.163 + vec2(uTide.z, -uTide.x)).rg * 0.7 - 0.85;
+  tilt = tilt * 0.35 + ripple * (0.42 + uTide.w);
+  // Their near sides are deeper in colour, their backs take the sky.
+  color *= 1.0 + dot(ripple, vec2(0.5)) * (0.13 + 0.4 * uTide.w) * (0.4 + 1.2 * broadLight);
 
   // The river runs down the map, bending as its channel bends, faster in the
   // middle than by the banks. Two copies of the ripples, half a beat apart,
@@ -252,7 +260,7 @@ void main() {
   // Wet sand darkens just before the water starts.
   vec3 sand = uSand * (1.0 - 0.16 * smoothstep(0.36, 0.46, cover));
   // Nothing lies under the open sea, so there the water itself is all there is.
-  float waterAlpha = inside * mix(mix(0.80, 0.93, depth), mix(0.88, 1.0, smoothstep(0.0, 1.2, off)), salt);
+  float waterAlpha = inside * mix(mix(0.80, 0.93, depth), mix(0.35, 1.0, smoothstep(0.0, 2.4, off + (fineLight - 0.5) * 1.6)), salt);
   // Past the map the ground is the scenery's, not the blue bed under the ponds: there the water brings its own.
   vec2 over = max(-vTile, vTile - uWildSize);
   float past = smoothstep(-0.04, 0.02, max(over.x, over.y)) * (1.0 - salt);
@@ -280,7 +288,7 @@ void main() {
     float side = dot(from, vec2(-uBeam.y, uBeam.x)) / (1.0 + max(along, 0.0) * 0.17);
     lit += vec3(1.0, 0.82, 0.5) * uBeam.z * inside * smoothstep(0.0, 5.0, along) * (1.0 - smoothstep(16.0, 44.0, along)) * exp(-side * side * 1.6) * (0.2 + 0.5 * sparkle + swell * 0.05);
   }
-  gl_FragColor = vec4(lit, max(waterAlpha, beach * 0.88 * (1.0 - inside)));
+  gl_FragColor = vec4(lit, max(waterAlpha, max(beach * 0.88 * (1.0 - inside) * (1.0 - salt), foam * inside)));
   // On wild land the pond and its beach are muted like the ground around them.
   gl_FragColor.rgb = mix(wildShade(gl_FragColor.rgb, vTile), gl_FragColor.rgb, salt);
   if (salt > 0.0) {
@@ -375,9 +383,9 @@ export class Water {
       uTide: { value: this.tide },
       uBlow: { value: this.blow },
       uBeam: { value: beam },
-      uReef: { value: new THREE.Color(0x7fe3d4) },
-      uShelf: { value: new THREE.Color(0x4fc0e2) },
-      uOcean: { value: new THREE.Color(0x2b8fd2) },
+      uReef: { value: new THREE.Color(0x9ed6d2) },
+      uShelf: { value: new THREE.Color(0x74b9cf) },
+      uOcean: { value: new THREE.Color(0x3a86b4) },
       uCloud: air.uCloud,
       uSkyLow: air.uSkyLow,
       uSkyTop: air.uSkyTop,
@@ -386,11 +394,11 @@ export class Water {
       uMistColor: air.uMistColor,
       uMood: air.uMood,
       uPhase: { value: this.phase },
-      uShallow: { value: new THREE.Color(0x6cc3e8) },
-      uDeep: { value: new THREE.Color(0x3b93cf) },
+      uShallow: { value: new THREE.Color(0x8cc4cf) },
+      uDeep: { value: new THREE.Color(0x4f98b8) },
       uBed: { value: new THREE.Color(0x4f8fb4) },
       uFoam: { value: new THREE.Color(0xf4fbff) },
-      uSand: { value: new THREE.Color(0xe6d6a0) },
+      uSand: { value: new THREE.Color(0xdccfa8) },
       // The pond is not lit like the rest; it takes the light of the hour from this.
       uLight: { value: atmosphere.unlit },
       uRain: { value: this.rain },
@@ -401,6 +409,7 @@ export class Water {
       uSheen: { value: this.sheen },
       uScreen: { value: this.screen },
       uNoise: { value: noiseTexture() },
+      uWaves: { value: waveTexture() },
       ...wild.uniforms,
     };
     this.material = new THREE.ShaderMaterial({

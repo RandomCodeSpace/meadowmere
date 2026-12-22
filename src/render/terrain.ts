@@ -1,0 +1,170 @@
+// The natural land of one village: the baked hills (land.bin, see tools/land.mjs)
+// joined to what follows the village itself. The river and the road cut their
+// valleys through them, and along the sea they end in a beach or a cliff
+// wherever the village's own coast runs (see BorderLand in border.ts).
+//
+// From the finished heights come two small textures for the ground's shader
+// (see soil.ts): which way each spot faces, how sheltered it is and how high;
+// and how much water runs over it, how thick the woods stand and how near the
+// sea is. The mesh itself only needs a corner a tile.
+
+import * as THREE from 'three';
+import { MAP_H, MAP_W } from '../sim/defs';
+import { RIVER_HALF } from '../sim/state';
+import type { BorderLand } from './border';
+import { LAMP } from './harbour';
+import { LAND_BORDER, LAND_RES, readLand, type LandFile } from './landfile';
+
+const smooth = (a: number, b: number, x: number): number => {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+
+/** Fetches the baked land. */
+export async function loadLand(baseUrl: string): Promise<LandFile> {
+  const response = await fetch(`${baseUrl}land.bin`);
+  if (!response.ok) throw new Error(`land.bin: ${response.status}`);
+  let buffer = await response.arrayBuffer();
+  const head = new Uint8Array(buffer, 0, 2);
+  if (head[0] === 0x1f && head[1] === 0x8b) buffer = await new Response(new Blob([buffer]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+  return readLand(buffer);
+}
+
+/** Height that fills the texture's range, in tiles. */
+export const LAND_TOP = 24;
+
+export class Terrain {
+  readonly width: number;
+  readonly height: number;
+  readonly heights: Float32Array;
+  /** x and z of the way each sample faces, its shelter, its height; and flow, woods, shore. */
+  readonly shape: THREE.DataTexture;
+  readonly cover: THREE.DataTexture;
+  private woods: Uint8Array;
+  private coverWidth: number;
+
+  constructor(readonly file: LandFile, readonly land: BorderLand, wood: (x: number, z: number, h: number, slope: number) => number) {
+    const W = (this.width = file.width);
+    const H = (this.height = file.height);
+    const h = (this.heights = file.heights.slice());
+    for (let j = 0; j < H; j++) {
+      for (let i = 0; i < W; i++) h[j * W + i] = this.shaped(i / LAND_RES - LAND_BORDER, j / LAND_RES - LAND_BORDER, h[j * W + i]!);
+    }
+    const shelter = this.shelter();
+    const shape = new Uint8Array(W * H * 4);
+    const slopes = new Float32Array(W * H);
+    for (let j = 0; j < H; j++) {
+      for (let i = 0; i < W; i++) {
+        const k = j * W + i;
+        const dx = ((h[k + (i < W - 1 ? 1 : 0)]! - h[k - (i ? 1 : 0)]!) * LAND_RES) / 2;
+        const dz = ((h[k + (j < H - 1 ? W : 0)]! - h[k - (j ? W : 0)]!) * LAND_RES) / 2;
+        const n = Math.hypot(dx, dz, 1);
+        slopes[k] = Math.hypot(dx, dz);
+        shape[k * 4] = Math.round((-dx / n) * 127.5 + 127.5);
+        shape[k * 4 + 1] = Math.round((-dz / n) * 127.5 + 127.5);
+        shape[k * 4 + 2] = Math.round(shelter[k]! * 255);
+        shape[k * 4 + 3] = Math.round((Math.min(LAND_TOP, Math.max(0, h[k]!)) / LAND_TOP) * 255);
+      }
+    }
+    this.shape = texture(shape, W, H);
+    const CW = (this.coverWidth = file.flowWidth);
+    const CH = file.flow.length / CW;
+    const cover = new Uint8Array(CW * CH * 4);
+    this.woods = new Uint8Array(CW * CH);
+    for (let j = 0; j < CH; j++) {
+      for (let i = 0; i < CW; i++) {
+        const k = j * CW + i;
+        const x = (i * 2) / LAND_RES - LAND_BORDER;
+        const z = (j * 2) / LAND_RES - LAND_BORDER;
+        const f = Math.min(H - 1, j * 2) * W + Math.min(W - 1, i * 2);
+        const outside = x < 0 || z < 0 || x > MAP_W || z > MAP_H;
+        const inland = land.inland(x, z);
+        this.woods[k] = outside && inland > 1.5 ? Math.round(255 * wood(x, z, h[f]!, slopes[f]!)) : 0;
+        cover[k * 4] = file.flow[k]!;
+        cover[k * 4 + 1] = this.woods[k]!;
+        // The shore: 255 at the water, falling to 0 six tiles inland.
+        cover[k * 4 + 2] = land.sea ? Math.round(255 * Math.min(1, Math.max(0, 1 - inland / 6))) : 0;
+        cover[k * 4 + 3] = 255;
+      }
+    }
+    this.cover = texture(cover, CW, CH);
+  }
+
+  /** The baked height at a point, cut by the village's river, road and coast. */
+  private shaped(x: number, z: number, baked: number): number {
+    if (x >= 0 && z >= 0 && x <= MAP_W && z <= MAP_H) return 0;
+    const land = this.land;
+    let h = baked;
+    if (x < 0) h *= smooth(1.3, 10, Math.abs(z - land.roadZ(x)));
+    const river = land.riverDistance(x, z);
+    if (river < 12) h *= smooth(RIVER_HALF + 0.7, RIVER_HALF + 9, river);
+    if (!land.sea || x < MAP_W - 26) return h;
+    // The cape stands above the sea for the lighthouse, level where the tower is.
+    if (z < 0 && z > -20) {
+      const cape = 3 * smooth(MAP_W - 14, MAP_W - 3, x) * smooth(0.2, 4, -z) * (1 - smooth(8, 18, -z)) * smooth(RIVER_HALF + 0.8, RIVER_HALF + 3.6, river);
+      h = Math.max(h, cape);
+      h += (3 - h) * smooth(3.4, 1.6, Math.hypot(x - LAMP.x, z - LAMP.z));
+    }
+    const inland = land.inland(x, z);
+    // High ground breaks off in a cliff, low ground runs out over the beach, and both go on a little way under the sea.
+    return inland > 0 ? h * smooth(0.1, 1.9, inland) : Math.max(-1.5, inland * 0.5);
+  }
+
+  /** How open to the sky each sample is, 1 on ridges and plains to about 0.4 deep in a gully: from how much higher the land round it stands. */
+  private shelter(): Float32Array {
+    const { width: W, height: H, heights: h } = this;
+    const out = new Float32Array(W * H).fill(1);
+    let from = h;
+    const blur = (source: Float32Array, r: number): Float32Array => {
+      const pass = (v: Float32Array, along: number, across: number, step: number, stride: number): Float32Array => {
+        const to = new Float32Array(v.length);
+        for (let line = 0; line < across; line++) {
+          let sum = 0;
+          const at = (q: number): number => v[line * stride + Math.min(along - 1, Math.max(0, q)) * step]!;
+          for (let q = -r; q <= r; q++) sum += at(q);
+          for (let q = 0; q < along; q++) {
+            to[line * stride + q * step] = sum / (2 * r + 1);
+            sum += at(q + r + 1) - at(q - r);
+          }
+        }
+        return to;
+      };
+      return pass(pass(source, W, H, 1, W), H, W, W, 1);
+    };
+    for (const [r, strength] of [[1, 0.9], [3, 0.42], [8, 0.13]] as const) {
+      const mean = blur(from, r);
+      for (let k = 0; k < out.length; k++) out[k] = out[k]! * (1 - Math.min(0.5, Math.max(-0.12, (mean[k]! - h[k]!) * strength)));
+      from = h;
+    }
+    for (let k = 0; k < out.length; k++) out[k] = Math.min(1, Math.max(0, out[k]! * 0.86));
+    return out;
+  }
+
+  /** Height of the ground at a point. */
+  heightAt(x: number, z: number): number {
+    const gx = Math.min(this.width - 1.001, Math.max(0, (x + LAND_BORDER) * LAND_RES));
+    const gz = Math.min(this.height - 1.001, Math.max(0, (z + LAND_BORDER) * LAND_RES));
+    const i = Math.floor(gx), j = Math.floor(gz), fx = gx - i, fz = gz - j, k = j * this.width + i, h = this.heights;
+    return (h[k]! * (1 - fx) + h[k + 1]! * fx) * (1 - fz) + (h[k + this.width]! * (1 - fx) + h[k + this.width + 1]! * fx) * fz;
+  }
+
+  /** How thick the woods stand at a point, 0 to 1. */
+  woodAt(x: number, z: number): number {
+    const CH = this.woods.length / this.coverWidth;
+    const i = Math.min(this.coverWidth - 1, Math.max(0, Math.round(((x + LAND_BORDER) * LAND_RES) / 2)));
+    const j = Math.min(CH - 1, Math.max(0, Math.round(((z + LAND_BORDER) * LAND_RES) / 2)));
+    return this.woods[j * this.coverWidth + i]! / 255;
+  }
+
+  dispose(): void {
+    this.shape.dispose();
+    this.cover.dispose();
+  }
+}
+
+function texture(data: Uint8Array, width: number, height: number): THREE.DataTexture {
+  const t = new THREE.DataTexture(data, width, height, THREE.RGBAFormat, THREE.UnsignedByteType);
+  t.magFilter = t.minFilter = THREE.LinearFilter;
+  t.needsUpdate = true;
+  return t;
+}

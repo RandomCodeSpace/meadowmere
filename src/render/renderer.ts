@@ -26,7 +26,7 @@ import { Hearts, MAX_PARTICLES, POST, Particles, RIVER, Ripples, SEA, WET, Water
 import { Boaters, FishShadows, WaterLights, waterPatches, windowsByWater } from './waterlife';
 import { boatingWeather, lanternNight, swimmingWeather } from '../sim/water';
 import { Critters, POND_Y, petYards, pondDecor, type Spot } from './life';
-import { GROUND_COLOR, GroundCover, cornerIndex, grassColors } from './ground';
+import { GroundCover, cornerIndex, grassColors } from './ground';
 import { Detail, ModelPool, SHADOW_LAYER } from './instances';
 import { Birds, Fireflies, FogBanks, LampGlows, MAX_FIREFLIES, Rain, WindCurls } from './outdoors';
 import { Atmosphere, skyBackdrop, type SwayShape } from './sky';
@@ -42,7 +42,9 @@ import { LIGHTENED, LIGHTENED_STAND_INS, NATURE, quarterTurnViews } from './visi
 const lightened = (key: string): boolean => LIGHTENED.has(key) || LIGHTENED_STAND_INS.has(key);
 import { WildLand } from './wild';
 import { fitView, fitWorld } from './view';
-import { BORDER, Border, landMaterial } from './border';
+import { BORDER, Border } from './border';
+import type { LandFile } from './landfile';
+import { patchSoil, soilUniforms } from './soil';
 import { LAMP, LighthouseLight } from './harbour';
 import { UNMARK_VERTEX, type ModelLibrary } from './models';
 
@@ -916,7 +918,8 @@ export class GameRenderer {
   /** Where the village's land ends (see coast.ts in src/sim), and the water that follows from it. */
   private coast: CoastVillage = { seed: 0, waterVersion: 1, headlands: NO_SEA };
   private shores: Shores | null = null;
-  private landMaterial = landMaterial(this.wild);
+  /** The ground's grain, and the shape and cover of the village's land (see soil.ts). */
+  private soil = soilUniforms();
   private lighthouse: LighthouseLight;
   private fogBanks: FogBanks;
   private curls: WindCurls;
@@ -1079,7 +1082,7 @@ export class GameRenderer {
   pixelRatio = 1;
   visibleCitizens = 0;
 
-  constructor(canvas: HTMLCanvasElement, readonly models: ModelLibrary) {
+  constructor(canvas: HTMLCanvasElement, readonly models: ModelLibrary, landFile: LandFile) {
     this.renderer = new THREE.WebGLRenderer({
       canvas, antialias: (window.devicePixelRatio || 1) < 2.5, powerPreference: 'high-performance', alpha: false,
     });
@@ -1116,7 +1119,7 @@ export class GameRenderer {
     this.terrainColors = colors;
     this.terrainPathShade = pathShade;
     this.scene.add(this.terrain);
-    this.border = new Border(this.scene, models, this.landMaterial, this.swaying);
+    this.border = new Border(this.scene, models, this.terrain.material as THREE.Material, this.swaying, this.soil, landFile);
 
     this.grid = this.buildGrid();
     this.grid.matrixAutoUpdate = false;
@@ -1214,7 +1217,7 @@ export class GameRenderer {
     this.quality = quality;
     this.renderer.shadowMap.enabled = quality.shadows;
     this.sun.castShadow = quality.shadows;
-    for (const material of [this.material, this.moving, this.swaying, this.cropSway, this.grassSway, this.landMaterial]) material.needsUpdate = true;
+    for (const material of [this.material, this.moving, this.swaying, this.cropSway, this.grassSway, this.terrain.material as THREE.Material]) material.needsUpdate = true;
     this.shadowsDirty = true;
     this.resize(this.width, this.height);
   }
@@ -1332,16 +1335,16 @@ export class GameRenderer {
         .replace(
           '#include <color_fragment>',
           `#include <color_fragment>
-          if (uEraWave.z >= 0.0 && vPathShade != 0.0) {
+          if (uEraWave.z >= 0.0 && vPathShade != 0.0 && abs(vPathShade) < 1.5) {
             float wd = length(vWildAt - uEraWave.xy);
             float wt = smoothstep(uEraWave.z - uEraWave.w, uEraWave.z + uEraWave.w, wd);
             vec3 oldRoad = (vPathShade > 0.0 ? uOldRoadA : uOldRoadB) * abs(vPathShade);
             diffuseColor.rgb = mix(diffuseColor.rgb, oldRoad, wt);
             float rim = exp(-pow((wd - uEraWave.z) / max(0.35, uEraWave.w), 2.0));
             diffuseColor.rgb += vec3(0.26, 0.21, 0.1) * rim;
-          }
-          ${GROUND_COLOR}`,
+          }`,
         );
+      patchSoil(shader, this.soil);
     };
     material.customProgramCacheKey = () => 'wild-terrain';
     const mesh = new THREE.Mesh(geometry, material);
@@ -1403,7 +1406,8 @@ export class GameRenderer {
           if (wet) color.copy(seaAt(this.coast, x, y) ? seabed : bed);
           else if (canal?.phase === 'dug') color.copy((x + y) % 2 ? ditchA : ditchB);
           else color.copy(plannedTint);
-          for (let k = 0; k < 4; k++) pathShade[po + k] = 0;
+          // Under the sea the ground runs on as sand; other beds keep a colour of their own.
+          for (let k = 0; k < 4; k++) pathShade[po + k] = wet && seaAt(this.coast, x, y) ? 0 : 2;
         } else {
           const shade = 0.96 + hash2(x, y, state.seed + 5) * 0.08;
           color.copy((x + y) % 2 ? road : roadDark).multiplyScalar(shade);
@@ -1660,7 +1664,7 @@ export class GameRenderer {
       this.coast = { seed: state.seed, waterVersion: state.waterVersion, headlands: state.headlands };
       const land = this.border.build(this.coast);
       this.grass = grassColors(state.seed, (x, y) => land.sand(x, y));
-      this.lighthouse.place(land.sea ? land.height(LAMP.x, LAMP.z) : null);
+      this.lighthouse.place(land.sea ? this.border.terrain!.heightAt(LAMP.x, LAMP.z) : null);
       this.shores = shoresOf(this.coast, land.stacks());
       // A village was loaded: its land shows as it is, without a fade, under its own sky.
       this.wild.sync(state.owned, this.clock, false);

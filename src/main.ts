@@ -5,6 +5,7 @@ import { NEWEST_CHANGE, unseenChanges, type ChangeEntry } from './ui/changelog';
 import type { GameAudio, Sfx } from './audio';
 import { Controls, type Point } from './input/controls';
 import { ModelLibrary } from './render/models';
+import { loadLand } from './render/terrain';
 import { GameRenderer, MAX_SPAN } from './render/renderer';
 import { greetCitizen, setStressWalkers } from './sim/citizens';
 import {
@@ -2227,10 +2228,11 @@ async function boot(): Promise<void> {
   const text = document.getElementById('loading-text');
   try {
     const models = new ModelLibrary();
+    const land = loadLand(import.meta.env.BASE_URL);
     await models.load(import.meta.env.BASE_URL, (done, total) => {
       if (fill) fill.style.width = `${Math.round((done / total) * 100)}%`;
     });
-    const renderer = new GameRenderer(canvas, models);
+    const renderer = new GameRenderer(canvas, models, await land);
     const game = new Game(canvas, renderer);
     if (models.missing.length > 0) game.warnMissingModels();
     (window as unknown as { meadowmere: Game }).meadowmere = game;

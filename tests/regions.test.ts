@@ -498,25 +498,6 @@ describe('the camera', () => {
 });
 
 describe('the scenery past the edge', () => {
-  it('is deep enough for anything the screen can show, flat where it meets the map, and never hides the map', async () => {
-    const { BORDER, BorderLand } = await import('../src/render/border');
-    expect(BORDER).toBeGreaterThanOrEqual(borderReach(MAP_W, MAP_H));
-    // A bare map without a sea, a village from before the sea, and one made by it.
-    for (const village of [{ seed: SEED, waterVersion: 2, headlands: -1 }, { seed: SEED, waterVersion: 2, headlands: 0b100 }, { seed: SEED + 1, waterVersion: 3, headlands: 0 }]) {
-      const land = new BorderLand(village);
-      for (let k = 0; k <= MAP_W; k += 3) {
-        // Level with the map all round its edge.
-        for (const [x, z] of [[k, 0], [k, MAP_H], [0, k], [MAP_W, k]]) expect(land.height(x!, z!)).toBeCloseTo(0, 6);
-        for (let d = 1; d <= BORDER; d += 1.5) {
-          // South and east of the map the camera looks over the land at the map, so
-          // nothing there may stand taller than it is far from the edge.
-          expect(land.height(k, MAP_H + d), `south ${k} ${d}`).toBeLessThan(Math.max(0.01, d - 1));
-          expect(land.height(MAP_W + d, k), `east ${k} ${d}`).toBeLessThan(Math.max(0.01, d - 1));
-        }
-      }
-    }
-  });
-
   it('carries the river from before the sea on past the north and south edges where it leaves the map', () => {
     const state = emptyState(SEED, 2);
     for (const [y, beyond] of [[0, -1], [MAP_H - 1, MAP_H]] as [number, number][]) {

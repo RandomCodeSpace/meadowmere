@@ -24,11 +24,12 @@ import { NO_SEA, RIVER_MOUTH_Y, SEA_VERSION, coastAt, riverAt, riverLine, type C
 import { MAP_H, MAP_W } from '../sim/defs';
 import { RIVER_HALF, ROAD_Y, hash2, riverCentre, smoothNoise } from '../sim/state';
 import { groundAt } from './ground';
-import { Band, Triangles, addPeak, addStepped, onTread, placePeaks, stepHeight, type Paint, type Peak } from './highland';
 import { LAMP } from './harbour';
+import type { LandFile } from './landfile';
 import type { ModelLibrary } from './models';
+import { Triangles } from './triangles';
 import { borderReach } from './view';
-import type { WildLand } from './wild';
+import { Terrain } from './terrain';
 
 /**
  * Tiles of scenery past each edge of the map: as far as the screen can reach
@@ -44,10 +45,8 @@ const FAR_CHUNK = 72;
 const FIRST_ROW = -BORDER - 12;
 
 /** The four sides, in the order north (y < 0), east, south, west, as the regions inside them. */
-const NORTH = 0;
 const EAST = 1;
 const SOUTH = 2;
-const WEST = 3;
 
 const smooth = (a: number, b: number, x: number): number => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
@@ -59,32 +58,19 @@ const GRASS = c(0x93cb55);
 const GRASS_DEEP = c(0x7fbb4c);
 const ALP = c(0xacc56d);
 const STONE = c(0xb3aa98);
-const TURF = c(0x6aa544);
-const LIP = c(0xb2dc6e);
-const SCREE = c(0xb7ab93);
-const ROCK = c(0xa39b8c);
-const ROCK_LIGHT = c(0xb9b1a0);
-const PEAK = c(0x989289);
-const PEAK_LIGHT = c(0xb5ae9f);
 const MEADOW = c(0x6db44c);
 const MEADOW_DRY = c(0xa9cf62);
 const FOREST_FLOOR = c(0x4f8a3a);
-const CANOPY = [c(0x4a9040), c(0x5aa044), c(0x6fae48), c(0x3f8240), c(0x86b84e)];
-const CANOPY_LIGHT = c(0x9ccc5e);
 const BED = c(0xc4bb90);
 const SAND = c(0xe6d6a0);
-const WET_ROCK = c(0x7d766c);
 const DIRT = c(0xc9a46a);
 const DIRT_DARK = c(0xb08c58);
 const ROAD_SIGN = 'road_sign_west';
 
 /** Trees of the lower sides: river birches and oaks, the deep wood's mix. The high ground has pines only, one kind to a chunk. */
 const PINES = ['tree_pine', 'tree_pine_2'] as const;
-const EAST_TREES = ['tree_birch', 'tree_oak'] as const;
-const SOUTH_TREES = ['tree_oak', 'tree_pine', 'tree_oak_2'] as const;
+const ROUND_TREES = ['tree_oak', 'tree_oak_2'] as const;
 
-/** Tiles along a side of a cell of the land past the edge: large faces, like the models'. */
-const CELL = 2;
 
 /**
  * The shape and colour of the land past the edge, for one seed. Points are in
@@ -216,32 +202,13 @@ export class BorderLand {
     return Math.max(rise, cape * smooth(RIVER_HALF + 0.8, RIVER_HALF + 3.4, this.riverDistance(x, z)));
   }
 
-  /** How thick the deep wood's canopy stands over a point in the south, from 0 to 1. Drawn as ground: single trees would cost too much. */
-  private canopy(x: number, z: number): number {
-    const out = z - MAP_H;
-    if (out <= 6) return 0;
-    this.sides(x, z);
-    return smooth(6, 10, out) * smooth(0.25, 0.6, this.weights[SOUTH]!) * smooth(RIVER_HALF + 0.7, RIVER_HALF + 4, this.riverDistance(x, z))
-      * (x < 0 ? 1 - smooth(-0.5, 1, this.rise(x, z)) : 1) * smooth(2.4, 5, this.inland(x, z));
-  }
-
-  height(x: number, z: number): number {
-    if (x >= 0 && z >= 0 && x <= MAP_W && z <= MAP_H) return 0;
-    if (x < 0 || z < 0) {
-      const rise = this.rise(x, z);
-      if (rise > 0) return stepHeight(rise);
-    }
-    if (z > MAP_H) {
-      const thick = this.canopy(x, z);
-      if (thick > 0) return thick * this.crown(x, z);
-    }
-    return 0;
-  }
-
-  /** Height of the treetops over a point of the deep wood, never taller than its distance from the edge, so it hides none of the map. */
-  private crown(x: number, z: number): number {
-    const crowns = 1.2 + 1.1 * smoothNoise(x, z, 5, this.seed + 509) + (hash2(Math.round(x * 2), Math.round(z * 2), this.seed + 511) - 0.5) * 0.7;
-    return Math.min(crowns, (z - MAP_H - 4) * 0.8);
+  /** How thick the woods stand at a point of height `h` and steepness `slope`: dense, with clearings, up to where the snow begins. */
+  wood(x: number, z: number, h: number, slope: number): number {
+    const south = smooth(MAP_H - 2, MAP_H + 8, z);
+    const n = smoothNoise(x, z, 15, this.seed + 71) * 0.62 + smoothNoise(x, z, 6, this.seed + 72) * 0.38 + south * 0.13;
+    const d = this.distance(x, z);
+    return smooth(0.47, 0.56, n) * smooth(9, 6, h) * smooth(1.1, 0.7, slope) * smooth(0.5, 2.5, d) * smooth(1.5, 4, this.inland(x, z))
+      * smooth(RIVER_HALF + 1, RIVER_HALF + 3, this.riverDistance(x, z)) * (x < 0 ? smooth(1.8, 4, Math.abs(z - this.roadZ(x))) : 1);
   }
 
   /** Colour of open, level ground at a point, into `out`: at the map's edge the valley's own (see groundAt), turning to each side's land within a few tiles. */
@@ -294,29 +261,6 @@ export class BorderLand {
   }
 }
 
-/** How far behind the shore the land stops where it ends in a cliff, in tiles: the cliff's own rock covers the rest. */
-const CLIFF_BACK = 0.95;
-
-/** A corner of the ground: x, z, its rise, and how far inside a line it lies. */
-type Corner = [number, number, number, number];
-
-/** The part of a triangle inside the line (its fourth number above 0). */
-function keepInland(tri: readonly Corner[]): Corner[] {
-  const out: Corner[] = [];
-  for (let k = 0; k < tri.length; k++) {
-    const a = tri[k]!;
-    const b = tri[(k + 1) % tri.length]!;
-    if (a[3] >= 0) out.push(a);
-    if (a[3] >= 0 === b[3] >= 0) continue;
-    const t = a[3] / (a[3] - b[3]);
-    out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t, 0]);
-  }
-  return out;
-}
-
-/** `aLand` of what the snow line passes by: only fresh snow lies on it. */
-const NO_SNOW_LINE = -99;
-
 /** A thing placed in the scenery: a model, where it stands, its turn about the vertical and its size. */
 interface Placed {
   key: string;
@@ -365,35 +309,6 @@ const quaternion = new THREE.Quaternion();
 const scale = new THREE.Vector3();
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
 
-/**
- * The material of the land past the edge: the valley's light, weather and
- * seasons on faceted ground, drifts of lighter and deeper grass on its
- * meadows as on the valley's, and snow above the snow line of the season.
- */
-export function landMaterial(wild: WildLand): THREE.MeshLambertMaterial {
-  const material = new THREE.MeshLambertMaterial({ vertexColors: true });
-  material.defines = { ...material.defines, LAND: '' };
-  material.onBeforeCompile = (shader) => {
-    wild.patch(shader);
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec2 aLand;\nvarying vec2 vLand;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLand = aLand;');
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec2 vLand;')
-      .replace('#include <color_fragment>', `#include <color_fragment>
-        float drift = texture2D(uAtmoNoise, vWildAt * 0.043 + 0.31).r - 0.5;
-        float fleck = texture2D(uAtmoNoise, vWildAt.yx * 0.21).r - 0.5;
-        diffuseColor.rgb *= 1.0 + max(vLand.y, 0.0) * (drift * vec3(0.5, 0.26, 0.3) + fleck * 0.16);`)
-      .replace('#include <alphamap_fragment>', `#include <alphamap_fragment>
-        // The edge of the snow runs straight across each face and turns at the ridges.
-        float white = smoothstep(0.0, 0.18, vAtmo.y + vLand.x * 1.1 - uSnowLine) * smoothstep(-0.05, 0.12, vAtmo.w);
-        diffuseColor.rgb = mix(diffuseColor.rgb, uSnow.rgb * 1.12, white);`);
-  };
-  material.customProgramCacheKey = () => 'land';
-  return material;
-}
-
-
 export class Border {
   private group = new THREE.Group();
   private lands: THREE.Mesh[] = [];
@@ -403,11 +318,15 @@ export class Border {
   /** The village it is built for (see `build`), and its land. */
   private built = '';
   land: BorderLand | null = null;
+  terrain: Terrain | null = null;
   private far = false;
   /** The screen: along RIGHT and UP, and along ACROSS_X and ACROSS_Z. What shows is left in, all else out (see `cull`). */
   private screen = { r0: 0, r1: 0, u0: 0, u1: 0, x0: 0, x1: 0, z0: 0, z1: 0 };
   /** `ground` draws the land and what never moves on it (see `landMaterial` in sky.ts), `swaying` the trees. */
-  constructor(scene: THREE.Scene, private models: ModelLibrary, private ground: THREE.Material, private swaying: THREE.Material) {
+  constructor(
+    scene: THREE.Scene, private models: ModelLibrary, private ground: THREE.Material, private swaying: THREE.Material,
+    private soil: Record<string, THREE.IUniform>, private file: LandFile,
+  ) {
     this.group.matrixAutoUpdate = false;
     scene.add(this.group);
   }
@@ -419,15 +338,15 @@ export class Border {
     this.built = key;
     this.clear();
     const land = this.land = new BorderLand({ seed: village.seed, waterVersion: village.waterVersion, headlands: village.headlands });
+    this.terrain?.dispose();
+    const terrain = this.terrain = new Terrain(this.file, land, (x, z, h, slope) => land.wood(x, z, h, slope));
+    this.soil.uShape!.value = terrain.shape;
+    this.soil.uCover!.value = terrain.cover;
     const blocks = Array.from({ length: BLOCKS * BLOCKS }, () => new Triangles());
-    this.layGround(land, blocks);
-    const peaks = placePeaks(land.seed, BORDER, MAP_W, MAP_H, (x, z) => (land.inland(x, z) < 1 ? 0 : land.open(x, z)));
-    this.raisePeaks(peaks, blocks);
-    if (land.sea) this.raiseCliffs(land, blocks);
     this.layRoad(land, blocks);
-    const { props, trees } = this.place(land, peaks);
+    const { props, trees } = this.place(land, terrain);
     this.layProps(props, blocks);
-    this.buildLand(blocks);
+    this.buildLand(blocks, terrain, land);
     this.buildTrees(trees, CHUNK, this.nearTrees, (key) => this.models.screen(key));
     this.buildTrees(trees, FAR_CHUNK, this.farTrees, (key) => this.models.handFar(key) ?? this.models.far(key));
     this.setFar(this.far, true);
@@ -511,222 +430,40 @@ export class Border {
     this.farTrees = [];
   }
 
-  /** The land itself, cell by cell: a loose grid of large faces, cut into steps where it rises, lumpy with treetops in the deep south. */
-  private layGround(land: BorderLand, blocks: Triangles[]): void {
-    const s = land.seed;
-    const color = new THREE.Color();
-    const paint: Paint = (band, share, x, y, z, face, out) => {
-      const tone = 0.94 + hash2(face, 1, s + 431) * 0.12;
-      if (band === Band.Meadow || band === Band.Shade || band === Band.Lip) {
-        land.meadow(x, z, y, color);
-        if (band === Band.Shade) color.multiplyScalar(1 - 0.3 * share);
-        else if (band === Band.Lip) color.lerp(LIP, 0.75 * (1 - share));
-      } else if (band === Band.Scree) color.copy(SCREE).multiplyScalar(tone * 0.92);
-      else if (band === Band.Rock) color.copy(ROCK).lerp(ROCK_LIGHT, hash2(face, 2, s + 433)).multiplyScalar(tone);
-      else color.copy(TURF).multiplyScalar(tone);
-      out[3] = color.r;
-      out[4] = color.g;
-      out[5] = color.b;
-      out[6] = 0;
-      out[7] = band === Band.Meadow ? 1 : 0;
+  /** The land itself: a corner a tile, bent to the finished heights; the shader does the rest (see soil.ts). */
+  private layLand(terrain: Terrain, land: BorderLand, block: number): { positions: number[]; normals: number[]; index: number[] } {
+    const x0 = CUTS_X[block % BLOCKS]!, x1 = CUTS_X[(block % BLOCKS) + 1]!;
+    const z0 = CUTS_Z[Math.floor(block / BLOCKS)]!, z1 = CUTS_Z[Math.floor(block / BLOCKS) + 1]!;
+    const positions: number[] = [];
+    const normals: number[] = [];
+    const index: number[] = [];
+    const slots = new Map<number, number>();
+    const corner = (x: number, z: number): number => {
+      const id = (z + 200) * 1000 + x + 200;
+      let at = slots.get(id);
+      if (at !== undefined) return at;
+      at = positions.length / 3;
+      slots.set(id, at);
+      const h = terrain.heightAt(x, z);
+      const dx = (terrain.heightAt(x + 0.5, z) - terrain.heightAt(x - 0.5, z));
+      const dz = (terrain.heightAt(x, z + 0.5) - terrain.heightAt(x, z - 0.5));
+      const n = Math.hypot(dx, dz, 1);
+      positions.push(x, h, z);
+      normals.push(-dx / n, 1 / n, -dz / n);
+      return at;
     };
-    /** A corner of the grid, moved about a little so no row of faces shows; on the map's edge it stays put. */
-    const corner = (i: number, j: number): [number, number, number] => {
-      let x = i * CELL;
-      let z = j * CELL;
-      const edge = x >= 0 && x <= MAP_W && z >= 0 && z <= MAP_H;
-      if (!edge && x > -BORDER && z > -BORDER && x < MAP_W + BORDER && z < MAP_H + BORDER) {
-        x += (hash2(i, j, s + 439) - 0.5) * CELL * 0.62;
-        z += (hash2(i, j, s + 443) - 0.5) * CELL * 0.62;
-      }
-      return [x, z, x < 0 || z < 0 ? land.rise(x, z) : 0];
-    };
-    const at = [0, 1, 2, 3, 4].map(() => new Float64Array(8));
-    const cols = (MAP_W + 2 * BORDER) / CELL;
-    const rows = (MAP_H + 2 * BORDER) / CELL;
-    const first = -BORDER / CELL;
-    for (let j = first; j < first + rows; j++) {
-      for (let i = first; i < first + cols; i++) {
-        if (i >= 0 && j >= 0 && i < MAP_W / CELL && j < MAP_H / CELL) continue;
-        const out = blocks[blockOf((i + 0.5) * CELL, (j + 0.5) * CELL)]!;
-        const a = corner(i, j);
-        const b = corner(i, j + 1);
-        const c = corner(i + 1, j);
-        const d = corner(i + 1, j + 1);
-        const face = (j + 500) * 4000 + i * 4;
-        const high = Math.max(a[2], b[2], c[2], d[2]) > 1;
-        // The land runs on a little way under the sea; under a cliff it stops short of the rock (see `raiseCliffs`).
-        const inland = [a, b, c, d].map((p) => land.inland(p[0], p[1]));
-        if (Math.max(...inland) < (high ? CLIFF_BACK : -2)) continue;
-        if (high && Math.min(...inland) < CLIFF_BACK) {
-          const at = (p: [number, number, number], k: number): Corner => [p[0], p[1], p[2], inland[k]! - CLIFF_BACK];
-          for (const [k, tri] of [[at(a, 0), at(b, 1), at(c, 2)], [at(c, 2), at(b, 1), at(d, 3)]].entries()) {
-            const cut = keepInland(tri);
-            for (let n = 1; n + 1 < cut.length; n++) addStepped(out, [cut[0]!, cut[n]!, cut[n + 1]!], face + k, paint);
-          }
-          continue;
-        }
-        if (high) {
-          if (hash2(i, j, s + 449) < 0.5) {
-            addStepped(out, [a, b, c], face, paint);
-            addStepped(out, [c, b, d], face + 1, paint);
-          } else {
-            addStepped(out, [a, b, d], face, paint);
-            addStepped(out, [a, d, c], face + 1, paint);
-          }
-          continue;
-        }
-        let top = 0;
-        for (const [k, p] of [a, b, d, c].entries()) {
-          const q = at[k]!;
-          q[0] = p[0];
-          q[1] = land.height(p[0], p[1]) * 0.78;
-          q[2] = p[1];
-          top = Math.max(top, q[1]);
-          land.meadow(p[0], p[1], 0, color);
-          q[3] = color.r;
-          q[4] = color.g;
-          q[5] = color.b;
-          q[6] = 0;
-          q[7] = 1;
-        }
-        if (top < 0.05) {
-          out.add(at[0]!, at[1]!, at[3]!);
-          out.add(at[3]!, at[1]!, at[2]!);
-          continue;
-        }
-        // Under the canopy: a dark floor, and on it one broad round treetop.
-        const crown = CANOPY[Math.floor(hash2(i, j, s + 457) * CANOPY.length)]!;
-        for (let k = 0; k < 4; k++) {
-          const p = at[k]!;
-          color.setRGB(p[3]!, p[4]!, p[5]!).multiplyScalar(1 - 0.35 * Math.min(1, p[1]! / 0.7));
-          p[1]! *= 0.5;
-          p[3] = color.r;
-          p[4] = color.g;
-          p[5] = color.b;
-          p[7] = 0;
-        }
-        out.add(at[0]!, at[1]!, at[3]!);
-        out.add(at[3]!, at[1]!, at[2]!);
-        const height = top * (1.5 + hash2(i, j, s + 467) * 0.6);
-        if (height < 0.9) continue;
-        const cx = (i + 0.5 + (hash2(i, j, s + 461) - 0.5) * 0.7) * CELL;
-        const cz = (j + 0.5 + (hash2(i, j, s + 463) - 0.5) * 0.7) * CELL;
-        const wide = 1.15 + hash2(i, j, s + 469) * 0.45;
-        const spin = hash2(i, j, s + 471);
-        /** A point of the treetop: ring 0 round its foot, 1 round its shoulder, 2 the top. */
-        const leaf = (ring: number, k: number, q: Float64Array): void => {
-          const a = ((k + spin + ring * 0.5) / 6) * Math.PI * 2;
-          const r = ring === 0 ? wide : ring === 1 ? wide * 0.72 : 0;
-          q[0] = cx + Math.cos(a) * r;
-          q[1] = height * (ring === 0 ? 0.3 : ring === 1 ? 0.8 : 1);
-          q[2] = cz + Math.sin(a) * r;
-          color.copy(crown).lerp(CANOPY_LIGHT, ring * 0.24).multiplyScalar(ring === 0 ? 0.72 : 1);
-          q[3] = color.r;
-          q[4] = color.g;
-          q[5] = color.b;
-          q[6] = -0.4;
-          q[7] = 0;
-        };
-        for (let k = 0; k < 6; k++) {
-          leaf(0, k, at[0]!);
-          leaf(0, k + 1, at[1]!);
-          leaf(1, k, at[2]!);
-          leaf(1, k + 1, at[3]!);
-          leaf(2, 0, at[4]!);
-          out.add(at[0]!, at[2]!, at[1]!);
-          out.add(at[1]!, at[2]!, at[3]!);
-          out.add(at[2]!, at[4]!, at[3]!);
-        }
+    for (let z = z0; z < z1; z++) {
+      for (let x = x0; x < x1; x++) {
+        if (x >= 0 && z >= 0 && x < MAP_W && z < MAP_H) continue;
+        if (Math.max(land.inland(x, z), land.inland(x + 1, z), land.inland(x, z + 1), land.inland(x + 1, z + 1)) < -4) continue;
+        const a = corner(x, z), b = corner(x, z + 1), c2 = corner(x + 1, z), d = corner(x + 1, z + 1);
+        // Split along the line that follows the land.
+        const h = positions;
+        if (Math.abs(h[a * 3 + 1]! - h[d * 3 + 1]!) < Math.abs(h[b * 3 + 1]! - h[c2 * 3 + 1]!)) index.push(a, b, d, a, d, c2);
+        else index.push(a, b, c2, c2, b, d);
       }
     }
-  }
-
-  /** The snow peaks along the back of the high ground. */
-  private raisePeaks(peaks: readonly Peak[], blocks: Triangles[]): void {
-    const color = new THREE.Color();
-    for (const peak of peaks) {
-      const seed = Math.round(peak.roll * 9973);
-      addPeak(blocks[blockOf(peak.x, peak.z)]!, peak, (face, share, out) => {
-        color.copy(PEAK).lerp(PEAK_LIGHT, hash2(face, seed, 5)).multiplyScalar(0.96 + hash2(face, seed, 9) * 0.1);
-        // The foot takes a little of the grass it stands in.
-        color.lerp(TURF, 0.3 * (1 - smooth(0.05, 0.3, share)));
-        out[3] = color.r;
-        out[4] = color.g;
-        out[5] = color.b;
-      });
-    }
-  }
-
-  /**
-   * The cliffs where the high ground meets the sea: a ribbon of rock along the
-   * shore, as high as the land behind it, in uneven buttresses, with turf over
-   * its edge like the walls inland and dark wet rock at the waterline.
-   */
-  private raiseCliffs(land: BorderLand, blocks: Triangles[]): void {
-    const s = land.seed;
-    interface Post { x: number; z: number; nx: number; nz: number; h: number }
-    const posts: Post[] = [];
-    for (let k = 0, z = 1.2; z > -BORDER - 6; k++, z -= 1.25 + hash2(k, 3, s + 683) * 0.7) {
-      const slope = land.shore(z + 0.8) - land.shore(z - 0.8);
-      const length = Math.hypot(1.6, slope);
-      // Seaward: across the shore line.
-      const nx = 1.6 / length;
-      const nz = -slope / length;
-      const x = land.shore(z);
-      let h = 0;
-      for (const d of [-1, -0.4, 0.4, 1]) h = Math.max(h, stepHeight(land.rise(x - nx * 1.4 + nz * d, z - nz * 1.4 - nx * d)));
-      posts.push({ x, z, nx, nz, h });
-    }
-    const color = new THREE.Color();
-    const points = Array.from({ length: 2 }, () => Array.from({ length: 7 }, () => new Float64Array(8)));
-    /** The points down the cliff at a post, from under the turf behind it to below the water. */
-    const profile = (p: Post, k: number, to: Float64Array[]): void => {
-      const j = (salt: number): number => hash2(k, salt, s + 691) - 0.5;
-      const bulge = 0.35 * j(1) + (k % 2 ? 0.16 : -0.12);
-      const at = [
-        [-1.75, p.h - 0.5], [-1.2, p.h + 0.05], [-0.72 + bulge * 0.5, p.h + 0.03], [-0.66 + bulge * 0.5, p.h * 0.88 - 0.06],
-        [-0.36 + bulge + j(2) * 0.3, p.h * (0.5 + j(3) * 0.16)], [0.1 + bulge + j(4) * 0.3, 0.3], [0.3 + bulge, -0.5],
-      ] as const;
-      for (let i = 0; i < at.length; i++) {
-        const q = to[i]!;
-        q[0] = p.x + p.nx * at[i]![0];
-        q[1] = at[i]![1];
-        q[2] = p.z + p.nz * at[i]![0];
-        q[6] = 0;
-        q[7] = 0;
-      }
-    };
-    for (let k = 0; k + 1 < posts.length; k++) {
-      const a = posts[k]!;
-      const b = posts[k + 1]!;
-      if (Math.max(a.h, b.h) < 0.4) continue;
-      const out = blocks[blockOf(a.x, a.z)]!;
-      profile(a, k, points[0]!);
-      profile(b, k + 1, points[1]!);
-      for (let i = 0; i < 6; i++) {
-        const tone = 0.93 + hash2(k, i, s + 701) * 0.14;
-        if (i < 2) {
-          land.meadow(a.x - a.nx, a.z - a.nz, a.h, color);
-          if (i === 1) color.lerp(LIP, 0.6);
-        } else if (i === 2) color.copy(TURF).multiplyScalar(tone);
-        else if (i === 5) color.copy(WET_ROCK).multiplyScalar(tone);
-        else color.copy(ROCK).lerp(ROCK_LIGHT, i === 3 ? 0.4 + hash2(k, i, s + 703) * 0.6 : hash2(k, i, s + 703) * 0.4).multiplyScalar(tone);
-        const [p, q, r, t] = [points[0]![i]!, points[0]![i + 1]!, points[1]![i]!, points[1]![i + 1]!];
-        for (const v of [p, q, r, t]) {
-          v[3] = color.r;
-          v[4] = color.g;
-          v[5] = color.b;
-        }
-        if (k % 2) {
-          out.add(p, q, r);
-          out.add(r, q, t);
-        } else {
-          out.add(p, q, t);
-          out.add(p, t, r);
-        }
-      }
-    }
+    return { positions, normals, index };
   }
 
   /** The road west: a track of packed earth on from where the valley's road ends, out through the pass. */
@@ -744,7 +481,7 @@ export class Border {
   }
 
   /** Decides what stands where, from the seed: trees, and things that never move. */
-  private place(land: BorderLand, peaks: readonly Peak[]): { props: Placed[]; trees: Placed[] } {
+  private place(land: BorderLand, terrain: Terrain): { props: Placed[]; trees: Placed[] } {
     const s = land.seed;
     const has = (key: string): boolean => this.models.has(key);
     const props: Placed[] = [];
@@ -777,40 +514,20 @@ export class Border {
           continue;
         }
         if (x < 0 && Math.abs(z - land.roadZ(x)) < 1.8) continue;
-        const side = land.sideAt(x + (hash2(i, j, s + 29) - 0.5) * 8, z + (hash2(i, j, s + 31) - 0.5) * 8);
-        if ((x < 0 || z < 0) && (side === NORTH || side === WEST || land.sea)) {
-          // The high ground: pines in groves on the meadows between the walls, thinning out upwards; a few stones.
-          const rise = land.rise(x, z);
-          if (!onTread(rise) || river < RIVER_HALF + 2.5 || land.distance(x, z) > 20) continue;
-          // The lighthouse stands clear, and nothing leans over a cliff.
-          if (inland < 2.6 || Math.hypot(x - LAMP.x, z - LAMP.z) < 3) continue;
-          // Nor does anything grow out of a mountain's side.
-          if (peaks.some((p) => Math.hypot(x - p.x, z - p.z) < p.radius * 0.95)) continue;
-          const y = stepHeight(rise);
-          const grove = smooth(0.5, 0.72, smoothNoise(x, z, 6, s + 71));
-          const kind = PINES[Math.floor(hash2(Math.floor((x + BORDER) / CHUNK), Math.floor((z + BORDER) / CHUNK), s + 73) * PINES.length)]!;
-          if (roll < (0.035 + 0.34 * grove) * (1 - 0.6 * smooth(2, 5, y))) tree(kind, x, y, z, i, j, 1.1);
-          else if (roll > 0.992) prop(pick(['outcrop_far', 'outcrop_2_far', 'outcrop_3_far'], hash2(i, j, s + 43)), x, y, z, turn, 0.8 + hash2(i, j, s + 53) * 0.5, 0.1);
-          else if (roll > 0.966) prop(pick(['rock_far', 'rock_2_far', 'rock_3_far'], hash2(i, j, s + 43)), x, y, z, turn, 0.9 + hash2(i, j, s + 53) * 0.8, 0.05);
-        } else if (side === SOUTH) {
-          // The deep wood: single trees near the edge, a canopy drawn as ground further out.
-          const out = z - MAP_H;
-          if (out < 1.4 || river < RIVER_HALF + 2.5) continue;
-          if (out < 10) {
-            const thick = 0.12 + 0.42 * smooth(1.4, 5, out);
-            if (roll < thick) tree(pick(SOUTH_TREES, smoothNoise(x, z, 6, s + 79) * 0.99), x, 0, z, i, j);
-            else if (roll > 0.96) prop('bush_far', x, 0, z, turn, 0.9);
-          } else if (roll < 0.05 && out < 40) tree(pick(PINES, hash2(i, j, s + 41)), x, Math.max(0, land.height(x, z) - 0.9), z, i, j, 1.3);
-        } else if (side === EAST) {
-          if (x - MAP_W < 2.6) continue;
-          const grove = smooth(0.6, 0.75, smoothNoise(x, z, 7, s + 83));
-          if (roll < 0.025 + 0.3 * grove) tree(pick(EAST_TREES, hash2(i, j, s + 41)), x, 0, z, i, j);
-          else if (roll > 0.994) prop('rock_far', x, 0, z, turn, 0.9);
-          else if (roll > 0.975) prop('bush_far', x, 0, z, turn, 1);
-        }
+        if (Math.hypot(x - LAMP.x, z - LAMP.z) < 2.4) continue;
+        const y = terrain.heightAt(x, z);
+        const wood = terrain.woodAt(x, z);
+        if (y > 9) continue;
+        const slope = Math.hypot(terrain.heightAt(x + 0.5, z) - terrain.heightAt(x - 0.5, z), terrain.heightAt(x, z + 0.5) - terrain.heightAt(x, z - 0.5));
+        const chunk = hash2(Math.floor((x + BORDER) / CHUNK), Math.floor((z + BORDER) / CHUNK), s + 73);
+        if (slope < 1.1 && roll < Math.max(wood * 0.86, 0.008)) {
+          const pines = 0.12 + 0.2 * y + 0.5 * smooth(0.42, 0.6, smoothNoise(x, z, 14, s + 79));
+          const pine = hash2(i, j, s + 41) < pines;
+          tree(pine ? PINES[Math.floor(chunk * 2)]! : ROUND_TREES[Math.floor(chunk * 7.3) % ROUND_TREES.length]!, x, y - 0.05, z, i, j, (0.78 + 0.42 * hash2(i, j, s + 43)) * (y < 4 ? 1 : 0.82));
+        } else if (roll > (slope > 0.75 ? 0.95 : 0.994)) prop(pick(['rock_far', 'rock_2_far', 'rock_3_far'], hash2(i, j, s + 43)), x, y, z, turn, 0.6 + hash2(i, j, s + 53) * 0.7, 0.08);
       }
     }
-    if (land.sea) prop('lighthouse', LAMP.x, land.height(LAMP.x, LAMP.z), LAMP.z, 0, LAMP.size);
+    if (land.sea) prop('lighthouse', LAMP.x, terrain.heightAt(LAMP.x, LAMP.z), LAMP.z, 0, LAMP.size);
     prop(ROAD_SIGN, -1.6, 0, ROAD_Y - 0.4, 0, 1);
     for (const [k, [x, z, size]] of land.stacks().entries()) prop(pick(['outcrop_far', 'outcrop_2_far', 'outcrop_3_far'], hash2(k, 5, s + 673)), x, 0, z, k * 1.7, size, 0.25);
     return { props, trees };
@@ -833,20 +550,36 @@ export class Border {
       for (let k = 0; k < pos.count; k++) {
         v.fromBufferAttribute(pos, k).applyMatrix4(matrix);
         n.fromBufferAttribute(nor, k).applyMatrix3(normal).normalize();
-        out.vertex(v.x, v.y, v.z, n.x, n.y, n.z, col ? col.getX(k) : 1, col ? col.getY(k) : 1, col ? col.getZ(k) : 1, p.key === 'lighthouse' ? NO_SNOW_LINE : 0);
+        out.vertex(v.x, v.y, v.z, n.x, n.y, n.z, col ? col.getX(k) : 1, col ? col.getY(k) : 1, col ? col.getZ(k) : 1);
       }
     }
   }
 
-  /** One mesh for each block that has anything in it. */
-  private buildLand(blocks: readonly Triangles[]): void {
-    for (const block of blocks) {
-      if (block.count === 0) continue;
+  /** One mesh for each block that has anything in it: the land, and after it what is laid on it. */
+  private buildLand(blocks: readonly Triangles[], terrain: Terrain, land: BorderLand): void {
+    for (let k = 0; k < blocks.length; k++) {
+      const { positions, normals, index } = this.layLand(terrain, land, k);
+      const laid = blocks[k]!;
+      const first = positions.length / 3;
+      const count = first + laid.count;
+      if (count === 0) continue;
+      const position = new Float32Array(count * 3);
+      const normal = new Float32Array(count * 3);
+      const color = new Float32Array(count * 3);
+      // 0 for open ground, 3 for what keeps its own colours (see `vPathShade` in soil.ts).
+      const own = new Float32Array(count).fill(3, first);
+      position.set(positions);
+      normal.set(normals);
+      position.set(laid.take(0, 3), first * 3);
+      normal.set(laid.take(3, 3), first * 3);
+      color.set(laid.take(6, 3), first * 3);
+      for (let v = 0; v < laid.count; v++) index.push(first + v);
       const geometry = new THREE.BufferGeometry();
-      geometry.setAttribute('position', new THREE.BufferAttribute(block.take(0, 3), 3));
-      geometry.setAttribute('normal', new THREE.BufferAttribute(block.take(3, 3), 3));
-      geometry.setAttribute('color', new THREE.BufferAttribute(block.take(6, 3), 3));
-      geometry.setAttribute('aLand', new THREE.BufferAttribute(block.take(9, 2), 2));
+      geometry.setAttribute('position', new THREE.BufferAttribute(position, 3));
+      geometry.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
+      geometry.setAttribute('color', new THREE.BufferAttribute(color, 3));
+      geometry.setAttribute('aPathShade', new THREE.BufferAttribute(own, 1));
+      geometry.setIndex(index);
       geometry.computeBoundingBox();
       geometry.computeBoundingSphere();
       const mesh = new THREE.Mesh(geometry, this.ground);

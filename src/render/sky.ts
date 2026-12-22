@@ -109,7 +109,7 @@ const SEASON_COLORS = SEASON_LOOKS.map((l) => ({ leaf: new THREE.Color(l.leaf), 
 const SNOW = new THREE.Color(0.66, 0.7, 0.77);
 
 /** Height (tiles) above which the mountains are white, through the seasons (spring, summer, autumn, winter), and once fresh snow lies down to the valley. */
-const SNOW_LINE: readonly number[] = [7.6, 9.2, 7.6, 2.6];
+const SNOW_LINE: readonly number[] = [4.8, 5.8, 5, 1.6];
 const SNOW_LINE_FRESH = -1.5;
 
 /** The sun at noon, as the village was always lit: from (-0.45, 1, 0.55). */
@@ -238,8 +238,8 @@ const SEASON_COLOR = /* glsl */ `
     float green = smoothstep(0.03, 0.22, (c.g - max(c.r, c.b)) / max(c.g, 0.001));
     if (green > 0.0) {
       float lum = dot(c, vec3(0.2126, 0.7152, 0.0722));
-      #ifdef LAND
-        float tall = 0.0; // a meadow on the mountain is still grass, however high
+      #ifdef SOIL
+        float tall = smoothstep(0.04, 0.3, vAtmo.y) * (1.0 - soilOn); // a meadow on the mountain is still grass, however high
       #else
         float tall = smoothstep(0.04, 0.3, vAtmo.y);
       #endif
@@ -268,10 +268,10 @@ const SNOW_COLOR = /* glsl */ `
     // Two sizes of drift that do not repeat together, so no pattern shows from far out.
     float fine = texture2D(uAtmoNoise, vAtmo.xz * 0.23).r - 0.5;
     float broad = texture2D(uAtmoNoise, vAtmo.zx * 0.041).r - 0.5;
-    float worn = wildLayers.b * (1.0 - step(0.05, vAtmo.y));
+    float worn2 = wildLayers.b * (1.0 - step(0.05, vAtmo.y));
     // Roofs and crowns keep at least part of their own colour, however much falls.
     float slope = smoothstep(0.02, 0.15, 1.0 - up);
-    float lie = smoothstep(0.0, mix(0.16, 0.07, slope), snowOn * mix(0.5, 0.3, slope) + fine * mix(0.63, 1.0, slope) + broad * mix(0.63, 0.25, slope) - slope * 0.21 - worn * 0.42);
+    float lie = smoothstep(0.0, mix(0.16, 0.07, slope), snowOn * mix(0.5, 0.3, slope) + fine * mix(0.63, 1.0, slope) + broad * mix(0.63, 0.25, slope) - slope * 0.21 - worn2 * 0.42);
     diffuseColor.rgb = mix(diffuseColor.rgb, uSnow.rgb, lie * smoothstep(0.0, 0.3, snowOn) * smoothstep(0.3, 0.55, up));
   }
 `;
@@ -312,11 +312,11 @@ const ATMO_FRAGMENT = /* glsl */ `
   if (uMood.z > 0.0) gl_FragColor.rgb += vec3(0.5, 0.58, 0.78) * uMood.z * smoothstep(1.0, 9.0, vAtmo.y) * (0.25 + 0.75 * max(dot(normal, normalize(vec3(0.75, 0.55, 0.35))), 0.0));
   if (uFog.x > 0.0) gl_FragColor.rgb = mix(gl_FragColor.rgb, uMistColor, seaFogAt(uAtmoNoise, vAtmo.xyz) * 0.9);
   // Far behind the northern and western edges the land melts into the sky, its low ground first and the tops last (by the sea further off).
-  float behind = max(-vAtmo.x, -vAtmo.z - max(0.0, vAtmo.x - 60.0) * 0.5) - max(vAtmo.y, 0.0) * 0.8;
-  #ifdef LAND
-    behind += min(vLand.y, 0.0) * 18.0; // the peaks stand out against the sky
-  #endif
-  if (behind > 16.0) gl_FragColor.rgb = mix(gl_FragColor.rgb, skyBehind(), smoothstep(16.0, 34.0, behind));
+  // Air: what lies further up the screen is paler and bluer.
+  float far = smoothstep(30.0, 150.0, 96.0 - vAtmo.x - vAtmo.z);
+  gl_FragColor.rgb = mix(gl_FragColor.rgb, mix(uSkyLow, uSkyTop, 0.45), far * 0.42);
+  float behind = max(-vAtmo.x, -vAtmo.z - max(0.0, vAtmo.x - 60.0) * 0.4) - max(vAtmo.y, 0.0) * 0.5;
+  if (behind > 38.0) gl_FragColor.rgb = mix(gl_FragColor.rgb, skyBehind(), smoothstep(38.0, 54.0, behind));
 `;
 
 /** Lambert materials: rain darkens what it falls on, windows glow after dark, then the air over it all. */
