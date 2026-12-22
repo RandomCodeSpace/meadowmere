@@ -50,7 +50,7 @@ const PIXEL_RATIO: Record<Sharpness, number> = { full: 3, balanced: 2, saver: 1.
 const STRESS_WALKERS = 500;
 
 /** What lies past each edge of the map, north, east, south and west (see src/render/border.ts). */
-const BEYOND: readonly string[] = ['⛰️ The high fells, beyond the valley', '🌾 River meadows, beyond the valley', '🌲 The deep woods, beyond the valley', '🛤️ The road west, beyond the valley'];
+const BEYOND: readonly string[] = ['⛰️ The high fells, beyond the valley', '🌊 The open sea, beyond the valley', '🌲 The deep woods, beyond the valley', '🛤️ The road west, beyond the valley'];
 
 /** Which edge of the map a point past it lies beyond: north, east, south or west, by which it is furthest past. */
 function beyondSide(x: number, y: number): number {

@@ -787,7 +787,7 @@ export class Border {
           const grove = smooth(0.5, 0.72, smoothNoise(x, z, 6, s + 71));
           const kind = PINES[Math.floor(hash2(Math.floor((x + BORDER) / CHUNK), Math.floor((z + BORDER) / CHUNK), s + 73) * PINES.length)]!;
           if (roll < (0.035 + 0.34 * grove) * (1 - 0.6 * smooth(2, 5, y))) tree(kind, x, y, z, i, j, 1.1);
-          else if (roll > 0.988) prop(pick(['outcrop_far', 'outcrop_2_far', 'outcrop_3_far'], hash2(i, j, s + 43)), x, y, z, turn, 0.8 + hash2(i, j, s + 53) * 0.5, 0.1);
+          else if (roll > 0.992) prop(pick(['outcrop_far', 'outcrop_2_far', 'outcrop_3_far'], hash2(i, j, s + 43)), x, y, z, turn, 0.8 + hash2(i, j, s + 53) * 0.5, 0.1);
           else if (roll > 0.966) prop(pick(['rock_far', 'rock_2_far', 'rock_3_far'], hash2(i, j, s + 43)), x, y, z, turn, 0.9 + hash2(i, j, s + 53) * 0.8, 0.05);
         } else if (side === SOUTH) {
           // The deep wood: single trees near the edge, a canopy drawn as ground further out.

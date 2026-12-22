@@ -5,8 +5,8 @@
 import * as THREE from 'three';
 import { LIGHTHOUSE } from '../sim/coast';
 
-/** Where the lighthouse stands, how large it is, and the height of its lamp above the ground it stands on. */
-export const LAMP = { x: LIGHTHOUSE.x + 0.5, z: LIGHTHOUSE.y + 0.5, size: 1.15, height: 3.42 * 1.15 } as const;
+/** Where the lighthouse stands (half a tile back from the middle of its tile, clear of the edge), how large it is, and the height of its lamp above the ground it stands on. */
+export const LAMP = { x: LIGHTHOUSE.x, z: LIGHTHOUSE.y + 0.5, size: 1.15, height: 3.42 * 1.15 } as const;
 /** Seconds the beam takes to go round. */
 const ROUND = 14;
 /** How far the beam reaches, and how wide it is at its end (tiles). */

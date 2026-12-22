@@ -418,12 +418,6 @@ const EXTRA_PIECE_SCALE = 1.02;
 /** Tiles a piece being moved is brought towards the viewer: more than any roof is high. */
 const HELD_IN_FRONT = 8;
 
-/** What a village's coast follows from. A village whose rules know of no sea has none. */
-function coastOf(state: GameState): CoastVillage {
-  const { headlands = NO_SEA } = state as Partial<CoastVillage>;
-  return { seed: state.seed, waterVersion: state.waterVersion, headlands };
-}
-
 /** The sea and the river of a village, on the map and past it, for the water's surface. `stacks`: rocks standing in the sea. */
 function shoresOf(coast: CoastVillage, stacks: readonly (readonly number[])[]): Shores {
   const rocks = new Set(stacks.map(([x, z]) => `${Math.floor(x!)} ${Math.floor(z!)}`));
@@ -1658,7 +1652,7 @@ export class GameRenderer {
       this.waterKey = -1;
       this.lastWaterRev = -1;
       this.canalPhases.clear();
-      this.coast = coastOf(state);
+      this.coast = { seed: state.seed, waterVersion: state.waterVersion, headlands: state.headlands };
       const land = this.border.build(this.coast);
       this.grass = grassColors(state.seed, (x, y) => land.sand(x, y));
       this.lighthouse.place(land.sea ? land.height(LAMP.x, LAMP.z) : null);

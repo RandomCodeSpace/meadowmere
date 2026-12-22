@@ -298,7 +298,9 @@ export function placePeaks(seed: number, border: number, mapW: number, mapH: num
     if (height < 9) return;
     const side = roll(k, 8) < 0.5 ? 1 : -1;
     const away = tall * 0.5;
-    add(x + (along < 0 ? away * 0.45 : side * away), z + (along < 0 ? side * away : away * 0.45), foot, tall * (0.5 + roll(k, 9) * 0.16), 0.74, roll(k, 10));
+    const sx = x + (along < 0 ? away * 0.45 : side * away);
+    const sz = z + (along < 0 ? side * away : away * 0.45);
+    if (open(sx, sz) >= 0.6) add(sx, sz, foot, tall * (0.5 + roll(k, 9) * 0.16), 0.74, roll(k, 10));
   };
   // Along the back: from the south end of the west side up to the corner, then east along the north side.
   const west = mapH + 18;

@@ -110,7 +110,7 @@ on the device and saves to local storage. An optional passkey protects a cloud c
 - `src/render/` — three.js only. Reads the game state, never changes it. `renderer.ts` draws the
   village; `effects.ts` the pond surface and particles; `ground.ts` grass colours, tufts and
   flowers; `animals.ts` the animals in their pens; `life.ts` the ducks, lily pads and reeds on the
-  ponds and the pets at homes; `wild.ts` the darker look of land not yet bought; `instances.ts`
+  ponds and the pets at homes; `wild.ts` the quieter look of land not yet bought; `instances.ts`
   and `models.ts` the models;
   `boundaries.ts` which piece (straight, turned, corner) each fence and wall tile shows;
   `sky.ts` the sun and moon, the colour of the hour, cloud shadows, wet ground, mist, lit windows and
@@ -126,15 +126,20 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   of all, and the seasons leave it alone. `motion.ts` says how each moving part moves, by the name the art gives it.
   `view.ts` how far the camera may zoom out and pan: the middle of the screen anywhere on the map,
   so every tile, corners included, can be brought to the middle at any zoom (with a menu open
-  along the bottom, half the menu further down, to the middle of what shows above it); zoomed
-  fully out over the middle the screen just fits the map. `border.ts` is the scenery past the
-  edge that fills what the screen can then show (`BORDER` tiles, from `borderReach`): fells and
-  peaks north, river meadows east, deep woods south, farms and the road west, the river carried on
-  north and south (the water surface covers the border too). Not part of the game: a tap there only
-  shows a word on it. Same materials as the valley, muted and hazed with distance in `wild.ts`;
-  ground and still things in one draw per block, trees instanced per chunk, culled exactly against
-  the fixed camera; it uses the art's `border_*` and `far_farm*` models when the pack has them
-  (`borderModelKeys` in `pack.ts`, optional) and a height field otherwise.
+  along the bottom, half the menu further down, to the middle of what shows above it), and
+  `MOUNTAIN_VIEW` tiles past the north and west edges, up to the peaks and the sky. `fitWorld` is the
+  view from high up for the map (`renderer.world`, span up to `WORLD_SPAN`).
+  `border.ts` is the land past the edge that fills what the screen can then show (`BORDER` tiles, from
+  `borderReach`), and `highland.ts` the shape of its high ground: north and west, steps of grass and
+  rock cut along lines of equal rise (`addStepped`), and snow peaks (`addPeak`) against the sky; east,
+  beaches, sea cliffs and the cape along the line of `src/sim/coast.ts`; south, deep woods. Not part of
+  the game: a tap there only shows a word on it. The land and all that never moves on it is one mesh
+  and one draw per block, in `landMaterial` (the valley's look, plus the snow line of the season);
+  trees are instanced per chunk, all culled exactly against the fixed camera. Far behind the north and
+  west edges the land melts into the sky (`skyBehind` in `sky.ts`), which is drawn on what is left open.
+  The sea is part of the one water surface (`effects.ts`): its distance from the shore, and which way
+  the river runs, come from a second texture made once when a village loads (`chartSea`).
+  `harbour.ts` is the lighthouse's lamp and turning beam.
   `instances.ts` splits every model's instances into 12×12-tile chunks that three.js leaves out
   when off screen; zoomed far out it draws one mesh per model for the whole map instead, and the
   shadow map always draws whole-map copies on their own layer. `visible.ts` finds the triangles of
