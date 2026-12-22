@@ -138,6 +138,7 @@ export interface TradeTotals {
   shipGain: number[];
   taxes: number[];
   paid: number[];
+  other: number[];
   shipKinds: Record<string, number>;
   /** Minutes into its season at which each festival began. */
   festivals: number[];
@@ -451,6 +452,7 @@ export function pickTradeAction(ctx: ActionCtx): boolean {
   if (caravan && caravanHere(state) && canFill(state, caravan) && !leavesTooLittle(state, caravan) && fillOrder(state, caravan.id)) {
     trade.caravansFilled++;
     trade.caravanCoins += caravan.coins;
+    trade.other[state.era] = (trade.other[state.era] ?? 0) + caravan.coins - caravan.count * VALUE[caravan.want];
     ctx.totalActions++;
     ctx.sheetTap = true;
     return true;
@@ -1969,9 +1971,10 @@ function drainMarks(
       const { ship } = event;
       trade.shipsHelped++;
       trade.shipKinds[ship.kind] = (trade.shipKinds[ship.kind] ?? 0) + 1;
-      trade.shipGain[era] = (trade.shipGain[era] ?? 0) + event.coins + (ship.gives ? ship.count * VALUE[ship.gives] - ship.need * VALUE[ship.what!] : 0);
+      trade.shipGain[era] = (trade.shipGain[era] ?? 0) + event.coins + (ship.gives ? ship.count * VALUE[ship.gives] : 0) - (ship.gives || SHIPS[ship.kind].gives === 'coins' ? ship.need * VALUE[ship.what!] : 0);
     }
-    if (event.type === 'request') trade.paid[era] = (trade.paid[era] ?? 0) + event.request.coins;
+    if (event.type === 'request') trade.paid[era] = (trade.paid[era] ?? 0) + event.request.coins - (event.request.what ? event.request.need * VALUE[event.request.what] : 0);
+    if (event.type === 'quest') trade.other[era] = (trade.other[era] ?? 0) + event.reward;
     if (event.type === 'request') trade.wishCoins += event.request.coins;
     else if (event.type === 'festival') trade.festivals.push((yearPosition(state) % 1) * SEASON_DAYS * DAY_SECONDS / 60);
   }
@@ -2023,6 +2026,7 @@ export function runStrategy(
       shipGain: [],
       taxes: [],
       paid: [],
+      other: [],
       shipKinds: {},
       festivals: [],
     },

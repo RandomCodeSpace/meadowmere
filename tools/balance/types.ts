@@ -176,13 +176,14 @@ export interface RunSummary {
     merchantTrades: number;
     caravansFilled: number;
     caravanCoins: number;
-    /** Ships helped, those that went without it, and what they paid in each era: coins, or the worth of the goods they gave above that of what they took. */
+    /** Ships helped, those that went without it, and what they gave in each era in coins and goods, less the worth of what they took for it. */
     shipsHelped: number;
     shipsMissed: number;
     shipGain: number[];
-    /** The taxes of each era, and the coins wishes paid. */
+    /** The taxes of each era; and the coins of wishes, and of goals and caravans, less the worth of the goods given for them. */
     taxes: number[];
     paid: number[];
+    other: number[];
     /** Ships helped, by kind. */
     shipKinds: Record<string, number>;
     /** Minutes into its season at which each festival began. */

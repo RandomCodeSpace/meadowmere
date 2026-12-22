@@ -85,7 +85,7 @@ describe('the kinds of ship', () => {
     expect(KINDS.length).toBeGreaterThanOrEqual(8);
     for (let age = 1; age <= 7; age++) expect(KINDS.some((k) => SHIPS[k].age === age), `age ${age}`).toBe(true);
     for (const kind of KINDS) {
-      expect(SHIPS[kind].text.length, kind).toBeLessThanOrEqual(56);
+      expect(SHIPS[kind].text.length, kind).toBeLessThanOrEqual(46);
       expect(iconName(SHIPS[kind].emoji), kind).not.toBe('unknown');
     }
     const takes = KINDS.filter((k) => ['bring', 'swap', 'race', 'parts', 'sell'].includes(SHIPS[k].ask.do));
