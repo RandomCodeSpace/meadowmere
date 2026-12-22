@@ -141,6 +141,8 @@ export function modelKind(name: string): BuildingKind | null {
 export function allModelKeys(): string[] {
   const keys: string[] = [];
   for (const kind of Object.keys(BUILDINGS) as BuildingKind[]) {
+    // The place of a Great Work is drawn as the step it has come to, from a pack of its own.
+    if ((GREAT_WORK_KINDS as readonly string[]).includes(kind)) continue;
     // A kind with no model of its own yet is drawn with pieces of others (see STAND_INS).
     const standIn = STAND_INS[kind];
     if (standIn) keys.push(...standIn.map((part) => part.model));
