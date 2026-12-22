@@ -43,9 +43,9 @@ const KEYS: readonly Key[] = [
   { at: 0.29, sun: 0xffd2a0, sunPower: 1.9, sky: 0xd8e0f0, ground: 0x988260, ambient: 1.9, mist: 0xeeebe6 },
   { at: 0.36, sun: 0xfff1d6, sunPower: 2.6, sky: 0xdcefff, ground: 0x9c8a5c, ambient: 2.1, mist: 0xeef2f2 },
   { at: 0.62, sun: 0xfff1d6, sunPower: 2.6, sky: 0xdcefff, ground: 0x9c8a5c, ambient: 2.1, mist: 0xeef2f2 },
-  { at: 0.69, sun: 0xffc27a, sunPower: 2.7, sky: 0xf0dcc4, ground: 0xa07e52, ambient: 1.85, mist: 0xf6dcc0 },
-  { at: 0.745, sun: 0xffa268, sunPower: 2.0, sky: 0xecc2cc, ground: 0x907078, ambient: 1.95, mist: 0xe8b8b0 },
-  { at: 0.76, sun: 0xff8a60, sunPower: 0.0, sky: 0xccb0d6, ground: 0x706480, ambient: 1.85, mist: 0xb8a0b8 },
+  { at: 0.69, sun: 0xffd08a, sunPower: 2.75, sky: 0xe6dfe6, ground: 0x968a78, ambient: 2.0, mist: 0xf6e2cc },
+  { at: 0.745, sun: 0xffae70, sunPower: 2.3, sky: 0xd8c4e0, ground: 0x8a8294, ambient: 2.15, mist: 0xeec4b8 },
+  { at: 0.76, sun: 0xff8a60, sunPower: 0.0, sky: 0xc2b2e0, ground: 0x6e6a88, ambient: 1.85, mist: 0xb8a0b8 },
   { at: 0.775, sun: 0xa8bfff, sunPower: 0.0, sky: 0x9cabe2, ground: 0x555a7c, ambient: 1.65, mist: 0x8c98c0 },
   { at: 0.82, sun: 0xa8bfff, sunPower: 0.75, sky: 0x8eaaee, ground: 0x505a7c, ambient: 1.6, mist: 0x7f90b8 },
   { at: 1.0, sun: 0xa8bfff, sunPower: 0.75, sky: 0x8eaaee, ground: 0x505a7c, ambient: 1.6, mist: 0x7f90b8 },
@@ -139,6 +139,7 @@ uniform vec4 uMist;       // density, drift x, drift z, unused
 uniform vec3 uMistColor;
 uniform vec4 uFog;        // the sea's fog: thickness, how far west it has come (x), drift x, drift z
 uniform vec4 uGale;       // how far a strong wind is up (0 to 1), its gusts' way on, and the way it blows (x, z)
+uniform vec4 uMood;       // evening (0 to 1), storm, lightning, night
 uniform float uWet;
 uniform vec3 uSheen;
 uniform vec3 uWindowGlow;
@@ -300,6 +301,15 @@ const ATMO_FRAGMENT = /* glsl */ `
     float low = 1.0 - smoothstep(0.0, 0.3 + bank * 1.3, vAtmo.y);
     gl_FragColor.rgb = mix(gl_FragColor.rgb, uMistColor, uMist.x * low * (0.12 + 0.88 * bank));
   }
+  // Evening: the low sun behind things lines their edges with gold.
+  #if NUM_DIR_LIGHTS > 0
+    if (uMood.x > 0.0) {
+      float rim = 1.0 - clamp(normal.z, 0.0, 1.0);
+      gl_FragColor.rgb += directionalLights[0].color * diffuseColor.rgb * uMood.x * rim * rim * max(dot(normal, directionalLights[0].direction) + 0.25, 0.0) * smoothstep(0.1, 0.8, vAtmo.y) * 0.5;
+    }
+  #endif
+  // Lightning catches whatever stands high, from the side it strikes on, cold and hard.
+  if (uMood.z > 0.0) gl_FragColor.rgb += vec3(0.5, 0.58, 0.78) * uMood.z * smoothstep(1.0, 9.0, vAtmo.y) * (0.25 + 0.75 * max(dot(normal, normalize(vec3(0.75, 0.55, 0.35))), 0.0));
   if (uFog.x > 0.0) gl_FragColor.rgb = mix(gl_FragColor.rgb, uMistColor, seaFogAt(uAtmoNoise, vAtmo.xyz) * 0.9);
   // Far behind the northern and western edges the land melts into the sky, its low ground first and the tops last (by the sea further off).
   float behind = max(-vAtmo.x, -vAtmo.z - max(0.0, vAtmo.x - 60.0) * 0.5) - max(vAtmo.y, 0.0) * 0.8;
@@ -370,6 +380,7 @@ export class Atmosphere {
     uMistColor: { value: new THREE.Color() },
     uFog: { value: new THREE.Vector4() },
     uGale: { value: new THREE.Vector4() },
+    uMood: { value: new THREE.Vector4() },
     uWet: { value: 0 },
     uSheen: { value: new THREE.Color() },
     uWindowGlow: { value: new THREE.Color() },
@@ -391,6 +402,8 @@ export class Atmosphere {
   readonly unlit = new THREE.Color(1, 1, 1);
   /** How dark it is, from 0 (day) to 1 (night). */
   night = 0;
+  /** How far the evening's rose and gold lies over everything, from 0 to 1 (a little of it at dawn). */
+  dusk = 0;
   /** How far the lamps and windows are lit, from 0 to 1. */
   lights = 0;
   /** How wet the ground is: follows the rain, and dries more slowly than it gets wet. */
@@ -471,6 +484,9 @@ export class Atmosphere {
     const day = t >= SUNRISE && t < SUNSET;
     // 0 at noon to 1 through the night, eased across dusk and dawn.
     this.night = t < 0.5 ? 1 - smooth((t - 0.2) / 0.08) : smooth((t - 0.745) / 0.06);
+    // Clouds take the colour out of an evening.
+    this.dusk = (t < 0.5 ? smooth((t - 0.235) / 0.03) * (1 - smooth((t - 0.275) / 0.035)) * 0.7 : smooth((t - 0.665) / 0.05) * (1 - smooth((t - 0.752) / 0.022)))
+      * (1 - 0.85 * smooth((sky.cloud - 0.45) / 0.45));
     const lightsTarget = Math.max(t < 0.5 ? 1 - smooth((t - 0.235) / 0.05) : smooth((t - 0.715) / 0.06), sky.storm * 0.7, sky.rain * 0.3);
 
     let j = 0;
@@ -611,6 +627,7 @@ export class Atmosphere {
     this.gustPhase = (this.gustPhase + dt * (0.6 + strength * 1.8)) % TAU;
     this.flutter.x = (this.flutter.x + dt * (1.1 + strength * 1.6)) % TAU;
     this.flutter.y = (this.flutter.y + dt * (0.8 + strength * 1.2)) % TAU;
+    this.uniforms.uMood.value.set(this.dusk, sky.storm, this.flash, this.night);
     const gale = smooth((strength - 0.5) / 0.25);
     this.galePhase = (this.galePhase + dt * strength * 0.3) % 1;
     this.uniforms.uGale.value.set(gale, this.galePhase, wx, wz);

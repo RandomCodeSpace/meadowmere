@@ -75,6 +75,7 @@ uniform vec3 uSkyTop;
 uniform vec2 uSkyScreen;
 uniform vec4 uFog;       // the sea's fog, and its colour (see sky.ts)
 uniform vec3 uMistColor;
+uniform vec4 uMood;      // evening, storm, lightning, night
 uniform vec3 uFoam;
 uniform vec3 uBed;       // the ground under ponds and rivers
 uniform vec3 uSand;
@@ -182,7 +183,15 @@ void main() {
       + texture2D(uNoise, vec2(p.x * 0.118 + uTide.z, p.y * 0.047 - uTide.y)).r * 0.35;
     sea *= 1.0 + (roll - 0.5) * 0.34 * smoothstep(0.0, 5.0, off) + swell * 0.02;
     // By night it lies darker than the ponds: open water under an open sky.
-    color = mix(color, sea * (1.0 - 0.42 * uFlow.w), salt);
+    sea *= 1.0 - 0.42 * uFlow.w;
+    // In a storm it goes the grey-green of slate; in the evening rose, with gold on the backs of the swell.
+    sea = mix(sea, vec3(dot(sea, vec3(0.3, 0.5, 0.2))) * vec3(0.55, 0.78, 0.86), uMood.y * 0.75);
+    if (uMood.x > 0.0) {
+      vec3 rose = mix(vec3(0.86, 0.4, 0.42), vec3(0.62, 0.3, 0.44), smoothstep(2.0, 16.0, shelf));
+      vec3 gold = vec3(1.0, 0.62, 0.3);
+      sea = mix(sea, mix(rose, gold, smoothstep(0.46, 0.7, roll) * 0.75), uMood.x * 0.8 * smoothstep(-0.5, 2.5, off));
+    }
+    color = mix(color, sea, salt);
     depth = mix(depth, smoothstep(0.0, 3.0, off), salt);
   }
   float glint = wavelets(p, mix(0.3, uTide.w * 0.5, salt), 0.0);
@@ -215,6 +224,8 @@ void main() {
     wake = max(up, up2 * 0.7) * river * (0.25 + 0.75 * c.x);
   }
   color = mix(color, uFoam, glint * (0.35 + 0.4 * depth) * (1.0 - uSheen.x * 0.7) * (1.0 - 0.6 * uFlow.w));
+
+  color = mix(color, vec3(0.88, 0.5, 0.45), uMood.x * 0.45 * (1.0 - salt) * (0.5 + 0.5 * depth));
 
   // The water pales towards the shore and ends in one soft edge of foam, uneven
   // and lapping in and out.
@@ -373,6 +384,7 @@ export class Water {
       uSkyScreen: air.uSkyScreen,
       uFog: air.uFog,
       uMistColor: air.uMistColor,
+      uMood: air.uMood,
       uPhase: { value: this.phase },
       uShallow: { value: new THREE.Color(0x6cc3e8) },
       uDeep: { value: new THREE.Color(0x3b93cf) },
