@@ -91,7 +91,7 @@ export function tap(p: Pick<Follower, 'state' | 'ctx'>, s: GuideStep): void {
     }
     case 'plot': ctx.plot = s.plots[0]!; break;
     case 'wagon': ctx.sheet = 'merchant'; break;
-    case 'fish': catchFish(state, fishNear(state, s.x, s.y, 1)!.place); break;
+    case 'fish': catchFish(state, fishNear(state, s.at[0]!.x, s.at[0]!.y, 1)!.place); break;
     case 'label': removeBuilding(state, ctx.label as number); ctx.label = false; break;
     case 'close': putAway(ctx); break;
   }

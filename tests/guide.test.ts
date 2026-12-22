@@ -3,10 +3,10 @@
 
 import { describe, expect, it } from 'vitest';
 import { BUILDINGS, CROPS, CROP_ORDER, ERAS, MAP_W, REQUEST_NEAR, RESOURCE_INFO } from '../src/sim/defs';
-import { QUESTS, checkQuests } from '../src/sim/quests';
+import { QUESTS, checkQuests, currentQuest } from '../src/sim/quests';
 import {
   TOWNHALL_X, TOWNHALL_Y, landError, landPrice, markCanal, newGame, placeBuilding, plotIndex, plantCrop, refreshCapacity, removeBuilding, townHall, upgradeBuilding,
-  type Building, type GameState,
+  buildLimit, type Building, type GameState,
 } from '../src/sim/state';
 import { orderSource } from '../src/ui/play';
 import { requestsOf, wishSpots } from '../src/sim/requests';
@@ -15,7 +15,7 @@ import { cartSpot } from '../src/sim/trade';
 import { activeFish, fishNear, type Fish } from '../src/sim/water';
 import { learn, startResearch } from '../src/sim/research';
 import { tap } from './follower';
-import { ask, askFor, catchUp } from './helpers';
+import { ask, askFor, catchUp, put } from './helpers';
 import { buyablePlots, goalBlocker, goalMood, goalSite, goalTool, goalWaiting, guideStep, handStep, siteFor, type GuideContext, type GuideStep } from '../src/ui/guide';
 
 const none: GuideContext = { tool: { type: 'none' }, selected: null };
@@ -258,6 +258,12 @@ describe('the hand leads to the end of what can be done', () => {
     return { state, home };
   }
 
+  function placeJetty(state: GameState): void {
+    const step = handStep(state, building('jetty')) ?? null;
+    const at = step?.kind === 'place' ? siteFor(state, step) : null;
+    if (at) placeBuilding(state, 'jetty', at.x, at.y);
+  }
+
   it('points at a fish that can be caught, for a goal and for a wish, and builds a jetty first', () => {
     for (const wished of [false, true]) {
       const { state, home } = village();
@@ -278,7 +284,7 @@ describe('the hand leads to the end of what can be done', () => {
           continue;
         }
         expect(step.text).toBe('Tap the fish');
-        expect(fishNear(state, step.x, step.y, 0.6)).not.toBeNull();
+        expect(fishNear(state, step.at[0]!.x, step.at[0]!.y, 0.6)).not.toBeNull();
         shown++;
       }
       expect(shown).toBe(3);
@@ -332,6 +338,57 @@ describe('the hand leads to the end of what can be done', () => {
     expect(step).toMatchObject({ kind: 'tile', text: 'Tap the cottage' });
     expect(upgradeBuilding(state, home.id)).not.toBeNull();
     expect(guideStep(state, none)).toBeNull();
+  });
+
+  it('has a first step for every goal of every age that a rich village can work on', () => {
+    // These wait for somebody to come, for a dry night, or for whatever else the player does.
+    const waits = ['merchant', 'caravan1', 'caravans12', 'lanterns', 'orders10', 'star_wishes', 'star_level30', 'star_level50', 'collect5', 'order1'];
+    const silent: string[] = [];
+    let tried = 0;
+    let era = 0;
+    for (const [i, quest] of QUESTS.entries()) {
+      if (quest.era !== undefined) era = quest.era;
+      const { state } = village();
+      townHall(state)!.kind = ERAS[quest.era === undefined ? era : era - 1]!.hall;
+      state.rev++;
+      refreshCapacity(state);
+      state.level = 60;
+      Object.assign(state, { coins: 1e7, food: 100, wood: 1e5, stone: 1e5, population: 4, happiness: 90 });
+      // The valley is the village's, the outer land is not.
+      state.owned.fill(0);
+      state.owned[plotIndex(4, 4)] = 1;
+      for (const b of state.buildings) if (b.kind === 'cottage') Object.assign(b, { residents: 4, happiness: 95, needs: { food: 1, water: 1, jobs: 1, market: 1, beauty: 0 } });
+      state.quest = state.goalUp = i;
+      const now = currentQuest(state);
+      if (now?.quest !== quest || now.current >= now.target || quest.waits?.(state) || waits.includes(quest.id)) continue;
+      if (quest.id.startsWith('fish') || quest.id === 'star_fish') placeJetty(state);
+      tried++;
+      let step = guideStep(state, none);
+      for (let t = 0; !step && t < 300; t += 10) {
+        state.time += 10;
+        step = guideStep(state, none);
+      }
+      if (!step) silent.push(`${quest.id}: ${goalWaiting(state)}`);
+    }
+    expect(silent).toEqual([]);
+    expect(tried).toBeGreaterThan(QUESTS.length * 0.6);
+  });
+
+  it('leads to a better home when every bed is taken and no more homes can be built', () => {
+    const { state, home } = village();
+    townHall(state)!.kind = ERAS[1]!.hall;
+    state.rev++;
+    refreshCapacity(state);
+    Object.assign(state, { coins: 100_000, food: 500, wood: 100, stone: 100, level: 10, housing: 4, population: 4 });
+    state.quest = state.goalUp = QUESTS.findIndex((q) => q.id === 'pop24');
+    expect(guideStep(state, none)).toMatchObject({ kind: 'tool', building: 'cottage' });
+    // As many homes as the age allows.
+    const more = buildLimit('cottage', 1)! - 1;
+    for (let i = 0; i < more; i++) put(state, 'cottage');
+    refreshCapacity(state);
+    state.housing = 4;
+    expect(guideStep(state, none)).toMatchObject({ kind: 'tile', text: 'A better home has room' });
+    expect(guideStep(state, { tool: { type: 'none' }, selected: home })).toMatchObject({ kind: 'panel', act: 'upgrade' });
   });
 
   it('stays with the wish the player asked to be shown, before the goal and other wishes', () => {

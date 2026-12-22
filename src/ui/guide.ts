@@ -64,8 +64,8 @@ export type GuideStep =
   | { kind: 'plot'; plots: number[]; text: string }
   /** The merchant's wagon, at this point on the ground (tile units). */
   | { kind: 'wagon'; x: number; y: number; text: string }
-  /** A fish that can be caught now, at this point of the water. */
-  | { kind: 'fish'; x: number; y: number; text: string }
+  /** Fish that can be caught now, each at its point of the water, the nearest to the town hall first. */
+  | { kind: 'fish'; at: { x: number; y: number }[]; text: string }
   /** The button of the label that stands over something small. */
   | { kind: 'label'; act: string; text: string }
   /** A landmark, past the map's edge. */
@@ -157,11 +157,15 @@ function regionMiddle(region: RingRegion): { x: number; y: number } {
   }
 }
 
-/** Goals that ask for villagers, and how many. */
-const PEOPLE_GOALS: Record<string, { people: number; happy?: number }> = {
-  pop4: { people: 4 }, pop8: { people: 8 }, pop12: { people: 12 }, pop24: { people: 24 },
-  happy80: { people: 16, happy: 80 }, happy90: { people: 40, happy: 90 },
-};
+/** Goals that come again with a bigger number share the beginning of their ids: "pop4" and "pop300" are both of the series "pop". */
+const seriesOf = (id: string): string => /^([a-z]+)\d+$/.exec(id)?.[1] ?? '';
+
+/** How many villagers a goal asks for, and how happy, if it does. */
+function peopleGoal(id: string): { people: number; happy?: number } | null {
+  if (id === 'happy80') return { people: 16, happy: 80 };
+  if (id === 'happy90') return { people: 40, happy: 90 };
+  return seriesOf(id) === 'pop' ? { people: Number(id.slice(3)) } : null;
+}
 
 /**
  * A home with free beds that nobody will move into as things are. The village's
@@ -180,7 +184,7 @@ const unhappyFor = (state: GameState, goal: { happy?: number }): boolean => stat
 
 /** True while the current goal waits for happier homes: the mood strip says what they miss. */
 export function goalMood(state: GameState): boolean {
-  const people = PEOPLE_GOALS[currentQuest(state)?.quest.id ?? ''];
+  const people = peopleGoal(currentQuest(state)?.quest.id ?? '');
   return !!people && state.housing >= people.people && unhappyFor(state, people);
 }
 
@@ -363,11 +367,17 @@ function harvestFlow(state: GameState, ctx: GuideContext): GuideStep | null {
   return sowFlow(state, ctx);
 }
 
+/** Every field is taken: bringing in what is ripe makes room for the crop that is wanted. */
+function freeField(state: GameState, ctx: GuideContext): GuideStep | null {
+  const ripe = nearest(state, (b) => isKind(b.kind, 'field') && cropStage(state, b) === 3 && !waitsForRoom(state, b));
+  return ripe && gatherFlow(ctx, ripe, 'harvest', 'Tap to harvest', 'Tap Harvest');
+}
+
 /** Harvesting a crop the goal names: a ripe one, else sowing it. */
 function cropFlow(state: GameState, ctx: GuideContext, want: CropKind): GuideStep | null {
   const ripe = nearest(state, (b) => b.crop?.kind === want && cropStage(state, b) === 3 && !waitsForRoom(state, b));
   if (ripe) return gatherFlow(ctx, ripe, 'harvest', 'Tap to harvest', 'Tap Harvest');
-  return state.buildings.some((b) => b.crop?.kind === want) ? null : sowFlow(state, ctx, want);
+  return state.buildings.some((b) => b.crop?.kind === want) ? null : sowFlow(state, ctx, want) ?? freeField(state, ctx);
 }
 
 /** Harvesting a crop in its season: a ripe one if there is one, else sowing the dearest one in season the player can. */
@@ -380,7 +390,7 @@ function seasonFlow(state: GameState, ctx: GuideContext): GuideStep | null {
   // They can take their time to grow: something to eat comes first.
   if (hungry(state)) return harvestFlow(state, ctx);
   const want = cropsIn(season, 'best').filter((k) => CROPS[k].level <= state.level && CROPS[k].cost <= state.coins).pop();
-  return want ? sowFlow(state, ctx, want) : null;
+  return want ? sowFlow(state, ctx, want) ?? freeField(state, ctx) : null;
 }
 
 // ---- While the goal waits --------------------------------------------------------
@@ -561,23 +571,16 @@ function penFlow(state: GameState, ctx: GuideContext): GuideStep | null {
   return pen ? gatherFlow(ctx, pen, 'collect', 'Tap to collect', 'Tap Collect') : null;
 }
 
-/** Catching a fish: somewhere to fish from first, then the nearest fish that can be reached now. They come and go: null while none is near. */
-function fishFlow(state: GameState, ctx: GuideContext): GuideStep | null {
+/** Catching a fish: somewhere to fish from first, then those that can be reached now, or of these only what is not in the fish book yet (`fresh`). They come and go: null while there is none. */
+function fishFlow(state: GameState, ctx: GuideContext, fresh = false): GuideStep | null {
   if (!state.buildings.some((b) => BUILDINGS[b.kind].fishing && !onWildLand(state, b))) return buildFlow(state, ctx, 'jetty');
   const h = hall(state);
-  const n = activeFish(state, shoal);
-  let best: Fish | null = null;
-  let bestD = Infinity;
-  for (let i = 0; i < n; i++) {
-    const f = shoal[i]!;
-    const d = Math.hypot(f.x - (h?.x ?? 0), f.y - (h?.y ?? 0));
-    if (d >= bestD || !fishingSpot(state, f.x, f.y)) continue;
-    best = f;
-    bestD = d;
-  }
-  if (!best) return null;
+  const far = (f: Fish): number => Math.hypot(f.x - (h?.x ?? 0), f.y - (h?.y ?? 0));
+  const here = shoal.slice(0, activeFish(state, shoal))
+    .filter((f) => !(fresh && state.waterside.book[f.kind]) && fishingSpot(state, f.x, f.y)).sort((a, b) => far(a) - far(b));
+  if (!here.length) return null;
   if (ctx.tool.type !== 'none') return doneStep(ctx.tool);
-  return ctx.selected ? null : { kind: 'fish', x: best.x + 0.5, y: best.y + 0.5, text: 'Tap the fish' };
+  return ctx.selected ? null : { kind: 'fish', at: here.map((f) => ({ x: f.x + 0.5, y: f.y + 0.5 })), text: 'Tap the fish' };
 }
 const shoal: Fish[] = [];
 
@@ -663,6 +666,16 @@ function landmarkFlow(state: GameState, ctx: GuideContext): GuideStep | null {
   return ctx.selected ? null : { kind: 'landmark', x: site.x, y: site.z, text: `Tap the ${LANDMARKS[site.kind].name}` };
 }
 
+/** Room for so many villagers when no more homes may be built, or none can be paid: a home that has more beds once it is improved. */
+function bedsFlow(state: GameState, ctx: GuideContext, wanted: number): GuideStep | null {
+  const beds = (kind: BuildingKind | undefined): number => (kind && BUILDINGS[kind].housing) || 0;
+  const coming = state.sites.reduce((sum, b) => sum + (b.improvement ? beds(b.improvement.to) - beds(b.kind) : beds(b.construction?.kind)), 0);
+  if (state.housing + coming >= wanted) return null;
+  const helps = (b: Building): boolean => beds(b.kind) > 0 && beds(BUILDINGS[b.kind].upgradeTo) > beds(b.kind) && !onWildLand(state, b) && upgradeError(state, b) === null;
+  const home = ctx.selected && helps(ctx.selected) ? ctx.selected : nearest(state, helps);
+  return home && gatherFlow(ctx, home, 'upgrade', 'A better home has room', 'Tap to improve');
+}
+
 /** What the player should tap next for the current goal, or null when there is nothing to point at. */
 export function guideStep(state: GameState, ctx: GuideContext): GuideStep | null {
   const quest = currentQuest(state);
@@ -670,13 +683,19 @@ export function guideStep(state: GameState, ctx: GuideContext): GuideStep | null
   if (!quest || quest.current >= quest.target) return null;
   const id = quest.quest.id;
 
+  switch (seriesOf(id)) {
+    case 'orders': return wishFlow(state, ctx);
+    case 'land': return landFlow(state, ctx);
+    case 'skills': return researchFlow(state, ctx);
+    case 'caravans': return caravanFlow(state, ctx);
+    case 'fishbook': return ctx.sheet ? null : fishFlow(state, ctx, true);
+  }
   switch (id) {
     case 'order1':
-    case 'orders10':
+    case 'star_wishes':
       return wishFlow(state, ctx);
-    case 'land1':
-    case 'land8':
-      return landFlow(state, ctx);
+    case 'star_fish':
+      return ctx.sheet ? null : fishFlow(state, ctx, true);
     case 'wilds':
     case 'regions4': {
       const owned = regionsOwned(state);
@@ -697,13 +716,13 @@ export function guideStep(state: GameState, ctx: GuideContext): GuideStep | null
 
   if (quest.quest.era !== undefined) return eraFlow(state, ctx);
 
-  if (quest.quest.group) {
-    const g = leftBehind(state).find((o) => o.group === quest.quest.group)!;
-    for (const { kind } of g.missing) {
+  if (quest.quest.group || id === 'star_best') {
+    const groups = leftBehind(state).filter((o) => id === 'star_best' || o.group === quest.quest.group);
+    for (const { kind } of groups.flatMap((g) => g.missing)) {
       const step = buildFlow(state, ctx, kind);
       if (step) return step;
     }
-    return improveFlow(state, ctx, [g]);
+    return improveFlow(state, ctx, groups);
   }
 
   const kind = BUILD_GOALS[id];
@@ -743,18 +762,17 @@ export function guideStep(state: GameState, ctx: GuideContext): GuideStep | null
       return home ? gatherFlow(ctx, home, 'upgrade', 'Tap the cottage', 'Tap to upgrade') : null;
     }
     case 'fish1':
-    case 'fishbook4':
       return fishFlow(state, ctx);
     case 'lanterns':
       // Somewhere to float them from comes first: a jetty.
       return state.buildings.some((b) => !onWildLand(state, b) && BUILDINGS[b.kind].leisure) ? null : buildFlow(state, ctx, 'jetty');
   }
 
-  const people = PEOPLE_GOALS[id];
+  const people = peopleGoal(id);
   if (people) {
     // Hungry villagers stop paying and nobody moves in: food first.
     if (hungry(state)) return harvestFlow(state, ctx);
-    if (state.housing < people.people) return buildFlow(state, ctx, 'cottage');
+    if (state.housing < people.people) return buildFlow(state, ctx, 'cottage') ?? bedsFlow(state, ctx, people.people);
     if (unhappyFor(state, people)) return needFlow(state, ctx);
   }
   return null;
@@ -943,17 +961,19 @@ export function goalWaiting(state: GameState): string {
     if (tech === 'herders') return '🐔 Build a pen. What it makes is collected automatically.';
     return '🌱 Plant a crop or choose one in a field’s details to grow it again after each harvest.';
   }
-  if (id === 'fish1' || id === 'fishbook4') {
+  if (seriesOf(id) === 'fishbook' || id === 'star_fish') return '🎣 Look for a fish that is not in your book yet. Each kind has its hour and its weather.';
+  if (id === 'fish1') {
     return '🎣 Tap a fish swimming near your jetty.';
   }
   if (id === 'lanterns') return `🏮 Lanterns float on some dry nights, from level ${LANTERN_LEVEL}.`;
-  if (id === 'land1' || id === 'land8') {
+  if (seriesOf(id) === 'land') {
     return `🪧 Tap the wild land beside your village: ${landPrice(state)} 🪙 at level ${landLevel(state)}.`;
   }
   if (id === 'upgrade') {
     return `⬆️ Tap a cottage to improve it, from level ${BUILDINGS.cottage_2.level}.`;
   }
-  if (id === 'order1' || id === 'orders10') return '✉️ Villagers with a letter over them have a wish. Tap one to see it.';
+  if (id === 'order1' || id === 'star_wishes' || seriesOf(id) === 'orders') return '✉️ A villager with a bubble has a wish. Tap them to see it.';
+  if (seriesOf(id) === 'skills') return researchWaiting(state, openTechs(state));
   const kind = BUILD_GOALS[id];
   const site = kind ? state.sites.find((b) => b.construction?.kind === kind) : undefined;
   if (kind && site?.construction) {
@@ -970,13 +990,20 @@ export function goalWaiting(state: GameState): string {
   if (id === 'wilds' || id === 'regions4') {
     return `🧭 Buy land on the way out of the valley: ${landPrice(state)} 🪙 at level ${landLevel(state)}.`;
   }
-  if (id === 'caravan1') {
+  if (id === 'caravan1' || id === 'caravans12') {
     return caravanHere(state)
       ? '🐫 A caravan waits at the stop. Fill its order.'
       : '🐫 A caravan comes about once an hour.';
   }
   if (id === 'merchant') return '🧳 The merchant comes every hour or two. Tap his wagon.';
-  if (PEOPLE_GOALS[id]) return '👋 Villagers move into happy homes with food in store.';
+  const people = peopleGoal(id);
+  if (people && state.housing < people.people) {
+    return state.sites.some((b) => BUILDINGS[b.improvement?.to ?? b.construction?.kind ?? b.kind].housing) ? '🔨 Villagers are at work on more beds.'
+      : '🏡 Every bed will be taken. Improve your homes, or build one more.';
+  }
+  if (people) return '👋 Villagers move into happy homes with food in store.';
+  if (id === 'star_best') return groupWaiting(state, leftBehind(state).find((g) => g.ready < g.total)!);
+  if (id.startsWith('star_level')) return '⭐ Everything you do in the village brings experience.';
   return goalBlocker(state) ?? '🎯 This goal comes with time.';
 }
 
@@ -1018,6 +1045,8 @@ export function siteFor(state: GameState, { building: kind, near, reach = Infini
 
 interface Projector {
   groundToScreen(x: number, y: number, height?: number, out?: { x: number; y: number }): { x: number; y: number };
+  /** The first of these points of the water that a finger reaches, or that is off the screen; null when all are hidden. */
+  openWater(state: GameState, points: readonly { x: number; y: number }[]): { x: number; y: number } | null;
   /** A point of a building that a finger really reaches as things stand (tiles, and height), or its top when all of it is hidden. */
   pointOn(state: GameState, b: Building): { x: number; y: number; h: number };
 }
@@ -1051,7 +1080,7 @@ function stepKey(step: GuideStep | null): string {
     case 'close': return 'close';
     case 'plot': return 'plot';
     case 'wagon': return 'wagon';
-    case 'fish': return `fish:${step.x},${step.y}`;
+    case 'fish': return 'fish';
     case 'label': return `label:${step.act}`;
     case 'landmark': return 'landmark';
   }
@@ -1275,9 +1304,12 @@ export class Guide {
           break;
         }
         case 'label': target = document.querySelector(`#bubble:not([hidden]) [data-bubble="${step.act}"]`); break;
-        case 'fish':
-          this.ground = { x: step.x, y: step.y, h: 0 };
+        case 'fish': {
+          // The nearest that shows: a roof in front of the water hides some.
+          const at = this.projector.openWater(state, step.at);
+          if (at) this.ground = { x: at.x, y: at.y, h: 0 };
           break;
+        }
         case 'wagon':
         case 'landmark':
           this.ground = { x: step.x, y: step.y, h: 0.3 };
