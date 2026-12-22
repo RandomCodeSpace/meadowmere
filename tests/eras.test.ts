@@ -315,7 +315,7 @@ describe('the eras', () => {
         state.water[tileIndex(tx, ty)] = 1;
         state.waterRev++;
       } else {
-        insertBuilding(state, quest.building, 60, 60);
+        for (let n = quest.progress(state)[1]; n > 0; n--) insertBuilding(state, quest.building, 60 + 3 * n, 60);
       }
       recompute(state);
       const [after, target] = quest.progress(state);

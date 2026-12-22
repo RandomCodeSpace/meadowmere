@@ -141,5 +141,5 @@ export function tabLock(state: GameState, category: Category | readonly Building
  */
 export function isDecoration(kind: BuildingKind): boolean {
   const def = BUILDINGS[kind];
-  return def.category !== null && (def.beauty ?? 0) > 0 && !def.housing && !def.produce && (!def.jobs || !!def.leisure);
+  return (def.category !== null || !!def.gift) && (def.beauty ?? 0) > 0 && !def.housing && !def.produce && (!def.jobs || !!def.leisure);
 }

@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { isDecoration } from '../src/sim/categories';
 import { BUILDINGS, ERAS, type BuildingKind, type Group } from '../src/sim/defs';
+import { ask } from './helpers';
 import { essentials, upToDate } from '../src/sim/eras';
 import { QUESTS } from '../src/sim/quests';
 import { keyTechs } from '../src/sim/research';
@@ -138,10 +139,17 @@ describe('nothing left behind', () => {
 describe('the goal flag', () => {
   it('shows the current goal with how far it has come and what it pays', () => {
     const state = newGame(7);
-    state.quest = QUESTS.findIndex((q) => q.id === 'orders10');
+    state.quest = state.goalUp = QUESTS.findIndex((q) => q.id === 'orders10');
     state.stats.filled = 4;
-    expect(wishesOf(state, '/')).toMatchObject([{ id: 'goal', text: 'Fill 10 orders', have: 4, need: 10, reward: [{ icon: 'coins', count: 250 }] }]);
+    expect(wishesOf(state, '/')).toMatchObject([{ id: 'goal', text: 'Grant 10 wishes', have: 4, need: 10, reward: [{ icon: 'coins', count: 250 }] }]);
+    // What villagers wish for stands beside it, also when every goal is done.
+    ask(state, 'wood', 7);
+    const wish = { text: 'I need 7 wood for repairs.', have: 0, need: 7, give: false, reward: [{ icon: 'coins', count: 100 }, { icon: 'star', count: 5 }] };
+    expect(wishesOf(state, '/')).toMatchObject([{ id: 'goal' }, wish]);
     state.quest = QUESTS.length;
+    state.wood = 9;
+    expect(wishesOf(state, '/')).toMatchObject([{ ...wish, have: 7, give: true }]);
+    state.requests.slots[0]!.request = null;
     expect(wishesOf(state, '/')).toEqual([]);
   });
 
