@@ -5,7 +5,7 @@
 import { expect, type Page } from '@playwright/test';
 import { DAY_SECONDS, DAY_START, WEATHER_SPELL_SECONDS, type WeatherKind } from '../../src/sim/defs';
 import { spellAt, spellWeather, timeOfDay } from '../../src/sim/weather';
-import { openGame, snapshot, test, type GameWindow } from './helpers';
+import { openGame, openSettings, snapshot, test, type GameWindow } from './helpers';
 
 test.use({ serviceWorkers: 'block' });
 
@@ -50,26 +50,29 @@ test('time runs on to night and the weather changes, with nothing going wrong', 
 
   // A tap on the chip tells the weather, the hour and what is coming.
   await chip.tap();
-  await expect(page.locator('.forecast')).toContainText(/In \d+ min|No change ahead/);
-  await expect(page.locator('.sky-xp')).toContainText('XP');
+  const sky = page.locator('#panel[data-view="sky"]');
+  await expect(sky.getByRole('img', { name: / now$/ })).toContainText(/\d+:\d\d/);
+  await expect(sky.getByRole('img', { name: / next$/ }).first()).toHaveText(/^\d+m$/);
+  await expect(sky.locator('[data-dyn="left"]')).toHaveText(/to go$/);
   await expect(page.locator('#guide')).toBeHidden();
-  await page.locator('#sheet-card .close').tap();
+  await sky.locator('.close').tap();
   await page.locator('#btn-settings').tap();
-  await expect(page.locator('.forecast')).toHaveCount(0);
+  await expect(sky).toHaveCount(0);
   await expect(page.locator('#toasts')).not.toContainText('XP to level');
 });
 
 test('weather effects and the phone clock can be switched in Settings', async ({ page }) => {
   await openGame(page);
-  await page.locator('#btn-settings').tap();
+  await openSettings(page, 'looks');
   const effects = page.locator('[data-act="toggle"][data-key="weatherFx"]');
   const clock = page.locator('[data-act="toggle"][data-key="followClock"]');
-  await expect(effects).toHaveClass(/on/);
-  await expect(clock).not.toHaveClass(/on/);
+  await expect(effects).toHaveAttribute('aria-pressed', 'true');
   await effects.tap();
+  await expect(effects).toHaveAttribute('aria-pressed', 'false');
+  await page.locator('#panel [data-tab="play"]').tap();
+  await expect(clock).toHaveAttribute('aria-pressed', 'false');
   await clock.tap();
-  await expect(page.locator('[data-act="toggle"][data-key="weatherFx"]')).not.toHaveClass(/on/);
-  await expect(page.locator('[data-act="toggle"][data-key="followClock"]')).toHaveClass(/on/);
+  await expect(clock).toHaveAttribute('aria-pressed', 'true');
   // The day now follows the phone: the game's state carries its clock.
   await expect.poll(() => page.evaluate(() => (window as GameWindow).meadowmere!.state.localClock)).not.toBeNull();
   const shown = await page.evaluate(() => {
@@ -84,7 +87,8 @@ test('weather effects and the phone clock can be switched in Settings', async ({
   // Both stay set after a reload.
   await page.reload();
   await page.locator('#loading').waitFor({ state: 'detached', timeout: 60_000 });
-  await page.locator('#btn-settings').tap();
-  await expect(page.locator('[data-act="toggle"][data-key="weatherFx"]')).not.toHaveClass(/on/);
-  await expect(page.locator('[data-act="toggle"][data-key="followClock"]')).toHaveClass(/on/);
+  await openSettings(page, 'play');
+  await expect(clock).toHaveAttribute('aria-pressed', 'true');
+  await page.locator('#panel [data-tab="looks"]').tap();
+  await expect(effects).toHaveAttribute('aria-pressed', 'false');
 });

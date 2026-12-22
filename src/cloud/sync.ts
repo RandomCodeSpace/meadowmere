@@ -193,13 +193,13 @@ export class Cloud {
       if (action === 'signout' || action === 'delete') {
         await request(action === 'delete' ? '/account' : '/session', session.token, 'DELETE');
         this.disconnect();
-        if (this.hud.sheetKind === 'cloud') this.hud.showSettings();
+        if (this.hud.sheetKind === 'cloud') this.hud.showSettings('cloud');
       } else if (action === 'history') {
         const rows = await request<Earlier[]>('/history', session.token);
         if (this.hud.sheetKind === 'settings') this.hud.cloudHistory(rows.slice(1));
       } else if (action === 'local') {
         await this.upload(this.conflict!.revision, false);
-        if (this.hud.sheetKind === 'cloud') this.hud.showSettings();
+        if (this.hud.sheetKind === 'cloud') this.hud.showSettings('cloud');
       } else if (action === 'restore') {
         const base = this.conflict?.revision ?? this.unreadable ?? session.base;
         const head = await request<Head>('/restore', session.token, 'POST', {
@@ -253,7 +253,7 @@ export class Cloud {
         this.retry = Math.min(this.retry * 2 || 10000, 300000);
         this.timer = window.setTimeout(() => this.sync('resume'), this.retry);
       }
-      if (this.hud.sheetKind === 'cloud') this.hud.showSettings();
+      if (this.hud.sheetKind === 'cloud') this.hud.showSettings('cloud');
     } finally {
       this.running = this.busy = false;
       this.hud.refreshCloud();
