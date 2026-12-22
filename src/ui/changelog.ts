@@ -14,9 +14,10 @@ export interface ChangeEntry {
 
 export const CHANGELOG: ChangeEntry[] = [
   {
-    id: '2026-12-23e',
+    id: '2026-12-23g',
     date: '23 December',
     items: [
+      'Meadowmere has a new face: an icon and a loading picture by the bay.',
       'The world has a sound of its own: waves by the sea, wind, rain, birds in the morning, crickets at night, the fire at a door, the murmur of your town, and the train.',
       'Always softer than your taps. For quiet, turn off World sounds in Settings.',
     ],

@@ -385,6 +385,8 @@ on the device and saves to local storage. An optional passkey protects a cloud c
 - `art/build_land.py` — what the last four ages put on the land outside the town.
 - `art/build_vehicles.py` — the vehicle of each age (three kinds in Steam Town, each one draw), the merchant's
   and the caravan's (its stop is built without it).
+- `art/build_face.py` — the app icon and the loading picture, rendered from the game's own models into `art/face/` (not committed);
+  `python tools/face.py` cuts the sizes in `public/icons/` from them. Upright phones show the same picture, because the stage is turned.
 - `tools/assets.mjs` — plain Node, no dependencies, run by a Vite plugin on every `pnpm dev` and
   `pnpm build`: packs every GLB into one gzipped `models.bin` (read by `src/render/pack.ts`) and
   ships 176 px copies of only the thumbnails the menus show. Nothing generated is committed, so it
