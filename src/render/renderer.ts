@@ -1846,6 +1846,10 @@ export class GameRenderer {
       const mark = b.id * (tileIndex(b.x, b.y) + 1);
       if (b.kind === 'fish_pond' || def.onWater) key += mark;
       else if (b.kind === 'road' && state.water[tileIndex(b.x, b.y)]) key += mark;
+      else if (hasWaterChannel(b.kind)) {
+        // What is built on the beach before its slip closes that beach again (see below).
+        for (let turn = 0; turn < 4; turn++) if (this.slipFront(state, b, turn)) key += mark * (turn + 2);
+      }
       else if ((b.kind === 'rock' || b.kind === 'outcrop') && this.byWater(state, b)) key += mark;
     }
     if (key === this.waterKey) return;
@@ -1881,9 +1885,25 @@ export class GameRenderer {
       const turn = b.kind === 'water_mill' ? (turns + 1) % 4 : turns;
       const start = tileIndex(b.x + (turn === 1 ? 1 : 0), b.y + (turn === 0 ? 1 : 0));
       wet[start] = wet[start + (turn % 2 ? MAP_W : 1)] = 1;
-      if (regionAt(b.x, b.y) === 'river') river[start] = river[start + (turn % 2 ? MAP_W : 1)] = 1;
+      // By the sea the shore may run aslant past the slip: the water comes up to its whole front, over a free tile of beach.
+      const ahead = this.slipFront(state, b, turn);
+      if (ahead) for (const i of ahead) wet[i] = 1;
+      if (regionAt(b.x, b.y) === 'river' && !ahead) river[start] = river[start + (turn % 2 ? MAP_W : 1)] = 1;
     }
     this.water.rebuild(wet, river, posts, this.shores!);
+  }
+
+  /** The two tiles before a slip that opens towards `turn` (0 south, 1 east, 2 north, 3 west), if it opens to the sea and nothing is built there. */
+  private slipFront(state: GameState, b: Building, turn: number): [number, number] | null {
+    const x = b.x + (turn === 1 ? 2 : turn === 3 ? -1 : 0);
+    const y = b.y + (turn === 0 ? 2 : turn === 2 ? -1 : 0);
+    const x2 = x + (turn % 2 ? 0 : 1);
+    const y2 = y + (turn % 2 ? 1 : 0);
+    if (!inBounds(x, y) || !inBounds(x2, y2)) return null;
+    const a = tileIndex(x, y);
+    const c = tileIndex(x2, y2);
+    if (state.grid[a] || state.grid[c] || !(seaAt(this.coast, x, y) || seaAt(this.coast, x2, y2))) return null;
+    return [a, c];
   }
 
   /** Draws stakes on planned canal tiles, dirt mounds while digging, and plank crossings where paths cross canals. */
