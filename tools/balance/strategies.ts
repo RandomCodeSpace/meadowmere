@@ -8,6 +8,7 @@ import { doorTile, finishDig } from '../../src/sim/citizens';
 import { assignCrop } from '../../src/sim/hands';
 import { bestSchool, hands, improveTime, keyTechs, known, nextTowards, openTechs, schoolAge } from '../../src/sim/research';
 import { trackAge, type AgesLog } from './ages';
+import { newLandmarkLog, restoreNext, trackLandmarks, type LandmarkLog } from './landmarks';
 import { newThingsLog, trackThings, type ThingsLog } from './things';
 import { newResearchLog, startNextResearch, techSavings, trackResearch, type ResearchLog } from './research';
 import { QUESTS, currentQuest, goalIndex, isEraGoal } from '../../src/sim/quests';
@@ -109,6 +110,8 @@ export interface StrategySpec {
   trade?: boolean;
   /** Researches at the school and gives fields a crop to keep (default true). */
   research?: boolean;
+  /** Restores landmarks with what it can spare (default true). */
+  landmarks?: boolean;
   /** Fraction of storehouse capacity at which unneeded goods are sold early. */
   sellWhenFull?: number;
   /** Target goods capacity per field/pen for traders & expanding farms. */
@@ -166,6 +169,7 @@ interface ActionCtx {
   sheetTap: boolean;
   beautyCache: BeautyCache;
   research: ResearchLog;
+  landmarks: LandmarkLog;
   things: ThingsLog;
   /** Local PRNG state for casual forgetfulness; never touches `state.rng`. */
   botRng: number;
@@ -1577,6 +1581,10 @@ function takeOneAction(ctx: ActionCtx): boolean {
   // Quests and land purchases.
   if (spec.followQuests !== false && questBuildAction(ctx)) return true;
   if (researchAction(ctx)) return true;
+  if (spec.landmarks !== false && restoreNext(state, ctx.landmarks, spec.followQuests !== false && !!currentQuest(state)?.quest.landmark, Math.max(reserveForSeeds, eraReserve), materialReserve(state))) {
+    ctx.totalActions++;
+    return true;
+  }
   if (tryBuyLand(ctx, Math.max(reserveForSeeds, eraReserve, goalReserve(state, spec)))) return true;
 
   // When the active goal asks for a land plot or outer region we have unlocked, save coins for it instead of spending down on extras.
@@ -2015,6 +2023,7 @@ export function runStrategy(
     landTimes: [],
     beautyCache: { key: '', spots: new Map() },
     research: newResearchLog(),
+    landmarks: newLandmarkLog(),
     things: newThingsLog(),
     botRng: ((seed ^ 0x5bf03635) >>> 0) || 1,
     pensRev: -1,
@@ -2066,6 +2075,8 @@ export function runStrategy(
       const toEnd = sessionEnd - state.time;
       const dt = Math.max(1e-6, Math.min(1.0, toDecision, toSnapshot, toEnd));
 
+      // Who leaves the landmarks alone passes their goals by, unpaid: they would hold up all that follow.
+      if (spec.landmarks === false && QUESTS[state.quest]?.landmark) state.quest++;
       if (state.canals.size > 0) digCanals(state, dt);
       const had = state.coins;
       stepEconomy(state, dt);
@@ -2074,6 +2085,7 @@ export function runStrategy(
       activeTime += dt;
       ctx.activeTime = activeTime;
       trackResearch(ctx.research, state, dt, wall(), activeTime);
+      trackLandmarks(ctx.landmarks, state, dt, wall());
       trackThings(ctx.things, state, dt);
       actionCooldown = Math.max(0, actionCooldown - dt);
       lookCooldown = Math.max(0, lookCooldown - dt);
@@ -2193,6 +2205,7 @@ export function runStrategy(
     upgradeTimes: ctx.upgradeTimes,
     upgradeCounts: ctx.upgradeCounts,
     research: ctx.research,
+    landmarks: ctx.landmarks,
     things: ctx.things,
     ages,
     totalAutomated: state.automated,

@@ -4,6 +4,7 @@
 
 import { BUILDINGS, CROPS, PLOT_COUNT, REQUESTS, isKind, type BuildingKind } from '../../src/sim/defs';
 import { eraNeeds, leftBehind, populationCap } from '../../src/sim/eras';
+import { landmarkError, openLandmarks } from '../../src/sim/landmarks';
 import { currentQuest, regionsOwned } from '../../src/sim/quests';
 import { canGive } from '../../src/sim/requests';
 import { openTechs, researchError } from '../../src/sim/research';
@@ -95,6 +96,7 @@ export function usefulThings(state: GameState): string[] {
   if (state.buildings.some((b: Building) => b !== hall && !wished.has(b.id) && upgradeError(state, b) === null)) out.push('improve');
   if (hall && upgradeError(state, hall) === null && eraNeeds(state, state.era + 1).every((n) => n.met)) out.push('raise the hall');
   if (openTechs(state).some((tech) => researchError(state, tech) === null)) out.push('research');
+  if (openLandmarks(state).some((kind) => landmarkError(state, kind) === null)) out.push('landmark');
   if (state.sites.some((b) => canLendHand(state, b))) out.push('hand');
   const goal = currentQuest(state)?.quest.building;
   if (goal && buildable(state, goal)) out.push('goal');

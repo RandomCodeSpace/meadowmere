@@ -1,6 +1,6 @@
 // A* pathfinding over the tile grid for villagers.
 
-import { BUILDINGS, MAP_H, MAP_W } from './defs';
+import { BUILDINGS, MAP_H, MAP_W, type BuildingKind } from './defs';
 import { inBounds, tileIndex, type GameState } from './state';
 
 export interface Rect {
@@ -10,8 +10,12 @@ export interface Rect {
   h: number;
 }
 
+/** What grows wild that somebody bound for a landmark finds a way between (see `throughWoods`). */
+const WOODS: ReadonlySet<BuildingKind> = new Set<BuildingKind>(['tree_oak', 'tree_pine', 'tree_birch', 'tree_apple', 'bush', 'berry_bush']);
+
 const COST_ROAD = 1;
 const COST_GRASS = 1.5;
+const COST_WOODS = 4;
 const DIAGONAL = Math.SQRT2;
 const DIAG_ROAD = COST_ROAD * DIAGONAL;
 const DIAG_GRASS = COST_GRASS * DIAGONAL;
@@ -25,10 +29,10 @@ const stamp = new Uint32Array(N);
 const closed = new Uint32Array(N);
 let generation = 0;
 
-// Cached per-tile building walkability: 0 = empty, 1 = blocked building, 2 = walkable building (road/bridge/jetty).
+// Cached per-tile building walkability: 0 = empty, 1 = blocked building, 2 = walkable building (road/bridge/jetty), 3 = wild trees and bushes.
 // Rebuilt only when the map or water revision changes, eliminating Map.get() lookups in A*.
 const gridCache = new Uint8Array(N);
-// 4-connected walkable component id per tile (0 = blocked). Because diagonal moves disallow corner cutting,
+// 4-connected walkable component id per tile (0 = blocked, and wild woods, which only a walk to a landmark may cross). Because diagonal moves disallow corner cutting,
 // 8-directional reachability equals 4-directional connectivity. Built lazily on the first search per revision.
 const compCache = new Uint16Array(N);
 const bfsQueue = new Int32Array(N);
@@ -52,7 +56,7 @@ function ensureGridCache(state: GameState): Uint8Array {
     const id = grid[i]!;
     if (id) {
       const b = byId.get(id);
-      gridCache[i] = b && BUILDINGS[b.kind].walkable === true ? 2 : 1;
+      gridCache[i] = b && BUILDINGS[b.kind].walkable === true ? 2 : b && b.id < state.wildBelow && WOODS.has(b.kind) ? 3 : 1;
     } else {
       gridCache[i] = 0;
     }
@@ -71,7 +75,7 @@ function ensureComponents(state: GameState): Uint16Array {
   for (let i = 0; i < N; i++) {
     if (compCache[i] !== 0) continue;
     const c = grid[i]!;
-    if (c === 1 || (c === 0 && water[i])) continue;
+    if (c === 1 || c === 3 || (c === 0 && water[i])) continue;
     const id = ++nextComp;
     compCache[i] = id;
     let head = 0;
@@ -126,6 +130,11 @@ export function isWalkable(state: GameState, x: number, y: number): boolean {
   return c === 2 || (c === 0 && !state.water[i]);
 }
 
+/** Walkable, or between wild trees: for those who go out to a landmark. */
+export function throughWoods(state: GameState, x: number, y: number): boolean {
+  return isWalkable(state, x, y) || (inBounds(x, y) && ensureGridCache(state)[tileIndex(x, y)] === 3);
+}
+
 const heapF: number[] = [];
 const heapI: number[] = [];
 
@@ -173,11 +182,12 @@ const NDY = [0, 0, 1, -1, 1, -1, 1, -1] as const;
  * Shortest walk from (sx, sy) to any walkable tile touching `goal` (a tile
  * within one step of the rectangle). Returns the tiles to step through, not
  * including the start; an empty list means "already there"; null means no route.
+ * `woods`: it may lead between wild trees too, where that is much shorter.
  */
 /** How many tiles a search may look at before giving up: about the whole map (2500 on the original 48×48). */
 const MAX_EXPANSIONS = Math.ceil(MAP_W * MAP_H * 1.1);
 
-export function findPath(state: GameState, sx: number, sy: number, goal: Rect, maxExpansions = MAX_EXPANSIONS): number[] | null {
+export function findPath(state: GameState, sx: number, sy: number, goal: Rect, maxExpansions = MAX_EXPANSIONS, woods = false): number[] | null {
   if (!inBounds(sx, sy)) return null;
   const gx0 = goal.x - 1;
   const gy0 = goal.y - 1;
@@ -188,7 +198,8 @@ export function findPath(state: GameState, sx: number, sy: number, goal: Rect, m
 
   const grid = ensureGridCache(state);
   const start = tileIndex(sx, sy);
-  const canCache = maxExpansions === MAX_EXPANSIONS && gx0 >= -1 && gy0 >= -1 && gx1 <= MAP_W && gy1 <= MAP_H;
+  // Neither the remembered routes nor the components know of a way between wild trees: those rare walks are searched each time.
+  const canCache = !woods && maxExpansions === MAX_EXPANSIONS && gx0 >= -1 && gy0 >= -1 && gx1 <= MAP_W && gy1 <= MAP_H;
   const cacheKey = canCache
     ? ((((gx0 + 1) * 100 + (gy0 + 1)) * 100 + (gx1 + 1)) * 100 + (gy1 + 1)) * N + start
     : -1;
@@ -206,10 +217,12 @@ export function findPath(state: GameState, sx: number, sy: number, goal: Rect, m
     if (canCache && routeCache.size < MAX_ROUTE_CACHE) routeCache.set(cacheKey, null);
     return null;
   }
-  const comp = ensureComponents(state);
+  const comp = woods ? compCache : ensureComponents(state);
   const sc = comp[start]!;
-  let reachable = false;
-  if (sc !== 0) {
+  let reachable = woods;
+  if (woods) {
+    // Searched below.
+  } else if (sc !== 0) {
     outer: for (let y = cly0; y <= cly1; y++) {
       const row = y * MAP_W;
       for (let x = clx0; x <= clx1; x++) {
@@ -284,18 +297,18 @@ export function findPath(state: GameState, sx: number, sy: number, goal: Rect, m
       if (nx < 0 || ny < 0 || nx >= MAP_W || ny >= MAP_H) continue;
       const ni = ny * MAP_W + nx;
       const cell = grid[ni]!;
-      if (cell === 1 || (cell === 0 && water[ni])) continue;
+      if (cell === 1 || (cell === 3 && !woods) || (cell === 0 && water[ni])) continue;
       // No cutting across the corner of a building or pond.
       if (dir >= 4) {
         const ai = cy * MAP_W + nx;
         const ac = grid[ai]!;
-        if (ac === 1 || (ac === 0 && water[ai])) continue;
+        if (ac === 1 || (ac === 3 && !woods) || (ac === 0 && water[ai])) continue;
         const bi = ny * MAP_W + cx;
         const bc = grid[bi]!;
-        if (bc === 1 || (bc === 0 && water[bi])) continue;
+        if (bc === 1 || (bc === 3 && !woods) || (bc === 0 && water[bi])) continue;
       }
       if (closed[ni] === generation) continue;
-      const step = dir >= 4 ? (cell === 2 ? DIAG_ROAD : DIAG_GRASS) : (cell === 2 ? COST_ROAD : COST_GRASS);
+      const step = cell === 3 ? COST_WOODS : dir >= 4 ? (cell === 2 ? DIAG_ROAD : DIAG_GRASS) : (cell === 2 ? COST_ROAD : COST_GRASS);
       const ng = g + step;
       if (stamp[ni] !== generation || ng < gScore[ni]!) {
         stamp[ni] = generation;

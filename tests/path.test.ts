@@ -3,7 +3,8 @@
 import { describe, expect, it } from 'vitest';
 import { BUILDINGS, MAP_H, MAP_W } from '../src/sim/defs';
 import { doorTile } from '../src/sim/citizens';
-import { findPath, isWalkable, type Rect } from '../src/sim/path';
+import { landmarkSites, wayOut } from '../src/sim/landmarks';
+import { findPath, isWalkable, throughWoods, type Rect } from '../src/sim/path';
 import { inBounds, newGame, tileIndex, type Building, type GameState } from '../src/sim/state';
 
 const NDX = [1, -1, 0, 0, 1, 1, -1, -1] as const;
@@ -230,5 +231,31 @@ describe('pathfinding cache and connected components', () => {
     for (const b of state.buildings) {
       expect(doorTile(state, b)).toBe(referenceDoorTile(state, b));
     }
+  });
+});
+
+describe('a walk to a landmark, between wild trees', () => {
+  it('and a walk of everyone else never take each other for the same', () => {
+    let shut = 0;
+    for (const seed of [101, 7, 42]) {
+      // Whoever asks first, on one village or on another just like it.
+      const [first, second] = [newGame(seed), newGame(seed)];
+      const hall = first.buildings.find((b) => b.kind === 'townhall')!;
+      for (const site of landmarkSites(first)) {
+        const way = wayOut(site, (x, y) => throughWoods(first, x, y));
+        const goal: Rect = { x: way % MAP_W, y: Math.floor(way / MAP_W), w: 1, h: 1 };
+        const walk = (s: GameState, woods: boolean): number[] | null => findPath(s, hall.x, hall.y + 3, goal, undefined, woods);
+        const plain = walk(first, false);
+        const wild = walk(first, true);
+        expect(walk(first, false)).toEqual(plain);
+        expect(walk(second, true)).toEqual(wild);
+        expect(walk(second, false)).toEqual(plain);
+        // Nobody else walks through a tree, and whoever goes to a landmark finds a way at least as often.
+        expect((plain ?? []).every((i) => isWalkable(first, i % MAP_W, Math.floor(i / MAP_W)))).toBe(true);
+        if (plain) expect(wild).not.toBeNull();
+        else if (wild) shut++;
+      }
+    }
+    expect(shut).toBeGreaterThan(0);
   });
 });

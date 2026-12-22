@@ -27,7 +27,7 @@
 // Node runs this file directly in the build tool, so the import names the file in full.
 import {
   ANIMAL_VARIANTS, BOUNDARY_CORNERS, BUILDINGS, FAR_MODELS, CITIZEN_BODIES, CITIZEN_CHILD_HEAD, CITIZEN_HEADS,
-  CITIZEN_JOB_HEADS, CROP_ORDER, MODEL_VARIANTS, STAND_INS,
+  CITIZEN_JOB_HEADS, CROP_ORDER, LANDMARK_KINDS, MODEL_VARIANTS, STAND_INS,
   type BuildingKind,
 } from '../sim/defs.ts';
 import { LAST_AGE, LOOK_FROM, ageLookOf, caravanModel, citizenModel, cornerModel, familyBase, lookKeys, lookModel, lookOf, merchantModel, vehicleModel } from '../sim/looks.ts';
@@ -39,7 +39,19 @@ export const PACK_VERSION = 1;
 export const BASE_PACK_FILE = 'models-base.bin';
 export const agePackFile = (age: number): string => `models-a${age}.bin`;
 export const AGE_PACK_FILES: readonly string[] = Array.from({ length: LAST_AGE }, (_, i) => agePackFile(i + 1));
-export const ALL_PACK_FILES: readonly string[] = [BASE_PACK_FILE, ...AGE_PACK_FILES];
+
+/** The models of a landmark (see src/sim/landmarks.ts), `<name>_<step>`: ruin, cleared, being built, finished, each with a `_far` (art/landkit.py). */
+export const LANDMARK_STEPS = 4;
+/** Their models have a pack of their own: only a village that shows landmarks loads it, after the first frame. */
+export const LANDMARK_PACK_FILE = 'models-landmarks.bin';
+export const ALL_PACK_FILES: readonly string[] = [BASE_PACK_FILE, ...AGE_PACK_FILES, LANDMARK_PACK_FILE];
+
+/** True for a landmark's model, its far model or one of its moving parts. */
+export const isLandmarkModel = (name: string): boolean => LANDMARK_KINDS.some((kind) => name.startsWith(`${kind}_`));
+
+export function landmarkModelKeys(): string[] {
+  return LANDMARK_KINDS.flatMap((kind) => Array.from({ length: LANDMARK_STEPS }, (_, step) => [`${kind}_${step}`, `${kind}_${step}_far`]).flat());
+}
 
 /** The age pack (1..LAST_AGE) a model or moving part belongs to, or 0 for the base pack. */
 export function packAgeOf(name: string): number {
@@ -149,10 +161,12 @@ export function allModelKeys(): string[] {
 
 /**
  * The pictures the menus show: every kind the player can build, in the look of
- * each age where it has them. Crops use the harvest icons.
+ * each age where it has them, and every landmark at each step. Crops use the
+ * harvest icons.
  */
 export function thumbnailKeys(): string[] {
   const keys: string[] = lookKeys(true);
+  keys.push(...landmarkModelKeys().filter((key) => !key.endsWith('_far')));
   for (const kind of Object.keys(BUILDINGS) as BuildingKind[]) {
     if (BUILDINGS[kind].category !== null && !STAND_INS[kind] && !LOOK_FROM[familyBase(kind)]) keys.push(kind);
   }

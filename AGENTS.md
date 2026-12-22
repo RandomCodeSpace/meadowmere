@@ -178,6 +178,15 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   (`HANDS_FAMILY`: fields, pens and ponds, workplaces), and `Building.handsOff` switches it off for one; a field keeps a crop
   (`Building.assign`) with the seed drill. `stepHands` runs once a game second: the hands take what is ready
   `AUTO_DELAY` late, for `AUTO_XP` of the experience (a building waiting for room is drawn with a crate).
+  `landmarks.ts` is the twelve old places that a village restores: `state.landmarks` (name to step, 0 ruin to 3 finished; one not
+  named is a ruin), one at a time (`state.restoring`), saved as `lm`. All their numbers are the one table `LANDMARK_ROWS` in `defs.ts`;
+  two open in each of the first five ages, one in each of the last two. They cost few coins on purpose: coins are what a village
+  grows with (twice as many made a village reach the Town nine minutes later). A finished one gives one number
+  for good: a `TechEffect` like a technology's, read by the same functions of `research.ts` (`Source`). One whose rule the game does not have yet names it in `gift.waits`, and gives nothing until that word is
+  taken out and a rule reads its effect. A village from before landmarks has its lighthouse (`OLD_LANDMARKS`).
+  They stand (`landmarkSites`) past the map's edge, where no village owns land, from the seed alone, clear of each other on the screen too.
+  Villagers walk out to the work (`callToLandmark` in `citizens.ts`, the state `beyond`); it goes on without them when no way leads there.
+  Goals for them (`Quest.landmark`) step back while the work goes on, and every other goal may pass them.
   Research and what is known are saved as `rs`. A save without it is from before research: `OLD_PERKS` says what its perks
   become, it knows the key technologies of the eras behind it, and its school is a `school_2`.
   `arrange.ts` moves buildings about for nothing. The player edits a draft (`startEdit`: a copy of the
@@ -238,6 +247,14 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   shadow map always draws whole-map copies on their own layer. `visible.ts` finds the triangles of
   trees and rocks the fixed camera can never see (left out on screen, kept for shadows) and makes
   their coarser far models.
+  **The landmarks** as pictures (their rules: `src/sim/landmarks.ts`): `?landmarks=3` or `?landmarks=hollow_tree:2,ice_cave:1` in the
+  address shows them in these steps, whatever the village has.
+  The ground is levelled for them in `terrain.ts` and kept clear of trees in `border.ts`; the camera may go `LANDMARK_VIEW` tiles past
+  the southern and eastern edges to reach them. `landmarkview.ts` draws them: one draw each up close, one for all from high up, one for
+  all in the shadow map; their lamps and steam join the village's own. A step that goes up while the village runs is told of
+  (`onStep`, the camera glides there) and springs up as the camera arrives. The one that can be worked on next has a sign beside it
+  (`landmarkSign` in `renderer.ts`), as on the map; none ever stands over the village. Their models are a pack of their own
+  (`models-landmarks.bin`), asked for after the first frame and kept offline once a village has them.
   `pick.ts` finds what a finger touches: the nearest model as drawn along the line of sight
   (`GameRenderer.pickBuilding`), floating markers first. With no tool in hand taps go through it, never
   straight to the ground tile, which lies behind a roof; tools still work on the ground.
@@ -268,6 +285,7 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   `mood.ts` (happiness), `settings.ts` (Settings, What's new, backup, cloud save) and `confirm.ts` (a question
   before something that cannot be undone), `orders.ts` (wishes with the caravan, the merchant) and
   `fishbook.ts`. A view writes its strip with `panel.write(key, …)`, again only when the key changes, and what runs on in it through `panel.dyn`.
+  `landmark.ts` is the strip of a landmark: its story over the awning, its four steps as pictures of its own models, price, time and gift.
   `progress.ts` gives each group of `leftBehind` (`src/sim/eras.ts`) its picture for the hall's strip: the only file
   of the interface that knows what the next town hall waits for.
   `resources.ts` is the only file that knows where the rules keep the four resources and what each is called,
@@ -297,6 +315,8 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   Every public building hangs out one lamp in the colour of its use (`LAMPS`, `lamp_at_door`; `LAMP_AT` moves one that
   hangs badly). `OWN_LIGHTS` in `pack.ts` lists the lit colours that keep their hue after dark; `LIT_COLORS` all glow warm.
   In the last two ages glass lights up at night (`after_dark`), and only rings of light off the ground shine.
+- `art/landkit.py` — the shapes, building sites and rules of the landmarks; `art/build_landmarks_{coast,mountains,forest,road}.py`
+  build three each: `<name>_0` ruin, `_1` cleared, `_2` being built, `_3` finished (at most 1,500 triangles), each with a `_far` (60).
 - `art/build_people.py` — the villagers: two bodies and three hats for each age, and the heads every age shares. In a body
   plain white is the cloth that takes the villager's colour (`CLOTH_COLORS`); `markDyed` in `models.ts` keeps the rest.
 - `art/build_vehicles.py` — the vehicle of each age (one model each, so all the traffic is one draw) the merchant's
@@ -307,7 +327,7 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   cannot fall behind the GLBs, and a machine without Blender builds the game from what is in `art/`.
 - `public/probe.html` — standalone page that measures the real frame rate on a phone.
 - `tests/sim.test.ts` — the rules. `tests/menus.test.ts` — what the menus read: resources, facts, pictures, font. `tests/regions.test.ts` — the outer regions, caravans, the camera limits. `tests/water.test.ts` — fish, the fish book, water buildings, leisure on the water. `tests/coast.test.ts`, `tests/shore.test.ts` — the coast, and saves from before the sea. `tests/vista.test.ts` — the weather's plan, fog, the snow line and wind. `tests/research.test.ts` — research, every effect, the hall's key technologies, saves from before it. `tests/hands.test.ts` — buildings that look after themselves, storage limits, saves. `tests/requests.test.ts` — what villagers wish for, each kind, saves, old order boards. `tests/first-minutes.test.ts` — the first 15 minutes of a player who only follows the guide (`tests/follower.ts`). `tests/resources.test.ts` — the four resources, helpers, and that nothing comes from nothing. `tests/upkeep.test.ts` — nothing left behind, improvements that take time. `tests/levels.test.ts` — a level for every age, prices, building at the level of the age, every old kind in every era. `tests/improve.test.ts` — improving all buildings of a family. `tests/hand-and-stars.test.ts` — lending the builders a hand, the stars of the hall. `tests/sim-cache.test.ts` — the indexes the rules look buildings up in. `tests/helpers.ts` — `improve`, `put`, `catchUp` and other small helpers for tests. `tests/old-saves.test.ts` — real saves from before the four resources (`tests/fixtures/`). `tests/boundaries.test.ts` — fence and wall pieces. `tests/pack.test.ts` — the model pack and thumbnails against
-  their sources in `art/`. `tests/places.test.ts` — the map's geometry, the places it lists, picking by line of sight. `tests/e2e/` — the browser play tests.
+  their sources in `art/`. `tests/landmarks.test.ts` — where the landmarks stand, over 400 villages and the old saves. `tests/restoring.test.ts` — the landmarks' numbers, steps, gifts, goals, workers and saves. `tests/places.test.ts` — the map's geometry, the places it lists, picking by line of sight. `tests/e2e/` — the browser play tests.
 
 ## Rules for every agent, on every machine
 

@@ -17,6 +17,8 @@ export const CHANGELOG: ChangeEntry[] = [
     id: '2026-12-22',
     date: '22 December',
     items: [
+      'Twelve old places wait beyond your land: a hollow tree, a sunken harbour, an ice cave and more. Restore them step by step.',
+      'Each one you finish helps the whole village for good. Tap a ruin, or its sign on the map, to see its story and its gift.',
       'Your villagers have wishes now, in place of the order board. Look for the letter over a villager, and tap them to see what they want.',
       'A wish takes a few minutes: bring food or wood, catch a fish, plant a tree, improve a home. It pays coins and stars, and makes every home happier for a while.',
       'Now and then a thankful villager puts a present by their home, which you cannot buy. A wish you leave goes away, and nothing is lost.',

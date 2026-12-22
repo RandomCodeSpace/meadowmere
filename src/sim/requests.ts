@@ -226,8 +226,11 @@ export function makeRequest(state: GameState, was: RequestKind | null = null): R
   if (!picked) return null;
   const [kind, { worth, weight: _, ...found }] = picked;
   const { ask, minutes } = REQUESTS[kind];
-  const coins = Math.round((worth * (ask.do === 'bring' ? REQUEST_PREMIUM : 1 - REFUND - refundMore(state))
-    + minutes * (REQUEST_MINUTE_BASE + REQUEST_MINUTE_PER_LEVEL * payLevel(state))) * (1 + payMore(state, 'orders')));
+  // What makes wishes pay more is for the work and for what is brought. What building something would lose if it were
+  // cleared again is only given back: more than that, and one could live on it.
+  const more = 1 + payMore(state, 'wishes');
+  const coins = Math.round(worth * (ask.do === 'bring' ? REQUEST_PREMIUM * more : 1 - REFUND - refundMore(state))
+    + minutes * (REQUEST_MINUTE_BASE + REQUEST_MINUTE_PER_LEVEL * payLevel(state)) * more);
   return {
     id: state.nextOrderId++, kind, target: 0, what: null, tech: null, ...found,
     until: state.time + REQUEST_STAY, coins, xp: Math.max(1, Math.round(coins * REQUEST_XP_PER_COIN)),

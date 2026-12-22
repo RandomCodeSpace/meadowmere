@@ -8,12 +8,13 @@ import {
   LAND_PRICE_STEP, LAND_XP_SHARE, RING_PRICE_BASE, RING_PRICE_STEP,
   MATERIALS, OUTCROP_STONE, ROCK_STONE, TREE_REGROW_SECONDS, TREE_WOOD,
   STARS, STAR_TAXES, ORIGINAL_MAP_SIZE, VALLEY_MAP_SIZE, PLOT_COUNT, PLOT_MIN_LAND, PLOT_SIZE, PLOTS_X, PLOTS_Y, RING, START_PLOT_X, START_PLOT_Y,
-  type BuildingDef, type BuildingKind, type CropKind, type FishKind, type Helped, type NeedKind, type Region, type RequestKind, type Resource, type TechKind,
+  type BuildingDef, type BuildingKind, type CropKind, type FishKind, type Helped, type LandmarkKind, type NeedKind, type Region, type RequestKind, type Resource, type TechKind,
   type Stored,
 } from './defs';
 import {
   buildTime, hands, helpMore, improveTime, payMore, priceShare, reachMore, refundMore, storeMore, yieldMore,
 } from './research';
+import type { LandmarkSteps } from './landmarks';
 import { bySea, harbourOpen } from './shore';
 import { atLeast, eraNeedsMet, eraOfHall, regionEra } from './eras';
 import { ripenedInSeason } from './seasons';
@@ -72,7 +73,8 @@ export interface Building {
   bonus: number;
 }
 
-export type CitizenState = 'home' | 'going' | 'visiting' | 'returning' | 'digging';
+/** `beyond`: past the map's edge, at a landmark or on the way between it and the map. */
+export type CitizenState = 'home' | 'going' | 'visiting' | 'returning' | 'digging' | 'beyond';
 
 export type CanalPhase = 'planned' | 'dug' | 'filled';
 
@@ -109,6 +111,13 @@ export interface Citizen {
   greetTimer?: number;
   /** Transient tile index of the planned canal this villager is walking to or digging. Not saved. */
   digTile?: number;
+  /** Transient: the landmark this villager is going to, at, or coming back from, and the tile where the way there leaves the map. Not saved. */
+  site?: LandmarkKind;
+  way?: number;
+  /** Transient: on such a trip, until home again: these find a way between wild trees. Not saved. */
+  woods?: boolean;
+  /** Transient: at work there, rather than on a visit. Not saved. */
+  working?: boolean;
 }
 
 export type GameEvent =
@@ -123,6 +132,10 @@ export type GameEvent =
   | { type: 'lanterns' }
   /** A building has become the next kind up. The town hall says so with `era` instead. */
   | { type: 'improved'; building: number }
+  /** A step of a landmark is done. */
+  | { type: 'landmark'; kind: LandmarkKind; step: number }
+  /** The rare fish of the season has come by itself. */
+  | { type: 'guest'; fish: FishKind; first: boolean }
   /** The school has found out something new. */
   | { type: 'research'; tech: TechKind }
   /** The town hall was raised: the village is now in this era (see ERAS). */
@@ -347,6 +360,12 @@ export interface GameState {
   known: Set<TechKind>;
   /** The one being researched at the school, paid for, and how much of its `seconds` is done; or null. */
   research: { tech: TechKind; done: number } | null;
+  /** How far each landmark is restored (see src/sim/landmarks.ts): 0 a ruin to 3 finished. One not named is a ruin. */
+  landmarks: LandmarkSteps;
+  /** The one being worked on, its step paid for, and how many of its seconds are done; or null. */
+  restoring: { kind: LandmarkKind; done: number; /** When somebody is next sent out to work there. Never saved. */ callAt?: number } | null;
+  /** The number of the last season that brought its rare fish (see `stepLandmarks`), or -1. */
+  fishSeason: number;
   /** The part of a point of experience the technologies have come to. Never saved. */
   xpFrac: number;
   /** Fields and everything with a batch to make, for the hands to look after. Derived. */
@@ -604,7 +623,7 @@ export function emptyState(seed: number, waterVersion = 1, headlands = waterVers
     // A blank map owns all its land; `newGame` keeps only the middle.
     owned: new Uint8Array(PLOT_COUNT).fill(1),
     waterside: emptyWaterside(),
-    known: new Set(), research: null, xpFrac: 0, producers: [], automated: 0, techRev: 0,
+    known: new Set(), research: null, landmarks: {}, restoring: null, fishSeason: -1, xpFrac: 0, producers: [], automated: 0, techRev: 0,
   };
 }
 

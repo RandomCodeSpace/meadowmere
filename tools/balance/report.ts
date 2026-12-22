@@ -1,4 +1,5 @@
 import { ERAS, MAX_LEVEL } from '../../src/sim/defs';
+import { landmarkTable } from './landmarks';
 import { researchTable } from './research';
 import { agesTable } from './ages';
 import { thingsTable } from './things';
@@ -263,6 +264,7 @@ export function formatTextReport(
 
   // 2c. Research: what was found out when, and whether the hall ever waited for it.
   lines.push(...researchTable(report.strategies.map((agg) => ({ name: agg.strategy, runs: agg.runs.map((r) => r.research) })), median, fmtTime));
+  lines.push(...landmarkTable(report.strategies.map((agg) => ({ name: agg.strategy, runs: agg.runs.map((r) => r.landmarks) })), median, fmtTime));
   lines.push(...thingsTable(report.strategies.map((agg) => ({ name: agg.strategy, runs: agg.runs.map((r) => r.things) })), median, fmtTime));
 
   // 2d. What each age was like.

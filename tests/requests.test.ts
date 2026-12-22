@@ -4,14 +4,15 @@
 // player on 22 December 2026, at 1, 3 and 8 hours, when there still was one.
 import { describe, expect, it } from 'vitest';
 import {
-  BUILDINGS, ERAS, REQUESTS, REQUEST_GAP_FIRST, REQUEST_GIFTS, REQUEST_GIFT_EVERY, REQUEST_GLAD_MAX, REQUEST_GLAD_SECONDS, REQUEST_HAPPINESS,
+  BUILDINGS, ERAS, LANDMARKS, REQUESTS, REQUEST_GAP_FIRST, REQUEST_MINUTE_BASE, REQUEST_MINUTE_PER_LEVEL, REQUEST_GIFTS, REQUEST_GIFT_EVERY, REQUEST_GLAD_MAX, REQUEST_GLAD_SECONDS, REQUEST_HAPPINESS,
   REQUEST_IMPROVE_SECONDS, REQUEST_MAX_SHARE, REQUEST_NEAR, REQUEST_SLOTS, REQUEST_STAY, STAND_INS, STORES, VALUE, improveSeconds,
   type BuildingKind, type RequestKind,
 } from '../src/sim/defs';
 import { removeCitizenOf, spawnCitizen } from '../src/sim/citizens';
-import { leftBehind } from '../src/sim/eras';
+import { leftBehind, payLevel } from '../src/sim/eras';
 import { assignCrop } from '../src/sim/hands';
 import { iconName } from '../src/icons';
+import { FINISHED } from '../src/sim/landmarks';
 import { canGive, giveRequest, gladness, makeRequest, requestHave, requestOf, requestText, requestsOf, stepRequests, toGive } from '../src/sim/requests';
 import { learn } from '../src/sim/research';
 import { deserialize, serialize, type SaveData } from '../src/sim/save';
@@ -282,6 +283,23 @@ describe('who wishes for what', () => {
 });
 
 describe('what a wish gives', () => {
+  it('pays more with the Travellers\u2019 Inn: for the work and what is brought, never for what clearing it again loses', () => {
+    const seen = { bring: 0, other: 0 };
+    for (let k = 0; k < 400; k++) {
+      const [bare, inn] = [village(2), village(2)];
+      bare.rng = inn.rng = (k * 7919 + 13) >>> 0;
+      inn.landmarks.travellers_inn = FINISHED;
+      const [a, b] = [makeRequest(bare)!, makeRequest(inn)!];
+      expect(b.kind).toBe(a.kind);
+      const { ask, minutes } = REQUESTS[a.kind];
+      const work = minutes * (REQUEST_MINUTE_BASE + REQUEST_MINUTE_PER_LEVEL * payLevel(bare));
+      const paid = ask.do === 'bring' ? a.coins : work;
+      expect(Math.abs(b.coins - a.coins - paid * LANDMARKS.travellers_inn.gift.effect.by), a.kind).toBeLessThanOrEqual(1);
+      seen[ask.do === 'bring' ? 'bring' : 'other']++;
+    }
+    expect(Math.min(seen.bring, seen.other)).toBeGreaterThan(10);
+  });
+
   it('is coins, experience and happier homes for a while, and more wishes make it last', () => {
     const state = village();
     const give = (): void => {

@@ -49,6 +49,11 @@ export function borderReach(mapW: number, mapH: number): number {
  */
 export const MOUNTAIN_VIEW = 12;
 
+/** Tiles past the southern and eastern edges the middle of the screen may go in a village with landmarks, to reach the ones that stand there. */
+export const LANDMARK_VIEW = 4;
+/** How far past its reach from the map's edge the scenery goes on (see BORDER in border.ts). */
+const SPARE = 8;
+
 /**
  * Keeps a view in bounds: the span between `minSpan` and the widest the screen
  * allows (and `maxSpan`), and the middle on the map or a little past it towards
@@ -59,17 +64,20 @@ export const MOUNTAIN_VIEW = 12;
  * which on the ground is back along -x and -z (up the screen runs along
  * -(1, 0, 1)); so the view may go that much further along +x and +z, and
  * ground at the map's lower edges can still be brought to the middle of what
- * shows above the menu.
+ * shows above the menu. `beyond` lets it go that many tiles past those edges.
  */
 export function fitView(
   view: { x: number; z: number; span: number }, width: number, height: number,
-  mapW: number, mapH: number, minSpan: number, maxSpan: number, coverBottom = 0,
+  mapW: number, mapH: number, minSpan: number, maxSpan: number, coverBottom = 0, beyond = 0,
 ): void {
   view.span = Math.min(maxSpan, widestSpan(mapW, mapH, width, height), Math.max(minSpan, view.span));
   const hidden = (Math.min(Math.max(0, coverBottom), height) * view.span) / Math.min(width, height);
   const up = (SQRT3 * hidden) / 2 / Math.SQRT2;
-  view.x = Math.min(mapW + up, Math.max(-MOUNTAIN_VIEW, view.x));
-  view.z = Math.min(mapH + up, Math.max(-MOUNTAIN_VIEW, view.z));
+  // Zoomed far out only as far as there is scenery to show.
+  const spare = borderReach(mapW, mapH) + SPARE - groundReach(view.span, width, height) - up;
+  const past = up + Math.min(beyond, Math.max(0, spare));
+  view.x = Math.min(mapW + past, Math.max(-MOUNTAIN_VIEW, view.x));
+  view.z = Math.min(mapH + past, Math.max(-MOUNTAIN_VIEW, view.z));
 }
 
 /** The span (tiles across the short side of the screen) of the view from high up, over the whole world. */

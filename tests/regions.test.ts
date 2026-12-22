@@ -298,7 +298,7 @@ describe('caravans', () => {
     // A goal is paid for it.
     state.quest = QUESTS.findIndex((q) => q.id === 'caravan1');
     checkQuests(state);
-    expect(QUESTS[state.quest]!.id).toBe('mine');
+    expect(QUESTS[state.quest]!.id).toBe('landmark5');
   });
 
   it('leave unfilled after their stay, and are saved and loaded while waiting', () => {
@@ -335,7 +335,8 @@ describe('goals of the outer regions', () => {
     expect(at('happy90')).toBeLessThan(at('wilds'));
     // The goals of bringing everything up to date come before each era goal (see upkeep.test.ts).
     expect(ids.slice(at('wilds'), at('merchant')).filter((id) => !id.startsWith('ready_'))).toEqual([
-      'wilds', 'forager', 'fishing', 'town', 'boathouse', 'watermill', 'autocollect', 'quarry', 'market_town', 'clocktower', 'caravan', 'caravan1', 'mine', 'regions4',
+      'wilds', 'forager', 'fishing', 'town', 'boathouse', 'watermill', 'autocollect', 'quarry', 'landmark3', 'market_town',
+      'clocktower', 'caravan', 'caravan1', 'landmark5', 'mine', 'regions4',
     ]);
     expect(at('city')).toBe(at('merchant') + 1);
   });

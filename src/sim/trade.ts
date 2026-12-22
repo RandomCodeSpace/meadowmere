@@ -56,7 +56,7 @@ function caravanLeaves(state: GameState, announce: boolean): void {
   const c = state.caravan;
   c.order = null;
   c.leavesAt = 0;
-  c.nextAt = state.time + (CARAVAN_MIN_GAP + (CARAVAN_MAX_GAP - CARAVAN_MIN_GAP) * random(state)) * timeShare(state, 'trade');
+  c.nextAt = state.time + (CARAVAN_MIN_GAP + (CARAVAN_MAX_GAP - CARAVAN_MIN_GAP) * random(state)) * timeShare(state, 'caravans');
   if (announce) state.events.push({ type: 'caravan', arrived: false });
 }
 

@@ -10,8 +10,9 @@ import { populationCap } from './eras';
 import { stepHands } from './hands';
 import { stepImproveAll } from './improve';
 import { checkQuests } from './quests';
-import { comfortMore, happyMore, reachMore, stepResearch } from './research';
+import { stepLandmarks } from './landmarks';
 import { gladness, stepRequests } from './requests';
+import { comfortMore, fishEachSeason, happyMore, payMore, reachMore, stepResearch } from './research';
 import { stepTrade } from './trade';
 import {
   besides, buildingAt, buildingIndex, stepConstruction, refreshBonuses, refreshCapacity, type Building, type GameState, type Needs,
@@ -217,6 +218,7 @@ function needsTick(state: GameState): void {
   const moment = momentAt(state);
   const rain = WEATHER[moment.weather].rain;
   stepResearch(state);
+  stepLandmarks(state, fishEachSeason(state));
   stepHands(state, rain);
   const food = foodNeed(state);
   const jobs = jobsNeed(state);
@@ -289,7 +291,7 @@ function needsTick(state: GameState): void {
  * more when happy, and more in a home of a better level, so a village left alone earns until its food runs out.
  */
 export function taxesPerSecond(state: GameState): number {
-  return state.population * TAX_RATE * foodNeed(state) * (0.4 + (0.8 * state.happiness) / 100) * (1 + state.taxBonus) * (1 + state.rent);
+  return state.population * TAX_RATE * foodNeed(state) * (0.4 + (0.8 * state.happiness) / 100) * (1 + state.taxBonus + payMore(state, 'taxes')) * (1 + state.rent);
 }
 
 /** What the village has in coins and in store, in coins. */

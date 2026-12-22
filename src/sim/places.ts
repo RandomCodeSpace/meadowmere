@@ -2,8 +2,9 @@
 // where a building that goes only in certain places can stand. Pure rules over
 // the game state: nothing here is saved or changes anything.
 
-import { BUILDINGS, MAP_H, MAP_W, NEED_ORDER, NEED_WEIGHTS, PLOT_COUNT, isKind, type BuildingKind, type NeedKind } from './defs';
+import { BUILDINGS, MAP_H, MAP_W, NEED_ORDER, NEED_WEIGHTS, PLOT_COUNT, isKind, type BuildingKind, type LandmarkKind, type NeedKind } from './defs';
 import { automated } from './hands';
+import { landmarkSite, nextLandmark } from './landmarks';
 import {
   centreOf, cropStage, landError, placementError, plotRect, produceReady, townHall, waitsForRoom, type Building, type GameState,
 } from './state';
@@ -14,7 +15,7 @@ export const CONTENT = 60;
 /** Things to collect closer together than this (tiles) are one place to go to. */
 const CLUSTER = 7;
 
-export type PlaceKind = 'ready' | 'stuck' | 'home' | 'caravan' | 'merchant' | 'land';
+export type PlaceKind = 'ready' | 'stuck' | 'home' | 'caravan' | 'merchant' | 'landmark' | 'land';
 
 export interface Place {
   /** Middle of the place, in tiles. */
@@ -28,6 +29,8 @@ export interface Place {
   plot?: number;
   /** What the home misses most. */
   need?: NeedKind;
+  /** The landmark that can be worked on. */
+  landmark?: LandmarkKind;
 }
 
 /** What an unhappy home misses most, or null for a home that is content (or misses nothing). */
@@ -87,6 +90,9 @@ export function places(state: GameState): Record<PlaceKind, Place[]> {
     const r = plotRect(plot);
     land.push({ x: r.x + r.w / 2, y: r.y + r.h / 2, count: 1, plot });
   }
+  // One landmark at a time, and only while nobody works on one: the next to go to.
+  const next = state.restoring ? null : nextLandmark(state);
+  const site = next && landmarkSite(state, next);
   land.sort((a, b) => Math.hypot(a.x - from.x, a.y - from.y) - Math.hypot(b.x - from.x, b.y - from.y));
   return {
     ready: gather(ready),
@@ -94,6 +100,7 @@ export function places(state: GameState): Record<PlaceKind, Place[]> {
     home: homes.map((h) => h.place),
     caravan: stop ? [{ ...centreOf(stop), count: 1 }] : [],
     merchant: cart ? [{ x: cart.x + WAGON_W / 2, y: cart.y + WAGON_H / 2, count: 1 }] : [],
+    landmark: site ? [{ x: site.x, y: site.z, count: 1, landmark: site.kind }] : [],
     land,
   };
 }

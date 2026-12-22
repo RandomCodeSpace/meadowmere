@@ -20,6 +20,7 @@ Flags:
 - `--compare <before.json> <after.json>`: compare two saved balance JSON files in one command and exit without running simulations.
 - `--apm <n>`: maximum actions per active minute for active styles; `casual_30m` plays 30-minute sittings at a slower pace and occasionally forgets checks, with no time passing between sittings (default `24`).
 - `--stall-minutes <n>`: active minutes without goal progress before recording a stall (default `10`).
+- `--no-landmarks`: the players leave the landmarks alone, to compare the pace with and without them.
 - `--styles <a,b>`: optional comma-separated subset of strategy IDs to run.
 - `--loopholes`: also run the generic loophole hunt (`tools/balance/loopholes.ts`) and include findings in the report.
 - `--loopholes-only`: run only the loophole hunt across saved states (fresh, early, mid, late) and exit.
@@ -75,5 +76,12 @@ there to start, and when each technology was found out (`runs[*].research`, kept
 brought in. Styles find out what the hall or a goal asks for first, then whatever costs half their purse
 at most; casual styles give every field a crop to keep, active styles half of them. Set `research: false`
 on a strategy to play without it (it then stays a hamlet).
+
+The **Landmarks** lines give, for each style, how long the next hall waited for what landmarks had cost (the longest
+of all seeds), how much of the time one was being worked on or could be, and when each was finished
+(`runs[*].landmarks`, kept by `tools/balance/landmarks.ts`). Styles start a step once the purse holds twice its price on
+top of what they save for the hall, or at once when the goal asks for it. Set `landmarks: false` on a strategy to play without;
+its players pass the landmark goals by, unpaid. Two villages alone move an era by some 3 minutes either way, so
+compare several before believing a difference.
 
 Compare `strategies[*].levelMedianWall`, `strategies[*].upgradeMedianWall`, `strategies[*].stallSummary`, `strategies[*].curves`, and `neverWorthBuilding` across the two files.

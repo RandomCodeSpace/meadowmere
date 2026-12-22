@@ -428,3 +428,22 @@ test('updating from the live legacy cache (models.bin and unhashed thumbs) insta
   expect(wrong, 'every building wears its right age look offline after updating from models.bin').toEqual([]);
   await context.setOffline(false);
 });
+
+test('a village with landmarks takes their pack along into an update without loading it again', async ({ page }) => {
+  await page.goto(`${site.url}?landmarks=3`);
+  await waitForGame(page);
+  await waitForController(page);
+  /** The stored copies of the game that hold the landmarks. */
+  const held = () => page.evaluate(async () => {
+    const holding: string[] = [];
+    for (const key of await caches.keys()) if ((await (await caches.open(key)).keys()).some((r) => r.url.includes('models-landmarks'))) holding.push(key);
+    return holding;
+  });
+  await expect.poll(held, { timeout: 30_000 }).toHaveLength(1);
+  await site.publishSecondVersion();
+  site.clearRequests();
+  await checkForUpdate(page);
+  await expect(page.locator('#update')).toBeVisible();
+  expect(await held()).toHaveLength(2);
+  expect(site.requests.filter((p) => p.includes('models-landmarks'))).toEqual([]);
+});

@@ -468,6 +468,17 @@ describe('balance trading, beauty, land, and stall helpers', () => {
     expect(findings).toEqual([]);
   });
 
+  it('restores landmarks with what the hall does not need, and leaves them alone when told to', () => {
+    const catalog = buildCatalog();
+    const spec = defaultStrategies(1, 1, 24)[0]!;
+    const played = runStrategy(spec, catalog, 101).landmarks;
+    expect(played.times.length).toBeGreaterThan(0);
+    expect(played.running).toBeGreaterThan(0);
+    const without = runStrategy({ ...spec, landmarks: false, session: { ...spec.session, horizonSeconds: 1200 } }, catalog, 101).landmarks;
+    expect(without.times).toEqual([]);
+    expect(without.running).toBe(0);
+  });
+
   it('parses --jobs, --quick, and --compare flags and compares two balance reports', () => {
     const defaults = { jobs: 4 };
     const def = parseArgs([], defaults);

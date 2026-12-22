@@ -67,6 +67,6 @@ export function flows(state: GameState): Record<Resource, Flow> {
 }
 
 /** True when the village can pay `cost` within so many minutes, at what comes in now. */
-export function payableWithin(state: GameState, cost: Cost, minutes: number, income = flows(state)): boolean {
-  return (['coins', 'wood', 'stone'] as const).every((what) => cost[what] - state[what] <= income[what].income * minutes);
+export function payableWithin(state: GameState, cost: Cost & { food?: number }, minutes: number, income = flows(state)): boolean {
+  return (['coins', 'food', 'wood', 'stone'] as const).every((what) => (cost[what] ?? 0) - state[what] <= income[what].income * minutes);
 }

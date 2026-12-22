@@ -9,6 +9,8 @@ export interface CliOptions extends BalanceConfig {
   jobs: number;
   quick: boolean;
   compare: [string, string] | null;
+  /** Whether the players restore landmarks. */
+  landmarks: boolean;
 }
 
 export function parseArgs(
@@ -28,6 +30,7 @@ export function parseArgs(
   let jobs = Math.max(1, defaults.jobs);
   let quick = false;
   let compare: [string, string] | null = null;
+  let landmarks = true;
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -65,6 +68,8 @@ export function parseArgs(
       loopholesOnly = true;
     } else if (arg === '--quick') {
       quick = true;
+    } else if (arg === '--no-landmarks') {
+      landmarks = false;
     } else if (arg === '--compare' && next && argv[i + 2]) {
       compare = [next, argv[i + 2]!];
       i += 2;
@@ -73,5 +78,5 @@ export function parseArgs(
   if (quick && !seedsExplicit) {
     seeds = [101, 202];
   }
-  return { seeds, activeHours, awayHours, apm, stallMinutes, styles, outPath, loopholes, loopholesOnly, jobs, quick, compare };
+  return { seeds, activeHours, awayHours, apm, stallMinutes, styles, outPath, loopholes, loopholesOnly, jobs, quick, compare, landmarks };
 }
