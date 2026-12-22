@@ -87,6 +87,7 @@ uniform vec3 uSunColor;
 uniform vec4 uSheen;     // dullness (rain), path strength, path centre across the screen, sparkle
 uniform vec2 uScreen;    // drawing-buffer size in pixels
 uniform sampler2D uNoise; // soft tiling noise (noise.ts)
+uniform vec2 uBlow;      // how far the wind has carried the crests
 uniform vec4 uTide;      // how far the swell has rolled in (xyz), and how many crests the wind raises on the sea (w)
 uniform vec3 uBeam;      // the lighthouse's beam: the way it points, how bright
 varying vec2 vTile;
@@ -116,6 +117,22 @@ float wavelets(vec2 p, float share, float salt) {
   float size = 0.7 + 0.5 * fract(h * 23.9);
   float body = smoothstep(0.34, 0.06, abs(at.x) / size) * smoothstep(0.13, 0.03, abs(at.y + at.x * at.x * 1.5) / size);
   return body * smoothstep(0.05, 0.95, sin(uPhase.x + h * 251.0));
+}
+
+// Crests the wind raises on the open sea: short curved backs of foam, bright in front and
+// trailing off behind, here and there in loose rows, running with the wind.
+float crests(vec2 p, float share, float salt) {
+  vec2 g = vec2(p.x - p.y, p.x + p.y) * vec2(0.3, 0.52);
+  g.x += 0.37 * mod(floor(g.y), 3.0);
+  float h = fract(sin(dot(floor(g) + salt, vec2(127.1, 311.7))) * 43758.5453);
+  if (h > share) return 0.0;
+  vec2 at = fract(g) - vec2(0.5 + 0.16 * (fract(h * 57.31) - 0.5), 0.5);
+  float size = 0.7 + 0.5 * fract(h * 23.9);
+  float back = (at.y + at.x * at.x * 1.3) / size;
+  // Broken foam: thick in its middle, ragged behind.
+  float ragged = texture2D(uNoise, p * vec2(0.41, 0.53)).r;
+  float body = smoothstep(0.31, 0.02, abs(at.x) / size) * smoothstep(-0.34, -0.03, back + (ragged - 0.5) * 0.3) * smoothstep(0.05, 0.0, back);
+  return body * body * (0.55 + 0.9 * ragged) * smoothstep(0.1, 0.8, sin(uPhase.x * 2.0 + h * 251.0));
 }
 
 // The current at one moment of its clock: soft patches of light drawn out along
@@ -168,7 +185,8 @@ void main() {
     color = mix(color, sea * (1.0 - 0.42 * uFlow.w), salt);
     depth = mix(depth, smoothstep(0.0, 3.0, off), salt);
   }
-  float glint = wavelets(p, mix(0.3, uTide.w, salt), 0.0);
+  float glint = wavelets(p, mix(0.3, uTide.w * 0.5, salt), 0.0);
+  if (salt * uTide.w > 0.0) glint = max(glint, salt * smoothstep(1.0, 4.0, off) * (crests(p - uBlow, uTide.w, 1.0) + 0.8 * crests(p * 1.45 - uBlow * 1.2 + 0.4, uTide.w * 0.8, 5.0)));
   // The surface's tilt, for what it mirrors: from the same patches.
   vec2 tilt = vec2(fineLight - 0.5, broadLight - 0.5) * 0.42;
 
@@ -305,6 +323,7 @@ export class Water {
   private seaData = new Uint8Array(FIELD_W * FIELD_H * 4);
   private sea: THREE.DataTexture;
   private tide = new THREE.Vector4();
+  private blow = new THREE.Vector2();
   private phase = new THREE.Vector4();
   /** How hard it is raining on the ponds (0 to 1), and the rings' own clock. */
   private rain = new THREE.Vector2();
@@ -343,6 +362,7 @@ export class Water {
       uField: { value: this.field },
       uSea: { value: this.sea },
       uTide: { value: this.tide },
+      uBlow: { value: this.blow },
       uBeam: { value: beam },
       uReef: { value: new THREE.Color(0x7fe3d4) },
       uShelf: { value: new THREE.Color(0x4fc0e2) },
@@ -549,7 +569,9 @@ export class Water {
     let all = true;
     for (let y = y0; y < y0 + CHUNK_SIZE && all; y++) for (let x = x0; x < x0 + CHUNK_SIZE; x++) if (!wet(x, y)) all = false;
     if (all) {
-      const [a, b, c, d] = [x0 - WATER_MARGIN, y0 - WATER_MARGIN, x0 - WATER_MARGIN + CHUNK_SIZE, y0 - WATER_MARGIN + CHUNK_SIZE];
+      // It reaches a hair over its neighbours' edges: their corners do not all lie on its own, and nothing may show between.
+      const lap = 0.02;
+      const [a, b, c, d] = [x0 - WATER_MARGIN - lap, y0 - WATER_MARGIN - lap, x0 - WATER_MARGIN + CHUNK_SIZE + lap, y0 - WATER_MARGIN + CHUNK_SIZE + lap];
       if (!verts) this.chunkVerts[ci] = verts = new Float32Array(CHUNK_SIZE * CHUNK_SIZE * 12);
       verts.set([a, WATER_Y, b, c, WATER_Y, b, c, WATER_Y, d, a, WATER_Y, d]);
       this.chunkQuads[ci] = 1;
@@ -632,12 +654,15 @@ export class Water {
   /**
    * Moves the waves and the current on, and lights the water for the hour and
    * the weather. The phases wrap, so they stay exact however long the game
-   * runs. `rain` and `wind` from 0 to 1.
+   * runs. `rain` and `wind` from 0 to 1; `windX` and `windZ` the wind along the map in tiles per second.
    */
-  update(time: number, rain: number, wind: number, light: WaterLight): void {
+  update(time: number, dt: number, rain: number, wind: number, windX: number, windZ: number, light: WaterLight): void {
     this.phase.set((time * 0.55) % TAU, (time * 0.4) % TAU, (time * 0.27) % TAU, (time * 1.1) % TAU);
     // The noise repeats every whole number, so the swell can roll in for ever without a jump.
-    this.tide.set((time * 0.011) % 1, (time * 0.0023) % 1, (time * 0.017 + 0.4) % 1, 0.4 * Math.max(0, wind - 0.3));
+    this.tide.set((time * 0.011) % 1, (time * 0.0023) % 1, (time * 0.017 + 0.4) % 1, Math.min(0.32, 0.65 * Math.max(0, wind - 0.38)));
+    // Slowly: a crest runs about its own length while it lasts. Wrapped far beyond what one stands for.
+    this.blow.x = (this.blow.x + windX * dt * 0.35) % 4096;
+    this.blow.y = (this.blow.y + windZ * dt * 0.35) % 4096;
     this.rain.set(rain * 0.9, time % 1000);
     // The current's clock runs over four seconds; the second copy half a beat behind.
     const beat = (time % 4) / 4;

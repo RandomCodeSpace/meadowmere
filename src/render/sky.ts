@@ -138,6 +138,7 @@ uniform vec4 uCloud;      // drift x, drift z, where cover starts, how dark its 
 uniform vec4 uMist;       // density, drift x, drift z, unused
 uniform vec3 uMistColor;
 uniform vec4 uFog;        // the sea's fog: thickness, how far west it has come (x), drift x, drift z
+uniform vec4 uGale;       // how far a strong wind is up (0 to 1), its gusts' way on, and the way it blows (x, z)
 uniform float uWet;
 uniform vec3 uSheen;
 uniform vec3 uWindowGlow;
@@ -281,6 +282,12 @@ const ATMO_FRAGMENT = /* glsl */ `
     float cover = texture2D(uAtmoNoise, c * 0.021).r * 0.7 + texture2D(uAtmoNoise, c * 0.053 + 0.37).r * 0.3;
     gl_FragColor.rgb *= 1.0 - uCloud.w * smoothstep(uCloud.z, uCloud.z + 0.14, cover);
   }
+  // A strong wind runs over the grass in waves: light where it lays the blades down.
+  if (uGale.x > 0.0) {
+    vec2 g = vec2(dot(vAtmo.xz, uGale.zw), dot(vAtmo.xz, vec2(-uGale.w, uGale.z)));
+    float wave = texture2D(uAtmoNoise, vec2(g.x * 0.045 - uGale.y, g.y * 0.014)).r * 0.6 + texture2D(uAtmoNoise, vec2(g.x * 0.09 - uGale.y * 2.0, g.y * 0.031)).r * 0.4;
+    gl_FragColor.rgb *= 1.0 + uGale.x * smoothstep(0.6, 0.95, vAtmo.w) * (1.0 - smoothstep(0.0, 0.4, vAtmo.y)) * (smoothstep(0.42, 0.66, wave) - 0.4) * 0.26;
+  }
   // Rain: everything facing up keeps a faint sheen, and the few puddles mirror the sky.
   if (uWet > 0.0) {
     float up = clamp(vAtmo.w, 0.0, 1.0);
@@ -332,10 +339,12 @@ const SWAY_VERTEX = /* glsl */ `
   #endif
   float swayStep = swayAt.x * 0.9 + swayAt.z * 0.6;
   float gust = smoothstep(0.15, 1.0, sin(dot(swayAt.xz, uWind.xy) * 0.17 - uWind.w));
-  float lean = uWind.z * (0.3 + 0.7 * gust);
-  float flutter = sin(uSwayTime.x + swayStep) * (0.3 + 0.7 * uWind.z) * (0.5 + 0.5 * gust);
-  float side = sin(uSwayTime.y + swayStep * 1.4) * (0.25 + 0.5 * uWind.z);
-  vec2 push = uWind.xy * (lean * 0.6 + flutter * 0.28) + vec2(-uWind.y, uWind.x) * side * 0.12;
+  // A breeze only stirs things; from a strong wind on they bend together.
+  float force = uWind.z * mix(0.36, 1.0, smoothstep(0.5, 0.8, uWind.z));
+  float lean = force * (0.35 + 0.65 * gust);
+  float flutter = sin(uSwayTime.x + swayStep) * (0.11 + 0.6 * force) * (0.5 + 0.5 * gust);
+  float side = sin(uSwayTime.y + swayStep * 1.4) * (0.09 + 0.45 * force);
+  vec2 push = uWind.xy * (lean * 0.68 + flutter * 0.2) + vec2(-uWind.y, uWind.x) * side * 0.12;
   float swayReach = max(0.0, transformed.y - uSwayShape.x) * uSwayShape.y;
   // The push is along the map; the model may be turned and scaled.
   vec3 swayLocal = transpose(swayTurn) * vec3(push.x, 0.0, push.y) / dot(swayTurn[0], swayTurn[0]);
@@ -360,6 +369,7 @@ export class Atmosphere {
     uMist: { value: new THREE.Vector4() },
     uMistColor: { value: new THREE.Color() },
     uFog: { value: new THREE.Vector4() },
+    uGale: { value: new THREE.Vector4() },
     uWet: { value: 0 },
     uSheen: { value: new THREE.Color() },
     uWindowGlow: { value: new THREE.Color() },
@@ -410,6 +420,7 @@ export class Atmosphere {
   private skyColor = new THREE.Color();
   private groundColor = new THREE.Color();
   private gustPhase = 0;
+  private galePhase = 0;
   private flutter = new THREE.Vector2();
   private cloudDrift = new THREE.Vector2();
   private mistDrift = new THREE.Vector2();
@@ -600,6 +611,9 @@ export class Atmosphere {
     this.gustPhase = (this.gustPhase + dt * (0.6 + strength * 1.8)) % TAU;
     this.flutter.x = (this.flutter.x + dt * (1.1 + strength * 1.6)) % TAU;
     this.flutter.y = (this.flutter.y + dt * (0.8 + strength * 1.2)) % TAU;
+    const gale = smooth((strength - 0.5) / 0.25);
+    this.galePhase = (this.galePhase + dt * strength * 0.3) % 1;
+    this.uniforms.uGale.value.set(gale, this.galePhase, wx, wz);
     this.wind.set(wx, wz, strength, this.gustPhase);
     this.swayTime.copy(this.flutter);
 

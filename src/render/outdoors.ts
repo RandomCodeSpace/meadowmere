@@ -123,6 +123,126 @@ export class Rain {
   }
 }
 
+// ---- Curls of wind ----------------------------------------------------------------
+
+const CURLS = 5;
+const CURL_STEPS = 44;
+
+const CURL_VERTEX = /* glsl */ `
+attribute vec2 along;    // how far along the curl (0 to 1), and which side of it
+attribute vec4 curl;     // where it starts (x, height, z), and its age (0 to 1; below 0: none)
+attribute vec2 shape;    // its size, and a number of its own
+uniform vec3 uAlong;     // the way the wind blows across the screen, and the way the curl turns up from it
+uniform vec3 uTurn;
+varying float vFade;
+// A long easy wave that ends in one turn of a curl, drawn flat on the picture so it reads whichever way the wind blows.
+vec3 path(float t) {
+  float run = min(t, 0.72) / 0.72;
+  float turn = max(t - 0.72, 0.0) / 0.28;
+  vec2 p = vec2(run * 5.0, sin(run * 6.0 + shape.y * 6.28) * 0.22 * run);
+  float a = turn * 4.6;
+  float r = 0.62 * (1.0 - 0.55 * turn);
+  if (turn > 0.0) p += vec2(sin(a) * r, 0.62 - cos(a) * r);
+  return curl.xyz + shape.x * (uAlong * p.x + uTurn * p.y);
+}
+void main() {
+  if (curl.w < 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  vec3 p = path(along.x);
+  vec3 ahead = path(along.x + 0.01) - p;
+  vec3 across = normalize(cross(ahead, cross(uAlong, uTurn)));
+  // It is drawn from its tail to its head, then goes the same way.
+  float head = curl.w * 1.7;
+  float show = smoothstep(head, head - 0.18, along.x) * smoothstep(head - 0.95, head - 0.55, along.x);
+  vFade = show * smoothstep(0.0, 0.1, along.x);
+  p += across * along.y * 0.05 * shape.x * (0.35 + 0.65 * sin(min(1.0, along.x * 1.15) * 3.1416));
+  gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
+}`;
+
+const CURL_FRAGMENT = /* glsl */ `
+uniform vec3 uColor;
+uniform float uStrength;
+varying float vFade;
+void main() {
+  gl_FragColor = vec4(uColor, vFade * uStrength);
+  #include <colorspace_fragment>
+}`;
+
+/** A few soft curls drawn on the air in a strong wind. One draw, none otherwise. */
+export class WindCurls {
+  private mesh: THREE.InstancedMesh;
+  private at = new THREE.InstancedBufferAttribute(new Float32Array(CURLS * 4).fill(-1), 4).setUsage(THREE.DynamicDrawUsage);
+  private shape = new THREE.InstancedBufferAttribute(new Float32Array(CURLS * 2), 2).setUsage(THREE.DynamicDrawUsage);
+  private wait = new Float32Array(CURLS);
+  private uniforms = { uAlong: { value: new THREE.Vector3(1, 0, 0) }, uTurn: { value: new THREE.Vector3(0, 1, 0) }, uColor: { value: new THREE.Color(1, 1, 1) }, uStrength: { value: 0 } };
+
+  constructor(scene: THREE.Scene, private right: THREE.Vector3, private up: THREE.Vector3) {
+    const along: number[] = [];
+    const index: number[] = [];
+    for (let k = 0; k <= CURL_STEPS; k++) {
+      along.push(k / CURL_STEPS, -1, k / CURL_STEPS, 1);
+      if (k < CURL_STEPS) index.push(k * 2, k * 2 + 1, k * 2 + 3, k * 2, k * 2 + 3, k * 2 + 2);
+    }
+    const geometry = new THREE.InstancedBufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array((CURL_STEPS + 1) * 6), 3));
+    geometry.setAttribute('along', new THREE.Float32BufferAttribute(along, 2));
+    geometry.setAttribute('curl', this.at);
+    geometry.setAttribute('shape', this.shape);
+    geometry.setIndex(index);
+    this.mesh = new THREE.InstancedMesh(geometry, new THREE.ShaderMaterial({
+      vertexShader: CURL_VERTEX, fragmentShader: CURL_FRAGMENT, uniforms: this.uniforms, transparent: true, depthWrite: false, depthTest: false, side: THREE.DoubleSide,
+    }), CURLS);
+    this.mesh.frustumCulled = false;
+    this.mesh.matrixAutoUpdate = false;
+    this.mesh.renderOrder = 16;
+    this.mesh.visible = false;
+    for (let i = 0; i < CURLS; i++) this.wait[i] = i * 0.55;
+    scene.add(this.mesh);
+  }
+
+  /** `strength` 0 (none) to 1, the way the wind blows (radians), the view's middle and zoom, and the light. */
+  update(strength: number, dt: number, angle: number, x: number, z: number, span: number, light: THREE.Color): void {
+    const on = strength > 0.05;
+    this.mesh.visible = on;
+    if (!on) return;
+    const at = this.at.array as Float32Array;
+    const shape = this.shape.array as Float32Array;
+    const size = Math.max(0.8, span / 17);
+    for (let i = 0; i < CURLS; i++) {
+      const o = i * 4;
+      if (at[o + 3]! >= 0) {
+        at[o + 3]! += dt / 2.6;
+        if (at[o + 3]! < 1) continue;
+        at[o + 3] = -1;
+        this.wait[i] = 0.4 + Math.random() * 2.2;
+      }
+      this.wait[i]! -= dt * strength;
+      if (this.wait[i]! > 0) continue;
+      // Somewhere in view, a little upwind, above the roofs.
+      const reach = span * 0.85;
+      at[o] = x + (Math.random() - 0.5) * 2 * reach - Math.cos(angle) * size * 3;
+      at[o + 1] = 2 + Math.random() * 1.5;
+      at[o + 2] = z + (Math.random() - 0.5) * 2 * reach - Math.sin(angle) * size * 3;
+      at[o + 3] = 0;
+      shape[i * 2] = size * (0.8 + Math.random() * 0.5);
+      shape[i * 2 + 1] = Math.random();
+    }
+    this.at.needsUpdate = true;
+    this.shape.needsUpdate = true;
+    // The wind as the screen shows it, never quite straight up or down, where a curl would look like a scratch.
+    const wx = Math.cos(angle);
+    const wz = Math.sin(angle);
+    let a = wx * this.right.x + wz * this.right.z;
+    const b = (wx * this.up.x + wz * this.up.z) * 0.6;
+    a = (a < 0 ? -1 : 1) * Math.max(0.35, Math.abs(a));
+    const n = Math.hypot(a, b);
+    const side = a < 0 ? -1 : 1;
+    this.uniforms.uAlong.value.copy(this.right).multiplyScalar(a / n).addScaledVector(this.up, b / n);
+    this.uniforms.uTurn.value.copy(this.right).multiplyScalar((-b / n) * side).addScaledVector(this.up, (a / n) * side);
+    this.uniforms.uColor.value.copy(light);
+    this.uniforms.uStrength.value = strength * 0.7;
+  }
+}
+
 // ---- Fog banks -------------------------------------------------------------------
 
 const MAX_BANKS = 20;

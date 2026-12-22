@@ -28,7 +28,7 @@ import { boatingWeather, lanternNight, swimmingWeather } from '../sim/water';
 import { Critters, POND_Y, petYards, pondDecor, type Spot } from './life';
 import { GROUND_COLOR, GroundCover, cornerIndex, grassColors } from './ground';
 import { Detail, ModelPool, SHADOW_LAYER } from './instances';
-import { Birds, Fireflies, FogBanks, LampGlows, MAX_FIREFLIES, Rain } from './outdoors';
+import { Birds, Fireflies, FogBanks, LampGlows, MAX_FIREFLIES, Rain, WindCurls } from './outdoors';
 import { Atmosphere, skyBackdrop, type SwayShape } from './sky';
 import { emptySky, skyAt, type Sky } from '../sim/weather';
 import { seaFog } from '../sim/vista';
@@ -68,11 +68,11 @@ export const MAX_SPAN = Math.round(Math.max(MAP_W, MAP_H) * 0.8);
  * The wind in the trees, as the largest lean per unit of height across x and z
  * (see sky.ts): `TREE_SWAY.lean`, a little more for a tree scaled down.
  */
-const SWAY_LEAN: [number, number] = [0.1, 0.1];
+const SWAY_LEAN: [number, number] = [0.27, 0.27];
 /** How trees and bushes, crops, and grass and flowers sway in the wind (see `SwayShape`). */
-const TREE_SWAY: SwayShape = { from: 0.3, lean: 0.09 };
-const CROP_SWAY: SwayShape = { from: 0, lean: 0.1 };
-const GRASS_SWAY: SwayShape = { from: 0, lean: 0.3 };
+const TREE_SWAY: SwayShape = { from: 0.3, lean: 0.26 };
+const CROP_SWAY: SwayShape = { from: 0, lean: 0.24 };
+const GRASS_SWAY: SwayShape = { from: 0, lean: 0.7 };
 /** How a model is stretched while it bounces into place, at its most (across, up). */
 const POP_SQUASH: [number, number][] = [[0.72, 0.3], [0.85, 0.65]];
 /** Samples across a model when finding what the camera sees: about one per screen pixel fully zoomed in. */
@@ -919,6 +919,7 @@ export class GameRenderer {
   private landMaterial = landMaterial(this.wild);
   private lighthouse: LighthouseLight;
   private fogBanks: FogBanks;
+  private curls: WindCurls;
   /** The scenery past the map's edge (see border.ts). */
   private border: Border;
   private terrain: THREE.Mesh;
@@ -1153,6 +1154,7 @@ export class GameRenderer {
     this.hearts = new Hearts(this.scene, this.camera.quaternion);
     this.ripples = new Ripples(this.scene);
     this.rain = new Rain(this.scene, RIGHT);
+    this.curls = new WindCurls(this.scene, RIGHT, UP);
     this.fogBanks = new FogBanks(this.scene, RIGHT, UP, this.atmosphere.uniforms);
     this.lampGlows = new LampGlows(this.scene, RIGHT, UP);
     this.waterLights = new WaterLights(this.scene, RIGHT, UP, models, this.material);
@@ -3384,13 +3386,14 @@ export class GameRenderer {
     this.particles.setWind(windX, windZ);
     const fx = this.effects;
     const rain = fx ? sky.rain : 0;
-    this.water.update(time, rain, sky.wind, atmo.waterLight);
+    this.water.update(time, dt, rain, sky.wind, windX, windZ, atmo.waterLight);
     // Boats out on a fair day, swimmers on a warm one, lanterns on a lantern night.
     this.visibleWaterLife = this.boaters.update(time, dt, boatingWeather(state), swimmingWeather(state))
       + this.waterLights.update(time, dt, atmo.lights * (0.3 + 0.7 * atmo.night), lanternNight(state));
     this.wheelAngle = (this.wheelAngle + dt * 1.2) % (Math.PI * 2000);
     this.rain.update(rain, fx ? sky.snow : 0, windX, windZ, this.view.x, this.view.z, this.view.span, time, atmo.unlit);
     this.lighthouse.update(time, atmo.lights * (0.2 + 0.8 * atmo.night), atmo.uniforms.uFog.value.x);
+    this.curls.update(fx ? atmo.uniforms.uGale.value.x * (1 - sky.rain * 0.5) : 0, dt, sky.windAngle, this.view.x, this.view.z, this.view.span, atmo.unlit);
     this.layoutGlows(state);
     this.lampGlows.update(atmo.lights * (0.3 + 0.7 * atmo.night), time);
 
@@ -3425,7 +3428,10 @@ export class GameRenderer {
     // falling all through autumn, blossom in spring, bare branches in winter.
     const p = this.particles;
     const season = 1 + atmo.autumn * 3 + atmo.spring * 0.4 - atmo.winter * 0.85;
-    this.leafDue += dt * (0.5 + sky.wind * sky.wind * 14) * season * Math.min(1, this.trees.length / 20);
+    // In a strong wind more of them, and from far out a little larger than life, so that they are seen to fly.
+    const gale = atmo.uniforms.uGale.value.x;
+    const leaf = 1 + gale * Math.max(0, this.view.span / 16 - 0.6);
+    this.leafDue += dt * (0.5 + sky.wind * sky.wind * 14 + gale * 26) * season * Math.min(1, this.trees.length / 20);
     while (this.leafDue >= 1) {
       this.leafDue -= 1;
       if (p.count >= AMBIENT_CAP || this.trees.length === 0) continue;
@@ -3433,11 +3439,11 @@ export class GameRenderer {
       if (!this.inView(tree.x, tree.y, 1)) continue;
       const gust = 0.5 + atmo.gustAt(tree.x, tree.y);
       const pick = Math.random();
-      const colors = pick < atmo.autumn ? this.autumnLeafColors : pick < atmo.autumn + atmo.spring * 0.7 ? this.springPetalColors : this.windLeafColors;
+      const colors = pick < Math.max(atmo.autumn, gale * 0.6) ? this.autumnLeafColors : pick < atmo.autumn + atmo.spring * 0.7 ? this.springPetalColors : this.windLeafColors;
       const color = colors[Math.floor(Math.random() * colors.length)]!;
       p.spawn(
         tree.x + 0.5 + (Math.random() - 0.5) * 0.8, 1.2 + Math.random() * 1.2, tree.y + 0.5 + (Math.random() - 0.5) * 0.8,
-        windX * gust, 0.2, windZ * gust, 3.5 + Math.random() * 2.5, 0.09 + Math.random() * 0.05, 0.05, 1.2, color, gust, 0.6 + Math.random() * 1.2,
+        windX * gust, 0.2, windZ * gust, 3.5 + Math.random() * 2.5, (0.09 + Math.random() * 0.05) * leaf, 0.05, 1.2, color, gust, 0.6 + Math.random() * 1.2,
       );
     }
     // Raindrops splashing on the ground (on the ponds the water shows rings).
