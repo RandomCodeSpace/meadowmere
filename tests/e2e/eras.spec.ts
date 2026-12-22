@@ -11,6 +11,7 @@ import { BASE_STORAGE, BUILDINGS, ERAS, MAX_LEVEL, improveSeconds, type Building
 import { LAST_ERA, essentials, leftBehind } from '../../src/sim/eras';
 import { lookModel } from '../../src/sim/looks';
 import { QUESTS } from '../../src/sim/quests';
+import { keyTechs } from '../../src/sim/research';
 import { serialize } from '../../src/sim/save';
 import { recompute } from '../../src/sim/sim';
 import {
@@ -124,13 +125,13 @@ function hall(page: Page): Promise<{ id: number; kind: BuildingKind; x: number; 
 
 /**
  * Gives the village what raising its hall to `era` asks for: villagers in its
- * homes, the coins and the stone, and keeps it fed and happy while the test
+ * homes, the key technologies, the coins and the stone, and keeps it fed and happy while the test
  * runs (the hour and the weather would otherwise move happiness about).
  */
 async function ready(page: Page, era: number): Promise<void> {
   const def = ERAS[era]!;
   const before = BUILDINGS[ERAS[era - 1]!.hall];
-  await page.evaluate(({ people, coins, wood, stone }) => {
+  await page.evaluate(({ people, techs, coins, wood, stone }) => {
     const w = window as GameWindow & { eraHold?: number };
     const s = w.meadowmere!.state;
     let left = people;
@@ -139,6 +140,8 @@ async function ready(page: Page, era: number): Promise<void> {
       home.residents = Math.min(9, Math.max(0, left));
       left -= home.residents;
     }
+    for (const tech of techs) s.known.add(tech);
+    s.techRev++;
     s.rev++;
     s.coins = coins;
     s.wood = wood;
@@ -151,7 +154,7 @@ async function ready(page: Page, era: number): Promise<void> {
         g.happiness = 100;
       }, 50);
     }
-  }, { people: def.needs.population, coins: BUILDINGS[def.hall].cost - before.cost + 50, wood: BUILDINGS[def.hall].wood ?? 0, stone: BUILDINGS[def.hall].stone ?? 0 });
+  }, { people: def.needs.population, techs: keyTechs(era - 1), coins: BUILDINGS[def.hall].cost - before.cost + 50, wood: BUILDINGS[def.hall].wood ?? 0, stone: BUILDINGS[def.hall].stone ?? 0 });
   await expect.poll(() => page.evaluate(() => (window as GameWindow).meadowmere!.state.population)).toBeGreaterThanOrEqual(def.needs.population);
 }
 
