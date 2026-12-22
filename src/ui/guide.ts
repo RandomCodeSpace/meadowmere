@@ -913,6 +913,8 @@ export class Guide {
   private progress: StageRect | null = null;
   private menus: StageRect[] = [];
   private chromeKey = '';
+  private chromeBaseKey = '';
+  private lastSafeCheck = 0;
   private targetPosKey = '';
   private targetPos = { x: 0, y: 0, ok: false };
   private groundHitKey = '';
@@ -1193,11 +1195,17 @@ export class Guide {
     const palHidden = !this.paletteEl || this.paletteEl.hidden;
     // The goal's length too: a longer goal is a wider banner.
     const goal = qHidden || !this.questEl ? 0 : this.questEl.textContent?.length ?? 0;
+    const baseKey = `${stage.width}|${stage.height}|${qHidden ? 1 : 0}|${pHidden ? 1 : 0}|${palHidden ? 1 : 0}|${goal}`;
+    const now = performance.now();
+    // Skip redundant layout reads between steady ticks while still catching late safe-area shifts promptly.
+    if (baseKey === this.chromeBaseKey && now - this.lastSafeCheck < 350) return false;
+    this.chromeBaseKey = baseKey;
+    this.lastSafeCheck = now;
     // Where the toolbar and the goal stand, which the safe areas move (and may arrive late).
     const tools = this.toolbarEl ? this.toolbarEl.getBoundingClientRect() : null;
     const top = this.progressEl ? this.progressEl.getBoundingClientRect() : null;
     const placed = `${Math.round(tools?.left ?? 0)},${Math.round(tools?.top ?? 0)},${Math.round(top?.left ?? 0)},${Math.round(top?.top ?? 0)}`;
-    const nextKey = `${stage.width}|${stage.height}|${qHidden ? 1 : 0}|${pHidden ? 1 : 0}|${palHidden ? 1 : 0}|${goal}|${placed}`;
+    const nextKey = `${baseKey}|${placed}`;
     if (nextKey === this.chromeKey) return false;
     this.chromeKey = nextKey;
     const q = !qHidden && this.questEl ? stage.rect(this.questEl.getBoundingClientRect()) : null;

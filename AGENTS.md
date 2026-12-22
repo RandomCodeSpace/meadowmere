@@ -194,7 +194,9 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   village; `effects.ts` the pond surface and particles; `ground.ts` grass colours, tufts and
   flowers; `animals.ts` the animals in their pens; `life.ts` the ducks, lily pads and reeds on the
   ponds and the pets at homes; `wild.ts` the quieter look of land not yet bought; `instances.ts`
-  and `models.ts` the models;
+  and `models.ts` the models; `scene.matrixWorldAutoUpdate` is `false` so static meshes cost no
+  matrix traversal (move dynamic objects via `InstancedMesh` `instanceMatrix` at identity, or call
+  `updateMatrixWorld()` / `updateMatrixWorld(true)` after any `Object3D` transform change; `tests/render-matrix.test.ts` guards this);
   `boundaries.ts` which piece (straight, turned, corner) each fence and wall tile shows;
   `sky.ts` the sun and moon, the colour of the hour, cloud shadows, wet ground, mist, lit windows and
   the wind in everything that sways, all as uniforms in the valley's materials (no extra passes);

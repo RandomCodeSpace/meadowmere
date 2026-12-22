@@ -112,6 +112,12 @@ export class FishShadows {
   private mesh: THREE.InstancedMesh;
   private fish: Fish[] = [];
   private fins = new THREE.InstancedBufferAttribute(new Float32Array(MAX_FISH * 4), 4).setUsage(THREE.DynamicDrawUsage);
+  private cachedState: GameState | null = null;
+  private cachedTime = -1;
+  private cachedWaterRev = -1;
+  private cachedCaught = -1;
+  private cachedTaken = -1;
+  private cachedCount = 0;
   visible = 0;
 
   constructor(scene: THREE.Scene, geometry: THREE.BufferGeometry) {
@@ -152,14 +158,34 @@ export class FishShadows {
   }
 
   /** Places every fish showing at game time `state.time`, swimming by the render clock `time`. */
-  update(state: GameState, time: number, on: boolean): number {
+  update(state: GameState, time: number, on: boolean, shows?: (x: number, z: number, room: number) => boolean): number {
     // With the village's clock running fast fish come and go many times a second: then they rise and sink in real time
     // still, and beyond that stay down.
     const speed = Math.max(1, state.speed);
-    const n = on && FISH_STAY / speed > SHORTEST_STAY ? Math.min(MAX_FISH, activeFish(state, this.fish)) : 0;
+    let total = 0;
+    if (on && FISH_STAY / speed > SHORTEST_STAY) {
+      const taken = state.waterside.taken.size;
+      if (
+        state !== this.cachedState
+        || state.time !== this.cachedTime
+        || state.waterRev !== this.cachedWaterRev
+        || state.waterside.caught !== this.cachedCaught
+        || taken !== this.cachedTaken
+      ) {
+        this.cachedState = state;
+        this.cachedTime = state.time;
+        this.cachedWaterRev = state.waterRev;
+        this.cachedCaught = state.waterside.caught;
+        this.cachedTaken = taken;
+        this.cachedCount = Math.min(MAX_FISH, activeFish(state, this.fish));
+      }
+      total = this.cachedCount;
+    }
     const out = this.mesh.instanceMatrix.array as Float32Array;
-    for (let i = 0; i < n; i++) {
+    let n = 0;
+    for (let i = 0; i < total; i++) {
       const f = this.fish[i]!;
+      if (shows && !shows(f.x + 0.5, f.y + 0.5, 1)) continue;
       const def = FISH[f.kind];
       // Circling slowly round the middle of its tile, rare fish faster.
       const turn = (def.rare ? 0.9 : 0.55) * (hash2(f.place, f.showing, 3) < 0.5 ? 1 : -1);
@@ -174,11 +200,11 @@ export class FishShadows {
       const fade = smooth(f.age / (1.6 * speed)) * smooth(f.left / (1.6 * speed));
       const size = (0.25 + 0.75 * fade) * smooth(Math.min(f.age, f.left) / (0.3 * speed));
       const beat = Math.sin(time * 7 + f.place);
-      this.fins.setXYZW(i, beat, look.tail, look.head, look.bands);
+      this.fins.setXYZW(n, beat, look.tail, look.head, look.bands);
       const yaw = heading + beat * 0.12;
       const cy = Math.cos(yaw) * size;
       const sy = Math.sin(yaw) * size;
-      const o = i * 16;
+      const o = n * 16;
       out[o] = cy * look.width; out[o + 1] = 0; out[o + 2] = -sy * look.width; out[o + 3] = 0;
       out[o + 4] = 0; out[o + 5] = size * 0.64; out[o + 6] = 0; out[o + 7] = 0;
       out[o + 8] = sy * look.length; out[o + 9] = 0; out[o + 10] = cy * look.length; out[o + 11] = 0;
@@ -186,7 +212,8 @@ export class FishShadows {
       const color = look.color;
       // A rare fish flickers as it turns in the light.
       const glint = def.rare ? 1.15 + 0.35 * Math.sin(time * 5 + f.place) : 1;
-      this.mesh.instanceColor!.setXYZ(i, color.r * glint, color.g * glint, color.b * glint);
+      this.mesh.instanceColor!.setXYZ(n, color.r * glint, color.g * glint, color.b * glint);
+      n++;
     }
     this.mesh.count = n;
     this.mesh.visible = n > 0;
@@ -369,6 +396,7 @@ export class WaterLights {
   };
   private lanternsOut = 0;
   private first = true;
+  private stillUploaded = false;
   visible = 0;
 
   constructor(scene: THREE.Scene, right: THREE.Vector3, up: THREE.Vector3, models: ModelLibrary, surface: THREE.Material) {
@@ -423,6 +451,7 @@ export class WaterLights {
     for (const s of ships) for (const along of [-1, -0.5, 0, 0.5, 1]) mirror(s.x + along * 0.8 + 0.3, 0.4, s.z - along * 0.5 + 0.3, 0.62);
     this.still = still.slice(0, (MAX_LIGHTS - LANTERNS_PER_PATCH * MAX_PATCHES) * 4);
     this.lanterns = lanterns.slice(0, MAX_PATCHES);
+    this.stillUploaded = false;
   }
 
   /** Snaps floating lanterns to the current weather on the next update without easing. */
@@ -452,38 +481,50 @@ export class WaterLights {
     }
     const d = this.data;
     let k = 0;
-    if (reflections > 0) {
-      for (let i = 0; i < this.still.length; i++) d[i] = this.still[i]!;
-      k = reflections;
-    }
     const size = smooth(this.lanternsOut);
-    for (let p = 0; p < this.lanterns.length && lanterns > 0; p++) {
-      const f = this.lanterns[p]!;
-      const y = f.yard;
-      for (let j = 0; j < LANTERNS_PER_PATCH && k + 1 < MAX_LIGHTS; j++) {
-        // Each drifts slowly about its patch on its own lazy loop.
-        const a = hash2(f.id, j, 11) * 6.283;
-        const sx = 0.05 + hash2(f.id, j, 13) * 0.06;
-        const sz = 0.04 + hash2(f.id, j, 17) * 0.06;
-        const u = 0.5 + 0.5 * Math.sin(time * sx + a);
-        const v = 0.5 + 0.5 * Math.sin(time * sz + a * 1.7);
-        const x = y.x0 + (y.x1 - y.x0) * u;
-        const z = y.z0 + (y.z1 - y.z0) * v;
-        const h = 0.07 + Math.sin(time * 1.3 + a) * 0.015;
-        const m = this.rafts.instanceMatrix.array;
-        const i = this.rafts.count++ * 16;
-        m[i] = m[i + 5] = m[i + 10] = size;
-        m[i + 12] = x; m[i + 13] = WATER_Y; m[i + 14] = z;
-        const o = k * 4;
-        d[o] = x; d[o + 1] = h + 0.05; d[o + 2] = z; d[o + 3] = 0.6 * size;
-        d[o + 4] = x + h; d[o + 5] = WATER_Y + 0.02; d[o + 6] = z + h; d[o + 7] = -0.5 * size;
-        k += 2;
+    if (lanterns === 0) {
+      k = reflections;
+      if (!this.stillUploaded) {
+        for (let i = 0; i < this.still.length; i++) d[i] = this.still[i]!;
+        this.spots.clearUpdateRanges();
+        this.spots.addUpdateRange(0, k * 4);
+        this.spots.needsUpdate = true;
+        this.stillUploaded = true;
       }
+    } else {
+      this.stillUploaded = false;
+      if (reflections > 0) {
+        for (let i = 0; i < this.still.length; i++) d[i] = this.still[i]!;
+        k = reflections;
+      }
+      for (let p = 0; p < this.lanterns.length; p++) {
+        const f = this.lanterns[p]!;
+        const y = f.yard;
+        for (let j = 0; j < LANTERNS_PER_PATCH && k + 1 < MAX_LIGHTS; j++) {
+          // Each drifts slowly about its patch on its own lazy loop.
+          const a = hash2(f.id, j, 11) * 6.283;
+          const sx = 0.05 + hash2(f.id, j, 13) * 0.06;
+          const sz = 0.04 + hash2(f.id, j, 17) * 0.06;
+          const u = 0.5 + 0.5 * Math.sin(time * sx + a);
+          const v = 0.5 + 0.5 * Math.sin(time * sz + a * 1.7);
+          const x = y.x0 + (y.x1 - y.x0) * u;
+          const z = y.z0 + (y.z1 - y.z0) * v;
+          const h = 0.07 + Math.sin(time * 1.3 + a) * 0.015;
+          const m = this.rafts.instanceMatrix.array;
+          const i = this.rafts.count++ * 16;
+          m[i] = m[i + 5] = m[i + 10] = size;
+          m[i + 12] = x; m[i + 13] = WATER_Y; m[i + 14] = z;
+          const o = k * 4;
+          d[o] = x; d[o + 1] = h + 0.05; d[o + 2] = z; d[o + 3] = 0.6 * size;
+          d[o + 4] = x + h; d[o + 5] = WATER_Y + 0.02; d[o + 6] = z + h; d[o + 7] = -0.5 * size;
+          k += 2;
+        }
+      }
+      if (this.rafts.count) uploadFirst(this.rafts.instanceMatrix, this.rafts.count, 16);
+      this.spots.clearUpdateRanges();
+      this.spots.addUpdateRange(0, k * 4);
+      this.spots.needsUpdate = true;
     }
-    if (this.rafts.count) uploadFirst(this.rafts.instanceMatrix, this.rafts.count, 16);
-    this.spots.clearUpdateRanges();
-    this.spots.addUpdateRange(0, k * 4);
-    this.spots.needsUpdate = true;
     this.uniforms.uTime.value = time % 1000;
     this.uniforms.uStrength.value.set(Math.max(size, lights) * 0.85, Math.max(lights * (0.7 + 0.3 * far), size * 0.65));
     this.mesh.count = k;
