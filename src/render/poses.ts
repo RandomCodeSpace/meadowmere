@@ -160,7 +160,10 @@ export function posedBody(source: THREE.BufferGeometry): THREE.BufferGeometry {
   const position = source.getAttribute('position');
   if (!position) return source;
   const flat = source.index ? source.toNonIndexed() : source;
-  const p = Array.from(flat.getAttribute('position').array), n = Array.from(flat.getAttribute('normal').array), c = Array.from(flat.getAttribute('color').array);
+  const p = Array.from(flat.getAttribute('position').array), c = Array.from(flat.getAttribute('color').array);
+  const nor = flat.getAttribute('normal');
+  const n: number[] = [];
+  for (let i = 0; i < nor.count; i++) n.push(nor.getX(i), nor.getY(i), nor.getZ(i));
   const limb = Array.from(findArms(p));
   const color = new THREE.Color(), way = new THREE.Vector3(), a = new THREE.Vector3(), b = new THREE.Vector3();
   const rest = new THREE.Matrix4(), turn = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), bar = new THREE.Matrix4();

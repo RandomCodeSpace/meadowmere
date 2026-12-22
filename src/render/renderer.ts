@@ -828,6 +828,21 @@ class Crowd {
     }
   }
 
+  /** Pre-builds and returns posed body/head geometries for `age` when loaded, for quiet-frame warmup. */
+  warmGeometries(age: number): THREE.BufferGeometry[] {
+    if (!this.models.hasAge(age)) return [];
+    const out: THREE.BufferGeometry[] = [];
+    for (let i = 0; i < CITIZEN_BODIES.length; i++) {
+      const key = this.models.resolve(citizenModel(CITIZEN_BODIES[i]!, age));
+      if (this.models.has(key)) out.push(this.pose(this.models.get(key)));
+    }
+    for (let i = 0; i < HEADS.length; i++) {
+      const key = this.models.resolve(citizenModel(HEADS[i]!, age));
+      if (this.models.has(key)) out.push(this.pose(this.models.get(key), i));
+    }
+    return out;
+  }
+
   /** A body, or the head with this number, as it is drawn. */
   private pose(geometry: THREE.BufferGeometry, head = -1): THREE.BufferGeometry {
     let body = this.posed.get(geometry);
@@ -3506,7 +3521,9 @@ export class GameRenderer {
         addKey(lookModel(b.kind, nextEra, hash2(b.x, b.y, state.seed + 461)));
       }
     }
-    for (const name of CROWD_MODELS) addKey(citizenModel(name, nextAge));
+    for (const geo of this.crowd.warmGeometries(nextAge)) {
+      if (!this.warmedGeos.has(geo)) this.warmQueue.push(geo);
+    }
     addKey(vehicleModel(nextAge));
     addKey(merchantModel(nextAge));
     if (this.stop) addKey(caravanModel(nextEra));
