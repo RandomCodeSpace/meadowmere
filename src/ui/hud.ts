@@ -73,6 +73,8 @@ export interface HudHandlers {
   restore(state: GameState): void;
   reset(): void;
   /** The goal banner was tapped: help with the current goal. */
+  /** Shows the place the hand leads to, when it points at the goal's flag for that. */
+  showStep(): boolean;
   goal(): void;
   /** Opens or closes the village map. */
   map(): void;
@@ -160,7 +162,7 @@ export class Hud {
     }, baseUrl);
     this.panel = new Panel(() => handlers.select(null), () => handlers.click());
     this.settingsHost = {
-      settings, baseUrl, stress: false,
+      settings, baseUrl, stress: false, tests: false,
       open: (view) => this.open(view),
       toast: (text, kind) => this.toast(text, kind),
       apply: () => {
@@ -216,6 +218,8 @@ export class Hud {
     });
     $('#quest').addEventListener('click', () => {
       handlers.click();
+      // The hand sent the player here, for a place that is out of sight.
+      if (handlers.showStep()) return;
       // While the player is new the goal says what to do, and a tap on it helps at once.
       if ((this.state?.level ?? 1) < 3) handlers.goal();
       else this.open(new GoalsView(baseUrl, (id) => {
@@ -425,6 +429,10 @@ export class Hud {
       return;
     }
     if (subject.type === 'resource') {
+      if (act === 'make') {
+        this.handlers.setTool({ type: 'build', kind: target.dataset.kind as BuildingKind });
+        return;
+      }
       // The store is full: what makes room (see roomHelp).
       const { improve, build, show } = roomHelp(this.state!);
       if (act === 'upgrade' && improve) this.handlers.upgrade(improve.id, target.dataset.to as BuildingKind);
@@ -553,6 +561,9 @@ export class Hud {
     this.bubbleFloor = Math.min(...[this.build.root, this.panel.root].map((el) => stripBox(el)?.top ?? stage.height));
   }
 
+  /** Where the label stands (CSS px inside `#stage`). */
+  readonly labelBox = { left: 0, top: 0, right: 0, bottom: 0 };
+
   /** Puts the label over a point of the stage (CSS px inside `#stage`), and under it near the top. Zero allocations. */
   positionBubble(sx: number, sy: number): void {
     if (this.bubble.hidden) return;
@@ -565,6 +576,7 @@ export class Hud {
     if (x === this.bubblePosX && y === this.bubblePosY) return;
     this.bubblePosX = x;
     this.bubblePosY = y;
+    Object.assign(this.labelBox, { left: x, top: y, right: x + w, bottom: y + h });
     this.bubble.style.transform = `translate3d(${x}px, ${y}px, 0)`;
   }
 

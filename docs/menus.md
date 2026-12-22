@@ -34,7 +34,7 @@ what it does ("Erase it"), close means no, and it takes no yes in its first mome
 | a villager with a letter | the wishes, theirs first: what each asks for, what it brings, and "Give" or "Show me" |
 | the level | the season, the coming weather, what grows faster and slower now |
 | the face | happiness: what lifts it and which need falls short |
-| the gear | Settings: Play, Looks, Village and Cloud |
+| the gear | Settings: Play, Looks, Village and Cloud. Five quick taps on the version in Looks bring out the cards for testing (frame meter, crowd test, test page) |
 | the clipboard | what villagers wish for, a caravan's order first; over the strip the season's festival, the merchant while he is here and the fish book |
 | the map | the whole world, see below |
 | something small in the village | a label straight over it |
@@ -81,7 +81,7 @@ nearest free spot (`spread` in `src/ui/map.ts`), never on each other or on a but
 ## Labels in the village
 
 A tree, a crop, an animal or a villager gets a label, not a strip (`src/ui/labels.ts`): its name, at most four facts and
-at most one button. It has no box and no close button, and takes no touch but on its button: a tap anywhere else puts it away.
+at most one button. No sign shows through it, and it goes when a strip opens. It has no box and no close button, and takes no touch but on its button: a tap anywhere else puts it away.
 
 ## Buttons
 
@@ -97,9 +97,20 @@ same button is pale and counts down; the quiet sweep over the strip stops the wo
 
 ## The hand
 
+**While a goal or a wish can be done now, the hand is not silent for more than ten seconds, and it leads to the end of the
+action, not only to its first tap.** `tests/guide.test.ts` and `tests/e2e/hand.spec.ts` have a case for each place where
+it once fell silent. So a step is only given when the one after it exists too (`buildFlow` asks for ground first).
+
+- It points at the part of a building that shows: behind a higher roof that is further up or to a side (`pointOn` in the renderer).
+- "Show me" on a wish brings the map to the home and leads to the end of that wish before anything else (`GuideContext.wish`).
+- With something in hand that a villager wishes for by their home, a ring marks the home and green tiles the ground
+  that counts (`wishSpots`, `src/render/spots.ts`).
+- Over a label it waits until the player has read it. It says "Tap to close" only when something waits behind the strip,
+  and leaves a player alone who looks through Build.
+
 While the village is a hamlet the hand (`src/ui/guide.ts`) always has a next step when there is something to do: the goal's,
 or while the goal waits, what is ripe, an empty field, a wish that can be granted, one more field, one more home, what
-homes miss. It never leads into hunger: food for five minutes stays in the store. It says so in at
+homes miss. Later it helps with goals and wishes only. It never leads into hunger: food for five minutes stays in the store. It says so in at
 most five words. It shows at once to a player who follows it, and after a pause to one who does not. When what it points
 at is out of sight, it points at the goal, which leads there. It stands right at a card, in front of the tabs.
 `tests/follow.test.ts` plays a player who does only what the hand says.
@@ -136,10 +147,16 @@ brings and counts down, and the quiet sweep stops the work.
   something cannot be done comes at once. They take no touch and go by themselves. Over the map one stands at a time,
   along the bottom, where no pin goes.
 
+## The goal
+
+The goal keeps its words, also with a strip open. When big numbers leave no room beside its flag they are written short
+first (20.2k), and then the words go under the flag (`fit` in `src/ui/topbar.ts`). On a narrow phone the goal stands under the level.
+
 ## Resources
 
 Coins, food and two building materials, the last three with one bar each against one limit. A tap on a number opens
 its strip: where it comes from, how much a minute, what uses it. There is no other store, and nothing is sold from it.
+While nothing in the village makes it, the strip has a button to build what does (`firstMaker` in `src/ui/play.ts`).
 The materials can change name and picture with the era (`EraDef.materials`), so **no menu names one**: ask
 `src/ui/resources.ts`, the only file that knows how the rules store them.
 

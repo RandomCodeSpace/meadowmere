@@ -76,6 +76,13 @@ export function roomHelp(state: GameState): { text: string; improve?: Building; 
   return { text: `Your store is full. Use some${barn ? '' : `: a barn opens at level ${level}`}.` };
 }
 
+/** What to build when nothing in the village makes this yet, or null: something does or soon will, or it is not open yet. */
+export function firstMaker(state: GameState, what: Stored): BuildingKind | null {
+  const makers = makersOf(what);
+  if (state.buildings.some((b) => makers.includes(b.construction?.kind ?? b.kind))) return null;
+  return makers.find((kind) => BUILDINGS[kind].category && BUILDINGS[kind].level <= state.level && (BUILDINGS[kind].era ?? 0) <= state.era) ?? null;
+}
+
 /** Where more of a resource comes from: a ready building first, else one that makes it, else what to sow or build. */
 export function orderSource(state: GameState, what: Stored) {
   const info = resourceInfo(what, state.era);

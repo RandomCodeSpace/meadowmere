@@ -2,7 +2,7 @@
 
 import { expect, type Page } from '@playwright/test';
 import { TICK } from '../../src/sim/defs';
-import { test, waitForGame, type GameHandle, type GameWindow } from './helpers';
+import { openSettings, test, waitForGame, type GameHandle, type GameWindow } from './helpers';
 
 test.use({ serviceWorkers: 'block' });
 
@@ -46,4 +46,22 @@ test('only Settings changes village speed, which persists through reloads and ad
   await select.selectOption('1');
   await page.locator('#panel .close').tap();
   await expectSpeed(page, 1);
+});
+
+test('the cards for testing wait behind five quick taps on the version', async ({ page }) => {
+  await page.goto('./');
+  await waitForGame(page);
+  const settings = await openSettings(page, 'looks');
+  const meter = settings.locator('[data-key="perf"]');
+  const crowd = settings.locator('[data-act="stress"]');
+  await expect(settings.locator('[data-key="shadows"]')).toBeVisible();
+  await expect(meter).toHaveCount(0);
+  await expect(crowd).toHaveCount(0);
+  const version = settings.locator('[data-act="version"]');
+  await expect(version).toHaveText(/^Version \d{4}\.\d\d\.\d\d$/);
+  for (let i = 0; i < 4; i++) await version.tap();
+  await expect(crowd).toHaveCount(0);
+  await version.tap();
+  await expect(meter).toHaveCount(1);
+  await expect(crowd).toHaveCount(1);
 });

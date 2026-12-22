@@ -4,7 +4,7 @@
 import { icon, iconName, type IconName } from '../icons';
 import {
   BUILDINGS, CROPS, CROP_ORDER, ERAS, IRRIGATION_GROWTH, NEED_INFO, NEED_ORDER, REGION_INFO, WEATHER, isKind,
-  type BuildingDef, type CropKind, type ProduceDef,
+  type BuildingDef, type BuildingKind, type CropKind, type ProduceDef,
 } from '../sim/defs';
 import { regionEra } from '../sim/eras';
 import { automated, handsFamily, handsOn, speedOf } from '../sim/hands';
@@ -20,10 +20,10 @@ import { cropCard, cropIcon, markShort, pictureOf, priceHtml, priceWords } from 
 import { escapeHtml, formatTime, number, rate, setAttr, setText, toggle } from './dom';
 import { awningOf, factsHtml, factsOf, gainsOf, type Fact } from './facts';
 import {
-  flow, given, limit, lookOf, priceOf, sourcesOf, stock, stuck, type Resource,
+  flow, given, limit, lookOf, priceOf, ruleName, sourcesOf, stock, stuck, type Resource,
 } from './resources';
 import { button, dyn, note, type Panel, type PanelView, type Parts } from './panel';
-import { roomHelp } from './play';
+import { firstMaker, roomHelp } from './play';
 import { moodIcon } from './topbar';
 
 export type Subject =
@@ -166,13 +166,18 @@ export class DetailsView implements PanelView {
     // Full, and something waits: then what makes room is all there is to say.
     const help = stuck(state, resource) ? roomHelp(state) : null;
     const barn = help?.improve;
-    this.write(`resource|${resource}|${look.name}|${most}|${help ? `${help.text}|${barn && upgradeError(state, barn)}|${state.coins >= BUILDINGS.barn.cost}` : sources.join()}`, 'plant', () => {
+    // Nothing makes it yet: what does, one tap away.
+    const what = ruleName(resource);
+    const make = help || what === 'coins' ? null : firstMaker(state, what);
+    this.write(`resource|${resource}|${look.name}|${most}|${help ? `${help.text}|${barn && upgradeError(state, barn)}|${state.coins >= BUILDINGS.barn.cost}` : `${sources.join()}|${make}`}`, 'plant', () => {
+      /** Opens Build with it in hand. */
+      const buildButton = (kind: BuildingKind, act: string): string => button('go', act, `Build: ${BUILDINGS[kind].name}, ${number(BUILDINGS[kind].cost)} coins`,
+        `${pictureOf(kind, this.era, this.baseUrl)}<span><b>${BUILDINGS[kind].name}</b><span class="price">${icon('coins')}<b>${number(BUILDINGS[kind].cost)}</b></span></span>`, ` data-kind="${kind}"`);
       if (help) {
-        const { cost } = BUILDINGS.barn;
         return {
           who: icon(look.icon), name: look.name, facts: `<span class="fact">${dyn('stock')}</span>`, middle: note('crate', escapeHtml(help.text), true),
           actions: barn ? upgradeHtml(state, barn, this.baseUrl)
-            : help.build ? button('go', 'make-room', `Build a barn for ${number(cost)} coins`, `${pictureOf(help.build, this.era, this.baseUrl)}<span><b>${BUILDINGS[help.build].name}</b><span class="price">${icon('coins')}<b>${number(cost)}</b></span></span>`)
+            : help.build ? buildButton(help.build, 'make-room')
               : help.show ? button('also', 'make-room', `Show the ${BUILDINGS[help.show.kind].name}`, '<span><b>Show me</b></span>') : '',
         };
       }
@@ -185,6 +190,7 @@ export class DetailsView implements PanelView {
         facts: `<span class="fact">${dyn('stock')}</span>`,
         middle: `<div class="flow"><span class="from">${from}${look.wild ? icon(look.wild) : ''}</span>${dyn('gain')}<i class="arrow"></i>${icon(look.icon)}<i class="arrow"></i>`
           + `${dyn('use')}<span class="to">${uses.map((u) => `<span role="img" aria-label="${u.label}">${icon(u.icon)}</span>`).join('')}</span></div>`,
+        actions: make ? buildButton(make, 'make') : '',
       };
     });
     const have = Math.floor(stock(state, resource));

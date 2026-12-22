@@ -32,8 +32,8 @@ describe('a player who only follows the guide', () => {
         expect(state.stats.harvested).toBeGreaterThan(0);
         if (w.what === 'food' && state.stats.filled === 0) asked.push(w.need);
       }
-      // Coins never pile up: there is a goal that wants them.
-      expect(state.coins, `coins at ${Math.round(state.time)} s`).toBeLessThan(750);
+      // Coins never pile up: there is a goal that wants them. (Who also fishes and grants every wish has them for the next hall a little sooner.)
+      expect(state.coins, `coins at ${Math.round(state.time)} s`).toBeLessThan(1000);
     }
     expect(state.population).toBeGreaterThanOrEqual(12);
     expect(least).toBeGreaterThan(30);

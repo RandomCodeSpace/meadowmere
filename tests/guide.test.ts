@@ -2,16 +2,20 @@
 // Pure rules over the game state; what it looks like is checked in tests/e2e.
 
 import { describe, expect, it } from 'vitest';
-import { BUILDINGS, CROPS, CROP_ORDER, ERAS, RESOURCE_INFO } from '../src/sim/defs';
+import { BUILDINGS, CROPS, CROP_ORDER, ERAS, MAP_W, REQUEST_NEAR, RESOURCE_INFO } from '../src/sim/defs';
 import { QUESTS, checkQuests } from '../src/sim/quests';
 import {
-  TOWNHALL_X, TOWNHALL_Y, landError, landPrice, markCanal, newGame, placeBuilding, plotIndex, plantCrop, refreshCapacity, removeBuilding, townHall,
+  TOWNHALL_X, TOWNHALL_Y, landError, landPrice, markCanal, newGame, placeBuilding, plotIndex, plantCrop, refreshCapacity, removeBuilding, townHall, upgradeBuilding,
   type Building, type GameState,
 } from '../src/sim/state';
 import { orderSource } from '../src/ui/play';
+import { requestsOf, wishSpots } from '../src/sim/requests';
+import { recompute } from '../src/sim/sim';
 import { cartSpot } from '../src/sim/trade';
+import { activeFish, fishNear, type Fish } from '../src/sim/water';
 import { learn, startResearch } from '../src/sim/research';
-import { ask, catchUp } from './helpers';
+import { tap } from './follower';
+import { ask, askFor, catchUp } from './helpers';
 import { buyablePlots, goalBlocker, goalMood, goalSite, goalTool, goalWaiting, guideStep, handStep, siteFor, type GuideContext, type GuideStep } from '../src/ui/guide';
 
 const none: GuideContext = { tool: { type: 'none' }, selected: null };
@@ -137,7 +141,9 @@ describe('the hand while the goal waits', () => {
     const { state, field } = waiting();
     expect(handStep(state, none)).toEqual({ kind: 'tool', tool: 'build', building: 'field', text: 'Tap Build' });
     const second = place(state, 'field', -4, 7);
-    expect(handStep(state, none)).toMatchObject({ kind: 'tool', tool: 'seed' });
+    // The one empty field: over the field itself, whatever is in hand, and then a seed.
+    for (const ctx of [none, building('field')]) expect(handStep(state, ctx)).toEqual({ kind: 'tile', id: second.id, text: 'Tap the field' });
+    expect(handStep(state, { tool: { type: 'none' }, selected: second })).toMatchObject({ kind: 'panel', act: 'plant' });
     expect(handStep(state, { tool: { type: 'seed', crop: 'wheat' }, selected: null })).toMatchObject({ kind: 'tile', id: second.id });
     state.time += CROPS.wheat.growTime + 1;
     expect(handStep(state, none)).toMatchObject({ kind: 'tile', id: field.id, text: 'Tap to harvest' });
@@ -146,8 +152,6 @@ describe('the hand while the goal waits', () => {
     state.byId.get(field.id)!.crop!.plantedAt = state.time;
     expect(handStep(state, none)).toBeNull();
     ask(state, 'food', 2);
-    expect(handStep(state, none)).toBeNull();
-    state.stats.filled = 1;
     expect(handStep(state, none)).toMatchObject({ kind: 'tool', tool: 'orders' });
     expect(handStep(state, { ...none, sheet: 'orders' })).toEqual({ kind: 'sheet', act: 'fill', order: state.requests.slots[0]!.request!.id, text: 'Give it' });
   });
@@ -221,6 +225,162 @@ describe('the hand while the goal waits', () => {
     home.needs.water = 0;
     home.needs.beauty = 1;
     expect(guideStep(state, building('well'))).toMatchObject({ kind: 'place', building: 'well' });
+  });
+});
+
+describe('the hand leads to the end of what can be done', () => {
+  /** Follows the hand for at most `taps` taps, until `done`. Returns what it pointed at. */
+  function lead(state: GameState, ctx: GuideContext, done: () => boolean, taps = 8): string[] {
+    const seen: string[] = [];
+    while (!done()) {
+      const step = handStep(state, ctx);
+      expect(step, `silent after ${seen.join(', ')}`).not.toBeNull();
+      expect(seen.length, seen.join(', ')).toBeLessThan(taps);
+      seen.push('building' in step! ? `${step.kind} ${step.building}` : step!.text);
+      tap({ state, ctx }, step!);
+    }
+    return seen;
+  }
+
+  /** A village with a home, whose goal is out of reach for now. */
+  function village(): { state: GameState; home: Building } {
+    const state = newGame(7);
+    const home = place(state, 'cottage', 5, 0);
+    place(state, 'well', 5, 3);
+    state.owned.fill(1);
+    state.level = 4;
+    // Saving for the market, with one field that grows.
+    state.quest = QUESTS.findIndex((q) => q.id === 'market');
+    state.coins = BUILDINGS.market.cost - 1;
+    plantCrop(state, place(state, 'field', -4, 4).id, 'wheat');
+    for (const slot of state.requests.slots) slot.readyAt = Infinity;
+    recompute(state);
+    return { state, home };
+  }
+
+  it('points at a fish that can be caught, for a goal and for a wish, and builds a jetty first', () => {
+    for (const wished of [false, true]) {
+      const { state, home } = village();
+      state.quest = QUESTS.findIndex((q) => q.id === (wished ? 'market' : 'fish1'));
+      state.era = wished ? 1 : 0;
+      if (wished) askFor(state, 'fish', home);
+      const ctx: GuideContext = { tool: { type: 'none' }, selected: null };
+      expect(lead(state, ctx, () => state.buildings.some((b) => b.kind === 'jetty'))).toEqual(['tool jetty', 'place jetty']);
+      ctx.tool = { type: 'none' };
+      const fish: Fish[] = [];
+      // Fish come and go: silent only while none is within reach.
+      let shown = 0;
+      for (; shown < 3 && state.time < 900; state.time += 5) {
+        const step = handStep(state, ctx);
+        if (step?.kind !== 'fish') {
+          const jetty = state.buildings.find((b) => b.kind === 'jetty')!;
+          for (const f of fish.slice(0, activeFish(state, fish))) expect(Math.hypot(f.x - jetty.x, f.y - jetty.y)).toBeGreaterThan(2);
+          continue;
+        }
+        expect(step.text).toBe('Tap the fish');
+        expect(fishNear(state, step.x, step.y, 0.6)).not.toBeNull();
+        shown++;
+      }
+      expect(shown).toBe(3);
+      tap({ state, ctx }, handStep(state, ctx)!);
+      expect(state.waterside.caught).toBe(1);
+    }
+  });
+
+  it('finds a place for the well by a home that is built in, and goes on to what else helps when there is none', () => {
+    const { state, home } = village();
+    const well = state.buildings.find((b) => b.kind === 'well')!;
+    expect(removeBuilding(state, well.id)).not.toBeNull();
+    Object.assign(home, { residents: 0, happiness: 45, needs: { food: 1, water: 0, jobs: 1, market: 0, beauty: 0.4 } });
+    // Fences on every second tile: no spot near the home has a free ring round it.
+    const reach = BUILDINGS.well.waterRadius! + 2;
+    state.coins = 100_000;
+    for (let y = home.y - reach; y <= home.y + reach; y++) for (let x = home.x - reach; x <= home.x + reach; x++) if ((x + y) % 2) placeBuilding(state, 'fence', x, y);
+    state.coins = BUILDINGS.market.cost - 1;
+    const ctx: GuideContext = { tool: { type: 'none' }, selected: null };
+    lead(state, ctx, () => state.buildings.some((b) => b.kind === 'well'));
+    const near = state.buildings.find((b) => b.kind === 'well')!;
+    expect(Math.hypot(near.x + 0.5 - home.x - 1, near.y + 0.5 - home.y - 1)).toBeLessThanOrEqual(BUILDINGS.well.waterRadius!);
+    // No ground at all: never "Pick the Well" and then nothing.
+    expect(removeBuilding(state, near.id)).not.toBeNull();
+    state.coins = 100_000;
+    for (let y = home.y - reach; y <= home.y + reach; y++) for (let x = home.x - reach; x <= home.x + reach; x++) placeBuilding(state, 'fence', x, y);
+    state.coins = BUILDINGS.market.cost - 1;
+    for (const c of [none, building('well'), building('cottage')]) expect(JSON.stringify(handStep(state, c)), JSON.stringify(c.tool)).not.toContain('"well"');
+  });
+
+  it('leads to the end of a wish for a bench, a tree, flowers, a lamp or a path that costs little, in every era', () => {
+    for (const era of [0, 1]) {
+      for (const [kind, what] of [['seat', 'bench'], ['tree', 'tree_oak'], ['flowers', 'flowerbed'], ['light', 'lantern_post'], ['path', 'road']] as const) {
+        const { state, home } = village();
+        state.era = era;
+        const id = askFor(state, kind, home);
+        const wish = requestsOf(state).find((w) => w.id === id)!;
+        expect(wish.have).toBe(0);
+        const seen = lead(state, { tool: { type: 'none' }, selected: null }, () => (requestsOf(state).find((w) => w.id === id)?.have ?? 1) >= 1);
+        expect(seen, kind).toContain(`place ${what}`);
+      }
+    }
+  });
+
+  it('asks for one better cottage, not for a second while the first is being improved', () => {
+    const { state, home } = village();
+    place(state, 'cottage', -6, 0);
+    state.quest = QUESTS.findIndex((q) => q.id === 'upgrade');
+    Object.assign(state, { coins: 5000, wood: 100, stone: 100, level: 10 });
+    const step = handStep(state, none);
+    expect(step).toMatchObject({ kind: 'tile', text: 'Tap the cottage' });
+    expect(upgradeBuilding(state, home.id)).not.toBeNull();
+    expect(guideStep(state, none)).toBeNull();
+  });
+
+  it('stays with the wish the player asked to be shown, before the goal and other wishes', () => {
+    const { state, home } = village();
+    state.coins = BUILDINGS.market.cost;
+    expect(handStep(state, none)).toMatchObject({ building: 'market' });
+    askFor(state, 'flowers', home);
+    const id = askFor(state, 'seat', home, 1);
+    // With "Show me" the tool is in hand at once: the hand goes on to the place, not to the close button.
+    const step = handStep(state, { ...building('bench'), wish: id });
+    expect(step).toMatchObject({ kind: 'place', building: 'bench', near: { x: home.x + 1, y: home.y + 1 }, reach: REQUEST_NEAR });
+    expect(handStep(state, { ...none, wish: id })).toMatchObject({ kind: 'tool', building: 'bench' });
+  });
+
+  it('marks the home of a wish and the tiles where it counts', () => {
+    const { state, home } = village();
+    expect(wishSpots(state, 'bench')).toBeNull();
+    const second = place(state, 'cottage', -6, 0);
+    askFor(state, 'seat', home);
+    const id = askFor(state, 'seat', second, 1);
+    askFor(state, 'path', home, 2);
+    expect(wishSpots(state, 'cottage')).toBeNull();
+    expect(wishSpots(state, 'bench')!.home).toBe(home);
+    const { home: asked, tiles } = wishSpots(state, 'bench', id)!;
+    expect(asked).toBe(second);
+    expect(tiles.length).toBeGreaterThan(20);
+    for (const at of [tiles[0]!, tiles.at(-1)!]) {
+      expect(placeBuilding(state, 'bench', at % MAP_W, Math.floor(at / MAP_W))).not.toBeNull();
+      expect(requestsOf(state).find((w) => w.id === id)!.have).toBeGreaterThan(0);
+      state.requests.slots[1]!.request!.from++;
+    }
+    // A path counts only where it touches the house.
+    for (const at of wishSpots(state, 'road')!.tiles) {
+      const dx = Math.max(home.x - (at % MAP_W), (at % MAP_W) - home.x - 1, 0);
+      const dy = Math.max(home.y - Math.floor(at / MAP_W), Math.floor(at / MAP_W) - home.y - 1, 0);
+      expect(dx + dy).toBe(1);
+    }
+  });
+
+  it('clears a tree for the wood the goal is short of, by the button of its label', () => {
+    const { state } = village();
+    state.quest = QUESTS.findIndex((q) => q.id === 'barn');
+    state.level = BUILDINGS.barn.level;
+    state.coins = BUILDINGS.barn.cost;
+    state.wood = BUILDINGS.barn.wood! - 2;
+    for (const b of state.buildings) if (b.kind === 'cottage') Object.assign(b, { residents: 4, happiness: 95, needs: { food: 1, water: 1, jobs: 1, market: 1, beauty: 1 } });
+    const ctx: GuideContext = { tool: { type: 'none' }, selected: null };
+    expect(lead(state, ctx, () => state.wood >= BUILDINGS.barn.wood!, 6)).toEqual(['A tree gives wood', 'Tap Clear']);
+    expect(handStep(state, ctx)).toMatchObject({ kind: 'tool', building: 'barn' });
   });
 });
 

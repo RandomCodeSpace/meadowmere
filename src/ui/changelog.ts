@@ -19,6 +19,9 @@ export const CHANGELOG: ChangeEntry[] = [
     items: [
       'A wish is a warm bubble over the villager now, with a picture of what they want. A green tick means you can give it.',
       'Fewer signs over your village: one for each thing, never more than five.',
+      'The hand shows you the way to the end now: to fish that bite, to a building behind another, to a wish you want to grant.',
+      'With a bench, a tree or a lamp in hand that somebody wishes for, their home and the right places near it are marked.',
+      'The goal always keeps its words at the top of the screen.',
       'When your store is full, the number at the top turns red and one box stands over the barn. Tap either to see what helps.',
       'Every season has a festival now. Harvests, fish, wishes, improvements and research fill its bar, and then the whole village meets in the square.',
       'Each of the twelve festivals gives a decoration that nothing else gives. Put it where you like, move it, or put it away for later.',

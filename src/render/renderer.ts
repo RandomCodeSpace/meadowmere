@@ -34,10 +34,11 @@ import { Birds, Fireflies, FogBanks, LampGlows, MAX_FIREFLIES, Rain, WindCurls }
 import { Atmosphere, skyBackdrop, type SwayShape } from './sky';
 import { emptySky, isNight, skyAt, type Sky } from '../sim/weather';
 import { automated } from '../sim/hands';
-import { requestPicture } from '../sim/requests';
+import { requestPicture, type WishSpots } from '../sim/requests';
 import { buildTime, reachMore } from '../sim/research';
 import { seaFog } from '../sim/vista';
 import { Signs, type Sign } from './signs';
+import { Spots } from './spots';
 import { sightHeight, tilesInSight } from './pick';
 import { KEEP_RIGHT, Vehicles, type Traffic } from './traffic';
 import { Visit, VisitorMesh, clockAt, type Berth } from './visitors';
@@ -406,6 +407,9 @@ const PICK_DUCK_PX = 18;
 const PICK_MARKER_PX = 16;
 /** How far off a small thing a finger may land and still mean it. */
 const PICK_SLACK_PX = 6;
+interface Words { left: number; top: number; right: number; bottom: number }
+/** Where on a building to look for a point that shows, in parts of its width and depth: the middle first, then towards the viewer and to the sides. */
+const POINTS_ON: readonly (readonly [number, number])[] = [[0.5, 0.5], [0.7, 0.7], [0.85, 0.5], [0.5, 0.85], [0.3, 0.6], [0.6, 0.3], [0.2, 0.2]];
 /** Ground nearer to the top of the screen than this (pixels) has no sign. */
 const SIGN_TOP = 88;
 /** The bubble of a wish is this much larger than the other signs. */
@@ -1378,6 +1382,7 @@ export class GameRenderer {
   private footprintMaterial = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.45, depthWrite: false });
   private ring: THREE.Mesh;
   private ringMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.5, depthWrite: false, side: THREE.DoubleSide });
+  private spots = new Spots();
   private selection: Building | null = null;
   private ghost: Ghost | null = null;
 
@@ -1549,7 +1554,7 @@ export class GameRenderer {
     this.ring = new THREE.Mesh(new THREE.RingGeometry(0.965, 1, 72).rotateX(-Math.PI / 2), this.ringMaterial);
     this.ring.visible = false;
     this.ring.renderOrder = 6;
-    this.scene.add(this.ghostMesh, this.footprint, this.ring);
+    this.scene.add(this.ghostMesh, this.footprint, this.ring, this.spots.mesh);
   }
 
   // ---- Sizing and camera ---------------------------------------------------
@@ -2882,8 +2887,23 @@ export class GameRenderer {
     }
   }
 
+  /** Where words stand over the village (pixels), a label's and the hand's: a sign under them would show through. */
+  readonly words: { label: Words | null; hand: Words | null } = { label: null, hand: null };
+
+  /** True for a sign `half` its width across whose middle, `up` pixels above this point, lies under words. */
+  private underWords(x: number, y: number, z: number, up: number, half: number): boolean {
+    const { label, hand } = this.words;
+    if (!label && !hand) return false;
+    const p = this.groundToScreen(x, z, y, this.labelPt);
+    const under = (r: Words | null): boolean => !!r && p.x > r.left - half && p.x < r.right + half && p.y - up > r.top - half && p.y - up < r.bottom + half;
+    return under(label) || under(hand);
+  }
+
+  private labelPt = { x: 0, y: 0 };
+
   /** One round sign, and where a finger finds it. */
   private drawSign(icon: string, id: number, x: number, y: number, z: number, size: number, bob: number): void {
+    if (this.underWords(x, y, z, 0, 12)) return;
     this.icons.get(icon)!.push(x, y + bob, z, size, this.iconFacing);
     this.mark(id, x, y, z);
   }
@@ -2906,6 +2926,7 @@ export class GameRenderer {
     x += RIGHT.x * (across - from);
     z += RIGHT.z * (across - from);
     top += Math.sin(time * 2.2 + c.id) * 0.05;
+    if (this.underWords(x, top, z, 30, 20)) return;
     const wide = size * WISH_SIZE * (ready ? 1 + Math.sin(time * 4 + c.id) * 0.045 : 1);
     /** Puts a picture `up` and `right` of the tail's tip, in parts of the bubble. */
     const at = (layer: IconLayer, up: number, right: number, scale: number): void =>
@@ -3023,6 +3044,11 @@ export class GameRenderer {
     this.selection = building;
   }
 
+  /** Marks the home a wish is for and the tiles by it that count, or nothing. */
+  setWishSpots(spots: WishSpots | null): void {
+    this.spots.show(spots);
+  }
+
   /** Outlines a plot of land while its panel is open, or nothing. */
   setPlotSelection(plot: number | null): void {
     this.selectedPlot = plot;
@@ -3035,6 +3061,7 @@ export class GameRenderer {
   }
 
   private updateOverlays(state: GameState, time: number): void {
+    this.spots.update(time);
     const ghost = this.ghost;
     const selected = this.selection;
     const kind = ghost?.kind ?? selected?.kind;
@@ -3935,6 +3962,36 @@ export class GameRenderer {
     }
     return at;
   }
+
+  /**
+   * A point of a building where a finger means it as things stand: its middle
+   * near the ground, else further up or to a side, where no higher roof, no
+   * sign and nobody who walks about is in front. Its top when all of it is hidden.
+   */
+  pointOn(state: GameState, b: Building): { x: number; y: number; h: number } {
+    const { w, h: deep } = BUILDINGS[b.kind];
+    const top = BUILDINGS[b.kind].flat || b.kind === 'field' ? 0.3 : this.roofTop(this.drawn.get(b.id)?.key ?? b.kind, 1.5);
+    const reach = (this.markerSize() * Math.min(this.width, this.height)) / this.view.span / 2;
+    const out = { x: b.x + w / 2, y: b.y + deep / 2, h: 0.3 };
+    let crowded: typeof out | null = null;
+    for (const [side, front] of POINTS_ON) {
+      for (let k = 0; k < 4; k++) {
+        if (k > 0 && top <= 0.35) break;
+        out.x = b.x + w * side;
+        out.y = b.y + deep * front;
+        out.h = 0.3 + (Math.max(0.3, top * 0.92) - 0.3) * (k / 3);
+        const { x: sx, y: sy } = this.groundToScreen(out.x, out.y, out.h, this.touchPt);
+        if (sx < 0 || sy < 0 || sx > this.width || sy > this.height) continue;
+        const sign = this.markerUnder(sx, sy, reach);
+        if (sign ? sign !== b.id : this.modelUnder(sx, sy, state).building !== b) continue;
+        if (!this.pickEntity(sx, sy, state)) return out;
+        crowded ??= { ...out };
+      }
+    }
+    return crowded ?? { x: b.x + w / 2, y: b.y + deep / 2, h: top };
+  }
+
+  private touchPt = { x: 0, y: 0 };
 
   /** True when what a finger touched stands in front of a creature at ground point (x, y), hiding it. */
   hides(touched: Touched, sx: number, sy: number, x: number, y: number): boolean {

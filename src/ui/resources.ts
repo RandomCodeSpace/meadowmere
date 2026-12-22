@@ -22,6 +22,8 @@ export const RESOURCES: readonly Resource[] = ['coins', 'food', 'frame', 'wall']
 
 /** The resource of the rules each one is, and the other way round. */
 const RULES: Readonly<Record<Resource, Stock>> = { coins: 'coins', food: 'food', frame: 'wood', wall: 'stone' };
+/** What the rules call it. */
+export const ruleName = (resource: Resource): Stock => RULES[resource];
 const SHOWN: Readonly<Record<Stock, Resource>> = { coins: 'coins', food: 'food', wood: 'frame', stone: 'wall' };
 
 export interface ResourceLook {

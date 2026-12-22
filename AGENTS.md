@@ -233,6 +233,7 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   shadow map always draws whole-map copies on their own layer. `visible.ts` finds the triangles of
   trees and rocks the fixed camera can never see (left out on screen, kept for shadows) and makes
   their coarser far models.
+  `spots.ts` marks the home a wish is for and the tiles that count (`wishSpots`), one draw, none while absent.
   `signs.ts` (no three.js) chooses the signs over the village: one for each cause, at most `MOST_SIGNS`, wishes first.
   `storeKeeper` in `src/sim/places.ts` is the building a full store shows on.
   `pick.ts` finds what a finger touches: the nearest model as drawn along the line of sight
@@ -278,7 +279,8 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   `facts.ts` turns what a building does into pictures with numbers. Styles: `menus.css`; `styles.css` holds the
   stage and the guide.
   The guide (`guide.ts`): `guideStep` is the goal's next step, `handStep` that or, in the Hamlet era, the work there is while the
-  goal waits; `tests/follow.test.ts` plays a player who only follows it. It reads where its button is on every update (safe areas can arrive late and
+  goal waits, and later what villagers wish for; `tests/follow.test.ts` plays a player who only follows it, and
+  "The hand" in `docs/menus.md` has its rules (never silent while a goal or a wish can be done). It reads where its button is on every update (safe areas can arrive late and
   move the buttons), and keeps its hand and label off the button it points at and its row, and off the goal.
   `newcomer.ts` is who says hello by name on moving in: news until they have been out of the door once.
   A new village starts quietly (`quiet.ts`): each button and number appears when it first means something; browser tests see

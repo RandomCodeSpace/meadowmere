@@ -37,7 +37,7 @@ import {
   tileOwned, type Building, type GameState, type PlaceError,
 } from './sim/state';
 import { Guide, goalBlocker, goalMood, goalSite, goalTool, goalWaiting, guideStep, handStep, type GuideContext } from './ui/guide';
-import { giveRequest, requestOf, requestsOf } from './sim/requests';
+import { giveRequest, requestOf, requestsOf, wishSpots } from './sim/requests';
 import { caravanHere, fillOrder, merchantHere, swapWithMerchant } from './sim/trade';
 import { Hud, type Tool } from './ui/hud';
 import { labelOf, type LabelAct, type LabelTarget } from './ui/labels';
@@ -53,7 +53,7 @@ import { Newcomer } from './ui/newcomer';
 import { materialCost, shortMaterialToast } from './ui/resources';
 import { DEFAULT_SETTINGS, type Settings, type Sharpness } from './ui/settings';
 import { stage, type StageRect } from './ui/stage';
-import { stripBox } from './ui/strip';
+import { progressBox, stripBox } from './ui/strip';
 
 const SAVE_KEY = 'meadowmere.save.v1';
 const SETTINGS_KEY = 'meadowmere.settings.v1';
@@ -282,7 +282,10 @@ class Game {
       harvest: (id) => this.harvest(this.state.byId.get(id) ?? null),
       collect: (id) => this.collect(this.state.byId.get(id) ?? null),
       plant: (id, crop) => {
-        if (this.plant(this.state.byId.get(id) ?? null, crop, 0)) this.setTool({ type: 'seed', crop });
+        if (!this.plant(this.state.byId.get(id) ?? null, crop, 0)) return;
+        // With more fields to sow the seed stays in hand; the last one was all there was to do.
+        if (this.state.buildings.some((b) => b.kind === 'field' && !b.crop && !onWildLand(this.state, b))) this.setTool({ type: 'seed', crop });
+        else this.select(null);
       },
       remove: (id) => this.remove(this.state.byId.get(id) ?? null),
       assign: (id, crop) => {
@@ -310,6 +313,7 @@ class Game {
       restore: (state) => this.restore(state),
       reset: () => this.reset(),
       goal: () => this.goalHelp(),
+      showStep: () => this.showStep(),
       map: () => this.flyUp(),
       newsRead: () => this.newsRead(),
       move: (building) => this.edit(building),
@@ -727,6 +731,21 @@ class Game {
     // Measure the palette with the previous panel out of the shared row.
     this.hud.setTool(tool);
     if (tool.type === 'build' && isParticular(tool.kind)) this.showGround(tool.kind);
+    if (tool.type === 'none') this.wished = 0;
+    this.markWish();
+  }
+
+  /** The wish the player asked to be shown ("Show me"), until it is granted or they turn to something else; 0 for none. */
+  private wished = 0;
+  private wishKey = '';
+
+  /** With something in hand that a villager wishes for by their home: marks the home, and the tiles by it that count. */
+  private markWish(): void {
+    const kind = this.tool.type === 'build' ? this.tool.kind : null;
+    const key = kind ? `${kind}|${this.state.rev}|${this.wished}|${this.state.requests.slots.map((s) => s.request?.id ?? 0).join()}` : '';
+    if (key === this.wishKey) return;
+    this.wishKey = key;
+    this.renderer.setWishSpots(kind && wishSpots(this.state, kind, this.wished));
   }
 
   /** What was in hand when a tap on wild land showed its price: building goes on once it is bought. */
@@ -739,6 +758,7 @@ class Game {
       this.closeBubble();
       if (this.tool.type !== 'none') this.setTool({ type: 'none' });
     }
+    else this.wished = 0;
     this.selected = building;
     this.selectedPlot = null;
     this.renderer.setSelection(building);
@@ -756,6 +776,7 @@ class Game {
   private closeBubble(): void {
     if (!this.bubble) return;
     this.bubble = null;
+    this.renderer.words.label = null;
     this.hud.showBubble(null);
   }
 
@@ -860,6 +881,7 @@ class Game {
         break;
     }
     this.hud.positionBubble(pt.x, pt.y);
+    this.renderer.words.label = this.hud.labelBox;
   }
 
   /**
@@ -917,7 +939,7 @@ class Game {
       const r = document.getElementById(id)!.getBoundingClientRect();
       return r.height ? stage.rect(r) : { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 };
     };
-    const progress = box('progress');
+    const progress = progressBox() ?? { right: 0, bottom: 0 };
     const top = box('top');
     let free = { l: 12, t: Math.max(progress.bottom, 60) + 12, r: w - 12, b: menu - 12 };
     const beside = { l: progress.right + 12, t: top.bottom + 24, r: w - 12, b: menu - 12 };
@@ -1098,7 +1120,9 @@ class Game {
     this.guideCtx.tool = this.tool;
     this.guideCtx.selected = this.selected;
     this.guideCtx.plot = this.selectedPlot;
-    this.guideCtx.label = !!this.bubble && this.bubble.target.type !== 'newcomer';
+    const over = this.bubble?.target;
+    this.guideCtx.label = over?.type === 'building' ? over.id : !!over && over.type !== 'newcomer';
+    this.guideCtx.wish = this.wished;
     this.guideCtx.sheet = this.map.isOpen || this.editor ? 'other' : this.hud.sheetKind;
     return this.guideCtx;
   }
@@ -1111,8 +1135,18 @@ class Game {
     this.glide = { fromX: r.view.x, fromZ: r.view.z, toX: r.view.x + x - target.x, toZ: r.view.z + y - target.y, t: 0 };
   }
 
+  /** Brings the map to where the hand would lead, when it points at the goal's flag for that. False when it does not. */
+  private showStep(): boolean {
+    const place = this.guide.byGoal && stepPlace(this.state, handStep(this.state, this.guideContext()));
+    if (!place) return false;
+    this.guide.ask();
+    this.glideTo(place.x, place.y);
+    return true;
+  }
+
   /** The goal banner was tapped: open what the goal needs, or say what it is waiting for. */
   private goalHelp(): void {
+    this.wished = 0;
     const goal = currentQuest(this.state)?.quest;
     if (goal?.id === 'caravan1' && caravanHere(this.state)) {
       this.hud.showOrders();
@@ -1432,19 +1466,30 @@ class Game {
     const wish = requestsOf(this.state).find((r) => r.id === id);
     if (!wish) return;
     const { give, building, tool, merchant } = wishHelp(this.state, id);
-    if (give) this.fill(id);
-    else if (merchant) {
+    if (give) {
+      this.fill(id);
+      return;
+    }
+    if (merchant) {
       this.select(null);
       this.hud.showMerchant();
     } else if (building) this.goTo({ ...centreOf(building), count: 1, building });
     else if (tool) {
       this.setTool(tool);
       const home = this.state.byId.get(wish.home);
-      if (home) this.showGoalPoint(centreOf(home).x, centreOf(home).y);
+      // Above the open menu, and near enough to see the marks round it.
+      this.syncCover();
+      if (home) this.glideTo(centreOf(home).x, centreOf(home).y);
     } else {
-      this.goTo({ x: wish.x, y: wish.y, count: 1 });
-      this.openBubble({ type: 'citizen', id: wish.citizen });
+      // Where it can be done, or whose wish it is while there is nothing to do but wait.
+      const place = stepPlace(this.state, handStep(this.state, { tool: { type: 'none' }, selected: null, wish: id }));
+      this.goTo(place ? { ...place, building: undefined } : { x: wish.x, y: wish.y, count: 1 });
+      if (!place) this.openBubble({ type: 'citizen', id: wish.citizen });
     }
+    // The hand leads there, to the end.
+    this.wished = id;
+    this.markWish();
+    this.guide.ask();
   }
 
   /** True when a finger on this building should start a harvest stroke: a ripe field or a pen with something to collect. */
@@ -2306,7 +2351,10 @@ class Game {
       this.lastHud = now;
       this.hud.update(this.state);
       this.syncCover();
+      // A strip about something else: the label of what was tapped before goes.
+      if (this.bubble && this.hud.sheetKind) this.closeBubble();
       if (this.bubble) this.refreshBubble();
+      this.markWish();
       this.greetNewcomer();
       this.guide.update(this.state, this.guideContext());
       this.followGuide();
@@ -2315,6 +2363,7 @@ class Game {
       this.map.update(this.state);
     }
     this.guide.frame();
+    this.renderer.words.hand = this.guide.words;
     if (now - this.lastSave > 10000) this.scheduleSave();
   };
 }
