@@ -362,6 +362,8 @@ function seasonFlow(state: GameState, ctx: GuideContext): GuideStep | null {
 /** How many fields the hand asks for: these to begin with, and one more for every few villagers. */
 const FIRST_FIELDS = 2;
 const VILLAGERS_A_FIELD = 4;
+/** Share of the store from which the hand lets fields rest while coins are being saved. */
+const PLENTY = 0.75;
 /** And no more homes than fields can feed, with a player who does other things too. */
 const VILLAGERS_FED = 3;
 /** From this happiness on it leaves the homes as they are, and the coins in the purse: goals ask for more when it is time. */
@@ -379,8 +381,11 @@ function workFlow(state: GameState, ctx: GuideContext): GuideStep | null {
   if (ready) {
     return ready.kind === 'field' ? gatherFlow(ctx, ready, 'harvest', 'Tap to harvest', 'Tap Harvest') : gatherFlow(ctx, ready, 'collect', 'Tap to collect', 'Tap Collect');
   }
-  // With a full store more food helps nobody.
-  if (state.food < state.storage) {
+  // The coins the goal is saving for stay in the purse.
+  const goal = BUILD_GOALS[currentQuest(state)?.quest.id ?? ''];
+  const spare = state.coins - (goal ? BUILDINGS[goal].cost : 0);
+  // With a full store more food helps nobody; seeds cost coins too, so while they are being saved fields rest a little sooner.
+  if (state.food < state.storage * (spare < 0 ? PLENTY : 1)) {
     // The seed in hand; with little to eat, the quickest.
     const sow = plantFlow(state, ctx, hungry(state) ? 'wheat' : undefined);
     if (sow) return sow;
@@ -388,9 +393,6 @@ function workFlow(state: GameState, ctx: GuideContext): GuideStep | null {
   // Wishes have a goal of their own first.
   if (state.stats.filled > 0 && readyWish(state)) return wishFlow(state, ctx);
   const fields = state.buildings.filter((b) => b.kind === 'field').length;
-  // The coins the goal is saving for stay in the purse.
-  const goal = BUILD_GOALS[currentQuest(state)?.quest.id ?? ''];
-  const spare = state.coins - (goal ? BUILDINGS[goal].cost : 0);
   if (fields < FIRST_FIELDS + state.population / VILLAGERS_A_FIELD && spare >= BUILDINGS.field.cost + CROPS.wheat.cost) {
     const more = buildFlow(state, ctx, 'field');
     if (more) return more;

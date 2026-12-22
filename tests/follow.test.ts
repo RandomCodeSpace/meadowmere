@@ -78,8 +78,8 @@ function obey(state: GameState, ctx: GuideContext, step: GuideStep): void {
   }
 }
 
-/** Something waits for a tap: a ripe crop or a full pen with room for it, or an empty field. */
-const waiting = (state: GameState): boolean => state.buildings.some((b) => ((b.kind === 'field' && !b.crop) || cropStage(state, b) === 3 || produceReady(state, b))
+/** Something waits for a tap: a ripe crop or a full pen with room for it, or an empty field while food is wanted. (Fields may rest while coins are being saved: src/ui/guide.ts.) */
+const waiting = (state: GameState): boolean => state.buildings.some((b) => ((b.kind === 'field' && !b.crop && state.food < state.storage * 0.75) || cropStage(state, b) === 3 || produceReady(state, b))
   && !waitsForRoom(state, b) && b.id >= state.wildBelow);
 
 describe('following the hand', () => {
