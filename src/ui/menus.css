@@ -437,7 +437,6 @@
 .strip .need.low::before { outline: 2px solid var(--coral); outline-offset: -2px; background: #fff1e2; }
 .strip .need.low .bar i { background: var(--coral); }
 .strip .need.low .bar { background: #f3d3b6; }
-.era-needs .need > :is(.art, .pic) { margin-bottom: calc(10 * var(--u)); }
 
 .strip .work { display: flex; align-items: center; gap: calc(8 * var(--u)); }
 .strip .work > .art { width: calc(38 * var(--u)); height: calc(38 * var(--u)); }
