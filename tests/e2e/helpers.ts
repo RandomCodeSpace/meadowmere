@@ -152,7 +152,8 @@ export interface Placed {
  * them) land on the map itself, not under the interface.
  */
 export async function findRow(page: Page, pieces: Piece[]): Promise<Placed[]> {
-  // An unfinished selection glide would move the ground after we aim the camera.
+  // A glide would move the ground after we aim the camera, also one the guide is only about to start.
+  await page.waitForTimeout(300);
   await page.waitForFunction(() => !(window as GameWindow).meadowmere!.glide);
   const row = await page.evaluate(({ pieces, mapW, mapH, plotSize, plotsX }) => {
     const game = (window as GameWindow).meadowmere!;
