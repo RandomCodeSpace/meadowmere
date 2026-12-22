@@ -9,9 +9,11 @@ import { VISITABLE, removeCitizenOf, spawnCitizen, stepCitizens } from './citize
 import { populationCap } from './eras';
 import { festivity, stepFestivals } from './festivals';
 import { stepHands } from './hands';
+import { stepImproveAll } from './improve';
 import { checkQuests } from './quests';
-import { comfortMore, happyMore, reachMore, stepResearch } from './research';
+import { stepLandmarks } from './landmarks';
 import { gladness, stepRequests } from './requests';
+import { comfortMore, fishEachSeason, happyMore, payMore, reachMore, stepResearch } from './research';
 import { stepTrade } from './trade';
 import {
   besides, buildingAt, buildingIndex, stepConstruction, refreshBonuses, refreshCapacity, type Building, type GameState, type Needs,
@@ -53,7 +55,12 @@ export function recompute(state: GameState): void {
   const pretty = idx.pretty;
 
   let population = 0;
-  for (let i = 0; i < homes.length; i++) population += homes[i]!.residents;
+  let rent = 0;
+  for (let i = 0; i < homes.length; i++) {
+    const { residents, kind } = homes[i]!;
+    population += residents;
+    rent += residents * (BUILDINGS[kind].rent ?? 0);
+  }
 
   const places: number[] = [];
   for (let i = 0; i < state.buildings.length; i++) {
@@ -62,6 +69,7 @@ export function recompute(state: GameState): void {
   }
 
   state.population = population;
+  state.rent = population > 0 ? rent / population : 0;
   state.places = places;
   state.producers = idx.producers;
   refreshBonuses(state);
@@ -211,6 +219,7 @@ function needsTick(state: GameState): void {
   const moment = momentAt(state);
   const rain = WEATHER[moment.weather].rain;
   stepResearch(state);
+  stepLandmarks(state, fishEachSeason(state));
   stepHands(state, rain);
   const food = foodNeed(state);
   const jobs = jobsNeed(state);
@@ -224,6 +233,7 @@ function needsTick(state: GameState): void {
 
   let weighted = 0;
   let potential = 0;
+  let rent = 0;
   // No more move in than the era houses: raise the town hall to grow past it.
   const cap = populationCap(state.era);
   const homeList = buildingIndex(state).homes;
@@ -266,9 +276,12 @@ function needsTick(state: GameState): void {
 
     potential += b.happiness;
     weighted += b.happiness * b.residents;
+    rent += b.residents * (BUILDINGS[b.kind].rent ?? 0);
   }
 
   state.happiness = state.population > 0 ? weighted / state.population : homes > 0 ? potential / homes : 50;
+  state.rent = state.population > 0 ? rent / state.population : 0;
+  stepImproveAll(state);
   stepTrade(state);
   stepRequests(state);
   stepFestivals(state);
@@ -277,10 +290,10 @@ function needsTick(state: GameState): void {
 
 /**
  * Coins the homes pay each second. Villagers pay only as far as they are fed,
- * and more when happy, so a village left alone earns until its food runs out.
+ * more when happy, and more in a home of a better level, so a village left alone earns until its food runs out.
  */
 export function taxesPerSecond(state: GameState): number {
-  return state.population * TAX_RATE * foodNeed(state) * (0.4 + (0.8 * state.happiness) / 100) * (1 + state.taxBonus);
+  return state.population * TAX_RATE * foodNeed(state) * (0.4 + (0.8 * state.happiness) / 100) * (1 + state.taxBonus + payMore(state, 'taxes')) * (1 + state.rent);
 }
 
 /** What the village has in coins and in store, in coins. */

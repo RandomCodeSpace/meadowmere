@@ -7,7 +7,7 @@
 
 import { expect, type Page } from '@playwright/test';
 import { BUILD_GROUPS } from '../../src/sim/categories';
-import { BASE_STORAGE, BUILDINGS, CROP_ORDER, FISH_ORDER } from '../../src/sim/defs';
+import { BASE_STORAGE, BUILDINGS, CROP_ORDER, FISH_ORDER, LANDMARK_KINDS } from '../../src/sim/defs';
 import type { GameState } from '../../src/sim/state';
 import { dragRow, findSpot, openGame, openSettings, revealCard, setState, tapMap, tapTool, test, type GameWindow } from './helpers';
 
@@ -415,6 +415,34 @@ test('on the smallest phone everything along the top and in the strips keeps apa
   await expect(page.locator('#panel .study.running')).toBeVisible();
   expect(await problems('school, studying')).toEqual([]);
   await page.locator('#panel .close').tap();
+  // A landmark: what it costs, villagers at work on it, and one of a later era with the longest name.
+  await page.evaluate(() => {
+    const game = (window as GameWindow).meadowmere! as unknown as { state: GameState; openLandmark(kind: string): void };
+    Object.assign(game.state, { coins: 98_765, food: 80, wood: 60 });
+    game.openLandmark('hollow_tree');
+  });
+  await expect(page.locator('#panel [data-act="restore"]')).toBeEnabled();
+  expect(await problems('landmark')).toEqual([]);
+  // The gift can be read whole without moving the row, for every landmark.
+  const hidden = await page.evaluate(async (kinds) => {
+    const game = (window as GameWindow).meadowmere! as unknown as { openLandmark(kind: string): void };
+    const cut: string[] = [];
+    for (const kind of kinds) {
+      game.openLandmark(kind);
+      for (let frame = 0; frame < 3; frame++) await new Promise(requestAnimationFrame);
+      const row = document.querySelector<HTMLElement>('#panel .middle')!;
+      const gift = row.querySelector<HTMLElement>('.gift')!;
+      if (row.scrollWidth > row.clientWidth) cut.push(`${kind}: ${gift.textContent} (${row.scrollWidth} in ${row.clientWidth})`);
+    }
+    return cut;
+  }, [...LANDMARK_KINDS].reverse());
+  expect(hidden).toEqual([]);
+  await page.locator('#panel [data-act="restore"]').tap();
+  await expect(page.locator('#panel .at-work')).toBeVisible();
+  expect(await problems('landmark, at work')).toEqual([]);
+  await page.evaluate(() => ((window as GameWindow).meadowmere! as unknown as { openLandmark(kind: string): void }).openLandmark('ancient_gate'));
+  expect(await problems('landmark of a later era')).toEqual([]);
+  await page.locator('#panel .close').tap();
   for (const [what, open] of [['goals', '#quest'], ['level and weather', '#sky'], ['happiness', '#stat-happy']] as const) {
     await page.locator(open).tap();
     expect(await problems(what)).toEqual([]);
@@ -648,7 +676,8 @@ test('every card of Build and Plant can be brought into sight, its price whole a
     s.coins = 1e6;
     s.wood = s.stone = 99;
     s.owned.fill(1);
-    s.buildings.find((b) => b.kind === 'townhall')!.kind = 'townhall_5';
+    // The last age has the highest prices.
+    s.buildings.find((b) => b.kind === 'townhall')!.kind = 'townhall_7';
     s.rev++;
   });
   const upright = page.viewportSize()!.height > page.viewportSize()!.width;

@@ -55,7 +55,7 @@ export function wishHelp(state: GameState, id: number): { give?: true; building?
     case 'path': return build(['road']);
     case 'need': return build([ask.need === 'water' ? 'well' : 'market']);
     case 'improve': return { building: state.byId.get(wish.building) };
-    case 'assign': return { building: state.buildings.find((b) => b.kind === 'field' && !b.assign && !onWildLand(state, b)) };
+    case 'assign': return { building: state.buildings.find((b) => isKind(b.kind, 'field') && !b.assign && !onWildLand(state, b)) };
     case 'count': return ask.stat === 'traded' ? { merchant: true } : {};
   }
 }
@@ -79,7 +79,7 @@ export function roomHelp(state: GameState): { text: string; improve?: Building; 
 /** What to build when nothing in the village makes this yet, or null: something does or soon will, or it is not open yet. */
 export function firstMaker(state: GameState, what: Stored): BuildingKind | null {
   const makers = makersOf(what);
-  if (state.buildings.some((b) => makers.includes(b.construction?.kind ?? b.kind))) return null;
+  if (state.buildings.some((b) => makers.some((kind) => isKind(b.construction?.kind ?? b.kind, kind)))) return null;
   return makers.find((kind) => BUILDINGS[kind].category && BUILDINGS[kind].level <= state.level && (BUILDINGS[kind].era ?? 0) <= state.era) ?? null;
 }
 
@@ -91,7 +91,7 @@ export function orderSource(state: GameState, what: Stored) {
   const ready = makers.find(b => isReady(state, b));
   if (what === 'food') {
     const crop = CROP_ORDER.filter(kind => CROPS[kind].level <= state.level).pop()!;
-    const fields = state.buildings.filter(b => b.kind === 'field');
+    const fields = state.buildings.filter(b => isKind(b.kind, 'field'));
     const building = ready ?? (fields.some(b => !b.crop) ? undefined : makers[0]);
     return { building, tool: fields.length ? { type: 'seed', crop } as const : { type: 'build', kind: 'field' } as const, hint };
   }

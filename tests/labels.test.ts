@@ -120,8 +120,9 @@ describe('trade as the menus read it', () => {
     expect(dealOf(state)).toMatchObject({ gives: { count: 40, name: 'food' }, gets: { count: 5, name: 'wood' }, left: 2, why: 'Only 12 in store' });
     state.food = 40;
     expect(dealOf(state)!.why).toBeUndefined();
+    // A full store is no hindrance: what he gives goes in.
     state.wood = state.storage;
-    expect(dealOf(state)!.why).toBe('No room in store');
+    expect(dealOf(state)!.why).toBeUndefined();
     state.merchant.dealsLeft = 0;
     expect(dealOf(state)).toBeNull();
   });

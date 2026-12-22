@@ -3,9 +3,9 @@
 // for repeatable performance benchmarks and regression tests.
 
 import {
-  BUILDINGS, CROP_ORDER, MAP_H, MAP_W, MAX_LEVEL, PLOT_COUNT,
+  BASE_KIND, BUILDINGS, CROP_ORDER, MAP_H, MAP_W, MAX_LEVEL, PLOT_COUNT,
   TICK, WEATHER_BLEND_SECONDS, WEATHER_SPELL_SECONDS,
-  type BuildingKind, type CropKind,
+  isKind, type BuildingKind, type CropKind,
 } from '../../src/sim/defs';
 import { spawnCitizen } from '../../src/sim/citizens';
 import { serialize, type SaveData } from '../../src/sim/save';
@@ -13,7 +13,7 @@ import { recompute, settleNeeds, step } from '../../src/sim/sim';
 import {
   TOWNHALL_X, TOWNHALL_Y, newGame, placeBuilding, placementError,
   plantCrop, plotColumn, plotRow, refreshCapacity, regionAt, removeBuilding, tileIndex, townHall,
-  finishImprovement, upgradeBuilding, type Building, type GameState,
+  type Building, type GameState,
 } from '../../src/sim/state';
 import { emptySky, skyAt, spellAt, spellWeather, timeOfDay, weatherAt } from '../../src/sim/weather';
 
@@ -69,6 +69,13 @@ export function weatherTimes(seed: number): WeatherTimes {
   return { clearDay, night, heavyRain };
 }
 
+/** The levels of a building up to this kind, the first first. */
+function levelsTo(kind: BuildingKind): BuildingKind[] {
+  const levels = [BASE_KIND[kind]];
+  while (levels.at(-1) !== kind) levels.push(BUILDINGS[levels.at(-1)!].upgradeTo!);
+  return levels;
+}
+
 function tryPlace(state: GameState, kind: BuildingKind, x: number, y: number): Building | null {
   if (placementError(state, kind, x, y) !== null) return null;
   return placeBuilding(state, kind, x, y);
@@ -87,7 +94,8 @@ export function buildBenchmarkVillage(seed = BENCH_SEED): GameState {
   state.food = 10_000;
   state.xp = 100_000;
   state.quest = 30;
-  state.food = state.wood = state.stone = 80;
+  // Everything below costs wood or stone; what is left of it goes at the end.
+  state.wood = state.stone = 1e6;
 
   // Own 60 of 64 plots: all valley and all 4 outer regions, leaving the 4 far corners wild
   // so wild-land shading and land signposts stay exercised too.
@@ -98,7 +106,7 @@ export function buildBenchmarkVillage(seed = BENCH_SEED): GameState {
     state.owned[p] = corner ? 0 : 1;
   }
 
-  // A market town (see ERAS), so everything the village builds below is open: its hall is
+  // A steam town (see ERAS), so everything the village builds below is open: its hall is
   // raised directly, since the benchmark does not play its way to the era's needs.
   const hall = townHall(state);
   if (hall) {
@@ -112,7 +120,7 @@ export function buildBenchmarkVillage(seed = BENCH_SEED): GameState {
   for (let i = state.buildings.length - 1; i >= 0; i--) {
     const b = state.buildings[i]!;
     if (b.id >= state.wildBelow) continue;
-    if (b.kind === 'townhall') continue;
+    if (isKind(b.kind, 'townhall')) continue;
     const dx = Math.abs(b.x - (TOWNHALL_X + 1));
     const dy = Math.abs(b.y - (TOWNHALL_Y + 1));
     if (dx <= 28 && dy <= 28 && pick(b.x, b.y, 99) < 0.72) {
@@ -157,7 +165,8 @@ export function buildBenchmarkVillage(seed = BENCH_SEED): GameState {
   // Place core village buildings in concentric rings around the town hall.
   const homes: Building[] = [];
   const fields: Building[] = [];
-  const placeRing = (kind: BuildingKind, count: number, minR: number, maxR: number, stride = 3, upgrades = 0): Building[] => {
+  /** Rings of `kind`, `behind` so many levels behind the village's age (a new one is up to date). */
+  const placeRing = (kind: BuildingKind, count: number, minR: number, maxR: number, stride = 3, behind = 0): Building[] => {
     const out: Building[] = [];
     for (let r = minR; r <= maxR && out.length < count; r += stride) {
       for (let dy = -r; dy <= r && out.length < count; dy += stride) {
@@ -165,7 +174,11 @@ export function buildBenchmarkVillage(seed = BENCH_SEED): GameState {
           if (Math.max(Math.abs(dx), Math.abs(dy)) < r - stride + 1) continue;
           const b = tryPlace(state, kind, cx + dx, cy + dy);
           if (!b) continue;
-          for (let u = 0; u < upgrades; u++) if (upgradeBuilding(state, b.id) !== null) finishImprovement(state, b);
+          const levels = levelsTo(b.construction?.kind ?? b.kind);
+          const kindThen = levels[Math.max(0, levels.length - 1 - behind)]!;
+          if (b.construction) b.construction.kind = kindThen;
+          else b.kind = kindThen;
+          state.rev++;
           out.push(b);
         }
       }
@@ -173,39 +186,39 @@ export function buildBenchmarkVillage(seed = BENCH_SEED): GameState {
     return out;
   };
 
-  // Homes (mix of tier 1, 2, 3) with total housing capacity right around TARGET_VILLAGERS (~106).
-  homes.push(...placeRing('cottage', 6, 5, 22, 3, 2)); // 6 * 9 = 54
-  homes.push(...placeRing('cottage', 6, 6, 26, 3, 1)); // 6 * 6 = 36
-  homes.push(...placeRing('cottage', 4, 8, 30, 3, 0)); // 4 * 4 = 16  => total 106
+  // Homes of three ages, with beds for a little more than TARGET_VILLAGERS.
+  homes.push(...placeRing('cottage', 6, 5, 22, 3, 0)); // 6 * 10 = 60
+  homes.push(...placeRing('cottage', 6, 6, 26, 3, 2)); // 6 * 6 = 36
+  homes.push(...placeRing('cottage', 4, 8, 30, 3, 3)); // 4 * 4 = 16
 
   // Services, workshops, animated buildings (windmills, banners, clock towers, taverns, markets).
-  placeRing('market', 4, 4, 24, 4, 1);
-  placeRing('market', 4, 8, 30, 4, 0);
-  placeRing('tavern', 3, 5, 24, 4, 1);
-  placeRing('tavern', 3, 8, 30, 4, 0);
-  placeRing('bakery', 3, 5, 24, 4, 1);
-  placeRing('workshop', 3, 6, 26, 4, 1);
-  placeRing('windmill', 6, 8, 30, 4, 0);
-  placeRing('barn', 4, 8, 30, 4, 1);
-  placeRing('well', 10, 4, 30, 5, 1);
-  placeRing('school', 2, 6, 24, 5, 0);
-  placeRing('chapel', 2, 6, 24, 5, 0);
-  placeRing('clock_tower', 2, 5, 20, 4, 0);
-  placeRing('bandstand', 2, 6, 22, 4, 0);
-  placeRing('festival_tent', 3, 8, 28, 5, 0);
-  placeRing('pie_stall', 4, 6, 26, 4, 0);
-  placeRing('maypole', 3, 7, 26, 5, 0);
-  placeRing('fountain', 4, 5, 24, 5, 0);
-  placeRing('garden', 6, 6, 28, 4, 0);
+  placeRing('market', 4, 4, 24, 4, 0);
+  placeRing('market', 4, 8, 30, 4, 1);
+  placeRing('tavern', 3, 5, 24, 4, 0);
+  placeRing('tavern', 3, 8, 30, 4, 1);
+  placeRing('bakery', 3, 5, 24, 4, 0);
+  placeRing('workshop', 3, 6, 26, 4, 0);
+  placeRing('windmill', 6, 8, 30, 4, 1);
+  placeRing('barn', 4, 8, 30, 4, 0);
+  placeRing('well', 10, 4, 30, 5, 0);
+  placeRing('school', 2, 6, 24, 5, 1);
+  placeRing('chapel', 2, 6, 24, 5, 1);
+  placeRing('clock_tower', 2, 5, 20, 4, 1);
+  placeRing('bandstand', 2, 6, 22, 4, 1);
+  placeRing('festival_tent', 3, 8, 28, 5, 1);
+  placeRing('pie_stall', 4, 6, 26, 4, 1);
+  placeRing('maypole', 3, 7, 26, 5, 1);
+  placeRing('fountain', 4, 5, 24, 5, 1);
+  placeRing('garden', 6, 6, 28, 4, 1);
 
   // Animal pens so Herd renders chickens, sheep, cows and produce icons.
-  placeRing('coop', 4, 10, 32, 4, 1);
-  placeRing('coop', 4, 10, 34, 4, 0);
-  placeRing('sheep_pen', 4, 12, 34, 5, 0);
-  placeRing('cow_pen', 4, 12, 34, 5, 0);
+  placeRing('coop', 4, 10, 32, 4, 0);
+  placeRing('coop', 4, 10, 34, 4, 1);
+  placeRing('sheep_pen', 4, 12, 34, 5, 1);
+  placeRing('cow_pen', 4, 12, 34, 5, 1);
 
   // Fields planted with a mix of ripe, mid-growth and sprout crops.
-  fields.push(...placeRing('field', 48, 8, 34, 2, 0));
+  fields.push(...placeRing('field', 48, 8, 34, 2, 1));
 
   // Bridges / jetties wherever valid along ponds/river.
   let bridges = 0;
@@ -303,11 +316,12 @@ export function buildBenchmarkVillage(seed = BENCH_SEED): GameState {
   // Trim excess wilds past TARGET_BUILDINGS so building count stays ~1,500.
   for (let i = state.buildings.length - 1; i >= 0 && state.buildings.length > TARGET_BUILDINGS; i--) {
     const b = state.buildings[i]!;
-    if (b.id < state.wildBelow && b.kind !== 'townhall') removeBuilding(state, b.id);
+    if (b.id < state.wildBelow && !isKind(b.kind, 'townhall')) removeBuilding(state, b.id);
   }
   // Reset time cleanly to clearDay (keeping citizens' positions and crops).
   state.events.length = 0;
   state.coins = 50_000;
+  state.wood = state.stone = 80;
   state.food = Math.max(state.food, 2000);
 
   return state;

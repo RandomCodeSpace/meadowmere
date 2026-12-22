@@ -1,7 +1,7 @@
 // The looks of the ages: which one a building wears, and that the art has them all.
 import { describe, expect, it, vi } from 'vitest';
 import { readModel } from '../tools/assets.mjs';
-import { BUILDINGS, CITIZEN_BODIES, CITIZEN_HEADS, CLOTH_COLORS, CLOTH_SHADES, ERAS, type BuildingKind } from '../src/sim/defs';
+import { BASE_KIND, BUILDINGS, CITIZEN_BODIES, CITIZEN_HEADS, CLOTH_COLORS, CLOTH_SHADES, ERAS, LEVEL_OF, type BuildingKind } from '../src/sim/defs';
 import { allModelKeys, type PackedModel } from '../src/render/pack';
 import { LAST_AGE, LOOK_FROM, ageLookOf, citizenModel, cornerModel, familyBase, lookAge, lookKeys, lookModel, lookOf, neededAges, nextAgeFor } from '../src/sim/looks';
 import { DYED_MARK, ModelLibrary, markBuilding, markDyed } from '../src/render/models';
@@ -18,11 +18,12 @@ describe('looks of the ages', () => {
     for (const kind of kinds) for (let era = 0; era < ERAS.length; era++) expect(lookKeys()).toContain(lookModel(kind, era));
   });
 
-  it('puts a building kept up to date in the age of its era, and each tier behind one age back', () => {
-    expect([0, 1, 2, 3, 4].map((era) => lookAge('field', era))).toEqual([1, 2, 3, 4, 5]);
-    expect([0, 1, 2, 3, 4].map((era) => lookAge('barn', era))).toEqual([1, 1, 1, 1, 1]);
-    expect((['barn', 'barn_2', 'barn_3', 'barn_4', 'barn_5'] as const).map((kind) => lookAge(kind, 4))).toEqual([1, 2, 3, 4, 5]);
-    expect(ERAS.map((era, i) => lookAge(era.hall, i))).toEqual([1, 2, 3, 4, 5]);
+  it('draws a building in the age of its level, and what has none in that of the village', () => {
+    // The level of a building is the age it is drawn in, whatever the village is by now.
+    for (const kind of kinds) if (BASE_KIND[kind] !== kind || BUILDINGS[kind].upgradeTo) for (let era = 0; era < ERAS.length; era++) expect(lookAge(kind, era), kind).toBe(LEVEL_OF[kind]);
+    expect(ERAS.map((era, i) => lookAge(era.hall, i))).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    // What has no levels wears the age of the village.
+    expect(ERAS.map((_, era) => lookAge('jetty', era))).toEqual([1, 2, 3, 4, 5, 6, 7]);
     // Some buildings only come into the world in a later age.
     expect(lookAge('mine', 0)).toBe(4);
     expect(lookAge('tree_oak', 2)).toBe(0);
@@ -54,7 +55,7 @@ describe('looks of the ages', () => {
   });
 
   it('gives a street different homes, the same one each time, and shows the first in the menus', () => {
-    expect([0, 0.4, 0.99].map((pick) => lookModel('cottage_3', 3, pick))).toEqual(['cottage_a4', 'cottage_a4_2', 'cottage_a4_3']);
+    expect([0, 0.4, 0.99].map((pick) => lookModel('cottage_4', 3, pick))).toEqual(['cottage_a4', 'cottage_a4_2', 'cottage_a4_3']);
     expect(lookModel('school_4', 3, 0.99)).toBe('school_a4');
     expect(lookKeys(true)).not.toContain('cottage_a4_2');
     expect(lookOf('cottage_a4_2')).toEqual({ kind: 'cottage', age: 4 });
@@ -105,8 +106,8 @@ describe('looks of the ages', () => {
     expect(neededAges({
       era: 3,
       buildings: [{ kind: 'townhall_4' }, { kind: 'barn' }, { kind: 'cottage_2' }, { kind: 'windmill' }, { kind: 'road' }],
-    })).toEqual([1, 3, 4]);
-    expect(ERAS.map((_, era) => nextAgeFor(era))).toEqual([2, 3, 4, 5, 0]);
+    })).toEqual([1, 2, 3, 4]);
+    expect(ERAS.map((_, era) => nextAgeFor(era))).toEqual([2, 3, 4, 5, 6, 7, 0]);
   });
 
   it('falls back to the newest loaded look and swaps cleanly when the target age arrives', () => {

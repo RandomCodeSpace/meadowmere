@@ -10,7 +10,7 @@ import {
 } from '../sim/defs';
 import { regionEra } from '../sim/eras';
 import { cropTag } from '../sim/seasons';
-import { atBuildLimit, buildLimit, buildingCount, upgradeError, xpForLevel, type Building, type GameState } from '../sim/state';
+import { atBuildLimit, buildLimit, buildingCount, defNow, upgradeError, xpForLevel, type Building, type GameState } from '../sim/state';
 import { seasonAt } from '../sim/weather';
 import { $, escapeHtml, forget, formatTime, number, setAttr, setHtml, toggle } from './dom';
 import { factsHtml, factsOf, placeOf } from './facts';
@@ -209,9 +209,10 @@ export class BuildStrip {
       return;
     }
     // Still picked, so the player can see it, but say plainly why it will not build yet.
-    const short = priceOf(state, def).filter((p) => p.have < p.need).pop();
-    if (short?.id === 'coins') this.handlers.toast(`${def.name}: ${short.need - short.have} 🪙 more to go`, 'bad');
-    else if (short) this.handlers.toast(`${def.name}: ${materialSource(state, short.good!)}`, 'bad');
+    const now = defNow(state, kind);
+    const short = priceOf(state, now).filter((p) => p.have < p.need).pop();
+    if (short?.id === 'coins') this.handlers.toast(`${now.name}: ${short.need - short.have} 🪙 more to go`, 'bad');
+    else if (short) this.handlers.toast(`${now.name}: ${materialSource(state, short.good!)}`, 'bad');
     this.handlers.setTool({ type: 'build', kind });
   }
 
@@ -237,7 +238,7 @@ export class BuildStrip {
       this.cards.innerHTML = build ? this.kindCards(state, won) : CROP_ORDER.map((c) => cropCard(state, c, false)).join('');
       this.prices = [...this.cards.querySelectorAll<HTMLElement>('.card:not(.locked)')].map((el) => {
         const kind = (el.dataset.kind as BuildingKind | undefined) ?? null;
-        return { el, kind, coins: kind ? BUILDINGS[kind].cost : CROPS[el.dataset.crop as CropKind].cost };
+        return { el, kind, coins: kind ? defNow(state, kind).cost : CROPS[el.dataset.crop as CropKind].cost };
       });
       this.strip.measure();
     }
@@ -278,14 +279,15 @@ export class BuildStrip {
   }
 
   private kindCard(state: GameState, kind: BuildingKind, locked: boolean): string {
-    const def = BUILDINGS[kind];
+    // Still closed: what opens it, and what it is called then.
+    const def = locked ? BUILDINGS[kind] : defNow(state, kind);
     const price = priceOf(state, def);
     const byLevel = state.level < def.level;
     const free = !locked && def.gift;
     const label = free ? `${def.name}, yours to put up` : locked ? `${def.name}, opens ${byLevel ? `at level ${def.level}` : `when you become a ${ERAS[def.era ?? 0]!.name}`}` : `${def.name}, ${priceWords(price)}`;
     const tag = free ? icon('festival') : locked ? `${icon('locked')}<b>${byLevel ? def.level : ERAS[def.era ?? 0]!.name}</b>`
       : priceHtml(price) + (BUILD_LIMITS[kind] ? `<span class="done">${icon('check')}<b class="quota"></b></span>` : '');
-    return `<button class="card${locked ? ' locked' : ''}" data-kind="${kind}" aria-label="${escapeHtml(label)}">${pictureOf(kind, state.era, this.baseUrl)}<span class="tag">${tag}</span></button>`;
+    return `<button class="card${locked ? ' locked' : ''}" data-kind="${kind}" aria-label="${escapeHtml(label)}">${pictureOf(def.kind, state.era, this.baseUrl)}<span class="tag">${tag}</span></button>`;
   }
 
   private refreshTabs(state: GameState, show: boolean, owned: number): void {
@@ -318,7 +320,7 @@ export class BuildStrip {
         toggle(el, 'poor', state.coins < coins);
         continue;
       }
-      toggle(el, 'poor', markShort(el, priceOf(state, BUILDINGS[kind])));
+      toggle(el, 'poor', markShort(el, priceOf(state, defNow(state, kind))));
       const most = buildLimit(kind, state.era);
       if (most === undefined) continue;
       const count = buildingCount(state, kind);
@@ -330,7 +332,7 @@ export class BuildStrip {
   }
 
   private noteKind(state: GameState, kind: BuildingKind): void {
-    const def = BUILDINGS[kind];
+    const def = defNow(state, kind);
     const most = buildLimit(kind, state.era);
     // Where it goes comes first: with that wrong, nothing else matters.
     const place = placeOf(def);

@@ -104,8 +104,9 @@ export class TopBar {
   /** `clock` is the time as the menus write it, `upgrades` how many buildings can be improved now. */
   update(state: GameState, clock: string, upgrades: number): void {
     this.fit();
-    const write = this.short ? compact : number;
     for (const [id, stat] of this.stats) {
+      // The three stores have a bar to say how full they are: in the late ages, with a long goal beside them, there is no room for every digit.
+      const write = this.short || id !== 'coins' ? compact : number;
       const have = Math.floor(stock(state, id));
       const most = limit(state, id);
       // A material can change its name and picture with the age.

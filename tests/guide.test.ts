@@ -327,8 +327,8 @@ describe('the hand leads to the end of what can be done', () => {
     const { state, home } = village();
     place(state, 'cottage', -6, 0);
     state.quest = QUESTS.findIndex((q) => q.id === 'upgrade');
-    Object.assign(state, { coins: 5000, wood: 100, stone: 100, level: 10 });
-    const step = handStep(state, none);
+    Object.assign(state, { coins: 5000, wood: 100, stone: 100, level: 10, era: 1 });
+    const step = guideStep(state, none);
     expect(step).toMatchObject({ kind: 'tile', text: 'Tap the cottage' });
     expect(upgradeBuilding(state, home.id)).not.toBeNull();
     expect(guideStep(state, none)).toBeNull();
@@ -545,6 +545,7 @@ describe('the guide for what the school teaches', () => {
 
   it('points directly at the crop to keep once the seed drill is known', () => {
     const state = onGoal('assign', 1);
+    state.wood = 50;
     learn(state, 'seed_drill');
     const field = place(state, 'field', 5, 0);
     state.coins = 10;

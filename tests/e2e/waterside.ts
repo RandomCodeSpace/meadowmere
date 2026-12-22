@@ -128,6 +128,8 @@ export function waterside(seed = 20261220): Waterside {
   state.xp = xpForLevel(10);
   state.coins = 20000;
   state.food = 200;
+  // A town builds at the level of its age, which takes wood.
+  state.wood = 100;
   const pond = pondNearHall(state);
   const jetty = jettyNear(state, pond.x, pond.y)!;
   const boathouse = placeNear(state, 'boathouse', pond.x + 1, pond.y + 2)!;

@@ -58,7 +58,7 @@ test('the cards for testing wait behind five quick taps on the version', async (
   await expect(meter).toHaveCount(0);
   await expect(crowd).toHaveCount(0);
   const version = settings.locator('[data-act="version"]');
-  await expect(version).toHaveText(/^Version \d{4}\.\d\d\.\d\d$/);
+  await expect(version).toHaveText(/^Version \d{4}\.\d\d\.\d\d[a-z]?$/);
   for (let i = 0; i < 4; i++) await version.tap();
   await expect(crowd).toHaveCount(0);
   await version.tap();

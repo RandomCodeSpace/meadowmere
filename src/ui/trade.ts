@@ -60,6 +60,6 @@ export function dealOf(state: GameState): Deal | null {
   const gives = partOf(state, deal.take, deal.takes);
   return {
     gives, gets: partOf(state, deal.give, deal.gives), left: dealsLeft,
-    why: error === 'short' ? `Only ${gives.have.toLocaleString('en-US')} in store` : error ? 'No room in store' : undefined,
+    why: error ? `Only ${gives.have.toLocaleString('en-US')} in store` : undefined,
   };
 }

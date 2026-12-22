@@ -180,6 +180,6 @@ describe('the visitors', () => {
       expect(readModel(caravanModel(era))).not.toBeNull();
       expect(allModelKeys()).toContain(caravanModel(era));
     }
-    expect(caravanModel(0)).toBe('caravan_vehicle_a3');
+    expect(caravanModel(0)).toBe('caravan_vehicle_a4');
   });
 });

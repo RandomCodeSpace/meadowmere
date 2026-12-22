@@ -1,6 +1,6 @@
 // Small helpers the rules' tests share.
 
-import { BUILDINGS, DAY_SECONDS, DAY_START, MAP_H, MAP_W, REQUESTS, REQUEST_STAY, type BuildingKind, type RequestKind, type Stored } from '../src/sim/defs';
+import { BASE_KIND, BUILDINGS, DAY_SECONDS, DAY_START, MAP_H, MAP_W, REQUESTS, REQUEST_STAY, type BuildingKind, type RequestKind, type Stored } from '../src/sim/defs';
 import { leftBehind, upToDate } from '../src/sim/eras';
 import { requestHave } from '../src/sim/requests';
 import { learn } from '../src/sim/research';
@@ -35,6 +35,15 @@ export function put(state: GameState, kind: BuildingKind): Building {
     }
   }
   throw new Error(`no room for ${kind}`);
+}
+
+/**
+ * What a kind saved before there was a level for every age was first built as
+ * (`cottage_3` was a cottage). What it became is in tests/levels.test.ts.
+ */
+export function firstOf(saved: string): BuildingKind {
+  const first = saved.replace(/_[2-5]$/, '') as BuildingKind;
+  return BASE_KIND[first] ?? (saved as BuildingKind);
 }
 
 /** Builds, improves and learns, for nothing, all that raising the hall next asks for, so that nothing is left behind. */

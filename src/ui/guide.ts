@@ -10,8 +10,8 @@
 // by a player who only follows, in tests/follow.test.ts; `Guide` puts it on screen.
 
 import {
-  BUILDINGS, CROPS, ERAS, GROUP_INFO, LANTERN_LEVEL, MAP_H, MAP_W, MOVE_IN_HAPPINESS, NEED_ORDER, NEED_WEIGHTS, PLOT_COUNT, PLOT_SIZE, REGION_INFO, REQUESTS, REQUEST_NEAR,
-  SEASONS, TECHS, type BuildingKind, type CropKind, type NeedKind, type Region, type TechKind,
+  BUILDINGS, CROPS, ERAS, GROUP_INFO, LANDMARKS, LANTERN_LEVEL, MAP_H, MAP_W, MOVE_IN_HAPPINESS, NEED_ORDER, NEED_WEIGHTS, PLOT_COUNT, PLOT_SIZE, REGION_INFO, REQUESTS, REQUEST_NEAR,
+  SEASONS, TECHS, isKind, type BuildingKind, type CropKind, type NeedKind, type Region, type TechKind,
 } from '../sim/defs';
 import { eraNeeds, leftBehind, populationCap, resourceInfo, type GroupState } from '../sim/eras';
 import { HARBOUR_Y } from '../sim/coast';
@@ -21,6 +21,7 @@ import { groupOf, isDecoration } from '../sim/categories';
 import {
   bestSchool, buildTime, improveTime, known, nextTowards, openTechs, reasonText, researchError, researchLeft, researchWaits, schoolAge,
 } from '../sim/research';
+import { landmarkError, landmarkReason, landmarkSite, nextLandmark, restoringLeft } from '../sim/landmarks';
 import { QUESTS, currentQuest, goalIndex, isEraGoal, regionsOwned } from '../sim/quests';
 import { requestsOf, type RequestView } from '../sim/requests';
 import { cropSeason, cropsIn, listWords } from '../sim/seasons';
@@ -29,7 +30,7 @@ import {
   WAGON_H, WAGON_W, canFill, caravanHere, caravanStop, cartSpot, merchantHere, swapError,
 } from '../sim/trade';
 import {
-  atBuildLimit, buildingAt, cropStage, hasAdjacentWater, landError, onWildLand, placementError, plotLand, plotRect, produceReady, regionAt,
+  atBuildLimit, buildingAt, cropStage, defNow, hasAdjacentWater, landError, onWildLand, placementError, plotLand, plotRect, produceReady, regionAt,
   improvementCost, tileOwned, townHall, upgradeError, upgradePrice, waitsForRoom,
   type Building, type GameState, landLevel, landPrice,
 } from '../sim/state';
@@ -65,7 +66,9 @@ export type GuideStep =
   /** A fish that can be caught now, at this point of the water. */
   | { kind: 'fish'; x: number; y: number; text: string }
   /** The button of the label that stands over something small. */
-  | { kind: 'label'; act: string; text: string };
+  | { kind: 'label'; act: string; text: string }
+  /** A landmark, past the map's edge. */
+  | { kind: 'landmark'; x: number; y: number; text: string };
 
 export interface GuideContext {
   tool: Tool;
@@ -227,7 +230,8 @@ function nearest(state: GameState, test: (b: Building) => boolean): Building | n
  */
 function buildFlow(state: GameState, ctx: GuideContext, kind: BuildingKind, by?: Building, reach?: number): GuideStep | null {
   const def = BUILDINGS[kind];
-  if (state.level < def.level || state.era < (def.era ?? 0) || state.coins < def.cost || !hasMaterials(state, def) || !def.category || atBuildLimit(state, kind)) return null;
+  const now = defNow(state, kind);
+  if (state.level < def.level || state.era < (def.era ?? 0) || state.coins < now.cost || !hasMaterials(state, now) || !def.category || atBuildLimit(state, kind)) return null;
   if (state.sites.some((b) => b.construction?.kind === kind)) return null;
   const tool = ctx.tool;
   const within = by && { reach: reach ?? def.beautyRadius ?? def.waterRadius ?? def.marketRadius };
@@ -235,7 +239,7 @@ function buildFlow(state: GameState, ctx: GuideContext, kind: BuildingKind, by?:
   if (tool.type !== 'build') return ctx.selected ? null : { kind: 'tool', tool: 'build', building: kind, text: 'Tap Build' };
   const group = groupOf(kind);
   if (!group.kinds.includes(tool.kind)) return { kind: 'tab', group: group.id, text: `Open ${group.name}` };
-  if (tool.kind !== kind) return { kind: 'card', building: kind, text: `Pick the ${def.name}` };
+  if (tool.kind !== kind) return { kind: 'card', building: kind, text: `Pick the ${now.name}` };
   // A well belongs by the homes it serves; a building of the outer regions in
   // its region; everything else near the town hall.
   const home = by ?? (kind === 'well' ? nearest(state, (b) => !!BUILDINGS[b.kind].housing) : null);
@@ -243,7 +247,7 @@ function buildFlow(state: GameState, ctx: GuideContext, kind: BuildingKind, by?:
   const water = !region && (def.beside === 'water' || def.onWater || kind === 'canal') ? waterNearHall(state) : null;
   const near = by ? centre(by) : region ?? water ?? (home ? centre(home) : hall(state) ? centre(hall(state)!) : { x: MAP_W / 2, y: MAP_H / 2 });
   const text = kind === 'canal' ? 'Mark this tile'
-    : isEraGoal(state) ? 'Build the ' + def.name + ' first'
+    : isEraGoal(state) ? 'Build the ' + now.name + ' first'
     : def.paint ? 'Tap, or drag for more' : 'Tap here to build';
   return { kind: 'place', building: kind, near, ...within, text };
 }
@@ -272,13 +276,13 @@ function needFlow(state: GameState, ctx: GuideContext): GuideStep | null {
 
 /** Sowing an empty field: with `want`, that crop (an order asks for it); otherwise the seed in hand, or wheat. */
 function plantFlow(state: GameState, ctx: GuideContext, want?: CropKind): GuideStep | null {
-  const empty = nearest(state, (b) => b.kind === 'field' && !b.crop);
+  const empty = nearest(state, (b) => isKind(b.kind, 'field') && !b.crop);
   if (!empty) return null;
   const crop = want ?? (ctx.tool.type === 'seed' ? ctx.tool.crop : 'wheat');
   if (state.coins < CROPS[crop].cost || state.level < CROPS[crop].level) return null;
   if (ctx.tool.type !== 'seed') {
     // One field alone is quicker from its own strip: a tap on it, with whatever in hand, and a seed. (The first time shows where Plant is.)
-    const alone = state.stats.planted > 0 && !ctx.selected && !state.buildings.some((b) => b !== empty && b.kind === 'field' && !b.crop);
+    const alone = state.stats.planted > 0 && !ctx.selected && !state.buildings.some((b) => b !== empty && isKind(b.kind, 'field') && !b.crop);
     if (alone) return { kind: 'tile', id: empty.id, text: 'Tap the field' };
     if (ctx.selected?.id === empty.id) {
       return want ? { kind: 'panel', act: 'plant', crop: want, text: `Plant ${CROPS[want].name.toLowerCase()}` } : { kind: 'panel', act: 'plant', text: 'Pick a seed' };
@@ -341,18 +345,18 @@ function techFlow(state: GameState, ctx: GuideContext, tech: TechKind): GuideSte
   if (!known(state, tech)) return researchFlow(state, ctx, [tech]);
   if (ctx.sheet) return null;
   if (tech === 'herders') return buildFlow(state, ctx, 'coop');
-  if (ctx.selected?.kind === 'field') return { kind: 'panel', act: 'assign', crop: 'wheat', text: 'Pick a crop to keep' };
-  const field = nearest(state, (b) => b.kind === 'field');
+  if (ctx.selected && isKind(ctx.selected.kind, 'field')) return { kind: 'panel', act: 'assign', crop: 'wheat', text: 'Pick a crop to keep' };
+  const field = nearest(state, (b) => isKind(b.kind, 'field'));
   return field ? gatherFlow(ctx, field, 'assign', 'Tap a field', 'Pick a crop to keep') : buildFlow(state, ctx, 'field');
 }
 
 /** Sowing an empty field, or building one first when the village has none (the player cleared them). */
 function sowFlow(state: GameState, ctx: GuideContext, want?: CropKind): GuideStep | null {
-  return plantFlow(state, ctx, want) ?? (state.buildings.some((b) => b.kind === 'field') ? null : buildFlow(state, ctx, 'field'));
+  return plantFlow(state, ctx, want) ?? (state.buildings.some((b) => isKind(b.kind, 'field')) ? null : buildFlow(state, ctx, 'field'));
 }
 
 function harvestFlow(state: GameState, ctx: GuideContext): GuideStep | null {
-  const ripe = nearest(state, (b) => b.kind === 'field' && cropStage(state, b) === 3 && !waitsForRoom(state, b));
+  const ripe = nearest(state, (b) => isKind(b.kind, 'field') && cropStage(state, b) === 3 && !waitsForRoom(state, b));
   if (ripe) return gatherFlow(ctx, ripe, 'harvest', 'Tap to harvest', 'Tap Harvest');
   if (state.buildings.some((b) => b.crop)) return null;
   return sowFlow(state, ctx);
@@ -369,7 +373,7 @@ function cropFlow(state: GameState, ctx: GuideContext, want: CropKind): GuideSte
 function seasonFlow(state: GameState, ctx: GuideContext): GuideStep | null {
   const season = seasonAt(state);
   const inSeason = (b: Building): boolean => !!b.crop && cropSeason(b.crop.kind, season) === 'best';
-  const ripe = nearest(state, (b) => b.kind === 'field' && inSeason(b) && cropStage(state, b) === 3 && !waitsForRoom(state, b));
+  const ripe = nearest(state, (b) => isKind(b.kind, 'field') && inSeason(b) && cropStage(state, b) === 3 && !waitsForRoom(state, b));
   if (ripe) return gatherFlow(ctx, ripe, 'harvest', 'Tap to harvest', 'Tap Harvest');
   if (state.buildings.some(inSeason)) return null;
   // They can take their time to grow: something to eat comes first.
@@ -398,13 +402,13 @@ const HAPPY = 70;
  */
 function workFlow(state: GameState, ctx: GuideContext): GuideStep | null {
   const ready = nearest(state, (b) => !onWildLand(state, b) && !waitsForRoom(state, b)
-    && (b.kind === 'field' ? cropStage(state, b) === 3 : produceReady(state, b)));
+    && (isKind(b.kind, 'field') ? cropStage(state, b) === 3 : produceReady(state, b)));
   if (ready) {
-    return ready.kind === 'field' ? gatherFlow(ctx, ready, 'harvest', 'Tap to harvest', 'Tap Harvest') : gatherFlow(ctx, ready, 'collect', 'Tap to collect', 'Tap Collect');
+    return isKind(ready.kind, 'field') ? gatherFlow(ctx, ready, 'harvest', 'Tap to harvest', 'Tap Harvest') : gatherFlow(ctx, ready, 'collect', 'Tap to collect', 'Tap Collect');
   }
   // The coins the goal is saving for stay in the purse.
   const goal = BUILD_GOALS[currentQuest(state)?.quest.id ?? ''];
-  const spare = state.coins - (goal ? BUILDINGS[goal].cost : 0);
+  const spare = state.coins - (goal ? defNow(state, goal).cost : 0);
   // With a full store more food helps nobody; seeds cost coins too, so while they are being saved fields rest a little sooner.
   if (state.food < state.storage * (spare < 0 ? PLENTY : 1)) {
     // The seed in hand; with little to eat, the quickest.
@@ -413,8 +417,8 @@ function workFlow(state: GameState, ctx: GuideContext): GuideStep | null {
   }
   // Wishes have a goal of their own first.
   if (state.stats.filled > 0 && readyWish(state)) return wishFlow(state, ctx);
-  const fields = state.buildings.filter((b) => b.kind === 'field').length;
-  if (fields < FIRST_FIELDS + state.population / VILLAGERS_A_FIELD && spare >= BUILDINGS.field.cost + CROPS.wheat.cost) {
+  const fields = state.buildings.filter((b) => isKind(b.kind, 'field')).length;
+  if (fields < FIRST_FIELDS + state.population / VILLAGERS_A_FIELD && spare >= defNow(state, 'field').cost + CROPS.wheat.cost) {
     const more = buildFlow(state, ctx, 'field');
     if (more) return more;
   }
@@ -423,7 +427,9 @@ function workFlow(state: GameState, ctx: GuideContext): GuideStep | null {
   const want = wanting(state) && state.coins >= BUILDINGS.flowerbed.cost ? needFlow(state, ctx) : null;
   if (want) return want;
   if (hungry(state)) return wishFlow(state, ctx);
-  if (state.housing <= state.population && state.housing < Math.min(populationCap(state.era), fields * VILLAGERS_FED) && spare >= BUILDINGS.cottage.cost) {
+  // With a store nearly full of food there is enough for another family, whatever the fields give.
+  const fed = state.food >= state.storage * PLENTY ? Infinity : fields * VILLAGERS_FED;
+  if (state.housing <= state.population && state.housing < Math.min(populationCap(state.era), fed) && spare >= defNow(state, 'cottage').cost) {
     const home = buildFlow(state, ctx, 'cottage');
     if (home) return home;
   }
@@ -521,8 +527,8 @@ function oneWish(state: GameState, ctx: GuideContext, wish: RequestView): GuideS
       return b && upgradeError(state, b) === null ? gatherFlow(ctx, b, 'upgrade', `Improve the ${BUILDINGS[b.kind].name}`, 'Tap to improve') : null;
     }
     case 'assign': {
-      const field = nearest(state, (b) => b.kind === 'field' && !b.assign && !onWildLand(state, b));
-      if (ctx.selected?.kind === 'field') return { kind: 'panel', act: 'assign', crop: 'wheat', text: 'Pick a crop to keep' };
+      const field = nearest(state, (b) => isKind(b.kind, 'field') && !b.assign && !onWildLand(state, b));
+      if (ctx.selected && isKind(ctx.selected.kind, 'field')) return { kind: 'panel', act: 'assign', crop: 'wheat', text: 'Pick a crop to keep' };
       return field && gatherFlow(ctx, field, 'assign', 'Tap a field', 'Pick a crop to keep');
     }
     case 'count':
@@ -540,7 +546,7 @@ function oneWish(state: GameState, ctx: GuideContext, wish: RequestView): GuideS
       const maker = nearest(state, (b) => BUILDINGS[b.kind].produce?.gives === what && produceReady(state, b) && !waitsForRoom(state, b));
       if (maker) return gatherFlow(ctx, maker, 'collect', `Collect ${what} for a wish`, 'Tap Collect');
       if (what !== 'food') return null;
-      const ripe = nearest(state, (b) => b.kind === 'field' && cropStage(state, b) === 3 && !waitsForRoom(state, b));
+      const ripe = nearest(state, (b) => isKind(b.kind, 'field') && cropStage(state, b) === 3 && !waitsForRoom(state, b));
       if (ripe) return gatherFlow(ctx, ripe, 'harvest', 'Harvest for a wish', 'Tap Harvest');
       // Already growing: nothing to do but wait for it.
       return state.buildings.some((b) => b.crop) ? null : sowFlow(state, ctx);
@@ -645,6 +651,17 @@ function caravanFlow(state: GameState, ctx: GuideContext): GuideStep | null {
   return ctx.selected ? null : { kind: 'tile', id: stop.id, text: 'Tap the caravan' };
 }
 
+/** To the landmark that can be worked on, and the button that pays for its next step. */
+function landmarkFlow(state: GameState, ctx: GuideContext): GuideStep | null {
+  const kind = nextLandmark(state);
+  const site = kind && landmarkSite(state, kind);
+  if (!site || landmarkError(state, site.kind) !== null) return null;
+  if (ctx.sheet === 'landmark') return { kind: 'sheet', act: 'restore', text: 'Tap to begin' };
+  if (ctx.sheet) return null;
+  if (ctx.tool.type !== 'none') return doneStep(ctx.tool);
+  return ctx.selected ? null : { kind: 'landmark', x: site.x, y: site.z, text: `Tap the ${LANDMARKS[site.kind].name}` };
+}
+
 /** What the player should tap next for the current goal, or null when there is nothing to point at. */
 export function guideStep(state: GameState, ctx: GuideContext): GuideStep | null {
   const quest = currentQuest(state);
@@ -670,6 +687,7 @@ export function guideStep(state: GameState, ctx: GuideContext): GuideStep | null
     case 'merchant':
       return merchantFlow(state, ctx);
   }
+  if (quest.quest.landmark) return landmarkFlow(state, ctx);
   if (id === 'research1') return researchFlow(state, ctx);
   if (quest.quest.group === 'research') return researchFlow(state, ctx, missingTechs(state));
   if (quest.quest.tech) return techFlow(state, ctx, quest.quest.tech);
@@ -720,7 +738,7 @@ export function guideStep(state: GameState, ctx: GuideContext): GuideStep | null
     case 'upgrade': {
       // One is enough, and it takes a while.
       if (state.sites.some((b) => b.improvement && BUILDINGS[b.kind].housing)) return null;
-      const home = nearest(state, (b) => b.kind === 'cottage' && upgradeError(state, b) === null);
+      const home = nearest(state, (b) => isKind(b.kind, 'cottage') && upgradeError(state, b) === null);
       return home ? gatherFlow(ctx, home, 'upgrade', 'Tap the cottage', 'Tap to upgrade') : null;
     }
     case 'fish1':
@@ -797,13 +815,14 @@ function goalNeeds(state: GameState, kind: BuildingKind): string | null {
   const def = BUILDINGS[kind];
   if (state.level < def.level) return `The ${def.name} opens at level ${def.level}`;
   if (state.era < (def.era ?? 0)) return `The ${def.name} opens in the ${ERAS[def.era!]!.name} era`;
-  const short = Math.ceil(def.cost - state.coins);
-  if (short > 0) return `The ${def.name} costs ${def.cost} 🪙: ${short} more to go`;
-  for (const m of materialCost(def)) {
+  const now = defNow(state, kind);
+  const short = Math.ceil(now.cost - state.coins);
+  if (short > 0) return `The ${now.name} costs ${now.cost} 🪙: ${short} more to go`;
+  for (const m of materialCost(now)) {
     const have = state[m.good];
     if (have < m.count) {
       const g = resourceInfo(m.good, state.era);
-      return `The ${def.name} needs ${m.count} ${g.emoji} ${g.name.toLowerCase()} (have ${have}): ${materialSource(state, m.good)}`;
+      return `The ${now.name} needs ${m.count} ${g.emoji} ${g.name.toLowerCase()} (have ${have}): ${materialSource(state, m.good)}`;
     }
   }
   return null;
@@ -856,7 +875,7 @@ function improveFlow(state: GameState, ctx: GuideContext, groups: readonly Group
 function groupWaiting(state: GameState, g: GroupState): string {
   if (g.group === 'research') return researchWaiting(state, g.techs);
   const { emoji } = GROUP_INFO[g.group];
-  const build = g.missing.map((m) => (m.count > 1 ? `${m.count} more of the ${BUILDINGS[m.kind].name}` : `a ${BUILDINGS[m.kind].name}`));
+  const build = g.missing.map((m) => (m.count > 1 ? `${m.count} more of the ${defNow(state, m.kind).name}` : `a ${defNow(state, m.kind).name}`));
   if (build.length) return `${emoji} Still to build: ${listWords(build)}.`;
   const waiting = g.behind.map((id) => state.byId.get(id)!);
   const next = waiting.find((b) => !b.improvement && !b.construction);
@@ -870,13 +889,22 @@ function groupWaiting(state: GameState, g: GroupState): string {
 /** What the next era still needs, in words, e.g. "Town needs: 55 villagers (41), a School". */
 function eraWaiting(state: GameState): string {
   const next = ERAS[state.era + 1];
-  if (!next) return '🏙️ Your village is a city.';
+  if (!next) return `${ERAS[state.era]!.emoji} Your village is a ${ERAS[state.era]!.name}.`;
   const missing = eraNeeds(state, state.era + 1).filter((n) => !n.met)
     .map((n) => (n.kind === 'group' ? `${n.text.toLowerCase()} (${n.have} of ${n.need})` : `${n.text} (${Math.floor(n.have)} now)`));
   const hall = townHall(state);
   if (hall?.improvement) return `🔨 The town hall is being raised. ${formatTime(improveTime(state, hall.improvement.to) - (state.time - hall.improvement.startedAt))} to go.`;
   if (missing.length === 0) return `${next.emoji} Tap the town hall, then raise it to become a ${next.name}.`;
   return `${next.emoji} To become a ${next.name}, the village needs ${missing.join(', ')}. Tap the town hall to see the list.`;
+}
+
+/** What the goal of restoring an old place waits for. */
+function landmarkWaiting(state: GameState): string {
+  const kind = nextLandmark(state);
+  if (!kind) return `🏛️ More old places open in the ${ERAS[state.era + 1]?.name ?? 'next era'}.`;
+  const { name } = LANDMARKS[kind];
+  if (state.restoring) return `🔨 Villagers are at work on the ${name}: ${formatTime(restoringLeft(state))} to go.`;
+  return `🔨 ${name}: ${landmarkReason(state, kind).toLowerCase()}`;
 }
 
 /** What to tell a player who asks about a goal the guide has nothing to point at right now. */
@@ -898,6 +926,7 @@ export function goalWaiting(state: GameState): string {
     if (state.buildings.some((b) => b.crop)) return '🌾 Your crops are growing.';
     return '🌱 Build a field, then plant seeds in it.';
   }
+  if (currentQuest(state)?.quest.landmark) return landmarkWaiting(state);
   if (id === 'collect5') return '🥚 The animals are busy. Come back soon.';
   if (id === 'research1') return researchWaiting(state, openTechs(state));
   if (id === 'school') {
@@ -1023,6 +1052,7 @@ function stepKey(step: GuideStep | null): string {
     case 'wagon': return 'wagon';
     case 'fish': return `fish:${step.x},${step.y}`;
     case 'label': return `label:${step.act}`;
+    case 'landmark': return 'landmark';
   }
 }
 
@@ -1242,6 +1272,7 @@ export class Guide {
           this.ground = { x: step.x, y: step.y, h: 0 };
           break;
         case 'wagon':
+        case 'landmark':
           this.ground = { x: step.x, y: step.y, h: 0.3 };
           break;
         case 'plot': {
