@@ -205,7 +205,8 @@ const glf = (v: number): string => v.toFixed(3);
 /**
  * The marks on a model's colours (see models.ts), taken off again here. `vLit.x`
  * is 1 on a window whose building has its lights on: each building switches on
- * at its own moment as the evening comes. `vLit.y` is 1 on buildings, which the
+ * at its own moment as the evening comes, and 2 on a light that keeps its own
+ * colour. `vLit.y` is 1 on buildings, which the
  * seasons do not turn. No two are quite alike: each takes its own shade, a home
  * its own tint too, from a hash of where it stands.
  */
@@ -219,8 +220,10 @@ const LIT_VERTEX = /* glsl */ `
         vec2 litAt = floor(modelMatrix[3].xz * 2.0 + 0.5);
       #endif
       if (color.r > 1.5) {
-        vColor.r *= (color.r - 2.0) / color.r;
-        vLit.x = step(fract(sin(dot(litAt, vec2(12.9898, 78.233))) * 43758.5453), uLightsOn);
+        float own = step(3.5, color.r);
+        vColor.r *= (color.r - 2.0 - 2.0 * own) / color.r;
+        vLit.y = own;
+        vLit.x = (1.0 + own) * step(fract(sin(dot(litAt, vec2(12.9898, 78.233))) * 43758.5453), uLightsOn);
       } else {
         float mark = floor(color.b * 0.5);
         vColor.b *= (color.b - 2.0 * mark) / color.b;
@@ -342,7 +345,7 @@ function patchShader(shader: THREE.WebGLProgramParametersWithUniforms, uniforms:
   shader.fragmentShader = shader.fragmentShader
     .replace('#include <common>', `#include <common>\n${ATMO_UNIFORMS}\n${SKY_GLSL}\n${FOG_GLSL}\nvarying vec4 vAtmo;\nvarying vec2 vLit;`)
     .replace('#include <color_fragment>', `#include <color_fragment>\n${SEASON_COLOR}\ndiffuseColor.rgb *= 1.0 - uWet * 0.2;\n${SNOW_COLOR}`)
-    .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vLit.x * uWindowGlow;')
+    .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vLit.x > 1.5 ? diffuseColor.rgb * uWindowGlow.r : vLit.x * uWindowGlow;')
     .replace('#include <opaque_fragment>', `#include <opaque_fragment>\n${ATMO_FRAGMENT}`);
 }
 
