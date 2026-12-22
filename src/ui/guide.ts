@@ -16,7 +16,7 @@ import { groupOf } from '../sim/categories';
 import {
   bestSchool, buildTime, improveTime, known, nextTowards, openTechs, reasonText, researchError, researchLeft, researchWaits, schoolAge,
 } from '../sim/research';
-import { QUESTS, currentQuest, isEraGoal, regionsOwned } from '../sim/quests';
+import { QUESTS, currentQuest, goalIndex, isEraGoal, regionsOwned } from '../sim/quests';
 import { cropSeason, cropsIn, listWords } from '../sim/seasons';
 import {
   WAGON_H, WAGON_W, anyOrderFillable, canFill, caravanHere, caravanStop, cartSpot, makes, merchantHere, swapError,
@@ -853,7 +853,7 @@ export class Guide {
     if (active && state.quest < QUESTS.length) {
       const toolKey = ctx.tool.type === 'build' ? `b:${ctx.tool.kind}` : ctx.tool.type === 'seed' ? `s:${ctx.tool.crop}` : ctx.tool.type;
       const st = state.stats;
-      const cacheKey = `${state.rev}|${state.quest}|${state.level}|${Math.floor(state.coins)}|${state.wood}|${state.stone}|${state.population}|${Math.floor(state.time)}|${st.planted}|${st.harvested}|${st.filled}|${st.collected}|${st.upgraded}|${st.caravans}|${toolKey}|${ctx.selected?.id ?? 0}|${ctx.plot ?? -1}|${ctx.sheet ?? ''}|${state.techRev}`;
+      const cacheKey = `${state.rev}|${goalIndex(state)}|${state.level}|${Math.floor(state.coins)}|${state.wood}|${state.stone}|${state.population}|${Math.floor(state.time)}|${st.planted}|${st.harvested}|${st.filled}|${st.collected}|${st.upgraded}|${st.caravans}|${toolKey}|${ctx.selected?.id ?? 0}|${ctx.plot ?? -1}|${ctx.sheet ?? ''}|${state.techRev}`;
       if (state === this.stepCacheState && cacheKey === this.stepCacheKey) {
         step = this.stepCacheValue;
       } else {

@@ -537,22 +537,22 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
     desc: 'A teacher and a fire to sit around. Research new skills here. Work for 2 villagers.',
   },
   school_2: {
-    kind: 'school_2', name: 'Village School', emoji: '🏫', model: 'school', w: 3, h: 3, cost: 900, level: 4, wood: 20,
+    kind: 'school_2', name: 'Village School', emoji: '🏫', model: 'school', w: 3, h: 3, cost: 500, level: 4, wood: 20,
     category: null, xp: 90, jobs: 6, beauty: 6, beautyRadius: 9, era: 1, upgradeTo: 'school_3',
     desc: 'Lessons and a bell: teaches the skills of a village. Work for 6, and homes within 9 tiles are proud of it.',
   },
   school_3: {
-    kind: 'school_3', name: 'Grammar School', emoji: '🏫', model: 'school', w: 3, h: 3, cost: 2100, level: 6, stone: 50,
+    kind: 'school_3', name: 'Grammar School', emoji: '🏫', model: 'school', w: 3, h: 3, cost: 1700, level: 6, stone: 50,
     category: null, xp: 110, jobs: 9, beauty: 7, beautyRadius: 10, era: 2, upgradeTo: 'school_4',
     desc: 'Stone walls and a library: teaches the skills of a town. Work for 9.',
   },
   school_4: {
-    kind: 'school_4', name: 'Academy', emoji: '🏫', model: 'school', w: 3, h: 3, cost: 4300, level: 8, stone: 130,
+    kind: 'school_4', name: 'Academy', emoji: '🏫', model: 'school', w: 3, h: 3, cost: 3900, level: 8, stone: 130,
     category: null, xp: 150, jobs: 12, beauty: 8, beautyRadius: 11, era: 3, upgradeTo: 'school_5',
     desc: 'Engineers study steam here: teaches the skills of a market town. Work for 12.',
   },
   school_5: {
-    kind: 'school_5', name: 'Institute', emoji: '🏫', model: 'school', w: 3, h: 3, cost: 8300, level: 10, stone: 400,
+    kind: 'school_5', name: 'Institute', emoji: '🏫', model: 'school', w: 3, h: 3, cost: 7900, level: 10, stone: 400,
     category: null, xp: 200, jobs: 15, beauty: 9, beautyRadius: 12, era: 4,
     desc: 'Laboratories and bright halls: teaches the skills of a city. Work for 15.',
   },
@@ -1819,8 +1819,11 @@ export const OLD_PERKS: Readonly<Record<string, { era: number; tech: TechKind }>
   haul: { era: 3, tech: 'railway' }, soil: { era: 4, tech: 'tractor' }, fodder: { era: 4, tech: 'electricity' }, tools: { era: 4, tech: 'steam_engine' },
 };
 
-/** Wood the one school there was before research cost: what a village's costs less today is given back (see save.ts). */
-export const OLD_SCHOOL_WOOD = 50;
+/** The goal of a better school comes up once at most this many minutes of what comes in are missing for it. */
+export const GOAL_WAIT_MINUTES = 5;
+
+/** What the one school there was before research cost: what a village's costs less today is given back (see save.ts). */
+export const OLD_SCHOOL = { coins: 900, wood: 50 } as const;
 
 /**
  * Automation takes what is ready only once it has waited this share of its

@@ -8,7 +8,7 @@
 // in defs.ts shows.
 
 import { describe, expect, it } from 'vitest';
-import { BUILDINGS, CROPS, OLD_PERKS, OLD_SCHOOL_WOOD, STORES, type CropKind } from '../src/sim/defs';
+import { BUILDINGS, CROPS, OLD_PERKS, OLD_SCHOOL, STORES, type CropKind } from '../src/sim/defs';
 import { QUESTS } from '../src/sim/quests';
 import { deserialize, serialize, type SaveData } from '../src/sim/save';
 import { known } from '../src/sim/research';
@@ -66,6 +66,7 @@ describe.each(NAMES)('a village saved before there were four resources: %s', (na
     for (const f of fields) coins += CROPS_THEN[f[6] as string]!.coins;
     coins += old.b.filter((b) => b[1] === 'beehive').length * 2 * PRICES.honey!;
     if (old.pk?.includes('cart')) coins += 3000;
+    coins += old.b.filter((b) => b[1] === 'school').length * (OLD_SCHOOL.coins - BUILDINGS.school_2.cost);
     expect(state.coins).toBe(coins);
     expect(state.food).toBe(old.food);
     expect(state.wood).toBe((old.g?.wood ?? 0) + 2 * (old.g?.planks ?? 0) + schoolWood(old));
@@ -175,7 +176,7 @@ describe.each(NAMES)('a village saved before there were four resources: %s', (na
 
 /** What an old school cost in wood over what a village's costs today, given back. */
 const schoolWood = (save: { b: readonly (readonly unknown[])[] }): number =>
-  save.b.filter(([, kind]) => kind === 'school').length * (OLD_SCHOOL_WOOD - BUILDINGS.school_2.wood!);
+  save.b.filter(([, kind]) => kind === 'school').length * (OLD_SCHOOL.wood - BUILDINGS.school_2.wood!);
 
 describe('what an old save can hold besides', () => {
   const old = read('everything');

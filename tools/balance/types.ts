@@ -72,6 +72,8 @@ export interface QuestMark {
   text: string;
   wallTime: number;
   activeTime: number;
+  /** Seconds since it first came up. */
+  open: number;
 }
 
 export interface UpgradeMark {

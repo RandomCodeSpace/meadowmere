@@ -4,7 +4,7 @@ import {
   BASE_KIND, BUILDINGS, CANAL_DIG_SECONDS, CROPS, ERAS, FISH, type FishKind, MAP_H, MAP_W, MAX_LEVEL, MAX_SPEED,
   MERCHANT_DEALS, OLD_CART_COST, OLD_CROPS, OLD_GOODS, OLD_HIVE_COINS, OLD_PLANK_WOOD, STORES, VALUE,
   WATER_VERSION, type BuildingKind, type CropKind, ORIGINAL_MAP_SIZE, PLOT_COUNT, PLOTS_X,
-  PLOTS_Y, START_PLOT_X, START_PLOT_Y, OLD_PERKS, OLD_SCHOOL_WOOD, TECHS, isKind, type Stored, type TechKind,
+  PLOTS_Y, START_PLOT_X, START_PLOT_Y, OLD_PERKS, OLD_SCHOOL, TECHS, isKind, type Stored, type TechKind,
 } from './defs';
 import { spawnCitizen } from './citizens';
 import { eraForPopulation, eraOfHall, LAST_ERA } from './eras';
@@ -496,7 +496,10 @@ export function deserialize(data: unknown, strict = false): GameState | null {
     b.happiness = happiness;
     if (typeof cropKind === 'string') readCrop(state, b, cropKind, plantedAt, old);
     if (old && kind === 'beehive') state.coins += OLD_HIVE_COINS;
-    if (savedKind === 'school' && kind === 'school_2') state.wood += OLD_SCHOOL_WOOD - (def.wood ?? 0);
+    if (savedKind === 'school' && kind === 'school_2') {
+      state.coins += OLD_SCHOOL.coins - def.cost;
+      state.wood += OLD_SCHOOL.wood - (def.wood ?? 0);
+    }
     // A pen saved without a batch start begins a fresh batch.
     if (typeof batchStart === 'number' && def.produce) b.batchStart = batchStart;
     maxId = Math.max(maxId, id);

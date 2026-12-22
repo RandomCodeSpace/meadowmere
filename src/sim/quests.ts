@@ -1,10 +1,11 @@
 // A short chain of goals that teaches the game and gives the player direction.
 
-import { BUILDINGS, ERAS, GROUPS, GROUP_INFO, LEVEL_OF, PLOT_COUNT, REGION_INFO, isKind, type BuildingKind, type Group, type Region, type TechKind } from './defs';
+import { BUILDINGS, ERAS, GOAL_WAIT_MINUTES, GROUPS, GROUP_INFO, LEVEL_OF, PLOT_COUNT, REGION_INFO, isKind, type BuildingKind, type Group, type Region, type TechKind } from './defs';
 import { atLeast, upkeepGroup, leftBehind } from './eras';
 import { handsFamily, handsOn } from './hands';
 import { hands } from './research';
-import { addXp, filledCanalCount, onWildLand, plotRect, plotsBought, plotsOwned, regionAt, type GameState } from './state';
+import { flows } from './resources';
+import { addXp, filledCanalCount, improvementCost, onWildLand, plotRect, plotsBought, plotsOwned, regionAt, type GameState } from './state';
 import { fishKindsCaught } from './water';
 
 export interface Quest {
@@ -20,6 +21,8 @@ export interface Quest {
   group?: Group;
   /** The technology a goal asks the player to use, learned at the school. */
   tech?: TechKind;
+  /** True while the goal is still out of reach: the ones after it come up first (see `goalIndex`). */
+  waits?(state: GameState): boolean;
   /** [current, target] */
   progress(state: GameState): [number, number];
 }
@@ -76,6 +79,15 @@ function herded(state: GameState): number {
   let n = 0;
   for (const b of state.buildings) if (handsFamily(b.kind) === 'pens' && handsOn(state, b)) n++;
   return n;
+}
+
+/** True while saving for a better school would take longer than `GOAL_WAIT_MINUTES`, at what comes in now. */
+function schoolFarOff(state: GameState): boolean {
+  const school = state.buildings.find((b) => isKind(b.kind, 'school'));
+  if (!school || school.improvement) return false;
+  const cost = improvementCost(state, school.kind);
+  const income = flows(state);
+  return (['coins', 'wood', 'stone'] as const).some((what) => cost[what] - state[what] > income[what].income * GOAL_WAIT_MINUTES);
 }
 
 /** The goal of reaching an era: raise the town hall to it. */
@@ -142,8 +154,8 @@ export const QUESTS: Quest[] = [
   { id: 'stoneyard', building: 'stonecutter_yard', text: 'Build a stone yard', reward: 150, progress: (s) => [count(s, 'stonecutter_yard'), 1] },
   { id: 'canal', building: 'canal', text: 'Mark a canal tile beside water', reward: 160, progress: (s) => [Math.min(filledCanalCount(s), 1), 1] },
   { id: 'pop24', text: 'Grow to 24 villagers', reward: 350, progress: (s) => [Math.min(s.population, 24), 24] },
-  // First thing in a village: its skills take a while to find out, and later goals ask for one of them.
-  { id: 'school', text: 'Improve the school', reward: 400, progress: (s) => [s.buildings.some((b) => atLeast(b.kind, 'school_2')) ? 1 : 0, 1] },
+  // First thing in a village, as soon as it is nearly paid for: its skills take a while to find out, and later goals ask for one of them.
+  { id: 'school', text: 'Improve the school', reward: 400, waits: schoolFarOff, progress: (s) => [s.buildings.some((b) => atLeast(b.kind, 'school_2')) ? 1 : 0, 1] },
   { id: 'windmill', building: 'windmill', text: 'Build a windmill', reward: 300, progress: (s) => [count(s, 'windmill'), 1] },
   { id: 'sawmill', building: 'sawmill', text: 'Build a sawmill', reward: 200, progress: (s) => [count(s, 'sawmill'), 1] },
   { id: 'workshop', building: 'workshop', text: 'Build a workshop', reward: 200, progress: (s) => [count(s, 'workshop'), 1] },
@@ -188,7 +200,7 @@ export const QUESTS: Quest[] = [
 
 /** True while the goal being worked on is reaching the next era. */
 export function isEraGoal(state: GameState): boolean {
-  return QUESTS[state.quest]?.era !== undefined;
+  return QUESTS[goalIndex(state)]?.era !== undefined;
 }
 
 /** What a save stores for the goal the player is working on. */
@@ -279,8 +291,25 @@ export function questInEra(quest: number, era: number): number {
   return QUESTS.findIndex((q) => q.id === moved);
 }
 
+/**
+ * The goal the player is on: the first that is not paid (`state.quest`), or
+ * while that one waits (`Quest.waits`) the next that does not. A goal that has
+ * come up stays up. Goals that build on the one that waits (a technology, a
+ * group, an era) are never brought forward.
+ */
+export function goalIndex(state: GameState): number {
+  const first = QUESTS[state.quest];
+  if (!first?.waits || state.goalUp === state.quest || !first.waits(state)) return state.quest;
+  for (let i = state.quest + 1; i < QUESTS.length; i++) {
+    const q = QUESTS[i]!;
+    if (q.tech || q.group || q.era !== undefined) break;
+    if (!state.goalsPaid.includes(q.id)) return i;
+  }
+  return state.quest;
+}
+
 export function currentQuest(state: GameState): { quest: Quest; current: number; target: number } | null {
-  const quest = QUESTS[state.quest];
+  const quest = QUESTS[goalIndex(state)];
   if (!quest) return null;
   const [current, target] = quest.progress(state);
   return { quest, current, target };
@@ -288,12 +317,14 @@ export function currentQuest(state: GameState): { quest: Quest; current: number;
 
 export function checkQuests(state: GameState): void {
   for (;;) {
-    const quest = QUESTS[state.quest];
+    const index = goalIndex(state);
+    state.goalUp = index;
+    const quest = QUESTS[index];
     if (!quest) return;
     const [current, target] = quest.progress(state);
     if (current < target) return;
-    // Never paid twice: a goal the list moved after where the village had got to comes round again.
-    state.quest++;
+    // Never paid twice: a goal the list moved after where the village had got to, or one brought forward, comes round again.
+    if (index === state.quest) state.quest++;
     if (state.goalsPaid.includes(quest.id)) continue;
     state.coins += quest.reward;
     state.goalsPaid.push(quest.id);

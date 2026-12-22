@@ -7,7 +7,7 @@ import { finishDig } from '../../src/sim/citizens';
 import { assignCrop } from '../../src/sim/hands';
 import { bestSchool, hands, improveTime, keyTechs, known, nextTowards, schoolAge } from '../../src/sim/research';
 import { newResearchLog, startNextResearch, techSavings, trackResearch, type ResearchLog } from './research';
-import { QUESTS, currentQuest, isEraGoal } from '../../src/sim/quests';
+import { QUESTS, currentQuest, goalIndex, isEraGoal } from '../../src/sim/quests';
 import { activeFish, catchFish, collectBatch, fishingSpot, type Fish } from '../../src/sim/water';
 import { cropSeason } from '../../src/sim/seasons';
 import { seasonAt } from '../../src/sim/weather';
@@ -220,11 +220,11 @@ export class GoalStallTracker {
     const cq = currentQuest(state);
     if (!cq) {
       this.closeStall(state.time, activeTime, false);
-      this.questIndex = state.quest;
+      this.questIndex = goalIndex(state);
       return;
     }
 
-    const qIdx = state.quest;
+    const qIdx = goalIndex(state);
     const progress = cq.current;
 
     if (qIdx !== this.questIndex || progress > this.lastProgress) {
@@ -350,10 +350,9 @@ export function pickCropToPlant(
   return pickBestCrop(catalog, state.level, state.coins, opts.mode, undefined, season);
 }
 
-/** The technology the active goal leads to: the goal of a better school, to the first a better school teaches; the hall's and its research goal, to the first key one still unknown. */
+/** The technology the active goal leads to; the hall's and its research goal, to the first key one still unknown. */
 function goalTech(state: GameState): TechKind | undefined {
   const quest = currentQuest(state)?.quest;
-  if (quest?.id === 'school') return keyTechs(1)[0];
   // With every goal done, the last age's are still worth having.
   if (!quest || quest.group === 'research' || quest.era) return keyTechs(state.era).find((tech) => !known(state, tech));
   return quest.tech;
@@ -367,6 +366,7 @@ export function materialReserve(state: GameState): Partial<Record<Material, numb
   };
   const cq = currentQuest(state);
   if (cq?.quest.building) addMax(BUILDINGS[cq.quest.building]);
+  if (cq?.quest.id === 'school') addMax(BUILDINGS.school_2);
   const tech = goalTech(state);
   if (tech && !known(state, tech)) {
     const { age, cost } = TECHS[nextTowards(state, tech)];
@@ -1147,7 +1147,8 @@ function researchAction(ctx: ActionCtx): boolean {
   const { state, spec, catalog } = ctx;
   if (spec.research === false) return false;
   const wanted = goalTech(state);
-  if (startNextResearch(state, wanted)) {
+  // The better school a goal asks for is paid before anything it teaches.
+  if (currentQuest(state)?.quest.id !== 'school' && startNextResearch(state, wanted)) {
     ctx.totalActions++;
     return true;
   }
@@ -1523,6 +1524,13 @@ function takeOneAction(ctx: ActionCtx): boolean {
     }
   }
 
+  // A goal of a better school comes up when little is missing: only the farm goes on until it is paid for.
+  if (spec.followQuests !== false && activeGoal?.id === 'school' && !bestSchool(state)?.improvement) {
+    if (harvestOneRipe(ctx)) return true;
+    if (fields.some((f) => !f.crop) && plantOneEmpty(ctx)) return true;
+    return spec.trade !== false && pickTradeAction(ctx, true);
+  }
+
   // Service & comfort checks for existing homes.
   const unhappy = findUnhappyHomes(state);
   const weights = resolveUpgradeWeights(spec);
@@ -1827,7 +1835,7 @@ function drainMarks(
   activeTime: number,
   seenLevels: Set<number>,
   levelTimes: LevelMark[],
-  seenQuests: Set<number>,
+  cameUp: Map<number, number>,
   questTimes: QuestMark[],
 ): void {
   if (!seenLevels.has(state.level)) {
@@ -1838,19 +1846,11 @@ function drainMarks(
       }
     }
   }
-  if (!seenQuests.has(state.quest)) {
-    for (let q = 0; q < state.quest; q++) {
-      if (!seenQuests.has(q)) {
-        seenQuests.add(q);
-        questTimes.push({
-          index: q,
-          id: QUESTS[q]?.id ?? `q${q}`,
-          text: QUESTS[q]?.text ?? `#${q}`,
-          wallTime,
-          activeTime,
-        });
-      }
-    }
+  const up = goalIndex(state);
+  if (!cameUp.has(up)) cameUp.set(up, wallTime);
+  for (const id of state.goalsPaid.slice(questTimes.length)) {
+    const index = QUESTS.findIndex((q) => q.id === id);
+    questTimes.push({ index, id, text: QUESTS[index]!.text, wallTime, activeTime, open: wallTime - (cameUp.get(index) ?? wallTime) });
   }
   state.events.length = 0;
 }
@@ -1902,8 +1902,8 @@ export function runStrategy(
   const levelTimes: LevelMark[] = [];
   const questTimes: QuestMark[] = [];
   const seenLevels = new Set<number>([state.level]);
-  const seenQuests = new Set<number>();
-  for (let q = 0; q < state.quest; q++) seenQuests.add(q);
+  /** When each goal first came up. */
+  const cameUp = new Map<number, number>();
   const snapshots: Snapshot[] = [recordSnapshot(state, 0, 0)];
   let nextSnapshot = spec.snapshotEvery;
 
@@ -1963,13 +1963,13 @@ export function runStrategy(
         if (isDeadEndIgnoringWild(state, catalog, wildIds)) {
           endReason = 'dead_end';
           endDetail = `0 pop, 0 planted crops, ${state.coins} coins after churning decor (ignoring wild tree refunds)`;
-          drainMarks(state, wall(), activeTime, seenLevels, levelTimes, seenQuests, questTimes);
+          drainMarks(state, wall(), activeTime, seenLevels, levelTimes, cameUp, questTimes);
           snapshots.push(recordSnapshot(state, wall(), activeTime));
           break;
         }
       }
 
-      drainMarks(state, wall(), activeTime, seenLevels, levelTimes, seenQuests, questTimes);
+      drainMarks(state, wall(), activeTime, seenLevels, levelTimes, cameUp, questTimes);
       stallTracker.update(state, activeTime);
 
       if (wall() + 1e-9 >= nextSnapshot) {

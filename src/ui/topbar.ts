@@ -5,7 +5,7 @@
 import { icon, type IconName } from '../icons';
 import { MAX_LEVEL, SEASONS, WEATHER } from '../sim/defs';
 import { populationCap } from '../sim/eras';
-import { currentQuest } from '../sim/quests';
+import { currentQuest, goalIndex } from '../sim/quests';
 import { xpForLevel, type GameState } from '../sim/state';
 import { canFill, caravanHere } from '../sim/trade';
 import { seasonAt, weatherAt } from '../sim/weather';
@@ -128,7 +128,7 @@ export class TopBar {
     const words = state.level < 3;
     toggle(this.quest, 'words', words);
     const st = state.stats;
-    const key = `${state.rev}|${state.quest}|${state.population}|${Math.round(state.happiness)}|${st.planted}|${st.harvested}|${st.filled}|${st.collected}|${st.upgraded}|${st.traded}|${st.caravans}|${state.techRev}|${state.level}`;
+    const key = `${state.rev}|${goalIndex(state)}|${state.population}|${Math.round(state.happiness)}|${st.planted}|${st.harvested}|${st.filled}|${st.collected}|${st.upgraded}|${st.traded}|${st.caravans}|${state.techRev}|${state.level}`;
     if (state === this.questState && key === this.questKey) return;
     this.questState = state;
     this.questKey = key;

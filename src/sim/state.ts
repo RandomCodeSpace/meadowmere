@@ -273,6 +273,8 @@ export interface GameState {
    * without paying.
    */
   goalsPaid: string[];
+  /** The goal that has come up (see `goalIndex` in quests.ts), or -1. Never saved. */
+  goalUp: number;
   stats: Stats;
   events: GameEvent[];
   coinFrac: number;
@@ -521,7 +523,7 @@ export function emptyState(seed: number, waterVersion = 1): GameState {
     orders: emptyOrders(0), nextOrderId: 1,
     merchant: { nextAt: 0, leavesAt: 0, deal: null, dealsLeft: 0 },
     caravan: { nextAt: 0, leavesAt: 0, order: null },
-    happiness: 50, quest: 0, goalsPaid: [],
+    happiness: 50, quest: 0, goalsPaid: [], goalUp: -1,
     stats: { planted: 0, harvested: 0, built: 0, upgraded: 0, collected: 0, filled: 0, traded: 0, caravans: 0, seasonal: 0 },
     events: [], coinFrac: 0, needsTimer: 0, places: [], wildBelow: 0, sites: [], regrowth: [],
     // A blank map owns all its land; `newGame` keeps only the middle.

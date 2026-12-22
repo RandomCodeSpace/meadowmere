@@ -4,15 +4,16 @@
 // player on 22 December 2026, at 1, 3 and 8 hours, when perks came with the era.
 import { describe, expect, it } from 'vitest';
 import {
-  BUILDINGS, CROPS, ERAS, GROUPS, IMPROVE_SECONDS, LEVEL_OF, OLD_PERKS, OLD_SCHOOL_WOOD, ORDER_REFILL_SECONDS, REFUND, TECHS, TECH_LINES, TECH_ORDER, TEACHERS_QUICKER,
+  BUILDINGS, CROPS, ERAS, GOAL_WAIT_MINUTES, GROUPS, IMPROVE_SECONDS, LEVEL_OF, OLD_PERKS, OLD_SCHOOL, ORDER_REFILL_SECONDS, REFUND, TECHS, TECH_LINES, TECH_ORDER, TEACHERS_QUICKER,
   isKind, type BuildingKind, type TechEffectKind, type TechKind,
 } from '../src/sim/defs';
 import { eraNeeds, eraNeedsMet, leftBehind } from '../src/sim/eras';
-import { QUESTS, checkQuests } from '../src/sim/quests';
+import { QUESTS, checkQuests, currentQuest } from '../src/sim/quests';
 import {
   LAST_TECH_AGE, bestSchool, improveTime, keyTechs, known, learn, nextTowards, openTechs, researchError, researchLeft, researchLines, researchTime,
   researchWaits, schoolAge, startResearch, stopResearch, teachers,
 } from '../src/sim/research';
+import { flows } from '../src/sim/resources';
 import { decodeBackup, deserialize, encodeBackupSync, serialize, type SaveData } from '../src/sim/save';
 import { cropRate, momentAt, produceRate } from '../src/sim/seasons';
 import { recompute, stepEconomy } from '../src/sim/sim';
@@ -493,23 +494,72 @@ describe.each([1, 3, 8])('a village from before research, at %i hours', (hours) 
   const era = ERAS.findIndex((e) => old.b.some(([, kind]) => kind === e.hall));
 
   it('knows what its perks have become and what its halls were raised on, and loses nothing', () => {
-    // The school costs less wood than it did: the rest is given back.
-    const givenBack = old.b.filter(([, kind]) => kind === 'school').length * (OLD_SCHOOL_WOOD - BUILDINGS.school_2.wood!);
+    // The school costs less than it did: the rest is given back.
+    const schools = old.b.filter(([, kind]) => kind === 'school').length;
+    const back = { coins: schools * (OLD_SCHOOL.coins - BUILDINGS.school_2.cost), wood: schools * (OLD_SCHOOL.wood - BUILDINGS.school_2.wood!) };
     for (const strict of [false, true]) {
       const state = deserialize(copy(old), strict)!;
       expect(state).not.toBeNull();
       expect([state.coins, state.food, state.wood, state.stone, state.xp, state.level, state.era]).toEqual(
-        [old.coins, old.food, (old.g!.wood ?? 0) + givenBack, old.g!.stone ?? 0, old.xp, old.level, era]);
+        [old.coins + back.coins, old.food, (old.g!.wood ?? 0) + back.wood, old.g!.stone ?? 0, old.xp, old.level, era]);
       for (const { era: from, tech } of Object.values(OLD_PERKS)) expect(known(state, tech), tech).toBe(from <= era);
       expect(leftBehind(state).find((g) => g.group === 'research')!.techs.every((t) => TECHS[t].age === era + 1)).toBe(true);
-      // Every building stands; the one school there was is what a village's is today, worth the same.
+      // Every building stands; the one school there was is what a village's is today.
       expect(state.buildings).toHaveLength(old.b.length);
       for (const [id, kind] of old.b) expect(state.byId.get(id)!.kind).toBe(kind === 'school' ? 'school_2' : kind);
       for (const [id, crop] of old.ab ?? []) if (crop) expect(state.byId.get(id)!.assign).toBe(crop);
       expect(state.research).toBeNull();
     }
     const school = BUILDINGS.school_2;
-    expect([school.cost, school.jobs, school.beauty, school.beautyRadius]).toEqual([900, 6, 6, 9]);
+    expect([school.jobs, school.beauty, school.beautyRadius]).toEqual([6, 6, 9]);
+  });
+
+  it('asks for a better school only once most of it is paid for', () => {
+    const at = (id: string): number => QUESTS.findIndex((q) => q.id === id);
+    const state = village(1);
+    state.buildings.find((b) => b.kind === 'school_2')!.kind = 'school';
+    state.quest = at('school');
+    state.goalsPaid = QUESTS.slice(0, state.quest).map((q) => q.id);
+    const cost = improvementCost(state, 'school');
+    state.coins = 0;
+    state.wood = cost.wood;
+    const soon = cost.coins - Math.floor(flows(state).coins.income * GOAL_WAIT_MINUTES);
+    expect(soon, 'the village is too rich for this test').toBeGreaterThan(0);
+    checkQuests(state);
+    expect(currentQuest(state)!.quest.id).toBe('windmill');
+    // A goal brought forward is paid, and the school's stays the first that is not.
+    put(state, 'windmill');
+    checkQuests(state);
+    expect(state.goalsPaid).toContain('windmill');
+    expect(currentQuest(state)!.quest.id).toBe('sawmill');
+    expect(QUESTS[state.quest]!.id).toBe('school');
+    const again = deserialize(JSON.parse(JSON.stringify(serialize(state, 0))), true)!;
+    checkQuests(again);
+    expect(currentQuest(again)!.quest.id).toBe('sawmill');
+    // Nearly there, it comes up, and stays up when the coins go elsewhere.
+    state.coins = soon + 1;
+    checkQuests(state);
+    expect(currentQuest(state)!.quest.id).toBe('school');
+    state.coins = 0;
+    checkQuests(state);
+    expect(currentQuest(state)!.quest.id).toBe('school');
+    // Done, the goals go on, and none pays twice.
+    const paid = state.goalsPaid.length;
+    state.buildings.find((b) => b.kind === 'school')!.kind = 'school_2';
+    checkQuests(state);
+    expect(currentQuest(state)!.quest.id).toBe('sawmill');
+    expect(state.goalsPaid.length).toBe(paid + 1);
+  });
+
+  it('never brings forward a goal that needs what the school has yet to teach', () => {
+    const state = village(1);
+    state.buildings.find((b) => b.kind === 'school_2')!.kind = 'school';
+    state.quest = QUESTS.findIndex((q) => q.id === 'school');
+    const until = QUESTS.findIndex((q) => q.id === 'assign');
+    state.goalsPaid = QUESTS.slice(0, until).map((q) => q.id).filter((id) => id !== 'school');
+    state.coins = 0;
+    checkQuests(state);
+    expect(currentQuest(state)!.quest.id).toBe('school');
   });
 
   it('pays no goal and no experience twice', () => {
