@@ -5,11 +5,12 @@ import { describe, expect, it } from 'vitest';
 import { BUILDINGS, CROPS, CROP_ORDER, ERAS, RESOURCE_INFO, type Stored } from '../src/sim/defs';
 import { QUESTS, checkQuests } from '../src/sim/quests';
 import {
-  TOWNHALL_X, TOWNHALL_Y, landError, landPrice, markCanal, newGame, placeBuilding, plotIndex, plantCrop, removeBuilding, townHall,
+  TOWNHALL_X, TOWNHALL_Y, landError, landPrice, markCanal, newGame, placeBuilding, plotIndex, plantCrop, refreshCapacity, removeBuilding, townHall,
   type Building, type GameState,
 } from '../src/sim/state';
 import { orderSource } from '../src/ui/play';
 import { cartSpot } from '../src/sim/trade';
+import { learn, startResearch } from '../src/sim/research';
 import { catchUp } from './helpers';
 import { buyablePlots, goalBlocker, goalSite, goalTool, goalWaiting, guideStep, neededResource, type GuideContext } from '../src/ui/guide';
 
@@ -241,8 +242,8 @@ describe('the guide for trading, land and the merchant', () => {
   });
 });
 
-describe('the guide for perks', () => {
-  /** A village of the era a perk opens in, rich enough for it, on the goal that asks for it. */
+describe('the guide for what the school teaches', () => {
+  /** A rich village of an era, on a goal. */
   function onGoal(id: string, era: number): GameState {
     const state = newGame(7);
     state.level = 10;
@@ -253,8 +254,29 @@ describe('the guide for perks', () => {
     return state;
   }
 
-  it('points directly at the crop even when the player could not afford the old perk', () => {
+  it('leads to a school, to what it teaches, to a better school, and then to the use of it', () => {
     const state = onGoal('assign', 1);
+    expect(guideStep(state, none)).toMatchObject({ kind: 'tool', building: 'school' });
+    const school = place(state, 'school', -8, 0);
+    refreshCapacity(state);
+    // The plough comes first in its line, and a hamlet's school does not teach it.
+    expect(guideStep(state, none)).toBeNull();
+    expect(goalWaiting(state)).toContain('level 2 school');
+    state.food = state.wood = 500;
+    expect(guideStep(state, none)).toMatchObject({ kind: 'tile', id: school.id });
+    expect(guideStep(state, { ...none, selected: school })).toMatchObject({ kind: 'panel', act: 'upgrade' });
+    school.kind = 'school_2';
+    expect(guideStep(state, { ...none, selected: school })).toMatchObject({ kind: 'panel', act: 'research' });
+    expect(guideStep(state, { ...none, sheet: 'research' })).toMatchObject({ kind: 'sheet', act: 'research' });
+    expect(startResearch(state, 'plough')).toBe(true);
+    expect(guideStep(state, { ...none, sheet: 'research' })).toBeNull();
+    expect(guideStep(state, none)).toBeNull();
+    expect(goalWaiting(state)).toContain('Plough');
+  });
+
+  it('points directly at the crop to keep once the seed drill is known', () => {
+    const state = onGoal('assign', 1);
+    learn(state, 'seed_drill');
     const field = place(state, 'field', 5, 0);
     state.coins = 10;
     expect(guideStep(state, none)).toMatchObject({ kind: 'tile', id: field.id });

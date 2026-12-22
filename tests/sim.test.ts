@@ -249,7 +249,7 @@ describe('improving homes', () => {
     state.level = BUILDINGS.cottage_2.level;
     expect(upgradeError(state, cottage)).toBe('wood');
     state.wood = BUILDINGS.cottage_2.wood!;
-    const price = upgradePrice('cottage')!;
+    const price = upgradePrice(state, 'cottage')!;
     expect(price).toBe(BUILDINGS.cottage_2.cost - BUILDINGS.cottage.cost);
     const coins = state.coins;
     const rev = state.rev;
@@ -272,7 +272,7 @@ describe('improving homes', () => {
     const state = newGame(SEED);
     state.level = 10;
     inEra(state, BUILDINGS.cottage_3.era);
-    state.coins = BUILDINGS.cottage.cost + upgradePrice('cottage')!;
+    state.coins = BUILDINGS.cottage.cost + upgradePrice(state, 'cottage')!;
     state.wood = 100;
     const cottage = placeBuilding(state, 'cottage', ...spot(4, 0))!;
     expect(improve(state, cottage.id)).not.toBeNull();
@@ -283,7 +283,7 @@ describe('improving homes', () => {
     expect(improve(state, cottage.id)).not.toBeNull();
     expect(cottage.kind).toBe('cottage_3');
     expect(upgradeError(state, cottage)).toBe('top');
-    expect(upgradePrice('cottage_3')).toBeNull();
+    expect(upgradePrice(state, 'cottage_3')).toBeNull();
 
     const loaded = deserialize(JSON.parse(JSON.stringify(serialize(state, 1))))!;
     expect(loaded.byId.get(cottage.id)!.kind).toBe('cottage_3');
@@ -1268,7 +1268,7 @@ describe('goals', () => {
 
 describe('landmarks, workplaces and new decorations', () => {
   const NEW: [BuildingKind, Category, number, number][] = [
-    ['workshop', 'crafts', 360, 3], ['bakery', 'crafts', 480, 4], ['school', 'services', 900, 6],
+    ['workshop', 'crafts', 360, 3], ['bakery', 'crafts', 480, 4], ['school', 'services', 150, 2],
     ['bandstand', 'decor', 550, 5], ['chapel', 'decor', 800, 6], ['clock_tower', 'services', 1000, 7],
     ['fence', 'paths', 10, 2], ['stone_wall', 'paths', 20, 4], ['cart', 'decor', 30, 3],
     ['pumpkin_patch_decor', 'decor', 25, 5], ['well_bucket', 'decor', 10, 2],
@@ -1302,7 +1302,7 @@ describe('landmarks, workplaces and new decorations', () => {
     const state = newGame(SEED);
     state.level = 6;
     state.coins = 10_000;
-    inEra(state, BUILDINGS.school.era);
+    inEra(state, BUILDINGS.bakery.era);
     recompute(state);
     const before = state.jobs;
     state.wood = 100;
@@ -1313,7 +1313,7 @@ describe('landmarks, workplaces and new decorations', () => {
     pass(state, BUILDINGS.bakery.buildSeconds!);
     expect(state.jobs).toBe(before + 10);
     placeBuilding(state, 'school', ...spot(-4, 0));
-    expect(state.jobs).toBe(before + 16);
+    expect(state.jobs).toBe(before + 10 + BUILDINGS.school.jobs!);
   });
 
   it('makes homes comfortable within each landmark\'s reach, and not beyond it', () => {
@@ -1804,7 +1804,7 @@ describe('improving the town hall, the market and the tavern', () => {
     for (const [from, to, level, price] of tiers) {
       expect(BUILDINGS[from].upgradeTo, from).toBe(to);
       expect(BUILDINGS[to].level, to).toBe(level);
-      expect(upgradePrice(from), from).toBe(price);
+      expect(upgradePrice(emptyState(SEED), from), from).toBe(price);
     }
     const halls: BuildingKind[] = ['townhall', 'townhall_2', 'townhall_3', 'townhall_4', 'townhall_5'];
     expect(halls.map((k) => BUILDINGS[k].jobs)).toEqual([4, 6, 8, 10, 12]);
@@ -2493,7 +2493,7 @@ describe('round seven improvements', () => {
     for (const [from, to, level, price] of tiers) {
       expect(BUILDINGS[from].upgradeTo, from).toBe(to);
       expect(BUILDINGS[to].level, to).toBe(level);
-      expect(upgradePrice(from), from).toBe(price);
+      expect(upgradePrice(emptyState(SEED), from), from).toBe(price);
       expect(BASE_KIND[to]).toBe(from);
       expect(VISITABLE.has(to), to).toBe(true);
     }

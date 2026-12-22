@@ -128,7 +128,7 @@ export class TopBar {
     const words = state.level < 3;
     toggle(this.quest, 'words', words);
     const st = state.stats;
-    const key = `${state.rev}|${state.quest}|${state.population}|${Math.round(state.happiness)}|${st.planted}|${st.harvested}|${st.filled}|${st.collected}|${st.upgraded}|${st.traded}|${st.caravans}|${state.perkRev}|${state.level}`;
+    const key = `${state.rev}|${state.quest}|${state.population}|${Math.round(state.happiness)}|${st.planted}|${st.harvested}|${st.filled}|${st.collected}|${st.upgraded}|${st.traded}|${st.caravans}|${state.techRev}|${state.level}`;
     if (state === this.questState && key === this.questKey) return;
     this.questState = state;
     this.questKey = key;

@@ -4,9 +4,10 @@
 
 import {
   BASE_KIND, BUILDINGS, ERAS, GROUPS, GROUP_INFO, LEGACY_MARKET_TOWN_CAP, MAP_H, MAP_W, MATERIALS, REGION_ERA, RESOURCE_INFO, isKind,
-  type BuildingKind, type Group, type Material, type Region, type Resource, type ResourceDef,
+  type BuildingKind, type Group, type Material, type Region, type Resource, type ResourceDef, type TechKind,
 } from './defs';
-import type { GameState } from './state';
+import { keyTechs, known } from './research';
+import { improvementCost, type GameState } from './state';
 
 /** The era each town hall tier belongs to, by kind. */
 export const HALL_ERA: Partial<Record<BuildingKind, number>> = Object.fromEntries(ERAS.map((era, i) => [era.hall, i]));
@@ -99,16 +100,19 @@ export interface GroupState {
   behind: number[];
   /** What must still be built, and how many of each. */
   missing: { kind: BuildingKind; count: number }[];
+  /** For the group of research: the key technologies not known yet, in the order they are learned. */
+  techs: TechKind[];
 }
 
 /**
  * What is still behind before the hall can be raised from `era` to the next:
  * buildings without every improvement the eras so far have opened, buildings
- * not finished yet, and essentials that do not stand. The town hall's list, the
+ * not finished yet, essentials that do not stand, and key technologies the
+ * village does not know. The town hall's list, the
  * goals, the guide and the rule itself (`eraNeedsMet`) all read this one list.
  */
 export function leftBehind(state: GameState, era = state.era): GroupState[] {
-  const groups = GROUPS.map((group): GroupState => ({ group, ready: 0, total: 0, behind: [], missing: [] }));
+  const groups = GROUPS.map((group): GroupState => ({ group, ready: 0, total: 0, behind: [], missing: [], techs: [] }));
   const of = (kind: BuildingKind): GroupState | undefined => groups.find((g) => g.group === GROUP_OF[kind]);
   const middle = (b: { kind: BuildingKind; x: number; y: number }): [number, number] =>
     [b.x + BUILDINGS[b.kind].w / 2, b.y + BUILDINGS[b.kind].h / 2];
@@ -148,6 +152,11 @@ export function leftBehind(state: GameState, era = state.era): GroupState[] {
     ask('field', needs.fields);
     for (const kind of essentials(era + 1)) ask(BASE_KIND[kind], 1);
   }
+  const research = groups.find((g) => g.group === 'research')!;
+  const keys = keyTechs(era);
+  research.techs = keys.filter((tech) => !known(state, tech));
+  research.total = keys.length;
+  research.ready = keys.length - research.techs.length;
   return groups;
 }
 
@@ -173,6 +182,8 @@ export function eraNeeds(state: GameState, era: number): EraNeed[] {
   const def = ERAS[era];
   if (!def) return [];
   const hall = BUILDINGS[def.hall];
+  const before = ERAS[era - 1];
+  const cost = before ? improvementCost(state, before.hall) : { coins: hall.cost, wood: 0, stone: 0 };
   const out: EraNeed[] = [];
   const pop = state.population;
   out.push({ kind: 'population', emoji: '👥', text: `${def.needs.population} villagers`, have: pop, need: def.needs.population, met: pop >= def.needs.population });
@@ -181,17 +192,16 @@ export function eraNeeds(state: GameState, era: number): EraNeed[] {
   for (const g of leftBehind(state, era - 1)) {
     if (g.total === 0) continue;
     const info = GROUP_INFO[g.group];
-    out.push({ kind: 'group', emoji: info.emoji, text: `${info.name} up to date`, have: g.ready, need: g.total, met: g.ready >= g.total, group: g });
+    out.push({ kind: 'group', emoji: info.emoji, text: g.group === 'research' ? info.name : `${info.name} up to date`, have: g.ready, need: g.total, met: g.ready >= g.total, group: g });
   }
   out.push({ kind: 'level', emoji: '⭐', text: `Level ${hall.level}`, have: state.level, need: hall.level, met: state.level >= hall.level });
   for (const m of MATERIALS) {
-    const need = hall[m];
+    const need = cost[m];
     if (!need) continue;
     const info = resourceInfo(m, state.era);
     out.push({ kind: m, emoji: info.emoji, text: `${need} ${info.name.toLowerCase()}`, have: state[m], need, met: state[m] >= need });
   }
-  const before = ERAS[era - 1];
-  const price = before ? hall.cost - BUILDINGS[before.hall].cost : hall.cost;
+  const price = cost.coins;
   out.push({ kind: 'coins', emoji: '🪙', text: `${price} coins`, have: state.coins, need: price, met: state.coins >= price });
   return out;
 }

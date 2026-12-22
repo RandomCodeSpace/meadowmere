@@ -4,16 +4,17 @@
 
 import { icon, iconName, type IconName } from '../icons';
 import {
-  BUILDINGS, CROPS, CROP_ORDER, ERAS, IRRIGATION_GROWTH, NEED_INFO, NEED_ORDER, PLOT_COUNT, REGION_INFO, WEATHER, improveSeconds, isKind,
+  BUILDINGS, CROPS, CROP_ORDER, ERAS, IRRIGATION_GROWTH, NEED_INFO, NEED_ORDER, PLOT_COUNT, REGION_INFO, WEATHER, isKind,
   type BuildingDef, type CropKind, type ProduceDef,
 } from '../sim/defs';
 import { eraNeeds, populationCap, regionEra, type EraNeed } from '../sim/eras';
-import { automated, speedOf } from '../sim/perks';
+import { automated, handsFamily, handsOn, speedOf } from '../sim/hands';
+import { buildTime, hands, improveTime } from '../sim/research';
 import { cropPaceNote, momentAt, producePaceNote, produceRate } from '../sim/seasons';
 import { cropGrowthRate, weatherGrowthRate } from '../sim/sim';
 import {
-  amountOf, cropProgress, cropStage, isIrrigated, landError, plotLevel, plotPrice, plotRect, plotsOwned, produceProgress, produceReady,
-  regionAt, upgradeError, upgradePrice, waitsForRoom, type Building, type GameState,
+  amountOf, cropProgress, cropStage, improvementCost, isIrrigated, landError, plotLevel, plotPrice, plotRect, plotsOwned, produceProgress, produceReady,
+  regionAt, upgradeError, waitsForRoom, type Building, type GameState,
 } from '../sim/state';
 import { seasonAt, weatherAt } from '../sim/weather';
 import { cropCard, cropIcon, markShort, pictureOf, priceHtml, priceWords } from './build';
@@ -49,6 +50,8 @@ interface Parts {
   quiet?: string;
 }
 
+/** The school's button, and the hall's, for the list of what can be researched. */
+const RESEARCH_ICON = iconName('📖');
 const REGION_ICONS: Record<string, IconName> = { valley: 'building', hills: 'mountains', river: 'waves', forest: 'pine', road: 'caravan' };
 
 /** A button with a picture and a word or a price: `go` is the one thing to do here, `also` the others. */
@@ -226,7 +229,7 @@ export class DetailsStrip {
     else this.other(state, b);
     this.markPrices(state, b);
     const { improvement } = b;
-    if (improvement) setText(this.dyn('improve-left')!, formatTime(improveSeconds(improvement.to) - (state.time - improvement.startedAt)));
+    if (improvement) setText(this.dyn('improve-left')!, formatTime(improveTime(state, improvement.to) - (state.time - improvement.startedAt)));
   }
 
   /** What the village cannot pay for yet shows in coral. */
@@ -236,7 +239,7 @@ export class DetailsStrip {
     this.priceKey = key;
     const el = this.acts.querySelector('[data-act="upgrade"]');
     const to = BUILDINGS[b.kind].upgradeTo;
-    if (el && to) markShort(el, priceOf(state, BUILDINGS[to], upgradePrice(b.kind)!));
+    if (el && to) markShort(el, priceOf(state, improvementCost(state, b.kind)));
   }
 
   /** Moving a building and clearing it (or stopping the work on it): what can be done with any of them. */
@@ -252,7 +255,7 @@ export class DetailsStrip {
     if (!def.upgradeTo) return '';
     const to = BUILDINGS[def.upgradeTo];
     const why = upgradeError(state, b);
-    const price = priceOf(state, to, upgradePrice(b.kind)!);
+    const price = priceOf(state, improvementCost(state, b.kind));
     const locked = why === 'level' ? `${icon('locked')}${icon('star')}<b>${to.level}</b>`
       : why === 'era' ? `${icon('locked')}<b>${ERAS[to.era ?? 0]!.name}</b>` : why === 'needs' ? `${icon('locked')}${priceHtml(price)}` : '';
     const says = why === 'level' ? `. Opens at level ${to.level}` : why === 'era' ? `. Opens when you become a ${ERAS[to.era ?? 0]!.name}`
@@ -276,7 +279,7 @@ export class DetailsStrip {
       middle: progress('building', 'Under construction'),
       quiet: this.quiet(b),
     }));
-    const total = target.buildSeconds ?? 0;
+    const total = buildTime(state, site.kind);
     const elapsed = Math.max(0, state.time - site.startedAt);
     this.fill(total > 0 ? elapsed / total : 1);
     setText(this.dyn('left')!, formatTime(Math.max(0, total - elapsed)));
@@ -332,7 +335,7 @@ export class DetailsStrip {
         : `<div class="needs era-needs">${needs.map((need, i) => ({ need, i })).sort((x, y) => Number(x.need.met) - Number(y.need.met) || x.i - y.i)
           .map(({ need, i }) => this.eraNeed(need, i)).join('')}</div>`,
       actions: (next ? this.upgrade(state, b) : '')
-        + button('also', 'orders', 'Order board', icon('orders')) + button('also', 'perks', 'Automation', icon('automation')),
+        + button('also', 'orders', 'Order board', icon('orders')) + button('also', 'research', 'Research', icon(RESEARCH_ICON)),
       quiet: this.quiet(b),
     }));
     needs.forEach((need, i) => {
@@ -352,8 +355,13 @@ export class DetailsStrip {
       : `<span class="need low" role="img" aria-label="${escapeHtml(label)}">${body}</span>`;
   }
 
-  /** What stands beside a building's name: that it looks after itself. */
+  /** What stands beside a building's name: that it looks after itself, and for one with hands of its own a switch for them. */
   private auto(state: GameState, b: Building): string {
+    const family = handsFamily(b.kind);
+    if (family && hands(state, family)) {
+      const on = handsOn(state, b);
+      return ` <button class="auto-tag${on ? '' : ' off'}" data-act="hands" aria-pressed="${on}" aria-label="${on ? 'Collects itself. Tap to collect by hand' : 'Collected by hand. Tap to let it collect itself'}">${icon('automation')}</button>`;
+    }
     return automated(state, b) ? ` <span class="auto-tag" role="img" aria-label="Looks after itself">${icon('automation')}</span>` : '';
   }
 
@@ -368,10 +376,10 @@ export class DetailsStrip {
     const ripe = !!crop && cropStage(state, b) === 3;
     const pace = crop && !ripe ? cropPaceNote(crop.kind, momentAt(state)) : '';
     const wet = isIrrigated(state, b.x, b.y);
-    const repeat = state.perks.has('replant');
+    const repeat = hands(state, 'sow');
     const amount = crop ? amountOf(b) : 0;
     const full = waitsForRoom(state, b);
-    this.write(`field|${b.id}|${b.kind}|${b.crop?.kind}|${ripe}|${pace}|${wet}|${b.assign}|${full}|${state.perkRev}|${state.level}|${seasonAt(state)}|${amount}|${b.bonus}|${upgradeError(state, b)}`, 'farm', () => {
+    this.write(`field|${b.id}|${b.kind}|${b.crop?.kind}|${ripe}|${pace}|${wet}|${b.assign}|${full}|${state.techRev}|${state.level}|${seasonAt(state)}|${amount}|${b.bonus}|${upgradeError(state, b)}`, 'farm', () => {
       const food = given('food', state.era);
       const facts: Fact[] = crop ? [{ icon: food.icon, text: `+${amount}`, label: `${amount} ${food.name} a harvest` }] : [];
       facts.push(...this.helped(b));
@@ -402,7 +410,7 @@ export class DetailsStrip {
     const amount = amountOf(b);
     const moment = momentAt(state);
     const pace = ready ? '' : producePaceNote(p.boost, moment);
-    this.write(`work|${b.id}|${b.kind}|${ready}|${full}|${amount}|${b.bonus}|${pace}|${state.perkRev}|${state.era}|${upgradeError(state, b)}`, awningOf(b.kind), () => {
+    this.write(`work|${b.id}|${b.kind}|${ready}|${full}|${amount}|${b.bonus}|${pace}|${state.techRev}|${state.era}|${upgradeError(state, b)}`, awningOf(b.kind), () => {
       const gives = given(p.gives, state.era);
       const [first, ...more] = factsOf(def, state.era);
       return {
@@ -426,7 +434,7 @@ export class DetailsStrip {
     this.write(`other|${b.id}|${b.kind}|${upgradeError(state, b)}`, awningOf(b.kind), () => ({
       who: pictureOf(b.kind, this.era, this.baseUrl), name: def.name, facts: factsHtml(factsOf(def, state.era).slice(0, 4)),
       middle: def.upgradeTo ? '' : `<p class="about">${escapeHtml(def.desc)}</p>`,
-      actions: this.upgrade(state, b), quiet: this.quiet(b),
+      actions: this.upgrade(state, b) + (isKind(b.kind, 'school') ? button('also', 'research', 'Research', icon(RESEARCH_ICON)) : ''), quiet: this.quiet(b),
     }));
   }
 }

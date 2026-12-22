@@ -6,15 +6,16 @@ import type { Cloud, Earlier } from '../cloud/sync';
 import { icon, withIcons } from '../icons';
 import {
   BASE_KIND, BUILDINGS, CROPS, CROP_ORDER, ERAS, FISH, FISH_ORDER, GROUP_INFO, LEAVE_HAPPINESS, MAX_SPEED,
-  MOVE_IN_HAPPINESS, NEED_INFO, NEED_ORDER, NEED_WEIGHTS, PERKS, PERK_ORDER, SUNNY_HAPPINESS, WEATHER,
-  type BuildingKind, type CropKind, type Group, type NeedKind, type Season, type Stored,
+  MOVE_IN_HAPPINESS, NEED_INFO, NEED_ORDER, NEED_WEIGHTS, SUNNY_HAPPINESS, WEATHER,
+  type BuildingKind, type CropKind, type Group, type NeedKind, type Season, type Stored, type TechKind,
 } from '../sim/defs';
 import { eraNeeds, leftBehind, resourceInfo, type EraNeed } from '../sim/eras';
 import { currentQuest } from '../sim/quests';
 import type { BackupResult, BackupSummary, SaveData } from '../sim/save';
+import { LAST_TECH_AGE, researchLeft, researchLines, teachers, type TechView } from '../sim/research';
 import { cropSeasonLine, seasonArrival } from '../sim/seasons';
 import { weatherHappiness } from '../sim/sim';
-import { townHall, upgradeError, upgradePrice, type Building, type GameState, type Needs, type Order } from '../sim/state';
+import { improvementCost, townHall, upgradeError, upgradePrice, type Building, type GameState, type Needs, type Order } from '../sim/state';
 import { canFill, caravanHere, merchantHere, swapError } from '../sim/trade';
 import { fishKindsCaught, waterBonus } from '../sim/water';
 import { seasonAt, skyTime, sunUp, weatherAt } from '../sim/weather';
@@ -77,6 +78,10 @@ export interface HudHandlers {
   plant(id: number, crop: CropKind): void;
   /** Gives a field a crop to keep, or none. */
   assign(id: number, crop: CropKind | null): void;
+  /** Lets a building collect itself, or not. */
+  switchHands(id: number, on: boolean): void;
+  /** Starts a research, or stops the one that runs. */
+  research(tech: TechKind | null): void;
   remove(id: number): void;
   /** Starts editing the village with this building picked up. */
   move(building: Building): void;
@@ -204,6 +209,9 @@ const binIcon = '<svg viewBox="0 0 32 32" aria-hidden="true" fill="#e56247" stro
   + '<path d="M6 10h20l-2 17q0 2-3 2H11q-3 0-3-2Z"/><path fill="#ff9372" d="M4 10V6h7l1-3h8l1 3h7v4Z"/>'
   + '<path stroke="#ffdbb2" stroke-linecap="round" d="M12 15l.6 9M16 15v9M20 15l-.6 9"/></svg>';
 
+/** What runs stands first in the list of research, then what can be started. */
+const RESEARCH_ORDER = { running: 0, open: 1, closed: 2, known: 3 };
+
 function shortcut(action: string, label: string, art: string): string {
   return `<button class="btn plain shortcut" data-act="${action}" aria-label="${label}" title="${label}">${art}</button>`;
 }
@@ -215,7 +223,7 @@ function hallButton(state: GameState): string {
   const def = BUILDINGS[hall.kind];
   const ready = def.upgradeTo && upgradeError(state, hall) === null;
   return shortcut('show-hall', ready ? `Improve the ${def.name}` : def.name, ready ? '🏛️⬆️' : '🏛️')
-    + shortcut('show-perks', 'Automation', '⚙️');
+    + shortcut('show-research', 'Research', '📖');
 }
 
 /** Keep the original indexes so changing quantities update in place under a player's finger. */
@@ -234,7 +242,7 @@ function eraFigure(need: EraNeed): string {
   return `${number(Math.floor(need.have))}/${number(need.need)}${need.kind === 'happiness' ? '%' : ''}`;
 }
 
-export type SheetKind = 'sky' | 'removal' | 'settings' | 'cloud' | 'happiness' | 'orders' | 'merchant' | 'fishbook' | 'upgrades' | 'perks' | 'other';
+export type SheetKind = 'sky' | 'removal' | 'settings' | 'cloud' | 'happiness' | 'orders' | 'merchant' | 'fishbook' | 'upgrades' | 'research' | 'other';
 
 export function moodEmoji(happiness: number): string {
   return happiness >= 80 ? '😄' : happiness >= 60 ? '🙂' : happiness >= 40 ? '😐' : happiness >= 25 ? '🙁' : '😠';
@@ -437,7 +445,7 @@ export class Hud {
     // Rewritten only when a number changed, so the close button is not replaced under a finger.
     if (this.openSheetKind === 'happiness') setHtml(this.sheetCard, this.happinessHtml(state));
     else if (this.openSheetKind === 'fishbook') setHtml(this.sheetCard, this.fishBookHtml(state));
-    else if (this.openSheetKind === 'perks') setHtml(this.sheetCard, this.perksHtml(state));
+    else if (this.openSheetKind === 'research') this.refreshResearch(state);
     else if (this.openSheetKind === 'orders') this.refreshOrders(state);
     else if (this.openSheetKind === 'merchant') this.refreshMerchant(state);
   }
@@ -529,10 +537,11 @@ export class Hud {
         this.handlers.select(null);
         this.showOrders();
         break;
-      case 'perks':
+      case 'research':
         this.handlers.select(null);
-        this.showPerks();
+        this.showResearch();
         break;
+      case 'hands': this.handlers.switchHands(b.id, target.getAttribute('aria-pressed') !== 'true'); break;
       case 'behind': this.goBehind(target.dataset.group as Group); break;
       case 'assign': this.handlers.assign(b.id, (target.dataset.crop || null) as CropKind | null); break;
     }
@@ -541,6 +550,10 @@ export class Hud {
   /** Shows the next building of a group that holds the hall back, or takes up what is still to be built. */
   private goBehind(group: Group): void {
     if (!this.state) return;
+    if (group === 'research') {
+      this.showResearch();
+      return;
+    }
     const g = leftBehind(this.state).find((o) => o.group === group)!;
     // One that work has not started on yet comes first.
     const at = g.behind.map((id) => this.state!.byId.get(id)!).sort((a, b) => Number(!!a.improvement) - Number(!!b.improvement))[0];
@@ -981,19 +994,47 @@ export class Hud {
       + `<div class="sheet-actions"><small>Tap fish near a jetty, bridge, fishing dock or boathouse.</small>${shortcut('show-orders', 'Order board', '📋')}</div>`;
   }
 
-  private perksHtml(state: GameState): string {
-    const milestones = ERAS.slice(1).map((era, i) => {
-      const names = PERK_ORDER.filter(p => PERKS[p].era === i + 1).map(p => PERKS[p].name);
-      return `<div class="row perk-row${state.era > i ? ' owned' : ''}"><span>${era.emoji} ${era.name}<small>${names.join(' · ')}</small></span>`
-        + (state.era > i ? '<span class="perk-owned" title="Active">✅</span>' : '<span class="perk-lock">🔒</span>') + '</div>';
-    }).join('');
-    return '<button class="close" data-act="close" aria-label="Close">✕</button><h2>⚙️ Automation</h2>'
-      + '<p>Town Hall upgrades unlock hands that do jobs for you.</p>'
-      + `<div class="milestones">${milestones}</div>`;
+  /**
+   * What the school can teach, in words: what is being found out, then what can
+   * be started or is still closed, age by age. A plain list until the school
+   * has a strip of its own; everything in it comes from `researchLines`.
+   */
+  private researchHtml(state: GameState): string {
+    const row = (v: TechView): string => {
+      const { tech, status } = v;
+      const material = resourceInfo(tech.cost.what, state.era).emoji;
+      const words = `<span>${tech.emoji} ${tech.name}${tech.key ? ' ⭐' : ''}<small>${tech.short}</small></span>`;
+      if (status === 'running') {
+        return `<div class="row">${words}<span>${v.reason || '<b data-dyn="research-left"></b>'}</span>`
+          + `<button class="btn plain" data-act="research-stop" aria-label="Stop researching ${tech.name}. All that was paid comes back">✕</button></div>`;
+      }
+      if (status === 'closed') return `<div class="row"><span>🔒 ${tech.name}<small>${v.reason}</small></span></div>`;
+      const price = `🪙 ${number(tech.coins)} ${material} ${number(tech.cost.amount)}`;
+      return `<div class="row">${words}<button class="btn primary" data-act="research" data-tech="${tech.kind}"${v.why ? ' disabled' : ''}`
+        + ` aria-label="Research ${tech.name} for ${price}, ${formatTime(v.seconds)}${v.why ? `. ${v.reason}` : ''}">${price} · ${formatTime(v.seconds)}</button></div>`;
+    };
+    const rows: string[] = [];
+    let learned = 0;
+    for (let age = 1; age <= Math.min(LAST_TECH_AGE, state.era + 1); age++) {
+      const views = researchLines(state, age).flatMap((line) => line.techs);
+      learned += views.filter((v) => v.status === 'known').length;
+      rows.push(...views.filter((v) => v.status !== 'known').sort((x, y) => RESEARCH_ORDER[x.status] - RESEARCH_ORDER[y.status]).map(row));
+    }
+    const { at, of } = teachers(state);
+    return '<button class="close" data-act="close" aria-label="Close">✕</button><h2>📖 Research</h2>'
+      + `<p>${of ? `🏫 ${at}/${of} · ` : '🏫 Build a school to begin. '}${learned} known${rows.length ? '. The town hall asks for those with a ⭐.' : '. Everything of this era is known.'}</p>${rows.join('')}`;
   }
 
-  showPerks(): void {
-    if (this.state) this.openSheet(this.perksHtml(this.state), 'perks');
+  private refreshResearch(state: GameState): void {
+    setHtml(this.sheetCard, this.researchHtml(state));
+    const left = this.sheetCard.querySelector('[data-dyn="research-left"]');
+    if (left) setText(left, formatTime(Math.ceil(researchLeft(state))));
+  }
+
+  showResearch(): void {
+    if (!this.state) return;
+    this.openSheet(this.researchHtml(this.state), 'research');
+    this.refreshResearch(this.state);
   }
 
   showFishBook(): void {
@@ -1035,8 +1076,8 @@ export class Hud {
           const b = same[0]!;
           const def = BUILDINGS[b.kind];
           const next = BUILDINGS[def.upgradeTo!];
-          const costs = materialCost(next);
-          const price = upgradePrice(b.kind);
+          const costs = materialCost(improvementCost(state, b.kind));
+          const price = upgradePrice(state, b.kind);
           const costLabel = `${price} coins` + costs.map(m => `, ${m.count} ${resourceInfo(m.good, state.era).name.toLowerCase()}`).join('');
           const label = `${def.name} → ${next.name}${same.length > 1 ? ` · ${same.length} of them` : ''}`;
           html += `<button class="btn plain" data-act="view-upgrade" data-id="${b.id}" title="${label}" aria-label="${label} · ${costLabel}">`
@@ -1342,8 +1383,16 @@ export class Hud {
         }
         return;
       }
-      case 'show-perks':
-        this.showPerks();
+      case 'show-research':
+        this.showResearch();
+        return;
+      case 'research':
+        this.handlers.research(target.dataset.tech as TechKind);
+        if (this.state) this.update(this.state);
+        return;
+      case 'research-stop':
+        this.handlers.research(null);
+        if (this.state) this.update(this.state);
         return;
       case 'show-hall': {
         // The hall itself: what it gives, and its next improvement.

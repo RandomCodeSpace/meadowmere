@@ -30,7 +30,8 @@ import { Detail, ModelPool, SHADOW_LAYER } from './instances';
 import { Birds, Fireflies, LampGlows, MAX_FIREFLIES, Rain } from './outdoors';
 import { Atmosphere, type SwayShape } from './sky';
 import { emptySky, skyAt, type Sky } from '../sim/weather';
-import { automated } from '../sim/perks';
+import { automated } from '../sim/hands';
+import { buildTime, reachMore } from '../sim/research';
 import { missingNeed } from '../sim/places';
 import { sightHeight, tilesInSight } from './pick';
 import { uploadFirst } from './upload';
@@ -966,7 +967,7 @@ export class GameRenderer {
   private ordersIcon: IconLayer;
   private merchantIcon: IconLayer;
   private caravanIcon: IconLayer;
-  /** A small gear over a selected building the perks look after, and a crate over what waits for room in the store. */
+  /** A small gear over a selected building that looks after itself, and a crate over what waits for room in the store. */
   private autoIcon: IconLayer;
   private fullIcon: IconLayer;
   /** A hammer over a building that is being improved. */
@@ -1694,7 +1695,7 @@ export class GameRenderer {
       // their neighbours. Homes, trees and rocks are drawn with one of a few
       // look-alikes, chosen by their tile.
       const look = boundaryLook(state, b.kind, b.x, b.y);
-      const frame = b.construction && state.time - b.construction.startedAt >= BUILDINGS[b.construction.kind].buildSeconds! / 2;
+      const frame = b.construction && state.time - b.construction.startedAt >= buildTime(state, b.construction.kind) / 2;
       const key = frame ? 'construction_frame' : look ? look.main.model : this.modelOf(b.kind, b.x, b.y, state.seed, displayEra);
       const turns = look ? look.main.turns : GameRenderer.waterTurns(state, b.kind, b.x, b.y);
       const extraKey = look?.extra?.model ?? null;
@@ -2258,7 +2259,7 @@ export class GameRenderer {
     }
     const size = this.markerSize();
 
-    // Waiting for room in the store: a crate, clearly. Looked after by the perks: a small
+    // Waiting for room in the store: a crate, clearly. Looking after itself: a small
     // gear low over the corner, only over the building that is selected. It needs nothing from
     // the player, so the village at rest does not show it.
     const small = size * 0.5;
@@ -2403,12 +2404,13 @@ export class GameRenderer {
     this.selectedPlot = plot;
   }
 
-  private static radiusOf(kind: BuildingKind): number {
+  private static radiusOf(state: GameState, kind: BuildingKind): number {
     const def = BUILDINGS[kind];
-    return def.waterRadius ?? def.marketRadius ?? def.beautyRadius ?? 0;
+    const radius = def.waterRadius ?? def.marketRadius ?? def.beautyRadius ?? 0;
+    return radius && Math.min(MAP_W + MAP_H, radius + reachMore(state, kind));
   }
 
-  private updateOverlays(time: number): void {
+  private updateOverlays(state: GameState, time: number): void {
     const ghost = this.ghost;
     const selected = this.selection;
     const kind = ghost?.kind ?? selected?.kind;
@@ -2458,7 +2460,7 @@ export class GameRenderer {
     this.footprintMaterial.color.set(ghost ? (ghost.valid ? validColor : 0xff5a4a) : 0xffffff);
     this.footprintMaterial.opacity = ghost ? 0.5 : 0.32;
 
-    const radius = GameRenderer.radiusOf(kind);
+    const radius = GameRenderer.radiusOf(state, kind);
     this.ring.visible = radius > 0;
     if (radius > 0) {
       this.ring.position.set(x, 0.04, z);
@@ -3465,7 +3467,7 @@ export class GameRenderer {
     this.visibleAnimals = this.herd.update(this.pens, time, walker, this.herdRev);
     this.visibleCritters = this.critters.update(time, walker);
     this.updateIcons(state, time);
-    this.updateOverlays(time);
+    this.updateOverlays(state, time);
     if (this.shadowsDirty && this.quality.shadows) {
       this.renderer.shadowMap.needsUpdate = true;
       this.shadowsDirty = false;

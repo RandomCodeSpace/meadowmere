@@ -194,7 +194,7 @@ export function runLoopholeHunt(
         upgradeBuilding(s, b.id);
         finishImprovement(s, b);
       }
-      const paid = paidFor(b.kind);
+      const paid = paidFor(s, b.kind);
       const refund = removeBuilding(s, b.id)!;
       if (refund.coins > paid.coins || refund.wood > paid.wood || refund.stone > paid.stone) {
         add({

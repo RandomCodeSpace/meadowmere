@@ -7,8 +7,9 @@ import {
 } from './defs';
 import { VISITABLE, removeCitizenOf, spawnCitizen, stepCitizens } from './citizens';
 import { populationCap } from './eras';
-import { stepPerks } from './perks';
+import { stepHands } from './hands';
 import { checkQuests } from './quests';
+import { comfortMore, happyMore, reachMore, stepResearch } from './research';
 import { stepTrade } from './trade';
 import {
   besides, buildingAt, stepConstruction, refreshBonuses, refreshCapacity, type Building, type GameState, type Needs,
@@ -70,18 +71,19 @@ export function recompute(state: GameState): void {
   const worth: number[] = [];
   for (const p of pretty) {
     const def = BUILDINGS[p.kind];
-    worth.push(def.beauty! + (def.pathBeauty && besides(state, 'road', p.x, p.y, def.w, def.h) ? def.pathBeauty : 0));
+    const comfort = def.beauty! + (def.pathBeauty && besides(state, 'road', p.x, p.y, def.w, def.h) ? def.pathBeauty : 0);
+    worth.push(comfort * (1 + comfortMore(state, p.kind)));
   }
   for (const home of homes) {
-    home.needs.water = wells.some((w) => within(home, w, BUILDINGS[w.kind].waterRadius!)) ? 1 : 0;
-    home.needs.market = markets.some((m) => within(home, m, BUILDINGS[m.kind].marketRadius!)) ? 1 : 0;
+    home.needs.water = wells.some((w) => within(home, w, BUILDINGS[w.kind].waterRadius! + reachMore(state, w.kind))) ? 1 : 0;
+    home.needs.market = markets.some((m) => within(home, m, BUILDINGS[m.kind].marketRadius! + reachMore(state, m.kind))) ? 1 : 0;
     let beauty = doorstep(state, home);
     let night = 0;
     let rain = 0;
     for (let i = 0; i < pretty.length; i++) {
       const p = pretty[i]!;
       const def = BUILDINGS[p.kind];
-      if (!within(home, p, def.beautyRadius!)) continue;
+      if (!within(home, p, def.beautyRadius! + reachMore(state, p.kind))) continue;
       beauty += worth[i]!;
       night += def.light ?? 0;
       rain += def.shelter ?? 0;
@@ -180,7 +182,8 @@ export { cropGrowthRate } from './seasons';
 function needsTick(state: GameState): void {
   const moment = momentAt(state);
   const rain = WEATHER[moment.weather].rain;
-  stepPerks(state, rain);
+  stepResearch(state);
+  stepHands(state, rain);
   const food = foodNeed(state);
   const jobs = jobsNeed(state);
   // The season, the weather and the hour speed up or slow down what grows (see seasons.ts).
@@ -189,6 +192,7 @@ function needsTick(state: GameState): void {
   stepWaterside(state);
   const water = waterBonus(state);
   const night = !sunUp(timeOfDay(state));
+  const glad = happyMore(state, night);
 
   let weighted = 0;
   let potential = 0;
@@ -202,7 +206,7 @@ function needsTick(state: GameState): void {
     b.needs.food = food;
     b.needs.jobs = jobs;
     b.needs.beauty = comfortNow(b, night, rain > 0);
-    const target = Math.min(100, happinessTarget(b.needs) + sunny + waterHappiness(state, b, water));
+    const target = Math.min(100, happinessTarget(b.needs) + glad + sunny + waterHappiness(state, b, water));
     b.happiness += Math.max(-4, Math.min(4, target - b.happiness));
 
     if (b.residents < capacity && b.happiness >= MOVE_IN_HAPPINESS && state.population < cap) {

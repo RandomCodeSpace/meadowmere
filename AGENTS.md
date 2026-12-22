@@ -119,12 +119,21 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   a tap catches one within `FISH_REACH` of a building with `fishing` (jetty, bridge, fishing dock,
   boathouse) into the fish book (`state.waterside`, saved as `w`). Jetties (`leisure: 'swim'`) and
   boathouses (`'boat'`) lift nearby homes on warm or fair days; lantern nights lift every home.
-  `perks.ts` is the one place perks are applied: buildings that look after themselves. A perk
-  (`PERKS` in `defs.ts`) opens for a whole family (`PERK_FAMILY`: fields, pens and ponds,
-  workplaces) with an era, for nothing; a field keeps a crop (`Building.assign`) with the seed drill.
-  `stepPerks` runs once a game second: the hands take what is ready `AUTO_DELAY` late, for `AUTO_XP` of the
-  experience (a building waiting for room is drawn with a crate), and 'speed' perks multiply with the
-  rain's growth.
+  `research.ts` is what the school teaches: `TECHS` in `defs.ts`, six technologies for each of the seven ages in three
+  lines (farm, build, life); the game offers those of the eras that exist (`LAST_TECH_AGE`). One at a time
+  (`state.research`), for coins and one of food, wood and stone, in play time only; the school must have the
+  level of the age (`school` to `school_5`, one a village), and teachers make it up to `TEACHERS_QUICKER` quicker. Stopping gives all back.
+  A technology does one thing with one number (`TechDef.effect`). Each kind of effect has one function there
+  (`yieldMore`, `priceShare`, `reachMore` and so on) that the rules read, so a new technology is only a row of data.
+  `keyTechs` are those the next hall asks for (the `research` group of `leftBehind`). The interface reads
+  `researchLines` and `known(state, id)`. What is stored under each limit comes from `limitOf(state, what)`,
+  what a building costs to improve from `improvementCost`, never straight from `defs.ts`.
+  `hands.ts` is buildings that look after themselves: a 'hands' technology opens it for a whole family
+  (`HANDS_FAMILY`: fields, pens and ponds, workplaces), and `Building.handsOff` switches it off for one; a field keeps a crop
+  (`Building.assign`) with the seed drill. `stepHands` runs once a game second: the hands take what is ready
+  `AUTO_DELAY` late, for `AUTO_XP` of the experience (a building waiting for room is drawn with a crate).
+  Research and what is known are saved as `rs`. A save without it is from before research: `OLD_PERKS` says what its perks
+  become, it knows the key technologies of the eras behind it, and its school is a `school_2`.
   `arrange.ts` moves buildings about for nothing. The player edits a draft (`startEdit`: a copy of the
   village, never saved); `applyLayout` takes over the new places, all or none, checking every rule of
   placing for the whole result, and changes nothing but positions (`tests/arrange.test.ts` fuzzes this).
@@ -201,7 +210,7 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   ships 176 px copies of only the thumbnails the menus show. Nothing generated is committed, so it
   cannot fall behind the GLBs, and a machine without Blender builds the game from what is in `art/`.
 - `public/probe.html` — standalone page that measures the real frame rate on a phone.
-- `tests/sim.test.ts` — the rules. `tests/menus.test.ts` — what the menus read: resources, facts, pictures, font. `tests/regions.test.ts` — the outer regions, caravans, the camera limits. `tests/water.test.ts` — fish, the fish book, water buildings, leisure on the water. `tests/perks.test.ts` — perks, automation, storage limits, saves. `tests/resources.test.ts` — the four resources, helpers, and that nothing comes from nothing. `tests/upkeep.test.ts` — nothing left behind, improvements that take time. `tests/helpers.ts` — `improve`, `put`, `catchUp` and other small helpers for tests. `tests/old-saves.test.ts` — real saves from before the four resources (`tests/fixtures/`). `tests/boundaries.test.ts` — fence and wall pieces. `tests/pack.test.ts` — the model pack and thumbnails against
+- `tests/sim.test.ts` — the rules. `tests/menus.test.ts` — what the menus read: resources, facts, pictures, font. `tests/regions.test.ts` — the outer regions, caravans, the camera limits. `tests/water.test.ts` — fish, the fish book, water buildings, leisure on the water. `tests/research.test.ts` — research, every effect, the hall's key technologies, saves from before it. `tests/hands.test.ts` — buildings that look after themselves, storage limits, saves. `tests/resources.test.ts` — the four resources, helpers, and that nothing comes from nothing. `tests/upkeep.test.ts` — nothing left behind, improvements that take time. `tests/helpers.ts` — `improve`, `put`, `catchUp` and other small helpers for tests. `tests/old-saves.test.ts` — real saves from before the four resources (`tests/fixtures/`). `tests/boundaries.test.ts` — fence and wall pieces. `tests/pack.test.ts` — the model pack and thumbnails against
   their sources in `art/`. `tests/places.test.ts` — the map's geometry, the places it lists, picking by line of sight. `tests/e2e/` — the browser play tests.
 
 ## Rules for every agent, on every machine

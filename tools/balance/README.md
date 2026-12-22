@@ -26,7 +26,7 @@ Flags:
 `tools/balance/catalog.ts` derives all roles from `src/sim/defs.ts` instead of hard-coding names:
 
 - **Upgrade tiers**: walked from `BuildingDef.upgradeTo` and `BASE_KIND`. Any new tier (such as tier 3 or tier 4 buildings) appears automatically in `upgradeAnalysis`, `upgradeMedianWall`, and `pickUpgradeCandidate`.
-- **Producers & recipes**: any buildable with `produce` is collected, traded, built, and analyzed automatically (animal pens, quarries, fisheries, or foragers). Recipe inputs (`produce.input`) and building/perk good costs are discovered generically from `defs.ts` without naming goods, so upstream producers, input crops, and material reserves adapt automatically when goods or recipes change.
+- **Producers & recipes**: any buildable with `produce` is collected, traded, built, and analyzed automatically (animal pens, quarries, fisheries, or foragers). Recipe inputs (`produce.input`) and building good costs are discovered generically from `defs.ts` without naming goods, so upstream producers, input crops, and material reserves adapt automatically when goods or recipes change.
 - **Storage and goods capacity**: discovered from `storage` and `goodsStorage`.
 - **Services and decor**: discovered from `waterRadius`, `marketRadius`, `beauty`, `beautyRadius`, `onWater`, and `category`.
 - **Crops and goods**: discovered from `CROPS`, `CROP_ORDER`, and `GOODS`.
@@ -56,10 +56,12 @@ how many seeds reached it, and active time for away schedules); in JSON it is
 `strategies[*].upgradeMedianWall[<era hall>]` (`townhall_2` … `townhall_5`). Eras pace over hours
 for active styles, so use a longer horizon to see the City, e.g. `--hours 8 --away-hours 168`.
 
-The **Perks** table gives when each style bought each perk (`runs[*].perkTimes`) and how many harvests
-and batches the hands brought in (`runs[*].totalAutomated`). Styles buy a perk a goal asks for at once,
-any other once they have enough buildings for it and coins to spare (`perkAction` in
-`strategies.ts`); casual styles give every field a crop to keep, active styles half of them. Set
-`perks: false` on a strategy to play without them.
+The **Research** lines give, for each style, how long the village stood ready for each next hall but for
+its research (the longest of all seeds, active time), how much of the time a research went on or was
+there to start, and when each technology was found out (`runs[*].research`, kept by
+`tools/balance/research.ts`). `runs[*].totalAutomated` counts the harvests and batches the hands
+brought in. Styles find out what the hall or a goal asks for first, then whatever costs half their purse
+at most; casual styles give every field a crop to keep, active styles half of them. Set `research: false`
+on a strategy to play without it (it then stays a hamlet).
 
 Compare `strategies[*].levelMedianWall`, `strategies[*].upgradeMedianWall`, `strategies[*].stallSummary`, `strategies[*].curves`, and `neverWorthBuilding` across the two files.

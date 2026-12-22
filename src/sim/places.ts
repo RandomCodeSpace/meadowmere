@@ -3,7 +3,7 @@
 // the game state: nothing here is saved or changes anything.
 
 import { BUILDINGS, MAP_H, MAP_W, NEED_ORDER, NEED_WEIGHTS, PLOT_COUNT, type BuildingKind, type NeedKind } from './defs';
-import { automated } from './perks';
+import { automated } from './hands';
 import {
   centreOf, cropStage, landError, placementError, plotRect, produceReady, townHall, waitsForRoom, type Building, type GameState,
 } from './state';

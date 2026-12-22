@@ -3,17 +3,18 @@
 import {
   BASE_KIND, BUILDINGS, CANAL_DIG_SECONDS, CROPS, ERAS, FISH, type FishKind, MAP_H, MAP_W, MAX_LEVEL, MAX_SPEED,
   MERCHANT_DEALS, OLD_CART_COST, OLD_CROPS, OLD_GOODS, OLD_HIVE_COINS, OLD_PLANK_WOOD, STORES, VALUE,
-  WATER_VERSION, isKind, type BuildingKind, type CropKind, ORIGINAL_MAP_SIZE, PLOT_COUNT, PLOTS_X,
-  PLOTS_Y, START_PLOT_X, START_PLOT_Y, PERKS, type PerkKind, type Stored,
+  WATER_VERSION, type BuildingKind, type CropKind, ORIGINAL_MAP_SIZE, PLOT_COUNT, PLOTS_X,
+  PLOTS_Y, START_PLOT_X, START_PLOT_Y, OLD_PERKS, OLD_SCHOOL_WOOD, TECHS, isKind, type Stored, type TechKind,
 } from './defs';
 import { spawnCitizen } from './citizens';
 import { eraForPopulation, eraOfHall, LAST_ERA } from './eras';
-import { QUESTS, goalsPaidOnLoad, isKnownQuestId, paidAhead, questFromSave, questId, questInEra } from './quests';
+import { keyTechs } from './research';
+import { QUESTS, backToSchoolGoal, goalsPaidOnLoad, isKnownQuestId, paidAhead, questFromSave, questId, questInEra } from './quests';
 import { makeCaravanOrder, makeDeal, makeOrder } from './trade';
 import { settleNeeds } from './sim';
 import {
   emptyOrders, emptyState, growWild, inBounds, insertBuilding, isStartPlot, plotColumn, plotIndex, plotRect, plotRow,
-  tileIndex, townHallAt, TOWNHALL_X, TOWNHALL_Y,
+  tileIndex, townHall, townHallAt, TOWNHALL_X, TOWNHALL_Y,
   type Building, type CanalPhase, type GameState, type MerchantDeal, type Order, type OrderSlot, type Stats,
 } from './state';
 
@@ -125,11 +126,14 @@ export interface SaveData {
   lt?: [number, number][];
   /** Buildings being improved, as [id, kind it becomes, game time it was started]. Missing in older saves and while there is none. */
   im?: [number, BuildingKind, number][];
-  /** The perks open. Missing in saves from before perks, and while none is open. */
-  pk?: PerkKind[];
+  /** The perks open: only in saves from before research (see OLD_PERKS). */
+  pk?: string[];
+  /** Research: what the village knows, what is being researched (or 0), and how many of its seconds are done. Missing in saves from before it. */
+  rs?: [TechKind[], TechKind | 0, number];
   /**
-   * The crop each field keeps, as [id, crop, 0]. The last number was once the
-   * perks switched off there. Missing in saves from before perks.
+   * The crop each field keeps, as [id, crop, 1 when the hands are switched off
+   * there]. Before research the last number was the perks switched off there,
+   * which is over. Missing in older saves.
    */
   ab?: [number, CropKind | 0, number][];
 }
@@ -236,9 +240,9 @@ export function serialize(state: GameState, now: number): SaveData {
       n: state.waterside.lanternNights,
       l: state.waterside.lastLanternNight,
     },
-    ...(state.perks.size > 0 ? { pk: [...state.perks] } : {}),
-    ...(state.buildings.some((b) => b.assign) ? {
-      ab: state.buildings.filter((b) => b.assign).map((b): [number, CropKind | 0, number] => [b.id, b.assign!, 0]),
+    rs: [[...state.known], state.research?.tech ?? 0, state.research?.done ?? 0],
+    ...(state.buildings.some((b) => b.assign || b.handsOff) ? {
+      ab: state.buildings.filter((b) => b.assign || b.handsOff).map((b): [number, CropKind | 0, number] => [b.id, b.assign ?? 0, b.handsOff ? 1 : 0]),
     } : {}),
     ...(state.coinFrac > 0 ? { cf: state.coinFrac } : {}),
     ...(state.buildings.some((b) => b.leaveTimer > 0) ? {
@@ -434,7 +438,9 @@ export function deserialize(data: unknown, strict = false): GameState | null {
   for (const entry of d.b) {
     if (!Array.isArray(entry) || entry.length < 8) return null;
     if (strict && entry.length > 9 && entry[1] !== 'construction_site') return null;
-    const [id, kind, savedX, savedY, residents, happiness, cropKind, plantedAt] = entry as unknown[];
+    const [id, savedKind, savedX, savedY, residents, happiness, cropKind, plantedAt] = entry as unknown[];
+    // Before research there was one school, worth what a village's is today.
+    const kind = savedKind === 'school' && d.rs === undefined ? 'school_2' : savedKind;
     if (!isInt(id) || id < 1 || id > MAX_SAFE_ID || state.byId.has(id + idShift)) return null;
     if (!isInt(savedX) || !isInt(savedY)) return null;
     const x = savedX + shiftX;
@@ -490,6 +496,7 @@ export function deserialize(data: unknown, strict = false): GameState | null {
     b.happiness = happiness;
     if (typeof cropKind === 'string') readCrop(state, b, cropKind, plantedAt, old);
     if (old && kind === 'beehive') state.coins += OLD_HIVE_COINS;
+    if (savedKind === 'school' && kind === 'school_2') state.wood += OLD_SCHOOL_WOOD - (def.wood ?? 0);
     // A pen saved without a batch start begins a fresh batch.
     if (typeof batchStart === 'number' && def.produce) b.batchStart = batchStart;
     maxId = Math.max(maxId, id);
@@ -503,6 +510,11 @@ export function deserialize(data: unknown, strict = false): GameState | null {
     const ids = d.gp.filter((id): id is string => typeof id === 'string' && id !== 'done' && isKnownQuestId(id));
     if (strict && (ids.length !== d.gp.length || new Set(ids).size !== ids.length)) return null;
     ahead = [...new Set(ids)];
+  }
+  const back = d.rs === undefined ? backToSchoolGoal(state.quest) : null;
+  if (back) {
+    state.quest = back.quest;
+    ahead = [...new Set([...(ahead ?? []), ...back.paid])];
   }
   state.goalsPaid = goalsPaidOnLoad(state.quest, ahead, d.q);
   state.nextId = Math.max(nextIdVal, maxId + 1);
@@ -541,10 +553,11 @@ export function deserialize(data: unknown, strict = false): GameState | null {
     }
   }
   if (!readRaised(state, d.xb, strict)) return null;
+  if (d.rs === undefined) state.raised.school_2 = state.raised.school ?? 0;
   const gone = readTrade(state, d, strict);
   if (!gone) return null;
   if (!readWaterside(state, d.w, strict)) return null;
-  if (!readPerks(state, d, idShift, strict)) return null;
+  if (!readResearch(state, d, strict) || !readKept(state, d, idShift, strict)) return null;
   if (!readTimers(state, d, idShift) || !readImprovements(state, d.im, idShift)) return null;
 
   // Villagers are not saved; they are put back at home. Doing so draws random
@@ -618,27 +631,52 @@ function onWaterAt(state: GameState, x: number, y: number, w: number, h: number)
 const OLD_PERK_BITS = 255;
 
 /**
- * Reads the perks and the crop each field keeps into `state`, which
- * already has its buildings (with ids moved up by `idShift`). False when they
- * are present but broken. A perk no longer in the game, or a crop for a
- * building that is not there, are dropped, except by the strict loader.
+ * Reads what the village knows and is finding out. A save from before research
+ * knows what its perks have become, and the key technologies of every era it
+ * has left behind: its hall could not have been raised without them. False when
+ * it is present but broken. A technology this game does not have is dropped,
+ * except by the strict loader.
  */
-function readPerks(state: GameState, d: Partial<SaveData>, idShift: number, strict: boolean): boolean {
-  if (d.pk !== undefined) {
-    if (!Array.isArray(d.pk) || d.pk.length > 64) return false;
-    for (const perk of d.pk as unknown[]) {
+function readResearch(state: GameState, d: Partial<SaveData>, strict: boolean): boolean {
+  state.rev++;
+  if (d.rs === undefined) {
+    if (d.pk !== undefined && (!Array.isArray(d.pk) || d.pk.length > 64)) return false;
+    const era = eraOfHall(townHall(state)?.kind ?? 'townhall');
+    for (const tech of keyTechs(era - 1)) state.known.add(tech);
+    for (const perk of (d.pk ?? []) as unknown[]) {
       if (typeof perk !== 'string') return false;
-      if (perk === 'cart') {
-        state.coins += OLD_CART_COST;
-        continue;
-      }
-      if (!Object.hasOwn(PERKS, perk)) {
-        if (strict) return false;
-        continue;
-      }
-      state.perks.add(perk as PerkKind);
+      if (perk === 'cart') state.coins += OLD_CART_COST;
+      else if (Object.hasOwn(OLD_PERKS, perk)) state.known.add(OLD_PERKS[perk]!.tech);
+      else if (strict) return false;
     }
+    const sows = state.known.has('seed_drill');
+    for (const { era: from, tech } of Object.values(OLD_PERKS)) if (from <= era) state.known.add(tech);
+    // The seed drill came with the era since the save: what grows is what each field keeps.
+    if (!sows && state.known.has('seed_drill')) for (const b of state.buildings) if (b.crop) b.assign = b.crop.kind;
+    return true;
   }
+  if (!Array.isArray(d.rs) || d.rs.length !== 3) return false;
+  const [known, running, done] = d.rs as unknown[];
+  if (!Array.isArray(known) || known.length > 256 || !isFiniteNumber(done) || done < 0) return false;
+  for (const tech of known as unknown[]) {
+    if (typeof tech !== 'string') return false;
+    if (Object.hasOwn(TECHS, tech) && !state.known.has(tech as TechKind)) state.known.add(tech as TechKind);
+    else if (strict) return false;
+  }
+  if (running === 0) return true;
+  if (typeof running !== 'string') return false;
+  if (!Object.hasOwn(TECHS, running) || state.known.has(running as TechKind)) return !strict;
+  state.research = { tech: running as TechKind, done };
+  return true;
+}
+
+/**
+ * Reads the crop each field keeps, and where the hands are switched off, into
+ * `state`, which already has its buildings (with ids moved up by `idShift`).
+ * False when they are present but broken. A crop for a building that is not
+ * there is dropped, except by the strict loader.
+ */
+function readKept(state: GameState, d: Partial<SaveData>, idShift: number, strict: boolean): boolean {
   if (d.ab !== undefined) {
     if (!Array.isArray(d.ab) || d.ab.length > MAP_W * MAP_H) return false;
     for (const entry of d.ab as unknown[]) {
@@ -655,6 +693,7 @@ function readPerks(state: GameState, d: Partial<SaveData>, idShift: number, stri
         continue;
       }
       b.assign = crop === 0 ? null : keptCrop(state, crop as string);
+      b.handsOff = d.rs !== undefined && off === 1;
     }
   }
   return true;

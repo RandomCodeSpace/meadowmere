@@ -14,7 +14,7 @@ import { QUESTS } from '../../src/sim/quests';
 import { serialize } from '../../src/sim/save';
 import { recompute } from '../../src/sim/sim';
 import {
-  TOWNHALL_X, TOWNHALL_Y, hash2, insertBuilding, newGame, placementError, townHall, upgradePrice, xpForLevel, type GameState,
+  TOWNHALL_X, TOWNHALL_Y, emptyState, hash2, insertBuilding, newGame, placementError, townHall, upgradePrice, xpForLevel, type GameState,
 } from '../../src/sim/state';
 import { SAVE_KEY, openGame, tapMap, test, waitForGame, type GameWindow, revealCard } from './helpers';
 
@@ -195,7 +195,7 @@ test('only affordable upgrades appear and unmet town hall requirements stay visi
   townHall(s)!.kind = 'townhall_2';
   s.level = 5;
   s.xp = xpForLevel(5);
-  s.coins = upgradePrice('barn')!;
+  s.coins = upgradePrice(emptyState(1), 'barn')!;
   put(s, 'barn', TOWNHALL_X - 3, TOWNHALL_Y);
   const wood = BUILDINGS.barn_2.wood!;
   s.wood = wood - 1;
@@ -301,7 +301,7 @@ test('raise the town hall era by era, from the list of what each needs to a city
     const button = panel.locator('[data-act="upgrade"]');
     await expect(button).toBeEnabled();
     await expect(button).toContainText(def.name);
-    await expect(button).toContainText(upgradePrice(ERAS[era - 1]!.hall)!.toLocaleString('en-US'));
+    await expect(button).toContainText(upgradePrice(emptyState(1), ERAS[era - 1]!.hall)!.toLocaleString('en-US'));
     await expect(needs).toHaveCount(0);
     if (landscape && era === 1) await page.screenshot({ path: shot('hall-ready') });
     await button.tap();

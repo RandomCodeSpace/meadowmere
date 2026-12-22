@@ -1,14 +1,16 @@
-// Perks: a field given a crop to keep sows itself again and is harvested by the
-// hands; a pen is collected by the herders; the town hall lists every perk; the
-// map marks what is looked after, and what waits for room in the store.
+// What the school teaches: a research is started from the school, stopped (all
+// that was paid comes back) and finished; a field given a crop to keep sows
+// itself again and is harvested by the hands; a pen is collected by the herders
+// and switched off and on again; the map marks what is looked after, and what
+// waits for room in the store.
 //
 // The village is set up as a save, written before the game first starts: a town
-// with a field and a coop by the town hall, rich and experienced enough for the
-// perks. The test plays the assigning through the
-// panel, and lets the village run with `advance`.
+// with a school, a field and a coop by the town hall, rich and experienced
+// enough. The test plays the research and the assigning through the interface,
+// and lets the village run with `advance`.
 
 import { expect, type Page } from '@playwright/test';
-import { AUTO_DELAY, BUILDINGS, CROPS, ERAS, MAX_LEVEL, PERKS, type BuildingKind } from '../../src/sim/defs';
+import { AUTO_DELAY, BUILDINGS, CROPS, ERAS, MAX_LEVEL, TECHS, type BuildingKind, type TechKind } from '../../src/sim/defs';
 import { QUESTS } from '../../src/sim/quests';
 import { serialize } from '../../src/sim/save';
 import { recompute } from '../../src/sim/sim';
@@ -20,7 +22,7 @@ import { SAVE_KEY, openGame, showAt, tapMap, test, waitForGame, type GameWindow 
 test.use({ serviceWorkers: 'block' });
 
 /** Where the screenshots for the pull request go (landscape only), under the run's own output folder. */
-const shot = (name: string): string => `test-results/perks/${name}.png`;
+const shot = (name: string): string => `test-results/research/${name}.png`;
 
 /** Puts `kind` on the nearest free owned ground to (x, y). */
 function put(state: GameState, kind: BuildingKind, x: number, y: number): { id: number; x: number; y: number } {
@@ -38,8 +40,10 @@ function put(state: GameState, kind: BuildingKind, x: number, y: number): { id: 
   throw new Error(`no room for ${kind}`);
 }
 
-/** A town with a field and a coop beside the hall, on the goal of assigning a crop. */
-function town(): { state: GameState; field: { id: number; x: number; y: number }; coop: { id: number; x: number; y: number } } {
+type Spot = { id: number; x: number; y: number };
+
+/** A town with a school, a field and a coop beside the hall, on the goal of assigning a crop. */
+function town(): { state: GameState; school: Spot; field: Spot; coop: Spot } {
   const state = newGame(20261220);
   state.level = MAX_LEVEL;
   state.xp = xpForLevel(MAX_LEVEL);
@@ -47,11 +51,13 @@ function town(): { state: GameState; field: { id: number; x: number; y: number }
   state.buildings.find((b) => b.kind === 'townhall')!.kind = ERAS[2]!.hall;
   state.rev++;
   refreshCapacity(state);
+  for (const tech of ['plough', 'seed_drill', 'herders', 'steam_thresher'] as const) state.known.add(tech);
+  const school = put(state, 'school_3', TOWNHALL_X - 5, TOWNHALL_Y + 1);
   const field = put(state, 'field', TOWNHALL_X + 5, TOWNHALL_Y + 1);
   const coop = put(state, 'coop', TOWNHALL_X + 5, TOWNHALL_Y + 4);
   state.quest = QUESTS.findIndex((q) => q.id === 'assign');
   recompute(state);
-  return { state, field, coop };
+  return { state, school, field, coop };
 }
 
 const advance = (page: Page, seconds: number): Promise<void> =>
@@ -62,7 +68,8 @@ interface Seen {
   food: number;
   automated: number;
   harvested: number;
-  perks: string[];
+  known: string[];
+  research: string | null;
   field: { crop: string | null; plantedAt: number; assign: string | null; };
   coop: { batchStart: number };
 }
@@ -74,7 +81,7 @@ function seen(page: Page, ids: { field: number; coop: number }): Promise<Seen> {
     const c = s.byId.get(coop)!;
     return {
       coins: s.coins, food: s.food, automated: s.automated, harvested: s.stats.harvested,
-      perks: [...s.perks],
+      known: [...s.known], research: s.research?.tech ?? null,
       field: { crop: f.crop?.kind ?? null, plantedAt: f.crop?.plantedAt ?? -1, assign: f.assign },
       coop: { batchStart: c.batchStart },
     };
@@ -93,9 +100,9 @@ async function tapBuilding(page: Page, b: { x: number; y: number }, kind: Buildi
   await expect(page.locator('#panel')).toBeVisible();
 }
 
-test('assign a crop that sows and harvests itself, collect eggs automatically, see every perk and the signs on the map', async ({ page }, info) => {
+test('research at the school, a crop that sows and harvests itself, eggs that collect themselves, and the signs on the map', async ({ page }, info) => {
   const landscape = info.project.name.includes('landscape');
-  const { state, field, coop } = town();
+  const { state, school, field, coop } = town();
   await page.addInitScript(({ key, save }) => {
     if (sessionStorage.getItem('e2e.seeded')) return;
     sessionStorage.setItem('e2e.seeded', '1');
@@ -105,11 +112,36 @@ test('assign a crop that sows and harvests itself, collect eggs automatically, s
   const ids = { field: field.id, coop: coop.id };
   await expect(page.locator('#quest')).toHaveAttribute('aria-label', /Assign a crop to a field/);
 
-  await tapBuilding(page, field, 'field');
+  // ---- The school: research something, stop it, and find it out ----
   const panel = page.locator('#panel');
+  const sheet = page.locator('#sheet-card');
+  const tech: TechKind = 'digging_stick';
+  await tapBuilding(page, school, 'school_3');
+  await panel.locator('[data-act="research"]').tap();
+  await expect(sheet.locator('h2')).toContainText('Research');
+  await expect(sheet).toContainText(TECHS[tech].short);
+  // What needs another skill first says so.
+  await expect(sheet.locator('.row', { hasText: TECHS.baskets.name })).toContainText(`Needs ${TECHS[tech].name}`);
+  if (landscape) await page.screenshot({ path: shot('sheet') });
+  const start = sheet.locator(`[data-act="research"][data-tech="${tech}"]`);
+  const rich = await seen(page, ids);
+  await start.tap();
+  await expect.poll(async () => (await seen(page, ids)).research).toBe(tech);
+  expect((await seen(page, ids)).coins).toBeLessThan(rich.coins);
+  await sheet.locator('[data-act="research-stop"]').tap();
+  await expect.poll(async () => (await seen(page, ids)).research).toBeNull();
+  expect((await seen(page, ids)).coins).toBeGreaterThanOrEqual(rich.coins);
+  await start.tap();
+  await expect.poll(async () => (await seen(page, ids)).research).toBe(tech);
+  await advance(page, TECHS[tech].seconds + 2);
+  await expect.poll(async () => (await seen(page, ids)).known).toContain(tech);
+  await expect(start).toHaveCount(0);
+  await sheet.locator('[data-act="close"]').first().tap();
+  await expect(page.locator('#sheet')).toBeHidden();
+  if (await panel.isVisible()) await panel.locator('[data-act="close"]').tap();
+
+  await tapBuilding(page, field, 'field');
   await expect(panel.locator('h2')).toContainText(BUILDINGS.field.name);
-  await expect(panel.locator('[data-act="perk-buy"], [data-act="perk-switch"]')).toHaveCount(0);
-  expect((await seen(page, ids)).perks.sort()).toEqual(['harvest', 'herd', 'replant']);
 
   // ---- The seed drill: the crop cards, as in the seed menu; wheat is sown at once ----
   const wheat = panel.locator('.keep [data-act="assign"][data-crop="wheat"]');
@@ -121,7 +153,7 @@ test('assign a crop that sows and harvests itself, collect eggs automatically, s
   // The goal is met by it.
   await expect(page.locator('#quest')).not.toHaveAttribute('aria-label', /Assign a crop to a field/);
 
-  // ---- Harvest hands: the field is brought in a little after it ripens, and sown again ----
+  // ---- The thresher: the field is brought in a little after it ripens, and sown again ----
   if (landscape) await page.screenshot({ path: shot('field-panel') });
   const sown = await seen(page, ids);
   await advance(page, CROPS.wheat.growTime * (1 + AUTO_DELAY) + 2);
@@ -135,7 +167,7 @@ test('assign a crop that sows and harvests itself, collect eggs automatically, s
   await panel.locator('[data-act="close"]').tap();
   await expect(panel).toBeHidden();
 
-  // ---- A coop: its eggs are collected without a tap ----
+  // ---- A coop: its eggs are collected without a tap, unless switched off ----
   await tapBuilding(page, coop, 'coop');
   await expect(panel.locator('h2')).toContainText(BUILDINGS.coop.name);
   await expect(panel.locator('h2 .auto-tag')).toBeVisible();
@@ -145,25 +177,14 @@ test('assign a crop that sows and harvests itself, collect eggs automatically, s
   await expect.poll(async () => (await seen(page, ids)).food).toBeGreaterThan(herded.food);
   expect((await seen(page, ids)).coop.batchStart).toBeGreaterThan(herded.coop.batchStart);
 
-  // ---- Every perk, from the town hall ----
+  // The switch in its name: off, the eggs wait for a tap; on again.
+  const hands = panel.locator('h2 [data-act="hands"]');
+  await hands.tap();
+  await expect(hands).toHaveClass(/off/);
+  await hands.tap();
+  await expect(hands).not.toHaveClass(/off/);
   await panel.locator('[data-act="close"]').tap();
-  const hall = await page.evaluate(() => {
-    const b = (window as GameWindow).meadowmere!.state.buildings.find((x) => x.kind.startsWith('townhall'))!;
-    return { x: b.x, y: b.y, kind: b.kind };
-  });
-  // A tap on the hall opens the order board, which leads to the perks (as the hall's own details do).
-  const def = BUILDINGS[hall.kind];
-  await tapMap(page, await showAt(page, { x: hall.x + def.w / 2, y: hall.y + def.h / 2 }, 16));
-  const sheet = page.locator('#sheet-card');
-  await expect(sheet.locator('h2')).toContainText('Order board');
-  await sheet.locator('[data-act="show-perks"]').tap();
-  await expect(sheet.locator('h2')).toContainText('Automation');
-  for (const perk of Object.values(PERKS)) await expect(sheet).toContainText(perk.name);
-  await expect(sheet.locator('.perk-row.owned')).toHaveCount(2);
-  await expect(sheet.locator('.perk-lock')).toHaveCount(2);
-  if (landscape) await page.screenshot({ path: shot('perks-overview') });
-  await sheet.locator('[data-act="close"]').first().tap();
-  await expect(page.locator('#sheet')).toBeHidden();
+  await expect(panel).toBeHidden();
 
   // ---- Signs on the map: a crate where the store is full, a gear only over a selected building that is looked after ----
   await page.evaluate(() => {
@@ -204,11 +225,11 @@ test('assign a crop that sows and harvests itself, collect eggs automatically, s
   await select(null);
   await expect.poll(gears).toBe(0);
 
-  // ---- A reload keeps the perks and the field's crop ----
+  // ---- A reload keeps what is known and the field's crop ----
   await page.evaluate(() => (window as GameWindow).meadowmere!.save());
   await page.reload();
   await waitForGame(page);
   const reloaded = await seen(page, ids);
-  expect(reloaded.perks.sort()).toEqual(['harvest', 'herd', 'replant']);
+  expect(reloaded.known.sort()).toEqual([tech, 'herders', 'plough', 'seed_drill', 'steam_thresher'].sort());
   expect(reloaded.field.assign).toBe('wheat');
 });

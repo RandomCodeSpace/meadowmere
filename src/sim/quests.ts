@@ -1,8 +1,9 @@
 // A short chain of goals that teaches the game and gives the player direction.
 
-import { BUILDINGS, ERAS, GROUPS, GROUP_INFO, LEVEL_OF, PLOT_COUNT, REGION_INFO, isKind, type BuildingKind, type Group, type PerkKind, type Region } from './defs';
-import { upkeepGroup, leftBehind } from './eras';
-import { perkFamily, perkOn } from './perks';
+import { BUILDINGS, ERAS, GROUPS, GROUP_INFO, LEVEL_OF, PLOT_COUNT, REGION_INFO, isKind, type BuildingKind, type Group, type Region, type TechKind } from './defs';
+import { atLeast, upkeepGroup, leftBehind } from './eras';
+import { handsFamily, handsOn } from './hands';
+import { hands } from './research';
 import { addXp, filledCanalCount, onWildLand, plotRect, plotsBought, plotsOwned, regionAt, type GameState } from './state';
 import { fishKindsCaught } from './water';
 
@@ -17,8 +18,8 @@ export interface Quest {
   era?: number;
   /** For a goal of bringing a group of buildings up to date before the hall is raised: which. */
   group?: Group;
-  /** The perk a goal asks the player to use, unlocked by the town hall. */
-  perk?: PerkKind;
+  /** The technology a goal asks the player to use, learned at the school. */
+  tech?: TechKind;
   /** [current, target] */
   progress(state: GameState): [number, number];
 }
@@ -66,14 +67,14 @@ function growing(state: GameState): number {
 /** Fields given a crop to keep, sown again by the seed drill. */
 function assigned(state: GameState): number {
   let n = 0;
-  for (const b of state.buildings) if (b.kind === 'field' && b.assign && perkOn(state, b, 'replant')) n++;
+  if (hands(state, 'sow')) for (const b of state.buildings) if (b.kind === 'field' && b.assign) n++;
   return n;
 }
 
 /** Pens and ponds whose batches the herders collect. */
 function herded(state: GameState): number {
   let n = 0;
-  for (const b of state.buildings) if (perkFamily(b.kind) === 'pens' && perkOn(state, b, 'herd')) n++;
+  for (const b of state.buildings) if (handsFamily(b.kind) === 'pens' && handsOn(state, b)) n++;
   return n;
 }
 
@@ -88,11 +89,12 @@ function eraGoal(id: string, era: number, reward: number): Quest {
 
 /**
  * The goals before the town hall can be raised from `era`: bring each group of
- * buildings up to date that the era has improvements for, so that the hall's
+ * buildings up to date that the era has improvements for, and learn its key
+ * technologies, so that the hall's
  * list holds no surprise. Worked out from the chains in defs.ts.
  */
 function readyGoals(era: number): Quest[] {
-  const opens = (group: Group): boolean => Object.values(BUILDINGS).some((d) =>
+  const opens = (group: Group): boolean => group === 'research' || Object.values(BUILDINGS).some((d) =>
     LEVEL_OF[d.kind] > 1 && (d.era ?? 0) === era && upkeepGroup(d.kind) === group);
   return GROUPS.filter(opens).map((group) => ({
     id: `ready_${group}_${era}`, group, text: `${GROUP_INFO[group].goal} for the ${ERAS[era + 1]!.name}`, reward: 100 * (era + 1),
@@ -127,6 +129,9 @@ export const QUESTS: Quest[] = [
   },
   // Wood and stone: a lodge before the first building that takes wood, a stone yard once the village opens it.
   { id: 'woodcutter', building: 'woodcutter_lodge', text: "Build a woodcutter's lodge", reward: 120, progress: (s) => [count(s, 'woodcutter_lodge'), 1] },
+  // The school, early: what it teaches takes time, and the first hall raised asks for the key skills.
+  { id: 'school1', building: 'school', text: 'Build a school', reward: 100, progress: (s) => [Math.min(count(s, 'school'), 1), 1] },
+  { id: 'research1', text: 'Research something at the school', reward: 100, progress: (s) => [Math.min(s.known.size, 1), 1] },
   { id: 'barn', building: 'barn', text: 'Build a barn', reward: 200, progress: (s) => [count(s, 'barn'), 1] },
   // Life on the water, introduced a little at a time.
   { id: 'fish1', text: 'Catch a fish from a jetty', reward: 120, progress: (s) => [Math.min(s.waterside.caught, 1), 1] },
@@ -137,18 +142,19 @@ export const QUESTS: Quest[] = [
   { id: 'stoneyard', building: 'stonecutter_yard', text: 'Build a stone yard', reward: 150, progress: (s) => [count(s, 'stonecutter_yard'), 1] },
   { id: 'canal', building: 'canal', text: 'Mark a canal tile beside water', reward: 160, progress: (s) => [Math.min(filledCanalCount(s), 1), 1] },
   { id: 'pop24', text: 'Grow to 24 villagers', reward: 350, progress: (s) => [Math.min(s.population, 24), 24] },
+  // First thing in a village: its skills take a while to find out, and later goals ask for one of them.
+  { id: 'school', text: 'Improve the school', reward: 400, progress: (s) => [s.buildings.some((b) => atLeast(b.kind, 'school_2')) ? 1 : 0, 1] },
   { id: 'windmill', building: 'windmill', text: 'Build a windmill', reward: 300, progress: (s) => [count(s, 'windmill'), 1] },
   { id: 'sawmill', building: 'sawmill', text: 'Build a sawmill', reward: 200, progress: (s) => [count(s, 'sawmill'), 1] },
   { id: 'workshop', building: 'workshop', text: 'Build a workshop', reward: 200, progress: (s) => [count(s, 'workshop'), 1] },
   { id: 'duckhouse', building: 'duck_house', text: 'Build a duck house by the water', reward: 200, progress: (s) => [count(s, 'duck_house'), 1] },
-  // Perks, as each era opens them: a field that sows itself, then pens that are collected without a tap.
-  { id: 'assign', perk: 'replant', text: 'Assign a crop to a field', reward: 300, progress: (s) => [Math.min(assigned(s), 1), 1] },
+  // What the school teaches, put to use: a field that sows itself, then pens that are collected without a tap.
+  { id: 'assign', tech: 'seed_drill', text: 'Assign a crop to a field', reward: 300, progress: (s) => [Math.min(assigned(s), 1), 1] },
   { id: 'harvest60', text: 'Harvest 60 crops', reward: 400, progress: (s) => [Math.min(s.stats.harvested, 60), 60] },
   { id: 'harvest_season10', text: 'Harvest 10 crops grown in their season', reward: 400, progress: (s) => [Math.min(s.stats.seasonal, 10), 10] },
   { id: 'land8', text: 'Own 8 plots of land', reward: 500, progress: (s) => [Math.min(plotsOwned(s), 8), 8] },
   { id: 'bakery', building: 'bakery', text: 'Build a bakery', reward: 250, progress: (s) => [count(s, 'bakery'), 1] },
   { id: 'tavern', building: 'tavern', text: 'Open a tavern', reward: 400, progress: (s) => [count(s, 'tavern'), 1] },
-  { id: 'school', building: 'school', text: 'Build a school', reward: 400, progress: (s) => [count(s, 'school'), 1] },
   { id: 'fishbook4', text: 'Catch 4 kinds of fish for the fish book', reward: 400, progress: (s) => [Math.min(fishKindsCaught(s), 4), 4] },
   { id: 'lanterns', text: 'Watch the villagers float lanterns', reward: 350, progress: (s) => [Math.min(s.waterside.lanternNights, 1), 1] },
   {
@@ -164,7 +170,7 @@ export const QUESTS: Quest[] = [
   // Bigger works on the water, which open with the town.
   { id: 'boathouse', building: 'boathouse', text: 'Build a boathouse by the water', reward: 450, progress: (s) => [count(s, 'boathouse'), 1] },
   { id: 'watermill', building: 'water_mill', text: `Build a water mill on the ${REGION_INFO.river.name}`, reward: 900, progress: (s) => [Math.min(owned(s, 'water_mill'), 1), 1] },
-  { id: 'autocollect', perk: 'herd', text: 'Have a pen with automatic collection', reward: 600, progress: (s) => [Math.min(herded(s), 1), 1] },
+  { id: 'autocollect', tech: 'herders', text: 'Have a pen with automatic collection', reward: 600, progress: (s) => [Math.min(herded(s), 1), 1] },
   { id: 'quarry', building: 'quarry', text: `Open a quarry in the ${REGION_INFO.hills.name}`, reward: 900, progress: (s) => [Math.min(owned(s, 'quarry'), 1), 1] },
   ...readyGoals(2),
   eraGoal('market_town', 3, 1500),
@@ -287,15 +293,26 @@ export function checkQuests(state: GameState): void {
     const [current, target] = quest.progress(state);
     if (current < target) return;
     // Never paid twice: a goal the list moved after where the village had got to comes round again.
-    const reward = state.goalsPaid.includes(quest.id) ? 0 : quest.reward;
     state.quest++;
-    if (reward > 0) {
-      state.coins += reward;
-      state.goalsPaid.push(quest.id);
-    }
-    state.events.push({ type: 'quest', text: quest.text, reward });
-    if (reward > 0) addXp(state, Math.round(reward / 10));
+    if (state.goalsPaid.includes(quest.id)) continue;
+    state.coins += quest.reward;
+    state.goalsPaid.push(quest.id);
+    state.events.push({ type: 'quest', text: quest.text, reward: quest.reward });
+    addXp(state, Math.round(quest.reward / 10));
   }
+}
+
+/**
+ * The school goal came after the tavern goal until there was research. A
+ * village saved before that on a goal between the two places (`quest`) goes
+ * back to it, so that its reward is not lost; the goals after it that the
+ * village had finished are paid already. Null when `quest` is not one of them.
+ */
+export function backToSchoolGoal(quest: number): { quest: number; paid: string[] } | null {
+  const at = (id: string): number => QUESTS.findIndex((q) => q.id === id);
+  const school = at('school');
+  if (quest <= school || quest > at('tavern')) return null;
+  return { quest: school, paid: QUESTS.slice(school + 1, quest).map((q) => q.id) };
 }
 
 /** What a save stores of the goals paid: those from the current goal on (every goal before it is paid). */

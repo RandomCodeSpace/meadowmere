@@ -14,7 +14,7 @@ import {
 } from '../sim/defs';
 import { resourceInfo } from '../sim/eras';
 import { flows, helpText, makersOf } from '../sim/resources';
-import { onWildLand, type GameState } from '../sim/state';
+import { limitOf, onWildLand, type Cost, type GameState } from '../sim/state';
 
 export type Resource = 'coins' | 'food' | 'frame' | 'wall';
 export const RESOURCES: readonly Resource[] = ['coins', 'food', 'frame', 'wall'];
@@ -60,7 +60,7 @@ export function stock(state: GameState, resource: Resource): number {
 
 /** How much of it fits, or null for coins, which always fit. */
 export function limit(state: GameState, resource: Resource): number | null {
-  return resource === 'coins' ? null : state.storage;
+  return resource === 'coins' ? null : limitOf(state, RULES[resource] as Material | 'food');
 }
 
 // ---- What things cost --------------------------------------------------------------
@@ -71,8 +71,8 @@ export interface MaterialNeed {
 }
 
 /** The material a building or an upgrade costs: one at most. */
-export function materialCost(def: BuildingDef): MaterialNeed[] {
-  return MATERIALS.flatMap((good) => (def[good] ? [{ good, count: def[good] }] : []));
+export function materialCost(cost: Partial<Record<Material, number>>): MaterialNeed[] {
+  return MATERIALS.flatMap((good) => (cost[good] ? [{ good, count: cost[good] }] : []));
 }
 
 /** True when the village holds every material `def` costs. */
@@ -91,13 +91,13 @@ export interface PricePart {
   have: number;
 }
 
-/** What a building costs, coins first (`coins` when an upgrade has a price of its own). */
-export function priceOf(state: GameState, def: BuildingDef, coins = def.cost): PricePart[] {
+/** What a building costs, or an upgrade (as `improvementCost` gives it), coins first. */
+export function priceOf(state: GameState, cost: BuildingDef | Cost): PricePart[] {
   const part = (id: Resource, need: number, good?: Material): PricePart => {
     const look = lookOf(state, id);
     return { id, good, icon: look.icon, name: look.name.toLowerCase(), need, have: Math.floor(stock(state, id)) };
   };
-  return [part('coins', coins), ...materialCost(def).map((m) => part(SHOWN[m.good], m.count, m.good))];
+  return [part('coins', 'coins' in cost ? cost.coins : cost.cost), ...materialCost(cost).map((m) => part(SHOWN[m.good], m.count, m.good))];
 }
 
 /** Changes when anything a price is paid with does: menus compare it before they mark prices again. */

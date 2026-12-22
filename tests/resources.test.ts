@@ -197,7 +197,7 @@ describe('nothing comes of nothing', () => {
         paid.coins += before.coins - state.coins;
         paid.wood += before.wood - state.wood;
         paid.stone += before.stone - state.stone;
-        expect(paidFor(b.kind), b.kind).toEqual(paid);
+        expect(paidFor(state, b.kind), b.kind).toEqual(paid);
         expect(refundOf(state, b), b.kind).toEqual({
           coins: Math.floor(paid.coins * REFUND), wood: Math.floor(paid.wood * REFUND), stone: Math.floor(paid.stone * REFUND),
         });

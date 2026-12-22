@@ -1,10 +1,12 @@
 import {
   ALLOWANCE_BELOW, ALLOWANCE_RATE, BUILDINGS, EAT_SECONDS, ERAS,
-  CANAL_DIG_SECONDS, CANAL_MAX_WORKERS, MAP_H, MAP_W, MATERIALS, MAX_LEVEL, MOVE_IN_HAPPINESS, PERK_ORDER, PLOT_COUNT, STORES, TAX_RATE, TICK, improveSeconds, isKind,
-  type BuildingDef, type BuildingKind, type CropDef, type CropKind, type Material, type Region,
+  CANAL_DIG_SECONDS, CANAL_MAX_WORKERS, MAP_H, MAP_W, MATERIALS, MAX_LEVEL, MOVE_IN_HAPPINESS, LEVEL_OF, PLOT_COUNT, STORES, TAX_RATE, TECHS, TICK, isKind,
+  type BuildingDef, type BuildingKind, type CropDef, type CropKind, type Material, type Region, type TechKind,
 } from '../../src/sim/defs';
 import { finishDig } from '../../src/sim/citizens';
-import { assignCrop } from '../../src/sim/perks';
+import { assignCrop } from '../../src/sim/hands';
+import { bestSchool, hands, improveTime, keyTechs, known, nextTowards, schoolAge } from '../../src/sim/research';
+import { newResearchLog, startNextResearch, techSavings, trackResearch, type ResearchLog } from './research';
 import { QUESTS, currentQuest, isEraGoal } from '../../src/sim/quests';
 import { activeFish, catchFish, collectBatch, fishingSpot, type Fish } from '../../src/sim/water';
 import { cropSeason } from '../../src/sim/seasons';
@@ -34,7 +36,7 @@ import {
 } from './planner';
 import type {
   CropBenchmarkRow, DeadEndProbe, EndReason, GoalStall, HappinessStats, LandMark, LevelMark, QuestMark,
-  PerkMark, RunSummary, SessionConfig, Snapshot, UpgradeMark,
+  RunSummary, SessionConfig, Snapshot, UpgradeMark,
 } from './types';
 
 export interface UpgradeWeights {
@@ -97,8 +99,8 @@ export interface StrategySpec {
   landSpareMultiple?: number;
   /** Uses the storehouse, the order board and the merchant (default true). */
   trade?: boolean;
-  /** Buys perks and gives fields a crop to keep (default true). */
-  perks?: boolean;
+  /** Researches at the school and gives fields a crop to keep (default true). */
+  research?: boolean;
   /** Seconds before discarding an unfilled order not waiting on growing crops. */
   orderPatienceSeconds?: number;
   /** Fraction of storehouse capacity at which unneeded goods are sold early. */
@@ -154,7 +156,7 @@ interface ActionCtx {
   awaySeconds: number;
   sheetTap: boolean;
   beautyCache: BeautyCache;
-  perkTimes: PerkMark[];
+  research: ResearchLog;
 }
 
 /** A tap in an open sheet takes this share of the time of an action on the map. */
@@ -348,6 +350,14 @@ export function pickCropToPlant(
   return pickBestCrop(catalog, state.level, state.coins, opts.mode, undefined, season);
 }
 
+/** The technology the active goal leads to: the goal of a better school, to the first a better school teaches; the hall's and its research goal, to the first key one still unknown. */
+function goalTech(state: GameState): TechKind | undefined {
+  const quest = currentQuest(state)?.quest;
+  if (quest?.id === 'school') return keyTechs(1)[0];
+  if (quest?.group === 'research' || quest?.era) return keyTechs(state.era).find((tech) => !known(state, tech));
+  return quest?.tech;
+}
+
 /** Materials kept back for the active goal (era hall, what is left behind, goal building), read from `defs.ts`. */
 export function materialReserve(state: GameState): Partial<Record<Material, number>> {
   const keep: Partial<Record<Material, number>> = {};
@@ -356,6 +366,13 @@ export function materialReserve(state: GameState): Partial<Record<Material, numb
   };
   const cq = currentQuest(state);
   if (cq?.quest.building) addMax(BUILDINGS[cq.quest.building]);
+  const tech = goalTech(state);
+  if (tech && !known(state, tech)) {
+    const { age, cost } = TECHS[nextTowards(state, tech)];
+    const to = BUILDINGS[bestSchool(state)?.kind ?? 'school'].upgradeTo;
+    if (schoolAge(state) < age) { if (to) addMax(BUILDINGS[to]); }
+    else if (cost.what !== 'food') keep[cost.what] = cost.amount;
+  }
   if (isEraGoal(state)) {
     const hall = townHall(state);
     const next = hall ? BUILDINGS[hall.kind].upgradeTo : undefined;
@@ -528,7 +545,7 @@ export function pickUpgradeCandidate(
     // Materials saved for the next era or goal building are not spent on unrelated upgrades.
     if (!isKind(to, 'townhall')
       && MATERIALS.some((m) => keepMaterials[m] && next[m] && state[m] - next[m] < keepMaterials[m])) continue;
-    const price = upgradePrice(b.kind)!;
+    const price = upgradePrice(state, b.kind)!;
     if (price > spendable) continue;
 
     let utility = 0;
@@ -846,8 +863,8 @@ function recordUpgrade(ctx: ActionCtx, from: BuildingKind, to: BuildingKind): vo
       to,
       tier: ctx.catalog.tierOf[to] ?? 2,
       // When the work is done.
-      wallTime: ctx.state.time + ctx.awaySeconds + improveSeconds(to),
-      activeTime: ctx.activeTime + improveSeconds(to),
+      wallTime: ctx.state.time + ctx.awaySeconds + improveTime(ctx.state, to),
+      activeTime: ctx.activeTime + improveTime(ctx.state, to),
     });
   }
 }
@@ -1122,21 +1139,25 @@ function plantOneEmpty(ctx: ActionCtx): boolean {
 }
 
 /**
- * Gives fields a crop to keep, once the seed drill is there. A casual player gives every field one, an active player half
+ * Keeps the school at work (see research.ts here), and gives fields a crop to keep once the seed drill is known. A casual player gives every field one, an active player half
  * (the rest stay free for what the orders ask).
  */
-function perkAction(ctx: ActionCtx): boolean {
+function researchAction(ctx: ActionCtx): boolean {
   const { state, spec, catalog } = ctx;
-  if (spec.perks === false) return false;
-  const goalPerk = currentQuest(state)?.quest.perk;
-  for (const perk of PERK_ORDER) {
-    if (state.perks.has(perk) && !ctx.perkTimes.some((m) => m.perk === perk)) ctx.perkTimes.push({ perk, wallTime: state.time + ctx.awaySeconds, activeTime: ctx.activeTime });
+  if (spec.research === false) return false;
+  const wanted = goalTech(state);
+  if (startNextResearch(state, wanted)) {
+    ctx.totalActions++;
+    return true;
   }
-  if (!state.perks.has('replant')) return false;
+  // A school too small for what the village needs next: improve it.
+  const school = bestSchool(state);
+  if (school && !school.improvement && LEVEL_OF[school.kind] <= state.era && upgradeError(state, school) === null) return executeUpgrade(ctx, school);
+  if (!hands(state, 'sow')) return false;
   const isCasual = spec.session.awaySchedule.length > 0;
   const fields = getFields(state).filter((f) => !onWildLand(state, f));
   const kept = fields.filter((f) => f.assign).length;
-  if (kept >= (isCasual || goalPerk === 'replant' && kept === 0 ? fields.length : Math.ceil(fields.length / 2))) return false;
+  if (kept >= (isCasual || wanted === 'seed_drill' && kept === 0 ? fields.length : Math.ceil(fields.length / 2))) return false;
   const crop = pickCropToPlant(state, catalog, { mode: spec.cropMode });
   if (!crop) return false;
   const field = fields.find((f) => !f.assign);
@@ -1436,11 +1457,11 @@ function takeOneAction(ctx: ActionCtx): boolean {
   const hall = townHall(state);
   const eraReserve = hall && isEraGoal(state) && BUILDINGS[hall.kind].upgradeTo
     && eraNeeds(state, state.era + 1).every((n) => n.met || (n.kind !== 'population' && n.kind !== 'group'))
-    ? upgradePrice(hall.kind)! : 0;
+    ? upgradePrice(state, hall.kind)! : 0;
 
   // Quests and land purchases.
   if (spec.followQuests !== false && questBuildAction(ctx)) return true;
-  if (perkAction(ctx)) return true;
+  if (researchAction(ctx)) return true;
   if (tryBuyLand(ctx, Math.max(reserveForSeeds, eraReserve))) return true;
 
   // When the active goal asks for a land plot or outer region we have unlocked, save coins for it instead of spending down on extras.
@@ -1469,6 +1490,11 @@ function takeOneAction(ctx: ActionCtx): boolean {
     if (missing && state.level >= bDef.level && state.era >= (bDef.era ?? 0)) {
       goalBuildReserve = bDef.cost;
     }
+  }
+  // A goal that asks for a technology: save for it, or for the school it needs.
+  const tech = goalTech(state);
+  if (spec.followQuests !== false && spec.research !== false && tech && !known(state, tech)) {
+    goalBuildReserve = Math.max(goalBuildReserve, techSavings(state, tech));
   }
   const optionalReserve = Math.max(
     eraReserve,
@@ -1864,7 +1890,7 @@ export function runStrategy(
     },
     landTimes: [],
     beautyCache: { key: '', spots: new Map() },
-    perkTimes: [],
+    research: newResearchLog(),
   };
 
   const levelTimes: LevelMark[] = [];
@@ -1910,6 +1936,7 @@ export function runStrategy(
       stepEconomy(state, dt);
       activeTime += dt;
       ctx.activeTime = activeTime;
+      trackResearch(ctx.research, state, dt, wall(), activeTime);
       actionCooldown = Math.max(0, actionCooldown - dt);
       lookCooldown = Math.max(0, lookCooldown - dt);
 
@@ -2013,7 +2040,7 @@ export function runStrategy(
     landTimes: ctx.landTimes,
     upgradeTimes: ctx.upgradeTimes,
     upgradeCounts: ctx.upgradeCounts,
-    perkTimes: ctx.perkTimes,
+    research: ctx.research,
     totalAutomated: state.automated,
     goalStalls: stallTracker.stalls,
     totalStallActiveSeconds,
