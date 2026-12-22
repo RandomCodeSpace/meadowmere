@@ -27,6 +27,7 @@ import { groundAt } from './ground';
 import { LAMP } from './harbour';
 import type { LandFile } from './landfile';
 import type { ModelLibrary } from './models';
+import { Shoreline } from './shoreline';
 import { Triangles } from './triangles';
 import { borderReach } from './view';
 import { CANOPY_FULL, Terrain, canopyAt } from './terrain';
@@ -86,7 +87,10 @@ export class BorderLand {
   /** Where the land ends in each row, from FIRST_ROW on, smoothed over a few rows so the shore is no staircase. */
   private shores: Float64Array;
 
+  private coast: Shoreline;
+
   constructor(readonly village: CoastVillage) {
+    this.coast = new Shoreline(village);
     this.seed = village.seed;
     this.sea = village.headlands !== NO_SEA;
     this.roadPhase = hash2(village.seed, 3, 811) * Math.PI * 2;
@@ -107,16 +111,14 @@ export class BorderLand {
     return this.shores[k]! + (this.shores[k + 1]! - this.shores[k]!) * (at - k);
   }
 
-  /** Tiles from a point to the sea, below 0 out in it. */
+  /** Tiles from a point to the sea, below 0 out in it (see shoreline.ts). */
   inland(x: number, z: number): number {
-    if (!this.sea) return Infinity;
-    const slope = this.shore(z + 0.5) - this.shore(z - 0.5);
-    return (this.shore(z) - x) / Math.hypot(1, slope);
+    return this.coast.inland(x, z);
   }
 
   /** How sandy the ground is at a point: the beach along the sea, from 0 to 1. */
   sand(x: number, z: number): number {
-    if (!this.sea || x < MAP_W - 24) return 0;
+    if (!this.sea) return 0;
     const wander = (smoothNoise(x, z, 3.5, this.seed + 661) - 0.5) * 1.1;
     return 1 - smooth(1.1, 2.1, this.inland(x, z) + wander);
   }
@@ -525,11 +527,11 @@ export class Border {
         if (y > 9) continue;
         const slope = Math.hypot(terrain.heightAt(x + 0.5, z) - terrain.heightAt(x - 0.5, z), terrain.heightAt(x, z + 0.5) - terrain.heightAt(x, z - 0.5));
         const chunk = hash2(Math.floor((x + BORDER) / CHUNK), Math.floor((z + BORDER) / CHUNK), s + 73);
-        if (slope < 1.1 && roll < Math.max(wood * 0.9 * (1 - 0.8 * canopyAt(past)), 0.006)) {
+        if (slope < 1.1 && roll < Math.max(wood * 0.9 * (1 - 0.8 * canopyAt(past)), y < 5 ? 0.006 : 0.002)) {
           const pines = 0.12 + 0.2 * y + 0.5 * smooth(0.42, 0.6, smoothNoise(x, z, 14, s + 79));
           const pine = hash2(i, j, s + 41) < pines;
           tree(pine ? PINES[Math.floor(chunk * 2)]! : ROUND_TREES[Math.floor(chunk * 7.3) % ROUND_TREES.length]!, x, y - 0.05, z, i, j, (0.78 + 0.42 * hash2(i, j, s + 43)) * (y < 4 ? 1 : 0.82));
-        } else if (roll > (slope > 0.75 ? 0.95 : 0.994)) prop(pick(['rock_far', 'rock_2_far', 'rock_3_far'], hash2(i, j, s + 43)), x, y, z, turn, 0.6 + hash2(i, j, s + 53) * 0.7, 0.08);
+        } else if (y < 4.5 && roll > (slope > 0.75 ? 0.955 : 0.996)) prop(pick(['rock_far', 'rock_2_far', 'rock_3_far'], hash2(i, j, s + 43)), x, y, z, turn, 0.6 + hash2(i, j, s + 53) * 0.7, 0.08);
       }
     }
     if (land.sea) prop('lighthouse', LAMP.x, terrain.heightAt(LAMP.x, LAMP.z), LAMP.z, 0, LAMP.size);

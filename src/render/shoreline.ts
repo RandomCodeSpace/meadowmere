@@ -1,0 +1,104 @@
+// The village's coast as the picture draws it: one smooth line, and how far
+// every point lies from it. The rules give the sea row by row (coastAt in
+// src/sim/coast.ts), and along the sides of the harbour bay one row can begin
+// many tiles from the next. Here that staircase is rounded into a curve that
+// stays within about a tile of the rules' own, and the beach, the cliffs, the
+// woods and the water's edge all follow it.
+
+import { NO_SEA, coastAt, type CoastVillage } from '../sim/coast';
+import { MAP_H, MAP_W } from '../sim/defs';
+
+/** Tiles past each edge of the map the field covers. */
+const MARGIN = 62;
+/** Samples to a tile. */
+const RES = 2;
+const W = (MAP_W + 2 * MARGIN) * RES;
+const H = (MAP_H + 2 * MARGIN) * RES;
+
+/** A box blur of radius `r`, across then down, into `out` by way of `tmp`. */
+function blur(from: Float32Array, out: Float32Array, tmp: Float32Array, r: number): void {
+  const n = 2 * r + 1;
+  for (let y = 0; y < H; y++) {
+    let sum = 0;
+    const row = y * W;
+    for (let x = -r; x <= r; x++) sum += from[row + Math.max(0, x)]!;
+    for (let x = 0; x < W; x++) {
+      tmp[row + x] = sum / n;
+      sum += from[row + Math.min(W - 1, x + r + 1)]! - from[row + Math.max(0, x - r)]!;
+    }
+  }
+  for (let x = 0; x < W; x++) {
+    let sum = 0;
+    for (let y = -r; y <= r; y++) sum += tmp[Math.max(0, y) * W + x]!;
+    for (let y = 0; y < H; y++) {
+      out[y * W + x] = sum / n;
+      sum += tmp[Math.min(H - 1, y + r + 1) * W + x]! - tmp[Math.max(0, y - r) * W + x]!;
+    }
+  }
+}
+
+/** Distance of every sample to the nearest one where `inside` is not set, in samples, by two sweeps. */
+function reach(inside: (k: number) => boolean): Float32Array {
+  const d = new Float32Array(W * H);
+  for (let k = 0; k < d.length; k++) d[k] = inside(k) ? 9999 : 0;
+  const D = Math.SQRT2;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const k = y * W + x;
+    if (d[k] === 0) continue;
+    let v = d[k]!;
+    if (x > 0) v = Math.min(v, d[k - 1]! + 1);
+    if (y > 0) {
+      v = Math.min(v, d[k - W]! + 1);
+      if (x > 0) v = Math.min(v, d[k - W - 1]! + D);
+      if (x < W - 1) v = Math.min(v, d[k - W + 1]! + D);
+    }
+    d[k] = v;
+  }
+  for (let y = H - 1; y >= 0; y--) for (let x = W - 1; x >= 0; x--) {
+    const k = y * W + x;
+    if (d[k] === 0) continue;
+    let v = d[k]!;
+    if (x < W - 1) v = Math.min(v, d[k + 1]! + 1);
+    if (y < H - 1) {
+      v = Math.min(v, d[k + W]! + 1);
+      if (x < W - 1) v = Math.min(v, d[k + W + 1]! + D);
+      if (x > 0) v = Math.min(v, d[k + W - 1]! + D);
+    }
+    d[k] = v;
+  }
+  return d;
+}
+
+export class Shoreline {
+  /** Tiles inland of the shore at every sample, below 0 out at sea; null without a sea. */
+  private field: Float32Array | null = null;
+
+  constructor(village: CoastVillage) {
+    if (village.headlands === NO_SEA) return;
+    const sea = new Float32Array(W * H);
+    for (let y = 0; y < H; y++) {
+      const from = (coastAt(village, Math.floor(y / RES) - MARGIN) + MARGIN) * RES;
+      sea.fill(1, y * W + Math.min(W, Math.max(0, from)), (y + 1) * W);
+    }
+    // Rounded: the line lies where half of what is round a spot is sea.
+    const soft = new Float32Array(W * H);
+    const tmp = new Float32Array(W * H);
+    blur(sea, soft, tmp, 2);
+    blur(soft, sea, tmp, 2);
+    const land = reach((k) => sea[k]! < 0.5);
+    const water = reach((k) => sea[k]! >= 0.5);
+    for (let k = 0; k < soft.length; k++) soft[k] = (land[k]! - water[k]! + (land[k]! > 0 ? -0.5 : 0.5)) / RES;
+    this.field = new Float32Array(W * H);
+    blur(soft, this.field, tmp, 1);
+  }
+
+  /** Tiles from a point to the shore: above 0 on land, below 0 at sea, Infinity without a sea. */
+  inland(x: number, z: number): number {
+    const f = this.field;
+    if (!f) return Infinity;
+    const gx = Math.min(W - 1.001, Math.max(0, (x + MARGIN) * RES - 0.5));
+    const gz = Math.min(H - 1.001, Math.max(0, (z + MARGIN) * RES - 0.5));
+    const i = Math.floor(gx), j = Math.floor(gz), fx = gx - i, fz = gz - j, k = j * W + i;
+    return (f[k]! * (1 - fx) + f[k + 1]! * fx) * (1 - fz) + (f[k + W]! * (1 - fx) + f[k + W + 1]! * fx) * fz;
+  }
+}

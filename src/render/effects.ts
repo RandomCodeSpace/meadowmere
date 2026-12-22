@@ -50,6 +50,8 @@ export interface Shores {
   key: string;
   /** What tile (x, y) is, as the bits above: the whole of it past the map, on the map only whether it is SEA. */
   tile: (x: number, y: number) => number;
+  /** Tiles from a point to the drawn shore, below 0 at sea (see shoreline.ts). */
+  inland: (x: number, z: number) => number;
   /** Which way the river runs in row `y`, into `out` (unit length). */
   flow: (y: number, out: { x: number; y: number }) => void;
 }
@@ -78,7 +80,6 @@ uniform vec4 uFog;       // the sea's fog, and its colour (see sky.ts)
 uniform vec3 uMistColor;
 uniform vec4 uMood;      // evening, storm, lightning, night
 uniform vec3 uFoam;
-uniform vec3 uBed;       // the ground under ponds and rivers
 uniform vec3 uSand;
 uniform vec3 uLight;
 uniform vec2 uRain;
@@ -243,15 +244,17 @@ void main() {
   color = mix(color, uShallow * 1.12, smoothstep(0.05, 0.75, shore) * 0.4);
   float posts = smoothstep(0.08, 0.45, field.a);
   float foam = smoothstep(0.62 + uneven * 0.55 - lap * 0.1, 0.98, shore) * 0.72 + posts * 0.5 + wake * 0.4;
+  float surf = 0.0;
   if (salt > 0.0) {
     // The sea on the beach: a wide broken line of foam where it ends, and the next wave behind it, both torn by the same lace.
     float lace = texture2D(uWaves, p * 0.21 + driftB * 0.02).b * 0.6 + texture2D(uNoise, p * 0.47 - driftA * 0.03).r * 0.4;
     float sway = (texture2D(uNoise, p * 0.083 + 0.2).r - 0.5) * 1.5;
     float out1 = (cover - 0.47) * 2.4;
-    float first = smoothstep(0.0, 0.07, out1) * smoothstep(0.62 + sway * 0.5, 0.1, out1) * smoothstep(0.3, 0.5, lace + 0.24 - out1 * 0.35);
+    float first = smoothstep(-0.02, 0.05, out1) * smoothstep(1.15 + sway * 0.8, 0.3, out1) * smoothstep(0.42, 0.53, lace + 0.2 - out1 * 0.27);
     float wave2 = off - 1.75 - sway * 0.9 - wash * 0.3;
     float second = smoothstep(0.34, 0.02, abs(wave2)) * smoothstep(0.47, 0.6, lace + 0.1 * wash) * smoothstep(0.35, 0.62, texture2D(uNoise, p.yx * 0.061 + 0.6).r + 0.08);
-    foam = mix(foam, max(first * 0.95, second * 0.62), salt);
+    surf = max(first, second * 0.7) * salt;
+    foam *= 1.0 - salt;
   }
   color = mix(color, uFoam, clamp(foam, 0.0, 1.0));
   if (uRain.x > 0.0) {
@@ -267,15 +270,11 @@ void main() {
   float fresnel = 0.1 + 0.5 * pow(1.0 - facing, 2.0);
   color = mix(color, uSkyTint, fresnel * inside * (1.0 - 0.35 * depth * (1.0 - river)));
 
+  color = mix(color, uFoam, surf);
   // Wet sand darkens just before the water starts.
   vec3 sand = uSand * (1.0 - 0.16 * smoothstep(0.36, 0.46, cover));
   // Nothing lies under the open sea, so there the water itself is all there is.
-  float waterAlpha = inside * mix(mix(0.80, 0.93, depth), mix(0.35, 1.0, smoothstep(0.0, 2.4, off + (fineLight - 0.5) * 1.6)), salt);
-  // Past the map the ground is the scenery's, not the blue bed under the ponds: there the water brings its own.
-  vec2 over = max(-vTile, vTile - uWildSize);
-  float past = smoothstep(-0.04, 0.02, max(over.x, over.y)) * (1.0 - salt);
-  color = mix(color, uBed, past * (1.0 - mix(0.80, 0.93, depth)));
-  waterAlpha = mix(waterAlpha, inside, past);
+  float waterAlpha = inside * mix(mix(0.72, 0.95, smoothstep(0.0, 0.6, depth + field.r * 0.4)), mix(0.35, 1.0, smoothstep(0.0, 2.4, off + (fineLight - 0.5) * 1.6)), salt);
   vec3 lit = mix(sand, color, inside) * uLight;
 
   // Light off the water: the sun's glitter where the ripples catch it, and
@@ -298,7 +297,7 @@ void main() {
     float side = dot(from, vec2(-uBeam.y, uBeam.x)) / (1.0 + max(along, 0.0) * 0.17);
     lit += vec3(1.0, 0.82, 0.5) * uBeam.z * inside * smoothstep(0.0, 5.0, along) * (1.0 - smoothstep(16.0, 44.0, along)) * exp(-side * side * 1.6) * (0.2 + 0.5 * sparkle + swell * 0.05);
   }
-  gl_FragColor = vec4(lit, max(waterAlpha, max(beach * 0.88 * (1.0 - inside) * (1.0 - salt), foam * inside)));
+  gl_FragColor = vec4(lit, max(waterAlpha, max(foam, surf) * inside));
   // On wild land the pond and its beach are muted like the ground around them.
   gl_FragColor.rgb = mix(wildShade(gl_FragColor.rgb, vTile), gl_FragColor.rgb, salt);
   if (salt > 0.0) {
@@ -368,6 +367,9 @@ export class Water {
   private lastShores = '';
   /** Whether there is a sea, which goes on past the field (see `packGeometry`). */
   private hasSea = false;
+  /** The sea's tiles, and tiles inland of its drawn shore at every corner of the field. */
+  private seaTiles = new Uint8Array(MAX_WATER_TILES);
+  private shoreAt = new Float32Array(FIELD_W * FIELD_H);
   /** Cached quads per 12×12 chunk (each quad = 4 vertices × 3 floats = 12 floats). */
   private chunkVerts: (Float32Array | null)[] = new Array(CHUNK_COUNT).fill(null);
   private chunkQuads = new Int32Array(CHUNK_COUNT);
@@ -406,7 +408,6 @@ export class Water {
       uPhase: { value: this.phase },
       uShallow: { value: new THREE.Color(0x8cc4cf) },
       uDeep: { value: new THREE.Color(0x4f98b8) },
-      uBed: { value: new THREE.Color(0x4f8fb4) },
       uFoam: { value: new THREE.Color(0xf4fbff) },
       uSand: { value: new THREE.Color(0xdccfa8) },
       // The pond is not lit like the rest; it takes the light of the hour from this.
@@ -489,6 +490,7 @@ export class Water {
     }
     if (maxX < 0) return;
     this.lastShores = shores.key;
+    if (full && this.hasSea) this.freshen();
 
     if (maxX >= 0) {
       // Update only corners within the 3-tile depth kernel of the dirty box.
@@ -504,15 +506,14 @@ export class Water {
           for (let dy = -3; dy < 3; dy++) {
             for (let dx = -3; dx < 3; dx++) wide += wet(i + dx, j + dy);
           }
-          const flowing = this.riverMap[clampTile(i - 1, j - 1)]! | this.riverMap[clampTile(i, j - 1)]! | this.riverMap[clampTile(i - 1, j)]! | this.riverMap[clampTile(i, j)]!;
           const stands = this.postsMap[clampTile(i - 1, j - 1)]! + this.postsMap[clampTile(i, j - 1)]! + this.postsMap[clampTile(i - 1, j)]! + this.postsMap[clampTile(i, j)]!;
+          const flowing = this.riverMap[clampTile(i - 1, j - 1)]! | this.riverMap[clampTile(i, j - 1)]! | this.riverMap[clampTile(i - 1, j)]! | this.riverMap[clampTile(i, j)]!;
           const o = (j * FIELD_W + i) * 4;
-          // The sea's shore is one long curve: rounded over a wider reach than a pond's bank.
           let share = near / 4;
-          if (this.seaData[o + 3]! > 0) {
-            let round = 0;
-            for (let dy = -2; dy < 2; dy++) for (let dx = -2; dx < 2; dx++) round += wet(i + dx, j + dy);
-            share = share * 0.4 + (round / 16) * 0.6;
+          // The sea ends where its shore is drawn: one curve, not the tiles' own edge. Ponds and rivers keep theirs.
+          if (this.hasSea && this.shoreAt[j * FIELD_W + i]! < 3) {
+            const drawn = Math.min(1, Math.max(0, 0.5 - this.shoreAt[j * FIELD_W + i]! * 0.5));
+            share = flowing || !this.nearSea(i, j) ? Math.max(share, drawn) : drawn;
           }
           data[o] = Math.round(share * 255);
           data[o + 1] = Math.round((wide / 36) * 255);
@@ -549,45 +550,67 @@ export class Water {
     const w = FIELD_W - 1;
     const h = FIELD_H - 1;
     const m = WATER_MARGIN;
-    const off = new Float32Array(w * h);
     this.hasSea = false;
+    this.seaTiles.fill(0);
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
         if (!(shores.tile(x - m, y - m) & SEA)) continue;
-        off[y * w + x] = 999;
+        this.seaTiles[y * w + x] = 1;
         this.hasSea = true;
       }
     }
-    // Two sweeps give every tile its distance to the nearest land.
-    const at = (x: number, y: number): number => (x < 0 || y < 0 || x >= w || y >= h ? 999 : off[y * w + x]!);
-    for (let y = 0; y < h; y++) {
-      for (let x = 0; x < w; x++) {
-        if (off[y * w + x]) off[y * w + x] = Math.min(off[y * w + x]!, at(x - 1, y) + 1, at(x, y - 1) + 1, at(x - 1, y - 1) + 1.414, at(x + 1, y - 1) + 1.414);
-      }
-    }
-    for (let y = h - 1; y >= 0; y--) {
-      for (let x = w - 1; x >= 0; x--) {
-        if (off[y * w + x]) off[y * w + x] = Math.min(off[y * w + x]!, at(x + 1, y) + 1, at(x, y + 1) + 1, at(x + 1, y + 1) + 1.414, at(x - 1, y + 1) + 1.414);
-      }
-    }
-    const inner = (x: number, y: number): number => off[Math.min(h - 1, Math.max(0, y)) * w + Math.min(w - 1, Math.max(0, x))]!;
     const dir = { x: 0, y: 1 };
     const data = this.seaData;
     for (let j = 0; j < FIELD_H; j++) {
       shores.flow(j - m, dir);
       for (let i = 0; i < FIELD_W; i++) {
         const o = (j * FIELD_W + i) * 4;
-        const mean = (inner(i - 1, j - 1) + inner(i, j - 1) + inner(i - 1, j) + inner(i, j)) / 4;
-        data[o] = Math.round((Math.min(SEA_DEEP, mean) / SEA_DEEP) * 255);
+        const inland = this.hasSea ? shores.inland(i - m, j - m) : 99;
+        this.shoreAt[j * FIELD_W + i] = inland;
+        data[o] = Math.round((Math.min(SEA_DEEP, Math.max(0, 0.5 - inland)) / SEA_DEEP) * 255);
         data[o + 1] = Math.round((dir.x * 0.5 + 0.5) * 255);
         data[o + 2] = Math.round((dir.y * 0.5 + 0.5) * 255);
         // The sea begins a little inland of the first wave, so its beach is the sea's too.
-        let salt = 0;
-        for (let dy = -3; dy < 3 && !salt; dy++) for (let dx = -3; dx < 3; dx++) if (inner(i + dx, j + dy) > 0) salt = 255;
-        data[o + 3] = salt;
+        // Up a brook it gives way to fresh water over a few tiles.
+        data[o + 3] = Math.round(255 * Math.min(1, Math.max(0, (6 - inland) / 3.2)));
       }
     }
     this.sea.needsUpdate = true;
+  }
+
+  /** Where a brook or the river comes in, its water turns to sea over a few tiles, not at the edge of one. */
+  private freshen(): void {
+    const w = FIELD_W - 1;
+    const h = FIELD_H - 1;
+    const R = 3;
+    for (let j = R; j < FIELD_H - R; j++) {
+      for (let i = R; i < FIELD_W - R; i++) {
+        if (this.shoreAt[j * FIELD_W + i]! > 7 || this.shoreAt[j * FIELD_W + i]! < -5) continue;
+        let fresh = 0;
+        let sea = 0;
+        for (let dy = -R; dy < R; dy++) {
+          for (let dx = -R; dx < R; dx++) {
+            const k = Math.min(h - 1, j + dy) * w + Math.min(w - 1, i + dx);
+            if (this.seaTiles[k]) sea++;
+            else if (this.wetMap[k]) fresh++;
+          }
+        }
+        if (fresh === 0) continue;
+        const o = (j * FIELD_W + i) * 4 + 3;
+        const t = Math.min(1, Math.max(0, (sea / (sea + fresh) - 0.12) / 0.7));
+        this.seaData[o] = Math.round(this.seaData[o]! * t * t * (3 - 2 * t));
+      }
+    }
+    this.sea.needsUpdate = true;
+  }
+
+  /** True where the water round a corner is the sea and nothing else. */
+  private nearSea(i: number, j: number): boolean {
+    const w = FIELD_W - 1;
+    for (let y = Math.max(0, j - 2); y < Math.min(FIELD_H - 1, j + 2); y++) {
+      for (let x = Math.max(0, i - 2); x < Math.min(w, i + 2); x++) if (this.wetMap[y * w + x] && !this.seaTiles[y * w + x]) return false;
+    }
+    return true;
   }
 
   private rebuildChunk(cx: number, cy: number, wet: (x: number, y: number) => number): void {
@@ -619,6 +642,8 @@ export class Water {
             }
           }
         }
+        // The drawn shore of the sea may cut the corner of a step in the tiles.
+        if (!touches && this.hasSea && this.shoreAt[y * FIELD_W + x]! < 1.6) touches = true;
         if (!touches) continue;
         if (!verts) {
           verts = new Float32Array(CHUNK_SIZE * CHUNK_SIZE * 12);

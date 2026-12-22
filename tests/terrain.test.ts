@@ -27,10 +27,10 @@ describe('the natural land past the map', () => {
     for (const { terrain } of lands) {
       for (let k = 0; k <= MAP_W; k += 3) {
         for (const [x, z] of [[k, 0], [k, MAP_H], [0, k], [MAP_W, k]]) expect(terrain.heightAt(x!, z!)).toBeCloseTo(0, 5);
-        // South and east of the map the camera looks over the land at the map, so nothing there may stand taller than it is far from the edge.
+        // South and east of the map the camera looks over the land at the map: what stands `h` tall there hides the ground `h` tiles behind it.
         for (let d = 1; d <= BORDER; d += 1.5) {
-          expect(terrain.heightAt(k, MAP_H + d), `south ${k} ${d}`).toBeLessThan(Math.max(0.05, d - 1));
-          expect(terrain.heightAt(MAP_W + d, k), `east ${k} ${d}`).toBeLessThan(Math.max(0.05, d - 1));
+          expect(terrain.heightAt(k, MAP_H + d), `south ${k} ${d}`).toBeLessThan(d * 0.7);
+          expect(terrain.heightAt(MAP_W + d, k), `east ${k} ${d}`).toBeLessThan(d * 0.7);
         }
       }
     }

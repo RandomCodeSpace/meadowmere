@@ -38,8 +38,8 @@ vec3 wildShade(vec3 color, vec2 at, vec4 layers) {
   wild = max(wild * (1.0 - smoothstep(2.0, 11.0, beyond)), smoothstep(0.0, 8.0, beyond) * 0.3);
   float grey = dot(color, vec3(0.3, 0.59, 0.11));
   // Quieter, not grey: the whole valley lies in the same sun.
-  vec3 muted = mix(color, vec3(grey) * vec3(1.0, 1.0, 0.94), 0.3);
-  return mix(color, muted * 0.84, wild);
+  vec3 muted = mix(color, vec3(grey) * vec3(1.0, 1.0, 0.94), 0.24);
+  return mix(color, muted * 0.9, wild);
 }
 vec3 wildShade(vec3 color, vec2 at) {
   return wildShade(color, at, texture2D(uWildMap, at / uWildSize));

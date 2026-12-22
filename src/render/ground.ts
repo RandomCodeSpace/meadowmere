@@ -158,30 +158,6 @@ export function wearInto(state: Pick<GameState, 'wildBelow' | 'byId' | 'building
   }
 }
 
-/**
- * The ground up close, for the terrain's fragment shader (sky.ts and wild.ts
- * give it the noise and the map): broad drifts of lighter and deeper grass,
- * grass trodden thin and then to earth around what is built, a soft shade at the
- * foot of it, and where puddles stand in the rain, mostly on worn ground.
- */
-export const GROUND_COLOR = /* glsl */ `
-  float broad = texture2D(uAtmoNoise, vWildAt * 0.043 + 0.31).r - 0.5;
-  float fine = texture2D(uAtmoNoise, vWildAt.yx * 0.21).r - 0.5;
-  float worn = wildLayers.b;
-  if (vPathShade == 0.0) {
-    diffuseColor.rgb *= 1.0 + broad * vec3(0.5, 0.26, 0.3) + fine * 0.16;
-    diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.18, 0.9, 0.85), smoothstep(0.05, 0.4, worn + fine * 0.35));
-    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.54, 0.38, 0.2) * (1.0 + fine * 0.5), 0.88 * smoothstep(0.36, 0.62, worn + fine * 0.7));
-  }
-  diffuseColor.rgb *= 1.0 - 0.38 * wildLayers.a;
-  if (uWet > 0.0) {
-    float pool = broad * 0.75 + fine * 0.55 + worn * 0.07 - 0.2 + (1.0 - uWet) * 0.12;
-    atmoPuddle = smoothstep(0.0, 0.035, pool) * 0.62 * uWet;
-    // The rim is soaked darker before the water starts.
-    diffuseColor.rgb *= 1.0 - 0.22 * smoothstep(-0.05, 0.0, pool);
-  }
-`;
-
 // ---- Tufts, flowers, pebbles ------------------------------------------------
 
 function geometryFrom(positions: number[], colors: number[]): THREE.BufferGeometry {
@@ -200,8 +176,8 @@ function geometryFrom(positions: number[], colors: number[]): THREE.BufferGeomet
  * the blades are built facing it: their width runs across the screen.
  */
 function tuftGeometry(): THREE.BufferGeometry {
-  const base = new THREE.Color(0x5e9f3c);
-  const tip = new THREE.Color(0xa6dc6a);
+  const base = new THREE.Color(0x71904a);
+  const tip = new THREE.Color(0xb0c57c);
   const positions: number[] = [];
   const colors: number[] = [];
   // Across the screen, and towards the camera, as map directions.

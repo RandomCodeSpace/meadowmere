@@ -125,7 +125,7 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   `boundaries.ts` which piece (straight, turned, corner) each fence and wall tile shows;
   `sky.ts` the sun and moon, the colour of the hour, cloud shadows, wet ground, mist, lit windows and
   the wind in everything that sways, all as uniforms in the valley's materials (no extra passes);
-  `outdoors.ts` rain streaks, lamp glows, fireflies and birds (one draw each, none while absent).
+  `outdoors.ts` rain streaks, fog banks, curls of wind, lamp glows, fireflies and birds (one draw each, none while absent).
   The water surface (`effects.ts`) is one mesh and one material for every pond and the river: the
   current, foam at banks and posts, depth, and the sky, sun and moon it mirrors (`WaterLight` from
   `sky.ts`). `waterlife.ts` draws fish shadows, boats, swimmers, floating lanterns and lights
@@ -139,16 +139,21 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   along the bottom, half the menu further down, to the middle of what shows above it), and
   `MOUNTAIN_VIEW` tiles past the north and west edges, up to the peaks and the sky. `fitWorld` is the
   view from high up for the map (`renderer.world`, span up to `WORLD_SPAN`).
-  `border.ts` is the land past the edge that fills what the screen can then show (`BORDER` tiles, from
-  `borderReach`), and `highland.ts` the shape of its high ground: north and west, steps of grass and
-  rock cut along lines of equal rise (`addStepped`), and snow peaks (`addPeak`) against the sky; east,
-  beaches, sea cliffs and the cape along the line of `src/sim/coast.ts`; south, deep woods. Not part of
-  the game: a tap there only shows a word on it. The land and all that never moves on it is one mesh
-  and one draw per block, in `landMaterial` (the valley's look, plus the snow line of the season);
-  trees are instanced per chunk, all culled exactly against the fixed camera. Far behind the north and
-  west edges the land melts into the sky (`skyBehind` in `sky.ts`), which is drawn on what is left open.
-  The sea is part of the one water surface (`effects.ts`): its distance from the shore, and which way
-  the river runs, come from a second texture made once when a village loads (`chartSea`).
+  **The land is natural** (the target pictures are `docs/world/natural-*.jpg`). `tools/land.mjs` bakes the hills and
+  mountains round the map (warped ridged noise, rounds of erosion) into `public/land.bin`: height and water flow, level at
+  the map's edge, and without coast, river or road. Run `node tools/land.mjs` after a change there and commit the file.
+  `terrain.ts` cuts those into it for each village when it loads and makes two small textures: which way the land faces
+  with its shade, and flow, woods, shore and stones. `Terrain.settle` keeps the last three true on the map as trees, rocks
+  and water change. `soil.ts` is the one ground material for the map and the land past it: grass, needles, gravel, earth,
+  rock, sand and snow blended by those, over one tileable grain texture made when the game starts. Vertices with
+  `aPathShade` not 0 keep their own colour (paths, dug canals, things laid into the land).
+  `shoreline.ts` rounds the coast of the rules into the curve that beach, cliffs, woods and the sea's edge all follow.
+  `border.ts` puts it together (`BORDER` tiles past each edge, from `borderReach`): one mesh a block for the land and all
+  that never moves on it, and trees instanced per chunk, culled exactly against the fixed camera. Past `CANOPY_FROM` tiles
+  the woods are the land itself, raised and coloured as one roof of leaves. Not part of the game: a tap there only shows a
+  word on it. Far behind the north and west edges the land melts into the sky (`skyBehind` in `sky.ts`).
+  The sea is part of the one water surface (`effects.ts`): how far it is from the shore, and which way the river runs, come
+  from a second texture made once when a village loads (`chartSea`).
   `harbour.ts` is the lighthouse's lamp and turning beam.
   `instances.ts` splits every model's instances into 12×12-tile chunks that three.js leaves out
   when off screen; zoomed far out it draws one mesh per model for the whole map instead, and the

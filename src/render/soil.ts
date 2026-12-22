@@ -164,13 +164,13 @@ export const SOIL_COLOR = /* glsl */ `
   float mid = texture2D(uAtmoNoise, vAtmo.zx * 0.067).r;
   float ragged = (grain.g - 0.5) * 0.5 + (mid - 0.5) * 0.9 + (wide.b - 0.5) * 0.3;
   // Large soft changes of tone, dry patches in the open, and the blades themselves.
-  vec3 grass = mix(${c(0x7f9758)}, ${c(0x9cb272)}, smoothstep(0.34, 0.66, big + (mid - 0.5) * 0.35));
-  grass = mix(grass, ${c(0xb6b880)}, 0.5 * smoothstep(0.52, 0.74, mid + (wide.r - 0.5) * 0.3));
+  vec3 grass = mix(${c(0x8aa45e)}, ${c(0xa9c07a)}, smoothstep(0.34, 0.66, big + (mid - 0.5) * 0.35));
+  grass = mix(grass, ${c(0xc2c58a)}, 0.5 * smoothstep(0.52, 0.74, mid + (wide.r - 0.5) * 0.3));
   grass *= 0.82 + 0.36 * grain.r + 0.2 * (wide.r - 0.5);
   // Under trees that stand close: fallen needles and leaves, dark between the trunks, mossy at the rim.
   float wood = cover.g;
   vec3 litter = mix(${c(0x54492f)}, ${c(0x7a6a45)}, smoothstep(0.3, 0.75, grain.g * 0.6 + mid * 0.5)) * (0.72 + 0.5 * grain.r);
-  grass = mix(grass, ${c(0x566f3a)} * (0.76 + 0.48 * grain.r), smoothstep(0.08, 0.5, wood + ragged * 0.2) * 0.8);
+  grass = mix(grass, ${c(0x5f7a40)} * (0.76 + 0.48 * grain.r), smoothstep(0.08, 0.5, wood + ragged * 0.2) * 0.8);
   grass = mix(grass, litter, smoothstep(0.42, 0.85, wood + ragged * 0.35) * 0.72);
   vec3 earth = mix(${c(0x8d7350)}, ${c(0xb39a72)}, smoothstep(0.25, 0.75, grain.g)) * (0.9 + 0.2 * wide.g);
   // Rock is read from its two sides by height, so its beds lie level round the mountain and tip a little.

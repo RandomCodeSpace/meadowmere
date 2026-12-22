@@ -47,6 +47,8 @@ export class Terrain {
   readonly shape: THREE.DataTexture;
   readonly cover: THREE.DataTexture;
   private woods: Uint8Array;
+  /** How near the sea each sample of the cover lies, 1 at the shore to 0 six tiles inland. */
+  private shores: Float32Array;
   private coverWidth: number;
 
   constructor(readonly file: LandFile, readonly land: BorderLand, wood: (x: number, z: number, h: number, slope: number) => number) {
@@ -77,6 +79,7 @@ export class Terrain {
     const CH = file.flow.length / CW;
     const cover = new Uint8Array(CW * CH * 4);
     this.woods = new Uint8Array(CW * CH);
+    this.shores = new Float32Array(CW * CH);
     for (let j = 0; j < CH; j++) {
       for (let i = 0; i < CW; i++) {
         const k = j * CW + i;
@@ -89,7 +92,8 @@ export class Terrain {
         cover[k * 4] = file.flow[k]!;
         cover[k * 4 + 1] = this.woods[k]!;
         // The shore: 255 at the water, falling to 0 six tiles inland.
-        cover[k * 4 + 2] = land.sea ? Math.round(255 * Math.min(1, Math.max(0, 1 - inland / 6))) : 0;
+        this.shores[k] = land.sea ? Math.min(1, Math.max(0, 1 - inland / 6)) : 0;
+        cover[k * 4 + 2] = Math.round(255 * this.shores[k]!);
         cover[k * 4 + 3] = 0;
       }
     }
@@ -110,10 +114,11 @@ export class Terrain {
 
   /**
    * Fits the ground on the map to what stands on it: brown and dark where trees
-   * stand close, stony where rocks lie. `each` calls back with the middle of
-   * every tree and rock on the map. Called when the map changes.
+   * stand close, stony where rocks lie, sand on the bed and the banks of all
+   * water. `each` calls back with the middle of every tree and rock on the map,
+   * `wet` says which tiles are water. Called when the map changes.
    */
-  settle(each: (tree: (x: number, z: number) => void, rock: (x: number, z: number, size: number) => void) => void): void {
+  settle(each: (tree: (x: number, z: number) => void, rock: (x: number, z: number, size: number) => void) => void, wet: (x: number, y: number) => boolean): void {
     const W = this.coverWidth;
     const step = 2 / LAND_RES;
     const first = LAND_BORDER / step;
@@ -141,6 +146,14 @@ export class Terrain {
         const edge = i === 0 || j === 0 || i === across || j === down ? this.woods[(j + first) * W + i + first]! : 0;
         this.coverData[o + 1] = Math.max(edge, Math.min(255, Math.round(sums[(j * (across + 1) + i) * 2]! * 255)));
         this.coverData[o + 3] = Math.min(255, Math.round(sums[(j * (across + 1) + i) * 2 + 1]! * 255));
+        let near = 0;
+        let wide = 0;
+        for (let dy = -2; dy < 2; dy++) for (let dx = -2; dx < 2; dx++) if (wet(i * step + dx, j * step + dy)) {
+          wide++;
+          if (dx >= -1 && dx < 1 && dy >= -1 && dy < 1) near++;
+        }
+        const bank = near > 0 ? 0.84 + near * 0.04 : wide > 0 ? 0.52 + wide * 0.015 : 0;
+        this.coverData[o + 2] = Math.round(255 * Math.max(bank, this.shores[(j + first) * W + i + first]!));
       }
     }
     this.cover.needsUpdate = true;

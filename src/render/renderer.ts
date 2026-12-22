@@ -422,12 +422,13 @@ const EXTRA_PIECE_SCALE = 1.02;
 const HELD_IN_FRONT = 8;
 
 /** The sea and the river of a village, on the map and past it, for the water's surface. `stacks`: rocks standing in the sea. */
-function shoresOf(coast: CoastVillage, stacks: readonly (readonly number[])[]): Shores {
+function shoresOf(coast: CoastVillage, stacks: readonly (readonly number[])[], inland: Shores['inland']): Shores {
   const rocks = new Set(stacks.map(([x, z]) => `${Math.floor(x!)} ${Math.floor(z!)}`));
   // The old river runs down the map; the river of a village made by the sea runs up it and out.
   const down = coast.waterVersion < SEA_VERSION;
   return {
     key: `${coast.seed} ${coast.waterVersion} ${coast.headlands}`,
+    inland,
     tile: (x, y) => {
       if (seaAt(coast, x, y)) return WET | SEA | (rocks.has(`${x} ${y}`) ? POST : 0);
       return (y < 0 || y >= MAP_H) && riverAt(coast, x, y) ? WET | RIVER : 0;
@@ -1365,9 +1366,6 @@ export class GameRenderer {
   private paintTerrain(state: GameState, era = state.era): void {
     // The pond bed, seen faintly through the water surface drawn on top of it.
     // One even colour: tile-sized patches would show through as squares.
-    const bed = srgb(0x4f8fb4);
-    // Under the edge of the sea the beach runs on: sand, as far as it shows through.
-    const seabed = srgb(0xdccb98);
     const ditchA = srgb(0x6a4e32);
     const ditchB = srgb(0x5d432b);
     const plannedTint = srgb(0x8c7b4f);
@@ -1389,7 +1387,8 @@ export class GameRenderer {
         const o = t * 12;
         const po = t * 4;
         const wet = state.water[t] || kind === 'fish_pond';
-        if (!wet && kind !== 'road' && !canal) {
+        // The ground runs on under all water, as its sandy bed (see soil.ts).
+        if (wet || (kind !== 'road' && !canal)) {
           // Grass takes its colour corner by corner, so it blends from tile to
           // tile. A whisper of checkerboard keeps the tiles countable.
           const shade = (x + y) % 2 ? 1.012 : 0.988;
@@ -1402,12 +1401,10 @@ export class GameRenderer {
           }
           continue;
         }
-        if (wet || canal) {
-          if (wet) color.copy(seaAt(this.coast, x, y) ? seabed : bed);
-          else if (canal?.phase === 'dug') color.copy((x + y) % 2 ? ditchA : ditchB);
+        if (canal) {
+          if (canal?.phase === 'dug') color.copy((x + y) % 2 ? ditchA : ditchB);
           else color.copy(plannedTint);
-          // Under the sea the ground runs on as sand; other beds keep a colour of their own.
-          for (let k = 0; k < 4; k++) pathShade[po + k] = wet && seaAt(this.coast, x, y) ? 0 : 2;
+          for (let k = 0; k < 4; k++) pathShade[po + k] = 2;
         } else {
           const shade = 0.96 + hash2(x, y, state.seed + 5) * 0.08;
           color.copy((x + y) % 2 ? road : roadDark).multiplyScalar(shade);
@@ -1665,7 +1662,7 @@ export class GameRenderer {
       const land = this.border.build(this.coast);
       this.grass = grassColors(state.seed, (x, y) => land.sand(x, y));
       this.lighthouse.place(land.sea ? this.border.terrain!.heightAt(LAMP.x, LAMP.z) : null);
-      this.shores = shoresOf(this.coast, land.stacks());
+      this.shores = shoresOf(this.coast, land.stacks(), (x, z) => land.inland(x, z));
       // A village was loaded: its land shows as it is, without a fade, under its own sky.
       this.wild.sync(state.owned, this.clock, false);
       this.landStatsDirty = true;
@@ -1988,7 +1985,7 @@ export class GameRenderer {
         if (b.kind.startsWith('tree')) tree(b.x + 0.5, b.y + 0.5);
         else if (b.kind === 'rock' || b.kind === 'outcrop') rock(b.x + def.w / 2, b.y + def.h / 2, def.w);
       }
-    });
+    }, (x, y) => inBounds(x, y) && this.wet[tileIndex(x, y)] === 1);
   }
 
   /**
