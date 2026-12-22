@@ -7,7 +7,7 @@
 
 import { expect, type Page } from '@playwright/test';
 import { BUILD_GROUPS } from '../../src/sim/categories';
-import { BUILDINGS, CROP_ORDER, GOODS } from '../../src/sim/defs';
+import { FISH_ORDER, BUILDINGS, CROP_ORDER, GOODS } from '../../src/sim/defs';
 import { dragRow, findSpot, openGame, openSettings, revealCard, setState, tapMap, tapTool, test, type GameWindow } from './helpers';
 
 test.use({ serviceWorkers: 'block' });
@@ -171,7 +171,7 @@ test('the storehouse shows every good, and picking wood does not sell it', async
   await panel.locator('[data-act="sell"]').first().tap();
   await expect.poll(() => page.evaluate(() => (window as GameWindow).meadowmere!.state.goods.wood)).toBe(11);
   await panel.getByRole('button', { name: 'Fish book' }).tap();
-  await expect(panel.locator('.fish.unknown')).toHaveCount(10);
+  await expect(panel.locator('.fish.unknown')).toHaveCount(FISH_ORDER.length);
 });
 
 test('panning, zooming and taps land where the finger is', async ({ page }) => {

@@ -4,7 +4,7 @@
 // own rules (see waterside.ts), never hard-coded.
 
 import { expect } from '@playwright/test';
-import { BUILDINGS } from '../../src/sim/defs';
+import { FISH_ORDER, BUILDINGS } from '../../src/sim/defs';
 import { slowestProduceRate } from '../../src/sim/seasons';
 import { serialize } from '../../src/sim/save';
 import { placementError, type GameState } from '../../src/sim/state';
@@ -73,7 +73,7 @@ test('tap a fish shadow by the jetty to catch it; it goes into the fish book', a
   await page.locator('#btn-orders').tap();
   const book = page.locator('#panel');
   await book.getByRole('button', { name: 'Fish book' }).tap();
-  await expect(book.locator('.facts')).toHaveText('1/10');
+  await expect(book.locator('.facts')).toHaveText(`1/${FISH_ORDER.length}`);
   await expect(book.locator('.fish:not(.unknown)')).toHaveCount(1);
 });
 

@@ -28,7 +28,7 @@ describe('the village map', () => {
     const button: Box = { x: 700, y: 320, w: 27, h: 27 };
     const at = [[380, 170], [384, 172], [376, 168], [380, 174], [702, 318], [2, 2]] as const;
     const pins: Box[] = at.map(([x, y]) => ({ x, y, w: 22, h: 24 }));
-    spread(pins, [button], LANDSCAPE.w, LANDSCAPE.h);
+    spread(pins, [button], { left: 0, top: 0, right: LANDSCAPE.w, bottom: LANDSCAPE.h });
     expect(pins[0]).toMatchObject({ x: 380, y: 170 });
     for (const [i, a] of pins.entries()) {
       expect(a.x).toBeGreaterThanOrEqual(a.w);

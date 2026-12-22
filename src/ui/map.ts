@@ -7,8 +7,8 @@
 import { icon, type IconName } from '../icons';
 import { BUILDINGS, MAP_H, MAP_W, REGION_INFO, type Region } from '../sim/defs';
 import { places, type Place, type PlaceKind } from '../sim/places';
+import { riverAt } from '../sim/coast';
 import { inSea } from '../sim/shore';
-import { sunUp, timeOfDay } from '../sim/weather';
 import { landError, landPrice, plotOfTile, plotRect, regionAt, townHall, type GameState } from '../sim/state';
 import { number, setAttr, toggle } from './dom';
 import { REGION_SIGNS } from './facts';
@@ -44,12 +44,14 @@ const PINS: { kind: Exclude<MapGoal, keyof typeof REGION_SIGNS>; icon: IconName;
   { kind: 'land', icon: 'coins', name: 'Land for sale' },
 ];
 
-/** The middle of the land of every region of a village: what the sea took from it does not count. */
+/** The middle of the land of every region of a village, and of the river itself: what the sea took does not count. */
 export function regionMiddles(state: GameState): Partial<Record<Region, { x: number; y: number }>> {
   const sum: Partial<Record<Region, { x: number; y: number; n: number }>> = {};
   for (let y = 0; y < MAP_H; y++) {
     for (let x = 0; x < MAP_W && !inSea(state, x, y); x++) {
-      const s = (sum[regionAt(x, y)] ??= { x: 0, y: 0, n: 0 });
+      const region = regionAt(x, y);
+      if (region === 'river' && !riverAt(state, x, y)) continue;
+      const s = (sum[region] ??= { x: 0, y: 0, n: 0 });
       s.x += x + 0.5;
       s.y += y + 0.5;
       s.n++;
@@ -67,13 +69,14 @@ export interface Box {
 }
 
 /**
- * Moves each box to the free spot nearest to where it wants to be: on the
- * screen (`width` × `height`), clear of `taken` and of the boxes before it.
+ * Moves each box to the free spot nearest to where it wants to be: within
+ * `area` of the screen, clear of `taken` and of the boxes before it.
  */
-export function spread(boxes: readonly Box[], taken: readonly Box[], width: number, height: number): void {
+export function spread(boxes: readonly Box[], taken: readonly Box[], area: { left: number; top: number; right: number; bottom: number }): void {
   const placed = [...taken];
   for (const b of boxes) {
-    const from = { x: Math.min(width - b.w, Math.max(b.w, b.x)), y: Math.min(height - b.h, Math.max(b.h, b.y)) };
+    const outside = (x: number, y: number): boolean => x < area.left + b.w || y < area.top + b.h || x > area.right - b.w || y > area.bottom - b.h;
+    const from = { x: Math.min(area.right - b.w, Math.max(area.left + b.w, b.x)), y: Math.min(area.bottom - b.h, Math.max(area.top + b.h, b.y)) };
     search: for (let far = 0; far < 400; far += 4) {
       const steps = far ? 24 : 1;
       for (let i = 0; i < steps; i++) {
@@ -81,7 +84,7 @@ export function spread(boxes: readonly Box[], taken: readonly Box[], width: numb
         const angle = ((i % 2 ? 1 : -1) * Math.ceil(i / 2) * 2 * Math.PI) / steps;
         b.x = from.x + Math.sin(angle) * far;
         b.y = from.y - Math.cos(angle) * far;
-        if (b.x < b.w || b.y < b.h || b.x > width - b.w || b.y > height - b.h) continue;
+        if (outside(b.x, b.y)) continue;
         if (!placed.some((p) => Math.abs(p.x - b.x) < p.w + b.w && Math.abs(p.y - b.y) < p.h + b.h)) break search;
       }
     }
@@ -183,7 +186,6 @@ export class VillageMap {
     if (!this.isOpen || !this.here || now - this.lookedAt < 300) return;
     this.lookedAt = now;
     this.state = state;
-    toggle(this.root, 'dark', !sunUp(timeOfDay(state)));
     const found: typeof this.found = places(state);
     const goal = this.handlers.goal();
     const hall = townHall(state);
@@ -216,17 +218,18 @@ export class VillageMap {
 
   /** Stands every pin on its place, clear of the others and of the interface. */
   private layOut(): void {
-    const taken = [document.getElementById('top')!, document.getElementById('sky')!, ...this.root.querySelectorAll('.edit, .close')].map((el) => {
-      const r = stage.rect(el.getBoundingClientRect());
-      return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width / 2 + 4, h: r.height / 2 + 4 };
-    });
+    const rects = ['#sky', '#map .edit', '#map .close', '#top'].map((what) => stage.rect(document.querySelector(what)!.getBoundingClientRect()));
+    // A finger that means a button may land a little beside it.
+    const taken = rects.map((r) => ({ x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width / 2 + 6, h: r.height / 2 + 10 }));
+    // From the level in one corner to close in the other: clear of the phone's island and its home indicator.
+    const area = { left: rects[0]!.left, top: rects[0]!.top, right: rects[2]!.right, bottom: rects[2]!.bottom };
     const shown = this.pins.filter((p) => p.place);
     const boxes = shown.map(({ el, place }) => {
       const at = this.handlers.project(place!.x, place!.y);
       const h = el.offsetHeight / 2;
       return { x: at.x, y: at.y - h, w: el.offsetWidth / 2, h };
     });
-    spread(boxes, taken, stage.width, stage.height);
+    spread(boxes, taken, area);
     shown.forEach(({ el }, i) => {
       const b = boxes[i]!;
       el.style.transform = `translate(${Math.round(b.x - b.w)}px, ${Math.round(b.y - b.h)}px)`;
