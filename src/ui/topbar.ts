@@ -30,6 +30,9 @@ interface Stat {
   value: HTMLElement;
   bar: HTMLElement | null;
   shown: number;
+  most: number | null;
+  low: boolean;
+  narrow: boolean;
   look: ResourceLook | null;
 }
 
@@ -49,6 +52,13 @@ export class TopBar {
   private narrow = false;
   private questKey = '';
   private questState: GameState | null = null;
+  private popKey = '';
+  private moodIconKey = '';
+  private moodShown = -1;
+  private levelShown = -1;
+  private skyKey = '';
+  private ordersShown = -1;
+  private upgradesShown = -1;
 
   constructor() {
     // The pictures that never change.
@@ -63,7 +73,7 @@ export class TopBar {
     new ResizeObserver(measure).observe(ruler);
     for (const id of RESOURCES) {
       const el = $(`#stat-${id}`);
-      this.stats.set(id, { el, value: el.querySelector('b')!, bar: el.querySelector('.bar i'), shown: NaN, look: null });
+      this.stats.set(id, { el, value: el.querySelector('b')!, bar: el.querySelector('.bar i'), shown: NaN, most: null, low: false, narrow: false, look: null });
     }
   }
 
@@ -73,9 +83,11 @@ export class TopBar {
     for (const [id, stat] of this.stats) {
       const have = Math.floor(stock(state, id));
       const most = limit(state, id);
-      setText(stat.value, write(have));
       // A material can change its name and picture with the age.
       const look = lookOf(state, id);
+      const low = id === 'food' && state.population > 0 && state.food < state.population * 3;
+      if (have === stat.shown && most === stat.most && look === stat.look && this.narrow === stat.narrow && low === stat.low) continue;
+      setText(stat.value, write(have));
       if (look !== stat.look) {
         stat.look = look;
         stat.el.querySelector('.art')!.outerHTML = icon(look.icon);
@@ -84,37 +96,67 @@ export class TopBar {
       // Coming in by the handful, a number gives a little jump.
       if (have >= stat.shown + 5) this.bump(stat.el);
       stat.shown = have;
+      stat.most = most;
+      stat.low = low;
+      stat.narrow = this.narrow;
       setAttr(stat.el, 'aria-label', `${look.name}: ${number(have)}${most === null ? '' : ` of ${number(most)}`}`);
       if (most === null || !stat.bar) continue;
       const fill = `scaleX(${Math.min(1, have / most).toFixed(3)})`;
       if (stat.bar.style.transform !== fill) stat.bar.style.transform = fill;
       toggle(stat.el, 'full', have >= most);
-      if (id === 'food') toggle(stat.el, 'low', state.population > 0 && state.food < state.population * 3);
+      if (id === 'food') toggle(stat.el, 'low', low);
     }
 
     // Homes beyond what the era houses stand empty: the count says so, until the hall is raised.
     const cap = populationCap(state.era);
     const beds = Math.min(cap, state.housing);
-    setText(this.popVal, String(state.population));
-    toggle(this.pop, 'low', state.housing > cap && state.population >= cap);
-    setAttr(this.pop, 'aria-label', `Villagers: ${state.population}, beds for ${beds}`);
+    const popLow = state.housing > cap && state.population >= cap;
+    const popKey = `${state.population}|${beds}|${popLow ? 1 : 0}`;
+    if (popKey !== this.popKey) {
+      this.popKey = popKey;
+      setText(this.popVal, String(state.population));
+      toggle(this.pop, 'low', popLow);
+      setAttr(this.pop, 'aria-label', `Villagers: ${state.population}, beds for ${beds}`);
+    }
     const mood = Math.round(state.happiness);
-    setHtml(this.happyIco, icon(moodIcon(state.happiness)));
-    setText(this.happyVal, `${mood}%`);
-    setAttr(this.happy, 'aria-label', `Happiness ${mood}%`);
+    const moodName = moodIcon(state.happiness);
+    if (moodName !== this.moodIconKey) {
+      this.moodIconKey = moodName;
+      setHtml(this.happyIco, icon(moodName));
+    }
+    if (mood !== this.moodShown) {
+      this.moodShown = mood;
+      setText(this.happyVal, `${mood}%`);
+      setAttr(this.happy, 'aria-label', `Happiness ${mood}%`);
+    }
 
-    setText(this.level, String(state.level));
+    if (state.level !== this.levelShown) {
+      this.levelShown = state.level;
+      setText(this.level, String(state.level));
+    }
     const from = xpForLevel(state.level);
     const to = state.level >= MAX_LEVEL ? from : xpForLevel(state.level + 1);
     const fill = `scaleX(${(to > from ? Math.min(1, (state.xp - from) / (to - from)) : 1).toFixed(2)})`;
     if (this.xp.style.transform !== fill) this.xp.style.transform = fill;
-    setAttr(this.sky, 'aria-label', `Level ${state.level}. ${SEASONS[seasonAt(state)].name}, ${WEATHER[weatherAt(state)].name.toLowerCase()}, ${clock}`);
+    const season = seasonAt(state);
+    const weather = weatherAt(state);
+    const skyKey = `${state.level}|${season}|${weather}|${clock}`;
+    if (skyKey !== this.skyKey) {
+      this.skyKey = skyKey;
+      setAttr(this.sky, 'aria-label', `Level ${state.level}. ${SEASONS[season].name}, ${WEATHER[weather].name.toLowerCase()}, ${clock}`);
+    }
 
     let ready = 0;
     for (const slot of state.orders) if (slot.order && canFill(state, slot.order)) ready++;
     if (caravanHere(state) && state.caravan.order && canFill(state, state.caravan.order)) ready++;
-    this.badge(this.orders, ready, '');
-    this.badge(this.build, upgrades, icon('upgrade'));
+    if (ready !== this.ordersShown) {
+      this.ordersShown = ready;
+      this.badge(this.orders, ready, '');
+    }
+    if (upgrades !== this.upgradesShown) {
+      this.upgradesShown = upgrades;
+      this.badge(this.build, upgrades, icon('upgrade'));
+    }
     this.goal(state);
   }
 
@@ -142,7 +184,6 @@ export class TopBar {
 
   private bump(el: HTMLElement): void {
     el.classList.remove('bump');
-    void el.offsetWidth;
-    el.classList.add('bump');
+    requestAnimationFrame(() => el.classList.add('bump'));
   }
 }
