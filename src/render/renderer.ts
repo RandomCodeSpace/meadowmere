@@ -22,7 +22,7 @@ import { motionOf } from './motion';
 import { WAGON_H, WAGON_W, caravanHere, cartSpot, merchantHere, onWagon } from '../sim/trade';
 import { Herd, type WalkerPose } from './animals';
 import { boundaryLook } from './boundaries';
-import { LAMP_LIGHT, LampPools, POOL, POOLS } from './lamplight';
+import { LAMP_LIGHT, LampPools, POOL, POOLS, lampColor } from './lamplight';
 import { PATH_LIGHT, PATH_PAINT_GLSL, pathAt, pathCode } from './paths';
 import { Hearts, MAX_PARTICLES, POST, Particles, RIVER, Ripples, SEA, WET, Water, type Shores } from './effects';
 import { Boaters, FishShadows, WaterLights, waterPatches, windowsByWater } from './waterlife';
@@ -1616,7 +1616,7 @@ export class GameRenderer {
         .replace('#include <common>', '#include <common>\nattribute float aPath;\nvarying float vPath;')
         .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPath = aPath;');
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', `#include <common>\nuniform vec4 uEraWave;\nuniform vec2 uPath;\nuniform sampler2D uLampPools;\nvarying float vPath;\n${PATH_PAINT_GLSL}`)
+        .replace('#include <common>', `#include <common>\nuniform vec4 uEraWave;\nuniform vec2 uPath;\nuniform sampler2D uLampPools;\nuniform vec3 uLampColor;\nvarying float vPath;\n${PATH_PAINT_GLSL}`)
         .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n${PATH_LIGHT}\n${LAMP_LIGHT}`);
       patchSoil(shader, this.soil);
     };
@@ -3893,14 +3893,14 @@ export class GameRenderer {
     const lamps = spots.length;
     for (const b of state.buildings) {
       const def = BUILDINGS[b.kind];
-      if ((def.housing || def.jobs || isKind(b.kind, 'townhall')) && !onWildLand(state, b)) {
+      if ((def.housing || (def.jobs && !isKind(b.kind, 'field')) || isKind(b.kind, 'townhall')) && !onWildLand(state, b)) {
         // In front of its own walls: towards the viewer, which on the screen is the same place.
         const near = 0.6 + def.w;
         spots.push(b.x + def.w / 2 + near, 0.4 + near, b.y + def.h / 2 + near, -1.9 * Math.max(def.w, def.h));
       }
     }
     for (const b of this.ships.berths) spots.push(b.x + 1.6, 2, b.z + 1.6, -3);
-    this.lampGlows.set(spots);
+    this.lampGlows.set(spots, lamps / 4);
     spots.length = lamps;
   }
 
@@ -3987,7 +3987,8 @@ export class GameRenderer {
     this.lighthouse.update(time, atmo.lights * (0.2 + 0.8 * atmo.night), atmo.uniforms.uFog.value.x, far);
     this.curls.update(fx ? atmo.uniforms.uGale.value.x * (1 - sky.rain * 0.5) : 0, dt, sky.windAngle, this.view.x, this.view.z, this.view.span, atmo.unlit);
     this.layoutGlows(state);
-    this.lampGlows.update(atmo.lights * (0.3 + 0.7 * atmo.night), time, far);
+    this.lampPools.dye(this.shownAge);
+    this.lampGlows.update(atmo.lights * (0.3 + 0.7 * atmo.night), time, far, lampColor(this.shownAge));
 
     // The windmills turn and the flags fly with the wind.
     this.sailAngle = (this.sailAngle + dt * (0.25 + 1.6 * sky.wind)) % (Math.PI * 2000);
@@ -4013,7 +4014,8 @@ export class GameRenderer {
         break;
       }
     }
-    this.fireflies.update(flies, time, Math.max(1, this.view.span / 16));
+    // Never larger than the lamps, however far out the view is.
+    this.fireflies.update(flies, time, Math.max(1, Math.min(1.7, this.view.span / 16)));
     this.birds.update(fx && atmo.fair > 0.5 && sky.wind < 0.75, dt, time, this.view.x, this.view.z, this.view.span, windX, windZ);
     if (!fx) return;
 

@@ -21,6 +21,9 @@ export const CHANGELOG: ChangeEntry[] = [
       'What’s new waits in a letter beside the map until you open it.',
       'A new village starts quietly: buttons appear when you first need them.',
       'Look closely at your villagers: they hoe the fields, hammer in the workshop, sit on benches and fish from the jetty. Children play, and whoever is new or has a wish waves.',
+      'Snow lies on roofs in patches, and autumn leaves green roofs green: you can always tell the market from the school and the hall.',
+      'Street lamps have a light of their own in every age, and from high up the town is a web of small lights.',
+      'Fog stays off the streets and doors when you look closely.',
     ],
   },
   {

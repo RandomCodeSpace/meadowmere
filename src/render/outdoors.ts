@@ -354,29 +354,32 @@ function glowTexture(): THREE.CanvasTexture {
 
 const GLOW_VERTEX = /* glsl */ `
 attribute vec4 glow;    // where (x, height, z) and how big; below 0 it is the faint light round a house, not a lamp
+attribute float street; // 1 for a lamp of the streets, which has the light of its age
+uniform vec3 uColor;
+uniform vec3 uStreet;
 uniform vec3 uRight;
 uniform vec3 uUp;
 uniform float uTime;
 uniform float uFar;     // how far out the view is, 0 to 1
 varying vec2 vUv;
-varying float vBright;
+varying vec3 vGlow;
 void main() {
   vUv = uv;
   // A candle-like flicker, each lamp on its own.
-  vBright = 0.88 + 0.12 * sin(uTime * 7.0 + glow.x * 3.1 + glow.z * 1.7) * sin(uTime * 3.3 + glow.z);
-  // From far out a window is smaller than a pixel: its light must carry instead, wider and stronger the further the view.
-  vBright *= glow.w < 0.0 ? 0.2 + 0.17 * uFar : 1.0 + 0.35 * uFar;
-  vec3 p = glow.xyz + (uRight * position.x + uUp * position.y) * abs(glow.w) * (1.0 + (glow.w < 0.0 ? 0.35 : 1.3) * uFar);
+  float bright = 0.88 + 0.12 * sin(uTime * 7.0 + glow.x * 3.1 + glow.z * 1.7) * sin(uTime * 3.3 + glow.z);
+  // From far out each lamp is a point of light along its street, and the houses keep a breath of theirs: never one haze over the town.
+  bright *= glow.w < 0.0 ? 0.2 - 0.03 * uFar : 1.0 + 0.5 * uFar;
+  vGlow = mix(uColor, uStreet, street) * bright;
+  vec3 p = glow.xyz + (uRight * position.x + uUp * position.y) * abs(glow.w) * (1.0 - (glow.w < 0.0 ? 0.15 : 0.1) * uFar);
   gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
 }`;
 
 const GLOW_FRAGMENT = /* glsl */ `
 uniform sampler2D uMap;
-uniform vec3 uColor;
 varying vec2 vUv;
-varying float vBright;
+varying vec3 vGlow;
 void main() {
-  gl_FragColor = vec4(uColor * vBright, 1.0) * texture2D(uMap, vUv);
+  gl_FragColor = vec4(vGlow, 1.0) * texture2D(uMap, vUv);
 }`;
 
 /**
@@ -389,6 +392,7 @@ export class LampGlows {
   private geometry: THREE.InstancedBufferGeometry;
   private spots: THREE.InstancedBufferAttribute;
   private capacity = 64;
+  private street = new THREE.InstancedBufferAttribute(new Float32Array(this.capacity), 1);
   private uniforms = {
     uRight: { value: new THREE.Vector3() },
     uUp: { value: new THREE.Vector3() },
@@ -396,6 +400,7 @@ export class LampGlows {
     uFar: { value: 0 },
     uMap: { value: glowTexture() },
     uColor: { value: new THREE.Color() },
+    uStreet: { value: new THREE.Color() },
   };
   private count = 0;
 
@@ -409,6 +414,7 @@ export class LampGlows {
     this.geometry.setIndex(plane.getIndex());
     this.spots = new THREE.InstancedBufferAttribute(new Float32Array(this.capacity * 4), 4);
     this.geometry.setAttribute('glow', this.spots);
+    this.geometry.setAttribute('street', this.street);
     const material = new THREE.ShaderMaterial({
       vertexShader: GLOW_VERTEX, fragmentShader: GLOW_FRAGMENT, uniforms: this.uniforms,
       transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
@@ -422,21 +428,25 @@ export class LampGlows {
     scene.add(this.mesh);
   }
 
-  /** Lays the glows out again: x, height, z and size of each, four numbers apiece. */
-  set(spots: readonly number[]): void {
+  /** Lays the glows out again: x, height, z and size of each, four numbers apiece; the first `lamps` of them stand in the streets. */
+  set(spots: readonly number[], lamps: number): void {
     const count = spots.length / 4;
     if (count > this.capacity) {
       while (this.capacity < count) this.capacity *= 2;
       this.spots = new THREE.InstancedBufferAttribute(new Float32Array(this.capacity * 4), 4);
+      this.street = new THREE.InstancedBufferAttribute(new Float32Array(this.capacity), 1);
       this.geometry.setAttribute('glow', this.spots);
+      this.geometry.setAttribute('street', this.street);
     }
     (this.spots.array as Float32Array).set(spots);
     this.spots.needsUpdate = true;
+    (this.street.array as Float32Array).fill(1, 0, lamps).fill(0, lamps);
+    this.street.needsUpdate = true;
     this.count = count;
   }
 
-  /** `strength` 0 (off) to 1 (full night); `far` 0 (close) to 1 (from high up). */
-  update(strength: number, time: number, far: number): void {
+  /** `strength` 0 (off) to 1 (full night); `far` 0 (close) to 1 (from high up); `street` the light of the lamps of this age. */
+  update(strength: number, time: number, far: number, street: THREE.Color): void {
     const on = strength > 0.01 && this.count > 0;
     this.mesh.visible = on;
     this.mesh.count = on ? this.count : 0;
@@ -444,6 +454,7 @@ export class LampGlows {
     this.uniforms.uTime.value = time % 1000;
     this.uniforms.uFar.value = far;
     this.uniforms.uColor.value.setRGB(1, 0.66, 0.3).multiplyScalar(strength);
+    this.uniforms.uStreet.value.copy(street).multiplyScalar(strength);
   }
 }
 

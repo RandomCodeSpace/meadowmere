@@ -273,6 +273,9 @@ const SEASON_COLOR = /* glsl */ `
  * the slope of a roof and the crown of a tree, with bare patches between while
  * only a little lies. It goes on before the light, so shadows fall on it.
  * Trodden ground (the blue of the wild map, see wild.ts) shows through.
+ * A building stays what it is in deep snow, because its colour says what it is
+ * for: pale stone, parapets and calm roofs hold patches of snow, a roof, an
+ * awning or a sign in a strong colour only a few, and the plum of the hall none.
  */
 const SNOW_COLOR = /* glsl */ `
   float snowOn = uSnow.w * uSnowHold;
@@ -287,6 +290,16 @@ const SNOW_COLOR = /* glsl */ `
     #endif
     // Roofs and crowns keep at least part of their own colour, however much falls.
     float slope = smoothstep(0.02, 0.15, 1.0 - up);
+    if (vLit.y > 0.5) {
+      vec3 c = diffuseColor.rgb;
+      float most = max(max(c.r, c.g), max(c.b, 0.001));
+      float strong = smoothstep(0.22, 0.38, 1.0 - min(min(c.r, c.g), c.b) / most);
+      strong *= 1.0 - step(c.g, c.r) * smoothstep(0.76, 0.81, c.g / max(c.r, 0.001)); // cream and sandstone are pale too
+      float plum = step(c.g * 1.2, c.r) * step(c.g * 1.4, c.b);
+      float high = smoothstep(0.1, 0.2, vAtmo.y); // the paving round a house lies under the snow of the street
+      slope = max(slope, high);
+      worn2 += high * (0.08 + 0.26 * strong + 9.0 * plum);
+    }
     float lie = smoothstep(0.0, mix(0.16, 0.07, slope), snowOn * mix(0.5, 0.3, slope) + fine * mix(0.63, 1.0, slope) + broad * mix(0.63, 0.25, slope) - slope * 0.21 - worn2 * 0.42);
     diffuseColor.rgb = mix(diffuseColor.rgb, uSnow.rgb, lie * smoothstep(0.0, 0.3, snowOn) * smoothstep(0.3, 0.55, up));
   }
@@ -640,12 +653,14 @@ export class Atmosphere {
     const patchy = smooth(sky.cloud / 0.35) * (1 - overcast * 0.75);
     const sunlit = clamp01(sunPower / 2.6) * (1 - this.night);
     this.uniforms.uCloud.value.set(this.cloudDrift.x, this.cloudDrift.y, 0.78 - sky.cloud * 0.42, 0.3 * patchy * sunlit);
-    this.uniforms.uMist.value.set(sky.mist * 0.6, this.mistDrift.x, this.mistDrift.y, 0);
+    // Up close the streets and doors stay in sight; from further out fog and mist may lie as thick as they like.
+    const close = 1 - smooth((this.span - 14) / 16);
+    this.uniforms.uMist.value.set(sky.mist * (0.6 - 0.25 * close), this.mistDrift.x, this.mistDrift.y, 0);
     // The sea's fog rolls in to the west, whatever the breeze: a thin bank stays off the shore, the thickest reaches the valley.
     this.fogDrift.x = (this.fogDrift.x + dt * 0.0055) % 1;
     this.fogDrift.y = (this.fogDrift.y + dt * 0.0012) % 1;
     this.uniforms.uClear.value = 1 - smooth((this.span - 20) / 12);
-    this.uniforms.uFog.value.set(fog, MAP_W + 4 - 52 * fog, this.fogDrift.x, this.fogDrift.y);
+    this.uniforms.uFog.value.set(fog * (1 - 0.45 * close), MAP_W + 4 - 52 * fog, this.fogDrift.x, this.fogDrift.y);
     low.lerp(mistColor, fog * 0.55);
 
     // ---- The wind in things that sway

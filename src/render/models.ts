@@ -173,13 +173,21 @@ export const OWN_LIGHT_MARK = 4;
 export const BUILDING_MARK = 2;
 export const HOME_MARK = 4;
 
-/** Marks a building's vertices, but for lit ones and the plants on it (yellowish greens), which the seasons turn. */
-export function markBuilding(colors: Float32Array, lit: Uint8Array | null, home: boolean): void {
+/**
+ * What the seasons turn on a building: the trees, hedges and creepers of its garden, never a green roof, an awning or a shutter.
+ * A leaf has at most this much blue for its green; what the art paints green has more.
+ */
+export const LEAF_BLUE = 0.2;
+/** From this age on roofs and walls are planted: green is the colour of the building itself, and nothing on it turns. */
+export const EVERGREEN_AGE = 6;
+
+/** Marks a building's vertices, but for lit ones and the leaves on it (see `LEAF_BLUE`), which the seasons turn. */
+export function markBuilding(colors: Float32Array, lit: Uint8Array | null, home: boolean, leaf = LEAF_BLUE): void {
   for (let v = 0; v < colors.length / 3; v++) {
     const r = colors[v * 3]!;
     const g = colors[v * 3 + 1]!;
     const b = colors[v * 3 + 2]!;
-    if (lit?.[v] || (g > r * 1.15 && b < g * 0.55)) continue;
+    if (lit?.[v] || (g > r * 1.15 && b < g * leaf)) continue;
     colors[v * 3 + 2]! += home ? HOME_MARK : BUILDING_MARK;
   }
 }
@@ -470,9 +478,13 @@ export class ModelLibrary {
   assemble(models: PackedModel[]): void {
     const touchedParents = new Set<string>();
     for (const model of models) {
-      const look = lookOf(model.name.split('__')[0]!);
+      const stem = model.name.split('__')[0]!;
+      const look = lookOf(stem);
+      // What has one look for every age is a building too when it is the size of one: the chapel, the bandstand, the festival tent.
+      const plain = !look && Object.hasOwn(BUILDINGS, stem) ? BUILDINGS[stem as BuildingKind] : null;
+      if (plain && plain.w * plain.h >= 4) markBuilding(model.colors, model.lit, false);
       // A fence keeps one shade along its whole row.
-      if (look && BOUNDARY_CORNERS[look.kind] === undefined) markBuilding(model.colors, model.lit, familyOf(look.kind) === 'homes');
+      if (look && BOUNDARY_CORNERS[look.kind] === undefined) markBuilding(model.colors, model.lit, familyOf(look.kind) === 'homes', look.age >= EVERGREEN_AGE ? 0 : LEAF_BLUE);
       if (model.name.startsWith('citizen_body')) markDyed(model.colors);
       if (model.lit) {
         for (let v = 0; v < model.lit.length; v++) if (model.lit[v]) model.colors[v * 3]! += model.lit[v] === 2 ? OWN_LIGHT_MARK : LIT_MARK;

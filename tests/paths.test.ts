@@ -1,7 +1,8 @@
 // How path tiles meet their neighbours, and the light lamps throw on the ground.
 import { describe, expect, it } from 'vitest';
 import { DIAGONAL, LANE, PATH, SIDE, pathAt, pathCode } from '../src/render/paths';
-import { poolsInto } from '../src/render/lamplight';
+import { LAMP_COLORS, lampColor, poolsInto } from '../src/render/lamplight';
+import { LAST_AGE } from '../src/sim/looks';
 import { ERAS, MAP_H, MAP_W, PATH_COLORS, PATH_STYLES } from '../src/sim/defs';
 import { emptyState, insertBuilding } from '../src/sim/state';
 
@@ -82,5 +83,17 @@ describe('lamplight on the ground', () => {
     expect(at(20.5, 30.5)).toBeLessThan(alone * 0.6);
     poolsInto(data, []);
     expect(data.every((v) => v === 0)).toBe(true);
+  });
+
+  it('has a light of its own for the lamps of every age, warm at first, cool in the last, and about as bright', () => {
+    expect(LAMP_COLORS.length).toBeGreaterThanOrEqual(LAST_AGE);
+    const warmth = LAMP_COLORS.map((c) => c.r - c.b);
+    expect(warmth.every((w, i) => i === 0 || w <= warmth[i - 1]!)).toBe(true);
+    expect(warmth[0]).toBeGreaterThan(0.6);
+    expect(warmth.at(-1)).toBeLessThan(0);
+    const bright = LAMP_COLORS.map((c) => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b);
+    expect(Math.max(...bright) / Math.min(...bright)).toBeLessThan(1.35);
+    expect(lampColor(0)).toBe(LAMP_COLORS[0]);
+    expect(lampColor(99)).toBe(LAMP_COLORS.at(-1));
   });
 });
