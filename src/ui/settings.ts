@@ -23,15 +23,13 @@ export interface Settings {
   followClock: boolean;
   /** Rain, leaves, dust, fireflies and birds. Off for low-power play. */
   weatherFx: boolean;
-  /** Roofs painted in their building's family colour (FAMILY_COLORS) rather than the art's own. */
-  roofColors: boolean;
   /** How many times the "lift to build" tip has been shown while placing (it stops after a few). */
   placeTips: number;
 }
 
 // The frame-rate meter is for testing; a new player should not meet it on the first screen.
 export const DEFAULT_SETTINGS: Settings = {
-  sound: true, perf: false, shadows: true, sharpness: 'full', followClock: false, weatherFx: true, roofColors: true, placeTips: 0,
+  sound: true, perf: false, shadows: true, sharpness: 'full', followClock: false, weatherFx: true, placeTips: 0,
 };
 
 /** What the settings need from the rest of the interface. */
@@ -54,7 +52,7 @@ export interface SettingsHost {
 }
 
 export type SettingsTab = 'play' | 'looks' | 'village' | 'cloud';
-type Toggle = 'sound' | 'perf' | 'shadows' | 'followClock' | 'weatherFx' | 'roofColors';
+type Toggle = 'sound' | 'perf' | 'shadows' | 'followClock' | 'weatherFx';
 
 const SHARPNESS: readonly [Sharpness, string][] = [['full', 'Full'], ['balanced', 'Balanced'], ['saver', 'Saver']];
 
@@ -133,7 +131,6 @@ export class SettingsView implements PanelView {
         + this.toggle('followClock', 'time', 'My clock', speed > 1 ? 'Waits while the game runs faster' : 'Day and night follow the time on this phone');
       case 'looks': return this.toggle('weatherFx', 'rain', 'Weather', 'Rain, leaves, fireflies and birds. Off saves battery')
         + this.toggle('shadows', 'night', 'Shadows', 'Turn off if the game feels slow')
-        + this.toggle('roofColors', 'paint', 'Roof colours', 'A roof shows what the building is for. The game starts again')
         + card('sharp', 'gems', `Sharp: ${SHARPNESS.find(([v]) => v === host.settings.sharpness)![1]}`, 'Sharpness. Lower saves battery')
         + this.toggle('perf', 'lightning', 'Frame meter', 'Shows frames per second')
         + `<button class="card opt${host.stress ? ' active' : ''}" data-act="stress" aria-pressed="${host.stress}" aria-label="Crowd test. Adds 500 villagers to test speed">${icon('villagers')}<span class="tag"><b>Crowd test</b></span></button>`

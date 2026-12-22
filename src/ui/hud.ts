@@ -353,7 +353,7 @@ export class Hud {
     const { action, loss, refund, question } = removalDetails(this.state, b);
     const { id, kind } = b;
     this.open(new ConfirmView({
-      id: 'remove', picture: pictureOf(b.construction?.kind ?? kind, this.baseUrl), title: question, text: loss, yes: action,
+      id: 'remove', picture: pictureOf(b.construction?.kind ?? kind, this.state.era, this.baseUrl), title: question, text: loss, yes: action,
       facts: refund ? factsHtml([{ icon: 'coins', text: `+${number(refund)}`, label: `You get ${number(refund)} coins back` }]) : '',
       then: () => {
         const now = this.state?.byId.get(id);

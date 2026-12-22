@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { ICONS_FILE, iconIndex } from '../icons';
 import {
   BUILDINGS, CANAL_DIG_SECONDS, CITIZEN_BODIES, CITIZEN_CHILD_BODY, CITIZEN_CHILD_HEAD, CITIZEN_HEADS, CITIZEN_JOB_HEADS, MAP_H, MAP_W,
-  TREE_REGROW_SECONDS, NEED_ORDER, NEED_INFO, TUNIC_COLORS, CROPS, ERAS, ERA_LOOKS, PATH_COLORS,
+  TREE_REGROW_SECONDS, NEED_ORDER, NEED_INFO, TUNIC_COLORS, CROPS, ERAS, BASE_KIND, PATH_COLORS,
   isKind, type BuildingKind, type CropKind, type GoodKind, type Trade, PLOT_COUNT,
 } from '../sim/defs';
 import {
@@ -15,7 +15,9 @@ import {
   regionAt, ringPlotsBought, ringPriceFor, riverPhase, riverTile, tileIndex,
   type Building, type CanalPhase, type Citizen, type GameState,
 } from '../sim/state';
-import { animalModel, petOf, citizenBody, citizenHead, homeTrades, isChild, modelFor, modelsFor, wearsJobHead } from '../sim/variants';
+import { animalModel, petOf, citizenBody, citizenHead, homeTrades, isChild, modelFor, wearsJobHead } from '../sim/variants';
+import { lookModel } from '../sim/looks';
+import { motionOf } from './motion';
 import { WAGON_H, WAGON_W, anyOrderFillable, caravanHere, cartSpot, merchantHere, onWagon } from '../sim/trade';
 import { Herd, type WalkerPose } from './animals';
 import { boundaryLook } from './boundaries';
@@ -150,17 +152,18 @@ const PRODUCT_COLORS: Partial<Record<BuildingKind, [number, number]>> = {
 };
 const DUST_COLOR = 0xe9dcbb;
 const SMOKE_COLOR = 0xf4f1ea;
-/** Where smoke leaves each kind of building, relative to its centre (x, height, z). */
-const CHIMNEYS: Partial<Record<BuildingKind, [number, number, number]>> = {
-  cottage: [0.36, 1.7, -0.39],
-  cottage_2: [0.387, 2.23, -0.44],
-  cottage_3: [0.247, 2.38, -0.44],
-  tavern: [0.399, 1.88, -0.322],
-  tavern_2: [0.554, 2.5065, -0.512],
-  bakery: [0.609, 2.13, -0.52],
-  // Blender (0.609, 0.520, 2.758) plus the bakery's 0.02 clearance.
-  bakery_2: [0.609, 2.778, -0.52],
+/** Where smoke or steam leaves each look with a chimney, relative to its centre (x, height, z). */
+const CHIMNEYS: Readonly<Record<string, readonly [number, number, number]>> = {
+  cottage_a1: [0, 1.64, -0.05], cottage_a2: [0.65, 1.95, -0.29], cottage_a3: [0.43, 2.18, -0.59], cottage_a4: [0.27, 2.83, -0.48], cottage_a5: [-0.52, 2.55, -0.5],
+  cottage_a2_2: [-0.4, 2.25, -0.5], cottage_a2_3: [-0.4, 1.93, 0.69], cottage_a3_2: [0.63, 1.85, -0.59], cottage_a3_3: [-0.48, 2.58, -0.02],
+  cottage_a4_2: [-0.38, 3, 0.23], cottage_a4_3: [-0.4, 2.76, -0.4], cottage_a5_2: [-0.69, 2.93, -0.48],
+  tavern_a2: [-0.2, 1.97, -0.6], tavern_a3: [-0.4, 2.65, -0.35], bakery_a2: [-0.38, 1.58, -0.32], bakery_a3: [0, 2.43, -0.05], bakery_a4: [-0.23, 2.15, -0.35],
+  woodcutter_lodge_a4: [-0.6, 2.56, -0.58], stonecutter_yard_a4: [-0.38, 2.32, -0.28], workshop_a3: [0, 2.2, -0.36], sheep_pen_a4: [1, 2.21, -1.13],
+  cow_pen_a4: [0.745, 1.66, -0.8], water_mill_a4: [-0.72, 2.79, -0.66],
 };
+const SMOKY: ReadonlySet<BuildingKind> = new Set(Object.keys(CHIMNEYS).map((key) => key.replace(/_a\d(_\d)?$/, '') as BuildingKind));
+/** Parts that go right round, so that their boxes never need measuring again. */
+const SPINS: ReadonlySet<string | undefined> = new Set(['wind', 'river', 'turn']);
 /** Seconds between smoke rounds; each chimney puffs every third round. */
 const SMOKE_STEP = 0.24;
 
@@ -169,8 +172,6 @@ const SMOKE_STEP = 0.24;
  * tile before any turn: x, height, z and the size of the glow.
  */
 const GLOWS: Partial<Record<BuildingKind, readonly (readonly [number, number, number, number])[]>> = {
-  boathouse: [[0.739, 0.742, 0.852, 1.1]],
-  mine: [[0.727, 0.768, 0.59, 0.91]],
   lamp: [[0, 1.12, 0, 1.6]],
   lantern_post: [[0, 0.6, 0, 1.2]],
   lantern_string: [[-0.308, 0.8, 0, 0.7], [0, 0.74, 0, 0.7], [0.308, 0.8, 0, 0.7]],
@@ -1174,7 +1175,7 @@ export class GameRenderer {
     this.ghostMaterial.onBeforeCompile = (shader) => {
       shader.vertexShader = shader.vertexShader.replace('#include <color_vertex>', `#include <color_vertex>\n${UNMARK_VERTEX}`);
     };
-    this.ghostMesh = new THREE.Mesh(models.get('cottage'), this.ghostMaterial);
+    this.ghostMesh = new THREE.Mesh(models.get('cottage_a1'), this.ghostMaterial);
     this.ghostMesh.visible = false;
     this.ghostMesh.renderOrder = 10;
     this.ghostCrop.material = this.ghostMaterial;
@@ -1397,15 +1398,9 @@ export class GameRenderer {
 
   // ---- Buildings and crops -------------------------------------------------
 
-  /**
-   * Pick the tile's model first, then its best available era style.
-   */
+  /** The look of its age (see looks.ts), or the look-alike its tile picks. */
   private modelOf(kind: BuildingKind, x: number, y: number, seed: number, era: number): string {
-    kind = BUILDINGS[kind].model ?? kind;
-    const model = modelFor(kind, x, y, seed);
-    if (!ERA_LOOKS[kind]) return model;
-    for (const name of modelsFor(model, era)) if (this.models.has(name)) return name;
-    return model;
+    return lookModel(kind, era, hash2(x, y, seed + 461)) ?? modelFor(BUILDINGS[kind].model ?? kind, x, y, seed);
   }
 
   private pool(key: string): ModelPool {
@@ -1420,9 +1415,9 @@ export class GameRenderer {
         chunksOnly: partOnly,
         // Zoomed far out: the artist's distance model where there is one, else a coarser copy made in code.
         far: lighten ? this.models.handFar(key) ?? this.models.far(key) : screen,
-        shadow: key === 'field' || partOnly || key === LILY ? null : this.models.get(key),
+        shadow: key.startsWith('field_a') || partOnly || key === LILY ? null : this.models.get(key),
         material: key.startsWith('tree_') || key === 'bush' ? this.swaying : CROP_KEYS.has(key) ? this.cropSway : this.material,
-        spins: key.endsWith('__sails') || key.endsWith('__wheel'),
+        spins: SPINS.has(motionOf(key)?.way),
         minChunkTris: 6000,
       });
       pool.setDetail(this.detail);
@@ -1707,7 +1702,7 @@ export class GameRenderer {
       if (b.kind === 'field') this.fields.push(b);
       if (def.housing) this.homes.push(b);
       if (def.produce) this.pens.push(b);
-      if (CHIMNEYS[b.kind]) this.smokers.push(b);
+      if (SMOKY.has(BASE_KIND[b.kind] ?? b.kind)) this.smokers.push(b);
       if (b.kind.startsWith('tree_') || b.kind === 'bush') this.trees.push(b);
       else if (b.kind === 'road') this.roads.push(b);
       if (isKind(b.kind, 'townhall')) this.hall = b;
@@ -1740,7 +1735,7 @@ export class GameRenderer {
             building: b, oldKey: drawn.key, newKey: key, turns, extraKey, extraTurns,
             delay: 0, phase: 0, isHall, cx: b.x + def.w / 2, cy: b.y + def.h / 2, w: def.w, h: def.h, roof,
           });
-          if (hasWaterChannel(key)) waterChanged = true;
+          if (hasWaterChannel(b.kind)) waterChanged = true;
           continue;
         }
         // Improved into another kind, or a fence whose neighbours changed: swap its model.
@@ -1769,7 +1764,7 @@ export class GameRenderer {
         drawn = { key, x: b.x, y: b.y, turns, extraKey, extraTurns, cropKey: null, cropSeen: !loading };
         this.drawn.set(b.id, drawn);
       }
-      if (hasWaterChannel(key)) waterChanged = true;
+      if (hasWaterChannel(b.kind)) waterChanged = true;
       this.drawPieces(b, drawn);
       if (pop) this.pops.push({ building: b, crop: false, start: this.clock });
     }
@@ -2056,7 +2051,8 @@ export class GameRenderer {
       const x = b.x + def.w / 2;
       const z = b.y + def.h / 2;
       if (Math.abs(x - this.view.x) > reach || Math.abs(z - this.view.z) > reach) continue;
-      const at = CHIMNEYS[b.kind]!;
+      const at = CHIMNEYS[this.drawn.get(b.id)?.key ?? ''];
+      if (!at) continue;
       // A breath of drift even when calm; the wind carries it off as it rises.
       this.particles.spawn(
         x + at[0] + (Math.random() - 0.5) * 0.06, at[1], z + at[2] + (Math.random() - 0.5) * 0.06,
@@ -2338,7 +2334,7 @@ export class GameRenderer {
       if (!worst) continue;
       const bob = Math.sin(time * 2.2 + home.id) * 0.06;
       // Taller homes carry the icon higher, clear of the roof.
-      const top = this.roofTop(home.kind, 1.9);
+      const top = this.roofTop(this.drawn.get(home.id)?.key ?? 'cottage_a1', 1.9);
       this.icons.get(worst)!.push(home.x + 1, top + 0.45 + bob, home.y + 1, size * 1.1, this.iconFacing);
       this.mark(home.id, home.x + 1, top + 0.45, home.y + 1);
     }
@@ -2346,14 +2342,14 @@ export class GameRenderer {
     // An order that can be filled right now: a board over the town hall.
     if (this.hall && anyOrderFillable(state)) {
       const def = BUILDINGS[this.hall.kind];
-      const top = this.roofTop(this.hall.kind, 2.5);
+      const top = this.roofTop(this.drawn.get(this.hall.id)?.key ?? 'townhall_a1', 2.5);
       const bob = Math.sin(time * 2.6) * 0.08;
       this.ordersIcon.push(this.hall.x + def.w / 2, top + 0.5 + bob, this.hall.y + def.h / 2, size * 1.15, this.iconFacing);
       this.mark(this.hall.id, this.hall.x + def.w / 2, top + 0.5, this.hall.y + def.h / 2);
     }
     // A caravan waiting with its order: a camel over the stop.
     if (this.stop && caravanHere(state)) {
-      const top = this.roofTop(this.stop.kind, 1.8);
+      const top = this.roofTop(this.drawn.get(this.stop.id)?.key ?? 'caravan_stop_a3', 1.8);
       const bob = Math.sin(time * 2.6 + 0.9) * 0.08;
       this.caravanIcon.push(this.stop.x + 1, top + 0.5 + bob, this.stop.y + 1, size * 1.15, this.iconFacing);
       this.mark(this.stop.id, this.stop.x + 1, top + 0.5, this.stop.y + 1);
@@ -3479,7 +3475,7 @@ export class GameRenderer {
     this.updateWeather(state, time, dt);
     if (this.detail === Detail.Chunks) {
       const gust = this.sky.wind;
-      for (const pool of this.animated) pool.animate(this.sailAngle, this.flagPhase, gust, this.wheelAngle);
+      for (const pool of this.animated) pool.animate(this.sailAngle, this.flagPhase, gust, this.wheelAngle, this.clock);
     }
     const walker = this.updatePartMotion();
     // Land just bought: the picture is redrawn once, then its darkness fades.

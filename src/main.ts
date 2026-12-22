@@ -485,11 +485,6 @@ class Game {
     this.audio.setMuted(!settings.sound);
     this.renderer.setQuality({ shadows: settings.shadows, maxPixelRatio: PIXEL_RATIO[settings.sharpness] });
     writeJson(SETTINGS_KEY, settings);
-    // The roofs are painted once, as the models load: changing that starts the game again, from a fresh save.
-    if (settings.roofColors !== this.renderer.models.paintRoofs) {
-      this.save();
-      location.reload();
-    }
   }
 
   private syncViewport(): void {
@@ -1190,7 +1185,7 @@ class Game {
       const g = r.screenToGround(sx, sy);
       return { gx: g.x, gy: g.y, sx, sy };
     };
-    const strip = new EditStrip(document.getElementById('ui')!, (kind) => pictureOf(kind, import.meta.env.BASE_URL), {
+    const strip = new EditStrip(document.getElementById('ui')!, (kind) => pictureOf(kind, this.state.era, import.meta.env.BASE_URL), {
       sweep: () => this.editor?.sweep(),
       putAwaySelected: () => this.editor?.putAwaySelected(),
       undo: () => this.editor?.undo(),
@@ -2234,8 +2229,7 @@ async function boot(): Promise<void> {
   const fill = document.getElementById('loading-fill');
   const text = document.getElementById('loading-text');
   try {
-    const settings = { ...DEFAULT_SETTINGS, ...(readJson(SETTINGS_KEY) as Partial<Settings> | null) };
-    const models = new ModelLibrary(settings.roofColors);
+    const models = new ModelLibrary();
     await models.load(import.meta.env.BASE_URL, (done, total) => {
       if (fill) fill.style.width = `${Math.round((done / total) * 100)}%`;
     });

@@ -2,8 +2,10 @@
 // vertex-coloured geometry, so every model can be drawn with a single shared material.
 
 import * as THREE from 'three';
-import { BUILDINGS, FAMILY_COLORS, STAND_INS, familyOf, type BuildingKind } from '../sim/defs';
-import { allModelKeys, decodePack, isGzip, modelKind, type PackedModel } from './pack';
+import { BUILDINGS, STAND_INS, familyOf, type BuildingKind } from '../sim/defs';
+import { lookOf } from '../sim/looks';
+import { movesByItself } from './motion';
+import { allModelKeys, decodePack, isGzip, type PackedModel } from './pack';
 import { clusterTriangles, visibleTriangleSteps, type ViewSet } from './visible';
 
 /** The pack's bytes, unwrapped from gzip when the server did not already do that. */
@@ -149,20 +151,21 @@ function finish(job: Job, full: THREE.BufferGeometry, keep: Uint8Array): void {
 export const LIT_MARK = 2;
 
 /**
- * Added to the blue of painted vertices, in the same way: roofs, the walls (all
- * but the roof) of homes, and the roofs of homes. The shaders give each building
- * its own shade of them, homes most of all, and keep the seasons off them.
+ * Added to the blue of a building's vertices, in the same way: homes, and all
+ * others. The shaders give each building its own shade, homes most of all, and
+ * keep the seasons off it: copper is no leaf.
  */
-export const ROOF_MARK = 2;
-export const HOME_WALL_MARK = 4;
-export const HOME_ROOF_MARK = 6;
+export const BUILDING_MARK = 2;
+export const HOME_MARK = 4;
 
-/** Marks a building's painted vertices (see ROOF_MARK), after its roof is painted. */
-export function markPaint(colors: Float32Array, roof: Uint8Array | null, lit: Uint8Array | null, home: boolean): void {
+/** Marks a building's vertices, but for lit ones and the plants on it (yellowish greens), which the seasons turn. */
+export function markBuilding(colors: Float32Array, lit: Uint8Array | null, home: boolean): void {
   for (let v = 0; v < colors.length / 3; v++) {
-    if (lit?.[v]) continue;
-    if (roof?.[v]) colors[v * 3 + 2]! += home ? HOME_ROOF_MARK : ROOF_MARK;
-    else if (home) colors[v * 3 + 2]! += HOME_WALL_MARK;
+    const r = colors[v * 3]!;
+    const g = colors[v * 3 + 1]!;
+    const b = colors[v * 3 + 2]!;
+    if (lit?.[v] || (g > r * 1.15 && b < g * 0.55)) continue;
+    colors[v * 3 + 2]! += home ? HOME_MARK : BUILDING_MARK;
   }
 }
 
@@ -173,52 +176,6 @@ export const UNMARK_VERTEX = /* glsl */ `
     if (color.b > 1.5) vColor.b -= 2.0 * floor(color.b * 0.5);
   #endif
 `;
-
-/** How much of the art's light and shade between a roof's tiles the family colour keeps (1 all, 0 none). */
-const ROOF_SHADE = 0.75;
-
-/** Linear RGB of an sRGB hex colour. */
-function linearRgb(hex: number): [number, number, number] {
-  const out: [number, number, number] = [0, 0, 0];
-  for (let k = 0; k < 3; k++) {
-    const c = ((hex >> (16 - 8 * k)) & 0xff) / 255;
-    out[k] = c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-  }
-  return out;
-}
-
-/** The colour a model's roof is painted (linear RGB): its building's family colour, or null to keep the art's. */
-export function roofPaint(name: string): [number, number, number] | null {
-  const model = modelKind(name);
-  const family = model && familyOf(model.kind);
-  const hex = family ? FAMILY_COLORS[family] : undefined;
-  return hex === undefined ? null : linearRgb(hex);
-}
-
-/**
- * Paints the roof vertices of a model (see ROOF_COLORS in pack.ts) in `color`,
- * keeping the art's light and shade: each vertex keeps how much brighter or
- * darker it is than the roof as a whole (its tile's tint and the baked
- * ambient occlusion), a little softened, so the shingles still read as
- * shingles and the roof as a whole comes out the family colour.
- */
-export function paintRoof(colors: Float32Array, roof: Uint8Array, color: readonly [number, number, number]): void {
-  const luma = (v: number): number => 0.2126 * colors[v * 3]! + 0.7152 * colors[v * 3 + 1]! + 0.0722 * colors[v * 3 + 2]!;
-  let sum = 0;
-  let count = 0;
-  for (let v = 0; v < roof.length; v++) {
-    if (!roof[v]) continue;
-    sum += luma(v);
-    count++;
-  }
-  if (count === 0 || sum <= 0) return;
-  const mean = sum / count;
-  for (let v = 0; v < roof.length; v++) {
-    if (!roof[v]) continue;
-    const shade = Math.min(1.8, Math.max(0.3, luma(v) / mean)) ** ROOF_SHADE;
-    for (let k = 0; k < 3; k++) colors[v * 3 + k] = Math.min(1, color[k]! * shade);
-  }
-}
 
 export interface ModelPart {
   key: string;
@@ -240,12 +197,6 @@ export class ModelLibrary {
   private queue: Job[] = [];
   /** Model keys that fell back to a placeholder block. */
   readonly missing: string[] = [];
-
-  /**
-   * @param paintRoofs Paint each building's roof in its family's colour (see
-   *   FAMILY_COLORS) instead of the art's own. Fixed for the life of the library.
-   */
-  constructor(readonly paintRoofs = true) {}
 
   /** True when the pack held a model for this key (not a placeholder). */
   has(key: string): boolean {
@@ -384,13 +335,8 @@ export class ModelLibrary {
   /** Reassemble once. Whole-map draws, shadows, ghosts and walking animals all use get(). */
   assemble(models: PackedModel[]): void {
     for (const model of models) {
-      if (model.roof && this.paintRoofs) {
-        const color = roofPaint(model.name);
-        if (color) paintRoof(model.colors, model.roof, color);
-      }
-      const kind = modelKind(model.name)?.kind;
-      const home = !!kind && familyOf(kind) === 'homes';
-      if (model.roof || home) markPaint(model.colors, model.roof ?? null, model.lit, home);
+      const look = lookOf(model.name.split('__')[0]!);
+      if (look) markBuilding(model.colors, model.lit, familyOf(look.kind) === 'homes');
       if (model.lit) {
         for (let v = 0; v < model.lit.length; v++) if (model.lit[v]) model.colors[v * 3]! += LIT_MARK;
       }
@@ -406,7 +352,7 @@ export class ModelLibrary {
         const parts = this.parts.get(parent) ?? [];
         parts.push({
           key: model.name,
-          idle: /__(sails|wheel$|flag|banner|bees|boat|rack)/.test(model.name),
+          idle: movesByItself(model.name),
           axis: new THREE.Vector3(...model.part.axis),
           rest: new THREE.Matrix4().makeTranslation(...model.part.offset),
         });
