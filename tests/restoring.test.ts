@@ -1,7 +1,7 @@
 // The landmarks as rules: the table of numbers, restoring one step by step, what
 // each finished one gives, the goals, the villagers who walk out, and saves.
 import { describe, expect, it } from 'vitest';
-import {
+import { FESTIVAL_HAPPINESS, FESTIVAL_ORDER, FESTIVAL_POINTS,
   BASE_STORAGE, BUILDINGS, DAY_SECONDS, ERAS, FISH, LANDMARKS, LANDMARK_KINDS, LANDMARK_WORKERS, LANDMARK_XP, MAP_H, MAP_W, SEASON_DAYS, TECHS, TECH_ORDER,
   type LandmarkKind,
 } from '../src/sim/defs';
@@ -10,6 +10,7 @@ import {
 } from '../src/sim/landmarks';
 import { places } from '../src/sim/places';
 import { QUESTS, checkQuests, currentQuest } from '../src/sim/quests';
+import { festivity, stepFestivals } from '../src/sim/festivals';
 import { shipMore } from '../src/sim/ships';
 import { catchMore, fishEachSeason, happyMore, improveTime, payMore, storeMore, timeShare, yieldMore } from '../src/sim/research';
 import { decodeBackup, deserialize, encodeBackupSync, serialize, type SaveData } from '../src/sim/save';
@@ -189,9 +190,25 @@ describe('what a finished one gives', () => {
     expect(improveTime(done, 'cottage_2')).toBe(improveTime(without, 'cottage_2'));
   });
 
-  it('waits where the game does not have its rule yet, and says for what', () => {
-    const off = LANDMARK_KINDS.filter((k) => LANDMARKS[k].gift.waits);
-    expect(off.sort()).toEqual(['stone_circle']);
+  it('waits for no rule any more', () => {
+    expect(LANDMARK_KINDS.filter((k) => LANDMARKS[k].gift.waits)).toEqual([]);
+  });
+
+  it('lifts homes and fills the basket of a festival by a fifth more with the stone circle', () => {
+    const [without, done] = pair('stone_circle');
+    const more = 1 + LANDMARKS.stone_circle.gift.effect.by;
+    const [plain, gifted] = [without, done].map((state) => {
+      // Every decoration is won, and the bar of the season is full: a basket comes.
+      state.festivals.won = [...FESTIVAL_ORDER];
+      state.festivals.bars.fill(FESTIVAL_POINTS);
+      stepFestivals(state);
+      const event = state.events.find((e) => e.type === 'festival');
+      return { count: event?.type === 'festival' ? event.basket!.count : 0, glad: festivity(state) };
+    });
+    expect(gifted!.glad).toBeCloseTo(FESTIVAL_HAPPINESS * more, 9);
+    expect(plain!.glad).toBe(FESTIVAL_HAPPINESS);
+    expect(plain!.count).toBeGreaterThan(0);
+    expect(Math.abs(gifted!.count - plain!.count * more)).toBeLessThanOrEqual(1);
   });
 
   it('brings ships that give more to the light of the lighthouse', () => {

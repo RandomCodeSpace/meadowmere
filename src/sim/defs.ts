@@ -1878,7 +1878,7 @@ export const REGION_ERA = ((): Record<Exclude<Region, 'valley'>, number> => {
 
 /** Path colours (sRGB), a light and a dark that the surface plays between, for each path style. */
 export const PATH_COLORS: Record<PathStyle, readonly [number, number]> = {
-  earth: [0xe2cc97, 0xc9ad76],
+  earth: [0xcfb68a, 0xb29468],
   gravel: [0xd8d1c0, 0xbdb5a3],
   cobbles: [0xbfb8ad, 0x97928b],
   setts: [0xc48f78, 0xa06d5b],
@@ -2306,7 +2306,7 @@ export const TECH_LINES: readonly TechLine[] = ['farm', 'build', 'life'];
  * - `price`: how much less an improvement costs. On a resource.
  * - `time`: how much sooner. On 'build' (building and improving), 'research', 'trade' (wishes, caravans, the merchant), or
  *   'caravans' alone, on top.
- * - `pay`: how much more. On 'orders' (the coins of wishes and caravans), 'wishes' alone, on top, 'ships' (what ships give), 'taxes', or 'xp' (all experience).
+ * - `pay`: how much more. On 'orders' (the coins of wishes and caravans), 'wishes' alone, on top, 'ships' (what ships give), 'festivals' (happiness and the basket), 'taxes', or 'xp' (all experience).
  * - `fish`: on 'season', how many rare fish come by themselves in each.
  * - `refund`: how much more of its price clearing a building gives back. On 'all'.
  * - `hands`: work done without a tap. On a family, or 'sow' (a field sows itself again). `by` is not read.
@@ -2481,7 +2481,7 @@ const LANDMARK_ROWS: readonly LandmarkRow[] = [
   ['whale_bones', 'Whale Bones', 1, 'A great whale came to rest here. Rare fish still visit her.',
     [10, 'food', 20, 2], [20, 'wood', 6, 3], [30, 'wood', 10, 6], 'A rare fish each season', effect('fish', 'season', 1)],
   ['stone_circle', 'Stone Circle', 2, 'Nobody knows who set the stones. On feast days they shine.',
-    [40, 'food', 45, 3], [70, 'food', 70, 5], [120, 'wood', 18, 9], 'Festivals give +20%', effect('pay', 'festivals', 0.2), 'the festivals'],
+    [40, 'food', 45, 3], [70, 'food', 70, 5], [120, 'wood', 18, 9], 'Festivals give +20%', effect('pay', 'festivals', 0.2)],
   ['sunken_harbour', 'Sunken Harbour', 2, 'One night the sea took the old quay and its last ship.',
     [45, 'food', 50, 3], [75, 'wood', 14, 5], [125, 'stone', 10, 9], 'Fishing +25%', effect('yield', ['fishing_dock', 'fish'], 0.25)],
   ['water_wheel', 'Old Water Wheel', 3, 'It sawed the wood for the first houses of the valley.',

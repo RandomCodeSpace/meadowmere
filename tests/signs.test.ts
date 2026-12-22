@@ -2,9 +2,10 @@
 
 import { describe, expect, it } from 'vitest';
 import { spawnCitizen } from '../src/sim/citizens';
-import { BUILDINGS, CROPS } from '../src/sim/defs';
+import { BUILDINGS, CROPS, ERAS, LANDMARKS, LANDMARK_KINDS } from '../src/sim/defs';
+import { nextLandmark, nextStep } from '../src/sim/landmarks';
 import { places, storeKeeper } from '../src/sim/places';
-import { emptyState, insertBuilding, limitOf, plantCrop, refreshCapacity, type Building, type GameState } from '../src/sim/state';
+import { emptyState, improvementCost, insertBuilding, limitOf, newGame, plantCrop, refreshCapacity, townHall, type Building, type GameState } from '../src/sim/state';
 import { FAR_SPAN, MOST_SIGNS, Signs, type Sight } from '../src/render/signs';
 import { roomHelp } from '../src/ui/play';
 import { stuck } from '../src/ui/resources';
@@ -104,20 +105,56 @@ describe('what helps when the store is full', () => {
   it('is the barn: to build, to improve, to wait for, or the next hall', () => {
     const state = emptyState(7);
     const hall = put(state, 'townhall');
+    // Nothing else can be paid.
+    state.coins = 0;
     state.level = BUILDINGS.barn.level - 1;
-    expect(roomHelp(state)).toEqual({ text: `Your store is full. Use some: a barn opens at level ${BUILDINGS.barn.level}.` });
+    expect(roomHelp(state, 'food')).toEqual({ text: `Your store is full. Use some: a barn opens at level ${BUILDINGS.barn.level}.` });
     state.level = BUILDINGS.barn.level;
-    expect(roomHelp(state)).toEqual({ text: 'Your store is full. Build a barn.', build: 'barn' });
+    expect(roomHelp(state, 'food')).toEqual({ text: 'Your store is full. Build a barn.', build: 'barn' });
     const barn = put(state, 'barn');
     state.level = 10;
     state.era = 0;
     const next = BUILDINGS[BUILDINGS.barn.upgradeTo!];
-    if ((next.era ?? 0) > 0) expect(roomHelp(state)).toMatchObject({ show: hall });
+    if ((next.era ?? 0) > 0) expect(roomHelp(state, 'food')).toMatchObject({ show: hall });
     state.era = next.era ?? 0;
     // Said whether or not the purse is full: the button shows what is short.
     state.coins = 0;
-    expect(roomHelp(state)).toEqual({ text: 'Your store is full. Improve the barn.', improve: barn });
+    expect(roomHelp(state, 'food')).toEqual({ text: 'Your store is full. Improve the barn.', improve: barn });
     barn.improvement = { to: next.kind, startedAt: 0, paid: { coins: 0, wood: 0, stone: 0 } } as Building['improvement'];
-    expect(roomHelp(state)).toMatchObject({ text: 'Your store is full. The barn is being improved.', show: barn });
+    expect(roomHelp(state, 'food')).toMatchObject({ text: 'Your store is full. The barn is being improved.', show: barn });
+  });
+
+  it('is first of all what can use some of it now: a wish, an old place, a better building', () => {
+    const state = newGame(7);
+    state.owned.fill(1);
+    state.level = 10;
+    put(state, 'barn');
+    const home = put(state, 'cottage');
+    spawnCitizen(state, home);
+    // The hall says which age it is.
+    townHall(state)!.kind = ERAS[1]!.hall;
+    state.rev++;
+    refreshCapacity(state);
+    Object.assign(state, { coins: 100_000, food: limitOf(state, 'food'), wood: limitOf(state, 'wood'), stone: limitOf(state, 'stone') });
+    const barn = roomHelp(state, 'food');
+    const wish = ask(state, 'food', 5);
+    expect(roomHelp(state, 'food')).toEqual({ text: 'Your store is full. A villager wishes for some.', wish });
+    // It wants food: that is no help for wood.
+    expect(roomHelp(state, 'wood').wish).toBeUndefined();
+    state.requests.slots[0]!.request = null;
+    expect(roomHelp(state, 'food')).toEqual(barn);
+
+    const old = nextLandmark(state)!;
+    const { what } = nextStep(state, old)!.cost;
+    expect(roomHelp(state, what)).toEqual({ text: `Your store is full. Restore the ${LANDMARKS[old].name}.`, landmark: old });
+    // Too dear, or already at work on one: the next best.
+    state.coins = nextStep(state, old)!.coins - 1;
+    expect(roomHelp(state, what).landmark).toBeUndefined();
+    state.coins = 100_000;
+    state.landmarks = Object.fromEntries(LANDMARK_KINDS.map((k) => [k, LANDMARKS[k].steps.length]));
+    expect(improvementCost(state, home.kind).wood).toBeGreaterThan(0);
+    expect(roomHelp(state, 'wood')).toEqual({ text: 'Your store is full. Improve the cottage.', show: home });
+    state.coins = 0;
+    expect(roomHelp(state, 'wood').show).not.toBe(home);
   });
 });

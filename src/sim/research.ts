@@ -100,8 +100,8 @@ export const reachMore = (state: Knows, kind: BuildingKind): number => sumList(s
 export const comfortMore = (state: Knows, kind: BuildingKind): number => sumList(state, COMFORT_FOR[kind]);
 /** Points of happiness for every home, more after dark. */
 export const happyMore = (state: Knows, night: boolean): number => sumOne(state, 'happy', 'day') + (night ? sumOne(state, 'happy', 'night') : 0);
-/** How much more coins an order, a ship or the taxes pay, or how much more experience everything gives. */
-export const payMore = (state: Knows, what: 'orders' | 'wishes' | 'ships' | 'taxes' | 'xp'): number =>
+/** How much more coins an order, a ship, a festival or the taxes pay, or how much more experience everything gives. */
+export const payMore = (state: Knows, what: 'orders' | 'wishes' | 'ships' | 'festivals' | 'taxes' | 'xp'): number =>
   // What pays for all orders pays for the villagers' wishes too.
   sumOne(state, 'pay', what) + (what === 'wishes' ? sumOne(state, 'pay', 'orders') : 0);
 /** How much more food a fish caught by hand gives. */

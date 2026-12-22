@@ -1179,6 +1179,12 @@ export class Guide {
     this.lastPress = 0;
   }
 
+  /** Steps aside at once, until the next `update`: something else has the player's eyes. */
+  rest(): void {
+    this.visible = false;
+    this.root.hidden = true;
+  }
+
   /** For automated checks: what the pointer is showing. */
   get current(): GuideStep | null {
     return this.visible ? this.step : null;

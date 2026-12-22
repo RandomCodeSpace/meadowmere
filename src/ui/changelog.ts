@@ -14,15 +14,29 @@ export interface ChangeEntry {
 
 export const CHANGELOG: ChangeEntry[] = [
   {
+    id: '2026-12-23e',
+    date: '23 December',
+    items: [
+      'The ships by the coast talk to you now. A bubble over a ship shows what it wants, and each kind has its own name. They bring presents, rare fish and more.',
+      'While you restore an old place, a ship may bring a crate for it. The Old Lighthouse makes every ship give more.',
+      'A present is never lost: put it away, and it waits in Build, under Pretty.',
+      'A new village starts with one wish at a time. Your first research brings wood for the barn.',
+      'The Stone Circle keeps its promise: with it, every festival gives 20% more.',
+    ],
+  },
+  {
     id: '2026-12-23c',
     date: '23 December',
     items: [
-      'A wish is a warm bubble over the villager now, with a picture of what they want. A green tick means you can give it.',
-      'Fewer signs over your village: one for each thing, never more than five.',
+      'Signs over your village are fewer: one for each thing, never more than five. A full store shows one box, over the barn.',
+      'A wish is a warm bubble over the villager, with a picture of what they want. A green tick means you can give it.',
+      'When a new age begins you see what it brings: the first train comes in, the lights go on, the first airship rises. One tap ends it.',
+      'The land outside grows up with the town: a railway, power lines, wind turbines, and in the last age gardens in the air.',
+      'Homes have warm roofs in every age, and snow lies on roofs, crops and grass.',
+      'By night a fire burns at the doors of a Hamlet and a Village, and street lamps shine in every age.',
       'The hand shows you the way to the end now: to fish that bite, to a building behind another, to a wish you want to grant.',
       'With a bench, a tree or a lamp in hand that somebody wishes for, their home and the right places near it are marked.',
-      'The goal always keeps its words at the top of the screen.',
-      'When your store is full, the number at the top turns red and one box stands over the barn. Tap either to see what helps.',
+      'The goal always keeps its words, and a full store tells you what can use some of it.',
     ],
   },
   {
@@ -32,8 +46,6 @@ export const CHANGELOG: ChangeEntry[] = [
       'Your village can now grow through seven ages: Hamlet, Village, Town, Steam Town, Electric City, Green City and Sky City.',
       'Every building has a level for each age, with a new name, a new look and more use. What you build late is built at the level of your age.',
       'You build with steel and brick from the Steam Town on, and with composite and glass from the Green City on. What is in your store changes with them.',
-      'The church, the bandstand and the fair change with the ages: a merry-go-round comes, then a big wheel, then flying chairs.',
-      'Homes keep warm roofs in the Green City and the Sky City too, and thin lines flicker less while you move the view.',
       'Improve all buildings of one kind with one tap: the button over a building shows how many and the whole price.',
       'The school teaches 12 more skills, for the Green City and the Sky City.',
       'A village from before keeps its people, land and buildings. A Market Town is a Steam Town now, and a City an Electric City.',
@@ -42,10 +54,6 @@ export const CHANGELOG: ChangeEntry[] = [
       'After the Sky City your town hall earns stars. Each star is a big goal, and makes your villagers pay a little more.',
       'Twelve old places wait beyond your land: a hollow tree, a sunken harbour, an ice cave and more. Restore them step by step.',
       'Each one you finish helps the whole village for good. Tap a ruin, or its sign on the map, to see its story and its gift.',
-      'The ships by the coast talk to you now. Look for the sign over a ship. Every kind has its own name: it trades, asks for help or brings a map, and gives presents, rare fish and more.',
-      'While you restore an old place, a ship may bring a crate for it. The Old Lighthouse makes every ship give more.',
-      'A present is never lost: put it away, and it waits in Build, under Pretty.',
-      'The first wish of a village comes alone, and small villages have fewer wishes at once. Your first research brings wood for the barn.',
     ],
   },
   {

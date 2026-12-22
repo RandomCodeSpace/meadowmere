@@ -26,8 +26,8 @@
 
 // Node runs this file directly in the build tool, so the import names the file in full.
 import {
-  ANIMAL_VARIANTS, BOUNDARY_CORNERS, BUILDINGS, FAR_MODELS, CITIZEN_BODIES, CITIZEN_CHILD_HEAD, CITIZEN_HEADS,
-  CITIZEN_JOB_HEADS, CROP_ORDER, LANDMARK_KINDS, MODEL_VARIANTS, STAND_INS, STARS, FESTIVALS,
+  ANIMAL_VARIANTS, BOUNDARY_CORNERS, BUILDINGS, FAR_MODELS, CITIZEN_BODIES, CITIZEN_CHILD_HEAD, CITIZEN_HEADS, CITIZEN_JOB_HEADS, CROP_ORDER,
+  FESTIVALS, LANDMARK_KINDS, MODEL_VARIANTS, STAND_INS, STARS,
   type BuildingKind,
 } from '../sim/defs.ts';
 import { LAST_AGE, LOOK_FROM, ageLookOf, caravanModel, citizenModel, cornerModel, familyBase, hallStarsModel, lookKeys, lookModel, lookOf, merchantModel, vehicleModel } from '../sim/looks.ts';
@@ -129,6 +129,11 @@ export function modelKind(name: string): BuildingKind | null {
   return Object.hasOwn(BUILDINGS, name) ? name as BuildingKind : lookOf(name)?.kind ?? null;
 }
 
+/** The railway, pylons, turbines, sun panels, airship and floating garden (art/build_land.py). */
+export const LAND_MODELS: readonly string[] = [
+  'land_engine_a4', 'land_coach_a4', 'land_wagon_a4', 'land_rail_a4', 'land_pylon_a5', 'land_turbine_a6', 'land_sun_row_a6', 'land_airship_a7', 'land_garden_a7',
+];
+
 /** Parent models. The packer appends their moving parts from art/parts.json. */
 export function allModelKeys(): string[] {
   const keys: string[] = [];
@@ -148,6 +153,10 @@ export function allModelKeys(): string[] {
   }
   // What drives on the paths, the merchant's and the caravan's vehicles, and the ships off the coast.
   for (let age = 1; age <= LAST_AGE; age++) keys.push(vehicleModel(age), merchantModel(age), caravanModel(age - 1), `ship_a${age}`);
+  // What the last ages put on the land outside the town (src/render/countryside.ts), each in the pack of its age.
+  keys.push(...LAND_MODELS.filter((key) => ageLookOf(key)!.age <= LAST_AGE));
+  // The dray and the steam car beside the tram of Steam Town (FLEETS in src/render/traffic.ts).
+  if (LAST_AGE >= 4) keys.push(`${vehicleModel(4)}_2`, `${vehicleModel(4)}_3`);
   for (let stars = 1; stars <= STARS.length; stars++) keys.push(hallStarsModel(stars)!);
   // Look-alikes of homes, trees and rocks, and the villagers' other bodies and heads.
   for (const variants of Object.values(MODEL_VARIANTS)) keys.push(...variants!);
