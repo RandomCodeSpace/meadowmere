@@ -424,10 +424,11 @@ export function finishDig(state: GameState, i: number): void {
   floodCanals(state);
 }
 
-/** A grown villager with nothing to do: one already out visiting before one at home. */
-function freeAdult(state: GameState): Citizen | null {
+/** A grown villager with nothing to do: one already out visiting before one at home. `from`: whom to ask first, so that one who finds no way does not keep the others from going. */
+function freeAdult(state: GameState, from = 0): Citizen | null {
   let found: Citizen | null = null;
-  for (const c of state.citizens) {
+  for (let i = 0; i < state.citizens.length; i++) {
+    const c = state.citizens[(from + i) % state.citizens.length]!;
     if (c.home === 0 || isChild(c) || c.working || c.digTile !== undefined || c.site !== undefined || c.woods || (c.greetTimer ?? 0) > 0) continue;
     if (c.state === 'visiting') return c;
     if (c.state === 'home' && !found && canGoOut(state, c.home)) found = c;
@@ -531,7 +532,7 @@ function callToLandmark(state: GameState): void {
   let out = 0;
   for (const c of state.citizens) if (c.site === job.kind) out++;
   if (out >= LANDMARK_WORKERS) return;
-  const c = freeAdult(state);
+  const c = freeAdult(state, Math.floor(state.time));
   if (!c || !sendTo(state, c, job.kind)) job.callAt = state.time + CALL_AGAIN;
 }
 
@@ -547,14 +548,12 @@ function callToWorks(state: GameState): void {
     let out = 0;
     for (const c of state.citizens) if (c.dest === place.id && (c.state === 'going' || c.working)) out++;
     if (out >= LANDMARK_WORKERS) continue;
-    const c = freeAdult(state);
+    const c = freeAdult(state, Math.floor(state.time));
     const from = c ? startOf(state, c) : -1;
-    if (c && from >= 0) budget--;
-    const path = from < 0 ? null : findPath(state, from % MAP_W, (from / MAP_W) | 0, rectOf(place));
-    if (!c || !path) {
-      work.callAt = state.time + CALL_AGAIN;
-      continue;
-    }
+    if (!c || from < 0) continue;
+    budget--;
+    const path = findPath(state, from % MAP_W, (from / MAP_W) | 0, rectOf(place));
+    if (!path) continue;
     c.x = c.px = (from % MAP_W) + 0.5;
     c.y = c.py = ((from / MAP_W) | 0) + 0.5;
     c.dest = place.id;

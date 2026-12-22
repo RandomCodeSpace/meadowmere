@@ -222,7 +222,9 @@ describe('a save', () => {
 describe('the villagers', () => {
   it('come to work at the tower while there is something to do, and only then', () => {
     const state = village(4);
-    for (const [x, y] of [[41, 41], [44, 41], [47, 41], [50, 41]] as const) {
+    // The first home is shut in: nobody from there finds a way.
+    for (let x = 60; x < 64; x++) for (let y = 60; y < 64; y++) if (x === 60 || x === 63 || y === 60 || y === 63) insertBuilding(state, 'fence', x, y);
+    for (const [x, y] of [[61, 61], [41, 41], [44, 41], [47, 41], [50, 41]] as const) {
       const home = insertBuilding(state, 'cottage', x, y);
       for (let i = 0; i < 3; i++) spawnCitizen(state, home);
     }
@@ -233,6 +235,8 @@ describe('the villagers', () => {
     const watch = (seconds: number, each: () => void = () => {}): number => {
       let most = 0;
       for (let t = 0; t < seconds * 10; t++) {
+        // Nobody goes out on their own, only those who are called.
+        for (const c of state.citizens) if (c.state === 'home') c.timer = 1e6;
         step(state, 0.1);
         each();
         most = Math.max(most, busy());
