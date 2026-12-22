@@ -99,6 +99,10 @@ const FISH_LOOK: Record<FishKind, { color: THREE.Color; width: number; length: n
   sunscale:    { color: new THREE.Color(0xffc11c), width: 1.38, length: 1.31, tail: 1.26, head: 1.12, bands: 0.89 },
   moonfin:     { color: new THREE.Color(0xd293ff), width: 1.22, length: 1.08, tail: 1.6, head: 0.91, bands: 0 },
   stormrunner: { color: new THREE.Color(0x4382ff), width: 0.99, length: 1.42, tail: 1.53, head: 0.85, bands: 0.5 },
+  mackerel:    { color: new THREE.Color(0x3fb8c9), width: 0.8, length: 1.16, tail: 1.34, head: 0.9, bands: -0.6 },
+  cod:         { color: new THREE.Color(0xb9a067), width: 1.1, length: 1.24, tail: 0.96, head: 1.18, bands: 0 },
+  flounder:    { color: new THREE.Color(0xc79a6d), width: 1.55, length: 0.96, tail: 0.7, head: 0.9, bands: -0.2 },
+  lanternjaw:  { color: new THREE.Color(0x7fffd0), width: 1.3, length: 1.2, tail: 1.1, head: 1.4, bands: 0.7 },
 };
 
 /** Fish circling where they rose. Rare ones glint as they turn. */

@@ -1,0 +1,214 @@
+// The sea and villages from before it. The saves were made by the game as it was
+// on 22 December 2026 (the balance bot's attentive player at 1, 3 and 8 hours),
+// before there was a sea. Nothing in them may be lost.
+import { describe, expect, it } from 'vitest';
+import { NO_SEA } from '../src/sim/coast';
+import { BUILDINGS, FISH_ORDER, MAP_H, MAP_W, PLOTS_X, PLOTS_Y, PLOT_SIZE, WATER_VERSION, type BuildingKind } from '../src/sim/defs';
+import { groundFor } from '../src/sim/places';
+import { decodeBackup, deserialize, encodeBackupSync, serialize, type SaveData } from '../src/sim/save';
+import { bySea, inSea } from '../src/sim/shore';
+import {
+  besides, createWater, emptyState, insertBuilding, newGame, placementError, plotIndex, riverTile, tileIndex, type GameState,
+} from '../src/sim/state';
+import { activeFish, waterBodies, type Fish } from '../src/sim/water';
+
+const FILES = import.meta.glob<string>('./fixtures/before-the-sea-*.json', { query: '?raw', import: 'default', eager: true });
+const read = (name: string): SaveData => JSON.parse(FILES[`./fixtures/before-the-sea-${name}.json`]!) as SaveData;
+const NAMES = ['1h', '3h', '8h'];
+const SEEDS = [1, 42, 101, 202, 303, 777, 20261222];
+const copy = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
+
+const load = (save: unknown, strict = false): GameState => {
+  const state = deserialize(copy(save), strict);
+  expect(state).not.toBeNull();
+  return state!;
+};
+const beside = (state: GameState, b: { kind: BuildingKind; x: number; y: number }): boolean =>
+  besides(state, 'water', b.x, b.y, BUILDINGS[b.kind].w, BUILDINGS[b.kind].h);
+
+/** Everything the player had is there: what they built, their land, villagers, crops and canals, all dry. */
+function keepsAll(old: SaveData, state: GameState): void {
+  const before = emptyState(old.seed, old.wv ?? 1);
+  for (const b of old.b) insertBuilding(before, b[1], b[2], b[3], b[0]);
+  for (const [id, kind, x, y, residents, , crop, plantedAt] of old.b) {
+    const b = state.byId.get(id);
+    const def = BUILDINGS[kind];
+    if (id < old.wb!) {
+      // What grew wild goes only where the sea came, and never from the player's land.
+      if (!b) expect(before.water[tileIndex(x, y)] === 0 && inSea(state, x, y, def.w, def.h) && !state.owned[plotIndex(Math.floor(x / PLOT_SIZE), Math.floor(y / PLOT_SIZE))]).toBe(true);
+      continue;
+    }
+    expect(b && [b.kind, b.x, b.y, b.residents]).toEqual([kind, x, y, residents]);
+    if (crop) expect(b!.crop).toEqual({ kind: crop, plantedAt });
+    if (def.beside === 'water' && beside(before, b!)) expect(beside(state, b!), kind).toBe(true);
+    for (let dy = 0; dy < def.h; dy++) {
+      for (let dx = 0; dx < def.w; dx++) {
+        expect(inSea(state, x + dx, y + dy), kind).toBe(false);
+        expect(state.water[tileIndex(x + dx, y + dy)], kind).toBe(before.water[tileIndex(x + dx, y + dy)]);
+      }
+    }
+  }
+  for (let y = 0; y < MAP_H; y++) {
+    for (let x = 0; x < MAP_W; x++) {
+      const i = tileIndex(x, y);
+      if (before.water[i] && !state.water[i]) expect.fail(`water gone at ${x},${y}`);
+      const mine = state.owned[plotIndex(Math.floor(x / PLOT_SIZE), Math.floor(y / PLOT_SIZE))];
+      if (mine && inSea(state, x, y)) expect.fail(`owned land under the sea at ${x},${y}`);
+    }
+  }
+}
+
+describe.each(NAMES)('a village from before the sea: %s', (name) => {
+  const old = read(name);
+
+  it('keeps everything, plainly and from the cloud alike', () => {
+    for (const strict of [false, true]) {
+      const state = load(old, strict);
+      keepsAll(old, state);
+      expect(serialize(state, 1).land).toEqual(old.land);
+      expect([state.coins, state.food, state.level, state.time, state.waterVersion]).toEqual([old.coins, old.food, old.level, old.time, 2]);
+    }
+  });
+
+  it('keeps everything with only some of the eastern land bought, and with a building on land that is not', () => {
+    for (const keep of [0, 0b1, 0b1000, 0b10100, 0b11110111]) {
+      const some = copy(old);
+      const row = (dy: number): number => dy + PLOTS_Y / 2 - 1;
+      const east = PLOTS_X / 2;
+      some.land = some.land!.filter(([dx, dy]) => dx !== east || keep & (1 << row(dy)));
+      const state = load(some);
+      keepsAll(some, state);
+      for (const [dx, dy] of some.land) if (dx === east) expect(state.headlands & (1 << row(dy))).toBeTruthy();
+    }
+  });
+
+  it('is decided once: buying and building later changes nothing', () => {
+    const state = load(old);
+    state.owned.fill(1);
+    const again = load(serialize(state, 1), true);
+    expect(again.headlands).toBe(state.headlands);
+    expect([...again.water]).toEqual([...state.water]);
+    expect([...again.coast]).toEqual([...state.coast]);
+  });
+});
+
+describe('the sea', () => {
+  it('comes to a village that owns nothing in the east, beyond its river', () => {
+    const state = load(read('1h'));
+    expect(state.headlands).toBe(0);
+    let sea = 0;
+    for (let y = 0; y < MAP_H; y++) sea += Math.max(0, MAP_W - state.coast[y]!);
+    expect(sea).toBeGreaterThan(80);
+    // The pond, the brook and the river have the numbers they had, for the fish already caught.
+    const before = waterBodies(createWater(state.seed, 2));
+    waterBodies(state.water, state.waterRev, state.coast).slice(0, before.length)
+      .forEach((b, i) => expect([...b.tiles]).toEqual([...before[i]!.tiles]));
+  });
+
+  it('gives a new village one river and one sea, with fish of their own', () => {
+    for (const seed of SEEDS) {
+      const state = newGame(seed);
+      expect(state.waterVersion).toBe(WATER_VERSION);
+      const bodies = waterBodies(state.water, state.waterRev, state.coast);
+      expect(bodies.filter((b) => b.sea)).toHaveLength(1);
+      expect(bodies.filter((b) => b.river)).toHaveLength(1);
+      const fish: Fish[] = [];
+      const kinds = new Set<string>();
+      for (state.time = 0; state.time < 14400; state.time += 40) {
+        const n = activeFish(state, fish);
+        for (let i = 0; i < n; i++) if (fish[i]!.sea) kinds.add(fish[i]!.kind);
+      }
+      for (const kind of ['mackerel', 'cod', 'flounder']) expect(kinds, `seed ${seed}`).toContain(kind);
+      for (const kind of ['trout', 'pike', 'eel', 'perch', 'carp']) expect(kinds).not.toContain(kind);
+    }
+  });
+
+  it('leaves ground for everything that needs the water, on every plot of the shore', () => {
+    for (const seed of SEEDS) {
+      const state = newGame(seed);
+      state.owned.fill(0);
+      const middle = (row: number): number => row * PLOT_SIZE + PLOT_SIZE / 2;
+      for (let row = 1; row < PLOTS_Y - 1; row++) {
+        state.owned.fill(0);
+        state.owned[plotIndex(PLOTS_X - 1, row)] = 1;
+        for (const kind of ['fishing_dock', 'water_mill', 'boathouse'] as const) {
+          expect(groundFor(state, kind, 90, middle(row)), `seed ${seed} row ${row} ${kind}`).not.toBeNull();
+        }
+      }
+      // A jetty runs north to south, so it needs the shore to turn: the bay does, on both sides.
+      state.owned.fill(0);
+      state.owned[plotIndex(PLOTS_X - 1, 4)] = state.owned[plotIndex(PLOTS_X - 1, 3)] = 1;
+      let jetties = 0;
+      for (let y = 36; y < 60; y++) for (let x = 84; x < MAP_W; x++) if (placementError(state, 'jetty', x, y, true) === null) jetties++;
+      expect(jetties, `seed ${seed}`).toBeGreaterThan(5);
+      const dock = { x: state.coast[24]! - 2, y: 24 };
+      expect(bySea(state, dock.x, dock.y, 2, 2)).toBe(true);
+    }
+  });
+
+  it('is kept by a save and a backup code, which still refuse a building in it', async () => {
+    const state = newGame(777);
+    state.waterside.book = { minnow: 3, cod: 2, lanternjaw: 1 };
+    state.waterside.taken.set(17, 99);
+    const save = copy(serialize(state, 1));
+    const again = load(save, true);
+    expect([...again.water]).toEqual([...state.water]);
+    expect(again.waterside.book).toEqual(state.waterside.book);
+    expect([...again.waterside.taken]).toEqual([[17, 99]]);
+    expect((await decodeBackup(encodeBackupSync(state, 1))).ok).toBe(true);
+    save.b.push([state.nextId, 'well', MAP_W - 1, 30, 0, 50, 0, 0]);
+    expect(deserialize(save, true)).toBeNull();
+    expect(emptyState(1).headlands).toBe(NO_SEA);
+  });
+});
+
+/** What an older game takes from a save and writes again: the fields and fish it knows. */
+function throughOlderGame(save: SaveData): SaveData {
+  const { sh: _dropped, ...rest } = copy(save);
+  // It refuses these: a water version it does not know, fish it does not know, a tree growing back in the old river.
+  expect(rest.wv).toBeLessThanOrEqual(2);
+  const known = FISH_ORDER.slice(0, 10) as string[];
+  for (const kind of Object.keys(rest.w!.b)) expect(known).toContain(kind);
+  for (const entry of rest.w!.t) for (const n of entry) expect(Number.isSafeInteger(n) && n >= 0).toBe(true);
+  const water = createWater(rest.seed, rest.wv);
+  for (const [, , tile] of rest.trees!) expect(water[tile]).toBe(0);
+  for (const [id, , x, y] of rest.b) if (id < rest.wb!) expect(water[tileIndex(x, y)], `wild at ${x},${y}`).toBe(0);
+  return rest;
+}
+
+describe('an older game that meets a village with a sea', () => {
+  it('can read it, and the village comes back with its sea and its sea fish', () => {
+    for (const seed of SEEDS) {
+      const state = newGame(seed);
+      state.waterside.book = { trout: 1, mackerel: 4 };
+      const back = load(throughOlderGame(serialize(state, 1)), true);
+      expect([...back.water]).toEqual([...state.water]);
+      expect([...back.coast]).toEqual([...state.coast]);
+      expect(back.waterVersion).toBe(WATER_VERSION);
+      expect(back.waterside.book).toEqual(state.waterside.book);
+      expect(back.buildings.length).toBe(state.buildings.length);
+    }
+    for (const name of NAMES) {
+      const state = load(read(name));
+      const back = load(throughOlderGame(serialize(state, 1)), true);
+      expect([...back.coast]).toEqual([...state.coast]);
+    }
+  });
+
+  it('may build where the sea or the new river is: that ground stays land', () => {
+    const state = newGame(101);
+    state.owned.fill(1);
+    const save = throughOlderGame(serialize(state, 1));
+    let river = -1;
+    for (let i = 80 * MAP_W; river < 0; i++) if (state.water[i] && !inSea(state, i % MAP_W, 80) && i % MAP_W > 84 && !riverTile(i % MAP_W, 80, 101)) river = i % MAP_W;
+    save.b.push([state.nextId, 'well', MAP_W - 1, 30, 0, 50, 0, 0], [state.nextId + 1, 'well', river, 80, 0, 50, 0, 0]);
+    save.nextId += 2;
+    for (const strict of [false, true]) {
+      const back = load(save, strict);
+      expect(back.headlands).toBe(1 << 2);
+      expect(back.water[tileIndex(MAP_W - 1, 30)]).toBe(0);
+      expect(back.water[tileIndex(river, 80)]).toBe(0);
+      expect(load(serialize(back, 1)).headlands).toBe(1 << 2);
+    }
+  });
+});
