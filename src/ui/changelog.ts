@@ -18,6 +18,7 @@ export const CHANGELOG: ChangeEntry[] = [
     date: '23 December',
     items: [
       'Ripe wheat is lemon yellow over a green foot now, so you no longer take a field for a straw roof.',
+      'A big fish stands over the fishing dock, and docks, boathouses and mills have windows on every side. The cow pen, the stonecutter’s yard and the forager’s hut are easier to know.',
     ],
   },
   {
