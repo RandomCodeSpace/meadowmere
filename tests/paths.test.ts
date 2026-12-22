@@ -1,6 +1,6 @@
 // How path tiles meet their neighbours, and the light lamps throw on the ground.
 import { describe, expect, it } from 'vitest';
-import { DIAGONAL, LANE, PATH, SIDE, pathAt, pathCode } from '../src/render/paths';
+import { DIAGONAL, LANE, PATH, PATH_PAINT_GLSL, SIDE, pathAlone, pathAt, pathCode } from '../src/render/paths';
 import { poolsInto } from '../src/render/lamplight';
 import { ERAS, MAP_H, MAP_W, PATH_COLORS, PATH_STYLES } from '../src/sim/defs';
 import { emptyState, insertBuilding } from '../src/sim/state';
@@ -53,6 +53,14 @@ describe('paths', () => {
         }
       }
     }
+  });
+
+  it('is stepping stones in every age where no path is beside it, a corner of another or not', () => {
+    const state = emptyState(5);
+    state.water.fill(0);
+    for (const [x, y] of [[30, 30], [31, 31], [40, 40], [41, 40]] as const) insertBuilding(state, 'road', x, y);
+    expect([pathAlone(state, 30, 30), pathAlone(state, 31, 31), pathAlone(state, 40, 40), pathAlone(state, 41, 40)]).toEqual([true, true, false, false]);
+    expect(PATH_PAINT_GLSL).toContain('if ((code & 15) == 0) return pathStones(');
   });
 
   it('runs on over a bridge, and stops at the edge of the map', () => {

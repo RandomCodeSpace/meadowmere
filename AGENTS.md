@@ -16,6 +16,12 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   for simulated hours and report pacing, e.g. `pnpm balance -- --hours 2 --seeds 101`. Use it to
   put numbers behind any change to `src/sim/defs.ts` or to the rules. `--jobs`, `--quick`
   (two villages) and `--compare <before.json> <after.json>` make that quick.
+- `pnpm looks <before> [<after>]` (`tools/looks/compare.mjs`) proves that a change which should not be seen is not seen: it
+  builds two commits (or `.`, the files as they are, the default for the second), takes the same eight still pictures of a
+  grown village from both (day, evening, night, rain, snow, fog, near and from high up) and compares them point by point, in
+  about 20 seconds. The same build twice gives exactly 0. It writes a page of the differences and ends with code 1 when there are
+  any. Run it for every change to `src/render/` that is only meant to be quicker or tidier. It sees neither the interface nor
+  what goes wrong only while something moves.
 - GitHub Actions (`.github/workflows/ci.yml`) runs the unit tests and the build on every push. The
   browser tests run on every pull request that is ready and on every merge queue entry, but not on
   drafts (their check is called `quick`), nor on `main` when the queue has tested that very commit.
@@ -238,7 +244,7 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   straight to the ground tile, which lies behind a roof; tools still work on the ground.
   `paths.ts` paints the paths in the ground's own shader, in one of the seven `PATH_STYLES` (`EraDef.path`): each
   path tile carries a code of its neighbours (`pathCode`), from which the shader draws kerbs, round corners, ruts,
-  rails and lines, over the grass. `lamplight.ts` is the light lamps throw on the ground (a small texture, laid out
+  rails and lines, over the grass; a tile with no path beside it is a few stepping stones (`pathStones`). `lamplight.ts` is the light lamps throw on the ground (a small texture, laid out
   with the glows of `GLOWS`, which are listed by model).
   `traffic.ts` is what drives on the paths, only a picture: `Traffic` (no three.js) reads the path codes into networks
   of at least six tiles and drives between markets, stores and workplaces, keeping right and stopping for villagers;
@@ -300,6 +306,8 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   materials for roofs, and a colour of its own for a prop that must not change (`HAY`).
   Every public building hangs out one lamp in the colour of its use (`LAMPS`, `lamp_at_door`; `LAMP_AT` moves one that
   hangs badly). `OWN_LIGHTS` in `pack.ts` lists the lit colours that keep their hue after dark; `LIT_COLORS` all glow warm.
+- Two faces of different colours must not lie in one plane where the camera sees them: they flicker. `PLANTED` in `build_buildings.py` holds the
+  greens for what is planted for show, and a lamp of `lamp` there also needs a line in `GLOWS` (`renderer.ts`) to light the ground.
 - `art/build_festivals.py` — the decorations of the season festivals, twelve in all. They stand in every age, so they use no age's materials.
 - `art/build_people.py` — the villagers: two bodies and three hats for each age, and the heads every age shares. In a body
   plain white is the cloth that takes the villager's colour (`CLOTH_COLORS`); `markDyed` in `models.ts` keeps the rest.
