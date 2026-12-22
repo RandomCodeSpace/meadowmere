@@ -6,13 +6,13 @@
 import type { Cloud, Earlier } from '../cloud/sync';
 import { icon } from '../icons';
 import {
-  BUILDINGS, TECHS, ERAS, NEED_INFO, isKind,
+  BUILDINGS, TECHS, ERAS, FESTIVALS, NEED_INFO, isKind, type FestivalKind,
   type BuildingKind, type CropKind, type NeedKind, type Season, type Stored, type TechKind,
 } from '../sim/defs';
 import type { BackupResult, SaveData } from '../sim/save';
 import { bestSchool } from '../sim/research';
 import { seasonArrival } from '../sim/seasons';
-import { improvementCost, townHall, upgradeError, type Building, type GameState } from '../sim/state';
+import { canPutUp, improvementCost, townHall, upgradeError, type Building, type GameState } from '../sim/state';
 import { seasonAt, skyTime } from '../sim/weather';
 import { BuildStrip, pictureOf } from './build';
 import type { ChangeEntry } from './changelog';
@@ -20,6 +20,7 @@ import { ConfirmView } from './confirm';
 import { DetailsView, type Subject } from './details';
 import { $, clockText, escapeHtml, number, setHtml, setText, toggle } from './dom';
 import { factsHtml } from './facts';
+import { FestivalView } from './festival';
 import { FishBookView } from './fishbook';
 import { GoalsView } from './goals';
 import { HallView, type HallTurn } from './hall';
@@ -181,6 +182,7 @@ export class Hud {
       fill: (id) => handlers.fill(id),
       wish: (id) => handlers.wish(id),
       swap: () => handlers.swap(),
+      festival: (kind) => this.putUp(kind),
       source: (what) => this.showSource(what),
     };
     this.toolbar.addEventListener('click', (e) => {
@@ -217,6 +219,10 @@ export class Hud {
       // While the player is new the goal says what to do, and a tap on it helps at once.
       if ((this.state?.level ?? 1) < 3) handlers.goal();
       else this.open(new GoalsView(baseUrl, (id) => {
+        if (id === 'festival') {
+          this.showStall('festival');
+          return;
+        }
         const wish = /^wish-(\d+)$/.exec(id);
         if (wish) {
           handlers.wish(Number(wish[1]));
@@ -629,6 +635,7 @@ export class Hud {
   private showStall(id: StallId, first = 0): void {
     const host = this.stallHost;
     this.open(id === 'orders' ? new OrdersView(host, first) : id === 'merchant' ? new MerchantView(host)
+      : id === 'festival' ? new FestivalView(host, this.baseUrl)
       : new FishBookView(host));
   }
 
@@ -642,6 +649,14 @@ export class Hud {
 
   /** The wishes and the caravan's order; the wish `first` in front. */
   showOrders(first = 0): void { this.showStall('orders', first); }
+
+  private putUp(kind: FestivalKind): void {
+    if (!this.state) return;
+    const there = this.state.buildings.find((b) => b.kind === kind);
+    if (there) this.handlers.show(there);
+    else if (canPutUp(this.state, kind)) this.handlers.setTool({ type: 'build', kind });
+    else this.toast(`${BUILDINGS[kind].name}: the ${FESTIVALS[kind].name}, in ${FESTIVALS[kind].season}`, 'info');
+  }
 
   showMerchant(): void { this.showStall('merchant'); }
 

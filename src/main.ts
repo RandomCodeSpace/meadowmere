@@ -9,7 +9,7 @@ import { loadLand } from './render/terrain';
 import { GameRenderer, MAX_SPAN } from './render/renderer';
 import { greetCitizen, setStressWalkers } from './sim/citizens';
 import {
-  BASE_KIND, BUILDINGS, CROPS, ERAS, FISH,
+  BASE_KIND, BUILDINGS, CROPS, ERAS, FESTIVALS, FISH,
   MAP_H, MAP_W, REGION_INFO, TECHS, TICK, isKind, type BuildingKind, type CropKind, type TechKind,
 } from './sim/defs';
 import { SEA_VERSION } from './sim/coast';
@@ -1560,6 +1560,7 @@ class Game {
     }, this.state.era);
     if (gains) this.float(c.x, c.y, 0.8, gains);
     if (siteKind) this.hud.toast(`🚧 ${BUILDINGS[siteKind].name} cancelled${gains ? ` (${gains})` : ''}`, 'info');
+    if (Object.hasOwn(FESTIVALS, b.kind)) this.hud.toast(`${def.name} waits in Build, under Pretty`, 'info');
     if (this.selected === b) this.select(null);
   }
 
@@ -1720,6 +1721,8 @@ class Game {
           else {
             this.keepInSight(at.x, at.y);
             if (stroke.begun) this.guide.placed();
+            // There is only one of it.
+            if (BUILDINGS[stroke.kind].gift) this.setTool({ type: 'none' });
           }
         }
       } else if (!stroke.begun) {
@@ -2077,6 +2080,18 @@ class Game {
           }
           this.hud.toast(`😊 Thank you!  +${request.coins} 🪙 +${request.xp} ⭐${gift ? `  ${BUILDINGS[gift].emoji} A present: ${BUILDINGS[gift].name}` : ''}`, 'good');
           this.audio.play('quest');
+          break;
+        }
+        case 'festival': {
+          const { kind, basket } = event;
+          const hall = townHall(this.state);
+          if (hall) {
+            const c = centreOf(hall);
+            this.renderer.eraBurst(c.x, c.y);
+          }
+          const gift = basket ? `+${basket.count} ${resourceInfo(basket.what, this.state.era).emoji}` : `${BUILDINGS[kind].name} is yours`;
+          this.hud.toast(`${BUILDINGS[kind].emoji} ${FESTIVALS[kind].name}!  ${gift}`, 'good');
+          this.audio.play('era');
           break;
         }
         case 'lanterns':

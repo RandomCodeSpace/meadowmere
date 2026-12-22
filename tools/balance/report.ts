@@ -291,6 +291,7 @@ export function formatTextReport(
       pad('strategy', 14), pad('wishes', 6, true), pad('missed', 6, true), pad('wish$', 7, true),
       pad('sold$', 7, true), pad('merch$', 7, true), pad('bought$', 7, true), pad('trades', 6, true),
       pad('harv', 5, true), pad('coll', 5, true), pad('caravn', 6, true), pad('carav$', 7, true),
+      pad('festiv', 6, true), pad('after', 6, true),
     ].join(' '),
   );
   for (const agg of report.strategies) {
@@ -309,6 +310,8 @@ export function formatTextReport(
         pad(m((r) => r.totalCollected), 5, true),
         pad(m((r) => r.trade.caravansFilled ?? 0), 6, true),
         pad(m((r) => r.trade.caravanCoins ?? 0), 7, true),
+        pad(m((r) => r.trade.festivals.length), 6, true),
+        pad(`${m((r) => median(r.trade.festivals))}m`, 6, true),
       ].join(' '),
     );
   }

@@ -14,6 +14,12 @@ const NO_TRADES = new Map();
 const about = (state: GameState, id: number) => labelOf(state, { type: 'building', id }, NO_TRADES);
 
 describe('labels over small things', () => {
+  it('put away what a festival gave, and do not call it cleared', () => {
+    const state = newGame(7);
+    const owl = insertBuilding(state, 'festival_leaf_owl', TOWNHALL_X + 6, TOWNHALL_Y + 6);
+    expect(about(state, owl.id)).toMatchObject({ kind: 'decor', title: 'Leaf Owl', action: { act: 'clear', text: 'Put away', gains: [] } });
+  });
+
   it('say what clearing something wild brings, and nothing for a building', () => {
     const state = newGame(7);
     for (const [kind, count] of [['tree_oak', TREE_WOOD], ['rock', ROCK_STONE]] as const) {

@@ -1,6 +1,6 @@
 import {
-  ALLOWANCE_BELOW, ALLOWANCE_RATE, BUILDINGS, EAT_SECONDS, ERAS,
-  CANAL_DIG_SECONDS, CANAL_MAX_WORKERS, MAP_H, MAP_W, MATERIALS, MAX_LEVEL, MOVE_IN_HAPPINESS, LEVEL_OF, PLOT_COUNT, REQUESTS, REQUEST_NEAR, STORES, TAX_RATE, TECHS, TICK, isKind,
+  ALLOWANCE_BELOW, ALLOWANCE_RATE, BUILDINGS, DAY_SECONDS, EAT_SECONDS, ERAS,
+  CANAL_DIG_SECONDS, CANAL_MAX_WORKERS, MAP_H, MAP_W, MATERIALS, MAX_LEVEL, MOVE_IN_HAPPINESS, LEVEL_OF, PLOT_COUNT, REQUESTS, REQUEST_NEAR, SEASON_DAYS, STORES, TAX_RATE, TECHS, TICK, isKind,
   type BuildingDef, type BuildingKind, type CropDef, type CropKind, type Material, type Region, type TechKind,
 } from '../../src/sim/defs';
 import { giveRequest, requestHave } from '../../src/sim/requests';
@@ -12,7 +12,7 @@ import { newResearchLog, startNextResearch, techSavings, trackResearch, type Res
 import { QUESTS, currentQuest, goalIndex, isEraGoal } from '../../src/sim/quests';
 import { activeFish, catchFish, collectBatch, fishingSpot, type Fish } from '../../src/sim/water';
 import { cropSeason } from '../../src/sim/seasons';
-import { seasonAt } from '../../src/sim/weather';
+import { seasonAt, yearPosition } from '../../src/sim/weather';
 import { doorstep, recompute, stepEconomy } from '../../src/sim/sim';
 import { LAST_ERA, eraNeeds, leftBehind, populationCap, regionEra, type GroupState } from '../../src/sim/eras';
 import {
@@ -132,6 +132,8 @@ export interface TradeTotals {
   merchantTrades: number;
   caravansFilled: number;
   caravanCoins: number;
+  /** Minutes into its season at which each festival began. */
+  festivals: number[];
 }
 
 interface BeautyCache {
@@ -1929,7 +1931,10 @@ function drainMarks(
     const index = QUESTS.findIndex((q) => q.id === id);
     questTimes.push({ index, id, text: QUESTS[index]!.text, wallTime, activeTime, open: wallTime - (cameUp.get(index) ?? wallTime) });
   }
-  for (const event of state.events) if (event.type === 'request') trade.wishCoins += event.request.coins;
+  for (const event of state.events) {
+    if (event.type === 'request') trade.wishCoins += event.request.coins;
+    else if (event.type === 'festival') trade.festivals.push((yearPosition(state) % 1) * SEASON_DAYS * DAY_SECONDS / 60);
+  }
   state.events.length = 0;
 }
 
@@ -1972,6 +1977,7 @@ export function runStrategy(
       merchantTrades: 0,
       caravansFilled: 0,
       caravanCoins: 0,
+      festivals: [],
     },
     landTimes: [],
     beautyCache: { key: '', spots: new Map() },
