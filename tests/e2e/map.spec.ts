@@ -242,7 +242,7 @@ test('a sideways swipe moves the Build row, and Build opens again where it was l
   await build.tap();
   await page.locator('#tabs [data-group="pretty"]').tap();
   /** How far the row is scrolled. */
-  const scrolled = (): Promise<number> => page.locator('#cards').evaluate((el) => -new DOMMatrix(getComputedStyle(el).transform).e);
+  const scrolled = (): Promise<number> => page.locator('#cards').evaluate((el) => Math.abs(new DOMMatrix(getComputedStyle(el).transform).e));
   expect(await scrolled()).toBe(0);
   const picked = await page.locator('#cards .card.active').getAttribute('data-kind');
   const box = (await page.locator('#palette .view').boundingBox())!;

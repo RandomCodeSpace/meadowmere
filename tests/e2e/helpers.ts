@@ -271,6 +271,12 @@ export async function showAt(
   }, { at, span, where });
 }
 
+/** Where a found spot is on the page now: the guide may have glided the map since it was found. */
+export async function centreNow(page: Page, spot: Placed, piece: Piece): Promise<{ x: number; y: number }> {
+  await page.waitForFunction(() => !(window as GameWindow).meadowmere!.glide);
+  return page.evaluate(({ x, y }) => (window as GameWindow).meadowmere!.pagePoint(x, y), { x: spot.x + piece.w / 2, y: spot.y + piece.h / 2 });
+}
+
 /** Free ground for `count` pieces of `w`×`h` in a row along x. */
 export async function findSpot(page: Page, w: number, h: number, count = 1): Promise<{ x: number; y: number; centres: Placed['centre'][] }> {
   const row = await findRow(page, Array.from({ length: count }, () => ({ w, h })));

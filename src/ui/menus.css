@@ -536,6 +536,8 @@
   gap: calc(4 * var(--u));
   width: auto;
   max-width: calc(360 * var(--u));
+  /* They never take a touch: the finger means the village behind them. */
+  pointer-events: none !important;
 }
 
 .toast {

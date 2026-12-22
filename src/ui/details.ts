@@ -168,7 +168,8 @@ export class DetailsStrip {
         who: icon(REGION_ICONS[region]!), name,
         facts: factsHtml([
           { icon: 'map', text: `${plotsOwned(state)}/${PLOT_COUNT}`, label: `${plotsOwned(state)} of ${PLOT_COUNT} plots are yours` },
-          { icon: 'star', text: String(level), label: `Opens at level ${level}` },
+          // The button shows what is in the way: then the price stands here.
+          locked ? { icon: 'coins', text: number(price), label: `Costs ${number(price)} coins` } : { icon: 'star', text: String(level), label: `Opens at level ${level}` },
         ]),
         middle: error === 'adjacent' ? note('map', reason, true) : info ? `<p class="about">${info.desc}</p>` : '',
         actions: error === 'owned' ? '' : button('go', 'buy', error ? `${reason}. ${number(price)} coins` : `Buy this land for ${number(price)} coins`,
