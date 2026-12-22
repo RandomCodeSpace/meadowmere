@@ -253,24 +253,32 @@ def duck_house(age):
         b.tiles(0, .17, .6, .42, .66, .34, 3, 4, SHINGLE)
         b.arch(0, -.1, .28, .25, .28, "#402C24", .03)
         rubber_duck(0, .1, .95, .85)
+        back_round(0, .44, .5, .1, "n", b.light)
+        back_round(-.3, .17, .5, .1, "w", b.light)
     elif age == 3:
         cyl(.31, .42, (0, .17, .49), "#C6C1AE", 12)
         for k in range(2):
             cone(.43*(1-k*.45), .43*(1-k*.45-.5)+.02, .22, (0, .17, .8+.18*k), SLATE[1+k], 12)
         b.arch(0, -.15, .28, .25, .3, "#402C24", .04)
         rubber_duck(0, .17, 1.04, .8)
+        back_round(0, .485, .52, .1, "n")
+        back_round(-.315, .17, .52, .1, "w")
     elif age == 4:
         b.wall("brick", (.6, .5, .42), (0, .2, .49), "brick")
         stepped_gable(0, -.06, .7, .64, .3, 3, "#B34B36", depth=.08)
         box((.62, .46, .06), (0, .22, .74), CLAY[1])
         b.arch(0, -.1, .28, .25, .3, "#402C24", .06)
         rubber_duck(0, .2, .84, .9)
+        back_round(0, .45, .52, .1, "n")
+        back_round(-.3, .2, .52, .1, "w")
     elif age == 5:
         cyl(.33, .4, (0, .16, .48), WHITE, 14)
         spun([(.38*math.cos(q), .68+.28*math.sin(q)) for q in [j*math.pi/10 for j in range(5)]]+[(.04, .97)], 0, .16, COPPER[2], 14, False)
         cyl(.35, .04, (0, .16, .69), GOLD, 14)
         b.arch(0, -.17, .28, .24, .3, "#402C24", .04)
         rubber_duck(0, .16, .95, .8)
+        back_round(0, .495, .5, .09, "n", GOLD)
+        back_round(-.335, .16, .5, .09, "w", GOLD)
     elif age == 6:
         soft_box((.74, .6, .4), (0, .18, .48), CEDAR[0], .02)
         pane(.2, -.125, .48, .24, .26, lines=1)
@@ -279,6 +287,8 @@ def duck_house(age):
         for i in range(5):
             ball(.085, (-.32+.16*i, -.04, .76), ("leaf", "leaf_light")[i % 2])
         rubber_duck(.06, .28, .73, .95)
+        back_round(0, .48, .49, .1, "n", WHITE)
+        back_round(-.37, .18, .49, .1, "w", WHITE)
     else:
         spun(((.44, .06), (.47, .11), (.4, .17)), 0, .04, SHELL, 20)
         halo(0, .04, .12, .47, .035, GLOW)
@@ -294,6 +304,20 @@ def leaping_fish(x, y, z, s=1., col="#4AA5DA"):
     ball(.15*s, (x-.02*s, y-.02*s, z-.05*s), "#D8F1F7", scale=(1.35, .55, .6))
     ball(.034*s, (x-.17*s, y-.085*s, z+.05*s), WHITE)
     ball(.02*s, (x-.18*s, y-.112*s, z+.05*s), "#43301F")
+
+
+def sign_fish(x, y, z, s=1., col="#F08A34", fin="#D9622B", belly="#FFF1D6"):
+    """The dock's sign: a flat, curved fish with a tall tail. It lies along the wall, so it looks as broad from each of the four sides."""
+    side = ((-.5, -.03, .015, .01), (-.38, .04, .13, .07), (-.16, .1, .19, .1), (.1, .08, .155, .08), (.3, 0, .06, .035))
+    ring = lambda k: [(x+s*u, y+s*v, z+s*h) for u, m, r, w in side for v, h in (((0, m+r), (-w, m-.01), (0, m-r), (w, m-.01))[i] for i in k)]
+    for k, paint in (((3, 0, 1), col), ((1, 2, 3), belly)):
+        c.mesh(ring(k), [(3*i+j, 3*i+j+1, 3*i+j+4, 3*i+j+3) for i in range(4) for j in range(2)], paint)
+    at = lambda u, v, h: (x+s*u, y+s*v, z+s*h)
+    for pts in (((.27, 0), (.56, .22), (.46, -.03), (.5, -.3)), ((-.2, .26), (.02, .4), (.12, .2))):
+        n = len(pts)
+        c.mesh([at(u, v, h) for v in (-.02, .02) for u, h in pts], [(*range(n),), (*reversed(range(n, 2*n)),)]+[(i, i+n, (i+1) % n+n, (i+1) % n) for i in range(n)], fin)
+    for v in (-1, 1):
+        ball(.04*s, at(-.36, .07*v, .07), "#43301F")
 
 
 def fish_pond(age):
@@ -371,21 +395,31 @@ def fishing_dock(age):
             cyl(.045, 1.0, (x, .5, .7), b.wood, 7)
         beam((-.76, .5, 1.17), (.34, .5, 1.17), .05, b.light)
         for i in range(4):
-            leaping_fish(-.56+.24*i, .48, .94-.02*(i % 2), .3)
+            leaping_fish(-.58+.25*i, .5, .92-.03*(i % 2), .46)
+        cyl(.035, .16, (-.21, .5, 1.25), b.wood, 5)
+        sign_fish(-.21, .5, 1.4, .85)
         b.barrel(.66, .62, .15, .21)
         cone(.13, .16, .17, (.66, .3, .3), "#C98F4C", 9)
     elif age == 3:
+        # The fish is the sign: it leaps over the roof, to be seen from every side.
         b.wall("stone", (.86, .7, .66), (.46, .56, .54), "stone")
         for k in range(2):
             cone(.72*(1-k*.45), .72*(1-k*.45-.5)+.02, .26, (.46, .56, .98+.22*k), SLATE[1+k], 4, (0, 0, 45))
+        cyl(.045, .4, (.46, .56, 1.4), b.wood, 5)
+        sign_fish(.46, .56, 1.62, .95)
         b.arch(.46, .2, .21, .34, .46, "#35607F", .04)
-        leaping_fish(.46, .16, .86, .62)
+        back_window(.46, .91, .56, .26, .26, "n")
+        back_stones(.46, .91, .54, .84, .62, "n", ("#C6C1AE", "#D7CDB5"), every=4)
+        back_window(.03, .56, .56, .24, .26, "w")
+        back_stones(.03, .56, .54, .68, .62, "w", ("#C6C1AE", "#D7CDB5"), every=4)
         for x in (-.75, -.2):
             cyl(.04, .7, (x, .6, .56), b.wood, 6)
+        # A net hangs between two posts, in folds.
+        net = [(-.76+.115*i, .6+.05*(-1)**i, z) for z in (.9, .34) for i in range(6)]
+        for turned in (False, True):
+            c.mesh(net, [(i, i+1, i+7, i+6)[::-1 if turned else 1] for i in range(5)], "#E8DDB8")
         for i in range(5):
-            beam((-.75, .6, .85-.12*i), (-.2, .6, .85-.12*i), .02, "#E0D3A8")
-        for i in range(4):
-            beam((-.68+.135*i, .6, .88), (-.68+.135*i, .6, .32), .02, "#E0D3A8")
+            ball(.05, (-.7+.12*i, .6, .93), "#E2504A")
     elif age == 4:
         # An iron crane lifts the catch; a smokehouse behind.
         b.wall("brick", (.7, .6, .7), (.54, .62, .56), "brick")
@@ -398,8 +432,11 @@ def fishing_dock(age):
             beam((-.62, .66, 1.08), (-.3, -.42, 1.5), .07, "#D9713A")
             beam((-.56, .52, .8), (-.42, .0, 1.32), .04, IRON)
             cyl(.012, .5, (-.3, -.42, 1.24), IRON, 5)
-            leaping_fish(-.32, -.42, .9, .55)
+            sign_fish(-.32, -.42, .92, .72)
         crate(-.2, .68, .21, .26)
+        back_window(.54, .92, .6, .26, .28, "n", lit="#FFDE86")
+        back_stones(.54, .92, .56, .68, .66, "n", ("#DA6545", "#CC5136"), (.2, .11), 4)
+        back_window(.19, .62, .6, .24, .28, "w", lit="#FFDE86")
     elif age == 5:
         box((1.1, .62, .6), (.3, .6, .5), WHITE)
         b.prism([(.3+.6*math.cos(q), .8+.36*math.sin(q)) for q in [i*math.pi/8 for i in range(9)]], .6, .68, COPPER[2])
@@ -410,7 +447,12 @@ def fishing_dock(age):
         box((1.0, .16, .22), (.3, .24, .34), "#C5D3D8")
         for i in range(3):
             leaping_fish(-.02+.3*i, .22, .5, .26)
-        leaping_fish(.3, .22, 1.2, .72, "#E8A83A")
+        cyl(.05, .3, (.3, .6, 1.27), GOLD, 6)
+        sign_fish(.3, .6, 1.44, .9)
+        for x in (.02, .58):
+            back_window(x, .91, .52, .26, .3, "n", "#E9D6AE", "#FFDE86")
+        for face, x in (("w", -.25), ("e", .85)):
+            back_window(x, .6, .52, .26, .3, face, "#E9D6AE", "#FFDE86")
         crate(-.62, .6, .21, .28)
     elif age == 6:
         soft_box((1.0, .62, .56), (.36, .62, .5), WHITE, .03)
@@ -420,13 +462,17 @@ def fishing_dock(age):
         cyl(.2, .56, (-.56, .6, .48), GLASS_L, 14)
         cyl(.23, .05, (-.56, .6, .78), WHITE, 14)
         leaping_fish(-.56, .42, .5, .34, "#F08A34")
-        leaping_fish(.36, .2, 1.12, .58)
-        cyl(.02, .3, (.36, .24, .94), IRON, 5)
+        # The sign stands on the tank, over the roof.
+        cyl(.035, .44, (-.56, .6, 1.0), IRON, 5)
+        sign_fish(-.56, .6, 1.26, .85)
+        back_window(.36, .93, .5, .7, .34, "n", WHITE, GLASS, 2)
+        for face, x in (("w", -.14), ("e", .86)):
+            back_window(x, .62, .5, .34, .34, face, WHITE, GLASS, 0)
     else:
         spun(((.3, .2), (.36, .3), (.32, .62), (.14, .76)), .46, .56, SHELL, 18)
         spun(((.37, .38), (.36, .52)), .46, .56, GLASS, 18)
         halo(.46, .56, .46, .42, .03, GLOW)
-        leaping_fish(.46, .56, 1.02, .62)
+        sign_fish(.46, .56, 1.0, .85)
         beam((-.6, .6, .2), (-.6, .5, .9), .07, SHELL)
         beam((-.6, .5, .9), (-.3, -.4, 1.12), .06, SHELL)
         for i in range(3):
@@ -469,7 +515,11 @@ def boathouse(age):
         for x in (-.84, .84):
             b.wall("stone", (.24, 1.0, .82), (x, .42, .62), "stone")
         box((1.5, .2, .82), (0, .84, .62), "#C6C1AE")
-        b.tiles(0, .42, 1.02, 1.02, 1.12, .62, 5, 5, SLATE)
+        b.tiles(0, .42, 1.02, 1.02, 1.12, .62, 4, 4, SLATE)
+        oars(0, .94, .66, .95, "n")
+        for x in (-.52, .52):
+            back_stones(x, .94, .62, .42, .8, "n", ("#A69F92", "#D7CDB5"), (.24, .17), 2)
+        back_stones(-.96, .42, .62, .96, .8, "w", ("#C6C1AE", "#D7CDB5"), (.28, .17), 2)
         c.gable_roof(1.8, .16, .56, (0, .0, 1.03), "#A69F92", "y")
         b.arch(0, -.1, 1.02, .3, .3, b.pale, .06)
         box((.36, .05, .07), (0, -.12, 1.1), GOLD)
@@ -491,6 +541,12 @@ def boathouse(age):
         for x in (-.84, .84):
             box((.22, 1.0, .86), (x, .44, .64), WHITE)
         box((1.6, .16, .86), (0, .88, .64), WHITE)
+        oars(0, .96, .62, .9, "n", GOLD)
+        for x in (-.6, .6):
+            back_window(x, .96, .66, .24, .38, "n", "#E9D6AE", "#FFDE86")
+        for y in (.2, .68):
+            for face, x in (("w", -.95), ("e", .95)):
+                back_window(x, y, .66, .24, .38, face, "#E9D6AE", "#FFDE86")
         box((1.96, 1.1, .08), (0, .44, 1.1), "#E9D6AE")
         lo = [(-.98, -.12, 1.14), (.98, -.12, 1.14), (.98, 1.0, 1.14), (-.98, 1.0, 1.14)]
         hi = [(-.6, .14, 1.52), (.6, .14, 1.52), (.6, .74, 1.52), (-.6, .74, 1.52)]
@@ -505,6 +561,11 @@ def boathouse(age):
             for y in (-.06, .9):
                 cyl(.035, .8, (x, y, .6), WHITE, 7)
         soft_box((1.7, .5, .6), (0, .68, .5), CEDAR[0], .02)
+        for x in (-.56, .56):
+            back_window(x, .93, .52, .4, .32, "n", WHITE, GLASS, 0)
+        oars(0, .93, .5, .72, "n", WHITE, CORAL)
+        for face, x in (("w", -.85), ("e", .85)):
+            back_window(x, .68, .52, .26, .32, face, WHITE, GLASS, 0)
         pane(0, .425, .5, 1.3, .44, lines=4)
         # A sail for a roof.
         v = [(-1.0, -.2, .98), (1.0, -.2, 1.3), (1.0, 1.0, .96), (-1.0, 1.0, 1.24), (0, .4, 1.02)]

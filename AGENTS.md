@@ -348,6 +348,8 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   `art/thumbs` (256 px PNG). These are the sources; the game never loads them directly.
 - `art/agekit.py` — the materials, pieces and rules of the seven ages; `art/build_ages_*.py` build every kind in every
   age from it. A new building needs its looks there and a line in `LOOK_FROM`.
+  What stands at the water turns to it (`waterTurns` in `renderer.ts`: dock, boathouse, mill, duck house), so players see all
+  four of its sides: give its back walls windows or stones too (`back_window`, `back_stones`), and its sign on every side.
   Colour says what a building is for: `generate` gives the shared roof (and brick) materials the colour of the kind's use
   (`USES`, `PAINT`), with the hues of `FAMILY_COLORS`, and homes keep the calm material of their age. So use the shared
   materials for roofs, and a colour of its own for a prop that must not change (`HAY`).
