@@ -2469,7 +2469,7 @@ def festival_string(lanterns):
     for s in (-1,1):
         for w,z,h,col in ((.038,.568,1.136,wood),(.066,.083,.166,dark),
                           (.054,1.098,.082,"roof_red_dark"),(.061,1.16,.047,gold)):
-            box((w,2*w,h),(s*(.5-w/2),0,z),col)
+            box((w,2*w,h),(s*(.5-w/2-(.004 if col==wood else 0)),0,z),col)
     def height(x):
         return .924+.608*x*x
 

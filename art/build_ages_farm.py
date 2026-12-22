@@ -648,7 +648,7 @@ def fence(age, r, gap=(-.32, .1), h=.32):
             for i in range(n):
                 box(size(.09, .03, h-.04), (*at((i+.5)/n), (h-.04)/2+.02), WHITE)
             for z in (.1, .22):
-                box(size(length, .03, .04), (*mid, z), "#E9D6AE")
+                box(size(length, .02, .04), (*mid, z), "#E9D6AE")
             for t in (0, 1):
                 box((.08, .08, h+.03), (*at(t), (h+.03)/2), WHITE)
                 ball(.045, (*at(t), h+.06), GOLD)
@@ -781,7 +781,7 @@ def coop(age):
         for z in (.06, .62):
             box((1.0, .78, .05), (-.38, .5, z), "#E9D6AE")
         pts = [(-.38+.52*math.cos(q), .64+.4*math.sin(q)) for q in [i*math.pi/8 for i in range(9)]]
-        b.prism(pts, .5, .8, COPPER[2])
+        b.prism(pts, .5, .77, COPPER[2])  # ends behind the ribs, not in their plane
         for y in (.12, .5, .88):
             b.prism([(-.38+.545*math.cos(q), .64+.425*math.sin(q)) for q in [i*math.pi/8 for i in range(9)]], y, .04, COPPER[3])
         b.arch(-.6, .125, .03, .25, .34, "#7A4A2A", .04)
@@ -898,7 +898,7 @@ def sheep_pen(age):
         for x in (-.72, .72):
             box((1.2, .9, .6), (x, .9, .32), WHITE)
             box((1.26, .96, .05), (x, .9, .62), "#E9D6AE")
-            b.prism([(x+.62*math.cos(q), .64+.46*math.sin(q)) for q in [i*math.pi/8 for i in range(9)]], .9, .96, COPPER[2])
+            b.prism([(x+.62*math.cos(q), .64+.46*math.sin(q)) for q in [i*math.pi/8 for i in range(9)]], .9, .93, COPPER[2])
             for y in (.44, .9, 1.36):
                 b.prism([(x+.645*math.cos(q), .64+.485*math.sin(q)) for q in [i*math.pi/8 for i in range(9)]], y, .045, COPPER[3])
             b.arch(x, .435, .03, .5, .5, "#E9D6AE", .04)
