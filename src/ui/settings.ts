@@ -53,7 +53,7 @@ export interface SettingsHost {
   reset(): void;
 }
 
-type Tab = 'play' | 'looks' | 'village' | 'cloud';
+export type SettingsTab = 'play' | 'looks' | 'village' | 'cloud';
 type Toggle = 'sound' | 'perf' | 'shadows' | 'followClock' | 'weatherFx' | 'roofColors';
 
 const SHARPNESS: readonly [Sharpness, string][] = [['full', 'Full'], ['balanced', 'Balanced'], ['saver', 'Saver']];
@@ -69,7 +69,14 @@ export function formatSavedAt(ms: number): string {
   return date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 }
 
-const tabs = (host: SettingsHost, open: Tab): string => tabsHtml([
+/** The same for a card, where the year does not fit. */
+function shortSavedAt(ms: number): string {
+  const date = new Date(ms);
+  if (!ms || Number.isNaN(date.getTime())) return 'Unknown date';
+  return date.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+}
+
+const tabs = (host: SettingsHost, open: SettingsTab): string => tabsHtml([
   { id: 'play', name: 'Play', icon: 'settings' }, { id: 'looks', name: 'Looks', icon: 'sunshine' }, { id: 'village', name: 'Village', icon: 'village' },
   ...(host.cloud ? [{ id: 'cloud', name: 'Cloud', icon: 'cloud' as const }] : []),
 ], open);
@@ -86,7 +93,7 @@ export class SettingsView implements PanelView {
   readonly id = 'settings';
   private safety = '';
 
-  constructor(private host: SettingsHost, private tab: Tab = 'play') {}
+  constructor(private host: SettingsHost, private tab: SettingsTab = 'play') {}
 
   update(panel: Panel, state: GameState): void {
     const { settings: s, cloud } = this.host;
@@ -101,7 +108,11 @@ export class SettingsView implements PanelView {
       const status = cloud!.status || (cloud!.busy ? 'Signing in…' : 'Play the same village on every device');
       setText(panel.dyn('status')!, status);
       const google = panel.find('[data-google]');
-      if (google && !google.hasChildNodes()) cloud!.showGoogle(google);
+      // Once: Google's script answers later than the next update.
+      if (google && !google.dataset.asked) {
+        google.dataset.asked = 'yes';
+        cloud!.showGoogle(google);
+      }
     }
     if (wrote && this.tab === 'village') this.checkStorage(panel);
     setText(panel.dyn('note')!, this.tab === 'village' ? this.safety : '');
@@ -163,7 +174,7 @@ export class SettingsView implements PanelView {
     const { settings } = host;
     switch (act) {
       case 'tab':
-        this.tab = button.dataset.tab as Tab;
+        this.tab = button.dataset.tab as SettingsTab;
         break;
       case 'toggle': {
         const key = button.dataset.key as Toggle;
@@ -207,11 +218,11 @@ export class SettingsView implements PanelView {
 /** The views behind Settings keep its groups over them: a tap on one goes back there. */
 abstract class Behind implements PanelView {
   abstract readonly id: string;
-  constructor(protected host: SettingsHost, protected tab: Tab = 'village') {}
+  constructor(protected host: SettingsHost, protected tab: SettingsTab = 'village') {}
   abstract update(panel: Panel, state: GameState): void;
 
   act(act: string, button: HTMLElement): void {
-    if (act === 'tab') this.host.open(new SettingsView(this.host, button.dataset.tab as Tab));
+    if (act === 'tab') this.host.open(new SettingsView(this.host, button.dataset.tab as SettingsTab));
   }
 
   protected get over(): string {
@@ -219,12 +230,24 @@ abstract class Behind implements PanelView {
   }
 }
 
+/** How many lines What's new shows at most: a row nobody slides to the end of tells nothing. */
+const NEWS_LINES = 12;
+
 /** What changed in the latest updates, a card for each piece of news. */
 export class NewsView implements PanelView {
   readonly id = 'whatsnew';
 
-  /** `host` when it was opened from Settings, which stands over it then. */
-  constructor(private entries: readonly ChangeEntry[], private host?: SettingsHost) {}
+  private readonly entries: ChangeEntry[] = [];
+
+  /** The newest NEWS_LINES of `entries`. `host` when it was opened from Settings, which stands over it then. */
+  constructor(entries: readonly ChangeEntry[], private host?: SettingsHost) {
+    let room = NEWS_LINES;
+    for (const e of entries) {
+      if (room <= 0) break;
+      this.entries.push({ ...e, items: e.items.slice(0, room) });
+      room -= e.items.length;
+    }
+  }
 
   update(panel: Panel): void {
     panel.write('news', 'pretty', "What's new", () => ({
@@ -237,7 +260,7 @@ export class NewsView implements PanelView {
   }
 
   act(act: string, button: HTMLElement): void {
-    if (act === 'tab' && this.host) this.host.open(new SettingsView(this.host, button.dataset.tab as Tab));
+    if (act === 'tab' && this.host) this.host.open(new SettingsView(this.host, button.dataset.tab as SettingsTab));
   }
 }
 
@@ -339,7 +362,7 @@ export class CloudView extends Behind {
     const { saves } = this;
     const option = (picture: IconName, title: string, when: number, facts: string, act: string, more = ''): string =>
       `<button class="wish" data-act="cloud" data-cloud="${act}"${more} aria-label="${escapeHtml(title)}, saved ${escapeHtml(formatSavedAt(when))}">${icon(picture)}`
-      + `<span><b class="text">${title}</b><span class="line">${facts}</span><small>${escapeHtml(formatSavedAt(when))}</small></span></button>`;
+      + `<span><b class="text">${title}</b><span class="line">${facts}</span><small>${escapeHtml(shortSavedAt(when))}</small></span></button>`;
     const facts = (s: SaveData): string => saveFacts(Number(s.level), Number(s.coins), s.b.reduce((n, b) => n + Number(b[4]), 0));
     panel.write('cloud', 'water', 'Cloud save', () => ('earlier' in saves ? {
       who: icon('time'), name: 'Earlier saves',

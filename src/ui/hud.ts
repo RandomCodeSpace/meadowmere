@@ -30,7 +30,7 @@ import { Panel, type PanelView } from './panel';
 import { orderSource, removalDetails } from './play';
 import type { HallGroupId } from './progress';
 import { RESOURCES, purse, type Resource } from './resources';
-import { CloudView, NewsView, SettingsView, type Settings, type SettingsHost } from './settings';
+import { CloudView, NewsView, SettingsView, type Settings, type SettingsHost, type SettingsTab } from './settings';
 import { SkyView } from './sky';
 import { stage } from './stage';
 import { stripBox } from './strip';
@@ -629,8 +629,8 @@ export class Hud {
     this.settingsHost.cloud = cloud;
   }
 
-  showSettings(): void {
-    this.open(new SettingsView(this.settingsHost));
+  showSettings(tab: SettingsTab = 'play'): void {
+    this.open(new SettingsView(this.settingsHost, tab));
   }
 
   /** The cloud has something new to say: an open Settings strip shows it. */

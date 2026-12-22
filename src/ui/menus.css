@@ -615,7 +615,7 @@
 }
 
 .strip .btn.danger { padding: 0 calc(14 * var(--u)); background: var(--coral); box-shadow: 0 calc(3 * var(--u)) 0 #8b2c14; color: var(--edge); }
-[data-google] { width: calc(300 * var(--u)); }
+[data-google] { flex: none; align-self: center; width: calc(300 * var(--u)); }
 
 /* ---- Messages: short, straight on the village, under the numbers ------------------------ */
 
