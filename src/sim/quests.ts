@@ -1,12 +1,12 @@
 // A short chain of goals that teaches the game and gives the player direction.
 
-import { BUILDINGS, ERAS, GOAL_WAIT_MINUTES, GROUPS, GROUP_INFO, LANDMARK_KINDS, LEVEL_OF, PLOT_COUNT, REGION_INFO, isKind, type BuildingKind, type Group, type Region, type TechKind } from './defs';
+import { BASE_KIND, BUILDINGS, ERAS, GOAL_WAIT_MINUTES, GROUPS, GROUP_INFO, LANDMARK_KINDS, LEVEL_OF, PLOT_COUNT, REGION_INFO, isKind, type BuildingKind, type Group, type Region, type TechKind } from './defs';
 import { atLeast, upkeepGroup, leftBehind } from './eras';
 import { handsFamily, handsOn } from './hands';
 import { FINISHED, landmarkStep, nextLandmark, nextStep, restored } from './landmarks';
 import { hands } from './research';
 import { flows } from './resources';
-import { addXp, filledCanalCount, improvementCost, onWildLand, plotRect, plotsBought, plotsOwned, regionAt, type GameState } from './state';
+import { addXp, buildingIndex, filledCanalCount, improvementCost, onWildLand, plotRect, plotsBought, plotsOwned, regionAt, type GameState } from './state';
 import { fishKindsCaught } from './water';
 
 export interface Quest {
@@ -34,20 +34,18 @@ export interface Quest {
 
 /** Buildings of `kind`, counting any improved since (a covered market is still a market). */
 function count(state: GameState, kind: BuildingKind): number {
-  let n = 0;
-  for (const b of state.buildings) if (isKind(b.kind, kind)) n++;
-  return n;
+  return buildingIndex(state).baseCounts[BASE_KIND[kind]] ?? 0;
 }
 
 /** Homes of any size. */
 function homes(state: GameState): number {
-  let n = 0;
-  for (const b of state.buildings) if (BUILDINGS[b.kind].housing) n++;
-  return n;
+  return buildingIndex(state).homes.length;
 }
 
 /** Buildings of `kind` on the player's own land: wild berry bushes in the forest do not count. */
 function owned(state: GameState, kind: BuildingKind): number {
+  const idx = buildingIndex(state);
+  if ((idx.baseCounts[BASE_KIND[kind]] ?? 0) === 0) return 0;
   let n = 0;
   for (const b of state.buildings) if (isKind(b.kind, kind) && !onWildLand(state, b)) n++;
   return n;
@@ -68,27 +66,27 @@ export function regionsOwned(state: GameState): Set<Exclude<Region, 'valley'>> {
 /** Fields with a crop in them, ripe or not. */
 function growing(state: GameState): number {
   let n = 0;
-  for (const b of state.buildings) if (b.crop) n++;
+  for (const b of buildingIndex(state).producers) if (b.crop) n++;
   return n;
 }
 
 /** Fields given a crop to keep, sown again by the seed drill. */
 function assigned(state: GameState): number {
   let n = 0;
-  if (hands(state, 'sow')) for (const b of state.buildings) if (b.kind === 'field' && b.assign) n++;
+  if (hands(state, 'sow')) for (const b of buildingIndex(state).producers) if (b.kind === 'field' && b.assign) n++;
   return n;
 }
 
 /** Pens and ponds whose batches the herders collect. */
 function herded(state: GameState): number {
   let n = 0;
-  for (const b of state.buildings) if (handsFamily(b.kind) === 'pens' && handsOn(state, b)) n++;
+  for (const b of buildingIndex(state).producers) if (handsFamily(b.kind) === 'pens' && handsOn(state, b)) n++;
   return n;
 }
 
 /** True while saving for a better school would take longer than `GOAL_WAIT_MINUTES`, at what comes in now. */
 function schoolFarOff(state: GameState): boolean {
-  const school = state.buildings.find((b) => isKind(b.kind, 'school'));
+  const school = buildingIndex(state).schools[0];
   if (!school || school.improvement) return false;
   const cost = improvementCost(state, school.kind);
   const income = flows(state);
@@ -182,7 +180,7 @@ export const QUESTS: Quest[] = [
   { id: 'canal', building: 'canal', text: 'Mark a canal tile beside water', reward: 160, progress: (s) => [Math.min(filledCanalCount(s), 1), 1] },
   { id: 'pop24', text: 'Grow to 24 villagers', reward: 350, progress: (s) => [Math.min(s.population, 24), 24] },
   // First thing in a village, as soon as it is nearly paid for: its skills take a while to find out, and later goals ask for one of them.
-  { id: 'school', text: 'Improve the school', reward: 400, waits: schoolFarOff, progress: (s) => [s.buildings.some((b) => atLeast(b.kind, 'school_2')) ? 1 : 0, 1] },
+  { id: 'school', text: 'Improve the school', reward: 400, waits: schoolFarOff, progress: (s) => [buildingIndex(s).schools.some((b) => atLeast(b.kind, 'school_2')) ? 1 : 0, 1] },
   { id: 'windmill', building: 'windmill', text: 'Build a windmill', reward: 300, progress: (s) => [count(s, 'windmill'), 1] },
   { id: 'sawmill', building: 'sawmill', text: 'Build a sawmill', reward: 200, progress: (s) => [count(s, 'sawmill'), 1] },
   landmarkGoal(1, 300),

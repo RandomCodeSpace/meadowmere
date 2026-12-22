@@ -1,4 +1,5 @@
 import type { BuildingKind, CropKind } from '../../src/sim/defs';
+import type { LandmarkLog } from './landmarks';
 import type { ResearchLog } from './research';
 
 export interface SessionConfig {
@@ -155,6 +156,8 @@ export interface RunSummary {
   upgradeCounts: Partial<Record<BuildingKind, number>>;
   /** What was found out at the school, and how long that took. */
   research: ResearchLog;
+  /** The landmarks restored, and whether they kept the next hall waiting. */
+  landmarks: LandmarkLog;
   /** Harvests and batches the hands brought in. */
   totalAutomated: number;
   goalStalls: GoalStall[];
@@ -384,7 +387,7 @@ export interface LoopholeFinding {
   category:
     | 'build_clear' | 'upgrade_clear' | 'plant_clear' | 'move' | 'canal'
     | 'merchant' | 'orders' | 'storage' | 'wild_regrowth' | 'save_load'
-    | 'time_away' | 'game_speed' | 'local_clock';
+    | 'landmarks' | 'time_away' | 'game_speed' | 'local_clock';
   kind: 'gain' | 'loss' | 'corruption';
   severity: 'critical' | 'high' | 'medium' | 'low';
   stateLabel: string;

@@ -14,7 +14,8 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   `pnpm exec playwright install webkit` once per machine. It serves on port 4174.
 - `pnpm balance` runs the balance bot (`tools/balance/`): scripted players play the real rules
   for simulated hours and report pacing, e.g. `pnpm balance -- --hours 2 --seeds 101`. Use it to
-  put numbers behind any change to `src/sim/defs.ts` or to the rules.
+  put numbers behind any change to `src/sim/defs.ts` or to the rules. `--jobs`, `--quick`
+  (two villages) and `--compare <before.json> <after.json>` make that quick.
 - GitHub Actions (`.github/workflows/ci.yml`) runs the unit tests and the build on every push. The
   browser tests run on every pull request that is ready and on every merge queue entry, but not on
   drafts (their check is called `quick`), nor on `main` when the queue has tested that very commit.
@@ -58,6 +59,8 @@ on the device and saves to local storage. An optional passkey protects a cloud c
 
 - `src/sim/` — the game rules. Pure TypeScript: no DOM, no three.js, deterministic, fixed 0.1 s step.
   Everything here is covered by `tests/`. Add a test with every rule change.
+  Whoever changes `state.buildings`, a building's kind or its construction raises `state.rev`; look buildings up in
+  `buildingIndex(state)` (homes, producers, schools, counts, worked out once for each `rev`) rather than going through all of them.
   The build menu's five groups are `BUILD_GROUPS` in `categories.ts`, by what the player wants to do; a kind's
   `category` (`CATEGORIES` in `defs.ts`) decides its group, with exceptions in `APART`, and its roof colour.
   Code that means "a decoration" uses `isDecoration`, never a tab: decorations sit in several.
@@ -274,8 +277,8 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   ships 176 px copies of only the thumbnails the menus show. Nothing generated is committed, so it
   cannot fall behind the GLBs, and a machine without Blender builds the game from what is in `art/`.
 - `public/probe.html` — standalone page that measures the real frame rate on a phone.
-- `tests/sim.test.ts` — the rules. `tests/menus.test.ts` — what the menus read: resources, facts, pictures, font. `tests/regions.test.ts` — the outer regions, caravans, the camera limits. `tests/water.test.ts` — fish, the fish book, water buildings, leisure on the water. `tests/coast.test.ts`, `tests/shore.test.ts` — the coast, and saves from before the sea. `tests/vista.test.ts` — the weather's plan, fog, the snow line and wind. `tests/research.test.ts` — research, every effect, the hall's key technologies, saves from before it. `tests/hands.test.ts` — buildings that look after themselves, storage limits, saves. `tests/resources.test.ts` — the four resources, helpers, and that nothing comes from nothing. `tests/upkeep.test.ts` — nothing left behind, improvements that take time. `tests/helpers.ts` — `improve`, `put`, `catchUp` and other small helpers for tests. `tests/old-saves.test.ts` — real saves from before the four resources (`tests/fixtures/`). `tests/boundaries.test.ts` — fence and wall pieces. `tests/pack.test.ts` — the model pack and thumbnails against
-  their sources in `art/`. `tests/landmarks.test.ts` — where the landmarks stand, over 400 villages and the old saves. `tests/places.test.ts` — the map's geometry, the places it lists, picking by line of sight. `tests/e2e/` — the browser play tests.
+- `tests/sim.test.ts` — the rules. `tests/menus.test.ts` — what the menus read: resources, facts, pictures, font. `tests/regions.test.ts` — the outer regions, caravans, the camera limits. `tests/water.test.ts` — fish, the fish book, water buildings, leisure on the water. `tests/coast.test.ts`, `tests/shore.test.ts` — the coast, and saves from before the sea. `tests/vista.test.ts` — the weather's plan, fog, the snow line and wind. `tests/research.test.ts` — research, every effect, the hall's key technologies, saves from before it. `tests/hands.test.ts` — buildings that look after themselves, storage limits, saves. `tests/resources.test.ts` — the four resources, helpers, and that nothing comes from nothing. `tests/upkeep.test.ts` — nothing left behind, improvements that take time. `tests/sim-cache.test.ts` — the indexes the rules look buildings up in. `tests/helpers.ts` — `improve`, `put`, `catchUp` and other small helpers for tests. `tests/old-saves.test.ts` — real saves from before the four resources (`tests/fixtures/`). `tests/boundaries.test.ts` — fence and wall pieces. `tests/pack.test.ts` — the model pack and thumbnails against
+  their sources in `art/`. `tests/landmarks.test.ts` — where the landmarks stand, over 400 villages and the old saves. `tests/restoring.test.ts` — the landmarks' numbers, steps, gifts, goals, workers and saves. `tests/places.test.ts` — the map's geometry, the places it lists, picking by line of sight. `tests/e2e/` — the browser play tests.
 
 ## Rules for every agent, on every machine
 

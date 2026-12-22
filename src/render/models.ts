@@ -610,7 +610,8 @@ export class ModelLibrary {
 
   /** The same for the landmarks' pack: asked for by a village that shows any. */
   ensureLandmarks(): Promise<boolean> {
-    return this.ensurePack('landmarks');
+    // With no network and no copy of it yet it waits until there is one: the game goes on without them.
+    return this.ensurePack('landmarks', undefined, true);
   }
 
   private ensurePack(age: PackId, onProgress?: (done: number, total: number) => void, prefetch = false): Promise<boolean> {

@@ -22,6 +22,7 @@ export const CHANGELOG: ChangeEntry[] = [
       'Research at the school: 30 skills in five eras, from the digging stick to the radio. Each one helps in one plain way.',
       'The school can now be improved in every era. The more teachers it has, the quicker it works.',
       'Farmhands, herders and carters are skills now. What your village had, it still has. Tap the gear in a name to switch it off.',
+      'Faster startup and smaller downloads: menu pictures are much lighter, and later ages load in the background as your village grows.',
       'The map button now flies up over your whole world. Tap a place or a pin to fly down there.',
       'Orders, the merchant, the fish book and automation open as slim strips too.',
       'Tap a tree, a crop or a villager: a short label shows what it is, with one button.',

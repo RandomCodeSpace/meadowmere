@@ -6,16 +6,21 @@ The balance bot runs scripted human players against the real simulation in `src/
 
 ```bash
 pnpm balance -- --hours 2 --seeds 101
-pnpm balance -- --hours 4 --seeds 101,202,303 --out /tmp/balance.json
+pnpm balance -- --quick --out /tmp/before.json
+pnpm balance -- --compare /tmp/before.json /tmp/after.json
+pnpm balance -- --hours 4 --seeds 101,202,303 --jobs 4 --out /tmp/balance.json
 ```
 
 Flags:
 
-- `--hours <n>`: simulated horizon in hours for active styles (default `2`).
-- `--away-hours <n>`: simulated wall-clock horizon in hours for casual styles, which close the game between visits; the village stands still meanwhile (default `72`).
+- `--hours <n>`: simulated horizon in hours for every style (default `2`).
 - `--seeds <a,b,c>`: comma-separated world seeds (default `101,202,303`).
-- `--apm <n>`: maximum actions per active minute for active styles; casual styles act at half this rate (default `24`).
+- `--quick`: short tuning preset using two villages (`101,202` unless `--seeds` is set).
+- `--jobs <n>`: maximum worker threads (default half of available CPU cores); workers run at low OS priority and print one-line progress to `stderr`.
+- `--compare <before.json> <after.json>`: compare two saved balance JSON files in one command and exit without running simulations.
+- `--apm <n>`: maximum actions per active minute for active styles; `casual_30m` plays 30-minute sittings at a slower pace and occasionally forgets checks, with no time passing between sittings (default `24`).
 - `--stall-minutes <n>`: active minutes without goal progress before recording a stall (default `10`).
+- `--no-landmarks`: the players leave the landmarks alone, to compare the pace with and without them.
 - `--styles <a,b>`: optional comma-separated subset of strategy IDs to run.
 - `--loopholes`: also run the generic loophole hunt (`tools/balance/loopholes.ts`) and include findings in the report.
 - `--loopholes-only`: run only the loophole hunt across saved states (fresh, early, mid, late) and exit.
@@ -63,5 +68,10 @@ there to start, and when each technology was found out (`runs[*].research`, kept
 brought in. Styles find out what the hall or a goal asks for first, then whatever costs half their purse
 at most; casual styles give every field a crop to keep, active styles half of them. Set `research: false`
 on a strategy to play without it (it then stays a hamlet).
+
+The **Landmarks** lines give, for each style, how long the next hall waited for what landmarks had cost (the longest
+of all seeds), how much of the time one was being worked on or could be, and when each was finished
+(`runs[*].landmarks`, kept by `tools/balance/landmarks.ts`). Styles start a step once the purse holds twice its price on
+top of what they save for the hall, or at once when the goal asks for it. Set `landmarks: false` on a strategy to play without.
 
 Compare `strategies[*].levelMedianWall`, `strategies[*].upgradeMedianWall`, `strategies[*].stallSummary`, `strategies[*].curves`, and `neverWorthBuilding` across the two files.

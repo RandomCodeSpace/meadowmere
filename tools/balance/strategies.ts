@@ -6,6 +6,7 @@ import {
 import { finishDig } from '../../src/sim/citizens';
 import { assignCrop } from '../../src/sim/hands';
 import { bestSchool, hands, improveTime, keyTechs, known, nextTowards, schoolAge } from '../../src/sim/research';
+import { newLandmarkLog, restoreNext, trackLandmarks, type LandmarkLog } from './landmarks';
 import { newResearchLog, startNextResearch, techSavings, trackResearch, type ResearchLog } from './research';
 import { QUESTS, currentQuest, goalIndex, isEraGoal } from '../../src/sim/quests';
 import { activeFish, catchFish, collectBatch, fishingSpot, type Fish } from '../../src/sim/water';
@@ -58,6 +59,10 @@ export interface StrategySpec {
   description: string;
   /** Whether this style models a sensible human player (used in building verdicts). */
   sensible?: boolean;
+  /** True for casual players who play in short sittings, tap slowly, and occasionally forget things. */
+  casual?: boolean;
+  /** Probability (0..1) of skipping an action look (deterministic per-bot RNG, never touches `state.rng`). */
+  forgetChance?: number;
   session: SessionConfig;
   kind: 'attentive' | 'greedy' | 'farmer' | 'builder' | 'trader' | 'careless';
   /**
@@ -101,6 +106,8 @@ export interface StrategySpec {
   trade?: boolean;
   /** Researches at the school and gives fields a crop to keep (default true). */
   research?: boolean;
+  /** Restores landmarks with what it can spare (default true). */
+  landmarks?: boolean;
   /** Seconds before discarding an unfilled order not waiting on growing crops. */
   orderPatienceSeconds?: number;
   /** Fraction of storehouse capacity at which unneeded goods are sold early. */
@@ -138,6 +145,7 @@ interface ActionCtx {
   state: GameState;
   catalog: Catalog;
   spec: StrategySpec;
+  weights: UpgradeWeights;
   wildIds: Set<number>;
   totalActions: number;
   totalRemoved: number;
@@ -157,6 +165,27 @@ interface ActionCtx {
   sheetTap: boolean;
   beautyCache: BeautyCache;
   research: ResearchLog;
+  landmarks: LandmarkLog;
+  /** Local PRNG state for casual forgetfulness; never touches `state.rng`. */
+  botRng: number;
+  /** Cached split of `getPens(state)` into player vs wild pens, keyed by `state.rev`. */
+  pensRev: number;
+  playerPens: Building[];
+  wildPens: Building[];
+  /** Cached unlocked pens and pure workplaces keyed by `level * 16 + era`. */
+  unlockKey: number;
+  unlockedPens: BuildingDef[];
+  unlockedWorkplaces: BuildingDef[];
+}
+
+/** Deterministic [0, 1) draw for bot-only behaviour (separate from `state.rng`). */
+function botRand(ctx: ActionCtx): number {
+  ctx.botRng = (Math.imul(ctx.botRng, 1664525) + 1013904223) >>> 0;
+  return ctx.botRng / 0x100000000;
+}
+
+function isCasualSpec(spec: StrategySpec): boolean {
+  return spec.casual === true || spec.session.awaySchedule.length > 0;
 }
 
 /** A tap in an open sheet takes this share of the time of an action on the map. */
@@ -981,8 +1010,7 @@ function tryBuyTowardsRegion(ctx: ActionCtx, reserve: number): boolean {
   const region = nextRegion(state);
   if (!region) return false;
   // A player who drops in now and then goes when the goal banner says so.
-  const casual = spec.session.awaySchedule.length > 0;
-  if (casual && !goal) return false;
+  if (isCasualSpec(spec) && !goal) return false;
   const plot = plotTowards(state, region);
   if (plot < 0 || landError(state, plot) !== null) return false;
   const price = plotPrice(state, plot);
@@ -1026,8 +1054,17 @@ function tryBuyLand(ctx: ActionCtx, reserve: number): boolean {
  * dozens, and a player picks them when there is nothing better to tap.
  */
 function collectOneReadyPen(ctx: ActionCtx, wild = false): boolean {
-  for (const b of getPens(ctx.state)) {
-    if (ctx.wildIds.has(b.id) !== wild) continue;
+  if (ctx.pensRev !== ctx.state.rev) {
+    ctx.pensRev = ctx.state.rev;
+    ctx.playerPens.length = 0;
+    ctx.wildPens.length = 0;
+    for (const b of getPens(ctx.state)) {
+      if (ctx.wildIds.has(b.id)) ctx.wildPens.push(b);
+      else ctx.playerPens.push(b);
+    }
+  }
+  const list = wild ? ctx.wildPens : ctx.playerPens;
+  for (const b of list) {
     if (produceReady(ctx.state, b)) {
       if (collectBatch(ctx.state, b.id)) {
         ctx.totalActions++;
@@ -1156,7 +1193,7 @@ function researchAction(ctx: ActionCtx): boolean {
   const school = bestSchool(state);
   if (school && !school.improvement && LEVEL_OF[school.kind] <= state.era && upgradeError(state, school) === null) return executeUpgrade(ctx, school);
   if (!hands(state, 'sow')) return false;
-  const isCasual = spec.session.awaySchedule.length > 0;
+  const isCasual = isCasualSpec(spec);
   const fields = getFields(state).filter((f) => !onWildLand(state, f));
   const kept = fields.filter((f) => f.assign).length;
   if (kept >= (isCasual || wanted === 'seed_drill' && kept === 0 ? fields.length : Math.ceil(fields.length / 2))) return false;
@@ -1469,6 +1506,10 @@ function takeOneAction(ctx: ActionCtx): boolean {
   // Quests and land purchases.
   if (spec.followQuests !== false && questBuildAction(ctx)) return true;
   if (researchAction(ctx)) return true;
+  if (spec.landmarks !== false && restoreNext(state, ctx.landmarks, spec.followQuests !== false && !!currentQuest(state)?.quest.landmark, Math.max(reserveForSeeds, eraReserve), materialReserve(state))) {
+    ctx.totalActions++;
+    return true;
+  }
   if (tryBuyLand(ctx, Math.max(reserveForSeeds, eraReserve))) return true;
 
   // When the active goal asks for a land plot or outer region we have unlocked, save coins for it instead of spending down on extras.
@@ -1533,7 +1574,7 @@ function takeOneAction(ctx: ActionCtx): boolean {
 
   // Service & comfort checks for existing homes.
   const unhappy = findUnhappyHomes(state);
-  const weights = resolveUpgradeWeights(spec);
+  const weights = ctx.weights;
 
   // Before building a second well or market, check if upgrading an existing one covers uncovered homes!
   if (spec.upgradeBuildings !== false && (unhappy.noWater.length > 0 || unhappy.noMarket.length > 0)) {
@@ -1601,10 +1642,17 @@ function takeOneAction(ctx: ActionCtx): boolean {
   const goodsTight = STORES.some((what) => state[what] >= state.storage * 0.72);
   const foodStorageTight = state.population >= 10 && state.storage < state.population * 12;
 
+  const unlockKey = state.level * 16 + state.era;
+  if (ctx.unlockKey !== unlockKey) {
+    ctx.unlockKey = unlockKey;
+    ctx.unlockedPens = unlockedBuildings(catalog.pens, state.level, state.era);
+    ctx.unlockedWorkplaces = unlockedBuildings(catalog.pureWorkplaces, state.level, state.era);
+  }
+
   // Animal pens / producers (discovered from defs.ts `produce`): farmers & traders build them early.
   if (spec.buildPens !== false && fields.length >= Math.min(4, minFields)) {
     const maxPerPen = spec.kind === 'farmer' ? 2 : 1;
-    for (const penDef of unlockedBuildings(catalog.pens, state.level, state.era)) {
+    for (const penDef of ctx.unlockedPens) {
       if (countBaseKind(state, penDef.kind) < maxPerPen && state.coins - reserveForSeeds >= penDef.cost) {
         if (tryBuild(state, penDef.kind)) {
           ctx.totalActions++;
@@ -1657,7 +1705,7 @@ function takeOneAction(ctx: ActionCtx): boolean {
 
   // Builders and balanced players also build one of each unlocked workplace/service (workshop, bakery, school, tavern) when coins allow.
   if (spec.kind === 'builder' || (spec.kind === 'attentive' && state.level >= 4)) {
-    for (const wp of unlockedBuildings(catalog.pureWorkplaces, state.level, state.era)) {
+    for (const wp of ctx.unlockedWorkplaces) {
       const wantOne = spec.kind === 'builder' ? 1 : (state.jobs <= state.housing + 4 ? 1 : 0);
       if (wantOne > 0 && countBaseKind(state, wp.kind) === 0 && state.coins - optionalReserve >= wp.cost * (spec.kind === 'builder' ? 1.1 : 1.6)) {
         if (tryBuild(state, wp.kind)) {
@@ -1869,6 +1917,7 @@ export function runStrategy(
     state,
     catalog,
     spec,
+    weights: resolveUpgradeWeights(spec),
     wildIds,
     totalActions: 0,
     totalRemoved: 0,
@@ -1897,6 +1946,14 @@ export function runStrategy(
     landTimes: [],
     beautyCache: { key: '', spots: new Map() },
     research: newResearchLog(),
+    landmarks: newLandmarkLog(),
+    botRng: ((seed ^ 0x5bf03635) >>> 0) || 1,
+    pensRev: -1,
+    playerPens: [],
+    wildPens: [],
+    unlockKey: -1,
+    unlockedPens: [],
+    unlockedWorkplaces: [],
   };
 
   const levelTimes: LevelMark[] = [];
@@ -1922,11 +1979,12 @@ export function runStrategy(
   /** Time on the wall: the village's own time, and the time the game was closed. */
   const wall = (): number => state.time + ctx.awaySeconds;
   const isContinuous = session.awaySchedule.length === 0;
+  const forgetChance = spec.forgetChance ?? 0;
   let idleNoActionSeconds = 0;
 
   while (wall() + 1e-9 < session.horizonSeconds) {
     sessions++;
-    const sessionEnd = isContinuous
+    const sessionEnd = isContinuous && session.activeSeconds >= session.horizonSeconds
       ? session.horizonSeconds
       : state.time + Math.min(session.horizonSeconds - wall(), session.activeSeconds);
 
@@ -1943,19 +2001,24 @@ export function runStrategy(
       activeTime += dt;
       ctx.activeTime = activeTime;
       trackResearch(ctx.research, state, dt, wall(), activeTime);
+      trackLandmarks(ctx.landmarks, state, dt, wall());
       actionCooldown = Math.max(0, actionCooldown - dt);
       lookCooldown = Math.max(0, lookCooldown - dt);
 
       happinessTracker.sample(state.happiness, state.housing > 0, dt);
 
       if (actionCooldown <= 1e-9 && lookCooldown <= 1e-9) {
-        ctx.sheetTap = false;
-        const acted = takeOneAction(ctx);
-        if (acted) {
-          actionCooldown = ctx.sheetTap ? minActionGap * SHEET_TAP : minActionGap;
-          idleNoActionSeconds = 0;
-        } else {
+        if (forgetChance > 0 && botRand(ctx) < forgetChance) {
           lookCooldown = session.lookIntervalSeconds;
+        } else {
+          ctx.sheetTap = false;
+          const acted = takeOneAction(ctx);
+          if (acted) {
+            actionCooldown = ctx.sheetTap ? minActionGap * SHEET_TAP : minActionGap;
+            idleNoActionSeconds = 0;
+          } else {
+            lookCooldown = session.lookIntervalSeconds;
+          }
         }
       }
 
@@ -1996,6 +2059,11 @@ export function runStrategy(
       // The village stands still while the game is closed: only the clock on the wall goes on.
       ctx.awaySeconds += session.awaySchedule[awayIdx % session.awaySchedule.length]!;
       awayIdx++;
+    } else if (spec.casual) {
+      // Between 30-minute sittings no time passes (#101), but the player picks up fresh.
+      actionCooldown = 0;
+      lookCooldown = 0;
+      ctx.orderSeen.clear();
     }
   }
 
@@ -2047,6 +2115,7 @@ export function runStrategy(
     upgradeTimes: ctx.upgradeTimes,
     upgradeCounts: ctx.upgradeCounts,
     research: ctx.research,
+    landmarks: ctx.landmarks,
     totalAutomated: state.automated,
     goalStalls: stallTracker.stalls,
     totalStallActiveSeconds,
@@ -2175,20 +2244,19 @@ export function runDeadEndProbes(catalog: Catalog, seed: number): DeadEndProbe[]
 
 /**
  * Default player suite covering distinct sensible human styles (attentive, farmer,
- * builder, trader), a greedy baseline, and casual schedules with the game closed in between.
+ * builder, trader), a greedy baseline, and a casual style (30-minute sittings,
+ * slow pace, occasional forgotten checks, with no time passing between sittings).
  */
 export function defaultStrategies(
   activeHours: number,
-  awayHours: number,
+  _awayHours: number,
   apm: number,
   stallMinutes = 10,
 ): StrategySpec[] {
   const activeHorizon = activeHours * 3600;
-  const awayHorizon = awayHours * 3600;
   const stallSeconds = stallMinutes * 60;
-  const casualApm = Math.max(8, Math.round(apm * 0.5));
+  const casualApm = Math.max(6, Math.round(apm * 0.35));
   const snapActive = Math.max(180, Math.round(activeHorizon / 24));
-  const snapAway = Math.max(3600, Math.round(awayHorizon / 18));
 
   return [
     {
@@ -2298,57 +2366,23 @@ export function defaultStrategies(
     },
     {
       id: 'casual_30m',
-      description: 'Casual check-ins: 2 min active at half APM, 30 min with the game closed (the village stands still), repeats.',
+      description: 'Casual player: 30 min sittings at slow pace, occasionally forgets a check, no time passing between sittings.',
       sensible: true,
+      casual: true,
+      forgetChance: 0.3,
       kind: 'attentive',
       maxHomes: 12,
       decorVariety: 0.6,
       cropMode: 'balanced',
       stallSeconds,
       session: {
-        activeSeconds: 120,
-        awaySchedule: [30 * 60],
-        horizonSeconds: awayHorizon,
+        activeSeconds: 30 * 60,
+        awaySchedule: [],
+        horizonSeconds: activeHorizon,
         actionsPerMinute: casualApm,
-        lookIntervalSeconds: 8,
+        lookIntervalSeconds: 20,
       },
-      snapshotEvery: snapAway,
-    },
-    {
-      id: 'casual_120m',
-      description: 'Casual check-ins: 2 min active at half APM, 2 h with the game closed, repeats.',
-      sensible: true,
-      kind: 'attentive',
-      maxHomes: 12,
-      decorVariety: 0.6,
-      cropMode: 'balanced',
-      stallSeconds,
-      session: {
-        activeSeconds: 120,
-        awaySchedule: [120 * 60],
-        horizonSeconds: awayHorizon,
-        actionsPerMinute: casualApm,
-        lookIntervalSeconds: 8,
-      },
-      snapshotEvery: snapAway,
-    },
-    {
-      id: 'casual_daily',
-      description: 'Few-times-a-day phone player: 3 min active at half APM, 4h/6h/14h with the game closed.',
-      sensible: true,
-      kind: 'attentive',
-      maxHomes: 12,
-      decorVariety: 0.7,
-      cropMode: 'balanced',
-      stallSeconds,
-      session: {
-        activeSeconds: 180,
-        awaySchedule: [4 * 3600, 6 * 3600, 14 * 3600],
-        horizonSeconds: awayHorizon,
-        actionsPerMinute: casualApm,
-        lookIntervalSeconds: 8,
-      },
-      snapshotEvery: snapAway,
+      snapshotEvery: snapActive,
     },
   ];
 }
@@ -2362,6 +2396,7 @@ export function runCropComparison(
   apm: number,
 ): CropBenchmarkRow[] {
   const results: CropBenchmarkRow[] = [];
+  const casualApm = Math.max(6, Math.round(apm * 0.35));
 
   for (const crop of catalog.crops) {
     for (const mode of ['active_30m', 'casual_30m_x4'] as const) {
@@ -2384,13 +2419,15 @@ export function runCropComparison(
         id: `bench_${crop.kind}_${mode}`,
         description: `Crop benchmark for ${crop.kind} (${mode})`,
         kind: 'farmer',
+        casual: mode === 'casual_30m_x4',
+        forgetChance: mode === 'casual_30m_x4' ? 0.3 : 0,
         maxHomes: 0,
         fixedFields: true,
         cropMode: 'coins',
         forcedCrop: crop.kind,
         session: mode === 'active_30m'
           ? { activeSeconds: 30 * 60, awaySchedule: [], horizonSeconds: 30 * 60, actionsPerMinute: apm, lookIntervalSeconds: 5 }
-          : { activeSeconds: 120, awaySchedule: [30 * 60], horizonSeconds: 4 * 32 * 60, actionsPerMinute: apm, lookIntervalSeconds: 5 },
+          : { activeSeconds: 30 * 60, awaySchedule: [], horizonSeconds: 30 * 60, actionsPerMinute: casualApm, lookIntervalSeconds: 20 },
         snapshotEvery: 3600,
       };
       const run = runStrategy(spec, catalog, seed, s);

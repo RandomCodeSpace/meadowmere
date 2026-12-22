@@ -11,7 +11,7 @@
 import { NO_SEA, LIGHTHOUSE, oldRoadAt, riverAway, seaAway, type CoastVillage } from './coast';
 import {
   ERAS, FISH, FISH_ORDER, LANDMARKS, LANDMARK_AREAS, LANDMARK_KINDS, LANDMARK_XP, MAP_H, MAP_W, SEASON_DAYS,
-  type FishKind, type LandmarkArea, type LandmarkDef, type LandmarkKind, type LandmarkStep, type Stored, type TechEffectKind,
+  type FishKind, type LandmarkArea, type LandmarkKind, type LandmarkStep, type Stored,
 } from './defs';
 import { RIVER_HALF, addXp, hash2, inBounds, refreshCapacity, tileIndex, type GameState } from './state';
 import { dayCount } from './weather';
@@ -24,25 +24,6 @@ export const FINISHED = 3;
 export const OLD_LANDMARKS: Readonly<LandmarkSteps> = { old_lighthouse: FINISHED };
 
 export const landmarkStep = (state: Pick<GameState, 'landmarks'>, kind: LandmarkKind): number => state.landmarks[kind] ?? 0;
-
-// ---- What the finished ones give --------------------------------------------------------
-
-const BY_EFFECT = new Map<TechEffectKind, LandmarkDef[]>();
-for (const kind of LANDMARK_KINDS) {
-  const def = LANDMARKS[kind];
-  if (def.gift.waits) continue;
-  const what = def.gift.effect.kind;
-  BY_EFFECT.set(what, [...(BY_EFFECT.get(what) ?? []), def]);
-}
-
-/** All that the finished landmarks give of one kind of effect on any of these, added up. Makes nothing. The rules ask in research.ts. */
-export function gifts(steps: Readonly<LandmarkSteps>, kind: TechEffectKind, on: readonly string[]): number {
-  let total = 0;
-  for (const { kind: landmark, gift } of BY_EFFECT.get(kind) ?? []) {
-    if (steps[landmark] === FINISHED && gift.effect.on.some((what) => on.includes(what))) total += gift.effect.by;
-  }
-  return total;
-}
 
 // ---- Restoring ----------------------------------------------------------------------------
 

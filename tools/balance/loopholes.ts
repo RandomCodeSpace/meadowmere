@@ -5,10 +5,11 @@
 // nothing pays its experience or its goal twice.
 
 import {
-  BUILDINGS, CANAL_DIG_SECONDS, CROPS, ERAS, LEAVE_SECONDS, MAX_LEVEL, REFUND, STORES, TREE_REGROW_SECONDS,
+  BUILDINGS, CANAL_DIG_SECONDS, CROPS, ERAS, LANDMARKS, LANDMARK_KINDS, LEAVE_SECONDS, MAX_LEVEL, REFUND, STORES, TREE_REGROW_SECONDS,
   VALUE, isKind, type BuildingDef, type BuildingKind, type Stored,
 } from '../../src/sim/defs';
 import { finishDig } from '../../src/sim/citizens';
+import { FINISHED, startRestoring } from '../../src/sim/landmarks';
 import { QUESTS, checkQuests } from '../../src/sim/quests';
 import { refundText } from '../../src/sim/resources';
 import { deserialize, serialize, type SaveData } from '../../src/sim/save';
@@ -429,6 +430,45 @@ export function runLoopholeHunt(
           title: 'Building the same thing again pays its goal again', steps: ['build', 'clear', 'build again'], amounts: `+${s.coins - coins} coins`,
         });
       }
+    }
+  }
+
+  // ---- 13. Landmarks: a step is paid once and done once, and a rare fish comes once a season ----------------------------------------
+  {
+    const s = rich(last.save);
+    s.landmarks = {};
+    s.restoring = null;
+    s.quest = QUESTS.length;
+    s.goalsPaid = QUESTS.map((q) => q.id);
+    for (const kind of LANDMARK_KINDS) {
+      const price = LANDMARKS[kind].steps[0];
+      const before = worthOf(s);
+      startRestoring(s, kind);
+      const paid = before - worthOf(s);
+      const cost = price.coins + price.cost.amount * VALUE[price.cost.what];
+      if (Math.abs(paid - cost) > 0.01) {
+        add({ id: `landmark_price_${kind}`, category: 'landmarks', kind: paid < cost ? 'gain' : 'loss', severity: 'high', stateLabel: last.label, title: `${LANDMARKS[kind].name} costs something else than it says`, steps: ['start it'], amounts: `${paid.toFixed(1)} for ${cost.toFixed(1)}` });
+      }
+      // A second start while it runs, or a save and a load in the middle, gives nothing.
+      probe(s, `landmark_twice_${kind}`, 'landmarks', last.label, [`start ${kind}`, 'start it again', 'save and load'], () => {
+        startRestoring(s, kind);
+        const again = load(serialize(s, 0));
+        if (again.restoring?.kind !== kind || again.restoring.done !== s.restoring!.done) throw new Error(`${kind} is lost in a save`);
+      });
+      s.restoring = null;
+    }
+    // Every season's fish once, however often the village is loaded.
+    s.landmarks = Object.fromEntries(LANDMARK_KINDS.map((kind) => [kind, FINISHED]));
+    let t = s;
+    let guests = 0;
+    for (let i = 0; i < 6; i++) {
+      t.events.length = 0;
+      for (let k = 0; k < 3; k++) stepEconomy(t, 1);
+      guests += t.events.filter((e) => e.type === 'guest').length;
+      t = load(serialize(t, 0));
+    }
+    if (guests > 1) {
+      add({ id: 'landmark_guest_again', category: 'landmarks', kind: 'gain', severity: 'high', stateLabel: last.label, title: 'The rare fish of the season comes again after a load', steps: ['save', 'load', 'wait'], amounts: `${guests} fish` });
     }
   }
 

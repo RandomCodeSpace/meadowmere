@@ -1,17 +1,18 @@
 // Research at the school: what can be researched, what is, and what the village
 // gets from what it knows. The technologies are data (TECHS in defs.ts). Every
 // rule that a technology changes asks one function here, one for each kind of
-// effect, so a new technology needs nothing but its line in that table.
+// effect, so a new technology needs nothing but its line in that table. The
+// gifts of the landmarks (LANDMARKS in defs.ts) are read by the same functions.
 //
 // One research runs at a time. It is paid when it starts, all of it comes back
 // when it is stopped, and it goes on only while a school of its level stands.
 
 import {
-  BASE_KIND, BUILDINGS, ERAS, HANDS_FAMILY, LEVEL_OF, MATERIALS, RESEARCH_XP, TEACHERS_QUICKER, TECHS, TECH_LINES, TECH_ORDER,
-  improveSeconds, isKind, type BuildingKind, type Material, type Stored, type TechDef, type TechEffectKind, type TechKind, type TechLine,
+  BASE_KIND, BUILDINGS, ERAS, HANDS_FAMILY, LANDMARKS, LANDMARK_KINDS, LEVEL_OF, MATERIALS, RESEARCH_XP, TEACHERS_QUICKER, TECHS, TECH_LINES, TECH_ORDER,
+  improveSeconds, type BuildingKind, type LandmarkKind, type Material, type Stored, type TechDef, type TechEffectKind, type TechKind, type TechLine,
 } from './defs';
-import { gifts } from './landmarks';
-import { addXp, improvementCost, onWildLand, refreshCapacity, type Building, type GameState } from './state';
+import { FINISHED } from './landmarks';
+import { addXp, buildingIndex, improvementCost, onWildLand, refreshCapacity, type Building, type GameState } from './state';
 
 // ---- What the village knows -----------------------------------------------------------
 
@@ -23,21 +24,28 @@ export function known(state: Knows, tech: TechKind): boolean {
   return state.known.has(tech);
 }
 
-/** The technologies of one kind of effect, so that the rules can ask every second without a search. */
-const BY_EFFECT = new Map<TechEffectKind, TechDef[]>();
-for (const tech of TECH_ORDER) {
-  const { kind } = TECHS[tech].effect;
-  BY_EFFECT.set(kind, [...(BY_EFFECT.get(kind) ?? []), TECHS[tech]]);
+/** Where an effect comes from: a technology the village knows, or a landmark it has finished (see landmarks.ts). */
+interface Source {
+  tech?: TechKind;
+  landmark?: LandmarkKind;
+  on: readonly string[];
+  by: number;
 }
 
-/** All that is known of one kind of effect on any of these, and what the landmarks give of it (see landmarks.ts), added up. Makes nothing. */
-function sum(state: Knows, kind: TechEffectKind, on: readonly string[]): number {
-  let total = state.landmarks ? gifts(state.landmarks, kind, on) : 0;
-  if (state.known.size === 0) return total;
-  for (const { kind: tech, effect } of BY_EFFECT.get(kind) ?? []) {
-    if (state.known.has(tech) && effect.on.some((what) => on.includes(what))) total += effect.by;
-  }
-  return total;
+/** The sources of one kind of effect, so that the rules can ask every second without a search. A gift that waits for its rule is none. */
+const BY_EFFECT = new Map<TechEffectKind, Source[]>();
+const addSource = (kind: TechEffectKind, source: Source): unknown => BY_EFFECT.get(kind)?.push(source) ?? BY_EFFECT.set(kind, [source]);
+for (const tech of TECH_ORDER) addSource(TECHS[tech].effect.kind, { tech, ...TECHS[tech].effect });
+for (const landmark of LANDMARK_KINDS) {
+  const { effect, waits } = LANDMARKS[landmark].gift;
+  if (!waits) addSource(effect.kind, { landmark, ...effect });
+}
+
+/** The sources of one kind of effect on a single target tag, technologies first, in the order of the tree. */
+const BY_EFFECT_ONE = new Map<TechEffectKind, Map<string, readonly Source[]>>();
+for (const [kind, list] of BY_EFFECT) {
+  const tags = new Set(list.flatMap((source) => source.on));
+  BY_EFFECT_ONE.set(kind, new Map([...tags].map((tag) => [tag, list.filter((source) => source.on.includes(tag))])));
 }
 
 /** What each kind of building goes by in the effects: its first level, its family of hands, and what helpers call it. */
@@ -46,47 +54,71 @@ const NAMES = Object.fromEntries((Object.keys(BUILDINGS) as BuildingKind[]).map(
   const gives = BUILDINGS[kind].produce?.gives;
   return [kind, [base, HANDS_FAMILY[base], gives === 'wood' || gives === 'stone' ? gives : undefined].filter((n) => n !== undefined)];
 })) as unknown as Record<BuildingKind, readonly string[]>;
-const ALL = ['all'];
+
+/** The sources that match each building kind, for effects on buildings. */
+function buildForKind(kind: TechEffectKind): Record<BuildingKind, readonly Source[]> {
+  const list = BY_EFFECT.get(kind) ?? [];
+  return Object.fromEntries((Object.keys(BUILDINGS) as BuildingKind[]).map((bKind) => {
+    const names = NAMES[bKind];
+    return [bKind, list.filter((source) => source.on.some((what) => names.includes(what)))];
+  })) as unknown as Record<BuildingKind, readonly Source[]>;
+}
+
+const YIELD_FOR = buildForKind('yield');
+const SPEED_FOR = buildForKind('speed');
+const HELP_FOR = buildForKind('help');
+const REACH_FOR = buildForKind('reach');
+const COMFORT_FOR = buildForKind('comfort');
+
+/** All that these sources give this village, added up. Allocates nothing. */
+function sumList(state: Knows, list: readonly Source[] | undefined): number {
+  let total = 0;
+  if (!list) return total;
+  for (let i = 0; i < list.length; i++) {
+    const { tech, landmark, by } = list[i]!;
+    if (tech !== undefined ? state.known.has(tech) : state.landmarks?.[landmark!] === FINISHED) total += by;
+  }
+  return total;
+}
+
+function sumOne(state: Knows, kind: TechEffectKind, what: string): number {
+  return sumList(state, BY_EFFECT_ONE.get(kind)?.get(what));
+}
 
 // ---- One function for each kind of effect ---------------------------------------------
 
 /** How much more a harvest or a batch here gives (0.1 = 10%). */
-export const yieldMore = (state: Knows, kind: BuildingKind): number => sum(state, 'yield', NAMES[kind]);
+export const yieldMore = (state: Knows, kind: BuildingKind): number => sumList(state, YIELD_FOR[kind]);
 /** How much faster it grows or is made here. */
-export const speedMore = (state: Knows, kind: BuildingKind): number => sum(state, 'speed', NAMES[kind]);
+export const speedMore = (state: Knows, kind: BuildingKind): number => sumList(state, SPEED_FOR[kind]);
 /** How much more of its own bonus a helper gives. */
-export const helpMore = (state: Knows, kind: BuildingKind): number => sum(state, 'help', NAMES[kind]);
+export const helpMore = (state: Knows, kind: BuildingKind): number => sumList(state, HELP_FOR[kind]);
 /** How many tiles further a service or helper of this kind reaches. */
-export const reachMore = (state: Knows, kind: BuildingKind): number => sum(state, 'reach', NAMES[kind]);
+export const reachMore = (state: Knows, kind: BuildingKind): number => sumList(state, REACH_FOR[kind]);
 /** How much more comfort a pretty thing of this kind gives. */
-export const comfortMore = (state: Knows, kind: BuildingKind): number => sum(state, 'comfort', NAMES[kind]);
+export const comfortMore = (state: Knows, kind: BuildingKind): number => sumList(state, COMFORT_FOR[kind]);
 /** Points of happiness for every home, more after dark. */
-export const happyMore = (state: Knows, night: boolean): number => sum(state, 'happy', DAY) + (night ? sum(state, 'happy', NIGHT) : 0);
-const DAY = ['day'];
-const NIGHT = ['night'];
+export const happyMore = (state: Knows, night: boolean): number => sumOne(state, 'happy', 'day') + (night ? sumOne(state, 'happy', 'night') : 0);
 /** How much more coins an order or the taxes pay, or how much more experience everything gives. */
-export const payMore = (state: Knows, what: 'orders' | 'taxes' | 'xp'): number => sum(state, 'pay', PAY[what]);
-const PAY = { orders: ['orders'], taxes: ['taxes'], xp: ['xp'] } as const;
+export const payMore = (state: Knows, what: 'orders' | 'taxes' | 'xp'): number => sumOne(state, 'pay', what);
 /** How much more food a fish caught by hand gives. */
-export const catchMore = (state: Knows): number => sum(state, 'yield', CATCH);
-const CATCH = ['fish'];
+export const catchMore = (state: Knows): number => sumOne(state, 'yield', 'fish');
 /** Rare fish that come by themselves in each season. */
-export const fishEachSeason = (state: Knows): number => sum(state, 'fish', SEASON);
-const SEASON = ['season'];
+export const fishEachSeason = (state: Knows): number => sumOne(state, 'fish', 'season');
 /** How much more of its price clearing a building gives back. */
-export const refundMore = (state: Knows): number => sum(state, 'refund', ALL);
+export const refundMore = (state: Knows): number => sumOne(state, 'refund', 'all');
 /** How much more the store holds: of everything, and of one resource on top. */
-export const storeMore = (state: Knows, what: 'all' | Stored): number => sum(state, 'store', [what]);
+export const storeMore = (state: Knows, what: 'all' | Stored): number => sumOne(state, 'store', what);
 /** The share of its price an improvement still costs, in this resource. */
-export const priceShare = (state: Knows, what: 'coins' | Material): number => 1 - sum(state, 'price', [what]);
+export const priceShare = (state: Knows, what: 'coins' | Material): number => 1 - sumOne(state, 'price', what);
 /** The share of its time it still takes. */
-export const timeShare = (state: Knows, what: 'build' | 'research' | 'trade' | 'caravans'): number => 1 - sum(state, 'time', TIME[what]);
-/** What makes all trade quicker makes the caravans quicker too. */
-const TIME = { build: ['build'], research: ['research'], trade: ['trade'], caravans: ['trade', 'caravans'] } as const;
+export const timeShare = (state: Knows, what: 'build' | 'research' | 'trade' | 'caravans'): number =>
+  // What makes all trade quicker makes the caravans quicker too.
+  1 - sumOne(state, 'time', what) - (what === 'caravans' ? sumOne(state, 'time', 'trade') : 0);
 /** True when work of this sort is done without a tap: what a family makes is brought in, or a field is sown again. */
-export const hands = (state: Knows, what: 'fields' | 'pens' | 'works' | 'sow'): boolean => sum(state, 'hands', [what]) > 0;
+export const hands = (state: Knows, what: 'fields' | 'pens' | 'works' | 'sow'): boolean => sumOne(state, 'hands', what) > 0;
 /** True when the seasons no longer slow the crops, or the weather anything. */
-export const steady = (state: Knows, what: 'seasons' | 'weather'): boolean => sum(state, 'steady', [what]) > 0;
+export const steady = (state: Knows, what: 'seasons' | 'weather'): boolean => sumOne(state, 'steady', what) > 0;
 
 /** Seconds it takes to improve a building into `kind` in this village. */
 export const improveTime = (state: Knows, kind: BuildingKind): number => improveSeconds(kind) * timeShare(state, 'build');
@@ -97,9 +129,11 @@ export const buildTime = (state: Knows, kind: BuildingKind): number => (BUILDING
 
 /** The best school of the village, or undefined. */
 export function bestSchool(state: GameState): Building | undefined {
+  const schools = buildingIndex(state).schools;
   let best: Building | undefined;
-  for (const b of state.buildings) {
-    if (isKind(b.kind, 'school') && !onWildLand(state, b) && (!best || LEVEL_OF[b.kind] > LEVEL_OF[best.kind])) best = b;
+  for (let i = 0; i < schools.length; i++) {
+    const b = schools[i]!;
+    if (!onWildLand(state, b) && (!best || LEVEL_OF[b.kind] > LEVEL_OF[best.kind])) best = b;
   }
   return best;
 }

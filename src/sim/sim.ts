@@ -13,7 +13,7 @@ import { stepLandmarks } from './landmarks';
 import { comfortMore, fishEachSeason, happyMore, payMore, reachMore, stepResearch } from './research';
 import { stepTrade } from './trade';
 import {
-  besides, buildingAt, stepConstruction, refreshBonuses, refreshCapacity, type Building, type GameState, type Needs,
+  besides, buildingAt, buildingIndex, stepConstruction, refreshBonuses, refreshCapacity, type Building, type GameState, type Needs,
 } from './state';
 import { momentAt, tendGrowth } from './seasons';
 import { sunUp, timeOfDay, weatherAt } from './weather';
@@ -44,48 +44,74 @@ export function recompute(state: GameState): void {
   state.derivedRev = state.rev;
 
   refreshCapacity(state);
-  let population = 0;
-  const homes: Building[] = [];
-  const wells: Building[] = [];
-  const markets: Building[] = [];
-  const pretty: Building[] = [];
-  const places: number[] = [];
-  const producers: Building[] = [];
+  const idx = buildingIndex(state);
 
-  for (const b of state.buildings) {
-    const def = BUILDINGS[b.kind];
-    population += b.residents;
-    if (def.produce || b.kind === 'field') producers.push(b);
-    if (def.housing) homes.push(b);
-    if (def.waterRadius) wells.push(b);
-    if (def.marketRadius) markets.push(b);
-    if (def.beauty) pretty.push(b);
+  const homes = idx.homes;
+  const wells = idx.wells;
+  const markets = idx.markets;
+  const pretty = idx.pretty;
+
+  let population = 0;
+  for (let i = 0; i < homes.length; i++) population += homes[i]!.residents;
+
+  const places: number[] = [];
+  for (let i = 0; i < state.buildings.length; i++) {
+    const b = state.buildings[i]!;
     if (VISITABLE.has(b.kind)) places.push(b.id);
   }
 
   state.population = population;
   state.places = places;
-  state.producers = producers;
+  state.producers = idx.producers;
   refreshBonuses(state);
 
-  // What each pretty thing gives: its comfort, more beside a path (a birch along the way).
-  const worth: number[] = [];
-  for (const p of pretty) {
-    const def = BUILDINGS[p.kind];
-    const comfort = def.beauty! + (def.pathBeauty && besides(state, 'road', p.x, p.y, def.w, def.h) ? def.pathBeauty : 0);
-    worth.push(comfort * (1 + comfortMore(state, p.kind)));
+  if (homes.length === 0) return;
+
+  // Bounding box of all homes' centres: skip distant wild trees that cannot reach any home.
+  let hMinX = Infinity;
+  let hMaxX = -Infinity;
+  let hMinY = Infinity;
+  let hMaxY = -Infinity;
+  for (let i = 0; i < homes.length; i++) {
+    const h = homes[i]!;
+    const hd = BUILDINGS[h.kind];
+    const cx = h.x + hd.w / 2;
+    const cy = h.y + hd.h / 2;
+    if (cx < hMinX) hMinX = cx;
+    if (cx > hMaxX) hMaxX = cx;
+    if (cy < hMinY) hMinY = cy;
+    if (cy > hMaxY) hMaxY = cy;
   }
-  for (const home of homes) {
+
+  // What each nearby pretty thing gives, kept in exact `state.buildings` order.
+  const nearPretty: Building[] = [];
+  const nearWorth: number[] = [];
+  const nearRadius: number[] = [];
+  for (let i = 0; i < pretty.length; i++) {
+    const p = pretty[i]!;
+    const def = BUILDINGS[p.kind];
+    const r = def.beautyRadius! + reachMore(state, p.kind);
+    const pcx = p.x + def.w / 2;
+    const pcy = p.y + def.h / 2;
+    if (pcx + r < hMinX || pcx - r > hMaxX || pcy + r < hMinY || pcy - r > hMaxY) continue;
+    const comfort = def.beauty! + (def.pathBeauty && besides(state, 'road', p.x, p.y, def.w, def.h) ? def.pathBeauty : 0);
+    nearPretty.push(p);
+    nearWorth.push(comfort * (1 + comfortMore(state, p.kind)));
+    nearRadius.push(r);
+  }
+
+  for (let hi = 0; hi < homes.length; hi++) {
+    const home = homes[hi]!;
     home.needs.water = wells.some((w) => within(home, w, BUILDINGS[w.kind].waterRadius! + reachMore(state, w.kind))) ? 1 : 0;
     home.needs.market = markets.some((m) => within(home, m, BUILDINGS[m.kind].marketRadius! + reachMore(state, m.kind))) ? 1 : 0;
     let beauty = doorstep(state, home);
     let night = 0;
     let rain = 0;
-    for (let i = 0; i < pretty.length; i++) {
-      const p = pretty[i]!;
+    for (let i = 0; i < nearPretty.length; i++) {
+      const p = nearPretty[i]!;
+      if (!within(home, p, nearRadius[i]!)) continue;
       const def = BUILDINGS[p.kind];
-      if (!within(home, p, def.beautyRadius! + reachMore(state, p.kind))) continue;
-      beauty += worth[i]!;
+      beauty += nearWorth[i]!;
       night += def.light ?? 0;
       rain += def.shelter ?? 0;
     }
@@ -151,13 +177,13 @@ export function settleNeeds(state: GameState): void {
   const rain = WEATHER[weatherAt(state)].rain > 0;
   let weighted = 0;
   let potential = 0;
-  let homes = 0;
-  for (const b of state.buildings) {
-    if (!BUILDINGS[b.kind].housing) continue;
+  const homeList = buildingIndex(state).homes;
+  const homes = homeList.length;
+  for (let i = 0; i < homes; i++) {
+    const b = homeList[i]!;
     b.needs.food = food;
     b.needs.jobs = jobs;
     b.needs.beauty = comfortNow(b, night, rain);
-    homes++;
     potential += b.happiness;
     weighted += b.happiness * b.residents;
   }
@@ -198,13 +224,14 @@ function needsTick(state: GameState): void {
 
   let weighted = 0;
   let potential = 0;
-  let homes = 0;
   // No more move in than the era houses: raise the town hall to grow past it.
   const cap = populationCap(state.era);
+  const homeList = buildingIndex(state).homes;
+  const homes = homeList.length;
 
-  for (const b of state.buildings) {
-    const capacity = BUILDINGS[b.kind].housing;
-    if (!capacity) continue;
+  for (let i = 0; i < homes; i++) {
+    const b = homeList[i]!;
+    const capacity = BUILDINGS[b.kind].housing!;
     b.needs.food = food;
     b.needs.jobs = jobs;
     b.needs.beauty = comfortNow(b, night, rain > 0);
@@ -237,7 +264,6 @@ function needsTick(state: GameState): void {
       b.leaveTimer = 0;
     }
 
-    homes++;
     potential += b.happiness;
     weighted += b.happiness * b.residents;
   }

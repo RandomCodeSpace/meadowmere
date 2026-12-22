@@ -34,6 +34,23 @@ describe('labels over small things', () => {
     expect(labelHtml(about(state, field.id)!).match(/<button/g)).toHaveLength(1);
   });
 
+  it('say what a hen, a sheep and a cow bring: the resource with its amount, and what is collected in words', () => {
+    const state = emptyState(7);
+    for (const [kind, title, icon, name, collect] of [
+      ['coop', 'Hen', 'food', 'food', 'Collect eggs'], ['sheep_pen', 'Sheep', 'coins', 'coins', 'Collect wool'], ['cow_pen', 'Cow', 'food', 'food', 'Collect milk'],
+    ] as const) {
+      const pen = insertBuilding(state, kind, TOWNHALL_X + 6, TOWNHALL_Y + 4 * state.buildings.length);
+      const { amount } = BUILDINGS[kind].produce!;
+      const brings = { icon, text: `+${amount}`, label: `${amount} ${name}` };
+      const label = () => labelOf(state, { type: 'animal', penId: pen.id, index: 0 }, NO_TRADES)!;
+      pen.batchStart = state.time;
+      expect(label()).toMatchObject({ title, action: { act: 'open' } });
+      expect(label().facts).toContainEqual(brings);
+      pen.batchStart = -1e6;
+      expect(label()).toMatchObject({ title, facts: [], action: { act: 'collect', label: collect, gains: [brings], go: true } });
+    }
+  });
+
   it('keep to at most four facts for a home’s decoration, a villager’s needs and water', () => {
     const state = emptyState(7);
     const bench = insertBuilding(state, 'bench', TOWNHALL_X + 6, TOWNHALL_Y);
