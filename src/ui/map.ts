@@ -221,7 +221,7 @@ export class VillageMap {
 
   /** Stands every pin on its place, clear of the others and of the interface. */
   private layOut(): void {
-    const rects = ['#sky', '#map .edit', '#map .close', '#top'].map((what) => stage.rect(document.querySelector(what)!.getBoundingClientRect()));
+    const rects = ['#sky', '#map .edit', '#map .close', '#top', '#toasts'].map((what) => stage.rect(document.querySelector(what)!.getBoundingClientRect()));
     // A finger that means a button may land a little beside it.
     const taken = rects.map((r) => ({ x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width / 2 + 6, h: r.height / 2 + 10 }));
     // From the level in one corner to close in the other: clear of the phone's island and its home indicator.

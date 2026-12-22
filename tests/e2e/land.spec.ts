@@ -37,16 +37,17 @@ test('tap wild land, see what it costs, buy it, and keep it after a reload', asy
   await panel.locator('[data-act="close"]').tap();
   await expect(panel).toBeHidden();
 
-  // Building on wild land is refused with a message, and nothing is built.
+  // With a building in hand a tap on wild land shows what it costs, and nothing is built.
   await page.locator('#toolbar [data-tool="build"]').tap();
   await page.locator('#cards .card[data-kind="cottage"]').tap();
   const built = await page.evaluate(() => (window as GameWindow).meadowmere!.state.stats.built);
   point = await lookAt(page, INSIDE);
   await page.touchscreen.tap(point.x, point.y);
-  await expect(page.locator('#toasts')).toContainText('not yours yet');
-  expect(await page.evaluate(() => (window as GameWindow).meadowmere!.state.stats.built)).toBe(built);
-  await page.locator('#palette .close').tap();
+  await expect(panel.locator('h2')).toContainText('Wild land');
   await expect(page.locator('#palette')).toBeHidden();
+  expect(await page.evaluate(() => (window as GameWindow).meadowmere!.state.stats.built)).toBe(built);
+  await panel.locator('[data-act="close"]').tap();
+  await expect(panel).toBeHidden();
 
   // With the level and the coins, the panel offers it; one buy, however many taps.
   const coins = await page.evaluate((price) => {
