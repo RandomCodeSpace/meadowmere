@@ -599,6 +599,7 @@ class Game {
   prefetchAges(): void {
     const models = this.renderer.models;
     for (const age of neededAges(this.state)) void models.ensureAge(age);
+    if (this.renderer.eraAnimating || this.pendingEra !== null) return;
     const next = nextAgeFor(this.state.era);
     if (next) void models.ensureAge(next, undefined, true);
   }
@@ -2167,9 +2168,9 @@ class Game {
           break;
         }
         case 'era': {
-          this.prefetchAges();
           const from = this.renderer.currentEra >= 0 ? this.renderer.currentEra : Math.max(0, event.era - 1);
           this.beginEraTransition(from, event.era);
+          this.prefetchAges();
           break;
         }
         case 'merchant':
@@ -2300,6 +2301,7 @@ class Game {
 
   private finishEra(era: number): void {
     this.pendingEra = null;
+    this.prefetchAges();
     if (this.selected && isKind(this.selected.kind, 'townhall')) this.hud.select(this.selected);
     const def = ERAS[era];
     if (!def) return;
