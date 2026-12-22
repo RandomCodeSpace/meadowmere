@@ -275,7 +275,7 @@ describe('improving homes', () => {
     const cottage = placeBuilding(state, 'cottage', ...spot(4, 0))!;
     state.level = MAX_LEVEL;
     inEra(state);
-    state.wood = state.stone = 1000;
+    state.wood = state.stone = 2000;
     expect(improve(state, cottage.id)).not.toBeNull();
     expect(upgradeError(state, cottage)).toBe('coins');
     state.coins = 100_000;
