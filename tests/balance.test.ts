@@ -138,7 +138,8 @@ describe('balance upgrade decision helper', () => {
     const state = emptyState(7);
     state.level = 5;
     state.coins = 500;
-    insertBuilding(state, 'townhall', TOWNHALL_X, TOWNHALL_Y);
+    state.wood = 100;
+    insertBuilding(state, 'townhall_2', TOWNHALL_X, TOWNHALL_Y);
     insertBuilding(state, 'well', TOWNHALL_X + 4, TOWNHALL_Y);
     // Place a cottage 7.5 tiles away: outside well radius (6), inside well_2 radius (9).
     insertBuilding(state, 'cottage', TOWNHALL_X + 11, TOWNHALL_Y);
@@ -185,9 +186,10 @@ describe('balance upgrade decision helper', () => {
       }),
     ).toBeNull();
 
-    state.wood = BUILDINGS.coop_2.wood!;
+    // As much again as the goal of the first cottage keeps back.
+    state.wood = BUILDINGS.coop_2.improve!.wood + BUILDINGS.cottage_2.wood!;
     // Enough for coop_2: selects coop -> coop_2 for produce gain.
-    state.coins = 350;
+    state.coins = BUILDINGS.coop_2.improve!.coins + 90;
     const coopPick = pickUpgradeCandidate(state, {
       weights: defaultWeights,
       reserve: 40,
@@ -202,7 +204,7 @@ describe('balance upgrade decision helper', () => {
 
     // When storage is tight and coins allow barn_2, barn_2 is eligible; when only townhall remains with ample coins, townhall_2 is chosen.
     state.coins = 4000;
-    state.wood = BUILDINGS.barn_2.wood!;
+    state.wood = BUILDINGS.barn_2.improve!.wood + BUILDINGS.cottage_2.wood!;
     const barnPick = pickUpgradeCandidate(state, {
       weights: { ...defaultWeights, produce: 0, storage: 5 },
       reserve: 40,
@@ -219,7 +221,7 @@ describe('balance upgrade decision helper', () => {
     const hallOnly = emptyState(7);
     hallOnly.level = 8;
     hallOnly.coins = 5000;
-    hallOnly.wood = BUILDINGS.townhall_2.wood!;
+    hallOnly.wood = BUILDINGS.townhall_2.improve!.wood;
     insertBuilding(hallOnly, 'townhall', TOWNHALL_X, TOWNHALL_Y);
     catchUp(hallOnly);
     hallOnly.population = 40;

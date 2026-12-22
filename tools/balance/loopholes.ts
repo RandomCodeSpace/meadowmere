@@ -8,7 +8,9 @@ import {
   BUILDINGS, CANAL_DIG_SECONDS, CROPS, ERAS, LANDMARKS, LANDMARK_KINDS, LEAVE_SECONDS, MAX_LEVEL, REFUND, REQUESTS, REQUEST_MINUTE_BASE,
   REQUEST_MINUTE_PER_LEVEL, STORES, TREE_REGROW_SECONDS,
   VALUE, isKind, type BuildingDef, type BuildingKind, type Stored,
+  FESTIVAL_ORDER,
 } from '../../src/sim/defs';
+import { payLevel } from '../../src/sim/eras';
 import { finishDig } from '../../src/sim/citizens';
 import { FINISHED, startRestoring } from '../../src/sim/landmarks';
 import { QUESTS, checkQuests } from '../../src/sim/quests';
@@ -19,7 +21,9 @@ import {
   cancelImprovement, cancelOrFillCanal, finishImprovement, insertBuilding, markCanal, newGame, onWildLand, paidFor, placeBuilding, plantCrop,
   produceReady, refreshCapacity, refundOf, removeBuilding, stepConstruction, tileIndex, townHall, upgradeBuilding, upgradeError,
   type Building, type Cost, type GameState,
+  defNow,
 } from '../../src/sim/state';
+import { cheer, stepFestivals } from '../../src/sim/festivals';
 import { makeRequest, stepRequests } from '../../src/sim/requests';
 import { payMore, refundMore } from '../../src/sim/research';
 import { makeDeal, swapWithMerchant } from '../../src/sim/trade';
@@ -135,7 +139,7 @@ export function runLoopholeHunt(
     const s = rich(last.save);
     for (const old of clearable(s, def.kind)) removeBuilding(s, old.id);
     // The village has had one like it before: its experience is paid.
-    s.raised[def.kind] = Math.max(s.raised[def.kind] ?? 0, 1);
+    for (let k: BuildingKind | undefined = def.kind; k; k = BUILDINGS[k].upgradeTo) s.raised[k] = Math.max(s.raised[k] ?? 0, 1);
     const built = s.stats.built;
     const before = { coins: s.coins, wood: s.wood, stone: s.stone };
     probe(s, `build_clear_${def.kind}`, 'build_clear', last.label, [`build ${def.kind}`, 'clear it at once'], () => {
@@ -156,10 +160,11 @@ export function runLoopholeHunt(
       finish(s, b);
       const refund = removeBuilding(s, b.id)!;
       for (const what of ['wood', 'stone'] as const) {
-        if ((def[what] ?? 0) > 1 && refund[what] === 0) {
+        const paid = defNow(s, def.kind)[what] ?? 0;
+        if (paid > 1 && refund[what] === 0) {
           add({
             id: 'build_clear_material_loss', category: 'build_clear', kind: 'loss', severity: 'medium', stateLabel: last.label,
-            title: `Clearing a building gives none of its ${what} back`, steps: [`build ${def.kind}`, 'clear it'], amounts: `${def[what]} ${what} lost`,
+            title: `Clearing a building gives none of its ${what} back`, steps: [`build ${def.kind}`, 'clear it'], amounts: `${paid} ${what} lost`,
           });
         }
       }
@@ -302,8 +307,8 @@ export function runLoopholeHunt(
       const kinds = ask.do === 'place' ? ask.kinds : [ask.do === 'path' ? 'road' : ask.do === 'need' && ask.need === 'water' ? 'well' : 'market'] as const;
       // What the village cannot build yet it cannot build and clear either.
       const open = kinds.filter((kind) => s.level >= BUILDINGS[kind].level && s.era >= (BUILDINGS[kind].era ?? 0));
-      const lost = Math.min(...open.map((kind) => BUILDINGS[kind].cost)) * (1 - REFUND - refundMore(s));
-      const work = minutes * (REQUEST_MINUTE_BASE + REQUEST_MINUTE_PER_LEVEL * s.level) * (1 + payMore(s, 'wishes'));
+      const lost = Math.min(...open.map((kind) => defNow(s, kind).cost)) * (1 - REFUND - refundMore(s));
+      const work = minutes * (REQUEST_MINUTE_BASE + REQUEST_MINUTE_PER_LEVEL * payLevel(s)) * (1 + payMore(s, 'wishes'));
       if (r.coins - lost > work + 1) {
         add({
           id: `wish_${r.kind}_churn`, category: 'wishes', kind: 'gain', severity: 'medium', stateLabel: mid.label,
@@ -316,6 +321,31 @@ export function runLoopholeHunt(
       stepRequests(s);
       return true;
     });
+  }
+
+  // ---- 6b. Festivals: a decoration put up and away gives nothing, and one season has one festival, however much is done ----
+  {
+    const s = rich(last.save);
+    s.festivals.won = [...FESTIVAL_ORDER];
+    probe(s, 'festival_decor', 'festivals', last.label, ['put up what a festival gave', 'put it away'], () => {
+      for (const kind of FESTIVAL_ORDER) {
+        const b = put(s, kind);
+        if (b) removeBuilding(s, b.id);
+      }
+    });
+    const held = s.festivals.last;
+    s.events.length = 0;
+    for (let i = 0; i < 2000; i++) {
+      cheer(s, 'wish');
+      stepFestivals(s);
+    }
+    const begun = s.events.filter((e) => e.type === 'festival').length;
+    if (begun > (held === s.festivals.last ? 0 : 1)) {
+      add({
+        id: 'festival_twice', category: 'festivals', kind: 'gain', severity: 'high', stateLabel: last.label,
+        title: 'More than one festival in a season', steps: ['fill the bar again and again'], amounts: `${begun} festivals`,
+      });
+    }
   }
 
   // ---- 7. A full store: everything waits, and clearing a barn takes nothing away ------------------------------

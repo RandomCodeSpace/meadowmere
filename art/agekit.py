@@ -18,6 +18,7 @@ Look at art/previews and at the thumbnail at 60 px: when it does not read there,
 """
 import math
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -25,6 +26,7 @@ _argv, sys.argv = sys.argv, [*sys.argv[:1], "--", "-"]  # borrow the pieces, bui
 import build_buildings as b
 sys.argv = _argv
 import common as c
+from mathutils import Euler
 
 box, cyl, cone, ball, beam = c.box, c.cylinder, c.cone, c.sphere, b.beam
 tau = math.tau
@@ -136,9 +138,9 @@ def stepped_gable(x, y, z, w, h, n, color, cap=b.pale, depth=.14):
     box((w/n*.7, depth+.07, .06), (x, y, z+h+.02), cap)
 
 
-def clock(x, y, z, r):
+def clock(x, y, z, r, face=WHITE):
     cyl(r+.045, .07, (x, y, z), GOLD, 18, (90, 0, 0))
-    cyl(r, .05, (x, y-.022, z), WHITE, 18, (90, 0, 0))
+    cyl(r, .05, (x, y-.022, z), face, 18, (90, 0, 0))
     for i in range(4):
         a = i*tau/4
         box((.03, .02, .05), (x+r*.78*math.sin(a), y-.052, z+r*.78*math.cos(a)), b.dark, (0, math.degrees(a), 0))
@@ -152,7 +154,12 @@ def clock(x, y, z, r):
 GLASS, GLASS_L, GLASS_D = "#7CC7E6", "#C2ECF8", "#3E86AE"
 SHELL, SHELL_D = "#F7FAFB", "#D5E0E6"
 GLOW, SUN_GLOW = "#6FF0F2", "#FFD98A"
+# What the last two ages do after dark: their glass lights up like windows, and only what is off the ground shines.
+LIT_GLASS = "#7CC8E7"
+AQUA, SAND = "#BDE8EA", "#F3E0B4"  # rings and rails of light that lie on the ground, so they do not glow
+CORAL, APRICOT, CREAMY = "#F59A7C", "#FFCBA2", "#FFF0DC"  # the homes of the last age, a pale cousin of terracotta
 CEDAR = ("#C98A52", "#B87840")
+BOARDS = ("#D9805A", "#C86B48", "#E39A72")  # roofs of the homes of the Green City: warm, as homes are in every age
 SHELLS = (SHELL, SHELL_D)
 
 
@@ -170,7 +177,9 @@ def pane(x, y, z, w, h, side=False, lines=2, frame=IRON):
     """A big sheet of glass with slim frames, on the front or on the right-hand side."""
     size = lambda a, d, v: (d, a, v) if side else (a, d, v)
     at = lambda u, d, v: (x+d, y+u, z+v) if side else (x+u, y-d, z+v)
+    # The frame shows LINE wide all round, inside the size asked for.
     box(size(w+.05, .05, h+.05), at(0, .01, 0), frame)
+    w, h = w-.055, h-.055
     box(size(w, .05, h), at(0, .025, 0), GLASS)
     # Light lies across it from corner to corner.
     for k, a in enumerate((-.2, .16)):
@@ -181,12 +190,27 @@ def pane(x, y, z, w, h, side=False, lines=2, frame=IRON):
         box(size(.025, .06, h), at(-w/2+w*i/lines, .03, 0), frame)
 
 
+def panel(x, y, z, w, d, rot=(0, 0, 0), t=.035):
+    """A sun panel round (x, y, z): a few big fields between wide pale lines. A fine net would flicker (see LINE)."""
+    box((w, d, t), (x, y, z), "#20426B", rot)
+    m = b.Matrix.Translation((x, y, z)) @ Euler([math.radians(a) for a in rot]).to_matrix().to_4x4()
+    bars = [(w*(i/n-.5), 0, .055, d) for n in [3 if w >= .4 else 2] for i in range(1, n)]
+    bars += [(0, d*(i/n-.5), w, .055) for n in [3 if d >= .7 else 2] for i in range(1, n)] if d >= .28 else []
+    for u, v, a, e in bars:
+        c.mesh([tuple(m @ b.Vector((u+i*a/2, v+j*e/2, t/2+.006))) for i, j in ((-1, -1), (1, -1), (1, 1), (-1, 1))], [(0, 1, 2, 3)], "#7FA8D6")
+
+
+def boards(x, y, z, w, d, rot=(0, 0, 0), n=5, t=.05):
+    """A roof of broad terracotta boards that run from front to back."""
+    m = Euler([math.radians(a) for a in rot]).to_matrix()
+    for i in range(n):
+        p = b.Vector((x, y, z))+m @ b.Vector((w*((i+.5)/n-.5), 0, .012*(i % 2)))
+        box((w/n, d-.04*(i % 2), t), tuple(p), BOARDS[(i*2) % 3], rot)
+
+
 def solar(x, y, z, w=.5, d=.34, tilt=24):
-    box((w, d, .035), (x, y, z+.1), "#20426B", (tilt, 0, 0))
-    for i in range(1, 4):
-        box((.014, d, .042), (x-w/2+w*i/4, y, z+.1), "#7FA8D6", (tilt, 0, 0))
-    box((w, .014, .042), (x, y, z+.1), "#7FA8D6", (tilt, 0, 0))
-    cyl(.02, .14, (x, y+.08, z+.06), IRON, 6)
+    panel(x, y, z+.1, w, d, (tilt, 0, 0))
+    cyl(.03, .14, (x, y+.08, z+.06), IRON, 6)
 
 
 def small_tree(x, y, z, s=1):
@@ -272,9 +296,9 @@ PAINT = {
         (["#20525B", b.verdigris, "#58ABA1"], {"hall": "#5E3A86"})],
     6: [(CEDAR, {"hall": "#6A4590", "farm": "#DCAE42", "services": "#3F8A5E", "animals": "#D98E90", "storage": "#5E4A42",
                  "crafts": "#4678B8", "water": "#3FA5AC", "wilds": "#6A7078"}),
-        ([WHITE], {"hall": "#C3A9E2", "farm": "#F0D68C", "services": "#B4DBBE", "animals": "#F0C2C8", "storage": "#B49C8E",
+        ([WHITE], {"hall": "#74499F", "farm": "#F0D68C", "services": "#B4DBBE", "animals": "#F0C2C8", "storage": "#B49C8E",
                    "crafts": "#AECAF0", "water": "#A6DEE2", "wilds": "#C3C8CC"})],
-    7: [(SHELLS, {"hall": "#B79BDC", "farm": "#F0D27C", "services": "#9AD0AC", "animals": "#F2B8C0", "storage": "#B2988A",
+    7: [(SHELLS, {"homes": "#FFE2CB", "hall": "#B79BDC", "farm": "#F0D27C", "services": "#9AD0AC", "animals": "#F2B8C0", "storage": "#B2988A",
                   "crafts": "#92B8EA", "water": "#8AD6DC", "wilds": "#AEB6BE"})],
 }
 
@@ -313,12 +337,28 @@ def paint(name):
                 slot.material = c.mat(tone)
 
 
+def after_dark(name):
+    """Glass of the last two ages lights up; rings of light on the ground are only painted."""
+    kind, _, age = name.partition("_a")
+    if age[:1] not in ("6", "7") or not any(kind in kinds for kinds in USES.values()):
+        return
+    b.bpy.context.view_layer.update()
+    for o in b.parts():
+        low = max((o.matrix_world @ v.co).z for v in o.data.vertices) < .3
+        for slot in o.material_slots:
+            tone = {GLASS: LIT_GLASS, GLOW: AQUA if low else None, SUN_GLOW: SAND if low else None}.get(slot.material and slot.material.name)
+            if tone:
+                slot.material = c.mat(tone)
+
+
 # ---- The lamp at the door ----------------------------------------------------------------
 
 # Roofs lose their colour after dark, so every public building hangs out one lamp in the colour of its use. Stores
 # have ember for their brown, which cannot shine. OWN_LIGHTS in src/render/pack.ts has the same colours: there a light
 # keeps its hue, where windows all glow warm. Homes, pens and the hall have no such lamp.
-LAMPS = {"services": "#1FD868", "crafts": "#1E62FF", "storage": "#FF6A1F", "farm": "#F2E600"}
+# Each is glass with a light in it: the rim, the pane and the heart of it.
+LAMPS = {"services": ["#2C8A55", "#55CF86", "#C2F5D2"], "crafts": ["#2F55B8", "#5587F0", "#C6DAFF"],
+         "storage": ["#B8531F", "#F48A4E", "#FFDDBE"], "farm": ["#AD9A10", "#E8DA4C", "#FFFAC4"]}
 LAMP_KINDS = [k for use in LAMPS for k in USES[use] if k != "field"]
 LAMP_METAL = (b.dark, b.dark, IRON, IRON, GOLD, WHITE, SHELL)
 # It hangs where the line from the camera meets the wall: (x, y) of a point on that line, and how high. The corner
@@ -352,8 +392,92 @@ def lamp_at_door(name):
     p = wall-way*.2
     beam(wall+way*.04, p-way*.05, .05, metal)
     cone(.2, .04, .12, (p.x, p.y, z-.05), metal, 6)
-    cyl(.15, .27, (p.x, p.y, z-.235), LAMPS[use], 6)
+    rim, pane, heart = LAMPS[use]
+    cyl(.15, .27, (p.x, p.y, z-.235), rim, 6)
+    flat = .15*math.cos(math.pi/6)
+    for i in range(6):
+        a = (i+.5)*math.tau/6
+        out, side = b.Vector((math.cos(a), math.sin(a), 0)), b.Vector((-math.sin(a), math.cos(a), 0))
+        if out.x-out.y < -.2:
+            continue  # turned away from the camera for good
+        for color, w, h, lift in ((pane, .0765, .1, .003), (heart, .042, .064, .006)):
+            at = b.Vector((p.x, p.y, z-.235))+out*(flat+lift)
+            # The pane goes from edge to edge, with the rim above and below: a rim beside it would be a thin line.
+            c.mesh([tuple(at+side*w*u+b.Vector((0, 0, h*v))) for u, v in (((-1, -1), (1, -1), (1, 1), (-1, 1)) if color == pane else
+                                                                                    ((-1, -.5), (-.5, -1), (.5, -1), (1, -.5), (1, .5), (.5, 1), (-.5, 1), (-1, .5)))], [(0, 1, 2, 3) if color == pane else tuple(range(8))], color)
     cyl(.17, .05, (p.x, p.y, z-.39), metal, 6)
+
+
+# The thinnest line a phone shows without a flicker while the view creeps, before `generate` makes all a hair smaller.
+LINE = .048
+
+
+def lighten(name):
+    """Homes stand in the village by the dozen: small blossoms get eight faces, and faces hidden inside a box go."""
+    if not re.match(r"cottage_a[5-7]", name):
+        return
+    b.bpy.context.view_layer.update()
+    for o in b.parts():
+        if o.name.startswith("sphere") and len(o.data.polygons) == 20 and max(o.dimensions) < .24:
+            r = max(v.co.length for v in o.data.vertices)*1.12
+            tone, place = o.data.materials[0], o.matrix_world.copy()
+            new = c.mesh([(r, 0, 0), (0, r, 0), (-r, 0, 0), (0, -r, 0), (0, 0, r), (0, 0, -r)],
+                         [(i, (i+1) % 4, 4) for i in range(4)]+[((i+1) % 4, i, 5) for i in range(4)], "white")
+            new.data.materials[0] = tone
+            new.matrix_world = place
+            b.bpy.data.objects.remove(o, do_unlink=True)
+    b.bpy.context.view_layer.update()
+    whole = []
+    for o in b.parts():
+        if o.name.startswith("box") and len(o.data.vertices) == 8 and not o.vertex_groups:
+            half = [max(abs(v.co[i]) for v in o.data.vertices) for i in range(3)]
+            # Strictly inside, and clear of rounded edges.
+            room = .03 if o.modifiers else .002
+            whole.append((o, o.matrix_world.inverted(), [h-room/max(1e-6, abs(s)) for h, s in zip(half, o.matrix_world.to_scale())]))
+    for o in b.parts():
+        if o.vertex_groups:
+            continue
+        gone = []
+        for p in o.data.polygons:
+            at = [o.matrix_world @ o.data.vertices[i].co for i in p.vertices]
+            if any(all(abs(u) < h for q in at for u, h in zip(m @ q, half)) for other, m, half in whole if other is not o):
+                gone.append(p.index)
+        if gone:
+            bm = c.bmesh.new()
+            bm.from_mesh(o.data)
+            bm.faces.ensure_lookup_table()
+            c.bmesh.ops.delete(bm, geom=[bm.faces[i] for i in gone], context="FACES")
+            bm.to_mesh(o.data)
+            bm.free()
+
+
+def close_joints(name):
+    """No gaps between the bricks, planks and slates of the later ages: a gap is a thin dark line."""
+    b.JOINT[0] = 0 if re.search(r"_a[4-7]", name) else .007
+
+
+def sturdy(name):
+    """Posts, rails, wires and seams of the later ages are at least LINE wide: thinner ones blink at the usual zoom.
+
+    What was thicker stays a little thicker, or a rail would lie in one plane with its posts."""
+    if not re.search(r"_a[4-7]", name):
+        return
+    b.bpy.context.view_layer.update()
+    for o in b.parts():
+        if not o.name.startswith(("box", "cyl")):
+            continue
+        co = [v.co for v in o.data.vertices]
+        lo, hi = ([f(v[i] for v in co) for i in range(3)] for f in (min, max))
+        size = [(hi[i]-lo[i])*abs(o.scale[i]) for i in range(3)]
+        thin, wide, long = sorted(range(3), key=lambda i: size[i])
+        if size[wide] >= .1 or size[long] < 2.4*size[wide] or size[long] < .1:
+            continue  # no line
+        for i in (thin, wide):
+            # What is thinner than this lies on a wall as a seam: only its width shows.
+            if .018 <= size[i] < LINE+.02 or (i == wide and 0 < size[i] < LINE+.02):
+                mid, f = (lo[i]+hi[i])/2, max(1, (LINE+.3*size[i])/size[i])
+                for v in o.data.vertices:
+                    v.co[i] = mid+(v.co[i]-mid)*f
 
 
 # ---- Building the models -----------------------------------------------------------------
@@ -363,8 +487,12 @@ def generate(models):
     for name in c.requested(models):
         build, size, budget = models[name]
         c.reset_scene()
+        close_joints(name)
         build()
         paint(name)
+        after_dark(name)
+        sturdy(name)
+        lighten(name)
         lamp_at_door(name)
         # A hair smaller and higher: eaves and doorsteps stay inside the plot. Tips that dip into the earth are cut level.
         m = b.Matrix.Translation((0, 0, .012)) @ b.Matrix.Scale(.955, 4)

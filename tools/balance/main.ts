@@ -1,10 +1,11 @@
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { availableParallelism, constants, setPriority, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { Worker, isMainThread, parentPort } from 'node:worker_threads';
+import { encodeBackupSync, serialize } from '../../src/sim/save';
 import { parseArgs as parseCliArgs, type CliOptions } from './args';
-import { buildCatalog } from './catalog';
+import { buildCatalog, type Catalog } from './catalog';
 import { runLoopholeHunt } from './loopholes';
 import { assembleReport, formatCompareReport, formatTextReport } from './report';
 import {
@@ -42,10 +43,22 @@ function selectStrategies(opts: CliOptions): StrategySpec[] {
 }
 
 type WorkerJob =
-  | { id: number; label: string; kind: 'strategy'; spec: StrategySpec; seed: number }
+  | { id: number; label: string; kind: 'strategy'; spec: StrategySpec; seed: number; saves: string | null }
   | { id: number; label: string; kind: 'crops'; seed: number; apm: number }
   | { id: number; label: string; kind: 'probes'; seed: number }
   | { id: number; label: string; kind: 'loopholes'; seed: number };
+
+/** Plays one village; with `saves` it leaves the village there as it stood at the start and the end of each age: a save, and a backup to load in Settings. */
+function play(job: Extract<WorkerJob, { kind: 'strategy' }>, catalog: Catalog): RunSummary {
+  const { saves } = job;
+  if (!saves) return runStrategy(job.spec, catalog, job.seed);
+  mkdirSync(saves, { recursive: true });
+  return runStrategy(job.spec, catalog, job.seed, undefined, (state, age, when) => {
+    const file = join(saves, `${job.spec.id}-${job.seed}-age${age}-${when}`);
+    writeFileSync(`${file}.json`, JSON.stringify(serialize(state, Date.now())));
+    writeFileSync(`${file}.txt`, encodeBackupSync(state, Date.now()));
+  });
+}
 
 type WorkerReply =
   | { id: number; label: string; kind: 'strategy'; result: RunSummary }
@@ -58,7 +71,7 @@ if (!isMainThread && parentPort) {
   const catalog = buildCatalog();
   parentPort.on('message', (job: WorkerJob) => {
     if (job.kind === 'strategy') {
-      parentPort!.postMessage({ id: job.id, label: job.label, kind: 'strategy', result: runStrategy(job.spec, catalog, job.seed) } satisfies WorkerReply);
+      parentPort!.postMessage({ id: job.id, label: job.label, kind: 'strategy', result: play(job, catalog) } satisfies WorkerReply);
     } else if (job.kind === 'crops') {
       parentPort!.postMessage({ id: job.id, label: job.label, kind: 'crops', result: runCropComparison(catalog, job.seed, job.apm) } satisfies WorkerReply);
     } else if (job.kind === 'probes') {
@@ -111,7 +124,7 @@ async function runJobs(opts: CliOptions, workerEntry?: string): Promise<BalanceR
   for (const spec of orderedSpecs) {
     opts.seeds.forEach((seed, seedIndex) => {
       const jobId = nextId++;
-      jobs.push({ id: jobId, label: `${spec.id}#${seed}`, kind: 'strategy', spec, seed });
+      jobs.push({ id: jobId, label: `${spec.id}#${seed}`, kind: 'strategy', spec, seed, saves: opts.saves });
       strategyJobs.push({ jobId, strategyId: spec.id, seedIndex });
     });
   }
@@ -131,7 +144,7 @@ async function runJobs(opts: CliOptions, workerEntry?: string): Promise<BalanceR
     let done = 0;
     for (const job of jobs) {
       if (job.kind === 'strategy') {
-        results.set(job.id, { id: job.id, label: job.label, kind: 'strategy', result: runStrategy(job.spec, catalog, job.seed) });
+        results.set(job.id, { id: job.id, label: job.label, kind: 'strategy', result: play(job, catalog) });
       } else if (job.kind === 'crops') {
         results.set(job.id, { id: job.id, label: job.label, kind: 'crops', result: runCropComparison(catalog, job.seed, job.apm) });
       } else if (job.kind === 'loopholes') {

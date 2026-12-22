@@ -1,13 +1,13 @@
 // The goal flag's strip: what the village could do next, one card each: the
-// current goal, then what villagers wish for. A festival can join the same row
-// by adding to `wishesOf`.
+// current goal, then what villagers wish for, and the season's festival.
 
 import { icon, iconName, type IconName } from '../icons';
-import { BUILDINGS } from '../sim/defs';
+import { BUILDINGS, FESTIVALS } from '../sim/defs';
+import { festivalOf } from '../sim/festivals';
 import { landmarkStep, nextLandmark } from '../sim/landmarks';
 import { currentQuest } from '../sim/quests';
 import { requestsOf } from '../sim/requests';
-import type { GameState } from '../sim/state';
+import { defNow, type GameState } from '../sim/state';
 import { pictureOf } from './build';
 import { escapeHtml, number, setText } from './dom';
 import { landmarkPicture } from './landmark';
@@ -31,13 +31,18 @@ export function wishesOf(state: GameState, baseUrl: string): Wish[] {
     id: `wish-${r.id}`, picture: icon(iconName(r.emoji)), text: r.text, have: r.have, need: r.need, give: r.give,
     reward: [{ icon: 'coins', count: r.coins }, { icon: 'star', count: r.xp }],
   }));
+  const { kind: next, share, wait, left } = festivalOf(state);
+  if (wait === 0 && left === 0) asked.push({
+    id: 'festival', picture: pictureOf(next, state.era, baseUrl), text: FESTIVALS[next].name,
+    have: Math.floor(share * 100), need: 100, reward: [{ icon: 'festival', count: 1 }],
+  });
   const goal = currentQuest(state);
   if (!goal) return asked;
   const { quest, current, target } = goal;
   const landmark = quest.landmark ? nextLandmark(state) : null;
   const kind = quest.building ?? (quest.era !== undefined ? 'townhall' : null);
   return [{
-    id: 'goal', picture: landmark ? landmarkPicture(landmark, landmarkStep(state, landmark), baseUrl) : kind && BUILDINGS[kind] ? pictureOf(kind, state.era, baseUrl) : icon('goal'),
+    id: 'goal', picture: landmark ? landmarkPicture(landmark, landmarkStep(state, landmark), baseUrl) : kind && BUILDINGS[kind] ? pictureOf(defNow(state, kind).kind, state.era, baseUrl) : icon('goal'),
     text: quest.text, have: current, need: target, reward: [{ icon: 'coins', count: quest.reward }],
   }, ...asked];
 }

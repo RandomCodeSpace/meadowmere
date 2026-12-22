@@ -296,7 +296,7 @@ export interface CropInfo {
 }
 
 export function cropInfo(state: GameState, b: Building): CropInfo | null {
-  if (b.kind !== 'field' || !b.crop) return null;
+  if (!isKind(b.kind, 'field') || !b.crop) return null;
   const def = CROPS[b.crop.kind];
   const stage = cropStage(state, b);
   if (stage === 0) return null;

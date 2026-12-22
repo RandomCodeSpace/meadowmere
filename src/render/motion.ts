@@ -25,6 +25,9 @@ const MOTIONS: Readonly<Record<string, Motion>> = {
   drone: m('hover', 1.1, 0.05),
   // Of the Great Works: the crown of the Tower of Light, and the cabin of the Sky Lift, up its whole stem.
   lamps: m('turn', 0.12), cabin: m('ride', 0.055, 21.4, -2.4),
+  // The festivals (art/build_festivals.py).
+  kites: m('sway', 0.5, 0.3), chimes: m('sway', 0.9, 0.1), blossoms: m('turn', 0.3), rays: m('turn', 0.25), fluke: m('sway', 0.7, 0.16), fireflies: m('turn', 0.35),
+  crown: m('turn', 0.25), gaze: m('sway', 0.35, 0.5), stars: m('turn', 0.35), lanterns: m('turn', 0.2), scarf: m('flap', 1, 0.2),
 };
 
 /** How far along a `ride` is, 0 to 1, after so many ways: up, a rest, down, a rest. */

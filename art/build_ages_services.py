@@ -399,8 +399,6 @@ def market_5():
             if z > .5:
                 x, y, a = street(u, .02)
                 box((.03, w+.03, .09), (x, y, z-h/2-.075), COPPER[1 if z > 1 else 2], (0, 0, a))
-                x, y, a = street(u, .045)
-                box((.02, .025, h), (x, y, z), "#FFFBEF", (0, 0, a))
             else:
                 for t, col in ((-.05, FRUIT[i % 5]), (.05, FRUIT[(i+2) % 5])):
                     x, y, a = street(u+t, .05)
@@ -741,7 +739,8 @@ def hipped(x, y, z, lo, hi, h, colors, rows=4):
     at = lambda f: (lo[0]+(hi[0]-lo[0])*f, lo[1]+(hi[1]-lo[1])*f)
     for k in range(rows):
         w, d = at((k+1.25)/rows)
-        frustum(x, y, z+h*k/rows, at(k/rows), (max(w, .04), max(d, .04)), h/rows*1.25, colors[k % len(colors)])
+        lap = .024 if k else 0  # the foot of a course stands out over the one below, or the two flicker
+        frustum(x, y, z+h*k/rows, tuple(v+lap for v in at(k/rows)), (max(w, .04), max(d, .04)), h/rows*1.25, colors[k % len(colors)])
 
 
 def mug(x, y, z, s=1., body=AMBER, foam="#FFFBEE"):
@@ -1695,7 +1694,7 @@ def clock_tower_4():
             cone(.12, .02, .3, (s*.5, t*.5, 3.18), COPPER[1], 6)
             ball(.04, (s*.5, t*.5, 3.35), GOLD)
     box((1.16, 1.16, .1), (0, 0, 2.98), "#F3ECDA")
-    dial(0, 0, 2.47, .36, .53)
+    dial(0, 0, 2.47, .36, .53, face="#FFF0B8")  # lit after dark
     hipped(0, 0, 3.03, (1.06, 1.06), (.44, .44), .4, (COPPER[2], COPPER[1]), 3)
     box((.4, .4, .16), (0, 0, 3.5), WARM)
     for s in (-1, 1):
@@ -1724,7 +1723,7 @@ def clock_tower_5():
     zc, R = 2.3, .5
     cyl(R*1.12, 1.16, (0, 0, zc), COPPER[2], 22, (90, 0, 0))
     cyl(R*1.12, 1.16, (0, 0, zc), COPPER[1], 22, (0, 90, 0))
-    dial(0, 0, zc, R*.96, .6, face="#FFF4CC")
+    dial(0, 0, zc, R*.96, .6, face="#FFF0B8")  # lit after dark
     for side in range(2):
         before = set(b.parts())
         for i in range(12):
@@ -1782,11 +1781,7 @@ def clock_tower_6():
     dial(0, 0, 2.32, .37, .485, rim=CEDAR[0], face="#FFFFFF", mark="#2F6B45", hour=-60, minute=60)
     solid([(x, y, z) for x in (-.48, .48) for y, z in ((-.48, 2.76), (.48, 2.76), (.48, 3.2))], [(0, 1, 2), (3, 4, 5), (0, 1, 4, 3), (1, 2, 5, 4), (2, 0, 3, 5)], WHITE)
     a = math.degrees(math.atan2(.44, .96))
-    box((.86, .96, .04), (0, -.01, 3.0), "#20426B", (a, 0, 0))
-    for i in range(1, 4):
-        box((.018, .96, .05), (-.43+.215*i, -.01, 3.0), "#7FA8D6", (a, 0, 0))
-    for t in (-.16, .16):
-        box((.86, .018, .05), (0, -.01+t*2*.9, 3.0+t*2*.9*.458), "#7FA8D6", (a, 0, 0))
+    panel(0, -.01, 3.0, .86, .96, (a, 0, 0), .04)
     b.arch(-.0, -w/2-.03, .14, .34, .5, WHITE, .1)
     b.arch(-.0, -w/2-.07, .14, .25, .42, "#E8724C", .06)
     small_tree(-.6, -.62, .14, .95)
@@ -1995,11 +1990,8 @@ def caravan_stop_6():
         beam((u, .74, .56), (u, .24, 1.1), .06, CEDAR[1])
     a = 17
     box((1.72, .96, .06), (-.14, .44, 1.24), WHITE, (a, 0, 0))
-    box((1.62, .86, .05), (-.14, .43, 1.275), "#20426B", (a, 0, 0))
-    for i in range(1, 7):
-        box((.016, .86, .056), (-.95+1.62*i/7, .43, 1.277), "#7FA8D6", (a, 0, 0))
-    for t in (-.14, .14):
-        box((1.62, .016, .056), (-.14, .43+t, 1.277+t*math.tan(math.radians(a))), "#7FA8D6", (a, 0, 0))
+    for u in (-.55, .27):
+        panel(u, .43, 1.275, .79, .86, (a, 0, 0), .05)
     box((.7, .2, .05), (-.42, .6, .34), CEDAR[0])
     for u in (-.25, .25):
         box((.05, .17, .2), (-.42+u, .6, .23), WHITE)

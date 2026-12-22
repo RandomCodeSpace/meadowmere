@@ -2,9 +2,12 @@
 // the way shows its label, wild land its price. And messages wait their turn.
 
 import { expect, type Page } from '@playwright/test';
-import { BUILDINGS } from '../../src/sim/defs';
+import { spawnCitizen } from '../../src/sim/citizens';
+import { BUILDINGS, ERAS, MAX_LEVEL } from '../../src/sim/defs';
+import { QUESTS } from '../../src/sim/quests';
 import { serialize } from '../../src/sim/save';
-import { TOWNHALL_X, TOWNHALL_Y, insertBuilding, newGame, placementError, removeBuilding, tileOwned, type Building } from '../../src/sim/state';
+import { TOWNHALL_X, TOWNHALL_Y, insertBuilding, newGame, placementError, refreshCapacity, removeBuilding, tileOwned, xpForLevel, type Building, type GameState } from '../../src/sim/state';
+import { askFor } from '../helpers';
 import { SAVE_KEY, openGame, showAt, snapshot, tapMap, tapTool, test, type GameWindow } from './helpers';
 
 test.use({ serviceWorkers: 'block' });
@@ -38,6 +41,22 @@ async function tapOn(page: Page, b: { x: number; y: number; kind: Building['kind
 }
 
 const messages = (page: Page): Promise<string[]> => page.locator('#toasts .toast').allTextContents();
+
+interface Talker { setPaused(paused: boolean): void; hud: { later: unknown[]; toast(text: string, kind: string): void } }
+
+const setPaused = (page: Page, paused: boolean): Promise<void> =>
+  page.evaluate((paused) => (window as unknown as { meadowmere: Talker }).meadowmere.setPaused(paused), paused);
+
+/** Until no message stands and none waits. */
+const quiet = (page: Page): Promise<unknown> => page.waitForFunction(() =>
+  (window as unknown as { meadowmere: Talker }).meadowmere.hud.later.length === 0 && !document.querySelector('#toasts .toast'), null, { timeout: 45_000 });
+
+/** Says these at once, and returns what stands there then. */
+const say = (page: Page, all: [text: string, kind: 'good' | 'bad'][]): Promise<string[]> => page.evaluate((all) => {
+  const { hud } = (window as unknown as { meadowmere: Talker }).meadowmere;
+  for (const [text, kind] of all) hud.toast(text, kind);
+  return [...document.querySelectorAll('#toasts .toast')].map((el) => el.textContent!);
+}, all);
 
 test('with a building in hand, a tap on a house opens it and a tree in the way offers to go', async ({ page }) => {
   const { cottage, tree } = await openVillage(page);
@@ -80,36 +99,124 @@ test('with seeds in hand, a tap beside the fields shows which are empty, and one
   await expect(page.locator('#panel h2')).toContainText('Cottage');
 });
 
+/** The village as saved for the page to open. */
+async function openAs(page: Page, state: GameState): Promise<void> {
+  const save = serialize(state, Date.now());
+  await page.addInitScript(({ key, save }) => localStorage.setItem(key, JSON.stringify(save)), { key: SAVE_KEY, save });
+  await openGame(page);
+}
+
+/** Open ground round the hall, one home with villagers, and coins to build. */
+function ground(): { state: GameState; home: Building } {
+  const state = newGame(7);
+  for (const b of [...state.buildings]) if (b.id < state.wildBelow && Math.abs(b.x - TOWNHALL_X) < 12 && Math.abs(b.y - TOWNHALL_Y) < 12) removeBuilding(state, b.id);
+  const home = insertBuilding(state, 'cottage', TOWNHALL_X + 5, TOWNHALL_Y + 4);
+  spawnCitizen(state, home);
+  home.residents = 1;
+  state.coins = 150;
+  state.level = 3;
+  state.xp = xpForLevel(3);
+  // Saving for the market: the hand has time for the rest.
+  state.quest = QUESTS.findIndex((q) => q.id === 'market');
+  for (const slot of state.requests.slots) slot.readyAt = 1e6;
+  return { state, home };
+}
+
+interface Led { guide: { current: { kind: string } | null; ground: { x: number; y: number; h: number } | null } }
+/** The kind of step the hand shows, and where on the page it points at the map. */
+const hand = (page: Page): Promise<{ kind: string; at: { x: number; y: number } | null } | null> => page.evaluate(() => {
+  const game = (window as GameWindow).meadowmere!;
+  const { current, ground } = (game as unknown as Led).guide;
+  return current && { kind: current.kind, at: ground && game.pagePoint(ground.x, ground.y, ground.h) };
+});
+
+test('the hand points at the part of a school that shows behind the town hall, and the tap finds it', async ({ page }) => {
+  const { state } = ground();
+  state.buildings.find((b) => b.kind === 'townhall')!.kind = ERAS[2]!.hall;
+  state.level = MAX_LEVEL;
+  state.xp = xpForLevel(MAX_LEVEL);
+  state.quest = QUESTS.findIndex((q) => q.id === 'ready_research_2');
+  const school = insertBuilding(state, 'school_2', TOWNHALL_X - 3, TOWNHALL_Y - 2);
+  refreshCapacity(state);
+  Object.assign(state, { coins: 20_000, food: 500, wood: 500, stone: 500 });
+  await openAs(page, state);
+  // The hall hides the middle of the school.
+  const middle = await showAt(page, { x: school.x + 1.5, y: school.y + 1.5 }, 14);
+  const inFront = await page.evaluate(({ x, y }) => {
+    const { renderer, state } = (window as GameWindow).meadowmere!;
+    const at = renderer.groundToScreen(x, y, 0.3);
+    return (renderer as unknown as { pickBuilding(x: number, y: number, s: unknown): { building: { kind: string } | null } }).pickBuilding(at.x, at.y, state).building?.kind;
+  }, { x: school.x + 1.5, y: school.y + 1.5 });
+  expect(inFront).toBe(ERAS[2]!.hall);
+  await expect.poll(async () => (await hand(page))?.kind, { timeout: 15_000 }).toBe('tile');
+  const { at } = (await hand(page))!;
+  expect(Math.hypot(at!.x - middle.x, at!.y - middle.y)).toBeGreaterThan(4);
+  await tapMap(page, at!);
+  await expect(page.locator('#panel')).toHaveAttribute('data-view', 'school');
+});
+
+test('“Show me” leads to the end of a wish: the home is marked, and the tiles by it that count', async ({ page }) => {
+  const { state, home } = ground();
+  const wish = askFor(state, 'seat', home);
+  await openAs(page, state);
+  const marks = (): Promise<number> => page.evaluate(() => {
+    const { mesh } = ((window as GameWindow).meadowmere!.renderer as unknown as { spots: { mesh: { visible: boolean; count: number } } }).spots;
+    return mesh.visible ? mesh.count : 0;
+  });
+  expect(await marks()).toBe(0);
+  await page.locator('#btn-orders').tap();
+  await page.locator('#panel [data-act="wish"]').tap();
+  await expect(page.locator('#palette [data-kind="bench"]')).toHaveClass(/active/);
+  expect(await marks()).toBeGreaterThan(10);
+  await expect.poll(async () => (await hand(page))?.kind, { timeout: 15_000 }).toBe('place');
+  const { at } = (await hand(page))!;
+  await tapMap(page, at!);
+  await expect.poll(async () => (await snapshot(page)).buildings.some((b) => b.kind === 'bench')).toBe(true);
+  await expect.poll(() => page.evaluate((id) => (window as GameWindow).meadowmere!.state.requests.slots.some((s) => s.request?.id === id), wish)).toBe(false);
+  await expect.poll(marks).toBe(0);
+});
+
+test('a label goes when a strip opens', async ({ page }) => {
+  const { tree } = await openVillage(page);
+  await tapOn(page, tree);
+  await expect(page.locator('#bubble')).toBeVisible();
+  await page.locator('#btn-settings').tap();
+  await expect(page.locator('#panel')).toBeVisible();
+  await expect(page.locator('#bubble')).toBeHidden();
+});
+
 test('messages wait their turn, and why something cannot be done comes at once', async ({ page }) => {
   await openVillage(page);
-  // The goals this village has done already are paid, and say so: until nothing more waits to be said.
+  // The goals this village has done already are paid, and the game says so with its next picture.
   await page.evaluate(() => (window as GameWindow).meadowmere!.advance(5));
-  await expect.poll(() => page.evaluate(() => {
-    const { hud } = (window as GameWindow).meadowmere! as unknown as { hud: { later: unknown[] } };
-    const { goalsPaid } = (window as GameWindow).meadowmere!.state;
-    return goalsPaid.length > 0 && hud.later.length === 0 && document.querySelectorAll('#toasts .toast').length === 0;
-  }), { timeout: 30_000 }).toBe(true);
-  const say = (text: string, kind: 'good' | 'bad'): Promise<void> => page.evaluate(({ text, kind }) => {
-    ((window as GameWindow).meadowmere! as unknown as { hud: { toast(text: string, kind: string): void } }).hud.toast(text, kind);
-  }, { text, kind });
-  for (const text of ['One', 'Two', 'Three', 'Three']) await say(text, 'good');
-  expect(await messages(page)).toEqual(['One', 'Two']);
-  await say('No room here', 'bad');
-  await say('No room there', 'bad');
-  expect(await messages(page)).toEqual(['One', 'Two', 'No room there']);
-  await expect.poll(() => messages(page), { timeout: 8000 }).toContain('Three');
-  await expect.poll(() => messages(page), { timeout: 8000 }).toEqual([]);
+  await page.waitForFunction(() => {
+    const { goalsPaid, events } = (window as GameWindow).meadowmere!.state;
+    return goalsPaid.length > 0 && events.length === 0;
+  });
+  // From here the village stands still, so that it has no news of its own; messages go on, until nothing more waits to be said.
+  await setPaused(page, true);
+  await quiet(page);
+  // Said and read in one go: on a slow machine a message could end between two looks.
+  expect(await say(page, [['One', 'good'], ['Two', 'good'], ['Three', 'good'], ['Three', 'good']])).toEqual(['One', 'Two']);
+  expect(await say(page, [['No room here', 'bad'], ['No room there', 'bad']])).toContain('No room there');
+  expect(await messages(page)).not.toContain('No room here');
+  // The third waited its turn, and came once.
+  await expect(page.locator('#toasts .toast', { hasText: 'Three' })).toHaveCount(1);
+  await quiet(page);
 
   // Over the map one stands at a time, where no sign or pin is.
+  await setPaused(page, false);
   await page.locator('#btn-town').tap();
   await expect(page.locator('#map')).toHaveClass(/here/);
-  await say('A caravan is here with a big order', 'good');
-  await say('Later', 'good');
-  expect(await messages(page)).toEqual(['A caravan is here with a big order']);
-  const box = (await page.locator('#toasts .toast').boundingBox())!;
-  for (const button of await page.locator('#map button:visible').all()) {
-    const b = (await button.boundingBox())!;
-    const apart = b.x >= box.x + box.width || box.x >= b.x + b.width || b.y >= box.y + box.height || box.y >= b.y + b.height;
-    expect(apart, `the message lies on "${await button.getAttribute('aria-label')}"`).toBe(true);
-  }
+  await setPaused(page, true);
+  await quiet(page);
+  expect(await say(page, [['A caravan is here with a big order', 'good'], ['Later', 'good']])).toEqual(['A caravan is here with a big order']);
+  const covered = await page.evaluate(() => {
+    const box = document.querySelector('#toasts .toast')!.getBoundingClientRect();
+    return [...document.querySelectorAll('#map button:not([hidden])')].filter((button) => {
+      const b = button.getBoundingClientRect();
+      return b.width > 0 && b.left < box.right && box.left < b.right && b.top < box.bottom && box.top < b.bottom;
+    }).map((button) => button.getAttribute('aria-label'));
+  });
+  expect(covered, 'what the message lies on').toEqual([]);
 });

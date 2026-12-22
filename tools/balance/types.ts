@@ -2,6 +2,8 @@ import type { BuildingKind, CropKind } from '../../src/sim/defs';
 import type { LandmarkLog } from './landmarks';
 import type { ResearchLog } from './research';
 import type { ThingsLog } from './things';
+import type { ActsLog } from './acts';
+import type { AgesLog } from './ages';
 
 export interface SessionConfig {
   /** Length of each active play window in seconds. */
@@ -161,6 +163,10 @@ export interface RunSummary {
   landmarks: LandmarkLog;
   /** How much there was to do. */
   things: ThingsLog;
+  /** What each age was like. */
+  ages: AgesLog;
+  /** What the player did in each age, and saved for. */
+  acts: ActsLog;
   /** Harvests and batches the hands brought in. */
   totalAutomated: number;
   goalStalls: GoalStall[];
@@ -179,6 +185,8 @@ export interface RunSummary {
     merchantTrades: number;
     caravansFilled: number;
     caravanCoins: number;
+    /** Minutes into its season at which each festival began. */
+    festivals: number[];
   };
 }
 
@@ -389,7 +397,7 @@ export interface LoopholeFinding {
   id: string;
   category:
     | 'build_clear' | 'upgrade_clear' | 'plant_clear' | 'move' | 'canal'
-    | 'merchant' | 'wishes' | 'storage' | 'wild_regrowth' | 'save_load'
+    | 'merchant' | 'wishes' | 'festivals' | 'storage' | 'wild_regrowth' | 'save_load'
     | 'landmarks' | 'time_away' | 'game_speed' | 'local_clock';
   kind: 'gain' | 'loss' | 'corruption';
   severity: 'critical' | 'high' | 'medium' | 'low';

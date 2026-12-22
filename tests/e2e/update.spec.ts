@@ -12,7 +12,7 @@ import { expect, type Page } from '@playwright/test';
 import { preview, type PreviewServer } from 'vite';
 import { thumbnailKeys } from '../../src/render/pack';
 import { BUILDINGS } from '../../src/sim/defs';
-import { lookModel, lookOf } from '../../src/sim/looks';
+import { LAST_AGE, lookModel, lookOf } from '../../src/sim/looks';
 import { serialize } from '../../src/sim/save';
 import { BENCH_SEED, buildBenchmarkVillage } from '../../tools/perf/village';
 import {
@@ -294,7 +294,7 @@ test('a grown village keeps all ages offline after an update and reuses unchange
   await waitForGame(page);
   await waitForController(page);
 
-  // Wait until all 6 model packs and all shipped thumbnails are stored in the v1 cache.
+  // Wait until all model packs and all shipped thumbnails are stored in the v1 cache.
   const expectedThumbs = thumbnailKeys().length;
   await expect.poll(() => page.evaluate(async () => {
     const keys = await caches.keys();
@@ -310,7 +310,7 @@ test('a grown village keeps all ages offline after an update and reuses unchange
     const thumbs = paths.filter((p) => /\/thumbs\/[^/]+\.[0-9a-f]{8}\.png$/.test(p)).length;
     return { packs, land, thumbs };
   }), { timeout: 30_000 }).toEqual({
-    packs: ['models-a1.bin', 'models-a2.bin', 'models-a3.bin', 'models-a4.bin', 'models-a5.bin', 'models-base.bin'],
+    packs: [...Array.from({ length: LAST_AGE }, (_, i) => `models-a${i + 1}.bin`), 'models-base.bin'],
     land: 1,
     thumbs: expectedThumbs,
   });

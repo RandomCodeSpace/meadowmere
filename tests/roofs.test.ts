@@ -54,7 +54,7 @@ describe('families of buildings', () => {
     expect(familyOf('townhall_5')).toBe('hall');
     expect(familyOf('cottage_3')).toBe('homes');
     expect(familyOf('market_2')).toBe(familyOf('market'));
-    expect(familyOf('bakery_2')).toBe(familyOf('bakery'));
+    expect(familyOf('bakery_4')).toBe(familyOf('bakery'));
     for (const kind of Object.keys(BUILDINGS) as BuildingKind[]) {
       const family = familyOf(kind);
       if (family && family !== 'hall') expect(CATEGORIES.map((c) => c.id), kind).toContain(family);
@@ -93,12 +93,15 @@ describe('families of buildings', () => {
   });
 
   it('has a light of its own colour for the lamp of each use, unlike the warm windows', () => {
-    const lamps = Object.values(JSON.parse(/^LAMPS = (\{[^}]*\})/m.exec(kit)![1]!) as Record<string, string>).map((c) => parseInt(c.slice(1), 16));
+    const lamps = Object.values(JSON.parse(/^LAMPS = (\{[^}]*\})/m.exec(kit)![1]!) as Record<string, string[]>).map((tones) => tones.map((c) => parseInt(c.slice(1), 16)));
     expect(lamps).toHaveLength(4);
-    for (const lamp of lamps) {
-      expect(OWN_LIGHTS).toContain(lamp);
-      for (const warm of LIT_COLORS) expect(deltaE(lab(rgb(lamp)), lab(rgb(warm)))).toBeGreaterThan(5);
-      for (const other of lamps) if (other !== lamp) expect(deltaE(lab(rgb(lamp)), lab(rgb(other)))).toBeGreaterThan(25);
+    for (const [rim, pane, heart] of lamps as [number, number, number][]) {
+      for (const tone of [rim, pane, heart]) expect(OWN_LIGHTS).toContain(tone);
+      // Brighter from the rim to the heart, and told apart by the pane.
+      expect(lab(rgb(pane))[0]!).toBeGreaterThan(lab(rgb(rim))[0]! + 10);
+      expect(lab(rgb(heart))[0]!).toBeGreaterThan(lab(rgb(pane))[0]! + 4);
+      for (const warm of LIT_COLORS) expect(deltaE(lab(rgb(pane)), lab(rgb(warm)))).toBeGreaterThan(5);
+      for (const other of lamps) if (other[1] !== pane) expect(deltaE(lab(rgb(pane)), lab(rgb(other[1]!)))).toBeGreaterThan(25);
     }
   });
 

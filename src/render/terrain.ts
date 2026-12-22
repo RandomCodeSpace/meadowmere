@@ -41,6 +41,9 @@ export const CANOPY_FULL = 27;
 /** How much of a wood is drawn as raised land at a distance past the map, 0 to 1. */
 export const canopyAt = (past: number): number => smooth(CANOPY_FROM, CANOPY_FULL, past);
 
+/** How much of the ground under a wood so thick (0 to 255) is the wood's own: needles and leaves lie wide round each tree, so it is brown long before the trees close. */
+const floorOf = (wood: number): number => Math.round(255 * (wood / 255) ** 0.8);
+
 /** The highest a landmark's level ground lies above the map, in tiles. */
 const PAD_TOP = 1.4;
 
@@ -105,7 +108,7 @@ export class Terrain {
         const inland = land.inland(x, z);
         this.woods[k] = outside && inland > 1.5 ? Math.round(255 * wood(x, z, h[f]!, slopes[f]!)) : 0;
         cover[k * 4] = file.flow[k]!;
-        cover[k * 4 + 1] = this.woods[k]!;
+        cover[k * 4 + 1] = floorOf(this.woods[k]!);
         // The shore: 255 at the water, falling to 0 six tiles inland.
         this.shores[k] = land.sea ? Math.min(1, Math.max(0, 1 - inland / 6)) : 0;
         cover[k * 4 + 2] = Math.round(255 * this.shores[k]!);
@@ -161,7 +164,7 @@ export class Terrain {
       for (let i = 0; i <= across; i++) {
         const o = ((j + first) * W + i + first) * 4;
         // Next to the map's edge the woods past it reach over.
-        const edge = i === 0 || j === 0 || i === across || j === down ? this.woods[(j + first) * W + i + first]! : 0;
+        const edge = i === 0 || j === 0 || i === across || j === down ? floorOf(this.woods[(j + first) * W + i + first]!) : 0;
         this.coverData[o + 1] = Math.max(edge, Math.min(255, Math.round(sums[(j * (across + 1) + i) * 3]! * 255)));
         this.coverData[o + 3] = Math.min(255, Math.round(sums[(j * (across + 1) + i) * 3 + 1]! * 255));
         // No water runs over the level map: there the first layer says how many leaves fall.
@@ -196,7 +199,7 @@ export class Terrain {
     if (x >= 0 && z >= 0 && x <= MAP_W && z <= MAP_H) return 0;
     const land = this.land;
     let h = baked;
-    if (x < 0) h *= smooth(1.3, 10, Math.abs(z - land.roadZ(x)));
+    if (x < 0) h *= smooth(1.3, 10, land.passAway(x, z));
     const river = land.riverDistance(x, z);
     if (river < 12) h *= smooth(RIVER_HALF + 0.7, RIVER_HALF + 9, river);
     if (!land.sea || x < MAP_W - 26) return h;

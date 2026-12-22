@@ -1,9 +1,10 @@
 // The strips about trade: what villagers wish for with a caravan's big order,
-// and the travelling merchant. They share their groups, over the strip, with the fish
-// book. What is asked for comes from trade.ts.
+// and the travelling merchant. They share their groups, over the strip, with the festival
+// (festival.ts) and the fish book. What is asked for comes from trade.ts.
 
 import { icon, iconName, type IconName } from '../icons';
-import type { Stored } from '../sim/defs';
+import type { FestivalKind, Stored } from '../sim/defs';
+import { villagerName } from '../sim/inspect';
 import { requestsOf } from '../sim/requests';
 import type { GameState } from '../sim/state';
 import { merchantHere } from '../sim/trade';
@@ -11,7 +12,7 @@ import { escapeHtml, formatTime, number, setText } from './dom';
 import { button, dyn, note, tabsHtml, type Panel, type PanelView } from './panel';
 import { caravanOf, dealOf, partOf, type Deal, type TradePart } from './trade';
 
-export type StallId = 'orders' | 'merchant' | 'fishbook';
+export type StallId = 'orders' | 'festival' | 'merchant' | 'fishbook';
 
 /** What the strips behind the wishes can do. */
 export interface StallHost {
@@ -23,12 +24,14 @@ export interface StallHost {
   wish(id: number): void;
   /** Makes the merchant's deal once. */
   swap(): void;
+  /** Puts up a festival's decoration, goes to it where it stands, or says when it can be won. */
+  festival(kind: FestivalKind): void;
   /** Shows where something comes from. */
   source(what: Stored): void;
 }
 
 const STALLS: readonly { id: StallId; name: string; icon: IconName }[] = [
-  { id: 'orders', name: 'Wishes', icon: 'orders' }, { id: 'merchant', name: 'Merchant', icon: 'merchant' },
+  { id: 'orders', name: 'Wishes', icon: 'orders' }, { id: 'festival', name: 'Festival', icon: 'festival' }, { id: 'merchant', name: 'Merchant', icon: 'merchant' },
   { id: 'fishbook', name: 'Fish book', icon: 'fish' },
 ];
 
@@ -75,14 +78,13 @@ export class OrdersView extends Stall {
       middle: (caravan ? `<div class="order caravan"><span class="until" role="img" aria-label="The caravan's order">${icon('caravan')}${dyn('leaves')}</span>`
         + `${wantHtml(caravan.id, caravan.want, caravan.ready)}${gainHtml(caravan)}`
         + `${button('go', 'fill', `Fill for ${number(caravan.coins)} coins`, '<span><b>Fill</b></span>', ` data-order="${caravan.id}"${caravan.ready ? '' : ' disabled'}`)}</div>` : '')
-        + (wishes.map((w) => `<div class="order">${w.want ? '' : icon(iconName(w.emoji))}<span class="asks"><b>${escapeHtml(w.text)}</b>${!w.want && w.need > 1 ? `<small>${dyn(`have-${w.id}`)}/${w.need}</small>` : ''}</span>`
-          + `${w.want ? wantHtml(w.id, w.want, w.give) : ''}${gainHtml(w)}`
+        + (wishes.map((w) => `<div class="order wish">${bubbleHtml(w)}<span class="asks"><b class="who-asks">${escapeHtml(villagerName(w.citizen, state.seed))}</b><b>${escapeHtml(w.text)}</b></span>${gainHtml(w)}`
           + (w.give ? button('go', 'fill', `Give for ${number(w.coins)} coins`, '<span><b>Give</b></span>', ` data-order="${w.id}"`)
             : button('also', 'wish', 'Show me', '<span><b>Show me</b></span>', ` data-order="${w.id}"`)) + '</div>').join('')
           || (caravan ? '' : note('orders', 'Nobody has a wish just now.'))),
       over: stallTabs(state, this.id),
     }));
-    for (const w of wishes) if (w.want || w.need > 1) setText(panel.dyn(`have-${w.id}`)!, number(w.want ? w.want.have : w.have));
+    for (const w of wishes) if (!w.give && (w.want || w.need > 1)) setText(panel.dyn(`have-${w.id}`)!, number(w.want ? w.want.have : w.have));
     if (!caravan) return;
     setText(panel.dyn(`have-${caravan.id}`)!, number(caravan.want.have));
     setText(panel.dyn('leaves')!, formatTime(caravan.leavesAt - state.time));
@@ -104,6 +106,21 @@ function wantHtml(id: number, w: TradePart, ready: boolean): string {
   const inside = `${icon(w.icon)}<span>${dyn(`have-${id}`)}<small>/${number(w.count)}</small></span>`;
   return `<span class="wants">${ready ? `<span class="want" role="img" aria-label="${words(w)}: enough">${inside}</span>`
     : `<button class="want low" data-act="source" data-want="${w.what}" aria-label="${words(w)}: ${number(w.have)} in store. Where it comes from">${inside}</button>`}</span>`;
+}
+
+/**
+ * What a wish is about, as in its bubble over the village. While something is
+ * missing, how much is there of how much, and a tap shows where goods come from;
+ * when it is all there, only how much, with the tick.
+ */
+function bubbleHtml(w: { id: number; emoji: string; text: string; need: number; give: boolean; want: TradePart | null }): string {
+  const count = w.give ? `<span class="enough">${number(w.need)}${icon('check')}</span>`
+    : w.need > 1 || w.want ? `<span>${dyn(`have-${w.id}`)}/${number(w.need)}</span>` : '';
+  const inside = `${icon(iconName(w.emoji))}${count}`;
+  if (w.want && !w.give) {
+    return `<button class="bubble counts low" data-act="source" data-want="${w.want.what}" aria-label="${words(w.want)}: ${number(w.want.have)} in store. Where it comes from">${inside}</button>`;
+  }
+  return `<span class="bubble${count ? ' counts' : ''}">${inside}</span>`;
 }
 
 const gainHtml = (o: { coins: number; xp: number }): string =>

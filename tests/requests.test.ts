@@ -4,12 +4,12 @@
 // player on 22 December 2026, at 1, 3 and 8 hours, when there still was one.
 import { describe, expect, it } from 'vitest';
 import {
-  BUILDINGS, ERAS, LANDMARKS, REQUESTS, REQUEST_GAP, REQUEST_MINUTE_BASE, REQUEST_MINUTE_PER_LEVEL, REQUEST_GIFTS, REQUEST_GIFT_EVERY, REQUEST_GLAD_MAX, REQUEST_GLAD_SECONDS, REQUEST_HAPPINESS,
+  BUILDINGS, ERAS, LANDMARKS, REQUESTS, REQUEST_GAP_FIRST, REQUEST_MINUTE_BASE, REQUEST_MINUTE_PER_LEVEL, REQUEST_GIFTS, REQUEST_GIFT_EVERY, REQUEST_GLAD_MAX, REQUEST_GLAD_SECONDS, REQUEST_HAPPINESS,
   REQUEST_IMPROVE_SECONDS, REQUEST_MAX_SHARE, REQUEST_NEAR, REQUEST_SLOTS, REQUEST_STAY, STAND_INS, STORES, VALUE, improveSeconds,
   type BuildingKind, type RequestKind,
 } from '../src/sim/defs';
 import { removeCitizenOf, spawnCitizen } from '../src/sim/citizens';
-import { leftBehind } from '../src/sim/eras';
+import { leftBehind, payLevel } from '../src/sim/eras';
 import { assignCrop } from '../src/sim/hands';
 import { iconName } from '../src/icons';
 import { FINISHED } from '../src/sim/landmarks';
@@ -119,6 +119,8 @@ const DOES: Record<RequestKind, (state: GameState, r: Request) => void> = {
   shops: (s, r) => { placeBy(s, s.byId.get(r.home)!, 'market'); recompute(s); },
   sowing: (s) => { assignCrop(s, s.buildings.find((b) => b.kind === 'field' && !b.assign)!.id, 'wheat'); },
 };
+
+const ART = Object.keys(import.meta.glob('../art/models/*.glb'));
 
 describe('the kinds of wish', () => {
   it('are at least twelve, in few plain words, of one to five minutes, each with a picture', () => {
@@ -277,7 +279,7 @@ describe('who wishes for what', () => {
     const before = count();
     expect(before.my_home! + before.old_walls!).toBeGreaterThan(3 * before.supper!);
     // What the hall is short of is seldom asked for: the stock is the player's to save.
-    state.wood = 30;
+    state.wood = 5;
     expect(count().repairs ?? 0).toBeLessThan(before.repairs!);
   });
 });
@@ -292,7 +294,7 @@ describe('what a wish gives', () => {
       const [a, b] = [makeRequest(bare)!, makeRequest(inn)!];
       expect(b.kind).toBe(a.kind);
       const { ask, minutes } = REQUESTS[a.kind];
-      const work = minutes * (REQUEST_MINUTE_BASE + REQUEST_MINUTE_PER_LEVEL * bare.level);
+      const work = minutes * (REQUEST_MINUTE_BASE + REQUEST_MINUTE_PER_LEVEL * payLevel(bare));
       const paid = ask.do === 'bring' ? a.coins : work;
       expect(Math.abs(b.coins - a.coins - paid * LANDMARKS.travellers_inn.gift.effect.by), a.kind).toBeLessThanOrEqual(1);
       seen[ask.do === 'bring' ? 'bring' : 'other']++;
@@ -358,7 +360,8 @@ describe('what a wish gives', () => {
     for (const kind of REQUEST_GIFTS) {
       expect(BUILDINGS[kind].category).toBeNull();
       expect(BUILDINGS[kind].gift).toBe(true);
-      expect(STAND_INS[kind]).toBeDefined();
+      // Drawn from pieces of others, or with a model of its own.
+      expect(STAND_INS[kind] !== undefined || ART.includes(`../art/models/${kind}.glb`), kind).toBe(true);
       expect(placeBuilding(state, kind, 5, 5)).toBeNull();
     }
     // They stay through a save, even a hand-carried one.
@@ -381,7 +384,8 @@ describe('a wish nobody grants', () => {
     stepRequests(state);
     expect(slot.request).toBeNull();
     expect([state.coins, state.food, state.xp, state.stats.filled, gladness(state)]).toEqual([coins, food, xp, 0, 0]);
-    state.time += REQUEST_GAP - 1;
+    // One of the first wishes: the next comes sooner than later on.
+    state.time += REQUEST_GAP_FIRST - 1;
     stepRequests(state);
     expect(slot.request).toBeNull();
     state.time += 1;

@@ -45,13 +45,10 @@ function restore(state: GameState, kind: LandmarkKind): void {
 }
 
 describe('the table of landmarks', () => {
-  it('opens two or three in every age there is', () => {
-    expect(LANDMARK_KINDS).toHaveLength(12);
-    for (let age = 1; age <= ERAS.length; age++) {
-      const open = LANDMARK_KINDS.filter((k) => LANDMARKS[k].age === age).length;
-      expect(open, `age ${age}`).toBeGreaterThanOrEqual(2);
-      expect(open, `age ${age}`).toBeLessThanOrEqual(3);
-    }
+  it('opens some in every age there is: two in each of the first five, one in each of the last two', () => {
+    expect(ERAS.map((_, era) => LANDMARK_KINDS.filter((k) => LANDMARKS[k].age === era + 1).length)).toEqual([2, 2, 2, 2, 2, 1, 1]);
+    const ages = LANDMARK_KINDS.map((k) => LANDMARKS[k].age);
+    expect(ages).toEqual([...ages].sort((a, b) => a - b));
   });
 
   it('has short words, and steps that get dearer and take at most half an hour', () => {
@@ -120,13 +117,13 @@ describe('restoring a landmark', () => {
     state.food = 3;
     expect(landmarkReason(state, 'hollow_tree')).toBe(`Needs ${LANDMARKS.hollow_tree.steps[0].cost.amount} food`);
     expect(openLandmarks(state).every((k) => LANDMARKS[k].age === 1)).toBe(true);
-    expect(openLandmarks(village(4))).toHaveLength(12);
+    expect(openLandmarks(village(ERAS.length - 1))).toHaveLength(12);
   });
 
   it('goes on with one begun before a new one', () => {
     const state = village(2);
-    state.landmarks = { ice_cave: 1 };
-    expect(nextLandmark(state)).toBe('ice_cave');
+    state.landmarks = { hot_spring: 1 };
+    expect(nextLandmark(state)).toBe('hot_spring');
     startRestoring(state, 'water_wheel');
     expect(nextLandmark(state)).toBe('water_wheel');
   });
@@ -144,8 +141,8 @@ describe('restoring a landmark', () => {
 describe('what a finished one gives', () => {
   /** One landmark finished and no other, against none. */
   const pair = (kind: LandmarkKind): [GameState, GameState] => {
-    const without = village(4);
-    const done = village(4);
+    const without = village(ERAS.length - 1);
+    const done = village(ERAS.length - 1);
     done.landmarks[kind] = FINISHED;
     for (const s of [without, done]) {
       refreshCapacity(s);
@@ -250,7 +247,7 @@ describe('the goals', () => {
   it('ask for the first in the Village, and for more later on', () => {
     const era = (id: string): number => QUESTS.slice(0, QUESTS.findIndex((q) => q.id === id)).filter((q) => q.era !== undefined).length;
     const goals = QUESTS.filter((q) => q.landmark);
-    expect(goals.map((q) => [q.id, era(q.id)])).toEqual([['landmark1', 1], ['landmark3', 2], ['landmark5', 3]]);
+    expect(goals.map((q) => [q.id, era(q.id)])).toEqual([['landmark1', 1], ['landmark3', 2], ['landmark5', 3], ['landmark8', 4], ['landmarks_all', 6]]);
   });
 
   it('step back while the villagers are at work, and never show two at once', () => {
@@ -294,7 +291,7 @@ describe('the villagers', () => {
     recompute(state);
     state.quest = QUESTS.length;
     state.coins = state.food = 1e5;
-    const kind = 'stone_circle';
+    const kind = 'hollow_tree';
     startRestoring(state, kind);
     const site = landmarkSite(state, kind)!;
     let most = 0;
@@ -333,7 +330,7 @@ describe('a save', () => {
   });
 
   it('keeps every step, the work and its seconds, and a backup too', () => {
-    const state = village(2);
+    const state = village(3);
     state.landmarks = { hollow_tree: 3, ice_cave: 1, water_wheel: 2 };
     state.fishSeason = 4;
     startRestoring(state, 'ice_cave');

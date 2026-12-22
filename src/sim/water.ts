@@ -14,6 +14,7 @@ import {
   addXp, buildingIndex, centreOf, collectProduce, hash2, onWildLand, regionAt,
   type Building, type CollectResult, type GameState,
 } from './state';
+import { cheer } from './festivals';
 import { catchMore, nightFishMore } from './research';
 import { bySea } from './shore';
 import { dayCount, dayPhase, isNight, sunUp, timeOfDay, weatherAt } from './weather';
@@ -299,6 +300,7 @@ export function catchFish(state: GameState, place: number): CatchResult | null {
   const def = FISH[fish.kind];
   state.waterside.taken.set(place, fish.showing);
   state.waterside.caught++;
+  cheer(state, 'fish');
   const first = logFish(state, fish.kind);
   const food = Math.round(def.food * (1 + catchMore(state)));
   state.food += food;

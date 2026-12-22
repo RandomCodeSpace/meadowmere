@@ -11,6 +11,8 @@ export interface CliOptions extends BalanceConfig {
   compare: [string, string] | null;
   /** Whether the players restore landmarks. */
   landmarks: boolean;
+  /** A folder for the villages at the start and the end of each age, or null. */
+  saves: string | null;
 }
 
 export function parseArgs(
@@ -31,6 +33,7 @@ export function parseArgs(
   let quick = false;
   let compare: [string, string] | null = null;
   let landmarks = true;
+  let saves: string | null = null;
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -57,6 +60,9 @@ export function parseArgs(
     } else if (arg === '--out' && next) {
       outPath = next;
       i++;
+    } else if (arg === '--saves' && next) {
+      saves = next;
+      i++;
     } else if (arg === '--jobs' && next) {
       const parsed = Number.parseInt(next, 10);
       if (Number.isFinite(parsed) && parsed >= 1) jobs = parsed;
@@ -78,5 +84,5 @@ export function parseArgs(
   if (quick && !seedsExplicit) {
     seeds = [101, 202];
   }
-  return { seeds, activeHours, awayHours, apm, stallMinutes, styles, outPath, loopholes, loopholesOnly, jobs, quick, compare, landmarks };
+  return { seeds, activeHours, awayHours, apm, stallMinutes, styles, outPath, loopholes, loopholesOnly, jobs, quick, compare, landmarks, saves };
 }

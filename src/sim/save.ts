@@ -1,14 +1,15 @@
 // Turning the game state into a small JSON object, a hand-carried backup code, and back.
 
 import {
-  BASE_KIND, BUILDINGS, CANAL_DIG_SECONDS, CROPS, ERAS, FISH, REQUESTS, REQUEST_GLAD_MAX, REQUEST_SLOTS, REQUEST_STAY, type RequestKind, type FishKind, MAP_H, MAP_W, MAX_LEVEL, MAX_SPEED,
-  MERCHANT_DEALS, OLD_CART_COST, OLD_CROPS, OLD_GOODS, OLD_HIVE_COINS, OLD_PLANK_WOOD, STORES, VALUE,
+  AGES, BASE_KIND, BUILDINGS, CANAL_DIG_SECONDS, CROPS, ERAS, FISH, LEVEL_OF, REQUESTS, REQUEST_GLAD_MAX, REQUEST_SLOTS, REQUEST_STAY, MAP_H, MAP_W,
+  MAX_LEVEL, MAX_SPEED, MERCHANT_DEALS, OLD_AGES, OLD_CART_COST, OLD_CROPS, OLD_GOALS, OLD_GOODS, OLD_HIVE_COINS, OLD_LEVELS, OLD_PLANK_WOOD, STORES,
+  VALUE, FESTIVALS, FESTIVAL_POINTS, FESTIVAL_SECONDS, type RequestKind, type FishKind, type FestivalKind,
   WATER_VERSION, type BuildingKind, type CropKind, ORIGINAL_MAP_SIZE, PLOT_COUNT, PLOTS_X,
   PLOTS_Y, START_PLOT_X, START_PLOT_Y, OLD_PERKS, OLD_SCHOOL, LANDMARKS, TECHS, isKind, type LandmarkKind, type Stored, type TechKind,
 } from './defs';
 import { FINISHED, OLD_LANDMARKS, nextStep, type LandmarkSteps } from './landmarks';
 import { spawnCitizen } from './citizens';
-import { eraForPopulation, eraOfHall, LAST_ERA } from './eras';
+import { eraForPopulation, eraOfHall } from './eras';
 import { keyTechs } from './research';
 import { QUESTS, backToSchoolGoal, goalsPaidOnLoad, isKnownQuestId, paidAhead, questFromSave, questId, questInEra } from './quests';
 import { requestsFromOrders, type OldOrder } from './requests';
@@ -16,9 +17,9 @@ import { makeCaravanOrder, makeDeal } from './trade';
 import { settleNeeds } from './sim';
 import { inSea, isSeaPlace, readSeaFish, savedWaterVersion, seaOfSave, seaToSave } from './shore';
 import {
-  emptyRequests, emptyState, growWild, inBounds, insertBuilding, isStartPlot, plotColumn, plotIndex, plotRect, plotRow,
+  emptyFestivals, emptyRequests, emptyState, growWild, inBounds, insertBuilding, isStartPlot, plotColumn, plotIndex, plotRect, plotRow,
   tileIndex, townHall, townHallAt, TOWNHALL_X, TOWNHALL_Y,
-  type Building, type CanalPhase, type GameState, type MerchantDeal, type Order, type Request, type Stats,
+  type Building, type CanalPhase, type Festivals, type GameState, type MerchantDeal, type Order, type Request, type Stats,
 } from './state';
 
 export const SAVE_VERSION = 1;
@@ -63,6 +64,9 @@ type SavedMerchant = [number, number, string | 0, number, number, number];
 type SavedDeal = [Stored, number, Stored, number, number];
 /** Caravans: [next arrival (0 = none planned), leaves at (0 = none here), its order or 0]. */
 type SavedCaravan = [number, number, SavedOrder | 0];
+
+/** The festivals: [the bars of the four seasons, the season of the last, decorations won, the one that is on or 0, when it ends, the minute of the last points, its points]. */
+type SavedFestivals = [number[], number, FestivalKind[], FestivalKind | 0, number, number, number];
 
 /** Longest order board a save may hold, and most kinds of goods an old order asked for. */
 const MAX_SAVED_SLOTS = 8;
@@ -117,6 +121,8 @@ export interface SaveData {
   o?: SavedSlot[];
   /** What villagers wish for. Missing in saves from before it. */
   rq?: SavedRequests;
+  /** The season's festivals. Missing in saves from before them: such a village begins with the season it stands in. */
+  fe?: SavedFestivals;
   /** The id the next wish or caravan's order gets. */
   oi?: number;
   m?: SavedMerchant;
@@ -151,6 +157,10 @@ export interface SaveData {
   lt?: [number, number][];
   /** Buildings being improved, as [id, kind it becomes, game time it was started]. Missing in older saves and while there is none. */
   im?: [number, BuildingKind, number][];
+  /** Sorts of building the village is improving all of (see improve.ts). Missing while there is none. */
+  ia?: BuildingKind[];
+  /** The number of ages its levels are of. Missing in saves from before there was a level for each (see OLD_LEVELS). */
+  ag?: number;
   /** The perks open: only in saves from before research (see OLD_PERKS). */
   pk?: string[];
   /** Research: what the village knows, what is being researched (or 0), and how many of its seconds are done. Missing in saves from before it. */
@@ -265,6 +275,7 @@ export function serialize(state: GameState, now: number): SaveData {
       l: state.requests.last ?? 0,
       g: state.requests.gladUntil,
     },
+    fe: savedFestivals(state.festivals),
     cv: [state.caravan.nextAt, state.caravan.leavesAt, state.caravan.order ? savedOrder(state.caravan.order) : 0],
     w: {
       b: riverBook(state),
@@ -285,6 +296,8 @@ export function serialize(state: GameState, now: number): SaveData {
     ...(state.sites.some((b) => b.improvement) ? {
       im: state.sites.filter((b) => b.improvement).map((b): [number, BuildingKind, number] => [b.id, b.improvement!.to, b.improvement!.startedAt]),
     } : {}),
+    ...(state.improveAll.length ? { ia: [...state.improveAll] } : {}),
+    ag: AGES,
     oi: state.nextOrderId,
     m: [state.merchant.nextAt, state.merchant.leavesAt, 0, 0, 0, 0],
     ...(state.merchant.deal ? { md: savedDeal(state.merchant.deal, state.merchant.dealsLeft) } : {}),
@@ -300,6 +313,8 @@ export function serialize(state: GameState, now: number): SaveData {
 function savedRequest(r: Request): SavedRequest {
   return [r.id, r.kind, r.citizen, r.home, r.need, r.from, r.target, r.what ?? 0, r.tech ?? 0, r.until, r.coins, r.xp];
 }
+
+const savedFestivals = (f: Festivals): SavedFestivals => [[...f.bars], f.last, [...f.won], f.now ?? 0, f.until, f.minute, f.fresh];
 
 /** The fish book without the fish of the sea, which an older game does not know (see `seaToSave`). */
 function riverBook(state: GameState): Partial<Record<FishKind, number>> {
@@ -370,18 +385,53 @@ function loadLand(land: unknown, made: { x: number; y: number; w: number; h: num
  * village that had finished every goal before eras came goes on to the last
  * era's goal. Saves made since never need either. A village saved on a goal
  * that has since moved after the Town goal, and not yet a town, goes back to
- * the goal it had next (see `questInEra`).
+ * the goal it had next (see `questInEra`). `before`: the save is from before
+ * there was a level for each age.
  */
-function placeInEra(state: GameState): void {
+function placeInEra(state: GameState, before: boolean): void {
   const hall = state.buildings.find((b) => isKind(b.kind, 'townhall'));
   if (!hall) return;
   let population = 0;
   for (const b of state.buildings) population += b.residents;
-  const era = Math.max(eraOfHall(hall.kind), eraForPopulation(population));
+  const era = before ? Math.max(eraOfHall(hall.kind), eraForPopulation(population)) : eraOfHall(hall.kind);
   hall.kind = ERAS[era]!.hall;
   state.rev++;
-  if (state.quest >= QUESTS.length && era < LAST_ERA) state.quest = QUESTS.findIndex((q) => q.id === 'city');
+  // The goals ended with the fifth age: the first that came after it is next.
+  if (before && state.quest >= QUESTS.length) state.quest = QUESTS.findIndex((q) => q.id === 'city') + (era < OLD_AGES - 1 ? 0 : 1);
   state.quest = questInEra(state.quest, era);
+}
+
+/**
+ * What a kind from before there was a level for each age is called today: the
+ * first level keeps its name, and each better one is as many ages on. Any
+ * other name stays what it is. No building is worth less than it was by it.
+ */
+function renamed(kind: string): string {
+  const [, first, tier] = /^(.+)_([2-5])$/.exec(kind) ?? [];
+  if (!first || !(OLD_LEVELS as Record<string, unknown>)[first] || Number(tier) > OLD_LEVELS[first as BuildingKind]!.length) return kind;
+  return `${first}_${LEVEL_OF[first as BuildingKind] + Number(tier) - 1}`;
+}
+
+/**
+ * The level a building from before gets in a village of `era`: that of the age
+ * it was drawn in then (at the best level its era opened it wore the era's age,
+ * and one age less for each level it was behind), but never less than its own.
+ */
+function levelOfAge(kind: BuildingKind, era: number): BuildingKind {
+  const first = BASE_KIND[kind];
+  if (first === 'townhall' || !BUILDINGS[first].upgradeTo) return kind;
+  const better = (OLD_LEVELS[first] ?? [0]).slice(LEVEL_OF[kind] - LEVEL_OF[first] + 1).filter((opened) => opened <= era).length;
+  const age = Math.min(OLD_AGES, era + 1 - better);
+  let k = kind;
+  while (LEVEL_OF[k] < age && BUILDINGS[k].upgradeTo) k = BUILDINGS[k].upgradeTo!;
+  return k;
+}
+
+/** Gives every building of a village from before its level of today. */
+function giveLevels(state: GameState): void {
+  const era = eraOfHall(townHall(state)?.kind ?? 'townhall');
+  for (const b of state.buildings) b.kind = levelOfAge(b.kind, era);
+  state.rev++;
 }
 
 /** Rebuilds a game from saved data, or returns null if the data is not usable. */
@@ -479,8 +529,10 @@ export function deserialize(data: unknown, strict = false): GameState | null {
 
   // Ids below this grew wild in the saved village (see GameState.wildBelow).
   const savedWb = isFiniteNumber(d.wb) ? Math.trunc(d.wb) : 0;
-  // From before there were only four resources (see `SaveData.xb`).
+  // From before there were only four resources (see `SaveData.xb`), and before there was a level for each age.
   const old = d.xb === undefined;
+  const before = d.ag === undefined;
+  if (!before && d.ag !== AGES) return null;
   let maxId = 0;
   let townhalls = 0;
   for (const entry of d.b) {
@@ -488,7 +540,8 @@ export function deserialize(data: unknown, strict = false): GameState | null {
     if (strict && entry.length > 9 && entry[1] !== 'construction_site') return null;
     const [id, savedKind, savedX, savedY, residents, happiness, cropKind, plantedAt] = entry as unknown[];
     // Before research there was one school, worth what a village's is today.
-    const kind = savedKind === 'school' && d.rs === undefined ? 'school_2' : savedKind;
+    const named = savedKind === 'school' && d.rs === undefined ? 'school_2' : savedKind;
+    const kind = before && typeof named === 'string' ? renamed(named) : named;
     if (!isInt(id) || id < 1 || id > MAX_SAFE_ID || state.byId.has(id + idShift)) return null;
     if (!isInt(savedX) || !isInt(savedY)) return null;
     const x = savedX + shiftX;
@@ -521,7 +574,7 @@ export function deserialize(data: unknown, strict = false): GameState | null {
     if (cropKind !== 0) {
       if (typeof cropKind !== 'string' || !Object.hasOwn(OLD_CROPS, cropKind)) {
         if (strict) return null;
-      } else if (strict && kind !== 'field') {
+      } else if (strict && !isKind(kind as BuildingKind, 'field')) {
         return null;
       }
     }
@@ -546,22 +599,23 @@ export function deserialize(data: unknown, strict = false): GameState | null {
     if (typeof cropKind === 'string') readCrop(state, b, cropKind, plantedAt, old);
     if (old && kind === 'beehive') state.coins += OLD_HIVE_COINS;
     if (savedKind === 'school' && kind === 'school_2') {
-      state.coins += OLD_SCHOOL.coins - def.cost;
-      state.wood += OLD_SCHOOL.wood - (def.wood ?? 0);
+      state.coins += Math.max(0, OLD_SCHOOL.coins - def.cost);
+      state.wood += Math.max(0, OLD_SCHOOL.wood - (def.wood ?? 0));
     }
     // A pen saved without a batch start begins a fresh batch.
     if (typeof batchStart === 'number' && def.produce) b.batchStart = batchStart;
     maxId = Math.max(maxId, id);
   }
   if (strict && townhalls !== 1) return null;
-  placeInEra(state);
+  placeInEra(state, before);
+  if (before) giveLevels(state);
   // Goals paid for: ids of today's goals only, each once.
   let ahead: string[] | undefined;
   if (d.gp !== undefined) {
     if (!Array.isArray(d.gp) || d.gp.length > QUESTS.length) return null;
     const ids = d.gp.filter((id): id is string => typeof id === 'string' && id !== 'done' && isKnownQuestId(id));
     if (strict && (ids.length !== d.gp.length || new Set(ids).size !== ids.length)) return null;
-    ahead = [...new Set(ids)];
+    ahead = [...new Set(ids)].filter((id) => !Object.hasOwn(OLD_GOALS, id));
   }
   const back = d.rs === undefined ? backToSchoolGoal(state.quest) : null;
   if (back) {
@@ -605,14 +659,15 @@ export function deserialize(data: unknown, strict = false): GameState | null {
       state.regrowth.push({ id, kind: TREE_KINDS[species]!, x: tile % MAP_W, y: Math.floor(tile / MAP_W), cutAt });
     }
   }
-  if (!readRaised(state, d.xb, strict)) return null;
+  if (!readRaised(state, d.xb, before, strict)) return null;
   if (d.rs === undefined) state.raised.school_2 = state.raised.school ?? 0;
   const gone = readTrade(state, d, strict);
   if (!gone) return null;
   if (!readWaterside(state, d.w, strict)) return null;
   if (!readResearch(state, d, strict) || !readLandmarks(state, d.lm, strict) || !readKept(state, d, idShift, strict)) return null;
-  if (!readTimers(state, d, idShift) || !readImprovements(state, d.im, idShift)) return null;
-  if (!readRequests(state, d.rq, idShift, strict)) return null;
+  if (!readTimers(state, d, idShift) || !readImprovements(state, d.im, before, idShift)) return null;
+  if (!readImproveAll(state, d.ia, strict)) return null;
+  if (!readRequests(state, d.rq, idShift, strict) || !readFestivals(state, d.fe)) return null;
 
   // Villagers are not saved; they are put back at home. Doing so draws random
   // numbers for their clothes, which must not disturb the saved sequence.
@@ -664,7 +719,7 @@ function keptCrop(state: GameState, kind: string): CropKind {
  * Reads which buildings have paid their experience (see `GameState.raised`).
  * Everything standing has, whatever the save says. False when it is broken.
  */
-function readRaised(state: GameState, raw: unknown, strict: boolean): boolean {
+function readRaised(state: GameState, raw: unknown, before: boolean, strict: boolean): boolean {
   for (const b of state.buildings) {
     if (b.id < state.wildBelow) continue;
     let kind: BuildingKind | undefined = BASE_KIND[b.kind];
@@ -673,8 +728,9 @@ function readRaised(state: GameState, raw: unknown, strict: boolean): boolean {
   for (const c of state.canals.values()) if (c.phase !== 'planned') state.raised.canal = (state.raised.canal ?? 0) + 1;
   if (raw === undefined) return true;
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return false;
-  for (const [kind, count] of Object.entries(raw)) {
+  for (const [saved, count] of Object.entries(raw)) {
     if (!isInt(count) || count < 0) return false;
+    const kind = before ? renamed(saved) : saved;
     if (Object.hasOwn(BUILDINGS, kind)) state.raised[kind as BuildingKind] = Math.max(count, state.raised[kind as BuildingKind] ?? 0);
     else if (strict) return false;
   }
@@ -776,7 +832,7 @@ function readKept(state: GameState, d: Partial<SaveData>, idShift: number, stric
         continue;
       }
       const b = state.byId.get(id + idShift);
-      if (!b || (crop !== 0 && b.kind !== 'field')) {
+      if (!b || (crop !== 0 && !isKind(b.kind, 'field'))) {
         if (strict) return false;
         continue;
       }
@@ -805,17 +861,39 @@ function readTimers(state: GameState, d: Partial<SaveData>, idShift: number): bo
 }
 
 /** Reads the buildings being improved. False when they are present but broken. */
-function readImprovements(state: GameState, raw: unknown, idShift: number): boolean {
+function readImprovements(state: GameState, raw: unknown, before: boolean, idShift: number): boolean {
   if (raw === undefined) return true;
   if (!Array.isArray(raw) || raw.length > state.buildings.length) return false;
+  const era = eraOfHall(townHall(state)?.kind ?? 'townhall');
   for (const entry of raw as unknown[]) {
     if (!Array.isArray(entry) || entry.length !== 3) return false;
-    const [id, to, startedAt] = entry as unknown[];
+    let [id, to, startedAt] = entry as unknown[];
     if (!isInt(id) || !isFiniteNumber(startedAt) || startedAt < 0 || startedAt > state.time) return false;
     const b = state.byId.get(id + idShift);
-    if (!b || b.improvement || BUILDINGS[b.kind].upgradeTo !== to) return false;
+    if (!b || b.improvement) return false;
+    if (before) {
+      // The building has its new level by now: so does what it was becoming.
+      if (typeof to !== 'string' || !(renamed(to) in BUILDINGS)) return false;
+      to = levelOfAge(renamed(to) as BuildingKind, era);
+      if (to === b.kind) continue;
+    }
+    if (BUILDINGS[b.kind].upgradeTo !== to) return false;
     b.improvement = { to: to as BuildingKind, startedAt };
     state.sites.push(b);
+  }
+  return true;
+}
+
+/** Reads which sorts of building the village is improving all of. False when it is present but broken. */
+function readImproveAll(state: GameState, raw: unknown, strict: boolean): boolean {
+  if (raw === undefined) return true;
+  if (!Array.isArray(raw) || raw.length > 64) return false;
+  for (const kind of raw as unknown[]) {
+    if (typeof kind !== 'string') return false;
+    const sound = Object.hasOwn(BUILDINGS, kind) && BASE_KIND[kind as BuildingKind] === kind && BUILDINGS[kind].upgradeTo && !isKind(kind, 'townhall')
+      && !state.improveAll.includes(kind as BuildingKind);
+    if (sound) state.improveAll.push(kind as BuildingKind);
+    else if (strict) return false;
   }
   return true;
 }
@@ -1000,6 +1078,22 @@ function readRequests(state: GameState, raw: unknown, idShift: number, strict: b
     };
     state.nextOrderId = Math.max(state.nextOrderId, (id as number) + 1);
   }
+  return true;
+}
+
+/** Reads the festivals. What stands in the village has been won, whatever the save says. */
+function readFestivals(state: GameState, raw: unknown): boolean {
+  const f = state.festivals = emptyFestivals();
+  if (raw !== undefined) {
+    if (!Array.isArray(raw) || raw.length !== 7) return false;
+    const [bars, last, won, now, until, minute, fresh] = raw as unknown[];
+    const isFestival = (v: unknown): v is FestivalKind => typeof v === 'string' && Object.hasOwn(FESTIVALS, v);
+    if (!Array.isArray(bars) || bars.length !== 4 || !bars.every((n) => isFiniteNumber(n) && n >= 0 && n <= FESTIVAL_POINTS)) return false;
+    if (!Array.isArray(won) || !won.every(isFestival) || new Set(won).size !== won.length || (now !== 0 && !isFestival(now))) return false;
+    if (!isInt(last) || last < -1 || !isInt(minute) || minute < 0 || ![until, fresh].every((n) => isFiniteNumber(n) && n >= 0)) return false;
+    Object.assign(f, { bars: [...bars], last, won: [...won], now: now || null, until: Math.min(until as number, state.time + FESTIVAL_SECONDS), minute, fresh });
+  }
+  for (const b of state.buildings) if (Object.hasOwn(FESTIVALS, b.kind) && !f.won.includes(b.kind as FestivalKind)) f.won.push(b.kind as FestivalKind);
   return true;
 }
 

@@ -13,7 +13,7 @@ import { deserialize, serialize } from '../src/sim/save';
 import { doorstep, recompute, stepEconomy, within } from '../src/sim/sim';
 import {
   buildingCount, buildingIndex, buyPlot, cancelImprovement, landError, newGame, onWildLand,
-  placeBuilding, placementError, removeBuilding, tileIndex, townHall, upgradeBuilding,
+  placeBuilding, placementError, refreshCapacity, removeBuilding, tileIndex, townHall, upgradeBuilding,
   upgradeError, type Building, type GameState,
 } from '../src/sim/state';
 import { caravanStop, makes } from '../src/sim/trade';
@@ -68,7 +68,7 @@ function assertCachesMatchFullScan(state: GameState): void {
     }
     if (def.jobs) expectedJobs += def.jobs;
     if (def.storage) expectedStorage += def.storage;
-    if (def.produce || b.kind === 'field') expectedProducers.push(b);
+    if (def.produce || isKind(b.kind, 'field')) expectedProducers.push(b);
     if (def.produce?.gives === 'wood' || def.produce?.gives === 'stone') expectedMaterialProducers.push(b);
     if (def.waterRadius) expectedWells.push(b);
     if (def.marketRadius) expectedMarkets.push(b);
@@ -162,7 +162,8 @@ function assertCachesMatchFullScan(state: GameState): void {
     expect(home.comfort).toBe(refBeauty);
     expect(home.comfortNight).toBe(refNight);
     expect(home.comfortRain).toBe(refRain);
-    expect(home.needs.beauty).toBe(clamp01(refBeauty / BEAUTY_TARGET));
+    // As it was at the last tick: by day or after dark, in the rain or not.
+    expect([0, refNight, refRain, refNight + refRain].map((more) => clamp01((refBeauty + more) / BEAUTY_TARGET))).toContain(home.needs.beauty);
   }
 
   // Verify cached leftBehind matches a fresh copy (uncached WeakMap entry).
@@ -256,6 +257,13 @@ describe('sim derived caches', () => {
     for (let step = 0; step < 90; step++) {
       // Ensure every mutation kind is exercised, plus random variety.
       const action = step < 12 ? step % 10 : Math.floor(rng() * 10);
+      // What was put up so far falls an age behind, so that there is something to improve.
+      if (step === 12 || step === 50) {
+        const hall = buildingIndex(state).hall!;
+        hall.kind = BUILDINGS[hall.kind].upgradeTo!;
+        state.rev++;
+        refreshCapacity(state);
+      }
 
       if (action === 0 || action === 1) {
         const kind = buildPool[Math.floor(rng() * buildPool.length)]!;

@@ -31,6 +31,21 @@ export function stripBox(strip: Element): StageRect | null {
   return r;
 }
 
+/** Where the level and the goal stand on the stage, with the goal's words when they are under its flag; null when hidden. */
+export function progressBox(): StageRect | null {
+  const all = stage.rect(document.getElementById('progress')!.getBoundingClientRect());
+  if (!all.height) return null;
+  const words = document.querySelector('#quest .what');
+  const r = words && stage.rect(words.getBoundingClientRect());
+  if (r?.height) {
+    all.right = Math.max(all.right, r.right);
+    all.bottom = Math.max(all.bottom, r.bottom);
+    all.width = all.right - all.left;
+    all.height = all.bottom - all.top;
+  }
+  return all;
+}
+
 /** A strip's behaviour: its row scrolls sideways, and a pull down closes it. `stop` lets go of the page when the strip goes. */
 export class Strip {
   private view: HTMLElement;

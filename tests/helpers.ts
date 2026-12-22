@@ -1,10 +1,11 @@
 // Small helpers the rules' tests share.
 
-import { BUILDINGS, DAY_SECONDS, DAY_START, MAP_H, MAP_W, REQUEST_STAY, type BuildingKind, type Stored } from '../src/sim/defs';
+import { BASE_KIND, BUILDINGS, DAY_SECONDS, DAY_START, MAP_H, MAP_W, REQUESTS, REQUEST_STAY, type BuildingKind, type RequestKind, type Stored } from '../src/sim/defs';
 import { leftBehind, upToDate } from '../src/sim/eras';
+import { requestHave } from '../src/sim/requests';
 import { learn } from '../src/sim/research';
 import { recompute, stepEconomy } from '../src/sim/sim';
-import { finishImprovement, insertBuilding, refreshCapacity, tileIndex, upgradeBuilding, type Building, type GameState } from '../src/sim/state';
+import { finishImprovement, insertBuilding, refreshCapacity, tileIndex, upgradeBuilding, type Building, type GameState, type Request } from '../src/sim/state';
 
 /** Lets play time pass, a second at a time, without villagers walking about. */
 export function pass(state: GameState, seconds: number): void {
@@ -36,6 +37,15 @@ export function put(state: GameState, kind: BuildingKind): Building {
   throw new Error(`no room for ${kind}`);
 }
 
+/**
+ * What a kind saved before there was a level for every age was first built as
+ * (`cottage_3` was a cottage). What it became is in tests/levels.test.ts.
+ */
+export function firstOf(saved: string): BuildingKind {
+  const first = saved.replace(/_[2-5]$/, '') as BuildingKind;
+  return BASE_KIND[first] ?? (saved as BuildingKind);
+}
+
 /** Builds, improves and learns, for nothing, all that raising the hall next asks for, so that nothing is left behind. */
 export function catchUp(state: GameState): void {
   for (const tech of leftBehind(state).flatMap((g) => g.techs)) learn(state, tech);
@@ -63,6 +73,16 @@ export function orderGain(orders: readonly (readonly [number, readonly [number, 
     coins += Math.max(0, Math.round((pays - items.reduce((sum, [kind, count]) => sum + count * worth(kind), 0)) * (1 - share)));
   }
   return coins;
+}
+
+/** Has a villager of this home wish for something that is no goods: a place to sit, a path, a fish. Returns the wish's id. */
+export function askFor(state: GameState, kind: RequestKind, home: Building, slot = 0, need = 1): number {
+  const id = state.nextOrderId++;
+  const citizen = state.citizens.find((c) => c.home === home.id)?.id ?? 0;
+  const r: Request = state.requests.slots[slot]!.request = { id, kind, citizen, home: home.id, need, from: 0, target: 0, what: null, tech: null, until: state.time + REQUEST_STAY, coins: 50, xp: 5 };
+  // What grew there before counts for nothing.
+  if (REQUESTS[kind].ask.do === 'place') r.from = requestHave(state, r);
+  return id;
 }
 
 /** Has the first villager (if there is one) wish for exactly this, in place of the wish in this slot. Returns the wish's id. */

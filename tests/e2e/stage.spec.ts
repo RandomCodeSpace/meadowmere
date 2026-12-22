@@ -317,6 +317,7 @@ const hudBoxes = (page: Page): Promise<{ w: number; h: number; boxes: Box[] }> =
   document.querySelectorAll('#top .stat').forEach((el) => add(el.id, el));
   add('level', document.getElementById('sky'));
   add('goal', document.getElementById('quest'));
+  if (document.querySelector('#ui.goal-under')) add('goal words', document.querySelector('#quest .what'));
   document.querySelectorAll('.tool').forEach((el) => add(`tool ${(el as HTMLElement).dataset.tool ?? el.id}`, el));
   // A strip runs from edge to edge; what it holds has to keep clear.
   document.querySelectorAll('.strip .tab, .strip .note .line, .strip .close, .strip .btn, #panel .name, #panel .need, #panel .flow').forEach((el) =>
@@ -368,6 +369,8 @@ test('on the smallest phone everything along the top and in the strips keeps apa
       for (let j = i + 1; j < boxes.length; j++) {
         const a = boxes[i]!;
         const b = boxes[j]!;
+        // Its words belong to the goal, wherever they stand.
+        if (a.name === 'goal' && b.name === 'goal words') continue;
         if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1) found.push(`${a.name} lies on ${b.name}`);
       }
     }
@@ -673,7 +676,8 @@ test('every card of Build and Plant can be brought into sight, its price whole a
     s.coins = 1e6;
     s.wood = s.stone = 99;
     s.owned.fill(1);
-    s.buildings.find((b) => b.kind === 'townhall')!.kind = 'townhall_5';
+    // The last age has the highest prices.
+    s.buildings.find((b) => b.kind === 'townhall')!.kind = 'townhall_7';
     s.rev++;
   });
   const upright = page.viewportSize()!.height > page.viewportSize()!.width;

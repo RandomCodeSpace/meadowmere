@@ -5,22 +5,23 @@
 // other as soon as it is done. One nobody grants goes away, and that is all.
 
 import {
-  BUILDINGS, CROPS, LEVEL_OF, REFUND, REQUESTS, REQUEST_FIRST, REQUEST_GAP, REQUEST_GIFTS, REQUEST_GIFT_EVERY, REQUEST_GLAD_MAX,
+  BUILDINGS, CROPS, LEVEL_OF, REFUND, REQUESTS, REQUEST_FIRST, REQUEST_GAP, REQUEST_GAP_FIRST, REQUEST_GIFTS, REQUEST_GIFT_EVERY, REQUEST_GLAD_MAX,
   REQUEST_GLAD_SECONDS, REQUEST_HAPPINESS, REQUEST_IMPROVE_SECONDS, REQUEST_LEAN, REQUEST_MAX_SHARE, REQUEST_MINUTE_BASE,
-  REQUEST_MINUTE_PER_LEVEL, REQUEST_NEAR, REQUEST_PREMIUM, REQUEST_REACH_MINUTES, REQUEST_STAY, REQUEST_VALUE_BASE,
-  REQUEST_VALUE_PER_LEVEL, REQUEST_XP_PER_COIN, STORES, TECHS, VALUE, ERAS, improveSeconds,
-  type BuildingKind, type RequestKind, type Stored, type TechKind,
+  REQUEST_MINUTE_PER_LEVEL, REQUEST_NEAR, REQUEST_PREMIUM, REQUEST_QUICK, REQUEST_REACH_MINUTES, REQUEST_STAY, REQUEST_VALUE_BASE,
+  REQUEST_VALUE_PER_LEVEL, REQUEST_XP_PER_COIN, SEASONS, STORES, TECHS, VALUE, ERAS, builtAs, improveSeconds,
+  isKind, type BuildingKind, type RequestKind, type Stored, type TechKind,
 } from './defs';
 import { doorTile } from './citizens';
-import { leftBehind, resourceInfo } from './eras';
+import { leftBehind, payLevel, resourceInfo } from './eras';
+import { cheer } from './festivals';
 import { handsOn } from './hands';
 import { hands, payMore, refundMore, timeShare } from './research';
 import { flows, payableWithin, type Flow } from './resources';
 import { cropsIn } from './seasons';
 import { doorstep, within } from './sim';
 import {
-  addXp, atBuildLimit, centreOf, improvementCost, insertBuilding, limitOf, onWildLand, placementError, random, refreshCapacity, tileIndex, upgradeError,
-  type Building, type Citizen, type GameState, type Order, type Request, type RequestSlot,
+  addXp, atBuildLimit, buildCost, centreOf, improvementCost, insertBuilding, limitOf, onWildLand, placementError, random, refreshCapacity, tileIndex, upgradeError,
+  type Building, type Citizen, type Cost, type GameState, type Order, type Request, type RequestSlot,
 } from './state';
 import { caravanHere, makes, merchantHere, swapError } from './trade';
 import { canFish } from './water';
@@ -69,9 +70,9 @@ const oneOf = <T>(state: GameState, list: readonly T[]): T | undefined => list[M
 const byHand = (state: GameState, b: Building): boolean => !onWildLand(state, b) && !handsOn(state, b);
 /** Pens and workplaces ready again within the time a wish may take. */
 const collectable = (state: GameState): Building[] =>
-  state.producers.filter((b) => b.kind !== 'field' && byHand(state, b) && BUILDINGS[b.kind].produce!.seconds <= REQUEST_REACH_MINUTES * 60);
-const freeFields = (state: GameState): number => state.producers.filter((b) => b.kind === 'field' && byHand(state, b)).length;
-const keptFields = (state: GameState): number => state.producers.filter((b) => b.kind === 'field' && b.assign).length;
+  state.producers.filter((b) => !isKind(b.kind, 'field') && byHand(state, b) && BUILDINGS[b.kind].produce!.seconds <= REQUEST_REACH_MINUTES * 60);
+const freeFields = (state: GameState): number => state.producers.filter((b) => isKind(b.kind, 'field') && byHand(state, b)).length;
+const keptFields = (state: GameState): number => state.producers.filter((b) => isKind(b.kind, 'field') && b.assign).length;
 
 const counted = (state: GameState, stat: 'caught' | 'harvested' | 'seasonal' | 'collected' | 'traded'): number =>
   (stat === 'caught' ? state.waterside.caught : state.stats[stat]);
@@ -101,14 +102,47 @@ function placeNear(state: GameState, home: Building, kind: BuildingKind): { x: n
   return best;
 }
 
+/** The home a wish is for, and the tiles by it (`tileIndex`) where what is wished for counts. */
+export interface WishSpots { home: Building; tiles: number[] }
+
+/** For a building in hand that somebody wishes for by their home: where it would count, else null. The wish `first` goes before the others. */
+export function wishSpots(state: GameState, kind: BuildingKind, first = 0): WishSpots | null {
+  const wishes = state.requests.slots.flatMap(({ request }) => request ?? []).sort((a, b) => Number(b.id === first) - Number(a.id === first));
+  for (const r of wishes) {
+    const { ask } = REQUESTS[r.kind];
+    const home = state.byId.get(r.home);
+    if (!home || !(ask.do === 'path' ? kind === 'road' : ask.do === 'place' && ask.kinds.includes(kind))) continue;
+    const { w, h } = BUILDINGS[home.kind];
+    const def = BUILDINGS[kind];
+    const c = centreOf(home);
+    const tiles = new Set<number>();
+    for (let y = home.y - REQUEST_NEAR; y <= home.y + REQUEST_NEAR + 1; y++) {
+      for (let x = home.x - REQUEST_NEAR; x <= home.x + REQUEST_NEAR + 1; x++) {
+        // A path must touch a side of the house (see `doorstep`), anything else stand near it.
+        const beside = (x >= home.x && x < home.x + w ? 1 : 0) + (y >= home.y && y < home.y + h ? 1 : 0) === 1
+          && x >= home.x - 1 && x <= home.x + w && y >= home.y - 1 && y <= home.y + h;
+        const counts = ask.do === 'path' ? beside : (x + def.w / 2 - c.x) ** 2 + (y + def.h / 2 - c.y) ** 2 <= REQUEST_NEAR * REQUEST_NEAR;
+        if (!counts || placementError(state, kind, x, y, true) !== null) continue;
+        for (let dy = 0; dy < def.h; dy++) for (let dx = 0; dx < def.w; dx++) tiles.add(tileIndex(x + dx, y + dy));
+      }
+    }
+    return { home, tiles: [...tiles] };
+  }
+  return null;
+}
+
+/** What building one of these takes now, at the level of the village's age. */
+const priceNow = (state: GameState, kind: BuildingKind): Cost => buildCost(builtAs(kind, state.era));
+
 /** The cheapest of these the village may build now and can soon pay for, or null. */
 function cheapest(state: GameState, kinds: readonly BuildingKind[], o: Outlook): BuildingKind | null {
   let best: BuildingKind | null = null;
   for (const kind of kinds) {
     const def = BUILDINGS[kind];
     if (state.level < def.level || state.era < (def.era ?? 0) || atBuildLimit(state, kind)) continue;
-    if (!payableWithin(state, { coins: def.cost, wood: def.wood ?? 0, stone: def.stone ?? 0 }, REQUEST_REACH_MINUTES, o.income)) continue;
-    if (!best || def.cost < BUILDINGS[best].cost) best = kind;
+    const cost = priceNow(state, kind);
+    if (!payableWithin(state, cost, REQUEST_REACH_MINUTES, o.income)) continue;
+    if (!best || cost.coins < priceNow(state, best).coins) best = kind;
   }
   return best;
 }
@@ -146,7 +180,7 @@ function offer(state: GameState, kind: RequestKind, o: Outlook): Offer | null {
       if (ask.what === 'lesson' && !tech) return null;
       const plenty = (): Stored => STORES.reduce((a, b) => (state[b] * VALUE[b] > state[a] * VALUE[a] ? b : a));
       const what = tech ? lessonOf(tech)! : ask.what === 'most' ? plenty() : ask.what as Stored;
-      const value = (REQUEST_VALUE_BASE + REQUEST_VALUE_PER_LEVEL * state.level) * (0.75 + 0.5 * random(state));
+      const value = (REQUEST_VALUE_BASE + REQUEST_VALUE_PER_LEVEL * payLevel(state)) * (0.75 + 0.5 * random(state));
       const most = what === 'food' && state.stats.filled < REQUEST_FIRST ? Math.round(CROPS.wheat.food * (1 + random(state))) : limitOf(state, what) * REQUEST_MAX_SHARE;
       const need = Math.max(1, Math.min(Math.round(value / VALUE[what]), Math.floor(most)));
       if (!makes(state, what) || need - state[what] > o.income[what].income * REQUEST_REACH_MINUTES) return null;
@@ -169,7 +203,7 @@ function offer(state: GameState, kind: RequestKind, o: Outlook): Offer | null {
       const least = cheapest(state, ask.kinds, o);
       const from = nearby(state, home, ask.kinds);
       if (!least || from > 1 || !placeNear(state, home, least)) return null;
-      return { ...by, need: 1, from, worth: BUILDINGS[least].cost, weight: glad };
+      return { ...by, need: 1, from, worth: priceNow(state, least).coins, weight: glad };
     }
     case 'path':
       if (doorstep(state, home) > 0 || !cheapest(state, ['road'], o) || doorTile(state, home) < 0) return null;
@@ -177,7 +211,7 @@ function offer(state: GameState, kind: RequestKind, o: Outlook): Offer | null {
     case 'need': {
       const kinds: BuildingKind[] = [ask.need === 'water' ? 'well' : 'market'];
       const least = home.needs[ask.need] > 0 ? null : cheapest(state, kinds, o);
-      return least && placeNear(state, home, least) ? { ...by, need: 1, worth: BUILDINGS[least].cost, weight: glad } : null;
+      return least && placeNear(state, home, least) ? { ...by, need: 1, worth: priceNow(state, least).coins, weight: glad } : null;
     }
     case 'improve': {
       for (const b of o.behind) {
@@ -194,7 +228,7 @@ function offer(state: GameState, kind: RequestKind, o: Outlook): Offer | null {
     }
     case 'assign': {
       const from = keptFields(state);
-      return hands(state, 'sow') && state.producers.some((b) => b.kind === 'field' && !b.assign && !onWildLand(state, b)) ? { ...by, need: 1, from } : null;
+      return hands(state, 'sow') && state.producers.some((b) => isKind(b.kind, 'field') && !b.assign && !onWildLand(state, b)) ? { ...by, need: 1, from } : null;
     }
   }
 }
@@ -226,7 +260,7 @@ export function makeRequest(state: GameState, was: RequestKind | null = null): R
   // cleared again is only given back: more than that, and one could live on it.
   const more = 1 + payMore(state, 'wishes');
   const coins = Math.round(worth * (ask.do === 'bring' ? REQUEST_PREMIUM * more : 1 - REFUND - refundMore(state))
-    + minutes * (REQUEST_MINUTE_BASE + REQUEST_MINUTE_PER_LEVEL * state.level) * more);
+    + minutes * (REQUEST_MINUTE_BASE + REQUEST_MINUTE_PER_LEVEL * payLevel(state)) * more);
   return {
     id: state.nextOrderId++, kind, target: 0, what: null, tech: null, ...found,
     until: state.time + REQUEST_STAY, coins, xp: Math.max(1, Math.round(coins * REQUEST_XP_PER_COIN)),
@@ -308,17 +342,21 @@ export function giveRequest(state: GameState, id: number): Request | null {
   return r;
 }
 
+/** Seconds until somebody has the next wish. */
+const gap = (state: GameState): number => (state.stats.filled < REQUEST_QUICK ? REQUEST_GAP_FIRST : REQUEST_GAP) * timeShare(state, 'trade');
+
 /** The slot is free; somebody else has a wish after a while. */
 function clear(state: GameState, slot: RequestSlot): void {
   slot.was = slot.request!.kind;
   slot.request = null;
-  slot.readyAt = state.time + REQUEST_GAP * timeShare(state, 'trade');
+  slot.readyAt = state.time + gap(state);
 }
 
 function grant(state: GameState, slot: RequestSlot, r: Request): void {
   clear(state, slot);
   state.coins += r.coins;
   state.stats.filled++;
+  cheer(state, 'wish');
   const q = state.requests;
   q.gladUntil = Math.min(state.time + REQUEST_GLAD_MAX, Math.max(state.time, q.gladUntil) + REQUEST_GLAD_SECONDS);
   const gift = state.stats.filled % REQUEST_GIFT_EVERY === 0 ? putGift(state, r.home) : null;
@@ -357,7 +395,7 @@ export function stepRequests(state: GameState): void {
       // Nobody asks before the first harvest is in.
       slot.request = makeRequest(state, slot.was);
       if (slot.request) state.requests.last = slot.request.kind;
-      else slot.readyAt = state.time + REQUEST_GAP;
+      else slot.readyAt = state.time + REQUEST_GAP_FIRST;
     }
   }
 }
@@ -397,12 +435,16 @@ export function requestText(state: GameState, r: Request): string {
   return REQUESTS[r.kind].text.replace('{n}', String(r.need)).replace('{what}', what).replace('{skill}', r.tech ? TECHS[r.tech].name.toLowerCase() : '');
 }
 
+/** The picture of a wish: the goods it asks for, the season for crops of the season, or what is to be done. */
+export const requestPicture = (state: GameState, r: Request): string =>
+  (r.what ? resourceInfo(r.what, state.era) : r.kind === 'season' ? SEASONS[seasonAt(state)] : REQUESTS[r.kind]).emoji;
+
 function view(state: GameState, r: Request): RequestView {
   const c = state.citizens.find((o) => o.id === r.citizen);
   const home = state.byId.get(r.home);
   const at = c && !c.hidden ? c : home ? centreOf(home) : { x: 0, y: 0 };
   return {
-    id: r.id, kind: r.kind, emoji: r.what ? resourceInfo(r.what, state.era).emoji : REQUESTS[r.kind].emoji, text: requestText(state, r),
+    id: r.id, kind: r.kind, emoji: requestPicture(state, r), text: requestText(state, r),
     citizen: r.citizen, home: r.home, x: at.x, y: at.y, building: r.target || r.home, what: r.what,
     have: requestHave(state, r), need: r.need, give: canGive(state, r), coins: r.coins, xp: r.xp, left: Math.max(0, r.until - state.time),
   };
