@@ -223,10 +223,9 @@ test('improve a chicken coop from its panel, which says what the hen house adds'
   expect(at(after, spot.x, spot.y)!.id).toBe(coop.id);
   expectCoins(before, after, -price);
   await expect(panel.locator('h2')).toHaveText(BUILDINGS[to].name);
-  // The level after it belongs to the next age, and the button says so.
-  const next = BUILDINGS[BUILDINGS[to].upgradeTo!];
+  // The level after it is offered next, and says what it waits for.
   await expect(button).toBeDisabled();
-  await expect(button).toHaveAttribute('aria-label', new RegExp(`^Upgrade to ${next.name} .*Opens when you become a ${ERAS[next.era!]!.name}$`));
+  await expect(button).toHaveAttribute('aria-label', new RegExp(`^Upgrade to ${BUILDINGS[BUILDINGS[to].upgradeTo!].name} .*Opens at level \\d+$`));
 
   await page.reload();
   await waitForGame(page);
