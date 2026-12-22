@@ -29,6 +29,7 @@ import common as c
 box, cyl, cone, ball, beam = c.box, c.cylinder, c.cone, c.sphere, b.beam
 tau = math.tau
 STRAW = ("#C99A45", "#E8C267", "#D9AE54", "#F4D98B")
+HAY = ("#C89A46", "#E9C268", "#DAAE55", "#F5D98C")  # straw as goods: hay and nests, never painted (see PAINT)
 SHINGLE = ["#7A4A2A", "#C98A4B", "#A96B38", "#DDA05C"]
 SLATE = ["#33465C", "#6C8398", "#566E84", "#8299AC"]
 CLAY = ["#7E2A2B", "#D4552F", "#A83A29", "#EE7A45"]
@@ -152,6 +153,7 @@ GLASS, GLASS_L, GLASS_D = "#7CC7E6", "#C2ECF8", "#3E86AE"
 SHELL, SHELL_D = "#F7FAFB", "#D5E0E6"
 GLOW, SUN_GLOW = "#6FF0F2", "#FFD98A"
 CEDAR = ("#C98A52", "#B87840")
+SHELLS = (SHELL, SHELL_D)
 
 
 def soft_box(size, loc, color, width=.05, rot=(0, 0, 0)):
@@ -228,6 +230,89 @@ def spun(profile, x, y, color, n=20, smooth=True):
     return c.shade_smooth(o) if smooth else o
 
 
+# ---- What a building is for --------------------------------------------------------------
+#
+# Every age gives its buildings the same few materials. Homes keep them calm. On everything else they take the colour
+# of its use, the same family of colour in every age, so that whoever has learned it once finds a shop or a workshop in
+# a crowded town at a glance: gold for the farm, green for the town's services, blue for workshops, rose for animals,
+# dark brown for stores, aqua by the water, grey for the wilds and royal plum for the hall.
+# FAMILY_COLORS in src/sim/defs.ts has the same hues for the menu and the map; tests/roofs.test.ts holds the two together.
+
+# The use of every kind that is painted, as `familyOf` in src/sim/defs.ts has it. Written as JSON for the test.
+USES = {
+    "hall": ["townhall"],
+    "homes": ["cottage", "well"],
+    "farm": ["field", "windmill"],
+    "services": ["market", "school", "tavern", "clock_tower", "caravan_stop"],
+    "animals": ["coop", "sheep_pen", "cow_pen", "beehive", "duck_house", "fish_pond"],
+    "storage": ["barn"],
+    "crafts": ["woodcutter_lodge", "stonecutter_yard", "bakery", "sawmill", "workshop", "basket_weaver", "water_mill"],
+    "water": ["jetty", "bridge", "fishing_dock", "boathouse"],
+    "wilds": ["forager_hut", "quarry", "mine"]
+}
+
+# The bricks of build_buildings.wall and of the age scripts. Bricks for sale are a shade off, so they stay red.
+BRICK = ["#B34B36", "#DA6545", "#CC5136", "#B64734", "#E47853", "#C24E34", "#C9563C", "#B84733", "#B5553C", "#E98A62", "#C04E38", "#C4543C"]
+
+# Age -> the tones of a material and what their middle becomes for each use; a use that is missing keeps the material.
+PAINT = {
+    1: [(STRAW, {"hall": "#8E70A8", "crafts": "#8FA3AD", "animals": "#D9958A", "services": "#8FA65C", "storage": "#A07A52", "water": "#86B5AD"})],
+    2: [(SHINGLE, {"hall": "#6A4590", "farm": "#DCAE42", "services": "#4D8350", "animals": "#C9786C", "storage": "#5B4636",
+                   "crafts": "#4A76A0", "water": "#3F9A9C", "wilds": "#6B6E68"})],
+    3: [(SLATE, {"hall": "#5E3A86", "homes": "#827E79", "farm": "#D2A23A", "services": "#35805A", "animals": "#C97A74",
+                 "storage": "#54433C", "crafts": "#3A6CB0", "water": "#2F979C", "wilds": "#4F565E"})],
+    4: [(CLAY, {"hall": "#5E3A86", "homes": "#77736F", "farm": "#DCA934", "services": "#2F8058", "animals": "#DD938C",
+                "storage": "#4E413D", "crafts": "#3B6BB2", "water": "#2B9AA0", "wilds": "#565C64"}),
+        (COPPER, {"hall": "#5E3A86", "homes": "#8A8680", "farm": "#DCA934", "services": "#2F8058", "animals": "#DD938C",
+                  "storage": "#5E4E48", "crafts": "#3B6BB2", "water": "#2B9AA0", "wilds": "#565C64"}),
+        (BRICK, {"hall": "#E2CDA4", "services": "#D3A765", "crafts": "#94604C", "storage": "#9A7458", "farm": "#CF9A5A",
+                 "animals": "#CB968A", "water": "#86A5A6", "wilds": "#8B8379"})],
+    5: [(COPPER, {"hall": "#5E3A86", "homes": "#C8714C", "farm": "#E0B03C", "services": "#33916F", "animals": "#DD8F9F",
+                  "storage": "#5A4A48", "crafts": "#3F74B8", "water": "#49B4D2", "wilds": "#6A7078"}),
+        (["#20525B", b.verdigris, "#58ABA1"], {"hall": "#5E3A86"})],
+    6: [(CEDAR, {"hall": "#6A4590", "farm": "#DCAE42", "services": "#3F8A5E", "animals": "#D98E90", "storage": "#5E4A42",
+                 "crafts": "#4678B8", "water": "#3FA5AC", "wilds": "#6A7078"}),
+        ([WHITE], {"hall": "#C3A9E2", "farm": "#F0D68C", "services": "#B4DBBE", "animals": "#F0C2C8", "storage": "#B49C8E",
+                   "crafts": "#AECAF0", "water": "#A6DEE2", "wilds": "#C3C8CC"})],
+    7: [(SHELLS, {"hall": "#B79BDC", "farm": "#F0D27C", "services": "#9AD0AC", "animals": "#F2B8C0", "storage": "#B2988A",
+                  "crafts": "#92B8EA", "water": "#8AD6DC", "wilds": "#AEB6BE"})],
+}
+
+
+# Homes of these ages stood above the shops and workshops beside them: age -> their height.
+LOWER = {4: .92, 5: .92}
+
+
+def painted(name):
+    """What the tones of the shared materials become on a model, by its kind and age: old hex -> new hex."""
+    kind, _, age = name.partition("_a")
+    use = next((u for u, kinds in USES.items() if kind in kinds), None)
+    if not use or not age[:1].isdigit():
+        return {}
+    luma = lambda rgb: .2126*rgb[0]+.7152*rgb[1]+.0722*rgb[2]
+    code = lambda v: round(255*(12.92*v if v <= .0031308 else 1.055*v**(1/2.4)-.055))
+    out = {}
+    for tones, to in PAINT[int(age[0])]:
+        if use not in to:
+            continue
+        middle = sum(luma(c.hex_rgb(t)) for t in tones)/len(tones)
+        for t in tones:
+            # A tile that was lighter than the others stays so, a little less than before.
+            shade = min(1.7, (luma(c.hex_rgb(t))/middle)**.75)
+            out[t.upper()] = "#%02X%02X%02X" % tuple(code(min(1, v*shade)) for v in c.hex_rgb(to[use]))
+    return out
+
+
+def paint(name):
+    """Give the finished parts of a model the colours of its use."""
+    to = painted(name)
+    for o in b.parts():
+        for slot in o.material_slots:
+            tone = slot.material and to.get(c.PALETTE.get(slot.material.name, slot.material.name).upper())
+            if tone:
+                slot.material = c.mat(tone)
+
+
 # ---- Building the models -----------------------------------------------------------------
 
 def generate(models):
@@ -236,8 +321,11 @@ def generate(models):
         build, size, budget = models[name]
         c.reset_scene()
         build()
+        paint(name)
         # A hair smaller and higher: eaves and doorsteps stay inside the plot. Tips that dip into the earth are cut level.
         m = b.Matrix.Translation((0, 0, .012)) @ b.Matrix.Scale(.955, 4)
+        if name.startswith("cottage"):
+            m = m @ b.Matrix.Scale(LOWER.get(int(name.split("_a")[1][0]), 1), 4, (0, 0, 1))
         b.bpy.context.view_layer.update()
         for o in b.parts():
             o.matrix_world = m @ o.matrix_world

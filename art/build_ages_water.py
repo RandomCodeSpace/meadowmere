@@ -203,7 +203,7 @@ def beehive(age):
                 box((.13, .03, .03), (x, -.11, .16+.175*i), b.dark)
             top = .16+.175*n
             if age == 4:
-                box((.44, .48, .05), (x, .1, top-.06), IRON)
+                box((.44, .48, .05), (x, .1, top-.06), CLAY[1])
             else:
                 cone(.3, .04, .2, (x, .1, top+.02), COPPER[2], 4, (0, 0, 45))
                 ball(.035, (x, .1, top+.13), GOLD)
@@ -318,7 +318,7 @@ def fish_pond(age):
         cyl(.05, .26, (0, .5, .42), "#8FD0EE", 7, (62, 0, 0))
     elif age == 4:
         box((.5, .4, .44), (.5, .66, .32), "#B34B36")
-        cone(.4, .05, .22, (.5, .66, .64), IRON, 4, (0, 0, 45))
+        cone(.4, .05, .22, (.5, .66, .64), CLAY[1], 4, (0, 0, 45))
         cyl(.05, .5, (.62, .7, .84), IRON, 8)
         cyl(.07, .05, (.62, .7, 1.1), GOLD, 8)
         beam((.24, .6, .3), (-.1, .42, .28), .08, IRON)
@@ -477,7 +477,7 @@ def boathouse(age):
         for y in (-.1, .28, .66, .94):
             pts = [(.88*math.cos(q), y, .56+.92*math.sin(q)) for q in [j*math.pi/8 for j in range(9)]]
             for p, q in zip(pts, pts[1:]):
-                beam(p, q, .06, "#A8483A")
+                beam(p, q, .06, CLAY[1])
         for j in range(8):
             q0, q1 = j*math.pi/8, (j+1)*math.pi/8
             f = lambda q, y: (.86*math.cos(q), y, .56+.9*math.sin(q))

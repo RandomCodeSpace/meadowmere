@@ -859,23 +859,23 @@ export const CATEGORIES: { id: Category; name: string; emoji: string; what: stri
 export type Family = Category | 'hall';
 
 /**
- * The roof colour (sRGB) of each family that has roofs: the game paints every
- * roof in it (unless the player turns colour-coded roofs off), and the build
- * menu and a building's details show it as a swatch. Warm, soft colours that
- * stay apart by lightness as well as hue, so they still tell apart at night,
- * in autumn and winter light, and for players who see red and green alike
- * (checked with simulated protanopia and deuteranopia: every pair at least
- * 12 CIEDE2000 apart by day).
+ * The colour (sRGB) of each family that has roofs, as the map shows it. The
+ * roofs themselves have the same hues in every age: the art paints them
+ * (`PAINT` in art/agekit.py), so a new family needs its tones there too. Homes
+ * keep the calm roofs of their age, and have the City's terracotta here.
+ * The colours stay apart by lightness as well as hue, for players who see red
+ * and green alike (checked with simulated protanopia and deuteranopia: every
+ * pair at least 12 CIEDE2000 apart by day).
  */
 export const FAMILY_COLORS: Partial<Record<Family, number>> = {
   hall: 0x5e3a86, // royal plum, under the hall's gold
-  homes: 0xe0703f, // terracotta
-  farm: 0xebc04a, // wheat gold
-  services: 0x2a7048, // deep green: markets, taverns and schools
-  animals: 0xf4b2c2, // rose
-  storage: 0x5c2c22, // dark oxblood
-  crafts: 0x4d82c4, // cornflower blue
-  water: 0x289894, // teal
+  homes: 0xd4784c, // terracotta
+  farm: 0xe6b83e, // wheat gold
+  services: 0x28724c, // deep green: markets, taverns and schools
+  animals: 0xeaa4a8, // rose
+  storage: 0x4a332b, // dark brown
+  crafts: 0x3f74b8, // workshop blue
+  water: 0x2f9ca4, // aqua
   wilds: 0x60666f, // slate grey
 };
 
