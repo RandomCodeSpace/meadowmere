@@ -82,9 +82,10 @@ export interface HudHandlers {
   research(tech: TechKind | null): void;
   /** Goes to a building, wherever it is, and opens its panel. */
   show(building: Building): void;
-  /** Fills or throws away the order with this id, and only that one. */
-  fill(orderId: number): void;
-  discard(orderId: number): void;
+  /** Grants the wish with this id, or fills the caravan's order: only that one. */
+  fill(id: number): void;
+  /** Helps with a villager's wish: opens what it needs, or goes to them. */
+  wish(id: number): void;
   /** Makes the travelling merchant's deal once. */
   swap(): void;
   /** The button of the label over something in the village. */
@@ -171,7 +172,7 @@ export class Hud {
     this.stallHost = {
       open: (id) => this.showStall(id),
       fill: (id) => handlers.fill(id),
-      discard: (id) => handlers.discard(id),
+      wish: (id) => handlers.wish(id),
       swap: () => handlers.swap(),
       source: (what) => this.showSource(what),
     };
@@ -204,7 +205,12 @@ export class Hud {
       handlers.click();
       // While the player is new the goal says what to do, and a tap on it helps at once.
       if ((this.state?.level ?? 1) < 3) handlers.goal();
-      else this.open(new GoalsView(baseUrl, () => {
+      else this.open(new GoalsView(baseUrl, (id) => {
+        const wish = /^wish-(\d+)$/.exec(id);
+        if (wish) {
+          handlers.wish(Number(wish[1]));
+          return;
+        }
         handlers.select(null);
         handlers.goal();
       }));
@@ -573,9 +579,10 @@ export class Hud {
 
   // ---- Trade, the fish book and automation ---------------------------------------------
 
-  private showStall(id: StallId): void {
+  /** `first` is the wish that was tapped. */
+  private showStall(id: StallId, first = 0): void {
     const host = this.stallHost;
-    this.open(id === 'orders' ? new OrdersView(host) : id === 'merchant' ? new MerchantView(host)
+    this.open(id === 'orders' ? new OrdersView(host, first) : id === 'merchant' ? new MerchantView(host)
       : new FishBookView(host));
   }
 
@@ -587,7 +594,8 @@ export class Hud {
     else this.handlers.setTool({ type: 'build', kind: 'school' });
   }
 
-  showOrders(): void { this.showStall('orders'); }
+  /** The wishes and the caravan's order; the wish `first` in front. */
+  showOrders(first = 0): void { this.showStall('orders', first); }
 
   showMerchant(): void { this.showStall('merchant'); }
 

@@ -1,6 +1,6 @@
 // Small helpers the rules' tests share.
 
-import { BUILDINGS, DAY_SECONDS, DAY_START, MAP_H, MAP_W, type BuildingKind } from '../src/sim/defs';
+import { BUILDINGS, DAY_SECONDS, DAY_START, MAP_H, MAP_W, REQUEST_STAY, type BuildingKind, type Stored } from '../src/sim/defs';
 import { leftBehind, upToDate } from '../src/sim/eras';
 import { learn } from '../src/sim/research';
 import { recompute, stepEconomy } from '../src/sim/sim';
@@ -46,4 +46,30 @@ export function catchUp(state: GameState): void {
   }
   refreshCapacity(state);
   recompute(state);
+}
+
+/**
+ * The coins a loaded village got for the orders of a save from before wishes:
+ * what each would have gained over the worth of its goods (`worth`, a piece),
+ * less the part of it a villager wishes for now.
+ */
+export function orderGain(orders: readonly (readonly [number, readonly [number, number, number, ...[string, number][]] | 0])[], state: GameState, worth: (kind: string) => number): number {
+  let coins = 0;
+  for (const [, order] of orders) {
+    if (!order) continue;
+    const [id, pays, , ...items] = order;
+    const wish = state.requests.slots.find((s) => s.request?.id === id)?.request;
+    const share = wish ? wish.need / items[0]![1] : 0;
+    coins += Math.max(0, Math.round((pays - items.reduce((sum, [kind, count]) => sum + count * worth(kind), 0)) * (1 - share)));
+  }
+  return coins;
+}
+
+/** Has the first villager (if there is one) wish for exactly this, in place of the wish in this slot. Returns the wish's id. */
+export function ask(state: GameState, want: Stored, count: number, slot = 0, coins = 100): number {
+  const { id: citizen = 0, home = 0 } = state.citizens.find((c) => !state.requests.slots.some((s) => s.request?.citizen === c.id)) ?? {};
+  const kind = ({ food: 'supper', wood: 'repairs', stone: 'doorstep' } as const)[want];
+  const id = state.nextOrderId++;
+  state.requests.slots[slot]!.request = { id, kind, citizen, home, need: count, from: 0, target: 0, what: want, tech: null, until: state.time + REQUEST_STAY, coins, xp: 5 };
+  return id;
 }

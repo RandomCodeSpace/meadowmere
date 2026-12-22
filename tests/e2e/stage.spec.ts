@@ -116,7 +116,7 @@ test('a page position and the stage position the browser draws it at agree', asy
   }
 });
 
-test('each number along the top says where it comes from and goes, and the corners open the orders and the map', async ({ page }) => {
+test('each number along the top says where it comes from and goes, and the corners open the wishes and the map', async ({ page }) => {
   await openGame(page);
   const start = await view(page);
   const panel = page.locator('#panel');
@@ -152,7 +152,7 @@ test('each number along the top says where it comes from and goes, and the corne
   await expect.poll(async () => Math.abs((await view(page)).x - start.x)).toBeLessThan(0.01);
 });
 
-test('the three resources in store share one limit and say what each is for, and the order board leads to the fish book', async ({ page }) => {
+test('the three resources in store share one limit and say what each is for, and the wishes lead to the fish book', async ({ page }) => {
   await openGame(page);
   await setState(page, { food: BASE_STORAGE, wood: 12, stone: 9 });
   const panel = page.locator('#panel');
@@ -417,10 +417,12 @@ test('on the smallest phone everything along the top and in the strips keeps apa
     expect(await problems(what)).toEqual([]);
     await page.locator('#panel .close').tap();
   }
-  // Trade: an order with what is short of it, a caravan's, the merchant with a deal, and the strips beside them.
+  // Trade: a wish with what is short of it and one with a place to go to, a caravan's, the merchant with a deal, and the strips beside them.
   await page.evaluate(() => {
     const s = (window as GameWindow).meadowmere!.state;
-    s.orders[0] = { order: { id: 901, want: 'food', count: 1240, coins: 1480, xp: 122 }, readyAt: 0 };
+    const wish = { citizen: 0, home: 0, from: 0, target: 0, what: null, tech: null, until: s.time + 600 };
+    s.requests.slots[0]!.request = { ...wish, id: 901, kind: 'supper', what: 'food', need: 1240, coins: 1480, xp: 122 };
+    s.requests.slots[1]!.request = { ...wish, id: 903, kind: 'harvest', need: 5, coins: 480, xp: 22 };
     s.caravan.order = { id: 902, want: 'wood', count: 480, coins: 2480, xp: 196 };
     s.caravan.leavesAt = s.time + 1000;
     Object.assign(s.merchant, { leavesAt: s.time + 900, deal: { take: 'food', takes: 1240, give: 'wood', gives: 165 }, dealsLeft: 3 });
@@ -516,7 +518,7 @@ test('the tools leave the centre free and share the bottom edge with menus insid
   });
   await expect(page.locator('#toasts .toast')).toHaveCount(1);
   const fresh = await check('fresh');
-  // The tools stand in the bottom corners, Build under the right thumb and the orders under the left.
+  // The tools stand in the bottom corners, Build under the right thumb and the wishes under the left.
   const { w, h } = await hudBoxes(page);
   const tools = fresh.filter((b) => b.name.startsWith('tool '));
   expect(tools.map((b) => b.name)).toEqual(['tool btn-orders', 'tool btn-town', 'tool seed', 'tool build']);

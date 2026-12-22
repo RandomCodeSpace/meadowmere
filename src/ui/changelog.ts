@@ -14,9 +14,20 @@ export interface ChangeEntry {
 
 export const CHANGELOG: ChangeEntry[] = [
   {
+    id: '2026-12-23',
+    date: '23 December',
+    items: [
+      'Look closely at your villagers: they hoe the fields, hammer in the workshop, sit on benches and fish from the jetty. Children play, and whoever is new or has a wish waves.',
+    ],
+  },
+  {
     id: '2026-12-22',
     date: '22 December',
     items: [
+      'Your villagers have wishes now, in place of the order board. Look for the letter over a villager, and tap them to see what they want.',
+      'A wish takes a few minutes: bring food or wood, catch a fish, plant a tree, improve a home. It pays coins and stars, and makes every home happier for a while.',
+      'Now and then a thankful villager puts a present by their home, which you cannot buy. A wish you leave goes away, and nothing is lost.',
+      'A new village has a long, dry first day, more to do in its first minutes, and small first wishes. The hand also points at ripe fields while you wait.',
       'Research at the school: 30 skills in five eras, from the digging stick to the radio. Each one helps in one plain way.',
       'The school can now be improved in every era. The more teachers it has, the quicker it works.',
       'A village from before already knows the key skills of its eras so far, and its school is a Village School.',
@@ -42,7 +53,6 @@ export const CHANGELOG: ChangeEntry[] = [
       'The streets change with every era too: earth, gravel, cobbles, brick with rails, then smooth streets with a white line.',
       'Lamps, fences, carts and benches change with the era, and lamps now light the ground around them at night.',
       'Your villagers have new faces and dress for their era: straw hats and tunics, hoods, aprons, top hats, then summer dresses and boaters.',
-      'Look closely at your villagers: they hoe the fields, hammer in the workshop, sit on benches and fish from the jetty. Children play, and new neighbours wave.',
       'Traffic drives on paths of six tiles or more: ox carts, horse carts, covered wagons, a steam tram on its rails, then motor cars. It stops for your villagers.',
       'The travelling merchant and the caravan have a vehicle of your era. Watch them drive in from the western road and leave again.',
       'Build, Plant and every building now open as one slim strip along the bottom, so you always see your village.',

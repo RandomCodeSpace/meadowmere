@@ -50,7 +50,7 @@ export interface ResourceDef {
 export const RESOURCE_INFO: Record<Resource, ResourceDef> = {
   coins: {
     kind: 'coins', name: 'Coins', emoji: '🪙',
-    from: 'Taxes, orders and goals. Sheep, the weaver and the mine bring coins too.',
+    from: 'Taxes, wishes and goals. Sheep, the weaver and the mine bring coins too.',
     use: 'Pays for seeds, land, buildings and upgrades.',
   },
   food: {
@@ -70,7 +70,7 @@ export const RESOURCE_INFO: Record<Resource, ResourceDef> = {
   },
 };
 
-/** What one unit is worth in coins: orders and the merchant reckon with it. */
+/** What one unit is worth in coins: wishes, caravans and the merchant reckon with it. */
 export const VALUE: Record<Stored, number> = { food: 0.5, wood: 3, stone: 8 };
 
 /**
@@ -120,6 +120,8 @@ export type BuildingKind =
   | 'berry_bush' | 'forager_hut' | 'beehive' | 'fishing_dock' | 'quarry' | 'mine' | 'caravan_stop' | 'outcrop'
   // Life on the water (see src/sim/water.ts).
   | 'fish_pond' | 'duck_house' | 'basket_weaver' | 'boathouse' | 'water_mill'
+  // What thankful villagers give (see REQUEST_GIFTS): never for sale.
+  | 'sunflowers' | 'flower_stump' | 'harvest_crate' | 'paper_lantern'
   // Canal tool (marked route dug by villagers into water; see src/sim/state.ts).
   | 'canal';
 
@@ -266,6 +268,8 @@ export interface BuildingDef {
    */
   era?: number;
   // Small niches, so no decoration is merely a cheaper or dearer copy of another.
+  /** A present from a villager (see REQUEST_GIFTS): in no menu and not for sale, and nothing comes back for clearing it. */
+  gift?: true;
   /** Comfort it adds after dark, on top of `beauty`, to homes within `beautyRadius`: a light. */
   light?: number;
   /** Comfort it adds while it rains, on top of `beauty`, to homes within `beautyRadius`: shelter from the weather. */
@@ -682,6 +686,27 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
     category: 'decor', xp: 45, beauty: 7, beautyRadius: 7, era: 3,
     desc: 'A striped tent for the summer fair. Comfort for homes within 7 tiles.',
   },
+  // Presents (see REQUEST_GIFTS). A villager puts one beside their home.
+  sunflowers: {
+    kind: 'sunflowers', name: 'Sunflowers', emoji: '🌷', w: 1, h: 1, cost: 0, level: 1, gift: true,
+    category: null, xp: 0, beauty: 3, beautyRadius: 4,
+    desc: 'Grown by a thankful villager. Nobody sells these.',
+  },
+  flower_stump: {
+    kind: 'flower_stump', name: 'Flower Stump', emoji: '🌹', w: 1, h: 1, cost: 0, level: 1, gift: true,
+    category: null, xp: 0, beauty: 3, beautyRadius: 4,
+    desc: 'An old stump with roses around it, from a thankful villager. Nobody sells these.',
+  },
+  harvest_crate: {
+    kind: 'harvest_crate', name: 'Harvest Crates', emoji: '🥚', w: 1, h: 1, cost: 0, level: 1, gift: true,
+    category: null, xp: 0, beauty: 3, beautyRadius: 4,
+    desc: 'The best of the farm, set out by a thankful villager. Nobody sells these.',
+  },
+  paper_lantern: {
+    kind: 'paper_lantern', name: 'Paper Lantern', emoji: '🏮', w: 1, h: 1, cost: 0, level: 1, gift: true,
+    category: null, xp: 0, beauty: 2, beautyRadius: 4, light: 3,
+    desc: 'Folded by a thankful villager. It glows after dark. Nobody sells these.',
+  },
   rock: {
     kind: 'rock', name: 'Rocks', emoji: '🪨', w: 1, h: 1, cost: 10, level: 99,
     category: null, xp: 0,
@@ -970,24 +995,13 @@ export const OLD_CART_COST = 3000;
 
 // ---- Trading ------------------------------------------------------------------
 
-/** Orders on the board at once, and one more from `ORDER_EXTRA_SLOT_LEVEL`. */
-export const ORDER_SLOTS = 3;
-export const ORDER_EXTRA_SLOT_LEVEL = 5;
-/** Each order asks for one resource, worth about this much (see VALUE): `BASE + PER_LEVEL × level`. */
+/** A merchant's deal is worth about this much (see VALUE), and a caravan's order some times it: `BASE + PER_LEVEL × level`. */
 export const ORDER_VALUE_BASE = 20;
 export const ORDER_VALUE_PER_LEVEL = 24;
-/** How far an order's worth strays either way from the above, as a fraction. */
-export const ORDER_VALUE_SPREAD = 0.25;
-/** An order pays between these multiples of what it asks for is worth. */
-export const ORDER_PREMIUM_MIN = 1.6;
-export const ORDER_PREMIUM_MAX = 2.0;
-/** Experience an order gives per coin that is worth. */
+/** Experience a caravan's order gives per coin that is worth, before CARAVAN_XP_SCALE. */
 export const ORDER_XP_PER_VALUE = 0.08;
-/** No order asks for more than this share of what the store holds. */
-export const ORDER_MAX_SHARE = 0.6;
-/** Seconds before an empty slot gets a new order: after one is filled, and after one is thrown away. */
-export const ORDER_REFILL_SECONDS = 15;
-export const ORDER_DISCARD_SECONDS = 120;
+/** The merchant never takes more than this share of what the store holds. */
+export const MERCHANT_MAX_SHARE = 0.6;
 /**
  * The travelling merchant first comes between MERCHANT_FIRST_MIN and _MAX
  * after his visits are first planned, then every MIN to MAX seconds of game
@@ -1015,15 +1029,112 @@ export const CARAVAN_FIRST = 5 * 60;
 export const CARAVAN_MIN_GAP = 45 * 60;
 export const CARAVAN_MAX_GAP = 75 * 60;
 export const CARAVAN_STAY = 3 * 3600;
-/** A caravan's order is worth this many ordinary orders… */
+/** A caravan's order is worth this many times that… */
 export const CARAVAN_VALUE = 3;
 /** …pays between these multiples of that value… */
 export const CARAVAN_PREMIUM_MIN = 2.2;
 export const CARAVAN_PREMIUM_MAX = 2.6;
-/** …and this many times an ordinary order's experience per coin of value. */
+/** …and this many times ORDER_XP_PER_VALUE. */
 export const CARAVAN_XP_SCALE = 1.5;
 /** A caravan never asks for more than this share of what the store holds. */
 export const CARAVAN_MAX_SHARE = 0.8;
+
+// ---- What villagers wish for (see src/sim/requests.ts) --------------------------
+
+/**
+ * What a wish asks the player to do.
+ * `bring`: hand over some of one resource, of what the store has `most` of, or of what a `lesson` of the school lately made more of.
+ * `count`: do something this many times (`most` at most): a counter of `Stats`.
+ * `place`: one more of these within REQUEST_NEAR tiles of the villager's home.
+ * `path`: a path to their door. `need`: water or a market for their home.
+ * `improve`: their own home, or another building the next town hall wants improved.
+ * `assign`: give one more field a crop to keep.
+ */
+export type RequestAsk =
+  | { do: 'bring'; what: Stored | 'most' | 'lesson' }
+  | { do: 'count'; stat: 'caught' | 'harvested' | 'seasonal' | 'collected' | 'traded'; most: number }
+  | { do: 'place'; kinds: readonly BuildingKind[] }
+  | { do: 'path' }
+  | { do: 'need'; need: 'water' | 'market' }
+  | { do: 'improve'; what: 'home' | 'other' }
+  | { do: 'assign' };
+
+export interface RequestDef {
+  /** What the villager says. {n}: how many. {what}: the resource or the building. {skill}: what the school taught. */
+  text: string;
+  emoji: string;
+  ask: RequestAsk;
+  /** Minutes of play it takes, about: the reward grows with it. */
+  minutes: number;
+  /** Only while the caravan, or the merchant, is here. */
+  during?: 'caravan' | 'merchant';
+  /** Comes up more often than others (1 when left out). */
+  weight?: number;
+}
+
+export type RequestKind =
+  | 'supper' | 'repairs' | 'doorstep' | 'parcel' | 'swap' | 'fish' | 'harvest' | 'season' | 'collect'
+  | 'my_home' | 'old_walls' | 'seat' | 'light' | 'flowers' | 'tree' | 'path' | 'water' | 'shops' | 'lesson' | 'sowing';
+
+/** Every kind of wish. A new one is one more row (and its id above). Never remove a row: saves name them. */
+export const REQUESTS: Record<RequestKind, RequestDef> = {
+  supper: { text: 'Please bring {n} {what} for our supper.', emoji: '🍞', ask: { do: 'bring', what: 'food' }, minutes: 1 },
+  repairs: { text: 'I need {n} {what} for repairs.', emoji: '🪵', ask: { do: 'bring', what: 'wood' }, minutes: 2 },
+  doorstep: { text: 'I need {n} {what} for my doorstep.', emoji: '🪨', ask: { do: 'bring', what: 'stone' }, minutes: 2 },
+  parcel: { text: 'Please send {n} {what} with the caravan.', emoji: '🐫', ask: { do: 'bring', what: 'most' }, minutes: 2, during: 'caravan', weight: 4 },
+  swap: { text: 'Please trade with the merchant for us.', emoji: '🧳', ask: { do: 'count', stat: 'traded', most: 1 }, minutes: 1, during: 'merchant', weight: 3 },
+  fish: { text: 'Please catch {n} fish for me.', emoji: '🐟', ask: { do: 'count', stat: 'caught', most: 2 }, minutes: 3 },
+  harvest: { text: 'Please bring in {n} crops.', emoji: '🌾', ask: { do: 'count', stat: 'harvested', most: 6 }, minutes: 2 },
+  season: { text: 'Please bring in {n} crops of this season.', emoji: '🍂', ask: { do: 'count', stat: 'seasonal', most: 3 }, minutes: 4 },
+  collect: { text: 'Please collect what {n} buildings made.', emoji: '🧺', ask: { do: 'count', stat: 'collected', most: 3 }, minutes: 3 },
+  my_home: { text: 'Please improve my home.', emoji: '🏡', ask: { do: 'improve', what: 'home' }, minutes: 5 },
+  old_walls: { text: 'Please improve our {what}.', emoji: '🔨', ask: { do: 'improve', what: 'other' }, minutes: 5 },
+  seat: { text: 'I want a place to sit near my home.', emoji: '🪑', ask: { do: 'place', kinds: ['bench', 'picnic_blanket'] }, minutes: 1 },
+  light: { text: 'It is dark near my home. I want a lamp.', emoji: '💡', ask: { do: 'place', kinds: ['lantern_post', 'lamp', 'lantern_string'] }, minutes: 1 },
+  flowers: { text: 'I want flowers near my home.', emoji: '🌷', ask: { do: 'place', kinds: ['flowerbed', 'rose_bush', 'garden', 'flower_arch'] }, minutes: 1 },
+  tree: { text: 'I want a tree near my home.', emoji: '🌳', ask: { do: 'place', kinds: ['tree_oak', 'tree_birch', 'tree_pine', 'tree_apple'] }, minutes: 1 },
+  path: { text: 'Please make a path to my door.', emoji: '🧱', ask: { do: 'path' }, minutes: 1 },
+  water: { text: 'My home has no water. Please dig a well.', emoji: '💧', ask: { do: 'need', need: 'water' }, minutes: 2, weight: 3 },
+  shops: { text: 'I want a market near my home.', emoji: '🏬', ask: { do: 'need', need: 'market' }, minutes: 3, weight: 3 },
+  lesson: { text: 'Show me the {skill}: bring {n} {what}.', emoji: '🏫', ask: { do: 'bring', what: 'lesson' }, minutes: 2, weight: 2 },
+  sowing: { text: 'I want to see a field sow itself.', emoji: '🌱', ask: { do: 'assign' }, minutes: 1, weight: 3 },
+};
+
+/** Villagers with a wish at once. */
+export const REQUEST_SLOTS = 3;
+/** Seconds after a wish is granted, or goes away, before another villager has one. */
+export const REQUEST_GAP = 60;
+/** A wish nobody grants goes away after this long. Nothing else happens. */
+export const REQUEST_STAY = 10 * 60;
+/** Only what the village can reach within this many minutes, at what comes in now, is wished for. */
+export const REQUEST_REACH_MINUTES = 4;
+/** No wish asks for more than this share of what the store holds. */
+export const REQUEST_MAX_SHARE = 1 / 3;
+/** What a villager asks to be brought is worth about this much: `BASE + PER_LEVEL × level`. */
+/** The first wishes granted ask for no more food than one or two harvests of wheat give. */
+export const REQUEST_FIRST = 3;
+export const REQUEST_VALUE_BASE = 16;
+export const REQUEST_VALUE_PER_LEVEL = 9;
+/** A wish pays this many times what the goods it takes are worth (for something it asks to build, what clearing it again would lose)… */
+export const REQUEST_PREMIUM = 1.5;
+/** …and for each of its minutes `BASE + PER_LEVEL × level` coins. */
+export const REQUEST_MINUTE_BASE = 2;
+export const REQUEST_MINUTE_PER_LEVEL = 2.5;
+/** Experience for each coin a wish pays. */
+export const REQUEST_XP_PER_COIN = 0.05;
+/** Every home is this much happier for a while after a wish is granted; more wishes make it last, up to a limit. */
+export const REQUEST_HAPPINESS = 3;
+export const REQUEST_GLAD_SECONDS = 5 * 60;
+export const REQUEST_GLAD_MAX = 15 * 60;
+/** No wish asks for an improvement that takes longer than this. */
+export const REQUEST_IMPROVE_SECONDS = 5 * 60;
+/** Within this many tiles of a home counts as near it. */
+export const REQUEST_NEAR = 4;
+/** A wish that brings the next town hall nearer is this much likelier. */
+export const REQUEST_LEAN = 4;
+/** The villager of every so many wishes granted puts a present beside their home, one of these in turn. */
+export const REQUEST_GIFT_EVERY = 8;
+export const REQUEST_GIFTS: readonly BuildingKind[] = ['sunflowers', 'paper_lantern', 'flower_stump', 'harvest_crate'];
 
 /** XP needed to reach each level; index 0 is level 1. */
 export const LEVEL_XP = [0, 40, 150, 450, 1100, 2400, 4500, 7500, 12000, 18000];
@@ -1077,7 +1188,12 @@ export interface StandInPart {
  * A kind listed here shows its emoji, not a thumbnail, on its build card.
  * Remove its entry once art/models/<kind>.glb and art/thumbs/<kind>.png exist.
  */
-export const STAND_INS: Partial<Record<BuildingKind, readonly StandInPart[]>> = {};
+export const STAND_INS: Partial<Record<BuildingKind, readonly StandInPart[]>> = {
+  sunflowers: [{ model: 'sunflower_ripe', scale: 0.48 }],
+  flower_stump: [{ model: 'tree_stump', scale: 1.1 }, { model: 'rose_bush', x: 0.27, z: 0.22, scale: 0.42 }, { model: 'rose_bush', x: -0.3, z: -0.14, scale: 0.36, turns: 1 }],
+  harvest_crate: [{ model: 'produce_crate_wheat', x: -0.2, z: -0.12, scale: 1.1 }, { model: 'produce_crate_eggs', x: 0.23, z: 0.12, scale: 1.1 }],
+  paper_lantern: [{ model: 'floating_lantern', scale: 2.4 }],
+};
 
 /**
  * Boundaries drawn as runs that follow the row, and the corner piece of each.
@@ -1367,6 +1483,15 @@ export const PATH_COLORS: Record<PathStyle, readonly [number, number]> = {
 export const DAY_SECONDS = 1200;
 /** Time of day a new village starts at (0 midnight, 0.5 noon): about eight in the morning. */
 export const DAY_START = 0.33;
+
+/**
+ * The first day of a new village is a long one: its sun sets only after this
+ * many seconds of play, and the clock then catches up, a little faster, until
+ * it is noon of the second day and everything is as in any other village.
+ */
+export const LONG_DAY_SUNSET = 15 * 60;
+/** Until this day (see `dayCount`) the clock of a new village is its own. */
+export const LONG_DAY_UNTIL = 1.5;
 
 export type DayPhase = 'night' | 'dawn' | 'sunrise' | 'day' | 'golden' | 'dusk';
 /** Where each part of the day begins, as a fraction of the day from midnight, in order. */
@@ -1717,8 +1842,8 @@ export const TECH_LINES: readonly TechLine[] = ['farm', 'build', 'life'];
  * - `happy`: points of happiness for every home. On 'day' (always) or 'night' (after dark, on top).
  * - `comfort`: how much more comfort a pretty thing gives. On a kind.
  * - `price`: how much less an improvement costs. On a resource.
- * - `time`: how much sooner. On 'build' (building and improving), 'research', or 'trade' (orders, caravans, the merchant).
- * - `pay`: how much more. On 'orders' (coins), or 'xp' (all experience).
+ * - `time`: how much sooner. On 'build' (building and improving), 'research', or 'trade' (wishes, caravans, the merchant).
+ * - `pay`: how much more. On 'orders' (the coins of wishes and caravans), or 'xp' (all experience).
  * - `refund`: how much more of its price clearing a building gives back. On 'all'.
  * - `hands`: work done without a tap. On a family, or 'sow' (a field sows itself again). `by` is not read.
  * - `steady`: never slowed. On 'seasons' (crops) or 'weather' (everything). `by` is not read.
@@ -1782,7 +1907,7 @@ const TECH_ROWS: readonly (readonly TechRow[])[] = [
     ['seed_drill', 'Seed drill', '🌱', 'Fields sow themselves', 280, 'wood', 15, 6, effect('hands', 'sow')],
     ['wheel', 'Wheel', '🛞', 'Stores hold +10%', 250, 'wood', 15, 5, effect('store', 'all', 0.1)],
     ['two_man_saw', 'Two-man saw', '🪚', 'Wood +15%', 350, 'food', 150, 11, effect('yield', 'wood', 0.15)],
-    ['writing', 'Writing', '📋', 'Orders pay +5%', 300, 'food', 120, 12, effect('pay', 'orders', 0.05)],
+    ['writing', 'Writing', '📋', 'Wishes pay +5%', 300, 'food', 120, 12, effect('pay', 'orders', 0.05)],
     ['herbs', 'Herbs', '🌿', 'Homes +3 happy', 350, 'food', 160, 14, effect('happy', 'day', 3)],
   ],
   [

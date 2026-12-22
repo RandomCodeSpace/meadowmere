@@ -6,6 +6,7 @@ import { icon, type IconName } from '../icons';
 import { MAX_LEVEL, SEASONS, WEATHER } from '../sim/defs';
 import { populationCap } from '../sim/eras';
 import { currentQuest, goalIndex } from '../sim/quests';
+import { toGive } from '../sim/requests';
 import { xpForLevel, type GameState } from '../sim/state';
 import { canFill, caravanHere } from '../sim/trade';
 import { seasonAt, weatherAt } from '../sim/weather';
@@ -110,8 +111,7 @@ export class TopBar {
     if (this.xp.style.transform !== fill) this.xp.style.transform = fill;
     setAttr(this.sky, 'aria-label', `Level ${state.level}. ${SEASONS[seasonAt(state)].name}, ${WEATHER[weatherAt(state)].name.toLowerCase()}, ${clock}`);
 
-    let ready = 0;
-    for (const slot of state.orders) if (slot.order && canFill(state, slot.order)) ready++;
+    let ready = toGive(state);
     if (caravanHere(state) && state.caravan.order && canFill(state, state.caravan.order)) ready++;
     this.badge(this.orders, ready, '');
     this.badge(this.build, upgrades, icon('upgrade'));

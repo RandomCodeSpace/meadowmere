@@ -10,6 +10,7 @@ import { populationCap } from './eras';
 import { stepHands } from './hands';
 import { checkQuests } from './quests';
 import { comfortMore, happyMore, reachMore, stepResearch } from './research';
+import { gladness, stepRequests } from './requests';
 import { stepTrade } from './trade';
 import {
   besides, buildingAt, buildingIndex, stepConstruction, refreshBonuses, refreshCapacity, type Building, type GameState, type Needs,
@@ -218,7 +219,7 @@ function needsTick(state: GameState): void {
   stepWaterside(state);
   const water = waterBonus(state);
   const night = !sunUp(timeOfDay(state));
-  const glad = happyMore(state, night);
+  const glad = happyMore(state, night) + gladness(state);
 
   let weighted = 0;
   let potential = 0;
@@ -268,6 +269,7 @@ function needsTick(state: GameState): void {
 
   state.happiness = state.population > 0 ? weighted / state.population : homes > 0 ? potential / homes : 50;
   stepTrade(state);
+  stepRequests(state);
   checkQuests(state);
 }
 

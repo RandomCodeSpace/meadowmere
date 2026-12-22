@@ -122,6 +122,14 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   only there; the quarry gives stone. Caravans (`trade.ts`) come to a
   caravan stop with one big order. Kinds with no model yet are drawn from pieces of others
   (`STAND_INS` in `defs.ts`): remove an entry once its GLB and thumbnail are in `art/`.
+  `requests.ts` is what villagers wish for, three at a time (`state.requests`, saved as `rq`): `REQUESTS` in `defs.ts` has a
+  row for each kind (its words, picture, minutes and `ask`), so a new kind is a row, its id and its line in `DOES` of
+  `tests/requests.test.ts`. `makeRequest` draws one the village can do now (`offer`), never of the kind there was last, and leans
+  towards what the next hall needs. Goods are handed over with `giveRequest`; anything else is granted as soon as it is done
+  (`requestHave`). One nobody grants goes away after `REQUEST_STAY` and nothing else happens. A wish pays coins and experience, lifts every home
+  for a while (`gladness`), and every eighth puts a present by the home (`REQUEST_GIFTS`: kinds with `gift`, in no menu). The
+  villager is real: a save keeps their id. The interface reads `requestsOf` and `requestOf`. A save without `rq` is from
+  the time of the order board: `requestsFromOrders` makes wishes of its orders and pays out what the rest would have gained.
   `coast.ts` is the sea in the east (water version 3): the shore, the harbour bay, the river mouth and
   `LIGHTHOUSE`, pure functions of the row and the seed, for rows past the map too (`coastAt`, `seaAt`,
   `riverAt` for a village). In every row the sea runs from `state.coast[y]` east. The bay reaches
@@ -232,7 +240,7 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   `poses.ts` is what villagers do with their hands (wave, hoe, hammer, saw, sit, fish, play), chosen once for each stop
   from where the rules have them (`choosePose`). No skeletons: the arms are found when a body loads (sleeves must stay
   pieces of their own), the vertex shader turns them, and the pose travels in the whole parts of the cloth colour.
-  `GameRenderer.wave(id, seconds)` lets any villager wave.
+  `GameRenderer.wave(id, seconds)` lets any villager wave; whoever has a wish does so now and then.
   In the rules villagers stay `WORK_SECONDS` where there is something to do (`BUSY` in `citizens.ts`). They roll dice of their
   own there, so where they walk never changes what trade, orders or happiness bring.
 - `src/input/` — touch and mouse gestures. A tap acts at once; a second one within `DOUBLE_TAP_MS` zooms.
@@ -245,15 +253,15 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   the messages and the label over what was tapped in the village (`labels.ts` says what it shows). `strip.ts` is the shared strip: its row scrolls under the finger, a pull down closes it.
   `panel.ts` is the strip that shows one `PanelView` at a time: `details.ts` (a building, a plot, a resource),
   `hall.ts` (the town hall and what the next one waits for), `school.ts` (what the school teaches, from `researchLines`;
-  `techs.ts` its pictures, in the order of `art/build_research_icons.py`), `goals.ts` (behind the goal's flag: anything that
+  `techs.ts` its pictures, in the order of `art/build_research_icons.py`), `goals.ts` (behind the goal's flag: the goal and what villagers wish for; anything else that
   asks something of the player joins as a `Wish`), `sky.ts` (behind the level: season, weather, what grows faster),
   `mood.ts` (happiness), `settings.ts` (Settings, What's new, backup, cloud save) and `confirm.ts` (a question
-  before something that cannot be undone), `orders.ts` (orders, the merchant) and
+  before something that cannot be undone), `orders.ts` (wishes with the caravan, the merchant) and
   `fishbook.ts`. A view writes its strip with `panel.write(key, …)`, again only when the key changes, and what runs on in it through `panel.dyn`.
   `progress.ts` gives each group of `leftBehind` (`src/sim/eras.ts`) its picture for the hall's strip: the only file
   of the interface that knows what the next town hall waits for.
   `resources.ts` is the only file that knows where the rules keep the four resources and what each is called,
-  `trade.ts` the only one that knows how they write down an order and the merchant's deal.
+  `trade.ts` the only one that knows how they write down the caravan's order and the merchant's deal.
   `facts.ts` turns what a building does into pictures with numbers. Styles: `menus.css`; `styles.css` holds the
   stage and the guide.
   The guide (`guide.ts`): `guideStep` is the goal's next step, `handStep` that or, in the Hamlet era, the work there is while the
@@ -287,7 +295,7 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   ships 176 px copies of only the thumbnails the menus show. Nothing generated is committed, so it
   cannot fall behind the GLBs, and a machine without Blender builds the game from what is in `art/`.
 - `public/probe.html` — standalone page that measures the real frame rate on a phone.
-- `tests/sim.test.ts` — the rules. `tests/menus.test.ts` — what the menus read: resources, facts, pictures, font. `tests/regions.test.ts` — the outer regions, caravans, the camera limits. `tests/water.test.ts` — fish, the fish book, water buildings, leisure on the water. `tests/coast.test.ts`, `tests/shore.test.ts` — the coast, and saves from before the sea. `tests/vista.test.ts` — the weather's plan, fog, the snow line and wind. `tests/research.test.ts` — research, every effect, the hall's key technologies, saves from before it. `tests/hands.test.ts` — buildings that look after themselves, storage limits, saves. `tests/resources.test.ts` — the four resources, helpers, and that nothing comes from nothing. `tests/upkeep.test.ts` — nothing left behind, improvements that take time. `tests/sim-cache.test.ts` — the indexes the rules look buildings up in. `tests/helpers.ts` — `improve`, `put`, `catchUp` and other small helpers for tests. `tests/old-saves.test.ts` — real saves from before the four resources (`tests/fixtures/`). `tests/boundaries.test.ts` — fence and wall pieces. `tests/pack.test.ts` — the model pack and thumbnails against
+- `tests/sim.test.ts` — the rules. `tests/menus.test.ts` — what the menus read: resources, facts, pictures, font. `tests/regions.test.ts` — the outer regions, caravans, the camera limits. `tests/water.test.ts` — fish, the fish book, water buildings, leisure on the water. `tests/coast.test.ts`, `tests/shore.test.ts` — the coast, and saves from before the sea. `tests/vista.test.ts` — the weather's plan, fog, the snow line and wind. `tests/research.test.ts` — research, every effect, the hall's key technologies, saves from before it. `tests/hands.test.ts` — buildings that look after themselves, storage limits, saves. `tests/requests.test.ts` — what villagers wish for, each kind, saves, old order boards. `tests/first-minutes.test.ts` — the first 15 minutes of a player who only follows the guide (`tests/follower.ts`). `tests/resources.test.ts` — the four resources, helpers, and that nothing comes from nothing. `tests/upkeep.test.ts` — nothing left behind, improvements that take time. `tests/sim-cache.test.ts` — the indexes the rules look buildings up in. `tests/helpers.ts` — `improve`, `put`, `catchUp` and other small helpers for tests. `tests/old-saves.test.ts` — real saves from before the four resources (`tests/fixtures/`). `tests/boundaries.test.ts` — fence and wall pieces. `tests/pack.test.ts` — the model pack and thumbnails against
   their sources in `art/`. `tests/places.test.ts` — the map's geometry, the places it lists, picking by line of sight. `tests/e2e/` — the browser play tests.
 
 ## Rules for every agent, on every machine

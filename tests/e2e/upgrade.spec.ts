@@ -155,7 +155,7 @@ test('a tap on the town hall lists what the next era needs, with no way to clear
   await expect(panel.locator('[data-act="upgrade"]')).toBeDisabled();
   await expect(panel.locator('[data-act="upgrade"]')).toHaveAttribute('aria-label', /Opens at level \d+$|not ready yet$/);
   await expect(panel.locator('.need.low')).not.toHaveCount(0);
-  // Its strip leads to the order board.
+  // Its strip leads to the wishes.
   await panel.locator('[data-act="orders"]').tap();
   await expect(page.locator('#panel[data-view="orders"]')).toBeVisible();
 });

@@ -19,7 +19,7 @@ import { NO_SEA, SEA_VERSION, riverAt, riverLine, seaAt, type CoastVillage } fro
 import { animalModel, petOf, citizenBody, citizenHead, homeTrades, isChild, modelFor, wearsJobHead } from '../sim/variants';
 import { LAST_AGE, caravanModel, citizenModel, lookAge, lookModel, merchantModel } from '../sim/looks';
 import { motionOf } from './motion';
-import { WAGON_H, WAGON_W, anyOrderFillable, caravanHere, cartSpot, merchantHere, onWagon } from '../sim/trade';
+import { WAGON_H, WAGON_W, caravanHere, cartSpot, merchantHere, onWagon } from '../sim/trade';
 import { Herd, type WalkerPose } from './animals';
 import { boundaryLook } from './boundaries';
 import { LAMP_LIGHT, LampPools, POOL, POOLS } from './lamplight';
@@ -34,6 +34,7 @@ import { Birds, Fireflies, FogBanks, LampGlows, MAX_FIREFLIES, Rain, WindCurls }
 import { Atmosphere, skyBackdrop, type SwayShape } from './sky';
 import { emptySky, isNight, skyAt, type Sky } from '../sim/weather';
 import { automated } from '../sim/hands';
+import { canGive } from '../sim/requests';
 import { buildTime, reachMore } from '../sim/research';
 import { seaFog } from '../sim/vista';
 import { missingNeed } from '../sim/places';
@@ -108,6 +109,8 @@ const SIGN_SCALE = 1.5;
 
 /** Instance id of the merchant's wagon, and of the crates beside it, in their pools. Buildings have ids from 1 up. */
 const CART_ID = -1;
+/** A villager's marker (their wish) is listed under minus their id, which is never as low as the wagon's. */
+const markOfCitizen = (id: number): number => -id;
 /** Display crates, in the order they stand in a row: beside a market while there is food in store, and in front of the merchant's wagon. */
 const CRATES: readonly string[] = ['produce_crate_wheat', 'produce_crate_eggs', 'produce_crate_wool'];
 /** The middle of the lane in front of a caravan stop, from the stop's own middle, and how high the lane lies by age (art/build_vehicles.py). */
@@ -413,6 +416,8 @@ export interface Touched {
   cart: boolean;
   /** A picture floating over it was touched, not the thing itself. */
   marker?: boolean;
+  /** The villager whose wish floats there. */
+  citizen?: number;
 }
 
 const tmpMatrix = new THREE.Matrix4();
@@ -684,6 +689,9 @@ const SEAT_FRONT = 0.06;
 const SEAT_HIGH = 0.17;
 /** How far from the middle of a tile they stand who have something to do there. */
 const CORNER = 0.21;
+/** How often a villager with a wish waves, and for how long (seconds). */
+const WISH_WAVE_EVERY = 7;
+const WISH_WAVE_SECONDS = 2.4;
 
 /** What the picture remembers of a villager. */
 interface Bearing {
@@ -1213,7 +1221,7 @@ export class GameRenderer {
   private dustColor = srgb(DUST_COLOR);
   private sparkleColor = srgb(SPARKLE_COLOR);
   private icons = new Map<string, IconLayer>();
-  private ordersIcon: IconLayer;
+  private wishIcon: IconLayer;
   private merchantIcon: IconLayer;
   private caravanIcon: IconLayer;
   /** A small gear over a selected building that looks after itself, and a crate over what waits for room in the store. */
@@ -1425,9 +1433,9 @@ export class GameRenderer {
       this.cropColors.set(kind, [srgb(CROP_COLORS[kind][0]), srgb(CROP_COLORS[kind][1])]);
     }
     for (const need of NEED_ORDER) this.icons.set(need, new IconLayer(this.scene, NEED_INFO[need].emoji, '#ffffff'));
-    this.ordersIcon = new IconLayer(this.scene, '📋', '#fff3c4');
+    this.wishIcon = new IconLayer(this.scene, '✉️', '#fff3c4');
     this.merchantIcon = new IconLayer(this.scene, '🧳', '#fff3c4');
-    this.icons.set('orders', this.ordersIcon);
+    this.icons.set('wish', this.wishIcon);
     this.icons.set('merchant', this.merchantIcon);
     this.caravanIcon = new IconLayer(this.scene, '🐫', '#fff3c4');
     this.icons.set('caravan', this.caravanIcon);
@@ -2744,7 +2752,7 @@ export class GameRenderer {
     this.behind = (ids ?? []).flatMap((id) => this.lastState?.byId.get(id) ?? []);
   }
 
-  private updateIcons(state: GameState, time: number): void {
+  private updateIcons(state: GameState, alpha: number, time: number): void {
     for (const layer of this.icons.values()) layer.begin();
     this.marks.count = 0;
     if (this.arranging || this.world) {
@@ -2812,13 +2820,16 @@ export class GameRenderer {
       this.workIcon.push(b.x + def.w - 0.2, 0.9, b.y + def.h - 0.2, size * 0.8, this.iconFacing);
     }
 
-    // An order that can be filled right now: a board over the town hall.
-    if (this.hall && anyOrderFillable(state)) {
-      const def = BUILDINGS[this.hall.kind];
-      const top = this.roofTop(this.drawn.get(this.hall.id)?.key ?? 'townhall_a1', 2.5);
-      const bob = Math.sin(time * 2.6) * 0.08;
-      this.ordersIcon.push(this.hall.x + def.w / 2, top + 0.5 + bob, this.hall.y + def.h / 2, size * 1.15, this.iconFacing);
-      this.mark(this.hall.id, this.hall.x + def.w / 2, top + 0.5, this.hall.y + def.h / 2);
+    // A villager with a wish: a letter over their head, or over the roof while they are indoors.
+    for (const { request } of state.requests.slots) {
+      const c = request && state.citizens.find((o) => o.id === request.citizen);
+      if (!c) continue;
+      const x = c.px + (c.x - c.px) * alpha;
+      const z = c.py + (c.y - c.py) * alpha;
+      const top = c.hidden ? this.roofTop(this.drawn.get(c.home)?.key ?? 'cottage_a1', 1.9) + 0.45 : 1.25;
+      const bob = Math.sin(time * 2.6 + c.id) * 0.08;
+      this.wishIcon.push(x, top + bob, z, size * (canGive(state, request) ? 1.15 : 0.95), this.iconFacing);
+      this.mark(markOfCitizen(c.id), x, top, z);
     }
     // A caravan waiting with its order: a camel over the stop.
     if (this.stop && caravanHere(state)) {
@@ -3698,7 +3709,7 @@ export class GameRenderer {
     return null;
   }
 
-  /** Whose floating marker is within `reach` pixels of a finger: a building's id, CART_ID for the wagon, or 0. They are drawn over everything. */
+  /** Whose floating marker is within `reach` pixels of a finger: a building's id, CART_ID for the wagon, less for a villager (see `markOfCitizen`), or 0. They are drawn over everything. */
   private markerUnder(sx: number, sy: number, reach: number): number {
     const m = this.marks;
     let best = reach;
@@ -3758,6 +3769,7 @@ export class GameRenderer {
     const at = this.modelUnder(sx, sy, state);
     // Just beside a marker, on open ground: the finger meant the marker.
     if (!marked && at.height === 0) marked = this.markerUnder(sx, sy, Math.max(PICK_MARKER_PX, drawn));
+    if (marked < CART_ID) return { building: null, height: PICK_MARKER_HEIGHT, cart: false, marker: true, citizen: -marked };
     if (marked) return { building: state.byId.get(marked) ?? null, height: PICK_MARKER_HEIGHT, cart: marked === CART_ID, marker: true };
     if (at.building || at.cart) return at;
     for (let i = 0; i < 8; i++) {
@@ -4055,10 +4067,15 @@ export class GameRenderer {
     this.crowd.dress(this.shownAge);
     this.visibleVehicles = this.vehicles.update(state, this.shownAge, dt, time, isNight(this.sky.day), this.effects && !this.arranging);
     this.poseTime.value = time % 1000;
+    // Whoever has a wish waves now and then, each at a moment of their own.
+    for (let i = 0; i < state.requests.slots.length; i++) {
+      const wish = state.requests.slots[i]!.request;
+      if (wish && (time + wish.citizen * 1.7) % WISH_WAVE_EVERY < dt) this.crowd.wave(wish.citizen, WISH_WAVE_SECONDS);
+    }
     this.visibleCitizens = this.crowd.update(state, this.trades, alpha, time, dt, this.vehicles.traffic);
     this.visibleAnimals = this.herd.update(this.pens, time, walker, this.herdRev);
     this.visibleCritters = this.critters.update(time, walker);
-    this.updateIcons(state, time);
+    this.updateIcons(state, alpha, time);
     this.updateOverlays(state, time);
     if (this.cropShadowsDirty && !this.shadowsDirty && (dt === 0 || this.clock - this.cropShadowAt >= CROP_SHADOW_SECONDS)) {
       this.shadowsDirty = true;

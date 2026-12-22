@@ -1,6 +1,6 @@
 # Balance bot
 
-The balance bot runs scripted human players against the real simulation in `src/sim/` (`stepEconomy`, `placeBuilding`, `upgradeBuilding`, `buyPlot`, `fillOrder`, `swapWithMerchant`). It reports pacing, resource curves, upgrade tier timing, goal stalls, and building value in both terminal text and JSON.
+The balance bot runs scripted human players against the real simulation in `src/sim/` (`stepEconomy`, `placeBuilding`, `upgradeBuilding`, `buyPlot`, `giveRequest`, `fillOrder`, `swapWithMerchant`). It reports pacing, resource curves, upgrade tier timing, goal stalls, and building value in both terminal text and JSON.
 
 ## Usage
 
@@ -36,12 +36,16 @@ Flags:
 - **Crops and goods**: discovered from `CROPS`, `CROP_ORDER`, and `GOODS`.
 - **Map size and land**: `tools/balance/planner.ts` reads `MAP_W`, `MAP_H`, `PLOT_SIZE`, `PLOT_COUNT`, and `plotRect`, scanning inside owned plot bounds so larger maps (such as 96x96) and new regions require no planner edits.
 
+## Things to do
+
+`tools/balance/things.ts` looks every two seconds of play at how many different useful things a player could do (`usefulThings`: harvest, collect, sow, fish, each wish that can be granted now, improve, research, the goal, a home, land, a caravan, the merchant). The report shows the share of play with at least three and with none, and the longest stretch with fewer than three and with none in each era.
+
 ## Adding a strategy
 
 1. Add a new `StrategySpec` entry to `defaultStrategies()` in `tools/balance/strategies.ts`:
    - Set `id`, `description`, `sensible` (`true` for human styles included in building verdicts, `false` for diagnostic baselines), and `kind` (`'attentive' | 'farmer' | 'builder' | 'trader' | 'greedy' | 'careless'`).
    - Configure `session` (`activeSeconds`, `awaySchedule` for the time the game is closed in between, `horizonSeconds`, `actionsPerMinute`, `lookIntervalSeconds`).
-   - Tune behavior with `maxHomes`, `targetFieldsMin`, `targetFieldsMax`, `preferWorkplaces`, `decorVariety`, `proactiveDecor`, `landTightShare`, `landSpareMultiple`, `orderPatienceSeconds`, `cropMode`, and `upgradeWeights`.
+   - Tune behavior with `maxHomes`, `targetFieldsMin`, `targetFieldsMax`, `preferWorkplaces`, `decorVariety`, `proactiveDecor`, `landTightShare`, `landSpareMultiple`, `cropMode`, and `upgradeWeights`.
 2. If the strategy needs new decision logic, add a pure helper in `tools/balance/strategies.ts` and export it so `tests/balance.test.ts` can cover it directly.
 3. Run `pnpm test` and `pnpm balance -- --hours 2 --seeds 101 --styles <your-id>` to check pacing and runtime.
 
