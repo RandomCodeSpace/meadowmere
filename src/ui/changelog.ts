@@ -17,6 +17,7 @@ export const CHANGELOG: ChangeEntry[] = [
     id: '2026-12-22',
     date: '22 December',
     items: [
+      'Trees, bushes and rocks look natural: leafy crowns, layered pines and weathered stone. Pines stay green in autumn.',
       'Every building has a new look for each era, from straw huts to brick and copper. More than 30 kinds of building change shape.',
       'A building you have not improved keeps an older look, so you see at once what is left behind.',
       'Saws, cranes, windmills and steam engines move. Lamps and light bulbs glow after dark.',
