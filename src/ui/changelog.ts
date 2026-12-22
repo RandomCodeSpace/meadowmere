@@ -17,6 +17,9 @@ export const CHANGELOG: ChangeEntry[] = [
     id: '2026-12-22',
     date: '22 December',
     items: [
+      'Your villagers have wishes now, in place of the order board. Look for the letter over a villager, and tap them to see what they want.',
+      'A wish takes a few minutes: bring food or wood, catch a fish, plant a tree, improve a home. It pays coins and stars, and makes every home happier for a while.',
+      'Now and then a thankful villager puts a present by their home, which you cannot buy. A wish you leave goes away, and nothing is lost.',
       'Research at the school: 30 skills in five eras, from the digging stick to the radio. Each one helps in one plain way.',
       'The school can now be improved in every era. The more teachers it has, the quicker it works.',
       'Farmhands, herders and carters are skills now. What your village had, it still has. Tap the gear in a name to switch it off.',

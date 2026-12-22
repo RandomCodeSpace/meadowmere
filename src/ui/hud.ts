@@ -10,6 +10,7 @@ import {
   type BuildingKind, type CropKind, type Group, type NeedKind, type Season, type Stored, type TechKind,
 } from '../sim/defs';
 import { resourceInfo } from '../sim/eras';
+import { requestsOf } from '../sim/requests';
 import type { BackupResult, SaveData } from '../sim/save';
 import { LAST_TECH_AGE, researchLeft, researchLines, teachers, type TechView } from '../sim/research';
 import { seasonArrival } from '../sim/seasons';
@@ -42,7 +43,7 @@ export type Tool =
   | { type: 'build'; kind: BuildingKind }
   | { type: 'seed'; crop: CropKind };
 
-export type BubbleAction = 'clear' | 'harvest' | 'collect' | 'open' | 'fill-canal';
+export type BubbleAction = 'clear' | 'harvest' | 'collect' | 'open' | 'fill-canal' | 'wish';
 
 export type BubbleKind = 'villager' | 'animal' | 'pet' | 'duck' | 'crop' | 'nature' | 'decor' | 'pond';
 
@@ -94,9 +95,10 @@ export interface HudHandlers {
   research(tech: TechKind | null): void;
   /** Goes to a building, wherever it is, and opens its panel. */
   show(building: Building): void;
-  /** Fills or throws away the order with this id, and only that one. */
-  fill(orderId: number): void;
-  discard(orderId: number): void;
+  /** Grants the wish with this id, or fills the caravan's order: only that one. */
+  fill(id: number): void;
+  /** Helps with a villager's wish: opens what it needs, or goes to them. */
+  wish(id: number): void;
   /** Makes the travelling merchant's deal once. */
   swap(): void;
   /** Action button inside the anchored world bubble (Clear / Harvest / Collect). */
@@ -106,10 +108,6 @@ export interface HudHandlers {
   /** Any interface press, for the click sound. */
   click(): void;
 }
-
-const binIcon = '<svg viewBox="0 0 32 32" aria-hidden="true" fill="#e56247" stroke="#86372c" stroke-width="2" stroke-linejoin="round">'
-  + '<path d="M6 10h20l-2 17q0 2-3 2H11q-3 0-3-2Z"/><path fill="#ff9372" d="M4 10V6h7l1-3h8l1 3h7v4Z"/>'
-  + '<path stroke="#ffdbb2" stroke-linecap="round" d="M12 15l.6 9M16 15v9M20 15l-.6 9"/></svg>';
 
 function shortcut(action: string, label: string, art: string): string {
   return `<button class="btn plain shortcut" data-act="${action}" aria-label="${label}" title="${label}">${art}</button>`;
@@ -245,7 +243,12 @@ export class Hud {
       handlers.click();
       // While the player is new the goal says what to do, and a tap on it helps at once.
       if ((this.state?.level ?? 1) < 3) handlers.goal();
-      else this.open(new GoalsView(baseUrl, () => {
+      else this.open(new GoalsView(baseUrl, (id) => {
+        const wish = /^wish-(\d+)$/.exec(id);
+        if (wish) {
+          handlers.wish(Number(wish[1]));
+          return;
+        }
         handlers.select(null);
         handlers.goal();
       }));
@@ -256,7 +259,7 @@ export class Hud {
       handlers.click();
       const act = target.dataset.bubble;
       if (act === 'close') handlers.bubbleClose();
-      else if (act === 'clear' || act === 'harvest' || act === 'collect' || act === 'open' || act === 'fill-canal') handlers.bubbleAction(act);
+      else if (act === 'clear' || act === 'harvest' || act === 'collect' || act === 'open' || act === 'fill-canal' || act === 'wish') handlers.bubbleAction(act);
     });
     $('#stat-happy').addEventListener('click', () => {
       handlers.click();
@@ -656,7 +659,7 @@ export class Hud {
     return `<button class="close" data-act="close" aria-label="Close">✕</button>`
       + `<h2>📖 Fish book ${fishKindsCaught(state)}/${FISH_ORDER.length}</h2>`
       + rows
-      + `<div class="sheet-actions"><small>Tap fish near a jetty, bridge, fishing dock or boathouse.</small>${shortcut('show-orders', 'Order board', '📋')}</div>`;
+      + `<div class="sheet-actions"><small>Tap fish near a jetty, bridge, fishing dock or boathouse.</small>${shortcut('show-orders', 'Wishes', '📋')}</div>`;
   }
 
   /**
@@ -712,8 +715,8 @@ export class Hud {
 
   // ---- Trading sheets -------------------------------------------------------------
 
-  /** What an order asks for with how much there is, marked when it is enough; a tap shows where to get more. */
-  private wantHtml(state: GameState, order: Order): string {
+  /** What a wish or the caravan asks for with how much there is, marked when it is enough; a tap shows where to get more. */
+  private wantHtml(state: GameState, order: Pick<Order, 'want' | 'count'>): string {
     const have = Math.floor(state[order.want]);
     const r = resourceInfo(order.want, state.era);
     const label = `${r.name} · ${have} in store, ${order.count} needed`;
@@ -723,21 +726,27 @@ export class Hud {
   }
 
   private ordersHtml(state: GameState): string {
-    const card = (order: Order, caravan = false): string => {
+    const card = (order: Order): string => {
       const ready = canFill(state, order);
-      return `<div class="order${caravan ? ' caravan' : ''}${ready ? ' ready' : ''}"><div>`
-        + (caravan ? '<div class="caravan-head">🐫 Caravan from the next town · leaves in <span data-dyn="caravan-left"></span></div>' : '')
+      return `<div class="order caravan${ready ? ' ready' : ''}"><div>`
+        + '<div class="caravan-head">🐫 Caravan from the next town · leaves in <span data-dyn="caravan-left"></span></div>'
         + `<div class="wants">${this.wantHtml(state, order)}</div></div>`
         + `<div class="reward"><span>🪙 +${number(order.coins)}</span><span>⭐ +${order.xp}</span></div>`
-        + (caravan ? '' : `<button class="btn plain shortcut" data-act="discard" data-order="${order.id}" aria-label="Throw away" title="Throw away">${binIcon}</button>`)
         + `<button class="btn plain shortcut" data-act="fill" data-order="${order.id}" aria-label="Fill" title="Fill"${ready ? '' : ' disabled'}>✅</button></div>`;
     };
-    const caravan = caravanHere(state) && state.caravan.order ? card(state.caravan.order, true) : '';
-    const cards = caravan + state.orders.map((slot, i) => slot.order ? card(slot.order)
-      : `<div class="order empty">New order in <span data-dyn="slot-${i}"></span></div>`).join('');
+    const caravan = caravanHere(state) && state.caravan.order ? card(state.caravan.order) : '';
+    const wishes = requestsOf(state).map((r) => {
+      const count = r.need > 1 ? ` <small>${r.have}/${r.need}</small>` : '';
+      return `<div class="order${r.give ? ' ready' : ''}"><div><b>${r.emoji} ${escapeHtml(r.text)}</b>${r.what ? '' : count}`
+        + (r.what ? `<div class="wants">${this.wantHtml(state, { want: r.what, count: r.need })}</div>` : '') + '</div>'
+        + `<div class="reward"><span>🪙 +${number(r.coins)}</span><span>⭐ +${r.xp}</span></div>`
+        + (r.give ? `<button class="btn plain shortcut" data-act="fill" data-order="${r.id}" aria-label="Give" title="Give">✅</button>`
+          : `<button class="btn plain shortcut" data-act="wish" data-order="${r.id}" aria-label="Show me" title="Show me">🧭</button>`) + '</div>';
+    }).join('');
+    const cards = caravan + (wishes || '<div class="order empty">Nobody has a wish just now.</div>');
     const merchant = merchantHere(state) ? shortcut('show-merchant', 'Merchant', '🧳') : '';
     return `<button class="close" data-act="close" aria-label="Close">✕</button>`
-      + `<h2>📋 Order board</h2>`
+      + `<h2>📋 Wishes</h2>`
       + `<div class="orders">${cards}</div>`
       + `<div class="sheet-actions">${hallButton(state)}${shortcut('show-fishbook', `Fish book ${fishKindsCaught(state)}/${FISH_ORDER.length}`, '🐟')}${merchant}</div>`;
   }
@@ -747,10 +756,6 @@ export class Hud {
     // Countdowns tick in place, so the buttons are not replaced every second.
     const left = this.sheetCard.querySelector('[data-dyn="caravan-left"]');
     if (left) setText(left, formatTime(state.caravan.leavesAt - state.time));
-    state.orders.forEach((slot, i) => {
-      const el = this.sheetCard.querySelector(`[data-dyn="slot-${i}"]`);
-      if (el && !slot.order) setText(el, formatTime(slot.readyAt - state.time));
-    });
   }
 
   showOrders(): void {
@@ -774,7 +779,7 @@ export class Hud {
         + `<button class="btn small" data-act="merchant-swap"${error ? ' disabled' : ''}>Swap</button>`;
     return `${close} <small>⏱️ <span data-dyn="merchant-left"></span></small></h2>`
       + `<div class="row">${row}</div>`
-      + `<div class="sheet-actions">${shortcut('show-orders', 'Order board', '📋')}</div>`;
+      + `<div class="sheet-actions">${shortcut('show-orders', 'Wishes', '📋')}</div>`;
   }
 
   private refreshMerchant(state: GameState): void {
@@ -809,16 +814,18 @@ export class Hud {
       case 'close':
         this.closeSheet();
         return;
-      case 'fill':
-      case 'discard': {
-        // The board closes up under the finger once an order goes; a quick second
-        // tap must not land on the next order's button.
+      case 'wish':
+        this.closeSheet();
+        this.handlers.wish(Number(target.dataset.order));
+        return;
+      case 'fill': {
+        // The board closes up under the finger once a wish goes; a quick second
+        // tap must not land on the next one's button.
         const now = performance.now();
         if (now < this.boardCalm) return;
         this.boardCalm = now + 400;
         const id = Number(target.dataset.order);
-        if (target.dataset.act === 'fill') this.handlers.fill(id);
-        else this.handlers.discard(id);
+        this.handlers.fill(id);
         if (this.state) this.update(this.state);
         return;
       }

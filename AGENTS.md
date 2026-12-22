@@ -110,6 +110,14 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   only there; the quarry gives stone. Caravans (`trade.ts`) come to a
   caravan stop with one big order. Kinds with no model yet are drawn from pieces of others
   (`STAND_INS` in `defs.ts`): remove an entry once its GLB and thumbnail are in `art/`.
+  `requests.ts` is what villagers wish for, three at a time (`state.requests`, saved as `rq`): `REQUESTS` in `defs.ts` has a
+  row for each kind (its words, picture, minutes and `ask`), so a new kind is a row, its id and its line in `DOES` of
+  `tests/requests.test.ts`. `makeRequest` draws one the village can do now (`offer`), never of the kind there was last, and leans
+  towards what the next hall needs. Goods are handed over with `giveRequest`; anything else is granted as soon as it is done
+  (`requestHave`). One nobody grants goes away after `REQUEST_STAY` and nothing else happens. A wish pays coins and experience, lifts every home
+  for a while (`gladness`), and every eighth puts a present by the home (`REQUEST_GIFTS`: kinds with `gift`, in no menu). The
+  villager is real: a save keeps their id. The interface reads `requestsOf` and `requestOf`. A save without `rq` is from
+  the time of the order board: `requestsFromOrders` makes wishes of its orders and pays out what the rest would have gained.
   The seasons (`SEASONS`, `SEASON_DAYS` in `defs.ts`) follow from the clock too (`seasonAt`, `yearPosition`
   in `weather.ts`): they shift the weather's odds and turn
   rain to snow in winter. `seasons.ts` is what the season, the weather and the hour do to the farm: each
@@ -190,10 +198,10 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   (`@container stage`, `cqw`/`cqh`, `--u`), never the viewport; page positions (`clientX`, `getBoundingClientRect`,
   `elementFromPoint`) go through `stage` in `src/ui/stage.ts`.
   `hud.ts` owns the interface: `topbar.ts` (level, goal, resources, tools), `build.ts` (the Build and Plant strips),
-  the bubble, the messages, and the sheets not yet moved to a strip (orders, merchant, fish book,
+  the bubble, the messages, and the sheets not yet moved to a strip (wishes and the caravan, merchant, fish book,
   automation). `strip.ts` is the shared strip: its row scrolls under the finger, a pull down closes it.
   `panel.ts` is the strip that shows one `PanelView` at a time: `details.ts` (a building, a plot, a resource),
-  `hall.ts` (the town hall and what the next one waits for), `goals.ts` (behind the goal's flag: anything that
+  `hall.ts` (the town hall and what the next one waits for), `goals.ts` (behind the goal's flag: the goal and what villagers wish for; anything else that
   asks something of the player joins as a `Wish`), `sky.ts` (behind the level: season, weather, what grows faster),
   `mood.ts` (happiness), `settings.ts` (Settings, What's new, backup, cloud save) and `confirm.ts` (a question
   before something that cannot be undone). A view writes its strip with `panel.write(key, …)`, again only when
@@ -225,7 +233,7 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   ships 176 px copies of only the thumbnails the menus show. Nothing generated is committed, so it
   cannot fall behind the GLBs, and a machine without Blender builds the game from what is in `art/`.
 - `public/probe.html` — standalone page that measures the real frame rate on a phone.
-- `tests/sim.test.ts` — the rules. `tests/menus.test.ts` — what the menus read: resources, facts, pictures, font. `tests/regions.test.ts` — the outer regions, caravans, the camera limits. `tests/water.test.ts` — fish, the fish book, water buildings, leisure on the water. `tests/research.test.ts` — research, every effect, the hall's key technologies, saves from before it. `tests/hands.test.ts` — buildings that look after themselves, storage limits, saves. `tests/resources.test.ts` — the four resources, helpers, and that nothing comes from nothing. `tests/upkeep.test.ts` — nothing left behind, improvements that take time. `tests/helpers.ts` — `improve`, `put`, `catchUp` and other small helpers for tests. `tests/old-saves.test.ts` — real saves from before the four resources (`tests/fixtures/`). `tests/boundaries.test.ts` — fence and wall pieces. `tests/pack.test.ts` — the model pack and thumbnails against
+- `tests/sim.test.ts` — the rules. `tests/menus.test.ts` — what the menus read: resources, facts, pictures, font. `tests/regions.test.ts` — the outer regions, caravans, the camera limits. `tests/water.test.ts` — fish, the fish book, water buildings, leisure on the water. `tests/research.test.ts` — research, every effect, the hall's key technologies, saves from before it. `tests/hands.test.ts` — buildings that look after themselves, storage limits, saves. `tests/requests.test.ts` — what villagers wish for, each kind, saves, old order boards. `tests/resources.test.ts` — the four resources, helpers, and that nothing comes from nothing. `tests/upkeep.test.ts` — nothing left behind, improvements that take time. `tests/helpers.ts` — `improve`, `put`, `catchUp` and other small helpers for tests. `tests/old-saves.test.ts` — real saves from before the four resources (`tests/fixtures/`). `tests/boundaries.test.ts` — fence and wall pieces. `tests/pack.test.ts` — the model pack and thumbnails against
   their sources in `art/`. `tests/places.test.ts` — the map's geometry, the places it lists, picking by line of sight. `tests/e2e/` — the browser play tests.
 
 ## Rules for every agent, on every machine

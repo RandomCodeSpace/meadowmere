@@ -3,12 +3,12 @@
 
 import {
   BASE_STORAGE, BASE_KIND, BUILDINGS, BUILD_LIMITS, CROPS, IRRIGATION_RADIUS, LEVEL_XP, MAP_H, MAP_W,
-  MAX_HELP, MAX_LEVEL, ORDER_SLOTS, REFUND, START_COINS, START_FOOD, WATER_VERSION, isKind,
+  MAX_HELP, MAX_LEVEL, REFUND, REQUEST_SLOTS, START_COINS, START_FOOD, WATER_VERSION, isKind,
   LAND_LEVEL_CAP, LAND_LEVEL_FIRST, LAND_PLOTS_PER_LEVEL, LAND_PRICE_BASE, LAND_PRICE_GROWTH, LAND_PRICE_ROUND,
   LAND_PRICE_STEP, LAND_XP_SHARE, RING_PRICE_BASE, RING_PRICE_STEP,
   MATERIALS, OUTCROP_STONE, ROCK_STONE, TREE_REGROW_SECONDS, TREE_WOOD,
   ORIGINAL_MAP_SIZE, VALLEY_MAP_SIZE, PLOT_COUNT, PLOT_SIZE, PLOTS_X, PLOTS_Y, RING, START_PLOT_X, START_PLOT_Y,
-  type BuildingKind, type CropKind, type FishKind, type Helped, type NeedKind, type Region, type Resource, type TechKind,
+  type BuildingKind, type CropKind, type FishKind, type Helped, type NeedKind, type Region, type RequestKind, type Resource, type TechKind,
   type Stored,
 } from './defs';
 import {
@@ -114,6 +114,8 @@ export type GameEvent =
   | { type: 'quest'; text: string; reward: number }
   | { type: 'merchant'; arrived: boolean }
   | { type: 'caravan'; arrived: boolean }
+  /** A villager's wish was granted; `gift` is what they put by their home in return, if anything. */
+  | { type: 'request'; request: Request; gift: BuildingKind | null }
   | { type: 'lanterns' }
   /** A building has become the next kind up. The town hall says so with `era` instead. */
   | { type: 'improved'; building: number }
@@ -122,7 +124,7 @@ export type GameEvent =
   /** The town hall was raised: the village is now in this era (see ERAS). */
   | { type: 'era'; era: number };
 
-/** A request on the order board: bring this much of one resource, get these coins and experience. */
+/** What a caravan asks for: bring this much of one resource, get these coins and experience. */
 export interface Order {
   /** Never reused, so a button can name exactly the order it shows. */
   id: number;
@@ -132,10 +134,43 @@ export interface Order {
   xp: number;
 }
 
-/** A place on the order board. Empty, it gets a new order at `readyAt` (game time). */
-export interface OrderSlot {
-  order: Order | null;
+/** What a villager wishes for (see src/sim/requests.ts). */
+export interface Request {
+  /** Never reused; shares its numbers with the orders. */
+  id: number;
+  kind: RequestKind;
+  /** The villager who asks, and the building they live in. */
+  citizen: number;
+  home: number;
+  /** How much is asked, and what the count was at when they asked. */
+  need: number;
+  from: number;
+  /** The building to be improved, or 0. */
+  target: number;
+  /** The goods asked for, for a wish to be brought something. */
+  what: Stored | null;
+  /** The technology it is about, if any. */
+  tech: TechKind | null;
+  /** Game time it goes away. */
+  until: number;
+  coins: number;
+  xp: number;
+}
+
+/** Room for one wish. Empty, somebody has a new one at `readyAt` (game time). */
+export interface RequestSlot {
+  request: Request | null;
   readyAt: number;
+  /** The kind of the wish that was here before: the next here is another. */
+  was: RequestKind | null;
+}
+
+export interface Requests {
+  slots: RequestSlot[];
+  /** The kind of the last wish there came: the next is another, wherever it comes. */
+  last: RequestKind | null;
+  /** Game time until which every home is glad of the wishes granted. */
+  gladUntil: number;
 }
 
 /**
@@ -185,7 +220,7 @@ export interface Stats {
   upgraded: number;
   /** Times the player collected from a pen of animals. */
   collected: number;
-  /** Orders filled on the order board. */
+  /** Wishes granted, and orders filled on the order board there was before them. */
   filled: number;
   /** Swaps with the travelling merchant. */
   traded: number;
@@ -250,9 +285,8 @@ export interface GameState {
   jobs: number;
   /** The most food, wood and stone the store holds, each. Derived from the town hall and the barns. */
   storage: number;
-  /** The order board. */
-  orders: OrderSlot[];
-  /** Id the next order gets. */
+  requests: Requests;
+  /** Id the next wish or caravan's order gets. */
   nextOrderId: number;
   merchant: Merchant;
   caravan: Caravan;
@@ -469,11 +503,8 @@ export function createWater(seed: number, version = 1): Uint8Array {
   return water;
 }
 
-/** A fresh order board: every slot empty, each getting an order from `time` on. */
-export function emptyOrders(time: number): OrderSlot[] {
-  const slots: OrderSlot[] = [];
-  for (let i = 0; i < ORDER_SLOTS; i++) slots.push({ order: null, readyAt: time });
-  return slots;
+export function emptyRequests(): Requests {
+  return { slots: Array.from({ length: REQUEST_SLOTS }, () => ({ request: null, readyAt: 0, was: null })), last: null, gladUntil: 0 };
 }
 
 function emptyNeeds(): Needs {
@@ -520,7 +551,7 @@ export function emptyState(seed: number, waterVersion = 1): GameState {
     water: createWater(seed, waterVersion), canals: new Map(), waterRev: 1, waterVersion, citizens: [],
     rev: 1, derivedRev: 0,
     population: 0, housing: 0, jobs: 0, storage: BASE_STORAGE, taxBonus: 0, raised: {}, era: 0,
-    orders: emptyOrders(0), nextOrderId: 1,
+    requests: emptyRequests(), nextOrderId: 1,
     merchant: { nextAt: 0, leavesAt: 0, deal: null, dealsLeft: 0 },
     caravan: { nextAt: 0, leavesAt: 0, order: null },
     happiness: 50, quest: 0, goalsPaid: [], goalUp: -1,
@@ -1036,7 +1067,7 @@ export function placementError(state: GameState, kind: BuildingKind, x: number, 
   if (!free) {
     if (state.level < def.level) return 'level';
     if (state.era < (def.era ?? 0)) return 'era';
-    if (atBuildLimit(state, kind)) return 'limit';
+    if (def.gift || atBuildLimit(state, kind)) return 'limit';
     if (state.coins < def.cost) return 'coins';
     for (const m of MATERIALS) if (state[m] < (def[m] ?? 0)) return m;
   }

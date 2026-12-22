@@ -4,7 +4,7 @@ import { BUILDINGS, ERAS, GOAL_WAIT_MINUTES, GROUPS, GROUP_INFO, LEVEL_OF, PLOT_
 import { atLeast, upkeepGroup, leftBehind } from './eras';
 import { handsFamily, handsOn } from './hands';
 import { hands } from './research';
-import { flows } from './resources';
+import { payableWithin } from './resources';
 import { addXp, filledCanalCount, improvementCost, onWildLand, plotRect, plotsBought, plotsOwned, regionAt, type GameState } from './state';
 import { fishKindsCaught } from './water';
 
@@ -85,9 +85,7 @@ function herded(state: GameState): number {
 function schoolFarOff(state: GameState): boolean {
   const school = state.buildings.find((b) => isKind(b.kind, 'school'));
   if (!school || school.improvement) return false;
-  const cost = improvementCost(state, school.kind);
-  const income = flows(state);
-  return (['coins', 'wood', 'stone'] as const).some((what) => cost[what] - state[what] > income[what].income * GOAL_WAIT_MINUTES);
+  return !payableWithin(state, improvementCost(state, school.kind), GOAL_WAIT_MINUTES);
 }
 
 /** The goal of reaching an era: raise the town hall to it. */
@@ -126,7 +124,7 @@ export const QUESTS: Quest[] = [
   { id: 'harvest1', text: 'Harvest your first crop', reward: 50, progress: (s) => [Math.min(s.stats.harvested, 1), 1] },
   { id: 'pop4', text: 'Welcome 4 villagers', reward: 80, progress: (s) => [Math.min(s.population, 4), 4] },
   { id: 'harvest10', text: 'Harvest 10 crops', reward: 80, progress: (s) => [Math.min(s.stats.harvested, 10), 10] },
-  { id: 'order1', text: 'Fill your first order', reward: 60, progress: (s) => [Math.min(s.stats.filled, 1), 1] },
+  { id: 'order1', text: "Grant a villager's wish", reward: 60, progress: (s) => [Math.min(s.stats.filled, 1), 1] },
   { id: 'pop8', text: 'Grow to 8 villagers', reward: 120, progress: (s) => [Math.min(s.population, 8), 8] },
   { id: 'market', building: 'market', text: 'Open a market', reward: 150, progress: (s) => [count(s, 'market'), 1] },
   { id: 'coop', building: 'coop', text: 'Build a chicken coop', reward: 120, progress: (s) => [count(s, 'coop'), 1] },
@@ -147,7 +145,7 @@ export const QUESTS: Quest[] = [
   { id: 'barn', building: 'barn', text: 'Build a barn', reward: 200, progress: (s) => [count(s, 'barn'), 1] },
   // Life on the water, introduced a little at a time.
   { id: 'fish1', text: 'Catch a fish from a jetty', reward: 120, progress: (s) => [Math.min(s.waterside.caught, 1), 1] },
-  { id: 'orders10', text: 'Fill 10 orders', reward: 250, progress: (s) => [Math.min(s.stats.filled, 10), 10] },
+  { id: 'orders10', text: 'Grant 10 wishes', reward: 250, progress: (s) => [Math.min(s.stats.filled, 10), 10] },
   { id: 'upgrade', text: 'Upgrade a cottage', reward: 250, progress: (s) => [Math.min(s.stats.upgraded, 1), 1] },
   ...readyGoals(0),
   eraGoal('village', 1, 400),

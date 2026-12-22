@@ -26,7 +26,7 @@ what it does ("Erase it"), close means no, and it takes no yes in its first mome
 | Tap | Opens |
 |---|---|
 | the town hall | the next hall: one tile per group with its count, villagers, happiness, level and the price |
-| the goal's flag | what the village asks for now, each with "Go" (a new player's flag shows the way at once) |
+| the goal's flag | what the village asks for now and what villagers wish for, each with "Go", or "Give" when the goods are there (a new player's flag shows the way at once) |
 | the level | the season, the coming weather, what grows faster and slower now |
 | the face | happiness: what lifts it and which need falls short |
 | the gear | Settings: Play, Looks, Village and Cloud |

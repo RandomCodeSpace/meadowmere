@@ -115,7 +115,7 @@ test('a page position and the stage position the browser draws it at agree', asy
   }
 });
 
-test('each number along the top says where it comes from and goes, and the corners open the orders and the map', async ({ page }) => {
+test('each number along the top says where it comes from and goes, and the corners open the wishes and the map', async ({ page }) => {
   await openGame(page);
   const start = await view(page);
   const panel = page.locator('#panel');
@@ -138,7 +138,7 @@ test('each number along the top says where it comes from and goes, and the corne
   await expect(panel).toBeHidden();
 
   await page.locator('#btn-orders').tap();
-  await expect(page.locator('#sheet h2')).toContainText('Order board');
+  await expect(page.locator('#sheet h2')).toContainText('Wishes');
   await page.locator('#sheet [data-act="close"]').first().tap();
   await page.evaluate(() => {
     const renderer = (window as GameWindow).meadowmere!.renderer as unknown as Renderer;
@@ -151,7 +151,7 @@ test('each number along the top says where it comes from and goes, and the corne
   await expect.poll(async () => Math.abs((await view(page)).x - start.x)).toBeLessThan(0.01);
 });
 
-test('the three resources in store share one limit and say what each is for, and the order board leads to the fish book', async ({ page }) => {
+test('the three resources in store share one limit and say what each is for, and the wishes lead to the fish book', async ({ page }) => {
   await openGame(page);
   await setState(page, { food: BASE_STORAGE, wood: 12, stone: 9 });
   const panel = page.locator('#panel');
@@ -485,7 +485,7 @@ test('the tools leave the centre free and share the bottom edge with menus insid
   });
   await expect(page.locator('#toasts .toast')).toHaveCount(1);
   const fresh = await check('fresh');
-  // The tools stand in the bottom corners, Build under the right thumb and the orders under the left.
+  // The tools stand in the bottom corners, Build under the right thumb and the wishes under the left.
   const { w, h } = await hudBoxes(page);
   const tools = fresh.filter((b) => b.name.startsWith('tool '));
   expect(tools.map((b) => b.name)).toEqual(['tool btn-orders', 'tool btn-town', 'tool seed', 'tool build']);

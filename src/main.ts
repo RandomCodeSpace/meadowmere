@@ -32,11 +32,13 @@ import {
   tileOwned, type Building, type GameState, type PlaceError,
 } from './sim/state';
 import { Guide, goalBlocker, goalSite, goalTool, goalWaiting, guideStep, type GuideContext } from './ui/guide';
-import { caravanHere, discardOrder, fillOrder, merchantHere, swapWithMerchant } from './sim/trade';
+import { giveRequest, requestOf, requestsOf } from './sim/requests';
+import { caravanHere, fillOrder, merchantHere, swapWithMerchant } from './sim/trade';
 import {
   Hud, type BubbleAction, type BubbleData, type Tool,
 } from './ui/hud';
 import { pictureOf } from './ui/build';
+import { wishHelp } from './ui/play';
 import { formatTime } from './ui/dom';
 import { goalPlace, stepPlace } from './ui/goalplace';
 import { Editor } from './ui/editor';
@@ -311,9 +313,7 @@ class Game {
       mark: (ids) => renderer.setBehind(ids),
       show: (building) => this.goTo({ ...centreOf(building), count: 1, building }),
       fill: (id) => this.fill(id),
-      discard: (id) => {
-        if (discardOrder(this.state, id)) this.audio.play('remove');
-      },
+      wish: (id) => this.wish(id),
       swap: () => this.swap(),
       bubbleAction: (act) => this.onBubbleAction(act),
       bubbleClose: () => this.closeBubble(),
@@ -700,6 +700,12 @@ class Game {
       this.closeBubble();
       return;
     }
+    if (act === 'wish' && bubble.target.type === 'citizen') {
+      const wish = requestOf(this.state, bubble.target.id);
+      this.closeBubble();
+      if (wish) this.wish(wish.id);
+      return;
+    }
     if (bubble.target.type !== 'building') return;
     const b = this.state.byId.get(bubble.target.id) ?? null;
     if (!b) {
@@ -724,8 +730,20 @@ class Game {
     switch (target.type) {
       case 'citizen': {
         const c = s.citizens.find((x) => x.id === target.id);
-        if (!c || c.hidden) return null;
+        const wish = requestOf(s, target.id);
+        if (!c || (c.hidden && !wish)) return null;
         const info = villagerInfo(s, c, this.renderer.tradesMap);
+        if (wish) {
+          // Where they are already, only a wish with something to open has a button.
+          const help = wishHelp(s, wish.id);
+          return {
+            kind: 'villager',
+            title: `${info.moodEmoji} ${info.name}`,
+            lines: [`${wish.emoji} ${wish.text}`, `${wish.need > 1 ? `${wish.have}/${wish.need} · ` : ''}+${wish.coins} 🪙 +${wish.xp} ⭐`],
+            ...(help.give ? { action: { label: `Give ${wish.need} ${wish.emoji}`, act: 'wish' as const } }
+              : Object.keys(help).length ? { action: { label: 'Show me', act: 'wish' as const } } : {}),
+          };
+        }
         return {
           kind: 'villager',
           title: `${info.moodEmoji} ${info.name}`,
@@ -861,11 +879,12 @@ class Game {
     switch (t.type) {
       case 'citizen': {
         const c = this.state.citizens.find((x) => x.id === t.id);
-        if (!c || c.hidden) {
+        if (!c || (c.hidden && !requestOf(this.state, t.id))) {
           this.closeBubble();
           return;
         }
-        this.renderer.groundToScreen(c.x, c.y, 1.05, pt);
+        // Indoors they are asked at their home, and the bubble stands over its roof.
+        this.renderer.groundToScreen(c.x, c.y, c.hidden ? 1.9 : 1.05, pt);
         break;
       }
       case 'animal':
@@ -1401,14 +1420,37 @@ class Game {
     this.audio.play('harvest', { pitch: 1.25 });
   }
 
-  /** Fills the order with this id: only the order the button showed, and only once. */
+  /** Grants the wish or fills the caravan's order with this id: only the one the button showed, and only once. */
   private fill(id: number): void {
-    const caravan = this.state.caravan.order?.id === id;
     const order = fillOrder(this.state, id);
-    if (!order) return;
+    if (!order) {
+      // The villager's thanks come with the event (see `handleEvents`).
+      giveRequest(this.state, id);
+      return;
+    }
     this.paid(order.coins);
     this.audio.play('quest');
-    this.hud.toast(`${caravan ? '🐫 Caravan' : '📋 Order'} filled  +${order.coins} 🪙 +${order.xp} ⭐`, 'good');
+    this.hud.toast(`🐫 Caravan filled  +${order.coins} 🪙 +${order.xp} ⭐`, 'good');
+  }
+
+  /** Helps with a villager's wish: hands over the goods, opens what it takes, or goes to the villager. */
+  private wish(id: number): void {
+    const wish = requestsOf(this.state).find((r) => r.id === id);
+    if (!wish) return;
+    const { give, building, tool, merchant } = wishHelp(this.state, id);
+    if (give) this.fill(id);
+    else if (merchant) {
+      this.select(null);
+      this.hud.showMerchant();
+    } else if (building) this.goTo({ ...centreOf(building), count: 1, building });
+    else if (tool) {
+      this.setTool(tool);
+      const home = this.state.byId.get(wish.home);
+      if (home) this.showGoalPoint(centreOf(home).x, centreOf(home).y);
+    } else {
+      this.goTo({ x: wish.x, y: wish.y, count: 1 });
+      this.openBubble({ type: 'citizen', id: wish.citizen });
+    }
   }
 
   /** True when a finger on this building should start a harvest stroke: a ripe field or a pen with something to collect. */
@@ -1725,6 +1767,14 @@ class Game {
       return;
     }
 
+    // The letter over a villager with a wish.
+    if (touched?.citizen) {
+      this.select(null);
+      this.audio.play('tap');
+      this.openBubble({ type: 'citizen', id: touched.citizen });
+      return;
+    }
+
     // Moving creatures win over the ground or buildings under them (cheap screen-space pick).
     if (this.tool.type === 'none') {
       const hit = this.renderer.pickEntity(p.sx, p.sy, this.state);
@@ -1889,15 +1939,14 @@ class Game {
         this.openBubble({ type: 'building', id: under.id });
         return;
       }
-      // The town hall is where the order board hangs; a caravan's order shows there too, and at its stop.
+      // The town hall says what it still needs; a caravan's order shows at its stop.
       if (isKind(under.kind, 'townhall') || (isKind(under.kind, 'caravan_stop') && caravanHere(this.state))) {
         const c = centreOf(under);
         this.closeBubble();
         this.reactBuilding(under, 'bounce');
         this.renderer.sparkleBurst(c.x, c.y, 1.8, 5);
         this.audio.play('tap');
-        // The board floating over the hall means the orders; the hall itself, what it still needs.
-        if (isKind(under.kind, 'townhall') && !touched?.marker) {
+        if (isKind(under.kind, 'townhall')) {
           this.select(under);
           return;
         }
@@ -1987,6 +2036,18 @@ class Game {
             this.hud.toast('🐫 The caravan has left', 'info');
           }
           break;
+        case 'request': {
+          const { request, gift } = event;
+          const home = this.state.byId.get(request.home);
+          if (home) {
+            const c = centreOf(home);
+            this.float(c.x, c.y, 2, `+${request.coins} 🪙`);
+            this.renderer.heartBurst(c.x, c.y, 1.4, 3);
+          }
+          this.hud.toast(`😊 Thank you!  +${request.coins} 🪙 +${request.xp} ⭐${gift ? `  ${BUILDINGS[gift].emoji} A present: ${BUILDINGS[gift].name}` : ''}`, 'good');
+          this.audio.play('quest');
+          break;
+        }
         case 'lanterns':
           this.hud.toast('🏮 Lantern night! The villagers float lanterns on the water.', 'good');
           this.audio.play('movein', { volume: 0.6 });

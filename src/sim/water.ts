@@ -240,6 +240,16 @@ export function fishingSpot(state: GameState, x: number, y: number): Building | 
   return best;
 }
 
+/** True when the village can fish: something to fish from, with water in reach of it. */
+export function canFish(state: GameState): boolean {
+  return state.buildings.some((b) => {
+    if (!BUILDINGS[b.kind].fishing || onWildLand(state, b)) return false;
+    const c = centreOf(b);
+    return waterBodies(state.water, state.waterRev).some((body) => body.tiles.some((tile) =>
+      state.grid[tile] === 0 && Math.hypot((tile % MAP_W) + 0.5 - c.x, Math.floor(tile / MAP_W) + 0.5 - c.y) <= FISH_REACH));
+  });
+}
+
 export type CatchError = 'gone' | 'reach';
 
 export interface CatchResult {

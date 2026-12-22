@@ -5,6 +5,7 @@
 import { icon, iconName } from '../icons';
 import { BUILDINGS, ERAS, type BuildingKind, type Group } from '../sim/defs';
 import { eraNeeds, populationCap, type EraNeed } from '../sim/eras';
+import { toGive } from '../sim/requests';
 import { improveTime } from '../sim/research';
 import { improvementCost, upgradeError, type Building, type GameState } from '../sim/state';
 import { canFill, caravanHere } from '../sim/trade';
@@ -76,7 +77,7 @@ export class HallView implements PanelView {
         actions: work ? `<button class="btn go" disabled aria-label="Becoming a ${era.name}"><span><b>Raising</b><span class="price">${icon('hammer')}${dyn('improve-left')}</span></span></button>`
           : next ? button('go', 'upgrade', `Raise the town hall: become a ${era.name} for ${priceWords(price)}${says}`,
           `<span><b>Raise</b><span class="price">${locked}</span></span>`, `${why ? ' disabled' : ''} data-to="${to.kind}"`) : '',
-        over: `<span class="quiets">${button('quiet', 'orders', 'Order board', `${icon('orders')}<em class="badge" data-dyn="orders" hidden></em>`)}`
+        over: `<span class="quiets">${button('quiet', 'orders', 'Wishes', `${icon('orders')}<em class="badge" data-dyn="orders" hidden></em>`)}`
           + `${button('quiet', 'research', 'Research', icon(iconName('🏫')))}</span>${quietHtml(b)}`,
       };
     });
@@ -91,8 +92,7 @@ export class HallView implements PanelView {
       this.priceKey = purse(state);
       markShort(panel.find('[data-act="upgrade"]')!, priceOf(state, improvementCost(state, b.kind)));
     }
-    let ready = 0;
-    for (const slot of state.orders) if (slot.order && canFill(state, slot.order)) ready++;
+    let ready = toGive(state);
     if (caravanHere(state) && state.caravan.order && canFill(state, state.caravan.order)) ready++;
     const badge = panel.dyn('orders')!;
     if (badge.hidden !== !ready) badge.hidden = !ready;
