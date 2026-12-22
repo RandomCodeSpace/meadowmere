@@ -3,7 +3,7 @@
 
 import {
   BASE_STORAGE, BASE_KIND, BUILDINGS, BUILD_LIMITS, CROPS, FESTIVALS, HAND_GAP, HAND_SECONDS, IRRIGATION_RADIUS, LEVEL_XP, MAP_H, MAP_W,
-  MAX_HELP, MAX_LEVEL, REFUND, REQUEST_SLOTS, SHIPS_AT_ONCE, START_COINS, START_FOOD, WATER_VERSION, builtAs, isKind,
+  MAX_HELP, MAX_LEVEL, REFUND, REQUEST_NEW_HOME_ERA, REQUEST_SLOTS, SHIPS_AT_ONCE, START_COINS, START_FOOD, WATER_VERSION, builtAs, isKind,
   LAND_LEVEL_CAP, LAND_LEVEL_FIRST, LAND_PLOTS_PER_LEVEL, LAND_PRICE_BASE, LAND_PRICE_GROWTH, LAND_PRICE_ROUND,
   LAND_PRICE_STEP, LAND_XP_SHARE, RING_PRICE_BASE, RING_PRICE_STEP,
   MATERIALS, OUTCROP_STONE, ROCK_STONE, TREE_REGROW_SECONDS, TREE_WOOD,
@@ -130,7 +130,8 @@ export type GameEvent =
   | { type: 'merchant'; arrived: boolean }
   | { type: 'caravan'; arrived: boolean }
   /** A villager's wish was granted; `gift` is what they put by their home in return, if anything. */
-  | { type: 'request'; request: Request; gift: BuildingKind | null }
+  /** `waits`: there was no room for the present, so it waits in Build. */
+  | { type: 'request'; request: Request; gift: BuildingKind | null; waits?: true }
   | { type: 'lanterns' }
   /** A season's festival begins. It gives its decoration, or a basket of goods when the village has that already. */
   | { type: 'festival'; kind: FestivalKind; basket: { what: Stored; count: number } | null }
@@ -194,6 +195,8 @@ export interface Requests {
   last: RequestKind | null;
   /** Game time until which every home is glad of the wishes granted. */
   gladUntil: number;
+  /** The home improved last, until somebody there wishes for something beside it (see REQUEST_NEW_HOME_ERA); 0 when there is none. */
+  newHome: number;
 }
 
 /**
@@ -634,7 +637,7 @@ export function createWater(seed: number, version = 1, headlands = version >= SE
 }
 
 export function emptyRequests(): Requests {
-  return { slots: Array.from({ length: REQUEST_SLOTS }, () => ({ request: null, readyAt: 0, was: null })), last: null, gladUntil: 0 };
+  return { slots: Array.from({ length: REQUEST_SLOTS }, () => ({ request: null, readyAt: 0, was: null })), last: null, gladUntil: 0, newHome: 0 };
 }
 
 function emptyNeeds(): Needs {
@@ -1710,7 +1713,10 @@ export function finishImprovement(state: GameState, b: Building): void {
   scaleBatch(state, b, next);
   b.kind = next;
   // The goal asks for a bigger home; a market or a hall improved does not count.
-  if (BUILDINGS[next].housing) state.stats.upgraded++;
+  if (BUILDINGS[next].housing) {
+    state.stats.upgraded++;
+    if (state.era >= REQUEST_NEW_HOME_ERA) state.requests.newHome = b.id;
+  }
   state.rev++;
   refreshCapacity(state);
   buildXp(state, next);

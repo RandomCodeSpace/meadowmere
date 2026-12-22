@@ -1291,15 +1291,16 @@ export interface RequestDef {
   ask: RequestAsk;
   /** Minutes of play it takes, about: the reward grows with it. */
   minutes: number;
-  /** Only while the caravan, or the merchant, is here. */
-  during?: 'caravan' | 'merchant';
+  /** Only while the caravan, or the merchant, is here; or once after a home was improved, from the people who live there (see REQUEST_NEW_HOME_ERA). */
+  during?: 'caravan' | 'merchant' | 'newHome';
   /** Comes up more often than others (1 when left out). */
   weight?: number;
 }
 
 export type RequestKind =
   | 'supper' | 'repairs' | 'doorstep' | 'parcel' | 'swap' | 'fish' | 'harvest' | 'season' | 'collect'
-  | 'my_home' | 'old_walls' | 'seat' | 'light' | 'flowers' | 'tree' | 'path' | 'water' | 'shops' | 'lesson' | 'sowing';
+  | 'my_home' | 'old_walls' | 'seat' | 'light' | 'flowers' | 'tree' | 'path' | 'water' | 'shops' | 'lesson' | 'sowing'
+  | 'new_seat' | 'new_light' | 'new_flowers' | 'new_tree';
 
 /** Every kind of wish. A new one is one more row (and its id above). Never remove a row: saves name them. */
 export const REQUESTS: Record<RequestKind, RequestDef> = {
@@ -1323,6 +1324,11 @@ export const REQUESTS: Record<RequestKind, RequestDef> = {
   shops: { text: 'I want a market near my home.', emoji: '🏬', ask: { do: 'need', need: 'market' }, minutes: 3, weight: 3 },
   lesson: { text: 'Show me the {skill}: bring {n} {what}.', emoji: '🏫', ask: { do: 'bring', what: 'lesson' }, minutes: 2, weight: 2 },
   sowing: { text: 'I want to see a field sow itself.', emoji: '🌱', ask: { do: 'assign' }, minutes: 1, weight: 3 },
+  // The house-warming: one of these at a time, for a home that was just improved. The thanks is always a present.
+  new_seat: { text: 'I want a place to sit by my new home.', emoji: '🪑', ask: { do: 'place', kinds: ['bench', 'picnic_blanket'] }, minutes: 1, during: 'newHome' },
+  new_light: { text: 'I want a lamp by my new home.', emoji: '💡', ask: { do: 'place', kinds: ['lantern_post', 'lamp', 'lantern_string'] }, minutes: 1, during: 'newHome' },
+  new_flowers: { text: 'I want flowers by my new home.', emoji: '🌷', ask: { do: 'place', kinds: ['flowerbed', 'rose_bush', 'garden', 'flower_arch'] }, minutes: 1, during: 'newHome' },
+  new_tree: { text: 'I want a tree by my new home.', emoji: '🌳', ask: { do: 'place', kinds: ['tree_oak', 'tree_birch', 'tree_pine', 'tree_apple'] }, minutes: 1, during: 'newHome' },
 };
 
 /** Villagers with a wish at once, from `REQUEST_ALL_FROM` villagers on. A smaller village has one less, and never more than homes; the very first wish comes alone. */
@@ -1366,6 +1372,8 @@ export const REQUEST_LEAN = 4;
 /** The villager of every so many wishes granted puts a present beside their home, one of these in turn. */
 export const REQUEST_GIFT_EVERY = 8;
 export const REQUEST_GIFTS: readonly BuildingKind[] = ['sunflowers', 'paper_lantern', 'flower_stump', 'harvest_crate'];
+/** From this era on (the Green City) somebody may wish for a thing by a home that was just improved: many homes are improved then, one after another. */
+export const REQUEST_NEW_HOME_ERA = 5;
 
 // ---- What ships ask and bring (see src/sim/ships.ts) ----------------------------
 

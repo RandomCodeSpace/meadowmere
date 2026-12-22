@@ -53,6 +53,8 @@ interface SavedRequests {
   s: [number, SavedRequest | 0, RequestKind | 0][];
   l: RequestKind | 0;
   g: number;
+  /** The home improved last, while somebody there may still wish for something beside it. */
+  n?: number;
 }
 /**
  * The merchant: [next arrival, leaves at (0 = away)] and four numbers of the
@@ -281,6 +283,7 @@ export function serialize(state: GameState, now: number): SaveData {
       s: state.requests.slots.map(({ readyAt, request, was }) => [readyAt, request ? savedRequest(request) : 0, was ?? 0]),
       l: state.requests.last ?? 0,
       g: state.requests.gladUntil,
+      ...(state.requests.newHome ? { n: state.requests.newHome } : {}),
     },
     fe: savedFestivals(state.festivals),
     fl: savedShips(state.ships),
@@ -1046,12 +1049,14 @@ function readRequests(state: GameState, raw: unknown, idShift: number, strict: b
   state.requests = emptyRequests();
   if (raw === undefined) return true;
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return false;
-  const { s, l, g } = raw as Partial<Record<keyof SavedRequests, unknown>>;
-  if (!Array.isArray(s) || s.length > MAX_SAVED_SLOTS || !isFiniteNumber(g) || g < 0) return false;
+  const { s, l, g, n = 0 } = raw as Partial<Record<keyof SavedRequests, unknown>>;
+  if (!Array.isArray(s) || s.length > MAX_SAVED_SLOTS || !isFiniteNumber(g) || g < 0 || !isInt(n) || n < 0) return false;
   const isKind = (v: unknown): v is RequestKind => typeof v === 'string' && Object.hasOwn(REQUESTS, v);
   if (strict && (s.length !== REQUEST_SLOTS || (l !== 0 && !isKind(l)))) return false;
   state.requests.last = isKind(l) ? l : null;
   state.requests.gladUntil = Math.min(g, state.time + REQUEST_GLAD_MAX);
+  // One that was cleared since is no home any more.
+  state.requests.newHome = n > 0 && state.byId.has(n + idShift) ? n + idShift : 0;
   const kinds = new Set<RequestKind>();
   const homes = new Map<number, number>();
   const citizens = new Set<number>();

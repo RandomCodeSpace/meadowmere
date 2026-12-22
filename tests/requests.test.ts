@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   BUILDINGS, CROPS, ERAS, LANDMARKS, REQUESTS, REQUEST_GAP_FIRST, REQUEST_MINUTE_BASE, REQUEST_MINUTE_PER_LEVEL, REQUEST_GIFTS, REQUEST_GIFT_EVERY, REQUEST_GLAD_MAX, REQUEST_GLAD_SECONDS, REQUEST_HAPPINESS,
-  REQUEST_IMPROVE_SECONDS, REQUEST_MAX_SHARE, REQUEST_NEAR, REQUEST_SLOTS, REQUEST_STAY, REQUEST_WELCOME, STAND_INS, STORES, VALUE, improveSeconds,
+  REQUEST_IMPROVE_SECONDS, REQUEST_MAX_SHARE, REQUEST_NEAR, REQUEST_NEW_HOME_ERA, REQUEST_SLOTS, REQUEST_STAY, REQUEST_WELCOME, STAND_INS, STORES, VALUE, improveSeconds,
   type BuildingKind, type RequestKind,
 } from '../src/sim/defs';
 import { removeCitizenOf, spawnCitizen } from '../src/sim/citizens';
@@ -116,6 +116,10 @@ const DOES: Record<RequestKind, (state: GameState, r: Request) => void> = {
   light: (s, r) => { placeBy(s, s.byId.get(r.home)!, 'lamp'); },
   flowers: (s, r) => { placeBy(s, s.byId.get(r.home)!, 'flowerbed'); },
   tree: (s, r) => { placeBy(s, s.byId.get(r.home)!, 'tree_oak'); },
+  new_seat: (s, r) => { placeBy(s, s.byId.get(r.home)!, 'picnic_blanket'); },
+  new_light: (s, r) => { placeBy(s, s.byId.get(r.home)!, 'lantern_post'); },
+  new_flowers: (s, r) => { placeBy(s, s.byId.get(r.home)!, 'rose_bush'); },
+  new_tree: (s, r) => { placeBy(s, s.byId.get(r.home)!, 'tree_apple'); },
   path: (s, r) => { const h = s.byId.get(r.home)!; placeBuilding(s, 'road', h.x, h.y + BUILDINGS[h.kind].h); },
   water: (s, r) => { placeBy(s, s.byId.get(r.home)!, 'well'); recompute(s); },
   shops: (s, r) => { placeBy(s, s.byId.get(r.home)!, 'market'); recompute(s); },
@@ -140,7 +144,9 @@ describe('the kinds of wish', () => {
   it('can each be asked for, and granted by doing it, once', () => {
     for (const kind of KINDS) {
       const state = village();
-      if (REQUESTS[kind].during) visitors(state);
+      const warming = REQUESTS[kind].during === 'newHome';
+      if (warming) state.requests.newHome = state.buildings.find((b) => b.kind === 'cottage')!.id;
+      else if (REQUESTS[kind].during) visitors(state);
       learn(state, 'plough');
       learn(state, 'seed_drill');
       const r = wish(state, kind);
@@ -162,7 +168,7 @@ describe('the kinds of wish', () => {
       expect(slot.request, kind).toBeNull();
       expect(state.stats.filled, kind).toBe(filled + 1);
       expect(state.xp, kind).toBeGreaterThanOrEqual(xp + r.xp);
-      expect(state.events.filter((e) => e.type === 'request'), kind).toEqual([{ type: 'request', request: r, gift: null }]);
+      expect(state.events.filter((e) => e.type === 'request'), kind).toEqual([{ type: 'request', request: r, gift: warming ? REQUEST_GIFTS[r.id % REQUEST_GIFTS.length] : null }]);
       expect(giveRequest(state, r.id), kind).toBeNull();
     }
   });
@@ -419,6 +425,102 @@ describe('what a wish gives', () => {
     }
     // They stay through a save, even a hand-carried one.
     expect(reload(state)!.buildings.filter((b) => BUILDINGS[b.kind].gift).map((b) => b.kind)).toEqual(got);
+  });
+});
+
+describe('a house-warming', () => {
+  const warm = (kind: RequestKind | undefined): boolean => !!kind && REQUESTS[kind].during === 'newHome';
+  const warming = (state: GameState): Request[] => state.requests.slots.flatMap((s) => (warm(s.request?.kind) ? [s.request!] : []));
+  /** Improves a home there and then. */
+  const improve = (state: GameState, home: Building): void => {
+    fill(state);
+    state.coins = 1e6;
+    expect(upgradeBuilding(state, home.id)).not.toBeNull();
+    finishImprovement(state, home);
+  };
+  /** Lets half an hour go by, granting nothing, and says how many there were at once at most. */
+  function most(state: GameState): number {
+    let n = 0;
+    for (let i = 0; i < 1800; i++) {
+      state.time++;
+      stepRequests(state);
+      n = Math.max(n, warming(state).length);
+    }
+    return n;
+  }
+
+  it('comes only from a home improved in the last two ages, once, and one at a time', () => {
+    for (const era of [4, 5, 6]) {
+      const state = village(era);
+      const homes = state.buildings.filter((b) => b.kind === 'cottage');
+      expect(most(state)).toBe(0);
+      let came = 0;
+      let id = 0;
+      for (const home of homes) {
+        improve(state, home);
+        expect(state.requests.newHome).toBe(era < REQUEST_NEW_HOME_ERA ? 0 : home.id);
+        for (let i = 0; i < 1800; i++) {
+          state.time++;
+          stepRequests(state);
+          const now = warming(state);
+          expect(now.length).toBeLessThanOrEqual(1);
+          if (!now[0] || now[0].id === id) continue;
+          id = now[0].id;
+          came++;
+          expect(now[0].home).toBe(home.id);
+          expect(state.citizens.find((c) => c.id === now[0]!.citizen)!.home).toBe(home.id);
+          expect(state.requests.newHome).toBe(0);
+        }
+      }
+      if (era < REQUEST_NEW_HOME_ERA) expect(came).toBe(0);
+      else expect(came).toBeGreaterThan(homes.length / 2);
+      expect(came).toBeLessThanOrEqual(homes.length);
+    }
+  });
+
+  it('asks for one thing more, whatever stands there, and gives a present that stays by that home', () => {
+    const state = village(6);
+    const home = state.buildings.find((b) => b.kind === 'cottage')!;
+    for (let i = 0; i < 3; i++) placeBy(state, home, 'bench');
+    state.requests.newHome = home.id;
+    const r = wish(state, 'new_seat');
+    state.requests.slots[0]!.request = r;
+    expect(requestHave(state, r)).toBe(0);
+    placeBy(state, home, 'bench');
+    const { filled } = state.stats;
+    stepRequests(state);
+    expect(state.stats.filled).toBe(filled + 1);
+    const gift = state.buildings.at(-1)!;
+    expect(REQUEST_GIFTS).toContain(gift.kind);
+    expect(Math.hypot(gift.x - home.x, gift.y - home.y)).toBeLessThanOrEqual(REQUEST_NEAR + 2);
+  });
+
+  it('keeps the present for the player when there is no room by the home', () => {
+    const state = village(6);
+    const home = state.buildings.find((b) => b.kind === 'cottage')!;
+    state.requests.newHome = home.id;
+    const r = wish(state, 'new_tree');
+    state.requests.slots[0]!.request = r;
+    placeBy(state, home, 'tree_oak');
+    for (let y = home.y - 6; y <= home.y + 7; y++) for (let x = home.x - 6; x <= home.x + 7; x++) if (placementError(state, 'road', x, y, true) === null) insertBuilding(state, 'road', x, y);
+    stepRequests(state);
+    const kind = REQUEST_GIFTS[r.id % REQUEST_GIFTS.length]!;
+    expect(state.events.at(-1)).toMatchObject({ type: 'request', gift: kind, waits: true });
+    expect(state.ships.gifts[kind]).toBe(1);
+    expect(placeBuilding(state, kind, 5, 5)).not.toBeNull();
+  });
+
+  it('is still to come after a save, and is forgotten with its home', () => {
+    const state = village(6);
+    const home = state.buildings.find((b) => b.kind === 'cottage')!;
+    expect(serialize(state, 0).rq).not.toHaveProperty('n');
+    state.requests.newHome = home.id;
+    expect(reload(state)!.requests.newHome).toBeGreaterThan(0);
+    const save = copy(serialize(state, 0)) as SaveData;
+    save.rq!.n = 999_999;
+    expect(deserialize(save, true)!.requests.newHome).toBe(0);
+    save.rq!.n = -1;
+    expect(deserialize(save, true)).toBeNull();
   });
 });
 

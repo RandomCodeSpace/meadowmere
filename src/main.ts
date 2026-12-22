@@ -2311,7 +2311,7 @@ class Game {
           }
           break;
         case 'request': {
-          const { request, gift } = event;
+          const { request, gift, waits } = event;
           const home = this.state.byId.get(request.home);
           if (home) {
             const c = centreOf(home);
@@ -2319,6 +2319,7 @@ class Game {
             this.renderer.heartBurst(c.x, c.y, 1.4, 3);
           }
           this.hud.toast(`😊 Thank you!  +${request.coins} 🪙 +${request.xp} ⭐${gift ? `  ${BUILDINGS[gift].emoji} A present: ${BUILDINGS[gift].name}` : ''}`, 'good');
+          if (waits) this.hud.toast('Your present waits in Build, under Pretty', 'info');
           this.audio.play('quest');
           break;
         }

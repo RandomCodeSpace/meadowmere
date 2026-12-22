@@ -149,7 +149,9 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   `tests/requests.test.ts`. `makeRequest` draws one the village can do now (`offer`), never of the kind there was last, and leans
   towards what the next hall needs. Goods are handed over with `giveRequest`; anything else is granted as soon as it is done
   (`requestHave`). One nobody grants goes away after `REQUEST_STAY` and nothing else happens. A wish pays coins and experience, lifts every home
-  for a while (`gladness`), and every eighth puts a present by the home (`REQUEST_GIFTS`: kinds with `gift`, in no menu). The
+  for a while (`gladness`), and every eighth puts a present by the home (`REQUEST_GIFTS`: kinds with `gift`, in no menu).
+  From `REQUEST_NEW_HOME_ERA` on a home just improved (`requests.newHome`, saved as `rq.n`) may bring a house-warming (`during: 'newHome'`),
+  one at a time, whose thanks is always a present. The
   villager is real: a save keeps their id. The interface reads `requestsOf` and `requestOf`. A save without `rq` is from
   the time of the order board: `requestsFromOrders` makes wishes of its orders and pays out what the rest would have gained.
   `festivals.ts` is the season's festival (`FESTIVALS` in `defs.ts`: three for each season; `state.festivals`, saved as `fe`). What the player

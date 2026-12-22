@@ -18,10 +18,10 @@ export const CHANGELOG: ChangeEntry[] = [
     date: '23 December',
     items: [
       'The ships by the coast talk to you now. A bubble over a ship shows what it wants, and each kind has its own name. They bring presents, rare fish and more.',
-      'While you restore an old place, a ship may bring a crate for it. The Old Lighthouse makes every ship give more.',
+      'While you restore an old place, a ship may bring a crate for it. The Old Lighthouse makes every ship give more, the Stone Circle every festival.',
       'A present is never lost: put it away, and it waits in Build, under Pretty.',
       'A new village starts with one wish at a time. Your first research brings wood for the barn.',
-      'The Stone Circle keeps its promise: with it, every festival gives 20% more.',
+      'From the Green City on, people in a home you just improved may wish for a lamp, flowers, a tree or a seat beside it. They always give you a present.',
     ],
   },
   {

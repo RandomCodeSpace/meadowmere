@@ -159,17 +159,19 @@ function newLesson(state: GameState): TechKind | null {
   return [...state.known].slice(-3).reverse().find((tech) => lessonOf(tech) !== null) ?? null;
 }
 
-/** True while the visitor this kind of wish is about is here, and always for any other. */
+/** True while the visitor this kind of wish is about is here, and always for any other. A house-warming stays as long as any wish, once it has come. */
 function isTime(state: GameState, kind: RequestKind): boolean {
   const { during } = REQUESTS[kind];
-  return during === undefined || (during === 'caravan' ? caravanHere(state) : merchantHere(state));
+  return during === undefined || during === 'newHome' || (during === 'caravan' ? caravanHere(state) : merchantHere(state));
 }
 
 /** This kind of wish as somebody could have it now, or null when nobody can: the village cannot do it, or has no need of it. */
 function offer(state: GameState, kind: RequestKind, o: Outlook): Offer | null {
   const { ask, during, weight = 1 } = REQUESTS[kind];
   if (!isTime(state, kind) || (during === 'merchant' && swapError(state) !== null)) return null;
-  const asker = oneOf(state, o.askers);
+  const { newHome } = state.requests;
+  if (during === 'newHome' && (!newHome || state.requests.slots.some((s) => s.request && REQUESTS[s.request.kind].during === 'newHome'))) return null;
+  const asker = during === 'newHome' ? o.askers.find((c) => c.home === newHome) : oneOf(state, o.askers);
   if (!asker) return null;
   const home = state.byId.get(asker.home)!;
   const by = { citizen: asker.id, home: home.id, from: 0, worth: 0, weight };
@@ -202,7 +204,7 @@ function offer(state: GameState, kind: RequestKind, o: Outlook): Offer | null {
     case 'place': {
       const least = cheapest(state, ask.kinds, o);
       const from = nearby(state, home, ask.kinds);
-      if (!least || from > 1 || !placeNear(state, home, least)) return null;
+      if (!least || (from > 1 && during !== 'newHome') || !placeNear(state, home, least)) return null;
       return { ...by, need: 1, from, worth: priceNow(state, least).coins, weight: glad };
     }
     case 'path':
@@ -381,20 +383,25 @@ function grant(state: GameState, slot: RequestSlot, r: Request): void {
   state.stats.filled++;
   cheer(state, 'wish');
   gladden(state);
-  const gift = state.stats.filled % REQUEST_GIFT_EVERY === 0 ? putGift(state, r.home) : null;
-  state.events.push({ type: 'request', request: r, gift });
+  const warming = REQUESTS[r.kind].during === 'newHome';
+  const nth = warming ? r.id : state.stats.filled / REQUEST_GIFT_EVERY - 1;
+  const gift = Number.isInteger(nth) ? REQUEST_GIFTS[nth % REQUEST_GIFTS.length]! : null;
+  const stands = gift !== null && putGift(state, r.home, gift);
+  // The present of a house-warming is never lost: without room it waits in Build, like those the ships bring.
+  const waits = warming && !stands;
+  if (waits) state.ships.gifts[gift!] = (state.ships.gifts[gift!] ?? 0) + 1;
+  state.events.push({ type: 'request', request: r, gift: stands || waits ? gift : null, ...(waits ? { waits } : {}) });
   addXp(state, r.xp);
 }
 
-/** A present by the villager's home, or null when there is no room. */
-function putGift(state: GameState, homeId: number): BuildingKind | null {
+/** Puts a present by the villager's home. False when there is no room. */
+function putGift(state: GameState, homeId: number, kind: BuildingKind): boolean {
   const home = state.byId.get(homeId);
-  const kind = REQUEST_GIFTS[(state.stats.filled / REQUEST_GIFT_EVERY - 1) % REQUEST_GIFTS.length]!;
   const at = home ? placeNear(state, home, kind) : null;
-  if (!at) return null;
+  if (!at) return false;
   insertBuilding(state, kind, at.x, at.y);
   refreshCapacity(state);
-  return kind;
+  return true;
 }
 
 /** Points of happiness every home has from the wishes granted of late. */
@@ -420,6 +427,7 @@ export function stepRequests(state: GameState): void {
       slot.request = now ? makeRequest(state, slot.was) : null;
       if (slot.request) {
         state.requests.last = slot.request.kind;
+        if (REQUESTS[slot.request.kind].during === 'newHome') state.requests.newHome = 0;
         came = true;
       } else slot.readyAt = state.time + REQUEST_GAP_FIRST;
     }
