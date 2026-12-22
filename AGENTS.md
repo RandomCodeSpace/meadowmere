@@ -152,6 +152,11 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   for a while (`gladness`), and every eighth puts a present by the home (`REQUEST_GIFTS`: kinds with `gift`, in no menu). The
   villager is real: a save keeps their id. The interface reads `requestsOf` and `requestOf`. A save without `rq` is from
   the time of the order board: `requestsFromOrders` makes wishes of its orders and pays out what the rest would have gained.
+  `festivals.ts` is the season's festival (`FESTIVALS` in `defs.ts`: three for each season; `state.festivals`, saved as `fe`). What the player
+  does fills the bar of the season through `cheer(state, deed)` (`FESTIVAL_DEEDS`), with less for more in one minute, so that a quiet
+  player gets there too. Full, it begins the festival (`stepFestivals`): villagers go to the square round the hall, homes are happier, and the
+  village wins the decoration (kinds with `gift`, in no category), or a basket of goods once the season has given all of its three. A bar
+  that is not full keeps its points for the next year. `canPutUp` is a decoration won that stands nowhere: clearing one puts it away.
   `coast.ts` is the sea in the east (water version 3): the shore, the harbour bay, the river mouth and
   `LIGHTHOUSE`, pure functions of the row and the seed, for rows past the map too (`coastAt`, `seaAt`,
   `riverAt` for a village). In every row the sea runs from `state.coast[y]` east. The bay reaches
@@ -295,10 +300,10 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   `panel.ts` is the strip that shows one `PanelView` at a time: `details.ts` (a building, a plot, a resource),
   `hall.ts` (the town hall and what the next one waits for), `school.ts` (what the school teaches, from `researchLines`;
   `techs.ts` its pictures, in the order of `art/build_research_icons.py`), `goals.ts` (behind the goal's flag: the goal and what villagers wish for; anything else that
-  asks something of the player joins as a `Wish`), `sky.ts` (behind the level: season, weather, what grows faster),
+  asks something of the player joins as a `Wish`, as the season's festival does), `sky.ts` (behind the level: season, weather, what grows faster),
   `mood.ts` (happiness), `settings.ts` (Settings, What's new, backup, cloud save) and `confirm.ts` (a question
   before something that cannot be undone), `orders.ts` (wishes with the caravan, the merchant) and
-  `fishbook.ts`. A view writes its strip with `panel.write(key, …)`, again only when the key changes, and what runs on in it through `panel.dyn`.
+  `fishbook.ts` and `festival.ts`. A view writes its strip with `panel.write(key, …)`, again only when the key changes, and what runs on in it through `panel.dyn`.
   `landmark.ts` is the strip of a landmark: its story over the awning, its four steps as pictures of its own models, price, time and gift.
   `progress.ts` gives each group of `leftBehind` (`src/sim/eras.ts`) its picture for the hall's strip: the only file
   of the interface that knows what the next town hall waits for.
@@ -321,6 +326,10 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   and `editstrip.ts` (its markup only, on the shared strip). While it is open `main.ts` stops the clock and draws the draft
   (`renderer.continueWith`), and `this.state` stays the old village, so a save, reload or Cancel needs no undoing.
 - `src/main.ts` — wires the above together: game loop, saving, tools.
+- `src/keep.ts` — opens the village on this device and never loses it. A save that cannot be read as a whole is put aside
+  as it was (`meadowmere.save.kept`) and opens without the part that is wrong (`SPARE_PARTS`: every one may be missing, as in
+  older saves) or without buildings nobody knows; if nothing helps, the copy from before the last update opens
+  (`meadowmere.save.before`). A new part of the save goes into `SPARE_PARTS` when a village can do without it.
 - `art/` — Blender Python that generates every model. `art/common.py` holds the conventions
   (1 unit = 1 tile, front faces -Y, flat colours only). Outputs land in `art/models` (GLB) and
   `art/thumbs` (256 px PNG). These are the sources; the game never loads them directly.
@@ -332,6 +341,8 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   Every public building hangs out one lamp in the colour of its use (`LAMPS`, `lamp_at_door`; `LAMP_AT` moves one that
   hangs badly). `OWN_LIGHTS` in `pack.ts` lists the lit colours that keep their hue after dark; `LIT_COLORS` all glow warm.
   In the last two ages glass lights up at night (`after_dark`), and only rings of light off the ground shine.
+- Two faces of different colours must not lie in one plane where the camera sees them: they flicker. `PLANTED` in `build_buildings.py` holds the
+  greens for what is planted for show, and a lamp of `lamp` there also needs a line in `GLOWS` (`renderer.ts`) to light the ground.
 - `art/landkit.py` — the shapes, building sites and rules of the landmarks; `art/build_landmarks_{coast,mountains,forest,road}.py`
   build three each: `<name>_0` ruin, `_1` cleared, `_2` being built, `_3` finished (at most 1,500 triangles), each with a `_far` (60).
 - The hall of the last age wears its stars: `hall_stars_a7`, `_2` to `_5` (`art/build_ages_homes.py`, `hallStarsModel` in `looks.ts`), laid over it by `extraOf` in `renderer.ts`.
@@ -343,6 +354,7 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   line at least `LINE` wide and `close_joints` leaves no gaps between bricks and planks, or they blink on a phone; `lighten` takes hidden faces off the homes.
 - Two faces of different colours must not lie in one plane where the camera sees them: they flicker. `PLANTED` in `build_buildings.py` holds the
   greens for what is planted for show, and a lamp of `lamp` there also needs a line in `GLOWS` (`renderer.ts`) to light the ground.
+- `art/build_festivals.py` — the decorations of the season festivals, twelve in all. They stand in every age, so they use no age's materials.
 - `art/build_people.py` — the villagers: two bodies and three hats for each age, and the heads every age shares. In a body
   plain white is the cloth that takes the villager's colour (`CLOTH_COLORS`); `markDyed` in `models.ts` keeps the rest.
 - `art/build_vehicles.py` — the vehicle of each age (one model each, so all the traffic is one draw) the merchant's
@@ -352,7 +364,7 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   ships 176 px copies of only the thumbnails the menus show. Nothing generated is committed, so it
   cannot fall behind the GLBs, and a machine without Blender builds the game from what is in `art/`.
 - `public/probe.html` — standalone page that measures the real frame rate on a phone.
-- `tests/sim.test.ts` — the rules. `tests/menus.test.ts` — what the menus read: resources, facts, pictures, font. `tests/regions.test.ts` — the outer regions, caravans, the camera limits. `tests/water.test.ts` — fish, the fish book, water buildings, leisure on the water. `tests/coast.test.ts`, `tests/shore.test.ts` — the coast, and saves from before the sea. `tests/vista.test.ts` — the weather's plan, fog, the snow line and wind. `tests/research.test.ts` — research, every effect, the hall's key technologies, saves from before it. `tests/hands.test.ts` — buildings that look after themselves, storage limits, saves. `tests/requests.test.ts` — what villagers wish for, each kind, saves, old order boards. `tests/first-minutes.test.ts` — the first 15 minutes of a player who only follows the guide (`tests/follower.ts`). `tests/resources.test.ts` — the four resources, helpers, and that nothing comes from nothing. `tests/upkeep.test.ts` — nothing left behind, improvements that take time. `tests/levels.test.ts` — a level for every age, prices, building at the level of the age, every old kind in every era. `tests/improve.test.ts` — improving all buildings of a family. `tests/hand-and-stars.test.ts` — lending the builders a hand, the stars of the hall. `tests/sim-cache.test.ts` — the indexes the rules look buildings up in. `tests/helpers.ts` — `improve`, `put`, `catchUp` and other small helpers for tests. `tests/old-saves.test.ts` — real saves from before the four resources (`tests/fixtures/`). `tests/boundaries.test.ts` — fence and wall pieces. `tests/pack.test.ts` — the model pack and thumbnails against
+- `tests/sim.test.ts` — the rules. `tests/menus.test.ts` — what the menus read: resources, facts, pictures, font. `tests/regions.test.ts` — the outer regions, caravans, the camera limits. `tests/water.test.ts` — fish, the fish book, water buildings, leisure on the water. `tests/coast.test.ts`, `tests/shore.test.ts` — the coast, and saves from before the sea. `tests/vista.test.ts` — the weather's plan, fog, the snow line and wind. `tests/research.test.ts` — research, every effect, the hall's key technologies, saves from before it. `tests/hands.test.ts` — buildings that look after themselves, storage limits, saves. `tests/requests.test.ts` — what villagers wish for, each kind, saves, old order boards. `tests/festival-rules.test.ts` — the season's festivals (`tests/festivals.test.ts` is their art). `tests/first-minutes.test.ts` — the first 15 minutes of a player who only follows the guide (`tests/follower.ts`). `tests/resources.test.ts` — the four resources, helpers, and that nothing comes from nothing. `tests/upkeep.test.ts` — nothing left behind, improvements that take time. `tests/levels.test.ts` — a level for every age, prices, building at the level of the age, every old kind in every era. `tests/improve.test.ts` — improving all buildings of a family. `tests/keep.test.ts` — a town and a Sky City open with any part of their save damaged. `tests/hand-and-stars.test.ts` — lending the builders a hand, the stars of the hall. `tests/sim-cache.test.ts` — the indexes the rules look buildings up in. `tests/helpers.ts` — `improve`, `put`, `catchUp` and other small helpers for tests. `tests/old-saves.test.ts` — real saves from before the four resources (`tests/fixtures/`). `tests/boundaries.test.ts` — fence and wall pieces. `tests/pack.test.ts` — the model pack and thumbnails against
   their sources in `art/`. `tests/landmarks.test.ts` — where the landmarks stand, over 400 villages and the old saves. `tests/restoring.test.ts` — the landmarks' numbers, steps, gifts, goals, workers and saves. `tests/places.test.ts` — the map's geometry, the places it lists, picking by line of sight. `tests/e2e/` — the browser play tests.
 
 ## Rules for every agent, on every machine

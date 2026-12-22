@@ -101,6 +101,12 @@ export const ALLOWANCE_RATE = 0.2;
 export const REFUND = 0.5;
 /** A building that begins with the level of one age, and has one more for each age after it: `mine`, `mine_5`, `mine_6`, `mine_7`. */
 type Levels<First extends string, Later extends number> = First | `${First}_${Later}`;
+/** What only a season's festival gives (see FESTIVALS): never for sale. */
+export type FestivalKind =
+  | 'festival_kites' | 'festival_chimes' | 'festival_blossom_wheel'
+  | 'festival_sun_catcher' | 'festival_whale' | 'festival_firefly_jar'
+  | 'festival_straw_giant' | 'festival_harvest_crown' | 'festival_leaf_owl'
+  | 'festival_ice_garden' | 'festival_lantern_tower' | 'festival_snow_bear';
 
 export type BuildingKind =
   // What has levels, by the age its first level belongs to (`from` in BUILDING_ROWS).
@@ -121,6 +127,7 @@ export type BuildingKind =
   | 'bunting' | 'lantern_string' | 'berry_bush' | 'beehive'
   // What thankful villagers give (see REQUEST_GIFTS): never for sale.
   | 'sunflowers' | 'flower_stump' | 'harvest_crate' | 'paper_lantern'
+  | FestivalKind
   // Canal tool (marked route dug by villagers into water; see src/sim/state.ts).
   | 'canal';
 
@@ -743,6 +750,67 @@ const BUILDING_ROWS: Record<FirstKind, BuildingRow> = {
     name: 'Paper Lantern', emoji: '🏮', w: 1, h: 1, cost: 0, level: 1, gift: true,
     category: null, xp: 0, beauty: 2, beautyRadius: 4, light: 3,
     desc: 'Folded by a thankful villager. It glows after dark. Nobody sells these.',
+  },
+  // What the season's festivals leave behind (see FESTIVALS), one of each: they can be put up, moved and put away for nothing.
+  festival_kites: {
+    name: 'Kite Mast', emoji: '🌸', w: 2, h: 2, cost: 0, level: 1, gift: true,
+    category: null, xp: 0, beauty: 6, beautyRadius: 7, light: 2,
+    desc: 'A flock of paper kites on one tall pole, all pulling the same way. Only the festival has it.',
+  },
+  festival_chimes: {
+    name: 'Rain Chimes', emoji: '💧', w: 2, h: 2, cost: 0, level: 1, gift: true,
+    category: null, xp: 0, beauty: 6, beautyRadius: 7, light: 2,
+    desc: 'Copper cups and blue glass that ring in the wind and the rain. Only the festival has it.',
+  },
+  festival_blossom_wheel: {
+    name: 'Blossom Wheel', emoji: '🌸', w: 2, h: 2, cost: 0, level: 1, gift: true,
+    category: null, xp: 0, beauty: 6, beautyRadius: 7, light: 2,
+    desc: 'As high as a house and thick with flowers. It turns all day. Only the festival has it.',
+  },
+  festival_sun_catcher: {
+    name: 'Sun Catcher', emoji: '🌞', w: 2, h: 2, cost: 0, level: 1, gift: true,
+    category: null, xp: 0, beauty: 6, beautyRadius: 7, light: 2,
+    desc: 'A sun of coloured glass that keeps the light for the night. Only the festival has it.',
+  },
+  festival_whale: {
+    name: 'Driftwood Whale', emoji: '🌊', w: 2, h: 2, cost: 0, level: 1, gift: true,
+    category: null, xp: 0, beauty: 6, beautyRadius: 7, light: 2,
+    desc: 'Washed-up planks with lamps inside, long and low. Only the festival has it.',
+  },
+  festival_firefly_jar: {
+    name: 'Firefly Jar', emoji: '🏮', w: 2, h: 2, cost: 0, level: 1, gift: true,
+    category: null, xp: 0, beauty: 6, beautyRadius: 7, light: 2,
+    desc: 'A summer meadow in a jar as big as a hut. Only the festival has it.',
+  },
+  festival_straw_giant: {
+    name: 'Straw Giant', emoji: '🌾', w: 2, h: 2, cost: 0, level: 1, gift: true,
+    category: null, xp: 0, beauty: 6, beautyRadius: 7, light: 2,
+    desc: 'He sits on the last bales of the harvest and waves. Only the festival has it.',
+  },
+  festival_harvest_crown: {
+    name: 'Harvest Crown', emoji: '🌾', w: 2, h: 2, cost: 0, level: 1, gift: true,
+    category: null, xp: 0, beauty: 6, beautyRadius: 7, light: 2,
+    desc: 'A wreath of ripe ears and berries, hung from three tall poles. Only the festival has it.',
+  },
+  festival_leaf_owl: {
+    name: 'Leaf Owl', emoji: '🍂', w: 2, h: 2, cost: 0, level: 1, gift: true,
+    category: null, xp: 0, beauty: 6, beautyRadius: 7, light: 2,
+    desc: 'Feathers of red and gold leaves, and eyes that see in the dark. Only the festival has it.',
+  },
+  festival_ice_garden: {
+    name: 'Ice Lantern Garden', emoji: '❄️', w: 2, h: 2, cost: 0, level: 1, gift: true,
+    category: null, xp: 0, beauty: 6, beautyRadius: 7, light: 2,
+    desc: 'Crystals that shine from within, and a flame in every dome of snow. Only the festival has it.',
+  },
+  festival_lantern_tower: {
+    name: 'Lantern Tower', emoji: '🏮', w: 2, h: 2, cost: 0, level: 1, gift: true,
+    category: null, xp: 0, beauty: 6, beautyRadius: 7, light: 2,
+    desc: 'Drums of paper wind up a mast for the longest night. Only the festival has it.',
+  },
+  festival_snow_bear: {
+    name: 'Snow Bear', emoji: '❄️', w: 2, h: 2, cost: 0, level: 1, gift: true,
+    category: null, xp: 0, beauty: 6, beautyRadius: 7, light: 2,
+    desc: 'Too sleepy to go home, it keeps a lamp of ice for the others. Only the festival has it.',
   },
   rock: {
     name: 'Rocks', emoji: '🪨', w: 1, h: 1, category: null, level: 99, cost: 10, xp: 0,
@@ -2018,6 +2086,57 @@ export const FISH_CYCLE = 50;
 export const FISH_STAY = 32;
 /** A fish can be caught when somewhere to fish from (`fishing`) is within this many tiles of it. */
 export const FISH_REACH = 6;
+
+// ---- The season's festivals (see src/sim/festivals.ts) ------------------------------
+
+export interface FestivalDef {
+  season: Season;
+  /** The name of the festival itself; its decoration is a building (`BUILDINGS[kind]`). */
+  name: string;
+}
+
+/** The twelve festivals, three for each season: every year a season holds the first of its three that the village has not had. */
+export const FESTIVALS: Record<FestivalKind, FestivalDef> = {
+  festival_kites: { season: 'spring', name: 'Kite Festival' },
+  festival_chimes: { season: 'spring', name: 'Rain Festival' },
+  festival_blossom_wheel: { season: 'spring', name: 'Blossom Festival' },
+  festival_sun_catcher: { season: 'summer', name: 'Sun Festival' },
+  festival_whale: { season: 'summer', name: 'Festival of the Sea' },
+  festival_firefly_jar: { season: 'summer', name: 'Firefly Festival' },
+  festival_straw_giant: { season: 'autumn', name: 'Straw Festival' },
+  festival_harvest_crown: { season: 'autumn', name: 'Harvest Festival' },
+  festival_leaf_owl: { season: 'autumn', name: 'Leaf Festival' },
+  festival_ice_garden: { season: 'winter', name: 'Ice Festival' },
+  festival_lantern_tower: { season: 'winter', name: 'Lantern Festival' },
+  festival_snow_bear: { season: 'winter', name: 'Snow Festival' },
+};
+export const FESTIVAL_ORDER = Object.keys(FESTIVALS) as FestivalKind[];
+
+/** What fills the season's bar, and by how many points each: what the player does, never what the hands do on their own. */
+export type Deed = 'harvest' | 'collect' | 'fish' | 'wish' | 'improve' | 'research';
+export const FESTIVAL_DEEDS: Record<Deed, { points: number; name: string; emoji: string }> = {
+  harvest: { points: 1, name: 'Harvest a field', emoji: '🌾' },
+  collect: { points: 1, name: 'Collect from a pen or a workplace', emoji: '🥚' },
+  fish: { points: 4, name: 'Catch a fish', emoji: '🐟' },
+  wish: { points: 8, name: 'Grant a wish', emoji: '😊' },
+  improve: { points: 8, name: 'Finish an improvement', emoji: '🔨' },
+  research: { points: 20, name: 'Learn a skill', emoji: '🏫' },
+};
+/** Points that fill the bar. */
+export const FESTIVAL_POINTS = 700;
+/**
+ * In each minute of play the first so many points count in full, and more only
+ * by this share: a quiet player gets to the festival too, and a busy one not at once.
+ */
+export const FESTIVAL_MINUTE_POINTS = 12;
+export const FESTIVAL_EXTRA_SHARE = 0.25;
+/** How long a festival lasts, and how much happier every home is meanwhile. */
+export const FESTIVAL_SECONDS = 4 * 60;
+export const FESTIVAL_HAPPINESS = 5;
+/** The villagers gather within this many tiles of the town hall. */
+export const FESTIVAL_SQUARE = 3;
+/** Once a season has given all of its three, its festival brings this share of what the store holds, of whatever there is least of. */
+export const FESTIVAL_BASKET = 0.15;
 
 /** Swimming off a jetty on a warm clear day (the day phase, clear sky) lifts homes nearby this many points. */
 export const SWIM_HAPPINESS = 3;
