@@ -21,7 +21,9 @@ const MOTIONS: Readonly<Record<string, Motion>> = {
   bell: m('sway', 1.8, 0.28), load: m('sway', 1.1, 0.09), hoist: m('sway', 0.9, 0.12), ladle: m('sway', 0.6, 0.16), crank: m('sway', 1.3, 0.3),
   hammer: m('slide', 2.2, 0.09), lift: m('slide', 0.7, 0.16), shuttle: m('slide', 1.6, 0.1), printer: m('slide', 0.8, 0.14),
   drone: m('hover', 1.1, 0.05),
-  kites: m('sway', 0.5, 0.3), stars: m('turn', 0.35), // the festivals (art/build_festivals.py)
+  // The festivals (art/build_festivals.py).
+  kites: m('sway', 0.5, 0.3), chimes: m('sway', 0.9, 0.1), blossoms: m('turn', 0.3), rays: m('turn', 0.25), fluke: m('sway', 0.7, 0.16), fireflies: m('turn', 0.35),
+  crown: m('turn', 0.25), gaze: m('sway', 0.35, 0.5), stars: m('turn', 0.35), lanterns: m('turn', 0.2), scarf: m('flap', 1, 0.2),
 };
 
 /** The motion of a part, or null for one that only moves when touched (a door). */
