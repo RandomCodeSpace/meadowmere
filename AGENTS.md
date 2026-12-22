@@ -228,7 +228,7 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   (`pack.ts`) and `models.ts` adds `LIT_MARK` to their red, which the shaders read and remove.
   Every building takes its own shade from where it stands (`markBuilding` in `models.ts`, read in `sky.ts`), homes most
   of all, and the seasons leave it alone (only the leaves in its garden turn, `LEAF_BLUE`; from `EVERGREEN_AGE` on nothing). Snow lies on it in
-  patches, by its colour (`SNOW_COLOR`): much on pale stone and calm roofs, little on the colour of a use, none on the hall's plum. `motion.ts` says how each moving part moves, by the name the art gives it.
+  patches, by its colour (`SNOW_COLOR`): much on homes, pale stone and calm roofs, little on the colour of a use, none on the hall's plum. `motion.ts` says how each moving part moves, by the name the art gives it.
   `view.ts` how far the camera may zoom out and pan in play: the middle of the screen anywhere on the map,
   so every tile, corners included, can be brought to the middle at any zoom (with a menu open
   along the bottom, half the menu further down, to the middle of what shows above it), and
@@ -272,7 +272,7 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   straight to the ground tile, which lies behind a roof; tools still work on the ground.
   `paths.ts` paints the paths in the ground's own shader, in one of the seven `PATH_STYLES` (`EraDef.path`): each
   path tile carries a code of its neighbours (`pathCode`), from which the shader draws kerbs, round corners, ruts,
-  rails and lines, over the grass. `lamplight.ts` is the light of the lamps, a colour for each age (`LAMP_COLORS`), and what they throw on the ground (a small texture, laid out
+  rails and lines, over the grass. `lamplight.ts` is the light of the lamps, a colour for each age (`LAMP_COLORS`), the fires at the doors of the first two ages (`HEARTHS`), and what they throw on the ground (a small texture, laid out
   with the glows of `GLOWS`, which are listed by model).
   `yards.ts` marks the ground between three buildings or more that stand close, from Steam Town on; the same shader paves it (`yardLook`).
   `traffic.ts` is what drives on the paths, only a picture: `Traffic` (no three.js) reads the path codes into networks

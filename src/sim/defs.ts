@@ -1692,7 +1692,7 @@ export const REGION_ERA = ((): Record<Exclude<Region, 'valley'>, number> => {
 
 /** Path colours (sRGB), a light and a dark that the surface plays between, for each path style. */
 export const PATH_COLORS: Record<PathStyle, readonly [number, number]> = {
-  earth: [0xe2cc97, 0xc9ad76],
+  earth: [0xcfb68a, 0xb29468],
   gravel: [0xd8d1c0, 0xbdb5a3],
   cobbles: [0xbfb8ad, 0x97928b],
   setts: [0xc48f78, 0xa06d5b],

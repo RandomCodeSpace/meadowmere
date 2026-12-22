@@ -26,6 +26,17 @@ export const LAMP_COLORS: readonly THREE.Color[] = ([
 /** The light of the lamps of an age (from 1). */
 export const lampColor = (age: number): THREE.Color => LAMP_COLORS[Math.min(LAMP_COLORS.length, Math.max(1, age)) - 1]!;
 
+/**
+ * The fire at the door of the homes and halls of the first two ages, which have no windows or small ones: by model, where
+ * it burns (x, height, z from the middle, before any turn) and the size of its glow.
+ */
+export const HEARTHS: Readonly<Record<string, readonly [x: number, high: number, z: number, size: number]>> = {
+  cottage_a1: [0.4, 0.3, 0.82, 1.5], cottage_a1_2: [0.74, 0.42, 0.12, 1.4], cottage_a1_3: [-0.12, 1, 0.6, 1.4], townhall_a1: [-0.95, 0.35, 0.95, 2.4],
+  cottage_a2: [-0.05, 0.62, 0.85, 1.1], cottage_a2_2: [0.86, 0.45, 0.15, 1.1], cottage_a2_3: [0.45, 0.62, 0.5, 1.1], townhall_a2: [0, 0.75, 1.3, 2.2],
+};
+/** What it throws on the ground (see `POOL`). */
+export const HEARTH_POOL: readonly [reach: number, strength: number] = [1.05, 0.5];
+
 /** Draws the light of every pool (x, z, reach and strength) into `data`, one byte a texel. */
 export function poolsInto(data: Uint8Array, spots: readonly number[]): void {
   data.fill(0);

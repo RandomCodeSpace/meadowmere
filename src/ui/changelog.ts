@@ -36,6 +36,7 @@ export const CHANGELOG: ChangeEntry[] = [
       'By night fish are calmer in colour, lamps are mirrored in the water only, and no tree stands with its foot in a pond.',
       'Snow lies on roofs in patches, and autumn leaves green roofs green: you can always tell the market from the school and the hall.',
       'Street lamps have a light of their own in every age, and from high up the town is a web of small lights.',
+      'By night a fire burns at every door of a Hamlet and a Village, and snow lies on the roofs of homes.',
       'Fog stays off the streets and doors when you look closely.',
       'A large town has more traffic, and Steam Town has trams, barrel carts and steam cars. Its works blow off thick white steam.',
       'From Steam Town on the ground between houses that stand close is paved: flagstones, slabs, gravel with green strips, pale stone.',

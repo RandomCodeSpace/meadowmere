@@ -22,7 +22,7 @@ import { motionOf } from './motion';
 import { WAGON_H, WAGON_W, caravanHere, cartSpot, merchantHere, onWagon } from '../sim/trade';
 import { Herd, type WalkerPose } from './animals';
 import { boundaryLook } from './boundaries';
-import { LAMP_LIGHT, LampPools, POOL, POOLS, lampColor } from './lamplight';
+import { HEARTHS, HEARTH_POOL, LAMP_LIGHT, LampPools, POOL, POOLS, lampColor } from './lamplight';
 import { PATH, PATH_LIGHT, PATH_PAINT_GLSL, YARD, pathAt, pathCode } from './paths';
 import { YARD_ERA, layYards, pavedAt } from './yards';
 import { Countryside } from './countryside';
@@ -4205,10 +4205,23 @@ export class GameRenderer {
         }
       }
     }
+    // Fires at the doors of the first two ages; kept apart from the lamps, which the water mirrors.
+    const fires: number[] = [];
+    for (const b of state.buildings) {
+      const drawn = this.drawn.get(b.id);
+      const fire = drawn && HEARTHS[drawn.key];
+      if (!fire) continue;
+      const def = BUILDINGS[b.kind], angle = drawn.turns * (Math.PI / 2), cos = Math.cos(angle), sin = Math.sin(angle);
+      const x = b.x + def.w / 2 + fire[0] * cos + fire[2] * sin, z = b.y + def.h / 2 - fire[0] * sin + fire[2] * cos;
+      pools.push(x, z, fire[3] * HEARTH_POOL[0], HEARTH_POOL[1]);
+      // Nearer to the viewer, which on the screen is the same place: no wall cuts the glow.
+      fires.push(x + 0.6, fire[1] + 0.6, z + 0.6, fire[3]);
+    }
     this.lampPools.set(pools);
     this.layoutWaterLife(state);
     // The light that falls out of the windows of every house that is lived or worked in.
     const lamps = spots.length;
+    spots.push(...fires);
     for (const b of state.buildings) {
       const def = BUILDINGS[b.kind];
       if ((def.housing || (def.jobs && !isKind(b.kind, 'field')) || isKind(b.kind, 'townhall')) && !onWildLand(state, b)) {

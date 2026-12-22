@@ -206,7 +206,7 @@ const glf = (v: number): string => v.toFixed(3);
  * The marks on a model's colours (see models.ts), taken off again here. `vLit.x`
  * is 1 on a window whose building has its lights on: each building switches on
  * at its own moment as the evening comes, and 2 on a light that keeps its own
- * colour. `vLit.y` is 1 on buildings, which the
+ * colour. `vLit.y` is 1 on buildings and 1.25 on homes, which the
  * seasons do not turn, and 2 on their sun panels, which no snow lies on. No two are quite alike: each takes its own shade, a home
  * its own tint too, from a hash of where it stands.
  */
@@ -229,7 +229,7 @@ const LIT_VERTEX = /* glsl */ `
       } else {
         float mark = floor(color.b * 0.5);
         vColor.b *= (color.b - 2.0 * mark) / color.b;
-        vLit.y = mark > 2.5 ? 2.0 : 1.0;
+        vLit.y = mark > 2.5 ? 2.0 : mark > 1.5 ? 1.25 : 1.0;
         float shade = fract(sin(dot(litAt, vec2(41.317, 27.163))) * 24634.6345);
         float hue = fract(sin(dot(litAt, vec2(17.071, 63.719))) * 35791.7123);
         if (mark < 1.5) vColor.rgb *= mix(${glf(BUILDING_SHADE.dim)}, ${glf(BUILDING_SHADE.bright)}, shade);
@@ -277,7 +277,7 @@ const SEASON_COLOR = /* glsl */ `
  * Trodden ground (the blue of the wild map, see wild.ts) shows through. A crop
  * standing in it (`uSnowHold` above 1) pales to straw, and holds snow on its ears.
  * A building stays what it is in deep snow, because its colour says what it is
- * for: pale stone, parapets and calm roofs hold patches of snow, a roof, an
+ * for: homes, pale stone, parapets and calm roofs hold patches of snow, a roof, an
  * awning or a sign in a strong colour only a few, and the plum of the hall none.
  */
 const SNOW_COLOR = /* glsl */ `
@@ -303,9 +303,12 @@ const SNOW_COLOR = /* glsl */ `
       float most = max(max(c.r, c.g), max(c.b, 0.001));
       float strong = smoothstep(0.22, 0.38, 1.0 - min(min(c.r, c.g), c.b) / most);
       strong *= 1.0 - step(c.g, c.r) * smoothstep(0.76, 0.81, c.g / max(c.r, 0.001)); // cream and sandstone are pale too
+      strong *= 1.0 - step(1.1, vLit.y); // a home has no colour of use to keep: snow lies on it as on pale stone
       float plum = step(c.g * 1.2, c.r) * step(c.g * 1.4, c.b);
       float high = smoothstep(0.1, 0.2, vAtmo.y); // the paving round a house lies under the snow of the street
       slope = max(slope, high);
+      // Patches smaller than a roof, or one house would be white and the next one bare.
+      fine = 0.4 * fine + 0.75 * high * (texture2D(uAtmoNoise, vAtmo.xz * 0.61 + vAtmo.y * 0.37).r - 0.5);
       worn2 += high * (0.08 + 0.26 * strong + 9.0 * plum);
     }
     float lie = smoothstep(0.0, mix(0.16, 0.07, slope), snowOn * mix(0.5, 0.3, slope) + fine * mix(0.63, 1.0, slope) + broad * mix(0.63, 0.25, slope) - slope * 0.21 - worn2 * 0.42);
