@@ -1,6 +1,6 @@
 // The merchant and the caravan on their way: the picture keeps to the rules' clock.
 import { describe, expect, it } from 'vitest';
-import { Trip, VISITOR_SPEED, Visit, planDrives, wayIn, type Berth } from '../src/render/visitors';
+import { Trip, VISITOR_SPEED, Visit, driveOver, planDrives, wayIn, type Berth } from '../src/render/visitors';
 import { allModelKeys } from '../src/render/pack';
 import { ERAS } from '../src/sim/defs';
 import { caravanModel } from '../src/sim/looks';
@@ -14,7 +14,7 @@ function land(road = 12): GameState {
   for (let x = 0; x < road; x++) insertBuilding(state, 'road', x, ROAD_Y);
   return state;
 }
-const berth: Berth = { x: 7, y: ROAD_Y + 2.5, tileX: 6, tileY: ROAD_Y + 2, long: 2 };
+const berth: Berth = { x: 7, y: ROAD_Y + 2.5, tileX: 6, tileY: ROAD_Y + 2, long: 2, aside: 0 };
 
 describe('a way to drive', () => {
   it('goes from corner to corner in even steps, with round corners and no jumps', () => {
@@ -48,6 +48,33 @@ describe('the visitors', () => {
     expect(p.x).toBeGreaterThan(berth.x);
     leave!.place(leave!.length, p);
     expect(p.x).toBeLessThan(-5);
+  });
+
+  it('keep to the middle of the road until the tile beside the stop, and only then turn in', () => {
+    const state = land();
+    // The stop itself stands between the road and its lane.
+    insertBuilding(state, 'caravan_stop', 6, ROAD_Y + 1);
+    const { arrive, leave } = planDrives(state, berth);
+    const p = { x: 0, y: 0, dx: 0, dy: 0 };
+    for (const [trip, turnsAt] of [[arrive!, 5.5], [leave!, 8.5]] as const) {
+      for (let d = 0; d < trip.length; d += 0.05) {
+        trip.place(d, p);
+        if (Math.abs(p.x - turnsAt) > 0.51 && (p.x < 5 || trip === leave) && p.y < ROAD_Y + 1.5) expect(p.y).toBeCloseTo(ROAD_Y + 0.5, 2);
+        // Off the road it is never further out than its lane, nor west of the place where it turns.
+        if (p.y > ROAD_Y + 1.01) expect(p.x).toBeGreaterThan(5.4);
+      }
+    }
+  });
+
+  it('cross open ground the shortest way where no path leads on, and go round what stands there', () => {
+    const state = land();
+    expect(driveOver(state, { x: 0, y: ROAD_Y }, { x: 11, y: ROAD_Y })).toHaveLength(12);
+    const way = wayIn(state, 30, ROAD_Y + 10)!.points;
+    // To the end of the road, then one straight line.
+    expect(way.filter((q) => q.y !== ROAD_Y + 0.5).length).toBeLessThanOrEqual(2);
+    for (let y = 0; y < 90; y++) insertBuilding(state, 'rock', 20, y);
+    const round = wayIn(state, 30, ROAD_Y + 10)!.points;
+    expect(Math.max(...round.map((q) => q.y))).toBeGreaterThan(90);
   });
 
   it('park at the very moment the rules have them arrive, and go when the rules have them gone', () => {

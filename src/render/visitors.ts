@@ -4,16 +4,18 @@
 // them arrive, and the drive out begins when the rules have them gone. Both are
 // worked out from the game's clock, so game speed and pauses need no care.
 //
-// They come over the old western road from past the map's edge and go on along
-// paths and open ground the way a villager would walk (`findPath`). Where there
-// is no way, the merchant comes from the far end of the village's own paths;
-// with none of those either he is simply there, as before.
+// They come over the old western road from past the map's edge and keep to paths
+// as far as those go (`driveOver`): the caravan in the middle of the road until
+// the tile beside its stop, where it turns in. Only where there is no path do
+// they cross open ground, the shortest way. Where there is no way at all, the
+// merchant comes from the far end of the village's own paths; with none of
+// those either he is simply there, as before.
 
 import * as THREE from 'three';
 import { MAP_H, MAP_W, TICK } from '../sim/defs';
-import { findPath, isRoad, isWalkable } from '../sim/path';
+import { isRoad, isWalkable } from '../sim/path';
 import { ROAD_Y, tileIndex, type GameState } from '../sim/state';
-import { KEEP_RIGHT, type Guest } from './traffic';
+import type { Guest } from './traffic';
 import type { ModelLibrary } from './models';
 
 /** Tiles a second of game time, and how far past the map's edge they come into sight. */
@@ -23,8 +25,8 @@ const LEAD_IN = 7;
 const REPLAN = 1.5;
 /** No visit is looked for further ahead than this (seconds of game time). */
 const HORIZON = 150;
-/** Tiles the route finder may look at: enough to cross the map. */
-const SEARCH = 7000;
+/** A tile of open ground counts as this many tiles of path: they leave the road only where they must. */
+const OFF_ROAD = 5;
 /** Tiles over which one comes into sight at the start of its way and goes out of it at the end. */
 const FADE = 1.5;
 
@@ -120,6 +122,76 @@ function farEnd(state: GameState, x: number, y: number): Point | null {
   return { x: end % MAP_W, y: (end / MAP_W) | 0 };
 }
 
+const N = MAP_W * MAP_H;
+const STEPS = [[0, -1], [1, 0], [0, 1], [-1, 0]] as const;
+
+/**
+ * The tiles of the best way from one tile to another, both included, or null.
+ * From tile to tile sideways or up and down only, so that a turn off the road
+ * is a real turn; every tile costs 1 on a path and `OFF_ROAD` off it.
+ */
+export function driveOver(state: GameState, from: Point, to: Point): number[] | null {
+  const start = tileIndex(from.x, from.y), goal = tileIndex(to.x, to.y);
+  const cost = new Int32Array(N).fill(-1);
+  const came = new Int32Array(N).fill(-1);
+  const done = new Uint8Array(N);
+  // Tiles waiting, in one list for each cost: costs are small whole numbers.
+  const waiting: number[][] = [[start]];
+  cost[start] = 0;
+  for (let c = 0; c < waiting.length; c++) {
+    const list = waiting[c];
+    if (!list) continue;
+    for (let i = 0; i < list.length; i++) {
+      const t = list[i]!;
+      if (done[t]) continue;
+      done[t] = 1;
+      if (t === goal) {
+        const way: number[] = [];
+        for (let k = goal; k !== -1; k = came[k]!) way.push(k);
+        return way.reverse();
+      }
+      const x = t % MAP_W, y = (t / MAP_W) | 0;
+      for (const [dx, dy] of STEPS) {
+        const nx = x + dx, ny = y + dy;
+        if (!isWalkable(state, nx, ny)) continue;
+        const n = tileIndex(nx, ny);
+        const total = c + (isRoad(state, nx, ny) ? 1 : OFF_ROAD);
+        if (done[n] || (cost[n]! >= 0 && cost[n]! <= total)) continue;
+        cost[n] = total;
+        came[n] = t;
+        (waiting[total] ??= []).push(n);
+      }
+    }
+  }
+  return null;
+}
+
+/** True when a vehicle can drive straight from the middle of one tile to that of another over open ground. */
+function clearLine(state: GameState, a: Point, b: Point): boolean {
+  const far = Math.hypot(b.x - a.x, b.y - a.y);
+  const sx = (-(b.y - a.y) / far) * 0.4, sy = ((b.x - a.x) / far) * 0.4;
+  for (let d = 0; d <= far; d += 0.25) {
+    const x = a.x + ((b.x - a.x) * d) / far, y = a.y + ((b.y - a.y) * d) / far;
+    for (const side of [-1, 0, 1]) if (!isWalkable(state, Math.floor(x + sx * side), Math.floor(y + sy * side))) return false;
+  }
+  return true;
+}
+
+/** Tile middles of a way, with straight lines across open ground in place of its corners there. */
+function shortened(state: GameState, tiles: readonly number[]): Point[] {
+  const at = (t: number): Point => ({ x: (t % MAP_W) + 0.5, y: ((t / MAP_W) | 0) + 0.5 });
+  const open = tiles.map((t) => !isRoad(state, t % MAP_W, (t / MAP_W) | 0));
+  const out = [at(tiles[0]!)];
+  for (let i = 0; i < tiles.length - 1;) {
+    let next = i + 1;
+    // From a tile of open ground on, as far as the ground stays open and the line is clear.
+    if (open[i]) for (let k = i + 2; k < tiles.length && open[k]; k++) if (clearLine(state, at(tiles[i]!), at(tiles[k]!))) next = k;
+    i = next;
+    out.push(at(tiles[i]!));
+  }
+  return out;
+}
+
 /**
  * The way between the world outside and the tile (x, y) beside a parking place,
  * from outside inwards, or null when there is none. `outside` is false when it
@@ -130,11 +202,9 @@ export function wayIn(state: GameState, x: number, y: number): { points: Point[]
   const gate = { x: 0, y: ROAD_Y };
   for (const start of [gate, farEnd(state, x, y)]) {
     if (!start || !isWalkable(state, start.x, start.y)) continue;
-    const tiles = start.x === x && start.y === y ? [] : findPath(state, start.x, start.y, { x, y, w: 1, h: 1 }, SEARCH);
+    const tiles = driveOver(state, start, { x, y });
     if (!tiles) continue;
-    const all = [tileIndex(start.x, start.y), ...tiles];
-    if (all[all.length - 1] !== tileIndex(x, y)) all.push(tileIndex(x, y));
-    const points = all.map((t) => ({ x: (t % MAP_W) + 0.5, y: ((t / MAP_W) | 0) + 0.5 }));
+    const points = shortened(state, tiles);
     const outside = start === gate;
     if (outside) points.unshift({ x: -LEAD_IN, y: ROAD_Y + 0.5 });
     return { points, outside };
@@ -142,23 +212,27 @@ export function wayIn(state: GameState, x: number, y: number): { points: Point[]
   return null;
 }
 
-/** Moves a way to its right-hand side, and leaves out corners that lie on a straight line. */
-function keepRight(points: readonly Point[]): Point[] {
+/** Moves a way `aside` tiles to its right, and leaves out corners that lie on a straight line. */
+function keepRight(points: readonly Point[], aside: number): Point[] {
   const out: Point[] = [];
   for (let i = 0; i < points.length; i++) {
     const p = points[i]!;
     const a = points[i - 1] ?? p, b = points[i + 1] ?? p;
     const ends = i === 0 || i === points.length - 1;
-    const ox = Math.sign(b.x - p.x), oy = Math.sign(b.y - p.y), ix = Math.sign(p.x - a.x), iy = Math.sign(p.y - a.y);
-    if (!ends && ix === ox && iy === oy) continue;
+    const inn = Math.hypot(p.x - a.x, p.y - a.y) || 1, off = Math.hypot(b.x - p.x, b.y - p.y) || 1;
+    const ox = (b.x - p.x) / off, oy = (b.y - p.y) / off, ix = (p.x - a.x) / inn, iy = (p.y - a.y) / inn;
+    if (!ends && Math.abs(ix * oy - iy * ox) < 1e-6 && ix * ox + iy * oy > 0) continue;
     // Right of the way in and of the way out (an end has only one); the two together lie inside or outside the corner.
-    out.push({ x: p.x - (iy + oy) * KEEP_RIGHT, y: p.y + (ix + ox) * KEEP_RIGHT });
+    out.push({ x: p.x - (iy + oy) * aside, y: p.y + (ix + ox) * aside });
   }
   return out;
 }
 
-/** A place to park: its middle, facing +x, the tiles it covers, and the tiles before and behind them. */
-export interface Berth { x: number; y: number; tileX: number; tileY: number; long: number }
+/**
+ * A place to park: its middle, facing +x, the first of the tiles it covers and
+ * how many; and how far right of the middle of the road its visitor drives.
+ */
+export interface Berth { x: number; y: number; tileX: number; tileY: number; long: number; aside: number }
 
 /** The drives to a berth and away from it; null where there is no way. */
 export function planDrives(state: GameState, berth: Berth): { arrive: Trip | null; leave: Trip | null } {
@@ -168,8 +242,8 @@ export function planDrives(state: GameState, berth: Berth): { arrive: Trip | nul
   // It parks from behind and drives on forwards; hemmed in on one side it uses the other for both.
   const inward = behind ?? before, outward = before ?? behind;
   return {
-    arrive: inward && new Trip([...keepRight(inward.points), parked]),
-    leave: outward && new Trip([parked, ...keepRight([...outward.points].reverse())]),
+    arrive: inward && new Trip([...keepRight(inward.points, berth.aside), parked]),
+    leave: outward && new Trip([parked, ...keepRight([...outward.points].reverse(), berth.aside)]),
   };
 }
 

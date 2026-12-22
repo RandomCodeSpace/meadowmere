@@ -199,7 +199,7 @@ def merchant(age, vehicle, size=1.32):
 
 
 # How high the lane of each caravan stop lies: the vehicle's wheels touch the ground at 0, the game lifts it when parked.
-LANES = {3: .06, 4: .14, 5: .09, 6: .06, 7: 0}
+LANES = {3: .06, 4: .08, 5: .075, 6: .06, 7: 0}
 
 
 def caravan(age):

@@ -35,7 +35,7 @@ import { isNight, emptySky, skyAt, type Sky } from '../sim/weather';
 import { automated } from '../sim/perks';
 import { missingNeed } from '../sim/places';
 import { sightHeight, tilesInSight } from './pick';
-import { Vehicles, type Traffic } from './traffic';
+import { KEEP_RIGHT, Vehicles, type Traffic } from './traffic';
 import { Visit, VisitorMesh, clockAt, type Berth } from './visitors';
 import { uploadFirst } from './upload';
 import { LIGHTENED, LIGHTENED_STAND_INS, NATURE, quarterTurnViews } from './visible';
@@ -113,7 +113,7 @@ const CRATES: readonly { good: GoodKind; model: string }[] = [
 ];
 /** The middle of the lane in front of a caravan stop, from the stop's own middle, and how high the lane lies by age (art/build_vehicles.py). */
 const CARAVAN_LANE = 0.48;
-const CARAVAN_LIFT: Readonly<Record<number, number>> = { 3: 0.07, 4: 0.146, 5: 0.098, 6: 0.07 };
+const CARAVAN_LIFT: Readonly<Record<number, number>> = { 3: 0.07, 4: 0.088, 5: 0.084, 6: 0.07 };
 /** How far into the tile row in front of a market or wagon the crates stand, from its edge. */
 const CRATE_DEPTH = 0.24;
 /** Every model on the ponds that only stands there. */
@@ -2253,13 +2253,13 @@ export class GameRenderer {
   /** Where the merchant's wagon parks, or null when there is no room by the hall. */
   private merchantBerth = (): Berth | null => {
     const at = this.lastState && cartSpot(this.lastState);
-    return at ? { x: at.x + WAGON_W / 2, y: at.y + WAGON_H / 2, tileX: at.x, tileY: at.y, long: WAGON_W } : null;
+    return at ? { x: at.x + WAGON_W / 2, y: at.y + WAGON_H / 2, tileX: at.x, tileY: at.y, long: WAGON_W, aside: KEEP_RIGHT } : null;
   };
 
   /** The lane in front of the caravan stop. */
   private caravanBerth = (): Berth | null => {
     const stop = this.stop;
-    return stop ? { x: stop.x + 1, y: stop.y + 1 + CARAVAN_LANE, tileX: stop.x, tileY: stop.y + 1, long: 2 } : null;
+    return stop ? { x: stop.x + 1, y: stop.y + 1 + CARAVAN_LANE, tileX: stop.x, tileY: stop.y + 1, long: 2, aside: 0 } : null;
   };
 
   /** Drives the merchant and the caravan in and out, and stands the caravan's vehicle at its stop while it is here. */
