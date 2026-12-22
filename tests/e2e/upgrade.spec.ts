@@ -38,7 +38,7 @@ test('select a cottage, upgrade it from its panel, and keep the bigger home afte
   await expect(panel.locator('button[disabled]', { hasText: String(BUILDINGS[to].level) })).toBeVisible();
 
   // ---- Reach the level, and have the price plus a little ----
-  await setState(page, { level: BUILDINGS[to].level, xp: xpForLevel(BUILDINGS[to].level), coins: price + 107 });
+  await setState(page, { level: BUILDINGS[to].level, xp: xpForLevel(BUILDINGS[to].level), coins: price + 107, wood: BUILDINGS[to].wood ?? 0 });
   const button = panel.locator('[data-act="upgrade"]');
   await expect(button).toBeEnabled();
   await expect(button).toContainText(BUILDINGS[to].name);
@@ -153,15 +153,14 @@ test('improve a chicken coop from its panel, which says what the hen house adds'
   await expect(panel.locator('button[disabled]', { hasText: `level ${BUILDINGS[to].level}` })).toBeVisible();
   // It says what the improvement brings: more hens and bigger batches.
   await expect(panel).toContainText(`${BUILDINGS[to].produce!.count} chickens`);
-  await expect(panel).toContainText(`+${BUILDINGS[to].produce!.goods} +${BUILDINGS[to].produce!.food} a batch`);
-  await expect(panel.locator('.art[aria-label="egg"]').first()).toBeVisible();
+  await expect(panel).toContainText(`+${BUILDINGS[to].produce!.amount} a batch`);
   await expect(panel.locator('.art[aria-label="food"]').first()).toBeVisible();
 
   // Once the eggs are ready, Collect comes first and the improvement after it.
   // Long enough at the slowest the hens ever lay (rain, winter: see src/sim/seasons.ts).
-  const batch = BUILDINGS[from].produce!.seconds / slowestProduceRate(BUILDINGS[from].produce!.good) + 1;
+  const batch = BUILDINGS[from].produce!.seconds / slowestProduceRate(BUILDINGS[from].produce!.boost) + 1;
   await page.evaluate((s) => (window as GameWindow).meadowmere!.advance(s), batch);
-  await setState(page, { level: BUILDINGS[to].level, xp: xpForLevel(BUILDINGS[to].level), coins: price + 107 });
+  await setState(page, { level: BUILDINGS[to].level, xp: xpForLevel(BUILDINGS[to].level), coins: price + 107, wood: BUILDINGS[to].wood ?? 0 });
   const acts = panel.locator('.actions button');
   await expect(acts.nth(0)).toHaveAttribute('data-act', 'collect');
   await expect(acts.nth(1)).toHaveAttribute('data-act', 'upgrade');

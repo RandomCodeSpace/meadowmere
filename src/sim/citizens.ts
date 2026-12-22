@@ -5,7 +5,7 @@
 import { BUILDINGS, CANAL_DIG_SECONDS, CANAL_MAX_WORKERS, MAP_H, MAP_W, NIGHT_OUTING_CHANCE, OUT_PER_HOME, TUNIC_COLORS, type BuildingKind } from './defs';
 import { findPath, isRoad, isWalkable, type Rect } from './path';
 import {
-  addXp, centreOf, floodCanals, hasAdjacentWater, inBounds, random, tileIndex,
+  centreOf, floodCanals, payRaised, hasAdjacentWater, inBounds, random, tileIndex,
   type Building, type Citizen, type GameState,
 } from './state';
 import { isChild } from './variants';
@@ -324,13 +324,15 @@ function digPriority(state: GameState, i: number): number {
 }
 
 /** Finishes digging a planned canal tile, awarding XP and flooding connected ditches. */
-function finishDig(state: GameState, i: number): void {
+export function finishDig(state: GameState, i: number): void {
   const canal = state.canals.get(i);
   if (!canal || canal.phase !== 'planned') return;
   canal.phase = 'dug';
   canal.progress = CANAL_DIG_SECONDS;
   canal.worker = 0;
-  addXp(state, BUILDINGS.canal.xp);
+  let dug = 0;
+  for (const c of state.canals.values()) if (c.phase !== 'planned') dug++;
+  payRaised(state, 'canal', dug);
   state.rev++;
   state.waterRev++;
   floodCanals(state);
@@ -405,43 +407,6 @@ function assignDiggers(state: GameState): void {
       faceTile(worker, tile);
     } else {
       setPath(worker, path, 'going');
-    }
-  }
-}
-
-/**
- * Offline catch-up for planned canals: fastForward does not step citizens, so
- * free adult villagers dig planned tiles (nearest to water first) and flood
- * connected ditches over time.
- */
-export function digCanalsOffline(state: GameState, dt: number): void {
-  if (state.canals.size === 0 || dt <= 0) return;
-  let workers = 0;
-  for (const c of state.citizens) {
-    if (c.home !== 0 && !isChild(c)) workers++;
-  }
-  workers = Math.min(workers, CANAL_MAX_WORKERS);
-  if (workers === 0) return;
-
-  const planned: number[] = [];
-  for (const [i, canal] of state.canals) {
-    if (canal.phase === 'planned') planned.push(i);
-  }
-  if (planned.length === 0) return;
-  planned.sort((a, b) => digPriority(state, a) - digPriority(state, b) || a - b);
-
-  let remaining = workers * dt;
-  for (const tile of planned) {
-    if (remaining <= 0) break;
-    const canal = state.canals.get(tile);
-    if (!canal || canal.phase !== 'planned') continue;
-    const need = CANAL_DIG_SECONDS - canal.progress;
-    if (remaining >= need) {
-      remaining -= need;
-      finishDig(state, tile);
-    } else {
-      canal.progress += remaining;
-      remaining = 0;
     }
   }
 }

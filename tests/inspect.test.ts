@@ -161,10 +161,10 @@ describe('inspect helpers', () => {
 
     const plantedInfo = natureInfo(state, plantedTree);
     expect(plantedInfo.wild).toBe(false);
-    expect(plantedInfo.refund).toBe(refundOf(state, plantedTree));
+    expect(plantedInfo.refund).toBe(refundOf(state, plantedTree).coins);
     expect(plantedInfo.refund).toBeGreaterThan(0);
 
-    expect(removeBuilding(state, wildTree.id)).toBe(0);
+    expect(removeBuilding(state, wildTree.id)!.coins).toBe(0);
     expect(state.byId.has(wildTree.id)).toBe(false);
   });
 

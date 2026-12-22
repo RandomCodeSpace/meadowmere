@@ -60,14 +60,14 @@ test('tap a fish shadow by the jetty to catch it; it goes into the fish book', a
   expect(fish, 'a fish within reach of the jetty').not.toBeNull();
   const at = await lookAt(page, fish!.x + 0.5, fish!.y + 0.5);
   await page.waitForTimeout(200);
-  const goodsBefore = await page.evaluate(() => (window as GameWindow).meadowmere!.state.goods.fish);
+  const foodBefore = await page.evaluate(() => (window as GameWindow).meadowmere!.state.food);
   await tapMap(page, at);
   await expect.poll(() => waterside$(page)).toEqual({ caught: 1, kinds: 1 });
   await expect(page.locator('#toasts')).toContainText(/fish book/i);
-  const goodsAfter = await page.evaluate(() => (window as GameWindow).meadowmere!.state.goods.fish);
-  expect(goodsAfter).toBeGreaterThanOrEqual(goodsBefore);
+  // It is food (the villagers eat a little meanwhile).
+  expect(await page.evaluate(() => (window as GameWindow).meadowmere!.state.food)).toBeGreaterThan(foodBefore);
 
-  // The fish book shows it, from the storehouse.
+  // The fish book shows it, from the store.
   await page.locator('#stat-goods').tap();
   await page.locator('[data-act="show-fishbook"]').tap();
   await expect(page.locator('#sheet-card h2')).toContainText('1/');
@@ -102,11 +102,11 @@ test('build a duck house on the bank from the Animals tab, and collect its eggs'
 
   // Eggs after a while; tap the house and collect them.
   const p = BUILDINGS.duck_house.produce!;
-  await page.evaluate((s) => (window as GameWindow).meadowmere!.advance(s), p.seconds / slowestProduceRate(p.good) + 1);
-  const eggs = await page.evaluate(() => (window as GameWindow).meadowmere!.state.goods.duck_eggs);
+  await page.evaluate((s) => (window as GameWindow).meadowmere!.advance(s), p.seconds / slowestProduceRate(p.boost) + 1);
+  const collected = await page.evaluate(() => (window as GameWindow).meadowmere!.state.stats.collected);
   // A tap on a house with eggs waiting gathers them (or opens it, with a Collect button).
   await tapMap(page, await lookAt(page, spot!.x + 0.5, spot!.y + 0.5));
   const collect = page.locator('#panel [data-act="collect"], #bubble [data-bubble="collect"]');
   if (await collect.first().isVisible().catch(() => false)) await collect.first().tap();
-  await expect.poll(() => page.evaluate(() => (window as GameWindow).meadowmere!.state.goods.duck_eggs)).toBe(eggs + p.goods);
+  await expect.poll(() => page.evaluate(() => (window as GameWindow).meadowmere!.state.stats.collected)).toBe(collected + 1);
 });

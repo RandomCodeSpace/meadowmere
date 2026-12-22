@@ -84,7 +84,7 @@ test('a coop is collected with a tap, three pens and a field with one sweep, and
   // Long enough for the crop and every pen.
   await advance(page, Math.max(
     CROPS[crop].growTime / slowestCropRate(crop),
-    ...PENS.map((k) => BUILDINGS[k].produce!.seconds / slowestProduceRate(BUILDINGS[k].produce!.good)),
+    ...PENS.map((k) => BUILDINGS[k].produce!.seconds / slowestProduceRate(BUILDINGS[k].produce!.boost)),
   ) + 1);
 
   // What the sweep should pay, in the order it crosses them.

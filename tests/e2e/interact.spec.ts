@@ -238,10 +238,10 @@ test('planting from the field opens the matching seed row in place of the panel'
   await tapMap(page, field.centres[0]!);
   await putToolAway(page);
   await tapMap(page, field.centres[0]!);
-  const seed = page.locator('#panel [data-act="plant"][data-crop="strawberry"]');
+  const seed = page.locator('#panel [data-act="plant"][data-crop="corn"]');
   await expect(seed.locator(':scope > .art')).toBeVisible();
   await seed.tap();
   await expect(page.locator('#panel')).toBeHidden();
-  await expect(page.locator('#cards .active[data-crop="strawberry"]')).toBeVisible();
-  expect(at(await snapshot(page), field.x, field.y)?.crop).toBe('strawberry');
+  await expect(page.locator('#cards .active[data-crop="corn"]')).toBeVisible();
+  expect(at(await snapshot(page), field.x, field.y)?.crop).toBe('corn');
 });

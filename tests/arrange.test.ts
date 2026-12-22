@@ -326,7 +326,7 @@ describe('no sequence of edits changes anything but places', () => {
     const start = places(s);
     markCanal(s, ...canalSpot(s));
     const before = besidesPlaces(s);
-    const totals = { population: s.population, rng: s.rng, next: s.nextId, coins: s.coins, storage: s.storage, goods: s.goodsCapacity };
+    const totals = { population: s.population, rng: s.rng, next: s.nextId, coins: s.coins, storage: s.storage, stored: [s.food, s.wood, s.stone] };
     let r = seed * 7919;
     const rand = (n: number): number => {
       r = (Math.imul(r, 1103515245) + 12345) & 0x7fffffff;
@@ -364,7 +364,7 @@ describe('no sequence of edits changes anything but places', () => {
     expectSound(s);
     expect(besidesPlaces(s)).toEqual(before);
     refreshCapacity(s);
-    expect({ population: s.population, rng: s.rng, next: s.nextId, coins: s.coins, storage: s.storage, goods: s.goodsCapacity }).toEqual(totals);
+    expect({ population: s.population, rng: s.rng, next: s.nextId, coins: s.coins, storage: s.storage, stored: [s.food, s.wood, s.stone] }).toEqual(totals);
     // Undone to the end, the draft is the village it began as.
     while (undo(e));
     expect(places(e.state)).toEqual(start);

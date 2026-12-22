@@ -4,14 +4,15 @@ import {
   WEATHER_SPELL_SECONDS, type WeatherKind,
 } from '../src/sim/defs';
 import { deserialize, serialize } from '../src/sim/save';
-import { fastForward, step, stepEconomy, weatherHappiness } from '../src/sim/sim';
+import { step, stepEconomy, weatherHappiness } from '../src/sim/sim';
 import {
   TOWNHALL_X, TOWNHALL_Y, cropProgress, insertBuilding, newGame, plantCrop, type GameState,
 } from '../src/sim/state';
 import {
-  dayCount, dayPhase, emptySky, fairMorningSeed, forecast, isNight, localDays, mistAt, seasonAt, skyAt, spellAt, spellWeather, spellWind,
+  dayCount, dayPhase, emptySky, fairMorningSeed, forecast, isNight, localDays, mistAt, seasonAt, skyAt, skyTime, spellAt, spellWeather, spellWind,
   sunUp, timeOfDay, weatherAt,
 } from '../src/sim/weather';
+import { timeAt } from './helpers';
 
 const SEED = 1234;
 
@@ -57,15 +58,20 @@ describe('the clock', () => {
     expect(isNight(0.5)).toBe(false);
   });
 
-  it('follows the phone clock while asked to, and never saves it', () => {
+  it('lets the light follow the phone, and nothing else: no rule changes with it, and it is never saved', () => {
     const state = newGame(SEED);
+    state.time = 5000;
+    const rules = (): unknown => [dayCount(state), timeOfDay(state), seasonAt(state), weatherAt(state), weatherHappiness(state), forecast(state, 3)];
+    const before = rules();
+    const sky = skyAt(state, emptySky());
     // 21:00 local time.
     state.localClock = localDays(new Date(2026, 11, 20, 21, 0, 0));
-    expect(timeOfDay(state)).toBeCloseTo(21 / 24, 4);
-    expect(dayPhase(timeOfDay(state))).toBe('night');
+    expect(rules()).toEqual(before);
+    expect(skyTime(state)).toBeCloseTo(21 / 24, 4);
+    expect(skyAt(state, emptySky())).toEqual({ ...sky, day: skyTime(state) });
     const loaded = deserialize(JSON.parse(JSON.stringify(serialize(state, Date.now())))) as GameState;
     expect(loaded.localClock).toBeNull();
-    expect(timeOfDay(loaded)).toBeCloseTo(DAY_START);
+    expect(skyTime(loaded)).toBe(timeOfDay(state));
   });
 });
 
@@ -73,7 +79,7 @@ describe('weather', () => {
   it('starts new valleys in clear weather without changing the weather of a saved seed', () => {
     for (const start of [0, 1, 101, 4321, 0x7fffffff]) {
       const seed = fairMorningSeed(start);
-      expect(weatherAt({ seed, time: 0, localClock: null })).toBe('clear');
+      expect(weatherAt({ seed, time: 0 })).toBe('clear');
       expect(spellWeather(seed, 1)).toBe('clear');
       expect(fairMorningSeed(seed)).toBe(seed);
     }
@@ -193,13 +199,13 @@ describe('weather and the rules', () => {
   it('rain waters the crops: they ripen sooner than in dry weather', () => {
     const wet = findSpell(SEED, 'rain', 3);
     const dry = findSpell(SEED, 'clear', 3);
-    // Cabbages, which grow at their usual pace in spring, when both spells fall.
-    const rainy = fieldAt(wet * WEATHER_SPELL_SECONDS + 1, 'cabbage');
-    const sunny = fieldAt(dry * WEATHER_SPELL_SECONDS + 1, 'cabbage');
+    // Corn, which grows at its usual pace in spring, when both spells fall.
+    const rainy = fieldAt(wet * WEATHER_SPELL_SECONDS + 1, 'corn');
+    const sunny = fieldAt(dry * WEATHER_SPELL_SECONDS + 1, 'corn');
     for (const v of [rainy, sunny]) expect(seasonAt(v.state)).toBe('spring');
     // Half a spell, all of it inside the one weather.
     for (const v of [rainy, sunny]) stepEconomy(v.state, 100);
-    const grow = CROPS.cabbage.growTime;
+    const grow = CROPS.corn.growTime;
     const sunnyProgress = cropProgress(sunny.state, sunny.state.byId.get(sunny.id)!);
     const rainyProgress = cropProgress(rainy.state, rainy.state.byId.get(rainy.id)!);
     expect(sunnyProgress).toBeCloseTo(100 / grow, 4);
@@ -222,20 +228,6 @@ describe('weather and the rules', () => {
     f.crop = { kind: 'pumpkin', plantedAt: 0.5 };
     stepEconomy(early, 5);
     expect(f.crop.plantedAt).toBe(0);
-  });
-
-  it('rain that falls while the game is closed waters the crops the same as live play', () => {
-    const wet = findSpell(SEED, 'rain', 3);
-    const away = fieldAt(wet * WEATHER_SPELL_SECONDS - 60, 'cabbage');
-    const live = fieldAt(wet * WEATHER_SPELL_SECONDS - 60, 'cabbage');
-    fastForward(away.state, 600);
-    for (let i = 0; i < 6000; i++) stepEconomy(live.state, TICK);
-    const a = away.state.byId.get(away.id)!.crop!.plantedAt;
-    const b = live.state.byId.get(live.id)!.crop!.plantedAt;
-    expect(a).toBeLessThan(wet * WEATHER_SPELL_SECONDS - 60);
-    // Catching up checks the weather every five seconds instead of every tenth: at each change of
-    // weather it may count up to five seconds at the new pace, so within a couple of seconds of growth.
-    expect(Math.abs(a - b)).toBeLessThan(2);
   });
 
   it('clear skies lift happiness while the sun is up, and only then', () => {
@@ -264,14 +256,16 @@ describe('weather and the rules', () => {
     const settle = (time: number): number => {
       const v = newGame(SEED);
       v.time = time;
-      v.localClock = DAY_START + 0.2; // midday, whatever the game time
       const home = insertBuilding(v, 'cottage', TOWNHALL_X + 5, TOWNHALL_Y + 5);
       v.food = 0;
       stepEconomy(v, 30);
       return home.happiness;
     };
-    const sunnyHome = settle(findSpell(SEED, 'clear', 3) * WEATHER_SPELL_SECONDS + 5);
-    const rainyHome = settle(findSpell(SEED, 'rain', 3) * WEATHER_SPELL_SECONDS + 5);
+    const noonWith = (kind: WeatherKind): number => {
+      for (let day = 1; ; day++) if (weatherAt({ seed: SEED, time: timeAt(day, 0.5) }) === kind) return timeAt(day, 0.5);
+    };
+    const sunnyHome = settle(noonWith('clear'));
+    const rainyHome = settle(noonWith('rain'));
     expect(sunnyHome - rainyHome).toBeCloseTo(SUNNY_HAPPINESS, 0);
   });
 
@@ -286,7 +280,7 @@ describe('weather and the rules', () => {
       insertBuilding(state, 'well', TOWNHALL_X + 5, TOWNHALL_Y - 3);
       for (let s = 0; s < 120 / TICK; s++) step(state, TICK);
       expect(state.population).toBeGreaterThan(6);
-      state.localClock = night ? 0.95 : 0.5;
+      state.time = timeAt(1, night ? 0.8 : 0.4);
       let seen = 0;
       let samples = 0;
       for (let s = 0; s < 240 / TICK; s++) {

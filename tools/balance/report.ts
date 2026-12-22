@@ -240,13 +240,6 @@ export function formatTextReport(
         pad(agg.stallSummary.medianStallCount, 6, true),
       ].join(' '),
     );
-    const r0 = agg.runs[0];
-    if (r0 && r0.awaySecondsRaw > r0.awaySecondsApplied) {
-      lines.push(
-        `   away capped ${fmtTime(r0.awaySecondsApplied)} / ${fmtTime(r0.awaySecondsRaw)} raw `
-        + `(${Math.round((r0.awaySecondsApplied / r0.awaySecondsRaw) * 100)}%), awayTax=${Math.round(median(agg.runs.map((r) => r.awayCoinsEarned)))}`,
-      );
-    }
   }
   lines.push('');
 

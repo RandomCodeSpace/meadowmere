@@ -7,7 +7,7 @@ import {
   removeBuilding, tileIndex, tileOwned, townHall,
   type Building, type GameState,
 } from '../../src/sim/state';
-import { hasGoodCosts } from './catalog';
+import { hasMaterials } from './catalog';
 
 interface BuildingIndex {
   rev: number;
@@ -545,7 +545,7 @@ export function tryBuild(
   const def = BUILDINGS[kind];
   if (state.level < def.level || state.era < (def.era ?? 0) || state.coins < def.cost) return null;
   if (atBuildLimit(state, kind)) return null;
-  if (!hasGoodCosts(state, def)) return null;
+  if (!hasMaterials(state, def)) return null;
   // Wait for the current project before deciding to order another of its kind.
   if (def.buildSeconds && state.sites.some(b => b.construction?.kind === kind)) return null;
   const cache = getCache(state);
@@ -715,7 +715,7 @@ export function clearOwnedWildNear(
   }
   if (!target) return null;
   wildIds.delete(target.id);
-  return removeBuilding(state, target.id);
+  return removeBuilding(state, target.id)?.coins ?? null;
 }
 
 /** Removes one wild removable building on owned land furthest from the town centre. */
@@ -737,7 +737,7 @@ export function removeWildBuilding(state: GameState, wildIds: Set<number>): numb
   }
   if (!target) return null;
   wildIds.delete(target.id);
-  return removeBuilding(state, target.id);
+  return removeBuilding(state, target.id)?.coins ?? null;
 }
 
 /** Total refund available from player-placed removable buildings vs initial wild buildings. */
@@ -752,7 +752,7 @@ export function removableRefunds(state: GameState, wildIds: Set<number>): {
   for (const b of state.buildings) {
     const def = BUILDINGS[b.kind];
     if (def.removable === false) continue;
-    const refund = refundOf(state, b);
+    const refund = refundOf(state, b).coins;
     if (wildIds.has(b.id)) {
       wildCount++;
       wildRefund += refund;

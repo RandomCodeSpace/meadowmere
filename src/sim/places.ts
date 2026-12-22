@@ -5,7 +5,7 @@
 import { BUILDINGS, MAP_H, MAP_W, NEED_ORDER, NEED_WEIGHTS, PLOT_COUNT, type BuildingKind, type NeedKind } from './defs';
 import { automated } from './perks';
 import {
-  centreOf, cropStage, landError, placementError, plotRect, produceReady, townHall, type Building, type GameState,
+  centreOf, cropStage, landError, placementError, plotRect, produceReady, townHall, waitsForRoom, type Building, type GameState,
 } from './state';
 import { caravanHere, caravanStop, cartSpot, merchantHere, WAGON_H, WAGON_W } from './trade';
 
@@ -68,7 +68,7 @@ export function places(state: GameState): Record<PlaceKind, Place[]> {
   const stuck: Building[] = [];
   const homes: { place: Place; happiness: number }[] = [];
   for (const b of state.buildings) {
-    if (b.stuck) stuck.push(b);
+    if (waitsForRoom(state, b)) stuck.push(b);
     // Buildings that look after themselves do not need the player.
     else if ((b.kind === 'field' ? cropStage(state, b) === 3 : produceReady(state, b)) && !automated(state, b)) ready.push(b);
     if (!BUILDINGS[b.kind].housing) continue;

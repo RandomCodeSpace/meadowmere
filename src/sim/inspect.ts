@@ -4,12 +4,12 @@
 
 import {
   BEAUTY_TARGET, BUILDINGS, CITIZEN_HEADS, CROPS, NEED_INFO, NEED_ORDER, NEED_WEIGHTS,
-  type AnimalKind, type BuildingKind, type CropKind, type NeedKind, type Trade,
+  type AnimalKind, type BuildingKind, type CropKind, type NeedKind, type Resource, type Trade,
 } from './defs';
 import { isDecoration } from './categories';
 import { cropGrowthRate, within } from './sim';
 import {
-  cropProgress, cropStage, hash2, isIrrigated, produceProgress, produceReady, refundOf, tileIndex,
+  amountOf, cropProgress, cropStage, hash2, isIrrigated, produceProgress, produceReady, refundOf, tileIndex,
   type Building, type Citizen, type GameState,
 } from './state';
 import { cropPaceNote, momentAt, producePaceNote, produceRate } from './seasons';
@@ -180,8 +180,8 @@ export interface AnimalInfo {
   emoji: string;
   produceName: string;
   produceEmoji: string;
-  goods: number;
-  food: number;
+  gives: Resource;
+  amount: number;
   ready: boolean;
   progress: number;
   /** Seconds until ready at the pace of this moment (see seasons.ts); Infinity while resting. */
@@ -205,12 +205,12 @@ export function animalInfo(state: GameState, pen: Building): AnimalInfo | null {
     emoji: meta.emoji,
     produceName: p.name,
     produceEmoji: p.emoji,
-    goods: p.goods,
-    food: p.food,
+    gives: p.gives,
+    amount: amountOf(pen),
     ready,
     progress,
-    timeLeft: ready ? 0 : atPace(p.seconds * (1 - progress), produceRate(p.good, moment)),
-    pace: ready ? '' : producePaceNote(p.good, moment),
+    timeLeft: ready ? 0 : atPace(p.seconds * (1 - progress), produceRate(p.boost, moment)),
+    pace: ready ? '' : producePaceNote(p.boost, moment),
   };
 }
 
@@ -240,7 +240,7 @@ export function natureInfo(state: GameState, b: Building): NatureInfo {
     emoji: def.emoji,
     wild: b.id < state.wildBelow,
     cost: 0,
-    refund: refundOf(state, b),
+    refund: refundOf(state, b).coins,
     beauty: def.beauty ?? 0,
     beautyRadius: def.beautyRadius ?? 0,
   };
@@ -299,7 +299,6 @@ export interface CropInfo {
   timeLeft: number;
   /** What the season and weather do to its pace now, e.g. "📈 +15% now · Spring", or ''. */
   pace: string;
-  goods: number;
   food: number;
   irrigated: boolean;
   growthRate: number;
@@ -325,8 +324,7 @@ export function cropInfo(state: GameState, b: Building): CropInfo | null {
     progress,
     timeLeft: ready ? 0 : Math.max(0, (def.growTime * (1 - progress)) / growthRate),
     pace: ready ? '' : cropPaceNote(def.kind, moment),
-    goods: def.goods,
-    food: Math.round(def.food * (1 + state.harvestBonus)),
+    food: amountOf(b),
     irrigated,
     growthRate,
   };

@@ -161,7 +161,7 @@ test('equal upgrades are one card with a count, and each tap shows another of th
   const ids: number[] = [];
   await openVillage(page, (s) => {
     s.coins = 50_000;
-    s.goods.wood = s.goods.stone = s.goods.planks = 50;
+    s.wood = s.stone = 50;
     ids.push(put(s, 'cottage', TOWNHALL_X - 8, TOWNHALL_Y).id, put(s, 'cottage', TOWNHALL_X + 8, TOWNHALL_Y + 3).id);
   });
   const list = page.locator('#btn-upgrades');
@@ -267,7 +267,7 @@ test('picking the quarry shows the hills it goes in, and what is built stays cle
     s.level = 10;
     s.xp = xpForLevel(10);
     s.coins = 1e6;
-    s.goods.wood = s.goods.stone = s.goods.planks = 60;
+    s.wood = s.stone = 200;
     s.buildings.find((b) => b.kind === 'townhall')!.kind = 'townhall_5';
     s.era = 4;
   });

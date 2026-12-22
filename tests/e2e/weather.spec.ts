@@ -34,7 +34,7 @@ test('time runs on to night and the weather changes, with nothing going wrong', 
   const toNight = ((0.9 - DAY_START + 1) % 1) * DAY_SECONDS;
   await runOn(page, toNight);
   const night = await snapshot(page);
-  expect(timeOfDay({ time: night.time, localClock: null })).toBeGreaterThan(0.85);
+  expect(timeOfDay({ time: night.time })).toBeGreaterThan(0.85);
   await expect(chip).toHaveClass(/night/);
   expect(await chip.locator('b').textContent()).not.toBe(morning);
 

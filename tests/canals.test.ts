@@ -6,7 +6,7 @@ import { spawnCitizen } from '../src/sim/citizens';
 import { findPath } from '../src/sim/path';
 import { QUESTS, checkQuests } from '../src/sim/quests';
 import { decodeBackup, deserialize, encodeBackup, serialize } from '../src/sim/save';
-import { cropGrowthRate, fastForward, step, weatherGrowthRate } from '../src/sim/sim';
+import { cropGrowthRate, step, weatherGrowthRate } from '../src/sim/sim';
 import {
   TOWNHALL_X, TOWNHALL_Y, cancelOrFillCanal, createWater, emptyState, filledCanalCount, floodCanals,
   insertBuilding, isIrrigated, markCanal, newGame, placeBuilding, placementError, plantCrop, refreshCapacity,
@@ -148,24 +148,6 @@ describe('canals: marking, villager digging, flooding, cancelling and filling', 
     // Dig the middle tile: flooding cascades to both.
     state.canals.get(tileIndex(53, 46))!.phase = 'dug';
     expect(floodCanals(state)).toBe(2);
-    expect(state.water[tileIndex(53, 46)]).toBe(1);
-    expect(state.water[tileIndex(54, 46)]).toBe(1);
-  });
-
-  it('digs planned canals during offline catch-up (fastForward)', () => {
-    const state = villageReady();
-    state.water.fill(0);
-    state.water[tileIndex(52, 46)] = 1;
-    const home = insertBuilding(state, 'cottage', 49, 46);
-    home.residents = 1;
-    const c = spawnCitizen(state, home);
-    c.id = 9001; // adult
-    state.population = 1;
-    expect(markCanal(state, 53, 46)).toBe(true);
-    expect(markCanal(state, 54, 46)).toBe(true);
-
-    fastForward(state, CANAL_DIG_SECONDS * 3);
-    expect(filledCanalCount(state)).toBe(2);
     expect(state.water[tileIndex(53, 46)]).toBe(1);
     expect(state.water[tileIndex(54, 46)]).toBe(1);
   });

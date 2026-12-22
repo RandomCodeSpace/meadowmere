@@ -7,7 +7,7 @@
 // the running game before each step (the situation, never the action).
 
 import { expect, type Page } from '@playwright/test';
-import { BUILDINGS, ERAS, ERA_LOOKS, MAX_LEVEL, type BuildingKind } from '../../src/sim/defs';
+import { BASE_STORAGE, BUILDINGS, ERAS, ERA_LOOKS, MAX_LEVEL, type BuildingKind } from '../../src/sim/defs';
 import { QUESTS } from '../../src/sim/quests';
 import { serialize } from '../../src/sim/save';
 import { recompute } from '../../src/sim/sim';
@@ -121,7 +121,7 @@ function hall(page: Page): Promise<{ id: number; kind: BuildingKind; x: number; 
 async function ready(page: Page, era: number): Promise<void> {
   const def = ERAS[era]!;
   const before = BUILDINGS[ERAS[era - 1]!.hall];
-  await page.evaluate(({ people, coins, stone }) => {
+  await page.evaluate(({ people, coins, wood, stone }) => {
     const w = window as GameWindow & { eraHold?: number };
     const s = w.meadowmere!.state;
     let left = people;
@@ -132,7 +132,8 @@ async function ready(page: Page, era: number): Promise<void> {
     }
     s.rev++;
     s.coins = coins;
-    s.goods.stone = stone;
+    s.wood = wood;
+    s.stone = stone;
     if (w.eraHold === undefined) {
       w.eraHold = window.setInterval(() => {
         const g = w.meadowmere!.state;
@@ -141,7 +142,7 @@ async function ready(page: Page, era: number): Promise<void> {
         g.happiness = 100;
       }, 50);
     }
-  }, { people: def.needs.population, coins: BUILDINGS[def.hall].cost - before.cost + 50, stone: BUILDINGS[def.hall].stone ?? 0 });
+  }, { people: def.needs.population, coins: BUILDINGS[def.hall].cost - before.cost + 50, wood: BUILDINGS[def.hall].wood ?? 0, stone: BUILDINGS[def.hall].stone ?? 0 });
   await expect.poll(() => page.evaluate(() => (window as GameWindow).meadowmere!.state.population)).toBeGreaterThanOrEqual(def.needs.population);
 }
 
@@ -151,8 +152,8 @@ test('one barn grows to the City Granary on the same plot and keeps its art and 
   s.level = MAX_LEVEL;
   s.xp = xpForLevel(MAX_LEVEL);
   s.coins = 10000;
-  s.goods.planks = 50;
-  s.goods.stone = 100;
+  s.wood = 2000;
+  s.stone = 2000;
   const id = put(s, 'barn', TOWNHALL_X + 4, TOWNHALL_Y);
   await page.addInitScript(({ key, save }) => {
     if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify(save));
@@ -170,11 +171,11 @@ test('one barn grows to the City Granary on the same plot and keeps its art and 
   await waitForGame(page);
   const restored = await page.evaluate(id => {
     const g = (window as GameWindow).meadowmere!;
-    return { kind: g.state.byId.get(id)?.kind, capacity: g.state.goodsCapacity,
+    return { kind: g.state.byId.get(id)?.kind, capacity: g.state.storage,
       model: (g.renderer as unknown as EraRenderer).buildingModel(id) };
   }, id);
   expect(restored.kind).toBe('barn_5');
-  expect(restored.capacity).toBe(940);
+  expect(restored.capacity).toBe(BASE_STORAGE + BUILDINGS.townhall_5.storage! + BUILDINGS.barn_5.storage!);
   expect(modelsFor('barn_2', 4)).toContain(restored.model);
 });
 
@@ -185,8 +186,8 @@ test('only affordable upgrades appear and unmet town hall requirements stay visi
   s.xp = xpForLevel(5);
   s.coins = upgradePrice('barn')!;
   put(s, 'barn', TOWNHALL_X - 3, TOWNHALL_Y);
-  const planks = BUILDINGS.barn_2.planks!;
-  s.goods.planks = planks - 1;
+  const wood = BUILDINGS.barn_2.wood!;
+  s.wood = wood - 1;
   await page.addInitScript(({ key, save }) => localStorage.setItem(key, JSON.stringify(save)),
     { key: SAVE_KEY, save: serialize(s, Date.now()) });
   await openGame(page);
@@ -198,7 +199,7 @@ test('only affordable upgrades appear and unmet town hall requirements stay visi
   await expect(sheet.locator('.era-needs')).toContainText('School');
   await expect(sheet.locator('.era-needs')).toContainText('0/55');
   await expect(sheet.locator('[data-act="view-upgrade"]')).toHaveCount(0);
-  await page.evaluate(n => { (window as GameWindow).meadowmere!.state.goods.planks = n; }, planks);
+  await page.evaluate(n => { (window as GameWindow).meadowmere!.state.wood = n; }, wood);
   await expect(button.locator('b')).toHaveText('1');
   await expect(sheet.getByRole('button', { name: /Barn → Big Barn/ })).toBeVisible();
   await page.evaluate(() => { (window as GameWindow).meadowmere!.state.coins--; });
@@ -217,7 +218,7 @@ test('only affordable upgrades appear and unmet town hall requirements stay visi
   });
   await page.mouse.up();
   await expect(page.locator('#panel [data-act="upgrade"]')).toBeEnabled();
-  expect(await page.evaluate(() => (window as GameWindow).meadowmere!.state.goods.planks)).toBe(planks);
+  expect(await page.evaluate(() => (window as GameWindow).meadowmere!.state.wood)).toBe(wood);
 });
 
 test('raise the town hall era by era, from the list of what each needs to a city, with a celebration each time', async ({ page }, info) => {

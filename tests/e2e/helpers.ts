@@ -105,7 +105,7 @@ export async function savedCopy(page: Page): Promise<GameState> {
 }
 
 /** Sets values on the running game's state (setting up a situation, never the action under test). */
-export async function setState(page: Page, values: Partial<Pick<GameState, 'coins' | 'level' | 'xp' | 'food'>>): Promise<void> {
+export async function setState(page: Page, values: Partial<Pick<GameState, 'coins' | 'level' | 'xp' | 'food' | 'wood' | 'stone'>>): Promise<void> {
   await page.evaluate((v) => Object.assign((window as GameWindow).meadowmere!.state, v), values);
 }
 

@@ -17,7 +17,7 @@ function timeOf(seed: number, season: Season, kind: WeatherKind, year = 1): numb
   const yearStart = year * 4 * SEASON_SECONDS - DAY_START * DAY_SECONDS;
   for (let k = spellAt(yearStart); k < spellAt(yearStart) + 400; k++) {
     const time = k * WEATHER_SPELL_SECONDS + 30;
-    if (seasonAt({ time, localClock: null }) !== season || spellWeather(seed, k) !== kind) continue;
+    if (seasonAt({ time }) !== season || spellWeather(seed, k) !== kind) continue;
     const day = (time / DAY_SECONDS + DAY_START) % 1;
     if (day > 0.36 && day < 0.62) return time;
   }
@@ -41,7 +41,7 @@ test('the chip shows the season, and a tap lists what the season and the weather
   const toasts = page.locator('#toasts');
   const panel = page.locator('#sheet-card');
   await expect(panel).toContainText('Spring, day 1 of 3');
-  await expect(panel.locator('.sky-crops')).toContainText(/Carrots.*Strawberries/);
+  await expect(panel.locator('.sky-crops')).toContainText(/Potato/);
   await panel.locator('.close').tap();
 
   // Rain in autumn: the new season is announced, and the chip's list says what the rain does.
@@ -65,11 +65,10 @@ test('the seed cards say which crops are in season and which grow slowly', async
   await tapTool(page, 'seed');
   await expect(page.locator('#palette .tool-note')).toContainText(/Autumn.*Grows faster.*Grows slower/);
   await expect(page.locator('.card[data-crop="pumpkin"] .tag')).toHaveAttribute('aria-label', 'In season');
-  await expect(page.locator('.card[data-crop="strawberry"] .tag')).toHaveAttribute('aria-label', 'Slow now');
-  await expect(page.locator('.card[data-crop="carrot"] .tag')).toHaveCount(0);
+  await expect(page.locator('.card[data-crop="corn"] .tag')).toHaveCount(0);
   // Spring the next year: the cards change with it.
   await jumpTo(page, timeOf(seed, 'spring', 'clear', 2));
-  await expect(page.locator('.card[data-crop="strawberry"] .tag')).toHaveAttribute('aria-label', 'In season');
+  await expect(page.locator('.card[data-crop="potato"] .tag')).toHaveAttribute('aria-label', 'In season');
   await expect(page.locator('.card[data-crop="pumpkin"] .tag')).toHaveAttribute('aria-label', 'Slow now');
 });
 

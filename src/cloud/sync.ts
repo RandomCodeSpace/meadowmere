@@ -105,7 +105,7 @@ export class Cloud {
     const session = this.session!;
     const head = await request<Head | { revision: 0; save?: undefined }>('/save', session.token);
     // A pagehide PUT may finish after the browser stops running JavaScript.
-    // The exact village on disk, before catch-up, proves we have that copy.
+    // The exact village on disk proves we have that copy.
     if (!compare && session.base !== null && this.startup && head.save && contents(this.startup) === contents(head.save)) {
       this.mark(head, head.save);
       this.startup = null;

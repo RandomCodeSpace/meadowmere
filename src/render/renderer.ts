@@ -8,10 +8,10 @@ import { ICONS_FILE, iconIndex } from '../icons';
 import {
   BUILDINGS, CANAL_DIG_SECONDS, CITIZEN_BODIES, CITIZEN_CHILD_BODY, CITIZEN_CHILD_HEAD, CITIZEN_HEADS, CITIZEN_JOB_HEADS, MAP_H, MAP_W,
   TREE_REGROW_SECONDS, NEED_ORDER, NEED_INFO, TUNIC_COLORS, CROPS, ERAS, ERA_LOOKS, PATH_COLORS,
-  isKind, type BuildingKind, type CropKind, type GoodKind, type Trade, PLOT_COUNT,
+  isKind, type BuildingKind, type CropKind, type Trade, PLOT_COUNT,
 } from '../sim/defs';
 import {
-  buildingAt, cropStage, hash2, inBounds, landError, landLevel, landPrice, onWildLand, plotRect, plotsBought, produceReady,
+  buildingAt, cropStage, hash2, inBounds, landError, landLevel, landPrice, onWildLand, plotRect, plotsBought, produceReady, waitsForRoom,
   regionAt, ringPlotsBought, ringPriceFor, riverPhase, riverTile, tileIndex,
   type Building, type CanalPhase, type Citizen, type GameState,
 } from '../sim/state';
@@ -97,16 +97,8 @@ const SIGN_SCALE = 1.5;
 const CART_ID = -1;
 /** The merchant's covered wagon, drawn by a pony facing +x. */
 const MERCHANT_WAGON = 'merchant_wagon';
-/**
- * Display crates for the goods that have one, in the order they stand in a
- * row: beside a market while the storehouse holds that good, and in front of
- * the merchant's wagon.
- */
-const CRATES: readonly { good: GoodKind; model: string }[] = [
-  { good: 'wheat', model: 'produce_crate_wheat' },
-  { good: 'eggs', model: 'produce_crate_eggs' },
-  { good: 'wool', model: 'produce_crate_wool' },
-];
+/** Display crates, in the order they stand in a row: beside a market while there is food in store, and in front of the merchant's wagon. */
+const CRATES: readonly string[] = ['produce_crate_wheat', 'produce_crate_eggs', 'produce_crate_wool'];
 /** How far into the tile row in front of a market or wagon the crates stand, from its edge. */
 const CRATE_DEPTH = 0.24;
 /** Every model on the ponds that only stands there. */
@@ -121,13 +113,9 @@ const CROP_POP_SECONDS = 0.3;
 /** Colours of the bits that fly off a harvested field (sRGB hex): the crop, then its leaves. */
 const CROP_COLORS: Record<CropKind, [number, number]> = {
   wheat: [0xe6c24a, 0xf4dc7c],
-  carrot: [0xf08a2e, 0x57a843],
   corn: [0xf2d13c, 0x6fae3e],
   pumpkin: [0xe9762b, 0x4f9440],
   potato: [0xc9a066, 0x5f9e3f],
-  strawberry: [0xe0384a, 0x5aa83f],
-  cabbage: [0x9fcf63, 0x6aa84a],
-  sunflower: [0xf5c518, 0x7a5230],
 };
 /** Model names for each crop: half grown, then ripe. */
 const CROP_MODELS = Object.fromEntries(
@@ -977,7 +965,7 @@ export class GameRenderer {
   private ordersIcon: IconLayer;
   private merchantIcon: IconLayer;
   private caravanIcon: IconLayer;
-  /** A small gear over a selected building the perks look after, and a crate over what waits for room in the storehouse. */
+  /** A small gear over a selected building the perks look after, and a crate over what waits for room in the store. */
   private autoIcon: IconLayer;
   private fullIcon: IconLayer;
   private hall: Building | null = null;
@@ -990,7 +978,7 @@ export class GameRenderer {
   private cartCrates = false;
   private cartRev = -2;
   private cartState: GameState | null = null;
-  /** What the crates beside the markets were last laid out for: the map, and which goods were in store. */
+  /** What the crates beside the markets were last laid out for: the map, and whether there was food in store. */
   private cratesRev = -1;
   private cratesHeld = -1;
   private cratesState: GameState | null = null;
@@ -1013,8 +1001,6 @@ export class GameRenderer {
   private pathEra = -1;
   /** Era currently shown by building models and paths. */
   private shownEra = -1;
-  /** While set, load/sync displays this era instead of `state.era` (offline catch-up before welcome-back closes). */
-  private heldEra: number | null = null;
   private pendingEraStart: { from: number; to: number } | null = null;
   private eraTransition: EraTransition | null = null;
   private eraItems: EraItem[] = [];
@@ -1640,7 +1626,7 @@ export class GameRenderer {
       this.waterLights.reset();
       this.lastState = state;
       this.lastRev = -1;
-      this.shownEra = this.heldEra ?? state.era;
+      this.shownEra = state.era;
     }
     if (state.rev === this.lastRev && !this.pendingEraStart) return;
     // Buildings that were already there when the village loaded just appear;
@@ -1649,11 +1635,9 @@ export class GameRenderer {
     const pending = !loading ? this.pendingEraStart : null;
     if (pending) {
       this.pendingEraStart = null;
-      this.heldEra = null;
       if (this.eraTransition) this.finishEraTransition(false);
     }
-    const holdEra = this.heldEra;
-    const displayEra = loading ? (holdEra ?? state.era) : pending ? pending.to : (holdEra ?? state.era);
+    const displayEra = pending ? pending.to : state.era;
     this.lastRev = state.rev;
     let waterChanged = loading;
     this.herdRev++;
@@ -1712,10 +1696,7 @@ export class GameRenderer {
       // look-alikes, chosen by their tile.
       const look = boundaryLook(state, b.kind, b.x, b.y);
       const frame = b.construction && state.time - b.construction.startedAt >= BUILDINGS[b.construction.kind].buildSeconds! / 2;
-      const modelKind = holdEra !== null && isKind(b.kind, 'townhall')
-        ? ERAS[Math.max(0, Math.min(holdEra, ERAS.length - 1))]!.hall
-        : b.kind;
-      const key = frame ? 'construction_frame' : look ? look.main.model : this.modelOf(modelKind, b.x, b.y, state.seed, displayEra);
+      const key = frame ? 'construction_frame' : look ? look.main.model : this.modelOf(b.kind, b.x, b.y, state.seed, displayEra);
       const turns = look ? look.main.turns : GameRenderer.waterTurns(state, b.kind, b.x, b.y);
       const extraKey = look?.extra?.model ?? null;
       const extraTurns = look?.extra?.turns ?? 0;
@@ -2162,10 +2143,10 @@ export class GameRenderer {
     return id === 0 || BUILDINGS[state.byId.get(id)?.kind ?? 'road'].flat === true;
   }
 
-  /** Puts a crate of each good whose bit is set in `held` in a row just in front of the tiles from (x, y) to (x + 1, y). */
+  /** Puts each crate whose bit is set in `held` in a row just in front of the tiles from (x, y) to (x + 1, y). */
   private placeCrates(id: number, x: number, y: number, held: number): void {
     for (let k = 0; k < CRATES.length; k++) {
-      const pool = this.pool(CRATES[k]!.model);
+      const pool = this.pool(CRATES[k]!);
       if (!(held & (1 << k))) {
         pool.remove(id);
         continue;
@@ -2205,18 +2186,16 @@ export class GameRenderer {
   }
 
   /**
-   * Crates of wheat, eggs and wool in front of every market while the
-   * storehouse holds some of that good. Laid out again only when the map or
-   * which goods are in store changes.
+   * Crates of wheat, eggs and wool in front of every market while there is food
+   * in store. Laid out again only when the map or that changes.
    */
   private syncMarketCrates(state: GameState): void {
-    let held = 0;
-    for (let k = 0; k < CRATES.length; k++) if (state.goods[CRATES[k]!.good] > 0) held |= 1 << k;
+    const held = state.food > 0 ? (1 << CRATES.length) - 1 : 0;
     if (held === this.cratesHeld && state.rev === this.cratesRev && state === this.cratesState) return;
     this.cratesState = state;
     this.cratesHeld = held;
     this.cratesRev = state.rev;
-    for (const id of this.crateIds) for (const crate of CRATES) this.pool(crate.model).remove(id);
+    for (const id of this.crateIds) for (const crate of CRATES) this.pool(crate).remove(id);
     this.crateIds.length = 0;
     for (const market of this.markets) {
       const def = BUILDINGS[market.kind];
@@ -2279,12 +2258,12 @@ export class GameRenderer {
     }
     const size = this.markerSize();
 
-    // Waiting for room in the storehouse: a crate, clearly. Looked after by the perks: a small
+    // Waiting for room in the store: a crate, clearly. Looked after by the perks: a small
     // gear low over the corner, only over the building that is selected. It needs nothing from
     // the player, so the village at rest does not show it.
     const small = size * 0.5;
     for (const field of this.fields) {
-      if (field.stuck) {
+      if (waitsForRoom(state, field)) {
         this.fullIcon.push(field.x + 1, 1.25, field.y + 1, size, this.iconFacing);
         this.mark(field.id, field.x + 1, 1.25, field.y + 1);
         continue;
@@ -2300,7 +2279,7 @@ export class GameRenderer {
 
     for (const pen of this.pens) {
       const def = BUILDINGS[pen.kind];
-      if (pen.stuck) {
+      if (waitsForRoom(state, pen)) {
         this.fullIcon.push(pen.x + def.w / 2, 1.35, pen.y + def.h / 2, size, this.iconFacing);
         this.mark(pen.id, pen.x + def.w / 2, 1.35, pen.y + def.h / 2);
         continue;
@@ -2655,11 +2634,6 @@ export class GameRenderer {
     return this.drawn.get(id)?.key;
   }
 
-  /** Holds the displayed village at `era` until `startEraTransition` releases it (offline catch-up). */
-  holdEra(era: number): void {
-    this.heldEra = Math.max(0, Math.min(ERAS.length - 1, era));
-  }
-
   /** Queues an era transformation wave from `fromEra` to `toEra`, starting on the next render frame. */
   startEraTransition(fromEra: number, toEra: number): void {
     const from = Math.max(0, Math.min(ERAS.length - 1, fromEra));
@@ -2679,7 +2653,6 @@ export class GameRenderer {
   /** Jumps an active or queued era transition straight to its final state. Returns true if one was active. */
   skipEraTransition(): boolean {
     if (!this.eraTransition && !this.pendingEraStart) return false;
-    this.heldEra = null;
     if (this.pendingEraStart) {
       const to = this.pendingEraStart.to;
       this.pendingEraStart = null;

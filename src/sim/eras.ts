@@ -2,7 +2,10 @@
 // next, and what a saved village from before eras is placed in.
 // Pure rules over the data in defs.ts (ERAS); nothing here changes the state.
 
-import { BUILDINGS, ERAS, LEGACY_MARKET_TOWN_CAP, REGION_ERA, isKind, type BuildingKind, type Region } from './defs';
+import {
+  BUILDINGS, ERAS, LEGACY_MARKET_TOWN_CAP, MATERIALS, REGION_ERA, RESOURCE_INFO, isKind,
+  type BuildingKind, type Material, type Region, type Resource, type ResourceDef,
+} from './defs';
 import type { GameState } from './state';
 
 /** The era each town hall tier belongs to, by kind. */
@@ -30,6 +33,11 @@ export function eraForPopulation(population: number): number {
   return LAST_ERA;
 }
 
+/** A resource as a village in `era` knows it: its name, its picture, and in words where it comes from and what it is for. */
+export function resourceInfo(what: Resource, era: number): ResourceDef {
+  return ERAS[era]?.materials?.[what as Material] ?? RESOURCE_INFO[what];
+}
+
 /** The era from which land in this region can be bought (0 for the valley). */
 export function regionEra(region: Region): number {
   return region === 'valley' ? 0 : REGION_ERA[region] ?? 0;
@@ -51,7 +59,7 @@ export function hasAtLeast(state: GameState, need: BuildingKind): boolean {
 
 /** One thing an era needs, for the town hall's list: where the village is, and where it must get to. */
 export interface EraNeed {
-  kind: 'population' | 'happiness' | 'building' | 'level' | 'coins' | 'stone';
+  kind: 'population' | 'happiness' | 'building' | 'level' | 'coins' | 'wood' | 'stone';
   emoji: string;
   text: string;
   have: number;
@@ -63,8 +71,8 @@ export interface EraNeed {
 
 /**
  * Everything raising the hall to `era` asks for, in the order the hall lists
- * them: villagers, happiness, the buildings, then the hall's own level, coins
- * and stone. An era already reached, or one past the next, still lists its
+ * them: villagers, happiness, the buildings, then the hall's own level, wood
+ * or stone, and coins. An era already reached, or one past the next, still lists its
  * needs (the next is the one that matters).
  */
 export function eraNeeds(state: GameState, era: number): EraNeed[] {
@@ -81,8 +89,11 @@ export function eraNeeds(state: GameState, era: number): EraNeed[] {
     out.push({ kind: 'building', emoji: BUILDINGS[need].emoji, text: BUILDINGS[need].name, have: has ? 1 : 0, need: 1, met: has, building: need });
   }
   out.push({ kind: 'level', emoji: '⭐', text: `Level ${hall.level}`, have: state.level, need: hall.level, met: state.level >= hall.level });
-  if (hall.stone) {
-    out.push({ kind: 'stone', emoji: '🪨', text: `${hall.stone} stone`, have: state.goods.stone, need: hall.stone, met: state.goods.stone >= hall.stone });
+  for (const m of MATERIALS) {
+    const need = hall[m];
+    if (!need) continue;
+    const info = resourceInfo(m, state.era);
+    out.push({ kind: m, emoji: info.emoji, text: `${need} ${info.name.toLowerCase()}`, have: state[m], need, met: state[m] >= need });
   }
   const before = ERAS[era - 1];
   const price = before ? hall.cost - BUILDINGS[before.hall].cost : hall.cost;
@@ -92,7 +103,7 @@ export function eraNeeds(state: GameState, era: number): EraNeed[] {
 
 /**
  * True when the village has the villagers, happiness and buildings raising its
- * hall to `era` asks for. The hall's level, coins and stone are checked like
+ * hall to `era` asks for. The hall's level, coins and materials are checked like
  * any improvement's (see `upgradeError`).
  */
 export function eraNeedsMet(state: GameState, era: number): boolean {

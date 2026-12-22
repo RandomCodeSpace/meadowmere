@@ -2,7 +2,7 @@
 // Pure rules over the game state; what it looks like is checked in tests/e2e.
 
 import { describe, expect, it } from 'vitest';
-import { BUILDINGS, CROPS, ERAS, type GoodKind } from '../src/sim/defs';
+import { BUILDINGS, CROPS, CROP_ORDER, ERAS, RESOURCE_INFO, type Stored } from '../src/sim/defs';
 import { QUESTS, checkQuests } from '../src/sim/quests';
 import {
   TOWNHALL_X, TOWNHALL_Y, landError, landPrice, markCanal, newGame, placeBuilding, plotIndex, plantCrop, townHall,
@@ -10,7 +10,7 @@ import {
 } from '../src/sim/state';
 import { orderSource } from '../src/ui/play';
 import { cartSpot } from '../src/sim/trade';
-import { buyablePlots, goalBlocker, goalSite, goalTool, goalWaiting, guideStep, neededGood, type GuideContext } from '../src/ui/guide';
+import { buyablePlots, goalBlocker, goalSite, goalTool, goalWaiting, guideStep, neededResource, type GuideContext } from '../src/ui/guide';
 
 const none: GuideContext = { tool: { type: 'none' }, selected: null };
 const building = (kind: Parameters<typeof placeBuilding>[1]): GuideContext => ({ tool: { type: 'build', kind }, selected: null });
@@ -23,16 +23,16 @@ function place(state: GameState, kind: Parameters<typeof placeBuilding>[1], dx: 
   return b!;
 }
 
-describe('missing goods', () => {
-  it('finds a recipe that uses an ingredient and follows a crop from seed to field', () => {
+describe('what an order lacks', () => {
+  it('leads to a ready building, then to one that makes it, then to what to sow or build', () => {
     const state = newGame(101);
-    const recipe = Object.values(BUILDINGS).find(d => d.produce?.input)!.produce!;
-    expect(orderSource(state, recipe.input!.good).hint).toContain(recipe.name.toLowerCase());
+    expect(orderSource(state, 'food').tool).toEqual({ type: 'build', kind: 'field' });
     const field = place(state, 'field', 5, 0);
-    const crop = Object.values(CROPS).find(c => c.level <= state.level)!.kind;
-    expect(orderSource(state, crop).tool).toEqual({ type: 'seed', crop });
-    plantCrop(state, field.id, crop);
-    expect(orderSource(state, crop).building).toBe(field);
+    expect(orderSource(state, 'food')).toMatchObject({ building: undefined, tool: { type: 'seed', crop: 'wheat' } });
+    plantCrop(state, field.id, 'wheat');
+    expect(orderSource(state, 'food').building).toBe(field);
+    expect(orderSource(state, 'wood')).toMatchObject({ building: undefined, tool: { type: 'build', kind: 'woodcutter_lodge' } });
+    expect(orderSource(state, 'wood').hint).toContain(RESOURCE_INFO.wood.from);
   });
 });
 
@@ -103,10 +103,9 @@ describe('first-time guide', () => {
     const state = newGame(7);
     state.level = 10;
     state.coins = 100_000;
-    state.goods.stone = 100;
     state.quest = QUESTS.findIndex((q) => q.id === 'order1');
-    state.orders[0] = { order: { id: 1, items: [{ good: 'wheat', count: 2 }], coins: 20, xp: 2 }, readyAt: 0 };
-    state.goods.wheat = 5;
+    state.orders[0] = { order: { id: 1, want: 'wood', count: 2, coins: 20, xp: 2 }, readyAt: 0 };
+    state.wood = 5;
     const hall = townHall(state)!;
     for (const era of ERAS) {
       hall.kind = era.hall;
@@ -143,42 +142,35 @@ describe('the guide for trading, land and the merchant', () => {
     expect(goalWaiting(state)).toMatch(/Villagers will dig/);
   });
 
-  const order = (state: GameState, items: { good: GoodKind; count: number }[]): void => {
-    state.orders[0] = { order: { id: state.nextOrderId++, items, coins: 100, xp: 5 }, readyAt: 0 };
+  const order = (state: GameState, want: Stored, count: number): void => {
+    state.orders[0] = { order: { id: state.nextOrderId++, want, count, coins: 100, xp: 5 }, readyAt: 0 };
   };
 
-  it('leads from an order to sowing, harvesting and filling it', () => {
+  it('leads from an order for food to sowing, harvesting and filling it', () => {
     const state = at('orders10');
-    order(state, [{ good: 'carrot', count: 3 }]);
+    state.food = 0;
+    order(state, 'food', 30);
     const field = place(state, 'field', -4, 4);
-    expect(neededGood(state)).toBe('carrot');
-    // Seeds open on the crop the order asks for.
-    expect(guideStep(state, none)).toEqual({ kind: 'tool', tool: 'seed', crop: 'carrot', text: 'Tap Plant' });
-    expect(goalTool(state)).toEqual({ type: 'seed', crop: 'carrot' });
-    expect(guideStep(state, { tool: { type: 'seed', crop: 'wheat' }, selected: null })).toEqual({ kind: 'seed', crop: 'carrot', text: 'Pick Carrots' });
-    expect(guideStep(state, { tool: { type: 'seed', crop: 'carrot' }, selected: null })).toMatchObject({ kind: 'tile', id: field.id });
-    expect(guideStep(state, { tool: { type: 'none' }, selected: field })).toMatchObject({ kind: 'panel', act: 'plant', crop: 'carrot' });
-    plantCrop(state, field.id, 'carrot');
+    expect(neededResource(state)).toBe('food');
+    const step = guideStep(state, none);
+    expect(step).toMatchObject({ kind: 'tool', tool: 'seed', text: 'Tap Plant' });
+    // Any crop will do: they all give food.
+    for (const crop of CROP_ORDER) {
+      expect(guideStep(state, { tool: { type: 'seed', crop }, selected: null })).toMatchObject({ kind: 'tile', id: field.id });
+    }
+    expect(guideStep(state, { tool: { type: 'none' }, selected: field })).toMatchObject({ kind: 'panel', act: 'plant' });
+    plantCrop(state, field.id, 'wheat');
     // Growing: wait.
     expect(guideStep(state, none)).toBeNull();
-    state.time += CROPS.carrot.growTime;
+    state.time += CROPS.wheat.growTime;
     expect(guideStep(state, none)).toMatchObject({ kind: 'tile', id: field.id, text: 'Harvest for an order' });
-    state.goods.carrot = 3;
+    state.food = 30;
     // Now it can be filled: the town hall, then Fill on the board.
     const hall = townHall(state)!;
     expect(guideStep(state, none)).toEqual({ kind: 'tile', id: hall.id, text: 'Tap for orders' });
     expect(guideStep(state, { ...none, sheet: 'orders' })).toEqual({ kind: 'sheet', act: 'fill', text: 'Fill this order' });
     // Any other sheet: nothing to point at in it.
     expect(guideStep(state, { ...none, sheet: 'settings' })).toBeNull();
-  });
-
-  it('keeps guiding the player to corn even with a full wheat store', () => {
-    const state = at('order1');
-    order(state, [{ good: 'corn', count: 5 }]);
-    place(state, 'field', -4, 4);
-    state.goods.wheat = state.goodsCapacity;
-    expect(guideStep(state, none)).toMatchObject({ kind: 'tool', tool: 'seed', crop: 'corn' });
-    expect(guideStep(state, { ...none, sheet: 'storehouse' })).toBeNull();
   });
 
   it('leads to wild land for sale nearest the town hall, then to Buy', () => {
@@ -216,22 +208,23 @@ describe('the guide for trading, land and the merchant', () => {
 
   it('builds a field for an order when the village has none', () => {
     const state = at('orders10');
-    order(state, [{ good: 'carrot', count: 3 }]);
+    state.food = 0;
+    order(state, 'food', 30);
     expect(state.buildings.some((b) => b.kind === 'field')).toBe(false);
     expect(guideStep(state, none)).toMatchObject({ kind: 'tool', tool: 'build' });
     expect(guideStep(state, building('field'))).toMatchObject({ kind: 'place', building: 'field' });
   });
 
-  it('points at the merchant\'s wagon while he is here, then at what he will buy', () => {
+  it('points at the merchant\'s wagon while he is here, then at his swap', () => {
     const state = at('merchant');
     expect(guideStep(state, none)).toBeNull();
-    state.merchant = { nextAt: state.time + 9999, leavesAt: state.time + 600, want: 'wheat', wantLeft: 10, wantPrice: 5, sold: false };
+    state.merchant = { nextAt: state.time + 9999, leavesAt: state.time + 600, deal: { take: 'wood', takes: 10, give: 'food', gives: 48 }, dealsLeft: 3 };
     const spot = cartSpot(state)!;
     expect(guideStep(state, none)).toEqual({ kind: 'wagon', x: spot.x + 1, y: spot.y + 0.5, text: 'Tap the wagon' });
-    // Nothing he wants in the storehouse, and no order he can complete: nothing to tap in his sheet.
+    // Too little of what he takes: nothing to tap in his sheet.
     expect(guideStep(state, { ...none, sheet: 'merchant' })).toBeNull();
-    state.goods.wheat = 4;
-    expect(guideStep(state, { ...none, sheet: 'merchant' })).toEqual({ kind: 'sheet', act: 'merchant-sell', text: 'Sell to him' });
+    state.wood = 10;
+    expect(guideStep(state, { ...none, sheet: 'merchant' })).toMatchObject({ kind: 'sheet', act: 'merchant-swap' });
   });
 
   it('shows nothing for map goals while a sheet covers the map', () => {

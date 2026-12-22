@@ -3,7 +3,7 @@ import type { BuildingKind, CropKind, PerkKind } from '../../src/sim/defs';
 export interface SessionConfig {
   /** Length of each active play window in seconds. */
   activeSeconds: number;
-  /** Away durations (seconds) cycled between active windows via fastForward. Empty = continuous active play. */
+  /** Away durations (seconds) the game is closed between active windows. Empty = continuous active play. */
   awaySchedule: number[];
   /** Total simulated wall-clock horizon in seconds. */
   horizonSeconds: number;
@@ -145,11 +145,8 @@ export interface RunSummary {
   wildCleared: number;
   sessions: number;
   totalActions: number;
-  awaySecondsRaw: number;
-  awaySecondsApplied: number;
-  awayCoinsEarned: number;
-  awayGoalCoinsEarned: number;
-  awayGoalsCompleted: number;
+  /** Time the game was closed. The village stood still. */
+  awaySeconds: number;
   totalCollected: number;
   /** Home upgrades (matches state.stats.upgraded). */
   totalUpgraded: number;

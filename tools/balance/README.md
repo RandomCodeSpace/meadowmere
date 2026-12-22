@@ -1,6 +1,6 @@
 # Balance bot
 
-The balance bot runs scripted human players against the real simulation in `src/sim/` (`stepEconomy`, `fastForward`, `placeBuilding`, `upgradeBuilding`, `buyPlot`, `fillOrder`, `sellToMerchant`, `buyFromMerchant`). It reports pacing, resource curves, upgrade tier timing, goal stalls, and building value in both terminal text and JSON.
+The balance bot runs scripted human players against the real simulation in `src/sim/` (`stepEconomy`, `placeBuilding`, `upgradeBuilding`, `buyPlot`, `fillOrder`, `swapWithMerchant`). It reports pacing, resource curves, upgrade tier timing, goal stalls, and building value in both terminal text and JSON.
 
 ## Usage
 
@@ -12,7 +12,7 @@ pnpm balance -- --hours 4 --seeds 101,202,303 --out /tmp/balance.json
 Flags:
 
 - `--hours <n>`: simulated horizon in hours for active styles (default `2`).
-- `--away-hours <n>`: simulated wall-clock horizon in hours for casual styles with offline catch-up (default `72`).
+- `--away-hours <n>`: simulated wall-clock horizon in hours for casual styles, which close the game between visits; the village stands still meanwhile (default `72`).
 - `--seeds <a,b,c>`: comma-separated world seeds (default `101,202,303`).
 - `--apm <n>`: maximum actions per active minute for active styles; casual styles act at half this rate (default `24`).
 - `--stall-minutes <n>`: active minutes without goal progress before recording a stall (default `10`).
@@ -36,8 +36,8 @@ Flags:
 
 1. Add a new `StrategySpec` entry to `defaultStrategies()` in `tools/balance/strategies.ts`:
    - Set `id`, `description`, `sensible` (`true` for human styles included in building verdicts, `false` for diagnostic baselines), and `kind` (`'attentive' | 'farmer' | 'builder' | 'trader' | 'greedy' | 'careless'`).
-   - Configure `session` (`activeSeconds`, `awaySchedule` for `fastForward` offline gaps, `horizonSeconds`, `actionsPerMinute`, `lookIntervalSeconds`).
-   - Tune behavior with `maxHomes`, `targetFieldsMin`, `targetFieldsMax`, `preferWorkplaces`, `decorVariety`, `proactiveDecor`, `landTightShare`, `landSpareMultiple`, `orderPatienceSeconds`, `sellWhenFull`, `wantGoodsCapacity`, `cropMode`, `offlineCropMode`, and `upgradeWeights`.
+   - Configure `session` (`activeSeconds`, `awaySchedule` for the time the game is closed in between, `horizonSeconds`, `actionsPerMinute`, `lookIntervalSeconds`).
+   - Tune behavior with `maxHomes`, `targetFieldsMin`, `targetFieldsMax`, `preferWorkplaces`, `decorVariety`, `proactiveDecor`, `landTightShare`, `landSpareMultiple`, `orderPatienceSeconds`, `cropMode`, and `upgradeWeights`.
 2. If the strategy needs new decision logic, add a pure helper in `tools/balance/strategies.ts` and export it so `tests/balance.test.ts` can cover it directly.
 3. Run `pnpm test` and `pnpm balance -- --hours 2 --seeds 101 --styles <your-id>` to check pacing and runtime.
 

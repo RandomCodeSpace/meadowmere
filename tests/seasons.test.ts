@@ -3,8 +3,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   BUILDINGS, CROPS, CROP_ORDER, CROP_SEASONS, DAY_SECONDS, DAY_START, FISH_STAY, IN_SEASON_GROWTH, OFF_SEASON_GROWTH,
-  PRODUCE_BOOSTS, RAIN_GROWTH, SEASONS, SEASON_DAYS, SEASON_ORDER, SNOW_GROWTH, TICK, WEATHER, WEATHER_SPELL_SECONDS,
-  type ProduceGood, type Season, type WeatherKind,
+  PRODUCE_BOOSTS, RAIN_GROWTH, SEASONS, SEASON_DAYS, SEASON_ORDER, SNOW_GROWTH, WEATHER, WEATHER_SPELL_SECONDS,
+  type BoostKind, type Season, type WeatherKind,
 } from '../src/sim/defs';
 import { QUESTS, checkQuests } from '../src/sim/quests';
 import { deserialize, serialize } from '../src/sim/save';
@@ -12,13 +12,13 @@ import {
   boostLines, cropPaceNote, cropRate, cropSeason, cropTag, momentAt, producePaceNote, produceRate, seasonArrival,
   slowestCropRate, slowestProduceRate,
 } from '../src/sim/seasons';
-import { fastForward, stepEconomy } from '../src/sim/sim';
+import { stepEconomy } from '../src/sim/sim';
 import {
   TOWNHALL_X, TOWNHALL_Y, cropProgress, harvestCrop, insertBuilding, newGame, plantCrop, produceProgress, type GameState,
 } from '../src/sim/state';
 import { fishStay, pickFish } from '../src/sim/water';
 import {
-  forecast, localDays, seasonAt, seasonDay, spellAt, spellWeather, weatherAt, yearPosition,
+  forecast, seasonAt, seasonDay, spellAt, spellWeather, weatherAt, yearPosition,
 } from '../src/sim/weather';
 
 const SEED = 4321;
@@ -26,7 +26,7 @@ const SEASON_SECONDS = SEASON_DAYS * DAY_SECONDS;
 
 /** A moment of game time, a little into a spell, in `season` with weather `kind` (as the rules see it). */
 function findTime(seed: number, season: Season, kind: WeatherKind, from = 0): number {
-  const probe = { seed, time: 0, localClock: null };
+  const probe = { seed, time: 0 };
   for (let k = Math.ceil(from / WEATHER_SPELL_SECONDS); k < 20000; k++) {
     probe.time = k * WEATHER_SPELL_SECONDS + 5;
     if (seasonAt(probe) !== season || weatherAt(probe) !== kind) continue;
@@ -76,21 +76,6 @@ describe('the seasons', () => {
     expect(Object.keys(saved).filter((k) => /season/i.test(k))).toEqual([]);
   });
 
-  it("follow the phone's calendar while the game follows its clock", () => {
-    const state = newGame(SEED);
-    const at = (month: number, day: number): Season => {
-      state.localClock = localDays(new Date(2026, month, day, 12));
-      return seasonAt(state);
-    };
-    expect(at(2, 5)).toBe('spring');
-    expect(at(4, 28)).toBe('spring');
-    expect(at(6, 14)).toBe('summer');
-    expect(at(9, 2)).toBe('autumn');
-    expect(at(11, 20)).toBe('winter');
-    expect(at(0, 15)).toBe('winter');
-    expect(seasonDay(state).of).toBe(91);
-  });
-
   it('give every season a crop that thrives in it from level 2, and every crop a season of its own', () => {
     for (const season of SEASON_ORDER) {
       expect(CROP_ORDER.some((k) => CROPS[k].level <= 2 && cropSeason(k, season) === 'best'), season).toBe(true);
@@ -99,9 +84,9 @@ describe('the seasons', () => {
       expect(CROP_SEASONS[kind].best.length, kind).toBeGreaterThan(0);
       for (const s of CROP_SEASONS[kind].best) expect(CROP_SEASONS[kind].slow, kind).not.toContain(s);
     }
-    expect(cropTag('strawberry', 'spring')).toEqual({ cls: 'good', text: 'In season' });
-    expect(cropTag('strawberry', 'winter')).toEqual({ cls: 'slow', text: 'Slow now' });
-    expect(cropTag('carrot', 'winter')).toBeNull();
+    expect(cropTag('potato', 'spring')).toEqual({ cls: 'good', text: 'In season' });
+    expect(cropTag('corn', 'winter')).toEqual({ cls: 'slow', text: 'Slow now' });
+    expect(cropTag('potato', 'summer')).toBeNull();
   });
 });
 
@@ -152,10 +137,10 @@ describe('weather through the year', () => {
 describe('crops through the seasons', () => {
   it('grow faster in their season and slower out of it, with rain on top and snow holding them back', () => {
     const m = { phase: 'day' as const };
-    expect(cropRate('strawberry', { ...m, season: 'spring', weather: 'clear' })).toBeCloseTo(IN_SEASON_GROWTH);
-    expect(cropRate('strawberry', { ...m, season: 'autumn', weather: 'clear' })).toBeCloseTo(OFF_SEASON_GROWTH);
-    expect(cropRate('carrot', { ...m, season: 'autumn', weather: 'clear' })).toBe(1);
-    expect(cropRate('carrot', { ...m, season: 'spring', weather: 'rain' }))
+    expect(cropRate('potato', { ...m, season: 'spring', weather: 'clear' })).toBeCloseTo(IN_SEASON_GROWTH);
+    expect(cropRate('pumpkin', { ...m, season: 'spring', weather: 'clear' })).toBeCloseTo(OFF_SEASON_GROWTH);
+    expect(cropRate('potato', { ...m, season: 'autumn', weather: 'clear' })).toBe(1);
+    expect(cropRate('potato', { ...m, season: 'spring', weather: 'rain' }))
       .toBeCloseTo(IN_SEASON_GROWTH + RAIN_GROWTH * WEATHER.rain.rain);
     // A thunderstorm waters them like rain: it does no harm.
     expect(cropRate('wheat', { ...m, season: 'summer', weather: 'storm' })).toBeGreaterThan(IN_SEASON_GROWTH);
@@ -167,23 +152,23 @@ describe('crops through the seasons', () => {
     const time = findTime(SEED, 'spring', 'clear', 400);
     const a = farm(time);
     const b = farm(time);
-    plantCrop(a.state, a.field, 'strawberry');
+    plantCrop(a.state, a.field, 'potato');
     plantCrop(b.state, b.field, 'corn');
     stepEconomy(a.state, 50);
     stepEconomy(b.state, 50);
-    const pa = cropProgress(a.state, a.state.byId.get(a.field)!) * CROPS.strawberry.growTime;
+    const pa = cropProgress(a.state, a.state.byId.get(a.field)!) * CROPS.potato.growTime;
     const pb = cropProgress(b.state, b.state.byId.get(b.field)!) * CROPS.corn.growTime;
-    // Seconds of growth in 50 seconds: strawberries in season, corn at its usual pace.
+    // Seconds of growth in 50 seconds: potatoes in season, corn at its usual pace.
     expect(pa).toBeCloseTo(50 * IN_SEASON_GROWTH, 0);
     expect(pb).toBeCloseTo(50, 0);
   });
 
   it('count a harvest for the season goals when the crop ripened in its season, even if picked after', () => {
-    // Carrots sown late in spring ripen in spring; picked in summer they still count.
+    // Potatoes sown late in spring ripen in spring; picked in summer they still count.
     const springEnd = SEASON_SECONDS - DAY_START * DAY_SECONDS;
     const { state, field } = farm(springEnd - 200);
     state.quest = QUESTS.findIndex((q) => q.id === 'harvest_season');
-    plantCrop(state, field, 'carrot');
+    plantCrop(state, field, 'potato');
     stepEconomy(state, 400);
     expect(seasonAt(state)).toBe('summer');
     expect(harvestCrop(state, field)).not.toBeNull();
@@ -220,21 +205,20 @@ describe('pens and workplaces through the seasons', () => {
     expect(produceRate('eggs', at('winter', 'snow'))).toBeCloseTo(0.85);
   });
 
-  it('grow thick wool in winter, bring in more fish in the rain and at dusk, and rest the bees in winter', () => {
+  it('grow thick wool in winter, bring in more fish in the rain and at dusk', () => {
     expect(produceRate('wool', at('winter', 'snow'))).toBeGreaterThan(1);
     expect(produceRate('fish', at('autumn', 'rain'))).toBeGreaterThan(produceRate('fish', at('autumn', 'clear')));
     expect(produceRate('fish', at('summer', 'clear', 'dusk'))).toBeGreaterThan(1);
-    expect(produceRate('honey', at('summer', 'clear'))).toBeGreaterThan(1);
-    expect(produceRate('honey', at('winter', 'clear'))).toBe(0);
     expect(produceRate('mushrooms', at('autumn', 'rain'))).toBeGreaterThan(produceRate('mushrooms', at('autumn', 'clear')));
     expect(produceRate('berries', at('summer', 'clear'))).toBeGreaterThan(produceRate('berries', at('winter', 'clear')));
     // The quarry and the mine work the same in any weather.
-    expect(produceRate('stone', at('winter', 'snow'))).toBe(1);
-    expect(produceRate('gems', at('autumn', 'storm'))).toBe(1);
+    for (const kind of ['quarry', 'mine', 'woodcutter_lodge', 'stonecutter_yard'] as const) {
+      expect(produceRate(BUILDINGS[kind].produce!.boost, at('winter', 'snow')), kind).toBe(1);
+    }
   });
 
   it('stay gentle: nothing the player cannot plan for moves a batch more than a third', () => {
-    for (const [good, boosts] of Object.entries(PRODUCE_BOOSTS) as [ProduceGood, NonNullable<(typeof PRODUCE_BOOSTS)[ProduceGood]>][]) {
+    for (const [good, boosts] of Object.entries(PRODUCE_BOOSTS) as [BoostKind, (typeof PRODUCE_BOOSTS)[BoostKind]][]) {
       for (const b of boosts) {
         // Only the seasons, which the player can see coming, may do more.
         if (b.seasons) continue;
@@ -246,42 +230,20 @@ describe('pens and workplaces through the seasons', () => {
   it('know the slowest each can go, for anyone waiting on a batch', () => {
     // Hens: rain never falls in winter (it snows), so the two never slow them together.
     expect(slowestProduceRate('eggs')).toBeCloseTo(0.8);
-    expect(slowestProduceRate('honey')).toBe(0);
-    expect(slowestProduceRate('stone')).toBe(1);
+    expect(slowestProduceRate(undefined)).toBe(1);
+    // Nothing ever stops altogether.
+    for (const boost of Object.keys(PRODUCE_BOOSTS) as BoostKind[]) expect(slowestProduceRate(boost), boost).toBeGreaterThanOrEqual(0.5);
     expect(slowestCropRate('wheat')).toBeCloseTo(OFF_SEASON_GROWTH * SNOW_GROWTH);
-    expect(slowestCropRate('carrot')).toBeCloseTo(SNOW_GROWTH);
+    expect(slowestCropRate('potato')).toBeCloseTo(IN_SEASON_GROWTH * SNOW_GROWTH);
   });
 
-  it('slow a coop in a real village in the rain, and stop a beehive through the winter', () => {
+  it('slow a coop in a real village in the rain', () => {
     const rain = findTime(SEED, 'summer', 'rain');
     const { state } = farm(rain);
     const coop = insertBuilding(state, 'coop', TOWNHALL_X - 6, TOWNHALL_Y);
     coop.batchStart = state.time;
     stepEconomy(state, 40);
     expect(produceProgress(state, coop) * BUILDINGS.coop.produce!.seconds).toBeCloseTo(40 * produceRate('eggs', momentAt(state)), 0);
-
-    const winter = findTime(SEED, 'winter', 'cloudy');
-    const cold = farm(winter).state;
-    const hive = insertBuilding(cold, 'beehive', TOWNHALL_X - 6, TOWNHALL_Y);
-    hive.batchStart = cold.time - 10;
-    const before = produceProgress(cold, hive);
-    stepEconomy(cold, 60);
-    expect(produceProgress(cold, hive)).toBeCloseTo(before, 5);
-  });
-
-  it('catch up after time away exactly as if the game had stayed open, across a change of season', () => {
-    const start = SEASON_SECONDS - DAY_START * DAY_SECONDS - 300;
-    const live = farm(start).state;
-    const away = farm(start).state;
-    for (const s of [live, away]) {
-      const pen = insertBuilding(s, 'sheep_pen', TOWNHALL_X - 6, TOWNHALL_Y);
-      pen.batchStart = s.time;
-    }
-    for (let i = 0; i < 6000; i++) stepEconomy(live, TICK);
-    fastForward(away, 600);
-    const pen = (s: GameState) => s.buildings.find((b) => b.kind === 'sheep_pen')!;
-    expect(seasonAt(live)).toBe('summer');
-    expect(Math.abs(pen(live).batchStart - pen(away).batchStart)).toBeLessThan(2);
   });
 });
 
@@ -313,19 +275,19 @@ describe('in plain words', () => {
     expect(rain).toContain('crops grow faster');
     expect(rain).toContain('hens lay less');
     expect(rain).toContain('fish are biting');
-    expect(lines.find((l) => l.includes('Summer:'))).toMatch(/wheat, corn and sunflowers thrive/);
-    expect(boostLines({ season: 'winter', weather: 'snow', phase: 'dusk' }).join(' ')).toMatch(/bees rest in the hive.*crops grow slowly under the snow.*Dusk: fish are biting/s);
+    expect(lines.find((l) => l.includes('Summer:'))).toMatch(/wheat and corn thrive/);
+    expect(boostLines({ season: 'winter', weather: 'snow', phase: 'dusk' }).join(' ')).toMatch(/potatoes thrive.*crops grow slowly under the snow.*Dusk: fish are biting/s);
   });
 
   it('names the pace of a crop or a pen and why', () => {
     expect(cropPaceNote('pumpkin', { season: 'autumn', weather: 'clear', phase: 'day' })).toBe('📈 +15% now · Autumn');
-    expect(cropPaceNote('carrot', { season: 'summer', weather: 'cloudy', phase: 'day' })).toBe('');
+    expect(cropPaceNote('potato', { season: 'summer', weather: 'cloudy', phase: 'day' })).toBe('');
     expect(producePaceNote('eggs', { season: 'summer', weather: 'rain', phase: 'day' })).toBe('📉 −20% now · Rain');
-    expect(producePaceNote('honey', { season: 'winter', weather: 'clear', phase: 'day' })).toBe('💤 Resting · Winter');
+    expect(producePaceNote(undefined, { season: 'winter', weather: 'snow', phase: 'day' })).toBe('');
   });
 
   it('greets each season with what thrives in it', () => {
-    expect(seasonArrival('autumn')).toMatch(/^🍂 Autumn has come: potatoes, cabbages and pumpkins thrive\./);
+    expect(seasonArrival('autumn')).toMatch(/^🍂 Autumn has come: wheat and pumpkins thrive\./);
     for (const s of SEASON_ORDER) expect(seasonArrival(s)).toContain(SEASONS[s].name);
   });
 });

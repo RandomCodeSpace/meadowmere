@@ -7,8 +7,8 @@
 
 import { expect, type Page } from '@playwright/test';
 import { BUILD_TABS, kindsIn } from '../../src/sim/categories';
-import { BUILDINGS, CROP_ORDER, GOODS } from '../../src/sim/defs';
-import { findSpot, openGame, tapMap, test, type GameWindow } from './helpers';
+import { BASE_STORAGE, BUILDINGS, CROP_ORDER, RESOURCE_INFO, STORES } from '../../src/sim/defs';
+import { findSpot, openGame, setState, tapMap, test, type GameWindow } from './helpers';
 
 test.use({ serviceWorkers: 'block' });
 
@@ -125,7 +125,7 @@ test('the tool belt and corner buttons open water, goods, orders and return to t
   expect(kindsIn('water')).toContain(await water.getAttribute('data-kind'));
   await page.locator('#btn-water').tap();
   await expect(page.locator('#palette')).toBeHidden();
-  for (const [button, heading] of [['#btn-bag', 'Storehouse'], ['#btn-orders', 'Order board']] as const) {
+  for (const [button, heading] of [['#btn-bag', 'Store'], ['#btn-orders', 'Order board']] as const) {
     await page.locator(button).tap();
     await expect(page.locator('#sheet h2')).toContainText(heading);
     await page.locator('#sheet [data-act="close"]').first().tap();
@@ -141,23 +141,19 @@ test('the tool belt and corner buttons open water, goods, orders and return to t
   await expect.poll(async () => Math.abs((await view(page)).x - start.x)).toBeLessThan(0.01);
 });
 
-test('all goods fit together and selecting wood does not sell it', async ({ page }) => {
+test('the store shows the three resources, what each is for, and leads to the fish book', async ({ page }) => {
   await openGame(page);
-  await page.evaluate(() => {
-    const s = (window as GameWindow).meadowmere!.state;
-    s.goods.wood = 12;
-    s.goods.stone = 9;
-    s.goods.wheat = s.goodsCapacity;
-  });
+  await setState(page, { wood: 12, stone: 9 });
   await page.locator('#btn-bag').tap();
   const book = page.locator('#sheet-card');
-  await expect(book.locator('.slot:visible')).toHaveCount(GOODS.length);
-  await expect(book.locator('.slot.material')).toHaveText(['Wood12/60', 'Stone9/60', 'Planks0/60']);
-  await expect(book.locator('.slot.material .art:visible')).toHaveCount(3);
-  await book.locator('[data-act="inspect"][data-good="wood"]').tap();
-  await expect(book.locator('.sale')).toContainText('Wood · 12/');
-  await expect(book.locator('[data-act="sell"][data-count="1"]')).toBeVisible();
-  expect(await book.evaluate(el => el.scrollHeight <= el.clientHeight + 1 && el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  await expect(book.locator('[data-store]')).toHaveCount(STORES.length);
+  for (const what of STORES) {
+    const row = book.locator(`[data-store="${what}"]`);
+    await expect(row).toContainText(RESOURCE_INFO[what].from);
+    await expect(row).toContainText(RESOURCE_INFO[what].use);
+    await expect(row).toContainText(`/${BASE_STORAGE}`);
+  }
+  await expect(book.locator('[data-store="wood"] b')).toHaveText('12');
   await book.locator('[data-act="show-fishbook"]').tap();
   const next = book.locator('[data-turn="1"]');
   if (await next.isVisible()) {

@@ -1,20 +1,21 @@
 import { describe, expect, it } from 'vitest';
 import {
-  BOAT_HAPPINESS, BUILDINGS, DAY_SECONDS, FISH, FISH_CYCLE, FISH_ORDER, FISH_REACH, FISH_STAY, GOODS, LANTERN_HAPPINESS,
+  BOAT_HAPPINESS, BUILDINGS, DAY_SECONDS, FISH, FISH_CYCLE, FISH_ORDER, FISH_REACH, FISH_STAY, LANTERN_HAPPINESS,
   ERAS, LANTERN_LEVEL, MAP_W, SWIM_HAPPINESS, type DayPhase, type WeatherKind,
 } from '../src/sim/defs';
 import { QUESTS, checkQuests } from '../src/sim/quests';
 import { deserialize, serialize } from '../src/sim/save';
-import { fastForward, stepEconomy } from '../src/sim/sim';
+import { recompute, stepEconomy } from '../src/sim/sim';
 import {
   TOWNHALL_X, TOWNHALL_Y, collectProduce, emptyState, inBounds, insertBuilding, newGame, placementError, produceReady,
-  produceWaiting, refreshCapacity, tileIndex, townHall, type Building, type GameState,
+  amountOf, refreshCapacity, tileIndex, townHall, type Building, type GameState,
 } from '../src/sim/state';
 import {
   activeFish, catchError, catchFish, collectBatch, fishAtPlace, fishKindsCaught, fishNear, fishThatBite, fishingSpot,
   lanternNight, lanternNightNumber, pickFish, stepWaterside, waterBodies, waterHappiness, type Fish,
 } from '../src/sim/water';
-import { spellWeather, timeOfDay, weatherAt } from '../src/sim/weather';
+import { timeOfDay, weatherAt } from '../src/sim/weather';
+import { timeAt } from './helpers';
 
 const SEED = 4242;
 
@@ -24,20 +25,17 @@ function village(seed = SEED): GameState {
   state.owned.fill(1);
   state.level = 10;
   state.coins = 100000;
+  state.wood = state.stone = 300;
   return state;
 }
 
-/** The first game time from `from` on whose weather is `kind`. */
-function timeWith(state: GameState, kind: WeatherKind, from = 0): number {
-  for (let k = Math.floor(from / 270); k < 5000; k++) {
-    if (spellWeather(state.seed, k) === kind) return k * 270 + 10;
+/** A game time whose weather is `kind` at this hour (0 to 1). */
+function timeWith(state: GameState, kind: WeatherKind, hour: number): number {
+  for (let day = 1; day < 2000; day++) {
+    const time = timeAt(day, hour);
+    if (weatherAt({ seed: state.seed, time }) === kind) return time;
   }
   throw new Error(`no ${kind} weather`);
-}
-
-/** Sets the hour (0 to 1) by following a clock, leaving the weather to `state.time`. */
-function setHour(state: GameState, hour: number): void {
-  state.localClock = 20000 + hour;
 }
 
 /** A dry free tile within `reach` tiles of (x, y), or null. */
@@ -182,7 +180,7 @@ describe('catching fish', () => {
     expect(catchError(state, fish.place)).toBeNull();
   });
 
-  it('gives food, fish for the storehouse and a page in the fish book, once per showing', () => {
+  it('gives food and a page in the fish book, once per showing', () => {
     const state = village();
     state.time = 900;
     const fish = firstFish(state, true);
@@ -196,8 +194,7 @@ describe('catching fish', () => {
     expect(result.first).toBe(true);
     const def = FISH[fish.kind];
     expect(state.food).toBe(food + def.food);
-    expect(state.goods.fish).toBe(def.goods);
-    expect(state.coins).toBe(coins + def.coins);
+    expect(state.coins).toBe(coins);
     expect(state.xp).toBe(xp + def.xp);
     expect(state.waterside.book[fish.kind]).toBe(1);
     expect(state.waterside.caught).toBe(1);
@@ -221,15 +218,12 @@ describe('catching fish', () => {
     expect(fishNear(state, -50, -50, 1)).toBeNull();
   });
 
-  it('pays for rare fish in coins', () => {
+  it('makes a rare fish the bigger meal', () => {
+    const common = Math.max(...FISH_ORDER.filter((k) => !FISH[k].rare).map((k) => FISH[k].food));
     for (const kind of FISH_ORDER) {
-      const def = FISH[kind];
-      if (def.rare) {
-        expect(def.coins).toBeGreaterThan(0);
-        expect(def.weight).toBeLessThan(2);
-      } else {
-        expect(def.goods).toBeGreaterThan(0);
-      }
+      if (!FISH[kind].rare) continue;
+      expect(FISH[kind].food, kind).toBeGreaterThan(common);
+      expect(FISH[kind].weight, kind).toBeLessThan(2);
     }
     expect(FISH_REACH).toBeGreaterThan(2);
   });
@@ -252,11 +246,6 @@ describe('catching fish', () => {
 });
 
 describe('water buildings', () => {
-  it('have one entry per good: the fish pond makes the same fish as the dock', () => {
-    expect(GOODS.filter((g) => g.kind === 'fish')).toHaveLength(1);
-    for (const good of ['duck_eggs', 'baskets', 'flour'] as const) expect(GOODS.filter((g) => g.kind === good)).toHaveLength(1);
-  });
-
   it('stand by the water where they must', () => {
     const state = village();
     // A town, which has every water building open.
@@ -270,21 +259,17 @@ describe('water buildings', () => {
     expect(placementError(state, 'fish_pond', hall.x + 5, hall.y + 5)).toBeNull();
   });
 
-  it('grind wheat into flour at the water mill, and wait for wheat when there is none', () => {
+  it('helps every stonecutter with a water mill, which makes nothing itself', () => {
     const state = village();
+    const yard = insertBuilding(state, 'stonecutter_yard', 40, 44);
+    recompute(state);
+    expect(amountOf(yard)).toBe(BUILDINGS.stonecutter_yard.produce!.amount);
     const mill = insertBuilding(state, 'water_mill', MAP_W - 3, 40);
-    const p = BUILDINGS.water_mill.produce!;
-    state.time += p.seconds + 1;
+    recompute(state);
+    expect(amountOf(yard)).toBe(Math.round(BUILDINGS.stonecutter_yard.produce!.amount * (1 + BUILDINGS.water_mill.helps!.bonus)));
+    state.time += 1000;
     expect(produceReady(state, mill)).toBe(false);
-    expect(produceWaiting(state, mill)).toBe(true);
     expect(collectProduce(state, mill.id)).toBeNull();
-    state.goods.wheat = p.input!.count + 2;
-    expect(produceReady(state, mill)).toBe(true);
-    expect(produceWaiting(state, mill)).toBe(false);
-    const result = collectProduce(state, mill.id)!;
-    expect(result.goods).toBe(p.goods);
-    expect(state.goods.wheat).toBe(2);
-    expect(state.goods.flour).toBe(p.goods);
   });
 
   it('collect duck eggs, baskets and pond fish like any batch', () => {
@@ -292,10 +277,11 @@ describe('water buildings', () => {
     for (const kind of ['duck_house', 'basket_weaver', 'fish_pond'] as const) {
       const b = insertBuilding(state, kind, 10, 40 + Object.keys(BUILDINGS).indexOf(kind) % 5 * 3);
       state.time += BUILDINGS[kind].produce!.seconds;
-      const good = BUILDINGS[kind].produce!.good;
-      const before = state.goods[good];
+      const { gives, amount } = BUILDINGS[kind].produce!;
+      state.food = 0;
+      const before = state[gives];
       expect(collectProduce(state, b.id)).not.toBeNull();
-      expect(state.goods[good]).toBe(before + BUILDINGS[kind].produce!.goods);
+      expect(state[gives]).toBe(before + amount);
     }
   });
 });
@@ -310,21 +296,17 @@ describe('leisure on the water', () => {
 
   it('lets homes near a jetty swim on warm clear days only', () => {
     const { state, home } = withHomeAnd('jetty');
-    state.time = timeWith(state, 'clear');
-    setHour(state, 0.5);
-    expect(weatherAt(state)).toBe('clear');
+    state.time = timeWith(state, 'clear', 0.5);
     expect(waterHappiness(state, home)).toBe(SWIM_HAPPINESS);
-    setHour(state, 0.29);
+    state.time = timeWith(state, 'clear', 0.29);
     expect(waterHappiness(state, home)).toBe(0);
-    state.time = timeWith(state, 'rain');
-    setHour(state, 0.5);
+    state.time = timeWith(state, 'rain', 0.5);
     expect(waterHappiness(state, home)).toBe(0);
   });
 
   it('lets homes near a boathouse go boating on fair days', () => {
     const { state, home } = withHomeAnd('boathouse');
-    state.time = timeWith(state, 'cloudy');
-    setHour(state, 0.5);
+    state.time = timeWith(state, 'cloudy', 0.5);
     expect(waterHappiness(state, home)).toBe(BOAT_HAPPINESS);
     const far = insertBuilding(state, 'cottage', TOWNHALL_X - 20, TOWNHALL_Y - 20);
     expect(waterHappiness(state, far)).toBe(0);
@@ -337,8 +319,7 @@ describe('leisure on the water', () => {
     let nights = 0;
     let found = -1;
     for (let night = 0; night < 60; night++) {
-      state.localClock = night + 0.9;
-      state.time = night * 270;
+      state.time = timeAt(night, 0.9);
       if (lanternNight(state)) {
         nights++;
         if (found < 0) found = night;
@@ -346,34 +327,28 @@ describe('leisure on the water', () => {
     }
     expect(nights).toBeGreaterThan(3);
     expect(nights).toBeLessThan(50);
-    state.localClock = found + 0.9;
-    state.time = found * 270;
+    state.time = timeAt(found, 0.9);
     expect(lanternNightNumber(state)).toBe(found);
     // The small hours belong to the night before.
-    expect(lanternNightNumber({ time: 0, localClock: found + 1.1 })).toBe(found);
+    expect(lanternNightNumber({ time: timeAt(found, 1.1) })).toBe(found);
     expect(waterHappiness(state, home)).toBe(LANTERN_HAPPINESS);
     stepWaterside(state);
     stepWaterside(state);
     expect(state.waterside.lanternNights).toBe(1);
     expect(state.events.filter((e) => e.type === 'lanterns')).toHaveLength(1);
     // Not by day, not below the level, not without a jetty or boathouse.
-    state.localClock = found + 0.5;
+    state.time = timeAt(found, 0.5);
     expect(lanternNight(state)).toBe(false);
-    state.localClock = found + 0.9;
+    // Nor at midnight on the player's phone.
+    state.localClock = 20000.95;
+    expect(lanternNight(state)).toBe(false);
+    state.localClock = null;
+    state.time = timeAt(found, 0.9);
     state.level = LANTERN_LEVEL - 1;
     expect(lanternNight(state)).toBe(false);
     const bare = village();
-    bare.localClock = found + 0.9;
     bare.time = state.time;
     expect(lanternNight(bare)).toBe(false);
-  });
-
-  it('keeps lantern nights out of the news after time away', () => {
-    const state = village();
-    insertBuilding(state, 'jetty', TOWNHALL_X + 9, TOWNHALL_Y);
-    fastForward(state, 2 * 3600);
-    expect(state.events.some((e) => e.type === 'lanterns')).toBe(false);
-    expect(state.waterside.lanternNights).toBeGreaterThan(0);
   });
 });
 

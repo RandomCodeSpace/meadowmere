@@ -47,10 +47,10 @@ describe('build menu tabs', () => {
     expect(kindsIn('water')).toEqual(expect.arrayContaining(['jetty', 'bridge', 'boathouse', 'fishing_dock', 'canal']));
     expect(kindsIn('services')).toEqual(expect.arrayContaining(['market', 'tavern', 'school', 'clock_tower', 'caravan_stop']));
     expect(kindsIn('homes')).toEqual(['cottage', 'well']);
-    // Everything that holds food or goods and does nothing else is in Storage.
+    // Everything that adds room to the store and makes nothing is in Storage.
     for (const k of ALL) {
       const d = BUILDINGS[k];
-      if (d.category && (d.storage || d.goodsStorage) && !d.produce) expect(d.category, k).toBe('storage');
+      if (d.category && d.storage && !d.produce) expect(d.category, k).toBe('storage');
     }
     // Every pen of animals is in Animals.
     for (const k of ALL) if (BUILDINGS[k].category && BUILDINGS[k].produce?.animal) expect(BUILDINGS[k].category, k).toBe('animals');

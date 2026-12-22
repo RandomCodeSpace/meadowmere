@@ -1,29 +1,29 @@
 import {
-  ALLOWANCE_BELOW, ALLOWANCE_RATE, BUILDINGS, CROPS, EAT_SECONDS, ERAS, GOODS, MAX_HARVEST_BONUS,
-  MAP_H, MAP_W, MAX_LEVEL, MAX_OFFLINE_SECONDS, MOVE_IN_HAPPINESS, PERK_ORDER, PERKS, PLOT_COUNT, SURPLUS_PRICE, TAX_RATE, TICK, isKind,
-  type BuildingDef, type BuildingKind, type CropDef, type CropKind, type GoodKind, type PerkKind, type Region,
+  ALLOWANCE_BELOW, ALLOWANCE_RATE, BUILDINGS, EAT_SECONDS, ERAS,
+  CANAL_DIG_SECONDS, CANAL_MAX_WORKERS, MAP_H, MAP_W, MATERIALS, MAX_LEVEL, MOVE_IN_HAPPINESS, PERK_ORDER, PLOT_COUNT, STORES, TAX_RATE, TICK, isKind,
+  type BuildingDef, type BuildingKind, type CropDef, type CropKind, type Material, type Region,
 } from '../../src/sim/defs';
-import { digCanalsOffline } from '../../src/sim/citizens';
-import { assignCrop, buyPerk, perkError, perkFamily } from '../../src/sim/perks';
+import { finishDig } from '../../src/sim/citizens';
+import { assignCrop } from '../../src/sim/perks';
 import { QUESTS, currentQuest, isEraGoal } from '../../src/sim/quests';
 import { activeFish, catchFish, collectBatch, fishingSpot, type Fish } from '../../src/sim/water';
 import { cropSeason } from '../../src/sim/seasons';
 import { seasonAt } from '../../src/sim/weather';
-import { doorstep, fastForward, recompute, stepEconomy } from '../../src/sim/sim';
+import { doorstep, recompute, stepEconomy } from '../../src/sim/sim';
 import { LAST_ERA, eraNeeds, populationCap, regionEra } from '../../src/sim/eras';
 import {
-  ROAD_Y, buyPlot, centreOf, cropStage, filledCanalCount, goodsStored, harvestCrop, isIrrigated, landError, landLevel, landPrice, markCanal, newGame, onWildLand, plotOfTile,
+  ROAD_Y, buyPlot, centreOf, cropStage, filledCanalCount, harvestCrop, isIrrigated, landError, landLevel, landPrice, markCanal, newGame, onWildLand, plotOfTile,
   plotPrice, plotRect, ringPlotsBought, ringPriceFor,
   regionAt,
-  placeBuilding, placementError, plantCrop, plotsBought, plotsOwned, produceReady, removeBuilding, sellGoods,
+  placeBuilding, placementError, plantCrop, plotsBought, plotsOwned, produceReady, removeBuilding,
   townHall, upgradeBuilding, upgradeError, upgradePrice,
-  type Building, type GameState,
+  type Building, type GameState, type Order,
 } from '../../src/sim/state';
 import {
-  buyError, buyFromMerchant, canFill, caravanHere, discardOrder, fillOrder, merchantHere, merchantOffer, sellToMerchant,
+  canFill, caravanHere, discardOrder, fillOrder, merchantHere, swapError, swapWithMerchant,
 } from '../../src/sim/trade';
 import {
-  goodCostsOf, hasGoodCosts, neededRecipeCrops, neededUpstreamProducer, pickBestCrop, produceInputsOf, unlockedBuildings,
+  batchWorth, hasMaterials, harvestBonusOf, materialCostsOf, neededProducer, pickBestCrop, unlockedBuildings,
   type Catalog, type CropSelectMode,
 } from './catalog';
 import {
@@ -76,7 +76,6 @@ export interface StrategySpec {
   /** Crop selection strategy during normal play. */
   cropMode: CropSelectMode;
   /** Crop selection used just before logging off (for casual players). */
-  offlineCropMode?: CropSelectMode;
   forcedCrop?: CropKind;
   /** Target caps and style knobs. */
   maxHomes?: number;
@@ -147,13 +146,12 @@ interface ActionCtx {
   seenUpgradeTargets: Set<BuildingKind>;
   cropPlantCounts: Partial<Record<CropKind, number>>;
   didChurn: boolean;
-  beforeOffline: boolean;
   landTimes: LandMark[];
   activeTime: number;
   orderSeen: Map<number, number>;
   trade: TradeTotals;
-  sessionLeft: number;
-  nextAwaySeconds: number;
+  /** How long the game was closed so far. The village stood still. */
+  awaySeconds: number;
   sheetTap: boolean;
   beautyCache: BeautyCache;
   perkTimes: PerkMark[];
@@ -162,7 +160,6 @@ interface ActionCtx {
 /** A tap in an open sheet takes this share of the time of an action on the map. */
 const SHEET_TAP = 1 / 3;
 const DEFAULT_ORDER_PATIENCE = 18 * 60;
-const DEFAULT_SELL_WHEN_FULL = 0.7;
 const DEFAULT_STALL_SECONDS = 10 * 60;
 
 const BASE_UPGRADE_WEIGHTS: UpgradeWeights = {
@@ -321,56 +318,13 @@ export class HappinessTracker {
 
 // ---- Trading decision helpers (exported for unit tests) -----------------------
 
-/** Units of each good requested by all orders currently on the board. */
-export function orderDemand(state: GameState): Map<GoodKind, number> {
-  const demand = new Map<GoodKind, number>();
-  for (const slot of state.orders) {
-    if (!slot.order) continue;
-    for (const item of slot.order.items) demand.set(item.good, (demand.get(item.good) ?? 0) + item.count);
-  }
-  // A caravan waiting at the stop: what it asks for is kept too.
-  if (caravanHere(state)) {
-    for (const item of state.caravan.order!.items) demand.set(item.good, (demand.get(item.good) ?? 0) + item.count);
-  }
-  return demand;
-}
-
-/** Units of each good the orders on the board still need beyond what is stored. */
-export function orderShortfall(state: GameState): Map<GoodKind, number> {
-  const short = orderDemand(state);
-  for (const [good, need] of short) short.set(good, need - state.goods[good]);
-  return short;
-}
-
-/** True if every missing good in `order` is a crop already growing on at least one field. */
-function orderWaitingOnCrop(state: GameState, order: { items: Array<{ good: GoodKind; count: number }> }): boolean {
-  let missingAny = false;
-  const fields = getFields(state);
-  for (const item of order.items) {
-    if (state.goods[item.good] >= item.count) continue;
-    missingAny = true;
-    const growing = fields.some((f) => f.crop?.kind === item.good);
-    if (!growing) return false;
-  }
-  return missingAny;
-}
-
-/**
- * Picks the best crop to plant considering:
- * 1. Travelling merchant's wanted crop (2.5× base price!) when it can ripen before he leaves.
- * 2. Active order board shortfalls (including for casual players when the crop ripens during the away gap).
- * 3. Fallback to `pickBestCrop` using the strategy's crop mode.
- */
+/** Picks the best crop to plant: one in season while a goal asks for that, otherwise by the strategy's crop mode. */
 export function pickCropToPlant(
   state: GameState,
   catalog: Catalog,
   opts: {
     mode: CropSelectMode;
     forcedCrop?: CropKind;
-    preferOrders?: boolean;
-    preferMerchant?: boolean;
-    /** Max grow time acceptable for order/merchant planting (Infinity in continuous active play). */
-    maxOrderGrowTime?: number;
   },
 ): CropDef | null {
   if (opts.forcedCrop) {
@@ -391,189 +345,48 @@ export function pickCropToPlant(
     }
   }
 
-  // 1. If the travelling merchant is here and wants a crop we can grow before he leaves, plant it (2.5x value).
-  if (opts.preferMerchant !== false && merchantHere(state) && state.merchant.want && state.merchant.wantLeft > 0) {
-    const want = state.merchant.want;
-    const cropDef = (CROPS as Partial<Record<GoodKind, CropDef>>)[want];
-    if (cropDef && state.level >= cropDef.level && state.coins >= cropDef.cost) {
-      const timeLeft = state.merchant.leavesAt - state.time;
-      const growingUnits = fields.reduce((acc, f) => acc + (f.crop?.kind === cropDef.kind ? cropDef.goods : 0), 0);
-      const stillNeeded = state.merchant.wantLeft - (state.goods[cropDef.kind] + growingUnits);
-      if (stillNeeded > 0 && cropDef.growTime + 20 <= timeLeft) {
-        return cropDef;
-      }
-    }
-  }
-
-  // 2. Plant crops needed by open orders, weighted toward orders closest to completion and highest value/sec.
-  if (opts.preferOrders !== false) {
-    const maxGrow = opts.maxOrderGrowTime ?? Infinity;
-    const short = orderShortfall(state);
-    for (const f of fields) {
-      if (f.crop) short.set(f.crop.kind, (short.get(f.crop.kind) ?? 0) - CROPS[f.crop.kind].goods);
-    }
-
-    // Score each order (including a waiting caravan) by how close to complete it is.
-    const cropUrgency = new Map<CropKind, number>();
-    const activeOrders: Array<{ order: NonNullable<GameState['orders'][number]['order']>; weight: number }> = [];
-    if (caravanHere(state) && state.caravan.order) {
-      activeOrders.push({ order: state.caravan.order, weight: 2.5 });
-    }
-    for (const slot of state.orders) {
-      if (slot.order) activeOrders.push({ order: slot.order, weight: 1 });
-    }
-    for (const { order, weight } of activeOrders) {
-      if (canFill(state, order)) continue;
-      let missingUnits = 0;
-      let totalUnits = 0;
-      for (const item of order.items) {
-        totalUnits += item.count;
-        missingUnits += Math.max(0, item.count - state.goods[item.good]);
-      }
-      const completionBoost = (1 + (totalUnits - missingUnits) / Math.max(1, totalUnits)) * weight;
-      for (const item of order.items) {
-        const crop = (CROPS as Partial<Record<GoodKind, CropDef>>)[item.good];
-        if (!crop) continue;
-        const need = short.get(crop.kind) ?? 0;
-        if (need <= 0 || state.level < crop.level || state.coins < crop.cost) continue;
-        if (crop.growTime > maxGrow) continue;
-        const valueRate = (Math.min(need, crop.goods) * crop.price * 1.8) / crop.growTime;
-        const score = valueRate * completionBoost;
-        if (score > (cropUrgency.get(crop.kind) ?? 0)) cropUrgency.set(crop.kind, score);
-      }
-    }
-
-    let best: CropDef | null = null;
-    let bestScore = 0;
-    for (const [kind, score] of cropUrgency) {
-      if (score > bestScore) {
-        bestScore = score;
-        best = CROPS[kind];
-      }
-    }
-    if (best) return best;
-  }
-
-  // 3. Grow crops needed as inputs by any owned recipe building (derived from defs.ts).
-  const maxGrow = opts.maxOrderGrowTime ?? Infinity;
-  const recipeCrops = neededRecipeCrops(state, catalog);
-  for (const f of fields) {
-    if (f.crop && recipeCrops.has(f.crop.kind)) {
-      recipeCrops.set(f.crop.kind, recipeCrops.get(f.crop.kind)! - CROPS[f.crop.kind].goods);
-    }
-  }
-  let bestRecipeCrop: CropDef | null = null;
-  let bestNeed = 0;
-  for (const [kind, need] of recipeCrops) {
-    const crop = CROPS[kind];
-    if (need <= 0 || state.level < crop.level || state.coins < crop.cost || crop.growTime > maxGrow) continue;
-    if (need > bestNeed) {
-      bestNeed = need;
-      bestRecipeCrop = crop;
-    }
-  }
-  if (bestRecipeCrop) return bestRecipeCrop;
-
   return pickBestCrop(catalog, state.level, state.coins, opts.mode, undefined, season);
 }
 
-/**
- * Goods kept back for the active goal (era hall, era buildings, goal building,
- * or goal perk), derived purely from `defs.ts` without naming any good.
- */
-export function materialReserve(state: GameState): Partial<Record<GoodKind, number>> {
-  const keep: Partial<Record<GoodKind, number>> = {};
-  const addMax = (costs: Partial<Record<GoodKind, number>>): void => {
-    for (const [good, need] of Object.entries(costs)) {
-      const k = good as GoodKind;
-      if ((need ?? 0) > (keep[k] ?? 0)) keep[k] = need!;
-    }
+/** Materials kept back for the active goal (era hall, era buildings, goal building), read from `defs.ts`. */
+export function materialReserve(state: GameState): Partial<Record<Material, number>> {
+  const keep: Partial<Record<Material, number>> = {};
+  const addMax = (def: BuildingDef): void => {
+    for (const { material, count } of materialCostsOf(def)) keep[material] = Math.max(keep[material] ?? 0, count);
   };
   const cq = currentQuest(state);
-  if (cq?.quest.building) addMax(goodCostsOf(BUILDINGS[cq.quest.building]));
-  if (cq?.quest.perk) addMax(goodCostsOf(PERKS[cq.quest.perk]));
+  if (cq?.quest.building) addMax(BUILDINGS[cq.quest.building]);
   if (isEraGoal(state)) {
     const hall = townHall(state);
     const next = hall ? BUILDINGS[hall.kind].upgradeTo : undefined;
-    if (next) addMax(goodCostsOf(BUILDINGS[next]));
+    if (next) addMax(BUILDINGS[next]);
     for (const need of eraNeeds(state, state.era + 1)) {
-      if (need.kind === 'building' && !need.met && need.building) {
-        addMax(goodCostsOf(BUILDINGS[need.building]));
-      }
+      if (need.kind === 'building' && !need.met && need.building) addMax(BUILDINGS[need.building]);
     }
   }
   return keep;
 }
 
-/** True when filling `order` would leave less of any reserved good than the active goal needs. */
-function eatsReservedGoods(state: GameState, order: { items: Array<{ good: GoodKind; count: number }> }): boolean {
-  const keep = materialReserve(state);
-  for (const item of order.items) {
-    const need = keep[item.good] ?? 0;
-    if (need > 0 && state.goods[item.good] - item.count < need) return true;
-  }
-  return false;
-}
-
-/** True when filling an ordinary order would take goods needed by a waiting caravan. */
-function eatsCaravanGoods(state: GameState, order: { items: Array<{ good: GoodKind; count: number }> }): boolean {
+/** True when filling `order` would leave less material than the active goal needs, a caravan without what it came for, or villagers without a few minutes' food. */
+function leavesTooLittle(state: GameState, order: Order): boolean {
   const caravan = state.caravan.order;
-  if (!caravan || !caravanHere(state)) return false;
-  for (const item of order.items) {
-    const need = caravan.items.find((c) => c.good === item.good)?.count ?? 0;
-    if (need > 0 && state.goods[item.good] - item.count < need) return true;
-  }
-  return false;
-}
-
-/** True when the village owns a building whose recipe consumes `good`. */
-function ownsRecipeUsing(state: GameState, good: GoodKind): boolean {
-  return state.buildings.some(
-    (b) => b.id >= state.wildBelow && !onWildLand(state, b) && produceInputsOf(BUILDINGS[b.kind]).some((i) => i.good === good),
-  );
+  const waits = caravan && caravan !== order && caravanHere(state) && caravan.want === order.want ? caravan.count : 0;
+  const keep = order.want === 'food' ? state.population * 4 : materialReserve(state)[order.want] ?? 0;
+  return state[order.want] - order.count < Math.max(keep, waits);
 }
 
 /**
- * Sells spare goods not needed by active orders, recipes, building costs, or the current merchant.
- * Returns coins earned from selling one kind, or 0 if nothing sold.
- */
-function sellOneSpareGood(state: GameState, catalog: Catalog, fullShare: number): number {
-  const demand = orderDemand(state);
-  const goalKeep = materialReserve(state);
-  // Sell lowest-price spare goods first so higher-value goods stay for future orders.
-  const ordered = [...GOODS].sort((a, b) => a.price - b.price);
-  for (const g of ordered) {
-    if (merchantHere(state) && state.merchant.want === g.kind && state.merchant.wantLeft > 0) continue;
-    // Building materials and active recipe inputs are kept back rather than sold at base price.
-    const keep = Math.max(
-      goalKeep[g.kind] ?? 0,
-      catalog.materialMaxCost[g.kind] ?? 0,
-      ownsRecipeUsing(state, g.kind) ? (catalog.recipeInputKeep[g.kind] ?? 0) : 0,
-    );
-    if (state.goods[g.kind] < state.goodsCapacity * fullShare) continue;
-    const spare = state.goods[g.kind] - (demand.get(g.kind) ?? 0) - keep;
-    if (spare <= 0) continue;
-    const coins = sellGoods(state, g.kind, spare);
-    if (coins > 0) return coins;
-  }
-  return 0;
-}
-
-/**
- * Executes one sensible trading action (fill order, sell to merchant, buy profitable
- * merchant bundle, discard stale order,
- * or sell surplus goods).
+ * Executes one sensible trading action (fill an order, swap with the merchant, discard a stale order).
  */
 export function pickTradeAction(ctx: ActionCtx, late: boolean): boolean {
   const { state, trade, spec } = ctx;
-  const sellThreshold = spec.sellWhenFull ?? DEFAULT_SELL_WHEN_FULL;
   const patience = spec.orderPatienceSeconds ?? DEFAULT_ORDER_PATIENCE;
 
-  if (late) return tidyGoods(ctx, 0, patience);
+  if (late) return dropStaleOrder(ctx, patience);
 
   // 0. A caravan's big order first: it leaves after a while.
   const caravan = state.caravan.order;
-  if (caravan && caravanHere(state) && canFill(state, caravan) && !eatsReservedGoods(state, caravan) && fillOrder(state, caravan.id)) {
+  if (caravan && caravanHere(state) && canFill(state, caravan) && !leavesTooLittle(state, caravan) && fillOrder(state, caravan.id)) {
     trade.caravansFilled++;
     trade.caravanCoins += caravan.coins;
     ctx.totalActions++;
@@ -587,7 +400,7 @@ export function pickTradeAction(ctx: ActionCtx, late: boolean): boolean {
     const order = slot.order;
     if (!order) continue;
     if (!ctx.orderSeen.has(order.id)) ctx.orderSeen.set(order.id, ctx.activeTime);
-    if (canFill(state, order) && !eatsReservedGoods(state, order) && !eatsCaravanGoods(state, order) && (!bestFill || order.coins > bestFill.coins)) {
+    if (canFill(state, order) && !leavesTooLittle(state, order) && (!bestFill || order.coins > bestFill.coins)) {
       bestFill = { id: order.id, coins: order.coins };
     }
   }
@@ -599,51 +412,27 @@ export function pickTradeAction(ctx: ActionCtx, late: boolean): boolean {
     return true;
   }
 
-  // 2. Trade with the travelling merchant whenever he is parked.
-  if (merchantHere(state)) {
-    const m = state.merchant;
-    const caravanNeed = caravanHere(state) && state.caravan.order && m.want
-      ? (state.caravan.order.items.find((c) => c.good === m.want)?.count ?? 0)
-      : 0;
-    const sellable = m.want ? Math.max(0, state.goods[m.want] - caravanNeed) : 0;
-    if (m.want && m.wantLeft > 0 && sellable > 0) {
-      const coins = sellToMerchant(state, sellable);
-      if (coins > 0) {
-        trade.merchantSoldCoins += coins;
+  // 2. Swap with the travelling merchant what there is plenty of (always while a goal asks for it).
+  if (merchantHere(state) && swapError(state) === null) {
+    const deal = state.merchant.deal!;
+    if (currentQuest(state)?.quest.id === 'merchant' || state[deal.take] - deal.takes >= state.storage * 0.4) {
+      if (swapWithMerchant(state)) {
         trade.merchantTrades++;
         ctx.totalActions++;
         ctx.sheetTap = true;
         return true;
       }
     }
-
-    const offer = merchantOffer(state);
-    const order = offer && state.orders.find((slot) => slot.order?.id === offer.orderId)?.order;
-    const merchantQuestActive = currentQuest(state)?.quest.id === 'merchant';
-    const profitable = offer && order && (order.coins > offer.price || (merchantQuestActive && order.coins + 300 > offer.price));
-    if (offer && order && profitable && state.coins >= offer.price + 20) {
-      if (buyError(state, offer.orderId) === null) {
-        const paid = buyFromMerchant(state, offer.orderId);
-        if (paid !== null) {
-          trade.merchantBoughtCoins += paid;
-          trade.merchantTrades++;
-          ctx.totalActions++;
-          ctx.sheetTap = true;
-          return true;
-        }
-      }
-    }
   }
 
-  return tidyGoods(ctx, sellThreshold, patience);
+  return dropStaleOrder(ctx, patience);
 }
 
-function tidyGoods(ctx: ActionCtx, fullShare: number, patience: number): boolean {
+function dropStaleOrder(ctx: ActionCtx, patience: number): boolean {
   const { state, trade } = ctx;
   for (const slot of state.orders) {
     const order = slot.order;
     if (!order || canFill(state, order)) continue;
-    if (orderWaitingOnCrop(state, order)) continue;
     const age = ctx.activeTime - (ctx.orderSeen.get(order.id) ?? ctx.activeTime);
     if (age > patience && discardOrder(state, order.id)) {
       trade.ordersDiscarded++;
@@ -652,17 +441,20 @@ function tidyGoods(ctx: ActionCtx, fullShare: number, patience: number): boolean
       return true;
     }
   }
-
-  if (ctx.beforeOffline || GOODS.some(g => state.goods[g.kind] >= state.goodsCapacity * fullShare)) {
-    const coins = sellOneSpareGood(state, ctx.catalog, ctx.beforeOffline ? 0 : fullShare);
-    if (coins > 0) {
-      trade.soldCoins += coins;
-      ctx.totalActions++;
-      ctx.sheetTap = true;
-      return true;
-    }
-  }
   return false;
+}
+
+/** Lets the villagers dig the marked canals as `stepCitizens` would, without walking them there. */
+export function digCanals(state: GameState, dt: number): void {
+  let work = Math.min(state.population, CANAL_MAX_WORKERS) * dt;
+  for (const [tile, canal] of [...state.canals]) {
+    if (work <= 0) return;
+    if (canal.phase !== 'planned') continue;
+    const done = Math.min(work, CANAL_DIG_SECONDS - canal.progress);
+    canal.progress += done;
+    work -= done;
+    if (canal.progress >= CANAL_DIG_SECONDS - 1e-9) finishDig(state, tile);
+  }
 }
 
 // ---- Generic upgrade decision helper (exported for unit tests) ----------------
@@ -709,7 +501,6 @@ export function pickUpgradeCandidate(
     unhappy: { noWater: Building[]; noMarket: Building[]; lowBeauty: Building[] };
     homesFilledAndHappy: boolean;
     wantMoreStorage: boolean;
-    wantMoreGoodsStorage: boolean;
     wantMoreJobs: boolean;
     upgradeQuestActive: boolean;
     allowPrestige: boolean;
@@ -721,24 +512,15 @@ export function pickUpgradeCandidate(
 
   let best: UpgradeCandidate | null = null;
 
-  const keepGoods = materialReserve(state);
+  const keepMaterials = materialReserve(state);
   for (const b of getUpgradables(state)) {
     if (upgradeError(state, b) !== null) continue;
     const def = BUILDINGS[b.kind];
     const to = def.upgradeTo!;
     const next = BUILDINGS[to];
     // Materials saved for the next era or goal building are not spent on unrelated upgrades.
-    if (!isKind(to, 'townhall')) {
-      let eats = false;
-      for (const [good, cost] of Object.entries(goodCostsOf(next))) {
-        const keep = keepGoods[good as GoodKind] ?? 0;
-        if (keep > 0 && state.goods[good as GoodKind] - (cost ?? 0) < keep) {
-          eats = true;
-          break;
-        }
-      }
-      if (eats) continue;
-    }
+    if (!isKind(to, 'townhall')
+      && MATERIALS.some((m) => keepMaterials[m] && next[m] && state[m] - next[m] < keepMaterials[m])) continue;
     const price = upgradePrice(b.kind)!;
     if (price > spendable) continue;
 
@@ -760,8 +542,8 @@ export function pickUpgradeCandidate(
 
     // 2. Animal / producer upgrades (e.g. coop -> coop_2, or any future producer tier)
     if (def.produce && next.produce) {
-      const curRate = (def.produce.goods * def.produce.price + def.produce.food * SURPLUS_PRICE) / def.produce.seconds;
-      const nextRate = (next.produce.goods * next.produce.price + next.produce.food * SURPLUS_PRICE) / next.produce.seconds;
+      const curRate = batchWorth(def.produce) / def.produce.seconds;
+      const nextRate = batchWorth(next.produce) / next.produce.seconds;
       const deltaRate = Math.max(0, nextRate - curRate);
       if (deltaRate > 0) {
         utility += (deltaRate / price) * 450000 * weights.produce;
@@ -794,17 +576,12 @@ export function pickUpgradeCandidate(
 
     // 4. Food & goods storage upgrades (e.g. barn -> barn_2)
     const addStorage = (next.storage ?? 0) - (def.storage ?? 0);
-    const addGoods = (next.goodsStorage ?? 0) - (def.goodsStorage ?? 0);
     if (addStorage > 0 && opts.wantMoreStorage) {
       utility += (addStorage / price) * 140 * weights.storage;
       reason = 'storage';
     }
-    if (addGoods > 0 && opts.wantMoreGoodsStorage) {
-      utility += (addGoods / price) * 600 * weights.goodsStorage;
-      reason = 'goods_storage';
-    }
-    if ((addStorage > 0 || addGoods > 0) && opts.allowPrestige && spendable >= price * weights.prestigeBuffer) {
-      utility += ((addStorage * 0.25 + addGoods) / price) * 250 * Math.max(weights.storage, weights.goodsStorage);
+    if (addStorage > 0 && opts.allowPrestige && spendable >= price * weights.prestigeBuffer) {
+      utility += (addStorage / price) * 80 * weights.storage;
     }
 
     // 5. Workplace / jobs upgrades (e.g. workshop_2, bakery_2, townhall_2/3, market_2)
@@ -838,8 +615,8 @@ export function pickUpgradeCandidate(
     }
 
     // 7. Harvest bonus upgrades (for future windmill upgrades)
-    const addBonus = (next.harvestBonus ?? 0) - (def.harvestBonus ?? 0);
-    if (addBonus > 0 && state.harvestBonus < MAX_HARVEST_BONUS) {
+    const addBonus = harvestBonusOf(next) - harvestBonusOf(def);
+    if (addBonus > 0) {
       utility += (addBonus / price) * 80000;
       reason = 'harvest_bonus';
     }
@@ -1061,7 +838,7 @@ function recordUpgrade(ctx: ActionCtx, from: BuildingKind, to: BuildingKind): vo
       from,
       to,
       tier: ctx.catalog.tierOf[to] ?? 2,
-      wallTime: ctx.state.time,
+      wallTime: ctx.state.time + ctx.awaySeconds,
       activeTime: ctx.activeTime,
     });
   }
@@ -1185,7 +962,7 @@ function tryBuyTowardsRegion(ctx: ActionCtx, reserve: number): boolean {
   const price = plotPrice(state, plot);
   if (state.coins - reserve < price * (goal ? 1 : 2) || buyPlot(state, plot) === null) return false;
   ctx.landTimes.push({
-    bought: plotsBought(state), price, level: state.level, reason: 'region', wallTime: state.time, activeTime: ctx.activeTime,
+    bought: plotsBought(state), price, level: state.level, reason: 'region', wallTime: state.time + ctx.awaySeconds, activeTime: ctx.activeTime,
   });
   ctx.totalActions++;
   return true;
@@ -1210,7 +987,7 @@ function tryBuyLand(ctx: ActionCtx, reserve: number): boolean {
     price: pick.price,
     level: state.level,
     reason: pick.reason,
-    wallTime: state.time,
+    wallTime: state.time + ctx.awaySeconds,
     activeTime: ctx.activeTime,
   });
   ctx.totalActions++;
@@ -1322,21 +1099,7 @@ function harvestOneRipe(ctx: ActionCtx): boolean {
 
 function plantOneEmpty(ctx: ActionCtx): boolean {
   const { state, catalog, spec } = ctx;
-  const isCasual = spec.session.awaySchedule.length > 0;
-  const mode = ctx.beforeOffline && spec.offlineCropMode ? spec.offlineCropMode : spec.cropMode;
-  const maxOrderGrowTime = !isCasual
-    ? Infinity
-    : ctx.beforeOffline
-      ? Math.max(ctx.nextAwaySeconds, 120)
-      : Math.max(ctx.sessionLeft, 60);
-
-  const crop = pickCropToPlant(state, catalog, {
-    mode,
-    forcedCrop: spec.forcedCrop,
-    preferOrders: spec.trade !== false,
-    preferMerchant: spec.trade !== false,
-    maxOrderGrowTime,
-  });
+  const crop = pickCropToPlant(state, catalog, { mode: spec.cropMode, forcedCrop: spec.forcedCrop });
   if (!crop) return false;
   for (const f of getFields(state)) {
     if (!f.crop) {
@@ -1351,48 +1114,22 @@ function plantOneEmpty(ctx: ActionCtx): boolean {
 }
 
 /**
- * Buildings of the village (on its own land) each perk would work on: worth
- * buying once there are enough of them. The market cart counts everything.
- */
-export function perkWorth(state: GameState, perk: PerkKind): number {
-  let n = 0;
-  for (const b of state.producers) {
-    const family = perkFamily(b.kind);
-    if (family && PERKS[perk].families.includes(family) && b.id >= state.wildBelow && !onWildLand(state, b)) n++;
-  }
-  return n;
-}
-
-/** How many buildings of its families make a perk worth its price, for a player who is not asked to buy it by a goal. */
-const PERK_WORTH: Record<PerkKind, number> = { replant: 4, harvest: 4, herd: 2, haul: 2, soil: 6, fodder: 3, tools: 3, cart: 8 };
-
-/**
- * Perks: buys one the goal asks for as soon as it can, any other once the
- * village has enough buildings for it and coins to spare; then gives fields a
- * crop to keep. A casual player gives every field one, an active player half
+ * Gives fields a crop to keep, once the seed drill is there. A casual player gives every field one, an active player half
  * (the rest stay free for what the orders ask).
  */
-function perkAction(ctx: ActionCtx, reserve: number): boolean {
+function perkAction(ctx: ActionCtx): boolean {
   const { state, spec, catalog } = ctx;
   if (spec.perks === false) return false;
   const goalPerk = currentQuest(state)?.quest.perk;
   for (const perk of PERK_ORDER) {
-    if (perkError(state, perk)) continue;
-    const def = PERKS[perk];
-    const forGoal = perk === goalPerk;
-    if (!forGoal && (perkWorth(state, perk) < PERK_WORTH[perk] || state.coins < def.cost * 1.5 + reserve)) continue;
-    if (!buyPerk(state, perk)) continue;
-    ctx.perkTimes.push({ perk, wallTime: state.time, activeTime: ctx.activeTime });
-    ctx.totalActions++;
-    return true;
+    if (state.perks.has(perk) && !ctx.perkTimes.some((m) => m.perk === perk)) ctx.perkTimes.push({ perk, wallTime: state.time + ctx.awaySeconds, activeTime: ctx.activeTime });
   }
   if (!state.perks.has('replant')) return false;
   const isCasual = spec.session.awaySchedule.length > 0;
   const fields = getFields(state).filter((f) => !onWildLand(state, f));
   const kept = fields.filter((f) => f.assign).length;
   if (kept >= (isCasual || goalPerk === 'replant' && kept === 0 ? fields.length : Math.ceil(fields.length / 2))) return false;
-  const mode = isCasual && !state.perks.has('harvest') && spec.offlineCropMode ? spec.offlineCropMode : spec.cropMode;
-  const crop = pickCropToPlant(state, catalog, { mode, preferOrders: false, preferMerchant: false, maxOrderGrowTime: Infinity });
+  const crop = pickCropToPlant(state, catalog, { mode: spec.cropMode });
   if (!crop) return false;
   const field = fields.find((f) => !f.assign);
   if (!field || !assignCrop(state, field.id, crop.kind)) return false;
@@ -1413,18 +1150,14 @@ function highestHousingUnlocked(catalog: Catalog, level: number, coins: number, 
   );
 }
 
-/**
- * When `def` cannot yet be built or upgraded because it lacks a good cost,
- * tries to build the first missing upstream producer (e.g. sawmill for planks,
- * woodcutter for wood) derived generically from `defs.ts`.
- */
-function trySupplyMissingGoods(ctx: ActionCtx, def: BuildingDef): boolean {
+/** When `def` cannot yet be built or improved for lack of a material, puts up the first building that makes it. */
+function trySupplyMaterials(ctx: ActionCtx, def: BuildingDef): boolean {
   const { state, catalog } = ctx;
-  for (const [good, need] of Object.entries(goodCostsOf(def))) {
-    if ((state.goods[good as GoodKind] ?? 0) >= (need ?? 0)) continue;
-    const producer = neededUpstreamProducer(state, catalog, good as GoodKind);
+  for (const { material, count } of materialCostsOf(def)) {
+    if (state[material] >= count) continue;
+    const producer = neededProducer(state, catalog, material);
     if (!producer || producer.region) continue;
-    if (state.coins >= producer.cost && hasGoodCosts(state, producer) && tryBuild(state, producer.kind)) {
+    if (state.coins >= producer.cost && hasMaterials(state, producer) && tryBuild(state, producer.kind)) {
       ctx.totalActions++;
       return true;
     }
@@ -1443,7 +1176,7 @@ function eraAction(ctx: ActionCtx): boolean {
   if (!hall || state.era >= LAST_ERA) return false;
   if (upgradeError(state, hall) === null) return executeUpgrade(ctx, hall);
   const nextHall = BUILDINGS[hall.kind].upgradeTo ? BUILDINGS[BUILDINGS[hall.kind].upgradeTo!] : null;
-  if (nextHall && !hasGoodCosts(state, nextHall) && trySupplyMissingGoods(ctx, nextHall)) return true;
+  if (nextHall && !hasMaterials(state, nextHall) && trySupplyMaterials(ctx, nextHall)) return true;
   for (const need of eraNeeds(state, state.era + 1)) {
     if (need.kind !== 'building' || need.met || !need.building) continue;
     const def = BUILDINGS[need.building];
@@ -1452,13 +1185,13 @@ function eraAction(ctx: ActionCtx): boolean {
       for (const b of state.buildings) {
         if (BUILDINGS[b.kind].upgradeTo === need.building && upgradeError(state, b) === null) return executeUpgrade(ctx, b);
       }
-      if (!hasGoodCosts(state, def) && trySupplyMissingGoods(ctx, def)) return true;
+      if (!hasMaterials(state, def) && trySupplyMaterials(ctx, def)) return true;
       continue;
     }
     if (state.level < def.level || state.era < (def.era ?? 0)) continue;
     if (def.region) continue; // Regions are bought towards by tryBuyTowardsRegion, and their goals build there.
-    if (!hasGoodCosts(state, def)) {
-      if (trySupplyMissingGoods(ctx, def)) return true;
+    if (!hasMaterials(state, def)) {
+      if (trySupplyMaterials(ctx, def)) return true;
       continue;
     }
     if (state.coins < def.cost) continue;
@@ -1503,8 +1236,8 @@ function questBuildAction(ctx: ActionCtx): boolean {
       });
 
   if (targetDef && targetDef.kind !== 'canal' && countBaseKind(state, targetDef.kind) === 0 && state.level >= targetDef.level && state.era >= (targetDef.era ?? 0)) {
-    if (!hasGoodCosts(state, targetDef)) {
-      return trySupplyMissingGoods(ctx, targetDef);
+    if (!hasMaterials(state, targetDef)) {
+      return trySupplyMaterials(ctx, targetDef);
     }
     if (state.coins >= targetDef.cost) {
       if (targetDef.waterRadius && spec.buildWater === false) return false;
@@ -1512,7 +1245,7 @@ function questBuildAction(ctx: ActionCtx): boolean {
       if (targetDef.beauty && !targetDef.jobs && spec.buildBeauty === false) return false;
       if (targetDef.jobs && targetDef.beauty && spec.buildBeauty === false) return false;
       if (targetDef.storage && spec.buildStorage === false) return false;
-      if (targetDef.harvestBonus && spec.buildBonus === false) return false;
+      if (targetDef.helps && spec.buildBonus === false) return false;
       if (targetDef.produce && spec.buildPens === false) return false;
       const homes = getHomes(state);
       const radius = targetDef.waterRadius ?? targetDef.marketRadius ?? targetDef.beautyRadius ?? 0;
@@ -1570,7 +1303,7 @@ function clearOwnedWildInRegion(
   }
   if (!target) return null;
   wildIds.delete(target.id);
-  return removeBuilding(state, target.id);
+  return removeBuilding(state, target.id)?.coins ?? null;
 }
 
 /**
@@ -1609,12 +1342,6 @@ function ownedWaterNear(state: GameState, at: { x: number; y: number }): { x: nu
   return best;
 }
 
-function maxHarvestBonusCount(catalog: Catalog): number {
-  const bonusDef = catalog.harvestBonusProviders[0];
-  if (!bonusDef?.harvestBonus) return 0;
-  return Math.ceil(MAX_HARVEST_BONUS / bonusDef.harvestBonus);
-}
-
 function countHarvestBonusBuilt(state: GameState, catalog: Catalog): number {
   let n = 0;
   for (const def of catalog.harvestBonusProviders) n += countBaseKind(state, def.kind);
@@ -1636,13 +1363,6 @@ function takeOneAction(ctx: ActionCtx): boolean {
   const reserveForSeeds = Math.min(fields.length * catalog.minCropCost, 40);
   const foodNeedLow = state.population > 0 && state.food < state.population * 6;
   const urgentFarm = fields.length === 0 || fields.every((f) => !f.crop) || foodNeedLow;
-
-  // Before logging off, harvest ripe crops, plant long/order crops, tidy storehouse.
-  if (ctx.beforeOffline) {
-    if (harvestOneRipe(ctx)) return true;
-    if (fields.some((f) => !f.crop) && plantOneEmpty(ctx)) return true;
-    if (spec.trade !== false && pickTradeAction(ctx, true)) return true;
-  }
 
   // Trade actions (orders & merchant).
   if (spec.trade !== false && pickTradeAction(ctx, false)) return true;
@@ -1712,7 +1432,7 @@ function takeOneAction(ctx: ActionCtx): boolean {
 
   // Quests and land purchases.
   if (spec.followQuests !== false && questBuildAction(ctx)) return true;
-  if (perkAction(ctx, Math.max(reserveForSeeds, eraReserve))) return true;
+  if (perkAction(ctx)) return true;
   if (tryBuyLand(ctx, Math.max(reserveForSeeds, eraReserve))) return true;
 
   // When the active goal asks for a land plot or outer region we have unlocked, save coins for it instead of spending down on extras.
@@ -1775,7 +1495,6 @@ function takeOneAction(ctx: ActionCtx): boolean {
       unhappy,
       homesFilledAndHappy: false,
       wantMoreStorage: false,
-      wantMoreGoodsStorage: false,
       wantMoreJobs: false,
       upgradeQuestActive: false,
       allowPrestige: false,
@@ -1830,9 +1549,8 @@ function takeOneAction(ctx: ActionCtx): boolean {
     }
   }
 
-  // Trader & farmer storehouse / goods capacity check (build barns when storehouse gets tight).
-  const wantGoodsCap = spec.wantGoodsCapacity ?? (spec.kind === 'trader' ? 180 : 120);
-  const goodsTight = GOODS.some(g => state.goods[g.kind] >= state.goodsCapacity * 0.72) || state.goodsCapacity < Math.min(wantGoodsCap, 60 + state.level * 20);
+  // Build barns when the store gets tight.
+  const goodsTight = STORES.some((what) => state[what] >= state.storage * 0.72);
   const foodStorageTight = state.population >= 10 && state.storage < state.population * 12;
 
   // Animal pens / producers (discovered from defs.ts `produce`): farmers & traders build them early.
@@ -1848,10 +1566,10 @@ function takeOneAction(ctx: ActionCtx): boolean {
     }
   }
 
-  // Harvest bonus providers (e.g. windmill) up to MAX_HARVEST_BONUS.
-  if (spec.buildBonus !== false && state.harvestBonus < MAX_HARVEST_BONUS && fields.length >= 6) {
+  // Harvest bonus providers (e.g. windmill), one at a time.
+  if (spec.buildBonus !== false && fields.length >= 6) {
     const bonusDef = bestUnlocked(catalog.harvestBonusProviders, state.level, state.coins - optionalReserve, state.era);
-    if (bonusDef && countHarvestBonusBuilt(state, catalog) < maxHarvestBonusCount(catalog)) {
+    if (bonusDef && countHarvestBonusBuilt(state, catalog) < 2) {
       if (tryBuild(state, bonusDef.kind)) {
         ctx.totalActions++;
         return true;
@@ -1862,10 +1580,7 @@ function takeOneAction(ctx: ActionCtx): boolean {
   // Storage & goods storage providers (e.g. barn): upgrade existing barn first if possible, else build up to cap.
   const maxStorageBuildings = spec.kind === 'trader' || spec.kind === 'farmer' ? 3 : 2;
   if (spec.buildStorage !== false && (foodStorageTight || goodsTight)) {
-    const storageList = goodsTight && catalog.goodsStorageProviders.length > 0
-      ? catalog.goodsStorageProviders
-      : catalog.storageProviders;
-    const storageDef = bestUnlocked(storageList, state.level, state.coins - optionalReserve, state.era);
+    const storageDef = bestUnlocked(catalog.storageProviders, state.level, state.coins - optionalReserve, state.era);
     if (storageDef && countBaseKind(state, storageDef.kind) < maxStorageBuildings) {
       if (tryBuild(state, storageDef.kind)) {
         ctx.totalActions++;
@@ -1916,8 +1631,7 @@ function takeOneAction(ctx: ActionCtx): boolean {
       reserve: optionalReserve,
       unhappy,
       homesFilledAndHappy: allHomesSatisfied && homes.length >= 2,
-      wantMoreStorage: foodStorageTight,
-      wantMoreGoodsStorage: goodsTight,
+      wantMoreStorage: foodStorageTight || goodsTight,
       wantMoreJobs: wantMoreJobs || state.jobs < state.housing + 2,
       upgradeQuestActive: cq?.quest.text.toLowerCase().includes('upgrade') ?? false,
       allowPrestige: homes.length >= 2 && state.happiness >= 70,
@@ -2033,17 +1747,17 @@ function isDeadEndIgnoringWild(state: GameState, catalog: Catalog, wildIds: Set<
   return effectiveCoins < catalog.minFieldAndCropCost;
 }
 
-function recordSnapshot(state: GameState, activeTime: number): Snapshot {
+function recordSnapshot(state: GameState, wallTime: number, activeTime: number): Snapshot {
   return {
-    time: state.time,
+    time: wallTime,
     activeTime,
     level: state.level,
     xp: state.xp,
     coins: Math.round(state.coins),
     food: Math.round(state.food * 10) / 10,
     storage: state.storage,
-    goods: goodsStored(state),
-    goodsCapacity: state.goodsCapacity * GOODS.length,
+    goods: state.wood + state.stone,
+    goodsCapacity: state.storage * 2,
     population: state.population,
     housing: state.housing,
     jobs: state.jobs,
@@ -2069,6 +1783,7 @@ function countBuildingsByKind(state: GameState, wildIds: Set<number>): Partial<R
 
 function drainMarks(
   state: GameState,
+  wallTime: number,
   activeTime: number,
   seenLevels: Set<number>,
   levelTimes: LevelMark[],
@@ -2079,7 +1794,7 @@ function drainMarks(
     for (let lv = 2; lv <= state.level; lv++) {
       if (!seenLevels.has(lv)) {
         seenLevels.add(lv);
-        levelTimes.push({ level: lv, wallTime: state.time, activeTime });
+        levelTimes.push({ level: lv, wallTime, activeTime });
       }
     }
   }
@@ -2091,7 +1806,7 @@ function drainMarks(
           index: q,
           id: QUESTS[q]?.id ?? `q${q}`,
           text: QUESTS[q]?.text ?? `#${q}`,
-          wallTime: state.time,
+          wallTime,
           activeTime,
         });
       }
@@ -2124,11 +1839,9 @@ export function runStrategy(
     seenUpgradeTargets: new Set(),
     cropPlantCounts: {},
     didChurn: false,
-    beforeOffline: false,
     activeTime: 0,
     orderSeen: new Map(),
-    sessionLeft: Infinity,
-    nextAwaySeconds: 0,
+    awaySeconds: 0,
     sheetTap: false,
     trade: {
       ordersFilled: 0,
@@ -2151,7 +1864,7 @@ export function runStrategy(
   const seenLevels = new Set<number>([state.level]);
   const seenQuests = new Set<number>();
   for (let q = 0; q < state.quest; q++) seenQuests.add(q);
-  const snapshots: Snapshot[] = [recordSnapshot(state, 0)];
+  const snapshots: Snapshot[] = [recordSnapshot(state, 0, 0)];
   let nextSnapshot = spec.snapshotEvery;
 
   const stallTracker = new GoalStallTracker(spec.stallSeconds ?? DEFAULT_STALL_SECONDS);
@@ -2163,35 +1876,29 @@ export function runStrategy(
   let lookCooldown = 0;
   let sessions = 0;
   let awayIdx = 0;
-  let awaySecondsRaw = 0;
-  let awaySecondsApplied = 0;
-  let awayCoinsEarned = 0;
-  let awayGoalCoinsEarned = 0;
-  let awayGoalsCompleted = 0;
   let endReason: EndReason = 'horizon';
   let endDetail = `Reached ${Math.round(session.horizonSeconds / 60)} min horizon`;
 
+  /** Time on the wall: the village's own time, and the time the game was closed. */
+  const wall = (): number => state.time + ctx.awaySeconds;
   const isContinuous = session.awaySchedule.length === 0;
   let idleNoActionSeconds = 0;
 
-  while (state.time + 1e-9 < session.horizonSeconds) {
+  while (wall() + 1e-9 < session.horizonSeconds) {
     sessions++;
     const sessionEnd = isContinuous
       ? session.horizonSeconds
-      : Math.min(session.horizonSeconds, state.time + session.activeSeconds);
-    ctx.nextAwaySeconds = isContinuous
-      ? 0
-      : Math.min(MAX_OFFLINE_SECONDS, session.awaySchedule[awayIdx % session.awaySchedule.length]!);
+      : state.time + Math.min(session.horizonSeconds - wall(), session.activeSeconds);
 
     // Adaptive step up to 1.0 s (needsTick runs every 1 s, actions run on exact cooldown).
     while (state.time + 1e-9 < sessionEnd) {
       const waitAction = Math.max(actionCooldown, lookCooldown);
       const toDecision = waitAction > 1e-9 ? waitAction : TICK;
-      const toSnapshot = nextSnapshot > state.time ? nextSnapshot - state.time : 1.0;
+      const toSnapshot = nextSnapshot > wall() ? nextSnapshot - wall() : 1.0;
       const toEnd = sessionEnd - state.time;
       const dt = Math.max(1e-6, Math.min(1.0, toDecision, toSnapshot, toEnd));
 
-      if (state.canals.size > 0) digCanalsOffline(state, dt);
+      if (state.canals.size > 0) digCanals(state, dt);
       stepEconomy(state, dt);
       activeTime += dt;
       ctx.activeTime = activeTime;
@@ -2199,10 +1906,6 @@ export function runStrategy(
       lookCooldown = Math.max(0, lookCooldown - dt);
 
       happinessTracker.sample(state.happiness, state.housing > 0, dt);
-
-      const nearEndOfSession = !isContinuous && sessionEnd - state.time < 25;
-      ctx.beforeOffline = nearEndOfSession;
-      ctx.sessionLeft = isContinuous ? Infinity : sessionEnd - state.time;
 
       if (actionCooldown <= 1e-9 && lookCooldown <= 1e-9) {
         ctx.sheetTap = false;
@@ -2219,18 +1922,18 @@ export function runStrategy(
         if (isDeadEndIgnoringWild(state, catalog, wildIds)) {
           endReason = 'dead_end';
           endDetail = `0 pop, 0 planted crops, ${state.coins} coins after churning decor (ignoring wild tree refunds)`;
-          drainMarks(state, activeTime, seenLevels, levelTimes, seenQuests, questTimes);
-          snapshots.push(recordSnapshot(state, activeTime));
+          drainMarks(state, wall(), activeTime, seenLevels, levelTimes, seenQuests, questTimes);
+          snapshots.push(recordSnapshot(state, wall(), activeTime));
           break;
         }
       }
 
-      drainMarks(state, activeTime, seenLevels, levelTimes, seenQuests, questTimes);
+      drainMarks(state, wall(), activeTime, seenLevels, levelTimes, seenQuests, questTimes);
       stallTracker.update(state, activeTime);
 
-      if (state.time + 1e-9 >= nextSnapshot) {
-        snapshots.push(recordSnapshot(state, activeTime));
-        while (nextSnapshot <= state.time + 1e-9) nextSnapshot += spec.snapshotEvery;
+      if (wall() + 1e-9 >= nextSnapshot) {
+        snapshots.push(recordSnapshot(state, wall(), activeTime));
+        while (nextSnapshot <= wall() + 1e-9) nextSnapshot += spec.snapshotEvery;
       }
 
       idleNoActionSeconds += dt;
@@ -2247,29 +1950,17 @@ export function runStrategy(
     }
 
     if (endReason !== 'horizon') break;
-    if (state.time + 1e-9 >= session.horizonSeconds) break;
 
     if (!isContinuous) {
-      const away = session.awaySchedule[awayIdx % session.awaySchedule.length]!;
+      // The village stands still while the game is closed: only the clock on the wall goes on.
+      ctx.awaySeconds += session.awaySchedule[awayIdx % session.awaySchedule.length]!;
       awayIdx++;
-      awaySecondsRaw += away;
-      const summary = fastForward(state, away);
-      awaySecondsApplied += summary.seconds;
-      awayCoinsEarned += summary.coins;
-      awayGoalCoinsEarned += summary.goalCoins;
-      awayGoalsCompleted += summary.goals;
-      drainMarks(state, activeTime, seenLevels, levelTimes, seenQuests, questTimes);
-      stallTracker.update(state, activeTime);
-      if (state.time + 1e-9 >= nextSnapshot) {
-        snapshots.push(recordSnapshot(state, activeTime));
-        while (nextSnapshot <= state.time + 1e-9) nextSnapshot += spec.snapshotEvery;
-      }
     }
   }
 
   stallTracker.finish(state, activeTime);
-  if (snapshots[snapshots.length - 1]?.time !== state.time) {
-    snapshots.push(recordSnapshot(state, activeTime));
+  if (snapshots[snapshots.length - 1]?.time !== wall()) {
+    snapshots.push(recordSnapshot(state, wall(), activeTime));
   }
   if (endReason === 'horizon' && state.level >= MAX_LEVEL && state.quest >= QUESTS.length) {
     endReason = 'max_level_and_quests';
@@ -2284,15 +1975,15 @@ export function runStrategy(
     seed,
     endReason,
     endDetail,
-    wallTime: state.time,
+    wallTime: wall(),
     activeTime,
     finalLevel: state.level,
     finalXp: state.xp,
     finalCoins: Math.round(state.coins),
     finalFood: Math.round(state.food * 10) / 10,
     finalStorage: state.storage,
-    finalGoods: goodsStored(state),
-    finalGoodsCapacity: state.goodsCapacity * GOODS.length,
+    finalGoods: state.wood + state.stone,
+    finalGoodsCapacity: state.storage * 2,
     finalPopulation: state.population,
     finalHousing: state.housing,
     finalHappiness: Math.round(state.happiness * 10) / 10,
@@ -2305,11 +1996,7 @@ export function runStrategy(
     wildCleared: ctx.wildCleared,
     sessions,
     totalActions: ctx.totalActions,
-    awaySecondsRaw,
-    awaySecondsApplied,
-    awayCoinsEarned,
-    awayGoalCoinsEarned,
-    awayGoalsCompleted,
+    awaySeconds: ctx.awaySeconds,
     totalCollected: state.stats.collected,
     totalUpgraded: state.stats.upgraded,
     totalUpgradesAll: ctx.totalUpgradesAll,
@@ -2447,7 +2134,7 @@ export function runDeadEndProbes(catalog: Catalog, seed: number): DeadEndProbe[]
 
 /**
  * Default player suite covering distinct sensible human styles (attentive, farmer,
- * builder, trader), a greedy baseline, and casual schedules using fastForward.
+ * builder, trader), a greedy baseline, and casual schedules with the game closed in between.
  */
 export function defaultStrategies(
   activeHours: number,
@@ -2570,13 +2257,12 @@ export function defaultStrategies(
     },
     {
       id: 'casual_30m',
-      description: 'Casual check-ins: 2 min active at half APM, 30 min away (fastForward), repeats.',
+      description: 'Casual check-ins: 2 min active at half APM, 30 min with the game closed (the village stands still), repeats.',
       sensible: true,
       kind: 'attentive',
       maxHomes: 12,
       decorVariety: 0.6,
       cropMode: 'balanced',
-      offlineCropMode: 'surplus_harvest',
       stallSeconds,
       session: {
         activeSeconds: 120,
@@ -2589,13 +2275,12 @@ export function defaultStrategies(
     },
     {
       id: 'casual_120m',
-      description: `Casual check-ins: 2 min active at half APM, ${MAX_OFFLINE_SECONDS / 60} min away (at offline cap), repeats.`,
+      description: 'Casual check-ins: 2 min active at half APM, 2 h with the game closed, repeats.',
       sensible: true,
       kind: 'attentive',
       maxHomes: 12,
       decorVariety: 0.6,
       cropMode: 'balanced',
-      offlineCropMode: 'surplus_harvest',
       stallSeconds,
       session: {
         activeSeconds: 120,
@@ -2608,13 +2293,12 @@ export function defaultStrategies(
     },
     {
       id: 'casual_daily',
-      description: 'Few-times-a-day phone player: 3 min active at half APM, 4h/6h/14h away via fastForward.',
+      description: 'Few-times-a-day phone player: 3 min active at half APM, 4h/6h/14h with the game closed.',
       sensible: true,
       kind: 'attentive',
       maxHomes: 12,
       decorVariety: 0.7,
       cropMode: 'balanced',
-      offlineCropMode: 'surplus_harvest',
       stallSeconds,
       session: {
         activeSeconds: 180,

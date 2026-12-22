@@ -1,14 +1,13 @@
 // What the seasons, the weather and the hour do to the farm: how fast each crop
 // grows, how fast each pen and workplace makes its batch, and how much a
 // harvest gives. All of it comes from the moment (see `momentAt`), which
-// follows from the seed and the clock alone, so nothing here is saved and a
-// village caught up after a while away sees the same seasons it would have.
+// follows from the seed and the clock alone, so nothing here is saved.
 // The numbers are in defs.ts (CROP_SEASONS, PRODUCE_BOOSTS and around).
 
 import {
   BUILDINGS, CROPS, CROP_ORDER, CROP_SEASONS, DAY_PHASES, IN_SEASON_GROWTH, OFF_SEASON_GROWTH,
   PRODUCE_BOOSTS, IRRIGATION_GROWTH, RAIN_GROWTH, SEASONS, SNOW_GROWTH, WEATHER,
-  type Boost, type CropKind, type DayPhase, type ProduceGood, type Season, type WeatherKind,
+  type Boost, type BoostKind, type CropKind, type DayPhase, type Season, type WeatherKind,
 } from './defs';
 import { isIrrigated, type Building, type GameState } from './state';
 import { dayPhase, seasonAt, timeOfDay, weatherAt } from './weather';
@@ -20,7 +19,7 @@ export interface Moment {
   phase: DayPhase;
 }
 
-export function momentAt(state: Pick<GameState, 'seed' | 'time' | 'localClock'>): Moment {
+export function momentAt(state: Pick<GameState, 'seed' | 'time'>): Moment {
   return { season: seasonAt(state), weather: weatherAt(state), phase: dayPhase(timeOfDay(state)) };
 }
 
@@ -54,14 +53,12 @@ export function cropGrowthRate(state: GameState, b: Building, rain?: number, m =
 /**
  * True when a crop ripened in its best season: the goals count those. It is
  * the season it ripened in, not the one it is picked in, so a crop sown in its
- * season and picked after a while away still counts. A crop's planting time
+ * season and picked later still counts. A crop's planting time
  * moves with its pace (see `tendGrowth`), so it ripened at `ripeAt` =
- * planting time + grow time; following the phone's clock, whose seasons last
- * months, the season now.
+ * planting time + grow time.
  */
-export function ripenedInSeason(state: Pick<GameState, 'localClock'>, kind: CropKind, ripeAt: number): boolean {
-  const season = seasonAt({ time: ripeAt, localClock: state.localClock });
-  return cropSeason(kind, season) === 'best';
+export function ripenedInSeason(kind: CropKind, ripeAt: number): boolean {
+  return cropSeason(kind, seasonAt({ time: ripeAt })) === 'best';
 }
 
 /** Crops that thrive in a season, or grow slowly in it, in the seed cards' order. */
@@ -78,18 +75,18 @@ export function boostHolds(b: Boost, m: Moment): boolean {
     && (!b.phases || b.phases.includes(m.phase));
 }
 
-/** How fast batches of a good come at this moment, against the pen's `seconds` (1 as listed, 0 not at all). */
-export function produceRate(good: ProduceGood, m: Moment): number {
-  const boosts = PRODUCE_BOOSTS[good];
-  if (!boosts) return 1;
+/** How fast batches come at this moment, against the building's `seconds` (1 as listed, 0 not at all). */
+export function produceRate(boost: BoostKind | undefined, m: Moment): number {
+  if (!boost) return 1;
+  const boosts = PRODUCE_BOOSTS[boost];
   let rate = 1;
   for (let i = 0; i < boosts.length; i++) if (boostHolds(boosts[i]!, m)) rate *= boosts[i]!.rate;
   return rate;
 }
 
-/** The boosts of a good that hold at this moment. */
-export function boostsNow(good: ProduceGood, m: Moment): Boost[] {
-  return (PRODUCE_BOOSTS[good] ?? []).filter((b) => boostHolds(b, m));
+/** The boosts of a batch that hold at this moment. */
+export function boostsNow(boost: BoostKind | undefined, m: Moment): Boost[] {
+  return boost ? PRODUCE_BOOSTS[boost].filter((b) => boostHolds(b, m)) : [];
 }
 
 // ---- The rule ---------------------------------------------------------------------
@@ -112,7 +109,7 @@ export function tendGrowth(state: GameState, m: Moment): void {
     }
     const produce = BUILDINGS[b.kind].produce;
     if (!produce || time - b.batchStart >= produce.seconds) continue;
-    const extra = produceRate(produce.good, m) - 1;
+    const extra = produceRate(produce.boost, m) - 1;
     if (extra !== 0) b.batchStart = Math.min(time, b.batchStart - extra);
   }
 }
@@ -167,8 +164,8 @@ export function boostLines(m: Moment): string[] {
   const w = WEATHER[m.weather];
   if (w.rain > 0) weather.push('crops grow faster');
   if (w.snow > 0) weather.push('crops grow slowly under the snow');
-  for (const good of Object.keys(PRODUCE_BOOSTS) as ProduceGood[]) {
-    for (const b of boostsNow(good, m)) add(b.weather ? weather : b.phases ? phase : season, b.text);
+  for (const boost of Object.keys(PRODUCE_BOOSTS) as BoostKind[]) {
+    for (const b of boostsNow(boost, m)) add(b.weather ? weather : b.phases ? phase : season, b.text);
   }
   const lines: string[] = [];
   const s = SEASONS[m.season];
@@ -178,7 +175,7 @@ export function boostLines(m: Moment): string[] {
   return lines;
 }
 
-/** Said when a season comes, e.g. "🍂 Autumn has come: potatoes, cabbages and pumpkins thrive. Golden leaves…". */
+/** Said when a season comes, e.g. "🍂 Autumn has come: wheat and pumpkins thrive. Golden leaves…". */
 export function seasonArrival(season: Season): string {
   const def = SEASONS[season];
   const best = cropsIn(season, 'best');
@@ -200,8 +197,8 @@ export function cropPaceNote(kind: CropKind, m: Moment): string {
 }
 
 /** A pen's or workplace's pace now in a few words, e.g. "📉 −20% now · Rain", "💤 Resting · Winter", or ''. */
-export function producePaceNote(good: ProduceGood, m: Moment): string {
-  return paceNote(produceRate(good, m), boostReasons(boostsNow(good, m), m));
+export function producePaceNote(boost: BoostKind | undefined, m: Moment): string {
+  return paceNote(produceRate(boost, m), boostReasons(boostsNow(boost, m), m));
 }
 
 function paceNote(rate: number, why: string): string {
@@ -248,9 +245,9 @@ export function slowestCropRate(kind: CropKind): number {
   return min;
 }
 
-/** The slowest batches of a good can come at any moment of the year (0 when they rest at times). */
-export function slowestProduceRate(good: ProduceGood): number {
+/** The slowest a batch can come at any moment of the year. */
+export function slowestProduceRate(boost: BoostKind | undefined): number {
   let min = Infinity;
-  for (const m of moments()) min = Math.min(min, produceRate(good, m));
+  for (const m of moments()) min = Math.min(min, produceRate(boost, m));
   return min;
 }

@@ -21,7 +21,64 @@ export const MAX_SPEED = 60;
 
 export const START_COINS = 400;
 export const START_FOOD = 80;
-export const BASE_STORAGE = 150;
+
+// ---- Resources ------------------------------------------------------------------
+
+/** What the village keeps in store, up to the one limit they share (`GameState.storage`). */
+export type Stored = 'food' | 'wood' | 'stone';
+/** Everything there is to have. Coins have no limit. */
+export type Resource = 'coins' | Stored;
+export const STORES: readonly Stored[] = ['food', 'wood', 'stone'];
+export const RESOURCES: readonly Resource[] = ['coins', ...STORES];
+/** What building and improving can cost besides coins: at most one of them each. */
+export const MATERIALS = ['wood', 'stone'] as const;
+export type Material = (typeof MATERIALS)[number];
+
+export interface ResourceDef {
+  kind: Resource;
+  name: string;
+  emoji: string;
+  /** In plain words, for the interface: where it comes from, and what the village needs it for. */
+  from: string;
+  use: string;
+}
+
+/**
+ * The one table of where each resource comes from and what it is for. Read it
+ * through `resourceInfo` (eras.ts): the two materials can change with the era.
+ */
+export const RESOURCE_INFO: Record<Resource, ResourceDef> = {
+  coins: {
+    kind: 'coins', name: 'Coins', emoji: '🪙',
+    from: 'Taxes, orders and goals. Sheep, the weaver and the mine bring coins too.',
+    use: 'Pays for seeds, land, buildings and upgrades.',
+  },
+  food: {
+    kind: 'food', name: 'Food', emoji: '🍞',
+    from: 'Fields, hens, ducks, cows, fish, berries and foragers.',
+    use: 'Villagers eat it. Well-fed villages are happy and grow.',
+  },
+  wood: {
+    kind: 'wood', name: 'Wood', emoji: '🪵',
+    from: "The Woodcutter's Lodge. Clearing wild trees gives a little.",
+    use: 'Builds and improves until the village becomes a town.',
+  },
+  stone: {
+    kind: 'stone', name: 'Stone', emoji: '🪨',
+    from: 'The Stone Yard and the Quarry. Clearing rocks gives a little.',
+    use: 'Raises the great halls, barns and works of a town and a city.',
+  },
+};
+
+/** What one unit is worth in coins: orders and the merchant reckon with it. */
+export const VALUE: Record<Stored, number> = { food: 0.5, wood: 3, stone: 8 };
+
+/**
+ * The most food, wood and stone a village can keep, each, before its town hall
+ * and barns add to it. No single batch is ever bigger than this, so whatever
+ * waits for room gets in once some is used.
+ */
+export const BASE_STORAGE = 400;
 
 /** One villager eats one food every this many seconds. */
 export const EAT_SECONDS = 30;
@@ -34,28 +91,14 @@ export const TAX_RATE = 0.04;
  */
 export const HUNGRY_HAPPINESS = 0.5;
 /**
- * While the purse holds fewer coins than this, the town hall pays a small
- * allowance (coins per second), so a player who spends everything can always
- * afford a field and seeds again.
+ * While the coins and all that is in store are together worth fewer coins than
+ * this (see VALUE), the town hall pays a small allowance (coins per second), so
+ * a player who spends everything can always afford a field and seeds again.
  */
-export const ALLOWANCE_BELOW = 40;
+export const ALLOWANCE_BELOW = 80;
 export const ALLOWANCE_RATE = 0.2;
-/**
- * When the food store holds less than this many seconds of eating, villagers
- * bring in a ripe harvest (or a pen's batch) themselves, one a second, and sow
- * the same seed again if the purse allows: a village with a well-kept farm
- * stays fed, if not well fed, while the player is away. They bring in only the
- * food: no goods, no experience, no goal. The store stays low, so homes stay
- * content rather than happy until the player comes back to farm.
- */
-export const LARDER_LOW_SECONDS = 45;
-/** Surplus food beyond storage is sold for this many coins each. */
-export const SURPLUS_PRICE = 0.5;
-/** Fraction of the build cost returned when a building is removed. */
+/** Share of all that was paid, improvements too, that clearing a finished building gives back. An unfinished one gives back everything. */
 export const REFUND = 0.5;
-/** Longest time the village keeps running while the game is closed. */
-export const MAX_OFFLINE_SECONDS = 2 * 3600;
-
 export type BuildingKind =
   | 'townhall' | 'cottage' | 'cottage_2' | 'cottage_3' | 'field' | 'road' | 'well' | 'market' | 'barn'
   | 'woodcutter_lodge' | 'stonecutter_yard' | 'sawmill' | 'construction_site'
@@ -99,17 +142,17 @@ export type Region = 'valley' | 'hills' | 'river' | 'forest' | 'road';
 export const RING = 12;
 
 export const REGION_INFO: Record<Exclude<Region, 'valley'>, { name: string; emoji: string; desc: string }> = {
-  hills: { name: 'Northern Hills', emoji: '⛰️', desc: 'Stony hills: quarry stone here, and later dig a mine for gems.' },
+  hills: { name: 'Northern Hills', emoji: '⛰️', desc: 'Stony hills: quarry stone here, and later dig a mine whose gems fill the purse.' },
   river: { name: 'Eastern River', emoji: '🏞️', desc: 'A river runs through it: build fishing docks on its banks.' },
-  forest: { name: 'Southern Forest', emoji: '🌲', desc: 'Deep woods full of berries: foragers and beehives work here.' },
+  forest: { name: 'Southern Forest', emoji: '🌲', desc: 'Deep woods full of berries and mushrooms: foragers bring food from here.' },
   road: { name: 'Western Road', emoji: '🛤️', desc: 'The road to the next town: caravans stop here with big orders.' },
 };
 
 export type AnimalKind = 'chicken' | 'sheep' | 'cow';
 
 /**
- * What a pen of animals, or a workplace of the outer regions, makes. One batch
- * at a time; it waits to be collected.
+ * What a pen of animals or a workplace makes: one resource. One batch at a
+ * time; it waits to be collected, and for room in the store.
  */
 export interface ProduceDef {
   /** The animals that live in a pen; none for a workplace. */
@@ -118,25 +161,36 @@ export interface ProduceDef {
   count: number;
   /** Plural, as in "Eggs are ready". */
   name: string;
-  /** One unit of the good, as in "for each egg". */
-  one: string;
   emoji: string;
   /** Seconds from the start of a batch until it can be collected. */
   seconds: number;
-  /** Given per collection. Food that does not fit in storage is sold. */
-  food: number;
-  /** The kind of good a batch is, and how many units of it go into the storehouse. */
-  good: ProduceGood;
-  goods: number;
-  /** Base price of one unit of the good, in coins. */
-  price: number;
+  /** The resource a batch gives, and how much of it. */
+  gives: Resource;
+  amount: number;
   xp: number;
-  /**
-   * What a batch is made from (a water mill grinds wheat): taken from the
-   * storehouse when the batch is collected, which waits until it is there.
-   */
-  input?: { good: GoodKind; count: number };
+  /** What the seasons, the weather and the hour do to its pace (see PRODUCE_BOOSTS); none for work that never varies. */
+  boost?: BoostKind;
 }
+
+/** What a helper helps: every field, animal pen, woodcutter or stonecutter, or the taxes of every home. */
+export type Helped = 'fields' | 'pens' | 'wood' | 'stone' | 'taxes';
+
+/**
+ * A building that makes nothing itself: what it helps gives this much more
+ * (0.5 = 50%). Helpers of the whole village add up, to MAX_HELP; of those with
+ * a `radius` the best one near a building counts.
+ */
+export interface HelpDef {
+  what: Helped;
+  bonus: number;
+  /** Only what stands within this many tiles. */
+  radius?: number;
+}
+export const HELPED_NAMES: Record<Helped, string> = {
+  fields: 'food from fields', pens: 'from animal pens', wood: 'wood', stone: 'stone', taxes: 'taxes',
+};
+/** The most all helpers together add to anything. */
+export const MAX_HELP = 1;
 
 export interface BuildingDef {
   kind: BuildingKind;
@@ -161,16 +215,15 @@ export interface BuildingDef {
    */
   upgradeTo?: BuildingKind;
   jobs?: number;
+  /** Adds this much to the one limit food, wood and stone share. */
   storage?: number;
-  /** Extra capacity for each good. */
-  goodsStorage?: number;
+  /** What it does for other buildings. */
+  helps?: HelpDef;
   waterRadius?: number;
   marketRadius?: number;
   /** Beauty points given to every home within `beautyRadius`. */
   beauty?: number;
   beautyRadius?: number;
-  /** Extra harvest yield as a fraction (0.25 = +25%). */
-  harvestBonus?: number;
   /** Can be placed repeatedly by dragging a finger. */
   paint?: boolean;
   /** Villagers can walk across it. */
@@ -199,10 +252,9 @@ export interface BuildingDef {
    */
   leisure?: 'swim' | 'boat';
   leisureRadius?: number;
-  /** Paid from the storehouse when building or improving into this kind. */
+  /** Paid from the store when building or improving into this kind, besides coins: one of the two at most. */
   wood?: number;
   stone?: number;
-  planks?: number;
   /** Timed projects use the 2×2 construction site until finished. */
   buildSeconds?: number;
   /**
@@ -222,23 +274,21 @@ export interface BuildingDef {
    * home counts the best one beside it, once.
    */
   doorstep?: number;
-  /** Extra units of goods every animal pen within `beautyRadius` gives per batch (the best one counts). */
-  penGoods?: number;
 }
 
-export const MATERIALS = ['wood', 'stone', 'planks'] as const;
 export const TREE_REGROW_SECONDS = 10 * 60;
-export const TREE_WOOD = 4;
+/** What clearing a wild tree, rock or crag gives. It always goes into the store, full or not. */
+export const TREE_WOOD = 2;
 export const ROCK_STONE = 3;
 export const OUTCROP_STONE = 8;
 
-const WOOD_BATCH: ProduceDef = { count: 0, name: 'Wood', one: 'Log', emoji: '🪵', seconds: 60, food: 0, good: 'wood', goods: 4, price: 3, xp: 2 };
-const STONE_BATCH: ProduceDef = { count: 0, name: 'Stone', one: 'Stone', emoji: '🪨', seconds: 90, food: 0, good: 'stone', goods: 3, price: 8, xp: 2 };
-const PLANK_BATCH: ProduceDef = {
-  count: 0, name: 'Planks', one: 'Plank', emoji: '🪚', seconds: 90, food: 0, good: 'planks', goods: 2, price: 10, xp: 5,
-  input: { good: 'wood', count: 4 },
-};
+const WOOD_BATCH: ProduceDef = { count: 0, name: 'Logs', emoji: '🪵', seconds: 60, gives: 'wood', amount: 4, xp: 2 };
+const STONE_BATCH: ProduceDef = { count: 0, name: 'Stone', emoji: '🪨', seconds: 90, gives: 'stone', amount: 3, xp: 2 };
 
+/**
+ * Costs: coins, and at most one of wood and stone. Whatever opens with a
+ * hamlet or a village takes wood, whatever opens with a town or later stone.
+ */
 export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   // The town hall is improved once for each settlement era (see ERAS): each
   // tier gives more work, comfort and storage, and is raised only once the
@@ -250,26 +300,26 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   },
   townhall_2: {
     kind: 'townhall_2', name: 'Clock Hall', emoji: '🏛️', w: 3, h: 3, cost: 700, level: 4,
-    category: null, xp: 60, jobs: 6, beauty: 5, beautyRadius: 9, storage: 100, goodsStorage: 20, removable: false,
+    category: null, xp: 60, jobs: 6, beauty: 5, beautyRadius: 9, storage: 200, wood: 40, removable: false,
     upgradeTo: 'townhall_3',
     desc: 'The town hall with a clock tower over the door: the hall of a village. Work for 6 villagers.',
   },
   townhall_3: {
     kind: 'townhall_3', name: 'Grand Hall', emoji: '🏛️', w: 3, h: 3, cost: 2700, level: 6,
-    category: null, xp: 150, jobs: 8, beauty: 7, beautyRadius: 11, storage: 250, goodsStorage: 50, removable: false,
+    category: null, xp: 150, jobs: 8, beauty: 7, beautyRadius: 11, storage: 500, stone: 60, removable: false,
     upgradeTo: 'townhall_4',
     desc: 'A copper roof, a balcony and a gilded lantern: the hall of a town. Work for 8 villagers.',
   },
   townhall_4: {
     kind: 'townhall_4', name: 'Guildhall', emoji: '🏛️', w: 3, h: 3, cost: 7700, level: 8,
-    category: null, xp: 250, jobs: 10, beauty: 9, beautyRadius: 13, storage: 500, goodsStorage: 100, removable: false,
-    upgradeTo: 'townhall_5', stone: 30,
+    category: null, xp: 250, jobs: 10, beauty: 9, beautyRadius: 13, storage: 1000, removable: false,
+    upgradeTo: 'townhall_5', stone: 250,
     desc: 'Brick and hill stone, with a weighing room for the merchants: the hall of a market town. Work for 10.',
   },
   townhall_5: {
     kind: 'townhall_5', name: 'City Hall', emoji: '🏛️', w: 3, h: 3, cost: 17700, level: 10,
-    category: null, xp: 400, jobs: 12, beauty: 11, beautyRadius: 15, storage: 900, goodsStorage: 180, removable: false,
-    stone: 60,
+    category: null, xp: 400, jobs: 12, beauty: 11, beautyRadius: 15, storage: 2000, removable: false,
+    stone: 800,
     desc: 'A dome over a colonnade and a bell heard across the map: the hall of a city. Work for 12.',
   },
   cottage: {
@@ -279,73 +329,73 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   },
   cottage_2: {
     kind: 'cottage_2', name: 'Timber House', emoji: '🏠', w: 2, h: 2, cost: 240, level: 3,
-    category: null, xp: 20, housing: 6, upgradeTo: 'cottage_3',
+    category: null, xp: 20, housing: 6, wood: 10, upgradeTo: 'cottage_3',
     desc: 'A cottage with a second storey. Home for 6 villagers.',
   },
   cottage_3: {
     kind: 'cottage_3', name: 'Grand House', emoji: '🏘️', w: 2, h: 2, cost: 480, level: 6,
-    category: null, xp: 40, housing: 9, era: 1,
+    category: null, xp: 40, housing: 9, era: 1, wood: 20,
     desc: 'The finest home in the valley. Home for 9 villagers.',
   },
   field: {
     kind: 'field', name: 'Field', emoji: '🟫', w: 2, h: 2, cost: 30, level: 1,
     category: 'farm', xp: 3, jobs: 1, paint: true,
-    desc: 'Plant crops here and harvest them for food and goods to trade.',
+    desc: 'Plant crops here and harvest them for food.',
   },
   barn: {
     kind: 'barn', name: 'Barn', emoji: '🛖', w: 2, h: 2, cost: 300, level: 3,
-    category: 'storage', xp: 25, jobs: 2, storage: 250, goodsStorage: 60, upgradeTo: 'barn_2',
-    desc: 'Stores 250 more food and 60 more of each good, and gives work to 2 villagers.',
+    category: 'storage', xp: 25, jobs: 2, storage: 200, wood: 20, upgradeTo: 'barn_2',
+    desc: 'Room for 200 more food, 200 more wood and 200 more stone. Work for 2 villagers.',
   },
   barn_2: {
-    kind: 'barn_2', name: 'Big Barn', emoji: '🛖', w: 2, h: 2, cost: 750, level: 5, planks: 4,
-    category: null, xp: 40, jobs: 3, storage: 550, goodsStorage: 140, era: 1, upgradeTo: 'barn_3',
-    desc: 'A raised hay loft. Stores 550 food and 140 of each good, and gives work to 3 villagers.',
+    kind: 'barn_2', name: 'Big Barn', emoji: '🛖', w: 2, h: 2, cost: 750, level: 5, wood: 60,
+    category: null, xp: 40, jobs: 3, storage: 500, era: 1, upgradeTo: 'barn_3',
+    desc: 'A raised hay loft: room for 500 more of food, wood and stone. Work for 3 villagers.',
   },
   barn_3: {
-    kind: 'barn_3', name: 'Loft Barn', emoji: '🛖', model: 'barn_2', w: 2, h: 2, cost: 1700, level: 6, planks: 8, stone: 12,
-    category: null, xp: 70, jobs: 5, storage: 1100, goodsStorage: 280, era: 2, upgradeTo: 'barn_4',
-    desc: 'A second loft keeps grain dry and leaves more room for building supplies.',
+    kind: 'barn_3', name: 'Loft Barn', emoji: '🛖', model: 'barn_2', w: 2, h: 2, cost: 1700, level: 6, stone: 100,
+    category: null, xp: 70, jobs: 5, storage: 1000, era: 2, upgradeTo: 'barn_4',
+    desc: 'A second loft keeps everything dry: room for 1,000 more of food, wood and stone.',
   },
   barn_4: {
-    kind: 'barn_4', name: 'Granary', emoji: '🛖', model: 'barn_2', w: 2, h: 2, cost: 3500, level: 8, planks: 14, stone: 24,
-    category: null, xp: 110, jobs: 8, storage: 1750, goodsStorage: 450, era: 3, upgradeTo: 'barn_5',
-    desc: 'Stone-lined bins hold the harvest. Racks above keep timber and trade goods safe.',
+    kind: 'barn_4', name: 'Granary', emoji: '🛖', model: 'barn_2', w: 2, h: 2, cost: 3500, level: 8, stone: 300,
+    category: null, xp: 110, jobs: 8, storage: 1800, era: 3, upgradeTo: 'barn_5',
+    desc: 'Stone-lined bins and tall racks: room for 1,800 more of food, wood and stone.',
   },
   barn_5: {
-    kind: 'barn_5', name: 'City Granary', emoji: '🛖', model: 'barn_2', w: 2, h: 2, cost: 6900, level: 10, planks: 24, stone: 40,
-    category: null, xp: 180, jobs: 12, storage: 2750, goodsStorage: 700, era: 4,
-    desc: 'Hoists bring full carts of provisions up to the top floor.',
+    kind: 'barn_5', name: 'City Granary', emoji: '🛖', model: 'barn_2', w: 2, h: 2, cost: 6900, level: 10, stone: 700,
+    category: null, xp: 180, jobs: 12, storage: 3000, era: 4,
+    desc: 'Hoists bring full carts up to the top floor: room for 3,000 more of food, wood and stone.',
   },
   windmill: {
     kind: 'windmill', name: 'Windmill', emoji: '🌬️', w: 2, h: 2, cost: 500, level: 4,
-    category: 'farm', xp: 40, jobs: 3, harvestBonus: 0.25,
-    desc: 'Every harvest gives 25% more food (two windmills give 50%, the most). Work for 3 villagers.',
+    category: 'farm', xp: 40, jobs: 3, wood: 30, helps: { what: 'fields', bonus: 0.25 },
+    desc: 'Grinds the grain: every field gives 25% more food. Work for 3 villagers.',
   },
   coop: {
     kind: 'coop', name: 'Chicken Coop', emoji: '🐔', w: 2, h: 2, cost: 160, level: 2,
     category: 'animals', xp: 18, jobs: 2,
     upgradeTo: 'coop_2',
-    produce: { animal: 'chicken', count: 3, name: 'Eggs', one: 'Egg', emoji: '🥚', seconds: 90, food: 14, good: 'eggs', goods: 3, price: 4, xp: 4 },
-    desc: 'A few hens who lay eggs. Tap the coop when they are ready.',
+    produce: { animal: 'chicken', count: 3, name: 'Eggs', emoji: '🥚', seconds: 90, gives: 'food', amount: 24, xp: 4, boost: 'eggs' },
+    desc: 'A few hens who lay eggs: food. Tap the coop when they are ready.',
   },
   coop_2: {
-    kind: 'coop_2', name: 'Hen House', emoji: '🐔', w: 2, h: 2, cost: 420, level: 4,
+    kind: 'coop_2', name: 'Hen House', emoji: '🐔', w: 2, h: 2, cost: 420, level: 4, wood: 15,
     category: null, xp: 25, jobs: 3,
-    produce: { animal: 'chicken', count: 5, name: 'Eggs', one: 'Egg', emoji: '🥚', seconds: 90, food: 24, good: 'eggs', goods: 5, price: 4, xp: 6 },
+    produce: { animal: 'chicken', count: 5, name: 'Eggs', emoji: '🥚', seconds: 90, gives: 'food', amount: 40, xp: 6, boost: 'eggs' },
     desc: 'A laying wing for more hens. Bigger batches of eggs.',
   },
   sheep_pen: {
-    kind: 'sheep_pen', name: 'Sheep Pen', emoji: '🐑', w: 3, h: 3, cost: 360, level: 4,
+    kind: 'sheep_pen', name: 'Sheep Pen', emoji: '🐑', w: 3, h: 3, cost: 360, level: 4, wood: 20,
     category: 'animals', xp: 35, jobs: 3,
-    produce: { animal: 'sheep', count: 3, name: 'Wool', one: 'Wool', emoji: '🧶', seconds: 300, food: 0, good: 'wool', goods: 3, price: 28, xp: 12 },
-    desc: 'Sheep whose wool fetches a good price.',
+    produce: { animal: 'sheep', count: 3, name: 'Wool', emoji: '🧶', seconds: 300, gives: 'coins', amount: 90, xp: 12, boost: 'wool' },
+    desc: 'Sheep whose wool is sold for coins as it is shorn.',
   },
   cow_pen: {
-    kind: 'cow_pen', name: 'Cow Pen', emoji: '🐄', w: 3, h: 3, cost: 550, level: 6,
+    kind: 'cow_pen', name: 'Cow Pen', emoji: '🐄', w: 3, h: 3, cost: 550, level: 6, wood: 30,
     category: 'animals', xp: 55, jobs: 4,
-    produce: { animal: 'cow', count: 2, name: 'Milk', one: 'Milk', emoji: '🥛', seconds: 240, food: 60, good: 'milk', goods: 3, price: 15, xp: 14 },
-    desc: 'Cows give milk: plenty of food and some to trade.',
+    produce: { animal: 'cow', count: 2, name: 'Milk', emoji: '🥛', seconds: 240, gives: 'food', amount: 110, xp: 14, boost: 'milk' },
+    desc: 'Cows give milk: plenty of food in one go.',
   },
   well: {
     kind: 'well', name: 'Well', emoji: '💧', w: 1, h: 1, cost: 80, level: 1,
@@ -369,19 +419,19 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
     desc: 'Shopping for homes within 8 tiles. Work for 3 villagers.',
   },
   market_2: {
-    kind: 'market_2', name: 'Covered Market', emoji: '🛒', w: 2, h: 2, cost: 850, level: 5,
+    kind: 'market_2', name: 'Covered Market', emoji: '🛒', w: 2, h: 2, cost: 850, level: 5, wood: 40,
     category: null, xp: 40, jobs: 5, marketRadius: 11, era: 1,
     desc: 'Stalls under one big roof. Shopping for homes within 11 tiles, and work for 5 villagers.',
   },
   tavern: {
-    kind: 'tavern', name: 'Tavern', emoji: '🍺', w: 2, h: 2, cost: 600, level: 5,
+    kind: 'tavern', name: 'Tavern', emoji: '🍺', w: 2, h: 2, cost: 600, level: 5, wood: 30,
     category: 'services', xp: 45, jobs: 3, beauty: 6, beautyRadius: 8,
     upgradeTo: 'tavern_2',
     desc: 'A cheerful evening spot. Big comfort boost within 8 tiles.',
   },
   tavern_2: {
     kind: 'tavern_2', name: 'Inn', emoji: '🍺', w: 2, h: 2, cost: 1500, level: 7,
-    category: null, xp: 60, jobs: 4, beauty: 8, beautyRadius: 10, stone: 12, era: 2,
+    category: null, xp: 60, jobs: 4, beauty: 8, beautyRadius: 10, stone: 60, era: 2,
     desc: 'Rooms upstairs and tables outside. Comfort for homes within 10 tiles.',
   },
   tree_oak: {
@@ -416,8 +466,8 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   },
   haystack: {
     kind: 'haystack', name: 'Haystack', emoji: '🌾', w: 1, h: 1, cost: 15, level: 3,
-    category: 'animals', xp: 1, beauty: 1, beautyRadius: 3, penGoods: 1,
-    desc: 'Golden bales of fodder: animal pens within 3 tiles give one more of their goods a batch.',
+    category: 'animals', xp: 1, beauty: 1, beautyRadius: 3, helps: { what: 'pens', bonus: 0.2, radius: 3 },
+    desc: 'Golden bales of fodder: animal pens within 3 tiles give 20% more.',
   },
   lamp: {
     kind: 'lamp', name: 'Lamp Post', emoji: '💡', w: 1, h: 1, cost: 45, level: 3,
@@ -455,32 +505,32 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
     desc: 'The pride of the village square.',
   },
   workshop: {
-    kind: 'workshop', name: 'Workshop', emoji: '🔨', w: 2, h: 2, cost: 360, level: 3, wood: 4, stone: 2, buildSeconds: 60,
+    kind: 'workshop', name: 'Workshop', emoji: '🔨', w: 2, h: 2, cost: 360, level: 3, wood: 10, buildSeconds: 60,
     category: 'crafts', xp: 45, jobs: 4, upgradeTo: 'workshop_2',
     desc: 'Benches, tools and sawdust. Work for 4 villagers.',
   },
   workshop_2: {
-    kind: 'workshop_2', name: 'Joinery', emoji: '🔨', w: 2, h: 2, cost: 900, level: 6, planks: 6,
+    kind: 'workshop_2', name: 'Joinery', emoji: '🔨', w: 2, h: 2, cost: 900, level: 6, wood: 40,
     category: null, xp: 60, jobs: 7, era: 1, upgradeTo: 'workshop_3',
     desc: 'A dormer loft over the benches. Work for 7 villagers.',
   },
   workshop_3: {
-    kind: 'workshop_3', name: 'Master Joinery', emoji: '🔨', model: 'workshop_2', w: 2, h: 2, cost: 2200, level: 8, planks: 12, stone: 8,
+    kind: 'workshop_3', name: 'Master Joinery', emoji: '🔨', model: 'workshop_2', w: 2, h: 2, cost: 2200, level: 8, stone: 120,
     category: null, xp: 100, jobs: 14, era: 3,
     desc: 'Master carpenters and their apprentices share a new floor of workbenches.',
   },
   bakery: {
-    kind: 'bakery', name: 'Bakery', emoji: '🥖', w: 2, h: 2, cost: 480, level: 4, wood: 4, stone: 4, buildSeconds: 90,
-    category: 'crafts', xp: 50, jobs: 6, upgradeTo: 'bakery_2',
-    desc: 'Warm bread every morning. Work for 6 villagers.',
+    kind: 'bakery', name: 'Bakery', emoji: '🥖', w: 2, h: 2, cost: 480, level: 4, wood: 20, buildSeconds: 90,
+    category: 'crafts', xp: 50, jobs: 6, helps: { what: 'taxes', bonus: 0.1 }, upgradeTo: 'bakery_2',
+    desc: 'Warm bread for every home, which pays 10% more taxes. Work for 6 villagers.',
   },
   bakery_2: {
-    kind: 'bakery_2', name: 'Bakehouse', emoji: '🥖', w: 2, h: 2, cost: 1150, level: 7, planks: 4,
-    category: null, xp: 70, jobs: 9, era: 2,
-    desc: 'An upper floor and a second oven. Work for 9 villagers.',
+    kind: 'bakery_2', name: 'Bakehouse', emoji: '🥖', w: 2, h: 2, cost: 1150, level: 7, stone: 50,
+    category: null, xp: 70, jobs: 9, helps: { what: 'taxes', bonus: 0.15 }, era: 2,
+    desc: 'An upper floor and a second oven: homes pay 15% more taxes. Work for 9 villagers.',
   },
   school: {
-    kind: 'school', name: 'School', emoji: '🏫', w: 3, h: 3, cost: 900, level: 6,
+    kind: 'school', name: 'School', emoji: '🏫', w: 3, h: 3, cost: 900, level: 6, wood: 50,
     category: 'services', xp: 90, jobs: 6, beauty: 6, beautyRadius: 9, era: 1,
     desc: 'Lessons and a bell. Work for 6 villagers, and homes within 9 tiles are proud of it.',
   },
@@ -495,7 +545,7 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
     desc: 'A quiet place with a bell tower. Comfort for homes within 9 tiles.',
   },
   clock_tower: {
-    kind: 'clock_tower', name: 'Clock Tower', emoji: '🕰️', w: 2, h: 2, cost: 1000, level: 7, planks: 6, stone: 8, buildSeconds: 180,
+    kind: 'clock_tower', name: 'Clock Tower', emoji: '🕰️', w: 2, h: 2, cost: 1000, level: 7, stone: 80, buildSeconds: 180,
     category: 'services', xp: 140, beauty: 10, beautyRadius: 12, era: 2,
     desc: 'Seen from every corner of the valley. Comfort for homes within 12 tiles.',
   },
@@ -527,12 +577,12 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   barrel_stack: {
     kind: 'barrel_stack', name: 'Barrels', emoji: '🛢️', w: 1, h: 1, cost: 20, level: 2,
     category: 'storage', xp: 1, beauty: 1, beautyRadius: 2, storage: 25,
-    desc: 'A few barrels stacked by a door. They keep 25 more food.',
+    desc: 'A few barrels stacked by a door: room for 25 more of food, wood and stone.',
   },
   crate_stack: {
     kind: 'crate_stack', name: 'Crates', emoji: '📦', w: 1, h: 1, cost: 20, level: 2,
-    category: 'storage', xp: 1, beauty: 1, beautyRadius: 2, goodsStorage: 5,
-    desc: 'Wooden crates, packed and waiting. They hold 5 more of each good.',
+    category: 'storage', xp: 1, beauty: 1, beautyRadius: 2, storage: 25,
+    desc: 'Wooden crates, packed and waiting: room for 25 more of food, wood and stone.',
   },
   lantern_post: {
     kind: 'lantern_post', name: 'Lantern Post', emoji: '🏮', w: 1, h: 1, cost: 35, level: 3,
@@ -613,68 +663,67 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
     category: null, xp: 0,
     desc: 'Old boulders. Clear them to make room.',
   },
-  // The outer regions. Each workplace makes a good of its own, collected like
-  // a pen's batch; each is built only in its region (see `region`, `beside`).
+  // The outer regions. Each workplace makes a batch, collected like a pen's;
+  // each is built only in its region (see `region`, `beside`).
   berry_bush: {
     kind: 'berry_bush', name: 'Berry Bush', emoji: '🫐', w: 1, h: 1, cost: 40, level: 3,
     category: 'wilds', xp: 2, region: 'forest', paint: true,
-    produce: { count: 0, name: 'Berries', one: 'Berry', emoji: '🫐', seconds: 150, food: 8, good: 'berries', goods: 2, price: 5, xp: 2 },
-    desc: 'Brambles heavy with berries. They grow wild in the forest too: buy the land and pick them.',
+    produce: { count: 0, name: 'Berries', emoji: '🫐', seconds: 150, gives: 'food', amount: 18, xp: 2, boost: 'berries' },
+    desc: 'Brambles heavy with berries: food for the picking. They grow wild in the forest too: buy the land and pick them.',
   },
   forager_hut: {
-    kind: 'forager_hut', name: "Forager's Hut", emoji: '🍄', w: 2, h: 2, cost: 260, level: 3,
+    kind: 'forager_hut', name: "Forager's Hut", emoji: '🍄', w: 2, h: 2, cost: 260, level: 3, wood: 15,
     category: 'wilds', xp: 25, jobs: 2, region: 'forest',
-    produce: { count: 0, name: 'Mushrooms', one: 'Mushroom', emoji: '🍄', seconds: 180, food: 24, good: 'mushrooms', goods: 3, price: 7, xp: 6 },
-    desc: 'Foragers bring baskets of mushrooms out of the forest. Work for 2.',
+    produce: { count: 0, name: 'Mushrooms', emoji: '🍄', seconds: 180, gives: 'food', amount: 50, xp: 6, boost: 'mushrooms' },
+    desc: 'Foragers bring mushrooms out of the forest: food without a field. Work for 2.',
   },
   beehive: {
     kind: 'beehive', name: 'Beehive', emoji: '🍯', w: 1, h: 1, cost: 150, level: 5,
-    category: 'animals', xp: 10, region: 'forest',
-    produce: { count: 0, name: 'Honey', one: 'Honey', emoji: '🍯', seconds: 360, food: 0, good: 'honey', goods: 2, price: 22, xp: 6 },
-    desc: 'Bees among the forest flowers. Honey fetches a fine price.',
+    category: 'animals', xp: 10, era: 1, helps: { what: 'fields', bonus: 0.25, radius: 4 },
+    desc: 'Bees for the blossom: fields within 4 tiles give 25% more food. One hive is enough for a field.',
   },
   fishing_dock: {
-    kind: 'fishing_dock', name: 'Fishing Dock', emoji: '🐟', w: 2, h: 2, cost: 420, level: 4,
+    kind: 'fishing_dock', name: 'Fishing Dock', emoji: '🐟', w: 2, h: 2, cost: 420, level: 4, wood: 25,
     category: 'water', xp: 35, jobs: 3, region: 'river', beside: 'water', fishing: true,
-    produce: { count: 0, name: 'Fish', one: 'Fish', emoji: '🐟', seconds: 240, food: 40, good: 'fish', goods: 3, price: 11, xp: 10 },
-    desc: 'Nets and a landing stage on the river bank: plenty of food, fish to trade, and new kinds for the fish book. Work for 3.',
+    produce: { count: 0, name: 'Fish', emoji: '🐟', seconds: 240, gives: 'food', amount: 80, xp: 10, boost: 'fish' },
+    desc: 'Nets and a landing stage on the river bank: plenty of food, and new kinds for the fish book. Work for 3.',
   },
   quarry: {
     kind: 'quarry', name: 'Quarry', emoji: '⛏️', w: 2, h: 2, cost: 650, level: 5,
     category: 'wilds', xp: 50, jobs: 4, region: 'hills',
-    produce: { count: 0, name: 'Stone', one: 'Stone', emoji: '🪨', seconds: 120, food: 0, good: 'stone', goods: 6, price: 8, xp: 10 },
-    desc: 'Cut stone from the hills. The Inn, the Grand Hall and the mine are built with it. Work for 4.',
+    produce: { count: 0, name: 'Stone', emoji: '🪨', seconds: 120, gives: 'stone', amount: 6, xp: 10 },
+    desc: 'Cut stone from the hills, faster than the yard in the valley can. Work for 4.',
   },
   mine: {
     kind: 'mine', name: 'Mine', emoji: '💎', w: 2, h: 2, cost: 2200, level: 8,
-    category: 'wilds', xp: 120, jobs: 6, region: 'hills', stone: 30, era: 3,
-    produce: { count: 0, name: 'Gems', one: 'Gem', emoji: '💎', seconds: 600, food: 0, good: 'gems', goods: 2, price: 70, xp: 30 },
-    desc: 'A shaft deep into the hills, shored up with quarry stone. Gems are worth a fortune. Work for 6.',
+    category: 'wilds', xp: 120, jobs: 6, region: 'hills', stone: 80, era: 3,
+    produce: { count: 0, name: 'Gems', emoji: '💎', seconds: 600, gives: 'coins', amount: 150, xp: 30 },
+    desc: 'A shaft deep into the hills. Its gems are sold for coins as they come up. Work for 6.',
   },
   caravan_stop: {
     kind: 'caravan_stop', name: 'Caravan Stop', emoji: '🐫', w: 2, h: 2, cost: 900, level: 6,
-    category: 'services', xp: 80, jobs: 3, region: 'road', beside: 'road',
-    desc: 'A yard by the western road. Caravans from the next town stop here with big orders. Work for 3.',
+    category: 'services', xp: 80, jobs: 3, region: 'road', beside: 'road', stone: 60,
+    desc: 'A yard by the western road. Caravans from the next town stop here, each with one big order. Work for 3.',
   },
   // Life on the water. The ponds' trades open with the village (as the river
   // does); the boathouse and the water mill, bigger works, with the town.
   fish_pond: {
     kind: 'fish_pond', name: 'Fish Pond', emoji: '🎏', w: 2, h: 2, cost: 280, level: 4,
     category: 'animals', xp: 25, jobs: 1, era: 1,
-    produce: { count: 0, name: 'Fish', one: 'Fish', emoji: '🐟', seconds: 300, food: 22, good: 'fish', goods: 2, price: 11, xp: 6 },
-    desc: 'A dug pond stocked with carp. Net a few fish whenever they have grown.',
+    produce: { count: 0, name: 'Fish', emoji: '🐟', seconds: 300, gives: 'food', amount: 50, xp: 6, boost: 'fish' },
+    desc: 'A dug pond stocked with carp. Net a few for the table whenever they have grown.',
   },
   duck_house: {
     kind: 'duck_house', name: 'Duck House', emoji: '🦆', w: 1, h: 1, cost: 140, level: 3,
     category: 'animals', xp: 14, beside: 'water', era: 1,
-    produce: { count: 0, name: 'Duck eggs', one: 'Duck egg', emoji: '🪺', seconds: 150, food: 10, good: 'duck_eggs', goods: 3, price: 5, xp: 4 },
-    desc: 'A little house on the bank for the ducks. They leave big blue eggs in the straw.',
+    produce: { count: 0, name: 'Duck eggs', emoji: '🥚', seconds: 150, gives: 'food', amount: 28, xp: 4, boost: 'duck_eggs' },
+    desc: 'A little house on the bank for the ducks. They leave big eggs in the straw: food, and more of it in the rain.',
   },
   basket_weaver: {
     kind: 'basket_weaver', name: "Weaver's Hut", emoji: '🧺', w: 2, h: 2, cost: 320, level: 4,
     category: 'crafts', xp: 30, jobs: 2, beside: 'water', era: 1,
-    produce: { count: 0, name: 'Baskets', one: 'Basket', emoji: '🧺', seconds: 270, food: 0, good: 'baskets', goods: 2, price: 17, xp: 7 },
-    desc: 'Reeds and lily stems cut from the shallows, woven into baskets and mats. Must stand by water. Work for 2.',
+    produce: { count: 0, name: 'Baskets', emoji: '🧺', seconds: 270, gives: 'coins', amount: 36, xp: 7 },
+    desc: 'Reeds from the shallows, woven into baskets that are sold for coins. Must stand by water. Work for 2.',
   },
   boathouse: {
     kind: 'boathouse', name: 'Boathouse', emoji: '🚣', w: 2, h: 2, cost: 450, level: 5,
@@ -684,12 +733,8 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   },
   water_mill: {
     kind: 'water_mill', name: 'Water Mill', emoji: '🎡', w: 2, h: 2, cost: 700, level: 5,
-    category: 'crafts', xp: 60, jobs: 3, region: 'river', beside: 'water', era: 2,
-    produce: {
-      count: 0, name: 'Flour', one: 'Flour', emoji: '🫓', seconds: 200, food: 0, good: 'flour', goods: 3, price: 16, xp: 8,
-      input: { good: 'wheat', count: 8 },
-    },
-    desc: 'The river turns its wheel to grind wheat into flour, which fetches far more. Each batch takes 8 wheat. Work for 3.',
+    category: 'crafts', xp: 60, jobs: 3, region: 'river', beside: 'water', era: 2, stone: 50, helps: { what: 'stone', bonus: 0.5 },
+    desc: 'The river drives its great saws and hammers: stone yards and quarries give 50% more stone. Work for 3.',
   },
   canal: {
     kind: 'canal', name: 'Canal', emoji: '⛏️', w: 1, h: 1, cost: 25, level: 3, era: 1,
@@ -703,46 +748,46 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
     desc: 'Cuts logs from its own woodlot. You can also clear wild trees for wood. They grow back on open ground.',
   },
   woodcutter_lodge_2: {
-    kind: 'woodcutter_lodge_2', name: 'Timber Lodge', emoji: '🪓', model: 'woodcutter_lodge', w: 2, h: 2, cost: 390, level: 4, wood: 8, stone: 4,
-    category: null, xp: 25, jobs: 4, era: 1, produce: { ...WOOD_BATCH, goods: 8 }, upgradeTo: 'woodcutter_lodge_3',
+    kind: 'woodcutter_lodge_2', name: 'Timber Lodge', emoji: '🪓', model: 'woodcutter_lodge', w: 2, h: 2, cost: 390, level: 4, wood: 20,
+    category: null, xp: 25, jobs: 4, era: 1, produce: { ...WOOD_BATCH, amount: 8 }, upgradeTo: 'woodcutter_lodge_3',
     desc: 'A second crew brings in twice as many logs.',
   },
   woodcutter_lodge_3: {
-    kind: 'woodcutter_lodge_3', name: 'Timber Guild', emoji: '🪓', model: 'woodcutter_lodge', w: 2, h: 2, cost: 1290, level: 8, planks: 8, stone: 12,
-    category: null, xp: 65, jobs: 8, era: 3, produce: { ...WOOD_BATCH, goods: 16 },
+    kind: 'woodcutter_lodge_3', name: 'Timber Guild', emoji: '🪓', model: 'woodcutter_lodge', w: 2, h: 2, cost: 1290, level: 8, stone: 100,
+    category: null, xp: 65, jobs: 8, era: 3, produce: { ...WOOD_BATCH, amount: 16 },
     desc: 'Foresters and teamsters bring logs straight to the lodge.',
   },
   stonecutter_yard: {
     kind: 'stonecutter_yard', name: 'Stone Yard', emoji: '⛏️', w: 2, h: 2, cost: 100, level: 3,
-    category: 'crafts', xp: 8, jobs: 2,
+    category: 'crafts', xp: 8, jobs: 2, era: 1,
     produce: STONE_BATCH, upgradeTo: 'stonecutter_yard_2',
-    desc: 'Cuts building stone here in the valley. Clearing wild rocks gives stone too.',
+    desc: 'Cuts building stone here in the valley, for the halls and works of a town. Clearing wild rocks gives stone too.',
   },
   stonecutter_yard_2: {
-    kind: 'stonecutter_yard_2', name: 'Masonry Yard', emoji: '⛏️', model: 'stonecutter_yard', w: 2, h: 2, cost: 400, level: 4, wood: 8, stone: 4,
-    category: null, xp: 25, jobs: 4, era: 1, produce: { ...STONE_BATCH, goods: 6 }, upgradeTo: 'stonecutter_yard_3',
+    kind: 'stonecutter_yard_2', name: 'Masonry Yard', emoji: '⛏️', model: 'stonecutter_yard', w: 2, h: 2, cost: 400, level: 4, wood: 30,
+    category: null, xp: 25, jobs: 4, era: 1, produce: { ...STONE_BATCH, amount: 6 }, upgradeTo: 'stonecutter_yard_3',
     desc: 'Another cutting bench doubles the supply of building stone.',
   },
   stonecutter_yard_3: {
-    kind: 'stonecutter_yard_3', name: 'Masons’ Guild', emoji: '⛏️', model: 'stonecutter_yard', w: 2, h: 2, cost: 1300, level: 8, planks: 8, stone: 12,
-    category: null, xp: 65, jobs: 8, era: 3, produce: { ...STONE_BATCH, goods: 12 },
+    kind: 'stonecutter_yard_3', name: 'Masons’ Guild', emoji: '⛏️', model: 'stonecutter_yard', w: 2, h: 2, cost: 1300, level: 8, stone: 100,
+    category: null, xp: 65, jobs: 8, era: 3, produce: { ...STONE_BATCH, amount: 12 },
     desc: 'Master masons cut and dress stone for the whole settlement.',
   },
   sawmill: {
-    kind: 'sawmill', name: 'Sawmill', emoji: '🪚', w: 2, h: 2, cost: 250, level: 3, wood: 4, stone: 2, buildSeconds: 45,
+    kind: 'sawmill', name: 'Sawmill', emoji: '🪚', w: 2, h: 2, cost: 250, level: 3, wood: 10, buildSeconds: 45,
     category: 'crafts', xp: 25, jobs: 3,
-    produce: PLANK_BATCH, upgradeTo: 'sawmill_2',
-    desc: 'Saws 4 wood into 2 planks for the Clock Tower and building upgrades.',
+    helps: { what: 'wood', bonus: 0.5 }, upgradeTo: 'sawmill_2',
+    desc: 'Wastes less of every log: woodcutters bring in 50% more wood. Work for 3.',
   },
   sawmill_2: {
-    kind: 'sawmill_2', name: 'Twin Sawmill', emoji: '🪚', model: 'sawmill', w: 2, h: 2, cost: 750, level: 5, planks: 4, stone: 6,
-    category: null, xp: 40, jobs: 5, era: 1, produce: { ...PLANK_BATCH, goods: 3 }, upgradeTo: 'sawmill_3',
-    desc: 'A finer blade makes 3 planks from the same 4 logs.',
+    kind: 'sawmill_2', name: 'Twin Sawmill', emoji: '🪚', model: 'sawmill', w: 2, h: 2, cost: 750, level: 5, wood: 40,
+    category: null, xp: 40, jobs: 5, era: 1, helps: { what: 'wood', bonus: 0.75 }, upgradeTo: 'sawmill_3',
+    desc: 'A finer blade: woodcutters bring in 75% more wood.',
   },
   sawmill_3: {
-    kind: 'sawmill_3', name: 'Precision Sawmill', emoji: '🪚', model: 'sawmill', w: 2, h: 2, cost: 1950, level: 8, planks: 10, stone: 16,
-    category: null, xp: 80, jobs: 9, era: 3, produce: { ...PLANK_BATCH, goods: 4 },
-    desc: 'Precision guides turn 4 logs into 4 planks with less waste.',
+    kind: 'sawmill_3', name: 'Precision Sawmill', emoji: '🪚', model: 'sawmill', w: 2, h: 2, cost: 1950, level: 8, stone: 120,
+    category: null, xp: 80, jobs: 9, era: 3, helps: { what: 'wood', bonus: 1 },
+    desc: 'Precision guides waste nothing: woodcutters bring in twice the wood.',
   },
   construction_site: {
     kind: 'construction_site', name: 'Construction Site', emoji: '🚧', w: 2, h: 2, cost: 0, level: 99,
@@ -836,112 +881,82 @@ export function familyName(family: Family): string {
   return family === 'hall' ? 'Town hall' : CATEGORIES.find((c) => c.id === family)!.name;
 }
 
-export type CropKind = 'wheat' | 'carrot' | 'potato' | 'corn' | 'strawberry' | 'cabbage' | 'pumpkin' | 'sunflower';
+export type CropKind = 'wheat' | 'potato' | 'corn' | 'pumpkin';
 
+/** Every crop is food. They differ in how long they take, what the seed costs and how much they give. */
 export interface CropDef {
   kind: CropKind;
-  /** Plural, as in "Carrots growing". */
+  /** Plural, as in "Potatoes growing". */
   name: string;
-  /** One unit of the crop, as in "for each carrot". */
-  one: string;
   emoji: string;
   /** Seconds from planting to ripe. */
   growTime: number;
   cost: number;
   food: number;
-  /** Units of the crop that go into the storehouse per harvest. */
-  goods: number;
-  /** Base price of one unit, in coins. */
-  price: number;
   xp: number;
   level: number;
 }
 
 export const CROPS: Record<CropKind, CropDef> = {
-  wheat: { kind: 'wheat', name: 'Wheat', one: 'Wheat', emoji: '🌾', growTime: 30, cost: 4, food: 10, goods: 4, price: 2, xp: 2, level: 1 },
-  carrot: { kind: 'carrot', name: 'Carrots', one: 'Carrot', emoji: '🥕', growTime: 90, cost: 8, food: 26, goods: 3, price: 6, xp: 5, level: 2 },
-  corn: { kind: 'corn', name: 'Corn', one: 'Corn', emoji: '🌽', growTime: 300, cost: 15, food: 66, goods: 3, price: 14, xp: 12, level: 3 },
-  pumpkin: { kind: 'pumpkin', name: 'Pumpkins', one: 'Pumpkin', emoji: '🎃', growTime: 1800, cost: 30, food: 180, goods: 5, price: 26, xp: 30, level: 5 },
-  potato: { kind: 'potato', name: 'Potatoes', one: 'Potato', emoji: '🥔', growTime: 120, cost: 11, food: 32, goods: 4, price: 6, xp: 6, level: 2 },
-  strawberry: { kind: 'strawberry', name: 'Strawberries', one: 'Strawberry', emoji: '🍓', growTime: 240, cost: 13, food: 55, goods: 3, price: 12, xp: 10, level: 3 },
-  cabbage: { kind: 'cabbage', name: 'Cabbages', one: 'Cabbage', emoji: '🥬', growTime: 600, cost: 20, food: 110, goods: 4, price: 16, xp: 18, level: 4 },
-  sunflower: { kind: 'sunflower', name: 'Sunflowers', one: 'Sunflower', emoji: '🌻', growTime: 1200, cost: 25, food: 70, goods: 5, price: 21, xp: 26, level: 6 },
+  wheat: { kind: 'wheat', name: 'Wheat', emoji: '🌾', growTime: 30, cost: 4, food: 15, xp: 2, level: 1 },
+  potato: { kind: 'potato', name: 'Potatoes', emoji: '🥔', growTime: 120, cost: 11, food: 45, xp: 6, level: 2 },
+  corn: { kind: 'corn', name: 'Corn', emoji: '🌽', growTime: 300, cost: 15, food: 90, xp: 12, level: 3 },
+  pumpkin: { kind: 'pumpkin', name: 'Pumpkins', emoji: '🎃', growTime: 1800, cost: 30, food: 200, xp: 30, level: 5 },
 };
 
-/** Seed cards and the storehouse list, quickest crop first. */
-export const CROP_ORDER: CropKind[] = ['wheat', 'carrot', 'potato', 'strawberry', 'corn', 'cabbage', 'sunflower', 'pumpkin'];
+/** Seed cards, quickest crop first. */
+export const CROP_ORDER: CropKind[] = ['wheat', 'potato', 'corn', 'pumpkin'];
 
-// ---- Goods and trading --------------------------------------------------------
+/**
+ * What has left the game, for the saves that still hold it (see save.ts).
+ * Never remove an entry.
+ * `OLD_GOODS`: the coins paid out for one of each, its full price then.
+ * `OLD_PLANK_WOOD`: the wood each plank was made from.
+ * `OLD_CROPS`: harvests used to give goods besides food. A growing crop has
+ * its goods paid out as `coins` and stays for the food; one that is gone
+ * becomes `now`, the next slower crop, so the field keeps the time it had left.
+ * `OLD_HIVE_COINS`: the honey a hive was making. `OLD_CART_COST`: the market
+ * cart, a perk that was bought.
+ */
+export const OLD_GOODS: Readonly<Record<string, number>> = {
+  wheat: 2, carrot: 6, potato: 6, strawberry: 12, corn: 14, cabbage: 16, sunflower: 21, pumpkin: 26,
+  eggs: 4, wool: 28, milk: 15, berries: 5, mushrooms: 7, honey: 22, fish: 11, gems: 70,
+  duck_eggs: 5, baskets: 17, flour: 16,
+};
+export const OLD_PLANK_WOOD = 2;
+export const OLD_CROPS: Readonly<Record<string, { growTime: number; food: number; coins: number; now: CropKind }>> = {
+  wheat: { growTime: 30, food: 10, coins: 8, now: 'wheat' },
+  potato: { growTime: 120, food: 32, coins: 24, now: 'potato' },
+  corn: { growTime: 300, food: 66, coins: 42, now: 'corn' },
+  pumpkin: { growTime: 1800, food: 180, coins: 130, now: 'pumpkin' },
+  carrot: { growTime: 90, food: 26, coins: 18, now: 'potato' },
+  strawberry: { growTime: 240, food: 55, coins: 36, now: 'corn' },
+  cabbage: { growTime: 600, food: 110, coins: 64, now: 'pumpkin' },
+  sunflower: { growTime: 1200, food: 70, coins: 105, now: 'pumpkin' },
+};
+export const OLD_HIVE_COINS = 44;
+export const OLD_CART_COST = 3000;
 
-/** Goods that pens of animals and the outer regions' workplaces make (see `ProduceDef.good`). */
-export type ProduceGood =
-  | 'eggs' | 'wool' | 'milk' | 'berries' | 'mushrooms' | 'honey' | 'fish' | 'stone' | 'gems'
-  | 'duck_eggs' | 'baskets' | 'flour' | 'wood' | 'planks';
-/** Everything the storehouse holds: every crop and every animal product. */
-export type GoodKind = CropKind | ProduceGood;
-
-export interface GoodDef {
-  kind: GoodKind;
-  /** Plural, as in "12 Carrots". */
-  name: string;
-  /** One unit, as in "for each carrot". */
-  one: string;
-  emoji: string;
-  /** Base price of one unit: what the storehouse sells it for. */
-  price: number;
-  /** Units one harvest or one collection gives. */
-  batch: number;
-  /** A crop: the level it unlocks at. An animal product: the pen that makes it. */
-  level: number;
-  pen?: BuildingKind;
-}
-
-/** Every good, derived from `CROPS` and the pens' `produce`: crops first, then animal products. */
-export const GOODS: GoodDef[] = [
-  ...CROP_ORDER.map((kind): GoodDef => {
-    const c = CROPS[kind];
-    return { kind, name: c.name, one: c.one, emoji: c.emoji, price: c.price, batch: c.goods, level: c.level };
-  }),
-  // One entry per good: an improved pen (a hen house) makes the same eggs as the coop it was, and
-  // a fish pond the same fish as a fishing dock.
-  ...Object.values(BUILDINGS).filter((d, i, all) => d.produce && BASE_KIND[d.kind] === d.kind
-    && all.findIndex((o) => o.produce?.good === d.produce!.good) === i).map((d): GoodDef => {
-    const p = d.produce!;
-    return { kind: p.good, name: p.name, one: p.one, emoji: p.emoji, price: p.price, batch: p.goods, level: d.level, pen: d.kind };
-  }),
-];
-export const GOOD_INFO = Object.fromEntries(GOODS.map((g) => [g.kind, g])) as Record<GoodKind, GoodDef>;
-
-/** Capacity per good before any barn. Each barn adds its `goodsStorage`. */
-export const BASE_GOODS_STORAGE = 60;
+// ---- Trading ------------------------------------------------------------------
 
 /** Orders on the board at once, and one more from `ORDER_EXTRA_SLOT_LEVEL`. */
 export const ORDER_SLOTS = 3;
 export const ORDER_EXTRA_SLOT_LEVEL = 5;
-/** What an order asks for is worth about this much at base prices: `BASE + PER_LEVEL × level`. */
+/** Each order asks for one resource, worth about this much (see VALUE): `BASE + PER_LEVEL × level`. */
 export const ORDER_VALUE_BASE = 20;
 export const ORDER_VALUE_PER_LEVEL = 24;
 /** How far an order's worth strays either way from the above, as a fraction. */
 export const ORDER_VALUE_SPREAD = 0.25;
-/** An order pays between these multiples of the base value of what it asks for. */
+/** An order pays between these multiples of what it asks for is worth. */
 export const ORDER_PREMIUM_MIN = 1.6;
 export const ORDER_PREMIUM_MAX = 2.0;
-/** Experience an order gives per coin of base value asked for. */
+/** Experience an order gives per coin that is worth. */
 export const ORDER_XP_PER_VALUE = 0.08;
-/** No order asks for more than this share of the storehouse. */
+/** No order asks for more than this share of what the store holds. */
 export const ORDER_MAX_SHARE = 0.6;
 /** Seconds before an empty slot gets a new order: after one is filled, and after one is thrown away. */
 export const ORDER_REFILL_SECONDS = 15;
 export const ORDER_DISCARD_SECONDS = 120;
-/**
- * Orders favour what the farm makes: the village remembers which goods it
- * produced in the last `RECENT_GOODS_SECONDS` of game time, and each kind an
- * order asks for comes from those with this chance, otherwise from any good
- * the player can make, so orders still nudge the player to try new crops.
- */
-export const RECENT_GOODS_SECONDS = 3 * 3600;
-export const ORDER_RECENT_SHARE = 0.75;
-
 /**
  * The travelling merchant first comes between MERCHANT_FIRST_MIN and _MAX
  * after his visits are first planned, then every MIN to MAX seconds of game
@@ -952,14 +967,13 @@ export const MERCHANT_FIRST_MAX = 40 * 60;
 export const MERCHANT_MIN_GAP = 60 * 60;
 export const MERCHANT_MAX_GAP = 110 * 60;
 export const MERCHANT_STAY = 30 * 60;
-/** He buys one kind of good at this multiple of its base price… */
-export const MERCHANT_BUY_PREMIUM = 2.5;
-/** …up to about this many times an order's worth of it. */
-export const MERCHANT_BUY_VALUE = 1.5;
-/** He sells the goods missing from one order at this multiple of their base price… */
-export const MERCHANT_SELL_PREMIUM = 1.5;
-/** …but only for an order that is at least this far along (share of its base value already held). */
-export const MERCHANT_SELL_MIN_HELD = 0.4;
+/**
+ * He swaps one resource for another, in up to MERCHANT_DEALS equal deals a
+ * visit. Each takes about an order's worth and gives back this share of its
+ * value, so swapping to and fro only loses.
+ */
+export const MERCHANT_DEALS = 3;
+export const MERCHANT_RATE = 0.8;
 
 /**
  * Caravans, while the village has a caravan stop: the first comes this long
@@ -970,16 +984,14 @@ export const CARAVAN_FIRST = 5 * 60;
 export const CARAVAN_MIN_GAP = 45 * 60;
 export const CARAVAN_MAX_GAP = 75 * 60;
 export const CARAVAN_STAY = 3 * 3600;
-/** A caravan's order is worth this many ordinary orders at base prices… */
+/** A caravan's order is worth this many ordinary orders… */
 export const CARAVAN_VALUE = 3;
 /** …pays between these multiples of that value… */
 export const CARAVAN_PREMIUM_MIN = 2.2;
 export const CARAVAN_PREMIUM_MAX = 2.6;
 /** …and this many times an ordinary order's experience per coin of value. */
 export const CARAVAN_XP_SCALE = 1.5;
-/** Each kind a caravan asks for is a good of the outer regions with this chance, when the village makes any. */
-export const CARAVAN_REGION_SHARE = 0.7;
-/** A caravan never asks for more than this share of the storehouse. */
+/** A caravan never asks for more than this share of what the store holds. */
 export const CARAVAN_MAX_SHARE = 0.8;
 
 /** XP needed to reach each level; index 0 is level 1. */
@@ -1002,9 +1014,8 @@ export const BEAUTY_TARGET = 8;
 
 export const MOVE_IN_HAPPINESS = 55;
 export const LEAVE_HAPPINESS = 30;
-
-/** However many windmills there are, harvests never gain more than this fraction. */
-export const MAX_HARVEST_BONUS = 0.5;
+/** Seconds a home stays that unhappy before a villager leaves. */
+export const LEAVE_SECONDS = 25;
 
 /**
  * Look-alike models a kind is drawn with, one picked per tile (see
@@ -1180,6 +1191,8 @@ export interface EraDef {
   path: PathStyle;
   /** Outer regions whose land can be bought from this era on. */
   regions: readonly Exclude<Region, 'valley'>[];
+  /** What the two materials are called and look like in this era, where they are no longer wood and stone. */
+  materials?: Partial<Record<Material, ResourceDef>>;
   desc: string;
 }
 
@@ -1198,7 +1211,7 @@ export const ERAS: readonly EraDef[] = [
   {
     name: 'Village', emoji: '🏡', hall: 'townhall_2', population: 80,
     needs: { population: 20, happiness: 65, buildings: ['market'] }, style: 'timber', path: 'dirt', regions: ['forest', 'river'],
-    desc: 'The forest and river open. Upgrade your house, barn, market and workshop. Build a school, keep ducks or raise fish.',
+    desc: 'The forest and river open. Upgrade your house, barn, market and workshop. Open a stone yard, build a school, keep ducks or raise fish.',
   },
   {
     name: 'Town', emoji: '🏘️', hall: 'townhall_3', population: 150,
@@ -1410,13 +1423,9 @@ export const SEASONS: Record<Season, SeasonDef> = {
  * that thrives in it from level 2.
  */
 export const CROP_SEASONS: Record<CropKind, { best: readonly Season[]; slow: readonly Season[] }> = {
-  wheat: { best: ['summer'], slow: ['winter'] },
-  carrot: { best: ['spring'], slow: [] },
-  potato: { best: ['autumn', 'winter'], slow: [] },
-  strawberry: { best: ['spring'], slow: ['autumn', 'winter'] },
+  wheat: { best: ['summer', 'autumn'], slow: ['winter'] },
+  potato: { best: ['spring', 'winter'], slow: [] },
   corn: { best: ['summer'], slow: ['winter'] },
-  cabbage: { best: ['autumn', 'winter'], slow: ['summer'] },
-  sunflower: { best: ['summer'], slow: ['winter'] },
   pumpkin: { best: ['autumn'], slow: ['winter', 'spring'] },
 };
 export const IN_SEASON_GROWTH = 1.15;
@@ -1442,12 +1451,16 @@ export interface Boost {
 const WET: readonly WeatherKind[] = ['drizzle', 'rain', 'storm'];
 const MORNING: readonly DayPhase[] = ['dawn', 'sunrise'];
 
+/** What a batch comes from, as far as the weather goes (see `ProduceDef.boost`). */
+export type BoostKind = 'eggs' | 'duck_eggs' | 'wool' | 'milk' | 'fish' | 'berries' | 'mushrooms';
+
 /**
- * Boosts by the good made. Kept gentle: what the player cannot plan for (the
- * weather, the hour) moves things a little; the seasons, which they can, more.
- * The quarry, the mine, the weaver and the mill work the same in all weathers.
+ * Boosts by what the batch comes from. Kept gentle: what the player cannot
+ * plan for (the weather, the hour) moves things a little; the seasons, which
+ * they can, more. Woodcutters, stonecutters, the mine and the weaver work the
+ * same in all weathers.
  */
-export const PRODUCE_BOOSTS: Partial<Record<ProduceGood, readonly Boost[]>> = {
+export const PRODUCE_BOOSTS: Record<BoostKind, readonly Boost[]> = {
   eggs: [
     { weather: WET, rate: 0.8, text: 'hens lay less' },
     { seasons: ['winter'], rate: 0.85, text: 'hens lay less' },
@@ -1469,11 +1482,6 @@ export const PRODUCE_BOOSTS: Partial<Record<ProduceGood, readonly Boost[]>> = {
     { seasons: ['autumn'], rate: 1.4, text: 'mushrooms everywhere' },
     { weather: WET, rate: 1.25, text: 'mushrooms spring up' },
     { seasons: ['summer'], rate: 0.85, text: 'mushrooms are scarce' },
-  ],
-  honey: [
-    { seasons: ['summer'], rate: 1.4, text: 'bees busy among the flowers' },
-    { seasons: ['spring'], rate: 1.1, text: 'bees waking up' },
-    { seasons: ['winter'], rate: 0, text: 'bees rest in the hive' },
   ],
 };
 
@@ -1509,12 +1517,10 @@ export interface FishDef {
   weather: readonly WeatherKind[] | null;
   /** How often it is the fish, against the others that bite at that moment. */
   weight: number;
-  /** A rare fish: a bigger, brighter shadow, worth coins. */
+  /** A rare fish: a bigger, brighter shadow, and a feast. */
   rare?: boolean;
-  /** Given for each one caught: food, units of fish for the storehouse, coins and experience. */
+  /** Given for each one caught. The food always goes into the store, full or not. */
   food: number;
-  goods: number;
-  coins: number;
   xp: number;
   /** One line for the fish book. */
   note: string;
@@ -1523,43 +1529,43 @@ export interface FishDef {
 export const FISH: Record<FishKind, FishDef> = {
   minnow: {
     kind: 'minnow', name: 'Minnow', emoji: '🐟', water: 'any', phases: null, weather: null, weight: 9,
-    food: 3, goods: 1, coins: 0, xp: 1, note: 'Tiny and everywhere, at any hour.',
+    food: 6, xp: 1, note: 'Tiny and everywhere, at any hour.',
   },
   perch: {
     kind: 'perch', name: 'Striped Perch', emoji: '🐠', water: 'pond', phases: ['sunrise', 'day', 'golden'], weather: null, weight: 7,
-    food: 6, goods: 1, coins: 0, xp: 2, note: 'Ponds, in daylight.',
+    food: 10, xp: 2, note: 'Ponds, in daylight.',
   },
   carp: {
     kind: 'carp', name: 'Mud Carp', emoji: '🎏', water: 'pond', phases: null, weather: ['cloudy', 'mist', 'drizzle', 'rain'], weight: 7,
-    food: 9, goods: 1, coins: 0, xp: 2, note: 'Ponds, under grey skies.',
+    food: 12, xp: 2, note: 'Ponds, under grey skies.',
   },
   trout: {
     kind: 'trout', name: 'Brook Trout', emoji: '🐟', water: 'river', phases: ['sunrise', 'day', 'golden'], weather: ['clear', 'cloudy'], weight: 7,
-    food: 7, goods: 1, coins: 0, xp: 2, note: 'The river, on a fair day.',
+    food: 11, xp: 2, note: 'The river, on a fair day.',
   },
   pike: {
     kind: 'pike', name: 'Reed Pike', emoji: '🐟', water: 'river', phases: ['dawn', 'sunrise', 'golden', 'dusk'], weather: null, weight: 4,
-    food: 12, goods: 2, coins: 0, xp: 4, note: 'The river, as the light comes and goes.',
+    food: 20, xp: 4, note: 'The river, as the light comes and goes.',
   },
   catfish: {
     kind: 'catfish', name: 'Whiskered Catfish', emoji: '🐡', water: 'any', phases: ['dusk', 'night'], weather: null, weight: 6,
-    food: 10, goods: 1, coins: 0, xp: 3, note: 'Anywhere, after dark.',
+    food: 14, xp: 3, note: 'Anywhere, after dark.',
   },
   eel: {
     kind: 'eel', name: 'Silver Eel', emoji: '🐟', water: 'river', phases: null, weather: ['drizzle', 'rain', 'storm'], weight: 5,
-    food: 8, goods: 1, coins: 0, xp: 3, note: 'The river, in the rain.',
+    food: 12, xp: 3, note: 'The river, in the rain.',
   },
   sunscale: {
     kind: 'sunscale', name: 'Sunscale Koi', emoji: '🌟', water: 'pond', phases: ['golden'], weather: ['clear'], weight: 1.2, rare: true,
-    food: 4, goods: 0, coins: 90, xp: 20, note: 'Rare. A clear golden hour on a pond.',
+    food: 60, xp: 20, note: 'Rare. A clear golden hour on a pond.',
   },
   moonfin: {
     kind: 'moonfin', name: 'Moonfin', emoji: '🌙', water: 'any', phases: ['dusk', 'night'], weather: ['clear'], weight: 1, rare: true,
-    food: 4, goods: 0, coins: 110, xp: 25, note: 'Rare. A clear dusk or a clear night.',
+    food: 75, xp: 25, note: 'Rare. A clear dusk or a clear night.',
   },
   stormrunner: {
     kind: 'stormrunner', name: 'Stormrunner', emoji: '⚡', water: 'river', phases: null, weather: ['rain', 'storm'], weight: 1, rare: true,
-    food: 6, goods: 0, coins: 130, xp: 30, note: 'Rare. Leaps up the river in heavy rain.',
+    food: 90, xp: 30, note: 'Rare. Leaps up the river in heavy rain.',
   },
 };
 /** The fish book's order: common first. */
@@ -1597,98 +1603,83 @@ export const LANTERN_LEVEL = 4;
 
 /**
  * The families of buildings that make something, each with its own perks:
- * fields; pens of animals and the ponds' stock; and the workplaces of the
- * wilds and the water. A perk is bought once for its whole family, so every
- * building of it, built before or after, has it; each building can then have
- * it switched off on its own.
+ * fields; pens of animals and the ponds' stock; and the workplaces. A perk
+ * works on every building of its family, built before or after it opened.
  */
 export type PerkFamily = 'fields' | 'pens' | 'works';
 
 export const PERK_FAMILY_INFO: Record<PerkFamily, { name: string; emoji: string; desc: string }> = {
   fields: { name: 'Fields', emoji: '🌾', desc: 'Every field.' },
   pens: { name: 'Pens & ponds', emoji: '🐔', desc: 'Chicken coops, sheep and cow pens, duck houses and fish ponds.' },
-  works: { name: 'Workplaces', emoji: '⛏️', desc: 'Berry bushes, foragers, beehives, fishing docks, the weaver, the quarry, the mine, the water mill, woodcutters, stone yards and sawmills.' },
+  works: { name: 'Workplaces', emoji: '⛏️', desc: 'Woodcutters, stone yards, berry bushes, foragers, fishing docks, the weaver, the quarry and the mine.' },
 };
 
 /** The family of each kind that makes something, by the kind it was first built as (see BASE_KIND). */
 export const PERK_FAMILY: Partial<Record<BuildingKind, PerkFamily>> = {
   field: 'fields',
   coop: 'pens', sheep_pen: 'pens', cow_pen: 'pens', duck_house: 'pens', fish_pond: 'pens',
-  berry_bush: 'works', forager_hut: 'works', beehive: 'works', fishing_dock: 'works', basket_weaver: 'works',
-  quarry: 'works', mine: 'works', water_mill: 'works',
-  woodcutter_lodge: 'works', stonecutter_yard: 'works', sawmill: 'works',
+  berry_bush: 'works', forager_hut: 'works', fishing_dock: 'works', basket_weaver: 'works',
+  quarry: 'works', mine: 'works', woodcutter_lodge: 'works', stonecutter_yard: 'works',
 };
 
-export type PerkKind = 'replant' | 'harvest' | 'herd' | 'haul' | 'soil' | 'fodder' | 'tools' | 'cart';
+export type PerkKind = 'replant' | 'harvest' | 'herd' | 'haul' | 'soil' | 'fodder' | 'tools';
 
 /** What a perk does, which tells the rules how to apply it (see src/sim/perks.ts). */
 export type PerkEffect =
   /** A field keeps the crop it was given and is sown again with it whenever it is empty. */
   | 'replant'
-  /** What is ready is brought into the storehouse without a tap, a little late (AUTO_DELAY). */
+  /** What is ready is brought into the store without a tap, a little late (AUTO_DELAY). */
   | 'auto'
   /** Crops grow, or batches come, this much faster (PERK_SPEED). */
-  | 'speed'
-  /** What automation brings in that the storehouse cannot hold is sold (CART_PRICE) instead of waiting. */
-  | 'sell';
+  | 'speed';
 
 export interface PerkDef {
   kind: PerkKind;
-  /** The bit a building's saved switches use for it. Never changed, never reused. */
-  bit: number;
   name: string;
   emoji: string;
   desc: string;
   effect: PerkEffect;
   /** The families of buildings it works on. */
   families: readonly PerkFamily[];
-  /** Settlement era (index into ERAS) the village must have reached to buy it. */
+  /** Settlement era (index into ERAS) it comes with, for nothing. */
   era: number;
-  cost: number;
-  /** Stone it costs too, from the storehouse. */
-  stone?: number;
 }
 
 /**
  * The perks, in the order the overview lists them: each family's automation
- * first (opening with the eras), the City's quicker work, then the market cart.
- * Prices are tuned with the balance bot.
+ * first, then the City's quicker work. Each comes with its era.
  */
 export const PERKS: Record<PerkKind, PerkDef> = {
   replant: {
-    kind: 'replant', bit: 1, name: 'Seed drill', emoji: '🌱', effect: 'replant', families: ['fields'], era: 1, cost: 500,
+    kind: 'replant', name: 'Seed drill', emoji: '🌱', effect: 'replant', families: ['fields'], era: 1,
     desc: 'Give a field a crop to keep: it is sown again with it as soon as it is empty, the seed paid from the purse.',
   },
   harvest: {
-    kind: 'harvest', bit: 2, name: 'Harvest hands', emoji: '🧺', effect: 'auto', families: ['fields'], era: 2, cost: 2000,
+    kind: 'harvest', name: 'Harvest hands', emoji: '🧺', effect: 'auto', families: ['fields'], era: 2,
     desc: 'Ripe crops are brought into the store without a tap, a little after they ripen.',
   },
   herd: {
-    kind: 'herd', bit: 4, name: 'Herders', emoji: '🧑‍🌾', effect: 'auto', families: ['pens'], era: 2, cost: 1500,
+    kind: 'herd', name: 'Herders', emoji: '🧑‍🌾', effect: 'auto', families: ['pens'], era: 2,
     desc: 'Eggs, wool, milk and fish are collected from pens and ponds without a tap, a little after they are ready.',
   },
   haul: {
-    kind: 'haul', bit: 8, name: 'Carters', emoji: '🛞', effect: 'auto', families: ['works'], era: 3, cost: 3000, stone: 20,
-    desc: 'Workplaces send in what they make without a tap, a little after it is ready. The water mill starts again whenever there is wheat.',
+    kind: 'haul', name: 'Carters', emoji: '🛞', effect: 'auto', families: ['works'], era: 3,
+    desc: 'Workplaces send in what they make without a tap, a little after it is ready.',
   },
   soil: {
-    kind: 'soil', bit: 16, name: 'Rich soil', emoji: '🪱', effect: 'speed', families: ['fields'], era: 4, cost: 5000,
+    kind: 'soil', name: 'Rich soil', emoji: '🪱', effect: 'speed', families: ['fields'], era: 4,
     desc: 'Crops grow faster.',
   },
   fodder: {
-    kind: 'fodder', bit: 32, name: 'Good fodder', emoji: '🌿', effect: 'speed', families: ['pens'], era: 4, cost: 4000,
+    kind: 'fodder', name: 'Good fodder', emoji: '🌿', effect: 'speed', families: ['pens'], era: 4,
     desc: 'Pens and ponds have their batches ready sooner.',
   },
   tools: {
-    kind: 'tools', bit: 64, name: 'Better tools', emoji: '🛠️', effect: 'speed', families: ['works'], era: 4, cost: 5000, stone: 40,
+    kind: 'tools', name: 'Better tools', emoji: '🛠️', effect: 'speed', families: ['works'], era: 4,
     desc: 'Workplaces have their batches ready sooner.',
   },
-  cart: {
-    kind: 'cart', bit: 128, name: 'Market cart', emoji: '🛒', effect: 'sell', families: ['fields', 'pens', 'works'], era: 4, cost: 3000,
-    desc: 'When a good runs out of space, the hands sell its surplus at a lower price.',
-  },
 };
-export const PERK_ORDER: PerkKind[] = ['replant', 'harvest', 'herd', 'haul', 'soil', 'fodder', 'tools', 'cart'];
+export const PERK_ORDER: PerkKind[] = ['replant', 'harvest', 'herd', 'haul', 'soil', 'fodder', 'tools'];
 
 /**
  * Automation takes what is ready only once it has waited this share of its
@@ -1698,12 +1689,5 @@ export const PERK_ORDER: PerkKind[] = ['replant', 'harvest', 'herd', 'haul', 'so
 export const AUTO_DELAY = 0.2;
 /** Share of the experience a harvest or batch gives when automation brings it in. */
 export const AUTO_XP = 0.2;
-/**
- * Share of each good’s capacity automation leaves empty, for what the player brings
- * in by hand: the hands never crowd out a tap (a quarry's stone, an order's crop).
- */
-export const AUTO_ROOM = 0.2;
 /** How much faster a 'speed' perk makes crops grow or batches come (0.15 = 15% faster). */
 export const PERK_SPEED = 0.15;
-/** Share of a good's price the market cart gets for what the storehouse cannot hold. */
-export const CART_PRICE = 0.6;
