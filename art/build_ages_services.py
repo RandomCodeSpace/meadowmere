@@ -2169,6 +2169,6 @@ if __name__ == "__main__":
         **{f"tavern_a{i}": (f, 2, 3600) for i, f in enumerate((tavern_2, tavern_3, tavern_4, tavern_5, tavern_6, tavern_7), 2)},
         **{f"bakery_a{i}": (f, 2, 3600) for i, f in enumerate((bakery_2, bakery_3, bakery_4, bakery_5, bakery_6, bakery_7), 2)},
         **{f"windmill_a{i}": (f, 2, 3500) for i, f in enumerate((windmill_3, windmill_4, windmill_5, windmill_6, windmill_7), 3)},
-        **{f"clock_tower_a{i}": (f, 2, 3600) for i, f in enumerate((clock_tower_3, clock_tower_4, clock_tower_5, clock_tower_6, clock_tower_7), 3)},
-        **{f"caravan_stop_a{i}": (f, 2, 3600) for i, f in enumerate((caravan_stop_3, caravan_stop_4, caravan_stop_5, caravan_stop_6, caravan_stop_7), 3)},
+        **{f"clock_tower_a{i}": (f, 2, 3700) for i, f in enumerate((clock_tower_3, clock_tower_4, clock_tower_5, clock_tower_6, clock_tower_7), 3)},
+        **{f"caravan_stop_a{i}": (f, 2, 3700) for i, f in enumerate((caravan_stop_3, caravan_stop_4, caravan_stop_5, caravan_stop_6, caravan_stop_7), 3)},
     })
