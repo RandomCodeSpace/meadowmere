@@ -122,6 +122,8 @@ const DOES: Record<RequestKind, (state: GameState, r: Request) => void> = {
   sowing: (s) => { assignCrop(s, s.buildings.find((b) => b.kind === 'field' && !b.assign)!.id, 'wheat'); },
 };
 
+const ART = Object.keys(import.meta.glob('../art/models/*.glb'));
+
 describe('the kinds of wish', () => {
   it('are at least twelve, in few plain words, of one to five minutes, each with a picture', () => {
     expect(KINDS.length).toBeGreaterThanOrEqual(12);
@@ -411,7 +413,8 @@ describe('what a wish gives', () => {
     for (const kind of REQUEST_GIFTS) {
       expect(BUILDINGS[kind].category).toBeNull();
       expect(BUILDINGS[kind].gift).toBe(true);
-      expect(STAND_INS[kind]).toBeDefined();
+      // Drawn from pieces of others, or with a model of its own.
+      expect(STAND_INS[kind] !== undefined || ART.includes(`../art/models/${kind}.glb`), kind).toBe(true);
       expect(placeBuilding(state, kind, 5, 5)).toBeNull();
     }
     // They stay through a save, even a hand-carried one.

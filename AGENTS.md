@@ -351,6 +351,15 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   greens for what is planted for show, and a lamp of `lamp` there also needs a line in `GLOWS` (`renderer.ts`) to light the ground.
 - `art/landkit.py` — the shapes, building sites and rules of the landmarks; `art/build_landmarks_{coast,mountains,forest,road}.py`
   build three each: `<name>_0` ruin, `_1` cleared, `_2` being built, `_3` finished (at most 1,500 triangles), each with a `_far` (60).
+- The hall of the last age wears its stars: `hall_stars_a7`, `_2` to `_5` (`art/build_ages_homes.py`, `hallStarsModel` in `looks.ts`), laid over it by `extraOf` in `renderer.ts`.
+- `art/build_icons.py` renders the pictures of the interface, `python tools/icons.py` (needs Pillow) packs them: `village.webp` before play, at most 125 KB,
+  new ones at the end; `emblems.webp`, the emblems of the ages (`emblem(age)` in `src/icons.ts`), when the first of them shows.
+- `art/build_ages_leisure.py` — the church, the bandstand and the fair of the later ages: three looks beside the first one, which names no age;
+  `LOOK_SHARED` (`looks.ts`) says which look belongs to which age.
+- Homes are warm in every age (`BOARDS`, `CORAL`, `APRICOT`, `CREAMY`); green roofs belong to the services. From the Steam Town on `sturdy` makes every
+  line at least `LINE` wide and `close_joints` leaves no gaps between bricks and planks, or they blink on a phone; `lighten` takes hidden faces off the homes.
+- Two faces of different colours must not lie in one plane where the camera sees them: they flicker. `PLANTED` in `build_buildings.py` holds the
+  greens for what is planted for show, and a lamp of `lamp` there also needs a line in `GLOWS` (`renderer.ts`) to light the ground.
 - `art/build_festivals.py` — the decorations of the season festivals, twelve in all. They stand in every age, so they use no age's materials.
 - `art/build_people.py` — the villagers: two bodies and three hats for each age, and the heads every age shares. In a body
   plain white is the cloth that takes the villager's colour (`CLOTH_COLORS`); `markDyed` in `models.ts` keeps the rest.

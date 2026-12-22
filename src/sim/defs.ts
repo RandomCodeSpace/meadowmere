@@ -1416,7 +1416,7 @@ export type ShipKind =
 /** Every kind of ship. A new one is one more row (and its id above). Never remove a row: saves name them. */
 export const SHIPS: Record<ShipKind, ShipDef> = {
   trader: { name: 'The Copper Penny', text: 'We buy {n} {what}. The price changes.', emoji: '🪙', age: 1, ask: { do: 'sell' }, gives: 'coins', weight: 2 },
-  bottle: { name: 'A bottle at sea', text: 'A map in a bottle! Find the place.', emoji: '✉️', age: 1, ask: { do: 'find' }, gives: 'decor' },
+  bottle: { name: 'A bottle at sea', text: 'A map in a bottle! Find the place.', emoji: '🍾', age: 1, ask: { do: 'find' }, gives: 'decor' },
   nets: { name: 'The Little Herring', text: 'Our net is torn. Please catch {n} fish.', emoji: '🐟', age: 1, ask: { do: 'count', stat: 'caught', most: 3 }, gives: 'xp' },
   mast: { name: 'The Old Oak', text: 'Our mast is broken. We need {n} {what}.', emoji: '🔨', age: 1, ask: { do: 'bring', what: 'wood' }, gives: 'xp' },
   gardener: { name: 'The Marigold', text: 'A present for you, for {n} {what}.', emoji: '🌷', age: 1, ask: { do: 'bring', what: 'most' }, gives: 'decor' },
@@ -1431,10 +1431,10 @@ export const SHIPS: Record<ShipKind, ShipDef> = {
   big_order: { name: 'The Long Haul', text: 'We need {n} {what}. Part {part} of 3.', emoji: '📋', age: 5, ask: { do: 'parts' }, gives: 'xp', weight: 3 },
   explorers: { name: 'The ice ship', text: 'We sail far away. We need {n} {what}.', emoji: '🧭', age: 5, ask: { do: 'bring', what: 'stone' }, gives: 'xp' },
   builders: { name: 'The Iron Hammer', text: 'We help you build, for {n} {what}.', emoji: '🚧', age: 5, ask: { do: 'bring', what: 'most' }, gives: 'work', weight: 2 },
-  painter: { name: 'The Paintbox', text: 'I want to paint your {place}. Where is it?', emoji: '⛲', age: 6, ask: { do: 'sight' }, gives: 'decor' },
-  sun_ship: { name: 'The sun ship', text: 'We light up your village, for {n} {what}.', emoji: '🌞', age: 6, ask: { do: 'bring', what: 'most' }, gives: 'glad' },
+  painter: { name: 'The Paintbox', text: 'I want to paint your {place}. Where is it?', emoji: '🎨', age: 6, ask: { do: 'sight' }, gives: 'decor' },
+  sun_ship: { name: 'The sun ship', text: 'We light up your village, for {n} {what}.', emoji: '☀️', age: 6, ask: { do: 'bring', what: 'most' }, gives: 'glad' },
   fallen_star: { name: 'The Stargazer', text: 'A star fell near here. Find it.', emoji: '🌟', age: 7, ask: { do: 'find' }, gives: 'xp' },
-  sky_ship: { name: 'The Cloud Rider', text: 'Our sky ship has room for {n} {what}.', emoji: '☁️', age: 7, ask: { do: 'bring', what: 'most' }, gives: 'xp', weight: 2 },
+  sky_ship: { name: 'The Cloud Rider', text: 'Our sky ship has room for {n} {what}.', emoji: '🎈', age: 7, ask: { do: 'bring', what: 'most' }, gives: 'xp', weight: 2 },
 };
 
 /** Ships that want something at once, for each era (later ones keep to the last): one, and two from the fifth on. */
@@ -1541,7 +1541,6 @@ export interface StandInPart {
  */
 export const STAND_INS: Partial<Record<BuildingKind, readonly StandInPart[]>> = {
   sunflowers: [{ model: 'sunflower_ripe', scale: 0.48 }],
-  flower_stump: [{ model: 'tree_stump', scale: 1.1 }, { model: 'rose_bush', x: 0.27, z: 0.22, scale: 0.42 }, { model: 'rose_bush', x: -0.3, z: -0.14, scale: 0.36, turns: 1 }],
   harvest_crate: [{ model: 'produce_crate_wheat', x: -0.2, z: -0.12, scale: 1.1 }, { model: 'produce_crate_eggs', x: 0.23, z: 0.12, scale: 1.1 }],
   paper_lantern: [{ model: 'floating_lantern', scale: 2.4 }],
 };

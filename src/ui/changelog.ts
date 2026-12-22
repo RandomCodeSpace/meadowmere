@@ -20,6 +20,8 @@ export const CHANGELOG: ChangeEntry[] = [
       'Your village can now grow through seven ages: Hamlet, Village, Town, Steam Town, Electric City, Green City and Sky City.',
       'Every building has a level for each age, with a new name, a new look and more use. What you build late is built at the level of your age.',
       'You build with steel and brick from the Steam Town on, and with composite and glass from the Green City on. What is in your store changes with them.',
+      'The church, the bandstand and the fair change with the ages: a merry-go-round comes, then a big wheel, then flying chairs.',
+      'Homes keep warm roofs in the Green City and the Sky City too, and thin lines flicker less while you move the view.',
       'Improve all buildings of one kind with one tap: the button over a building shows how many and the whole price.',
       'The school teaches 12 more skills, for the Green City and the Sky City.',
       'A village from before keeps its people, land and buildings. A Market Town is a Steam Town now, and a City an Electric City.',
