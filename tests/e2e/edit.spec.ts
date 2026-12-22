@@ -132,7 +132,7 @@ test('Cancel and a reload both bring the old village back', async ({ page }) => 
   await moveTo(page, ids.barn, X - 6, Y + 1);
   expect(await where(page, ids.barn)).toEqual({ x: X - 6, y: Y + 1 });
   await strip(page, 'Cancel').tap();
-  await expect(page.locator('#toasts')).toContainText('Tap Cancel again');
+  await expect(page.locator('#toasts')).toContainText('Tap close again');
   await expect(page.locator('#edit-strip')).toBeVisible();
   await strip(page, 'Cancel').tap();
   await expect(page.locator('#edit-strip')).toHaveCount(0);

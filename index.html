@@ -13,7 +13,9 @@
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="icon" type="image/png" href="./icons/icon-192.png" />
     <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+    <link rel="preload" href="./fonts/playpen-sans.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="./src/styles.css" />
+    <link rel="stylesheet" href="./src/ui/menus.css" />
   </head>
   <body>
     <!-- Always laid out landscape; on an upright screen styles.css turns it a quarter (see src/ui/stage.ts). -->
@@ -21,58 +23,48 @@
       <canvas id="game" aria-label="Village map"></canvas>
 
       <div id="ui">
+        <i id="ruler"></i>
         <header id="top">
-          <div class="stats">
-            <button class="stat" id="stat-coins" data-label="coins" data-tip="🪙 Coins: spend them on buildings and seeds. Villagers pay taxes, and goals pay too."><span class="ico"></span><b>0</b></button>
-            <button class="stat" id="stat-food" data-label="food" data-tip="🍞 Food in store, and how much fits. Villagers eat it; harvest crops to fill it up."><span class="ico"></span><b>0</b></button>
-            <button class="stat" id="stat-goods" data-label="goods"><span class="ico"></span><b>0</b></button>
-            <button class="stat" id="stat-pop" data-label="villagers" data-tip="👥 Villagers, and beds for them. Build homes for more; they move in when a home is a happy one."><span class="ico"></span><b>0</b></button>
-            <button class="stat" id="stat-happy" data-label="happiness"><span class="ico"></span><b>50%</b></button>
-          </div>
-          <button id="btn-settings" class="round" aria-label="Settings"><span class="toy"></span></button>
+          <button class="stat" id="stat-coins"><span class="art"></span><b class="cut">0</b></button>
+          <button class="stat" id="stat-food"><span class="art"></span><span class="v"><b class="cut">0</b><span class="bar"><i></i></span></span></button>
+          <button class="stat" id="stat-frame"><span class="art"></span><span class="v"><b class="cut">0</b><span class="bar"><i></i></span></span></button>
+          <button class="stat" id="stat-wall"><span class="art"></span><span class="v"><b class="cut">0</b><span class="bar"><i></i></span></span></button>
+          <button class="stat" id="stat-pop"><span class="art"></span><b class="cut">0</b></button>
+          <button class="stat" id="stat-happy"><span class="ico"></span><b class="cut">50%</b></button>
+          <button class="stat" id="btn-settings" aria-label="Settings"><span class="art"></span></button>
         </header>
 
         <div id="progress">
-          <div id="overview">
-            <div id="level">
-              <button id="sky" aria-label="Level, XP, season, weather and time of day">
-                <span id="level-badge">1</span>
-                <span class="bar"><i id="xp-fill"></i></span>
-                <span class="season"></span><span class="ico"></span><b>8:00</b>
-              </button>
-            </div>
-            <button id="btn-upgrades" title="Upgrades and town hall requirements"></button>
-          </div>
+          <button id="sky"><b id="level-badge">1</b><span class="bar"><i id="xp-fill"></i></span></button>
           <button id="quest" hidden></button>
           <div id="perf" hidden></div>
         </div>
 
         <div id="floaters"></div>
         <div id="bubble" hidden role="status" aria-live="polite"></div>
-        <button id="btn-orders" class="toy" aria-label="Order board" title="Order board"></button>
-        <button id="btn-town" class="toy" aria-label="Village map" title="Village map"></button>
+        <nav id="places">
+          <button id="btn-orders" class="tool" aria-label="Order board"><span class="art"></span><em class="badge" hidden></em></button>
+          <button id="btn-town" class="tool" aria-label="Village map"><span class="art"></span></button>
+        </nav>
+        <nav id="toolbar">
+          <button data-tool="seed" class="tool" aria-label="Plant"><span class="art"></span></button>
+          <button data-tool="build" class="tool" aria-label="Build"><span class="art"></span><em class="badge" hidden></em></button>
+        </nav>
 
-        <div id="bottom">
-          <div id="toasts" aria-live="polite"></div>
-          <section id="panel" hidden></section>
-          <section id="palette" hidden>
-            <div id="tabs"></div>
-            <div id="cards-wrap">
-              <div id="cards-row">
-                <button class="pager-btn" data-page="prev" aria-label="Previous page" hidden>‹</button>
-                <div id="cards"></div>
-                <button class="pager-btn" data-page="next" aria-label="Next page" hidden>›</button>
-              </div>
-              <div id="cards-pager" hidden></div>
-            </div>
-          </section>
-          <nav id="toolbar">
-            <button data-tool="build" title="Build"><span class="ico toy"></span><span class="lbl">Build</span></button>
-            <button data-tool="seed" title="Plant"><span class="ico toy"></span><span class="lbl">Plant</span></button>
-            <button id="btn-water" title="Water"><span class="ico toy"></span><span class="lbl">Water</span></button>
-            <button id="btn-bag" title="Store"><span class="ico toy"></span><span class="lbl">Store</span></button>
-          </nav>
-        </div>
+        <div id="toasts" aria-live="polite"></div>
+        <section id="panel" class="strip" aria-label="Details" hidden>
+          <i class="awning"></i>
+          <div class="over"></div>
+          <div class="view"><div class="track"></div></div>
+          <div class="acts"></div>
+          <button class="close" data-act="close" aria-label="Close"></button>
+        </section>
+        <section id="palette" class="strip" aria-label="Build" hidden>
+          <i class="awning"></i>
+          <div class="over"><div id="tabs"></div><button class="note" aria-expanded="false"></button></div>
+          <div class="view"><div id="cards" class="track"></div></div>
+          <button class="close" aria-label="Close"></button>
+        </section>
 
         <div id="sheet" hidden>
           <div id="sheet-card" role="dialog" aria-modal="true"></div>

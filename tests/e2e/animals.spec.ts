@@ -9,7 +9,7 @@ import { BUILDINGS, CROPS, type BuildingKind, type CropKind } from '../../src/si
 import { slowestCropRate, slowestProduceRate } from '../../src/sim/seasons';
 import { collectProduce, harvestCrop, produceReady, xpForLevel, type GameState } from '../../src/sim/state';
 import {
-  at, findRow, openGame, pickBuilding, putToolAway, savedCopy, setState, slide, snapshot, tapMap, tapTool, test,
+  at, centreNow, findRow, openGame, pickBuilding, putToolAway, savedCopy, setState, slide, snapshot, tapMap, tapTool, test,
   waitForGame, type GameWindow, type Placed, type Snapshot,
 } from './helpers';
 
@@ -25,7 +25,7 @@ const idAt = (state: GameState, p: Placed): number => state.buildings.find((b) =
 
 async function buildWithTap(page: Page, kind: BuildingKind, spot: Placed): Promise<void> {
   await pickBuilding(page, kind);
-  await tapMap(page, spot.centre);
+  await tapMap(page, await centreNow(page, spot, BUILDINGS[kind]));
   await expect.poll(async () => at(await snapshot(page), spot.x, spot.y)?.kind).toBe(kind);
 }
 
@@ -59,7 +59,7 @@ test('a coop is collected with a tap, three pens and a field with one sweep, and
   expect(produceReady(tapOracle, tapOracle.byId.get(coop.id)!)).toBe(true);
   expect(collectProduce(tapOracle, coop.id)).not.toBeNull();
   const beforeTap = await snapshot(page);
-  await tapMap(page, coopSpot.centre);
+  await tapMap(page, await centreNow(page, coopSpot, BUILDINGS.coop));
   await expect.poll(async () => (await snapshot(page)).stats.collected).toBe(beforeTap.stats.collected + 1);
   const afterTap = await snapshot(page);
   expectSameEconomy(afterTap, tapOracle);
@@ -78,7 +78,7 @@ test('a coop is collected with a tap, three pens and a field with one sweep, and
   const cropCard = page.locator('#cards .card[data-crop]:not(.locked)').first();
   await cropCard.tap();
   const crop = (await cropCard.getAttribute('data-crop')) as CropKind;
-  await tapMap(page, fieldSpot.centre);
+  await tapMap(page, await centreNow(page, fieldSpot, BUILDINGS.field));
   await expect.poll(async () => at(await snapshot(page), fieldSpot.x, fieldSpot.y)?.crop).toBe(crop);
   await putToolAway(page);
 
@@ -97,7 +97,7 @@ test('a coop is collected with a tap, three pens and a field with one sweep, and
 
   // ---- One sweep, from the coop to the cow pen ----
   const beforeSweep = await snapshot(page);
-  await slide(page, coopSpot.centre, cowSpot.centre, 24);
+  await slide(page, await centreNow(page, coopSpot, BUILDINGS.coop), await centreNow(page, cowSpot, BUILDINGS.cow_pen), 24);
   await expect.poll(async () => (await snapshot(page)).stats.collected).toBe(beforeSweep.stats.collected + 3);
   const afterSweep = await snapshot(page);
   expect(afterSweep.stats.harvested).toBe(beforeSweep.stats.harvested + 1);
@@ -108,7 +108,9 @@ test('a coop is collected with a tap, three pens and a field with one sweep, and
     expect(pen.batchStart, `${pen.kind} started a new batch`).toBeGreaterThan(beforeSweep.time - 1);
   }
   await expect(page.locator('#stat-coins b')).toHaveText(Math.floor(afterSweep.coins).toLocaleString('en-US'));
-  await expect(page.locator('#stat-food b')).toHaveText(`${Math.floor(afterSweep.food).toLocaleString('en-US')}/${afterSweep.storage}`);
+  const food = Math.floor(afterSweep.food).toLocaleString('en-US');
+  await expect(page.locator('#stat-food b')).toHaveText(food);
+  await expect(page.locator('#stat-food')).toHaveAttribute('aria-label', `Food: ${food} of ${afterSweep.storage.toLocaleString('en-US')}`);
 
   // ---- Reload: the pens and their timers are kept ----
   const kept = await snapshot(page);

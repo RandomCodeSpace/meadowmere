@@ -74,7 +74,7 @@ const GROUP_OF = Object.fromEntries((Object.keys(BUILDINGS) as BuildingKind[]).m
   return [kind, ASKED.has(first) ? 'services' : null];
 })) as Record<BuildingKind, Group | null>;
 
-export function groupOf(kind: BuildingKind): Group | null {
+export function upkeepGroup(kind: BuildingKind): Group | null {
   return GROUP_OF[kind];
 }
 

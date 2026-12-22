@@ -103,7 +103,7 @@ test('assign a crop that sows and harvests itself, collect eggs automatically, s
   }, { key: SAVE_KEY, save: serialize(state, Date.now()) });
   await openGame(page);
   const ids = { field: field.id, coop: coop.id };
-  await expect(page.locator('#quest')).toContainText('Assign a crop to a field');
+  await expect(page.locator('#quest')).toHaveAttribute('aria-label', /Assign a crop to a field/);
 
   await tapBuilding(page, field, 'field');
   const panel = page.locator('#panel');
@@ -119,7 +119,7 @@ test('assign a crop that sows and harvests itself, collect eggs automatically, s
   await expect.poll(async () => (await seen(page, ids)).field).toMatchObject({ crop: 'wheat', assign: 'wheat' });
   await expect(panel.locator('h2 .auto-tag')).toBeVisible();
   // The goal is met by it.
-  await expect(page.locator('#quest')).not.toContainText('Assign a crop to a field');
+  await expect(page.locator('#quest')).not.toHaveAttribute('aria-label', /Assign a crop to a field/);
 
   // ---- Harvest hands: the field is brought in a little after it ripens, and sown again ----
   if (landscape) await page.screenshot({ path: shot('field-panel') });

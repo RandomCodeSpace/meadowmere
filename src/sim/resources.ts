@@ -13,9 +13,11 @@ import { cropGrowthRate, momentAt, produceRate } from './seasons';
 import { taxesPerSecond, weatherGrowthRate } from './sim';
 import { amountOf, givesOf, onWildLand, waitsForRoom, type Cost, type GameState } from './state';
 
-/** What a helper does, in one number, e.g. "+50% wood" or "+25% food from fields within 4 tiles". */
-export function helpText(helps: HelpDef): string {
-  return `+${Math.round(helps.bonus * 100)}% ${HELPED_NAMES[helps.what]}${helps.radius ? ` within ${helps.radius} tiles` : ''}`;
+/** What a helper does, in one number, e.g. "50% more wood" or "25% more food from fields within 4 tiles". */
+export function helpText(helps: HelpDef, era: number): string {
+  const { what } = helps;
+  const name = what === 'wood' || what === 'stone' ? resourceInfo(what, era).name.toLowerCase() : HELPED_NAMES[what];
+  return `${Math.round(helps.bonus * 100)}% more ${name}${helps.radius ? ` within ${helps.radius} tiles` : ''}`;
 }
 
 /** What clearing something gives back in a village of `era`, e.g. "+60 🪙 +5 🪵", or '' for nothing. */

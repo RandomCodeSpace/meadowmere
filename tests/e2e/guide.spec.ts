@@ -7,7 +7,8 @@ import { BUILDINGS, RESOURCE_INFO } from '../../src/sim/defs';
 import { QUESTS } from '../../src/sim/quests';
 import { serialize } from '../../src/sim/save';
 import { TOWNHALL_X, TOWNHALL_Y, newGame, townHall, xpForLevel } from '../../src/sim/state';
-import { SAVE_KEY, openGame, snapshot, test, type GameWindow } from './helpers';
+import { SAVE_KEY, openGame, snapshot, test, type GameWindow, closeStrip, dragRow,
+} from './helpers';
 import { placeNear } from './waterside';
 
 const SEED = 2026;
@@ -69,8 +70,8 @@ test('the guide leads a new player from a fresh village to a built cottage', asy
   const start = await snapshot(page);
   expect(start.buildings.filter((b) => b.kind === 'cottage')).toHaveLength(0);
 
-  // First sight: the numbers say what they are, the debug meter is not there.
-  await expect(page.locator('#ui')).toHaveClass(/newbie/);
+  // First sight: the goal says in words what to do, the debug meter is not there.
+  await expect(page.locator('#quest .what')).toHaveText(QUESTS[0]!.text);
   await expect(page.locator('#perf')).toBeHidden();
   await page.locator('#level-badge').tap();
   await expect(page.locator('.sky-xp')).toContainText(`Level 1 · ${start.xp} XP ${xpForLevel(2) - start.xp} XP to level 2`);
@@ -84,8 +85,9 @@ test('the guide leads a new player from a fresh village to a built cottage', asy
   expect(first.x).toBeLessThan(build!.x + build!.width);
   await page.touchscreen.tap(first.x, first.y);
   await expect(page.locator('#palette')).toBeVisible();
-  // The open tool shows its own way out.
-  await expect(page.locator('#toolbar [data-tool="build"]')).toHaveText(/Done/);
+  // The strip has its way out at the right end, where Build was.
+  await expect(page.locator('#palette .close')).toBeVisible();
+  await expect(page.locator('#toolbar')).toBeHidden();
 
   // Step 2: the pointer is on free ground on the map; tapping there builds the cottage.
   await expect.poll(async () => (await pointer(page))?.text).toBe('Tap here to build');
@@ -158,12 +160,14 @@ test('the canal goal shows a shore tile above the menu and waits after one tap',
     { key: SAVE_KEY, save: serialize(state, Date.now()) });
   await openGame(page);
   await page.locator('#quest').tap();
-  await expect(page.locator('#palette .tool-note')).toContainText(/water.*Villagers dig/);
+  await expect(page.locator('#toasts')).toContainText(/water.*Villagers dig/);
   await expect.poll(() => page.evaluate(() => !!(window as GameWindow).meadowmere!.glide)).toBe(false);
   await expect.poll(async () => (await pointer(page))?.text).toBe('Mark this tile');
   const tile = (await pointer(page))!;
   await page.touchscreen.tap(tile.x, tile.y);
   await expect.poll(() => page.evaluate(() => (window as GameWindow).meadowmere!.state.canals.size)).toBe(1);
+  // The goal's flag makes room for the open strip.
+  await closeStrip(page);
   await page.locator('#quest').tap();
   await expect(page.locator('#toasts')).toContainText('Villagers will dig');
   await expect(page.locator('#guide')).toBeHidden();
@@ -186,7 +190,7 @@ test('what an order lacks leads to the field or to who makes it, without changin
     await expect(page.locator('#sheet')).toBeHidden();
     await expect(page.locator('#cards .active')).toHaveAttribute('data-kind', kind);
     await expect(page.locator('#toasts')).toContainText(RESOURCE_INFO[want].from);
-    await page.locator('#toolbar [data-tool="build"]').tap();
+    await page.locator('#palette .close').tap();
   }
 });
 
@@ -233,7 +237,7 @@ test('pointing at a tab of the build menu, the hand and its label stay off the g
   await expect(page.locator('#palette')).toBeVisible();
 
   /** Whether the hand or its label touches the goal (or the level above it), or the hand the tab, over a few bobs. */
-  const clear = (tab: string): Promise<string[]> => page.evaluate(async (category) => {
+  const clear = (tab: string): Promise<string[]> => page.evaluate(async (group) => {
     const box = (el: Element): DOMRect => el.getBoundingClientRect();
     const hit = (a: DOMRect, b: DOMRect): boolean => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5
       && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5;
@@ -244,19 +248,19 @@ test('pointing at a tab of the build menu, the hand and its label stay off the g
       const goal = box(document.getElementById('progress')!);
       if (hit(hand, goal)) found.add('hand on the goal');
       if (hit(tip, goal)) found.add('label on the goal');
-      if (hit(hand, box(document.querySelector(`#tabs [data-category="${category}"]`)!))) found.add('hand on the tab');
+      if (hit(hand, box(document.querySelector(`#tabs [data-group="${group}"]`)!))) found.add('hand on the group');
       await new Promise((done) => setTimeout(done, 80));
     }
     return [...found];
   }, tab);
 
   // The cottage goal with the farm open: back to the leftmost tab, under the goal.
-  await page.locator('#tabs [data-category="farm"]').tap();
-  await expect.poll(async () => (await pointer(page))?.text).toBe('Open Village');
+  await page.locator('#tabs [data-group="farm"]').tap();
+  await expect.poll(async () => (await pointer(page))?.text).toBe('Open Homes');
   expect(await clear('homes')).toEqual([]);
 
   // The field goal with the homes open: the next tab along.
-  await page.locator('#tabs [data-category="homes"]').tap();
+  await page.locator('#tabs [data-group="homes"]').tap();
   await page.evaluate((goal) => {
     const s = (window as GameWindow).meadowmere!.state;
     s.quest = goal;
@@ -339,17 +343,18 @@ for (const installed of [false, true]) {
 
     // A tab of the build menu, then a card in it.
     await page.locator('#toolbar [data-tool="build"]').tap();
-    await ringFits('Open Farm', '#tabs [data-category="farm"]');
-    await page.locator('#tabs [data-category="farm"]').tap();
+    await ringFits('Open Farm', '#tabs [data-group="farm"]');
+    await page.locator('#tabs [data-group="farm"]').tap();
     await ringFits(`Pick the ${BUILDINGS.coop.name}`, '#cards [data-kind="coop"]');
-    // Even if the player pages away to another page of Farm, the guide flips back to keep its target visible.
-    const nextPage = page.locator('#cards-row [data-page="next"]');
-    if (await nextPage.isVisible() && await nextPage.isEnabled()) {
-      await nextPage.tap();
-      await expect(page.locator('#cards [data-kind="coop"]')).toBeHidden();
-      await ringFits(`Pick the ${BUILDINGS.coop.name}`, '#cards [data-kind="coop"]');
-    }
-    await page.locator('#toolbar [data-tool="build"]').tap();
+    // Even if the player scrolls the row away, the guide brings its target back into sight.
+    await dragRow(page, 260);
+    await ringFits(`Pick the ${BUILDINGS.coop.name}`, '#cards [data-kind="coop"]');
+    await expect.poll(() => page.locator('#cards [data-kind="coop"]').evaluate((el) => {
+      const a = el.getBoundingClientRect();
+      const b = document.querySelector('#palette .view')!.getBoundingClientRect();
+      return a.left >= b.left - 1 && a.right <= b.right + 1 && a.top >= b.top - 1 && a.bottom <= b.bottom + 1;
+    })).toBe(true);
+    await page.locator('#palette .close').tap();
 
     // The Plant tool, for the empty field.
     await setGoal(page, 'plant');

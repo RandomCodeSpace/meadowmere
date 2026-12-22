@@ -7,7 +7,7 @@ import {
   BASE_KIND, BUILDINGS, BUILD_LIMITS, CROPS, ERAS, GROUPS, IMPROVE_SECONDS, LEVEL_OF, MAX_LEVEL, STORES, improveSeconds, isKind,
   type BuildingKind,
 } from '../src/sim/defs';
-import { LAST_ERA, eraNeeds, eraNeedsMet, essentials, groupOf, leftBehind, regionEra, resourceInfo, upToDate } from '../src/sim/eras';
+import { LAST_ERA, eraNeeds, eraNeedsMet, essentials, upkeepGroup, leftBehind, regionEra, resourceInfo, upToDate } from '../src/sim/eras';
 import { QUESTS, currentQuest, checkQuests } from '../src/sim/quests';
 import { deserialize, serialize } from '../src/sim/save';
 import { recompute, stepEconomy } from '../src/sim/sim';
@@ -57,8 +57,8 @@ describe('the chains', () => {
       const era = BUILDINGS[to].era ?? 0;
       expect(era, to).toBeGreaterThanOrEqual(BUILDINGS[kind].era ?? 0);
       expect(LEVEL_OF[to]).toBe(LEVEL_OF[kind] + 1);
-      expect(groupOf(to), to).not.toBeNull();
-      expect(groupOf(to), to).toBe(groupOf(BASE_KIND[kind]));
+      expect(upkeepGroup(to), to).not.toBeNull();
+      expect(upkeepGroup(to), to).toBe(upkeepGroup(BASE_KIND[kind]));
       const hall = ERAS[era + 1]?.hall;
       expect(BUILDINGS[to].level, to).toBeLessThanOrEqual(hall ? BUILDINGS[hall].level : MAX_LEVEL);
     }
@@ -85,7 +85,7 @@ describe('the chains', () => {
       for (const kind of essentials(era + 1)) {
         const def = BUILDINGS[kind];
         expect(LEVEL_OF[kind], kind).toBe(1);
-        expect(groupOf(kind), kind).not.toBeNull();
+        expect(upkeepGroup(kind), kind).not.toBeNull();
         expect(def.era ?? 0, kind).toBeLessThanOrEqual(era);
         expect(def.level, kind).toBeLessThanOrEqual(BUILDINGS[hall].level);
         if (def.region) expect(regionEra(def.region), kind).toBeLessThanOrEqual(era);
@@ -121,7 +121,7 @@ describe('raising the hall', () => {
         if (BASE_KIND[base] !== base || isKind(base, 'townhall') || (BUILDINGS[base].era ?? 0) > era || upToDate(base, era)) continue;
         const state = complete(era);
         const extra = put(state, base);
-        const group = leftBehind(state).find((g) => g.group === groupOf(base))!;
+        const group = leftBehind(state).find((g) => g.group === upkeepGroup(base))!;
         expect(group.behind, `${base} in ${ERAS[era]!.name}`).toEqual([extra.id]);
         expect(group.ready).toBe(group.total - 1);
         expect(hallError(state), base).toBe('needs');
@@ -138,7 +138,7 @@ describe('raising the hall', () => {
         const state = complete(era);
         removeBuilding(state, of(state, kind).id);
         content(state);
-        const { missing } = leftBehind(state).find((g) => g.group === groupOf(kind))!;
+        const { missing } = leftBehind(state).find((g) => g.group === upkeepGroup(kind))!;
         expect(missing, `${kind} in ${ERAS[era]!.name}`).toEqual([{ kind, count: 1 }]);
         expect(hallError(state), kind).toBe('needs');
       }
@@ -219,7 +219,7 @@ describe('the goals before each hall', () => {
     for (const era of NEXT) {
       const goal = QUESTS.findIndex((q) => q.era === era + 1);
       const ready = QUESTS.map((q, i) => ({ q, i })).filter(({ q }) => q.id.endsWith(`_${era}`) && q.group);
-      const open = GROUPS.filter((g) => KINDS.some((k) => LEVEL_OF[k] > 1 && (BUILDINGS[k].era ?? 0) === era && groupOf(k) === g));
+      const open = GROUPS.filter((g) => KINDS.some((k) => LEVEL_OF[k] > 1 && (BUILDINGS[k].era ?? 0) === era && upkeepGroup(k) === g));
       expect(ready.map(({ q }) => q.group), ERAS[era]!.name).toEqual(open);
       for (const { i } of ready) expect(goal - i).toBeLessThanOrEqual(ready.length + 1);
       // Whatever the hall asks to be built has had a goal of its own by then.

@@ -193,7 +193,7 @@ test('buy a plot of the forest, build a forager\'s hut there from the Wilds tab,
 
   // A forager's hut from the Wilds tab, on free forest ground.
   await pickBuilding(page, 'forager_hut');
-  await expect(page.locator('#palette .hint')).toContainText('Southern Forest');
+  await expect(page.locator('#palette .note').getByRole('img', { name: 'Only in the Southern Forest' })).toBeVisible();
   const spot = await freeIn(page, plot, 'forager_hut');
   await tapMap(page, spot.at);
   const hut = await page.evaluate(() => {
@@ -203,7 +203,7 @@ test('buy a plot of the forest, build a forager\'s hut there from the Wilds tab,
   });
   expect(hut).not.toBeNull();
   expect([hut!.x, hut!.y]).toEqual([spot.x, spot.y]);
-  await page.locator('#toolbar [data-tool="build"]').tap();
+  await page.locator('#palette .close').tap();
   await expect(page.locator('#palette')).toBeHidden();
 
   // It makes mushrooms: wait for a batch, tap the hut, collect.

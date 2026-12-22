@@ -39,9 +39,8 @@ test('by touch: tap the toolbar, tap the map to lay a field, plant it, and tap i
   // ---- Toolbar: Build opens the menu ----
   const build = page.locator('#toolbar [data-tool="build"]');
   await touch(page, build);
-  await expect(build).toHaveClass(/active/);
   await expect(page.locator('#palette')).toBeVisible();
-  await touch(page, page.locator('#tabs [data-category="farm"]'));
+  await touch(page, page.locator('#tabs [data-group="farm"]'));
   const fieldCard = page.locator('#cards .card[data-kind="field"]');
   await touch(page, fieldCard);
   await expect(fieldCard).toHaveClass(/active/);
@@ -58,9 +57,11 @@ test('by touch: tap the toolbar, tap the map to lay a field, plant it, and tap i
 
   // ---- Plant tool: tap a seed, then tap the field ----
   const plant = page.locator('#toolbar [data-tool="seed"]');
+  const close = page.locator('#palette .close');
+  await touch(page, close);
+  await expect(page.locator('#palette')).toBeHidden();
   await touch(page, plant);
-  await expect(plant).toHaveClass(/active/);
-  await expect(build).not.toHaveClass(/active/);
+  await expect(page.locator('#palette')).toHaveAttribute('aria-label', 'Plant');
   const cropCard = page.locator('#cards .card[data-crop]:not(.locked)').first();
   await touch(page, cropCard);
   await expect(cropCard).toHaveClass(/active/);
@@ -71,9 +72,8 @@ test('by touch: tap the toolbar, tap the map to lay a field, plant it, and tap i
   expect(planted.stats.planted).toBe(laid.stats.planted + 1);
   expectCoins(laid, planted, -CROPS[crop].cost);
 
-  // Tapping the active tool again puts it away.
-  await touch(page, plant);
-  await expect(plant).not.toHaveClass(/active/);
+  // Closing the menu puts the tool away.
+  await touch(page, close);
   await expect(page.locator('#palette')).toBeHidden();
 
   // ---- Ripen, then a tap with no tool harvests ----
@@ -95,8 +95,8 @@ test('by touch: tap the toolbar, tap the map to lay a field, plant it, and tap i
   const onButtons = seen.filter((p) => !p.endsWith(':game'));
   // Three map taps (lay, plant, harvest), each a press and a lift.
   expect(onMap).toHaveLength(6);
-  // Six button taps: Build, Farm, Field, Plant, the seed, Plant again.
-  expect(onButtons).toHaveLength(12);
+  // Seven button taps: Build, Farm, Field, close, Plant, the seed, close again.
+  expect(onButtons).toHaveLength(14);
   for (const p of seen) expect(p, 'every pointer is a trusted touch').toMatch(/^pointer(down|up):touch:true:/);
 });
 
@@ -107,11 +107,13 @@ test('a tap on something ready to collect puts Build or Plant away and collects 
 
   // Lay a field and plant it, and leave the Plant menu open.
   await touch(page, build);
-  await touch(page, page.locator('#tabs [data-category="farm"]'));
+  const close = page.locator('#palette .close');
+  await touch(page, page.locator('#tabs [data-group="farm"]'));
   await touch(page, page.locator('#cards .card[data-kind="field"]'));
   const spot = await findSpot(page, BUILDINGS.field.w, BUILDINGS.field.h);
   await tapMap(page, spot.centres[0]!);
   await expect.poll(async () => at(await snapshot(page), spot.x, spot.y)?.kind).toBe('field');
+  await touch(page, close);
   await touch(page, plant);
   const cropCard = page.locator('#cards .card[data-crop]:not(.locked)').first();
   await touch(page, cropCard);
@@ -124,7 +126,6 @@ test('a tap on something ready to collect puts Build or Plant away and collects 
   let before = await snapshot(page);
   await tapMap(page, spot.centres[0]!);
   await expect.poll(async () => (await snapshot(page)).stats.harvested).toBe(before.stats.harvested + 1);
-  await expect(plant).not.toHaveClass(/active/);
   await expect(page.locator('#palette')).toBeHidden();
 
   // The same with the Build menu open.
@@ -132,12 +133,12 @@ test('a tap on something ready to collect puts Build or Plant away and collects 
   await touch(page, cropCard);
   await tapMap(page, spot.centres[0]!);
   await expect.poll(async () => at(await snapshot(page), spot.x, spot.y)?.crop).toBe(crop);
+  await touch(page, close);
   await touch(page, build);
-  await expect(build).toHaveClass(/active/);
+  await expect(page.locator('#palette')).toBeVisible();
   await page.evaluate((seconds) => (window as GameWindow).meadowmere!.advance(seconds), CROPS[crop].growTime + 1);
   before = await snapshot(page);
   await tapMap(page, spot.centres[0]!);
   await expect.poll(async () => (await snapshot(page)).stats.harvested).toBe(before.stats.harvested + 1);
-  await expect(build).not.toHaveClass(/active/);
   await expect(page.locator('#palette')).toBeHidden();
 });

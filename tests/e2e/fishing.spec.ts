@@ -67,8 +67,8 @@ test('tap a fish shadow by the jetty to catch it; it goes into the fish book', a
   // It is food (the villagers eat a little meanwhile).
   expect(await page.evaluate(() => (window as GameWindow).meadowmere!.state.food)).toBeGreaterThan(foodBefore);
 
-  // The fish book shows it, from the store.
-  await page.locator('#stat-goods').tap();
+  // The fish book shows it, from the order board.
+  await page.locator('#btn-orders').tap();
   await page.locator('[data-act="show-fishbook"]').tap();
   await expect(page.locator('#sheet-card h2')).toContainText('1/');
   await expect(page.locator('.fish-row:not(.unknown)')).toHaveCount(1);

@@ -202,17 +202,32 @@ export function borderModelKeys(): string[] {
   return keys;
 }
 
+/** The improved buildings with a picture of their own; the others show the last tier before them that has one. */
+const PICTURED_TIERS: readonly BuildingKind[] = [
+  'cottage_2', 'cottage_3', 'townhall_2', 'townhall_3', 'townhall_4', 'townhall_5', 'well_2', 'market_2', 'tavern_2',
+  'coop_2', 'barn_2', 'workshop_2', 'bakery_2',
+];
+
 /**
- * The pictures the menus show (see src/ui/hud.ts): a card for every kind the
- * player can build, drawn as a model. Seed cards use the harvest icons.
- * The upgrade shortcut also shows the town hall.
+ * The pictures the menus show: every kind the player can build, the town hall,
+ * and the improved buildings that have a picture. Crops use the harvest icons.
  */
 export function thumbnailKeys(): string[] {
   const keys: string[] = ['townhall'];
   for (const kind of Object.keys(BUILDINGS) as BuildingKind[]) {
     if (BUILDINGS[kind].category !== null && !STAND_INS[kind]) keys.push(kind);
   }
+  keys.push(...PICTURED_TIERS);
   return keys;
+}
+
+const PICTURED = new Set(thumbnailKeys());
+const BEFORE = new Map(Object.values(BUILDINGS).flatMap((d) => (d.upgradeTo ? [[d.upgradeTo, d.kind] as const] : [])));
+
+/** The picture file of a building (`thumbs/<key>.png`), or null for one that has none. */
+export function thumbnailOf(kind: BuildingKind): string | null {
+  for (let k: BuildingKind | undefined = kind; k; k = BEFORE.get(k)) if (PICTURED.has(k)) return k;
+  return null;
 }
 
 /** Part-local pivot and unit axis, and rest translation in the parent's Y-up frame. */

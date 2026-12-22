@@ -106,10 +106,10 @@ describe('helpers', () => {
 
   it('each say what they do in one number', () => {
     expect(new Set(HELPERS.map((d) => BASE_KIND[d.kind]))).toEqual(new Set(['windmill', 'water_mill', 'sawmill', 'bakery', 'beehive', 'haystack']));
-    expect(helpText(BUILDINGS.sawmill.helps!)).toBe('+50% wood');
-    expect(helpText(BUILDINGS.beehive.helps!)).toBe('+25% food from fields within 4 tiles');
+    expect(helpText(BUILDINGS.sawmill.helps!, 0)).toBe('50% more wood');
+    expect(helpText(BUILDINGS.beehive.helps!, 0)).toBe('25% more food from fields within 4 tiles');
     for (const def of HELPERS) {
-      expect(helpText(def.helps!), def.kind).toMatch(/^\+\d+% /);
+      expect(helpText(def.helps!, 0), def.kind).toMatch(/^\d+% more /);
       if (def.upgradeTo) expect(BUILDINGS[def.upgradeTo].helps!.bonus, def.kind).toBeGreaterThan(def.helps!.bonus);
     }
   });

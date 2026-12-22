@@ -186,8 +186,9 @@ export interface HelpDef {
   /** Only what stands within this many tiles. */
   radius?: number;
 }
-export const HELPED_NAMES: Record<Helped, string> = {
-  fields: 'food from fields', pens: 'from animal pens', wood: 'wood', stone: 'stone', taxes: 'taxes',
+/** The materials are called what they are called in the village's era. */
+export const HELPED_NAMES: Record<Exclude<Helped, 'wood' | 'stone'>, string> = {
+  fields: 'food from fields', pens: 'from animal pens', taxes: 'taxes',
 };
 /** The most all helpers together add to anything. */
 export const MAX_HELP = 1;
@@ -1261,7 +1262,7 @@ export function improveSeconds(kind: BuildingKind): number {
     ?? IMPROVE_SECONDS[Math.min(LEVEL_OF[kind] - 2, IMPROVE_SECONDS.length - 1)] ?? 0;
 }
 
-/** What a building is for in the village, for the list of what is left behind (see `groupOf` in eras.ts). */
+/** What a building is for in the village, for the list of what is left behind (see `upkeepGroup` in eras.ts). */
 export type Group = 'homes' | 'farm' | 'work' | 'services' | 'storage';
 /** `goal`: the goal of bringing all of them up to date. */
 export const GROUP_INFO: Record<Group, { name: string; emoji: string; goal: string }> = {

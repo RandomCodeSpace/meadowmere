@@ -1,6 +1,6 @@
 // Turns the Blender outputs in art/ into what the game ships:
 //   models.bin        every model in one compact pack (format: src/render/pack.ts)
-//   thumbs/<key>.png  the menu pictures, only the ones the menus show, 192 px
+//   thumbs/<key>.png  the menu pictures, only the ones the menus show, 176 px
 //
 // Plain Node with no dependencies. The Vite plugin at the bottom runs it for
 // `pnpm dev` and `pnpm build`, so the shipped files are always made from the
@@ -20,8 +20,8 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const PARTS_FILE = join(ROOT, 'art', 'parts.json');
 export const MODELS_DIR = join(ROOT, 'art', 'models');
 export const THUMBS_DIR = join(ROOT, 'art', 'thumbs');
-/** Menu pictures are shown at most 64 CSS px wide, so 192 px covers a 3x screen. */
-export const THUMB_SIZE = 192;
+/** Cards show a picture 44 to 60 CSS px wide, so 176 px covers a 3x screen; the one beside a building's name is a little larger. */
+export const THUMB_SIZE = 176;
 
 const pad4 = (n) => (n + 3) & ~3;
 

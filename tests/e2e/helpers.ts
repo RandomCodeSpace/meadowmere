@@ -8,8 +8,8 @@
 
 import { NEWEST_CHANGE } from '../../src/ui/changelog';
 import { expect, test as base, type Locator, type Page } from '@playwright/test';
-import { buildTab } from '../../src/sim/categories';
-import { BUILDINGS, MAP_H, MAP_W, PLOT_SIZE, PLOTS_X, improveSeconds, type BuildingKind, type CropKind } from '../../src/sim/defs';
+import { groupOf } from '../../src/sim/categories';
+import { MAP_H, MAP_W, PLOT_SIZE, PLOTS_X, improveSeconds, type BuildingKind, type CropKind } from '../../src/sim/defs';
 import { QUESTS } from '../../src/sim/quests';
 import { deserialize } from '../../src/sim/save';
 import type { GameState } from '../../src/sim/state';
@@ -158,7 +158,8 @@ export interface Placed {
  * them) land on the map itself, not under the interface.
  */
 export async function findRow(page: Page, pieces: Piece[]): Promise<Placed[]> {
-  // An unfinished selection glide would move the ground after we aim the camera.
+  // A glide would move the ground after we aim the camera, also one the guide is only about to start.
+  await page.waitForTimeout(300);
   await page.waitForFunction(() => !(window as GameWindow).meadowmere!.glide);
   const row = await page.evaluate(({ pieces, mapW, mapH, plotSize, plotsX }) => {
     const game = (window as GameWindow).meadowmere!;
@@ -168,12 +169,12 @@ export async function findRow(page: Page, pieces: Piece[]): Promise<Placed[]> {
     const r = game.renderer as unknown as {
       view: { x: number; z: number; span: number }; applyView(): void; screenToGround(x: number, y: number): { x: number; y: number };
     };
-    // On a phone the menus open as a low sheet along the bottom of the
-    // (landscape) stage beside the tools, and the level and goal stand at the
+    // On a phone a menu is a strip along the bottom of the (landscape) stage,
+    // with names and pictures standing over it, and the level and goal stand at the
     // top left: keep the row out of where they will be, not only where they
     // are. As a player would, the map is moved to show each row tried there.
     const phone = stage.clientHeight <= 540;
-    const band = phone ? stage.clientHeight - 235 : stage.clientHeight;
+    const band = phone ? stage.clientHeight - 170 : stage.clientHeight;
     const width = pieces.reduce((sum, p) => sum + p.w, 0);
     if (phone) {
       // Long rows run diagonally. Zoom out enough to keep both ends below the resource buttons.
@@ -277,6 +278,12 @@ export async function showAt(
   }, { at, span, where });
 }
 
+/** Where a found spot is on the page now: the guide may have glided the map since it was found. */
+export async function centreNow(page: Page, spot: Placed, piece: Piece): Promise<{ x: number; y: number }> {
+  await page.waitForFunction(() => !(window as GameWindow).meadowmere!.glide);
+  return page.evaluate(({ x, y }) => (window as GameWindow).meadowmere!.pagePoint(x, y), { x: spot.x + piece.w / 2, y: spot.y + piece.h / 2 });
+}
+
 /** Free ground for `count` pieces of `w`×`h` in a row along x. */
 export async function findSpot(page: Page, w: number, h: number, count = 1): Promise<{ x: number; y: number; centres: Placed['centre'][] }> {
   const row = await findRow(page, Array.from({ length: count }, () => ({ w, h })));
@@ -307,60 +314,92 @@ export async function tapMap(page: Page, p: { x: number; y: number }): Promise<v
   await page.touchscreen.tap(p.x, p.y);
 }
 
+/** Opens Build or Plant. The tools make room for an open strip, so that is closed first, as a player does. */
 export async function tapTool(page: Page, tool: 'build' | 'seed'): Promise<Locator> {
-  const button = page.locator(`#toolbar [data-tool="${tool}"]`);
-  await button.tap();
-  return button;
+  await closeStrip(page);
+  await page.locator(`#toolbar [data-tool="${tool}"]`).tap();
+  const menu = page.locator('#palette');
+  await expect(menu).toBeVisible();
+  await expect(menu).toHaveAttribute('aria-label', tool === 'build' ? 'Build' : 'Plant');
+  return menu;
 }
 
-/** Turns the active tool off (tapping the active tool again does that). */
+/** Closes the open strip, if any, with its close button; the tools are back then. */
+export async function closeStrip(page: Page): Promise<void> {
+  const close = page.locator('.strip:not([hidden]) .close');
+  if (await close.count()) await close.tap();
+  await expect(page.locator('#toolbar')).toBeVisible();
+}
+
+/** Puts Build or Plant away. */
 export async function putToolAway(page: Page): Promise<void> {
-  const active = page.locator('#toolbar [data-tool].active');
-  if (await active.count()) await active.tap();
-  await expect(page.locator('#toolbar [data-tool].active')).toHaveCount(0);
+  if (await page.locator('#palette').isVisible()) await page.locator('#palette .close').tap();
   await expect(page.locator('#palette')).toBeHidden();
+  await expect(page.locator('#toolbar [data-tool="build"]')).toBeVisible();
 }
 
-/** Pages through `#cards` using the pager arrows until `card` is visible. */
-export async function revealPaletteCard(page: Page, card: Locator): Promise<void> {
-  if (await card.isVisible()) return;
-  const next = page.locator('#cards-row [data-page="next"]');
-  const prev = page.locator('#cards-row [data-page="prev"]');
-  for (let i = 0; i < 10 && !(await card.isVisible()); i++) {
-    if (await next.isVisible() && await next.isEnabled()) await next.tap();
-    else break;
-  }
-  for (let i = 0; i < 10 && !(await card.isVisible()); i++) {
-    if (await prev.isVisible() && await prev.isEnabled()) await prev.tap();
-    else break;
-  }
+/** Drags the open strip's row sideways by `by` stage pixels (to the left with a positive number), and lets it rest. */
+export async function dragRow(page: Page, by: number): Promise<void> {
+  const box = (await page.locator('.strip:not([hidden]) .view').boundingBox())!;
+  const turned = page.viewportSize()!.height > page.viewportSize()!.width;
+  const mid = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  const step = (d: number): { x: number; y: number } => (turned ? { x: mid.x, y: mid.y + d } : { x: mid.x + d, y: mid.y });
+  const from = step(by / 2);
+  const to = step(-by / 2);
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps: 6 });
+  // Rest before lifting, so the row does not run on.
+  await page.waitForTimeout(100);
+  await page.mouse.up();
 }
 
-/** Opens the Build menu on `kind`'s tab (its `category`) and picks its card. */
+/** Drags the open strip's row until `card` shows whole, as a finger would. */
+export async function revealCard(page: Page, card: Locator): Promise<void> {
+  for (let i = 0; i < 40; i++) {
+    const by = await card.evaluate((el) => {
+      const turned = matchMedia('(orientation: portrait)').matches;
+      const side = (r: DOMRect): [number, number] => (turned ? [r.top, r.bottom] : [r.left, r.right]);
+      const [left, right] = side(el.getBoundingClientRect());
+      const [from, to] = side(el.closest('.strip')!.querySelector('.view')!.getBoundingClientRect());
+      const most = (to - from) * 0.8;
+      if (left < from - 1) return Math.max(-most, left - from - 40);
+      if (right > to + 1) return Math.min(most, right - to + 40);
+      return 0;
+    });
+    if (!by) return;
+    // A finger has to move a little before the row follows it.
+    await dragRow(page, Math.abs(by) < 12 ? Math.sign(by) * 12 : by);
+  }
+  throw new Error('the card never came into sight');
+}
+
+/** Opens the Build menu on `kind`'s group and picks its card. */
 export async function pickBuilding(page: Page, kind: BuildingKind): Promise<Locator> {
-  const build = page.locator('#toolbar [data-tool="build"]');
-  if (!(await build.getAttribute('class'))?.includes('active')) await build.tap();
-  await expect(page.locator('#palette')).toBeVisible();
-  const tab = page.locator(`#tabs [data-category="${buildTab(BUILDINGS[kind].category!).id}"]`);
+  const menu = page.locator('#palette');
+  if (!(await menu.isVisible()) || (await menu.getAttribute('aria-label')) !== 'Build') await tapTool(page, 'build');
+  const tab = page.locator(`#tabs [data-group="${groupOf(kind).id}"]`);
   await tab.tap();
   await expect(tab).toHaveClass(/active/);
   const card = page.locator(`#cards .card[data-kind="${kind}"]`);
-  await revealPaletteCard(page, card);
+  await revealCard(page, card);
   await card.tap();
   await expect(card).toHaveClass(/active/);
   await expect(card).not.toHaveClass(/locked/);
   return card;
 }
 
-/** Opens the Plant menu and picks `crop`'s card, paging to it if needed. */
+/** Opens the Plant menu and picks `crop`'s card. */
 export async function pickCrop(page: Page, crop: CropKind): Promise<Locator> {
-  const seed = page.locator('#toolbar [data-tool="seed"]');
-  if (!(await seed.getAttribute('class'))?.includes('active')) await seed.tap();
-  await expect(page.locator('#palette')).toBeVisible();
+  const menu = page.locator('#palette');
+  if (!(await menu.isVisible()) || (await menu.getAttribute('aria-label')) !== 'Plant') await tapTool(page, 'seed');
   const card = page.locator(`#cards .card[data-crop="${crop}"]`);
-  await revealPaletteCard(page, card);
+  await revealCard(page, card);
   await card.tap();
   await expect(card).toHaveClass(/active/);
   await expect(card).not.toHaveClass(/locked/);
   return card;
 }
+
+/** The coins a card's price tag shows. */
+export const shownPrice = async (card: Locator): Promise<number> => Number(await card.locator('[data-part="coins"] b').textContent());

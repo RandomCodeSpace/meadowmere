@@ -31,7 +31,7 @@ import {
   type GameState,
 } from '../src/sim/state';
 import { VISITABLE } from '../src/sim/citizens';
-import { upgradeGains } from '../src/ui/hud';
+import { gainsOf } from '../src/ui/facts';
 import { goalWaiting } from '../src/ui/guide';
 import {
   anyOrderFillable, cartSpot, canFill, discardOrder, fillOrder, makeOrder, makes, merchantHere, onWagon, orderSlotCount,
@@ -1769,15 +1769,17 @@ describe('trading', () => {
 
 describe('improving the town hall, the market and the tavern', () => {
   it('says what every improvement adds, the well, the barn and the coop included', () => {
-    // Homes say it on their button instead (the beds).
-    for (const def of Object.values(BUILDINGS)) {
-      if (def.upgradeTo && !def.housing) expect(upgradeGains(def, BUILDINGS[def.upgradeTo], 0), def.kind).not.toBe('');
-    }
-    expect(upgradeGains(BUILDINGS.well, BUILDINGS.well_2, 0)).toContain(`water within ${BUILDINGS.well_2.waterRadius} tiles`);
-    expect(upgradeGains(BUILDINGS.barn, BUILDINGS.barn_2, 0)).toContain('📦 room for 300 more');
+    const gains = (from: BuildingKind): string[] => gainsOf(BUILDINGS[from], BUILDINGS[BUILDINGS[from].upgradeTo!], 0).map((g) => g.label);
+    for (const def of Object.values(BUILDINGS)) if (def.upgradeTo) expect(gains(def.kind), def.kind).not.toEqual([]);
+    expect(gains('cottage')).toContain(`Home for ${BUILDINGS.cottage_2.housing} villagers`);
+    expect(gains('well')).toContain(`Water for homes within ${BUILDINGS.well_2.waterRadius} tiles`);
+    expect(gains('barn')).toContain(`Room for ${BUILDINGS.barn_2.storage} more food and of each building material`);
+    expect(gains('sawmill')).toContain(`${BUILDINGS.sawmill_2.helps!.bonus * 100}% more wood`);
     const hens = BUILDINGS.coop_2.produce!;
-    expect(upgradeGains(BUILDINGS.coop, BUILDINGS.coop_2, 0)).toContain(`${hens.count} chickens`);
-    expect(upgradeGains(BUILDINGS.coop, BUILDINGS.coop_2, 0)).toContain(`+${hens.amount} 🍞 a batch`);
+    expect(gains('coop')).toContain(`${Math.round((hens.amount * 60) / hens.seconds)} food a minute`);
+    // On the button, the difference: a Timber House has room for two more, a Big Barn for three hundred.
+    expect(gainsOf(BUILDINGS.cottage, BUILDINGS.cottage_2, 0)[0]).toMatchObject({ icon: 'villagers', text: `+${BUILDINGS.cottage_2.housing! - BUILDINGS.cottage.housing!}` });
+    expect(gainsOf(BUILDINGS.barn, BUILDINGS.barn_2, 0)[0]).toMatchObject({ icon: 'crate', text: `+${BUILDINGS.barn_2.storage! - BUILDINGS.barn.storage!}` });
   });
 
   /** Every kind with something to become, and what it becomes. */

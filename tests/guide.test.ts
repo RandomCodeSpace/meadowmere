@@ -42,7 +42,7 @@ describe('first-time guide', () => {
     const state = newGame(7);
     expect(guideStep(state, none)).toMatchObject({ kind: 'tool', tool: 'build', text: 'Tap Build' });
     // In another part of the build menu: point at the right tab, then the card.
-    expect(guideStep(state, building('field'))).toMatchObject({ kind: 'tab', category: 'homes' });
+    expect(guideStep(state, building('field'))).toMatchObject({ kind: 'tab', group: 'homes' });
     expect(guideStep(state, building('cottage'))).toMatchObject({ kind: 'place', building: 'cottage' });
     // Tapping the goal opens the build menu at the cottage.
     expect(goalTool(state)).toEqual({ type: 'build', kind: 'cottage' });
@@ -53,7 +53,7 @@ describe('first-time guide', () => {
     const home = place(state, 'cottage', 5, 0);
     expect(state.quest).toBe(1);
     // The well is in Homes, beside the cottage: from another tab, back to Homes; from the cottage, its card.
-    expect(guideStep(state, building('road'))).toMatchObject({ kind: 'tab', category: 'homes', text: 'Open Village' });
+    expect(guideStep(state, building('fence'))).toMatchObject({ kind: 'tab', group: 'homes', text: 'Open Homes' });
     expect(guideStep(state, building('cottage'))).toMatchObject({ kind: 'card', building: 'well' });
     const step = guideStep(state, building('well'));
     expect(step).toMatchObject({ kind: 'place', building: 'well' });
@@ -79,7 +79,7 @@ describe('first-time guide', () => {
     expect(guideStep(state, none)).toBeNull();
     expect(goalWaiting(state)).toMatch(/growing/);
     state.time += CROPS.wheat.growTime + 1;
-    expect(guideStep(state, { tool: { type: 'seed', crop: 'wheat' }, selected: null })).toMatchObject({ kind: 'tool', tool: 'seed', text: 'Tap Done' });
+    expect(guideStep(state, { tool: { type: 'seed', crop: 'wheat' }, selected: null })).toMatchObject({ kind: 'tool', tool: 'seed', text: 'Tap to close' });
     expect(guideStep(state, none)).toEqual({ kind: 'tile', id: field.id, text: 'Tap to harvest' });
     expect(guideStep(state, { tool: { type: 'none' }, selected: field })).toMatchObject({ kind: 'panel', act: 'harvest' });
   });
@@ -190,7 +190,7 @@ describe('the guide for trading, land and the merchant', () => {
     expect(step.plots.length).toBeGreaterThan(0);
     for (const plot of step.plots) expect(landError(state, plot)).toBeNull();
     expect(guideStep(state, { ...none, plot: step.plots[0] })).toEqual({ kind: 'panel', act: 'buy', text: 'Tap to buy' });
-    expect(guideStep(state, building('cottage'))).toMatchObject({ kind: 'tool', text: 'Tap Done' });
+    expect(guideStep(state, building('cottage'))).toMatchObject({ kind: 'tool', text: 'Tap to close' });
     // Too poor: nothing to point at, and asking says what it costs.
     state.coins = landPrice(state) - 1;
     expect(guideStep(state, none)).toBeNull();

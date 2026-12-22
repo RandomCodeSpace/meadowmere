@@ -1,7 +1,7 @@
 // A short chain of goals that teaches the game and gives the player direction.
 
 import { BUILDINGS, ERAS, GROUPS, GROUP_INFO, LEVEL_OF, PLOT_COUNT, REGION_INFO, isKind, type BuildingKind, type Group, type PerkKind, type Region } from './defs';
-import { groupOf, leftBehind } from './eras';
+import { upkeepGroup, leftBehind } from './eras';
 import { perkFamily, perkOn } from './perks';
 import { addXp, filledCanalCount, onWildLand, plotRect, plotsBought, plotsOwned, regionAt, type GameState } from './state';
 import { fishKindsCaught } from './water';
@@ -93,7 +93,7 @@ function eraGoal(id: string, era: number, reward: number): Quest {
  */
 function readyGoals(era: number): Quest[] {
   const opens = (group: Group): boolean => Object.values(BUILDINGS).some((d) =>
-    LEVEL_OF[d.kind] > 1 && (d.era ?? 0) === era && groupOf(d.kind) === group);
+    LEVEL_OF[d.kind] > 1 && (d.era ?? 0) === era && upkeepGroup(d.kind) === group);
   return GROUPS.filter(opens).map((group) => ({
     id: `ready_${group}_${era}`, group, text: `${GROUP_INFO[group].goal} for the ${ERAS[era + 1]!.name}`, reward: 100 * (era + 1),
     progress: (s) => {

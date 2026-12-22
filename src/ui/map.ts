@@ -67,7 +67,7 @@ export interface MapHandlers {
 const CHIPS: { kind: MapGoal; icon: string; name: string; corner: 'tl' | 'bl' | 'br' }[] = [
   { kind: 'goal', icon: '🎯', name: 'Goal', corner: 'tl' },
   { kind: 'ready', icon: '🧺', name: 'Ready to collect', corner: 'tl' },
-  { kind: 'stuck', icon: '📦', name: 'Waiting for room in the storehouse', corner: 'tl' },
+  { kind: 'stuck', icon: '📦', name: 'Waiting for room in store', corner: 'tl' },
   { kind: 'hall', icon: '🏛️', name: 'Town hall', corner: 'bl' },
   { kind: 'home', icon: '🙁', name: 'Homes missing something', corner: 'bl' },
   { kind: 'land', icon: '🪙', name: 'Land for sale', corner: 'br' },

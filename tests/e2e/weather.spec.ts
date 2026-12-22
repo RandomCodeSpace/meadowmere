@@ -28,15 +28,17 @@ test('time runs on to night and the weather changes, with nothing going wrong', 
   const start = await snapshot(page);
   const chip = page.locator('#sky');
   await expect(chip).toBeVisible();
-  const morning = await chip.locator('b').textContent();
+  const label = async (): Promise<string> => (await chip.getAttribute('aria-label'))!;
+  const morning = await label();
+  expect(morning).toMatch(/Spring, \w+, \d+:\d\d/);
 
   // On to the night: the hour on the chip moves on and the night look shows.
   const toNight = ((0.9 - DAY_START + 1) % 1) * DAY_SECONDS;
   await runOn(page, toNight);
   const night = await snapshot(page);
   expect(timeOfDay({ time: night.time })).toBeGreaterThan(0.85);
-  await expect(chip).toHaveClass(/night/);
-  expect(await chip.locator('b').textContent()).not.toBe(morning);
+  await expect(chip).toHaveAttribute('aria-label', /(8|9|10|11):\d\d.?PM/);
+  expect(await label()).not.toBe(morning);
 
   // Through every kind of weather, by day and by night, drawn for a moment each.
   let time = night.time;
