@@ -8,7 +8,7 @@ import { Ships } from '../src/render/harbour';
 import { ARRIVE } from '../src/render/landmarkview';
 import type { ModelLibrary } from '../src/render/models';
 import { motionOf, rideAt } from '../src/render/motion';
-import { LANDMARK_VIEW, WORLD_SPAN } from '../src/render/view';
+import { LANDMARK_VIEW, WORLD_SPAN, spanFor } from '../src/render/view';
 import { NO_SEA, seaAt } from '../src/sim/coast';
 import { GREAT_WORK_KINDS, GREAT_WORK_STEPS, MAP_H, MAP_W } from '../src/sim/defs';
 import { GARDEN_HALF, windGardenSite, type GreatWorks } from '../src/sim/greatworks';
@@ -107,6 +107,23 @@ describe('how they are drawn', () => {
     expect(scene.children).toHaveLength(0);
     expect(asked).toEqual(['tower_of_light']);
     expect(view.drawn('tower_of_light')).toBe(0);
+  });
+
+  it('tells the camera how tall a step is, and the camera goes back until all of it shows', () => {
+    const { frame, view, arrive } = setup();
+    let told = 0;
+    view.onStep = (site) => { told = site.tall; };
+    arrive();
+    frame({ sky_lift: { step: 1, x: 40, y: 40 } }, 0);
+    frame({ sky_lift: { step: 2, x: 40, y: 40 } }, 1);
+    // The box of the stand-in reaches half a tile up.
+    expect(told).toBe(0.5);
+    expect(view.tall('sky_lift')).toBe(0.5);
+    expect(view.tall('tower_of_light')).toBe(0);
+    // Seen from the fixed camera, what is one tile tall takes √⅔ of a tile of the screen.
+    for (const tall of [0.5, 10.4, 26]) for (const pixels of [150, 260]) expect((tall * Math.sqrt(2 / 3) * 393) / spanFor(tall, pixels, 393)).toBeLessThan(pixels);
+    // The usual view is wide enough for all that is low.
+    expect(spanFor(1.2, 190, 393)).toBeLessThan(18);
   });
 
   it('asks once for the pack of a work that is begun, and for no other', () => {

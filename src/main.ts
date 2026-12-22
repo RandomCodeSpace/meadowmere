@@ -12,7 +12,7 @@ import { worksFromLink } from './render/greatworkview';
 import { isGreatWork } from './sim/greatworks';
 import { improveAll, improveAllPlan, stopImproveAll } from './sim/improve';
 import { FINISHED } from './sim/landmarks';
-import { bringTo, siteOf, siteOfGoal, siteSpot, type SiteKind } from './sim/sites';
+import { bringTo, isWork, siteOf, siteOfGoal, siteSpot, type SiteKind } from './sim/sites';
 import { STEP_WORDS } from './ui/landmark';
 import { greetCitizen, setStressWalkers } from './sim/citizens';
 import {
@@ -27,7 +27,7 @@ import { fairMorningSeed } from './sim/weather';
 import { regionEra, resourceInfo } from './sim/eras';
 import { neededAges, nextAgeFor } from './sim/looks';
 import { groundFor, isParticular, type Place } from './sim/places';
-import { edgePush, groundOffset } from './render/view';
+import { edgePush, groundOffset, spanFor } from './render/view';
 import { currentQuest, isEraGoal } from './sim/quests';
 import { assignCrop, switchHands } from './sim/hands';
 import { buildTime, bestSchool, improveTime, reasonText, researchError, startResearch, stopResearch } from './sim/research';
@@ -466,11 +466,12 @@ class Game {
       this.contextLost = true;
     });
     // A step of a landmark or a Great Work is done: the camera glides there, and as it arrives the step springs up.
-    renderer.landmarks.onStep = renderer.works.onStep = (site) => {
+    const rises = (site: { x: number; z: number; tall?: number }): void => {
       if (this.editor || this.stroke || this.map.isOpen || this.tool.type !== 'none' || renderer.eraAnimating) return;
       this.closeBubble();
-      this.glideTo(site.x, site.z, null);
+      this.glideTo(site.x, site.z, site.tall ? this.freeArea() : null, undefined, site.tall);
     };
+    renderer.landmarks.onStep = renderer.works.onStep = rises;
     renderer.onRaised = (finished) => this.audio.play(finished ? 'era' : 'quest');
     // The graphics memory was taken away (common after a long time in the
     // background on iOS). Reloading from the save is the reliable way back.
@@ -1021,14 +1022,18 @@ class Game {
     this.glide = { fromX: view.x, fromZ: view.z, toX: x, toZ: z, t: 0, zoom: { from: view.span, to: span }, seconds: 0.8, end };
   }
 
-  /** Glides ground point (x, y) to the middle of the free part of the screen, coming closer when zoomed far out. */
-  private glideTo(x: number, y: number, free = this.freeArea(), end?: () => void): void {
+  /**
+   * Glides ground point (x, y) to the middle of the free part of the screen, coming closer when zoomed far out.
+   * For something `tall` that stands there it is the middle of it, and the view goes back until all of it shows.
+   */
+  private glideTo(x: number, y: number, free = this.freeArea(), end?: () => void, tall = 0): void {
     const view = this.renderer.view;
-    const span = Math.min(this.renderer.world ? this.before.span : view.span, ZOOM_USUAL);
+    const short = Math.min(stage.width, stage.height);
+    const span = Math.max(Math.min(this.renderer.world ? this.before.span : view.span, ZOOM_USUAL), tall && spanFor(tall, free ? free.b - free.t : stage.height, short));
     const dx = free ? (free.l + free.r - stage.width) / 2 : 0;
     const dy = free ? (free.t + free.b - stage.height) / 2 : 0;
-    const off = groundOffset(dx, dy, span, Math.min(stage.width, stage.height));
-    const to = { x: x - off.x, z: y - off.z };
+    const off = groundOffset(dx, dy, span, short);
+    const to = { x: x - tall / 2 - off.x, z: y - tall / 2 - off.z };
     const far = Math.hypot(to.x - view.x, to.z - view.z);
     this.eraCam = null;
     this.glide = {
@@ -1592,7 +1597,7 @@ class Game {
     this.closeBubble();
     this.hud.showSite(kind);
     this.syncCover();
-    this.glideTo(spot.x - 0.6, spot.y - 0.6, this.freeArea());
+    this.glideTo(spot.x, spot.y, this.freeArea(), undefined, Math.max(1.2, isWork(kind) ? this.renderer.works.tall(kind) : 0));
   }
 
   /** Takes a Great Work in hand, to choose its place. */

@@ -279,6 +279,7 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   **The Great Works** (`GREAT_WORK_KINDS` in `defs.ts`, `src/sim/greatworks.ts`: a tower and a lift of 3x3 tiles in the valley, a garden in
   the sea at `windGardenSite`, which the ships leave free) are built in eight steps, `<name>_1` to `_8` (their rules: `src/sim/greatworks.ts`).
   The renderer reads `worksToDraw`; before the first step the place in the valley is a building site. `?works=5` or `?works=tower_of_light:8,sky_lift:3` shows them, whatever the village has.
+  The tower is 10 tiles tall and the lift 26: `glideTo` in `main.ts` goes back until all of it shows (`spanFor`).
   `greatworkview.ts` draws them as the landmarks are drawn; its table `LIGHTS` says which lamps burn at which step and light the ground, and
   `MILLS` where the one rotor of the art turns. Each has a pack of its own (`models-<name>.bin`), loaded once its place is chosen or its first goods are there.
   `pick.ts` finds what a finger touches: the nearest model as drawn along the line of sight

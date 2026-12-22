@@ -89,7 +89,7 @@ export class GreatWorksView {
   /** Counts up whenever what stands there changes: the lamps are laid out again. */
   rev = 0;
   /** Told of a step done while the village runs, before it shows. */
-  onStep: ((site: { x: number; z: number }, kind: GreatWorkKind, step: number) => void) | null = null;
+  onStep: ((site: { x: number; z: number; tall: number }, kind: GreatWorkKind, step: number) => void) | null = null;
   /** Told as it shows. */
   onShow: ((site: { x: number; y: number; z: number; half: number }, step: number) => void) | null = null;
 
@@ -135,7 +135,7 @@ export class GreatWorksView {
         if (s.next !== step) {
           s.next = step;
           s.due = clock + ARRIVE;
-          this.onStep?.({ x, z }, s.kind, step);
+          this.onStep?.({ x, z, tall: this.height(s.kind, step) }, s.kind, step);
         }
         if (clock < s.due) continue;
       }
@@ -156,6 +156,18 @@ export class GreatWorksView {
   /** The step a work is drawn at, 0 while nothing of it stands. */
   drawn(kind: GreatWorkKind): number {
     return this.shown.find((s) => s.kind === kind)!.step;
+  }
+
+  /** How tall it is as it is drawn, 0 while nothing of it stands. */
+  tall(kind: GreatWorkKind): number {
+    const step = this.drawn(kind);
+    return step ? this.height(kind, step) : 0;
+  }
+
+  private height(kind: GreatWorkKind, step: number): number {
+    const whole = this.models.get(`${kind}_${step}`);
+    if (!whole.boundingBox) whole.computeBoundingBox();
+    return whole.boundingBox!.max.y * (kind === 'wind_garden' ? GARDEN_SIZE : 1);
   }
 
   private stand(s: Shown, clock: number, out: THREE.Matrix4): THREE.Matrix4 {
@@ -189,8 +201,7 @@ export class GreatWorksView {
     s.y = inSea ? IN_WATER : 0;
     this.stand(s, Infinity, base);
     const whole = models.get(key);
-    if (!whole.boundingBox) whole.computeBoundingBox();
-    s.tall = whole.boundingBox!.max.y * s.size;
+    s.tall = this.height(s.kind, step);
     s.mesh = this.add(models.still.get(key) ?? whole, key);
     s.far = this.add(models.get(`${key}_far`), `${key}_far`);
     s.shade = this.add(whole, key);
