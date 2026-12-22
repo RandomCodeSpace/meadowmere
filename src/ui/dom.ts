@@ -67,3 +67,16 @@ export function formatTime(seconds: number): string {
   if (s < 3600) return s % 60 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${s / 60}m`;
   return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
 }
+
+/** A time of day (0 midnight) as the phone shows times, e.g. "8:40 PM". `step` rounds down to that many minutes. */
+let lastClockKey = -1;
+let lastClockText = '';
+export function clockText(day: number, step = 1): string {
+  const minutes = Math.floor((day * 1440) / step) * step;
+  const key = minutes * 16 + step;
+  if (key === lastClockKey) return lastClockText;
+  lastClockKey = key;
+  lastClockText = clockFormat.format(new Date(2000, 0, 1, Math.floor(minutes / 60), minutes % 60));
+  return lastClockText;
+}
+const clockFormat = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });

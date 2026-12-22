@@ -32,7 +32,7 @@ import {
 import { Guide, goalBlocker, goalSite, goalTool, goalWaiting, guideStep, type GuideContext } from './ui/guide';
 import { buyFromMerchant, caravanHere, discardOrder, fillOrder, merchantHere, sellToMerchant } from './sim/trade';
 import {
-  DEFAULT_SETTINGS, Hud, type BubbleAction, type BubbleData, type Settings, type Sharpness, type Tool,
+  Hud, type BubbleAction, type BubbleData, type Tool,
 } from './ui/hud';
 import { pictureOf } from './ui/build';
 import { formatTime } from './ui/dom';
@@ -41,6 +41,7 @@ import { Editor } from './ui/editor';
 import { EditStrip } from './ui/editstrip';
 import { VillageMap } from './ui/map';
 import { materialCost, shortMaterialToast } from './ui/resources';
+import { DEFAULT_SETTINGS, type Settings, type Sharpness } from './ui/settings';
 import { stage, type StageRect } from './ui/stage';
 import { stripBox } from './ui/strip';
 
@@ -205,7 +206,6 @@ class Game {
   private audio = lazyAudio();
   private hud: Hud;
   private guide: Guide;
-  private sheet = document.getElementById('sheet')!;
   /** The camera gliding to show a building the player picked (see `reveal`). */
   /** `cover`: the menus' new height at the bottom, taken once the view is back within it (see syncCover). */
   /** `zoom`: the span changes along with it. `seconds`: how long it takes, for a long way. `end`: what to do on arriving. */
@@ -307,6 +307,7 @@ class Game {
         this.map.open(this.state);
       },
       move: (building) => this.edit(building),
+      mark: (ids) => renderer.setBehind(ids),
       show: (building) => this.goTo({ ...centreOf(building), count: 1, building }),
       sell: (good, count) => this.sell(good, count),
       fill: (id) => this.fill(id),
@@ -492,6 +493,8 @@ class Game {
     const style = document.documentElement.style;
     style.setProperty('--vvt', `${Math.round(vv.offsetTop)}px`);
     style.setProperty('--vvh', `${Math.round(vv.height)}px`);
+    // How much of the page's end the keyboard covers: the strips keep clear of it.
+    style.setProperty('--keys', `${Math.max(0, Math.round(innerHeight - vv.offsetTop - vv.height))}px`);
   }
 
   private resize(): void {
@@ -1105,7 +1108,7 @@ class Game {
     this.guideCtx.tool = this.tool;
     this.guideCtx.selected = this.selected;
     this.guideCtx.plot = this.selectedPlot;
-    this.guideCtx.sheet = this.map.isOpen || this.editor || this.hud.resourceOpen ? 'other' : this.sheet.hidden ? null : this.hud.sheetKind;
+    this.guideCtx.sheet = this.map.isOpen || this.editor ? 'other' : this.hud.sheetKind;
     return this.guideCtx;
   }
 
@@ -1146,7 +1149,7 @@ class Game {
         this.selectPlot(plot);
         this.showGoalPoint(r.x + r.w / 2, r.y + r.h / 2);
       } else if (isEraGoal(this.state)) this.select(townHall(this.state) ?? null);
-      else if (step?.kind === 'tile' && step.id === townHall(this.state)?.id) this.hud.showOrders();
+      else if (step?.kind === 'tool' && step.tool === 'orders') this.hud.showOrders();
       else if (!step) this.hud.toast(goalWaiting(this.state), 'info');
     }
     this.guide.ask();
@@ -1913,8 +1916,8 @@ class Game {
         this.reactBuilding(under, 'bounce');
         this.renderer.sparkleBurst(c.x, c.y, 1.8, 5);
         this.audio.play('tap');
-        // While the goal is the next era, the hall shows what that era needs (its panel has the orders too).
-        if (isKind(under.kind, 'townhall') && isEraGoal(this.state)) {
+        // The board floating over the hall means the orders; the hall itself, what it still needs.
+        if (isKind(under.kind, 'townhall') && !touched?.marker) {
           this.select(under);
           return;
         }
@@ -1973,18 +1976,18 @@ class Game {
         }
         case 'merchant':
           if (event.arrived) {
-            this.hud.toast('🧳 A travelling merchant has parked by the town hall. Tap his wagon!', 'good');
+            this.hud.toast('🧳 The merchant is here', 'good');
             this.audio.play('movein');
           } else {
-            this.hud.toast('🧳 The travelling merchant has moved on', 'info');
+            this.hud.toast('🧳 The merchant has left', 'info');
           }
           break;
         case 'caravan':
           if (event.arrived) {
-            this.hud.toast('🐫 A caravan has stopped on the western road with a big order. Tap the stop!', 'good');
+            this.hud.toast('🐫 A caravan is here with a big order', 'good');
             this.audio.play('movein');
           } else {
-            this.hud.toast('🐫 The caravan has moved on', 'info');
+            this.hud.toast('🐫 The caravan has left', 'info');
           }
           break;
         case 'lanterns':

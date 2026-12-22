@@ -99,7 +99,7 @@ describe('first-time guide', () => {
     expect(guideStep(state, building('cottage'))).toBeNull();
   });
 
-  it('points at the town hall for the order board at every tier', () => {
+  it('points at the order board, whatever tier the hall is', () => {
     const state = newGame(7);
     state.level = 10;
     state.coins = 100_000;
@@ -111,7 +111,7 @@ describe('first-time guide', () => {
     for (const era of ERAS) {
       hall.kind = era.hall;
       state.rev++;
-      expect(guideStep(state, none), era.hall).toEqual({ kind: 'tile', id: hall.id, text: 'Tap for orders' });
+      expect(guideStep(state, none), era.hall).toEqual({ kind: 'tool', tool: 'orders', text: 'Tap for orders' });
     }
   });
 });
@@ -164,9 +164,9 @@ describe('the guide for trading, land and the merchant', () => {
     state.time += CROPS.carrot.growTime;
     expect(guideStep(state, none)).toMatchObject({ kind: 'tile', id: field.id, text: 'Harvest for an order' });
     state.goods.carrot = 3;
-    // Now it can be filled: the town hall, then Fill on the board.
-    const hall = townHall(state)!;
-    expect(guideStep(state, none)).toEqual({ kind: 'tile', id: hall.id, text: 'Tap for orders' });
+    // Now it can be filled: the order board, then Fill on it.
+    expect(guideStep(state, none)).toEqual({ kind: 'tool', tool: 'orders', text: 'Tap for orders' });
+    expect(goalTool(state)).toBeNull();
     expect(guideStep(state, { ...none, sheet: 'orders' })).toEqual({ kind: 'sheet', act: 'fill', text: 'Fill this order' });
     // Any other sheet: nothing to point at in it.
     expect(guideStep(state, { ...none, sheet: 'settings' })).toBeNull();
