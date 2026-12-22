@@ -152,6 +152,7 @@ const CROP_MODELS = Object.fromEntries(
   (Object.keys(CROPS) as CropKind[]).map((kind) => [kind, [`${kind}_mid`, `${kind}_ripe`]]),
 ) as Record<CropKind, [string, string]>;
 /** Every crop model, which sways in the wind. */
+const RIPE_WHEAT_MODEL = 'wheat_ripe';
 const CROP_KEYS: ReadonlySet<string> = new Set(['sprout', ...Object.values(CROP_MODELS).flat()]);
 /** Colours of the bits that fly out of a pen of any level when it is collected (sRGB hex): the product, then a second shade. */
 const PRODUCT_COLORS: Partial<Record<BuildingKind, [number, number]>> = {
@@ -232,11 +233,12 @@ const RAIN_SPLASH_COLOR = 0xdfeaf4;
  * model, the further it leans (see sky.ts). Only the picture moves; shadows on
  * the ground stay put, which at this size reads as stillness under a swaying crown.
  */
-function swayMaterial(wild: WildLand, atmosphere: Atmosphere, shape: SwayShape, snowHold = 1): THREE.MeshLambertMaterial {
+function swayMaterial(wild: WildLand, atmosphere: Atmosphere, shape: SwayShape, snowHold = 1, ripe = false): THREE.MeshLambertMaterial {
   const material = new THREE.MeshLambertMaterial({ vertexColors: true });
   material.onBeforeCompile = (shader) => {
     wild.patch(shader, snowHold);
     atmosphere.patchSway(shader, shape);
+    if (ripe) shader.uniforms.uRipe = { value: 1 };
   };
   material.customProgramCacheKey = () => 'sway-wild';
   return material;
@@ -1201,6 +1203,8 @@ export class GameRenderer {
   private cloth = poseCloth(this.wild.apply(new THREE.MeshLambertMaterial({ vertexColors: true }), 0), this.poseTime);
   private swaying = swayMaterial(this.wild, this.atmosphere, TREE_SWAY);
   private cropSway = swayMaterial(this.wild, this.atmosphere, CROP_SWAY, 1.2);
+  /** The same for ripe wheat, which has colours of its own (RIPE_WHEAT in sky.ts): one number more, the same program. */
+  private wheatSway = swayMaterial(this.wild, this.atmosphere, CROP_SWAY, 1.2, true);
   private grassSway = swayMaterial(this.wild, this.atmosphere, GRASS_SWAY, 0);
   /** Rain, birds and fireflies, leaves and dust; off for low-power play. */
   private effects = true;
@@ -1872,7 +1876,7 @@ export class GameRenderer {
         // Zoomed far out: the artist's distance model where there is one, else a coarser copy made in code.
         far: cull === 'quarter' ? this.models.handFar(key) ?? this.models.far(key) : screen,
         shadow: key.startsWith('field_a') || partOnly || key === LILY ? null : this.models.get(key),
-        material: key.startsWith('tree_') || key === 'bush' ? this.swaying : isCrop ? this.cropSway : this.material,
+        material: key.startsWith('tree_') || key === 'bush' ? this.swaying : key === RIPE_WHEAT_MODEL ? this.wheatSway : isCrop ? this.cropSway : this.material,
         spins: SPINS.has(motionOf(key)?.way),
         // Keep crops chunked so growth bounces animate only the on-screen chunk while shadows stay at resting scale.
         // Merge sparse pools (<= 2 instances or < 20k tris, including rocks, decor and drones) into one whole-map draw.

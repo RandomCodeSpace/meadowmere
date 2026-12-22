@@ -233,7 +233,8 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   (`pack.ts`) and `models.ts` adds `LIT_MARK` to their red, which the shaders read and remove.
   Every building takes its own shade from where it stands (`markBuilding` in `models.ts`, read in `sky.ts`), homes most
   of all, and the seasons leave it alone (only the leaves in its garden turn, `LEAF_BLUE`; from `EVERGREEN_AGE` on nothing). Snow lies on it in
-  patches, by its colour (`SNOW_COLOR`): much on homes, pale stone and calm roofs, little on the colour of a use, none on the hall's plum. `motion.ts` says how each moving part moves, by the name the art gives it.
+  patches, by its colour (`SNOW_COLOR`): much on homes, pale stone and calm roofs, little on the colour of a use, none on the hall's plum.
+  Ripe wheat has colours of its own (`RIPE_WHEAT`), clear of straw and orange roofs. `motion.ts` says how each moving part moves, by the name the art gives it.
   `view.ts` how far the camera may zoom out and pan in play: the middle of the screen anywhere on the map,
   so every tile, corners included, can be brought to the middle at any zoom (with a menu open
   along the bottom, half the menu further down, to the middle of what shows above it), and

@@ -2,6 +2,8 @@
 // fixed 1,500-building / 100-villager benchmark village at a pinned iPhone
 // landscape viewport across close, medium and far views in clear day, night
 // and heavy rain, and enforces draw-call, triangle and GPU resource budgets.
+// Then the same for a Sky City the balance bot played to its end: it has more
+// kinds of buildings, and once held 40 geometries more than the benchmark.
 //
 // Every source of run-to-run drift is pinned before measuring:
 // - offline fast-forward is suppressed and the live rAF loop is paused
@@ -16,7 +18,8 @@
 import { expect } from '@playwright/test';
 import { TOWNHALL_X, TOWNHALL_Y } from '../../src/sim/state';
 import type { SaveData } from '../../src/sim/save';
-import { BENCH_SEED, buildBenchmarkSave } from '../../tools/perf/village';
+import { BENCH_SEED, buildBenchmarkSave, weatherTimes, type WeatherTimes } from '../../tools/perf/village';
+import skyCity from '../fixtures/sky-city-late.json' with { type: 'json' };
 import { SAVE_KEY, test, waitForGame } from './helpers';
 
 const VIEWPORT = { width: 756, height: 352 };
@@ -29,7 +32,7 @@ const FIXED_CLOCK = 10;
 // or LOD switching, unculled nature geometry, shader/texture/geometry leaks).
 const MAX_PROGRAMS = 18;
 const MAX_TEXTURES = 28;
-const MAX_GEOMETRIES = 150;
+const MAX_GEOMETRIES = 130;
 
 test.use({ serviceWorkers: 'block', viewport: VIEWPORT });
 
@@ -52,11 +55,30 @@ interface PerfMetrics {
   lightening: boolean;
 }
 
-test('stays within draw-call, triangle and GPU resource budgets on the benchmark village', async ({ page }, testInfo) => {
+interface Village {
+  save: SaveData;
+  about: string;
+  times: WeatherTimes;
+  /** Most draws and triangles close by, at medium zoom and from far out. */
+  most: readonly [draws: number, tris: number][];
+}
+
+const VILLAGES: Record<string, () => Village> = {
+  'the benchmark village': () => {
+    const { save, summary } = buildBenchmarkSave(BENCH_SEED, FIXED_SAVED_AT);
+    return { save, about: `${summary.buildings}b/${summary.villagers}v`, times: summary.times, most: [[145, 300_000], [230, 440_000], [115, 540_000]] };
+  },
+  'a Sky City at its end': () => {
+    const save = skyCity as unknown as SaveData;
+    return { save, about: 'sky-city-late', times: weatherTimes(save.seed), most: [[165, 250_000], [245, 340_000], [130, 520_000]] };
+  },
+};
+
+for (const [name, village] of Object.entries(VILLAGES)) test(`stays within draw-call, triangle and GPU resource budgets on ${name}`, async ({ page }, testInfo) => {
   // Run once in landscape (upright uses the exact same rotated stage dimensions).
   test.skip(testInfo.project.name !== 'iphone-webkit-landscape', 'runs once in landscape');
 
-  const { save, summary } = buildBenchmarkSave(BENCH_SEED, FIXED_SAVED_AT);
+  const { save, about, times, most } = village();
   await page.addInitScript(({ key, baseSave }: { key: string; baseSave: SaveData }) => {
     if (!localStorage.getItem(key)) {
       localStorage.setItem(key, JSON.stringify({ ...baseSave, savedAt: Date.now() + 600_000 }));
@@ -66,19 +88,11 @@ test('stays within draw-call, triangle and GPU resource budgets on the benchmark
   await page.goto('/');
   await waitForGame(page);
 
-  const cases: PerfCase[] = [
-    { label: 'close/clear-day', span: 8, time: summary.times.clearDay, maxDraws: 145, maxTris: 300_000 },
-    { label: 'close/night', span: 8, time: summary.times.night, maxDraws: 145, maxTris: 300_000 },
-    { label: 'close/heavy-rain', span: 8, time: summary.times.heavyRain, maxDraws: 145, maxTris: 300_000 },
-    { label: 'medium/clear-day', span: 16, time: summary.times.clearDay, maxDraws: 230, maxTris: 440_000 },
-    { label: 'medium/night', span: 16, time: summary.times.night, maxDraws: 230, maxTris: 440_000 },
-    { label: 'medium/heavy-rain', span: 16, time: summary.times.heavyRain, maxDraws: 230, maxTris: 440_000 },
-    { label: 'far/clear-day', span: 96, time: summary.times.clearDay, maxDraws: 115, maxTris: 540_000 },
-    { label: 'far/night', span: 96, time: summary.times.night, maxDraws: 115, maxTris: 540_000 },
-    { label: 'far/heavy-rain', span: 96, time: summary.times.heavyRain, maxDraws: 115, maxTris: 540_000 },
-  ];
+  const cases: PerfCase[] = ([['close', 8], ['medium', 16], ['far', 96]] as const).flatMap(([zoom, span], i) =>
+    ([['clear-day', times.clearDay], ['night', times.night], ['heavy-rain', times.heavyRain]] as const).map(([sky, time]) => (
+      { label: `${zoom}/${sky}`, span, time, maxDraws: most[i]![0], maxTris: most[i]![1] })));
 
-  const { canvas, loaded, rows } = await page.evaluate(({ baseSave, cases: list, cx, cz, clock }) => {
+  const { canvas, loaded, rows } = await page.evaluate(async ({ baseSave, cases: list, cx, cz, clock }) => {
     const g = (window as unknown as {
       meadowmere: {
         state: {
@@ -96,6 +110,7 @@ test('stays within draw-call, triangle and GPU resource budgets on the benchmark
           lightening: boolean;
           finishLightening: () => void;
           renderSteady: (state: unknown, clock?: number) => void;
+          models: { ensureAge: (age: number) => Promise<boolean>; ensureLandmarks: () => Promise<boolean> };
           renderer: {
             info: {
               render: { calls: number; triangles: number };
@@ -110,6 +125,9 @@ test('stays within draw-call, triangle and GPU resource budgets on the benchmark
     // Pause the live loop, drain async model culling/clustering, and restore
     // the pristine benchmark village so boot timing never leaks into counts.
     g.setPaused(true);
+    // Some models come after the first picture: with all of them there, nothing stands in for another.
+    const { models } = g.renderer;
+    await Promise.all([...[1, 2, 3, 4, 5, 6, 7].map((age) => models.ensureAge(age)), models.ensureLandmarks()]);
     g.renderer.finishLightening();
     const ok = g.loadSave(baseSave);
 
@@ -165,7 +183,7 @@ test('stays within draw-call, triangle and GPU resource budgets on the benchmark
 
   // Print measured numbers so every CI run and local check can be compared directly.
   const lines = [
-    `[perf] village=${summary.buildings}b/${summary.villagers}v viewport=${canvas.width}x${canvas.height} project=${testInfo.project.name}`,
+    `[perf] village=${about} viewport=${canvas.width}x${canvas.height} project=${testInfo.project.name}`,
     ...rows.map((r, i) => {
       const c = cases[i]!;
       return `[perf] ${r.label.padEnd(18)} span=${String(r.span).padEnd(5)} draws=${String(r.draws).padStart(3)}/${c.maxDraws} tris=${String(r.tris).padStart(6)}/${c.maxTris} prg=${r.programs}/${MAX_PROGRAMS} tex=${r.textures}/${MAX_TEXTURES} geo=${r.geometries}/${MAX_GEOMETRIES}`;

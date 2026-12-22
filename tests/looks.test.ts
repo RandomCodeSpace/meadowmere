@@ -6,6 +6,7 @@ import { allModelKeys, decodePack, type PackedModel } from '../src/render/pack';
 import { LAST_AGE, LOOK_FROM, LOOK_SHARED, ageLookOf, hallStarsModel, citizenModel, cornerModel, familyBase, lookAge, lookKeys, lookModel, lookOf, neededAges, nextAgeFor } from '../src/sim/looks';
 import { DYED_MARK, ModelLibrary, markBuilding, markDyed } from '../src/render/models';
 import { motionOf, movesByItself } from '../src/render/motion';
+import { RIPE_WHEAT } from '../src/render/sky';
 
 const kinds = (Object.keys(BUILDINGS) as BuildingKind[]).filter((kind) => LOOK_FROM[familyBase(kind)]);
 
@@ -290,5 +291,38 @@ describe('looks of the ages', () => {
       warn.mockRestore();
       vi.useRealTimers();
     }
+  });
+
+  it('gives ripe wheat a colour that no home roof of the first ages has, on a foot as green as young corn', () => {
+    const names = ['wheat_ripe', 'cottage_a1', 'cottage_a1_2', 'cottage_a1_3', 'cottage_a2', 'cottage_a2_2', 'cottage_a2_3'];
+    const packed = new Map<string, PackedModel>();
+    for (const { bytes } of buildModelPacks({ compress: false }).files.values()) for (const model of decodePack(bytes.slice().buffer as ArrayBuffer)) if (names.includes(model.name)) packed.set(model.name, model);
+    /** The mean colour of a model between two heights, as the shader leaves it. */
+    const mean = (name: string, from: number, to: number, wheat = false): [number, number, number] => {
+      const { positions, colors } = packed.get(name)!;
+      const sum: [number, number, number] = [0, 0, 0];
+      for (let v = 0; v < positions.length; v += 3) {
+        const y = positions[v + 1]!;
+        if (y < from || y > to) continue;
+        const c = [colors[v]!, colors[v + 1]!, colors[v + 2]!];
+        const lum = 0.2126 * c[0]! + 0.7152 * c[1]! + 0.0722 * c[2]!;
+        const t = Math.min(1, Math.max(0, (y - RIPE_WHEAT.from) / (RIPE_WHEAT.to - RIPE_WHEAT.from)));
+        const foot = RIPE_WHEAT.footMix * (1 - t * t * (3 - 2 * t));
+        for (let k = 0; k < 3; k++) {
+          const ears = c[k]! + (RIPE_WHEAT.ears[k]! * (0.5 + 0.95 * lum) - c[k]!) * RIPE_WHEAT.earsMix;
+          sum[k]! += wheat ? ears + (RIPE_WHEAT.foot[k]! * (0.6 + lum) - ears) * foot : c[k]!;
+        }
+      }
+      return sum;
+    };
+    /** From red (0) over gold to yellow and green (1 and more). */
+    const hue = ([r, g]: readonly number[]): number => g! / r!;
+    const roofs = names.slice(1).map((name) => hue(mean(name, 1, 3)));
+    const ears = hue(mean('wheat_ripe', 0.55, 1, true));
+    expect(Math.max(...roofs)).toBeLessThan(ears - 0.15);
+    // In the art it stands among them.
+    expect(hue(mean('wheat_ripe', 0.55, 1))).toBeLessThan(ears - 0.15);
+    expect(ears).toBeLessThan(1);
+    expect(hue(mean('wheat_ripe', 0, 0.2, true))).toBeGreaterThan(1.5);
   });
 });

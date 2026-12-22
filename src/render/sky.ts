@@ -155,6 +155,7 @@ uniform float uSnowLine;  // height above which snow lies on the mountains (tile
 uniform vec3 uSkyLow;     // the sky just over the mountains, and high up
 uniform vec3 uSkyTop;
 uniform vec2 uSkyScreen;  // drawing-buffer size in pixels
+uniform float uRipe;      // 1 on ripe wheat (see RIPE_COLOR)
 uniform float uSnowHold;  // how well snow stays on this material (1), or not at all (0: people, animals); above 1 a standing crop
 // How much of a puddle a point of the ground is. Only the terrain sets it (see ground.ts).
 float atmoPuddle = 0.0;
@@ -316,6 +317,20 @@ const SNOW_COLOR = /* glsl */ `
   }
 `;
 
+/**
+ * Ripe wheat, which has the gold of straw roofs and orange boards in the art: lemon ears over a green foot, so that a field
+ * between homes is a field. Linear colours, how much of each is taken, and between which heights (tiles) the foot ends.
+ */
+export const RIPE_WHEAT = { ears: [0.9, 0.8, 0.15], earsMix: 0.8, foot: [0.17, 0.42, 0.05], footMix: 0.92, from: 0.2, to: 0.52 } as const;
+const vec = (rgb: readonly number[]): string => `vec3(${rgb.map(glf).join(', ')})`;
+const RIPE_COLOR = /* glsl */ `
+  if (uRipe > 0.5) {
+    float lum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+    diffuseColor.rgb = mix(diffuseColor.rgb, ${vec(RIPE_WHEAT.ears)} * (0.5 + 0.95 * lum), ${glf(RIPE_WHEAT.earsMix)});
+    diffuseColor.rgb = mix(diffuseColor.rgb, ${vec(RIPE_WHEAT.foot)} * (0.6 + lum), ${glf(RIPE_WHEAT.footMix)} * (1.0 - smoothstep(${glf(RIPE_WHEAT.from)}, ${glf(RIPE_WHEAT.to)}, vAtmo.y)));
+  }
+`;
+
 const ATMO_FRAGMENT = /* glsl */ `
   // Clouds drifting over: soft patches of shade on everything below them.
   if (uCloud.w > 0.0) {
@@ -368,7 +383,7 @@ function patchShader(shader: THREE.WebGLProgramParametersWithUniforms, uniforms:
     .replace('#include <project_vertex>', `#include <project_vertex>\n${ATMO_VERTEX}`);
   shader.fragmentShader = shader.fragmentShader
     .replace('#include <common>', `#include <common>\n${ATMO_UNIFORMS}\n${SKY_GLSL}\n${FOG_GLSL}\nvarying vec4 vAtmo;\nvarying vec2 vLit;`)
-    .replace('#include <color_fragment>', `#include <color_fragment>\n${SEASON_COLOR}\ndiffuseColor.rgb *= 1.0 - uWet * 0.2;\n${SNOW_COLOR}`)
+    .replace('#include <color_fragment>', `#include <color_fragment>\n${SEASON_COLOR}\n${RIPE_COLOR}\ndiffuseColor.rgb *= 1.0 - uWet * 0.2;\n${SNOW_COLOR}`)
     .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vLit.x > 1.5 ? diffuseColor.rgb * uWindowGlow.r : vLit.x * uWindowGlow;')
     .replace('#include <opaque_fragment>', `#include <opaque_fragment>\n${ATMO_FRAGMENT}`);
 }
@@ -438,6 +453,7 @@ export class Atmosphere {
     uGrass: { value: new THREE.Color() },
     uSeason: { value: new THREE.Vector4() },
     uSnow: { value: new THREE.Vector4() },
+    uRipe: { value: 0 },
     uSnowHold: { value: 1 },
     uSnowLine: { value: SNOW_LINE[1]! },
     uSkyLow: { value: new THREE.Color() },
