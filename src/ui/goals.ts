@@ -4,11 +4,13 @@
 
 import { icon, iconName, type IconName } from '../icons';
 import { BUILDINGS } from '../sim/defs';
+import { landmarkStep, nextLandmark } from '../sim/landmarks';
 import { currentQuest } from '../sim/quests';
 import { requestsOf } from '../sim/requests';
-import type { GameState } from '../sim/state';
+import { defNow, type GameState } from '../sim/state';
 import { pictureOf } from './build';
 import { escapeHtml, number, setText } from './dom';
+import { landmarkPicture } from './landmark';
 import type { Panel, PanelView } from './panel';
 
 /** Something to do, with how far it has come and what it gives. */
@@ -32,9 +34,10 @@ export function wishesOf(state: GameState, baseUrl: string): Wish[] {
   const goal = currentQuest(state);
   if (!goal) return asked;
   const { quest, current, target } = goal;
+  const landmark = quest.landmark ? nextLandmark(state) : null;
   const kind = quest.building ?? (quest.era !== undefined ? 'townhall' : null);
   return [{
-    id: 'goal', picture: kind && BUILDINGS[kind] ? pictureOf(kind, state.era, baseUrl) : icon('goal'),
+    id: 'goal', picture: landmark ? landmarkPicture(landmark, landmarkStep(state, landmark), baseUrl) : kind && BUILDINGS[kind] ? pictureOf(defNow(state, kind).kind, state.era, baseUrl) : icon('goal'),
     text: quest.text, have: current, need: target, reward: [{ icon: 'coins', count: quest.reward }],
   }, ...asked];
 }

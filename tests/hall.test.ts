@@ -43,14 +43,14 @@ const kindsMissing = (g: HallGroup): BuildingKind[] => g.missing.map((m) => m.ki
 describe('nothing left behind', () => {
   it('counts what stands by group, and as up to date what this age has nothing better for', () => {
     const kinds: BuildingKind[] = ['cottage', 'cottage_2', 'cottage_3', 'well', 'market', 'barn', 'coop', 'field', 'windmill'];
-    // Grand Houses open with the Village: before that, a Timber House is the best there is.
-    expect(BUILDINGS.cottage_3.era).toBe(1);
+    // Stone Houses open with the Town: before that, a Timber House is the best there is.
+    expect(BUILDINGS.cottage_3.era).toBe(2);
     // The next hall asks for more homes than these three: those still to be built count too.
     const need = (era: number): number => Math.max(3, ERAS[era + 1]!.needs.homes);
-    expect(group(village(0, kinds), 'homes')).toMatchObject({ have: 2, need: need(0) });
-    const state = village(1, kinds);
-    expect(group(state, 'homes')).toMatchObject({ have: 1, need: need(1) });
-    expect(upToDate('cottage_2', 1)).toBe(false);
+    expect(group(village(1, kinds), 'homes')).toMatchObject({ have: 2, need: need(1) });
+    const state = village(2, kinds);
+    expect(group(state, 'homes')).toMatchObject({ have: 1, need: need(2) });
+    expect(upToDate('cottage_2', 2)).toBe(false);
     for (const g of hallGroups(state)) {
       expect(g.have + g.behind.length + stillToBuild(g), g.id).toBe(g.need);
       expect(g.need, g.id).toBeGreaterThan(0);
@@ -74,7 +74,7 @@ describe('nothing left behind', () => {
   });
 
   it('lists what is behind from the hall outwards', () => {
-    const state = village(4, ['cottage', 'cottage', 'cottage', 'cottage', 'cottage_3', 'cottage']);
+    const state = village(4, ['cottage', 'cottage', 'cottage', 'cottage', 'cottage_5', 'cottage']);
     const homes = group(state, 'homes')!;
     expect(homes.behind).toHaveLength(5);
     const hall = centreOf(townHall(state)!);
@@ -86,7 +86,7 @@ describe('nothing left behind', () => {
   });
 
   it('counts a building the next age asks for as missing, and as behind once a lower one stands', () => {
-    // Market Town asks for a market and a quarry.
+    // The Steam Town asks for a market and a quarry.
     const without = village(2, ['cottage']);
     expect(kindsMissing(group(without, 'services')!)).toContain('market');
     expect(kindsMissing(group(without, 'work')!)).toContain('quarry');
@@ -100,7 +100,7 @@ describe('nothing left behind', () => {
   });
 
   it('shows with each tap the next building that is behind, then each kind still to be built, and goes round again', () => {
-    const state = village(2, ['cottage', 'market', 'market_2', 'market']);
+    const state = village(2, ['cottage', 'market', 'market_3', 'market']);
     const services = group(state, 'services')!;
     expect(services.behind).toHaveLength(2);
     expect(services.missing.length).toBeGreaterThan(1);
@@ -123,7 +123,7 @@ describe('nothing left behind', () => {
 
   it('has nothing left once every building is at its age’s best and nothing is missing', () => {
     // The last age asks for nothing more, so only what stands counts.
-    const state = village(4, ['cottage_3', 'market_2']);
+    const state = village(6, ['cottage_7', 'market_7']);
     for (const g of hallGroups(state)) expect(g, g.id).toMatchObject({ have: g.need, behind: [], missing: [] });
     // Before it, all the next hall asks for has to stand, at its best.
     const best = (kind: BuildingKind): BuildingKind => {
@@ -158,7 +158,7 @@ describe('the goal flag', () => {
     for (const [i, quest] of QUESTS.entries()) {
       state.quest = i;
       const [wish] = wishesOf(state, '/');
-      expect(wish!.picture, quest.id).toContain(quest.building ? '<img' : quest.era !== undefined ? '<img' : 'class="art"');
+      expect(wish!.picture, quest.id).toContain(quest.building || quest.landmark || quest.era !== undefined ? '<img' : 'class="art"');
     }
   });
 });

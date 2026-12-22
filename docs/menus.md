@@ -37,6 +37,7 @@ what it does ("Erase it"), close means no, and it takes no yes in its first mome
 | the gear | Settings: Play, Looks, Village and Cloud |
 | the clipboard | what villagers wish for, a caravan's order first; over the strip the merchant while he is here and the fish book |
 | the map | the whole world, see below |
+| a landmark, or its sign on the map | the camera glides there: its four steps, the price and the gift, see below |
 | something small in the village | a label straight over it |
 
 A tile of the town hall that is not full glides to the nearest building that is behind, the next tap to the next one.
@@ -55,11 +56,19 @@ the school. A card says what it does in at most six words (`TechDef.short`), and
 own (`src/ui/techs.ts`), which the page fetches when the first of them shows.
 What a building does by itself is switched on the building, not here.
 
+## A landmark
+
+One strip (`src/ui/landmark.ts`). Over it stand the name and one line of story, at most twelve words. In the row are the
+four steps as pictures of the landmark itself with the present one larger, then the gift with its picture. The green
+button has the price and the time. While villagers work there, a bar and the time that is left stand in its place.
+What cannot be restored yet says the one thing it waits for. The next one that can be worked on has one small sign beside
+it, out there and on the map, never over the village; none while there is work. A gift whose rule the game does not have yet says so.
+
 ## The map is the world
 
 There is no second drawing of the village. The camera flies up until the whole world shows, and a few pins stand on it:
-the town hall, the goal, what is ready, unhappy homes, land for sale with its price, the caravan, and the regions, the
-only ones with a name. A number says how many. A tap on a pin or on any place flies down there; close goes back to
+the town hall, the goal, what is ready, unhappy homes, land for sale with its price, the caravan, the next landmark one
+can work on (one sign, none while there is work), and the regions, the only ones with a name. A number says how many. A tap on a pin or on any place flies down there; close goes back to
 where the player was. Fingers do not move the world up there; pinching in is a tap. Pins are placed one by one at the
 nearest free spot (`spread` in `src/ui/map.ts`), never on each other or on a button.
 
@@ -78,7 +87,8 @@ at most one button. It has no box and no close button, and takes no touch but on
 | close | coral | closes; coral is otherwise only for what is missing |
 
 A locked button stays in its place, pale, with a lock and what opens it. While a building is being improved the
-same button is pale and counts down; the quiet sweep over the strip stops the work and gives everything back.
+same place holds "Lend a hand" with the time that is left: a tap takes a few seconds off the work, and it is pale until
+the builders need one again. The quiet sweep over the strip stops the work and gives everything back.
 
 ## The hand
 

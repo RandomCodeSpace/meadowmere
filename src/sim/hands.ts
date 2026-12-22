@@ -3,7 +3,7 @@
 // research (see research.ts), works on every building of its family, and can be
 // switched off for one building. The numbers are in defs.ts (AUTO_DELAY, AUTO_XP).
 
-import { AUTO_DELAY, AUTO_XP, BASE_KIND, BUILDINGS, CROPS, HANDS_FAMILY, RAIN_GROWTH, type BuildingKind, type CropKind, type HandsFamily } from './defs';
+import { AUTO_DELAY, AUTO_XP, BASE_KIND, BUILDINGS, CROPS, HANDS_FAMILY, RAIN_GROWTH, isKind, type BuildingKind, type CropKind, type HandsFamily } from './defs';
 import { hands, speedMore } from './research';
 import { addXp, onWildLand, produceReady, takeBatch, takeHarvest, waitsForRoom, type Building, type GameState } from './state';
 
@@ -33,7 +33,7 @@ export function switchHands(state: GameState, id: number, on: boolean): boolean 
  * brought in without a tap, or (a field) it is sown again with its own crop.
  */
 export function automated(state: GameState, b: Building): boolean {
-  const on = handsOn(state, b) || (b.kind === 'field' && b.assign !== null && hands(state, 'sow'));
+  const on = handsOn(state, b) || (isKind(b.kind, 'field') && b.assign !== null && hands(state, 'sow'));
   // What grows wild on land not yet bought is nobody's to look after.
   return on && !onWildLand(state, b);
 }
@@ -47,7 +47,7 @@ export type AssignError = 'notfield' | 'tech' | 'level';
 
 /** Why a field cannot be given this crop to keep (null: no crop), or null when it can. */
 export function assignError(state: GameState, b: Building | undefined, crop: CropKind | null): AssignError | null {
-  if (!b || b.kind !== 'field') return 'notfield';
+  if (!b || !isKind(b.kind, 'field')) return 'notfield';
   if (!hands(state, 'sow')) return 'tech';
   if (crop && state.level < CROPS[crop].level) return 'level';
   return null;
@@ -89,7 +89,7 @@ export function stepHands(state: GameState, rain: number): void {
   for (let i = 0; i < producers.length; i++) {
     const b = producers[i]!;
     if (onWildLand(state, b)) continue;
-    if (b.kind === 'field') {
+    if (isKind(b.kind, 'field')) {
       const crop = b.crop;
       if (!crop) {
         sow(state, b);

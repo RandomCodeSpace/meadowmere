@@ -37,6 +37,7 @@ function selectStrategies(opts: CliOptions): StrategySpec[] {
     const wanted = new Set(opts.styles);
     strategies = strategies.filter((s) => wanted.has(s.id));
   }
+  if (!opts.landmarks) strategies = strategies.map((s) => ({ ...s, landmarks: false }));
   return strategies;
 }
 

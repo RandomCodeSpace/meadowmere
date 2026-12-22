@@ -1126,21 +1126,21 @@ def field(age):
             cyl(.022, .3, (x, .93, .2), COPPER[1], 6)
             cone(.03, .07, .05, (x, .93, .37), COPPER[3], 8)
     elif age == 6:
-        edge(.94, .08, .15, CEDAR[0])
+        edge(.94, .08, .15, "#C68B56")
         for x in [q+.15 for q in nature.RIDGES[:-1]]:
             box((.02, 1.76, .02), (x, 0, .06), "#3E4A55")
         # The ribs of a glasshouse, open to the sun.
         for y in (-.9, -.3, .3, .9):
             pts = [(.94*math.cos(q), y, .12+.62*math.sin(q)) for q in [j*math.pi/8 for j in range(9)]]
             for p, q in zip(pts, pts[1:]):
-                beam(p, q, .032, WHITE)
+                beam(p, q, .032, "#EEF6F4")
         for q in (math.pi*.25, math.pi*.5, math.pi*.75):
-            beam((.94*math.cos(q), -.9, .12+.62*math.sin(q)), (.94*math.cos(q), .9, .12+.62*math.sin(q)), .024, WHITE)
+            beam((.94*math.cos(q), -.9, .12+.62*math.sin(q)), (.94*math.cos(q), .9, .12+.62*math.sin(q)), .024, "#EEF6F4")
     else:
         edge(.93, .09, .13, SHELL)
-        edge(.93, .03, .02, GLOW, .14)
+        edge(.93, .03, .02, AQUA, .14)
         for x in [q+.15 for q in nature.RIDGES[:-1]]:
-            box((.022, 1.74, .02), (x, 0, .058), GLOW)
+            box((.022, 1.74, .02), (x, 0, .058), AQUA)
         for x, y in corners:
             cyl(.045, .2, (x, y, .16), SHELL, 8)
             ball(.055, (x, y, .3), GLOW)

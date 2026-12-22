@@ -7,10 +7,13 @@ import { Controls, type Point } from './input/controls';
 import { ModelLibrary } from './render/models';
 import { loadLand } from './render/terrain';
 import { GameRenderer, MAX_SPAN } from './render/renderer';
+import { stepsFromLink } from './render/landmarkview';
+import { FINISHED, landmarkError, landmarkReason, landmarkSite, nextLandmark, startRestoring } from './sim/landmarks';
+import { STEP_WORDS } from './ui/landmark';
 import { greetCitizen, setStressWalkers } from './sim/citizens';
 import {
   BASE_KIND, BUILDINGS, CROPS, ERAS, FISH,
-  MAP_H, MAP_W, REGION_INFO, TECHS, TICK, isKind, type BuildingKind, type CropKind, type TechKind,
+  LANDMARKS, MAP_H, MAP_W, REGION_INFO, TECHS, TICK, isKind, type BuildingKind, type CropKind, type LandmarkKind, type TechKind,
 } from './sim/defs';
 import { SEA_VERSION } from './sim/coast';
 import { harbourOpen } from './sim/shore';
@@ -31,8 +34,8 @@ import { decodeBackup, deserialize, encodeBackup, serialize, type SaveData } fro
 import { refundText } from './sim/resources';
 import { step } from './sim/sim';
 import {
-  buildingAt, improvementCost, cancelImprovement, cancelOrFillCanal, centreOf, cropStage, harvestCrop, markCanal, newGame,
-  placeBuilding, placementError, plantCrop, plantError, produceReady, removeBuilding, townHall, waitsForRoom,
+  buildingAt, improvementCost, lendHand, cancelImprovement, cancelOrFillCanal, centreOf, cropStage, harvestCrop, markCanal, newGame,
+  defNow, placeBuilding, placementError, plantCrop, plantError, produceReady, removeBuilding, townHall, waitsForRoom,
   upgradeBuilding, buyPlot, inBounds, landError, plotPrice, onWildLand, plotOfTile, plotRect, regionAt, tileIndex,
   tileOwned, type Building, type GameState, type PlaceError,
 } from './sim/state';
@@ -291,7 +294,9 @@ class Game {
         if (switchHands(this.state, id, on)) this.hud.update(this.state);
       },
       research: (tech) => this.research(tech),
+      restoreLandmark: (kind) => this.restoreLandmark(kind),
       upgrade: (id, to) => this.upgrade(this.state.byId.get(id) ?? null, to),
+      lend: (id) => this.lend(id),
       buy: (plot, price) => this.buy(plot, price),
       settings: (settings) => this.applySettings(settings),
       speed: (speed) => {
@@ -442,6 +447,13 @@ class Game {
       this.frozenAt = Date.now();
       this.contextLost = true;
     });
+    // A step of a landmark is done: the camera glides there, and as it arrives the step springs up.
+    renderer.landmarks.onStep = (site) => {
+      if (this.editor || this.stroke || this.map.isOpen || this.tool.type !== 'none' || renderer.eraAnimating) return;
+      this.closeBubble();
+      this.glideTo(site.x, site.z, null);
+    };
+    renderer.onLandmark = (step) => this.audio.play(step === FINISHED ? 'era' : 'quest');
     // The graphics memory was taken away (common after a long time in the
     // background on iOS). Reloading from the save is the reliable way back.
     canvas.addEventListener('webglcontextrestored', () => location.reload());
@@ -818,7 +830,7 @@ class Game {
           return;
         }
         const c = centreOf(b);
-        const h = b.kind === 'field' ? 0.55 : isClearableNature(b.kind) && b.kind !== 'rock' ? 1.35 : b.kind === 'road' ? 0.15 : 0.85;
+        const h = isKind(b.kind, 'field') ? 0.55 : isClearableNature(b.kind) && b.kind !== 'rock' ? 1.35 : b.kind === 'road' ? 0.15 : 0.85;
         this.renderer.groundToScreen(c.x, c.y, h, pt);
         break;
       }
@@ -978,6 +990,10 @@ class Game {
   /** Goes to a place on the map: its building with its panel open, its land with the price, or just there. */
   private goTo(place: Place): void {
     this.setTool({ type: 'none' });
+    if (place.landmark) {
+      this.openLandmark(place.landmark);
+      return;
+    }
     this.closeBubble();
     const b = place.building;
     if (b) this.select(b);
@@ -1084,6 +1100,13 @@ class Game {
     const goal = currentQuest(this.state)?.quest;
     if (goal?.id === 'caravan1' && caravanHere(this.state)) {
       this.hud.showOrders();
+      return;
+    }
+    if (goal?.landmark) {
+      const kind = nextLandmark(this.state);
+      if (kind) this.openLandmark(kind);
+      else this.hud.toast(goalWaiting(this.state), 'info');
+      this.guide.ask();
       return;
     }
     const blocker = goalBlocker(this.state);
@@ -1233,12 +1256,13 @@ class Game {
 
   private refuse(error: PlaceError, kind: BuildingKind): void {
     const def = BUILDINGS[kind];
+    const now = defNow(this.state, kind);
     const message = error === 'level' ? `${def.name} unlocks at level ${def.level}`
       : error === 'era' ? `${def.name} opens when you become a ${ERAS[def.era ?? 0]!.name}: raise the town hall`
       : error === 'region' && def.region ? `Build it in the ${REGION_INFO[def.region].name}${harbourOpen(this.state, kind) ? ' or by the sea' : ''}`
         : error === 'beside' && def.beside === 'road' ? 'Build it beside the road'
           : error === 'wood' || error === 'stone'
-            ? shortMaterialToast(this.state, def.name, error, def[error] ?? 0)
+            ? shortMaterialToast(this.state, now.name, error, now[error] ?? 0)
             : error === 'water' && kind === 'canal' ? 'Already water or marked for a canal'
               : PLACE_MESSAGES[error];
     this.hud.toast(message, 'bad');
@@ -1256,7 +1280,7 @@ class Game {
       return null;
     }
     const built = placeBuilding(this.state, kind, x, y)!;
-    const def = BUILDINGS[kind];
+    const def = BUILDINGS[built.construction?.kind ?? built.kind];
     this.audio.play('place', { pitch: 1 + Math.min(run, 8) * 0.04 });
     const c = centreOf(built);
     if (!def.flat) this.renderer.dustBurst(c.x, c.y, def.w, def.h);
@@ -1265,7 +1289,7 @@ class Game {
     for (const m of materialCost(def)) spent.push(`−${m.count} ${resourceInfo(m.good, this.state.era).emoji}`);
     if (spent.length > 0) this.float(c.x, c.y, 1.4, spent.join('  '));
     if (built.construction && def.buildSeconds) {
-      this.hud.toast(`🚧 Building ${def.name} · ${formatTime(buildTime(this.state, kind))}`, 'info');
+      this.hud.toast(`🚧 Building ${def.name} · ${formatTime(buildTime(this.state, def.kind))}`, 'info');
     }
     return null;
   }
@@ -1418,7 +1442,7 @@ class Game {
   /** True when a finger on this building should start a harvest stroke: a ripe field or a pen with something to collect. */
   private gatherable(b: Building | null): boolean {
     if (!b) return false;
-    return b.kind === 'field' ? cropStage(this.state, b) === 3 : produceReady(this.state, b);
+    return isKind(b.kind, 'field') ? cropStage(this.state, b) === 3 : produceReady(this.state, b);
   }
 
   private plant(b: Building | null, crop: CropKind, run: number): boolean {
@@ -1452,6 +1476,19 @@ class Game {
     this.hud.update(this.state);
   }
 
+  /** Lends the builders a hand: the work is ready a little sooner. */
+  private lend(id: number): void {
+    const b = this.state.byId.get(id);
+    const off = b ? lendHand(this.state, id) : null;
+    if (!b || off === null) return;
+    const c = centreOf(b);
+    const { w, h } = BUILDINGS[b.construction?.kind ?? b.kind];
+    this.audio.play('place', { pitch: 1.35 });
+    this.renderer.dustBurst(c.x, c.y, w, h);
+    this.float(c.x, c.y, 1.6, `🔨 −${Math.ceil(off)}s`);
+    this.hud.update(this.state);
+  }
+
   /** Starts a research, or stops the one that runs (null), which gives back all that was paid. */
   private research(tech: TechKind | null): void {
     if (tech === null) {
@@ -1462,6 +1499,28 @@ class Game {
     const why = researchError(this.state, tech);
     if (why !== null || !startResearch(this.state, tech)) {
       this.hud.toast(why === 'busy' ? '🏫 One thing at a time' : `🏫 ${TECHS[tech].name}: ${reasonText(this.state, tech, why).toLowerCase()}`, 'bad');
+      this.audio.play('error');
+      return;
+    }
+    this.audio.play('place', { pitch: 1.2 });
+    this.scheduleSave();
+  }
+
+  /** Goes to a landmark, with its strip open. */
+  private openLandmark(kind: LandmarkKind): void {
+    const site = landmarkSite(this.state, kind);
+    if (!site) return;
+    this.closeBubble();
+    this.hud.showLandmark(kind);
+    this.syncCover();
+    this.glideTo(site.x - 0.6, site.z - 0.6, this.freeArea());
+  }
+
+  /** Pays for the next step of a landmark and sends the villagers off. */
+  private restoreLandmark(kind: LandmarkKind): void {
+    const why = landmarkError(this.state, kind);
+    if (why !== null || !startRestoring(this.state, kind)) {
+      this.hud.toast(why === 'busy' ? '🔨 One old place at a time' : `🔨 ${LANDMARKS[kind].name}: ${landmarkReason(this.state, kind, why).toLowerCase()}`, 'bad');
       this.audio.play('error');
       return;
     }
@@ -1534,7 +1593,7 @@ class Game {
   // ---- Touch handling ---------------------------------------------------------
 
   private ghost(kind: BuildingKind, at: { x: number; y: number }): void {
-    this.renderer.setGhost({ kind, x: at.x, y: at.y, valid: placementError(this.state, kind, at.x, at.y) === null });
+    this.renderer.setGhost({ kind: defNow(this.state, kind).kind, x: at.x, y: at.y, valid: placementError(this.state, kind, at.x, at.y) === null });
   }
 
   private strokeStart(p: Point): boolean {
@@ -1561,7 +1620,7 @@ class Game {
       this.ghost(tool.kind, origin);
       return true;
     }
-    if (tool.type === 'seed' && under?.kind === 'field' && !under.crop) {
+    if (tool.type === 'seed' && under && isKind(under.kind, 'field') && !under.crop) {
       this.stroke = { type: 'seed', crop: tool.crop, count: 0, warned: false, start: p, begun: false };
       return true;
     }
@@ -1581,7 +1640,7 @@ class Game {
     const under = stroke.type === 'harvest' && stroke.first && p === stroke.start ? stroke.first
       : buildingAt(this.state, Math.floor(p.gx), Math.floor(p.gy));
     if (stroke.type === 'seed') this.sow(under);
-    else if (under?.kind === 'field' && this.harvest(under, stroke.count)) stroke.count++;
+    else if (under && isKind(under.kind, 'field') && this.harvest(under, stroke.count)) stroke.count++;
     else if (under && BUILDINGS[under.kind].produce && this.collect(under, stroke.count)) stroke.count++;
   }
 
@@ -1606,7 +1665,7 @@ class Game {
 
   private sow(field: Building | null): void {
     const stroke = this.stroke;
-    if (stroke?.type !== 'seed' || !field || field.kind !== 'field' || field.crop) return;
+    if (stroke?.type !== 'seed' || !field || !isKind(field.kind, 'field') || field.crop) return;
     if (plantError(this.state, field, stroke.crop) === 'coins') {
       if (!stroke.warned) this.plant(field, stroke.crop, 0);
       stroke.warned = true;
@@ -1680,7 +1739,7 @@ class Game {
     if (stroke && !cancelled) {
       if (stroke.type === 'build' && !BUILDINGS[stroke.kind].paint) {
         if (this.overMenu) {
-          this.hud.toast(`${BUILDINGS[stroke.kind].name} put back`, 'info');
+          this.hud.toast(`${defNow(this.state, stroke.kind).name} put back`, 'info');
         } else {
           const at = this.anchor(stroke.kind, p);
           const error = this.build(stroke.kind, at.x, at.y, 0);
@@ -1765,6 +1824,15 @@ class Game {
     // What shows under the finger. A roof or a treetop stands over ground further back, which the tap does not mean.
     const touched = this.renderer.pickBuilding(p.sx, p.sy, this.state);
     const standing = touched.height > 0;
+
+    // A landmark stands past the map's edge, and higher than what is before it.
+    const landmark = this.tool.type !== 'none' ? null
+      : this.renderer.pickLandmarkSign(p.sx, p.sy) ?? (standing ? null : this.renderer.pickLandmark(p.sx, p.sy));
+    if (landmark) {
+      this.audio.play('tap');
+      this.openLandmark(landmark);
+      return;
+    }
 
     // Past the map's edge is only scenery (see src/render/border.ts): a word on where the land goes, nothing more.
     if (!standing && !inBounds(gx, gy)) {
@@ -1879,12 +1947,12 @@ class Game {
   private showEmptyFields(): void {
     let any = false;
     for (const b of this.state.buildings) {
-      if (b.kind !== 'field' || b.crop || onWildLand(this.state, b)) continue;
+      if (!isKind(b.kind, 'field') || b.crop || onWildLand(this.state, b)) continue;
       this.renderer.pokeBuilding(b, 'bounce');
       any = true;
     }
     if (any) this.audio.play('tap');
-    else this.hud.toast(this.state.buildings.some((b) => b.kind === 'field') ? 'Every field is growing' : 'Build a field first', 'info');
+    else this.hud.toast(this.state.buildings.some((b) => isKind(b.kind, 'field')) ? 'Every field is growing' : 'Build a field first', 'info');
   }
 
   /**
@@ -1921,7 +1989,7 @@ class Game {
       this.openBubble({ type: 'building', id: b.id });
       return;
     }
-    if (b.kind === 'field' && b.crop) {
+    if (isKind(b.kind, 'field') && b.crop) {
       this.select(null);
       this.renderer.pokeBuilding(b, 'sway', true);
       this.renderer.leafBurst(c.x, c.y, false, 0.45);
@@ -1974,6 +2042,15 @@ class Game {
         case 'quest':
           this.hud.toast(`🎯 Done: ${event.text}${event.reward ? `  +${event.reward} 🪙` : ''}`, 'good');
           this.audio.play('quest');
+          break;
+        case 'landmark': {
+          const { name, gift } = LANDMARKS[event.kind];
+          this.hud.toast(`${name} ${STEP_WORDS[event.step - 1]!.done}${event.step === FINISHED && !gift.waits ? `: ${gift.short}` : ''}`, 'good');
+          break;
+        }
+        case 'guest':
+          this.hud.toast(`${FISH[event.fish].emoji} A ${FISH[event.fish].name} came to the whale bones${event.first ? ', new in your fish book' : ''}`, 'good');
+          this.audio.play('splash');
           break;
         case 'research': {
           const { name, short } = TECHS[event.tech];
@@ -2312,6 +2389,8 @@ async function boot(): Promise<void> {
       },
     });
     const renderer = new GameRenderer(canvas, models, await land);
+    // `?landmarks=3` shows every landmark finished, `?landmarks=hollow_tree:2,ice_cave:1` some of them: only to look at, nothing is saved.
+    renderer.testLandmarks = stepsFromLink(location.search);
     const game = new Game(canvas, renderer, loaded, saved);
     if (models.missing.length > 0) game.warnMissingModels();
     (window as unknown as { meadowmere: Game }).meadowmere = game;

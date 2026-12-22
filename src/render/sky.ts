@@ -207,7 +207,7 @@ const glf = (v: number): string => v.toFixed(3);
  * is 1 on a window whose building has its lights on: each building switches on
  * at its own moment as the evening comes, and 2 on a light that keeps its own
  * colour. `vLit.y` is 1 on buildings, which the
- * seasons do not turn. No two are quite alike: each takes its own shade, a home
+ * seasons do not turn, and 2 on their sun panels, which no snow lies on. No two are quite alike: each takes its own shade, a home
  * its own tint too, from a hash of where it stands.
  */
 const LIT_VERTEX = /* glsl */ `
@@ -227,11 +227,11 @@ const LIT_VERTEX = /* glsl */ `
       } else {
         float mark = floor(color.b * 0.5);
         vColor.b *= (color.b - 2.0 * mark) / color.b;
-        vLit.y = 1.0;
+        vLit.y = mark > 2.5 ? 2.0 : 1.0;
         float shade = fract(sin(dot(litAt, vec2(41.317, 27.163))) * 24634.6345);
         float hue = fract(sin(dot(litAt, vec2(17.071, 63.719))) * 35791.7123);
         if (mark < 1.5) vColor.rgb *= mix(${glf(BUILDING_SHADE.dim)}, ${glf(BUILDING_SHADE.bright)}, shade);
-        else vColor.rgb *= (0.86 + 0.26 * hue) * mix(vec3(0.94, 1.02, 1.14), vec3(1.1, 0.97, 0.78), shade);
+        else if (mark < 2.5) vColor.rgb *= (0.86 + 0.26 * hue) * mix(vec3(0.94, 1.02, 1.14), vec3(1.1, 0.97, 0.78), shade);
       }
     }
   #endif
@@ -277,7 +277,7 @@ const SEASON_COLOR = /* glsl */ `
  */
 const SNOW_COLOR = /* glsl */ `
   float snowOn = min(1.0, uSnow.w * uSnowHold);
-  if (snowOn > 0.0) {
+  if (snowOn > 0.0 && vLit.y < 1.5) {
     float up = clamp(vAtmo.w, 0.0, 1.0);
     float ears = 0.0;
     if (uSnowHold > 1.0) {

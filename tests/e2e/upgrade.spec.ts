@@ -2,11 +2,11 @@
 
 import { expect } from '@playwright/test';
 import { gainsOf } from '../../src/ui/facts';
-import { BUILDINGS, ERAS, improveSeconds } from '../../src/sim/defs';
+import { BUILDINGS, ERAS, HAND_SECONDS, improveSeconds } from '../../src/sim/defs';
 import { slowestProduceRate } from '../../src/sim/seasons';
 import { emptyState, upgradePrice, xpForLevel } from '../../src/sim/state';
 import {
-  at, expectCoins, findSpot, finishWork, ofKind, openGame, pickBuilding, putToolAway, sayYes, setState, snapshot, tapMap, test, waitForGame,
+  at, becomeVillage, expectCoins, findSpot, finishWork, ofKind, openGame, pickBuilding, putToolAway, sayYes, setState, snapshot, tapMap, test, waitForGame,
   type GameWindow, type Snapshot,
 } from './helpers';
 
@@ -41,7 +41,8 @@ test('select a cottage, upgrade it from its panel, and keep the bigger home afte
   await expect(locked.locator('.price')).toHaveText(String(BUILDINGS[to].level));
 
   // ---- Reach the level, and have the price plus a little ----
-  await setState(page, { level: BUILDINGS[to].level, xp: xpForLevel(BUILDINGS[to].level), coins: price + 107, wood: BUILDINGS[to].wood ?? 0 });
+  await becomeVillage(page);
+  await setState(page, { level: BUILDINGS[to].level, xp: xpForLevel(BUILDINGS[to].level), coins: price + 107, wood: BUILDINGS[to].improve!.wood });
   const button = panel.locator('[data-act="upgrade"]');
   await expect(button).toBeEnabled();
   await expect(button).toContainText(BUILDINGS[to].name);
@@ -54,6 +55,13 @@ test('select a cottage, upgrade it from its panel, and keep the bigger home afte
   // The work takes its time: paid for, the cottage stays a home, and says how long is left.
   await expect(panel.locator('[data-dyn="improve-left"]')).toBeVisible();
   await expect(panel.locator('[data-act="upgrade"]')).toHaveCount(0);
+  // Lending the builders a hand makes it ready a little sooner; then they need none for a while.
+  const lend = panel.locator('[data-act="lend"]');
+  const startedAt = (): Promise<number> => page.evaluate(({ x, y }) => (window as GameWindow).meadowmere!.state.buildings.find((b) => b.x === x && b.y === y)!.improvement!.startedAt, spot);
+  const began = await startedAt();
+  await lend.tap();
+  await expect(lend).toBeDisabled();
+  expect(await startedAt()).toBe(began - HAND_SECONDS);
   const working = await snapshot(page);
   expect(at(working, spot.x, spot.y)).toMatchObject({ id: home.id, kind: from });
   expect(working.housing).toBe(before.housing);
@@ -97,7 +105,8 @@ test('stop the work on an improvement and get everything paid for it back', asyn
   const spot = await findSpot(page, BUILDINGS.cottage.w, BUILDINGS.cottage.h);
   await tapMap(page, spot.centres[0]!);
   await putToolAway(page);
-  await setState(page, { level: BUILDINGS[to].level, xp: xpForLevel(BUILDINGS[to].level), coins: upgradePrice(emptyState(1), 'cottage')!, wood: BUILDINGS[to].wood ?? 0 });
+  await becomeVillage(page);
+  await setState(page, { level: BUILDINGS[to].level, xp: xpForLevel(BUILDINGS[to].level), coins: upgradePrice(emptyState(1), 'cottage')!, wood: BUILDINGS[to].improve!.wood });
   await tapMap(page, spot.centres[0]!);
   const panel = page.locator('#panel');
   const before = await snapshot(page);
@@ -195,7 +204,8 @@ test('improve a chicken coop from its panel, which says what the hen house adds'
   // Long enough at the slowest the hens ever lay (rain, winter: see src/sim/seasons.ts).
   const batch = BUILDINGS[from].produce!.seconds / slowestProduceRate(BUILDINGS[from].produce!.boost) + 1;
   await page.evaluate((s) => (window as GameWindow).meadowmere!.advance(s), batch);
-  await setState(page, { level: BUILDINGS[to].level, xp: xpForLevel(BUILDINGS[to].level), coins: price + 107, wood: BUILDINGS[to].wood ?? 0 });
+  await becomeVillage(page);
+  await setState(page, { level: BUILDINGS[to].level, xp: xpForLevel(BUILDINGS[to].level), coins: price + 107, wood: BUILDINGS[to].improve!.wood });
   const acts = panel.locator('.acts button');
   await expect(acts.nth(0)).toHaveAttribute('data-act', 'collect');
   await expect(acts.nth(1)).toHaveAttribute('data-act', 'upgrade');
@@ -213,8 +223,9 @@ test('improve a chicken coop from its panel, which says what the hen house adds'
   expect(at(after, spot.x, spot.y)!.id).toBe(coop.id);
   expectCoins(before, after, -price);
   await expect(panel.locator('h2')).toHaveText(BUILDINGS[to].name);
-  // At the top tier only Collect and Clear are left.
-  await expect(panel.locator('[data-act="upgrade"]')).toHaveCount(0);
+  // The level after it is offered next, and says what it waits for.
+  await expect(button).toBeDisabled();
+  await expect(button).toHaveAttribute('aria-label', new RegExp(`^Upgrade to ${BUILDINGS[BUILDINGS[to].upgradeTo!].name} .*Opens at level \\d+$`));
 
   await page.reload();
   await waitForGame(page);

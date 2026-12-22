@@ -3,14 +3,14 @@
 
 import { describe, expect, it } from 'vitest';
 import {
-  BASE_KIND, BASE_STORAGE, BUILDINGS, CANAL_DIG_SECONDS, CROPS, CROP_ORDER, EAT_SECONDS, ERAS, MATERIALS, MAX_HELP, REFUND,
-  RESOURCES, RESOURCE_INFO, STORES, VALUE, type BuildingDef, type BuildingKind, type Stored,
+  AGES, BASE_KIND, BASE_STORAGE, BUILDINGS, CANAL_DIG_SECONDS, CROPS, CROP_ORDER, EAT_SECONDS, ERAS, LEVEL_OF, MATERIALS, MAX_HELP, MAX_LEVEL, REFUND,
+  RESOURCES, RESOURCE_INFO, STORES, VALUE, builtAs, isKind, type BuildingDef, type BuildingKind, type Stored,
 } from '../src/sim/defs';
 import { finishDig } from '../src/sim/citizens';
 import { EATEN_PER_MINUTE, flows, helpText, makersOf, refundText } from '../src/sim/resources';
 import { recompute, wealth } from '../src/sim/sim';
 import {
-  amountOf, cancelOrFillCanal, collectProduce, emptyState, harvestCrop, insertBuilding, markCanal, newGame, paidFor, placeBuilding,
+  amountOf, buildLimit, cancelOrFillCanal, collectProduce, emptyState, harvestCrop, insertBuilding, markCanal, newGame, paidFor, placeBuilding,
   plantCrop, random, refreshCapacity, refundOf, removeBuilding, roomFor, tileIndex, waitsForRoom,
   type GameState,
 } from '../src/sim/state';
@@ -19,14 +19,19 @@ import { improve, pass } from './helpers';
 
 const ALL = Object.values(BUILDINGS);
 
-/** Flat, dry, empty ground in the last era, rich, at the top level. */
-function flat(): GameState {
+/** Room in the store of a village in `era` with nothing but its hall. */
+const roomOf = (era: number): number => BASE_STORAGE + (BUILDINGS[ERAS[era]!.hall].storage ?? 0);
+/** The first age a level of a building stands in. */
+const eraOf = (kind: BuildingKind): number => LEVEL_OF[kind] - 1;
+
+/** Flat, dry, empty ground in the last era or another, rich, at the top level. */
+function flat(era = AGES - 1): GameState {
   const state = emptyState(9);
   state.water.fill(0);
-  state.level = 10;
-  state.era = ERAS.length - 1;
+  state.level = MAX_LEVEL;
+  state.era = era;
   state.coins = 1e6;
-  for (const what of STORES) state[what] = 5000;
+  for (const what of STORES) state[what] = 1e5;
   recompute(state);
   return state;
 }
@@ -65,15 +70,23 @@ describe('the four resources', () => {
     }
   });
 
-  it('share one limit, and no batch or harvest is ever too big for the smallest store', () => {
+  it('share one limit, and no batch or harvest is ever too big for the smallest store of its age', () => {
     const state = newGame(3);
     expect(state.storage).toBe(BASE_STORAGE);
     for (const what of STORES) {
       state[what] = 0;
       expect(roomFor(state, what)).toBe(BASE_STORAGE);
     }
-    for (const def of ALL) if (def.produce && def.produce.gives !== 'coins') expect(def.produce.amount * (1 + MAX_HELP), def.kind).toBeLessThanOrEqual(BASE_STORAGE);
-    for (const kind of CROP_ORDER) expect(CROPS[kind].food * (1 + MAX_HELP), kind).toBeLessThanOrEqual(BASE_STORAGE);
+    for (const def of ALL) if (def.produce && def.produce.gives !== 'coins') expect(def.produce.amount * (1 + MAX_HELP), def.kind).toBeLessThanOrEqual(roomOf(eraOf(def.kind)));
+    const best = Math.max(...CROP_ORDER.map((kind) => CROPS[kind].food));
+    for (const def of ALL) {
+      if (!isKind(def.kind, 'field')) continue;
+      const era = eraOf(def.kind);
+      // As far as the helpers of the age go: a hamlet has a windmill at most.
+      const helped = Math.min(MAX_HELP, ALL.filter((d) => d.helps?.what === 'fields' && d.category && (d.era ?? 0) <= era)
+        .reduce((sum, d) => sum + (buildLimit(d.kind, era) ?? Infinity) * BUILDINGS[builtAs(d.kind, era)].helps!.bonus, 0));
+      expect(best * (1 + (def.crops ?? 0) + helped), def.kind).toBeLessThanOrEqual(roomOf(era));
+    }
   });
 
   it('come in and go out at a rate the interface can show', () => {
@@ -153,15 +166,16 @@ describe('nothing comes of nothing', () => {
         expect(b, def.kind).not.toBeNull();
         // Take the site through to the end without anything else happening.
         if (b.construction) {
-          state.time = b.construction.startedAt + def.buildSeconds! - 0.5;
+          state.time = b.construction.startedAt + BUILDINGS[builtAs(def.kind, state.era)].buildSeconds! - 0.5;
           pass(state, 1);
         }
-        expect(b.kind).toBe(def.kind);
+        expect(b.kind).toBe(builtAs(def.kind, state.era));
         if (round === 0) xp = state.xp;
         expect(removeBuilding(state, b.id)).not.toBeNull();
         expect(worth(state), def.kind).toBeLessThanOrEqual(before + 1);
       }
-      expect(xp, def.kind).toBe(def.xp);
+      // One put up at a higher level pays for every level it has.
+      expect(xp, def.kind).toBe(ALL.filter((d) => BASE_KIND[d.kind] === def.kind).reduce((sum, d) => sum + d.xp, 0));
       expect(state.xp, def.kind).toBe(xp);
       expect(state.stats.built, def.kind).toBe(1);
     }
@@ -178,15 +192,16 @@ describe('nothing comes of nothing', () => {
   });
 
   it('an unfinished building gives everything back; a finished one half of all that was paid, improvements too', () => {
-    const state = flat();
+    const state = flat(0);
     const had = { coins: state.coins, wood: state.wood, stone: state.stone };
     const site = placeBuilding(state, 'workshop', 4, 4)!;
-    expect(site.construction).toBeDefined();
+    expect(site.construction?.kind).toBe('workshop');
     pass(state, BUILDINGS.workshop.buildSeconds! / 2);
     const taxes = state.coins - (had.coins - BUILDINGS.workshop.cost);
     expect(removeBuilding(state, site.id)).toEqual({ coins: BUILDINGS.workshop.cost, wood: BUILDINGS.workshop.wood ?? 0, stone: 0 });
     expect({ coins: state.coins - taxes, wood: state.wood, stone: state.stone }).toEqual(had);
     expect([state.xp, state.stats.built]).toEqual([0, 0]);
+    state.era = AGES - 1;
 
     for (const kind of ['cottage', 'barn', 'coop', 'woodcutter_lodge', 'sawmill', 'market'] as BuildingKind[]) {
       const b = insertBuilding(state, kind, 20, 20);
@@ -211,7 +226,9 @@ describe('nothing comes of nothing', () => {
   it('improving again after clearing pays no more experience', () => {
     const state = flat();
     const up = (): number => {
+      state.era = 0;
       const b = placeBuilding(state, 'cottage', 4, 4)!;
+      state.era = 2;
       improve(state, b.id);
       improve(state, b.id);
       const { xp } = state;
@@ -225,7 +242,7 @@ describe('nothing comes of nothing', () => {
 
   it('clearing a planted field gives the seed back until the crop is ripe', () => {
     for (const crop of CROP_ORDER) {
-      const state = flat();
+      const state = flat(0);
       const field = placeBuilding(state, 'field', 4, 4)!;
       const { coins } = state;
       expect(plantCrop(state, field.id, crop)).toBe(true);
@@ -263,7 +280,7 @@ describe('nothing comes of nothing', () => {
       const next = def.upgradeTo && BUILDINGS[def.upgradeTo];
       if (!def.produce || !next?.produce) continue;
       for (const share of [0.25, 0.99, 1, 5]) {
-        const state = flat();
+        const state = flat(eraOf(next.kind));
         state.time = 10_000;
         const b = insertBuilding(state, def.kind, 4, 4);
         b.batchStart = state.time - share * def.produce.seconds;
@@ -339,8 +356,10 @@ describe('a full store', () => {
     for (const def of ALL) {
       if (!def.produce || def.produce.gives === 'coins') continue;
       const what: Stored = def.produce.gives;
-      const state = flat();
+      const state = flat(eraOf(def.kind));
+      insertBuilding(state, ERAS[state.era]!.hall, 40, 40);
       const b = insertBuilding(state, def.kind, 4, 4);
+      refreshCapacity(state);
       state[what] = state.storage;
       state.time = 1e5;
       const before = worth(state);
@@ -352,10 +371,16 @@ describe('a full store', () => {
     }
   });
 
-  it('can always hold what the next hall costs', () => {
-    for (let era = 0; era + 1 < ERAS.length; era++) {
-      const room = BASE_STORAGE + (BUILDINGS[ERAS[era]!.hall].storage ?? 0);
-      for (const m of MATERIALS) expect(BUILDINGS[ERAS[era + 1]!.hall][m] ?? 0).toBeLessThanOrEqual(room);
+  it('can always hold what the next hall costs, any improvement of its age, and any building as new', () => {
+    for (let era = 0; era < ERAS.length; era++) {
+      const next = ERAS[era + 1]?.hall;
+      // The next hall waits for a barn of this age, so there is room for more.
+      const barn = era > 0 ? BUILDINGS[builtAs('barn', era)].storage! : 0;
+      if (next) for (const m of MATERIALS) expect(BUILDINGS[next].improve![m], next).toBeLessThanOrEqual(roomOf(era) + barn);
+      for (const def of ALL) {
+        if (isKind(def.kind, 'townhall') || (def.era ?? 0) > era) continue;
+        for (const m of MATERIALS) expect(def[m] ?? 0, `${def.kind} in ${ERAS[era]!.name}`).toBeLessThanOrEqual(roomOf(era));
+      }
     }
   });
 });

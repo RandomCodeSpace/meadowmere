@@ -1,5 +1,7 @@
 import { ERAS, MAX_LEVEL } from '../../src/sim/defs';
+import { landmarkTable } from './landmarks';
 import { researchTable } from './research';
+import { agesTable } from './ages';
 import { thingsTable } from './things';
 import { QUESTS } from '../../src/sim/quests';
 import {
@@ -185,11 +187,12 @@ export function formatTextReport(
   lines.push(`JSON report: ${jsonPath}`);
   lines.push('');
 
-  // 1. Level pacing summary across strategies.
+  // 1. Level pacing summary across strategies: each of the first levels, then every fifth.
+  const levels = Array.from({ length: MAX_LEVEL - 1 }, (_, i) => i + 2).filter((lv) => lv <= 10 || lv % 5 === 0);
   lines.push('## Level pacing (median wall time across seeds; active time below for away schedules)');
   const lvHeader = [
     pad('strategy', 16),
-    ...Array.from({ length: MAX_LEVEL - 1 }, (_, i) => pad(`L${i + 2}`, 7, true)),
+    ...levels.map((lv) => pad(`L${lv}`, 7, true)),
     pad('end', 10),
   ];
   lines.push(lvHeader.join(' '));
@@ -197,14 +200,14 @@ export function formatTextReport(
     const isCasual = agg.session.awaySchedule.length > 0;
     const cols = [
       pad(agg.strategy, 16),
-      ...Array.from({ length: MAX_LEVEL - 1 }, (_, i) => pad(fmtTime(agg.levelMedianWall[i + 2]), 7, true)),
+      ...levels.map((lv) => pad(fmtTime(agg.levelMedianWall[lv]), 7, true)),
       pad(agg.deadEndCount > 0 ? `DEAD(${agg.deadEndCount})` : agg.runs[0]?.endReason ?? '-', 10),
     ];
     lines.push(cols.join(' '));
     if (isCasual) {
       const actCols = [
         pad('  (active)', 16),
-        ...Array.from({ length: MAX_LEVEL - 1 }, (_, i) => pad(fmtTime(agg.levelMedianActive[i + 2]), 7, true)),
+        ...levels.map((lv) => pad(fmtTime(agg.levelMedianActive[lv]), 7, true)),
         pad(`q=${agg.medianFinalQuest}/${QUESTS.length}`, 10),
       ];
       lines.push(actCols.join(' '));
@@ -261,7 +264,11 @@ export function formatTextReport(
 
   // 2c. Research: what was found out when, and whether the hall ever waited for it.
   lines.push(...researchTable(report.strategies.map((agg) => ({ name: agg.strategy, runs: agg.runs.map((r) => r.research) })), median, fmtTime));
+  lines.push(...landmarkTable(report.strategies.map((agg) => ({ name: agg.strategy, runs: agg.runs.map((r) => r.landmarks) })), median, fmtTime));
   lines.push(...thingsTable(report.strategies.map((agg) => ({ name: agg.strategy, runs: agg.runs.map((r) => r.things) })), median, fmtTime));
+
+  // 2d. What each age was like.
+  lines.push(...agesTable(report.strategies.map((agg) => ({ name: agg.strategy, runs: agg.runs.map((r) => r.ages) })), median, fmtTime));
 
   // 3. Time to each upgrade tier across strategies.
   lines.push('## Upgrade tier pacing (median wall time to first upgrade of each tier)');
