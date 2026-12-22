@@ -112,7 +112,7 @@ export const CHANGELOG: ChangeEntry[] = [
       '✨ When you raise the town hall, watch a wave of light transform the village street by street.',
       '🎣 Water: fishing and a fish book, boats, a water mill, duck eggs, swimming and lantern nights.',
       '🗺️ A bigger world: hills, a river, a forest and a road around the valley, each with its own buildings.',
-      '🎨 Roofs are colour-coded by what a building is for, matching the build menu tabs. Settings can turn it off.',
+      'Roofs are colour-coded by what a building is for, matching the build menu tabs. Settings can turn it off.',
       '🌄 Pan to the edge of your land to see the countryside beyond it.',
       '☀️ Day and night, weather and wind.',
       '⚙️ Buy perks to let farmhands tend fields, pens and workshops while you are away.',
