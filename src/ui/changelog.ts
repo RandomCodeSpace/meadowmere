@@ -14,6 +14,16 @@ export interface ChangeEntry {
 
 export const CHANGELOG: ChangeEntry[] = [
   {
+    id: '2026-12-23c',
+    date: '23 December',
+    items: [
+      'Three Great Works for the last three ages: the Tower of Light, the Wind Garden out in the sea, and the Sky Lift. You see each one grow in eight steps.',
+      'Great Works and old places cost no coins, only food, wood and stone. Tap a crate to bring what your stores can spare.',
+      'Improving a building costs a little less in most ages.',
+      'The jetty opens at level 2 and costs half as much, so you can fish sooner.',
+    ],
+  },
+  {
     id: '2026-12-23b',
     date: '23 December',
     items: [
@@ -27,9 +37,7 @@ export const CHANGELOG: ChangeEntry[] = [
       'Lend your builders a hand: tap a building they work on, then the green button. It is ready a little sooner each time.',
       'After the Sky City your town hall earns stars. Each star is a big goal, and makes your villagers pay a little more.',
       'Twelve old places wait beyond your land: a hollow tree, a sunken harbour, an ice cave and more. Restore them step by step.',
-      'They cost no coins, only food, wood and stone. Tap a crate to bring what your stores can spare. Each one you finish helps the village for good.',
-      'Three Great Works for the last three ages: the Tower of Light, the Wind Garden out in the sea, and the Sky Lift. You see each one grow in eight steps.',
-      'The jetty opens at level 2 and costs half as much, so you can fish sooner.',
+      'Each one you finish helps the whole village for good. Tap a ruin, or its sign on the map, to see its story and its gift.',
     ],
   },
   {
