@@ -333,7 +333,7 @@ on the device and saves to local storage. An optional passkey protects a cloud c
 - `src/keep.ts` — opens the village on this device and never loses it. A save that cannot be read as a whole is put aside
   as it was (`meadowmere.save.kept`) and opens without the part that is wrong (`SPARE_PARTS`: every one may be missing, as in
   older saves) or without buildings nobody knows; if nothing helps, the copy from before the last update opens
-  (`meadowmere.save.before`). A new part of the save goes into `SPARE_PARTS` when a village can do without it.
+  (`meadowmere.save.before`). A village put aside comes back by itself when a newer version can read it and it was played for longer. A new part of the save goes into `SPARE_PARTS` when a village can do without it.
 - `art/` — Blender Python that generates every model. `art/common.py` holds the conventions
   (1 unit = 1 tile, front faces -Y, flat colours only). Outputs land in `art/models` (GLB) and
   `art/thumbs` (256 px PNG). These are the sources; the game never loads them directly.

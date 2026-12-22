@@ -167,6 +167,7 @@ const NOT_WHOLE: Partial<Record<Opening, string>> = {
   mended: 'A small part of your village could not be read and starts afresh. Everything else is here.',
   before: 'Your last save could not be read. This is your village as it was before the update.',
   lost: 'Your village could not be read. A copy of it is kept safe on this device.',
+  again: 'Your earlier village can be read again. Here it is.',
 };
 
 interface ActiveBubble {
@@ -350,7 +351,7 @@ class Game {
           () => serialize(this.state, this.contextLost ? this.frozenAt : Date.now()),
           (state) => this.restore(state),
           startupSave,
-          how === 'before' || how === 'lost',
+          how === 'before' || how === 'lost' || how === 'again',
         );
         this.hud.cloud.sync('resume');
         this.hud.refreshCloud();
