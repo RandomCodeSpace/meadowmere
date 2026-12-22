@@ -14,6 +14,7 @@
     "test": "vitest run",
     "balance": "node tools/balance/run.mjs",
     "perf": "node tools/perf/run.mjs",
+    "looks": "node tools/looks/compare.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
