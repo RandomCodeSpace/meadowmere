@@ -601,6 +601,7 @@
 .strip .study.running .btn { width: 44px; }
 .strip .study.running .btn > .art { width: calc(30 * var(--u)); height: calc(30 * var(--u)); }
 .strip .study.closed { background: #f3f3dc; box-shadow: none; }
+.strip .study.closed .tag { margin: 1px 0; }
 .strip .study.closed > .tech { opacity: 0.5; }
 .strip .study.closed .what { color: var(--ink-soft); }
 .strip .study:active, .strip .known:active { transform: scale(0.97); }
@@ -614,6 +615,9 @@
   filter: drop-shadow(1px 0 0 var(--edge)) drop-shadow(-1px 0 0 var(--edge)) drop-shadow(0 1px 0 var(--edge)) drop-shadow(0 -1px 0 var(--edge));
 }
 .strip .study.key { margin-left: calc(4 * var(--u)); }
+/* With little room it stands further out, clear of the technology's own picture. */
+#ui.narrow .strip .hall-waits { top: calc(-9 * var(--u)); left: calc(-7 * var(--u)); }
+#ui.narrow .strip .hall-waits .art { width: calc(20 * var(--u)); height: calc(20 * var(--u)); }
 
 .strip .known { position: relative; flex: none; display: grid; place-items: center; width: 44px; height: calc(50 * var(--u)); border-radius: 6px; }
 .strip .known .tech { width: calc(36 * var(--u)); height: calc(36 * var(--u)); }
