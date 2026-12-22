@@ -252,6 +252,8 @@
   "stonecutter_yard_a2__treadwheel": {"pivot": [0, 0, 0], "axis": [1, 0, 0], "offset": [0.4775, 0.6996, -0.3247]},
   "stonecutter_yard_a5__door": {"pivot": [0, 0, 0], "axis": [0, 1, 0], "offset": [-0.033425, 0.1075, 0.102185]},
   "stonecutter_yard_a7__rings": {"pivot": [0, 0, 0], "axis": [0, 1, 0], "offset": [-0.1146, 1.2917, -0.1528]},
+  "sunken_harbour_3__flag": {"pivot": [0, 0, 0], "axis": [0, 1, 0], "offset": [1.1269, 1.307935, -1.146]},
+  "sunken_harbour_3__treadwheel": {"pivot": [0, 0, 0], "axis": [0, 0, -1], "offset": [-0.8022, 1.5973, -0.2483]},
   "tavern_2__door": {"pivot": [0, 0, 0], "axis": [0, 1, 0], "offset": [-0.5375, 0.099, 0.412]},
   "tavern_2__sign": {"pivot": [0, 0, 0], "axis": [1, 0, 0], "offset": [0.893, 0.79, 0.419]},
   "tavern_2_brick__door": {"pivot": [0, 0, 0], "axis": [0, 1, 0], "offset": [-0.5375, 0.099, 0.412]},

@@ -166,6 +166,8 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   shadow map always draws whole-map copies on their own layer. `visible.ts` finds the triangles of
   trees and rocks the fixed camera can never see (left out on screen, kept for shadows) and makes
   their coarser far models.
+  `landmarks.ts` says where the twelve old places stand (`landmarkSites`): past the map's edge, where no village owns land,
+  from the seed alone. Nothing reads it yet.
   `pick.ts` finds what a finger touches: the nearest model as drawn along the line of sight
   (`GameRenderer.pickBuilding`), floating markers first. With no tool in hand taps go through it, never
   straight to the ground tile, which lies behind a roof; tools still work on the ground.
@@ -207,6 +209,8 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   `art/thumbs` (256 px PNG). These are the sources; the game never loads them directly.
 - `art/agekit.py` — the materials, pieces and rules of the seven ages; `art/build_ages_*.py` build every kind in every
   age from it. A new building needs its looks there and a line in `LOOK_FROM`.
+- `art/build_landmarks.py` — the old places of the outer regions, four models each: `<name>_0` ruin, `_1` cleared, `_2` being
+  built, `_3` finished, each with a `_far`. Not in the pack and not in the game yet.
 - `art/build_people.py` — the villagers: two bodies and three hats for each age, and the heads every age shares. In a body
   plain white is the cloth that takes the villager's colour (`CLOTH_COLORS`); `markDyed` in `models.ts` keeps the rest.
 - `tools/assets.mjs` — plain Node, no dependencies, run by a Vite plugin on every `pnpm dev` and
@@ -215,7 +219,7 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   cannot fall behind the GLBs, and a machine without Blender builds the game from what is in `art/`.
 - `public/probe.html` — standalone page that measures the real frame rate on a phone.
 - `tests/sim.test.ts` — the rules. `tests/menus.test.ts` — what the menus read: resources, facts, pictures, font. `tests/regions.test.ts` — the outer regions, caravans, the camera limits. `tests/water.test.ts` — fish, the fish book, water buildings, leisure on the water. `tests/coast.test.ts`, `tests/shore.test.ts` — the coast, and saves from before the sea. `tests/vista.test.ts` — the weather's plan, fog, the snow line and wind. `tests/perks.test.ts` — perks, automation, storage caps, catch-up, saves. `tests/boundaries.test.ts` — fence and wall pieces. `tests/pack.test.ts` — the model pack and thumbnails against
-  their sources in `art/`. `tests/places.test.ts` — the map's geometry, the places it lists, picking by line of sight. `tests/e2e/` — the browser play tests.
+  their sources in `art/`. `tests/landmarks.test.ts` — where the landmarks stand, over 400 villages and the old saves. `tests/places.test.ts` — the map's geometry, the places it lists, picking by line of sight. `tests/e2e/` — the browser play tests.
 
 ## Rules for every agent, on every machine
 
