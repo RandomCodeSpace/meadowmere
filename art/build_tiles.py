@@ -37,6 +37,18 @@ def tile(water):
 
 def surroundings(name, width, yard):
     """Restore the ground, water and animals the game supplies separately."""
+    caravan = re.match(r"caravan_stop_a([3-7])$", name)
+    if caravan:
+        # The caravan itself comes and goes in the game; the picture shows it at its stop, sized as the stop was.
+        import build_ages_services as services
+        b = services.b
+        before = set(b.parts())
+        services.CARAVANS[int(caravan[1])]()
+        b.bpy.context.view_layer.update()
+        new = [o for o in b.parts() if o not in before]
+        for o in new:
+            o.matrix_world = b.Matrix.Translation((0, 0, .012)) @ b.Matrix.Scale(.955, 4) @ o.matrix_world
+        return new
     name = re.sub(r"_a[1-7]$", "", name)  # the looks of the seven ages stand in the same water
     if yard and name in ("coop", "cow_pen", "sheep_pen"):
         import build_nature as n

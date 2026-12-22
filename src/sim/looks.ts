@@ -77,6 +77,14 @@ export function cornerModel(kind: BuildingKind, era: number): string | null {
 /** The model of a villager's body or head in an age, 1 to 7 (`#` in its name stands for the age). */
 export const citizenModel = (model: string, age: number): string => model.replace('#', String(age));
 
+/** What drives on the paths in an age (src/render/traffic.ts). */
+export const vehicleModel = (age: number): string => `vehicle_a${age}`;
+/** The merchant's vehicle in an age; in the Town he keeps the covered wagon he always had. */
+export const merchantModel = (age: number): string => (age === 3 ? 'merchant_wagon' : `merchant_wagon_a${age}`);
+
+/** What the caravan comes with; a stop has its first look in the Town. */
+export const caravanModel = (era: number): string => `caravan_vehicle_a${lookAge('caravan_stop', era)}`;
+
 /** Every look the game can show today; `pictures` only those the menus show. */
 export function lookKeys(pictures = false): string[] {
   const keys: string[] = [];

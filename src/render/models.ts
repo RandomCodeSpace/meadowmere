@@ -162,6 +162,8 @@ function finish(job: Job, full: THREE.BufferGeometry, keep: Uint8Array): void {
  * carries the mark along with the colour.
  */
 export const LIT_MARK = 2;
+/** The same for a light that keeps its own colour (OWN_LIGHTS in pack.ts). */
+export const OWN_LIGHT_MARK = 4;
 
 /**
  * Added to the blue of a building's vertices, in the same way: homes, and all
@@ -213,7 +215,7 @@ export function dyeCloth<T extends THREE.Material>(material: T): T {
 /** Takes every mark off a colour again, for materials that draw a building without the valley's shaders. */
 export const UNMARK_VERTEX = /* glsl */ `
   #ifdef USE_COLOR
-    if (color.r > 1.5) vColor.r -= 2.0;
+    if (color.r > 1.5) vColor.r -= color.r > 3.5 ? 4.0 : 2.0;
     if (color.b > 1.5) vColor.b -= 2.0 * floor(color.b * 0.5);
   #endif
 `;
@@ -496,7 +498,7 @@ export class ModelLibrary {
       if (isLandmarkModel(model.name)) markBuilding(model.colors, model.lit, false);
       if (model.name.startsWith('citizen_body')) markDyed(model.colors);
       if (model.lit) {
-        for (let v = 0; v < model.lit.length; v++) if (model.lit[v]) model.colors[v * 3]! += LIT_MARK;
+        for (let v = 0; v < model.lit.length; v++) if (model.lit[v]) model.colors[v * 3]! += model.lit[v] === 2 ? OWN_LIGHT_MARK : LIT_MARK;
       }
       const geometry = new THREE.BufferGeometry();
       geometry.setAttribute('position', new THREE.BufferAttribute(model.positions, 3));

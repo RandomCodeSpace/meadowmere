@@ -14,7 +14,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateSync, gzipSync, inflateSync, constants } from 'node:zlib';
 import {
-  BASE_PACK_FILE, LANDMARK_PACK_FILE, LIT_COLORS, PACK_MAGIC, PACK_VERSION, agePackFile, allModelKeys, landmarkModelKeys, octDecode,
+  BASE_PACK_FILE, LANDMARK_PACK_FILE, LIT_COLORS, OWN_LIGHTS, PACK_MAGIC, PACK_VERSION, agePackFile, allModelKeys, landmarkModelKeys, octDecode,
   splitModelKeys, thumbnailKeys,
 } from '../src/render/pack.ts';
 
@@ -125,7 +125,7 @@ function normalMatrix(m) {
  * into the vertex colour, exactly as the game used to do after loading the GLB
  * with three's GLTFLoader (same meshes, same order, same maths).
  * @param {Uint8Array} bytes
- * `lit` marks the vertices whose material is one of LIT_COLORS (they glow after dark),
+ * `lit` marks the vertices whose material is one of LIT_COLORS (1: they glow after dark) or OWN_LIGHTS (2: in their own colour),
  * @returns {{ positions: Float64Array, normals: Float64Array, colors: Float64Array, lit: Uint8Array } | null}
  */
 export function bakeGlb(bytes) {
@@ -147,7 +147,7 @@ export function bakeGlb(bytes) {
         const idx = prim.indices !== undefined ? accessor(gltf, bin, prim.indices) : null;
         const material = prim.material !== undefined ? gltf.materials[prim.material] : null;
         const base = material?.pbrMetallicRoughness?.baseColorFactor ?? [1, 1, 1, 1];
-        const glows = isLit(base) ? 1 : 0;
+        const glows = litKind(base);
         const count = idx ? idx.count : pos.count;
         const start = positions.length / 3;
         for (let k = 0; k < count; k++) {
@@ -203,10 +203,11 @@ function sameColor(rgb, base) {
 
 /** Linear material colours of LIT_COLORS, as Blender exports them. */
 const LIT_LINEAR = LIT_COLORS.map(hexLinear);
+const OWN_LINEAR = OWN_LIGHTS.map(hexLinear);
 
-/** True when a material's base colour is one of the lit colours. */
-function isLit(base) {
-  return LIT_LINEAR.some((rgb) => sameColor(rgb, base));
+/** 1 when a material's base colour is one of the lit colours, 2 when it is a light of its own colour, else 0. */
+function litKind(base) {
+  return LIT_LINEAR.some((rgb) => sameColor(rgb, base)) ? 1 : OWN_LINEAR.some((rgb) => sameColor(rgb, base)) ? 2 : 0;
 }
 
 /** Flat normals for a primitive that came without any (three's computeVertexNormals on a triangle list). */
@@ -321,7 +322,7 @@ function encodeModel(name, baked) {
     N.push(octEncode(baked.normals[k * 3], baked.normals[k * 3 + 1], baked.normals[k * 3 + 2]));
     // A lit vertex keeps its own table entry, even when a plain one shares its colour.
     const color = [0, 1, 2].map((c) => linearToSrgbByte(baked.colors[k * 3 + c]));
-    if (baked.lit?.[k]) color.push(1);
+    if (baked.lit?.[k]) color.push(baked.lit[k]);
     C.push(color);
   }
   const p = tabulate(P);
@@ -341,11 +342,13 @@ function encodeModel(name, baked) {
   for (let k = 0; k < 3; k++) parts.push(Uint8Array.from(c.table.map((row) => row[k])));
   for (const t of [p, nt, c]) parts.push(planes(indexCodes(t.index)));
   const lit = [];
+  const own = [];
   c.table.forEach((row, i) => {
-    if (row[3] === 1) lit.push(i);
+    if (row[3]) (row[3] === 1 ? lit : own).push(i);
   });
   const entry = { name, v: n, p: p.table.length, n: nt.table.length, c: c.table.length, min, max };
   if (lit.length > 0) entry.lit = lit;
+  if (own.length > 0) entry.own = own;
   return { entry, bytes: concat(parts) };
 }
 
