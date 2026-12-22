@@ -12,10 +12,10 @@ test.use({ serviceWorkers: 'block' });
 
 const SEASON_SECONDS = SEASON_DAYS * DAY_SECONDS;
 
-/** Game time a little into the first spell of `kind` in `season` (in year `year`), by day. */
+/** Game time a little into the first spell of `kind` in `season`, by day, from year `year` on. (Some villages wait years for one.) */
 function timeOf(seed: number, season: Season, kind: WeatherKind, year = 1): number {
   const yearStart = year * 4 * SEASON_SECONDS - DAY_START * DAY_SECONDS;
-  for (let k = spellAt(yearStart); k < spellAt(yearStart) + 400; k++) {
+  for (let k = spellAt(yearStart); k < spellAt(yearStart) + 2000; k++) {
     const time = k * WEATHER_SPELL_SECONDS + 30;
     if (seasonAt({ time }) !== season || spellWeather(seed, k) !== kind) continue;
     const day = (time / DAY_SECONDS + DAY_START) % 1;
@@ -66,15 +66,15 @@ test('the seed cards say which crops are in season and which grow slowly', async
   const card = (crop: string) => page.locator(`#cards .card[data-crop="${crop}"]`);
   await expect(card('pumpkin').locator('.season')).toHaveClass(/good/);
   await expect(card('pumpkin')).toHaveAttribute('aria-label', /, in season$/);
-  await expect(card('potato').locator('.season')).toHaveClass(/slow/);
-  await expect(card('potato')).toHaveAttribute('aria-label', /, slow now$/);
-  await expect(card('corn').locator('.season')).toHaveCount(0);
+  for (const crop of ['potato', 'corn']) await expect(card(crop).locator('.season')).toHaveCount(0);
   // Picked, a crop says so in words too.
   await pickCrop(page, 'pumpkin');
   await expect(page.locator('#palette .note')).toContainText('In season');
   // Spring the next year: the cards change with it.
   await jumpTo(page, timeOf(seed, 'spring', 'clear', 2));
+  await expect(card('potato').locator('.season')).toHaveClass(/good/);
   await expect(card('potato')).toHaveAttribute('aria-label', /, in season$/);
+  await expect(card('pumpkin').locator('.season')).toHaveClass(/slow/);
   await expect(card('pumpkin')).toHaveAttribute('aria-label', /, slow now$/);
 });
 

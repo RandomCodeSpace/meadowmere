@@ -1429,11 +1429,7 @@ export const CANAL_MAX_WORKERS = 4;
 export type Season = 'spring' | 'summer' | 'autumn' | 'winter';
 /** The year's order. A new village starts on the first day of spring. */
 export const SEASON_ORDER: readonly Season[] = ['spring', 'summer', 'autumn', 'winter'];
-/**
- * Game days in each season, while the game keeps its own clock: an hour of
- * play a season, a year in four. Following the phone's clock, the seasons
- * follow its calendar instead (spring from March, as north of the equator).
- */
+/** Game days in each season: an hour of play a season, a year in four. */
 export const SEASON_DAYS = 3;
 /** The last share of a season over which the land's colours turn into the next one's (in the picture only). */
 export const SEASON_BLEND = 0.2;

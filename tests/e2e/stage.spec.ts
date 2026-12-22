@@ -312,8 +312,15 @@ const hudBoxes = (page: Page): Promise<{ w: number; h: number; boxes: Box[] }> =
   const boxes: Box[] = [];
   const add = (name: string, el: Element | null): void => {
     if (!el || (el as HTMLElement).closest('[hidden]')) return;
-    const r = el.getBoundingClientRect();
-    if (r.width && r.height) boxes.push({ name, ...rect(el) });
+    const box = rect(el);
+    // Of a row that scrolls, only what shows in its window is on the screen.
+    const view = el.closest('.view');
+    if (view) {
+      const v = rect(view);
+      box.left = Math.max(box.left, v.left);
+      box.right = Math.min(box.right, v.right);
+    }
+    if (box.right - box.left > 0.5 && box.bottom - box.top > 0.5) boxes.push({ name, ...box });
   };
   document.querySelectorAll('#top .stat').forEach((el) => add(el.id, el));
   add('level', document.getElementById('sky'));
@@ -432,6 +439,8 @@ test('the tools leave the centre free and share the bottom edge with menus insid
 
   const check = async (what: string): Promise<Box[]> => {
     await page.waitForTimeout(350);
+    // The menus learn of a new width with the next frame, which a slow machine takes its time over.
+    await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
     const { w, h, boxes } = await hudBoxes(page);
     // Everything clear of the island, the notch and the home indicator.
     for (const b of boxes) {

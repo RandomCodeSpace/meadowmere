@@ -226,7 +226,9 @@ test('only affordable upgrades appear and unmet town hall requirements stay visi
   }
   // A tap goes to the next building that holds the village back: the barn, still to be improved.
   expect(groups.find((g) => g.group === 'storage')!.behind).toHaveLength(1);
-  await needs.locator('[data-group="storage"]').tap();
+  const storage = needs.locator('[data-group="storage"]');
+  await revealCard(page, storage);
+  await storage.tap();
   await expect(page.locator('#panel h2')).toHaveText(BUILDINGS.barn.name);
   await expect(page.locator('#toasts')).toContainText('0 of 1 are ready for the next hall');
   await page.locator('#panel .close').tap();
@@ -235,7 +237,9 @@ test('only affordable upgrades appear and unmet town hall requirements stay visi
     const game = (window as GameWindow).meadowmere! as unknown as { state: GameState; select(b: unknown): void };
     game.select(game.state.buildings.find((b) => b.kind === 'townhall_2'));
   });
-  await needs.locator('[data-group="services"]').tap();
+  const services = needs.locator('[data-group="services"]');
+  await revealCard(page, services);
+  await services.tap();
   await expect(page.locator('#cards .card.active')).toHaveAttribute('data-kind', groups.find((g) => g.group === 'services')!.missing[0]!.kind);
   await page.locator('#palette .close').tap();
   const badge = page.locator('#toolbar [data-tool="build"] .badge');
