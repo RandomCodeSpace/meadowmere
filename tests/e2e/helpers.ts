@@ -331,6 +331,33 @@ export async function closeStrip(page: Page): Promise<void> {
   await expect(page.locator('#toolbar')).toBeVisible();
 }
 
+/** Asks for help with the goal: a tap on its flag, and Go in the strip that opens (a new player's flag helps at once). */
+export async function askGoal(page: Page): Promise<void> {
+  await closeStrip(page);
+  await page.locator('#quest').tap();
+  const go = page.locator('#panel [data-act="follow"]');
+  if (await go.isVisible()) await go.tap();
+}
+
+/** Opens one of the groups of Settings. */
+export async function openSettings(page: Page, tab: 'play' | 'looks' | 'village' | 'cloud' = 'play'): Promise<Locator> {
+  await page.locator('#btn-settings').tap();
+  const panel = page.locator('#panel[data-view="settings"]');
+  await expect(panel).toBeVisible();
+  await panel.locator(`[data-tab="${tab}"]`).tap();
+  await expect(panel.locator(`[data-tab="${tab}"]`)).toHaveAttribute('aria-pressed', 'true');
+  return panel;
+}
+
+/** Says yes to a question; the strip takes no yes in its first moment, against a double tap. */
+export async function sayYes(page: Page): Promise<void> {
+  const yes = page.locator('#panel[data-view="confirm"] [data-act="yes"]');
+  await expect(yes).toBeVisible();
+  await page.waitForTimeout(400);
+  await yes.tap();
+  await expect(yes).toBeHidden();
+}
+
 /** Puts Build or Plant away. */
 export async function putToolAway(page: Page): Promise<void> {
   if (await page.locator('#palette').isVisible()) await page.locator('#palette .close').tap();

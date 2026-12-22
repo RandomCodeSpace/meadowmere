@@ -28,14 +28,14 @@ import {
 } from '../sim/state';
 import { seasonAt } from '../sim/weather';
 import { formatTime, setText } from './dom';
-import type { SheetKind, Tool } from './hud';
+import type { Tool } from './hud';
 import { hasMaterials, materialCost, materialSource } from './resources';
 import { stage, type StageRect } from './stage';
 import { stripBox } from './strip';
 
 export type GuideStep =
   /** A toolbar button. Seeds, when the goal wants a particular crop, open on it. */
-  | { kind: 'tool'; tool: 'build' | 'seed'; text: string; crop?: CropKind; building?: BuildingKind }
+  | { kind: 'tool'; tool: 'build' | 'seed' | 'orders'; text: string; crop?: CropKind; building?: BuildingKind }
   | { kind: 'tab'; group: string; text: string }
   | { kind: 'card'; building: BuildingKind; text: string }
   /** A seed card in the open seed menu. */
@@ -57,7 +57,7 @@ export interface GuideContext {
   tool: Tool;
   selected: Building | null;
   /** The sheet open over the map, if any: only steps inside a trading sheet show then. */
-  sheet?: SheetKind | null;
+  sheet?: string | null;
   /** The plot of wild land whose panel is open, if any. */
   plot?: number | null;
 }
@@ -237,9 +237,9 @@ function improveSchool(state: GameState, ctx: GuideContext, tech: TechKind): Gui
 function researchWaiting(state: GameState, wanted: readonly TechKind[]): string {
   if (!bestSchool(state)) return goalNeeds(state, 'school') ?? '🏫 Build a school to research new skills.';
   const running = state.research;
-  if (running && !researchWaits(state)) return `📖 The school is working on ${TECHS[running.tech].name}: ${formatTime(Math.ceil(researchLeft(state)))} to go.`;
+  if (running && !researchWaits(state)) return `🏫 The school is working on ${TECHS[running.tech].name}: ${formatTime(Math.ceil(researchLeft(state)))} to go.`;
   const tech = running?.tech ?? (wanted[0] && nextTowards(state, wanted[0]));
-  return tech ? `📖 ${TECHS[tech].name}: ${reasonText(state, tech).toLowerCase() || 'start it at the school'}.` : '📖 Research something at the school.';
+  return tech ? `🏫 ${TECHS[tech].name}: ${reasonText(state, tech).toLowerCase() || 'start it at the school'}.` : '🏫 Research something at the school.';
 }
 
 function techFlow(state: GameState, ctx: GuideContext, tech: TechKind): GuideStep | null {
@@ -305,7 +305,7 @@ function ordersFlow(state: GameState, ctx: GuideContext): GuideStep | null {
   if (ctx.sheet) return null;
   if (fillable) {
     if (ctx.tool.type !== 'none') return doneStep(ctx.tool);
-    return ctx.selected ? null : { kind: 'tile', id: h.id, text: 'Tap for orders' };
+    return ctx.selected ? null : { kind: 'tool', tool: 'orders', text: 'Tap for orders' };
   }
   const what = neededResource(state);
   if (!what) return null;
@@ -492,7 +492,7 @@ export function guideStep(state: GameState, ctx: GuideContext): GuideStep | null
  */
 export function goalTool(state: GameState): Tool | null {
   const step = guideStep(state, { tool: { type: 'none' }, selected: null });
-  if (step?.kind !== 'tool') return null;
+  if (step?.kind !== 'tool' || step.tool === 'orders') return null;
   if (step.tool === 'seed') return { type: 'seed', crop: step.crop ?? 'wheat' };
   return step.building ? { type: 'build', kind: step.building } : null;
 }
@@ -668,7 +668,7 @@ export function goalWaiting(state: GameState): string {
     const mats = materialCost(BUILDINGS.cottage_2).length > 0 ? ' and materials' : '';
     return `⬆️ Tap a cottage to upgrade it once you reach level ${BUILDINGS.cottage_2.level} and have the coins${mats}.`;
   }
-  if (id === 'order1' || id === 'orders10') return '📋 Tap the town hall for the order board. Gather what an order asks for, then fill it there.';
+  if (id === 'order1' || id === 'orders10') return '📋 Gather what an order asks for, then fill it on the order board.';
   const kind = BUILD_GOALS[id];
   const site = kind ? state.sites.find((b) => b.construction?.kind === kind) : undefined;
   if (kind && site?.construction) {
@@ -886,7 +886,7 @@ export class Guide {
       switch (step.kind) {
         case 'tool':
           // The tools make room for an open strip: closing it is the way back to them.
-          target = document.querySelector('.strip:not([hidden]) .close') ?? document.querySelector(`#toolbar [data-tool="${step.tool}"]`);
+          target = document.querySelector('.strip:not([hidden]) .close') ?? document.querySelector(step.tool === 'orders' ? '#btn-orders' : `#toolbar [data-tool="${step.tool}"]`);
           break;
         case 'tab': target = document.querySelector(`#tabs [data-group="${step.group}"]`); break;
         case 'card': target = document.querySelector(`#cards [data-kind="${step.building}"]`); break;
@@ -1080,7 +1080,7 @@ export class Guide {
         return;
       }
     }
-    const group = target.closest('#palette, #toolbar, #panel, #top, #progress') ?? target;
+    const group = target.closest('#palette, #toolbar, #places, #panel, #top, #progress') ?? target;
     const g = group === target ? r : (group.matches('.strip') && stripBox(group)) || stage.rect(group.getBoundingClientRect());
     if (g.top + g.height / 2 < stage.height / 2) {
       this.side = 'down';

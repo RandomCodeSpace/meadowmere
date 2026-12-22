@@ -2,7 +2,7 @@
 // and come back. They make the village feel alive; the economy does not depend
 // on where they are standing.
 
-import { BUILDINGS, CANAL_DIG_SECONDS, CANAL_MAX_WORKERS, MAP_H, MAP_W, NIGHT_OUTING_CHANCE, OUT_PER_HOME, TUNIC_COLORS, type BuildingKind } from './defs';
+import { BUILDINGS, CANAL_DIG_SECONDS, CANAL_MAX_WORKERS, MAP_H, MAP_W, NIGHT_OUTING_CHANCE, OUT_PER_HOME, CLOTH_SHADES, type BuildingKind } from './defs';
 import { findPath, isRoad, isWalkable, type Rect } from './path';
 import {
   centreOf, floodCanals, payRaised, hasAdjacentWater, inBounds, random, tileIndex,
@@ -49,7 +49,7 @@ function makeCitizen(state: GameState, home: number, x: number, y: number): Citi
   return {
     id: state.nextId++, home, x, y, px: x, py: y, dirX: 0, dirY: 1,
     path: [], pi: 0, state: 'home', timer: 0, dest: 0,
-    tint: Math.floor(random(state) * TUNIC_COLORS.length), hidden: true, walking: false,
+    tint: Math.floor(random(state) * CLOTH_SHADES), hidden: true, walking: false,
   };
 }
 

@@ -100,6 +100,16 @@ export function priceOf(state: GameState, cost: BuildingDef | Cost): PricePart[]
   return [part('coins', 'coins' in cost ? cost.coins : cost.cost), ...materialCost(cost).map((m) => part(SHOWN[m.good], m.count, m.good))];
 }
 
+/** What clearing something or stopping the work on it gives back, a part for each resource. */
+export function partsBack(state: GameState, back: Cost): { icon: IconName; name: string; count: number }[] {
+  return RESOURCES.flatMap((what) => {
+    const rule = RULES[what];
+    const count = rule === 'food' ? 0 : back[rule];
+    const { icon, name } = lookOf(state, what);
+    return count ? [{ icon, name, count }] : [];
+  });
+}
+
 /** Changes when anything a price is paid with does: menus compare it before they mark prices again. */
 export function purse(state: GameState): string {
   let key = String(Math.floor(state.coins));

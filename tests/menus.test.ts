@@ -176,7 +176,8 @@ describe('what the interface ships', () => {
     }
     // In the look of its age, as the village draws it.
     expect(thumbnailOf('cottage_3', 3)).toBe('cottage_a4');
-    expect(thumbnailOf('bench', 3)).toBe('bench');
+    expect(thumbnailOf('bench', 3)).toBe('bench_a4');
+    expect(thumbnailOf('sundial', 3)).toBe('sundial');
   });
 
   it('bundles a small font with its licence, and loads it before the first text', () => {

@@ -6,7 +6,7 @@ import { expect, type Page } from '@playwright/test';
 import { BUILDINGS } from '../../src/sim/defs';
 import { xpForLevel } from '../../src/sim/state';
 import {
-  findSpot, openGame, pickBuilding, putToolAway, setState, tapMap, test, waitForGame, type GameWindow,
+  findSpot, openGame, pickBuilding, putToolAway, setState, tapMap, test, waitForGame, type GameWindow, sayYes,
 } from './helpers';
 
 test.use({ serviceWorkers: 'block' });
@@ -161,11 +161,12 @@ test('cancel a workshop construction site and get everything back', async ({ pag
   await expect(panel).toBeVisible();
   // First tap arms confirmation; site stays in place.
   await panel.locator('[data-act="remove"]').tap();
-  await expect(page.locator('#sheet-card [data-act="remove-confirm"]')).toBeVisible();
+  await expect(panel.locator('h2')).toHaveText(`Cancel work on ${def.name}?`);
+  await expect(panel.getByRole('img', { name: /coins back/ })).toBeVisible();
   expect((await buildingAtTile(page, spot.x, spot.y))?.kind).toBe('construction_site');
 
   // Second tap removes the site: nothing was built, so everything comes back.
-  await page.locator('#sheet-card [data-act="remove-confirm"]').tap();
+  await sayYes(page);
   await expect(panel).toBeHidden();
   await expect.poll(() => buildingAtTile(page, spot.x, spot.y)).toBeNull();
 

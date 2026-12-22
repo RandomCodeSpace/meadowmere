@@ -178,6 +178,10 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   `pick.ts` finds what a finger touches: the nearest model as drawn along the line of sight
   (`GameRenderer.pickBuilding`), floating markers first. With no tool in hand taps go through it, never
   straight to the ground tile, which lies behind a roof; tools still work on the ground.
+  `paths.ts` paints the paths in the ground's own shader, in one of the seven `PATH_STYLES` (`EraDef.path`): each
+  path tile carries a code of its neighbours (`pathCode`), from which the shader draws kerbs, round corners, ruts,
+  rails and lines, over the grass. `lamplight.ts` is the light lamps throw on the ground (a small texture, laid out
+  with the glows of `GLOWS`, which are listed by model).
 - `src/input/` — touch and mouse gestures. A tap acts at once; a second one within `DOUBLE_TAP_MS` zooms.
 - `src/ui/` — the DOM interface drawn over the canvas. **Read `docs/menus.md` before you touch a menu.**
   The game is always landscape: canvas and interface sit on one `#stage`, which `styles.css` turns a quarter
@@ -185,8 +189,16 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   (`@container stage`, `cqw`/`cqh`, `--u`), never the viewport; page positions (`clientX`, `getBoundingClientRect`,
   `elementFromPoint`) go through `stage` in `src/ui/stage.ts`.
   `hud.ts` owns the interface: `topbar.ts` (level, goal, resources, tools), `build.ts` (the Build and Plant strips),
-  `details.ts` (the strip about a building, a plot or a resource), the bubble, the messages, and the sheets not yet
-  moved to a strip. `strip.ts` is the shared strip: its row scrolls under the finger, a pull down closes it.
+  the bubble, the messages, and the sheets not yet moved to a strip (orders, merchant, fish book,
+  automation). `strip.ts` is the shared strip: its row scrolls under the finger, a pull down closes it.
+  `panel.ts` is the strip that shows one `PanelView` at a time: `details.ts` (a building, a plot, a resource),
+  `hall.ts` (the town hall and what the next one waits for), `goals.ts` (behind the goal's flag: anything that
+  asks something of the player joins as a `Wish`), `sky.ts` (behind the level: season, weather, what grows faster),
+  `mood.ts` (happiness), `settings.ts` (Settings, What's new, backup, cloud save) and `confirm.ts` (a question
+  before something that cannot be undone). A view writes its strip with `panel.write(key, …)`, again only when
+  the key changes, and what runs on in it through `panel.dyn`.
+  `progress.ts` gives each group of `leftBehind` (`src/sim/eras.ts`) its picture for the hall's strip: the only file
+  of the interface that knows what the next town hall waits for.
   `resources.ts` is the only file that knows where the rules keep the four resources and what each is called.
   `facts.ts` turns what a building does into pictures with numbers. Styles: `menus.css`; `styles.css` holds the
   stage, the guide and the old sheets.
@@ -205,6 +217,8 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   `art/thumbs` (256 px PNG). These are the sources; the game never loads them directly.
 - `art/agekit.py` — the materials, pieces and rules of the seven ages; `art/build_ages_*.py` build every kind in every
   age from it. A new building needs its looks there and a line in `LOOK_FROM`.
+- `art/build_people.py` — the villagers: two bodies and three hats for each age, and the heads every age shares. In a body
+  plain white is the cloth that takes the villager's colour (`CLOTH_COLORS`); `markDyed` in `models.ts` keeps the rest.
 - `tools/assets.mjs` — plain Node, no dependencies, run by a Vite plugin on every `pnpm dev` and
   `pnpm build`: packs every GLB into one gzipped `models.bin` (read by `src/render/pack.ts`) and
   ships 176 px copies of only the thumbnails the menus show. Nothing generated is committed, so it
