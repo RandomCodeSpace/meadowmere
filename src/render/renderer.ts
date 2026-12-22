@@ -62,7 +62,7 @@ const UP = new THREE.Vector3().crossVectors(RIGHT, FORWARD).normalize();
 const CAMERA_DISTANCE = 90;
 
 
-const hasWaterChannel = (kind: string): boolean => kind === 'fishing_dock' || kind === 'boathouse' || kind === 'water_mill';
+const hasWaterChannel = (kind: BuildingKind): boolean => isKind(kind, 'fishing_dock') || isKind(kind, 'boathouse') || isKind(kind, 'water_mill');
 
 export const MIN_SPAN = 5;
 /**
@@ -139,10 +139,9 @@ const CROP_MODELS = Object.fromEntries(
 ) as Record<CropKind, [string, string]>;
 /** Every crop model, which sways in the wind. */
 const CROP_KEYS: ReadonlySet<string> = new Set(['sprout', ...Object.values(CROP_MODELS).flat()]);
-/** Colours of the bits that fly out of a pen when it is collected (sRGB hex): the product, then a second shade. */
+/** Colours of the bits that fly out of a pen of any level when it is collected (sRGB hex): the product, then a second shade. */
 const PRODUCT_COLORS: Partial<Record<BuildingKind, [number, number]>> = {
   coop: [0xf7ecd6, 0xd9a86a],
-  coop_2: [0xf7ecd6, 0xd9a86a],
   sheep_pen: [0xfbf8f1, 0xe3d9c6],
   cow_pen: [0xffffff, 0xcfe4f2],
   berry_bush: [0x4a5fc1, 0xc2384f],
@@ -355,6 +354,8 @@ interface Drawn {
   extraKey: string | null;
   extraTurns: number;
   cropKey: string | null;
+  /** True when water runs through it (see `hasWaterChannel`): the pond's surface is made again when it goes. */
+  channel: boolean;
   /** False until the field's crop has been drawn once, so loading a village does not bounce every crop. */
   cropSeen: boolean;
 }
@@ -1281,7 +1282,7 @@ export class GameRenderer {
     for (const def of Object.values(BUILDINGS)) {
       if (!def.produce) continue;
       this.icons.set(def.kind, new IconLayer(this.scene, def.produce.emoji, '#fff3c4'));
-      const colors = PRODUCT_COLORS[def.kind] ?? [SPARKLE_COLOR, DUST_COLOR];
+      const colors = PRODUCT_COLORS[BASE_KIND[def.kind]] ?? [SPARKLE_COLOR, DUST_COLOR];
       this.productColors.set(def.kind, [srgb(colors[0]), srgb(colors[1])]);
     }
 
@@ -1485,7 +1486,7 @@ export class GameRenderer {
         const canal = state.canals.get(t);
         const o = t * 12;
         const po = t * 4;
-        const wet = state.water[t] || kind === 'fish_pond';
+        const wet = state.water[t] || (kind && isKind(kind, 'fish_pond'));
         const code = !wet && !canal && kind === 'road' ? pathCode(isPath, x, y) : 0;
         // A dug or planned canal keeps its own colour; under all water the ground runs on as its sandy bed (see soil.ts).
         const own = canal && !wet;
@@ -1524,7 +1525,7 @@ export class GameRenderer {
   /** The look of its age (see looks.ts), resolved to the newest loaded look, or the look-alike its tile picks. */
   private modelOf(kind: BuildingKind, x: number, y: number, seed: number, era: number): string {
     const look = lookModel(kind, era, hash2(x, y, seed + 461));
-    return look ? this.models.resolve(look) : modelFor(BUILDINGS[kind].model ?? kind, x, y, seed);
+    return look ? this.models.resolve(look) : modelFor(kind, x, y, seed);
   }
 
   private pool(key: string): ModelPool {
@@ -1770,12 +1771,13 @@ export class GameRenderer {
    * turned right round. Slips, ramps and mill wheels face the longest wet edge.
    */
   private static waterTurns(state: GameState, kind: BuildingKind, x: number, y: number): number {
-    if (hasWaterChannel(kind) || kind === 'duck_house') {
+    const duck = isKind(kind, 'duck_house');
+    if (hasWaterChannel(kind) || duck) {
       const wet = (u: number, v: number): number => {
         const i = tileIndex(u, v);
         return inBounds(u, v) && state.water[i] && !state.grid[i] ? 1 : 0;
       };
-      const edges = kind === 'duck_house' ? [
+      const edges = duck ? [
         wet(x, y + 1), wet(x + 1, y), wet(x, y - 1), wet(x - 1, y),
       ] : [
         wet(x, y + 2) + wet(x + 1, y + 2), wet(x + 2, y) + wet(x + 2, y + 1),
@@ -1783,7 +1785,7 @@ export class GameRenderer {
       ];
       const turn = edges.indexOf(Math.max(...edges));
       // The wheel is on +X, a quarter turn ahead of the slips on +Z.
-      return kind === 'water_mill' ? (turn + 3) % 4 : turn;
+      return isKind(kind, 'water_mill') ? (turn + 3) % 4 : turn;
     }
     if (BUILDINGS[kind].onWater !== 'jetty') return 0;
     const i = tileIndex(x, y);
@@ -1872,7 +1874,7 @@ export class GameRenderer {
 
     for (const [id, drawn] of this.drawn) {
       if (state.byId.has(id)) continue;
-      if (hasWaterChannel(drawn.key)) waterChanged = true;
+      if (drawn.channel) waterChanged = true;
       this.pool(drawn.key).remove(id);
       if (drawn.extraKey) this.pool(drawn.extraKey).remove(-id);
       if (drawn.cropKey) this.pool(drawn.cropKey).remove(id);
@@ -1907,9 +1909,9 @@ export class GameRenderer {
       // Ids are never reused, so these sums change whenever something is laid, lifted or moved,
       // and stay the same when a building is only improved in place.
       const mark = b.id * (tileIndex(b.x, b.y) + 1);
-      if (def.flat || b.kind === 'fish_pond') paths += mark;
+      if (def.flat || isKind(b.kind, 'fish_pond')) paths += mark;
       occupied += mark;
-      if (b.kind === 'field') this.fields.push(b);
+      if (isKind(b.kind, 'field')) this.fields.push(b);
       if (def.housing) this.homes.push(b);
       if (def.produce) this.pens.push(b);
       if (SMOKY.has(BASE_KIND[b.kind] ?? b.kind)) this.smokers.push(b);
@@ -1968,7 +1970,7 @@ export class GameRenderer {
         drawn.extraKey = extraKey;
         drawn.extraTurns = extraTurns;
       } else {
-        drawn = { key, x: b.x, y: b.y, turns, extraKey, extraTurns, cropKey: null, cropSeen: !loading };
+        drawn = { key, x: b.x, y: b.y, turns, extraKey, extraTurns, cropKey: null, cropSeen: !loading, channel: hasWaterChannel(b.kind) };
         this.drawn.set(b.id, drawn);
       }
       if (hasWaterChannel(b.kind)) waterChanged = true;
@@ -2019,7 +2021,7 @@ export class GameRenderer {
     for (const b of state.buildings) {
       const def = BUILDINGS[b.kind];
       const mark = b.id * (tileIndex(b.x, b.y) + 1);
-      if (b.kind === 'fish_pond' || def.onWater) key += mark;
+      if (isKind(b.kind, 'fish_pond') || def.onWater) key += mark;
       else if (b.kind === 'road' && state.water[tileIndex(b.x, b.y)]) key += mark;
       else if (hasWaterChannel(b.kind)) {
         // What is built on the beach before its slip closes that beach again (see below).
@@ -2040,7 +2042,7 @@ export class GameRenderer {
     }
     for (const b of state.buildings) {
       const def = BUILDINGS[b.kind];
-      const dug = b.kind === 'fish_pond';
+      const dug = isKind(b.kind, 'fish_pond');
       const stands = !!def.onWater
         || (b.kind === 'road' && state.water[tileIndex(b.x, b.y)] === 1)
         || ((b.kind === 'rock' || b.kind === 'outcrop') && this.byWater(state, b));
@@ -2057,7 +2059,7 @@ export class GameRenderer {
     for (const b of state.buildings) {
       if (!hasWaterChannel(b.kind)) continue;
       const turns = this.drawn.get(b.id)?.turns ?? 0;
-      const turn = b.kind === 'water_mill' ? (turns + 1) % 4 : turns;
+      const turn = isKind(b.kind, 'water_mill') ? (turns + 1) % 4 : turns;
       const start = tileIndex(b.x + (turn === 1 ? 1 : 0), b.y + (turn === 0 ? 1 : 0));
       wet[start] = wet[start + (turn % 2 ? MAP_W : 1)] = 1;
       // By the sea the shore may run aslant past the slip: the water comes up to its whole front, over a free tile of beach.
@@ -2611,7 +2613,7 @@ export class GameRenderer {
     for (const b of this.behind) {
       if (!state.byId.has(b.id)) continue;
       const def = BUILDINGS[b.kind];
-      this.behindIcon.push(b.x + def.w / 2, this.roofTop(b.kind, b.kind === 'field' ? 0.4 : 1.6) + 0.3, b.y + def.h / 2, size * 0.6, this.iconFacing);
+      this.behindIcon.push(b.x + def.w / 2, this.roofTop(b.kind, isKind(b.kind, 'field') ? 0.4 : 1.6) + 0.3, b.y + def.h / 2, size * 0.6, this.iconFacing);
     }
 
     for (const home of this.homes) {

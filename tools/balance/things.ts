@@ -2,7 +2,7 @@
 // things a player could do right now, and the longest a village went with fewer
 // than three of them, or with none.
 
-import { BUILDINGS, CROPS, PLOT_COUNT, REQUESTS, type BuildingKind } from '../../src/sim/defs';
+import { BUILDINGS, CROPS, PLOT_COUNT, REQUESTS, isKind, type BuildingKind } from '../../src/sim/defs';
 import { eraNeeds, leftBehind, populationCap } from '../../src/sim/eras';
 import { automated } from '../../src/sim/hands';
 import { currentQuest, regionsOwned } from '../../src/sim/quests';
@@ -13,6 +13,7 @@ import {
   atBuildLimit, improvementCost, landError, onWildLand, produceReady, cropStage, tileOwned, townHall, upgradeError, waitsForRoom, type Building, type GameState,
 } from '../../src/sim/state';
 import { activeFish, fishingSpot, type Fish } from '../../src/sim/water';
+import { defNow } from './catalog';
 
 /** What the plan promises an active player at any moment. */
 export const ENOUGH_THINGS = 3;
@@ -25,13 +26,18 @@ export interface ThingsLog {
   /** The longest stretch with fewer than ENOUGH_THINGS, and with nothing, in each era. */
   longestFew: number[];
   longestNone: number[];
+  /** Seconds in each era, and those with at least ENOUGH_THINGS. */
+  inEra: number[];
+  enoughInEra: number[];
+  /** Seconds in each era with each sort of thing to do. */
+  sorts: Record<string, number>[];
   few: number;
   empty: number;
   /** Seconds since the last look. */
   unseen: number;
 }
 
-export const newThingsLog = (): ThingsLog => ({ seconds: 0, enough: 0, none: 0, longestFew: [], longestNone: [], few: 0, empty: 0, unseen: 0 });
+export const newThingsLog = (): ThingsLog => ({ seconds: 0, enough: 0, none: 0, longestFew: [], longestNone: [], inEra: [], enoughInEra: [], sorts: [], few: 0, empty: 0, unseen: 0 });
 
 const seen: Fish[] = [];
 
@@ -46,7 +52,7 @@ function regionOpen(state: GameState, kind: BuildingKind): boolean {
 
 /** A building the player may put up now, and can pay for. */
 function buildable(state: GameState, kind: BuildingKind): boolean {
-  const def = BUILDINGS[kind];
+  const def = defNow(state, kind);
   return state.level >= def.level && state.era >= (def.era ?? 0) && state.coins >= def.cost
     && state.wood >= (def.wood ?? 0) && state.stone >= (def.stone ?? 0) && !atBuildLimit(state, kind);
 }
@@ -55,9 +61,9 @@ function buildable(state: GameState, kind: BuildingKind): boolean {
 export function usefulThings(state: GameState): string[] {
   const out: string[] = [];
   const mine = state.producers.filter((b) => !onWildLand(state, b) && !waitsForRoom(state, b));
-  if (mine.some((b) => b.kind === 'field' && cropStage(state, b) === 3 && !automated(state, b))) out.push('harvest');
-  if (mine.some((b) => b.kind !== 'field' && produceReady(state, b) && !automated(state, b))) out.push('collect');
-  if (state.coins >= CROPS.wheat.cost && mine.some((b) => b.kind === 'field' && !b.crop)) out.push('sow');
+  if (mine.some((b) => isKind(b.kind, 'field') && cropStage(state, b) === 3 && !automated(state, b))) out.push('harvest');
+  if (mine.some((b) => !isKind(b.kind, 'field') && produceReady(state, b) && !automated(state, b))) out.push('collect');
+  if (state.coins >= CROPS.wheat.cost && mine.some((b) => isKind(b.kind, 'field') && !b.crop)) out.push('sow');
   const fishing = activeFish(state, seen);
   if (seen.slice(0, fishing).some((f) => fishingSpot(state, f.x, f.y))) out.push('fish');
   for (const { request: r } of state.requests.slots) {
@@ -98,8 +104,8 @@ export function usefulThings(state: GameState): string[] {
   return out;
 }
 
-/** How often to look: working out all there is to do takes a while. */
-const LOOK_SECONDS = 2;
+/** How often to look: working out all there is to do takes a while. No stretch is known to better than this. */
+const LOOK_SECONDS = 4;
 
 /** Counts `passed` active seconds. */
 export function trackThings(log: ThingsLog, state: GameState, passed: number): void {
@@ -107,13 +113,18 @@ export function trackThings(log: ThingsLog, state: GameState, passed: number): v
   if (log.unseen < LOOK_SECONDS) return;
   const dt = log.unseen;
   log.unseen = 0;
-  const n = usefulThings(state).length;
+  const things = usefulThings(state);
+  const n = things.length;
   log.seconds += dt;
   if (n >= ENOUGH_THINGS) log.enough += dt;
   if (n === 0) log.none += dt;
   log.few = n >= ENOUGH_THINGS ? 0 : log.few + dt;
   log.empty = n > 0 ? 0 : log.empty + dt;
   const { era } = state;
+  const sorts = log.sorts[era] ??= {};
+  for (const what of new Set(things.map((t) => t.split(' ')[0]!))) sorts[what] = (sorts[what] ?? 0) + dt;
+  log.inEra[era] = (log.inEra[era] ?? 0) + dt;
+  log.enoughInEra[era] = (log.enoughInEra[era] ?? 0) + (n >= ENOUGH_THINGS ? dt : 0);
   log.longestFew[era] = Math.max(log.longestFew[era] ?? 0, log.few);
   log.longestNone[era] = Math.max(log.longestNone[era] ?? 0, log.empty);
 }
@@ -129,7 +140,8 @@ export function thingsTable(styles: readonly { name: string; runs: readonly Thin
       const values = runs.flatMap((r) => of(r)[era] ?? []);
       return `${time(median(values))}/${time(Math.max(...values))}`;
     }).join(' ');
-    lines.push(`${name.padEnd(16)} enough ${share((r) => r.enough)} · none ${share((r) => r.none)} · fewer ${longest((r) => r.longestFew)} · none ${longest((r) => r.longestNone)}`);
+    const enough = Array.from({ length: eras }, (_, era) => `${Math.round(100 * median(runs.flatMap((r) => (r.inEra[era] ? r.enoughInEra[era]! / r.inEra[era]! : []))))}%`).join(' ');
+    lines.push(`${name.padEnd(16)} enough ${share((r) => r.enough)} (by era ${enough}) · none ${share((r) => r.none)} · fewer ${longest((r) => r.longestFew)} · none ${longest((r) => r.longestNone)}`);
   }
   return [...lines, ''];
 }

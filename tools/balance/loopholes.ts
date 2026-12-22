@@ -21,7 +21,7 @@ import {
 import { makeRequest, stepRequests } from '../../src/sim/requests';
 import { payMore, refundMore } from '../../src/sim/research';
 import { makeDeal, swapWithMerchant } from '../../src/sim/trade';
-import { buildCatalog, type Catalog } from './catalog';
+import { buildCatalog, defNow, type Catalog } from './catalog';
 import { findCanalSpot, findPlacement, getFields, getHomes } from './planner';
 import { defaultStrategies, runStrategy } from './strategies';
 import type { LoopholeFinding } from './types';
@@ -133,7 +133,7 @@ export function runLoopholeHunt(
     const s = rich(last.save);
     for (const old of clearable(s, def.kind)) removeBuilding(s, old.id);
     // The village has had one like it before: its experience is paid.
-    s.raised[def.kind] = Math.max(s.raised[def.kind] ?? 0, 1);
+    for (let k: BuildingKind | undefined = def.kind; k; k = BUILDINGS[k].upgradeTo) s.raised[k] = Math.max(s.raised[k] ?? 0, 1);
     const built = s.stats.built;
     const before = { coins: s.coins, wood: s.wood, stone: s.stone };
     probe(s, `build_clear_${def.kind}`, 'build_clear', last.label, [`build ${def.kind}`, 'clear it at once'], () => {
@@ -154,10 +154,11 @@ export function runLoopholeHunt(
       finish(s, b);
       const refund = removeBuilding(s, b.id)!;
       for (const what of ['wood', 'stone'] as const) {
-        if ((def[what] ?? 0) > 1 && refund[what] === 0) {
+        const paid = defNow(s, def.kind)[what] ?? 0;
+        if (paid > 1 && refund[what] === 0) {
           add({
             id: 'build_clear_material_loss', category: 'build_clear', kind: 'loss', severity: 'medium', stateLabel: last.label,
-            title: `Clearing a building gives none of its ${what} back`, steps: [`build ${def.kind}`, 'clear it'], amounts: `${def[what]} ${what} lost`,
+            title: `Clearing a building gives none of its ${what} back`, steps: [`build ${def.kind}`, 'clear it'], amounts: `${paid} ${what} lost`,
           });
         }
       }
@@ -298,7 +299,8 @@ export function runLoopholeHunt(
       if (!r || r.what || !['place', 'need', 'path'].includes(REQUESTS[r.kind].ask.do)) continue;
       const { ask, minutes } = REQUESTS[r.kind];
       const kinds = ask.do === 'place' ? ask.kinds : [ask.do === 'path' ? 'road' : ask.do === 'need' && ask.need === 'water' ? 'well' : 'market'] as const;
-      const lost = Math.min(...kinds.map((kind) => BUILDINGS[kind].cost)) * (1 - REFUND - refundMore(s));
+      const open = kinds.filter((kind) => s.level >= BUILDINGS[kind].level && s.era >= (BUILDINGS[kind].era ?? 0));
+      const lost = Math.min(...open.map((kind) => defNow(s, kind).cost)) * (1 - REFUND - refundMore(s));
       const work = minutes * (REQUEST_MINUTE_BASE + REQUEST_MINUTE_PER_LEVEL * s.level) * (1 + payMore(s, 'orders'));
       if (r.coins - lost > work + 1) {
         add({

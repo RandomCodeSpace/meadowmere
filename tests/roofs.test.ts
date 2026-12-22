@@ -54,7 +54,7 @@ describe('families of buildings', () => {
     expect(familyOf('townhall_5')).toBe('hall');
     expect(familyOf('cottage_3')).toBe('homes');
     expect(familyOf('market_2')).toBe(familyOf('market'));
-    expect(familyOf('bakery_2')).toBe(familyOf('bakery'));
+    expect(familyOf('bakery_4')).toBe(familyOf('bakery'));
     for (const kind of Object.keys(BUILDINGS) as BuildingKind[]) {
       const family = familyOf(kind);
       if (family && family !== 'hall') expect(CATEGORIES.map((c) => c.id), kind).toContain(family);

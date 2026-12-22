@@ -5,9 +5,10 @@ import {
   CARAVAN_STAY, CARAVAN_VALUE, CARAVAN_XP_SCALE, MERCHANT_DEALS, MERCHANT_FIRST_MAX, MERCHANT_FIRST_MIN, MERCHANT_MAX_GAP,
   MERCHANT_MAX_SHARE, MERCHANT_MIN_GAP, MERCHANT_RATE, MERCHANT_STAY, ORDER_VALUE_BASE, ORDER_VALUE_PER_LEVEL, ORDER_XP_PER_VALUE, STORES, VALUE, type Stored,
 } from './defs';
+import { payLevel } from './eras';
 import { payMore, timeShare } from './research';
 import {
-  addXp, buildingIndex, fits, inBounds, onWildLand, random, tileIndex, townHall,
+  addXp, buildingIndex, inBounds, onWildLand, random, tileIndex, townHall,
   type Building, type GameState, type MerchantDeal, type Order,
 } from './state';
 
@@ -41,7 +42,7 @@ export function canFill(state: GameState, order: Order): boolean {
 export function makeCaravanOrder(state: GameState): Order {
   const pool = STORES.filter((what) => makes(state, what));
   const want = pool[Math.floor(random(state) * pool.length)]!;
-  const count = Math.max(1, Math.min(Math.round((orderValue(state.level) * CARAVAN_VALUE) / VALUE[want]), Math.floor(state.storage * CARAVAN_MAX_SHARE)));
+  const count = Math.max(1, Math.min(Math.round((orderValue(payLevel(state)) * CARAVAN_VALUE) / VALUE[want]), Math.floor(state.storage * CARAVAN_MAX_SHARE)));
   const value = count * VALUE[want];
   const premium = CARAVAN_PREMIUM_MIN + (CARAVAN_PREMIUM_MAX - CARAVAN_PREMIUM_MIN) * random(state);
   return {
@@ -119,7 +120,7 @@ export function makeDeal(state: GameState): MerchantDeal {
   const pool = STORES.filter((what) => what !== 'stone' || state.era > 0).sort((a, b) => worth(b) - worth(a));
   const take = pool[0]!;
   const give = pool[pool.length - 1]!;
-  const budget = Math.min(orderValue(state.level), state.storage * MERCHANT_MAX_SHARE * Math.min(VALUE[take], VALUE[give]));
+  const budget = Math.min(orderValue(payLevel(state)), state.storage * MERCHANT_MAX_SHARE * Math.min(VALUE[take], VALUE[give]));
   const takes = Math.max(1, Math.round(budget / VALUE[take]));
   // At least one unit back, and never worth more than MERCHANT_RATE of what he took.
   const gives = Math.floor((takes * VALUE[take] * MERCHANT_RATE) / VALUE[give]);
@@ -145,15 +146,18 @@ function leave(state: GameState): void {
   state.events.push({ type: 'merchant', arrived: false });
 }
 
-/** `short`: not enough of what he takes. `room`: no room for what he gives. */
-export type SwapError = 'gone' | 'short' | 'room';
+/** `short`: not enough of what he takes. */
+export type SwapError = 'gone' | 'short';
 
-/** Why the merchant's deal cannot be made now, or null when it can. */
+/**
+ * Why the merchant's deal cannot be made now, or null when it can. What he
+ * gives goes in even when the store is full, like all that is taken by hand:
+ * a village with full stores has the most to swap, and could never trade.
+ */
 export function swapError(state: GameState): SwapError | null {
   const { deal, dealsLeft } = state.merchant;
   if (!merchantHere(state) || !deal || dealsLeft <= 0) return 'gone';
-  if (state[deal.take] < deal.takes) return 'short';
-  return fits(state, deal.give, deal.gives) ? null : 'room';
+  return state[deal.take] < deal.takes ? 'short' : null;
 }
 
 /** Makes one of the merchant's deals. Returns it, or null when it could not be made. */

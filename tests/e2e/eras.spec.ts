@@ -95,7 +95,7 @@ function hamlet(): GameState {
   };
   // Homes enough for a city's head count, empty for now (a save with villagers in them would be placed in a later era).
   for (let i = 0; i < homes; i++) put(state, best('cottage'), TOWNHALL_X - 12 + (i % 6) * 3, TOWNHALL_Y + 5 + Math.floor(i / 6) * 3);
-  for (let i = 0; i < fields; i++) put(state, 'field', TOWNHALL_X - 16, TOWNHALL_Y - 6);
+  for (let i = 0; i < fields; i++) put(state, best('field'), TOWNHALL_X - 16, TOWNHALL_Y - 6);
   put(state, 'garden', TOWNHALL_X + 6, TOWNHALL_Y + 4);
   for (const kind of essentials(LAST_ERA)) {
     const { region } = BUILDINGS[kind];
@@ -130,7 +130,7 @@ function hall(page: Page): Promise<{ id: number; kind: BuildingKind; x: number; 
  */
 async function ready(page: Page, era: number): Promise<void> {
   const def = ERAS[era]!;
-  const before = BUILDINGS[ERAS[era - 1]!.hall];
+  const step = BUILDINGS[def.hall].improve!;
   await page.evaluate(({ people, techs, coins, wood, stone }) => {
     const w = window as GameWindow & { eraHold?: number };
     const s = w.meadowmere!.state;
@@ -154,7 +154,7 @@ async function ready(page: Page, era: number): Promise<void> {
         g.happiness = 100;
       }, 50);
     }
-  }, { people: def.needs.population, techs: keyTechs(era - 1), coins: BUILDINGS[def.hall].cost - before.cost + 50, wood: BUILDINGS[def.hall].wood ?? 0, stone: BUILDINGS[def.hall].stone ?? 0 });
+  }, { people: def.needs.population, techs: keyTechs(era - 1), coins: step.coins + 50, wood: step.wood, stone: step.stone });
   await expect.poll(() => page.evaluate(() => (window as GameWindow).meadowmere!.state.population)).toBeGreaterThanOrEqual(def.needs.population);
 }
 
@@ -202,7 +202,7 @@ test('the hall says what the next age needs, and leads to a building that is beh
   s.xp = xpForLevel(5);
   s.coins = upgradePrice(emptyState(1), 'barn')!;
   put(s, 'barn', TOWNHALL_X - 3, TOWNHALL_Y);
-  const wood = BUILDINGS.barn_2.wood!;
+  const wood = BUILDINGS.barn_2.improve!.wood;
   s.wood = wood - 1;
   await page.addInitScript(({ key, save }) => localStorage.setItem(key, JSON.stringify(save)),
     { key: SAVE_KEY, save: serialize(s, Date.now()) });

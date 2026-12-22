@@ -1,5 +1,5 @@
 // Player-facing choices and hints. No DOM or layout, so any menu can use them.
-import { BUILDINGS, CROPS, CROP_ORDER, MAX_LEVEL, REQUESTS, SEASONS, WEATHER, type BuildingKind, type Stored } from '../sim/defs';
+import { BUILDINGS, CROPS, CROP_ORDER, MAX_LEVEL, REQUESTS, SEASONS, WEATHER, isKind, type BuildingKind, type Stored } from '../sim/defs';
 import { resourceInfo } from '../sim/eras';
 import { requestsOf } from '../sim/requests';
 import { makersOf } from '../sim/resources';
@@ -54,7 +54,7 @@ export function wishHelp(state: GameState, id: number): { give?: true; building?
     case 'path': return build(['road']);
     case 'need': return build([ask.need === 'water' ? 'well' : 'market']);
     case 'improve': return { building: state.byId.get(wish.building) };
-    case 'assign': return { building: state.buildings.find((b) => b.kind === 'field' && !b.assign && !onWildLand(state, b)) };
+    case 'assign': return { building: state.buildings.find((b) => isKind(b.kind, 'field') && !b.assign && !onWildLand(state, b)) };
     case 'count': return ask.stat === 'traded' ? { merchant: true } : {};
   }
 }
@@ -67,7 +67,7 @@ export function orderSource(state: GameState, what: Stored) {
   const ready = makers.find(b => isReady(state, b));
   if (what === 'food') {
     const crop = CROP_ORDER.filter(kind => CROPS[kind].level <= state.level).pop()!;
-    const fields = state.buildings.filter(b => b.kind === 'field');
+    const fields = state.buildings.filter(b => isKind(b.kind, 'field'));
     const building = ready ?? (fields.some(b => !b.crop) ? undefined : makers[0]);
     return { building, tool: fields.length ? { type: 'seed', crop } as const : { type: 'build', kind: 'field' } as const, hint };
   }

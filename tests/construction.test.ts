@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BASE_STORAGE, BUILDINGS, MATERIALS, ROCK_STONE, TREE_REGROW_SECONDS, TREE_WOOD } from '../src/sim/defs';
+import { BASE_STORAGE, BUILDINGS, LEVEL_OF, MATERIALS, ROCK_STONE, TREE_REGROW_SECONDS, TREE_WOOD, builtAs, isKind } from '../src/sim/defs';
 import { deserialize, serialize } from '../src/sim/save';
 import { stepEconomy } from '../src/sim/sim';
 import {
@@ -13,19 +13,20 @@ describe('construction supplies', () => {
     const state = emptyState(1);
     state.water.fill(0);
     state.level = 10;
-    state.coins = 10000;
+    state.coins = 100_000;
     const lodge = insertBuilding(state, 'woodcutter_lodge', 2, 2);
     const yard = insertBuilding(state, 'stonecutter_yard', 4, 2);
     state.producers = [lodge, yard];
     state.food = state.wood = BASE_STORAGE;
     expect([roomFor(state, 'wood'), roomFor(state, 'stone')]).toEqual([0, BASE_STORAGE]);
 
-    for (const era of [0, 1, 3]) {
+    for (const era of [0, 1, 2, 3]) {
       if (era) {
         for (const b of [lodge, yard]) expect(improve(state, b.id)).toBeNull();
         state.era = era;
         state.wood = state.stone = 200;
-        for (const b of [lodge, yard]) expect(improve(state, b.id)).not.toBeNull();
+        // The yard is of the second age from the start.
+        for (const b of era > 1 ? [lodge, yard] : [lodge]) expect(improve(state, b.id), `${b.kind} in era ${era}`).not.toBeNull();
       }
       state.wood = state.stone = 0;
       state.time += 200;
@@ -165,13 +166,21 @@ describe('construction supplies', () => {
     expect(s.stats.built).toBe(0);
   });
 
-  it('keeps timed sites the right size and a hall within half an hour of a single, helped producer', () => {
+  it('keeps timed sites the right size, and never asks for more material than one maker of each sort soon brings in', () => {
     for (const def of Object.values(BUILDINGS)) {
       if (def.buildSeconds) {
         expect([def.w, def.h]).toEqual([BUILDINGS.construction_site.w, BUILDINGS.construction_site.h]);
         expect(def.buildSeconds).toBeLessThanOrEqual(1800);
       }
-      for (const m of MATERIALS) expect(def[m] ?? 0, def.kind).toBeLessThanOrEqual(1000);
+      if (!def.improve) continue;
+      // Minutes a woodcutter, or a stone yard with a quarry, needs for it in the age before: not two hours for a hall, which is saved for all through its age.
+      const era = LEVEL_OF[def.kind] - 2;
+      const makers = { wood: ['woodcutter_lodge'], stone: ['stonecutter_yard', 'quarry'] } as const;
+      for (const m of MATERIALS) {
+        const made = makers[m].map((kind) => BUILDINGS[builtAs(kind, era)]).filter((d) => LEVEL_OF[d.kind] <= era + 1)
+          .reduce((sum, d) => sum + (60 / d.produce!.seconds) * d.produce!.amount, 0);
+        if (def.improve[m]) expect(def.improve[m] / made, def.kind).toBeLessThanOrEqual(isKind(def.kind, 'townhall') ? 110 : 40);
+      }
     }
   });
 });

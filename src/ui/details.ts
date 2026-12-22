@@ -186,7 +186,7 @@ export class DetailsView implements PanelView {
   private building(state: GameState, b: Building): void {
     if (b.construction) this.site(state, b);
     else if (BUILDINGS[b.kind].housing) this.home(state, b);
-    else if (b.kind === 'field') this.field(state, b);
+    else if (isKind(b.kind, 'field')) this.field(state, b);
     else if (BUILDINGS[b.kind].produce) this.workplace(state, b, BUILDINGS[b.kind].produce!);
     else this.other(state, b);
     refreshUpgrade(this.panel, state, b);

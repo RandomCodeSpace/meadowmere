@@ -10,7 +10,7 @@ import { GameRenderer, MAX_SPAN } from './render/renderer';
 import { greetCitizen, setStressWalkers } from './sim/citizens';
 import {
   BASE_KIND, BUILDINGS, CROPS, ERAS, FISH,
-  MAP_H, MAP_W, REGION_INFO, TECHS, TICK, isKind, type BuildingKind, type CropKind, type TechKind,
+  MAP_H, MAP_W, REGION_INFO, TECHS, TICK, builtAs, isKind, type BuildingKind, type CropKind, type TechKind,
 } from './sim/defs';
 import { SEA_VERSION } from './sim/coast';
 import { harbourOpen } from './sim/shore';
@@ -801,7 +801,7 @@ class Game {
           return;
         }
         const c = centreOf(b);
-        const h = b.kind === 'field' ? 0.55 : isClearableNature(b.kind) && b.kind !== 'rock' ? 1.35 : b.kind === 'road' ? 0.15 : 0.85;
+        const h = isKind(b.kind, 'field') ? 0.55 : isClearableNature(b.kind) && b.kind !== 'rock' ? 1.35 : b.kind === 'road' ? 0.15 : 0.85;
         this.renderer.groundToScreen(c.x, c.y, h, pt);
         break;
       }
@@ -1205,12 +1205,13 @@ class Game {
 
   private refuse(error: PlaceError, kind: BuildingKind): void {
     const def = BUILDINGS[kind];
+    const now = BUILDINGS[builtAs(kind, this.state.era)];
     const message = error === 'level' ? `${def.name} unlocks at level ${def.level}`
       : error === 'era' ? `${def.name} opens when you become a ${ERAS[def.era ?? 0]!.name}: raise the town hall`
       : error === 'region' && def.region ? `Build it in the ${REGION_INFO[def.region].name}${harbourOpen(this.state, kind) ? ' or by the sea' : ''}`
         : error === 'beside' ? (def.beside === 'road' ? 'Build it beside the road' : 'Build it on the bank, beside the water')
           : error === 'wood' || error === 'stone'
-            ? shortMaterialToast(this.state, def.name, error, def[error] ?? 0)
+            ? shortMaterialToast(this.state, now.name, error, now[error] ?? 0)
             : error === 'water' && kind === 'canal' ? 'Already water or marked for a canal'
               : PLACE_MESSAGES[error];
     this.hud.toast(message, 'bad');
@@ -1228,7 +1229,7 @@ class Game {
       return null;
     }
     const built = placeBuilding(this.state, kind, x, y)!;
-    const def = BUILDINGS[kind];
+    const def = BUILDINGS[built.construction?.kind ?? built.kind];
     this.audio.play('place', { pitch: 1 + Math.min(run, 8) * 0.04 });
     const c = centreOf(built);
     if (!def.flat) this.renderer.dustBurst(c.x, c.y, def.w, def.h);
@@ -1237,7 +1238,7 @@ class Game {
     for (const m of materialCost(def)) spent.push(`−${m.count} ${resourceInfo(m.good, this.state.era).emoji}`);
     if (spent.length > 0) this.float(c.x, c.y, 1.4, spent.join('  '));
     if (built.construction && def.buildSeconds) {
-      this.hud.toast(`🚧 Building ${def.name} · ${formatTime(buildTime(this.state, kind))}`, 'info');
+      this.hud.toast(`🚧 Building ${def.name} · ${formatTime(buildTime(this.state, def.kind))}`, 'info');
     }
     return null;
   }
@@ -1390,7 +1391,7 @@ class Game {
   /** True when a finger on this building should start a harvest stroke: a ripe field or a pen with something to collect. */
   private gatherable(b: Building | null): boolean {
     if (!b) return false;
-    return b.kind === 'field' ? cropStage(this.state, b) === 3 : produceReady(this.state, b);
+    return isKind(b.kind, 'field') ? cropStage(this.state, b) === 3 : produceReady(this.state, b);
   }
 
   private plant(b: Building | null, crop: CropKind, run: number): boolean {
@@ -1504,7 +1505,7 @@ class Game {
   // ---- Touch handling ---------------------------------------------------------
 
   private ghost(kind: BuildingKind, at: { x: number; y: number }): void {
-    this.renderer.setGhost({ kind, x: at.x, y: at.y, valid: placementError(this.state, kind, at.x, at.y) === null });
+    this.renderer.setGhost({ kind: builtAs(kind, this.state.era), x: at.x, y: at.y, valid: placementError(this.state, kind, at.x, at.y) === null });
   }
 
   private strokeStart(p: Point): boolean {
@@ -1531,7 +1532,7 @@ class Game {
       this.ghost(tool.kind, origin);
       return true;
     }
-    if (tool.type === 'seed' && under?.kind === 'field' && !under.crop) {
+    if (tool.type === 'seed' && under && isKind(under.kind, 'field') && !under.crop) {
       this.stroke = { type: 'seed', crop: tool.crop, count: 0, warned: false, start: p, begun: false };
       return true;
     }
@@ -1551,7 +1552,7 @@ class Game {
     const under = stroke.type === 'harvest' && stroke.first && p === stroke.start ? stroke.first
       : buildingAt(this.state, Math.floor(p.gx), Math.floor(p.gy));
     if (stroke.type === 'seed') this.sow(under);
-    else if (under?.kind === 'field' && this.harvest(under, stroke.count)) stroke.count++;
+    else if (under && isKind(under.kind, 'field') && this.harvest(under, stroke.count)) stroke.count++;
     else if (under && BUILDINGS[under.kind].produce && this.collect(under, stroke.count)) stroke.count++;
   }
 
@@ -1576,7 +1577,7 @@ class Game {
 
   private sow(field: Building | null): void {
     const stroke = this.stroke;
-    if (stroke?.type !== 'seed' || !field || field.kind !== 'field' || field.crop) return;
+    if (stroke?.type !== 'seed' || !field || !isKind(field.kind, 'field') || field.crop) return;
     if (plantError(this.state, field, stroke.crop) === 'coins') {
       if (!stroke.warned) this.plant(field, stroke.crop, 0);
       stroke.warned = true;
@@ -1836,7 +1837,7 @@ class Game {
         this.openBubble({ type: 'building', id: under.id });
         return;
       }
-      if (under.kind === 'field' && under.crop) {
+      if (isKind(under.kind, 'field') && under.crop) {
         const c = centreOf(under);
         this.select(null);
         this.renderer.pokeBuilding(under, 'sway', true);
@@ -1867,7 +1868,7 @@ class Game {
       return;
     }
     if (!under || BUILDINGS[under.kind].flat) return;
-    if (this.tool.type === 'seed' && under.kind !== 'field') return;
+    if (this.tool.type === 'seed' && !isKind(under.kind, 'field')) return;
     this.select(under);
   }
 

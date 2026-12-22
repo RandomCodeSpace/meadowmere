@@ -4,7 +4,7 @@
 // player on 22 December 2026, at 1, 3 and 8 hours, when there still was one.
 import { describe, expect, it } from 'vitest';
 import {
-  BUILDINGS, ERAS, REQUESTS, REQUEST_GAP, REQUEST_GIFTS, REQUEST_GIFT_EVERY, REQUEST_GLAD_MAX, REQUEST_GLAD_SECONDS, REQUEST_HAPPINESS,
+  BUILDINGS, ERAS, REQUESTS, REQUEST_GAP_FIRST, REQUEST_GIFTS, REQUEST_GIFT_EVERY, REQUEST_GLAD_MAX, REQUEST_GLAD_SECONDS, REQUEST_HAPPINESS,
   REQUEST_IMPROVE_SECONDS, REQUEST_MAX_SHARE, REQUEST_NEAR, REQUEST_SLOTS, REQUEST_STAY, STAND_INS, STORES, VALUE, improveSeconds,
   type BuildingKind, type RequestKind,
 } from '../src/sim/defs';
@@ -276,7 +276,7 @@ describe('who wishes for what', () => {
     const before = count();
     expect(before.my_home! + before.old_walls!).toBeGreaterThan(3 * before.supper!);
     // What the hall is short of is seldom asked for: the stock is the player's to save.
-    state.wood = 30;
+    state.wood = 5;
     expect(count().repairs ?? 0).toBeLessThan(before.repairs!);
   });
 });
@@ -363,7 +363,8 @@ describe('a wish nobody grants', () => {
     stepRequests(state);
     expect(slot.request).toBeNull();
     expect([state.coins, state.food, state.xp, state.stats.filled, gladness(state)]).toEqual([coins, food, xp, 0, 0]);
-    state.time += REQUEST_GAP - 1;
+    // One of the first wishes: the next comes sooner than later on.
+    state.time += REQUEST_GAP_FIRST - 1;
     stepRequests(state);
     expect(slot.request).toBeNull();
     state.time += 1;

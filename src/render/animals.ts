@@ -5,7 +5,7 @@
 // ground shadows.
 
 import * as THREE from 'three';
-import { ANIMAL_VARIANTS, BUILDINGS, type AnimalKind, type BuildingKind } from '../sim/defs';
+import { ANIMAL_VARIANTS, BASE_KIND, BUILDINGS, type AnimalKind, type BuildingKind } from '../sim/defs';
 import type { Building } from '../sim/state';
 import { animalVariant } from '../sim/variants';
 import type { ModelLibrary } from './models';
@@ -19,11 +19,9 @@ export interface Yard {
   z1: number;
 }
 
-const COOP_YARD: Yard = { x0: -0.16, x1: 0.70, z0: 0.03, z1: 0.70 };
+/** By the kind a pen was first built as: the yard stays where it is at every level. */
 const YARDS: Partial<Record<BuildingKind, Yard>> = {
-  coop: COOP_YARD,
-  // The hen house keeps the coop's yard: its laying wing and hopper stand clear of it.
-  coop_2: COOP_YARD,
+  coop: { x0: -0.16, x1: 0.70, z0: 0.03, z1: 0.70 },
   sheep_pen: { x0: -1.035, x1: 1.035, z0: -0.166, z1: 1.035 },
   cow_pen: { x0: -0.89, x1: 0.89, z0: -0.034, z1: 0.89 },
 };
@@ -227,7 +225,7 @@ export class Herd {
       counts.fill(0);
       for (const pen of pens) {
         const produce = BUILDINGS[pen.kind].produce;
-        if (!produce?.animal || !YARDS[pen.kind]) continue;
+        if (!produce?.animal || !YARDS[BASE_KIND[pen.kind]]) continue;
         const first = FIRST_MODEL[KINDS.indexOf(produce.animal)]!;
         for (let i = 0; i < produce.count; i++) counts[first + animalVariant(pen.id, i)]!++;
       }
@@ -254,7 +252,7 @@ export class Herd {
     for (const pen of pens) {
       const def = BUILDINGS[pen.kind];
       const produce = def.produce;
-      const yard = YARDS[pen.kind];
+      const yard = YARDS[BASE_KIND[pen.kind]];
       if (!produce?.animal || !yard) continue;
       const animalIdx = KINDS.indexOf(produce.animal);
       const first = FIRST_MODEL[animalIdx]!;

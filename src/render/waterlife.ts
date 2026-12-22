@@ -6,7 +6,7 @@
 // written straight into its buffers each frame without making anything.
 
 import * as THREE from 'three';
-import { BUILDINGS, FISH, FISH_STAY, MAP_W, type FishKind } from '../sim/defs';
+import { BUILDINGS, FISH, FISH_STAY, MAP_W, isKind, type FishKind } from '../sim/defs';
 import { centreOf, hash2, inBounds, tileIndex, type Building, type GameState } from '../sim/state';
 import { activeFish, type Fish } from '../sim/water';
 import { placeWalker, type Gait, type Yard } from './animals';
@@ -499,7 +499,7 @@ export function windowsByWater(state: GameState, wet: Uint8Array): Building[] {
   for (const b of state.buildings) {
     const def = BUILDINGS[b.kind];
     if (!def.housing && !def.jobs) continue;
-    if (def.category === null && !def.housing && b.kind !== 'townhall') continue;
+    if (def.category === null && !def.housing && !isKind(b.kind, 'townhall')) continue;
     let near = false;
     for (let y = b.y; y <= b.y + def.h + 2 && !near; y++) {
       for (let x = b.x; x <= b.x + def.w + 2; x++) {

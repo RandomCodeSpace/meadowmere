@@ -2,7 +2,7 @@
 // where a building that goes only in certain places can stand. Pure rules over
 // the game state: nothing here is saved or changes anything.
 
-import { BUILDINGS, MAP_H, MAP_W, NEED_ORDER, NEED_WEIGHTS, PLOT_COUNT, type BuildingKind, type NeedKind } from './defs';
+import { BUILDINGS, MAP_H, MAP_W, NEED_ORDER, NEED_WEIGHTS, PLOT_COUNT, isKind, type BuildingKind, type NeedKind } from './defs';
 import { automated } from './hands';
 import {
   centreOf, cropStage, landError, placementError, plotRect, produceReady, townHall, waitsForRoom, type Building, type GameState,
@@ -70,7 +70,7 @@ export function places(state: GameState): Record<PlaceKind, Place[]> {
   for (const b of state.buildings) {
     if (waitsForRoom(state, b)) stuck.push(b);
     // Buildings that look after themselves do not need the player.
-    else if ((b.kind === 'field' ? cropStage(state, b) === 3 : produceReady(state, b)) && !automated(state, b)) ready.push(b);
+    else if ((isKind(b.kind, 'field') ? cropStage(state, b) === 3 : produceReady(state, b)) && !automated(state, b)) ready.push(b);
     if (!BUILDINGS[b.kind].housing) continue;
     const need = missingNeed(b);
     if (need) homes.push({ place: { ...centreOf(b), count: 1, building: b, need }, happiness: b.happiness });

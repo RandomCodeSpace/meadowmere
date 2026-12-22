@@ -121,7 +121,7 @@ export function allModelKeys(): string[] {
     // A kind with no model of its own yet is drawn with pieces of others (see STAND_INS).
     const standIn = STAND_INS[kind];
     if (standIn) keys.push(...standIn.map((part) => part.model));
-    else if (!BUILDINGS[kind].flat && !LOOK_FROM[familyBase(kind)]) keys.push(BUILDINGS[kind].model ?? kind);
+    else if (!BUILDINGS[kind].flat && !LOOK_FROM[familyBase(kind)]) keys.push(kind);
   }
   keys.push(...lookKeys());
   for (const crop of CROP_ORDER) keys.push(`${crop}_mid`, `${crop}_ripe`);

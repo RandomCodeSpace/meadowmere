@@ -38,7 +38,11 @@ Flags:
 
 ## Things to do
 
-`tools/balance/things.ts` looks every two seconds of play at how many different useful things a player could do (`usefulThings`: harvest, collect, sow, fish, each wish that can be granted now, improve, research, the goal, a home, land, a caravan, the merchant). The report shows the share of play with at least three and with none, and the longest stretch with fewer than three and with none in each era.
+`tools/balance/things.ts` looks every four seconds of play at how many different useful things a player could do (`usefulThings`: harvest, collect, sow, fish, each wish that can be granted now, improve, research, the goal, a home, land, a caravan, the merchant). The report shows the share of play with at least three and with none, and the longest stretch with fewer than three and with none in each era.
+
+## The ages
+
+`tools/balance/ages.ts` keeps one row for each age (`strategies[*].ages`): how long it lasted, coins and taps a minute, the longest time between two taps, wishes an hour and their share of the coins, the coins left at the end and what the next hall waited for. The table "Ages" of the report is what the prices are tuned with: `IMPROVE_COINS`, `IMPROVE_MATERIAL` and the row of the town hall in `defs.ts`. The goal, for the attentive player over nine villages (`--seeds 101,202,303,404,505,606,707,808,909 --hours 26 --styles attentive`): Village 40 minutes, Town 2.5 hours, Steam Town 5.5, Electric City 10, Green City 16, Sky City 24.
 
 ## Adding a strategy
 
@@ -61,8 +65,8 @@ pnpm balance -- --hours 4 --seeds 101,202,303 --out /tmp/after.json
 
 The text report's **Era pacing** table gives each style's median time to each settlement era (with
 how many seeds reached it, and active time for away schedules); in JSON it is
-`strategies[*].upgradeMedianWall[<era hall>]` (`townhall_2` … `townhall_5`). Eras pace over hours
-for active styles, so use a longer horizon to see the City, e.g. `--hours 8 --away-hours 168`.
+`strategies[*].upgradeMedianWall[<era hall>]` (`townhall_2` … `townhall_7`). Eras pace over hours
+for active styles, so use a longer horizon to see the last ages, e.g. `--hours 26`.
 
 The **Research** lines give, for each style, how long the village stood ready for each next hall but for
 its research (the longest of all seeds, active time), how much of the time a research went on or was

@@ -293,6 +293,7 @@ describe('the guide for what the school teaches', () => {
 
   it('points directly at the crop to keep once the seed drill is known', () => {
     const state = onGoal('assign', 1);
+    state.wood = 50;
     learn(state, 'seed_drill');
     const field = place(state, 'field', 5, 0);
     state.coins = 10;

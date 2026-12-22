@@ -61,12 +61,12 @@ export const RESOURCE_INFO: Record<Resource, ResourceDef> = {
   wood: {
     kind: 'wood', name: 'Wood', emoji: '🪵',
     from: "The Woodcutter's Lodge. Clearing wild trees gives a little.",
-    use: 'Builds and improves until the village becomes a town.',
+    use: 'Builds everything in a hamlet. Later: farms, workplaces and stores.',
   },
   stone: {
     kind: 'stone', name: 'Stone', emoji: '🪨',
     from: 'The Stone Yard and the Quarry. Clearing rocks gives a little.',
-    use: 'Raises the great halls, barns and works of a town and a city.',
+    use: 'Builds homes, services and the town hall, from the Town on.',
   },
 };
 
@@ -99,27 +99,26 @@ export const ALLOWANCE_BELOW = 80;
 export const ALLOWANCE_RATE = 0.2;
 /** Share of all that was paid, improvements too, that clearing a finished building gives back. An unfinished one gives back everything. */
 export const REFUND = 0.5;
+/** A building that begins with the level of one age, and has one more for each age after it: `mine`, `mine_5`, `mine_6`, `mine_7`. */
+type Levels<First extends string, Later extends number> = First | `${First}_${Later}`;
+
 export type BuildingKind =
-  | 'townhall' | 'cottage' | 'cottage_2' | 'cottage_3' | 'field' | 'road' | 'well' | 'market' | 'barn'
-  | 'woodcutter_lodge' | 'stonecutter_yard' | 'sawmill' | 'construction_site'
-  | 'windmill' | 'tavern' | 'fountain' | 'garden'
+  // What has levels, by the age its first level belongs to (`from` in BUILDING_ROWS).
+  | Levels<
+    'townhall' | 'cottage' | 'field' | 'barn' | 'coop' | 'sheep_pen' | 'cow_pen' | 'well' | 'market' | 'school' | 'woodcutter_lodge', 2 | 3 | 4 | 5 | 6 | 7>
+  | Levels<
+    'tavern' | 'workshop' | 'bakery' | 'sawmill' | 'stonecutter_yard' | 'forager_hut' | 'fishing_dock' | 'fish_pond' | 'duck_house' | 'basket_weaver',
+    3 | 4 | 5 | 6 | 7>
+  | Levels<'windmill' | 'clock_tower' | 'quarry' | 'water_mill' | 'boathouse', 4 | 5 | 6 | 7>
+  | Levels<'mine' | 'caravan_stop', 5 | 6 | 7>
+  // The rest is as it is built.
+  | 'road' | 'construction_site' | 'fountain' | 'garden'
   | 'tree_oak' | 'tree_pine' | 'tree_birch' | 'tree_apple' | 'bush' | 'hedge' | 'flowerbed'
-  | 'bench' | 'lamp' | 'statue' | 'scarecrow' | 'haystack' | 'rock'
-  | 'coop' | 'sheep_pen' | 'cow_pen'
-  | 'workshop' | 'bakery' | 'school' | 'school_2' | 'school_3' | 'school_4' | 'school_5' | 'bandstand' | 'chapel' | 'clock_tower'
+  | 'bench' | 'lamp' | 'statue' | 'scarecrow' | 'haystack' | 'rock' | 'outcrop' | 'bandstand' | 'chapel'
   | 'fence' | 'stone_wall' | 'cart' | 'pumpkin_patch_decor' | 'well_bucket'
-  | 'townhall_2' | 'townhall_3' | 'townhall_4' | 'townhall_5' | 'market_2' | 'tavern_2'
-  | 'barrel_stack' | 'crate_stack' | 'lantern_post' | 'flower_arch'
-  | 'barn_3' | 'barn_4' | 'barn_5' | 'workshop_3'
-  | 'woodcutter_lodge_2' | 'woodcutter_lodge_3' | 'stonecutter_yard_2' | 'stonecutter_yard_3' | 'sawmill_2' | 'sawmill_3'
-  | 'barn_2' | 'coop_2' | 'well_2' | 'bakery_2' | 'workshop_2'
-  | 'bridge' | 'jetty'
+  | 'barrel_stack' | 'crate_stack' | 'lantern_post' | 'flower_arch' | 'bridge' | 'jetty'
   | 'rose_bush' | 'topiary' | 'bird_bath' | 'sundial' | 'picnic_blanket' | 'maypole' | 'pie_stall' | 'festival_tent'
-  | 'bunting' | 'lantern_string'
-  // The four regions of the outer ring (see `Region`).
-  | 'berry_bush' | 'forager_hut' | 'beehive' | 'fishing_dock' | 'quarry' | 'mine' | 'caravan_stop' | 'outcrop'
-  // Life on the water (see src/sim/water.ts).
-  | 'fish_pond' | 'duck_house' | 'basket_weaver' | 'boathouse' | 'water_mill'
+  | 'bunting' | 'lantern_string' | 'berry_bush' | 'beehive'
   // What thankful villagers give (see REQUEST_GIFTS): never for sale.
   | 'sunflowers' | 'flower_stump' | 'harvest_crate' | 'paper_lantern'
   // Canal tool (marked route dug by villagers into water; see src/sim/state.ts).
@@ -193,7 +192,7 @@ export const HELPED_NAMES: Record<Exclude<Helped, 'wood' | 'stone'>, string> = {
   fields: 'food from fields', pens: 'from animal pens', taxes: 'taxes',
 };
 /** The most all helpers together add to anything. */
-export const MAX_HELP = 1;
+export const MAX_HELP = 1.5;
 
 export interface BuildingDef {
   kind: BuildingKind;
@@ -202,21 +201,25 @@ export interface BuildingDef {
   emoji: string;
   w: number;
   h: number;
+  /** Coins it takes to build it as it is. A building of a higher level costs all its levels together. */
   cost: number;
-  /** An improvement that keeps an existing building's art, including its era styles. */
-  model?: BuildingKind;
   /** Player level needed to build it. */
   level: number;
   /** Build-menu tab, or null when the player cannot build it. */
   category: Category | null;
   xp: number;
   housing?: number;
-  /**
-   * What this building can be improved into, in place. The price of the
-   * improvement is the difference between the two `cost` values, so `cost` is
-   * always what the building is worth in total.
-   */
+  /** How much more its villagers pay in taxes (0.1 = 10%): a home of a better level is worth more. */
+  rent?: number;
+  /** How much more every harvest of this field gives (0.1 = 10%). */
+  crops?: number;
+  /** What this building can be improved into, in place: the level of the next age. */
   upgradeTo?: BuildingKind;
+  /**
+   * What improving the level before into this one costs: coins, and at most one
+   * material. Step by step costs the coins of a new one (`cost`) and never more of a material.
+   */
+  improve?: Readonly<Record<'coins' | Material, number>>;
   jobs?: number;
   /** Adds this much to the one limit food, wood and stone share. */
   storage?: number;
@@ -257,7 +260,7 @@ export interface BuildingDef {
    */
   leisure?: 'swim' | 'boat';
   leisureRadius?: number;
-  /** Paid from the store when building or improving into this kind, besides coins: one of the two at most. */
+  /** Paid from the store when building it as it is, besides coins: one of the two at most. */
   wood?: number;
   stone?: number;
   /** Timed projects use the 2×2 construction site until finished. */
@@ -289,100 +292,173 @@ export const TREE_WOOD = 2;
 export const ROCK_STONE = 3;
 export const OUTCROP_STONE = 8;
 
+/** How many ages there are, and so the highest level of a building. */
+export const AGES = 7;
+
+/**
+ * The pace of the whole game: one number for each age, the first for level 1.
+ * What it costs to improve a building of `size` 1 (a home) into the level of
+ * that age: coins, and how much of its material; and the experience it gives.
+ * What a level gives stands in its row.
+ */
+export const IMPROVE_COINS: readonly number[] = [0, 350, 900, 3300, 5200, 12500, 22000];
+export const IMPROVE_MATERIAL: readonly number[] = [0, 10, 24, 80, 160, 240, 320];
+export const IMPROVE_XP: readonly number[] = [0, 20, 40, 70, 110, 160, 220];
+
 /** A value of a building: the same at every level, or a list with one for each (null where a level has none). */
 type ByLevel<T> = T | readonly (T | null)[];
 type Columns<T> = { [K in keyof T]: ByLevel<T[K]> };
 /** A building with all its levels. `category` is the tab the first level is built from; the others are never in the menu. */
-type BuildingRow = Columns<Omit<BuildingDef, 'kind' | 'upgradeTo' | 'category' | 'produce' | 'helps'>>
-  & { category: Category | null; produce?: Columns<ProduceDef>; helps?: Columns<HelpDef> };
-/** A kind as it is first built; the higher levels are called `<kind>_2` and so on. */
-type FirstKind = Exclude<BuildingKind, `${string}_${2 | 3 | 4 | 5 | 6 | 7}`>;
+type BuildingRow = Columns<Omit<BuildingDef, 'kind' | 'upgradeTo' | 'improve' | 'category' | 'produce' | 'helps'>> & {
+  category: Category | null; produce?: Columns<ProduceDef>; helps?: Columns<HelpDef>;
+  /** The age its first level belongs to (1 when left out). Its list of names has one for each age from there on. */
+  from?: number;
+  /** How big an improvement of it is, next to one of a home: IMPROVE_COINS and the others are multiplied by it. */
+  size?: number;
+  /** What it is improved with from the Town on: wood for what works and stores, stone for homes, services and the hall. Before, all takes wood. */
+  of?: Material;
+};
+/** A kind as it is first built; the higher levels are called `<kind>_2` and so on, by their age. */
+export type FirstKind = Exclude<BuildingKind, `${string}_${2 | 3 | 4 | 5 | 6 | 7}`>;
 
 /**
- * Every building, one row each. It has as many levels as its list of names.
- *
- * Costs: coins, and at most one of wood and stone. Whatever opens with a
- * hamlet or a village takes wood, whatever opens with a town or later stone.
+ * Every building, one row each. The level of a building is the age it belongs
+ * to: each age opens one, and a building of that level looks like that age. A
+ * row names what the first level costs, needs and opens with. Later levels open
+ * with their age, and cost what the tables above and `size` say, unless the row
+ * has a list for it (the town hall).
  */
 const BUILDING_ROWS: Record<FirstKind, BuildingRow> = {
   // The town hall is improved once for each settlement era (see ERAS): each
   // tier gives more work, comfort and storage, and is raised only once the
   // village meets the next era's needs.
   townhall: {
-    name: ['Town Hall', 'Clock Hall', 'Grand Hall', 'Guildhall', 'City Hall'], emoji: '🏛️', w: 3, h: 3,
-    category: null, level: [99, 4, 6, 8, 10], cost: [0, 700, 2700, 7700, 17700], wood: [null, 40, null, null, null],
-    stone: [null, null, 60, 250, 800], xp: [0, 60, 150, 250, 400],
-    jobs: [4, 6, 8, 10, 12], beauty: [3, 5, 7, 9, 11], beautyRadius: [7, 9, 11, 13, 15], removable: false,
-    storage: [null, 200, 500, 1000, 2000],
+    name: ['Town Hall', 'Clock Hall', 'Grand Hall', 'Guildhall', 'City Hall', 'Garden Hall', 'Sky Hall'], emoji: '🏛️', w: 3, h: 3,
+    category: null, of: 'stone', level: [99, 4, 6, 8, 10, 13, 16], cost: [0, 2200, 10000, 24000, 71000, 151000, 351000],
+    wood: [null, 40, null, null, null, null, null], stone: [null, null, 120, 600, 1800, 2800, 3800], xp: [0, 60, 150, 250, 400, 600, 900],
+    jobs: [4, 6, 8, 10, 12, 14, 16], beauty: [3, 5, 7, 9, 11, 13, 15], beautyRadius: [7, 9, 11, 13, 15, 17, 19], removable: false,
+    storage: [null, 200, 500, 1000, 2000, 3200, 4800],
     desc: [
-      'The heart of your hamlet. Gives work to 4 villagers.',
-      'The town hall with a clock tower over the door: the hall of a village. Work for 6 villagers.',
-      'A copper roof, a balcony and a gilded lantern: the hall of a town. Work for 8 villagers.',
-      'Brick and hill stone, with a weighing room for the merchants: the hall of a market town. Work for 10.',
-      'A dome over a colonnade and a bell heard across the map: the hall of a city. Work for 12.',
+      'The heart of your hamlet. Everybody meets here.',
+      'A timber hall with a bell on its roof: the hall of a village.',
+      'Stone walls, a slate roof and a clock tower: the hall of a town.',
+      'Brick gables and a tall spire: the hall of a steam town.',
+      'White walls and a dome of glass: the hall of an electric city.',
+      'A tower of glass with green terraces: the hall of a green city.',
+      'A tower held in rings of light: the hall of a sky city.',
     ],
   },
   cottage: {
-    name: ['Cottage', 'Timber House', 'Grand House'], emoji: ['🏡', '🏠', '🏘️'], w: 2, h: 2,
-    category: 'homes', level: [1, 3, 6], era: [null, null, 1], cost: [120, 240, 480], wood: [null, 10, 20],
-    xp: [10, 20, 40],
-    housing: [4, 6, 9],
+    name: ['Cottage', 'Timber House', 'Stone House', 'Town House', 'Manor', 'Garden House', 'Sky House'], emoji: '🏡', w: 2, h: 2,
+    category: 'homes', level: 1, cost: 120, xp: 10, size: 1, of: 'stone',
+    housing: [4, 6, 9, 10, 11, 12, 13], rent: [0, 0.1, 0.2, 0.35, 0.5, 0.7, 1],
     desc: [
-      'Home for 4 villagers. They move in when the home is a happy one.',
-      'A cottage with a second storey. Home for 6 villagers.',
-      'The finest home in the valley. Home for 9 villagers.',
+      'A straw hut for a family. They move in when the home is a happy one.',
+      'A log house with a porch and a chimney.',
+      'Stone walls and a slate roof. There is room for more.',
+      'A tall brick house with stepped gables.',
+      'White walls, a round tower and electric light.',
+      'Glass walls, a garden and sun panels on the roof.',
+      'A shell of light with a garden under a dome.',
     ],
   },
   field: {
-    name: 'Field', emoji: '🟫', w: 2, h: 2, category: 'farm', level: 1, cost: 30, xp: 3, jobs: 1, paint: true,
-    desc: 'Plant crops here and harvest them for food.',
+    name: ['Field', 'Ploughed Field', 'Watered Field', 'Steam Field', 'Tractor Field', 'Greenhouse', 'Drone Field'], emoji: '🟫', w: 2, h: 2,
+    category: 'farm', level: 1, cost: 30, xp: 3, size: 0.25, of: 'wood', jobs: 1, paint: true,
+    crops: [0, 0.1, 0.2, 0.35, 0.5, 0.75, 1],
+    desc: [
+      'Plant crops here and harvest them for food.',
+      'The plough turns the earth: each harvest is bigger.',
+      'Water runs in a stone channel along the rows.',
+      'Pipes warm the earth, and steam does the hard work.',
+      'Tractors and lamps: work goes on after dark.',
+      'A roof of glass keeps the crops warm.',
+      'A small drone looks after each plant.',
+    ],
   },
   barn: {
-    name: ['Barn', 'Big Barn', 'Loft Barn', 'Granary', 'City Granary'], emoji: '🛖', w: 2, h: 2,
-    model: [null, null, 'barn_2', 'barn_2', 'barn_2'],
-    category: 'storage', level: [3, 5, 6, 8, 10], era: [null, 1, 2, 3, 4], cost: [300, 750, 1700, 3500, 6900],
-    wood: [20, 60, null, null, null], stone: [null, null, 100, 300, 700], xp: [25, 40, 70, 110, 180],
-    jobs: [2, 3, 5, 8, 12], storage: [200, 500, 1000, 1800, 3000],
+    name: ['Barn', 'Big Barn', 'Stone Store', 'Depot', 'Cold Store', 'Green Store', 'Sky Store'], emoji: '🛖', w: 2, h: 2,
+    category: 'storage', level: 3, cost: 300, wood: 20, xp: 25, size: 3, of: 'wood',
+    jobs: [2, 3, 5, 8, 12, 14, 16], storage: [200, 500, 1000, 1800, 3000, 4500, 6500],
     desc: [
-      'Room for 200 more food, 200 more wood and 200 more stone. Work for 2 villagers.',
-      'A raised hay loft: room for 500 more of food, wood and stone. Work for 3 villagers.',
-      'A second loft keeps everything dry: room for 1,000 more of food, wood and stone.',
-      'Stone-lined bins and tall racks: room for 1,800 more of food, wood and stone.',
-      'Hoists bring full carts up to the top floor: room for 3,000 more of food, wood and stone.',
+      'A store on legs, safe from mice: room for more food, wood and stone.',
+      'A broad log barn with a hay loft.',
+      'A long stone hall with a hoist tower.',
+      'A brick warehouse with iron silos. Wagons roll in on rails.',
+      'White silos keep the harvest cold and fresh.',
+      'A glass silo, tall racks and sun panels.',
+      'Bowls of goods float around a stem of light.',
     ],
   },
   windmill: {
-    name: 'Windmill', emoji: '🌬️', w: 2, h: 2, category: 'farm', level: 4, cost: 500, wood: 30, xp: 40, jobs: 3,
-    helps: { what: 'fields', bonus: 0.25 },
-    desc: 'Grinds the grain: every field gives 25% more food. Work for 3 villagers.',
+    from: 3, name: ['Windmill', 'Wind Pump', 'Wind Engine', 'Wind Turbines', 'Ring Turbine'], emoji: '🌬️', w: 2, h: 2,
+    category: 'farm', level: 4, cost: 500, wood: 30, xp: 40, size: 2, of: 'wood', jobs: [3, 4, 5, 6, 7],
+    helps: { what: 'fields', bonus: [0.25, 0.3, 0.35, 0.4, 0.5] },
+    desc: [
+      'Grinds the grain: every field gives more food.',
+      'An iron wheel pumps water to every field.',
+      'Copper blades drive the pumps and make light.',
+      'Two slim turbines over a wheat garden.',
+      'Blades of light turn inside a white shell.',
+    ],
   },
   coop: {
-    name: ['Chicken Coop', 'Hen House'], emoji: '🐔', w: 2, h: 2,
-    category: 'animals', level: [2, 4], cost: [160, 420], wood: [null, 15], xp: [18, 25],
-    jobs: [2, 3],
-    produce: { animal: 'chicken', count: [3, 5], name: 'Eggs', emoji: '🥚', seconds: 90, gives: 'food', amount: [24, 40], xp: [4, 6], boost: 'eggs' },
+    name: ['Chicken Coop', 'Hen House', 'Hen Tower', 'Brick Coop', 'Egg House', 'Garden Coop', 'Egg Nest'], emoji: '🐔', w: 2, h: 2,
+    category: 'animals', level: 2, cost: 160, xp: 18, size: 1, of: 'wood', jobs: [2, 3, 4, 5, 6, 7, 8],
+    produce: {
+      animal: 'chicken', count: [3, 5, 5, 5, 5, 5, 5], name: 'Eggs', emoji: '🥚', seconds: 90, gives: 'food',
+      amount: [24, 40, 56, 75, 98, 125, 160], xp: [4, 6, 7, 8, 9, 10, 12], boost: 'eggs',
+    },
     desc: [
       'A few hens who lay eggs: food. Tap the coop when they are ready.',
-      'A laying wing for more hens. Bigger batches of eggs.',
+      'A log house with room for more hens. Bigger batches of eggs.',
+      'A round stone tower where the hens nest.',
+      'A brick house with warm nests.',
+      'Bright nests, floor over floor.',
+      'Hens under a roof of green.',
+      'Soft nests that glow at night.',
     ],
   },
   sheep_pen: {
-    name: 'Sheep Pen', emoji: '🐑', w: 3, h: 3, category: 'animals', level: 4, cost: 360, wood: 20, xp: 35, jobs: 3,
-    produce: { animal: 'sheep', count: 3, name: 'Wool', emoji: '🧶', seconds: 300, gives: 'coins', amount: 90, xp: 12, boost: 'wool' },
-    desc: 'Sheep whose wool is sold for coins as it is shorn.',
+    name: ['Sheep Pen', 'Log Fold', 'Stone Fold', 'Wool Shed', 'Shearing Hall', 'Green Fold', 'Cloud Fold'], emoji: '🐑', w: 3, h: 3,
+    category: 'animals', level: 4, cost: 360, wood: 20, xp: 35, size: 1.2, of: 'wood', jobs: [3, 4, 5, 6, 7, 8, 9],
+    produce: { animal: 'sheep', count: 3, name: 'Wool', emoji: '🧶', seconds: 300, gives: 'coins', amount: [90, 150, 240, 380, 560, 800, 1150], xp: [12, 14, 16, 18, 20, 23, 26], boost: 'wool' },
+    desc: [
+      'Sheep whose wool is sold for coins as it is shorn.',
+      'Warm log stalls: thicker wool.',
+      'Two stone sheds and a round wool store.',
+      'Steam shears: the wool is off in a moment.',
+      'A bright hall for shearing and packing.',
+      'A meadow grows on the roof.',
+      'The softest wool there is.',
+    ],
   },
   cow_pen: {
-    name: 'Cow Pen', emoji: '🐄', w: 3, h: 3, category: 'animals', level: 6, cost: 550, wood: 30, xp: 55, jobs: 4,
-    produce: { animal: 'cow', count: 2, name: 'Milk', emoji: '🥛', seconds: 240, gives: 'food', amount: 110, xp: 14, boost: 'milk' },
-    desc: 'Cows give milk: plenty of food in one go.',
+    name: ['Cow Pen', 'Log Byre', 'Stone Byre', 'Steam Dairy', 'Electric Dairy', 'Garden Dairy', 'Sky Dairy'], emoji: '🐄', w: 3, h: 3,
+    category: 'animals', level: 6, cost: 550, wood: 30, xp: 55, size: 1.5, of: 'wood', jobs: [4, 5, 6, 7, 8, 9, 10],
+    produce: { animal: 'cow', count: 2, name: 'Milk', emoji: '🥛', seconds: 240, gives: 'food', amount: [110, 150, 200, 260, 330, 420, 530], xp: [14, 16, 18, 21, 24, 27, 30], boost: 'milk' },
+    desc: [
+      'Cows give milk: plenty of food in one go.',
+      'A log byre with a rack full of hay.',
+      'Two stone byres and an airy tower.',
+      'A shining copper vat parts milk from cream.',
+      'Milk runs through glass pipes into bottles.',
+      'Cows graze between trees and clean glass halls.',
+      'Milk fresh from the clouds.',
+    ],
   },
   well: {
-    name: ['Well', 'Well House'], emoji: '💧', w: 1, h: 1,
-    category: 'homes', level: [1, 4], cost: [80, 260], xp: [8, 15],
-    waterRadius: [6, 9],
+    name: ['Well', 'Well House', 'Stone Fountain', 'Iron Pump', 'Water Tower', 'Rain Garden', 'Water Ring'], emoji: '💧', w: 1, h: 1,
+    category: 'homes', level: 1, cost: 80, xp: 8, size: 0.5, of: 'stone',
+    waterRadius: [6, 9, 10, 11, 12, 13, 14],
     desc: [
-      'Fresh water for every home within 6 tiles.',
-      'A stone well-house with a roof. Fresh water for every home within 9 tiles.',
+      'Fresh water for every home nearby.',
+      'A log well under a roof. Its water reaches further.',
+      'Two stone bowls with clear water.',
+      'A tall iron pump over a brick trough.',
+      'A white tower sends water down the street.',
+      'A white flower catches the rain and keeps it.',
+      'Water falls out of a ring that floats.',
     ],
   },
   road: {
@@ -391,22 +467,30 @@ const BUILDING_ROWS: Record<FirstKind, BuildingRow> = {
     desc: 'Villagers walk faster on paths, and a home with a path to its door is a little cosier.',
   },
   market: {
-    name: ['Market', 'Covered Market'], emoji: '🛒', w: 2, h: 2,
-    category: 'services', level: [2, 5], era: [null, 1], cost: [250, 850], wood: [null, 40], xp: [20, 40],
-    jobs: [3, 5], marketRadius: [8, 11],
+    name: ['Market', 'Covered Market', 'Market House', 'Market Hall', 'Department Store', 'Food Hall', 'Sky Bazaar'], emoji: '🛒', w: 2, h: 2,
+    category: 'services', level: 2, cost: 250, xp: 20, size: 1.5, of: 'stone',
+    jobs: [3, 5, 6, 7, 8, 9, 10], marketRadius: [8, 11, 12, 13, 14, 15, 16],
     desc: [
-      'Shopping for homes within 8 tiles. Work for 3 villagers.',
-      'Stalls under one big roof. Shopping for homes within 11 tiles, and work for 5 villagers.',
+      'Shopping for the homes nearby.',
+      'Three stalls under peaked cloths.',
+      'A stone house on open arches.',
+      'Iron and glass over red brick.',
+      'A great round corner with a hundred lamps.',
+      'Fresh food under one long green roof.',
+      'Three shops float over a pool.',
     ],
   },
   tavern: {
-    name: ['Tavern', 'Inn'], emoji: '🍺', w: 2, h: 2,
-    category: 'services', level: [5, 7], era: [null, 2], cost: [600, 1500], wood: [30, null], stone: [null, 60],
-    xp: [45, 60],
-    jobs: [3, 4], beauty: [6, 8], beautyRadius: [8, 10],
+    from: 2, name: ['Tavern', 'Inn', 'Music Hall', 'Garden Cafe', 'Roof Bar', 'Sky Lounge'], emoji: '🍺', w: 2, h: 2,
+    category: 'services', level: 5, cost: 600, wood: 30, xp: 45, size: 1.5, of: 'stone',
+    jobs: [3, 4, 5, 6, 7, 8], beauty: [6, 8, 9, 10, 11, 12], beautyRadius: [8, 10, 11, 12, 13, 14],
     desc: [
-      'A cheerful evening spot. Big comfort boost within 8 tiles.',
-      'Rooms upstairs and tables outside. Comfort for homes within 10 tiles.',
+      'A cheerful evening spot in a giant barrel.',
+      'Rooms upstairs and tables outside.',
+      'Songs every night behind a great round window.',
+      'Tables under parasols and strings of lamps.',
+      'An open deck over the roofs of the city.',
+      'The best view of the stars.',
     ],
   },
   tree_oak: {
@@ -476,39 +560,44 @@ const BUILDING_ROWS: Record<FirstKind, BuildingRow> = {
     desc: 'The pride of the village square.',
   },
   workshop: {
-    name: ['Workshop', 'Joinery', 'Master Joinery'], emoji: '🔨', w: 2, h: 2, model: [null, null, 'workshop_2'],
-    category: 'crafts', level: [3, 6, 8], era: [null, 1, 3], cost: [360, 900, 2200], wood: [10, 40, null],
-    stone: [null, null, 120], buildSeconds: [60, null, null], xp: [45, 60, 100],
-    jobs: [4, 7, 14],
+    from: 2, name: ['Workshop', 'Smithy', 'Steam Hammer', 'Electric Workshop', 'Makers’ Yard', 'Robot Workshop'], emoji: '🔨', w: 2, h: 2,
+    category: 'crafts', level: 3, cost: 360, wood: 10, buildSeconds: 60, xp: 45, size: 1.5, of: 'wood',
+    jobs: [4, 7, 14, 16, 18, 20],
     desc: [
-      'Benches, tools and sawdust. Work for 4 villagers.',
-      'A dormer loft over the benches. Work for 7 villagers.',
-      'Master carpenters and their apprentices share a new floor of workbenches.',
+      'Benches, tools and sawdust: work for villagers.',
+      'A great fire under a stone chimney.',
+      'A steam hammer on iron legs. Many can work here.',
+      'Bright halls under a copper dome.',
+      'A printer builds small houses out of thin air.',
+      'Quiet robot arms do the heavy work.',
     ],
   },
   bakery: {
-    name: ['Bakery', 'Bakehouse'], emoji: '🥖', w: 2, h: 2,
-    category: 'crafts', level: [4, 7], era: [null, 2], cost: [480, 1150], wood: [20, null], stone: [null, 50],
-    buildSeconds: [90, null], xp: [50, 70],
-    jobs: [6, 9], helps: { what: 'taxes', bonus: [0.1, 0.15] },
+    from: 2, name: ['Bakery', 'Bakehouse', 'Steam Bakery', 'Cake House', 'Garden Bakery', 'Golden Loaf'], emoji: '🥖', w: 2, h: 2,
+    category: 'crafts', level: 4, cost: 480, wood: 20, buildSeconds: 90, xp: 50, size: 1.5, of: 'wood',
+    jobs: [6, 9, 10, 11, 12, 13], helps: { what: 'taxes', bonus: [0.1, 0.15, 0.2, 0.25, 0.3, 0.35] },
     desc: [
-      'Warm bread for every home, which pays 10% more taxes. Work for 6 villagers.',
-      'An upper floor and a second oven: homes pay 15% more taxes. Work for 9 villagers.',
+      'Warm bread for every home, which pays more taxes.',
+      'A second oven under one tall roof.',
+      'Steam turns the dough. The oven is never cold.',
+      'Three white floors of cakes and light.',
+      'Wheat grows on the roof, bread bakes below.',
+      'A house like a loaf. Everybody knows its smell.',
     ],
   },
   // The school has a level for each age: each teaches the technologies of its age (see TECHS).
   school: {
-    name: ['School', 'Village School', 'Grammar School', 'Academy', 'Institute'], emoji: '🏫', w: 3, h: 3,
-    model: [null, 'school', 'school', 'school', 'school'],
-    category: 'services', level: [2, 4, 6, 8, 10], era: [null, 1, 2, 3, 4], cost: [150, 500, 1700, 3900, 7900],
-    wood: [null, 20, null, null, null], stone: [null, null, 50, 130, 400], xp: [20, 90, 110, 150, 200],
-    jobs: [2, 6, 9, 12, 15], beauty: [2, 6, 7, 8, 9], beautyRadius: [6, 9, 10, 11, 12],
+    name: ['School', 'Village School', 'Grammar School', 'Academy', 'Institute', 'Laboratory', 'Research Spire'], emoji: '🏫', w: 3, h: 3,
+    category: 'services', level: 2, cost: 150, xp: 20, size: 3, of: 'stone',
+    jobs: [2, 6, 9, 12, 15, 18, 21], beauty: [2, 6, 7, 8, 9, 10, 11], beautyRadius: [6, 9, 10, 11, 12, 13, 14],
     desc: [
-      'A teacher and a fire to sit around. Research new skills here. Work for 2 villagers.',
-      'Lessons and a bell: teaches the skills of a village. Work for 6, and homes within 9 tiles are proud of it.',
-      'Stone walls and a library: teaches the skills of a town. Work for 9.',
-      'Engineers study steam here: teaches the skills of a market town. Work for 12.',
-      'Laboratories and bright halls: teaches the skills of a city. Work for 15.',
+      'A teacher and a fire to sit around. Research new skills here.',
+      'Lessons and a bell: teaches the skills of a village.',
+      'Stone walls and a library: teaches the skills of a town.',
+      'A telescope and a workshop: teaches the skills of a steam town.',
+      'Bright halls and a radio mast: teaches the skills of an electric city.',
+      'Glass halls and a dish that listens: teaches the skills of a green city.',
+      'Two white wings open to the sky: teaches the skills of a sky city.',
     ],
   },
   bandstand: {
@@ -522,9 +611,16 @@ const BUILDING_ROWS: Record<FirstKind, BuildingRow> = {
     desc: 'A quiet place with a bell tower. Comfort for homes within 9 tiles.',
   },
   clock_tower: {
-    name: 'Clock Tower', emoji: '🕰️', w: 2, h: 2, category: 'services', level: 7, era: 2, cost: 1000, stone: 80,
-    buildSeconds: 180, xp: 140, beauty: 10, beautyRadius: 12,
-    desc: 'Seen from every corner of the valley. Comfort for homes within 12 tiles.',
+    from: 3, name: ['Clock Tower', 'Iron Clock Tower', 'Golden Clock', 'Garden Clock', 'Tower of Light'], emoji: '🕰️', w: 2, h: 2,
+    category: 'services', level: 7, era: 2, cost: 2400, stone: 80, buildSeconds: 180, xp: 140, size: 1.5, of: 'stone',
+    beauty: [10, 12, 14, 16, 18], beautyRadius: [12, 13, 14, 15, 16],
+    desc: [
+      'Seen from every corner of the valley. Comfort for homes far around.',
+      'Open iron works: watch the great gears turn.',
+      'A golden clock with a dial to every street.',
+      'Leaves climb up its white frame.',
+      'A ring of hours between two white wings.',
+    ],
   },
   fence: {
     name: 'Fence', emoji: '🪵', w: 1, h: 1, category: 'paths', level: 2, cost: 10, xp: 1, beauty: 1, beautyRadius: 2,
@@ -660,10 +756,17 @@ const BUILDING_ROWS: Record<FirstKind, BuildingRow> = {
     desc: 'Brambles heavy with berries: food for the picking. They grow wild in the forest too: buy the land and pick them.',
   },
   forager_hut: {
-    name: "Forager's Hut", emoji: '🍄', w: 2, h: 2, category: 'wilds', level: 3, cost: 260, wood: 15, xp: 25, jobs: 2,
-    region: 'forest',
-    produce: { count: 0, name: 'Mushrooms', emoji: '🍄', seconds: 180, gives: 'food', amount: 50, xp: 6, boost: 'mushrooms' },
-    desc: 'Foragers bring mushrooms out of the forest: food without a field. Work for 2.',
+    from: 2, name: ["Forager's Hut", 'Mushroom Cottage', 'Mushroom House', 'Mushroom Cellar', 'Mushroom Tower', 'Glowcap House'], emoji: '🍄', w: 2, h: 2,
+    category: 'wilds', level: 3, cost: 260, wood: 15, xp: 25, size: 1, of: 'wood', jobs: [2, 3, 4, 5, 6, 7], region: 'forest',
+    produce: { count: 0, name: 'Mushrooms', emoji: '🍄', seconds: 180, gives: 'food', amount: [50, 80, 115, 160, 215, 290], xp: [6, 8, 10, 12, 14, 16], boost: 'mushrooms' },
+    desc: [
+      'Foragers bring mushrooms out of the forest: food without a field.',
+      'A round stone house with a roof like a mushroom.',
+      'Mushrooms grow in the warm steam of a glass house.',
+      'Three warm cellars, a lamp over each door.',
+      'Shelf over shelf of mushrooms, with a tree on top.',
+      'Three great caps that glow after dark.',
+    ],
   },
   beehive: {
     name: 'Beehive', emoji: '🍯', w: 1, h: 1, category: 'animals', level: 5, era: 1, cost: 150, xp: 10,
@@ -671,94 +774,166 @@ const BUILDING_ROWS: Record<FirstKind, BuildingRow> = {
     desc: 'Bees for the blossom: fields within 4 tiles give 25% more food. One hive is enough for a field.',
   },
   fishing_dock: {
-    name: 'Fishing Dock', emoji: '🐟', w: 2, h: 2, category: 'water', level: 4, cost: 420, wood: 25, xp: 35, jobs: 3,
+    from: 2, name: ['Fishing Dock', 'Stone Quay', 'Steam Dock', 'Electric Dock', 'Green Dock', 'Sky Dock'], emoji: '🐟', w: 2, h: 2,
+    category: 'water', level: 4, cost: 420, wood: 25, xp: 35, size: 1.2, of: 'wood', jobs: [3, 4, 5, 6, 7, 8],
     region: 'river', harbour: true, beside: 'water', fishing: true,
-    produce: { count: 0, name: 'Fish', emoji: '🐟', seconds: 240, gives: 'food', amount: 80, xp: 10, boost: 'fish' },
-    desc: 'Nets and a landing stage on the river bank: plenty of food, and new kinds for the fish book. Work for 3.',
+    produce: { count: 0, name: 'Fish', emoji: '🐟', seconds: 240, gives: 'food', amount: [80, 125, 180, 250, 340, 450], xp: [10, 12, 14, 16, 19, 22], boost: 'fish' },
+    desc: [
+      'Nets and a landing stage on the bank: plenty of food, and new kinds for the fish book.',
+      'A stone quay with room for bigger nets.',
+      'An iron crane lifts the catch. It is smoked next door.',
+      'Lamps, scales and a cold room for the catch.',
+      'Quiet boats that take only what grows back.',
+      'The nets float down and come up full.',
+    ],
   },
   quarry: {
-    name: 'Quarry', emoji: '⛏️', w: 2, h: 2, category: 'wilds', level: 5, cost: 650, xp: 50, jobs: 4, region: 'hills',
-    produce: { count: 0, name: 'Stone', emoji: '🪨', seconds: 120, gives: 'stone', amount: 6, xp: 10 },
-    desc: 'Cut stone from the hills, faster than the yard in the valley can. Work for 4.',
+    from: 3, name: ['Quarry', 'Steam Quarry', 'Bucket Quarry', 'Green Quarry', 'Ray Quarry'], emoji: '⛏️', w: 2, h: 2,
+    category: 'wilds', level: 5, cost: 1600, wood: 60, xp: 50, size: 1.5, of: 'wood', jobs: [4, 6, 8, 10, 12], region: 'hills',
+    produce: { count: 0, name: ['Stone', 'Brick', 'Brick', 'Glass', 'Glass'], emoji: ['🪨', '🧱', '🧱', '🪟', '🪟'], seconds: 120, gives: 'stone', amount: [12, 20, 28, 38, 50], xp: [10, 12, 14, 16, 18] },
+    desc: [
+      'Cut stone from the hills, more at a time than the yard in the valley.',
+      'A steam shovel digs red clay for bricks.',
+      'A wheel of buckets digs day and night.',
+      'White sand for glass, and trees where the digging is done.',
+      'A ray of light cuts blocks from a rock that floats.',
+    ],
   },
   mine: {
-    name: 'Mine', emoji: '💎', w: 2, h: 2, category: 'wilds', level: 8, era: 3, cost: 2200, stone: 80, xp: 120, jobs: 6,
-    region: 'hills',
-    produce: { count: 0, name: 'Gems', emoji: '💎', seconds: 600, gives: 'coins', amount: 150, xp: 30 },
-    desc: 'A shaft deep into the hills. Its gems are sold for coins as they come up. Work for 6.',
+    from: 4, name: ['Mine', 'Electric Mine', 'Clean Mine', 'Light Well'], emoji: '💎', w: 2, h: 2,
+    category: 'wilds', level: 8, era: 3, cost: 6000, stone: 200, xp: 120, size: 2, of: 'wood', jobs: [6, 8, 10, 12], region: 'hills',
+    produce: { count: 0, name: 'Gems', emoji: '💎', seconds: 600, gives: 'coins', amount: [1500, 2200, 3200, 4600], xp: [30, 35, 40, 45] },
+    desc: [
+      'A shaft deep into the hills. Its gems are sold for coins as they come up.',
+      'A small train brings the gems to the lift.',
+      'A lift of glass, and a green hill around it.',
+      'Gems rise out of the deep in a shaft of light.',
+    ],
   },
   caravan_stop: {
-    name: 'Caravan Stop', emoji: '🐫', w: 2, h: 2, category: 'services', level: 6, cost: 900, stone: 60, xp: 80, jobs: 3,
+    from: 4, name: ['Caravan Stop', 'Bus Stop', 'Green Bus Stop', 'Landing Pad'], emoji: '🐫', w: 2, h: 2,
+    category: 'services', level: 6, era: 3, cost: 4000, stone: 150, xp: 80, size: 1.5, of: 'stone', jobs: [3, 5, 7, 9],
     region: 'road', beside: 'road',
-    desc: 'A yard by the western road. Caravans from the next town stop here, each with one big order. Work for 3.',
+    desc: [
+      'A yard by the western road. Caravans from the next town stop here, each with one big order.',
+      'A bus brings traders from far away.',
+      'A quiet bus stops under a roof of sun panels.',
+      'An air tram lands in a ring of light.',
+    ],
   },
   // Life on the water. The ponds' trades open with the village (as the river
   // does); the boathouse and the water mill, bigger works, with the town.
   fish_pond: {
-    name: 'Fish Pond', emoji: '🎏', w: 2, h: 2, category: 'animals', level: 4, era: 1, cost: 280, xp: 25, jobs: 1,
-    produce: { count: 0, name: 'Fish', emoji: '🐟', seconds: 300, gives: 'food', amount: 50, xp: 6, boost: 'fish' },
-    desc: 'A dug pond stocked with carp. Net a few for the table whenever they have grown.',
+    from: 2, name: ['Fish Pond', 'Stone Pond', 'Brick Pond', 'Fountain Pond', 'Reed Pond', 'Glow Pond'], emoji: '🎏', w: 2, h: 2,
+    category: 'animals', level: 4, era: 1, cost: 280, xp: 25, size: 0.8, of: 'wood', jobs: [1, 2, 2, 3, 3, 4],
+    produce: { count: 0, name: 'Fish', emoji: '🐟', seconds: 300, gives: 'food', amount: [50, 85, 125, 175, 235, 320], xp: [6, 8, 10, 12, 14, 16], boost: 'fish' },
+    desc: [
+      'A dug pond stocked with carp. Net a few for the table when they have grown.',
+      'Stone banks and a spring that never dries.',
+      'A pump keeps the water fresh.',
+      'A golden fish leaps over the lamps.',
+      'Reeds clean the water. The fish are big.',
+      'Fish swim in the air above the pond.',
+    ],
   },
   duck_house: {
-    name: 'Duck House', emoji: '🦆', w: 1, h: 1, category: 'animals', level: 3, era: 1, cost: 140, xp: 14, beside: 'water',
-    produce: { count: 0, name: 'Duck eggs', emoji: '🥚', seconds: 150, gives: 'food', amount: 28, xp: 4, boost: 'duck_eggs' },
-    desc: 'A little house on the bank for the ducks. They leave big eggs in the straw: food, and more of it in the rain.',
+    from: 2, name: ['Duck House', 'Stone Duck House', 'Brick Duck House', 'Duck Villa', 'Duck Garden', 'Duck Dome'], emoji: '🦆', w: 1, h: 1,
+    category: 'animals', level: 3, era: 1, cost: 140, xp: 14, size: 0.5, of: 'wood', beside: 'water',
+    produce: { count: 0, name: 'Duck eggs', emoji: '🥚', seconds: 150, gives: 'food', amount: [28, 45, 65, 90, 120, 160], xp: [4, 5, 6, 7, 8, 9], boost: 'duck_eggs' },
+    desc: [
+      'A little house on the bank for the ducks. They leave big eggs: food, and more of it in the rain.',
+      'A small stone tower with dry straw.',
+      'A brick house with a warm floor.',
+      'A white house with a view of the water.',
+      'Ducks sleep under a green roof.',
+      'The ducks like the glow.',
+    ],
   },
   basket_weaver: {
-    name: "Weaver's Hut", emoji: '🧺', w: 2, h: 2, category: 'crafts', level: 4, era: 1, cost: 320, xp: 30, jobs: 2,
-    beside: 'water',
-    produce: { count: 0, name: 'Baskets', emoji: '🧺', seconds: 270, gives: 'coins', amount: 36, xp: 7 },
-    desc: 'Reeds from the shallows, woven into baskets that are sold for coins. Must stand by water. Work for 2.',
+    from: 2, name: ["Weaver's Hut", 'Weaving House', 'Weaving Shed', 'Fashion House', 'Basket Studio', 'Light Loom'], emoji: '🧺', w: 2, h: 2,
+    category: 'crafts', level: 4, era: 1, cost: 320, xp: 30, size: 1.2, of: 'wood', jobs: [2, 3, 4, 5, 6, 7], beside: 'water',
+    produce: { count: 0, name: 'Baskets', emoji: '🧺', seconds: 270, gives: 'coins', amount: [60, 110, 190, 300, 450, 680], xp: [7, 9, 11, 13, 15, 18] },
+    desc: [
+      'Reeds from the shallows become baskets, sold for coins. Must stand by water.',
+      'Bright cloth hangs from its gallery.',
+      'Steam looms weave all day.',
+      'The newest clothes in lit windows.',
+      'A house like a basket, with a garden under its handle.',
+      'Threads of light, woven in the air.',
+    ],
   },
   boathouse: {
-    name: 'Boathouse', emoji: '🚣', w: 2, h: 2, category: 'water', level: 5, era: 2, cost: 450, xp: 40, jobs: 2, beauty: 6,
-    beautyRadius: 7, beside: 'water', fishing: true, leisure: 'boat', leisureRadius: 10,
-    desc: 'Rowing boats for fair days: homes within 10 tiles are happier when the boats are out. Fish from its slip. Must stand by water.',
+    from: 3, name: ['Boathouse', 'Steam Boathouse', 'Boat Club', 'Cedar Boathouse', 'Float House'], emoji: '🚣', w: 2, h: 2,
+    category: 'water', level: 5, era: 2, cost: 1100, xp: 40, size: 1.2, of: 'wood', jobs: [2, 3, 4, 5, 6], beauty: [6, 7, 8, 9, 10],
+    beautyRadius: [7, 8, 9, 10, 11], beside: 'water', fishing: true, leisure: 'boat', leisureRadius: [10, 11, 12, 13, 14],
+    desc: [
+      'Rowing boats for fair days: homes nearby are happier when the boats are out. Fish from its slip.',
+      'A small steam boat waits at the slip.',
+      'White boats with bright lamps.',
+      'Quiet boats under a cedar roof.',
+      'Its boats float above the water.',
+    ],
   },
   water_mill: {
-    name: 'Water Mill', emoji: '🎡', w: 2, h: 2, category: 'crafts', level: 5, era: 2, cost: 700, stone: 50, xp: 60,
-    jobs: 3, region: 'river', beside: 'water', helps: { what: 'stone', bonus: 0.5 },
-    desc: 'The river drives its great saws and hammers: stone yards and quarries give 50% more stone. Work for 3.',
+    from: 3, name: ['Water Mill', 'Iron Mill', 'Power House', 'Garden Mill', 'Glass Mill'], emoji: '🎡', w: 2, h: 2,
+    category: 'crafts', level: 5, era: 2, cost: 1600, stone: 50, xp: 60, size: 1.5, of: 'wood',
+    jobs: [3, 4, 5, 6, 7], region: 'river', beside: 'water', helps: { what: 'stone', bonus: [0.5, 0.6, 0.7, 0.85, 1] },
+    desc: [
+      'The river drives its saws and hammers: stone yards and quarries give more.',
+      'An iron wheel and a tall chimney.',
+      'The river makes light for the whole city.',
+      'A brook falls from step to step.',
+      'A ribbon of water turns a wheel with no axle.',
+    ],
   },
   canal: {
     name: 'Canal', emoji: '⛏️', w: 1, h: 1, category: 'water', level: 3, era: 1, cost: 25, xp: 2, paint: true, flat: true,
     desc: 'Mark a route from water for villagers to dig. Fields within 2 tiles grow 35% faster.',
   },
   woodcutter_lodge: {
-    name: ["Woodcutter's Lodge", 'Timber Lodge', 'Timber Guild'], emoji: '🪓', w: 2, h: 2,
-    model: [null, 'woodcutter_lodge', 'woodcutter_lodge'],
-    category: 'crafts', level: [3, 4, 8], era: [null, 1, 3], cost: [90, 390, 1290], wood: [null, 20, null],
-    stone: [null, null, 100], xp: [8, 25, 65],
-    jobs: [2, 4, 8],
-    produce: { count: 0, name: 'Logs', emoji: '🪵', seconds: 60, gives: 'wood', amount: [4, 8, 16], xp: 2 },
+    name: ["Woodcutter's Lodge", 'Timber Lodge', 'Log Flume', 'Steelworks', 'Rolling Mill', 'Beam Works', 'Beam Assembler'], emoji: '🪓', w: 2, h: 2,
+    category: 'crafts', level: 3, cost: 90, xp: 8, size: 1.2, of: 'wood', jobs: [2, 4, 8, 10, 12, 14, 16],
+    produce: {
+      count: 0, name: ['Logs', 'Logs', 'Logs', 'Steel', 'Steel', 'Beams', 'Beams'], emoji: ['🪵', '🪵', '🪵', '🔩', '🔩', '🧩', '🧩'], seconds: 60, gives: 'wood',
+      amount: [4, 8, 16, 22, 30, 40, 52], xp: [2, 2, 2, 3, 3, 4, 4],
+    },
     desc: [
       'Cuts logs from its own woodlot. You can also clear wild trees for wood. They grow back on open ground.',
       'A second crew brings in twice as many logs.',
-      'Foresters and teamsters bring logs straight to the lodge.',
+      'Water carries the logs down from a stone tower.',
+      'Glowing steel for the frames of a new age.',
+      'Electric rollers and a yellow crane.',
+      'A robot arm makes light, strong beams.',
+      'A drone holds each new beam in rays of light.',
     ],
   },
   stonecutter_yard: {
-    name: ['Stone Yard', 'Masonry Yard', 'Masons’ Guild'], emoji: '⛏️', w: 2, h: 2,
-    model: [null, 'stonecutter_yard', 'stonecutter_yard'],
-    category: 'crafts', level: [3, 4, 8], era: [1, 1, 3], cost: [100, 400, 1300], wood: [null, 30, null],
-    stone: [null, null, 100], xp: [8, 25, 65],
-    jobs: [2, 4, 8],
-    produce: { count: 0, name: 'Stone', emoji: '🪨', seconds: 90, gives: 'stone', amount: [3, 6, 12], xp: 2 },
+    from: 2, name: ['Stone Yard', 'Masonry Yard', 'Brickworks', 'Great Brickworks', 'Glassworks', 'Crystal Works'], emoji: '⛏️', w: 2, h: 2,
+    category: 'crafts', level: 3, era: 1, cost: 100, xp: 8, size: 1.2, of: 'wood', jobs: [2, 4, 8, 10, 12, 14],
+    produce: {
+      count: 0, name: ['Stone', 'Stone', 'Brick', 'Brick', 'Glass', 'Glass'], emoji: ['🪨', '🪨', '🧱', '🧱', '🪟', '🪟'], seconds: 90, gives: 'stone',
+      amount: [3, 6, 12, 18, 25, 33], xp: [2, 2, 3, 3, 4, 4],
+    },
     desc: [
-      'Cuts building stone here in the valley, for the halls and works of a town. Clearing wild rocks gives stone too.',
-      'Another cutting bench doubles the supply of building stone.',
-      'Master masons cut and dress stone for the whole settlement.',
+      'Cuts building stone here in the valley. Clearing wild rocks gives stone too.',
+      'Masons cut and dress twice the stone.',
+      'Two tall kilns burn bricks.',
+      'A long belt feeds the kilns.',
+      'A white oven that glows, and tall new sheets of glass.',
+      'Glass grows in a white bowl.',
     ],
   },
   sawmill: {
-    name: ['Sawmill', 'Twin Sawmill', 'Precision Sawmill'], emoji: '🪚', w: 2, h: 2, model: [null, 'sawmill', 'sawmill'],
-    category: 'crafts', level: [3, 5, 8], era: [null, 1, 3], cost: [250, 750, 1950], wood: [10, 40, null],
-    stone: [null, null, 120], buildSeconds: [45, null, null], xp: [25, 40, 80],
-    jobs: [3, 5, 9], helps: { what: 'wood', bonus: [0.5, 0.75, 1] },
+    from: 2, name: ['Sawmill', 'Water Saw', 'Steam Saw', 'Electric Saw', 'Quiet Saw', 'Light Saw'], emoji: '🪚', w: 2, h: 2,
+    category: 'crafts', level: 3, cost: 250, wood: 10, buildSeconds: 45, xp: 25, size: 1.5, of: 'wood',
+    jobs: [3, 5, 9, 10, 11, 12], helps: { what: 'wood', bonus: [0.5, 0.75, 1, 1.1, 1.2, 1.35] },
     desc: [
-      'Wastes less of every log: woodcutters bring in 50% more wood. Work for 3.',
-      'A finer blade: woodcutters bring in 75% more wood.',
-      'Precision guides waste nothing: woodcutters bring in twice the wood.',
+      'Wastes less of every log: the lodge brings in more wood.',
+      'Logs float in, and the current turns the saw.',
+      'A great flywheel drives the blade.',
+      'The blade shines like a rose window.',
+      'You hardly hear it under its green hill.',
+      'Its teeth are made of light. Nothing is wasted.',
     ],
   },
   construction_site: {
@@ -781,48 +956,63 @@ function atLevel<T extends object>(row: Columns<T>, level: number): T {
   return out as T;
 }
 
+/** The kind each building was first built as (`market_2` → `market`). Whatever looks for a kind by name looks through this, so every level counts. */
+export const BASE_KIND = {} as Record<BuildingKind, BuildingKind>;
+/** The level of each kind: the age it belongs to, from 1. What has no levels is 1. */
+export const LEVEL_OF = {} as Record<BuildingKind, number>;
+
 /** Every kind of building: each level of a row is a kind of its own, and improves into the next. */
 export const BUILDINGS = ((): Record<BuildingKind, BuildingDef> => {
   const out = {} as Record<BuildingKind, BuildingDef>;
   for (const [first, row] of Object.entries(BUILDING_ROWS) as [FirstKind, BuildingRow][]) {
-    const { category, produce, helps, ...rest } = row;
+    const { category, produce, helps, from = 1, size = 0, of = 'wood', ...rest } = row;
     const levels = Array.isArray(row.name) ? row.name.length : 1;
-    const kindAt = (level: number): BuildingKind => (level ? `${first}_${level + 1}` : first) as BuildingKind;
-    for (let level = 0; level < levels; level++) {
-      const def: BuildingDef = { ...atLevel(rest, level), kind: kindAt(level), category: level ? null : category };
-      if (produce) def.produce = atLevel(produce, level);
-      if (helps) def.helps = atLevel(helps, level);
-      if (level + 1 < levels) def.upgradeTo = kindAt(level + 1);
+    const kindAt = (i: number): BuildingKind => (i ? `${first}_${from + i}` : first) as BuildingKind;
+    // The coins and materials all levels so far cost together.
+    const paid = { coins: 0, wood: 0, stone: 0 };
+    for (let i = 0; i < levels; i++) {
+      const age = from + i;
+      const def: BuildingDef = { ...atLevel(rest, i), kind: kindAt(i), category: i ? null : category };
+      if (produce) def.produce = atLevel(produce, i);
+      if (helps) def.helps = atLevel(helps, i);
+      if (i + 1 < levels) def.upgradeTo = kindAt(i + 1);
+      BASE_KIND[def.kind] = first;
+      LEVEL_OF[def.kind] = age;
       out[def.kind] = def;
+      if (i === 0) {
+        paid.coins = def.cost;
+        paid.wood = def.wood ?? 0;
+        paid.stone = def.stone ?? 0;
+        continue;
+      }
+      const material: Material = age === 2 ? 'wood' : of;
+      const own = Array.isArray(row.cost);
+      const step = { coins: own ? def.cost - paid.coins : Math.round(size * IMPROVE_COINS[age - 1]!), wood: 0, stone: 0 };
+      step[material] = own ? def[material] ?? 0 : Math.round(size * IMPROVE_MATERIAL[age - 1]!);
+      for (const what of ['coins', 'wood', 'stone'] as const) paid[what] += step[what];
+      def.improve = step;
+      // The hall itself opens the ages (see ERAS); everything else opens with them, at the level the hall was raised at.
+      if (first !== 'townhall') {
+        def.era = age - 1;
+        def.level = Math.max(out[first].level, out[`townhall_${age}` as BuildingKind].level);
+      }
+      def.cost = paid.coins;
+      // A new one of this level takes all of it in the material of the level.
+      delete def.wood;
+      delete def.stone;
+      if (paid.wood + paid.stone > 0) def[material] = paid.wood + paid.stone;
+      if (!own) def.xp = Math.round(size * IMPROVE_XP[age - 1]!);
     }
   }
   return out;
 })();
 
-/**
- * The kind each building was first built as: an improved building names the
- * kind at the foot of its `upgradeTo` chain (`townhall_3` → `townhall`,
- * `market_2` → `market`). Anything that looks for a kind by name (a goal, the
- * town hall, a villager's errand) looks through this, so every tier counts.
- */
-export const BASE_KIND = ((): Record<BuildingKind, BuildingKind> => {
-  const before = new Map<BuildingKind, BuildingKind>();
-  for (const def of Object.values(BUILDINGS)) if (def.upgradeTo) before.set(def.upgradeTo, def.kind);
-  const base = {} as Record<BuildingKind, BuildingKind>;
-  for (const kind of Object.keys(BUILDINGS) as BuildingKind[]) {
-    let first = kind;
-    while (before.has(first)) first = before.get(first)!;
-    base[kind] = first;
-  }
-  return base;
-})();
-
-/** The level of each kind in its chain: 1 as it is first built, 2 for what that improves into, and so on. */
-export const LEVEL_OF = Object.fromEntries((Object.keys(BUILDINGS) as BuildingKind[]).map((kind) => {
-  let level = 1;
-  for (let k = BASE_KIND[kind]; k !== kind; k = BUILDINGS[k].upgradeTo!) level++;
-  return [kind, level];
-})) as Record<BuildingKind, number>;
+/** The kind a village of `era` builds of a building: the level of its age. What is built late is not built old. */
+export function builtAs(kind: BuildingKind, era: number): BuildingKind {
+  let k = BASE_KIND[kind];
+  for (let next = BUILDINGS[k].upgradeTo; next && (BUILDINGS[next].era ?? 0) <= era; next = BUILDINGS[k].upgradeTo) k = next;
+  return k;
+}
 
 /** True when a building of `kind` is a `base`, as built or improved since. */
 export function isKind(kind: BuildingKind, base: BuildingKind): boolean {
@@ -842,7 +1032,7 @@ export const CATEGORIES: { id: Category; name: string; emoji: string; what: stri
   { id: 'storage', name: 'Storage', emoji: '📦', what: 'barns, barrels and crates' },
   { id: 'crafts', name: 'Crafts', emoji: '🔨', what: 'workshops, bakeries and mills' },
   { id: 'services', name: 'Town', emoji: '🏛️', what: 'markets, taverns, schools and trade' },
-  { id: 'paths', name: 'Paths', emoji: '🧱', what: 'paths, fences, walls and lamps' },
+  { id: 'paths', name: 'Paths', emoji: '🛤️', what: 'paths, fences, walls and lamps' },
   { id: 'decor', name: 'Decor', emoji: '🪑', what: 'trees, flowers, landmarks and ornaments' },
   { id: 'water', name: 'Water', emoji: '🌊', what: 'jetties, bridges, canals and boathouses' },
   { id: 'wilds', name: 'Wilds', emoji: '⛏️', what: 'quarries, mines and foragers in the outer wilds' },
@@ -940,6 +1130,20 @@ export const OLD_CROPS: Readonly<Record<string, { growTime: number; food: number
   cabbage: { growTime: 600, food: 110, coins: 64, now: 'pumpkin' },
   sunflower: { growTime: 1200, food: 70, coins: 105, now: 'pumpkin' },
 };
+/**
+ * The levels there were before there was one for each age, with `era`s they
+ * opened in; what is not named had one. A building is renamed by them (the
+ * second workshop there was is the second level of today, `workshop_3`), and
+ * gets the level of the age it was drawn in, if that is higher.
+ */
+export const OLD_LEVELS: Readonly<Partial<Record<BuildingKind, readonly number[]>>> = {
+  cottage: [0, 0, 1], well: [0, 0], coop: [0, 0], barn: [0, 1, 2, 3, 4], school: [0, 1, 2, 3, 4], market: [0, 1], tavern: [0, 2],
+  workshop: [0, 1, 3], bakery: [0, 2], sawmill: [0, 1, 3], woodcutter_lodge: [0, 1, 3], stonecutter_yard: [1, 1, 3],
+};
+/** The last age there was then. */
+export const OLD_AGES = 5;
+/** Goals that are gone, and the one that comes in their place. */
+export const OLD_GOALS: Readonly<Record<string, string>> = { ready_homes_0: 'village', ready_farm_0: 'village', ready_services_0: 'village' };
 export const OLD_HIVE_COINS = 44;
 export const OLD_CART_COST = 3000;
 
@@ -948,6 +1152,8 @@ export const OLD_CART_COST = 3000;
 /** A merchant's deal is worth about this much (see VALUE), and a caravan's order some times it: `BASE + PER_LEVEL × level`. */
 export const ORDER_VALUE_BASE = 20;
 export const ORDER_VALUE_PER_LEVEL = 24;
+/** The level that counts for pay in the last age; in every other, no more than the level the next hall asks for does (see `payLevel`). */
+export const LAST_PAY_LEVEL = 20;
 /** Experience a caravan's order gives per coin that is worth, before CARAVAN_XP_SCALE. */
 export const ORDER_XP_PER_VALUE = 0.08;
 /** The merchant never takes more than this share of what the store holds. */
@@ -1043,7 +1249,7 @@ export const REQUESTS: Record<RequestKind, RequestDef> = {
   light: { text: 'It is dark near my home. I want a lamp.', emoji: '💡', ask: { do: 'place', kinds: ['lantern_post', 'lamp', 'lantern_string'] }, minutes: 1 },
   flowers: { text: 'I want flowers near my home.', emoji: '🌷', ask: { do: 'place', kinds: ['flowerbed', 'rose_bush', 'garden', 'flower_arch'] }, minutes: 1 },
   tree: { text: 'I want a tree near my home.', emoji: '🌳', ask: { do: 'place', kinds: ['tree_oak', 'tree_birch', 'tree_pine', 'tree_apple'] }, minutes: 1 },
-  path: { text: 'Please make a path to my door.', emoji: '🧱', ask: { do: 'path' }, minutes: 1 },
+  path: { text: 'Please make a path to my door.', emoji: '🛤️', ask: { do: 'path' }, minutes: 1 },
   water: { text: 'My home has no water. Please dig a well.', emoji: '💧', ask: { do: 'need', need: 'water' }, minutes: 2, weight: 3 },
   shops: { text: 'I want a market near my home.', emoji: '🏬', ask: { do: 'need', need: 'market' }, minutes: 3, weight: 3 },
   lesson: { text: 'Show me the {skill}: bring {n} {what}.', emoji: '🏫', ask: { do: 'bring', what: 'lesson' }, minutes: 2, weight: 2 },
@@ -1052,8 +1258,11 @@ export const REQUESTS: Record<RequestKind, RequestDef> = {
 
 /** Villagers with a wish at once. */
 export const REQUEST_SLOTS = 3;
-/** Seconds after a wish is granted, or goes away, before another villager has one. */
-export const REQUEST_GAP = 60;
+/** Seconds after a wish is granted, or goes away, before another villager has one: about an hour's sixty at most, so that wishes stay small surprises. */
+export const REQUEST_GAP = 220;
+/** The first wishes of a village come quicker, while there is little else to do. */
+export const REQUEST_GAP_FIRST = 60;
+export const REQUEST_QUICK = 12;
 /** A wish nobody grants goes away after this long. Nothing else happens. */
 export const REQUEST_STAY = 10 * 60;
 /** Only what the village can reach within this many minutes, at what comes in now, is wished for. */
@@ -1086,9 +1295,13 @@ export const REQUEST_LEAN = 4;
 export const REQUEST_GIFT_EVERY = 8;
 export const REQUEST_GIFTS: readonly BuildingKind[] = ['sunflowers', 'paper_lantern', 'flower_stump', 'harvest_crate'];
 
-/** XP needed to reach each level; index 0 is level 1. */
-export const LEVEL_XP = [0, 40, 150, 450, 1100, 2400, 4500, 7500, 12000, 18000];
-export const MAX_LEVEL = LEVEL_XP.length;
+export const MAX_LEVEL = 50;
+/** XP needed to reach each level; index 0 is level 1. From level 11 on, each level needs a thousand more than the one before. */
+export const LEVEL_XP: readonly number[] = ((): number[] => {
+  const xp = [0, 40, 150, 450, 1100, 2400, 4500, 7500, 12000, 18000];
+  for (let more = 6000; xp.length < MAX_LEVEL; more += 1000) xp.push(xp[xp.length - 1]! + more);
+  return xp;
+})();
 
 /** Share of a home's happiness that each need is worth. Sums to 100. */
 export const NEED_WEIGHTS = { food: 30, water: 20, jobs: 15, market: 15, beauty: 20 } as const;
@@ -1311,58 +1524,84 @@ export interface EraDef {
   desc: string;
 }
 
+/** What wood and stone become in later ages: the stock stays the same number, and so does everything it pays for. */
+const STEEL: ResourceDef = {
+  kind: 'wood', name: 'Steel', emoji: '🔩',
+  from: 'The Steelworks. Wild trees you clear are traded for a little steel.', use: 'Builds farms, workplaces and stores.',
+};
+const BRICK: ResourceDef = {
+  kind: 'stone', name: 'Brick', emoji: '🧱',
+  from: 'The Brickworks and the Quarry. Wild rocks you clear are traded for a few bricks.', use: 'Builds homes, services and the town hall.',
+};
+const COMPOSITE: ResourceDef = {
+  kind: 'wood', name: 'Composite', emoji: '🧩',
+  from: 'The Beam Works. Wild trees you clear are traded for a little composite.', use: 'Builds farms, workplaces and stores.',
+};
+const GLASS: ResourceDef = {
+  kind: 'stone', name: 'Glass', emoji: '🪟',
+  from: 'The Glassworks and the Quarry. Wild rocks you clear are traded for a little glass.', use: 'Builds homes, services and the town hall.',
+};
+
 /**
- * The five settlement eras, in order. A village is in era 0 (a hamlet) until
- * it raises its town hall; each era raises the most villagers it can house,
- * gives more storage (through the hall), opens buildings (`BuildingDef.era`)
- * and outer regions, and changes how the village is built and paved.
+ * The seven ages, in order. A village is in era 0 (a hamlet) until it raises
+ * its town hall; each era raises the most villagers it can house, gives more
+ * storage (through the hall), opens the next level of every building
+ * (`BuildingDef.era`), new buildings and outer regions, and changes how the
+ * village is built and paved.
  */
 export const ERAS: readonly EraDef[] = [
   {
     name: 'Hamlet', emoji: '🛖', hall: 'townhall', population: 32,
     needs: { population: 0, happiness: 0, homes: 0, fields: 0, buildings: [] }, raiseSeconds: 0, path: 'earth', regions: [],
-    desc: 'A few thatched cottages and earth paths around the town hall.',
+    desc: 'A few straw huts and earth paths around the town hall.',
   },
   {
     name: 'Village', emoji: '🏡', hall: 'townhall_2', population: 80,
-    needs: { population: 20, happiness: 65, homes: 5, fields: 5, buildings: ['well', 'market', 'coop', 'woodcutter_lodge', 'barn', 'school'] },
+    needs: { population: 24, happiness: 65, homes: 6, fields: 6, buildings: ['well', 'market', 'coop', 'woodcutter_lodge', 'barn', 'school'] },
     raiseSeconds: 2 * 60, path: 'gravel', regions: ['forest', 'river'],
-    desc: 'The forest and river open. Upgrade your house, barn, market and workshop. Open a stone yard, research at the school, keep ducks or raise fish.',
+    desc: 'Log houses and ploughed fields. The forest and the river open. Every building can be improved. Open a stone yard, keep ducks or raise fish.',
   },
   {
     name: 'Town', emoji: '🏘️', hall: 'townhall_3', population: 150,
     needs: {
-      population: 55, happiness: 70, homes: 9, fields: 8,
+      population: 55, happiness: 70, homes: 10, fields: 8,
       buildings: ['stonecutter_yard', 'windmill', 'sawmill', 'workshop', 'bakery', 'tavern'],
     },
-    raiseSeconds: 10 * 60, path: 'cobbles', regions: ['hills'],
-    desc: 'Stone houses and cobbled streets. Opens the hills, the clock tower, the Inn, the Bakehouse, the boathouse and the water mill.',
+    raiseSeconds: 5 * 60, path: 'cobbles', regions: ['hills'],
+    desc: 'Stone houses and cobbled streets. Opens the hills with their quarry, the clock tower, the boathouse and the water mill.',
   },
   {
-    name: 'Market Town', emoji: '🏬', hall: 'townhall_4', population: 180,
-    needs: { population: 90, happiness: 75, homes: 14, fields: 12, buildings: ['quarry', 'water_mill'] },
-    raiseSeconds: 20 * 60, path: 'setts', regions: ['road'],
-    desc: 'Brick houses and rails in the streets. Opens the western road and its caravans, the mine and the festival tent.',
+    name: 'Steam Town', emoji: '⚙️', hall: 'townhall_4', population: 200,
+    needs: { population: 100, happiness: 75, homes: 14, fields: 12, buildings: ['quarry', 'water_mill'] },
+    raiseSeconds: 10 * 60, path: 'setts', regions: ['road'], materials: { wood: STEEL, stone: BRICK },
+    desc: 'Brick, steam and gas light. You build with steel and brick now. Opens the western road and its caravans, the mine and the festival tent.',
   },
   {
-    name: 'City', emoji: '🏙️', hall: 'townhall_5', population: 200,
-    needs: { population: 150, happiness: 80, homes: 18, fields: 15, buildings: ['clock_tower', 'caravan_stop', 'mine'] },
-    raiseSeconds: 30 * 60, path: 'street', regions: [],
-    desc: 'Smooth streets and room for 200 villagers. Opens the founders\' statue.',
+    name: 'Electric City', emoji: '🏙️', hall: 'townhall_5', population: 240,
+    needs: { population: 150, happiness: 80, homes: 17, fields: 15, buildings: ['clock_tower', 'caravan_stop', 'mine'] },
+    raiseSeconds: 15 * 60, path: 'street', regions: [], materials: { wood: STEEL, stone: BRICK },
+    desc: 'Electric light, trams and smooth streets. Opens the founders\' statue.',
+  },
+  {
+    name: 'Green City', emoji: '🌿', hall: 'townhall_6', population: 280,
+    needs: { population: 195, happiness: 82, homes: 20, fields: 18, buildings: ['fishing_dock', 'boathouse'] },
+    raiseSeconds: 20 * 60, path: 'lane', regions: [], materials: { wood: COMPOSITE, stone: GLASS },
+    desc: 'Sun, wind and gardens on every roof. You build with composite and glass now.',
+  },
+  {
+    name: 'Sky City', emoji: '☁️', hall: 'townhall_7', population: 320,
+    needs: { population: 235, happiness: 85, homes: 22, fields: 20, buildings: [] },
+    raiseSeconds: 30 * 60, path: 'light', regions: [], materials: { wood: COMPOSITE, stone: GLASS },
+    desc: 'White shells, rings of light and trams that float. The city of the future.',
   },
 ];
 
-/**
- * How long improving a building takes, by the level it is raised to: the first
- * is for level 2, and a chain longer than this list keeps to the last. The
- * town hall's times are in ERAS (`raiseSeconds`).
- */
-export const IMPROVE_SECONDS: readonly number[] = [30, 2 * 60, 5 * 60, 10 * 60];
+/** How long improving a building takes, by the level it is raised to: the first is for level 2. The town hall's times are in ERAS (`raiseSeconds`). */
+export const IMPROVE_SECONDS: readonly number[] = [30, 60, 2 * 60, 4 * 60, 6 * 60, 10 * 60];
 
-/** How long it takes to improve a building into `kind`. */
+/** How long it takes to improve a building into `kind`: 0 for a kind as it is first built. */
 export function improveSeconds(kind: BuildingKind): number {
-  return ERAS.find((era) => era.hall === kind)?.raiseSeconds
-    ?? IMPROVE_SECONDS[Math.min(LEVEL_OF[kind] - 2, IMPROVE_SECONDS.length - 1)] ?? 0;
+  return ERAS.find((era) => era.hall === kind)?.raiseSeconds ?? (BUILDINGS[kind].improve ? IMPROVE_SECONDS[LEVEL_OF[kind] - 2]! : 0);
 }
 
 /** What a building is for in the village, for the list of what is left behind (see `upkeepGroup` in eras.ts). */
@@ -1379,31 +1618,34 @@ export const GROUP_INFO: Record<Group, { name: string; emoji: string; goal: stri
 };
 export const GROUPS = Object.keys(GROUP_INFO) as Group[];
 
-/** Old saves used this limit to decide which hall their population needed. */
-export const LEGACY_MARKET_TOWN_CAP = 240;
+/**
+ * A village from before eras is in the first that housed all its villagers then
+ * (see save.ts): the most each of the first four housed; more are a city.
+ */
+export const OLD_ERA_POPULATION: readonly number[] = [32, 80, 150, 240];
 
 /** Residents take turns on outings. Everyone still counts towards food, jobs and happiness. */
 export const OUT_PER_HOME = 2;
 
 // One allowance per family for each era, from Hamlet on (later eras keep to the last). The usual unlock rules still apply.
 type Allowance = readonly number[];
-const single: Allowance = [1, 1, 1, 1, 1];
-const pair: Allowance = [1, 1, 2, 2, 2];
-const pens: Allowance = [1, 2, 2, 3, 3];
+const single: Allowance = [1];
+const pair: Allowance = [1, 1, 2];
+const pens: Allowance = [1, 2, 2, 3];
 export const BUILD_LIMITS: Partial<Record<BuildingKind, Allowance>> = {
-  cottage: [6, 10, 17, 20, 23],
-  field: [6, 9, 13, 16, 20],
+  cottage: [8, 14, 17, 20, 23, 24, 25],
+  field: [6, 9, 13, 16, 20, 22, 24],
   well: [2, 3, 4, 4, 5],
-  windmill: [1, 2, 2, 2, 2],
+  windmill: [1, 2],
   barn: single, barrel_stack: pair, crate_stack: pair,
   coop: pens, sheep_pen: pens, cow_pen: pens, beehive: pens, duck_house: pens, fish_pond: pens,
-  berry_bush: [2, 2, 3, 4, 4],
+  berry_bush: [2, 2, 3, 4],
   bakery: pair, workshop: pair, basket_weaver: single, water_mill: single,
   sawmill: single, woodcutter_lodge: single, stonecutter_yard: single,
   forager_hut: single, quarry: pair, mine: single, fishing_dock: pair,
-  market: [1, 2, 2, 3, 3], tavern: pair, school: single,
+  market: [1, 2, 2, 3], tavern: pair, school: single,
   // A footbridge can span a wide pond between two opposing jetties.
-  clock_tower: single, caravan_stop: single, jetty: [2, 2, 2, 2, 2], boathouse: single,
+  clock_tower: single, caravan_stop: single, jetty: [2], boathouse: single,
 };
 
 /** The era from which each outer region's land can be bought. */

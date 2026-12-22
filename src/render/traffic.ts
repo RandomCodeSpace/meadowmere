@@ -119,7 +119,7 @@ export interface Vehicle extends Place {
 /** A place where someone trades or works: vehicles go from one to another. */
 function isStop(b: Building | undefined): boolean {
   if (!b) return false;
-  return isKind(b.kind, 'market') || isKind(b.kind, 'barn') || (!!BUILDINGS[b.kind].jobs && !isKind(b.kind, 'townhall') && b.kind !== 'field');
+  return isKind(b.kind, 'market') || isKind(b.kind, 'barn') || (!!BUILDINGS[b.kind].jobs && !isKind(b.kind, 'townhall') && !isKind(b.kind, 'field'));
 }
 
 export class Traffic {

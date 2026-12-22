@@ -2,7 +2,7 @@
 // and come back. They make the village feel alive; the economy does not depend
 // on where they are standing.
 
-import { BUILDINGS, CANAL_DIG_SECONDS, CANAL_MAX_WORKERS, MAP_H, MAP_W, NIGHT_OUTING_CHANCE, OUT_PER_HOME, CLOTH_SHADES, type BuildingKind } from './defs';
+import { BASE_KIND, BUILDINGS, CANAL_DIG_SECONDS, CANAL_MAX_WORKERS, MAP_H, MAP_W, NIGHT_OUTING_CHANCE, OUT_PER_HOME, CLOTH_SHADES, type BuildingKind } from './defs';
 import { findPath, isRoad, isWalkable, type Rect } from './path';
 import {
   centreOf, floodCanals, payRaised, hasAdjacentWater, inBounds, random, tileIndex,
@@ -16,14 +16,14 @@ const SPEED_ROAD = 1.6;
 /** Path searches allowed per simulation step, so a crowd never stalls a frame. */
 const PATHS_PER_STEP = 6;
 
-export const VISITABLE: ReadonlySet<BuildingKind> = new Set<BuildingKind>([
+/** What they like to visit, by the kind it was first built as: every level of it counts. */
+const VISITS: ReadonlySet<BuildingKind> = new Set<BuildingKind>([
   'townhall', 'well', 'market', 'barn', 'windmill', 'tavern', 'fountain', 'garden', 'field',
-  'cottage', 'cottage_2', 'cottage_3', 'bench', 'statue',
+  'cottage', 'bench', 'statue',
   'coop', 'sheep_pen', 'cow_pen',
-  'workshop', 'bakery', 'school', 'bandstand', 'chapel', 'clock_tower',
-  'townhall_2', 'townhall_3', 'townhall_4', 'townhall_5', 'market_2', 'tavern_2',
-  'barn_2', 'barn_3', 'barn_4', 'barn_5', 'coop_2', 'well_2', 'bakery_2', 'workshop_2', 'workshop_3', 'jetty', 'school_2', 'school_3', 'school_4', 'school_5',
+  'workshop', 'bakery', 'school', 'bandstand', 'chapel', 'clock_tower', 'jetty',
 ]);
+export const VISITABLE: ReadonlySet<BuildingKind> = new Set((Object.keys(BUILDINGS) as BuildingKind[]).filter((kind) => VISITS.has(BASE_KIND[kind])));
 
 let budget = 0;
 

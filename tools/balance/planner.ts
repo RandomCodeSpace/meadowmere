@@ -1,13 +1,13 @@
 import {
   BASE_KIND, BEAUTY_TARGET, BUILDINGS, MAP_H, MAP_W, PLOT_COUNT,
-  type BuildingDef, type BuildingKind, type Region,
+  isKind, type BuildingDef, type BuildingKind, type Region,
 } from '../../src/sim/defs';
 import {
   atBuildLimit, centreOf, hasAdjacentWater, landError, onWildLand, placeBuilding, placementError, plotRect, plotsOwned, refundOf,
   regionAt, removeBuilding, tileIndex, tileOwned, townHall,
   type Building, type GameState,
 } from '../../src/sim/state';
-import { hasMaterials } from './catalog';
+import { defNow, hasMaterials } from './catalog';
 
 interface BuildingIndex {
   rev: number;
@@ -51,7 +51,7 @@ function getBuildingIndex(state: GameState): BuildingIndex {
       playerBaseCounts.set(base, (playerBaseCounts.get(base) ?? 0) + 1);
     }
     if ((def.housing ?? 0) > 0) homes.push(b);
-    if (b.kind === 'field') fields.push(b);
+    if (isKind(b.kind, 'field')) fields.push(b);
     if (def.produce !== undefined) pens.push(b);
     if (def.upgradeTo !== undefined) upgradables.push(b);
     if ((def.waterRadius ?? 0) > 0) wells.push(b);
@@ -562,12 +562,12 @@ export function tryBuild(
   radius = 0,
 ): Building | null {
   if (kind === 'canal') return null;
-  const def = BUILDINGS[kind];
+  const def = defNow(state, kind);
   if (state.level < def.level || state.era < (def.era ?? 0) || state.coins < def.cost) return null;
   if (atBuildLimit(state, kind)) return null;
   if (!hasMaterials(state, def)) return null;
   // Wait for the current project before deciding to order another of its kind.
-  if (def.buildSeconds && state.sites.some(b => b.construction?.kind === kind)) return null;
+  if (def.buildSeconds && state.sites.some((b) => b.construction && isKind(b.construction.kind, BASE_KIND[kind]))) return null;
   const cache = getCache(state);
   if (cache.noSpace.has(kind)) return null;
   const center = anchor ?? centroid(state, getHomes(state));
@@ -582,7 +582,8 @@ export function tryBuild(
 }
 
 /** Tries to place a home where existing water/market/beauty already cover it when possible. */
-export function tryBuildHome(state: GameState, def: BuildingDef, preferServices: boolean): Building | null {
+export function tryBuildHome(state: GameState, home: BuildingDef, preferServices: boolean): Building | null {
+  const def = defNow(state, home.kind);
   if (state.level < def.level || state.era < (def.era ?? 0) || state.coins < def.cost) return null;
   if (atBuildLimit(state, def.kind)) return null;
   const hall = townHall(state);

@@ -2,7 +2,7 @@ import {
   BASE_KIND, BASE_STORAGE, BEAUTY_TARGET, BUILDINGS, CROPS, CROP_ORDER, EAT_SECONDS,
   LEAVE_HAPPINESS, LEVEL_XP, MAP_H, MAP_W, MATERIALS, MAX_HELP, MAX_LEVEL,
   MOVE_IN_HAPPINESS, NEED_WEIGHTS, PLOT_COUNT, PLOT_SIZE, REFUND, START_COINS, START_FOOD, TAX_RATE, VALUE,
-  IN_SEASON_GROWTH, OFF_SEASON_GROWTH,
+  IN_SEASON_GROWTH, OFF_SEASON_GROWTH, builtAs, isKind,
   type BuildingDef, type BuildingKind, type CropDef, type CropKind, type Material, type ProduceDef, type Season,
 } from '../../src/sim/defs';
 import { isDecoration } from '../../src/sim/categories';
@@ -24,6 +24,16 @@ export interface UpgradeTargetInfo {
 /** The wood and stone a building or an improvement costs. */
 export function materialCostsOf(def: BuildingDef): Array<{ material: Material; count: number }> {
   return MATERIALS.filter((m) => (def[m] ?? 0) > 0).map((m) => ({ material: m, count: def[m]! }));
+}
+
+/** The wood and stone of the step into `to`. */
+export function stepMaterialsOf(to: BuildingDef): Array<{ material: Material; count: number }> {
+  return MATERIALS.filter((m) => (to.improve?.[m] ?? 0) > 0).map((m) => ({ material: m, count: to.improve![m] }));
+}
+
+/** What the village builds when it builds a `kind`: the level of its age, at the price of that. */
+export function defNow(state: GameState, kind: BuildingKind): BuildingDef {
+  return BUILDINGS[builtAs(kind, state.era)];
 }
 
 /** True when the store holds the wood and stone `def` costs. */
@@ -101,7 +111,7 @@ export function batchWorth(p: ProduceDef): number {
 
 /** True when a building def is a plantable field (discovered by kind or farm capability). */
 export function isFieldDef(d: BuildingDef): boolean {
-  return d.kind === 'field';
+  return isKind(d.kind, 'field');
 }
 
 /** Derives all building, upgrade, good and crop roles directly from `src/sim/defs.ts`. */
@@ -120,7 +130,7 @@ export function buildCatalog(): Catalog {
         base: BASE_KIND[to],
         tier: tierOf[to],
         def: next,
-        price: next.cost - d.cost,
+        price: next.improve!.coins,
       };
     })
     .sort((a, b) => a.def.level - b.def.level || a.tier - b.tier || a.price - b.price);
@@ -215,12 +225,13 @@ export function buildCatalog(): Catalog {
 /** The first building that would make `material`, or null when the village already makes it or none is open yet. */
 export function neededProducer(state: GameState, catalog: Catalog, material: Material): BuildingDef | null {
   if (state.buildings.some((b) => BUILDINGS[b.kind].produce?.gives === material && !onWildLand(state, b))) return null;
-  return catalog.makersOf[material].find((def) => def.level <= state.level && (def.era ?? 0) <= state.era && !atBuildLimit(state, def.kind)) ?? null;
+  const first = catalog.makersOf[material].find((def) => def.level <= state.level && (def.era ?? 0) <= state.era && !atBuildLimit(state, def.kind));
+  return first ? defNow(state, first.kind) : null;
 }
 
-/** What a player at `level`, in settlement era `era` (see ERAS), can build from `list`. */
+/** What a player at `level`, in settlement era `era` (see ERAS), can build from `list`: each at the level of that era. */
 export function unlockedBuildings(list: BuildingDef[], level: number, era = Infinity): BuildingDef[] {
-  return list.filter((d) => d.level <= level && (d.era ?? 0) <= era);
+  return list.filter((d) => d.level <= level && (d.era ?? 0) <= era).map((d) => BUILDINGS[builtAs(d.kind, era)]);
 }
 
 export function unlockedCrops(catalog: Catalog, level: number): CropDef[] {

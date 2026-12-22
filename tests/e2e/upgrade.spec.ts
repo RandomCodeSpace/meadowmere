@@ -41,7 +41,7 @@ test('select a cottage, upgrade it from its panel, and keep the bigger home afte
   await expect(locked.locator('.price')).toHaveText(String(BUILDINGS[to].level));
 
   // ---- Reach the level, and have the price plus a little ----
-  await setState(page, { level: BUILDINGS[to].level, xp: xpForLevel(BUILDINGS[to].level), coins: price + 107, wood: BUILDINGS[to].wood ?? 0 });
+  await setState(page, { level: BUILDINGS[to].level, xp: xpForLevel(BUILDINGS[to].level), coins: price + 107, wood: BUILDINGS[to].improve!.wood });
   const button = panel.locator('[data-act="upgrade"]');
   await expect(button).toBeEnabled();
   await expect(button).toContainText(BUILDINGS[to].name);
@@ -97,7 +97,7 @@ test('stop the work on an improvement and get everything paid for it back', asyn
   const spot = await findSpot(page, BUILDINGS.cottage.w, BUILDINGS.cottage.h);
   await tapMap(page, spot.centres[0]!);
   await putToolAway(page);
-  await setState(page, { level: BUILDINGS[to].level, xp: xpForLevel(BUILDINGS[to].level), coins: upgradePrice(emptyState(1), 'cottage')!, wood: BUILDINGS[to].wood ?? 0 });
+  await setState(page, { level: BUILDINGS[to].level, xp: xpForLevel(BUILDINGS[to].level), coins: upgradePrice(emptyState(1), 'cottage')!, wood: BUILDINGS[to].improve!.wood });
   await tapMap(page, spot.centres[0]!);
   const panel = page.locator('#panel');
   const before = await snapshot(page);
@@ -195,7 +195,7 @@ test('improve a chicken coop from its panel, which says what the hen house adds'
   // Long enough at the slowest the hens ever lay (rain, winter: see src/sim/seasons.ts).
   const batch = BUILDINGS[from].produce!.seconds / slowestProduceRate(BUILDINGS[from].produce!.boost) + 1;
   await page.evaluate((s) => (window as GameWindow).meadowmere!.advance(s), batch);
-  await setState(page, { level: BUILDINGS[to].level, xp: xpForLevel(BUILDINGS[to].level), coins: price + 107, wood: BUILDINGS[to].wood ?? 0 });
+  await setState(page, { level: BUILDINGS[to].level, xp: xpForLevel(BUILDINGS[to].level), coins: price + 107, wood: BUILDINGS[to].improve!.wood });
   const acts = panel.locator('.acts button');
   await expect(acts.nth(0)).toHaveAttribute('data-act', 'collect');
   await expect(acts.nth(1)).toHaveAttribute('data-act', 'upgrade');

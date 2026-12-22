@@ -6,7 +6,7 @@ import { icon, iconName, type IconName } from '../icons';
 import { thumbnailOf } from '../render/pack';
 import { BUILD_GROUPS, groupOf, kindOpen, prettyPart, tabLock, type BuildGroup, type GroupId, type TabLock } from '../sim/categories';
 import {
-  BUILDINGS, BUILD_LIMITS, CROPS, CROP_ORDER, ERAS, PLOT_COUNT, REGION_INFO, isKind, type BuildingKind, type CropKind,
+  BUILDINGS, BUILD_LIMITS, CROPS, CROP_ORDER, ERAS, PLOT_COUNT, REGION_INFO, builtAs, isKind, type BuildingDef, type BuildingKind, type CropKind,
 } from '../sim/defs';
 import { regionEra } from '../sim/eras';
 import { cropTag } from '../sim/seasons';
@@ -26,6 +26,9 @@ export interface BuildHandlers {
   upgrades(): void;
   click(): void;
 }
+
+/** What a building of the menu is when this village builds it: the level of its age, with that level's name and price. */
+export const defNow = (state: GameState, kind: BuildingKind): BuildingDef => BUILDINGS[builtAs(kind, state.era)];
 
 /** A building's picture for a card or a panel, as a village of this era builds it. */
 export function pictureOf(kind: BuildingKind, era: number, baseUrl: string): string {
@@ -209,9 +212,10 @@ export class BuildStrip {
       return;
     }
     // Still picked, so the player can see it, but say plainly why it will not build yet.
-    const short = priceOf(state, def).filter((p) => p.have < p.need).pop();
-    if (short?.id === 'coins') this.handlers.toast(`${def.name}: ${short.need - short.have} 🪙 more to go`, 'bad');
-    else if (short) this.handlers.toast(`${def.name}: ${materialSource(state, short.good!)}`, 'bad');
+    const now = defNow(state, kind);
+    const short = priceOf(state, now).filter((p) => p.have < p.need).pop();
+    if (short?.id === 'coins') this.handlers.toast(`${now.name}: ${short.need - short.have} 🪙 more to go`, 'bad');
+    else if (short) this.handlers.toast(`${now.name}: ${materialSource(state, short.good!)}`, 'bad');
     this.handlers.setTool({ type: 'build', kind });
   }
 
@@ -236,7 +240,7 @@ export class BuildStrip {
       this.cards.innerHTML = build ? this.kindCards(state) : CROP_ORDER.map((c) => cropCard(state, c, false)).join('');
       this.prices = [...this.cards.querySelectorAll<HTMLElement>('.card:not(.locked)')].map((el) => {
         const kind = (el.dataset.kind as BuildingKind | undefined) ?? null;
-        return { el, kind, coins: kind ? BUILDINGS[kind].cost : CROPS[el.dataset.crop as CropKind].cost };
+        return { el, kind, coins: kind ? defNow(state, kind).cost : CROPS[el.dataset.crop as CropKind].cost };
       });
       this.strip.measure();
     }
@@ -275,7 +279,8 @@ export class BuildStrip {
   }
 
   private kindCard(state: GameState, kind: BuildingKind, locked: boolean): string {
-    const def = BUILDINGS[kind];
+    // Still closed: what opens it, and what it is called then.
+    const def = locked ? BUILDINGS[kind] : defNow(state, kind);
     const price = priceOf(state, def);
     const byLevel = state.level < def.level;
     const label = locked ? `${def.name}, opens ${byLevel ? `at level ${def.level}` : `when you become a ${ERAS[def.era ?? 0]!.name}`}` : `${def.name}, ${priceWords(price)}`;
@@ -314,7 +319,7 @@ export class BuildStrip {
         toggle(el, 'poor', state.coins < coins);
         continue;
       }
-      toggle(el, 'poor', markShort(el, priceOf(state, BUILDINGS[kind])));
+      toggle(el, 'poor', markShort(el, priceOf(state, defNow(state, kind))));
       const most = buildLimit(kind, state.era);
       if (most === undefined) continue;
       const count = buildingCount(state, kind);
@@ -326,7 +331,7 @@ export class BuildStrip {
   }
 
   private noteKind(state: GameState, kind: BuildingKind): void {
-    const def = BUILDINGS[kind];
+    const def = defNow(state, kind);
     const most = buildLimit(kind, state.era);
     // Where it goes comes first: with that wrong, nothing else matters.
     const place = placeOf(def);

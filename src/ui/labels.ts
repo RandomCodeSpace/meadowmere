@@ -5,7 +5,7 @@
 import { icon, iconName, type IconName } from '../icons';
 import {
   BUILDINGS, CANAL_DIG_SECONDS, IRRIGATION_GROWTH, IRRIGATION_RADIUS, NEED_INFO, REFUND, ROCK_STONE, TREE_REGROW_SECONDS, TREE_WOOD,
-  type Trade,
+  isKind, type Trade,
 } from '../sim/defs';
 import { animalInfo, cropInfo, decorInfo, isClearableNature, isDecorOrPath, natureInfo, petInfo, villagerInfo } from '../sim/inspect';
 import { requestOf } from '../sim/requests';
@@ -127,7 +127,7 @@ function water(state: GameState, gx: number, gy: number, wx: number, wy: number)
 /** A crop, something that grows wild, a path or a decoration. */
 function standing(state: GameState, b: Building): Label | null {
   const clear = (gains: Fact[]): Label['action'] => ({ act: 'clear', text: 'Clear', icon: 'sweep', label: `Clear the ${BUILDINGS[b.kind].name.toLowerCase()}`, gains });
-  if (b.kind === 'field' && b.crop) {
+  if (isKind(b.kind, 'field') && b.crop) {
     const c = cropInfo(state, b);
     if (!c) return null;
     const gives = [fact('food', `+${c.food}`, `${c.food} food`)];

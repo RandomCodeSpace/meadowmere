@@ -1,6 +1,7 @@
 import type { BuildingKind, CropKind } from '../../src/sim/defs';
 import type { ResearchLog } from './research';
 import type { ThingsLog } from './things';
+import type { AgesLog } from './ages';
 
 export interface SessionConfig {
   /** Length of each active play window in seconds. */
@@ -158,6 +159,8 @@ export interface RunSummary {
   research: ResearchLog;
   /** How much there was to do. */
   things: ThingsLog;
+  /** What each age was like. */
+  ages: AgesLog;
   /** Harvests and batches the hands brought in. */
   totalAutomated: number;
   goalStalls: GoalStall[];
