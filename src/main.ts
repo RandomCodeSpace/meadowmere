@@ -1976,18 +1976,18 @@ class Game {
         }
         case 'merchant':
           if (event.arrived) {
-            this.hud.toast('🧳 A travelling merchant has parked by the town hall. Tap his wagon!', 'good');
+            this.hud.toast('🧳 The merchant is here', 'good');
             this.audio.play('movein');
           } else {
-            this.hud.toast('🧳 The travelling merchant has moved on', 'info');
+            this.hud.toast('🧳 The merchant has left', 'info');
           }
           break;
         case 'caravan':
           if (event.arrived) {
-            this.hud.toast('🐫 A caravan has stopped on the western road with a big order. Tap the stop!', 'good');
+            this.hud.toast('🐫 A caravan is here with a big order', 'good');
             this.audio.play('movein');
           } else {
-            this.hud.toast('🐫 The caravan has moved on', 'info');
+            this.hud.toast('🐫 The caravan has left', 'info');
           }
           break;
         case 'lanterns':
