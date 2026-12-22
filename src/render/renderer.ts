@@ -4,14 +4,14 @@
 // something on the map changes.
 
 import * as THREE from 'three';
-import { iconIndex } from '../icons';
+import { ICONS_FILE, iconIndex } from '../icons';
 import {
   BUILDINGS, CANAL_DIG_SECONDS, CITIZEN_BODIES, CITIZEN_CHILD_BODY, CITIZEN_CHILD_HEAD, CITIZEN_HEADS, CITIZEN_JOB_HEADS, MAP_H, MAP_W,
-  TREE_REGROW_SECONDS, NEED_ORDER, NEED_INFO, NEED_WEIGHTS, TUNIC_COLORS, CROPS, ERAS, ERA_LOOKS, PATH_COLORS,
-  isKind, type BuildingKind, type CropKind, type GoodKind, type NeedKind, type Trade, PLOT_COUNT,
+  TREE_REGROW_SECONDS, NEED_ORDER, NEED_INFO, TUNIC_COLORS, CROPS, ERAS, ERA_LOOKS, PATH_COLORS,
+  isKind, type BuildingKind, type CropKind, type GoodKind, type Trade, PLOT_COUNT,
 } from '../sim/defs';
 import {
-  cropStage, hash2, inBounds, landError, landLevel, landPrice, onWildLand, plotRect, plotsBought, produceReady,
+  buildingAt, cropStage, hash2, inBounds, landError, landLevel, landPrice, onWildLand, plotRect, plotsBought, produceReady,
   regionAt, ringPlotsBought, ringPriceFor, riverPhase, riverTile, tileIndex,
   type Building, type CanalPhase, type Citizen, type GameState,
 } from '../sim/state';
@@ -23,12 +23,14 @@ import { Hearts, MAX_PARTICLES, Particles, Ripples, Water } from './effects';
 import { Boaters, FishShadows, WaterLights, waterPatches, windowsByWater } from './waterlife';
 import { boatingWeather, lanternNight, swimmingWeather } from '../sim/water';
 import { Critters, POND_Y, petYards, pondDecor, type Spot } from './life';
-import { GroundCover, cornerIndex, grassColors } from './ground';
+import { GROUND_COLOR, GroundCover, cornerIndex, grassColors } from './ground';
 import { Detail, ModelPool, SHADOW_LAYER } from './instances';
 import { Birds, Fireflies, LampGlows, MAX_FIREFLIES, Rain } from './outdoors';
 import { Atmosphere, type SwayShape } from './sky';
 import { emptySky, skyAt, type Sky } from '../sim/weather';
 import { automated } from '../sim/perks';
+import { missingNeed } from '../sim/places';
+import { sightHeight, tilesInSight } from './pick';
 import { uploadFirst } from './upload';
 import { LIGHTENED, LIGHTENED_STAND_INS, NATURE, quarterTurnViews } from './visible';
 
@@ -37,7 +39,7 @@ const lightened = (key: string): boolean => LIGHTENED.has(key) || LIGHTENED_STAN
 import { WildLand } from './wild';
 import { fitView } from './view';
 import { Border } from './border';
-import type { ModelLibrary } from './models';
+import { UNMARK_VERTEX, type ModelLibrary } from './models';
 
 // The camera never rotates, so its axes are constants.
 const ISO = new THREE.Vector3(1, 1, 1).normalize();
@@ -160,7 +162,7 @@ const CHIMNEYS: Partial<Record<BuildingKind, [number, number, number]>> = {
   bakery_2: [0.609, 2.778, -0.52],
 };
 /** Seconds between smoke rounds; each chimney puffs every third round. */
-const SMOKE_STEP = 0.35;
+const SMOKE_STEP = 0.24;
 
 /**
  * Where lamps and lanterns glow after dark, relative to the middle of their
@@ -190,10 +192,10 @@ const RAIN_SPLASH_COLOR = 0xdfeaf4;
  * model, the further it leans (see sky.ts). Only the picture moves; shadows on
  * the ground stay put, which at this size reads as stillness under a swaying crown.
  */
-function swayMaterial(wild: WildLand, atmosphere: Atmosphere, shape: SwayShape): THREE.MeshLambertMaterial {
+function swayMaterial(wild: WildLand, atmosphere: Atmosphere, shape: SwayShape, snowHold = 1): THREE.MeshLambertMaterial {
   const material = new THREE.MeshLambertMaterial({ vertexColors: true });
   material.onBeforeCompile = (shader) => {
-    wild.patch(shader);
+    wild.patch(shader, snowHold);
     atmosphere.patchSway(shader, shape);
   };
   material.customProgramCacheKey = () => 'sway-wild';
@@ -374,6 +376,22 @@ const PICK_CITIZEN_PX = 18;
 const PICK_ANIMAL_PX = 11;
 const PICK_PET_PX = 13;
 const PICK_DUCK_PX = 18;
+/** How far from the middle of a floating marker (about 10 px in radius) a finger on open ground still means it. */
+const PICK_MARKER_PX = 16;
+/** How far off a small thing a finger may land and still mean it. */
+const PICK_SLACK_PX = 6;
+/** Markers float over everything: higher than any model. */
+const PICK_MARKER_HEIGHT = 99;
+/** How much nearer the viewer (tiles along x + y + height) a model must be to hide a creature, whose own body is not flat. */
+const PICK_HIDDEN = 1.5;
+
+/** What a finger on the map touched. `height` is how far above the ground, 0 for the ground itself and what lies flat on it. */
+export interface Touched {
+  building: Building | null;
+  height: number;
+  /** The merchant's wagon. */
+  cart: boolean;
+}
 
 const tmpMatrix = new THREE.Matrix4();
 const tmpTiltMatrix = new THREE.Matrix4();
@@ -411,7 +429,7 @@ function iconTexture(emoji: string, background: string): THREE.CanvasTexture {
   const texture = new THREE.CanvasTexture(canvas);
   if (!atlas) {
     atlas = new Image();
-    atlas.src = import.meta.env.BASE_URL + 'icons/village.svg';
+    atlas.src = import.meta.env.BASE_URL + ICONS_FILE;
   }
   const image = atlas;
   const tile = iconIndex(emoji);
@@ -807,9 +825,11 @@ export class GameRenderer {
   /** Darkens land the village does not own yet, in every material that draws the valley. */
   private wild = new WildLand();
   private material = this.wild.apply(new THREE.MeshLambertMaterial({ vertexColors: true }));
+  /** The same, for people and animals: no snow lies on them. */
+  private moving = this.wild.apply(new THREE.MeshLambertMaterial({ vertexColors: true }), 0);
   private swaying = swayMaterial(this.wild, this.atmosphere, TREE_SWAY);
-  private cropSway = swayMaterial(this.wild, this.atmosphere, CROP_SWAY);
-  private grassSway = swayMaterial(this.wild, this.atmosphere, GRASS_SWAY);
+  private cropSway = swayMaterial(this.wild, this.atmosphere, CROP_SWAY, 0.6);
+  private grassSway = swayMaterial(this.wild, this.atmosphere, GRASS_SWAY, 0);
   /** Rain, birds and fireflies, leaves and dust; off for low-power play. */
   private effects = true;
   private rain: Rain;
@@ -929,7 +949,7 @@ export class GameRenderer {
   private ordersIcon: IconLayer;
   private merchantIcon: IconLayer;
   private caravanIcon: IconLayer;
-  /** A small gear over what the perks look after, and a crate over what waits for room in the storehouse. */
+  /** A small gear over a selected building the perks look after, and a crate over what waits for room in the storehouse. */
   private autoIcon: IconLayer;
   private fullIcon: IconLayer;
   private hall: Building | null = null;
@@ -1008,7 +1028,7 @@ export class GameRenderer {
     this.scene.background = srgb(0x86b85a);
 
     // Every valley material gets the weather and the time of day along with the wild-land look.
-    this.wild.also = (shader) => this.atmosphere.patch(shader);
+    this.wild.also = (shader, snowHold) => this.atmosphere.patch(shader, snowHold);
     this.scene.add(this.hemi);
     const centre = new THREE.Vector3(MAP_W / 2, 0, MAP_H / 2);
     // The sun moves through the day (see sky.ts); its first place is set on the first frame.
@@ -1051,9 +1071,9 @@ export class GameRenderer {
     this.grid.visible = false;
     this.scene.add(this.grid);
 
-    this.crowd = new Crowd(this.scene, models, this.material);
-    this.herd = new Herd(this.scene, models, this.material);
-    this.critters = new Critters(this.scene, models, this.material);
+    this.crowd = new Crowd(this.scene, models, this.moving);
+    this.herd = new Herd(this.scene, models, this.moving);
+    this.critters = new Critters(this.scene, models, this.moving);
     this.water = new Water(this.scene, this.wild, this.atmosphere.unlit);
     const makeOverlay = (geo: THREE.BufferGeometry, cap: number): THREE.InstancedMesh => {
       const m = new THREE.InstancedMesh(geo, this.material, cap);
@@ -1115,6 +1135,9 @@ export class GameRenderer {
     });
     this.signs.setDetail(this.detail);
 
+    this.ghostMaterial.onBeforeCompile = (shader) => {
+      shader.vertexShader = shader.vertexShader.replace('#include <color_vertex>', `#include <color_vertex>\n${UNMARK_VERTEX}`);
+    };
     this.ghostMesh = new THREE.Mesh(models.get('cottage'), this.ghostMaterial);
     this.ghostMesh.visible = false;
     this.ghostMesh.renderOrder = 10;
@@ -1133,7 +1156,7 @@ export class GameRenderer {
     this.quality = quality;
     this.renderer.shadowMap.enabled = quality.shadows;
     this.sun.castShadow = quality.shadows;
-    for (const material of [this.material, this.swaying, this.cropSway, this.grassSway, this.border.groundMaterial]) material.needsUpdate = true;
+    for (const material of [this.material, this.moving, this.swaying, this.cropSway, this.grassSway, this.border.groundMaterial]) material.needsUpdate = true;
     this.shadowsDirty = true;
     this.resize(this.width, this.height);
   }
@@ -1253,7 +1276,8 @@ export class GameRenderer {
             diffuseColor.rgb = mix(diffuseColor.rgb, oldRoad, wt);
             float rim = exp(-pow((wd - uEraWave.z) / max(0.35, uEraWave.w), 2.0));
             diffuseColor.rgb += vec3(0.26, 0.21, 0.1) * rim;
-          }`,
+          }
+          ${GROUND_COLOR}`,
         );
     };
     material.customProgramCacheKey = () => 'wild-terrain';
@@ -1340,15 +1364,14 @@ export class GameRenderer {
   // ---- Buildings and crops -------------------------------------------------
 
   /**
-   * The model a building of `kind` is drawn with: a tree or rock's look-alike
-   * for its tile, or a building's look for the era, the best the art has made
-   * (see ERA_LOOKS and `modelsFor`).
+   * Pick the tile's model first, then its best available era style.
    */
   private modelOf(kind: BuildingKind, x: number, y: number, seed: number, era: number): string {
     kind = BUILDINGS[kind].model ?? kind;
-    if (!ERA_LOOKS[kind]) return modelFor(kind, x, y, seed);
-    for (const name of modelsFor(kind, era)) if (this.models.has(name)) return name;
-    return kind;
+    const model = modelFor(kind, x, y, seed);
+    if (!ERA_LOOKS[kind]) return model;
+    for (const name of modelsFor(model, era)) if (this.models.has(name)) return name;
+    return model;
   }
 
   private pool(key: string): ModelPool {
@@ -1634,7 +1657,7 @@ export class GameRenderer {
       if (isKind(b.kind, 'market')) this.markets.push(b);
       if (def.flat) continue;
       // Fences and walls follow their row: straight, turned or a corner, from
-      // their neighbours. Trees and rocks are drawn with one of a few
+      // their neighbours. Homes, trees and rocks are drawn with one of a few
       // look-alikes, chosen by their tile.
       const look = boundaryLook(state, b.kind, b.x, b.y);
       const frame = b.construction && state.time - b.construction.startedAt >= BUILDINGS[b.construction.kind].buildSeconds! / 2;
@@ -1704,6 +1727,7 @@ export class GameRenderer {
     if (loading) {
       this.shownEra = displayEra;
       this.ground.rebuild(state);
+      this.wild.wear(state);
       this.groundKey = occupied;
       this.groundDue = false;
       this.syncLife(state);
@@ -1899,6 +1923,7 @@ export class GameRenderer {
     this.groundDue = false;
     this.groundAt = this.clock;
     this.ground.rebuild(state);
+    this.wild.wear(state);
   }
 
   private syncCrops(state: GameState): void {
@@ -1968,7 +1993,7 @@ export class GameRenderer {
       this.particles.spawn(
         x + at[0] + (Math.random() - 0.5) * 0.06, at[1], z + at[2] + (Math.random() - 0.5) * 0.06,
         0.1 + Math.random() * 0.06, 0.3 + Math.random() * 0.15, -0.05 - Math.random() * 0.06,
-        2.1 + Math.random() * 0.7, 0.27 + Math.random() * 0.13, -0.06, 0.7, this.smokeColor, 0.45,
+        2.4 + Math.random() * 0.8, 0.44 + Math.random() * 0.22, -0.06, 0.7, this.smokeColor, 0.45, 0, 0.85,
       );
     }
   }
@@ -2167,23 +2192,43 @@ export class GameRenderer {
     return top;
   }
 
+  /** Where the floating markers are and whose, for taps on them. The arrays only grow. */
+  private marks = { count: 0, id: [] as number[], x: [] as number[], y: [] as number[], z: [] as number[] };
+
+  private mark(id: number, x: number, y: number, z: number): void {
+    const m = this.marks;
+    const i = m.count++;
+    m.id[i] = id;
+    m.x[i] = x;
+    m.y[i] = y;
+    m.z[i] = z;
+  }
+
+  /** Tiles across a floating marker, which keeps a readable size on screen however far the camera is zoomed out. */
+  private markerSize(): number {
+    return Math.max(0.55, this.view.span * 0.055);
+  }
+
   private updateIcons(state: GameState, time: number): void {
     for (const layer of this.icons.values()) layer.begin();
-    // Icons keep a readable size on screen however far the camera is zoomed out.
-    const size = Math.max(0.55, this.view.span * 0.055);
+    this.marks.count = 0;
+    const size = this.markerSize();
 
     // Waiting for room in the storehouse: a crate, clearly. Looked after by the perks: a small
-    // gear low over the corner, steady, only while nothing else shows there.
+    // gear low over the corner, only over the building that is selected. It needs nothing from
+    // the player, so the village at rest does not show it.
     const small = size * 0.5;
     for (const field of this.fields) {
       if (field.stuck) {
         this.fullIcon.push(field.x + 1, 1.25, field.y + 1, size, this.iconFacing);
+        this.mark(field.id, field.x + 1, 1.25, field.y + 1);
         continue;
       }
       if (field.crop && cropStage(state, field) === 3) {
         const bob = Math.sin(time * 3 + field.id) * 0.08;
         this.icons.get(field.crop.kind)!.push(field.x + 1, 1.25 + bob, field.y + 1, size, this.iconFacing);
-      } else if (state.perks.size > 0 && automated(state, field)) {
+        this.mark(field.id, field.x + 1, 1.25, field.y + 1);
+      } else if (field === this.selection && automated(state, field)) {
         this.autoIcon.push(field.x + 1.6, 0.55, field.y + 1.6, small, this.iconFacing);
       }
     }
@@ -2192,32 +2237,26 @@ export class GameRenderer {
       const def = BUILDINGS[pen.kind];
       if (pen.stuck) {
         this.fullIcon.push(pen.x + def.w / 2, 1.35, pen.y + def.h / 2, size, this.iconFacing);
+        this.mark(pen.id, pen.x + def.w / 2, 1.35, pen.y + def.h / 2);
         continue;
       }
       if (produceReady(state, pen)) {
         const bob = Math.sin(time * 3 + pen.id) * 0.08;
         this.icons.get(pen.kind)!.push(pen.x + def.w / 2, 1.35 + bob, pen.y + def.h / 2, size, this.iconFacing);
-      } else if (state.perks.size > 0 && automated(state, pen)) {
+        this.mark(pen.id, pen.x + def.w / 2, 1.35, pen.y + def.h / 2);
+      } else if (pen === this.selection && automated(state, pen)) {
         this.autoIcon.push(pen.x + def.w - 0.3, 0.75, pen.y + def.h - 0.3, small, this.iconFacing);
       }
     }
 
     for (const home of this.homes) {
-      if (home.happiness >= 60) continue;
-      let worst: NeedKind | null = null;
-      let worstGap = 0.01;
-      for (const need of NEED_ORDER) {
-        const gap = NEED_WEIGHTS[need] * (1 - home.needs[need]);
-        if (gap > worstGap) {
-          worstGap = gap;
-          worst = need;
-        }
-      }
+      const worst = missingNeed(home);
       if (!worst) continue;
       const bob = Math.sin(time * 2.2 + home.id) * 0.06;
       // Taller homes carry the icon higher, clear of the roof.
       const top = this.roofTop(home.kind, 1.9);
       this.icons.get(worst)!.push(home.x + 1, top + 0.45 + bob, home.y + 1, size * 1.1, this.iconFacing);
+      this.mark(home.id, home.x + 1, top + 0.45, home.y + 1);
     }
 
     // An order that can be filled right now: a board over the town hall.
@@ -2226,17 +2265,20 @@ export class GameRenderer {
       const top = this.roofTop(this.hall.kind, 2.5);
       const bob = Math.sin(time * 2.6) * 0.08;
       this.ordersIcon.push(this.hall.x + def.w / 2, top + 0.5 + bob, this.hall.y + def.h / 2, size * 1.15, this.iconFacing);
+      this.mark(this.hall.id, this.hall.x + def.w / 2, top + 0.5, this.hall.y + def.h / 2);
     }
     // A caravan waiting with its order: a camel over the stop.
     if (this.stop && caravanHere(state)) {
       const top = this.roofTop(this.stop.kind, 1.8);
       const bob = Math.sin(time * 2.6 + 0.9) * 0.08;
       this.caravanIcon.push(this.stop.x + 1, top + 0.5 + bob, this.stop.y + 1, size * 1.15, this.iconFacing);
+      this.mark(this.stop.id, this.stop.x + 1, top + 0.5, this.stop.y + 1);
     }
     if (this.cart) {
       const top = this.roofTop(MERCHANT_WAGON, 1.2);
       const bob = Math.sin(time * 2.6 + 1.7) * 0.08;
       this.merchantIcon.push(this.cart.x + WAGON_W / 2, top + 0.6 + bob, this.cart.y + WAGON_H / 2, size * 1.1, this.iconFacing);
+      this.mark(CART_ID, this.cart.x + WAGON_W / 2, top + 0.6, this.cart.y + WAGON_H / 2);
     }
     for (const layer of this.icons.values()) layer.end();
 
@@ -3080,6 +3122,81 @@ export class GameRenderer {
     return null;
   }
 
+  /** Whose floating marker is within `reach` pixels of a finger: a building's id, CART_ID for the wagon, or 0. They are drawn over everything. */
+  private markerUnder(sx: number, sy: number, reach: number): number {
+    const m = this.marks;
+    let best = reach;
+    let id = 0;
+    for (let i = 0; i < m.count; i++) {
+      this.groundToScreen(m.x[i]!, m.z[i]!, m.y[i]!, pickPt);
+      const d = Math.hypot(pickPt.x - sx, pickPt.y - sy);
+      if (d < best) {
+        best = d;
+        id = m.id[i]!;
+      }
+    }
+    return id;
+  }
+
+  /** The model that shows at a point on the screen, or whatever lies flat on the ground there (a path, say). */
+  private modelUnder(sx: number, sy: number, state: GameState): Touched {
+    const g = this.screenToGround(sx, sy);
+    const tried = new Set<number>();
+    const out: Touched = { building: null, height: -1, cart: false };
+    tilesInSight(g.x, g.y, (x, y) => {
+      const b = buildingAt(state, x, y);
+      if (!b || tried.has(b.id)) return;
+      tried.add(b.id);
+      const drawn = this.drawn.get(b.id);
+      if (!drawn) return;
+      const touch = (key: string | null, turns: number): void => {
+        if (!key) return;
+        const h = sightHeight(this.models.get(key), this.placeMatrix(b, 1, 1, turns).invert(), g.x, g.y);
+        if (h <= out.height) return;
+        out.height = h;
+        out.building = b;
+      };
+      touch(drawn.key, drawn.turns);
+      touch(drawn.extraKey, drawn.extraTurns);
+      touch(drawn.cropKey, 0);
+    });
+    if (this.cart) {
+      tmpMatrix.makeTranslation(-this.cart.x - WAGON_W / 2, 0, -this.cart.y - WAGON_H / 2);
+      const h = sightHeight(this.models.get(MERCHANT_WAGON), tmpMatrix, g.x, g.y);
+      if (h > out.height) return { building: null, height: h, cart: true };
+    }
+    if (!out.building) out.building = buildingAt(state, Math.floor(g.x), Math.floor(g.y));
+    out.height = Math.max(0, out.height);
+    return out;
+  }
+
+  /**
+   * What a finger at a point on the screen means to touch: a floating marker's
+   * building, else the building, tree or decor drawn there, not what stands on
+   * the ground behind its roof. A thin or small thing just missed (a lamp, the
+   * corner of a pen) counts too when the finger itself is on open ground.
+   */
+  pickBuilding(sx: number, sy: number, state: GameState): Touched {
+    const drawn = (this.markerSize() * Math.min(this.width, this.height)) / this.view.span / 2;
+    let marked = this.markerUnder(sx, sy, drawn);
+    const at = this.modelUnder(sx, sy, state);
+    // Just beside a marker, on open ground: the finger meant the marker.
+    if (!marked && at.height === 0) marked = this.markerUnder(sx, sy, Math.max(PICK_MARKER_PX, drawn));
+    if (marked) return { building: state.byId.get(marked) ?? null, height: PICK_MARKER_HEIGHT, cart: marked === CART_ID };
+    if (at.building || at.cart) return at;
+    for (let i = 0; i < 8; i++) {
+      const near = this.modelUnder(sx + Math.cos(i * Math.PI / 4) * PICK_SLACK_PX, sy + Math.sin(i * Math.PI / 4) * PICK_SLACK_PX, state);
+      if (near.height > 0) return near;
+    }
+    return at;
+  }
+
+  /** True when what a finger touched stands in front of a creature at ground point (x, y), hiding it. */
+  hides(touched: Touched, sx: number, sy: number, x: number, y: number): boolean {
+    const g = this.screenToGround(sx, sy);
+    return touched.height > 0 && g.x + g.y + 3 * touched.height > x + y + PICK_HIDDEN;
+  }
+
   /** Projects a moving animal's current screen position into `out`, or returns false if gone. */
   animalScreen(penId: number, index: number, height: number, out: { x: number; y: number }): boolean {
     if (!this.herd.find(penId, index, out)) return false;
@@ -3180,8 +3297,10 @@ export class GameRenderer {
     this.sailAngle = (this.sailAngle + dt * (0.25 + 1.6 * sky.wind)) % (Math.PI * 2000);
     this.flagPhase = (this.flagPhase + dt * 2.6 * (0.7 + 1.3 * sky.wind)) % (Math.PI * 2000);
 
-    // Fireflies over the grass and the ponds on a dry night.
-    const flies = fx ? Math.round(MAX_FIREFLIES * Math.max(0, atmo.night - 0.3) / 0.7 * (1 - Math.min(1, sky.rain * 3))) : 0;
+    this.ground.setBloom(atmo.winter < 0.6);
+
+    // Fireflies over the grass and the ponds on a dry night, but not in winter.
+    const flies = fx ? Math.round(MAX_FIREFLIES * Math.max(0, atmo.night - 0.3) / 0.7 * (1 - Math.min(1, sky.rain * 3)) * (1 - atmo.winter)) : 0;
     for (let i = 0; i < flies; i++) {
       if (i < this.fireflies.count && this.inView(this.fireflies.homeX(i), this.fireflies.homeZ(i), 2)) continue;
       for (let tries = 0; tries < 6; tries++) {

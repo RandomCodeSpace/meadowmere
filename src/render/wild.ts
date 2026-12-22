@@ -5,11 +5,14 @@
 // material that draws the valley (ground, grass tufts, trees, buildings, the
 // pond, the scenery beyond the edge) reads it in its fragment shader, so the
 // look costs no extra draw calls and nothing per frame. The texture is only
-// rewritten when land is bought. It keeps two layers, before and after the
+// rewritten when land is bought or something is built. It keeps two layers, before and after the
 // purchase, so the darkness can lift with a short fade driven by one number.
+// Its other two layers hold how worn the ground is around what is built, and how
+// close a wall is (see `wearInto` in ground.ts).
 
 import * as THREE from 'three';
 import { MAP_H, MAP_W, PLOT_COUNT, PLOTS_X, PLOTS_Y } from '../sim/defs';
+import { wearInto } from './ground';
 import { plotColumn, plotIndex, plotOfTile, plotRect, plotRow, smoothNoise } from '../sim/state';
 
 /** Texels per tile. Enough for a soft, slightly wavy edge. */
@@ -26,8 +29,7 @@ const WILD_GLSL = /* glsl */ `
 uniform sampler2D uWildMap;
 uniform float uWildLift;
 uniform vec2 uWildSize;
-vec3 wildShade(vec3 color, vec2 at) {
-  vec4 layers = texture2D(uWildMap, at / uWildSize);
+vec3 wildShade(vec3 color, vec2 at, vec4 layers) {
   float wild = mix(layers.r, layers.g, uWildLift);
   // Beyond the map the land belongs to nobody.
   vec2 outside = max(max(-at, at - uWildSize), 0.0);
@@ -43,6 +45,9 @@ vec3 wildShade(vec3 color, vec2 at) {
   float haze = smoothstep(3.0, 46.0, length(outside)) * 0.62;
   float lum = dot(shaded, vec3(0.3, 0.59, 0.11));
   return mix(shaded, vec3(lum) * vec3(0.9, 1.0, 1.14) * 1.12, haze);
+}
+vec3 wildShade(vec3 color, vec2 at) {
+  return wildShade(color, at, texture2D(uWildMap, at / uWildSize));
 }
 `;
 
@@ -87,23 +92,25 @@ export class WildLand {
    * Further changes every valley material gets along with the wild-land look
    * (the weather and the time of day, see sky.ts). Set before the first frame.
    */
-  also: ((shader: THREE.WebGLProgramParametersWithUniforms) => void) | null = null;
+  also: ((shader: THREE.WebGLProgramParametersWithUniforms, snowHold: number) => void) | null = null;
 
   /** Adds the wild-land look to a three.js material's shaders. Call from `onBeforeCompile`. */
-  patch(shader: THREE.WebGLProgramParametersWithUniforms): void {
-    this.also?.(shader);
+  patch(shader: THREE.WebGLProgramParametersWithUniforms, snowHold = 1): void {
+    this.also?.(shader, snowHold);
     Object.assign(shader.uniforms, this.uniforms);
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec2 vWildAt;')
       .replace('#include <project_vertex>', `#include <project_vertex>\n${WILD_VERTEX}`);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\nvarying vec2 vWildAt;\n${WILD_GLSL}`)
-      .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb = wildShade(diffuseColor.rgb, vWildAt);');
+      // Read once, before anything that uses the map; the shade goes on last, over the seasons and the snow.
+      .replace('#include <map_fragment>', 'vec4 wildLayers = texture2D(uWildMap, vWildAt / uWildSize);\n#include <map_fragment>')
+      .replace('#include <alphamap_fragment>', 'diffuseColor.rgb = wildShade(diffuseColor.rgb, vWildAt, wildLayers);\n#include <alphamap_fragment>');
   }
 
-  /** Gives a plain material the wild-land look. */
-  apply<T extends THREE.Material>(material: T): T {
-    material.onBeforeCompile = (shader) => this.patch(shader);
+  /** Gives a plain material the wild-land look. `snowHold`: how well snow stays on it (see sky.ts). */
+  apply<T extends THREE.Material>(material: T, snowHold = 1): T {
+    material.onBeforeCompile = (shader) => this.patch(shader, snowHold);
     material.customProgramCacheKey = () => 'wild';
     return material;
   }
@@ -154,14 +161,18 @@ export class WildLand {
         }
         data[o + 1] = Math.round(wild * 255);
         if (!fade) data[o] = data[o + 1]!;
-        data[o + 2] = 0;
-        data[o + 3] = 255;
       }
     }
     this.texture.needsUpdate = true;
     this.liftStart = fade ? clock : -1;
     this.uniforms.uWildLift.value = fade ? 0 : 1;
     return true;
+  }
+
+  /** Draws how the ground around what is built is worn into the blue and alpha layers (see `wearInto` in ground.ts). */
+  wear(state: Parameters<typeof wearInto>[0]): void {
+    wearInto(state, this.data, TEX_W, TEX_H, RES);
+    this.texture.needsUpdate = true;
   }
 
   /** Moves the fade on. Costs nothing once it has finished. */

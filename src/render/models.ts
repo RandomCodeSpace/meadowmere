@@ -148,6 +148,32 @@ function finish(job: Job, full: THREE.BufferGeometry, keep: Uint8Array): void {
  */
 export const LIT_MARK = 2;
 
+/**
+ * Added to the blue of painted vertices, in the same way: roofs, the walls (all
+ * but the roof) of homes, and the roofs of homes. The shaders give each building
+ * its own shade of them, homes most of all, and keep the seasons off them.
+ */
+export const ROOF_MARK = 2;
+export const HOME_WALL_MARK = 4;
+export const HOME_ROOF_MARK = 6;
+
+/** Marks a building's painted vertices (see ROOF_MARK), after its roof is painted. */
+export function markPaint(colors: Float32Array, roof: Uint8Array | null, lit: Uint8Array | null, home: boolean): void {
+  for (let v = 0; v < colors.length / 3; v++) {
+    if (lit?.[v]) continue;
+    if (roof?.[v]) colors[v * 3 + 2]! += home ? HOME_ROOF_MARK : ROOF_MARK;
+    else if (home) colors[v * 3 + 2]! += HOME_WALL_MARK;
+  }
+}
+
+/** Takes every mark off a colour again, for materials that draw a building without the valley's shaders. */
+export const UNMARK_VERTEX = /* glsl */ `
+  #ifdef USE_COLOR
+    if (color.r > 1.5) vColor.r -= 2.0;
+    if (color.b > 1.5) vColor.b -= 2.0 * floor(color.b * 0.5);
+  #endif
+`;
+
 /** How much of the art's light and shade between a roof's tiles the family colour keeps (1 all, 0 none). */
 const ROOF_SHADE = 0.75;
 
@@ -362,6 +388,9 @@ export class ModelLibrary {
         const color = roofPaint(model.name);
         if (color) paintRoof(model.colors, model.roof, color);
       }
+      const kind = modelKind(model.name)?.kind;
+      const home = !!kind && familyOf(kind) === 'homes';
+      if (model.roof || home) markPaint(model.colors, model.roof ?? null, model.lit, home);
       if (model.lit) {
         for (let v = 0; v < model.lit.length; v++) if (model.lit[v]) model.colors[v * 3]! += LIT_MARK;
       }

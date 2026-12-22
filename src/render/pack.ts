@@ -113,12 +113,18 @@ export const ROOF_COLORS: Partial<Record<BuildingKind, readonly number[]>> = {
   water_mill: [0x993f30, 0xc35432, 0xd7693b, 0xb9472d],
 };
 
-/** The roof colours of the eras' looks (`<kind>_<style>`), the same for every kind (art/build_buildings.py `ROOFS`). */
+/** The roof colours of the eras' looks (`<model>_<style>`), the same for every kind (art/build_buildings.py `ROOFS`). */
 export const ERA_ROOF_COLORS: Partial<Record<EraStyle, readonly number[]>> = {
   timber: [0x824528, 0xe6a754, 0xc27c39, 0xd28b46],
   stone: [0x293f5b, 0x597b99, 0x456180, 0x698da7],
   brick: [0x822e32, 0xdd5934, 0xa93629, 0xf47745],
 };
+
+// Each look-alike shares its building's plain and era roof palettes.
+const eraModels = new Map<string, BuildingKind>();
+for (const kind of Object.keys(ERA_LOOKS) as BuildingKind[]) {
+  for (const model of MODEL_VARIANTS[kind] ?? [kind]) eraModels.set(model, kind);
+}
 
 /**
  * The building kind a model draws and the era look it is in (`cottage_2_stone`
@@ -128,10 +134,12 @@ export const ERA_ROOF_COLORS: Partial<Record<EraStyle, readonly number[]>> = {
 export function modelKind(name: string): { kind: BuildingKind; style: EraStyle | null } | null {
   if (name.includes('__')) return null;
   if (Object.hasOwn(BUILDINGS, name)) return { kind: name as BuildingKind, style: null };
+  const variant = eraModels.get(name);
+  if (variant) return { kind: variant, style: null };
   const cut = name.lastIndexOf('_');
-  const kind = name.slice(0, cut) as BuildingKind;
+  const kind = eraModels.get(name.slice(0, cut));
   const style = name.slice(cut + 1) as EraStyle;
-  return cut > 0 && Object.hasOwn(BUILDINGS, kind) && ERA_LOOKS[kind]?.includes(style) ? { kind, style } : null;
+  return kind && ERA_LOOKS[kind]?.includes(style) ? { kind, style } : null;
 }
 
 /** The roof colours the packer marks in a model (see ROOF_COLORS): none for a model that is not a building. */
@@ -158,7 +166,7 @@ export function allModelKeys(): string[] {
     const animal = BUILDINGS[kind].produce?.animal;
     if (animal) keys.push(...ANIMAL_VARIANTS[animal]);
   }
-  // Look-alikes of trees and rocks, and the villagers' other bodies and heads.
+  // Look-alikes of homes, trees and rocks, and the villagers' other bodies and heads.
   for (const variants of Object.values(MODEL_VARIANTS)) keys.push(...variants!);
   keys.push(...CITIZEN_BODIES, ...CITIZEN_HEADS, ...Object.values(CITIZEN_JOB_HEADS), CITIZEN_CHILD_BODY, CITIZEN_CHILD_HEAD);
   // Corner pieces of fences and walls.
@@ -169,13 +177,13 @@ export function allModelKeys(): string[] {
 }
 
 /**
- * Models of the eras' looks (see ERA_LOOKS): `<kind>_<style>`. None is
+ * Models of the eras' looks (see ERA_LOOKS): `<model>_<style>`. None is
  * required: the packer takes those the art has made, and the renderer falls
  * back to the last earlier look, so an art round drops them in by name.
  */
 export function eraModelKeys(): string[] {
   const keys: string[] = [];
-  for (const [kind, styles] of Object.entries(ERA_LOOKS)) for (const style of styles!) keys.push(`${kind}_${style}`);
+  for (const [model, kind] of eraModels) for (const style of ERA_LOOKS[kind]!) keys.push(`${model}_${style}`);
   return keys;
 }
 
@@ -202,7 +210,7 @@ export function borderModelKeys(): string[] {
 export function thumbnailKeys(): string[] {
   const keys: string[] = ['townhall'];
   for (const kind of Object.keys(BUILDINGS) as BuildingKind[]) {
-    if (BUILDINGS[kind].category !== null && !BUILDINGS[kind].flat && !STAND_INS[kind]) keys.push(kind);
+    if (BUILDINGS[kind].category !== null && !STAND_INS[kind]) keys.push(kind);
   }
   return keys;
 }

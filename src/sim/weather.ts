@@ -132,6 +132,14 @@ export function spellWeather(seed: number, k: number, season?: Season): WeatherK
   return stormy && hash2(k, 1, seed + 913) < STORM_SHARE ? 'storm' : 'rain';
 }
 
+/** Pick a valley with two clear spells and no morning mist. Only for a fresh start. */
+export function fairMorningSeed(seed: number): number {
+  while (mistyMorning(seed, 0, 'spring') || spellWeather(seed, 0) !== 'clear' || spellWeather(seed, 1) !== 'clear') {
+    seed = (seed + 1) & 0x7fffffff;
+  }
+  return seed;
+}
+
 /** How hard the wind blows through spell `k`, from 0 to 1. */
 export function spellWind(seed: number, k: number, season?: Season): number {
   const base = WEATHER[spellWeather(seed, k, season)].wind;

@@ -12,8 +12,11 @@ import {
   IRRIGATION_RADIUS, MAP_H, MAP_W, REFUND, REGION_INFO, PERKS, type PerkKind, ROCK_STONE, TREE_REGROW_SECONDS, TREE_WOOD, TICK, isKind, type BuildingKind, type CropKind, type GoodKind,
 } from './sim/defs';
 import { catchError, catchFish, collectBatch, fishNear } from './sim/water';
+import { fairMorningSeed } from './sim/weather';
 import { regionEra } from './sim/eras';
-import { isEraGoal } from './sim/quests';
+import { groundFor, isParticular, type Place } from './sim/places';
+import { edgePush, groundOffset } from './render/view';
+import { currentQuest, isEraGoal } from './sim/quests';
 import { assignCrop, buyPerk, perkError, switchPerk } from './sim/perks';
 import {
   animalInfo, cropInfo, decorInfo, isClearableNature, isDecorOrPath, natureInfo, petInfo, pondLine, villagerInfo,
@@ -22,15 +25,17 @@ import { decodeBackup, deserialize, encodeBackup, serialize, type SaveData } fro
 import { fastForward, step, type AwaySummary } from './sim/sim';
 import {
   TOWNHALL_X, TOWNHALL_Y, buildingAt, cancelOrFillCanal, centreOf, cropStage, harvestCrop, markCanal, newGame,
-  placeBuilding, placementError, plantCrop, plantError, produceReady, refundOf, removeBuilding, sellGoods, townHall,
+  placeBuilding, placementError, plantCrop, plantError, produceReady, removeBuilding, sellGoods, townHall,
   upgradeBuilding, buyPlot, inBounds, landError, plotPrice, onWildLand, plotOfTile, plotRect, regionAt, tileIndex,
   tileOwned, type Building, type GameState, type PlaceError,
 } from './sim/state';
-import { Guide, goalBlocker, goalTool, goalWaiting, guideStep, type GuideContext } from './ui/guide';
+import { Guide, goalBlocker, goalSite, goalTool, goalWaiting, guideStep, type GuideContext } from './ui/guide';
 import { buyFromMerchant, caravanHere, discardOrder, fillOrder, merchantHere, sellToMerchant } from './sim/trade';
 import {
   DEFAULT_SETTINGS, Hud, formatTime, materialCost, shortMaterialToast, type BubbleAction, type BubbleData, type Settings, type Sharpness, type Tool,
 } from './ui/hud';
+import { goalPlace, stepPlace } from './ui/goalplace';
+import { VillageMap } from './ui/map';
 import { stage, type StageRect } from './ui/stage';
 
 const SAVE_KEY = 'meadowmere.save.v1';
@@ -75,7 +80,8 @@ const PLACE_MESSAGES: Record<PlaceError, string> = {
 type Stroke = { start: Point; begun: boolean } & (
   | { type: 'build'; kind: BuildingKind; origin: { x: number; y: number }; last: string; placed: number; warned: boolean }
   | { type: 'seed'; crop: CropKind; count: number; warned: boolean }
-  | { type: 'harvest'; count: number }
+  /** `first` is what the finger went down on: its roof or its marker can show over other ground. */
+  | { type: 'harvest'; count: number; first?: Building | null }
 );
 
 /** Moving part reaction played on tap (PR #41 split models), keyed by BASE_KIND. */
@@ -102,6 +108,15 @@ const TAP_PARTS: Partial<Record<BuildingKind, [string, 'swing' | 'shake' | 'spin
   quarry: ['crane', 'swing'],
   mine: ['lantern', 'swing'],
 };
+
+/** A finger building this near the edge of the screen (pixels) moves the map on, after a moment, at up to this many screens a second. */
+const EDGE = 40;
+const EDGE_WAIT = 0.2;
+const EDGE_SPEED = 0.9;
+
+/** Tiles across the short side of the screen: as the game opens, and as near as a double tap goes. */
+const ZOOM_USUAL = 16;
+const ZOOM_CLOSE = 8;
 
 /** How far (CSS pixels) a finger moves before a drag starts acting. */
 const STROKE_SLOP = 8;
@@ -187,7 +202,14 @@ class Game {
   private sheet = document.getElementById('sheet')!;
   /** The camera gliding to show a building the player picked (see `reveal`). */
   /** `cover`: the menus' new height at the bottom, taken once the view is back within it (see syncCover). */
-  private glide: { fromX: number; fromZ: number; toX: number; toZ: number; t: number; cover?: number } | null = null;
+  /** `zoom`: the span changes along with it. `seconds`: how long it takes, for a long way. `end`: what to do on arriving. */
+  private glide: {
+    fromX: number; fromZ: number; toX: number; toZ: number; t: number; cover?: number;
+    zoom?: { from: number; to: number }; seconds?: number; end?: () => void;
+  } | null = null;
+  private map: VillageMap;
+  /** The camera may go to the guide's next spot: not again until a tool is picked, nor once the player moved the map. */
+  private leads = false;
   private fitted = { x: 0, z: 0, span: 0 };
   /** Era announcement waiting for the transformation wave to finish (or be skipped). */
   private pendingEra: number | null = null;
@@ -234,7 +256,7 @@ class Game {
       this.syncClock();
       const beforeEra = loaded.era;
       away = fastForward(loaded, (Date.now() - (saved?.savedAt ?? Date.now())) / 1000 * loaded.speed);
-      // The welcome-back sheet lists goals and levels; do not announce them twice.
+      // Keep catch-up announcements off the welcome sheet.
       if (away.seconds > 120) {
         loaded.events.length = 0;
         if (loaded.era > beforeEra) {
@@ -243,7 +265,7 @@ class Game {
         }
       }
     } else {
-      this.state = newGame((Math.random() * 0x7fffffff) | 0);
+      this.state = newGame(fairMorningSeed((Math.random() * 0x7fffffff) | 0));
     }
 
     this.hud = new Hud({
@@ -280,12 +302,15 @@ class Game {
       restore: (state) => this.restore(state),
       reset: () => this.reset(),
       goal: () => this.goalHelp(),
-      centreOnTown: () => {
+      map: () => {
+        if (this.map.isOpen) {
+          this.map.close();
+          return;
+        }
         this.closeBubble();
-        this.setTool({ type: 'none' });
-        this.select(null);
-        this.centreOnTown();
+        this.map.open(this.state);
       },
+      show: (building) => this.goTo({ ...centreOf(building), count: 1, building }),
       sell: (good, count) => this.sell(good, count),
       fill: (id) => this.fill(id),
       discard: (id) => {
@@ -330,29 +355,53 @@ class Game {
       if (this.tool.type !== 'build' || this.tool.kind !== kind || this.stroke || this.renderer.eraAnimating) return;
       const error = this.build(kind, x, y, 0);
       if (error) this.refuse(error, kind);
+      else this.keepInSight(x, y);
       this.guide.update(this.state, this.guideContext());
       this.showSuggestion();
+    });
+
+    this.map = new VillageMap(document.getElementById('ui')!, import.meta.env.BASE_URL, {
+      go: (place, kind) => {
+        if (kind === 'hall') this.goHome();
+        else this.goTo(place);
+        if (kind === 'goal') this.guide.ask();
+      },
+      look: (x, y) => {
+        this.glide = null;
+        renderer.view.x = x;
+        renderer.view.z = y;
+        renderer.applyView();
+      },
+      goal: () => goalPlace(this.state),
+      click: () => {
+        this.audio.unlock();
+        this.audio.play('tap');
+      },
     });
 
     this.controls = new Controls(canvas, renderer, {
       press: () => {
         this.audio.unlock();
+        this.map.close();
         // The player took hold of the map: stop any glide towards a building.
         this.glide = null;
       },
       cameraMove: () => {
         this.glide = null;
+        this.leads = false;
         this.eraCam = null;
       },
       strokeStart: (p) => this.strokeStart(p),
       strokeMove: (p) => this.strokeMove(p),
       strokeEnd: (p, cancelled) => this.strokeEnd(p, cancelled),
       tap: (p) => this.tap(p),
+      doubleTap: (p) => this.doubleTap(p),
       hover: (p) => this.hover(p),
       // Right click or Escape: put Build or Plant away; with neither out,
       // close an open sheet, panel or bubble.
       cancel: () => {
-        if (this.tool.type !== 'none') this.setTool({ type: 'none' });
+        if (this.map.isOpen) this.map.close();
+        else if (this.tool.type !== 'none') this.setTool({ type: 'none' });
         else if (this.hud.sheetKind) this.hud.closeSheet();
         else {
           this.closeBubble();
@@ -464,7 +513,7 @@ class Game {
     const view = this.renderer.view;
     view.x = TOWNHALL_X + 1.5;
     view.z = TOWNHALL_Y + 1.5;
-    view.span = stage.width < stage.height ? 12 : 16;
+    view.span = stage.width < stage.height ? 12 : ZOOM_USUAL;
     this.renderer.applyView();
     // On a short screen the menus open along the bottom half: start with the hall above the middle.
     if (stage.height <= 540) {
@@ -521,7 +570,7 @@ class Game {
   }
 
   private reset(): void {
-    this.state = newGame((Math.random() * 0x7fffffff) | 0);
+    this.state = newGame(fairMorningSeed((Math.random() * 0x7fffffff) | 0));
     this.pendingEra = null;
     this.deferredEra = null;
     this.eraCam = null;
@@ -561,7 +610,7 @@ class Game {
         }
         this.hud.update(this.state);
         this.hud.showWelcomeBack(summary);
-        // The sheet lists goals and levels; do not announce them twice.
+        // Keep catch-up announcements off the welcome sheet.
         this.state.events.length = 0;
       }
     }
@@ -627,19 +676,23 @@ class Game {
 
   private setTool(tool: Tool): void {
     this.tool = tool;
+    this.leads = true;
     this.stroke = null;
     this.renderer.setGhost(null);
     this.renderer.setGridVisible(tool.type !== 'none');
     if (tool.type !== 'none') {
+      this.map.close();
       this.closeBubble();
       if (this.selected || this.selectedPlot !== null) this.select(null);
     }
     // Measure the palette with the previous panel out of the shared row.
     this.hud.setTool(tool);
+    if (tool.type === 'build' && isParticular(tool.kind)) this.showGround(tool.kind);
   }
 
   private select(building: Building | null): void {
     if (building) {
+      this.map.close();
       this.closeBubble();
       if (this.tool.type !== 'none') this.setTool({ type: 'none' });
     }
@@ -685,7 +738,7 @@ class Game {
     }
     if (act === 'clear') {
       this.closeBubble();
-      if (isClearableNature(b.kind)) this.remove(b);
+      if (isClearableNature(b.kind) && b.id < this.state.wildBelow) this.remove(b);
       else this.hud.requestRemoval(b);
     } else if (act === 'harvest') {
       this.harvest(b);
@@ -788,13 +841,12 @@ class Game {
             kind: 'nature',
             title: `${info.emoji} ${info.name}`,
             lines,
-            action: { label: info.refund > 0 ? `Clear (+${info.refund} 🪙)` : 'Clear', act: 'clear', danger: true },
+            action: { label: 'Clear', act: 'clear', danger: true },
           };
         }
         if (isDecorOrPath(b.kind)) {
           const info = decorInfo(s, b);
-          const refund = refundOf(s, b);
-          const action: BubbleData['action'] = { label: refund ? `Clear (+${refund} 🪙)` : 'Clear', act: 'clear', danger: true };
+          const action: BubbleData['action'] = { label: 'Clear', act: 'clear', danger: true };
           if (info.isPath) {
             return {
               kind: 'decor',
@@ -914,36 +966,148 @@ class Game {
   private menuEls = [document.getElementById('palette')!, document.getElementById('panel')!];
 
   /**
-   * Glides the map so a building the player picked is not hidden behind its
-   * own panel, which opens along the bottom: above the panel, under the goal,
-   * or on a short screen (a phone sideways) beside the goal where that leaves more room.
+   * The part of the screen the interface leaves free, in stage pixels: above
+   * the open menu and under the goal, or on a short screen (a phone sideways)
+   * beside the goal where that leaves more room. Null when there is hardly any.
    */
-  private reveal(b: Building): void {
-    const panel = stage.rect(document.getElementById('panel')!.getBoundingClientRect());
-    if (!panel.height) return;
-    this.syncCover();
+  private freeArea(): { l: number; t: number; r: number; b: number } | null {
+    let menu = stage.height;
+    for (const el of [...this.menuEls, document.getElementById('toolbar')!]) {
+      if (el.hidden) continue;
+      const r = stage.rect(el.getBoundingClientRect());
+      if (r.height) menu = Math.min(menu, r.top);
+    }
     const w = this.canvas.clientWidth;
     const progress = stage.rect(document.getElementById('progress')!.getBoundingClientRect());
     const top = stage.rect(document.getElementById('top')!.getBoundingClientRect());
-    let free = { l: 12, t: Math.max(progress.bottom, 60) + 12, r: w - 12, b: panel.top - 12 };
-    const beside = { l: progress.right + 12, t: top.bottom + 24, r: w - 12, b: panel.top - 12 };
+    let free = { l: 12, t: Math.max(progress.bottom, 60) + 12, r: w - 12, b: menu - 12 };
+    const beside = { l: progress.right + 12, t: top.bottom + 24, r: w - 12, b: menu - 12 };
     if (beside.r - beside.l >= 160 && beside.b - beside.t > free.b - free.t) free = beside;
-    if (free.r - free.l < 60 || free.b - free.t < 60) return;
+    return free.r - free.l < 60 || free.b - free.t < 60 ? null : free;
+  }
+
+  /**
+   * Glides the map so a building is not hidden behind the menus: one the player
+   * picked, whose panel opens along the bottom, or one just `placed` with the
+   * build menu open (which then moves the map only as far as it must).
+   */
+  private reveal(b: Building, placed = false): void {
+    this.syncCover();
+    const free = this.freeArea();
+    if (!free) return;
+    const def = BUILDINGS[b.kind];
     const c = centreOf(b);
-    const s = this.renderer.groundToScreen(c.x, c.y, BUILDINGS[b.kind].flat ? 0 : 0.6);
-    // The point is the building's foot; its roof needs room above it.
+    const s = this.renderer.groundToScreen(c.x, c.y, def.flat ? 0 : 0.6);
+    // Out of sight altogether: bring it to the middle.
+    if (!placed && (s.x < 0 || s.x > stage.width || s.y < 0 || s.y > stage.height)) {
+      this.glideTo(c.x, c.y, free);
+      return;
+    }
+    // The point is the building's middle; its roof needs room above it, and its near corner below.
+    const foot = this.renderer.groundToScreen(b.x + def.w, b.y + def.h).y - s.y;
     const left = free.l + 48;
     const right = free.r - 48;
-    const above = free.t + 70;
-    const below = free.b - 20;
-    if (s.x >= left && s.x <= right && s.y >= above && s.y <= below) return;
+    const above = placed ? -Infinity : free.t + 70;
+    const below = free.b - Math.max(20, foot);
+    if (s.x >= (placed ? 0 : left) && s.x <= (placed ? stage.width : right) && s.y >= above && s.y <= below) return;
     const clamp = (v: number, lo: number, hi: number): number => (lo > hi ? (lo + hi) / 2 : Math.min(hi, Math.max(lo, v)));
-    const tx = clamp(s.x, left + 20, right - 20);
+    const tx = placed ? s.x : clamp(s.x, left + 20, right - 20);
     const ty = clamp(s.y, above + 10, below - 10);
     const from = this.renderer.screenToGround(s.x, s.y);
     const to = this.renderer.screenToGround(tx, ty);
     const view = this.renderer.view;
     this.glide = { fromX: view.x, fromZ: view.z, toX: view.x + from.x - to.x, toZ: view.z + from.y - to.y, t: 0 };
+  }
+
+  /** Glides ground point (x, y) to the middle of the free part of the screen, coming closer when zoomed far out. */
+  private glideTo(x: number, y: number, free = this.freeArea(), end?: () => void): void {
+    const view = this.renderer.view;
+    const span = Math.min(view.span, 18);
+    const dx = free ? (free.l + free.r - stage.width) / 2 : 0;
+    const dy = free ? (free.t + free.b - stage.height) / 2 : 0;
+    const off = groundOffset(dx, dy, span, Math.min(stage.width, stage.height));
+    const to = { x: x - off.x, z: y - off.z };
+    const far = Math.hypot(to.x - view.x, to.z - view.z);
+    this.eraCam = null;
+    this.glide = {
+      fromX: view.x, fromZ: view.z, toX: to.x, toZ: to.z, t: 0,
+      zoom: { from: view.span, to: span }, seconds: Math.min(0.9, 0.35 + far / 80), end,
+    };
+  }
+
+  /** Goes to a place on the map: its building with its panel open, its land with the price, or just there. */
+  private goTo(place: Place): void {
+    this.setTool({ type: 'none' });
+    this.closeBubble();
+    const b = place.building;
+    if (b) this.select(b);
+    else if (place.plot !== undefined) this.selectPlot(place.plot);
+    else this.select(null);
+    this.syncCover();
+    this.glideTo(place.x, place.y, this.freeArea(), b && (() => this.reactBuilding(b)));
+  }
+
+  /** Back to the town hall, as the game opens. */
+  private goHome(): void {
+    this.setTool({ type: 'none' });
+    this.select(null);
+    const view = this.renderer.view;
+    const from = { x: view.x, z: view.z, span: view.span };
+    this.centreOnTown();
+    const to = { x: view.x, z: view.z, span: view.span };
+    Object.assign(view, from);
+    this.renderer.applyView();
+    this.glide = {
+      fromX: from.x, fromZ: from.z, toX: to.x, toZ: to.z, t: 0, zoom: { from: from.span, to: to.span },
+      seconds: Math.min(0.9, 0.35 + Math.hypot(to.x - from.x, to.z - from.z) / 80),
+    };
+  }
+
+  /** True when a ground point shows in the free part of the screen. */
+  private inSight(x: number, y: number, free: { l: number; t: number; r: number; b: number }): boolean {
+    const s = this.renderer.groundToScreen(x, y, 0, this.sightPt);
+    return s.x > free.l && s.x < free.r && s.y > free.t && s.y < free.b;
+  }
+
+  private sightPt = { x: 0, y: 0 };
+
+  /** A building that goes only in some places was picked in the build menu: show the nearest such ground, if none is in sight. */
+  private showGround(kind: BuildingKind): void {
+    this.syncCover();
+    const free = this.freeArea();
+    if (!free) return;
+    const view = this.renderer.view;
+    const at = groundFor(this.state, kind, view.x, view.z, (x, y) => this.inSight(x, y, free));
+    if (at && !this.inSight(at.x, at.y, free)) this.glideTo(at.x, at.y, free);
+  }
+
+  /** The guide has a building to place and no room for it on the screen: go where it belongs. */
+  private followGuide(): void {
+    const lost = this.leads && !this.glide && !this.stroke ? this.guide.lost : null;
+    if (!lost) return;
+    this.leads = false;
+    this.glideTo(lost.x, lost.y);
+  }
+
+  /** Two quick taps: closer to what is under the finger, or from close by back out again. */
+  private doubleTap(p: Point): void {
+    // Petting an animal again and again is not a wish to zoom.
+    if (this.skipEra()) return;
+    if (this.greeted || (this.tool.type === 'none' && this.renderer.pickEntity(p.sx, p.sy, this.state))) {
+      this.tap(p);
+      return;
+    }
+    // The first tap may have opened something: this was not what it was for.
+    this.closeBubble();
+    if (this.selected || this.selectedPlot !== null) this.select(null);
+    const view = this.renderer.view;
+    const to = view.span > ZOOM_CLOSE * 1.3 ? Math.max(ZOOM_CLOSE, view.span / 1.8) : ZOOM_USUAL;
+    const k = to / view.span;
+    this.eraCam = null;
+    this.glide = {
+      fromX: view.x, fromZ: view.z, toX: p.gx + (view.x - p.gx) * k, toZ: p.gy + (view.z - p.gy) * k, t: 0,
+      zoom: { from: view.span, to },
+    };
   }
 
   /**
@@ -962,12 +1126,25 @@ class Game {
     this.guideCtx.tool = this.tool;
     this.guideCtx.selected = this.selected;
     this.guideCtx.plot = this.selectedPlot;
-    this.guideCtx.sheet = this.sheet.hidden ? null : this.hud.sheetKind;
+    this.guideCtx.sheet = this.map.isOpen ? 'other' : this.sheet.hidden ? null : this.hud.sheetKind;
     return this.guideCtx;
+  }
+
+  /** Bring the requested plot or shore above the open menu. */
+  private showGoalPoint(x: number, y: number): void {
+    this.syncCover();
+    const r = this.renderer;
+    const target = r.screenToGround(stage.width / 2, (stage.height - r.coverBottom) / 2 + 12);
+    this.glide = { fromX: r.view.x, fromZ: r.view.z, toX: r.view.x + x - target.x, toZ: r.view.z + y - target.y, t: 0 };
   }
 
   /** The goal banner was tapped: open what the goal needs, or say what it is waiting for. */
   private goalHelp(): void {
+    const goal = currentQuest(this.state)?.quest;
+    if (goal?.id === 'caravan1' && caravanHere(this.state)) {
+      this.hud.showOrders();
+      return;
+    }
     const blocker = goalBlocker(this.state);
     if (blocker) {
       this.hud.toast(blocker, 'info');
@@ -976,17 +1153,30 @@ class Game {
     const tool = goalTool(this.state);
     if (tool) {
       this.setTool(tool);
+      if (tool.type === 'build') {
+        const site = goalSite(this.state, tool.kind);
+        if (site) this.showGoalPoint(site.x, site.y);
+      }
     } else {
       const step = guideStep(this.state, { tool: this.tool, selected: this.selected, plot: this.selectedPlot });
       if (step?.kind === 'happy') this.hud.showHappiness();
       else if (step?.kind === 'wagon') this.hud.showMerchant();
-      else if (isEraGoal(this.state)) this.select(townHall(this.state) ?? null);
+      else if (step?.kind === 'plot') {
+        const plot = step.plots[0]!;
+        const r = plotRect(plot);
+        this.selectPlot(plot);
+        this.showGoalPoint(r.x + r.w / 2, r.y + r.h / 2);
+      } else if (isEraGoal(this.state)) this.select(townHall(this.state) ?? null);
       else if (step?.kind === 'tile' && step.id === townHall(this.state)?.id) this.hud.showOrders();
-      else if (step?.kind === 'plot') this.selectPlot(step.plots[0]!);
       else if (!step) this.hud.toast(goalWaiting(this.state), 'info');
     }
     this.guide.ask();
     this.guide.update(this.state, this.guideContext());
+    // What the goal wants may be anywhere on the map: show it.
+    if (this.hud.sheetKind) return;
+    const place = stepPlace(this.state, guideStep(this.state, this.guideContext()));
+    const free = this.freeArea();
+    if (place && free && !this.inSight(place.x, place.y, free) && !this.guide.preview()) this.glideTo(place.x, place.y, free);
   }
 
   /** Opens the panel for a plot of wild land. */
@@ -1298,8 +1488,10 @@ class Game {
 
   private strokeStart(p: Point): boolean {
     if (this.renderer.eraAnimating) return false;
-    const under = buildingAt(this.state, Math.floor(p.gx), Math.floor(p.gy));
     const tool = this.tool;
+    // With no tool, what shows under the finger; a tool works on the ground itself.
+    const under = tool.type === 'none' ? this.renderer.pickBuilding(p.sx, p.sy, this.state).building
+      : buildingAt(this.state, Math.floor(p.gx), Math.floor(p.gy));
 
     // Something ready to collect under the finger while building or planting:
     // put the tool away and collect it, so the menu need not be closed first.
@@ -1323,7 +1515,7 @@ class Game {
       return true;
     }
     if (tool.type === 'none' && this.gatherable(under)) {
-      this.stroke = { type: 'harvest', count: 0, start: p, begun: false };
+      this.stroke = { type: 'harvest', count: 0, first: under, start: p, begun: false };
       return true;
     }
     return false;
@@ -1335,7 +1527,8 @@ class Game {
       this.paint(p);
       return;
     }
-    const under = buildingAt(this.state, Math.floor(p.gx), Math.floor(p.gy));
+    const under = stroke.type === 'harvest' && stroke.first && p === stroke.start ? stroke.first
+      : buildingAt(this.state, Math.floor(p.gx), Math.floor(p.gy));
     if (stroke.type === 'seed') this.sow(under);
     else if (under?.kind === 'field' && this.harvest(under, stroke.count)) stroke.count++;
     else if (under && BUILDINGS[under.kind].produce && this.collect(under, stroke.count)) stroke.count++;
@@ -1374,6 +1567,8 @@ class Game {
   private strokeMove(p: Point): void {
     const stroke = this.stroke;
     if (!stroke) return;
+    this.finger.x = p.sx;
+    this.finger.y = p.sy;
     if (stroke.type === 'build' && !BUILDINGS[stroke.kind].paint) {
       // Sliding back onto the menus puts the building back; say so while it is there.
       this.overMenu = this.cancelRects.some((r) => p.sx >= r.left && p.sx <= r.right && p.sy >= r.top && p.sy <= r.bottom);
@@ -1391,6 +1586,39 @@ class Game {
     this.act(stroke, p);
   }
 
+  /** Where the building finger is on the stage, and how long it has been by the edge. */
+  private finger = { x: 0, y: 0, waited: 0 };
+
+  /** Moves the map on while a finger slides a building, or lays a row, up to the edge of what shows. */
+  private pushEdge(dt: number): void {
+    const stroke = this.stroke;
+    const f = this.finger;
+    if (stroke?.type !== 'build' || !stroke.begun || this.overMenu) {
+      f.waited = 0;
+      return;
+    }
+    let bottom = stage.height;
+    for (const r of this.cancelRects) if (f.x > r.left && f.x < r.right) bottom = Math.min(bottom, r.top);
+    const across = edgePush(f.x, 0, stage.width, EDGE);
+    const down = edgePush(f.y, 0, bottom, EDGE);
+    // A finger that went down by the edge has to move further towards it to push.
+    const s = stroke.start;
+    const towards = (across !== 0 && across * (f.x - s.sx) > 0) || (down !== 0 && down * (f.y - s.sy) > 0);
+    f.waited = towards ? f.waited + dt : 0;
+    if (f.waited < EDGE_WAIT) return;
+    const view = this.renderer.view;
+    const by = EDGE_SPEED * view.span * dt;
+    const x = view.x;
+    const z = view.z;
+    const off = groundOffset(across, down, by, 1);
+    view.x += off.x;
+    view.z += off.z;
+    this.renderer.applyView();
+    if (view.x === x && view.z === z) return;
+    const g = this.renderer.screenToGround(f.x, f.y);
+    this.strokeMove({ gx: g.x, gy: g.y, sx: f.x, sy: f.y });
+  }
+
   private strokeEnd(p: Point, cancelled: boolean): void {
     const stroke = this.stroke;
     if (stroke && !cancelled) {
@@ -1401,11 +1629,18 @@ class Game {
           const at = this.anchor(stroke.kind, p);
           const error = this.build(stroke.kind, at.x, at.y, 0);
           if (error) this.refuse(error, stroke.kind);
-          else if (stroke.begun) this.guide.placed();
+          else {
+            this.keepInSight(at.x, at.y);
+            if (stroke.begun) this.guide.placed();
+          }
         }
       } else if (!stroke.begun) {
         // Pressed and let go without dragging: a tap acts on that one spot.
         this.act(stroke, stroke.start);
+      }
+      if (stroke.type === 'build' && stroke.placed > 0) {
+        const [x, y] = stroke.last.split(',');
+        this.keepInSight(Number(x), Number(y));
       }
     }
     this.stroke = null;
@@ -1420,14 +1655,21 @@ class Game {
     this.renderer.pokeBuilding(b, fallback);
   }
 
+  /** The last tap was on a villager or an animal: it is over and done with, not the first half of a double tap. */
+  private greeted = false;
+
   private tap(p: Point): void {
+    this.greeted = false;
     // One tap jumps an active era transformation straight to its end state.
     if (this.skipEra()) return;
     const gx = Math.floor(p.gx);
     const gy = Math.floor(p.gy);
+    // What shows under the finger. A roof or a treetop stands over ground further back, which the tap does not mean.
+    const touched = this.tool.type === 'none' ? this.renderer.pickBuilding(p.sx, p.sy, this.state) : null;
+    const standing = !!touched && touched.height > 0;
 
     // Past the map's edge is only scenery (see src/render/border.ts): a word on where the land goes, nothing more.
-    if (!inBounds(gx, gy)) {
+    if (!standing && !inBounds(gx, gy)) {
       this.select(null);
       if (this.tool.type !== 'none') return;
       const side = beyondSide(p.gx, p.gy);
@@ -1438,7 +1680,8 @@ class Game {
     // Moving creatures win over the ground or buildings under them (cheap screen-space pick).
     if (this.tool.type === 'none') {
       const hit = this.renderer.pickEntity(p.sx, p.sy, this.state);
-      if (hit) {
+      if (hit && !(touched && this.renderer.hides(touched, p.sx, p.sy, hit.x, hit.y))) {
+        this.greeted = true;
         this.select(null);
         if (hit.type === 'citizen') {
           const citizen = greetCitizen(this.state, hit.id);
@@ -1488,9 +1731,9 @@ class Game {
     }
 
     // A fish's shadow under the finger: try to catch it.
-    if (this.tool.type === 'none' && this.fish(p.gx, p.gy)) return;
+    if (this.tool.type === 'none' && !standing && this.fish(p.gx, p.gy)) return;
 
-    if (this.tool.type === 'none' && merchantHere(this.state) && this.renderer.onCart(gx, gy)) {
+    if (this.tool.type === 'none' && merchantHere(this.state) && (touched?.cart || (!standing && this.renderer.onCart(gx, gy)))) {
       this.closeBubble();
       this.select(null);
       if (!this.renderer.animatePart(-1, 'head', 'swing')) this.renderer.pokeCart();
@@ -1500,12 +1743,13 @@ class Game {
       this.hud.showMerchant();
       return;
     }
-    const under = buildingAt(this.state, gx, gy);
+    const under = touched ? touched.building : buildingAt(this.state, gx, gy);
     // Wild land: with no tool, a tap shows what the plot costs; tools cannot touch it.
-    if (inBounds(gx, gy) && !tileOwned(this.state, gx, gy)) {
+    const land = standing && under ? under : { x: gx, y: gy };
+    if (inBounds(land.x, land.y) && !tileOwned(this.state, land.x, land.y)) {
       if (this.tool.type === 'none') {
         this.closeBubble();
-        this.selectPlot(plotOfTile(gx, gy));
+        this.selectPlot(plotOfTile(land.x, land.y));
       }
       return;
     }
@@ -1624,6 +1868,12 @@ class Game {
     this.select(under);
   }
 
+  /** What was just built at a tile stays clear of the build menu. */
+  private keepInSight(x: number, y: number): void {
+    const b = buildingAt(this.state, x, y);
+    if (b) this.reveal(b, true);
+  }
+
   private hover(p: Point | null): void {
     this.hovering = !!p;
     if (this.stroke) return;
@@ -1639,11 +1889,11 @@ class Game {
     for (const event of events) {
       switch (event.type) {
         case 'levelup': {
-          const unlocked = [
-            ...Object.values(BUILDINGS).filter((d) => d.level === event.level).map((d) => d.name),
-            ...Object.values(CROPS).filter((d) => d.level === event.level).map((d) => d.name),
-          ];
-          this.hud.toast(`⭐ Level ${event.level}!${unlocked.length ? ` New: ${unlocked.join(', ')}` : ''}`, 'good');
+          const crops = Object.values(CROPS).filter(d => d.level === event.level).map(d => d.emoji + ' ' + d.name);
+          const buildings = Object.values(BUILDINGS).filter(d => d.level === event.level && (d.era ?? 0) <= this.state.era);
+          const names = [...crops, ...buildings.slice(0, 2).map(d => d.name)];
+          if (buildings.length > 2) names.push('+' + (buildings.length - 2) + ' more');
+          this.hud.toast('⭐ Level ' + event.level + '! ' + names.join(' · '), 'good');
           this.audio.play('levelup');
           break;
         }
@@ -1793,17 +2043,20 @@ class Game {
     if (this.selectedPlot !== null && this.state.owned[this.selectedPlot]) this.select(null);
 
     this.controls.update(dt);
+    this.pushEdge(dt);
     const glide = this.glide;
     if (glide) {
-      glide.t = Math.min(1, glide.t + dt / 0.35);
+      glide.t = Math.min(1, glide.t + dt / (glide.seconds ?? 0.35));
       const e = 1 - (1 - glide.t) ** 3;
       const view = this.renderer.view;
       view.x = glide.fromX + (glide.toX - glide.fromX) * e;
       view.z = glide.fromZ + (glide.toZ - glide.fromZ) * e;
+      if (glide.zoom) view.span = glide.zoom.from + (glide.zoom.to - glide.zoom.from) * e;
       this.renderer.applyView();
       if (glide.t >= 1) {
         if (glide.cover !== undefined) this.renderer.coverBottom = glide.cover;
         this.glide = null;
+        glide.end?.();
       }
     }
     const eraCam = this.eraCam;
@@ -1851,9 +2104,13 @@ class Game {
       this.syncCover();
       if (this.bubble) this.refreshBubble();
       this.guide.update(this.state, this.guideContext());
+      this.followGuide();
       this.showSuggestion();
+      if (this.hud.sheetKind) this.map.close();
+      this.map.update(this.state);
     }
     this.guide.frame();
+    this.map.follow(this.renderer.view);
     if (now - this.lastSave > 10000) this.scheduleSave();
   };
 }
