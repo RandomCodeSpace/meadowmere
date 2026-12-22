@@ -27,6 +27,7 @@ export const CHANGELOG: ChangeEntry[] = [
       'The church, the fair, the bandstand and the garden light their lamps at night, and paper lanterns shine on the grass.',
       'Hedges, roses and gardens have the greens of the trees beside them, and some roofs and fences no longer flicker.',
       'The lamps by the doors are softer glass now. A single path tile is a few stepping stones in the grass.',
+      'Your village is safer: the game keeps a copy from before each update, and opens it even when a part of the save is damaged.',
     ],
   },
   {

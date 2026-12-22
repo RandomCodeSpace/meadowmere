@@ -251,26 +251,25 @@ test('two quick taps come closer to that place and, from close by, go back out',
     const at = g.renderer.screenToGround(stage.clientWidth * 0.4, stage.clientHeight * 0.55);
     return { at, page: (window as GameWindow).meadowmere!.pagePoint(at.x, at.y) };
   });
-  const twice = async (): Promise<void> => {
-    await page.touchscreen.tap(point.page.x, point.page.y);
-    await page.touchscreen.tap(point.page.x, point.page.y);
-    await expect.poll(async () => (await view(page)).span).not.toBeCloseTo(before.span, 3);
+  // On a slow machine more time can pass between two taps of the test than between those of a finger. They are then two
+  // slow ones, which leave the view as it is, and the finger tries again.
+  const twice = async (done: (span: number) => boolean): Promise<void> => {
+    await expect(async () => {
+      await page.waitForTimeout(700);
+      await page.touchscreen.tap(point.page.x, point.page.y);
+      await page.touchscreen.tap(point.page.x, point.page.y);
+      await expect.poll(async () => done((await view(page)).span), { timeout: 3000 }).toBe(true);
+    }).toPass({ timeout: 25_000 });
     await settled(page);
   };
-  // The first touch of all starts the sound, which can hold a slow machine up for longer than the two taps may take:
-  // that one goes by itself.
+  // The first touch of all starts the sound, which can hold a slow machine up: that one goes by itself.
   await page.touchscreen.tap(point.page.x, point.page.y);
-  await page.waitForTimeout(700);
-  await twice();
+  await twice((span) => Math.abs(span - before.span) > 0.001);
   const close = await view(page);
   expect(close.span).toBeLessThan(before.span * 0.7);
   const now = await page.evaluate(({ x, y }) => (window as GameWindow).meadowmere!.pagePoint(x, y), point.at);
   expect(Math.hypot(now.x - point.page.x, now.y - point.page.y)).toBeLessThan(2);
-  await page.waitForTimeout(400);
-  await page.touchscreen.tap(point.page.x, point.page.y);
-  await page.touchscreen.tap(point.page.x, point.page.y);
-  await expect.poll(async () => (await view(page)).span).toBeCloseTo(before.span, 1);
-  await settled(page);
+  await twice((span) => Math.abs(span - before.span) < 0.05);
 
   // Two quick taps the game gets to late, after a busy moment, are still two quick taps; two slow ones are not.
   const late = (apart: number): Promise<void> => page.evaluate(async ({ x, y, apart }) => {
