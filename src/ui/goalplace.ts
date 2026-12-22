@@ -14,12 +14,13 @@ export function stepPlace(state: GameState, step: GuideStep | null): Place | nul
       const b = state.byId.get(step.id);
       return b ? { ...centreOf(b), count: 1 } : null;
     }
+    case 'fish':
+      return { ...step.at[0]!, count: 1 };
     case 'plot': {
       const r = plotRect(step.plots[0]!);
       return { x: r.x + r.w / 2, y: r.y + r.h / 2, count: 1, plot: step.plots[0]! };
     }
     case 'wagon':
-    case 'fish':
     case 'landmark':
       return { x: step.x, y: step.y, count: 1 };
     case 'place':

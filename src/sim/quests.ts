@@ -28,7 +28,7 @@ export interface Quest {
   landmark?: boolean;
   /** True while the goal is still out of reach: the ones after it come up first (see `goalIndex`). */
   waits?(state: GameState): boolean;
-  /** One that waits steps back even when it had come up. */
+  /** One that waits steps back even when it had come up, and comes back when it no longer waits. */
   steps?: boolean;
   /** [current, target] */
   progress(state: GameState): [number, number];
@@ -93,6 +93,11 @@ function schoolFarOff(state: GameState): boolean {
   return !payableWithin(state, improvementCost(state, school.kind), GOAL_WAIT_MINUTES);
 }
 
+/** True while the school is finding out a key technology the next hall asks for. */
+function learningKey(state: GameState): boolean {
+  return !!state.research && leftBehind(state).find((g) => g.group === 'research')!.techs.includes(state.research.tech);
+}
+
 /** True while there is nothing to do for a landmark: one is being worked on, none is open, or its next step takes longer than `GOAL_WAIT_MINUTES` to save for. */
 function landmarkFarOff(state: GameState): boolean {
   const kind = nextLandmark(state);
@@ -138,7 +143,9 @@ function eraGoal(id: string, era: number, reward: number): Quest {
 function readyGoals(era: number): Quest[] {
   const opens = (group: Group): boolean => group === 'research' || Object.values(BUILDINGS).some((d) =>
     d.improve && d.era === era && upkeepGroup(d.kind) === group);
-  return GROUPS.filter(opens).map((group) => ({
+  return GROUPS.filter(opens).map((group): Quest => ({
+    // While the school teaches one of them there is nothing to do for it: the goals after it come up until the school is free.
+    ...(group === 'research' ? { waits: learningKey, steps: true } : {}),
     id: `ready_${group}_${era}`, group, text: `${GROUP_INFO[group].goal} for the ${ERAS[era + 1]!.name}`, reward: 100 * (era + 1),
     progress: (s) => {
       if (s.era > era) return [1, 1];
@@ -367,7 +374,7 @@ export function questInEra(quest: number, era: number): number {
  * The goal the player is on: the first that is not paid (`state.quest`), or
  * while that one waits (`Quest.waits`) the next that does not. A goal that has
  * come up stays up, unless it is one that steps back (`Quest.steps`: a landmark,
- * while its workers are busy). A goal of using a technology is never brought
+ * while its workers are busy; the key skills, while the school teaches one). A goal of using a technology is never brought
  * forward past the school's, which it builds on; a second landmark never past the first.
  */
 export function goalIndex(state: GameState): number {

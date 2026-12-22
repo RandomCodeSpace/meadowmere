@@ -23,6 +23,17 @@ export const CHANGELOG: ChangeEntry[] = [
     ],
   },
   {
+    id: '2026-12-23f',
+    date: '23 December',
+    items: [
+      'The hand leads you on from the Village: it keeps the wood and stone your goal needs, and shows you where to get more.',
+      'When your village is short of food, the hand shows you what to harvest and sow, in every age.',
+      'Tap a growing crop, then the name of its field: there you improve it or choose a crop to keep. A full building opens too, and says what makes room.',
+      'In the later ages the hand knows every goal too: where more beds come from, which fish is new for your book, what is left to improve.',
+      'While the school teaches a skill you need, the next goal comes up. It only points at a fish you can see, never at one behind a roof.',
+    ],
+  },
+  {
     id: '2026-12-23c',
     date: '23 December',
     items: [
