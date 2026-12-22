@@ -125,7 +125,8 @@ test('tapping villagers, animals, trees, crops, decor and ponds opens anchored b
   await tapMap(page, henPt!);
   await expect(bubble).toBeVisible();
   await expect(bubble).toHaveAttribute('data-kind', 'animal');
-  await expect(bubble.getByRole('img', { name: /eggs/ })).toBeVisible();
+  // What the hens bring: food, and how much.
+  await expect(bubble.getByRole('img', { name: `${BUILDINGS.coop.produce!.amount} food`, exact: true })).toBeVisible();
   await expect(bubble.getByRole('img', { name: 'Time left' })).toBeVisible();
 
   // ---- Make a cottage with a walking villager and tap the villager ----
