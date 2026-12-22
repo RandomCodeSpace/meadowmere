@@ -17,7 +17,7 @@ export const CHANGELOG: ChangeEntry[] = [
     id: '2026-12-23',
     date: '23 December',
     items: [
-      'The ships by the coast talk to you now. Look for the sign over a ship: it trades, asks for help or brings a map, and gives presents, rare fish and more.',
+      'The ships by the coast talk to you now. Look for the sign over a ship. Every kind has its own name: it trades, asks for help or brings a map, and gives presents, rare fish and more.',
       'A present is never lost: put it away, and it waits in Build, under Pretty.',
       'Every season has a festival now. Harvests, fish, wishes, improvements and research fill its bar, and then the whole village meets in the square.',
       'Each of the twelve festivals gives a decoration that nothing else gives. Put it where you like, move it, or put it away for later.',

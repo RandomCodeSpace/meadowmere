@@ -29,7 +29,10 @@ test('the sign over a ship opens its strip, and a present from the sea is put up
   await pin.tap();
   const strip = page.locator('#panel[data-view="ships"]');
   await expect(strip.locator('.ship')).toHaveCount(1);
+  await expect(strip).toContainText('The Marigold');
   await expect(strip).toContainText('A present for you');
+  // There is enough: only what is asked.
+  await expect(strip.locator('.want')).toHaveText('30');
 
   // Closed, and opened again by the sign over the ship.
   await page.locator('#panel .close').tap();

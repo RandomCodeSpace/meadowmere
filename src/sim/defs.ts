@@ -1235,7 +1235,7 @@ export type ShipAsk =
 export type ShipGift = 'coins' | 'goods' | 'xp' | 'glad' | 'decor' | 'fish' | 'research' | 'work';
 
 export interface ShipDef {
-  /** Who is on board. */
+  /** The ship's own name, over what they say: a player knows an old friend by it. */
   name: string;
   /** What they say. {n}: how many. {what}: the resource. {gives}: the goods they give for it. {place}: the building. {part}: which of the parts. */
   text: string;
@@ -1256,25 +1256,25 @@ export type ShipKind =
 
 /** Every kind of ship. A new one is one more row (and its id above). Never remove a row: saves name them. */
 export const SHIPS: Record<ShipKind, ShipDef> = {
-  trader: { name: 'Trader', text: 'We buy {n} {what}. The price changes.', emoji: '🪙', age: 1, ask: { do: 'sell' }, gives: 'coins', weight: 2 },
-  bottle: { name: 'Message in a bottle', text: 'A map in a bottle! Find the place.', emoji: '✉️', age: 1, ask: { do: 'find' }, gives: 'decor' },
-  nets: { name: 'Fishing boat', text: 'Our net is torn. Please catch {n} fish.', emoji: '🐟', age: 1, ask: { do: 'count', stat: 'caught', most: 3 }, gives: 'xp' },
-  mast: { name: 'Damaged ship', text: 'Our mast is broken. We need {n} {what}.', emoji: '🔨', age: 1, ask: { do: 'bring', what: 'wood' }, gives: 'xp' },
-  gardener: { name: 'Gardener', text: 'A present for you, for {n} {what}.', emoji: '🌷', age: 1, ask: { do: 'bring', what: 'most' }, gives: 'decor' },
-  cargo: { name: 'Cargo ship', text: 'Take our {gives} for {n} {what}.', emoji: '📦', age: 2, ask: { do: 'swap' }, gives: 'goods', weight: 2 },
-  passenger: { name: 'Passenger', text: 'I came to see your {place}. Where is it?', emoji: '🧳', age: 2, ask: { do: 'sight' }, gives: 'glad' },
-  guests: { name: 'Festival guests', text: 'Festival guests are hungry: {n} {what}.', emoji: '👥', age: 2, ask: { do: 'bring', what: 'food' }, gives: 'glad', during: 'festival', weight: 8 },
-  fishmonger: { name: 'Sea people', text: 'A rare fish for you, for {n} {what}.', emoji: '🎣', age: 2, ask: { do: 'bring', what: 'most' }, gives: 'fish' },
-  race: { name: 'Boat race', text: 'A race! Our rowers need {n} {what}.', emoji: '🚣', age: 3, ask: { do: 'race' }, gives: 'decor', during: 'wind', weight: 8 },
-  players: { name: 'Musicians', text: 'We play music for {n} {what}.', emoji: '🎺', age: 3, ask: { do: 'bring', what: 'food' }, gives: 'glad' },
-  builders: { name: 'Builders', text: 'We help you build, for {n} {what}.', emoji: '🚧', age: 3, ask: { do: 'bring', what: 'most' }, gives: 'work', weight: 2 },
-  scholar: { name: 'Scholar', text: 'I help your school, for {n} {what}.', emoji: '📖', age: 4, ask: { do: 'bring', what: 'most' }, gives: 'research', weight: 2 },
-  big_order: { name: 'Big order', text: 'We need {n} {what}. Part {part} of 3.', emoji: '📋', age: 5, ask: { do: 'parts' }, gives: 'xp', weight: 3 },
-  explorers: { name: 'Explorers', text: 'We sail far away. We need {n} {what}.', emoji: '🧭', age: 5, ask: { do: 'bring', what: 'stone' }, gives: 'xp' },
-  painter: { name: 'Painter', text: 'I want to paint your {place}. Where is it?', emoji: '🎨', age: 6, ask: { do: 'sight' }, gives: 'decor' },
-  sun_ship: { name: 'Sun ship', text: 'We light up your village, for {n} {what}.', emoji: '🌞', age: 6, ask: { do: 'bring', what: 'most' }, gives: 'glad' },
-  fallen_star: { name: 'Star watchers', text: 'A star fell near here. Find it.', emoji: '🌟', age: 7, ask: { do: 'find' }, gives: 'xp' },
-  sky_ship: { name: 'Sky ship', text: 'Our sky ship has room for {n} {what}.', emoji: '☁️', age: 7, ask: { do: 'bring', what: 'most' }, gives: 'xp', weight: 2 },
+  trader: { name: 'The Copper Penny', text: 'We buy {n} {what}. The price changes.', emoji: '🪙', age: 1, ask: { do: 'sell' }, gives: 'coins', weight: 2 },
+  bottle: { name: 'A bottle at sea', text: 'A map in a bottle! Find the place.', emoji: '✉️', age: 1, ask: { do: 'find' }, gives: 'decor' },
+  nets: { name: 'The Little Herring', text: 'Our net is torn. Please catch {n} fish.', emoji: '🐟', age: 1, ask: { do: 'count', stat: 'caught', most: 3 }, gives: 'xp' },
+  mast: { name: 'The Old Oak', text: 'Our mast is broken. We need {n} {what}.', emoji: '🔨', age: 1, ask: { do: 'bring', what: 'wood' }, gives: 'xp' },
+  gardener: { name: 'The Marigold', text: 'A present for you, for {n} {what}.', emoji: '🌷', age: 1, ask: { do: 'bring', what: 'most' }, gives: 'decor' },
+  cargo: { name: 'The Big Barrel', text: 'Take our {gives} for {n} {what}.', emoji: '📦', age: 2, ask: { do: 'swap' }, gives: 'goods', weight: 2 },
+  passenger: { name: 'The mail boat', text: 'I came to see your {place}. Where is it?', emoji: '🧳', age: 2, ask: { do: 'sight' }, gives: 'glad' },
+  guests: { name: 'The lantern boat', text: 'Festival guests are hungry: {n} {what}.', emoji: '👥', age: 2, ask: { do: 'bring', what: 'food' }, gives: 'glad', during: 'festival', weight: 8 },
+  fishmonger: { name: 'The Silver Fin', text: 'A rare fish for you, for {n} {what}.', emoji: '🎣', age: 2, ask: { do: 'bring', what: 'most' }, gives: 'fish' },
+  race: { name: 'The Swift Oar', text: 'A race! Our rowers need {n} {what}.', emoji: '🚣', age: 3, ask: { do: 'race' }, gives: 'decor', during: 'wind', weight: 8 },
+  players: { name: 'The music boat', text: 'We play music for {n} {what}.', emoji: '🎺', age: 3, ask: { do: 'bring', what: 'food' }, gives: 'glad' },
+  builders: { name: 'The Iron Hammer', text: 'We help you build, for {n} {what}.', emoji: '🚧', age: 3, ask: { do: 'bring', what: 'most' }, gives: 'work', weight: 2 },
+  scholar: { name: 'The book ship', text: 'I help your school, for {n} {what}.', emoji: '📖', age: 4, ask: { do: 'bring', what: 'most' }, gives: 'research', weight: 2 },
+  big_order: { name: 'The Long Haul', text: 'We need {n} {what}. Part {part} of 3.', emoji: '📋', age: 5, ask: { do: 'parts' }, gives: 'xp', weight: 3 },
+  explorers: { name: 'The ice ship', text: 'We sail far away. We need {n} {what}.', emoji: '🧭', age: 5, ask: { do: 'bring', what: 'stone' }, gives: 'xp' },
+  painter: { name: 'The Paintbox', text: 'I want to paint your {place}. Where is it?', emoji: '🎨', age: 6, ask: { do: 'sight' }, gives: 'decor' },
+  sun_ship: { name: 'The sun ship', text: 'We light up your village, for {n} {what}.', emoji: '🌞', age: 6, ask: { do: 'bring', what: 'most' }, gives: 'glad' },
+  fallen_star: { name: 'The Stargazer', text: 'A star fell near here. Find it.', emoji: '🌟', age: 7, ask: { do: 'find' }, gives: 'xp' },
+  sky_ship: { name: 'The Cloud Rider', text: 'Our sky ship has room for {n} {what}.', emoji: '☁️', age: 7, ask: { do: 'bring', what: 'most' }, gives: 'xp', weight: 2 },
 };
 
 /** Ships that want something at once, for each era (later ones keep to the last): one, and two from the fifth on. */

@@ -53,7 +53,7 @@ export abstract class Stall implements PanelView {
 }
 
 /** A part of a trade in words, for screen readers. */
-const words = (p: TradePart): string => `${number(p.count)} ${p.name}`;
+export const words = (p: TradePart): string => `${number(p.count)} ${p.name}`;
 
 /**
  * After a wish is granted the row closes up under the finger: for this long

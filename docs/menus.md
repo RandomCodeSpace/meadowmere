@@ -36,7 +36,7 @@ what it does ("Erase it"), close means no, and it takes no yes in its first mome
 | the face | happiness: what lifts it and which need falls short |
 | the gear | Settings: Play, Looks, Village and Cloud |
 | the clipboard | what villagers wish for, a caravan's order first; over the strip the ships while one wants something, the season's festival, the merchant while he is here and the fish book |
-| the sign over a ship | the ships that want something, that one first: what each asks for, what it gives, how long it waits, and "Give" or "Show me" |
+| the sign over a ship | the ships that want something, that one first: its name, what it asks for (with what there is only while that is too little), what it gives, how long it waits, and "Give" or "Show me" |
 | the map | the whole world, see below |
 | something small in the village | a label straight over it |
 

@@ -83,9 +83,12 @@ const eraOf = (kind: ShipKind): number => SHIPS[kind].age - 1;
 describe('the kinds of ship', () => {
   it('are enough, in every age, with short words and a picture, and most take goods and give no coins', () => {
     expect(KINDS.length).toBeGreaterThanOrEqual(8);
+    // Each has a name of its own.
+    expect(new Set(KINDS.map((k) => SHIPS[k].name)).size).toBe(KINDS.length);
     for (let age = 1; age <= 7; age++) expect(KINDS.some((k) => SHIPS[k].age === age), `age ${age}`).toBe(true);
     for (const kind of KINDS) {
       expect(SHIPS[kind].text.length, kind).toBeLessThanOrEqual(46);
+      expect(SHIPS[kind].name.length, kind).toBeLessThanOrEqual(18);
       expect(iconName(SHIPS[kind].emoji), kind).not.toBe('unknown');
     }
     const takes = KINDS.filter((k) => ['bring', 'swap', 'race', 'parts', 'sell'].includes(SHIPS[k].ask.do));
