@@ -35,7 +35,7 @@ function ready(): GameState {
   insertBuilding(state, 'townhall', TOWNHALL_X, TOWNHALL_Y);
   state.level = MAX_LEVEL;
   state.coins = 1e6;
-  state.wood = state.stone = 5000;
+  state.wood = state.stone = 10_000;
   recompute(state);
   return state;
 }

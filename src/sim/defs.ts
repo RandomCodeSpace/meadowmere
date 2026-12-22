@@ -302,7 +302,7 @@ export const AGES = 7;
  * What a level gives stands in its row.
  */
 export const IMPROVE_COINS: readonly number[] = [0, 450, 1000, 3600, 5100, 14300, 22000];
-export const IMPROVE_MATERIAL: readonly number[] = [0, 10, 24, 80, 160, 240, 320];
+export const IMPROVE_MATERIAL: readonly number[] = [0, 10, 24, 110, 240, 340, 470];
 export const IMPROVE_XP: readonly number[] = [0, 20, 40, 70, 110, 160, 220];
 
 /** A value of a building: the same at every level, or a list with one for each (null where a level has none). */
