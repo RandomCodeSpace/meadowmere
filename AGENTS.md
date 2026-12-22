@@ -227,6 +227,11 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   all in the shadow map; their lamps and steam join the village's own. A step that goes up while the village runs is told of
   (`onStep`, the camera glides there) and springs up as the camera arrives. Their models are a pack of their own
   (`models-landmarks.bin`), asked for after the first frame and kept offline once a village has them.
+  **The Great Works** (`GREAT_WORK_KINDS` in `defs.ts`, `src/sim/greatworks.ts`: a tower and a lift of 3x3 tiles in the valley, a garden in
+  the sea at `windGardenSite`, which the ships leave free) are built in eight steps, `<name>_1` to `_8`. There are no rules for them yet:
+  the renderer reads `state.works`, which nothing sets. `?works=5` or `?works=tower_of_light:8,sky_lift:3` shows them, whatever the village has.
+  `greatworkview.ts` draws them as the landmarks are drawn; its table `LIGHTS` says which lamps burn at which step and light the ground, and
+  `MILLS` where the one rotor of the art turns. Each has a pack of its own (`models-<name>.bin`), loaded once it is begun.
   `pick.ts` finds what a finger touches: the nearest model as drawn along the line of sight
   (`GameRenderer.pickBuilding`), floating markers first. With no tool in hand taps go through it, never
   straight to the ground tile, which lies behind a roof; tools still work on the ground.
@@ -288,6 +293,7 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   hangs badly). `OWN_LIGHTS` in `pack.ts` lists the lit colours that keep their hue after dark; `LIT_COLORS` all glow warm.
 - `art/landkit.py` — the shapes, building sites and rules of the landmarks; `art/build_landmarks_{coast,mountains,forest,road}.py`
   build three each: `<name>_0` ruin, `_1` cleared, `_2` being built, `_3` finished (at most 1,500 triangles), each with a `_far` (60).
+- `art/build_great_works.py` — the Great Works: eight steps of each (at most 2,500 triangles), each with a `_far` (80). Its `MILLS` and that of `greatworkview.ts` must agree.
 - `art/build_people.py` — the villagers: two bodies and three hats for each age, and the heads every age shares. In a body
   plain white is the cloth that takes the villager's colour (`CLOTH_COLORS`); `markDyed` in `models.ts` keeps the rest.
 - `art/build_vehicles.py` — the vehicle of each age (one model each, so all the traffic is one draw) the merchant's
@@ -298,7 +304,7 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   cannot fall behind the GLBs, and a machine without Blender builds the game from what is in `art/`.
 - `public/probe.html` — standalone page that measures the real frame rate on a phone.
 - `tests/sim.test.ts` — the rules. `tests/menus.test.ts` — what the menus read: resources, facts, pictures, font. `tests/regions.test.ts` — the outer regions, caravans, the camera limits. `tests/water.test.ts` — fish, the fish book, water buildings, leisure on the water. `tests/coast.test.ts`, `tests/shore.test.ts` — the coast, and saves from before the sea. `tests/vista.test.ts` — the weather's plan, fog, the snow line and wind. `tests/research.test.ts` — research, every effect, the hall's key technologies, saves from before it. `tests/hands.test.ts` — buildings that look after themselves, storage limits, saves. `tests/resources.test.ts` — the four resources, helpers, and that nothing comes from nothing. `tests/upkeep.test.ts` — nothing left behind, improvements that take time. `tests/sim-cache.test.ts` — the indexes the rules look buildings up in. `tests/helpers.ts` — `improve`, `put`, `catchUp` and other small helpers for tests. `tests/old-saves.test.ts` — real saves from before the four resources (`tests/fixtures/`). `tests/boundaries.test.ts` — fence and wall pieces. `tests/pack.test.ts` — the model pack and thumbnails against
-  their sources in `art/`. `tests/landmarks.test.ts` — where the landmarks stand, over 400 villages and the old saves. `tests/restoring.test.ts` — the landmarks' numbers, steps, gifts, goals, workers and saves. `tests/places.test.ts` — the map's geometry, the places it lists, picking by line of sight. `tests/e2e/` — the browser play tests.
+  their sources in `art/`. `tests/landmarks.test.ts` — where the landmarks stand, over 400 villages and the old saves. `tests/greatworks.test.ts` — where the Wind Garden lies, how the Great Works are drawn and lit. `tests/restoring.test.ts` — the landmarks' numbers, steps, gifts, goals, workers and saves. `tests/places.test.ts` — the map's geometry, the places it lists, picking by line of sight. `tests/e2e/` — the browser play tests.
 
 ## Rules for every agent, on every machine
 

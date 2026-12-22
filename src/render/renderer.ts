@@ -8,7 +8,7 @@ import { ICONS_FILE, iconIndex } from '../icons';
 import {
   BUILDINGS, CANAL_DIG_SECONDS, CITIZEN_BODIES, CITIZEN_CHILD_HEAD, CHILD_SIZE, CITIZEN_HEADS, CITIZEN_JOB_HEADS, MAP_H, MAP_W,
   TREE_REGROW_SECONDS, NEED_ORDER, NEED_INFO, CLOTH_COLORS, CROPS, ERAS, BASE_KIND, PATH_STYLES,
-  isKind, type LandmarkKind, type BuildingKind, type CropKind, type Trade, PLOT_COUNT,
+  isKind, GREAT_WORK_STEPS, type GreatWorkKind, type LandmarkKind, type BuildingKind, type CropKind, type Trade, PLOT_COUNT,
 } from '../sim/defs';
 import {
   buildingAt, cropStage, hash2, inBounds, landError, landLevel, landPrice, onWildLand, plotRect, plotsBought, produceReady, waitsForRoom,
@@ -53,6 +53,8 @@ import { OWN_COLOR, patchSoil, soilUniforms } from './soil';
 import { LighthouseLight, Ships } from './harbour';
 import { Landmarks } from './landmarkview';
 import { FINISHED, type LandmarkSteps } from '../sim/landmarks';
+import { GreatWorksView, worksToLookAt } from './greatworkview';
+import type { GreatWorks } from '../sim/greatworks';
 import { UNMARK_VERTEX, dyeCloth, type ModelLibrary } from './models';
 
 // The camera never rotates, so its axes are constants.
@@ -1227,8 +1229,13 @@ export class GameRenderer {
     this.water = new Water(this.scene, this.wild, this.atmosphere, this.lighthouse.onWater, this.ships.wakes);
     this.landmarks = new Landmarks(this.scene, models, this.material);
     this.landmarks.onShow = (site, y, step) => {
-      this.landmarkBurst(site.x, y, site.z, site.half, step);
-      this.onLandmark?.(step);
+      this.raisedBurst(site.x, y, site.z, site.half, step === FINISHED);
+      this.onRaised?.(step === FINISHED);
+    };
+    this.works = new GreatWorksView(this.scene, models, this.material);
+    this.works.onShow = (site, step) => {
+      this.raisedBurst(site.x, site.y, site.z, site.half, step === GREAT_WORK_STEPS);
+      this.onRaised?.(step === GREAT_WORK_STEPS);
     };
     const makeOverlay = (geo: THREE.BufferGeometry, cap: number): THREE.InstancedMesh => {
       const m = new THREE.InstancedMesh(geo, this.material, cap);
@@ -1831,8 +1838,17 @@ export class GameRenderer {
     return this.landmarks.pick(sx, sy, this.width / 2 / this.halfW, (x, y, height) => this.groundToScreen(x, y, height));
   }
 
-  /** Told when a step of a landmark, done while the village runs, springs up. */
-  onLandmark: ((step: number) => void) | null = null;
+  /** The Great Works (see greatworkview.ts), and the steps the test link shows some at. */
+  readonly works: GreatWorksView;
+  testWorks: Partial<Record<GreatWorkKind, number>> | null = null;
+  private worksShown: GreatWorks | undefined;
+  /** The Great Work under a finger, or null (see `pickBuilding`). */
+  pickWork(sx: number, sy: number): GreatWorkKind | null {
+    return this.works.pick(sx, sy, this.width / 2 / this.halfW, (x, y, height) => this.groundToScreen(x, y, height));
+  }
+
+  /** Told when a step of a landmark or a Great Work, done while the village runs, springs up. */
+  onRaised: ((finished: boolean) => void) | null = null;
 
   private syncBuildings(state: GameState): void {
     const landmarks = this.testLandmarks ?? state.landmarks;
@@ -1855,7 +1871,9 @@ export class GameRenderer {
       const land = this.border.build(this.coast, true);
       this.landmarks.place(land, this.border.terrain!);
       this.grass = grassColors(state.seed, (x, y) => land.sand(x, y));
-      this.landmarkRev = -1;
+      this.landmarkRev = this.workRev = -1;
+      this.works.place(state);
+      this.worksShown = this.testWorks ? worksToLookAt(this.testWorks, state) : undefined;
       this.ships.chart(land);
       this.shores = shoresOf(this.coast, land.stacks(), land);
       // A village was loaded: its land shows as it is, without a fade, under its own sky.
@@ -1870,6 +1888,7 @@ export class GameRenderer {
       this.shownEra = state.era;
     }
     this.syncLandmarks(landmarks);
+    this.syncWorks(this.worksShown ?? state.works);
     if (this.models.version !== this.modelsVersion && this.lastRev !== -1) {
       this.refreshLoadedModels(state);
     }
@@ -2302,8 +2321,18 @@ export class GameRenderer {
     this.lighthouse.place(marks.lamp);
   }
 
-  /** A step of a landmark is done: dust from its foot and a shower of light, and fireworks once it is whole again. */
-  private landmarkBurst(x: number, y: number, z: number, half: number, step: number): void {
+  private workRev = -1;
+
+  private syncWorks(works: GreatWorks | undefined): void {
+    this.works.sync(works, this.clock);
+    if (this.works.rev === this.workRev) return;
+    this.workRev = this.works.rev;
+    this.glowRev = -1;
+    this.shadowsDirty = true;
+  }
+
+  /** A step of a landmark or a Great Work is done: dust from its foot and a shower of light, and fireworks once it is whole. */
+  private raisedBurst(x: number, y: number, z: number, half: number, finished: boolean): void {
     const p = this.particles;
     for (let i = 0; i < 34; i++) {
       const a = (i / 34) * Math.PI * 2;
@@ -2320,7 +2349,7 @@ export class GameRenderer {
         1.2 + Math.random() * 0.8, 0.14 + Math.random() * 0.1, -0.04, 1.1, this.sparkleColor,
       );
     }
-    if (step === FINISHED) this.eraBurst(x, z);
+    if (finished) this.eraBurst(x, z);
   }
 
   /** Steam from the hot spring, cold mist that rolls out of the ice cave, smoke from the inn. */
@@ -3706,6 +3735,7 @@ export class GameRenderer {
         }
       }
     }
+    this.works.lights(null, pools);
     this.lampPools.set(pools);
     this.layoutWaterLife(state);
     // The light that falls out of the windows of every house that is lived or worked in.
@@ -3720,6 +3750,7 @@ export class GameRenderer {
     }
     for (const b of this.ships.berths) spots.push(b.x + 1.6, 2, b.z + 1.6, -3);
     this.landmarks.lamps(spots);
+    this.works.lights(spots, null);
     this.lampGlows.set(spots);
     spots.length = lamps;
   }
@@ -3814,6 +3845,7 @@ export class GameRenderer {
     this.flagPhase = (this.flagPhase + dt * 2.6 * (0.7 + 1.3 * sky.wind)) % (Math.PI * 2000);
 
     if (this.landmarks.any) this.landmarks.update(this.detail === Detail.Far, time, this.shows, this.sailAngle, this.flagPhase, sky.wind, this.wheelAngle);
+    this.works.update(this.detail === Detail.Far, time, this.shows, this.sailAngle, this.flagPhase, sky.wind, this.wheelAngle);
 
     this.ground.setBloom(atmo.winter < 0.6);
     this.ground.setBuried(atmo.uniforms.uSnow.value.w > 0.72);

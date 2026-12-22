@@ -14,9 +14,10 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateSync, gzipSync, inflateSync, constants } from 'node:zlib';
 import {
-  BASE_PACK_FILE, LANDMARK_PACK_FILE, LIT_COLORS, OWN_LIGHTS, PACK_MAGIC, PACK_VERSION, agePackFile, allModelKeys, landmarkModelKeys, octDecode,
-  splitModelKeys, thumbnailKeys,
+  BASE_PACK_FILE, LANDMARK_PACK_FILE, LIT_COLORS, OWN_LIGHTS, PACK_MAGIC, PACK_VERSION, agePackFile, allModelKeys, greatWorkModelKeys, greatWorkPackFile,
+  landmarkModelKeys, octDecode, splitModelKeys, thumbnailKeys,
 } from '../src/render/pack.ts';
+import { GREAT_WORK_KINDS } from '../src/sim/defs.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const PARTS_FILE = join(ROOT, 'art', 'parts.json');
@@ -386,9 +387,9 @@ function shippedModelKeys(parts, military = false) {
   return keys;
 }
 
-/** The landmarks with their moving parts. */
-function shippedLandmarkKeys(parts) {
-  const own = new Set(landmarkModelKeys());
+/** Models with their moving parts: those of the landmarks, or of a Great Work. */
+function withParts(keys, parts) {
+  const own = new Set(keys);
   return [...own, ...Object.keys(parts).filter((key) => own.has(key.split('__')[0]))];
 }
 
@@ -432,7 +433,7 @@ export function buildModelPack(options = {}) {
 
 /**
  * Builds the split model packs: one base file (models without an age), one
- * file per age (`models-a1.bin`..`models-a<LAST_AGE>.bin`) and one for the landmarks.
+ * file per age (`models-a1.bin`..`models-a<LAST_AGE>.bin`) and one for the landmarks and each Great Work.
  * @param {{ compress?: boolean, military?: boolean }} [options]
  * @returns {{ files: Map<string, { bytes: Uint8Array, count: number }>, missing: string[], count: number }}
  */
@@ -452,10 +453,12 @@ export function buildModelPacks(options = {}) {
     missing.push(...pack.missing);
     count += pack.count;
   }
-  const landmarks = packModelKeys(shippedLandmarkKeys(parts), parts, options.compress);
-  files.set(LANDMARK_PACK_FILE, { bytes: landmarks.bytes, count: landmarks.count });
-  missing.push(...landmarks.missing);
-  count += landmarks.count;
+  for (const [file, keys] of [[LANDMARK_PACK_FILE, landmarkModelKeys()], ...GREAT_WORK_KINDS.map((kind) => [greatWorkPackFile(kind), greatWorkModelKeys(kind)])]) {
+    const pack = packModelKeys(withParts(keys, parts), parts, options.compress);
+    files.set(file, { bytes: pack.bytes, count: pack.count });
+    missing.push(...pack.missing);
+    count += pack.count;
+  }
   return { files, missing, count };
 }
 
@@ -1133,7 +1136,7 @@ export function gameAssets() {
         const path = (req.url ?? '').split('?')[0];
         let body = null;
         let type = '';
-        const packMatch = /\/(models-(?:base|a[1-7]|landmarks)\.bin)$/.exec(path);
+        const packMatch = /\/(models-(?:base|a[1-7]|landmarks|tower_of_light|wind_garden|sky_lift)\.bin)$/.exec(path);
         if (packMatch) {
           const p = currentPacks();
           if (p.missing.length) server.config.logger.warn(`[models] no GLB for: ${p.missing.join(', ')}`);

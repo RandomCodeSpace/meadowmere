@@ -8,6 +8,7 @@ import { ModelLibrary } from './render/models';
 import { loadLand } from './render/terrain';
 import { GameRenderer, MAX_SPAN } from './render/renderer';
 import { stepsFromLink } from './render/landmarkview';
+import { worksFromLink } from './render/greatworkview';
 import { FINISHED, landmarkError, landmarkReason, landmarkSite, nextLandmark, startRestoring } from './sim/landmarks';
 import { STEP_WORDS } from './ui/landmark';
 import { greetCitizen, setStressWalkers } from './sim/citizens';
@@ -438,13 +439,13 @@ class Game {
       this.frozenAt = Date.now();
       this.contextLost = true;
     });
-    // A step of a landmark is done: the camera glides there, and as it arrives the step springs up.
-    renderer.landmarks.onStep = (site) => {
+    // A step of a landmark or a Great Work is done: the camera glides there, and as it arrives the step springs up.
+    renderer.landmarks.onStep = renderer.works.onStep = (site) => {
       if (this.editor || this.stroke || this.map.isOpen || this.tool.type !== 'none' || renderer.eraAnimating) return;
       this.closeBubble();
       this.glideTo(site.x, site.z, null);
     };
-    renderer.onLandmark = (step) => this.audio.play(step === FINISHED ? 'era' : 'quest');
+    renderer.onRaised = (finished) => this.audio.play(finished ? 'era' : 'quest');
     // The graphics memory was taken away (common after a long time in the
     // background on iOS). Reloading from the save is the reliable way back.
     canvas.addEventListener('webglcontextrestored', () => location.reload());
@@ -2299,6 +2300,8 @@ async function boot(): Promise<void> {
     const renderer = new GameRenderer(canvas, models, await land);
     // `?landmarks=3` shows every landmark finished, `?landmarks=hollow_tree:2,ice_cave:1` some of them: only to look at, nothing is saved.
     renderer.testLandmarks = stepsFromLink(location.search);
+    // `?works=5` shows every Great Work at step 5, `?works=tower_of_light:8` one: the same.
+    renderer.testWorks = worksFromLink(location.search);
     const game = new Game(canvas, renderer, loaded, saved);
     if (models.missing.length > 0) game.warnMissingModels();
     (window as unknown as { meadowmere: Game }).meadowmere = game;
