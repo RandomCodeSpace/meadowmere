@@ -29,6 +29,7 @@ import { landmarkSites, type LandmarkSite } from '../sim/landmarks';
 import { woodsBy } from './landmarks';
 import type { LandFile } from './landfile';
 import type { ModelLibrary } from './models';
+import { wear } from './shared';
 import { ROAD_HALF, ROAD_PAST } from './soil';
 import { Shoreline } from './shoreline';
 import { Triangles } from './triangles';
@@ -698,7 +699,9 @@ export class Border {
     }
     for (const [id, list] of groups) {
       const key = id.split('|')[0]!;
-      const mesh = new THREE.InstancedMesh(shape(key), this.swaying, list.length);
+      const geometry = shape(key);
+      const mesh = new THREE.InstancedMesh(geometry, this.swaying, list.length);
+      wear(mesh, geometry);
       const box = new THREE.Box3();
       const model = this.models.get(key);
       if (!model.boundingBox) model.computeBoundingBox();

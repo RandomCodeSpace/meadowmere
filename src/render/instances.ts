@@ -16,6 +16,7 @@ import * as THREE from 'three';
 import type { ModelPart } from './models';
 import { motionOf, type Motion } from './motion';
 import { MAP_H, MAP_W } from '../sim/defs';
+import { drawStretch, wear } from './shared';
 import { uploadFirst } from './upload';
 
 /** Tiles along each side of a chunk: the size of a plot of land. */
@@ -43,6 +44,8 @@ const tmpHigh = new THREE.Vector3();
 /** One of the meshes that draw a pool's instances, all sharing its instance data. */
 interface MeshSpec {
   geometry: THREE.BufferGeometry;
+  /** Draws only this many of its first vertices. */
+  first?: number;
   material: THREE.Material;
   /** Drawn for the shadow map only (on SHADOW_LAYER), or on screen only. */
   shadow: boolean;
@@ -84,6 +87,8 @@ class InstancePool {
     let first: THREE.InstancedMesh | null = null;
     this.meshes = this.specs.map((spec) => {
       const mesh = new THREE.InstancedMesh(spec.geometry, spec.material, first ? 0 : capacity);
+      if (spec.first === undefined) wear(mesh, spec.geometry);
+      else drawStretch(mesh, { geometry: spec.geometry, start: 0, count: spec.first });
       if (first) {
         // The same buffers, so the instances are uploaded once however many meshes draw them.
         mesh.instanceMatrix = first.instanceMatrix;
@@ -415,7 +420,11 @@ export class ModelPool {
     if (!pool) {
       const box = new THREE.Box3();
       this.boxes[c] = box;
-      pool = new InstancePool(this.parents.chunks, [{ geometry: this.options.chunk ?? this.options.near, material: this.options.material, shadow: false, box }], !!this.options.colors);
+      const { near, chunk: still, material, colors } = this.options;
+      // Without its moving part a model is the first stretch of the whole one: no second geometry for it.
+      const stretch = still && still.getAttribute('position') === near.getAttribute('position');
+      pool = new InstancePool(this.parents.chunks, [stretch ? { geometry: near, first: still.drawRange.count, material, shadow: false, box }
+        : { geometry: still ?? near, material, shadow: false, box }], !!colors);
       pool.setShown(0, this.detail === Detail.Chunks && this.chunked);
       this.chunks[c] = pool;
     }

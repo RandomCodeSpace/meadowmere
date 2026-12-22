@@ -137,7 +137,14 @@ function look({ village, list }) {
   // Of two surfaces at one depth the one drawn first shows, and three.js draws in the order things were made: that hangs on
   // which models arrived first. So both builds draw what is solid in an order of its own, by shape and place.
   const place = (o) => (o.instanceMatrix ? [o.count, o.instanceMatrix.array[12], o.instanceMatrix.array[14]] : [1, o.position.x, o.position.z]);
-  const key = (item) => item.object.looksKey ??= [item.geometry.getAttribute('position').count, ...place(item.object)];
+  // The shape is what a mesh draws, which may be a stretch of a geometry it shares (src/render/shared.ts).
+  const shape = (o) => {
+    o.onBeforeRender();
+    const { start, count } = o.geometry.drawRange;
+    o.onAfterRender();
+    return Math.min(count, o.geometry.getAttribute('position').count - start);
+  };
+  const key = (item) => item.object.looksKey ??= [shape(item.object), ...place(item.object)];
   renderer.renderer.setOpaqueSort((a, b) => {
     if (a.groupOrder !== b.groupOrder) return a.groupOrder - b.groupOrder;
     if (a.renderOrder !== b.renderOrder) return a.renderOrder - b.renderOrder;
