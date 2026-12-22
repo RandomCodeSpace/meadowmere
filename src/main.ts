@@ -24,7 +24,7 @@ import {
 import { decodeBackup, deserialize, encodeBackup, serialize, type SaveData } from './sim/save';
 import { step } from './sim/sim';
 import {
-  TOWNHALL_X, TOWNHALL_Y, buildingAt, cancelOrFillCanal, centreOf, cropStage, harvestCrop, markCanal, newGame,
+  buildingAt, cancelOrFillCanal, centreOf, cropStage, harvestCrop, markCanal, newGame,
   placeBuilding, placementError, plantCrop, plantError, produceReady, removeBuilding, sellGoods, townHall,
   upgradeBuilding, buyPlot, inBounds, landError, plotPrice, onWildLand, plotOfTile, plotRect, regionAt, tileIndex,
   tileOwned, type Building, type GameState, type PlaceError,
@@ -35,6 +35,8 @@ import {
   DEFAULT_SETTINGS, Hud, formatTime, materialCost, shortMaterialToast, type BubbleAction, type BubbleData, type Settings, type Sharpness, type Tool,
 } from './ui/hud';
 import { goalPlace, stepPlace } from './ui/goalplace';
+import { Editor } from './ui/editor';
+import { EditStrip } from './ui/editstrip';
 import { VillageMap } from './ui/map';
 import { stage, type StageRect } from './ui/stage';
 
@@ -208,6 +210,9 @@ class Game {
     zoom?: { from: number; to: number }; seconds?: number; end?: () => void;
   } | null = null;
   private map: VillageMap;
+  /** The village is being rearranged: time stands still, and fingers and the picture belong to the editor's draft. */
+  private editor: Editor | null = null;
+  private strip: EditStrip | null = null;
   /** The camera may go to the guide's next spot: not again until a tool is picked, nor once the player moved the map. */
   private leads = false;
   private fitted = { x: 0, z: 0, span: 0 };
@@ -297,6 +302,7 @@ class Game {
         this.closeBubble();
         this.map.open(this.state);
       },
+      move: (building) => this.edit(building),
       show: (building) => this.goTo({ ...centreOf(building), count: 1, building }),
       sell: (good, count) => this.sell(good, count),
       fill: (id) => this.fill(id),
@@ -359,6 +365,7 @@ class Game {
         renderer.applyView();
       },
       goal: () => goalPlace(this.state),
+      edit: () => this.edit(),
       click: () => {
         this.audio.unlock();
         this.audio.play('tap');
@@ -377,16 +384,17 @@ class Game {
         this.leads = false;
         this.eraCam = null;
       },
-      strokeStart: (p) => this.strokeStart(p),
-      strokeMove: (p) => this.strokeMove(p),
-      strokeEnd: (p, cancelled) => this.strokeEnd(p, cancelled),
-      tap: (p) => this.tap(p),
+      strokeStart: (p) => (this.editor ? this.editor.strokeStart(p) : this.strokeStart(p)),
+      strokeMove: (p) => (this.editor ? this.editor.strokeMove(p) : this.strokeMove(p)),
+      strokeEnd: (p, cancelled) => (this.editor ? this.editor.strokeEnd(p, cancelled) : this.strokeEnd(p, cancelled)),
+      tap: (p) => (this.editor ? this.editor.tap(p) : this.tap(p)),
       doubleTap: (p) => this.doubleTap(p),
       hover: (p) => this.hover(p),
       // Right click or Escape: put Build or Plant away; with neither out,
       // close an open sheet, panel or bubble.
       cancel: () => {
-        if (this.map.isOpen) this.map.close();
+        if (this.editor) this.editor.release();
+        else if (this.map.isOpen) this.map.close();
         else if (this.tool.type !== 'none') this.setTool({ type: 'none' });
         else if (this.hud.sheetKind) this.hud.closeSheet();
         else {
@@ -491,8 +499,10 @@ class Game {
 
   private centreOnTown(): void {
     const view = this.renderer.view;
-    view.x = TOWNHALL_X + 1.5;
-    view.z = TOWNHALL_Y + 1.5;
+    const hall = townHall(this.state);
+    const at = hall ? centreOf(hall) : { x: MAP_W / 2, y: MAP_H / 2 };
+    view.x = at.x;
+    view.z = at.y;
     view.span = stage.width < stage.height ? 12 : ZOOM_USUAL;
     this.renderer.applyView();
     // On a short screen the menus open along the bottom half: start with the hall above the middle.
@@ -507,8 +517,7 @@ class Game {
 
   save(hide = false): void {
     this.savePending = false;
-    // While the graphics are gone the village stands still, so the save keeps
-    // the moment it stopped; the reload that follows then catches it up.
+    // While the graphics are gone the village stands still, so the save keeps the moment it stopped.
     const data = serialize(this.state, this.contextLost ? this.frozenAt : Date.now());
     writeJson(SAVE_KEY, data);
     this.lastSave = performance.now();
@@ -529,6 +538,7 @@ class Game {
   }
 
   private restore(state: GameState): void {
+    this.endEdit();
     this.state = state;
     this.syncClock();
     this.pendingEra = null;
@@ -548,6 +558,7 @@ class Game {
   }
 
   private reset(): void {
+    this.endEdit();
     this.state = newGame(fairMorningSeed((Math.random() * 0x7fffffff) | 0));
     this.pendingEra = null;
     this.eraCam = null;
@@ -611,6 +622,7 @@ class Game {
   loadSave(save: SaveData): boolean {
     const loaded = deserialize(save);
     if (!loaded) return false;
+    this.endEdit();
     this.state = loaded;
     this.pendingEra = null;
     this.eraCam = null;
@@ -923,7 +935,7 @@ class Game {
     this.glide = { fromX: r.view.x, fromZ: r.view.z, toX: to.x, toZ: to.z, t: 0, cover };
   }
 
-  private menuEls = [document.getElementById('palette')!, document.getElementById('panel')!];
+  private menuEls: HTMLElement[] = [document.getElementById('palette')!, document.getElementById('panel')!];
 
   /**
    * The part of the screen the interface leaves free, in stage pixels: above
@@ -938,8 +950,13 @@ class Game {
       if (r.height) menu = Math.min(menu, r.top);
     }
     const w = this.canvas.clientWidth;
-    const progress = stage.rect(document.getElementById('progress')!.getBoundingClientRect());
-    const top = stage.rect(document.getElementById('top')!.getBoundingClientRect());
+    // Hidden, neither takes any room (and an empty rectangle turned upright would lie at the bottom).
+    const box = (id: string): StageRect => {
+      const r = document.getElementById(id)!.getBoundingClientRect();
+      return r.height ? stage.rect(r) : { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 };
+    };
+    const progress = box('progress');
+    const top = box('top');
     let free = { l: 12, t: Math.max(progress.bottom, 60) + 12, r: w - 12, b: menu - 12 };
     const beside = { l: progress.right + 12, t: top.bottom + 24, r: w - 12, b: menu - 12 };
     if (beside.r - beside.l >= 160 && beside.b - beside.t > free.b - free.t) free = beside;
@@ -1053,7 +1070,7 @@ class Game {
   private doubleTap(p: Point): void {
     // Petting an animal again and again is not a wish to zoom.
     if (this.skipEra()) return;
-    if (this.greeted || (this.tool.type === 'none' && this.renderer.pickEntity(p.sx, p.sy, this.state))) {
+    if (!this.editor && (this.greeted || (this.tool.type === 'none' && this.renderer.pickEntity(p.sx, p.sy, this.state)))) {
       this.tap(p);
       return;
     }
@@ -1086,7 +1103,7 @@ class Game {
     this.guideCtx.tool = this.tool;
     this.guideCtx.selected = this.selected;
     this.guideCtx.plot = this.selectedPlot;
-    this.guideCtx.sheet = this.map.isOpen ? 'other' : this.sheet.hidden ? null : this.hud.sheetKind;
+    this.guideCtx.sheet = this.map.isOpen || this.editor ? 'other' : this.sheet.hidden ? null : this.hud.sheetKind;
     return this.guideCtx;
   }
 
@@ -1146,6 +1163,87 @@ class Game {
     this.selectedPlot = plot;
     this.renderer.setPlotSelection(plot);
     this.hud.selectPlot(plot);
+  }
+
+  // ---- Rearranging the village (src/ui/editor.ts) ------------------------------
+
+  /** Starts editing the village, with a building already picked up when the player chose Move on it. */
+  private edit(pickUp?: Building): void {
+    if (this.editor || this.renderer.eraAnimating || this.pendingEra !== null) return;
+    this.setTool({ type: 'none' });
+    this.closeBubble();
+    this.select(null);
+    this.map.close();
+    this.eraCam = null;
+    const r = this.renderer;
+    const point = (sx: number, sy: number): Point => {
+      const g = r.screenToGround(sx, sy);
+      return { gx: g.x, gy: g.y, sx, sy };
+    };
+    const strip = new EditStrip(document.getElementById('bottom')!, (kind) => this.hud.buildingPicture(BASE_KIND[kind]), {
+      sweep: () => this.editor?.sweep(),
+      putAwaySelected: () => this.editor?.putAwaySelected(),
+      undo: () => this.editor?.undo(),
+      cancel: () => this.editor?.cancel(),
+      done: () => this.editor?.done(),
+      take: (kind) => this.editor?.take(kind),
+      pull: (kind, sx, sy) => this.editor?.pull(kind, point(sx, sy)),
+      pullTo: (sx, sy) => this.editor?.strokeMove(point(sx, sy)),
+      pullEnd: (sx, sy, cancelled) => this.editor?.strokeEnd(point(sx, sy), cancelled),
+      click: () => this.audio.play('tap'),
+    });
+    this.strip = strip;
+    this.menuEls.push(strip.el);
+    document.getElementById('ui')!.classList.add('editing');
+    this.editor = new Editor(this.state, {
+      renderer: r,
+      refuse: (error, kind) => this.refuse(error, kind),
+      say: (text, kind) => this.hud.toast(text, kind),
+      sound: (name) => this.audio.play(name),
+      sight: () => {
+        const free = this.freeArea();
+        return (x, y) => !!free && this.inSight(x, y, free);
+      },
+      middle: () => r.screenToGround(stage.width / 2, stage.height * 0.45),
+      overStrip: (sx, sy) => this.overStrip(sx, sy),
+      goTo: (b) => {
+        const c = centreOf(b);
+        this.glideTo(c.x, c.y);
+      },
+      changed: () => {
+        if (this.editor) strip.show(this.editor.view);
+      },
+      close: (applied) => {
+        this.endEdit();
+        if (!applied) return;
+        this.save();
+        this.hud.toast('The village is rearranged.', 'good');
+      },
+    }, pickUp);
+    r.continueWith(this.editor.edit.state);
+    r.setArranging(this.editor.edit.state);
+    strip.show(this.editor.view);
+  }
+
+  private overStrip(sx: number, sy: number): boolean {
+    if (!this.strip) return false;
+    const r = stage.rect(this.strip.el.getBoundingClientRect());
+    return sx >= r.left && sx <= r.right && sy >= r.top;
+  }
+
+  /** Back to the village as it now is, and its time runs on. */
+  private endEdit(): void {
+    if (!this.editor) return;
+    this.editor = null;
+    this.menuEls.splice(this.menuEls.indexOf(this.strip!.el), 1);
+    this.strip!.remove();
+    this.strip = null;
+    this.cancelRects = [];
+    document.getElementById('ui')!.classList.remove('editing');
+    this.renderer.setGhost(null);
+    this.renderer.setSelection(null);
+    this.renderer.setArranging(null);
+    this.renderer.continueWith(this.state);
   }
 
   // ---- Actions ---------------------------------------------------------------
@@ -1547,14 +1645,18 @@ class Game {
   }
 
   /** Where the building finger is on the stage, and how long it has been by the edge. */
-  private finger = { x: 0, y: 0, waited: 0 };
+  private finger = { x: 0, y: 0 };
+  private waited = 0;
 
   /** Moves the map on while a finger slides a building, or lays a row, up to the edge of what shows. */
   private pushEdge(dt: number): void {
+    const e = this.editor;
     const stroke = this.stroke;
-    const f = this.finger;
-    if (stroke?.type !== 'build' || !stroke.begun || this.overMenu) {
-      f.waited = 0;
+    const f = e ? e.finger : this.finger;
+    const s = e ? e.pushing : stroke?.type === 'build' && stroke.begun && !this.overMenu ? stroke.start : null;
+    if (e && this.strip) this.cancelRects = [stage.rect(this.strip.el.getBoundingClientRect())];
+    if (!s || (e && this.overStrip(f.x, f.y))) {
+      this.waited = 0;
       return;
     }
     let bottom = stage.height;
@@ -1562,10 +1664,9 @@ class Game {
     const across = edgePush(f.x, 0, stage.width, EDGE);
     const down = edgePush(f.y, 0, bottom, EDGE);
     // A finger that went down by the edge has to move further towards it to push.
-    const s = stroke.start;
     const towards = (across !== 0 && across * (f.x - s.sx) > 0) || (down !== 0 && down * (f.y - s.sy) > 0);
-    f.waited = towards ? f.waited + dt : 0;
-    if (f.waited < EDGE_WAIT) return;
+    this.waited = towards ? this.waited + dt : 0;
+    if (this.waited < EDGE_WAIT) return;
     const view = this.renderer.view;
     const by = EDGE_SPEED * view.span * dt;
     const x = view.x;
@@ -1576,7 +1677,9 @@ class Game {
     this.renderer.applyView();
     if (view.x === x && view.z === z) return;
     const g = this.renderer.screenToGround(f.x, f.y);
-    this.strokeMove({ gx: g.x, gy: g.y, sx: f.x, sy: f.y });
+    const p = { gx: g.x, gy: g.y, sx: f.x, sy: f.y };
+    if (e) e.strokeMove(p);
+    else this.strokeMove(p);
   }
 
   private strokeEnd(p: Point, cancelled: boolean): void {
@@ -1836,7 +1939,7 @@ class Game {
 
   private hover(p: Point | null): void {
     this.hovering = !!p;
-    if (this.stroke) return;
+    if (this.stroke || this.editor) return;
     if (p && this.tool.type === 'build') this.ghost(this.tool.kind, this.anchor(this.tool.kind, p));
     else this.renderer.setGhost(null);
   }
@@ -1983,7 +2086,7 @@ class Game {
     const dt = Math.min(0.1, raw / 1000);
 
     this.syncClock();
-    this.accumulator += dt * this.state.speed;
+    if (!this.editor) this.accumulator += dt * this.state.speed;
     let steps = 0;
     while (this.accumulator >= TICK && steps < 4 * this.state.speed) {
       step(this.state, TICK);
@@ -2031,7 +2134,7 @@ class Game {
       if (eraCam.t >= 1) this.eraCam = null;
     }
     this.clock += dt;
-    this.renderer.render(this.state, this.accumulator / TICK, this.clock, dt);
+    this.renderer.render(this.editor?.edit.state ?? this.state, this.accumulator / TICK, this.clock, dt);
     if (this.renderer.eraAnimating) {
       const pops = this.renderer.eraPops;
       if (pops > this.eraPopped && this.clock - this.lastEraPopAt >= 0.09) {

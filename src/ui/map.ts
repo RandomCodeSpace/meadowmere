@@ -58,6 +58,8 @@ export interface MapHandlers {
   look(x: number, y: number): void;
   /** Where the current goal is, or null when it has no place on the map. */
   goal(): Place | null;
+  /** The player wants to rearrange the village. */
+  edit(): void;
   click(): void;
 }
 
@@ -152,6 +154,12 @@ export class VillageMap {
     close.setAttribute('aria-label', 'Close');
     close.textContent = '✕';
     this.root.append(close);
+    const edit = document.createElement('button');
+    edit.className = 'edit';
+    edit.setAttribute('aria-label', 'Edit the village');
+    edit.title = 'Edit the village';
+    edit.innerHTML = withIcons('🔨');
+    this.root.append(edit);
     ui.append(this.root);
 
     this.icons.src = baseUrl + ICONS_FILE;
@@ -164,6 +172,10 @@ export class VillageMap {
       if (!button) return;
       handlers.click();
       if (button === close) this.close();
+      else if (button === edit) {
+        this.close();
+        handlers.edit();
+      }
       else this.visit(button.dataset.map as MapGoal);
     });
     this.listen();

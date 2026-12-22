@@ -102,6 +102,11 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   experience, never into the last `AUTO_ROOM` of the storehouse (a building waiting for room is
   `stuck`, drawn with a crate), and 'speed' perks multiply with the rain's growth. Saved as `pk`
   and `ab`, both optional.
+  `arrange.ts` moves buildings about for nothing. The player edits a draft (`startEdit`: a copy of the
+  village, never saved); `applyLayout` takes over the new places, all or none, checking every rule of
+  placing for the whole result, and changes nothing but positions (`tests/arrange.test.ts` fuzzes this).
+  What grew wild and canals stay put. Anything new that depends on where a building stands must follow a
+  move: derive it from `state.rev`, or settle it in `applyLayout` as for the villagers' routes.
 - `src/render/` — three.js only. Reads the game state, never changes it. `renderer.ts` draws the
   village; `effects.ts` the pond surface and particles; `ground.ts` grass colours, tufts and
   flowers; `animals.ts` the animals in their pens; `life.ts` the ducks, lily pads and reeds on the
@@ -159,6 +164,9 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   something on it changed; its frame is an element moved with the camera. What it lists comes from
   `src/sim/places.ts` (`places`), the goal's place from `goalplace.ts`. `swipe.ts` turns pages by swipe,
   and stops the click WebKit sends to a button near a tap on the map.
+  Edit mode (from the map or a panel's Move) is `editor.ts` (gestures and what the strip offers, `EditView`)
+  and `editstrip.ts` (its markup only). While it is open `main.ts` stops the clock and draws the draft
+  (`renderer.continueWith`), and `this.state` stays the old village, so a save, reload or Cancel needs no undoing.
 - `src/main.ts` — wires the above together: game loop, saving, tools.
 - `art/` — Blender Python that generates every model. `art/common.py` holds the conventions
   (1 unit = 1 tile, front faces -Y, flat colours only). Outputs land in `art/models` (GLB) and

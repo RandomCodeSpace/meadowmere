@@ -309,6 +309,10 @@ export interface Ghost {
   valid: boolean;
   /** Only a suggestion of where it could go (drawn fainter than one under a finger). */
   faint?: boolean;
+  /** Held up off the ground, being moved. */
+  lifted?: boolean;
+  /** The crop on a field being moved, as drawn. */
+  crop?: string | null;
 }
 
 export interface Quality {
@@ -328,6 +332,9 @@ interface PartMotion extends WalkerPose {
 
 interface Drawn {
   key: string;
+  /** The tile it was drawn on: buildings move when the village is rearranged. */
+  x: number;
+  y: number;
   /** Quarter turns of the model (fences and walls that follow their row). */
   turns: number;
   /** A second model laid over the first where a fence or wall meets three or four others; drawn with id -id. */
@@ -405,9 +412,30 @@ const Z_AXIS = new THREE.Vector3(0, 0, 1);
  * flicker).
  */
 const EXTRA_PIECE_SCALE = 1.02;
+/** Tiles a piece being moved is brought towards the viewer: more than any roof is high. */
+const HELD_IN_FRONT = 8;
 
 function srgb(hex: number): THREE.Color {
   return new THREE.Color(hex);
+}
+
+/** Lines round every tile of the map, or of the plots in `owned` only. */
+function gridGeometry(owned?: Uint8Array): THREE.BufferGeometry {
+  const points: number[] = [];
+  const lines = (x: number, y: number, w: number, h: number): void => {
+    for (let i = 0; i <= w; i++) points.push(x + i, 0.02, y, x + i, 0.02, y + h);
+    for (let i = 0; i <= h; i++) points.push(x, 0.02, y + i, x + w, 0.02, y + i);
+  };
+  if (!owned) lines(0, 0, MAP_W, MAP_H);
+  else {
+    for (let plot = 0; plot < PLOT_COUNT; plot++) {
+      const r = plotRect(plot);
+      if (owned[plot]) lines(r.x, r.y, r.w, r.h);
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
+  return geometry;
 }
 
 let atlas: HTMLImageElement | undefined;
@@ -1005,6 +1033,7 @@ export class GameRenderer {
   private selectedPlot: number | null = null;
 
   private ghostMesh: THREE.Mesh;
+  private ghostCrop = new THREE.Mesh();
   private ghostMaterial = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.8, depthWrite: false });
   private footprint: THREE.Mesh;
   private footprintMaterial = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.45, depthWrite: false });
@@ -1140,6 +1169,9 @@ export class GameRenderer {
     this.ghostMesh = new THREE.Mesh(models.get('cottage_a1'), this.ghostMaterial);
     this.ghostMesh.visible = false;
     this.ghostMesh.renderOrder = 10;
+    this.ghostCrop.material = this.ghostMaterial;
+    this.ghostCrop.renderOrder = 11;
+    this.ghostMesh.add(this.ghostCrop);
     this.footprint = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), this.footprintMaterial);
     this.footprint.visible = false;
     this.footprint.renderOrder = 5;
@@ -1286,12 +1318,7 @@ export class GameRenderer {
   }
 
   private buildGrid(): THREE.LineSegments {
-    const points: number[] = [];
-    for (let x = 0; x <= MAP_W; x++) points.push(x, 0.02, 0, x, 0.02, MAP_H);
-    for (let y = 0; y <= MAP_H; y++) points.push(0, 0.02, y, MAP_W, 0.02, y);
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
-    return new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({
+    return new THREE.LineSegments(gridGeometry(), new THREE.LineBasicMaterial({
       color: 0xffffff, transparent: true, opacity: 0.16, depthWrite: false,
     }));
   }
@@ -1552,12 +1579,35 @@ export class GameRenderer {
     return inBounds(x, y) && !state.water[i] ? 0 : 2;
   }
 
-  private cropKey(state: GameState, b: Building): string | null {
+  /** The model of what grows on a field now, or null. */
+  cropKey(state: GameState, b: Building): string | null {
     if (!b.crop) return null;
     const stage = cropStage(state, b);
     // Looked up, not built, because this runs for every field every frame.
     return stage === 1 ? 'sprout' : CROP_MODELS[b.crop.kind][stage === 3 ? 1 : 0];
   }
+
+  /**
+   * The same village under another state object: its draft while the player
+   * rearranges it, or the village itself again. Only what differs is redrawn.
+   */
+  continueWith(state: GameState): void {
+    if (!this.lastState) return;
+    this.lastState = state;
+    this.lastRev = -2;
+  }
+
+  /** While the village is being rearranged: no markers or signposts, and the grid only on the village's own land. */
+  setArranging(state: GameState | null): void {
+    this.arranging = !!state;
+    this.grid.geometry.dispose();
+    this.grid.geometry = gridGeometry(state?.owned);
+    this.grid.visible = !!state;
+    this.signs.clear();
+    this.signKey = NaN;
+  }
+
+  private arranging = false;
 
   private syncBuildings(state: GameState): void {
     if (state !== this.lastState) {
@@ -1636,10 +1686,11 @@ export class GameRenderer {
     let occupied = 0;
     for (const b of state.buildings) {
       const def = BUILDINGS[b.kind];
-      // Ids are never reused, so these sums change whenever something is laid or lifted,
+      // Ids are never reused, so these sums change whenever something is laid, lifted or moved,
       // and stay the same when a building is only improved in place.
-      if (def.flat || b.kind === 'fish_pond') paths += b.id;
-      occupied += b.id;
+      const mark = b.id * (tileIndex(b.x, b.y) + 1);
+      if (def.flat || b.kind === 'fish_pond') paths += mark;
+      occupied += mark;
       if (b.kind === 'field') this.fields.push(b);
       if (def.housing) this.homes.push(b);
       if (def.produce) this.pens.push(b);
@@ -1665,7 +1716,8 @@ export class GameRenderer {
       let drawn = this.drawn.get(b.id);
       let pop = !loading;
       if (drawn) {
-        if (drawn.key === key && drawn.turns === turns && drawn.extraKey === extraKey && drawn.extraTurns === extraTurns) continue;
+        const moved = drawn.x !== b.x || drawn.y !== b.y;
+        if (!moved && drawn.key === key && drawn.turns === turns && drawn.extraKey === extraKey && drawn.extraTurns === extraTurns) continue;
         // During an era transformation, keep each changing building in its old model until the wave reaches it.
         if (pending && !look) {
           this.dropPopAndWiggle(b.id);
@@ -1688,12 +1740,20 @@ export class GameRenderer {
         pop &&= !look;
         this.pool(drawn.key).remove(b.id);
         if (drawn.extraKey) this.pool(drawn.extraKey).remove(-b.id);
+        if (moved && drawn.cropKey) {
+          // Its crop goes along: drawn again where the field now is.
+          this.pool(drawn.cropKey).remove(b.id);
+          drawn.cropKey = null;
+          drawn.cropSeen = false;
+        }
+        drawn.x = b.x;
+        drawn.y = b.y;
         drawn.key = key;
         drawn.turns = turns;
         drawn.extraKey = extraKey;
         drawn.extraTurns = extraTurns;
       } else {
-        drawn = { key, turns, extraKey, extraTurns, cropKey: null, cropSeen: !loading };
+        drawn = { key, x: b.x, y: b.y, turns, extraKey, extraTurns, cropKey: null, cropSeen: !loading };
         this.drawn.set(b.id, drawn);
       }
       if (hasWaterChannel(b.kind)) waterChanged = true;
@@ -1742,9 +1802,10 @@ export class GameRenderer {
     let key = state.waterRev * 100003;
     for (const b of state.buildings) {
       const def = BUILDINGS[b.kind];
-      if (b.kind === 'fish_pond' || def.onWater) key += b.id;
-      else if (b.kind === 'road' && state.water[tileIndex(b.x, b.y)]) key += b.id;
-      else if ((b.kind === 'rock' || b.kind === 'outcrop') && this.byWater(state, b)) key += b.id;
+      const mark = b.id * (tileIndex(b.x, b.y) + 1);
+      if (b.kind === 'fish_pond' || def.onWater) key += mark;
+      else if (b.kind === 'road' && state.water[tileIndex(b.x, b.y)]) key += mark;
+      else if ((b.kind === 'rock' || b.kind === 'outcrop') && this.byWater(state, b)) key += mark;
     }
     if (key === this.waterKey) return;
     this.waterKey = key;
@@ -2207,6 +2268,10 @@ export class GameRenderer {
   private updateIcons(state: GameState, time: number): void {
     for (const layer of this.icons.values()) layer.begin();
     this.marks.count = 0;
+    if (this.arranging) {
+      for (const layer of this.icons.values()) layer.end();
+      return;
+    }
     const size = this.markerSize();
 
     // Waiting for room in the storehouse: a crate, clearly. Looked after by the perks: a small
@@ -2374,6 +2439,8 @@ export class GameRenderer {
     const def = BUILDINGS[kind];
     const x = (ghost?.x ?? selected!.x) + def.w / 2;
     const z = (ghost?.y ?? selected!.y) + def.h / 2;
+    // Moved towards the viewer along the line of sight, what is held shows in the same place but in front of every roof.
+    const front = ghost?.lifted ? HELD_IN_FRONT : 0;
 
     this.ghostMesh.visible = !!ghost && !def.flat;
     if (ghost && !def.flat) {
@@ -2383,13 +2450,17 @@ export class GameRenderer {
       this.ghostMesh.geometry = this.models.get(key);
       const turns = look ? look.main.turns : this.lastState ? GameRenderer.waterTurns(this.lastState, kind, ghost.x, ghost.y) : 0;
       this.ghostMesh.rotation.y = turns * (Math.PI / 2);
-      this.ghostMesh.position.set(x, 0.02, z);
+      const up = ghost.lifted ? 0.42 + Math.sin(time * 5) * 0.04 : 0.02;
+      this.ghostMesh.position.set(x + front, up + front, z + front);
+      this.ghostMaterial.depthWrite = !!ghost.lifted;
       this.ghostMaterial.color.set(ghost.valid ? 0xffffff : 0xff7b6b);
-      this.ghostMaterial.opacity = ghost.faint ? 0.5 : 0.8;
+      this.ghostMaterial.opacity = ghost.faint ? 0.5 : ghost.lifted ? 0.94 : 0.8;
+      this.ghostCrop.visible = !!ghost.crop;
+      if (ghost.crop) this.ghostCrop.geometry = this.models.get(ghost.crop);
     }
 
     this.footprint.visible = true;
-    this.footprint.position.set(x, 0.035, z);
+    this.footprint.position.set(x + front, 0.035 + front, z + front);
     const pulse = selected && !ghost ? 1.04 + Math.sin(time * 5) * 0.03 : 1;
     this.footprint.scale.set(def.w * pulse, 1, def.h * pulse);
     const validColor = kind === 'canal' ? 0x58d4ff : 0x9dff8a;

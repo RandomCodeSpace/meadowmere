@@ -88,6 +88,8 @@ export interface HudHandlers {
   /** Gives a field a crop to keep, or none. */
   assign(id: number, crop: CropKind | null): void;
   remove(id: number): void;
+  /** Starts editing the village with this building picked up. */
+  move(building: Building): void;
   /** Improve a home into `to`, the kind its button showed. */
   upgrade(id: number, to: BuildingKind): void;
   /** Buy a plot of wild land at `price`, the price its button showed. */
@@ -1015,7 +1017,7 @@ export class Hud {
   }
 
   /** Upgrade cards use the same picture as their building in Build. */
-  private buildingPicture(kind: BuildingKind): string {
+  buildingPicture(kind: BuildingKind): string {
     const def = BUILDINGS[kind];
     return STAND_INS[kind]
       ? `<span class="glyph">${def.emoji}</span>`
@@ -1449,6 +1451,7 @@ export class Hud {
           actions += `<button class="btn plain" data-act="perk-switch" data-perk="cart" aria-pressed="${on}">🛒 Sell excess: ${on ? 'On' : 'Off'}</button>`;
         }
       }
+      actions += shortcut('move', 'Move', '👆');
       if (!site && def.removable !== false) {
         actions += '<button class="btn plain" data-act="remove">🧹 Clear</button>';
       }
@@ -1545,6 +1548,7 @@ export class Hud {
       case 'collect': this.handlers.collect(b.id); break;
       case 'plant': this.handlers.plant(b.id, target.dataset.crop as CropKind); break;
       case 'remove': this.requestRemoval(b); break;
+      case 'move': this.handlers.move(b); break;
       case 'upgrade': this.handlers.upgrade(b.id, target.dataset.to as BuildingKind); break;
       case 'orders':
         this.handlers.select(null);
