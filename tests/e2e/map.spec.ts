@@ -234,6 +234,10 @@ test('two quick taps come closer to that place and, from close by, go back out',
     await expect.poll(async () => (await view(page)).span).not.toBeCloseTo(before.span, 3);
     await settled(page);
   };
+  // The first touch of all starts the sound, which can hold a slow machine up for longer than the two taps may take:
+  // that one goes by itself.
+  await page.touchscreen.tap(point.page.x, point.page.y);
+  await page.waitForTimeout(700);
   await twice();
   const close = await view(page);
   expect(close.span).toBeLessThan(before.span * 0.7);
@@ -243,6 +247,27 @@ test('two quick taps come closer to that place and, from close by, go back out',
   await page.touchscreen.tap(point.page.x, point.page.y);
   await page.touchscreen.tap(point.page.x, point.page.y);
   await expect.poll(async () => (await view(page)).span).toBeCloseTo(before.span, 1);
+  await settled(page);
+
+  // Two quick taps the game gets to late, after a busy moment, are still two quick taps; two slow ones are not.
+  const late = (apart: number): Promise<void> => page.evaluate(async ({ x, y, apart }) => {
+    const canvas = document.getElementById('game')!;
+    canvas.setPointerCapture = () => undefined;
+    const start = performance.now();
+    for (const at of [start, start + apart]) {
+      for (const type of ['pointerdown', 'pointerup']) {
+        const e = new PointerEvent(type, { pointerId: 7, isPrimary: true, pointerType: 'touch', button: 0, clientX: x, clientY: y, bubbles: true });
+        Object.defineProperty(e, 'timeStamp', { value: at });
+        canvas.dispatchEvent(e);
+      }
+      await new Promise((done) => setTimeout(done, 400));
+    }
+  }, { ...point.page, apart });
+  await late(600);
+  expect((await view(page)).span).toBeCloseTo(before.span, 1);
+  await page.waitForTimeout(700);
+  await late(120);
+  await expect.poll(async () => (await view(page)).span).toBeLessThan(before.span * 0.7);
 });
 
 test('a sideways swipe moves the Build row, and Build opens again where it was left', async ({ page }) => {
