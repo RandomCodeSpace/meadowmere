@@ -391,6 +391,16 @@ describe('the hand leads to the end of what can be done', () => {
     expect(guideStep(state, { tool: { type: 'none' }, selected: home })).toMatchObject({ kind: 'panel', act: 'upgrade' });
   });
 
+  it('ends with a seed what it began with a tap on the field, also when the store has just become full', () => {
+    const { state } = village();
+    const field = place(state, 'field', -4, 7);
+    state.stats.planted = 1;
+    expect(handStep(state, none)).toEqual({ kind: 'tile', id: field.id, text: 'Tap the field' });
+    state.food = state.storage;
+    expect(handStep(state, none)).not.toMatchObject({ text: 'Tap the field' });
+    expect(handStep(state, { tool: { type: 'none' }, selected: field })).toMatchObject({ kind: 'panel', act: 'plant' });
+  });
+
   it('stays with the wish the player asked to be shown, before the goal and other wishes', () => {
     const { state, home } = village();
     state.coins = BUILDINGS.market.cost;

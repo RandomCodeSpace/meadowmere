@@ -421,7 +421,9 @@ function workFlow(state: GameState, ctx: GuideContext): GuideStep | null {
   const goal = BUILD_GOALS[currentQuest(state)?.quest.id ?? ''];
   const spare = state.coins - (goal ? defNow(state, goal).cost : 0);
   // With a full store more food helps nobody; seeds cost coins too, so while they are being saved fields rest a little sooner.
-  if (state.food < state.storage * (spare < 0 ? PLENTY : 1)) {
+  // But a field the player has opened for it is sown: what the hand began, it leads to the end.
+  const begun = !!ctx.selected && isKind(ctx.selected.kind, 'field') && !ctx.selected.crop;
+  if (begun || state.food < state.storage * (spare < 0 ? PLENTY : 1)) {
     // The seed in hand; with little to eat, the quickest.
     const sow = plantFlow(state, ctx, hungry(state) ? 'wheat' : undefined);
     if (sow) return sow;
