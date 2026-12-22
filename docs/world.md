@@ -9,11 +9,27 @@ comes down from the left (south) and runs into the sea, and the village lies in 
 ## The land
 
 - The east is the sea: beach, a harbour bay near the village, cliffs with a lighthouse towards the north-east.
-- The north and west rise in steps to rock and snow. The hills and the road region keep their buildable, flat tiles;
+- The north and west rise in long slopes to rock and snow. The hills and the road region keep their buildable, flat tiles;
   the high ground is behind them, past the edge of the map. Buildable land is always flat.
 - The forest in the south stays, with the river mouth beside it.
 - **No village is lost.** An existing village keeps every building, plot, pond and canal. In it, only land that is not
   owned and not built on becomes sea; what the player owns there stays as a headland.
+
+## The look: natural land, storybook buildings
+
+The owner said about the first coast in the game: "World doesn't look realistic". So the land is natural now, and
+the buildings stay as they are. **`natural-near.jpg` and `natural-wide.jpg` are the target for land, water, woods and
+mountains.** The older pictures (`coast_*`) still show the place and the kinds of weather, but not the look.
+
+- **Shape:** land worn by water. Long slopes rise to ridges, and valleys run down between them. No steps, no facets, no
+  needles. Buildable land stays flat.
+- **Ground:** grass, dry grass, earth, rock, sand and snow blend into each other by slope, height and water flow. Grass
+  is a calm olive green with large soft changes of tone, never one bright green. Earth shows only where people walk.
+- **Rock** lies in layers. **Snow** lies on what is flat enough to hold it, with a ragged lower edge.
+- **Woods** are dense, with clearings between them: pines up the slopes, round trees below, single trees on the meadows.
+  Trees are never spread evenly.
+- **Water:** clear at the sand, turquoise, then deep blue, with an uneven line of foam and small waves.
+- **Air:** far land is paler and bluer. The sun is warm and the shade is soft and blue.
 
 ## Weather and light: each one must be told at a glance, without reading a word
 
