@@ -2,7 +2,7 @@
 // the level, the goal, the resources, villagers and happiness, and the tools.
 // All of it lies straight on the village (src/ui/menus.css, `.cut`).
 
-import { icon, type IconName } from '../icons';
+import { emblem, icon, type IconName } from '../icons';
 import { MAX_LEVEL, SEASONS, WEATHER } from '../sim/defs';
 import { populationCap } from '../sim/eras';
 import { currentQuest, goalIndex } from '../sim/quests';
@@ -179,7 +179,7 @@ export class TopBar {
     if (this.quest.hidden !== !goal) this.quest.hidden = !goal;
     if (!goal) return;
     const count = `${goal.current}/${goal.target}`;
-    setHtml(this.quest, `${icon('goal')}<b class="count">${count}</b>${words ? `<span class="what">${goal.quest.text}</span>` : ''}`);
+    setHtml(this.quest, `${goal.quest.era === undefined ? icon('goal') : emblem(goal.quest.era + 1)}<b class="count">${count}</b>${words ? `<span class="what">${goal.quest.text}</span>` : ''}`);
     setAttr(this.quest, 'aria-label', `Goal: ${goal.quest.text}, ${count}. Reward ${goal.quest.reward} coins`);
   }
 

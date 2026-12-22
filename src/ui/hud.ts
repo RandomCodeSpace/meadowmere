@@ -4,7 +4,7 @@
 // tapped in the village.
 
 import type { Cloud, Earlier } from '../cloud/sync';
-import { icon } from '../icons';
+import { emblem, icon } from '../icons';
 import {
   BUILDINGS, TECHS, ERAS, NEED_INFO, isKind, FESTIVALS, type BuildingKind, type CropKind, type NeedKind, type Season, type Stored, type LandmarkKind,
   type TechKind, type FestivalKind,
@@ -483,7 +483,7 @@ export class Hud {
 
   /** An age is about to begin: its emblem is fetched while the light is on its way. */
   foretell(): void {
-    new Image().src = `${this.baseUrl}icons/ages.webp`;
+    new Image().src = `${this.baseUrl}icons/emblems.webp`;
   }
 
   /**
@@ -503,7 +503,7 @@ export class Hud {
       });
       this.ui.append(banner);
     }
-    banner.innerHTML = `<span class="emblem" aria-hidden="true" style="background-position:${(era * 100) / (ERAS.length - 1)}% 0"></span><b class="cut">${def.name}</b><small class="cut">${era + 1}/${ERAS.length}</small>`;
+    banner.innerHTML = `${emblem(era + 1)}<b class="cut">${def.name}</b><small class="cut">${era + 1}/${ERAS.length}</small>`;
     banner.hidden = false;
     // Restart the animation when a second era comes before the first banner is gone.
     banner.classList.remove('show');

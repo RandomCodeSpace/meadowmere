@@ -360,8 +360,8 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   build three each: `<name>_0` ruin, `_1` cleared, `_2` being built, `_3` finished (at most 1,500 triangles), each with a `_far` (60).
 - `art/build_festivals.py` — the decorations of the season festivals, twelve in all. They stand in every age, so they use no age's materials.
 - The hall of the last age wears its stars: `hall_stars_a7`, `_2` to `_5` (`art/build_ages_homes.py`, `hallStarsModel` in `looks.ts`), laid over it by `extraOf` in `renderer.ts`.
-- `art/icons/age-1` to `age-7` are the emblems of the ages (`art/build_icons.py`). `-- ages` packs them into `public/icons/ages.webp`, which the phone
-  fetches when an age begins (`Hud.celebrate`); the atlas has no room for them.
+- `art/build_icons.py` renders the pictures of the interface, `python tools/icons.py` (needs Pillow) packs them: `village.webp` before play, at most 125 KB,
+  new ones at the end; `emblems.webp`, the emblems of the ages (`emblem(age)` in `src/icons.ts`), when the first of them shows.
 - `art/build_ages_leisure.py` — the church, the bandstand and the fair of the later ages: three looks beside the first one, which names no age;
   `LOOK_SHARED` (`looks.ts`) says which look belongs to which age.
 - Homes are warm in every age (`BOARDS`, `CORAL`, `APRICOT`, `CREAMY`); green roofs belong to the services. From the Steam Town on `sturdy` makes every
