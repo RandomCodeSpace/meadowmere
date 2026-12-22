@@ -128,7 +128,7 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   only there; the quarry gives stone. Caravans (`trade.ts`) come to a
   caravan stop with one big order. Kinds with no model yet are drawn from pieces of others
   (`STAND_INS` in `defs.ts`): remove an entry once its GLB and thumbnail are in `art/`.
-  `requests.ts` is what villagers wish for, three at a time (`state.requests`, saved as `rq`): `REQUESTS` in `defs.ts` has a
+  `requests.ts` is what villagers wish for, three at a time, fewer in a small village (`mostRequests`; `state.requests`, saved as `rq`): `REQUESTS` in `defs.ts` has a
   row for each kind (its words, picture, minutes and `ask`), so a new kind is a row, its id and its line in `DOES` of
   `tests/requests.test.ts`. `makeRequest` draws one the village can do now (`offer`), never of the kind there was last, and leans
   towards what the next hall needs. Goods are handed over with `giveRequest`; anything else is granted as soon as it is done

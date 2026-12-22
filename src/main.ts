@@ -2066,7 +2066,7 @@ class Game {
           break;
         }
         case 'quest':
-          this.hud.toast(`🎯 Done: ${event.text}${event.reward ? `  +${event.reward} 🪙` : ''}`, 'good');
+          this.hud.toast(`🎯 Done: ${event.text}${event.reward ? `  +${event.reward} 🪙` : ''}${event.wood ? ` +${event.wood} 🪵` : ''}`, 'good');
           this.audio.play('quest');
           break;
         case 'research': {

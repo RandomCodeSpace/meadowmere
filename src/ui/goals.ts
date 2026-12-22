@@ -3,6 +3,7 @@
 
 import { icon, iconName, type IconName } from '../icons';
 import { BUILDINGS, FESTIVALS } from '../sim/defs';
+import { resourceInfo } from '../sim/eras';
 import { festivalOf } from '../sim/festivals';
 import { currentQuest } from '../sim/quests';
 import { requestsOf } from '../sim/requests';
@@ -45,7 +46,7 @@ export function wishesOf(state: GameState, baseUrl: string): Wish[] {
   const kind = quest.building ?? (quest.era !== undefined ? 'townhall' : null);
   return [{
     id: 'goal', picture: kind && BUILDINGS[kind] ? pictureOf(kind, state.era, baseUrl) : icon('goal'),
-    text: quest.text, have: current, need: target, reward: [{ icon: 'coins', text: `+${number(quest.reward)}` }],
+    text: quest.text, have: current, need: target, reward: [{ icon: 'coins', text: `+${number(quest.reward)}` }, ...(quest.wood ? [{ icon: iconName(resourceInfo('wood', state.era).emoji), text: `+${quest.wood}` }] : [])],
   }, ...asked];
 }
 

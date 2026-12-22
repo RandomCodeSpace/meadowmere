@@ -179,7 +179,7 @@ export class TopBar {
     if (!goal) return;
     const count = `${goal.current}/${goal.target}`;
     setHtml(this.quest, `${icon('goal')}<b class="count">${count}</b>${words ? `<span class="what">${goal.quest.text}</span>` : ''}`);
-    setAttr(this.quest, 'aria-label', `Goal: ${goal.quest.text}, ${count}. Reward ${goal.quest.reward} coins`);
+    setAttr(this.quest, 'aria-label', `Goal: ${goal.quest.text}, ${count}. Reward ${goal.quest.reward} coins${goal.quest.wood ? ` and ${goal.quest.wood} wood` : ''}`);
   }
 
   private bump(el: HTMLElement): void {

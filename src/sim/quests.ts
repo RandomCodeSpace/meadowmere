@@ -14,6 +14,8 @@ export interface Quest {
   id: string;
   text: string;
   reward: number;
+  /** Wood that comes with the coins: a welcome before the first building that asks for a lot of it. */
+  wood?: number;
   /** The building the goal asks for, when it asks for one built. */
   building?: BuildingKind;
   /** For a goal of reaching an era: which (see `eraGoal`). */
@@ -125,7 +127,7 @@ export const QUESTS: Quest[] = [
   { id: 'fields3', building: 'field', text: 'Have 3 fields', reward: 40, progress: (s) => [Math.min(owned(s, 'field'), 3), 3] },
   // It asked for ten once; the id stays, for the saves that stand on it.
   { id: 'harvest10', text: 'Harvest 6 crops', reward: 50, progress: (s) => [Math.min(s.stats.harvested, 6), 6] },
-  { id: 'order1', text: "Grant a villager's wish", reward: 60, progress: (s) => [Math.min(s.stats.filled, 1), 1] },
+  { id: 'order1', text: "Grant a villager's wish", reward: 80, progress: (s) => [Math.min(s.stats.filled, 1), 1] },
   { id: 'pop8', text: 'Grow to 8 villagers', reward: 80, progress: (s) => [Math.min(s.population, 8), 8] },
   { id: 'market', building: 'market', text: 'Open a market', reward: 80, progress: (s) => [count(s, 'market'), 1] },
   { id: 'coop', building: 'coop', text: 'Build a chicken coop', reward: 60, progress: (s) => [count(s, 'coop'), 1] },
@@ -144,7 +146,7 @@ export const QUESTS: Quest[] = [
   { id: 'woodcutter', building: 'woodcutter_lodge', text: "Build a woodcutter's lodge", reward: 120, progress: (s) => [count(s, 'woodcutter_lodge'), 1] },
   // The school, early: what it teaches takes time, and the first hall raised asks for the key skills.
   { id: 'school1', building: 'school', text: 'Build a school', reward: 100, progress: (s) => [Math.min(count(s, 'school'), 1), 1] },
-  { id: 'research1', text: 'Research something at the school', reward: 100, progress: (s) => [Math.min(s.known.size, 1), 1] },
+  { id: 'research1', text: 'Research something at the school', reward: 240, wood: 12, progress: (s) => [Math.min(s.known.size, 1), 1] },
   { id: 'barn', building: 'barn', text: 'Build a barn', reward: 200, progress: (s) => [count(s, 'barn'), 1] },
   // Life on the water, introduced a little at a time.
   { id: 'fish1', text: 'Catch a fish from a jetty', reward: 120, progress: (s) => [Math.min(s.waterside.caught, 1), 1] },
@@ -328,8 +330,9 @@ export function checkQuests(state: GameState): void {
     if (current < target) return;
     if (index === state.quest) state.quest++;
     state.coins += quest.reward;
+    state.wood += quest.wood ?? 0;
     state.goalsPaid.push(quest.id);
-    state.events.push({ type: 'quest', text: quest.text, reward: quest.reward });
+    state.events.push({ type: 'quest', text: quest.text, reward: quest.reward, wood: quest.wood ?? 0 });
     addXp(state, Math.round(quest.reward / 10));
   }
 }

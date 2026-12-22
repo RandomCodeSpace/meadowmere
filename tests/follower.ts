@@ -6,7 +6,7 @@ import { BUILD_GROUPS } from '../src/sim/categories';
 import { BUILDINGS, MAP_H, MAP_W, type BuildingKind } from '../src/sim/defs';
 import { currentQuest } from '../src/sim/quests';
 import { startResearch } from '../src/sim/research';
-import { canGive, giveRequest } from '../src/sim/requests';
+import { giveRequest } from '../src/sim/requests';
 import { step } from '../src/sim/sim';
 import {
   buyPlot, collectProduce, cropStage, harvestCrop, markCanal, placeBuilding, placementError, plantCrop, produceReady, upgradeBuilding, type GameState,
@@ -83,7 +83,7 @@ function tap(p: Follower, s: GuideStep): void {
     }
     case 'sheet': {
       if (s.act === 'merchant-swap') swapWithMerchant(state);
-      else for (const { request } of state.requests.slots) if (request && canGive(state, request)) { giveRequest(state, request.id); break; }
+      else giveRequest(state, s.order!);
       ctx.sheet = null;
       break;
     }

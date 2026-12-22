@@ -25,6 +25,7 @@ export const CHANGELOG: ChangeEntry[] = [
       'Newcomers tell you their name. Tap a boat or a ship, and it answers.',
       'What’s new waits in a letter beside the map until you open it.',
       'A new village starts quietly: buttons appear when you first need them.',
+      'The first wish of a village comes alone, and small villages have fewer wishes at once. Your first research brings wood for the barn.',
       'Look closely at your villagers: they hoe the fields, hammer in the workshop, sit on benches and fish from the jetty. Children play, and whoever is new or has a wish waves.',
       'The church, the fair, the bandstand and the garden light their lamps at night, and paper lanterns shine on the grass.',
       'Hedges, roses and gardens have the greens of the trees beside them, and some roofs and fences no longer flicker.',

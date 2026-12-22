@@ -152,6 +152,19 @@ describe('the hand while the goal waits', () => {
     expect(handStep(state, { ...none, sheet: 'orders' })).toEqual({ kind: 'sheet', act: 'fill', order: state.requests.slots[0]!.request!.id, text: 'Give it' });
   });
 
+  it('keeps the wood for the building the goal asks for', () => {
+    const { state } = waiting();
+    for (const b of state.buildings) if (b.kind === 'field') b.crop ??= { kind: 'wheat', plantedAt: state.time };
+    state.stats.filled = 1;
+    state.coins = 0;
+    state.quest = QUESTS.findIndex((q) => q.id === 'barn');
+    ask(state, 'wood', 5);
+    state.wood = BUILDINGS.barn.wood! + 4;
+    expect(handStep(state, none)).not.toMatchObject({ tool: 'orders' });
+    state.wood++;
+    expect(handStep(state, none)).toMatchObject({ kind: 'tool', tool: 'orders' });
+  });
+
   it('keeps something to eat: wheat before slow crops, and no wish that would empty the store', () => {
     const { state } = waiting();
     place(state, 'field', -4, 7);

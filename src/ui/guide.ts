@@ -173,7 +173,13 @@ const MEALS = 10;
 const hungry = (state: GameState, taken = 0): boolean => state.population > 0 && state.food - taken < state.population * MEALS;
 
 /** The first wish that can be granted and leaves the villagers enough to eat. */
-const readyWish = (state: GameState): number | undefined => requestsOf(state).find((w) => w.give && (w.what !== 'food' || !hungry(state, w.need)))?.id;
+const readyWish = (state: GameState): number | undefined => requestsOf(state).find((w) => w.give && (w.what === 'food' ? !hungry(state, w.need) : !w.what || !savedFor(state, w.what, w.need)))?.id;
+
+/** True when the building the goal asks for needs this wood or stone: it stays in the store, like the coins (see `workFlow`). */
+function savedFor(state: GameState, what: 'wood' | 'stone', need: number): boolean {
+  const goal = BUILD_GOALS[currentQuest(state)?.quest.id ?? ''];
+  return !!goal && state[what] - need < (BUILDINGS[goal][what] ?? 0);
+}
 
 /** Goals before this one are the tutorial: the guide shows for them straight away. */
 export const TUTORIAL_GOALS = QUESTS.findIndex((q) => q.id === 'harvest1') + 1;

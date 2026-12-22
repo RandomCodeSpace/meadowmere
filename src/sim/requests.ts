@@ -1,14 +1,14 @@
-// What villagers wish for: three of them at a time have a small wish that takes
-// a few minutes of play. Every kind is a row of REQUESTS in defs.ts; this file
+// What villagers wish for: three of them at a time (fewer in a small village, see
+// `mostRequests`) have a small wish that takes a few minutes of play. Every kind is a row of REQUESTS in defs.ts; this file
 // has one way of asking, and of telling how far it has come, for each
 // `RequestAsk`. A wish that asks for goods is granted with `giveRequest`; any
 // other as soon as it is done. One nobody grants goes away, and that is all.
 
 import {
-  BUILDINGS, CROPS, LEVEL_OF, REFUND, REQUESTS, REQUEST_FIRST, REQUEST_GAP, REQUEST_GIFTS, REQUEST_GIFT_EVERY, REQUEST_GLAD_MAX,
+  BUILDINGS, CROPS, LEVEL_OF, REFUND, REQUESTS, REQUEST_ALL_FROM, REQUEST_FIRST, REQUEST_GAP, REQUEST_GIFTS, REQUEST_GIFT_EVERY, REQUEST_GLAD_MAX,
   REQUEST_GLAD_SECONDS, REQUEST_HAPPINESS, REQUEST_IMPROVE_SECONDS, REQUEST_LEAN, REQUEST_MAX_SHARE, REQUEST_MINUTE_BASE,
-  REQUEST_MINUTE_PER_LEVEL, REQUEST_NEAR, REQUEST_PREMIUM, REQUEST_REACH_MINUTES, REQUEST_STAY, REQUEST_VALUE_BASE,
-  REQUEST_VALUE_PER_LEVEL, REQUEST_XP_PER_COIN, STORES, TECHS, VALUE, ERAS, improveSeconds,
+  REQUEST_MINUTE_PER_LEVEL, REQUEST_NEAR, REQUEST_PREMIUM, REQUEST_REACH_MINUTES, REQUEST_SLOTS, REQUEST_STAY, REQUEST_VALUE_BASE,
+  REQUEST_VALUE_PER_LEVEL, REQUEST_WELCOME, REQUEST_XP_PER_COIN, STORES, TECHS, VALUE, ERAS, improveSeconds,
   type BuildingKind, type RequestKind, type Stored, type TechKind,
 } from './defs';
 import { doorTile } from './citizens';
@@ -20,7 +20,7 @@ import { flows, payableWithin, type Flow } from './resources';
 import { cropsIn } from './seasons';
 import { doorstep, within } from './sim';
 import {
-  addXp, atBuildLimit, centreOf, improvementCost, insertBuilding, limitOf, onWildLand, placementError, random, refreshCapacity, tileIndex, upgradeError,
+  addXp, atBuildLimit, buildingIndex, centreOf, improvementCost, insertBuilding, limitOf, onWildLand, placementError, random, refreshCapacity, tileIndex, upgradeError,
   type Building, type Citizen, type GameState, type Order, type Request, type RequestSlot,
 } from './state';
 import { caravanHere, makes, merchantHere, swapError } from './trade';
@@ -211,7 +211,8 @@ export function makeRequest(state: GameState, was: RequestKind | null = null): R
   const { slots, last } = state.requests;
   const offers: [RequestKind, Offer][] = [];
   let total = 0;
-  for (const kind of Object.keys(REQUESTS) as RequestKind[]) {
+  // The first wish is one that everybody can grant: a goal waits for it.
+  for (const kind of isFirst(state) ? [REQUEST_WELCOME] : Object.keys(REQUESTS) as RequestKind[]) {
     if (kind === last || kind === was || slots.some((s) => s.request?.kind === kind)) continue;
     const found = offer(state, kind, o);
     if (!found) continue;
@@ -229,6 +230,22 @@ export function makeRequest(state: GameState, was: RequestKind | null = null): R
     id: state.nextOrderId++, kind, target: 0, what: null, tech: null, ...found,
     until: state.time + REQUEST_STAY, coins, xp: Math.max(1, Math.round(coins * REQUEST_XP_PER_COIN)),
   };
+}
+
+/** True until the first wish of the village is granted or gone. */
+const isFirst = (state: GameState): boolean => state.stats.filled === 0 && state.requests.slots.every((s) => s.was === null);
+
+/** How many villagers may have a wish at once: one until the first wish is granted or gone, then two, and all three from `REQUEST_ALL_FROM` villagers on. Never more than homes. */
+export function mostRequests(state: GameState): number {
+  const most = isFirst(state) ? 1 : state.population < REQUEST_ALL_FROM ? REQUEST_SLOTS - 1 : REQUEST_SLOTS;
+  return Math.min(most, buildingIndex(state).homes.length);
+}
+
+/** True while one more villager may have a wish. */
+function roomForMore(state: GameState): boolean {
+  let open = 0;
+  for (const s of state.requests.slots) if (s.request) open++;
+  return open < mostRequests(state);
 }
 
 /** An order of the board there was before wishes (see save.ts): what it paid, what it asked for was worth, and the order when it is still one for today's goods. */
@@ -249,7 +266,7 @@ const FROM_ORDER: Record<Stored, RequestKind> = { food: 'supper', wood: 'repairs
 export function requestsFromOrders(state: GameState, orders: readonly OldOrder[]): void {
   for (const { coins, worth, order } of orders) {
     const kind = order && FROM_ORDER[order.want];
-    const slot = state.requests.slots.find((s) => !s.request);
+    const slot = roomForMore(state) ? state.requests.slots.find((s) => !s.request) : undefined;
     const { askers } = outlook(state);
     const asker = slot && kind && askers.length > 0 && !state.requests.slots.some((s) => s.request?.kind === kind) ? oneOf(state, askers) : undefined;
     let share = 0;
@@ -348,6 +365,7 @@ export function gladness(state: GameState): number {
 
 /** Once a game second: wishes that are done, those that go away, and new ones. */
 export function stepRequests(state: GameState): void {
+  let came = false;
   for (const slot of state.requests.slots) {
     const r = slot.request;
     if (r) {
@@ -358,10 +376,13 @@ export function stepRequests(state: GameState): void {
       // Work that has begun is waited for.
       else if (state.time >= r.until && !target?.improvement) clear(state, slot);
     } else if (state.time >= slot.readyAt && state.stats.harvested > 0) {
-      // Nobody asks before the first harvest is in.
-      slot.request = makeRequest(state, slot.was);
-      if (slot.request) state.requests.last = slot.request.kind;
-      else slot.readyAt = state.time + REQUEST_GAP;
+      // Nobody asks before the first harvest is in. In a small village they come one by one.
+      const now = roomForMore(state) && !(came && mostRequests(state) < REQUEST_SLOTS);
+      slot.request = now ? makeRequest(state, slot.was) : null;
+      if (slot.request) {
+        state.requests.last = slot.request.kind;
+        came = true;
+      } else slot.readyAt = state.time + REQUEST_GAP;
     }
   }
 }

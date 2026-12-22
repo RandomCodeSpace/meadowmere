@@ -114,7 +114,7 @@ export type GameEvent =
   | { type: 'levelup'; level: number }
   | { type: 'movein'; building: number }
   | { type: 'leave'; building: number }
-  | { type: 'quest'; text: string; reward: number }
+  | { type: 'quest'; text: string; reward: number; wood: number }
   | { type: 'merchant'; arrived: boolean }
   | { type: 'caravan'; arrived: boolean }
   /** A villager's wish was granted; `gift` is what they put by their home in return, if anything. */

@@ -1169,8 +1169,11 @@ export const REQUESTS: Record<RequestKind, RequestDef> = {
   sowing: { text: 'I want to see a field sow itself.', emoji: '🌱', ask: { do: 'assign' }, minutes: 1, weight: 3 },
 };
 
-/** Villagers with a wish at once. */
+/** Villagers with a wish at once, from `REQUEST_ALL_FROM` villagers on. A smaller village has one less, and never more than homes; the very first wish comes alone. */
 export const REQUEST_SLOTS = 3;
+export const REQUEST_ALL_FROM = 12;
+/** What the first wish of a village asks for. */
+export const REQUEST_WELCOME: RequestKind = 'supper';
 /** Seconds after a wish is granted, or goes away, before another villager has one. */
 export const REQUEST_GAP = 60;
 /** A wish nobody grants goes away after this long. Nothing else happens. */
