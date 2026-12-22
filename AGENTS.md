@@ -15,9 +15,11 @@ on the device and saves to local storage. An optional passkey protects a cloud c
 - `pnpm balance` runs the balance bot (`tools/balance/`): scripted players play the real rules
   for simulated hours and report pacing, e.g. `pnpm balance -- --hours 2 --seeds 101`. Use it to
   put numbers behind any change to `src/sim/defs.ts` or to the rules.
-- GitHub Actions (`.github/workflows/ci.yml`) runs the tests, the build and the browser tests on
-  every pull request, on every merge queue entry and on pushes to `main`. A push to `main` that
-  passes is published to GitHub Pages at https://randomcodespace.github.io/meadowmere/.
+- GitHub Actions (`.github/workflows/ci.yml`) runs the unit tests and the build on every push. The
+  browser tests run on every pull request that is ready and on every merge queue entry, but not on
+  drafts (their check is called `quick`), nor on `main` when the queue has tested that very commit.
+  So keep unfinished work a draft, and mark it ready once: that starts the full tests. A push to
+  `main` that passes is published to GitHub Pages at https://randomcodespace.github.io/meadowmere/.
 - Models: `/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python art/build_buildings.py`
   (or `art/build_nature.py`). Blender is installed on the MacBook only.
 - `node tools/assets.mjs <folder>` writes what the build ships from `art/` (the model pack and the
