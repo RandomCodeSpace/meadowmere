@@ -3,15 +3,16 @@ import {
   MAP_H, MAP_W, MAX_LEVEL, MAX_OFFLINE_SECONDS, MOVE_IN_HAPPINESS, PERK_ORDER, PERKS, PLOT_COUNT, SURPLUS_PRICE, TAX_RATE, TICK, isKind,
   type BuildingDef, type BuildingKind, type CropDef, type CropKind, type GoodKind, type PerkKind, type Region,
 } from '../../src/sim/defs';
+import { digCanalsOffline } from '../../src/sim/citizens';
 import { assignCrop, buyPerk, perkError, perkFamily } from '../../src/sim/perks';
 import { QUESTS, currentQuest, isEraGoal } from '../../src/sim/quests';
-import { activeFish, catchFish, fishingSpot, type Fish } from '../../src/sim/water';
+import { activeFish, catchFish, collectBatch, fishingSpot, type Fish } from '../../src/sim/water';
 import { cropSeason } from '../../src/sim/seasons';
 import { seasonAt } from '../../src/sim/weather';
 import { doorstep, fastForward, recompute, stepEconomy } from '../../src/sim/sim';
 import { LAST_ERA, eraNeeds, populationCap, regionEra } from '../../src/sim/eras';
 import {
-  buyPlot, centreOf, collectProduce, cropStage, goodsStored, harvestCrop, landError, landLevel, landPrice, newGame, onWildLand, plotOfTile,
+  ROAD_Y, buyPlot, centreOf, cropStage, filledCanalCount, goodsStored, harvestCrop, isIrrigated, landError, landLevel, landPrice, markCanal, newGame, onWildLand, plotOfTile,
   plotPrice, plotRect, ringPlotsBought, ringPriceFor,
   regionAt,
   placeBuilding, placementError, plantCrop, plotsBought, plotsOwned, produceReady, removeBuilding, sellGoods,
@@ -26,7 +27,7 @@ import {
 } from './catalog';
 import {
   centroid, choosePlotToBuy, clearOwnedWildNear, countBaseKind, countPlayerBaseKind, countPlayerKind,
-  findBestBeautyPlacement, findPlacement, findUnhappyHomes, findWaterPlacement, freeOwnedTileShare,
+  findBestBeautyPlacement, findCanalSpot, findPlacement, findUnhappyHomes, findWaterPlacement, freeOwnedTileShare,
   getFields, getHomes, getPens, getUpgradables, initialWildIds, layoutKey, outOfRoom, ownsWater,
   removableRefunds, removeWildBuilding, tryBuild, tryBuildHome,
 } from './planner';
@@ -378,11 +379,15 @@ export function pickCropToPlant(
 
   const fields = getFields(state);
 
-  // 0. A goal of harvesting in season: sow what thrives now, as the guide says, unless some already grows.
-  const goal = QUESTS[state.quest]?.id ?? '';
-  if (goal.startsWith('harvest_season') && !fields.some((f) => f.crop && cropSeason(f.crop.kind, season) === 'best')) {
-    const inSeason = pickBestCrop(catalog, state.level, state.coins, opts.mode, undefined, season, true);
-    if (inSeason) return inSeason;
+  // 0. A goal of harvesting in season: sow what thrives now until enough fields grow to finish it.
+  const cq = currentQuest(state);
+  const goal = cq?.quest.id ?? '';
+  if (goal.startsWith('harvest_season') && cq) {
+    const growingInSeason = fields.filter((f) => f.crop && cropSeason(f.crop.kind, season) === 'best').length;
+    if (growingInSeason < Math.max(1, cq.target - cq.current)) {
+      const inSeason = pickBestCrop(catalog, state.level, state.coins, opts.mode, undefined, season, true);
+      if (inSeason) return inSeason;
+    }
   }
 
   // 1. If the travelling merchant is here and wants a crop we can grow before he leaves, plant it (2.5x value).
@@ -407,18 +412,24 @@ export function pickCropToPlant(
       if (f.crop) short.set(f.crop.kind, (short.get(f.crop.kind) ?? 0) - CROPS[f.crop.kind].goods);
     }
 
-    // Score each order by how close to complete it is so we finish near-complete orders first.
+    // Score each order (including a waiting caravan) by how close to complete it is.
     const cropUrgency = new Map<CropKind, number>();
+    const activeOrders: Array<{ order: NonNullable<GameState['orders'][number]['order']>; weight: number }> = [];
+    if (caravanHere(state) && state.caravan.order) {
+      activeOrders.push({ order: state.caravan.order, weight: 2.5 });
+    }
     for (const slot of state.orders) {
-      const order = slot.order;
-      if (!order || canFill(state, order)) continue;
+      if (slot.order) activeOrders.push({ order: slot.order, weight: 1 });
+    }
+    for (const { order, weight } of activeOrders) {
+      if (canFill(state, order)) continue;
       let missingUnits = 0;
       let totalUnits = 0;
       for (const item of order.items) {
         totalUnits += item.count;
         missingUnits += Math.max(0, item.count - state.goods[item.good]);
       }
-      const completionBoost = 1 + (totalUnits - missingUnits) / Math.max(1, totalUnits);
+      const completionBoost = (1 + (totalUnits - missingUnits) / Math.max(1, totalUnits)) * weight;
       for (const item of order.items) {
         const crop = (CROPS as Partial<Record<GoodKind, CropDef>>)[item.good];
         if (!crop) continue;
@@ -446,16 +457,17 @@ export function pickCropToPlant(
 }
 
 /**
- * Stone kept back while the goal is the next era: what its town hall needs.
- * Orders and other improvements do not take it.
+ * Stone kept back while the goal is the next era (or the mine): what its
+ * building needs. Orders and other improvements do not take it.
  */
 export function stoneReserve(state: GameState): number {
+  if (currentQuest(state)?.quest.id === 'mine') return BUILDINGS.mine.stone ?? 0;
   const hall = townHall(state);
   const next = hall && isEraGoal(state) ? BUILDINGS[hall.kind].upgradeTo : undefined;
   return next ? BUILDINGS[next].stone ?? 0 : 0;
 }
 
-/** True when filling `order` would leave less stone than the next era needs. */
+/** True when filling `order` would leave less stone than the next era or mine needs. */
 function eatsEraStone(state: GameState, order: { items: Array<{ good: GoodKind; count: number }> }): boolean {
   const keep = stoneReserve(state);
   if (keep <= 0) return false;
@@ -463,8 +475,21 @@ function eatsEraStone(state: GameState, order: { items: Array<{ good: GoodKind; 
   return false;
 }
 
-/** Stone a player keeps rather than sells: enough for the costliest thing built with it. */
+/** True when filling an ordinary order would take goods needed by a waiting caravan. */
+function eatsCaravanGoods(state: GameState, order: { items: Array<{ good: GoodKind; count: number }> }): boolean {
+  const caravan = state.caravan.order;
+  if (!caravan || !caravanHere(state)) return false;
+  for (const item of order.items) {
+    const need = caravan.items.find((c) => c.good === item.good)?.count ?? 0;
+    if (need > 0 && state.goods[item.good] - item.count < need) return true;
+  }
+  return false;
+}
+
+/** Building materials kept back rather than sold at base price. */
 const STONE_KEEP = Math.max(0, ...Object.values(BUILDINGS).map((d) => d.stone ?? 0));
+const WOOD_KEEP = 16;
+const PLANKS_KEEP = Math.max(0, ...Object.values(BUILDINGS).map((d) => d.planks ?? 0));
 
 /**
  * Sells spare goods not needed by active orders or the current merchant.
@@ -476,8 +501,8 @@ function sellOneSpareGood(state: GameState, fullShare: number): number {
   const ordered = [...GOODS].sort((a, b) => a.price - b.price);
   for (const g of ordered) {
     if (merchantHere(state) && state.merchant.want === g.kind && state.merchant.wantLeft > 0) continue;
-    // Stone is kept back for the improvements and buildings that need it.
-    const keep = g.kind === 'stone' ? STONE_KEEP : 0;
+    // Building materials are kept back for the improvements and buildings that need them.
+    const keep = g.kind === 'stone' ? STONE_KEEP : g.kind === 'planks' ? PLANKS_KEEP : g.kind === 'wood' ? WOOD_KEEP : 0;
     if (state.goods[g.kind] < state.goodsCapacity * fullShare) continue;
     const spare = state.goods[g.kind] - (demand.get(g.kind) ?? 0) - keep;
     if (spare <= 0) continue;
@@ -509,13 +534,13 @@ export function pickTradeAction(ctx: ActionCtx, late: boolean): boolean {
     return true;
   }
 
-  // 1. Fill highest-paying fillable order.
+  // 1. Fill highest-paying fillable order (without taking goods from a waiting caravan).
   let bestFill: { id: number; coins: number } | null = null;
   for (const slot of state.orders) {
     const order = slot.order;
     if (!order) continue;
     if (!ctx.orderSeen.has(order.id)) ctx.orderSeen.set(order.id, ctx.activeTime);
-    if (canFill(state, order) && !eatsEraStone(state, order) && (!bestFill || order.coins > bestFill.coins)) {
+    if (canFill(state, order) && !eatsEraStone(state, order) && !eatsCaravanGoods(state, order) && (!bestFill || order.coins > bestFill.coins)) {
       bestFill = { id: order.id, coins: order.coins };
     }
   }
@@ -530,8 +555,12 @@ export function pickTradeAction(ctx: ActionCtx, late: boolean): boolean {
   // 2. Trade with the travelling merchant whenever he is parked.
   if (merchantHere(state)) {
     const m = state.merchant;
-    if (m.want && m.wantLeft > 0 && state.goods[m.want] > 0) {
-      const coins = sellToMerchant(state, state.goods[m.want]);
+    const caravanNeed = caravanHere(state) && state.caravan.order && m.want
+      ? (state.caravan.order.items.find((c) => c.good === m.want)?.count ?? 0)
+      : 0;
+    const sellable = m.want ? Math.max(0, state.goods[m.want] - caravanNeed) : 0;
+    if (m.want && m.wantLeft > 0 && sellable > 0) {
+      const coins = sellToMerchant(state, sellable);
       if (coins > 0) {
         trade.merchantSoldCoins += coins;
         trade.merchantTrades++;
@@ -1003,9 +1032,13 @@ const REGION_ORDER: { region: RingRegion; first: BuildingKind }[] = [
   { region: 'road', first: 'caravan_stop' },
 ];
 
-/** Middle of each region's edge of the map, to buy land towards. */
+/** Target point in each region's edge of the map, to buy land directly towards. */
 const REGION_EDGE: Record<RingRegion, { x: number; y: number }> = {
-  hills: { x: MAP_W / 2, y: 0 }, river: { x: MAP_W, y: MAP_H / 2 }, forest: { x: MAP_W / 2, y: MAP_H }, road: { x: 0, y: MAP_H / 2 },
+  hills: { x: MAP_W / 2, y: 6 },
+  river: { x: MAP_W - 6, y: MAP_H / 2 },
+  forest: { x: MAP_W / 2, y: MAP_H - 6 },
+  // The western road runs along ROAD_Y, so target the plot containing it directly.
+  road: { x: 6, y: ROAD_Y + 0.5 },
 };
 
 function plotRegion(plot: number): Region {
@@ -1013,27 +1046,56 @@ function plotRegion(plot: number): Region {
   return regionAt(r.x + Math.floor(r.w / 2), r.y + Math.floor(r.h / 2));
 }
 
-/** The region a player would buy land towards next: the first whose workplace is unlocked and where they own nothing yet. */
+function ownsRegion(state: GameState, region: RingRegion): boolean {
+  if (region === 'road') return state.owned[plotOfTile(0, ROAD_Y)] === 1;
+  for (let plot = 0; plot < PLOT_COUNT; plot++) {
+    if (state.owned[plot] === 1 && plotRegion(plot) === region) return true;
+  }
+  return false;
+}
+
+const GOAL_REGION: Partial<Record<string, RingRegion>> = {
+  forager: 'forest',
+  fishing: 'river',
+  watermill: 'river',
+  quarry: 'hills',
+  mine: 'hills',
+  caravan: 'road',
+};
+
+const REGION_GOAL_IDS = new Set(['wilds', 'forager', 'fishing', 'watermill', 'quarry', 'caravan', 'mine', 'regions4']);
+
+/** The region a player would buy land towards next: the goal's region first, else the first unlocked unowned region. */
 export function nextRegion(state: GameState): RingRegion | null {
+  const goalId = currentQuest(state)?.quest.id ?? '';
+  const goalRegion = GOAL_REGION[goalId];
+  if (goalRegion && state.era >= regionEra(goalRegion) && !ownsRegion(state, goalRegion)) {
+    return goalRegion;
+  }
   for (const { region, first } of REGION_ORDER) {
     // A region's land opens only in its era (see ERAS); its workplace may open later still.
     if (state.level < BUILDINGS[first].level || state.era < regionEra(region) || state.era < (BUILDINGS[first].era ?? 0)) continue;
-    let owns = false;
-    for (let plot = 0; plot < PLOT_COUNT && !owns; plot++) owns = state.owned[plot] === 1 && plotRegion(plot) === region;
-    if (!owns) return region;
+    if (!ownsRegion(state, region)) return region;
   }
   return null;
 }
 
-/** The buyable plot nearest `region`'s edge, preferring one inside the region; -1 when none can be bought. */
+/**
+ * The next adjacent unowned plot directly towards `region` (ignoring coin
+ * affordability so the bot saves for the direct route instead of snaking around
+ * the outer ring); -1 when none is unlocked/adjacent.
+ */
 export function plotTowards(state: GameState, region: RingRegion): number {
   const goal = REGION_EDGE[region];
+  const roadPlot = region === 'road' ? plotOfTile(0, ROAD_Y) : -1;
   let best = -1;
   let bestScore = Infinity;
   for (let plot = 0; plot < PLOT_COUNT; plot++) {
-    if (landError(state, plot) !== null) continue;
+    const err = landError(state, plot);
+    if (err !== null && err !== 'coins') continue;
     const r = plotRect(plot);
-    const score = (plotRegion(plot) === region ? 0 : 1000) + Math.hypot(r.x + r.w / 2 - goal.x, r.y + r.h / 2 - goal.y);
+    const matchesTarget = region === 'road' ? plot === roadPlot : plotRegion(plot) === region;
+    const score = (matchesTarget ? 0 : 1000) + Math.hypot(r.x + r.w / 2 - goal.x, r.y + r.h / 2 - goal.y);
     if (score < bestScore) {
       bestScore = score;
       best = plot;
@@ -1045,17 +1107,16 @@ export function plotTowards(state: GameState, region: RingRegion): number {
 /** Buys land one plot at a time out to the next region the player is ready to work. */
 function tryBuyTowardsRegion(ctx: ActionCtx, reserve: number): boolean {
   const { state, spec } = ctx;
+  const goal = REGION_GOAL_IDS.has(currentQuest(state)?.quest.id ?? '');
   const explores = spec.explore ?? (spec.kind === 'attentive' || spec.kind === 'builder' || spec.kind === 'trader');
-  if (!explores || spec.buyLand === false) return false;
+  if ((!explores && !goal) || spec.buyLand === false) return false;
   const region = nextRegion(state);
   if (!region) return false;
-  // Out to a region when a goal asks for it, or with coins to spare: not before the village's own needs.
-  const goal = ['wilds', 'forager', 'fishing', 'watermill', 'quarry', 'caravan', 'regions4'].includes(currentQuest(state)?.quest.id ?? '');
   // A player who drops in now and then goes when the goal banner says so.
   const casual = spec.session.awaySchedule.length > 0;
   if (casual && !goal) return false;
   const plot = plotTowards(state, region);
-  if (plot < 0) return false;
+  if (plot < 0 || landError(state, plot) !== null) return false;
   const price = plotPrice(state, plot);
   if (state.coins - reserve < price * (goal ? 1 : 2) || buyPlot(state, plot) === null) return false;
   ctx.landTimes.push({
@@ -1068,6 +1129,9 @@ function tryBuyTowardsRegion(ctx: ActionCtx, reserve: number): boolean {
 function tryBuyLand(ctx: ActionCtx, reserve: number): boolean {
   const { state, spec } = ctx;
   if (tryBuyTowardsRegion(ctx, reserve)) return true;
+  // While saving for the direct route to a region a goal asks for, do not spend coins on unrelated plots.
+  const goalId = currentQuest(state)?.quest.id ?? '';
+  if (spec.followQuests !== false && REGION_GOAL_IDS.has(goalId) && nextRegion(state) !== null) return false;
   const pick = evaluateLandBuy(state, {
     buyLand: spec.buyLand !== false,
     reserve,
@@ -1098,11 +1162,55 @@ function collectOneReadyPen(ctx: ActionCtx, wild = false): boolean {
   for (const b of getPens(ctx.state)) {
     if (ctx.wildIds.has(b.id) !== wild) continue;
     if (produceReady(ctx.state, b)) {
-      if (collectProduce(ctx.state, b.id)) {
+      if (collectBatch(ctx.state, b.id)) {
         ctx.totalActions++;
         return true;
       }
     }
+  }
+  return false;
+}
+
+/** True while any canal tile is still planned (not yet dug by villagers). */
+function hasPlannedCanal(state: GameState): boolean {
+  for (const c of state.canals.values()) if (c.phase === 'planned') return true;
+  return false;
+}
+
+/**
+ * Marks a canal tile from owned water towards fields (exported for unit tests).
+ * Waits while villagers are already digging a planned tile.
+ */
+export function markCanalTowardsFields(state: GameState): boolean {
+  const def = BUILDINGS.canal;
+  if (state.level < def.level || state.era < (def.era ?? 0) || state.coins < def.cost) return false;
+  if (hasPlannedCanal(state)) return false;
+  const fields = getFields(state);
+  const dryFields = fields.filter((f) => !isIrrigated(state, f.x, f.y));
+  const target = centroid(state, dryFields.length > 0 ? dryFields : fields.length > 0 ? fields : getHomes(state));
+  const spot = findCanalSpot(state, target, filledCanalCount(state) === 0);
+  if (!spot) return false;
+  return markCanal(state, spot.x, spot.y);
+}
+
+/** Handles the canal goal: mark a canal tile from water towards fields, clearing shore wilds if needed. */
+function canalAction(ctx: ActionCtx): boolean {
+  const { state } = ctx;
+  const def = BUILDINGS.canal;
+  if (state.level < def.level || state.era < (def.era ?? 0) || state.coins < def.cost) return false;
+  if (filledCanalCount(state) > 0 || hasPlannedCanal(state)) return false;
+  if (markCanalTowardsFields(state)) {
+    ctx.totalActions++;
+    return true;
+  }
+  const fields = getFields(state);
+  const target = centroid(state, fields.length > 0 ? fields : getHomes(state));
+  const shore = ownedWaterNear(state, target);
+  if (shore && clearOwnedWildNear(state, ctx.wildIds, shore) !== null) {
+    ctx.wildCleared++;
+    ctx.totalRemoved++;
+    ctx.totalActions++;
+    return true;
   }
   return false;
 }
@@ -1280,6 +1388,7 @@ function questBuildAction(ctx: ActionCtx): boolean {
   const cq = currentQuest(state);
   if (!cq) return false;
   if (isEraGoal(state)) return eraAction(ctx);
+  if (cq.quest.id === 'canal') return canalAction(ctx);
   const text = cq.quest.text.toLowerCase();
 
   if (text.includes('upgrade') && spec.upgradeBuildings !== false) {
@@ -1291,6 +1400,7 @@ function questBuildAction(ctx: ActionCtx): boolean {
   }
 
   for (const def of catalog.buildable) {
+    if (def.kind === 'canal') continue;
     const name = def.name.toLowerCase();
     if (
       text.includes(`build a ${name}`)
@@ -1316,8 +1426,18 @@ function questBuildAction(ctx: ActionCtx): boolean {
           ctx.totalActions++;
           return true;
         }
-        // Something that must stand by the water, with the banks overgrown: clear a wild tree by the water, as a player would.
-        if (def.beside === 'water' && !def.region) {
+        // Something that must stand by the water or in an outer region, with wild trees/rocks in the way: clear one.
+        if (def.region) {
+          const anchor = def.beside === 'water'
+            ? ownedWaterNear(state, REGION_EDGE[def.region]) ?? REGION_EDGE[def.region]
+            : REGION_EDGE[def.region];
+          if (clearOwnedWildInRegion(state, ctx.wildIds, def.region, anchor) !== null) {
+            ctx.wildCleared++;
+            ctx.totalRemoved++;
+            ctx.totalActions++;
+            return true;
+          }
+        } else if (def.beside === 'water') {
           const shore = ownedWaterNear(state, centroid(state, homes));
           if (shore && clearOwnedWildNear(state, ctx.wildIds, shore) !== null) {
             ctx.wildCleared++;
@@ -1330,6 +1450,30 @@ function questBuildAction(ctx: ActionCtx): boolean {
     }
   }
   return false;
+}
+
+/** Clears one wild tree, rock or outcrop on owned land inside `region` nearest `anchor`. */
+function clearOwnedWildInRegion(
+  state: GameState,
+  wildIds: Set<number>,
+  region: RingRegion,
+  anchor: { x: number; y: number },
+): number | null {
+  let target: Building | null = null;
+  let bestDist2 = Infinity;
+  for (const b of state.buildings) {
+    if (!wildIds.has(b.id) || BUILDINGS[b.kind].removable === false || onWildLand(state, b)) continue;
+    if (regionAt(b.x, b.y) !== region) continue;
+    const c = centreOf(b);
+    const d2 = (c.x - anchor.x) ** 2 + (c.y - anchor.y) ** 2;
+    if (d2 < bestDist2) {
+      bestDist2 = d2;
+      target = b;
+    }
+  }
+  if (!target) return null;
+  wildIds.delete(target.id);
+  return removeBuilding(state, target.id);
 }
 
 /**
@@ -1474,17 +1618,39 @@ function takeOneAction(ctx: ActionCtx): boolean {
   if (perkAction(ctx, Math.max(reserveForSeeds, eraReserve))) return true;
   if (tryBuyLand(ctx, Math.max(reserveForSeeds, eraReserve))) return true;
 
-  // When the active goal asks for a land plot we have unlocked, save coins for it instead of spending down on extras.
-  const activeGoalText = currentQuest(state)?.quest.text.toLowerCase() ?? '';
+  // When the active goal asks for a land plot or outer region we have unlocked, save coins for it instead of spending down on extras.
+  const activeGoal = currentQuest(state)?.quest;
+  const activeGoalText = activeGoal?.text.toLowerCase() ?? '';
   const savingForLandQuest =
     spec.followQuests !== false
     && spec.buyLand !== false
     && plotsOwned(state) < PLOT_COUNT
     && state.level >= landLevel(state)
     && (activeGoalText.includes('plot') || activeGoalText.includes('wild land') || (activeGoalText.includes('own ') && activeGoalText.includes('land')));
-  const optionalReserve = Math.max(eraReserve, savingForLandQuest
-    ? Math.max(reserveForSeeds, landPrice(state))
-    : reserveForSeeds);
+  let regionPlotReserve = 0;
+  if (spec.followQuests !== false && spec.buyLand !== false && activeGoal && REGION_GOAL_IDS.has(activeGoal.id)) {
+    const neededRegion = nextRegion(state);
+    if (neededRegion) {
+      const targetPlot = plotTowards(state, neededRegion);
+      if (targetPlot >= 0) regionPlotReserve = plotPrice(state, targetPlot);
+    }
+  }
+  let goalBuildReserve = 0;
+  if (spec.followQuests !== false && activeGoal?.building) {
+    const bDef = BUILDINGS[activeGoal.building];
+    const missing = bDef.kind === 'canal'
+      ? filledCanalCount(state) === 0
+      : countBaseKind(state, bDef.kind) === 0;
+    if (missing && state.level >= bDef.level && state.era >= (bDef.era ?? 0)) {
+      goalBuildReserve = bDef.cost;
+    }
+  }
+  const optionalReserve = Math.max(
+    eraReserve,
+    regionPlotReserve,
+    goalBuildReserve,
+    savingForLandQuest ? Math.max(reserveForSeeds, landPrice(state)) : reserveForSeeds,
+  );
 
   // Urgent farming if food is low or nothing is growing.
   if (urgentFarm) {
@@ -1800,6 +1966,7 @@ function countBuildingsByKind(state: GameState, wildIds: Set<number>): Partial<R
     if (wildIds.has(b.id) || isKind(b.kind, 'townhall')) continue;
     counts[b.kind] = (counts[b.kind] ?? 0) + 1;
   }
+  if (state.canals.size > 0) counts.canal = state.canals.size;
   return counts;
 }
 
@@ -1927,6 +2094,7 @@ export function runStrategy(
       const toEnd = sessionEnd - state.time;
       const dt = Math.max(1e-6, Math.min(1.0, toDecision, toSnapshot, toEnd));
 
+      if (state.canals.size > 0) digCanalsOffline(state, dt);
       stepEconomy(state, dt);
       activeTime += dt;
       ctx.activeTime = activeTime;
