@@ -12,7 +12,7 @@ import {
 import type { BackupResult, SaveData } from '../sim/save';
 import { bestSchool } from '../sim/research';
 import { seasonArrival } from '../sim/seasons';
-import { townHall, upgradeError, type Building, type GameState } from '../sim/state';
+import { improvementCost, townHall, upgradeError, type Building, type GameState } from '../sim/state';
 import { seasonAt, skyTime } from '../sim/weather';
 import { BuildStrip, pictureOf } from './build';
 import type { ChangeEntry } from './changelog';
@@ -28,7 +28,7 @@ import { MoodView } from './mood';
 import { MerchantView, OrdersView, type StallHost, type StallId } from './orders';
 import { Panel, type PanelView } from './panel';
 import { orderSource, removalDetails } from './play';
-import { RESOURCES, partsBack, purse, type Resource } from './resources';
+import { RESOURCES, partsBack, type Resource } from './resources';
 import { CloudView, NewsView, SettingsView, type Settings, type SettingsHost, type SettingsTab } from './settings';
 import { LandmarkView } from './landmark';
 import { SchoolView } from './school';
@@ -85,9 +85,10 @@ export interface HudHandlers {
   research(tech: TechKind | null): void;
   /** Goes to a building, wherever it is, and opens its panel. */
   show(building: Building): void;
-  /** Fills or throws away the order with this id, and only that one. */
-  fill(orderId: number): void;
-  discard(orderId: number): void;
+  /** Grants the wish with this id, or fills the caravan's order: only that one. */
+  fill(id: number): void;
+  /** Helps with a villager's wish: opens what it needs, or goes to them. */
+  wish(id: number): void;
   /** Makes the travelling merchant's deal once. */
   swap(): void;
   /** The button of the label over something in the village. */
@@ -112,7 +113,9 @@ export class Hud {
   private shownSeason: Season | null = null;
   private seasonState: GameState | null = null;
   private upgradeKey = '';
-  private readyUpgrades: Building[] = [];
+  private upgradeCoins = -1;
+  private nextUpgradeCoins = Infinity;
+  private readyUpgradeCount = 0;
   /** Of each group of the hall that is behind, what was shown last: the next tap shows the next one. */
   private shownBehind: HallTurn = {};
   private ui = $('#ui');
@@ -174,7 +177,7 @@ export class Hud {
     this.stallHost = {
       open: (id) => this.showStall(id),
       fill: (id) => handlers.fill(id),
-      discard: (id) => handlers.discard(id),
+      wish: (id) => handlers.wish(id),
       swap: () => handlers.swap(),
       source: (what) => this.showSource(what),
     };
@@ -207,7 +210,12 @@ export class Hud {
       handlers.click();
       // While the player is new the goal says what to do, and a tap on it helps at once.
       if ((this.state?.level ?? 1) < 3) handlers.goal();
-      else this.open(new GoalsView(baseUrl, () => {
+      else this.open(new GoalsView(baseUrl, (id) => {
+        const wish = /^wish-(\d+)$/.exec(id);
+        if (wish) {
+          handlers.wish(Number(wish[1]));
+          return;
+        }
         handlers.select(null);
         handlers.goal();
       }));
@@ -248,16 +256,25 @@ export class Hud {
       this.shownSeason = season;
       this.toast(seasonArrival(season), 'good');
     }
-    const key = `${purse(state)}|${state.rev}|${state.level}|${state.era}|${state.population}|${Math.round(state.happiness)}`;
-    if (key !== this.upgradeKey) {
+    const key = `${state.wood}|${state.stone}|${state.rev}|${state.level}|${state.era}|${state.population}|${Math.round(state.happiness)}|${state.known.size}`;
+    if (key !== this.upgradeKey || state.coins < this.upgradeCoins || state.coins >= this.nextUpgradeCoins) {
       this.upgradeKey = key;
-      this.readyUpgrades.length = 0;
+      this.upgradeCoins = state.coins;
+      this.nextUpgradeCoins = Infinity;
+      let count = 0;
       for (const b of state.buildings) {
-        if (BUILDINGS[b.kind].upgradeTo && !upgradeError(state, b)) this.readyUpgrades.push(b);
+        if (!BUILDINGS[b.kind].upgradeTo) continue;
+        const err = upgradeError(state, b);
+        if (!err) count++;
+        else if (err === 'coins') {
+          const price = improvementCost(state, b.kind).coins;
+          if (price < this.nextUpgradeCoins) this.nextUpgradeCoins = price;
+        }
       }
+      this.readyUpgradeCount = count;
     }
-    this.top.update(state, clockText(skyTime(state), state.localClock === null ? 10 : 1), this.readyUpgrades.length);
-    this.build.update(state, this.readyUpgrades.length);
+    this.top.update(state, clockText(skyTime(state), state.localClock === null ? 10 : 1), this.readyUpgradeCount);
+    this.build.update(state, this.readyUpgradeCount);
     this.panel.update(state);
     this.markOpen();
   }
@@ -576,9 +593,10 @@ export class Hud {
 
   // ---- Trade, the fish book and automation ---------------------------------------------
 
-  private showStall(id: StallId): void {
+  /** `first` is the wish that was tapped. */
+  private showStall(id: StallId, first = 0): void {
     const host = this.stallHost;
-    this.open(id === 'orders' ? new OrdersView(host) : id === 'merchant' ? new MerchantView(host)
+    this.open(id === 'orders' ? new OrdersView(host, first) : id === 'merchant' ? new MerchantView(host)
       : new FishBookView(host));
   }
 
@@ -595,7 +613,8 @@ export class Hud {
     else this.handlers.setTool({ type: 'build', kind: 'school' });
   }
 
-  showOrders(): void { this.showStall('orders'); }
+  /** The wishes and the caravan's order; the wish `first` in front. */
+  showOrders(first = 0): void { this.showStall('orders', first); }
 
   showMerchant(): void { this.showStall('merchant'); }
 

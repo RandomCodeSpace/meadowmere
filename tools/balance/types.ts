@@ -1,6 +1,7 @@
 import type { BuildingKind, CropKind } from '../../src/sim/defs';
 import type { LandmarkLog } from './landmarks';
 import type { ResearchLog } from './research';
+import type { ThingsLog } from './things';
 
 export interface SessionConfig {
   /** Length of each active play window in seconds. */
@@ -158,6 +159,8 @@ export interface RunSummary {
   research: ResearchLog;
   /** The landmarks restored, and whether they kept the next hall waiting. */
   landmarks: LandmarkLog;
+  /** How much there was to do. */
+  things: ThingsLog;
   /** Harvests and batches the hands brought in. */
   totalAutomated: number;
   goalStalls: GoalStall[];
@@ -167,9 +170,9 @@ export interface RunSummary {
   buildingCounts: Partial<Record<BuildingKind, number>>;
   cropPlantCounts: Partial<Record<CropKind, number>>;
   trade: {
-    ordersFilled: number;
-    ordersDiscarded: number;
-    orderCoins: number;
+    granted: number;
+    missed: number;
+    wishCoins: number;
     soldCoins: number;
     merchantSoldCoins: number;
     merchantBoughtCoins: number;
@@ -386,7 +389,7 @@ export interface LoopholeFinding {
   id: string;
   category:
     | 'build_clear' | 'upgrade_clear' | 'plant_clear' | 'move' | 'canal'
-    | 'merchant' | 'orders' | 'storage' | 'wild_regrowth' | 'save_load'
+    | 'merchant' | 'wishes' | 'storage' | 'wild_regrowth' | 'save_load'
     | 'landmarks' | 'time_away' | 'game_speed' | 'local_clock';
   kind: 'gain' | 'loss' | 'corruption';
   severity: 'critical' | 'high' | 'medium' | 'low';

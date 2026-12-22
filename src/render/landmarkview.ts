@@ -268,6 +268,14 @@ export class Landmarks {
     }
   }
 
+  /** Where a sign for a landmark floats: beside it, to its right on the screen. Null for one the village has not. */
+  beside(kind: LandmarkKind): { x: number; y: number; z: number } | null {
+    const s = this.shown.find((o) => o.site.kind === kind);
+    if (!s) return null;
+    const off = (s.site.half + 0.7) * Math.SQRT1_2;
+    return { x: s.site.x + off, y: s.y + 0.9, z: s.site.z - off };
+  }
+
   /** The landmark a point on the screen falls on, or null. `project` gives where a ground point at a height shows, `unit` how many pixels a tile across the screen is. */
   pick(sx: number, sy: number, unit: number, project: (x: number, y: number, height: number) => { x: number; y: number }): LandmarkKind | null {
     let best: LandmarkKind | null = null;
@@ -319,9 +327,14 @@ export class Landmarks {
 export function stepsFromLink(search: string): LandmarkSteps | null {
   const asked = new URLSearchParams(search).get('landmarks');
   if (asked === null) return null;
+  const every = /^[0-3]$/.test(asked) ? asked : undefined;
+  const named = new Map([...asked.matchAll(/([a-z_]+):([0-3])/g)].map(([, kind, step]) => [kind, step]));
+  // Only the names the game knows are ever written, never one from the address.
   const steps: Partial<Record<LandmarkKind, number>> = {};
-  if (/^[0-3]$/.test(asked)) for (const kind of LANDMARK_KINDS) steps[kind] = Number(asked);
-  else for (const [, kind, step] of asked.matchAll(/([a-z_]+):([0-3])/g)) if ((LANDMARK_KINDS as readonly string[]).includes(kind!)) steps[kind as LandmarkKind] = Number(step);
+  for (const kind of LANDMARK_KINDS) {
+    const step = every ?? named.get(kind);
+    if (step !== undefined) steps[kind] = Number(step);
+  }
   return steps;
 }
 

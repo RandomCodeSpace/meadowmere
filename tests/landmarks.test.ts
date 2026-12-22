@@ -266,6 +266,7 @@ describe('how they are drawn', () => {
     expect(stepsFromLink('')).toBeNull();
     expect(stepsFromLink('?landmarks=3')).toEqual(all(FINISHED));
     expect(stepsFromLink('?a=1&landmarks=hollow_tree:2,ice_cave:1,nonsense:3,star_watch:9')).toEqual({ hollow_tree: 2, ice_cave: 1 });
+    expect(Object.keys(stepsFromLink('?landmarks=__proto__:3,constructor:2,hollow_tree:0')!)).toEqual(['hollow_tree']);
   });
 
   it('has a model and a far model for every step', () => {

@@ -37,12 +37,30 @@ function rectOf(b: Building): Rect {
 export function doorTile(state: GameState, b: Building): number {
   const def = BUILDINGS[b.kind];
   const mid = Math.floor(def.w / 2);
-  const tiles: [number, number][] = [];
-  for (let i = 0; i < def.w; i++) tiles.push([b.x + ((mid + i) % def.w), b.y + def.h]);
-  for (let j = def.h - 1; j >= 0; j--) tiles.push([b.x + def.w, b.y + j]);
-  for (let i = 0; i < def.w; i++) tiles.push([b.x + i, b.y - 1]);
-  for (let j = 0; j < def.h; j++) tiles.push([b.x - 1, b.y + j]);
-  for (const [x, y] of tiles) if (isWalkable(state, x, y)) return tileIndex(x, y);
+  const bx = b.x;
+  const by = b.y;
+  const bw = def.w;
+  const bh = def.h;
+  for (let i = 0; i < bw; i++) {
+    const x = bx + ((mid + i) % bw);
+    const y = by + bh;
+    if (isWalkable(state, x, y)) return tileIndex(x, y);
+  }
+  for (let j = bh - 1; j >= 0; j--) {
+    const x = bx + bw;
+    const y = by + j;
+    if (isWalkable(state, x, y)) return tileIndex(x, y);
+  }
+  for (let i = 0; i < bw; i++) {
+    const x = bx + i;
+    const y = by - 1;
+    if (isWalkable(state, x, y)) return tileIndex(x, y);
+  }
+  for (let j = 0; j < bh; j++) {
+    const x = bx - 1;
+    const y = by + j;
+    if (isWalkable(state, x, y)) return tileIndex(x, y);
+  }
   return -1;
 }
 

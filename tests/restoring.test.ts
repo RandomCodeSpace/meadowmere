@@ -10,7 +10,7 @@ import {
 } from '../src/sim/landmarks';
 import { places } from '../src/sim/places';
 import { QUESTS, checkQuests, currentQuest } from '../src/sim/quests';
-import { catchMore, fishEachSeason, happyMore, improveTime, nightFishMore, storeMore, timeShare, yieldMore } from '../src/sim/research';
+import { catchMore, fishEachSeason, happyMore, improveTime, nightFishMore, payMore, storeMore, timeShare, yieldMore } from '../src/sim/research';
 import { decodeBackup, deserialize, encodeBackupSync, serialize, type SaveData } from '../src/sim/save';
 import { recompute, step, taxesPerSecond } from '../src/sim/sim';
 import { emptyState, insertBuilding, limitOf, newGame, placeBuilding, refreshCapacity, type GameState } from '../src/sim/state';
@@ -162,6 +162,7 @@ describe('what a finished one gives', () => {
       ['water_wheel', (s) => yieldMore(s, 'woodcutter_lodge')], ['hot_spring', (s) => happyMore(s, false)],
       ['ice_cave', (s) => storeMore(s, 'food')], ['whale_bones', fishEachSeason],
       ['stone_bridge', (s) => 1 - timeShare(s, 'caravans')], ['star_watch', (s) => 1 - timeShare(s, 'research')],
+      ['travellers_inn', (s) => payMore(s, 'wishes')],
     ];
     for (const [kind, ask] of cases) {
       const [without, done] = pair(kind);
@@ -194,7 +195,7 @@ describe('what a finished one gives', () => {
 
   it('waits where the game does not have its rule yet, and says for what', () => {
     const off = LANDMARK_KINDS.filter((k) => LANDMARKS[k].gift.waits);
-    expect(off.sort()).toEqual(['stone_circle', 'travellers_inn']);
+    expect(off.sort()).toEqual(['stone_circle']);
   });
 
   it('lets fish bite longer by the light of the lighthouse, at night only', () => {

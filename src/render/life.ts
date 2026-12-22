@@ -329,7 +329,7 @@ export class Critters {
       this.posZ[i] = out[offset + 14]!;
       if (pose && pose.id === w.id && pose.key === w.model) {
         pose.mesh.matrix.fromArray(out, offset);
-        pose.mesh.matrixWorldNeedsUpdate = true;
+        pose.mesh.updateMatrixWorld(true);
         pose.mesh.visible = true;
       } else {
         const pokeKey = w.model === 'duck' ? -w.id : w.id;

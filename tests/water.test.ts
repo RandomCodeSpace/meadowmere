@@ -22,6 +22,8 @@ const SEED = 4242;
 /** A village that owns all its land, at a high enough level for anything. */
 function village(seed = SEED): GameState {
   const state = newGame(seed);
+  // The hours of any day, not of the long first one.
+  state.longDay = false;
   state.owned.fill(1);
   state.level = 10;
   state.coins = 100000;

@@ -1,6 +1,7 @@
 import { ERAS, MAX_LEVEL } from '../../src/sim/defs';
 import { landmarkTable } from './landmarks';
 import { researchTable } from './research';
+import { thingsTable } from './things';
 import { QUESTS } from '../../src/sim/quests';
 import {
   analyzeBuildings, analyzeCrops, analyzeProduce, analyzeUpgrades, buildCatalog,
@@ -262,6 +263,7 @@ export function formatTextReport(
   // 2c. Research: what was found out when, and whether the hall ever waited for it.
   lines.push(...researchTable(report.strategies.map((agg) => ({ name: agg.strategy, runs: agg.runs.map((r) => r.research) })), median, fmtTime));
   lines.push(...landmarkTable(report.strategies.map((agg) => ({ name: agg.strategy, runs: agg.runs.map((r) => r.landmarks) })), median, fmtTime));
+  lines.push(...thingsTable(report.strategies.map((agg) => ({ name: agg.strategy, runs: agg.runs.map((r) => r.things) })), median, fmtTime));
 
   // 3. Time to each upgrade tier across strategies.
   lines.push('## Upgrade tier pacing (median wall time to first upgrade of each tier)');
@@ -288,7 +290,7 @@ export function formatTextReport(
   lines.push('## Trading (median across seeds)');
   lines.push(
     [
-      pad('strategy', 14), pad('orders', 6, true), pad('thrown', 6, true), pad('order$', 7, true),
+      pad('strategy', 14), pad('wishes', 6, true), pad('missed', 6, true), pad('wish$', 7, true),
       pad('sold$', 7, true), pad('merch$', 7, true), pad('bought$', 7, true), pad('trades', 6, true),
       pad('harv', 5, true), pad('coll', 5, true), pad('caravn', 6, true), pad('carav$', 7, true),
     ].join(' '),
@@ -298,9 +300,9 @@ export function formatTextReport(
     lines.push(
       [
         pad(agg.strategy, 14),
-        pad(m((r) => r.trade.ordersFilled), 6, true),
-        pad(m((r) => r.trade.ordersDiscarded), 6, true),
-        pad(m((r) => r.trade.orderCoins), 7, true),
+        pad(m((r) => r.trade.granted), 6, true),
+        pad(m((r) => r.trade.missed), 6, true),
+        pad(m((r) => r.trade.wishCoins), 7, true),
         pad(m((r) => r.trade.soldCoins), 7, true),
         pad(m((r) => r.trade.merchantSoldCoins), 7, true),
         pad(m((r) => r.trade.merchantBoughtCoins), 7, true),
