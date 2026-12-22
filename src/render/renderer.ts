@@ -1822,6 +1822,7 @@ export class GameRenderer {
       this.shownEra = displayEra;
       this.ground.rebuild(state);
       this.wild.wear(state);
+      this.settleGround(state);
       this.groundKey = occupied;
       this.groundDue = false;
       this.syncLife(state);
@@ -1978,6 +1979,18 @@ export class GameRenderer {
     this.waterLights.set(this.glowSpots, windowsByWater(state, wet), wet, waterPatches(state, wet, [...jetties, ...boathouses], 5, 1, 8));
   }
 
+  /** Fits the ground to the trees and rocks on it (see `Terrain.settle`). */
+  private settleGround(state: GameState): void {
+    this.border.terrain?.settle((tree, rock) => {
+      for (const b of state.buildings) {
+        if (!NATURE.has(b.kind)) continue;
+        const def = BUILDINGS[b.kind];
+        if (b.kind.startsWith('tree')) tree(b.x + 0.5, b.y + 0.5);
+        else if (b.kind === 'rock' || b.kind === 'outcrop') rock(b.x + def.w / 2, b.y + def.h / 2, def.w);
+      }
+    });
+  }
+
   /**
    * What lives about the village only in the picture, laid out again when
    * something is built or cleared: the hats villagers wear for the workplace
@@ -2017,6 +2030,7 @@ export class GameRenderer {
     this.groundAt = this.clock;
     this.ground.rebuild(state);
     this.wild.wear(state);
+    this.settleGround(state);
   }
 
   private syncCrops(state: GameState): void {

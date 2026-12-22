@@ -29,7 +29,7 @@ import type { LandFile } from './landfile';
 import type { ModelLibrary } from './models';
 import { Triangles } from './triangles';
 import { borderReach } from './view';
-import { Terrain } from './terrain';
+import { CANOPY_FULL, Terrain, canopyAt } from './terrain';
 
 /**
  * Tiles of scenery past each edge of the map: as far as the screen can reach
@@ -207,7 +207,7 @@ export class BorderLand {
     const south = smooth(MAP_H - 2, MAP_H + 8, z);
     const n = smoothNoise(x, z, 15, this.seed + 71) * 0.62 + smoothNoise(x, z, 6, this.seed + 72) * 0.38 + south * 0.13;
     const d = this.distance(x, z);
-    return smooth(0.47, 0.56, n) * smooth(9, 6, h) * smooth(1.1, 0.7, slope) * smooth(0.5, 2.5, d) * smooth(1.5, 4, this.inland(x, z))
+    return smooth(0.485, 0.525, n) * smooth(9, 6, h) * smooth(1.1, 0.7, slope) * smooth(0.5, 2.5, d) * smooth(1.5, 4, this.inland(x, z))
       * smooth(RIVER_HALF + 1, RIVER_HALF + 3, this.riverDistance(x, z)) * (x < 0 ? smooth(1.8, 4, Math.abs(z - this.roadZ(x))) : 1);
   }
 
@@ -497,11 +497,16 @@ export class Border {
     };
     const pick = (keys: readonly string[], roll: number): string => keys[Math.floor(roll * keys.length) % keys.length]!;
 
-    for (let j = -BORDER; j < MAP_H + BORDER; j++) {
-      for (let i = -BORDER; i < MAP_W + BORDER; i++) {
-        if (i >= 0 && j >= 0 && i < MAP_W && j < MAP_H) continue;
-        const x = i + 0.5 + (hash2(i, j, s + 13) - 0.5) * 0.4;
-        const z = j + 0.5 + (hash2(i, j, s + 17) - 0.5) * 0.4;
+    // A loose lattice, closer than a tile, so a wood can close its roof.
+    const lattice = 0.84;
+    for (let j = Math.floor(-BORDER / lattice); j * lattice < MAP_H + BORDER; j++) {
+      for (let i = Math.floor(-BORDER / lattice); i * lattice < MAP_W + BORDER; i++) {
+        const x = (i + 0.5 + (hash2(i, j, s + 13) - 0.5) * 0.7) * lattice;
+        const z = (j + 0.5 + (hash2(i, j, s + 17) - 0.5) * 0.7) * lattice;
+        if (x >= 0 && z >= 0 && x < MAP_W && z < MAP_H) continue;
+        // Out where the woods turn into raised land the last trees stand between its crowns.
+        const past = Math.max(-x, x - MAP_W, -z, z - MAP_H);
+        if (past > CANOPY_FULL) continue;
         if (land.distance(x, z) < 1) continue;
         const inland = land.inland(x, z);
         if (inland < 1.6) continue;
@@ -520,7 +525,7 @@ export class Border {
         if (y > 9) continue;
         const slope = Math.hypot(terrain.heightAt(x + 0.5, z) - terrain.heightAt(x - 0.5, z), terrain.heightAt(x, z + 0.5) - terrain.heightAt(x, z - 0.5));
         const chunk = hash2(Math.floor((x + BORDER) / CHUNK), Math.floor((z + BORDER) / CHUNK), s + 73);
-        if (slope < 1.1 && roll < Math.max(wood * 0.86, 0.008)) {
+        if (slope < 1.1 && roll < Math.max(wood * 0.9 * (1 - 0.8 * canopyAt(past)), 0.006)) {
           const pines = 0.12 + 0.2 * y + 0.5 * smooth(0.42, 0.6, smoothNoise(x, z, 14, s + 79));
           const pine = hash2(i, j, s + 41) < pines;
           tree(pine ? PINES[Math.floor(chunk * 2)]! : ROUND_TREES[Math.floor(chunk * 7.3) % ROUND_TREES.length]!, x, y - 0.05, z, i, j, (0.78 + 0.42 * hash2(i, j, s + 43)) * (y < 4 ? 1 : 0.82));

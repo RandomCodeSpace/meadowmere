@@ -55,12 +55,12 @@ for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
   // Mountains round the north and west; towards the south-west they run out into the woods.
   const west = 1 - ss(MAP_H - 10, MAP_H + 34, z);
   const up = Math.max(-z + wz, (-x + wx) * west);
-  const ring = ss(-3, 25, up), foot = ss(-1, 9, up);
+  const ring = ss(-7, 19, up), foot = ss(-2, 6, up);
   let h = foot * (.9 + 1.5 * fbm(x, z, .1, 5, 7)) + ring ** 1.1 * AMP * (.3 + .98 * ridged(x + wx, z + wz, .036, 6, 21));
   // Behind the peaks it falls away, so they stand against the sky.
   h *= 1 - ss(44, B, Math.max(dn, dw));
   if (ds > 0) h = Math.max(h, ss(5, 26, ds) * (1.1 + 2.2 * fbm(x, z, .06, 4, 55)));
-  land[k] = Math.max(0, h) * ss(.4, 6.5, d);
+  land[k] = Math.max(0, h) * ss(.3, 4.6, d);
 }
 
 // ---- Rain -----------------------------------------------------------------------
@@ -80,7 +80,7 @@ for (let round = 0; round < 7; round++) {
   for (let k = 0; k < N; k++) {
     if (to[k] < 0 || land[k] < .5) continue;
     const drop = land[k] - land[to[k]];
-    next[k] = land[k] - Math.min(.26 * Math.sqrt(flow[k]) * Math.min(drop * 1.6, 1), drop * .8 + .01) * ss(.4, 7, past[k]);
+    next[k] = land[k] - Math.min(.26 * Math.sqrt(flow[k]) * Math.min(drop * 1.6, 1), drop * .8 + .01) * ss(.3, 4.6, past[k]);
   }
   for (let j = 1; j < H - 1; j++) for (let i = 1; i < W - 1; i++) { const k = j * W + i; avg[k] = (next[k - 1] + next[k + 1] + next[k - W] + next[k + W]) / 4; }
   for (let j = 1; j < H - 1; j++) for (let i = 1; i < W - 1; i++) {

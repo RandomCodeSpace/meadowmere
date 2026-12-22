@@ -10,7 +10,7 @@
 
 import * as THREE from 'three';
 import { MAP_H, MAP_W } from '../sim/defs';
-import { RIVER_HALF } from '../sim/state';
+import { RIVER_HALF, hash2 } from '../sim/state';
 import type { BorderLand } from './border';
 import { LAMP } from './harbour';
 import { LAND_BORDER, LAND_RES, readLand, type LandFile } from './landfile';
@@ -29,6 +29,12 @@ export async function loadLand(baseUrl: string): Promise<LandFile> {
   if (head[0] === 0x1f && head[1] === 0x8b) buffer = await new Response(new Blob([buffer]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
   return readLand(buffer);
 }
+
+/** Past this many tiles from the map the woods are no longer single trees but the land itself, raised to their crowns (see `canopyAt`). */
+export const CANOPY_FROM = 21;
+export const CANOPY_FULL = 27;
+/** How much of a wood is drawn as raised land at a distance past the map, 0 to 1. */
+export const canopyAt = (past: number): number => smooth(CANOPY_FROM, CANOPY_FULL, past);
 
 /** Height that fills the texture's range, in tiles. */
 export const LAND_TOP = 24;
@@ -84,11 +90,64 @@ export class Terrain {
         cover[k * 4 + 1] = this.woods[k]!;
         // The shore: 255 at the water, falling to 0 six tiles inland.
         cover[k * 4 + 2] = land.sea ? Math.round(255 * Math.min(1, Math.max(0, 1 - inland / 6))) : 0;
-        cover[k * 4 + 3] = 255;
+        cover[k * 4 + 3] = 0;
       }
     }
+    // Far out the woods are part of the land: raised to the height of their crowns, a lump here and there.
+    for (let j = 0; j < H; j++) {
+      for (let i = 0; i < W; i++) {
+        const x = i / LAND_RES - LAND_BORDER;
+        const z = j / LAND_RES - LAND_BORDER;
+        const past = Math.max(-x, x - MAP_W, -z, z - MAP_H);
+        if (past <= CANOPY_FROM) continue;
+        const roof = canopyAt(past) * smooth(0.25, 0.65, this.woodAt(x, z));
+        if (roof > 0) h[j * W + i]! += roof * (0.9 + 0.75 * hash2(i, j, 907));
+      }
+    }
+    this.coverData = cover;
     this.cover = texture(cover, CW, CH);
   }
+
+  /**
+   * Fits the ground on the map to what stands on it: brown and dark where trees
+   * stand close, stony where rocks lie. `each` calls back with the middle of
+   * every tree and rock on the map. Called when the map changes.
+   */
+  settle(each: (tree: (x: number, z: number) => void, rock: (x: number, z: number, size: number) => void) => void): void {
+    const W = this.coverWidth;
+    const step = 2 / LAND_RES;
+    const first = LAND_BORDER / step;
+    const across = MAP_W / step;
+    const down = MAP_H / step;
+    const sums = this.sums;
+    sums.fill(0);
+    /** Adds a soft round patch to one of the two layers. */
+    const patch = (layer: number, x: number, z: number, radius: number, weight: number): void => {
+      const r = Math.ceil(radius / step);
+      const ci = Math.round(x / step);
+      const cj = Math.round(z / step);
+      for (let j = Math.max(0, cj - r); j <= Math.min(down, cj + r); j++) {
+        for (let i = Math.max(0, ci - r); i <= Math.min(across, ci + r); i++) {
+          const d = Math.hypot(i * step - x, j * step - z) / radius;
+          if (d < 1) sums[(j * (across + 1) + i) * 2 + layer]! += weight * (1 - d * d) * (1 - d * d);
+        }
+      }
+    };
+    each((x, z) => patch(0, x, z, 2.3, 0.42), (x, z, size) => patch(1, x, z, 1.4 + size * 0.9, 0.95));
+    for (let j = 0; j <= down; j++) {
+      for (let i = 0; i <= across; i++) {
+        const o = ((j + first) * W + i + first) * 4;
+        // Next to the map's edge the woods past it reach over.
+        const edge = i === 0 || j === 0 || i === across || j === down ? this.woods[(j + first) * W + i + first]! : 0;
+        this.coverData[o + 1] = Math.max(edge, Math.min(255, Math.round(sums[(j * (across + 1) + i) * 2]! * 255)));
+        this.coverData[o + 3] = Math.min(255, Math.round(sums[(j * (across + 1) + i) * 2 + 1]! * 255));
+      }
+    }
+    this.cover.needsUpdate = true;
+  }
+
+  private coverData: Uint8Array;
+  private sums = new Float32Array((MAP_W * LAND_RES / 2 + 1) * (MAP_H * LAND_RES / 2 + 1) * 2);
 
   /** The baked height at a point, cut by the village's river, road and coast. */
   private shaped(x: number, z: number, baked: number): number {

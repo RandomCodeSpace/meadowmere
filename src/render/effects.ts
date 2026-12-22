@@ -178,7 +178,7 @@ void main() {
   if (salt > 0.0) {
     // The sea: turquoise by the beach, over a pale shelf into deep blue, in broad uneven patches.
     float shelf = off + (broadLight - 0.5) * 7.0 * smoothstep(0.5, 5.0, off);
-    vec3 sea = mix(uReef, uShelf, smoothstep(0.3, 4.5, shelf));
+    vec3 sea = mix(uReef, uShelf, smoothstep(1.0, 5.5, shelf));
     sea = mix(sea, uOcean, smoothstep(4.0, 15.0, shelf));
     // A slow swell rolls in from the open water: long soft backs of light, never a line.
     float roll = texture2D(uNoise, vec2(p.x * 0.062 + uTide.x, p.y * 0.021 + uTide.y)).r * 0.65
@@ -243,6 +243,16 @@ void main() {
   color = mix(color, uShallow * 1.12, smoothstep(0.05, 0.75, shore) * 0.4);
   float posts = smoothstep(0.08, 0.45, field.a);
   float foam = smoothstep(0.62 + uneven * 0.55 - lap * 0.1, 0.98, shore) * 0.72 + posts * 0.5 + wake * 0.4;
+  if (salt > 0.0) {
+    // The sea on the beach: a wide broken line of foam where it ends, and the next wave behind it, both torn by the same lace.
+    float lace = texture2D(uWaves, p * 0.21 + driftB * 0.02).b * 0.6 + texture2D(uNoise, p * 0.47 - driftA * 0.03).r * 0.4;
+    float sway = (texture2D(uNoise, p * 0.083 + 0.2).r - 0.5) * 1.5;
+    float out1 = (cover - 0.47) * 2.4;
+    float first = smoothstep(0.0, 0.07, out1) * smoothstep(0.62 + sway * 0.5, 0.1, out1) * smoothstep(0.3, 0.5, lace + 0.24 - out1 * 0.35);
+    float wave2 = off - 1.75 - sway * 0.9 - wash * 0.3;
+    float second = smoothstep(0.34, 0.02, abs(wave2)) * smoothstep(0.47, 0.6, lace + 0.1 * wash) * smoothstep(0.35, 0.62, texture2D(uNoise, p.yx * 0.061 + 0.6).r + 0.08);
+    foam = mix(foam, max(first * 0.95, second * 0.62), salt);
+  }
   color = mix(color, uFoam, clamp(foam, 0.0, 1.0));
   if (uRain.x > 0.0) {
     float rings = rainRings(p * 1.7, uRain.y, 0.0) + rainRings(p * 1.7 + 0.5, uRain.y + 0.37, 9.0);
@@ -383,9 +393,9 @@ export class Water {
       uTide: { value: this.tide },
       uBlow: { value: this.blow },
       uBeam: { value: beam },
-      uReef: { value: new THREE.Color(0x9ed6d2) },
-      uShelf: { value: new THREE.Color(0x74b9cf) },
-      uOcean: { value: new THREE.Color(0x3a86b4) },
+      uReef: { value: new THREE.Color(0x86d6cc) },
+      uShelf: { value: new THREE.Color(0x5fb4cc) },
+      uOcean: { value: new THREE.Color(0x3581b2) },
       uCloud: air.uCloud,
       uSkyLow: air.uSkyLow,
       uSkyTop: air.uSkyTop,

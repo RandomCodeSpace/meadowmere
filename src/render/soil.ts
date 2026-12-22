@@ -9,6 +9,7 @@
 
 import * as THREE from 'three';
 import { LAND_BORDER, LAND_RES } from './landfile';
+import { CANOPY_FROM, CANOPY_FULL } from './terrain';
 
 const GRAIN = 512;
 
@@ -161,20 +162,25 @@ export const SOIL_COLOR = /* glsl */ `
   vec4 wide = texture2D(uGrain, vec2(vAtmo.x * 0.031 - vAtmo.z * 0.022, vAtmo.x * 0.022 + vAtmo.z * 0.031));
   float big = texture2D(uAtmoNoise, vAtmo.xz * 0.0137 + 0.31).r;
   float mid = texture2D(uAtmoNoise, vAtmo.zx * 0.067).r;
-  // Woods: the ground under and between the trees is dark.
+  float ragged = (grain.g - 0.5) * 0.5 + (mid - 0.5) * 0.9 + (wide.b - 0.5) * 0.3;
+  // Large soft changes of tone, dry patches in the open, and the blades themselves.
+  vec3 grass = mix(${c(0x7f9758)}, ${c(0x9cb272)}, smoothstep(0.34, 0.66, big + (mid - 0.5) * 0.35));
+  grass = mix(grass, ${c(0xb6b880)}, 0.5 * smoothstep(0.52, 0.74, mid + (wide.r - 0.5) * 0.3));
+  grass *= 0.82 + 0.36 * grain.r + 0.2 * (wide.r - 0.5);
+  // Under trees that stand close: fallen needles and leaves, dark between the trunks, mossy at the rim.
   float wood = cover.g;
-  vec3 grass = mix(${c(0x88a35c)}, ${c(0xa6bd78)}, smoothstep(0.36, 0.64, big + (mid - 0.5) * 0.35));
-  grass = mix(grass, ${c(0xc3c48a)}, 0.6 * smoothstep(0.52, 0.72, mid + (wide.r - 0.5) * 0.3));
-  grass *= 0.8 + 0.4 * grain.r + 0.22 * (wide.r - 0.5);
-  grass = mix(grass, ${c(0x4f6a35)} * (0.75 + 0.5 * grain.r), wood * 0.72);
+  vec3 litter = mix(${c(0x54492f)}, ${c(0x7a6a45)}, smoothstep(0.3, 0.75, grain.g * 0.6 + mid * 0.5)) * (0.72 + 0.5 * grain.r);
+  grass = mix(grass, ${c(0x566f3a)} * (0.76 + 0.48 * grain.r), smoothstep(0.08, 0.5, wood + ragged * 0.2) * 0.8);
+  grass = mix(grass, litter, smoothstep(0.42, 0.85, wood + ragged * 0.35) * 0.72);
   vec3 earth = mix(${c(0x8d7350)}, ${c(0xb39a72)}, smoothstep(0.25, 0.75, grain.g)) * (0.9 + 0.2 * wide.g);
   // Rock is read from its two sides by height, so its beds lie level round the mountain and tip a little.
-  float tip = high * 0.21 + vAtmo.x * 0.018 - vAtmo.z * 0.012;
+  // A second noise breaks the beds up and washes them out here and there.
+  float tip = high * 0.21 + vAtmo.x * 0.018 - vAtmo.z * 0.012 + (mid - 0.5) * 0.16;
   vec4 beds = mix(texture2D(uGrain, vec2(vAtmo.z * 0.09, tip)), texture2D(uGrain, vec2(vAtmo.x * 0.09 + 0.5, tip)), smoothstep(-0.12, 0.12, abs(soilNormal.z) - abs(soilNormal.x)));
-  vec3 rock = mix(${c(0x77746e)}, ${c(0xc0bab0)}, smoothstep(0.2, 0.8, beds.b * 0.75 + wide.b * 0.25));
-  rock = mix(rock, ${c(0x9c927e)}, 0.4 * smoothstep(0.45, 0.65, mid));
+  float layers = mix(0.5, beds.b, 0.3 + 0.55 * smoothstep(0.35, 0.65, big + (wide.g - 0.5) * 0.5));
+  vec3 rock = mix(${c(0x85817a)}, ${c(0xb9b3a8)}, smoothstep(0.14, 0.86, layers * 0.55 + wide.b * 0.25 + grain.g * 0.2));
+  rock = mix(rock, ${c(0x978d7a)}, 0.45 * smoothstep(0.42, 0.66, mid));
   vec3 sand = mix(${c(0xcdbf98)}, ${c(0xe6dcbe)}, smoothstep(0.2, 0.8, grain.a * 0.7 + wide.a * 0.3));
-  float ragged = (grain.g - 0.5) * 0.5 + (mid - 0.5) * 0.9 + (wide.b - 0.5) * 0.3;
   float worn = wildLayers.b;
   vec3 soil = mix(grass, earth, smoothstep(0.42, 0.66, worn * 1.05 + ragged * 0.34));
   // Where water runs the grass thins to stones and earth; where it is steep the rock comes through.
@@ -183,6 +189,18 @@ export const SOIL_COLOR = /* glsl */ `
   float hills = (1.0 - smoothstep(3.0, 13.0, vAtmo.z)) * step(-1.0, vAtmo.z);
   float bare = smoothstep(0.17, 0.33, steep + ragged * 0.17 + 0.05 * smoothstep(4.0, 9.0, high) + hills * 0.17 * smoothstep(0.5, 0.62, mid + (wide.g - 0.5) * 0.4));
   soil = mix(soil, rock, bare);
+  // Round rocks and outcrops the grass gives way to stones and gravel that came off them.
+  float stony = cover.a;
+  vec3 gravel = mix(earth, rock, 0.45 + 0.4 * smoothstep(0.45, 0.62, grain.g)) * (0.84 + 0.34 * grain.g);
+  soil = mix(soil, gravel, smoothstep(0.2, 0.56, stony + ragged * 0.42) * 0.86);
+  // Far past the map a wood is one roof of leaves: crowns lit from above, dark between them.
+  float past = max(max(-vAtmo.x, vAtmo.x - 96.0), max(-vAtmo.z, vAtmo.z - 96.0));
+  float roof = smoothstep(${CANOPY_FROM}.0, ${CANOPY_FULL}.0, past) * smoothstep(0.3, 0.6, wood);
+  if (roof > 0.0) {
+    vec4 crowns = texture2D(uGrain, vAtmo.xz * 0.043 + high * 0.02);
+    vec3 leaves = mix(${c(0x2f5231)}, ${c(0x6b8a42)}, smoothstep(0.3, 0.72, crowns.g * 0.65 + mid * 0.35)) * (0.62 + 0.75 * smoothstep(0.25, 0.8, crowns.r * 0.4 + crowns.g * 0.6));
+    soil = mix(soil, leaves, roof);
+  }
   soil = mix(soil, sand, smoothstep(0.7, 0.86, cover.b + ragged * 0.12) * (1.0 - smoothstep(0.25, 0.7, high + ragged * 0.3)));
   soilShade = mix(0.42, 1.0, lay.b / 0.86);
   soilOn = 1.0;
