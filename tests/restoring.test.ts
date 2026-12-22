@@ -10,11 +10,13 @@ import {
 } from '../src/sim/landmarks';
 import { places } from '../src/sim/places';
 import { QUESTS, checkQuests, currentQuest } from '../src/sim/quests';
-import { catchMore, fishEachSeason, happyMore, improveTime, storeMore, timeShare, yieldMore } from '../src/sim/research';
+import { catchMore, fishEachSeason, happyMore, improveTime, nightFishMore, storeMore, timeShare, yieldMore } from '../src/sim/research';
 import { decodeBackup, deserialize, encodeBackupSync, serialize, type SaveData } from '../src/sim/save';
 import { recompute, step, taxesPerSecond } from '../src/sim/sim';
 import { emptyState, insertBuilding, limitOf, newGame, placeBuilding, refreshCapacity, type GameState } from '../src/sim/state';
 import { spawnCitizen } from '../src/sim/citizens';
+import { activeFish, type Fish } from '../src/sim/water';
+import { dayPhase, timeOfDay } from '../src/sim/weather';
 import { pass } from './helpers';
 
 const FILES = import.meta.glob<string>('./fixtures/before-research-*.json', { query: '?raw', import: 'default', eager: true });
@@ -192,7 +194,28 @@ describe('what a finished one gives', () => {
 
   it('waits where the game does not have its rule yet, and says for what', () => {
     const off = LANDMARK_KINDS.filter((k) => LANDMARKS[k].gift.waits);
-    expect(off.sort()).toEqual(['old_lighthouse', 'stone_circle', 'travellers_inn']);
+    expect(off.sort()).toEqual(['stone_circle', 'travellers_inn']);
+  });
+
+  it('lets fish bite longer by the light of the lighthouse, at night only', () => {
+    const [without, done] = pair('old_lighthouse');
+    expect(nightFishMore(without)).toBe(0);
+    expect(nightFishMore(done)).toBe(LANDMARKS.old_lighthouse.gift.effect.by);
+    // Two ponds and a full day of looking: more fish show at night, the same by day.
+    const seen = { night: [0, 0], day: [0, 0] };
+    [without, done].forEach((s, which) => {
+      for (let y = 40; y < 44; y++) for (let x = 60; x < 72; x++) s.water[y * MAP_W + x] = 1;
+      s.waterRev++;
+      const fish: Fish[] = [];
+      for (let t = 0; t < 4 * DAY_SECONDS; t += 3) {
+        s.time = t;
+        const phase = dayPhase(timeOfDay(s));
+        if (phase === 'night' || phase === 'day') seen[phase][which]! += activeFish(s, fish);
+      }
+    });
+    expect(seen.night[0]).toBeGreaterThan(0);
+    expect(seen.night[1]! / seen.night[0]!).toBeGreaterThan(1.1);
+    expect(seen.day[1]).toBe(seen.day[0]);
   });
 
   it('brings one rare fish each season into the fish book, a new kind first', () => {

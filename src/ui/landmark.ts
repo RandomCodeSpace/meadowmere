@@ -16,7 +16,7 @@ import { stepPrice } from './resources';
 
 /** What each gift looks like. */
 const GIFT_ICONS: Record<LandmarkKind, IconName> = {
-  old_lighthouse: 'boat', sunken_harbour: 'fishing', whale_bones: 'fish', hot_spring: 'happy', star_watch: 'star', ice_cave: 'food',
+  old_lighthouse: 'night', sunken_harbour: 'fishing', whale_bones: 'fish', hot_spring: 'happy', star_watch: 'star', ice_cave: 'food',
   hollow_tree: 'berries', stone_circle: 'festival', water_wheel: 'axe', travellers_inn: 'orders', stone_bridge: 'caravan', ancient_gate: 'coins',
 };
 

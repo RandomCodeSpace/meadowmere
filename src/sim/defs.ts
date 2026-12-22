@@ -1717,7 +1717,7 @@ export const TECH_LINES: readonly TechLine[] = ['farm', 'build', 'life'];
  * - `time`: how much sooner. On 'build' (building and improving), 'research', 'trade' (orders, caravans, the merchant), or
  *   'caravans' alone, on top.
  * - `pay`: how much more. On 'orders' (coins), 'taxes', or 'xp' (all experience).
- * - `fish`: how many rare fish come by themselves. On 'season': in each.
+ * - `fish`: on 'season', how many rare fish come by themselves in each; on 'night', how much longer every fish shows after dark.
  * - `refund`: how much more of its price clearing a building gives back. On 'all'.
  * - `hands`: work done without a tap. On a family, or 'sow' (a field sows itself again). `by` is not read.
  * - `steady`: never slowed. On 'seasons' (crops) or 'weather' (everything). `by` is not read.
@@ -1902,7 +1902,7 @@ const LANDMARK_ROWS: readonly LandmarkRow[] = [
   ['travellers_inn', "Travellers' Inn", 3, 'Its lamp showed the way to everyone who came over the pass.',
     [450, 'food', 220, 5], [750, 'stone', 35, 9], [1200, 'wood', 70, 14], 'Wishes pay +10%', effect('pay', 'wishes', 0.1), 'the wishes'],
   ['old_lighthouse', 'Old Lighthouse', 4, 'For a hundred years its light brought every ship home.',
-    [900, 'food', 450, 6], [1500, 'stone', 80, 11], [2400, 'stone', 110, 20], 'Ships bring +10%', effect('pay', 'ships', 0.1), 'the ships'],
+    [900, 'food', 450, 6], [1500, 'stone', 80, 11], [2400, 'stone', 110, 20], 'Fish bite 30% longer at night', effect('fish', 'night', 0.3)],
   ['stone_bridge', 'Stone Bridge', 4, 'The brook broke it in one night. Caravans still tell of it.',
     [850, 'food', 450, 6], [1400, 'wood', 130, 10], [2300, 'stone', 110, 18], 'Caravans 20% sooner', effect('time', 'caravans', 0.2)],
   ['star_watch', 'Star Watch', 5, 'An old woman counted the stars here and drew them all.',
