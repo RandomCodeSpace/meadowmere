@@ -76,6 +76,13 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   `looks.ts` says which of the seven ages a building is drawn in: `<kind>_a<age>` (`LOOK_FROM` lists the kinds and
   their first age). Kept up to date it wears its era's age, and each tier it is behind takes it one age back. Ages past
   the last era stay out of the pack (`LAST_AGE`).
+  To add anything else with looks by age (fences, villagers, ships, vehicles), name its GLBs `<stem>_a<1..7>` (with
+  optional `_2`..`_9` look-alikes and `__<part>` moving parts), include every age up to `LAST_AGE` in `allModelKeys()`
+  (`src/render/pack.ts`) and any menu pictures in `thumbnailKeys()`. `ageLookOf` (`looks.ts`) and `packAgeOf` (`pack.ts`)
+  then place each model and its moving parts into `models-a<age>.bin` automatically—nothing age-keyed may stay in
+  `models-base.bin`. Every caller in `src/render/` must pass age-keyed names through `models.resolve(key)` (or
+  `models.resolveAge(age, templates)` when multiple parts such as a villager's body and head must share one loaded age),
+  and re-check when `models.version` advances so fallbacks swap cleanly once the age pack arrives.
   `weather.ts` is the time of day and the weather: both follow from the seed and `state.time` alone
   (nothing saved), except that "Follow my clock" sets `state.localClock` every frame. Rain waters
   crops and clear daytime skies lift happiness (numbers in `defs.ts`).

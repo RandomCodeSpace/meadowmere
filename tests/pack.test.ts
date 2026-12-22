@@ -8,12 +8,13 @@ import parts from '../art/parts.json';
 import buildSource from '../src/ui/build.ts?raw';
 import hudSource from '../src/ui/hud.ts?raw';
 import {
-  allModelKeys, decodePack, isGzip, thumbnailKeys,
+  ALL_PACK_FILES, BASE_PACK_FILE, agePackFile, allModelKeys, decodePack, isGzip, packAgeOf, thumbnailKeys,
 } from '../src/render/pack';
-import { FAR_MODELS } from '../src/sim/defs';
-import { lookKeys } from '../src/sim/looks';
+import { BUILDINGS, CITIZEN_BODIES, CITIZEN_HEADS, ERAS, FAR_MODELS, type BuildingKind } from '../src/sim/defs';
+import { LAST_AGE, citizenModel, cornerModel, lookKeys, lookModel } from '../src/sim/looks';
 import {
-  THUMB_SIZE, bakeGlb, buildModelPack, buildThumbnail, decodePng, encodePng, packedThumbnails, readModel,
+  PALETTE_MAX_P99, PALETTE_MAX_RMSE, THUMB_SIZE, bakeGlb, buildModelPack, buildModelPacks, buildThumbnail, decodePng,
+  encodePalettePng, encodePng, measurePaletteError, packedThumbnails, readModel,
 } from '../tools/assets.mjs';
 
 /** What the game did before the pack: GLTFLoader, then this bake (src/render/models.ts at f9f06e9). */
@@ -190,6 +191,65 @@ describe('model pack', () => {
     expect(() => decodePack(new Uint8Array(16).buffer)).toThrow();
   });
 
+  it('splits every model and moving part into exactly one base or age pack, with nothing missing for any era', () => {
+    const { files, missing, count } = buildModelPacks({ compress: false });
+    expect(missing).toEqual([]);
+    expect([...files.keys()]).toEqual([...ALL_PACK_FILES]);
+
+    const seen = new Map<string, string>();
+    let total = 0;
+    for (const [fileName, pack] of files) {
+      const models = decodePack(pack.bytes.buffer.slice(pack.bytes.byteOffset, pack.bytes.byteOffset + pack.bytes.byteLength) as ArrayBuffer);
+      expect(models.length, fileName).toBe(pack.count);
+      total += models.length;
+      for (const m of models) {
+        expect(seen.has(m.name), `${m.name} appears in both ${seen.get(m.name)} and ${fileName}`).toBe(false);
+        seen.set(m.name, fileName);
+        const age = packAgeOf(m.name);
+        expect(fileName, m.name).toBe(age === 0 ? BASE_PACK_FILE : agePackFile(age));
+        // Guard the base pack: no model with an `_a<1..7>` age suffix may ever land in models-base.bin.
+        const suffixAge = /_a([1-7])(?:_[2-9])?(?:__|$)/.exec(m.name);
+        if (suffixAge) {
+          expect(
+            fileName,
+            `${m.name} has an age suffix but landed in ${fileName}; every *_a<1..7> model must go into models-a${suffixAge[1]}.bin`,
+          ).toBe(agePackFile(Number(suffixAge[1])));
+        }
+      }
+    }
+    expect(total).toBe(count);
+    for (const key of keys) expect(seen.has(key), `missing ${key}`).toBe(true);
+    // Every building, fence corner, street piece and villager age look lives in its exact age pack, never models-base.bin.
+    for (let era = 0; era < ERAS.length; era++) {
+      for (const kind of Object.keys(BUILDINGS) as BuildingKind[]) {
+        const look = lookModel(kind, era);
+        if (look) {
+          const age = packAgeOf(look);
+          expect(age).toBeGreaterThanOrEqual(1);
+          expect(age).toBeLessThanOrEqual(LAST_AGE);
+          expect(seen.get(look), `${kind} era ${era}`).toBe(agePackFile(age));
+        }
+        const corner = cornerModel(kind, era);
+        if (corner && /_a[1-7]$/.test(corner)) {
+          expect(seen.get(corner), `${kind} corner era ${era}`).toBe(agePackFile(packAgeOf(corner)));
+        }
+      }
+    }
+    for (let age = 1; age <= LAST_AGE; age++) {
+      expect(seen.get(`ship_a${age}`), `ship_a${age}`).toBe(agePackFile(age));
+      for (const template of [...CITIZEN_BODIES, ...CITIZEN_HEADS]) {
+        if (!template.includes('#')) continue;
+        const key = citizenModel(template, age);
+        expect(seen.get(key), key).toBe(agePackFile(age));
+      }
+    }
+    // Compressed split packs are all gzipped.
+    const compressed = buildModelPacks({ compress: true });
+    for (const [fileName, pack] of compressed.files) {
+      expect(isGzip(pack.bytes), fileName).toBe(true);
+    }
+  });
+
   it('rejects truncated and corrupt packs', () => {
     const { bytes } = buildModelPack({ compress: false });
     const sliceBuf = (len: number): ArrayBuffer =>
@@ -245,9 +305,9 @@ describe('model pack', () => {
 
 describe('thumbnails', () => {
   it('ships exactly the pictures the menus can show', () => {
-    // Every picture of a building comes through pictureOf (build.ts), which asks thumbnailOf for it. Plant uses the harvest icons.
-    const uses = [...(hudSource + buildSource).matchAll(/thumbs\/([^"'`]+)\.png/g)].map((m) => m[1]);
-    expect(uses).toEqual(['${key}']);
+    // Every picture of a building comes through pictureOf (build.ts), which asks thumbnailOf + thumbFile for it. Plant uses the harvest icons.
+    expect([...(hudSource + buildSource).matchAll(/thumbs\/([^"'`]+)\.png/g)]).toEqual([]);
+    expect([...(hudSource + buildSource).matchAll(/thumbFile\(([^)]+)\)/g)].map((m) => m[1])).toEqual(['key']);
     expect(thumbnailKeys()).toContain('cottage_a1');
     expect(thumbnailKeys()).not.toContain('wheat_ripe');
     expect(thumbnailKeys()).toContain('townhall_a5');
@@ -272,5 +332,67 @@ describe('thumbnails', () => {
       expect([back.width, back.height]).toEqual([w, h]);
       expect(Array.from(back.rgba)).toEqual(Array.from(rgba));
     }
+  });
+
+  it('round-trips indexed palette PNGs with transparency and falls back to RGBA when error is visible', () => {
+    // Test 1-, 2-, 4- and 8-bit indexed depths (2, 4, 16, and 60 distinct colours including transparent and semi-transparent).
+    for (const count of [2, 4, 16, 60]) {
+      const w = 13;
+      const h = 7;
+      const palette: [number, number, number, number][] = [[0, 0, 0, 0]];
+      for (let i = 1; i < count; i++) {
+        const alpha = i % 3 === 1 ? Math.min(254, 40 + i * 3) : 255;
+        palette.push([(i * 53) & 0xff, (i * 97) & 0xff, (i * 149) & 0xff, alpha]);
+      }
+      const rgba = new Uint8Array(w * h * 4);
+      for (let p = 0; p < w * h; p++) {
+        const c = palette[p % palette.length]!;
+        rgba.set(c, p * 4);
+      }
+      for (const thorough of [false, true]) {
+        const png = encodePalettePng(rgba, w, h, thorough);
+        // Colour type at IHDR byte 9 (offset 8 sig + 8 chunk header + 9 = 25) must be 3 (indexed).
+        expect(png[25], `count=${count}`).toBe(3);
+        const back = decodePng(png);
+        expect([back.width, back.height]).toEqual([w, h]);
+        expect(Array.from(back.rgba)).toEqual(Array.from(rgba));
+      }
+    }
+
+    // A smooth rainbow with >256 distinct saturated hues cannot fit 256 colours within the error limit
+    // and must fall back cleanly to a full-colour RGBA PNG (colour type 6) that reads back unchanged.
+    const rw = 48;
+    const rh = 48;
+    const rainbow = new Uint8Array(rw * rh * 4);
+    for (let y = 0; y < rh; y++) {
+      for (let x = 0; x < rw; x++) {
+        const o = (y * rw + x) * 4;
+        rainbow[o] = Math.round((x / (rw - 1)) * 255);
+        rainbow[o + 1] = Math.round((y / (rh - 1)) * 255);
+        rainbow[o + 2] = ((x * 17 + y * 31) % 256);
+        rainbow[o + 3] = 255;
+      }
+    }
+    const fallbackPng = encodePalettePng(rainbow, rw, rh, true);
+    expect(fallbackPng[25]).toBe(6);
+    const back = decodePng(fallbackPng);
+    expect(Array.from(back.rgba)).toEqual(Array.from(rainbow));
+    expect(measurePaletteError(rainbow, back.rgba)).toEqual({ rmse: 0, p99: 0 });
+  });
+
+  it('ships all thumbnails compactly within the perceptual error limit', () => {
+    const keys = thumbnailKeys();
+    let total = 0;
+    for (const key of keys) {
+      const png = buildThumbnail(key, true);
+      total += png.length;
+      const decoded = decodePng(png);
+      expect([decoded.width, decoded.height], key).toEqual([THUMB_SIZE, THUMB_SIZE]);
+      expect([3, 6]).toContain(png[25]);
+    }
+    // Average below 4.2 KB per picture (under 700 KB for the original 169 pictures, scales cleanly as more art lands).
+    expect(total / keys.length).toBeLessThan(4300);
+    expect(PALETTE_MAX_RMSE).toBeLessThanOrEqual(6.5);
+    expect(PALETTE_MAX_P99).toBeLessThanOrEqual(20);
   });
 });

@@ -17,6 +17,7 @@ export const CHANGELOG: ChangeEntry[] = [
     id: '2026-12-22',
     date: '22 December',
     items: [
+      'Faster startup and smaller downloads: menu pictures are much lighter, and later ages load in the background as your village grows.',
       'The map button now flies up over your whole world. Tap a place or a pin to fly down there.',
       'Orders, the merchant, the fish book and automation open as slim strips too.',
       'Tap a tree, a crop or a villager: a short label shows what it is, with one button.',

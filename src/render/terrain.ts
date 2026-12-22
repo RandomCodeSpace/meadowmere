@@ -9,11 +9,14 @@
 // sea is. The mesh itself only needs a corner a tile.
 
 import * as THREE from 'three';
+import { packFile } from '../assets';
 import { MAP_H, MAP_W } from '../sim/defs';
 import { RIVER_HALF, hash2 } from '../sim/state';
 import type { BorderLand } from './border';
 import { LAMP } from './harbour';
 import { LAND_BORDER, LAND_RES, readLand, type LandFile } from './landfile';
+import { gunzip } from './models';
+import { isGzip } from './pack';
 
 const smooth = (a: number, b: number, x: number): number => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
@@ -22,11 +25,11 @@ const smooth = (a: number, b: number, x: number): number => {
 
 /** Fetches the baked land. */
 export async function loadLand(baseUrl: string): Promise<LandFile> {
-  const response = await fetch(`${baseUrl}land.bin`);
-  if (!response.ok) throw new Error(`land.bin: ${response.status}`);
+  const file = packFile('land.bin');
+  const response = await fetch(`${baseUrl}${file}`);
+  if (!response.ok) throw new Error(`${file}: ${response.status}`);
   let buffer = await response.arrayBuffer();
-  const head = new Uint8Array(buffer, 0, 2);
-  if (head[0] === 0x1f && head[1] === 0x8b) buffer = await new Response(new Blob([buffer]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+  if (isGzip(new Uint8Array(buffer))) buffer = await gunzip(buffer);
   return readLand(buffer);
 }
 
