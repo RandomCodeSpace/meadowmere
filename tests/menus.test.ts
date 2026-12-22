@@ -16,6 +16,8 @@ import { recompute, step } from '../src/sim/sim';
 import { insertBuilding, newGame, type GameState } from '../src/sim/state';
 import { factsHtml, factsOf } from '../src/ui/facts';
 import { RESOURCES, flow, limit, lookOf, materialCost, materialSource, outputOf, priceOf, purse, sourcesOf, stock } from '../src/ui/resources';
+import { compact, number } from '../src/ui/dom';
+import { fitGoal, type Fit } from '../src/ui/topbar';
 
 const ALL = Object.values(BUILDINGS);
 const css = readFileSync('src/ui/menus.css', 'utf8');
@@ -186,5 +188,29 @@ describe('what the interface ships', () => {
     expect(page).toContain('href="./fonts/playpen-sans.woff2" as="font"');
     expect(css).toContain("url('/fonts/playpen-sans.woff2')");
     expect(ICONS_FILE).toBe('icons/village.webp');
+  });
+});
+
+describe('the row along the top', () => {
+  it('comes to rest at every width and with any number of coins, and never flips to and fro', () => {
+    /** The widths of the numbers as measured on an iPhone: the coins on top of the rest, which stands closer with the words under the flag. */
+    const level = 42;
+    const numbers = (fit: Fit, coins: number): number => {
+      const text = fit.short ? compact(coins) : number(coins);
+      return 440 - (fit.under || fit.narrow ? 18 : 0) + [...text].reduce((w, c) => w + (c === ',' || c === '.' ? 5 : 10.5), 0);
+    };
+    const steps = new Set<string>();
+    for (const coins of [0, 999, 5000, 9999, 50_000, 123_456, 999_999, 1_234_567, 12_345_678, 123_456_789]) {
+      let fit: Fit = { narrow: false, short: false, under: false };
+      // The phone is turned and turned back: each width comes from the one before it, wider and narrower.
+      for (const all of [...Array.from({ length: 160 }, (_, i) => 640 + i * 2), ...Array.from({ length: 160 }, (_, i) => 960 - i * 2)]) {
+        for (let i = 0; i < 5; i++) fit = fitGoal(fit, { all, numbers: numbers(fit, coins), level });
+        const next = fitGoal(fit, { all, numbers: numbers(fit, coins), level });
+        expect(next, `${coins} coins, ${all} wide`).toEqual(fit);
+        steps.add(JSON.stringify(fit));
+      }
+    }
+    // All of them happen: long numbers, short ones, the words under the flag, and the narrow phone.
+    expect(steps.size).toBe(4);
   });
 });
