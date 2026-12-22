@@ -17,6 +17,7 @@ export const CHANGELOG: ChangeEntry[] = [
     id: '2026-12-22',
     date: '22 December',
     items: [
+      'Every building now shows by its colour what it is for: green for services, blue for workshops, gold for the farm, rose for animals, brown for stores and plum for the town hall. Homes keep calm roofs.',
       'Tap your town hall to see what the next one waits for. Tap a tile there to go to a building that is behind.',
       'Tap the flag for what your village asks for, the level for season and weather, and the face for happiness.',
       'Trees, bushes and rocks look natural: leafy crowns, layered pines and weathered stone. Pines stay green in autumn.',
