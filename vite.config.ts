@@ -31,11 +31,37 @@ function offlineServiceWorker(): Plugin {
       // nothing in the game loads it, so phones should not store it.
       const assets = files.filter((f) => f !== 'sw.js' && f !== 'icons/icon-1024.png' && !f.endsWith('.map')).sort();
       const hash = createHash('sha256');
-      for (const file of assets) hash.update(file).update(readFileSync(join(outDir, file)));
+      const fileHash = new Map<string, string>();
+      for (const file of assets) {
+        const data = readFileSync(join(outDir, file));
+        hash.update(file).update(data);
+        fileHash.set(file, createHash('sha256').update(data).digest('hex').slice(0, 8));
+      }
       const version = hash.digest('hex').slice(0, 12);
+      const coreAssets: string[] = ['./'];
+      const ageAssets: Record<string, string[]> = {};
+      const staticHashes: Record<string, string> = {};
+      const hashedRe = /^(?:assets\/.+-[A-Za-z0-9_-]{6,}\.(?:js|css)|(?:models-(?:base|a[1-7])|land)\.[0-9a-f]{8}\.bin|thumbs\/.+\.[0-9a-f]{8}\.png)$/;
+      for (const file of assets) {
+        // Age 1 installs with the core so a fresh village starts offline at once;
+        // later ages (2..7) are fetched after the game starts (or migrated on update).
+        const match = /^(?:models-a([2-7])(?:\.[0-9a-f]+)?\.bin|thumbs\/.+_a([2-7])(?:\.[0-9a-f]+)?\.png)$/.exec(file);
+        const age = match?.[1] ?? match?.[2];
+        const url = `./${file}`;
+        if (age) (ageAssets[age] ??= []).push(url);
+        else coreAssets.push(url);
+        // Unhashed static assets (icons, fonts, manifest) carry their content hash so
+        // future releases can copy them from the previous cache instead of downloading again.
+        // ./ and index.html are always fetched fresh on every release.
+        if (file !== 'index.html' && !hashedRe.test(file)) {
+          staticHashes[url] = fileHash.get(file)!;
+        }
+      }
       const source = readFileSync('src/sw.template.js', 'utf8')
         .replace('__VERSION__', version)
-        .replace('"__ASSETS__"', JSON.stringify(['./', ...assets.map((a) => `./${a}`)]));
+        .replace('"__CORE_ASSETS__"', JSON.stringify(coreAssets))
+        .replace('"__AGE_ASSETS__"', JSON.stringify(ageAssets))
+        .replace('"__STATIC_HASHES__"', JSON.stringify(staticHashes));
       writeFileSync(join(outDir, 'sw.js'), source);
     },
   };

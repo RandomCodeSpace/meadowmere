@@ -385,8 +385,8 @@ export class VisitorMesh {
   private wasDriving = false;
 
   /** `front`: how far the model is turned from facing +z (the merchant's faces +x). */
-  constructor(scene: THREE.Scene, private models: ModelLibrary, material: THREE.Material, model: string, private front: number) {
-    this.mesh = new THREE.InstancedMesh(models.get(model), material, 1);
+  constructor(scene: THREE.Scene, private models: ModelLibrary, material: THREE.Material, private front: number) {
+    this.mesh = new THREE.InstancedMesh(new THREE.BufferGeometry(), material, 1);
     this.mesh.frustumCulled = false;
     this.mesh.matrixAutoUpdate = false;
     this.mesh.visible = false;
@@ -403,7 +403,7 @@ export class VisitorMesh {
       let delta = target - this.yaw;
       delta -= Math.round(delta / (Math.PI * 2)) * Math.PI * 2;
       this.yaw += delta * Math.min(1, dt * 5);
-      this.mesh.geometry = this.models.get(model);
+      this.mesh.geometry = this.models.get(this.models.resolve(model));
       const s = Math.max(0.01, v.size);
       spot.set(v.x, 0.01 + Math.abs(Math.sin(time * 7)) * 0.012, v.y);
       turn.setFromAxisAngle(UP, this.yaw - this.front);

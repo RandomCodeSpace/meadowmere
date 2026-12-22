@@ -15,9 +15,11 @@ on the device and saves to local storage. An optional passkey protects a cloud c
 - `pnpm balance` runs the balance bot (`tools/balance/`): scripted players play the real rules
   for simulated hours and report pacing, e.g. `pnpm balance -- --hours 2 --seeds 101`. Use it to
   put numbers behind any change to `src/sim/defs.ts` or to the rules.
-- GitHub Actions (`.github/workflows/ci.yml`) runs the tests, the build and the browser tests on
-  every pull request, on every merge queue entry and on pushes to `main`. A push to `main` that
-  passes is published to GitHub Pages at https://randomcodespace.github.io/meadowmere/.
+- GitHub Actions (`.github/workflows/ci.yml`) runs the unit tests and the build on every push. The
+  browser tests run on every pull request that is ready and on every merge queue entry, but not on
+  drafts (their check is called `quick`), nor on `main` when the queue has tested that very commit.
+  So keep unfinished work a draft, and mark it ready once: that starts the full tests. A push to
+  `main` that passes is published to GitHub Pages at https://randomcodespace.github.io/meadowmere/.
 - Models: `/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python art/build_buildings.py`
   (or `art/build_nature.py`). Blender is installed on the MacBook only.
 - `node tools/assets.mjs <folder>` writes what the build ships from `art/` (the model pack and the
@@ -74,6 +76,13 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   `looks.ts` says which of the seven ages a building is drawn in: `<kind>_a<age>` (`LOOK_FROM` lists the kinds and
   their first age). Kept up to date it wears its era's age, and each tier it is behind takes it one age back. Ages past
   the last era stay out of the pack (`LAST_AGE`).
+  To add anything else with looks by age (fences, villagers, ships, vehicles), name its GLBs `<stem>_a<1..7>` (with
+  optional `_2`..`_9` look-alikes and `__<part>` moving parts), include every age up to `LAST_AGE` in `allModelKeys()`
+  (`src/render/pack.ts`) and any menu pictures in `thumbnailKeys()`. `ageLookOf` (`looks.ts`) and `packAgeOf` (`pack.ts`)
+  then place each model and its moving parts into `models-a<age>.bin` automatically—nothing age-keyed may stay in
+  `models-base.bin`. Every caller in `src/render/` must pass age-keyed names through `models.resolve(key)` (or
+  `models.resolveAge(age, templates)` when multiple parts such as a villager's body and head must share one loaded age),
+  and re-check when `models.version` advances so fallbacks swap cleanly once the age pack arrives.
   `weather.ts` is the time of day and the weather: both follow from the seed and `state.time` alone
   (nothing saved), except that "Follow my clock" sets `state.localClock` every frame. Rain waters
   crops and clear daytime skies lift happiness (numbers in `defs.ts`).
@@ -135,7 +144,7 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   (`pack.ts`) and `models.ts` adds `LIT_MARK` to their red, which the shaders read and remove.
   Every building takes its own shade from where it stands (`markBuilding` in `models.ts`, read in `sky.ts`), homes most
   of all, and the seasons leave it alone. `motion.ts` says how each moving part moves, by the name the art gives it.
-  `view.ts` how far the camera may zoom out and pan: the middle of the screen anywhere on the map,
+  `view.ts` how far the camera may zoom out and pan in play: the middle of the screen anywhere on the map,
   so every tile, corners included, can be brought to the middle at any zoom (with a menu open
   along the bottom, half the menu further down, to the middle of what shows above it), and
   `MOUNTAIN_VIEW` tiles past the north and west edges, up to the peaks and the sky. `fitWorld` is the
@@ -186,24 +195,26 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   (`@container stage`, `cqw`/`cqh`, `--u`), never the viewport; page positions (`clientX`, `getBoundingClientRect`,
   `elementFromPoint`) go through `stage` in `src/ui/stage.ts`.
   `hud.ts` owns the interface: `topbar.ts` (level, goal, resources, tools), `build.ts` (the Build and Plant strips),
-  the bubble, the messages, and the sheets not yet moved to a strip (orders, storehouse, merchant, fish book,
-  automation). `strip.ts` is the shared strip: its row scrolls under the finger, a pull down closes it.
+  the messages and the label over what was tapped in the village (`labels.ts` says what it shows). `strip.ts` is the shared strip: its row scrolls under the finger, a pull down closes it.
   `panel.ts` is the strip that shows one `PanelView` at a time: `details.ts` (a building, a plot, a resource),
   `hall.ts` (the town hall and what the next one waits for), `goals.ts` (behind the goal's flag: anything that
   asks something of the player joins as a `Wish`), `sky.ts` (behind the level: season, weather, what grows faster),
   `mood.ts` (happiness), `settings.ts` (Settings, What's new, backup, cloud save) and `confirm.ts` (a question
-  before something that cannot be undone). A view writes its strip with `panel.write(key, …)`, again only when
+  before something that cannot be undone), `orders.ts` (orders, the merchant), `fishbook.ts`, `automation.ts` and
+  `storehouse.ts` (goes when the village has only the four resources). A view writes its strip with `panel.write(key, …)`, again only when
   the key changes, and what runs on in it through `panel.dyn`.
   `progress.ts` is the only file that knows what the next town hall waits for, by group, and which buildings are behind.
-  `resources.ts` is the only file that knows where the rules keep the four resources and what each is called.
+  `resources.ts` is the only file that knows where the rules keep the four resources and what each is called,
+  `trade.ts` the only one that knows how they write down an order and the merchant's deals.
   `facts.ts` turns what a building does into pictures with numbers. Styles: `menus.css`; `styles.css` holds the
-  stage, the guide and the old sheets.
+  stage and the guide.
   The guide (`guide.ts`) reads where its button is on every update (safe areas can arrive late and
   move the buttons), and keeps its hand and label off the button it points at and its row, and off the goal.
-  The village map (`map.ts`, opened by `#btn-town`) is painted from the state only while open and when
-  something on it changed; its frame is an element moved with the camera. What it lists comes from
-  `src/sim/places.ts` (`places`), the goal's place from `goalplace.ts`. `swipe.ts` turns pages by swipe,
-  and stops the click WebKit sends to a button near a tap on the map.
+  The village map (`map.ts`, opened by `#btn-town`) is the living world: `main.ts` flies the camera up to `renderer.worldView`
+  (`flyUp`, `fitWorld`; `renderer.world` lets the view past the limits of play until it is down again) and the pins come out when it is there.
+  They are laid out again only when something they show changed, never per frame. What they lead to comes from
+  `src/sim/places.ts` (`places`), the goal's place from `goalplace.ts`. `maptaps.ts` stops the click WebKit sends to a
+  button near a tap on the map.
   Edit mode (from the map or a panel's Move) is `editor.ts` (gestures and what the strip offers, `EditView`)
   and `editstrip.ts` (its markup only, on the shared strip). While it is open `main.ts` stops the clock and draws the draft
   (`renderer.continueWith`), and `this.state` stays the old village, so a save, reload or Cancel needs no undoing.

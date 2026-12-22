@@ -474,13 +474,19 @@ export class Traffic {
   }
 }
 
+/** The models that must have arrived before an age drives (see `ModelLibrary.resolveAge`). */
+const VEHICLES = ['vehicle_a#'] as const;
+
 export class Vehicles {
   readonly traffic = new Traffic();
   private mesh: THREE.InstancedMesh;
   private shade: THREE.InstancedMesh;
   private yaw = new Float32Array(MAX_VEHICLES);
   private who = new Int32Array(MAX_VEHICLES);
+  /** The age drawn, and the one asked for: an older one drives until the models of a new age have arrived. */
   private age = 0;
+  private wanted = 0;
+  private modelsVersion = -1;
   private rev = -1;
   private state: GameState | null = null;
 
@@ -495,7 +501,7 @@ export class Vehicles {
       scene.add(mesh);
       return mesh;
     };
-    this.mesh = make(models.get(vehicleModel(1)), material);
+    this.mesh = make(new THREE.BufferGeometry(), material);
     this.shade = make(new THREE.CircleGeometry(0.5, 14).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({
       color: 0x1d2a12, transparent: true, opacity: 0.26, depthWrite: false,
     }));
@@ -510,11 +516,17 @@ export class Vehicles {
       this.state = state;
       this.rev = -1;
     }
-    if (age !== this.age || state.rev !== this.rev) {
-      if (age !== this.age) this.mesh.geometry = this.models.get(vehicleModel(age));
-      this.age = age;
+    let drawn = this.age;
+    if (age !== this.wanted || this.models.version !== this.modelsVersion) {
+      this.wanted = age;
+      this.modelsVersion = this.models.version;
+      drawn = this.models.resolveAge(age, VEHICLES);
+      this.mesh.geometry = this.models.get(this.models.resolve(vehicleModel(drawn)));
+    }
+    if (drawn !== this.age || state.rev !== this.rev) {
+      this.age = drawn;
       this.rev = state.rev;
-      traffic.read(state, age);
+      traffic.read(state, drawn);
     }
     if (on) traffic.update(state.citizens, dt, night);
     const count = on ? traffic.vehicles.length : 0;

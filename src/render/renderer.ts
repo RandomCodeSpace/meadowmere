@@ -45,7 +45,7 @@ import { LIGHTENED, LIGHTENED_STAND_INS, NATURE, quarterTurnViews } from './visi
 /** True for models made lighter in the background (see ModelLibrary.lighten). */
 const lightened = (key: string): boolean => LIGHTENED.has(key) || LIGHTENED_STAND_INS.has(key);
 import { WildLand } from './wild';
-import { fitView, fitWorld } from './view';
+import { WORLD_SPAN, fitView, fitWorld } from './view';
 import { BORDER, Border } from './border';
 import type { LandFile } from './landfile';
 import { OWN_COLOR, patchSoil, soilUniforms } from './soil';
@@ -595,6 +595,7 @@ class IconLayer {
 
 /** Every head a villager can wear: the usual ones, then one per trade, then the child's. */
 const HEADS: readonly string[] = [...CITIZEN_HEADS, ...Object.values(CITIZEN_JOB_HEADS), CITIZEN_CHILD_HEAD];
+const CROWD_MODELS: readonly string[] = [...CITIZEN_BODIES, ...HEADS];
 const JOB_HEAD_INDEX = Object.fromEntries(
   (Object.keys(CITIZEN_JOB_HEADS) as Trade[]).map((trade) => [trade, HEADS.indexOf(CITIZEN_JOB_HEADS[trade])]),
 ) as Record<Trade, number>;
@@ -705,11 +706,19 @@ class Crowd {
   private aside = new WeakMap<Citizen, { x: number; y: number }>();
   private step = { x: 0, y: 0 };
   private pokes = new Map<number, number>();
-  /** The age whose clothes they wear, and its colours. */
-  private age = 1;
+  /** The age whose clothes they wear, and its colours (0 until first dressed). */
+  private age = 0;
+  private targetAge = 0;
+  private modelsVersion = -1;
+  private hadReal = false;
   private tints = CLOTH_COLORS[0]!.map(srgb);
+  private emptyGeometry = new THREE.BufferGeometry();
   private shadowGeometry: THREE.BufferGeometry;
   private shadowMaterial: THREE.Material;
+
+  get drawnAge(): number {
+    return this.age;
+  }
 
   constructor(private scene: THREE.Scene, private models: ModelLibrary, private material: THREE.Material, private cloth: THREE.Material) {
     this.shadowGeometry = new THREE.CircleGeometry(0.5, 12).rotateX(-Math.PI / 2);
@@ -743,27 +752,43 @@ class Crowd {
       this.scene.add(mesh);
       return mesh;
     };
+    const geomFor = (key: string): THREE.BufferGeometry =>
+      this.age > 0 ? this.models.get(this.models.resolve(citizenModel(key, this.age))) : this.emptyGeometry;
     // Every villager could have the same body, so each mesh holds them all.
     this.bodies = CITIZEN_BODIES.map((key) => {
-      const mesh = make(this.models.get(citizenModel(key, this.age)), this.cloth);
+      const mesh = make(geomFor(key), this.cloth);
       mesh.setColorAt(0, this.tints[0]!);
       mesh.instanceColor!.setUsage(THREE.DynamicDrawUsage);
       return mesh;
     });
-    this.heads = HEADS.map((key) => make(this.models.get(citizenModel(key, this.age)), this.material));
+    this.heads = HEADS.map((key) => make(geomFor(key), this.material));
     this.shovels = make(this.shovelGeometry, this.material);
     this.shadow = make(this.shadowGeometry, this.shadowMaterial);
     this.shadow.renderOrder = 1;
     this.capacity = capacity;
   }
 
-  /** Puts everyone in the clothes of an age (1 is the first). Costs nothing while it stays the same. */
+  /**
+   * Puts everyone in the clothes of an age (1 is the first), resolving bodies
+   * and heads together to one loaded age so a villager never mixes ages.
+   * Re-checks when a new age pack finishes loading. Zero work per steady frame.
+   */
   dress(age: number): void {
-    if (age === this.age) return;
-    this.age = age;
-    this.tints = CLOTH_COLORS[age - 1]!.map(srgb);
-    this.bodies.forEach((mesh, i) => { mesh.geometry = this.models.get(citizenModel(CITIZEN_BODIES[i]!, age)); });
-    this.heads.forEach((mesh, i) => { mesh.geometry = this.models.get(citizenModel(HEADS[i]!, age)); });
+    if (age === this.targetAge && this.modelsVersion === this.models.version) return;
+    this.targetAge = age;
+    this.modelsVersion = this.models.version;
+    const drawn = this.models.resolveAge(age, CROWD_MODELS);
+    const real = this.models.has(citizenModel(CITIZEN_BODIES[0]!, drawn));
+    if (drawn === this.age && (this.hadReal || !real)) return;
+    this.age = drawn;
+    this.hadReal = real;
+    this.tints = CLOTH_COLORS[drawn - 1]!.map(srgb);
+    for (let i = 0; i < this.bodies.length; i++) {
+      this.bodies[i]!.geometry = this.models.get(this.models.resolve(citizenModel(CITIZEN_BODIES[i]!, drawn)));
+    }
+    for (let i = 0; i < this.heads.length; i++) {
+      this.heads[i]!.geometry = this.models.get(this.models.resolve(citizenModel(HEADS[i]!, drawn)));
+    }
   }
 
   /** Makes one villager do a quick friendly hop and squash-and-stretch. */
@@ -1114,8 +1139,8 @@ export class GameRenderer {
   private caravanY = 0;
   /** Vehicles on the paths in the last frame. */
   visibleVehicles = 0;
-  /** The merchant's vehicle, by age. */
-  private wagon = merchantModel(1);
+  /** The merchant's vehicle, by age ('' until it is first asked for). */
+  private wagon = '';
   /** While set, load/sync displays this era instead of `state.era` (offline catch-up before welcome-back closes). */
   private heldEra: number | null = null;
   private pendingEraStart: { from: number; to: number } | null = null;
@@ -1135,6 +1160,8 @@ export class GameRenderer {
   private eraScaffoldColor = srgb(0xffe08a);
   private eraDustColor = srgb(0xf2e6c8);
   private selectedPlot: number | null = null;
+  private modelsVersion = 0;
+  private placeholderPools = new Set<string>();
 
   private ghostMesh: THREE.Mesh;
   private ghostCrop = new THREE.Mesh();
@@ -1198,8 +1225,8 @@ export class GameRenderer {
     this.crowd = new Crowd(this.scene, models, this.moving, this.cloth);
     this.herd = new Herd(this.scene, models, this.moving);
     this.vehicles = new Vehicles(this.scene, models, this.moving);
-    this.merchantMesh = new VisitorMesh(this.scene, models, this.moving, merchantModel(1), Math.PI / 2);
-    this.caravanMesh = new VisitorMesh(this.scene, models, this.moving, caravanModel(0), 0);
+    this.merchantMesh = new VisitorMesh(this.scene, models, this.moving, Math.PI / 2);
+    this.caravanMesh = new VisitorMesh(this.scene, models, this.moving, 0);
     this.critters = new Critters(this.scene, models, this.moving);
     this.lighthouse = new LighthouseLight(this.scene, RIGHT, UP);
     this.ships = new Ships(this.scene, models, (shader) => this.wild.patch(shader));
@@ -1268,10 +1295,11 @@ export class GameRenderer {
     });
     this.signs.setDetail(this.detail);
 
+    this.modelsVersion = models.version;
     this.ghostMaterial.onBeforeCompile = (shader) => {
       shader.vertexShader = shader.vertexShader.replace('#include <color_vertex>', `#include <color_vertex>\n${UNMARK_VERTEX}`);
     };
-    this.ghostMesh = new THREE.Mesh(models.get('cottage_a1'), this.ghostMaterial);
+    this.ghostMesh = new THREE.Mesh(new THREE.BufferGeometry(), this.ghostMaterial);
     this.ghostMesh.visible = false;
     this.ghostMesh.renderOrder = 10;
     this.ghostCrop.material = this.ghostMaterial;
@@ -1323,14 +1351,26 @@ export class GameRenderer {
     return out;
   }
 
-  /** The view from high up over the whole world, for the map: further out than play allows (see `fitWorld` in view.ts). */
+  /**
+   * The camera is high up over the whole world, for the map, or on its way there or back: the view is let out past
+   * what play allows, and the markers over buildings rest (the map's pins stand for them, see src/ui/map.ts).
+   */
   world = false;
+
+  /** Where the view from high up over the whole world stands, written into `out` (see `fitWorld` in view.ts). */
+  worldView(out: { x: number; z: number; span: number }): { x: number; z: number; span: number } {
+    out.x = MAP_W / 2;
+    out.z = MAP_H / 2;
+    out.span = WORLD_SPAN;
+    fitWorld(out, this.width, this.height, MAP_W, MAP_H, BORDER);
+    return out;
+  }
 
   /** Keeps the screen on the map and its scenery (see view.ts) and updates the camera to match the view. */
   applyView(): void {
     const v = this.view;
-    if (this.world) fitWorld(v, this.width, this.height, MAP_W, MAP_H, BORDER);
-    else fitView(v, this.width, this.height, MAP_W, MAP_H, MIN_SPAN, MAX_SPAN, this.coverBottom);
+    // A flight between two views within their limits stays within them too.
+    if (!this.world) fitView(v, this.width, this.height, MAP_W, MAP_H, MIN_SPAN, MAX_SPAN, this.coverBottom);
     const short = Math.min(this.width, this.height);
     this.halfW = (v.span * this.width) / short / 2;
     this.halfH = (v.span * this.height) / short / 2;
@@ -1483,9 +1523,10 @@ export class GameRenderer {
 
   // ---- Buildings and crops -------------------------------------------------
 
-  /** The look of its age (see looks.ts), or the look-alike its tile picks. */
+  /** The look of its age (see looks.ts), resolved to the newest loaded look, or the look-alike its tile picks. */
   private modelOf(kind: BuildingKind, x: number, y: number, seed: number, era: number): string {
-    return lookModel(kind, era, hash2(x, y, seed + 461)) ?? modelFor(BUILDINGS[kind].model ?? kind, x, y, seed);
+    const look = lookModel(kind, era, hash2(x, y, seed + 461));
+    return look ? this.models.resolve(look) : modelFor(BUILDINGS[kind].model ?? kind, x, y, seed);
   }
 
   private pool(key: string): ModelPool {
@@ -1493,6 +1534,7 @@ export class GameRenderer {
     if (!pool) {
       const partOnly = key.includes('__');
       const lighten = lightened(key);
+      if (!this.models.has(key)) this.placeholderPools.add(key);
       const screen = lighten ? this.models.screen(key) : this.models.get(key);
       pool = new ModelPool(this.scene, {
         near: screen,
@@ -1515,6 +1557,88 @@ export class GameRenderer {
       }
     }
     return pool;
+  }
+
+  /** Swaps fallback or placeholder building models in place when a new age pack finishes loading. */
+  private refreshLoadedModels(state: GameState): void {
+    this.modelsVersion = this.models.version;
+    this.roofHeights.clear();
+    const replaced = new Set<string>();
+    for (const key of this.placeholderPools) {
+      if (!this.models.has(key)) continue;
+      const old = this.pools.get(key);
+      if (old) {
+        old.dispose();
+        this.pools.delete(key);
+        const animIdx = this.animated.indexOf(old);
+        if (animIdx >= 0) this.animated.splice(animIdx, 1);
+      }
+      this.placeholderPools.delete(key);
+      replaced.add(key);
+    }
+    // A parked visitor stood in a pool that is gone: let it be put down again.
+    if (replaced.has(this.wagon)) this.cartRev = -2;
+    if (replaced.has(this.parkedCaravan)) this.parkedCaravan = '';
+    const holdEra = this.heldEra;
+    const displayEra = holdEra ?? state.era;
+    let changed = replaced.size > 0;
+
+    // Update any buildings mid-era-wave so they settle in the newly loaded model.
+    const inWave = this.eraItems.length > 0 ? new Set<number>() : null;
+    if (inWave) {
+      for (let i = 0; i < this.eraItems.length; i++) {
+        const item = this.eraItems[i]!;
+        if (item.phase === 3) continue;
+        inWave.add(item.building.id);
+        const look = boundaryLook(state, item.building.kind, item.building.x, item.building.y, displayEra);
+        const key = look
+          ? this.models.resolve(look.main.model)
+          : this.modelOf(item.building.kind, item.building.x, item.building.y, state.seed, displayEra);
+        const extraKey = look?.extra ? this.models.resolve(look.extra.model) : null;
+        if (item.newKey !== key || item.extraKey !== extraKey || replaced.has(item.newKey)
+            || (item.extraKey !== null && replaced.has(item.extraKey))) {
+          if (item.phase === 2) {
+            if (!replaced.has(item.newKey)) this.pool(item.newKey).remove(item.building.id);
+            if (item.extraKey && !replaced.has(item.extraKey)) this.pool(item.extraKey).remove(-item.building.id);
+            const drawn = this.drawn.get(item.building.id);
+            if (drawn) {
+              drawn.key = key;
+              drawn.extraKey = extraKey;
+            }
+            this.pool(key).add(item.building.id, this.placeMatrix(item.building, 1, 1, item.turns));
+            if (extraKey) this.pool(extraKey).add(-item.building.id, this.placeMatrix(item.building, 1, 1, item.extraTurns, EXTRA_PIECE_SCALE));
+          }
+          item.newKey = key;
+          item.extraKey = extraKey;
+          changed = true;
+        }
+      }
+    }
+
+    for (const [id, drawn] of this.drawn) {
+      if (inWave?.has(id)) continue;
+      const b = state.byId.get(id);
+      if (!b || BUILDINGS[b.kind].flat) continue;
+      const look = boundaryLook(state, b.kind, b.x, b.y, displayEra);
+      const frame = b.construction && state.time - b.construction.startedAt >= BUILDINGS[b.construction.kind].buildSeconds! / 2;
+      const modelKind = holdEra !== null && isKind(b.kind, 'townhall')
+        ? ERAS[Math.max(0, Math.min(holdEra, ERAS.length - 1))]!.hall
+        : b.kind;
+      const key = frame ? 'construction_frame' : look ? this.models.resolve(look.main.model) : this.modelOf(modelKind, b.x, b.y, state.seed, displayEra);
+      const extraKey = frame ? null : look?.extra ? this.models.resolve(look.extra.model) : null;
+      if (drawn.key === key && drawn.extraKey === extraKey && !replaced.has(drawn.key)
+          && (!drawn.extraKey || !replaced.has(drawn.extraKey))) continue;
+      if (!replaced.has(drawn.key)) this.pool(drawn.key).remove(id);
+      if (drawn.extraKey && !replaced.has(drawn.extraKey)) this.pool(drawn.extraKey).remove(-id);
+      drawn.key = key;
+      drawn.extraKey = extraKey;
+      this.drawPieces(b, drawn);
+      changed = true;
+    }
+    if (changed) {
+      this.shadowsDirty = true;
+      this.glowRev = -1;
+    }
   }
 
   /**
@@ -1735,6 +1859,9 @@ export class GameRenderer {
       this.lastRev = -1;
       this.shownEra = this.heldEra ?? state.era;
     }
+    if (this.models.version !== this.modelsVersion && this.lastRev !== -1) {
+      this.refreshLoadedModels(state);
+    }
     if (state.rev === this.lastRev && !this.pendingEraStart) return;
     // Buildings that were already there when the village loaded just appear;
     // ones placed afterwards spring up.
@@ -1808,9 +1935,9 @@ export class GameRenderer {
       const modelKind = holdEra !== null && isKind(b.kind, 'townhall')
         ? ERAS[Math.max(0, Math.min(holdEra, ERAS.length - 1))]!.hall
         : b.kind;
-      const key = frame ? 'construction_frame' : look ? look.main.model : this.modelOf(modelKind, b.x, b.y, state.seed, displayEra);
+      const key = frame ? 'construction_frame' : look ? this.models.resolve(look.main.model) : this.modelOf(modelKind, b.x, b.y, state.seed, displayEra);
       const turns = look ? look.main.turns : GameRenderer.waterTurns(state, b.kind, b.x, b.y);
-      const extraKey = look?.extra?.model ?? null;
+      const extraKey = frame ? null : look?.extra ? this.models.resolve(look.extra.model) : null;
       const extraTurns = look?.extra?.turns ?? 0;
       let drawn = this.drawn.get(b.id);
       let pop = !loading;
@@ -1877,8 +2004,8 @@ export class GameRenderer {
       this.lastWaterRev = state.waterRev;
       this.paintTerrain(state, displayEra);
     }
+    if (!pending && this.eraItems.length === 0) this.shownEra = displayEra;
     if (loading) {
-      this.shownEra = displayEra;
       this.ground.rebuild(state);
       this.wild.wear(state);
       this.settleGround(state);
@@ -2313,9 +2440,9 @@ export class GameRenderer {
    */
   private syncCart(state: GameState): void {
     const rev = merchantHere(state) ? state.rev : -1;
-    const wagon = merchantModel(this.shownAge);
+    const wagon = this.models.resolve(merchantModel(this.shownAge));
     if (rev === this.cartRev && state === this.cartState && wagon === this.wagon) return;
-    if (wagon !== this.wagon) this.pool(this.wagon).remove(CART_ID);
+    if (this.wagon && wagon !== this.wagon) this.pool(this.wagon).remove(CART_ID);
     this.wagon = wagon;
     this.cartRev = rev;
     this.cartState = state;
@@ -2353,7 +2480,7 @@ export class GameRenderer {
     const on = !this.arranging;
     this.merchantVisit.update(state, clock, state.speed, dt, merchantHere(state), state.merchant.nextAt, this.merchantBerth);
     this.caravanVisit.update(state, clock, state.speed, dt, !!this.stop && caravanHere(state), this.stop ? state.caravan.nextAt : 0, this.caravanBerth);
-    const caravan = caravanModel(this.shownAge - 1);
+    const caravan = this.models.resolve(caravanModel(this.shownAge - 1));
     this.merchantMesh.update(this.merchantVisit, merchantModel(this.shownAge), dt, time, on);
     this.caravanMesh.update(this.caravanVisit, caravan, dt, time, on);
     const guests = this.vehicles.traffic.guests;
@@ -2417,10 +2544,11 @@ export class GameRenderer {
   // ---- Icons ---------------------------------------------------------------
 
   private roofTop(key: string, fallback: number): number {
-    let top = this.roofHeights.get(key);
+    const resolved = this.models.resolve(key);
+    let top = this.roofHeights.get(resolved);
     if (top === undefined) {
-      top = this.models.get(key).boundingBox?.max.y ?? fallback;
-      this.roofHeights.set(key, top);
+      top = this.models.get(resolved).boundingBox?.max.y ?? fallback;
+      this.roofHeights.set(resolved, top);
     }
     return top;
   }
@@ -2450,7 +2578,7 @@ export class GameRenderer {
   private updateIcons(state: GameState, time: number): void {
     for (const layer of this.icons.values()) layer.begin();
     this.marks.count = 0;
-    if (this.arranging) {
+    if (this.arranging || this.world) {
       for (const layer of this.icons.values()) layer.end();
       return;
     }
@@ -2635,7 +2763,7 @@ export class GameRenderer {
     if (ghost && !def.flat) {
       // A fence or wall shows the piece it would be, joined to the row it is added to.
       const look = this.lastState ? boundaryLook(this.lastState, kind, ghost.x, ghost.y) : null;
-      const key = look ? look.main.model : this.modelOf(kind, ghost.x, ghost.y, this.lastState?.seed ?? 0, this.lastState?.era ?? 0);
+      const key = look ? this.models.resolve(look.main.model) : this.modelOf(kind, ghost.x, ghost.y, this.lastState?.seed ?? 0, this.lastState?.era ?? 0);
       this.ghostMesh.geometry = this.models.get(key);
       const turns = look ? look.main.turns : this.lastState ? GameRenderer.waterTurns(this.lastState, kind, ghost.x, ghost.y) : 0;
       this.ghostMesh.rotation.y = turns * (Math.PI / 2);
@@ -2837,6 +2965,16 @@ export class GameRenderer {
   /** Drawn model key for a building id (used by automated tests). */
   buildingModel(id: number): string | undefined {
     return this.drawn.get(id)?.key;
+  }
+
+  /** The age currently drawn on villagers' bodies and heads together, for tests. */
+  get citizenAge(): number {
+    return this.crowd.drawnAge;
+  }
+
+  /** Drawn ship model key (for tests). */
+  get shipModel(): string {
+    return this.ships.modelKey;
   }
 
   /** Holds the displayed village at `era` until `startEraTransition` releases it (offline catch-up). */
