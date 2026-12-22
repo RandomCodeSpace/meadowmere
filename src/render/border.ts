@@ -116,6 +116,11 @@ export class BorderLand {
     return this.coast.inland(x, z);
   }
 
+  /** True on a tile of fresh water at a mouth, whose banks are part of the shore. */
+  joins(x: number, z: number): boolean {
+    return this.coast.joins(x, z);
+  }
+
   /** How sandy the ground is at a point: the beach along the sea, from 0 to 1. */
   sand(x: number, z: number): number {
     if (!this.sea) return 0;

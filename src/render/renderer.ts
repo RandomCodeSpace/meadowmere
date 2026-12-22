@@ -422,13 +422,14 @@ const EXTRA_PIECE_SCALE = 1.02;
 const HELD_IN_FRONT = 8;
 
 /** The sea and the river of a village, on the map and past it, for the water's surface. `stacks`: rocks standing in the sea. */
-function shoresOf(coast: CoastVillage, stacks: readonly (readonly number[])[], inland: Shores['inland']): Shores {
+function shoresOf(coast: CoastVillage, stacks: readonly (readonly number[])[], land: Pick<Shores, 'inland' | 'joins'>): Shores {
   const rocks = new Set(stacks.map(([x, z]) => `${Math.floor(x!)} ${Math.floor(z!)}`));
   // The old river runs down the map; the river of a village made by the sea runs up it and out.
   const down = coast.waterVersion < SEA_VERSION;
   return {
     key: `${coast.seed} ${coast.waterVersion} ${coast.headlands}`,
-    inland,
+    inland: (x, z) => land.inland(x, z),
+    joins: (x, y) => land.joins(x, y),
     tile: (x, y) => {
       if (seaAt(coast, x, y)) return WET | SEA | (rocks.has(`${x} ${y}`) ? POST : 0);
       return (y < 0 || y >= MAP_H) && riverAt(coast, x, y) ? WET | RIVER : 0;
@@ -1665,7 +1666,7 @@ export class GameRenderer {
       this.grass = grassColors(state.seed, (x, y) => land.sand(x, y));
       this.lighthouse.place(land.sea ? this.border.terrain!.heightAt(LAMP.x, LAMP.z) : null);
       this.ships.chart(land);
-      this.shores = shoresOf(this.coast, land.stacks(), (x, z) => land.inland(x, z));
+      this.shores = shoresOf(this.coast, land.stacks(), land);
       // A village was loaded: its land shows as it is, without a fade, under its own sky.
       this.wild.sync(state.owned, this.clock, false);
       this.landStatsDirty = true;

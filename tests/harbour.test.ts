@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { NO_SEA, seaAt } from '../src/sim/coast';
 import { MAP_H, MAP_W } from '../src/sim/defs';
-import { newGame, townHall } from '../src/sim/state';
+import { createWater, newGame, tileIndex, townHall } from '../src/sim/state';
 import { BorderLand } from '../src/render/border';
 import { Ships } from '../src/render/harbour';
 import { Shoreline } from '../src/render/shoreline';
@@ -18,12 +18,14 @@ describe('the drawn shore', () => {
     for (const seed of SEEDS) {
       const village = { seed, waterVersion: 3, headlands: 0 };
       const shore = new Shoreline(village);
+      const water = createWater(seed, 3, 0);
       for (let y = 1; y < MAP_H - 1; y++) {
         for (let x = 50; x < MAP_W; x++) {
           const inland = shore.inland(x + 0.5, y + 0.5);
-          // A tile of sea may reach a little over the line where a corner is rounded off, never lie on dry land.
-          if (seaAt(village, x, y)) expect(inland, `${seed}: ${x},${y}`).toBeLessThan(1.6);
-          expect(Math.abs(shore.inland(x + 1, y + 0.5) - shore.inland(x, y + 0.5))).toBeLessThan(1.3);
+          // The middle of a tile of sea is always wet, where fish swim, and that of a tile of land dry, where a house may stand.
+          if (seaAt(village, x, y) || shore.joins(x, y)) expect(inland, `${seed}: ${x},${y}`).toBeLessThan(-0.25);
+          else if (!water[tileIndex(x, y)]) expect(inland, `${seed}: ${x},${y}`).toBeGreaterThan(0.05);
+          expect(Math.abs(shore.inland(x + 1, y + 0.5) - shore.inland(x, y + 0.5))).toBeLessThan(1.6);
         }
       }
     }

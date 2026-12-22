@@ -52,6 +52,8 @@ export interface Shores {
   tile: (x: number, y: number) => number;
   /** Tiles from a point to the drawn shore, below 0 at sea (see shoreline.ts). */
   inland: (x: number, z: number) => number;
+  /** True on a tile of fresh water at a mouth, where the drawn shore already follows its banks. */
+  joins: (x: number, y: number) => boolean;
   /** Which way the river runs in row `y`, into `out` (unit length). */
   flow: (y: number, out: { x: number; y: number }) => void;
 }
@@ -265,7 +267,7 @@ void main() {
       float churn = smoothstep(0.75, 0.1, beside) * smoothstep(0.9, 2.2, astern) * smoothstep(9.0, 2.0, astern);
       surf = max(surf, max(arm * 0.6, churn) * smoothstep(0.42, 0.7, lace + 0.1));
     }
-    surf *= salt * (1.0 - 0.45 * uFlow.w);
+    surf *= smoothstep(0.08, 0.6, salt) * (1.0 - 0.45 * uFlow.w);
     foam *= 1.0 - salt;
   }
   color = mix(color, uFoam, clamp(foam, 0.0, 1.0));
@@ -287,7 +289,8 @@ void main() {
   // Wet sand darkens just before the water starts.
   vec3 sand = uSand * (1.0 - 0.16 * smoothstep(0.36, 0.46, cover));
   // Nothing lies under the open sea, so there the water itself is all there is.
-  float waterAlpha = inside * mix(mix(0.72, 0.95, smoothstep(0.0, 0.6, depth + field.r * 0.4)), mix(0.35, 1.0, smoothstep(0.0, 2.4, off + (fineLight - 0.5) * 1.6)), salt);
+  // In a mouth the water stays thick up to its bank: only a real beach is that clear.
+  float waterAlpha = inside * mix(mix(0.72, 0.95, smoothstep(0.0, 0.6, depth + field.r * 0.4)), mix(0.35, 1.0, smoothstep(0.0, 2.4, off + (fineLight - 0.5) * 1.6)), salt * salt * salt * salt);
   vec3 lit = mix(sand, color, inside) * uLight;
 
   // Light off the water: the sun's glitter where the ripples catch it, and
@@ -396,6 +399,8 @@ export class Water {
   private hasSea = false;
   /** The sea's tiles, and tiles inland of its drawn shore at every corner of the field. */
   private seaTiles = new Uint8Array(MAX_WATER_TILES);
+  /** Tiles of fresh water at the mouths, whose banks belong to the drawn shore. */
+  private mouthTiles = new Uint8Array(MAX_WATER_TILES);
   private shoreAt = new Float32Array(FIELD_W * FIELD_H);
   /** Cached quads per 12×12 chunk (each quad = 4 vertices × 3 floats = 12 floats). */
   private chunkVerts: (Float32Array | null)[] = new Array(CHUNK_COUNT).fill(null);
@@ -542,7 +547,7 @@ export class Water {
           // The sea ends where its shore is drawn: one curve, not the tiles' own edge. Ponds and rivers keep theirs.
           if (this.hasSea && this.shoreAt[j * FIELD_W + i]! < 3) {
             const drawn = Math.min(1, Math.max(0, 0.5 - this.shoreAt[j * FIELD_W + i]! * 0.5));
-            share = flowing || !this.nearSea(i, j) ? Math.max(share, drawn) : drawn;
+            share = this.nearSea(i, j) ? drawn : Math.max(share, drawn);
           }
           data[o] = Math.round(share * 255);
           data[o + 1] = Math.round((wide / 36) * 255);
@@ -583,6 +588,7 @@ export class Water {
     this.seaTiles.fill(0);
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
+        this.mouthTiles[y * w + x] = shores.joins(x - m, y - m) ? 1 : 0;
         if (!(shores.tile(x - m, y - m) & SEA)) continue;
         this.seaTiles[y * w + x] = 1;
         this.hasSea = true;
@@ -635,11 +641,14 @@ export class Water {
     this.sea.needsUpdate = true;
   }
 
-  /** True where the water round a corner is the sea and nothing else. */
+  /** True where the water round a corner is all the sea's, or a mouth's that the drawn shore follows too. */
   private nearSea(i: number, j: number): boolean {
     const w = FIELD_W - 1;
     for (let y = Math.max(0, j - 2); y < Math.min(FIELD_H - 1, j + 2); y++) {
-      for (let x = Math.max(0, i - 2); x < Math.min(w, i + 2); x++) if (this.wetMap[y * w + x] && !this.seaTiles[y * w + x]) return false;
+      for (let x = Math.max(0, i - 2); x < Math.min(w, i + 2); x++) {
+        const k = y * w + x;
+        if (this.wetMap[k] && !this.seaTiles[k] && !this.mouthTiles[k]) return false;
+      }
     }
     return true;
   }

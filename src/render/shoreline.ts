@@ -14,6 +14,13 @@ import { createWater, inBounds, tileIndex } from '../sim/state';
 const MARGIN = 62;
 /** Tiles the shore runs up the banks of a river or a brook from its mouth. */
 const MOUTH = 6;
+/**
+ * How far (tiles) the middle of a tile near the shore lies on its own side of it at least: more for water, where a fish
+ * needs room beside a bank that wanders a little. And how far round the tile the curve is bent for that.
+ */
+const KEEP_WET = 0.46;
+const KEEP_DRY = 0.22;
+const KEEP_REACH = 1.7;
 /** Samples to a tile. */
 const RES = 2;
 const W = (MAP_W + 2 * MARGIN) * RES;
@@ -73,6 +80,8 @@ function reach(inside: (k: number) => boolean): Float32Array {
   return d;
 }
 
+const tileId = (x: number, y: number): number => (y + 500) * 2000 + x + 500;
+
 export class Shoreline {
   /** Tiles inland of the shore at every sample, below 0 out at sea; null without a sea. */
   private field: Float32Array | null = null;
@@ -95,17 +104,61 @@ export class Shoreline {
     for (let k = 0; k < soft.length; k++) soft[k] = (land[k]! - water[k]! + (land[k]! > 0 ? -0.5 : 0.5)) / RES;
     this.field = new Float32Array(W * H);
     blur(soft, this.field, tmp, 1);
+    this.keepTiles(village);
+  }
+
+  /**
+   * Bends the curve back where rounding took it over the middle of a tile: water
+   * must show where fish swim, and dry ground where a house may stand.
+   */
+  private keepTiles(village: CoastVillage): void {
+    const f = this.field!;
+    const reach = KEEP_REACH * RES;
+    for (let pass = 0; pass < 4; pass++) {
+      for (let y = 2 - MARGIN; y < MAP_H + MARGIN - 2; y++) {
+        const coast = coastAt(village, y);
+        // Only the tiles near the shore of this row or its neighbours can be wrong.
+        const from = Math.min(coast, coastAt(village, y - 1), coastAt(village, y + 1)) - MOUTH - 2;
+        const to = Math.max(coast, coastAt(village, y - 1), coastAt(village, y + 1)) + 2;
+        for (let x = Math.max(2 - MARGIN, from); x < Math.min(MAP_W + MARGIN - 2, to); x++) {
+          const wet = x >= coast || this.joins(x, y);
+          if (!wet && this.fresh(village, x, y)) continue;
+          const at = this.inland(x + 0.5, y + 0.5);
+          const push = wet ? Math.min(0, -KEEP_WET - at) : Math.max(0, KEEP_DRY - at);
+          if (push === 0) continue;
+          const cx = (x + 0.5 + MARGIN) * RES - 0.5;
+          const cy = (y + 0.5 + MARGIN) * RES - 0.5;
+          for (let j = Math.ceil(cy - reach); j <= cy + reach; j++) {
+            for (let i = Math.ceil(cx - reach); i <= cx + reach; i++) {
+              const d = Math.hypot(i - cx, j - cy) / reach;
+              if (d < 1 && i >= 0 && j >= 0 && i < W && j < H) f[j * W + i]! += push * 1.15 * (1 - d * d) ** 2;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  /** True on a tile of fresh water at a mouth, whose banks this curve already follows. */
+  joins(x: number, y: number): boolean {
+    return this.mouths.has(tileId(x, y));
+  }
+
+  private mouths = new Set<number>();
+  private water: Uint8Array | null = null;
+
+  private fresh(village: CoastVillage, x: number, y: number): boolean {
+    return (inBounds(x, y) ? this.water![tileIndex(x, y)] === 1 : riverAt(village, x, y)) && x < coastAt(village, y);
   }
 
   /** Adds the fresh water that meets the sea to it, as far as MOUTH tiles up. */
   private openMouths(village: CoastVillage, sea: Float32Array): void {
-    const water = createWater(village.seed, village.waterVersion, village.headlands);
-    const wet = (x: number, y: number): boolean => (inBounds(x, y) ? water[tileIndex(x, y)] === 1 : riverAt(village, x, y)) && x < coastAt(village, y);
+    this.water = createWater(village.seed, village.waterVersion, village.headlands);
     let edge: [number, number][] = [];
-    const seen = new Set<number>();
+    const seen = this.mouths;
     const visit = (x: number, y: number, next: [number, number][]): void => {
-      const id = (y + 500) * 2000 + x + 500;
-      if (seen.has(id) || !wet(x, y)) return;
+      const id = tileId(x, y);
+      if (seen.has(id) || !this.fresh(village, x, y)) return;
       seen.add(id);
       next.push([x, y]);
       for (let j = 0; j < RES; j++) for (let i = 0; i < RES; i++) sea[((y + MARGIN) * RES + j) * W + (x + MARGIN) * RES + i] = 1;
