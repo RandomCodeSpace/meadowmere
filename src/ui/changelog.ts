@@ -17,7 +17,6 @@ export const CHANGELOG: ChangeEntry[] = [
     id: '2026-12-22',
     date: '22 December',
     items: [
-      'Every building now shows by its colour what it is for: green for services, blue for workshops, gold for the farm, rose for animals, brown for stores and plum for the town hall. Homes keep calm roofs.',
       'The sea now lies in the east and snowy mountains stand behind the valley, with beaches, ships and a lighthouse.',
       'You see every weather on land and sea: fog rolls in, storms light the peaks, wind bends the trees, snow whitens it all.',
       'A new village has a harbour bay next to the town, with fish of its own and room for a fishing dock. Every village keeps all its land.',
@@ -26,6 +25,7 @@ export const CHANGELOG: ChangeEntry[] = [
       'Trees, bushes and rocks look natural: leafy crowns, layered pines and weathered stone. Pines stay green in autumn.',
       'Every building has a new look for each era, from straw huts to brick and copper. More than 30 kinds of building change shape.',
       'A building you have not improved keeps an older look, so you see at once what is left behind.',
+      'Every building now shows by its colour what it is for: green for services, blue for workshops, gold for the farm, rose for animals, brown for stores and plum for the town hall. Homes keep calm roofs.',
       'Saws, cranes, windmills and steam engines move. Lamps and light bulbs glow after dark.',
       'The streets change with every era too: earth, gravel, cobbles, brick with rails, then smooth streets with a white line.',
       'Lamps, fences, carts and benches change with the era, and lamps now light the ground around them at night.',
