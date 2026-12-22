@@ -122,7 +122,7 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   era (`Quest.era`) they ask for; a goal never asks for a building its era has not opened yet.
   A goal's reward is paid once (`state.goalsPaid`, saved as `gp`): a goal a reordered list brings
   round again is passed over without paying. A goal can wait while it is still far off (`Quest.waits`): the goals after it come up first
-  (`goalIndex`; `state.quest` stays the first goal that is not paid).
+  (`goalIndex`; with `Quest.steps` it steps aside again, as the key skills do while the school teaches one; `state.quest` stays the first goal that is not paid).
   `looks.ts` says which of the seven ages a building is drawn in: `<kind>_a<age>` (`LOOK_FROM` lists the kinds and
   their first age). A building with levels wears the age of its level, so what is behind shows; one without wears its era's age.
   To add anything else with looks by age (fences, villagers, ships, vehicles), name its GLBs `<stem>_a<1..7>` (with

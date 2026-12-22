@@ -2,10 +2,10 @@
 // Pure rules over the game state; what it looks like is checked in tests/e2e.
 
 import { describe, expect, it } from 'vitest';
-import { BUILDINGS, CROPS, CROP_ORDER, ERAS, FISH_ORDER, MAP_W, REQUEST_NEAR, RESOURCE_INFO, TECH_ORDER, type BuildingKind } from '../src/sim/defs';
+import { BUILDINGS, CROPS, CROP_ORDER, ERAS, FISH_ORDER, MAP_W, REQUEST_NEAR, RESOURCE_INFO, TECHS, TECH_ORDER, type BuildingKind } from '../src/sim/defs';
 import { QUESTS, checkQuests, currentQuest } from '../src/sim/quests';
 import {
-  TOWNHALL_X, TOWNHALL_Y, landError, landPrice, markCanal, newGame, placeBuilding, plotIndex, plantCrop, refreshCapacity, improvementCost, insertBuilding, removeBuilding, townHall, upgradeBuilding,
+  TOWNHALL_X, TOWNHALL_Y, landError, landPrice, markCanal, newGame, placeBuilding, plotIndex, plantCrop, refreshCapacity, improvementCost, insertBuilding, removeBuilding, xpForLevel, townHall, upgradeBuilding,
   buildLimit, type Building, type GameState,
 } from '../src/sim/state';
 import { orderSource } from '../src/ui/play';
@@ -13,7 +13,8 @@ import { requestsOf, wishSpots } from '../src/sim/requests';
 import { recompute } from '../src/sim/sim';
 import { cartSpot } from '../src/sim/trade';
 import { activeFish, fishNear, type Fish } from '../src/sim/water';
-import { learn, startResearch } from '../src/sim/research';
+import { keyTechs, learn, startResearch } from '../src/sim/research';
+import { deserialize, serialize } from '../src/sim/save';
 import { tap } from './follower';
 import { ask, askFor, catchUp, put } from './helpers';
 import { buyablePlots, goalBlocker, goalMood, goalSite, goalTool, goalWaiting, guideStep, handStep, siteFor, type GuideContext, type GuideStep } from '../src/ui/guide';
@@ -737,6 +738,47 @@ describe('the hand after the first age', () => {
     const seen = lead(state, ctx, () => !!stop.improvement, 16).filter((t) => t !== 'Tap to close');
     expect(seen.slice(-4)).toEqual(['Tap the caravan', 'Fill the caravan', expect.stringMatching(/^Improve the /), 'Tap to improve']);
     expect(state.stats.caravans).toBe(1);
+  });
+
+  it('puts the key skills aside while the school teaches one, and comes back to them; no goal is lost or paid twice', () => {
+    let { state } = grown('ready_research_5', 5);
+    state.goalsPaid = QUESTS.slice(0, state.quest).map((q) => q.id);
+    put(state, 'school_6', -8, 0);
+    for (const slot of state.requests.slots) slot.readyAt = 1e9;
+    for (const tech of TECH_ORDER) if (TECHS[tech].age < 6) learn(state, tech);
+    Object.assign(state, { wood: 2000, stone: 2000, food: 2000, coins: 82000, xp: xpForLevel(state.level) });
+    const up = (): string => {
+      checkQuests(state);
+      return currentQuest(state)!.quest.id;
+    };
+    const keys = keyTechs(5).filter((tech) => TECHS[tech].age === 6);
+    const other = TECH_ORDER.find((tech) => TECHS[tech].age === 6 && !TECHS[tech].key && !TECHS[tech].after)!;
+    expect(keys.length).toBeGreaterThan(1);
+    expect(up()).toBe('ready_research_5');
+    // Something else at the school does not count.
+    expect(startResearch(state, other)).toBe(true);
+    expect(up()).toBe('ready_research_5');
+    learn(state, other);
+    state.research = null;
+    for (const [i, tech] of keys.entries()) {
+      expect(handStep(state, none)).toMatchObject({ kind: 'tile', text: 'Tap the school' });
+      expect(startResearch(state, tech)).toBe(true);
+      expect(up()).toBe('ready_homes_5');
+      // There is work for the coins.
+      expect(guideStep(state, none), tech).not.toBeNull();
+      state = deserialize(JSON.parse(JSON.stringify(serialize(state, 0))), true)!;
+      expect(up()).toBe('ready_homes_5');
+      learn(state, tech);
+      state.research = null;
+      if (i === keys.length - 1) break;
+      expect(up()).toBe('ready_research_5');
+      expect(state.goalsPaid).not.toContain('ready_research_5');
+    }
+    const { coins } = state;
+    expect(up()).toBe('ready_homes_5');
+    expect(state.coins).toBe(coins + QUESTS.find((q) => q.id === 'ready_research_5')!.reward);
+    expect(up()).toBe('ready_homes_5');
+    expect(state.goalsPaid.filter((id) => id === 'ready_research_5')).toHaveLength(1);
   });
 
   it('knows every goal that asks for villagers, land, skills, fish or caravans', () => {
