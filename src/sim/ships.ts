@@ -268,7 +268,7 @@ export function stepShips(state: GameState): void {
       if (ship.startedAt > 0 ? state.time >= ship.until : ask.do === 'count' && state.waterside.caught - ship.from >= ship.need) thank(state, slot, ship);
       else if (state.time >= ship.until || (ship.target && !state.byId.has(ship.target))) sail(state, slot);
     } else if (i < shipsAtOnce(state)) {
-      if (slot.nextAt === 0) slot.nextAt = Math.max(SHIP_FIRST, state.time + (i ? gap(state) : SHIP_REST));
+      if (slot.nextAt === 0) slot.nextAt = Math.max(SHIP_FIRST, state.time + gap(state));
       if (state.time < slot.nextAt) continue;
       slot.nextAt = state.time + gap(state);
       slot.ship = makeShip(state);

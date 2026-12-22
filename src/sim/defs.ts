@@ -1276,7 +1276,7 @@ export const SHIPS: Record<ShipKind, ShipDef> = {
 
 /** Ships that want something at once, for each era (later ones keep to the last): one, and two from the fifth on. */
 export const SHIPS_AT_ONCE: readonly number[] = [1, 1, 1, 1, 2];
-/** The first one speaks to a village after so many seconds of its play. */
+/** The first one speaks to a new village after so many seconds of its play. */
 export const SHIP_FIRST = 15 * 60;
 /** From one ship to the next at the same place, and the least there is between them. */
 export const SHIP_MIN_GAP = 6 * 60;

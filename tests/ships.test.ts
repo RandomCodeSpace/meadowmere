@@ -342,8 +342,11 @@ describe('ships in saves', () => {
     const loaded = deserialize(save, true)!;
     expect(loaded.ships.slots).toHaveLength(Math.max(...SHIPS_AT_ONCE));
     loaded.time = 5000;
-    for (let i = 0; i < 60; i++) stepEconomy(loaded, 1);
-    expect(shipsOf(loaded)).toHaveLength(1);
+    // Not at once, but as soon as from one ship to the next.
+    for (let i = 0; i < SHIP_MIN_GAP - 5; i++) stepEconomy(loaded, 1);
+    expect(loaded.ships.last).toBeNull();
+    for (let i = 0; i < SHIP_MAX_GAP - SHIP_MIN_GAP + 10; i++) stepEconomy(loaded, 1);
+    expect(loaded.ships.last).not.toBeNull();
   });
 
   it('are refused when broken, and one of a later version has sailed', () => {
