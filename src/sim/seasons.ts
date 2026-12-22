@@ -10,7 +10,7 @@ import {
   type Boost, type BoostKind, type CropKind, type DayPhase, type Season, type WeatherKind,
 } from './defs';
 import { steady } from './research';
-import { isIrrigated, type Building, type GameState } from './state';
+import { buildingIndex, isIrrigated, type Building, type GameState } from './state';
 import { dayPhase, seasonAt, timeOfDay, weatherAt } from './weather';
 
 /** The season, the weather and the part of the day: everything a boost depends on. */
@@ -107,7 +107,9 @@ export function boostsNow(boost: BoostKind | undefined, m: Moment): Boost[] {
  */
 export function tendGrowth(state: GameState, m: Moment): void {
   const time = state.time;
-  for (const b of state.buildings) {
+  const producers = buildingIndex(state).producers;
+  for (let i = 0; i < producers.length; i++) {
+    const b = producers[i]!;
     const crop = b.crop;
     if (crop) {
       if (time - crop.plantedAt >= CROPS[crop.kind].growTime) continue;

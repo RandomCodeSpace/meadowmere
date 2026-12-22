@@ -7,7 +7,7 @@ import {
   type BuildingKind, type Group, type Material, type Region, type Resource, type ResourceDef, type TechKind,
 } from './defs';
 import { keyTechs, known } from './research';
-import { improvementCost, type GameState } from './state';
+import { buildingIndex, improvementCost, type GameState } from './state';
 
 /** The era each town hall tier belongs to, by kind. */
 export const HALL_ERA: Partial<Record<BuildingKind, number>> = Object.fromEntries(ERAS.map((era, i) => [era.hall, i]));
@@ -85,9 +85,17 @@ export function upToDate(kind: BuildingKind, era: number): boolean {
   return !next || (BUILDINGS[next].era ?? 0) > era;
 }
 
+const GROUP_INDEX = Object.fromEntries(GROUPS.map((g, i) => [g, i])) as Record<Group, number>;
+const RESEARCH_INDEX = GROUP_INDEX.research;
+
+/** Essentials precomputed for every era so `leftBehind` never allocates sets in hot loops. */
+const ESSENTIALS_BY_ERA: readonly BuildingKind[][] = ERAS.map((_, era) =>
+  [...new Set(ERAS.slice(0, era + 1).flatMap((def) => def.needs.buildings))],
+);
+
 /** One of each of these must stand before a hall is raised to `era`: what it and every era before it name. */
 export function essentials(era: number): BuildingKind[] {
-  return [...new Set(ERAS.slice(0, era + 1).flatMap((def) => def.needs.buildings))];
+  return ESSENTIALS_BY_ERA[era] ? [...ESSENTIALS_BY_ERA[era]!] : [...new Set(ERAS.slice(0, era + 1).flatMap((def) => def.needs.buildings))];
 }
 
 /** How far one group of buildings is from being ready for the next hall. */
@@ -104,6 +112,15 @@ export interface GroupState {
   techs: TechKind[];
 }
 
+interface LeftBehindCache {
+  epoch: number;
+  techRev: number;
+  knownSize: number;
+  byEra: Map<number, GroupState[]>;
+}
+
+const leftBehindCache = new WeakMap<GameState, LeftBehindCache>();
+
 /**
  * What is still behind before the hall can be raised from `era` to the next:
  * buildings without every improvement the eras so far have opened, buildings
@@ -112,17 +129,30 @@ export interface GroupState {
  * goals, the guide and the rule itself (`eraNeedsMet`) all read this one list.
  */
 export function leftBehind(state: GameState, era = state.era): GroupState[] {
+  const idx = buildingIndex(state);
+  let cache = leftBehindCache.get(state);
+  const knownSize = state.known.size;
+  if (!cache || cache.epoch !== idx.epoch || cache.techRev !== state.techRev || cache.knownSize !== knownSize) {
+    cache = { epoch: idx.epoch, techRev: state.techRev, knownSize, byEra: new Map() };
+    leftBehindCache.set(state, cache);
+  }
+  const hit = cache.byEra.get(era);
+  if (hit) return hit;
+
   const groups = GROUPS.map((group): GroupState => ({ group, ready: 0, total: 0, behind: [], missing: [], techs: [] }));
-  const of = (kind: BuildingKind): GroupState | undefined => groups.find((g) => g.group === GROUP_OF[kind]);
+  const of = (kind: BuildingKind): GroupState | undefined => {
+    const grp = GROUP_OF[kind];
+    return grp ? groups[GROUP_INDEX[grp]] : undefined;
+  };
   const middle = (b: { kind: BuildingKind; x: number; y: number }): [number, number] =>
     [b.x + BUILDINGS[b.kind].w / 2, b.y + BUILDINGS[b.kind].h / 2];
-  const hall = state.buildings.find((b) => isKind(b.kind, 'townhall'));
+  const hall = idx.hall;
   const [hx, hy] = hall ? middle(hall) : [MAP_W / 2, MAP_H / 2];
   const far = new Map<number, number>();
   const have = new Map<BuildingKind, number>();
-  for (const b of state.buildings) {
-    // What grew wild (a berry bush in the forest) was never the player's: it counts for nothing.
-    if (b.id < state.wildBelow) continue;
+  const player = idx.player;
+  for (let i = 0; i < player.length; i++) {
+    const b = player[i]!;
     const kind = b.construction?.kind ?? b.kind;
     const g = of(kind);
     if (!g) continue;
@@ -150,13 +180,15 @@ export function leftBehind(state: GameState, era = state.era): GroupState[] {
   if (needs) {
     ask('cottage', needs.homes);
     ask('field', needs.fields);
-    for (const kind of essentials(era + 1)) ask(BASE_KIND[kind], 1);
+    const ess = ESSENTIALS_BY_ERA[era + 1] ?? essentials(era + 1);
+    for (let i = 0; i < ess.length; i++) ask(BASE_KIND[ess[i]!], 1);
   }
-  const research = groups.find((g) => g.group === 'research')!;
+  const research = groups[RESEARCH_INDEX]!;
   const keys = keyTechs(era);
   research.techs = keys.filter((tech) => !known(state, tech));
   research.total = keys.length;
   research.ready = keys.length - research.techs.length;
+  cache.byEra.set(era, groups);
   return groups;
 }
 

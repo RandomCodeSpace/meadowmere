@@ -5,17 +5,17 @@ import {
   CARAVAN_STAY, CARAVAN_VALUE, CARAVAN_XP_SCALE, MERCHANT_DEALS, MERCHANT_FIRST_MAX, MERCHANT_FIRST_MIN, MERCHANT_MAX_GAP,
   MERCHANT_MIN_GAP, MERCHANT_RATE, MERCHANT_STAY, ORDER_DISCARD_SECONDS, ORDER_EXTRA_SLOT_LEVEL,
   ORDER_MAX_SHARE, ORDER_PREMIUM_MAX, ORDER_PREMIUM_MIN, ORDER_REFILL_SECONDS, ORDER_SLOTS, ORDER_VALUE_BASE,
-  ORDER_VALUE_PER_LEVEL, ORDER_VALUE_SPREAD, ORDER_XP_PER_VALUE, STORES, VALUE, isKind, type Stored,
+  ORDER_VALUE_PER_LEVEL, ORDER_VALUE_SPREAD, ORDER_XP_PER_VALUE, STORES, VALUE, type Stored,
 } from './defs';
 import { payMore, timeShare } from './research';
 import {
-  addXp, fits, inBounds, onWildLand, random, tileIndex, townHall,
+  addXp, buildingIndex, fits, inBounds, onWildLand, random, tileIndex, townHall,
   type Building, type GameState, type MerchantDeal, type Order,
 } from './state';
 
 /** True when the village makes this resource: it always grows food; wood and stone need a building of the player's. */
 export function makes(state: GameState, what: Stored): boolean {
-  return what === 'food' || state.buildings.some((b) => BUILDINGS[b.kind].produce?.gives === what && !onWildLand(state, b));
+  return what === 'food' || buildingIndex(state).materialProducers.some((b) => BUILDINGS[b.kind].produce?.gives === what && !onWildLand(state, b));
 }
 
 /** Orders on the board at once for a player of this level. */
@@ -73,7 +73,7 @@ export function anyOrderFillable(state: GameState): boolean {
 
 /** The village's caravan stop, if it has one. */
 export function caravanStop(state: GameState): Building | undefined {
-  return state.buildings.find((b) => isKind(b.kind, 'caravan_stop'));
+  return buildingIndex(state).caravanStop;
 }
 
 export function caravanHere(state: GameState): boolean {
