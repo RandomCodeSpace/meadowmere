@@ -233,7 +233,7 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   straight to the ground tile, which lies behind a roof; tools still work on the ground.
   `paths.ts` paints the paths in the ground's own shader, in one of the seven `PATH_STYLES` (`EraDef.path`): each
   path tile carries a code of its neighbours (`pathCode`), from which the shader draws kerbs, round corners, ruts,
-  rails and lines, over the grass. `lamplight.ts` is the light lamps throw on the ground (a small texture, laid out
+  rails and lines, over the grass; a tile with no path beside it is a few stepping stones (`pathStones`). `lamplight.ts` is the light lamps throw on the ground (a small texture, laid out
   with the glows of `GLOWS`, which are listed by model).
   `traffic.ts` is what drives on the paths, only a picture: `Traffic` (no three.js) reads the path codes into networks
   of at least six tiles and drives between markets, stores and workplaces, keeping right and stopping for villagers;

@@ -318,7 +318,9 @@ def paint(name):
 # Roofs lose their colour after dark, so every public building hangs out one lamp in the colour of its use. Stores
 # have ember for their brown, which cannot shine. OWN_LIGHTS in src/render/pack.ts has the same colours: there a light
 # keeps its hue, where windows all glow warm. Homes, pens and the hall have no such lamp.
-LAMPS = {"services": "#1FD868", "crafts": "#1E62FF", "storage": "#FF6A1F", "farm": "#F2E600"}
+# Each is glass with a light in it: the rim, the pane and the heart of it.
+LAMPS = {"services": ["#2C8A55", "#55CF86", "#C2F5D2"], "crafts": ["#2F55B8", "#5587F0", "#C6DAFF"],
+         "storage": ["#B8531F", "#F48A4E", "#FFDDBE"], "farm": ["#AD9A10", "#E8DA4C", "#FFFAC4"]}
 LAMP_KINDS = [k for use in LAMPS for k in USES[use] if k != "field"]
 LAMP_METAL = (b.dark, b.dark, IRON, IRON, GOLD, WHITE, SHELL)
 # It hangs where the line from the camera meets the wall: (x, y) of a point on that line, and how high. The corner
@@ -352,7 +354,19 @@ def lamp_at_door(name):
     p = wall-way*.2
     beam(wall+way*.04, p-way*.05, .05, metal)
     cone(.2, .04, .12, (p.x, p.y, z-.05), metal, 6)
-    cyl(.15, .27, (p.x, p.y, z-.235), LAMPS[use], 6)
+    rim, pane, heart = LAMPS[use]
+    cyl(.15, .27, (p.x, p.y, z-.235), rim, 6)
+    flat = .15*math.cos(math.pi/6)
+    for i in range(6):
+        a = (i+.5)*math.tau/6
+        out, side = b.Vector((math.cos(a), math.sin(a), 0)), b.Vector((-math.sin(a), math.cos(a), 0))
+        if out.x-out.y < -.2:
+            continue  # turned away from the camera for good
+        for color, w, h, lift in ((pane, .069, .118, .003), (heart, .04, .075, .006)):
+            at = b.Vector((p.x, p.y, z-.235))+out*(flat+lift)
+            # Eight corners: a soft oval, not a second window.
+            c.mesh([tuple(at+side*w*u+b.Vector((0, 0, h*v))) for u, v in ((-1, -.5), (-.5, -1), (.5, -1), (1, -.5), (1, .5), (.5, 1), (-.5, 1), (-1, .5))],
+                   [tuple(range(8))], color)
     cyl(.17, .05, (p.x, p.y, z-.39), metal, 6)
 
 
