@@ -16,14 +16,14 @@ import { BUILD_TABS, buildTab, kindOpen, kindsIn, tabLock, type TabLock } from '
 import { eraNeeds, populationCap, regionEra, type EraNeed } from '../sim/eras';
 import type { BackupResult, BackupSummary, SaveData } from '../sim/save';
 import type { Cloud, Earlier } from '../cloud/sync';
-import { cropGrowthRate, weatherGrowthRate, weatherHappiness, type AwaySummary } from '../sim/sim';
+import { cropGrowthRate, weatherGrowthRate, weatherHappiness } from '../sim/sim';
 import {
   atBuildLimit, buildingCount, cropProgress, cropStage, goodsStored, isIrrigated, produceProgress, produceReady, produceWaiting, townHall, upgradeError, upgradePrice,
   xpForLevel, landError, plotLevel, plotPrice, plotsOwned, plotRect, regionAt,
   type Building, type GameState, type GoodCount, type Needs, type Order,
 } from '../sim/state';
 import { buyError, canFill, caravanHere, merchantHere, merchantOffer } from '../sim/trade';
-import { farmEffects, orderSource, removalDetails, skyDetails, welcomeBackLines } from './play';
+import { farmEffects, orderSource, removalDetails, skyDetails } from './play';
 import { stage } from './stage';
 import { fitSheet, prepareSheet } from './pages';
 import { keepMapTapsOff, onSwipe } from './swipe';
@@ -123,8 +123,6 @@ export interface HudHandlers {
   bubbleAction(act: BubbleAction): void;
   /** Close button on the anchored world bubble. */
   bubbleClose(): void;
-  /** The welcome-back sheet was closed. */
-  welcomeClosed?: () => void;
   /** Any interface press, for the click sound. */
   click(): void;
 }
@@ -416,7 +414,7 @@ function eraFigure(need: EraNeed): string {
   return `${number(Math.floor(need.have))}/${number(need.need)}${need.kind === 'happiness' ? '%' : ''}`;
 }
 
-export type SheetKind = 'sky' | 'removal' | 'settings' | 'cloud' | 'happiness' | 'storehouse' | 'orders' | 'merchant' | 'fishbook' | 'welcome' | 'upgrades' | 'perks' | 'other';
+export type SheetKind = 'sky' | 'removal' | 'settings' | 'cloud' | 'happiness' | 'storehouse' | 'orders' | 'merchant' | 'fishbook' | 'upgrades' | 'perks' | 'other';
 
 
 /** One line for a build card: what the animals or workers make, how often, and what it pays. */
@@ -1742,13 +1740,11 @@ export class Hud {
   }
 
   closeSheet(): void {
-    const wasWelcome = this.openSheetKind === 'welcome';
     this.sheetToken++;
     this.backupCode = '';
     this.pendingRestore = null;
     this.openSheetKind = null;
     this.sheet.hidden = true;
-    if (wasWelcome) this.handlers.welcomeClosed?.();
   }
 
   private refreshStorageStatus(): void {
@@ -2205,13 +2201,6 @@ export class Hud {
     this.boardCalm = performance.now() + 400;
     this.openSheet('', 'merchant');
     this.refreshMerchant(this.state);
-  }
-
-  showWelcomeBack(summary: AwaySummary): void {
-    const lines = welcomeBackLines(summary, this.state?.level);
-    this.openSheet(`<h2>Welcome back <small>⏱️ ${formatTime(summary.seconds)} in game</small></h2>`
-      + `<div class="summary">${lines.map((l) => `<div>${l}</div>`).join('')}</div>`
-      + `<div class="sheet-actions"><button class="btn" data-act="close">Back to the village</button></div>`, 'welcome');
   }
 
   private onSheetClick(e: Event): void {

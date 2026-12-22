@@ -31,7 +31,6 @@ import {
 } from '../src/sim/state';
 import { VISITABLE } from '../src/sim/citizens';
 import { upgradeGains } from '../src/ui/hud';
-import { welcomeBackLines } from '../src/ui/play';
 import { goalWaiting } from '../src/ui/guide';
 import {
   anyOrderFillable, availableGoods, buyError, cartSpot, buyFromMerchant, canFill, discardOrder, fillOrder, makeOrder,
@@ -641,7 +640,7 @@ describe('time away', () => {
     expect(state.time).toBe(0);
   });
 
-  it('tracks the town hall allowance apart from taxes in AwaySummary and the welcome-back lines', () => {
+  it('tracks the town hall allowance apart from taxes in AwaySummary', () => {
     const state = newGame(SEED);
     state.coins = 5000;
     state.level = 5;
@@ -663,11 +662,6 @@ describe('time away', () => {
     expect(summary.allowance).toBe(ALLOWANCE_BELOW);
     expect(summary.hungry).toBe(true);
     expect(state.coins).toBe(ALLOWANCE_BELOW);
-
-    const lines = welcomeBackLines(summary, state.level);
-    expect(lines.some((l) => l.includes('in taxes'))).toBe(false);
-    expect(lines.some((l) => l.includes(`+${ALLOWANCE_BELOW} coins from the town hall allowance`))).toBe(true);
-    expect(lines.some((l) => l.includes('food store ran empty'))).toBe(true);
 
     // With fed villagers and 0 coins, taxes and allowance both contribute and sum to the coin gain.
     state.coins = 0;

@@ -19,7 +19,7 @@ async function expectSpeed(page: Page, speed: number): Promise<void> {
   expect(Math.abs(advanced - elapsed * speed)).toBeLessThanOrEqual(TICK);
 }
 
-test('only Settings changes village speed, which persists through reloads and time away', async ({ page }) => {
+test('only Settings changes village speed, which persists through reloads and adds no time away', async ({ page }) => {
   await page.goto('./?speed=10');
   await waitForGame(page);
   await page.locator('#btn-settings').tap();
@@ -32,14 +32,15 @@ test('only Settings changes village speed, which persists through reloads and ti
   const saved = await page.evaluate(() => {
     (window as GameWindow).meadowmere!.save();
     const save = JSON.parse(localStorage.getItem('meadowmere.save.v1')!);
-    save.savedAt -= 5000;
+    save.savedAt -= 3_600_000;
     return save;
   });
   expect(saved.speed).toBe(10);
   await page.addInitScript(save => localStorage.setItem('meadowmere.save.v1', JSON.stringify(save)), saved);
   await page.goto('./?speed=2');
   await waitForGame(page);
-  expect(await page.evaluate(() => (window as GameWindow).meadowmere!.state.time)).toBeGreaterThanOrEqual(saved.time + 49);
+  // An hour with the game closed is no time at all in the village, at any speed.
+  expect(await page.evaluate(() => (window as GameWindow).meadowmere!.state.time)).toBeLessThan(saved.time + 600);
   await page.locator('#btn-settings').tap();
   await expect(select).toHaveValue('10');
   await select.selectOption('1');

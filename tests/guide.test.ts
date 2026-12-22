@@ -8,8 +8,7 @@ import {
   TOWNHALL_X, TOWNHALL_Y, landError, landPrice, markCanal, newGame, placeBuilding, plotIndex, plantCrop, townHall,
   type Building, type GameState,
 } from '../src/sim/state';
-import { orderSource, welcomeBackLines } from '../src/ui/play';
-import { fastForward } from '../src/sim/sim';
+import { orderSource } from '../src/ui/play';
 import { cartSpot } from '../src/sim/trade';
 import { buyablePlots, goalBlocker, goalSite, goalTool, goalWaiting, guideStep, neededGood, type GuideContext } from '../src/ui/guide';
 
@@ -24,15 +23,7 @@ function place(state: GameState, kind: Parameters<typeof placeBuilding>[1], dx: 
   return b!;
 }
 
-describe('returning to play', () => {
-  it('prioritizes food, blocked storage and a waiting caravan over past events', () => {
-    const summary = fastForward(newGame(101), 0);
-    const lines = welcomeBackLines({
-      ...summary, hungry: true, stuck: 2, caravan: true, orders: 3, ripe: 8, merchant: 'came', levels: 1,
-    }, 5);
-    expect(lines).toEqual([expect.stringContaining('food'), expect.stringContaining('Sell'), expect.stringContaining('caravan')]);
-  });
-
+describe('missing goods', () => {
   it('finds a recipe that uses an ingredient and follows a crop from seed to field', () => {
     const state = newGame(101);
     const recipe = Object.values(BUILDINGS).find(d => d.produce?.input)!.produce!;

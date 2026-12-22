@@ -12,7 +12,6 @@ import {
   newGame, placeBuilding, plotIndex, plotLevel, plotPrice, plotsBought, refreshCapacity, ringPlotsBought, ringPriceFor, townHall, villagersBringIn,
   type GameState,
 } from '../src/sim/state';
-import { welcomeBackLines } from '../src/ui/play';
 
 const SEED = 1234;
 const spot = (dx: number, dy: number): [number, number] => [TOWNHALL_X + dx, TOWNHALL_Y + dy];
@@ -90,7 +89,6 @@ describe('villagers bring in the harvest when the larder runs low', () => {
     expect(summary.tended).toBeGreaterThan(10);
     expect(state.population).toBe(16);
     expect(state.happiness).toBeGreaterThan(LEAVE_HAPPINESS + 10);
-    expect(welcomeBackLines(summary).some((l) => l.includes('brought in'))).toBe(true);
     // The player's own harvests and goals are untouched.
     expect(state.stats.harvested).toBe(0);
   });

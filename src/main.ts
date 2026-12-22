@@ -22,7 +22,7 @@ import {
   animalInfo, cropInfo, decorInfo, isClearableNature, isDecorOrPath, natureInfo, petInfo, pondLine, villagerInfo,
 } from './sim/inspect';
 import { decodeBackup, deserialize, encodeBackup, serialize, type SaveData } from './sim/save';
-import { fastForward, step, type AwaySummary } from './sim/sim';
+import { step } from './sim/sim';
 import {
   TOWNHALL_X, TOWNHALL_Y, buildingAt, cancelOrFillCanal, centreOf, cropStage, harvestCrop, markCanal, newGame,
   placeBuilding, placementError, plantCrop, plantError, produceReady, removeBuilding, sellGoods, townHall,
@@ -213,8 +213,6 @@ class Game {
   private fitted = { x: 0, z: 0, span: 0 };
   /** Era announcement waiting for the transformation wave to finish (or be skipped). */
   private pendingEra: number | null = null;
-  /** Era change that happened while away, held until the welcome-back sheet closes. */
-  private deferredEra: { from: number; to: number } | null = null;
   private eraPopped = 0;
   private lastEraPopAt = 0;
   /** Gentle camera ease-out and back during the era transformation wave. */
@@ -234,7 +232,6 @@ class Game {
   private lastSave = performance.now();
   private savePending = false;
   private guideCtx: GuideContext = { tool: this.tool, selected: null, plot: null, sheet: null };
-  private hiddenAt = 0;
   /** True while the phone has taken the graphics memory away. */
   private contextLost = false;
   private paused = false;
@@ -248,22 +245,12 @@ class Game {
   constructor(private canvas: HTMLCanvasElement, readonly renderer: GameRenderer) {
     this.settings = { ...DEFAULT_SETTINGS, ...(readJson(SETTINGS_KEY) as Partial<Settings> | null) };
 
-    let away: AwaySummary | null = null;
+    // Time stands still while the game is closed: the village goes on from the moment it was saved.
     const saved = readJson(SAVE_KEY) as SaveData | null;
     const loaded = deserialize(saved);
     if (loaded) {
       this.state = loaded;
       this.syncClock();
-      const beforeEra = loaded.era;
-      away = fastForward(loaded, (Date.now() - (saved?.savedAt ?? Date.now())) / 1000 * loaded.speed);
-      // Keep catch-up announcements off the welcome sheet.
-      if (away.seconds > 120) {
-        loaded.events.length = 0;
-        if (loaded.era > beforeEra) {
-          this.deferredEra = { from: beforeEra, to: loaded.era };
-          this.renderer.holdEra(beforeEra);
-        }
-      }
     } else {
       this.state = newGame(fairMorningSeed((Math.random() * 0x7fffffff) | 0));
     }
@@ -328,7 +315,6 @@ class Game {
       },
       bubbleAction: (act) => this.onBubbleAction(act),
       bubbleClose: () => this.closeBubble(),
-      welcomeClosed: () => this.onWelcomeClosed(),
       click: () => {
         this.audio.unlock();
         this.audio.play('tap');
@@ -448,7 +434,6 @@ class Game {
 
     this.hud.update(this.state);
     this.hud.loaded();
-    if (away && away.seconds > 120) this.hud.showWelcomeBack(away);
     // What's new since this player's last version; a brand-new village needs no history.
     try {
       if (saved) this.whatsNew = unseenChanges(localStorage.getItem(WHATS_NEW_KEY));
@@ -552,13 +537,11 @@ class Game {
     this.state = state;
     this.syncClock();
     this.pendingEra = null;
-    this.deferredEra = null;
     this.eraCam = null;
     this.renderer.skipEraTransition();
     this.stroke = null;
     this.accumulator = 0;
     this.lastFrame = performance.now();
-    this.hiddenAt = 0;
     this.hud.reset();
     this.closeBubble();
     this.setTool({ type: 'none' });
@@ -572,7 +555,6 @@ class Game {
   private reset(): void {
     this.state = newGame(fairMorningSeed((Math.random() * 0x7fffffff) | 0));
     this.pendingEra = null;
-    this.deferredEra = null;
     this.eraCam = null;
     this.renderer.skipEraTransition();
     this.stroke = null;
@@ -589,7 +571,6 @@ class Game {
   private onVisibility(): void {
     if (document.hidden) {
       this.save(true);
-      this.hiddenAt = Date.now();
       return;
     }
     // The graphics never came back while the game was hidden: start again from the save.
@@ -597,23 +578,8 @@ class Game {
       location.reload();
       return;
     }
-    const away = this.hiddenAt ? (Date.now() - this.hiddenAt) / 1000 : 0;
+    // Nothing happened in the village meanwhile.
     this.syncClock();
-    if (away * this.state.speed > 3) {
-      const beforeEra = this.state.era;
-      const summary = fastForward(this.state, away * this.state.speed);
-      // Only two announcements fit on screen at once; more than that goes in the sheet.
-      if (summary.seconds > 120 || summary.goals + summary.levels > 2) {
-        if (this.state.era > beforeEra) {
-          this.deferredEra = { from: beforeEra, to: this.state.era };
-          this.renderer.holdEra(beforeEra);
-        }
-        this.hud.update(this.state);
-        this.hud.showWelcomeBack(summary);
-        // Keep catch-up announcements off the welcome sheet.
-        this.state.events.length = 0;
-      }
-    }
     this.lastFrame = performance.now();
     this.accumulator = 0;
     this.hud.cloud?.sync('resume');
@@ -652,7 +618,6 @@ class Game {
     if (!loaded) return false;
     this.state = loaded;
     this.pendingEra = null;
-    this.deferredEra = null;
     this.eraCam = null;
     this.renderer.skipEraTransition();
     this.syncClock();
@@ -1938,13 +1903,6 @@ class Game {
       }
     }
     events.length = 0;
-  }
-
-  private onWelcomeClosed(): void {
-    if (!this.deferredEra) return;
-    const { from, to } = this.deferredEra;
-    this.deferredEra = null;
-    this.beginEraTransition(from, to);
   }
 
   private beginEraTransition(fromEra: number, toEra: number): void {
