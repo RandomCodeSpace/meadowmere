@@ -3,6 +3,7 @@
 // its neighbours are paths (`pathCode`); from that the shader works out how far
 // a point is from the edge (kerbs, rounded corners, grass creeping in) and from
 // the middle line of the lane (ruts, rails, the white line, the line of light).
+// A tile with no path beside it is a few stepping stones in the grass (`pathStones`).
 
 import * as THREE from 'three';
 import { BUILDINGS, MAP_H, MAP_W, PATH_COLORS, PATH_STYLES } from '../sim/defs';
@@ -50,6 +51,10 @@ export function pathAt(state: Pick<GameState, 'grid' | 'byId'>, x: number, y: nu
   return kind === 'road' || (kind !== undefined && BUILDINGS[kind].onWater === 'bridge');
 }
 
+/** True for a path tile with no path beside it: a few stepping stones. */
+export const pathAlone = (state: Pick<GameState, 'grid' | 'byId'>, x: number, y: number): boolean =>
+  (pathCode((i, j) => pathAt(state, i, j), x, y) & 15) === 0;
+
 /** Share of the bare earth about paths and buildings that is left from the Town on; the first two ages keep it all. */
 const WORN_EARTH = { town: 0.74, later: 0.5 };
 
@@ -75,6 +80,41 @@ float pathHash(vec2 p) {
 float pathJoin(float a, float b) {
   float h = max(0.22 - abs(a - b), 0.0) / 0.22;
   return min(a, b) - h * h * 0.055;
+}
+/** Stepping stones for a path tile that stands alone: six stones in the material of the age, laid a little differently on every tile, with the grass between them. */
+vec4 pathStones(int style, vec2 at, float px, float fine, out float glow) {
+  glow = 0.0;
+  vec3 light = style == 0 ? ${LIGHT[0]} : style == 1 ? ${LIGHT[1]} : style == 2 ? ${LIGHT[2]} : style == 3 ? ${LIGHT[3]} : style == 4 ? ${LIGHT[4]} : style == 5 ? ${LIGHT[5]} : ${LIGHT[6]};
+  vec3 dark = style == 0 ? ${DARK[0]} : style == 1 ? ${DARK[1]} : style == 2 ? ${DARK[2]} : style == 3 ? ${DARK[3]} : style == 4 ? ${DARK[4]} : style == 5 ? ${DARK[5]} : ${DARK[6]};
+  vec2 tile = floor(at);
+  vec2 c = fract(at) - 0.5;
+  // Two ways across, so that neighbours at a corner do not repeat each other.
+  if (pathHash(tile) > 0.5) c = vec2(-c.y, c.x);
+  // Round field stones first; bricks and slabs are cut square.
+  float square = style < 3 ? 0.0 : style == 5 ? 0.45 : 0.8;
+  float best = -1.0;
+  float pick = 0.0;
+  for (int i = 0; i < 6; i++) {
+    float k = float(i);
+    vec2 spot = vec2(mod(k, 2.0) * 0.36 - 0.18, floor(k * 0.5) * 0.31 - 0.31) + vec2(0.0, mod(k, 2.0) * 0.1 - 0.05);
+    float one = pathHash(tile + k * 3.7);
+    float two = pathHash(tile.yx + k * 5.3);
+    vec2 d = c - spot - (vec2(one, two) - 0.5) * 0.07;
+    float turn = (one - 0.5) * 0.7;
+    d = mat2(cos(turn), sin(turn), -sin(turn), cos(turn)) * d * vec2(0.9 + 0.25 * two, 1.0 + 0.2 * one);
+    float far = mix(length(d), max(abs(d.x), abs(d.y)) * 1.08, square) + fine * (style < 3 ? 0.05 : 0.0);
+    float within = 0.125 + 0.02 * two - far;
+    if (within > best) { best = within; pick = one; }
+  }
+  vec3 col = mix(dark, light, 0.3 + 0.7 * pick) * (1.0 + 0.1 * smoothstep(0.0, 0.06, best) + fine * 0.5);
+  float stone = smoothstep(-px, px, best);
+  if (style == 6) {
+    glow = (1.0 - smoothstep(0.012, 0.02 + px, abs(best - 0.03))) * stone;
+    col = mix(col, ${vec(0x6ff0f2)}, glow);
+  }
+  // Each presses a dark edge into the grass.
+  float edge = 0.34 * (1.0 - smoothstep(0.0, 0.05, -best));
+  return vec4(mix(dark * 0.35, col, stone), max(stone, edge));
 }
 /** How far inside the paving a point of its tile is (\`c\` from the middle), with round corners where it turns away; \`side\` the distance to its edges alone. */
 float pathInside(int code, vec2 c, out vec2 side) {
@@ -123,6 +163,7 @@ vec4 yardLook(int style, int code, vec2 at, float px, float fine) {
   return vec4(col, cover);
 }
 vec4 pathLook(int style, int code, vec2 at, float px, float fine, out float glow) {
+  if ((code & 15) == 0) return pathStones(style, at, px, fine, glow);
   glow = 0.0;
   vec2 c = fract(at) - 0.5;
   vec2 side;

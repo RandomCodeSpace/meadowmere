@@ -24,6 +24,7 @@ type EraRenderer = {
   eraProgress: number;
   currentEra: number;
   particles: { count: number };
+  eraBurst(x: number, y: number): void;
   buildingModel(id: number): string | undefined;
   view: { x: number; z: number; span: number };
   applyView(): void;
@@ -291,6 +292,17 @@ test('raise the town hall era by era, from the list of what each needs to a city
   await expect(panel.locator('.facts').getByRole('img', { name: `Room for ${ERAS[1]!.population} villagers` })).toBeVisible();
   if (landscape) await page.screenshot({ path: shot('hall-needs') });
 
+  // The confetti is counted as it is thrown: by the time a slow machine has looked at the words, it may have fallen.
+  await page.evaluate(() => {
+    const w = window as GameWindow & { confetti?: number };
+    const r = w.meadowmere!.renderer as unknown as EraRenderer;
+    const burst = r.eraBurst.bind(r);
+    r.eraBurst = (x, y) => {
+      burst(x, y);
+      w.confetti = r.particles.count;
+    };
+  });
+
   for (let era = 1; era < ERAS.length; era++) {
     const def = ERAS[era]!;
     await ready(page, era);
@@ -342,8 +354,10 @@ test('raise the town hall era by era, from the list of what each needs to a city
     await expect(banner).toBeVisible();
     await expect(banner).toContainText(def.name);
     const sparks = await page.evaluate(() => {
-      const r = (window as GameWindow).meadowmere!.renderer as unknown as { particles: { count: number } };
-      return r.particles.count;
+      const w = window as GameWindow & { confetti?: number };
+      const thrown = w.confetti ?? 0;
+      w.confetti = 0;
+      return thrown;
     });
     expect(sparks, 'confetti in the air').toBeGreaterThan(30);
     if (landscape && era === 1) {

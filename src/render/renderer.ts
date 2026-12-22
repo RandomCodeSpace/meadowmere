@@ -200,6 +200,9 @@ const GLOWS: Readonly<Record<string, readonly (readonly [number, number, number,
   lamp_a7: [[0, 0.8, 0, 1.7]],
   lantern_post: [[0, 0.6, 0, 1.2]],
   lantern_string: [[-0.308, 0.8, 0, 0.7], [0, 0.74, 0, 0.7], [0.308, 0.8, 0, 0.7]],
+  // The lamps that hang on what is there for show (`lamp` in art/build_buildings.py).
+  paper_lantern: [[0, 0.3, 0, 0.8]], garden: [[0.66, 0.75, -0.34, 1]], bandstand: [[0, 1.1, 0, 1.7]],
+  chapel: [[-0.61, 0.85, 1.17, 0.9], [0.61, 0.85, 1.17, 0.9]], festival_tent: [[-0.47, 0.9, 0.86, 0.9], [0.47, 0.9, 0.86, 0.9]],
 };
 /** The quickest the weather may change on screen (share of its range a second) and the wind come round (radians a second). */
 const WEATHER_PACE = 0.7;

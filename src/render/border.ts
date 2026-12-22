@@ -32,14 +32,14 @@ import type { ModelLibrary } from './models';
 import { ROAD_HALF, ROAD_PAST } from './soil';
 import { Shoreline } from './shoreline';
 import { Triangles } from './triangles';
-import { borderReach } from './view';
+import { SPARE, borderReach } from './view';
 import { CANOPY_FULL, Terrain, canopyAt } from './terrain';
 
 /**
  * Tiles of scenery past each edge of the map: as far as the screen can reach
  * past an edge (see `borderReach`), and a little more for what a menu hides.
  */
-export const BORDER = Math.ceil(borderReach(MAP_W, MAP_H)) + 8;
+export const BORDER = Math.ceil(borderReach(MAP_W, MAP_H)) + SPARE;
 /** How far south of the old road the railway runs, and over how many tiles either way its line is evened out. */
 const RAIL_ASIDE = 4;
 const RAIL_EASE = 12;

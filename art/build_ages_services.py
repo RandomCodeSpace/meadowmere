@@ -741,7 +741,8 @@ def hipped(x, y, z, lo, hi, h, colors, rows=4):
     at = lambda f: (lo[0]+(hi[0]-lo[0])*f, lo[1]+(hi[1]-lo[1])*f)
     for k in range(rows):
         w, d = at((k+1.25)/rows)
-        frustum(x, y, z+h*k/rows, at(k/rows), (max(w, .04), max(d, .04)), h/rows*1.25, colors[k % len(colors)])
+        lap = .024 if k else 0  # the foot of a course stands out over the one below, or the two flicker
+        frustum(x, y, z+h*k/rows, tuple(v+lap for v in at(k/rows)), (max(w, .04), max(d, .04)), h/rows*1.25, colors[k % len(colors)])
 
 
 def mug(x, y, z, s=1., body=AMBER, foam="#FFFBEE"):
@@ -1695,7 +1696,7 @@ def clock_tower_4():
             cone(.12, .02, .3, (s*.5, t*.5, 3.18), COPPER[1], 6)
             ball(.04, (s*.5, t*.5, 3.35), GOLD)
     box((1.16, 1.16, .1), (0, 0, 2.98), "#F3ECDA")
-    dial(0, 0, 2.47, .36, .53)
+    dial(0, 0, 2.47, .36, .53, face="#FFF0B8")  # lit after dark
     hipped(0, 0, 3.03, (1.06, 1.06), (.44, .44), .4, (COPPER[2], COPPER[1]), 3)
     box((.4, .4, .16), (0, 0, 3.5), WARM)
     for s in (-1, 1):
@@ -1724,7 +1725,7 @@ def clock_tower_5():
     zc, R = 2.3, .5
     cyl(R*1.12, 1.16, (0, 0, zc), COPPER[2], 22, (90, 0, 0))
     cyl(R*1.12, 1.16, (0, 0, zc), COPPER[1], 22, (0, 90, 0))
-    dial(0, 0, zc, R*.96, .6, face="#FFF4CC")
+    dial(0, 0, zc, R*.96, .6, face="#FFF0B8")  # lit after dark
     for side in range(2):
         before = set(b.parts())
         for i in range(12):
