@@ -1,5 +1,4 @@
 import { deserialize, type SaveData } from '../sim/save';
-import { fastForward } from '../sim/sim';
 import type { GameState } from '../sim/state';
 import type { Hud } from '../ui/hud';
 import { CloudError, googleButton, request, sessionKey } from './api';
@@ -167,7 +166,7 @@ export class Cloud {
   private apply(head: Head) {
     const state = deserialize(head.save, true);
     if (!state) this.cannotRead(head);
-    fastForward(state, Math.max(0, (Date.now() - head.save.savedAt) / 1000 * state.speed));
+    // Time stood still in the saved village, as it does in a closed game.
     state.events.length = 0;
     this.hud.closeSheet();
     this.restore(state);

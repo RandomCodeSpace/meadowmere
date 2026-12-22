@@ -1,26 +1,19 @@
-// Time away: a save from hours ago is caught up on load, and the welcome-back
-// sheet tells the player what happened meanwhile.
+// Time away: while the game is closed or in the background, nothing happens in
+// the village. It goes on from the very moment it was left.
 //
 // The page saves on its way out (pagehide), so a save edited and then reloaded
 // would simply be overwritten with a fresh one. The edit is therefore made by a
 // script that runs in the new page before the game reads its save, which is what
 // a phone that kept the game closed for hours would hand it.
-//
-// The time away is longer than the game will catch up (MAX_OFFLINE_SECONDS), so
-// the catch-up is exactly that long however long the reload takes, and the
-// game's own fastForward run here on the same save must agree line for line.
 
-import { expect } from '@playwright/test';
-import { BEAUTY_TARGET, BUILDINGS, CROPS, LARDER_LOW_SECONDS, MAX_OFFLINE_SECONDS, type BuildingKind } from '../../src/sim/defs';
-import { QUESTS } from '../../src/sim/quests';
+import { expect, type Page } from '@playwright/test';
+import { BEAUTY_TARGET, BUILDINGS, type BuildingKind } from '../../src/sim/defs';
 import { deserialize, serialize, type SaveData } from '../../src/sim/save';
-import { fastForward, settleNeeds } from '../../src/sim/sim';
+import { settleNeeds } from '../../src/sim/sim';
 import {
-  TOWNHALL_X, TOWNHALL_Y, cropStage, newGame, placeBuilding, placementError, plantCrop, produceReady, xpForLevel,
-  type GameState,
+  TOWNHALL_X, TOWNHALL_Y, newGame, placeBuilding, placementError, plantCrop, xpForLevel, type GameState,
 } from '../../src/sim/state';
-import { welcomeBackLines } from '../../src/ui/play';
-import { SAVE_KEY, openGame, snapshot, tapTool, test, waitForGame, type GameWindow } from './helpers';
+import { SAVE_KEY, openGame, snapshot, test, waitForGame, type GameWindow } from './helpers';
 
 test.use({ serviceWorkers: 'block' });
 
@@ -63,7 +56,25 @@ function startingVillage(): GameState {
   return state;
 }
 
-test('after hours away the welcome-back sheet reports what really changed, and closing it returns to the game', async ({ page }) => {
+const HOURS = 3;
+/** Far more game time than any part of a test plays, far less than hours away would bring. */
+const MOMENT = 60;
+
+/** Checks that the village is where it was, give or take the seconds it has been played since. */
+async function expectSameMoment(page: Page, before: GameState): Promise<void> {
+  const now = await snapshot(page);
+  expect(now.time).toBeGreaterThanOrEqual(before.time);
+  expect(now.time).toBeLessThan(before.time + MOMENT);
+  expect(now.level).toBe(before.level);
+  expect(now.quest).toBe(before.quest);
+  // Nobody ate for hours, and no hours of taxes came in.
+  expect(now.food).toBeGreaterThan(before.food - 20);
+  expect(now.coins).toBeLessThan(before.coins + 60);
+  await expect(page.locator('#sheet')).toBeHidden();
+  await expect(page.locator('#toasts .toast')).toHaveCount(0);
+}
+
+test('nothing happens in the village while the game is closed', async ({ page }) => {
   const village = serialize(startingVillage(), Date.now());
   // Seed the save once, before the game's first start in this browser.
   await page.addInitScript(({ key, save }) => {
@@ -72,18 +83,9 @@ test('after hours away the welcome-back sheet reports what really changed, and c
     localStorage.setItem(key, JSON.stringify(save));
   }, { key: SAVE_KEY, save: village });
   await openGame(page);
+  // The first goals catch up with the village; let their messages go.
+  await expect.poll(async () => (await snapshot(page)).quest).toBeGreaterThan(0);
 
-  // A save from a moment ago: no welcome-back sheet.
-  await expect(page.locator('#sheet')).toBeHidden();
-  // The first goals catch up with the village at once.
-  await expect.poll(async () => (await snapshot(page)).quest).toBe(QUESTS.findIndex((q) => /villagers/i.test(q.text)));
-
-  // Just short of the next level, so the goal finished while away also brings one.
-  const { level } = await snapshot(page);
-  await page.evaluate((xp) => { (window as GameWindow).meadowmere!.state.xp = xp; }, xpForLevel(level + 1) - 1);
-
-  // ---- Close the game for three hours ----
-  const awayMs = (MAX_OFFLINE_SECONDS + 3600) * 1000;
   await page.addInitScript(({ key, awayMs }) => {
     if (sessionStorage.getItem('e2e.aged')) return;
     const save = JSON.parse(localStorage.getItem(key)!) as { savedAt: number };
@@ -91,79 +93,35 @@ test('after hours away the welcome-back sheet reports what really changed, and c
     const raw = JSON.stringify(save);
     localStorage.setItem(key, raw);
     sessionStorage.setItem('e2e.aged', raw);
-  }, { key: SAVE_KEY, awayMs });
+  }, { key: SAVE_KEY, awayMs: HOURS * 3_600_000 });
   await page.reload();
   await waitForGame(page);
-
-  // What the game should have found, from its own rules on the very save it read.
   const aged = JSON.parse((await page.evaluate(() => sessionStorage.getItem('e2e.aged')))!) as SaveData;
-  const before = deserialize(aged)!;
-  const expected = deserialize(aged)!;
-  const away = fastForward(expected, (Date.now() - aged.savedAt) / 1000);
-  expect(away.seconds).toBe(MAX_OFFLINE_SECONDS);
-  // The setup above must give the sheet something to say on every count.
-  expect(away.villagers, 'villagers moved in').toBeGreaterThan(0);
-  expect(away.coins, 'taxes were paid').toBeGreaterThan(0);
-  expect(away.goals, 'a goal was reached').toBeGreaterThan(0);
-  expect(away.levels, 'a level was reached').toBeGreaterThan(0);
-  // Villagers bring in ripe harvests and batches themselves when the food runs low,
-  // so the field and the pen may have been emptied for food: one or the other shows.
-  expect(away.ripe + away.tended, 'a field ripened, or villagers brought it in').toBeGreaterThan(0);
-  expect(away.pens + away.tended, 'a pen filled, or villagers brought it in').toBeGreaterThan(0);
+  await expectSameMoment(page, deserialize(aged)!);
+  // And the village is alive again.
+  const { time } = await snapshot(page);
+  await expect.poll(async () => (await snapshot(page)).time).toBeGreaterThan(time + 0.5);
+});
 
-  // ---- The sheet ----
-  const sheet = page.locator('#sheet');
-  await expect(sheet).toBeVisible();
-  await expect(sheet.locator('h2')).toHaveText(/welcome back/i);
-  await expect(sheet).toContainText('2h 0m');
-  const lines = sheet.locator('.summary > div');
-  const hints = welcomeBackLines(away, expected.level);
-  expect(hints.length).toBeLessThanOrEqual(3);
-  await expect(lines).toHaveCount(hints.length);
-  for (const [i, hint] of hints.entries()) await expect(lines.nth(i)).toContainText(hint.slice(hint.indexOf(' ') + 1));
-  await expect(sheet.locator('.page-turn')).toBeHidden();
-  if (away.hungry) await expect(lines.first()).toContainText('food store ran empty');
-
-  // ---- And the sheet agrees with what changed in the running game ----
+test('nothing happens in the village while the game is in the background', async ({ page }) => {
+  await openGame(page);
+  const before = await page.evaluate((awayMs) => {
+    const show = (hidden: boolean): void => {
+      Object.defineProperty(document, 'hidden', { value: hidden, configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+    };
+    const { state } = (window as GameWindow).meadowmere!;
+    const { time, coins, food } = state;
+    show(true);
+    // The phone's clock runs on for hours while the page does not.
+    const now = Date.now.bind(Date);
+    Date.now = () => now() + awayMs;
+    show(false);
+    return { time, coins, food };
+  }, HOURS * 3_600_000);
   const now = await snapshot(page);
-  expect(now.level).toBe(expected.level);
-  expect(now.level - before.level).toBe(away.levels);
-  expect(now.quest - before.quest).toBe(away.goals);
-  expect(QUESTS.slice(before.quest, now.quest).reduce((sum, q) => sum + q.reward, 0)).toBe(away.goalCoins);
-  expect(now.time).toBeGreaterThanOrEqual(before.time + MAX_OFFLINE_SECONDS);
-  // Coins only grow after the sheet was written (more taxes), never fall short of it,
-  // less what villagers paid for seed (and may still pay, sowing again for food).
-  expect(now.coins).toBeGreaterThanOrEqual(before.coins + away.coins + away.goalCoins - away.seedCoins - 5 * CROPS.wheat.cost);
-  const counts = await page.evaluate(() => {
-    const s = (window as GameWindow).meadowmere!.state;
-    return { residents: s.buildings.reduce((sum, b) => sum + b.residents, 0) };
-  });
-  expect(counts.residents).toBeGreaterThanOrEqual(before.population + away.villagers);
-  // Ripe fields and full pens stay that way until the player gathers them, unless
-  // the food is low and the villagers bring them in (then there are fewer, never more).
-  const gameState = deserialize(JSON.parse((await page.evaluate((key) => {
-    (window as GameWindow).meadowmere!.save();
-    return localStorage.getItem(key);
-  }, SAVE_KEY))!))!;
-  const low = gameState.food * 30 < gameState.population * LARDER_LOW_SECONDS + 1;
-  const ripeNow = gameState.buildings.filter((b) => cropStage(gameState, b) === 3).length;
-  const pensNow = gameState.buildings.filter((b) => produceReady(gameState, b)).length;
-  if (low || away.tended > 0) {
-    expect(ripeNow).toBeLessThanOrEqual(Math.max(away.ripe, 1));
-    expect(pensNow).toBeLessThanOrEqual(Math.max(away.pens, 1));
-  } else {
-    expect(ripeNow).toBe(away.ripe);
-    expect(pensNow).toBe(away.pens);
-  }
-  // Goals and levels reached while away are on the sheet, not announced again as toasts.
-  await expect(page.locator('#toasts .toast')).toHaveCount(0);
-
-  // ---- Back to the village ----
-  await sheet.locator('[data-act="close"]').tap();
-  await expect(sheet).toBeHidden();
-  const build = await tapTool(page, 'build');
-  await expect(build).toHaveClass(/active/);
-  await expect(page.locator('#palette')).toBeVisible();
-  const t = (await snapshot(page)).time;
-  await expect.poll(async () => (await snapshot(page)).time).toBeGreaterThan(t + 0.5);
+  expect(now.time).toBeLessThan(before.time + MOMENT);
+  expect(now.coins).toBe(before.coins);
+  await expect(page.locator('#sheet')).toBeHidden();
+  await expect.poll(async () => (await snapshot(page)).time).toBeGreaterThan(now.time + 0.5);
 });
