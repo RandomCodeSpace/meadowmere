@@ -26,6 +26,7 @@ what it does ("Erase it"), close means no, and it takes no yes in its first mome
 | Tap | Opens |
 |---|---|
 | the town hall | the next hall: one tile per group with its count, villagers, happiness, level and the price |
+| the school | what it teaches, see below |
 | the goal's flag | what the village asks for now, each with "Go" (a new player's flag shows the way at once) |
 | the level | the season, the coming weather, what grows faster and slower now |
 | the face | happiness: what lifts it and which need falls short |
@@ -36,6 +37,16 @@ Those buildings carry a small mark on the map only while the hall's strip is ope
 
 Edit mode has the same strip: the pieces put away stand in its row, and close means Cancel, asked twice once
 something moved.
+
+## The school
+
+One row of cards (`src/ui/school.ts`): what is being studied with its time and the scholars at work, then what can be
+studied now, then what is closed with the one thing it waits for, and small at the end what is known. A tap on a card
+starts it; stopping asks first and gives everything back. A tap on a closed one goes to the card it needs. What the town
+hall waits for has the hall's own mark: the coral frame of its tiles, and the hall. The hall's tile for research goes to
+the school. A card says what it does in at most six words (`TechDef.short`), and its picture comes from a sheet of its
+own (`src/ui/techs.ts`), which the page fetches when the first of them shows.
+What a building does by itself is switched on the building, not here.
 
 ## Buttons
 

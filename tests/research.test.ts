@@ -65,9 +65,9 @@ describe('the technologies', () => {
     expect(LAST_TECH_AGE).toBe(ERAS.length);
   });
 
-  it('each have one effect, at most four words and one number, a price in coins and one resource, and at most 30 minutes', () => {
+  it('each have one effect, at most six words with its number, a price in coins and one resource, and at most 30 minutes', () => {
     for (const def of Object.values(TECHS)) {
-      expect(def.short.replace(/[+−-]?\d+%?/g, '').trim().split(/\s+/).length, def.kind).toBeLessThanOrEqual(4);
+      expect(def.short.replace(/[+−-]?\d+%?/g, '').trim().split(/\s+/).length, def.kind).toBeLessThanOrEqual(6);
       expect((def.short.match(/\d+/g) ?? []).length, def.kind).toBeLessThanOrEqual(1);
       expect(def.coins).toBeGreaterThan(0);
       expect(def.cost.amount).toBeGreaterThan(0);

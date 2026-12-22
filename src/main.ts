@@ -18,7 +18,7 @@ import { groundFor, isParticular, type Place } from './sim/places';
 import { edgePush, groundOffset } from './render/view';
 import { currentQuest, isEraGoal } from './sim/quests';
 import { assignCrop, switchHands } from './sim/hands';
-import { buildTime, improveTime, researchError, startResearch, stopResearch } from './sim/research';
+import { buildTime, bestSchool, improveTime, reasonText, researchError, startResearch, stopResearch } from './sim/research';
 import {
   animalInfo, cropInfo, decorInfo, isClearableNature, isDecorOrPath, natureInfo, petInfo, pondLine, villagerInfo,
 } from './sim/inspect';
@@ -37,6 +37,7 @@ import {
   Hud, type BubbleAction, type BubbleData, type Tool,
 } from './ui/hud';
 import { pictureOf } from './ui/build';
+import { techIcon } from './ui/techs';
 import { formatTime } from './ui/dom';
 import { goalPlace, stepPlace } from './ui/goalplace';
 import { Editor } from './ui/editor';
@@ -1455,7 +1456,9 @@ class Game {
       if (stopped) this.hud.toast(`🏫 ${stopped.name} stopped. All that was paid came back.`, 'info');
       return;
     }
-    if (researchError(this.state, tech) !== null || !startResearch(this.state, tech)) {
+    const why = researchError(this.state, tech);
+    if (why !== null || !startResearch(this.state, tech)) {
+      this.hud.toast(why === 'busy' ? '🏫 One thing at a time' : `🏫 ${TECHS[tech].name}: ${reasonText(this.state, tech, why).toLowerCase()}`, 'bad');
       this.audio.play('error');
       return;
     }
@@ -1950,8 +1953,10 @@ class Game {
           this.audio.play('quest');
           break;
         case 'research': {
-          const { emoji, name, short } = TECHS[event.tech];
-          this.hud.toast(`${emoji} ${name}: ${short}`, 'good');
+          const { name, short } = TECHS[event.tech];
+          this.hud.toast(`${name}: ${short}`, 'good', techIcon(event.tech));
+          const school = bestSchool(this.state);
+          if (school) this.reactBuilding(school);
           this.audio.play('quest');
           break;
         }

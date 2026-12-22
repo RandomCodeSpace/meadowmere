@@ -15,6 +15,7 @@ import { factsHtml } from './facts';
 import { button, dyn, type Panel, type PanelView } from './panel';
 import { hallGroups, type HallGroup } from './progress';
 import { priceOf, purse } from './resources';
+import { techIcon } from './techs';
 
 export interface HallHandlers {
   /** Goes to a building and opens it. */
@@ -77,7 +78,7 @@ export class HallView implements PanelView {
           : next ? button('go', 'upgrade', `Raise the town hall: become a ${era.name} for ${priceWords(price)}${says}`,
           `<span><b>Raise</b><span class="price">${locked}</span></span>`, `${why ? ' disabled' : ''} data-to="${to.kind}"`) : '',
         over: `<span class="quiets">${button('quiet', 'orders', 'Order board', `${icon('orders')}<em class="badge" data-dyn="orders" hidden></em>`)}`
-          + `${button('quiet', 'research', 'Research', icon(iconName('🏫')))}</span>${quietHtml(b)}`,
+          + `${button('quiet', 'research', 'Research', techIcon('research'))}</span>${quietHtml(b)}`,
       };
     });
     if (wrote) this.priceKey = '';
@@ -103,7 +104,7 @@ export class HallView implements PanelView {
     const done = g.have >= g.need;
     const build = g.missing.map((m) => `${m.count > 1 ? `${m.count} × ` : ''}${BUILDINGS[m.kind].name}`);
     const label = `${g.name}: ${g.have} of ${g.need} ${g.id === 'research' ? 'known' : 'up to date'}${build.length ? `. Still to build: ${build.join(', ')}` : ''}${done ? '' : g.id === 'research' ? '. Show what the school teaches' : '. Show the next one'}`;
-    return `<button class="need${done ? '' : ' low'}" data-act="group" data-group="${g.id}" aria-label="${label}">${icon(g.icon)}`
+    return `<button class="need${done ? '' : ' low'}" data-act="group" data-group="${g.id}" aria-label="${label}">${g.id === 'research' ? techIcon('research') : icon(g.icon)}`
       + `<span class="bar"><i style="transform: scaleX(${(g.have / g.need).toFixed(3)})"></i></span><b>${done ? icon('check') : `${g.have}/${g.need}`}</b></button>`;
   }
 

@@ -6,12 +6,12 @@
 import type { Cloud, Earlier } from '../cloud/sync';
 import { withIcons } from '../icons';
 import {
-  BUILDINGS, ERAS, FISH, FISH_ORDER, NEED_INFO, isKind,
+  BUILDINGS, TECHS, ERAS, FISH, FISH_ORDER, NEED_INFO, isKind,
   type BuildingKind, type CropKind, type Group, type NeedKind, type Season, type Stored, type TechKind,
 } from '../sim/defs';
 import { resourceInfo } from '../sim/eras';
 import type { BackupResult, SaveData } from '../sim/save';
-import { LAST_TECH_AGE, researchLeft, researchLines, teachers, type TechView } from '../sim/research';
+import { bestSchool } from '../sim/research';
 import { seasonArrival } from '../sim/seasons';
 import { townHall, upgradeError, type Building, type GameState, type Order } from '../sim/state';
 import { canFill, caravanHere, merchantHere, swapError } from '../sim/trade';
@@ -31,10 +31,12 @@ import { Panel, type PanelView } from './panel';
 import { orderSource, removalDetails } from './play';
 import { RESOURCES, partsBack, purse, type Resource } from './resources';
 import { CloudView, NewsView, SettingsView, type Settings, type SettingsHost, type SettingsTab } from './settings';
+import { SchoolView } from './school';
 import { SkyView } from './sky';
 import { stage } from './stage';
 import { stripBox } from './strip';
 import { keepMapTapsOff, onSwipe } from './swipe';
+import { techIcon } from './techs';
 import { TopBar } from './topbar';
 
 export type Tool =
@@ -126,10 +128,7 @@ function hallButton(state: GameState): string {
 }
 
 /** The sheets not yet moved to the strip. */
-type SheetKind = 'orders' | 'merchant' | 'fishbook' | 'research';
-
-/** What runs stands first in the list of research, then what can be started. */
-const RESEARCH_ORDER = { running: 0, open: 1, closed: 2, known: 3 };
+type SheetKind = 'orders' | 'merchant' | 'fishbook';
 
 export class Hud {
   private top = new TopBar();
@@ -309,7 +308,6 @@ export class Hud {
     this.markOpen();
     // Rewritten only when a number changed, so the close button is not replaced under a finger.
     if (this.openSheetKind === 'fishbook') setHtml(this.sheetCard, this.fishBookHtml(state));
-    else if (this.openSheetKind === 'research') this.refreshResearch(state);
     else if (this.openSheetKind === 'orders') this.refreshOrders(state);
     else if (this.openSheetKind === 'merchant') this.refreshMerchant(state);
   }
@@ -352,6 +350,7 @@ export class Hud {
   select(building: Building | null): void {
     if (building) this.toasts.querySelectorAll('.toast.info').forEach((el) => el.remove());
     if (building && isKind(building.kind, 'townhall') && !building.construction) this.show(this.hallView(building));
+    else if (building && isKind(building.kind, 'school') && !building.construction) this.show(this.schoolView(building));
     else this.show(building && this.detailsOf({ type: 'building', building }));
   }
 
@@ -404,10 +403,26 @@ export class Hud {
           case 'move': this.handlers.move(hall); break;
           case 'remove': this.requestRemoval(hall); break;
           case 'orders': this.handlers.select(null); this.showOrders(); break;
-          case 'research': this.handlers.select(null); this.showResearch(); break;
+          case 'research': this.showResearch(); break;
           case 'happiness': this.showHappiness(); break;
           case 'sky': this.open(new SkyView()); break;
         }
+      },
+    });
+  }
+
+  private schoolView(school: Building): SchoolView {
+    return new SchoolView(school, this.baseUrl, {
+      research: (tech) => this.handlers.research(tech),
+      stop: (tech) => this.open(new ConfirmView({
+        id: 'research-stop', picture: techIcon(tech), title: `Stop studying ${TECHS[tech].name}?`, yes: 'Stop it',
+        text: 'You lose the time, not the price.', then: () => this.handlers.research(null),
+      }, () => this.handlers.select(school))),
+      upgrade: (id, to) => this.handlers.upgrade(id, to),
+      say: (text) => this.toast(text),
+      other: (act) => {
+        if (act === 'move') this.handlers.move(school);
+        else if (act === 'remove') this.requestRemoval(school);
       },
     });
   }
@@ -433,10 +448,6 @@ export class Hud {
       case 'remove': this.requestRemoval(b); break;
       case 'move': this.handlers.move(b); break;
       case 'upgrade': this.handlers.upgrade(b.id, target.dataset.to as BuildingKind); break;
-      case 'research':
-        this.handlers.select(null);
-        this.showResearch();
-        break;
       case 'hands': this.handlers.switchHands(b.id, target.getAttribute('aria-pressed') !== 'true'); break;
       case 'assign': this.handlers.assign(b.id, (target.dataset.crop || null) as CropKind | null); break;
     }
@@ -469,11 +480,12 @@ export class Hud {
     banner.classList.add('show');
   }
 
-  toast(text: string, kind: 'good' | 'bad' | 'info' = 'info'): void {
+  /** A short message. `picture` is markup, for one that `text` has no symbol for. */
+  toast(text: string, kind: 'good' | 'bad' | 'info' = 'info', picture = ''): void {
     const el = document.createElement('div');
     el.className = `toast ${kind}`;
     // The coin is an inline image, so a space alone can leave it on a line of its own.
-    setHtml(el, escapeHtml(text).replace(/([+−]?[\d,]+) 🪙/g, '<span class="coin-amount">$1 🪙</span>'));
+    setHtml(el, picture + escapeHtml(text).replace(/([+−]?[\d,]+) 🪙/g, '<span class="coin-amount">$1 🪙</span>'));
     this.toasts.append(el);
     while (this.toasts.children.length > 2) this.toasts.firstElementChild!.remove();
     setTimeout(() => el.remove(), 3100);
@@ -573,7 +585,7 @@ export class Hud {
   /** What is open that is not something on the map: a sheet, or one of the strip's own views. */
   get sheetKind(): string | null {
     const view = this.panel.view?.id;
-    return this.openSheetKind ?? (view && !['building', 'plot', 'hall'].includes(view) ? view : null);
+    return this.openSheetKind ?? (view && !['building', 'plot', 'hall', 'school'].includes(view) ? view : null);
   }
 
   private openSheet(html: string, kind: SheetKind): void {
@@ -659,47 +671,12 @@ export class Hud {
       + `<div class="sheet-actions"><small>Tap fish near a jetty, bridge, fishing dock or boathouse.</small>${shortcut('show-orders', 'Order board', '📋')}</div>`;
   }
 
-  /**
-   * What the school can teach, in words: what is being found out, then what can
-   * be started or is still closed, age by age. A plain list until the school
-   * has a strip of its own; everything in it comes from `researchLines`.
-   */
-  private researchHtml(state: GameState): string {
-    const row = (v: TechView): string => {
-      const { tech, status } = v;
-      const material = resourceInfo(tech.cost.what, state.era).emoji;
-      const words = `<span>${tech.emoji} ${tech.name}${tech.key ? ' ⭐' : ''}<small>${tech.short}</small></span>`;
-      if (status === 'running') {
-        return `<div class="row">${words}<span>${v.reason || '<b data-dyn="research-left"></b>'}</span>`
-          + `<button class="btn plain" data-act="research-stop" aria-label="Stop researching ${tech.name}. All that was paid comes back">✕</button></div>`;
-      }
-      if (status === 'closed') return `<div class="row"><span>🔒 ${tech.name}<small>${v.reason}</small></span></div>`;
-      const price = `🪙 ${number(tech.coins)} ${material} ${number(tech.cost.amount)}`;
-      return `<div class="row">${words}<button class="btn primary" data-act="research" data-tech="${tech.kind}"${v.why ? ' disabled' : ''}`
-        + ` aria-label="Research ${tech.name} for ${price}, ${formatTime(v.seconds)}${v.why ? `. ${v.reason}` : ''}">${price} · ${formatTime(v.seconds)}</button></div>`;
-    };
-    const rows: string[] = [];
-    let learned = 0;
-    for (let age = 1; age <= Math.min(LAST_TECH_AGE, state.era + 1); age++) {
-      const views = researchLines(state, age).flatMap((line) => line.techs);
-      learned += views.filter((v) => v.status === 'known').length;
-      rows.push(...views.filter((v) => v.status !== 'known').sort((x, y) => RESEARCH_ORDER[x.status] - RESEARCH_ORDER[y.status]).map(row));
-    }
-    const { at, of } = teachers(state);
-    return '<button class="close" data-act="close" aria-label="Close">✕</button><h2>🏫 Research</h2>'
-      + `<p>${of ? `${at}/${of} teachers · ` : 'Build a school to begin. '}${learned} known${rows.length ? '. The town hall asks for those with a ⭐.' : '. Everything of this era is known.'}</p>${rows.join('')}`;
-  }
-
-  private refreshResearch(state: GameState): void {
-    setHtml(this.sheetCard, this.researchHtml(state));
-    const left = this.sheetCard.querySelector('[data-dyn="research-left"]');
-    if (left) setText(left, formatTime(Math.ceil(researchLeft(state))));
-  }
-
+  /** Goes to the school, whose strip says what it teaches, or to building one. */
   showResearch(): void {
     if (!this.state) return;
-    this.openSheet(this.researchHtml(this.state), 'research');
-    this.refreshResearch(this.state);
+    const school = bestSchool(this.state) ?? this.state.sites.find((b) => b.construction && isKind(b.construction.kind, 'school'));
+    if (school) this.handlers.show(school);
+    else this.handlers.setTool({ type: 'build', kind: 'school' });
   }
 
   showFishBook(): void {

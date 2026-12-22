@@ -44,8 +44,8 @@ export type GuideStep =
   | { kind: 'place'; building: BuildingKind; near: { x: number; y: number }; text: string }
   /** Something already on the map. */
   | { kind: 'tile'; id: number; text: string }
-  /** A button in the open building or land panel; a seed button names its crop. */
-  | { kind: 'panel'; act: string; text: string; crop?: CropKind }
+  /** A button in the open building or land panel; a seed button names its crop, a card of the school what it teaches. */
+  | { kind: 'panel'; act: string; text: string; crop?: CropKind; tech?: TechKind }
   | { kind: 'happy'; text: string }
   | { kind: 'sheet'; act: string; text: string }
   /** Wild land for sale: the first of these plots that is in sight, nearest the town hall first. */
@@ -220,9 +220,12 @@ function researchFlow(state: GameState, ctx: GuideContext, wanted: readonly Tech
   if (!school) return ctx.sheet ? null : buildFlow(state, ctx, 'school');
   if (state.research) return ctx.sheet ? null : improveSchool(state, ctx, state.research.tech);
   const next = wanted.map((tech) => nextTowards(state, tech));
-  const ready = next.some((tech) => researchError(state, tech) === null);
-  if (ctx.sheet) return ctx.sheet === 'research' && ready ? { kind: 'sheet', act: 'research', text: 'Research this' } : null;
-  if (ready) return gatherFlow(ctx, school, 'research', 'Tap the school', 'See what it teaches');
+  const ready = next.find((tech) => researchError(state, tech) === null);
+  if (ctx.sheet) return null;
+  if (ready) {
+    const step = gatherFlow(ctx, school, 'research', 'Tap the school', 'Study this');
+    return step?.kind === 'panel' ? { ...step, tech: ready } : step;
+  }
   return next.length > 0 ? improveSchool(state, ctx, next[0]!) : null;
 }
 
@@ -714,7 +717,7 @@ function stepKey(step: GuideStep | null): string {
     case 'card': return `card:${step.building}`;
     case 'place': return `place:${step.building}`;
     case 'tile': return `tile:${step.id}`;
-    case 'panel': return `panel:${step.act}:${step.crop ?? ''}`;
+    case 'panel': return `panel:${step.act}:${step.crop ?? step.tech ?? ''}`;
     case 'happy': return 'happy';
     case 'seed': return `seed:${step.crop}`;
     case 'sheet': return `sheet:${step.act}`;
@@ -891,7 +894,7 @@ export class Guide {
         case 'tab': target = document.querySelector(`#tabs [data-group="${step.group}"]`); break;
         case 'card': target = document.querySelector(`#cards [data-kind="${step.building}"]`); break;
         case 'panel':
-          target = document.querySelector(`#panel [data-act="${step.act}"]${step.crop ? `[data-crop="${step.crop}"]` : ''}`);
+          target = document.querySelector(`#panel [data-act="${step.act}"]${step.crop ? `[data-crop="${step.crop}"]` : step.tech ? `[data-tech="${step.tech}"]` : ''}`);
           break;
         case 'happy': target = document.getElementById('stat-happy'); break;
         case 'seed': target = document.querySelector(`#cards [data-crop="${step.crop}"]`); break;
@@ -954,7 +957,7 @@ export class Guide {
         if (dynamicTarget || chromeChanged || posKey !== this.targetPosKey) {
           this.targetPosKey = posKey;
           // Cards stand in a row that scrolls sideways (strip.ts): bring the one pointed at into sight.
-          if (step.kind === 'card' || step.kind === 'seed' || (step.kind === 'panel' && step.crop)) {
+          if (step.kind === 'card' || step.kind === 'seed' || (step.kind === 'panel' && (step.crop || step.tech))) {
             target.dispatchEvent(new CustomEvent('reveal', { bubbles: true }));
             r = stage.rect(target.getBoundingClientRect());
           }
