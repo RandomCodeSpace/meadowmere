@@ -17,6 +17,8 @@ export const CHANGELOG: ChangeEntry[] = [
     id: '2026-12-22',
     date: '22 December',
     items: [
+      'Tap your town hall to see what the next one waits for. Tap a tile there to go to a building that is behind.',
+      'Tap the flag for what your village asks for, the level for season and weather, and the face for happiness.',
       'Build, Plant and every building now open as one slim strip along the bottom, so you always see your village.',
       'Tap a number at the top to see where it comes from and what uses it.',
       'Build has five groups: Homes, Farm, Work, Water and Pretty. Slide a row sideways to see more.',
