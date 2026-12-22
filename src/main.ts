@@ -30,6 +30,7 @@ import { buildTime, bestSchool, improveTime, reasonText, researchError, startRes
 import {
   isClearableNature, isDecorOrPath, villagerInfo,
 } from './sim/inspect';
+import { SAVE_KEY, openVillage, type Opening } from './keep';
 import { decodeBackup, deserialize, encodeBackup, serialize, type SaveData } from './sim/save';
 import { refundText } from './sim/resources';
 import { step } from './sim/sim';
@@ -58,7 +59,6 @@ import { DEFAULT_SETTINGS, type Settings, type Sharpness } from './ui/settings';
 import { stage, type StageRect } from './ui/stage';
 import { stripBox } from './ui/strip';
 
-const SAVE_KEY = 'meadowmere.save.v1';
 const SETTINGS_KEY = 'meadowmere.settings.v1';
 const PIXEL_RATIO: Record<Sharpness, number> = { full: 3, balanced: 2, saver: 1.5 };
 const STRESS_WALKERS = 500;
@@ -160,6 +160,13 @@ function writeJson(key: string, value: unknown): void {
     // Storage can be full or blocked (private browsing); the game still plays.
   }
 }
+
+/** What the player reads when the save could not be opened as a whole (see src/keep.ts). */
+const NOT_WHOLE: Partial<Record<Opening, string>> = {
+  mended: 'A small part of your village could not be read and starts afresh. Everything else is here.',
+  before: 'Your last save could not be read. This is your village as it was before the update.',
+  lost: 'Your village could not be read. A copy of it is kept safe on this device.',
+};
 
 interface ActiveBubble {
   target: LabelTarget;
@@ -264,14 +271,13 @@ class Game {
   constructor(
     private canvas: HTMLCanvasElement,
     readonly renderer: GameRenderer,
-    initialState?: GameState | null,
-    initialSave?: SaveData | null,
+    loaded: GameState | null,
+    saved: SaveData | null,
+    how: Opening,
   ) {
     this.settings = { ...DEFAULT_SETTINGS, ...(readJson(SETTINGS_KEY) as Partial<Settings> | null) };
 
     // Time stands still while the game is closed: the village goes on from the moment it was saved.
-    const saved = initialSave !== undefined ? initialSave : (readJson(SAVE_KEY) as SaveData | null);
-    const loaded = initialState !== undefined ? initialState : deserialize(saved);
     if (loaded) {
       this.state = loaded;
       this.syncClock();
@@ -337,6 +343,7 @@ class Game {
           () => serialize(this.state, this.contextLost ? this.frozenAt : Date.now()),
           (state) => this.restore(state),
           startupSave,
+          how === 'before' || how === 'lost',
         );
         this.hud.cloud.sync('resume');
         this.hud.refreshCloud();
@@ -472,6 +479,8 @@ class Game {
       else this.newsRead();
     } catch { /* No storage: skip the note. */ }
     if (loaded && saved) this.welcomeBack(Date.now() - saved.savedAt);
+    const word = NOT_WHOLE[how];
+    if (word) this.hud.toast(word, 'bad');
     requestAnimationFrame(this.frame);
   }
 
@@ -2455,8 +2464,11 @@ async function boot(): Promise<void> {
   const fill = document.getElementById('loading-fill');
   const text = document.getElementById('loading-text');
   try {
-    const saved = readJson(SAVE_KEY) as SaveData | null;
-    const loaded = deserialize(saved);
+    // The name of the built file is new with every version.
+    const { state: loaded, save: saved, how } = openVillage({
+      getItem: (key) => localStorage.getItem(key),
+      setItem: (key, value) => localStorage.setItem(key, value),
+    }, new URL(import.meta.url).pathname);
     const models = new ModelLibrary();
     const land = loadLand(import.meta.env.BASE_URL);
     await models.load(import.meta.env.BASE_URL, {
@@ -2468,7 +2480,7 @@ async function boot(): Promise<void> {
     const renderer = new GameRenderer(canvas, models, await land);
     // `?landmarks=3` shows every landmark finished, `?landmarks=hollow_tree:2,ice_cave:1` some of them: only to look at, nothing is saved.
     renderer.testLandmarks = stepsFromLink(location.search);
-    const game = new Game(canvas, renderer, loaded, saved);
+    const game = new Game(canvas, renderer, loaded, saved, how);
     if (models.missing.length > 0) game.warnMissingModels();
     (window as unknown as { meadowmere: Game }).meadowmere = game;
     void navigator.storage?.persist?.();
