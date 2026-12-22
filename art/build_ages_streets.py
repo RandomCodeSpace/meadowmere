@@ -1130,6 +1130,7 @@ def fence_7(corner):
 
 
 # ---- Carts and what else stands in the street, pointing to -Y ------------------------------
+# Nothing on them moves by itself: a moving part is a draw of its own in every block of the map that has one.
 
 def cart_1():
     """A hand sledge with straw and a jar."""
@@ -1181,7 +1182,7 @@ def cart_3():
 
 
 def cart_4():
-    """A steam cart: a boiler with a tall chimney, a turning flywheel, a box of bricks behind."""
+    """A steam cart: a boiler with a tall chimney, a flywheel, a box of bricks behind."""
     for s in (-1, 1):
         wheel(s*.27, .22, .19, .19, .06, "#A8483A", GOLD, IRON, s > 0)
         wheel(s*.22, -.3, .12, .12, .05, "#A8483A", GOLD, IRON, s > 0)
@@ -1194,8 +1195,7 @@ def cart_4():
     frustum(0, .28, .27, (.38, .34), (.44, .38), .16, "#A8483A")
     for i, (x, y) in enumerate(((-.1, .2), (.1, .2), (0, .36), (0, .27))):
         bar((.36 if i == 2 else .17, .13, .09), (x, y, .47 if i < 3 else .55), ("#DA6545", "#E98A62", "#C24E34")[i % 3])
-    with b.moving("flywheel", (.19, -.12, .46), b.ACROSS):
-        wheel(.19, -.12, .46, .14, .04, "#A8483A", GOLD, IRON)
+    wheel(.19, -.12, .46, .14, .04, "#A8483A", GOLD, IRON)
 
 
 def cart_5():
@@ -1240,15 +1240,14 @@ def cart_6():
 def cart_7():
     """A hover cart: a white bowl with parcels, over a ring of light."""
     cyl(.17, .02, (0, 0, .01), GLOW, 10)
-    with b.moving("drone", (0, 0, .3), b.UP):
-        halo(0, 0, .17, .24, .035, GLOW, .7, 11)
-        spun(((.12, .19), (.33, .29), (.37, .4)), 0, 0, SHELL, 12)
-        cyl(.33, .02, (0, 0, .4), SHELL_D, 10)
-        for x, y, w, h, col in ((-.12, .1, .24, .2, "#F5BE3D"), (.13, .08, .2, .15, COPPER[3]), (.0, -.15, .24, .14, "#E8724C")):
-            bar((w, .2, h), (x, y, .41+h/2), col)
-            bar((.04, .206, h+.01), (x, y, .41+h/2), WHITE)
-        beam((0, .33, .38), (0, .4, .7), .04, SHELL)
-        beam((-.13, .4, .7), (.13, .4, .7), .045, GLOW)
+    halo(0, 0, .17, .24, .035, GLOW, .7, 11)
+    spun(((.12, .19), (.33, .29), (.37, .4)), 0, 0, SHELL, 12)
+    cyl(.33, .02, (0, 0, .4), SHELL_D, 10)
+    for x, y, w, h, col in ((-.12, .1, .24, .2, "#F5BE3D"), (.13, .08, .2, .15, COPPER[3]), (.0, -.15, .24, .14, "#E8724C")):
+        bar((w, .2, h), (x, y, .41+h/2), col)
+        bar((.04, .206, h+.01), (x, y, .41+h/2), WHITE)
+    beam((0, .33, .38), (0, .4, .7), .04, SHELL)
+    beam((-.13, .4, .7), (.13, .4, .7), .045, GLOW)
 
 
 # ---- Benches, facing -Y ------------------------------------------------------------------
