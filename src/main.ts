@@ -1360,6 +1360,17 @@ class Game {
     return true;
   }
 
+  /** True when a finger is nearer to a fish's shadow than to the duck at ground point (x, y), as both show on the screen. */
+  private fishNearer(p: Point, x: number, y: number): boolean {
+    const fish = fishNear(this.state, p.gx, p.gy, 0.95);
+    if (!fish) return false;
+    const away = (gx: number, gy: number, height: number): number => {
+      const at = this.renderer.groundToScreen(gx, gy, height);
+      return Math.hypot(at.x - p.sx, at.y - p.sy);
+    };
+    return away(fish.x + 0.5, fish.y + 0.5, 0) < away(x, y, 0.16);
+  }
+
   /**
    * A tap on a fish's shadow: caught, when somewhere to fish from is near;
    * otherwise it darts off and the player is told what fishing needs.
@@ -1745,6 +1756,8 @@ class Game {
     // Moving creatures win over the ground or buildings under them (cheap screen-space pick).
     if (this.tool.type === 'none') {
       const hit = this.renderer.pickEntity(p.sx, p.sy, this.state);
+      // Except a duck beside the fish the finger is on: the duck stays, the fish is soon gone.
+      if (hit?.type === 'duck' && !standing && this.fishNearer(p, hit.x, hit.y) && this.fish(p.gx, p.gy)) return;
       if (hit && !(touched && this.renderer.hides(touched, p.sx, p.sy, hit.x, hit.y))) {
         this.greeted = true;
         this.select(null);
