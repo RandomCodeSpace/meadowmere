@@ -8,10 +8,7 @@ from math import cos, sin, tau
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import common as c
 from mathutils import Vector
-
-
-def canopy(objects):
-    c.moving("canopy", (0, 0, .45), (0, -1, 0), objects)
+from woods import blossoms, bramble, chipped, outcrop, rock, sapling, tree_birch, tree_oak, tree_pine
 
 
 def facets(obj, tint, stride):
@@ -79,191 +76,6 @@ def clump(x, y, z, r, h, palette, sun, n=8, far=False):
                    lambda p: sun + .41*p.z/h + .22*(x*p.x+y*p.y)/r)
 
 
-def sprig(crown, angle):
-    # A pair of young leaves breaks the outline at the crown's high point.
-    tip = max(crown.data.vertices, key=lambda v: v.co.z).co
-    verts = [(0, 0, -.017)]
-    for s in (-1, 1):
-        verts.extend([(.061*s, -.042*s, .031), (.137*s, .036, .069+.017*s), (.052*s, .049*s, .039)])
-    obj = c.mesh(verts, [(0, 1, 2, 3), (0, 4, 5, 6)], "#D2E966", crown.location+tip)
-    obj.rotation_euler.z = angle
-    return obj
-
-
-def trunk(height, radius, lean, birch=False, far=False):
-    # Bent sapwood above a fluted root flare. Both ends are buried.
-    n = 4 if far else 8
-    rings = [(0, 0, 1.24), (1, lean, .56)] if far else [
-        (0, 0, 1.34), (.16, lean*.12, 1), (.48, lean*.34-.028, .8), (1, lean, .5)]
-    verts, faces = [], []
-    for k, (t, x, width) in enumerate(rings):
-        for i in range(n):
-            a = tau*i/n+.19
-            r = radius*(width + (.24*sin(3*a) if k == 0 and not far else 0))
-            verts.append((x+r*cos(a), r*sin(a), height*t))
-            if k:
-                u, v = k*n+i, k*n+(i+1)%n
-                faces.append((u-n, v-n, v, u))
-    bark = c.mesh(verts, faces, "#F5EDD6" if birch else "#925937")
-    if birch:
-        # Broken, tapered lenticels follow the actual sides of the leaning stem.
-        marks, flecks = [], []
-        for i in range(n):
-            for k in ([0] if far else [1, 2]):
-                j = k*n+i
-                a, b = Vector(verts[j]), Vector(verts[k*n+(i+1)%n])
-                t = .24+.34*(i%2)
-                offset = bark.data.polygons[j].normal*.002
-                p = a.lerp(Vector(verts[j+n]), t)+offset
-                q = b.lerp(Vector(verts[(k+1)*n+(i+1)%n]), t+.045)+offset
-                m = len(marks)
-                marks.extend([p, q, p+(Vector(verts[j+n])-a).normalized()*.036])
-                flecks.append((m, m+1, m+2))
-        return [c.shade_smooth(bark), c.mesh(marks, flecks, "#503F39")]
-    return [c.shade_smooth(bark)]
-
-
-def boughs(height, radius, lean, far):
-    parts = trunk(height, radius, lean, far=far)
-    if not far:
-        for s in (-1, 1):
-            base = Vector((lean*.33-.025, 0, height*(.247+.045*s)))
-            tip = Vector((s*.362, s*.15, height*.81))
-            branch = c.cone(radius*.6, radius*.27, (tip-base).length, (base+tip)/2, "#925937", 5)
-            branch.rotation_euler = (tip-base).to_track_quat('Z', 'Y').to_euler()
-            parts.append(c.shade_smooth(branch))
-    return parts
-
-
-def tree_oak(low=False, far=False, static=False):
-    palette = ("#236543", "#B8DC4C") if low else ("#195B42", "#97D64F")
-    h = .81 if low else 1.03
-    parts = boughs(h, .144 if low else .132, -.086 if low else .076, far)
-    leaves = []
-    if far:
-        for s in (-1, 1):
-            leaves.append(clump(s*.204, s*.084, h+.06*s, .403, .337, palette, .4, 6, True))
-        leaves.append(clump(-.041, .03, h+.32, .405, .325, palette, .68, 5, True))
-    else:
-        for i in range(5):
-            a = tau*i/5 + (.4 if low else .07)
-            r = .3+.025*sin(3*a)
-            leaves.append(clump(r*cos(a), r*sin(a), h+.08*sin(2*a), .298, .275,
-                                palette, .32+.06*cos(a), 7))
-        for s in (-1, 1):
-            leaves.append(clump(s*.175, s*.088, h+.288+s*(.052 if low else -.081),
-                                .358, .294 if low else .339, palette, .62+.09*s))
-            leaves.append(sprig(leaves[-1], s*1.03))
-    if not static:
-        canopy(leaves)
-    return parts+leaves
-
-
-def tree_birch(forked=False, far=False):
-    palette = ("#377C43", "#BBE85C") if forked else ("#4F8737", "#E4EA58")
-    parts, leaves = [], []
-    if forked:
-        for s in (-1, 1):
-            z = 1.21+s*.128
-            parts.extend(trunk(z, .066, s*.248, True, far))
-            if far:
-                leaves.append(clump(s*.237, 0, z, .336, .656, palette, .49, 6, True))
-            else:
-                for i in range(3):
-                    leaves.append(clump(s*(.256-.047*i), (.12, -.111, .018)[i],
-                                        z-.19+i*.226, .264, .399, palette, .28+.19*i, 7))
-                leaves.append(sprig(leaves[-1], s*.93))
-    else:
-        parts = trunk(1.29, .087, .087, True, far)
-        if far:
-            for s in (-1, 1):
-                leaves.append(clump(-s*.068, 0, 1.292+s*.24, .39, .517, palette, .49+.17*s, 8, True))
-        else:
-            for i in range(6):
-                a = i*2.4
-                r = .21-.029*i
-                leaves.append(clump(r*cos(a), r*sin(a), .984+.136*i, .267, .371,
-                                    palette, .25+.094*i))
-            leaves.append(sprig(leaves[-1], .48))
-    canopy(leaves)
-    return parts+leaves
-
-
-def tree_pine(twin=False, far=False, static=False):
-    palette = ("#133E43", "#69B894") if twin else ("#15483E", "#82C26B")
-    parts = trunk(.82, .112, .031, far=far)
-    tiers = [(.55, .54, .83), (.84, .473, .79), (1.12, .38, .71), (1.38, .277, .601)]
-    if twin:
-        tiers = [(.49, .443, .821), (.82, .407, .776), (1.14, .35, .72),
-                 (1.45, .281, .68), (1.73, .21, .592), (.42, .285, .674), (.75, .202, .614)]
-    leaves = []
-    for k, (z, r, h) in enumerate(tiers):
-        n = (8 if k < 5 else 6) if twin else 12
-        if not far:
-            n = (10 if k < 3 else 8) if twin else 16
-        verts, faces = [(.024, 0, h)], []
-        for i in range(n):
-            a = tau*i/n+.57*k
-            w = r*(1-.172*(i%2)+.039*sin(3*a))
-            verts.append((w*cos(a), w*sin(a), h*(.15*(i%2)+.05*sin(3*a))))
-        if not far:
-            for x, y, t in verts[1:]:
-                verts.append((.55*x, .55*y, .47*h+.38*t))
-            verts.append((0, 0, .125*h))
-        for i in range(n):
-            u, v = i+1, (i+1)%n+1
-            if not far:
-                faces.extend([(v, u, 2*n+1), (u, v, v+n, u+n)])
-                u, v = u+n, v+n
-            faces.append((u, v, 0))
-        loc = (.274, .215, z) if k >= 5 else (0, 0, z)
-        tier = c.mesh(verts, faces, "white", loc)
-        leaves.append(foliage(tier, palette, lambda p: .115+.233*z+.614*p.z/h))
-    if not static:
-        canopy(leaves)
-    return parts+leaves
-
-
-def blossoms(apple=False, far=False):
-    palette = ("#206342", "#A7D949") if apple else ("#216343", "#8BCD58")
-    parts = boughs(.883, .122, .067, far) if apple else []
-    leaves = []
-    z = .857 if apple else .213
-    if far:
-        leaves.append(clump(0, 0, z+.112, .58 if apple else .494,
-                            .459 if apple else .297, palette, .5, 8 if apple else 10, True))
-    else:
-        for i in range(5):
-            a = tau*i/5
-            r = .271 if apple else .219
-            leaves.append(clump(r*cos(a), r*sin(a), z, r, .263 if apple else .211, palette, .34, 5 if apple else 6))
-        leaves.append(clump(0, 0, z+.206 if apple else .327, .388 if apple else .3,
-                            .352 if apple else .263, palette, .661, 8 if apple else 6))
-    for i in range(6):
-        a = tau*i/5
-        if apple:
-            pos = (.157, -.26, 1.236) if i == 5 else (.478*cos(a), .478*sin(a), .957+.083*cos(2*a))
-            tint = "#F43C27"
-        else:
-            pos = (0, 0, .572) if i == 5 else (.302*cos(a), .302*sin(a), .373)
-            tint = "flower_pink" if i%2 else "flower_white"
-        if far:
-            r = .112 if apple else .094
-            verts = [(r*cos(j*tau/4), r*sin(j*tau/4), -.036) for j in range(4)]+[(0, 0, r)]
-            leaves.append(c.mesh(verts, [(j, (j+1)%4, 4) for j in range(4)], tint, pos))
-        elif apple:
-            leaves.append(c.shade_smooth(c.sphere(.096, pos, tint)))
-        else:
-            x, y, h = pos
-            petals = [(.086*cos(j*tau/10), .086*sin(j*tau/10), .034) if j%2 else
-                      (.049*cos(j*tau/10), .049*sin(j*tau/10), .009) for j in range(10)]
-            leaves.append(c.mesh(petals+[(0, 0, 0)], [(j, (j+1)%10, 10) for j in range(10)], tint, pos))
-            leaves.append(c.cone(.038, .024, .037, (x, y, h+.019), "gold", 4))
-    if apple:
-        canopy(leaves)
-    return parts+leaves
-
-
 def hedge():
     parts = [c.bevel(c.box((1, 1, .48), (0, 0, .24), "hedge"), .09)]
     for i in range(3):
@@ -296,76 +108,6 @@ def leaf(base, a, reach, rise, width, color, arch=0):
         for i in (2, 3):
             blade.data.polygons[i].material_index = 1
     return blade
-
-
-def rock(style=1, far=False, chipped=False):
-    parts = []
-    if style == 2:
-        stones = [(-.101, .086, .279, .782, "#827F73"), (.201, .147, .229, .532, "stone"),
-                  (-.226, -.173, .197, .307, "stone_dark"), (.137, -.179, .135, .171, "stone_light")]
-    elif style == 3:
-        stones = [(-.146, -.065, .339, .239, "#778697"), (.218, .153, .283, .337, "#96A3AD"),
-                  (.243, -.241, .187, .158, "#B1BCC1"), (-.241, .289, .166, .133, "#76818E")]
-    else:
-        stones = [(-.12, .03, .34, .47, "stone"), (.24, .12, .23, .3, "stone_dark"),
-                  (.085, -.26, .16, .16, "stone_light"), (-.12, -.335, .087, .085, "stone_dark")]
-    if far:
-        return far_rocks(stones, style)
-    for x, y, r, h, color in stones:
-        verts, faces = [], []
-        for k, (size, z) in enumerate([(.93, 0), (1, .52-y*.7), (.54 + x*.56, .93)]):
-            for i in range(7):
-                a = tau*i/7 + x*4 + .13*k
-                verts.append((r*size*cos(a) - .08*r*k, r*size*sin(a)*.9,
-                              h*z*(1+.065*cos(a))))
-                if k:
-                    j, m = len(verts)-1, k*7+(i+1)%7
-                    faces.extend([(j-7, m-7, m), (j-7, m, j)])
-        faces.append(tuple(range(14, 21)))
-        stone = c.mesh(verts, faces, color, (x, y, 0))
-        if style == 2:
-            stone.data.materials.append(c.mat("hedge"))
-            for p in stone.data.polygons:
-                if p.index in (15, 17, 18, 19, 21, 28):
-                    p.material_index = 1
-        parts.append(stone)
-        if chipped and len(parts) == 2:
-            return parts
-    if style == 3:
-        for x, y, r in ((-.164, -.365, .087), (.018, -.38, .114), (.384, -.125, .079)):
-            parts.append(c.sphere(r, (x, y, r*.56), "stone_light", scale=(1, .84, .56)))
-    base = (.403, -.375, 0) if style == 3 else (.275, -.17, 0)
-    for i in range(5):
-        parts.append(leaf(base, i*2.4, .135, .105 + i*.024, .078, "leaf" if i%2 else "leaf_light"))
-    return parts
-
-
-def far_rocks(stones, style):
-    parts = []
-    for i,(x,y,r,h,tint) in enumerate(stones[:3]):
-        # The low blue-grey outcrop absorbs the small pebbles around its base.
-        if style==3:
-            r *= 1.10
-        phase = x*4
-        n = 4 if i==2 else 5
-        verts = [(1.127*r*cos(tau*j/n+phase),1.067*r*sin(tau*j/n+phase),0) for j in range(n)]
-        if i==2:
-            verts.append((-.156*r,0,h))
-            faces = [(j,(j+1)%n,n) for j in range(n)]
-        else:
-            # A sloping triangular cap, with the moss resting on top.
-            verts.extend([(r*(.631*cos(tau*j/3+phase+.12)-.134),.663*r*sin(tau*j/3+phase+.12),
-                           h*(.979-.053*j)) for j in range(3)])
-            faces = [(0,1,5),(1,2,6,5),(2,3,7,6),(3,4,7),(4,0,5,7),(5,6,7)]
-        stone = c.mesh(verts,faces,tint,(x,y,0))
-        if style==2 and i!=2:
-            stone.data.materials.append(c.mat("hedge"))
-            stone.data.polygons[-1].material_index = 1
-        parts.append(stone)
-    x,y = (.32,-.286) if style==3 else (.203,-.108)
-    parts.append(c.mesh([(-.082,-.028,0),(.046,.041,0),(-.143,-.063,.184),(.124,-.133,.153)],
-                        [(0,1,2),(1,0,3)],"leaf_light",(x,y,0)))
-    return parts
 
 
 def flowerbed():
@@ -1075,34 +817,6 @@ def citizen_head(style=1, hands=True):
     return parts
 
 
-def bramble(black=False, far=False):
-    greens = ("#153F3D", "#75AD48") if black else ("#154237", "#90B941")
-    berries = ("#29203E", "#494079", "#B13952") if black else ("#243065", "#5359AC", "#E13946")
-    if far:
-        return [clump(0, 0, .28, .48, .36, greens, .46, 7, True),
-                clump(.26, -.19, .22, .24, .21, greens, .46, 5, True),
-                c.cone(.095, .04, .105, (.19, -.24, .5), berries[0], 4),
-                c.cone(.087, .04, .1, (-.21, -.14, .52), berries[2], 4)]
-    result = [clump(-.056, .024, .36, .32, .33, greens, .58, 7)]
-    for i in range(6):
-        a = i*tau/6 + (.68 if black else .22)
-        x, y = cos(a), sin(a)
-        z = .23 + .074*(i % 2)
-        result.append(clump(.26*x, .26*y, z, .218, .227, greens, .36+.08*(i%2), 5))
-        result.append(leaf((.29*x,.29*y,z+.145), a+.55, .166,.121,.113,"leaf"))
-        result.append(leaf((.29*x,.29*y,z+.145), a-.55, .173,.081,.123,"leaf_light"))
-        for j in range(3):
-            u = .05*(j-1)
-            r = .425 if j == 1 else .393
-            color = berries[2 if i%3 == 1 and j != 1 else (i+j)%2]
-            result.append(c.sphere(.066,(r*x-u*y,r*y+u*x,z+(.039 if j == 1 else .131)),color))
-    result.append(sprig(result[0], .6))
-    for i in range(3):
-        a = i*tau/3
-        result.append(c.sphere(.066,(.13+.058*cos(a),-.11+.058*sin(a),.604),berries[i]))
-    return result
-
-
 def ledge(x, y, radius, depth, height, angle, far=False):
     # Each dark seam cuts back into the same split, slanting slab.
     n = 5 if far else 7
@@ -1127,26 +841,6 @@ def ledge(x, y, radius, depth, height, angle, far=False):
         p.material_index = (3 if p.index == len(faces)-1 else 1 if k in (1,2)
                             else 2 if k == 4 else 4 if p.index%3 == 1 else 0)
     return rock
-
-
-def outcrop(style, far=False):
-    slabs = [
-        [(-.24,.21,.66,.65,1.31),(.39,.24,.49,.52,.86),(-.17,-.44,.56,.4,.55),(.55,-.39,.31,.33,.32)],
-        [(.21,.19,.54,.61,1.36),(-.4,.18,.44,.63,1.03),(.38,-.38,.42,.41,.69),(-.32,-.47,.51,.36,.4)],
-        [(-.31,-.14,.52,.66,1.14),(.13,.34,.56,.48,1.19),(.43,-.24,.47,.52,.78),(-.51,.45,.31,.33,.45)],
-    ][style-1]
-    result = [ledge(*s, style*.7+i, far) for i,s in enumerate(slabs)]
-    if far:
-        return result
-    for i,(x,y,r,d,h) in enumerate(slabs[1:]):
-        if style == 3 and i == 2:
-            continue
-        result.append(clump(x-.05,y+.04,h*.99,r*.56,.109,("#507143","#ACBA51"),.59,5))
-        for j in range(3):
-            result.append(leaf((x+.07,y,h+.052), j*2.2+i,.14,.23-.038*j,.075,"wheat_green"))
-    for i,(x,y) in enumerate(((-.68,-.56),(.08,-.76),(.74,-.16),(.69,.57))):
-        result.append(c.sphere(.146,(x,y,.103),"stone" if i%2 else "stone_dark",scale=(1.21,1,.7)))
-    return result
 
 
 def river_reeds():
@@ -1320,17 +1014,6 @@ def felled_log():
     return parts
 
 
-def sapling():
-    parts = trunk(.543, .046, .042)
-    colors = ("#286841", "#B0E949")
-    for s in (-1, 1):
-        parts.append(c.cone(.022, .013, .23, (s*.074, 0, .353), "trunk", 5, (0, 46*s, 0)))
-        parts.append(clump(s*.145, 0, .455+s*.032, .139, .132, colors, .49, 6))
-    parts.append(clump(.014, 0, .609, .18, .202, colors, .58, 7))
-    parts.append(sprig(parts[-1], .52))
-    return parts
-
-
 def rubble():
     parts = []
     for i in range(9):
@@ -1365,41 +1048,6 @@ def dirt_mound(second=False):
         r = .082-.014*i
         parts.append(c.sphere(r, (.39*cos(a), .327*sin(a), .62*r),
                               ("soil_light", "soil_dark", "#C58C57")[i], scale=(1, .83, .62)))
-    return parts
-
-
-def chipped(style):
-    import bmesh
-    # Slice through the actual outcrop, leaving an angular, fresh fracture.
-    parts = rock(style, chipped=True)
-    for i, stone in enumerate(parts[:2]):
-        bm = bmesh.new()
-        bm.from_mesh(stone.data)
-        height = ((.24, .161), (.36, .287), (.154, .185))[style-1][i]
-        slope = .22-.35*i
-        result = bmesh.ops.bisect_plane(bm, geom=bm.verts[:]+bm.edges[:]+bm.faces[:],
-                                        plane_co=(0, 0, height), plane_no=(slope, -.29, 1), clear_outer=True)
-        edges = [e for e in result["geom_cut"] if isinstance(e, bmesh.types.BMEdge)]
-        stone.data.materials.append(c.mat("#D9E2E5" if style == 3 else "#E8DCC4"))
-        for face in bmesh.ops.triangle_fill(bm, edges=edges)["geom"]:
-            if isinstance(face, bmesh.types.BMFace):
-                face.normal_update()
-                if face.normal.z < 0:
-                    face.normal_flip()
-                face.material_index = len(stone.data.materials)-1
-        bm.to_mesh(stone.data)
-        bm.free()
-        if i == 0:
-            # A fork in the freshly split face follows its cutting plane.
-            crack = [(-.139, -.056), (.021, -.013), (-.04, .023), (.097, .086),
-                     (-.004, .025), (.055, -.017), (.112, -.107), (.024, -.031)]
-            verts = [(x, y, height+.003-slope*x+.29*y) for x, y in crack]
-            parts.append(c.mesh(verts, [(0, 7, 1), (1, 7, 5, 4, 2), (2, 4, 3), (7, 6, 5)],
-                                "stone_dark", stone.location))
-    for i in range(5):
-        r = .105-.011*i
-        parts.append(c.cone(r, r*.58, r*1.1, (-.246+.142*i, -.29-.078*(i%2), r*.55),
-                            ("stone_light", "#95A1AC", "stone_dark")[i%3], 5))
     return parts
 
 
