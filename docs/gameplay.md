@@ -8,11 +8,13 @@ This page is the plan every rule, menu and picture follows. Numbers are first va
 
 1. **Always something to do.** At any moment an active player has at least three different useful things
    within reach, and never goes 60 seconds with nothing useful to do.
-2. **No timer over 30 minutes.** Timers run while the player is away. Nothing can be paid to hurry them.
+2. **The village lives only while the game is open.** Closed or in the background, it stands still: nothing
+   grows, nobody eats, no timer runs, and nothing is missed. All times on this page are play time.
+   No timer is longer than 30 minutes, and nothing can be paid to hurry one.
 3. **Nothing left behind.** The town hall is raised only when every building is up to date for the era
    and the era's essentials stand.
 4. **Four resources:** coins, food, wood, stone. One action gives one thing. One shared storage limit.
-5. **No punishment.** Missing a day, a request or a festival costs nothing.
+5. **No punishment.** Sending a request away or skipping a festival costs nothing.
 6. **No new screens for new activities.** They live in the village and behind the goal flag.
 
 ## 1. Five levels for every working building
@@ -43,11 +45,13 @@ This page is the plan every rule, menu and picture follows. Numbers are first va
 - A restored landmark helps the whole village for good (one plain bonus) and becomes a sight that
   villagers visit. They are what stock and coins are for from Town onwards.
 
-## 4. The weekly festival
+## 4. The festival of the year
 
-- Each real week has one theme: harvest, fishing, building, animals, flowers, lanterns.
-- Ordinary play fills one bar. Three marks on it give coins, a rare fish or flower, and one decoration
-  that only this festival has. Twelve festivals, so the set takes three months and then comes round again.
+- Each village year (about two hours of play) ends with one festival: harvest, fishing, building, animals,
+  flowers, lanterns and so on. It follows the village's own calendar, never the real one.
+- Ordinary play during the year fills one bar. Three marks on it give coins, a rare fish or flower, and one
+  decoration that only this festival has. Twelve festivals, so the set takes about 24 hours of play and then
+  comes round again with new colours.
 
 ## 5. Levels and the time after the City
 
@@ -74,4 +78,4 @@ and generous as today.
 1. Four resources, no loopholes, nothing left behind.
 2. Five levels for every working building; the look shows the level.
 3. Requests in place of orders.
-4. Landmarks. 5. Weekly festival. 6. Levels to 50 and the time after the City.
+4. Landmarks. 5. Festival of the year. 6. Levels to 50 and the time after the City.
