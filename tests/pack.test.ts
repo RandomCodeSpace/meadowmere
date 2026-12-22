@@ -13,7 +13,8 @@ import {
 import { FAR_MODELS } from '../src/sim/defs';
 import { lookKeys } from '../src/sim/looks';
 import {
-  THUMB_SIZE, bakeGlb, buildModelPack, buildThumbnail, decodePng, encodePng, packedThumbnails, readModel,
+  PALETTE_MAX_P99, PALETTE_MAX_RMSE, THUMB_SIZE, bakeGlb, buildModelPack, buildThumbnail, decodePng,
+  encodePalettePng, encodePng, measurePaletteError, packedThumbnails, readModel,
 } from '../tools/assets.mjs';
 
 /** What the game did before the pack: GLTFLoader, then this bake (src/render/models.ts at f9f06e9). */
@@ -272,5 +273,65 @@ describe('thumbnails', () => {
       expect([back.width, back.height]).toEqual([w, h]);
       expect(Array.from(back.rgba)).toEqual(Array.from(rgba));
     }
+  });
+
+  it('round-trips indexed palette PNGs with transparency and falls back to RGBA when error is visible', () => {
+    // Test 1-, 2-, 4- and 8-bit indexed depths (2, 4, 16, and 60 distinct colours including transparent and semi-transparent).
+    for (const count of [2, 4, 16, 60]) {
+      const w = 13;
+      const h = 7;
+      const palette: [number, number, number, number][] = [[0, 0, 0, 0]];
+      for (let i = 1; i < count; i++) {
+        const alpha = i % 3 === 1 ? Math.min(254, 40 + i * 3) : 255;
+        palette.push([(i * 53) & 0xff, (i * 97) & 0xff, (i * 149) & 0xff, alpha]);
+      }
+      const rgba = new Uint8Array(w * h * 4);
+      for (let p = 0; p < w * h; p++) {
+        const c = palette[p % palette.length]!;
+        rgba.set(c, p * 4);
+      }
+      for (const thorough of [false, true]) {
+        const png = encodePalettePng(rgba, w, h, thorough);
+        // Colour type at IHDR byte 9 (offset 8 sig + 8 chunk header + 9 = 25) must be 3 (indexed).
+        expect(png[25], `count=${count}`).toBe(3);
+        const back = decodePng(png);
+        expect([back.width, back.height]).toEqual([w, h]);
+        expect(Array.from(back.rgba)).toEqual(Array.from(rgba));
+      }
+    }
+
+    // A smooth rainbow with >256 distinct saturated hues cannot fit 256 colours within the error limit
+    // and must fall back cleanly to a full-colour RGBA PNG (colour type 6) that reads back unchanged.
+    const rw = 48;
+    const rh = 48;
+    const rainbow = new Uint8Array(rw * rh * 4);
+    for (let y = 0; y < rh; y++) {
+      for (let x = 0; x < rw; x++) {
+        const o = (y * rw + x) * 4;
+        rainbow[o] = Math.round((x / (rw - 1)) * 255);
+        rainbow[o + 1] = Math.round((y / (rh - 1)) * 255);
+        rainbow[o + 2] = ((x * 17 + y * 31) % 256);
+        rainbow[o + 3] = 255;
+      }
+    }
+    const fallbackPng = encodePalettePng(rainbow, rw, rh, true);
+    expect(fallbackPng[25]).toBe(6);
+    const back = decodePng(fallbackPng);
+    expect(Array.from(back.rgba)).toEqual(Array.from(rainbow));
+    expect(measurePaletteError(rainbow, back.rgba)).toEqual({ rmse: 0, p99: 0 });
+  });
+
+  it('ships all thumbnails under 700 KB total within the perceptual error limit', () => {
+    let total = 0;
+    for (const key of thumbnailKeys()) {
+      const png = buildThumbnail(key, true);
+      total += png.length;
+      const decoded = decodePng(png);
+      expect([decoded.width, decoded.height], key).toEqual([THUMB_SIZE, THUMB_SIZE]);
+      expect([3, 6]).toContain(png[25]);
+    }
+    expect(total).toBeLessThan(700 * 1024);
+    expect(PALETTE_MAX_RMSE).toBeLessThanOrEqual(6.5);
+    expect(PALETTE_MAX_P99).toBeLessThanOrEqual(20);
   });
 });

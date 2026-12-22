@@ -440,14 +440,16 @@ function paeth(a, b, c) {
 }
 
 /**
- * Reads an 8-bit RGB or RGBA, non-interlaced PNG (what Blender writes).
+ * Reads an 8-bit RGB/RGBA or 1/2/4/8-bit indexed, non-interlaced PNG.
  * @returns {{ width: number, height: number, rgba: Uint8Array }}
  */
 export function decodePng(bytes) {
   for (let i = 0; i < 8; i++) if (bytes[i] !== PNG_SIGNATURE[i]) throw new Error('not a PNG file');
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let offset = 8;
-  let width = 0, height = 0, colorType = 0;
+  let width = 0, height = 0, depth = 0, colorType = 0;
+  let plte = null;
+  let trns = null;
   const idat = [];
   while (offset < bytes.length) {
     const length = view.getUint32(offset);
@@ -456,35 +458,60 @@ export function decodePng(bytes) {
     if (type === 'IHDR') {
       width = view.getUint32(offset + 8);
       height = view.getUint32(offset + 12);
-      const depth = body[8];
+      depth = body[8];
       colorType = body[9];
-      if (depth !== 8 || (colorType !== 6 && colorType !== 2) || body[12] !== 0) {
-        throw new Error('only 8-bit, non-interlaced RGB or RGBA PNGs are supported');
+      const okTruecolor = (colorType === 6 || colorType === 2) && depth === 8;
+      const okIndexed = colorType === 3 && (depth === 1 || depth === 2 || depth === 4 || depth === 8);
+      if ((!okTruecolor && !okIndexed) || body[12] !== 0) {
+        throw new Error('only non-interlaced 8-bit RGB/RGBA or 1/2/4/8-bit indexed PNGs are supported');
       }
-    } else if (type === 'IDAT') idat.push(body);
+    } else if (type === 'PLTE') plte = body;
+    else if (type === 'tRNS') trns = body;
+    else if (type === 'IDAT') idat.push(body);
     else if (type === 'IEND') break;
     offset += 12 + length;
   }
-  const channels = colorType === 6 ? 4 : 3;
   const data = inflateSync(concat(idat));
-  const stride = width * channels;
+  const bpp = colorType === 3 ? 1 : colorType === 6 ? 4 : 3;
+  const stride = colorType === 3 ? Math.ceil((width * depth) / 8) : width * bpp;
   const pixels = new Uint8Array(height * stride);
   for (let y = 0; y < height; y++) {
     const filter = data[y * (stride + 1)];
     const row = data.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1));
     for (let x = 0; x < stride; x++) {
-      const a = x >= channels ? pixels[y * stride + x - channels] : 0;
+      const a = x >= bpp ? pixels[y * stride + x - bpp] : 0;
       const b = y > 0 ? pixels[(y - 1) * stride + x] : 0;
-      const c = x >= channels && y > 0 ? pixels[(y - 1) * stride + x - channels] : 0;
+      const c = x >= bpp && y > 0 ? pixels[(y - 1) * stride + x - bpp] : 0;
       const predict = filter === 0 ? 0 : filter === 1 ? a : filter === 2 ? b : filter === 3 ? (a + b) >> 1 : paeth(a, b, c);
       pixels[y * stride + x] = (row[x] + predict) & 0xff;
     }
   }
-  if (channels === 4) return { width, height, rgba: pixels };
+  if (colorType === 6) return { width, height, rgba: pixels };
   const rgba = new Uint8Array(width * height * 4);
-  for (let i = 0; i < width * height; i++) {
-    rgba.set(pixels.subarray(i * 3, i * 3 + 3), i * 4);
-    rgba[i * 4 + 3] = 255;
+  if (colorType === 2) {
+    for (let i = 0; i < width * height; i++) {
+      rgba.set(pixels.subarray(i * 3, i * 3 + 3), i * 4);
+      rgba[i * 4 + 3] = 255;
+    }
+    return { width, height, rgba };
+  }
+  if (!plte || plte.length % 3 !== 0) throw new Error('indexed PNG is missing a valid PLTE chunk');
+  const entries = plte.length / 3;
+  const mask = (1 << depth) - 1;
+  const perByte = 8 / depth;
+  for (let y = 0; y < height; y++) {
+    const rowStart = y * stride;
+    for (let x = 0; x < width; x++) {
+      const byte = pixels[rowStart + Math.floor(x / perByte)];
+      const shift = (perByte - 1 - (x % perByte)) * depth;
+      const idx = (byte >> shift) & mask;
+      if (idx >= entries) throw new Error('palette index out of range');
+      const o = (y * width + x) * 4;
+      rgba[o] = plte[idx * 3];
+      rgba[o + 1] = plte[idx * 3 + 1];
+      rgba[o + 2] = plte[idx * 3 + 2];
+      rgba[o + 3] = trns && idx < trns.length ? trns[idx] : 255;
+    }
   }
   return { width, height, rgba };
 }
@@ -663,11 +690,300 @@ function frameThumbnail({ rgba, width, height }, size) {
   return pixels;
 }
 
+/** Card cream (#fff3d7) and UI green (#238470) backgrounds the menu pictures sit on. */
+const PALETTE_BACKGROUNDS = [[0xff, 0xf3, 0xd7], [0x23, 0x84, 0x70]];
+/**
+ * Maximum luma-weighted sRGB error (0..255) over non-transparent pixels on cream or green
+ * before a palette PNG steps up its palette or falls back to full-colour RGBA.
+ */
+export const PALETTE_MAX_RMSE = 6.5;
+export const PALETTE_MAX_P99 = 20.0;
+
+/** Worst-of-backgrounds Rec.601 luma-weighted squared RGB distance after alpha compositing. */
+function compositedDist2(r1, g1, b1, a1, r2, g2, b2, a2) {
+  const f1 = a1 / 255, f2 = a2 / 255;
+  const o1 = 1 - f1, o2 = 1 - f2;
+  const [c0, c1, c2] = PALETTE_BACKGROUNDS[0];
+  const dr1 = (r1 * f1 + c0 * o1) - (r2 * f2 + c0 * o2);
+  const dg1 = (g1 * f1 + c1 * o1) - (g2 * f2 + c1 * o2);
+  const db1 = (b1 * f1 + c2 * o1) - (b2 * f2 + c2 * o2);
+  const d1 = 0.299 * dr1 * dr1 + 0.587 * dg1 * dg1 + 0.114 * db1 * db1;
+  if (a1 === 255 && a2 === 255) return d1;
+  const [g0, g1b, g2b] = PALETTE_BACKGROUNDS[1];
+  const dr2 = (r1 * f1 + g0 * o1) - (r2 * f2 + g0 * o2);
+  const dg2 = (g1 * f1 + g1b * o1) - (g2 * f2 + g1b * o2);
+  const db2 = (b1 * f1 + g2b * o1) - (b2 * f2 + g2b * o2);
+  const d2 = 0.299 * dr2 * dr2 + 0.587 * dg2 * dg2 + 0.114 * db2 * db2;
+  return d1 > d2 ? d1 : d2;
+}
+
+/** Measures non-transparent composited RMSE and 99th-percentile error on cream and green. */
+export function measurePaletteError(orig, quant) {
+  let worstRmse = 0;
+  let worstP99 = 0;
+  for (const bg of PALETTE_BACKGROUNDS) {
+    let sumSq = 0;
+    const errs = [];
+    for (let i = 0; i < orig.length; i += 4) {
+      const a1 = orig[i + 3] / 255;
+      const a2 = quant[i + 3] / 255;
+      if (a1 === 0 && a2 === 0) continue;
+      const dr = (orig[i] * a1 + bg[0] * (1 - a1)) - (quant[i] * a2 + bg[0] * (1 - a2));
+      const dg = (orig[i + 1] * a1 + bg[1] * (1 - a1)) - (quant[i + 1] * a2 + bg[1] * (1 - a2));
+      const db = (orig[i + 2] * a1 + bg[2] * (1 - a1)) - (quant[i + 2] * a2 + bg[2] * (1 - a2));
+      const w2 = 0.299 * dr * dr + 0.587 * dg * dg + 0.114 * db * db;
+      sumSq += w2;
+      errs.push(Math.sqrt(w2));
+    }
+    if (errs.length === 0) continue;
+    errs.sort((a, b) => a - b);
+    const rmse = Math.sqrt(sumSq / errs.length);
+    const p99 = errs[Math.min(errs.length - 1, Math.floor(errs.length * 0.99))];
+    if (rmse > worstRmse) worstRmse = rmse;
+    if (p99 > worstP99) worstP99 = p99;
+  }
+  return { rmse: worstRmse, p99: worstP99 };
+}
+
+function quantizeHistogram(rgba, width, height, entries, hasTransparent, maxColors, maxTrans, snapD2, iters) {
+  const n = width * height;
+  const budget = maxColors - (hasTransparent ? 1 : 0);
+
+  const makeBox = (items, isOpaque) => {
+    let sw = 0, spr = 0, spg = 0, spb = 0, sa = 0;
+    for (const e of items) {
+      sw += e.w; spr += e.pr * e.w; spg += e.pg * e.w; spb += e.pb * e.w; sa += e.a * e.w;
+    }
+    const ma = isOpaque ? 255 : sa / sw;
+    const inv = 255 / ma;
+    const mr = Math.min(255, Math.max(0, (spr / sw) * inv));
+    const mg = Math.min(255, Math.max(0, (spg / sw) * inv));
+    const mb = Math.min(255, Math.max(0, (spb / sw) * inv));
+    const mpr = spr / sw, mpg = spg / sw, mpb = spb / sw;
+    let sse = 0, vr = 0, vg = 0, vb = 0, va = 0;
+    for (const e of items) {
+      sse += compositedDist2(e.r, e.g, e.b, e.a, mr, mg, mb, ma) * e.w;
+      vr += 0.299 * (e.pr - mpr) ** 2 * e.w;
+      vg += 0.587 * (e.pg - mpg) ** 2 * e.w;
+      vb += 0.114 * (e.pb - mpb) ** 2 * e.w;
+      va += 0.4 * (e.a - ma) ** 2 * e.w;
+    }
+    const axis = vr >= vg && vr >= vb && vr >= va ? 0 : vg >= vb && vg >= va ? 1 : vb >= va ? 2 : 3;
+    return { items, isOpaque, mpr, mpg, mpb, mr, mg, mb, ma, sse, axis };
+  };
+
+  let pal;
+  if (entries.length <= budget) {
+    pal = entries.map((e) => ({ r: e.r, g: e.g, b: e.b, a: e.a, isOpaque: e.a === 255 }));
+  } else {
+    const opaque = entries.filter((e) => e.a === 255);
+    const trans = entries.filter((e) => e.a < 255);
+    const boxes = [];
+    if (opaque.length) boxes.push(makeBox(opaque, true));
+    if (trans.length) boxes.push(makeBox(trans, false));
+    let transCount = trans.length ? 1 : 0;
+
+    while (boxes.length < budget) {
+      let bestIdx = -1, bestSse = 0;
+      for (let i = 0; i < boxes.length; i++) {
+        const b = boxes[i];
+        if (b.items.length <= 1) continue;
+        if (!b.isOpaque && transCount >= maxTrans) continue;
+        if (b.sse > bestSse) { bestSse = b.sse; bestIdx = i; }
+      }
+      if (bestIdx === -1) break;
+      const box = boxes[bestIdx];
+      const prop = box.axis === 0 ? 'pr' : box.axis === 1 ? 'pg' : box.axis === 2 ? 'pb' : 'a';
+      const pivot = box.axis === 0 ? box.mpr : box.axis === 1 ? box.mpg : box.axis === 2 ? box.mpb : box.ma;
+      const left = [], right = [];
+      for (const e of box.items) (e[prop] <= pivot ? left : right).push(e);
+      if (!left.length || !right.length) {
+        box.items.sort((a, b) => a[prop] - b[prop]);
+        const mid = box.items.length >> 1;
+        left.length = 0; right.length = 0;
+        for (let i = 0; i < box.items.length; i++) (i < mid ? left : right).push(box.items[i]);
+      }
+      boxes.splice(bestIdx, 1, makeBox(left, box.isOpaque), makeBox(right, box.isOpaque));
+      if (!box.isOpaque) transCount++;
+    }
+    pal = boxes.map((b) => ({
+      r: Math.round(b.mr), g: Math.round(b.mg), b: Math.round(b.mb),
+      a: b.isOpaque ? 255 : Math.max(1, Math.min(254, Math.round(b.ma))),
+      isOpaque: b.isOpaque,
+    }));
+
+    const K = pal.length;
+    const sw = new Float64Array(K), spr = new Float64Array(K), spg = new Float64Array(K), spb = new Float64Array(K), sa = new Float64Array(K);
+    for (let it = 0; it < iters; it++) {
+      sw.fill(0); spr.fill(0); spg.fill(0); spb.fill(0); sa.fill(0);
+      for (let i = 0; i < entries.length; i++) {
+        const e = entries[i];
+        const needOp = e.a === 255;
+        let best = 0, bestD = Infinity;
+        for (let k = 0; k < K; k++) {
+          const p = pal[k];
+          if (needOp && !p.isOpaque) continue;
+          const d = compositedDist2(e.r, e.g, e.b, e.a, p.r, p.g, p.b, p.a);
+          if (d < bestD) { bestD = d; best = k; }
+        }
+        sw[best] += e.w; spr[best] += e.pr * e.w; spg[best] += e.pg * e.w; spb[best] += e.pb * e.w; sa[best] += e.a * e.w;
+      }
+      for (let k = 0; k < K; k++) {
+        if (!sw[k]) continue;
+        const p = pal[k];
+        const ma = p.isOpaque ? 255 : sa[k] / sw[k];
+        const inv = 255 / ma;
+        p.a = p.isOpaque ? 255 : Math.max(1, Math.min(254, Math.round(ma)));
+        p.r = Math.max(0, Math.min(255, Math.round((spr[k] / sw[k]) * inv)));
+        p.g = Math.max(0, Math.min(255, Math.round((spg[k] / sw[k]) * inv)));
+        p.b = Math.max(0, Math.min(255, Math.round((spb[k] / sw[k]) * inv)));
+      }
+    }
+  }
+
+  // Sort palette so transparent and semi-transparent entries come first (short tRNS chunk).
+  const dedup = [];
+  const seen = new Set();
+  const add = (p) => {
+    const k = ((p.r << 24) | (p.g << 16) | (p.b << 8) | p.a) >>> 0;
+    if (!seen.has(k)) { seen.add(k); dedup.push(p); }
+  };
+  if (hasTransparent) add({ r: 0, g: 0, b: 0, a: 0 });
+  for (const p of pal.filter((p) => p.a > 0 && p.a < 255).sort((a, b) => a.a - b.a)) add(p);
+  for (const p of pal.filter((p) => p.a === 255).sort((a, b) => (0.299 * a.r + 0.587 * a.g + 0.114 * a.b) - (0.299 * b.r + 0.587 * b.g + 0.114 * b.b))) add(p);
+  if (dedup.length === 0) dedup.push({ r: 0, g: 0, b: 0, a: 0 });
+
+  const lookup = new Map();
+  const start = hasTransparent ? 1 : 0;
+  for (const e of entries) {
+    const needOp = e.a === 255;
+    let best = start, bestD = Infinity;
+    for (let k = start; k < dedup.length; k++) {
+      const p = dedup[k];
+      if (needOp && p.a < 255) continue;
+      const d = compositedDist2(e.r, e.g, e.b, e.a, p.r, p.g, p.b, p.a);
+      if (d < bestD) { bestD = d; best = k; }
+    }
+    lookup.set(((e.r << 24) | (e.g << 16) | (e.b << 8) | e.a) >>> 0, best);
+  }
+
+  const indices = new Uint8Array(n);
+  const out = new Uint8Array(rgba.length);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = y * width + x;
+      const o = i * 4;
+      const a = rgba[o + 3];
+      if (a === 0) { indices[i] = 0; continue; }
+      const r = rgba[o], g = rgba[o + 1], b = rgba[o + 2];
+      let idx = lookup.get(((r << 24) | (g << 16) | (b << 8) | a) >>> 0);
+      if (snapD2 > 0) {
+        const left = x > 0 ? indices[i - 1] : -1;
+        const top = y > 0 ? indices[i - width] : -1;
+        const pl = left >= 0 ? dedup[left] : null;
+        const pt = top >= 0 ? dedup[top] : null;
+        const dl = pl && (a < 255 || pl.a === 255) ? compositedDist2(r, g, b, a, pl.r, pl.g, pl.b, pl.a) : Infinity;
+        const dt = pt && (a < 255 || pt.a === 255) ? compositedDist2(r, g, b, a, pt.r, pt.g, pt.b, pt.a) : Infinity;
+        if (dl <= snapD2 && dl <= dt) idx = left;
+        else if (dt <= snapD2) idx = top;
+      }
+      indices[i] = idx;
+      const p = dedup[idx];
+      out[o] = p.r; out[o + 1] = p.g; out[o + 2] = p.b; out[o + 3] = p.a;
+    }
+  }
+  return { palette: dedup, indices, out };
+}
+
+/** Encodes indexed pixels and a <=256 RGBA palette into a colour-type-3 PNG (PLTE + optional tRNS). */
+function encodeIndexedPng(indices, palette, width, height, thorough) {
+  const depth = palette.length <= 2 ? 1 : palette.length <= 4 ? 2 : palette.length <= 16 ? 4 : 8;
+  const ihdr = new Uint8Array(13);
+  const view = new DataView(ihdr.buffer);
+  view.setUint32(0, width);
+  view.setUint32(4, height);
+  ihdr.set([depth, 3, 0, 0, 0], 8);
+  const plte = new Uint8Array(palette.length * 3);
+  let trnsLen = 0;
+  for (let i = 0; i < palette.length; i++) {
+    plte[i * 3] = palette[i].r;
+    plte[i * 3 + 1] = palette[i].g;
+    plte[i * 3 + 2] = palette[i].b;
+    if (palette[i].a < 255) trnsLen = i + 1;
+  }
+  const perByte = 8 / depth;
+  const rowBytes = Math.ceil((width * depth) / 8);
+  const raw = new Uint8Array(height * (rowBytes + 1));
+  for (let y = 0; y < height; y++) {
+    const ro = y * (rowBytes + 1);
+    raw[ro] = 0;
+    if (depth === 8) {
+      raw.set(indices.subarray(y * width, (y + 1) * width), ro + 1);
+    } else {
+      for (let x = 0; x < width; x++) {
+        const byteIdx = ro + 1 + Math.floor(x / perByte);
+        const shift = (perByte - 1 - (x % perByte)) * depth;
+        raw[byteIdx] |= indices[y * width + x] << shift;
+      }
+    }
+  }
+  let best = null;
+  const strategies = thorough ? [constants.Z_DEFAULT_STRATEGY, constants.Z_RLE, constants.Z_FILTERED] : [constants.Z_DEFAULT_STRATEGY];
+  for (const strategy of strategies) {
+    const z = deflateSync(raw, { level: 9, memLevel: 9, strategy });
+    if (!best || z.length < best.length) best = z;
+  }
+  const chunks = [PNG_SIGNATURE, chunk('IHDR', ihdr), chunk('PLTE', plte)];
+  if (trnsLen > 0) {
+    const trns = new Uint8Array(trnsLen);
+    for (let i = 0; i < trnsLen; i++) trns[i] = palette[i].a;
+    chunks.push(chunk('tRNS', trns));
+  }
+  chunks.push(chunk('IDAT', new Uint8Array(best)), chunk('IEND', new Uint8Array(0)));
+  return concat(chunks);
+}
+
+/**
+ * Writes an indexed palette PNG (colour type 3, <=256 entries, tRNS alpha table)
+ * when the perceptual error on cream and green stays within PALETTE_MAX_RMSE and
+ * PALETTE_MAX_P99; otherwise falls back to a full-colour RGBA PNG.
+ */
+export function encodePalettePng(rgba, width, height, thorough = true) {
+  const map = new Map();
+  let hasTransparent = false;
+  for (let i = 0; i < rgba.length; i += 4) {
+    const a = rgba[i + 3];
+    if (a === 0) { hasTransparent = true; continue; }
+    const r = rgba[i], g = rgba[i + 1], b = rgba[i + 2];
+    const key = ((r << 24) | (g << 16) | (b << 8) | a) >>> 0;
+    const e = map.get(key);
+    if (e) e.w++;
+    else map.set(key, { r, g, b, a, pr: (r * a) / 255, pg: (g * a) / 255, pb: (b * a) / 255, w: 1 });
+  }
+  const entries = [...map.values()];
+  if (entries.length + (hasTransparent ? 1 : 0) <= 256) {
+    const exact = quantizeHistogram(rgba, width, height, entries, hasTransparent, 256, 256, 0, 0);
+    return encodeIndexedPng(exact.indices, exact.palette, width, height, thorough);
+  }
+  const tiers = thorough
+    ? [[32, 8, 25], [48, 12, 25], [64, 14, 25], [96, 18, 25], [144, 24, 16], [256, 48, 0]]
+    : [[96, 18, 25], [256, 48, 0]];
+  const iters = thorough ? 4 : 2;
+  for (const [maxColors, maxTrans, snapD2] of tiers) {
+    const q = quantizeHistogram(rgba, width, height, entries, hasTransparent, maxColors, maxTrans, snapD2, iters);
+    const err = measurePaletteError(rgba, q.out);
+    if (err.rmse <= PALETTE_MAX_RMSE && err.p99 <= PALETTE_MAX_P99) {
+      return encodeIndexedPng(q.indices, q.palette, width, height, thorough);
+    }
+  }
+  return encodePng(rgba, width, height, thorough);
+}
+
 /** The shipped copy of one menu picture. Throws when its source PNG is missing. */
 export function buildThumbnail(key, thorough = true) {
   const source = decodePng(new Uint8Array(readFileSync(join(THUMBS_DIR, `${key}.png`))));
   const size = Math.min(THUMB_SIZE, source.width);
-  return encodePng(frameThumbnail(source, size), size, size, thorough);
+  return encodePalettePng(frameThumbnail(source, size), size, size, thorough);
 }
 
 // ---------------------------------------------------------------------------
