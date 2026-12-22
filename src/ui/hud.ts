@@ -29,6 +29,7 @@ import { MerchantView, OrdersView, type StallHost, type StallId } from './orders
 import { Panel, type PanelView } from './panel';
 import { orderSource, removalDetails } from './play';
 import { RESOURCES, partsBack, type Resource } from './resources';
+import { QuietStart } from './quiet';
 import { CloudView, NewsView, SettingsView, type Settings, type SettingsHost, type SettingsTab } from './settings';
 import { LandmarkView } from './landmark';
 import { SchoolView } from './school';
@@ -95,6 +96,8 @@ export interface HudHandlers {
   swap(): void;
   /** The button of the label over something in the village. */
   bubbleAction(act: LabelAct): void;
+  /** The player has read what is new. */
+  newsRead(): void;
   /** Any interface press, for the click sound. */
   click(): void;
 }
@@ -134,6 +137,8 @@ export class Hud {
   private bubblePosY = NaN;
   private toolbar = $('#toolbar');
 
+  /** What a new village does not show yet. */
+  readonly quiet = new QuietStart((text) => this.toast(text, 'good'));
   private state: GameState | null = null;
   private buttonPointer: number | null = null;
 
@@ -197,6 +202,10 @@ export class Hud {
     $('#btn-town').addEventListener('click', () => {
       handlers.click();
       handlers.map();
+    });
+    this.letter.addEventListener('click', () => {
+      handlers.click();
+      if (this.news.length) this.open(new NewsView(this.news));
     });
     for (const id of RESOURCES) {
       $(`#stat-${id}`).addEventListener('click', () => {
@@ -278,6 +287,7 @@ export class Hud {
     this.top.update(state, clockText(skyTime(state), state.localClock === null ? 10 : 1), this.readyUpgradeCount);
     this.build.update(state, this.readyUpgradeCount);
     this.panel.update(state);
+    this.quiet.update(state);
     this.markOpen();
   }
 
@@ -344,6 +354,11 @@ export class Hud {
     this.handlers.setTool({ type: 'none' });
     this.handlers.select(null);
     this.show(view);
+    // Read, from the letter or from Settings.
+    if (view instanceof NewsView && this.news.length) {
+      this.offerNews([]);
+      this.handlers.newsRead();
+    }
   }
 
   private show(view: PanelView | null): void {
@@ -553,6 +568,7 @@ export class Hud {
   reset(): void {
     this.build.reset();
     this.later.length = 0;
+    this.toasts.replaceChildren();
     this.shownBehind = {};
     this.settingsHost.stress = false;
   }
@@ -592,8 +608,13 @@ export class Hud {
   }
 
   /** What changed in the latest updates, shown after one. */
-  showWhatsNew(entries: ChangeEntry[]): void {
-    if (entries.length) this.open(new NewsView(entries));
+  private news: ChangeEntry[] = [];
+  private letter = $('#btn-news');
+
+  /** What is new since the last visit waits in a letter beside the map. It never opens by itself, and goes once read. */
+  offerNews(entries: ChangeEntry[]): void {
+    this.news = entries;
+    this.letter.hidden = !entries.length;
   }
 
   // ---- Trade, the fish book and automation ---------------------------------------------

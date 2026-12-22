@@ -1658,6 +1658,9 @@ export const OLD_ERA_POPULATION: readonly number[] = [32, 80, 150, 240];
 
 /** Residents take turns on outings. Everyone still counts towards food, jobs and happiness. */
 export const OUT_PER_HOME = 2;
+/** Seconds a villager stays where there is something to do, and anywhere else (least, most). */
+export const WORK_SECONDS = [15, 40] as const;
+export const STAY_SECONDS = [2, 7] as const;
 
 // One allowance per family for each era, from Hamlet on (later eras keep to the last). The usual unlock rules still apply.
 type Allowance = readonly number[];
