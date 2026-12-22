@@ -162,10 +162,10 @@ def vehicle_7():
     """A pod that floats on a band of light."""
     n = 14
     rim = lambda rx, ry, z: [(rx*math.cos(i*tau/n), ry*math.sin(i*tau/n), z) for i in range(n)]
-    levels = ((.1, .36, .1, GLOW), (.17, .5, .14, SHELL), (.22, .6, .24, SHELL), (.215, .59, .31, GLASS), (.17, .47, .47, SHELL), (.09, .28, .54, SHELL))
+    levels = ((.1, .36, .1, GLOW), (.17, .5, .14, CREAMY), (.22, .6, .24, CORAL), (.215, .59, .31, LIT_GLASS), (.17, .47, .47, CORAL), (.09, .28, .54, CREAMY))
     for (r0, y0, z0, col), (r1, y1, z1, _) in zip(levels, levels[1:]):
         c.mesh(rim(r0, y0, z0)+rim(r1, y1, z1), [(i, (i+1) % n, n+(i+1) % n, n+i) for i in range(n)], col)
-    c.mesh(rim(*levels[-1][:3]), [tuple(range(n))], SHELL)
+    c.mesh(rim(*levels[-1][:3]), [tuple(range(n))], CREAMY)
     c.mesh(rim(.13, .42, .01), [tuple(range(n))], GLOW)
     ball(.05, (0, .1, .56), SUN_GLOW)
 

@@ -463,7 +463,7 @@ def home_7():
     for i in range(12):
         a = i*tau/12+.13
         beam((-.08+.825*math.cos(a), .06+.825*math.sin(a), 1.0), (-.08+.80*math.cos(a), .06+.80*math.sin(a), 1.28), .035, SHELL)
-    spun(((.84, 1.28), (.8, 1.38), (.62, 1.52), (.46, 1.58)), -.08, .06, SHELL, 24)
+    spun(((.84, 1.28), (.8, 1.38), (.62, 1.52), (.46, 1.58)), -.08, .06, CORAL, 24)
     halo(-.08, .06, 1.0, .9, .045, SUN_GLOW)
     # The garden under glass.
     cyl(.44, .05, (-.08, .06, 1.6), "leaf", 18)
@@ -478,7 +478,7 @@ def home_7():
     ball(.05, (-.08, .06, 2.18), GLOW)
     # A small pod on its own stem, joined by a bridge.
     spun(((.12, .12), (.07, .4), (.16, .56)), .68, -.6, SHELL, 12)
-    spun(((.12, .54), (.27, .64), (.31, .76), (.24, .9), (.08, .96)), .68, -.6, SHELL, 16)
+    spun(((.12, .54), (.27, .64), (.31, .76), (.24, .9), (.08, .96)), .68, -.6, APRICOT, 16)
     halo(.68, -.6, .77, .32, .03, GLOW)
     beam((.3, -.32, .84), (.56, -.52, .78), .12, SHELL_D)
     # The way in: a lit arch and floating steps.

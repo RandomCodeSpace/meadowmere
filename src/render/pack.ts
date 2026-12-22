@@ -77,8 +77,6 @@ export const EXTRA_MODELS = [
   'land_sign',
   // The lighthouse on its cape (src/render/harbour.ts).
   'lighthouse',
-  // The ship of each age the village can reach (see LAST_AGE in src/sim/looks.ts).
-  'ship_a1', 'ship_a2', 'ship_a3', 'ship_a4', 'ship_a5',
   // Scenery beyond the valley: the rest of it is made in the game (src/render/border.ts).
   'road_sign_west',
 ] as const;
@@ -94,7 +92,7 @@ export const LIT_COLORS: readonly number[] = [
   0xffce71, // the bakery's shop window
   0xffdc76, 0xffd46b, // lamp post and lantern post glass
   0xffd65a, 0xfff0b8, 0xffd98a, // flames, light bulbs and rings of light (art/agekit.py)
-  0x6ff0f2, // the glow of the last age
+  0x7cc8e7, // the glass of the last two ages
 ];
 
 /**
@@ -104,6 +102,7 @@ export const LIT_COLORS: readonly number[] = [
  */
 export const OWN_LIGHTS: readonly number[] = [
   0x1fd868, 0x1e62ff, 0xff6a1f, 0xf2e600, // services, workshops, stores, farm
+  0x6ff0f2, // the rings of light of the last age
 ];
 
 /** The building a model draws, or null for a model that is no building of its own (a moving part, a crop, a tree). */
@@ -129,8 +128,8 @@ export function allModelKeys(): string[] {
     const animal = BUILDINGS[kind].produce?.animal;
     if (animal) keys.push(...ANIMAL_VARIANTS[animal]);
   }
-  // What drives on the paths, and the merchant's vehicle.
-  for (let age = 1; age <= LAST_AGE; age++) keys.push(vehicleModel(age), merchantModel(age), caravanModel(age - 1));
+  // What drives on the paths, the merchant's and the caravan's vehicles, and the ships off the coast.
+  for (let age = 1; age <= LAST_AGE; age++) keys.push(vehicleModel(age), merchantModel(age), caravanModel(age - 1), `ship_a${age}`);
   // Look-alikes of homes, trees and rocks, and the villagers' other bodies and heads.
   for (const variants of Object.values(MODEL_VARIANTS)) keys.push(...variants!);
   for (let age = 1; age <= LAST_AGE; age++) for (const name of [...CITIZEN_BODIES, ...CITIZEN_HEADS]) keys.push(citizenModel(name, age));
