@@ -4,13 +4,14 @@ import {
   analyzeBuildings, analyzeCrops, analyzeProduce, analyzeUpgrades, buildCatalog,
   evaluateBuildingVerdicts, exportConstants, type Catalog,
 } from './catalog';
+import { runLoopholeHunt } from './loopholes';
 import {
   defaultStrategies, runCropComparison, runDeadEndProbes, runStrategy, type StrategySpec,
 } from './strategies';
 import type {
   BalanceConfig, BalanceReport, BuildingAnalysisRow, BuildingVerdict, CropAnalysisRow, CropBenchmarkRow,
-  CurvePoint, DeadEndProbe, HappinessStats, ProduceAnalysisRow, RunSummary, StallSummary, StalledQuestSummary,
-  StrategyAggregate, UpgradeAnalysisRow,
+  CurvePoint, DeadEndProbe, HappinessStats, LoopholeFinding, ProduceAnalysisRow, RunSummary, StallSummary,
+  StalledQuestSummary, StrategyAggregate, UpgradeAnalysisRow,
 } from './types';
 
 function median(values: number[]): number {
@@ -504,6 +505,17 @@ export function formatTextReport(
     );
   }
 
+  // 11. Loophole hunt (when included).
+  if (report.loopholes && report.loopholes.length > 0) {
+    lines.push('');
+    lines.push(`## Loophole hunt (${report.loopholes.length} findings, most serious first)`);
+    for (const f of report.loopholes) {
+      lines.push(`- [${f.severity.toUpperCase()}/${f.kind}] ${f.title} (${f.stateLabel})`);
+      lines.push(`  Steps: ${f.steps.join(' -> ')}`);
+      lines.push(`  Amounts: ${f.amounts}`);
+    }
+  }
+
   return lines.join('\n');
 }
 
@@ -515,6 +527,7 @@ export function assembleReport(
   deadEndProbes: DeadEndProbe[],
   runtimeMs: number,
   catalog: Catalog = buildCatalog(),
+  loopholes?: LoopholeFinding[],
 ): BalanceReport {
   const aggregates = strategies.map((spec) => aggregateStrategy(spec, runsByStrategy.get(spec.id) ?? [], catalog));
   const cropAnalysis = analyzeCrops(catalog);
@@ -541,6 +554,7 @@ export function assembleReport(
     buildingVerdicts,
     neverWorthBuilding,
     deadEndProbes,
+    ...(loopholes !== undefined ? { loopholes } : {}),
     strategies: aggregates,
     cropBenchmarks,
   };
@@ -550,7 +564,7 @@ export function assembleReport(
 export function buildReport(
   config: BalanceConfig,
   styles?: string[] | null,
-  opts?: { includeCropBenchmarks?: boolean; includeDeadEndProbes?: boolean },
+  opts?: { includeCropBenchmarks?: boolean; includeDeadEndProbes?: boolean; includeLoopholes?: boolean },
 ): BalanceReport {
   const t0 = performance.now();
   const catalog = buildCatalog();
@@ -569,7 +583,8 @@ export function buildReport(
   const deadEndProbes = opts?.includeDeadEndProbes === false
     ? []
     : runDeadEndProbes(catalog, config.seeds[0] ?? 101);
-  return assembleReport(config, strategies, runsByStrategy, cropBenchmarks, deadEndProbes, Math.round(performance.now() - t0), catalog);
+  const loopholes = opts?.includeLoopholes ? runLoopholeHunt(catalog, config.seeds[0] ?? 101) : undefined;
+  return assembleReport(config, strategies, runsByStrategy, cropBenchmarks, deadEndProbes, Math.round(performance.now() - t0), catalog, loopholes);
 }
 
 export type {

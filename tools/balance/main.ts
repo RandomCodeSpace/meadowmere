@@ -4,16 +4,19 @@ import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { Worker, isMainThread, parentPort } from 'node:worker_threads';
 import { buildCatalog } from './catalog';
+import { runLoopholeHunt } from './loopholes';
 import { assembleReport, buildReport, formatTextReport } from './report';
 import {
   defaultStrategies, runCropComparison, runDeadEndProbes, runStrategy,
   type StrategySpec,
 } from './strategies';
-import type { BalanceConfig, BalanceReport, CropBenchmarkRow, DeadEndProbe, RunSummary } from './types';
+import type { BalanceConfig, BalanceReport, CropBenchmarkRow, DeadEndProbe, LoopholeFinding, RunSummary } from './types';
 
 export interface CliOptions extends BalanceConfig {
   styles: string[] | null;
   outPath: string;
+  loopholes: boolean;
+  loopholesOnly: boolean;
 }
 
 export function parseArgs(argv: string[]): CliOptions {
@@ -24,6 +27,8 @@ export function parseArgs(argv: string[]): CliOptions {
   let stallMinutes = 10;
   let styles: string[] | null = null;
   let outPath = join(tmpdir(), 'meadowmere-balance.json');
+  let loopholes = false;
+  let loopholesOnly = false;
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -49,9 +54,14 @@ export function parseArgs(argv: string[]): CliOptions {
     } else if (arg === '--out' && next) {
       outPath = next;
       i++;
+    } else if (arg === '--loopholes') {
+      loopholes = true;
+    } else if (arg === '--loopholes-only') {
+      loopholes = true;
+      loopholesOnly = true;
     }
   }
-  return { seeds, activeHours, awayHours, apm, stallMinutes, styles, outPath };
+  return { seeds, activeHours, awayHours, apm, stallMinutes, styles, outPath, loopholes, loopholesOnly };
 }
 
 function selectStrategies(opts: CliOptions): StrategySpec[] {
@@ -66,12 +76,14 @@ function selectStrategies(opts: CliOptions): StrategySpec[] {
 type WorkerJob =
   | { id: number; kind: 'strategy'; spec: StrategySpec; seed: number }
   | { id: number; kind: 'crops'; seed: number; apm: number }
-  | { id: number; kind: 'probes'; seed: number };
+  | { id: number; kind: 'probes'; seed: number }
+  | { id: number; kind: 'loopholes'; seed: number };
 
 type WorkerReply =
   | { id: number; kind: 'strategy'; result: RunSummary }
   | { id: number; kind: 'crops'; result: CropBenchmarkRow[] }
-  | { id: number; kind: 'probes'; result: DeadEndProbe[] };
+  | { id: number; kind: 'probes'; result: DeadEndProbe[] }
+  | { id: number; kind: 'loopholes'; result: LoopholeFinding[] };
 
 if (!isMainThread && parentPort) {
   const catalog = buildCatalog();
@@ -82,6 +94,8 @@ if (!isMainThread && parentPort) {
       parentPort!.postMessage({ id: job.id, kind: 'crops', result: runCropComparison(catalog, job.seed, job.apm) } satisfies WorkerReply);
     } else if (job.kind === 'probes') {
       parentPort!.postMessage({ id: job.id, kind: 'probes', result: runDeadEndProbes(catalog, job.seed) } satisfies WorkerReply);
+    } else if (job.kind === 'loopholes') {
+      parentPort!.postMessage({ id: job.id, kind: 'loopholes', result: runLoopholeHunt(catalog, job.seed) } satisfies WorkerReply);
     }
   });
 }
@@ -106,6 +120,8 @@ async function runParallel(opts: CliOptions, workerEntry: string): Promise<Balan
   jobs.push({ id: cropsJobId, kind: 'crops', seed: opts.seeds[0] ?? 101, apm: opts.apm });
   const probesJobId = nextId++;
   jobs.push({ id: probesJobId, kind: 'probes', seed: opts.seeds[0] ?? 101 });
+  const loopholesJobId = opts.loopholes ? nextId++ : -1;
+  if (opts.loopholes) jobs.push({ id: loopholesJobId, kind: 'loopholes', seed: opts.seeds[0] ?? 101 });
 
   const workerCount = Math.max(1, Math.min(availableParallelism(), jobs.length));
   if (workerCount <= 1) {
@@ -163,8 +179,10 @@ async function runParallel(opts: CliOptions, workerEntry: string): Promise<Balan
   }
   const cropReply = results.get(cropsJobId);
   const probeReply = results.get(probesJobId);
+  const loopholeReply = loopholesJobId >= 0 ? results.get(loopholesJobId) : undefined;
   const cropBenchmarks = cropReply?.kind === 'crops' ? cropReply.result : [];
   const deadEndProbes = probeReply?.kind === 'probes' ? probeReply.result : [];
+  const loopholes = loopholeReply?.kind === 'loopholes' ? loopholeReply.result : undefined;
 
   return assembleReport(
     { seeds: opts.seeds, activeHours: opts.activeHours, awayHours: opts.awayHours, apm: opts.apm, stallMinutes: opts.stallMinutes },
@@ -173,16 +191,39 @@ async function runParallel(opts: CliOptions, workerEntry: string): Promise<Balan
     cropBenchmarks,
     deadEndProbes,
     Math.round(performance.now() - t0),
+    undefined,
+    loopholes,
   );
 }
 
 export async function main(argv: string[] = process.argv.slice(2), workerEntry?: string): Promise<void> {
   const opts = parseArgs(argv);
+  if (opts.loopholesOnly) {
+    const t0 = performance.now();
+    const catalog = buildCatalog();
+    const loopholes = runLoopholeHunt(catalog, opts.seeds[0] ?? 101);
+    const out = {
+      generatedAt: new Date().toISOString(),
+      runtimeMs: Math.round(performance.now() - t0),
+      seed: opts.seeds[0] ?? 101,
+      loopholes,
+    };
+    writeFileSync(opts.outPath, JSON.stringify(out, null, 2));
+    console.log(`Meadowmere Loophole Hunt (${loopholes.length} findings, ${(out.runtimeMs / 1000).toFixed(2)}s)`);
+    console.log(`JSON report: ${opts.outPath}\n`);
+    for (const f of loopholes) {
+      console.log(`- [${f.severity.toUpperCase()}/${f.kind}] ${f.title} (${f.stateLabel})`);
+      console.log(`  Steps: ${f.steps.join(' -> ')}`);
+      console.log(`  Amounts: ${f.amounts}`);
+    }
+    return;
+  }
   const report = workerEntry
     ? await runParallel(opts, workerEntry)
     : buildReport(
         { seeds: opts.seeds, activeHours: opts.activeHours, awayHours: opts.awayHours, apm: opts.apm, stallMinutes: opts.stallMinutes },
         opts.styles,
+        { includeLoopholes: opts.loopholes },
       );
   writeFileSync(opts.outPath, JSON.stringify(report, null, 2));
   console.log(formatTextReport(report, opts.outPath));

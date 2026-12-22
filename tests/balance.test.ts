@@ -14,11 +14,13 @@ import {
   ROAD_Y, TOWNHALL_X, TOWNHALL_Y, buyPlot, emptyState, filledCanalCount, goodsStored, insertBuilding, landError, landLevel,
   landPrice, newGame, placeBuilding, plotOfTile, plotsOwned, refreshCapacity, tileIndex, townHall,
 } from '../src/sim/state';
+import { serialize } from '../src/sim/save';
 import { stepTrade } from '../src/sim/trade';
 import {
   analyzeBuildings, analyzeUpgrades, buildCatalog, computeUpgradeTiers, decorNiche, evaluateBuildingVerdicts,
   goodCostsOf, neededRecipeCrops, neededUpstreamProducer,
 } from '../tools/balance/catalog';
+import { runLoopholeHunt, snapshotTotals } from '../tools/balance/loopholes';
 import { buildReport, formatTextReport } from '../tools/balance/report';
 import {
   choosePlotToBuy, countPlayerKind, findCanalSpot, findUnhappyHomes, findWaterPlacement, layoutKey, outOfRoom,
@@ -506,5 +508,39 @@ describe('balance trading, beauty, land, and stall helpers', () => {
     expect(recipeCrops.get('wheat')).toBeGreaterThan(0);
     const chosen = pickCropToPlant(state, catalog, { mode: 'harvest', preferOrders: false, preferMerchant: false });
     expect(chosen?.kind).toBe('wheat');
+  });
+
+  it('runs the generic loophole hunt from saved states and reports gains, losses, and save corruption', () => {
+    const catalog = buildCatalog();
+    const fresh = newGame(101);
+    const mid = newGame(101);
+    mid.level = 6;
+    mid.coins = 5000;
+    townHall(mid)!.kind = 'townhall_3';
+    refreshCapacity(mid);
+    insertBuilding(mid, 'cottage', TOWNHALL_X + 4, TOWNHALL_Y).residents = 4;
+    insertBuilding(mid, 'field', TOWNHALL_X - 4, TOWNHALL_Y);
+    insertBuilding(mid, 'barn', TOWNHALL_X, TOWNHALL_Y + 5);
+    refreshCapacity(mid);
+    const totals = snapshotTotals(mid);
+    expect(totals.totalValue).toBeGreaterThan(totals.coins);
+
+    const findings = runLoopholeHunt(catalog, 101, [
+      { label: 'fresh', save: serialize(fresh, 1_000_000) },
+      { label: 'mid_60m', save: serialize(mid, 2_000_000) },
+    ]);
+    expect(findings.length).toBeGreaterThan(0);
+    // Must detect key categories on today's rules: build/clear XP loop, material loss, merchant arbitrage, save corruption.
+    const ids = new Set(findings.map((f) => f.id));
+    expect(ids.has('save_corrupt_negative_batchstart')).toBe(true);
+    expect(ids.has('build_clear_xp_loop')).toBe(true);
+    expect(ids.has('merchant_buy_sell_arbitrage')).toBe(true);
+    expect(ids.has('cancel_construction_loss')).toBe(true);
+    expect(ids.has('plant_clear_seed_loss')).toBe(true);
+    // Findings are sorted most serious first (critical before high before medium before low).
+    const order = { critical: 0, high: 1, medium: 2, low: 3 };
+    for (let i = 1; i < findings.length; i++) {
+      expect(order[findings[i]!.severity]).toBeGreaterThanOrEqual(order[findings[i - 1]!.severity]);
+    }
   });
 });
