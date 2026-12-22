@@ -74,6 +74,7 @@ uniform vec3 uSkyLow;
 uniform vec3 uSkyTop;
 uniform vec2 uSkyScreen;
 uniform vec3 uFoam;
+uniform vec3 uBed;       // the ground under ponds and rivers
 uniform vec3 uSand;
 uniform vec3 uLight;
 uniform vec2 uRain;
@@ -220,6 +221,11 @@ void main() {
   vec3 sand = uSand * (1.0 - 0.16 * smoothstep(0.36, 0.46, cover));
   // Nothing lies under the open sea, so there the water itself is all there is.
   float waterAlpha = inside * mix(mix(0.80, 0.93, depth), mix(0.88, 1.0, smoothstep(0.0, 1.2, off)), salt);
+  // Past the map the ground is the scenery's, not the blue bed under the ponds: there the water brings its own.
+  vec2 over = max(-vTile, vTile - uWildSize);
+  float past = smoothstep(-0.04, 0.02, max(over.x, over.y)) * (1.0 - salt);
+  color = mix(color, uBed, past * (1.0 - mix(0.80, 0.93, depth)));
+  waterAlpha = mix(waterAlpha, inside, past);
   vec3 lit = mix(sand, color, inside) * uLight;
 
   // Light off the water: the sun's glitter where the ripples catch it, and
@@ -344,6 +350,7 @@ export class Water {
       uPhase: { value: this.phase },
       uShallow: { value: new THREE.Color(0x6cc3e8) },
       uDeep: { value: new THREE.Color(0x3b93cf) },
+      uBed: { value: new THREE.Color(0x4f8fb4) },
       uFoam: { value: new THREE.Color(0xf4fbff) },
       uSand: { value: new THREE.Color(0xe6d6a0) },
       // The pond is not lit like the rest; it takes the light of the hour from this.
