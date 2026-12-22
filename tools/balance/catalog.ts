@@ -1,13 +1,13 @@
 import {
   BASE_GOODS_STORAGE, BASE_KIND, BASE_STORAGE, BEAUTY_TARGET, BUILDINGS, CROPS, CROP_ORDER, EAT_SECONDS,
   GOODS, LEAVE_HAPPINESS, LEVEL_XP, MAP_H, MAP_W, MAX_HARVEST_BONUS, MAX_LEVEL, MAX_OFFLINE_SECONDS,
-  MOVE_IN_HAPPINESS, NEED_WEIGHTS, PLOT_COUNT, PLOT_SIZE, REFUND, START_COINS, START_FOOD, SURPLUS_PRICE, TAX_RATE,
+  MOVE_IN_HAPPINESS, NEED_WEIGHTS, PERKS, PLOT_COUNT, PLOT_SIZE, REFUND, START_COINS, START_FOOD, SURPLUS_PRICE, TAX_RATE,
   IN_SEASON_GROWTH, OFF_SEASON_GROWTH,
-  type BuildingDef, type BuildingKind, type CropDef, type CropKind, type GoodDef, type Season,
+  type BuildingDef, type BuildingKind, type CropDef, type CropKind, type GoodDef, type GoodKind, type PerkDef, type Season,
 } from '../../src/sim/defs';
 import { isDecoration } from '../../src/sim/categories';
 import { cropSeason } from '../../src/sim/seasons';
-import { upgradePrice } from '../../src/sim/state';
+import { atBuildLimit, onWildLand, upgradePrice, type GameState } from '../../src/sim/state';
 import type {
   BuildingAnalysisRow, BuildingVerdict, CropAnalysisRow, ProduceAnalysisRow, StrategyAggregate, UpgradeAnalysisRow,
 } from './types';
@@ -19,6 +19,55 @@ export interface UpgradeTargetInfo {
   tier: number;
   def: BuildingDef;
   price: number;
+}
+
+export interface RecipeInfo {
+  kind: BuildingKind;
+  base: BuildingKind;
+  output: GoodKind;
+  outputCount: number;
+  input: GoodKind;
+  inputCount: number;
+  seconds: number;
+}
+
+/** Reads every good cost (> 0) declared on a building or perk definition, without naming any good. */
+export function goodCostsOf(def: BuildingDef | PerkDef): Partial<Record<GoodKind, number>> {
+  const costs: Partial<Record<GoodKind, number>> = {};
+  const rec = def as unknown as Record<string, unknown>;
+  for (const g of GOODS) {
+    const amount = rec[g.kind];
+    if (typeof amount === 'number' && amount > 0) costs[g.kind] = amount;
+  }
+  const mats = rec.materials;
+  if (mats && typeof mats === 'object') {
+    for (const [good, amount] of Object.entries(mats as Record<string, unknown>)) {
+      if (typeof amount === 'number' && amount > 0) costs[good as GoodKind] = amount;
+    }
+  }
+  return costs;
+}
+
+/** Reads all recipe input goods consumed by a producer building (supports `produce.input` and optional `produce.inputs`). */
+export function produceInputsOf(def: BuildingDef): Array<{ good: GoodKind; count: number }> {
+  const produce = def.produce as (NonNullable<BuildingDef['produce']> & { inputs?: ReadonlyArray<{ good: GoodKind; count: number }> }) | undefined;
+  if (!produce) return [];
+  const out: Array<{ good: GoodKind; count: number }> = [];
+  if (produce.input) out.push(produce.input);
+  if (Array.isArray(produce.inputs)) {
+    for (const item of produce.inputs) {
+      if (item && typeof item.count === 'number' && item.count > 0) out.push(item);
+    }
+  }
+  return out;
+}
+
+/** True when `state.goods` holds every good required to build or buy `def`. */
+export function hasGoodCosts(state: GameState, def: BuildingDef | PerkDef): boolean {
+  for (const [good, need] of Object.entries(goodCostsOf(def))) {
+    if ((state.goods[good as GoodKind] ?? 0) < (need ?? 0)) return false;
+  }
+  return true;
 }
 
 export interface Catalog {
@@ -34,6 +83,14 @@ export interface Catalog {
   fields: BuildingDef[];
   /** Every buildable producer (animal pens and any future `produce`-based buildings). */
   pens: BuildingDef[];
+  /** Every building whose `produce` consumes an input good (derived from `defs.ts`). */
+  recipes: RecipeInfo[];
+  /** Buildable producers of each good, ordered by unlock level then cost. */
+  producersOfGood: Partial<Record<GoodKind, BuildingDef[]>>;
+  /** Largest single cost of each good across all buildings, upgrades, and perks. */
+  materialMaxCost: Partial<Record<GoodKind, number>>;
+  /** Units of each recipe input good to keep on hand while a building consumes it. */
+  recipeInputKeep: Partial<Record<GoodKind, number>>;
   waterProviders: BuildingDef[];
   marketProviders: BuildingDef[];
   beautyProviders: BuildingDef[];
@@ -164,6 +221,51 @@ export function buildCatalog(): Catalog {
   const minCropCost = Math.min(...crops.map((c) => c.cost));
   const minFieldCost = fields.length > 0 ? Math.min(...fields.map((f) => f.cost)) : Infinity;
 
+  const recipes: RecipeInfo[] = [];
+  const recipeInputKeep: Partial<Record<GoodKind, number>> = {};
+  const producersOfGood: Partial<Record<GoodKind, BuildingDef[]>> = {};
+  const materialMaxCost: Partial<Record<GoodKind, number>> = {};
+
+  for (const d of all) {
+    const costs = goodCostsOf(d);
+    for (const [good, amount] of Object.entries(costs)) {
+      const k = good as GoodKind;
+      if ((amount ?? 0) > (materialMaxCost[k] ?? 0)) materialMaxCost[k] = amount!;
+    }
+    if (d.produce) {
+      if (d.category !== null) {
+        const list = producersOfGood[d.produce.good] ?? [];
+        list.push(d);
+        producersOfGood[d.produce.good] = list;
+      }
+      for (const input of produceInputsOf(d)) {
+        recipes.push({
+          kind: d.kind,
+          base: BASE_KIND[d.kind],
+          output: d.produce.good,
+          outputCount: d.produce.goods,
+          input: input.good,
+          inputCount: input.count,
+          seconds: d.produce.seconds,
+        });
+        const keep = input.count * 3;
+        if (keep > (recipeInputKeep[input.good] ?? 0)) {
+          recipeInputKeep[input.good] = keep;
+        }
+      }
+    }
+  }
+  for (const list of Object.values(producersOfGood)) {
+    list?.sort((a, b) => (a.era ?? 0) - (b.era ?? 0) || a.level - b.level || a.cost - b.cost);
+  }
+  for (const perk of Object.values(PERKS)) {
+    const costs = goodCostsOf(perk);
+    for (const [good, amount] of Object.entries(costs)) {
+      const k = good as GoodKind;
+      if ((amount ?? 0) > (materialMaxCost[k] ?? 0)) materialMaxCost[k] = amount!;
+    }
+  }
+
   return {
     buildable,
     upgradable,
@@ -173,6 +275,10 @@ export function buildCatalog(): Catalog {
     upgradableHomes,
     fields,
     pens,
+    recipes,
+    producersOfGood,
+    materialMaxCost,
+    recipeInputKeep,
     waterProviders,
     marketProviders,
     beautyProviders,
@@ -191,6 +297,90 @@ export function buildCatalog(): Catalog {
     minCropCost,
     minFieldAndCropCost: minFieldCost + minCropCost,
   };
+}
+
+/**
+ * Walks recipe and building-cost dependencies from `defs.ts` to find the first
+ * unbuilt producer needed to supply `good` (e.g. a building needing planks ->
+ * sawmill -> woodcutter). Returns null when the village already makes `good`
+ * (or it is a crop grown on fields) or no producer is unlocked yet.
+ */
+export function neededUpstreamProducer(
+  state: GameState,
+  catalog: Catalog,
+  good: GoodKind,
+  visited = new Set<GoodKind>(),
+): BuildingDef | null {
+  if (visited.has(good)) return null;
+  visited.add(good);
+  if (good in CROPS) return null;
+
+  // If the village already has a producer of `good`, check whether any recipe input needs an upstream producer.
+  const existing = state.buildings.find((b) => BUILDINGS[b.kind].produce?.good === good && !onWildLand(state, b));
+  if (existing) {
+    for (const input of produceInputsOf(BUILDINGS[existing.kind])) {
+      if (state.goods[input.good] < input.count) {
+        const up = neededUpstreamProducer(state, catalog, input.good, visited);
+        if (up) return up;
+      }
+    }
+    return null;
+  }
+
+  const candidates = catalog.producersOfGood[good] ?? [];
+  for (const def of candidates) {
+    if (def.level > state.level || (def.era ?? 0) > state.era || atBuildLimit(state, def.kind)) continue;
+    // If this producer itself needs a building material we lack, supply that material first.
+    for (const [costGood, need] of Object.entries(goodCostsOf(def))) {
+      if ((state.goods[costGood as GoodKind] ?? 0) < (need ?? 0)) {
+        const up = neededUpstreamProducer(state, catalog, costGood as GoodKind, visited);
+        if (up) return up;
+      }
+    }
+    // If this producer's recipe needs an input good we don't produce yet, build its supplier first.
+    for (const input of produceInputsOf(def)) {
+      if (state.goods[input.good] < input.count) {
+        const up = neededUpstreamProducer(state, catalog, input.good, visited);
+        if (up) return up;
+      }
+    }
+    return def;
+  }
+  return null;
+}
+
+/**
+ * Walks recipe inputs backwards from owned buildings to find crops needed to
+ * keep recipes running (even through multi-step chains), without naming goods.
+ */
+export function neededRecipeCrops(state: GameState, catalog: Catalog): Map<CropKind, number> {
+  const demand = new Map<CropKind, number>();
+  const trace = (good: GoodKind, count: number, visited: Set<GoodKind>): void => {
+    if (visited.has(good)) return;
+    visited.add(good);
+    if (good in CROPS) {
+      const crop = good as CropKind;
+      demand.set(crop, Math.max(demand.get(crop) ?? 0, count));
+      return;
+    }
+    const matching = catalog.recipes.filter((r) => r.output === good);
+    if (matching.length > 0 && state.goods[good] < count) {
+      for (const recipe of matching) {
+        const batches = Math.ceil((count - state.goods[good]) / Math.max(1, recipe.outputCount));
+        trace(recipe.input, batches * recipe.inputCount, new Set(visited));
+      }
+    }
+  };
+  for (const b of state.buildings) {
+    if (b.id < state.wildBelow || onWildLand(state, b)) continue;
+    for (const input of produceInputsOf(BUILDINGS[b.kind])) {
+      const target = input.count * 2;
+      if (state.goods[input.good] < target) {
+        trace(input.good, target - state.goods[input.good], new Set());
+      }
+    }
+  }
+  return demand;
 }
 
 /** What a player at `level`, in settlement era `era` (see ERAS), can build from `list`. */

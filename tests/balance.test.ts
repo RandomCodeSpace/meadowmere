@@ -17,6 +17,7 @@ import {
 import { stepTrade } from '../src/sim/trade';
 import {
   analyzeBuildings, analyzeUpgrades, buildCatalog, computeUpgradeTiers, decorNiche, evaluateBuildingVerdicts,
+  goodCostsOf, neededRecipeCrops, neededUpstreamProducer,
 } from '../tools/balance/catalog';
 import { buildReport, formatTextReport } from '../tools/balance/report';
 import {
@@ -24,9 +25,9 @@ import {
   ownsWater, tryBuild,
 } from '../tools/balance/planner';
 import {
-  GoalStallTracker, HappinessTracker, defaultStrategies, evaluateLandBuy, markCanalTowardsFields, nextRegion,
-  pickBeautyBuild, pickCropToPlant, pickProactiveDecor, pickUpgradeCandidate, plotTowards, resolveUpgradeWeights,
-  runStrategy, stoneReserve,
+  GoalStallTracker, HappinessTracker, defaultStrategies, evaluateLandBuy, markCanalTowardsFields, materialReserve,
+  nextRegion, pickBeautyBuild, pickCropToPlant, pickProactiveDecor, pickUpgradeCandidate, plotTowards,
+  resolveUpgradeWeights, runStrategy,
 } from '../tools/balance/strategies';
 
 describe('balance catalog discovery', () => {
@@ -462,8 +463,48 @@ describe('balance trading, beauty, land, and stall helpers', () => {
     const crop = pickCropToPlant(state, catalog, { mode: 'surplus', preferOrders: true });
     expect(crop?.kind).toBe('pumpkin');
 
-    // Stone reserve protects mine stone while on the mine goal.
+    // Material reserve protects required building goods for the active goal without naming any good.
     state.quest = QUESTS.findIndex((q) => q.id === 'mine');
-    expect(stoneReserve(state)).toBe(BUILDINGS.mine.stone);
+    expect(materialReserve(state)).toEqual(goodCostsOf(BUILDINGS.mine));
+  });
+
+  it('discovers recipes, good costs, upstream producers, and recipe crop inputs generically from defs.ts', () => {
+    const catalog = buildCatalog();
+    // Discovers every building with produce.input (e.g. sawmill, water_mill) and every building good cost.
+    const expectedRecipes = Object.values(BUILDINGS).filter((d) => d.produce?.input !== undefined);
+    expect(catalog.recipes.map((r) => r.kind).sort()).toEqual(expectedRecipes.map((d) => d.kind).sort());
+    for (const def of Object.values(BUILDINGS)) {
+      const costs = goodCostsOf(def);
+      for (const [good, amount] of Object.entries(costs)) {
+        expect(amount).toBeGreaterThan(0);
+        expect(catalog.materialMaxCost[good as keyof typeof catalog.materialMaxCost]).toBeGreaterThanOrEqual(amount!);
+      }
+    }
+
+    // Walks multi-step cost/recipe chain: sawmill needs stone and wood to build, so both upstream producers come before sawmill.
+    const state = emptyState(29);
+    state.level = 5;
+    state.coins = 2000;
+    insertBuilding(state, 'townhall_2', TOWNHALL_X, TOWNHALL_Y);
+    refreshCapacity(state);
+    const step1 = neededUpstreamProducer(state, catalog, 'planks');
+    expect(['stonecutter_yard', 'woodcutter_lodge']).toContain(step1?.kind);
+    // Once stone is on hand, wood is still needed (both as build cost and recipe input).
+    state.goods.stone = 20;
+    const step2 = neededUpstreamProducer(state, catalog, 'planks');
+    expect(step2?.kind).toBe('woodcutter_lodge');
+    // Once wood and stone are on hand, sawmill is the direct upstream producer for planks.
+    state.goods.wood = 20;
+    const step3 = neededUpstreamProducer(state, catalog, 'planks');
+    expect(step3?.kind).toBe('sawmill');
+
+    // Owned recipe building needing a crop (water_mill -> wheat) creates crop demand for pickCropToPlant.
+    insertBuilding(state, 'field', TOWNHALL_X + 4, TOWNHALL_Y);
+    insertBuilding(state, 'water_mill', TOWNHALL_X + 8, TOWNHALL_Y);
+    state.goods.wheat = 0;
+    const recipeCrops = neededRecipeCrops(state, catalog);
+    expect(recipeCrops.get('wheat')).toBeGreaterThan(0);
+    const chosen = pickCropToPlant(state, catalog, { mode: 'harvest', preferOrders: false, preferMerchant: false });
+    expect(chosen?.kind).toBe('wheat');
   });
 });
