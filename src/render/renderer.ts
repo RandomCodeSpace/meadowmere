@@ -3396,6 +3396,7 @@ export class GameRenderer {
         spots.push(b.x + def.w / 2 + near, 0.4 + near, b.y + def.h / 2 + near, -1.9 * Math.max(def.w, def.h));
       }
     }
+    for (const b of this.ships.berths) spots.push(b.x + 1.6, 2, b.z + 1.6, -3);
     this.lampGlows.set(spots);
     spots.length = lamps;
   }
@@ -3433,7 +3434,9 @@ export class GameRenderer {
     const sky = skyAt(state, this.sky);
     const atmo = this.atmosphere;
     const fog = this.effects ? seaFog(state) : 0;
+    atmo.span = this.view.span;
     atmo.update(sky, dt, fog);
+    const far = Math.min(1, Math.max(0, (this.view.span - 15) / 24));
     this.fogBanks.update(this.view.x, this.view.z, (this.halfW + Math.sqrt(3) * this.halfH) / Math.SQRT2);
     if (atmo.shadowsMoved) {
       atmo.shadowsMoved = false;
@@ -3448,14 +3451,14 @@ export class GameRenderer {
     this.water.update(time, dt, rain, sky.wind, windX, windZ, atmo.waterLight);
     // Boats out on a fair day, swimmers on a warm one, lanterns on a lantern night.
     this.visibleWaterLife = this.boaters.update(time, dt, boatingWeather(state), swimmingWeather(state))
-      + this.waterLights.update(time, dt, atmo.lights * (0.3 + 0.7 * atmo.night), lanternNight(state));
+      + this.waterLights.update(time, dt, atmo.lights * (0.3 + 0.7 * atmo.night), lanternNight(state), far);
     this.wheelAngle = (this.wheelAngle + dt * 1.2) % (Math.PI * 2000);
     this.rain.update(rain, fx ? sky.snow : 0, windX, windZ, this.view.x, this.view.z, this.view.span, time, atmo.unlit);
     this.ships.update(time, Math.min(LAST_AGE, Math.max(0, this.shownEra) + 1), sky.wind, this.shows);
-    this.lighthouse.update(time, atmo.lights * (0.2 + 0.8 * atmo.night), atmo.uniforms.uFog.value.x);
+    this.lighthouse.update(time, atmo.lights * (0.2 + 0.8 * atmo.night), atmo.uniforms.uFog.value.x, far);
     this.curls.update(fx ? atmo.uniforms.uGale.value.x * (1 - sky.rain * 0.5) : 0, dt, sky.windAngle, this.view.x, this.view.z, this.view.span, atmo.unlit);
     this.layoutGlows(state);
-    this.lampGlows.update(atmo.lights * (0.3 + 0.7 * atmo.night), time);
+    this.lampGlows.update(atmo.lights * (0.3 + 0.7 * atmo.night), time, far);
 
     // The windmills turn and the flags fly with the wind.
     this.sailAngle = (this.sailAngle + dt * (0.25 + 1.6 * sky.wind)) % (Math.PI * 2000);

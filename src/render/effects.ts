@@ -76,6 +76,7 @@ uniform vec4 uCloud;     // clouds drifting over (see sky.ts)
 uniform vec3 uSkyLow;
 uniform vec3 uSkyTop;
 uniform vec2 uSkyScreen;
+uniform float uClear;
 uniform vec4 uFog;       // the sea's fog, and its colour (see sky.ts)
 uniform vec3 uMistColor;
 uniform vec4 uMood;      // evening, storm, lightning, night
@@ -194,11 +195,8 @@ void main() {
     sea *= 1.0 - 0.46 * uFlow.w;
     // In a storm it goes the grey-green of slate; in the evening rose, with gold on the backs of the swell.
     sea = mix(sea, vec3(dot(sea, vec3(0.3, 0.5, 0.2))) * vec3(0.55, 0.78, 0.86), uMood.y * 0.75);
-    if (uMood.x > 0.0) {
-      vec3 rose = mix(vec3(0.6, 0.27, 0.23), vec3(0.3, 0.17, 0.25), smoothstep(1.0, 14.0, shelf));
-      vec3 gold = vec3(0.92, 0.5, 0.19);
-      sea = mix(sea, mix(rose, gold, smoothstep(0.4, 0.72, roll + dot(ripple, vec2(0.16))) * 0.6), uMood.x * 0.78 * smoothstep(-0.5, 2.5, off));
-    }
+    // Evening: deep blue-violet, darker than the land. The gold lies on the waves only (see below).
+    sea = mix(sea, mix(vec3(0.12, 0.17, 0.33), vec3(0.045, 0.065, 0.2), smoothstep(0.5, 12.0, shelf)) * (1.0 + (roll - 0.5) * 0.5), uMood.x * 0.88);
     color = mix(color, sea, salt);
     depth = mix(depth, smoothstep(0.0, 3.0, off), salt);
   }
@@ -237,7 +235,7 @@ void main() {
   }
   color = mix(color, uFoam, glint * (0.35 + 0.4 * depth) * (1.0 - uSheen.x * 0.7) * (1.0 - 0.6 * uFlow.w));
 
-  color = mix(color, mix(vec3(0.5, 0.31, 0.27), vec3(0.33, 0.24, 0.33), smoothstep(0.3, 0.7, broadLight)), uMood.x * 0.85 * (1.0 - salt));
+  color = mix(color, vec3(0.09, 0.135, 0.29) * (1.0 + swell * 0.12), uMood.x * 0.85 * (1.0 - salt));
 
   // The water pales towards the shore and ends in one soft edge of foam, uneven
   // and lapping in and out.
@@ -282,8 +280,8 @@ void main() {
   vec3 toEye = vec3(0.57735);
   float facing = dot(n, toEye);
   float fresnel = 0.1 + 0.5 * pow(1.0 - facing, 2.0);
-  // The low sun turns the sky in it to rose, on the sea and on the ponds alike.
-  color = mix(color, mix(uSkyTint, vec3(0.78, 0.42, 0.34), uMood.x * 0.8), fresnel * inside * (1.0 - 0.35 * depth * (1.0 - river)));
+  // In the evening that sky is the blue one behind us, not the bright one round the sun.
+  color = mix(color, mix(uSkyTint, vec3(0.2, 0.2, 0.42), uMood.x * 0.85), fresnel * inside * (1.0 - 0.35 * depth * (1.0 - river)));
 
   color = mix(color, uFoam, surf);
   // Wet sand darkens just before the water starts.
@@ -303,7 +301,21 @@ void main() {
   // A low sun or the moon also warms (or silvers) the whole surface a little, more where it glitters.
   float broad = uSheen.y * 0.1 * (0.35 + sparkle * 1.2);
   vec3 shine = uSunColor * (spec * uSun.w + glint * uSun.w * 0.35 + path * (0.1 + sparkle * uSheen.w) + broad) * (1.0 - uSheen.x);
-  lit += shine * inside;
+  lit += shine * inside * (1.0 - 0.8 * uMood.x);
+  if (uMood.x > 0.0) {
+    // The low sun on the water: a broad path of light over the sea, broken into short soft streaks where a wave turns
+    // its face that way; gold along the middle, rose towards its edges, and a stray glint far outside.
+    vec2 flat2 = vec2(p.x - p.y, p.x + p.y);
+    float faces = texture2D(uWaves, vec2(flat2.x * 0.075 + uTide.x, flat2.y * 0.13 - uTide.y)).b * 0.5
+      + texture2D(uWaves, vec2(flat2.x * 0.17 - uTide.z, flat2.y * 0.31 + uTide.x)).b * 0.5;
+    // Thicker here and thinner there, so it lies in patches and not in rows.
+    faces += (broadLight - 0.5) * 0.3 + (fineLight - 0.5) * 0.12;
+    float aside = gl_FragCoord.x / uScreen.x - 0.7;
+    float lane = exp(-aside * aside * 7.0) * mix(0.45, 1.0, salt);
+    float caught = smoothstep(0.57 - 0.13 * lane, 0.75 - 0.12 * lane, faces);
+    vec3 warm = mix(vec3(0.72, 0.29, 0.29), vec3(1.0, 0.6, 0.25), lane);
+    lit = mix(lit, warm, uMood.x * inside * min(1.0, caught * (0.3 + 0.62 * lane) + lane * lane * 0.1));
+  }
 
   if (salt * uBeam.z > 0.0) {
     // The lighthouse's beam sweeping over the sea.
@@ -419,6 +431,7 @@ export class Water {
       uSkyTop: air.uSkyTop,
       uSkyScreen: air.uSkyScreen,
       uFog: air.uFog,
+      uClear: air.uClear,
       uMistColor: air.uMistColor,
       uMood: air.uMood,
       uPhase: { value: this.phase },

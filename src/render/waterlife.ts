@@ -299,6 +299,7 @@ attribute vec4 spot;     // where (x, height, z), and size; a size below 0 is a 
 uniform vec3 uRight;
 uniform vec3 uUp;
 uniform float uTime;
+uniform float uFar;      // how far out the view is, 0 to 1
 varying vec2 vUv;
 varying float vBright;
 varying float vMirror;
@@ -312,7 +313,7 @@ void main() {
   vec3 p = spot.xyz + (uRight * position.x + uUp * position.y) * size;
   if (mirror > 0.5) {
     float wide = 0.62 + 0.12 * sin(uTime * 4.0 + spot.z * 5.0 + position.y * 6.0);
-    p = spot.xyz + (uRight * position.x * wide - vec3(0.7071, 0.0, 0.7071) * (position.y - 0.28) * 3.4) * size;
+    p = spot.xyz + (uRight * position.x * wide - vec3(0.7071, 0.0, 0.7071) * (position.y - 0.28) * 3.4) * size * (1.0 + 0.9 * uFar);
   }
   gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
 }`;
@@ -356,6 +357,7 @@ export class WaterLights {
     uRight: { value: new THREE.Vector3() },
     uUp: { value: new THREE.Vector3() },
     uTime: { value: 0 },
+    uFar: { value: 0 },
     uMap: { value: glowTexture() },
     uColor: { value: new THREE.Color(1, 0.52, 0.16) },
     uStrength: { value: new THREE.Vector2() },
@@ -423,8 +425,9 @@ export class WaterLights {
     this.first = true;
   }
 
-  /** `lights`: how lit the lamps and windows are (0 to 1); `lanternNight`: whether lanterns are out on the water. */
-  update(time: number, dt: number, lights: number, lanternNight: boolean): number {
+  /** `lights`: how lit the lamps and windows are (0 to 1); `lanternNight`: whether lanterns are out on the water; `far`: how far out the view is (0 to 1). */
+  update(time: number, dt: number, lights: number, lanternNight: boolean, far: number): number {
+    this.uniforms.uFar.value = far;
     if (this.first) {
       this.lanternsOut = lanternNight ? 1 : 0;
       this.first = false;
@@ -477,7 +480,7 @@ export class WaterLights {
     this.spots.addUpdateRange(0, k * 4);
     this.spots.needsUpdate = true;
     this.uniforms.uTime.value = time % 1000;
-    this.uniforms.uStrength.value.set(Math.max(size, lights) * 0.85, Math.max(lights * 0.7, size * 0.65));
+    this.uniforms.uStrength.value.set(Math.max(size, lights) * 0.85, Math.max(lights * (0.7 + 0.3 * far), size * 0.65));
     this.mesh.count = k;
     this.mesh.visible = true;
     this.visible = k;

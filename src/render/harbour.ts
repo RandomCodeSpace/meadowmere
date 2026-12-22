@@ -25,6 +25,7 @@ const SPREAD = 7;
 const BEAM_VERTEX = /* glsl */ `
 attribute vec3 beam;     // along it (0 at the lamp to 1), across it (-1 to 1), and 1 for the glow round the lamp
 uniform vec3 uLamp;
+uniform float uFar;      // how far out the view is, 0 to 1
 uniform vec4 uTurn;      // the way it points (x, z), strength of the beam, strength of the glow
 uniform vec3 uRight;
 uniform vec3 uUp;
@@ -33,7 +34,7 @@ void main() {
   vBeam = beam;
   vec3 at = uLamp;
   if (beam.z > 0.5) {
-    at += (uRight * beam.x + uUp * beam.y) * 5.5;
+    at += (uRight * beam.x + uUp * beam.y) * (5.5 + 5.0 * uFar);
   } else {
     // It sinks a little on its way out, to where it meets the water.
     float reach = beam.x * ${REACH}.0;
@@ -51,7 +52,7 @@ void main() {
   float light;
   if (vBeam.z > 0.5) {
     float d = max(0.0, 1.0 - length(vBeam.xy));
-    light = (d * d * 0.16 + pow(d, 8.0) * 0.9) * uTurn.w;
+    light = (d * d * 0.2 + pow(d, 7.0) * 1.3) * uTurn.w;
   } else {
     // Brightest along its middle and near the lamp, gone before its end.
     float across = 1.0 - vBeam.y * vBeam.y;
@@ -72,6 +73,7 @@ export class LighthouseLight {
     uRight: { value: new THREE.Vector3() },
     uUp: { value: new THREE.Vector3() },
     uGold: { value: 0 },
+    uFar: { value: 0 },
   };
   /** The way it points along the map (x, z), and how bright it falls on the water (z): read by the sea (see effects.ts). */
   readonly onWater = new THREE.Vector3(1, 0, 0);
@@ -110,8 +112,9 @@ export class LighthouseLight {
 
   private there = false;
 
-  /** `night` from 0 (day) to 1, and how thick the fog is (0 to 1): the lamp is lit for both. */
-  update(time: number, night: number, fog: number): void {
+  /** `night` from 0 (day) to 1, and how thick the fog is (0 to 1): the lamp is lit for both. `far`: how far out the view is (0 to 1). */
+  update(time: number, night: number, fog: number, far: number): void {
+    this.uniforms.uFar.value = far;
     const lit = this.there ? Math.max(night, Math.min(1, fog * 1.4) * 0.75) : 0;
     this.mesh.visible = lit > 0.01;
     const a = ((time % ROUND) / ROUND) * Math.PI * 2;

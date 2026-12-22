@@ -4,7 +4,7 @@
 // numbers each frame with nothing made or thrown away per frame.
 
 import * as THREE from 'three';
-import type { Atmosphere } from './sky';
+import { FOG_GLSL, type Atmosphere } from './sky';
 import { uploadFirst } from './upload';
 
 // ---- Rain ------------------------------------------------------------------------
@@ -274,8 +274,10 @@ uniform sampler2D uNoise;
 uniform vec4 uFog;
 uniform vec3 uMistColor;
 uniform vec2 uSkyScreen;
+uniform float uClear;
 varying vec2 vUv;
 varying float vThick;
+${FOG_GLSL}
 void main() {
   float d = length(vUv);
   if (d > 1.0) discard;
@@ -283,7 +285,7 @@ void main() {
   float soft = (1.0 - d * d) * (1.0 - d * d);
   // Clear in the middle of the screen, where the player looks and taps.
   float middle = smoothstep(0.2, 0.9, length((gl_FragCoord.xy / uSkyScreen - 0.5) * vec2(1.6, 2.0)));
-  gl_FragColor = vec4(uMistColor * 1.04, vThick * soft * smoothstep(0.2, 0.75, wisp) * middle * 0.75);
+  gl_FragColor = vec4(uMistColor * 1.04, vThick * soft * smoothstep(0.2, 0.75, wisp) * middle * fogCorner() * 0.75);
   #include <colorspace_fragment>
 }`;
 
@@ -308,7 +310,7 @@ export class FogBanks {
       vertexShader: BANK_VERTEX, fragmentShader: BANK_FRAGMENT,
       uniforms: {
         uCentre: { value: this.centre }, uRight: { value: right }, uUp: { value: up }, uNoise: air.uAtmoNoise,
-        uFog: air.uFog, uMistColor: air.uMistColor, uSkyScreen: air.uSkyScreen,
+        uFog: air.uFog, uClear: air.uClear, uMistColor: air.uMistColor, uSkyScreen: air.uSkyScreen,
       },
       // Over the picture, not in it: a bank would cut a hard line where it meets a roof.
       transparent: true, depthWrite: false, depthTest: false,
@@ -355,14 +357,16 @@ attribute vec4 glow;    // where (x, height, z) and how big; below 0 it is the f
 uniform vec3 uRight;
 uniform vec3 uUp;
 uniform float uTime;
+uniform float uFar;     // how far out the view is, 0 to 1
 varying vec2 vUv;
 varying float vBright;
 void main() {
   vUv = uv;
   // A candle-like flicker, each lamp on its own.
   vBright = 0.88 + 0.12 * sin(uTime * 7.0 + glow.x * 3.1 + glow.z * 1.7) * sin(uTime * 3.3 + glow.z);
-  if (glow.w < 0.0) vBright *= 0.2;
-  vec3 p = glow.xyz + (uRight * position.x + uUp * position.y) * abs(glow.w);
+  // From far out a window is smaller than a pixel: its light must carry instead, wider and stronger the further the view.
+  vBright *= glow.w < 0.0 ? 0.2 + 0.17 * uFar : 1.0 + 0.35 * uFar;
+  vec3 p = glow.xyz + (uRight * position.x + uUp * position.y) * abs(glow.w) * (1.0 + (glow.w < 0.0 ? 0.35 : 1.3) * uFar);
   gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
 }`;
 
@@ -389,6 +393,7 @@ export class LampGlows {
     uRight: { value: new THREE.Vector3() },
     uUp: { value: new THREE.Vector3() },
     uTime: { value: 0 },
+    uFar: { value: 0 },
     uMap: { value: glowTexture() },
     uColor: { value: new THREE.Color() },
   };
@@ -430,13 +435,14 @@ export class LampGlows {
     this.count = count;
   }
 
-  /** `strength` 0 (off) to 1 (full night). */
-  update(strength: number, time: number): void {
+  /** `strength` 0 (off) to 1 (full night); `far` 0 (close) to 1 (from high up). */
+  update(strength: number, time: number, far: number): void {
     const on = strength > 0.01 && this.count > 0;
     this.mesh.visible = on;
     this.mesh.count = on ? this.count : 0;
     if (!on) return;
     this.uniforms.uTime.value = time % 1000;
+    this.uniforms.uFar.value = far;
     this.uniforms.uColor.value.setRGB(1, 0.66, 0.3).multiplyScalar(strength);
   }
 }
@@ -457,6 +463,7 @@ export class Fireflies {
     uRight: { value: new THREE.Vector3() },
     uUp: { value: new THREE.Vector3() },
     uTime: { value: 0 },
+    uFar: { value: 0 },
     uMap: { value: glowTexture() },
     uColor: { value: new THREE.Color(0.75, 1, 0.45) },
   };

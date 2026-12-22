@@ -43,8 +43,8 @@ const KEYS: readonly Key[] = [
   { at: 0.29, sun: 0xffd2a0, sunPower: 1.9, sky: 0xd8e0f0, ground: 0x988260, ambient: 1.9, mist: 0xeeebe6 },
   { at: 0.36, sun: 0xfff1d6, sunPower: 2.6, sky: 0xdcefff, ground: 0x9c8a5c, ambient: 2.1, mist: 0xeef2f2 },
   { at: 0.62, sun: 0xfff1d6, sunPower: 2.6, sky: 0xdcefff, ground: 0x9c8a5c, ambient: 2.1, mist: 0xeef2f2 },
-  { at: 0.69, sun: 0xffd08a, sunPower: 2.75, sky: 0xeae4e6, ground: 0x9c907a, ambient: 2.2, mist: 0xf6e2cc },
-  { at: 0.745, sun: 0xffae70, sunPower: 2.3, sky: 0xe4cfde, ground: 0x968a90, ambient: 2.6, mist: 0xeec4b8 },
+  { at: 0.69, sun: 0xffd698, sunPower: 2.75, sky: 0xe6e8ea, ground: 0x94947c, ambient: 2.2, mist: 0xf6e2cc },
+  { at: 0.745, sun: 0xffb06c, sunPower: 2.45, sky: 0xdacfe0, ground: 0x8c8c86, ambient: 2.6, mist: 0xeec4b8 },
   { at: 0.76, sun: 0xff8a60, sunPower: 0.0, sky: 0xc2b2e0, ground: 0x6e6a88, ambient: 1.85, mist: 0xb8a0b8 },
   { at: 0.775, sun: 0xa8bfff, sunPower: 0.0, sky: 0x9cabe2, ground: 0x555a7c, ambient: 1.65, mist: 0x8c98c0 },
   { at: 0.82, sun: 0xa8bfff, sunPower: 0.75, sky: 0x8eaaee, ground: 0x505a7c, ambient: 1.6, mist: 0x7f90b8 },
@@ -137,6 +137,7 @@ uniform sampler2D uAtmoNoise;
 uniform vec4 uCloud;      // drift x, drift z, where cover starts, how dark its shadow is
 uniform vec4 uMist;       // density, drift x, drift z, unused
 uniform vec3 uMistColor;
+uniform float uClear;     // how far the corner with the tools is kept free of fog (0 to 1)
 uniform vec4 uFog;        // the sea's fog: thickness, how far west it has come (x), drift x, drift z
 uniform vec4 uGale;       // how far a strong wind is up (0 to 1), its gusts' way on, and the way it blows (x, z)
 uniform vec4 uMood;       // evening (0 to 1), storm, lightning, night
@@ -169,13 +170,18 @@ vec3 skyBehind() {
  * the screen, so that what the player looks at stays clear.
  */
 export const FOG_GLSL = /* glsl */ `
+// The lower right corner of the screen holds the tools: up close no fog lies there. From far out it may, or the sea would show a hole.
+float fogCorner() {
+  vec2 at = (gl_FragCoord.xy / uSkyScreen - vec2(1.0, 0.0)) * vec2(1.5, 1.15);
+  return 1.0 - uClear * (1.0 - smoothstep(0.45, 1.0, length(at)));
+}
 float seaFogAt(sampler2D clouds, vec3 at) {
   float ashore = smoothstep(uFog.y, uFog.y + 30.0, at.x);
   if (ashore <= 0.0) return 0.0;
   float bank = smoothstep(0.34, 0.64, texture2D(clouds, at.xz * vec2(0.021, 0.033) + uFog.zw).r * 0.7 + texture2D(clouds, at.zx * 0.057 - uFog.wz * 1.7).r * 0.3);
   float low = 1.0 - smoothstep(0.3 + bank, 1.0 + bank * 2.6, at.y);
   vec2 off = (gl_FragCoord.xy / uSkyScreen - 0.5) * vec2(1.5, 2.0);
-  return uFog.x * ashore * low * (0.24 + 0.66 * bank + 0.16 * ashore) * (0.5 + 0.5 * smoothstep(0.15, 0.85, length(off)));
+  return uFog.x * ashore * low * (0.24 + 0.66 * bank + 0.16 * ashore) * (0.5 + 0.5 * smoothstep(0.15, 0.85, length(off))) * fogCorner();
 }`;
 
 /** Per vertex: where it is in the world (x, height, z), how much it faces up, and whether it is a lit window. */
@@ -381,6 +387,7 @@ export class Atmosphere {
     uMist: { value: new THREE.Vector4() },
     uMistColor: { value: new THREE.Color() },
     uFog: { value: new THREE.Vector4() },
+    uClear: { value: 0 },
     uGale: { value: new THREE.Vector4() },
     uMood: { value: new THREE.Vector4() },
     uWet: { value: 0 },
@@ -406,6 +413,8 @@ export class Atmosphere {
   night = 0;
   /** How far the evening's rose and gold lies over everything, from 0 to 1 (a little of it at dawn). */
   dusk = 0;
+  /** The zoom of the view (tiles across the short side of the screen). Set before `update`. */
+  span = 16;
   /** How far the lamps and windows are lit, from 0 to 1. */
   lights = 0;
   /** How wet the ground is: follows the rain, and dries more slowly than it gets wet. */
@@ -621,6 +630,7 @@ export class Atmosphere {
     // The sea's fog rolls in to the west, whatever the breeze: a thin bank stays off the shore, the thickest reaches the valley.
     this.fogDrift.x = (this.fogDrift.x + dt * 0.0055) % 1;
     this.fogDrift.y = (this.fogDrift.y + dt * 0.0012) % 1;
+    this.uniforms.uClear.value = 1 - smooth((this.span - 20) / 12);
     this.uniforms.uFog.value.set(fog, MAP_W + 4 - 52 * fog, this.fogDrift.x, this.fogDrift.y);
     low.lerp(mistColor, fog * 0.55);
 
