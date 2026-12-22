@@ -1277,7 +1277,7 @@ export const DAY_PHASES: readonly { phase: DayPhase; from: number; name: string 
 export const SUNRISE = 0.25;
 export const SUNSET = 0.76;
 
-export type WeatherKind = 'clear' | 'cloudy' | 'mist' | 'drizzle' | 'rain' | 'storm' | 'snow';
+export type WeatherKind = 'clear' | 'cloudy' | 'windy' | 'mist' | 'drizzle' | 'rain' | 'storm' | 'snow';
 
 export interface WeatherDef {
   kind: WeatherKind;
@@ -1289,13 +1289,14 @@ export interface WeatherDef {
   cloud: number;
   /** How hard the wind blows before each spell's own gusts, from 0 (calm) to 1. */
   wind: number;
-  /** How hard it snows, from 0 to 1 (only in winter, which turns rain to snow). */
+  /** How hard it snows, from 0 to 1 (winter turns rain to snow; spring and autumn have a cold snap each). */
   snow: number;
 }
 
 export const WEATHER: Record<WeatherKind, WeatherDef> = {
   clear: { kind: 'clear', name: 'Clear', emoji: '☀️', rain: 0, cloud: 0.12, wind: 0.3, snow: 0 },
   cloudy: { kind: 'cloudy', name: 'Cloudy', emoji: '⛅', rain: 0, cloud: 0.6, wind: 0.42, snow: 0 },
+  windy: { kind: 'windy', name: 'Windy', emoji: '🌬️', rain: 0, cloud: 0.36, wind: 0.8, snow: 0 },
   mist: { kind: 'mist', name: 'Misty', emoji: '🌫️', rain: 0, cloud: 0.4, wind: 0.08, snow: 0 },
   drizzle: { kind: 'drizzle', name: 'Light rain', emoji: '🌦️', rain: 0.35, cloud: 0.72, wind: 0.36, snow: 0 },
   rain: { kind: 'rain', name: 'Rain', emoji: '🌧️', rain: 0.75, cloud: 0.88, wind: 0.55, snow: 0 },
@@ -1312,18 +1313,24 @@ export const WEATHER_SPELL_SECONDS = 270;
 /** The last seconds of a spell, in which the sky turns into the next spell's weather (in the picture only). */
 export const WEATHER_BLEND_SECONDS = 50;
 /**
- * A spell's weather comes from a smooth "wetness" between 0 and 1 that drifts
- * from spell to spell (see src/sim/weather.ts), plus the season's `wet`: below
+ * Every round of this many spells (about an hour of play) has a storm, a cold
+ * snap and a windy spell in it (see src/sim/spells.ts).
+ */
+export const WEATHER_ROUND = 13;
+/** Most spells of rain, storm or snow in a row: then the sky lightens for one. */
+export const HEAVY_SPELLS = 3;
+/**
+ * The other spells' weather comes from a smooth "wetness" between 0 and 1 that drifts
+ * from spell to spell (see src/sim/spells.ts), plus the season's `wet`: below
  * the first number it is clear, below the second cloudy, below the third light
  * rain, else rain (in winter, anything above the second is snow).
  */
-export const WEATHER_WETNESS = [0.5, 0.68, 0.8] as const;
-/** Above this wetness, after a spell that was at least cloudy, rain may be a thunderstorm instead... */
-export const STORM_WETNESS = 0.9;
-/** ...this share of the time. */
-export const STORM_SHARE = 0.5;
+export const WEATHER_WETNESS = [0.67, 0.82, 0.91] as const;
 /** Mist lies from dawn until this time of the morning. */
 export const MIST_UNTIL = 0.36;
+/** On this share of days a thin bank of fog passes off the shore after noon, this thick at most (0 to 1). */
+export const SEA_BANK_SHARE = 0.3;
+export const SEA_BANK = 0.45;
 /** Each spell's wind is its weather's, give or take half of this. */
 export const WIND_SPREAD = 0.3;
 /** The wind slowly turns: it takes about this long (game seconds) to swing to a new direction. */
@@ -1334,8 +1341,11 @@ export const RAIN_GROWTH = 0.5;
 /** Irrigation: fields within IRRIGATION_RADIUS tiles of any water grow faster (0.35 = 35% faster). */
 export const IRRIGATION_RADIUS = 2;
 export const IRRIGATION_GROWTH = 0.35;
-/** Water map generator version for new villages (1 = original 3 ponds + river, 2 = adds starter ponds + valley brook). */
-export const WATER_VERSION = 2;
+/**
+ * Water map generator version for new villages (1 = original 3 ponds + river, 2 = adds starter ponds + valley
+ * brook, 3 = the sea in the east, with the river running into it: see src/sim/coast.ts).
+ */
+export const WATER_VERSION = 3;
 /** Seconds a villager takes to dig one canal tile, and the most villagers who dig at once. */
 export const CANAL_DIG_SECONDS = 8;
 export const CANAL_MAX_WORKERS = 4;
@@ -1359,19 +1369,19 @@ export interface SeasonDef {
   emoji: string;
   /** Added to every spell's wetness (see WEATHER_WETNESS): wet springs and autumns, dry summers. */
   wet: number;
-  /** Share of days that start with mist, on a dry morning. */
+  /** Share of days that start with mist, on a dry morning, besides one of every two that always does. */
   mist: number;
-  /** Rain falls as snow. */
+  /** Rain falls as snow. (Spring and autumn have a cold snap of snow now and then: see src/sim/spells.ts.) */
   snow: boolean;
   /** Said when the season comes, after which crops thrive in it. */
   arrive: string;
 }
 
 export const SEASONS: Record<Season, SeasonDef> = {
-  spring: { kind: 'spring', name: 'Spring', emoji: '🌸', wet: 0.06, mist: 0.45, snow: false, arrive: 'Blossom on the trees and showers on the way.' },
-  summer: { kind: 'summer', name: 'Summer', emoji: '🌞', wet: -0.12, mist: 0.15, snow: false, arrive: 'Long, warm days and clear skies.' },
-  autumn: { kind: 'autumn', name: 'Autumn', emoji: '🍂', wet: 0.08, mist: 0.55, snow: false, arrive: 'Golden leaves, misty mornings and mushrooms in the woods.' },
-  winter: { kind: 'winter', name: 'Winter', emoji: '❄️', wet: 0.04, mist: 0.6, snow: true, arrive: 'Frost on the fields and snow on the way. Wrap up warm.' },
+  spring: { kind: 'spring', name: 'Spring', emoji: '🌸', wet: 0.06, mist: 0.3, snow: false, arrive: 'Blossom on the trees and showers on the way.' },
+  summer: { kind: 'summer', name: 'Summer', emoji: '🌞', wet: -0.12, mist: 0.1, snow: false, arrive: 'Long, warm days and clear skies.' },
+  autumn: { kind: 'autumn', name: 'Autumn', emoji: '🍂', wet: 0.08, mist: 0.4, snow: false, arrive: 'Golden leaves, misty mornings and mushrooms in the woods.' },
+  winter: { kind: 'winter', name: 'Winter', emoji: '❄️', wet: 0.04, mist: 0.4, snow: true, arrive: 'Frost on the fields and snow on the way. Wrap up warm.' },
 };
 
 /**
@@ -1465,14 +1475,15 @@ export const NIGHT_OUTING_CHANCE = 0.12;
 // ---- Life on the water (see src/sim/water.ts) ------------------------------------
 
 export type FishKind =
-  | 'minnow' | 'perch' | 'carp' | 'trout' | 'pike' | 'catfish' | 'eel' | 'sunscale' | 'moonfin' | 'stormrunner';
+  | 'minnow' | 'perch' | 'carp' | 'trout' | 'pike' | 'catfish' | 'eel' | 'sunscale' | 'moonfin' | 'stormrunner'
+  | 'mackerel' | 'cod' | 'flounder' | 'lanternjaw';
 
 export interface FishDef {
   kind: FishKind;
   name: string;
   emoji: string;
-  /** Where it swims: still ponds, the flowing river, or either. */
-  water: 'pond' | 'river' | 'any';
+  /** Where it swims: still ponds, the flowing river, the sea, or any of them. */
+  water: 'pond' | 'river' | 'sea' | 'any';
   /** The parts of the day it bites in, or null for any time. */
   phases: readonly DayPhase[] | null;
   /** The weather it bites in, or null for any. */
@@ -1531,9 +1542,25 @@ export const FISH: Record<FishKind, FishDef> = {
     kind: 'stormrunner', name: 'Stormrunner', emoji: '⚡', water: 'river', phases: null, weather: ['rain', 'storm'], weight: 1, rare: true,
     food: 6, goods: 0, coins: 130, xp: 30, note: 'Rare. Leaps up the river in heavy rain.',
   },
+  mackerel: {
+    kind: 'mackerel', name: 'Striped Mackerel', emoji: '🐟', water: 'sea', phases: ['sunrise', 'day', 'golden'], weather: null, weight: 8,
+    food: 8, goods: 1, coins: 0, xp: 2, note: 'The sea, in daylight.',
+  },
+  cod: {
+    kind: 'cod', name: 'Harbour Cod', emoji: '🐟', water: 'sea', phases: null, weather: ['cloudy', 'windy', 'mist', 'drizzle', 'rain', 'snow'], weight: 6,
+    food: 12, goods: 2, coins: 0, xp: 3, note: 'The sea, under grey or windy skies.',
+  },
+  flounder: {
+    kind: 'flounder', name: 'Sand Flounder', emoji: '🐡', water: 'sea', phases: ['dawn', 'dusk', 'night'], weather: null, weight: 5,
+    food: 10, goods: 1, coins: 0, xp: 3, note: 'The sea, from dusk until dawn.',
+  },
+  lanternjaw: {
+    kind: 'lanternjaw', name: 'Lanternjaw', emoji: '🏮', water: 'sea', phases: ['dawn', 'dusk', 'night'], weather: ['mist', 'storm', 'windy', 'snow'], weight: 1.2, rare: true,
+    food: 6, goods: 0, coins: 140, xp: 30, note: 'Rare. A light in the sea on a wild night or in the mist.',
+  },
 };
 /** The fish book's order: common first. */
-export const FISH_ORDER: FishKind[] = ['minnow', 'perch', 'carp', 'trout', 'pike', 'catfish', 'eel', 'sunscale', 'moonfin', 'stormrunner'];
+export const FISH_ORDER: FishKind[] = ['minnow', 'perch', 'carp', 'trout', 'pike', 'catfish', 'eel', 'sunscale', 'moonfin', 'stormrunner', 'mackerel', 'cod', 'flounder', 'lanternjaw'];
 
 /**
  * Fish rise in every pond and along the river. Each body of water has one

@@ -12,7 +12,7 @@ import { deserialize, serialize } from '../src/sim/save';
 import { fastForward, step } from '../src/sim/sim';
 import {
   ROAD_Y, TOWNHALL_X, TOWNHALL_Y, buyPlot, collectProduce, inBounds, newGame, onWildLand, placeBuilding, placementError,
-  plotOfTile, plotRect, produceReady, refreshCapacity, refundOf, regionAt, removeBuilding, riverCentre, riverTile, tileIndex, townHall,
+  emptyState, plotOfTile, plotRect, produceReady, refreshCapacity, refundOf, regionAt, removeBuilding, riverCentre, riverTile, tileIndex, townHall,
   townHallAt, upgradeBuilding,
   upgradeError, type GameState,
 } from '../src/sim/state';
@@ -71,9 +71,9 @@ describe('the map and its regions', () => {
     expect(regionAt(RING, RING)).toBe('valley');
   });
 
-  it('runs a river from the top of the map to the bottom, only in the east, never near the valley', () => {
+  it('ran a river from the top of the map to the bottom before the sea, only in the east, never near the valley', () => {
     for (const seed of [1, 2, 3, 77, 999]) {
-      const state = newGame(seed);
+      const state = emptyState(seed, 2);
       for (let y = 0; y < MAP_H; y++) {
         let wet = 0;
         for (let x = MAP_W - RING; x < MAP_W; x++) wet += state.water[tileIndex(x, y)]!;
@@ -516,8 +516,8 @@ describe('the scenery past the edge', () => {
     }
   });
 
-  it('carries the river on past the north and south edges where it leaves the map', () => {
-    const state = newGame(SEED);
+  it('carries the river from before the sea on past the north and south edges where it leaves the map', () => {
+    const state = emptyState(SEED, 2);
     for (const [y, beyond] of [[0, -1], [MAP_H - 1, MAP_H]] as [number, number][]) {
       for (let x = MAP_W - RING; x < MAP_W; x++) {
         if (state.water[tileIndex(x, y)]) expect(riverTile(x, beyond, SEED) || riverTile(x - 1, beyond, SEED) || riverTile(x + 1, beyond, SEED)).toBe(true);

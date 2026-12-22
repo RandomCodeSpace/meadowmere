@@ -10,6 +10,7 @@ import {
   ORIGINAL_MAP_SIZE, VALLEY_MAP_SIZE, PLOT_COUNT, PLOT_SIZE, PLOTS_X, PLOTS_Y, RING, START_PLOT_X, START_PLOT_Y,
   type BuildingKind, type CropKind, type FishKind, type GoodKind, type NeedKind, type PerkKind, type ProduceDef, type Region,
 } from './defs';
+import { NO_SEA, SEA_VERSION, coastRows, riverAt, riverLine } from './coast';
 import { eraNeedsMet, eraOfHall, regionEra } from './eras';
 import { ripenedInSeason } from './seasons';
 
@@ -215,6 +216,10 @@ export interface GameState {
   waterRev: number;
   /** Version of the water generator used for this village (see WATER_VERSION). */
   waterVersion: number;
+  /** Plots of the eastern edge that stay land by the sea, one bit a row of plots, or NO_SEA (see src/sim/coast.ts). */
+  headlands: number;
+  /** The first tile of sea in every row of the map, MAP_W or more where there is none. Derived. */
+  coast: Uint8Array;
   citizens: Citizen[];
   /** Bumps whenever a building is added or removed. */
   rev: number;
@@ -352,7 +357,8 @@ export function ringDepth(x: number, y: number): number {
 
 /**
  * The middle of the river at row y, in tiles: it winds down the eastern
- * region from the top of the map to the bottom, never nearer the valley than
+ * region from the top of the map to the bottom in a village from before the
+ * sea (see src/sim/coast.ts for the others), never nearer the valley than
  * two tiles, so it never floods land a village moved from a smaller map had.
  */
 export function riverCentre(y: number, seed: number): number {
@@ -371,6 +377,10 @@ export const RIVER_HALF = 1.45;
 export function riverTile(x: number, y: number, seed: number): boolean {
   return Math.abs(x + 0.5 - riverCentre(y + 0.5, seed)) < RIVER_HALF + (hash2(x, y, seed + 617) - 0.5) * 0.2;
 }
+
+/** Where that river ran, in a village made by the sea: nothing grows wild there, as an older game would see it stand in water. */
+const oldRiverBed = (state: GameState, x: number, y: number): boolean =>
+  state.waterVersion >= SEA_VERSION && x >= MAP_W - RING && riverTile(x, y, state.seed);
 
 /** Where the valley's own map (VALLEY_MAP_SIZE) starts on today's map. */
 const VALLEY_X = townHallAt(MAP_W) - townHallAt(VALLEY_MAP_SIZE);
@@ -409,8 +419,11 @@ function brookCentre(y: number, seed: number): number {
   return MAP_W / 2 + 13.5 + 1.8 * Math.sin(y / 5.5 + phase);
 }
 
-export function createWater(seed: number, version = 1): Uint8Array {
+/** The water of a map; `headlands` as in `GameState`, by default the sea of a village made by it and none before. */
+export function createWater(seed: number, version = 1, headlands = version >= SEA_VERSION ? 0 : NO_SEA): Uint8Array {
   const water = new Uint8Array(MAP_W * MAP_H);
+  const village = { seed, waterVersion: version, headlands };
+  const coast = coastRows(village);
   for (let y = 0; y < MAP_H; y++) {
     for (let x = 0; x < MAP_W; x++) {
       // The wobble of the shore is worked out in the original map's tiles, so a
@@ -433,8 +446,8 @@ export function createWater(seed: number, version = 1): Uint8Array {
           if (Math.abs(x + 0.5 - brookCentre(y + 0.5, seed)) < half) water[tileIndex(x, y)] = 1;
         }
       }
-      // The river, in the eastern region only.
-      if (x >= MAP_W - RING && riverTile(x, y, seed)) {
+      // The river and the sea, in the eastern region only.
+      if (x >= MAP_W - RING && (x >= coast[y]! || riverAt(village, x, y))) {
         water[tileIndex(x, y)] = 1;
       }
     }
@@ -492,12 +505,13 @@ export function insertBuilding(state: GameState, kind: BuildingKind, x: number, 
   return b;
 }
 
-export function emptyState(seed: number, waterVersion = 1): GameState {
+export function emptyState(seed: number, waterVersion = 1, headlands = waterVersion >= SEA_VERSION ? 0 : NO_SEA): GameState {
   return {
     seed, rng: seed | 0, speed: 1, time: 0, localClock: null,
     coins: START_COINS, food: START_FOOD, xp: 0, level: 1, nextId: 1,
     buildings: [], byId: new Map(), grid: new Int32Array(MAP_W * MAP_H),
-    water: createWater(seed, waterVersion), canals: new Map(), waterRev: 1, waterVersion, citizens: [],
+    water: createWater(seed, waterVersion, headlands), canals: new Map(), waterRev: 1, waterVersion,
+    headlands, coast: coastRows({ seed, waterVersion, headlands }), citizens: [],
     rev: 1, derivedRev: 0,
     population: 0, housing: 0, jobs: 0, storage: BASE_STORAGE, harvestBonus: 0, era: 0,
     goods: emptyGoods(), goodsCapacity: BASE_GOODS_STORAGE, orders: emptyOrders(0), nextOrderId: 1, produced: {},
@@ -535,7 +549,7 @@ function freeBlock(state: GameState, x: number, y: number, region: Region): bool
       const ty = y + dy;
       if (!inBounds(tx, ty) || regionAt(tx, ty) !== region) return false;
       const i = tileIndex(tx, ty);
-      if (state.water[i] || state.grid[i]) return false;
+      if (state.water[i] || state.grid[i] || oldRiverBed(state, tx, ty)) return false;
     }
   }
   return true;
@@ -558,7 +572,8 @@ function growRegion(state: GameState, region: Exclude<Region, 'valley'>, x: numb
     }
     case 'river': {
       // Trees along the banks, thinning away from the water.
-      const bank = Math.abs(x + 0.5 - riverCentre(y + 0.5, seed));
+      const river = state.waterVersion >= SEA_VERSION ? riverLine : riverCentre;
+      const bank = Math.abs(x + 0.5 - river(y + 0.5, seed));
       const chance = bank < 3.2 ? 0.16 : 0.06;
       if (roll < chance) return insertBuilding(state, hash2(x, y, seed + 53) < 0.4 ? 'tree_birch' : 'tree_oak', x, y, id);
       if (roll > 0.995) return insertBuilding(state, 'rock', x, y, id);
@@ -590,7 +605,7 @@ function growRegion(state: GameState, region: Exclude<Region, 'valley'>, x: numb
  */
 export function growWild(state: GameState, x: number, y: number, id?: number): Building | null {
   const i = tileIndex(x, y);
-  if (state.water[i] || state.grid[i]) return null;
+  if (state.water[i] || state.grid[i] || oldRiverBed(state, x, y)) return null;
   const region = regionAt(x, y);
   if (region !== 'valley') return growRegion(state, region, x, y, id);
   // Keep a clearing around the town hall for the player's first buildings.

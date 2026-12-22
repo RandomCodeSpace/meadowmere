@@ -151,7 +151,7 @@ describe('fish', () => {
     expect(fishThatBite(false, 'day', 'clear')).not.toContain('trout');
     // Each kind bites somewhere, sometime.
     for (const kind of FISH_ORDER) {
-      expect(phases.some((p) => weathers.some((w) => [false, true].some((r) => fishThatBite(r, p, w).includes(kind))))).toBe(true);
+      expect(phases.some((p) => weathers.some((w) => [false, true].some((r) => fishThatBite(r, p, w).includes(kind) || fishThatBite(r, p, w, true).includes(kind))))).toBe(true);
     }
   });
 
