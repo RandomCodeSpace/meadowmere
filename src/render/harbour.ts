@@ -131,6 +131,8 @@ export class LighthouseLight {
 
 // ---- Ships ------------------------------------------------------------------------
 
+/** How long a ship rocks when it is greeted. */
+const HAIL_SECONDS = 2.2;
 const CROSSING = 2;
 const ANCHORED = 2;
 /** The rows a crossing ship sails between, both far off screen. */
@@ -294,8 +296,25 @@ export class Ships {
     this.scene.add(mesh);
   }
 
+  /** Where a ship was greeted, and when: it rocks for a moment in answer. */
+  private hailed = { x: 0, z: 0, at: -HAIL_SECONDS };
+
+  hail(x: number, z: number, time: number): void {
+    this.hailed.x = x;
+    this.hailed.z = z;
+    this.hailed.at = time;
+  }
+
+  /** The ships drawn now, for a finger to find (see `GameRenderer.boatUnder`). */
+  get drawn(): THREE.InstancedMesh | null {
+    return this.mesh;
+  }
+
   private place(n: number, x: number, z: number, heading: number, size: number, time: number, sea: number): void {
-    this.tilt.set(Math.sin(time * 0.9 + n * 2) * 0.022 * sea, heading, Math.sin(time * 1.25 + n) * 0.04 * sea);
+    const h = this.hailed;
+    const p = (time - h.at) / HAIL_SECONDS;
+    const answer = p < 1 && Math.hypot(x - h.x, z - h.z) < 3.5 ? Math.sin(p * Math.PI * 5) * (1 - p) * 0.13 : 0;
+    this.tilt.set(Math.sin(time * 0.9 + n * 2) * 0.022 * sea, heading, Math.sin(time * 1.25 + n) * 0.04 * sea + answer);
     this.at.set(x, 0.01 + Math.sin(time * 1.1 + n * 1.7) * 0.025 * sea, z);
     this.matrix.compose(this.at, this.turn.setFromEuler(this.tilt), this.size.setScalar(size));
     this.mesh!.setMatrixAt(this.visible++, this.matrix);

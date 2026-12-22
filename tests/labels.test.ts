@@ -3,6 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { BUILDINGS, CROPS, ROCK_STONE, TREE_WOOD } from '../src/sim/defs';
+import { villagerName } from '../src/sim/inspect';
 import { TOWNHALL_X, TOWNHALL_Y, emptyState, insertBuilding, newGame, type GameState } from '../src/sim/state';
 import { ask } from './helpers';
 import { spawnCitizen } from '../src/sim/citizens';
@@ -57,6 +58,19 @@ describe('labels over small things', () => {
       pen.batchStart = -1e6;
       expect(label()).toMatchObject({ title, facts: [], action: { act: 'collect', label: collect, gains: [brings], go: true } });
     }
+  });
+
+  it('say who has just moved in, by the name the villager keeps', () => {
+    const state = emptyState(7);
+    const home = insertBuilding(state, 'cottage', TOWNHALL_X + 6, TOWNHALL_Y);
+    const { id } = spawnCitizen(state, home);
+    // Not while they are still indoors.
+    expect(labelOf(state, { type: 'newcomer', id }, NO_TRADES)).toBeNull();
+    state.citizens[0]!.hidden = false;
+    const hello = labelOf(state, { type: 'newcomer', id }, NO_TRADES)!;
+    expect(hello).toMatchObject({ title: `Hello, I am ${villagerName(id, state.seed)}!`, facts: [] });
+    expect(hello.action).toBeUndefined();
+    expect(labelOf(state, { type: 'citizen', id }, NO_TRADES)!.title).toBe(villagerName(id, state.seed));
   });
 
   it('keep to at most four facts for a home’s decoration, a villager’s needs and water', () => {

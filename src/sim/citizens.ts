@@ -2,11 +2,14 @@
 // and come back. They make the village feel alive; the economy does not depend
 // on where they are standing.
 
-import { BUILDINGS, CANAL_DIG_SECONDS, CANAL_MAX_WORKERS, MAP_H, MAP_W, FESTIVAL_SQUARE, NIGHT_OUTING_CHANCE, OUT_PER_HOME, CLOTH_SHADES, type BuildingKind } from './defs';
+import {
+  BASE_KIND, BUILDINGS, CANAL_DIG_SECONDS, CANAL_MAX_WORKERS, FESTIVAL_SQUARE, MAP_H, MAP_W, NIGHT_OUTING_CHANCE, OUT_PER_HOME, CLOTH_SHADES, STAY_SECONDS,
+  WORK_SECONDS, type BuildingKind,
+} from './defs';
 import { festivalOn } from './festivals';
 import { findPath, isRoad, isWalkable, type Rect } from './path';
 import {
-  centreOf, floodCanals, payRaised, hasAdjacentWater, inBounds, random, tileIndex, townHall,
+  centreOf, floodCanals, payRaised, hasAdjacentWater, inBounds, random as draw, tileIndex, townHall,
   type Building, type Citizen, type GameState,
 } from './state';
 import { isChild } from './variants';
@@ -17,16 +20,30 @@ const SPEED_ROAD = 1.6;
 /** Path searches allowed per simulation step, so a crowd never stalls a frame. */
 const PATHS_PER_STEP = 6;
 
-export const VISITABLE: ReadonlySet<BuildingKind> = new Set<BuildingKind>([
-  'townhall', 'well', 'market', 'barn', 'windmill', 'tavern', 'fountain', 'garden', 'field',
-  'cottage', 'cottage_2', 'cottage_3', 'bench', 'statue',
-  'coop', 'sheep_pen', 'cow_pen',
-  'workshop', 'bakery', 'school', 'bandstand', 'chapel', 'clock_tower',
-  'townhall_2', 'townhall_3', 'townhall_4', 'townhall_5', 'market_2', 'tavern_2',
-  'barn_2', 'barn_3', 'barn_4', 'barn_5', 'coop_2', 'well_2', 'bakery_2', 'workshop_2', 'workshop_3', 'jetty', 'school_2', 'school_3', 'school_4', 'school_5',
+/**
+ * Where villagers have something to do, by the first kind of the family: they
+ * stay a while to work, fish, sit or play (src/render/poses.ts draws it).
+ */
+export const BUSY: ReadonlySet<BuildingKind> = new Set<BuildingKind>([
+  'field', 'garden', 'workshop', 'sawmill', 'woodcutter_lodge', 'stonecutter_yard', 'quarry', 'mine',
+  'jetty', 'fishing_dock', 'boathouse', 'bench', 'fountain', 'bandstand', 'statue', 'maypole',
 ]);
+/** Where they only call in, look about and go on. */
+const CALLS: ReadonlySet<BuildingKind> = new Set<BuildingKind>([
+  'townhall', 'well', 'market', 'barn', 'windmill', 'tavern', 'cottage', 'coop', 'sheep_pen', 'cow_pen', 'bakery', 'school', 'chapel', 'clock_tower',
+]);
+export const isBusyPlace = (kind: BuildingKind): boolean => BUSY.has(BASE_KIND[kind]);
+export const VISITABLE: ReadonlySet<BuildingKind> = new Set((Object.keys(BUILDINGS) as BuildingKind[]).filter((kind) => isBusyPlace(kind) || CALLS.has(BASE_KIND[kind])));
 
 let budget = 0;
+
+/** Villagers roll dice of their own, so that where they walk never changes what trade or the orders bring. Not saved. */
+const dice = new WeakMap<GameState, { rng: number }>();
+function random(state: GameState): number {
+  let own = dice.get(state);
+  if (!own) dice.set(state, own = { rng: state.seed ^ Math.floor(state.time) });
+  return draw(own);
+}
 
 function rectOf(b: Building): Rect {
   const def = BUILDINGS[b.kind];
@@ -68,14 +85,14 @@ function makeCitizen(state: GameState, home: number, x: number, y: number): Citi
   return {
     id: state.nextId++, home, x, y, px: x, py: y, dirX: 0, dirY: 1,
     path: [], pi: 0, state: 'home', timer: 0, dest: 0,
-    tint: Math.floor(random(state) * CLOTH_SHADES), hidden: true, walking: false,
+    tint: Math.floor(draw(state) * CLOTH_SHADES), hidden: true, walking: false,
   };
 }
 
 export function spawnCitizen(state: GameState, home: Building): Citizen {
   const centre = centreOf(home);
   const c = makeCitizen(state, home.id, centre.x, centre.y);
-  c.timer = 1 + random(state) * 8;
+  c.timer = 1 + draw(state) * 8;
   state.citizens.push(c);
   return c;
 }
@@ -196,9 +213,19 @@ function startTrip(state: GameState, c: Citizen): void {
     c.timer = 5;
     return;
   }
+  // During a festival everybody goes to the square.
   const hall = festivalOn(state) ? townHall(state) : undefined;
   const spot = hall ? squareSpot(state, hall) : null;
-  const destId = spot ? hall!.id : state.places[Math.floor(random(state) * state.places.length)]!;
+  let destId = spot ? hall!.id : 0;
+  // Of three places they think of, one with something to do, and of those the nearest.
+  let least = Infinity;
+  for (let i = 0; i < 3 && !spot; i++) {
+    const id = state.places[Math.floor(random(state) * state.places.length)]!;
+    const b = state.byId.get(id);
+    if (!b) continue;
+    const cost = Math.abs(b.x - home.x) + Math.abs(b.y - home.y) + (isBusyPlace(b.kind) ? 0 : MAP_W);
+    if (cost < least) { least = cost; destId = id; }
+  }
   const dest = state.byId.get(destId);
   const door = doorTile(state, home);
   if (!dest || dest === home || door < 0) {
@@ -524,7 +551,9 @@ export function stepCitizens(state: GameState, dt: number): void {
             faceTile(c, c.digTile);
           } else {
             c.state = 'visiting';
-            c.timer = walker ? 0.5 + random(state) * 3 : 2 + random(state) * (festivalOn(state) ? 30 : 5);
+            const at = state.byId.get(c.dest);
+            const [min, max] = festivalOn(state) || (at && isBusyPlace(at.kind)) ? WORK_SECONDS : STAY_SECONDS;
+            c.timer = walker ? 0.5 + random(state) * 3 : min + random(state) * (max - min);
           }
         }
         break;
