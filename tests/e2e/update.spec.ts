@@ -25,8 +25,29 @@ interface Site {
   clearRequests(): void;
   /** Serves the second version from now on. With `changeAge4`, also re-hashes models-a4 and the JS bundle. */
   publishSecondVersion(options?: { changeAge4?: boolean }): Promise<{ newAge4?: string }>;
+  /** Serves a minimal legacy service worker (`models.bin` + unhashed thumbnails, no `__hashes__`), or restores the built site. */
+  serveLegacy(on: boolean): void;
   close(): Promise<void>;
 }
+
+const LEGACY_SW = `
+const CACHE = 'meadowmere-legacy';
+self.addEventListener('install', (event) => {
+  event.waitUntil(
+    caches.open(CACHE).then((cache) => cache.addAll([
+      './',
+      './index.html',
+      './models.bin',
+      './thumbs/cottage_a2.png',
+      './thumbs/townhall_a4.png',
+    ])),
+  );
+});
+self.addEventListener('activate', (event) => {
+  event.waitUntil(self.clients.claim());
+});
+self.addEventListener('fetch', () => {});
+`;
 
 /** Serves dist/ with Vite's own preview server, with the second version's files layered on top once published. */
 async function startSite(): Promise<Site> {
@@ -93,6 +114,19 @@ async function startSite(): Promise<Site> {
       nextOverrides.set('/index.html', { type: 'text/html', body: html });
       overrides = nextOverrides;
       return { newAge4 };
+    },
+    serveLegacy(on: boolean) {
+      if (!on) {
+        overrides = new Map();
+        return;
+      }
+      overrides = new Map<string, { type: string; body: string | Uint8Array }>([
+        ['/sw.js', { type: 'text/javascript', body: LEGACY_SW }],
+        ['/index.html', { type: 'text/html', body: '<!doctype html><title>Legacy</title><script>navigator.serviceWorker.register("./sw.js");</script>' }],
+        ['/models.bin', { type: 'application/octet-stream', body: new Uint8Array([1, 2, 3, 4]) }],
+        ['/thumbs/cottage_a2.png', { type: 'image/png', body: new Uint8Array([137, 80, 78, 71]) }],
+        ['/thumbs/townhall_a4.png', { type: 'image/png', body: new Uint8Array([137, 80, 78, 71]) }],
+      ]);
     },
     close: () => server.close(),
   };
@@ -312,5 +346,64 @@ test('a grown village keeps all ages offline after an update and reuses unchange
     return !b.loaded || !drawnLook || drawnLook.kind !== expectedLook?.kind || drawnLook.age !== expectedLook.age;
   });
   expect(wrong, 'every building wears its loaded age look offline after updating').toEqual([]);
+  await context.setOffline(false);
+});
+
+test('updating from the live legacy cache (models.bin and unhashed thumbs) installs all age packs before going offline', async ({ page, context }) => {
+  const grown = buildBenchmarkVillage(BENCH_SEED);
+  const save = serialize(grown, Date.now());
+  await page.addInitScript(({ key, data }) => {
+    if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify(data));
+  }, { key: SAVE_KEY, data: save });
+
+  // First visit runs the legacy release: one models.bin and unhashed thumbs, no __hashes__.
+  site.serveLegacy(true);
+  await page.goto(site.url);
+  await waitForController(page);
+  expect(await cacheNames(page)).toEqual(['meadowmere-legacy']);
+
+  // Deploy the new split-pack build and let its service worker install while online.
+  site.serveLegacy(false);
+  await checkForUpdate(page);
+  await waitForWaitingVersion(page);
+
+  // Activate the waiting worker (deleting meadowmere-legacy), then cut the network
+  // BEFORE the new game ever loads so no background age caching can run.
+  await page.evaluate(async () => {
+    const reg = await navigator.serviceWorker.getRegistration();
+    reg!.waiting!.postMessage('skip-waiting');
+  });
+  await expect.poll(() => cacheNames(page), { timeout: 15_000 }).toHaveLength(1);
+  await expect.poll(async () => (await cacheNames(page))[0]).not.toBe('meadowmere-legacy');
+
+  await context.setOffline(true);
+  await page.reload();
+  await waitForGame(page);
+  expect(await page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+
+  // Every look-bearing building in the grown village wears its exact loaded age model offline.
+  const check = await page.evaluate(() => {
+    const g = (window as GameWindow).meadowmere!;
+    const r = g.renderer as unknown as {
+      buildingModel(id: number): string | undefined;
+      models: { has(key: string): boolean };
+    };
+    return {
+      era: g.state.era,
+      buildings: g.state.buildings.map((b) => {
+        const drawn = r.buildingModel(b.id);
+        return { kind: b.kind, drawn, loaded: drawn ? r.models.has(drawn) : true };
+      }),
+    };
+  });
+  expect(check.era).toBe(grown.era);
+  const wrong = check.buildings.filter((b) => {
+    const want = lookModel(b.kind, check.era);
+    if (!want) return false;
+    const expectedLook = lookOf(want);
+    const drawnLook = b.drawn ? lookOf(b.drawn) : null;
+    return !b.loaded || !drawnLook || drawnLook.kind !== expectedLook?.kind || drawnLook.age !== expectedLook.age;
+  });
+  expect(wrong, 'every building wears its right age look offline after updating from models.bin').toEqual([]);
   await context.setOffline(false);
 });

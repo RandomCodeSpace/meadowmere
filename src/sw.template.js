@@ -58,6 +58,11 @@ async function inspectOldCaches() {
     for (const req of await oldCache.keys()) {
       const abs = new URL(req.url).origin + new URL(req.url).pathname;
       if (!byUrl.has(abs)) byUrl.set(abs, { cache: oldCache, req });
+      if (/\/models\.bin$/.test(new URL(abs).pathname)) {
+        // Legacy live cache kept every age in one models.bin: treat all age packs as held.
+        for (const age of Object.keys(AGE_ASSETS)) heldAgeKeys.add(`models-a${age}.bin`);
+        continue;
+      }
       const ageKey = logicalAgeKey(abs);
       if (ageKey) heldAgeKeys.add(ageKey);
     }
