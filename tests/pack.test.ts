@@ -11,7 +11,7 @@ import {
   allModelKeys, decodePack, isGzip, thumbnailKeys,
 } from '../src/render/pack';
 import { FAR_MODELS } from '../src/sim/defs';
-import { lookKeys } from '../src/sim/looks';
+import { lookKeys, lookOf } from '../src/sim/looks';
 import {
   THUMB_SIZE, bakeGlb, buildModelPack, buildThumbnail, decodePng, encodePng, packedThumbnails, readModel,
 } from '../tools/assets.mjs';
@@ -133,6 +133,12 @@ describe('model pack', () => {
       expect(lit.get(key), key).toBeGreaterThan(0);
     }
     for (const key of ['tree_oak', 'tree_pine', 'field_a2', 'road', 'rock', 'citizen_body_a1', 'citizen_head']) expect(lit.get(key) ?? 0, key).toBe(0);
+    // The lamp at the door of a public building keeps its own colour; homes and pens have none.
+    const own = new Set(models.filter((m) => m.lit?.includes(2)).map((m) => m.name));
+    for (const kind of ['market', 'school', 'tavern', 'clock_tower', 'caravan_stop', 'barn', 'windmill', 'woodcutter_lodge', 'stonecutter_yard', 'bakery', 'sawmill', 'workshop', 'basket_weaver', 'water_mill'] as const) {
+      for (const key of lookKeys().filter((k) => lookOf(k)?.kind === kind)) expect(own.has(key), key).toBe(true);
+    }
+    for (const key of ['cottage_a3', 'cottage_a4_2', 'townhall_a4', 'coop_a3', 'lamp_a4']) expect(own.has(key), key).toBe(false);
     // Every marked vertex came from a lit material, whatever its shading.
     for (const model of models) {
       if (!model.lit) continue;
