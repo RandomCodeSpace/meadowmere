@@ -318,6 +318,45 @@ def planks():
     return parts
 
 
+def girder(x, z, col, light, y0=-.5, y1=.5):
+    """An I-beam lying towards the viewer."""
+    d, y = y1-y0, (y0+y1)/2
+    return [box(.4, d, .08, (x, y, z+.13), light, b=.015), box(.4, d, .08, (x, y, z-.13), col, b=.015), box(.1, d, .2, (x, y, z), col, b=.01)]
+
+
+@icon("steel", yaw=34, pitch=20)
+def steel():
+    return girder(-.23, -.2, "#7C8B9B", "#A9B7C4")+girder(.23, -.2, "#7C8B9B", "#A9B7C4")+girder(0, .15, "#8A99A8", "#C3CFD9")
+
+
+@icon("brick", yaw=32, pitch=24)
+def brick():
+    parts = []
+    for i, (x, y, z, turn, col) in enumerate(((-.27, 0, -.26, 0, "#C4543C"), (.27, 0, -.26, 0, "#B84733"), (0, .02, -.02, 0, "#D8654A"), (.05, -.02, .22, 14, "#C9563C"))):
+        parts.append(box(.5, .34, .22, (x, y, z), col, (0, 0, turn), .035))
+        parts += [disc(.04, .02, (x+d*math.cos(math.radians(turn)), y-.172+d*math.sin(math.radians(turn)), z), "#8E3526", 10, .004) for d in (-.13, 0, .13)]
+    return parts
+
+
+@icon("composite", yaw=30, pitch=22)
+def composite():
+    """Light beams of woven fibre with a honeycomb inside."""
+    parts = []
+    for x, z, col, edge in ((-.24, -.17, "#3E8C86", "#7FD3C6"), (.24, -.17, "#377F7A", "#7FD3C6"), (0, .17, "#4BA39A", "#A6E6DA")):
+        parts += [box(.42, .96, .28, (x, .02, z), col, b=.04), box(.34, .03, .2, (x, -.475, z), "#EAF7F1", b=.01)]
+        parts += [disc(.045, .02, (x+dx, -.495, z+dz), edge if (i % 2) else col, 6, .003) for i, (dx, dz) in enumerate(((-.11, .045), (0, .045), (.11, .045), (-.055, -.045), (.055, -.045)))]
+        parts += [box(.43, .05, .29, (x, y, z), edge, b=.012) for y in (-.2, .1)]
+    return parts
+
+
+@icon("glass", yaw=24, pitch=10)
+def glass():
+    parts = []
+    for x, y, z, col in ((.13, .2, .06, "#8FD3EA"), (0, .02, 0, "#A9E1F2"), (-.13, -.16, -.06, "#C6EFFA")):
+        parts += [box(.66, .05, .74, (x, y, z), col, b=.02), slab([(x-.27, z-.02), (x-.02, z+.29), (x+.09, z+.29), (x-.27, z-.16)], .012, WHITE, y-.03, .002)]
+    return parts+[box(.98, .56, .08, (0, .02, -.46), BROWN_L, b=.025)]
+
+
 @icon("carrot", yaw=0, pitch=0)
 def carrot():
     parts = [apply(c.cone(.03, .2, .82, (0, 0, -.12), "#F08A2E", 10)), ball(.2, (0, 0, .29), "#F08A2E", (1, 1, .5), 2)]
