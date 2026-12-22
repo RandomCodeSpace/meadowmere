@@ -7,7 +7,7 @@ import { BUILDINGS } from '../../src/sim/defs';
 import { QUESTS } from '../../src/sim/quests';
 import { serialize } from '../../src/sim/save';
 import { TOWNHALL_X, TOWNHALL_Y, newGame, townHall, xpForLevel } from '../../src/sim/state';
-import { SAVE_KEY, openGame, snapshot, test, type GameWindow, dragRow,
+import { SAVE_KEY, openGame, snapshot, test, type GameWindow, closeStrip, dragRow,
 } from './helpers';
 import { placeNear } from './waterside';
 
@@ -166,6 +166,8 @@ test('the canal goal shows a shore tile above the menu and waits after one tap',
   const tile = (await pointer(page))!;
   await page.touchscreen.tap(tile.x, tile.y);
   await expect.poll(() => page.evaluate(() => (window as GameWindow).meadowmere!.state.canals.size)).toBe(1);
+  // The goal's flag makes room for the open strip.
+  await closeStrip(page);
   await page.locator('#quest').tap();
   await expect(page.locator('#toasts')).toContainText('Villagers will dig');
   await expect(page.locator('#guide')).toBeHidden();
