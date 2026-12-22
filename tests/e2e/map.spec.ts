@@ -157,29 +157,38 @@ test('the map names what wants the player and goes there', async ({ page }) => {
   expect(at.x).toBeLessThan(0.9);
 });
 
-test('equal upgrades are one card with a count, and each tap shows another of them', async ({ page }) => {
+test('the hall counts what is behind, marks it on the map, and each tap on a group shows the next of them', async ({ page }) => {
   const ids: number[] = [];
   await openVillage(page, (s) => {
     s.coins = 50_000;
     s.goods.wood = s.goods.stone = s.goods.planks = 50;
     ids.push(put(s, 'cottage', TOWNHALL_X - 8, TOWNHALL_Y).id, put(s, 'cottage', TOWNHALL_X + 8, TOWNHALL_Y + 3).id);
   });
-  const list = page.locator('#btn-upgrades');
   const panel = page.locator('#panel');
+  const marks = (): Promise<number> => page.evaluate(() => {
+    const r = (window as GameWindow).meadowmere!.renderer as unknown as { icons: Map<string, { count: number }> };
+    return r.icons.get('behind')!.count;
+  });
+  expect(await marks()).toBe(0);
   const seen: number[] = [];
-  for (let i = 0; i < 2; i++) {
+  for (let i = 0; i < 3; i++) {
     if (await panel.isVisible()) await panel.locator('.close').tap();
+    // Build says how many can be improved, and leads to the hall.
     await page.locator('#toolbar [data-tool="build"]').tap();
-    await list.tap();
-    const card = page.getByRole('button', { name: /^Cottage → .* 2 of them/ });
-    await expect(card).toHaveCount(1);
-    await expect(page.locator('#sheet')).not.toContainText(/\d+, \d+/);
-    await card.tap();
-    await expect(page.locator('#panel [data-act="upgrade"]')).toBeVisible();
+    await page.locator('#btn-upgrades').tap();
+    const homes = panel.locator('[data-group="homes"]');
+    await expect(homes).toHaveAttribute('aria-label', /^Homes: \d+ of \d+ up to date\. Show the next one$/);
+    await expect.poll(marks).toBeGreaterThanOrEqual(2);
+    await homes.tap();
+    await expect(panel.locator('[data-act="upgrade"]')).toBeVisible();
+    // The marks are the hall's own: another strip has none.
+    await expect.poll(marks).toBe(0);
     await settled(page);
     seen.push(await selected(page));
   }
-  expect(seen.sort()).toEqual(ids.sort());
+  // The two of them, then round again.
+  expect(seen.slice(0, 2).sort()).toEqual(ids.sort());
+  expect(seen[2]).toBe(seen[0]);
 });
 
 test('a tap on a roof opens that house, not what stands behind it, and never a tool beside the finger', async ({ page }) => {

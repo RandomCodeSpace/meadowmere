@@ -26,7 +26,7 @@ test('only Settings changes village speed, which persists through reloads and ad
   const select = page.getByLabel('Game speed');
   await expect(select).toHaveValue('1');
   await select.selectOption('10');
-  await page.locator('#sheet-card [data-act="close"]').tap();
+  await page.locator('#panel .close').tap();
   await expectSpeed(page, 10);
 
   const saved = await page.evaluate(() => {
@@ -44,6 +44,6 @@ test('only Settings changes village speed, which persists through reloads and ad
   await page.locator('#btn-settings').tap();
   await expect(select).toHaveValue('10');
   await select.selectOption('1');
-  await page.locator('#sheet-card [data-act="close"]').tap();
+  await page.locator('#panel .close').tap();
   await expectSpeed(page, 1);
 });

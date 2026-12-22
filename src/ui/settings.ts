@@ -149,8 +149,8 @@ export class SettingsView implements PanelView {
 
   private checkStorage(panel: Panel): void {
     const say = (kept: boolean | null): void => {
-      this.safety = !isStandalone() ? 'Add Meadowmere to your Home Screen to keep your village safe'
-        : kept === false ? 'Back up now and then: the browser may clear saves' : 'Your village is kept on this phone';
+      this.safety = !isStandalone() ? 'Safer on the Home Screen'
+        : kept === false ? 'Back up now and then' : 'Kept on this phone';
       const el = panel.view === this ? panel.dyn('note') : null;
       if (el && this.tab === 'village') setText(el, this.safety);
     };
