@@ -57,6 +57,8 @@ export interface HudHandlers {
   move(building: Building): void;
   /** Improve a home into `to`, the kind its button showed. */
   upgrade(id: number, to: BuildingKind): void;
+  /** Lends the builders at work on a building a hand. */
+  lend(id: number): void;
   /** Buy a plot of wild land at `price`, the price its button showed. */
   buy(plot: number, price: number): void;
   settings(settings: Settings): void;
@@ -351,6 +353,7 @@ export class Hud {
       mark: (ids) => this.handlers.mark(ids),
       other: (act) => {
         switch (act) {
+          case 'lend': this.handlers.lend(hall.id); break;
           case 'move': this.handlers.move(hall); break;
           case 'remove': this.requestRemoval(hall); break;
           case 'orders': this.showOrders(); break;
@@ -372,7 +375,8 @@ export class Hud {
       upgrade: (id, to) => this.handlers.upgrade(id, to),
       say: (text) => this.toast(text),
       other: (act) => {
-        if (act === 'move') this.handlers.move(school);
+        if (act === 'lend') this.handlers.lend(school.id);
+        else if (act === 'move') this.handlers.move(school);
         else if (act === 'remove') this.requestRemoval(school);
       },
     });
@@ -399,6 +403,7 @@ export class Hud {
       case 'remove': this.requestRemoval(b); break;
       case 'move': this.handlers.move(b); break;
       case 'upgrade': this.handlers.upgrade(b.id, target.dataset.to as BuildingKind); break;
+      case 'lend': this.handlers.lend(b.id); break;
       case 'hands': this.handlers.switchHands(b.id, target.getAttribute('aria-pressed') !== 'true'); break;
       case 'assign': this.handlers.assign(b.id, (target.dataset.crop || null) as CropKind | null); break;
     }

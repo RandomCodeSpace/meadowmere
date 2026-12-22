@@ -1596,6 +1596,37 @@ export const ERAS: readonly EraDef[] = [
   },
 ];
 
+/**
+ * After the last age the town hall earns stars, one after another: each is a
+ * goal (see quests.ts), and stays for good. `need`: how much of what it asks
+ * for (`best`: the share of all buildings and key skills that are up to date).
+ */
+export interface StarDef {
+  id: `star_${string}`;
+  text: string;
+  ask: 'best' | 'fish' | 'wishes' | 'level';
+  need: number;
+  reward: number;
+}
+export const STARS: readonly StarDef[] = [
+  { id: 'star_best', text: 'Bring everything in the Sky City up to date', ask: 'best', need: 1, reward: 50000 },
+  { id: 'star_level30', text: 'Reach level 30', ask: 'level', need: 30, reward: 60000 },
+  { id: 'star_fish', text: 'Fill the whole fish book', ask: 'fish', need: 14, reward: 70000 },
+  { id: 'star_wishes', text: 'Grant 2,500 wishes', ask: 'wishes', need: 2500, reward: 80000 },
+  { id: 'star_level50', text: 'Reach level 50', ask: 'level', need: MAX_LEVEL, reward: 100000 },
+];
+/** How much more the villagers pay for each star. */
+export const STAR_TAXES = 0.05;
+
+/**
+ * The player can lend the builders a hand wherever something is built or
+ * improved: a tap takes HAND_SECONDS off the work, once in HAND_GAP seconds
+ * for each site, so a third of it at most. There is always a site or two in
+ * the later ages, when little else is left to do by hand.
+ */
+export const HAND_SECONDS = 10;
+export const HAND_GAP = 30;
+
 /** How long improving a building takes, by the level it is raised to: the first is for level 2. The town hall's times are in ERAS (`raiseSeconds`). */
 export const IMPROVE_SECONDS: readonly number[] = [30, 60, 2 * 60, 4 * 60, 6 * 60, 10 * 60];
 

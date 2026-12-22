@@ -78,7 +78,8 @@ at most one button. It has no box and no close button, and takes no touch but on
 | close | coral | closes; coral is otherwise only for what is missing |
 
 A locked button stays in its place, pale, with a lock and what opens it. While a building is being improved the
-same button is pale and counts down; the quiet sweep over the strip stops the work and gives everything back.
+same place holds "Lend a hand" with the time that is left: a tap takes a few seconds off the work, and it is pale until
+the builders need one again. The quiet sweep over the strip stops the work and gives everything back.
 
 ## The hand
 

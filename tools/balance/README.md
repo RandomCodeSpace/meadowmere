@@ -38,7 +38,7 @@ Flags:
 
 ## Things to do
 
-`tools/balance/things.ts` looks every four seconds of play at how many different useful things a player could do (`usefulThings`: harvest, collect, sow, fish, each wish that can be granted now, improve, research, the goal, a home, land, a caravan, the merchant). The report shows the share of play with at least three and with none, and the longest stretch with fewer than three and with none in each era.
+`tools/balance/things.ts` looks every four seconds of play at how many different useful things a player could do (`usefulThings`: harvest, collect, sow, fish, each wish that can be granted now, improve, lending the builders a hand, research, the goal, a home, land, a caravan, the merchant). What can always be had for a few coins and nobody needs, such as another haystack, does not count. The report shows the share of play with at least three and with none, the longest stretch with fewer than three and with none in each era, the share with fewer than two (what saving for a big price feels like), and the share with at least three within the last 30 seconds: a quick player leaves nothing open for long, so the first number alone looks worse the better they play. The aim is 85% in every age.
 
 ## The ages
 

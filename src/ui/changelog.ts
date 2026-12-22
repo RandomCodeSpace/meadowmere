@@ -75,6 +75,8 @@ export const CHANGELOG: ChangeEntry[] = [
       'The school teaches 12 more skills, for the Green City and the Sky City.',
       'A village from before keeps its people, land and buildings. A Market Town is a Steam Town now, and a City an Electric City.',
       'The travelling merchant now trades with you when your stores are full too.',
+      'Lend your builders a hand: tap a building they work on, then the green button. It is ready a little sooner each time.',
+      'After the Sky City your town hall earns stars. Each star is a big goal, and makes your villagers pay a little more.',
     ],
   },
   {

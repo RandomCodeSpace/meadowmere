@@ -23,7 +23,7 @@ import {
   placeBuilding, placementError, plantCrop, plotsBought, plotsOwned, produceReady, removeBuilding,
   tileIndex, townHall, upgradeBuilding, upgradeError, upgradePrice,
   type Building, type GameState, type Order,
-  defNow,
+  canLendHand, defNow, lendHand,
 } from '../../src/sim/state';
 import {
   canFill, caravanHere, fillOrder, merchantHere, swapError, swapWithMerchant,
@@ -1820,6 +1820,12 @@ function takeOneAction(ctx: ActionCtx): boolean {
   if (harvestOneRipe(ctx)) return true;
   if (fields.some((f) => !f.crop) && plantOneEmpty(ctx)) return true;
   if (collectOneReadyPen(ctx, true)) return true;
+  // With nothing better to do, an attentive player lends the builders a hand.
+  const site = spec.kind === 'attentive' ? state.sites.find((b) => canLendHand(state, b)) : undefined;
+  if (site && lendHand(state, site.id) !== null) {
+    ctx.totalActions++;
+    return true;
+  }
   return false;
 }
 

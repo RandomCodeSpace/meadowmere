@@ -2,12 +2,12 @@
 // Pure data and logic: nothing here touches the DOM or the renderer.
 
 import {
-  BASE_STORAGE, BASE_KIND, BUILDINGS, BUILD_LIMITS, CROPS, IRRIGATION_RADIUS, LEVEL_XP, MAP_H, MAP_W,
+  BASE_STORAGE, BASE_KIND, BUILDINGS, BUILD_LIMITS, CROPS, HAND_GAP, HAND_SECONDS, IRRIGATION_RADIUS, LEVEL_XP, MAP_H, MAP_W,
   MAX_HELP, MAX_LEVEL, REFUND, REQUEST_SLOTS, START_COINS, START_FOOD, WATER_VERSION, builtAs, isKind,
   LAND_LEVEL_CAP, LAND_LEVEL_FIRST, LAND_PLOTS_PER_LEVEL, LAND_PRICE_BASE, LAND_PRICE_GROWTH, LAND_PRICE_ROUND,
   LAND_PRICE_STEP, LAND_XP_SHARE, RING_PRICE_BASE, RING_PRICE_STEP,
   MATERIALS, OUTCROP_STONE, ROCK_STONE, TREE_REGROW_SECONDS, TREE_WOOD,
-  ORIGINAL_MAP_SIZE, VALLEY_MAP_SIZE, PLOT_COUNT, PLOT_MIN_LAND, PLOT_SIZE, PLOTS_X, PLOTS_Y, RING, START_PLOT_X, START_PLOT_Y,
+  STARS, STAR_TAXES, ORIGINAL_MAP_SIZE, VALLEY_MAP_SIZE, PLOT_COUNT, PLOT_MIN_LAND, PLOT_SIZE, PLOTS_X, PLOTS_Y, RING, START_PLOT_X, START_PLOT_Y,
   type BuildingDef, type BuildingKind, type CropKind, type FishKind, type Helped, type NeedKind, type Region, type RequestKind, type Resource, type TechKind,
   type Stored,
 } from './defs';
@@ -40,6 +40,8 @@ export interface Building {
    * was: its homes, its work and its room in the store all go on.
    */
   improvement?: { to: BuildingKind; startedAt: number };
+  /** Game time when the player last lent the builders a hand here (see `lendHand`). Not saved. */
+  lentAt?: number;
   /** Pens only: game time (seconds) when the batch now being made was started. */
   batchStart: number;
   // The rest is only meaningful for homes.
@@ -1297,6 +1299,17 @@ export function helpedBy(kind: BuildingKind): Helped | null {
   return produce.gives === 'wood' || produce.gives === 'stone' ? produce.gives : null;
 }
 
+const STAR_IDS: ReadonlySet<string> = new Set(STARS.map((star) => star.id));
+/** True for a goal that gives the town hall a star. */
+export const isStar = (goal: string): boolean => STAR_IDS.has(goal);
+
+/** Stars the town hall has earned, for good. */
+export function hallStars(state: GameState): number {
+  let n = 0;
+  for (const id of state.goalsPaid) if (isStar(id)) n++;
+  return n;
+}
+
 /**
  * Works out what the helpers add, everywhere: those of the whole village add
  * up, and of those that reach only so far the best one near a building counts.
@@ -1314,7 +1327,7 @@ export function refreshBonuses(state: GameState): void {
       more[helps.what] += helps.bonus * helpMore(state, b.kind);
     }
   }
-  state.taxBonus = Math.min(MAX_HELP, village.taxes) + more.taxes;
+  state.taxBonus = Math.min(MAX_HELP, village.taxes) + more.taxes + STAR_TAXES * hallStars(state);
   for (const b of state.producers) {
     const what = helpedBy(b.kind);
     let best = 0;
@@ -1565,6 +1578,24 @@ export function cancelImprovement(state: GameState, id: number): Cost | null {
   state.improveAll = state.improveAll.filter((first) => first !== BASE_KIND[b.kind]);
   state.rev++;
   return refund;
+}
+
+/** True when the player can lend the builders a hand here now: something is built or improved, and the last time is long enough ago. */
+export const canLendHand = (state: GameState, b: Building): boolean =>
+  !!(b.construction ?? b.improvement) && state.time - (b.lentAt ?? -HAND_GAP) >= HAND_GAP;
+
+/** Lends the builders a hand: the work is done a little sooner, never before now. Returns the seconds taken off, or null when it cannot be done. */
+export function lendHand(state: GameState, id: number): number | null {
+  const b = state.byId.get(id);
+  if (!b || !canLendHand(state, b)) return null;
+  const work = (b.construction ?? b.improvement)!;
+  const total = b.construction ? buildTime(state, b.construction.kind) : improveTime(state, b.improvement!.to);
+  const off = Math.min(HAND_SECONDS, Math.max(0, total - (state.time - work.startedAt)));
+  work.startedAt -= off;
+  b.lentAt = state.time;
+  // A site is drawn by how far it has come.
+  state.rev++;
+  return off;
 }
 
 /** The work is done: the building is the next kind from now on. */

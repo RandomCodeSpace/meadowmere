@@ -3,14 +3,14 @@
 // buildings that are behind carry a small mark on the map while this is open.
 
 import { icon, iconName } from '../icons';
-import { BUILDINGS, ERAS, type BuildingKind, type Group } from '../sim/defs';
+import { BUILDINGS, ERAS, STARS, STAR_TAXES, type BuildingKind, type Group } from '../sim/defs';
 import { eraNeeds, populationCap, type EraNeed } from '../sim/eras';
 import { toGive } from '../sim/requests';
 import { improveTime } from '../sim/research';
-import { defNow, improvementCost, upgradeError, type Building, type GameState } from '../sim/state';
+import { defNow, hallStars, improvementCost, upgradeError, type Building, type GameState } from '../sim/state';
 import { canFill, caravanHere } from '../sim/trade';
 import { markShort, pictureOf, priceHtml, priceWords } from './build';
-import { quietHtml } from './details';
+import { lendHtml, quietHtml, refreshLend } from './details';
 import { escapeHtml, formatTime, number, setText } from './dom';
 import { factsHtml } from './facts';
 import { button, dyn, type Panel, type PanelView } from './panel';
@@ -67,7 +67,8 @@ export class HallView implements PanelView {
     // The level only while it is short: with the rest done, it is what the button waits for.
     const figures = work ? [] : eraNeeds(state, state.era + 1).filter((n) => FIGURES[n.kind] && !(n.kind === 'level' && n.met));
     const met = figures.map((n) => (n.met ? 1 : 0)).join('');
-    const wrote = panel.write(`hall|${b.id}|${b.kind}|${state.era}|${why}|${met}|${this.groups.map((g) => `${g.have}/${g.need}${g.missing.map((m) => m.kind).join('+')}`).join()}`, 'hall', 'Town hall', () => {
+    const stars = hallStars(state);
+    const wrote = panel.write(`hall|${b.id}|${b.kind}|${state.era}|${stars}|${why}|${met}|${this.groups.map((g) => `${g.have}/${g.need}${g.missing.map((m) => m.kind).join('+')}`).join()}`, 'hall', 'Town hall', () => {
       const cap = populationCap(state.era + (next ? 1 : 0));
       const price = next ? priceOf(state, improvementCost(state, b.kind)) : [];
       // The level is a need of the price: while it is short the button says so.
@@ -75,10 +76,11 @@ export class HallView implements PanelView {
       const says = why === 'level' ? `. Opens at level ${to.level}` : why === 'needs' ? '. The village is not ready yet' : why ? '. Not enough to pay for it' : '';
       return {
         who: pictureOf(era.hall, state.era + (next ? 1 : 0), this.baseUrl), name: era.name, tags: ` <small>${state.era + (next ? 2 : 1)}/${ERAS.length}</small>`,
-        facts: factsHtml([{ icon: 'villagers', text: String(cap), label: `Room for ${cap} villagers` }]),
+        facts: factsHtml([{ icon: 'villagers', text: String(cap), label: `Room for ${cap} villagers` },
+          ...(next ? [] : [{ icon: 'star' as const, text: `${stars}/${STARS.length}`, label: `${stars} of ${STARS.length} stars. Each one brings ${Math.round(STAR_TAXES * 100)}% more taxes` }])]),
         middle: work ? `<p class="about">${escapeHtml(era.desc)}</p>`
           : `<div class="needs">${this.groups.map((g) => this.tile(state, g)).join('')}${figures.map((n) => this.figure(n)).join('')}</div>`,
-        actions: work ? `<button class="btn go" disabled aria-label="Becoming a ${era.name}"><span><b>Raising</b><span class="price">${icon('hammer')}${dyn('improve-left')}</span></span></button>`
+        actions: work ? lendHtml(state, b, '', 'improve-left')
           : next ? button('go', 'upgrade', `Raise the town hall: become a ${era.name} for ${priceWords(price)}${says}`,
           `<span><b>Raise</b><span class="price">${locked}</span></span>`, `${why ? ' disabled' : ''} data-to="${to.kind}"`) : '',
         over: `<span class="quiets">${button('quiet', 'orders', 'Wishes', `${icon('orders')}<em class="badge" data-dyn="orders" hidden></em>`)}`
@@ -86,6 +88,7 @@ export class HallView implements PanelView {
       };
     });
     if (wrote) this.priceKey = '';
+    refreshLend(panel, state, b);
     if (work) setText(panel.dyn('improve-left')!, formatTime(Math.max(0, work.startedAt + improveTime(state, work.to) - state.time)));
     for (const need of figures) {
       const el = panel.dyn(`have-${need.kind}`);

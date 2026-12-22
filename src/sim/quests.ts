@@ -1,11 +1,11 @@
 // A short chain of goals that teaches the game and gives the player direction.
 
-import { BASE_KIND, BUILDINGS, CROPS, ERAS, GOAL_WAIT_MINUTES, GROUPS, GROUP_INFO, OLD_GOALS, PLOT_COUNT, REGION_INFO, SEASON_DAYS, isKind, type BuildingKind, type Group, type Region, type TechKind, TECH_ORDER } from './defs';
-import { atLeast, upkeepGroup, leftBehind } from './eras';
+import { BASE_KIND, BUILDINGS, CROPS, ERAS, GOAL_WAIT_MINUTES, GROUPS, GROUP_INFO, OLD_GOALS, PLOT_COUNT, REGION_INFO, SEASON_DAYS, STARS, isKind, type BuildingKind, type Group, type Region, type StarDef, type TechKind, TECH_ORDER } from './defs';
+import { LAST_ERA, atLeast, upkeepGroup, leftBehind } from './eras';
 import { handsFamily, handsOn } from './hands';
 import { hands } from './research';
 import { payableWithin } from './resources';
-import { addXp, buildingIndex, filledCanalCount, improvementCost, landPrice, onWildLand, plotRect, plotsBought, plotsOwned, regionAt, type GameState } from './state';
+import { addXp, buildingIndex, filledCanalCount, improvementCost, landPrice, onWildLand, plotRect, plotsBought, plotsOwned, isStar, refreshBonuses, regionAt, type GameState } from './state';
 import { fishKindsCaught } from './water';
 import { dayCount } from './weather';
 
@@ -115,6 +115,20 @@ function readyGoals(era: number): Quest[] {
   }));
 }
 
+/** The goal of a star for the town hall. The next one comes up while this is far off. */
+function starGoal({ id, text, ask, need, reward }: StarDef): Quest {
+  const have = (s: GameState): number => (ask === 'level' ? s.level : ask === 'fish' ? fishKindsCaught(s) : s.stats.filled);
+  if (ask !== 'best') return { id, text, reward, waits: (s) => have(s) < need * 0.8, progress: (s) => [Math.min(have(s), need), need] };
+  return {
+    id, text, reward,
+    progress: (s) => {
+      const groups = leftBehind(s);
+      const total = groups.reduce((sum, g) => sum + g.total, 0);
+      return s.era < LAST_ERA ? [0, Math.max(1, total)] : [groups.reduce((sum, g) => sum + g.ready, 0), Math.max(1, total)];
+    },
+  };
+}
+
 export const QUESTS: Quest[] = [
   { id: 'cottage', building: 'cottage', text: 'Build a cottage', reward: 40, progress: (s) => [Math.min(homes(s), 1), 1] },
   { id: 'well', building: 'well', text: 'Dig a well nearby', reward: 40, progress: (s) => [count(s, 'well'), 1] },
@@ -214,6 +228,8 @@ export const QUESTS: Quest[] = [
   eraGoal('sky_city', 6, 30000),
   { id: 'skills42', text: 'Know every skill', reward: 40000, waits: (s) => s.known.size < TECH_ORDER.length - 1, progress: (s) => [Math.min(s.known.size, TECH_ORDER.length), TECH_ORDER.length] },
   { id: 'pop300', text: 'Grow to 300 villagers', reward: 40000, progress: (s) => [Math.min(s.population, 300), 300] },
+  // The time after the last age: stars for the town hall.
+  ...STARS.map(starGoal),
 ];
 
 /** True while the goal being worked on is reaching the next era. */
@@ -347,6 +363,7 @@ export function checkQuests(state: GameState): void {
     state.goalsPaid.push(quest.id);
     state.events.push({ type: 'quest', text: quest.text, reward: quest.reward });
     addXp(state, Math.round(quest.reward / 10));
+    if (isStar(quest.id)) refreshBonuses(state);
   }
 }
 

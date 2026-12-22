@@ -3,7 +3,7 @@
 
 import { icon, iconName, type IconName } from '../icons';
 import {
-  BUILDINGS, CROPS, CROP_ORDER, ERAS, IRRIGATION_GROWTH, NEED_INFO, NEED_ORDER, REGION_INFO, WEATHER, isKind,
+  BUILDINGS, CROPS, CROP_ORDER, ERAS, HAND_SECONDS, IRRIGATION_GROWTH, NEED_INFO, NEED_ORDER, REGION_INFO, WEATHER, isKind,
   type BuildingDef, type CropKind, type ProduceDef,
 } from '../sim/defs';
 import { regionEra } from '../sim/eras';
@@ -12,7 +12,7 @@ import { buildTime, hands, improveTime } from '../sim/research';
 import { cropPaceNote, momentAt, producePaceNote, produceRate } from '../sim/seasons';
 import { cropGrowthRate, weatherGrowthRate } from '../sim/sim';
 import {
-  amountOf, cropProgress, cropStage, defNow, improvementCost, isIrrigated, landError, plotLevel, plotPrice, plotRect, plotsForSale, plotsOwned, produceProgress, produceReady,
+  amountOf, canLendHand, cropProgress, cropStage, defNow, improvementCost, isIrrigated, landError, plotLevel, plotPrice, plotRect, plotsForSale, plotsOwned, produceProgress, produceReady,
   regionAt, upgradeError, waitsForRoom, type Building, type GameState,
 } from '../sim/state';
 import { seasonAt, weatherAt } from '../sim/weather';
@@ -57,6 +57,23 @@ export function quietHtml(b: Building): string {
     + `${!work && BUILDINGS[b.kind].removable === false ? '' : button('quiet', 'remove', clear, icon('sweep'))}</span>`;
 }
 
+/**
+ * What there is to do while the builders are at work: lending them a hand, with
+ * the time the work still takes. Pale while they need none (see `refreshLend`).
+ */
+export function lendHtml(state: GameState, b: Building, picture: string, left: string, rank: 'go' | 'also' = 'go'): string {
+  const work = BUILDINGS[(b.construction?.kind ?? b.improvement?.to)!].name;
+  return button(rank, 'lend', `Lend the builders a hand: ${work} is ready ${HAND_SECONDS} seconds sooner`,
+    `${picture}<span><b>Lend a hand</b><span class="price">${icon('hammer')}${dyn(left)}</span></span>`, canLendHand(state, b) ? '' : ' disabled');
+}
+
+/** Keeps that button true between two writes. */
+export function refreshLend(panel: Panel, state: GameState, b: Building): void {
+  const el = panel.find('[data-act="lend"]') as HTMLButtonElement | null;
+  const off = !canLendHand(state, b);
+  if (el && el.disabled !== off) el.disabled = off;
+}
+
 /** The button that improves a building in place, or says what opens it or how long the work still takes. `rank` is `also` beside something more pressing. */
 export function upgradeHtml(state: GameState, b: Building, baseUrl: string, rank: 'go' | 'also' = 'go'): string {
   const def = BUILDINGS[b.kind];
@@ -71,8 +88,7 @@ export function upgradeHtml(state: GameState, b: Building, baseUrl: string, rank
   const gains = gainsOf(def, to, state.era);
   const name = isKind(b.kind, 'townhall') ? ERAS[state.era + 1]?.name ?? to.name : to.name;
   if (why === 'busy') {
-    return `<button class="btn ${rank}" disabled aria-label="Improving to ${escapeHtml(to.name)}">${pictureOf(to.kind, state.era, baseUrl)}`
-      + `<span><b>${name}</b><span class="price">${icon('hammer')}${dyn('improve-left')}</span></span></button>`;
+    return lendHtml(state, b, pictureOf(to.kind, state.era, baseUrl), 'improve-left', rank);
   }
   const label = `Upgrade to ${to.name} for ${priceWords(price)}${gains.length ? `. ${gains.map((g) => g.label).join(', ')}` : ''}${says}`;
   return button(rank, 'upgrade', label, `${pictureOf(to.kind, state.era, baseUrl)}<span><b>${name}</b><span class="price">`
@@ -83,6 +99,7 @@ export function upgradeHtml(state: GameState, b: Building, baseUrl: string, rank
 export function refreshUpgrade(panel: Panel, state: GameState, b: Building): void {
   const { improvement } = b;
   if (improvement) setText(panel.dyn('improve-left')!, formatTime(improveTime(state, improvement.to) - (state.time - improvement.startedAt)));
+  refreshLend(panel, state, b);
   const el = panel.find('[data-act="upgrade"]');
   if (el && BUILDINGS[b.kind].upgradeTo) markShort(el, priceOf(state, improvementCost(state, b.kind)));
 }
@@ -198,12 +215,15 @@ export class DetailsView implements PanelView {
     this.write(`site|${b.id}|${site.kind}|${site.startedAt}`, awningOf(site.kind), () => ({
       who: pictureOf(site.kind, this.era, this.baseUrl), name: target.name, facts: factsHtml(factsOf(target, state.era).slice(0, 3)),
       middle: progress('building', 'Under construction'),
+      actions: lendHtml(state, b, icon('hammer'), 'site-left'),
       over: quietHtml(b),
     }));
     const total = buildTime(state, site.kind);
     const elapsed = Math.max(0, state.time - site.startedAt);
     this.fill(total > 0 ? elapsed / total : 1);
     setText(this.dyn('left')!, formatTime(Math.max(0, total - elapsed)));
+    setText(this.dyn('site-left')!, `−${HAND_SECONDS}s`);
+    refreshLend(this.panel, state, b);
   }
 
   private home(state: GameState, b: Building): void {

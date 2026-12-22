@@ -31,7 +31,7 @@ import { decodeBackup, deserialize, encodeBackup, serialize, type SaveData } fro
 import { refundText } from './sim/resources';
 import { step } from './sim/sim';
 import {
-  buildingAt, improvementCost, cancelImprovement, cancelOrFillCanal, centreOf, cropStage, harvestCrop, markCanal, newGame,
+  buildingAt, improvementCost, lendHand, cancelImprovement, cancelOrFillCanal, centreOf, cropStage, harvestCrop, markCanal, newGame,
   defNow, placeBuilding, placementError, plantCrop, plantError, produceReady, removeBuilding, townHall, waitsForRoom,
   upgradeBuilding, buyPlot, inBounds, landError, plotPrice, onWildLand, plotOfTile, plotRect, regionAt, tileIndex,
   tileOwned, type Building, type GameState, type PlaceError,
@@ -289,6 +289,7 @@ class Game {
       },
       research: (tech) => this.research(tech),
       upgrade: (id, to) => this.upgrade(this.state.byId.get(id) ?? null, to),
+      lend: (id) => this.lend(id),
       buy: (plot, price) => this.buy(plot, price),
       settings: (settings) => this.applySettings(settings),
       speed: (speed) => {
@@ -1434,6 +1435,19 @@ class Game {
     this.float(c.x, c.y, 1.6, spent.join('  '));
     // It becomes the new building once the work is done (see handleEvents).
     this.hud.toast(`🔨 ${def.name}: ready in ${formatTime(improveTime(this.state, to))}`, 'info');
+    this.hud.update(this.state);
+  }
+
+  /** Lends the builders a hand: the work is ready a little sooner. */
+  private lend(id: number): void {
+    const b = this.state.byId.get(id);
+    const off = b ? lendHand(this.state, id) : null;
+    if (!b || off === null) return;
+    const c = centreOf(b);
+    const { w, h } = BUILDINGS[b.construction?.kind ?? b.kind];
+    this.audio.play('place', { pitch: 1.35 });
+    this.renderer.dustBurst(c.x, c.y, w, h);
+    this.float(c.x, c.y, 1.6, `🔨 −${Math.ceil(off)}s`);
     this.hud.update(this.state);
   }
 
