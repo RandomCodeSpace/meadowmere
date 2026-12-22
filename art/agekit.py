@@ -136,9 +136,9 @@ def stepped_gable(x, y, z, w, h, n, color, cap=b.pale, depth=.14):
     box((w/n*.7, depth+.07, .06), (x, y, z+h+.02), cap)
 
 
-def clock(x, y, z, r):
+def clock(x, y, z, r, face=WHITE):
     cyl(r+.045, .07, (x, y, z), GOLD, 18, (90, 0, 0))
-    cyl(r, .05, (x, y-.022, z), WHITE, 18, (90, 0, 0))
+    cyl(r, .05, (x, y-.022, z), face, 18, (90, 0, 0))
     for i in range(4):
         a = i*tau/4
         box((.03, .02, .05), (x+r*.78*math.sin(a), y-.052, z+r*.78*math.cos(a)), b.dark, (0, math.degrees(a), 0))

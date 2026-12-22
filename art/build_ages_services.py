@@ -1695,7 +1695,7 @@ def clock_tower_4():
             cone(.12, .02, .3, (s*.5, t*.5, 3.18), COPPER[1], 6)
             ball(.04, (s*.5, t*.5, 3.35), GOLD)
     box((1.16, 1.16, .1), (0, 0, 2.98), "#F3ECDA")
-    dial(0, 0, 2.47, .36, .53)
+    dial(0, 0, 2.47, .36, .53, face="#FFF0B8")  # lit after dark
     hipped(0, 0, 3.03, (1.06, 1.06), (.44, .44), .4, (COPPER[2], COPPER[1]), 3)
     box((.4, .4, .16), (0, 0, 3.5), WARM)
     for s in (-1, 1):
@@ -1724,7 +1724,7 @@ def clock_tower_5():
     zc, R = 2.3, .5
     cyl(R*1.12, 1.16, (0, 0, zc), COPPER[2], 22, (90, 0, 0))
     cyl(R*1.12, 1.16, (0, 0, zc), COPPER[1], 22, (0, 90, 0))
-    dial(0, 0, zc, R*.96, .6, face="#FFF4CC")
+    dial(0, 0, zc, R*.96, .6, face="#FFF0B8")  # lit after dark
     for side in range(2):
         before = set(b.parts())
         for i in range(12):
