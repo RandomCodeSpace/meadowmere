@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { applyLayout } from '../src/sim/arrange';
 import { toPutUp } from '../src/sim/categories';
 import { NO_SEA } from '../src/sim/coast';
-import { ERAS, GREAT_WORKS, GREAT_WORK_KINDS, GREAT_WORK_STEPS, GREAT_WORK_XP, type GreatWorkKind } from '../src/sim/defs';
+import { ERAS, GREAT_WORKS, GREAT_WORK_KINDS, GREAT_WORK_STEPS, GREAT_WORK_XP, STORES, type GreatWorkKind } from '../src/sim/defs';
 import { eraNeeds, leftBehind } from '../src/sim/eras';
 import { bringToWork, openWorks, placeOfWork, workCrates, workError, workReason, workStep, worksToDraw } from '../src/sim/greatworks';
 import { places } from '../src/sim/places';
@@ -52,9 +52,11 @@ describe('the table of Great Works', () => {
       expect(story.split(' ').length, story).toBeLessThanOrEqual(12);
       expect(gift.short.split(' ').length).toBeLessThanOrEqual(6);
       for (const [i, { goods, seconds }] of steps.entries()) {
-        expect(Object.keys(goods).sort(), kind).toEqual(['food', 'stone', 'wood']);
+        // The next hall needs stone, so they take none before the last age.
+        const takes = kind === 'sky_lift' ? STORES : STORES.filter((what) => what !== 'stone');
+        expect(Object.keys(goods), kind).toEqual(takes);
         expect(seconds).toBeLessThanOrEqual(20 * 60);
-        if (i) for (const what of ['food', 'wood', 'stone'] as const) expect(goods[what]!, `${kind} ${i} ${what}`).toBeGreaterThanOrEqual(steps[i - 1]!.goods[what]!);
+        if (i) for (const what of takes) expect(goods[what]!, `${kind} ${i} ${what}`).toBeGreaterThanOrEqual(steps[i - 1]!.goods[what]!);
       }
     }
   });
@@ -94,8 +96,8 @@ describe('building one', () => {
     expect(bringToWork(state, 'tower_of_light', 'food')).toBe(full);
     expect(workError(state, 'tower_of_light')).toBe('short');
     pass(state, first!.seconds + 1);
-    // A third of what it takes is food: the work stands still with that share done.
-    const share = full / first!.goods.food! / 3;
+    // Half of what it takes is food, the other half wood: the work stands still with that share done.
+    const share = full / first!.goods.food! / 2;
     expect(state.works.tower_of_light!.done / first!.seconds).toBeGreaterThanOrEqual(share);
     expect(state.works.tower_of_light!.done / first!.seconds).toBeLessThan(share + 0.02);
     state.food = state.wood = state.stone = 1e6;

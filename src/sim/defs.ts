@@ -2446,7 +2446,8 @@ type GreatWorkRow = readonly [GreatWorkKind, string, number, string, food: numbe
 
 /**
  * All the numbers of the Great Works: name, age, story, all the food, wood and stone it takes, the gift. Each is where the
- * full stores of its age go: an active village is about as long at it as at the age. Nothing ever waits for one.
+ * full stores of its age go: an active village is about as long at it as at the age. Nothing ever waits for one: while there
+ * is a hall to raise, which needs stone, they take none.
  */
 const GREAT_WORK_ROWS: readonly GreatWorkRow[] = [
   ['tower_of_light', 'Tower of Light', 5, 'A lily of glass and lamps. At night the whole town shines.',

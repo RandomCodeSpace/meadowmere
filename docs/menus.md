@@ -37,7 +37,7 @@ what it does ("Erase it"), close means no, and it takes no yes in its first mome
 | the gear | Settings: Play, Looks, Village and Cloud |
 | the clipboard | what villagers wish for, a caravan's order first; over the strip the season's festival, the merchant while he is here and the fish book |
 | the map | the whole world, see below |
-| a landmark, or its sign on the map | the camera glides there: its four steps, the price and the gift, see below |
+| a landmark or a Great Work, or its sign | the camera glides there: its steps, the goods it takes and the gift, see below |
 | something small in the village | a label straight over it |
 
 A tile of the town hall that is not full glides to the nearest building that is behind, the next tap to the next one.
@@ -56,19 +56,21 @@ the school. A card says what it does in at most six words (`TechDef.short`), and
 own (`src/ui/techs.ts`), which the page fetches when the first of them shows.
 What a building does by itself is switched on the building, not here.
 
-## A landmark
+## A landmark or a Great Work
 
-One strip (`src/ui/landmark.ts`). Over it stand the name and one line of story, at most twelve words. In the row are the
-four steps as pictures of the landmark itself with the present one larger, then the gift with its picture. The green
-button has the price and the time. While villagers work there, a bar and the time that is left stand in its place.
-What cannot be restored yet says the one thing it waits for. The next one that can be worked on has one small sign beside
-it, out there and on the map, never over the village; none while there is work. A gift whose rule the game does not have yet says so.
+One strip (`src/ui/landmark.ts`). Over it stand the name, one line of story, at most twelve words, and the gift with its
+picture. In the row are the steps as pictures of the place itself with the present one larger: all four of a landmark, of a
+Great Work how it stands and what it will be, with "4/8" beside its name. Then one crate for each thing the next step takes,
+with how much of it is there. **A crate is green while the stores can spare a load; a tap brings it.** A bar and the time
+that is left stand beside them: the work goes on as far as the goods reach. What is not open yet says the one thing it waits
+for. A Great Work that takes land first says "Choose a place": its card is then the first in Build, under Pretty, and costs nothing.
+Each place that goods can be brought to has one small sign beside it, and on the map; none while there is nothing to bring.
 
 ## The map is the world
 
 There is no second drawing of the village. The camera flies up until the whole world shows, and a few pins stand on it:
-the town hall, the goal, what is ready, unhappy homes, land for sale with its price, the caravan, the next landmark one
-can work on (one sign, none while there is work), and the regions, the only ones with a name. A number says how many. A tap on a pin or on any place flies down there; close goes back to
+the town hall, the goal, what is ready, unhappy homes, land for sale with its price, the caravan, the landmark and the
+Great Works that goods can be brought to, and the regions, the only ones with a name. A number says how many. A tap on a pin or on any place flies down there; close goes back to
 where the player was. Fingers do not move the world up there; pinching in is a tap. Pins are placed one by one at the
 nearest free spot (`spread` in `src/ui/map.ts`), never on each other or on a button.
 

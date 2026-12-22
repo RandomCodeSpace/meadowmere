@@ -1,7 +1,8 @@
-// The twelve landmarks (src/sim/landmarks.ts): a tap on one, its strip, paying
-// for a step, and the drawing of every step by way of the test link.
+// The twelve landmarks (src/sim/landmarks.ts): a tap on one, its strip, bringing
+// what a step takes, and the drawing of every step by way of the test link.
 
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
+import { LANDMARKS } from '../../src/sim/defs';
 import { openGame, test, waitForGame, type GameWindow } from './helpers';
 
 interface Site { kind: string; x: number; z: number }
@@ -22,7 +23,7 @@ type Game = {
     landmarks: { shown: { site: Site; step: number; mesh: { visible: boolean } | null }[]; far: { visible: boolean } | null };
     models: { hasLandmarks: boolean };
     icons: Map<string, { count: number }>;
-    landmarkSign: { kind: string; x: number; y: number; z: number } | null;
+    signsUp: { kind: string; x: number; y: number; z: number }[];
     scene: Object3D;
     camera: Object3D;
   };
@@ -57,12 +58,13 @@ const stale = (page: Page): Promise<string[]> => page.evaluate(() => {
 test.describe('in the game', () => {
 test.use({ serviceWorkers: 'block' });
 
-test('a new village sees its ruins, and a tap on one opens its strip, pays and sends villagers out', async ({ page }) => {
+test('a new village sees its ruins, and a tap on one opens its strip and takes goods, and the work is done', async ({ page }) => {
   await openGame(page);
   await expect.poll(() => loaded(page), { timeout: 30_000 }).toBe(true);
-  // One sign, beside the landmark that can be worked on: none over the village, and on the map its pin stands for it.
-  const sign = await page.evaluate(() => ((window as GameWindow).meadowmere as unknown as Game).renderer.landmarkSign);
-  expect(sign?.kind).toBe('hollow_tree');
+  // One sign, beside the landmark that goods can be brought to: none over the village, and on the map its pin stands for it.
+  const up = await page.evaluate(() => ((window as GameWindow).meadowmere as unknown as Game).renderer.signsUp);
+  expect(up.map((s) => s.kind)).toEqual(['hollow_tree']);
+  const [sign] = up;
   expect(await signs(page)).toBe(0);
   expect(await signs(page, sign!)).toBe(1);
   const beside = await page.evaluate(({ x, y, z }) => ((window as GameWindow).meadowmere as unknown as Game).pagePoint(x, z, y), sign!);
@@ -93,18 +95,27 @@ test('a new village sees its ruins, and a tap on one opens its strip, pays and s
   await expect(panel.locator('.gift')).toContainText('+25%');
   // Every picture is there.
   for (const pic of await panel.locator('.phase img').all()) expect(await pic.evaluate((img: HTMLImageElement) => img.decode().then(() => img.naturalWidth))).toBeGreaterThan(0);
-  const go = panel.locator('[data-act="restore"]');
-  await expect(go).toBeEnabled();
-  const before = await page.evaluate(() => (window as GameWindow).meadowmere!.state.coins);
-  await go.click();
-  await expect(panel.locator('.at-work')).toBeVisible();
-  // The villagers are at it: nothing else can be begun, so no sign.
+  // A crate for each thing it takes. There is food, and no wood yet.
+  const crate = (what: string): Locator => panel.locator(`[data-act="bring"][data-what="${what}"]`);
+  const { food, wood } = LANDMARKS.hollow_tree.steps[0].goods;
+  await expect(crate('food')).toBeEnabled();
+  await expect(crate('wood')).toBeDisabled();
+  const had = await page.evaluate(() => { const { food, coins } = (window as GameWindow).meadowmere!.state; return { food, coins }; });
+  await crate('food').click();
+  await expect(crate('food')).toBeDisabled();
+  const has = await page.evaluate(() => { const { food, coins } = (window as GameWindow).meadowmere!.state; return { food, coins }; });
+  expect(had.food - has.food).toBeCloseTo(food!, 0);
+  expect(has.coins).toBeGreaterThanOrEqual(had.coins);
+  // Nothing more to bring now, so no sign.
   await expect.poll(() => signs(page)).toBe(0);
-  expect(await page.evaluate(() => (window as GameWindow).meadowmere!.state.coins)).toBeLessThan(before);
-  // The work ends in play time, and the next step is offered.
-  await page.evaluate(() => (window as GameWindow).meadowmere!.advance(150));
+  await page.evaluate((n) => { (window as GameWindow).meadowmere!.state.wood = n; }, wood!);
+  await crate('wood').click();
+  await expect(crate('wood')).toHaveCount(0);
+  await expect(panel.locator('.at-work')).toBeVisible();
+  // The work ends in play time, and the next step takes its goods.
+  await page.evaluate((s) => (window as GameWindow).meadowmere!.advance(s), LANDMARKS.hollow_tree.steps[0].seconds + 2);
   await expect(panel.locator('.phase').nth(1)).toHaveClass(/now/);
-  await expect(go).toBeVisible();
+  await expect(crate('food')).toBeVisible();
 });
 
 test('the test link shows every step, each can be brought to the middle, and a step done shows itself', async ({ page }) => {
