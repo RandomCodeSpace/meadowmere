@@ -91,6 +91,8 @@ function hamlet(): GameState {
   for (const kind of ['well_2', 'market_2', 'tavern', 'school', 'clock_tower', 'garden', 'bakery_2', 'workshop_2'] as BuildingKind[]) {
     put(state, kind, TOWNHALL_X + 6, TOWNHALL_Y + 4);
   }
+  // Pieces of the street, which change with the hall alone.
+  for (const kind of ['lamp', 'fence', 'bench', 'cart'] as BuildingKind[]) put(state, kind, TOWNHALL_X - 4, TOWNHALL_Y + 2);
   put(state, 'quarry', TOWNHALL_X, 2);
   put(state, 'caravan_stop', 2, TOWNHALL_Y + 4);
   state.quest = QUESTS.findIndex((q) => q.id === 'village');
