@@ -9,6 +9,7 @@ import { toGive } from '../sim/requests';
 import { improveTime } from '../sim/research';
 import { defNow, hallStars, improvementCost, upgradeError, type Building, type GameState } from '../sim/state';
 import { canFill, caravanHere } from '../sim/trade';
+import { withA } from '../sim/words';
 import { markShort, pictureOf, priceHtml, priceWords } from './build';
 import { lendHtml, quietHtml, refreshLend } from './details';
 import { escapeHtml, formatTime, number, setText } from './dom';
@@ -81,7 +82,7 @@ export class HallView implements PanelView {
         middle: work ? `<p class="about">${escapeHtml(era.desc)}</p>`
           : `<div class="needs">${this.groups.map((g) => this.tile(state, g)).join('')}${figures.map((n) => this.figure(n)).join('')}</div>`,
         actions: work ? lendHtml(state, b, '', 'improve-left')
-          : next ? button('go', 'upgrade', `Raise the town hall: become a ${era.name} for ${priceWords(price)}${says}`,
+          : next ? button('go', 'upgrade', `Raise the town hall: become ${withA(era.name)} for ${priceWords(price)}${says}`,
           `<span><b>Raise</b><span class="price">${locked}</span></span>`, `${why ? ' disabled' : ''} data-to="${to.kind}"`) : '',
         over: `<span class="quiets">${button('quiet', 'orders', 'Wishes', `${icon('orders')}<em class="badge" data-dyn="orders" hidden></em>`)}`
           + `${button('quiet', 'research', 'Research', techIcon('research'))}</span>${quietHtml(b)}`,

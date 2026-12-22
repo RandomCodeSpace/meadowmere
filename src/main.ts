@@ -35,6 +35,7 @@ import { SAVE_KEY, openVillage, type Opening } from './keep';
 import { decodeBackup, deserialize, encodeBackup, serialize, type SaveData } from './sim/save';
 import { refundText } from './sim/resources';
 import { step } from './sim/sim';
+import { withA } from './sim/words';
 import {
   buildingAt, improvementCost, lendHand, cancelImprovement, cancelOrFillCanal, centreOf, cropStage, harvestCrop, markCanal, newGame,
   defNow, placeBuilding, placementError, plantCrop, plantError, produceReady, removeBuilding, townHall, upgradeError, waitsForRoom,
@@ -1340,7 +1341,7 @@ class Game {
     const def = BUILDINGS[kind];
     const now = defNow(this.state, kind);
     const message = error === 'level' ? `${def.name} unlocks at level ${def.level}`
-      : error === 'era' ? `${def.name} opens when you become a ${ERAS[def.era ?? 0]!.name}: raise the town hall`
+      : error === 'era' ? `${def.name} opens when you become ${withA(ERAS[def.era ?? 0]!.name)}: raise the town hall`
       : error === 'region' && def.region ? `Build it in the ${REGION_INFO[def.region].name}${harbourOpen(this.state, kind) ? ' or by the sea' : ''}`
         : error === 'beside' && def.beside === 'road' ? 'Build it beside the road'
           : error === 'wood' || error === 'stone'
@@ -1656,7 +1657,7 @@ class Game {
         const r = plotRect(plot);
         const region = regionAt(r.x + Math.floor(r.w / 2), r.y + Math.floor(r.h / 2));
         this.hud.toast(error === 'sea' ? 'Out in the sea: not for sale' : error === 'coins' ? 'Not enough coins' : error === 'level' ? 'Not unlocked yet'
-          : error === 'era' && region !== 'valley' ? `The ${REGION_INFO[region].name} opens when you become a ${ERAS[regionEra(region)]!.name}`
+          : error === 'era' && region !== 'valley' ? `The ${REGION_INFO[region].name} opens when you become ${withA(ERAS[regionEra(region)]!.name)}`
             : 'Buy the land beside it first', 'bad');
         this.audio.play('error');
       }
@@ -2190,7 +2191,7 @@ class Game {
           break;
         }
         case 'guest':
-          this.hud.toast(`${FISH[event.fish].emoji} A ${FISH[event.fish].name} came to the whale bones${event.first ? ', new in your fish book' : ''}`, 'good');
+          this.hud.toast(`${FISH[event.fish].emoji} ${withA(FISH[event.fish].name).replace('a', 'A')} came to the whale bones${event.first ? ', new in your fish book' : ''}`, 'good');
           this.audio.play('splash');
           break;
         case 'research': {
@@ -2356,7 +2357,7 @@ class Game {
     }
     this.audio.play('era');
     this.hud.celebrate(era);
-    this.hud.announce(`${def.emoji} Your village is now a ${def.name}!`);
+    this.hud.announce(`${def.emoji} Your village is now ${withA(def.name)}!`);
   }
 
   private meter(now: number, raw: number): void {

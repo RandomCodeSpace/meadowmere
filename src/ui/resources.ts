@@ -16,6 +16,7 @@ import { resourceInfo } from '../sim/eras';
 import { isStuck } from '../sim/places';
 import { flows, helpText, makersOf } from '../sim/resources';
 import { limitOf, onWildLand, type Cost, type GameState } from '../sim/state';
+import { withA } from '../sim/words';
 
 export type Resource = 'coins' | 'food' | 'frame' | 'wall';
 export const RESOURCES: readonly Resource[] = ['coins', 'food', 'frame', 'wall'];
@@ -141,7 +142,7 @@ export function materialSource(state: GameState, good: Material): string {
   const maker = state.buildings.find((b) => BUILDINGS[b.kind].produce?.gives === good);
   if (maker) return `collect from your ${BUILDINGS[maker.kind].name} or ${CLEAR[good]}`;
   const first = makersOf(good).map((kind) => BUILDINGS[kind]).filter((d) => d.category !== null).sort((a, b) => a.level - b.level)[0]!;
-  return `${CLEAR[good]} or build a ${first.name}`;
+  return `${CLEAR[good]} or build ${withA(first.name)}`;
 }
 
 /** What to say when a building cannot be placed for lack of a material. */

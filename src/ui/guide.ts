@@ -36,6 +36,7 @@ import {
 } from '../sim/state';
 import { activeFish, fishingSpot, type Fish } from '../sim/water';
 import { seasonAt } from '../sim/weather';
+import { withA } from '../sim/words';
 import { formatTime, setText } from './dom';
 import type { Tool } from './hud';
 import { hasMaterials, materialCost, materialSource } from './resources';
@@ -838,7 +839,7 @@ function eraFlow(state: GameState, ctx: GuideContext): GuideStep | null {
   if (!hall) return null;
   if (upgradeError(state, hall) === null) {
     const next = ERAS[state.era + 1];
-    return gatherFlow(ctx, hall, 'upgrade', 'Raise the town hall', next ? `Become a ${next.name}` : 'Tap to raise');
+    return gatherFlow(ctx, hall, 'upgrade', 'Raise the town hall', next ? `Become ${withA(next.name)}` : 'Tap to raise');
   }
   // What still has to be built first: improving takes time, and can go on beside it.
   const groups = leftBehind(state);
@@ -875,7 +876,7 @@ function improveFlow(state: GameState, ctx: GuideContext, groups: readonly Group
 function groupWaiting(state: GameState, g: GroupState): string {
   if (g.group === 'research') return researchWaiting(state, g.techs);
   const { emoji } = GROUP_INFO[g.group];
-  const build = g.missing.map((m) => (m.count > 1 ? `${m.count} more of the ${defNow(state, m.kind).name}` : `a ${defNow(state, m.kind).name}`));
+  const build = g.missing.map((m) => (m.count > 1 ? `${m.count} more of the ${defNow(state, m.kind).name}` : withA(defNow(state, m.kind).name)));
   if (build.length) return `${emoji} Still to build: ${listWords(build)}.`;
   const waiting = g.behind.map((id) => state.byId.get(id)!);
   const next = waiting.find((b) => !b.improvement && !b.construction);
@@ -889,13 +890,13 @@ function groupWaiting(state: GameState, g: GroupState): string {
 /** What the next era still needs, in words, e.g. "Town needs: 55 villagers (41), a School". */
 function eraWaiting(state: GameState): string {
   const next = ERAS[state.era + 1];
-  if (!next) return `${ERAS[state.era]!.emoji} Your village is a ${ERAS[state.era]!.name}.`;
+  if (!next) return `${ERAS[state.era]!.emoji} Your village is ${withA(ERAS[state.era]!.name)}.`;
   const missing = eraNeeds(state, state.era + 1).filter((n) => !n.met)
     .map((n) => (n.kind === 'group' ? `${n.text.toLowerCase()} (${n.have} of ${n.need})` : `${n.text} (${Math.floor(n.have)} now)`));
   const hall = townHall(state);
   if (hall?.improvement) return `🔨 The town hall is being raised. ${formatTime(improveTime(state, hall.improvement.to) - (state.time - hall.improvement.startedAt))} to go.`;
-  if (missing.length === 0) return `${next.emoji} Tap the town hall, then raise it to become a ${next.name}.`;
-  return `${next.emoji} To become a ${next.name}, the village needs ${missing.join(', ')}. Tap the town hall to see the list.`;
+  if (missing.length === 0) return `${next.emoji} Tap the town hall, then raise it to become ${withA(next.name)}.`;
+  return `${next.emoji} To become ${withA(next.name)}, the village needs ${missing.join(', ')}. Tap the town hall to see the list.`;
 }
 
 /** What the goal of restoring an old place waits for. */

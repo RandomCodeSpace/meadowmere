@@ -17,6 +17,7 @@ import {
   regionAt, upgradeError, waitsForRoom, type Building, type GameState,
 } from '../sim/state';
 import { seasonAt, weatherAt } from '../sim/weather';
+import { withA } from '../sim/words';
 import { cropCard, cropIcon, markShort, pictureOf, priceHtml, priceWords } from './build';
 import { escapeHtml, formatTime, number, rate, setAttr, setText, toggle } from './dom';
 import { awningOf, factsHtml, factsOf, gainsOf, type Fact } from './facts';
@@ -101,7 +102,7 @@ export function upgradeHtml(state: GameState, b: Building, baseUrl: string, rank
   const price = priceOf(state, improvementCost(state, b.kind));
   const locked = why === 'level' ? `${icon('locked')}${icon('star')}<b>${to.level}</b>`
     : why === 'era' ? `${icon('locked')}<b>${ERAS[to.era ?? 0]!.name}</b>` : why === 'needs' ? `${icon('locked')}${priceHtml(price)}` : '';
-  const says = why === 'level' ? `. Opens at level ${to.level}` : why === 'era' ? `. Opens when you become a ${ERAS[to.era ?? 0]!.name}`
+  const says = why === 'level' ? `. Opens at level ${to.level}` : why === 'era' ? `. Opens when you become ${withA(ERAS[to.era ?? 0]!.name)}`
     : why === 'needs' ? '. The village is not ready yet' : why ? '. Not enough to pay for it' : '';
   const gains = gainsOf(def, to, state.era);
   const name = isKind(b.kind, 'townhall') ? ERAS[state.era + 1]?.name ?? to.name : to.name;
