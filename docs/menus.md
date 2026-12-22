@@ -91,7 +91,7 @@ nearest free spot (`spread` in `src/ui/map.ts`), never on each other or on a but
 ## Labels in the village
 
 A tree, a crop, an animal or a villager gets a label, not a strip (`src/ui/labels.ts`): its name, at most four facts and
-at most one button. No sign shows through it, and it goes when a strip opens. It has no box and no close button, and takes no touch but on its button: a tap anywhere else puts it away.
+at most one button. That of a crop is Harvest when it is ripe and there is room for it, else the way to its field's strip. No sign shows through it, and it goes when a strip opens. It has no box and no close button, and takes no touch but on its button: a tap anywhere else puts it away.
 
 ## Buttons
 
@@ -121,10 +121,13 @@ it once fell silent. So a step is only given when the one after it exists too (`
 
 While the village is a hamlet the hand (`src/ui/guide.ts`) always has a next step when there is something to do: the goal's,
 or while the goal waits, what is ripe, an empty field, a wish that can be granted, one more field, one more home, what
-homes miss. Later it helps with goals and wishes only. It never leads into hunger: food for five minutes stays in the store. It says so in at
+homes miss. Later it helps with goals and wishes only, and with food while the store holds less than five minutes of it.
+What the goal costs next (`goalPrice`) stays in the store: the hand gives no wish the wood and stone the goal is saving for,
+but the one the player asked to be shown, and collects what the goal is short of. It never leads into hunger: food for five minutes stays in the store. It says so in at
 most five words. It shows at once to a player who follows it, and after a pause to one who does not. When what it points
 at is out of sight, it points at the goal, which leads there. It stands right at a card, in front of the tabs.
-`tests/follow.test.ts` plays a player who does only what the hand says.
+`tests/follow.test.ts` plays a player who does only what the hand says, and `tests/hand-to-town.test.ts` follows it as far as the Town.
+A new goal that is not about one building needs its case in `guideStep`, and in `goalPrice` when it costs something.
 
 ## Small moments
 

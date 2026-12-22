@@ -11,7 +11,7 @@
 
 import {
   BUILDINGS, CROPS, ERAS, GROUP_INFO, LANDMARKS, LANTERN_LEVEL, MAP_H, MAP_W, MOVE_IN_HAPPINESS, NEED_ORDER, NEED_WEIGHTS, PLOT_COUNT, PLOT_SIZE, REGION_INFO, REQUESTS, REQUEST_NEAR,
-  SEASONS, TECHS, isKind, type BuildingKind, type CropKind, type NeedKind, type Region, type TechKind,
+  MATERIALS, SEASONS, TECHS, TECH_ORDER, isKind, type BuildingDef, type BuildingKind, type CropKind, type Material, type NeedKind, type Region, type Stored, type TechKind,
 } from '../sim/defs';
 import { eraNeeds, leftBehind, populationCap, resourceInfo, type GroupState } from '../sim/eras';
 import { HARBOUR_Y } from '../sim/coast';
@@ -21,7 +21,7 @@ import { groupOf, isDecoration } from '../sim/categories';
 import {
   bestSchool, buildTime, improveTime, known, nextTowards, openTechs, reasonText, researchError, researchLeft, researchWaits, schoolAge,
 } from '../sim/research';
-import { landmarkError, landmarkReason, landmarkSite, nextLandmark, restoringLeft } from '../sim/landmarks';
+import { landmarkError, landmarkReason, landmarkSite, nextLandmark, nextStep, restoringLeft } from '../sim/landmarks';
 import { QUESTS, currentQuest, goalIndex, isEraGoal, regionsOwned } from '../sim/quests';
 import { requestsOf, type RequestView } from '../sim/requests';
 import { cropSeason, cropsIn, listWords } from '../sim/seasons';
@@ -32,7 +32,7 @@ import {
 import {
   atBuildLimit, buildingAt, cropStage, defNow, hasAdjacentWater, landError, onWildLand, placementError, plotLand, plotRect, produceReady, regionAt,
   improvementCost, tileOwned, townHall, upgradeError, upgradePrice, waitsForRoom,
-  type Building, type GameState, landLevel, landPrice,
+  type Building, type Cost, type GameState, landLevel, landPrice,
 } from '../sim/state';
 import { activeFish, fishingSpot, type Fish } from '../sim/water';
 import { seasonAt } from '../sim/weather';
@@ -157,9 +157,17 @@ function regionMiddle(region: RingRegion): { x: number; y: number } {
   }
 }
 
+/** Goals of learning something, whatever it is. */
+const LEARN_GOALS: readonly string[] = ['research1', 'skills26', 'skills32', 'skills42'];
+/** What can be learned now, or once the school is good enough for it. */
+const learnable = (state: GameState): TechKind[] => {
+  const open = openTechs(state);
+  return open.length > 0 ? open : TECH_ORDER.filter((tech) => !known(state, tech) && TECHS[tech].age <= state.era + 1);
+};
+
 /** Goals that ask for villagers, and how many. */
 const PEOPLE_GOALS: Record<string, { people: number; happy?: number }> = {
-  pop4: { people: 4 }, pop8: { people: 8 }, pop12: { people: 12 }, pop24: { people: 24 },
+  pop4: { people: 4 }, pop8: { people: 8 }, pop12: { people: 12 }, pop24: { people: 24 }, pop190: { people: 190 }, pop230: { people: 230 }, pop300: { people: 300 },
   happy80: { people: 16, happy: 80 }, happy90: { people: 40, happy: 90 },
 };
 
@@ -188,8 +196,64 @@ export function goalMood(state: GameState): boolean {
 const MEALS = 10;
 const hungry = (state: GameState, taken = 0): boolean => state.population > 0 && state.food - taken < state.population * MEALS;
 
-/** The first wish that can be granted and leaves the villagers enough to eat. */
-const readyWish = (state: GameState): number | undefined => requestsOf(state).find((w) => w.give && (w.what !== 'food' || !hungry(state, w.need)))?.id;
+/**
+ * The first wish that can be granted and leaves the villagers enough to eat and
+ * the goal its wood and stone. The one the player asked to be shown always can.
+ */
+const readyWish = (state: GameState, asked?: number | null): number | undefined => requestsOf(state).find((w) => w.give
+  && (w.id === asked || (w.what === 'food' ? !hungry(state, w.need) : !w.what || !savedFor(state, w.what, w.need))))?.id;
+
+const FREE: Cost = { coins: 0, wood: 0, stone: 0 };
+
+/** What the next thing to pay for the current goal costs: a building, an improvement, a skill, a landmark's step or the hall. */
+function goalPrice(state: GameState): Cost {
+  const quest = currentQuest(state)?.quest;
+  if (!quest) return FREE;
+  const kind = BUILD_GOALS[quest.id];
+  if (kind) return priceOf(defNow(state, kind));
+  if (quest.landmark) {
+    const old = nextLandmark(state);
+    const step = old && !state.restoring && nextStep(state, old);
+    return step ? { ...FREE, coins: step.coins, [step.cost.what]: step.cost.amount } : FREE;
+  }
+  const { order } = state.caravan;
+  if (quest.id === 'caravan1' || quest.id === 'caravans12') return order && order.want !== 'food' ? { ...FREE, [order.want]: order.count } : FREE;
+  const school = bestSchool(state);
+  if (quest.id === 'school') return school && !school.improvement ? improvementCost(state, school.kind) : FREE;
+  if (quest.id === 'upgrade') return improvementCost(state, 'cottage');
+  if (LEARN_GOALS.includes(quest.id)) return techPrice(state, learnable(state));
+  if (quest.tech) return known(state, quest.tech) ? FREE : techPrice(state, [quest.tech]);
+  const people = PEOPLE_GOALS[quest.id];
+  if (people && state.housing < people.people && !atBuildLimit(state, 'cottage')) return priceOf(defNow(state, 'cottage'));
+  const group = people ? (state.housing < people.people ? 'homes' : undefined) : quest.group;
+  if (group === undefined && quest.era === undefined) return FREE;
+  for (const g of leftBehind(state)) {
+    if (group && g.group !== group) continue;
+    if (g.missing[0]) return priceOf(defNow(state, g.missing[0].kind));
+    if (g.techs.length > 0 && !state.research) return techPrice(state, g.techs);
+    const next = g.behind.map((id) => state.byId.get(id)!).find((b) => !b.improvement && !b.construction);
+    if (next) return improvementCost(state, next.kind);
+  }
+  const top = quest.era !== undefined && townHall(state);
+  return top && !top.improvement ? improvementCost(state, top.kind) : FREE;
+}
+
+const priceOf = (def: BuildingDef): Cost => ({ coins: def.cost, wood: def.wood ?? 0, stone: def.stone ?? 0 });
+
+/** What the first of these skills waits for: its own price, or that of the better school it needs. */
+function techPrice(state: GameState, wanted: readonly TechKind[]): Cost {
+  const school = bestSchool(state);
+  if (!school) return priceOf(defNow(state, 'school'));
+  if (state.research || !wanted[0]) return FREE;
+  const { age, coins, cost } = TECHS[nextTowards(state, wanted[0])];
+  if (schoolAge(state) < age) return school.improvement ? FREE : improvementCost(state, school.kind);
+  return { ...FREE, coins, [cost.what]: cost.amount };
+}
+
+/** True when the goal needs this wood or stone: it stays in the store, like the coins (see `workFlow`). */
+const savedFor = (state: GameState, what: Material, need: number): boolean => state[what] - need < goalPrice(state)[what];
+/** The same for all that something costs. */
+const takesSaved = (state: GameState, cost: Partial<Cost>): boolean => MATERIALS.some((m) => !!cost[m] && savedFor(state, m, cost[m]!));
 
 /** Goals before this one are the tutorial: the guide shows for them straight away. */
 export const TUTORIAL_GOALS = QUESTS.findIndex((q) => q.id === 'harvest1') + 1;
@@ -302,6 +366,8 @@ function plantFlow(state: GameState, ctx: GuideContext, want?: CropKind): GuideS
  */
 function gatherFlow(ctx: GuideContext, target: Building, act: string, text: string, button: string): GuideStep | null {
   if (ctx.selected?.id === target.id) return { kind: 'panel', act, text: button };
+  // A field with a crop in it has a label first, with the way to its strip.
+  if (ctx.label === target.id && target.crop && act !== 'harvest') return { kind: 'label', act: 'open', text: 'Tap for more' };
   if (ctx.tool.type !== 'none' && act !== 'harvest' && act !== 'collect') return doneStep(ctx.tool);
   if (ctx.selected) return null;
   return { kind: 'tile', id: target.id, text };
@@ -454,7 +520,14 @@ function clearFlow(state: GameState, ctx: GuideContext, goal: BuildingKind | und
   return { kind: 'tile', id: wild.id, text: short.good === 'wood' ? 'A tree gives wood' : 'A rock gives stone' };
 }
 
-/** True while the player learns the village: until the first town hall. After that the hand helps with goals only. */
+/** The wood or stone the goal is short of, from the building that has it ready. */
+function fetchFlow(state: GameState, ctx: GuideContext): GuideStep | null {
+  const price = goalPrice(state);
+  const short = MATERIALS.find((m) => state[m] < price[m]);
+  return short ? bringFlow(state, ctx, short, 'your goal') : null;
+}
+
+/** True while the player learns the village: until the first town hall. After that the hand helps with goals, wishes and hunger only. */
 const learning = (state: GameState): boolean => state.era === 0;
 
 /**
@@ -471,18 +544,21 @@ export function handStep(state: GameState, ctx: GuideContext): GuideStep | null 
   const open = !!ctx.sheet || !!ctx.selected || (ctx.plot ?? null) !== null;
   if (step && !(step.kind === 'tool' && open)) return step;
   if (!open) return null;
-  if (ctx.sheet === 'orders' && readyWish(state)) return wishFlow(state, ctx);
+  if (ctx.sheet === 'orders' && readyWish(state, ctx.wish)) return wishFlow(state, ctx);
   // Something waits behind the open strip.
   return step || lead({ tool: { type: 'none' }, selected: null }) ? { kind: 'close', text: 'Tap to close' } : null;
 }
 
-/** What there is to do while the goal waits: in the first era all the village's work, later only what villagers wish for. */
+/** What there is to do while the goal waits: in the first era all the village's work, later that only while food is short, then what the goal is short of and what villagers wish for. */
 function idleStep(state: GameState, ctx: GuideContext): GuideStep | null {
   const quest = currentQuest(state);
   // Done: the village is about to notice, and the next goal comes.
   if (quest && quest.current >= quest.target) return null;
+  // A wish leads to the merchant's strip, and on in it.
+  if (ctx.sheet === 'merchant') return wishFlow(state, ctx);
   if (ctx.sheet || (ctx.plot ?? null) !== null) return null;
-  return quest && learning(state) ? workFlow(state, ctx) : wishFlow(state, ctx);
+  if (quest && learning(state)) return workFlow(state, ctx);
+  return (hungry(state) ? workFlow(state, ctx) : null) ?? fetchFlow(state, ctx) ?? wishFlow(state, ctx);
 }
 
 // ---- Trading, land and the merchant ---------------------------------------------
@@ -490,10 +566,10 @@ function idleStep(state: GameState, ctx: GuideContext): GuideStep | null {
 /** What villagers wish for: hand over what is there, else the first that something can be done for now. */
 function wishFlow(state: GameState, ctx: GuideContext): GuideStep | null {
   const wishes = requestsOf(state);
-  const ready = readyWish(state);
+  const ready = readyWish(state, ctx.wish);
   if (ctx.sheet === 'orders') return ready ? { kind: 'sheet', act: 'fill', order: ready, text: 'Give it' } : null;
-  if (ctx.sheet || wishes.length === 0) return null;
-  if (ready) {
+  if ((ctx.sheet && ctx.sheet !== 'merchant') || wishes.length === 0) return null;
+  if (ready && !ctx.sheet) {
     if (ctx.tool.type !== 'none') return doneStep(ctx.tool);
     return ctx.selected ? null : { kind: 'tool', tool: 'orders', text: 'Tap for wishes' };
   }
@@ -508,6 +584,8 @@ function wishFlow(state: GameState, ctx: GuideContext): GuideStep | null {
 function oneWish(state: GameState, ctx: GuideContext, wish: RequestView): GuideStep | null {
   const { ask } = REQUESTS[wish.kind];
   const home = state.byId.get(wish.home);
+  // What the goal is saving for is not for a wish, but for one the player asked to be shown.
+  const kept = (cost: Partial<Cost>): boolean => ctx.wish !== wish.id && takesSaved(state, cost);
   switch (ask.do) {
     case 'place':
     case 'need': {
@@ -516,6 +594,7 @@ function oneWish(state: GameState, ctx: GuideContext, wish: RequestView): GuideS
       // The one already in hand will do as well as the first.
       const held = ctx.tool.type === 'build' && kinds.includes(ctx.tool.kind) ? ctx.tool.kind : null;
       for (const kind of held ? [held, ...kinds] : kinds) {
+        if (kept(priceOf(defNow(state, kind)))) continue;
         const step = buildFlow(state, ctx, kind, home, ask.do === 'place' ? REQUEST_NEAR : undefined);
         if (step) return step;
       }
@@ -525,7 +604,7 @@ function oneWish(state: GameState, ctx: GuideContext, wish: RequestView): GuideS
     case 'path': return home ? buildFlow(state, ctx, 'road', home, BUILDINGS[home.kind].w / 2 + 0.6) : null;
     case 'improve': {
       const b = state.byId.get(wish.building);
-      return b && upgradeError(state, b) === null ? gatherFlow(ctx, b, 'upgrade', `Improve the ${BUILDINGS[b.kind].name}`, 'Tap to improve') : null;
+      return b && upgradeError(state, b) === null && !showsOrder(state, b) && !kept(improvementCost(state, b.kind)) ? gatherFlow(ctx, b, 'upgrade', `Improve the ${BUILDINGS[b.kind].name}`, 'Tap to improve') : null;
     }
     case 'assign': {
       const field = nearest(state, (b) => isKind(b.kind, 'field') && !b.assign && !onWildLand(state, b));
@@ -534,25 +613,30 @@ function oneWish(state: GameState, ctx: GuideContext, wish: RequestView): GuideS
     }
     case 'count':
       switch (ask.stat) {
-        case 'traded': return merchantFlow(state, ctx);
+        case 'traded': {
+          const { deal } = state.merchant;
+          return deal && kept({ [deal.take]: deal.takes }) ? null : merchantFlow(state, ctx);
+        }
         case 'caught': return ctx.sheet ? null : fishFlow(state, ctx);
         case 'seasonal': return ctx.sheet ? null : seasonFlow(state, ctx);
         case 'collected': return ctx.sheet ? null : penFlow(state, ctx);
         case 'harvested': return ctx.sheet ? null : harvestFlow(state, ctx);
         default: return null;
       }
-    case 'bring': {
-      if (ctx.sheet) return null;
-      const what = wish.what!;
-      const maker = nearest(state, (b) => BUILDINGS[b.kind].produce?.gives === what && produceReady(state, b) && !waitsForRoom(state, b));
-      if (maker) return gatherFlow(ctx, maker, 'collect', `Collect ${what} for a wish`, 'Tap Collect');
-      if (what !== 'food') return null;
-      const ripe = nearest(state, (b) => isKind(b.kind, 'field') && cropStage(state, b) === 3 && !waitsForRoom(state, b));
-      if (ripe) return gatherFlow(ctx, ripe, 'harvest', 'Harvest for a wish', 'Tap Harvest');
-      // Already growing: nothing to do but wait for it.
-      return state.buildings.some((b) => b.crop) ? null : sowFlow(state, ctx);
-    }
+    case 'bring': return bringFlow(state, ctx, wish.what!, 'a wish');
   }
+}
+
+/** Getting more of something into the store: from a building that has it ready, and food from the fields too. */
+function bringFlow(state: GameState, ctx: GuideContext, what: Stored, whom: string): GuideStep | null {
+  if (ctx.sheet) return null;
+  const maker = nearest(state, (b) => BUILDINGS[b.kind].produce?.gives === what && produceReady(state, b) && !waitsForRoom(state, b));
+  if (maker) return gatherFlow(ctx, maker, 'collect', `Collect ${what} for ${whom}`, 'Tap Collect');
+  if (what !== 'food') return null;
+  const ripe = nearest(state, (b) => isKind(b.kind, 'field') && cropStage(state, b) === 3 && !waitsForRoom(state, b));
+  if (ripe) return gatherFlow(ctx, ripe, 'harvest', `Harvest for ${whom}`, 'Tap Harvest');
+  // Already growing: nothing to do but wait for it.
+  return state.buildings.some((b) => b.crop) ? null : sowFlow(state, ctx);
 }
 
 /** A pen or a workplace with something to collect and room for it. */
@@ -628,11 +712,9 @@ function landFlow(state: GameState, ctx: GuideContext, towards?: RingRegion, har
 
 /** The travelling merchant, while he is here: his wagon, then what he will trade. */
 function merchantFlow(state: GameState, ctx: GuideContext): GuideStep | null {
-  if (!merchantHere(state)) return null;
-  if (ctx.sheet === 'merchant') {
-    if (!swapError(state)) return { kind: 'sheet', act: 'merchant-swap', text: 'Swap with him' };
-    return null;
-  }
+  // With too little of what he takes there is nothing to tap in his strip.
+  if (!merchantHere(state) || swapError(state)) return null;
+  if (ctx.sheet === 'merchant') return { kind: 'sheet', act: 'merchant-swap', text: 'Swap with him' };
   if (ctx.sheet) return null;
   if (ctx.tool.type !== 'none') return doneStep(ctx.tool);
   if (ctx.selected) return null;
@@ -645,9 +727,9 @@ function caravanFlow(state: GameState, ctx: GuideContext): GuideStep | null {
   const stop = caravanStop(state);
   const order = state.caravan.order;
   if (!stop || !order || !caravanHere(state)) return null;
-  const ready = canFill(state, order);
-  if (ctx.sheet === 'orders') return ready ? { kind: 'sheet', act: 'fill', order: order.id, text: 'Fill the caravan' } : null;
-  if (ctx.sheet || !ready) return null;
+  if (!canFill(state, order)) return bringFlow(state, ctx, order.want, 'the caravan');
+  if (ctx.sheet === 'orders') return { kind: 'sheet', act: 'fill', order: order.id, text: 'Fill the caravan' };
+  if (ctx.sheet) return null;
   if (ctx.tool.type !== 'none') return doneStep(ctx.tool);
   return ctx.selected ? null : { kind: 'tile', id: stop.id, text: 'Tap the caravan' };
 }
@@ -676,6 +758,8 @@ export function guideStep(state: GameState, ctx: GuideContext): GuideStep | null
       return wishFlow(state, ctx);
     case 'land1':
     case 'land8':
+    case 'land24':
+    case 'land36':
       return landFlow(state, ctx);
     case 'wilds':
     case 'regions4': {
@@ -684,15 +768,20 @@ export function guideStep(state: GameState, ctx: GuideContext): GuideStep | null
       return next ? landFlow(state, ctx, next) : null;
     }
     case 'caravan1':
+    case 'caravans12':
       return caravanFlow(state, ctx);
     case 'merchant':
       return merchantFlow(state, ctx);
   }
   if (quest.quest.landmark) return landmarkFlow(state, ctx);
-  if (id === 'research1') return researchFlow(state, ctx);
+  if (LEARN_GOALS.includes(id)) return researchFlow(state, ctx, learnable(state));
   if (quest.quest.group === 'research') return researchFlow(state, ctx, missingTechs(state));
   if (quest.quest.tech) return techFlow(state, ctx, quest.quest.tech);
-  // Every other goal happens on the map: nothing to point at while a sheet covers it.
+  // Every other goal happens on the map: nothing to point at while a sheet covers it, but for an order in the way of the goal.
+  if (ctx.sheet === 'orders' && (quest.quest.group || quest.quest.era !== undefined)) {
+    const stop = caravanStop(state);
+    if (stop && showsOrder(state, stop) && leftBehind(state).some((g) => g.behind.includes(stop.id))) return caravanFlow(state, ctx);
+  }
   if (ctx.sheet) return null;
 
   if (quest.quest.era !== undefined) return eraFlow(state, ctx);
@@ -744,6 +833,7 @@ export function guideStep(state: GameState, ctx: GuideContext): GuideStep | null
     }
     case 'fish1':
     case 'fishbook4':
+    case 'fishbook8':
       return fishFlow(state, ctx);
     case 'lanterns':
       // Somewhere to float them from comes first: a jetty.
@@ -754,7 +844,8 @@ export function guideStep(state: GameState, ctx: GuideContext): GuideStep | null
   if (people) {
     // Hungry villagers stop paying and nobody moves in: food first.
     if (hungry(state)) return harvestFlow(state, ctx);
-    if (state.housing < people.people) return buildFlow(state, ctx, 'cottage');
+    // One more home, or with all that there may be a better one.
+    if (state.housing < people.people) return buildFlow(state, ctx, 'cottage') ?? improveFlow(state, ctx, leftBehind(state).filter((g) => g.group === 'homes'));
     if (unhappyFor(state, people)) return needFlow(state, ctx);
   }
   return null;
@@ -858,6 +949,9 @@ function eraFlow(state: GameState, ctx: GuideContext): GuideStep | null {
 /** The key technologies the next hall still asks for. */
 const missingTechs = (state: GameState): TechKind[] => leftBehind(state).find((g) => g.group === 'research')!.techs;
 
+/** The caravan's stop shows its order for as long as one waits there, and its own strip only then: the order comes first. */
+const showsOrder = (state: GameState, b: Building): boolean => isKind(b.kind, 'caravan_stop') && caravanHere(state);
+
 /** The next building that is behind and can be improved now, the nearest to the hall first. */
 function improveFlow(state: GameState, ctx: GuideContext, groups: readonly GroupState[]): GuideStep | null {
   for (const g of groups) {
@@ -866,6 +960,11 @@ function improveFlow(state: GameState, ctx: GuideContext, groups: readonly Group
     for (const id of ids) {
       const b = state.byId.get(id)!;
       if (upgradeError(state, b) !== null) continue;
+      if (showsOrder(state, b)) {
+        const step = caravanFlow(state, ctx);
+        if (step) return step;
+        continue;
+      }
       return gatherFlow(ctx, b, 'upgrade', `Improve the ${BUILDINGS[b.kind].name}`, 'Tap to improve');
     }
   }
@@ -929,7 +1028,7 @@ export function goalWaiting(state: GameState): string {
   }
   if (currentQuest(state)?.quest.landmark) return landmarkWaiting(state);
   if (id === 'collect5') return '🥚 The animals are busy. Come back soon.';
-  if (id === 'research1') return researchWaiting(state, openTechs(state));
+  if (LEARN_GOALS.includes(id)) return researchWaiting(state, learnable(state));
   if (id === 'school') {
     const school = bestSchool(state);
     if (school?.improvement) return `🔨 The school is being improved: ${formatTime(improveTime(state, school.improvement.to) - (state.time - school.improvement.startedAt))} to go.`;
@@ -943,11 +1042,11 @@ export function goalWaiting(state: GameState): string {
     if (tech === 'herders') return '🐔 Build a pen. What it makes is collected automatically.';
     return '🌱 Plant a crop or choose one in a field’s details to grow it again after each harvest.';
   }
-  if (id === 'fish1' || id === 'fishbook4') {
+  if (id === 'fish1' || id.startsWith('fishbook')) {
     return '🎣 Tap a fish swimming near your jetty.';
   }
   if (id === 'lanterns') return `🏮 Lanterns float on some dry nights, from level ${LANTERN_LEVEL}.`;
-  if (id === 'land1' || id === 'land8') {
+  if (/^land\d/.test(id)) {
     return `🪧 Tap the wild land beside your village: ${landPrice(state)} 🪙 at level ${landLevel(state)}.`;
   }
   if (id === 'upgrade') {
@@ -970,7 +1069,7 @@ export function goalWaiting(state: GameState): string {
   if (id === 'wilds' || id === 'regions4') {
     return `🧭 Buy land on the way out of the valley: ${landPrice(state)} 🪙 at level ${landLevel(state)}.`;
   }
-  if (id === 'caravan1') {
+  if (id === 'caravan1' || id === 'caravans12') {
     return caravanHere(state)
       ? '🐫 A caravan waits at the stop. Fill its order.'
       : '🐫 A caravan comes about once an hour.';

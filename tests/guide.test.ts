@@ -2,10 +2,10 @@
 // Pure rules over the game state; what it looks like is checked in tests/e2e.
 
 import { describe, expect, it } from 'vitest';
-import { BUILDINGS, CROPS, CROP_ORDER, ERAS, MAP_W, REQUEST_NEAR, RESOURCE_INFO } from '../src/sim/defs';
+import { BUILDINGS, CROPS, CROP_ORDER, ERAS, FISH_ORDER, MAP_W, REQUEST_NEAR, RESOURCE_INFO, TECH_ORDER, type BuildingKind } from '../src/sim/defs';
 import { QUESTS, checkQuests } from '../src/sim/quests';
 import {
-  TOWNHALL_X, TOWNHALL_Y, landError, landPrice, markCanal, newGame, placeBuilding, plotIndex, plantCrop, refreshCapacity, removeBuilding, townHall, upgradeBuilding,
+  TOWNHALL_X, TOWNHALL_Y, landError, landPrice, markCanal, newGame, placeBuilding, plotIndex, plantCrop, refreshCapacity, improvementCost, insertBuilding, removeBuilding, townHall, upgradeBuilding,
   type Building, type GameState,
 } from '../src/sim/state';
 import { orderSource } from '../src/ui/play';
@@ -499,10 +499,10 @@ describe('the guide for trading, land and the merchant', () => {
     expect(guideStep(state, none)).toBeNull();
     state.merchant = { nextAt: state.time + 9999, leavesAt: state.time + 600, deal: { take: 'wood', takes: 10, give: 'food', gives: 48 }, dealsLeft: 3 };
     const spot = cartSpot(state)!;
-    expect(guideStep(state, none)).toEqual({ kind: 'wagon', x: spot.x + 1, y: spot.y + 0.5, text: 'Tap the wagon' });
-    // Too little of what he takes: nothing to tap in his sheet.
-    expect(guideStep(state, { ...none, sheet: 'merchant' })).toBeNull();
+    // Too little of what he takes: nothing to tap in his strip, so no way there either.
+    for (const ctx of [none, { ...none, sheet: 'merchant' as const }]) expect(guideStep(state, ctx)).toBeNull();
     state.wood = 10;
+    expect(guideStep(state, none)).toEqual({ kind: 'wagon', x: spot.x + 1, y: spot.y + 0.5, text: 'Tap the wagon' });
     expect(guideStep(state, { ...none, sheet: 'merchant' })).toMatchObject({ kind: 'sheet', act: 'merchant-swap' });
   });
 
@@ -552,5 +552,150 @@ describe('the guide for what the school teaches', () => {
     expect(guideStep(state, none)).toMatchObject({ kind: 'tile', id: field.id });
     expect(guideStep(state, { ...none, selected: field })).toMatchObject({ kind: 'panel', act: 'assign', crop: 'wheat' });
     expect(goalWaiting(state)).toContain('Plant a crop');
+  });
+});
+
+describe('the hand after the first age', () => {
+  /** A village that is not hungry and short of what `goal` costs, with a home and nobody who wishes for anything. */
+  function grown(goal: string, era = 1): { state: GameState; home: Building; ctx: GuideContext } {
+    const state = newGame(7);
+    state.owned.fill(1);
+    Object.assign(state, { level: 12, coins: 200000, food: 300 });
+    townHall(state)!.kind = ERAS[era]!.hall;
+    state.rev++;
+    const home = place(state, 'cottage', 5, 0);
+    for (const slot of state.requests.slots) slot.readyAt = Infinity;
+    state.quest = QUESTS.findIndex((q) => q.id === goal);
+    state.wood = state.stone = 0;
+    recompute(state);
+    return { state, home, ctx: { tool: { type: 'none' }, selected: null } };
+  }
+  /** A building that stands there, whatever it costs. */
+  function put(state: GameState, kind: BuildingKind, dx: number, dy: number): Building {
+    const b = insertBuilding(state, kind, TOWNHALL_X + dx, TOWNHALL_Y + dy);
+    refreshCapacity(state);
+    recompute(state);
+    return b;
+  }
+
+  /** Taps where the hand points until `done`, and says what it pointed at. */
+  function lead(state: GameState, ctx: GuideContext, done: () => boolean, taps = 8): string[] {
+    const seen: string[] = [];
+    while (!done()) {
+      const step = handStep(state, ctx);
+      expect(step, `silent after ${seen.join(', ')}`).not.toBeNull();
+      expect(seen.length, seen.join(', ')).toBeLessThan(taps);
+      seen.push(step!.text);
+      tap({ state, ctx }, step!);
+    }
+    return seen;
+  }
+
+  it('fetches the wood the goal is short of, keeps it from wishes, and gives what is over', () => {
+    const { state } = grown('school');
+    put(state, 'school', -8, 0);
+    const lodge = put(state, 'woodcutter_lodge', -8, 5);
+    const { wood } = improvementCost(state, 'school');
+    expect(wood).toBeGreaterThan(0);
+    lodge.batchStart = -1e6;
+    expect(handStep(state, none)).toMatchObject({ kind: 'tile', id: lodge.id, text: 'Collect wood for your goal' });
+    lodge.batchStart = state.time;
+    const id = ask(state, 'wood', 5);
+    state.wood = wood - 1;
+    expect(handStep(state, none)).toBeNull();
+    // The one the player asked to be shown can be given all the same.
+    expect(handStep(state, { ...none, wish: id })).toMatchObject({ tool: 'orders' });
+    // Enough for the school: the goal first, then the wish.
+    state.wood = wood + 5;
+    expect(handStep(state, none)).toMatchObject({ text: 'Improve the school' });
+    state.quest = QUESTS.findIndex((q) => q.id === 'caravan1');
+    expect(handStep(state, none)).toMatchObject({ tool: 'orders' });
+  });
+
+  it('spends nothing the goal is saving for on a wish for a better building', () => {
+    const { state, home } = grown('watermill', 2);
+    home.kind = 'cottage_2';
+    refreshCapacity(state);
+    const { stone } = improvementCost(state, home.kind);
+    expect(stone).toBeGreaterThan(0);
+    askFor(state, 'my_home', home);
+    state.stone = stone;
+    expect(handStep(state, none)).toBeNull();
+    state.quest = QUESTS.findIndex((q) => q.id === 'caravan1');
+    expect(handStep(state, none)).toMatchObject({ kind: 'tile', id: home.id });
+  });
+
+  it('brings in food while the village is short of it, in every age', () => {
+    for (let era = 1; era < ERAS.length; era++) {
+      const { state } = grown('caravan1', era);
+      const field = put(state, 'field', -4, 4);
+      field.crop = { kind: 'wheat', plantedAt: -1e6 };
+      state.population = 20;
+      expect(handStep(state, none), ERAS[era]!.name).toBeNull();
+      state.food = 20;
+      expect(handStep(state, none), ERAS[era]!.name).toMatchObject({ kind: 'tile', id: field.id, text: 'Tap to harvest' });
+    }
+  });
+
+  it('leads to a better field through the label of its crop, also when the store is full', () => {
+    for (const plantedAt of [0, -1e6]) {
+      const { state, ctx } = grown('ready_farm_1');
+      // As many as the Town asks for, all but one of them better already.
+      const field = put(state, 'field', -4, 4);
+      for (let i = 0; i < 9; i++) put(state, 'field_2', 12 + 2 * (i % 3), 8 + 2 * Math.floor(i / 3));
+      for (const b of state.buildings) if (b.kind.startsWith('field')) b.crop = { kind: 'wheat', plantedAt };
+      put(state, 'coop_2', -12, 8);
+      Object.assign(state, { food: state.storage, wood: 200, stone: 200 });
+      expect(lead(state, ctx, () => !!field.improvement).slice(-3)).toEqual(['Improve the Field', 'Tap for more', 'Tap to improve']);
+    }
+  });
+
+  it('goes on in the merchant’s strip for a wish to trade', () => {
+    const { state, home, ctx } = grown('caravan1');
+    state.wood = 10;
+    state.merchant = { nextAt: state.time + 9999, leavesAt: state.time + 600, deal: { take: 'wood', takes: 10, give: 'food', gives: 48 }, dealsLeft: 3 };
+    askFor(state, 'swap', home);
+    expect(lead(state, ctx, () => state.stats.traded > 0)).toEqual(['Tap the wagon', 'Swap with him']);
+  });
+
+  it('fills the order of a caravan before it asks for a better stop, and gathers what the order wants', () => {
+    const { state, ctx } = grown('ready_services_4', 4);
+    const stop = insertBuilding(state, 'caravan_stop', TOWNHALL_X - 8, TOWNHALL_Y);
+    refreshCapacity(state);
+    Object.assign(state, { stone: 5000, wood: 5000, coins: 1e6 });
+    // The only one that is behind.
+    for (const b of [...state.buildings]) if (b !== stop && b.kind !== 'townhall_5' && b.id >= state.wildBelow) removeBuilding(state, b.id);
+    state.caravan = { ...state.caravan, leavesAt: state.time + 9999, order: { id: 9001, want: 'food', count: 100, coins: 50, xp: 5 } };
+    state.food = 300;
+    const seen = lead(state, ctx, () => !!stop.improvement, 16).filter((t) => t !== 'Tap to close');
+    expect(seen.slice(-4)).toEqual(['Tap the caravan', 'Fill the caravan', expect.stringMatching(/^Improve the /), 'Tap to improve']);
+    expect(state.stats.caravans).toBe(1);
+  });
+
+  it('knows every goal that asks for villagers, land, skills, fish or caravans', () => {
+    for (const [goal, era, text] of [['pop190', 4, 'Tap Build'], ['pop230', 5, 'Tap Build'], ['pop300', 6, 'Tap Build'], ['land24', 4, 'Tap the wild land'], ['land36', 5, 'Tap the wild land']] as const) {
+      const { state } = grown(goal, era);
+      if (goal.startsWith('land')) {
+        const { owned } = newGame(7);
+        state.owned.set(owned);
+      }
+      state.wood = state.stone = 2000;
+      expect(guideStep(state, none), goal).toMatchObject({ text });
+    }
+    const { state } = grown('skills26', 4);
+    for (const tech of TECH_ORDER.slice(0, 25)) learn(state, tech);
+    const school = put(state, 'school', -8, 0);
+    Object.assign(state, { wood: 5000, stone: 5000, food: 5000 });
+    // The next skills ask for a better school than this one.
+    expect(guideStep(state, none)).toMatchObject({ kind: 'tile', id: school.id, text: 'Improve the school' });
+    const fisher = grown('fishbook8', 4).state;
+    for (const fish of FISH_ORDER.slice(0, 7)) fisher.waterside.book[fish] = 1;
+    fisher.wood = fisher.stone = 2000;
+    expect(guideStep(fisher, none)).toMatchObject({ building: 'jetty' });
+    const trader = grown('caravans12', 4).state;
+    trader.stats.caravans = 11;
+    const stop = put(trader, 'caravan_stop', -8, 0);
+    trader.caravan = { ...trader.caravan, leavesAt: trader.time + 9999, order: { id: 9001, want: 'food', count: 100, coins: 50, xp: 5 } };
+    expect(guideStep(trader, none)).toMatchObject({ kind: 'tile', id: stop.id, text: 'Tap the caravan' });
   });
 });
