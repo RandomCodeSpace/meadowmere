@@ -16,7 +16,7 @@ import { groupOf } from '../sim/categories';
 import { QUESTS, currentQuest, isEraGoal, regionsOwned } from '../sim/quests';
 import { cropSeason, cropsIn, listWords } from '../sim/seasons';
 import {
-  WAGON_H, WAGON_W, anyOrderFillable, buyError, canFill, caravanHere, caravanStop, cartSpot, makes, merchantHere, merchantOffer,
+  WAGON_H, WAGON_W, anyOrderFillable, canFill, caravanHere, caravanStop, cartSpot, makes, merchantHere,
 } from '../sim/trade';
 import {
   atBuildLimit, buildingAt, cropStage, hasAdjacentWater, landError, onWildLand, placementError, plotRect, produceReady, regionAt,
@@ -29,6 +29,7 @@ import type { Tool } from './hud';
 import { hasMaterials, materialCost, materialSource } from './resources';
 import { stage, type StageRect } from './stage';
 import { stripBox } from './strip';
+import { dealsOf } from './trade';
 
 export type GuideStep =
   /** A toolbar button. Seeds, when the goal wants a particular crop, open on it. */
@@ -346,10 +347,8 @@ function landFlow(state: GameState, ctx: GuideContext, towards?: RingRegion): Gu
 function merchantFlow(state: GameState, ctx: GuideContext): GuideStep | null {
   if (!merchantHere(state)) return null;
   if (ctx.sheet === 'merchant') {
-    const m = state.merchant;
-    if (m.want && m.wantLeft > 0 && state.goods[m.want] > 0) return { kind: 'sheet', act: 'merchant-sell', text: 'Sell to him' };
-    const offer = merchantOffer(state);
-    if (offer && !buyError(state, offer.orderId)) return { kind: 'sheet', act: 'merchant-buy', text: 'Buy what an order lacks' };
+    const deal = dealsOf(state).find((d) => d.times.length);
+    if (deal) return { kind: 'sheet', act: `merchant-${deal.id}`, text: deal.id === 'sell' ? 'Sell to him' : 'Buy what an order lacks' };
     return null;
   }
   if (ctx.sheet) return null;
@@ -653,7 +652,6 @@ export class Guide {
   private paletteEl = document.getElementById('palette');
   private toolbarEl = document.getElementById('toolbar');
   private progressEl = document.getElementById('progress');
-  private sheetEl = document.getElementById('sheet');
 
   private step: GuideStep | null = null;
   private key = '';
@@ -679,7 +677,7 @@ export class Guide {
   private shownRingH = NaN;
   /** Below the goal banner: the top of the map, for which side the hand goes. Measured when chrome changes. */
   private topLimit = 0;
-  /** Top of the lowest menus (the toolbar, and a sheet open above it). */
+  /** Top of the lowest menus: an open strip, or the tools. */
   private bottomLimit = 0;
   /** Where the interface stands over the map: the numbers along the top, the level and goal, the menus at the bottom. */
   private topBar: StageRect | null = null;
@@ -761,7 +759,7 @@ export class Guide {
 
   /**
    * Works out the step and where it is. Call a few times a second, not every
-   * frame. While a sheet is open (`ctx.sheet`) only a step inside it shows.
+   * frame. While the strip is about nothing on the map (`ctx.sheet`) only a step inside it shows.
    */
   update(state: GameState, ctx: GuideContext): void {
     const tutorial = state.quest < TUTORIAL_GOALS;
@@ -816,9 +814,7 @@ export class Guide {
         case 'seed': target = document.querySelector(`#cards [data-crop="${step.crop}"]`); break;
         case 'sheet': {
           // The last enabled one: "Sell all" rather than "Sell 1", the bigger sale to the merchant.
-          const buttons = document.querySelectorAll(
-            `#sheet-card [data-act="${step.act}"]:not([disabled])`,
-          );
+          const buttons = document.querySelectorAll(`#panel [data-act="${step.act}"]:not([disabled])`);
           target = buttons[buttons.length - 1] ?? null;
           break;
         }
@@ -873,7 +869,7 @@ export class Guide {
         if (dynamicTarget || chromeChanged || posKey !== this.targetPosKey) {
           this.targetPosKey = posKey;
           // Cards stand in a row that scrolls sideways (strip.ts): bring the one pointed at into sight.
-          if (step.kind === 'card' || step.kind === 'seed' || (step.kind === 'panel' && step.crop)) {
+          if (step.kind === 'card' || step.kind === 'seed' || step.kind === 'sheet' || (step.kind === 'panel' && step.crop)) {
             target.dispatchEvent(new CustomEvent('reveal', { bubbles: true }));
             r = stage.rect(target.getBoundingClientRect());
           }
@@ -908,9 +904,6 @@ export class Guide {
       this.visible = show;
       this.root.hidden = !show;
     }
-    // Pointing into a sheet, the pointer goes over it.
-    const inSheet = show && step?.kind === 'sheet';
-    if (inSheet !== this.root.classList.contains('in-sheet')) this.root.classList.toggle('in-sheet', inSheet);
     if (show && this.tipWidth === 0) {
       this.tipWidth = this.tip.offsetWidth;
       this.tipHeight = this.tip.offsetHeight;
@@ -931,14 +924,13 @@ export class Guide {
     const qHidden = !this.questEl || this.questEl.hidden;
     const pHidden = !this.panelEl || this.panelEl.hidden;
     const palHidden = !this.paletteEl || this.paletteEl.hidden;
-    const sHidden = !this.sheetEl || this.sheetEl.hidden;
     // The goal's length too: a longer goal is a wider banner.
     const goal = qHidden || !this.questEl ? 0 : this.questEl.textContent?.length ?? 0;
     // Where the toolbar and the goal stand, which the safe areas move (and may arrive late).
     const tools = this.toolbarEl ? this.toolbarEl.getBoundingClientRect() : null;
     const top = this.progressEl ? this.progressEl.getBoundingClientRect() : null;
     const placed = `${Math.round(tools?.left ?? 0)},${Math.round(tools?.top ?? 0)},${Math.round(top?.left ?? 0)},${Math.round(top?.top ?? 0)}`;
-    const nextKey = `${stage.width}|${stage.height}|${qHidden ? 1 : 0}|${pHidden ? 1 : 0}|${palHidden ? 1 : 0}|${sHidden ? 1 : 0}|${goal}|${placed}`;
+    const nextKey = `${stage.width}|${stage.height}|${qHidden ? 1 : 0}|${pHidden ? 1 : 0}|${palHidden ? 1 : 0}|${goal}|${placed}`;
     if (nextKey === this.chromeKey) return false;
     this.chromeKey = nextKey;
     const q = !qHidden && this.questEl ? stage.rect(this.questEl.getBoundingClientRect()) : null;
@@ -988,11 +980,10 @@ export class Guide {
     this.ringH = Math.round(r.height + 8);
     const cx = r.left + r.width / 2;
     const cy = r.top + r.height / 2;
-    // In a sheet the button that matters is the last in its row, and in a
-    // building's details often the only one: point from its right when nothing is there.
+    // The button that matters in a strip is often the last one: point from its right when nothing is there.
     const next = target.nextElementSibling;
     const lastInRow = !next || next.getBoundingClientRect().width === 0 || stage.rect(next.getBoundingClientRect()).top >= r.bottom;
-    if (target.closest('#sheet-card') || (target.closest('#panel') && lastInRow)) {
+    if (target.closest('#panel') && lastInRow) {
       this.reach = Math.round(r.width / 2 + 10);
       if (cx + this.reach + 44 + this.tipWidth < stage.width - 8) {
         this.side = 'side';

@@ -1225,10 +1225,17 @@ export class GameRenderer {
     return out;
   }
 
+  /**
+   * The camera is up to show the whole world, or on its way there or back: the
+   * view is let out past what play allows, and the markers over buildings rest
+   * (the map's pins stand for them, see src/ui/map.ts).
+   */
+  overview = false;
+
   /** Keeps the whole screen on the map (see view.ts) and updates the camera to match the view. */
   applyView(): void {
     const v = this.view;
-    fitView(v, this.width, this.height, MAP_W, MAP_H, MIN_SPAN, MAX_SPAN, this.coverBottom);
+    if (!this.overview) fitView(v, this.width, this.height, MAP_W, MAP_H, MIN_SPAN, MAX_SPAN, this.coverBottom);
     const short = Math.min(this.width, this.height);
     this.halfW = (v.span * this.width) / short / 2;
     this.halfH = (v.span * this.height) / short / 2;
@@ -2285,7 +2292,7 @@ export class GameRenderer {
   private updateIcons(state: GameState, time: number): void {
     for (const layer of this.icons.values()) layer.begin();
     this.marks.count = 0;
-    if (this.arranging) {
+    if (this.arranging || this.overview) {
       for (const layer of this.icons.values()) layer.end();
       return;
     }

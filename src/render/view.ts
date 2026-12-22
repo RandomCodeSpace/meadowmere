@@ -34,6 +34,15 @@ export function widestSpan(mapW: number, mapH: number, width: number, height: nu
 }
 
 /**
+ * The span at which the whole map shows, for the map button. A little less than
+ * from tip to tip: the tips at the top and the bottom are only wild land.
+ */
+export function worldSpan(mapW: number, mapH: number, width: number, height: number): number {
+  const across = (mapW + mapH) / Math.SQRT2;
+  return 0.94 * Math.max(across / width, across / SQRT3 / height) * Math.min(width, height);
+}
+
+/**
  * The furthest beyond the map's edge (tiles, along x or z) that any part of
  * the screen not hidden by a menu can show, whatever the screen's shape: the
  * reach at the widest span, with the middle of the screen on the edge.

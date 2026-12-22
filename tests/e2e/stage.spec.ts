@@ -138,8 +138,8 @@ test('each number along the top says where it comes from and goes, and the corne
   await expect(panel).toBeHidden();
 
   await page.locator('#btn-orders').tap();
-  await expect(page.locator('#sheet h2')).toContainText('Order board');
-  await page.locator('#sheet [data-act="close"]').first().tap();
+  await expect(page.locator('#panel[data-view="orders"]')).toBeVisible();
+  await page.locator('#panel .close').tap();
   await page.evaluate(() => {
     const renderer = (window as GameWindow).meadowmere!.renderer as unknown as Renderer;
     renderer.view.x += 4;
@@ -151,7 +151,7 @@ test('each number along the top says where it comes from and goes, and the corne
   await expect.poll(async () => Math.abs((await view(page)).x - start.x)).toBeLessThan(0.01);
 });
 
-test('all goods fit together and selecting wood does not sell it', async ({ page }) => {
+test('the storehouse shows every good, and picking wood does not sell it', async ({ page }) => {
   await openGame(page);
   await page.evaluate(() => {
     const s = (window as GameWindow).meadowmere!.state;
@@ -160,23 +160,18 @@ test('all goods fit together and selecting wood does not sell it', async ({ page
     s.goods.wheat = s.goodsCapacity;
   });
   await page.locator('#btn-orders').tap();
-  await page.locator('[data-act="show-storehouse"]').tap();
-  const book = page.locator('#sheet-card');
-  await expect(book.locator('.slot:visible')).toHaveCount(GOODS.length);
-  await expect(book.locator('.slot.material')).toHaveText(['Wood12/60', 'Stone9/60', 'Planks0/60']);
-  await expect(book.locator('.slot.material .art:visible')).toHaveCount(3);
-  await book.locator('[data-act="inspect"][data-good="wood"]').tap();
-  await expect(book.locator('.sale')).toContainText('Wood · 12/');
-  await expect(book.locator('[data-act="sell"][data-count="1"]')).toBeVisible();
-  expect(await book.evaluate(el => el.scrollHeight <= el.clientHeight + 1 && el.scrollWidth <= el.clientWidth + 1)).toBe(true);
-  await book.locator('[data-act="show-fishbook"]').tap();
-  const next = book.locator('[data-turn="1"]');
-  if (await next.isVisible()) {
-    await next.tap();
-    await expect(book.locator('.page-turn b')).toHaveText(/^2 \//);
-    await book.locator('[data-turn="-1"]').tap();
-    await expect(book.locator('.page-turn b')).toHaveText(/^1 \//);
-  }
+  const panel = page.locator('#panel');
+  await panel.getByRole('button', { name: 'Storehouse' }).tap();
+  await expect(panel.locator('[data-act="good"]')).toHaveCount(GOODS.length);
+  await expect(panel.locator('[data-act="sell"]')).toHaveCount(0);
+  await panel.locator('[data-act="good"][data-good="wood"]').tap();
+  await expect(panel.locator('h2')).toHaveText('Wood');
+  await expect(panel.locator('[data-act="sell"]')).toHaveText([/^Sell 1$/, /^Sell 12/]);
+  expect(await page.evaluate(() => (window as GameWindow).meadowmere!.state.goods.wood)).toBe(12);
+  await panel.locator('[data-act="sell"]').first().tap();
+  await expect.poll(() => page.evaluate(() => (window as GameWindow).meadowmere!.state.goods.wood)).toBe(11);
+  await panel.getByRole('button', { name: 'Fish book' }).tap();
+  await expect(panel.locator('.fish.unknown')).toHaveCount(10);
 });
 
 test('panning, zooming and taps land where the finger is', async ({ page }) => {
@@ -340,13 +335,13 @@ test('on the smallest phone everything along the top and in the strips keeps apa
       const walker = document.createTreeWalker(document.getElementById('ui')!, NodeFilter.SHOW_TEXT);
       while (walker.nextNode()) {
         const el = walker.currentNode.parentElement!;
-        if (!walker.currentNode.textContent!.trim() || !shown(el) || el.closest('#sheet, #guide')) continue;
+        if (!walker.currentNode.textContent!.trim() || !shown(el) || el.closest('#guide')) continue;
         const size = parseFloat(getComputedStyle(el).fontSize);
         if (size < 12) out.push(`${el.className || el.tagName} "${el.textContent!.slice(0, 20)}" is ${size} px`);
       }
       // 20 px from its middle every way, a finger still means the button (or the edge of the screen is nearer).
       const turned = matchMedia('(orientation: portrait)').matches;
-      for (const el of document.querySelectorAll<HTMLElement>('#top .stat, #sky, #quest, .tool, .strip .tab, .strip .close, .strip .btn, .strip .need')) {
+      for (const el of document.querySelectorAll<HTMLElement>('#top .stat, #sky, #quest, .tool, .strip .tab, .strip .close, .strip .btn, .strip .need, .strip .want.low, #map button')) {
         if (!shown(el)) continue;
         const r = el.getBoundingClientRect();
         const view = el.closest('.view')?.getBoundingClientRect();
@@ -401,6 +396,30 @@ test('on the smallest phone everything along the top and in the strips keeps apa
     expect(await problems(what)).toEqual([]);
     await page.locator('#panel .close').tap();
   }
+  // Trade: an order with what is short of it, a caravan's, the merchant with a deal, and the strips beside them.
+  await page.evaluate(() => {
+    const s = (window as GameWindow).meadowmere!.state;
+    s.orders[0] = { order: { id: 901, items: [{ good: 'wheat', count: 12 }, { good: 'eggs', count: 8 }, { good: 'wool', count: 4 }], coins: 1480, xp: 122 }, readyAt: 0 };
+    s.caravan.order = { id: 902, items: [{ good: 'wheat', count: 60 }], coins: 2480, xp: 196 };
+    s.caravan.leavesAt = s.time + 1000;
+    Object.assign(s.merchant, { leavesAt: s.time + 900, want: 'wheat', wantLeft: 20, wantPrice: 14 });
+    s.goods.wheat = 20;
+  });
+  await page.locator('#btn-orders').tap();
+  expect(await problems('orders')).toEqual([]);
+  for (const name of ['Merchant', 'Storehouse', 'Fish book']) {
+    await page.locator('#panel').getByRole('button', { name, exact: true }).tap();
+    if (name === 'Storehouse') await page.locator('#panel [data-good="wheat"]').tap();
+    expect(await problems(name)).toEqual([]);
+  }
+  await page.evaluate(() => ((window as GameWindow).meadowmere as unknown as { hud: { showPerks(): void } }).hud.showPerks());
+  expect(await problems('automation')).toEqual([]);
+  await page.locator('#panel .close').tap();
+  await page.locator('#btn-town').tap();
+  await expect(page.locator('#map')).toHaveClass(/here/);
+  expect(await problems('map')).toEqual([]);
+  await page.locator('#map .close').tap();
+  await expect(page.locator('#toolbar')).toBeVisible();
   for (const tab of ['play', 'looks', 'village'] as const) {
     await openSettings(page, tab);
     expect(await problems(`settings, ${tab}`)).toEqual([]);

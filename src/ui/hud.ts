@@ -1,31 +1,31 @@
 // The interface over the village: it owns the top bar and tools (topbar.ts), the
 // Build and Plant strips (build.ts) and the strip that shows one thing at a time
-// (panel.ts) with its views, and holds the bubble, the messages and the sheets
-// not yet moved to the strip.
+// (panel.ts) with its views, and holds the messages and the label over what was
+// tapped in the village.
 
 import type { Cloud, Earlier } from '../cloud/sync';
-import { withIcons } from '../icons';
+import { icon } from '../icons';
 import {
-  BUILDINGS, CART_PRICE, ERAS, FISH, FISH_ORDER, GOODS, GOOD_INFO, MATERIALS, NEED_INFO, PERKS, PERK_ORDER, isKind,
-  type BuildingKind, type CropKind, type GoodKind, type NeedKind, type PerkKind, type Season,
+  BUILDINGS, ERAS, NEED_INFO, isKind, type BuildingKind, type CropKind, type GoodKind, type NeedKind, type PerkKind, type Season,
 } from '../sim/defs';
-import { autoRoom, perkError, perkOn } from '../sim/perks';
+import { perkOn } from '../sim/perks';
 import type { BackupResult, SaveData } from '../sim/save';
 import { seasonArrival } from '../sim/seasons';
-import { townHall, upgradeError, type Building, type GameState, type GoodCount, type Order } from '../sim/state';
-import { buyError, canFill, caravanHere, merchantHere, merchantOffer } from '../sim/trade';
-import { fishKindsCaught } from '../sim/water';
+import { townHall, upgradeError, type Building, type GameState } from '../sim/state';
 import { seasonAt, timeOfDay } from '../sim/weather';
+import { AutomationView } from './automation';
 import { BuildStrip, pictureOf } from './build';
 import type { ChangeEntry } from './changelog';
 import { ConfirmView } from './confirm';
 import { DetailsView, type Subject } from './details';
-import { $, clockText, compact, escapeHtml, forget, formatTime, number, setHtml, setText, toggle } from './dom';
+import { $, clockText, escapeHtml, number, setHtml, setText, toggle } from './dom';
 import { factsHtml } from './facts';
+import { FishBookView } from './fishbook';
 import { GoalsView } from './goals';
 import { HallView } from './hall';
+import { labelHtml, type Label, type LabelAct } from './labels';
 import { MoodView } from './mood';
-import { fitSheet } from './pages';
+import { MerchantView, OrdersView, type StallHost, type StallId } from './orders';
 import { Panel, type PanelView } from './panel';
 import { orderSource, removalDetails } from './play';
 import type { HallGroupId } from './progress';
@@ -33,27 +33,16 @@ import { RESOURCES, purse, type Resource } from './resources';
 import { CloudView, NewsView, SettingsView, type Settings, type SettingsHost, type SettingsTab } from './settings';
 import { SkyView } from './sky';
 import { stage } from './stage';
+import { StorehouseView } from './storehouse';
 import { stripBox } from './strip';
-import { keepMapTapsOff, onSwipe } from './swipe';
+import { keepMapTapsOff } from './maptaps';
 import { TopBar } from './topbar';
+import type { Deal } from './trade';
 
 export type Tool =
   | { type: 'none' }
   | { type: 'build'; kind: BuildingKind }
   | { type: 'seed'; crop: CropKind };
-
-export type BubbleAction = 'clear' | 'harvest' | 'collect' | 'open' | 'fill-canal';
-
-export type BubbleKind = 'villager' | 'animal' | 'pet' | 'duck' | 'crop' | 'nature' | 'decor' | 'pond';
-
-export interface BubbleData {
-  kind: BubbleKind;
-  title: string;
-  lines: string[];
-  action?: { label: string; act: BubbleAction; danger?: boolean };
-  /** Small ephemeral speech bubble (e.g. duck quack) with no close button. */
-  ephemeral?: boolean;
-}
 
 export interface HudHandlers {
   setTool(tool: Tool): void;
@@ -99,50 +88,12 @@ export interface HudHandlers {
   /** Fills or throws away the order with this id, and only that one. */
   fill(orderId: number): void;
   discard(orderId: number): void;
-  /** Sells the merchant up to `count` of the good he wants. */
-  sellToMerchant(count: number): void;
-  /** Buys the merchant's bundle for the order with this id. */
-  buyFromMerchant(orderId: number): void;
-  /** Action button inside the anchored world bubble (Clear / Harvest / Collect). */
-  bubbleAction(act: BubbleAction): void;
-  /** Close button on the anchored world bubble. */
-  bubbleClose(): void;
+  /** Makes one of the merchant's deals, `times` over. */
+  deal(deal: Deal, times: number): void;
+  /** The button of the label over something in the village. */
+  bubbleAction(act: LabelAct): void;
   /** Any interface press, for the click sound. */
   click(): void;
-}
-
-/** A list of goods, e.g. "🌾 8 · 🥕 3". */
-function goodsLine(items: readonly GoodCount[]): string {
-  return items.map((i) => `${GOOD_INFO[i.good].emoji} ${i.count}`).join(' · ');
-}
-
-const STORE_GOODS = [...MATERIALS.map(m => GOOD_INFO[m]), ...GOODS.filter(g => !MATERIALS.some(m => m === g.kind))];
-
-const binIcon = '<svg viewBox="0 0 32 32" aria-hidden="true" fill="#e56247" stroke="#86372c" stroke-width="2" stroke-linejoin="round">'
-  + '<path d="M6 10h20l-2 17q0 2-3 2H11q-3 0-3-2Z"/><path fill="#ff9372" d="M4 10V6h7l1-3h8l1 3h7v4Z"/>'
-  + '<path stroke="#ffdbb2" stroke-linecap="round" d="M12 15l.6 9M16 15v9M20 15l-.6 9"/></svg>';
-
-function shortcut(action: string, label: string, art: string): string {
-  return `<button class="btn plain shortcut" data-act="${action}" aria-label="${label}" title="${label}">${art}</button>`;
-}
-
-/** The hall's shortcut marks an available upgrade. */
-function hallButton(state: GameState): string {
-  const hall = townHall(state);
-  if (!hall) return '';
-  const def = BUILDINGS[hall.kind];
-  const ready = def.upgradeTo && upgradeError(state, hall) === null;
-  return shortcut('show-hall', ready ? `Improve the ${def.name}` : def.name, ready ? '🏛️⬆️' : '🏛️')
-    + shortcut('show-perks', 'Automation', '⚙️');
-}
-
-/** The sheets not yet moved to the strip. */
-type SheetKind = 'storehouse' | 'orders' | 'merchant' | 'fishbook' | 'perks';
-
-/** What a perk costs, in words: "🪙 1,500" or "🪙 2,500 · 🪨 20". */
-function perkPrice(perk: PerkKind): string {
-  const def = PERKS[perk];
-  return `🪙 ${number(def.cost)}${def.stone ? ` · 🪨 ${def.stone}` : ''}`;
 }
 
 export class Hud {
@@ -150,6 +101,7 @@ export class Hud {
   private build: BuildStrip;
   private panel: Panel;
   private settingsHost: SettingsHost;
+  private stallHost: StallHost;
   /** The season last shown, to say so when a new one comes (null until the first frame of a village). */
   private shownSeason: Season | null = null;
   private seasonState: GameState | null = null;
@@ -162,29 +114,16 @@ export class Hud {
   private toasts = $('#toasts');
   private floaters = $('#floaters');
   private bubble = $('#bubble');
-  private bubbleKey = '';
+  private bubbleHtml = '';
   private bubbleW = 0;
   private bubbleH = 0;
   /** Top of the tools and menus along the bottom, measured with the bubble: it stays above them. */
   private bubbleFloor = 0;
   private bubblePosX = NaN;
   private bubblePosY = NaN;
-  private bubbleBelow = false;
-  private bubbleTail = NaN;
   private toolbar = $('#toolbar');
-  private sheet = $('#sheet');
-  private sheetCard = $('#sheet-card');
 
   private state: GameState | null = null;
-  private openSheetKind: SheetKind | null = null;
-  /**
-   * Until this time (performance.now) the trading sheets ignore their buttons:
-   * just after one opens (the tap on the map that opened it must not also press
-   * what now lies under the finger) and just after an order goes.
-   */
-  private boardCalm = 0;
-  /** A map tap can open a sheet under the finger before WebKit sends its click. */
-  private sheetPressed = false;
   private buttonPointer: number | null = null;
 
   constructor(private handlers: HudHandlers, settings: Settings, private baseUrl: string) {
@@ -226,6 +165,14 @@ export class Hud {
       restore: (state) => handlers.restore(state),
       reset: () => handlers.reset(),
     };
+    this.stallHost = {
+      open: (id) => this.showStall(id),
+      fill: (id) => handlers.fill(id),
+      discard: (id) => handlers.discard(id),
+      deal: (deal, times) => handlers.deal(deal, times),
+      source: (good) => this.showSource(good),
+      sell: (good, count) => handlers.sell(good, count),
+    };
     this.toolbar.addEventListener('click', (e) => {
       const button = (e.target as Element).closest<HTMLElement>('[data-tool]');
       if (!button) return;
@@ -240,10 +187,6 @@ export class Hud {
     $('#btn-town').addEventListener('click', () => {
       handlers.click();
       handlers.map();
-    });
-    onSwipe(this.sheetCard, (by) => {
-      const button = this.sheetCard.querySelector<HTMLButtonElement>(`.page-turn:not([hidden]) [data-turn="${by}"]`);
-      button?.click();
     });
     for (const id of RESOURCES) {
       $(`#stat-${id}`).addEventListener('click', () => {
@@ -268,9 +211,7 @@ export class Hud {
       const target = (e.target as Element).closest<HTMLElement>('[data-bubble]');
       if (!target) return;
       handlers.click();
-      const act = target.dataset.bubble;
-      if (act === 'close') handlers.bubbleClose();
-      else if (act === 'clear' || act === 'harvest' || act === 'collect' || act === 'open' || act === 'fill-canal') handlers.bubbleAction(act);
+      handlers.bubbleAction(target.dataset.bubble as LabelAct);
     });
     $('#stat-happy').addEventListener('click', () => {
       handlers.click();
@@ -283,13 +224,6 @@ export class Hud {
     $('#btn-settings').addEventListener('click', () => {
       handlers.click();
       this.showSettings();
-    });
-    new ResizeObserver(() => fitSheet(this.sheetCard)).observe(this.sheet);
-    this.sheet.addEventListener('pointerdown', () => {
-      this.sheetPressed = true;
-    });
-    this.sheet.addEventListener('click', (e) => {
-      if (this.sheetPressed || e.detail === 0) this.onSheetClick(e);
     });
     this.perf.hidden = !settings.perf;
   }
@@ -321,12 +255,6 @@ export class Hud {
     this.build.update(state, this.readyUpgrades.length);
     this.panel.update(state);
     this.markOpen();
-    // Rewritten only when a number changed, so the close button is not replaced under a finger.
-    if (this.openSheetKind === 'storehouse') setHtml(this.sheetCard, this.storehouseHtml(state));
-    else if (this.openSheetKind === 'fishbook') setHtml(this.sheetCard, this.fishBookHtml(state));
-    else if (this.openSheetKind === 'perks') setHtml(this.sheetCard, this.perksHtml(state));
-    else if (this.openSheetKind === 'orders') this.refreshOrders(state);
-    else if (this.openSheetKind === 'merchant') this.refreshMerchant(state);
   }
 
   setPerf(text: string): void {
@@ -388,14 +316,12 @@ export class Hud {
 
   /** Opens the strip on something that is not picked on the map, with the tools and whatever was open put away. */
   private open(view: PanelView | null): void {
-    this.closeSheet();
     this.handlers.setTool({ type: 'none' });
     this.handlers.select(null);
     this.show(view);
   }
 
   private show(view: PanelView | null): void {
-    if (view) this.closeSheet();
     this.panel.show(view);
     if (this.state) this.panel.update(this.state);
     this.markOpen();
@@ -417,8 +343,8 @@ export class Hud {
       other: (act) => {
         switch (act) {
           case 'move': this.handlers.move(hall); break;
-          case 'orders': this.handlers.select(null); this.showOrders(); break;
-          case 'perks': this.handlers.select(null); this.showPerks(); break;
+          case 'orders': this.showOrders(); break;
+          case 'perks': this.showPerks(); break;
           case 'happiness': this.showHappiness(); break;
           case 'sky': this.open(new SkyView()); break;
         }
@@ -475,7 +401,7 @@ export class Hud {
       });
       this.ui.append(banner);
     }
-    banner.innerHTML = withIcons(`<span class="era-emoji">${def.emoji}</span><b>${def.name}</b><small>Era ${era + 1} of ${ERAS.length}</small>`);
+    banner.innerHTML = `${pictureOf(def.hall, this.baseUrl)}<b class="cut">${def.name}</b><small class="cut">${era + 1}/${ERAS.length}</small>`;
     banner.hidden = false;
     // Restart the animation when a second era comes before the first banner is gone.
     banner.classList.remove('show');
@@ -504,102 +430,50 @@ export class Hud {
     this.floaters.append(el);
   }
 
-  // ---- Anchored world bubble -------------------------------------------------
+  // ---- The label over something in the village --------------------------------------
 
-  showBubble(data: BubbleData | null): void {
-    if (!data) {
-      if (!this.bubble.hidden) {
-        this.bubble.hidden = true;
-        this.bubbleKey = '';
-        this.bubblePosX = this.bubblePosY = this.bubbleTail = NaN;
-      }
+  /** Shows what was tapped (labels.ts), or nothing. */
+  showBubble(label: Label | null): void {
+    if (!label) {
+      this.bubble.hidden = true;
+      this.bubblePosX = this.bubblePosY = NaN;
       return;
     }
-    const key = `${data.kind}|${data.ephemeral ? 1 : 0}|${data.lines.length}|${data.action?.act ?? ''}|${data.action?.label ?? ''}|${data.action?.danger ? 1 : 0}`;
-    if (key !== this.bubbleKey) {
-      this.bubbleKey = key;
-      this.bubble.dataset.kind = data.kind;
-      this.bubble.classList.toggle('compact', !!data.ephemeral);
-      const close = data.ephemeral ? '' : '<button class="bubble-close" data-bubble="close" aria-label="Close">✕</button>';
-      const lines = data.lines
-        .map((_, i) => `<div class="bubble-line${i === 0 && data.kind === 'villager' ? ' mood' : ''}" data-bline="${i}"></div>`)
-        .join('');
-      const action = data.action
-        ? `<button class="btn${data.action.danger ? ' danger' : ''} bubble-act" data-bubble="${data.action.act}">${escapeHtml(data.action.label)}</button>`
-        : '';
-      this.bubble.innerHTML = withIcons(`<div class="bubble-title"><span data-btitle></span>${close}</div>${lines}${action}`);
-      this.bubblePosX = this.bubblePosY = this.bubbleTail = NaN;
-    }
-    let resized = false;
-    const titleEl = this.bubble.querySelector('[data-btitle]');
-    if (titleEl) resized = setText(titleEl, data.title);
-    for (let i = 0; i < data.lines.length; i++) {
-      const el = this.bubble.querySelector(`[data-bline="${i}"]`);
-      const text = data.lines[i]!;
-      if (el && setText(el, text)) resized = true;
-    }
-    if (this.bubble.hidden || resized || this.bubbleW === 0) {
-      this.bubble.hidden = false;
-      const r = stage.rect(this.bubble.getBoundingClientRect());
-      this.bubbleW = r.width;
-      this.bubbleH = r.height;
-      let floor = stage.height;
-      for (const el of [this.build.root, this.panel.root]) {
-        const box = stripBox(el);
-        if (box) floor = Math.min(floor, box.top);
-      }
-      this.bubbleFloor = floor;
-    }
+    // A button is not replaced under a finger.
+    if (this.buttonPointer !== null && !this.bubble.hidden) return;
+    const html = labelHtml(label);
+    if (html === this.bubbleHtml && !this.bubble.hidden) return;
+    this.bubbleHtml = html;
+    this.bubble.dataset.kind = label.kind;
+    this.bubble.innerHTML = html;
+    this.bubble.hidden = false;
+    const r = stage.rect(this.bubble.getBoundingClientRect());
+    this.bubbleW = r.width;
+    this.bubbleH = r.height;
+    this.bubbleFloor = Math.min(...[this.build.root, this.panel.root].map((el) => stripBox(el)?.top ?? stage.height));
   }
 
-  /** Anchors the visible bubble to a stage-space screen point (CSS px inside `#stage`). Zero allocations. */
+  /** Puts the label over a point of the stage (CSS px inside `#stage`), and under it near the top. Zero allocations. */
   positionBubble(sx: number, sy: number): void {
     if (this.bubble.hidden) return;
-    const w = this.bubbleW || 160;
-    const h = this.bubbleH || 54;
+    const w = this.bubbleW;
+    const h = this.bubbleH;
     const pad = 10;
-    const topSafe = 54;
-    const floor = (this.bubbleFloor || stage.height) - pad;
-    const half = w / 2;
-    const rawX = sx - half;
-    const maxX = Math.max(pad, stage.width - pad - w);
-    const x = Math.round(Math.min(maxX, Math.max(pad, rawX)));
-    const below = sy - h - 18 < topSafe;
-    const y = Math.round(below ? Math.min(floor - h, sy + 16) : Math.max(pad, Math.min(floor - h, sy - h - 14)));
-    const tail = Math.round(Math.max(-half + 16, Math.min(half - 16, sx - (x + half))));
-    if (below !== this.bubbleBelow) {
-      this.bubbleBelow = below;
-      this.bubble.classList.toggle('below', below);
-    }
-    if (x !== this.bubblePosX || y !== this.bubblePosY) {
-      this.bubblePosX = x;
-      this.bubblePosY = y;
-      this.bubble.style.transform = `translate3d(${x}px, ${y}px, 0)`;
-    }
-    if (tail !== this.bubbleTail) {
-      this.bubbleTail = tail;
-      this.bubble.style.setProperty('--tail-shift', `${tail}px`);
-    }
+    const x = Math.round(Math.min(Math.max(pad, stage.width - pad - w), Math.max(pad, sx - w / 2)));
+    const floor = this.bubbleFloor - pad - h;
+    const y = Math.round(sy - h - 8 < 54 ? Math.min(floor, sy + 16) : Math.min(floor, sy - h - 8));
+    if (x === this.bubblePosX && y === this.bubblePosY) return;
+    this.bubblePosX = x;
+    this.bubblePosY = y;
+    this.bubble.style.transform = `translate3d(${x}px, ${y}px, 0)`;
   }
 
-  // ---- Sheets --------------------------------------------------------------------
+  // ---- Strips about nothing on the map -----------------------------------------------
 
-  /** What is open that is not something on the map: a sheet, or one of the strip's own views. */
+  /** What the strip shows when that is not something on the map: 'orders', 'settings' and so on. */
   get sheetKind(): string | null {
     const view = this.panel.view?.id;
-    return this.openSheetKind ?? (view && !['building', 'plot', 'hall'].includes(view) ? view : null);
-  }
-
-  private openSheet(html: string, kind: SheetKind): void {
-    this.panel.show(null);
-    this.markOpen();
-    this.openSheetKind = kind;
-    if (this.sheet.hidden) this.sheetPressed = false;
-    this.sheet.hidden = false;
-    this.sheetCard.dataset.page = '0';
-    this.sheetCard.dataset.kind = kind;
-    forget(this.sheetCard);
-    setHtml(this.sheetCard, html);
+    return view && !['building', 'plot', 'hall'].includes(view) ? view : null;
   }
 
   /** Forgets what the player last picked. Call when a fresh village starts. */
@@ -609,14 +483,11 @@ export class Hud {
     this.settingsHost.stress = false;
   }
 
-  /** Closes a sheet, or a view of the strip that is about nothing on the map. */
+  /** Closes the strip when it is about nothing on the map. */
   closeSheet(): void {
-    if (this.sheetKind && !this.openSheetKind) {
-      this.panel.show(null);
-      this.markOpen();
-    }
-    this.openSheetKind = null;
-    this.sheet.hidden = true;
+    if (!this.sheetKind) return;
+    this.panel.show(null);
+    this.markOpen();
   }
 
   // ---- Settings and the cloud ------------------------------------------------------
@@ -651,265 +522,32 @@ export class Hud {
     if (entries.length) this.open(new NewsView(entries));
   }
 
-  // ---- The fish book ----------------------------------------------------------------
+  // ---- Trade, the fish book and automation ---------------------------------------------
 
-  private fishBookHtml(state: GameState): string {
-    const book = state.waterside.book;
-    let rows = '';
-    for (let i = 0; i < FISH_ORDER.length; i += 2) {
-      rows += '<div class="fish-pair">';
-      for (const kind of FISH_ORDER.slice(i, i + 2)) {
-        const def = FISH[kind];
-        const n = book[kind] ?? 0;
-        const name = n ? `${def.name} <b class="count">×${n}</b>` : '???';
-        rows += `<div class="fish-row${n ? '' : ' unknown'}">${n ? def.emoji : '❔'}`
-          + `<span>${name}<small>${def.note}</small></span></div>`;
-      }
-      rows += '</div>';
-    }
-    return `<button class="close" data-act="close" aria-label="Close">✕</button>`
-      + `<h2>📖 Fish book ${fishKindsCaught(state)}/${FISH_ORDER.length}</h2>`
-      + rows
-      + `<div class="sheet-actions"><small>Tap fish near a jetty, bridge, fishing dock or boathouse.</small>${shortcut('show-storehouse', 'Storehouse', '📦')}</div>`;
+  private showStall(id: StallId): void {
+    const host = this.stallHost;
+    this.open(id === 'orders' ? new OrdersView(host) : id === 'merchant' ? new MerchantView(host)
+      : id === 'fishbook' ? new FishBookView(host) : new StorehouseView(host));
   }
 
-  private perksHtml(state: GameState): string {
-    const milestones = ERAS.slice(1).map((era, i) => {
-      const names = PERK_ORDER.filter(p => p !== 'cart' && PERKS[p].era === i + 1).map(p => PERKS[p].name);
-      return `<div class="row perk-row${state.era > i ? ' owned' : ''}"><span>${era.emoji} ${era.name}<small>${names.join(' · ')}</small></span>`
-        + (state.era > i ? '<span class="perk-owned" title="Active">✅</span>' : '<span class="perk-lock">🔒</span>') + '</div>';
-    }).join('');
-    const cart = perkError(state, 'cart');
-    return '<button class="close" data-act="close" aria-label="Close">✕</button><h2>⚙️ Automation</h2>'
-      + '<p>Town Hall upgrades unlock jobs that run while you’re away.</p>'
-      + `<div class="milestones">${milestones}</div>`
-      + `<div class="row"><span>🛒 Market cart<small>Optional at City. Sells excess for ${Math.round(CART_PRICE * 100)}% of its price.</small></span>`
-      + (cart === 'owned' ? '<span class="perk-owned">Owned</span>' : `<button class="btn small" data-act="perk-buy" data-perk="cart"${cart ? ' disabled' : ''}>${perkPrice('cart')}</button>`) + '</div>';
-  }
+  showOrders(): void { this.showStall('orders'); }
 
-  showPerks(): void {
-    if (this.state) this.openSheet(this.perksHtml(this.state), 'perks');
-  }
+  showMerchant(): void { this.showStall('merchant'); }
 
-  showFishBook(): void {
-    if (this.state) this.openSheet(this.fishBookHtml(this.state), 'fishbook');
-  }
+  showPerks(): void { this.open(new AutomationView((perk) => this.handlers.buyPerk(perk))); }
 
-  showHappiness(): void {
-    this.open(new MoodView((home) => this.handlers.show(home)));
-  }
+  showHappiness(): void { this.open(new MoodView((home) => this.handlers.show(home))); }
 
-  // ---- Trading sheets -------------------------------------------------------------
-
-  private selectedGood: GoodKind | null = null;
-
-  private storehouseHtml(state: GameState): string {
-    const capacity = state.goodsCapacity;
-    const slots = STORE_GOODS.map((g, i) => {
-      const count = state.goods[g.kind];
-      const material = i < MATERIALS.length;
-      const label = material ? `${g.name}<br>${count}/${capacity}` : compact(count);
-      return `<button data-act="inspect" data-good="${g.kind}" aria-label="${g.name} ${count} of ${capacity}" aria-pressed="${this.selectedGood === g.kind}"`
-        + ` class="slot${material ? ' material' : ''}${count === 0 ? ' empty' : count >= capacity ? ' full' : ''}">${g.emoji}<b>${label}</b></button>`;
-    }).join('');
-    const g = this.selectedGood && GOOD_INFO[this.selectedGood];
-    const n = g ? state.goods[g.kind] : 0;
-    const details = g ? `<strong>${g.emoji} ${g.name} · ${n}/${capacity}</strong>` + (n
-      ? `<button class="btn small plain" data-act="sell" data-good="${g.kind}" data-count="1">Sell 1 · 🪙 ${g.price}</button>`
-        + `<button class="btn small" data-act="sell" data-good="${g.kind}" data-count="${n}">Sell all · 🪙 ${number(n * g.price)}</button>`
-      : '<small>None in store</small>')
-      : `<span>Tap an item to sell. Workers leave ${autoRoom(state)} spaces per item for you.</span>`;
-    return '<button class="close" data-act="close" aria-label="Close">✕</button>'
-      + `<h2>📦 Storehouse <small>${capacity} per item</small></h2>`
-      + `<div class="stock">${slots}</div><div class="sale">${details}</div>`
-      + `<div class="sheet-actions">${shortcut('show-orders', 'Order board', '📋')}`
-      + shortcut('show-fishbook', `Fish book ${fishKindsCaught(state)}/${FISH_ORDER.length}`, '🐟')
-      + (merchantHere(state) ? shortcut('show-merchant', 'Merchant', '🧳') : '')
-      + `</div>`;
-  }
-
-  showStorehouse(): void {
-    this.selectedGood = null;
-    this.boardCalm = performance.now() + 400;
-    if (this.state) this.openSheet(this.storehouseHtml(this.state), 'storehouse');
-  }
-
-  /** One wanted good with how many the player has, marked when there are enough. */
-  private wantHtml(state: GameState, item: GoodCount): string {
-    const have = state.goods[item.good];
-    const g = GOOD_INFO[item.good];
-    const label = `${g.name} · ${have} in stock, ${item.count} needed`;
-    const content = `${g.emoji}<span>${have}<small>/${item.count}</small></span>`;
-    if (have >= item.count) return `<span class="want ok" role="img" aria-label="${label}">${content}</span>`;
-    return `<button class="want" data-act="source" data-good="${item.good}" aria-label="${label}. Find source">${content}</button>`;
-  }
-
-  private ordersHtml(state: GameState): string {
-    const card = (order: Order, caravan = false): string => {
-      const ready = canFill(state, order);
-      return `<div class="order${caravan ? ' caravan' : ''}${ready ? ' ready' : ''}"><div>`
-        + (caravan ? '<div class="caravan-head">🐫 Caravan from the next town · leaves in <span data-dyn="caravan-left"></span></div>' : '')
-        + `<div class="wants">${order.items.map((item) => this.wantHtml(state, item)).join('')}</div></div>`
-        + `<div class="reward"><span>🪙 +${number(order.coins)}</span><span>⭐ +${order.xp}</span></div>`
-        + (caravan ? '' : `<button class="btn plain shortcut" data-act="discard" data-order="${order.id}" aria-label="Throw away" title="Throw away">${binIcon}</button>`)
-        + `<button class="btn plain shortcut" data-act="fill" data-order="${order.id}" aria-label="Fill" title="Fill"${ready ? '' : ' disabled'}>✅</button></div>`;
-    };
-    const caravan = caravanHere(state) && state.caravan.order ? card(state.caravan.order, true) : '';
-    const cards = caravan + state.orders.map((slot, i) => slot.order ? card(slot.order)
-      : `<div class="order empty">New order in <span data-dyn="slot-${i}"></span></div>`).join('');
-    const merchant = merchantHere(state) ? shortcut('show-merchant', 'Merchant', '🧳') : '';
-    return `<button class="close" data-act="close" aria-label="Close">✕</button>`
-      + `<h2>📋 Order board</h2>`
-      + `<div class="orders">${cards}</div>`
-      + `<div class="sheet-actions">${hallButton(state)}${shortcut('show-storehouse', 'Storehouse', '📦')}${merchant}</div>`;
-  }
-
-  private refreshOrders(state: GameState): void {
-    setHtml(this.sheetCard, this.ordersHtml(state));
-    // Countdowns tick in place, so the buttons are not replaced every second.
-    const left = this.sheetCard.querySelector('[data-dyn="caravan-left"]');
-    if (left) setText(left, formatTime(state.caravan.leavesAt - state.time));
-    state.orders.forEach((slot, i) => {
-      const el = this.sheetCard.querySelector(`[data-dyn="slot-${i}"]`);
-      if (el && !slot.order) setText(el, formatTime(slot.readyAt - state.time));
-    });
-  }
-
-  showOrders(): void {
+  /** Shows where a good comes from: the building that makes it, or what to build or sow. */
+  private showSource(good: GoodKind): void {
     if (!this.state) return;
-    this.boardCalm = performance.now() + 400;
-    this.openSheet('', 'orders');
-    this.refreshOrders(this.state);
-  }
-
-  private merchantHtml(state: GameState): string {
-    const close = '<button class="close" data-act="close" aria-label="Close">✕</button><h2>🧳 Travelling merchant';
-    if (!merchantHere(state)) {
-      return `${close}</h2><p>The merchant has left. Look for his wagon by the Town Hall in an hour or two.</p>`;
-    }
-    const m = state.merchant;
-    let buys: string;
-    if (m.want && m.wantLeft > 0) {
-      const g = GOOD_INFO[m.want];
-      const have = state.goods[m.want];
-      const most = Math.min(have, m.wantLeft);
-      buys = `<span>${g.emoji} ${g.name} · 🪙 ${m.wantPrice} each<small>📦 ${have} in stock · Wants ${m.wantLeft}</small></span>`
-        + `<button class="btn plain small" data-act="merchant-sell" data-count="1"${have ? '' : ' disabled'}>Sell 1</button>`
-        + (most > 1 ? `<button class="btn small" data-act="merchant-sell" data-count="${most}">Sell ${most} · 🪙 ${number(most * m.wantPrice)}</button>` : '');
-    } else {
-      buys = '<p>All sales complete.</p>';
-    }
-    const offer = merchantOffer(state);
-    let sells: string;
-    if (offer) {
-      const error = buyError(state, offer.orderId);
-      const note = error === 'coins' ? 'Not enough coins.' : error === 'space' ? 'No room in the storehouse.' : '';
-      sells = `<span>For your order · ${goodsLine(offer.items)}${note ? `<small>${note}</small>` : ''}</span>`
-        + `<button class="btn small" data-act="merchant-buy" data-order="${offer.orderId}"${error ? ' disabled' : ''}>Buy · 🪙 ${number(offer.price)}</button>`;
-    } else {
-      sells = m.sold ? '<p>Sold out.</p>' : '<p>Nearly fill an order to buy the missing goods here.</p>';
-    }
-    return `${close} <small>⏱️ <span data-dyn="merchant-left"></span></small></h2>`
-      + `<div class="row">${buys}</div><div class="row">${sells}</div>`
-      + `<div class="sheet-actions">${shortcut('show-orders', 'Order board', '📋')}</div>`;
-  }
-
-  private refreshMerchant(state: GameState): void {
-    setHtml(this.sheetCard, this.merchantHtml(state));
-    const left = this.sheetCard.querySelector('[data-dyn="merchant-left"]');
-    if (left) setText(left, formatTime(state.merchant.leavesAt - state.time));
-  }
-
-  showMerchant(): void {
-    if (!this.state) return;
-    this.boardCalm = performance.now() + 400;
-    this.openSheet('', 'merchant');
-    this.refreshMerchant(this.state);
-  }
-
-  private onSheetClick(e: Event): void {
-    const el = e.target as Element;
-    if (el === this.sheet) {
+    const { building, tool, hint } = orderSource(this.state, good);
+    if (building) this.handlers.show(building);
+    else {
       this.closeSheet();
-      return;
+      this.handlers.setTool(tool);
     }
-    const turn = el.closest<HTMLElement>('[data-turn]');
-    if (turn) {
-      this.handlers.click();
-      fitSheet(this.sheetCard, Number(this.sheetCard.dataset.page) + Number(turn.dataset.turn));
-      return;
-    }
-    const target = el.closest<HTMLElement>('[data-act]');
-    if (!target) return;
-    this.handlers.click();
-    switch (target.dataset.act) {
-      case 'close':
-        this.closeSheet();
-        return;
-      case 'perk-buy':
-        this.handlers.buyPerk(target.dataset.perk as PerkKind);
-        return;
-      case 'inspect':
-        this.selectedGood = target.dataset.good as GoodKind;
-        if (this.state) setHtml(this.sheetCard, this.storehouseHtml(this.state));
-        return;
-      case 'sell':
-        if (performance.now() < this.boardCalm) return;
-        this.handlers.sell(target.dataset.good as GoodKind, Number(target.dataset.count));
-        if (this.state) this.update(this.state);
-        return;
-      case 'fill':
-      case 'discard': {
-        // The board closes up under the finger once an order goes; a quick second
-        // tap must not land on the next order's button.
-        const now = performance.now();
-        if (now < this.boardCalm) return;
-        this.boardCalm = now + 400;
-        const id = Number(target.dataset.order);
-        if (target.dataset.act === 'fill') this.handlers.fill(id);
-        else this.handlers.discard(id);
-        if (this.state) this.update(this.state);
-        return;
-      }
-      case 'merchant-sell':
-        if (performance.now() < this.boardCalm) return;
-        this.handlers.sellToMerchant(Number(target.dataset.count));
-        if (this.state) this.update(this.state);
-        return;
-      case 'merchant-buy':
-        if (performance.now() < this.boardCalm) return;
-        this.handlers.buyFromMerchant(Number(target.dataset.order));
-        if (this.state) this.update(this.state);
-        return;
-      case 'show-orders':
-        this.showOrders();
-        return;
-      case 'show-merchant':
-        this.showMerchant();
-        return;
-      case 'show-fishbook':
-        this.showFishBook();
-        return;
-      case 'show-storehouse':
-        this.showStorehouse();
-        return;
-      case 'source': {
-        if (!this.state) return;
-        const { building, tool, hint } = orderSource(this.state, target.dataset.good as GoodKind);
-        this.closeSheet();
-        if (building) this.handlers.select(building);
-        else this.handlers.setTool(tool);
-        this.toast(hint);
-        return;
-      }
-      case 'show-perks':
-        this.showPerks();
-        return;
-      case 'show-hall':
-        this.closeSheet();
-        this.showHall();
-        return;
-    }
+    this.toast(hint);
   }
 
   /** Shows a button offering to switch to a freshly downloaded version. */
@@ -917,7 +555,8 @@ export class Hud {
     if (document.getElementById('update')) return;
     const button = document.createElement('button');
     button.id = 'update';
-    setText(button, '✨ New version ready. Tap to update');
+    button.innerHTML = `${icon('star')}<b>New version</b>`;
+    button.setAttribute('aria-label', 'A new version is ready. Update now');
     button.addEventListener('click', () => {
       button.textContent = 'Updating…';
       accept();

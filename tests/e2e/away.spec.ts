@@ -70,7 +70,7 @@ async function expectSameMoment(page: Page, before: GameState): Promise<void> {
   // Nobody ate for hours, and no hours of taxes came in.
   expect(now.food).toBeGreaterThan(before.food - 20);
   expect(now.coins).toBeLessThan(before.coins + 60);
-  await expect(page.locator('#sheet')).toBeHidden();
+  await expect(page.locator('#panel')).toBeHidden();
   await expect(page.locator('#toasts .toast')).toHaveCount(0);
 }
 
@@ -122,6 +122,6 @@ test('nothing happens in the village while the game is in the background', async
   const now = await snapshot(page);
   expect(now.time).toBeLessThan(before.time + MOMENT);
   expect(now.coins).toBe(before.coins);
-  await expect(page.locator('#sheet')).toBeHidden();
+  await expect(page.locator('#panel')).toBeHidden();
   await expect.poll(async () => (await snapshot(page)).time).toBeGreaterThan(now.time + 0.5);
 });

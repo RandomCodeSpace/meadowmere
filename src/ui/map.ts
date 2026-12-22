@@ -1,452 +1,245 @@
-// The village map: the whole valley on one small card, drawn from the game
-// state, to see where things are and go there. It is turned the way the camera
-// looks, so up on the map is up on the screen and the camera's frame is a
-// plain rectangle.
-//
-// The land is painted only while the card is open and something on it changed;
-// the camera's frame over it is an element of its own, moved without painting.
+// The village map: the living world itself. The camera flies up until all of it
+// shows (main.ts does that), and a few pins stand on it: the town hall, the
+// regions by name, and what wants the player. A tap on one, or on any place,
+// flies down there. The pins are laid out once the camera has arrived and
+// again only when something they show changed: nothing here runs every frame.
 
-import { ICONS_FILE, iconIndex, withIcons } from '../icons';
-import { isDecoration } from '../sim/categories';
-import {
-  BUILDINGS, FAMILY_COLORS, MAP_H, MAP_W, NEED_INFO, PLOT_COUNT, familyOf, type Region,
-} from '../sim/defs';
+import { icon, type IconName } from '../icons';
+import { BUILDINGS, MAP_H, MAP_W, REGION_INFO, type Region } from '../sim/defs';
 import { places, type Place, type PlaceKind } from '../sim/places';
-import { landError, plotOfTile, plotRect, regionAt, townHall, type GameState } from '../sim/state';
+import { landError, landPrice, plotOfTile, plotRect, regionAt, townHall, type GameState } from '../sim/state';
+import { number, setAttr, toggle } from './dom';
+import { REGION_SIGNS } from './facts';
 import { stage } from './stage';
+import { CROSS } from './strip';
 
-const SQRT3 = Math.sqrt(3);
-
-/** Where the map's tiles lie on the card: pixels a tile moves sideways, and the corner of the box round it. */
-export interface MapFit {
-  unit: number;
-  left: number;
-  top: number;
-}
-
-/** The map as large as fits a `width` × `height` box, in its middle. */
-export function fitMap(width: number, height: number): MapFit {
-  const unit = Math.min(width, height * SQRT3) / (MAP_W + MAP_H);
-  return { unit, left: (width - unit * (MAP_W + MAP_H)) / 2, top: (height - (unit * (MAP_W + MAP_H)) / SQRT3) / 2 };
-}
-
-/** Where ground point (x, y) shows on the card. */
-export function toCard(fit: MapFit, x: number, y: number): { x: number; y: number } {
-  return { x: fit.left + (x - y + MAP_H) * fit.unit, y: fit.top + ((x + y) * fit.unit) / SQRT3 };
-}
-
-/** The ground point at a point on the card, which can lie off the map. */
-export function fromCard(fit: MapFit, x: number, y: number): { x: number; y: number } {
-  const across = (x - fit.left) / fit.unit - MAP_H;
-  const down = ((y - fit.top) * SQRT3) / fit.unit;
-  return { x: (across + down) / 2, y: (down - across) / 2 };
-}
-
-/** The size on the card of what a screen of `width` × `height` pixels shows at a zoom of `span`. */
-export function frameSize(fit: MapFit, span: number, width: number, height: number): { w: number; h: number } {
-  const scale = (span / Math.min(width, height)) * Math.SQRT2 * fit.unit;
-  return { w: width * scale, h: height * scale };
-}
-
-/** What a player can ask the map for: a kind of place, the goal's, or home. */
-export type MapGoal = PlaceKind | 'goal' | 'hall';
+/** What a pin leads to: a kind of place, the goal's, home, or a region. */
+export type MapGoal = PlaceKind | 'goal' | 'hall' | keyof typeof REGION_SIGNS;
 
 export interface MapHandlers {
-  /** Go to a place (gliding there), or to a bare point of ground. */
+  /** Fly down to a place, or to a bare point of ground. */
   go(place: Place, kind: MapGoal | null): void;
-  /** A finger dragging over the map: show this point now. */
-  look(x: number, y: number): void;
+  /** Back down to where the camera came from. */
+  leave(): void;
   /** Where the current goal is, or null when it has no place on the map. */
   goal(): Place | null;
   /** The player wants to rearrange the village. */
   edit(): void;
   click(): void;
+  /** Where ground point (x, y) shows on the stage now. */
+  project(x: number, y: number): { x: number; y: number };
 }
 
-/** The buttons in the corners of the card, each shown only while there is something to go to. */
-const CHIPS: { kind: MapGoal; icon: string; name: string; corner: 'tl' | 'bl' | 'br' }[] = [
-  { kind: 'goal', icon: '🎯', name: 'Goal', corner: 'tl' },
-  { kind: 'ready', icon: '🧺', name: 'Ready to collect', corner: 'tl' },
-  { kind: 'stuck', icon: '📦', name: 'Waiting for room in the storehouse', corner: 'tl' },
-  { kind: 'hall', icon: '🏛️', name: 'Town hall', corner: 'bl' },
-  { kind: 'home', icon: '🙁', name: 'Homes missing something', corner: 'bl' },
-  { kind: 'land', icon: '🪙', name: 'Land for sale', corner: 'br' },
-  { kind: 'caravan', icon: '🐫', name: 'Caravan', corner: 'br' },
-  { kind: 'merchant', icon: '🧳', name: 'Merchant', corner: 'br' },
+/** What the pins of each kind look like, the most important first: a later one makes room. */
+const PINS: { kind: Exclude<MapGoal, keyof typeof REGION_SIGNS>; icon: IconName; name: string }[] = [
+  { kind: 'hall', icon: 'town hall', name: 'Town hall' },
+  { kind: 'goal', icon: 'goal', name: 'Goal' },
+  { kind: 'ready', icon: 'basket', name: 'Ready to collect' },
+  { kind: 'home', icon: 'sad', name: 'Homes missing something' },
+  { kind: 'stuck', icon: 'crate', name: 'Waiting for room in the storehouse' },
+  { kind: 'caravan', icon: 'caravan', name: 'Caravan' },
+  { kind: 'merchant', icon: 'merchant', name: 'Merchant' },
+  { kind: 'land', icon: 'coins', name: 'Land for sale' },
 ];
 
-/** Pins drawn on the map, the first ones first where they would lie on each other. */
-const PINS: { kind: MapGoal; most: number }[] = [
-  { kind: 'hall', most: 1 }, { kind: 'goal', most: 1 }, { kind: 'caravan', most: 1 }, { kind: 'stuck', most: 2 },
-  { kind: 'home', most: 2 }, { kind: 'ready', most: 3 }, { kind: 'merchant', most: 1 },
-];
-const PIN = 9;
-/** A finger this near a pin (pixels) means the pin. */
-const PIN_REACH = 16;
+/** The middle of every region, over all its tiles. */
+const REGION_AT = ((): Record<Region, { x: number; y: number }> => {
+  const sum: Record<string, { x: number; y: number; n: number }> = {};
+  for (let y = 0; y < MAP_H; y++) {
+    for (let x = 0; x < MAP_W; x++) {
+      const s = (sum[regionAt(x, y)] ??= { x: 0, y: 0, n: 0 });
+      s.x += x + 0.5;
+      s.y += y + 0.5;
+      s.n++;
+    }
+  }
+  return Object.fromEntries(Object.entries(sum).map(([r, s]) => [r, { x: s.x / s.n, y: s.y / s.n }])) as Record<Region, { x: number; y: number }>;
+})();
 
-const REGION_ICONS: [string, number, number][] = [
-  ['⛰️', MAP_W / 2, 6], ['🌊', MAP_W - 6, MAP_H / 2], ['🌲', MAP_W / 2, MAP_H - 6], ['🐫', 6, MAP_H / 2],
-];
-/** Ground colours by region: the player's own land, and wild land. */
-const GROUND: Record<Region, [number, number]> = {
-  valley: [0xa8d468, 0x7fae5c],
-  hills: [0xb9bd98, 0x8e9a7c],
-  river: [0x9fcf86, 0x74a673],
-  forest: [0x86b85e, 0x58894f],
-  road: [0xcdbf82, 0x9f9c68],
-};
-const WATER = 0x58b9dc;
-const PATH = 0xe7cd9b;
-const css = (hex: number): string => `#${hex.toString(16).padStart(6, '0')}`;
-
-interface Pin {
+/** A box on the screen: its middle, and half its size. */
+export interface Box {
   x: number;
   y: number;
+  w: number;
+  h: number;
+}
+
+/**
+ * Moves each box to the free spot nearest to where it wants to be: on the
+ * screen (`width` × `height`), clear of `taken` and of the boxes before it.
+ */
+export function spread(boxes: readonly Box[], taken: readonly Box[], width: number, height: number): void {
+  const placed = [...taken];
+  for (const b of boxes) {
+    const from = { x: Math.min(width - b.w, Math.max(b.w, b.x)), y: Math.min(height - b.h, Math.max(b.h, b.y)) };
+    search: for (let far = 0; far < 400; far += 4) {
+      const steps = far ? 24 : 1;
+      for (let i = 0; i < steps; i++) {
+        // Turning from straight up, first to one side and then to the other.
+        const angle = ((i % 2 ? 1 : -1) * Math.ceil(i / 2) * 2 * Math.PI) / steps;
+        b.x = from.x + Math.sin(angle) * far;
+        b.y = from.y - Math.cos(angle) * far;
+        if (b.x < b.w || b.y < b.h || b.x > width - b.w || b.y > height - b.h) continue;
+        if (!placed.some((p) => Math.abs(p.x - b.x) < p.w + b.w && Math.abs(p.y - b.y) < p.h + b.h)) break search;
+      }
+    }
+    placed.push(b);
+  }
+}
+
+interface Pin {
+  el: HTMLButtonElement;
   kind: MapGoal;
-  place: Place;
+  place: Place | null;
 }
 
 export class VillageMap {
   private root = document.createElement('section');
-  private canvas = document.createElement('canvas');
-  private frame = document.createElement('i');
-  private icons = new Image();
-  /** One pixel a tile: the ground, stretched onto the card. */
-  private tiles = document.createElement('canvas');
-  private fit: MapFit = { unit: 1, left: 0, top: 0 };
   private pins: Pin[] = [];
   private found: Partial<Record<MapGoal, Place[]>> = {};
-  /** Which of several places a chip goes to next. */
+  /** Which of several places a pin goes to next. */
   private turn: Partial<Record<MapGoal, number>> = {};
-  private chips = new Map<MapGoal, HTMLButtonElement>();
-  private paintKey = '';
+  private key = '';
   private state: GameState | null = null;
-  private shown = { x: NaN, z: NaN, span: NaN };
+  private here = false;
   private lookedAt = 0;
 
-  constructor(ui: HTMLElement, baseUrl: string, private handlers: MapHandlers) {
+  constructor(private ui: HTMLElement, private handlers: MapHandlers) {
     this.root.id = 'map';
     this.root.hidden = true;
     this.root.setAttribute('role', 'dialog');
     this.root.setAttribute('aria-label', 'Village map');
-    this.canvas.setAttribute('role', 'img');
-    this.canvas.setAttribute('aria-label', 'The valley from above. Tap a place to go there.');
-    this.frame.className = 'frame';
-    const view = document.createElement('div');
-    view.className = 'view';
-    view.append(this.canvas, this.frame);
-    this.root.append(view);
-    for (const corner of ['tl', 'bl', 'br']) {
-      const group = document.createElement('div');
-      group.className = `chips ${corner}`;
-      for (const chip of CHIPS) {
-        if (chip.corner !== corner) continue;
-        const button = document.createElement('button');
-        button.dataset.map = chip.kind;
-        button.innerHTML = `${withIcons(chip.icon)}<b></b>`;
-        this.chips.set(chip.kind, button);
-        group.append(button);
-      }
-      this.root.append(group);
+    const add = (className: string, label: string, html: string): HTMLButtonElement => {
+      const el = document.createElement('button');
+      el.className = className;
+      el.setAttribute('aria-label', label);
+      el.innerHTML = html;
+      this.root.append(el);
+      return el;
+    };
+    const pin = (kind: MapGoal, className: string, label: string, html: string, place: Place | null): void => {
+      const el = add(className, label, html);
+      el.dataset.map = kind;
+      this.pins.push({ el, kind, place });
+    };
+    for (const p of PINS) pin(p.kind, 'pin', p.name, `${icon(p.icon)}<em class="badge" hidden></em><b class="cut" hidden></b>`, null);
+    for (const kind of Object.keys(REGION_SIGNS) as (keyof typeof REGION_SIGNS)[]) {
+      const sign = REGION_SIGNS[kind];
+      pin(kind, 'pin region', REGION_INFO[kind].name, `${icon(sign.icon)}<b class="cut">${sign.text}</b>`, { ...REGION_AT[kind], count: 1 });
     }
-    const close = document.createElement('button');
-    close.className = 'close';
-    close.setAttribute('aria-label', 'Close');
-    close.textContent = '✕';
-    this.root.append(close);
-    const edit = document.createElement('button');
-    edit.className = 'edit';
-    edit.setAttribute('aria-label', 'Edit the village');
-    edit.title = 'Edit the village';
-    edit.innerHTML = withIcons('🔨');
-    this.root.append(edit);
+    const edit = add('edit', 'Move buildings', `${icon('hammer')}<b class="cut">Move buildings</b>`);
+    const close = add('close', 'Close', CROSS);
     ui.append(this.root);
-
-    this.icons.src = baseUrl + ICONS_FILE;
-    this.icons.addEventListener('load', () => { this.paintKey = ''; });
-    this.tiles.width = MAP_W;
-    this.tiles.height = MAP_H;
-
     this.root.addEventListener('click', (e) => {
       const button = (e.target as Element).closest('button');
       if (!button) return;
       handlers.click();
-      if (button === close) this.close();
-      else if (button === edit) {
-        this.close();
-        handlers.edit();
-      }
-      else this.visit(button.dataset.map as MapGoal);
+      if (button === close) handlers.leave();
+      else if (button === edit) handlers.edit();
+      else this.visit(this.pins.find((p) => p.el === button)!);
     });
-    this.listen();
   }
 
   get isOpen(): boolean {
     return !this.root.hidden;
   }
 
+  /** The camera sets off: the tools go, and the pins wait until it is there. */
   open(state: GameState): void {
     this.root.hidden = false;
-    this.paintKey = '';
-    this.shown.span = NaN;
+    this.here = false;
+    this.key = '';
+    this.state = state;
+    toggle(this.root, 'here', false);
+    toggle(this.ui, 'map-open', true);
+  }
+
+  /** The camera has arrived. */
+  arrived(): void {
+    if (!this.isOpen || !this.state) return;
+    this.here = true;
     this.lookedAt = 0;
-    this.update(state);
+    this.update(this.state);
+    toggle(this.root, 'here', true);
   }
 
   close(): void {
     this.root.hidden = true;
+    toggle(this.ui, 'map-open', false);
   }
 
-  /** Paints what changed. Call a few times a second; does nothing while closed. */
+  /** Shows what changed. Call a few times a second; does nothing while closed or on the way. */
   update(state: GameState): void {
     const now = performance.now();
-    if (this.root.hidden || now - this.lookedAt < 300) return;
+    if (!this.isOpen || !this.here || now - this.lookedAt < 300) return;
     this.lookedAt = now;
     this.state = state;
-    const width = this.canvas.clientWidth;
-    const height = this.canvas.clientHeight;
-    if (!width || !height) return;
     const found: typeof this.found = places(state);
     const goal = this.handlers.goal();
     const hall = townHall(state);
     found.goal = goal ? [goal] : [];
     found.hall = hall ? [{ x: hall.x + BUILDINGS[hall.kind].w / 2, y: hall.y + BUILDINGS[hall.kind].h / 2, count: 1 }] : [];
     this.found = found;
-
-    let key = `${width}x${height}|${state.rev}|${state.waterRev}|${state.era}`;
-    for (const { kind, name } of CHIPS) {
+    const price = landPrice(state);
+    let key = `${stage.width}x${stage.height}|${price}`;
+    for (const { kind } of PINS) for (const p of found[kind]!) key += `|${kind}${Math.round(p.x)},${Math.round(p.y)},${p.count}`;
+    if (key === this.key) return;
+    this.key = key;
+    PINS.forEach(({ kind, name }, i) => {
+      const pin = this.pins[i]!;
       const list = found[kind]!;
-      key += `|${kind}`;
-      for (const p of list) key += `${p.x.toFixed(1)},${p.y.toFixed(1)},${p.need ?? ''};`;
-      const chip = this.chips.get(kind)!;
-      let count = 0;
-      for (const p of list) count += p.count;
-      const label = count > 1 ? `${name}: ${count}` : name;
-      if (chip.hidden !== (count === 0)) chip.hidden = count === 0;
-      if (chip.getAttribute('aria-label') === label) continue;
-      chip.setAttribute('aria-label', label);
-      chip.title = label;
-      chip.lastElementChild!.textContent = count > 1 ? String(count) : '';
-    }
-    if (key === this.paintKey) return;
-    this.paintKey = key;
-    this.fit = fitMap(width, height);
-    this.paint(state, width, height);
-  }
-
-  /** Moves the camera's frame. Call every frame: it writes only when the camera moved. */
-  follow(view: { x: number; z: number; span: number }): void {
-    if (this.root.hidden) return;
-    const s = this.shown;
-    if (view.x === s.x && view.z === s.z && view.span === s.span) return;
-    s.x = view.x;
-    s.z = view.z;
-    s.span = view.span;
-    const size = frameSize(this.fit, view.span, stage.width, stage.height);
-    const at = toCard(this.fit, view.x, view.z);
-    this.frame.style.width = `${size.w.toFixed(1)}px`;
-    this.frame.style.height = `${size.h.toFixed(1)}px`;
-    this.frame.style.transform = `translate(${(at.x - size.w / 2).toFixed(1)}px, ${(at.y - size.h / 2).toFixed(1)}px)`;
-  }
-
-  /** Goes to the next place of a kind, and puts the map away. */
-  private visit(kind: MapGoal): void {
-    const list = this.found[kind] ?? [];
-    if (!list.length) return;
-    const n = (this.turn[kind] ?? 0) % list.length;
-    this.turn[kind] = n + 1;
-    this.close();
-    this.handlers.go(list[n]!, kind);
-  }
-
-  /** A tap goes there; a drag moves the camera along under the finger. */
-  private listen(): void {
-    let id = -1;
-    let dragging = false;
-    const from = { x: 0, y: 0 };
-    const at = { x: 0, y: 0 };
-    const ground = (e: PointerEvent): { x: number; y: number; cx: number; cy: number } => {
-      const box = stage.rect(this.canvas.getBoundingClientRect());
-      stage.fromPage(e.clientX, e.clientY, at);
-      const cx = at.x - box.left;
-      const cy = at.y - box.top;
-      const g = fromCard(this.fit, cx, cy);
-      return { x: Math.min(MAP_W, Math.max(0, g.x)), y: Math.min(MAP_H, Math.max(0, g.y)), cx, cy };
-    };
-    this.canvas.addEventListener('pointerdown', (e) => {
-      if (!e.isPrimary || e.button !== 0) return;
-      id = e.pointerId;
-      dragging = false;
-      this.canvas.setPointerCapture(id);
-      stage.fromPage(e.clientX, e.clientY, from);
-    });
-    this.canvas.addEventListener('pointermove', (e) => {
-      if (e.pointerId !== id) return;
-      const g = ground(e);
-      if (!dragging && Math.hypot(at.x - from.x, at.y - from.y) < 8) return;
-      dragging = true;
-      this.handlers.look(g.x, g.y);
-    });
-    this.canvas.addEventListener('pointerup', (e) => {
-      if (e.pointerId !== id) return;
-      id = -1;
-      if (dragging || !this.state) return;
-      const g = ground(e);
-      this.handlers.click();
-      this.close();
-      let pin: Pin | null = null;
-      let best = PIN_REACH;
-      for (const p of this.pins) {
-        const d = Math.hypot(p.x - g.cx, p.y - g.cy);
-        if (d < best) {
-          best = d;
-          pin = p;
-        }
+      pin.place = list[(this.turn[kind] ?? 0) % Math.max(1, list.length)] ?? null;
+      pin.el.hidden = !pin.place;
+      const count = kind === 'land' ? 1 : list.reduce((n, p) => n + p.count, 0);
+      const badge = pin.el.querySelector<HTMLElement>('.badge')!;
+      badge.hidden = count < 2;
+      badge.textContent = String(count);
+      if (kind === 'land') {
+        const tag = pin.el.querySelector<HTMLElement>('b')!;
+        tag.hidden = false;
+        tag.textContent = number(price);
       }
-      if (pin) {
-        this.handlers.go(pin.place, pin.kind);
-        return;
-      }
-      const plot = plotOfTile(Math.min(MAP_W - 1, Math.floor(g.x)), Math.min(MAP_H - 1, Math.floor(g.y)));
-      if (landError(this.state, plot) === null) {
-        const r = plotRect(plot);
-        this.handlers.go({ x: r.x + r.w / 2, y: r.y + r.h / 2, count: 1, plot }, 'land');
-      } else this.handlers.go({ x: g.x, y: g.y, count: 1 }, null);
+      setAttr(pin.el, 'aria-label', kind === 'land' ? `${name}: ${number(price)} coins` : count > 1 ? `${name}: ${count}` : name);
     });
-    this.canvas.addEventListener('pointercancel', () => { id = -1; });
+    this.layOut();
   }
 
-  private paint(state: GameState, width: number, height: number): void {
-    const ratio = Math.min(3, window.devicePixelRatio || 1);
-    this.canvas.width = Math.round(width * ratio);
-    this.canvas.height = Math.round(height * ratio);
-    const ctx = this.canvas.getContext('2d')!;
-    const { unit } = this.fit;
+  /** Stands every pin on its place, clear of the others and of the interface. */
+  private layOut(): void {
+    const taken = [document.getElementById('top')!, document.getElementById('sky')!, ...this.root.querySelectorAll('.edit, .close')].map((el) => {
+      const r = stage.rect(el.getBoundingClientRect());
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width / 2 + 4, h: r.height / 2 + 4 };
+    });
+    const shown = this.pins.filter((p) => p.place);
+    const boxes = shown.map(({ el, place }) => {
+      const at = this.handlers.project(place!.x, place!.y);
+      const h = el.offsetHeight / 2;
+      return { x: at.x, y: at.y - h, w: el.offsetWidth / 2, h };
+    });
+    spread(boxes, taken, stage.width, stage.height);
+    shown.forEach(({ el }, i) => {
+      const b = boxes[i]!;
+      el.style.transform = `translate(${Math.round(b.x - b.w)}px, ${Math.round(b.y - b.h)}px)`;
+    });
+  }
 
-    // The ground, a pixel a tile.
-    const flat = this.tiles.getContext('2d')!;
-    const image = flat.createImageData(MAP_W, MAP_H);
-    for (let y = 0; y < MAP_H; y++) {
-      for (let x = 0; x < MAP_W; x++) {
-        const i = y * MAP_W + x;
-        const owned = state.owned[plotOfTile(x, y)] === 1;
-        let hex = state.water[i] ? WATER : GROUND[regionAt(x, y)][owned ? 0 : 1];
-        const kind = state.grid[i] ? state.byId.get(state.grid[i]!)?.kind : undefined;
-        let shade = 1;
-        if (kind === 'road') hex = PATH;
-        else if (kind && (kind.startsWith('tree_') || kind === 'bush')) shade = 0.82;
-        else if (kind === 'rock' || kind === 'outcrop') hex = 0xb4b2a6;
-        image.data[i * 4] = (hex >> 16) * shade;
-        image.data[i * 4 + 1] = ((hex >> 8) & 255) * shade;
-        image.data[i * 4 + 2] = (hex & 255) * shade;
-        image.data[i * 4 + 3] = 255;
-      }
-    }
-    flat.putImageData(image, 0, 0);
+  /** Flies down to a pin's place; the next time the same pin leads to the next one of its kind. */
+  private visit(pin: Pin): void {
+    if (!pin.place) return;
+    this.turn[pin.kind] = (this.turn[pin.kind] ?? 0) + 1;
+    this.handlers.go(pin.place, pin.kind);
+  }
 
-    // From here on one unit is a tile, laid down the way the camera sees it.
-    const across = unit * ratio;
-    const down = across / SQRT3;
-    ctx.setTransform(across, down, -across, down, (this.fit.left + MAP_H * unit) * ratio, this.fit.top * ratio);
-    ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(this.tiles, 0, 0);
-
-    // Land for sale, and the edge of the village's own land.
-    for (const p of this.found.land ?? []) {
-      const r = plotRect(p.plot!);
-      ctx.fillStyle = '#ffd34d66';
-      ctx.fillRect(r.x + 0.6, r.y + 0.6, r.w - 1.2, r.h - 1.2);
-      ctx.strokeStyle = '#ffe07a';
-      ctx.lineWidth = 0.9;
-      ctx.strokeRect(r.x + 0.9, r.y + 0.9, r.w - 1.8, r.h - 1.8);
-    }
-    ctx.strokeStyle = '#fff8dc';
-    ctx.lineWidth = 0.9;
-    ctx.beginPath();
-    for (let plot = 0; plot < PLOT_COUNT; plot++) {
-      if (!state.owned[plot]) continue;
+  /** A tap on the world: that plot when it is for sale, or that place. */
+  tap(x: number, y: number): void {
+    if (!this.state || !this.here) return;
+    const gx = Math.min(MAP_W - 0.5, Math.max(0.5, x));
+    const gy = Math.min(MAP_H - 0.5, Math.max(0.5, y));
+    this.handlers.click();
+    const plot = plotOfTile(Math.floor(gx), Math.floor(gy));
+    if (landError(this.state, plot) === null) {
       const r = plotRect(plot);
-      const wild = (x: number, y: number): boolean => x < 0 || y < 0 || x >= MAP_W || y >= MAP_H || !state.owned[plotOfTile(x, y)];
-      const x1 = r.x + r.w;
-      const y1 = r.y + r.h;
-      if (wild(r.x, r.y - 1)) { ctx.moveTo(r.x, r.y); ctx.lineTo(x1, r.y); }
-      if (wild(r.x, y1)) { ctx.moveTo(r.x, y1); ctx.lineTo(x1, y1); }
-      if (wild(r.x - 1, r.y)) { ctx.moveTo(r.x, r.y); ctx.lineTo(r.x, y1); }
-      if (wild(x1, r.y)) { ctx.moveTo(x1, r.y); ctx.lineTo(x1, y1); }
-    }
-    ctx.stroke();
-
-    const far: { x: number; y: number; color: number }[] = [];
-    // Buildings in their family's colour, with a little wall under each so they stand off the ground.
-    for (const b of state.buildings) {
-      const def = BUILDINGS[b.kind];
-      if (def.flat || b.id < state.wildBelow) continue;
-      const family = familyOf(b.construction?.kind ?? b.kind);
-      const color = family ? FAMILY_COLORS[family] : undefined;
-      if (color === undefined || (isDecoration(b.kind) && def.w * def.h < 4)) continue;
-      if (b.kind === 'field') {
-        ctx.fillStyle = '#c99b3f';
-        ctx.fillRect(b.x + 0.1, b.y + 0.1, def.w - 0.2, def.h - 0.2);
-        continue;
-      }
-      // The quarry, the docks and the stop stand alone far out: a dot that shows.
-      if (regionAt(b.x, b.y) !== 'valley' && !isDecoration(b.kind)) {
-        far.push({ x: b.x + def.w / 2, y: b.y + def.h / 2, color });
-        continue;
-      }
-      ctx.fillStyle = '#4a2f1ca0';
-      ctx.fillRect(b.x + 0.25, b.y + 0.25, def.w, def.h);
-      ctx.fillStyle = css(color);
-      ctx.fillRect(b.x - 0.25, b.y - 0.25, def.w, def.h);
-    }
-
-    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-    for (const b of far) {
-      const p = toCard(this.fit, b.x, b.y);
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, 3.6, 0, Math.PI * 2);
-      ctx.fillStyle = css(b.color);
-      ctx.fill();
-      ctx.lineWidth = 1.4;
-      ctx.strokeStyle = '#fff6da';
-      ctx.stroke();
-    }
-    this.pins.length = 0;
-    for (const { kind, most } of PINS) {
-      for (const place of (this.found[kind] ?? []).slice(0, most)) {
-        const p = toCard(this.fit, place.x, place.y);
-        if (this.pins.some((q) => Math.hypot(q.x - p.x, q.y - p.y) < PIN * 1.7)) continue;
-        this.pins.push({ x: p.x, y: p.y, kind, place });
-      }
-    }
-    for (const [icon, x, y] of REGION_ICONS) {
-      const p = toCard(this.fit, x, y);
-      if (!this.pins.some((q) => Math.hypot(q.x - p.x, q.y - p.y) < 20)) this.icon(ctx, icon, p.x, p.y, 17);
-    }
-    // The first pins last, so they lie on top.
-    for (let i = this.pins.length - 1; i >= 0; i--) this.pin(ctx, this.pins[i]!);
-  }
-
-  private pin(ctx: CanvasRenderingContext2D, pin: Pin): void {
-    const icon = pin.place.need ? NEED_INFO[pin.place.need].emoji : CHIPS.find((c) => c.kind === pin.kind)!.icon;
-    ctx.beginPath();
-    ctx.arc(pin.x, pin.y, PIN, 0, Math.PI * 2);
-    ctx.fillStyle = pin.kind === 'stuck' ? '#ffc9b8' : '#fff6da';
-    ctx.shadowColor = '#2a180c99';
-    ctx.shadowBlur = 3;
-    ctx.shadowOffsetY = 1;
-    ctx.fill();
-    ctx.shadowColor = 'transparent';
-    ctx.lineWidth = 1.2;
-    ctx.strokeStyle = '#8a5426';
-    ctx.stroke();
-    this.icon(ctx, icon, pin.x, pin.y, 13);
-  }
-
-  private icon(ctx: CanvasRenderingContext2D, symbol: string, x: number, y: number, size: number): void {
-    if (!this.icons.complete || !this.icons.naturalWidth) return;
-    const tile = iconIndex(symbol);
-    const side = this.icons.naturalWidth / 10;
-    ctx.drawImage(this.icons, (tile % 10) * side, Math.floor(tile / 10) * side, side, side, x - size / 2, y - size / 2, size, size);
+      this.handlers.go({ x: r.x + r.w / 2, y: r.y + r.h / 2, count: 1, plot }, 'land');
+    } else this.handlers.go({ x: gx, y: gy, count: 1 }, null);
   }
 }

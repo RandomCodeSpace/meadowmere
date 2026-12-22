@@ -34,6 +34,8 @@ export interface ControlHandlers {
   cancel(): void;
   /** The player manually panned, pinched or scrolled the camera. */
   cameraMove?(): void;
+  /** True while the camera is up over the whole world: fingers do not move it, and pinching in is a tap there. */
+  overview(): boolean;
 }
 
 const TAP_SLOP = 9;
@@ -161,6 +163,7 @@ export class Controls {
 
   /** Moves the view so that `anchor` sits under the given screen point. */
   private pin(clientX: number, clientY: number): void {
+    if (this.handlers.overview()) return;
     this.handlers.cameraMove?.();
     const p = this.point(clientX, clientY);
     const view = this.renderer.view;
@@ -203,6 +206,13 @@ export class Controls {
         const [a, b] = [...this.pointers.values()];
         if (!a || !b) break;
         const distance = Math.max(1, Math.hypot(a.x - b.x, a.y - b.y));
+        if (this.handlers.overview()) {
+          if (distance > this.pinchDistance * 1.2) {
+            this.pinchDistance = Infinity;
+            this.handlers.tap(this.point((a.x + b.x) / 2, (a.y + b.y) / 2));
+          }
+          break;
+        }
         this.renderer.view.span = (this.pinchSpan * this.pinchDistance) / distance;
         this.renderer.applyView();
         this.pin((a.x + b.x) / 2, (a.y + b.y) / 2);
@@ -258,6 +268,10 @@ export class Controls {
 
   private onWheel = (e: WheelEvent): void => {
     e.preventDefault();
+    if (this.handlers.overview()) {
+      if (e.deltaY < 0) this.handlers.tap(this.point(e.clientX, e.clientY));
+      return;
+    }
     this.handlers.press();
     this.handlers.cameraMove?.();
     const p = this.point(e.clientX, e.clientY);
