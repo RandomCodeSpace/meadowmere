@@ -122,7 +122,7 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   era (`Quest.era`) they ask for; a goal never asks for a building its era has not opened yet.
   A goal's reward is paid once (`state.goalsPaid`, saved as `gp`): a goal a reordered list brings
   round again is passed over without paying. A goal can wait while it is still far off (`Quest.waits`): the goals after it come up first
-  (`goalIndex`; `state.quest` stays the first goal that is not paid).
+  (`goalIndex`; with `Quest.steps` it steps aside again, as the key skills do while the school teaches one; `state.quest` stays the first goal that is not paid).
   `looks.ts` says which of the seven ages a building is drawn in: `<kind>_a<age>` (`LOOK_FROM` lists the kinds and
   their first age). A building with levels wears the age of its level, so what is behind shows; one without wears its era's age.
   To add anything else with looks by age (fences, villagers, ships, vehicles), name its GLBs `<stem>_a<1..7>` (with
@@ -324,7 +324,8 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   `facts.ts` turns what a building does into pictures with numbers. Styles: `menus.css`; `styles.css` holds the
   stage and the guide.
   The guide (`guide.ts`): `guideStep` is the goal's next step, `handStep` that or, in the Hamlet era, the work there is while the
-  goal waits, and later what villagers wish for; `tests/follow.test.ts` plays a player who only follows it, and
+  goal waits, and later food while it is short, what the goal costs (`goalPrice`, kept from wishes) and what villagers wish for;
+  `tests/follow.test.ts` and `tests/hand-to-town.test.ts` play a player who only follows it (`tests/follower.ts`), and
   "The hand" in `docs/menus.md` has its rules (never silent while a goal or a wish can be done). It reads where its button is on every update (safe areas can arrive late and
   move the buttons), and keeps its hand and label off the button it points at and its row, and off the goal.
   `newcomer.ts` is who says hello by name on moving in: news until they have been out of the door once.

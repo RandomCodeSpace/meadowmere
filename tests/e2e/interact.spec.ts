@@ -70,7 +70,10 @@ test('tapping villagers, animals, trees, crops, decor and ponds opens anchored b
   await expect(bubble).toContainText(CROPS.wheat.name);
   await expect(bubble.getByRole('img', { name: 'Time left' })).toBeVisible();
   await expect(page.locator('#panel')).toBeHidden();
-  await bubble.locator('[data-bubble="clear"]').tap();
+  // Its button opens the strip of the field, where Clear asks first.
+  await bubble.locator('[data-bubble="open"]').tap();
+  await expect(bubble).toBeHidden();
+  await page.locator('#panel [data-act="remove"]').tap();
   await expect(confirm).toBeVisible();
   expect(at(await snapshot(page), fieldSpot.x, fieldSpot.y)?.crop).toBe('wheat');
   await page.locator('#panel .close').tap();
