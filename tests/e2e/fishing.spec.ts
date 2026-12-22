@@ -68,7 +68,8 @@ test('tap a fish shadow by the jetty to catch it; it goes into the fish book', a
   expect(goodsAfter).toBeGreaterThanOrEqual(goodsBefore);
 
   // The fish book shows it, from the storehouse.
-  await page.locator('#stat-goods').tap();
+  await page.locator('#btn-orders').tap();
+  await page.locator('[data-act="show-storehouse"]').tap();
   await page.locator('[data-act="show-fishbook"]').tap();
   await expect(page.locator('#sheet-card h2')).toContainText('1/');
   await expect(page.locator('.fish-row:not(.unknown)')).toHaveCount(1);

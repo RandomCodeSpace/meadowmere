@@ -1,40 +1,35 @@
-// The on-screen interface: stats, goal, build and seed palettes, the panel for
-// a selected building, toasts, and the settings sheets. Plain DOM over the canvas.
+// The interface over the village: it owns the top bar and tools (topbar.ts), the
+// Build and Plant strips (build.ts) and the strip about one thing (details.ts),
+// and holds the bubble, the messages and the sheets not yet moved to a strip.
 
-import { CHANGELOG, type ChangeEntry } from './changelog';
-import {
-  SEASONS, IRRIGATION_GROWTH, SUNNY_HAPPINESS, WEATHER, ERAS, isKind, type Season,
-  BASE_KIND, BUILDINGS, BUILD_LIMITS, CROPS, CROP_ORDER, GOODS, GOOD_INFO, MAX_LEVEL, MAX_SPEED, MOVE_IN_HAPPINESS, LEAVE_HAPPINESS, NEED_INFO,
-  MATERIALS, NEED_ORDER, NEED_WEIGHTS, REGION_INFO, STAND_INS, type BuildingDef, type BuildingKind, type Category, type CropKind, type GoodKind,
-  type NeedKind, type ProduceDef, PLOT_COUNT, FAMILY_COLORS, familyName, familyOf, type Family,
-  CART_PRICE, PERKS, PERK_ORDER,
-  type PerkKind,
-} from '../sim/defs';
-import { automated, autoRoom, perkError, perkOn, perksFor, speedOf } from '../sim/perks';
-import { currentQuest } from '../sim/quests';
-import { BUILD_TABS, buildTab, kindOpen, kindsIn, tabLock, type TabLock } from '../sim/categories';
-import { eraNeeds, populationCap, regionEra, type EraNeed } from '../sim/eras';
-import type { BackupResult, BackupSummary, SaveData } from '../sim/save';
 import type { Cloud, Earlier } from '../cloud/sync';
-import { cropGrowthRate, weatherGrowthRate, weatherHappiness } from '../sim/sim';
+import { icon, withIcons } from '../icons';
 import {
-  atBuildLimit, buildingCount, cropProgress, cropStage, goodsStored, isIrrigated, produceProgress, produceReady, produceWaiting, townHall, upgradeError, upgradePrice,
-  xpForLevel, landError, plotLevel, plotPrice, plotsOwned, plotRect, regionAt,
-  type Building, type GameState, type GoodCount, type Needs, type Order,
-} from '../sim/state';
+  BASE_KIND, BUILDINGS, CART_PRICE, CROPS, CROP_ORDER, ERAS, FISH, FISH_ORDER, GOODS, GOOD_INFO, LEAVE_HAPPINESS, MATERIALS, MAX_SPEED,
+  MOVE_IN_HAPPINESS, NEED_INFO, NEED_ORDER, NEED_WEIGHTS, PERKS, PERK_ORDER, SUNNY_HAPPINESS, WEATHER,
+  type BuildingKind, type CropKind, type GoodKind, type NeedKind, type PerkKind, type Season,
+} from '../sim/defs';
+import { eraNeeds, type EraNeed } from '../sim/eras';
+import { autoRoom, perkError, perkOn } from '../sim/perks';
+import { currentQuest } from '../sim/quests';
+import type { BackupResult, BackupSummary, SaveData } from '../sim/save';
+import { cropSeasonLine, seasonArrival } from '../sim/seasons';
+import { weatherHappiness } from '../sim/sim';
+import { townHall, upgradeError, upgradePrice, type Building, type GameState, type GoodCount, type Needs, type Order } from '../sim/state';
 import { buyError, canFill, caravanHere, merchantHere, merchantOffer } from '../sim/trade';
-import { farmEffects, orderSource, removalDetails, skyDetails } from './play';
-import { stage } from './stage';
-import { fitSheet, prepareSheet } from './pages';
-import { keepMapTapsOff, onSwipe } from './swipe';
-import { lookModel } from '../sim/looks';
-import { withIcons } from '../icons';
-import { dayPhase, seasonAt, sunUp, timeOfDay, weatherAt } from '../sim/weather';
-import {
-  cropPaceNote, cropSeasonLine, cropTag, momentAt, producePaceNote, produceRate, seasonArrival,
-} from '../sim/seasons';
 import { fishKindsCaught, waterBonus } from '../sim/water';
-import { FISH, FISH_ORDER } from '../sim/defs';
+import { seasonAt, sunUp, timeOfDay, weatherAt } from '../sim/weather';
+import { BuildStrip, pictureOf } from './build';
+import { CHANGELOG, type ChangeEntry } from './changelog';
+import { DetailsStrip, type Subject } from './details';
+import { $, compact, escapeHtml, forget, formatTime, number, setHtml, setText, toggle } from './dom';
+import { fitSheet } from './pages';
+import { farmEffects, orderSource, removalDetails, skyDetails } from './play';
+import { RESOURCES, materialCost, purse, type Resource } from './resources';
+import { stage } from './stage';
+import { stripBox } from './strip';
+import { keepMapTapsOff, onSwipe } from './swipe';
+import { TopBar } from './topbar';
 
 export type Tool =
   | { type: 'none' }
@@ -128,44 +123,6 @@ export interface HudHandlers {
   click(): void;
 }
 
-const $ = <T extends HTMLElement>(selector: string): T => document.querySelector(selector) as T;
-
-const lastText = new WeakMap<Element, string>();
-export function setText(el: Element, text: string): void {
-  if (lastText.get(el) === text) return;
-  lastText.set(el, text);
-  if (/\p{Extended_Pictographic}/u.test(text)) el.innerHTML = withIcons(escapeHtml(text));
-  else el.textContent = text;
-}
-
-function setHtml(el: Element, html: string): void {
-  if (lastText.get(el) === html) return;
-  lastText.set(el, html);
-  el.innerHTML = withIcons(html);
-  if (el instanceof HTMLElement && el.id === 'sheet-card') prepareSheet(el);
-}
-
-const number = (n: number): string => {
-  const v = Math.floor(n);
-  if (v >= 0 && v < 1000) return String(v);
-  const s = String(v);
-  const neg = s.charCodeAt(0) === 45 ? 1 : 0;
-  let out = '';
-  for (let i = s.length - 1, g = 0; i >= neg; i--, g++) {
-    if (g > 0 && g % 3 === 0) out = ',' + out;
-    out = s[i]! + out;
-  }
-  return neg ? '-' + out : out;
-};
-/** Short form for the narrow top bar: 12,345 becomes 12.3k. */
-const compact = (n: number): string => (n >= 10000 ? `${(Math.floor(n / 100) / 10).toFixed(1)}k` : number(n));
-
-function escapeHtml(text: string): string {
-  return text.replace(/[&<>"']/g, (ch) => (
-    ch === '&' ? '&amp;' : ch === '<' ? '&lt;' : ch === '>' ? '&gt;' : ch === '"' ? '&quot;' : '&#39;'
-  ));
-}
-
 function isStandalone(): boolean {
   const nav = navigator as Navigator & { standalone?: boolean };
   return nav.standalone === true || !!window.matchMedia?.('(display-mode: standalone)').matches;
@@ -230,50 +187,9 @@ function skyPanel(state: GameState): string {
     + '<button class="btn plain" data-act="farm-weather">Effects on the farm ›</button>';
 }
 
-export function formatTime(seconds: number): string {
-  const s = Math.max(0, Math.ceil(seconds));
-  if (s < 60) return `${s}s`;
-  if (s < 3600) return s % 60 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${s / 60}m`;
-  return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
-}
-
-/** What one collection gives, e.g. "+3 🥚 +14 🍞". */
-function payLine(p: ProduceDef): string {
-  return `+${p.goods} ${p.emoji}${p.food > 0 ? ` +${p.food} 🍞` : ''}`;
-}
-
 /** A list of goods, e.g. "🌾 8 · 🥕 3". */
 function goodsLine(items: readonly GoodCount[]): string {
   return items.map((i) => `${GOOD_INFO[i.good].emoji} ${i.count}`).join(' · ');
-}
-
-/**
- * What an improvement adds, e.g. "Improved: work for 6, comfort +5 within 9 tiles."
- * Covers everything a building tier can raise: work, reach of water and
- * shopping, comfort, storage, and what a pen of animals gives each batch.
- */
-export function upgradeGains(from: BuildingDef, to: BuildingDef): string {
-  const gains: string[] = [];
-  if ((to.jobs ?? 0) > (from.jobs ?? 0)) gains.push(`work for ${to.jobs}`);
-  if ((to.waterRadius ?? 0) > (from.waterRadius ?? 0)) gains.push(`water within ${to.waterRadius} tiles`);
-  if ((to.marketRadius ?? 0) > (from.marketRadius ?? 0)) gains.push(`shopping within ${to.marketRadius} tiles`);
-  if ((to.beauty ?? 0) > (from.beauty ?? 0) || (to.beautyRadius ?? 0) > (from.beautyRadius ?? 0)) {
-    gains.push(`comfort +${to.beauty} within ${to.beautyRadius} tiles`);
-  }
-  const food = (to.storage ?? 0) - (from.storage ?? 0);
-  const goods = (to.goodsStorage ?? 0) - (from.goodsStorage ?? 0);
-  if (food > 0) gains.push(`🍞 +${food} food storage`);
-  if (goods > 0) gains.push(`📦 +${goods} per good`);
-  const a = from.produce;
-  const b = to.produce;
-  if (b) {
-    if (b.animal && b.count > (a?.count ?? 0)) gains.push(`${b.count} ${b.animal === 'sheep' ? 'sheep' : `${b.animal}s`}`);
-    const batch: string[] = [];
-    if (b.goods > (a?.goods ?? 0)) batch.push(`+${b.goods} ${b.emoji}`);
-    if (b.food > (a?.food ?? 0)) batch.push(`+${b.food} 🍞`);
-    if (batch.length) gains.push(`${batch.join(' ')} a batch`);
-  }
-  return gains.length ? `Improved: ${gains.join(', ')}.` : '';
 }
 
 /** Buildings ready to improve, gathered by kind: each kind has the same upgrade at the same price. */
@@ -293,95 +209,7 @@ export function nextUpgrade(ready: readonly Building[], kind: BuildingKind, show
   return same[(same.findIndex((b) => b.id === shown) + 1) % (same.length || 1)];
 }
 
-type MaterialKind = typeof MATERIALS[number];
 const STORE_GOODS = [...MATERIALS.map(m => GOOD_INFO[m]), ...GOODS.filter(g => !MATERIALS.some(m => m === g.kind))];
-
-export interface MaterialNeed {
-  good: MaterialKind;
-  count: number;
-}
-
-/** Materials (wood, stone, planks) a building or upgrade costs, in display order. */
-export function materialCost(def: BuildingDef): MaterialNeed[] {
-  const out: MaterialNeed[] = [];
-  for (const good of MATERIALS) if (def[good]) out.push({ good, count: def[good] });
-  return out;
-}
-
-/** True when the storehouse holds every material `def` requires. */
-export function hasMaterials(state: GameState, def: BuildingDef): boolean {
-  return MATERIALS.every(m => state.goods[m] >= (def[m] ?? 0));
-}
-
-/** Plain hint telling the player where to get more of a construction material. */
-export function materialSource(state: GameState, good: MaterialKind): string {
-  switch (good) {
-    case 'wood':
-      return state.buildings.some((b) => isKind(b.kind, 'woodcutter_lodge'))
-        ? "collect from your Woodcutter's Lodge or clear wild trees"
-        : "clear wild trees or build a Woodcutter's Lodge";
-    case 'stone':
-      if (state.buildings.some((b) => isKind(b.kind, 'stonecutter_yard'))) return 'collect from your Stone Yard or clear rocks';
-      if (state.buildings.some((b) => isKind(b.kind, 'quarry'))) return 'collect from your Quarry or clear rocks';
-      return 'clear wild rocks or build a Stone Yard';
-    case 'planks':
-      if (state.buildings.some((b) => isKind(b.kind, 'sawmill'))) return 'saw wood at your Sawmill';
-      if (state.sites.some((b) => b.construction?.kind === 'sawmill')) return 'wait for your Sawmill to finish';
-      return 'build a Sawmill to saw wood into planks';
-  }
-}
-
-/** Readable summary of required materials with what the player has, and where to get the first missing one. */
-export function materialsSummary(state: GameState, def: BuildingDef): string {
-  const mats = materialCost(def);
-  if (mats.length === 0) return '';
-  let short: MaterialKind | null = null;
-  const parts = mats.map((m) => {
-    const g = GOOD_INFO[m.good];
-    const have = state.goods[m.good];
-    if (have < m.count && !short) short = m.good;
-    return `${g.emoji} ${m.count} ${g.name.toLowerCase()} (have ${have})`;
-  });
-  return short ? `${parts.join(', ')} — ${materialSource(state, short)}` : parts.join(', ');
-}
-
-/** Shortfall toast when a placement fails for lack of a material. */
-export function shortMaterialToast(state: GameState, name: string, mat: MaterialKind, need: number): string {
-  const g = GOOD_INFO[mat];
-  const have = state.goods[mat];
-  return `${name} needs ${need} ${g.emoji} ${g.name.toLowerCase()} (have ${have}): ${materialSource(state, mat)}`;
-}
-
-/** The button that improves a building in place, or says from which level it can. */
-function upgradeButton(state: GameState, b: Building, label: string): string {
-  const to = BUILDINGS[b.kind].upgradeTo;
-  if (!to) return '';
-  const why = upgradeError(state, b);
-  const matText = materialCost(BUILDINGS[to]).map((m) => ` · ${GOOD_INFO[m.good].emoji} ${m.count}`).join('');
-  if (why === 'level') return `<button class="btn plain" disabled>${label} at level ${BUILDINGS[to].level}</button>`;
-  if (why === 'era') return `<button class="btn plain" disabled>${label} as a ${ERAS[BUILDINGS[to].era ?? 0]!.name}</button>`;
-  // A town hall whose next era the village is not ready for: its list says what is missing.
-  if (why === 'needs') return `<button class="btn plain" disabled>🔒 ${label}</button>`;
-  const short = why === 'coins' || why === 'wood' || why === 'stone' || why === 'planks';
-  return `<button class="btn" data-act="upgrade" data-to="${to}"${short ? ' disabled' : ''}>${label} · 🪙 ${upgradePrice(b.kind)}${matText}</button>`;
-}
-
-/** Live cost/material line for an unlocked upgrade: what you need vs have, and where to get missing materials. */
-function upgradeCostText(state: GameState, b: Building): string {
-  const to = BUILDINGS[b.kind].upgradeTo;
-  if (!to) return '';
-  const why = upgradeError(state, b);
-  if (!why || why === 'level' || why === 'era' || why === 'needs') return '';
-  const next = BUILDINGS[to];
-  const price = upgradePrice(b.kind)!;
-  const mats = materialsSummary(state, next);
-  const coinsShort = Math.ceil(price - state.coins);
-  if (!mats && coinsShort <= 0) return '';
-  const parts: string[] = [];
-  if (coinsShort > 0) parts.push(`🪙 ${number(price)} (have ${number(state.coins)})`);
-  if (mats) parts.push(mats);
-  return `Upgrade: ${parts.join(' · ')}`;
-}
 
 const binIcon = '<svg viewBox="0 0 32 32" aria-hidden="true" fill="#e56247" stroke="#86372c" stroke-width="2" stroke-linejoin="round">'
   + '<path d="M6 10h20l-2 17q0 2-3 2H11q-3 0-3-2Z"/><path fill="#ff9372" d="M4 10V6h7l1-3h8l1 3h7v4Z"/>'
@@ -417,52 +245,6 @@ function eraFigure(need: EraNeed): string {
 
 export type SheetKind = 'sky' | 'removal' | 'settings' | 'cloud' | 'happiness' | 'storehouse' | 'orders' | 'merchant' | 'fishbook' | 'upgrades' | 'perks' | 'other';
 
-
-/** One line for a build card: what the animals or workers make, how often, and what it pays. */
-function produceLine(p: ProduceDef): string {
-  const who = p.animal ? `${p.count} ${p.animal === 'sheep' ? 'sheep' : `${p.animal}s`}: ` : '';
-  const takes = p.input ? ` (uses ${p.input.count} ${GOOD_INFO[p.input.good].emoji})` : '';
-  return `${who}${p.emoji} ${p.name.toLowerCase()} every ${formatTime(p.seconds)}, ${payLine(p)}${takes}.`;
-}
-
-/** Where a building of the outer regions goes, for its build card, e.g. "Only in the Northern Hills." */
-function whereLine(def: BuildingDef): string {
-  if (!def.region) return '';
-  const side = def.beside === 'water' ? ', on the river bank' : def.beside === 'road' ? ', beside the road' : '';
-  return `${REGION_INFO[def.region].emoji} Only in the ${REGION_INFO[def.region].name}${side}.`;
-}
-
-/** Material requirements (with have/need and source when short) and build time for a build card's hint. */
-function buildCostLine(state: GameState, def: BuildingDef): string {
-  const parts: string[] = [];
-  const mats = materialsSummary(state, def);
-  if (mats) parts.push(`Needs ${mats}.`);
-  if (def.buildSeconds) parts.push(`⏱️ ${formatTime(def.buildSeconds)} to build.`);
-  return parts.join(' ');
-}
-
-/** What opens a tab of the build menu that has nothing to build yet, in a sentence. */
-function tabLockText(state: GameState, category: Category, lock: TabLock): string {
-  const tab = buildTab(category);
-  const def = BUILDINGS[lock.building];
-  if (lock.need === 'level') {
-    const xp = Math.max(0, Math.ceil(xpForLevel(lock.level) - state.xp));
-    return `🔒 ${tab.name} opens at level ${lock.level} with the ${def.name}. ${xp} XP to go.`;
-  }
-  if (lock.need === 'era') return `🔒 ${tab.name} opens when you become a ${ERAS[lock.era]!.name}, with the ${def.name}.`;
-  const region = REGION_INFO[lock.region];
-  const era = regionEra(lock.region);
-  const when = state.era < era ? `, which you can buy once you become a ${ERAS[era]!.name}` : ': tap the wild land at the edge of the map';
-  return `${region.emoji} ${tab.name} buildings stand in the outer regions. Buy land in the ${region.name} first${when}.`;
-}
-
-/** The few characters on a closed tab: the level, the era or the land that opens it. */
-function tabLockBadge(lock: TabLock): string {
-  if (lock.need === 'level') return `Lv ${lock.level}`;
-  if (lock.need === 'era') return ERAS[lock.era]!.name;
-  return REGION_INFO[lock.region].emoji;
-}
-
 export function moodEmoji(happiness: number): string {
   return happiness >= 80 ? '😄' : happiness >= 60 ? '🙂' : happiness >= 40 ? '😐' : happiness >= 25 ? '🙁' : '😠';
 }
@@ -481,64 +263,24 @@ export function worstNeed(needs: Needs): NeedKind | null {
   return worst;
 }
 
-/** Use the same harvest artwork in Plant, on fields and in the storehouse. */
-function seedCard(state: GameState, crop: CropKind, active: boolean, action?: 'plant' | 'assign'): string {
-  const def = CROPS[crop];
-  const locked = state.level < def.level;
-  const tag = locked ? null : cropTag(crop, seasonAt(state));
-  const label = locked ? `${def.name}, level ${def.level}` : `${def.name}, ${def.cost} coins, ${formatTime(def.growTime)}${tag ? ', ' + tag.text : ''}`;
-  return `<button class="card${active ? ' active' : ''}${locked ? ' locked' : ''}" aria-label="${label}" title="${label}" data-crop="${crop}" data-level="${def.level}" data-cost="${def.cost}"`
-    + `${action ? ` data-act="${action}"${locked ? ' disabled' : ''}` : ''}${tag ? ` data-season="${tag.cls}"` : ''}>${def.emoji}`
-    + `<span class="cost">${locked ? `🔒 ${def.level}` : `🪙 ${def.cost}`}</span>`
-    + (tag ? `<span class="tag ${tag.cls}" aria-label="${tag.text}">${tag.cls === 'good' ? '📈' : '📉'}</span>` : '') + '</button>';
-}
-
 /** What a perk costs, in words: "🪙 1,500" or "🪙 2,500 · 🪨 20". */
 function perkPrice(perk: PerkKind): string {
   const def = PERKS[perk];
   return `🪙 ${number(def.cost)}${def.stone ? ` · 🪨 ${def.stone}` : ''}`;
 }
 
-function seasonKey(state: GameState): string {
-  const season = SEASONS[seasonAt(state)];
-  return season.emoji + ' ' + season.name + ' · 📈 Grows faster · 📉 Grows slower';
-}
-
-function fieldCards(state: GameState, b: Building): string {
-  const repeat = state.perks.has('replant');
-  const once = repeat ? `<button class="card${b.assign ? '' : ' active'}" data-act="assign" data-crop="" aria-label="Stop replanting" title="Stop replanting">✋</button>` : '';
-  const crops = CROP_ORDER.map(crop => seedCard(state, crop, b.assign === crop, repeat ? 'assign' : 'plant'));
-  return `<div class="keep">${once}${crops.join('')}</div>`;
-}
-
 export class Hud {
-  private coins = $('#stat-coins');
-  private coinsVal = this.coins.querySelector('b')!;
-  private food = $('#stat-food');
-  private foodVal = this.food.querySelector('b')!;
-  private pop = $('#stat-pop');
-  private popVal = this.pop.querySelector('b')!;
-  private happy = $('#stat-happy');
-  private happyIco = this.happy.querySelector('.ico')!;
-  private happyVal = this.happy.querySelector('b')!;
-  private sky = $('#sky');
-  private skySeason = this.sky.querySelector('.season')!;
+  private top = new TopBar();
+  private build: BuildStrip;
+  private details: DetailsStrip;
   /** The season last shown, to say so when a new one comes (null until the first frame of a village). */
   private shownSeason: Season | null = null;
   private seasonState: GameState | null = null;
-  private skyIco = this.sky.querySelector('.ico')!;
-  private skyVal = this.sky.querySelector('b')!;
-  private goods = $('#stat-goods');
-  private goodsVal = this.goods.querySelector('b')!;
-  private levelBadge = $('#level-badge');
-  private upgrades = $('#btn-upgrades');
   private upgradeKey = '';
   private readyUpgrades: Building[] = [];
   /** Of several buildings with the same upgrade, the one shown last: the next tap shows the next one. */
   private shownUpgrade: Partial<Record<BuildingKind, number>> = {};
-  private xpFill = $('#xp-fill');
   private ui = $('#ui');
-  private quest = $('#quest');
   private perf = $('#perf');
   private toasts = $('#toasts');
   private floaters = $('#floaters');
@@ -552,49 +294,10 @@ export class Hud {
   private bubblePosY = NaN;
   private bubbleBelow = false;
   private bubbleTail = NaN;
-  private panel = $('#panel');
-  private palette = $('#palette');
-  private tabs = $('#tabs');
-  private cardsWrap = $('#cards-wrap');
-  private cards = $('#cards');
-  private cardsPager = $('#cards-pager');
-  private pagerPrev = $('#cards-row [data-page="prev"]') as HTMLButtonElement;
-  private pagerNext = $('#cards-row [data-page="next"]') as HTMLButtonElement;
-  private paletteCards: { el: HTMLElement; cost: number; wood: number; stone: number; planks: number }[] = [];
-  private palettePage = 0;
-  private palettePerPage = 0;
-  private palettePageScope = '';
-  /** The page each tab was left on, and whether the menu now opening goes back to it. */
-  private pageOf: Record<string, number> = {};
-  private returning = false;
-  private paletteSelectedKey = '';
-  private palettePagerKey = '';
-  private cardsWrapWidth = 0;
-  private lastPaletteCoins = -1;
-  private lastPaletteWood = -1;
-  private lastPaletteStone = -1;
-  private lastPalettePlanks = -1;
-  private paletteHintKey = '';
-  private questState: GameState | null = null;
-  private questSnap = '';
-  /** Which plots the player owns, as one number: a tab of outer-region buildings opens with land there. */
-  private ownedBits = 0;
-  private tabsKey = '';
   private toolbar = $('#toolbar');
   private sheet = $('#sheet');
   private sheetCard = $('#sheet-card');
 
-  private tool: Tool = { type: 'none' };
-  private category: Category = 'homes';
-  private lastKind: Partial<Record<Category, BuildingKind>> = {};
-  private lastCrop: CropKind = 'wheat';
-  private selected: Building | null = null;
-  /** The plot of wild land whose panel is open, or null. */
-  private plot: number | null = null;
-  private panelKey = '';
-  private paletteKey = '';
-  private upgradeNoteKey = '';
-  private lastCoins = 0;
   private state: GameState | null = null;
   private stressOn = false;
   private openSheetKind: SheetKind | null = null;
@@ -608,13 +311,6 @@ export class Hud {
    * what now lies under the finger) and just after an order goes.
    */
   private boardCalm = 0;
-  /**
-   * True once a finger has gone down on the building panel since it opened.
-   * The tap on the map that opens a panel along the bottom ends with a click
-   * where the finger is, which can be on the panel's new Buy or Clear button:
-   * only a press that starts on the panel may press its buttons.
-   */
-  private panelPressed = false;
   /** A map tap can open a sheet under the finger before WebKit sends its click. */
   private sheetPressed = false;
   private buttonPointer: number | null = null;
@@ -632,22 +328,27 @@ export class Hud {
     window.addEventListener('pointercancel', release, true);
     window.addEventListener('blur', () => { this.buttonPointer = null; });
 
+    this.build = new BuildStrip({
+      setTool: (tool) => handlers.setTool(tool),
+      select: (b) => handlers.select(b),
+      toast: (text, kind) => this.toast(text, kind),
+      upgrades: () => this.showUpgrades(),
+      click: () => handlers.click(),
+    }, baseUrl);
+    this.details = new DetailsStrip({
+      close: () => {
+        handlers.click();
+        handlers.select(null);
+      },
+      act: (act, button, subject) => this.onDetails(act, button, subject),
+    }, baseUrl);
     this.toolbar.addEventListener('click', (e) => {
       const button = (e.target as Element).closest<HTMLElement>('[data-tool]');
       if (!button) return;
       handlers.click();
-      const type = button.dataset.tool as Tool['type'];
-      if (this.tool.type === type) handlers.setTool({ type: 'none' });
-      else if (type === 'build') this.reopen(this.category);
-      else if (type === 'seed') handlers.setTool({ type: 'seed', crop: this.lastCrop });
+      if (button.dataset.tool === 'build') this.build.open();
+      else handlers.setTool({ type: 'seed', crop: this.build.crop });
     });
-
-    $('#btn-water').addEventListener('click', () => {
-      handlers.click();
-      if (this.tool.type === 'build' && BUILDINGS[this.tool.kind].category === 'water') handlers.setTool({ type: 'none' });
-      else handlers.setTool({ type: 'build', kind: this.kindFor('water') });
-    });
-    $('#btn-bag').addEventListener('click', () => this.goods.click());
     $('#btn-orders').addEventListener('click', () => {
       handlers.click();
       this.showOrders();
@@ -656,139 +357,26 @@ export class Hud {
       handlers.click();
       handlers.map();
     });
-    this.upgrades.addEventListener('click', () => {
-      if (!this.state) return;
-      handlers.click();
-      this.openSheet(this.upgradesHtml(this.state), 'upgrades');
-    });
-
-    this.tabs.addEventListener('click', (e) => {
-      const tab = (e.target as Element).closest<HTMLElement>('[data-category]');
-      if (!tab) return;
-      handlers.click();
-      this.category = tab.dataset.category as Category;
-      // A tab with nothing to build yet still opens, to show what is coming, and says what opens it.
-      const lock = this.state ? tabLock(this.state, buildTab(this.category).kinds) : null;
-      if (lock && this.state) this.toast(tabLockText(this.state, this.category, lock), 'info');
-      this.reopen(this.category);
-    });
-
-    // On phones, tap the info button to read the description over the cards.
-    this.palette.addEventListener('click', (e) => {
-      const hint = (e.target as Element).closest<HTMLElement>('.hint');
-      if (!hint || !hint.classList.contains('more')) return;
-      handlers.click();
-      hint.setAttribute('aria-expanded', String(hint.classList.toggle('open')));
-    });
-
-    this.pagerPrev.addEventListener('click', () => {
-      handlers.click();
-      this.setPalettePage(this.palettePage - 1);
-    });
-    this.pagerNext.addEventListener('click', () => {
-      handlers.click();
-      this.setPalettePage(this.palettePage + 1);
-    });
-    this.cardsPager.addEventListener('click', (e) => {
-      const dot = (e.target as Element).closest<HTMLElement>('[data-page-index]');
-      if (!dot) return;
-      handlers.click();
-      this.setPalettePage(Number(dot.dataset.pageIndex));
-    });
-    onSwipe(this.cardsWrap, (by) => this.setPalettePage(this.palettePage + by), () => this.cards);
     onSwipe(this.sheetCard, (by) => {
       const button = this.sheetCard.querySelector<HTMLButtonElement>(`.page-turn:not([hidden]) [data-turn="${by}"]`);
       button?.click();
     });
-    // The goal guide dispatches this when its target card is on another page.
-    this.cards.addEventListener('reveal-card', (e) => {
-      const card = (e as CustomEvent<Element>).detail;
-      const idx = this.paletteCards.findIndex((c) => c.el === card);
-      if (idx >= 0 && this.palettePerPage > 0) this.setPalettePage(Math.floor(idx / this.palettePerPage));
-    });
-    if (typeof ResizeObserver !== 'undefined') {
-      new ResizeObserver((entries) => {
-        const w = Math.floor(entries[0]?.contentRect.width ?? 0);
-        if (w <= 0 || w === this.cardsWrapWidth) return;
-        this.cardsWrapWidth = w;
-        if (!this.palette.hidden && this.paletteCards.length > 0) {
-          const active = this.cards.querySelector<HTMLElement>('.card.active');
-          this.layoutCardsPage(!!active && !active.hidden);
-        }
-      }).observe(this.cardsWrap);
+    for (const id of RESOURCES) {
+      $(`#stat-${id}`).addEventListener('click', () => {
+        handlers.click();
+        this.showResource(id);
+      });
     }
-
-    this.cards.addEventListener('click', (e) => {
-      const card = (e.target as Element).closest<HTMLElement>('.card');
-      if (!card || !this.state) return;
+    $('#stat-pop').addEventListener('click', () => {
       handlers.click();
-      const name = card.dataset.kind ? BUILDINGS[card.dataset.kind as BuildingKind].name : CROPS[card.dataset.crop as CropKind].name;
-      if (card.classList.contains('locked') && card.dataset.era && this.state.level >= Number(card.dataset.level)) {
-        const era = ERAS[Number(card.dataset.era)]!;
-        this.toast(`🔒 ${name} opens when you become a ${era.name}. Tap the town hall to see what it needs.`, 'info');
-        return;
-      }
-      if (card.classList.contains('locked')) {
-        const level = Number(card.dataset.level);
-        const xp = Math.max(0, Math.ceil(xpForLevel(level) - this.state.xp));
-        this.toast(`🔒 ${name} opens at level ${level}. ${xp} XP to go: goals, building and harvests all count.`, 'info');
-        return;
-      }
-      // Still picked, so the player can see it, but say plainly why it will not build yet.
-      if (card.dataset.kind) {
-        const kind = card.dataset.kind as BuildingKind;
-        const def = BUILDINGS[kind];
-        if (atBuildLimit(this.state, kind)) {
-          const existing = this.readyUpgrades.find(b => isKind(b.kind, kind))
-            ?? this.state.buildings.find(b => isKind(b.kind, kind) && BUILDINGS[b.kind].upgradeTo);
-          if (existing) handlers.select(existing);
-          else this.toast(`${name} limit reached for this Town Hall.`, 'info');
-          return;
-        }
-        const shortCoins = Math.ceil(def.cost - this.state.coins);
-        const missingMats = materialCost(def).filter((m) => this.state!.goods[m.good] < m.count);
-        if (missingMats.length > 0) {
-          const parts: string[] = [];
-          if (shortCoins > 0) parts.push(`🪙 ${def.cost} (have ${number(this.state.coins)})`);
-          for (const m of missingMats) {
-            const g = GOOD_INFO[m.good];
-            parts.push(`${m.count} ${g.emoji} ${g.name.toLowerCase()} (have ${this.state.goods[m.good]})`);
-          }
-          this.toast(`${name} needs ${parts.join(', ')}: ${materialSource(this.state, missingMats[0]!.good)}`, 'bad');
-        } else if (shortCoins > 0) {
-          this.toast(`${name} costs ${def.cost} 🪙: ${shortCoins} more to go`, 'bad');
-        }
-        handlers.setTool({ type: 'build', kind });
-      } else if (card.dataset.crop) {
-        const short = Math.ceil(Number(card.dataset.cost) - this.state.coins);
-        if (short > 0) this.toast(`${name} costs ${card.dataset.cost} 🪙: ${short} more to go`, 'bad');
-        handlers.setTool({ type: 'seed', crop: card.dataset.crop as CropKind });
-      }
+      this.showHappiness();
     });
-
-    // The top-bar numbers explain themselves when tapped (happiness opens its own sheet).
-    $('#top').addEventListener('click', (e) => {
-      const stat = (e.target as Element).closest<HTMLElement>('[data-tip]');
-      if (!stat) return;
-      handlers.click();
-      this.toast(stat.dataset.tip!, 'info');
-    });
-    this.quest.addEventListener('click', () => {
+    $('#quest').addEventListener('click', () => {
       handlers.click();
       handlers.goal();
-      // The phone shortcut shows only the target and progress after the first levels.
-      if (stage.height <= 540 && this.state && this.state.level >= 3) {
-        const goal = currentQuest(this.state);
-        if (goal) this.toast(`🎯 ${goal.quest.text} · +${goal.quest.reward} 🪙`);
-      }
-    });
-
-    this.panel.addEventListener('pointerdown', () => {
-      this.panelPressed = true;
-    });
-    this.panel.addEventListener('click', (e) => {
-      // A click with no press (detail 0) comes from a keyboard or a screen reader.
-      if (this.panelPressed || (e as MouseEvent).detail === 0) this.onPanelClick(e);
+      // The flag and the count say how far; a tap says what and what for.
+      const goal = this.state && this.state.level >= 3 ? currentQuest(this.state) : null;
+      if (goal) this.toast(`🎯 ${goal.quest.text} · +${goal.quest.reward} 🪙`);
     });
     this.bubble.addEventListener('click', (e) => {
       const target = (e.target as Element).closest<HTMLElement>('[data-bubble]');
@@ -798,18 +386,13 @@ export class Hud {
       if (act === 'close') handlers.bubbleClose();
       else if (act === 'clear' || act === 'harvest' || act === 'collect' || act === 'open' || act === 'fill-canal') handlers.bubbleAction(act);
     });
-    this.happy.addEventListener('click', () => {
+    $('#stat-happy').addEventListener('click', () => {
       handlers.click();
       this.showHappiness();
     });
-    this.goods.addEventListener('click', () => {
+    $('#sky').addEventListener('click', () => {
       handlers.click();
-      this.showStorehouse();
-    });
-    this.sky.addEventListener('click', () => {
-      handlers.click();
-      if (!this.state) return;
-      this.openSheet(skyPanel(this.state), 'sky');
+      if (this.state) this.openSheet(skyPanel(this.state), 'sky');
     });
     $('#btn-settings').addEventListener('click', () => {
       handlers.click();
@@ -838,60 +421,14 @@ export class Hud {
     this.perf.hidden = !settings.perf;
   }
 
-  /** A family's roof colour as CSS, or '' when it has none or roofs keep the art's colours (see FAMILY_COLORS). */
-  private familyCss(family: Family | null): string {
-    const hex = family ? FAMILY_COLORS[family] : undefined;
-    return hex === undefined ? '' : `#${hex.toString(16).padStart(6, '0')}`;
-  }
-
-  /** The card a tab opens on: the one last picked there, else its first open card, else its first. */
-  private kindFor(category: Category): BuildingKind {
-    const remembered = this.lastKind[category];
-    if (remembered && this.state && !atBuildLimit(this.state, remembered)) return remembered;
-    const kinds = category === 'water' ? kindsIn('water') : buildTab(category).kinds;
-    return (this.state && kinds.find((kind) => kindOpen(this.state!, kind) && !atBuildLimit(this.state!, kind))) || remembered || kinds[0]!;
-  }
-
-  /** Opens Build on a tab as it was left: the same card picked and the same page showing. */
-  private reopen(category: Category): void {
-    const kind = this.kindFor(category);
-    this.returning = kind === this.lastKind[category];
-    this.handlers.setTool({ type: 'build', kind });
-    this.returning = false;
-  }
-
   // ---- Per-frame-ish refresh ------------------------------------------------
 
   update(state: GameState): void {
     if (this.buttonPointer !== null && state === this.state) return;
     if (state !== this.state) this.upgradeKey = '';
     this.state = state;
-    const coins = Math.floor(state.coins);
-    setText(this.coinsVal, compact(coins));
-    if (coins >= this.lastCoins + 5) this.bump(this.coins);
-    this.lastCoins = coins;
-
-    setHtml(this.foodVal, `${number(state.food)}<small>/${state.storage}</small>`);
-    const foodLow = state.population > 0 && state.food < state.population * 3;
-    if (this.food.classList.contains('low') !== foodLow) this.food.classList.toggle('low', foodLow);
-    const stored = goodsStored(state);
-    setText(this.goodsVal, compact(stored));
-    const goodsFull = GOODS.some(g => state.goods[g.kind] >= state.goodsCapacity);
-    if (this.goods.classList.contains('low') !== goodsFull) this.goods.classList.toggle('low', goodsFull);
-    // Homes beyond what the era houses stand empty: the count says so, until the hall is raised.
-    const cap = populationCap(state.era);
-    const capped = state.housing > cap;
-    setHtml(this.popVal, `${state.population}<small>/${capped ? cap : state.housing}</small>`);
-    const full = capped && state.population >= cap;
-    if (this.pop.classList.contains('low') !== full) this.pop.classList.toggle('low', full);
-    const mood = moodEmoji(state.happiness);
-    setText(this.happyIco, mood);
-    setText(this.happyVal, `${Math.round(state.happiness)}%`);
-
-    // The season, the weather and the hour: to ten game minutes on the game's clock, to the minute on the phone's.
-    const season = seasonAt(state);
-    setText(this.skySeason, SEASONS[season].emoji);
     // A new season is news (not on the first frame of a village, loaded or new).
+    const season = seasonAt(state);
     if (state !== this.seasonState) {
       this.seasonState = state;
       this.shownSeason = season;
@@ -899,51 +436,19 @@ export class Hud {
       this.shownSeason = season;
       this.toast(seasonArrival(season), 'good');
     }
-    const weather = skyEmoji(state);
-    setText(this.skyIco, weather);
-    setText(this.skyVal, clockText(timeOfDay(state), state.localClock === null ? 10 : 1));
-    const night = dayPhase(timeOfDay(state)) === 'night';
-    if (this.sky.classList.contains('night') !== night) this.sky.classList.toggle('night', night);
-
-    setText(this.levelBadge, String(state.level));
-    const from = xpForLevel(state.level);
-    const to = state.level >= MAX_LEVEL ? from : xpForLevel(state.level + 1);
-    const fill = to > from ? Math.min(1, (state.xp - from) / (to - from)) : 1;
-    const width = `${Math.round(fill * 100)}%`;
-    if (this.xpFill.style.width !== width) this.xpFill.style.width = width;
-    // Words under the top-bar numbers while the player is new to them.
-    const newbie = state.level < 3;
-    if (this.ui.classList.contains('newbie') !== newbie) this.ui.classList.toggle('newbie', newbie);
-
-    let ownedBits = 0;
-    for (let p = 0; p < PLOT_COUNT; p++) if (state.owned[p]) ownedBits = (ownedBits * 31 + p + 1) | 0;
-    this.ownedBits = ownedBits;
-    const st = state.stats;
-    const qSnap = `${state.rev}|${state.quest}|${state.population}|${Math.round(state.happiness)}|${ownedBits}|${st.planted}|${st.harvested}|${st.filled}|${st.collected}|${st.upgraded}|${st.traded}|${st.caravans}|${state.perkRev}`;
-    if (state !== this.questState || qSnap !== this.questSnap) {
-      this.questState = state;
-      this.questSnap = qSnap;
-      const quest = currentQuest(state);
-      this.quest.hidden = !quest;
-      if (quest) {
-        setHtml(this.quest, `<span class="what">🎯 <span>${quest.quest.text}</span></span> <em>${quest.current}/${quest.target}<span> · +${quest.quest.reward}🪙</span></em><span class="go" aria-hidden="true">›</span>`);
-      }
-    }
-
-    const key = `${state.rev}|${state.level}|${state.era}|${coins}|${state.goods.wood}|${state.goods.stone}|${state.goods.planks}|${state.population}|${Math.round(state.happiness)}`;
+    const key = `${purse(state)}|${state.rev}|${state.level}|${state.era}|${state.population}|${Math.round(state.happiness)}`;
     if (key !== this.upgradeKey) {
       this.upgradeKey = key;
       this.readyUpgrades.length = 0;
       for (const b of state.buildings) {
         if (BUILDINGS[b.kind].upgradeTo && !upgradeError(state, b)) this.readyUpgrades.push(b);
       }
-      const count = this.readyUpgrades.length;
-      setHtml(this.upgrades, this.buildingPicture('townhall')
-        + (count ? `<span>Upgrades</span><b>${count}</b>` : '<span>Town Hall</span>'));
       if (this.openSheetKind === 'upgrades') setHtml(this.sheetCard, this.upgradesHtml(state));
     }
-    this.refreshPalette(state);
-    this.refreshPanel(state);
+    this.top.update(state, clockText(timeOfDay(state), state.localClock === null ? 10 : 1), this.readyUpgrades.length);
+    this.build.update(state, this.readyUpgrades.length);
+    this.details.update(state);
+    this.markOpen();
     // Rewritten only when a number changed, so the close button is not replaced under a finger.
     if (this.openSheetKind === 'happiness') setHtml(this.sheetCard, this.happinessHtml(state));
     else if (this.openSheetKind === 'storehouse') setHtml(this.sheetCard, this.storehouseHtml(state));
@@ -953,12 +458,6 @@ export class Hud {
     else if (this.openSheetKind === 'merchant') this.refreshMerchant(state);
   }
 
-  private bump(el: HTMLElement): void {
-    el.classList.remove('bump');
-    void el.offsetWidth;
-    el.classList.add('bump');
-  }
-
   setPerf(text: string): void {
     setText(this.perf, text);
   }
@@ -966,279 +465,21 @@ export class Hud {
   // ---- Tools and palette -----------------------------------------------------
 
   setTool(tool: Tool): void {
-    this.tool = tool;
-    if (tool.type === 'build') {
-      const family = BUILDINGS[tool.kind].category;
-      if (family === 'water') this.lastKind.water = tool.kind;
-      if (family) this.category = buildTab(family).id;
-      this.lastKind[this.category] = tool.kind;
-    } else if (tool.type === 'seed') {
-      this.lastCrop = tool.crop;
-    }
-    // The tool in hand turns into its own way out: ✕ Done.
-    for (const button of this.toolbar.querySelectorAll<HTMLElement>('[data-tool]')) {
-      const active = button.dataset.tool === tool.type;
-      button.classList.toggle('active', active);
-      const ico = button.querySelector('.ico')!;
-      const label = button.querySelector('.lbl')!;
-      button.dataset.lbl ??= label.textContent ?? '';
-      setText(ico, active ? '✕' : '');
-      setText(label, active ? 'Done' : button.dataset.lbl);
-      button.title = active ? 'Done' : button.dataset.lbl;
-    }
-    this.paletteKey = '';
-    this.paletteSelectedKey = '';
-    if (this.state) this.refreshPalette(this.state);
-  }
-
-  /**
-   * The tabs of the build menu: an icon over a short name, greyed with what
-   * opens it while a tab has nothing to build yet. Every tab fits in one row
-   * with no scrolling.
-   */
-  private refreshTabs(state: GameState, show: boolean): void {
-    const key = show ? `${this.category}|${state.level}|${state.era}|${this.ownedBits}` : '';
-    if (key === this.tabsKey) return;
-    this.tabsKey = key;
-    if (!show) {
-      this.tabs.innerHTML = '';
-      return;
-    }
-    let html = '';
-    for (const c of BUILD_TABS) {
-      const lock = tabLock(state, c.kinds);
-      const label = lock ? `${c.name}: ${tabLockText(state, c.id, lock)}` : `${c.name}: ${c.what}`;
-      html += `<button data-category="${c.id}" class="${c.id === this.category ? 'active' : ''}${lock ? ' locked' : ''}" aria-label="${escapeHtml(label)}" title="${escapeHtml(label)}">`
-        + `<span class="ico" aria-hidden="true">${c.emoji}</span><span class="lbl">${c.name}</span>`
-        + `${this.familyCss(c.id) ? `<span class="swatch" style="--family:${this.familyCss(c.id)}" aria-hidden="true"></span>` : ''}`
-        + `${lock ? `<span class="lock" aria-hidden="true">${tabLockBadge(lock)}</span>` : ''}</button>`;
-    }
-    this.tabs.innerHTML = withIcons(html);
+    this.build.setTool(tool);
+    this.markOpen();
   }
 
   /** Upgrade cards use the same picture as their building in Build. */
-  buildingPicture(kind: BuildingKind): string {
-    const def = BUILDINGS[kind];
-    return STAND_INS[kind]
-      ? `<span class="glyph">${def.emoji}</span>`
-      : `<img src="${this.baseUrl}thumbs/${lookModel(kind, this.state?.era ?? 0) ?? kind}.png" alt="" draggable="false">`;
+  private buildingPicture(kind: BuildingKind): string {
+    return pictureOf(kind, this.state?.era ?? 0, this.baseUrl);
   }
 
-  private refreshPalette(state: GameState): void {
-    const tool = this.tool;
-    this.palette.hidden = tool.type === 'none';
-    this.markOpen();
-    if (tool.type === 'none') return;
-
-    // The stage's size too: how many cards fit per page and how much description fits depend on it.
-    const key = `${tool.type}|${tool.type === 'build' ? `${this.category}|${tool.kind}|${this.ownedBits}` : tool.crop}|${state.level}|${state.era}|${seasonAt(state)}|${stage.width}x${stage.height}`;
-    const rebuilt = key !== this.paletteKey;
-    if (rebuilt) {
-      this.paletteKey = key;
-      this.refreshTabs(state, tool.type === 'build');
-      this.palette.querySelector('.tool-note')?.remove();
-      const note = tool.type === 'seed' && CROP_ORDER.some(c => state.level >= CROPS[c].level && cropTag(c, seasonAt(state)))
-        ? seasonKey(state)
-        : tool.type === 'build' && tool.kind === 'canal'
-          ? 'Mark each tile from the water’s edge. Villagers dig the canal.'
-          : '';
-      if (note) this.palette.insertAdjacentHTML('afterbegin', withIcons('<div class="tool-note">' + note + '</div>'));
-      let html = '';
-      if (tool.type === 'build') {
-        for (const kind of buildTab(this.category).kinds) {
-          const def = BUILDINGS[kind];
-          const eraLocked = state.era < (def.era ?? 0);
-          const locked = state.level < def.level || eraLocked;
-          const lock = state.level < def.level ? `🔒 Lv ${def.level}` : `🔒 ${ERAS[def.era ?? 0]!.name}`;
-          const mats = materialCost(def);
-          const matsHtml = mats.length > 0
-            ? `<span class="mats">${mats.map((m) => `${GOOD_INFO[m.good].emoji}${m.count}`).join(' ')}</span>`
-            : '';
-          const family = this.familyCss(familyOf(kind));
-          const longName = def.name.length > 14 ? ' long' : '';
-          const badge = locked ? `<span class="lock">${lock}</span>` : BUILD_LIMITS[kind] ? '<span class="lock quota"></span>' : '';
-          html += `<button class="card${kind === tool.kind ? ' active' : ''}${locked ? ' locked' : ''}${family ? ' family' : ''}${longName}" data-kind="${kind}" data-level="${def.level}" data-cost="${def.cost}"${eraLocked ? ` data-era="${def.era}"` : ''}${family ? ` style="--family:${family}"` : ''}>`
-            + `${this.buildingPicture(kind)}<span class="name">${def.name}</span><span class="cost">🪙 ${def.cost}</span>${matsHtml}${badge}</button>`;
-        }
-      } else if (tool.type === 'seed') {
-        this.palette.querySelector('.hint')?.remove();
-        html = CROP_ORDER.map(crop => seedCard(state, crop, crop === tool.crop)).join('');
-      }
-      this.cards.innerHTML = withIcons(html);
-      const hasCards = html !== '';
-      this.cards.hidden = !hasCards;
-      this.cardsWrap.hidden = !hasCards;
-      this.paletteCards = [...this.cards.querySelectorAll<HTMLElement>('.card')].map((el) => {
-        const def = el.dataset.kind ? BUILDINGS[el.dataset.kind as BuildingKind] : null;
-        return {
-          el,
-          cost: Number(el.dataset.cost),
-          wood: def?.wood ?? 0,
-          stone: def?.stone ?? 0,
-          planks: def?.planks ?? 0,
-        };
-      });
-      const scope = tool.type === 'build' ? `build:${this.category}` : tool.type;
-      const selectedKey = tool.type === 'build' ? `build:${tool.kind}` : `seed:${tool.crop}`;
-      const followSelection = scope !== this.palettePageScope || selectedKey !== this.paletteSelectedKey;
-      this.palettePageScope = scope;
-      this.paletteSelectedKey = selectedKey;
-      this.palettePagerKey = '';
-      const left = this.returning ? this.pageOf[scope] : undefined;
-      if (left !== undefined) this.palettePage = left;
-      if (hasCards) this.layoutCardsPage(followSelection && left === undefined);
-      else this.cardsWrap.classList.remove('paged');
-      this.lastPaletteCoins = -1;
-      this.lastPaletteWood = -1;
-      this.lastPaletteStone = -1;
-      this.lastPalettePlanks = -1;
-      this.paletteHintKey = '';
-    }
-
-    const hintKey = tool.type === 'build'
-      ? `${key}|${state.goods.wood}|${state.goods.stone}|${state.goods.planks}|${state.rev}`
-      : key;
-    if (tool.type === 'build' && hintKey !== this.paletteHintKey) {
-      this.paletteHintKey = hintKey;
-      for (const { el } of this.paletteCards) {
-        const badge = el.querySelector('.quota');
-        if (!badge) continue;
-        const kind = el.dataset.kind as BuildingKind;
-        const count = buildingCount(state, kind);
-        const limit = BUILD_LIMITS[kind]![state.era]!;
-        setText(badge, `${count}/${limit}`);
-        badge.classList.toggle('full', count >= limit);
-      }
-      const def = BUILDINGS[tool.kind];
-      let how = tool.kind === 'canal'
-        ? 'Tap beside water, or drag a route.'
-        : def.paint ? 'Tap the map, or drag to lay several.' : 'Tap the map to build, or press and slide.';
-      let hint = [buildCostLine(state, def), whereLine(def), def.desc, def.produce ? produceLine(def.produce) : ''].filter(Boolean).join(' ');
-      if (atBuildLimit(state, tool.kind)) {
-        how = `${def.name} limit reached.`;
-        const count = buildingCount(state, tool.kind);
-        const more = BUILD_LIMITS[tool.kind]!.findIndex(limit => limit > count);
-        hint = state.buildings.some(b => isKind(b.kind, tool.kind) && BUILDINGS[b.kind].upgradeTo)
-          ? 'Tap the card to see upgrades.'
-          : more > state.era ? `Become a ${ERAS[more]!.name} to build more.` : 'Choose another building.';
-      }
-      const phone = stage.height <= 540;
-      let hintEl = this.palette.querySelector<HTMLElement>('.hint');
-      if (!hintEl || phone !== hintEl.classList.contains('more')) {
-        hintEl?.remove();
-        hintEl = document.createElement(phone ? 'button' : 'div');
-        hintEl.className = phone ? 'hint more' : 'hint';
-        this.palette.append(hintEl);
-      }
-      if (rebuilt) hintEl.classList.remove('open');
-      if (phone) {
-        hintEl.setAttribute('aria-label', `About ${def.name}`);
-        hintEl.setAttribute('aria-expanded', String(hintEl.classList.contains('open')));
-      }
-      hintEl.innerHTML = withIcons(`<b>${escapeHtml(how)}</b> <span class="desc">${escapeHtml(hint.trim())}</span>`);
-    }
-
-    const coins = Math.floor(state.coins);
-    const wood = state.goods.wood;
-    const stone = state.goods.stone;
-    const planks = state.goods.planks;
-    if (coins !== this.lastPaletteCoins || wood !== this.lastPaletteWood || stone !== this.lastPaletteStone || planks !== this.lastPalettePlanks) {
-      this.lastPaletteCoins = coins;
-      this.lastPaletteWood = wood;
-      this.lastPaletteStone = stone;
-      this.lastPalettePlanks = planks;
-      for (let i = 0; i < this.paletteCards.length; i++) {
-        const c = this.paletteCards[i]!;
-        const poorCoins = state.coins < c.cost;
-        const poorMats = wood < c.wood || stone < c.stone || planks < c.planks;
-        const poor = poorCoins || poorMats;
-        if (c.el.classList.contains('poor') !== poor) c.el.classList.toggle('poor', poor);
-        if (c.el.classList.contains('poor-coins') !== poorCoins) c.el.classList.toggle('poor-coins', poorCoins);
-        if (c.el.classList.contains('poor-mats') !== poorMats) c.el.classList.toggle('poor-mats', poorMats);
-      }
-    }
-  }
-
-  /**
-   * Fits all cards on one row when they fit; otherwise splits them into
-   * tap-through pages with prev/next arrows and a page indicator, zero scroll.
-   */
-  private layoutCardsPage(followSelection: boolean): void {
-    const total = this.paletteCards.length;
-    if (total === 0) return;
-    const phone = stage.height <= 540;
-    const style = getComputedStyle(this.cardsWrap);
-    const padX = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
-    const measured = this.cardsWrap.clientWidth - padX;
-    const avail = measured > 0 ? measured : (this.cardsWrapWidth > 0 ? this.cardsWrapWidth : (phone ? 380 : 600));
-    const minCardW = this.tool.type === 'seed' ? 44 : phone ? 92 : 90;
-    const gap = phone ? 5 : 8;
-    const arrowsReserve = phone ? 62 : 76;
-    const fitsOneRow = total * minCardW + Math.max(0, total - 1) * gap <= avail;
-    const perPage = fitsOneRow
-      ? total
-      : Math.max(1, Math.floor((avail - arrowsReserve + gap) / (minCardW + gap)));
-    const pageCount = Math.ceil(total / perPage);
-    this.palettePerPage = perPage;
-
-    if (followSelection) {
-      const activeIdx = this.paletteCards.findIndex((c) => c.el.classList.contains('active'));
-      this.palettePage = activeIdx >= 0 ? Math.floor(activeIdx / perPage) : 0;
-    } else if (this.palettePage >= pageCount) {
-      this.palettePage = Math.max(0, pageCount - 1);
-    }
-
-    this.cards.style.setProperty('--cols', String(perPage));
-    this.cardsWrap.classList.toggle('paged', pageCount > 1);
-    this.applyPalettePage(pageCount);
-  }
-
-  private setPalettePage(page: number): void {
-    const total = this.paletteCards.length;
-    if (total === 0 || this.palettePerPage <= 0) return;
-    const pageCount = Math.ceil(total / this.palettePerPage);
-    const clamped = Math.max(0, Math.min(pageCount - 1, page));
-    if (clamped === this.palettePage) return;
-    this.palettePage = clamped;
-    this.applyPalettePage(pageCount);
-  }
-
-  private applyPalettePage(pageCount: number): void {
-    this.pageOf[this.palettePageScope] = this.palettePage;
-    const paged = pageCount > 1;
-    const start = this.palettePage * this.palettePerPage;
-    const end = start + this.palettePerPage;
-    for (let i = 0; i < this.paletteCards.length; i++) {
-      const hide = i < start || i >= end;
-      const el = this.paletteCards[i]!.el;
-      if (el.hidden !== hide) el.hidden = hide;
-    }
-    this.pagerPrev.hidden = !paged;
-    this.pagerNext.hidden = !paged;
-    this.cardsPager.hidden = !paged;
-    if (!paged) {
-      this.palettePagerKey = '';
-      return;
-    }
-    this.pagerPrev.disabled = this.palettePage <= 0;
-    this.pagerNext.disabled = this.palettePage >= pageCount - 1;
-    const pagerKey = `${this.palettePage}/${pageCount}`;
-    if (pagerKey === this.palettePagerKey) return;
-    this.palettePagerKey = pagerKey;
-    let dots = '';
-    for (let i = 0; i < pageCount; i++) {
-      dots += `<button class="pager-dot${i === this.palettePage ? ' active' : ''}" data-page-index="${i}" aria-label="Page ${i + 1} of ${pageCount}" aria-current="${i === this.palettePage ? 'page' : 'false'}"></button>`;
-    }
-    this.cardsPager.innerHTML = `<span class="pager-dots">${dots}</span><span class="pager-count">${this.palettePage + 1}/${pageCount}</span>`;
-  }
-
-  /** Switch the phone tools to a small group beside the open menu. */
+  /** An open strip takes the bottom of the screen, and the tools make room for it. */
   private markOpen(): void {
-    const open = !this.palette.hidden || !this.panel.hidden;
-    if (open !== this.ui.classList.contains('menu-open')) this.ui.classList.toggle('menu-open', open);
+    toggle(this.ui, 'menu-open', !this.build.root.hidden || !this.details.root.hidden);
   }
 
-  // ---- Selected building panel ------------------------------------------------
+  // ---- The strip about one thing ------------------------------------------------
 
   /** Keep the refund and final decision away from the original Clear button. */
   requestRemoval(b: Building): void {
@@ -1254,294 +495,44 @@ export class Hud {
   }
 
   select(building: Building | null): void {
-    if (building) this.toasts.querySelectorAll('.toast.info').forEach(el => el.remove());
-    this.selected = building;
-    this.plot = null;
-    this.panelKey = '';
-    this.panelPressed = false;
-    if (this.state) this.refreshPanel(this.state);
+    if (building) this.toasts.querySelectorAll('.toast.info').forEach((el) => el.remove());
+    this.show(building && { type: 'building', building });
   }
 
-  /** Opens the panel for a plot of wild land, or closes it. */
+  /** Opens the strip for a plot of wild land, or closes it. */
   selectPlot(plot: number | null): void {
-    this.selected = null;
-    this.plot = plot;
-    this.panelKey = '';
-    this.panelPressed = false;
-    if (this.state) this.refreshPanel(this.state);
+    this.show(plot === null ? null : { type: 'plot', plot });
   }
 
-  private refreshPlotPanel(state: GameState, plot: number): void {
-    const error = landError(state, plot);
-    const price = plotPrice(state, plot);
-    const level = plotLevel(state, plot);
-    this.panel.classList.remove('site');
-    const key = `plot|${plot}|${error}|${price}|${level}`;
-    if (key === this.panelKey) return;
-    this.panelKey = key;
-    const facts = [`⭐ Level ${level}`, `🗺️ ${plotsOwned(state)}/${PLOT_COUNT} plots owned`];
-    if (error && error !== 'coins') facts.unshift(`🪙 ${number(price)}`);
-    const r = plotRect(plot);
-    const region = regionAt(r.x + Math.floor(r.w / 2), r.y + Math.floor(r.h / 2));
-    const info = region === 'valley' ? null : REGION_INFO[region];
-    const title = info ? `${info.emoji} ${info.name}` : '🪧 Wild land';
-    const body = (info ? `<p>${info.desc}</p>` : '')
-      + `<div class="facts">${facts.map((f) => `<span class="fact">${f}</span>`).join('')}</div>`;
-    const reason = error === 'adjacent' ? 'Buy the land beside it first'
-      : error === 'era' && region !== 'valley' ? `Opens when you become a ${ERAS[regionEra(region)]!.name}`
-      : error === 'level' ? `Buy it at level ${level}`
-        : error === 'coins' ? `Not enough coins · 🪙 ${number(price)}`
-          : error === 'owned' ? 'Yours already' : '';
-    const action = error
-      ? `<button class="btn plain" disabled>${reason}</button>`
-      : `<button class="btn" data-act="buy" data-plot="${plot}" data-price="${price}">🪧 Buy this land · 🪙 ${number(price)}</button>`;
-    this.panel.innerHTML = withIcons(`<button class="close" data-act="close" aria-label="Close">✕</button><h2>${title}</h2>${body}<div class="actions">${action}</div>`);
+  /** Opens the strip on a resource: where it comes from, what uses it, and how fast. */
+  showResource(resource: Resource): void {
+    this.handlers.setTool({ type: 'none' });
+    this.handlers.select(null);
+    this.show({ type: 'resource', resource });
   }
 
-  private refreshPanel(state: GameState): void {
-    if (this.plot !== null) {
-      this.panel.hidden = false;
-      this.panel.classList.remove('home');
-      this.markOpen();
-      this.refreshPlotPanel(state, this.plot);
-      return;
-    }
-    const b = this.selected;
-    this.panel.hidden = !b;
+  private show(subject: Subject | null): void {
+    this.details.show(subject);
+    if (!this.state) return;
+    this.details.update(this.state);
     this.markOpen();
-    if (!b) return;
-    const def = BUILDINGS[b.kind];
-    const site = b.construction;
-    // A home lays out its needs beside its name and buttons.
-    const isHome = !site && !!def.housing;
-    if (isHome !== this.panel.classList.contains('home')) this.panel.classList.toggle('home', isHome);
-    const stage = !site && b.kind === 'field' ? cropStage(state, b) : 0;
-    const upgrade = !site && def.upgradeTo ? upgradeError(state, b) ?? 'ok' : '';
-    const ready = !site && produceReady(state, b);
-    const waiting = !site && produceWaiting(state, b);
-    const waitHave = waiting && def.produce?.input ? state.goods[def.produce.input.good] : '';
-    // What the season, the weather and the hour do to its pace now (see seasons.ts).
-    const moment = momentAt(state);
-    const pace = b.crop && stage !== 3 ? cropPaceNote(b.crop.kind, moment)
-      : def.produce && !ready && !waiting ? producePaceNote(def.produce.good, moment) : '';
-    // The town hall's list of needs is rebuilt only when one is met or lost.
-    const needs = !site && isKind(b.kind, 'townhall') ? eraNeeds(state, state.era + 1) : null;
-    const met = needs ? `${state.era}:${needs.map((n) => (n.met ? 1 : 0)).join('')}` : '';
-    const siteKey = site ? `${site.kind}:${site.startedAt}` : '';
-    const perks = perksFor(b.kind);
-    const perkKey = perks.length ? `${state.perkRev}|${b.stuck}|${state.era}` : '';
-    const key = `${b.id}|${b.kind}|${siteKey}|${b.crop?.kind ?? ''}|${stage === 3 ? 'ripe' : stage ? 'growing' : ''}|${state.level}|${state.harvestBonus}|${upgrade}|${ready}|${waiting}|${waitHave}|${met}|${pace}|${b.kind === 'field' ? seasonAt(state) : ''}|${perkKey}`;
-
-    if (key !== this.panelKey) {
-      this.panelKey = key;
-      this.upgradeNoteKey = '';
-      this.panel.classList.toggle('site', !!site);
-      let body = '';
-      let actions = '';
-      let title = b.kind === 'field' && b.crop ? `${CROPS[b.crop.kind].name} field` : def.name;
-      if (site) {
-        const target = BUILDINGS[site.kind];
-        const mats = materialCost(target);
-        const facts = [
-          `🪙 ${number(target.cost)}`,
-          ...mats.map((m) => `${GOOD_INFO[m.good].emoji} ${m.count} ${GOOD_INFO[m.good].name.toLowerCase()}`),
-        ];
-        title = `🚧 Building ${target.name}`;
-        body = `<p>Under construction · <span data-dyn="left"></span></p>`
-          + '<div class="bar green"><i data-dyn="growth"></i></div>'
-          + '<div class="facts">' + facts.map(f => '<span class="fact">' + f + '</span>').join('') + '</div>';
-        actions = '<button class="btn plain" data-act="remove">Cancel build</button>';
-      } else if (def.housing) {
-        body = `<div class="facts"><span class="fact" data-dyn="residents"></span><span class="fact" data-dyn="mood"></span></div>`
-          + `<div class="needs">${NEED_ORDER.map((need) => `<span class="need-label"><i>${NEED_INFO[need].emoji}</i> <small>${NEED_INFO[need].name}</small></span>`
-            + `<div class="bar green"><i data-dyn="need-${need}"></i></div><span class="state" data-dyn="state-${need}"></span>`).join('')}`
-          + `<span class="tip" data-dyn="tip"></span></div>`;
-        if (def.upgradeTo) {
-          const next = BUILDINGS[def.upgradeTo];
-          // The number of beds is left out on a small phone upright, so the button fits beside Clear.
-          actions = upgradeButton(state, b, `⬆️ ${next.name}<span class="more"> (${next.housing} 👥)</span>`);
-          body += '<p class="cost-note" data-dyn="upgrade-note" hidden></p>';
-        }
-      } else if (b.kind === 'field') {
-        const irrigated = isIrrigated(state, b.x, b.y);
-        const irrNote = irrigated ? `<div class="facts"><span class="fact">💧 Irrigated (+${Math.round(IRRIGATION_GROWTH * 100)}% growth)</span></div>` : '';
-        const keeps = b.assign && perkOn(state, b, 'replant') ? CROPS[b.assign] : null;
-        if (!b.crop && keeps) {
-          body = `${irrNote}<p>${keeps.emoji} Sown with ${keeps.name.toLowerCase()} again as soon as the purse has 🪙 ${keeps.cost}.</p>`;
-        } else if (!b.crop) {
-          body = irrNote;
-        } else if (stage === 3) {
-          const c = CROPS[b.crop.kind];
-          body = `${irrNote}<p>${c.emoji} ${c.name} are ready to harvest.</p>`;
-          actions = `<button class="btn" data-act="harvest">Harvest +${c.goods} ${c.emoji} +${Math.round(c.food * (1 + state.harvestBonus))} 🍞</button>`;
-        } else {
-          body = `${irrNote}<p>⏱️ <span data-dyn="left"></span> ${pace ? `<span class="fact pace">${pace}</span>` : ''}</p>`
-            + '<div class="bar green"><i data-dyn="growth"></i></div>';
-        }
-        if (!b.crop || state.perks.has('replant')) body += fieldCards(state, b);
-      } else if (def.produce) {
-        const p = def.produce;
-        const facts = [payLine(p), `⏱️ ${formatTime(p.seconds)}`];
-        if (p.input) {
-          const inp = GOOD_INFO[p.input.good];
-          facts.push(`Uses ${p.input.count} ${inp.emoji} ${inp.name.toLowerCase()}`);
-          if (p.input.good === 'wood' && automated(state, b)) facts.push(`Keeps ${BUILDINGS.workshop.wood} wood for building`);
-        }
-        if (def.jobs) facts.push(`🔨 Work for ${def.jobs}`);
-        if (pace) facts.push(pace);
-        body = `<div class="facts">${facts.map((f) => `<span class="fact">${f}</span>`).join('')}</div>`;
-        if (ready) {
-          if (!b.stuck) body += `<p>${p.emoji} ${p.name} ready to collect.</p>`;
-          actions = `<button class="btn" data-act="collect">Collect ${payLine(p)}</button>`;
-        } else if (waiting && p.input) {
-          const input = GOOD_INFO[p.input.good];
-          const src = p.input.good === 'wood' || p.input.good === 'stone' || p.input.good === 'planks'
-            ? ` — ${materialSource(state, p.input.good)}`
-            : '';
-          body += `<p>${p.emoji} Waiting for ${p.input.count} ${input.emoji} ${input.name.toLowerCase()} in the storehouse (${state.goods[p.input.good]} there now${src}).</p>`;
-        } else {
-          body += `<p>${p.emoji} ${p.name} on the way. <span data-dyn="left"></span></p><div class="bar green"><i data-dyn="growth"></i></div>`;
-        }
-        if (def.upgradeTo) {
-          const next = BUILDINGS[def.upgradeTo];
-          actions += upgradeButton(state, b, `⬆️ ${next.name}`);
-          const gains = upgradeGains(def, next);
-          if (gains) body += `<p>${gains}</p>`;
-          body += '<p class="cost-note" data-dyn="upgrade-note" hidden></p>';
-        }
-      } else if (needs) {
-        const now = ERAS[state.era]!;
-        body = `<p class="era-now"><b>${now.emoji} ${now.name}</b> ${state.era + 1}/${ERAS.length} · 👥 ${populationCap(state.era)}</p>`
-          + missingNeeds(needs);
-        const next = ERAS[state.era + 1];
-        if (next) actions = upgradeButton(state, b, `${next.emoji} ${next.name}`);
-        actions += shortcut('orders', 'Orders', '📋') + shortcut('perks', 'Automation', '⚙️') + shortcut('hall-info', 'Hall benefits', '❔');
-      } else {
-        const facts: string[] = [];
-        if (def.jobs) facts.push(`🔨 Work for ${def.jobs}`);
-        if (def.waterRadius) facts.push(`💧 Water within ${def.waterRadius} tiles`);
-        if (def.marketRadius) facts.push(`🛒 Shopping within ${def.marketRadius} tiles`);
-        if (def.storage) facts.push(`🍞 +${def.storage} food storage`);
-        if (def.goodsStorage) facts.push(`📦 +${def.goodsStorage} per good`);
-        if (def.harvestBonus) facts.push(`🌾 +${Math.round(def.harvestBonus * 100)}% harvests`);
-        if (def.beauty) facts.push(`🌳 Comfort +${def.beauty} within ${def.beautyRadius} tiles`);
-        if (def.light) facts.push(`🏮 +${def.light} more after dark`);
-        if (def.shelter) facts.push(`🌧️ +${def.shelter} more in the rain`);
-        if (def.pathBeauty) facts.push(`🛤️ +${def.pathBeauty} more beside a path`);
-        if (def.doorstep) facts.push(`🚪 Comfort +${def.doorstep} for a home it touches`);
-        if (def.penGoods) facts.push(`🐔 +${def.penGoods} goods a batch for pens within ${def.beautyRadius} tiles`);
-        body = facts.length ? '' : `<p>${def.desc}</p>`;
-        if (facts.length) body += `<div class="facts">${facts.map((f) => `<span class="fact">${f}</span>`).join('')}</div>`;
-        if (def.upgradeTo) {
-          const next = BUILDINGS[def.upgradeTo];
-          actions = upgradeButton(state, b, `⬆️ ${next.name}`);
-          const gains = upgradeGains(def, next);
-          if (gains) body += `<p>${gains}</p>`;
-          body += '<p class="cost-note" data-dyn="upgrade-note" hidden></p>';
-        }
-      }
-      if (perks.length) {
-        if (b.stuck && (b.crop || def.produce)) {
-          const good = b.crop?.kind ?? def.produce!.good;
-          body = `<p class="stuck">📦 Make room for ${GOOD_INFO[good].name.toLowerCase()} or collect by hand.</p>${body}`;
-          actions = shortcut('storehouse', 'Goods', '📦') + actions;
-        }
-        if (state.perks.has('cart')) {
-          const on = perkOn(state, b, 'cart');
-          actions += `<button class="btn plain" data-act="perk-switch" data-perk="cart" aria-pressed="${on}">🛒 Sell excess: ${on ? 'On' : 'Off'}</button>`;
-        }
-      }
-      actions += shortcut('move', 'Move', '👆');
-      if (!site && def.removable !== false) {
-        actions += '<button class="btn plain" data-act="remove">🧹 Clear</button>';
-      }
-      if (automated(state, b)) title += ' <small class="auto-tag">⚙️ Auto</small>';
-      // The colour of its roof, named: what the building is for.
-      const family = familyOf(b.kind);
-      // The town hall is its own family: its name already says so.
-      const css = family === 'hall' ? '' : this.familyCss(family);
-      // Drawn after the name by the stylesheet, so the heading's text stays the building's name.
-      const tag = css ? ` data-family="${familyName(family!)}" style="--family:${css}"` : '';
-      const main = `<h2${tag}>${title}</h2>${body}<div class="actions">${actions}</div>`;
-      this.panel.innerHTML = withIcons(`<button class="close" data-act="close" aria-label="Close">✕</button>${main}`);
-    }
-
-    // Values that change every moment are written into the existing elements,
-    // so buttons are never replaced under the player's finger.
-    const dyn = (name: string): HTMLElement | null => this.panel.querySelector(`[data-dyn="${name}"]`);
-    if (site) {
-      const total = BUILDINGS[site.kind].buildSeconds ?? 0;
-      const elapsed = Math.max(0, state.time - site.startedAt);
-      const progress = total > 0 ? Math.min(1, elapsed / total) : 1;
-      const left = Math.max(0, total - elapsed);
-      const bar = dyn('growth');
-      if (bar) bar.style.width = `${Math.round(progress * 100)}%`;
-      const leftEl = dyn('left');
-      if (leftEl) setText(leftEl, `${formatTime(left)} left (${Math.round(progress * 100)}%)`);
-      return;
-    }
-    if (needs) {
-      needs.forEach((need, i) => {
-        if (need.met || need.building) return;
-        const el = dyn(`era-have-${i}`);
-        if (el) setText(el, eraFigure(need));
-      });
-    }
-    if (def.housing) {
-      setText(dyn('residents')!, `👥 ${b.residents}/${def.housing}`);
-      setText(dyn('mood')!, `${moodEmoji(b.happiness)} ${Math.round(b.happiness)}% happy`);
-      for (const need of NEED_ORDER) {
-        const value = b.needs[need];
-        dyn(`need-${need}`)!.style.width = `${Math.round(value * 100)}%`;
-        setText(dyn(`state-${need}`)!, value >= 0.995 ? '✓' : `${Math.round(value * 100)}%`);
-      }
-      const worst = worstNeed(b.needs);
-      setText(dyn('tip')!, worst ? `Needs ${NEED_INFO[worst].name.toLowerCase()}: ${NEED_INFO[worst].hint}` : '');
-    } else if (def.produce && !ready && !waiting) {
-      const progress = produceProgress(state, b);
-      dyn('growth')!.style.width = `${Math.round(progress * 100)}%`;
-      const rate = produceRate(def.produce.good, moment) + (speedOf(state, b) - 1);
-      setText(dyn('left')!, rate > 0 ? `${formatTime((def.produce.seconds * (1 - progress)) / rate)} left` : 'Resting for now');
-    } else if (b.crop && stage !== 3) {
-      const growth = cropProgress(state, b);
-      const rate = cropGrowthRate(state, b) + (speedOf(state, b) - 1) * weatherGrowthRate(WEATHER[weatherAt(state)].rain);
-      dyn('growth')!.style.width = `${Math.round(growth * 100)}%`;
-      setText(dyn('left')!, `${formatTime((CROPS[b.crop.kind].growTime * (1 - growth)) / rate)} left`);
-    }
-    const upgradeNote = dyn('upgrade-note');
-    if (upgradeNote) {
-      const costKey = `${state.rev}|${state.coins}|${state.goods.wood}|${state.goods.stone}|${state.goods.planks}`;
-      if (costKey === this.upgradeNoteKey) return;
-      this.upgradeNoteKey = costKey;
-      const note = upgradeCostText(state, b);
-      upgradeNote.hidden = !note;
-      if (note) setText(upgradeNote, note);
-    }
   }
 
-  private onPanelClick(e: Event): void {
-    const target = (e.target as Element).closest<HTMLElement>('[data-act]');
-    if (target && this.plot !== null) {
-      this.handlers.click();
-      if (target.dataset.act === 'close') this.handlers.select(null);
+  private onDetails(act: string, target: HTMLElement, subject: Subject): void {
+    if (act === 'close') return;
+    this.handlers.click();
+    if (subject.type === 'plot') {
       // The button names the plot and the price it shows, so a second tap on a
       // button that is already out of date cannot buy anything the player did not see.
-      else if (target.dataset.act === 'buy') this.handlers.buy(Number(target.dataset.plot), Number(target.dataset.price));
+      if (act === 'buy') this.handlers.buy(Number(target.dataset.plot), Number(target.dataset.price));
       return;
     }
-    const b = this.selected;
-    if (!target || !b) return;
-    this.handlers.click();
-    switch (target.dataset.act) {
-      case 'close': this.handlers.select(null); break;
-      case 'hall-info': {
-        const def = BUILDINGS[b.kind];
-        const facts: string[] = [];
-        if (def.jobs) facts.push(`🔨 Work for ${def.jobs}`);
-        if (def.beauty) facts.push(`🌳 Comfort +${def.beauty} within ${def.beautyRadius} tiles`);
-        if (def.storage) facts.push(`🍞 +${def.storage} food storage`);
-        if (def.goodsStorage) facts.push(`📦 +${def.goodsStorage} per good`);
-        this.toast(facts.join(' · '), 'info');
+    if (subject.type !== 'building') return;
+    const b = subject.building;
+    switch (act) {
+      case 'need': {
+        const need = NEED_INFO[target.dataset.need as NeedKind];
+        this.toast(`${need.emoji} ${target.classList.contains('low') ? need.hint : `${need.name}: all they need`}`, 'info');
         break;
       }
       case 'harvest': this.handlers.harvest(b.id); break;
@@ -1558,20 +549,12 @@ export class Hud {
         this.handlers.select(null);
         this.showPerks();
         break;
-      case 'storehouse':
-        this.handlers.select(null);
-        this.showStorehouse();
-        break;
       case 'perk-switch': {
         const perk = target.dataset.perk as PerkKind;
         this.handlers.switchPerk(b.id, perk, !perkOn(this.state!, b, perk));
         break;
       }
-      case 'assign': {
-        const crop = (target.dataset.crop || null) as CropKind | null;
-        this.handlers.assign(b.id, crop);
-        break;
-      }
+      case 'assign': this.handlers.assign(b.id, (target.dataset.crop || null) as CropKind | null); break;
     }
   }
 
@@ -1651,17 +634,11 @@ export class Hud {
     }
     let resized = false;
     const titleEl = this.bubble.querySelector('[data-btitle]');
-    if (titleEl && lastText.get(titleEl) !== data.title) {
-      setText(titleEl, data.title);
-      resized = true;
-    }
+    if (titleEl) resized = setText(titleEl, data.title);
     for (let i = 0; i < data.lines.length; i++) {
       const el = this.bubble.querySelector(`[data-bline="${i}"]`);
       const text = data.lines[i]!;
-      if (el && lastText.get(el) !== text) {
-        setText(el, text);
-        resized = true;
-      }
+      if (el && setText(el, text)) resized = true;
     }
     if (this.bubble.hidden || resized || this.bubbleW === 0) {
       this.bubble.hidden = false;
@@ -1669,10 +646,9 @@ export class Hud {
       this.bubbleW = r.width;
       this.bubbleH = r.height;
       let floor = stage.height;
-      for (const el of [this.toolbar, this.palette, this.panel]) {
-        if (el.hidden) continue;
-        const m = stage.rect(el.getBoundingClientRect());
-        if (m.height && m.bottom > stage.height / 2) floor = Math.min(floor, m.top);
+      for (const el of [this.build.root, this.details.root]) {
+        const box = stripBox(el);
+        if (box) floor = Math.min(floor, box.top);
       }
       this.bubbleFloor = floor;
     }
@@ -1715,6 +691,11 @@ export class Hud {
     return this.openSheetKind;
   }
 
+  /** True while the strip on a resource is open. */
+  get resourceOpen(): boolean {
+    return this.details.resourceOpen;
+  }
+
   private openSheet(html: string, kind: SheetKind): void {
     this.sheetToken++;
     this.pendingRestore = null;
@@ -1723,23 +704,15 @@ export class Hud {
     this.sheet.hidden = false;
     this.sheetCard.dataset.page = '0';
     this.sheetCard.dataset.kind = kind;
-    lastText.delete(this.sheetCard);
+    forget(this.sheetCard);
     setHtml(this.sheetCard, html);
   }
 
   /** Forgets what the player last picked. Call when a fresh village starts. */
   reset(): void {
-    this.category = 'homes';
-    this.lastKind = {};
-    this.lastCrop = 'wheat';
-    this.palettePage = 0;
-    this.pageOf = {};
+    this.build.reset();
     this.shownUpgrade = {};
-    this.palettePageScope = '';
-    this.paletteSelectedKey = '';
-    this.palettePagerKey = '';
     this.stressOn = false;
-    this.lastCoins = 0;
   }
 
   closeSheet(): void {
@@ -1833,8 +806,8 @@ export class Hud {
       return head + '<div class="crop-guide">' + CROP_ORDER.map(crop =>
         `<button data-guide-crop="${crop}" aria-pressed="${crop === this.guideCrop}">${CROPS[crop].emoji} ${CROPS[crop].name}</button>`).join('') + '</div>'
         + `<div class="crop-notes"><b>${c.name}</b> · 🪙 ${c.cost} · ⏱️ ${formatTime(c.growTime)} · +${c.goods} ${c.emoji} (🪙 ${c.price} each) · +${c.food} 🍞<br>${cropSeasonLine(this.guideCrop, seasonAt(this.state))}</div>`
-        + '<div class="icon-key"><span><i class="toy"></i> Build</span><span><i class="toy seed"></i> Plant</span><span><i class="toy water"></i> Water</span><span><i class="toy bag"></i> Goods</span>'
-        + '<span>📋 <i class="toy bird"></i> Orders</span><span>⚙️ Automation</span><span>🗺️ <i class="toy town"></i> Map</span><span>📦 Storehouse</span>'
+        + `<div class="icon-key"><span>${icon('hammer')} Build</span><span>${icon('seeds')} Plant</span><span>${icon('orders')} Orders</span><span>${icon('map')} Map</span>`
+        + '<span>⚙️ Automation</span><span>📦 Storehouse</span>'
         + '<span>🐟 Fish book</span><span>🧳 Merchant</span><span>✋ Stop replanting</span><span>🔒 Unlock level</span>'
         + `<span>📈 In season</span><span>📉 Slow now</span><span>${binIcon} Throw away</span><span>✅ Fill order</span></div>`;
     }
@@ -1875,7 +848,7 @@ export class Hud {
   showSettings(): void {
     if (this.sheet.hidden) this.settingsTab = 'Play';
     // A previously rendered Google button may carry an expired sign-in challenge.
-    if (this.cloud && !this.cloud.connected) lastText.delete(this.sheetCard);
+    if (this.cloud && !this.cloud.connected) forget(this.sheetCard);
     this.openSheet(this.settingsHtml(), 'settings');
     this.showGoogle();
     this.refreshStorageStatus();
@@ -2084,6 +1057,12 @@ export class Hud {
     const content = `${g.emoji}<span>${have}<small>/${item.count}</small></span>`;
     if (have >= item.count) return `<span class="want ok" role="img" aria-label="${label}">${content}</span>`;
     return `<button class="want" data-act="source" data-good="${item.good}" aria-label="${label}. Find source">${content}</button>`;
+  }
+
+  showUpgrades(): void {
+    if (!this.state) return;
+    this.handlers.setTool({ type: 'none' });
+    this.openSheet(this.upgradesHtml(this.state), 'upgrades');
   }
 
   private upgradesHtml(state: GameState): string {

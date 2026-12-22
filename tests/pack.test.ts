@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import parts from '../art/parts.json';
+import buildSource from '../src/ui/build.ts?raw';
 import hudSource from '../src/ui/hud.ts?raw';
 import {
   allModelKeys, decodePack, isGzip, thumbnailKeys,
@@ -244,9 +245,9 @@ describe('model pack', () => {
 
 describe('thumbnails', () => {
   it('ships exactly the pictures the menus can show', () => {
-    // Build cards and the town hall shortcut. Plant uses the harvest icons.
-    const uses = [...hudSource.matchAll(/thumbs\/([^"'`]+)\.png/g)].map((m) => m[1]);
-    expect(uses).toEqual(['${lookModel(kind, this.state?.era ?? 0) ?? kind}']);
+    // Every picture of a building comes through pictureOf (build.ts), which asks thumbnailOf for it. Plant uses the harvest icons.
+    const uses = [...(hudSource + buildSource).matchAll(/thumbs\/([^"'`]+)\.png/g)].map((m) => m[1]);
+    expect(uses).toEqual(['${key}']);
     expect(thumbnailKeys()).toContain('cottage_a1');
     expect(thumbnailKeys()).not.toContain('wheat_ripe');
     expect(thumbnailKeys()).toContain('townhall_a5');

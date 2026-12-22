@@ -4,18 +4,48 @@
 
 import { describe, expect, it } from 'vitest';
 import { BUILDINGS, CATEGORIES, MAP_H, MAP_W, type BuildingKind, type Category } from '../src/sim/defs';
-import { BUILD_TABS, buildTab, isDecoration, kindsIn, tabLock } from '../src/sim/categories';
+import { BUILD_GROUPS, PRETTY_PARTS, groupOf, isDecoration, kindsIn, prettyPart, tabLock } from '../src/sim/categories';
 import { newGame, plotOfTile, type GameState } from '../src/sim/state';
 
 const ALL = Object.keys(BUILDINGS) as BuildingKind[];
 const firstLevel = (c: Category): number => Math.min(...kindsIn(c).map((k) => BUILDINGS[k].level));
 
 describe('build menu tabs', () => {
-  it('groups every buildable card exactly once across six tabs', () => {
-    expect(BUILD_TABS.map(t => t.name)).toEqual(['Village', 'Farm', 'Storage', 'Works', 'Routes', 'Decor']);
-    expect(BUILD_TABS.flatMap(t => t.kinds).sort()).toEqual(CATEGORIES.flatMap(c => kindsIn(c.id)).sort());
-    expect(buildTab('animals').id).toBe('farm');
-    expect(buildTab('services').id).toBe('homes');
+  it('groups every buildable card exactly once, in five groups by what the player wants to do', () => {
+    expect(BUILD_GROUPS.map((g) => g.name)).toEqual(['Homes', 'Farm', 'Work', 'Water', 'Pretty']);
+    expect(BUILD_GROUPS.flatMap((g) => g.kinds).sort()).toEqual(CATEGORIES.flatMap((c) => kindsIn(c.id)).sort());
+    for (const g of BUILD_GROUPS) for (const kind of g.kinds) expect(groupOf(kind), kind).toBe(g);
+    // Every group has something to build, and all but the pretty things a row the player can look over.
+    for (const g of BUILD_GROUPS) {
+      expect(g.kinds.length, g.id).toBeGreaterThanOrEqual(4);
+      if (g.id !== 'pretty') expect(g.kinds.length, g.id).toBeLessThanOrEqual(12);
+    }
+  });
+
+  it('keeps in Water what stands on it, and out of the working groups what is only pretty', () => {
+    const group = (kind: BuildingKind): string => groupOf(kind).id;
+    expect(BUILD_GROUPS.find((g) => g.id === 'water')!.kinds).toEqual(['jetty', 'bridge', 'fishing_dock', 'boathouse']);
+    // A canal waters fields; a path leads to a door; walls, arches, barrels and crates are for show.
+    expect(group('canal')).toBe('farm');
+    expect(group('road')).toBe('homes');
+    for (const kind of ['stone_wall', 'flower_arch', 'fence', 'lamp', 'barrel_stack', 'crate_stack', 'clock_tower'] as const) expect(group(kind), kind).toBe('pretty');
+    for (const kind of ['market', 'tavern', 'school', 'well'] as const) expect(group(kind), kind).toBe('homes');
+    // Everything that makes something is where the player works for it.
+    for (const kind of ALL) {
+      if (BUILDINGS[kind].category && BUILDINGS[kind].produce) expect(['farm', 'work', 'water'], kind).toContain(group(kind));
+    }
+  });
+
+  it('lists each group in the order its cards open, and the pretty things in three parts', () => {
+    for (const g of BUILD_GROUPS) {
+      const parts = g.id === 'pretty' ? PRETTY_PARTS.map((part) => g.kinds.filter((k) => prettyPart(k) === part)) : [g.kinds];
+      expect(parts.flat(), g.id).toEqual(g.kinds);
+      for (const part of parts) {
+        const levels = part.map((k) => BUILDINGS[k].level);
+        expect(part.length, g.id).toBeGreaterThan(0);
+        expect(levels, g.id).toEqual([...levels].sort((a, b) => a - b));
+      }
+    }
   });
 
   it('puts every kind the player can build in exactly one tab, and none of the others', () => {

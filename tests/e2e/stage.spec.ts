@@ -6,9 +6,9 @@
 // the fingers all agree, and that turning the phone mid-game keeps the map.
 
 import { expect, type Page } from '@playwright/test';
-import { BUILD_TABS, kindsIn } from '../../src/sim/categories';
+import { BUILD_GROUPS } from '../../src/sim/categories';
 import { BUILDINGS, CROP_ORDER, GOODS } from '../../src/sim/defs';
-import { findSpot, openGame, tapMap, test, type GameWindow } from './helpers';
+import { dragRow, findSpot, openGame, revealCard, setState, tapMap, tapTool, test, type GameWindow } from './helpers';
 
 test.use({ serviceWorkers: 'block' });
 
@@ -62,7 +62,7 @@ test('the stage is landscape either way up, and turning the phone keeps the map 
   };
   await check(first);
   // An upright page shows the stage turned: its interface runs down the page.
-  const bar = (await page.locator('#top .stats').boundingBox())!;
+  const bar = (await page.locator('#top').boundingBox())!;
   if (upright) expect(bar.height).toBeGreaterThan(bar.width);
   else expect(bar.width).toBeGreaterThan(bar.height);
 
@@ -79,10 +79,10 @@ test('the stage is landscape either way up, and turning the phone keeps the map 
   // And the toolbar answers where it is drawn now.
   const build = page.locator('#toolbar [data-tool="build"]');
   await build.tap();
-  await expect(build).toHaveClass(/active/);
   await expect(page.locator('#cards .card').first()).toBeInViewport();
-  await build.tap();
-  await expect(build).not.toHaveClass(/active/);
+  await page.locator('#palette .close').tap();
+  await expect(page.locator('#palette')).toBeHidden();
+  await expect(build).toBeVisible();
 });
 
 test('a page position and the stage position the browser draws it at agree', async ({ page }) => {
@@ -115,21 +115,31 @@ test('a page position and the stage position the browser draws it at agree', asy
   }
 });
 
-test('the tool belt and corner buttons open water, goods, orders and return to town', async ({ page }) => {
+test('each number along the top says where it comes from and goes, and the corners open the orders and the map', async ({ page }) => {
   await openGame(page);
   const start = await view(page);
-  await page.locator('#btn-water').tap();
-  await expect(page.locator('#tabs .active')).toHaveAttribute('data-category', 'paths');
-  const water = page.locator('#cards .card.active');
-  await expect(water).toBeVisible();
-  expect(kindsIn('water')).toContain(await water.getAttribute('data-kind'));
-  await page.locator('#btn-water').tap();
-  await expect(page.locator('#palette')).toBeHidden();
-  for (const [button, heading] of [['#btn-bag', 'Storehouse'], ['#btn-orders', 'Order board']] as const) {
-    await page.locator(button).tap();
-    await expect(page.locator('#sheet h2')).toContainText(heading);
-    await page.locator('#sheet [data-act="close"]').first().tap();
+  const panel = page.locator('#panel');
+  for (const [id, name, source] of [['coins', 'Coins', 'Cottage'], ['food', 'Food', 'Field'], ['frame', 'Wood', "Woodcutter's Lodge"], ['wall', 'Stone', 'Stone Yard']] as const) {
+    await page.locator(`#stat-${id}`).tap();
+    await expect(panel.locator('h2')).toHaveText(name);
+    await expect(panel.locator('.from').getByRole('img', { name: source })).toBeVisible();
+    await expect(panel.locator('[data-dyn="gain"]')).toHaveText(/^\+[\d.,]+\/min$/);
   }
+  // Three share a limit, which the strip shows; coins have none.
+  await expect(panel.locator('[data-dyn="stock"]')).toHaveText(/^\d+ \/ \d+$/);
+  // A swipe down puts the strip away, as close does.
+  const strip = (await panel.boundingBox())!;
+  const turned = page.viewportSize()!.height > page.viewportSize()!.width;
+  const from = { x: strip.x + strip.width / 2, y: strip.y + strip.height / 2 };
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x - (turned ? 60 : 0), from.y + (turned ? 0 : 60), { steps: 6 });
+  await page.mouse.up();
+  await expect(panel).toBeHidden();
+
+  await page.locator('#btn-orders').tap();
+  await expect(page.locator('#sheet h2')).toContainText('Order board');
+  await page.locator('#sheet [data-act="close"]').first().tap();
   await page.evaluate(() => {
     const renderer = (window as GameWindow).meadowmere!.renderer as unknown as Renderer;
     renderer.view.x += 4;
@@ -149,7 +159,8 @@ test('all goods fit together and selecting wood does not sell it', async ({ page
     s.goods.stone = 9;
     s.goods.wheat = s.goodsCapacity;
   });
-  await page.locator('#btn-bag').tap();
+  await page.locator('#btn-orders').tap();
+  await page.locator('[data-act="show-storehouse"]').tap();
   const book = page.locator('#sheet-card');
   await expect(book.locator('.slot:visible')).toHaveCount(GOODS.length);
   await expect(book.locator('.slot.material')).toHaveText(['Wood12/60', 'Stone9/60', 'Planks0/60']);
@@ -217,12 +228,10 @@ test('panning, zooming and taps land where the finger is', async ({ page }) => {
 
   // ---- Every menu opens and closes where it is drawn ----
   for (const tool of ['build', 'seed'] as const) {
-    const button = page.locator(`#toolbar [data-tool="${tool}"]`);
-    await button.tap();
-    await expect(button).toHaveClass(/active/);
-    await expect(page.locator('#palette')).toBeInViewport();
-    await button.tap();
-    await expect(button).not.toHaveClass(/active/);
+    await page.locator(`#toolbar [data-tool="${tool}"]`).tap();
+    await expect(page.locator('#palette')).toBeInViewport({ ratio: 1 });
+    await page.locator('#palette .close').tap();
+    await expect(page.locator('#palette')).toBeHidden();
   }
   await page.locator('#btn-settings').tap();
   await expect(sheet.locator('h2')).toHaveText('Settings');
@@ -307,46 +316,87 @@ const hudBoxes = (page: Page): Promise<{ w: number; h: number; boxes: Box[] }> =
     const r = el.getBoundingClientRect();
     if (r.width && r.height) boxes.push({ name, ...rect(el) });
   };
-  document.querySelectorAll('#top .stat').forEach((el, i) => add(`stat ${i}`, el));
-  add('settings', document.getElementById('btn-settings'));
-  add('level', document.getElementById('level'));
-  add('upgrades', document.getElementById('btn-upgrades'));
+  document.querySelectorAll('#top .stat').forEach((el) => add(el.id, el));
+  add('level', document.getElementById('sky'));
   add('goal', document.getElementById('quest'));
-  add('orders', document.getElementById('btn-orders'));
-  add('town', document.getElementById('btn-town'));
-  document.querySelectorAll<HTMLElement>('#toolbar button').forEach((el) => add(`tool ${el.dataset.tool ?? el.id}`, el));
-  add('menu', document.getElementById('palette'));
-  add('panel', document.getElementById('panel'));
+  document.querySelectorAll('.tool').forEach((el) => add(`tool ${(el as HTMLElement).dataset.tool ?? el.id}`, el));
+  // A strip runs from edge to edge; what it holds has to keep clear.
+  document.querySelectorAll('.strip .tab, .strip .note .line, .strip .close, .strip .btn, #panel .name, #panel .need, #panel .flow').forEach((el) =>
+    add((el as HTMLElement).dataset.group ?? (el as HTMLElement).dataset.act ?? (el.className || el.id), el));
   document.querySelectorAll('#toasts .toast').forEach((el, i) => add(`toast ${i}`, el));
   return { w: stage.clientWidth, h, boxes };
 });
 
-test('level, XP and weather share one row clear of Town Hall and the stats on a short phone', async ({ page }) => {
+test('on the smallest phone everything along the top and in the strips keeps apart, can be read and can be touched', async ({ page }) => {
   const { width, height } = page.viewportSize()!;
   await page.setViewportSize(width < height ? { width: 320, height: 568 } : { width: 568, height: 320 });
   await openGame(page);
-  const { boxes } = await hudBoxes(page);
-  const find = (name: string): Box => boxes.find((b) => b.name === name)!;
-  const level = find('level');
-  const hall = find('upgrades');
-  expect(level.right).toBeLessThan(hall.left);
-  expect(hall.right).toBeLessThan(find('stat 0').left);
-  expect(Math.max(level.bottom, hall.bottom)).toBeLessThan(find('goal').top);
-  const sky = page.locator('#sky');
-  expect(await sky.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
-  await expect(sky.locator('.bar')).toBeVisible();
-  await expect(sky.locator('.ico')).toBeVisible();
-  // After the first levels the target joins the clock, leaving the second row free.
-  await page.evaluate(() => { (window as GameWindow).meadowmere!.state.level = 3; });
-  await expect(page.locator('#ui')).not.toHaveClass(/newbie/);
-  const compact = (await hudBoxes(page)).boxes;
-  const target = compact.find(b => b.name === 'goal')!;
-  expect(target.top).toBeGreaterThanOrEqual(level.top);
-  expect(target.bottom).toBeLessThanOrEqual(level.bottom);
-  expect(target.right).toBeLessThan(compact.find(b => b.name === 'stat 0')!.left);
-  await expect(page.locator('#quest .art').first()).toBeVisible();
-  await page.locator('#btn-upgrades').tap();
-  await expect(page.locator('#sheet')).toBeVisible();
+  await setState(page, { coins: 98_765, level: 10 });
+
+  /** Text under 12 px, buttons a finger cannot hit, and pieces on top of each other. */
+  const problems = async (what: string): Promise<string[]> => {
+    await page.waitForTimeout(250);
+    const found = await page.evaluate(() => {
+      const out: string[] = [];
+      const shown = (el: Element): boolean => !el.closest('[hidden]') && el.getClientRects().length > 0;
+      const walker = document.createTreeWalker(document.getElementById('ui')!, NodeFilter.SHOW_TEXT);
+      while (walker.nextNode()) {
+        const el = walker.currentNode.parentElement!;
+        if (!walker.currentNode.textContent!.trim() || !shown(el) || el.closest('#sheet, #guide')) continue;
+        const size = parseFloat(getComputedStyle(el).fontSize);
+        if (size < 12) out.push(`${el.className || el.tagName} "${el.textContent!.slice(0, 20)}" is ${size} px`);
+      }
+      // 20 px from its middle every way, a finger still means the button (or the edge of the screen is nearer).
+      const turned = matchMedia('(orientation: portrait)').matches;
+      for (const el of document.querySelectorAll<HTMLElement>('#top .stat, #sky, #quest, .tool, .strip .tab, .strip .close, .strip .btn, .strip .need')) {
+        if (!shown(el)) continue;
+        const r = el.getBoundingClientRect();
+        const view = el.closest('.view')?.getBoundingClientRect();
+        if (view && (r.left < view.left || r.right > view.right || r.top < view.top || r.bottom > view.bottom)) continue;
+        const [w, h] = turned ? [r.height, r.width] : [r.width, r.height];
+        if (el.matches('.close, .btn, .tool, .tab, .need') && w < 43.5) out.push(`${el.className} is ${w} px wide`);
+        for (const d of [-20, 20]) {
+          const x = r.left + r.width / 2 + (turned ? d : 0);
+          const y = r.top + r.height / 2 + (turned ? 0 : d);
+          if (x < 0 || y < 0 || x > innerWidth || y > innerHeight) continue;
+          const hit = document.elementFromPoint(x, y);
+          if (!hit || !el.contains(hit)) out.push(`${el.id || el.className} (${w}×${h}) cannot be touched ${d} px from its middle, but ${hit?.id || hit?.className}`);
+        }
+      }
+      return out;
+    });
+    const { boxes } = await hudBoxes(page);
+    for (let i = 0; i < boxes.length; i++) {
+      for (let j = i + 1; j < boxes.length; j++) {
+        const a = boxes[i]!;
+        const b = boxes[j]!;
+        if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1) found.push(`${a.name} lies on ${b.name}`);
+      }
+    }
+    return found.map((f) => `${what}: ${f}`);
+  };
+  expect(await problems('resting')).toEqual([]);
+  await setState(page, { level: 1 });
+  await expect(page.locator('#quest .what')).toBeVisible();
+  expect(await problems('a new village')).toEqual([]);
+  await setState(page, { level: 10 });
+  for (const id of ['coins', 'food', 'frame']) {
+    await page.locator(`#stat-${id}`).tap();
+    expect(await problems(id)).toEqual([]);
+  }
+  await tapTool(page, 'seed');
+  expect(await problems('plant')).toEqual([]);
+  await tapTool(page, 'build');
+  for (const g of BUILD_GROUPS) {
+    await page.locator(`#tabs [data-group="${g.id}"]`).tap();
+    expect(await problems(g.id)).toEqual([]);
+  }
+  await page.evaluate(() => {
+    const game = (window as GameWindow).meadowmere! as unknown as { state: { buildings: { kind: string }[] }; setTool(t: { type: 'none' }): void; select(b: unknown): void };
+    game.setTool({ type: 'none' });
+    game.select(game.state.buildings.find((b) => b.kind.startsWith('townhall')));
+  });
+  expect(await problems('town hall')).toEqual([]);
 });
 
 test('the tools leave the centre free and share the bottom edge with menus inside the safe areas', async ({ page }) => {
@@ -391,16 +441,6 @@ test('the tools leave the centre free and share the bottom edge with menus insid
       expect(b.top, `${what}: ${b.name} clear of the top safe area`).toBeGreaterThanOrEqual(s.top - 0.5);
       expect(b.bottom, `${what}: ${b.name} clear of the bottom safe area`).toBeLessThanOrEqual(h - s.bottom + 0.5);
     }
-    // All four tools stay available, with the two primary actions under the right thumb.
-    const tools = boxes.filter((b) => b.name.startsWith('tool '));
-    expect(tools.map((b) => b.name)).toEqual(['tool build', 'tool seed', 'tool btn-water', 'tool btn-bag']);
-    for (const t of tools) {
-      expect(t.left).toBeGreaterThan(w / 2);
-      expect(t.right - t.left).toBeGreaterThanOrEqual(44);
-      expect(t.bottom - t.top, `${what}: ${t.name} big enough for a thumb`).toBeGreaterThanOrEqual(44);
-    }
-    expect(w - s.right - tools[0]!.right).toBeLessThanOrEqual(16);
-    expect(h - s.bottom - tools[0]!.bottom).toBeLessThanOrEqual(16);
     // No two pieces on top of each other.
     for (let i = 0; i < boxes.length; i++) {
       for (let j = i + 1; j < boxes.length; j++) {
@@ -414,10 +454,25 @@ test('the tools leave the centre free and share the bottom edge with menus insid
     return boxes;
   };
 
-  // A fresh village: the numbers labelled, the goal, the tools, and a message.
-  await page.locator('#stat-coins').tap();
+  // A fresh village: the numbers, the goal, the tools, and a message.
+  await page.evaluate(() => {
+    ((window as GameWindow).meadowmere! as unknown as { hud: { toast(text: string): void } }).hud.toast('A short message');
+  });
   await expect(page.locator('#toasts .toast')).toHaveCount(1);
   const fresh = await check('fresh');
+  // The tools stand in the bottom corners, Build under the right thumb and the orders under the left.
+  const { w, h } = await hudBoxes(page);
+  const tools = fresh.filter((b) => b.name.startsWith('tool '));
+  expect(tools.map((b) => b.name)).toEqual(['tool btn-orders', 'tool btn-town', 'tool seed', 'tool build']);
+  for (const [i, tool] of tools.entries()) {
+    if (i < 2) expect(tool.right).toBeLessThan(w / 2);
+    else expect(tool.left).toBeGreaterThan(w / 2);
+    expect(tool.right - tool.left).toBeGreaterThanOrEqual(44);
+    expect(tool.bottom - tool.top, `${tool.name} big enough for a thumb`).toBeGreaterThanOrEqual(44);
+    expect(h - s.bottom - tool.bottom).toBeLessThanOrEqual(16);
+  }
+  expect(tools[0]!.left - s.left).toBeLessThanOrEqual(16);
+  expect(w - s.right - tools[3]!.right).toBeLessThanOrEqual(16);
 
   // A finger between two tools, or beside the row, reaches the map.
   const gaps = await page.evaluate(() => {
@@ -430,21 +485,23 @@ test('the tools leave the centre free and share the bottom edge with menus insid
   });
   expect(gaps).toEqual(['game', 'game']);
 
-  // The build menu opens next to the tools, with no second row of controls below it.
+  // A menu is a strip along the bottom, close at its right end where Build was, and most of the village shows above it.
   await page.locator('#toolbar [data-tool="build"]').tap();
   await expect(page.locator('#palette')).toBeVisible();
   const building = await check('build menu');
-  const menu = building.find((b) => b.name === 'menu')!;
-  const tool = building.find((b) => b.name === 'tool build')!;
-  expect(menu.bottom).toBe(tool.bottom);
-  expect(menu.right).toBeLessThan(tool.left);
-  // Low enough that most of the map's height shows above it.
-  const { h } = await hudBoxes(page);
-  expect(menu.top).toBeGreaterThan(h * 0.6);
-  // Its visible cards sit in one row with no horizontal scroll.
-  const rows = await page.evaluate(() => new Set([...document.querySelectorAll('#cards .card:not([hidden])')].map((c) => Math.round((c as HTMLElement).offsetTop))).size);
+  expect(building.filter((b) => b.name.startsWith('tool '))).toEqual([]);
+  const lowest = (boxes: Box[]): void => {
+    const close = boxes.find((b) => b.name === 'close')!;
+    expect(w - s.right - close.right).toBeLessThanOrEqual(16);
+    expect(close.top).toBeGreaterThan(h * 0.7);
+    // With what stands over it, at most a third of the screen, the home indicator's own strip aside.
+    expect(Math.min(...boxes.filter((b) => b.top > h / 2).map((b) => b.top))).toBeGreaterThan((h - s.bottom) * 0.66);
+  };
+  lowest(building);
+  // Its cards sit in one row.
+  const rows = await page.evaluate(() => new Set([...document.querySelectorAll('#cards .card')].map((c) => Math.round((c as HTMLElement).offsetTop))).size);
   expect(rows).toBe(1);
-  await page.locator('#toolbar [data-tool="build"]').tap();
+  await page.locator('#palette .close').tap();
 
   // A building's details, the same way.
   await page.evaluate(() => {
@@ -452,194 +509,146 @@ test('the tools leave the centre free and share the bottom edge with menus insid
     game.select(game.state.buildings.find((b) => b.kind.startsWith('townhall')));
   });
   await expect(page.locator('#panel')).toBeVisible();
-  const details = await check('building panel');
-  const panel = details.find((b) => b.name === 'panel')!;
-  expect(panel.bottom).toBe(tool.bottom);
-  expect(panel.right).toBeLessThan(tool.left);
-  expect(fresh.length).toBeGreaterThan(8);
+  lowest(await check('building panel'));
+
+  // The village can be moved while the strip is open, and the strip stays.
+  const before = await view(page);
+  const from = await pagePoint(page, { x: before.x, y: before.z });
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 40, from.y + 30, { steps: 6 });
+  await page.mouse.up();
+  expect(await view(page)).not.toEqual(before);
+  await expect(page.locator('#panel')).toBeVisible();
+  // A tap beside it closes it.
+  await page.touchscreen.tap(from.x, from.y);
+  await expect(page.locator('#panel h2', { hasText: 'Hamlet' })).toBeHidden();
 });
 
-test('the info button shows every building description in full over the cards', async ({ page }) => {
+test('the line on the picked building opens to its description, whole and on the screen, for every building', async ({ page }) => {
   await openGame(page);
-  await page.evaluate(() => {
-    const s = (window as GameWindow).meadowmere!.state;
-    s.level = 10;
-    s.coins = 1e6;
-  });
-  await page.locator('#toolbar [data-tool="build"]').tap();
-  await expect(page.locator('#palette')).toBeVisible();
+  await setState(page, { level: 10, coins: 1e6 });
+  await tapTool(page, 'build');
+  const note = page.locator('#palette .note');
+  await expect(note).toContainText('Cottage');
+  await expect(note.locator('.about')).toBeHidden();
+  await note.tap();
+  await expect(note).toHaveAttribute('aria-expanded', 'true');
+  await expect(note.locator('.about')).toHaveText(BUILDINGS.cottage.desc);
+  await note.tap();
+  await expect(note).toHaveAttribute('aria-expanded', 'false');
 
-  const hint = page.getByRole('button', { name: 'About Cottage' });
-  await expect(hint).toBeVisible();
-  await hint.tap();
-  await expect(hint).toHaveAttribute('aria-expanded', 'true');
-  await expect(hint).toContainText(BUILDINGS.cottage.desc.slice(0, 20));
-  await hint.tap();
-  await expect(hint).toHaveAttribute('aria-expanded', 'false');
-
-  // Tool selection and hint clicks update the DOM synchronously. Reading the
-  // dimensions forces layout without waiting for a WebGL frame per action.
-  const problems = await page.evaluate(() => {
+  // Picking and opening write the page at once: read the layout without waiting for a WebGL frame each.
+  const problems = await page.evaluate((groups) => {
     const game = (window as GameWindow).meadowmere! as unknown as { setTool(tool: { type: 'build'; kind: string }): void };
     const out: string[] = [];
-    const palette = document.getElementById('palette')!;
-    for (const tab of [...document.querySelectorAll<HTMLElement>('#tabs [data-category]')].map((t) => t.dataset.category!)) {
-      document.querySelector<HTMLElement>(`#tabs [data-category="${tab}"]`)!.click();
-      for (const kind of [...document.querySelectorAll<HTMLElement>('#cards .card')].map((c) => c.dataset.kind!)) {
+    const note = document.querySelector<HTMLElement>('#palette .note')!;
+    const top = document.getElementById('top')!.getBoundingClientRect();
+    const hits = (a: DOMRect, b: DOMRect): boolean => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1;
+    for (const kinds of groups) {
+      for (const kind of kinds) {
         game.setTool({ type: 'build', kind });
-        const hint = palette.querySelector<HTMLElement>('.hint')!;
-        if (hint.offsetWidth < 44 || hint.offsetHeight < 44) out.push(`${kind}: small info button`);
-        hint.click();
-        if (!hint.classList.contains('open')) out.push(`${kind}: a tap does not open the description`);
-        if (hint.scrollHeight > hint.clientHeight + 1) out.push(`${kind}: the opened description does not fit`);
-        const desc = hint.querySelector<HTMLElement>('.desc')!;
-        if (desc.scrollHeight > desc.clientHeight + 1) out.push(`${kind}: the opened description is still cut`);
-        if (hint.offsetLeft < 0 || hint.offsetTop < 0 || hint.offsetLeft + hint.offsetWidth > palette.clientWidth + 0.5
-          || hint.offsetTop + hint.offsetHeight > palette.clientHeight + 0.5) out.push(`${kind}: the opened description is outside the menu`);
-        hint.click();
+        const line = note.querySelector('.line')!.getBoundingClientRect();
+        for (const tab of document.querySelectorAll('#tabs .tab')) if (hits(line, tab.getBoundingClientRect())) out.push(`${kind}: its line lies on the groups`);
+        note.click();
+        const about = note.querySelector<HTMLElement>('.about')!;
+        const r = about.getBoundingClientRect();
+        if (!r.width) out.push(`${kind}: no description`);
+        if (r.left < 0 || r.top < 0 || r.right > innerWidth || r.bottom > innerHeight) out.push(`${kind}: the description runs off the screen`);
+        if (hits(r, top)) out.push(`${kind}: the description lies on the numbers`);
+        note.click();
       }
     }
-    return out;
-  });
+    return [...new Set(out)];
+  }, BUILD_GROUPS.map((g) => [...g.kinds]));
   expect(problems).toEqual([]);
 });
 
-test('the palette fits all build tabs without scrolling and pages cards with arrows, indicator and zero clipping', async ({ page }) => {
+test('every card of Build and Plant can be brought into sight, its price whole and clear of its neighbours', async ({ page }) => {
   await openGame(page);
   await page.evaluate(() => {
     const s = (window as GameWindow).meadowmere!.state;
     s.level = 10;
     s.coins = 1e6;
+    s.goods.wood = s.goods.stone = s.goods.planks = 99;
     s.owned.fill(1);
     s.buildings.find((b) => b.kind === 'townhall')!.kind = 'townhall_5';
     s.rev++;
   });
-
-  // Also test with Dynamic Island / home indicator safe areas active.
   const upright = page.viewportSize()!.height > page.viewportSize()!.width;
   const s = upright
     ? { top: UPRIGHT_INSETS.right, right: UPRIGHT_INSETS.bottom, bottom: UPRIGHT_INSETS.left, left: UPRIGHT_INSETS.top }
     : SIDEWAYS_INSETS;
   await page.addStyleTag({ content: `:root, :root:root { --safe-top: ${s.top}px !important; --safe-right: ${s.right}px !important; --safe-bottom: ${s.bottom}px !important; --safe-left: ${s.left}px !important; }` });
 
-  await page.locator('#toolbar [data-tool="build"]').tap();
-  await expect(page.locator('#palette')).toBeVisible();
-
-  // All tabs fit in one row inside #palette with no scrolling or clipped labels.
-  await expect(page.locator('#tabs [data-category]')).toHaveCount(BUILD_TABS.length);
-  await expect(page.locator('#cards [data-kind="cottage"] .quota')).toHaveText('0/23');
-  const tabProblems = await page.evaluate(() => {
-    const out: string[] = [];
-    const tabs = document.getElementById('tabs')!;
-    if (tabs.scrollWidth > tabs.clientWidth + 1) out.push(`#tabs scrolls horizontally (${tabs.scrollWidth} > ${tabs.clientWidth})`);
-    const buttons = [...tabs.querySelectorAll<HTMLElement>('button[data-category]')];
-    const tops = new Set(buttons.map((b) => Math.round(b.offsetTop)));
-    if (tops.size !== 1) out.push(`tabs wrapped onto ${tops.size} rows`);
-    for (const b of buttons) {
-      if (b.offsetLeft < 0 || b.offsetLeft + b.offsetWidth > tabs.clientWidth + 0.5) out.push(`tab ${b.dataset.category} overflows #tabs`);
-      const lbl = b.querySelector<HTMLElement>('.lbl')!;
-      if (lbl.scrollWidth > lbl.clientWidth + 1) out.push(`tab ${b.dataset.category} label clips (${lbl.scrollWidth} > ${lbl.clientWidth})`);
-    }
-    return out;
-  });
-  expect(tabProblems).toEqual([]);
-
-  // Single-page category: no arrows or page indicator.
-  await page.locator('#tabs [data-category="storage"]').tap();
-  await expect(page.locator('#cards-row [data-page="prev"]')).toBeHidden();
-  await expect(page.locator('#cards-row [data-page="next"]')).toBeHidden();
-  await expect(page.locator('#cards-pager')).toBeHidden();
-
-  // Multi-page category (Decor): arrows + page indicator, tap through every page, no scrolling or clipping.
-  await page.locator('#tabs [data-category="decor"]').tap();
-  const prev = page.locator('#cards-row [data-page="prev"]');
-  const next = page.locator('#cards-row [data-page="next"]');
-  const pager = page.locator('#cards-pager');
-  await expect(prev).toBeVisible();
-  await expect(next).toBeVisible();
-  await expect(pager).toBeVisible();
-  await expect(prev).toBeDisabled();
-  await expect(next).toBeEnabled();
-  await expect(pager.locator('.pager-count')).toHaveText(/^1\/\d+$/);
-
-  const seen = new Set<string>();
-  const totalPages = await pager.locator('.pager-dot').count();
-  expect(totalPages).toBeGreaterThan(1);
-  for (let p = 0; p < totalPages; p++) {
-    await expect(pager.locator('.pager-count')).toHaveText(`${p + 1}/${totalPages}`);
-    const pageCheck = await page.evaluate(() => {
-      const palette = document.getElementById('palette')!;
-      const cards = document.getElementById('cards')!;
-      const problems: string[] = [];
-      if (cards.scrollWidth > cards.clientWidth + 1) problems.push(`#cards scrolls (${cards.scrollWidth} > ${cards.clientWidth})`);
-      const visible = [...cards.querySelectorAll<HTMLElement>('.card:not([hidden])')];
-      const rows = new Set(visible.map((c) => Math.round(c.offsetTop)));
-      if (rows.size !== 1) problems.push(`visible cards wrapped onto ${rows.size} rows`);
-      for (const c of visible) {
-        if (c.offsetLeft - cards.offsetLeft + c.offsetWidth > cards.clientWidth + 1) problems.push(`${c.dataset.kind} overflows #cards`);
-        const name = c.querySelector<HTMLElement>('.name');
-        if (name && name.scrollWidth > name.clientWidth + 1) problems.push(`${c.dataset.kind} name clips (${name.scrollWidth} > ${name.clientWidth})`);
-      }
-      if (palette.scrollWidth > palette.clientWidth + 1) problems.push(`#palette scrolls horizontally`);
-      return { problems, kinds: visible.map((c) => c.dataset.kind!) };
-    });
-    expect(pageCheck.problems).toEqual([]);
-    for (const k of pageCheck.kinds) seen.add(k);
-    if (p < totalPages - 1) await next.tap();
-  }
-  await expect(next).toBeDisabled();
-  await expect(prev).toBeEnabled();
-  expect(seen).toEqual(new Set(kindsIn('decor')));
-
-  // Tapping Prev steps back to the previous page.
-  await prev.tap();
-  await expect(pager.locator('.pager-count')).toHaveText(`${totalPages - 1}/${totalPages}`);
-
-  // Selecting a building on the first page jumps back so the selected card is visible.
-  await page.evaluate(() => {
-    ((window as GameWindow).meadowmere! as unknown as { setTool(t: { type: 'build'; kind: string }): void }).setTool({ type: 'build', kind: 'tree_oak' });
-  });
-  await expect(page.locator('#cards .card[data-kind="tree_oak"]')).toBeVisible();
-  await expect(pager.locator('.pager-count')).toHaveText(`1/${totalPages}`);
-
-  // Check every build tab (including crafts with Woodcutter's Lodge, water, wilds) and Plant (all crops) for zero scroll/clip and readable hints.
-  const allProblems = await page.evaluate(async () => {
-    const wait = (): Promise<void> => new Promise((done) => requestAnimationFrame(() => setTimeout(done, 20)));
-    const out: string[] = [];
-    const palette = document.getElementById('palette')!;
-    const cards = document.getElementById('cards')!;
-    const checkCurrent = (label: string): void => {
-      if (cards.scrollWidth > cards.clientWidth + 1) out.push(`${label}: #cards scrolls`);
-      for (const c of cards.querySelectorAll<HTMLElement>('.card:not([hidden])')) {
-        const name = c.querySelector<HTMLElement>('.name');
-        if (name && name.scrollWidth > name.clientWidth + 1) out.push(`${label}/${c.dataset.kind ?? c.dataset.crop}: name clips (${name.scrollWidth} > ${name.clientWidth})`);
-      }
+  /** The cards wholly in sight, and price tags that touch, are cut or leave their card. */
+  const look = (): Promise<{ seen: string[]; problems: string[] }> => page.evaluate(() => {
+    const turned = matchMedia('(orientation: portrait)').matches;
+    const side = (el: Element): [number, number] => {
+      const r = el.getBoundingClientRect();
+      return turned ? [r.top, r.bottom] : [r.left, r.right];
     };
-    for (const tab of [...document.querySelectorAll<HTMLElement>('#tabs [data-category]')].map((t) => t.dataset.category!)) {
-      document.querySelector<HTMLElement>(`#tabs [data-category="${tab}"]`)!.click();
-      await wait();
-      const nextBtn = document.querySelector<HTMLButtonElement>('#cards-row [data-page="next"]')!;
-      checkCurrent(tab);
-      while (!nextBtn.hidden && !nextBtn.disabled) {
-        nextBtn.click();
-        await wait();
-        checkCurrent(tab);
-      }
+    const [from, to] = side(document.querySelector('#palette .view')!);
+    if (to > side(document.querySelector('#palette .close')!)[0]) return { seen: [], problems: ['the row runs under close'] };
+    const seen: string[] = [];
+    const problems: string[] = [];
+    let last = -Infinity;
+    for (const card of document.querySelectorAll<HTMLElement>('#cards .card')) {
+      const name = (card.dataset.kind ?? card.dataset.crop)!;
+      const tag = card.querySelector<HTMLElement>('.tag')!;
+      const [a, b] = side(tag);
+      if (a - last < 2) problems.push(`${name}: its tag touches the one before`);
+      last = b;
+      if (tag.scrollWidth > tag.clientWidth + 1) problems.push(`${name}: its price is cut`);
+      const [left, right] = side(card);
+      if (a < left - 1 || b > right + 1) problems.push(`${name}: its tag is wider than the card`);
+      if (left >= from - 1 && right <= to + 1) seen.push(name);
     }
-    // No paging or instructions take space away from the crop pictures.
-    document.querySelector<HTMLElement>('#toolbar [data-tool="seed"]')!.click();
-    await wait();
-    checkCurrent('seed');
-    if (palette.querySelector('.hint, .card .name')) out.push('Plant shows text instead of icons');
-    for (const c of cards.querySelectorAll<HTMLElement>('.card')) {
-      if (c.offsetWidth < 44 || !c.querySelector(':scope > .art') || !c.getAttribute('aria-label')) {
-        out.push(`Missing or small seed icon for ${c.dataset.crop}`);
-      }
-    }
-    return out;
+    return { seen, problems };
   });
-  expect(allProblems).toEqual([]);
-  await expect(page.locator('#cards [data-crop]:visible')).toHaveCount(CROP_ORDER.length);
+  await tapTool(page, 'build');
+  await expect(page.locator('#tabs [data-group]')).toHaveCount(BUILD_GROUPS.length);
+  for (const g of BUILD_GROUPS) {
+    await page.locator(`#tabs [data-group="${g.id}"]`).tap();
+    await expect(page.locator('#cards .card')).toHaveCount(g.kinds.length);
+    const seen = new Set<string>();
+    for (let i = 0; i < 20 && seen.size < g.kinds.length; i++) {
+      const now = await look();
+      expect(now.problems, g.id).toEqual([]);
+      now.seen.forEach((k) => seen.add(k));
+      if (seen.size < g.kinds.length) await dragRow(page, 320);
+    }
+    expect(seen, g.id).toEqual(new Set(g.kinds));
+  }
+  // What the village has all it may of says so, readable to the end of the row.
+  await page.evaluate(() => {
+    const game = (window as GameWindow).meadowmere!;
+    const b = game.state.buildings.find((x) => x.kind.startsWith('tree_'))!;
+    b.kind = 'barn';
+    // One the player built, not one that grew there.
+    game.state.wildBelow = b.id;
+    game.state.rev++;
+  });
+  await page.locator('#tabs [data-group="farm"]').tap();
+  const barn = page.locator('#cards .card[data-kind="barn"]');
+  await expect(barn).toHaveClass(/full/);
+  await revealCard(page, barn);
+  await expect(barn.locator('.quota')).toHaveText('1/1');
+  expect((await look()).problems).toEqual([]);
+
+  await tapTool(page, 'seed');
+  await expect(page.locator('#cards [data-crop]')).toHaveCount(CROP_ORDER.length);
+  const crops = new Set<string>();
+  for (let i = 0; i < 8 && crops.size < CROP_ORDER.length; i++) {
+    const now = await look();
+    expect(now.problems, 'plant').toEqual([]);
+    now.seen.forEach((k) => crops.add(k));
+    if (crops.size < CROP_ORDER.length) await dragRow(page, 320);
+  }
+  expect(crops).toEqual(new Set(CROP_ORDER));
+  for (const crop of CROP_ORDER) await expect(page.locator(`#cards [data-crop="${crop}"] > .art`)).toHaveCount(1);
+  await page.locator('#palette .close').tap();
+
   await page.locator('#btn-settings').tap();
   await page.locator('[data-settings="Guide"]').tap();
   await expect(page.locator('.crop-guide button:visible')).toHaveCount(CROP_ORDER.length);

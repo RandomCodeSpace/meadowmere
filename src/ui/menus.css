@@ -1,0 +1,573 @@
+/* The menus (docs/menus.md). One rule before all others: nothing stands behind
+   text or pictures that float over the village. They carry a white paper edge
+   and a soft shadow instead. Only the level square, the open group's tab, the
+   slim strip and real buttons have a surface, with corners of 5 to 8 px.
+
+   Sizes are in --u: one pixel on a phone 756 px wide, less on a small phone,
+   more on a big one. The smallest text is 13.5u, 12 px on the smallest phone. */
+
+@font-face {
+  font-family: 'Playpen Sans';
+  src: url('/fonts/playpen-sans.woff2') format('woff2');
+  font-weight: 500 800;
+  font-display: block;
+}
+
+#ui {
+  --u: clamp(0.9px, calc((100cqw - var(--safe-left) - var(--safe-right)) / 756), 1.4px);
+  --ink: #43331f;
+  --ink-soft: #6b5738;
+  --paper: #fffbef;
+  --edge: #fffdf3;
+  --meadow: #eff5d2;
+  --leaf: #47822b;
+  --leaf-dark: #2f5d1b;
+  --coral: #c94a28;
+  --sun: #f7bd3c;
+  --trough: #dfe2b4;
+  --bar: #5c9c37;
+  --lift: 0 calc(2 * var(--u)) calc(3 * var(--u)) #27441d66;
+  --menu-left: calc(var(--safe-left) + 12 * var(--u));
+  --menu-right: calc(var(--safe-right) + 12 * var(--u));
+  color: var(--ink);
+  font-size: calc(15.5 * var(--u));
+  font-weight: 700;
+  font-variant-numeric: lining-nums;
+}
+
+#ui [hidden] { display: none; }
+
+/* Text that lies on the village: a thick white edge drawn behind the letters. */
+.cut, .strip .over b {
+  -webkit-text-stroke: calc(5 * var(--u)) var(--edge);
+  paint-order: stroke fill;
+  text-shadow: 0 calc(2 * var(--u)) calc(3 * var(--u)) #27441d80;
+  font-weight: 800;
+}
+
+/* The same paper edge around a picture on the village, and around a building in a strip. */
+#top .art, #quest .art, .toast .art, .tool > .art, .strip .over > :not(.note) .art, .over .fact .art, .strip .pic, .who > .art {
+  --cut: calc(1.4 * var(--u));
+  filter: drop-shadow(var(--cut) 0 0 var(--edge)) drop-shadow(calc(-1 * var(--cut)) 0 0 var(--edge))
+    drop-shadow(0 var(--cut) 0 var(--edge)) drop-shadow(0 calc(-1 * var(--cut)) 0 var(--edge)) drop-shadow(0 2px 1px #27441d59);
+}
+
+:is(.stat, #sky, .strip) .bar {
+  display: block;
+  height: calc(6 * var(--u));
+  border: 0;
+  border-radius: 2px;
+  background: var(--trough);
+  overflow: hidden;
+}
+
+:is(.stat, #sky, .strip) .bar i {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--bar);
+  transform: scaleX(0);
+  transform-origin: 0 0;
+  transition: transform 0.3s ease-out;
+}
+
+.short b, .low > b { color: var(--coral); }
+
+/* ---- Along the top ------------------------------------------------------------ */
+
+#top, #progress, #places, #toolbar {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  pointer-events: none !important;
+}
+
+#top > *, #progress > *, .tool { pointer-events: auto; }
+
+#top {
+  top: calc(var(--safe-top) + 6 * var(--u));
+  right: var(--menu-right);
+  gap: calc(11 * var(--u));
+}
+
+.stat {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: calc(3 * var(--u));
+  height: calc(34 * var(--u));
+  font-size: calc(17 * var(--u));
+  white-space: nowrap;
+}
+
+/* A finger is wider than a number. */
+.stat::before { content: ''; position: absolute; inset: -6px calc(-5 * var(--u)) -8px; }
+#quest::before { content: ''; position: absolute; inset: 0 calc(-5 * var(--u)); }
+#ruler { position: absolute; left: var(--menu-left); right: var(--menu-right); top: 0; height: 0; }
+.stat .art { width: calc(27 * var(--u)); height: calc(27 * var(--u)); }
+.stat .ico { display: flex; }
+.stat .v { display: grid; gap: calc(2 * var(--u)); line-height: 1; }
+.stat .bar { min-width: calc(38 * var(--u)); outline: calc(2 * var(--u)) solid var(--edge); box-shadow: var(--lift); }
+.stat.full .bar i { background: var(--sun); }
+.stat.low b { color: var(--coral); }
+.stat.bump { animation: bump 0.3s ease-out; }
+
+@keyframes bump { 40% { transform: scale(1.1); } }
+
+#progress {
+  top: calc(var(--safe-top) + 6 * var(--u));
+  left: var(--menu-left);
+  gap: calc(11 * var(--u));
+  align-items: flex-start;
+}
+
+#sky {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: calc(42 * var(--u));
+  height: calc(42 * var(--u));
+  padding-bottom: calc(5 * var(--u));
+  border: calc(3 * var(--u)) solid var(--edge);
+  border-radius: 7px;
+  background: var(--coral);
+  box-shadow: var(--lift);
+  color: var(--edge);
+  font-size: calc(19 * var(--u));
+  font-weight: 800;
+}
+
+#sky::before { content: ''; position: absolute; inset: -6px; }
+#sky .bar { position: absolute; left: calc(4 * var(--u)); right: calc(4 * var(--u)); bottom: calc(3 * var(--u)); height: calc(5 * var(--u)); background: #8b2c14; }
+#sky .bar i { background: #ffd769; }
+
+#quest {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: calc(3 * var(--u));
+  min-height: 44px;
+  font-size: calc(17 * var(--u));
+  text-align: left;
+}
+
+#quest .art { width: calc(30 * var(--u)); height: calc(30 * var(--u)); }
+#quest .what { max-width: calc(118 * var(--u)); font-size: calc(13.5 * var(--u)); line-height: 1.2; }
+#quest .what, #quest .count {
+  -webkit-text-stroke: calc(5 * var(--u)) var(--edge);
+  paint-order: stroke fill;
+  font-weight: 800;
+}
+
+/* `narrow` (set by hud.ts) is a phone with little room between its safe areas:
+   the numbers need the whole width, and the goal goes under the level. */
+#ui.narrow #top { gap: calc(8 * var(--u)); }
+#ui.narrow #progress { flex-direction: column; gap: calc(9 * var(--u)); }
+
+/* ---- The tools in the bottom corners --------------------------------------------- */
+
+#places { left: var(--menu-left); }
+#toolbar { right: var(--menu-right); }
+#places, #toolbar { bottom: calc(var(--safe-bottom) + 8 * var(--u)); gap: calc(14 * var(--u)); }
+
+.tool {
+  position: relative;
+  width: max(48px, calc(54 * var(--u)));
+  height: max(48px, calc(54 * var(--u)));
+  transition: transform 0.09s;
+}
+
+.tool > .art { display: block; width: 100%; height: 100%; }
+.tool:active, .stat:active, #quest:active, #sky:active, .strip .tab:active, .card:active, .btn:enabled:active, .strip .close:active { transform: scale(0.95); }
+
+.tool .badge {
+  position: absolute;
+  top: calc(-5 * var(--u));
+  right: calc(-7 * var(--u));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: calc(21 * var(--u));
+  height: calc(21 * var(--u));
+  padding: 0 calc(5 * var(--u));
+  border-radius: 5px;
+  background: var(--coral);
+  box-shadow: 0 0 0 2px var(--edge), var(--lift);
+  color: var(--edge);
+  font-size: calc(13.5 * var(--u));
+  font-style: normal;
+}
+
+#toolbar .badge { background: var(--leaf); }
+.badge .art { width: calc(16 * var(--u)); height: calc(16 * var(--u)); }
+
+/* An open menu takes the bottom of the screen; its close button stands where Build was. */
+#ui.menu-open :is(#places, #toolbar), #ui.menu-open #quest:not(.words) { display: none; }
+
+/* ---- The strip ------------------------------------------------------------------ */
+
+.strip {
+  --awning: var(--sun);
+  position: absolute;
+  z-index: 4;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  gap: calc(8 * var(--u));
+  height: calc(70 * var(--u) + var(--safe-bottom));
+  padding: calc(8 * var(--u)) var(--menu-right) var(--safe-bottom) 0;
+  background: linear-gradient(#e3efb8, var(--meadow) 50%);
+  box-shadow: 0 -1px 0 var(--edge), 0 calc(-3 * var(--u)) calc(6 * var(--u)) #27441d40;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.strip[data-awning="homes"] { --awning: #e6814f; }
+.strip[data-awning="work"] { --awning: #7da7dc; }
+.strip[data-awning="water"] { --awning: #55b9b3; }
+.strip[data-awning="pretty"] { --awning: #f0a0bc; }
+.strip[data-awning="plant"] { --awning: #92c95c; }
+.strip[data-awning="land"] { --awning: #d3a469; }
+.strip[data-awning="hall"] { --awning: #b094d6; }
+
+.strip .awning {
+  --stripe: calc(27 * var(--u));
+  position: absolute;
+  z-index: 1;
+  left: 0;
+  right: 0;
+  top: calc(-6 * var(--u));
+  height: calc(16 * var(--u));
+  background: repeating-linear-gradient(90deg, var(--awning) 0 var(--stripe), var(--paper) var(--stripe) calc(2 * var(--stripe)));
+  -webkit-mask: linear-gradient(#000 0 0) 0 0 / 100% calc(10 * var(--u)) no-repeat,
+    radial-gradient(calc(var(--stripe) / 2) calc(6.5 * var(--u)) at 50% calc(9.5 * var(--u)), #000 97%, #0000) 0 0 / var(--stripe) 100% repeat-x;
+  mask: linear-gradient(#000 0 0) 0 0 / 100% calc(10 * var(--u)) no-repeat,
+    radial-gradient(calc(var(--stripe) / 2) calc(6.5 * var(--u)) at 50% calc(9.5 * var(--u)), #000 97%, #0000) 0 0 / var(--stripe) 100% repeat-x;
+  pointer-events: none;
+}
+
+.strip .view { position: relative; z-index: 2; flex: 1; min-width: 0; align-self: stretch; overflow: clip; margin-top: calc(-22 * var(--u)); padding-top: calc(22 * var(--u)); }
+.strip .view[data-more~="right"] { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 34px), #0000); mask-image: linear-gradient(90deg, #000 calc(100% - 34px), #0000); }
+.strip .view[data-more~="left"] { -webkit-mask-image: linear-gradient(90deg, #0000, #000 34px); mask-image: linear-gradient(90deg, #0000, #000 34px); }
+.strip .view[data-more~="left"][data-more~="right"] {
+  -webkit-mask-image: linear-gradient(90deg, #0000, #000 34px calc(100% - 34px), #0000);
+  mask-image: linear-gradient(90deg, #0000, #000 34px calc(100% - 34px), #0000);
+}
+
+.strip .track { display: flex; align-items: center; width: max-content; min-width: 100%; height: 100%; padding-left: var(--menu-left); will-change: transform; }
+
+.strip .close {
+  position: static;
+  z-index: 2;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: max(44px, calc(46 * var(--u)));
+  height: max(44px, calc(46 * var(--u)));
+  border: calc(3 * var(--u)) solid var(--edge);
+  border-radius: 8px;
+  background: var(--coral);
+  box-shadow: var(--lift);
+  color: var(--edge);
+}
+
+.strip .close::before { content: none; }
+.strip .close svg { width: calc(21 * var(--u)); }
+
+/* What stands over the strip, straight on the village. */
+.strip .over {
+  position: absolute;
+  z-index: 3;
+  left: var(--menu-left);
+  right: var(--menu-right);
+  bottom: calc(100% + 5 * var(--u));
+  display: flex;
+  align-items: flex-end;
+  pointer-events: none;
+}
+
+.strip .over > * { pointer-events: auto; }
+#tabs { display: flex; align-items: flex-end; gap: calc(4 * var(--u)); }
+
+.strip .tab {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: calc(5 * var(--u));
+  min-width: max(44px, calc(46 * var(--u)));
+  height: calc(38 * var(--u));
+  font-size: calc(17 * var(--u));
+}
+
+.strip .tab::before { content: ''; position: absolute; inset: -6px 0; }
+.strip .tab .art { width: calc(34 * var(--u)); height: calc(34 * var(--u)); }
+
+.strip .tab.active {
+  padding: 0 calc(13 * var(--u)) 0 calc(8 * var(--u));
+  border-radius: 7px 7px 0 0;
+  background: var(--awning);
+  color: #33240f;
+}
+
+.strip .over .tab.active b { -webkit-text-stroke: 0; text-shadow: none; }
+.strip .tab.locked > .art { opacity: 0.6; }
+.strip .tab .lock { position: absolute; right: calc(2 * var(--u)); bottom: 0; display: flex; }
+.strip .over .tab .lock .art { width: calc(17 * var(--u)); height: calc(17 * var(--u)); }
+#btn-upgrades { gap: 0; }
+
+.strip .note { position: absolute; right: 0; bottom: 0; display: grid; justify-items: end; gap: calc(2 * var(--u)); min-width: 0; min-height: calc(32 * var(--u)); align-content: end; text-align: right; }
+.strip .note .line { display: flex; align-items: center; gap: calc(11 * var(--u)); white-space: nowrap; line-height: 1.5; }
+.strip .note .about { max-width: calc(330 * var(--u)); font-size: calc(14 * var(--u)); line-height: 1.3; }
+.strip .note[aria-expanded="false"] .about { display: none; }
+.strip .note .quota { color: #7a4a14; }
+
+.strip .fact, .strip .facts { display: flex; align-items: center; }
+.strip .fact { gap: calc(3 * var(--u)); white-space: nowrap; }
+.strip .fact { padding: 0; border-radius: 0; background: none; font: inherit; }
+.strip .fact .art { width: calc(20 * var(--u)); height: calc(20 * var(--u)); }
+
+#ui.narrow .strip .note .line { gap: calc(8 * var(--u)); }
+#ui.narrow .strip .over .tab { min-width: 44px; }
+#ui.narrow .strip .note .fact ~ .fact { display: none; }
+
+/* ---- Cards: a picture and its price tag ---------------------------------------------- */
+
+#cards { align-items: flex-end; padding-bottom: calc(5 * var(--u)); gap: calc(3 * var(--u)); }
+
+.strip .card {
+  position: relative;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  width: auto;
+  min-width: calc(76 * var(--u));
+  height: calc(64 * var(--u));
+  padding: 0 calc(4 * var(--u));
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  box-shadow: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: normal;
+}
+
+.strip .card .pic, .strip .card > .art { flex: none; width: calc(44 * var(--u)); height: calc(44 * var(--u)); object-fit: contain; pointer-events: none; transition: transform 0.12s; }
+.strip .card > .art { width: calc(38 * var(--u)); height: calc(38 * var(--u)); margin-bottom: calc(2 * var(--u)); }
+#cards .gap { flex: none; align-self: center; width: 2px; height: calc(40 * var(--u)); margin: 0 calc(6 * var(--u)); border-radius: 1px; background: #b9c98a; }
+
+.strip .tag {
+  --tag: var(--paper);
+  position: static;
+  display: flex;
+  align-items: center;
+  gap: calc(4 * var(--u));
+  height: calc(21 * var(--u));
+  padding: 0 calc(6 * var(--u)) 0 calc(13 * var(--u));
+  border-radius: 0 3px 3px 0;
+  background: radial-gradient(circle at calc(7.5 * var(--u)) 50%, #b9975f calc(1.8 * var(--u)), #0000 calc(2.3 * var(--u))), var(--tag);
+  clip-path: polygon(calc(5 * var(--u)) 0, 100% 0, 100% 100%, calc(5 * var(--u)) 100%, 0 76%, 0 24%);
+  color: inherit;
+  font-size: calc(13.5 * var(--u));
+  white-space: nowrap;
+}
+
+.strip .cost, .strip .done { display: inline-flex; align-items: center; gap: calc(1 * var(--u)); }
+.strip :is(.tag, .price) .art { width: calc(17 * var(--u)); height: calc(17 * var(--u)); }
+.tag .time { color: var(--ink-soft); }
+.strip .card .done { display: none; }
+.strip .card.full .done { display: inline-flex; }
+.strip .card.full .cost { display: none; }
+.strip .card:is(.full, .locked) .tag { --tag: #dce4b2; color: #4d5226; }
+.strip .card:is(.full, .locked) :is(.pic, .art:first-child):not(.tag .art) { opacity: 0.55; }
+.strip .card.active .tag { --tag: var(--leaf); color: var(--edge); }
+.strip .card.active :is(.short b, .time) { color: #ffe08a; }
+.strip .card.active .pic, .strip .card.active > .art { transform: translateY(calc(-3 * var(--u))) scale(1.16); }
+.strip .season { position: absolute; top: calc(2 * var(--u)); right: calc(12 * var(--u)); display: flex; }
+.strip .season .art { width: calc(18 * var(--u)); height: calc(18 * var(--u)); }
+
+/* ---- Details: who, how it is doing, what to do ----------------------------------------- */
+
+#panel .track { gap: calc(10 * var(--u)); padding-right: calc(4 * var(--u)); }
+#panel .view { margin-top: calc(-42 * var(--u)); padding-top: calc(42 * var(--u)); }
+.strip .who { position: relative; flex: none; align-self: flex-end; width: calc(76 * var(--u)); height: calc(64 * var(--u)); }
+.strip .who > .pic, .strip .who > .art { position: absolute; left: 0; bottom: calc(2 * var(--u)); width: calc(78 * var(--u)); height: calc(78 * var(--u)); object-fit: contain; }
+.strip .who > .art { width: calc(60 * var(--u)); height: calc(60 * var(--u)); left: calc(6 * var(--u)); }
+
+#panel .name { flex: none; display: grid; gap: calc(2 * var(--u)); }
+#panel h2 { display: flex; align-items: center; gap: calc(5 * var(--u)); margin: 0; font: inherit; font-size: calc(16.5 * var(--u)); font-weight: 800; line-height: 1.2; white-space: nowrap; }
+#panel h2 small { color: var(--ink-soft); font-size: calc(13.5 * var(--u)); }
+#panel .auto-tag { display: flex; }
+#panel .auto-tag .art { width: calc(18 * var(--u)); height: calc(18 * var(--u)); }
+#panel .facts { gap: calc(9 * var(--u)); min-height: calc(21 * var(--u)); margin: 0; }
+#panel .fact { padding: 0; background: none; font: inherit; font-size: calc(14.5 * var(--u)); }
+#panel .fact .art { width: calc(21 * var(--u)); height: calc(21 * var(--u)); }
+#panel .fact > span { display: flex; }
+
+.strip .middle { flex: 1; display: flex; align-items: center; justify-content: center; gap: calc(10 * var(--u)); }
+.strip .needs { display: flex; gap: calc(4 * var(--u)); margin: 0; }
+
+.strip .need {
+  position: relative;
+  flex: none;
+  display: grid;
+  justify-items: center;
+  align-content: start;
+  width: max(44px, calc(44 * var(--u)));
+  height: calc(58 * var(--u));
+  color: var(--leaf-dark);
+  font-size: calc(13.5 * var(--u));
+  line-height: calc(16 * var(--u));
+}
+
+.strip .need::before { content: ''; position: absolute; z-index: -1; left: 2px; right: 2px; top: 0; height: calc(40 * var(--u)); border-radius: 6px; background: var(--paper); box-shadow: 0 1px 2px #27441d40; }
+.strip .need > :is(.art, .pic) { width: calc(30 * var(--u)); height: calc(30 * var(--u)); margin: calc(2 * var(--u)) 0 calc(3 * var(--u)); object-fit: contain; }
+.strip .need > .pic { filter: none; }
+.strip .need .bar { width: calc(100% - 8px); height: calc(5 * var(--u)); margin-bottom: calc(3 * var(--u)); }
+.strip .need > b { height: calc(16 * var(--u)); }
+.strip .need > b .art { width: calc(15 * var(--u)); height: calc(15 * var(--u)); }
+.strip .need.low { color: var(--coral); }
+.strip .need.low::before { outline: 2px solid var(--coral); outline-offset: -2px; background: #fff1e2; }
+.strip .need.low .bar i { background: var(--coral); }
+.strip .need.low .bar { background: #f3d3b6; }
+.era-needs .need > :is(.art, .pic) { margin-bottom: calc(10 * var(--u)); }
+
+.strip .work { display: flex; align-items: center; gap: calc(8 * var(--u)); }
+.strip .work > .art { width: calc(38 * var(--u)); height: calc(38 * var(--u)); }
+.strip .work > span:not(.art) { display: grid; gap: calc(3 * var(--u)); min-width: calc(130 * var(--u)); }
+.strip .work .bar { height: calc(10 * var(--u)); border-radius: 3px; }
+.strip .left { display: flex; align-items: center; justify-content: space-between; gap: calc(10 * var(--u)); }
+.strip .pace { display: flex; align-items: center; gap: 3px; color: var(--ink-soft); font-size: calc(13.5 * var(--u)); white-space: nowrap; }
+.strip .pace .art { width: calc(16 * var(--u)); height: calc(16 * var(--u)); }
+
+.strip .say { display: flex; align-items: center; gap: calc(6 * var(--u)); max-width: calc(240 * var(--u)); margin: 0; font-size: calc(14 * var(--u)); line-height: 1.25; }
+.strip .say .art { flex: none; width: calc(30 * var(--u)); height: calc(30 * var(--u)); }
+.strip .say.bad { color: var(--coral); }
+#panel .about { flex: 1; max-width: calc(330 * var(--u)); min-width: calc(180 * var(--u)); margin: 0; color: var(--ink-soft); font-size: calc(13.5 * var(--u)); font-weight: 600; line-height: 1.3; }
+.strip .keep { display: flex; gap: calc(3 * var(--u)); margin: 0; }
+
+.strip .flow { display: flex; align-items: center; gap: calc(9 * var(--u)); white-space: nowrap; }
+.strip .flow > .art { width: calc(36 * var(--u)); height: calc(36 * var(--u)); }
+.strip .flow :is(.from, .to) { display: flex; align-items: center; gap: calc(3 * var(--u)); }
+.strip .flow :is(.mini .pic, .from > .art, .to .art) { display: block; width: calc(38 * var(--u)); height: calc(38 * var(--u)); object-fit: contain; }
+.strip .flow .to .art { width: calc(30 * var(--u)); height: calc(30 * var(--u)); }
+.strip .flow .arrow { width: 0; border: calc(6 * var(--u)) solid #0000; border-left-color: #a9ba78; border-right: 0; }
+.strip .flow b:empty, .strip .flow b:empty + .to { display: none; }
+
+/* Buttons: one green one for the thing to do, paper ones beside it. Moving and clearing
+   are quiet: only a picture, over the strip's right end. */
+#panel .over { justify-content: flex-end; bottom: 100%; gap: calc(4 * var(--u)); }
+.strip .acts { position: relative; z-index: 2; flex: none; display: flex; align-items: center; gap: calc(7 * var(--u)); }
+.strip .acts:empty { display: none; }
+
+.strip .btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: calc(4 * var(--u));
+  min-width: 44px;
+  min-height: 0;
+  height: max(44px, calc(46 * var(--u)));
+  padding: 0 calc(5 * var(--u));
+  border: 0;
+  border-radius: 7px;
+  background: var(--paper);
+  box-shadow: 0 calc(2 * var(--u)) 0 #c4d195;
+  color: var(--ink);
+  font: inherit;
+  text-shadow: none;
+  white-space: nowrap;
+}
+
+.strip .btn > .art { width: calc(32 * var(--u)); height: calc(32 * var(--u)); }
+.strip .btn > .pic { width: calc(38 * var(--u)); height: calc(38 * var(--u)); object-fit: contain; }
+.strip .btn > span:not(.art) { display: grid; text-align: left; line-height: 1.25; }
+.strip .btn > span > b { font-size: calc(14.5 * var(--u)); font-weight: 800; }
+.strip .price { display: flex; align-items: center; gap: calc(6 * var(--u)); font-size: calc(14 * var(--u)); }
+.strip .price .fact { font-size: inherit; }
+
+.strip .btn.go { padding: 0 calc(12 * var(--u)) 0 calc(6 * var(--u)); background: var(--leaf); box-shadow: 0 calc(3 * var(--u)) 0 var(--leaf-dark); color: var(--edge); }
+.strip .btn.go > span:first-child { padding-left: calc(6 * var(--u)); }
+.strip .btn.also:has(> span) { padding-right: calc(10 * var(--u)); }
+.strip .btn.quiet { width: max(44px, calc(46 * var(--u))); background: none; box-shadow: none; }
+.strip .btn.quiet > .art { width: calc(38 * var(--u)); height: calc(38 * var(--u)); }
+.strip .btn[aria-pressed="true"] { background: #cfe6a2; box-shadow: inset 0 0 0 2px var(--leaf); }
+.strip .btn[aria-pressed="false"] { opacity: 0.75; }
+.strip .btn[disabled] { filter: none; opacity: 1; background: #dce4b2; box-shadow: none; color: #4d5226; }
+
+#ui.narrow #panel .who { display: none; }
+#ui.narrow .strip .btn.go > .pic { display: none; }
+#ui.narrow .strip .btn.go { padding: 0 calc(8 * var(--u)); }
+#ui.narrow .strip .btn.go > span:first-child { padding-left: 0; }
+#ui.narrow .strip .price > .fact:not(:only-child) { display: none; }
+#ui.narrow .strip, #ui.narrow .strip .acts, #ui.narrow #panel .track { gap: 5px; }
+#ui.narrow .strip .needs { gap: 1px; }
+
+/* While a building is slid into place, the strip becomes the way to put it back. */
+#ui.placing #palette::after {
+  content: 'Slide here to put it back';
+  position: absolute;
+  z-index: 3;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding-bottom: var(--safe-bottom);
+  background: #fffbeff0;
+  font-size: calc(17 * var(--u));
+}
+
+#ui.cancelling #palette::after { content: 'Let go to put it back'; background: #ffe3d8; color: var(--coral); }
+#ui.placing .over { visibility: hidden; }
+
+/* ---- Messages: short, straight on the village, under the numbers ------------------------ */
+
+#toasts {
+  position: absolute;
+  z-index: 7;
+  top: calc(var(--safe-top) + 48 * var(--u));
+  right: var(--menu-right);
+  left: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: calc(4 * var(--u));
+  width: auto;
+  max-width: calc(360 * var(--u));
+  /* They never take a touch: the finger means the village behind them. */
+  pointer-events: none !important;
+}
+
+.toast {
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--ink);
+  font-size: calc(15.5 * var(--u));
+  font-weight: 800;
+  line-height: 1.35;
+  text-align: right;
+  -webkit-text-stroke: calc(5 * var(--u)) var(--edge);
+  paint-order: stroke fill;
+  text-shadow: 0 calc(2 * var(--u)) calc(3 * var(--u)) #27441d80;
+}
+
+.toast.good { color: var(--leaf-dark); }
+.toast.bad { color: #b43a1a; }
+.toast .art { width: calc(22 * var(--u)); height: calc(22 * var(--u)); vertical-align: -0.35em; }
+
+/* ---- Editing the village (src/ui/editstrip.ts) ------------------------------------------- */
+
+#ui.editing :is(#top, #progress, #toolbar, #places, #palette, #panel, #guide) { display: none !important; }
+#edit-strip .piece { min-width: calc(56 * var(--u)); }
+#edit-strip .btn.quiet[aria-pressed] { opacity: 1; }
+#edit-strip .btn.quiet[aria-pressed="false"] { background: var(--paper); box-shadow: 0 calc(2 * var(--u)) 0 #c4d195; }
+#edit-strip .btn.go { padding: 0 calc(14 * var(--u)); }
+/* Cancel was tapped with changes made: the next tap drops them. */
+#edit-strip .close.sure { outline: calc(3 * var(--u)) solid var(--coral); outline-offset: calc(2 * var(--u)); }

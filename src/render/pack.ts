@@ -30,7 +30,7 @@ import {
   CITIZEN_JOB_HEADS, CROP_ORDER, MODEL_VARIANTS, STAND_INS,
   type BuildingKind,
 } from '../sim/defs.ts';
-import { LOOK_FROM, familyBase, lookKeys, lookOf } from '../sim/looks.ts';
+import { LOOK_FROM, familyBase, lookKeys, lookModel, lookOf } from '../sim/looks.ts';
 
 export const PACK_MAGIC = 0x4b504d4d; // "MMPK"
 export const PACK_VERSION = 1;
@@ -119,9 +119,8 @@ export function borderModelKeys(): string[] {
 }
 
 /**
- * The pictures the menus show (see src/ui/hud.ts): a card for every kind the
- * player can build, drawn as a model. Seed cards use the harvest icons.
- * A building with looks for the ages is shown as the village's era draws it.
+ * The pictures the menus show: every kind the player can build, in the look of
+ * each age where it has them. Crops use the harvest icons.
  */
 export function thumbnailKeys(): string[] {
   const keys: string[] = lookKeys();
@@ -129,6 +128,11 @@ export function thumbnailKeys(): string[] {
     if (BUILDINGS[kind].category !== null && !STAND_INS[kind] && !LOOK_FROM[familyBase(kind)]) keys.push(kind);
   }
   return keys;
+}
+
+/** The picture file of a building in a village of this era (`thumbs/<key>.png`), or null for one that has none. */
+export function thumbnailOf(kind: BuildingKind, era: number): string | null {
+  return lookModel(kind, era) ?? (BUILDINGS[kind].category !== null && !STAND_INS[kind] ? kind : null);
 }
 
 /** Part-local pivot and unit axis, and rest translation in the parent's Y-up frame. */

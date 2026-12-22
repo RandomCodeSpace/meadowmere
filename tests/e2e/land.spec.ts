@@ -32,8 +32,8 @@ test('tap wild land, see what it costs, buy it, and keep it after a reload', asy
   await expect(panel).toBeVisible();
   await expect(panel.locator('h2')).toContainText('Wild land');
   await expect(panel).toContainText(price.toLocaleString('en-US'));
-  await expect(panel.locator('[data-act="buy"]')).toHaveCount(0);
-  await expect(panel.locator('button[disabled]')).toBeVisible();
+  await expect(panel.locator('[data-act="buy"]')).toBeDisabled();
+  await expect(panel.locator('[data-act="buy"]')).toHaveAttribute('aria-label', /at level \d+/);
   await panel.locator('[data-act="close"]').tap();
   await expect(panel).toBeHidden();
 
@@ -45,7 +45,7 @@ test('tap wild land, see what it costs, buy it, and keep it after a reload', asy
   await page.touchscreen.tap(point.x, point.y);
   await expect(page.locator('#toasts')).toContainText('not yours yet');
   expect(await page.evaluate(() => (window as GameWindow).meadowmere!.state.stats.built)).toBe(built);
-  await page.locator('#toolbar [data-tool="build"]').tap();
+  await page.locator('#palette .close').tap();
   await expect(page.locator('#palette')).toBeHidden();
 
   // With the level and the coins, the panel offers it; one buy, however many taps.
@@ -58,7 +58,7 @@ test('tap wild land, see what it costs, buy it, and keep it after a reload', asy
   point = await lookAt(page, INSIDE);
   await page.touchscreen.tap(point.x, point.y);
   const buy = panel.locator('[data-act="buy"]');
-  await expect(buy).toBeVisible();
+  await expect(buy).toBeEnabled();
   // The tap that opened the panel did not also press what opened under the finger.
   await page.waitForTimeout(300);
   expect(await owned(page)).toBe(0);
