@@ -123,7 +123,7 @@ export function borderModelKeys(): string[] {
  * each age where it has them. Crops use the harvest icons.
  */
 export function thumbnailKeys(): string[] {
-  const keys: string[] = lookKeys();
+  const keys: string[] = lookKeys(true);
   for (const kind of Object.keys(BUILDINGS) as BuildingKind[]) {
     if (BUILDINGS[kind].category !== null && !STAND_INS[kind] && !LOOK_FROM[familyBase(kind)]) keys.push(kind);
   }

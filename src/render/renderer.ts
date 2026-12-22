@@ -155,11 +155,13 @@ const SMOKE_COLOR = 0xf4f1ea;
 /** Where smoke or steam leaves each look with a chimney, relative to its centre (x, height, z). */
 const CHIMNEYS: Readonly<Record<string, readonly [number, number, number]>> = {
   cottage_a1: [0, 1.64, -0.05], cottage_a2: [0.65, 1.95, -0.29], cottage_a3: [0.43, 2.18, -0.59], cottage_a4: [0.27, 2.83, -0.48], cottage_a5: [-0.52, 2.55, -0.5],
+  cottage_a2_2: [-0.4, 2.25, -0.5], cottage_a2_3: [-0.4, 1.93, 0.69], cottage_a3_2: [0.63, 1.85, -0.59], cottage_a3_3: [-0.48, 2.58, -0.02],
+  cottage_a4_2: [-0.38, 3, 0.23], cottage_a4_3: [-0.4, 2.76, -0.4], cottage_a5_2: [-0.69, 2.93, -0.48],
   tavern_a2: [-0.2, 1.97, -0.6], tavern_a3: [-0.4, 2.65, -0.35], bakery_a2: [-0.38, 1.58, -0.32], bakery_a3: [0, 2.43, -0.05], bakery_a4: [-0.23, 2.15, -0.35],
   woodcutter_lodge_a4: [-0.6, 2.56, -0.58], stonecutter_yard_a4: [-0.38, 2.32, -0.28], workshop_a3: [0, 2.2, -0.36], sheep_pen_a4: [1, 2.21, -1.13],
   cow_pen_a4: [0.745, 1.66, -0.8], water_mill_a4: [-0.72, 2.79, -0.66],
 };
-const SMOKY: ReadonlySet<BuildingKind> = new Set(Object.keys(CHIMNEYS).map((key) => key.replace(/_a\d$/, '') as BuildingKind));
+const SMOKY: ReadonlySet<BuildingKind> = new Set(Object.keys(CHIMNEYS).map((key) => key.replace(/_a\d(_\d)?$/, '') as BuildingKind));
 /** Parts that go right round, so that their boxes never need measuring again. */
 const SPINS: ReadonlySet<string | undefined> = new Set(['wind', 'river', 'turn']);
 /** Seconds between smoke rounds; each chimney puffs every third round. */
@@ -1391,8 +1393,7 @@ export class GameRenderer {
 
   /** The look of its age (see looks.ts), or the look-alike its tile picks. */
   private modelOf(kind: BuildingKind, x: number, y: number, seed: number, era: number): string {
-    kind = BUILDINGS[kind].model ?? kind;
-    return lookModel(kind, era) ?? modelFor(kind, x, y, seed);
+    return lookModel(kind, era, hash2(x, y, seed + 461)) ?? modelFor(BUILDINGS[kind].model ?? kind, x, y, seed);
   }
 
   private pool(key: string): ModelPool {
