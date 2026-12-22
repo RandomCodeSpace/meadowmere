@@ -741,7 +741,8 @@ def hipped(x, y, z, lo, hi, h, colors, rows=4):
     at = lambda f: (lo[0]+(hi[0]-lo[0])*f, lo[1]+(hi[1]-lo[1])*f)
     for k in range(rows):
         w, d = at((k+1.25)/rows)
-        frustum(x, y, z+h*k/rows, at(k/rows), (max(w, .04), max(d, .04)), h/rows*1.25, colors[k % len(colors)])
+        lap = .024 if k else 0  # the foot of a course stands out over the one below, or the two flicker
+        frustum(x, y, z+h*k/rows, tuple(v+lap for v in at(k/rows)), (max(w, .04), max(d, .04)), h/rows*1.25, colors[k % len(colors)])
 
 
 def mug(x, y, z, s=1., body=AMBER, foam="#FFFBEE"):
