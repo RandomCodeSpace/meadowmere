@@ -145,6 +145,8 @@ export function allModelKeys(): string[] {
   }
   // What drives on the paths, the merchant's and the caravan's vehicles, and the ships off the coast.
   for (let age = 1; age <= LAST_AGE; age++) keys.push(vehicleModel(age), merchantModel(age), caravanModel(age - 1), `ship_a${age}`);
+  // The dray and the steam car beside the tram of Steam Town (FLEETS in src/render/traffic.ts).
+  if (LAST_AGE >= 4) keys.push(`${vehicleModel(4)}_2`, `${vehicleModel(4)}_3`);
   // Look-alikes of homes, trees and rocks, and the villagers' other bodies and heads.
   for (const variants of Object.values(MODEL_VARIANTS)) keys.push(...variants!);
   for (let age = 1; age <= LAST_AGE; age++) for (const name of [...CITIZEN_BODIES, ...CITIZEN_HEADS]) keys.push(citizenModel(name, age));

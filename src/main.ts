@@ -494,6 +494,7 @@ class Game {
   private applySettings(settings: Settings): void {
     this.settings = settings;
     this.renderer.setEffects(settings.weatherFx);
+    this.renderer.sparing = settings.saveBattery;
     this.syncClock();
     this.audio.setMuted(!settings.sound);
     this.renderer.setQuality({ shadows: settings.shadows, maxPixelRatio: PIXEL_RATIO[settings.sharpness] });

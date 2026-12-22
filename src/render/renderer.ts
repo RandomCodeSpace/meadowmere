@@ -3770,6 +3770,9 @@ export class GameRenderer {
 
   // ---- Weather -------------------------------------------------------------
 
+  /** Half the traffic, to save the battery. */
+  sparing = false;
+
   /** Rain, leaves, dust, fireflies and birds: off for low-power play (the light and the sky stay). */
   setEffects(on: boolean): void {
     this.effects = on;
@@ -4039,7 +4042,7 @@ export class GameRenderer {
     this.visibleWaterLife += this.fishShadows.update(state, time, true, this.shows, this.atmosphere.night);
     this.updateVisitors(state, alpha, time, dt);
     this.crowd.dress(this.shownAge);
-    this.visibleVehicles = this.vehicles.update(state, this.shownAge, dt, time, isNight(this.sky.day), this.effects && !this.arranging);
+    this.visibleVehicles = this.vehicles.update(state, this.shownAge, dt, time, isNight(this.sky.day), this.effects && !this.arranging, this.sparing);
     this.visibleCitizens = this.crowd.update(state.citizens, this.trades, alpha, time, dt, this.vehicles.traffic);
     this.visibleAnimals = this.herd.update(this.pens, time, walker, this.herdRev);
     this.visibleCritters = this.critters.update(time, walker);
