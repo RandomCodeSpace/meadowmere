@@ -12,7 +12,7 @@ import {
 import type { BackupResult, SaveData } from '../sim/save';
 import { bestSchool } from '../sim/research';
 import { seasonArrival } from '../sim/seasons';
-import { canPutUp, improvementCost, townHall, upgradeError, type Building, type GameState } from '../sim/state';
+import { canPutUp, givesOf, improvementCost, townHall, upgradeError, type Building, type GameState } from '../sim/state';
 import { seasonAt, skyTime } from '../sim/weather';
 import { BuildStrip, pictureOf } from './build';
 import type { ChangeEntry } from './changelog';
@@ -28,15 +28,15 @@ import { labelHtml, type Label, type LabelAct } from './labels';
 import { MoodView } from './mood';
 import { MerchantView, OrdersView, type StallHost, type StallId } from './orders';
 import { Panel, type PanelView } from './panel';
-import { orderSource, removalDetails } from './play';
-import { RESOURCES, partsBack, type Resource } from './resources';
+import { orderSource, removalDetails, roomHelp } from './play';
+import { RESOURCES, partsBack, ruleName, shownAs, stuck, type Resource } from './resources';
 import { QuietStart } from './quiet';
 import { CloudView, NewsView, SettingsView, type Settings, type SettingsHost, type SettingsTab } from './settings';
 import { LandmarkView } from './landmark';
 import { SchoolView } from './school';
 import { SkyView } from './sky';
-import { stage } from './stage';
-import { stripBox } from './strip';
+import { stage, type StageRect } from './stage';
+import { progressBox, stripBox } from './strip';
 import { keepMapTapsOff } from './maptaps';
 import { techIcon } from './techs';
 import { TopBar } from './topbar';
@@ -78,6 +78,8 @@ export interface HudHandlers {
   restore(state: GameState): void;
   reset(): void;
   /** The goal banner was tapped: help with the current goal. */
+  /** Shows the place the hand leads to, when it points at the goal's flag for that. */
+  showStep(): boolean;
   goal(): void;
   /** Opens or closes the village map. */
   map(): void;
@@ -87,6 +89,8 @@ export interface HudHandlers {
   switchHands(id: number, on: boolean): void;
   /** True while the village turns into its next age before the player's eyes. */
   changingAge(): boolean;
+  /** Goes to a landmark, with its strip open. */
+  openLandmark(kind: LandmarkKind): void;
   /** Pays for the next step of a landmark. */
   restoreLandmark(kind: LandmarkKind): void;
   /** Starts a research, or stops the one that runs. */
@@ -134,6 +138,7 @@ export class Hud {
   private floaters = $('#floaters');
   private bubble = $('#bubble');
   private bubbleHtml = '';
+  private goalBox: StageRect | null = null;
   private bubbleW = 0;
   private bubbleH = 0;
   /** Top of the tools and menus along the bottom, measured with the bubble: it stays above them. */
@@ -169,7 +174,7 @@ export class Hud {
     }, baseUrl);
     this.panel = new Panel(() => handlers.select(null), () => handlers.click());
     this.settingsHost = {
-      settings, baseUrl, stress: false,
+      settings, baseUrl, stress: false, tests: false,
       open: (view) => this.open(view),
       toast: (text, kind) => this.toast(text, kind),
       apply: () => {
@@ -225,6 +230,8 @@ export class Hud {
     });
     $('#quest').addEventListener('click', () => {
       handlers.click();
+      // The hand sent the player here, for a place that is out of sight.
+      if (handlers.showStep()) return;
       // While the player is new the goal says what to do, and a tap on it helps at once.
       if ((this.state?.level ?? 1) < 3) handlers.goal();
       else this.open(new GoalsView(baseUrl, (id) => {
@@ -353,6 +360,13 @@ export class Hud {
     this.open(this.detailsOf({ type: 'resource', resource }));
   }
 
+  /** Opens the strip on the part of the store that is full. False when nothing waits for room. */
+  showStuck(): boolean {
+    const full = this.state && RESOURCES.find((id) => stuck(this.state!, id));
+    if (full) this.showResource(full);
+    return !!full;
+  }
+
   /** Opens the town hall's strip, wherever the hall is. */
   showHall(): void {
     const hall = this.state && townHall(this.state);
@@ -428,7 +442,23 @@ export class Hud {
       if (act === 'buy') this.handlers.buy(Number(target.dataset.plot), Number(target.dataset.price));
       return;
     }
-    if (subject.type !== 'building') return;
+    if (subject.type === 'resource') {
+      if (act === 'make') {
+        this.handlers.setTool({ type: 'build', kind: target.dataset.kind as BuildingKind });
+        return;
+      }
+      const what = ruleName(subject.resource);
+      if (what === 'coins') return;
+      // The store is full: what uses some of it, or makes room (see roomHelp).
+      const { improve, build, show, wish, landmark } = roomHelp(this.state!, what);
+      if (act === 'upgrade' && improve) this.handlers.upgrade(improve.id, target.dataset.to as BuildingKind);
+      else if (act === 'make-room' && build) this.handlers.setTool({ type: 'build', kind: build });
+      else if (act !== 'make-room') return;
+      else if (wish) this.showOrders(wish);
+      else if (landmark) this.handlers.openLandmark(landmark);
+      else if (show) this.handlers.show(show);
+      return;
+    }
     const b = subject.building;
     switch (act) {
       case 'need': {
@@ -438,6 +468,7 @@ export class Hud {
       }
       case 'harvest': this.handlers.harvest(b.id); break;
       case 'collect': this.handlers.collect(b.id); break;
+      case 'room': this.showResource(shownAs(givesOf(b)!)); break;
       case 'plant': this.handlers.plant(b.id, target.dataset.crop as CropKind); break;
       case 'remove': this.requestRemoval(b); break;
       case 'move': this.handlers.move(b); break;
@@ -598,8 +629,12 @@ export class Hud {
     const r = stage.rect(this.bubble.getBoundingClientRect());
     this.bubbleW = r.width;
     this.bubbleH = r.height;
+    this.goalBox = progressBox();
     this.bubbleFloor = Math.min(...[this.build.root, this.panel.root].map((el) => stripBox(el)?.top ?? stage.height));
   }
+
+  /** Where the label stands (CSS px inside `#stage`). */
+  readonly labelBox = { left: 0, top: 0, right: 0, bottom: 0 };
 
   /** Puts the label over a point of the stage (CSS px inside `#stage`), and under it near the top. Zero allocations. */
   positionBubble(sx: number, sy: number): void {
@@ -607,12 +642,16 @@ export class Hud {
     const w = this.bubbleW;
     const h = this.bubbleH;
     const pad = 10;
-    const x = Math.round(Math.min(Math.max(pad, stage.width - pad - w), Math.max(pad, sx - w / 2)));
+    let x = Math.round(Math.min(Math.max(pad, stage.width - pad - w), Math.max(pad, sx - w / 2)));
     const floor = this.bubbleFloor - pad - h;
     const y = Math.round(sy - h - 8 < 54 ? Math.min(floor, sy + 16) : Math.min(floor, sy - h - 8));
+    // Beside the goal and its words, never over them.
+    const goal = this.goalBox;
+    if (goal && x < goal.right + pad && y < goal.bottom) x = Math.round(Math.min(stage.width - pad - w, goal.right + pad));
     if (x === this.bubblePosX && y === this.bubblePosY) return;
     this.bubblePosX = x;
     this.bubblePosY = y;
+    Object.assign(this.labelBox, { left: x, top: y, right: x + w, bottom: y + h });
     this.bubble.style.transform = `translate3d(${x}px, ${y}px, 0)`;
   }
 

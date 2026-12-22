@@ -14,7 +14,7 @@ import { STEP_WORDS } from './ui/landmark';
 import { greetCitizen, setStressWalkers } from './sim/citizens';
 import {
   BASE_KIND, BUILDINGS, CROPS, ERAS, FISH, LANDMARKS, MAP_H, MAP_W, REGION_INFO, TECHS, TICK, isKind, FESTIVALS, type BuildingKind, type CropKind,
-  type LandmarkKind, type TechKind,
+  type LandmarkKind, type Stored, type TechKind,
 } from './sim/defs';
 import { SEA_VERSION } from './sim/coast';
 import { harbourOpen } from './sim/shore';
@@ -23,7 +23,7 @@ import { listWords } from './sim/seasons';
 import { fairMorningSeed } from './sim/weather';
 import { regionEra, resourceInfo } from './sim/eras';
 import { neededAges, nextAgeFor } from './sim/looks';
-import { groundFor, isParticular, type Place } from './sim/places';
+import { groundFor, isParticular, storeKeeper, type Place } from './sim/places';
 import { edgePush, groundOffset } from './render/view';
 import { currentQuest, isEraGoal } from './sim/quests';
 import { assignCrop, switchHands } from './sim/hands';
@@ -35,19 +35,20 @@ import { SAVE_KEY, openVillage, type Opening } from './keep';
 import { decodeBackup, deserialize, encodeBackup, serialize, type SaveData } from './sim/save';
 import { refundText } from './sim/resources';
 import { step } from './sim/sim';
+import { withA } from './sim/words';
 import {
-  buildingAt, improvementCost, lendHand, cancelImprovement, cancelOrFillCanal, centreOf, cropStage, harvestCrop, markCanal, newGame,
+  buildingAt, improvementCost, lendHand, cancelImprovement, cancelOrFillCanal, centreOf, cropStage, givesOf, harvestCrop, markCanal, newGame,
   defNow, placeBuilding, placementError, plantCrop, plantError, produceReady, removeBuilding, townHall, upgradeError, waitsForRoom,
   upgradeBuilding, buyPlot, inBounds, landError, plotPrice, onWildLand, plotOfTile, plotRect, regionAt, tileIndex,
   tileOwned, type Building, type GameState, type PlaceError,
 } from './sim/state';
 import { Guide, goalBlocker, goalMood, goalSite, goalTool, goalWaiting, guideStep, handStep, type GuideContext } from './ui/guide';
-import { giveRequest, requestOf, requestsOf } from './sim/requests';
+import { giveRequest, requestOf, requestsOf, wishSpots } from './sim/requests';
 import { caravanHere, fillOrder, merchantHere, swapWithMerchant } from './sim/trade';
 import { Hud, type Tool } from './ui/hud';
 import { labelOf, type LabelAct, type LabelTarget } from './ui/labels';
 import { pictureOf } from './ui/build';
-import { wishHelp } from './ui/play';
+import { roomHelp, wishHelp } from './ui/play';
 import { techIcon } from './ui/techs';
 import { formatTime } from './ui/dom';
 import { goalPlace, stepPlace } from './ui/goalplace';
@@ -58,7 +59,7 @@ import { Newcomer } from './ui/newcomer';
 import { materialCost, shortMaterialToast } from './ui/resources';
 import { DEFAULT_SETTINGS, type Settings, type Sharpness } from './ui/settings';
 import { stage, type StageRect } from './ui/stage';
-import { stripBox } from './ui/strip';
+import { progressBox, stripBox } from './ui/strip';
 import { AgeMoment } from './moment';
 
 const SETTINGS_KEY = 'meadowmere.settings.v1';
@@ -178,6 +179,7 @@ const NOT_WHOLE: Partial<Record<Opening, string>> = {
   mended: 'A small part of your village could not be read and starts afresh. Everything else is here.',
   before: 'Your last save could not be read. This is your village as it was before the update.',
   lost: 'Your village could not be read. A copy of it is kept safe on this device.',
+  again: 'Your earlier village can be read again. Here it is.',
 };
 
 interface ActiveBubble {
@@ -321,7 +323,10 @@ class Game {
       harvest: (id) => this.harvest(this.state.byId.get(id) ?? null),
       collect: (id) => this.collect(this.state.byId.get(id) ?? null),
       plant: (id, crop) => {
-        if (this.plant(this.state.byId.get(id) ?? null, crop, 0)) this.setTool({ type: 'seed', crop });
+        if (!this.plant(this.state.byId.get(id) ?? null, crop, 0)) return;
+        // With more fields to sow the seed stays in hand; the last one was all there was to do.
+        if (this.state.buildings.some((b) => isKind(b.kind, 'field') && !b.crop && !onWildLand(this.state, b))) this.setTool({ type: 'seed', crop });
+        else this.select(null);
       },
       remove: (id) => this.remove(this.state.byId.get(id) ?? null),
       assign: (id, crop) => {
@@ -334,6 +339,7 @@ class Game {
       },
       research: (tech) => this.research(tech),
       changingAge: () => this.pendingEra !== null,
+      openLandmark: (kind) => this.openLandmark(kind),
       restoreLandmark: (kind) => this.restoreLandmark(kind),
       upgrade: (id, to) => this.upgrade(this.state.byId.get(id) ?? null, to),
       lend: (id) => this.lend(id),
@@ -353,6 +359,7 @@ class Game {
       restore: (state) => this.restore(state),
       reset: () => this.reset(),
       goal: () => this.goalHelp(),
+      showStep: () => this.showStep(),
       map: () => this.flyUp(),
       newsRead: () => this.newsRead(),
       move: (building) => this.edit(building),
@@ -375,7 +382,7 @@ class Game {
           () => serialize(this.state, this.contextLost ? this.frozenAt : Date.now()),
           (state) => this.restore(state),
           startupSave,
-          how === 'before' || how === 'lost',
+          how === 'before' || how === 'lost' || how === 'again',
         );
         this.hud.cloud.sync('resume');
         this.hud.refreshCloud();
@@ -398,7 +405,8 @@ class Game {
       go: (place, kind) => {
         this.map.close();
         if (kind === 'hall') this.goHome();
-        else this.goTo(place);
+        else this.goTo(kind === 'stuck' ? { ...place, building: undefined } : place);
+        if (kind === 'stuck') this.hud.showStuck();
         if (kind === 'goal') this.guide.ask();
       },
       leave: () => this.flyBack(),
@@ -783,6 +791,21 @@ class Game {
     // Measure the palette with the previous panel out of the shared row.
     this.hud.setTool(tool);
     if (tool.type === 'build' && isParticular(tool.kind)) this.showGround(tool.kind);
+    if (tool.type === 'none') this.wished = 0;
+    this.markWish();
+  }
+
+  /** The wish the player asked to be shown ("Show me"), until it is granted or they turn to something else; 0 for none. */
+  private wished = 0;
+  private wishKey = '';
+
+  /** With something in hand that a villager wishes for by their home: marks the home, and the tiles by it that count. */
+  private markWish(): void {
+    const kind = this.tool.type === 'build' ? this.tool.kind : null;
+    const key = kind ? `${kind}|${this.state.rev}|${this.wished}|${this.state.requests.slots.map((s) => s.request?.id ?? 0).join()}` : '';
+    if (key === this.wishKey) return;
+    this.wishKey = key;
+    this.renderer.setWishSpots(kind && wishSpots(this.state, kind, this.wished));
   }
 
   /** What was in hand when a tap on wild land showed its price: building goes on once it is bought. */
@@ -795,6 +818,7 @@ class Game {
       this.closeBubble();
       if (this.tool.type !== 'none') this.setTool({ type: 'none' });
     }
+    else this.wished = 0;
     this.selected = building;
     this.selectedPlot = null;
     this.renderer.setSelection(building);
@@ -812,6 +836,7 @@ class Game {
   private closeBubble(): void {
     if (!this.bubble) return;
     this.bubble = null;
+    this.renderer.words.label = null;
     this.hud.showBubble(null);
   }
 
@@ -916,6 +941,7 @@ class Game {
         break;
     }
     this.hud.positionBubble(pt.x, pt.y);
+    this.renderer.words.label = this.hud.labelBox;
   }
 
   /**
@@ -973,7 +999,7 @@ class Game {
       const r = document.getElementById(id)!.getBoundingClientRect();
       return r.height ? stage.rect(r) : { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 };
     };
-    const progress = box('progress');
+    const progress = progressBox() ?? { right: 0, bottom: 0 };
     const top = box('top');
     let free = { l: 12, t: Math.max(progress.bottom, 60) + 12, r: w - 12, b: menu - 12 };
     const beside = { l: progress.right + 12, t: top.bottom + 24, r: w - 12, b: menu - 12 };
@@ -1158,7 +1184,9 @@ class Game {
     this.guideCtx.tool = this.tool;
     this.guideCtx.selected = this.selected;
     this.guideCtx.plot = this.selectedPlot;
-    this.guideCtx.label = !!this.bubble && this.bubble.target.type !== 'newcomer';
+    const over = this.bubble?.target;
+    this.guideCtx.label = over?.type === 'building' ? over.id : !!over && over.type !== 'newcomer';
+    this.guideCtx.wish = this.wished;
     this.guideCtx.sheet = this.map.isOpen || this.editor ? 'other' : this.hud.sheetKind;
     return this.guideCtx;
   }
@@ -1171,8 +1199,18 @@ class Game {
     this.glide = { fromX: r.view.x, fromZ: r.view.z, toX: r.view.x + x - target.x, toZ: r.view.z + y - target.y, t: 0 };
   }
 
+  /** Brings the map to where the hand would lead, when it points at the goal's flag for that. False when it does not. */
+  private showStep(): boolean {
+    const place = this.guide.byGoal && stepPlace(this.state, handStep(this.state, this.guideContext()));
+    if (!place) return false;
+    this.guide.ask();
+    this.glideTo(place.x, place.y);
+    return true;
+  }
+
   /** The goal banner was tapped: open what the goal needs, or say what it is waiting for. */
   private goalHelp(): void {
+    this.wished = 0;
     const goal = currentQuest(this.state)?.quest;
     if (goal?.id === 'caravan1' && caravanHere(this.state)) {
       this.hud.showOrders();
@@ -1334,7 +1372,7 @@ class Game {
     const def = BUILDINGS[kind];
     const now = defNow(this.state, kind);
     const message = error === 'level' ? `${def.name} unlocks at level ${def.level}`
-      : error === 'era' ? `${def.name} opens when you become a ${ERAS[def.era ?? 0]!.name}: raise the town hall`
+      : error === 'era' ? `${def.name} opens when you become ${withA(ERAS[def.era ?? 0]!.name)}: raise the town hall`
       : error === 'region' && def.region ? `Build it in the ${REGION_INFO[def.region].name}${harbourOpen(this.state, kind) ? ' or by the sea' : ''}`
         : error === 'beside' && def.beside === 'road' ? 'Build it beside the road'
           : error === 'wood' || error === 'stone'
@@ -1383,7 +1421,7 @@ class Game {
   }
 
   private harvest(b: Building | null, run = 0): boolean {
-    if (b && waitsForRoom(this.state, b)) return this.noRoom(run);
+    if (b && waitsForRoom(this.state, b)) return this.noRoom(b, run);
     const result = b ? harvestCrop(this.state, b.id) : null;
     if (!b || !result) return false;
     const c = centreOf(b);
@@ -1394,9 +1432,9 @@ class Game {
   }
 
   /** The store is full: what is ready keeps, and the player is told once a stroke. */
-  private noRoom(run: number): boolean {
+  private noRoom(b: Building, run: number): boolean {
     if (run === 0) {
-      this.hud.toast('The store is full. Use some, or build a barn', 'bad');
+      this.hud.toast(roomHelp(this.state, givesOf(b) as Stored).text, 'bad');
       this.audio.play('error');
     }
     return false;
@@ -1404,7 +1442,7 @@ class Game {
 
   /** Collects a pen's finished batch: eggs, wool or milk. */
   private collect(b: Building | null, run = 0): boolean {
-    if (b && waitsForRoom(this.state, b)) return this.noRoom(run);
+    if (b && waitsForRoom(this.state, b)) return this.noRoom(b, run);
     const result = b ? collectBatch(this.state, b.id) : null;
     if (!b || !result) return false;
     const c = centreOf(b);
@@ -1500,19 +1538,30 @@ class Game {
     const wish = requestsOf(this.state).find((r) => r.id === id);
     if (!wish) return;
     const { give, building, tool, merchant } = wishHelp(this.state, id);
-    if (give) this.fill(id);
-    else if (merchant) {
+    if (give) {
+      this.fill(id);
+      return;
+    }
+    if (merchant) {
       this.select(null);
       this.hud.showMerchant();
     } else if (building) this.goTo({ ...centreOf(building), count: 1, building });
     else if (tool) {
       this.setTool(tool);
       const home = this.state.byId.get(wish.home);
-      if (home) this.showGoalPoint(centreOf(home).x, centreOf(home).y);
+      // Above the open menu, and near enough to see the marks round it.
+      this.syncCover();
+      if (home) this.glideTo(centreOf(home).x, centreOf(home).y);
     } else {
-      this.goTo({ x: wish.x, y: wish.y, count: 1 });
-      this.openBubble({ type: 'citizen', id: wish.citizen });
+      // Where it can be done, or whose wish it is while there is nothing to do but wait.
+      const place = stepPlace(this.state, handStep(this.state, { tool: { type: 'none' }, selected: null, wish: id }));
+      this.goTo(place ? { ...place, building: undefined } : { x: wish.x, y: wish.y, count: 1 });
+      if (!place) this.openBubble({ type: 'citizen', id: wish.citizen });
     }
+    // The hand leads there, to the end.
+    this.wished = id;
+    this.markWish();
+    this.guide.ask();
   }
 
   /** True when a finger on this building should start a harvest stroke: a ripe field or a pen with something to collect. */
@@ -1639,7 +1688,7 @@ class Game {
         const r = plotRect(plot);
         const region = regionAt(r.x + Math.floor(r.w / 2), r.y + Math.floor(r.h / 2));
         this.hud.toast(error === 'sea' ? 'Out in the sea: not for sale' : error === 'coins' ? 'Not enough coins' : error === 'level' ? 'Not unlocked yet'
-          : error === 'era' && region !== 'valley' ? `The ${REGION_INFO[region].name} opens when you become a ${ERAS[regionEra(region)]!.name}`
+          : error === 'era' && region !== 'valley' ? `The ${REGION_INFO[region].name} opens when you become ${withA(ERAS[regionEra(region)]!.name)}`
             : 'Buy the land beside it first', 'bad');
         this.audio.play('error');
       }
@@ -2121,11 +2170,14 @@ class Game {
     this.closeBubble();
     this.reactBuilding(b, 'bounce');
     this.audio.play('tap');
-    // The town hall is where the order board hangs; a caravan's order shows there too, and at its stop.
-    const hall = isKind(b.kind, 'townhall');
-    if (hall) this.renderer.sparkleBurst(c.x, c.y, 1.8, 5);
-    // The board floating over the hall means the orders; the hall itself, what it still needs.
-    if (hall ? marker : isKind(b.kind, 'caravan_stop') && caravanHere(this.state)) {
+    // The box floating over the barn, or the hall before there is one: the store is full.
+    if (marker && b === storeKeeper(this.state)) {
+      this.select(null);
+      if (this.hud.showStuck()) return;
+    }
+    if (isKind(b.kind, 'townhall')) this.renderer.sparkleBurst(c.x, c.y, 1.8, 5);
+    // A caravan's order shows at its stop too.
+    if (isKind(b.kind, 'caravan_stop') && caravanHere(this.state)) {
       this.select(null);
       this.hud.showOrders();
     } else this.select(b);
@@ -2170,7 +2222,7 @@ class Game {
           break;
         }
         case 'guest':
-          this.hud.toast(`${FISH[event.fish].emoji} A ${FISH[event.fish].name} came to the whale bones${event.first ? ', new in your fish book' : ''}`, 'good');
+          this.hud.toast(`${FISH[event.fish].emoji} ${withA(FISH[event.fish].name).replace('a', 'A')} came to the whale bones${event.first ? ', new in your fish book' : ''}`, 'good');
           this.audio.play('splash');
           break;
         case 'research': {
@@ -2332,7 +2384,7 @@ class Game {
     }
     this.audio.play('era');
     this.hud.celebrate(era);
-    this.hud.announce(`${def.emoji} Your village is now a ${def.name}!`);
+    this.hud.announce(`${def.emoji} Your village is now ${withA(def.name)}!`);
   }
 
   private meter(now: number, raw: number): void {
@@ -2433,8 +2485,14 @@ class Game {
       this.lastHud = now;
       this.hud.update(this.state);
       this.syncCover();
+      // A strip about something else: the label of what was tapped before goes.
+      if (this.bubble && this.hud.sheetKind) this.closeBubble();
       if (this.bubble) this.refreshBubble();
-      if (!this.moment.active) {
+      this.markWish();
+      // While an age begins no sign and no hand stands over it, not even for a player who is busy and keeps their strip.
+      this.renderer.hushed = this.moment.active;
+      if (this.moment.active) this.guide.rest();
+      else {
         this.greetNewcomer();
         this.guide.update(this.state, this.guideContext());
         this.followGuide();
@@ -2444,6 +2502,7 @@ class Game {
       this.map.update(this.state);
     }
     this.guide.frame();
+    this.renderer.words.hand = this.guide.words;
     if (now - this.lastSave > 10000) this.scheduleSave();
   };
 }
