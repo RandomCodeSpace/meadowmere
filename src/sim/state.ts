@@ -10,6 +10,7 @@ import {
   ORIGINAL_MAP_SIZE, VALLEY_MAP_SIZE, PLOT_COUNT, PLOT_MIN_LAND, PLOT_SIZE, PLOTS_X, PLOTS_Y, RING, START_PLOT_X, START_PLOT_Y,
   type BuildingKind, type CropKind, type FishKind, type GoodKind, type NeedKind, type PerkKind, type ProduceDef, type Region,
 } from './defs';
+import { bySea, harbourOpen } from './shore';
 import { eraNeedsMet, eraOfHall, regionEra } from './eras';
 import { ripenedInSeason } from './seasons';
 import { HARBOUR_Y, NO_SEA, SEA_VERSION, coastRows, riverAt, riverLine } from './coast';
@@ -1040,7 +1041,7 @@ export function placementError(state: GameState, kind: BuildingKind, x: number, 
   }
   if (kind === 'canal' && !canalConnects(state, x, y)) return 'connect';
   if (def.onWater && !spansWater(state, kind, x, y)) return 'shore';
-  if (def.region) {
+  if (def.region && !(harbourOpen(state, kind) && bySea(state, x, y, def.w, def.h))) {
     for (let dy = 0; dy < def.h; dy++) {
       for (let dx = 0; dx < def.w; dx++) if (regionAt(x + dx, y + dy) !== def.region) return 'region';
     }

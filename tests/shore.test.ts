@@ -3,13 +3,14 @@
 // before there was a sea. Nothing in them may be lost.
 import { describe, expect, it } from 'vitest';
 import { HARBOUR_Y, NO_SEA } from '../src/sim/coast';
-import { BUILDINGS, FISH_ORDER, MAP_H, MAP_W, PLOTS_X, PLOTS_Y, PLOT_COUNT, PLOT_MIN_LAND, PLOT_SIZE, WATER_VERSION, type BuildingKind } from '../src/sim/defs';
+import { BUILDINGS, ERAS, FISH_ORDER, MAP_H, MAP_W, PLOTS_X, PLOTS_Y, PLOT_COUNT, PLOT_MIN_LAND, PLOT_SIZE, START_PLOT_X, START_PLOT_Y, WATER_VERSION, type BuildingKind } from '../src/sim/defs';
 import { groundFor } from '../src/sim/places';
 import { decodeBackup, deserialize, encodeBackupSync, serialize, type SaveData } from '../src/sim/save';
-import { bySea, inSea } from '../src/sim/shore';
+import { regionEra } from '../src/sim/eras';
+import { bySea, harbourPlots, inSea } from '../src/sim/shore';
 import {
   besides, centreOf, createWater, emptyState, insertBuilding, newGame, placementError, plotBordersOwned, plotColumn, plotIndex, plotLand,
-  plotOfTile, plotRow, regionAt, riverTile, tileIndex, townHall, type GameState,
+  plotOfTile, plotRow, refreshCapacity, regionAt, riverTile, tileIndex, townHall, type GameState,
 } from '../src/sim/state';
 import { activeFish, waterBodies, type Fish } from '../src/sim/water';
 
@@ -184,6 +185,36 @@ describe('the sea', () => {
       // The river's region is no further than it was: three plots.
       expect(Math.min(...[1, 2, 3, 4, 5, 6].map((row) => steps.get(plotIndex(PLOTS_X - 1, row)) ?? Infinity))).toBe(3);
     }
+  });
+
+  it('has room for a fishing dock on the bay, once the era that opens the river has come, and in a new village only', () => {
+    for (const seed of SEEDS) {
+      const state = newGame(seed);
+      expect(harbourPlots(state)).toEqual([]);
+      state.owned[plotIndex(START_PLOT_X + 2, START_PLOT_Y)] = 1;
+      expect(harbourPlots(state)).toHaveLength(1);
+      const at = (): { x: number; y: number } | null => groundFor(state, 'fishing_dock', 60, HARBOUR_Y);
+      expect(at()).toBeNull();
+      townHall(state)!.kind = ERAS[regionEra('river')]!.hall;
+      state.rev++;
+      refreshCapacity(state);
+      const spot = at()!;
+      expect(spot, `seed ${seed}`).not.toBeNull();
+      expect(regionAt(spot.x - 1, spot.y - 1)).toBe('valley');
+      // By the sea, not by just any water: never at the ponds or the brook.
+      for (let y = 36; y < 60; y++) {
+        for (let x = 36; x < 72; x++) if (placementError(state, 'fishing_dock', x, y, true) === null) expect(bySea(state, x, y, 2, 2)).toBe(true);
+      }
+      // What the river drives, and what grows in the forest, keep to their regions.
+      expect(groundFor(state, 'water_mill', 60, HARBOUR_Y)).toBeNull();
+      const dock = insertBuilding(state, 'fishing_dock', spot.x - 1, spot.y - 1);
+      const again = load(serialize(state, 1), true);
+      expect(again.byId.get(dock.id)?.kind).toBe('fishing_dock');
+    }
+    // A village from before the sea: only in the river's region, though the sea lies there too.
+    const old = load(read('8h'));
+    old.owned.fill(1);
+    for (let y = 0; y < MAP_H; y++) for (let x = 0; x < 84; x++) expect(placementError(old, 'fishing_dock', x, y, true)).not.toBeNull();
   });
 
   it('leaves a new village at least as much of the valley to build on as before it came', () => {

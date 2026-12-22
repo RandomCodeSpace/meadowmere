@@ -8,9 +8,10 @@
 // writes again without a look at places it does not have. A village that has
 // been through an older version comes back with its own sea and sea fish.
 
-import { BUILDINGS, FISH_ORDER, FISH, MAP_H, MAP_W, PLOTS_Y, PLOT_SIZE, WATER_VERSION, type BuildingKind, type FishKind } from './defs';
+import { BUILDINGS, FISH_ORDER, FISH, MAP_H, MAP_W, PLOTS_Y, PLOT_COUNT, PLOT_SIZE, WATER_VERSION, type BuildingKind, type FishKind } from './defs';
 import { NO_SEA, SEA_VERSION, coastRows } from './coast';
-import { inBounds, plotIndex, tileIndex, type GameState } from './state';
+import { regionEra } from './eras';
+import { inBounds, isRingPlot, plotIndex, plotLand, tileIndex, type GameState } from './state';
 
 /** The newest water version an older game reads. */
 const OLD_WATER_VERSION = 2;
@@ -114,6 +115,25 @@ export function seaOfSave(
   }
   // Only a village that has the new river can have something standing in it; everything else is checked as ever.
   return { waterVersion, headlands, dry: waterVersion >= SEA_VERSION ? dry.filter((i) => i % MAP_W >= MAP_W - PLOT_SIZE) : [] };
+}
+
+/**
+ * True when a building of the harbour may stand by the sea anywhere, not only
+ * in its region: in a village made by the sea, from the era that opens that
+ * region. A village from before the sea keeps to the region.
+ */
+export function harbourOpen(state: GameState, kind: BuildingKind): boolean {
+  const def = BUILDINGS[kind];
+  return !!def.harbour && state.waterVersion >= SEA_VERSION && state.era >= regionEra(def.region ?? 'valley');
+}
+
+/** The owned plots of the valley with some of the bay in them. */
+export function harbourPlots(state: GameState): number[] {
+  const out: number[] = [];
+  for (let plot = 0; plot < PLOT_COUNT; plot++) {
+    if (state.owned[plot] && !isRingPlot(plot) && plotLand(state, plot) < PLOT_SIZE ** 2) out.push(plot);
+  }
+  return out;
 }
 
 /** True when any tile of the `w` × `h` block from (x, y) is sea. */

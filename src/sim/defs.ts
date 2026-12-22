@@ -189,6 +189,8 @@ export interface BuildingDef {
   onWater?: 'bridge' | 'jetty';
   /** Only built where every tile it covers lies in this region. */
   region?: Exclude<Region, 'valley'>;
+  /** Besides its region, it may stand anywhere by the sea in a village made by it (see `harbourOpen` in shore.ts). */
+  harbour?: boolean;
   /** Must stand beside this: open water (a river bank) or a path. */
   beside?: 'water' | 'road';
   /** Somewhere to fish from: fish within FISH_REACH tiles of it can be caught (see src/sim/water.ts). */
@@ -635,7 +637,7 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   },
   fishing_dock: {
     kind: 'fishing_dock', name: 'Fishing Dock', emoji: '🐟', w: 2, h: 2, cost: 420, level: 4,
-    category: 'water', xp: 35, jobs: 3, region: 'river', beside: 'water', fishing: true,
+    category: 'water', xp: 35, jobs: 3, region: 'river', harbour: true, beside: 'water', fishing: true,
     produce: { count: 0, name: 'Fish', one: 'Fish', emoji: '🐟', seconds: 240, food: 40, good: 'fish', goods: 3, price: 11, xp: 10 },
     desc: 'Nets and a landing stage on the river bank: plenty of food, fish to trade, and new kinds for the fish book. Work for 3.',
   },
