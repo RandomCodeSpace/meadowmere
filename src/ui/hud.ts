@@ -12,7 +12,7 @@ import {
 import type { BackupResult, SaveData } from '../sim/save';
 import { bestSchool } from '../sim/research';
 import { seasonArrival } from '../sim/seasons';
-import { canPutUp, townHall, upgradeError, type Building, type GameState } from '../sim/state';
+import { canPutUp, improvementCost, townHall, upgradeError, type Building, type GameState } from '../sim/state';
 import { seasonAt, skyTime } from '../sim/weather';
 import { BuildStrip, pictureOf } from './build';
 import type { ChangeEntry } from './changelog';
@@ -29,7 +29,7 @@ import { MoodView } from './mood';
 import { MerchantView, OrdersView, type StallHost, type StallId } from './orders';
 import { Panel, type PanelView } from './panel';
 import { orderSource, removalDetails } from './play';
-import { RESOURCES, partsBack, purse, type Resource } from './resources';
+import { RESOURCES, partsBack, type Resource } from './resources';
 import { CloudView, NewsView, SettingsView, type Settings, type SettingsHost, type SettingsTab } from './settings';
 import { SchoolView } from './school';
 import { SkyView } from './sky';
@@ -111,7 +111,9 @@ export class Hud {
   private shownSeason: Season | null = null;
   private seasonState: GameState | null = null;
   private upgradeKey = '';
-  private readyUpgrades: Building[] = [];
+  private upgradeCoins = -1;
+  private nextUpgradeCoins = Infinity;
+  private readyUpgradeCount = 0;
   /** Of each group of the hall that is behind, what was shown last: the next tap shows the next one. */
   private shownBehind: HallTurn = {};
   private ui = $('#ui');
@@ -257,16 +259,25 @@ export class Hud {
       this.shownSeason = season;
       this.toast(seasonArrival(season), 'good');
     }
-    const key = `${purse(state)}|${state.rev}|${state.level}|${state.era}|${state.population}|${Math.round(state.happiness)}`;
-    if (key !== this.upgradeKey) {
+    const key = `${state.wood}|${state.stone}|${state.rev}|${state.level}|${state.era}|${state.population}|${Math.round(state.happiness)}|${state.known.size}`;
+    if (key !== this.upgradeKey || state.coins < this.upgradeCoins || state.coins >= this.nextUpgradeCoins) {
       this.upgradeKey = key;
-      this.readyUpgrades.length = 0;
+      this.upgradeCoins = state.coins;
+      this.nextUpgradeCoins = Infinity;
+      let count = 0;
       for (const b of state.buildings) {
-        if (BUILDINGS[b.kind].upgradeTo && !upgradeError(state, b)) this.readyUpgrades.push(b);
+        if (!BUILDINGS[b.kind].upgradeTo) continue;
+        const err = upgradeError(state, b);
+        if (!err) count++;
+        else if (err === 'coins') {
+          const price = improvementCost(state, b.kind).coins;
+          if (price < this.nextUpgradeCoins) this.nextUpgradeCoins = price;
+        }
       }
+      this.readyUpgradeCount = count;
     }
-    this.top.update(state, clockText(skyTime(state), state.localClock === null ? 10 : 1), this.readyUpgrades.length);
-    this.build.update(state, this.readyUpgrades.length);
+    this.top.update(state, clockText(skyTime(state), state.localClock === null ? 10 : 1), this.readyUpgradeCount);
+    this.build.update(state, this.readyUpgradeCount);
     this.panel.update(state);
     this.markOpen();
   }

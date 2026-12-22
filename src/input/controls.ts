@@ -98,6 +98,11 @@ export class Controls {
     window.addEventListener('blur', () => this.reset());
   }
 
+  /** True while a touch/drag is held or the camera is coasting with inertia. */
+  get moving(): boolean {
+    return this.pointers.size > 0 || Math.hypot(this.velocity.x, this.velocity.z) > 0.05;
+  }
+
   /** When a right click last put things away (performance.now()). */
   private cancelledAt = -Infinity;
 
