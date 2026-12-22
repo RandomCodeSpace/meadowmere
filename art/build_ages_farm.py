@@ -7,6 +7,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import build_nature as nature
 from agekit import *  # noqa: F401,F403
 
 
@@ -604,9 +605,574 @@ def barn_7():
     hedge_box(.62, -.6, .1, .3, .16)
 
 
+# ---- Fences, one for each age ----------------------------------------------------------------
+
+def fence(age, r, gap=(-.32, .1), h=.32):
+    """A fence round a plot of half-width r, with a gate in the front between the two x of `gap`."""
+    runs = [((-r, r), (r, r)), ((r, r), (r, -r)), ((-r, -r), (gap[0], -r)), ((gap[1], -r), (r, -r)), ((-r, r), (-r, -r))]
+    for (x0, y0), (x1, y1) in runs:
+        length = math.hypot(x1-x0, y1-y0)
+        flat = abs(y1-y0) < 1e-6
+        n = max(1, round(length/{1: .3, 2: .46, 3: .3, 4: .2, 5: .2, 6: .5, 7: .62}[age]))
+        at = lambda t: (x0+(x1-x0)*t, y0+(y1-y0)*t)
+        size = lambda a, d, v: (a, d, v) if flat else (d, a, v)
+        mid = at(.5)
+        if age == 1:
+            for i in range(n+1):
+                cyl(.03, h+.04*(i % 2), (*at(i/n), (h+.04*(i % 2))/2), b.wood, 5)
+            for k, z in enumerate((.09, .17, .25)):
+                box(size(length, .05, .055), (*mid, z), (WATTLE, WATTLE_D)[k % 2])
+        elif age == 2:
+            for i in range(n+1):
+                box((.07, .07, h+.04), (*at(i/n), (h+.04)/2), b.wood)
+            for z in (.13, .26):
+                box(size(length, .035, .06), (*mid, z), b.light)
+        elif age == 3:
+            for i in range(n):
+                box(size(length/n*.95, .13, .2+.035*(i % 2)), (*at((i+.5)/n), .11), ("#C6C1AE", "#B3B3A8", "#D7CDB5")[i % 3])
+        elif age == 4:
+            box(size(length+.08, .11, .1), (*mid, .05), "#B34B36")
+            for i in range(n+1):
+                cyl(.014, h-.06, (*at(i/n), .1+(h-.06)/2), IRON, 5)
+            box(size(length, .03, .03), (*mid, h-.02), IRON)
+        elif age == 5:
+            for i in range(n):
+                box(size(.09, .03, h-.04), (*at((i+.5)/n), (h-.04)/2+.02), WHITE)
+            for z in (.1, .22):
+                box(size(length, .03, .04), (*mid, z), "#E9D6AE")
+            for t in (0, 1):
+                box((.08, .08, h+.03), (*at(t), (h+.03)/2), WHITE)
+                ball(.045, (*at(t), h+.06), GOLD)
+        elif age == 6:
+            for i in range(n+1):
+                box((.05, .05, h), (*at(i/n), h/2), WHITE)
+            for k, z in enumerate((.08, .16, .24)):
+                box(size(length, .025, .055), (*mid, z), CEDAR[k % 2])
+        else:
+            for i in range(n+1):
+                cyl(.035, h-.02, (*at(i/n), h/2), SHELL, 8)
+                ball(.045, (*at(i/n), h), GLOW)
+            for z in (.13, .24):
+                box(size(length, .018, .022), (*mid, z), GLOW)
+
+
+def hen(x, y, z, s=1., col="#FFF6E2"):
+    """The sign of the hen house."""
+    ball(.2*s, (x, y, z+.2*s), col, scale=(1.15, .72, .95))
+    ball(.115*s, (x-.17*s, y-.01, z+.37*s), col)
+    cone(.05*s, .004, .1*s, (x-.3*s, y-.01, z+.36*s), "#F0A02C", 5, (0, -90, 0))
+    for i in range(3):
+        ball(.04*s, (x+(-.21+.05*i)*s, y-.01, z+(.47+.012*(i == 1))*s), "#D8402F")
+    for k in range(3):
+        ball(.09*s, (x+(.2+.035*k)*s, y, z+(.27+.07*k)*s), (col, "#E9C79A")[k % 2], scale=(.7, .5, 1.15))
+
+
+def egg(x, y, z, r, col=WHITE):
+    return spun([(r*math.sin(q), z+r*1.28*(1-math.cos(q))*(1 if q < math.pi/2 else 1.0)) for q in [max(.12, i*math.pi/9) for i in range(9)]]+[(r*.1, z+r*2.55)], x, y, col, 14)
+
+
+def wool(x, y, z, r, col="#F6EEDF"):
+    ball(r, (x, y, z), col, 2)
+    for k, t in enumerate((-.6, 0, .6)):
+        halo(x, y, z+r*math.sin(t), r*math.cos(t)*1.0, r*.07, ("#D9CBB4", "#E8553F", "#D9CBB4")[k], 1, 14)
+
+
+def churn(x, y, z=0, s=1., col="#C3CCD2"):
+    cyl(.1*s, .24*s, (x, y, z+.12*s), col, 10)
+    cone(.1*s, .055*s, .08*s, (x, y, z+.28*s), col, 10)
+    cyl(.075*s, .05*s, (x, y, z+.34*s), "#8E9BA5", 10)
+
+
+def bottle(x, y, z, s=1.):
+    """The sign of the dairy."""
+    cyl(.16*s, .34*s, (x, y, z+.17*s), WHITE, 12)
+    cone(.16*s, .08*s, .14*s, (x, y, z+.41*s), WHITE, 12)
+    cyl(.075*s, .09*s, (x, y, z+.52*s), WHITE, 12)
+    cyl(.095*s, .06*s, (x, y, z+.58*s), "#4AA5DA", 12)
+    cyl(.165*s, .12*s, (x, y, z+.17*s), "#8CCBEA", 12)
+
+
+def trough(x, y, w=.6, col=LOG, fill="water", side=False):
+    s = (lambda a, d: (d, a)) if side else (lambda a, d: (a, d))
+    box((*s(w, .22), .13), (x, y, .09), col)
+    box((*s(w-.07, .15), .03), (x, y, .15), fill)
+
+
+def yard(age, r):
+    col = {1: "#C9AE7C", 2: "#C2A473", 3: "#BFB393", 4: "#B9A98C", 5: "#CFC6A8", 6: "#A9D06F", 7: "#B6E08A"}[age]
+    box((2*r, 2*r, .03), (0, 0, .012), col)
+
+
+# ---- Hens, two by two: the yard is in front on the right -------------------------------------------
+
+def coop(age):
+    yard(age, .92)
+    fence(age, .92, (-.72, -.3))
+    if age == 1:
+        cyl(.36, .34, (-.45, .42, .18), WATTLE, 12)
+        for z in (.12, .26):
+            cyl(.375, .035, (-.45, .42, z), "#A8783F", 12)
+        b.arch(-.45, .06, .03, .26, .27, "#5B3A1E", .05)
+        straw_cone(-.45, .42, .32, .56, .62, 3, 12)
+        for i, x in enumerate((.2, .56)):
+            cone(.13, .19, .13, (x, .62, .08), ("#C98F4C", "#B57C42")[i], 10)
+            cone(.15, .17, .05, (x, .62, .15), "#E8C267", 10)
+            for k in range(3):
+                ball(.055, (x-.06+.06*k, .6+.03*(k % 2), .2), WHITE, scale=(1, 1, 1.25))
+        hen(-.45, .42, .98, .62)
+    elif age == 2:
+        for x in (-.75, -.15):
+            for y in (.2, .72):
+                cyl(.045, .36, (x, y, .18), b.wood, 6)
+        box((.74, .66, .4), (-.45, .46, .54), LOG)
+        for k in range(4):
+            box((.76, .68, .02), (-.45, .46, .4+.1*k), LOG_D)
+        b.arch(-.45, .125, .36, .28, .3, "#5B3A1E", .03)
+        b.tiles(-.45, .46, .72, .52, .84, .62, 4, 5, SHINGLE)
+        c.gable_roof(.74, .66, .5, (-.45, .46, .74), LOG, "y")
+        beam((-.45, .1, .36), (-.45, -.5, .04), .2, b.light)
+        for i in range(4):
+            box((.24, .03, .03), (-.45, .02-.13*i, .35-.075*i), b.wood)
+        hen(-.45, .32, 1.36, .66)
+        for i in range(3):
+            crate(.12+.3*i, .7, 0, .24)
+            ball(.07, (.12+.3*i, .68, .27), WHITE, scale=(1.2, 1, .9))
+    elif age == 3:
+        cyl(.46, 1.0, (-.42, .4, .5), "#C6C1AE", 12)
+        for i in range(14):
+            a = -2.6+.42*(i % 7)
+            box((.18, .05, .11), (-.42+.46*math.cos(a), .4+.46*math.sin(a), .14+.13*(i//2)), ("#B3B3A8", "#D7CDB5")[i % 2], (0, 0, math.degrees(a)+90))
+        cyl(.5, .07, (-.42, .4, .72), b.pale, 12)
+        for a in (-2.2, -1.57, -.95, -.35):
+            x, y = -.42+.47*math.cos(a), .4+.47*math.sin(a)
+            box((.13, .05, .13), (x, y, .87), "#4B3426", (0, 0, math.degrees(a)+90))
+        b.arch(-.42, -.06, .02, .27, .33, "#4B3426", .05)
+        for k in range(3):
+            cone(.62*(1-k*.31), .62*max(1-k*.31-.36, .04), .25, (-.42, .4, 1.1+.22*k), SLATE[k % 2+1], 12)
+        hen(-.42, .4, 1.66, .62)
+        box((.84, .36, .28), (.42, .68, .14), "#D7CDB5")
+        box((.92, .46, .05), (.42, .66, .32), SLATE[2], (12, 0, 0))
+        for i in range(3):
+            box((.18, .03, .15), (.16+.26*i, .49, .15), "#4B3426")
+    elif age == 4:
+        b.wall("brick", (.8, .66, .72), (-.45, .5, .36), "brick")
+        stepped_gable(-.45, .17, .72, .84, .46, 3, "#B34B36", depth=.1)
+        b.tiles(-.45, .5, .72, .46, .62, .42, 4, 4, CLAY)
+        b.arch(-.45, .13, .02, .28, .32, "#4B3426", .06)
+        cyl(.1, .04, (-.45, .12, .62), "#FFDE86", 10, (90, 0, 0))
+        egg(.42, .58, .08, .27, "#C5563C")
+        halo(.42, .58, .38, .275, .03, GOLD, 1)
+        cyl(.055, .5, (.42, .66, .92), IRON, 8)
+        cyl(.075, .06, (.42, .66, 1.18), GOLD, 8)
+        beam((.18, .58, .4), (-.08, .55, .4), .07, IRON)
+        ball(.075, (.42, .315, .42), "#FFD98A")
+        hen(-.45, .3, 1.2, .62)
+    elif age == 5:
+        box((.94, .72, .62), (-.38, .5, .33), WHITE)
+        for z in (.06, .62):
+            box((1.0, .78, .05), (-.38, .5, z), "#E9D6AE")
+        pts = [(-.38+.52*math.cos(q), .64+.4*math.sin(q)) for q in [i*math.pi/8 for i in range(9)]]
+        b.prism(pts, .5, .8, COPPER[2])
+        for y in (.12, .5, .88):
+            b.prism([(-.38+.545*math.cos(q), .64+.425*math.sin(q)) for q in [i*math.pi/8 for i in range(9)]], y, .04, COPPER[3])
+        b.arch(-.6, .125, .03, .25, .34, "#7A4A2A", .04)
+        b.window(-.2, .135, .36, .2, .22, style="brick")
+        cyl(.03, .82, (.55, .62, .41), IRON, 6)
+        egg(.55, .6, .78, .25, "#FFF1CB")
+        for i in range(8):
+            a = i*tau/8
+            ball(.035, (.55+.29*math.cos(a), .43, 1.1+.36*math.sin(a)), "#FFD65A")
+        hen(-.38, .3, 1.04, .62)
+    elif age == 6:
+        for x in (-.8, .08):
+            cyl(.03, .34, (x, .2, .17), IRON, 6)
+        soft_box((1.1, .74, .52), (-.36, .5, .5), CEDAR[0], .02)
+        for i in range(7):
+            box((.022, .012, .5), (-.84+.16*i, .127, .5), CEDAR[1])
+        pane(-.12, .13, .52, .44, .32, lines=2)
+        b.arch(-.62, .12, .27, .24, .3, "#4B3426", .03)
+        beam((-.62, .1, .27), (-.62, -.4, .04), .18, WHITE)
+        soft_box((1.24, .88, .07), (-.36, .48, .8), WHITE, .02)
+        for i in range(9):
+            ball(.09, (-.86+.125*i, .28, .87), ("leaf", "leaf_light", "hedge")[i % 3])
+        solar(-.36, .66, .8, .8, .4)
+        for i in range(4):
+            cyl(.1, .12, (.42, .75, .08+.13*i), GLASS_L if i % 2 else WHITE, 12)
+        for i in range(3):
+            ball(.055, (.36+.06*i, .7, .62), WHITE, scale=(1, 1, 1.2))
+        hen(-.72, .28, .9, .56)
+    else:
+        spun(((.42, .03), (.4, .09), (.16, .14), (.12, .3)), -.4, .42, SHELL, 14)
+        egg(-.4, .42, .26, .46, SHELL)
+        halo(-.4, .42, .74, .5, .035, GLOW)
+        ball(.24, (-.32, .13, .82), GLASS, 2, scale=(1, .5, 1))
+        ball(.17, (-.32, .07, .84), GLASS_L, 2, scale=(1, .4, 1))
+        b.arch(-.5, -.0, .3, .24, .26, GLOW, .06)
+        beam((-.5, -.02, .3), (-.5, -.5, .04), .17, SHELL_D)
+        hen(-.4, .42, 1.42, .52)
+        for i in range(3):
+            x = .22+.3*i
+            cyl(.1, .05, (x, .72, .05), SHELL_D, 10)
+            ball(.075, (x, .72, .2+.05*(i % 2)), "#FFF1CB", scale=(1, 1, 1.25))
+            halo(x, .72, .2+.05*(i % 2), .11, .012, GLOW)
+
+
+# ---- Sheep and cows, three by three: the yard is the whole front -------------------------------------
+
+def shed_posts(xs, y, h, col, r=.05):
+    for x in xs:
+        cyl(r, h, (x, y, h/2), col, 7)
+
+
+def sheep_pen(age):
+    yard(age, 1.42)
+    fence(age, 1.4, (-.5, .1), .36)
+    if age == 1:
+        shed_posts((-1.15, -.4, .35, 1.1), .42, .72, b.wood)
+        shed_posts((-1.15, -.4, .35, 1.1), 1.2, .42, b.wood)
+        for k in range(4):
+            box((2.6, .36, .1), (0, .36+.28*k, .84-.12*k), STRAW[(k+1) % 4], (23, 0, 0))
+        for i in range(13):
+            cone(.06, .015, .16, (-1.22+.2*i, .19, .78), STRAW[i % 3], 4)
+        for i in range(4):
+            ball(.17, (-.9+.28*i, .95, .15), ("#FFF8EA", "#EFE4D0")[i % 2])
+        cyl(.05, 1.3, (1.12, .2, .65), b.wood, 7)
+        wool(1.12, .12, 1.36, .24)
+    elif age == 2:
+        box((2.5, .92, .1), (0, .86, .05), b.slate)
+
+        def body():
+            logs(.72, 2.1, .1, 4, .078)
+            b.tiles(0, 0, .62, .66, 2.5, .56, 4, 9, SHINGLE)
+            c.gable_roof(.72, 2.1, .46, (0, 0, .66), LOG, "y")
+        across(body, (0, .86))
+        for x in (-.7, .7):
+            b.arch(x, .46, .1, .46, .44, "#5B3A1E", .05)
+        for i in range(3):
+            soft_box((.34, .26, .22), (-.24+.26*i, .28, .14+.2*(i == 1)), ("#F6EEDF", "#EADFC9", "#FFF8EA")[i], .05)
+        cyl(.045, 1.7, (1.2, .3, .85), b.wood, 7)
+        wool(1.2, .26, 1.78, .27)
+    elif age == 3:
+        b.wall("stone", (1.7, .86, .62), (.42, .88, .33), "stone")
+
+        def roof():
+            c.gable_roof(.86, 1.7, .48, (0, 0, .64), "#A69F92", "y")
+            b.tiles(0, 0, .6, .56, 1.9, .54, 4, 7, SLATE)
+        across(roof, (.42, .88))
+        for x in (0, .5, 1.0):
+            b.arch(x, .43, .02, .34, .44, "#4B3426", .05)
+            b.arch(x, .42, .02, .42, .5, b.pale, .02)
+            b.arch(x, .405, .02, .32, .42, "#4B3426", .03)
+        cyl(.5, .86, (-.86, .82, .43), "#C6C1AE", 14)
+        cyl(.55, .07, (-.86, .82, .86), b.pale, 14)
+        for k in range(3):
+            cone(.66*(1-k*.31), .66*max(1-k*.31-.36, .04), .26, (-.86, .82, 1.0+.23*k), SLATE[k % 2+1], 14)
+        b.arch(-.86, .3, .02, .3, .42, "#35607F", .05)
+        wool(-.86, .82, 1.82, .25)
+    elif age == 4:
+        b.wall("brick", (2.5, .96, .82), (0, .88, .42), "brick")
+        box((2.6, 1.04, .06), (0, .88, .85), b.pale)
+        for i in range(4):
+            x = -.94+.625*i
+            c.mesh([(x-.31, .42, .88), (x+.31, .42, .88), (x+.31, 1.34, .88), (x-.31, 1.34, .88), (x+.31, .42, 1.26), (x+.31, 1.34, 1.26)],
+                   [(0, 1, 4), (3, 5, 2), (0, 4, 5, 3), (1, 2, 5, 4), (3, 2, 1, 0)], CLAY[1+i % 3])
+            box((.03, .8, .28), (x+.3, .88, 1.06), GLASS)
+        for x in (-.86, 0, .86):
+            b.window(x, .39, .46, .34, .34, style="brick")
+        stone = "#B34B36"
+        cyl(.13, 1.5, (1.05, 1.18, 1.5), stone, 10)
+        cyl(.17, .08, (1.05, 1.18, 2.24), b.pale, 10)
+        wool(-.94, .4, 1.36, .25)
+        for i in range(3):
+            soft_box((.3, .24, .2), (.5+.3*i, .24, .12), ("#F6EEDF", "#EADFC9")[i % 2], .05)
+    elif age == 5:
+        for x in (-.72, .72):
+            box((1.2, .9, .6), (x, .9, .32), WHITE)
+            box((1.26, .96, .05), (x, .9, .62), "#E9D6AE")
+            b.prism([(x+.62*math.cos(q), .64+.46*math.sin(q)) for q in [i*math.pi/8 for i in range(9)]], .9, .96, COPPER[2])
+            for y in (.44, .9, 1.36):
+                b.prism([(x+.645*math.cos(q), .64+.485*math.sin(q)) for q in [i*math.pi/8 for i in range(9)]], y, .045, COPPER[3])
+            b.arch(x, .435, .03, .5, .5, "#E9D6AE", .04)
+            b.arch(x, .415, .03, .4, .42, "#4B3426", .03)
+        cyl(.035, 1.5, (0, .3, .75), IRON, 6)
+        wool(0, .24, 1.56, .28)
+        for i in range(10):
+            a = i*tau/10
+            ball(.036, (.38*math.cos(a), .1, 1.56+.38*math.sin(a)), "#FFD65A")
+    elif age == 6:
+        for x in (-1.2, -.4, .4, 1.2):
+            cyl(.035, .78, (x, .42, .39), WHITE, 7)
+            cyl(.035, .78, (x, 1.3, .39), WHITE, 7)
+        soft_box((2.4, .5, .56), (0, 1.12, .3), CEDAR[0], .02)
+        pane(-.5, .86, .32, 1.0, .4, lines=3)
+        soft_box((2.76, 1.24, .08), (0, .84, .82), WHITE, .03)
+        for i in range(12):
+            for j in range(2):
+                ball(.12, (-1.16+.21*i, .46+.22*j, .9), ("leaf", "leaf_light", "hedge")[(i+j) % 3], scale=(1, 1, .6))
+        for x in (-.8, 0, .8):
+            solar(x, 1.14, .84, .66, .4)
+        wool(1.12, .3, .3, .26)
+    else:
+        spun(((.5, .02), (.46, .1), (.16, .2), (.1, .6), (.14, 1.0)), 0, .86, SHELL, 14)
+        soft_box((2.6, .98, .09), (0, .86, 1.0), SHELL, .04)
+        soft_box((2.3, .7, .05), (0, .86, 1.08), "#8CC752", .02)
+        for x in (-1.28, 1.28):
+            box((.04, .96, .05), (x, .86, 1.0), GLOW)
+        box((2.6, .03, .05), (0, .365, 1.0), GLOW)
+        for i in range(8):
+            ball(.09, (-.95+.27*i, .74+.18*(i % 2), 1.14), ("flower_pink", "leaf_light", "flower_yellow", "leaf")[i % 4])
+        for x in (-.9, .9):
+            cyl(.2, .5, (x, .95, .26), GLASS_L, 14)
+            ball(.14, (x, .95, .26), "#FFF8EA", scale=(1, 1, 1.3))
+            cyl(.22, .05, (x, .95, .52), SHELL, 14)
+        wool(0, .86, 1.62, .27)
+        halo(0, .86, 1.62, .42, .03, GLOW)
+
+
+def cow_pen(age):
+    yard(age, 1.42)
+    fence(age, 1.4, (-.9, -.3), .38)
+    fill = {1: "#7FC4E6", 7: GLOW}.get(age, "water")
+    if age == 1:
+        # A tall windbreak of straw, a clay bowl, a heap of hay, a jar of milk.
+        for i in range(9):
+            x = -1.16+.29*i
+            cyl(.045, .98, (x, 1.12, .49), b.wood, 6)
+        for k in range(3):
+            box((2.5, .16, .34), (0, 1.06-.03*k, .26+.29*k), STRAW[(k+1) % 4], (-7, 0, 0))
+        for x in (-1.1, .1):
+            beam((x, .4, .02), (x, 1.1, .95), .06, b.light)
+        for k, (r, z) in enumerate(((.46, .14), (.34, .36), (.18, .54))):
+            cone(r, r*.7, .26, (.86, .62, z), STRAW[k+1], 9)
+        cone(.2, .28, .2, (-.62, .5, .1), "#B8693F", 12)
+        cyl(.24, .03, (-.62, .5, .19), fill, 12)
+        cone(.13, .2, .3, (-.02, .52, .16), "#D98A4A", 12)
+        cone(.2, .1, .14, (-.02, .52, .38), "#D98A4A", 12)
+        cyl(.13, .05, (-.02, .52, .47), WHITE, 12)
+    elif age == 2:
+        box((2.3, 1.06, .1), (-.12, .84, .05), b.slate)
+        before = set(b.parts())
+        logs(1.7, .84, .1, 4, .082)
+        for o in later(before):
+            o.location.x -= .26
+            o.location.y += .84
+
+        def roof():
+            b.tiles(0, 0, .74, .72, 2.1, .72, 5, 8, SHINGLE)
+            c.gable_roof(.84, 1.7, .5, (0, 0, .72), LOG, "y")
+        across(roof, (-.26, .84))
+        for x in (-.7, .16):
+            b.arch(x, .385, .1, .5, .5, "#5B3A1E", .05)
+        # A hay rack beside the byre.
+        for k in range(3):
+            cone(.36-.08*k, .3-.09*k, .24, (1.06, .74, .14+.22*k), STRAW[k+1], 9)
+        cyl(.03, .3, (1.06, .74, .86), b.wood, 6)
+        trough(.98, .22, .56, LOG, fill)
+        churn(-1.18, .3, 0, 1.1, LOG)
+        churn(-.98, .22, 0, .9, LOG)
+    elif age == 3:
+        b.wall("stone", (2.3, .9, .72), (-.06, .9, .38), "stone")
+
+        def roof():
+            c.gable_roof(.9, 2.3, .46, (0, 0, .74), "#A69F92", "y")
+            b.tiles(0, 0, .69, .6, 2.5, .56, 4, 9, SLATE)
+        across(roof, (-.06, .9))
+        for i in range(4):
+            x = -.84+.52*i
+            b.arch(x, .44, .02, .42, .54, b.pale, .03)
+            b.arch(x, .425, .02, .32, .46, "#4B3426", .03)
+        # A square vent tower with louvres.
+        b.wall("stone", (.44, .44, .4), (.62, .9, 1.42), "stone")
+        for k in range(2):
+            cone(.42*(1-k*.45), .42*(1-k*.45-.5)+.02, .22, (.62, .9, 1.72+.18*k), SLATE[1+k], 4, (0, 0, 45))
+        trough(-.1, .2, .7, "#B9B3A2", fill)
+        for x in (1.0, 1.2):
+            churn(x, .22, 0, 1.0, "#D9A25F")
+    elif age == 4:
+        b.wall("brick", (1.5, .94, 1.0), (-.5, .88, .52), "brick")
+        box((1.58, 1.02, .06), (-.5, .88, 1.03), b.pale)
+
+        def roof():
+            c.gable_roof(.94, 1.5, .5, (0, 0, 1.05), "#B34B36", "y")
+            b.tiles(0, 0, 1.02, .6, 1.66, .56, 5, 6, CLAY)
+        across(roof, (-.5, .88))
+        for x in (-.96, -.04):
+            b.arch(x, .4, .02, .42, .56, b.pale, .04)
+            b.arch(x, .38, .02, .33, .48, "#1F6F69", .03)
+        b.window(-.5, .4, .58, .26, .36, style="brick")
+        # The steam separator: a shining vat, pipes and a chimney.
+        cyl(.36, .8, (.78, .84, .46), "#D3A04A", 16)
+        for z in (.12, .46, .8):
+            cyl(.375, .05, (.78, .84, z), GOLD, 16)
+        ball(.36, (.78, .84, .86), "#D3A04A", 2, scale=(1, 1, .5))
+        cyl(.05, .7, (.78, .84, 1.3), IRON, 8)
+        cyl(.075, .06, (.78, .84, 1.66), GOLD, 8)
+        beam((.44, .84, .74), (.2, .84, .74), .08, IRON)
+        for i in range(3):
+            churn(.86+.2*i, .26+.05*(i % 2), 0, 1.0)
+        trough(-.1, .2, .5, "#8E99A3", fill)
+    elif age == 5:
+        box((1.66, .92, .78), (-.42, .9, .41), WHITE)
+        for z in (.06, .78):
+            box((1.74, 1.0, .06), (-.42, .9, z), "#E9D6AE")
+        lo = [(-1.3, .4, .82), (.46, .4, .82), (.46, 1.4, .82), (-1.3, 1.4, .82)]
+        hi = [(-1.06, .64, 1.16), (.22, .64, 1.16), (.22, 1.16, 1.16), (-1.06, 1.16, 1.16)]
+        c.mesh(lo+hi, [(3, 2, 1, 0), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)], COPPER[2])
+        for x in (-.98, -.42, .14):
+            b.window(x, .435, .44, .28, .36, style="brick")
+        b.window(.415, .9, .44, .3, .36, side=True, style="brick")
+        # A giant bottle on the roof, ringed with bulbs, and a copper tank.
+        bottle(-.42, .86, 1.14, 1.5)
+        for i in range(9):
+            ball(.034, (-1.0+.145*i, .42, .87), "#FFD65A")
+        cyl(.32, .62, (.94, .94, .4), COPPER[1], 16)
+        ball(.32, (.94, .94, .72), COPPER[3], 2, scale=(1, 1, .5))
+        for z in (.16, .62):
+            cyl(.335, .04, (.94, .94, z), GOLD, 16)
+        for x in (.62, .82, 1.02):
+            churn(x, .3, 0, .95, "#DCE4E8")
+        trough(-.3, .2, .6, WHITE, fill)
+    elif age == 6:
+        soft_box((2.0, .92, .7), (-.28, .9, .38), WHITE, .03)
+        pane(-.28, .435, .38, 1.8, .52, lines=5)
+        pane(.72, .9, .38, .7, .5, side=True, lines=2)
+        soft_box((2.2, 1.1, .08), (-.28, .86, .77), CEDAR[0], .02)
+        solar(-.86, .98, .8, .78, .5)
+        solar(.02, .98, .8, .78, .5)
+        hedge_box(-.28, .44, .81, 1.9, .16)
+        cyl(.27, .86, (1.0, .98, .46), GLASS_L, 16)
+        cyl(.3, .07, (1.0, .98, .91), WHITE, 16)
+        bottle(1.0, .98, .96, .8)
+        trough(-.2, .2, .7, WHITE, fill)
+    else:
+        spun(((.62, .02), (.62, .34)), -.52, .82, SHELL, 22)
+        spun(((.62, .34), (.58, .5), (.46, .66), (.26, .78), (.05, .82)), -.52, .82, GLASS_L, 22)
+        for i in range(5):
+            a = i*math.pi/5+.2
+            pts = [(-.52+.63*math.cos(q)*math.cos(a), .82+.63*math.cos(q)*math.sin(a), .34+.5*math.sin(q)) for q in [j*math.pi/8 for j in range(9)]]
+            for p, q in zip(pts, pts[1:]):
+                beam(p, q, .026, SHELL)
+        halo(-.52, .82, .34, .67, .04, GLOW)
+        b.arch(-.52, .2, .03, .4, .4, SHELL_D, .16)
+        b.arch(-.52, .11, .03, .3, .32, GLOW, .03)
+        for i, (x, y, z, r) in enumerate(((.62, .96, .62, .34), (1.1, .74, .46, .22))):
+            spun(((.2, .02), (.09, .14), (.07, z-r*.9)), x, y, SHELL, 10)
+            ball(r, (x, y, z), WHITE, 2)
+            halo(x, y, z, r*1.16, .03, (GLOW, SUN_GLOW)[i])
+        bottle(.62, .96, .98, .66)
+        trough(.3, .22, .6, SHELL, fill)
+
+
+# ---- Fields, two by two: only the bed changes, the crops stand on it -----------------------------------
+
+def field(age):
+    """The ridges stay where the crops grow; what is around them tells the age."""
+    earth, ridge, light = {1: ("#8A6540", "#A27A4C", "#B98F5C"), 7: ("#5D4632", "#6F5540", "#85684E")}.get(age, ("#6B4427", "#93683F", "#AE7949"))
+    r = .9
+    if age == 1:
+        cyl(.97, .035, (0, 0, .0175), "#B7986A", 16)
+    box((2*r, 2*r, .03), (0, 0, .024), earth)
+    for i, x in enumerate(nature.RIDGES):
+        if age == 1:
+            # Mounds heaped by hand.
+            for j in range(6):
+                y = -.75+.3*j
+                ball(.13, (x+.012*(-1)**j, y, .035), (ridge, light)[(i+j) % 2], scale=(.95, 1.12, .42))
+        else:
+            c.mesh([(x-.105, -r, .038), (x+.105, -r, .038), (x+.105, r, .038), (x-.105, r, .038), (x-.066, -.86, .08), (x+.066, -.86, .08), (x+.066, .86, .08), (x-.066, .86, .08)],
+                   [(4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)], (ridge, light)[i % 2])
+    edge = lambda d, w, h, col, z=None: [box((2*d+w, w, h), (0, s*d, h/2 if z is None else z), col) or box((w, 2*d+w, h), (s*d, 0, h/2 if z is None else z), col) for s in (-1, 1)]
+    corners = [(sx*.93, sy*.93) for sx in (-1, 1) for sy in (-1, 1)]
+    if age == 1:
+        for i, (x, y) in enumerate(around(9, .97, .3)):
+            cyl(.02, .16+.04*(i % 3), (max(-.96, min(.96, x)), max(-.96, min(.96, y)), .09), b.wood, 5)
+        beam((.86, -.94, .02), (.74, -.8, .62), .035, b.light)
+        cone(.075, .11, .15, (-.86, -.88, .08), "#C9743F", 9)
+    elif age == 2:
+        edge(.93, .055, .07, b.light)
+        for x, y in corners:
+            box((.09, .09, .17), (x, y, .085), b.wood)
+        # The plough waits at the corner.
+        beam((.52, -.94, .06), (.92, -.94, .2), .05, b.wood)
+        beam((.88, -.94, .16), (.98, -.94, .42), .035, b.light)
+        c.mesh([(.46, -.99, .02), (.64, -.99, .02), (.6, -.9, .2), (.46, -.9, .06)], [(0, 1, 2, 3), (3, 2, 1, 0)], "#97A1AB")
+    elif age == 3:
+        for s in (-1, 1):
+            for i in range(7):
+                box((.25, .1, .09+.02*(i % 2)), (-.81+.27*i, s*.94, .05), ("#C6C1AE", "#B3B3A8", "#D7CDB5")[i % 3])
+                box((.1, .25, .09+.02*(i % 2)), (s*.94, -.81+.27*i, .05), ("#B3B3A8", "#D7CDB5", "#C6C1AE")[i % 3])
+        # Water runs in a stone channel along the front.
+        box((1.76, .07, .03), (0, -.86, .1), "#5CB6E0")
+        box((.16, .16, .24), (-.9, -.9, .12), b.pale)
+        box((.05, .14, .14), (-.8, -.88, .16), b.light)
+    elif age == 4:
+        edge(.94, .07, .1, "#B34B36")
+        for x, y in corners:
+            box((.12, .12, .18), (x, y, .09), "#A84431")
+            box((.15, .15, .03), (x, y, .19), b.pale)
+        beam((-.92, .94, .26), (.92, .94, .26), .05, IRON)
+        for x in (-.6, 0, .6):
+            cyl(.02, .26, (x, .94, .2), IRON, 5)
+        cyl(.1, .2, (.93, .93, .3), "#A8483A", 10)
+        cyl(.11, .03, (.93, .93, .41), GOLD, 10)
+        with b.moving("wheel", (.93, .8, .3), b.FRONT):
+            cyl(.09, .02, (.93, .8, .3), GOLD, 10, (90, 0, 0))
+    elif age == 5:
+        edge(.94, .07, .11, WHITE)
+        for x, y in corners:
+            cyl(.03, .46, (x, y, .23), IRON, 6)
+            ball(.06, (x, y, .5), "#FFF0B8")
+        for x in (-.45, .45):
+            cyl(.022, .3, (x, .93, .2), COPPER[1], 6)
+            cone(.03, .07, .05, (x, .93, .37), COPPER[3], 8)
+    elif age == 6:
+        edge(.94, .08, .15, CEDAR[0])
+        for x in [q+.15 for q in nature.RIDGES[:-1]]:
+            box((.02, 1.76, .02), (x, 0, .06), "#3E4A55")
+        # The ribs of a glasshouse, open to the sun.
+        for y in (-.9, -.3, .3, .9):
+            pts = [(.94*math.cos(q), y, .12+.62*math.sin(q)) for q in [j*math.pi/8 for j in range(9)]]
+            for p, q in zip(pts, pts[1:]):
+                beam(p, q, .032, WHITE)
+        for q in (math.pi*.25, math.pi*.5, math.pi*.75):
+            beam((.94*math.cos(q), -.9, .12+.62*math.sin(q)), (.94*math.cos(q), .9, .12+.62*math.sin(q)), .024, WHITE)
+    else:
+        edge(.93, .09, .13, SHELL)
+        edge(.93, .03, .02, GLOW, .14)
+        for x in [q+.15 for q in nature.RIDGES[:-1]]:
+            box((.022, 1.74, .02), (x, 0, .058), GLOW)
+        for x, y in corners:
+            cyl(.045, .2, (x, y, .16), SHELL, 8)
+            ball(.055, (x, y, .3), GLOW)
+        # A small helper hovers over the rows.
+        with b.moving("drone", (.35, .2, .8), b.UP):
+            ball(.09, (.35, .2, .8), SHELL, scale=(1.3, 1.3, .5))
+            for dx, dy in ((-.13, -.13), (.13, -.13), (-.13, .13), (.13, .13)):
+                cyl(.07, .015, (.35+dx, .2+dy, .84), GLASS_L, 9)
+            ball(.03, (.35, .2, .74), GLOW)
+
+
 if __name__ == "__main__":
     models = {f"school_a{i}": (f, 3, n) for i, f, n in ((1, school_1, 3000), (2, school_2, 4000), (3, school_3, 4600), (4, school_4, 5400),
                                                         (5, school_5, 5400), (6, school_6, 5400), (7, school_7, 5400))}
     models.update({f"barn_a{i}": (f, 2, n) for i, f, n in ((1, barn_1, 2600), (2, barn_2, 3600), (3, barn_3, 3800), (4, barn_4, 3800),
                                                            (5, barn_5, 3800), (6, barn_6, 4200), (7, barn_7, 5000))})
-    generate(models)
+    for kind, build, size, most in (("coop", coop, 2, 3600), ("sheep_pen", sheep_pen, 3, 4600),
+                                               ("cow_pen", cow_pen, 3, 4600), ("field", field, 2, 1500)):
+        for i in range(1, 8):
+            models[f"{kind}_a{i}"] = (lambda f=build, a=i: f(a), size, most)
+
+    def grounded(build):
+        """Ramps, straw tips and mounds may dip into the earth: lift the model until nothing does."""
+        def run():
+            build()
+            b.bpy.context.view_layer.update()
+            low = min((o.matrix_world @ v.co).z for o in b.parts() for v in o.data.vertices)
+            for o in b.parts():
+                for v in (o.data.vertices if low < -.012 else ()):
+                    w = o.matrix_world @ v.co
+                    if w.z < -.012:
+                        w.z = -.012
+                        v.co = o.matrix_world.inverted() @ w
+        return run
+    generate({k: (grounded(v[0]), *v[1:]) for k, v in models.items()})

@@ -106,6 +106,8 @@
   "dog__head": {"pivot": [0, 0, 0], "axis": [1, 0, 0], "offset": [0, 0.24, 0.075]},
   "duck__head": {"pivot": [0, 0, 0], "axis": [1, 0, 0], "offset": [0, 0.188, 0.118]},
   "festival_tent__flag": {"pivot": [0, 0, 0], "axis": [0, 1, 0], "offset": [0, 2.294, -0.05]},
+  "field_a4__wheel": {"pivot": [0, 0, 0], "axis": [0, 0, 1], "offset": [0.93, 0.3, -0.8]},
+  "field_a7__drone": {"pivot": [0, 0, 0], "axis": [0, 1, 0], "offset": [0.35, 0.8, -0.2]},
   "fishing_dock__boat": {"pivot": [0, 0, 0], "axis": [1, 0, 0], "offset": [0, 0.146, 0.644]},
   "forager_hut__rack": {"pivot": [0, 0, 0], "axis": [0, 0, 1], "offset": [0.756, 0.723, -0.17]},
   "lantern_string__lanterns": {"pivot": [0, 0, 0], "axis": [1, 0, 0], "offset": [0, 1.063, 0]},
