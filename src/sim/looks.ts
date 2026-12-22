@@ -3,7 +3,7 @@
 // the era's age, and each tier it is behind takes it one age back. Pure; only
 // the picture depends on it. The models are `<kind>_a<age>` (art/agekit.py).
 
-import { BASE_KIND, BUILDINGS, ERAS, type BuildingKind } from './defs.ts';
+import { BASE_KIND, BOUNDARY_CORNERS, BUILDINGS, ERAS, type BuildingKind } from './defs.ts';
 
 /** The first age each family of buildings has a look for (all go up to 7); a family not listed keeps its one model. */
 export const LOOK_FROM: Partial<Record<BuildingKind, number>> = {
@@ -12,6 +12,8 @@ export const LOOK_FROM: Partial<Record<BuildingKind, number>> = {
   tavern: 2, bakery: 2, sawmill: 2, workshop: 2, forager_hut: 2, basket_weaver: 2, duck_house: 2, fish_pond: 2, fishing_dock: 2,
   windmill: 3, clock_tower: 3, caravan_stop: 3, quarry: 3, water_mill: 3, boathouse: 3,
   mine: 4,
+  // The street has no tiers: all of it changes when the hall is raised.
+  lamp: 1, fence: 1, cart: 1, bench: 1,
 };
 
 /** Ages a village can reach today: one for each era. Looks of later ages stay out of the game until there is an era for them. */
@@ -60,17 +62,35 @@ export function lookModel(kind: BuildingKind, era: number, pick = 0): string | n
   return alikes[Math.min(alikes.length - 1, Math.floor(pick * alikes.length))]!;
 }
 
+/** Corner pieces of the fences that have looks, by their own name: `fence_corner_a<age>`. */
+const CORNERS = new Map<string, { kind: BuildingKind; names: readonly string[] }>();
+for (const [kind, corner] of Object.entries(BOUNDARY_CORNERS) as [BuildingKind, string | null][]) {
+  if (corner && LOOK_FROM[kind]) CORNERS.set(corner, { kind, names: Array.from({ length: LAST_AGE + 1 }, (_, age) => name(corner, age, 0)) });
+}
+
+/** The corner piece of a fence or wall in a village of this era, or null for one that has none. */
+export function cornerModel(kind: BuildingKind, era: number): string | null {
+  const corner = BOUNDARY_CORNERS[kind] ?? null;
+  return corner && (CORNERS.get(corner)?.names[lookAge(kind, era)] ?? corner);
+}
+
+/** The model of a villager's body or head in an age, 1 to 7 (`#` in its name stands for the age). */
+export const citizenModel = (model: string, age: number): string => model.replace('#', String(age));
+
 /** Every look the game can show today; `pictures` only those the menus show. */
 export function lookKeys(pictures = false): string[] {
   const keys: string[] = [];
   for (const [base, first] of Object.entries(LOOK_FROM) as [BuildingKind, number][]) {
     for (let age = first; age <= LAST_AGE; age++) keys.push(...(pictures ? [name(base, age, 0)] : NAMES.get(base)![age]!));
   }
+  if (!pictures) for (const { kind, names } of CORNERS.values()) keys.push(...names.slice(LOOK_FROM[kind]));
   return keys;
 }
 
 /** The family a look belongs to and its age, or null for any other model. */
 export function lookOf(model: string): { kind: BuildingKind; age: number } | null {
   const m = /^(.+)_a([1-7])(?:_[2-9])?$/.exec(model);
-  return m && Object.hasOwn(LOOK_FROM, m[1]!) ? { kind: m[1] as BuildingKind, age: Number(m[2]) } : null;
+  if (!m) return null;
+  const kind = CORNERS.get(m[1]!)?.kind ?? (Object.hasOwn(LOOK_FROM, m[1]!) ? m[1] as BuildingKind : null);
+  return kind && { kind, age: Number(m[2]) };
 }
