@@ -48,9 +48,9 @@ import { LANDMARK_VIEW, WORLD_SPAN, fitView, fitWorld } from './view';
 import { BORDER, Border } from './border';
 import type { LandFile } from './landfile';
 import { OWN_COLOR, patchSoil, soilUniforms } from './soil';
-import { LAMP, LighthouseLight, Ships } from './harbour';
+import { LighthouseLight, Ships } from './harbour';
 import { Landmarks } from './landmarkview';
-import { FINISHED, type LandmarkSteps } from './landmarks';
+import { FINISHED, type LandmarkSteps } from '../sim/landmarks';
 import { UNMARK_VERTEX, dyeCloth, type ModelLibrary } from './models';
 
 // The camera never rotates, so its axes are constants.
@@ -1791,15 +1791,8 @@ export class GameRenderer {
   /** Told when a step of a landmark, done while the village runs, springs up. */
   onLandmark: ((step: number) => void) | null = null;
 
-  /** How far each landmark of a village is, or null for a village that knows of none: then nothing of them is drawn. */
-  private landmarkSteps(state: GameState): LandmarkSteps | null {
-    return this.testLandmarks ?? (state as GameState & { landmarks?: LandmarkSteps }).landmarks ?? null;
-  }
-
   private syncBuildings(state: GameState): void {
-    const landmarks = this.landmarkSteps(state);
-    // The land itself changes with them: it is laid anew. Not while the village is being rearranged.
-    if (this.lastState && !this.arranging && this.landmarks.any !== (landmarks !== null)) this.lastState = null;
+    const landmarks = this.testLandmarks ?? state.landmarks;
     if (state !== this.lastState) {
       // A different village was loaded: start from nothing.
       this.endPartMotion();
@@ -1815,11 +1808,9 @@ export class GameRenderer {
       this.lastWaterRev = -1;
       this.canalPhases.clear();
       this.coast = { seed: state.seed, waterVersion: state.waterVersion, headlands: state.headlands };
-      const land = this.border.build(this.coast, landmarks !== null);
+      const land = this.border.build(this.coast, true);
       this.landmarks.place(land, this.border.terrain!);
       this.grass = grassColors(state.seed, (x, y) => land.sand(x, y));
-      // As a landmark it is lit only once it is whole (see syncLandmarks).
-      this.lighthouse.place(land.sea && !landmarks ? this.border.terrain!.heightAt(LAMP.x, LAMP.z) : null);
       this.landmarkRev = -1;
       this.ships.chart(land);
       this.shores = shoresOf(this.coast, land.stacks(), land);
@@ -1834,7 +1825,7 @@ export class GameRenderer {
       this.lastRev = -1;
       this.shownEra = state.era;
     }
-    if (landmarks) this.syncLandmarks(landmarks);
+    this.syncLandmarks(landmarks);
     if (this.models.version !== this.modelsVersion && this.lastRev !== -1) {
       this.refreshLoadedModels(state);
     }

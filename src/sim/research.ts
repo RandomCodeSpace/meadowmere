@@ -10,12 +10,13 @@ import {
   BASE_KIND, BUILDINGS, ERAS, HANDS_FAMILY, LEVEL_OF, MATERIALS, RESEARCH_XP, TEACHERS_QUICKER, TECHS, TECH_LINES, TECH_ORDER,
   improveSeconds, isKind, type BuildingKind, type Material, type Stored, type TechDef, type TechEffectKind, type TechKind, type TechLine,
 } from './defs';
+import { gifts } from './landmarks';
 import { addXp, improvementCost, onWildLand, refreshCapacity, type Building, type GameState } from './state';
 
 // ---- What the village knows -----------------------------------------------------------
 
 /** What an effect needs to know of a village: a `GameState` is one. */
-type Knows = Pick<GameState, 'known'>;
+type Knows = Pick<GameState, 'known'> & Partial<Pick<GameState, 'landmarks'>>;
 
 /** True when the village knows the technology: what the picture asks too. */
 export function known(state: Knows, tech: TechKind): boolean {
@@ -29,9 +30,9 @@ for (const tech of TECH_ORDER) {
   BY_EFFECT.set(kind, [...(BY_EFFECT.get(kind) ?? []), TECHS[tech]]);
 }
 
-/** All that is known of one kind of effect on any of these, added up. Makes nothing. */
+/** All that is known of one kind of effect on any of these, and what the landmarks give of it (see landmarks.ts), added up. Makes nothing. */
 function sum(state: Knows, kind: TechEffectKind, on: readonly string[]): number {
-  let total = 0;
+  let total = state.landmarks ? gifts(state.landmarks, kind, on) : 0;
   if (state.known.size === 0) return total;
   for (const { kind: tech, effect } of BY_EFFECT.get(kind) ?? []) {
     if (state.known.has(tech) && effect.on.some((what) => on.includes(what))) total += effect.by;
@@ -63,8 +64,15 @@ export const comfortMore = (state: Knows, kind: BuildingKind): number => sum(sta
 export const happyMore = (state: Knows, night: boolean): number => sum(state, 'happy', DAY) + (night ? sum(state, 'happy', NIGHT) : 0);
 const DAY = ['day'];
 const NIGHT = ['night'];
-/** How much more coins an order pays, or how much more experience everything gives. */
-export const payMore = (state: Knows, what: 'orders' | 'xp'): number => sum(state, 'pay', [what]);
+/** How much more coins an order or the taxes pay, or how much more experience everything gives. */
+export const payMore = (state: Knows, what: 'orders' | 'taxes' | 'xp'): number => sum(state, 'pay', PAY[what]);
+const PAY = { orders: ['orders'], taxes: ['taxes'], xp: ['xp'] } as const;
+/** How much more food a fish caught by hand gives. */
+export const catchMore = (state: Knows): number => sum(state, 'yield', CATCH);
+const CATCH = ['fish'];
+/** Rare fish that come by themselves in each season. */
+export const fishEachSeason = (state: Knows): number => sum(state, 'fish', SEASON);
+const SEASON = ['season'];
 /** How much more of its price clearing a building gives back. */
 export const refundMore = (state: Knows): number => sum(state, 'refund', ALL);
 /** How much more the store holds: of everything, and of one resource on top. */
@@ -72,7 +80,9 @@ export const storeMore = (state: Knows, what: 'all' | Stored): number => sum(sta
 /** The share of its price an improvement still costs, in this resource. */
 export const priceShare = (state: Knows, what: 'coins' | Material): number => 1 - sum(state, 'price', [what]);
 /** The share of its time it still takes. */
-export const timeShare = (state: Knows, what: 'build' | 'research' | 'trade'): number => 1 - sum(state, 'time', [what]);
+export const timeShare = (state: Knows, what: 'build' | 'research' | 'trade' | 'caravans'): number => 1 - sum(state, 'time', TIME[what]);
+/** What makes all trade quicker makes the caravans quicker too. */
+const TIME = { build: ['build'], research: ['research'], trade: ['trade'], caravans: ['trade', 'caravans'] } as const;
 /** True when work of this sort is done without a tap: what a family makes is brought in, or a field is sown again. */
 export const hands = (state: Knows, what: 'fields' | 'pens' | 'works' | 'sow'): boolean => sum(state, 'hands', [what]) > 0;
 /** True when the seasons no longer slow the crops, or the weather anything. */

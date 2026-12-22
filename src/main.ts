@@ -8,7 +8,7 @@ import { ModelLibrary } from './render/models';
 import { loadLand } from './render/terrain';
 import { GameRenderer, MAX_SPAN } from './render/renderer';
 import { stepsFromLink } from './render/landmarkview';
-import { FINISHED } from './render/landmarks';
+import { FINISHED } from './sim/landmarks';
 import { greetCitizen, setStressWalkers } from './sim/citizens';
 import {
   BASE_KIND, BUILDINGS, CROPS, ERAS, FISH,

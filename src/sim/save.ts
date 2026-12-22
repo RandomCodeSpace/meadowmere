@@ -4,8 +4,9 @@ import {
   BASE_KIND, BUILDINGS, CANAL_DIG_SECONDS, CROPS, ERAS, FISH, type FishKind, MAP_H, MAP_W, MAX_LEVEL, MAX_SPEED,
   MERCHANT_DEALS, OLD_CART_COST, OLD_CROPS, OLD_GOODS, OLD_HIVE_COINS, OLD_PLANK_WOOD, STORES, VALUE,
   WATER_VERSION, type BuildingKind, type CropKind, ORIGINAL_MAP_SIZE, PLOT_COUNT, PLOTS_X,
-  PLOTS_Y, START_PLOT_X, START_PLOT_Y, OLD_PERKS, OLD_SCHOOL, TECHS, isKind, type Stored, type TechKind,
+  PLOTS_Y, START_PLOT_X, START_PLOT_Y, OLD_PERKS, OLD_SCHOOL, LANDMARKS, TECHS, isKind, type LandmarkKind, type Stored, type TechKind,
 } from './defs';
+import { FINISHED, OLD_LANDMARKS, nextStep, type LandmarkSteps } from './landmarks';
 import { spawnCitizen } from './citizens';
 import { eraForPopulation, eraOfHall, LAST_ERA } from './eras';
 import { keyTechs } from './research';
@@ -137,6 +138,11 @@ export interface SaveData {
   /** Research: what the village knows, what is being researched (or 0), and how many of its seconds are done. Missing in saves from before it. */
   rs?: [TechKind[], TechKind | 0, number];
   /**
+   * Landmarks: the step each has reached (a ruin left out), the one being worked on (or 0) with how many seconds of its
+   * step are done, and the last season that brought its rare fish. Missing in saves from before them.
+   */
+  lm?: [LandmarkSteps, LandmarkKind | 0, number, number];
+  /**
    * The crop each field keeps, as [id, crop, 1 when the hands are switched off
    * there]. Before research the last number was the perks switched off there,
    * which is over. Missing in older saves.
@@ -248,6 +254,7 @@ export function serialize(state: GameState, now: number): SaveData {
       l: state.waterside.lastLanternNight,
     },
     rs: [[...state.known], state.research?.tech ?? 0, state.research?.done ?? 0],
+    lm: [{ ...state.landmarks }, state.restoring?.kind ?? 0, state.restoring?.done ?? 0, state.fishSeason],
     ...(state.buildings.some((b) => b.assign || b.handsOff) ? {
       ab: state.buildings.filter((b) => b.assign || b.handsOff).map((b): [number, CropKind | 0, number] => [b.id, b.assign ?? 0, b.handsOff ? 1 : 0]),
     } : {}),
@@ -578,7 +585,7 @@ export function deserialize(data: unknown, strict = false): GameState | null {
   const gone = readTrade(state, d, strict);
   if (!gone) return null;
   if (!readWaterside(state, d.w, strict)) return null;
-  if (!readResearch(state, d, strict) || !readKept(state, d, idShift, strict)) return null;
+  if (!readResearch(state, d, strict) || !readLandmarks(state, d.lm, strict) || !readKept(state, d, idShift, strict)) return null;
   if (!readTimers(state, d, idShift) || !readImprovements(state, d.im, idShift)) return null;
 
   // Villagers are not saved; they are put back at home. Doing so draws random
@@ -688,6 +695,33 @@ function readResearch(state: GameState, d: Partial<SaveData>, strict: boolean): 
   if (typeof running !== 'string') return false;
   if (!Object.hasOwn(TECHS, running) || state.known.has(running as TechKind)) return !strict;
   state.research = { tech: running as TechKind, done };
+  return true;
+}
+
+/**
+ * Reads how far the landmarks are. A village from before them has the
+ * lighthouse it always saw shine; all the others are ruins to it. False when
+ * it is present but broken. A landmark this game does not have is dropped,
+ * except by the strict loader.
+ */
+function readLandmarks(state: GameState, raw: unknown, strict: boolean): boolean {
+  if (raw === undefined) {
+    state.landmarks = { ...OLD_LANDMARKS };
+    return true;
+  }
+  if (!Array.isArray(raw) || raw.length !== 4) return false;
+  const [steps, running, done, season] = raw as unknown[];
+  if (typeof steps !== 'object' || steps === null || Array.isArray(steps) || !isFiniteNumber(done) || done < 0 || !isInt(season) || season < -1) return false;
+  for (const [kind, step] of Object.entries(steps)) {
+    if (!isInt(step) || step < 0 || step > FINISHED) return false;
+    if (Object.hasOwn(LANDMARKS, kind)) state.landmarks[kind as LandmarkKind] = step;
+    else if (strict) return false;
+  }
+  state.fishSeason = season;
+  if (running === 0) return true;
+  if (typeof running !== 'string') return false;
+  if (!Object.hasOwn(LANDMARKS, running) || !nextStep(state, running as LandmarkKind)) return !strict;
+  state.restoring = { kind: running as LandmarkKind, done };
   return true;
 }
 

@@ -1706,7 +1706,7 @@ export const TECH_LINES: readonly TechLine[] = ['farm', 'build', 'life'];
  * the rules read, so a new technology is only a line of data here. `on` names
  * what it changes, and `by` how much: a share (0.1 = 10%) unless said.
  * - `yield`: how much a harvest or batch gives. On a kind (its first level), a
- *   family of hands, or what helpers call it ('wood', 'stone').
+ *   family of hands, what helpers call it ('wood', 'stone'), or 'fish' caught by hand.
  * - `speed`: how fast it grows or is made. On the same.
  * - `help`: how much more a helper helps. On a kind.
  * - `store`: room in the store. On 'all', or one resource on top.
@@ -1714,14 +1714,16 @@ export const TECH_LINES: readonly TechLine[] = ['farm', 'build', 'life'];
  * - `happy`: points of happiness for every home. On 'day' (always) or 'night' (after dark, on top).
  * - `comfort`: how much more comfort a pretty thing gives. On a kind.
  * - `price`: how much less an improvement costs. On a resource.
- * - `time`: how much sooner. On 'build' (building and improving), 'research', or 'trade' (orders, caravans, the merchant).
- * - `pay`: how much more. On 'orders' (coins), or 'xp' (all experience).
+ * - `time`: how much sooner. On 'build' (building and improving), 'research', 'trade' (orders, caravans, the merchant), or
+ *   'caravans' alone, on top.
+ * - `pay`: how much more. On 'orders' (coins), 'taxes', or 'xp' (all experience).
+ * - `fish`: how many rare fish come by themselves. On 'season': in each.
  * - `refund`: how much more of its price clearing a building gives back. On 'all'.
  * - `hands`: work done without a tap. On a family, or 'sow' (a field sows itself again). `by` is not read.
  * - `steady`: never slowed. On 'seasons' (crops) or 'weather' (everything). `by` is not read.
  */
 export type TechEffectKind =
-  | 'yield' | 'speed' | 'help' | 'store' | 'reach' | 'happy' | 'comfort' | 'price' | 'time' | 'pay' | 'refund' | 'hands' | 'steady';
+  | 'yield' | 'speed' | 'help' | 'store' | 'reach' | 'happy' | 'comfort' | 'price' | 'time' | 'pay' | 'refund' | 'hands' | 'steady' | 'fish';
 
 export interface TechEffect {
   kind: TechEffectKind;
@@ -1835,6 +1837,94 @@ export const TECHS: Record<TechKind, TechDef> = Object.fromEntries(TECH_ROWS.fla
     }];
   }))) as Record<TechKind, TechDef>;
 export const TECH_ORDER = Object.keys(TECHS) as TechKind[];
+
+// ---- Landmarks ----------------------------------------------------------------------
+
+/** Twelve old places in the outer regions, by area (see src/sim/landmarks.ts). Their models are `<name>_<step>`. */
+export const LANDMARK_AREAS = {
+  coast: ['old_lighthouse', 'sunken_harbour', 'whale_bones'],
+  mountains: ['hot_spring', 'star_watch', 'ice_cave'],
+  forest: ['hollow_tree', 'stone_circle', 'water_wheel'],
+  road: ['travellers_inn', 'stone_bridge', 'ancient_gate'],
+} as const;
+export type LandmarkArea = keyof typeof LANDMARK_AREAS;
+export type LandmarkKind = (typeof LANDMARK_AREAS)[LandmarkArea][number];
+
+/** One step of restoring: clearing it, building it, finishing it. */
+export interface LandmarkStep {
+  /** Paid when it starts: coins and one resource. */
+  coins: number;
+  cost: { what: Stored; amount: number };
+  /** Play time it takes; never above 30 minutes. */
+  seconds: number;
+}
+
+export interface LandmarkDef {
+  kind: LandmarkKind;
+  name: string;
+  /** The age it belongs to, from 1: work on it can start once the village has reached that era (age - 1). */
+  age: number;
+  /** A line of its story: at most twelve plain words. */
+  story: string;
+  steps: readonly [LandmarkStep, LandmarkStep, LandmarkStep];
+  gift: {
+    /** What it gives for good once it is finished: at most six words, with its one number. */
+    short: string;
+    effect: TechEffect;
+    /** For a gift whose rule the game does not have yet: what it waits for. It gives nothing until this is taken out. */
+    waits?: string;
+  };
+}
+
+/** Coins, resource, amount, minutes. */
+type StepRow = readonly [number, Stored, number, number];
+type LandmarkRow = readonly [LandmarkKind, string, number, string, StepRow, StepRow, StepRow, string, TechEffect, string?];
+
+/**
+ * All the numbers of the landmarks, in the order they open: name, age, story, the three steps, the gift.
+ * Two or three open in every age. What a whole landmark costs is about a third of the hall after its age.
+ */
+const LANDMARK_ROWS: readonly LandmarkRow[] = [
+  ['hollow_tree', 'Hollow Tree', 1, 'Children once slept in this tree when storms came over the valley.',
+    [40, 'food', 20, 2], [60, 'wood', 8, 3], [100, 'wood', 12, 5], 'Berries and mushrooms +25%', effect('yield', ['berry_bush', 'forager_hut'], 0.25)],
+  ['whale_bones', 'Whale Bones', 1, 'A great whale came to rest here. Rare fish still visit her.',
+    [40, 'food', 30, 2], [70, 'wood', 8, 3], [110, 'wood', 14, 6], 'A rare fish each season', effect('fish', 'season', 1)],
+  ['stone_circle', 'Stone Circle', 1, 'Nobody knows who set the stones. On feast days they shine.',
+    [50, 'food', 30, 2], [80, 'food', 50, 4], [120, 'wood', 14, 6], 'Festivals give +20%', effect('pay', 'festivals', 0.2), 'the festivals'],
+  ['sunken_harbour', 'Sunken Harbour', 2, 'One night the sea took the old quay and its last ship.',
+    [150, 'food', 80, 3], [250, 'wood', 20, 5], [400, 'stone', 10, 9], 'Fishing +25%', effect('yield', ['fishing_dock', 'fish'], 0.25)],
+  ['water_wheel', 'Old Water Wheel', 2, 'It sawed the wood for the first houses of the valley.',
+    [150, 'food', 80, 3], [250, 'wood', 20, 5], [420, 'wood', 30, 8], 'Wood +10%', effect('yield', 'wood', 0.1)],
+  ['hot_spring', 'Hot Spring', 3, 'Shepherds warmed their hands here in the longest winter.',
+    [400, 'food', 200, 5], [700, 'stone', 30, 8], [1100, 'stone', 40, 13], 'Homes +5 happy', effect('happy', 'day', 5)],
+  ['ice_cave', 'Ice Cave', 3, 'The ice in this cave has never melted, not even in summer.',
+    [400, 'food', 200, 5], [700, 'wood', 40, 8], [1100, 'stone', 40, 14], 'Food store +15%', effect('store', 'food', 0.15)],
+  ['travellers_inn', "Travellers' Inn", 3, 'Its lamp showed the way to everyone who came over the pass.',
+    [450, 'food', 220, 5], [750, 'stone', 35, 9], [1200, 'wood', 70, 14], 'Wishes pay +10%', effect('pay', 'wishes', 0.1), "the villagers' wishes"],
+  ['old_lighthouse', 'Old Lighthouse', 4, 'For a hundred years its light brought every ship home.',
+    [900, 'food', 450, 6], [1500, 'stone', 80, 11], [2400, 'stone', 110, 20], 'Ships bring +10%', effect('pay', 'ships', 0.1), 'the trade of the ships'],
+  ['stone_bridge', 'Stone Bridge', 4, 'The brook broke it in one night. Caravans still tell of it.',
+    [850, 'food', 450, 6], [1400, 'wood', 130, 10], [2300, 'stone', 110, 18], 'Caravans 20% sooner', effect('time', 'caravans', 0.2)],
+  ['star_watch', 'Star Watch', 5, 'An old woman counted the stars here and drew them all.',
+    [2000, 'food', 900, 8], [3300, 'stone', 180, 15], [5000, 'wood', 350, 26], 'Research 10% quicker', effect('time', 'research', 0.1)],
+  ['ancient_gate', 'Gate of the Ancients', 5, 'Those who came first went through it. The sun remembers them.',
+    [2200, 'food', 1000, 8], [3500, 'stone', 200, 16], [5400, 'stone', 280, 30], 'Taxes +5%', effect('pay', 'taxes', 0.05)],
+];
+
+export const LANDMARKS: Record<LandmarkKind, LandmarkDef> = Object.fromEntries(LANDMARK_ROWS.map(
+  ([kind, name, age, story, clear, build, finish, short, does, waits]): [LandmarkKind, LandmarkDef] => {
+    const step = ([coins, what, amount, minutes]: StepRow): LandmarkStep => ({ coins, cost: { what, amount }, seconds: minutes * 60 });
+    return [kind, { kind, name, age, story, steps: [step(clear), step(build), step(finish)], gift: { short, effect: does, ...(waits ? { waits } : {}) } }];
+  })) as Record<LandmarkKind, LandmarkDef>;
+/** In the order they open. */
+export const LANDMARK_KINDS = Object.keys(LANDMARKS) as LandmarkKind[];
+
+/** Experience for each step of a landmark, for each age it belongs to. */
+export const LANDMARK_XP = 10;
+/** Villagers who walk out to work on a landmark, at most. */
+export const LANDMARK_WORKERS = 3;
+/** Share of outings that go to a finished landmark. */
+export const LANDMARK_VISITS = 0.08;
 
 /** With every post at the school filled, a research takes this much less time: a third at most. */
 export const TEACHERS_QUICKER = 1 / 3;

@@ -1,8 +1,9 @@
 // A short chain of goals that teaches the game and gives the player direction.
 
-import { BUILDINGS, ERAS, GOAL_WAIT_MINUTES, GROUPS, GROUP_INFO, LEVEL_OF, PLOT_COUNT, REGION_INFO, isKind, type BuildingKind, type Group, type Region, type TechKind } from './defs';
+import { BUILDINGS, ERAS, GOAL_WAIT_MINUTES, GROUPS, GROUP_INFO, LANDMARK_KINDS, LEVEL_OF, PLOT_COUNT, REGION_INFO, isKind, type BuildingKind, type Group, type Region, type TechKind } from './defs';
 import { atLeast, upkeepGroup, leftBehind } from './eras';
 import { handsFamily, handsOn } from './hands';
+import { FINISHED, landmarkStep, nextLandmark, nextStep, restored } from './landmarks';
 import { hands } from './research';
 import { flows } from './resources';
 import { addXp, filledCanalCount, improvementCost, onWildLand, plotRect, plotsBought, plotsOwned, regionAt, type GameState } from './state';
@@ -21,8 +22,12 @@ export interface Quest {
   group?: Group;
   /** The technology a goal asks the player to use, learned at the school. */
   tech?: TechKind;
+  /** A goal of restoring landmarks. Never two at once: none is brought forward (see `goalIndex`). */
+  landmark?: boolean;
   /** True while the goal is still out of reach: the ones after it come up first (see `goalIndex`). */
   waits?(state: GameState): boolean;
+  /** One that waits steps back even when it had come up. */
+  steps?: boolean;
   /** [current, target] */
   progress(state: GameState): [number, number];
 }
@@ -88,6 +93,28 @@ function schoolFarOff(state: GameState): boolean {
   const cost = improvementCost(state, school.kind);
   const income = flows(state);
   return (['coins', 'wood', 'stone'] as const).some((what) => cost[what] - state[what] > income[what].income * GOAL_WAIT_MINUTES);
+}
+
+/** True while there is nothing to do for a landmark: one is being worked on, none is open, or its next step takes longer than `GOAL_WAIT_MINUTES` to save for. */
+function landmarkFarOff(state: GameState): boolean {
+  const kind = nextLandmark(state);
+  if (!kind || state.restoring) return true;
+  const { coins, cost } = nextStep(state, kind)!;
+  const income = flows(state);
+  return coins - state.coins > income.coins.income * GOAL_WAIT_MINUTES || cost.amount - state[cost.what] > income[cost.what].income * GOAL_WAIT_MINUTES;
+}
+
+/** The first landmark, step by step; later goals count whole ones. */
+function landmarkGoal(count: number, reward: number): Quest {
+  const first = count === 1;
+  return {
+    id: `landmark${count}`, reward, landmark: true, steps: true, waits: landmarkFarOff,
+    text: first ? 'Restore an old place' : `Restore ${count} old places`,
+    progress: (s) => {
+      if (!first) return [Math.min(restored(s), count), count];
+      return [Math.max(0, ...LANDMARK_KINDS.filter((k) => k !== 'old_lighthouse').map((k) => landmarkStep(s, k))), FINISHED];
+    },
+  };
 }
 
 /** The goal of reaching an era: raise the town hall to it. */
@@ -158,6 +185,7 @@ export const QUESTS: Quest[] = [
   { id: 'school', text: 'Improve the school', reward: 400, waits: schoolFarOff, progress: (s) => [s.buildings.some((b) => atLeast(b.kind, 'school_2')) ? 1 : 0, 1] },
   { id: 'windmill', building: 'windmill', text: 'Build a windmill', reward: 300, progress: (s) => [count(s, 'windmill'), 1] },
   { id: 'sawmill', building: 'sawmill', text: 'Build a sawmill', reward: 200, progress: (s) => [count(s, 'sawmill'), 1] },
+  landmarkGoal(1, 300),
   { id: 'workshop', building: 'workshop', text: 'Build a workshop', reward: 200, progress: (s) => [count(s, 'workshop'), 1] },
   { id: 'duckhouse', building: 'duck_house', text: 'Build a duck house by the water', reward: 200, progress: (s) => [count(s, 'duck_house'), 1] },
   // What the school teaches, put to use: a field that sows itself, then pens that are collected without a tap.
@@ -184,11 +212,13 @@ export const QUESTS: Quest[] = [
   { id: 'watermill', building: 'water_mill', text: `Build a water mill on the ${REGION_INFO.river.name}`, reward: 900, progress: (s) => [Math.min(owned(s, 'water_mill'), 1), 1] },
   { id: 'autocollect', tech: 'herders', text: 'Have a pen with automatic collection', reward: 600, progress: (s) => [Math.min(herded(s), 1), 1] },
   { id: 'quarry', building: 'quarry', text: `Open a quarry in the ${REGION_INFO.hills.name}`, reward: 900, progress: (s) => [Math.min(owned(s, 'quarry'), 1), 1] },
+  landmarkGoal(3, 900),
   ...readyGoals(2),
   eraGoal('market_town', 3, 1500),
   { id: 'clocktower', building: 'clock_tower', text: 'Build a clock tower', reward: 900, progress: (s) => [count(s, 'clock_tower'), 1] },
   { id: 'caravan', building: 'caravan_stop', text: `Build a caravan stop on the ${REGION_INFO.road.name}`, reward: 1000, progress: (s) => [Math.min(owned(s, 'caravan_stop'), 1), 1] },
   { id: 'caravan1', text: "Fill a caravan's order", reward: 800, progress: (s) => [Math.min(s.stats.caravans, 1), 1] },
+  landmarkGoal(5, 1800),
   { id: 'mine', building: 'mine', text: 'Dig a mine in the hills', reward: 1500, progress: (s) => [Math.min(owned(s, 'mine'), 1), 1] },
   { id: 'regions4', text: 'Own land in all four regions', reward: 2500, progress: (s) => [regionsOwned(s).size, 4] },
   ...readyGoals(3),
@@ -294,16 +324,18 @@ export function questInEra(quest: number, era: number): number {
 /**
  * The goal the player is on: the first that is not paid (`state.quest`), or
  * while that one waits (`Quest.waits`) the next that does not. A goal that has
- * come up stays up. Goals that build on the one that waits (a technology, a
+ * come up stays up, unless it is one that steps back (`Quest.steps`: a landmark,
+ * while its workers are busy). Goals that build on the one that waits (a technology, a
  * group, an era) are never brought forward.
  */
 export function goalIndex(state: GameState): number {
   const first = QUESTS[state.quest];
-  if (!first?.waits || state.goalUp === state.quest || !first.waits(state)) return state.quest;
+  if (!first?.waits || (state.goalUp === state.quest && !first.steps) || !first.waits(state)) return state.quest;
   for (let i = state.quest + 1; i < QUESTS.length; i++) {
     const q = QUESTS[i]!;
-    if (q.tech || q.group || q.era !== undefined) break;
-    if (!state.goalsPaid.includes(q.id)) return i;
+    // Nothing builds on a landmark: every goal but another one may pass it.
+    if (!first.landmark && (q.tech || q.group || q.era !== undefined)) break;
+    if (!q.landmark && !state.goalsPaid.includes(q.id)) return i;
   }
   return state.quest;
 }

@@ -1,5 +1,5 @@
-// Draws the twelve landmarks (see landmarks.ts), each at the step its restoring
-// has reached. A village without any draws nothing and loads nothing.
+// Draws the twelve landmarks (see src/sim/landmarks.ts), each at the step its
+// restoring has reached. A land laid without them draws and loads nothing.
 //
 // Up close each is one draw, left out when off screen, and one more for a part
 // that moves; from high up all twelve are one draw of their far models, and the
@@ -8,12 +8,12 @@
 // chimney smoke, so none of that costs a draw.
 
 import * as THREE from 'three';
+import { LANDMARK_KINDS, type LandmarkKind } from '../sim/defs';
+import { FINISHED, type LandmarkSite, type LandmarkSteps } from '../sim/landmarks';
 import type { BorderLand } from './border';
 import { SHADOW_LAYER, movePart } from './instances';
-import { FINISHED, type LandmarkSite, type LandmarkSteps } from './landmarks';
 import type { ModelLibrary, ModelPart } from './models';
 import { motionOf, type Motion } from './motion';
-import { LANDMARK_KINDS, type LandmarkKind } from './pack';
 import type { Terrain } from './terrain';
 
 /** The sea laps a little over the foot of what stands in it. */

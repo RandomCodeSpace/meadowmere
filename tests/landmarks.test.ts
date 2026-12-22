@@ -7,14 +7,17 @@ import { describe, expect, it } from 'vitest';
 import { NO_SEA, riverAt } from '../src/sim/coast';
 import { MAP_H, MAP_W } from '../src/sim/defs';
 import { deserialize, type SaveData } from '../src/sim/save';
-import { newGame, townHall } from '../src/sim/state';
+import { TOWNHALL_X, TOWNHALL_Y, newGame, townHall } from '../src/sim/state';
 import { BorderLand } from '../src/render/border';
 import { Ships } from '../src/render/harbour';
-import { FINISHED, landmarkSites, onPad, type LandmarkSteps } from '../src/render/landmarks';
+import { LANDMARK_KINDS } from '../src/sim/defs';
+import { FINISHED, landmarkSite, landmarkSites, wayOut, type LandmarkSteps } from '../src/sim/landmarks';
+import { findPath, throughWoods } from '../src/sim/path';
+import { onPad } from '../src/render/landmarks';
 import { ARRIVE, Landmarks, stepsFromLink } from '../src/render/landmarkview';
 import { readLand } from '../src/render/landfile';
 import type { ModelLibrary } from '../src/render/models';
-import { LANDMARK_KINDS, landmarkModelKeys } from '../src/render/pack';
+import { landmarkModelKeys } from '../src/render/pack';
 import { Terrain } from '../src/render/terrain';
 import { LANDMARK_VIEW, WORLD_SPAN, fitView } from '../src/render/view';
 
@@ -33,18 +36,18 @@ describe('where the landmarks stand', () => {
   it('has a place for all twelve in every village, always the same one', () => {
     expect(SAVES).toHaveLength(3);
     for (const { name, land } of lands) {
-      const sites = landmarkSites(land);
+      const sites = landmarkSites(land.village);
       expect(sites.map((s) => s.kind).sort(), name).toEqual([...LANDMARK_KINDS].sort());
-      expect(landmarkSites(new BorderLand(land.village))).toEqual(sites);
+      expect(landmarkSites({ ...land.village })).toEqual(sites);
     }
     // Villages differ in where they stand, and in which stands first.
-    const first = new Set(lands.map(({ land }) => landmarkSites(land).find((s) => s.area === 'forest')!.kind));
+    const first = new Set(lands.map(({ land }) => landmarkSites(land.village).find((s) => s.area === 'forest')!.kind));
     expect(first.size).toBe(3);
   });
 
   it('is never on the map, so never on land a village can own', () => {
     for (const { name, land } of lands) {
-      for (const { kind, x, z, half } of landmarkSites(land)) {
+      for (const { kind, x, z, half } of landmarkSites(land.village)) {
         // The lighthouse has its place already.
         if (kind !== 'old_lighthouse') expect(Math.max(-x, x - MAP_W, -z, z - MAP_H), `${name} ${kind}`).toBeGreaterThanOrEqual(half + 0.2);
       }
@@ -55,7 +58,7 @@ describe('where the landmarks stand', () => {
     for (const [width, height] of [[852, 393], [932, 430], [667, 375], [1180, 820], [1920, 1080]] as const) {
       for (const cover of [0, height * 0.3]) {
         for (const { name, land } of lands) {
-          for (const { kind, x, z } of landmarkSites(land)) {
+          for (const { kind, x, z } of landmarkSites(land.village)) {
             const view = { x, z, span: 18 };
             fitView(view, width, height, MAP_W, MAP_H, 6, 40, cover, LANDMARK_VIEW);
             expect(view, `${name} ${kind} on ${width}x${height}`).toEqual({ x, z, span: 18 });
@@ -71,7 +74,7 @@ describe('where the landmarks stand', () => {
 
   it('hides no landmark behind another', () => {
     for (const { name, land } of lands) {
-      const sites = landmarkSites(land);
+      const sites = landmarkSites(land.village);
       for (const front of sites) {
         for (const back of sites) {
           const up = (front.x + front.z - back.x - back.z) / Math.sqrt(6);
@@ -85,7 +88,7 @@ describe('where the landmarks stand', () => {
 
   it('leaves the road free where the merchant and the caravan come into sight, seven tiles past the edge', () => {
     for (const { land } of lands) {
-      const { x, half } = landmarkSites(land).find((s) => s.kind === 'stone_bridge')!;
+      const { x, half } = landmarkSites(land.village).find((s) => s.kind === 'stone_bridge')!;
       expect(x + half).toBeLessThan(-7.5);
     }
   });
@@ -94,7 +97,7 @@ describe('where the landmarks stand', () => {
     // The camera looks along -(1, 1, 1): ground x + z further up the screen, x - z across it; what is `tall` rises above its ground.
     const [tall, aspect] = [6, 852 / 393];
     for (const { name, land } of lands) {
-      for (const { kind, x, z, half } of landmarkSites(land)) {
+      for (const { kind, x, z, half } of landmarkSites(land.village)) {
         const up = ((MAP_W + MAP_H) / 2 - (x + z)) / Math.sqrt(6);
         const across = Math.abs(x - z) / Math.SQRT2;
         // The lighthouse stands on its cape, off to the right.
@@ -108,7 +111,7 @@ describe('where the landmarks stand', () => {
 
   it('is on dry ground clear of river and road, but for what belongs in the water or on the road', () => {
     for (const { name, land } of lands) {
-      for (const { kind, x, z, half } of landmarkSites(land)) {
+      for (const { kind, x, z, half } of landmarkSites(land.village)) {
         const at = `${name} ${kind}`;
         for (const dx of [-1, 1]) for (const dz of [-1, 1]) expect(riverAt(land.village, Math.floor(x + dx), Math.floor(z + dz)), at).toBe(false);
         if (kind === 'sunken_harbour' || kind === 'whale_bones') {
@@ -125,7 +128,7 @@ describe('where the landmarks stand', () => {
 
   it('leaves room between any two of them', () => {
     for (const { name, land } of lands) {
-      const sites = landmarkSites(land);
+      const sites = landmarkSites(land.village);
       for (const a of sites) for (const b of sites) if (a !== b) expect(Math.hypot(a.x - b.x, a.z - b.z), `${name} ${a.kind} ${b.kind}`).toBeGreaterThan(a.half + b.half + 0.9);
     }
   });
@@ -134,7 +137,7 @@ describe('where the landmarks stand', () => {
     const models = { get: () => new THREE.BoxGeometry(1, 1, 3).toNonIndexed(), still: new Map(), parts: new Map(), resolve: (key: string) => key, has: () => true } as unknown as ModelLibrary;
     for (const state of [...SAVES, ...SEEDS.slice(0, 12).map((seed) => newGame(seed))]) {
       const land = new BorderLand(state);
-      const wet = landmarkSites(land).filter((s) => s.kind === 'sunken_harbour' || s.kind === 'whale_bones');
+      const wet = landmarkSites(land.village).filter((s) => s.kind === 'sunken_harbour' || s.kind === 'whale_bones');
       const ships = new Ships(new THREE.Scene(), models, () => {});
       const hall = townHall(state)!;
       ships.chart(land);
@@ -147,8 +150,22 @@ describe('where the landmarks stand', () => {
     }
   });
 
+  it('can be walked to from the town hall of a new village, nearly every one', () => {
+    let reached = 0;
+    const states = SEEDS.slice(0, 12).map((seed) => newGame(seed));
+    for (const state of [...SAVES, ...states]) {
+      for (const kind of LANDMARK_KINDS) {
+        const way = wayOut(landmarkSite(state, kind)!, (x, y) => throughWoods(state, x, y));
+        expect(way, `${state.seed} ${kind}`).toBeGreaterThanOrEqual(0);
+        if (!states.includes(state)) continue;
+        if (findPath(state, TOWNHALL_X, TOWNHALL_Y + 3, { x: way % MAP_W, y: Math.floor(way / MAP_W), w: 1, h: 1 }, undefined, true)) reached++;
+      }
+    }
+    expect(reached / (states.length * LANDMARK_KINDS.length)).toBeGreaterThan(0.95);
+  });
+
   it('has none by a coast that is not there', () => {
-    const sites = landmarkSites(new BorderLand({ seed: 5, waterVersion: 2, headlands: NO_SEA }));
+    const sites = landmarkSites({ seed: 5, waterVersion: 2, headlands: NO_SEA });
     expect(sites.map((s) => s.area)).not.toContain('coast');
     expect(sites).toHaveLength(9);
   });
@@ -162,7 +179,7 @@ describe('the ground they stand on', () => {
   it('is level and clear of woods, and as it always was in a village without them', () => {
     for (const village of [VILLAGES[0]!, VILLAGES[205]!, VILLAGES[VILLAGES.length - 1]!]) {
       const land = new BorderLand(village, true);
-      expect(land.landmarks).toEqual(landmarkSites(new BorderLand(village)));
+      expect(land.landmarks).toEqual(landmarkSites(village));
       const terrain = terrainOf(land);
       for (const site of land.landmarks) {
         if (!onPad(site)) continue;

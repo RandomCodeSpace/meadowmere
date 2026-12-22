@@ -27,7 +27,7 @@
 // Node runs this file directly in the build tool, so the import names the file in full.
 import {
   ANIMAL_VARIANTS, BOUNDARY_CORNERS, BUILDINGS, FAR_MODELS, CITIZEN_BODIES, CITIZEN_CHILD_HEAD, CITIZEN_HEADS,
-  CITIZEN_JOB_HEADS, CROP_ORDER, MODEL_VARIANTS, STAND_INS,
+  CITIZEN_JOB_HEADS, CROP_ORDER, LANDMARK_KINDS, MODEL_VARIANTS, STAND_INS,
   type BuildingKind,
 } from '../sim/defs.ts';
 import { LAST_AGE, LOOK_FROM, ageLookOf, citizenModel, cornerModel, familyBase, lookKeys, lookModel, lookOf } from '../sim/looks.ts';
@@ -40,17 +40,7 @@ export const BASE_PACK_FILE = 'models-base.bin';
 export const agePackFile = (age: number): string => `models-a${age}.bin`;
 export const AGE_PACK_FILES: readonly string[] = Array.from({ length: LAST_AGE }, (_, i) => agePackFile(i + 1));
 
-/** The old places of the outer regions, by area (docs/research.md, "Landmarks"). Models: `<name>_<step>`, step 0 to 3 (art/landkit.py), each with a `_far`. */
-export const LANDMARKS = {
-  coast: ['old_lighthouse', 'sunken_harbour', 'whale_bones'],
-  mountains: ['hot_spring', 'star_watch', 'ice_cave'],
-  forest: ['hollow_tree', 'stone_circle', 'water_wheel'],
-  road: ['travellers_inn', 'stone_bridge', 'ancient_gate'],
-} as const;
-export type LandmarkArea = keyof typeof LANDMARKS;
-export type LandmarkKind = (typeof LANDMARKS)[LandmarkArea][number];
-export const LANDMARK_KINDS: readonly LandmarkKind[] = Object.values(LANDMARKS).flat();
-/** Ruin, cleared, being built, finished. */
+/** The models of a landmark (see src/sim/landmarks.ts), `<name>_<step>`: ruin, cleared, being built, finished, each with a `_far` (art/landkit.py). */
 export const LANDMARK_STEPS = 4;
 /** Their models have a pack of their own: only a village that shows landmarks loads it, after the first frame. */
 export const LANDMARK_PACK_FILE = 'models-landmarks.bin';

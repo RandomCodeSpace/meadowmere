@@ -20,12 +20,13 @@
 // what is on screen.
 
 import * as THREE from 'three';
-import { NO_SEA, RIVER_MOUTH_Y, SEA_VERSION, coastAt, riverAt, riverLine, type CoastVillage } from '../sim/coast';
+import { NO_SEA, coastAt, oldRoadAt, riverAt, riverAway, type CoastVillage } from '../sim/coast';
 import { MAP_H, MAP_W } from '../sim/defs';
-import { RIVER_HALF, ROAD_Y, hash2, riverCentre, smoothNoise } from '../sim/state';
+import { RIVER_HALF, ROAD_Y, hash2, smoothNoise } from '../sim/state';
 import { groundAt } from './ground';
 import { LAMP } from './harbour';
-import { landmarkSites, woodsBy, type LandmarkSite } from './landmarks';
+import { landmarkSites, type LandmarkSite } from '../sim/landmarks';
+import { woodsBy } from './landmarks';
 import type { LandFile } from './landfile';
 import type { ModelLibrary } from './models';
 import { ROAD_HALF, ROAD_PAST } from './soil';
@@ -82,7 +83,6 @@ export class BorderLand {
   /** Whether there is a sea in the east. */
   readonly sea: boolean;
   private weights = [0, 0, 0, 0];
-  private roadPhase: number;
   private mix = new THREE.Color();
   /** Where the land ends in each row, from FIRST_ROW on, smoothed over a few rows so the shore is no staircase. */
   private shores: Float64Array;
@@ -95,7 +95,6 @@ export class BorderLand {
     this.coast = new Shoreline(village);
     this.seed = village.seed;
     this.sea = village.headlands !== NO_SEA;
-    this.roadPhase = hash2(village.seed, 3, 811) * Math.PI * 2;
     const rows = MAP_H - 2 * FIRST_ROW;
     this.shores = new Float64Array(rows);
     for (let k = 0; k < rows; k++) {
@@ -103,7 +102,7 @@ export class BorderLand {
       for (let d = -2; d <= 2; d++) sum += coastAt(village, FIRST_ROW + k + d) * (3 - Math.abs(d));
       this.shores[k] = sum / 9;
     }
-    this.landmarks = landmarks ? landmarkSites(this) : [];
+    this.landmarks = landmarks ? landmarkSites(village) : [];
   }
 
   /** The x where the land ends at height `z`, a smooth line. Infinity without a sea. */
@@ -168,18 +167,14 @@ export class BorderLand {
     return Math.hypot(Math.max(0, -x, x - MAP_W), Math.max(0, -z, z - MAP_H));
   }
 
-  /** The middle of the western road at x (x < 0): straight out of the valley, then winding away. */
+  /** The middle of the western road at x (x < 0). */
   roadZ(x: number): number {
-    const out = Math.max(0, -x);
-    const t = smooth(0, 20, out);
-    return ROAD_Y + 0.5 + t * t * (2.4 * Math.sin(out / 11 + this.roadPhase) + 1.1 * Math.sin(out / 4.7 + this.roadPhase * 2) * smooth(10, 30, out));
+    return oldRoadAt(this.seed, x);
   }
 
   /** How far a point is from the river's middle, where the river runs past the map's edges. Infinity elsewhere. */
   riverDistance(x: number, z: number): number {
-    if (z >= 0 && z <= MAP_H) return Infinity;
-    if (this.village.waterVersion >= SEA_VERSION) return z > RIVER_MOUTH_Y ? Math.abs(x - riverLine(z, this.seed)) : Infinity;
-    return Math.abs(x - riverCentre(z, this.seed));
+    return riverAway(this.village, x, z);
   }
 
   /** How open a point is to high ground: 0 in the river's gorge, the road's pass and at the west side's southern end, up to 1. */
