@@ -411,7 +411,7 @@ function iconTexture(emoji: string, background: string): THREE.CanvasTexture {
   const texture = new THREE.CanvasTexture(canvas);
   if (!atlas) {
     atlas = new Image();
-    atlas.src = import.meta.env.BASE_URL + 'icons/village.svg';
+    atlas.src = import.meta.env.BASE_URL + 'icons/village.webp';
   }
   const image = atlas;
   const tile = iconIndex(emoji);

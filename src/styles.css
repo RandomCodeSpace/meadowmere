@@ -148,7 +148,7 @@ html.installed body {
   vertical-align: -0.25em;
   flex: none;
   pointer-events: none;
-  background: url('/icons/village.svg') no-repeat;
+  background: url('/icons/village.webp') no-repeat;
   background-size: 1000% 1000%;
 }
 

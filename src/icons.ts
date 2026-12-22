@@ -1,4 +1,5 @@
-// The simulation's existing symbols select tiles in icons/village.svg.
+// The simulation's existing symbols select tiles in icons/village.webp, which
+// art/build_icons.py renders in this order from small models.
 // Both the interface and the world markers use the same artwork.
 const tiles = [
   ['wheat', '🌾'],
@@ -96,6 +97,10 @@ const tiles = [
   ['paint', '🎨'],
   ['pie', '🥧'],
   ['festival', '🎺'],
+  ['seeds', '🌰'],
+  ['sickle', '🥄'],
+  ['settings', '🔧'],
+  ['letter', '✉'],
   ['unknown', '❔'],
 ] as const;
 
