@@ -481,8 +481,13 @@ export class Hud {
     line.classList.toggle('show', text !== null);
   }
 
+  /** An age is about to begin: its emblem is fetched while the light is on its way. */
+  foretell(): void {
+    new Image().src = `${this.baseUrl}icons/ages.webp`;
+  }
+
   /**
-   * The name of a new era under its hall, gone again after a
+   * The emblem and the name of a new era under its hall, gone again after a
    * few seconds. One element, reused; it never takes a touch.
    */
   celebrate(era: number): void {
@@ -498,7 +503,7 @@ export class Hud {
       });
       this.ui.append(banner);
     }
-    banner.innerHTML = `<b class="cut">${def.name}</b><small class="cut">${era + 1}/${ERAS.length}</small>`;
+    banner.innerHTML = `<span class="emblem" aria-hidden="true" style="background-position:${(era * 100) / (ERAS.length - 1)}% 0"></span><b class="cut">${def.name}</b><small class="cut">${era + 1}/${ERAS.length}</small>`;
     banner.hidden = false;
     // Restart the animation when a second era comes before the first banner is gone.
     banner.classList.remove('show');

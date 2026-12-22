@@ -4,7 +4,7 @@
 
 Every icon is modelled facing the viewer (X right, Z up, -Y towards the eye),
 turned a little so that its side shows, and lit by the village's sun. Output:
-art/icons/<name>.png (192 px, transparent). `tools/icons.py` packs the atlas.
+art/icons/<name>.png (192 px, transparent). `atlas` packs the sheet of icons, `emblems` (alone: `-- ages`) that of the ages.
 """
 import math
 import os
@@ -1351,9 +1351,33 @@ def atlas(tile=96, cols=10):
     print("ATLAS", len(names), os.path.getsize(path))
 
 
+def emblems():
+    """public/icons/ages.webp: the emblems of the seven ages in a row at full size, for the moment an age begins (src/ui/hud.ts)."""
+    import numpy as np
+    sheet = np.zeros((SIZE, 7*SIZE, 4), np.float32)
+    for i in range(7):
+        img = bpy.data.images.load(os.path.join(OUT, f"age-{i+1}.png"))
+        px = np.empty(SIZE*SIZE*4, np.float32)
+        img.pixels.foreach_get(px)
+        sheet[:, i*SIZE:(i+1)*SIZE] = px.reshape(SIZE, SIZE, 4)
+        bpy.data.images.remove(img)
+    out = bpy.data.images.new("ages", 7*SIZE, SIZE, alpha=True)
+    out.pixels.foreach_set(sheet.ravel())
+    bpy.context.scene.render.image_settings.file_format = "WEBP"
+    bpy.context.scene.render.image_settings.color_mode = "RGBA"
+    path = os.path.join(c.ROOT, "public", "icons", "ages.webp")
+    out.filepath_raw = path
+    out.file_format = "WEBP"
+    out.save(quality=88)
+    print("AGES", os.path.getsize(path))
+
+
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)
     asked = sys.argv[sys.argv.index("--")+1:] if "--" in sys.argv else list(ICONS)
+    if asked == ["ages"]:
+        emblems()
+        sys.exit()
     if asked == ["atlas"]:
         asked = []
     for one in asked:
@@ -1362,3 +1386,5 @@ if __name__ == "__main__":
         except Exception as e:
             print("FAIL", one, repr(e))
     atlas()
+    if any(one.startswith("age-") for one in asked):
+        emblems()

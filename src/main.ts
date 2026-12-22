@@ -2294,6 +2294,7 @@ class Game {
     this.lastEraPopAt = 0;
     this.renderer.startEraTransition(fromEra, toEra);
     this.audio.play('erawave');
+    this.hud.foretell();
     const hall = townHall(this.state);
     if (!hall) return;
     const c = centreOf(hall);

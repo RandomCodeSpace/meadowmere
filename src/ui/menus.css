@@ -960,7 +960,7 @@
 #era-banner {
   position: absolute;
   left: 50%;
-  top: 76%;
+  top: 74%;
   z-index: 30;
   display: grid;
   justify-items: center;
@@ -975,6 +975,14 @@
 #era-banner.show { animation: era-in 0.5s cubic-bezier(0.2, 1.6, 0.4, 1) forwards, era-out 0.45s ease-in 2.1s forwards; }
 /* Over an open strip, for a player who is not taken away from it. */
 #ui.menu-open:not(.hushed) #era-banner { top: 42%; }
+#era-banner .emblem {
+  width: calc(76 * var(--u));
+  height: calc(76 * var(--u));
+  margin-bottom: calc(-4 * var(--u));
+  background: url('/icons/ages.webp') no-repeat;
+  background-size: 700% 100%;
+  filter: drop-shadow(0 calc(3 * var(--u)) calc(4 * var(--u)) #27441d70);
+}
 #era-banner b { font-size: calc(46 * var(--u)); -webkit-text-stroke-width: calc(10 * var(--u)); }
 
 #age-line {
