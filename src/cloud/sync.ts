@@ -22,6 +22,9 @@ function readSession(): Session | null {
   } catch { return null; }
 }
 
+/** The cloud copy holds what this game does not know. It is left as it is, and nothing is saved over it. */
+export const NEWER = 'Your cloud village is from a newer game. Please update the game: close it and open it again.';
+
 const nudgeKey = 'meadowmere.cloud.nudged';
 
 export class Cloud {
@@ -160,6 +163,7 @@ export class Cloud {
     // Keep uploads paused but allow a deliberate rollback from history.
     this.unreadable = head.revision;
     this.conflict = undefined;
+    this.hud.toast(NEWER, 'bad');
     throw new CloudError(422);
   }
 
@@ -247,7 +251,7 @@ export class Cloud {
         this.disconnect();
         this.message = 'Please sign in again. Your village is still here.';
       } else if (e instanceof CloudError && e.status === 422) {
-        this.message = 'Cannot read this save. Check for a game update.';
+        this.message = NEWER;
       } else {
         this.message = manual ? 'Could not finish. Please try again.' : 'Cloud save paused. Trying again soon.';
         this.retry = Math.min(this.retry * 2 || 10000, 300000);
