@@ -371,6 +371,8 @@ interface PartMotion extends WalkerPose {
 }
 
 interface Drawn {
+  kind: BuildingKind;
+  constructing: boolean;
   key: string;
   /** The tile it was drawn on: buildings move when the village is rearranged. */
   x: number;
@@ -1266,6 +1268,12 @@ export class GameRenderer {
   private productColors = new Map<BuildingKind, [THREE.Color, THREE.Color]>();
   visibleAnimals = 0;
   private lastRev = -1;
+  /** Incremented only when buildings are added, removed or moved (not on in-place level upgrades). */
+  private layoutRev = 0;
+  private lastBuildingCount = -1;
+  private lastRegrowthKey = -1;
+  private flatIds = new Map<number, number>();
+  private deferShadowFrame = false;
   private herdRev = 0;
   private cropState: GameState | null = null;
   private cropRev = -1;
@@ -1285,8 +1293,6 @@ export class GameRenderer {
   private groundKey = 0;
   private groundDue = false;
   private groundAt = -1;
-  /** When the shadow map was last redrawn for a bounce, on the render clock. */
-  private shadowAt = -1;
   private lastState: GameState | null = null;
 
   private crowd: Crowd;
@@ -2272,6 +2278,10 @@ export class GameRenderer {
       for (const pool of this.pools.values()) pool.clear();
       this.parkedCaravan = '';
       this.drawn.clear();
+      this.flatIds.clear();
+      this.lastBuildingCount = -1;
+      this.lastRegrowthKey = -1;
+      this.layoutRev++;
       // The signposts' key (rev and plots bought) can repeat in another village.
       this.signs.clear();
       this.signKey = NaN;
@@ -2316,6 +2326,7 @@ export class GameRenderer {
     // Buildings that were already there when the village loaded just appear;
     // ones placed afterwards spring up.
     const loading = this.lastRev === -1;
+    const fullSync = this.lastRev === -2;
     const pending = !loading ? this.pendingEraStart : null;
     if (pending) {
       this.pendingEraStart = null;
@@ -2323,6 +2334,99 @@ export class GameRenderer {
     }
     const displayEra = pending ? pending.to : state.era;
     this.lastRev = state.rev;
+    let regrowthKey = state.regrowth.length;
+    for (let i = 0; i < state.regrowth.length; i++) {
+      const tree = state.regrowth[i]!;
+      regrowthKey = (regrowthKey * 31 + tree.id * 2 + (state.time - tree.cutAt < TREE_REGROW_SECONDS / 2 ? 0 : 1)) | 0;
+    }
+
+    // Fast path for in-place level upgrades (e.g. cottage_6 -> cottage_7):
+    // updates only the changed building(s) without rescanning water, canals, terrain, life, crates or signs.
+    if (
+      !loading
+      && !fullSync
+      && !pending
+      && displayEra === this.shownEra
+      && state.waterRev === this.lastWaterRev
+      && state.buildings.length === this.lastBuildingCount
+      && regrowthKey === this.lastRegrowthKey
+    ) {
+      let inPlace = true;
+      let upgraded: Building[] | null = null;
+      for (let i = 0; i < state.buildings.length; i++) {
+        const b = state.buildings[i]!;
+        if (BUILDINGS[b.kind].flat) {
+          if (this.flatIds.get(b.id) !== tileIndex(b.x, b.y)) {
+            inPlace = false;
+            break;
+          }
+          continue;
+        }
+        const d = this.drawn.get(b.id);
+        if (!d || d.x !== b.x || d.y !== b.y || BASE_KIND[d.kind] !== BASE_KIND[b.kind]) {
+          inPlace = false;
+          break;
+        }
+        if (d.kind !== b.kind || Boolean(b.construction) !== d.constructing || d.constructing) {
+          const base = BASE_KIND[b.kind] ?? b.kind;
+          if (SMOKY.has(base) && !BUILDINGS[b.kind].housing && (LEVEL_OF[d.kind] === STEAM_AGE) !== (LEVEL_OF[b.kind] === STEAM_AGE)) {
+            inPlace = false;
+            break;
+          }
+          (upgraded ??= []).push(b);
+        }
+      }
+      if (inPlace) {
+        let shadowTouched = false;
+        let glowTouched = false;
+        let animalTouched = false;
+        if (upgraded) {
+          for (let i = 0; i < upgraded.length; i++) {
+            const b = upgraded[i]!;
+            const d = this.drawn.get(b.id)!;
+            const look = boundaryLook(state, b.kind, b.x, b.y, displayEra);
+            const frame = b.construction && state.time - b.construction.startedAt >= buildTime(state, b.construction.kind) / 2;
+            const key = frame ? 'construction_frame' : look ? this.models.resolve(look.main.model) : this.modelOf(b.kind, b.x, b.y, state.seed, displayEra);
+            const turns = look ? look.main.turns : GameRenderer.waterTurns(state, b.kind, b.x, b.y);
+            const extraKey = frame ? null : this.extraOf(key, look);
+            const extraTurns = look?.extra?.turns ?? 0;
+            d.kind = b.kind;
+            d.constructing = Boolean(b.construction);
+            if (d.key === key && d.turns === turns && d.extraKey === extraKey && d.extraTurns === extraTurns) continue;
+            if (this.eraItems.length > 0) {
+              for (let j = 0; j < this.eraItems.length; j++) {
+                if (this.eraItems[j]!.building.id === b.id) this.eraItems[j]!.phase = 3;
+              }
+            }
+            const prevKey = d.key;
+            const oldPool = this.pool(prevKey);
+            oldPool.remove(b.id);
+            if (d.extraKey) this.pool(d.extraKey).remove(-b.id);
+            d.key = key;
+            d.turns = turns;
+            d.extraKey = extraKey;
+            d.extraTurns = extraTurns;
+            this.drawPieces(b, d);
+            const newPool = this.pool(key);
+            if (oldPool.castsShadow || newPool.castsShadow) shadowTouched = true;
+            if (GLOWS[prevKey] || GLOWS[key] || HEARTHS[prevKey] || HEARTHS[key] || prevKey === 'construction_frame' || prevKey === 'construction') glowTouched = true;
+            if (BUILDINGS[b.kind].produce?.animal) animalTouched = true;
+            if (!look) this.pops.push({ building: b, crop: false, start: this.clock });
+          }
+        }
+        if (animalTouched) this.herdRev++;
+        if (glowTouched) this.glowsDirty = true;
+        if (shadowTouched) {
+          this.shadowsDirty = true;
+          this.deferShadowFrame = true;
+        }
+        if (upgraded && !this.eraAnimating) this.pruneDue = true;
+        return;
+      }
+    }
+
+    this.lastBuildingCount = state.buildings.length;
+    this.lastRegrowthKey = regrowthKey;
     let waterChanged = loading;
     let changedOutsideWave = loading;
     let glowChanged = loading;
@@ -2358,6 +2462,7 @@ export class GameRenderer {
     this.trees.length = 0;
     this.roads.length = 0;
     this.markets.length = 0;
+    this.flatIds.clear();
     this.hall = null;
     this.stop = null;
     let paths = 0;
@@ -2378,7 +2483,10 @@ export class GameRenderer {
       if (isKind(b.kind, 'townhall')) this.hall = b;
       if (isKind(b.kind, 'caravan_stop')) this.stop ??= b;
       if (isKind(b.kind, 'market')) this.markets.push(b);
-      if (def.flat) continue;
+      if (def.flat) {
+        this.flatIds.set(b.id, tileIndex(b.x, b.y));
+        continue;
+      }
       // Fences and walls follow their row: straight, turned or a corner, from
       // their neighbours. Homes, trees and rocks are drawn with one of a few
       // look-alikes, chosen by their tile.
@@ -2422,17 +2530,19 @@ export class GameRenderer {
           drawn.cropSeen = false;
         }
         const prevKey = drawn.key;
+        drawn.kind = b.kind;
+        drawn.constructing = Boolean(b.construction);
         drawn.x = b.x;
         drawn.y = b.y;
         drawn.key = key;
         drawn.turns = turns;
         drawn.extraKey = extraKey;
         drawn.extraTurns = extraTurns;
-        if (moved || GLOWS[prevKey] || GLOWS[key] || prevKey === 'construction_frame' || prevKey === 'construction') {
+        if (moved || GLOWS[prevKey] || GLOWS[key] || HEARTHS[prevKey] || HEARTHS[key] || prevKey === 'construction_frame' || prevKey === 'construction') {
           glowChanged = true;
         }
       } else {
-        drawn = { key, x: b.x, y: b.y, turns, extraKey, extraTurns, cropKey: null, cropSeen: !loading, channel: hasWaterChannel(b.kind) };
+        drawn = { kind: b.kind, constructing: Boolean(b.construction), key, x: b.x, y: b.y, turns, extraKey, extraTurns, cropKey: null, cropSeen: !loading, channel: hasWaterChannel(b.kind) };
         this.drawn.set(b.id, drawn);
         glowChanged = true;
       }
@@ -2474,10 +2584,12 @@ export class GameRenderer {
       this.settleGround(state);
       this.groundKey = occupied;
       this.groundDue = false;
+      this.layoutRev++;
       this.syncLife(state);
     } else if (occupied !== this.groundKey || canalChanged) {
       this.groundKey = occupied;
       this.groundDue = true;
+      this.layoutRev++;
       glowChanged = true;
       this.syncLife(state);
     }
@@ -2865,7 +2977,6 @@ export class GameRenderer {
   private animatePops(): void {
     const pops = this.pops;
     if (pops.length === 0) return;
-    let casting = false;
     let settled = false;
     for (let i = pops.length - 1; i >= 0; i--) {
       const pop = pops[i]!;
@@ -2882,11 +2993,13 @@ export class GameRenderer {
           const m = this.placeMatrix(pop.building, wide, tall);
           if (!pool.setChunkMatrix(pop.building.id, m)) pool.add(pop.building.id, m);
         } else {
-          this.drawPieces(pop.building, drawn!, wide, tall);
-          if (pool.castsShadow) {
-            casting = true;
-            if (t >= 1) settled = true;
+          if (t < 1 && !drawn!.extraKey) {
+            const m = this.placeMatrix(pop.building, wide, tall, drawn!.turns);
+            if (!pool.setChunkMatrix(pop.building.id, m)) this.drawPieces(pop.building, drawn!, wide, tall);
+          } else {
+            this.drawPieces(pop.building, drawn!, wide, tall);
           }
+          if (pool.castsShadow && t >= 1) settled = true;
         }
       }
       if (t >= 1 || !key) {
@@ -2894,13 +3007,8 @@ export class GameRenderer {
         pops.pop();
       }
     }
-    // The shadow map is costly to redraw: follow a bouncing building about
-    // twelve times a second, and once more when it comes to rest. Things that
-    // cast no shadow (a field) never ask for it.
-    if (settled || (casting && this.clock - this.shadowAt > 0.08)) {
-      this.shadowAt = this.clock;
-      this.shadowsDirty = true;
-    }
+    // Redraw the shadow map once the bouncing building settles instead of every 80 ms during a 0.4 s spring.
+    if (settled) this.shadowsDirty = true;
   }
 
   /** Animates quick squash-and-stretch/shake reactions on tapped items without dirtying shadows. */
@@ -2990,7 +3098,7 @@ export class GameRenderer {
    * cleared, never every frame.
    */
   private syncCart(state: GameState): void {
-    const rev = merchantHere(state) ? state.rev : -1;
+    const rev = merchantHere(state) ? this.layoutRev : -1;
     const wagon = this.models.resolve(merchantModel(this.shownAge));
     if (rev === this.cartRev && state === this.cartState && wagon === this.wagon) return;
     if (this.wagon && wagon !== this.wagon) this.pool(this.wagon).remove(CART_ID);
@@ -3061,10 +3169,10 @@ export class GameRenderer {
    */
   private syncMarketCrates(state: GameState): void {
     const held = state.food > 0 ? (1 << CRATES.length) - 1 : 0;
-    if (held === this.cratesHeld && state.rev === this.cratesRev && state === this.cratesState) return;
+    if (held === this.cratesHeld && this.layoutRev === this.cratesRev && state === this.cratesState) return;
     this.cratesState = state;
     this.cratesHeld = held;
-    this.cratesRev = state.rev;
+    this.cratesRev = this.layoutRev;
     for (const id of this.crateIds) for (const crate of CRATES) this.pool(crate).remove(id);
     this.crateIds.length = 0;
     for (const market of this.markets) {
@@ -3292,7 +3400,7 @@ export class GameRenderer {
     }
     const valley = state.level >= this.cachedLandLevel && state.coins >= this.cachedLandPrice;
     const ring = state.coins >= this.cachedRingPrice;
-    const signKey = valley || ring ? (state.rev * 64 + this.cachedBought) * 4 + (valley ? 1 : 0) + (ring ? 2 : 0) : -1;
+    const signKey = valley || ring ? (this.layoutRev * 64 + this.cachedBought) * 4 + (valley ? 1 : 0) + (ring ? 2 : 0) : -1;
     if (signKey !== this.signKey && !this.eraAnimating) {
       this.signKey = signKey;
       this.placeSigns(state, signKey >= 0);
@@ -3979,9 +4087,11 @@ export class GameRenderer {
     }
     // Houses that keep the look of their own level answer the light too: each hops as it passes.
     this.eraHops.length = 0;
+    const waveIds = new Set<number>();
+    for (let i = 0; i < this.eraItems.length; i++) waveIds.add(this.eraItems[i]!.building.id);
     for (const b of this.lastState?.buildings ?? []) {
       const def = BUILDINGS[b.kind];
-      if (def.w < 2 || def.flat || def.onWater || b.id === hall?.id || !this.lastState || b.id < this.lastState.wildBelow || this.eraItems.some((item) => item.building.id === b.id)) continue;
+      if (def.w < 2 || def.flat || def.onWater || b.id === hall?.id || !this.lastState || b.id < this.lastState.wildBelow || waveIds.has(b.id)) continue;
       const d = Math.hypot(b.x + def.w / 2 - originX, b.y + def.h / 2 - originZ);
       if (d <= maxRadius) this.eraHops.push({ building: b, delay: reaches(d) });
     }
@@ -4909,8 +5019,9 @@ export class GameRenderer {
     if (this.cropShadowsDirty && !this.shadowsDirty && (dt === 0 || this.clock - this.cropShadowAt >= CROP_SHADOW_SECONDS)) {
       this.shadowsDirty = true;
     }
-    // Avoid combining Frame 0 of an era wave with a shadow pass (the wave updates shadows on its own cadence).
-    const deferWaveStartShadow = dt > 0 && this.eraTransition !== null && this.eraTransition.start === this.clock;
+    // Avoid combining Frame 0 of an era wave or single-building upgrade with a shadow pass so VBO upload and shadows split across frames.
+    const deferWaveStartShadow = dt > 0 && ((this.eraTransition !== null && this.eraTransition.start === this.clock) || this.deferShadowFrame);
+    this.deferShadowFrame = false;
     const rebuildShadows = this.shadowsDirty && this.quality.shadows && !deferWaveStartShadow;
     if (rebuildShadows) {
       this.renderer.shadowMap.needsUpdate = true;
