@@ -53,8 +53,8 @@ same button is pale and counts down; the quiet sweep over the strip stops the wo
 
 Its strip has a tile for each of the five groups of buildings of `leftBehind` (`src/sim/eras.ts`) with how many are
 ready, then villagers and happiness, and the level only while it is short. A tap on a group that is behind goes to its next
-building, the nearest to the hall first, and past what is being worked on already; with nothing left to improve it opens
-Build at the building that is missing. While the hall is being raised all is paid: the strip says what the new era
+building, the nearest to the hall first and past what is being worked on already, then opens Build at each building that
+is missing, and then goes round again. While the hall is being raised all is paid: the strip says what the new era
 brings and counts down, and the quiet sweep stops the work.
 
 ## Pictures with numbers

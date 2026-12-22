@@ -3,7 +3,7 @@
 // worked out from the page at run time, for the phone held either way.
 
 import { expect, type Page } from '@playwright/test';
-import { BUILDINGS, MAP_W, PLOTS_X, PLOT_SIZE } from '../../src/sim/defs';
+import { BUILDINGS, ERAS, MAP_W, PLOTS_X, PLOT_SIZE } from '../../src/sim/defs';
 import { serialize } from '../../src/sim/save';
 import {
   TOWNHALL_X, TOWNHALL_Y, insertBuilding, newGame, refreshCapacity, xpForLevel, type Building, type GameState,
@@ -162,6 +162,8 @@ test('the hall counts what is behind, marks it on the map, and each tap on a gro
   await openVillage(page, (s) => {
     s.coins = 50_000;
     s.wood = s.stone = 50;
+    // As many homes as the next hall asks for, all but two of them up to date.
+    for (let i = 2; i < ERAS[1]!.needs.homes; i++) put(s, 'cottage_2', TOWNHALL_X - 8 + i * 3, TOWNHALL_Y + 8);
     ids.push(put(s, 'cottage', TOWNHALL_X - 8, TOWNHALL_Y).id, put(s, 'cottage', TOWNHALL_X + 8, TOWNHALL_Y + 3).id);
   });
   const panel = page.locator('#panel');

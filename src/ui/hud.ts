@@ -7,7 +7,7 @@ import type { Cloud, Earlier } from '../cloud/sync';
 import { withIcons } from '../icons';
 import {
   BUILDINGS, ERAS, FISH, FISH_ORDER, NEED_INFO, PERKS, PERK_ORDER, isKind,
-  type BuildingKind, type CropKind, type Group, type NeedKind, type Season, type Stored,
+  type BuildingKind, type CropKind, type NeedKind, type Season, type Stored,
 } from '../sim/defs';
 import { resourceInfo } from '../sim/eras';
 import type { BackupResult, SaveData } from '../sim/save';
@@ -23,7 +23,7 @@ import { DetailsView, type Subject } from './details';
 import { $, clockText, compact, escapeHtml, forget, formatTime, number, setHtml, setText, toggle } from './dom';
 import { factsHtml } from './facts';
 import { GoalsView } from './goals';
-import { HallView } from './hall';
+import { HallView, type HallTurn } from './hall';
 import { MoodView } from './mood';
 import { fitSheet } from './pages';
 import { Panel, type PanelView } from './panel';
@@ -133,8 +133,8 @@ export class Hud {
   private seasonState: GameState | null = null;
   private upgradeKey = '';
   private readyUpgrades: Building[] = [];
-  /** Of each group of the hall that is behind, the building shown last: the next tap shows the next one. */
-  private shownBehind: Partial<Record<Group, number>> = {};
+  /** Of each group of the hall that is behind, what was shown last: the next tap shows the next one. */
+  private shownBehind: HallTurn = {};
   private ui = $('#ui');
   private perf = $('#perf');
   private toasts = $('#toasts');
