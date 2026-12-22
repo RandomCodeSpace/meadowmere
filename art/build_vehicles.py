@@ -1,4 +1,4 @@
-"""What drives on the paths in each of the seven ages, and the travelling merchant's vehicle.
+"""What drives on the paths in each of the seven ages, the travelling merchant's vehicle, and the caravan's.
 
     Blender -b --factory-startup --python art/build_vehicles.py [-- vehicle_a1 merchant_wagon_a4 ...]
 
@@ -14,7 +14,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from agekit import *  # noqa: F401,F403
-from build_ages_services import awning, frustum
+from build_ages_services import CARAVANS, awning, frustum
 from build_ages_streets import bar, cart_4, generate_exact, put, side_shape, wheel
 
 RED, CREAM, TEAL = "#C8472F", "#FFF3D6", "#24786F"
@@ -198,9 +198,20 @@ def merchant(age, vehicle, size=1.32):
     return build
 
 
+# How high the lane of each caravan stop lies: the vehicle's wheels touch the ground at 0, the game lifts it when parked.
+LANES = {3: .06, 4: .14, 5: .09, 6: .06, 7: 0}
+
+
+def caravan(age):
+    """The caravan's vehicle, taken from its stop: the same size, pointing to -Y on the open road."""
+    s = .955  # as `generate` sizes the stop
+    return lambda: put(CARAVANS[age], .5*s if age < 7 else 0, 0, -LANES[age]*s, -90, s)
+
+
 if __name__ == "__main__":
     vehicles = {1: vehicle_1, 2: vehicle_2, 3: vehicle_3, 4: vehicle_4, 5: vehicle_5, 6: vehicle_6, 7: vehicle_7}
     generate_exact({
         **{f"vehicle_a{i}": (f, (1, 1.4), 600) for i, f in vehicles.items()},
+        **{f"caravan_vehicle_a{i}": (caravan(i), (1 if i < 7 else 2, 2), 2400) for i in CARAVANS},
         **{f"merchant_wagon_a{i}": (merchant(i, f) if i != 4 else merchant(4, cart_4, 1.45), (2, 1), 1000) for i, f in vehicles.items() if i != 3},
     })

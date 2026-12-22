@@ -11,7 +11,7 @@
 import * as THREE from 'three';
 import { BUILDINGS, MAP_H, MAP_W, PATH_STYLES, isKind } from '../sim/defs';
 import { vehicleModel } from '../sim/looks';
-import { tileIndex, type Citizen, type GameState } from '../sim/state';
+import { onWildLand, tileIndex, type Citizen, type GameState } from '../sim/state';
 import { LANE, pathAt, pathCode } from './paths';
 import { uploadFirst } from './upload';
 import type { ModelLibrary } from './models';
@@ -91,6 +91,9 @@ export function wayPoint(x: number, y: number, from: number, to: number, d: numb
   return out;
 }
 
+/** Something else on the road that is no part of the traffic: the merchant or a caravan on its way. */
+export interface Guest extends Place { size: number; length: number }
+
 export interface Vehicle extends Place {
   id: number;
   /** The tile it is on, the side it came in by, the side it leaves by, and how far through it is. */
@@ -118,6 +121,8 @@ function isStop(state: GameState, id: number): boolean {
 
 export class Traffic {
   readonly vehicles: Vehicle[] = [];
+  /** Who else is on the road now; everyone makes way for them. */
+  readonly guests: Guest[] = [];
   drive: Drive = DRIVES[0]!;
   /** For each tile the sides its path goes on to (bits as in paths.ts), 0 where nothing drives. */
   readonly links = new Uint8Array(MAP_W * MAP_H);
@@ -144,7 +149,8 @@ export class Traffic {
     const isPath = (x: number, y: number): boolean => pathAt(state, x, y);
     const roads: number[] = [];
     for (const b of state.buildings) {
-      if (b.kind !== 'road') continue;
+      // The old road over wild land is nobody's street.
+      if (b.kind !== 'road' || onWildLand(state, b)) continue;
       const code = pathCode(isPath, b.x, b.y);
       const t = tileIndex(b.x, b.y);
       this.links[t] = (drive.rails ? code / LANE : code) & 15;
@@ -278,6 +284,11 @@ export class Traffic {
       const ahead = ex * v.dx + ey * v.dy;
       if (ahead > 0 && ahead < reach + 0.45 && Math.abs(ey * v.dx - ex * v.dy) < 0.32) return true;
     }
+    for (const o of this.guests) {
+      const ex = o.x - v.x, ey = o.y - v.y;
+      const ahead = ex * v.dx + ey * v.dy;
+      if (ahead > 0 && ahead < (this.drive.length + o.length) / 2 + 0.25 && Math.abs(ey * v.dx - ex * v.dy) < 0.36) return true;
+    }
     for (const o of this.vehicles) {
       if (o === v) continue;
       const ex = o.x - v.x, ey = o.y - v.y;
@@ -304,8 +315,10 @@ export class Traffic {
     const keep = this.keepsRight(c) ? KEEP_RIGHT : 0;
     out.x = -c.dirY * keep;
     out.y = c.dirX * keep;
-    const reach = this.drive.length / 2 + 0.12;
-    for (const v of this.vehicles) {
+    const all = this.vehicles.length + this.guests.length;
+    for (let i = 0; i < all; i++) {
+      const v = this.vehicles[i] ?? this.guests[i - this.vehicles.length]!;
+      const reach = ('length' in v ? v.length : this.drive.length) / 2 + 0.12;
       const ex = c.x + out.x - v.x, ey = c.y + out.y - v.y;
       const along = Math.abs(ex * v.dx + ey * v.dy);
       if (along > reach + 0.3) continue;

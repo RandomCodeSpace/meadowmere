@@ -30,7 +30,7 @@ import {
   CITIZEN_JOB_HEADS, CROP_ORDER, MODEL_VARIANTS, STAND_INS,
   type BuildingKind,
 } from '../sim/defs.ts';
-import { LAST_AGE, LOOK_FROM, citizenModel, cornerModel, merchantModel, vehicleModel, familyBase, lookKeys, lookModel, lookOf } from '../sim/looks.ts';
+import { LAST_AGE, LOOK_FROM, caravanModel, citizenModel, cornerModel, merchantModel, vehicleModel, familyBase, lookKeys, lookModel, lookOf } from '../sim/looks.ts';
 
 export const PACK_MAGIC = 0x4b504d4d; // "MMPK"
 export const PACK_VERSION = 1;
@@ -94,7 +94,7 @@ export function allModelKeys(): string[] {
     if (animal) keys.push(...ANIMAL_VARIANTS[animal]);
   }
   // What drives on the paths, and the merchant's vehicle.
-  for (let age = 1; age <= LAST_AGE; age++) keys.push(vehicleModel(age), merchantModel(age));
+  for (let age = 1; age <= LAST_AGE; age++) keys.push(vehicleModel(age), merchantModel(age), caravanModel(age - 1));
   // Look-alikes of homes, trees and rocks, and the villagers' other bodies and heads.
   for (const variants of Object.values(MODEL_VARIANTS)) keys.push(...variants!);
   for (let age = 1; age <= LAST_AGE; age++) for (const name of [...CITIZEN_BODIES, ...CITIZEN_HEADS]) keys.push(citizenModel(name, age));

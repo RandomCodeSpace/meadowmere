@@ -4,7 +4,7 @@ import { DRIVES, KEEP_RIGHT, MAX_VEHICLES, MIN_NETWORK, Traffic, wayLength, wayP
 import { allModelKeys } from '../src/render/pack';
 import { PATH_STYLES, type BuildingKind } from '../src/sim/defs';
 import { LAST_AGE, merchantModel, vehicleModel } from '../src/sim/looks';
-import { emptyState, insertBuilding, removeBuilding, tileIndex, type Citizen, type GameState } from '../src/sim/state';
+import { emptyState, insertBuilding, newGame, removeBuilding, tileIndex, type Citizen, type GameState } from '../src/sim/state';
 import { readModel } from '../tools/assets.mjs';
 
 /** A village drawn as a plan from tile (10, 10): # is a path, M a market, W a workshop, = a square of paving. */
@@ -77,6 +77,16 @@ describe('traffic', () => {
       for (let i = 0; i < 600; i++) traffic.update([], 0.1, false);
       expect(traffic.vehicles.length > 0).toBe(tiles > 0);
     }
+  });
+
+  it('leaves the old road over wild land alone: a new village has no traffic', () => {
+    const state = newGame(20261221);
+    const wild = state.buildings.filter((b) => b.kind === 'road');
+    expect(wild.length).toBeGreaterThanOrEqual(MIN_NETWORK);
+    const traffic = new Traffic(seeded(3));
+    traffic.read(state, 1);
+    expect(traffic.tiles).toHaveLength(0);
+    expect(traffic.capacity(false)).toBe(0);
   });
 
   it('drives every age about the village for five minutes: on its paths, without jumps, never too many, never through each other', () => {

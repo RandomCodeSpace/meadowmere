@@ -16,7 +16,7 @@ import {
   type Building, type CanalPhase, type Citizen, type GameState,
 } from '../sim/state';
 import { animalModel, petOf, citizenBody, citizenHead, homeTrades, isChild, modelFor, wearsJobHead } from '../sim/variants';
-import { citizenModel, lookModel, merchantModel } from '../sim/looks';
+import { caravanModel, citizenModel, lookAge, lookModel, merchantModel } from '../sim/looks';
 import { motionOf } from './motion';
 import { WAGON_H, WAGON_W, anyOrderFillable, caravanHere, cartSpot, merchantHere, onWagon } from '../sim/trade';
 import { Herd, type WalkerPose } from './animals';
@@ -36,6 +36,7 @@ import { automated } from '../sim/perks';
 import { missingNeed } from '../sim/places';
 import { sightHeight, tilesInSight } from './pick';
 import { Vehicles, type Traffic } from './traffic';
+import { Visit, VisitorMesh, clockAt, type Berth } from './visitors';
 import { uploadFirst } from './upload';
 import { LIGHTENED, LIGHTENED_STAND_INS, NATURE, quarterTurnViews } from './visible';
 
@@ -110,6 +111,9 @@ const CRATES: readonly { good: GoodKind; model: string }[] = [
   { good: 'eggs', model: 'produce_crate_eggs' },
   { good: 'wool', model: 'produce_crate_wool' },
 ];
+/** The middle of the lane in front of a caravan stop, from the stop's own middle, and how high the lane lies by age (art/build_vehicles.py). */
+const CARAVAN_LANE = 0.48;
+const CARAVAN_LIFT: Readonly<Record<number, number>> = { 3: 0.07, 4: 0.146, 5: 0.098, 6: 0.07 };
 /** How far into the tile row in front of a market or wagon the crates stand, from its edge. */
 const CRATE_DEPTH = 0.24;
 /** Every model on the ponds that only stands there. */
@@ -1054,6 +1058,15 @@ export class GameRenderer {
     return Math.max(0, Math.min(this.shownEra, ERAS.length - 1)) + 1;
   }
   private vehicles: Vehicles;
+  /** The merchant and the caravan on their way in and out (see visitors.ts). */
+  private merchantVisit = new Visit();
+  private caravanVisit = new Visit();
+  private merchantMesh: VisitorMesh;
+  private caravanMesh: VisitorMesh;
+  /** The caravan's vehicle as it stands at the stop: its model, or '' while it is away. */
+  private parkedCaravan = '';
+  private caravanX = 0;
+  private caravanY = 0;
   /** Vehicles on the paths in the last frame. */
   visibleVehicles = 0;
   /** The merchant's vehicle, by age. */
@@ -1148,6 +1161,8 @@ export class GameRenderer {
     this.crowd = new Crowd(this.scene, models, this.moving, this.cloth);
     this.herd = new Herd(this.scene, models, this.moving);
     this.vehicles = new Vehicles(this.scene, models, this.moving);
+    this.merchantMesh = new VisitorMesh(this.scene, models, this.moving, merchantModel(1), Math.PI / 2);
+    this.caravanMesh = new VisitorMesh(this.scene, models, this.moving, caravanModel(0), 0);
     this.critters = new Critters(this.scene, models, this.moving);
     this.water = new Water(this.scene, this.wild, this.atmosphere.unlit);
     const makeOverlay = (geo: THREE.BufferGeometry, cap: number): THREE.InstancedMesh => {
@@ -1647,6 +1662,7 @@ export class GameRenderer {
       this.endPartMotion();
       this.clearEraTransition();
       for (const pool of this.pools.values()) pool.clear();
+      this.parkedCaravan = '';
       this.drawn.clear();
       // The signposts' key (rev and plots bought) can repeat in another village.
       this.signs.clear();
@@ -2231,6 +2247,47 @@ export class GameRenderer {
       pool.remove(CART_ID);
     }
     this.placeCrates(CART_ID, cart?.x ?? 0, (cart?.y ?? 0) + WAGON_H, this.cartCrates ? 0b111 : 0);
+    this.shadowsDirty = true;
+  }
+
+  /** Where the merchant's wagon parks, or null when there is no room by the hall. */
+  private merchantBerth = (): Berth | null => {
+    const at = this.lastState && cartSpot(this.lastState);
+    return at ? { x: at.x + WAGON_W / 2, y: at.y + WAGON_H / 2, tileX: at.x, tileY: at.y, long: WAGON_W } : null;
+  };
+
+  /** The lane in front of the caravan stop. */
+  private caravanBerth = (): Berth | null => {
+    const stop = this.stop;
+    return stop ? { x: stop.x + 1, y: stop.y + 1 + CARAVAN_LANE, tileX: stop.x, tileY: stop.y + 1, long: 2 } : null;
+  };
+
+  /** Drives the merchant and the caravan in and out, and stands the caravan's vehicle at its stop while it is here. */
+  private updateVisitors(state: GameState, alpha: number, time: number, dt: number): void {
+    const clock = clockAt(state, alpha);
+    const on = !this.arranging;
+    this.merchantVisit.update(state, clock, merchantHere(state), state.merchant.nextAt, this.merchantBerth);
+    this.caravanVisit.update(state, clock, !!this.stop && caravanHere(state), this.stop ? state.caravan.nextAt : 0, this.caravanBerth);
+    const caravan = caravanModel(this.shownAge - 1);
+    this.merchantMesh.update(this.merchantVisit, merchantModel(this.shownAge), dt, time, on);
+    this.caravanMesh.update(this.caravanVisit, caravan, dt, time, on);
+    const guests = this.vehicles.traffic.guests;
+    guests.length = 0;
+    if (on && this.merchantVisit.driving) guests.push(this.merchantVisit.place);
+    if (on && this.caravanVisit.driving) guests.push(this.caravanVisit.place);
+
+    const stop = this.stop;
+    const parked = stop && this.caravanVisit.phase === 'here' ? caravan : '';
+    if (parked === this.parkedCaravan && (!parked || (stop!.x === this.caravanX && stop!.y === this.caravanY))) return;
+    if (this.parkedCaravan) this.pool(this.parkedCaravan).remove(CART_ID);
+    this.parkedCaravan = parked;
+    if (parked) {
+      this.caravanX = stop!.x;
+      this.caravanY = stop!.y;
+      tmpPosition.set(stop!.x + 1, CARAVAN_LIFT[lookAge('caravan_stop', this.shownAge - 1)] ?? 0, stop!.y + 1 + CARAVAN_LANE);
+      tmpQuaternion.setFromAxisAngle(Y_AXIS, Math.PI / 2);
+      this.pool(parked).add(CART_ID, tmpMatrix.compose(tmpPosition, tmpQuaternion, tmpScale.set(1, 1, 1)));
+    }
     this.shadowsDirty = true;
   }
 
@@ -3518,6 +3575,7 @@ export class GameRenderer {
     this.hearts.update(dt);
     this.ripples.update(dt);
     this.visibleWaterLife += this.fishShadows.update(state, time, true);
+    this.updateVisitors(state, alpha, time, dt);
     this.crowd.dress(this.shownAge);
     this.visibleVehicles = this.vehicles.update(state, this.shownAge, dt, time, isNight(this.sky.day), this.effects && !this.arranging);
     this.visibleCitizens = this.crowd.update(state.citizens, this.trades, alpha, time, dt, this.vehicles.traffic);
