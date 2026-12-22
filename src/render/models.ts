@@ -7,7 +7,8 @@ import { BOUNDARY_CORNERS, BUILDINGS, STAND_INS, familyOf, type BuildingKind } f
 import { LAST_AGE, ageLookOf, lookOf } from '../sim/looks';
 import { movesByItself } from './motion';
 import { BASE_PACK_FILE, LANDMARK_PACK_FILE, agePackFile, allModelKeys, decodePack, isGzip, isLandmarkModel, packAgeOf, splitModelKeys, type PackedModel } from './pack';
-import { clusterTriangles, visibleTriangleSteps, type ViewSet } from './visible';
+import type { Stretch } from './shared';
+import { clusterTriangles, frontFacingTriangles, visibleTriangleSteps, type ViewSet } from './visible';
 
 /** Serialises gzip decompression so WebKit never runs overlapping DecompressionStream instances. */
 let gunzipQueue: Promise<unknown> = Promise.resolve();
@@ -254,8 +255,12 @@ export class ModelLibrary {
   private geometries = new Map<string, THREE.BufferGeometry>();
   /** What the screen draws of each model (see `screen`). */
   private screens = new Map<string, THREE.BufferGeometry>();
+  /** Dynamic stretch of `screen(key)` covering only non-idle vertices/indices (zero extra geometry). */
+  private stillStretches = new Map<string, Stretch>();
   private fars = new Map<string, THREE.BufferGeometry>();
   private queue: Job[] = [];
+  private lightenedKeys = new Set<string>();
+  private workScheduled = false;
   /** Model keys that fell back to a placeholder block. */
   readonly missing: string[] = [];
   private placeholders = new Set<string>();
@@ -391,6 +396,22 @@ export class ModelLibrary {
   }
 
   /**
+   * Stretch of `screen(key)` covering only its non-idle triangles (for animated
+   * buildings): draws the still vertex prefix before lightening, and the culled
+   * still index prefix once `screen(key)` is indexed — with no second geometry.
+   */
+  stillStretch(key: string): Stretch | undefined {
+    const baseStill = this.still.get(key);
+    if (!baseStill) return undefined;
+    let stretch = this.stillStretches.get(key);
+    if (!stretch) {
+      stretch = { geometry: this.screen(key), start: 0, count: baseStill.drawRange.count };
+      this.stillStretches.set(key, stretch);
+    }
+    return stretch;
+  }
+
+  /**
    * A coarser model for when it is small on screen (zoomed far out). The
    * whole model until `lighten` has made it.
    */
@@ -418,6 +439,48 @@ export class ModelLibrary {
   }
 
   /**
+   * Builds an exact backface-culled screen index buffer for a fixed-turn model
+   * or crop immediately (shares `full`'s vertex buffers with zero vertex copy).
+   * For animated buildings, keeps culled `still` triangles first and idle-part
+   * triangles after so `stillStretch` draws the still prefix from the same geometry.
+   */
+  cullBackfaces(key: string, views: ViewSet): void {
+    if (!this.has(key) || this.lightenedKeys.has(key)) return;
+    this.lightenedKeys.add(key);
+    const full = this.get(key);
+    const target = this.screen(key);
+    const rawPos = full.getAttribute('position').array as Float32Array;
+    const fullVerts = rawPos.length / 3;
+    const totalTris = fullVerts / 3;
+    const stretch = this.stillStretch(key) ?? null;
+    const stillVerts = stretch ? this.still.get(key)!.drawRange.count : fullVerts;
+    const stillTris = stillVerts / 3;
+    const stillPos = stillVerts < fullVerts ? rawPos.subarray(0, stillVerts * 3) : rawPos;
+    const keep = frontFacingTriangles(stillPos, views);
+    let kept = 0;
+    for (let t = 0; t < keep.length; t++) kept += keep[t]!;
+    const idleTris = totalTris - stillTris;
+    const indices = fullVerts <= 65535 ? new Uint16Array((kept + idleTris) * 3) : new Uint32Array((kept + idleTris) * 3);
+    let o = 0;
+    for (let t = 0; t < keep.length; t++) {
+      if (!keep[t]) continue;
+      const v = t * 3;
+      indices[o++] = v;
+      indices[o++] = v + 1;
+      indices[o++] = v + 2;
+    }
+    for (let t = stillTris; t < totalTris; t++) {
+      const v = t * 3;
+      indices[o++] = v;
+      indices[o++] = v + 1;
+      indices[o++] = v + 2;
+    }
+    target.setDrawRange(0, Infinity);
+    target.setIndex(new THREE.BufferAttribute(indices, 1));
+    if (stretch) stretch.count = kept * 3;
+  }
+
+  /**
    * Works out, a few milliseconds a frame in the background, which triangles
    * of these models the camera can never see (see visible.ts), and leaves them
    * out of what `screen` draws: nothing changes on screen when that lands.
@@ -425,23 +488,33 @@ export class ModelLibrary {
    * for the models that have no hand-made one (see `handFar`).
    */
   lighten(keys: readonly string[], views: ViewSet, res: number, farCell: number, farRes: number): void {
-    const usable = keys.filter((key) => this.geometries.has(key) && !this.missing.includes(key));
+    const usable = keys.filter((key) => this.has(key) && !this.missing.includes(key) && !this.lightenedKeys.has(key));
     for (const key of usable) {
+      this.lightenedKeys.add(key);
       this.queue.push({ key, target: this.screen(key), views, res, farCell: 0, positions: null, from: null, steps: null });
     }
-    for (const key of usable) {
-      if (this.handFar(key)) continue;
-      this.queue.push({ key, target: this.far(key), views, res: farRes, farCell, positions: null, from: null, steps: null });
+    if (farCell > 0) {
+      for (const key of usable) {
+        if (this.handFar(key)) continue;
+        this.queue.push({ key, target: this.far(key), views, res: farRes, farCell, positions: null, from: null, steps: null });
+      }
     }
-    if (this.queue.length > 0) this.scheduleWork(150);
+    if (this.queue.length > 0 && !this.workScheduled) this.scheduleWork(150);
   }
 
   private scheduleWork(delay = 0): void {
+    this.workScheduled = true;
     const ric = (typeof window !== 'undefined'
       ? (window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback
       : undefined);
     if (delay > 0) {
-      setTimeout(() => this.scheduleWork(0), delay);
+      setTimeout(() => {
+        if (this.queue.length === 0) {
+          this.workScheduled = false;
+          return;
+        }
+        this.scheduleWork(0);
+      }, delay);
     } else if (ric) {
       ric(this.work, { timeout: 100 });
     } else {
@@ -451,6 +524,10 @@ export class ModelLibrary {
 
   private advanceJob(): void {
     const job = this.queue[0]!;
+    if (!this.has(job.key)) {
+      this.queue.shift();
+      return;
+    }
     if (!job.steps) {
       const fullPos = this.get(job.key).getAttribute('position').array as Float32Array;
       if (job.farCell > 0) {
@@ -469,6 +546,7 @@ export class ModelLibrary {
   }
 
   private work = (): void => {
+    this.workScheduled = false;
     const until = performance.now() + SLICE_MS;
     while (this.queue.length > 0 && performance.now() < until) {
       this.advanceJob();
@@ -479,6 +557,7 @@ export class ModelLibrary {
   /** Runs any remaining background lightening jobs to completion now. Used by deterministic checks. */
   finishLightening(): void {
     while (this.queue.length > 0) this.advanceJob();
+    this.workScheduled = false;
   }
 
   /** True while models are still being made lighter. */
@@ -488,10 +567,11 @@ export class ModelLibrary {
 
   /** Triangles of a model: whole, as the screen draws it, and zoomed far out. */
   triangles(key: string): { full: number; screen: number; far: number } {
+    const countOf = (g: THREE.BufferGeometry): number => (g.index ? g.index.count : g.getAttribute('position').count) / 3;
     return {
-      full: this.get(key).getAttribute('position').count / 3,
-      screen: this.screen(key).getAttribute('position').count / 3,
-      far: (this.handFar(key) ?? this.far(key)).getAttribute('position').count / 3,
+      full: countOf(this.get(key)),
+      screen: countOf(this.screen(key)),
+      far: countOf(this.handFar(key) ?? this.far(key)),
     };
   }
 
@@ -592,18 +672,30 @@ export class ModelLibrary {
 
   /** Disposes every geometry and metadata entry stored for `key`. */
   private dropKey(key: string): void {
-    this.geometries.get(key)?.dispose();
-    this.geometries.delete(key);
-    this.bases.get(key)?.dispose();
+    const full = this.geometries.get(key);
+    const detachShared = (g: THREE.BufferGeometry | undefined): void => {
+      if (!g) return;
+      if (full) {
+        for (const name of ['position', 'normal', 'color']) {
+          if (g.getAttribute(name) === full.getAttribute(name)) g.deleteAttribute(name);
+        }
+      }
+      g.dispose();
+    };
+    detachShared(this.bases.get(key));
     this.bases.delete(key);
-    this.still.get(key)?.dispose();
+    detachShared(this.still.get(key));
     this.still.delete(key);
-    this.screens.get(key)?.dispose();
+    detachShared(this.screens.get(key));
     this.screens.delete(key);
-    this.fars.get(key)?.dispose();
+    this.stillStretches.delete(key);
+    detachShared(this.fars.get(key));
     this.fars.delete(key);
+    full?.dispose();
+    this.geometries.delete(key);
     this.parts.delete(key);
     this.placeholders.delete(key);
+    this.lightenedKeys.delete(key);
   }
 
   /** All loaded non-placeholder model keys belonging to `age` (1..LAST_AGE). */

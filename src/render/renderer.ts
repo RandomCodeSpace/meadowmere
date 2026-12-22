@@ -47,10 +47,7 @@ import { sightHeight, tilesInSight } from './pick';
 import { KEEP_RIGHT, Vehicles, type Traffic } from './traffic';
 import { Visit, VisitorMesh, clockAt, type Berth } from './visitors';
 import { uploadFirst } from './upload';
-import { LIGHTENED, LIGHTENED_STAND_INS, NATURE, quarterTurnViews } from './visible';
-
-/** True for models made lighter in the background (see ModelLibrary.lighten). */
-const lightened = (key: string): boolean => LIGHTENED.has(key) || LIGHTENED_STAND_INS.has(key);
+import { LIGHTENED, LIGHTENED_STAND_INS, NATURE, quarterTurnViews, screenCullKind, singleTurnViews } from './visible';
 import { WildLand } from './wild';
 import { LANDMARK_VIEW, WORLD_SPAN, fitView, fitWorld } from './view';
 import { BORDER, Border } from './border';
@@ -97,6 +94,9 @@ const GRASS_SWAY: SwayShape = { from: 0, lean: 0.7, sinks: 0.24 };
 const POP_SQUASH: [number, number][] = [[0.72, 0.3], [0.85, 0.65]];
 /** Samples across a model when finding what the camera sees: about one per screen pixel fully zoomed in. */
 const VISIBILITY_RES = 384;
+const QUARTER_VIEWS = quarterTurnViews(SWAY_LEAN, POP_SQUASH);
+const CROP_VIEWS = singleTurnViews([0.26, 0.26], POP_SQUASH);
+const FIXED_VIEWS = singleTurnViews([0, 0], POP_SQUASH);
 
 /**
  * Zoomed out to this span (tiles across the short side of the screen), most
@@ -1550,7 +1550,7 @@ export class GameRenderer {
     this.boaters = new Boaters(this.scene, models, this.material);
     this.ground = new GroundCover(this.scene, this.grassSway);
     // Lighten the trees and rocks in the background; they look the same before and after.
-    models.lighten([...LIGHTENED, ...LIGHTENED_STAND_INS], quarterTurnViews(SWAY_LEAN, POP_SQUASH), VISIBILITY_RES, FAR_CELL, FAR_RES);
+    models.lighten([...LIGHTENED, ...LIGHTENED_STAND_INS], QUARTER_VIEWS, VISIBILITY_RES, FAR_CELL, FAR_RES);
 
     this.camera.position.copy(ISO).multiplyScalar(CAMERA_DISTANCE);
     this.camera.lookAt(0, 0, 0);
@@ -1849,20 +1849,29 @@ export class GameRenderer {
     let pool = this.pools.get(key);
     if (!pool) {
       const partOnly = key.includes('__');
-      const lighten = lightened(key);
+      const cull = screenCullKind(key);
       if (!this.models.has(key)) this.placeholderPools.add(key);
-      const screen = lighten ? this.models.screen(key) : this.models.get(key);
+      else if (cull === 'crop') this.models.cullBackfaces(key, CROP_VIEWS);
+      else if (cull === 'fixed') this.models.cullBackfaces(key, FIXED_VIEWS);
+      else if (cull === 'quarter') this.models.lighten([key], QUARTER_VIEWS, VISIBILITY_RES, FAR_CELL, FAR_RES);
+      const screen = cull ? this.models.screen(key) : this.models.get(key);
+      const chunkStretch = cull ? this.models.stillStretch(key) : undefined;
+      const chunkGeo = chunkStretch ? undefined : this.models.still.get(key);
+      const isCrop = CROP_KEYS.has(key);
       pool = new ModelPool(this.poolParents, {
         near: screen,
-        chunk: this.models.still.get(key),
+        chunk: chunkGeo,
+        chunkStretch,
         chunksOnly: partOnly,
         // Zoomed far out: the artist's distance model where there is one, else a coarser copy made in code.
-        far: lighten ? this.models.handFar(key) ?? this.models.far(key) : screen,
+        far: cull === 'quarter' ? this.models.handFar(key) ?? this.models.far(key) : screen,
         shadow: key.startsWith('field_a') || partOnly || key === LILY ? null : this.models.get(key),
-        material: key.startsWith('tree_') || key === 'bush' ? this.swaying : CROP_KEYS.has(key) ? this.cropSway : this.material,
+        material: key.startsWith('tree_') || key === 'bush' ? this.swaying : isCrop ? this.cropSway : this.material,
         spins: SPINS.has(motionOf(key)?.way),
-        // Keep crops chunked so placement/growth bounces animate only the on-screen chunk while shadows stay at resting scale.
-        minChunkTris: CROP_KEYS.has(key) ? 0 : 6000,
+        // Keep crops chunked so growth bounces animate only the on-screen chunk while shadows stay at resting scale.
+        // Merge sparse pools (<= 2 instances or < 20k tris, including rocks, decor and drones) into one whole-map draw.
+        minChunkTris: isCrop ? 0 : 20000,
+        minChunkInstances: isCrop ? 1 : 3,
       });
       pool.setDetail(this.detail);
       this.pools.set(key, pool);

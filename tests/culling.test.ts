@@ -8,7 +8,7 @@ import { MAP_H, MAP_W } from '../src/sim/defs';
 import { ModelLibrary } from '../src/render/models';
 import { decodePack } from '../src/render/pack';
 import { CHUNK, CHUNKS_X, CHUNKS_Y, Detail, ModelPool, SHADOW_LAYER, chunkAt } from '../src/render/instances';
-import { LIGHTENED, clusterTriangles, quarterTurnViews, visibleTriangles, type ViewSet } from '../src/render/visible';
+import { LIGHTENED, clusterTriangles, quarterTurnViews, screenCullKind, singleTurnViews, visibleTriangles, type ViewSet } from '../src/render/visible';
 import { buildModelPack } from '../tools/assets.mjs';
 
 /** A box from (x0, y0, z0) to (x1, y1, z1) as a triangle list, every face wound counter-clockwise seen from outside. */
@@ -169,6 +169,33 @@ describe('lightened trees and rocks', () => {
     expect((total - dropped) / nature.length).toBeLessThan(280);
   // Renders every tree and rock from four sides: about 1 s here, several on a shared CI runner.
   }, 30000);
+
+  it('indexes fixed buildings sharing full buffers and updates stillStretch without a second geometry, while keeping nature non-indexed', () => {
+    const lib = new ModelLibrary();
+    lib.assemble(models);
+
+    const stretch = lib.stillStretch('windmill_a3')!;
+    expect(stretch).toBeDefined();
+    const initialStillVerts = lib.still.get('windmill_a3')!.drawRange.count;
+    expect(stretch.count).toBe(initialStillVerts);
+
+    lib.cullBackfaces('windmill_a3', singleTurnViews([0, 0], [[0.72, 0.3]]));
+    lib.lighten(['tree_oak'], quarterTurnViews([0.045, 0.027], [[0.72, 0.3]]), 128, 0.2, 64);
+    lib.finishLightening();
+
+    // Fixed building: indexed screen sharing full's vertex buffers; stillStretch shrinks to culled still indices.
+    const millFull = lib.get('windmill_a3');
+    const millScreen = lib.screen('windmill_a3');
+    expect(millScreen.index).not.toBeNull();
+    expect(millScreen.getAttribute('position')).toBe(millFull.getAttribute('position'));
+    expect(stretch.geometry).toBe(millScreen);
+    expect(stretch.count).toBeGreaterThan(0);
+    expect(stretch.count).toBeLessThan(initialStillVerts);
+    expect(millScreen.index!.count).toBeGreaterThan(stretch.count);
+
+    // Nature: non-indexed screen so Grove packs all trees and rocks into one geometry.
+    expect(lib.screen('tree_oak').index).toBeNull();
+  });
 });
 
 describe('map chunks', () => {
@@ -303,5 +330,51 @@ describe('map chunks', () => {
     meshes[1]!.getMatrixAt(39, got);
     expect(got.elements[12]).toBe(39 % 12);
     expect(got.elements[14]).toBe(3);
+  });
+
+  it('classifies fixed buildings, crops, nature and turned models for screen culling', () => {
+    expect(screenCullKind('tree_oak')).toBe('quarter');
+    expect(screenCullKind('wheat_ripe')).toBe('crop');
+    expect(screenCullKind('cottage_a7')).toBe('fixed');
+    expect(screenCullKind('windmill_a3')).toBe('fixed');
+    expect(screenCullKind('fence_a1')).toBeNull();
+    expect(screenCullKind('water_mill_a3')).toBeNull();
+    expect(screenCullKind('fishing_dock_a7')).toBeNull();
+    expect(screenCullKind('jetty_a7')).toBeNull();
+    expect(screenCullKind('windmill_a3__sails')).toBeNull();
+    expect(screenCullKind('tree_oak_far')).toBeNull();
+  });
+
+  it('merges sparse animated and chunksOnly pools into one draw until both instance and triangle thresholds are crossed', () => {
+    const scene = new THREE.Scene();
+    const near = new THREE.BoxGeometry(1, 1, 1);
+    const stretch = { geometry: near, start: 0, count: 18 };
+    const parent = new ModelPool(scene, {
+      near, far: near, chunkStretch: stretch, shadow: near, material: new THREE.MeshBasicMaterial(),
+      minChunkTris: 24, minChunkInstances: 3,
+    });
+    const part = new ModelPool(scene, {
+      near, far: near, chunksOnly: true, shadow: null, material: new THREE.MeshBasicMaterial(),
+      minChunkTris: 24, minChunkInstances: 3,
+    });
+    const rest = new THREE.Matrix4().makeTranslation(0, 1, 0);
+    parent.attach({ key: 'windmill__sails', idle: true, rest, axis: new THREE.Vector3(0, 0, 1) }, part);
+
+    const m = (x: number, z: number): THREE.Matrix4 => new THREE.Matrix4().makeTranslation(x, 0, z);
+    parent.add(1, m(2, 2));
+    parent.add(2, m(40, 40));
+    expect(parent.isChunked).toBe(false);
+    expect(part.isChunked).toBe(false);
+    // In Detail.Chunks, sparse parent draws its single stillMesh and sparse part draws its single whole mesh.
+    const visibleScreen = () => (scene.children as THREE.InstancedMesh[]).filter((x) => x.visible && !x.castShadow);
+    expect(visibleScreen()).toHaveLength(2);
+    parent.animate(0.5, 0, 0);
+    expect(part.count).toBe(2);
+
+    // A 3rd instance crosses both minChunkInstances (3) and minChunkTris (36 >= 24) and materializes per-chunk draws.
+    parent.add(3, m(60, 60));
+    expect(parent.isChunked).toBe(true);
+    expect(part.isChunked).toBe(true);
+    expect(visibleScreen()).toHaveLength(6);
   });
 });

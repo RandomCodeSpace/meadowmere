@@ -6,7 +6,8 @@
 //
 // Works on plain arrays (no three.js) so the tests can check it.
 
-import { MODEL_VARIANTS, STAND_INS, type BuildingKind } from '../sim/defs';
+import { BOUNDARY_CORNERS, BUILDINGS, CROP_ORDER, MODEL_VARIANTS, STAND_INS, isKind, type BuildingKind } from '../sim/defs';
+import { lookOf } from '../sim/looks';
 
 /** Wild things and garden pieces, always drawn in quarter turns. */
 export const NATURE: ReadonlySet<BuildingKind> = new Set<BuildingKind>([
@@ -30,6 +31,32 @@ export const LIGHTENED: ReadonlySet<string> = new Set([...NATURE]
  */
 export const LIGHTENED_STAND_INS: ReadonlySet<string> = new Set([...NATURE].filter((kind) => !!STAND_INS[kind]));
 
+/** Crop models (always drawn facing the same way, swaying in the wind). */
+const CROP_MODELS: ReadonlySet<string> = new Set([
+  'sprout',
+  ...CROP_ORDER.flatMap((crop) => [`${crop}_mid`, `${crop}_ripe`]),
+]);
+
+/**
+ * Classifies how a model can be visibility-culled for the fixed isometric camera:
+ * - `'quarter'`: wild nature / scatter models drawn in all four quarter turns
+ * - `'crop'`: crop models drawn at turn 0 with wind sway
+ * - `'fixed'`: buildings and decor always drawn at turn 0 (never rotated)
+ * - `null`: moving parts, visitors, water-turned or boundary-turned models, or far models
+ */
+export function screenCullKind(key: string): 'quarter' | 'crop' | 'fixed' | null {
+  if (LIGHTENED.has(key) || LIGHTENED_STAND_INS.has(key)) return 'quarter';
+  if (CROP_MODELS.has(key)) return 'crop';
+  if (key.includes('__') || key.endsWith('_far')) return null;
+  const kind: BuildingKind | null = Object.hasOwn(BUILDINGS, key) ? key as BuildingKind : lookOf(key)?.kind ?? null;
+  if (!kind) return null;
+  const def = BUILDINGS[kind];
+  if (def.flat || def.onWater || NATURE.has(kind)) return null;
+  if (BOUNDARY_CORNERS[kind] !== undefined) return null;
+  if (isKind(kind, 'fishing_dock') || isKind(kind, 'boathouse') || isKind(kind, 'water_mill') || isKind(kind, 'duck_house')) return null;
+  return 'fixed';
+}
+
 /** The view directions a model is seen along, in its own frame (y up): the camera's, turned by each quarter turn. */
 export interface ViewSet {
   /** For each view: right (x, y, z), up (x, y, z), towards the camera (x, y, z). */
@@ -41,6 +68,14 @@ const S2 = Math.SQRT1_2;
 const S6 = 1 / Math.sqrt(6);
 
 /**
+ * The views of a model with a fixed facing (`turn = 0`, never rotated), seen
+ * by the game's camera (looking along -(1, 1, 1)).
+ */
+export function singleTurnViews(lean: readonly [number, number] = [0, 0], squash: readonly (readonly [number, number])[] = []): ViewSet {
+  return turnViews(1, lean, squash);
+}
+
+/**
  * The views of a model turned by each quarter turn, seen by the game's camera
  * (looking along -(1, 1, 1)).
  *
@@ -50,6 +85,10 @@ const S6 = 1 / Math.sqrt(6);
  * bounce when it is placed.
  */
 export function quarterTurnViews(lean: readonly [number, number] = [0, 0], squash: readonly (readonly [number, number])[] = []): ViewSet {
+  return turnViews(4, lean, squash);
+}
+
+function turnViews(turns: 1 | 4, lean: readonly [number, number], squash: readonly (readonly [number, number])[]): ViewSet {
   const axes: Float64Array[] = [];
   // World axes of the camera.
   const right = [S2, 0, -S2];
@@ -62,7 +101,7 @@ export function quarterTurnViews(lean: readonly [number, number] = [0, 0], squas
     ...leans.map(([sx, sz]) => [1, 1, sx!, sz!] as [number, number, number, number]),
     ...squash.map(([w, t]) => [w, t, 0, 0] as [number, number, number, number]),
   ];
-  for (let turn = 0; turn < 4; turn++) {
+  for (let turn = 0; turn < turns; turn++) {
     // A point p of the model is drawn at T·R·S·H·p (move, turn, stretch, lean),
     // so on-screen axis a reads, in the model's own frame, Hᵀ·S·Rᵀ·a.
     const a = -turn * (Math.PI / 2);
@@ -77,6 +116,54 @@ export function quarterTurnViews(lean: readonly [number, number] = [0, 0], squas
     }
   }
   return { axes };
+}
+
+/**
+ * Exact screen-space front-face test across every view in `views`: keeps any
+ * triangle that is front-facing (counter-clockwise on screen, with a tiny
+ * float32 safety margin) in at least one view. Triangles dropped here are
+ * discarded by WebGL's `FrontSide` hardware culler in every view, so the
+ * rendered pixels are bit-identical with zero rasterisation cost.
+ */
+export function frontFacingTriangles(positions: Float32Array, views: ViewSet): Uint8Array {
+  const count = positions.length / 9;
+  const keep = new Uint8Array(count);
+  const axes = views.axes;
+  const nViews = axes.length;
+  // Exact 2D screen-space signed area is (e1 × e2) · (right × up) even under non-uniform squash and wind shear.
+  const dirs = new Float64Array(nViews * 3);
+  for (let v = 0; v < nViews; v++) {
+    const ax = axes[v]!;
+    const rx = ax[0]!, ry = ax[1]!, rz = ax[2]!;
+    const ux = ax[3]!, uy = ax[4]!, uz = ax[5]!;
+    const cx = ry * uz - rz * uy;
+    const cy = rz * ux - rx * uz;
+    const cz = rx * uy - ry * ux;
+    const inv = 1 / (Math.hypot(cx, cy, cz) || 1);
+    dirs[v * 3] = cx * inv;
+    dirs[v * 3 + 1] = cy * inv;
+    dirs[v * 3 + 2] = cz * inv;
+  }
+  for (let t = 0; t < count; t++) {
+    const o = t * 9;
+    const x0 = positions[o]!, y0 = positions[o + 1]!, z0 = positions[o + 2]!;
+    const dx1 = positions[o + 3]! - x0, dy1 = positions[o + 4]! - y0, dz1 = positions[o + 5]! - z0;
+    const dx2 = positions[o + 6]! - x0, dy2 = positions[o + 7]! - y0, dz2 = positions[o + 8]! - z0;
+    const nx = dy1 * dz2 - dz1 * dy2;
+    const ny = dz1 * dx2 - dx1 * dz2;
+    const nz = dx1 * dy2 - dy1 * dx2;
+    const len = Math.hypot(nx, ny, nz);
+    if (len === 0) continue;
+    const eps = -1e-6 * len;
+    for (let v = 0; v < nViews; v++) {
+      const d = v * 3;
+      if (nx * dirs[d]! + ny * dirs[d + 1]! + nz * dirs[d + 2]! > eps) {
+        keep[t] = 1;
+        break;
+      }
+    }
+  }
+  return keep;
 }
 
 // Shared raster scratch buffers (reused within one view between yields, so

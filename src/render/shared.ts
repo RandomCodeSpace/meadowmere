@@ -19,10 +19,10 @@ export interface Stretch {
  * Lets a mesh draw only a stretch, on screen and in the shadow map. The range belongs to the geometry in three.js, so it
  * is set just before each draw and taken back right after: whoever else draws the same geometry gets all of it.
  */
-export function drawStretch(mesh: THREE.Mesh, { geometry, start, count }: Stretch): void {
-  const narrow = (): void => geometry.setDrawRange(start, count);
-  const widen = (): void => geometry.setDrawRange(0, Infinity);
-  mesh.geometry = geometry;
+export function drawStretch(mesh: THREE.Mesh, stretch: Stretch): void {
+  const narrow = (): void => stretch.geometry.setDrawRange(stretch.start, stretch.count);
+  const widen = (): void => stretch.geometry.setDrawRange(0, Infinity);
+  mesh.geometry = stretch.geometry;
   mesh.onBeforeRender = mesh.onBeforeShadow = narrow;
   mesh.onAfterRender = mesh.onAfterShadow = widen;
 }
