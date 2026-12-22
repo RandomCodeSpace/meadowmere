@@ -3,6 +3,7 @@
 // it). The names, icons and order of the tabs are CATEGORIES in defs.ts.
 import { BUILDINGS, CATEGORIES, type BuildingKind, type Category, type Region } from './defs';
 import { regionsOwned } from './quests';
+import { harbourOpen, harbourPlots } from './shore';
 import type { GameState } from './state';
 
 const BY_CATEGORY = new Map<Category, BuildingKind[]>();
@@ -25,8 +26,7 @@ export function kindsIn(category: Category): readonly BuildingKind[] {
  * The groups of the build menu, by what the player wants to do: give villagers
  * a home and what they need there, grow food, make things, build at the water,
  * or make the village pretty. A group follows from a building's category, with
- * a few that belong somewhere else set `APART`. Roof colours follow the
- * categories, not the groups.
+ * a few that belong somewhere else set `APART`.
  */
 export type GroupId = 'homes' | 'farm' | 'work' | 'water' | 'pretty';
 
@@ -116,7 +116,7 @@ export function tabLock(state: GameState, category: Category | readonly Building
     const regions = regionsOwned(state);
     const placeable = open.find((kind) => {
       const region = BUILDINGS[kind].region;
-      return !region || regions.has(region);
+      return !region || regions.has(region) || (harbourOpen(state, kind) && harbourPlots(state).length > 0);
     });
     if (placeable) return null;
     return { need: 'land', region: BUILDINGS[open[0]!].region!, building: open[0]! };

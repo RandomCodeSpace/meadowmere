@@ -20,7 +20,7 @@ const KNOWN = new Set(
 /** True when a URL carries a content hash in its filename (immutable across releases). */
 function isHashedUrl(absUrl) {
   const path = new URL(absUrl).pathname;
-  return /\/(?:assets\/[^/]+-[A-Za-z0-9_-]{6,}\.(?:js|css)|models-(?:base|a[1-7])\.[0-9a-f]{8}\.bin|thumbs\/[^/]+\.[0-9a-f]{8}\.png)$/.test(path);
+  return /\/(?:assets\/[^/]+-[A-Za-z0-9_-]{6,}\.(?:js|css)|(?:models-(?:base|a[1-7])|land)\.[0-9a-f]{8}\.bin|thumbs\/[^/]+\.[0-9a-f]{8}\.png)$/.test(path);
 }
 
 /** Logical identity of an age asset, ignoring its content hash, so updates match older caches. */

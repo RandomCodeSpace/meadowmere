@@ -298,7 +298,7 @@ test('a grown village keeps all ages offline after an update and reuses unchange
   const expectedThumbs = thumbnailKeys().length;
   await expect.poll(() => page.evaluate(async () => {
     const keys = await caches.keys();
-    if (!keys.length) return { packs: [] as string[], thumbs: 0 };
+    if (!keys.length) return { packs: [] as string[], land: 0, thumbs: 0 };
     const cache = await caches.open(keys[0]!);
     const paths = (await cache.keys()).map((r) => new URL(r.url).pathname);
     const packs = paths
@@ -306,10 +306,12 @@ test('a grown village keeps all ages offline after an update and reuses unchange
       .filter((f) => /^models-(?:base|a[1-7])\.[0-9a-f]{8}\.bin$/.test(f))
       .map((f) => f.replace(/\.[0-9a-f]{8}\.bin$/, '.bin'))
       .sort();
+    const land = paths.map((p) => p.split('/').pop()!).filter((f) => /^land\.[0-9a-f]{8}\.bin$/.test(f)).length;
     const thumbs = paths.filter((p) => /\/thumbs\/[^/]+\.[0-9a-f]{8}\.png$/.test(p)).length;
-    return { packs, thumbs };
+    return { packs, land, thumbs };
   }), { timeout: 30_000 }).toEqual({
     packs: ['models-a1.bin', 'models-a2.bin', 'models-a3.bin', 'models-a4.bin', 'models-a5.bin', 'models-base.bin'],
+    land: 1,
     thumbs: expectedThumbs,
   });
 
@@ -324,6 +326,7 @@ test('a grown village keeps all ages offline after an update and reuses unchange
   const downloaded = site.requests.slice();
   expect(downloaded).toContain(`/${newAge4}`);
   expect(downloaded.filter((p) => /^\/models-(?:base|a[1235])\./.test(p))).toEqual([]);
+  expect(downloaded.filter((p) => /^\/land\./.test(p))).toEqual([]);
   expect(downloaded.filter((p) => p.startsWith('/thumbs/'))).toEqual([]);
   expect(downloaded.filter((p) => p.startsWith('/icons/') || p.startsWith('/fonts/'))).toEqual([]);
 

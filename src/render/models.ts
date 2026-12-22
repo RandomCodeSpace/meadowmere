@@ -12,7 +12,7 @@ import { clusterTriangles, visibleTriangleSteps, type ViewSet } from './visible'
 /** Serialises gzip decompression so WebKit never runs overlapping DecompressionStream instances. */
 let gunzipQueue: Promise<unknown> = Promise.resolve();
 
-function gunzip(buffer: ArrayBuffer): Promise<ArrayBuffer> {
+export function gunzip(buffer: ArrayBuffer): Promise<ArrayBuffer> {
   const run = (): Promise<ArrayBuffer> => {
     const stream = new Blob([buffer]).stream().pipeThrough(new DecompressionStream('gzip'));
     return new Response(stream).arrayBuffer();

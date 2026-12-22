@@ -5,12 +5,15 @@ import { NEWEST_CHANGE, unseenChanges, type ChangeEntry } from './ui/changelog';
 import type { GameAudio, Sfx } from './audio';
 import { Controls, type Point } from './input/controls';
 import { ModelLibrary } from './render/models';
+import { loadLand } from './render/terrain';
 import { GameRenderer, MAX_SPAN } from './render/renderer';
 import { greetCitizen, setStressWalkers } from './sim/citizens';
 import {
   BASE_KIND, BUILDINGS, CANAL_DIG_SECONDS, CROPS, ERAS, FISH, FISH_REACH, GOOD_INFO, IRRIGATION_GROWTH,
   IRRIGATION_RADIUS, MAP_H, MAP_W, REFUND, REGION_INFO, PERKS, type PerkKind, ROCK_STONE, TREE_REGROW_SECONDS, TREE_WOOD, TICK, isKind, type BuildingKind, type CropKind, type GoodKind,
 } from './sim/defs';
+import { SEA_VERSION } from './sim/coast';
+import { harbourOpen } from './sim/shore';
 import { catchError, catchFish, collectBatch, fishNear } from './sim/water';
 import { fairMorningSeed } from './sim/weather';
 import { regionEra } from './sim/eras';
@@ -33,7 +36,7 @@ import {
 import { Guide, goalBlocker, goalSite, goalTool, goalWaiting, guideStep, type GuideContext } from './ui/guide';
 import { buyFromMerchant, caravanHere, discardOrder, fillOrder, merchantHere, sellToMerchant } from './sim/trade';
 import {
-  DEFAULT_SETTINGS, Hud, type BubbleAction, type BubbleData, type Settings, type Sharpness, type Tool,
+  Hud, type BubbleAction, type BubbleData, type Tool,
 } from './ui/hud';
 import { pictureOf } from './ui/build';
 import { formatTime } from './ui/dom';
@@ -42,6 +45,7 @@ import { Editor } from './ui/editor';
 import { EditStrip } from './ui/editstrip';
 import { VillageMap } from './ui/map';
 import { materialCost, shortMaterialToast } from './ui/resources';
+import { DEFAULT_SETTINGS, type Settings, type Sharpness } from './ui/settings';
 import { stage, type StageRect } from './ui/stage';
 import { stripBox } from './ui/strip';
 
@@ -51,7 +55,7 @@ const PIXEL_RATIO: Record<Sharpness, number> = { full: 3, balanced: 2, saver: 1.
 const STRESS_WALKERS = 500;
 
 /** What lies past each edge of the map, north, east, south and west (see src/render/border.ts). */
-const BEYOND: readonly string[] = ['⛰️ The high fells, beyond the valley', '🌾 River meadows, beyond the valley', '🌲 The deep woods, beyond the valley', '🛤️ The road west, beyond the valley'];
+const BEYOND: readonly string[] = ['⛰️ The high fells, beyond the valley', '🌊 The open sea, beyond the valley', '🌲 The deep woods, beyond the valley', '🛤️ The road west, beyond the valley'];
 
 /** Which edge of the map a point past it lies beyond: north, east, south or west, by which it is furthest past. */
 function beyondSide(x: number, y: number): number {
@@ -121,8 +125,11 @@ const EDGE = 40;
 const EDGE_WAIT = 0.2;
 const EDGE_SPEED = 0.9;
 
-/** Tiles across the short side of the screen: as the game opens, and as near as a double tap goes. */
-const ZOOM_USUAL = 16;
+/**
+ * Tiles across the short side of the screen: the usual zoom, which the game opens at, a double tap goes back out to and
+ * a glide to a far place comes in to; and as near as a double tap goes.
+ */
+const ZOOM_USUAL = 18;
 const ZOOM_CLOSE = 8;
 
 /** How far (CSS pixels) a finger moves before a drag starts acting. */
@@ -206,7 +213,6 @@ class Game {
   private audio = lazyAudio();
   private hud: Hud;
   private guide: Guide;
-  private sheet = document.getElementById('sheet')!;
   /** The camera gliding to show a building the player picked (see `reveal`). */
   /** `cover`: the menus' new height at the bottom, taken once the view is back within it (see syncCover). */
   /** `zoom`: the span changes along with it. `seconds`: how long it takes, for a long way. `end`: what to do on arriving. */
@@ -313,6 +319,7 @@ class Game {
         this.map.open(this.state);
       },
       move: (building) => this.edit(building),
+      mark: (ids) => renderer.setBehind(ids),
       show: (building) => this.goTo({ ...centreOf(building), count: 1, building }),
       sell: (good, count) => this.sell(good, count),
       fill: (id) => this.fill(id),
@@ -498,6 +505,8 @@ class Game {
     const style = document.documentElement.style;
     style.setProperty('--vvt', `${Math.round(vv.offsetTop)}px`);
     style.setProperty('--vvh', `${Math.round(vv.height)}px`);
+    // How much of the page's end the keyboard covers: the strips keep clear of it.
+    style.setProperty('--keys', `${Math.max(0, Math.round(innerHeight - vv.offsetTop - vv.height))}px`);
   }
 
   private resize(): void {
@@ -511,9 +520,19 @@ class Game {
     const view = this.renderer.view;
     const hall = townHall(this.state);
     const at = hall ? centreOf(hall) : { x: MAP_W / 2, y: MAP_H / 2 };
+    view.span = ZOOM_USUAL;
+    if (this.state.waterVersion >= SEA_VERSION) {
+      // A village made by the sea opens with its hall in the upper left and the harbour bay filling the lower right
+      // (see src/sim/coast.ts), its shore clear of the buttons along the bottom.
+      const short = Math.min(stage.width, stage.height);
+      const from = groundOffset(-0.24 * stage.width, -0.21 * stage.height, view.span, short);
+      view.x = at.x - from.x;
+      view.z = at.y - from.z;
+      this.renderer.applyView();
+      return;
+    }
     view.x = at.x;
     view.z = at.y;
-    view.span = stage.width < stage.height ? 12 : ZOOM_USUAL;
     this.renderer.applyView();
     // On a short screen the menus open along the bottom half: start with the hall above the middle.
     if (stage.height <= 540) {
@@ -1018,7 +1037,7 @@ class Game {
   /** Glides ground point (x, y) to the middle of the free part of the screen, coming closer when zoomed far out. */
   private glideTo(x: number, y: number, free = this.freeArea(), end?: () => void): void {
     const view = this.renderer.view;
-    const span = Math.min(view.span, 18);
+    const span = Math.min(view.span, ZOOM_USUAL);
     const dx = free ? (free.l + free.r - stage.width) / 2 : 0;
     const dy = free ? (free.t + free.b - stage.height) / 2 : 0;
     const off = groundOffset(dx, dy, span, Math.min(stage.width, stage.height));
@@ -1122,7 +1141,7 @@ class Game {
     this.guideCtx.tool = this.tool;
     this.guideCtx.selected = this.selected;
     this.guideCtx.plot = this.selectedPlot;
-    this.guideCtx.sheet = this.map.isOpen || this.editor || this.hud.resourceOpen ? 'other' : this.sheet.hidden ? null : this.hud.sheetKind;
+    this.guideCtx.sheet = this.map.isOpen || this.editor ? 'other' : this.hud.sheetKind;
     return this.guideCtx;
   }
 
@@ -1163,7 +1182,7 @@ class Game {
         this.selectPlot(plot);
         this.showGoalPoint(r.x + r.w / 2, r.y + r.h / 2);
       } else if (isEraGoal(this.state)) this.select(townHall(this.state) ?? null);
-      else if (step?.kind === 'tile' && step.id === townHall(this.state)?.id) this.hud.showOrders();
+      else if (step?.kind === 'tool' && step.tool === 'orders') this.hud.showOrders();
       else if (!step) this.hud.toast(goalWaiting(this.state), 'info');
     }
     this.guide.ask();
@@ -1288,8 +1307,8 @@ class Game {
     const def = BUILDINGS[kind];
     const message = error === 'level' ? `${def.name} unlocks at level ${def.level}`
       : error === 'era' ? `${def.name} opens when you become a ${ERAS[def.era ?? 0]!.name}: raise the town hall`
-      : error === 'region' && def.region ? `Build it in the ${REGION_INFO[def.region].name}`
-        : error === 'beside' ? (def.beside === 'road' ? 'Build it beside the road' : 'Build it on the river bank, beside the water')
+      : error === 'region' && def.region ? `Build it in the ${REGION_INFO[def.region].name}${harbourOpen(this.state, kind) ? ' or by the sea' : ''}`
+        : error === 'beside' ? (def.beside === 'road' ? 'Build it beside the road' : 'Build it on the bank, beside the water')
           : error === 'wood' || error === 'stone' || error === 'planks'
             ? shortMaterialToast(this.state, def.name, error, def[error] ?? 0)
             : error === 'water' && kind === 'canal' ? 'Already water or marked for a canal'
@@ -1375,6 +1394,17 @@ class Game {
     // The fishers bring a fish home for the fish book.
     if (result.fish && result.first) this.hud.toast(`📖 New in the fish book: ${FISH[result.fish].emoji} ${FISH[result.fish].name}, landed by the fishers`, 'good');
     return true;
+  }
+
+  /** True when a finger is nearer to a fish's shadow than to the duck at ground point (x, y), as both show on the screen. */
+  private fishNearer(p: Point, x: number, y: number): boolean {
+    const fish = fishNear(this.state, p.gx, p.gy, 0.95);
+    if (!fish) return false;
+    const away = (gx: number, gy: number, height: number): number => {
+      const at = this.renderer.groundToScreen(gx, gy, height);
+      return Math.hypot(at.x - p.sx, at.y - p.sy);
+    };
+    return away(fish.x + 0.5, fish.y + 0.5, 0) < away(x, y, 0.16);
   }
 
   /**
@@ -1503,7 +1533,7 @@ class Game {
       if (error !== 'owned') {
         const r = plotRect(plot);
         const region = regionAt(r.x + Math.floor(r.w / 2), r.y + Math.floor(r.h / 2));
-        this.hud.toast(error === 'coins' ? 'Not enough coins' : error === 'level' ? 'Not unlocked yet'
+        this.hud.toast(error === 'sea' ? 'Out in the sea: not for sale' : error === 'coins' ? 'Not enough coins' : error === 'level' ? 'Not unlocked yet'
           : error === 'era' && region !== 'valley' ? `The ${REGION_INFO[region].name} opens when you become a ${ERAS[regionEra(region)]!.name}`
             : 'Buy the land beside it first', 'bad');
         this.audio.play('error');
@@ -1762,6 +1792,8 @@ class Game {
     // Moving creatures win over the ground or buildings under them (cheap screen-space pick).
     if (this.tool.type === 'none') {
       const hit = this.renderer.pickEntity(p.sx, p.sy, this.state);
+      // Except a duck beside the fish the finger is on: the duck stays, the fish is soon gone.
+      if (hit?.type === 'duck' && !standing && this.fishNearer(p, hit.x, hit.y) && this.fish(p.gx, p.gy)) return;
       if (hit && !(touched && this.renderer.hides(touched, p.sx, p.sy, hit.x, hit.y))) {
         this.greeted = true;
         this.select(null);
@@ -1930,8 +1962,8 @@ class Game {
         this.reactBuilding(under, 'bounce');
         this.renderer.sparkleBurst(c.x, c.y, 1.8, 5);
         this.audio.play('tap');
-        // While the goal is the next era, the hall shows what that era needs (its panel has the orders too).
-        if (isKind(under.kind, 'townhall') && isEraGoal(this.state)) {
+        // The board floating over the hall means the orders; the hall itself, what it still needs.
+        if (isKind(under.kind, 'townhall') && !touched?.marker) {
           this.select(under);
           return;
         }
@@ -1991,18 +2023,18 @@ class Game {
         }
         case 'merchant':
           if (event.arrived) {
-            this.hud.toast('🧳 A travelling merchant has parked by the town hall. Tap his wagon!', 'good');
+            this.hud.toast('🧳 The merchant is here', 'good');
             this.audio.play('movein');
           } else {
-            this.hud.toast('🧳 The travelling merchant has moved on', 'info');
+            this.hud.toast('🧳 The merchant has left', 'info');
           }
           break;
         case 'caravan':
           if (event.arrived) {
-            this.hud.toast('🐫 A caravan has stopped on the western road with a big order. Tap the stop!', 'good');
+            this.hud.toast('🐫 A caravan is here with a big order', 'good');
             this.audio.play('movein');
           } else {
-            this.hud.toast('🐫 The caravan has moved on', 'info');
+            this.hud.toast('🐫 The caravan has left', 'info');
           }
           break;
         case 'lanterns':
@@ -2257,13 +2289,14 @@ async function boot(): Promise<void> {
     const saved = readJson(SAVE_KEY) as SaveData | null;
     const loaded = deserialize(saved);
     const models = new ModelLibrary();
+    const land = loadLand(import.meta.env.BASE_URL);
     await models.load(import.meta.env.BASE_URL, {
       ages: neededAges(loaded),
       onProgress: (done, total) => {
         if (fill) fill.style.width = `${Math.round((done / total) * 100)}%`;
       },
     });
-    const renderer = new GameRenderer(canvas, models);
+    const renderer = new GameRenderer(canvas, models, await land);
     const game = new Game(canvas, renderer, loaded, saved);
     if (models.missing.length > 0) game.warnMissingModels();
     (window as unknown as { meadowmere: Game }).meadowmere = game;

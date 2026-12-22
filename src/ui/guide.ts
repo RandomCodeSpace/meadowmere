@@ -8,10 +8,12 @@
 // on screen.
 
 import {
-  BUILDINGS, CROPS, ERAS, GOOD_INFO, LANTERN_LEVEL, MAP_H, MAP_W, MOVE_IN_HAPPINESS, PERKS, PLOT_COUNT, REGION_INFO,
+  BUILDINGS, CROPS, ERAS, GOOD_INFO, LANTERN_LEVEL, MAP_H, MAP_W, MOVE_IN_HAPPINESS, PERKS, PLOT_COUNT, PLOT_SIZE, REGION_INFO,
   SEASONS, type BuildingKind, type CropKind, type GoodKind, type PerkKind, type Region,
 } from '../sim/defs';
 import { eraNeeds } from '../sim/eras';
+import { HARBOUR_Y } from '../sim/coast';
+import { harbourOpen, harbourPlots } from '../sim/shore';
 import { groupOf } from '../sim/categories';
 import { QUESTS, currentQuest, isEraGoal, regionsOwned } from '../sim/quests';
 import { cropSeason, cropsIn, listWords } from '../sim/seasons';
@@ -19,20 +21,20 @@ import {
   WAGON_H, WAGON_W, anyOrderFillable, buyError, canFill, caravanHere, caravanStop, cartSpot, makes, merchantHere, merchantOffer,
 } from '../sim/trade';
 import {
-  atBuildLimit, buildingAt, cropStage, hasAdjacentWater, landError, onWildLand, placementError, plotRect, produceReady, regionAt,
+  atBuildLimit, buildingAt, cropStage, hasAdjacentWater, landError, onWildLand, placementError, plotLand, plotRect, produceReady, regionAt,
   tileOwned, townHall, upgradeError,
   type Building, type GameState, landLevel, landPrice,
 } from '../sim/state';
 import { seasonAt } from '../sim/weather';
 import { formatTime, setText } from './dom';
-import type { SheetKind, Tool } from './hud';
+import type { Tool } from './hud';
 import { hasMaterials, materialCost, materialSource } from './resources';
 import { stage, type StageRect } from './stage';
 import { stripBox } from './strip';
 
 export type GuideStep =
   /** A toolbar button. Seeds, when the goal wants a particular crop, open on it. */
-  | { kind: 'tool'; tool: 'build' | 'seed'; text: string; crop?: CropKind; building?: BuildingKind }
+  | { kind: 'tool'; tool: 'build' | 'seed' | 'orders'; text: string; crop?: CropKind; building?: BuildingKind }
   | { kind: 'tab'; group: string; text: string }
   | { kind: 'card'; building: BuildingKind; text: string }
   /** A seed card in the open seed menu. */
@@ -54,7 +56,7 @@ export interface GuideContext {
   tool: Tool;
   selected: Building | null;
   /** The sheet open over the map, if any: only steps inside a trading sheet show then. */
-  sheet?: SheetKind | null;
+  sheet?: string | null;
   /** The plot of wild land whose panel is open, if any. */
   plot?: number | null;
 }
@@ -90,6 +92,16 @@ type RingRegion = Exclude<Region, 'valley'>;
 function plotRegion(plot: number): Region {
   const r = plotRect(plot);
   return regionAt(r.x + Math.floor(r.w / 2), r.y + Math.floor(r.h / 2));
+}
+
+/** Where the player owns land a building of a region can go on: in the region, or for the harbour by the sea. Null when nowhere. */
+function groundOf(state: GameState, kind: BuildingKind): { x: number; y: number } | null {
+  const plot = harbourOpen(state, kind) ? harbourPlots(state)[0] : undefined;
+  if (plot !== undefined) {
+    const r = plotRect(plot);
+    return { x: r.x + r.w / 2, y: r.y + r.h / 2 };
+  }
+  return ownedIn(state, BUILDINGS[kind].region!);
 }
 
 /** The middle of the owned plot of `region` nearest the town hall, or null when the player owns none there. */
@@ -173,7 +185,7 @@ function buildFlow(state: GameState, ctx: GuideContext, kind: BuildingKind): Gui
   // A well belongs by the homes it serves; a building of the outer regions in
   // its region; everything else near the town hall.
   const home = kind === 'well' ? nearest(state, (b) => !!BUILDINGS[b.kind].housing) : null;
-  const region = def.region ? ownedIn(state, def.region) : null;
+  const region = def.region ? groundOf(state, kind) : null;
   const water = !region && (def.beside === 'water' || def.onWater || kind === 'canal') ? waterNearHall(state) : null;
   const near = region ?? water ?? (home ? centre(home) : hall(state) ? centre(hall(state)!) : { x: MAP_W / 2, y: MAP_H / 2 });
   const text = kind === 'canal' ? 'Mark this tile'
@@ -282,7 +294,7 @@ function ordersFlow(state: GameState, ctx: GuideContext): GuideStep | null {
   if (ctx.sheet) return null;
   if (fillable) {
     if (ctx.tool.type !== 'none') return doneStep(ctx.tool);
-    return ctx.selected ? null : { kind: 'tile', id: h.id, text: 'Tap for orders' };
+    return ctx.selected ? null : { kind: 'tool', tool: 'orders', text: 'Tap for orders' };
   }
   const good = neededGood(state);
   if (!good) return null;
@@ -317,23 +329,25 @@ export function buyablePlots(state: GameState): number[] {
 /**
  * Buying land: tap wild land beside the village, then Buy in its panel. With
  * `towards`, plots in that region come first, then the rest nearest to it, so
- * the pointer leads out to the region one plot at a time.
+ * the pointer leads out to the region one plot at a time. A building of the
+ * `harbour` is led to the sea, wherever that is nearest.
  */
-function landFlow(state: GameState, ctx: GuideContext, towards?: RingRegion): GuideStep | null {
+function landFlow(state: GameState, ctx: GuideContext, towards?: RingRegion, harbour = false): GuideStep | null {
   let plots = buyablePlots(state);
   if (plots.length === 0) return null;
+  const there = (plot: number): boolean => plotRegion(plot) === towards || (harbour && plotLand(state, plot) < PLOT_SIZE ** 2);
   if (towards) {
-    const goal = regionMiddle(towards);
+    const goal = harbour ? { x: state.coast[HARBOUR_Y]!, y: HARBOUR_Y } : regionMiddle(towards);
     const score = (plot: number): number => {
       const r = plotRect(plot);
-      return (plotRegion(plot) === towards ? 0 : 1000) + Math.hypot(r.x + r.w / 2 - goal.x, r.y + r.h / 2 - goal.y);
+      return (there(plot) ? 0 : 1000) + Math.hypot(r.x + r.w / 2 - goal.x, r.y + r.h / 2 - goal.y);
     };
     plots = [...plots].sort((a, b) => score(a) - score(b) || a - b);
   }
   // Buy only on a plot that can be bought; on any other, lead to one that can.
   if (ctx.plot !== undefined && ctx.plot !== null) {
     if (!plots.includes(ctx.plot)) return { kind: 'plot', plots, text: 'Tap the wild land beside the village' };
-    const text = towards && plotRegion(ctx.plot) !== towards ? 'Toward the ' + REGION_INFO[towards].name : 'Tap to buy';
+    const text = towards && !there(ctx.plot) ? 'Toward the ' + (harbour ? 'sea' : REGION_INFO[towards].name) : 'Tap to buy';
     return { kind: 'panel', act: 'buy', text };
   }
   if (ctx.sheet) return null;
@@ -406,7 +420,7 @@ export function guideStep(state: GameState, ctx: GuideContext): GuideStep | null
   const kind = BUILD_GOALS[id];
   // A building of the outer regions needs land there first.
   const region = kind ? BUILDINGS[kind].region : undefined;
-  if (region && !ownedIn(state, region)) return landFlow(state, ctx, region);
+  if (region && !groundOf(state, kind!)) return landFlow(state, ctx, region, harbourOpen(state, kind!));
   if (kind === 'canal' && diggingFromWater(state)) return null;
   if (kind) return buildFlow(state, ctx, kind);
 
@@ -460,7 +474,7 @@ export function guideStep(state: GameState, ctx: GuideContext): GuideStep | null
  */
 export function goalTool(state: GameState): Tool | null {
   const step = guideStep(state, { tool: { type: 'none' }, selected: null });
-  if (step?.kind !== 'tool') return null;
+  if (step?.kind !== 'tool' || step.tool === 'orders') return null;
   if (step.tool === 'seed') return { type: 'seed', crop: step.crop ?? 'wheat' };
   return step.building ? { type: 'build', kind: step.building } : null;
 }
@@ -476,7 +490,7 @@ function diggingFromWater(state: GameState): boolean {
 export function goalSite(state: GameState, kind: BuildingKind): { x: number; y: number } | null {
   const def = BUILDINGS[kind];
   if (!def.region && !def.beside && !def.onWater && kind !== 'canal') return null;
-  const near = (def.region && ownedIn(state, def.region)) || waterNearHall(state);
+  const near = (def.region && groundOf(state, kind)) || waterNearHall(state);
   if (!near) return null;
   let best = Infinity;
   let site = null;
@@ -535,7 +549,7 @@ function eraFlow(state: GameState, ctx: GuideContext): GuideStep | null {
     // A tier above the first (a covered market) is an improvement, not a building.
     if (!def.category || state.level < def.level || state.era < (def.era ?? 0)) continue;
     if (state.sites.some((b) => b.construction?.kind === need.building)) continue;
-    if (def.region && !ownedIn(state, def.region)) return landFlow(state, ctx, def.region);
+    if (def.region && !groundOf(state, need.building)) return landFlow(state, ctx, def.region, harbourOpen(state, need.building));
     return buildFlow(state, ctx, need.building);
   }
   return null;
@@ -587,7 +601,7 @@ export function goalWaiting(state: GameState): string {
     const mats = materialCost(BUILDINGS.cottage_2).length > 0 ? ' and materials' : '';
     return `⬆️ Tap a cottage to upgrade it once you reach level ${BUILDINGS.cottage_2.level} and have the coins${mats}.`;
   }
-  if (id === 'order1' || id === 'orders10') return '📋 Tap the town hall for the order board. Harvest what an order asks for, then fill it there.';
+  if (id === 'order1' || id === 'orders10') return '📋 Harvest what an order asks for, then fill it on the order board.';
   const kind = BUILD_GOALS[id];
   const site = kind ? state.sites.find((b) => b.construction?.kind === kind) : undefined;
   if (kind && site?.construction) {
@@ -596,7 +610,8 @@ export function goalWaiting(state: GameState): string {
     return `🚧 Your ${BUILDINGS[kind].name} is under construction (${formatTime(left)} left).`;
   }
   const region = kind ? BUILDINGS[kind].region : undefined;
-  if (region && !ownedIn(state, region)) {
+  if (region && !groundOf(state, kind!)) {
+    if (harbourOpen(state, kind!)) return `🌊 Buy land by the sea first: ${landPrice(state)} 🪙 a plot at level ${landLevel(state)}.`;
     return `${REGION_INFO[region].emoji} Buy land in the ${REGION_INFO[region].name} first: ${landPrice(state)} 🪙 a plot at level ${landLevel(state)}, on the way there.`;
   }
   if (id === 'wilds' || id === 'regions4') {
@@ -805,7 +820,7 @@ export class Guide {
       switch (step.kind) {
         case 'tool':
           // The tools make room for an open strip: closing it is the way back to them.
-          target = document.querySelector('.strip:not([hidden]) .close') ?? document.querySelector(`#toolbar [data-tool="${step.tool}"]`);
+          target = document.querySelector('.strip:not([hidden]) .close') ?? document.querySelector(step.tool === 'orders' ? '#btn-orders' : `#toolbar [data-tool="${step.tool}"]`);
           break;
         case 'tab': target = document.querySelector(`#tabs [data-group="${step.group}"]`); break;
         case 'card': target = document.querySelector(`#cards [data-kind="${step.building}"]`); break;
@@ -999,7 +1014,7 @@ export class Guide {
         return;
       }
     }
-    const group = target.closest('#palette, #toolbar, #panel, #top, #progress') ?? target;
+    const group = target.closest('#palette, #toolbar, #places, #panel, #top, #progress') ?? target;
     const g = group === target ? r : (group.matches('.strip') && stripBox(group)) || stage.rect(group.getBoundingClientRect());
     if (g.top + g.height / 2 < stage.height / 2) {
       this.side = 'down';

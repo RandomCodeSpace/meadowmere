@@ -41,7 +41,7 @@ function offlineServiceWorker(): Plugin {
       const coreAssets: string[] = ['./'];
       const ageAssets: Record<string, string[]> = {};
       const staticHashes: Record<string, string> = {};
-      const hashedRe = /^(?:assets\/.+-[A-Za-z0-9_-]{6,}\.(?:js|css)|models-(?:base|a[1-7])\.[0-9a-f]{8}\.bin|thumbs\/.+\.[0-9a-f]{8}\.png)$/;
+      const hashedRe = /^(?:assets\/.+-[A-Za-z0-9_-]{6,}\.(?:js|css)|(?:models-(?:base|a[1-7])|land)\.[0-9a-f]{8}\.bin|thumbs\/.+\.[0-9a-f]{8}\.png)$/;
       for (const file of assets) {
         // Age 1 installs with the core so a fresh village starts offline at once;
         // later ages (2..7) are fetched after the game starts (or migrated on update).

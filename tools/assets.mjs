@@ -9,17 +9,18 @@
 //   MEADOWMERE_MILITARY=1 pnpm dev  (optional art viewer at /tools/military.html)
 
 import { createHash } from 'node:crypto';
-import { readFileSync, readdirSync, statSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import { readFileSync, readdirSync, rmSync, statSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateSync, gzipSync, inflateSync, constants } from 'node:zlib';
 import {
-  BASE_PACK_FILE, LIT_COLORS, PACK_MAGIC, PACK_VERSION, agePackFile, allModelKeys, borderModelKeys, octDecode,
+  BASE_PACK_FILE, LIT_COLORS, PACK_MAGIC, PACK_VERSION, agePackFile, allModelKeys, octDecode,
   splitModelKeys, thumbnailKeys,
 } from '../src/render/pack.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const PARTS_FILE = join(ROOT, 'art', 'parts.json');
+const LAND_FILE = join(ROOT, 'public', 'land.bin');
 export const MODELS_DIR = join(ROOT, 'art', 'models');
 export const THUMBS_DIR = join(ROOT, 'art', 'thumbs');
 /** Cards show a picture 44 to 60 CSS px wide, so 160 px covers a 3x screen; the one beside a building's name is a little larger. */
@@ -378,8 +379,6 @@ function shippedModelKeys(parts, military = false) {
   const own = new Set(allModelKeys());
   // The moving parts of the models it ships (looks of ages still to come stay in art/).
   const keys = [...own, ...Object.keys(parts).filter((key) => own.has(key.split('__')[0]))];
-  // The scenery past the map's edge the art has made so far.
-  keys.push(...borderModelKeys().filter((key) => readModel(key) !== null && !keys.includes(key)));
   if (military) keys.push(...militaryKeys());
   return keys;
 }
@@ -1053,6 +1052,7 @@ function hashedAssetName(logical, bytes) {
 export function gameAssets() {
   const military = process.env.MEADOWMERE_MILITARY === '1';
   let isBuild = false;
+  let outDir = 'dist';
   let built = null;
   let packs = null;
   const thumbs = new Map();
@@ -1081,6 +1081,12 @@ export function gameAssets() {
       packFiles[logical] = fileName;
       assets.push({ fileName, source: pack.bytes });
     }
+    if (existsSync(LAND_FILE)) {
+      const landBytes = new Uint8Array(readFileSync(LAND_FILE));
+      const fileName = hashedAssetName('land.bin', landBytes);
+      packFiles['land.bin'] = fileName;
+      assets.push({ fileName, source: landBytes });
+    }
     for (const key of packedThumbnails(military)) {
       const bytes = buildThumbnail(key);
       const fileName = hashedAssetName(`thumbs/${key}.png`, bytes);
@@ -1094,6 +1100,7 @@ export function gameAssets() {
     name: 'meadowmere-assets',
     configResolved(config) {
       isBuild = config.command === 'build';
+      outDir = config.build.outDir;
     },
     buildStart() {
       built = null;
@@ -1140,6 +1147,12 @@ export function gameAssets() {
       if (b.missing.length) this.warn(`no GLB for: ${b.missing.join(', ')} (the game draws placeholder blocks)`);
       for (const { fileName, source } of b.assets) {
         this.emitFile({ type: 'asset', fileName, source });
+      }
+    },
+    closeBundle() {
+      // public/land.bin is copied by Vite into outDir; remove the unhashed copy so only land.<hash>.bin ships.
+      if (isBuild && built?.packFiles['land.bin']) {
+        rmSync(join(outDir, 'land.bin'), { force: true });
       }
     },
   };

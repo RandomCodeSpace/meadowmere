@@ -1,7 +1,6 @@
 // Player-facing choices and hints. No DOM or layout, so any menu can use them.
-import { BUILDINGS, CROPS, GOOD_INFO, MATERIALS, MAX_LEVEL, SEASONS, SUNNY_HAPPINESS, WEATHER, type CropKind, type GoodKind } from '../sim/defs';
-import { boostLines, cropsIn, momentAt } from '../sim/seasons';
-import { weatherHappiness } from '../sim/sim';
+import { BUILDINGS, CROPS, GOOD_INFO, MATERIALS, MAX_LEVEL, SEASONS, WEATHER, type CropKind, type GoodKind } from '../sim/defs';
+import { cropsIn } from '../sim/seasons';
 import { cropStage, onWildLand, produceReady, refundOf, xpForLevel, type Building, type GameState } from '../sim/state';
 import { forecast, seasonAt, seasonDay, spellAt, spellSeason, spellWind, weatherAt } from '../sim/weather';
 
@@ -17,12 +16,6 @@ export function skyDetails(state: GameState) {
     later: forecast(state, 2).map(f => ({ weather: WEATHER[f.kind], minutes: Math.max(1, Math.round(f.in / 60)) })),
     best: cropsIn(season.kind, 'best').map(kind => CROPS[kind]),
   };
-}
-
-export function farmEffects(state: GameState): string[] {
-  const lines = boostLines(momentAt(state));
-  if (weatherHappiness(state) > 0) lines.push('☀️ Sunshine lifts happiness (+' + SUNNY_HAPPINESS + ').');
-  return lines;
 }
 
 export function removalDetails(state: GameState, b: Building) {

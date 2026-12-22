@@ -236,6 +236,7 @@ describe('model pack', () => {
       }
     }
     for (let age = 1; age <= LAST_AGE; age++) {
+      expect(seen.get(`ship_a${age}`), `ship_a${age}`).toBe(agePackFile(age));
       for (const template of [...CITIZEN_BODIES, ...CITIZEN_HEADS]) {
         if (!template.includes('#')) continue;
         const key = citizenModel(template, age);

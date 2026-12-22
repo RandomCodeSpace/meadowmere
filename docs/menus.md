@@ -18,7 +18,21 @@ level square, the open group's tab, the strip, and real buttons. Corners are 5 t
 - A row that is too long scrolls sideways and fades at the end that has more. No pages, no arrows.
 - The awning's colour says what the strip is about: the group in Build, the hall, land.
 
-Only a question that cannot be undone may ask before it acts.
+Only an act that cannot be undone asks first. The question is a strip too (`src/ui/confirm.ts`): the coral button says
+what it does ("Erase it"), close means no, and it takes no yes in its first moment, against a double tap.
+
+## Where things are
+
+| Tap | Opens |
+|---|---|
+| the town hall | the next hall: one tile per group with its count, villagers, happiness, level and the price |
+| the goal's flag | what the village asks for now, each with "Go" (a new player's flag shows the way at once) |
+| the level | the season, the coming weather, what grows faster and slower now |
+| the face | happiness: what lifts it and which need falls short |
+| the gear | Settings: Play, Looks, Village and Cloud |
+
+A tile of the town hall that is not full glides to the nearest building that is behind, the next tap to the next one.
+Those buildings carry a small mark on the map only while the hall's strip is open.
 
 Edit mode has the same strip: the pieces put away stand in its row, and close means Cancel, asked twice once
 something moved.
@@ -52,8 +66,7 @@ the age, so **no menu names one**: ask `src/ui/resources.ts`, the only file that
 ## Build
 
 Five groups by what the player wants to do (`BUILD_GROUPS` in `src/sim/categories.ts`): **Homes** and what villagers
-need near them, **Farm**, **Work**, **Water**, **Pretty** (plants, street, sights). Roof colours keep following a
-building's category.
+need near them, **Farm**, **Work**, **Water**, **Pretty** (plants, street, sights).
 
 ## Sizes
 

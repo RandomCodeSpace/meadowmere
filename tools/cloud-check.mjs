@@ -54,7 +54,7 @@ for (const engine of [webkit, chromium]) {
     const click = act => page.locator('[data-cloud="' + act + '"]').click();
     const settings = async () => {
       await page.locator('#btn-settings').click();
-      await page.locator('[data-settings="Cloud"]').click();
+      await page.locator('#panel [data-tab="cloud"]').click();
     };
     const game = () => page.waitForFunction(() => !!window.meadowmere);
     const shot = async name => {
@@ -66,7 +66,7 @@ for (const engine of [webkit, chromium]) {
     await settings();
     const google = page.locator('[data-google] button');
     await google.waitFor();
-    assert.equal(await page.locator('.cloud').getByText(/passkey/i).count(), 0);
+    assert.equal(await page.locator('#panel').getByText(/passkey/i).count(), 0);
     if (engine === webkit) {
       await shot('settings');
       await page.setViewportSize(devices['iPhone 17'].viewport);
@@ -81,10 +81,12 @@ for (const engine of [webkit, chromium]) {
     await click('local');
     await saved();
     const speedPut = page.waitForResponse(r => r.url() === api + '/save' && r.request().method() === 'PUT' && r.ok());
+    await page.locator('#panel [data-tab="play"]').click();
     await page.getByLabel('Game speed').selectOption('10');
     assert.equal((await speedPut).request().postDataJSON().save.speed, 10);
+    await page.locator('#panel [data-tab="cloud"]').click();
     await shot('connected');
-    await page.locator('[data-act="close"]').click();
+    await page.locator('#panel .close').click();
     await page.locator('#toolbar [data-tool="build"]').click();
     await page.locator('[data-kind="cottage"].card').click();
     const spot = await page.evaluate(() => {
@@ -167,8 +169,10 @@ for (const engine of [webkit, chromium]) {
     await google.click();
     await click('local');
     await saved();
-    await click('confirm');
-    await click('delete');
+    await page.locator('[data-act="cloud-delete"]').click();
+    // The question takes no yes in its first moment, against a double tap.
+    await page.waitForTimeout(400);
+    await page.locator('[data-act="yes"]').click();
     await google.waitFor();
     assert.equal(await page.evaluate(() => window.meadowmere.state.seed), seed);
     console.log('Conflict choices, history, sign-out, sign-in and deletion passed');
