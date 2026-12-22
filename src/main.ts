@@ -316,9 +316,7 @@ class Game {
       reset: () => this.reset(),
       goal: () => this.goalHelp(),
       map: () => this.flyUp(),
-      newsRead: () => {
-        try { localStorage.setItem(WHATS_NEW_KEY, NEWEST_CHANGE); } catch { /* The letter comes again next time. */ }
-      },
+      newsRead: () => this.newsRead(),
       move: (building) => this.edit(building),
       mark: (ids) => renderer.setBehind(ids),
       show: (building) => this.goTo({ ...centreOf(building), count: 1, building }),
@@ -464,7 +462,7 @@ class Game {
     // What's new since this player's last version waits in a letter; a brand-new village needs no history.
     try {
       if (saved) this.hud.offerNews(unseenChanges(localStorage.getItem(WHATS_NEW_KEY)));
-      else localStorage.setItem(WHATS_NEW_KEY, NEWEST_CHANGE);
+      else this.newsRead();
     } catch { /* No storage: skip the note. */ }
     if (loaded && saved) this.welcomeBack(Date.now() - saved.savedAt);
     requestAnimationFrame(this.frame);
@@ -616,11 +614,20 @@ class Game {
     this.closeBubble();
     this.setTool({ type: 'none' });
     this.select(null);
+    // Nobody and nothing of the old village comes along: its newcomer, a glide to somewhere in it, its unread news.
+    this.newcomer.id = 0;
+    this.glide = null;
+    this.hud.offerNews([]);
+    this.newsRead();
     this.centreOnTown();
     this.save();
     this.hud.quiet.begin(this.state);
     this.hud.update(this.state);
     this.hud.toast('A fresh valley. Build a cottage to begin.', 'info');
+  }
+
+  private newsRead(): void {
+    try { localStorage.setItem(WHATS_NEW_KEY, NEWEST_CHANGE); } catch { /* The letter comes again next time. */ }
   }
 
   /** After a while away: the village stood still, and this is what it was busy with. Nothing is ever lost or missed. */

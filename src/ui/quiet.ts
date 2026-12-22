@@ -88,7 +88,12 @@ export class QuietStart {
   private apply(): void {
     const { quiet } = this;
     for (const thing of ORDER) {
-      for (const el of document.querySelectorAll(THINGS[thing].where)) el.classList.toggle('yet', !!quiet && !quiet.shown.includes(thing));
+      const yet = !!quiet && !quiet.shown.includes(thing);
+      for (const el of document.querySelectorAll(THINGS[thing].where)) {
+        el.classList.toggle('yet', yet);
+        // One that popped in under an open strip never finished: the next time it shall again.
+        if (yet) el.classList.remove('fresh');
+      }
     }
     try {
       if (quiet && quiet.shown.length < ORDER.length) localStorage.setItem(KEY, JSON.stringify(quiet));

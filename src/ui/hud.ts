@@ -560,6 +560,7 @@ export class Hud {
   reset(): void {
     this.build.reset();
     this.later.length = 0;
+    this.toasts.replaceChildren();
     this.shownBehind = {};
     this.settingsHost.stress = false;
   }
