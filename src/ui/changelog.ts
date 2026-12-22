@@ -35,6 +35,7 @@ export const CHANGELOG: ChangeEntry[] = [
       'The streets change with every era too: earth, gravel, cobbles, brick with rails, then smooth streets with a white line.',
       'Lamps, fences, carts and benches change with the era, and lamps now light the ground around them at night.',
       'Your villagers have new faces and dress for their era: straw hats and tunics, hoods, aprons, top hats, then summer dresses and boaters.',
+      'Look closely at your villagers: they hoe the fields, hammer in the workshop, sit on benches and fish from the jetty. Children play, and new neighbours wave.',
       'Traffic drives on paths of six tiles or more: ox carts, horse carts, covered wagons, a steam tram on its rails, then motor cars. It stops for your villagers.',
       'The travelling merchant and the caravan have a vehicle of your era. Watch them drive in from the western road and leave again.',
       'Build, Plant and every building now open as one slim strip along the bottom, so you always see your village.',

@@ -1891,7 +1891,14 @@ class Game {
           if (!home) break;
           const c = centreOf(home);
           this.float(c.x, c.y, 1.6, event.type === 'movein' ? '👋' : '😢');
-          if (event.type === 'movein') this.audio.play('movein', { volume: 0.7 });
+          if (event.type === 'movein') {
+            this.audio.play('movein', { volume: 0.7 });
+            // The newest villager of the house says hello on the first way out.
+            for (let i = this.state.citizens.length - 1; i >= 0; i--) {
+              const who = this.state.citizens[i]!;
+              if (who.home === event.building) { this.renderer.wave(who.id, 5); break; }
+            }
+          }
           break;
         }
       }
