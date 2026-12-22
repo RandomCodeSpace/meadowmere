@@ -93,6 +93,12 @@ export interface HudHandlers {
   click(): void;
 }
 
+/** News, an answer to what was asked, or why something cannot be done. */
+export type MessageKind = 'good' | 'bad' | 'info';
+
+/** How long a message stands; menus.css fades it out at the end. */
+const TOAST_MS = 3100;
+
 export class Hud {
   private top = new TopBar();
   private build: BuildStrip;
@@ -419,15 +425,46 @@ export class Hud {
     banner.classList.add('show');
   }
 
-  /** A short message. `picture` is markup, for one that `text` has no symbol for. */
-  toast(text: string, kind: 'good' | 'bad' | 'info' = 'info', picture = ''): void {
+  /** Messages that wait their turn, each as long on the screen as any other. */
+  private later: { text: string; kind: MessageKind; picture: string }[] = [];
+
+  /**
+   * A short message. News waits its turn, so that none is pushed away unread;
+   * why something cannot be done comes at once, in place of the last such answer.
+   * `picture` is markup, for one that `text` has no symbol for.
+   */
+  toast(text: string, kind: MessageKind = 'info', picture = ''): void {
+    if (kind === 'bad') {
+      this.toasts.querySelector('.bad')?.remove();
+      this.showToast(text, kind, picture);
+      return;
+    }
+    const known = [...this.toasts.children].some((el) => (el as HTMLElement).dataset.text === text) || this.later.some((m) => m.text === text);
+    if (known) return;
+    this.later.push({ text, kind, picture });
+    this.nextToast();
+  }
+
+  /** Two at a time, and one over the map with its signs. */
+  private nextToast(): void {
+    const most = this.ui.classList.contains('map-open') ? 1 : 2;
+    while (this.later.length && this.toasts.children.length < most) {
+      const { text, kind, picture } = this.later.shift()!;
+      this.showToast(text, kind, picture);
+    }
+  }
+
+  private showToast(text: string, kind: MessageKind, picture: string): void {
     const el = document.createElement('div');
     el.className = `toast ${kind}`;
+    el.dataset.text = text;
     // The coin is an inline image, so a space alone can leave it on a line of its own.
     setHtml(el, picture + escapeHtml(text).replace(/([+−]?[\d,]+) 🪙/g, '<span class="coin-amount">$1 🪙</span>'));
     this.toasts.append(el);
-    while (this.toasts.children.length > 2) this.toasts.firstElementChild!.remove();
-    setTimeout(() => el.remove(), 3100);
+    setTimeout(() => {
+      el.remove();
+      this.nextToast();
+    }, TOAST_MS);
   }
 
   floater(x: number, y: number, text: string): void {
@@ -490,6 +527,7 @@ export class Hud {
   /** Forgets what the player last picked. Call when a fresh village starts. */
   reset(): void {
     this.build.reset();
+    this.later.length = 0;
     this.shownBehind = {};
     this.settingsHost.stress = false;
   }

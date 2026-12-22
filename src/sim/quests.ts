@@ -118,7 +118,7 @@ function readyGoals(era: number): Quest[] {
 
 export const QUESTS: Quest[] = [
   { id: 'cottage', building: 'cottage', text: 'Build a cottage', reward: 40, progress: (s) => [Math.min(homes(s), 1), 1] },
-  { id: 'well', building: 'well', text: 'Dig a well near the cottage', reward: 40, progress: (s) => [count(s, 'well'), 1] },
+  { id: 'well', building: 'well', text: 'Dig a well nearby', reward: 40, progress: (s) => [count(s, 'well'), 1] },
   { id: 'field', building: 'field', text: 'Lay out a field', reward: 30, progress: (s) => [count(s, 'field'), 1] },
   { id: 'plant', text: 'Plant wheat in the field', reward: 20, progress: (s) => [Math.min(s.stats.planted, 1), 1] },
   { id: 'harvest1', text: 'Harvest your first crop', reward: 50, progress: (s) => [Math.min(s.stats.harvested, 1), 1] },

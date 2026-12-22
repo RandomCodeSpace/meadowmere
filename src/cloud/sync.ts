@@ -26,6 +26,8 @@ function readSession(): Session | null {
 export const NEWER = 'Your cloud village is from a newer game. Please update the game: close it and open it again.';
 
 const nudgeKey = 'meadowmere.cloud.nudged';
+/** The level from which a village is worth a word about the cloud, said once. */
+const NUDGE_LEVEL = 5;
 
 export class Cloud {
   private session = readSession();
@@ -75,10 +77,10 @@ export class Cloud {
 
   saved(data: SaveData, hide: boolean) {
     if (!this.session) {
-      if (!this.nudged && data.quest >= 3 && !hide && !this.hud.sheetKind) {
+      if (!this.nudged && data.level >= NUDGE_LEVEL && !hide && !this.hud.sheetKind) {
         this.nudged = true;
         try { localStorage.setItem(nudgeKey, '1'); } catch { /* Once this visit. */ }
-        this.hud.toast('Save your village to the cloud in Settings.', 'info');
+        this.hud.toast('Settings can keep a copy of your village safe', 'info');
       }
       return;
     }
