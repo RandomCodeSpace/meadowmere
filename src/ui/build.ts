@@ -4,7 +4,7 @@
 import { thumbFile } from '../assets';
 import { icon, iconName, type IconName } from '../icons';
 import { thumbnailOf } from '../render/pack';
-import { BUILD_GROUPS, groupOf, kindOpen, prettyPart, tabLock, type BuildGroup, type GroupId, type TabLock } from '../sim/categories';
+import { BUILD_GROUPS, groupOf, kindOpen, prettyPart, tabLock, toPutUp, type BuildGroup, type GroupId, type TabLock } from '../sim/categories';
 import {
   BUILDINGS, BUILD_LIMITS, CROPS, CROP_ORDER, ERAS, PLOT_COUNT, REGION_INFO, isKind, type BuildingKind, type CropKind,
 } from '../sim/defs';
@@ -225,7 +225,8 @@ export class BuildStrip {
     const build = tool.type === 'build';
     let owned = 0;
     for (let p = 0; p < PLOT_COUNT; p++) if (state.owned[p]) owned = (owned * 31 + p + 1) | 0;
-    const rowKey = `${build ? this.group : 'plant'}|${state.level}|${state.era}|${build ? '' : seasonAt(state)}`;
+    const won = build && this.group === 'pretty' ? toPutUp(state) : [];
+    const rowKey = `${build ? this.group : 'plant'}|${won.join()}|${state.level}|${state.era}|${build ? '' : seasonAt(state)}`;
     const pick = tool.type === 'build' ? tool.kind : tool.crop;
     const rebuilt = rowKey !== this.rowKey;
     if (rebuilt) {
@@ -233,7 +234,7 @@ export class BuildStrip {
       this.stockKey = this.picked = '';
       setAttr(this.root, 'data-awning', build ? this.group : 'plant');
       setAttr(this.root, 'aria-label', build ? 'Build' : 'Plant');
-      this.cards.innerHTML = build ? this.kindCards(state) : CROP_ORDER.map((c) => cropCard(state, c, false)).join('');
+      this.cards.innerHTML = build ? this.kindCards(state, won) : CROP_ORDER.map((c) => cropCard(state, c, false)).join('');
       this.prices = [...this.cards.querySelectorAll<HTMLElement>('.card:not(.locked)')].map((el) => {
         const kind = (el.dataset.kind as BuildingKind | undefined) ?? null;
         return { el, kind, coins: kind ? BUILDINGS[kind].cost : CROPS[el.dataset.crop as CropKind].cost };
@@ -257,12 +258,14 @@ export class BuildStrip {
 
   private upgrades = 0;
 
-  private kindCards(state: GameState): string {
+  /** `won` are the festivals' decorations that wait to be put up: they stand first. */
+  private kindCards(state: GameState, won: readonly BuildingKind[]): string {
     // What can be built now stands first, then what the village has all it may of, then what is still to come.
     const rank = (kind: BuildingKind): number => (!kindOpen(state, kind) ? 2 : atBuildLimit(state, kind) ? 1 : 0);
     const kinds = BUILD_GROUPS.find((g) => g.id === this.group)!.kinds
       .map((kind, i) => ({ kind, i, rank: rank(kind) })).sort((a, b) => a.rank - b.rank || a.i - b.i);
-    let html = '';
+    let html = won.map((kind) => this.kindCard(state, kind, false)).join('');
+    if (html) html += '<i class="gap"></i>';
     let part = '';
     for (const { kind, rank: r } of kinds) {
       if (this.group === 'pretty' && r === 0 && prettyPart(kind) !== part) {
@@ -278,8 +281,9 @@ export class BuildStrip {
     const def = BUILDINGS[kind];
     const price = priceOf(state, def);
     const byLevel = state.level < def.level;
-    const label = locked ? `${def.name}, opens ${byLevel ? `at level ${def.level}` : `when you become a ${ERAS[def.era ?? 0]!.name}`}` : `${def.name}, ${priceWords(price)}`;
-    const tag = locked ? `${icon('locked')}<b>${byLevel ? def.level : ERAS[def.era ?? 0]!.name}</b>`
+    const free = !locked && def.gift;
+    const label = free ? `${def.name}, yours to put up` : locked ? `${def.name}, opens ${byLevel ? `at level ${def.level}` : `when you become a ${ERAS[def.era ?? 0]!.name}`}` : `${def.name}, ${priceWords(price)}`;
+    const tag = free ? icon('festival') : locked ? `${icon('locked')}<b>${byLevel ? def.level : ERAS[def.era ?? 0]!.name}</b>`
       : priceHtml(price) + (BUILD_LIMITS[kind] ? `<span class="done">${icon('check')}<b class="quota"></b></span>` : '');
     return `<button class="card${locked ? ' locked' : ''}" data-kind="${kind}" aria-label="${escapeHtml(label)}">${pictureOf(kind, state.era, this.baseUrl)}<span class="tag">${tag}</span></button>`;
   }

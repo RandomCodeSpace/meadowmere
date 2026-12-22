@@ -7,6 +7,7 @@ import {
 } from './defs';
 import { VISITABLE, removeCitizenOf, spawnCitizen, stepCitizens } from './citizens';
 import { populationCap } from './eras';
+import { festivity, stepFestivals } from './festivals';
 import { stepHands } from './hands';
 import { checkQuests } from './quests';
 import { comfortMore, happyMore, reachMore, stepResearch } from './research';
@@ -219,7 +220,7 @@ function needsTick(state: GameState): void {
   stepWaterside(state);
   const water = waterBonus(state);
   const night = !sunUp(timeOfDay(state));
-  const glad = happyMore(state, night) + gladness(state);
+  const glad = happyMore(state, night) + gladness(state) + festivity(state);
 
   let weighted = 0;
   let potential = 0;
@@ -270,6 +271,7 @@ function needsTick(state: GameState): void {
   state.happiness = state.population > 0 ? weighted / state.population : homes > 0 ? potential / homes : 50;
   stepTrade(state);
   stepRequests(state);
+  stepFestivals(state);
   checkQuests(state);
 }
 

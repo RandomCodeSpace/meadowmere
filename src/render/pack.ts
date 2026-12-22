@@ -26,7 +26,7 @@
 
 // Node runs this file directly in the build tool, so the import names the file in full.
 import {
-  ANIMAL_VARIANTS, BOUNDARY_CORNERS, BUILDINGS, FAR_MODELS, CITIZEN_BODIES, CITIZEN_CHILD_HEAD, CITIZEN_HEADS,
+  ANIMAL_VARIANTS, BOUNDARY_CORNERS, BUILDINGS, FAR_MODELS, FESTIVALS, CITIZEN_BODIES, CITIZEN_CHILD_HEAD, CITIZEN_HEADS,
   CITIZEN_JOB_HEADS, CROP_ORDER, MODEL_VARIANTS, STAND_INS,
   type BuildingKind,
 } from '../sim/defs.ts';
@@ -153,14 +153,17 @@ export function allModelKeys(): string[] {
 export function thumbnailKeys(): string[] {
   const keys: string[] = lookKeys(true);
   for (const kind of Object.keys(BUILDINGS) as BuildingKind[]) {
-    if (BUILDINGS[kind].category !== null && !STAND_INS[kind] && !LOOK_FROM[familyBase(kind)]) keys.push(kind);
+    if (pictured(kind) && !LOOK_FROM[familyBase(kind)]) keys.push(kind);
   }
   return keys;
 }
 
+/** A kind with a picture of its own: what the menus sell, and what the festivals give. */
+const pictured = (kind: BuildingKind): boolean => (BUILDINGS[kind].category !== null || Object.hasOwn(FESTIVALS, kind)) && !STAND_INS[kind];
+
 /** The picture file of a building in a village of this era (`thumbs/<key>.png`), or null for one that has none. */
 export function thumbnailOf(kind: BuildingKind, era: number): string | null {
-  return lookModel(kind, era) ?? (BUILDINGS[kind].category !== null && !STAND_INS[kind] ? kind : null);
+  return lookModel(kind, era) ?? (pictured(kind) ? kind : null);
 }
 
 /** Part-local pivot and unit axis, and rest translation in the parent's Y-up frame. */
