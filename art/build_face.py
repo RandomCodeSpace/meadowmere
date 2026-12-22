@@ -27,7 +27,7 @@ def linear(h):
     return (*c.hex_rgb(h), 1)
 
 
-def finish(material, glow=0.):
+def finish(material, glow=0., plum=None, shine=False):
     """The game multiplies the baked shade of a vertex into its colour; so does this. Lit panes shine."""
     nodes, links = material.node_tree.nodes, material.node_tree.links
     bsdf = next(n for n in nodes if n.type == "BSDF_PRINCIPLED")
@@ -35,6 +35,9 @@ def finish(material, glow=0.):
     for n in nodes:  # the importer keeps the colour beside the shade it multiplies
         if n.type == "MIX":
             base = next((tuple(i.default_value) for i in n.inputs if i.type == "RGBA" and i.enabled and not i.is_linked), base)
+    if plum and base[2] > base[1]*1.35 and base[0] > base[1]*1.1:  # the straw of the hall, in another plum of the same shades
+        light = sum(base[:3])/3
+        base = (*(v*(light/.19)**.8 for v in c.hex_rgb(plum)), 1)
     for link in list(bsdf.inputs["Base Color"].links):
         links.remove(link)
     shade = nodes.new("ShaderNodeVertexColor")
@@ -45,13 +48,13 @@ def finish(material, glow=0.):
     links.new(shade.outputs["Color"], mix.inputs[7])
     links.new(mix.outputs[2], bsdf.inputs["Base Color"])
     bsdf.inputs["Roughness"].default_value = .85
-    if glow and any(max(abs(base[i]-linear(h)[i]) for i in range(3)) < .004 for h in WARM):
+    if shine or glow and any(max(abs(base[i]-linear(h)[i]) for i in range(3)) < .004 for h in WARM):
         bsdf.inputs["Emission Color"].default_value = linear("#FFB347")
         bsdf.inputs["Emission Strength"].default_value = glow
 
 
-def put(name, at=(0, 0, 0), yaw=0., size=1., glow=0.):
-    """One of the game's models with its moving parts; `yaw` in degrees, front to -Y."""
+def put(name, at=(0, 0, 0), yaw=0., size=1., glow=0., plum=None, shine=()):
+    """One of the game's models with its moving parts; `yaw` in degrees, front to -Y. `shine`: parts that are lit up."""
     m = Matrix.Translation(at) @ Matrix.Rotation(math.radians(yaw), 4, "Z") @ Matrix.Scale(size, 4)
     for key in [name, *(k for k in PARTS if k.startswith(name+"__"))]:
         known = set(bpy.data.objects)
@@ -62,7 +65,7 @@ def put(name, at=(0, 0, 0), yaw=0., size=1., glow=0.):
                 o.matrix_world = m @ Matrix.Translation((x, -z, y)) @ o.matrix_world
             for s in o.material_slots:
                 if not s.material.get("done"):
-                    finish(s.material, glow)
+                    finish(s.material, glow, plum, key.rpartition("__")[2] in shine)
                     s.material["done"] = 1
 
 
@@ -229,20 +232,36 @@ GRASS, BANK, SAND = "#7DB24A", "#5F9440", "#F0DCA6"
 
 # ---- The icons ------------------------------------------------------------------------------
 
-def icon_bay():
-    """The thatched hall on its own green point in the bay, before a great evening sun."""
+HALL = "#8450A2"  # its straw, lighter and warmer than in the game, where it is seen from afar and never at 60 pixels
+
+
+def icon_bay(lens=92, mid=(.05, 0, 1.5)):
+    """The thatched hall on its own green point in the bay, the evening sun low beside it. The owner's choice."""
     eye = (.0, -13.5, 2.0)
-    camera(eye, (.05, 0, 1.5), 92)
+    camera(eye, mid, lens)
     sky([(0, "#FFC27A"), (.06, "#FF9E6B"), (.16, "#E8708A"), (.34, "#8A5FA8"), (.7, "#4A4690")], 1.0)
-    disc((1.2, 60, 9.6), 10.4, "#FFE48E", 1.1, eye)
-    sun((.45, .9, -.6), "#FFCB9A", 4.6)
-    sun((-.02, -1, -.16), "#FFC98A", .25, 3)
+    disc((7.6, 60, 5.7), 5.1, "#FFEBA0", 1.15, eye)
+    sun((-.15, 1, -.5), "#FFD9B0", 4.4)
+    sun((.8, .5, -.5), "#FFC0A0", 1.6)
+    sun((-.11, -1, -.08), "#FFC98A", .16, 3)
     sea("#3F7FA6", .1)
-    land(blob(0, .5, 2.75, 2.0, seed=4), .42, (GRASS, BANK, SAND))
-    put("townhall_a1", (0, .5, .42), 24, 1.12, 3)
-    put("tree_oak", (-1.75, 1.1, .4), 20, .9)
-    put("tree_pine", (1.85, 1.0, .4), 0, .95)
-    lamp((-.3, -1.9, 1.0), "#FFB35A", 55, .2)
+    land(blob(0, .5, 3.0, 2.0, seed=4), .42, (GRASS, BANK, SAND))
+    put("townhall_a1", (-.1, .5, .42), 24, 1.29, 6, HALL, ("door",))
+    # Two windows in its front wall, lit like the door.
+    front = Matrix.Translation((-.1, .5, .42)) @ Matrix.Rotation(math.radians(24), 4, "Z") @ Matrix.Scale(1.29, 4)
+    for x in (-.82, .68):
+        for size, y, color, glow in ((.36, -.215, "#6E4826", 0), (.26, -.245, "#FFC75A", 1.6)):
+            o = c.box((size, .04, size*.86), (0, 0, 0))
+            bpy.context.view_layer.update()
+            o.matrix_world = front @ Matrix.Translation((x, y, .33)) @ o.matrix_world
+            o.data.materials.append(plain("window", color, .9, glow))
+    put("tree_pine", (-2.05, 1.4, .4), 0, 1.0)
+    lamp((-.35, -2.0, 1.0), "#FFB35A", 60, .2)
+
+
+def icon_mask():
+    """The same from further away: Android cuts any shape out of it, but never the middle circle (0.8 of its width)."""
+    icon_bay(64, (-.05, 0, 1.55))
 
 
 def icon_light():
@@ -282,7 +301,7 @@ def bay(eye):
     land([(-34, -8), (-14, -9.5), (-9, -8), (-6.2, -5), (-4.6, -1.5), (-4.4, 2.5), (-6.5, 6.5), (-9, 11), (-14, 17), (-22, 22), (-40, 24)], .55, (GRASS, BANK, SAND), .09, 11)
     land(blob(19, 26, 5, 3.4, seed=9), .8, (GRASS, "#8C8679", "#A19B8D"), .35)
     put("lighthouse", (19, 26, .75), 20, 1.5, 4)
-    put("townhall_a1", (-8.2, .4, .5), 34, 1.25, 3)
+    put("townhall_a1", (-8.2, .4, .5), 34, 1.3, 4, HALL, ("door",))
     for name, x, y, a in (("cottage_a1", -12.5, 3.2, 30), ("cottage_a1_2", -10.8, 7.2, 20), ("cottage_a1_3", -16.5, 6.6, 40), ("cottage_a1", -15.2, 11, 20), ("cottage_a1_2", -14.6, -2.2, 45)):
         put(name, (x, y, .5), a, 1.1, 2)
     put("market_a1", (-12.2, -.8, .5), 40, 1.1, 2)
@@ -309,7 +328,8 @@ def bay(eye):
 
 def splash_wide():
     eye = (1.5, -30, 6.2)
-    camera(eye, (-1.6, 0, 3.5), 38)
+    # The lower fifth lies behind the bar of the loading screen: nothing but water and grass there.
+    camera(eye, (-1.6, 0, 2.7), 36)
     bay(eye)
 
 
@@ -319,7 +339,7 @@ def splash_upright():
     bay(eye)
 
 
-SCENES = {"icon_bay": (icon_bay, 1024, 1024), "icon_light": (icon_light, 1024, 1024), "icon_hall": (icon_hall, 1024, 1024),
+SCENES = {"icon_bay": (icon_bay, 1024, 1024), "icon_mask": (icon_mask, 1024, 1024), "icon_light": (icon_light, 1024, 1024), "icon_hall": (icon_hall, 1024, 1024),
           "splash_wide": (splash_wide, 2556, 1179), "splash_upright": (splash_upright, 1179, 2556)}
 
 

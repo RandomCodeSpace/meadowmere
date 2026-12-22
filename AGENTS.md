@@ -274,6 +274,8 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   plain white is the cloth that takes the villager's colour (`CLOTH_COLORS`); `markDyed` in `models.ts` keeps the rest.
 - `art/build_vehicles.py` — the vehicle of each age (one model each, so all the traffic is one draw) the merchant's
   and the caravan's (its stop is built without it).
+- `art/build_face.py` — the app icon and the loading picture, rendered from the game's own models into `art/face/` (not committed);
+  `python tools/face.py` cuts the sizes in `public/icons/` from them. Upright phones show the same picture, because the stage is turned.
 - `tools/assets.mjs` — plain Node, no dependencies, run by a Vite plugin on every `pnpm dev` and
   `pnpm build`: packs every GLB into one gzipped `models.bin` (read by `src/render/pack.ts`) and
   ships 176 px copies of only the thumbnails the menus show. Nothing generated is committed, so it
