@@ -1,7 +1,11 @@
-// Each building's family and the family colours the map and the menus use.
+// Each building's family, and the family colours on the map and on the roofs the art paints.
 
+// @ts-expect-error The project has no types for Node, which the tests run in.
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { BUILDINGS, CATEGORIES, FAMILY_COLORS, familyName, familyOf, type BuildingKind, type Family } from '../src/sim/defs';
+import { LOOK_FROM } from '../src/sim/looks';
+import { LIT_COLORS, OWN_LIGHTS } from '../src/render/pack';
 
 const linear = (c: number): number => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
 const rgb = (hex: number): number[] => [16, 8, 0].map((s) => linear(((hex >> s) & 0xff) / 255));
@@ -71,6 +75,46 @@ describe('families of buildings', () => {
           const a = families[i]!, b = families[j]!;
           expect(deltaE(seen(FAMILY_COLORS[a]!), seen(FAMILY_COLORS[b]!)), `${a}/${b} (${sight})`).toBeGreaterThanOrEqual(12);
         }
+      }
+    }
+  });
+
+  const kit = readFileSync(new URL('../art/agekit.py', import.meta.url), 'utf8');
+
+  it('has the art paint every kind for the use the rules give it', () => {
+    const uses = JSON.parse(/^USES = (\{[^}]*\})/m.exec(kit)![1]!) as Record<Family, BuildingKind[]>;
+    const painted = new Map(Object.entries(uses).flatMap(([use, kinds]) => kinds.map((kind) => [kind, use] as const)));
+    for (const kind of Object.keys(LOOK_FROM) as BuildingKind[]) {
+      const family = familyOf(kind);
+      // Lamps, fences, carts and benches have no roof.
+      expect(painted.get(kind), kind).toBe(family === 'paths' || family === 'decor' ? undefined : family);
+    }
+    for (const kind of painted.keys()) expect(Object.keys(LOOK_FROM), kind).toContain(kind);
+  });
+
+  it('has a light of its own colour for the lamp of each use, unlike the warm windows', () => {
+    const lamps = Object.values(JSON.parse(/^LAMPS = (\{[^}]*\})/m.exec(kit)![1]!) as Record<string, string>).map((c) => parseInt(c.slice(1), 16));
+    expect(lamps).toHaveLength(4);
+    for (const lamp of lamps) {
+      expect(OWN_LIGHTS).toContain(lamp);
+      for (const warm of LIT_COLORS) expect(deltaE(lab(rgb(lamp)), lab(rgb(warm)))).toBeGreaterThan(5);
+      for (const other of lamps) if (other !== lamp) expect(deltaE(lab(rgb(lamp)), lab(rgb(other)))).toBeGreaterThan(25);
+    }
+  });
+
+  it('gives the roofs of each age the hues of the family colours', () => {
+    const table = /^PAINT = \{([^]*?)^\}/m.exec(kit)![1]!;
+    const families = (Object.keys(FAMILY_COLORS) as Family[]).filter((f) => f !== 'homes');
+    // The Hamlet's straw is only tinted, and the last age has pale shells.
+    for (const age of [2, 3, 4, 5, 6]) {
+      const roofs = new RegExp(`^    ${age}: \\[\\(\\w+, (\\{[^}]*\\})`, 'm').exec(table)![1]!;
+      const tones = JSON.parse(roofs) as Partial<Record<Family, string>>;
+      expect(Object.keys(tones).filter((f) => f !== 'homes').sort(), `age ${age}`).toEqual(families.filter((f) => f in tones).sort());
+      for (const family of families) {
+        if (!tones[family]) continue;
+        const roof = lab(rgb(parseInt(tones[family].slice(1), 16)));
+        const near = families.map((f) => ({ f, d: deltaE(roof, lab(rgb(FAMILY_COLORS[f]!))) })).sort((a, b) => a.d - b.d)[0]!;
+        expect(near.f, `${family} in age ${age}`).toBe(family);
       }
     }
   });

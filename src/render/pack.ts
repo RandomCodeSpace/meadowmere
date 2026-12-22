@@ -97,6 +97,15 @@ export const LIT_COLORS: readonly number[] = [
   0x6ff0f2, // the glow of the last age
 ];
 
+/**
+ * Lit colours that keep their own hue after dark, where LIT_COLORS all glow in
+ * the warm light of a window: the lamp at the door of a public building, in the
+ * colour of its use (`LAMPS` in art/agekit.py).
+ */
+export const OWN_LIGHTS: readonly number[] = [
+  0x1fd868, 0x1e62ff, 0xff6a1f, 0xf2e600, // services, workshops, stores, farm
+];
+
 /** The building a model draws, or null for a model that is no building of its own (a moving part, a crop, a tree). */
 export function modelKind(name: string): BuildingKind | null {
   if (name.includes('__')) return null;
@@ -175,6 +184,8 @@ export interface PackEntry {
   max: [number, number, number];
   /** Colour-table entries that glow after dark (window panes, lamp glass), if any. */
   lit?: number[];
+  /** Those that glow in a colour of their own (see OWN_LIGHTS), if any. */
+  own?: number[];
 }
 
 export interface PackedModel {
@@ -184,7 +195,7 @@ export interface PackedModel {
   normals: Float32Array;
   /** Linear RGB, as the shared material expects. */
   colors: Float32Array;
-  /** Per vertex, 1 where it glows after dark (see LIT_COLORS); null when nothing does. */
+  /** Per vertex, 1 where it glows after dark (see LIT_COLORS), 2 where it does so in its own colour (OWN_LIGHTS); null when nothing does. */
   lit: Uint8Array | null;
 }
 
@@ -252,7 +263,7 @@ export function decodePack(buffer: ArrayBuffer): PackedModel[] {
       || !isNonNegInt(e.v) || !isNonNegInt(e.p) || !isNonNegInt(e.n) || !isNonNegInt(e.c)
       || (e.part !== undefined && (!e.part || !isVec3(e.part.pivot) || !isVec3(e.part.axis) || !isVec3(e.part.offset)))
       || !isVec3(e.min) || !isVec3(e.max)
-      || (e.lit !== undefined && (!Array.isArray(e.lit) || !e.lit.every((i) => isNonNegInt(i) && i < e.c!)))
+      || [e.lit, e.own].some((list) => list !== undefined && (!Array.isArray(list) || !list.every((i) => isNonNegInt(i) && i < e.c!)))
     ) {
       throw new Error('Model pack table entry is invalid');
     }
@@ -350,11 +361,12 @@ export function decodePack(buffer: ArrayBuffer): PackedModel[] {
     const normals = new Float32Array(entry.v * 3);
     const colors = new Float32Array(entry.v * 3);
     let hasLit = false;
-    if (entry.lit && entry.lit.length > 0) {
+    if (entry.lit?.length || entry.own?.length) {
       hasLit = true;
       if (litColorBuf.length < entry.c) litColorBuf = new Uint8Array(entry.c);
       litColorBuf.fill(0, 0, entry.c);
-      for (const i of entry.lit) litColorBuf[i] = 1;
+      for (const i of entry.lit ?? []) litColorBuf[i] = 1;
+      for (const i of entry.own ?? []) litColorBuf[i] = 2;
     }
     const lit = hasLit ? new Uint8Array(entry.v) : null;
     for (let k = 0; k < entry.v; k++) {
