@@ -274,7 +274,7 @@ export class Herd {
         this.kinds[s] = animalIdx;
         if (pose && pose.id === pen.id && pose.index === i && pose.key === MODELS[k]) {
           pose.mesh.matrix.fromArray(array, offset);
-          pose.mesh.matrixWorldNeedsUpdate = true;
+          pose.mesh.updateMatrixWorld(true);
           pose.mesh.visible = true;
         } else {
           const key = pen.id * 16 + i;

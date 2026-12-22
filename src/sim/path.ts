@@ -26,15 +26,26 @@ const closed = new Uint32Array(N);
 let generation = 0;
 
 // Cached per-tile building walkability: 0 = empty, 1 = blocked building, 2 = walkable building (road/bridge/jetty).
-// Rebuilt only when the map revision changes, eliminating Map.get() lookups in A* while reading state.water live.
+// Rebuilt only when the map or water revision changes, eliminating Map.get() lookups in A*.
 const gridCache = new Uint8Array(N);
+// 4-connected walkable component id per tile (0 = blocked). Because diagonal moves disallow corner cutting,
+// 8-directional reachability equals 4-directional connectivity. Built lazily on the first search per revision.
+const compCache = new Uint16Array(N);
+const bfsQueue = new Int32Array(N);
+const MAX_ROUTE_CACHE = 4096;
+const routeCache = new Map<number, number[] | null>();
 let cachedState: GameState | null = null;
 let cachedRev = -1;
+let cachedWaterRev = -1;
+let compDirty = true;
 
 function ensureGridCache(state: GameState): Uint8Array {
-  if (state === cachedState && state.rev === cachedRev) return gridCache;
+  if (state === cachedState && state.rev === cachedRev && state.waterRev === cachedWaterRev) return gridCache;
   cachedState = state;
   cachedRev = state.rev;
+  cachedWaterRev = state.waterRev;
+  compDirty = true;
+  routeCache.clear();
   const grid = state.grid;
   const byId = state.byId;
   for (let i = 0; i < N; i++) {
@@ -47,6 +58,60 @@ function ensureGridCache(state: GameState): Uint8Array {
     }
   }
   return gridCache;
+}
+
+function ensureComponents(state: GameState): Uint16Array {
+  ensureGridCache(state);
+  if (!compDirty) return compCache;
+  compDirty = false;
+  compCache.fill(0);
+  const grid = gridCache;
+  const water = state.water;
+  let nextComp = 0;
+  for (let i = 0; i < N; i++) {
+    if (compCache[i] !== 0) continue;
+    const c = grid[i]!;
+    if (c === 1 || (c === 0 && water[i])) continue;
+    const id = ++nextComp;
+    compCache[i] = id;
+    let head = 0;
+    let tail = 0;
+    bfsQueue[tail++] = i;
+    while (head < tail) {
+      const cur = bfsQueue[head++]!;
+      const cx = cur % MAP_W;
+      const cy = (cur / MAP_W) | 0;
+      if (cx + 1 < MAP_W) {
+        const ni = cur + 1;
+        if (compCache[ni] === 0 && (grid[ni] === 2 || (grid[ni] === 0 && !water[ni]))) {
+          compCache[ni] = id;
+          bfsQueue[tail++] = ni;
+        }
+      }
+      if (cx > 0) {
+        const ni = cur - 1;
+        if (compCache[ni] === 0 && (grid[ni] === 2 || (grid[ni] === 0 && !water[ni]))) {
+          compCache[ni] = id;
+          bfsQueue[tail++] = ni;
+        }
+      }
+      if (cy + 1 < MAP_H) {
+        const ni = cur + MAP_W;
+        if (compCache[ni] === 0 && (grid[ni] === 2 || (grid[ni] === 0 && !water[ni]))) {
+          compCache[ni] = id;
+          bfsQueue[tail++] = ni;
+        }
+      }
+      if (cy > 0) {
+        const ni = cur - MAP_W;
+        if (compCache[ni] === 0 && (grid[ni] === 2 || (grid[ni] === 0 && !water[ni]))) {
+          compCache[ni] = id;
+          bfsQueue[tail++] = ni;
+        }
+      }
+    }
+  }
+  return compCache;
 }
 
 export function isRoad(state: GameState, x: number, y: number): boolean {
@@ -122,11 +187,65 @@ export function findPath(state: GameState, sx: number, sy: number, goal: Rect, m
   if (sx >= gx0 && sx <= gx1 && sy >= gy0 && sy <= gy1) return [];
 
   const grid = ensureGridCache(state);
+  const start = tileIndex(sx, sy);
+  const canCache = maxExpansions === MAX_EXPANSIONS && gx0 >= -1 && gy0 >= -1 && gx1 <= MAP_W && gy1 <= MAP_H;
+  const cacheKey = canCache
+    ? ((((gx0 + 1) * 100 + (gy0 + 1)) * 100 + (gx1 + 1)) * 100 + (gy1 + 1)) * N + start
+    : -1;
+  if (canCache) {
+    const hit = routeCache.get(cacheKey);
+    if (hit !== undefined) return hit ? hit.slice() : null;
+  }
+
+  // O(1) connected-component reject: if start cannot reach any walkable tile touching goal, skip A*.
+  const clx0 = gx0 < 0 ? 0 : gx0;
+  const cly0 = gy0 < 0 ? 0 : gy0;
+  const clx1 = gx1 >= MAP_W ? MAP_W - 1 : gx1;
+  const cly1 = gy1 >= MAP_H ? MAP_H - 1 : gy1;
+  if (clx0 > clx1 || cly0 > cly1) {
+    if (canCache && routeCache.size < MAX_ROUTE_CACHE) routeCache.set(cacheKey, null);
+    return null;
+  }
+  const comp = ensureComponents(state);
+  const sc = comp[start]!;
+  let reachable = false;
+  if (sc !== 0) {
+    outer: for (let y = cly0; y <= cly1; y++) {
+      const row = y * MAP_W;
+      for (let x = clx0; x <= clx1; x++) {
+        if (comp[row + x] === sc) {
+          reachable = true;
+          break outer;
+        }
+      }
+    }
+  } else {
+    const c0 = sx + 1 < MAP_W ? comp[start + 1]! : 0;
+    const c1 = sx > 0 ? comp[start - 1]! : 0;
+    const c2 = sy + 1 < MAP_H ? comp[start + MAP_W]! : 0;
+    const c3 = sy > 0 ? comp[start - MAP_W]! : 0;
+    if (c0 | c1 | c2 | c3) {
+      outer2: for (let y = cly0; y <= cly1; y++) {
+        const row = y * MAP_W;
+        for (let x = clx0; x <= clx1; x++) {
+          const g = comp[row + x]!;
+          if (g !== 0 && (g === c0 || g === c1 || g === c2 || g === c3)) {
+            reachable = true;
+            break outer2;
+          }
+        }
+      }
+    }
+  }
+  if (!reachable) {
+    if (canCache && routeCache.size < MAX_ROUTE_CACHE) routeCache.set(cacheKey, null);
+    return null;
+  }
+
   const water = state.water;
   generation++;
   heapF.length = 0;
   heapI.length = 0;
-  const start = tileIndex(sx, sy);
   gScore[start] = 0;
   stamp[start] = generation;
   cameFrom[start] = -1;
@@ -148,9 +267,13 @@ export function findPath(state: GameState, sx: number, sy: number, goal: Rect, m
       const path: number[] = [];
       for (let i = current; i !== start; i = cameFrom[i]!) path.push(i);
       path.reverse();
+      if (canCache && routeCache.size < MAX_ROUTE_CACHE) routeCache.set(cacheKey, path.slice());
       return path;
     }
-    if (++expansions > maxExpansions) return null;
+    if (++expansions > maxExpansions) {
+      if (canCache && routeCache.size < MAX_ROUTE_CACHE) routeCache.set(cacheKey, null);
+      return null;
+    }
 
     const g = gScore[current]!;
     for (let dir = 0; dir < 8; dir++) {
@@ -184,5 +307,6 @@ export function findPath(state: GameState, sx: number, sy: number, goal: Rect, m
       }
     }
   }
+  if (canCache && routeCache.size < MAX_ROUTE_CACHE) routeCache.set(cacheKey, null);
   return null;
 }
