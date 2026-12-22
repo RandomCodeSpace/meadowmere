@@ -251,9 +251,12 @@ test('two quick taps come closer to that place and, from close by, go back out',
     const at = g.renderer.screenToGround(stage.clientWidth * 0.4, stage.clientHeight * 0.55);
     return { at, page: (window as GameWindow).meadowmere!.pagePoint(at.x, at.y) };
   });
+  // Both at once: a tap that waits for the page's answer to the one before comes too late when the page is busy for a moment.
+  const quick = async (): Promise<void> => {
+    await Promise.all([0, 1].map(() => page.touchscreen.tap(point.page.x, point.page.y)));
+  };
   const twice = async (): Promise<void> => {
-    await page.touchscreen.tap(point.page.x, point.page.y);
-    await page.touchscreen.tap(point.page.x, point.page.y);
+    await quick();
     await expect.poll(async () => (await view(page)).span).not.toBeCloseTo(before.span, 3);
     await settled(page);
   };
@@ -261,14 +264,27 @@ test('two quick taps come closer to that place and, from close by, go back out',
   // that one goes by itself.
   await page.touchscreen.tap(point.page.x, point.page.y);
   await page.waitForTimeout(700);
+  // And the work of the start is over: twenty steady frames, or five seconds on a machine that has none.
+  await page.evaluate(() => new Promise<void>((done) => {
+    const start = performance.now();
+    let last = start;
+    let steady = 0;
+    const frame = (): void => {
+      const now = performance.now();
+      steady = now - last < 50 ? steady + 1 : 0;
+      last = now;
+      if (steady >= 20 || now - start > 5000) done();
+      else requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  }));
   await twice();
   const close = await view(page);
   expect(close.span).toBeLessThan(before.span * 0.7);
   const now = await page.evaluate(({ x, y }) => (window as GameWindow).meadowmere!.pagePoint(x, y), point.at);
   expect(Math.hypot(now.x - point.page.x, now.y - point.page.y)).toBeLessThan(2);
   await page.waitForTimeout(400);
-  await page.touchscreen.tap(point.page.x, point.page.y);
-  await page.touchscreen.tap(point.page.x, point.page.y);
+  await quick();
   await expect.poll(async () => (await view(page)).span).toBeCloseTo(before.span, 1);
   await settled(page);
 
