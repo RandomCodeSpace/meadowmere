@@ -1512,6 +1512,7 @@ class Game {
     }, this.state.era);
     if (gains) this.float(c.x, c.y, 0.8, gains);
     if (siteKind) this.hud.toast(`🚧 ${BUILDINGS[siteKind].name} cancelled${gains ? ` (${gains})` : ''}`, 'info');
+    if (Object.hasOwn(FESTIVALS, b.kind)) this.hud.toast(`${def.name} waits in Build, under Pretty`, 'info');
     if (this.selected === b) this.select(null);
   }
 
