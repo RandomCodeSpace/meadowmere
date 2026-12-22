@@ -7,14 +7,14 @@
 // the running game before each step (the situation, never the action).
 
 import { expect, type Page } from '@playwright/test';
-import { BUILDINGS, ERAS, ERA_LOOKS, MAX_LEVEL, type BuildingKind } from '../../src/sim/defs';
+import { BUILDINGS, ERAS, MAX_LEVEL, type BuildingKind } from '../../src/sim/defs';
+import { lookModel } from '../../src/sim/looks';
 import { QUESTS } from '../../src/sim/quests';
 import { serialize } from '../../src/sim/save';
 import { recompute } from '../../src/sim/sim';
 import {
   TOWNHALL_X, TOWNHALL_Y, insertBuilding, newGame, placementError, townHall, upgradePrice, xpForLevel, type GameState,
 } from '../../src/sim/state';
-import { modelFor, modelsFor } from '../../src/sim/variants';
 import { SAVE_KEY, openGame, tapMap, test, waitForGame, type GameWindow } from './helpers';
 
 type EraRenderer = {
@@ -27,23 +27,16 @@ type EraRenderer = {
   applyView(): void;
 };
 
-/** Checks every building that has era looks (and the town hall) matches `era`. */
+/** Checks that every building with looks for the ages wears the one for `era`. */
 async function expectAllModelsInEra(page: Page, era: number): Promise<void> {
-  const { seed, buildings } = await page.evaluate((kinds) => {
+  const buildings = await page.evaluate(() => {
     const g = (window as GameWindow).meadowmere!;
     const r = g.renderer as unknown as EraRenderer;
-    return {
-      seed: g.state.seed,
-      buildings: g.state.buildings.filter((b) => b.kind.startsWith('townhall') || kinds.includes(b.kind))
-        .map(({ id, kind, x, y }) => ({ id, kind, x, y, got: r.buildingModel(id) })),
-    };
-  }, Object.keys(ERA_LOOKS));
-  const mismatches: string[] = [];
-  for (const { id, kind, x, y, got } of buildings) {
-    const expected = modelsFor(modelFor(kind, x, y, seed), era)[0];
-    if (got !== expected) mismatches.push(`${kind}#${id}: ${got} != ${expected}`);
-  }
-  expect(mismatches, `all buildings match era ${era}`).toEqual([]);
+    return g.state.buildings.map(({ id, kind }) => ({ id, kind, got: r.buildingModel(id) }));
+  });
+  const looks = buildings.map((b) => ({ ...b, look: lookModel(b.kind, era) })).filter((b) => b.look);
+  expect(looks.length).toBeGreaterThan(0);
+  expect(looks.filter((b) => b.got !== b.look), `all buildings match era ${era}`).toEqual([]);
 }
 
 /** Finds a clear tap spot on the open map canvas (above the bottom panel). */
@@ -175,7 +168,7 @@ test('one barn grows to the City Granary on the same plot and keeps its art and 
   }, id);
   expect(restored.kind).toBe('barn_5');
   expect(restored.capacity).toBe(940);
-  expect(modelsFor('barn_2', 4)).toContain(restored.model);
+  expect(restored.model).toBe(lookModel('barn_5', 4));
 });
 
 test('only affordable upgrades appear and unmet town hall requirements stay visible', async ({ page }) => {

@@ -1,8 +1,6 @@
 """Homes and town halls of the seven ages.
 
     Blender -b --factory-startup --python art/build_ages_homes.py [-- cottage_a1 townhall_a2 ...]
-
-The fifth town hall is `townhall_5` of build_buildings.py.
 """
 import math
 import os
@@ -588,10 +586,15 @@ def hall_7():
             beam((r*math.cos(a), r*math.sin(a)*.5, 3.98+r*math.sin(a)*.8), (r*math.cos(q), r*math.sin(q)*.5, 3.98+r*math.sin(q)*.8), .032, GLOW)
 
 
+def hall_5():
+    """The city hall with the glass dome, as it was first made."""
+    b.civic_hall(True)
+
+
 if __name__ == "__main__":
     generate({
         **{f"cottage_a{i}": (f, 2, n) for i, f, n in ((1, home_1, 2600), (2, home_2, 3200), (3, home_3, 3400), (4, home_4, 3600),
                                                       (5, home_5, 3800), (6, home_6, 4200), (7, home_7, 4600))},
-        **{f"townhall_a{i}": (f, 3, n) for i, f, n in ((1, hall_1, 3200), (2, hall_2, 4200), (3, hall_3, 4600), (4, hall_4, 5200),
+        **{f"townhall_a{i}": (f, 3, n) for i, f, n in ((1, hall_1, 3200), (2, hall_2, 4200), (3, hall_3, 4600), (4, hall_4, 5200), (5, hall_5, 6500),
                                                        (6, hall_6, 6500), (7, hall_7, 6500))},
     })

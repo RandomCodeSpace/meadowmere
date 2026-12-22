@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 import {
-  BASE_STORAGE, BUILDINGS, BUILD_LIMITS, ERAS, ERA_LOOKS, MAP_H, MAP_W, MAX_LEVEL, PLOT_COUNT, REGION_ERA, TICK, isKind, type BuildingKind, type Region,
+  BASE_STORAGE, BUILDINGS, BUILD_LIMITS, ERAS, MAP_H, MAP_W, MAX_LEVEL, PLOT_COUNT, REGION_ERA, TICK, isKind, type BuildingKind, type Region,
 } from '../src/sim/defs';
 import { atLeast, eraForPopulation, eraNeeds, eraNeedsMet, eraOfHall, hasAtLeast, populationCap, regionEra } from '../src/sim/eras';
 import { QUESTS, checkQuests, currentQuest } from '../src/sim/quests';
@@ -12,7 +12,6 @@ import {
   TOWNHALL_X, TOWNHALL_Y, buildingCount, emptyState, insertBuilding, landError, newGame, placeBuilding, placementError, plotBordersOwned,
   plotRegion, refreshCapacity, removeBuilding, tileIndex, townHall, upgradeBuilding, upgradeError, type GameState,
 } from '../src/sim/state';
-import { modelsFor } from '../src/sim/variants';
 
 const SEED = 2026;
 
@@ -366,27 +365,6 @@ describe('the eras', () => {
     upgradeBuilding(state, townHall(state)!.id);
     checkQuests(state);
     expect(ids[state.quest]).not.toBe('village');
-  });
-
-  it('draw each kind in its era\'s style when the art has it, else the last earlier style, else as today', () => {
-    const has = (names: string[]) => (name: string): boolean => names.includes(name);
-    expect(modelsFor('cottage', 0)).toEqual(['cottage']);
-    expect(modelsFor('cottage', 1)).toEqual(['cottage_timber', 'cottage']);
-    expect(modelsFor('cottage', 3)).toEqual(['cottage_brick', 'cottage_stone', 'cottage_timber', 'cottage']);
-    // A kind with no era looks is always itself.
-    expect(modelsFor('field', 4)).toEqual(['field']);
-    // Only styles listed for the kind are named: the Inn has no timber look.
-    expect(modelsFor('tavern_2', 2)).toEqual(['tavern_2_stone', 'tavern_2']);
-    expect(modelsFor('tavern_2', 1)).toEqual(['tavern_2']);
-    // The renderer draws the first the model library has.
-    const first = (kind: BuildingKind, era: number, library: (n: string) => boolean): string =>
-      modelsFor(kind, era).find(library) ?? kind;
-    expect(first('cottage', 4, has(['cottage', 'cottage_stone']))).toBe('cottage_stone');
-    expect(first('cottage', 4, has(['cottage']))).toBe('cottage');
-    for (const [kind, styles] of Object.entries(ERA_LOOKS)) {
-      expect(styles!.length, kind).toBeGreaterThan(0);
-      expect(new Set(styles).size, kind).toBe(styles!.length);
-    }
   });
 });
 

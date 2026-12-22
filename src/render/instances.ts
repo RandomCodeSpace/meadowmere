@@ -14,6 +14,7 @@
 
 import * as THREE from 'three';
 import type { ModelPart } from './models';
+import { motionOf, type Motion } from './motion';
 import { MAP_H, MAP_W } from '../sim/defs';
 import { uploadFirst } from './upload';
 
@@ -256,32 +257,30 @@ export class ModelPool {
   /** True when per-chunk meshes are populated and used in `Detail.Chunks`. */
   private chunked: boolean;
   readonly castsShadow: boolean;
-  private parts: { part: ModelPart; pool: ModelPool }[] = [];
+  private parts: { part: ModelPart; pool: ModelPool; motion: Motion }[] = [];
 
   attach(part: ModelPart, pool: ModelPool): void {
-    this.parts.push({ part, pool });
+    this.parts.push({ part, pool, motion: motionOf(part.key)! });
   }
 
   /**
    * Compose from the current parent each frame, including any placement bounce.
-   * The wind drives them: `sail` is how far the sails have turned (radians),
-   * `flutter` the phase flags and banners flap at, `gust` how hard (0 to 1).
-   * A water wheel (`__wheel`) turns with the river instead: `wheel` radians.
+   * `sail` is how far the wind has turned the sails and `wheel` the river its
+   * wheels (radians), `flutter` the phase flags flap at, `gust` how hard (0 to
+   * 1), `clock` the seconds everything else goes by. See motion.ts.
    */
-  animate(sail: number, flutter: number, gust: number, wheel = 0): void {
-    for (const { part, pool } of this.parts) {
-      const wheels = part.key.endsWith('__wheel');
-      const sails = wheels || part.key.endsWith('__sails');
-      const turned = wheels ? wheel : sail;
-      const bees = part.key.endsWith('__bees');
-      const boat = part.key.endsWith('__boat');
-      const amplitude = (part.key.includes('__banner') ? 0.07 : 0.21) * (0.45 + 0.9 * gust);
+  animate(sail: number, flutter: number, gust: number, wheel = 0, clock = 0): void {
+    for (const { part, pool, motion } of this.parts) {
+      const { way, speed, reach } = motion;
       for (let i = 0; i < this.count; i++) {
         const id = this.whole.read(i, partMatrix);
-        const angle = sails ? turned + id : bees ? flutter + id :
-          boat ? 0.058 * Math.sin(flutter * 0.6 + id) : Math.sin(flutter + id) * amplitude;
+        const swing = Math.sin(clock * speed + id);
+        const angle = way === 'wind' ? sail * speed + id : way === 'river' ? wheel + id : way === 'turn' ? clock * speed + id
+          : way === 'circle' ? flutter + id : way === 'rock' ? 0.058 * Math.sin(flutter * 0.6 + id)
+            : way === 'flap' ? Math.sin(flutter + id) * reach * (0.45 + 0.9 * gust) : way === 'sway' ? swing * reach : 0;
         partMatrix.multiply(part.rest).multiply(rotation.makeRotationAxis(part.axis, angle));
-        if (boat) partMatrix.elements[13] += 0.021 * Math.cos(flutter * 0.6 + id);
+        if (way === 'rock') partMatrix.elements[13] += 0.021 * Math.cos(flutter * 0.6 + id);
+        else if (way === 'slide' || way === 'hover') partMatrix.multiply(rotation.makeTranslation(part.axis.x * swing * reach, part.axis.y * swing * reach, part.axis.z * swing * reach));
         pool.updatePart(id, partMatrix, this.chunkOf.get(id)!);
       }
     }

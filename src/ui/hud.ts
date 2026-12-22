@@ -27,6 +27,7 @@ import { farmEffects, orderSource, removalDetails, skyDetails } from './play';
 import { stage } from './stage';
 import { fitSheet, prepareSheet } from './pages';
 import { keepMapTapsOff, onSwipe } from './swipe';
+import { lookModel } from '../sim/looks';
 import { withIcons } from '../icons';
 import { dayPhase, seasonAt, sunUp, timeOfDay, weatherAt } from '../sim/weather';
 import {
@@ -51,15 +52,13 @@ export interface Settings {
   followClock: boolean;
   /** Rain, leaves, dust, fireflies and birds. Off for low-power play. */
   weatherFx: boolean;
-  /** Roofs painted in their building's family colour (FAMILY_COLORS) rather than the art's own. */
-  roofColors: boolean;
   /** How many times the "lift to build" tip has been shown while placing (it stops after a few). */
   placeTips: number;
 }
 
 // The frame-rate meter is for testing; a new player should not meet it on the first screen.
 export const DEFAULT_SETTINGS: Settings = {
-  sound: true, perf: false, shadows: true, sharpness: 'full', followClock: false, weatherFx: true, roofColors: true, placeTips: 0,
+  sound: true, perf: false, shadows: true, sharpness: 'full', followClock: false, weatherFx: true, placeTips: 0,
 };
 
 export type BubbleAction = 'clear' | 'harvest' | 'collect' | 'open' | 'fill-canal';
@@ -839,7 +838,7 @@ export class Hud {
 
   /** A family's roof colour as CSS, or '' when it has none or roofs keep the art's colours (see FAMILY_COLORS). */
   private familyCss(family: Family | null): string {
-    const hex = family && this.settings.roofColors ? FAMILY_COLORS[family] : undefined;
+    const hex = family ? FAMILY_COLORS[family] : undefined;
     return hex === undefined ? '' : `#${hex.toString(16).padStart(6, '0')}`;
   }
 
@@ -937,7 +936,7 @@ export class Hud {
         if (BUILDINGS[b.kind].upgradeTo && !upgradeError(state, b)) this.readyUpgrades.push(b);
       }
       const count = this.readyUpgrades.length;
-      setHtml(this.upgrades, `<img src="${this.baseUrl}thumbs/townhall.png" alt="" draggable="false">`
+      setHtml(this.upgrades, this.buildingPicture('townhall')
         + (count ? `<span>Upgrades</span><b>${count}</b>` : '<span>Town Hall</span>'));
       if (this.openSheetKind === 'upgrades') setHtml(this.sheetCard, this.upgradesHtml(state));
     }
@@ -1020,7 +1019,7 @@ export class Hud {
     const def = BUILDINGS[kind];
     return STAND_INS[kind]
       ? `<span class="glyph">${def.emoji}</span>`
-      : `<img src="${this.baseUrl}thumbs/${kind}.png" alt="" draggable="false">`;
+      : `<img src="${this.baseUrl}thumbs/${lookModel(kind, this.state?.era ?? 0) ?? kind}.png" alt="" draggable="false">`;
   }
 
   private refreshPalette(state: GameState): void {
@@ -1843,7 +1842,6 @@ export class Hud {
       + toggle('shadows', 'Shadows', 'Turn off if the game feels slow', '🌙')
       + toggle('weatherFx', 'Weather effects', 'Rain, leaves, fireflies and birds. Turn off to save battery', '🌧️')
       + toggle('followClock', speed > 1 ? 'Clock paused > 1×' : 'Follow my clock', 'Day and night follow the time on this phone', '🕒')
-      + toggle('roofColors', 'Roof colours (reload)', 'A roof\'s colour shows what the building is for', '🎨')
       + `<div class="row"><span>Sharpness<small>Lower saves battery</small></span><div class="segments">${sharp.map(([value, label]) =>
         `<button data-act="sharp" data-value="${value}" class="${s.sharpness === value ? 'active' : ''}">${label}</button>`).join('')}</div></div>`
       + '</div>';
