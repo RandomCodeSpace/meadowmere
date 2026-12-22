@@ -10,6 +10,8 @@ import { limitOf, type GameState } from './state';
 export interface Job {
   brought: Record<Stored, number>;
   done: number;
+  /** When somebody is next sent out to work there. Never saved. */
+  callAt?: number;
 }
 
 export const newJob = (): Job => ({ brought: { food: 0, wood: 0, stone: 0 }, done: 0 });
@@ -63,9 +65,11 @@ export function shareBrought(step: BuildStep, job: Job): number {
   return kinds ? sum / kinds : 1;
 }
 
+/** True while there is work to do with the goods that are there. */
+export const goesOn = (step: BuildStep, job: Job): boolean => job.done < step.seconds * shareBrought(step, job);
+
 /** One second of work, as far as the goods reach. True once the step is done. */
 export function workOn(step: BuildStep, job: Job): boolean {
-  const share = shareBrought(step, job);
-  if (job.done < step.seconds * share) job.done += 1;
-  return share >= 1 && job.done + 1e-8 >= step.seconds;
+  if (goesOn(step, job)) job.done += 1;
+  return shareBrought(step, job) >= 1 && job.done + 1e-8 >= step.seconds;
 }

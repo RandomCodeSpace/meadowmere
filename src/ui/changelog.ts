@@ -17,7 +17,7 @@ export const CHANGELOG: ChangeEntry[] = [
     id: '2026-12-23c',
     date: '23 December',
     items: [
-      'Three Great Works for the last three ages: the Tower of Light, the Wind Garden out in the sea, and the Sky Lift. You see each one grow in eight steps.',
+      'Three Great Works for the last three ages: the Tower of Light, the Wind Garden out in the sea, and the Sky Lift. You see each one grow in eight steps, and villagers come to build.',
       'Great Works and old places cost no coins, only food, wood and stone. Tap a crate to bring what your stores can spare.',
       'Improving a building costs a little less in most ages.',
       'The jetty opens at level 2 and costs half as much, so you can fish sooner.',

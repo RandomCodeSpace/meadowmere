@@ -390,7 +390,7 @@ export interface GameState {
   /** The Great Works begun (see src/sim/greatworks.ts). Where one stands is a building of its name; the garden has its place in the sea. */
   works: Partial<Record<GreatWorkKind, WorkState>>;
   /** The landmark being worked on, with what has been brought for its step and how many of its seconds are done; or null. */
-  restoring: (Job & { kind: LandmarkKind; /** When somebody is next sent out to work there. Never saved. */ callAt?: number }) | null;
+  restoring: (Job & { kind: LandmarkKind }) | null;
   /** The number of the last season that brought its rare fish (see `stepLandmarks`), or -1. */
   fishSeason: number;
   /** The part of a point of experience the technologies have come to. Never saved. */

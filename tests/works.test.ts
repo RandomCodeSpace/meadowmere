@@ -5,12 +5,13 @@ import { toPutUp } from '../src/sim/categories';
 import { NO_SEA } from '../src/sim/coast';
 import { ERAS, GREAT_WORKS, GREAT_WORK_KINDS, GREAT_WORK_STEPS, GREAT_WORK_XP, STORES, type GreatWorkKind } from '../src/sim/defs';
 import { eraNeeds, leftBehind } from '../src/sim/eras';
-import { bringToWork, openWorks, placeOfWork, workCrates, workError, workReason, workStep, worksToDraw } from '../src/sim/greatworks';
+import { bringToWork, openWorks, placeOfWork, workCrates, workError, workGoesOn, workReason, workStep, worksToDraw } from '../src/sim/greatworks';
 import { places } from '../src/sim/places';
 import { QUESTS, checkQuests, currentQuest } from '../src/sim/quests';
 import { happyMore } from '../src/sim/research';
 import { deserialize, serialize } from '../src/sim/save';
-import { recompute } from '../src/sim/sim';
+import { recompute, step } from '../src/sim/sim';
+import { spawnCitizen } from '../src/sim/citizens';
 import { openSites, siteOf, siteSpot } from '../src/sim/sites';
 import {
   canPutUp, emptyState, insertBuilding, limitOf, newGame, placeBuilding, placementError, refreshCapacity, removeBuilding, type GameState,
@@ -215,5 +216,40 @@ describe('a save', () => {
     }
     expect(load({ moon_bridge: [1, 0, 0, 0, 0], sky_lift: [1, 0, 0, 0, 0] })!.works).toEqual({ sky_lift: { step: 1, done: 0, brought: { food: 0, wood: 0, stone: 0 } } });
     expect(load({ moon_bridge: [1, 0, 0, 0, 0] }, true)).toBeNull();
+  });
+});
+
+describe('the villagers', () => {
+  it('come to work at the tower while there is something to do, and only then', () => {
+    const state = village(4);
+    for (const [x, y] of [[41, 41], [44, 41], [47, 41], [50, 41]] as const) {
+      const home = insertBuilding(state, 'cottage', x, y);
+      for (let i = 0; i < 3; i++) spawnCitizen(state, home);
+    }
+    recompute(state);
+    putUp(state, 'tower_of_light');
+    const place = placeOfWork(state, 'tower_of_light')!;
+    const busy = (): number => state.citizens.filter((c) => c.working).length;
+    const watch = (seconds: number, each: () => void = () => {}): number => {
+      let most = 0;
+      for (let t = 0; t < seconds * 10; t++) {
+        step(state, 0.1);
+        each();
+        most = Math.max(most, busy());
+      }
+      return most;
+    };
+    expect(watch(60)).toBe(0);
+    bringAll(state, 'tower_of_light');
+    expect(workGoesOn(state, 'tower_of_light')).toBe(true);
+    // Keeps the work going, however long they need to get there.
+    const most = watch(120, () => { state.works.tower_of_light!.done = Math.min(state.works.tower_of_light!.done, 10); });
+    expect(most).toBeGreaterThan(1);
+    for (const c of state.citizens) if (c.working) expect(Math.hypot(c.x - place.x - 1.5, c.y - place.y - 1.5)).toBeLessThan(3.2);
+    pass(state, GREAT_WORKS.tower_of_light.steps[0]!.seconds);
+    expect(workStep(state, 'tower_of_light')).toBe(1);
+    expect(workGoesOn(state, 'tower_of_light')).toBe(false);
+    watch(60);
+    expect(busy()).toBe(0);
   });
 });

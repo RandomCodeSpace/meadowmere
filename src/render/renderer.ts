@@ -938,7 +938,9 @@ class Crowd {
         d.doing = doing;
         this.settle(state, c, d);
       }
-      let pose = d.pose;
+      // At a landmark, past the map's edge, they already face what they build.
+      const beyond = c.state === 'beyond';
+      let pose = beyond && c.working ? POSE.hammer : d.pose;
       if ((c.greetTimer ?? 0) > 0) pose = POSE.wave;
       else if (this.waves.size > 0) {
         const left = this.waves.get(c.id);
@@ -958,7 +960,7 @@ class Crowd {
       const x = c.px + (c.x - c.px) * alpha + d.x;
       const z = c.py + (c.y - c.py) * alpha + d.y;
       // Whoever waves turns to the player, whoever plays looks about.
-      const target = pose === POSE.none ? Math.atan2(c.dirX, c.dirY) : pose === POSE.wave ? (c.walking ? Math.atan2(c.dirX, c.dirY) : Math.PI / 4)
+      const target = pose === POSE.none || (beyond && pose === POSE.hammer) ? Math.atan2(c.dirX, c.dirY) : pose === POSE.wave ? (c.walking ? Math.atan2(c.dirX, c.dirY) : Math.PI / 4)
         : pose === POSE.play ? d.face + Math.sin(time * 1.7 + c.id) * 1.4 : d.face;
       let yaw = d.yaw;
       let delta = target - yaw;

@@ -12,7 +12,7 @@ import { HARBOUR_Y, NO_SEA, seaAway, type CoastVillage } from './coast';
 import {
   ERAS, GREAT_WORKS, GREAT_WORK_KINDS, GREAT_WORK_STEPS, GREAT_WORK_XP, MAP_W, type BuildStep, type BuildingKind, type GreatWorkKind, type Stored,
 } from './defs';
-import { bring, canBring, cratesOf, newJob, shareBrought, workOn, type Crate, type Job } from './goods';
+import { bring, canBring, cratesOf, goesOn, newJob, shareBrought, workOn, type Crate, type Job } from './goods';
 import { landmarkSites } from './landmarks';
 import { addXp, type Building, type GameState } from './state';
 
@@ -76,6 +76,13 @@ export function bringToWork(state: GameState, kind: GreatWorkKind, what: Stored)
 
 /** Seconds of work the next step still needs. */
 export const workLeft = (state: GameState, kind: GreatWorkKind): number => Math.max(0, (nextWorkStep(state, kind)?.seconds ?? 0) - (state.works[kind]?.done ?? 0));
+
+/** True while villagers have something to do there. */
+export function workGoesOn(state: GameState, kind: GreatWorkKind): boolean {
+  const work = state.works[kind];
+  const step = nextWorkStep(state, kind);
+  return !!work && !!step && goesOn(step, work);
+}
 
 /** Runs once a game second: the work goes on as far as the goods reach. */
 export function stepWorks(state: GameState): void {

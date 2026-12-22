@@ -40,6 +40,9 @@ describe('the poses of the villagers', () => {
     expect(choosePose(citizen(child), at('workshop'))).toBe(POSE.none);
     for (const c of [citizen(adult, { walking: true, state: 'going' }), citizen(adult, { state: 'digging' })]) expect(choosePose(c, at('field'))).toBe(POSE.none);
     expect(choosePose(citizen(adult), undefined)).toBe(POSE.none);
+    // At a Great Work they hammer only while there is something to do.
+    expect(choosePose(citizen(adult, { working: true }), at('tower_of_light'))).toBe(POSE.hammer);
+    expect(choosePose(citizen(adult), at('tower_of_light'))).toBe(POSE.none);
   });
 
   it('turn whoever fishes to open water, never to the boards of the jetty', () => {

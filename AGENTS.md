@@ -204,7 +204,7 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   `greatworks.ts` is the Great Works of the last three ages, by the same rules in eight steps (`GREAT_WORKS`), side by side and beside a
   landmark: `state.works`, saved as `gw`. The tower and the lift stand on land of the village: their place is a building of their name, put
   up for nothing (`canPutUp`), and what is built is kept when it is moved or cleared. The garden has its place in the sea (`windGardenSite`).
-  Nothing in the game waits for one, and they take no stone before the last hall, which needs it. `sites.ts` shows both alike to the interface (`siteOf`, `bringTo`, `siteSpot`).
+  Nothing in the game waits for one, and they take no stone before the last hall, which needs it. Villagers walk to the tower and the lift and hammer there while the work goes on (`callToWorks`). `sites.ts` shows both alike to the interface (`siteOf`, `bringTo`, `siteSpot`).
   They stand (`landmarkSites`) past the map's edge, where no village owns land, from the seed alone, clear of each other on the screen too.
   Villagers walk out to the work (`callToLandmark` in `citizens.ts`, the state `beyond`); it goes on without them when no way leads there.
   Goals for them (`Quest.landmark`, `Quest.work`) step back while nothing can be brought, and every other goal may pass them.
