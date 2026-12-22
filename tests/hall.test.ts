@@ -12,6 +12,7 @@ import { keyTechs } from '../src/sim/research';
 import { recompute } from '../src/sim/sim';
 import { centreOf, insertBuilding, newGame, onWildLand, townHall, type GameState } from '../src/sim/state';
 import { wishesOf } from '../src/ui/goals';
+import { HallView, type HallHandlers } from '../src/ui/hall';
 import { hallGroups, type HallGroup } from '../src/ui/progress';
 
 /** A village in `era` with these buildings on free ground of its own, in rows away from the hall, that knows all the next hall asks for. */
@@ -96,6 +97,28 @@ describe('nothing left behind', () => {
     // A sight the age asks for has a place too: nothing the hall needs goes unsaid.
     const town = village(3, ['cottage']);
     expect(hallGroups(town).flatMap(kindsMissing)).toEqual(expect.arrayContaining(['clock_tower', 'caravan_stop']));
+  });
+
+  it('shows with each tap the next building that is behind, then each kind still to be built, and goes round again', () => {
+    const state = village(2, ['cottage', 'market', 'market_2', 'market']);
+    const services = group(state, 'services')!;
+    expect(services.behind).toHaveLength(2);
+    expect(services.missing.length).toBeGreaterThan(1);
+    const seen: (number | BuildingKind)[] = [];
+    const see = (at: number | BuildingKind): void => { seen.push(at); };
+    const nothing = (): void => undefined;
+    const handlers: HallHandlers = { show: see, build: see, upgrade: nothing, mark: nothing, other: nothing };
+    const tap = (): void => new HallView(townHall(state)!, '/', turn, handlers).act('group', { dataset: { group: 'services' } } as unknown as HTMLElement, state);
+    const turn = {};
+    const round = [...services.behind, ...kindsMissing(services)];
+    for (let i = 0; i <= round.length; i++) tap();
+    expect(seen).toEqual([...round, round[0]]);
+    // One that is being worked on needs nothing more.
+    const [first, second] = services.behind;
+    state.byId.get(second!)!.improvement = { to: 'market_2', startedAt: state.time };
+    tap();
+    expect(seen.at(-1)).toBe(kindsMissing(services)[0]);
+    expect(seen.at(-2)).toBe(first);
   });
 
   it('has nothing left once every building is at its age’s best and nothing is missing', () => {

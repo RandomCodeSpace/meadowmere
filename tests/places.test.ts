@@ -1,50 +1,45 @@
 import { describe, expect, it } from 'vitest';
 import { sightHeight, tilesInSight } from '../src/render/pick';
-import { edgePush, groundOffset } from '../src/render/view';
-import { MAP_H, MAP_W, PLOT_COUNT } from '../src/sim/defs';
+import { edgePush } from '../src/render/view';
+import { PLOT_COUNT } from '../src/sim/defs';
 import { groundFor, isParticular, missingNeed, places } from '../src/sim/places';
 import {
   TOWNHALL_X, TOWNHALL_Y, centreOf, insertBuilding, landError, newGame, placementError, plotRect, regionAt, type GameState,
 } from '../src/sim/state';
-import { fitMap, frameSize, fromCard, toCard } from '../src/ui/map';
+import { inSea } from '../src/sim/shore';
+import { regionMiddles, spread, type Box } from '../src/ui/map';
 import * as THREE from 'three';
 
 const LANDSCAPE = { w: 756, h: 352 };
 
 describe('the village map', () => {
-  it('lies in the middle of its card and touches the edges that limit it', () => {
-    for (const [w, h] of [[400, 231], [300, 400], [600, 120]] as const) {
-      const fit = fitMap(w, h);
-      const west = toCard(fit, 0, MAP_H);
-      const east = toCard(fit, MAP_W, 0);
-      const north = toCard(fit, 0, 0);
-      const south = toCard(fit, MAP_W, MAP_H);
-      expect(west.x + east.x).toBeCloseTo(w);
-      expect(north.y + south.y).toBeCloseTo(h);
-      expect(Math.min(west.x, north.y)).toBeCloseTo(0);
-      expect(Math.min(west.x, north.y)).toBeGreaterThan(-1e-9);
+  it('names a region on its land, not out in the sea', () => {
+    for (const seed of [1, 7, 4321]) {
+      const state = newGame(seed);
+      const middles = regionMiddles(state);
+      for (const region of ['hills', 'river', 'forest', 'road'] as const) {
+        const at = middles[region]!;
+        expect(inSea(state, Math.floor(at.x), Math.floor(at.y)), `${region} of ${seed}`).toBe(false);
+      }
     }
   });
 
-  it('a tap finds the ground drawn under it', () => {
-    const fit = fitMap(400, 231);
-    for (const [x, y] of [[0, 0], [48, 48], [90.5, 3.25], [7, 88]] as const) {
-      const at = toCard(fit, x, y);
-      const back = fromCard(fit, at.x, at.y);
-      expect(back.x).toBeCloseTo(x);
-      expect(back.y).toBeCloseTo(y);
+  it('keeps its pins apart, off the buttons and on the screen, the first ones nearest to their place', () => {
+    const button: Box = { x: 700, y: 320, w: 27, h: 27 };
+    const at = [[380, 170], [384, 172], [376, 168], [380, 174], [702, 318], [2, 2]] as const;
+    const pins: Box[] = at.map(([x, y]) => ({ x, y, w: 22, h: 24 }));
+    spread(pins, [button], { left: 0, top: 0, right: LANDSCAPE.w, bottom: LANDSCAPE.h });
+    expect(pins[0]).toMatchObject({ x: 380, y: 170 });
+    for (const [i, a] of pins.entries()) {
+      expect(a.x).toBeGreaterThanOrEqual(a.w);
+      expect(a.x).toBeLessThanOrEqual(LANDSCAPE.w - a.w);
+      expect(a.y).toBeGreaterThanOrEqual(a.h);
+      expect(a.y).toBeLessThanOrEqual(LANDSCAPE.h - a.h);
+      expect(Math.hypot(a.x - at[i]![0], a.y - at[i]![1])).toBeLessThan(75);
+      for (const b of [button, ...pins.slice(i + 1)]) {
+        expect(Math.abs(a.x - b.x) >= a.w + b.w || Math.abs(a.y - b.y) >= a.h + b.h).toBe(true);
+      }
     }
-  });
-
-  it('the frame marks the ground at the corners of the screen', () => {
-    const fit = fitMap(400, 231);
-    const span = 16;
-    const size = frameSize(fit, span, LANDSCAPE.w, LANDSCAPE.h);
-    const corner = groundOffset(LANDSCAPE.w / 2, LANDSCAPE.h / 2, span, LANDSCAPE.h);
-    const middle = toCard(fit, 40, 50);
-    const at = toCard(fit, 40 + corner.x, 50 + corner.z);
-    expect(at.x - middle.x).toBeCloseTo(size.w / 2);
-    expect(at.y - middle.y).toBeCloseTo(size.h / 2);
   });
 });
 

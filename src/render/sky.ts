@@ -8,13 +8,14 @@
 
 import * as THREE from 'three';
 import { noiseTexture } from './noise';
-import { SEASON_BLEND, SUNRISE, SUNSET } from '../sim/defs';
+import { MAP_W, SEASON_BLEND, SUNRISE, SUNSET } from '../sim/defs';
 import type { Sky } from '../sim/weather';
 import type { WaterLight } from './effects';
 
 const TAU = Math.PI * 2;
 const DEG = Math.PI / 180;
 
+const tmpSky = new THREE.Color();
 const smooth = (t: number): number => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
 const clamp01 = (v: number): number => (v < 0 ? 0 : v > 1 ? 1 : v);
 
@@ -42,13 +43,28 @@ const KEYS: readonly Key[] = [
   { at: 0.29, sun: 0xffd2a0, sunPower: 1.9, sky: 0xd8e0f0, ground: 0x988260, ambient: 1.9, mist: 0xeeebe6 },
   { at: 0.36, sun: 0xfff1d6, sunPower: 2.6, sky: 0xdcefff, ground: 0x9c8a5c, ambient: 2.1, mist: 0xeef2f2 },
   { at: 0.62, sun: 0xfff1d6, sunPower: 2.6, sky: 0xdcefff, ground: 0x9c8a5c, ambient: 2.1, mist: 0xeef2f2 },
-  { at: 0.69, sun: 0xffc27a, sunPower: 2.7, sky: 0xf0dcc4, ground: 0xa07e52, ambient: 1.85, mist: 0xf6dcc0 },
-  { at: 0.745, sun: 0xffa268, sunPower: 2.0, sky: 0xecc2cc, ground: 0x907078, ambient: 1.95, mist: 0xe8b8b0 },
-  { at: 0.76, sun: 0xff8a60, sunPower: 0.0, sky: 0xccb0d6, ground: 0x706480, ambient: 1.85, mist: 0xb8a0b8 },
+  { at: 0.69, sun: 0xffd698, sunPower: 2.75, sky: 0xe6e8ea, ground: 0x94947c, ambient: 2.2, mist: 0xf6e2cc },
+  { at: 0.745, sun: 0xffb06c, sunPower: 2.45, sky: 0xdacfe0, ground: 0x8c8c86, ambient: 2.6, mist: 0xeec4b8 },
+  { at: 0.76, sun: 0xff8a60, sunPower: 0.0, sky: 0xc2b2e0, ground: 0x6e6a88, ambient: 1.85, mist: 0xb8a0b8 },
   { at: 0.775, sun: 0xa8bfff, sunPower: 0.0, sky: 0x9cabe2, ground: 0x555a7c, ambient: 1.65, mist: 0x8c98c0 },
   { at: 0.82, sun: 0xa8bfff, sunPower: 0.75, sky: 0x8eaaee, ground: 0x505a7c, ambient: 1.6, mist: 0x7f90b8 },
   { at: 1.0, sun: 0xa8bfff, sunPower: 0.75, sky: 0x8eaaee, ground: 0x505a7c, ambient: 1.6, mist: 0x7f90b8 },
 ];
+/** The sky itself, behind the mountains: low over the peaks, and high up, at points through the day. */
+const SKY_KEYS: readonly { at: number; low: number; top: number }[] = [
+  { at: 0.0, low: 0x4a62a0, top: 0x22356c },
+  { at: 0.2, low: 0x4a62a0, top: 0x22356c },
+  { at: 0.25, low: 0xf4bfae, top: 0x8090c4 },
+  { at: 0.29, low: 0xffe2c4, top: 0xa6cdf0 },
+  { at: 0.37, low: 0xe2f3ff, top: 0x96d0f8 },
+  { at: 0.62, low: 0xe2f3ff, top: 0x96d0f8 },
+  { at: 0.69, low: 0xffe4ba, top: 0xa4cbee },
+  { at: 0.745, low: 0xffb68a, top: 0xb893c8 },
+  { at: 0.78, low: 0x9a7fb4, top: 0x4a5596 },
+  { at: 0.83, low: 0x4a62a0, top: 0x22356c },
+  { at: 1.0, low: 0x4a62a0, top: 0x22356c },
+];
+const SKY_COLORS = SKY_KEYS.map((k) => ({ low: new THREE.Color(k.low), top: new THREE.Color(k.top) }));
 const KEY_COLORS = KEYS.map((k) => ({
   sun: new THREE.Color(k.sun), sky: new THREE.Color(k.sky), ground: new THREE.Color(k.ground), mist: new THREE.Color(k.mist),
 }));
@@ -58,6 +74,8 @@ const OVERCAST_SKY = new THREE.Color(0xb4bcc6);
 const OVERCAST_GROUND = new THREE.Color(0x6f7068);
 const STORM_TINT = new THREE.Color(0x8d97ab);
 const WHITE = new THREE.Color(1, 1, 1);
+/** The least time between two flashes of lightning (seconds): more than two a second is unpleasant, and unsafe for some people. */
+const FLASH_GAP = 0.6;
 /** Lightning, cold and bright. */
 const FLASH = new THREE.Color(0xdde6ff);
 /** Lit windows and lanterns. */
@@ -81,7 +99,7 @@ interface SeasonLook {
 const SEASON_LOOKS: readonly SeasonLook[] = [
   { leaf: 0x9be05a, leafMix: 0.35, grass: 0x9ee35e, grassMix: 0.25, variety: 0, frost: 0 },
   { leaf: 0x4f9a2c, leafMix: 0.25, grass: 0x6cb33e, grassMix: 0.18, variety: 0, frost: 0 },
-  { leaf: 0xe89a2a, leafMix: 0.8, grass: 0xc8b85a, grassMix: 0.5, variety: 1, frost: 0 },
+  { leaf: 0xe89a2a, leafMix: 0.8, grass: 0xb3a164, grassMix: 0.42, variety: 1, frost: 0 },
   { leaf: 0x86a08e, leafMix: 0.88, grass: 0xb9ab88, grassMix: 0.8, variety: 0, frost: 0.5 },
 ];
 const SEASON_COLORS = SEASON_LOOKS.map((l) => ({ leaf: new THREE.Color(l.leaf), grass: new THREE.Color(l.grass) }));
@@ -91,6 +109,10 @@ const SEASON_COLORS = SEASON_LOOKS.map((l) => ({ leaf: new THREE.Color(l.leaf), 
  * because full noon light is brighter than 1.
  */
 const SNOW = new THREE.Color(0.66, 0.7, 0.77);
+
+/** Height (tiles) above which the mountains are white, through the seasons (spring, summer, autumn, winter), and once fresh snow lies down to the valley. */
+const SNOW_LINE: readonly number[] = [4.8, 5.8, 5, 1.6];
+const SNOW_LINE_FRESH = -1.5;
 
 /** The sun at noon, as the village was always lit: from (-0.45, 1, 0.55). */
 const NOON_AZIMUTH = Math.atan2(0.55, -0.45);
@@ -117,6 +139,10 @@ uniform sampler2D uAtmoNoise;
 uniform vec4 uCloud;      // drift x, drift z, where cover starts, how dark its shadow is
 uniform vec4 uMist;       // density, drift x, drift z, unused
 uniform vec3 uMistColor;
+uniform float uClear;     // how far the corner with the tools is kept free of fog (0 to 1)
+uniform vec4 uFog;        // the sea's fog: thickness, how far west it has come (x), drift x, drift z
+uniform vec4 uGale;       // how far a strong wind is up (0 to 1), its gusts' way on, and the way it blows (x, z)
+uniform vec4 uMood;       // evening (0 to 1), storm, lightning, night
 uniform float uWet;
 uniform vec3 uSheen;
 uniform vec3 uWindowGlow;
@@ -125,10 +151,40 @@ uniform vec3 uLeaf;       // the season's leaf colour, at the lightness of a mid
 uniform vec3 uGrass;      // the season's grass colour
 uniform vec4 uSeason;     // leaves, grass, variety, frost
 uniform vec4 uSnow;       // snow colour, how much lies
+uniform float uSnowLine;  // height above which snow lies on the mountains (tiles)
+uniform vec3 uSkyLow;     // the sky just over the mountains, and high up
+uniform vec3 uSkyTop;
+uniform vec2 uSkyScreen;  // drawing-buffer size in pixels
 uniform float uSnowHold;  // how well snow stays on this material (1), or not at all (0: people, animals)
 // How much of a puddle a point of the ground is. Only the terrain sets it (see ground.ts).
 float atmoPuddle = 0.0;
 `;
+
+/** The sky at a pixel. Whatever fades into the distance takes this same colour, so it melts into the sky behind it. */
+export const SKY_GLSL = /* glsl */ `
+vec3 skyBehind() {
+  return mix(uSkyLow, uSkyTop, smoothstep(0.3, 1.05, gl_FragCoord.y / uSkyScreen.y));
+}`;
+
+/**
+ * How much of the sea's fog lies over a point: thick out at sea and thinning
+ * inland, in banks with clearer air between them, and lighter in the middle of
+ * the screen, so that what the player looks at stays clear.
+ */
+export const FOG_GLSL = /* glsl */ `
+// The lower right corner of the screen holds the tools: up close no fog lies there. From far out it may, or the sea would show a hole.
+float fogCorner() {
+  vec2 at = (gl_FragCoord.xy / uSkyScreen - vec2(1.0, 0.0)) * vec2(1.5, 1.15);
+  return 1.0 - uClear * (1.0 - smoothstep(0.45, 1.0, length(at)));
+}
+float seaFogAt(sampler2D clouds, vec3 at) {
+  float ashore = smoothstep(uFog.y, uFog.y + 30.0, at.x);
+  if (ashore <= 0.0) return 0.0;
+  float bank = smoothstep(0.34, 0.64, texture2D(clouds, at.xz * vec2(0.021, 0.033) + uFog.zw).r * 0.7 + texture2D(clouds, at.zx * 0.057 - uFog.wz * 1.7).r * 0.3);
+  float low = 1.0 - smoothstep(0.3 + bank, 1.0 + bank * 2.6, at.y);
+  vec2 off = (gl_FragCoord.xy / uSkyScreen - 0.5) * vec2(1.5, 2.0);
+  return uFog.x * ashore * low * (0.24 + 0.66 * bank + 0.16 * ashore) * (0.5 + 0.5 * smoothstep(0.15, 0.85, length(off))) * fogCorner();
+}`;
 
 /** Per vertex: where it is in the world (x, height, z), how much it faces up, and whether it is a lit window. */
 const ATMO_VERTEX = /* glsl */ `
@@ -192,7 +248,11 @@ const SEASON_COLOR = /* glsl */ `
       * (1.0 - smoothstep(0.75, 1.0, c.b / max(c.r, 0.001)));
     if (green > 0.0) {
       float lum = dot(c, vec3(0.2126, 0.7152, 0.0722));
-      float tall = smoothstep(0.04, 0.3, vAtmo.y);
+      #ifdef SOIL
+        float tall = smoothstep(0.04, 0.3, vAtmo.y) * (1.0 - soilOn); // a meadow on the mountain is still grass, however high
+      #else
+        float tall = smoothstep(0.04, 0.3, vAtmo.y);
+      #endif
       vec3 tint = mix(uGrass, uLeaf, tall);
       if (uSeason.z > 0.0) {
         float tree = texture2D(uAtmoNoise, floor(vAtmo.xz * 1.5) * 0.093).r;
@@ -218,10 +278,13 @@ const SNOW_COLOR = /* glsl */ `
     // Two sizes of drift that do not repeat together, so no pattern shows from far out.
     float fine = texture2D(uAtmoNoise, vAtmo.xz * 0.23).r - 0.5;
     float broad = texture2D(uAtmoNoise, vAtmo.zx * 0.041).r - 0.5;
-    float worn = wildLayers.b * (1.0 - step(0.05, vAtmo.y));
+    float worn2 = wildLayers.b * (1.0 - step(0.05, vAtmo.y));
+    #ifdef SOIL
+      worn2 = max(worn2, soilTrodden * 1.85);
+    #endif
     // Roofs and crowns keep at least part of their own colour, however much falls.
     float slope = smoothstep(0.02, 0.15, 1.0 - up);
-    float lie = smoothstep(0.0, mix(0.16, 0.07, slope), snowOn * mix(0.5, 0.3, slope) + fine * mix(0.63, 1.0, slope) + broad * mix(0.63, 0.25, slope) - slope * 0.21 - worn * 0.42);
+    float lie = smoothstep(0.0, mix(0.16, 0.07, slope), snowOn * mix(0.5, 0.3, slope) + fine * mix(0.63, 1.0, slope) + broad * mix(0.63, 0.25, slope) - slope * 0.21 - worn2 * 0.42);
     diffuseColor.rgb = mix(diffuseColor.rgb, uSnow.rgb, lie * smoothstep(0.0, 0.3, snowOn) * smoothstep(0.3, 0.55, up));
   }
 `;
@@ -232,6 +295,12 @@ const ATMO_FRAGMENT = /* glsl */ `
     vec2 c = vAtmo.xz + uCloud.xy;
     float cover = texture2D(uAtmoNoise, c * 0.021).r * 0.7 + texture2D(uAtmoNoise, c * 0.053 + 0.37).r * 0.3;
     gl_FragColor.rgb *= 1.0 - uCloud.w * smoothstep(uCloud.z, uCloud.z + 0.14, cover);
+  }
+  // A strong wind runs over the grass in waves: light where it lays the blades down.
+  if (uGale.x > 0.0) {
+    vec2 g = vec2(dot(vAtmo.xz, uGale.zw), dot(vAtmo.xz, vec2(-uGale.w, uGale.z)));
+    float wave = texture2D(uAtmoNoise, vec2(g.x * 0.045 - uGale.y, g.y * 0.014)).r * 0.6 + texture2D(uAtmoNoise, vec2(g.x * 0.09 - uGale.y * 2.0, g.y * 0.031)).r * 0.4;
+    gl_FragColor.rgb *= 1.0 + uGale.x * smoothstep(0.6, 0.95, vAtmo.w) * (1.0 - smoothstep(0.0, 0.4, vAtmo.y)) * (smoothstep(0.42, 0.66, wave) - 0.4) * 0.26;
   }
   // Rain: everything facing up keeps a faint sheen, and the few puddles mirror the sky.
   if (uWet > 0.0) {
@@ -245,6 +314,22 @@ const ATMO_FRAGMENT = /* glsl */ `
     float low = 1.0 - smoothstep(0.0, 0.3 + bank * 1.3, vAtmo.y);
     gl_FragColor.rgb = mix(gl_FragColor.rgb, uMistColor, uMist.x * low * (0.12 + 0.88 * bank));
   }
+  // Evening: the low sun behind things lines their edges with gold.
+  #if NUM_DIR_LIGHTS > 0
+    if (uMood.x > 0.0) {
+      float rim = 1.0 - clamp(normal.z, 0.0, 1.0);
+      gl_FragColor.rgb += directionalLights[0].color * diffuseColor.rgb * uMood.x * rim * rim * max(dot(normal, directionalLights[0].direction) + 0.25, 0.0) * smoothstep(0.1, 0.8, vAtmo.y) * 0.5;
+    }
+  #endif
+  // Lightning catches whatever stands high, from the side it strikes on, cold and hard.
+  if (uMood.z > 0.0) gl_FragColor.rgb += vec3(0.5, 0.58, 0.78) * uMood.z * smoothstep(1.0, 9.0, vAtmo.y) * (0.25 + 0.75 * max(dot(normal, normalize(vec3(0.75, 0.55, 0.35))), 0.0));
+  if (uFog.x > 0.0) gl_FragColor.rgb = mix(gl_FragColor.rgb, uMistColor, seaFogAt(uAtmoNoise, vAtmo.xyz) * 0.9);
+  // Far behind the northern and western edges the land melts into the sky, its low ground first and the tops last (by the sea further off).
+  // Air: what lies further up the screen is paler and bluer.
+  float far = smoothstep(30.0, 150.0, 96.0 - vAtmo.x - vAtmo.z);
+  gl_FragColor.rgb = mix(gl_FragColor.rgb, mix(uSkyLow, uSkyTop, 0.45), far * 0.42);
+  float behind = max(-vAtmo.x, -vAtmo.z - max(0.0, vAtmo.x - 60.0) * 0.4) - max(vAtmo.y, 0.0) * 0.5;
+  if (behind > 38.0) gl_FragColor.rgb = mix(gl_FragColor.rgb, skyBehind(), smoothstep(38.0, 54.0, behind));
 `;
 
 /** Lambert materials: rain darkens what it falls on, windows glow after dark, then the air over it all. */
@@ -255,7 +340,7 @@ function patchShader(shader: THREE.WebGLProgramParametersWithUniforms, uniforms:
     .replace('#include <color_vertex>', `#include <color_vertex>\n${LIT_VERTEX}`)
     .replace('#include <project_vertex>', `#include <project_vertex>\n${ATMO_VERTEX}`);
   shader.fragmentShader = shader.fragmentShader
-    .replace('#include <common>', `#include <common>\n${ATMO_UNIFORMS}\nvarying vec4 vAtmo;\nvarying vec2 vLit;`)
+    .replace('#include <common>', `#include <common>\n${ATMO_UNIFORMS}\n${SKY_GLSL}\n${FOG_GLSL}\nvarying vec4 vAtmo;\nvarying vec2 vLit;`)
     .replace('#include <color_fragment>', `#include <color_fragment>\n${SEASON_COLOR}\ndiffuseColor.rgb *= 1.0 - uWet * 0.2;\n${SNOW_COLOR}`)
     .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vLit.x * uWindowGlow;')
     .replace('#include <opaque_fragment>', `#include <opaque_fragment>\n${ATMO_FRAGMENT}`);
@@ -277,10 +362,12 @@ const SWAY_VERTEX = /* glsl */ `
   #endif
   float swayStep = swayAt.x * 0.9 + swayAt.z * 0.6;
   float gust = smoothstep(0.15, 1.0, sin(dot(swayAt.xz, uWind.xy) * 0.17 - uWind.w));
-  float lean = uWind.z * (0.3 + 0.7 * gust);
-  float flutter = sin(uSwayTime.x + swayStep) * (0.3 + 0.7 * uWind.z) * (0.5 + 0.5 * gust);
-  float side = sin(uSwayTime.y + swayStep * 1.4) * (0.25 + 0.5 * uWind.z);
-  vec2 push = uWind.xy * (lean * 0.6 + flutter * 0.28) + vec2(-uWind.y, uWind.x) * side * 0.12;
+  // A breeze only stirs things; from a strong wind on they bend together.
+  float force = uWind.z * mix(0.36, 1.0, smoothstep(0.5, 0.8, uWind.z));
+  float lean = force * (0.35 + 0.65 * gust);
+  float flutter = sin(uSwayTime.x + swayStep) * (0.11 + 0.6 * force) * (0.5 + 0.5 * gust);
+  float side = sin(uSwayTime.y + swayStep * 1.4) * (0.09 + 0.45 * force);
+  vec2 push = uWind.xy * (lean * 0.68 + flutter * 0.2) + vec2(-uWind.y, uWind.x) * side * 0.12;
   float swayReach = max(0.0, transformed.y - uSwayShape.x) * uSwayShape.y;
   // The push is along the map; the model may be turned and scaled.
   vec3 swayLocal = transpose(swayTurn) * vec3(push.x, 0.0, push.y) / dot(swayTurn[0], swayTurn[0]);
@@ -304,6 +391,10 @@ export class Atmosphere {
     uCloud: { value: new THREE.Vector4() },
     uMist: { value: new THREE.Vector4() },
     uMistColor: { value: new THREE.Color() },
+    uFog: { value: new THREE.Vector4() },
+    uClear: { value: 0 },
+    uGale: { value: new THREE.Vector4() },
+    uMood: { value: new THREE.Vector4() },
     uWet: { value: 0 },
     uSheen: { value: new THREE.Color() },
     uWindowGlow: { value: new THREE.Color() },
@@ -313,6 +404,10 @@ export class Atmosphere {
     uSeason: { value: new THREE.Vector4() },
     uSnow: { value: new THREE.Vector4() },
     uSnowHold: { value: 1 },
+    uSnowLine: { value: SNOW_LINE[1]! },
+    uSkyLow: { value: new THREE.Color() },
+    uSkyTop: { value: new THREE.Color() },
+    uSkyScreen: { value: new THREE.Vector2(1, 1) },
   };
   /** The wind for swaying things: direction (x, z), strength, gust phase. */
   readonly wind = new THREE.Vector4(1, 0, 0.3, 0);
@@ -321,6 +416,15 @@ export class Atmosphere {
   readonly unlit = new THREE.Color(1, 1, 1);
   /** How dark it is, from 0 (day) to 1 (night). */
   night = 0;
+  /** How far the evening's rose and gold lies over everything, from 0 to 1 (a little of it at dawn). */
+  dusk = 0;
+  /**
+   * How fast the village's clock runs (1 to 60): snow settles and the ground gets wet and dries that much sooner, or a
+   * short shower would leave no trace; up to a pace that still looks like weather.
+   */
+  pace = 1;
+  /** The zoom of the view (tiles across the short side of the screen). Set before `update`. */
+  span = 16;
   /** How far the lamps and windows are lit, from 0 to 1. */
   lights = 0;
   /** How wet the ground is: follows the rain, and dries more slowly than it gets wet. */
@@ -350,9 +454,11 @@ export class Atmosphere {
   private skyColor = new THREE.Color();
   private groundColor = new THREE.Color();
   private gustPhase = 0;
+  private galePhase = 0;
   private flutter = new THREE.Vector2();
   private cloudDrift = new THREE.Vector2();
   private mistDrift = new THREE.Vector2();
+  private fogDrift = new THREE.Vector2();
   private nextFlash = 4;
   private flashes = 0;
   private first = true;
@@ -378,8 +484,8 @@ export class Atmosphere {
       .replace('#include <begin_vertex>', `#include <begin_vertex>\n${SWAY_VERTEX}`);
   }
 
-  /** Moves the light and the weather on. `dt` in seconds of the render clock. */
-  update(sky: Sky, dt: number): void {
+  /** Moves the light and the weather on. `fog`: how thick the fog off the sea is (see vista.ts). `dt` in seconds of the render clock. */
+  update(sky: Sky, dt: number, fog: number): void {
     const t = sky.day;
     // ---- Colours of the hour
     let i = 0;
@@ -399,12 +505,21 @@ export class Atmosphere {
     const day = t >= SUNRISE && t < SUNSET;
     // 0 at noon to 1 through the night, eased across dusk and dawn.
     this.night = t < 0.5 ? 1 - smooth((t - 0.2) / 0.08) : smooth((t - 0.745) / 0.06);
+    // Clouds take the colour out of an evening.
+    this.dusk = (t < 0.5 ? smooth((t - 0.235) / 0.03) * (1 - smooth((t - 0.275) / 0.035)) * 0.7 : smooth((t - 0.665) / 0.05) * (1 - smooth((t - 0.752) / 0.022)))
+      * (1 - 0.85 * smooth((sky.cloud - 0.45) / 0.45));
     const lightsTarget = Math.max(t < 0.5 ? 1 - smooth((t - 0.235) / 0.05) : smooth((t - 0.715) / 0.06), sky.storm * 0.7, sky.rain * 0.3);
+
+    let j = 0;
+    while (j < SKY_KEYS.length - 2 && t >= SKY_KEYS[j + 1]!.at) j++;
+    const g = clamp01((t - SKY_KEYS[j]!.at) / (SKY_KEYS[j + 1]!.at - SKY_KEYS[j]!.at));
+    const low = this.uniforms.uSkyLow.value.copy(SKY_COLORS[j]!.low).lerp(SKY_COLORS[j + 1]!.low, g);
+    const top = this.uniforms.uSkyTop.value.copy(SKY_COLORS[j]!.top).lerp(SKY_COLORS[j + 1]!.top, g);
 
     // ---- Weather on the light
     const overcast = smooth((sky.cloud - 0.3) / 0.7);
     sunPower *= 1 - 0.62 * overcast;
-    ambient *= 1 - 0.1 * overcast - 0.08 * sky.rain;
+    ambient *= 1 - 0.04 * overcast - 0.02 * sky.rain;
     this.skyColor.lerp(OVERCAST_SKY, overcast * 0.55 * (1 - this.night * 0.6));
     this.groundColor.lerp(OVERCAST_GROUND, overcast * 0.4 * (1 - this.night * 0.6));
     if (sky.storm > 0) {
@@ -421,7 +536,7 @@ export class Atmosphere {
         this.flash = 0.75 + Math.random() * 0.25;
         if (this.flashes > 0) {
           this.flashes--;
-          this.nextFlash = 0.12 + Math.random() * 0.1;
+          this.nextFlash = FLASH_GAP + Math.random() * 0.3;
         } else {
           this.flashes = Math.random() < 0.45 ? 1 : 0;
           this.nextFlash = 5 + Math.random() * 11;
@@ -431,6 +546,12 @@ export class Atmosphere {
       this.flashes = 0;
     }
     ambient += this.flash * 1.1;
+
+    // A clouded sky is one soft grey, darker in a storm, and lit up by the lightning.
+    const grey = overcast * 0.8;
+    const dim = (1 - 0.72 * this.night) * (1 - 0.32 * sky.storm);
+    low.lerp(tmpSky.copy(OVERCAST_SKY).lerp(WHITE, 0.35).multiplyScalar(dim), grey).lerp(FLASH, this.flash * 0.75);
+    top.lerp(tmpSky.copy(OVERCAST_SKY).multiplyScalar(dim * 0.86), grey).lerp(FLASH, this.flash * 0.6);
 
     this.hemi.color.copy(this.skyColor).lerp(FLASH, this.flash * 0.5);
     this.hemi.groundColor.copy(this.groundColor);
@@ -462,13 +583,14 @@ export class Atmosphere {
     this.unlit.copy(this.skyColor).lerp(WHITE, 0.55).multiplyScalar(0.25 + 0.75 * level);
 
     // ---- Wet ground, lamps
-    const rate = sky.rain > 0.05 ? dt / 25 : -dt / 120;
+    const ground = dt * Math.min(10, Math.max(1, this.pace));
+    const rate = sky.rain > 0.05 ? ground / 25 : -ground / 120;
     this.wet = this.first ? (sky.rain > 0.05 ? 1 : 0) : clamp01(this.wet + rate);
     this.lights = this.first ? lightsTarget : this.lights + (lightsTarget - this.lights) * Math.min(1, dt * 0.8);
     this.uniforms.uWet.value = this.wet * 0.9;
     this.uniforms.uSheen.value.copy(this.skyColor).multiplyScalar(0.06 * (0.4 + 0.6 * level));
     this.uniforms.uLightsOn.value = this.lights;
-    this.uniforms.uWindowGlow.value.copy(WINDOW_LIGHT).multiplyScalar(this.lights * (0.35 + 0.75 * this.night));
+    this.uniforms.uWindowGlow.value.copy(WINDOW_LIGHT).multiplyScalar(this.lights * (0.5 + 1.05 * this.night));
 
     // ---- The season on the land: each season's look, turning into the next over the end of it
     const year = sky.year;
@@ -491,8 +613,11 @@ export class Atmosphere {
     this.spring = s === 0 ? 1 - turn : s === 3 ? turn : 0;
     this.winter = s === 3 ? 1 - turn : s === 2 ? turn : 0;
     // Snow settles over a minute or so of snowfall and melts over a few minutes.
-    const settle = sky.snow > 0.05 ? dt / 50 : -dt / 200;
+    const settle = sky.snow > 0.05 ? ground / 50 : -ground / 200;
     this.snowCover = this.first ? (sky.snow > 0.05 ? 1 : 0) : clamp01(this.snowCover + settle);
+    const line = SNOW_LINE[s]! + (SNOW_LINE[next]! - SNOW_LINE[s]!) * turn;
+    // Fresh snow whitens the mountains from the top down before much lies in the valley.
+    this.uniforms.uSnowLine.value = line + (SNOW_LINE_FRESH - line) * smooth(this.snowCover * 1.8);
     const snowLift = 1 + 0.3 * overcast * (1 - this.night);
     this.uniforms.uSnow.value.set(
       // Under a grey sky snow is still the brightest thing in sight; by moonlight it is silver, not blue.
@@ -513,12 +638,22 @@ export class Atmosphere {
     const sunlit = clamp01(sunPower / 2.6) * (1 - this.night);
     this.uniforms.uCloud.value.set(this.cloudDrift.x, this.cloudDrift.y, 0.78 - sky.cloud * 0.42, 0.3 * patchy * sunlit);
     this.uniforms.uMist.value.set(sky.mist * 0.6, this.mistDrift.x, this.mistDrift.y, 0);
+    // The sea's fog rolls in to the west, whatever the breeze: a thin bank stays off the shore, the thickest reaches the valley.
+    this.fogDrift.x = (this.fogDrift.x + dt * 0.0055) % 1;
+    this.fogDrift.y = (this.fogDrift.y + dt * 0.0012) % 1;
+    this.uniforms.uClear.value = 1 - smooth((this.span - 20) / 12);
+    this.uniforms.uFog.value.set(fog, MAP_W + 4 - 52 * fog, this.fogDrift.x, this.fogDrift.y);
+    low.lerp(mistColor, fog * 0.55);
 
     // ---- The wind in things that sway
     const strength = sky.wind;
     this.gustPhase = (this.gustPhase + dt * (0.6 + strength * 1.8)) % TAU;
     this.flutter.x = (this.flutter.x + dt * (1.1 + strength * 1.6)) % TAU;
     this.flutter.y = (this.flutter.y + dt * (0.8 + strength * 1.2)) % TAU;
+    this.uniforms.uMood.value.set(this.dusk, sky.storm, this.flash, this.night);
+    const gale = smooth((strength - 0.5) / 0.25);
+    this.galePhase = (this.galePhase + dt * strength * 0.3) % 1;
+    this.uniforms.uGale.value.set(gale, this.galePhase, wx, wz);
     this.wind.set(wx, wz, strength, this.gustPhase);
     this.swayTime.copy(this.flutter);
 
@@ -566,3 +701,28 @@ export class Atmosphere {
   }
 }
 
+
+/**
+ * The sky, drawn behind everything on whatever the land leaves open (past the
+ * mountains in the north and west): one screen-wide quad, at the very back, so
+ * only the pixels that show it cost anything.
+ */
+export function skyBackdrop(uniforms: Atmosphere['uniforms']): THREE.Mesh {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));
+  const mesh = new THREE.Mesh(geometry, new THREE.ShaderMaterial({
+    uniforms: { uSkyLow: uniforms.uSkyLow, uSkyTop: uniforms.uSkyTop, uSkyScreen: uniforms.uSkyScreen },
+    vertexShader: 'void main() { gl_Position = vec4(position.xy, 1.0, 1.0); }',
+    fragmentShader: `uniform vec3 uSkyLow;\nuniform vec3 uSkyTop;\nuniform vec2 uSkyScreen;\n${SKY_GLSL}
+void main() {
+  gl_FragColor = vec4(skyBehind(), 1.0);
+  #include <colorspace_fragment>
+}`,
+    depthWrite: false,
+  }));
+  mesh.frustumCulled = false;
+  mesh.matrixAutoUpdate = false;
+  // After everything solid, before the water and what floats in the air.
+  mesh.renderOrder = 1;
+  return mesh;
+}

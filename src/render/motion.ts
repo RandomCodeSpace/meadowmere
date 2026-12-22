@@ -12,7 +12,7 @@ export interface Motion {
 
 const m = (way: Way, speed = 1, reach = 0): Motion => ({ way, speed, reach });
 const MOTIONS: Readonly<Record<string, Motion>> = {
-  sails: m('wind'), rotor: m('wind', 1.5), wheel: m('river'),
+  sails: m('wind'), rotor: m('wind', 1.5), wheel: m('river'), paddle: m('turn', 2.2),
   flag: m('flap', 1, 0.21), banner: m('flap', 1, 0.07), banner_left: m('flap', 1, 0.07), banner_right: m('flap', 1, 0.07), rack: m('flap', 1, 0.21),
   bees: m('circle'), boat: m('rock'),
   saw: m('turn', 2.6), flywheel: m('turn', 1.8), treadwheel: m('turn', 0.5), bucketwheel: m('turn', 0.6), winder: m('turn', 0.9),

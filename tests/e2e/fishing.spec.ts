@@ -4,7 +4,7 @@
 // own rules (see waterside.ts), never hard-coded.
 
 import { expect } from '@playwright/test';
-import { BUILDINGS } from '../../src/sim/defs';
+import { FISH_ORDER, BUILDINGS } from '../../src/sim/defs';
 import { slowestProduceRate } from '../../src/sim/seasons';
 import { serialize } from '../../src/sim/save';
 import { placementError, type GameState } from '../../src/sim/state';
@@ -63,15 +63,18 @@ test('tap a fish shadow by the jetty to catch it; it goes into the fish book', a
   const foodBefore = await page.evaluate(() => (window as GameWindow).meadowmere!.state.food);
   await tapMap(page, at);
   await expect.poll(() => waterside$(page)).toEqual({ caught: 1, kinds: 1 });
+  // Exactly the fish that was shown.
+  expect(await page.evaluate(() => (window as GameWindow).meadowmere!.state.waterside.book)).toEqual({ [fish!.kind]: 1 });
   await expect(page.locator('#toasts')).toContainText(/fish book/i);
   // It is food (the villagers eat a little meanwhile).
   expect(await page.evaluate(() => (window as GameWindow).meadowmere!.state.food)).toBeGreaterThan(foodBefore);
 
   // The fish book shows it, from the wishes.
   await page.locator('#btn-orders').tap();
-  await page.locator('[data-act="show-fishbook"]').tap();
-  await expect(page.locator('#sheet-card h2')).toContainText('1/');
-  await expect(page.locator('.fish-row:not(.unknown)')).toHaveCount(1);
+  const book = page.locator('#panel');
+  await book.getByRole('button', { name: 'Fish book' }).tap();
+  await expect(book.locator('.facts')).toHaveText(`1/${FISH_ORDER.length}`);
+  await expect(book.locator('.fish:not(.unknown)')).toHaveCount(1);
 });
 
 test('build a duck house on the bank from the Animals tab, and collect its eggs', async ({ page }) => {

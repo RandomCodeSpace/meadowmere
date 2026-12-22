@@ -200,7 +200,7 @@ test('what a wish lacks leads to the field or to who makes it, without changing 
   for (const [want, kind] of [['food', 'field'], ['wood', 'woodcutter_lodge']] as const) {
     await page.locator('#btn-orders').tap();
     await page.locator('.order').locator('[data-want="' + want + '"]').tap();
-    await expect(page.locator('#sheet')).toBeHidden();
+    await expect(page.locator('#panel')).toBeHidden();
     await expect(page.locator('#cards .active')).toHaveAttribute('data-kind', kind);
     await expect(page.locator('#toasts')).toContainText(RESOURCE_INFO[want].from);
     await page.locator('#palette .close').tap();
@@ -210,15 +210,10 @@ test('what a wish lacks leads to the field or to who makes it, without changing 
 test('the guide points at the wish that can be granted, and granting it leaves the other', async ({ page }) => {
   await withWishes(page, 'order1', 2);
   await askGoal(page);
-  await expect(page.locator('#sheet-card h2', { hasText: 'Wishes' })).toBeVisible();
+  await expect(page.locator('#panel[data-view="orders"]')).toBeVisible();
   await expect.poll(async () => (await pointer(page))?.text).toBe('Give it');
-  await expect(page.locator('.order .want').first()).toHaveText('2/2');
-  const give = page.getByRole('button', { name: 'Give', exact: true });
-  await expect(give).toHaveCount(1);
-  await expect(give.locator('.art')).toBeVisible();
-  await expect(give).toHaveText('');
-  // The board ignores taps for a moment after it opens.
-  await page.waitForTimeout(500);
+  await expect(page.locator('.order .want', { hasText: '2/2' })).toBeVisible();
+  await expect(page.locator('#panel [data-act="fill"]')).toHaveCount(1);
   const at = (await pointer(page))!;
   await page.touchscreen.tap(at.x, at.y);
   await expect.poll(async () => (await snapshot(page)).stats.filled).toBe(1);
@@ -241,10 +236,11 @@ test('a letter over a villager opens the wish, and its button hands the goods ov
   });
   expect(at, 'a letter over the villager').not.toBeNull();
   await tapMap(page, at!);
-  await expect(page.locator('#bubble')).toContainText('I need 2 wood for repairs.');
-  await page.locator('#bubble [data-bubble="wish"]').tap();
+  const asked = page.locator('#panel[data-view="orders"] .order').first();
+  await expect(asked).toContainText('I need 2 wood for repairs.');
+  await asked.getByRole('button', { name: /^Give/ }).tap();
   await expect.poll(async () => (await snapshot(page)).stats.filled).toBe(1);
-  await expect(page.locator('#bubble')).toBeHidden();
+  await expect(page.locator('#panel')).not.toContainText('I need 2 wood for repairs.');
 });
 
 test('pointing at a tab of the build menu, the hand and its label stay off the goal', async ({ page }) => {
@@ -387,7 +383,7 @@ for (const installed of [false, true]) {
     await page.evaluate(() => ((window as GameWindow).meadowmere! as unknown as { select(b: unknown): void }).select(null));
     await expect(page.locator('#panel')).toBeHidden();
 
-    // A button in a sheet: granting a wish.
+    // A button of the wishes: granting one.
     await page.evaluate((at) => {
       const s = (window as GameWindow).meadowmere!.state;
       s.quest = at;
@@ -400,7 +396,7 @@ for (const installed of [false, true]) {
       ((window as GameWindow).meadowmere! as unknown as { setPaused(on: boolean): void }).setPaused(true);
     }, QUESTS.findIndex((q) => q.id === 'order1'));
     await askGoal(page);
-    await expect(page.locator('#sheet-card h2', { hasText: 'Wishes' })).toBeVisible();
-    await ringFits('Give it', '#sheet-card [data-act="fill"]');
+    await expect(page.locator('#panel[data-view="orders"]')).toBeVisible();
+    await ringFits('Give it', '#panel [data-act="fill"]:not([disabled])');
   });
 }

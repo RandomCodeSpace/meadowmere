@@ -5,14 +5,26 @@
 
 import { expect, type Page } from '@playwright/test';
 import { DAY_SECONDS, DAY_START, SEASON_DAYS, WEATHER_SPELL_SECONDS, type Season, type WeatherKind } from '../../src/sim/defs';
+import { serialize } from '../../src/sim/save';
+import { newGame } from '../../src/sim/state';
 import { seasonAt, spellAt, spellWeather } from '../../src/sim/weather';
-import { openGame, pickCrop, setState, snapshot, tapTool, test, type GameWindow } from './helpers';
+import { SAVE_KEY, openGame, pickCrop, setState, tapTool, test, type GameWindow } from './helpers';
 
 test.use({ serviceWorkers: 'block' });
 
 const SEASON_SECONDS = SEASON_DAYS * DAY_SECONDS;
 
-/** Game time a little into the first spell of `kind` in `season`, by day, from year `year` on. (Some villages wait years for one.) */
+/**
+ * The village these tests play in: its year has every weather they look for.
+ * About one random village in twenty has no cloudy autumn day.
+ */
+const SEED = 1234;
+async function openVillage(page: Page): Promise<void> {
+  await page.addInitScript(({ key, save }) => localStorage.setItem(key, JSON.stringify(save)), { key: SAVE_KEY, save: serialize(newGame(SEED), Date.now()) });
+  await openGame(page);
+}
+
+/** Game time a little into the first spell of `kind` in `season`, by day, from year `year` on. */
 function timeOf(seed: number, season: Season, kind: WeatherKind, year = 1): number {
   const yearStart = year * 4 * SEASON_SECONDS - DAY_START * DAY_SECONDS;
   for (let k = spellAt(yearStart); k < spellAt(yearStart) + 2000; k++) {
@@ -34,7 +46,7 @@ async function jumpTo(page: Page, time: number): Promise<void> {
 }
 
 test('the chip shows the season, and a tap lists what the season and the weather do for the farm', async ({ page }) => {
-  await openGame(page);
+  await openVillage(page);
   await setState(page, { level: 5 });
   const chip = page.locator('#sky');
   await expect(chip).toHaveAttribute('aria-label', /Spring/);
@@ -46,8 +58,7 @@ test('the chip shows the season, and a tap lists what the season and the weather
   await panel.locator('.close').tap();
 
   // Rain in autumn: the new season is announced, and the chip's list says what the rain does.
-  const { seed } = await snapshot(page);
-  await jumpTo(page, timeOf(seed, 'autumn', 'rain'));
+  await jumpTo(page, timeOf(SEED, 'autumn', 'rain'));
   await expect(chip).toHaveAttribute('aria-label', /Autumn, rain/);
   await expect(toasts).toContainText('Autumn has come');
   await chip.tap();
@@ -59,10 +70,9 @@ test('the chip shows the season, and a tap lists what the season and the weather
 });
 
 test('the seed cards say which crops are in season and which grow slowly', async ({ page }) => {
-  await openGame(page);
+  await openVillage(page);
   await setState(page, { level: 10, coins: 5000 });
-  const { seed } = await snapshot(page);
-  await jumpTo(page, timeOf(seed, 'autumn', 'cloudy'));
+  await jumpTo(page, timeOf(SEED, 'autumn', 'cloudy'));
   await tapTool(page, 'seed');
   const card = (crop: string) => page.locator(`#cards .card[data-crop="${crop}"]`);
   await expect(card('pumpkin').locator('.season')).toHaveClass(/good/);
@@ -72,7 +82,7 @@ test('the seed cards say which crops are in season and which grow slowly', async
   await pickCrop(page, 'pumpkin');
   await expect(page.locator('#palette .note')).toContainText('In season');
   // Spring the next year: the cards change with it.
-  await jumpTo(page, timeOf(seed, 'spring', 'clear', 2));
+  await jumpTo(page, timeOf(SEED, 'spring', 'clear', 2));
   await expect(card('potato').locator('.season')).toHaveClass(/good/);
   await expect(card('potato')).toHaveAttribute('aria-label', /, in season$/);
   await expect(card('pumpkin').locator('.season')).toHaveClass(/slow/);
@@ -80,10 +90,9 @@ test('the seed cards say which crops are in season and which grow slowly', async
 });
 
 test('every season and snow are drawn with nothing going wrong', async ({ page }) => {
-  await openGame(page);
-  const { seed } = await snapshot(page);
+  await openVillage(page);
   for (const [season, kind] of [['summer', 'clear'], ['autumn', 'cloudy'], ['winter', 'snow'], ['winter', 'cloudy'], ['spring', 'rain']] as const) {
-    await jumpTo(page, timeOf(seed, season, kind));
+    await jumpTo(page, timeOf(SEED, season, kind));
     await expect(page.locator('#sky')).toHaveAttribute('aria-label', new RegExp(season, 'i'));
     await page.evaluate(() => (window as GameWindow).meadowmere!.advance(3));
     await page.waitForTimeout(300);

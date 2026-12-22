@@ -245,6 +245,8 @@ export interface BuildingDef {
   onWater?: 'bridge' | 'jetty';
   /** Only built where every tile it covers lies in this region. */
   region?: Exclude<Region, 'valley'>;
+  /** Besides its region, it may stand anywhere by the sea in a village made by it (see `harbourOpen` in shore.ts). */
+  harbour?: boolean;
   /** Must stand beside this: open water (a river bank) or a path. */
   beside?: 'water' | 'road';
   /** Somewhere to fish from: fish within FISH_REACH tiles of it can be caught (see src/sim/water.ts). */
@@ -731,7 +733,7 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   },
   fishing_dock: {
     kind: 'fishing_dock', name: 'Fishing Dock', emoji: '🐟', w: 2, h: 2, cost: 420, level: 4, wood: 25,
-    category: 'water', xp: 35, jobs: 3, region: 'river', beside: 'water', fishing: true,
+    category: 'water', xp: 35, jobs: 3, region: 'river', harbour: true, beside: 'water', fishing: true,
     produce: { count: 0, name: 'Fish', emoji: '🐟', seconds: 240, gives: 'food', amount: 80, xp: 10, boost: 'fish' },
     desc: 'Nets and a landing stage on the river bank: plenty of food, and new kinds for the fish book. Work for 3.',
   },
@@ -1295,6 +1297,8 @@ export const PLOT_SIZE = 12;
 export const PLOTS_X = Math.floor(MAP_W / PLOT_SIZE);
 export const PLOTS_Y = Math.floor(MAP_H / PLOT_SIZE);
 export const PLOT_COUNT = PLOTS_X * PLOTS_Y;
+/** A plot with fewer tiles of land than this lies out in the sea, and is not for sale. */
+export const PLOT_MIN_LAND = 24;
 /** Column and row of the corner (smallest x and y) of the 2×2 block of plots a new village owns. */
 export const START_PLOT_X = Math.floor(PLOTS_X / 2) - 1;
 export const START_PLOT_Y = Math.floor(PLOTS_Y / 2) - 1;
@@ -1490,7 +1494,7 @@ export const DAY_PHASES: readonly { phase: DayPhase; from: number; name: string 
 export const SUNRISE = 0.25;
 export const SUNSET = 0.76;
 
-export type WeatherKind = 'clear' | 'cloudy' | 'mist' | 'drizzle' | 'rain' | 'storm' | 'snow';
+export type WeatherKind = 'clear' | 'cloudy' | 'windy' | 'mist' | 'drizzle' | 'rain' | 'storm' | 'snow';
 
 export interface WeatherDef {
   kind: WeatherKind;
@@ -1502,13 +1506,14 @@ export interface WeatherDef {
   cloud: number;
   /** How hard the wind blows before each spell's own gusts, from 0 (calm) to 1. */
   wind: number;
-  /** How hard it snows, from 0 to 1 (only in winter, which turns rain to snow). */
+  /** How hard it snows, from 0 to 1 (winter turns rain to snow; spring and autumn have a cold snap each). */
   snow: number;
 }
 
 export const WEATHER: Record<WeatherKind, WeatherDef> = {
   clear: { kind: 'clear', name: 'Clear', emoji: '☀️', rain: 0, cloud: 0.12, wind: 0.3, snow: 0 },
   cloudy: { kind: 'cloudy', name: 'Cloudy', emoji: '⛅', rain: 0, cloud: 0.6, wind: 0.42, snow: 0 },
+  windy: { kind: 'windy', name: 'Windy', emoji: '🌬️', rain: 0, cloud: 0.36, wind: 0.8, snow: 0 },
   mist: { kind: 'mist', name: 'Misty', emoji: '🌫️', rain: 0, cloud: 0.4, wind: 0.08, snow: 0 },
   drizzle: { kind: 'drizzle', name: 'Light rain', emoji: '🌦️', rain: 0.35, cloud: 0.72, wind: 0.36, snow: 0 },
   rain: { kind: 'rain', name: 'Rain', emoji: '🌧️', rain: 0.75, cloud: 0.88, wind: 0.55, snow: 0 },
@@ -1525,18 +1530,24 @@ export const WEATHER_SPELL_SECONDS = 270;
 /** The last seconds of a spell, in which the sky turns into the next spell's weather (in the picture only). */
 export const WEATHER_BLEND_SECONDS = 50;
 /**
- * A spell's weather comes from a smooth "wetness" between 0 and 1 that drifts
- * from spell to spell (see src/sim/weather.ts), plus the season's `wet`: below
+ * Every round of this many spells (about an hour of play) has a storm, a cold
+ * snap and a windy spell in it (see src/sim/spells.ts).
+ */
+export const WEATHER_ROUND = 13;
+/** Most spells of rain, storm or snow in a row: then the sky lightens for one. */
+export const HEAVY_SPELLS = 3;
+/**
+ * The other spells' weather comes from a smooth "wetness" between 0 and 1 that drifts
+ * from spell to spell (see src/sim/spells.ts), plus the season's `wet`: below
  * the first number it is clear, below the second cloudy, below the third light
  * rain, else rain (in winter, anything above the second is snow).
  */
-export const WEATHER_WETNESS = [0.5, 0.68, 0.8] as const;
-/** Above this wetness, after a spell that was at least cloudy, rain may be a thunderstorm instead... */
-export const STORM_WETNESS = 0.9;
-/** ...this share of the time. */
-export const STORM_SHARE = 0.5;
+export const WEATHER_WETNESS = [0.67, 0.82, 0.91] as const;
 /** Mist lies from dawn until this time of the morning. */
 export const MIST_UNTIL = 0.36;
+/** On this share of days a thin bank of fog passes off the shore after noon, this thick at most (0 to 1). */
+export const SEA_BANK_SHARE = 0.3;
+export const SEA_BANK = 0.45;
 /** Each spell's wind is its weather's, give or take half of this. */
 export const WIND_SPREAD = 0.3;
 /** The wind slowly turns: it takes about this long (game seconds) to swing to a new direction. */
@@ -1547,8 +1558,11 @@ export const RAIN_GROWTH = 0.5;
 /** Irrigation: fields within IRRIGATION_RADIUS tiles of any water grow faster (0.35 = 35% faster). */
 export const IRRIGATION_RADIUS = 2;
 export const IRRIGATION_GROWTH = 0.35;
-/** Water map generator version for new villages (1 = original 3 ponds + river, 2 = adds starter ponds + valley brook). */
-export const WATER_VERSION = 2;
+/**
+ * Water map generator version for new villages (1 = original 3 ponds + river, 2 = adds starter ponds + valley
+ * brook, 3 = the sea in the east, with the river running into it: see src/sim/coast.ts).
+ */
+export const WATER_VERSION = 3;
 /** Seconds a villager takes to dig one canal tile, and the most villagers who dig at once. */
 export const CANAL_DIG_SECONDS = 8;
 export const CANAL_MAX_WORKERS = 4;
@@ -1568,19 +1582,19 @@ export interface SeasonDef {
   emoji: string;
   /** Added to every spell's wetness (see WEATHER_WETNESS): wet springs and autumns, dry summers. */
   wet: number;
-  /** Share of days that start with mist, on a dry morning. */
+  /** Share of days that start with mist, on a dry morning, besides one of every two that always does. */
   mist: number;
-  /** Rain falls as snow. */
+  /** Rain falls as snow. (Spring and autumn have a cold snap of snow now and then: see src/sim/spells.ts.) */
   snow: boolean;
   /** Said when the season comes, after which crops thrive in it. */
   arrive: string;
 }
 
 export const SEASONS: Record<Season, SeasonDef> = {
-  spring: { kind: 'spring', name: 'Spring', emoji: '🌸', wet: 0.06, mist: 0.45, snow: false, arrive: 'Blossom on the trees and showers on the way.' },
-  summer: { kind: 'summer', name: 'Summer', emoji: '🌞', wet: -0.12, mist: 0.15, snow: false, arrive: 'Long, warm days and clear skies.' },
-  autumn: { kind: 'autumn', name: 'Autumn', emoji: '🍂', wet: 0.08, mist: 0.55, snow: false, arrive: 'Golden leaves, misty mornings and mushrooms in the woods.' },
-  winter: { kind: 'winter', name: 'Winter', emoji: '❄️', wet: 0.04, mist: 0.6, snow: true, arrive: 'Frost on the fields and snow on the way. Wrap up warm.' },
+  spring: { kind: 'spring', name: 'Spring', emoji: '🌸', wet: 0.06, mist: 0.3, snow: false, arrive: 'Blossom on the trees and showers on the way.' },
+  summer: { kind: 'summer', name: 'Summer', emoji: '🌞', wet: -0.12, mist: 0.1, snow: false, arrive: 'Long, warm days and clear skies.' },
+  autumn: { kind: 'autumn', name: 'Autumn', emoji: '🍂', wet: 0.08, mist: 0.4, snow: false, arrive: 'Golden leaves, misty mornings and mushrooms in the woods.' },
+  winter: { kind: 'winter', name: 'Winter', emoji: '❄️', wet: 0.04, mist: 0.4, snow: true, arrive: 'Frost on the fields and snow on the way. Wrap up warm.' },
 };
 
 /**
@@ -1669,14 +1683,15 @@ export const NIGHT_OUTING_CHANCE = 0.12;
 // ---- Life on the water (see src/sim/water.ts) ------------------------------------
 
 export type FishKind =
-  | 'minnow' | 'perch' | 'carp' | 'trout' | 'pike' | 'catfish' | 'eel' | 'sunscale' | 'moonfin' | 'stormrunner';
+  | 'minnow' | 'perch' | 'carp' | 'trout' | 'pike' | 'catfish' | 'eel' | 'sunscale' | 'moonfin' | 'stormrunner'
+  | 'mackerel' | 'cod' | 'flounder' | 'lanternjaw';
 
 export interface FishDef {
   kind: FishKind;
   name: string;
   emoji: string;
-  /** Where it swims: still ponds, the flowing river, or either. */
-  water: 'pond' | 'river' | 'any';
+  /** Where it swims: still ponds, the flowing river, the sea, or any of them. */
+  water: 'pond' | 'river' | 'sea' | 'any';
   /** The parts of the day it bites in, or null for any time. */
   phases: readonly DayPhase[] | null;
   /** The weather it bites in, or null for any. */
@@ -1733,9 +1748,25 @@ export const FISH: Record<FishKind, FishDef> = {
     kind: 'stormrunner', name: 'Stormrunner', emoji: '⚡', water: 'river', phases: null, weather: ['rain', 'storm'], weight: 1, rare: true,
     food: 90, xp: 30, note: 'Rare. Leaps up the river in heavy rain.',
   },
+  mackerel: {
+    kind: 'mackerel', name: 'Striped Mackerel', emoji: '🐟', water: 'sea', phases: ['sunrise', 'day', 'golden'], weather: null, weight: 8,
+    food: 12, xp: 2, note: 'The sea, in daylight.',
+  },
+  cod: {
+    kind: 'cod', name: 'Harbour Cod', emoji: '🐟', water: 'sea', phases: null, weather: ['cloudy', 'windy', 'mist', 'drizzle', 'rain', 'snow'], weight: 6,
+    food: 20, xp: 3, note: 'The sea, under grey or windy skies.',
+  },
+  flounder: {
+    kind: 'flounder', name: 'Sand Flounder', emoji: '🐡', water: 'sea', phases: ['dawn', 'dusk', 'night'], weather: null, weight: 5,
+    food: 14, xp: 3, note: 'The sea, from dusk until dawn.',
+  },
+  lanternjaw: {
+    kind: 'lanternjaw', name: 'Lanternjaw', emoji: '🏮', water: 'sea', phases: ['dawn', 'dusk', 'night'], weather: ['mist', 'storm', 'windy', 'snow'], weight: 1.2, rare: true,
+    food: 95, xp: 30, note: 'Rare. A light in the sea on a wild night or in the mist.',
+  },
 };
 /** The fish book's order: common first. */
-export const FISH_ORDER: FishKind[] = ['minnow', 'perch', 'carp', 'trout', 'pike', 'catfish', 'eel', 'sunscale', 'moonfin', 'stormrunner'];
+export const FISH_ORDER: FishKind[] = ['minnow', 'perch', 'carp', 'trout', 'pike', 'catfish', 'eel', 'sunscale', 'moonfin', 'stormrunner', 'mackerel', 'cod', 'flounder', 'lanternjaw'];
 
 /**
  * Fish rise in every pond and along the river. Each body of water has one
@@ -1825,7 +1856,7 @@ export interface TechDef {
   kind: TechKind;
   name: string;
   emoji: string;
-  /** What it does: at most four words and one number. */
+  /** What it does: at most six words, with its one number. */
   short: string;
   /** The age it belongs to, from 1. The school must have that level, and the village must have reached that era (age - 1). */
   age: number;
@@ -1867,17 +1898,17 @@ const TECH_ROWS: readonly (readonly TechRow[])[] = [
   ],
   [
     ['crop_rotation', 'Crop rotation', '🌾', 'Crops +10%', 600, 'food', 250, 5, effect('yield', 'fields', 0.1)],
-    ['herders', 'Herders', '🐑', 'Pens collect themselves', 900, 'food', 300, 7, effect('hands', 'pens')],
+    ['herders', 'Herders', '🐑', 'Herders collect from pens', 900, 'food', 300, 7, effect('hands', 'pens')],
     ['water_power', 'Water power', '💧', 'Mills help 25% more', 700, 'stone', 40, 6, effect('help', ['sawmill', 'water_mill'], 0.25)],
     ['arches', 'Arches', '🧱', 'Upgrades −5% stone', 900, 'stone', 60, 15, effect('price', 'stone', 0.05)],
     ['aqueduct', 'Aqueduct', '⛲', 'Wells reach +2 tiles', 800, 'stone', 60, 13, effect('reach', 'well', 2)],
     ['printing', 'Printing', '📖', 'Research 10% quicker', 900, 'wood', 120, 16, effect('time', 'research', 0.1)],
   ],
   [
-    ['steam_thresher', 'Steam thresher', '🥄', 'Crops bring themselves in', 1500, 'wood', 120, 8, effect('hands', 'fields')],
+    ['steam_thresher', 'Steam thresher', '🥄', 'Ripe crops come in themselves', 1500, 'wood', 120, 8, effect('hands', 'fields')],
     ['canning', 'Canning', '📦', 'Stores hold +10%', 1800, 'food', 700, 18, effect('store', 'all', 0.1)],
     ['steam_engine', 'Steam engine', '⚙️', 'Workplaces 15% quicker', 1700, 'stone', 70, 9, effect('speed', 'works', 0.15)],
-    ['railway', 'Railway', '🛤️', 'Workplaces collect themselves', 2200, 'wood', 250, 20, effect('hands', 'works')],
+    ['railway', 'Railway', '🛤️', 'Goods come in by themselves', 2200, 'wood', 250, 20, effect('hands', 'works')],
     ['gas_light', 'Gas light', '💡', 'Nights +3 happy', 1800, 'stone', 100, 18, effect('happy', 'night', 3)],
     ['post', 'Post', '✉️', 'Trade comes 20% sooner', 2000, 'wood', 200, 22, effect('time', 'trade', 0.2)],
   ],
@@ -1895,7 +1926,7 @@ const TECH_ROWS: readonly (readonly TechRow[])[] = [
     ['clean_power', 'Sun and wind power', '☀️', 'Workplaces 15% quicker', 7500, 'stone', 600, 15, effect('speed', 'works', 0.15)],
     ['recycling', 'Recycling', '📦', 'Clearing gives everything back', 8000, 'wood', 900, 25, effect('refund', 'all', 0.5)],
     ['computers', 'Computers', '📱', 'Research 20% quicker', 9000, 'stone', 700, 26, effect('time', 'research', 0.2)],
-    ['parks', 'Parks', '🌳', 'Plants comfort +100%', 9000, 'wood', 900, 28, effect('comfort', PLANTS, 1)],
+    ['parks', 'Parks', '🌳', 'Plants lift homes twice as much', 9000, 'wood', 900, 28, effect('comfort', PLANTS, 1)],
   ],
   [
     ['garden_towers', 'Garden towers', '🌿', 'Crops +25%', 14000, 'stone', 1200, 15, effect('yield', 'fields', 0.25)],

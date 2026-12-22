@@ -68,7 +68,7 @@ test('tapping villagers, animals, trees, crops, decor and ponds opens anchored b
   await expect(bubble).toBeVisible();
   await expect(bubble).toHaveAttribute('data-kind', 'crop');
   await expect(bubble).toContainText(CROPS.wheat.name);
-  await expect(bubble).toContainText('left');
+  await expect(bubble.getByRole('img', { name: 'Time left' })).toBeVisible();
   await expect(page.locator('#panel')).toBeHidden();
   await bubble.locator('[data-bubble="clear"]').tap();
   await expect(confirm).toBeVisible();
@@ -76,7 +76,7 @@ test('tapping villagers, animals, trees, crops, decor and ponds opens anchored b
   await page.locator('#panel .close').tap();
   expect(at(await snapshot(page), fieldSpot.x, fieldSpot.y)?.crop).toBe('wheat');
 
-  // ---- Place a bench (decor) and tap it -> beauty and happiness bubble ----
+  // ---- Place a bench (decor) and tap it -> what it does for homes ----
   await pickBuilding(page, 'bench');
   const benchSpot = await findSpot(page, 1, 1);
   await tapMap(page, benchSpot.centres[0]!);
@@ -86,8 +86,8 @@ test('tapping villagers, animals, trees, crops, decor and ponds opens anchored b
   await tapMap(page, benchSpot.centres[0]!);
   await expect(bubble).toBeVisible();
   await expect(bubble).toHaveAttribute('data-kind', 'decor');
-  await expect(bubble).toContainText('Beauty');
-  await expect(bubble).toContainText('happiness');
+  await expect(bubble.getByRole('img', { name: /^Comfort \+\d+ for homes within \d+ tiles$/ })).toBeVisible();
+  await expect(bubble.getByRole('img', { name: '0 homes near it' })).toBeVisible();
   await bubble.locator('[data-bubble="clear"]').tap();
   await sayYes(page);
   await expect(bubble).toBeHidden();
@@ -97,7 +97,7 @@ test('tapping villagers, animals, trees, crops, decor and ponds opens anchored b
   await tapMap(page, benchSpot.centres[0]!);
   await putToolAway(page);
   await tapMap(page, benchSpot.centres[0]!);
-  await expect(bubble).toContainText('paths');
+  await expect(bubble).toContainText('Faster walks');
   await bubble.locator('[data-bubble="clear"]').tap();
   await sayYes(page);
   await expect.poll(async () => at(await snapshot(page), benchSpot.x, benchSpot.y)).toBeUndefined();
@@ -125,8 +125,8 @@ test('tapping villagers, animals, trees, crops, decor and ponds opens anchored b
   await tapMap(page, henPt!);
   await expect(bubble).toBeVisible();
   await expect(bubble).toHaveAttribute('data-kind', 'animal');
-  await expect(bubble).toContainText(/eggs/i);
-  await expect(bubble).toContainText('Next ready in');
+  await expect(bubble.getByRole('img', { name: /eggs/ })).toBeVisible();
+  await expect(bubble.getByRole('img', { name: 'Time left' })).toBeVisible();
 
   // ---- Make a cottage with a walking villager and tap the villager ----
   await pickBuilding(page, 'cottage');
@@ -181,7 +181,7 @@ test('tapping villagers, animals, trees, crops, decor and ponds opens anchored b
     await expect(bubble).toBeVisible({ timeout: 2000 });
   }).toPass({ timeout: 20000 });
   await expect(bubble).toHaveAttribute('data-kind', 'villager');
-  await expect(bubble).toContainText('Mood:');
+  await expect(bubble.getByRole('img', { name: /^Happiness \d+%$/ })).toBeVisible();
   await expect(bubble).toContainText(BUILDINGS.cottage.name);
   const paused = await page.evaluate((id) => {
     const c = (window as GameWindow).meadowmere!.state.citizens.find((x) => x.id === id)!;

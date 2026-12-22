@@ -8,10 +8,11 @@
 // in defs.ts shows.
 
 import { describe, expect, it } from 'vitest';
-import { BUILDINGS, CROPS, OLD_PERKS, OLD_SCHOOL, STORES, type CropKind } from '../src/sim/defs';
+import { BUILDINGS, CROPS, OLD_PERKS, OLD_SCHOOL, STORES, type BuildingKind, type CropKind } from '../src/sim/defs';
 import { QUESTS } from '../src/sim/quests';
 import { deserialize, serialize, type SaveData } from '../src/sim/save';
 import { known } from '../src/sim/research';
+import { inSea } from '../src/sim/shore';
 import { recompute } from '../src/sim/sim';
 import { cropProgress, harvestCrop, isReady, type GameState } from '../src/sim/state';
 import { giveRequest } from '../src/sim/requests';
@@ -77,10 +78,15 @@ describe.each(NAMES)('a village saved before there were four resources: %s', (na
     expect([state.level, state.xp, state.time, state.seed]).toEqual([old.level, old.xp, old.time, old.seed]);
   });
 
-  it('keeps every building where it stood, with its villagers', () => {
+  it('keeps every building where it stood, with its villagers; only what grew wild makes way for the sea', () => {
     const state = load(old);
     const shift = state.buildings[0]!.id - old.b[0]![0];
-    expect(state.buildings.map((b) => [b.id - shift, b.kind, b.residents])).toEqual(old.b.map((b) => [b[0], b[1] === 'school' ? 'school_2' : b[1], b[4]]));
+    const drowned = (b: OldSave['b'][number]): boolean => {
+      const { w, h } = BUILDINGS[b[1] as BuildingKind];
+      return b[0] < old.wb! && inSea(state, b[2], b[3], w, h);
+    };
+    expect(state.buildings.map((b) => [b.id - shift, b.kind, b.residents]))
+      .toEqual(old.b.filter((b) => !drowned(b)).map((b) => [b[0], b[1] === 'school' ? 'school_2' : b[1], b[4]]));
   });
 
   it('keeps every crop, ripe at the same moment', () => {

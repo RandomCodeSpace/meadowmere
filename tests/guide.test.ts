@@ -261,7 +261,6 @@ describe('the guide for what the school teaches', () => {
     expect(guideStep(state, { ...none, selected: school })).toMatchObject({ kind: 'panel', act: 'upgrade' });
     school.kind = 'school_2';
     expect(guideStep(state, { ...none, selected: school })).toMatchObject({ kind: 'panel', act: 'research' });
-    expect(guideStep(state, { ...none, sheet: 'research' })).toMatchObject({ kind: 'sheet', act: 'research' });
     expect(startResearch(state, 'plough')).toBe(true);
     expect(guideStep(state, { ...none, sheet: 'research' })).toBeNull();
     expect(guideStep(state, none)).toBeNull();
