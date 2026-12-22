@@ -217,11 +217,10 @@ def brim_hat(color, crown, band, wide=.2, top=.095, tall=.075, z=.445, tilt=0., 
 
 
 HEADS = {
-    # Hamlet: straw, wide and pointed; a crown of leaves.
-    "a1": lambda: [*face("warm"), *back_hair(HAIR["dark"]), *tilted(-9, cone(.19, .135, .035, (0, .015, .452), STRAW_D, 10), cone(.15, .02, .13, (0, .015, .525), STRAW, 9))],
+    # Hamlet: a soft round straw hat with a worn brim, a flat one with a ribbon, a wreath of leaves and flowers.
+    "a1": lambda: [*face("warm"), *back_hair(HAIR["dark"]), *straw_hat()],
     "a1_2": lambda: [*face("rose"), *back_hair(HAIR["auburn"], .27), *brim_hat(STRAW, STRAW, "#B5703A", .195, .085, .07, .448, -7)],
-    "a1_3": lambda: [*face("brown"), *hair(HAIR["dark"]), *(cone(.03, .004, .085, (.125*math.sin(a), .02-.125*math.cos(a), .465), ("#7CB648", "#A6CF5E")[i % 2], 4, (0, 0, math.degrees(a)))
-                                                         for i, a in enumerate([k*tau/7 for k in range(7)]))],
+    "a1_3": lambda: [*face("brown"), *hair(HAIR["dark"]), *wreath()],
     # Village: hoods and a headscarf.
     "a2": lambda: [*face("tan", beard=HAIR["brown"]), *hood("#A4552E")],
     "a2_2": lambda: [*face("rose"), *hood("#2F7A6E")],
@@ -249,6 +248,37 @@ HEADS = {
     "a7_2": lambda: [*face("deep"), *hair(HAIR["dark"]), spun_ring(.137, .036, SHELL, .432), *(cyl(.034, .016, (s*.136, .005, .39), GLOW, 6, (0, 90, 0)) for s in (-1, 1))],
     "a7_3": lambda: [*face("rose"), *hair("#8FB6D8", .008, .32, 1.03), ball(.045, (.135, .03, .455), "#8FB6D8"), ball(.045, (-.135, .03, .455), "#8FB6D8"), *(cyl(.034, .014, (s*.115, .012, .45), GLOW, 6, (0, 60*s, 0)) for s in (-1, 1))],
 }
+
+
+def straw_hat():
+    """A deep round crown and a short brim that droops, its edge frayed."""
+    n = 13
+    edge = (.186, .172, .19, .168, .182, .192, .17, .187, .176, .19, .166, .184, .174)
+    v = [(r*math.cos(i*tau/n), .012+r*math.sin(i*tau/n), z) for i in range(n) for r, z in ((.112, .462), (edge[i], .436-.012*(i % 3)))]
+    brim = c.mesh(v, [(2*i, 2*i+1, 2*((i+1) % n)+1, 2*((i+1) % n)) for i in range(n)], STRAW_D)
+    crown = spun(((.128, .448), (.129, .492), (.1, .532), (.05, .552)), STRAW, 9, .012, True)
+    band = cyl(.133, .018, (0, .012, .47), "#DDB45C", 9)
+    return tilted(-5, brim, crown, band)
+
+
+def wreath():
+    """Leaves that lie flat round the head, each over the next, and three small flowers."""
+    n, parts = 11, []
+    v, f = [], []
+    for i in range(n):
+        a = i*tau/n
+        at = lambda t, r, z: (.95*r*math.cos(a+t), .026+.95*r*math.sin(a+t), z)
+        k = len(v)
+        # Tail, tip, lower edge, upper edge and the raised middle; the tip rides over the next leaf's tail.
+        v += [at(-.36, .134, .446), at(.42, .152, .45), at(.02, .149, .424), at(.02, .134, .474), at(.02, .157, .451)]
+        f += [(k, k+2, k+4), (k+2, k+1, k+4), (k+1, k+3, k+4), (k+3, k, k+4)]
+    leaves = c.mesh(v, f, "#6FA843")
+    leaves.data.materials.append(c.mat("#98C95A"))
+    for i, face_ in enumerate(leaves.data.polygons):
+        face_.material_index = i//4 % 2
+    for a, color in ((-1.95, "#F6E27A"), (-1.2, "#FFF6E8"), (-.35, "#F29BB4")):
+        parts.append(ball(.026, (.147*math.cos(a), .026+.147*math.sin(a), .458), color))
+    return [leaves, *parts]
 
 
 def tilted(angle, *parts):
