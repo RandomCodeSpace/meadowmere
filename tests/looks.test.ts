@@ -1,8 +1,8 @@
 // The looks of the ages: which one a building wears, and that the art has them all.
 import { describe, expect, it, vi } from 'vitest';
-import { readModel } from '../tools/assets.mjs';
+import { buildModelPacks, readModel } from '../tools/assets.mjs';
 import { BASE_KIND, BUILDINGS, CITIZEN_BODIES, CITIZEN_HEADS, CLOTH_COLORS, CLOTH_SHADES, ERAS, LEVEL_OF, type BuildingKind } from '../src/sim/defs';
-import { allModelKeys, type PackedModel } from '../src/render/pack';
+import { allModelKeys, decodePack, type PackedModel } from '../src/render/pack';
 import { LAST_AGE, LOOK_FROM, ageLookOf, citizenModel, cornerModel, familyBase, lookAge, lookKeys, lookModel, lookOf, neededAges, nextAgeFor } from '../src/sim/looks';
 import { DYED_MARK, ModelLibrary, markBuilding, markDyed } from '../src/render/models';
 import { motionOf, movesByItself } from '../src/render/motion';
@@ -67,9 +67,37 @@ describe('looks of the ages', () => {
   });
 
   it('marks a building for a shade of its own, but not its lamps or its plants', () => {
-    const colors = new Float32Array([0.5, 0.5, 0.5, 0.1, 0.4, 0.1, 0.9, 0.7, 0.3, 0.03, 0.27, 0.24]);
-    markBuilding(colors, new Uint8Array([0, 0, 1, 0]), false);
-    expect([colors[2], colors[5], colors[8], colors[11]].map((v) => v! > 1)).toEqual([true, false, false, true]);
+    // Stone, a leaf, a lit window, verdigris and a roof painted a yellowish green.
+    const colors = new Float32Array([0.5, 0.5, 0.5, 0.11, 0.38, 0.05, 0.9, 0.7, 0.3, 0.03, 0.27, 0.24, 0.29, 0.41, 0.115]);
+    markBuilding(colors, new Uint8Array([0, 0, 1, 0, 0]), false);
+    expect([2, 5, 8, 11, 14].map((v) => colors[v]! > 1)).toEqual([true, false, false, true, true]);
+  });
+
+  it('lets the seasons turn the garden of a building, never its roof, and nothing on it once roofs are planted', () => {
+    const names = ['market_a1', 'school_a1', 'market_a6', 'cottage_a6', 'tavern_a6', 'townhall_a6', 'cottage_a7', 'school_a7', 'cottage_a5_3', 'chapel'];
+    const packed = new Map<string, PackedModel>();
+    for (const { bytes } of buildModelPacks({ compress: false }).files.values()) for (const model of decodePack(bytes.slice().buffer as ArrayBuffer)) if (names.includes(model.name)) packed.set(model.name, model);
+    const library = new ModelLibrary();
+    const plain = new Map([...packed].map(([name, model]) => [name, model.colors.slice()]));
+    library.assemble([...packed.values()]);
+    const turns = (name: string, roof = false): number => {
+      const before = plain.get(name)!;
+      const after = library.get(name).getAttribute('color').array;
+      let area = 0;
+      for (let v = 0; v < before.length; v += 3) {
+        const [r, g, b] = [before[v]!, before[v + 1]!, before[v + 2]!];
+        // As the shader sees it: green, not lit, and without a mark (see SEASON_COLOR and LIT_VERTEX in sky.ts).
+        if (g > r * 1.03 && b < r && (!roof || r > g * 0.6) && after[v]! < 1.5 && after[v + 2]! < 1.5) area++;
+      }
+      return area;
+    };
+    // The green roofs of the Hamlet (the cabbages on its stall are leaves), and all that grows on the roofs of the last two ages.
+    for (const name of names.slice(0, 2)) expect(turns(name, true), name).toBe(0);
+    for (const name of names.slice(2, 8)) expect(turns(name), name).toBe(0);
+    // The garden round a home of the Electric City still turns.
+    expect(turns('cottage_a5_3')).toBeGreaterThan(20);
+    // The chapel has one look for every age, and is a building too.
+    expect(Math.max(...library.get('chapel').getAttribute('color').array)).toBeGreaterThan(2);
   });
 
   it('dresses the villagers of every age, in clothes the art has made and colours of the age', () => {

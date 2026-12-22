@@ -20,6 +20,9 @@ export const CHANGELOG: ChangeEntry[] = [
       'Snow now lies on your crops too, and covers the grass tuft by tuft.',
       'The woods round your valley run out in bays and single trees, and the southern forest is made of real trees right to the corner of the map.',
       'By night fish are calmer in colour, lamps are mirrored in the water only, and no tree stands with its foot in a pond.',
+      'Snow lies on roofs in patches, and autumn leaves green roofs green: you can always tell the market from the school and the hall.',
+      'Street lamps have the light of their age, from fire and gas to a cool blue. From high up the town is a web of small lights.',
+      'Fog stays off the streets and doors when you look closely.',
     ],
   },
   {
