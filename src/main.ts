@@ -8,11 +8,12 @@ import { ModelLibrary } from './render/models';
 import { loadLand } from './render/terrain';
 import { GameRenderer, MAX_SPAN } from './render/renderer';
 import { stepsFromLink } from './render/landmarkview';
-import { FINISHED } from './sim/landmarks';
+import { FINISHED, landmarkError, landmarkReason, landmarkSite, nextLandmark, startRestoring } from './sim/landmarks';
+import { STEP_WORDS } from './ui/landmark';
 import { greetCitizen, setStressWalkers } from './sim/citizens';
 import {
   BASE_KIND, BUILDINGS, CROPS, ERAS, FISH,
-  MAP_H, MAP_W, REGION_INFO, TECHS, TICK, isKind, type BuildingKind, type CropKind, type TechKind,
+  LANDMARKS, MAP_H, MAP_W, REGION_INFO, TECHS, TICK, isKind, type BuildingKind, type CropKind, type LandmarkKind, type TechKind,
 } from './sim/defs';
 import { SEA_VERSION } from './sim/coast';
 import { harbourOpen } from './sim/shore';
@@ -287,6 +288,7 @@ class Game {
         if (switchHands(this.state, id, on)) this.hud.update(this.state);
       },
       research: (tech) => this.research(tech),
+      restoreLandmark: (kind) => this.restoreLandmark(kind),
       upgrade: (id, to) => this.upgrade(this.state.byId.get(id) ?? null, to),
       buy: (plot, price) => this.buy(plot, price),
       settings: (settings) => this.applySettings(settings),
@@ -961,6 +963,10 @@ class Game {
   /** Goes to a place on the map: its building with its panel open, its land with the price, or just there. */
   private goTo(place: Place): void {
     this.setTool({ type: 'none' });
+    if (place.landmark) {
+      this.openLandmark(place.landmark);
+      return;
+    }
     this.closeBubble();
     const b = place.building;
     if (b) this.select(b);
@@ -1066,6 +1072,13 @@ class Game {
     const goal = currentQuest(this.state)?.quest;
     if (goal?.id === 'caravan1' && caravanHere(this.state)) {
       this.hud.showOrders();
+      return;
+    }
+    if (goal?.landmark) {
+      const kind = nextLandmark(this.state);
+      if (kind) this.openLandmark(kind);
+      else this.hud.toast(goalWaiting(this.state), 'info');
+      this.guide.ask();
       return;
     }
     const blocker = goalBlocker(this.state);
@@ -1426,6 +1439,28 @@ class Game {
     this.scheduleSave();
   }
 
+  /** Goes to a landmark, with its strip open. */
+  private openLandmark(kind: LandmarkKind): void {
+    const site = landmarkSite(this.state, kind);
+    if (!site) return;
+    this.closeBubble();
+    this.hud.showLandmark(kind);
+    this.syncCover();
+    this.glideTo(site.x - 0.6, site.z - 0.6, this.freeArea());
+  }
+
+  /** Pays for the next step of a landmark and sends the villagers off. */
+  private restoreLandmark(kind: LandmarkKind): void {
+    const why = landmarkError(this.state, kind);
+    if (why !== null || !startRestoring(this.state, kind)) {
+      this.hud.toast(why === 'busy' ? '🔨 One old place at a time' : `🔨 ${LANDMARKS[kind].name}: ${landmarkReason(this.state, kind, why).toLowerCase()}`, 'bad');
+      this.audio.play('error');
+      return;
+    }
+    this.audio.play('place', { pitch: 1.2 });
+    this.scheduleSave();
+  }
+
   /** Buys a plot of wild land, if it is still the one on show at the price shown. */
   private buy(plot: number, price: number): void {
     if (plot !== this.selectedPlot || price !== plotPrice(this.state, plot)) return;
@@ -1679,6 +1714,14 @@ class Game {
     const touched = this.tool.type === 'none' ? this.renderer.pickBuilding(p.sx, p.sy, this.state) : null;
     const standing = !!touched && touched.height > 0;
 
+    // A landmark stands past the map's edge, and higher than what is before it.
+    const landmark = this.tool.type === 'none' && !standing ? this.renderer.pickLandmark(p.sx, p.sy) : null;
+    if (landmark) {
+      this.audio.play('tap');
+      this.openLandmark(landmark);
+      return;
+    }
+
     // Past the map's edge is only scenery (see src/render/border.ts): a word on where the land goes, nothing more.
     if (!standing && !inBounds(gx, gy)) {
       this.select(null);
@@ -1879,6 +1922,15 @@ class Game {
         case 'quest':
           this.hud.toast(`🎯 Done: ${event.text}${event.reward ? `  +${event.reward} 🪙` : ''}`, 'good');
           this.audio.play('quest');
+          break;
+        case 'landmark': {
+          const { name, gift } = LANDMARKS[event.kind];
+          this.hud.toast(`${name} ${STEP_WORDS[event.step - 1]!.done}${event.step === FINISHED && !gift.waits ? `: ${gift.short}` : ''}`, 'good');
+          break;
+        }
+        case 'guest':
+          this.hud.toast(`${FISH[event.fish].emoji} A ${FISH[event.fish].name} came to the whale bones${event.first ? ', new in your fish book' : ''}`, 'good');
+          this.audio.play('splash');
           break;
         case 'research': {
           const { name, short } = TECHS[event.tech];
@@ -2133,10 +2185,9 @@ function registerServiceWorker(game: Game): void {
   });
   const warmAges = (worker: ServiceWorker | null | undefined): void => {
     if (!worker || !navigator.onLine) return;
-    const priority: (number | string)[] = neededAges(game.state);
+    const priority = neededAges(game.state);
     const next = nextAgeFor(game.state.era);
     if (next && !priority.includes(next)) priority.push(next);
-    if (game.renderer.landmarks.any) priority.push('landmarks');
     worker.postMessage({ type: 'cache-all-ages', priority });
   };
   sw.register('./sw.js').then((registration) => {

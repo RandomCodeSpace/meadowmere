@@ -150,7 +150,7 @@ describe('the goal flag', () => {
     for (const [i, quest] of QUESTS.entries()) {
       state.quest = i;
       const [wish] = wishesOf(state, '/');
-      expect(wish!.picture, quest.id).toContain(quest.building ? '<img' : quest.era !== undefined ? '<img' : 'class="art"');
+      expect(wish!.picture, quest.id).toContain(quest.building || quest.landmark || quest.era !== undefined ? '<img' : 'class="art"');
     }
   });
 });

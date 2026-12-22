@@ -10,7 +10,7 @@
 import type { IconName } from '../icons';
 import { iconName } from '../icons';
 import {
-  BASE_KIND, BUILDINGS, LEVEL_OF, MATERIALS, type BuildingDef, type BuildingKind, type HelpDef, type Material, type Resource as Stock, type ResourceDef, type TechDef,
+  BASE_KIND, BUILDINGS, LEVEL_OF, MATERIALS, type BuildingDef, type BuildingKind, type HelpDef, type LandmarkStep, type Material, type Resource as Stock, type ResourceDef, type TechDef,
 } from '../sim/defs';
 import { resourceInfo } from '../sim/eras';
 import { flows, helpText, makersOf } from '../sim/resources';
@@ -105,6 +105,9 @@ function part(state: GameState, id: Resource, need: number, good?: Material): Pr
 export function researchPrice(state: GameState, tech: TechDef): PricePart[] {
   return [part(state, 'coins', tech.coins), part(state, SHOWN[tech.cost.what], tech.cost.amount)];
 }
+
+/** What a step of a landmark costs: coins and one resource. */
+export const stepPrice = (state: GameState, step: LandmarkStep): PricePart[] => [part(state, 'coins', step.coins), part(state, SHOWN[step.cost.what], step.cost.amount)];
 
 /** What clearing something or stopping the work on it gives back, a part for each resource. */
 export function partsBack(state: GameState, back: Cost): { icon: IconName; name: string; count: number }[] {

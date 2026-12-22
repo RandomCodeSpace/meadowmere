@@ -148,10 +148,12 @@ export function allModelKeys(): string[] {
 
 /**
  * The pictures the menus show: every kind the player can build, in the look of
- * each age where it has them. Crops use the harvest icons.
+ * each age where it has them, and every landmark at each step. Crops use the
+ * harvest icons.
  */
 export function thumbnailKeys(): string[] {
   const keys: string[] = lookKeys(true);
+  keys.push(...landmarkModelKeys().filter((key) => !key.endsWith('_far')));
   for (const kind of Object.keys(BUILDINGS) as BuildingKind[]) {
     if (BUILDINGS[kind].category !== null && !STAND_INS[kind] && !LOOK_FROM[familyBase(kind)]) keys.push(kind);
   }

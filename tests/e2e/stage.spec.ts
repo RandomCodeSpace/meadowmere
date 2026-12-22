@@ -412,6 +412,20 @@ test('on the smallest phone everything along the top and in the strips keeps apa
   await expect(page.locator('#panel .study.running')).toBeVisible();
   expect(await problems('school, studying')).toEqual([]);
   await page.locator('#panel .close').tap();
+  // A landmark: what it costs, villagers at work on it, and one of a later era with the longest name.
+  await page.evaluate(() => {
+    const game = (window as GameWindow).meadowmere! as unknown as { state: GameState; openLandmark(kind: string): void };
+    Object.assign(game.state, { coins: 98_765, food: 80, wood: 60 });
+    game.openLandmark('hollow_tree');
+  });
+  await expect(page.locator('#panel [data-act="restore"]')).toBeEnabled();
+  expect(await problems('landmark')).toEqual([]);
+  await page.locator('#panel [data-act="restore"]').tap();
+  await expect(page.locator('#panel .at-work')).toBeVisible();
+  expect(await problems('landmark, at work')).toEqual([]);
+  await page.evaluate(() => ((window as GameWindow).meadowmere! as unknown as { openLandmark(kind: string): void }).openLandmark('ancient_gate'));
+  expect(await problems('landmark of a later era')).toEqual([]);
+  await page.locator('#panel .close').tap();
   for (const [what, open] of [['goals', '#quest'], ['level and weather', '#sky'], ['happiness', '#stat-happy']] as const) {
     await page.locator(open).tap();
     expect(await problems(what)).toEqual([]);

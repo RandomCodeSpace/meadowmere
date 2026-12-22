@@ -28,7 +28,7 @@ function logicalAgeKey(absUrl) {
   const path = new URL(absUrl).pathname;
   const mModel = /\/(models-(?:a[2-7]|landmarks))(?:\.[0-9a-f]{8})?\.bin$/.exec(path);
   if (mModel) return `${mModel[1]}.bin`;
-  const mThumb = /\/(thumbs\/[^/]+_a[2-7])(?:\.[0-9a-f]{8})?\.png$/.exec(path);
+  const mThumb = /\/(thumbs\/(?:[^/]+_a[2-7]|[a-z_]+_[0-3]))(?:\.[0-9a-f]{8})?\.png$/.exec(path);
   if (mThumb) return `${mThumb[1]}.png`;
   return null;
 }
@@ -119,8 +119,7 @@ function queueAgeCaching(priorityAges) {
     }
   }
   for (const key of Object.keys(AGE_ASSETS).sort()) {
-    // The landmarks only when the game asks for them.
-    if (!seen.has(key) && key !== 'landmarks') order.push(key);
+    if (!seen.has(key)) order.push(key);
   }
   const urls = order.flatMap((key) => AGE_ASSETS[key]);
   ageCacheQueue = ageCacheQueue.then(() => cacheMissing(urls)).catch(() => undefined);

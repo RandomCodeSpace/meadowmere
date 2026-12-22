@@ -7,7 +7,7 @@ import type { Cloud, Earlier } from '../cloud/sync';
 import { icon } from '../icons';
 import {
   BUILDINGS, TECHS, ERAS, NEED_INFO, isKind,
-  type BuildingKind, type CropKind, type NeedKind, type Season, type Stored, type TechKind,
+  type BuildingKind, type CropKind, type NeedKind, type Season, type Stored, type LandmarkKind, type TechKind,
 } from '../sim/defs';
 import type { BackupResult, SaveData } from '../sim/save';
 import { bestSchool } from '../sim/research';
@@ -30,6 +30,7 @@ import { Panel, type PanelView } from './panel';
 import { orderSource, removalDetails } from './play';
 import { RESOURCES, partsBack, purse, type Resource } from './resources';
 import { CloudView, NewsView, SettingsView, type Settings, type SettingsHost, type SettingsTab } from './settings';
+import { LandmarkView } from './landmark';
 import { SchoolView } from './school';
 import { SkyView } from './sky';
 import { stage } from './stage';
@@ -78,6 +79,8 @@ export interface HudHandlers {
   mark(ids: readonly number[] | null): void;
   /** Lets a building collect itself, or not. */
   switchHands(id: number, on: boolean): void;
+  /** Pays for the next step of a landmark. */
+  restoreLandmark(kind: LandmarkKind): void;
   /** Starts a research, or stops the one that runs. */
   research(tech: TechKind | null): void;
   /** Goes to a building, wherever it is, and opens its panel. */
@@ -539,6 +542,11 @@ export class Hud {
     const host = this.stallHost;
     this.open(id === 'orders' ? new OrdersView(host) : id === 'merchant' ? new MerchantView(host)
       : new FishBookView(host));
+  }
+
+  /** Opens a landmark's strip. Only main.ts calls this: it brings the place itself into sight. */
+  showLandmark(kind: LandmarkKind): void {
+    this.open(new LandmarkView(kind, this.baseUrl, (which) => this.handlers.restoreLandmark(which)));
   }
 
   /** Goes to the school, whose strip says what it teaches, or to building one. */

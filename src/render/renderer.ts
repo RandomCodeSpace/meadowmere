@@ -8,7 +8,7 @@ import { ICONS_FILE, iconIndex } from '../icons';
 import {
   BUILDINGS, CANAL_DIG_SECONDS, CITIZEN_BODIES, CITIZEN_CHILD_HEAD, CHILD_SIZE, CITIZEN_HEADS, CITIZEN_JOB_HEADS, MAP_H, MAP_W,
   TREE_REGROW_SECONDS, NEED_ORDER, NEED_INFO, CLOTH_COLORS, CROPS, ERAS, BASE_KIND, PATH_STYLES,
-  isKind, type BuildingKind, type CropKind, type Trade, PLOT_COUNT,
+  isKind, type LandmarkKind, type BuildingKind, type CropKind, type Trade, PLOT_COUNT,
 } from '../sim/defs';
 import {
   buildingAt, cropStage, hash2, inBounds, landError, landLevel, landPrice, onWildLand, plotRect, plotsBought, produceReady, waitsForRoom,
@@ -1788,6 +1788,11 @@ export class GameRenderer {
   /** The landmarks (see landmarkview.ts), and the steps the test link gives them in place of the village's own. */
   readonly landmarks: Landmarks;
   testLandmarks: LandmarkSteps | null = null;
+  /** The landmark under a finger, or null (see `pickBuilding`). */
+  pickLandmark(sx: number, sy: number): LandmarkKind | null {
+    return this.landmarks.pick(sx, sy, this.width / 2 / this.halfW, (x, y, height) => this.groundToScreen(x, y, height));
+  }
+
   /** Told when a step of a landmark, done while the village runs, springs up. */
   onLandmark: ((step: number) => void) | null = null;
 

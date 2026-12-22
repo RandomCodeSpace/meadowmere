@@ -17,6 +17,8 @@ export const CHANGELOG: ChangeEntry[] = [
     id: '2026-12-22',
     date: '22 December',
     items: [
+      'Twelve old places wait beyond your land: a hollow tree, a sunken harbour, an ice cave and more. Restore them step by step.',
+      'Each one you finish helps the whole village for good. Tap a ruin, or its sign on the map, to see its story and its gift.',
       'Research at the school: 30 skills in five eras, from the digging stick to the radio. Each one helps in one plain way.',
       'The school can now be improved in every era. The more teachers it has, the quicker it works.',
       'Farmhands, herders and carters are skills now. What your village had, it still has. Tap the gear in a name to switch it off.',

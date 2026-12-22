@@ -1,5 +1,5 @@
-// The twelve landmarks (src/render/landmarks.ts). No village has them yet: then
-// nothing of them is drawn or loaded. The test link shows any step of them.
+// The twelve landmarks (src/sim/landmarks.ts): a tap on one, its strip, paying
+// for a step, and the drawing of every step by way of the test link.
 
 import { expect, type Page } from '@playwright/test';
 import { openGame, test, waitForGame, type GameWindow } from './helpers';
@@ -8,12 +8,13 @@ interface Site { kind: string; x: number; z: number }
 type Game = {
   state: unknown;
   setPaused(paused: boolean): void;
+  pagePoint(x: number, y: number, height?: number): { x: number; y: number };
   renderer: {
     view: { x: number; z: number; span: number };
     applyView(): void;
     renderSteady(state: unknown): void;
     testLandmarks: Record<string, number> | null;
-    landmarks: { any: boolean; shown: { site: Site; step: number; mesh: { visible: boolean } | null }[]; far: { visible: boolean } | null };
+    landmarks: { shown: { site: Site; step: number; mesh: { visible: boolean } | null }[]; far: { visible: boolean } | null };
     models: { hasLandmarks: boolean };
   };
 };
@@ -22,13 +23,35 @@ const loaded = (page: Page): Promise<boolean> => page.evaluate(() => ((window as
 test.describe('in the game', () => {
 test.use({ serviceWorkers: 'block' });
 
-test('a village without landmarks draws none and does not load them', async ({ page }) => {
-  const asked: string[] = [];
-  page.on('request', (r) => { if (r.url().includes('models-landmarks')) asked.push(r.url()); });
+test('a new village sees its ruins, and a tap on one opens its strip, pays and sends villagers out', async ({ page }) => {
   await openGame(page);
-  await page.waitForTimeout(1500);
-  expect(asked).toEqual([]);
-  expect(await page.evaluate(() => ((window as GameWindow).meadowmere as unknown as Game).renderer.landmarks.any)).toBe(false);
+  await expect.poll(() => loaded(page), { timeout: 30_000 }).toBe(true);
+  // Into sight, then a tap on the tree itself.
+  const at = await page.evaluate(() => {
+    const m = (window as GameWindow).meadowmere as unknown as Game;
+    const { site } = m.renderer.landmarks.shown.find((s) => s.site.kind === 'hollow_tree')!;
+    Object.assign(m.renderer.view, { x: site.x, z: site.z, span: 18 });
+    m.renderer.applyView();
+    return m.pagePoint(site.x, site.z, 1.6);
+  });
+  await page.mouse.click(at.x, at.y);
+  const panel = page.locator('#panel[data-view="landmark"]');
+  await expect(panel).toBeVisible();
+  await expect(panel.locator('.tale b')).toHaveText('Hollow Tree');
+  await expect(panel.locator('.phase')).toHaveCount(4);
+  await expect(panel.locator('.gift')).toContainText('+25%');
+  // Every picture is there.
+  for (const pic of await panel.locator('.phase img').all()) expect(await pic.evaluate((img: HTMLImageElement) => img.decode().then(() => img.naturalWidth))).toBeGreaterThan(0);
+  const go = panel.locator('[data-act="restore"]');
+  await expect(go).toBeEnabled();
+  const before = await page.evaluate(() => (window as GameWindow).meadowmere!.state.coins);
+  await go.click();
+  await expect(panel.locator('.at-work')).toBeVisible();
+  expect(await page.evaluate(() => (window as GameWindow).meadowmere!.state.coins)).toBeLessThan(before);
+  // The work ends in play time, and the next step is offered.
+  await page.evaluate(() => (window as GameWindow).meadowmere!.advance(150));
+  await expect(panel.locator('.phase').nth(1)).toHaveClass(/now/);
+  await expect(go).toBeVisible();
 });
 
 test('the test link shows every step, each can be brought to the middle, and a step done shows itself', async ({ page }) => {
@@ -63,8 +86,8 @@ test('the test link shows every step, each can be brought to the middle, and a s
     const cave = r.landmarks.shown.find((s) => s.site.kind === 'ice_cave')!;
     return { step: cave.step, near: Math.hypot(r.view.x - cave.site.x, r.view.z - cave.site.z) < 0.5 };
   }), { timeout: 15_000 }).toEqual({ step: 3, near: true });
-  // Only to look at: the save knows nothing of it.
-  expect(await page.evaluate(() => Object.keys(((window as GameWindow).meadowmere as unknown as { state: object }).state))).not.toContain('landmarks');
+  // Only to look at: the village itself has restored nothing.
+  expect(await page.evaluate(() => (window as GameWindow).meadowmere!.state.landmarks)).toEqual({});
 });
 });
 

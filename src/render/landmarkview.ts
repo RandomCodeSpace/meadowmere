@@ -268,6 +268,27 @@ export class Landmarks {
     }
   }
 
+  /** The landmark a point on the screen falls on, or null. `project` gives where a ground point at a height shows, `unit` how many pixels a tile across the screen is. */
+  pick(sx: number, sy: number, unit: number, project: (x: number, y: number, height: number) => { x: number; y: number }): LandmarkKind | null {
+    let best: LandmarkKind | null = null;
+    let bestD = 1;
+    for (const { site, y, mesh } of this.shown) {
+      if (!mesh) continue;
+      const tall = (mesh.geometry.boundingBox ?? (mesh.geometry.computeBoundingBox(), mesh.geometry.boundingBox!)).max.y * site.size;
+      // An oval from its foot, nearest to the viewer, to its top.
+      const foot = project(site.x + site.half * 0.6, site.z + site.half * 0.6, y);
+      const top = project(site.x, site.z, y + tall);
+      const dx = (sx - top.x) / Math.max(26, site.half * 1.15 * unit);
+      const dy = (sy - (foot.y + top.y) / 2) / Math.max(26, (foot.y - top.y) / 2 + 8);
+      const d = dx * dx + dy * dy;
+      if (d < bestD) {
+        bestD = d;
+        best = site.kind;
+      }
+    }
+    return best;
+  }
+
   /** `wide`: seen from high up. `shows` says whether a point with some room about it is on screen; the rest is as for `ModelPool.animate`. */
   update(wide: boolean, clock: number, shows: (x: number, z: number, room: number) => boolean, sail: number, flutter: number, gust: number, wheel: number): void {
     const high = wide && this.far !== null;
