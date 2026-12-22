@@ -100,6 +100,13 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   `looks.ts` says which of the seven ages a building is drawn in: `<kind>_a<age>` (`LOOK_FROM` lists the kinds and
   their first age). Kept up to date it wears its era's age, and each tier it is behind takes it one age back. Ages past
   the last era stay out of the pack (`LAST_AGE`).
+  To add anything else with looks by age (fences, villagers, ships, vehicles), name its GLBs `<stem>_a<1..7>` (with
+  optional `_2`..`_9` look-alikes and `__<part>` moving parts), include every age up to `LAST_AGE` in `allModelKeys()`
+  (`src/render/pack.ts`) and any menu pictures in `thumbnailKeys()`. `ageLookOf` (`looks.ts`) and `packAgeOf` (`pack.ts`)
+  then place each model and its moving parts into `models-a<age>.bin` automatically—nothing age-keyed may stay in
+  `models-base.bin`. Every caller in `src/render/` must pass age-keyed names through `models.resolve(key)` (or
+  `models.resolveAge(age, templates)` when multiple parts such as a villager's body and head must share one loaded age),
+  and re-check when `models.version` advances so fallbacks swap cleanly once the age pack arrives.
   The village lives only while the game is open: there is no catch-up, `savedAt` is only for showing, and
   every time in the rules is play time.
   `weather.ts` is the time of day and the weather: both follow from the seed and `state.time` alone
@@ -202,6 +209,15 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   shadow map always draws whole-map copies on their own layer. `visible.ts` finds the triangles of
   trees and rocks the fixed camera can never see (left out on screen, kept for shadows) and makes
   their coarser far models.
+  **The landmarks** are twelve old places, restored in steps: `LANDMARKS` in `pack.ts` names them, `state.landmarks` (name to step,
+  0 ruin to 3 finished; one not named is a ruin) says how far each is. While a village has no `landmarks` nothing of them is drawn or
+  loaded; `?landmarks=3` or `?landmarks=hollow_tree:2,ice_cave:1` in the address shows them anyway. `landmarks.ts` says where they
+  stand (`landmarkSites`): past the map's edge, where no village owns land, from the seed alone, clear of each other on the screen too.
+  The ground is levelled for them in `terrain.ts` and kept clear of trees in `border.ts`; the camera may go `LANDMARK_VIEW` tiles past
+  the southern and eastern edges to reach them. `landmarkview.ts` draws them: one draw each up close, one for all from high up, one for
+  all in the shadow map; their lamps and steam join the village's own. A step that goes up while the village runs is told of
+  (`onStep`, the camera glides there) and springs up as the camera arrives. Their models are a pack of their own
+  (`models-landmarks.bin`), asked for after the first frame and kept offline once a village has them.
   `pick.ts` finds what a finger touches: the nearest model as drawn along the line of sight
   (`GameRenderer.pickBuilding`), floating markers first. With no tool in hand taps go through it, never
   straight to the ground tile, which lies behind a roof; tools still work on the ground.
@@ -246,6 +262,11 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   `art/thumbs` (256 px PNG). These are the sources; the game never loads them directly.
 - `art/agekit.py` — the materials, pieces and rules of the seven ages; `art/build_ages_*.py` build every kind in every
   age from it. A new building needs its looks there and a line in `LOOK_FROM`.
+  Colour says what a building is for: `generate` gives the shared roof (and brick) materials the colour of the kind's use
+  (`USES`, `PAINT`), with the hues of `FAMILY_COLORS`, and homes keep the calm material of their age. So use the shared
+  materials for roofs, and a colour of its own for a prop that must not change (`HAY`).
+- `art/landkit.py` — the shapes, building sites and rules of the landmarks; `art/build_landmarks_{coast,mountains,forest,road}.py`
+  build three each: `<name>_0` ruin, `_1` cleared, `_2` being built, `_3` finished (at most 1,500 triangles), each with a `_far` (60).
 - `art/build_people.py` — the villagers: two bodies and three hats for each age, and the heads every age shares. In a body
   plain white is the cloth that takes the villager's colour (`CLOTH_COLORS`); `markDyed` in `models.ts` keeps the rest.
 - `tools/assets.mjs` — plain Node, no dependencies, run by a Vite plugin on every `pnpm dev` and
@@ -254,7 +275,7 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   cannot fall behind the GLBs, and a machine without Blender builds the game from what is in `art/`.
 - `public/probe.html` — standalone page that measures the real frame rate on a phone.
 - `tests/sim.test.ts` — the rules. `tests/menus.test.ts` — what the menus read: resources, facts, pictures, font. `tests/regions.test.ts` — the outer regions, caravans, the camera limits. `tests/water.test.ts` — fish, the fish book, water buildings, leisure on the water. `tests/coast.test.ts`, `tests/shore.test.ts` — the coast, and saves from before the sea. `tests/vista.test.ts` — the weather's plan, fog, the snow line and wind. `tests/research.test.ts` — research, every effect, the hall's key technologies, saves from before it. `tests/hands.test.ts` — buildings that look after themselves, storage limits, saves. `tests/resources.test.ts` — the four resources, helpers, and that nothing comes from nothing. `tests/upkeep.test.ts` — nothing left behind, improvements that take time. `tests/helpers.ts` — `improve`, `put`, `catchUp` and other small helpers for tests. `tests/old-saves.test.ts` — real saves from before the four resources (`tests/fixtures/`). `tests/boundaries.test.ts` — fence and wall pieces. `tests/pack.test.ts` — the model pack and thumbnails against
-  their sources in `art/`. `tests/places.test.ts` — the map's geometry, the places it lists, picking by line of sight. `tests/e2e/` — the browser play tests.
+  their sources in `art/`. `tests/landmarks.test.ts` — where the landmarks stand, over 400 villages and the old saves. `tests/places.test.ts` — the map's geometry, the places it lists, picking by line of sight. `tests/e2e/` — the browser play tests.
 
 ## Rules for every agent, on every machine
 

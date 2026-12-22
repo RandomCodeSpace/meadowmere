@@ -193,6 +193,16 @@ class InstancePool {
     this.setCount(0);
   }
 
+  dispose(): void {
+    for (const mesh of this.meshes) {
+      this.parent.remove(mesh);
+      mesh.dispose();
+    }
+    this.meshes.length = 0;
+    this.ids.length = 0;
+    this.slots.clear();
+  }
+
   private grow(): void {
     const old = this.meshes;
     const matrices = old[0]!.instanceMatrix.array as Float32Array;
@@ -238,6 +248,20 @@ export type Detail = (typeof Detail)[keyof typeof Detail];
 /** Extra room around every instance's box, for the wind in the trees at its strongest. */
 const SWAY_ROOM = 0.3;
 
+/** Turns `matrix`, where a model stands, into where its moving part `part` is now. For the rest see `ModelPool.animate`. */
+export function movePart(
+  matrix: THREE.Matrix4, part: ModelPart, { way, speed, reach }: Motion, id: number,
+  sail: number, flutter: number, gust: number, wheel: number, clock: number,
+): void {
+  const swing = Math.sin(clock * speed + id);
+  const angle = way === 'wind' ? sail * speed + id : way === 'river' ? wheel + id : way === 'turn' ? clock * speed + id
+    : way === 'circle' ? flutter + id : way === 'rock' ? 0.058 * Math.sin(flutter * 0.6 + id)
+      : way === 'flap' ? Math.sin(flutter + id) * reach * (0.45 + 0.9 * gust) : way === 'sway' ? swing * reach : 0;
+  matrix.multiply(part.rest).multiply(rotation.makeRotationAxis(part.axis, angle));
+  if (way === 'rock') matrix.elements[13] += 0.021 * Math.cos(flutter * 0.6 + id);
+  else if (way === 'slide' || way === 'hover') matrix.multiply(rotation.makeTranslation(part.axis.x * swing * reach, part.axis.y * swing * reach, part.axis.z * swing * reach));
+}
+
 /** Every instance of one model on the map: per-chunk draws, whole-map draws and the shadow-map draw. */
 export class ModelPool {
   /** Meshes: the whole map up close, then far (when there is a far model), then the shadow. */
@@ -271,16 +295,9 @@ export class ModelPool {
    */
   animate(sail: number, flutter: number, gust: number, wheel = 0, clock = 0): void {
     for (const { part, pool, motion } of this.parts) {
-      const { way, speed, reach } = motion;
       for (let i = 0; i < this.count; i++) {
         const id = this.whole.read(i, partMatrix);
-        const swing = Math.sin(clock * speed + id);
-        const angle = way === 'wind' ? sail * speed + id : way === 'river' ? wheel + id : way === 'turn' ? clock * speed + id
-          : way === 'circle' ? flutter + id : way === 'rock' ? 0.058 * Math.sin(flutter * 0.6 + id)
-            : way === 'flap' ? Math.sin(flutter + id) * reach * (0.45 + 0.9 * gust) : way === 'sway' ? swing * reach : 0;
-        partMatrix.multiply(part.rest).multiply(rotation.makeRotationAxis(part.axis, angle));
-        if (way === 'rock') partMatrix.elements[13] += 0.021 * Math.cos(flutter * 0.6 + id);
-        else if (way === 'slide' || way === 'hover') partMatrix.multiply(rotation.makeTranslation(part.axis.x * swing * reach, part.axis.y * swing * reach, part.axis.z * swing * reach));
+        movePart(partMatrix, part, motion, id, sail, flutter, gust, wheel, clock);
         pool.updatePart(id, partMatrix, this.chunkOf.get(id)!);
       }
     }
@@ -443,5 +460,16 @@ export class ModelPool {
     for (const chunk of this.chunks) chunk?.clear();
     for (const box of this.boxes) box?.makeEmpty();
     this.chunkOf.clear();
+  }
+
+  dispose(): void {
+    this.whole.dispose();
+    for (let i = 0; i < this.chunks.length; i++) {
+      this.chunks[i]?.dispose();
+      this.chunks[i] = null;
+    }
+    this.boxes.length = 0;
+    this.chunkOf.clear();
+    this.parts.length = 0;
   }
 }
