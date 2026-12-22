@@ -3,17 +3,20 @@
 // buildings that are behind carry a small mark on the map while this is open.
 
 import { icon, iconName } from '../icons';
-import { BUILDINGS, ERAS, type BuildingKind } from '../sim/defs';
+import { BUILDINGS, ERAS, improveSeconds, type BuildingKind, type Group } from '../sim/defs';
 import { eraNeeds, populationCap, type EraNeed } from '../sim/eras';
 import { upgradeError, upgradePrice, type Building, type GameState } from '../sim/state';
 import { canFill, caravanHere } from '../sim/trade';
 import { markShort, pictureOf, priceHtml, priceWords } from './build';
 import { quietHtml } from './details';
-import { number, setText } from './dom';
+import { escapeHtml, formatTime, number, setText } from './dom';
 import { factsHtml } from './facts';
 import { button, dyn, type Panel, type PanelView } from './panel';
-import { hallGroups, type HallGroup, type HallGroupId } from './progress';
+import { hallGroups, type HallGroup } from './progress';
 import { priceOf, purse } from './resources';
+
+/** For each group, the building (by id) or the kind still to be built that a tap on it showed last. */
+export type HallTurn = Partial<Record<Group, number | BuildingKind>>;
 
 export interface HallHandlers {
   /** Goes to a building and opens it. */
@@ -23,7 +26,7 @@ export interface HallHandlers {
   upgrade(id: number, to: BuildingKind): void;
   /** Marks these buildings on the map, or none. */
   mark(ids: readonly number[] | null): void;
-  /** Move and Clear, the orders, the automation, happiness and the level: what the rest of the strip opens. */
+  /** Move, stopping the work, the orders, the automation, happiness and the level: what the rest of the strip opens. */
   other(act: string): void;
 }
 
@@ -36,8 +39,8 @@ export class HallView implements PanelView {
   private priceKey = '';
   private marked = '';
 
-  /** `turn` remembers, for each group, which building was shown last: the next tap shows the next one. */
-  constructor(readonly building: Building, private baseUrl: string, private turn: Partial<Record<HallGroupId, number>>, private handlers: HallHandlers) {}
+  /** `turn` remembers, for each group, what was shown last: the next tap shows the next one. */
+  constructor(readonly building: Building, private baseUrl: string, private turn: HallTurn, private handlers: HallHandlers) {}
 
   update(panel: Panel, state: GameState): void {
     const b = this.building;
@@ -45,7 +48,8 @@ export class HallView implements PanelView {
     if (lookKey !== this.lookKey) {
       this.lookKey = lookKey;
       this.groups = hallGroups(state);
-      const ids = this.groups.flatMap((g) => g.behind);
+      // What is being worked on already carries a hammer.
+      const ids = this.groups.flatMap((g) => g.behind).filter((id) => !working(state, id));
       if (ids.join() !== this.marked) {
         this.marked = ids.join();
         this.handlers.mark(ids);
@@ -55,10 +59,12 @@ export class HallView implements PanelView {
     const era = next ?? ERAS[state.era]!;
     const to = BUILDINGS[era.hall];
     const why = next ? upgradeError(state, b) : 'top';
+    // While the hall is being raised all of it is paid: nothing is asked for.
+    const work = b.improvement;
     // The level only while it is short: with the rest done, it is what the button waits for.
-    const figures = eraNeeds(state, state.era + 1).filter((n) => FIGURES[n.kind] && !(n.kind === 'level' && n.met));
+    const figures = work ? [] : eraNeeds(state, state.era + 1).filter((n) => FIGURES[n.kind] && !(n.kind === 'level' && n.met));
     const met = figures.map((n) => (n.met ? 1 : 0)).join('');
-    const wrote = panel.write(`hall|${b.id}|${b.kind}|${state.era}|${why}|${met}|${this.groups.map((g) => `${g.have}/${g.need}`).join()}`, 'hall', 'Town hall', () => {
+    const wrote = panel.write(`hall|${b.id}|${b.kind}|${state.era}|${why}|${met}|${this.groups.map((g) => `${g.have}/${g.need}${g.missing.map((m) => m.kind).join('+')}`).join()}`, 'hall', 'Town hall', () => {
       const cap = populationCap(state.era + (next ? 1 : 0));
       const price = next ? priceOf(state, to, upgradePrice(b.kind)!) : [];
       // The level is a need of the price: while it is short the button says so.
@@ -67,20 +73,23 @@ export class HallView implements PanelView {
       return {
         who: pictureOf(era.hall, state.era + (next ? 1 : 0), this.baseUrl), name: era.name, tags: ` <small>${state.era + (next ? 2 : 1)}/${ERAS.length}</small>`,
         facts: factsHtml([{ icon: 'villagers', text: String(cap), label: `Room for ${cap} villagers` }]),
-        middle: `<div class="needs">${this.groups.map((g) => this.tile(g)).join('')}${figures.map((n) => this.figure(n)).join('')}</div>`,
-        actions: next ? button('go', 'upgrade', `Raise the town hall: become a ${era.name} for ${priceWords(price)}${says}`,
+        middle: work ? `<p class="about">${escapeHtml(era.desc)}</p>`
+          : `<div class="needs">${this.groups.map((g) => this.tile(g)).join('')}${figures.map((n) => this.figure(n)).join('')}</div>`,
+        actions: work ? `<button class="btn go" disabled aria-label="Becoming a ${era.name}"><span><b>Raising</b><span class="price">${icon('hammer')}${dyn('improve-left')}</span></span></button>`
+          : next ? button('go', 'upgrade', `Raise the town hall: become a ${era.name} for ${priceWords(price)}${says}`,
           `<span><b>Raise</b><span class="price">${locked}</span></span>`, `${why ? ' disabled' : ''} data-to="${to.kind}"`) : '',
         over: `<span class="quiets">${button('quiet', 'orders', 'Order board', `${icon('orders')}<em class="badge" data-dyn="orders" hidden></em>`)}`
           + `${button('quiet', 'perks', 'Automation', icon('automation'))}</span>${quietHtml(b)}`,
       };
     });
     if (wrote) this.priceKey = '';
+    if (work) setText(panel.dyn('improve-left')!, formatTime(Math.max(0, work.startedAt + improveSeconds(work.to) - state.time)));
     for (const need of figures) {
       const el = panel.dyn(`have-${need.kind}`);
       if (el) setText(el, figure(need));
       panel.fill(need.have / need.need, `fill-${need.kind}`);
     }
-    if (next && purse(state) !== this.priceKey) {
+    if (next && !work && purse(state) !== this.priceKey) {
       this.priceKey = purse(state);
       markShort(panel.find('[data-act="upgrade"]')!, priceOf(state, to, upgradePrice(b.kind)!));
     }
@@ -94,7 +103,8 @@ export class HallView implements PanelView {
 
   private tile(g: HallGroup): string {
     const done = g.have >= g.need;
-    const label = `${g.name}: ${g.have} of ${g.need} up to date${done ? '' : '. Show the next one'}`;
+    const build = g.missing.map((m) => `${m.count > 1 ? `${m.count} × ` : ''}${BUILDINGS[m.kind].name}`);
+    const label = `${g.name}: ${g.have} of ${g.need} up to date${build.length ? `. Still to build: ${build.join(', ')}` : ''}${done ? '' : '. Show the next one'}`;
     return `<button class="need${done ? '' : ' low'}" data-act="group" data-group="${g.id}" aria-label="${label}">${icon(g.icon)}`
       + `<span class="bar"><i style="transform: scaleX(${(g.have / g.need).toFixed(3)})"></i></span><b>${done ? icon('check') : `${g.have}/${g.need}`}</b></button>`;
   }
@@ -116,21 +126,27 @@ export class HallView implements PanelView {
     }
     const group = hallGroups(state).find((g) => g.id === target.dataset.group);
     if (!group) return;
-    const waiting = [...group.behind, ...group.missing];
+    // What is being worked on needs nothing more: it shows only when it is all there is.
+    const idle = group.behind.filter((id) => !working(state, id));
+    const waiting = [...(idle.length || group.missing.length ? idle : group.behind), ...group.missing.map((m) => m.kind)];
     if (!waiting.length) return;
     // After the one shown last, going round; what it was may be done by now.
     const last = this.turn[group.id];
-    const at = last === undefined ? 0 : (group.behind.indexOf(last) + 1) % waiting.length;
-    const next = waiting[at]!;
-    if (typeof next === 'number') {
-      this.turn[group.id] = next;
-      this.handlers.show(next);
-    } else this.handlers.build(next);
+    const next = waiting[last === undefined ? 0 : (waiting.indexOf(last) + 1) % waiting.length]!;
+    this.turn[group.id] = next;
+    if (typeof next === 'number') this.handlers.show(next);
+    else this.handlers.build(next);
   }
 
   closed(): void {
     this.handlers.mark(null);
   }
+}
+
+/** Is it still being built or improved? */
+function working(state: GameState, id: number): boolean {
+  const b = state.byId.get(id);
+  return !!(b?.construction || b?.improvement);
 }
 
 function figure(need: EraNeed): string {

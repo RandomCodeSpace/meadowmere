@@ -2,27 +2,26 @@
 // materials, one for frames and one for walls; all but coins against one limit.
 // This is the only file of the interface that knows where the rules keep them,
 // and what they are called, look like and are made by. A material can change its
-// name and picture with the age (wood, then steel), so no menu names one: they
-// ask here. Today food has a store of its own, and the materials are two of the
-// storehouse's goods. When the rules move, change this file and nothing else.
+// name and picture with the era (`resourceInfo` in src/sim/eras.ts), so no menu
+// names one: they ask here. When the rules move, change this file and nothing else.
 //
-// Everything here reads the rules. A building that still costs planks, or makes
-// a good that is none of the four, is shown with that good, never hidden.
+// Everything here reads the rules, and changes nothing.
 
 import type { IconName } from '../icons';
 import { iconName } from '../icons';
 import {
-  BUILDINGS, CROPS, EAT_SECONDS, GOOD_INFO, MATERIALS, isKind, type BuildingDef, type BuildingKind, type GoodKind,
+  BASE_KIND, BUILDINGS, LEVEL_OF, MATERIALS, type BuildingDef, type BuildingKind, type HelpDef, type Material, type Resource as Stock, type ResourceDef,
 } from '../sim/defs';
-import { taxPerSecond } from '../sim/sim';
-import { onWildLand, type GameState } from '../sim/state';
+import { resourceInfo } from '../sim/eras';
+import { flows, helpText, makersOf } from '../sim/resources';
+import { onWildLand, type Cost, type GameState } from '../sim/state';
 
 export type Resource = 'coins' | 'food' | 'frame' | 'wall';
 export const RESOURCES: readonly Resource[] = ['coins', 'food', 'frame', 'wall'];
 
-/** The good of the rules each building material is. */
-const GOOD_OF = { frame: 'wood', wall: 'stone' } as const;
-const RESOURCE_OF: Partial<Record<GoodKind, Resource>> = { wood: 'frame', stone: 'wall' };
+/** The resource of the rules each one is, and the other way round. */
+const RULES: Readonly<Record<Resource, Stock>> = { coins: 'coins', food: 'food', frame: 'wood', wall: 'stone' };
+const SHOWN: Readonly<Record<Stock, Resource>> = { coins: 'coins', food: 'food', wood: 'frame', stone: 'wall' };
 
 export interface ResourceLook {
   name: string;
@@ -33,54 +32,59 @@ export interface ResourceLook {
   wild?: IconName;
 }
 
-const LOOKS: Readonly<Record<Resource, ResourceLook>> = {
-  coins: { name: 'Coins', icon: 'coins', colour: '#e3a11d' },
-  food: { name: 'Food', icon: 'food', colour: '#5c9c37' },
-  frame: { name: 'Wood', icon: 'wood', colour: '#5c9c37', wild: 'tree' },
-  wall: { name: 'Stone', icon: 'stone', colour: '#5c9c37', wild: 'mountains' },
+const BARS: Readonly<Record<Resource, Pick<ResourceLook, 'colour' | 'wild'>>> = {
+  coins: { colour: '#e3a11d' },
+  food: { colour: '#5c9c37' },
+  frame: { colour: '#5c9c37', wild: 'tree' },
+  wall: { colour: '#5c9c37', wild: 'mountains' },
 };
+/** One look for each entry of the rules' tables, so that a menu can tell a new one by comparing. */
+const looks = new Map<ResourceDef, ResourceLook>();
 
-/** What a resource is called and looks like in the village's age. */
-export function lookOf(_state: GameState, resource: Resource): ResourceLook {
-  return LOOKS[resource];
+/** What a resource is called and looks like in the village's era. */
+export function lookOf(state: GameState, resource: Resource): ResourceLook {
+  return lookIn(state.era, resource);
+}
+
+function lookIn(era: number, resource: Resource): ResourceLook {
+  const info = resourceInfo(RULES[resource], era);
+  let look = looks.get(info);
+  if (!look) looks.set(info, look = { name: info.name, icon: iconName(info.emoji), ...BARS[resource] });
+  return look;
 }
 
 /** How much of it the village has. */
 export function stock(state: GameState, resource: Resource): number {
-  return resource === 'coins' ? state.coins : resource === 'food' ? state.food : state.goods[GOOD_OF[resource]];
+  return state[RULES[resource]];
 }
 
 /** How much of it fits, or null for coins, which always fit. */
 export function limit(state: GameState, resource: Resource): number | null {
-  return resource === 'coins' ? null : resource === 'food' ? state.storage : state.goodsCapacity;
+  return resource === 'coins' ? null : state.storage;
 }
 
 // ---- What things cost --------------------------------------------------------------
 
-export type MaterialKind = typeof MATERIALS[number];
-
 export interface MaterialNeed {
-  good: MaterialKind;
+  good: Material;
   count: number;
 }
 
-/** The materials a building or an upgrade costs, in display order. */
+/** The material a building or an upgrade costs: one at most. */
 export function materialCost(def: BuildingDef): MaterialNeed[] {
-  const out: MaterialNeed[] = [];
-  for (const good of MATERIALS) if (def[good]) out.push({ good, count: def[good] });
-  return out;
+  return MATERIALS.flatMap((good) => (def[good] ? [{ good, count: def[good] }] : []));
 }
 
 /** True when the village holds every material `def` costs. */
 export function hasMaterials(state: GameState, def: BuildingDef): boolean {
-  return MATERIALS.every((m) => state.goods[m] >= (def[m] ?? 0));
+  return MATERIALS.every((m) => state[m] >= (def[m] ?? 0));
 }
 
 /** One part of a price: its picture, its amount, and what the village has of it. */
 export interface PricePart {
-  id: Resource | 'other';
-  /** Of a material: the good it is, for `materialSource`. */
-  good?: MaterialKind;
+  id: Resource;
+  /** Of a material: which, for `materialSource`. */
+  good?: Material;
   icon: IconName;
   name: string;
   need: number;
@@ -89,106 +93,84 @@ export interface PricePart {
 
 /** What a building costs, coins first (`coins` when an upgrade has a price of its own). */
 export function priceOf(state: GameState, def: BuildingDef, coins = def.cost): PricePart[] {
-  return [
-    { id: 'coins', icon: 'coins', name: 'coins', need: coins, have: Math.floor(state.coins) },
-    ...materialCost(def).map((m): PricePart => ({
-      id: RESOURCE_OF[m.good] ?? 'other', good: m.good, icon: iconName(GOOD_INFO[m.good].emoji), name: GOOD_INFO[m.good].name.toLowerCase(), need: m.count, have: state.goods[m.good],
-    })),
-  ];
+  const part = (id: Resource, need: number, good?: Material): PricePart => {
+    const look = lookOf(state, id);
+    return { id, good, icon: look.icon, name: look.name.toLowerCase(), need, have: Math.floor(stock(state, id)) };
+  };
+  return [part('coins', coins), ...materialCost(def).map((m) => part(SHOWN[m.good], m.count, m.good))];
+}
+
+/** What clearing something or stopping the work on it gives back, a part for each resource. */
+export function partsBack(state: GameState, back: Cost): { icon: IconName; name: string; count: number }[] {
+  return RESOURCES.flatMap((what) => {
+    const rule = RULES[what];
+    const count = rule === 'food' ? 0 : back[rule];
+    const { icon, name } = lookOf(state, what);
+    return count ? [{ icon, name, count }] : [];
+  });
 }
 
 /** Changes when anything a price is paid with does: menus compare it before they mark prices again. */
 export function purse(state: GameState): string {
   let key = String(Math.floor(state.coins));
-  for (const m of MATERIALS) key += `|${state.goods[m]}`;
+  for (const m of MATERIALS) key += `|${state[m]}`;
   return key;
 }
 
-/** Whether a good is one that buildings are built with. */
-export function isMaterial(good: GoodKind): good is MaterialKind {
-  return (MATERIALS as readonly GoodKind[]).includes(good);
-}
+const CLEAR: Readonly<Record<Material, string>> = { wood: 'clear wild trees', stone: 'clear wild rocks' };
 
 /** Where to get more of a building material, in words. */
-export function materialSource(state: GameState, good: MaterialKind): string {
-  switch (good) {
-    case 'wood':
-      return state.buildings.some((b) => isKind(b.kind, 'woodcutter_lodge'))
-        ? "collect from your Woodcutter's Lodge or clear wild trees"
-        : "clear wild trees or build a Woodcutter's Lodge";
-    case 'stone':
-      if (state.buildings.some((b) => isKind(b.kind, 'stonecutter_yard'))) return 'collect from your Stone Yard or clear rocks';
-      if (state.buildings.some((b) => isKind(b.kind, 'quarry'))) return 'collect from your Quarry or clear rocks';
-      return 'clear wild rocks or build a Stone Yard';
-    case 'planks':
-      if (state.buildings.some((b) => isKind(b.kind, 'sawmill'))) return 'saw wood at your Sawmill';
-      if (state.sites.some((b) => b.construction?.kind === 'sawmill')) return 'wait for your Sawmill to finish';
-      return 'build a Sawmill to saw wood into planks';
-  }
+export function materialSource(state: GameState, good: Material): string {
+  const maker = state.buildings.find((b) => BUILDINGS[b.kind].produce?.gives === good);
+  if (maker) return `collect from your ${BUILDINGS[maker.kind].name} or ${CLEAR[good]}`;
+  const first = makersOf(good).map((kind) => BUILDINGS[kind]).filter((d) => d.category !== null).sort((a, b) => a.level - b.level)[0]!;
+  return `${CLEAR[good]} or build a ${first.name}`;
 }
 
 /** What to say when a building cannot be placed for lack of a material. */
-export function shortMaterialToast(state: GameState, name: string, mat: MaterialKind, need: number): string {
-  const g = GOOD_INFO[mat];
-  return `${name} needs ${need} ${g.emoji} (have ${state.goods[mat]}): ${materialSource(state, mat)}`;
+export function shortMaterialToast(state: GameState, name: string, mat: Material, need: number): string {
+  return `${name} needs ${need} ${resourceInfo(mat, state.era).emoji} (have ${state[mat]}): ${materialSource(state, mat)}`;
 }
 
 // ---- What things make --------------------------------------------------------------
 
-/** What a building makes in a minute while it is kept busy. */
-export interface Output {
-  icon: IconName;
-  name: string;
-  perMinute: number;
+/** What a building makes, or an amount of it: its picture and name in that era. */
+export function given(what: Stock, era: number): { icon: IconName; name: string } {
+  const look = lookIn(era, SHOWN[what]);
+  return { icon: look.icon, name: look.name.toLowerCase() };
 }
 
-export function outputOf(def: BuildingDef): Output[] {
+/** What a building makes in a minute while it is kept busy, or null when it makes nothing. */
+export function outputOf(def: BuildingDef, era: number): { icon: IconName; name: string; perMinute: number } | null {
   const p = def.produce;
-  if (!p) return [];
-  const batches = 60 / p.seconds;
-  const out: Output[] = [];
-  if (p.food) out.push({ icon: 'food', name: 'food', perMinute: p.food * batches });
-  if (p.goods) out.push({ icon: goodIcon(p.good), name: GOOD_INFO[p.good].name.toLowerCase(), perMinute: p.goods * batches });
-  return out;
+  return p ? { ...given(p.gives, era), perMinute: (p.amount * 60) / p.seconds } : null;
 }
 
-export function goodIcon(good: GoodKind): IconName {
-  return iconName(GOOD_INFO[good].emoji);
-}
+const HELPED: Partial<Record<HelpDef['what'], IconName>> = { fields: 'wheat', pens: 'sheep', taxes: 'coins' };
 
-/** Whether a building brings the village some of a resource. */
-export function makes(def: BuildingDef, resource: Resource): boolean {
-  if (resource === 'coins') return !!def.housing;
-  if (resource === 'food') return def.kind === 'field' || !!def.produce?.food;
-  return def.produce?.good === GOOD_OF[resource];
+/** What a building does for others: a picture of what it helps, and the words. */
+export function helpOf(helps: HelpDef, era: number): { icon: IconName; label: string } {
+  return { icon: HELPED[helps.what] ?? given(helps.what as Material, era).icon, label: helpText(helps, era) };
 }
 
 /** What comes in and goes out of a resource in a minute as the village stands now. */
 export function flow(state: GameState, resource: Resource): { gain: number; use: number } {
-  if (resource === 'coins') return { gain: taxPerSecond(state) * 60, use: 0 };
-  const good = resource === 'food' ? null : GOOD_OF[resource];
-  let gain = 0;
-  for (const b of state.buildings) {
-    if (b.construction) continue;
-    if (b.crop) {
-      if (resource === 'food') gain += (CROPS[b.crop.kind].food * (1 + state.harvestBonus) * 60) / CROPS[b.crop.kind].growTime;
-      continue;
-    }
-    const p = BUILDINGS[b.kind].produce;
-    if (!p || onWildLand(state, b)) continue;
-    const made = resource === 'food' ? p.food : p.good === good ? p.goods : 0;
-    gain += (made * 60) / p.seconds;
-  }
-  let use = 0;
-  if (resource === 'food') use = (state.population * 60) / EAT_SECONDS;
-  return { gain, use };
+  const { income, use } = flows(state)[RULES[resource]];
+  return { gain: income, use };
 }
 
 /** The buildings a resource comes from, the ones the village has first, in the order they open. */
 export function sourcesOf(state: GameState, resource: Resource): BuildingKind[] {
-  const has = (kind: BuildingKind): boolean => state.buildings.some((b) => isKind(b.kind, kind));
-  return Object.values(BUILDINGS)
-    .filter((d) => d.category !== null && !d.paint && makes(d, resource) || (resource === 'food' && d.kind === 'field'))
-    .sort((a, b) => Number(has(b.kind)) - Number(has(a.kind)) || a.level - b.level)
-    .map((d) => d.kind);
+  const makers = new Set(makersOf(RULES[resource]));
+  if (resource === 'coins') for (const def of Object.values(BUILDINGS)) if (def.housing) makers.add(def.kind);
+  // Each chain once: the best of it the village has, else the one to build.
+  const best = new Map<BuildingKind, BuildingKind>();
+  for (const b of state.buildings) {
+    if (!makers.has(b.kind) || onWildLand(state, b)) continue;
+    const had = best.get(BASE_KIND[b.kind]);
+    if (!had || LEVEL_OF[b.kind] > LEVEL_OF[had]) best.set(BASE_KIND[b.kind], b.kind);
+  }
+  return [...makers].filter((kind) => BASE_KIND[kind] === kind)
+    .sort((a, b) => Number(best.has(b)) - Number(best.has(a)) || BUILDINGS[a].level - BUILDINGS[b].level)
+    .map((kind) => best.get(kind) ?? kind);
 }

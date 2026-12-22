@@ -155,7 +155,7 @@ for (const engine of [webkit, chromium]) {
     await page.locator('[data-cloud="local"]').waitFor();
     await shot('conflict');
     await click('restore');
-    // Taxes continue accruing during catch-up. The saved speeds identify the two revisions exactly.
+    // Taxes go on while the page is open. The saved speeds identify the two revisions exactly.
     await page.waitForFunction(() => window.meadowmere.state.speed === 3);
     assert.ok(await page.evaluate(() => window.meadowmere.state.coins) >= remote);
     await settings();

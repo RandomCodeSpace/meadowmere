@@ -2,12 +2,13 @@
 // brings the new era with fireworks, a banner and a fanfare, through to a city.
 //
 // The village is set up as a save, written before the game first starts: a
-// hamlet with every building the eras ask for already standing, so the test
-// plays only the raising. Villagers, happiness, coins and stone are then set on
+// hamlet with every building the eras ask for already standing and improved to
+// its last level, so the test plays only the raising. Villagers, happiness, coins and stone are then set on
 // the running game before each step (the situation, never the action).
 
 import { expect, type Page } from '@playwright/test';
-import { BUILDINGS, ERAS, MAX_LEVEL, type BuildingKind } from '../../src/sim/defs';
+import { BASE_STORAGE, BUILDINGS, ERAS, MAX_LEVEL, improveSeconds, type BuildingKind } from '../../src/sim/defs';
+import { LAST_ERA, essentials, leftBehind } from '../../src/sim/eras';
 import { lookModel } from '../../src/sim/looks';
 import { QUESTS } from '../../src/sim/quests';
 import { serialize } from '../../src/sim/save';
@@ -86,19 +87,32 @@ function hamlet(): GameState {
   const state = newGame(20261221);
   state.level = MAX_LEVEL;
   state.xp = xpForLevel(MAX_LEVEL);
+  const { homes, fields } = ERAS[LAST_ERA]!.needs;
+  const best = (kind: BuildingKind): BuildingKind => {
+    const next = BUILDINGS[kind].upgradeTo;
+    return next ? best(next) : kind;
+  };
   // Homes enough for a city's head count, empty for now (a save with villagers in them would be placed in a later era).
-  for (let i = 0; i < 17; i++) put(state, 'cottage_3', TOWNHALL_X - 12 + (i % 6) * 3, TOWNHALL_Y + 5 + Math.floor(i / 6) * 3);
-  for (const kind of ['well_2', 'market_2', 'tavern', 'school', 'clock_tower', 'garden', 'bakery_2', 'workshop_2'] as BuildingKind[]) {
-    put(state, kind, TOWNHALL_X + 6, TOWNHALL_Y + 4);
+  for (let i = 0; i < homes; i++) put(state, best('cottage'), TOWNHALL_X - 12 + (i % 6) * 3, TOWNHALL_Y + 5 + Math.floor(i / 6) * 3);
+  for (let i = 0; i < fields; i++) put(state, 'field', TOWNHALL_X - 16, TOWNHALL_Y - 6);
+  put(state, 'garden', TOWNHALL_X + 6, TOWNHALL_Y + 4);
+  for (const kind of essentials(LAST_ERA)) {
+    const { region } = BUILDINGS[kind];
+    if (region === 'hills') put(state, best(kind), TOWNHALL_X, 2);
+    else if (region === 'road') put(state, best(kind), 2, TOWNHALL_Y + 4);
+    // Behind the hall, so that nothing tall stands between it and a finger.
+    else put(state, best(kind), TOWNHALL_X - 2, TOWNHALL_Y - 12);
   }
   // Pieces of the street, which change with the hall alone.
   for (const kind of ['lamp', 'fence', 'bench', 'cart'] as BuildingKind[]) put(state, kind, TOWNHALL_X - 4, TOWNHALL_Y + 2);
-  put(state, 'quarry', TOWNHALL_X, 2);
-  put(state, 'caravan_stop', 2, TOWNHALL_Y + 4);
   state.quest = QUESTS.findIndex((q) => q.id === 'village');
   recompute(state);
   return state;
 }
+
+/** Runs the village forward. */
+const advance = (page: Page, seconds: number): Promise<void> =>
+  page.evaluate((s) => (window as GameWindow).meadowmere!.advance(s), seconds);
 
 /** The running game's town hall: where it is and what it is now. */
 function hall(page: Page): Promise<{ id: number; kind: BuildingKind; x: number; y: number }> {
@@ -116,7 +130,7 @@ function hall(page: Page): Promise<{ id: number; kind: BuildingKind; x: number; 
 async function ready(page: Page, era: number): Promise<void> {
   const def = ERAS[era]!;
   const before = BUILDINGS[ERAS[era - 1]!.hall];
-  await page.evaluate(({ people, coins, stone }) => {
+  await page.evaluate(({ people, coins, wood, stone }) => {
     const w = window as GameWindow & { eraHold?: number };
     const s = w.meadowmere!.state;
     let left = people;
@@ -127,7 +141,8 @@ async function ready(page: Page, era: number): Promise<void> {
     }
     s.rev++;
     s.coins = coins;
-    s.goods.stone = stone;
+    s.wood = wood;
+    s.stone = stone;
     if (w.eraHold === undefined) {
       w.eraHold = window.setInterval(() => {
         const g = w.meadowmere!.state;
@@ -136,7 +151,7 @@ async function ready(page: Page, era: number): Promise<void> {
         g.happiness = 100;
       }, 50);
     }
-  }, { people: def.needs.population, coins: BUILDINGS[def.hall].cost - before.cost + 50, stone: BUILDINGS[def.hall].stone ?? 0 });
+  }, { people: def.needs.population, coins: BUILDINGS[def.hall].cost - before.cost + 50, wood: BUILDINGS[def.hall].wood ?? 0, stone: BUILDINGS[def.hall].stone ?? 0 });
   await expect.poll(() => page.evaluate(() => (window as GameWindow).meadowmere!.state.population)).toBeGreaterThanOrEqual(def.needs.population);
 }
 
@@ -146,8 +161,8 @@ test('one barn grows to the City Granary on the same plot and keeps its art and 
   s.level = MAX_LEVEL;
   s.xp = xpForLevel(MAX_LEVEL);
   s.coins = 10000;
-  s.goods.planks = 50;
-  s.goods.stone = 100;
+  s.wood = 2000;
+  s.stone = 2000;
   const id = put(s, 'barn', TOWNHALL_X + 4, TOWNHALL_Y);
   await page.addInitScript(({ key, save }) => {
     if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify(save));
@@ -158,8 +173,10 @@ test('one barn grows to the City Granary on the same plot and keeps its art and 
   const barn = page.locator('#cards [data-kind="barn"]');
   await revealCard(page, barn);
   await barn.tap();
-  for (const tier of ['barn_2', 'barn_3', 'barn_4', 'barn_5']) {
+  for (const tier of ['barn_2', 'barn_3', 'barn_4', 'barn_5'] as const) {
     await page.locator(`#panel [data-to="${tier}"]`).tap();
+    await expect(page.locator('#panel [data-dyn="improve-left"]')).toBeVisible();
+    await advance(page, improveSeconds(tier) + 1);
   }
   await expect(page.locator('#panel h2')).toHaveText('City Granary');
   await page.evaluate(() => (window as GameWindow).meadowmere!.save());
@@ -167,11 +184,11 @@ test('one barn grows to the City Granary on the same plot and keeps its art and 
   await waitForGame(page);
   const restored = await page.evaluate(id => {
     const g = (window as GameWindow).meadowmere!;
-    return { kind: g.state.byId.get(id)?.kind, capacity: g.state.goodsCapacity,
+    return { kind: g.state.byId.get(id)?.kind, capacity: g.state.storage,
       model: (g.renderer as unknown as EraRenderer).buildingModel(id) };
   }, id);
   expect(restored.kind).toBe('barn_5');
-  expect(restored.capacity).toBe(940);
+  expect(restored.capacity).toBe(BASE_STORAGE + BUILDINGS.townhall_5.storage! + BUILDINGS.barn_5.storage!);
   expect(restored.model).toBe(lookModel('barn_5', 4));
 });
 
@@ -182,8 +199,8 @@ test('the hall says what the next age needs, and leads to a building that is beh
   s.xp = xpForLevel(5);
   s.coins = upgradePrice('barn')!;
   put(s, 'barn', TOWNHALL_X - 3, TOWNHALL_Y);
-  const planks = BUILDINGS.barn_2.planks!;
-  s.goods.planks = planks - 1;
+  const wood = BUILDINGS.barn_2.wood!;
+  s.wood = wood - 1;
   await page.addInitScript(({ key, save }) => localStorage.setItem(key, JSON.stringify(save)),
     { key: SAVE_KEY, save: serialize(s, Date.now()) });
   await openGame(page);
@@ -193,13 +210,24 @@ test('the hall says what the next age needs, and leads to a building that is beh
     game.select(game.state.buildings.find((b) => b.kind === 'townhall_2'));
   });
   const needs = page.locator('#panel .needs');
-  // No tavern and no school yet: both are missing from Services, beside a market the village has not built either.
-  await expect(needs.getByRole('button', { name: /^Services: 0 of \d/ })).toHaveClass(/low/);
-  await expect(needs.locator('[data-need="population"]')).toHaveText('0/55');
-  await page.locator('#panel .close').tap();
+  await expect(needs.locator('[data-need="population"]')).toHaveText(`0/${ERAS[2]!.needs.population}`);
+  // Each group of buildings with its count, and in words what is still to be built.
+  const groups = leftBehind(s, 1);
+  for (const g of groups) {
+    const tile = needs.locator(`[data-group="${g.group}"]`);
+    await expect(tile).toHaveClass(/low/);
+    await expect(tile).toHaveText(`${g.ready}/${g.total}`);
+    for (const { kind } of g.missing) await expect(tile).toHaveAttribute('aria-label', new RegExp(`Still to build: .*${BUILDINGS[kind].name}`));
+  }
+  // With nothing behind in it, a group leads to Build, at what is missing.
+  const services = needs.locator('[data-group="services"]');
+  await revealCard(page, services);
+  await services.tap();
+  await expect(page.locator('#cards .card.active')).toHaveAttribute('data-kind', groups.find((g) => g.group === 'services')!.missing[0]!.kind);
+  await page.locator('#palette .close').tap();
   const badge = page.locator('#toolbar [data-tool="build"] .badge');
   await expect(badge).toBeHidden();
-  await page.evaluate(n => { (window as GameWindow).meadowmere!.state.goods.planks = n; }, planks);
+  await page.evaluate(n => { (window as GameWindow).meadowmere!.state.wood = n; }, wood);
   await expect(badge).toHaveText('1');
   await page.locator('#toolbar [data-tool="build"]').tap();
   const button = page.locator('#btn-upgrades');
@@ -225,7 +253,7 @@ test('the hall says what the next age needs, and leads to a building that is beh
   await expect(page.locator('#panel [data-act="upgrade"]')).toBeDisabled();
   await page.evaluate(() => { (window as GameWindow).meadowmere!.state.coins++; });
   await expect(page.locator('#panel [data-act="upgrade"]')).toBeEnabled();
-  expect(await page.evaluate(() => (window as GameWindow).meadowmere!.state.goods.planks)).toBe(planks);
+  expect(await page.evaluate(() => (window as GameWindow).meadowmere!.state.wood)).toBe(wood);
 });
 
 test('raise the town hall era by era, from the list of what each needs to a city, with a celebration each time', async ({ page }, info) => {
@@ -273,6 +301,14 @@ test('raise the town hall era by era, from the list of what each needs to a city
     await expect(panel.locator('[data-need="happiness"]')).not.toHaveClass(/low/);
     if (landscape && era === 1) await page.screenshot({ path: shot('hall-ready') });
     await button.tap();
+    // Raising takes its time: until then the village stays what it is.
+    await expect(panel.locator('[data-dyn="improve-left"]')).toBeVisible();
+    await expect(panel.locator('[data-act="upgrade"]')).toHaveCount(0);
+    // All of it is paid: nothing is asked for again.
+    await expect(panel.locator('.need')).toHaveCount(0);
+    expect(await page.evaluate(() => (window as GameWindow).meadowmere!.state.era)).toBe(era - 1);
+    if (landscape && era === 1) await page.screenshot({ path: shot('hall-raising') });
+    await advance(page, def.raiseSeconds + 1);
     await expect.poll(async () => (await hall(page)).kind).toBe(def.hall);
     expect((await hall(page)).id).toBe(h.id);
     expect(await page.evaluate(() => (window as GameWindow).meadowmere!.state.era)).toBe(era);

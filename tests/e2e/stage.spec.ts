@@ -7,7 +7,7 @@
 
 import { expect, type Page } from '@playwright/test';
 import { BUILD_GROUPS } from '../../src/sim/categories';
-import { FISH_ORDER, BUILDINGS, CROP_ORDER, GOODS } from '../../src/sim/defs';
+import { BASE_STORAGE, BUILDINGS, CROP_ORDER, FISH_ORDER } from '../../src/sim/defs';
 import { dragRow, findSpot, openGame, openSettings, revealCard, setState, tapMap, tapTool, test, type GameWindow } from './helpers';
 
 test.use({ serviceWorkers: 'block' });
@@ -151,25 +151,22 @@ test('each number along the top says where it comes from and goes, and the corne
   await expect.poll(async () => Math.abs((await view(page)).x - start.x)).toBeLessThan(0.01);
 });
 
-test('the storehouse shows every good, and picking wood does not sell it', async ({ page }) => {
+test('the three resources in store share one limit and say what each is for, and the order board leads to the fish book', async ({ page }) => {
   await openGame(page);
-  await page.evaluate(() => {
-    const s = (window as GameWindow).meadowmere!.state;
-    s.goods.wood = 12;
-    s.goods.stone = 9;
-    s.goods.wheat = s.goodsCapacity;
-  });
-  await page.locator('#btn-orders').tap();
+  await setState(page, { food: BASE_STORAGE, wood: 12, stone: 9 });
   const panel = page.locator('#panel');
-  await panel.getByRole('button', { name: 'Storehouse' }).tap();
-  await expect(panel.locator('[data-act="good"]')).toHaveCount(GOODS.length);
-  await expect(panel.locator('[data-act="sell"]')).toHaveCount(0);
-  await panel.locator('[data-act="good"][data-good="wood"]').tap();
-  await expect(panel.locator('h2')).toHaveText('Wood');
-  await expect(panel.locator('[data-act="sell"]')).toHaveText([/^Sell 1$/, /^Sell 12/]);
-  expect(await page.evaluate(() => (window as GameWindow).meadowmere!.state.goods.wood)).toBe(12);
-  await panel.locator('[data-act="sell"]').first().tap();
-  await expect.poll(() => page.evaluate(() => (window as GameWindow).meadowmere!.state.goods.wood)).toBe(11);
+  for (const [id, stock, uses] of [['food', BASE_STORAGE, ['Villagers eat it']], ['frame', 12, ['Building', 'Upgrades']], ['wall', 9, ['Building', 'Upgrades']]] as const) {
+    const stat = page.locator(`#stat-${id}`);
+    await expect(stat).toHaveAttribute('aria-label', new RegExp(`: ${stock} of ${BASE_STORAGE}$`));
+    // A full store shows on its bar.
+    if (stock === BASE_STORAGE) await expect(stat).toHaveClass(/full/);
+    else await expect(stat).not.toHaveClass(/full/);
+    await stat.tap();
+    await expect(panel.locator('[data-dyn="stock"]')).toHaveText(`${stock} / ${BASE_STORAGE}`);
+    for (const use of uses) await expect(panel.locator('.to').getByRole('img', { name: use })).toBeVisible();
+  }
+  await panel.locator('.close').tap();
+  await page.locator('#btn-orders').tap();
   await panel.getByRole('button', { name: 'Fish book' }).tap();
   await expect(panel.locator('.fish.unknown')).toHaveCount(FISH_ORDER.length);
 });
@@ -406,17 +403,16 @@ test('on the smallest phone everything along the top and in the strips keeps apa
   // Trade: an order with what is short of it, a caravan's, the merchant with a deal, and the strips beside them.
   await page.evaluate(() => {
     const s = (window as GameWindow).meadowmere!.state;
-    s.orders[0] = { order: { id: 901, items: [{ good: 'wheat', count: 12 }, { good: 'eggs', count: 8 }, { good: 'wool', count: 4 }], coins: 1480, xp: 122 }, readyAt: 0 };
-    s.caravan.order = { id: 902, items: [{ good: 'wheat', count: 60 }], coins: 2480, xp: 196 };
+    s.orders[0] = { order: { id: 901, want: 'food', count: 1240, coins: 1480, xp: 122 }, readyAt: 0 };
+    s.caravan.order = { id: 902, want: 'wood', count: 480, coins: 2480, xp: 196 };
     s.caravan.leavesAt = s.time + 1000;
-    Object.assign(s.merchant, { leavesAt: s.time + 900, want: 'wheat', wantLeft: 20, wantPrice: 14 });
-    s.goods.wheat = 20;
+    Object.assign(s.merchant, { leavesAt: s.time + 900, deal: { take: 'food', takes: 1240, give: 'wood', gives: 165 }, dealsLeft: 3 });
+    s.food = 200;
   });
   await page.locator('#btn-orders').tap();
   expect(await problems('orders')).toEqual([]);
-  for (const name of ['Merchant', 'Storehouse', 'Fish book']) {
+  for (const name of ['Merchant', 'Fish book']) {
     await page.locator('#panel').getByRole('button', { name, exact: true }).tap();
-    if (name === 'Storehouse') await page.locator('#panel [data-good="wheat"]').tap();
     expect(await problems(name)).toEqual([]);
   }
   await page.evaluate(() => ((window as GameWindow).meadowmere as unknown as { hud: { showPerks(): void } }).hud.showPerks());
@@ -476,6 +472,8 @@ test('the tools leave the centre free and share the bottom edge with menus insid
 
   const check = async (what: string): Promise<Box[]> => {
     await page.waitForTimeout(350);
+    // The menus learn of a new width with the next frame, which a slow machine takes its time over.
+    await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
     const { w, h, boxes } = await hudBoxes(page);
     // Everything clear of the island, the notch and the home indicator.
     for (const b of boxes) {
@@ -628,7 +626,7 @@ test('every card of Build and Plant can be brought into sight, its price whole a
     const s = (window as GameWindow).meadowmere!.state;
     s.level = 10;
     s.coins = 1e6;
-    s.goods.wood = s.goods.stone = s.goods.planks = 99;
+    s.wood = s.stone = 99;
     s.owned.fill(1);
     s.buildings.find((b) => b.kind === 'townhall')!.kind = 'townhall_5';
     s.rev++;

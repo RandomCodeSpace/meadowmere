@@ -6,13 +6,12 @@
 import type { Cloud, Earlier } from '../cloud/sync';
 import { icon } from '../icons';
 import {
-  BUILDINGS, ERAS, NEED_INFO, isKind, type BuildingKind, type CropKind, type GoodKind, type NeedKind, type PerkKind, type Season,
+  BUILDINGS, ERAS, NEED_INFO, isKind, type BuildingKind, type CropKind, type NeedKind, type Season, type Stored,
 } from '../sim/defs';
-import { perkOn } from '../sim/perks';
 import type { BackupResult, SaveData } from '../sim/save';
 import { seasonArrival } from '../sim/seasons';
 import { townHall, upgradeError, type Building, type GameState } from '../sim/state';
-import { seasonAt, timeOfDay } from '../sim/weather';
+import { seasonAt, skyTime } from '../sim/weather';
 import { AutomationView } from './automation';
 import { BuildStrip, pictureOf } from './build';
 import type { ChangeEntry } from './changelog';
@@ -22,22 +21,19 @@ import { $, clockText, escapeHtml, number, setHtml, setText, toggle } from './do
 import { factsHtml } from './facts';
 import { FishBookView } from './fishbook';
 import { GoalsView } from './goals';
-import { HallView } from './hall';
+import { HallView, type HallTurn } from './hall';
 import { labelHtml, type Label, type LabelAct } from './labels';
 import { MoodView } from './mood';
 import { MerchantView, OrdersView, type StallHost, type StallId } from './orders';
 import { Panel, type PanelView } from './panel';
 import { orderSource, removalDetails } from './play';
-import type { HallGroupId } from './progress';
-import { RESOURCES, purse, type Resource } from './resources';
+import { RESOURCES, partsBack, purse, type Resource } from './resources';
 import { CloudView, NewsView, SettingsView, type Settings, type SettingsHost, type SettingsTab } from './settings';
 import { SkyView } from './sky';
 import { stage } from './stage';
-import { StorehouseView } from './storehouse';
 import { stripBox } from './strip';
 import { keepMapTapsOff } from './maptaps';
 import { TopBar } from './topbar';
-import type { Deal } from './trade';
 
 export type Tool =
   | { type: 'none' }
@@ -51,10 +47,6 @@ export interface HudHandlers {
   /** Collects what a pen of animals has made. */
   collect(id: number): void;
   plant(id: number, crop: CropKind): void;
-  /** Buys a perk for its whole family. */
-  buyPerk(perk: PerkKind): void;
-  /** Switches a perk on or off for one building. */
-  switchPerk(id: number, perk: PerkKind, on: boolean): void;
   /** Gives a field a crop to keep, or none. */
   assign(id: number, crop: CropKind | null): void;
   remove(id: number): void;
@@ -83,13 +75,11 @@ export interface HudHandlers {
   mark(ids: readonly number[] | null): void;
   /** Goes to a building, wherever it is, and opens its panel. */
   show(building: Building): void;
-  /** Sells up to `count` units of a good from the storehouse at base price. */
-  sell(good: GoodKind, count: number): void;
   /** Fills or throws away the order with this id, and only that one. */
   fill(orderId: number): void;
   discard(orderId: number): void;
-  /** Makes one of the merchant's deals, `times` over. */
-  deal(deal: Deal, times: number): void;
+  /** Makes the travelling merchant's deal once. */
+  swap(): void;
   /** The button of the label over something in the village. */
   bubbleAction(act: LabelAct): void;
   /** Any interface press, for the click sound. */
@@ -107,8 +97,8 @@ export class Hud {
   private seasonState: GameState | null = null;
   private upgradeKey = '';
   private readyUpgrades: Building[] = [];
-  /** Of each group of the hall that is behind, the building shown last: the next tap shows the next one. */
-  private shownBehind: Partial<Record<HallGroupId, number>> = {};
+  /** Of each group of the hall that is behind, what was shown last: the next tap shows the next one. */
+  private shownBehind: HallTurn = {};
   private ui = $('#ui');
   private perf = $('#perf');
   private toasts = $('#toasts');
@@ -169,9 +159,8 @@ export class Hud {
       open: (id) => this.showStall(id),
       fill: (id) => handlers.fill(id),
       discard: (id) => handlers.discard(id),
-      deal: (deal, times) => handlers.deal(deal, times),
-      source: (good) => this.showSource(good),
-      sell: (good, count) => handlers.sell(good, count),
+      swap: () => handlers.swap(),
+      source: (what) => this.showSource(what),
     };
     this.toolbar.addEventListener('click', (e) => {
       const button = (e.target as Element).closest<HTMLElement>('[data-tool]');
@@ -251,7 +240,7 @@ export class Hud {
         if (BUILDINGS[b.kind].upgradeTo && !upgradeError(state, b)) this.readyUpgrades.push(b);
       }
     }
-    this.top.update(state, clockText(timeOfDay(state), state.localClock === null ? 10 : 1), this.readyUpgrades.length);
+    this.top.update(state, clockText(skyTime(state), state.localClock === null ? 10 : 1), this.readyUpgrades.length);
     this.build.update(state, this.readyUpgrades.length);
     this.panel.update(state);
     this.markOpen();
@@ -282,7 +271,7 @@ export class Hud {
     const { id, kind } = b;
     this.open(new ConfirmView({
       id: 'remove', picture: pictureOf(b.construction?.kind ?? kind, this.state.era, this.baseUrl), title: question, text: loss, yes: action,
-      facts: refund ? factsHtml([{ icon: 'coins', text: `+${number(refund)}`, label: `You get ${number(refund)} coins back` }]) : '',
+      facts: factsHtml(partsBack(this.state, refund).map((p) => ({ icon: p.icon, text: `+${number(p.count)}`, label: `You get ${number(p.count)} ${p.name.toLowerCase()} back` }))),
       then: () => {
         const now = this.state?.byId.get(id);
         // A site may have finished while the player was deciding.
@@ -343,6 +332,7 @@ export class Hud {
       other: (act) => {
         switch (act) {
           case 'move': this.handlers.move(hall); break;
+          case 'remove': this.requestRemoval(hall); break;
           case 'orders': this.showOrders(); break;
           case 'perks': this.showPerks(); break;
           case 'happiness': this.showHappiness(); break;
@@ -373,11 +363,6 @@ export class Hud {
       case 'remove': this.requestRemoval(b); break;
       case 'move': this.handlers.move(b); break;
       case 'upgrade': this.handlers.upgrade(b.id, target.dataset.to as BuildingKind); break;
-      case 'perk-switch': {
-        const perk = target.dataset.perk as PerkKind;
-        this.handlers.switchPerk(b.id, perk, !perkOn(this.state!, b, perk));
-        break;
-      }
       case 'assign': this.handlers.assign(b.id, (target.dataset.crop || null) as CropKind | null); break;
     }
   }
@@ -527,21 +512,21 @@ export class Hud {
   private showStall(id: StallId): void {
     const host = this.stallHost;
     this.open(id === 'orders' ? new OrdersView(host) : id === 'merchant' ? new MerchantView(host)
-      : id === 'fishbook' ? new FishBookView(host) : new StorehouseView(host));
+      : new FishBookView(host));
   }
 
   showOrders(): void { this.showStall('orders'); }
 
   showMerchant(): void { this.showStall('merchant'); }
 
-  showPerks(): void { this.open(new AutomationView((perk) => this.handlers.buyPerk(perk))); }
+  showPerks(): void { this.open(new AutomationView()); }
 
   showHappiness(): void { this.open(new MoodView((home) => this.handlers.show(home))); }
 
-  /** Shows where a good comes from: the building that makes it, or what to build or sow. */
-  private showSource(good: GoodKind): void {
+  /** Shows where a resource comes from: the building that makes it, or what to build or sow. */
+  private showSource(what: Stored): void {
     if (!this.state) return;
-    const { building, tool, hint } = orderSource(this.state, good);
+    const { building, tool, hint } = orderSource(this.state, what);
     if (building) this.handlers.show(building);
     else {
       this.closeSheet();

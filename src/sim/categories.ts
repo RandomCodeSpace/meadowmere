@@ -134,7 +134,7 @@ export function tabLock(state: GameState, category: Category | readonly Building
 /**
  * A decoration: something built for its looks, whichever tab it is in (a tree,
  * a fence, a bench, a chapel, a scarecrow, a stack of barrels). It makes the
- * homes near it comfortable and has no home, work or goods of its own, save a
+ * homes near it comfortable and has no home, work or harvest of its own, save a
  * boathouse, whose work is taking villagers out boating. A tap on one shows
  * the small bubble rather than the building panel; the balance bot buys them
  * for comfort.

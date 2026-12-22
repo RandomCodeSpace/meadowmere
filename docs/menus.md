@@ -30,7 +30,7 @@ what it does ("Erase it"), close means no, and it takes no yes in its first mome
 | the level | the season, the coming weather, what grows faster and slower now |
 | the face | happiness: what lifts it and which need falls short |
 | the gear | Settings: Play, Looks, Village and Cloud |
-| the clipboard | orders, a caravan's first; over the strip the merchant while he is here, the storehouse and the fish book |
+| the clipboard | orders, a caravan's first; over the strip the merchant while he is here and the fish book |
 | the map | the whole world, see below |
 | something small in the village | a label straight over it |
 
@@ -62,13 +62,22 @@ at most one button. It has no box and no close button, and takes no touch but on
 | `quiet` | only a picture, over the strip's right end | move a building; clear it or cancel its work, which always asks first |
 | close | coral | closes; coral is otherwise only for what is missing |
 
-A locked button stays in its place, pale, with a lock and what opens it.
+A locked button stays in its place, pale, with a lock and what opens it. While a building is being improved the
+same button is pale and counts down; the quiet sweep over the strip stops the work and gives everything back.
+
+## The town hall
+
+Its strip has a tile for each of the five groups of buildings of `leftBehind` (`src/sim/eras.ts`) with how many are
+ready, then villagers and happiness, and the level only while it is short. A tap on a group that is behind goes to its next
+building, the nearest to the hall first and past what is being worked on already, then opens Build at each building that
+is missing, and then goes round again. While the hall is being raised all is paid: the strip says what the new era
+brings and counts down, and the quiet sweep stops the work.
 
 ## Pictures with numbers
 
 - A fact is a picture and a number (`src/ui/facts.ts`): +8/min, 9 tiles, room for 6. Its words are the label for
   screen readers. Sentences stay out, except a building's description, which opens from its line in Build.
-- A price is a tag with coins and materials; what the village is short of turns coral. Anything there can be no
+- A price is a tag with coins and at most one material; what the village is short of turns coral. Anything there can be no
   more of shows a tick and the count, and stands last.
 - Pictures come from `src/icons.ts` by name and from `thumbnailOf` (`src/render/pack.ts`). No emoji on screen.
 - Messages are one short outlined line under the numbers. They take no touch and go by themselves.
@@ -76,8 +85,9 @@ A locked button stays in its place, pale, with a lock and what opens it.
 ## Resources
 
 Coins, food and two building materials, the last three with one bar each against one limit. A tap on a number opens
-its strip: where it comes from, how much a minute, what uses it. The materials change name, picture and colour with
-the age, so **no menu names one**: ask `src/ui/resources.ts`, the only file that knows how the rules store them.
+its strip: where it comes from, how much a minute, what uses it. There is no other store, and nothing is sold from it.
+The materials can change name and picture with the era (`EraDef.materials`), so **no menu names one**: ask
+`src/ui/resources.ts`, the only file that knows how the rules store them.
 
 ## Build
 

@@ -5,8 +5,8 @@ import type { IconName } from '../icons';
 import { icon } from '../icons';
 import { groupOf } from '../sim/categories';
 import { BASE_KIND, BUILDINGS, REGION_INFO, type BuildingDef, type BuildingKind } from '../sim/defs';
-import { outputOf } from './resources';
-import { rate } from './dom';
+import { helpOf, outputOf } from './resources';
+import { number, rate } from './dom';
 
 export interface Fact {
   icon: IconName;
@@ -14,21 +14,23 @@ export interface Fact {
   label: string;
 }
 
-/** What a building gives, the most important first. */
-export function factsOf(def: BuildingDef): Fact[] {
+/** What a building gives in a village of `era`, the most important first. */
+export function factsOf(def: BuildingDef, era: number): Fact[] {
   const facts: Fact[] = [];
   const add = (icon: IconName, text: string, label: string): void => { facts.push({ icon, text, label }); };
   if (def.housing) add('villagers', String(def.housing), `Home for ${def.housing} villagers`);
-  for (const o of outputOf(def)) add(o.icon, `+${rate(o.perMinute)}/min`, `${rate(o.perMinute)} ${o.name} a minute`);
-  if (def.harvestBonus) add('wheat', `+${Math.round(def.harvestBonus * 100)}%`, `Harvests give ${Math.round(def.harvestBonus * 100)}% more food`);
-  if (def.storage) add('food', `+${def.storage}`, `Room for ${def.storage} more food`);
-  if (def.goodsStorage) add('crate', `+${def.goodsStorage}`, `Room for ${def.goodsStorage} more of each good`);
+  const makes = outputOf(def, era);
+  if (makes) add(makes.icon, `+${rate(makes.perMinute)}/min`, `${rate(makes.perMinute)} ${makes.name} a minute`);
+  if (def.helps) {
+    const { icon, label } = helpOf(def.helps, era);
+    add(icon, `+${Math.round(def.helps.bonus * 100)}%`, label);
+  }
+  if (def.storage) add('crate', `+${number(def.storage)}`, `Room for ${number(def.storage)} more food and of each building material`);
   if (def.waterRadius) add('water', `${def.waterRadius} tiles`, `Water for homes within ${def.waterRadius} tiles`);
   if (def.marketRadius) add('market', `${def.marketRadius} tiles`, `Shopping for homes within ${def.marketRadius} tiles`);
   if (def.beauty) add('spring', `+${def.beauty}`, `Comfort +${def.beauty} for homes within ${def.beautyRadius} tiles`);
   if (def.leisure) add(def.leisure === 'boat' ? 'boat' : 'waves', `${def.leisureRadius ?? ''} tiles`, `Homes within ${def.leisureRadius} tiles enjoy the water on fair days`);
   if (def.fishing) add('fishing', 'Fish', 'Catch fish from here');
-  if (def.penGoods) add('sheep', `+${def.penGoods}`, `Pens within ${def.beautyRadius} tiles give ${def.penGoods} more a batch`);
   if (def.light) add('lantern', `+${def.light}`, `Comfort +${def.light} more after dark`);
   if (def.shelter) add('rain', `+${def.shelter}`, `Comfort +${def.shelter} more in the rain`);
   if (def.pathBeauty) add('path', `+${def.pathBeauty}`, `Comfort +${def.pathBeauty} more beside a path`);
@@ -51,14 +53,15 @@ export function placeOf(def: BuildingDef): Fact | null {
 }
 
 /** What an upgrade adds: the facts that are new or better, as differences where they are plain numbers. */
-export function gainsOf(from: BuildingDef, to: BuildingDef): Fact[] {
-  const before = new Map(factsOf(from).map((f) => [f.icon, f]));
+export function gainsOf(from: BuildingDef, to: BuildingDef, era: number): Fact[] {
+  const before = new Map(factsOf(from, era).map((f) => [f.icon, f]));
   const gains: Fact[] = [];
-  for (const f of factsOf(to)) {
+  for (const f of factsOf(to, era)) {
     const old = before.get(f.icon);
     if (old?.text === f.text) continue;
-    const more = Number(f.text) - Number(old?.text ?? 0);
-    const added = Number.isFinite(more) && /^\+?\d+$/.test(f.text) ? `+${more}` : f.text;
+    const plain = (text: string): number => (/^\+?[\d,]+$/.test(text) ? Number(text.replace(/,/g, '')) : NaN);
+    const more = plain(f.text) - plain(old?.text ?? '0');
+    const added = Number.isFinite(more) ? `+${number(more)}` : f.text;
     gains.push({ ...f, text: added });
   }
   return gains;

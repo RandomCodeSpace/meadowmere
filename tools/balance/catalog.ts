@@ -1,13 +1,13 @@
 import {
-  BASE_GOODS_STORAGE, BASE_KIND, BASE_STORAGE, BEAUTY_TARGET, BUILDINGS, CROPS, CROP_ORDER, EAT_SECONDS,
-  GOODS, LEAVE_HAPPINESS, LEVEL_XP, MAP_H, MAP_W, MAX_HARVEST_BONUS, MAX_LEVEL, MAX_OFFLINE_SECONDS,
-  MOVE_IN_HAPPINESS, NEED_WEIGHTS, PLOT_COUNT, PLOT_SIZE, REFUND, START_COINS, START_FOOD, SURPLUS_PRICE, TAX_RATE,
+  BASE_KIND, BASE_STORAGE, BEAUTY_TARGET, BUILDINGS, CROPS, CROP_ORDER, EAT_SECONDS,
+  LEAVE_HAPPINESS, LEVEL_XP, MAP_H, MAP_W, MATERIALS, MAX_HELP, MAX_LEVEL,
+  MOVE_IN_HAPPINESS, NEED_WEIGHTS, PLOT_COUNT, PLOT_SIZE, REFUND, START_COINS, START_FOOD, TAX_RATE, VALUE,
   IN_SEASON_GROWTH, OFF_SEASON_GROWTH,
-  type BuildingDef, type BuildingKind, type CropDef, type CropKind, type GoodDef, type Season,
+  type BuildingDef, type BuildingKind, type CropDef, type CropKind, type Material, type ProduceDef, type Season,
 } from '../../src/sim/defs';
 import { isDecoration } from '../../src/sim/categories';
 import { cropSeason } from '../../src/sim/seasons';
-import { upgradePrice } from '../../src/sim/state';
+import { atBuildLimit, onWildLand, upgradePrice, type GameState } from '../../src/sim/state';
 import type {
   BuildingAnalysisRow, BuildingVerdict, CropAnalysisRow, ProduceAnalysisRow, StrategyAggregate, UpgradeAnalysisRow,
 } from './types';
@@ -19,6 +19,16 @@ export interface UpgradeTargetInfo {
   tier: number;
   def: BuildingDef;
   price: number;
+}
+
+/** The wood and stone a building or an improvement costs. */
+export function materialCostsOf(def: BuildingDef): Array<{ material: Material; count: number }> {
+  return MATERIALS.filter((m) => (def[m] ?? 0) > 0).map((m) => ({ material: m, count: def[m]! }));
+}
+
+/** True when the store holds the wood and stone `def` costs. */
+export function hasMaterials(state: GameState, def: BuildingDef): boolean {
+  return materialCostsOf(def).every((c) => state[c.material] >= c.count);
 }
 
 export interface Catalog {
@@ -34,6 +44,8 @@ export interface Catalog {
   fields: BuildingDef[];
   /** Every buildable producer (animal pens and any future `produce`-based buildings). */
   pens: BuildingDef[];
+  /** Buildable makers of each material, ordered by era, level, then cost. */
+  makersOf: Record<Material, BuildingDef[]>;
   waterProviders: BuildingDef[];
   marketProviders: BuildingDef[];
   beautyProviders: BuildingDef[];
@@ -44,7 +56,6 @@ export interface Catalog {
   /** Buildings placed on water/shore (bridges, jetties, future docks). */
   waterDecor: BuildingDef[];
   storageProviders: BuildingDef[];
-  goodsStorageProviders: BuildingDef[];
   harvestBonusProviders: BuildingDef[];
   jobProviders: BuildingDef[];
   /** Workplaces whose primary role is jobs (not homes, fields, pens, storage, water, market, harvest bonus). */
@@ -52,7 +63,6 @@ export interface Catalog {
   walkableDecor: BuildingDef[];
   nonProductive: BuildingDef[];
   crops: CropDef[];
-  goods: GoodDef[];
   minCropCost: number;
   minFieldAndCropCost: number;
 }
@@ -77,6 +87,16 @@ export function computeUpgradeTiers(): Record<BuildingKind, number> {
     tierOf[kind] = tier;
   }
   return tierOf;
+}
+
+/** What a building of the whole village's fields adds to every harvest (a windmill). */
+export function harvestBonusOf(d: BuildingDef): number {
+  return d.helps?.what === 'fields' && !d.helps.radius ? d.helps.bonus : 0;
+}
+
+/** What a batch is worth in coins. */
+export function batchWorth(p: ProduceDef): number {
+  return p.gives === 'coins' ? p.amount : p.amount * VALUE[p.gives];
 }
 
 /** True when a building def is a plantable field (discovered by kind or farm capability). */
@@ -128,19 +148,17 @@ export function buildCatalog(): Catalog {
     .filter((d) => (d.beautyRadius ?? 0) < 5 && (d.beauty ?? 0) < 5)
     .sort((a, b) => a.level - b.level || a.cost - b.cost);
   const storageProviders = buildable.filter((d) => (d.storage ?? 0) > 0).sort((a, b) => a.cost - b.cost);
-  const goodsStorageProviders = buildable.filter((d) => (d.goodsStorage ?? 0) > 0).sort((a, b) => a.cost - b.cost);
   const harvestBonusProviders = buildable
-    .filter((d) => (d.harvestBonus ?? 0) > 0)
-    .sort((a, b) => a.cost / (a.harvestBonus ?? 1) - b.cost / (b.harvestBonus ?? 1));
+    .filter((d) => harvestBonusOf(d) > 0)
+    .sort((a, b) => a.cost / harvestBonusOf(a) - b.cost / harvestBonusOf(b));
   const jobProviders = buildable.filter((d) => (d.jobs ?? 0) > 0).sort((a, b) => a.cost / (a.jobs ?? 1) - b.cost / (b.jobs ?? 1));
   const pureWorkplaces = jobProviders.filter(
     (d) =>
       !isFieldDef(d)
       && !d.housing
       && !d.produce
-      && !d.harvestBonus
+      && !harvestBonusOf(d)
       && !d.storage
-      && !d.goodsStorage
       && !d.marketRadius
       && !d.waterRadius,
   );
@@ -153,15 +171,18 @@ export function buildCatalog(): Catalog {
         && !d.produce
         && !(d.jobs ?? 0)
         && !(d.storage ?? 0)
-        && !(d.goodsStorage ?? 0)
-        && !(d.harvestBonus ?? 0)
-        && !d.onWater,
+        && !d.helps
+        && !d.onWater
+        && d.kind !== 'canal',
     )
     .sort((a, b) => a.cost - b.cost);
 
   const crops = CROP_ORDER.map((k) => CROPS[k]);
   const minCropCost = Math.min(...crops.map((c) => c.cost));
   const minFieldCost = fields.length > 0 ? Math.min(...fields.map((f) => f.cost)) : Infinity;
+
+  const makersOf = Object.fromEntries(MATERIALS.map((m) => [m, buildable.filter((d) => d.produce?.gives === m)
+    .sort((a, b) => (a.era ?? 0) - (b.era ?? 0) || a.level - b.level || a.cost - b.cost)])) as Record<Material, BuildingDef[]>;
 
   return {
     buildable,
@@ -172,6 +193,7 @@ export function buildCatalog(): Catalog {
     upgradableHomes,
     fields,
     pens,
+    makersOf,
     waterProviders,
     marketProviders,
     beautyProviders,
@@ -179,17 +201,21 @@ export function buildCatalog(): Catalog {
     decorProps,
     waterDecor,
     storageProviders,
-    goodsStorageProviders,
     harvestBonusProviders,
     jobProviders,
     pureWorkplaces,
     walkableDecor,
     nonProductive,
     crops,
-    goods: GOODS,
     minCropCost,
     minFieldAndCropCost: minFieldCost + minCropCost,
   };
+}
+
+/** The first building that would make `material`, or null when the village already makes it or none is open yet. */
+export function neededProducer(state: GameState, catalog: Catalog, material: Material): BuildingDef | null {
+  if (state.buildings.some((b) => BUILDINGS[b.kind].produce?.gives === material && !onWildLand(state, b))) return null;
+  return catalog.makersOf[material].find((def) => def.level <= state.level && (def.era ?? 0) <= state.era && !atBuildLimit(state, def.kind)) ?? null;
 }
 
 /** What a player at `level`, in settlement era `era` (see ERAS), can build from `list`. */
@@ -229,8 +255,9 @@ export function pickBestCrop(
     const fit = season === undefined ? null : cropSeason(c.kind, season);
     const pace = fit === 'best' ? IN_SEASON_GROWTH : fit === 'slow' ? OFF_SEASON_GROWTH : 1;
     const grow = c.growTime / pace;
-    const net = c.goods * c.price - c.cost;
-    const surplus = net + c.food * SURPLUS_PRICE;
+    // Everything a crop gives is food, worth coins on the order board.
+    const net = c.food * VALUE.food - c.cost;
+    const surplus = net;
     switch (mode) {
       case 'coins': return net / grow;
       case 'surplus': return surplus / grow;
@@ -246,11 +273,11 @@ export function pickBestCrop(
 
 export function analyzeCrops(catalog: Catalog): CropAnalysisRow[] {
   const rows: CropAnalysisRow[] = catalog.crops.map((c) => {
-    const netCoins = c.goods * c.price - c.cost;
+    const netCoins = -c.cost;
     const foodPerSec = c.food / c.growTime;
     const netCoinsPerSec = netCoins / c.growTime;
     const xpPerSec = c.xp / c.growTime;
-    const surplusCoinsPerHarvest = netCoins + c.food * SURPLUS_PRICE;
+    const surplusCoinsPerHarvest = netCoins + c.food * VALUE.food;
     const surplusCoinsPerSec = surplusCoinsPerHarvest / c.growTime;
     return {
       kind: c.kind,
@@ -259,7 +286,7 @@ export function analyzeCrops(catalog: Catalog): CropAnalysisRow[] {
       growTime: c.growTime,
       cost: c.cost,
       food: c.food,
-      coins: c.goods * c.price,
+      coins: 0,
       netCoins,
       xp: c.xp,
       foodPerSec,
@@ -315,8 +342,9 @@ export function analyzeProduce(catalog: Catalog): ProduceAnalysisRow[] {
   const list = allProducers.length > 0 ? allProducers : catalog.pens;
   return list.map((d) => {
     const p = d.produce!;
-    const coins = p.goods * p.price;
-    const surplusPerCollection = coins + p.food * SURPLUS_PRICE;
+    const coins = p.gives === 'coins' ? p.amount : 0;
+    const food = p.gives === 'food' ? p.amount : 0;
+    const surplusPerCollection = batchWorth(p);
     const coinsPerSec = coins / p.seconds;
     const surplusCoinsPerSec = surplusPerCollection / p.seconds;
     return {
@@ -329,12 +357,12 @@ export function analyzeProduce(catalog: Catalog): ProduceAnalysisRow[] {
       tiles: d.w * d.h,
       jobs: d.jobs ?? 0,
       seconds: p.seconds,
-      food: p.food,
+      food,
       coins,
       xp: p.xp,
       coinsPerSec,
       surplusCoinsPerSec,
-      foodPerSec: p.food / p.seconds,
+      foodPerSec: food / p.seconds,
       xpPerSec: p.xp / p.seconds,
       surplusPerCollection,
       paybackSecondsNoSurplus: coinsPerSec > 0 ? d.cost / coinsPerSec : null,
@@ -354,16 +382,16 @@ export function analyzeUpgrades(catalog: Catalog): UpgradeAnalysisRow[] {
     const addedHousing = (next.housing ?? 0) - (def.housing ?? 0);
     const addedJobs = (next.jobs ?? 0) - (def.jobs ?? 0);
     const addedStorage = (next.storage ?? 0) - (def.storage ?? 0);
-    const addedGoodsStorage = (next.goodsStorage ?? 0) - (def.goodsStorage ?? 0);
+    const addedGoodsStorage = 0;
     const addedWaterRadius = (next.waterRadius ?? 0) - (def.waterRadius ?? 0);
     const addedMarketRadius = (next.marketRadius ?? 0) - (def.marketRadius ?? 0);
     const addedBeauty = (next.beauty ?? 0) - (def.beauty ?? 0);
     const addedBeautyRadius = (next.beautyRadius ?? 0) - (def.beautyRadius ?? 0);
-    const addedHarvestBonus = (next.harvestBonus ?? 0) - (def.harvestBonus ?? 0);
-    const curProduceCoins = def.produce ? (def.produce.goods * def.produce.price + def.produce.food * SURPLUS_PRICE) / def.produce.seconds : 0;
-    const nextProduceCoins = next.produce ? (next.produce.goods * next.produce.price + next.produce.food * SURPLUS_PRICE) / next.produce.seconds : 0;
-    const curProduceFood = def.produce ? def.produce.food / def.produce.seconds : 0;
-    const nextProduceFood = next.produce ? next.produce.food / next.produce.seconds : 0;
+    const addedHarvestBonus = harvestBonusOf(next) - harvestBonusOf(def);
+    const curProduceCoins = def.produce ? batchWorth(def.produce) / def.produce.seconds : 0;
+    const nextProduceCoins = next.produce ? batchWorth(next.produce) / next.produce.seconds : 0;
+    const curProduceFood = def.produce?.gives === 'food' ? def.produce.amount / def.produce.seconds : 0;
+    const nextProduceFood = next.produce?.gives === 'food' ? next.produce.amount / next.produce.seconds : 0;
     const addedProduceCoinsPerSec = nextProduceCoins - curProduceCoins;
     const addedProduceFoodPerSec = nextProduceFood - curProduceFood;
     const addedMaxTaxPerSec = addedHousing * TAX_RATE * maxMult;
@@ -411,9 +439,8 @@ export function decorNiche(d: BuildingDef): string | null {
   if (d.shelter) return `shelter +${d.shelter} in rain`;
   if (d.pathBeauty) return `+${d.pathBeauty} beside a path`;
   if (d.doorstep) return `doorstep +${d.doorstep}`;
-  if (d.penGoods) return `+${d.penGoods} goods for nearby pens`;
-  if (d.storage) return `+${d.storage} food storage`;
-  if (d.goodsStorage) return `+${d.goodsStorage} goods storage`;
+  if (d.helps) return `+${d.helps.bonus * 100}% ${d.helps.what}`;
+  if (d.storage) return `+${d.storage} storage`;
   return null;
 }
 
@@ -436,8 +463,8 @@ export function analyzeBuildings(catalog: Catalog): BuildingAnalysisRow[] {
       housing,
       jobs: d.jobs ?? 0,
       storage: d.storage ?? 0,
-      goodsStorage: d.goodsStorage ?? 0,
-      harvestBonus: d.harvestBonus ?? 0,
+      goodsStorage: 0,
+      harvestBonus: harvestBonusOf(d),
       waterRadius: d.waterRadius ?? 0,
       marketRadius: d.marketRadius ?? 0,
       beauty,
@@ -475,7 +502,7 @@ export function analyzeBuildings(catalog: Catalog): BuildingAnalysisRow[] {
       && r.goodsStorage === 0
       && r.waterRadius === 0
       && r.marketRadius === 0
-      && r.harvestBonus === 0
+      && !BUILDINGS[r.kind].helps
       && !isFieldDef(BUILDINGS[r.kind])
       && !BUILDINGS[r.kind].produce
       // A workplace of the outer regions does something of its own (a caravan stop brings caravans).
@@ -544,14 +571,14 @@ export function evaluateBuildingVerdicts(
       (def.housing ?? 0) > 0
       || (def.jobs ?? 0) > 0
       || (def.storage ?? 0) > 0
-      || (def.goodsStorage ?? 0) > 0
       || (def.waterRadius ?? 0) > 0
       || (def.marketRadius ?? 0) > 0
       || (def.beauty ?? 0) > 0
-      || (def.harvestBonus ?? 0) > 0
+      || def.helps !== undefined
       || def.produce !== undefined
       || decorNiche(def) !== null
-      || isFieldDef(def);
+      || isFieldDef(def)
+      || def.kind === 'canal';
 
     if (!hasEconomyRole && def.xp === 0) {
       reasons.push('no simulation benefit (0 xp, no housing/jobs/beauty/storage/services)');
@@ -623,13 +650,13 @@ export function exportConstants(): Record<string, number> {
     START_COINS,
     START_FOOD,
     BASE_STORAGE,
-    BASE_GOODS_STORAGE,
     EAT_SECONDS,
     TAX_RATE,
-    SURPLUS_PRICE,
+    VALUE_FOOD: VALUE.food,
+    VALUE_WOOD: VALUE.wood,
+    VALUE_STONE: VALUE.stone,
     REFUND,
-    MAX_OFFLINE_SECONDS,
-    MAX_HARVEST_BONUS,
+    MAX_HELP,
     BEAUTY_TARGET,
     MOVE_IN_HAPPINESS,
     LEAVE_HAPPINESS,

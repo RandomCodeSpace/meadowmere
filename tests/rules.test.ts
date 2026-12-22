@@ -3,105 +3,40 @@
 
 import { describe, expect, it } from 'vitest';
 import {
-  BEAUTY_TARGET, BUILDINGS, CROPS, EAT_SECONDS, LAND_LEVEL_FIRST, LARDER_LOW_SECONDS, LEAVE_HAPPINESS, MAX_LEVEL,
+  BEAUTY_TARGET, BUILDINGS, LAND_LEVEL_FIRST, MAX_LEVEL,
   PLOT_COUNT, RING_PRICE_BASE, RING_PRICE_STEP, START_PLOT_X, START_PLOT_Y, TICK,
 } from '../src/sim/defs';
-import { comfortNow, doorstep, fastForward, recompute, step } from '../src/sim/sim';
+import { comfortNow, doorstep, recompute, step } from '../src/sim/sim';
 import {
-  TOWNHALL_X, TOWNHALL_Y, buyPlot, collectProduce, cropStage, emptyState, goodsStored, insertBuilding, isRingPlot, landError, landPrice,
-  newGame, placeBuilding, plotIndex, plotLevel, plotPrice, plotsBought, refreshCapacity, ringPlotsBought, ringPriceFor, townHall, villagersBringIn,
+  buyPlot, collectProduce, cropStage, emptyState, insertBuilding, isRingPlot, landError, landPrice,
+  newGame, placeBuilding, plotIndex, plotLevel, plotPrice, plotsBought, refreshCapacity, ringPlotsBought, ringPriceFor, townHall,
   type GameState,
 } from '../src/sim/state';
+import { pass, timeAt } from './helpers';
 
 const SEED = 1234;
-const spot = (dx: number, dy: number): [number, number] => [TOWNHALL_X + dx, TOWNHALL_Y + dy];
 
 function run(state: GameState, seconds: number): void {
   const steps = Math.round(seconds / TICK);
   for (let i = 0; i < steps; i++) step(state, TICK);
 }
 
-describe('villagers bring in the harvest when the larder runs low', () => {
-  it('takes in a ripe crop for its food only and sows the same seed again', () => {
-    const state = newGame(SEED);
-    state.coins = 1000;
-    const field = placeBuilding(state, 'field', ...spot(4, 0))!;
-    field.crop = { kind: 'carrot', plantedAt: state.time - CROPS.carrot.growTime };
-    const before = { xp: state.xp, harvested: state.stats.harvested, goods: goodsStored(state), coins: state.coins };
-    state.food = 0;
-    expect(villagersBringIn(state)).toBe(true);
-    expect(state.food).toBe(CROPS.carrot.food);
-    expect(state.xp).toBe(before.xp);
-    expect(state.stats.harvested).toBe(before.harvested);
-    expect(goodsStored(state)).toBe(before.goods);
-    expect(state.coins).toBe(before.coins - CROPS.carrot.cost);
-    expect(field.crop?.kind).toBe('carrot');
-    expect(cropStage(state, field)).toBe(1);
-    // Nothing ripe and no pen ready: nothing to bring in.
-    expect(villagersBringIn(state)).toBe(false);
-  });
-
-  it('leaves the field empty when the purse cannot pay for seed', () => {
-    const state = newGame(SEED);
-    const field = placeBuilding(state, 'field', ...spot(4, 0))!;
-    field.crop = { kind: 'wheat', plantedAt: -CROPS.wheat.growTime };
-    state.coins = 0;
-    expect(villagersBringIn(state)).toBe(true);
-    expect(field.crop).toBeNull();
-  });
-
-  it('only steps in once the store is down to the last few minutes of eating', () => {
-    const state = newGame(SEED);
-    const home = insertBuilding(state, 'cottage', ...spot(4, 4));
-    home.residents = 4;
-    const field = placeBuilding(state, 'field', ...spot(4, 0))!;
-    field.crop = { kind: 'wheat', plantedAt: -CROPS.wheat.growTime };
-    recompute(state);
-    state.food = (4 * LARDER_LOW_SECONDS) / EAT_SECONDS + 20;
-    run(state, 1.05);
-    expect(cropStage(state, field)).toBe(3);
-    state.food = 1;
-    run(state, 1.05);
-    expect(state.food).toBeGreaterThan(5);
-    expect(state.tended).toBe(1);
-  });
-
-  it('keeps a well-farmed village fed and content through two hours away, where it used to starve', () => {
-    const make = (): GameState => {
-      const state = emptyState(SEED);
-      state.coins = 5000;
-      state.level = MAX_LEVEL;
-      insertBuilding(state, 'townhall', 20, 14);
-      for (let i = 0; i < 4; i++) insertBuilding(state, 'cottage', 20 + i * 3, 20).residents = 4;
-      placeBuilding(state, 'well', 24, 23);
-      placeBuilding(state, 'market', 28, 23);
-      placeBuilding(state, 'garden', 21, 23);
-      for (let i = 0; i < 6; i++) {
-        const f = placeBuilding(state, 'field', 20 + i * 2, 27)!;
-        f.crop = { kind: 'corn', plantedAt: state.time };
-      }
-      recompute(state);
-      state.food = 60;
-      return state;
-    };
-    const state = make();
-    const summary = fastForward(state, 2 * 3600);
-    expect(summary.tended).toBeGreaterThan(10);
-    expect(state.population).toBe(16);
-    expect(state.happiness).toBeGreaterThan(LEAVE_HAPPINESS + 10);
-    // The player's own harvests and goals are untouched.
-    expect(state.stats.harvested).toBe(0);
-  });
-
-  it('still starves a village with no farm, so farming keeps its point', () => {
+describe('running out of food', () => {
+  it('is up to the player: nobody harvests, sows or pays for them', () => {
     const state = emptyState(SEED);
     for (let i = 0; i < 4; i++) insertBuilding(state, 'cottage', 20 + i * 3, 20).residents = 4;
+    const field = insertBuilding(state, 'field', 20, 27);
+    field.crop = { kind: 'corn', plantedAt: 0 };
     recompute(state);
     state.food = 60;
-    const summary = fastForward(state, 3600);
+    state.coins = 1000;
+    pass(state, 3600);
+    // Eaten, but for what was left when the last of them had gone.
     expect(state.food).toBeLessThan(10);
-    expect(summary.tended).toBe(0);
     expect(state.happiness).toBeLessThan(50);
+    // The crop still stands, and not a coin was spent.
+    expect(cropStage(state, field)).toBe(3);
+    expect(state.coins).toBeGreaterThanOrEqual(1000);
   });
 });
 
@@ -152,35 +87,39 @@ describe('a niche for every decoration', () => {
     expect(comfortNow(home, false, false)).toBeCloseTo(base / BEAUTY_TARGET, 6);
     expect(comfortNow(home, true, false)).toBeCloseTo((base + BUILDINGS.lantern_post.light!) / BEAUTY_TARGET, 6);
     expect(comfortNow(home, false, true)).toBeCloseTo((base + BUILDINGS.tree_pine.shelter!) / BEAUTY_TARGET, 6);
-    // The hour decides: at midnight by the phone's clock the lantern counts.
-    state.localClock = 20000;
+    // The village's own hour decides: the phone's clock, if followed, only changes the light.
+    state.time = timeAt(4, 0);
+    state.localClock = 20000.5;
     run(state, 1.05);
     expect(home.needs.beauty).toBeGreaterThanOrEqual((base + BUILDINGS.lantern_post.light!) / BEAUTY_TARGET - 1e-9);
-    state.localClock = 20000.5;
+    state.time = timeAt(4, 0.5);
+    state.localClock = 20000;
     run(state, 1.05);
     expect(home.needs.beauty).toBeLessThan((base + BUILDINGS.lantern_post.light!) / BEAUTY_TARGET);
   });
 
-  it('a haystack near a pen gives one more of its goods a batch', () => {
+  it('a haystack makes the pens beside it give more; two of them no more than one', () => {
     const { state } = lone();
+    state.water.fill(0);
     const coop = placeBuilding(state, 'coop', 20, 30)!;
-    state.time += 1000;
-    const plain = collectProduce(state, coop.id)!;
-    expect(plain.goods).toBe(BUILDINGS.coop.produce!.goods);
-    placeBuilding(state, 'haystack', coop.x + 2, coop.y);
-    state.time += 1000;
-    const fed = collectProduce(state, coop.id)!;
-    expect(fed.goods).toBe(BUILDINGS.coop.produce!.goods + BUILDINGS.haystack.penGoods!);
+    const far = insertBuilding(state, 'coop', 30, 40);
+    const { amount } = BUILDINGS.coop.produce!;
+    for (const [dy, expected] of [[-1, amount], [0, Math.round(amount * 1.2)], [1, Math.round(amount * 1.2)]] as const) {
+      if (dy >= 0) placeBuilding(state, 'haystack', coop.x + 2, coop.y + dy);
+      recompute(state);
+      state.time += 1000;
+      state.food = 0;
+      expect(collectProduce(state, coop.id)!.amount).toBe(expected);
+      expect(collectProduce(state, far.id)!.amount).toBe(amount);
+    }
   });
 
-  it('barrels keep more food and crates more goods', () => {
+  it('barrels and crates make a little more room for everything', () => {
     const { state } = lone();
-    const food = state.storage;
-    const goods = state.goodsCapacity;
+    const room = state.storage;
     placeBuilding(state, 'barrel_stack', 20, 20);
     placeBuilding(state, 'crate_stack', 21, 20);
-    expect(state.storage).toBe(food + BUILDINGS.barrel_stack.storage!);
-    expect(state.goodsCapacity).toBe(goods + BUILDINGS.crate_stack.goodsStorage!);
+    expect(state.storage).toBe(room + BUILDINGS.barrel_stack.storage! + BUILDINGS.crate_stack.storage!);
   });
 });
 
