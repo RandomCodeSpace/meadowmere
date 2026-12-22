@@ -42,6 +42,7 @@ const lightened = (key: string): boolean => LIGHTENED.has(key) || LIGHTENED_STAN
 import { WildLand } from './wild';
 import { fitView, fitWorld } from './view';
 import { BORDER, Border, landMaterial } from './border';
+import { LAMP, LighthouseLight } from './harbour';
 import { UNMARK_VERTEX, type ModelLibrary } from './models';
 
 // The camera never rotates, so its axes are constants.
@@ -921,6 +922,7 @@ export class GameRenderer {
   private coast: CoastVillage = { seed: 0, waterVersion: 1, headlands: NO_SEA };
   private shores: Shores | null = null;
   private landMaterial = landMaterial(this.wild);
+  private lighthouse: LighthouseLight;
   /** The scenery past the map's edge (see border.ts). */
   private border: Border;
   private terrain: THREE.Mesh;
@@ -1127,7 +1129,8 @@ export class GameRenderer {
     this.crowd = new Crowd(this.scene, models, this.moving);
     this.herd = new Herd(this.scene, models, this.moving);
     this.critters = new Critters(this.scene, models, this.moving);
-    this.water = new Water(this.scene, this.wild, this.atmosphere);
+    this.lighthouse = new LighthouseLight(this.scene, RIGHT, UP);
+    this.water = new Water(this.scene, this.wild, this.atmosphere, this.lighthouse.onWater);
     const makeOverlay = (geo: THREE.BufferGeometry, cap: number): THREE.InstancedMesh => {
       const m = new THREE.InstancedMesh(geo, this.material, cap);
       m.frustumCulled = false;
@@ -1658,6 +1661,7 @@ export class GameRenderer {
       this.coast = coastOf(state);
       const land = this.border.build(this.coast);
       this.grass = grassColors(state.seed, (x, y) => land.sand(x, y));
+      this.lighthouse.place(land.sea ? land.height(LAMP.x, LAMP.z) : null);
       this.shores = shoresOf(this.coast, land.stacks());
       // A village was loaded: its land shows as it is, without a fade, under its own sky.
       this.wild.sync(state.owned, this.clock, false);
@@ -3387,6 +3391,7 @@ export class GameRenderer {
       + this.waterLights.update(time, dt, atmo.lights * (0.3 + 0.7 * atmo.night), lanternNight(state));
     this.wheelAngle = (this.wheelAngle + dt * 1.2) % (Math.PI * 2000);
     this.rain.update(rain, fx ? sky.snow : 0, windX, windZ, this.view.x, this.view.z, this.view.span, time, atmo.unlit);
+    this.lighthouse.update(time, atmo.lights * (0.2 + 0.8 * atmo.night), sky.mist);
     this.layoutGlows(state);
     this.lampGlows.update(atmo.lights * (0.3 + 0.7 * atmo.night), time);
 

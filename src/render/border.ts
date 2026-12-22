@@ -25,6 +25,7 @@ import { MAP_H, MAP_W } from '../sim/defs';
 import { RIVER_HALF, ROAD_Y, hash2, riverCentre, smoothNoise } from '../sim/state';
 import { groundAt } from './ground';
 import { Band, Triangles, addPeak, addStepped, onTread, placePeaks, stepHeight, type Paint } from './highland';
+import { LAMP } from './harbour';
 import type { ModelLibrary } from './models';
 import { borderReach } from './view';
 import type { WildLand } from './wild';
@@ -312,6 +313,9 @@ function keepInland(tri: readonly Corner[]): Corner[] {
   }
   return out;
 }
+
+/** `aLand` of what the snow line passes by: only fresh snow lies on it. */
+const NO_SNOW_LINE = -99;
 
 /** A thing placed in the scenery: a model, where it stands, its turn about the vertical and its size. */
 interface Placed {
@@ -777,7 +781,8 @@ export class Border {
           // The high ground: pines in groves on the meadows between the walls, thinning out upwards; a few stones.
           const rise = land.rise(x, z);
           if (!onTread(rise) || river < RIVER_HALF + 2.5 || land.distance(x, z) > 20) continue;
-          if (inland < 2.6) continue;
+          // The lighthouse stands clear, and nothing leans over a cliff.
+          if (inland < 2.6 || Math.hypot(x - LAMP.x, z - LAMP.z) < 3) continue;
           const y = stepHeight(rise);
           const grove = smooth(0.5, 0.72, smoothNoise(x, z, 6, s + 71));
           const kind = PINES[Math.floor(hash2(Math.floor((x + BORDER) / CHUNK), Math.floor((z + BORDER) / CHUNK), s + 73) * PINES.length)]!;
@@ -802,6 +807,7 @@ export class Border {
         }
       }
     }
+    if (land.sea) prop('lighthouse', LAMP.x, land.height(LAMP.x, LAMP.z), LAMP.z, 0, LAMP.size);
     prop(ROAD_SIGN, -1.6, 0, ROAD_Y - 0.4, 0, 1);
     for (const [k, [x, z, size]] of land.stacks().entries()) prop(pick(['outcrop_far', 'outcrop_2_far', 'outcrop_3_far'], hash2(k, 5, s + 673)), x, 0, z, k * 1.7, size, 0.25);
     return { props, trees };
@@ -824,7 +830,7 @@ export class Border {
       for (let k = 0; k < pos.count; k++) {
         v.fromBufferAttribute(pos, k).applyMatrix4(matrix);
         n.fromBufferAttribute(nor, k).applyMatrix3(normal).normalize();
-        out.vertex(v.x, v.y, v.z, n.x, n.y, n.z, col ? col.getX(k) : 1, col ? col.getY(k) : 1, col ? col.getZ(k) : 1);
+        out.vertex(v.x, v.y, v.z, n.x, n.y, n.z, col ? col.getX(k) : 1, col ? col.getY(k) : 1, col ? col.getZ(k) : 1, p.key === 'lighthouse' ? NO_SNOW_LINE : 0);
       }
     }
   }

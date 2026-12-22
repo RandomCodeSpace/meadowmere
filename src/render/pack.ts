@@ -51,6 +51,8 @@ export const EXTRA_MODELS = [
   'tool_shovel', 'dirt_mound', 'dirt_mound_2', 'ditch_stakes', 'ditch', 'ditch_corner',
   // The signpost on wild land that can be bought.
   'land_sign',
+  // The lighthouse on its cape (src/render/harbour.ts).
+  'lighthouse',
   // Scenery beyond the valley: the rest of it is made in the game (src/render/border.ts).
   'road_sign_west',
 ] as const;

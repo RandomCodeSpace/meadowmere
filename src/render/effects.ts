@@ -7,6 +7,7 @@ import { MAP_H, MAP_W } from '../sim/defs';
 import { tileIndex } from '../sim/state';
 import { uploadFirst } from './upload';
 import { noiseTexture } from './noise';
+import { LAMP } from './harbour';
 import { SKY_GLSL, type Atmosphere } from './sky';
 import { WildLand } from './wild';
 
@@ -84,6 +85,7 @@ uniform vec4 uSheen;     // dullness (rain), path strength, path centre across t
 uniform vec2 uScreen;    // drawing-buffer size in pixels
 uniform sampler2D uNoise; // soft tiling noise (noise.ts)
 uniform vec4 uTide;      // how far the swell has rolled in (xyz), and how many crests the wind raises on the sea (w)
+uniform vec3 uBeam;      // the lighthouse's beam: the way it points, how bright
 varying vec2 vTile;
 ${SKY_GLSL}
 
@@ -233,6 +235,13 @@ void main() {
   vec3 shine = uSunColor * (spec * uSun.w + glint * uSun.w * 0.35 + path * (0.1 + sparkle * uSheen.w) + broad) * (1.0 - uSheen.x);
   lit += shine * inside;
 
+  if (salt * uBeam.z > 0.0) {
+    // The lighthouse's beam sweeping over the sea.
+    vec2 from = vTile - vec2(${LAMP.x.toFixed(1)}, ${LAMP.z.toFixed(1)});
+    float along = dot(from, uBeam.xy);
+    float side = dot(from, vec2(-uBeam.y, uBeam.x)) / (1.0 + max(along, 0.0) * 0.17);
+    lit += vec3(1.0, 0.82, 0.5) * uBeam.z * inside * smoothstep(0.0, 5.0, along) * (1.0 - smoothstep(16.0, 44.0, along)) * exp(-side * side * 1.6) * (0.2 + 0.5 * sparkle + swell * 0.05);
+  }
   gl_FragColor = vec4(lit, max(waterAlpha, beach * 0.88 * (1.0 - inside)));
   // On wild land the pond and its beach are muted like the ground around them.
   gl_FragColor.rgb = mix(wildShade(gl_FragColor.rgb, vTile), gl_FragColor.rgb, salt);
@@ -312,7 +321,7 @@ export class Water {
   /** Number of 12×12 chunks rebuilt on the last call that changed geometry. */
   lastRebuiltChunks = 0;
 
-  constructor(scene: THREE.Scene, wild: WildLand, atmosphere: Atmosphere) {
+  constructor(scene: THREE.Scene, wild: WildLand, atmosphere: Atmosphere, beam: THREE.Vector3) {
     this.sea = new THREE.DataTexture(this.seaData, FIELD_W, FIELD_H, THREE.RGBAFormat, THREE.UnsignedByteType);
     this.sea.magFilter = this.sea.minFilter = THREE.LinearFilter;
     this.sea.wrapS = this.sea.wrapT = THREE.ClampToEdgeWrapping;
@@ -324,6 +333,7 @@ export class Water {
       uField: { value: this.field },
       uSea: { value: this.sea },
       uTide: { value: this.tide },
+      uBeam: { value: beam },
       uReef: { value: new THREE.Color(0x7fe3d4) },
       uShelf: { value: new THREE.Color(0x4fc0e2) },
       uOcean: { value: new THREE.Color(0x2b8fd2) },
