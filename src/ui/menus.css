@@ -944,25 +944,50 @@
 #ui.narrow #update { top: calc(102 * var(--u)); }
 #bubble button:active, #update:active { transform: scale(0.96); }
 
-/* ---- A new age: its hall and its name across the village, gone again after a moment -------- */
+/* ---- A new age: its name under its new hall, then one line about what it brings; the rest steps aside -------- */
+
+#ui.hushed > :not(#era-banner, #age-line) { opacity: 0; pointer-events: none !important; transition: opacity 0.35s; }
+#ui.hushed > :not(#era-banner, #age-line) * { pointer-events: none !important; }
 
 #era-banner {
   position: absolute;
   left: 50%;
-  top: 38%;
+  top: 76%;
   z-index: 30;
   display: grid;
   justify-items: center;
-  font-size: calc(17 * var(--u));
-  line-height: 1.2;
+  font-size: calc(18 * var(--u));
+  line-height: 1.15;
+  white-space: nowrap;
   pointer-events: none !important;
   transform: translate(-50%, -50%);
   opacity: 0;
 }
 
-#era-banner.show { animation: era-in 0.5s cubic-bezier(0.2, 1.6, 0.4, 1) forwards, era-out 0.6s ease-in 3.4s forwards; }
-#era-banner .pic { width: calc(130 * var(--u)); height: calc(130 * var(--u)); object-fit: contain; margin-bottom: calc(-10 * var(--u)); filter: drop-shadow(0 4px 5px #27441d80); }
-#era-banner b { font-size: calc(38 * var(--u)); -webkit-text-stroke-width: calc(9 * var(--u)); }
+#era-banner.show { animation: era-in 0.5s cubic-bezier(0.2, 1.6, 0.4, 1) forwards, era-out 0.45s ease-in 2.1s forwards; }
+/* Over an open strip, for a player who is not taken away from it. */
+#ui.menu-open:not(.hushed) #era-banner { top: 42%; }
+#era-banner b { font-size: calc(46 * var(--u)); -webkit-text-stroke-width: calc(10 * var(--u)); }
+
+#age-line {
+  position: absolute;
+  left: 50%;
+  bottom: 9%;
+  z-index: 30;
+  margin: 0;
+  width: max-content;
+  max-width: 92%;
+  font-size: calc(25 * var(--u));
+  font-weight: 700;
+  line-height: 1.2;
+  text-align: center;
+  pointer-events: none !important;
+  transform: translate(-50%, 30%);
+  opacity: 0;
+  transition: opacity 0.3s, transform 0.3s;
+}
+
+#age-line.show { opacity: 1; transform: translate(-50%, 0); }
 
 @keyframes era-in {
   from { opacity: 0; transform: translate(-50%, -30%) scale(0.6); }

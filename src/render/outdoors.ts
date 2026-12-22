@@ -641,6 +641,11 @@ export class Birds {
     uploadFirst(this.flap, f.size, 1);
   }
 
+  /** Something has startled them: a flock flies up over a point, whatever the weather, and away to the upper right of the screen. */
+  start(x: number, z: number): void {
+    Object.assign(this.flock, { active: true, x: x - 4, z: z + 1, dx: 0.8, dz: -0.6, age: 0, size: FLOCK });
+  }
+
   /** Sends the flock away at once (weather effects were turned off). */
   clear(): void {
     this.flock.active = false;

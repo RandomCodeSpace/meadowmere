@@ -26,6 +26,7 @@ import { LAMP_LIGHT, LampPools, POOL, POOLS, lampColor } from './lamplight';
 import { PATH, PATH_LIGHT, PATH_PAINT_GLSL, YARD, pathAt, pathCode } from './paths';
 import { YARD_ERA, layYards, pavedAt } from './yards';
 import { Countryside } from './countryside';
+import type { View } from '../moment';
 import { Hearts, MAX_PARTICLES, POST, Particles, RIVER, Ripples, SEA, TREE_ROOTS, WET, Water, type Shores } from './effects';
 import { Boaters, FishShadows, WaterLights, waterPatches, windowsByWater } from './waterlife';
 import { boatingWeather, lanternNight, swimmingWeather } from '../sim/water';
@@ -164,6 +165,8 @@ const PRODUCT_COLORS: Partial<Record<BuildingKind, [number, number]>> = {
 const DUST_COLOR = 0xe9dcbb;
 const SMOKE_COLOR = 0xf4f1ea;
 const STEAM_COLOR = 0xffffff;
+/** What is heard while an age shows what it brings (see `animateScene`). */
+export type SceneCue = 'fire' | 'bell' | 'whistle' | 'light' | 'wind' | 'rise';
 /** The age whose works run on steam. */
 const STEAM_AGE = 4;
 /** Where smoke or steam leaves each look with a chimney, relative to its centre (x, height, z). */
@@ -246,8 +249,10 @@ const ERA_BEAM_SECONDS = 1.05;
 const ERA_WAVE_START = 0.3;
 const ERA_MIN_WAVE = 1.85;
 const ERA_MAX_WAVE = 3.0;
+const ERA_OUTER_WAVE = 0.4;
 const ERA_SQUASH_SEC = 0.16;
 const ERA_POP_SEC = 0.42;
+const ERA_HOP_SEC = 0.5;
 const ERA_WAVE_FEATHER = 2.4;
 const ERA_RING_BAND = 3.2;
 const ERA_SHADOW_STEP = 0.16;
@@ -317,7 +322,10 @@ interface EraTransition {
   fromEra: number;
   toEra: number;
   start: number;
+  /** Seconds of the light on its way: over the town, and in all; and how far each reaches. */
   waveDur: number;
+  townDur: number;
+  townRadius: number;
   maxRadius: number;
   settleAt: number;
   shadowAt: number;
@@ -1233,6 +1241,8 @@ export class GameRenderer {
   private smokeRound = 0;
   private smokeColor = srgb(SMOKE_COLOR);
   private steamColor = srgb(STEAM_COLOR);
+  private lampColor = srgb(0xfff0b0);
+  private leafWhite = srgb(0xfdfaf0);
   private mistColor = srgb(0xdcf3ff);
   private cropColors = new Map<CropKind, [THREE.Color, THREE.Color]>();
   private dustColor = srgb(DUST_COLOR);
@@ -1306,6 +1316,8 @@ export class GameRenderer {
   private pendingEraStart: { from: number; to: number } | null = null;
   private eraTransition: EraTransition | null = null;
   private eraItems: EraItem[] = [];
+  /** Houses that only hop as the light passes, and when. */
+  private eraHops: { building: Building; delay: number }[] = [];
   private eraBeam: THREE.Mesh | null = null;
   private eraBeamMat: THREE.ShaderMaterial | null = null;
   private eraRing: THREE.Mesh | null = null;
@@ -2038,6 +2050,7 @@ export class GameRenderer {
   /** Railway, wires, turbines and gardens in the air on the land past the map's edge, by age. */
   readonly country: Countryside;
   private countryDue = false;
+  private countryAge = 0;
   testLandmarks: LandmarkSteps | null = null;
   /** The sign beside the landmark that can be worked on now, or null: out there only, never over the village (on the map its pin stands for it). */
   private landmarkSign: { kind: LandmarkKind; x: number; y: number; z: number } | null = null;
@@ -2908,7 +2921,7 @@ export class GameRenderer {
   private updateIcons(state: GameState, alpha: number, time: number): void {
     for (const layer of this.icons.values()) layer.begin();
     this.marks.count = 0;
-    if (this.arranging || this.world) {
+    if (this.arranging || this.world || this.hushed) {
       for (const layer of this.icons.values()) layer.end();
       return;
     }
@@ -3234,7 +3247,7 @@ export class GameRenderer {
     for (let i = 0; i < ERA_SHELLS; i++) {
       const o = i * 4;
       this.shells[o] = x + (Math.random() - 0.5) * 7;
-      this.shells[o + 1] = 5 + Math.random() * 2.5;
+      this.shells[o + 1] = 6.5 + Math.random() * 2.5;
       this.shells[o + 2] = y + (Math.random() - 0.5) * 7;
       this.shells[o + 3] = 0.25 + i * ERA_SHELL_GAP;
       this.shellCount++;
@@ -3265,7 +3278,7 @@ export class GameRenderer {
         this.particles.spawn(
           this.shells[o]!, this.shells[o + 1]!, this.shells[o + 2]!,
           Math.cos(turn) * ring * speed, up * speed + 0.6, Math.sin(turn) * ring * speed,
-          1.0 + Math.random() * 0.4, 0.16 + Math.random() * 0.06, 0.25, 1.6, k % 5 === 0 ? this.sparkleColor : color,
+          1.2 + Math.random() * 0.5, 0.26 + Math.random() * 0.1, 0.22, 1.5, k % 5 === 0 ? this.sparkleColor : color,
         );
       }
     }
@@ -3283,6 +3296,112 @@ export class GameRenderer {
         0.48 + Math.random() * 0.28, 0.13 + Math.random() * 0.08, 1, 1.2,
         this.dirtColors[i % this.dirtColors.length]!,
       );
+    }
+  }
+
+  // ---- What an age brings, seen for the first time ---------------------------
+
+  /** The scene of an age that begins (see src/moment.ts): the age, and when it was raised (null while it waits). */
+  private act: { age: number; since: number | null; next: number; strokes: number } | null = null;
+  /** What is to be heard of it now. */
+  private cues: SceneCue[] = [];
+  /** No signs over the village: nothing asks for anything while an age begins. */
+  hushed = false;
+
+  /** An age is about to begin (from 1): what it brings waits for its cue. */
+  stageAge(age: number): void {
+    this.act = { age, since: null, next: 0, strokes: 0 };
+    this.cues.length = 0;
+    this.country.stage(age);
+  }
+
+  /** Where to look for it, or null when there is nothing to see. The first ages have something small in the village itself. */
+  ageScene(): View | null {
+    const age = this.act?.age;
+    if (!age) return null;
+    if (age >= 4) return this.country.outlook();
+    const b = age === 2 ? this.sceneMarket() : this.hall;
+    if (!b) return null;
+    const def = BUILDINGS[b.kind], high = age === 2 ? 2.4 : 4;
+    return { x: b.x + def.w / 2 - high / 2, z: b.y + def.h / 2 - high / 2, span: age === 2 ? 7.5 : 9 };
+  }
+
+  private sceneMarket(): Building | undefined {
+    return this.lastState?.buildings.find((b) => isKind(b.kind, 'market') && !b.construction);
+  }
+
+  /** Its cue. */
+  raiseScene(): void {
+    if (!this.act) return;
+    this.act.since = this.clock;
+    this.country.raise();
+  }
+
+  /** It is over or was cut short. */
+  endScene(): void {
+    this.act = null;
+    this.cues.length = 0;
+    this.country.release();
+  }
+
+  /** What is to be heard now, once each, or null. */
+  consumeCue(): SceneCue | null {
+    return this.cues.shift() ?? null;
+  }
+
+  private animateScene(): void {
+    const { act, country } = this;
+    if (!act || act.since === null) return;
+    const t = this.clock - act.since;
+    for (const cue of country.cues.splice(0)) {
+      this.cues.push(cue);
+      const { x, y, z } = cue === 'light' ? country.spark : cue === 'whistle' ? country.funnel : { x: 0, y: 0, z: 0 };
+      if (cue === 'light') this.spawnEraSparkles(x, z, y - 0.3, 0.3, 16);
+      if (cue === 'whistle') for (let i = 0; i < 5; i++) this.puffSteam(x + (Math.random() - 0.5) * 0.5, y + Math.random() * 0.4, z + (Math.random() - 0.5) * 0.5, 1.5);
+    }
+    if (t < act.next) return;
+    act.next = t + 0.12;
+    const b = act.age === 2 ? this.sceneMarket() : this.hall;
+    if (act.age === 2 && b) {
+      // The first fires: thick smoke, and a few sparks with it.
+      const def = BUILDINGS[b.kind];
+      act.next = t + 0.3;
+      this.particles.spawn(
+        b.x + def.w / 2 - 0.3 + (Math.random() - 0.5) * 0.3, 1.4, b.y + def.h / 2 - 0.3 + (Math.random() - 0.5) * 0.3, 0.22 + Math.random() * 0.12, 0.42 + Math.random() * 0.15, -0.2 - Math.random() * 0.1,
+        3.2 + Math.random() * 0.8, 0.8 + Math.random() * 0.4, -0.05, 0.4, this.smokeColor, 0.6, 0, 0.6,
+      );
+      if (act.strokes++ % 4 === 0) this.spawnEraSparkles(b.x + def.w / 2, b.y + def.h / 2, 1.4, 0.7, 4);
+      if (act.strokes === 1) this.cues.push('fire');
+    } else if (act.age === 3 && b && t > 0.5 + act.strokes * 1.05 && act.strokes < 4) {
+      // The bells: at each stroke a ring of gold from the tower, at the first the birds fly up.
+      const def = BUILDINGS[b.kind], x = b.x + def.w / 2, z = b.y + def.h / 2;
+      if (act.strokes++ === 0) this.birds.start(x - 1, z + 3);
+      this.cues.push('bell');
+      for (let i = 0; i < 18; i++) {
+        const a = (i / 18) * Math.PI * 2;
+        this.particles.spawn(x + Math.cos(a) * 0.5, 3.4, z + Math.sin(a) * 0.5, Math.cos(a) * 2.3, 0.25, Math.sin(a) * 2.3, 0.9, 0.15, -0.02, 1.6, this.sparkleColor);
+      }
+    } else if (act.age === 4) {
+      if (country.funnel.on) this.puffSteam(country.funnel.x, country.funnel.y, country.funnel.z, 0.8);
+    } else if (act.age === 5) {
+      const { spark } = country;
+      country.eachLight((x, y, z) => this.particles.spawn(x + 0.4, y + 0.4, z + 0.4, 0, 0, 0, 0.5, 2.3, 0, 0, this.lampColor, 0, 0, 1));
+      if (spark.on) {
+        this.particles.spawn(spark.x + 0.4, spark.y + 0.4, spark.z + 0.4, 0, 0, 0, 0.35, 1.5, 0, 0, this.lampColor, 0, 0, 1);
+        this.spawnEraSparkles(spark.x, spark.z, spark.y - 0.2, 0.15, 3);
+      }
+    } else if (act.age === 6) {
+      // What the first wind takes along.
+      const v = this.view;
+      for (let i = 0; i < 2; i++) {
+        this.particles.spawn(
+          v.x - 5 + Math.random() * 12, 2.5 + Math.random() * 3.5, v.z - 5 + Math.random() * 12, 3 + Math.random(), 0.1, -1.4 - Math.random(),
+          1.6, 0.13 + Math.random() * 0.06, 0.02, 0.1, i ? this.leafWhite : this.sparkleColor, 0, 1 + Math.random(),
+        );
+      }
+    } else if (act.age === 7 && t > 0.8 && t < 2.2) {
+      const f = country.airfield;
+      if (f) this.spawnEraDust(f.x, f.z, 2.2, 2.2, 6);
     }
   }
 
@@ -3364,6 +3483,7 @@ export class GameRenderer {
   }
 
   private clearEraTransition(): void {
+    this.eraHops.length = 0;
     this.pendingEraStart = null;
     this.eraTransition = null;
     this.eraItems.length = 0;
@@ -3420,8 +3540,8 @@ export class GameRenderer {
           uBand: { value: ERA_RING_BAND },
         },
         transparent: true,
+        // Laid over the ground, not added to it: on water and sand added light goes white.
         depthWrite: false,
-        blending: THREE.AdditiveBlending,
       });
       this.eraRing = new THREE.Mesh(ringGeo, this.eraRingMat);
       this.eraRing.frustumCulled = false;
@@ -3437,6 +3557,12 @@ export class GameRenderer {
     const originX = hall ? hall.x + BUILDINGS[hall.kind].w / 2 : MAP_W / 2;
     const originZ = hall ? hall.y + BUILDINGS[hall.kind].h / 2 : MAP_H / 2;
     let maxDist = 0;
+    const far: number[] = [];
+    for (const b of this.lastState?.buildings ?? []) {
+      const def = BUILDINGS[b.kind];
+      // What grew wild and the rocks are no part of the town, on bought land either.
+      if (def.w > 1 && this.lastState && b.id >= this.lastState.wildBelow) far.push(Math.hypot(b.x + def.w / 2 - originX, b.y + def.h / 2 - originZ));
+    }
     for (let i = 0; i < this.eraItems.length; i++) {
       const item = this.eraItems[i]!;
       if (item.isHall) continue;
@@ -3445,23 +3571,37 @@ export class GameRenderer {
     }
     for (let i = 0; i < this.roads.length; i++) {
       const r = this.roads[i]!;
+      // The old road out to the edge of the map is no part of the town: the light would race over it to get there.
+      if (this.lastState && onWildLand(this.lastState, r)) continue;
       const d = Math.hypot(r.x + 0.5 - originX, r.y + 0.5 - originZ);
       if (d > maxDist) maxDist = d;
     }
     const maxRadius = Math.max(12, maxDist + 2.5);
-    const waveDur = Math.min(ERA_MAX_WAVE, Math.max(ERA_MIN_WAVE, 1.5 + maxDist * 0.045));
+    // The light takes its time over the town, where nearly every house stands, and hurries on to what lies far out.
+    const townRadius = Math.min(maxRadius, Math.max(9, (far.sort((a, b) => a - b)[Math.floor(far.length * 0.75)] ?? 0) + 3));
+    const townDur = Math.min(ERA_MAX_WAVE, Math.max(ERA_MIN_WAVE, 1.5 + townRadius * 0.045));
+    const waveDur = townDur + (maxRadius > townRadius ? ERA_OUTER_WAVE : 0);
+    const reaches = (d: number): number => ERA_WAVE_START + (d <= townRadius ? (d / townRadius) * townDur : townDur + ((d - townRadius) / (maxRadius - townRadius)) * ERA_OUTER_WAVE);
     for (let i = 0; i < this.eraItems.length; i++) {
       const item = this.eraItems[i]!;
       if (item.isHall) {
         item.delay = 0;
       } else {
         const d = Math.hypot(item.cx - originX, item.cy - originZ);
-        item.delay = ERA_WAVE_START + (d / maxRadius) * waveDur;
+        item.delay = reaches(d);
       }
+    }
+    // Houses that keep the look of their own level answer the light too: each hops as it passes.
+    this.eraHops.length = 0;
+    for (const b of this.lastState?.buildings ?? []) {
+      const def = BUILDINGS[b.kind];
+      if (def.w < 2 || def.flat || def.onWater || b.id === hall?.id || !this.lastState || b.id < this.lastState.wildBelow || this.eraItems.some((item) => item.building.id === b.id)) continue;
+      const d = Math.hypot(b.x + def.w / 2 - originX, b.y + def.h / 2 - originZ);
+      if (d <= maxRadius) this.eraHops.push({ building: b, delay: reaches(d) });
     }
     const settleAt = Math.max(ERA_BEAM_SECONDS, ERA_HALL_SWAP + ERA_HALL_POP, ERA_WAVE_START + waveDur + ERA_POP_SEC);
     this.eraTransition = {
-      originX, originZ, fromEra, toEra, start: this.clock, waveDur, maxRadius, settleAt, shadowAt: this.clock - ERA_SHADOW_STEP,
+      originX, originZ, fromEra, toEra, start: this.clock, waveDur, townDur, townRadius, maxRadius, settleAt, shadowAt: this.clock - ERA_SHADOW_STEP,
     };
     this.eraWaveUniforms.uPath.value.y = GameRenderer.pathStyle(fromEra);
     this.eraWaveUniforms.uEraWave.value.set(originX, originZ, 0, ERA_WAVE_FEATHER);
@@ -3533,7 +3673,9 @@ export class GameRenderer {
     // Expanding ground wave ring + terrain path colour uniform
     if (elapsed >= ERA_WAVE_START) {
       const wt = Math.min(1, (elapsed - ERA_WAVE_START) / tr.waveDur);
-      const radius = wt * tr.maxRadius;
+      const run = elapsed - ERA_WAVE_START;
+      const radius = run <= tr.townDur ? (run / tr.townDur) * tr.townRadius
+        : tr.townRadius + Math.min(1, (run - tr.townDur) / ERA_OUTER_WAVE) * (tr.maxRadius - tr.townRadius);
       this.eraWaveUniforms.uEraWave.value.set(tr.originX, tr.originZ, radius, ERA_WAVE_FEATHER);
       if (this.eraRing && this.eraRingMat) {
         const outer = radius + ERA_RING_BAND * 1.4;
@@ -3544,8 +3686,22 @@ export class GameRenderer {
         this.eraRingMat.uniforms.uOuter!.value = outer;
         const fadeIn = Math.min(1, (elapsed - ERA_WAVE_START) / 0.16);
         const fadeOut = wt < 0.72 ? 1 : Math.max(0, (1 - wt) / 0.28);
-        this.eraRingMat.uniforms.uOpacity!.value = fadeIn * fadeOut * 0.58;
+        this.eraRingMat.uniforms.uOpacity!.value = fadeIn * fadeOut * 0.62;
       }
+    }
+
+    for (let i = this.eraHops.length - 1; i >= 0; i--) {
+      const { building, delay } = this.eraHops[i]!;
+      const p = (elapsed - delay) / ERA_HOP_SEC;
+      if (p < 0) continue;
+      const drawn = this.drawn.get(building.id);
+      if (drawn) {
+        const up = p < 1 ? Math.sin(p * Math.PI) * (1 - p * 0.4) : 0;
+        this.pool(drawn.key).add(building.id, this.placeMatrix(building, 1 - 0.07 * up, 1 + 0.17 * up, drawn.turns));
+      }
+      if (p < 1 && drawn) continue;
+      this.eraHops[i] = this.eraHops[this.eraHops.length - 1]!;
+      this.eraHops.pop();
     }
 
     // Staggered building transformations
@@ -3652,6 +3808,11 @@ export class GameRenderer {
       }
       item.phase = 3;
     }
+    for (const { building } of this.eraHops) {
+      const drawn = this.drawn.get(building.id);
+      if (drawn) this.pool(drawn.key).add(building.id, this.placeMatrix(building, 1, 1, drawn.turns));
+    }
+    this.eraHops.length = 0;
     this.eraItems.length = 0;
     this.eraTransition = null;
     this.eraWaveUniforms.uEraWave.value.z = -1;
@@ -4058,6 +4219,7 @@ export class GameRenderer {
     }
     for (const b of this.ships.berths) spots.push(b.x + 1.6, 2, b.z + 1.6, -3);
     this.landmarks.lamps(spots);
+    this.country.lamps(spots);
     this.lampGlows.set(spots, lamps / 4);
     spots.length = lamps;
   }
@@ -4146,6 +4308,11 @@ export class GameRenderer {
       this.countryDue = false;
       const terrain = this.border.terrain;
       this.country.place(this.border.land!, (x, z) => terrain.heightAt(x, z), this.border.stands, this.ships.berths);
+    }
+    if (this.countryAge !== this.shownAge) {
+      // Its pylons carry lamps of their own.
+      this.countryAge = this.shownAge;
+      this.glowRev = -1;
     }
     this.country.update(time, dt, this.shownAge, sky.wind, this.detail === Detail.Far, isNight(sky.day), this.shows);
     this.ships.update(time, Math.min(LAST_AGE, Math.max(0, this.shownEra) + 1), sky.wind, this.shows);
@@ -4254,6 +4421,7 @@ export class GameRenderer {
     this.animatePops();
     this.animateWiggles();
     this.animateEraTransition();
+    this.animateScene();
     this.updateDetail();
     this.updateWeather(state, time, dt);
     if (this.detail === Detail.Chunks) {

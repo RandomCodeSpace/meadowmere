@@ -441,7 +441,36 @@ export class Hud {
   // ---- Toasts and floating rewards ---------------------------------------------
 
   /**
-   * A banner across the middle of the screen for a new era, gone again after a
+   * While an age begins the numbers, buttons and signs step aside, and news waits: what is on the screen is the village,
+   * and the name of the age or the one line of what it brings.
+   */
+  hush(on: boolean): void {
+    this.ui.classList.toggle('hushed', on);
+    this.held = on;
+    if (on) this.later.unshift(...[...this.toasts.children].map((el) => (el as HTMLElement).dataset).filter((d) => d.text).map((d) => ({ text: d.text!, kind: d.kind as MessageKind, picture: d.picture ?? '' })));
+    if (on) this.toasts.replaceChildren();
+    else this.nextToast();
+  }
+
+  private held = false;
+
+  /** One line across the lower part of the screen about what an age has brought; null takes it away. */
+  ageLine(text: string | null): void {
+    let line = this.ui.querySelector<HTMLElement>('#age-line');
+    if (!line) {
+      if (!text) return;
+      line = document.createElement('p');
+      line.id = 'age-line';
+      line.className = 'cut';
+      line.setAttribute('aria-live', 'polite');
+      this.ui.append(line);
+    }
+    if (text) line.textContent = text;
+    line.classList.toggle('show', text !== null);
+  }
+
+  /**
+   * The name of a new era under its hall, gone again after a
    * few seconds. One element, reused; it never takes a touch.
    */
   celebrate(era: number): void {
@@ -457,7 +486,7 @@ export class Hud {
       });
       this.ui.append(banner);
     }
-    banner.innerHTML = `${pictureOf(def.hall, era, this.baseUrl)}<b class="cut">${def.name}</b><small class="cut">${era + 1}/${ERAS.length}</small>`;
+    banner.innerHTML = `<b class="cut">${def.name}</b><small class="cut">${era + 1}/${ERAS.length}</small>`;
     banner.hidden = false;
     // Restart the animation when a second era comes before the first banner is gone.
     banner.classList.remove('show');
@@ -487,6 +516,7 @@ export class Hud {
 
   /** Two at a time, and one over the map with its signs. */
   private nextToast(): void {
+    if (this.held) return;
     const most = this.ui.classList.contains('map-open') ? 1 : 2;
     while (this.later.length && this.toasts.children.length < most) {
       const { text, kind, picture } = this.later.shift()!;
@@ -498,6 +528,8 @@ export class Hud {
     const el = document.createElement('div');
     el.className = `toast ${kind}`;
     el.dataset.text = text;
+    el.dataset.kind = kind;
+    if (picture) el.dataset.picture = picture;
     // The coin is an inline image, so a space alone can leave it on a line of its own.
     setHtml(el, picture + escapeHtml(text).replace(/([+−]?[\d,]+) 🪙/g, '<span class="coin-amount">$1 🪙</span>'));
     this.toasts.append(el);

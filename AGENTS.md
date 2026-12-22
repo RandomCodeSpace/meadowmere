@@ -329,6 +329,10 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   Edit mode (from the map or a panel's Move) is `editor.ts` (gestures and what the strip offers, `EditView`)
   and `editstrip.ts` (its markup only, on the shared strip). While it is open `main.ts` stops the clock and draws the draft
   (`renderer.continueWith`), and `this.state` stays the old village, so a save, reload or Cancel needs no undoing.
+- `src/moment.ts` — the order of things when an age begins (light, name, out, there, home) and where the camera is; no three.js, so
+  `tests/moment.test.ts` plays it. What the age shows is `GameRenderer.stageAge`, `ageScene` and `raiseScene`: for the first two something in the
+  village, from Steam Town on the countryside, where each thing waits for its cue (`Countryside.stage`, `raise`, `release`) and then goes on by itself.
+  It uses the particles and models that are there, no shader of its own. The line about it is in `AGE_LINES` in `main.ts`.
 - `src/main.ts` — wires the above together: game loop, saving, tools.
 - `art/` — Blender Python that generates every model. `art/common.py` holds the conventions
   (1 unit = 1 tile, front faces -Y, flat colours only). Outputs land in `art/models` (GLB) and
