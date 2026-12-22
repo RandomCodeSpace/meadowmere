@@ -1,6 +1,6 @@
 import {
   ALLOWANCE_BELOW, ALLOWANCE_RATE, BUILDINGS, EAT_SECONDS, ERAS,
-  CANAL_DIG_SECONDS, CANAL_MAX_WORKERS, MAP_H, MAP_W, MATERIALS, MAX_LEVEL, MOVE_IN_HAPPINESS, PERK_ORDER, PLOT_COUNT, STORES, TAX_RATE, TICK, isKind,
+  CANAL_DIG_SECONDS, CANAL_MAX_WORKERS, MAP_H, MAP_W, MATERIALS, MAX_LEVEL, MOVE_IN_HAPPINESS, PERK_ORDER, PLOT_COUNT, STORES, TAX_RATE, TICK, improveSeconds, isKind,
   type BuildingDef, type BuildingKind, type CropDef, type CropKind, type Material, type Region,
 } from '../../src/sim/defs';
 import { finishDig } from '../../src/sim/citizens';
@@ -10,7 +10,7 @@ import { activeFish, catchFish, collectBatch, fishingSpot, type Fish } from '../
 import { cropSeason } from '../../src/sim/seasons';
 import { seasonAt } from '../../src/sim/weather';
 import { doorstep, recompute, stepEconomy } from '../../src/sim/sim';
-import { LAST_ERA, eraNeeds, populationCap, regionEra } from '../../src/sim/eras';
+import { LAST_ERA, eraNeeds, leftBehind, populationCap, regionEra, type GroupState } from '../../src/sim/eras';
 import {
   ROAD_Y, buyPlot, centreOf, cropStage, filledCanalCount, harvestCrop, isIrrigated, landError, landLevel, landPrice, markCanal, newGame, onWildLand, plotOfTile,
   plotPrice, plotRect, ringPlotsBought, ringPriceFor,
@@ -348,7 +348,7 @@ export function pickCropToPlant(
   return pickBestCrop(catalog, state.level, state.coins, opts.mode, undefined, season);
 }
 
-/** Materials kept back for the active goal (era hall, era buildings, goal building), read from `defs.ts`. */
+/** Materials kept back for the active goal (era hall, what is left behind, goal building), read from `defs.ts`. */
 export function materialReserve(state: GameState): Partial<Record<Material, number>> {
   const keep: Partial<Record<Material, number>> = {};
   const addMax = (def: BuildingDef): void => {
@@ -360,8 +360,15 @@ export function materialReserve(state: GameState): Partial<Record<Material, numb
     const hall = townHall(state);
     const next = hall ? BUILDINGS[hall.kind].upgradeTo : undefined;
     if (next) addMax(BUILDINGS[next]);
-    for (const need of eraNeeds(state, state.era + 1)) {
-      if (need.kind === 'building' && !need.met && need.building) addMax(BUILDINGS[need.building]);
+  }
+  if (isEraGoal(state) || cq?.quest.group) {
+    for (const g of leftBehind(state)) {
+      if (cq?.quest.group && g.group !== cq.quest.group) continue;
+      for (const { kind } of g.missing) addMax(BUILDINGS[kind]);
+      for (const id of g.behind) {
+        const to = BUILDINGS[state.byId.get(id)!.kind].upgradeTo;
+        if (to) addMax(BUILDINGS[to]);
+      }
     }
   }
   return keep;
@@ -838,8 +845,9 @@ function recordUpgrade(ctx: ActionCtx, from: BuildingKind, to: BuildingKind): vo
       from,
       to,
       tier: ctx.catalog.tierOf[to] ?? 2,
-      wallTime: ctx.state.time + ctx.awaySeconds,
-      activeTime: ctx.activeTime,
+      // When the work is done.
+      wallTime: ctx.state.time + ctx.awaySeconds + improveSeconds(to),
+      activeTime: ctx.activeTime + improveSeconds(to),
     });
   }
 }
@@ -1165,11 +1173,7 @@ function trySupplyMaterials(ctx: ActionCtx, def: BuildingDef): boolean {
   return false;
 }
 
-/**
- * Working towards the next era: raise the hall once it can be, otherwise put
- * up (or improve into) the first building the era asks for that is open now,
- * or build an upstream producer if a required material is missing.
- */
+/** Working towards the next era: raise the hall once it can be, otherwise bring up what is still behind. */
 function eraAction(ctx: ActionCtx): boolean {
   const { state } = ctx;
   const hall = townHall(state);
@@ -1177,30 +1181,33 @@ function eraAction(ctx: ActionCtx): boolean {
   if (upgradeError(state, hall) === null) return executeUpgrade(ctx, hall);
   const nextHall = BUILDINGS[hall.kind].upgradeTo ? BUILDINGS[BUILDINGS[hall.kind].upgradeTo!] : null;
   if (nextHall && !hasMaterials(state, nextHall) && trySupplyMaterials(ctx, nextHall)) return true;
-  for (const need of eraNeeds(state, state.era + 1)) {
-    if (need.kind !== 'building' || need.met || !need.building) continue;
-    const def = BUILDINGS[need.building];
-    if (!def.category) {
-      // An improvement (a covered market): improve the first of its kind that can be.
-      for (const b of state.buildings) {
-        if (BUILDINGS[b.kind].upgradeTo === need.building && upgradeError(state, b) === null) return executeUpgrade(ctx, b);
-      }
-      if (!hasMaterials(state, def) && trySupplyMaterials(ctx, def)) return true;
-      continue;
-    }
+  return groupAction(ctx, leftBehind(state));
+}
+
+/** Builds what these groups still miss, then improves what is behind, the nearest to the hall first. */
+function groupAction(ctx: ActionCtx, groups: readonly GroupState[]): boolean {
+  const { state } = ctx;
+  for (const { kind } of groups.flatMap((g) => g.missing)) {
+    const def = BUILDINGS[kind];
     if (state.level < def.level || state.era < (def.era ?? 0)) continue;
-    if (def.region) continue; // Regions are bought towards by tryBuyTowardsRegion, and their goals build there.
+    // Regions are bought towards by tryBuyTowardsRegion, and their goals build there.
+    if (def.region) continue;
     if (!hasMaterials(state, def)) {
       if (trySupplyMaterials(ctx, def)) return true;
       continue;
     }
     if (state.coins < def.cost) continue;
     const homes = getHomes(state);
-    const b = tryBuild(state, def.kind, centroid(state, homes), homes, def.beautyRadius ?? 0);
-    if (b) {
+    if (tryBuild(state, def.kind, centroid(state, homes), homes, def.beautyRadius ?? 0)) {
       ctx.totalActions++;
       return true;
     }
+  }
+  for (const id of groups.flatMap((g) => g.behind)) {
+    const b = state.byId.get(id)!;
+    const error = upgradeError(state, b);
+    if (error === null) return executeUpgrade(ctx, b);
+    if ((error === 'wood' || error === 'stone') && trySupplyMaterials(ctx, BUILDINGS[BUILDINGS[b.kind].upgradeTo!])) return true;
   }
   return false;
 }
@@ -1210,6 +1217,7 @@ function questBuildAction(ctx: ActionCtx): boolean {
   const cq = currentQuest(state);
   if (!cq) return false;
   if (isEraGoal(state)) return eraAction(ctx);
+  if (cq.quest.group) return groupAction(ctx, leftBehind(state).filter((g) => g.group === cq.quest.group));
   if (cq.quest.id === 'canal' || cq.quest.building === 'canal') return canalAction(ctx);
   const text = cq.quest.text.toLowerCase();
 
@@ -1427,7 +1435,7 @@ function takeOneAction(ctx: ActionCtx): boolean {
   // (happiness comes and goes with the hour and the weather, so it does not stop the saving).
   const hall = townHall(state);
   const eraReserve = hall && isEraGoal(state) && BUILDINGS[hall.kind].upgradeTo
-    && eraNeeds(state, state.era + 1).every((n) => n.met || (n.kind !== 'population' && n.kind !== 'building'))
+    && eraNeeds(state, state.era + 1).every((n) => n.met || (n.kind !== 'population' && n.kind !== 'group'))
     ? upgradePrice(hall.kind)! : 0;
 
   // Quests and land purchases.

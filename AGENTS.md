@@ -61,8 +61,12 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   Code that means "a decoration" uses `isDecoration`, never a tab: decorations sit in several.
   `variants.ts` picks which look-alike model (`MODEL_VARIANTS`, `ANIMAL_VARIANTS`, `CITIZEN_BODIES`,
   `CITIZEN_HEADS` in `defs.ts`) each tree, rock, animal and villager is drawn with, from a hash.
-  Buildings improve in place along `upgradeTo` (cottage, town hall, market, tavern); code that
+  Buildings improve in place along `upgradeTo` (chains of any length: data in `defs.ts` only); code that
   looks for a kind by name uses `isKind(kind, 'market')` or `townHall(state)` so every tier counts.
+  Improving takes time (`improveSeconds`: `IMPROVE_SECONDS` by level, `EraDef.raiseSeconds` for the hall;
+  never over 30 minutes), any number at once. `upgradeBuilding` pays and sets `Building.improvement`;
+  until `finishImprovement` the building stays what it was and keeps working. `cancelImprovement` gives
+  everything back. `state.sites` holds what is being built and improved (improvements are saved as `im`).
   There are four resources (`RESOURCE_INFO` in `defs.ts`, the one table of where each comes from and what
   it is for; read it through `resourceInfo(what, era)` in `eras.ts`, because the two materials can change
   with the era: `EraDef.materials`): coins without limit, and food, wood and stone in one store
@@ -78,7 +82,13 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   `pnpm balance -- --loopholes-only` hunts for ways round this in played villages, and must find none.
   `eras.ts` is the five settlement eras (`ERAS` in `defs.ts`: Hamlet, Village, Town, Market Town,
   City). The era is the town hall's tier (`state.era`, derived): raising the hall needs the era's
-  villagers, happiness and buildings (`eraNeeds`); each era caps the population, opens buildings
+  villagers and happiness, and nothing left behind (`eraNeeds`). `leftBehind` is the one list of what is:
+  by group (homes, farm, work, services, storage: `groupOf`), every building without every improvement
+  its eras have opened or still being worked on, and every essential that does not stand
+  (`EraDef.needs`: homes, fields, and one of each building named so far). The rule, the hall's panel, the
+  goals (`Quest.group`, made by `readyGoals`) and the guide all read it. No improvement may need more than
+  the next hall does (`tests/upkeep.test.ts` checks every chain and era). `buildLimit(kind, era)` is how many
+  of a kind an era allows. Each era caps the population, opens buildings
   (`BuildingDef.era`) and outer regions (`REGION_ERA`). Saves from before eras are placed in the era
   their hall and head count call for. Goals (`quests.ts`) name the building (`Quest.building`) or
   era (`Quest.era`) they ask for; a goal never asks for a building its era has not opened yet.
@@ -192,7 +202,7 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   ships 192 px copies of only the thumbnails the menus show. Nothing generated is committed, so it
   cannot fall behind the GLBs, and a machine without Blender builds the game from what is in `art/`.
 - `public/probe.html` — standalone page that measures the real frame rate on a phone.
-- `tests/sim.test.ts` — the rules. `tests/regions.test.ts` — the outer regions, caravans, the camera limits. `tests/water.test.ts` — fish, the fish book, water buildings, leisure on the water. `tests/perks.test.ts` — perks, automation, storage limits, saves. `tests/resources.test.ts` — the four resources, helpers, and that nothing comes from nothing. `tests/old-saves.test.ts` — real saves from before the four resources (`tests/fixtures/`). `tests/boundaries.test.ts` — fence and wall pieces. `tests/pack.test.ts` — the model pack and thumbnails against
+- `tests/sim.test.ts` — the rules. `tests/regions.test.ts` — the outer regions, caravans, the camera limits. `tests/water.test.ts` — fish, the fish book, water buildings, leisure on the water. `tests/perks.test.ts` — perks, automation, storage limits, saves. `tests/resources.test.ts` — the four resources, helpers, and that nothing comes from nothing. `tests/upkeep.test.ts` — nothing left behind, improvements that take time. `tests/helpers.ts` — `improve`, `put`, `catchUp` and other small helpers for tests. `tests/old-saves.test.ts` — real saves from before the four resources (`tests/fixtures/`). `tests/boundaries.test.ts` — fence and wall pieces. `tests/pack.test.ts` — the model pack and thumbnails against
   their sources in `art/`. `tests/places.test.ts` — the map's geometry, the places it lists, picking by line of sight. `tests/e2e/` — the browser play tests.
 
 ## Rules for every agent, on every machine

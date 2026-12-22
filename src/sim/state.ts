@@ -3,7 +3,7 @@
 
 import {
   BASE_STORAGE, BASE_KIND, BUILDINGS, BUILD_LIMITS, CROPS, IRRIGATION_RADIUS, LEVEL_XP, MAP_H, MAP_W,
-  MAX_HELP, MAX_LEVEL, ORDER_SLOTS, PERKS, PERK_ORDER, REFUND, START_COINS, START_FOOD, WATER_VERSION, isKind,
+  MAX_HELP, MAX_LEVEL, ORDER_SLOTS, PERKS, PERK_ORDER, REFUND, START_COINS, START_FOOD, WATER_VERSION, improveSeconds, isKind,
   LAND_LEVEL_CAP, LAND_LEVEL_FIRST, LAND_PLOTS_PER_LEVEL, LAND_PRICE_BASE, LAND_PRICE_GROWTH, LAND_PRICE_ROUND,
   LAND_PRICE_STEP, LAND_XP_SHARE, RING_PRICE_BASE, RING_PRICE_STEP,
   MATERIALS, OUTCROP_STONE, ROCK_STONE, TREE_REGROW_SECONDS, TREE_WOOD,
@@ -30,6 +30,11 @@ export interface Building {
   y: number;
   crop: Crop | null;
   construction?: { kind: BuildingKind; startedAt: number };
+  /**
+   * Being improved into this kind. Until it is done the building stays what it
+   * was: its homes, its work and its room in the store all go on.
+   */
+  improvement?: { to: BuildingKind; startedAt: number };
   /** Pens only: game time (seconds) when the batch now being made was started. */
   batchStart: number;
   // The rest is only meaningful for homes.
@@ -105,6 +110,8 @@ export type GameEvent =
   | { type: 'merchant'; arrived: boolean }
   | { type: 'caravan'; arrived: boolean }
   | { type: 'lanterns' }
+  /** A building has become the next kind up. The town hall says so with `era` instead. */
+  | { type: 'improved'; building: number }
   /** The town hall was raised: the village is now in this era (see ERAS). */
   | { type: 'era'; era: number };
 
@@ -270,6 +277,7 @@ export interface GameState {
    * (trees, rocks). Clearing it can yield materials but never a coin refund.
    */
   wildBelow: number;
+  /** Buildings being built or improved, so only those need a clock. Derived. */
   sites: Building[];
   /** A felled wild tree keeps its original id, but the tile is free to build on. */
   regrowth: { id: number; kind: BuildingKind; x: number; y: number; cutAt: number }[];
@@ -972,8 +980,14 @@ export function buildingCount(state: GameState, kind: BuildingKind): number {
   return count;
 }
 
+/** How many of a kind (of any level) a village in `era` may have, or undefined for as many as it likes. */
+export function buildLimit(kind: BuildingKind, era: number): number | undefined {
+  const limits = BUILD_LIMITS[BASE_KIND[kind]];
+  return limits?.[Math.min(era, limits.length - 1)];
+}
+
 export function atBuildLimit(state: GameState, kind: BuildingKind): boolean {
-  const cap = BUILD_LIMITS[BASE_KIND[kind]]?.[state.era];
+  const cap = buildLimit(kind, state.era);
   return cap !== undefined && buildingCount(state, kind) >= cap;
 }
 
@@ -1137,10 +1151,14 @@ export function placeBuilding(state: GameState, kind: BuildingKind, x: number, y
   return b;
 }
 
-/** Only active projects and cleared tiles need a clock. */
+/** Finishes what is being built and improved, and grows felled trees again: only those need a clock. */
 export function stepConstruction(state: GameState, previousTime: number): void {
   for (let i = state.sites.length - 1; i >= 0; i--) {
     const b = state.sites[i]!;
+    if (b.improvement) {
+      if (state.time - b.improvement.startedAt + 1e-8 >= improveSeconds(b.improvement.to)) finishImprovement(state, b);
+      continue;
+    }
     const { kind, startedAt } = b.construction!;
     const def = BUILDINGS[kind];
     const duration = def.buildSeconds!;
@@ -1179,15 +1197,33 @@ export function paidFor(kind: BuildingKind): Cost {
 
 /**
  * What the player gets back for clearing a building: everything while it is
- * still being built, later REFUND of all that was paid, and the seed of a crop
- * that is not ripe yet. Nothing for what grew wild.
+ * still being built, later REFUND of all that was paid (and everything for an
+ * improvement that is not finished), and the seed of a crop that is not ripe
+ * yet. Nothing for what grew wild.
  */
 export function refundOf(state: GameState, b: Building): Cost {
   if (b.id < state.wildBelow) return { coins: 0, wood: 0, stone: 0 };
   if (b.construction) return paidFor(b.construction.kind);
   const paid = paidFor(b.kind);
   const seed = b.crop && cropStage(state, b) < 3 ? CROPS[b.crop.kind].cost : 0;
-  return { coins: Math.floor(paid.coins * REFUND) + seed, wood: Math.floor(paid.wood * REFUND), stone: Math.floor(paid.stone * REFUND) };
+  const open = improvementRefund(b);
+  return {
+    coins: Math.floor(paid.coins * REFUND) + seed + open.coins,
+    wood: Math.floor(paid.wood * REFUND) + open.wood,
+    stone: Math.floor(paid.stone * REFUND) + open.stone,
+  };
+}
+
+/** What the improvement of `from` into the next kind costs, or cost: coins and at most one material. */
+function improvementCost(from: BuildingKind): Cost {
+  const next = BUILDINGS[from].upgradeTo;
+  if (!next) return { coins: 0, wood: 0, stone: 0 };
+  return { coins: BUILDINGS[next].cost - BUILDINGS[from].cost, wood: BUILDINGS[next].wood ?? 0, stone: BUILDINGS[next].stone ?? 0 };
+}
+
+/** What stopping an improvement that is not finished gives back: all that was paid for it. */
+export function improvementRefund(b: Building): Cost {
+  return b.improvement ? improvementCost(b.kind) : { coins: 0, wood: 0, stone: 0 };
 }
 
 /** Removes a building and returns what it gave back, or null if it cannot be removed. */
@@ -1206,7 +1242,7 @@ export function removeBuilding(state: GameState, id: number): Cost | null {
     state.citizens = state.citizens.filter((c) => c.home !== id);
     state.population -= b.residents;
   }
-  if (b.construction) state.sites.splice(state.sites.indexOf(b), 1);
+  if (b.construction || b.improvement) state.sites.splice(state.sites.indexOf(b), 1);
   if (b.id < state.wildBelow) {
     if (b.kind === 'tree_oak' || b.kind === 'tree_pine' || b.kind === 'tree_birch') {
       state.wood += TREE_WOOD;
@@ -1223,10 +1259,11 @@ export function removeBuilding(state: GameState, id: number): Cost | null {
 }
 
 /**
- * `era`: the improvement opens in a later era. `needs`: a town hall whose next
- * era the village is not ready for (villagers, happiness, buildings; see ERAS).
+ * `busy`: it is being improved already. `era`: the improvement opens in a later
+ * era. `needs`: a town hall whose next era the village is not ready for
+ * (villagers, happiness, buildings; see `eraNeeds`).
  */
-export type UpgradeError = 'top' | 'level' | 'era' | 'needs' | 'coins' | 'wood' | 'stone';
+export type UpgradeError = 'top' | 'busy' | 'level' | 'era' | 'needs' | 'coins' | 'wood' | 'stone';
 
 /** Coins it costs to improve a building of this kind, or null when it cannot be improved. */
 export function upgradePrice(kind: BuildingKind): number | null {
@@ -1238,6 +1275,7 @@ export function upgradePrice(kind: BuildingKind): number | null {
 export function upgradeError(state: GameState, b: Building): UpgradeError | null {
   const next = BUILDINGS[b.kind].upgradeTo;
   if (!next) return 'top';
+  if (b.improvement) return 'busy';
   if (state.level < BUILDINGS[next].level) return 'level';
   if (state.era < (BUILDINGS[next].era ?? 0)) return 'era';
   if (isKind(next, 'townhall') && !eraNeedsMet(state, eraOfHall(next))) return 'needs';
@@ -1257,16 +1295,41 @@ function scaleBatch(state: GameState, b: Building, next: BuildingKind): void {
 }
 
 /**
- * Improves a building in place: same spot, same villagers, the next kind up.
- * Returns the coins spent, or null if it could not be done.
+ * Starts improving a building in place: same spot, same villagers, the next
+ * kind up once the work is done (see `improveSeconds`). Returns the coins
+ * spent, or null if it could not be done. Any number may go on at once.
  */
 export function upgradeBuilding(state: GameState, id: number): number | null {
   const b = state.byId.get(id);
   if (!b || upgradeError(state, b)) return null;
-  const price = upgradePrice(b.kind)!;
-  const next = BUILDINGS[b.kind].upgradeTo!;
-  state.coins -= price;
-  for (const m of MATERIALS) state[m] -= BUILDINGS[next][m] ?? 0;
+  const cost = improvementCost(b.kind);
+  state.coins -= cost.coins;
+  for (const m of MATERIALS) state[m] -= cost[m];
+  b.improvement = { to: BUILDINGS[b.kind].upgradeTo!, startedAt: state.time };
+  state.sites.push(b);
+  state.rev++;
+  return cost.coins;
+}
+
+/** Stops an improvement that is not finished, and gives back all that was paid for it. Null when there is none. */
+export function cancelImprovement(state: GameState, id: number): Cost | null {
+  const b = state.byId.get(id);
+  if (!b?.improvement) return null;
+  const refund = improvementRefund(b);
+  state.coins += refund.coins;
+  for (const m of MATERIALS) state[m] += refund[m];
+  delete b.improvement;
+  state.sites.splice(state.sites.indexOf(b), 1);
+  state.rev++;
+  return refund;
+}
+
+/** The work is done: the building is the next kind from now on. */
+export function finishImprovement(state: GameState, b: Building): void {
+  if (!b.improvement) return;
+  const next = b.improvement.to;
+  delete b.improvement;
+  state.sites.splice(state.sites.indexOf(b), 1);
   scaleBatch(state, b, next);
   b.kind = next;
   // The goal asks for a bigger home; a market or a hall improved does not count.
@@ -1274,8 +1337,7 @@ export function upgradeBuilding(state: GameState, id: number): number | null {
   state.rev++;
   refreshCapacity(state);
   buildXp(state, next);
-  if (isKind(next, 'townhall')) state.events.push({ type: 'era', era: state.era });
-  return price;
+  state.events.push(isKind(next, 'townhall') ? { type: 'era', era: state.era } : { type: 'improved', building: b.id });
 }
 
 /** The town hall, at whatever tier it has been improved to. */

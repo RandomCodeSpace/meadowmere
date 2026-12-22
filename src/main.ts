@@ -9,7 +9,7 @@ import { GameRenderer, MAX_SPAN } from './render/renderer';
 import { greetCitizen, setStressWalkers } from './sim/citizens';
 import {
   BASE_KIND, BUILDINGS, CANAL_DIG_SECONDS, CROPS, ERAS, FISH, FISH_REACH, IRRIGATION_GROWTH,
-  IRRIGATION_RADIUS, MAP_H, MAP_W, REFUND, REGION_INFO, ROCK_STONE, TREE_REGROW_SECONDS, TREE_WOOD, TICK, isKind, type BuildingKind, type CropKind,
+  IRRIGATION_RADIUS, MAP_H, MAP_W, REFUND, REGION_INFO, ROCK_STONE, TREE_REGROW_SECONDS, TREE_WOOD, TICK, improveSeconds, isKind, type BuildingKind, type CropKind,
 } from './sim/defs';
 import { catchError, catchFish, collectBatch, fishNear } from './sim/water';
 import { fairMorningSeed } from './sim/weather';
@@ -25,7 +25,7 @@ import { decodeBackup, deserialize, encodeBackup, serialize, type SaveData } fro
 import { refundText } from './sim/resources';
 import { step } from './sim/sim';
 import {
-  buildingAt, cancelOrFillCanal, centreOf, cropStage, harvestCrop, markCanal, newGame,
+  buildingAt, cancelImprovement, cancelOrFillCanal, centreOf, cropStage, harvestCrop, markCanal, newGame,
   placeBuilding, placementError, plantCrop, plantError, produceReady, removeBuilding, townHall, waitsForRoom,
   upgradeBuilding, buyPlot, inBounds, landError, plotPrice, onWildLand, plotOfTile, plotRect, regionAt, tileIndex,
   tileOwned, type Building, type GameState, type PlaceError,
@@ -1430,23 +1430,19 @@ class Game {
     // The button names what it buys. A second tap on a button that is already
     // out of date must not buy the next size up at a price the player never saw.
     if (!b || BUILDINGS[b.kind].upgradeTo !== to) return;
-    const was = BUILDINGS[b.kind];
     const price = upgradeBuilding(this.state, b.id);
     if (price === null) return;
-    const def = BUILDINGS[b.kind];
+    const def = BUILDINGS[to];
     const c = centreOf(b);
     this.audio.play('place', { pitch: 1.2 });
     this.renderer.dustBurst(c.x, c.y, def.w, def.h);
     const spent = [`−${price} 🪙`, ...materialCost(def).map((m) => `−${m.count} ${resourceInfo(m.good, this.state.era).emoji}`)];
     this.float(c.x, c.y, 1.6, spent.join('  '));
-    // A town hall raised brings a new era, announced with its own celebration (see handleEvents).
-    if (!isKind(def.kind, 'townhall')) {
-      this.hud.toast(def.housing ? `⬆️ ${def.name}: room for ${def.housing} villagers` : `⬆️ The ${was.name} is now the ${def.name}`, 'good');
-    }
+    // It becomes the new building once the work is done (see handleEvents).
+    this.hud.toast(`🔨 ${def.name}: ready in ${formatTime(improveSeconds(to))}`, 'info');
     this.hud.update(this.state);
   }
 
-  /** Buys a perk for its whole family of buildings. */
   /** Buys a plot of wild land, if it is still the one on show at the price shown. */
   private buy(plot: number, price: number): void {
     if (plot !== this.selectedPlot || price !== plotPrice(this.state, plot)) return;
@@ -1479,6 +1475,15 @@ class Game {
       return;
     }
     const c = centreOf(b);
+    if (b.improvement) {
+      const { to } = b.improvement;
+      const back = refundText(cancelImprovement(this.state, b.id)!, this.state.era);
+      this.audio.play('remove');
+      this.float(c.x, c.y, 0.8, back);
+      this.hud.toast(`🔨 Work on the ${BUILDINGS[to].name} stopped (${back})`, 'info');
+      this.hud.update(this.state);
+      return;
+    }
     const siteKind = b.construction?.kind;
     const before = { coins: this.state.coins, wood: this.state.wood, stone: this.state.stone };
     const refund = removeBuilding(this.state, b.id);
@@ -1924,6 +1929,17 @@ class Game {
           this.hud.toast(`🎯 Done: ${event.text}${event.reward ? `  +${event.reward} 🪙` : ''}`, 'good');
           this.audio.play('quest');
           break;
+        case 'improved': {
+          const b = this.state.byId.get(event.building);
+          if (!b) break;
+          const def = BUILDINGS[b.kind];
+          const c = centreOf(b);
+          this.renderer.dustBurst(c.x, c.y, def.w, def.h);
+          this.reactBuilding(b, 'bounce');
+          this.hud.toast(def.housing ? `⬆️ ${def.name}: room for ${def.housing} villagers` : `⬆️ Your ${def.name} is ready`, 'good');
+          this.audio.play('place', { pitch: 1.2, volume: 0.7 });
+          break;
+        }
         case 'era': {
           const from = this.renderer.currentEra >= 0 ? this.renderer.currentEra : Math.max(0, event.era - 1);
           this.beginEraTransition(from, event.era);

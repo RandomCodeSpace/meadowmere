@@ -4,7 +4,7 @@ import { resourceInfo } from '../sim/eras';
 import { makersOf, refundText } from '../sim/resources';
 import { boostLines, cropsIn, momentAt } from '../sim/seasons';
 import { weatherHappiness } from '../sim/sim';
-import { givesOf, isReady, onWildLand, refundOf, xpForLevel, type Building, type GameState } from '../sim/state';
+import { givesOf, improvementRefund, isReady, onWildLand, refundOf, xpForLevel, type Building, type GameState } from '../sim/state';
 import { forecast, seasonAt, seasonDay, spellAt, spellWind, weatherAt } from '../sim/weather';
 
 export function skyDetails(state: GameState) {
@@ -28,6 +28,12 @@ export function farmEffects(state: GameState): string[] {
 }
 
 export function removalDetails(state: GameState, b: Building) {
+  if (b.improvement) {
+    return {
+      action: 'Stop work', question: 'Stop work on the ' + BUILDINGS[b.improvement.to].name + '?', loss: 'Nothing is lost.',
+      refund: refundText(improvementRefund(b), state.era),
+    };
+  }
   const def = BUILDINGS[b.construction?.kind ?? b.kind];
   const action = b.construction ? 'Cancel build' : 'Clear';
   const loss = b.construction ? 'Nothing is lost.'

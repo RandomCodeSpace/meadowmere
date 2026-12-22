@@ -8,10 +8,10 @@
 // on screen.
 
 import {
-  BUILDINGS, CROPS, ERAS, LANTERN_LEVEL, MAP_H, MAP_W, MOVE_IN_HAPPINESS, PERKS, PLOT_COUNT, REGION_INFO,
+  BUILDINGS, CROPS, ERAS, GROUP_INFO, improveSeconds, LANTERN_LEVEL, MAP_H, MAP_W, MOVE_IN_HAPPINESS, PERKS, PLOT_COUNT, REGION_INFO,
   SEASONS, type BuildingKind, type CropKind, type Stored, type PerkKind, type Region,
 } from '../sim/defs';
-import { eraNeeds, resourceInfo } from '../sim/eras';
+import { eraNeeds, leftBehind, resourceInfo, type GroupState } from '../sim/eras';
 import { buildTab } from '../sim/categories';
 import { QUESTS, currentQuest, isEraGoal, regionsOwned } from '../sim/quests';
 import { cropSeason, cropsIn, listWords } from '../sim/seasons';
@@ -20,7 +20,7 @@ import {
 } from '../sim/trade';
 import {
   atBuildLimit, buildingAt, cropStage, hasAdjacentWater, landError, onWildLand, placementError, plotRect, produceReady, regionAt,
-  tileOwned, townHall, upgradeError, waitsForRoom,
+  tileOwned, townHall, upgradeError, upgradePrice, waitsForRoom,
   type Building, type GameState, landLevel, landPrice,
 } from '../sim/state';
 import { seasonAt } from '../sim/weather';
@@ -380,6 +380,16 @@ export function guideStep(state: GameState, ctx: GuideContext): GuideStep | null
 
   if (quest.quest.era !== undefined) return eraFlow(state, ctx);
 
+  if (quest.quest.group) {
+    const g = leftBehind(state).find((o) => o.group === quest.quest.group)!;
+    for (const { kind } of g.missing) {
+      const step = buildFlow(state, ctx, kind);
+      if (step) return step;
+    }
+    return improveFlow(state, ctx, [g]);
+  }
+
+
   if (quest.quest.perk) return perkFlow(state, ctx, quest.quest.perk);
 
   const kind = BUILD_GOALS[id];
@@ -508,16 +518,45 @@ function eraFlow(state: GameState, ctx: GuideContext): GuideStep | null {
     const next = ERAS[state.era + 1];
     return gatherFlow(ctx, hall, 'upgrade', 'Raise the town hall', next ? `Become a ${next.name}` : 'Tap to raise');
   }
-  for (const need of eraNeeds(state, state.era + 1)) {
-    if (need.kind !== 'building' || need.met || !need.building) continue;
-    const def = BUILDINGS[need.building];
-    // A tier above the first (a covered market) is an improvement, not a building.
-    if (!def.category || state.level < def.level || state.era < (def.era ?? 0)) continue;
-    if (state.sites.some((b) => b.construction?.kind === need.building)) continue;
-    if (def.region && !ownedIn(state, def.region)) return landFlow(state, ctx, def.region);
-    return buildFlow(state, ctx, need.building);
+  // What still has to be built first: improving takes time, and can go on beside it.
+  const groups = leftBehind(state);
+  for (const g of groups) {
+    for (const { kind } of g.missing) {
+      const def = BUILDINGS[kind];
+      if (state.level < def.level || state.era < (def.era ?? 0)) continue;
+      const step = def.region && !ownedIn(state, def.region) ? landFlow(state, ctx, def.region) : buildFlow(state, ctx, kind);
+      if (step) return step;
+    }
+  }
+  return improveFlow(state, ctx, groups);
+}
+
+/** The next building that is behind and can be improved now, the nearest to the hall first. */
+function improveFlow(state: GameState, ctx: GuideContext, groups: readonly GroupState[]): GuideStep | null {
+  for (const g of groups) {
+    // One already picked is as good as the nearest.
+    const ids = ctx.selected && g.behind.includes(ctx.selected.id) ? [ctx.selected.id, ...g.behind] : g.behind;
+    for (const id of ids) {
+      const b = state.byId.get(id)!;
+      if (upgradeError(state, b) !== null) continue;
+      return gatherFlow(ctx, b, 'upgrade', `Improve the ${BUILDINGS[b.kind].name}`, 'Tap to improve');
+    }
   }
   return null;
+}
+
+/** What holds a group back, in words: what to build, what is being worked on, and what the next improvement still needs. */
+function groupWaiting(state: GameState, g: GroupState): string {
+  const { emoji } = GROUP_INFO[g.group];
+  const build = g.missing.map((m) => (m.count > 1 ? `${m.count} more of the ${BUILDINGS[m.kind].name}` : `a ${BUILDINGS[m.kind].name}`));
+  if (build.length) return `${emoji} Still to build: ${listWords(build)}.`;
+  const waiting = g.behind.map((id) => state.byId.get(id)!);
+  const next = waiting.find((b) => !b.improvement && !b.construction);
+  if (!next) return `🔨 The work goes on: ${waiting.length} still to finish.`;
+  const to = BUILDINGS[BUILDINGS[next.kind].upgradeTo!];
+  if (state.level < to.level) return `${emoji} The ${to.name} opens at level ${to.level}.`;
+  const costs = [`${upgradePrice(next.kind)} 🪙`, ...materialCost(to).map((m) => `${m.count} ${resourceInfo(m.good, state.era).emoji}`)];
+  return `${emoji} Improve each to the ${to.name}: ${costs.join(' and ')}. ${g.ready} of ${g.total} are ready.`;
 }
 
 /** What the next era still needs, in words, e.g. "Town needs: 55 villagers (41), a School". */
@@ -525,7 +564,9 @@ function eraWaiting(state: GameState): string {
   const next = ERAS[state.era + 1];
   if (!next) return '🏙️ Your village is a city.';
   const missing = eraNeeds(state, state.era + 1).filter((n) => !n.met)
-    .map((n) => (n.kind === 'building' ? `a ${n.text}` : `${n.text} (${Math.floor(n.have)} now)`));
+    .map((n) => (n.kind === 'group' ? `${n.text.toLowerCase()} (${n.have} of ${n.need})` : `${n.text} (${Math.floor(n.have)} now)`));
+  const hall = townHall(state);
+  if (hall?.improvement) return `🔨 The town hall is being raised. ${formatTime(improveSeconds(hall.improvement.to) - (state.time - hall.improvement.startedAt))} to go.`;
   if (missing.length === 0) return `${next.emoji} Tap the town hall, then raise it to become a ${next.name}.`;
   return `${next.emoji} To become a ${next.name}, the village needs ${missing.join(', ')}. Tap the town hall to see the list.`;
 }
@@ -533,6 +574,8 @@ function eraWaiting(state: GameState): string {
 /** What to tell a player who asks about a goal the guide has nothing to point at right now. */
 export function goalWaiting(state: GameState): string {
   const id = currentQuest(state)?.quest.id ?? '';
+  const group = currentQuest(state)?.quest.group;
+  if (group) return groupWaiting(state, leftBehind(state).find((g) => g.group === group)!);
   if (isEraGoal(state)) return eraWaiting(state);
   if (id === 'canal' && diggingFromWater(state)) return '⛏️ Tile marked. Villagers will dig it. The goal ends when it fills with water.';
   if (id === 'harvest_season' || id === 'harvest_season10') {

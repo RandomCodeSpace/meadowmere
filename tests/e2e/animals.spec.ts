@@ -40,7 +40,8 @@ test('a coop is collected with a tap, three pens and a field with one sweep, and
   // Unlock every pen and afford them all, the field and its seed.
   const level = Math.max(...PENS.map((k) => BUILDINGS[k].level));
   const total = PENS.reduce((sum, k) => sum + BUILDINGS[k].cost, 0) + BUILDINGS.field.cost + Math.max(...Object.values(CROPS).map((c) => c.cost));
-  await setState(page, { level, xp: xpForLevel(level), coins: total + 25 });
+  const wood = PENS.reduce((sum, k) => sum + (BUILDINGS[k].wood ?? 0), 0);
+  await setState(page, { level, xp: xpForLevel(level), coins: total + 25, wood });
 
   // Coop, field, sheep pen, cow pen, side by side, so one straight sweep crosses them all.
   const [coopSpot, fieldSpot, sheepSpot, cowSpot] = await findRow(page, [

@@ -14,7 +14,7 @@ import { refundText } from '../../src/sim/resources';
 import { deserialize, serialize, type SaveData } from '../../src/sim/save';
 import { recompute, stepEconomy, wealth } from '../../src/sim/sim';
 import {
-  cancelOrFillCanal, insertBuilding, markCanal, newGame, onWildLand, paidFor, placeBuilding, plantCrop,
+  cancelImprovement, cancelOrFillCanal, finishImprovement, insertBuilding, markCanal, newGame, onWildLand, paidFor, placeBuilding, plantCrop,
   produceReady, refreshCapacity, refundOf, removeBuilding, stepConstruction, tileIndex, townHall, upgradeBuilding, upgradeError,
   type Building, type Cost, type GameState,
 } from '../../src/sim/state';
@@ -180,7 +180,20 @@ export function runLoopholeHunt(
       const b = put(s, base);
       if (!b) return;
       finish(s, b);
-      while (BUILDINGS[b.kind].upgradeTo && upgradeError(s, b) === null) upgradeBuilding(s, b.id);
+      while (BUILDINGS[b.kind].upgradeTo && upgradeError(s, b) === null) {
+        // Started and stopped again, then done.
+        const had = { coins: s.coins, wood: s.wood, stone: s.stone };
+        upgradeBuilding(s, b.id);
+        cancelImprovement(s, b.id);
+        if (s.coins !== had.coins || s.wood !== had.wood || s.stone !== had.stone) {
+          add({
+            id: 'stop_improvement_mismatch', category: 'upgrade_clear', kind: s.coins > had.coins ? 'gain' : 'loss', severity: 'high', stateLabel: last.label,
+            title: 'Stopping an improvement does not give back just what was paid', steps: [`improve ${b.kind}`, 'stop the work'], amounts: `${s.coins - had.coins} coins`,
+          });
+        }
+        upgradeBuilding(s, b.id);
+        finishImprovement(s, b);
+      }
       const paid = paidFor(b.kind);
       const refund = removeBuilding(s, b.id)!;
       if (refund.coins > paid.coins || refund.wood > paid.wood || refund.stone > paid.stone) {
@@ -203,6 +216,7 @@ export function runLoopholeHunt(
     b.batchStart = s.time - (lower.seconds - 1);
     recompute(s);
     if (upgradeBuilding(s, b.id) === null) continue;
+    finishImprovement(s, b);
     stepEconomy(s, 1);
     if (higher.amount > lower.amount && produceReady(s, b)) {
       add({
@@ -368,6 +382,7 @@ export function runLoopholeHunt(
     for (const h of getHomes(s)) h.residents = 0;
     s.quest = QUESTS.length;
     s.coins = 0;
+    s.coinFrac = 0;
     s.food = s.storage;
     s.wood = s.storage;
     stepEconomy(s, 1);

@@ -15,6 +15,7 @@ import {
   landPrice, newGame, placeBuilding, plotOfTile, plotsOwned, refreshCapacity, tileIndex, townHall,
 } from '../src/sim/state';
 import { serialize } from '../src/sim/save';
+import { catchUp } from './helpers';
 import {
   analyzeBuildings, analyzeUpgrades, buildCatalog, computeUpgradeTiers, decorNiche, evaluateBuildingVerdicts,
   materialCostsOf, neededProducer,
@@ -219,8 +220,7 @@ describe('balance upgrade decision helper', () => {
     hallOnly.coins = 5000;
     hallOnly.wood = BUILDINGS.townhall_2.wood!;
     insertBuilding(hallOnly, 'townhall', TOWNHALL_X, TOWNHALL_Y);
-    insertBuilding(hallOnly, 'market', TOWNHALL_X + 5, TOWNHALL_Y);
-    recompute(hallOnly);
+    catchUp(hallOnly);
     hallOnly.population = 40;
     hallOnly.happiness = 90;
     const hallPick = pickUpgradeCandidate(hallOnly, {

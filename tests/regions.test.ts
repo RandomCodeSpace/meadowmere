@@ -12,13 +12,13 @@ import { step } from '../src/sim/sim';
 import {
   ROAD_Y, TOWNHALL_X, TOWNHALL_Y, buyPlot, collectProduce, inBounds, newGame, onWildLand, placeBuilding, placementError,
   plotOfTile, plotRect, produceReady, refreshCapacity, refundOf, regionAt, removeBuilding, riverCentre, riverTile, tileIndex, townHall,
-  townHallAt, upgradeBuilding,
+  townHallAt,
   upgradeError, type GameState,
 } from '../src/sim/state';
 import { caravanHere, fillOrder, makes, orderValue } from '../src/sim/trade';
 import { allModelKeys, thumbnailKeys } from '../src/render/pack';
 import { borderReach, fitView, groundReach, widestSpan } from '../src/render/view';
-import { pass } from './helpers';
+import { catchUp, improve, pass } from './helpers';
 
 const SEED = 4321;
 
@@ -243,15 +243,13 @@ describe('region workplaces', () => {
     const hall = townHall(state)!;
     clear(state, 40, 3, 2, 2);
     placeBuilding(state, 'quarry', 40, 3);
-    clear(state, TOWNHALL_X + 5, TOWNHALL_Y, 2, 2);
-    const market = placeBuilding(state, 'market', TOWNHALL_X + 5, TOWNHALL_Y)!;
-    upgradeBuilding(state, market.id);
+    catchUp(state);
     state.population = 500;
     state.happiness = 100;
     state.stone = 0;
     expect(upgradeError(state, hall)).toBe('stone');
     state.stone = BUILDINGS.townhall_4.stone!;
-    expect(upgradeBuilding(state, hall.id)).not.toBeNull();
+    expect(improve(state, hall.id)).not.toBeNull();
     expect(hall.kind).toBe('townhall_4');
     expect(state.stone).toBe(0);
   });
@@ -336,8 +334,9 @@ describe('goals of the outer regions', () => {
     const ids = QUESTS.map((q) => q.id);
     const at = (id: string): number => ids.indexOf(id);
     expect(at('happy90')).toBeLessThan(at('wilds'));
-    expect(ids.slice(at('wilds'), at('merchant'))).toEqual([
-      'wilds', 'forager', 'fishing', 'town', 'boathouse', 'watermill', 'autocollect', 'quarry', 'market_town', 'caravan', 'caravan1', 'mine', 'regions4',
+    // The goals of bringing everything up to date come before each era goal (see upkeep.test.ts).
+    expect(ids.slice(at('wilds'), at('merchant')).filter((id) => !id.startsWith('ready_'))).toEqual([
+      'wilds', 'forager', 'fishing', 'town', 'boathouse', 'watermill', 'autocollect', 'quarry', 'market_town', 'clocktower', 'caravan', 'caravan1', 'mine', 'regions4',
     ]);
     expect(ids.slice(-2)).toEqual(['merchant', 'city']);
   });

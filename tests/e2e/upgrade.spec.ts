@@ -1,11 +1,11 @@
 // Home upgrades: a cottage is improved in place from its panel.
 
 import { expect } from '@playwright/test';
-import { BUILDINGS } from '../../src/sim/defs';
+import { BUILDINGS, improveSeconds } from '../../src/sim/defs';
 import { slowestProduceRate } from '../../src/sim/seasons';
 import { upgradePrice, xpForLevel } from '../../src/sim/state';
 import {
-  at, expectCoins, findSpot, ofKind, openGame, pickBuilding, putToolAway, setState, snapshot, tapMap, test, waitForGame,
+  at, expectCoins, findSpot, finishWork, ofKind, openGame, pickBuilding, putToolAway, setState, snapshot, tapMap, test, waitForGame,
   type GameWindow, type Snapshot,
 } from './helpers';
 
@@ -48,7 +48,14 @@ test('select a cottage, upgrade it from its panel, and keep the bigger home afte
   const home = at(before, spot.x, spot.y)!;
   expect(before.housing).toBe(beds(before));
   await button.tap();
-  await expect.poll(async () => at(await snapshot(page), spot.x, spot.y)?.kind).toBe(to);
+  // The work takes its time: paid for, the cottage stays a home, and says how long is left.
+  await expect(panel.locator('[data-dyn="improve-left"]')).toBeVisible();
+  await expect(panel.locator('[data-act="upgrade"]')).toHaveCount(0);
+  const working = await snapshot(page);
+  expect(at(working, spot.x, spot.y)).toMatchObject({ id: home.id, kind: from });
+  expect(working.housing).toBe(before.housing);
+  expectCoins(before, working, -price);
+  await finishWork(page, spot.x, spot.y, to);
   const after = await snapshot(page);
 
   // Same building, same spot, the next kind up.
@@ -80,9 +87,32 @@ test('select a cottage, upgrade it from its panel, and keep the bigger home afte
   await expect(page.locator('#stat-pop small')).toHaveText(`/${after.housing}`);
 });
 
+test('stop the work on an improvement and get everything paid for it back', async ({ page }) => {
+  const to = BUILDINGS.cottage.upgradeTo!;
+  await openGame(page);
+  await pickBuilding(page, 'cottage');
+  const spot = await findSpot(page, BUILDINGS.cottage.w, BUILDINGS.cottage.h);
+  await tapMap(page, spot.centres[0]!);
+  await putToolAway(page);
+  await setState(page, { level: BUILDINGS[to].level, xp: xpForLevel(BUILDINGS[to].level), coins: upgradePrice('cottage')!, wood: BUILDINGS[to].wood ?? 0 });
+  await tapMap(page, spot.centres[0]!);
+  const panel = page.locator('#panel');
+  const before = await snapshot(page);
+  await panel.locator('[data-act="upgrade"]').tap();
+  await expect(panel.locator('[data-dyn="improve-left"]')).toBeVisible();
+  await panel.locator('[data-act="remove"]').tap();
+  await page.locator('#sheet-card [data-act="remove-confirm"]').tap();
+  await expect(page.locator('#sheet')).toBeHidden();
+  const after = await snapshot(page);
+  expect(at(after, spot.x, spot.y)?.kind).toBe('cottage');
+  expectCoins(before, after, 0);
+  await page.evaluate((s) => (window as GameWindow).meadowmere!.advance(s), improveSeconds(to) + 1);
+  expect(at(await snapshot(page), spot.x, spot.y)?.kind).toBe('cottage');
+});
+
 test('at the barn limit its Build card opens the existing barn and its next upgrade', async ({ page }) => {
   await openGame(page);
-  await setState(page, { level: 5, xp: xpForLevel(5), coins: 2000 });
+  await setState(page, { level: 5, xp: xpForLevel(5), coins: 2000, wood: BUILDINGS.barn.wood ?? 0 });
   const barn = await pickBuilding(page, 'barn');
   await expect(barn.locator('.quota')).toHaveText('0/1');
   const spot = await findSpot(page, BUILDINGS.barn.w, BUILDINGS.barn.h);
@@ -92,7 +122,7 @@ test('at the barn limit its Build card opens the existing barn and its next upgr
   await expect(page.locator('#palette')).toBeHidden();
   await expect(page.locator('#panel h2')).toHaveText('Barn');
   await expect(page.locator('#panel button[disabled]')).toContainText('Big Barn as a Village');
-  await expect(page.locator('#panel')).toContainText('+80 per good');
+  await expect(page.locator('#panel')).toContainText(`room for ${BUILDINGS.barn_2.storage! - BUILDINGS.barn.storage!} more`);
   expect(ofKind(await snapshot(page), 'barn')).toHaveLength(1);
 });
 
@@ -172,7 +202,8 @@ test('improve a chicken coop from its panel, which says what the hen house adds'
   const before = await snapshot(page);
   const coop = at(before, spot.x, spot.y)!;
   await button.tap();
-  await expect.poll(async () => at(await snapshot(page), spot.x, spot.y)?.kind).toBe(to);
+  await expect(panel.locator('[data-dyn="improve-left"]')).toBeVisible();
+  await finishWork(page, spot.x, spot.y, to);
   const after = await snapshot(page);
   expect(at(after, spot.x, spot.y)!.id).toBe(coop.id);
   expectCoins(before, after, -price);

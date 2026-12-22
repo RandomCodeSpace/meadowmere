@@ -4,9 +4,9 @@ import { deserialize, serialize } from '../src/sim/save';
 import { stepEconomy } from '../src/sim/sim';
 import {
   buildingAt, collectProduce, emptyState, insertBuilding, markCanal, newGame, onWildLand, placeBuilding, placementError,
-  refreshBonuses, removeBuilding, roomFor, tileIndex, TOWNHALL_X, TOWNHALL_Y, upgradeBuilding,
+  refreshBonuses, removeBuilding, roomFor, tileIndex, TOWNHALL_X, TOWNHALL_Y,
 } from '../src/sim/state';
-import { pass } from './helpers';
+import { improve, pass } from './helpers';
 
 describe('construction supplies', () => {
   it('fills wood and stone apart, up to one limit, from a single set of producers that grow', () => {
@@ -22,10 +22,10 @@ describe('construction supplies', () => {
 
     for (const era of [0, 1, 3]) {
       if (era) {
-        for (const b of [lodge, yard]) expect(upgradeBuilding(state, b.id)).toBeNull();
+        for (const b of [lodge, yard]) expect(improve(state, b.id)).toBeNull();
         state.era = era;
         state.wood = state.stone = 200;
-        for (const b of [lodge, yard]) expect(upgradeBuilding(state, b.id)).not.toBeNull();
+        for (const b of [lodge, yard]) expect(improve(state, b.id)).not.toBeNull();
       }
       state.wood = state.stone = 0;
       state.time += 200;
@@ -116,7 +116,7 @@ describe('construction supplies', () => {
     const barn = placeBuilding(s, 'barn', 8, 2)!;
     s.era = 1;
     cut(BUILDINGS.barn_2.wood!);
-    expect(upgradeBuilding(s, barn.id)).not.toBeNull();
+    expect(improve(s, barn.id)).not.toBeNull();
   });
 
   it('charges once, reserves the footprint and unlocks jobs and XP only on completion', () => {

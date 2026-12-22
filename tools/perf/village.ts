@@ -13,7 +13,7 @@ import { recompute, settleNeeds, step } from '../../src/sim/sim';
 import {
   TOWNHALL_X, TOWNHALL_Y, newGame, placeBuilding, placementError,
   plantCrop, plotColumn, plotRow, refreshCapacity, regionAt, removeBuilding, tileIndex, townHall,
-  upgradeBuilding, type Building, type GameState,
+  finishImprovement, upgradeBuilding, type Building, type GameState,
 } from '../../src/sim/state';
 import { emptySky, skyAt, spellAt, spellWeather, timeOfDay, weatherAt } from '../../src/sim/weather';
 
@@ -165,7 +165,7 @@ export function buildBenchmarkVillage(seed = BENCH_SEED): GameState {
           if (Math.max(Math.abs(dx), Math.abs(dy)) < r - stride + 1) continue;
           const b = tryPlace(state, kind, cx + dx, cy + dy);
           if (!b) continue;
-          for (let u = 0; u < upgrades; u++) upgradeBuilding(state, b.id);
+          for (let u = 0; u < upgrades; u++) if (upgradeBuilding(state, b.id) !== null) finishImprovement(state, b);
           out.push(b);
         }
       }

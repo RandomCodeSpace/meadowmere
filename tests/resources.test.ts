@@ -11,11 +11,11 @@ import { EATEN_PER_MINUTE, flows, helpText, makersOf, refundText } from '../src/
 import { recompute, wealth } from '../src/sim/sim';
 import {
   amountOf, cancelOrFillCanal, collectProduce, emptyState, harvestCrop, insertBuilding, markCanal, newGame, paidFor, placeBuilding,
-  plantCrop, random, refreshCapacity, refundOf, removeBuilding, roomFor, tileIndex, upgradeBuilding, waitsForRoom,
+  plantCrop, random, refreshCapacity, refundOf, removeBuilding, roomFor, tileIndex, waitsForRoom,
   type GameState,
 } from '../src/sim/state';
 import { discardOrder, makeDeal, makeOrder, swapWithMerchant } from '../src/sim/trade';
-import { pass } from './helpers';
+import { improve, pass } from './helpers';
 
 const ALL = Object.values(BUILDINGS);
 
@@ -193,7 +193,7 @@ describe('nothing comes of nothing', () => {
       const paid = { coins: BUILDINGS[kind].cost, wood: BUILDINGS[kind].wood ?? 0, stone: BUILDINGS[kind].stone ?? 0 };
       while (BUILDINGS[b.kind].upgradeTo) {
         const before = { coins: state.coins, wood: state.wood, stone: state.stone };
-        expect(upgradeBuilding(state, b.id), b.kind).not.toBeNull();
+        expect(improve(state, b.id), b.kind).not.toBeNull();
         paid.coins += before.coins - state.coins;
         paid.wood += before.wood - state.wood;
         paid.stone += before.stone - state.stone;
@@ -212,8 +212,8 @@ describe('nothing comes of nothing', () => {
     const state = flat();
     const up = (): number => {
       const b = placeBuilding(state, 'cottage', 4, 4)!;
-      upgradeBuilding(state, b.id);
-      upgradeBuilding(state, b.id);
+      improve(state, b.id);
+      improve(state, b.id);
       const { xp } = state;
       removeBuilding(state, b.id);
       return xp;
@@ -267,7 +267,7 @@ describe('nothing comes of nothing', () => {
         state.time = 10_000;
         const b = insertBuilding(state, def.kind, 4, 4);
         b.batchStart = state.time - share * def.produce.seconds;
-        expect(upgradeBuilding(state, b.id), def.kind).not.toBeNull();
+        expect(improve(state, b.id), def.kind).not.toBeNull();
         // What had been made stays made: no less, and no more.
         const made = ((state.time - b.batchStart) / next.produce.seconds) * next.produce.amount;
         expect(made, def.kind).toBeCloseTo(Math.min(1, share) * def.produce.amount, 6);
@@ -335,7 +335,7 @@ describe('nothing comes of nothing', () => {
         const b = state.buildings.length ? pick(state.buildings) : null;
         if (roll < 0.4 || !b) placeBuilding(state, roll < 0.1 ? 'field' : pick(kinds), ...free());
         else if (roll < 0.55) removeBuilding(state, b.id);
-        else if (roll < 0.7) upgradeBuilding(state, b.id);
+        else if (roll < 0.7) improve(state, b.id);
         else if (roll < 0.85) plantCrop(state, b.id, pick(CROP_ORDER));
         else if (roll < 0.9) swapWithMerchant(state);
         else if (harvestCrop(state, b.id) || collectProduce(state, b.id)) harvested++;

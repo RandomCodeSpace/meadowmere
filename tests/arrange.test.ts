@@ -70,6 +70,10 @@ function village(seed = 7): GameState {
   // A stretch of path in the western region, for the caravan stop to stand by.
   for (let y = 44; y < 49; y++) put(s, 'road', 6, y);
   put(s, 'caravan_stop', 7, 45);
+  // Being improved while it is moved.
+  const barn = one(s, 'barn');
+  barn.improvement = { to: 'barn_2', startedAt: 4980 };
+  s.sites.push(barn);
   refreshCapacity(s);
   return s;
 }

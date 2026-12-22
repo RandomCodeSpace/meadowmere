@@ -968,6 +968,8 @@ export class GameRenderer {
   /** A small gear over a selected building the perks look after, and a crate over what waits for room in the store. */
   private autoIcon: IconLayer;
   private fullIcon: IconLayer;
+  /** A hammer over a building that is being improved. */
+  private workIcon: IconLayer;
   private hall: Building | null = null;
   /** The village's caravan stop, if it has one. */
   private stop: Building | null = null;
@@ -1134,6 +1136,8 @@ export class GameRenderer {
     this.fullIcon = new IconLayer(this.scene, '📦', '#ffc9b8');
     this.icons.set('auto', this.autoIcon);
     this.icons.set('full', this.fullIcon);
+    this.workIcon = new IconLayer(this.scene, '🔨', '#d9ecff');
+    this.icons.set('work', this.workIcon);
     for (const crop of Object.values(CROPS)) this.icons.set(crop.kind, new IconLayer(this.scene, crop.emoji, '#fff3c4'));
     for (const def of Object.values(BUILDINGS)) {
       if (!def.produce) continue;
@@ -2301,6 +2305,13 @@ export class GameRenderer {
       const top = this.roofTop(home.kind, 1.9);
       this.icons.get(worst)!.push(home.x + 1, top + 0.45 + bob, home.y + 1, size * 1.1, this.iconFacing);
       this.mark(home.id, home.x + 1, top + 0.45, home.y + 1);
+    }
+
+    // Being improved: a hammer low on its corner, clear of what the building itself says.
+    for (const b of state.sites) {
+      if (!b.improvement) continue;
+      const def = BUILDINGS[b.kind];
+      this.workIcon.push(b.x + def.w - 0.2, 0.9, b.y + def.h - 0.2, size * 0.8, this.iconFacing);
     }
 
     // An order that can be filled right now: a board over the town hall.

@@ -5,11 +5,12 @@ import { describe, expect, it } from 'vitest';
 import { BUILDINGS, CROPS, CROP_ORDER, ERAS, RESOURCE_INFO, type Stored } from '../src/sim/defs';
 import { QUESTS, checkQuests } from '../src/sim/quests';
 import {
-  TOWNHALL_X, TOWNHALL_Y, landError, landPrice, markCanal, newGame, placeBuilding, plotIndex, plantCrop, townHall,
+  TOWNHALL_X, TOWNHALL_Y, landError, landPrice, markCanal, newGame, placeBuilding, plotIndex, plantCrop, removeBuilding, townHall,
   type Building, type GameState,
 } from '../src/sim/state';
 import { orderSource } from '../src/ui/play';
 import { cartSpot } from '../src/sim/trade';
+import { catchUp } from './helpers';
 import { buyablePlots, goalBlocker, goalSite, goalTool, goalWaiting, guideStep, neededResource, type GuideContext } from '../src/ui/guide';
 
 const none: GuideContext = { tool: { type: 'none' }, selected: null };
@@ -128,7 +129,14 @@ describe('the guide for trading, land and the merchant', () => {
   }
   it('opens the exact prerequisite card, including a jetty and the next hall’s market', () => {
     for (const id of ['fish1', 'fishbook4', 'lanterns']) expect(goalTool(at(id))).toEqual({ type: 'build', kind: 'jetty' });
-    expect(goalTool(at('village'))).toEqual({ type: 'build', kind: 'market' });
+    const state = at('village');
+    // Homes first; then, with only the market missing, the market.
+    expect(goalTool(state)).toEqual({ type: 'build', kind: 'cottage' });
+    catchUp(state);
+    const market = state.buildings.find((b) => b.kind === 'market')!;
+    state.owned.fill(1);
+    expect(removeBuilding(state, market.id)).not.toBeNull();
+    expect(goalTool(state)).toEqual({ type: 'build', kind: 'market' });
   });
 
   it('marks one shore tile, then waits for digging instead of asking for another purchase', () => {

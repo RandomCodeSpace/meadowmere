@@ -3,7 +3,7 @@
 
 import { CHANGELOG, type ChangeEntry } from './changelog';
 import {
-  SEASONS, IRRIGATION_GROWTH, SUNNY_HAPPINESS, WEATHER, ERAS, isKind, type Season,
+  SEASONS, IRRIGATION_GROWTH, SUNNY_HAPPINESS, WEATHER, ERAS, improveSeconds, isKind, type Group, type Season,
   BASE_KIND, BUILDINGS, BUILD_LIMITS, CROPS, CROP_ORDER, MAX_LEVEL, MAX_SPEED, MOVE_IN_HAPPINESS, LEAVE_HAPPINESS, NEED_INFO,
   MATERIALS, NEED_ORDER, NEED_WEIGHTS, REGION_INFO, STAND_INS, type BuildingDef, type BuildingKind, type Category, type CropKind, type Resource, type Stored,
   type NeedKind, type ProduceDef, PLOT_COUNT, FAMILY_COLORS, familyName, familyOf, type Family,
@@ -13,12 +13,12 @@ import { automated, perkOn, perksFor, speedOf } from '../sim/perks';
 import { flows, helpText } from '../sim/resources';
 import { currentQuest } from '../sim/quests';
 import { BUILD_TABS, buildTab, kindOpen, kindsIn, tabLock, type TabLock } from '../sim/categories';
-import { eraNeeds, populationCap, regionEra, resourceInfo, type EraNeed } from '../sim/eras';
+import { eraNeeds, leftBehind, populationCap, regionEra, resourceInfo, type EraNeed } from '../sim/eras';
 import type { BackupResult, BackupSummary, SaveData } from '../sim/save';
 import type { Cloud, Earlier } from '../cloud/sync';
 import { cropGrowthRate, weatherGrowthRate, weatherHappiness } from '../sim/sim';
 import {
-  amountOf, atBuildLimit, buildingCount, cropProgress, cropStage, givesOf, isIrrigated, produceProgress, produceReady, roomFor,
+  amountOf, atBuildLimit, buildLimit, buildingCount, cropProgress, cropStage, givesOf, isIrrigated, produceProgress, produceReady, roomFor,
   townHall, upgradeError, upgradePrice, waitsForRoom,
   xpForLevel, landError, plotLevel, plotPrice, plotsOwned, plotRect, regionAt,
   type Building, type GameState, type Needs, type Order,
@@ -343,6 +343,7 @@ function upgradeButton(state: GameState, b: Building, label: string): string {
   if (!to) return '';
   const why = upgradeError(state, b);
   const matText = materialCost(BUILDINGS[to]).map((m) => ` · ${resourceInfo(m.good, state.era).emoji} ${m.count}`).join('');
+  if (why === 'busy') return `<button class="btn plain" disabled>🔨 ${BUILDINGS[to].name} · <span data-dyn="improve-left"></span></button>`;
   if (why === 'level') return `<button class="btn plain" disabled>${label} at level ${BUILDINGS[to].level}</button>`;
   if (why === 'era') return `<button class="btn plain" disabled>${label} as a ${ERAS[BUILDINGS[to].era ?? 0]!.name}</button>`;
   // A town hall whose next era the village is not ready for: its list says what is missing.
@@ -356,7 +357,7 @@ function upgradeCostText(state: GameState, b: Building): string {
   const to = BUILDINGS[b.kind].upgradeTo;
   if (!to) return '';
   const why = upgradeError(state, b);
-  if (!why || why === 'level' || why === 'era' || why === 'needs') return '';
+  if (!why || why === 'busy' || why === 'level' || why === 'era' || why === 'needs') return '';
   const next = BUILDINGS[to];
   const price = upgradePrice(b.kind)!;
   const mats = materialsSummary(state, next);
@@ -390,8 +391,10 @@ function hallButton(state: GameState): string {
 function missingNeeds(needs: EraNeed[]): string {
   const items = needs.map((need, i) => {
     if (need.met) return '';
-    const label = need.building ? need.text : `<b data-dyn="era-have-${i}">${eraFigure(need)}</b>`;
-    return `<li title="${need.text}">${need.emoji} ${label}</li>`;
+    // A tap on a group goes to the next building to improve, or to what is still to build.
+    const go = need.group ? ` role="button" tabindex="0" data-act="behind" data-group="${need.group.group}"` : '';
+    const build = need.group?.missing.map((m) => ` ${BUILDINGS[m.kind].emoji}`).join('') ?? '';
+    return `<li title="${need.text}"${go}>${need.emoji} <b data-dyn="era-have-${i}">${eraFigure(need)}</b>${build}</li>`;
   }).join('');
   return items ? `<ul class="era-needs">${items}</ul>` : '';
 }
@@ -1079,7 +1082,7 @@ export class Hud {
         if (!badge) continue;
         const kind = el.dataset.kind as BuildingKind;
         const count = buildingCount(state, kind);
-        const limit = BUILD_LIMITS[kind]![state.era]!;
+        const limit = buildLimit(kind, state.era)!;
         setText(badge, `${count}/${limit}`);
         badge.classList.toggle('full', count >= limit);
       }
@@ -1211,6 +1214,17 @@ export class Hud {
 
   // ---- Selected building panel ------------------------------------------------
 
+  /** Shows the next building of a group that holds the hall back, or takes up what is still to be built. */
+  private goBehind(group: Group): void {
+    if (!this.state) return;
+    const g = leftBehind(this.state).find((o) => o.group === group)!;
+    // One that work has not started on yet comes first.
+    const at = g.behind.map((id) => this.state!.byId.get(id)!).sort((a, b) => Number(!!a.improvement) - Number(!!b.improvement))[0];
+    const build = g.missing[0];
+    if (at && !(at.improvement && build)) this.handlers.show(at);
+    else if (build) this.handlers.setTool({ type: 'build', kind: build.kind });
+  }
+
   /** Keep the refund and final decision away from the original Clear button. */
   requestRemoval(b: Building): void {
     if (!this.state) return;
@@ -1295,8 +1309,9 @@ export class Hud {
     const pace = b.crop && stage !== 3 ? cropPaceNote(b.crop.kind, moment)
       : def.produce && !ready ? producePaceNote(def.produce.boost, moment) : '';
     // The town hall's list of needs is rebuilt only when one is met or lost.
-    const needs = !site && isKind(b.kind, 'townhall') ? eraNeeds(state, state.era + 1) : null;
-    const met = needs ? `${state.era}:${needs.map((n) => (n.met ? 1 : 0)).join('')}` : '';
+    // While it is being raised everything has been paid: there is nothing left to list.
+    const needs = !site && isKind(b.kind, 'townhall') ? (b.improvement ? [] : eraNeeds(state, state.era + 1)) : null;
+    const met = needs ? `${state.era}:${needs.map((n) => (n.met ? 1 : n.group ? n.group.missing.map((m) => m.kind).join() : 0)).join('|')}` : '';
     const siteKey = site ? `${site.kind}:${site.startedAt}` : '';
     const perks = perksFor(b.kind);
     const perkKey = perks.length ? `${state.perkRev}|${state.era}` : '';
@@ -1404,9 +1419,8 @@ export class Hud {
         actions = shortcut('storehouse', 'Store', '📦') + actions;
       }
       actions += shortcut('move', 'Move', '👆');
-      if (!site && def.removable !== false) {
-        actions += '<button class="btn plain" data-act="remove">🧹 Clear</button>';
-      }
+      if (b.improvement) actions += '<button class="btn plain" data-act="remove">Stop work</button>';
+      else if (!site && def.removable !== false) actions += '<button class="btn plain" data-act="remove">🧹 Clear</button>';
       if (automated(state, b)) title += ' <small class="auto-tag">⚙️ Auto</small>';
       // The colour of its roof, named: what the building is for.
       const family = familyOf(b.kind);
@@ -1432,9 +1446,11 @@ export class Hud {
       if (leftEl) setText(leftEl, `${formatTime(left)} left (${Math.round(progress * 100)}%)`);
       return;
     }
+    const work = b.improvement ? dyn('improve-left') : null;
+    if (work) setText(work, formatTime(improveSeconds(b.improvement!.to) - (state.time - b.improvement!.startedAt)));
     if (needs) {
       needs.forEach((need, i) => {
-        if (need.met || need.building) return;
+        if (need.met) return;
         const el = dyn(`era-have-${i}`);
         if (el) setText(el, eraFigure(need));
       });
@@ -1501,6 +1517,7 @@ export class Hud {
       case 'remove': this.requestRemoval(b); break;
       case 'move': this.handlers.move(b); break;
       case 'upgrade': this.handlers.upgrade(b.id, target.dataset.to as BuildingKind); break;
+      case 'behind': this.goBehind(target.dataset.group as Group); break;
       case 'orders':
         this.handlers.select(null);
         this.showOrders();
@@ -2047,7 +2064,7 @@ export class Hud {
     const next = ERAS[state.era + 1];
     if (!ready.length) html += '<h2>Town Hall</h2>';
     if (next) {
-      const missing = missingNeeds(eraNeeds(state, state.era + 1));
+      const missing = townHall(state)?.improvement ? '<p>🔨 It is being raised now.</p>' : missingNeeds(eraNeeds(state, state.era + 1));
       if (missing) {
         html += `<section><h3>Next hall · ${BUILDINGS[next.hall].name}</h3>${missing}</section>`
           + `<div class="sheet-actions">${hallButton(state)}</div>`;
@@ -2328,6 +2345,10 @@ export class Hud {
         this.toast(hint);
         return;
       }
+      case 'behind':
+        this.closeSheet();
+        this.goBehind(target.dataset.group as Group);
+        return;
       case 'view-upgrade': {
         const b = this.state?.byId.get(Number(target.dataset.id));
         // If supplies changed during the press, the details show what is missing.

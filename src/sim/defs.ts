@@ -818,6 +818,13 @@ export const BASE_KIND = ((): Record<BuildingKind, BuildingKind> => {
   return base;
 })();
 
+/** The level of each kind in its chain: 1 as it is first built, 2 for what that improves into, and so on. */
+export const LEVEL_OF = Object.fromEntries((Object.keys(BUILDINGS) as BuildingKind[]).map((kind) => {
+  let level = 1;
+  for (let k = BASE_KIND[kind]; k !== kind; k = BUILDINGS[k].upgradeTo!) level++;
+  return [kind, level];
+})) as Record<BuildingKind, number>;
+
 /** True when a building of `kind` is a `base`, as built or improved since. */
 export function isKind(kind: BuildingKind, base: BuildingKind): boolean {
   return BASE_KIND[kind] === base;
@@ -1183,10 +1190,14 @@ export interface EraDef {
   population: number;
   /**
    * What the village needs before its hall can be raised to this era, besides
-   * the hall's own level, coins and stone: villagers, overall happiness (%),
-   * and buildings it must have (any tier at or above the one named).
+   * the hall's own level, coins and material: villagers, overall happiness (%),
+   * this many homes and fields at least, and one of each building named here
+   * or by an era before. And nothing may be left behind: every building has
+   * every improvement the eras so far have opened (see `leftBehind` in eras.ts).
    */
-  needs: { population: number; happiness: number; buildings: readonly BuildingKind[] };
+  needs: { population: number; happiness: number; homes: number; fields: number; buildings: readonly BuildingKind[] };
+  /** How long raising the hall to this era takes. Play time, like every time here; never above 30 minutes. */
+  raiseSeconds: number;
   style: EraStyle;
   path: PathStyle;
   /** Outer regions whose land can be bought from this era on. */
@@ -1205,32 +1216,62 @@ export interface EraDef {
 export const ERAS: readonly EraDef[] = [
   {
     name: 'Hamlet', emoji: '🛖', hall: 'townhall', population: 32,
-    needs: { population: 0, happiness: 0, buildings: [] }, style: 'thatch', path: 'dirt', regions: [],
+    needs: { population: 0, happiness: 0, homes: 0, fields: 0, buildings: [] }, raiseSeconds: 0, style: 'thatch', path: 'dirt', regions: [],
     desc: 'A few thatched cottages and dirt paths around the town hall.',
   },
   {
     name: 'Village', emoji: '🏡', hall: 'townhall_2', population: 80,
-    needs: { population: 20, happiness: 65, buildings: ['market'] }, style: 'timber', path: 'dirt', regions: ['forest', 'river'],
+    needs: { population: 20, happiness: 65, homes: 5, fields: 5, buildings: ['well', 'market', 'coop', 'woodcutter_lodge', 'barn'] },
+    raiseSeconds: 2 * 60, style: 'timber', path: 'dirt', regions: ['forest', 'river'],
     desc: 'The forest and river open. Upgrade your house, barn, market and workshop. Open a stone yard, build a school, keep ducks or raise fish.',
   },
   {
     name: 'Town', emoji: '🏘️', hall: 'townhall_3', population: 150,
-    needs: { population: 55, happiness: 70, buildings: ['tavern', 'school'] }, style: 'stone', path: 'gravel', regions: ['hills'],
+    needs: {
+      population: 55, happiness: 70, homes: 9, fields: 8,
+      buildings: ['stonecutter_yard', 'windmill', 'sawmill', 'workshop', 'bakery', 'tavern', 'school'],
+    },
+    raiseSeconds: 10 * 60, style: 'stone', path: 'gravel', regions: ['hills'],
     desc: 'Stone houses and gravel streets. Opens the hills, the clock tower, the Inn, the Bakehouse, the boathouse and the water mill.',
   },
   {
     name: 'Market Town', emoji: '🏬', hall: 'townhall_4', population: 180,
-    needs: { population: 90, happiness: 75, buildings: ['market_2', 'quarry'] }, style: 'brick', path: 'gravel',
-    regions: ['road'],
+    needs: { population: 90, happiness: 75, homes: 14, fields: 12, buildings: ['quarry', 'water_mill'] },
+    raiseSeconds: 20 * 60, style: 'brick', path: 'gravel', regions: ['road'],
     desc: 'Brick houses. Opens the western road and its caravans, the mine and the festival tent.',
   },
   {
     name: 'City', emoji: '🏙️', hall: 'townhall_5', population: 200,
-    needs: { population: 150, happiness: 80, buildings: ['clock_tower', 'caravan_stop'] }, style: 'brick', path: 'cobbles',
-    regions: [],
+    needs: { population: 150, happiness: 80, homes: 18, fields: 15, buildings: ['clock_tower', 'caravan_stop', 'mine'] },
+    raiseSeconds: 30 * 60, style: 'brick', path: 'cobbles', regions: [],
     desc: 'Cobbled streets and room for 200 villagers. Opens the founders\' statue.',
   },
 ];
+
+/**
+ * How long improving a building takes, by the level it is raised to: the first
+ * is for level 2, and a chain longer than this list keeps to the last. The
+ * town hall's times are in ERAS (`raiseSeconds`).
+ */
+export const IMPROVE_SECONDS: readonly number[] = [30, 2 * 60, 5 * 60, 10 * 60];
+
+/** How long it takes to improve a building into `kind`. */
+export function improveSeconds(kind: BuildingKind): number {
+  return ERAS.find((era) => era.hall === kind)?.raiseSeconds
+    ?? IMPROVE_SECONDS[Math.min(LEVEL_OF[kind] - 2, IMPROVE_SECONDS.length - 1)] ?? 0;
+}
+
+/** What a building is for in the village, for the list of what is left behind (see `groupOf` in eras.ts). */
+export type Group = 'homes' | 'farm' | 'work' | 'services' | 'storage';
+/** `goal`: the goal of bringing all of them up to date. */
+export const GROUP_INFO: Record<Group, { name: string; emoji: string; goal: string }> = {
+  homes: { name: 'Homes', emoji: '🏠', goal: 'Improve every home' },
+  farm: { name: 'Farm', emoji: '🌾', goal: 'Improve every farm building' },
+  work: { name: 'Workplaces', emoji: '🔨', goal: 'Improve every workplace' },
+  services: { name: 'Services', emoji: '🛒', goal: 'Improve every well, market and tavern' },
+  storage: { name: 'Storage', emoji: '📦', goal: 'Improve the barn' },
+};
+export const GROUPS = Object.keys(GROUP_INFO) as Group[];
 
 /** Old saves used this limit to decide which hall their population needed. */
 export const LEGACY_MARKET_TOWN_CAP = 240;
@@ -1238,8 +1279,8 @@ export const LEGACY_MARKET_TOWN_CAP = 240;
 /** Residents take turns on outings. Everyone still counts towards food, jobs and happiness. */
 export const OUT_PER_HOME = 2;
 
-// One allowance per family, from Hamlet through City. The usual unlock rules still apply.
-type Allowance = readonly [number, number, number, number, number];
+// One allowance per family for each era, from Hamlet on (later eras keep to the last). The usual unlock rules still apply.
+type Allowance = readonly number[];
 const single: Allowance = [1, 1, 1, 1, 1];
 const pair: Allowance = [1, 1, 2, 2, 2];
 const pens: Allowance = [1, 2, 2, 3, 3];

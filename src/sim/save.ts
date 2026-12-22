@@ -123,6 +123,8 @@ export interface SaveData {
   cf?: number;
   /** Homes about to lose a villager, as [id, seconds unhappy]. Missing in older saves and while there is none. */
   lt?: [number, number][];
+  /** Buildings being improved, as [id, kind it becomes, game time it was started]. Missing in older saves and while there is none. */
+  im?: [number, BuildingKind, number][];
   /** The perks open. Missing in saves from before perks, and while none is open. */
   pk?: PerkKind[];
   /**
@@ -241,6 +243,9 @@ export function serialize(state: GameState, now: number): SaveData {
     ...(state.coinFrac > 0 ? { cf: state.coinFrac } : {}),
     ...(state.buildings.some((b) => b.leaveTimer > 0) ? {
       lt: state.buildings.filter((b) => b.leaveTimer > 0).map((b): [number, number] => [b.id, b.leaveTimer]),
+    } : {}),
+    ...(state.sites.some((b) => b.improvement) ? {
+      im: state.sites.filter((b) => b.improvement).map((b): [number, BuildingKind, number] => [b.id, b.improvement!.to, b.improvement!.startedAt]),
     } : {}),
     oi: state.nextOrderId,
     m: [state.merchant.nextAt, state.merchant.leavesAt, 0, 0, 0, 0],
@@ -540,7 +545,7 @@ export function deserialize(data: unknown, strict = false): GameState | null {
   if (!gone) return null;
   if (!readWaterside(state, d.w, strict)) return null;
   if (!readPerks(state, d, idShift, strict)) return null;
-  if (!readTimers(state, d, idShift)) return null;
+  if (!readTimers(state, d, idShift) || !readImprovements(state, d.im, idShift)) return null;
 
   // Villagers are not saved; they are put back at home. Doing so draws random
   // numbers for their clothes, which must not disturb the saved sequence.
@@ -668,6 +673,22 @@ function readTimers(state: GameState, d: Partial<SaveData>, idShift: number): bo
       const home = state.byId.get(entry[0] + idShift);
       if (home) home.leaveTimer = entry[1];
     }
+  }
+  return true;
+}
+
+/** Reads the buildings being improved. False when they are present but broken. */
+function readImprovements(state: GameState, raw: unknown, idShift: number): boolean {
+  if (raw === undefined) return true;
+  if (!Array.isArray(raw) || raw.length > state.buildings.length) return false;
+  for (const entry of raw as unknown[]) {
+    if (!Array.isArray(entry) || entry.length !== 3) return false;
+    const [id, to, startedAt] = entry as unknown[];
+    if (!isInt(id) || !isFiniteNumber(startedAt) || startedAt < 0 || startedAt > state.time) return false;
+    const b = state.byId.get(id + idShift);
+    if (!b || b.improvement || BUILDINGS[b.kind].upgradeTo !== to) return false;
+    b.improvement = { to: to as BuildingKind, startedAt };
+    state.sites.push(b);
   }
   return true;
 }
