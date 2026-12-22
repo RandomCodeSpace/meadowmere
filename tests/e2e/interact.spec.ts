@@ -231,19 +231,24 @@ test('tapping villagers, animals, trees, crops, decor and ponds opens anchored b
   await expect(bubble).toContainText('Pond');
 });
 
-test('planting from the field opens the matching seed row in place of the panel', async ({ page }) => {
+test('planting from the field opens the matching seed row in place of the panel, until the last empty field is sown', async ({ page }) => {
   await openGame(page);
   await setState(page, { level: 5, xp: xpForLevel(5), coins: 5000 });
   await pickBuilding(page, 'field');
-  const field = await findSpot(page, BUILDINGS.field.w, BUILDINGS.field.h);
-  await tapMap(page, field.centres[0]!);
+  const fields = await findSpot(page, BUILDINGS.field.w, BUILDINGS.field.h, 2);
+  for (const centre of fields.centres) await tapMap(page, centre);
+  const sown = (): Promise<number> => page.evaluate(() => (window as GameWindow).meadowmere!.state.buildings.filter((b) => b.crop?.kind === 'corn').length);
   await putToolAway(page);
-  await tapMap(page, field.centres[0]!);
+  await tapMap(page, fields.centres[0]!);
   const seed = page.locator('#panel [data-act="plant"][data-crop="corn"]');
   await expect(seed.locator(':scope > .art')).toBeVisible();
   await revealCard(page, seed);
   await seed.tap();
   await expect(page.locator('#panel')).toBeHidden();
   await expect(page.locator('#cards .active[data-crop="corn"]')).toBeVisible();
-  expect(at(await snapshot(page), field.x, field.y)?.crop).toBe('corn');
+  expect(await sown()).toBe(1);
+  // The other field is the last one that is empty: the seed goes back into the bag.
+  await tapMap(page, fields.centres[1]!);
+  await expect.poll(sown).toBe(2);
+  await expect(page.locator('#palette')).toBeHidden();
 });
