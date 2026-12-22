@@ -112,6 +112,9 @@ export function groundOffset(dx: number, dy: number, span: number, short: number
   return { x: across + down, z: down - across };
 }
 
+/** The span at which something `tall` tiles high fits into `pixels` of the screen's height, with a tile to spare above and below. */
+export const spanFor = (tall: number, pixels: number, short: number): number => ((tall * Math.sqrt(2 / 3) + 2) * short) / pixels;
+
 /**
  * How hard a finger at `at` near either end of `from`..`to` pushes the map
  * along: 0 in the middle, up to -1 at the start and 1 at the end, rising over

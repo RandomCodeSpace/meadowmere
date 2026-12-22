@@ -8,7 +8,7 @@ import { ICONS_FILE, ICON_COLUMNS, iconIndex } from '../icons';
 import {
   BUILDINGS, CANAL_DIG_SECONDS, CITIZEN_BODIES, CITIZEN_CHILD_HEAD, CHILD_SIZE, CITIZEN_HEADS, CITIZEN_JOB_HEADS, MAP_H, MAP_W,
   TREE_REGROW_SECONDS, NEED_ORDER, NEED_INFO, CLOTH_COLORS, CROPS, ERAS, BASE_KIND, LEVEL_OF, PATH_STYLES,
-  isKind, type LandmarkKind, type BuildingKind, type CropKind, type Trade, PLOT_COUNT,
+  isKind, GREAT_WORK_STEPS, GREAT_WORK_TILES, type GreatWorkKind, type LandmarkKind, type BuildingKind, type CropKind, type Trade, PLOT_COUNT,
 } from '../sim/defs';
 import {
   buildingAt, cropStage, hallStars, hash2, inBounds, landError, landLevel, landPrice, onWildLand, plotRect, plotsBought, isReady,
@@ -41,7 +41,7 @@ import { automated } from '../sim/hands';
 import { requestPicture, type WishSpots } from '../sim/requests';
 import { buildTime, reachMore } from '../sim/research';
 import { seaFog } from '../sim/vista';
-import { Signs, type Sign } from './signs';
+import { Signs, type Sign, type SiteSign } from './signs';
 import { Spots } from './spots';
 import { sightHeight, tilesInSight } from './pick';
 import { KEEP_RIGHT, Vehicles, type Traffic } from './traffic';
@@ -55,7 +55,10 @@ import type { LandFile } from './landfile';
 import { OWN_COLOR, patchSoil, soilUniforms } from './soil';
 import { LighthouseLight, Ships } from './harbour';
 import { Landmarks } from './landmarkview';
-import { FINISHED, nextLandmark, type LandmarkSteps } from '../sim/landmarks';
+import { FINISHED, type LandmarkSteps } from '../sim/landmarks';
+import { GreatWorksView, worksToLookAt } from './greatworkview';
+import { GARDEN_HALF, isGreatWork, worksToDraw, type GreatWorks } from '../sim/greatworks';
+import { isWork, openSites, siteOf, siteSpot, type SiteKind } from '../sim/sites';
 import { UNMARK_VERTEX, type ModelLibrary } from './models';
 import { POSE, choosePose, deckHeights, poseCloth, posedBody, posedHead, toWater, writeCloth, type Pose } from './poses';
 import { shadeMaterial } from './shade';
@@ -1039,7 +1042,9 @@ class Crowd {
         d.doing = doing;
         this.settle(state, c, d);
       }
-      let pose = d.pose;
+      // At a landmark, past the map's edge, they already face what they build.
+      const beyond = c.state === 'beyond';
+      let pose = beyond && c.working ? POSE.hammer : d.pose;
       if ((c.greetTimer ?? 0) > 0) pose = POSE.wave;
       else if (this.waves.size > 0) {
         const left = this.waves.get(c.id);
@@ -1059,7 +1064,7 @@ class Crowd {
       const x = c.px + (c.x - c.px) * alpha + d.x;
       const z = c.py + (c.y - c.py) * alpha + d.y;
       // Whoever waves turns to the player, whoever plays looks about.
-      const target = pose === POSE.none ? Math.atan2(c.dirX, c.dirY) : pose === POSE.wave ? (c.walking ? Math.atan2(c.dirX, c.dirY) : Math.PI / 4)
+      const target = pose === POSE.none || (beyond && pose === POSE.hammer) ? Math.atan2(c.dirX, c.dirY) : pose === POSE.wave ? (c.walking ? Math.atan2(c.dirX, c.dirY) : Math.PI / 4)
         : pose === POSE.play ? d.face + Math.sin(time * 1.7 + c.id) * 1.4 : d.face;
       let yaw = d.yaw;
       let delta = target - yaw;
@@ -1540,8 +1545,13 @@ export class GameRenderer {
     this.country = new Countryside(this.scene, models, this.moving);
     this.landmarks = new Landmarks(this.scene, models, this.material);
     this.landmarks.onShow = (site, y, step) => {
-      this.landmarkBurst(site.x, y, site.z, site.half, step);
-      this.onLandmark?.(step);
+      this.raisedBurst(site.x, y, site.z, site.half, step === FINISHED);
+      this.onRaised?.(step === FINISHED);
+    };
+    this.works = new GreatWorksView(this.scene, models, this.material);
+    this.works.onShow = (site, step) => {
+      this.raisedBurst(site.x, site.y, site.z, site.half, step === GREAT_WORK_STEPS);
+      this.onRaised?.(step === GREAT_WORK_STEPS);
     };
     const makeOverlay = (geo: THREE.BufferGeometry, cap: number): THREE.InstancedMesh => {
       const m = new THREE.InstancedMesh(geo, this.material, cap);
@@ -1851,6 +1861,8 @@ export class GameRenderer {
 
   /** The look of its age (see looks.ts), resolved to the newest loaded look, or the look-alike its tile picks. */
   private modelOf(kind: BuildingKind, x: number, y: number, seed: number, era: number): string {
+    // The place of a Great Work before its first step: from then on it is drawn apart (see greatworkview.ts).
+    if (isGreatWork(kind)) return 'construction_site';
     const look = lookModel(kind, era, hash2(x, y, seed + 461));
     return look ? this.models.resolve(look) : modelFor(kind, x, y, seed);
   }
@@ -2230,26 +2242,32 @@ export class GameRenderer {
   private countryDue = false;
   private countryAge = 0;
   testLandmarks: LandmarkSteps | null = null;
-  /** The sign beside the landmark that can be worked on now, or null: out there only, never over the village (on the map its pin stands for it). */
-  private landmarkSign: { kind: LandmarkKind; x: number; y: number; z: number } | null = null;
-  private landmarkSignKey = NaN;
+  /** The landmark and the Great Works that goods can be brought to now, with where a sign stands beside them. One of them has it (see signs.ts); on the map their pins stand for them. */
+  private takers: SiteSign[] = [];
 
-  /** Looks the sign's place up again only when another landmark can be next. */
-  private syncLandmarkSign(state: GameState): void {
-    const key = state.restoring || this.testLandmarks ? -1 : this.landmarks.rev * ERAS.length + state.era;
-    if (key === this.landmarkSignKey) return;
-    this.landmarkSignKey = key;
-    const kind = key < 0 ? null : nextLandmark(state);
-    const at = kind && this.landmarks.beside(kind);
-    this.landmarkSign = at ? { kind: kind!, ...at } : null;
+  private findTakers(state: GameState): void {
+    this.takers.length = 0;
+    if (this.testLandmarks || this.testWorks) return;
+    for (const kind of openSites(state)) {
+      if (siteOf(state, kind).why !== null) continue;
+      if (!isWork(kind)) {
+        const at = this.landmarks.beside(kind);
+        if (at) this.takers.push({ kind, ...at });
+        continue;
+      }
+      const spot = siteSpot(state, kind);
+      const off = ((kind === 'wind_garden' ? GARDEN_HALF : GREAT_WORK_TILES / 2) + 0.7) * Math.SQRT1_2;
+      if (spot) this.takers.push({ kind, x: spot.x + off, y: 0.9, z: spot.y - off });
+    }
   }
 
-  /** The landmark whose sign is under a finger, or null. Like every floating marker it is drawn over all else, so it comes first. */
-  pickLandmarkSign(sx: number, sy: number): LandmarkKind | null {
-    const sign = this.landmarkSign;
-    if (!sign || this.world || this.arranging) return null;
+  /** The place whose sign is under a finger, or null. Like every floating marker it is drawn over all else, so it comes first. */
+  pickSign(sx: number, sy: number): SiteKind | null {
+    const sign = this.world || this.arranging || this.hushed || this.behind.length ? null : this.asking.shown.find((s) => s.site)?.site;
+    if (!sign) return null;
+    const reach = Math.max(PICK_MARKER_PX, (this.markerSize() * this.width) / 4 / this.halfW);
     const p = this.groundToScreen(sign.x, sign.z, sign.y);
-    return Math.hypot(p.x - sx, p.y - sy) < Math.max(PICK_MARKER_PX, (this.markerSize() * this.width) / 4 / this.halfW) ? sign.kind : null;
+    return Math.hypot(p.x - sx, p.y - sy) < reach ? sign.kind : null;
   }
 
   /** The landmark under a finger, or null (see `pickBuilding`). */
@@ -2257,8 +2275,17 @@ export class GameRenderer {
     return this.landmarks.pick(sx, sy, this.width / 2 / this.halfW, (x, y, height) => this.groundToScreen(x, y, height));
   }
 
-  /** Told when a step of a landmark, done while the village runs, springs up. */
-  onLandmark: ((step: number) => void) | null = null;
+  /** The Great Works (see greatworkview.ts), and the steps the test link shows some at. */
+  readonly works: GreatWorksView;
+  testWorks: Partial<Record<GreatWorkKind, number>> | null = null;
+  private worksShown: GreatWorks | undefined;
+  /** The Great Work under a finger, or null (see `pickBuilding`). */
+  pickWork(sx: number, sy: number): GreatWorkKind | null {
+    return this.works.pick(sx, sy, this.width / 2 / this.halfW, (x, y, height) => this.groundToScreen(x, y, height));
+  }
+
+  /** Told when a step of a landmark or a Great Work, done while the village runs, springs up. */
+  onRaised: ((finished: boolean) => void) | null = null;
 
   /** Stars the town hall wears, and how many goals had been paid when they were counted. */
   private hallStars = 0;
@@ -2300,7 +2327,9 @@ export class GameRenderer {
       const land = this.border.build(this.coast, true);
       this.landmarks.place(land, this.border.terrain!);
       this.grass = grassColors(state.seed, (x, y) => land.sand(x, y));
-      this.landmarkRev = -1;
+      this.landmarkRev = this.workRev = -1;
+      this.works.place(state);
+      this.worksShown = this.testWorks ? worksToLookAt(this.testWorks, state) : undefined;
       this.ships.chart(land);
       this.countryDue = true;
       this.shores = shoresOf(this.coast, land.stacks(), land);
@@ -2316,6 +2345,7 @@ export class GameRenderer {
       this.shownEra = state.era;
     }
     this.syncLandmarks(landmarks);
+    this.syncWorks(this.worksShown ?? this.worksOf(state));
     if (this.models.version !== this.modelsVersion && this.lastRev !== -1) {
       this.refreshLoadedModels(state);
     }
@@ -2359,7 +2389,7 @@ export class GameRenderer {
       let upgraded: Building[] | null = null;
       for (let i = 0; i < state.buildings.length; i++) {
         const b = state.buildings[i]!;
-        if (BUILDINGS[b.kind].flat) {
+        if (BUILDINGS[b.kind].flat || (isGreatWork(b.kind) && this.works.drawn(b.kind) > 0)) {
           if (this.flatIds.get(b.id) !== tileIndex(b.x, b.y)) {
             inPlace = false;
             break;
@@ -2437,7 +2467,8 @@ export class GameRenderer {
     this.herdRev++;
 
     for (const [id, drawn] of this.drawn) {
-      if (state.byId.has(id)) continue;
+      const b = state.byId.get(id);
+      if (b && !(isGreatWork(b.kind) && this.works.drawn(b.kind) > 0)) continue;
       changedOutsideWave = true;
       glowChanged = true;
       if (drawn.channel) waterChanged = true;
@@ -2487,7 +2518,7 @@ export class GameRenderer {
       if (isKind(b.kind, 'townhall')) this.hall = b;
       if (isKind(b.kind, 'caravan_stop')) this.stop ??= b;
       if (isKind(b.kind, 'market')) this.markets.push(b);
-      if (def.flat) {
+      if (def.flat || (isGreatWork(b.kind) && this.works.drawn(b.kind) > 0)) {
         this.flatIds.set(b.id, tileIndex(b.x, b.y));
         continue;
       }
@@ -2881,8 +2912,31 @@ export class GameRenderer {
     this.lighthouse.place(marks.lamp);
   }
 
-  /** A step of a landmark is done: dust from its foot and a shower of light, and fireworks once it is whole again. */
-  private landmarkBurst(x: number, y: number, z: number, half: number, step: number): void {
+  private workRev = -1;
+  private worksKey = -1;
+  private worksNow: GreatWorks = {};
+
+  /** The village's own works, looked up again when a building or a step changed. */
+  private worksOf(state: GameState): GreatWorks {
+    if (state.rev !== this.worksKey || this.lastRev < 0) {
+      this.worksKey = state.rev;
+      this.worksNow = worksToDraw(state);
+    }
+    return this.worksNow;
+  }
+
+  private syncWorks(works: GreatWorks | undefined): void {
+    this.works.sync(works, this.clock);
+    if (this.works.rev === this.workRev) return;
+    this.workRev = this.works.rev;
+    // The place it was makes way for its first step.
+    if (this.lastRev !== -1) this.lastRev = -2;
+    this.glowRev = -1;
+    this.shadowsDirty = true;
+  }
+
+  /** A step of a landmark or a Great Work is done: dust from its foot and a shower of light, and fireworks once it is whole. */
+  private raisedBurst(x: number, y: number, z: number, half: number, finished: boolean): void {
     const p = this.particles;
     for (let i = 0; i < 34; i++) {
       const a = (i / 34) * Math.PI * 2;
@@ -2899,7 +2953,7 @@ export class GameRenderer {
         1.2 + Math.random() * 0.8, 0.14 + Math.random() * 0.1, -0.04, 1.1, this.sparkleColor,
       );
     }
-    if (step === FINISHED) this.eraBurst(x, z);
+    if (finished) this.eraBurst(x, z);
   }
 
   /** Steam from the hot spring, cold mist that rolls out of the ice cave, smoke from the inn. */
@@ -3243,7 +3297,7 @@ export class GameRenderer {
   private askedKey = '';
   private asked: GameState | null = null;
   private sight = {
-    x: 0, y: 0, span: 0, wagon: null as { x: number; y: number } | null, caravan: null as Building | null,
+    x: 0, y: 0, span: 0, wagon: null as { x: number; y: number } | null, caravan: null as Building | null, sites: this.takers,
     // What stands so high up the screen that its sign would lie under the numbers does not count.
     sees: (x: number, y: number): boolean => {
       const p = this.groundToScreen(x, y, 0, this.sightPt);
@@ -3265,6 +3319,7 @@ export class GameRenderer {
     sight.span = this.view.span;
     sight.wagon = this.cart && { x: this.cart.x + WAGON_W / 2, y: this.cart.y + WAGON_H / 2 };
     sight.caravan = this.stop && caravanHere(state) ? this.stop : null;
+    this.findTakers(state);
     this.asking.choose(state, sight);
   }
 
@@ -3272,9 +3327,11 @@ export class GameRenderer {
     this.chooseSigns(state, time);
     this.bubbles.length = 0;
     for (const sign of this.asking.shown) {
-      const { cause, building: b, citizen: c } = sign;
+      const { cause, building: b, citizen: c, site } = sign;
       if (c) {
         this.drawWish(sign, state, alpha, time, size);
+      } else if (site) {
+        if (!this.underWords(site.x, site.y, site.z, 0, 12)) this.landmarkIcon.push(site.x, site.y + Math.sin(time * 2.2) * 0.06, site.z, size, this.iconFacing);
       } else if (!b) {
         const top = this.roofTop(this.wagon, 1.2) + 0.6;
         if (this.cart) this.drawSign('merchant', CART_ID, this.cart.x + WAGON_W / 2, top, this.cart.y + WAGON_H / 2, size * 1.1, Math.sin(time * 2.6 + 1.7) * 0.08);
@@ -3387,9 +3444,6 @@ export class GameRenderer {
       const low = own.kind === 'field';
       this.autoIcon.push(own.x + w - (low ? 0.4 : 0.3), low ? 0.55 : 0.75, own.y + h - (low ? 0.4 : 0.3), size * 0.5, this.iconFacing);
     }
-    this.syncLandmarkSign(state);
-    const sign = this.landmarkSign;
-    if (sign && this.shows(sign.x, sign.z, 2)) this.landmarkIcon.push(sign.x, sign.y + Math.sin(time * 2.2) * 0.06, sign.z, size, this.iconFacing);
     for (const layer of this.icons.values()) layer.end();
 
     // A signpost on every plot of wild land that can be bought right now. Laid
@@ -4736,6 +4790,7 @@ export class GameRenderer {
         }
       }
     }
+    this.works.lights(null, pools);
     // Fires at the doors of the first two ages; kept apart from the lamps, which the water mirrors.
     const fires: number[] = [];
     for (const b of state.buildings) {
@@ -4764,6 +4819,7 @@ export class GameRenderer {
     }
     for (const b of this.ships.berths) spots.push(b.x + 1.6, 2, b.z + 1.6, -3);
     this.landmarks.lamps(spots);
+    this.works.lights(spots, null);
     this.country.lamps(spots);
     this.lampGlows.set(spots, lamps / 4);
     spots.length = lamps;
@@ -4872,6 +4928,7 @@ export class GameRenderer {
     this.flagPhase = (this.flagPhase + dt * 2.6 * (0.7 + 1.3 * sky.wind)) % (Math.PI * 2000);
 
     if (this.landmarks.any) this.landmarks.update(this.detail === Detail.Far, time, this.shows, this.sailAngle, this.flagPhase, sky.wind, this.wheelAngle);
+    this.works.update(this.detail === Detail.Far, time, this.shows, this.sailAngle, this.flagPhase, sky.wind, this.wheelAngle);
 
     this.ground.setBloom(atmo.winter < 0.6);
     this.ground.setBuried(atmo.uniforms.uSnow.value.w > 0.88);

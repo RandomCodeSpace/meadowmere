@@ -3,7 +3,7 @@
 
 import { icon, iconName, type IconName } from '../icons';
 import {
-  BUILDINGS, CROPS, CROP_ORDER, ERAS, HAND_SECONDS, IRRIGATION_GROWTH, LANDMARKS, NEED_INFO, NEED_ORDER, REGION_INFO, WEATHER, isKind,
+  BUILDINGS, CROPS, CROP_ORDER, ERAS, HAND_SECONDS, IRRIGATION_GROWTH, NEED_INFO, NEED_ORDER, REGION_INFO, WEATHER, isKind,
   type BuildingDef, type BuildingKind, type CropKind, type ProduceDef,
 } from '../sim/defs';
 import { regionEra } from '../sim/eras';
@@ -216,7 +216,7 @@ export class DetailsView implements PanelView {
           actions: barn ? upgradeHtml(state, barn, this.baseUrl)
             : help.build ? buildButton(help.build, 'make-room')
               : help.wish ? button('go', 'make-room', 'Show the wish', '<span><b>Show me</b></span>')
-                : help.landmark ? button('go', 'make-room', `Show the ${LANDMARKS[help.landmark].name}`, '<span><b>Show me</b></span>')
+                : help.site ? button('go', 'make-room', help.text.slice(help.text.indexOf('.') + 2), '<span><b>Show me</b></span>')
                   : help.show ? button('go', 'make-room', `Show the ${BUILDINGS[help.show.kind].name}`, '<span><b>Show me</b></span>') : '',
         };
       }

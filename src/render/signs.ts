@@ -1,27 +1,33 @@
 // Which signs float over the village. One cause has one sign, and few show at a
 // time, the most useful first: what villagers wish for, who has come to trade, a
-// store that is full, something to gather, what homes miss, work that goes on.
+// store that is full, an old place or a Great Work that takes goods, something to
+// gather, what homes miss, work that goes on.
 // Pure (no three.js); the renderer draws what is chosen here.
 
 import { BUILDINGS, NEED_ORDER, isKind, type NeedKind } from '../sim/defs';
 import { automated } from '../sim/hands';
 import { missingNeed, storeKeeper } from '../sim/places';
 import { canGive } from '../sim/requests';
+import type { SiteKind } from '../sim/sites';
 import {
   buildingIndex, centreOf, cropStage, produceReady, waitsForRoom, type Building, type Citizen, type GameState, type Request,
 } from '../sim/state';
 
-export type Cause = 'wish' | 'merchant' | 'caravan' | 'full' | 'crop' | 'goods' | 'work' | NeedKind;
+export type Cause = 'wish' | 'merchant' | 'caravan' | 'full' | 'site' | 'crop' | 'goods' | 'work' | NeedKind;
 
 export interface Sign {
   cause: Cause;
-  /** What it stands over: a building, or the villager with a wish. The merchant's wagon is neither. */
+  /** What it stands over: a building, the villager with a wish, or a place that takes goods. The merchant's wagon is none of them. */
   building: Building | null;
   citizen: Citizen | null;
+  site: SiteSign | null;
   /** A wish, and whether what it asks for is there to be given. */
   request: Request | null;
   ready: boolean;
 }
+
+/** A landmark or a Great Work that goods can be brought to now, and where its sign stands. */
+export interface SiteSign { kind: SiteKind; x: number; y: number; z: number }
 
 /** Signs over the village at one time, at most. */
 export const MOST_SIGNS = 5;
@@ -40,19 +46,22 @@ export interface Sight {
   wagon: { x: number; y: number } | null;
   /** The village's caravan stop, while a caravan waits there. */
   caravan: Building | null;
+  /** The places that goods can be brought to now. */
+  sites: readonly SiteSign[];
 }
 
 export class Signs {
   shown: Sign[] = [];
   /** Where the sign of each cause was last: it stays there while it can, and else goes on to the nearest. */
   private last = new Map<Cause, { id: number; x: number; y: number }>();
+  private site: SiteKind | null = null;
 
   /** Chooses anew. A few times a second is enough. */
   choose(state: GameState, sight: Sight): void {
     const out: Sign[] = [];
     const near = sight.span <= FAR_SPAN;
-    const add = (cause: Cause, building: Building | null, citizen: Citizen | null = null, request: Request | null = null, ready = false): void => {
-      if (out.length < MOST_SIGNS) out.push({ cause, building, citizen, request, ready });
+    const add = (cause: Cause, building: Building | null, citizen: Citizen | null = null, request: Request | null = null, ready = false, site: SiteSign | null = null): void => {
+      if (out.length < MOST_SIGNS) out.push({ cause, building, citizen, request, ready, site });
     };
     /** The one building that stands for a cause. */
     const one = (cause: Cause, from: readonly Building[], test: (b: Building) => boolean): void => {
@@ -78,7 +87,7 @@ export class Signs {
     for (const { request } of state.requests.slots) {
       const citizen = request && state.citizens.find((c) => c.id === request.citizen);
       if (!citizen || !sight.sees(citizen.x, citizen.y)) continue;
-      wishes.push({ cause: 'wish', building: null, citizen, request, ready: canGive(state, request) });
+      wishes.push({ cause: 'wish', building: null, citizen, request, ready: canGive(state, request), site: null });
     }
     // Those that can be granted right now first.
     out.push(...wishes.sort((a, b) => Number(b.ready) - Number(a.ready)));
@@ -89,6 +98,11 @@ export class Signs {
       const { producers, homes } = buildingIndex(state);
       const keeper = storeKeeper(state);
       if (keeper && producers.some((b) => waitsForRoom(state, b))) one('full', [keeper], () => true);
+      // One of them too, the nearest, and it stays with that one while it can.
+      const apart = (s: SiteSign): number => (s.kind === this.site ? -1 : Math.hypot(s.x - sight.x, s.z - sight.y));
+      const site = sight.sites.filter((s) => sight.sees(s.x, s.z)).reduce<SiteSign | null>((a, b) => (a && apart(a) <= apart(b) ? a : b), null);
+      if (site) add('site', null, null, null, false, site);
+      this.site = site?.kind ?? null;
       // What looks after itself, or finds no room, does not ask for a finger.
       const ready = (b: Building): boolean => !automated(state, b) && !waitsForRoom(state, b);
       one('crop', producers, (b) => isKind(b.kind, 'field') && cropStage(state, b) === 3 && ready(b));

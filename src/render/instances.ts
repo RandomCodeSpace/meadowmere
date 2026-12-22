@@ -14,7 +14,7 @@
 
 import * as THREE from 'three';
 import type { ModelPart } from './models';
-import { motionOf, type Motion } from './motion';
+import { motionOf, rideAt, type Motion } from './motion';
 import { MAP_H, MAP_W } from '../sim/defs';
 import { drawStretch, wear, type Stretch } from './shared';
 import { uploadFirst } from './upload';
@@ -284,7 +284,7 @@ const SWAY_ROOM = 0.3;
 
 /** Turns `matrix`, where a model stands, into where its moving part `part` is now. For the rest see `ModelPool.animate`. */
 export function movePart(
-  matrix: THREE.Matrix4, part: ModelPart, { way, speed, reach }: Motion, id: number,
+  matrix: THREE.Matrix4, part: ModelPart, { way, speed, reach, from }: Motion, id: number,
   sail: number, flutter: number, gust: number, wheel: number, clock: number,
 ): void {
   const swing = Math.sin(clock * speed + id);
@@ -294,6 +294,10 @@ export function movePart(
   matrix.multiply(part.rest).multiply(rotation.makeRotationAxis(part.axis, angle));
   if (way === 'rock') matrix.elements[13] += 0.021 * Math.cos(flutter * 0.6 + id);
   else if (way === 'slide' || way === 'hover') matrix.multiply(rotation.makeTranslation(part.axis.x * swing * reach, part.axis.y * swing * reach, part.axis.z * swing * reach));
+  else if (way === 'ride') {
+    const d = from + rideAt(clock * speed + id) * reach;
+    matrix.multiply(rotation.makeTranslation(part.axis.x * d, part.axis.y * d, part.axis.z * d));
+  }
 }
 
 /** Every instance of one model on the map: per-chunk draws, whole-map draws and the shadow-map draw. */

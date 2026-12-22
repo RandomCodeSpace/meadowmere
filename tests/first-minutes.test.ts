@@ -3,8 +3,8 @@
 // guide points at (tests/follower.ts).
 
 import { describe, expect, it } from 'vitest';
-import { CROPS, DAY_SECONDS, LONG_DAY_SUNSET, WEATHER } from '../src/sim/defs';
-import { QUESTS, checkQuests, currentQuest } from '../src/sim/quests';
+import { BUILDINGS, CROPS, DAY_SECONDS, ERAS, LONG_DAY_SUNSET, WEATHER } from '../src/sim/defs';
+import { QUESTS, checkQuests, currentQuest, isEraGoal } from '../src/sim/quests';
 import { requestsOf } from '../src/sim/requests';
 import { deserialize, serialize } from '../src/sim/save';
 import { buyPlot, newGame, type GameState } from '../src/sim/state';
@@ -32,8 +32,8 @@ describe('a player who only follows the guide', () => {
         expect(state.stats.harvested).toBeGreaterThan(0);
         if (w.what === 'food' && state.stats.filled === 0) asked.push(w.need);
       }
-      // Coins never pile up: there is a goal that wants them.
-      expect(state.coins, `coins at ${Math.round(state.time)} s`).toBeLessThan(750);
+      // Coins never pile up: there is a goal that wants them, and only the town hall wants many.
+      expect(state.coins, `coins at ${Math.round(state.time)} s`).toBeLessThan(isEraGoal(state) ? BUILDINGS[ERAS[1]!.hall].improve!.coins : 750);
     }
     expect(state.population).toBeGreaterThanOrEqual(12);
     expect(least).toBeGreaterThan(30);

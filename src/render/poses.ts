@@ -28,6 +28,8 @@ export function choosePose(c: Citizen, at: Building | undefined): Pose {
   if (c.state !== 'visiting' || c.walking || !at) return POSE.none;
   const kind = BASE_KIND[at.kind] ?? at.kind;
   if (kind === 'bench') return POSE.sit;
+  // At a Great Work, while it is being built.
+  if (c.working) return POSE.hammer;
   if (isChild(c)) return isDecoration(kind) || BUILDINGS[kind].category === 'services' ? POSE.play : POSE.none;
   if (BUILDINGS[kind].fishing) return POSE.fish;
   return WORK[kind] ?? POSE.none;

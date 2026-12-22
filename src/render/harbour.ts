@@ -8,6 +8,8 @@
 import * as THREE from 'three';
 import { LIGHTHOUSE } from '../sim/coast';
 import { MAP_H } from '../sim/defs';
+import { GARDEN_HALF, windGardenSite } from '../sim/greatworks';
+import { landmarkSites } from '../sim/landmarks';
 import { hash2, inBounds, tileIndex, type GameState } from '../sim/state';
 import type { BorderLand } from './border';
 import type { ModelLibrary } from './models';
@@ -153,13 +155,15 @@ const SHIP_VERTEX = /* glsl */ `
   }
 `;
 
-/** The line the ships' lanes keep to, a number for each row from `FROM` on: outside every point and headland for some way ahead and astern, so that no lane follows the coast into a bay. */
+/** The line the ships' lanes keep to, a number for each row from `FROM` on: outside every point and headland for some way ahead and astern, so that no lane follows the coast into a bay, and round the Wind Garden, whether it is there yet or not. */
 function outerShore(land: BorderLand): Float32Array {
   const rows = TO - FROM;
   const outer = new Float32Array(rows);
+  const garden = windGardenSite(land.village);
   for (let k = 0; k < rows; k++) {
     let x = 0;
     for (let d = -16; d <= 16; d += 2) x = Math.max(x, land.shore(FROM + k + d));
+    if (garden && Math.abs(FROM + k - garden.z) < GARDEN_HALF + 16) x = Math.max(x, garden.x + GARDEN_HALF + 2.2 - LANES[0].off);
     outer[k] = x;
   }
   return outer.map((_, k) => {
@@ -224,6 +228,8 @@ export class Ships {
   moor(state: GameState, land: BorderLand, hallX: number, hallZ: number): void {
     this.berths.length = 0;
     if (!land.sea) return;
+    const garden = windGardenSite(land.village);
+    const wet = landmarkSites(land.village).filter((site) => site.wet);
     for (let n = 0; n < ANCHORED; n++) {
       let best = Infinity;
       let bx = 0;
@@ -232,6 +238,8 @@ export class Ships {
         for (let x = Math.max(40, Math.floor(land.shore(z))); x < land.shore(z) + 14 && x < 112; x++) {
           const out = -land.inland(x, z);
           if (out < 2 || out > 7) continue;
+          if (garden && Math.hypot(garden.x - x, garden.z - z) < GARDEN_HALF + 2.5) continue;
+          if (wet.some((site) => Math.hypot(site.x - x, site.z - z) < site.half + 3.2)) continue;
           const d = Math.hypot(x - hallX, z - hallZ) + (n ? 0 : 0.5 * Math.abs(out - 2.6));
           if (d >= best || this.berths.some((b) => Math.hypot(b.x - x, b.z - z) < 7.5) || !this.free(state, x, z)) continue;
           best = d;

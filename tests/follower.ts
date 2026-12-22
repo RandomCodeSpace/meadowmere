@@ -4,9 +4,11 @@
 
 import { BUILD_GROUPS } from '../src/sim/categories';
 import { BUILDINGS, MAP_H, MAP_W, type BuildingKind } from '../src/sim/defs';
+import { currentQuest } from '../src/sim/quests';
 import { startResearch } from '../src/sim/research';
 import { canGive, giveRequest } from '../src/sim/requests';
 import { step } from '../src/sim/sim';
+import { bringTo, siteOf, siteOfGoal, takerOf } from '../src/sim/sites';
 import {
   buyPlot, collectProduce, cropStage, harvestCrop, markCanal, placeBuilding, placementError, plantCrop, produceReady, removeBuilding, upgradeBuilding, type GameState,
 } from '../src/sim/state';
@@ -39,6 +41,13 @@ function freePlace(state: GameState, kind: BuildingKind, near: { x: number; y: n
     }
   }
   return best;
+}
+
+/** A tap on the crate the hand points at, in the strip of the place it led to. Returns how much was brought. */
+export function bringLoad(state: GameState, what: GuideStep & { kind: 'sheet' }): number {
+  const kind = what.what ? takerOf(state, what.what)?.kind : siteOfGoal(state, currentQuest(state)?.quest);
+  if (!kind) return 0;
+  return bringTo(state, kind, what.what ?? siteOf(state, kind).crates.filter((c) => c.now > 0).at(-1)!.what);
 }
 
 /** Does what the guide points at. */
@@ -85,12 +94,14 @@ export function tap(p: Pick<Follower, 'state' | 'ctx'>, s: GuideStep): void {
     }
     case 'sheet': {
       if (s.act === 'merchant-swap') swapWithMerchant(state);
+      else if (s.act === 'bring') bringLoad(state, s);
       else for (const { request } of state.requests.slots) if (request && canGive(state, request)) { giveRequest(state, request.id); break; }
       ctx.sheet = null;
       break;
     }
     case 'plot': ctx.plot = s.plots[0]!; break;
     case 'wagon': ctx.sheet = 'merchant'; break;
+    case 'landmark': ctx.sheet = 'landmark'; break;
     case 'fish': catchFish(state, fishNear(state, s.x, s.y, 1)!.place); break;
     case 'label': removeBuilding(state, ctx.label as number); ctx.label = false; break;
     case 'close': putAway(ctx); break;

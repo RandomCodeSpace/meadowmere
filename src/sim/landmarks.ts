@@ -1,9 +1,10 @@
 // The landmarks: twelve old places past the map's edge, three each by the
 // coast, in the mountains, in the forest and along the old road. Each is
 // restored in three steps, one landmark at a time: it is cleared, built and
-// finished. A step is paid when it starts and takes play time; a few villagers
-// walk out and work on it meanwhile (see citizens.ts), but it does not wait for
-// them. A finished one helps the whole village for good.
+// finished. A step takes goods, which the player brings in as many trips as it
+// needs (see goods.ts), and play time; a few villagers walk out and work on it
+// meanwhile (see citizens.ts), but it does not wait for them. A finished one
+// helps the whole village for good.
 //
 // All numbers are data (LANDMARKS in defs.ts). A gift is an effect like that of
 // a technology, and the rules read both through the same functions (research.ts).
@@ -11,8 +12,9 @@
 import { NO_SEA, LIGHTHOUSE, oldRoadAt, riverAway, seaAway, type CoastVillage } from './coast';
 import {
   ERAS, FISH, FISH_ORDER, LANDMARKS, LANDMARK_AREAS, LANDMARK_KINDS, LANDMARK_XP, MAP_H, MAP_W, SEASON_DAYS,
-  type FishKind, type LandmarkArea, type LandmarkKind, type LandmarkStep, type Stored,
+  type BuildStep, type FishKind, type LandmarkArea, type LandmarkKind, type Stored,
 } from './defs';
+import { bring, canBring, cratesOf, load, newJob, shareBrought, workOn, type Crate, type Job } from './goods';
 import { RIVER_HALF, addXp, hash2, inBounds, refreshCapacity, tileIndex, type GameState } from './state';
 import { dayCount } from './weather';
 
@@ -27,37 +29,48 @@ export const landmarkStep = (state: Pick<GameState, 'landmarks'>, kind: Landmark
 
 // ---- Restoring ----------------------------------------------------------------------------
 
-/** `era`: of an age the village has not reached. `busy`: another one is being worked on. The rest: not enough to pay for it. */
-export type LandmarkError = 'finished' | 'running' | 'era' | 'busy' | 'coins' | Stored;
+/** `era`: of an age the village has not reached. `busy`: another one is being worked on. `working`: all it takes is there, and the work goes on. `short`: the stores have nothing to spare for it now. */
+export type LandmarkError = 'finished' | 'era' | 'busy' | 'working' | 'short';
 
 /** The step a landmark waits for, or null when it is finished. */
-export function nextStep(state: Pick<GameState, 'landmarks'>, kind: LandmarkKind): LandmarkStep | null {
+export function nextStep(state: Pick<GameState, 'landmarks'>, kind: LandmarkKind): BuildStep | null {
   return LANDMARKS[kind].steps[landmarkStep(state, kind)] ?? null;
 }
 
-/** Why the next step of a landmark cannot be started right now, or null when it can. */
+/** The step of this landmark that is being worked on, or null when none is. */
+const jobOf = (state: GameState, kind: LandmarkKind): Job | null => (state.restoring?.kind === kind ? state.restoring : null);
+
+/** Why nothing can be brought to a landmark right now, or null when something can. */
 export function landmarkError(state: GameState, kind: LandmarkKind): LandmarkError | null {
   const step = nextStep(state, kind);
   if (!step) return 'finished';
-  if (state.restoring?.kind === kind) return 'running';
   if (LANDMARKS[kind].age > state.era + 1) return 'era';
-  if (state.restoring) return 'busy';
-  if (state.coins < step.coins) return 'coins';
-  return state[step.cost.what] < step.cost.amount ? step.cost.what : null;
+  const job = jobOf(state, kind);
+  if (state.restoring && !job) return 'busy';
+  if (job && shareBrought(step, job) >= 1) return 'working';
+  return canBring(state, step, job) ? null : 'short';
 }
 
-/** Starts the next step of a landmark and pays for it. False when it cannot be started. */
-export function startRestoring(state: GameState, kind: LandmarkKind): boolean {
-  if (landmarkError(state, kind)) return false;
-  const { coins, cost } = nextStep(state, kind)!;
-  state.coins -= coins;
-  state[cost.what] -= cost.amount;
-  state.restoring = { kind, done: 0 };
-  state.techRev++;
-  return true;
+/** What the next step of a landmark takes, what is there, and what a trip would bring. Empty for a finished one. */
+export function landmarkCrates(state: GameState, kind: LandmarkKind): Crate[] {
+  const step = nextStep(state, kind);
+  return step ? cratesOf(state, step, jobOf(state, kind)) : [];
 }
 
-/** Seconds the running step still needs, or 0 when none runs. */
+/** Brings a load of `what` to a landmark; the first one begins the work. Returns how much it was, 0 when it cannot be done. */
+export function bringToLandmark(state: GameState, kind: LandmarkKind, what: Stored): number {
+  if (landmarkError(state, kind)) return 0;
+  const step = nextStep(state, kind)!;
+  const job = jobOf(state, kind);
+  if (load(state, step, job, what) === 0) return 0;
+  if (!job) {
+    state.restoring = { kind, ...newJob() };
+    state.techRev++;
+  }
+  return bring(state, step, state.restoring!, what);
+}
+
+/** Seconds of work the running step still needs, or 0 when none runs. */
 export function restoringLeft(state: GameState): number {
   const running = state.restoring;
   return running ? Math.max(0, nextStep(state, running.kind)!.seconds - running.done) : 0;
@@ -91,8 +104,7 @@ export function stepLandmarks(state: GameState, fishEachSeason: number): void {
   }
   const running = state.restoring;
   if (!running) return;
-  running.done += 1;
-  if (running.done + 1e-8 < nextStep(state, running.kind)!.seconds) return;
+  if (!workOn(nextStep(state, running.kind)!, running)) return;
   const step = landmarkStep(state, running.kind) + 1;
   state.landmarks[running.kind] = step;
   state.restoring = null;
@@ -128,8 +140,8 @@ export function landmarkReason(state: GameState, kind: LandmarkKind, why = landm
   switch (why) {
     case 'era': return ERAS[LANDMARKS[kind].age - 1] ? `Opens in the ${ERAS[LANDMARKS[kind].age - 1]!.name}` : 'Not yet';
     case 'busy': return 'One at a time';
-    case 'coins': return `Needs ${nextStep(state, kind)!.coins} coins`;
-    case 'food': case 'wood': case 'stone': return `Needs ${nextStep(state, kind)!.cost.amount} ${why}`;
+    case 'working': return 'Villagers are at work';
+    case 'short': return 'Your stores have nothing to spare';
     default: return '';
   }
 }

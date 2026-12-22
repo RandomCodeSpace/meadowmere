@@ -14,11 +14,25 @@ export interface ChangeEntry {
 
 export const CHANGELOG: ChangeEntry[] = [
   {
-    id: '2026-12-23d',
+    id: '2026-12-23g',
     date: '23 December',
     items: [
+      'A new age begins smoothly, without a pause as the light sweeps across the town.',
+      'A grown city uses much less memory and runs more smoothly on a phone.',
       'Ripe wheat is lemon yellow over a green foot now, so you no longer take a field for a straw roof.',
-      'A big fish stands over the fishing dock, and docks, boathouses and mills have windows on every side. The cow pen, the stonecutter’s yard and the forager’s hut are easier to know.',
+      'A big fish stands over the fishing dock, docks, boathouses and mills have windows on every side, and the cow pen, stonecutter’s yard and forager’s hut are easier to know.',
+    ],
+  },
+  {
+    id: '2026-12-23f',
+    date: '23 December',
+    items: [
+      'Three Great Works to build in the last three ages: the Tower of Light, the Wind Garden in the sea and the Sky Lift. Each rises in eight steps.',
+      'Great Works and old places cost no coins now. Tap a crate to bring food, wood or stone from your stores, in as many trips as you like.',
+      'Villagers walk over and hammer while the work goes on.',
+      'A full store, a sign and the hand show you which place can take your goods.',
+      'Improving a building costs a little less in most ages.',
+      'The jetty comes earlier and costs half as much.',
     ],
   },
   {

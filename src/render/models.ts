@@ -3,10 +3,10 @@
 
 import * as THREE from 'three';
 import { packFile } from '../assets';
-import { BOUNDARY_CORNERS, BUILDINGS, STAND_INS, familyOf, type BuildingKind } from '../sim/defs';
+import { BOUNDARY_CORNERS, BUILDINGS, STAND_INS, familyOf, type BuildingKind, type GreatWorkKind } from '../sim/defs';
 import { LAST_AGE, ageLookOf, lookOf } from '../sim/looks';
 import { movesByItself } from './motion';
-import { BASE_PACK_FILE, LANDMARK_PACK_FILE, agePackFile, allModelKeys, decodePack, isGzip, isLandmarkModel, packAgeOf, splitModelKeys, type PackedModel } from './pack';
+import { BASE_PACK_FILE, LANDMARK_PACK_FILE, agePackFile, allModelKeys, decodePack, greatWorkOf, greatWorkPackFile, isGzip, isLandmarkModel, packAgeOf, splitModelKeys, type PackedModel } from './pack';
 import type { Stretch } from './shared';
 import { clusterTriangles, frontFacingTriangles, visibleTriangleSteps, type ViewSet } from './visible';
 
@@ -234,8 +234,9 @@ export interface ModelPart {
   idle: boolean;
 }
 
-/** A pack that may load after the start: that of an age, or the landmarks'. */
-type PackId = number | 'landmarks';
+/** A pack that may load after the start: that of an age, the landmarks' or that of a Great Work. */
+type PackId = number | 'landmarks' | GreatWorkKind;
+const packFileOf = (id: PackId): string => id === 'landmarks' ? LANDMARK_PACK_FILE : typeof id === 'number' ? agePackFile(id) : greatWorkPackFile(id);
 
 /** Maximum automatic retries for a failed age pack before pausing until next start or reconnect. */
 const MAX_AGE_RETRIES = 3;
@@ -287,6 +288,11 @@ export class ModelLibrary {
   /** True when the landmarks' pack has finished loading. */
   get hasLandmarks(): boolean {
     return this.loadedAges.has('landmarks');
+  }
+
+  /** True when the pack of a Great Work has finished loading. */
+  hasWork(kind: GreatWorkKind): boolean {
+    return this.loadedAges.has(kind);
   }
 
   /** Keys that fell back to a placeholder geometry because they were requested before loading. */
@@ -586,8 +592,10 @@ export class ModelLibrary {
       if (plain && plain.w * plain.h >= 4) markBuilding(model.colors, model.lit, false);
       // A fence keeps one shade along its whole row.
       if (look && BOUNDARY_CORNERS[look.kind] === undefined) markBuilding(model.colors, model.lit, familyOf(look.kind) === 'homes', look.age >= EVERGREEN_AGE ? 0 : LEAF_BLUE);
-      // A landmark keeps its colours too, but the leaves on it turn with the seasons.
+      // A landmark keeps its colours too, but the leaves on it turn with the seasons; so do those of the Tower of Light. The other Great Works are evergreen.
       if (isLandmarkModel(model.name)) markBuilding(model.colors, model.lit, false, LEAF_ON_LANDMARK);
+      const work = greatWorkOf(model.name);
+      if (work) markBuilding(model.colors, model.lit, false, work === 'tower_of_light' ? LEAF_BLUE : 0);
       if (model.name.startsWith('citizen_body')) markDyed(model.colors);
       if (model.lit) {
         for (let v = 0; v < model.lit.length; v++) {
@@ -835,6 +843,11 @@ export class ModelLibrary {
     return this.ensurePack('landmarks', undefined, true);
   }
 
+  /** The same for the pack of a Great Work, once a village has begun it. */
+  ensureWork(kind: GreatWorkKind): Promise<boolean> {
+    return this.ensurePack(kind, undefined, true);
+  }
+
   private ensurePack(age: PackId, onProgress?: (done: number, total: number) => void, prefetch = false): Promise<boolean> {
     if (this.loadedAges.has(age)) return Promise.resolve(true);
     if (!this.baseUrl || this.exhaustedAges.has(age)) return Promise.resolve(false);
@@ -845,7 +858,7 @@ export class ModelLibrary {
       clearTimeout(prevTimer);
       this.retryTimers.delete(age);
     }
-    const url = `${this.baseUrl}${packFile(age === 'landmarks' ? LANDMARK_PACK_FILE : agePackFile(age))}`;
+    const url = `${this.baseUrl}${packFile(packFileOf(age))}`;
     const task = (async (): Promise<boolean> => {
       try {
         if (prefetch && typeof navigator !== 'undefined' && navigator.onLine === false) {
@@ -864,7 +877,7 @@ export class ModelLibrary {
         this.exhaustedAges.delete(age);
         return true;
       } catch (error) {
-        console.warn(`Could not load ${age === 'landmarks' ? 'landmark' : `age ${age}`} models; will retry later.`, error);
+        console.warn(`Could not load ${packFileOf(age)}; will retry later.`, error);
         this.scheduleAgeRetry(age);
         return false;
       } finally {

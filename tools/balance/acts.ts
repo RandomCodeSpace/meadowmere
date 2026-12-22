@@ -1,6 +1,7 @@
 // What a player does in each age: every tap by what it did, what was built and
 // improved, and how long the village saved for the things it bought.
 
+import type { Job } from '../../src/sim/goods';
 import { BUILDINGS, ERAS } from '../../src/sim/defs';
 import { isDecoration } from '../../src/sim/categories';
 import { plotsOwned, townHall, type GameState } from '../../src/sim/state';
@@ -34,7 +35,8 @@ export interface Before {
   buildings: number;
   lastId: number;
   research: string | undefined;
-  restoring: string | undefined;
+  /** All that has been brought to landmarks and Great Works for the steps now being built. */
+  goods: number;
   works: Set<number>;
   hand: number;
 }
@@ -43,10 +45,13 @@ const counts = (s: GameState): number[] => [s.stats.caravans, s.stats.traded, s.
 const COUNTED = ['fill the caravan', 'trade with the merchant', 'grant a wish', 'catch a fish', 'harvest', 'collect', 'sow', 'buy land'];
 const latestHand = (s: GameState): number => s.sites.reduce((at, b) => Math.max(at, b.lentAt ?? -1), -1);
 
+const total = (job: Job): number => job.brought.food + job.brought.wood + job.brought.stone;
+const goods = (s: GameState): number => Object.values(s.works).reduce((sum, work) => sum + total(work), s.restoring ? total(s.restoring) : 0);
+
 export function before(state: GameState): Before {
   return {
     coins: state.coins, counts: counts(state), buildings: state.buildings.length, lastId: state.buildings.reduce((id, b) => Math.max(id, b.id), 0),
-    research: state.research?.tech, restoring: state.restoring?.kind, works: new Set(state.sites.filter((b) => b.improvement).map((b) => b.id)), hand: latestHand(state),
+    research: state.research?.tech, goods: goods(state), works: new Set(state.sites.filter((b) => b.improvement).map((b) => b.id)), hand: latestHand(state),
   };
 }
 
@@ -63,7 +68,7 @@ function told(was: Before, state: GameState): { what: string; work?: string } {
     return { what: isDecoration(kind) ? 'put up a decoration' : 'build', work: BUILDINGS[kind].name };
   }
   if (state.research && state.research.tech !== was.research) return { what: 'begin a research' };
-  if (state.restoring && state.restoring.kind !== was.restoring) return { what: 'work on a landmark' };
+  if (goods(state) > was.goods) return { what: 'bring goods to build' };
   const now = counts(state);
   const counted = now.findIndex((n, i) => n > was.counts[i]!);
   if (counted >= 0) return { what: COUNTED[counted]! };

@@ -176,6 +176,25 @@ test('“Show me” leads to the end of a wish: the home is marked, and the tile
   await expect.poll(marks).toBe(0);
 });
 
+test('an old place out of sight: the hand points at the goal, which leads there, and then at the place', async ({ page }) => {
+  const { state } = ground();
+  state.quest = QUESTS.findIndex((q) => q.id === 'landmark1');
+  // Enough for a first load, and nothing else for the hand to do.
+  state.food = state.wood = state.stone = 300;
+  await openAs(page, state);
+  // Far in the corner: no ruin shows.
+  await showAt(page, { x: TOWNHALL_X, y: TOWNHALL_Y }, 12);
+  const pointed = (): Promise<string | null> => page.evaluate(() => {
+    const { guide } = (window as GameWindow).meadowmere! as unknown as { guide: { current: { kind: string } | null; byGoal: boolean; ground: unknown } };
+    return guide.current?.kind === 'landmark' ? (guide.byGoal ? 'goal' : guide.ground ? 'place' : null) : null;
+  });
+  await expect.poll(pointed, { timeout: 45_000 }).toBe('goal');
+  await page.locator('#quest').tap();
+  await expect.poll(pointed, { timeout: 45_000 }).toBe('place');
+  const { at } = (await hand(page))!;
+  expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.id, at!)).toBe('game');
+});
+
 test('a label goes when a strip opens', async ({ page }) => {
   const { tree } = await openVillage(page);
   await tapOn(page, tree);
