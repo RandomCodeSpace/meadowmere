@@ -683,6 +683,8 @@ class Game {
       this.flyBack();
       this.closeBubble();
       if (this.selected || this.selectedPlot !== null) this.select(null);
+      // Any other strip makes room too.
+      this.hud.closeSheet();
     }
     // Measure the palette with the previous panel out of the shared row.
     this.hud.setTool(tool);

@@ -221,6 +221,19 @@ test('the guide points at the wish that can be granted, and granting it leaves t
   await expect(page.locator('.order')).toHaveCount(1);
 });
 
+test('a wish for something to be built opens Build in place of the wishes', async ({ page }) => {
+  await withWishes(page, 'canal', 0);
+  await page.evaluate(() => {
+    const { requests } = (window as GameWindow).meadowmere!.state;
+    Object.assign(requests.slots[0]!.request!, { kind: 'seat', what: null, need: 1 });
+    requests.slots[1]!.request = null;
+  });
+  await page.locator('#btn-orders').tap();
+  await page.locator('.order [data-act="wish"]').tap();
+  await expect(page.locator('#cards .active')).toHaveAttribute('data-kind', 'bench');
+  await expect(page.locator('#panel')).toBeHidden();
+});
+
 test('a letter over a villager opens the wish, and its button hands the goods over', async ({ page }) => {
   await withWishes(page, 'canal', 2);
   const at = await page.evaluate(() => {
