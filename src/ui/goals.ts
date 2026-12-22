@@ -47,9 +47,11 @@ export class GoalsView implements PanelView {
 
   update(panel: Panel, state: GameState): void {
     const wishes = wishesOf(state, this.baseUrl);
+    // What villagers say is a sentence already, a goal is not.
+    const spoken = (w: Wish): string => `${w.text.replace(/\.$/, '')}. ${w.give ? 'Give' : 'Show me'}`;
     panel.write(`goals|${wishes.map((w) => `${w.id}:${w.text}:${w.give ? 1 : 0}`).join('|')}`, 'pretty', 'Goals', () => ({
       who: icon('goal'),
-      middle: wishes.length ? wishes.map((w) => `<button class="wish" data-act="follow" data-wish="${w.id}" aria-label="${escapeHtml(`${w.text}. ${w.give ? 'Give' : 'Show me'}`)}">`
+      middle: wishes.length ? wishes.map((w) => `<button class="wish" data-act="follow" data-wish="${w.id}" aria-label="${escapeHtml(spoken(w))}">`
         + `${w.picture}<span><b class="text">${escapeHtml(w.text)}</b><span class="line"><span class="bar"><i data-dyn="fill-${w.id}"></i></span><b data-dyn="count-${w.id}"></b>`
         + `${w.reward.map((r) => `<span class="cost">${icon(r.icon)}<b>+${number(r.count)}</b></span>`).join('')}</span></span><span class="chip">${w.give ? 'Give' : 'Go'}</span></button>`).join('')
         : '<p class="about">Every goal is done. The village is yours to shape.</p>',

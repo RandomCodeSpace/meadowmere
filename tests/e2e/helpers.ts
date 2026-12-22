@@ -335,7 +335,7 @@ export async function closeStrip(page: Page): Promise<void> {
 export async function askGoal(page: Page): Promise<void> {
   await closeStrip(page);
   await page.locator('#quest').tap();
-  const go = page.locator('#panel [data-act="follow"]');
+  const go = page.locator('#panel [data-wish="goal"]');
   if (await go.isVisible()) await go.tap();
 }
 
