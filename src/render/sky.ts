@@ -219,6 +219,8 @@ const LIT_VERTEX = /* glsl */ `
       #else
         vec2 litAt = floor(modelMatrix[3].xz * 2.0 + 0.5);
       #endif
+      // What drives and flies lights up at one moment, wherever it is: from its place it would blink on its way.
+      if (uSnowHold <= 0.0) litAt = vec2(0.0);
       if (color.r > 1.5) {
         float own = step(3.5, color.r);
         vColor.r *= (color.r - 2.0 - 2.0 * own) / color.r;

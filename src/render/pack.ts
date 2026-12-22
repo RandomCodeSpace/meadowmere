@@ -126,6 +126,11 @@ export function modelKind(name: string): BuildingKind | null {
   return Object.hasOwn(BUILDINGS, name) ? name as BuildingKind : lookOf(name)?.kind ?? null;
 }
 
+/** The railway, pylons, turbines, sun panels, airship and floating garden (art/build_land.py). */
+export const LAND_MODELS: readonly string[] = [
+  'land_engine_a4', 'land_coach_a4', 'land_wagon_a4', 'land_rail_a4', 'land_pylon_a5', 'land_turbine_a6', 'land_sun_row_a6', 'land_airship_a7', 'land_garden_a7',
+];
+
 /** Parent models. The packer appends their moving parts from art/parts.json. */
 export function allModelKeys(): string[] {
   const keys: string[] = [];
@@ -145,6 +150,8 @@ export function allModelKeys(): string[] {
   }
   // What drives on the paths, the merchant's and the caravan's vehicles, and the ships off the coast.
   for (let age = 1; age <= LAST_AGE; age++) keys.push(vehicleModel(age), merchantModel(age), caravanModel(age - 1), `ship_a${age}`);
+  // What the last ages put on the land outside the town (src/render/countryside.ts), each in the pack of its age.
+  keys.push(...LAND_MODELS.filter((key) => ageLookOf(key)!.age <= LAST_AGE));
   // The dray and the steam car beside the tram of Steam Town (FLEETS in src/render/traffic.ts).
   if (LAST_AGE >= 4) keys.push(`${vehicleModel(4)}_2`, `${vehicleModel(4)}_3`);
   // Look-alikes of homes, trees and rocks, and the villagers' other bodies and heads.

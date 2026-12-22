@@ -21,8 +21,11 @@ export const CHANGELOG: ChangeEntry[] = [
       'The woods round your valley run out in bays and single trees, and the southern forest is made of real trees right to the corner of the map.',
       'By night fish are calmer in colour, lamps are mirrored in the water only, and no tree stands with its foot in a pond.',
       'Snow lies on roofs in patches, and autumn leaves green roofs green: you can always tell the market from the school and the hall.',
-      'Street lamps have the light of their age, from fire and gas to a cool blue. From high up the town is a web of small lights.',
+      'Street lamps have a light of their own in every age, and from high up the town is a web of small lights.',
       'Fog stays off the streets and doors when you look closely.',
+      'A large town has more traffic, and Steam Town has trams, barrel carts and steam cars. Its works blow off thick white steam.',
+      'From Steam Town on the ground between houses that stand close is paved: flagstones, slabs, gravel with green strips, pale stone.',
+      'The land outside grows up with the town: a railway, power lines, wind turbines, and in the last age airships and gardens in the air.',
     ],
   },
   {

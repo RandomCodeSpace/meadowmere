@@ -40,6 +40,9 @@ import { CANOPY_FULL, Terrain, canopyAt } from './terrain';
  * past an edge (see `borderReach`), and a little more for what a menu hides.
  */
 export const BORDER = Math.ceil(borderReach(MAP_W, MAP_H)) + 8;
+/** How far south of the old road the railway runs, and over how many tiles either way its line is evened out. */
+const RAIL_ASIDE = 4;
+const RAIL_EASE = 12;
 
 /** Tiles along a side of a chunk of border trees up close, and zoomed far out, when more of them show at once. */
 const CHUNK = 24;
@@ -109,6 +112,50 @@ export class BorderLand {
       this.shores[k] = sum / 9;
     }
     this.landmarks = landmarks ? landmarkSites(village) : [];
+    // South of every bend of the road, and far smoother than it, because a train does not bend.
+    const road = Float64Array.from({ length: BORDER + 2 * RAIL_EASE + 1 }, (_, k) => this.roadZ(-k));
+    const at = (line: Float64Array, k: number): number => line[Math.min(line.length - 1, Math.max(0, k))]!;
+    const reach = Array.from({ length: 2 * RAIL_EASE + 1 }, (_, d) => d - RAIL_EASE);
+    const outer = road.map((_, k) => Math.max(...reach.map((d) => at(road, k + d))));
+    const glades: { x: number; z: number; w: number; d: number }[] = [];
+    for (let k = 0; k < 40 && glades.length < 3; k++) {
+      const x = 8 + hash2(k, 1, this.seed + 1301) * (MAP_W - 16), d = 2.4 + hash2(k, 2, this.seed + 1303) * 1.8, z = MAP_H + 1.9 + d;
+      if (this.landmarks.some((s) => Math.max(Math.abs(s.x - x) - 2.2, Math.abs(s.z - z) - d) < s.half + 1.5)) continue;
+      if (glades.some((g) => Math.abs(g.x - x) < 16) || this.inland(x + 2, z) < 6 || this.riverDistance(x, z) < RIVER_HALF + 6) continue;
+      glades.push({ x, z, w: 2.2, d });
+    }
+    this.glades = glades;
+    this.rail = outer.map((_, k) => reach.reduce((sum, d) => sum + at(outer, k + d), 0) / reach.length + RAIL_ASIDE);
+  }
+
+  /**
+   * Clearings in the southern woods, open meadow in every age (x and z of the middle, and how far it is open either way
+   * along x and z). Later the sun panels stand there (see countryside.ts).
+   */
+  readonly glades: readonly { x: number; z: number; w: number; d: number }[];
+
+  /** 0 in a clearing, rising to 1 where the woods go on. */
+  glade(x: number, z: number): number {
+    let k = 1;
+    if (z > MAP_H) for (const g of this.glades) k *= smooth(0, 1.6, Math.max(Math.abs(x - g.x) - g.w, Math.abs(z - g.z) - g.d));
+    return k;
+  }
+
+  /** The line of the railway past the western edge, a number for each tile (see countryside.ts). The ground is level along it in every age. */
+  private rail: Float64Array;
+
+  /** The middle of the railway at x (x < 0). */
+  railZ(x: number): number {
+    const at = Math.min(this.rail.length - 1.001, Math.max(0, -x));
+    const k = Math.floor(at);
+    return this.rail[k]! + (this.rail[k + 1]! - this.rail[k]!) * (at - k);
+  }
+
+  /** How far a point west of the map is from the nearer of the old road and the railway: between them the pass is level. */
+  passAway(x: number, z: number): number {
+    const road = this.roadZ(x);
+    const rail = this.railZ(x);
+    return z < road ? road - z : z > rail ? z - rail : 0;
   }
 
   /** The x where the land ends at height `z`, a smooth line. Infinity without a sea. */
@@ -233,8 +280,8 @@ export class BorderLand {
     const n = smoothNoise(x, z, 15, this.seed + 71) * 0.62 + smoothNoise(x, z, 6, this.seed + 72) * 0.38 + south * 0.13;
     const d = this.distance(x, z);
     return smooth(0.485, 0.525, n) * smooth(9, 6, h) * smooth(1.1, 0.7, slope) * this.closing(x, z, h, d) * smooth(1.5, 4, this.inland(x, z))
-      * smooth(RIVER_HALF + 1, RIVER_HALF + 3, this.riverDistance(x, z)) * (x < 0 ? smooth(1.8, 4, Math.abs(z - this.roadZ(x))) : 1)
-      * woodsBy(this.landmarks, x, z);
+      * smooth(RIVER_HALF + 1, RIVER_HALF + 3, this.riverDistance(x, z)) * (x < 0 ? smooth(1.8, 4, Math.abs(z - this.roadZ(x))) * smooth(1.6, 3.2, Math.abs(z - this.railZ(x))) : 1)
+      * woodsBy(this.landmarks, x, z) * this.glade(x, z);
   }
 
   /** Colour of open, level ground at a point, into `out`: at the map's edge the valley's own (see groundAt), turning to each side's land within a few tiles. */
@@ -345,6 +392,8 @@ export class Border {
   private built = '';
   land: BorderLand | null = null;
   terrain: Terrain | null = null;
+  /** Where every tree and thing past the map's edge stands: x and z of each. */
+  stands = new Float32Array(0);
   private far = false;
   /** The screen: along RIGHT and UP, and along ACROSS_X and ACROSS_Z. What shows is left in, all else out (see `cull`). */
   private screen = { r0: 0, r1: 0, u0: 0, u1: 0, x0: 0, x1: 0, z0: 0, z1: 0 };
@@ -371,6 +420,7 @@ export class Border {
     const blocks = Array.from({ length: BLOCKS * BLOCKS }, () => new Triangles());
     this.layRoad(land, blocks);
     const { props, trees } = this.place(land, terrain);
+    this.stands = Float32Array.from([...trees, ...props].flatMap((p) => [p.x, p.z]));
     this.layProps(props, blocks);
     this.buildLand(blocks, terrain, land);
     this.buildTrees(trees, CHUNK, this.nearTrees, (key) => this.models.screen(key));
@@ -544,8 +594,8 @@ export class Border {
           if (roll < 0.3) prop('river_reeds', x, 0, z, turn, 0.8 + roll);
           continue;
         }
-        if (x < 0 && Math.abs(z - land.roadZ(x)) < 1.8) continue;
-        if (Math.hypot(x - LAMP.x, z - LAMP.z) < 2.4 || woodsBy(land.landmarks, x, z) < 0.55) continue;
+        if (x < 0 && (Math.abs(z - land.roadZ(x)) < 1.8 || Math.abs(z - land.railZ(x)) < 1.5)) continue;
+        if (Math.hypot(x - LAMP.x, z - LAMP.z) < 2.4 || woodsBy(land.landmarks, x, z) < 0.55 || land.glade(x, z) < 0.5) continue;
         const y = terrain.heightAt(x, z);
         const wood = terrain.woodAt(x, z);
         if (y > 9) continue;

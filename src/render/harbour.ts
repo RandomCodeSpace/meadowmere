@@ -151,6 +151,28 @@ const SHIP_VERTEX = /* glsl */ `
   }
 `;
 
+/** The line the ships' lanes keep to, a number for each row from `FROM` on: outside every point and headland for some way ahead and astern, so that no lane follows the coast into a bay. */
+function outerShore(land: BorderLand): Float32Array {
+  const rows = TO - FROM;
+  const outer = new Float32Array(rows);
+  for (let k = 0; k < rows; k++) {
+    let x = 0;
+    for (let d = -16; d <= 16; d += 2) x = Math.max(x, land.shore(FROM + k + d));
+    outer[k] = x;
+  }
+  return outer.map((_, k) => {
+    let sum = 0;
+    for (let d = -10; d <= 10; d++) sum += outer[Math.min(rows - 1, Math.max(0, k + d))]!;
+    return sum / 21;
+  });
+}
+
+/** Where the lane nearest to the land runs at height `z`, for what stands in the sea itself. */
+export function nearestLane(land: BorderLand): (z: number) => number {
+  const outer = outerShore(land);
+  return (z) => outer[Math.min(outer.length - 1, Math.max(0, Math.round(z - FROM)))]! + LANES[0].off;
+}
+
 export class Ships {
   private mesh: THREE.InstancedMesh | null = null;
   private age = 0;
@@ -178,23 +200,8 @@ export class Ships {
   chart(land: BorderLand): void {
     this.lanes = [];
     if (!land.sea) return;
-    const rows = TO - FROM;
-    const outer = new Float32Array(rows);
-    // Outside every point and headland for some way ahead and astern, so a lane never follows the coast into a bay.
-    for (let k = 0; k < rows; k++) {
-      let x = 0;
-      for (let d = -16; d <= 16; d += 2) x = Math.max(x, land.shore(FROM + k + d));
-      outer[k] = x;
-    }
-    for (const lane of LANES) {
-      const line = new Float32Array(rows);
-      for (let k = 0; k < rows; k++) {
-        let sum = 0;
-        for (let d = -10; d <= 10; d++) sum += outer[Math.min(rows - 1, Math.max(0, k + d))]!;
-        line[k] = sum / 21 + lane.off;
-      }
-      this.lanes.push(line);
-    }
+    const outer = outerShore(land);
+    for (const lane of LANES) this.lanes.push(outer.map((x) => x + lane.off));
   }
 
   /** Finds the open water nearest the town hall for the ships at anchor. Called when the map changes. */

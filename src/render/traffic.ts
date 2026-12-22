@@ -37,17 +37,17 @@ const YIELD_AT = 0.55;
 /** How far from the middle of a vehicle a villager stands clear of it. */
 const BESIDE = 0.34;
 
-/** How a vehicle drives: tiles a second, its length, whether it needs rails (and so the middle of the lane), and which model of its age it is. */
-export interface Drive { speed: number; length: number; rails: boolean; model: string }
+/** How a vehicle drives: tiles a second, its length, whether it needs rails (and so the middle of the lane), which model of its age it is, and where it blows off steam (how high, how far behind its middle). */
+export interface Drive { speed: number; length: number; rails: boolean; model: string; steam?: readonly [number, number] }
 /** What drives in each age, in the order the streets fill with it (over and over). */
 export const FLEETS: readonly (readonly Drive[])[] = [
   [{ speed: 0.5, length: 1.35, rails: false, model: '' }],
   [{ speed: 0.8, length: 1.35, rails: false, model: '' }],
   [{ speed: 0.75, length: 1.35, rails: false, model: '' }],
   [
-    { speed: 0.95, length: 1.26, rails: true, model: '' },
+    { speed: 0.95, length: 1.26, rails: true, model: '', steam: [0.9, 0] },
     { speed: 0.7, length: 1.35, rails: false, model: '_2' },
-    { speed: 1.05, length: 1.0, rails: false, model: '_3' },
+    { speed: 1.05, length: 1.0, rails: false, model: '_3', steam: [0.9, 0.3] },
   ],
   [{ speed: 1.35, length: 1.0, rails: false, model: '' }],
   [{ speed: 1.2, length: 1.2, rails: false, model: '' }],

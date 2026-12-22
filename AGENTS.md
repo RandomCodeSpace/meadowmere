@@ -268,10 +268,15 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   path tile carries a code of its neighbours (`pathCode`), from which the shader draws kerbs, round corners, ruts,
   rails and lines, over the grass. `lamplight.ts` is the light of the lamps, a colour for each age (`LAMP_COLORS`), and what they throw on the ground (a small texture, laid out
   with the glows of `GLOWS`, which are listed by model).
+  `yards.ts` marks the ground between three buildings or more that stand close, from Steam Town on; the same shader paves it (`yardLook`).
   `traffic.ts` is what drives on the paths, only a picture: `Traffic` (no three.js) reads the path codes into networks
   of at least six tiles and drives between markets, stores and workplaces, keeping right and stopping for villagers;
-  `stepAside` is where a villager is drawn so that nobody stands in a vehicle; `Vehicles` draws it in two draws.
-  The tram needs rails, so only paths one tile wide carry it.
+  `stepAside` is where a villager is drawn so that nobody stands in a vehicle; `Vehicles` draws it, one draw for each kind the
+  age has (`FLEETS`) and one for the shade. One vehicle for every `TILES_EACH` tiles of street. The tram needs rails, so only paths one
+  tile wide carry it, and in a large town it has lines of its own by the hall (`layLines`).
+  `countryside.ts` is what the late ages put on the land past the map's edge (`SEEN`: railway, pylons, turbines, sun panels, airships,
+  floating gardens): `planCountry` says where, from the land alone, never on land for sale nor before a building. The railway's line
+  (`BorderLand.railZ`) is level ground in every age.
   `visitors.ts` drives the merchant and the caravan in and out over the old western road, at one pace on the screen at
   any game speed: they start early enough to park when `nextAt` comes, or simply appear, and drive off when gone. They keep to paths
   as far as those go (`driveOver`). While they drive they are `Traffic.guests`: vehicles wait for them, villagers step
@@ -325,7 +330,8 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   build three each: `<name>_0` ruin, `_1` cleared, `_2` being built, `_3` finished (at most 1,500 triangles), each with a `_far` (60).
 - `art/build_people.py` — the villagers: two bodies and three hats for each age, and the heads every age shares. In a body
   plain white is the cloth that takes the villager's colour (`CLOTH_COLORS`); `markDyed` in `models.ts` keeps the rest.
-- `art/build_vehicles.py` — the vehicle of each age (one model each, so all the traffic is one draw) the merchant's
+- `art/build_land.py` — what the last four ages put on the land outside the town.
+- `art/build_vehicles.py` — the vehicle of each age (three kinds in Steam Town, each one draw), the merchant's
   and the caravan's (its stop is built without it).
 - `tools/assets.mjs` — plain Node, no dependencies, run by a Vite plugin on every `pnpm dev` and
   `pnpm build`: packs every GLB into one gzipped `models.bin` (read by `src/render/pack.ts`) and

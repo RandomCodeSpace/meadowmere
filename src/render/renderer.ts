@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { ICONS_FILE, iconIndex } from '../icons';
 import {
   BUILDINGS, CANAL_DIG_SECONDS, CITIZEN_BODIES, CITIZEN_CHILD_HEAD, CHILD_SIZE, CITIZEN_HEADS, CITIZEN_JOB_HEADS, MAP_H, MAP_W,
-  TREE_REGROW_SECONDS, NEED_ORDER, NEED_INFO, CLOTH_COLORS, CROPS, ERAS, BASE_KIND, PATH_STYLES,
+  TREE_REGROW_SECONDS, NEED_ORDER, NEED_INFO, CLOTH_COLORS, CROPS, ERAS, BASE_KIND, LEVEL_OF, PATH_STYLES,
   isKind, type LandmarkKind, type BuildingKind, type CropKind, type Trade, PLOT_COUNT,
 } from '../sim/defs';
 import {
@@ -23,7 +23,9 @@ import { WAGON_H, WAGON_W, caravanHere, cartSpot, merchantHere, onWagon } from '
 import { Herd, type WalkerPose } from './animals';
 import { boundaryLook } from './boundaries';
 import { LAMP_LIGHT, LampPools, POOL, POOLS, lampColor } from './lamplight';
-import { PATH_LIGHT, PATH_PAINT_GLSL, pathAt, pathCode } from './paths';
+import { PATH, PATH_LIGHT, PATH_PAINT_GLSL, YARD, pathAt, pathCode } from './paths';
+import { YARD_ERA, layYards, pavedAt } from './yards';
+import { Countryside } from './countryside';
 import { Hearts, MAX_PARTICLES, POST, Particles, RIVER, Ripples, SEA, TREE_ROOTS, WET, Water, type Shores } from './effects';
 import { Boaters, FishShadows, WaterLights, waterPatches, windowsByWater } from './waterlife';
 import { boatingWeather, lanternNight, swimmingWeather } from '../sim/water';
@@ -159,6 +161,9 @@ const PRODUCT_COLORS: Partial<Record<BuildingKind, [number, number]>> = {
 };
 const DUST_COLOR = 0xe9dcbb;
 const SMOKE_COLOR = 0xf4f1ea;
+const STEAM_COLOR = 0xffffff;
+/** The age whose works run on steam. */
+const STEAM_AGE = 4;
 /** Where smoke or steam leaves each look with a chimney, relative to its centre (x, height, z). */
 const CHIMNEYS: Readonly<Record<string, readonly [number, number, number]>> = {
   cottage_a1: [0, 1.64, -0.05], cottage_a2: [0.65, 1.95, -0.29], cottage_a3: [0.43, 2.18, -0.59], cottage_a4: [0.27, 2.83, -0.48], cottage_a5: [-0.52, 2.55, -0.5],
@@ -166,7 +171,8 @@ const CHIMNEYS: Readonly<Record<string, readonly [number, number, number]>> = {
   cottage_a4_2: [-0.38, 3, 0.23], cottage_a4_3: [-0.4, 2.76, -0.4], cottage_a5_2: [-0.69, 2.93, -0.48],
   tavern_a2: [-0.2, 1.97, -0.6], tavern_a3: [-0.4, 2.65, -0.35], bakery_a2: [-0.38, 1.58, -0.32], bakery_a3: [0, 2.43, -0.05], bakery_a4: [-0.23, 2.15, -0.35],
   woodcutter_lodge_a4: [-0.6, 2.56, -0.58], stonecutter_yard_a4: [-0.38, 2.32, -0.28], workshop_a3: [0, 2.2, -0.36], sheep_pen_a4: [1, 2.21, -1.13],
-  cow_pen_a4: [0.745, 1.66, -0.8], water_mill_a4: [-0.72, 2.79, -0.66],
+  cow_pen_a4: [0.745, 1.66, -0.8], water_mill_a4: [-0.72, 2.79, -0.66], workshop_a4: [-0.59, 1.86, -0.71], mine_a4: [0.74, 2.05, -0.81],
+  basket_weaver_a4: [-0.61, 2.21, -0.82], coop_a4: [0.4, 1.19, -0.63],
 };
 const SMOKY: ReadonlySet<BuildingKind> = new Set(Object.keys(CHIMNEYS).map((key) => key.replace(/_a\d(_\d)?$/, '') as BuildingKind));
 /** Parts that go right round, so that their boxes never need measuring again. */
@@ -1000,6 +1006,8 @@ export class GameRenderer {
   private border: Border;
   private terrain: THREE.Mesh;
   private terrainColors: Float32Array;
+  /** 1 for each tile that is paved ground between buildings (see yards.ts). */
+  private yards = new Uint8Array(MAP_W * MAP_H);
   /** How each path tile meets its neighbours, four corners alike (see paths.ts). */
   private terrainPaths: Float32Array;
   private grid: THREE.LineSegments;
@@ -1075,9 +1083,12 @@ export class GameRenderer {
   private splashColor = srgb(SPLASH_COLOR);
   private clock = 0;
   private smokers: Building[] = [];
+  /** The workplaces of Steam Town, whose engines blow off thick white steam. */
+  private engines: Building[] = [];
   private smokeClock = 0;
   private smokeRound = 0;
   private smokeColor = srgb(SMOKE_COLOR);
+  private steamColor = srgb(STEAM_COLOR);
   private mistColor = srgb(0xdcf3ff);
   private cropColors = new Map<CropKind, [THREE.Color, THREE.Color]>();
   private dustColor = srgb(DUST_COLOR);
@@ -1261,6 +1272,7 @@ export class GameRenderer {
     this.lighthouse = new LighthouseLight(this.scene, RIGHT, UP);
     this.ships = new Ships(this.scene, models, (shader) => this.wild.patch(shader));
     this.water = new Water(this.scene, this.wild, this.atmosphere, this.lighthouse.onWater, this.ships.wakes);
+    this.country = new Countryside(this.scene, models, this.moving);
     this.landmarks = new Landmarks(this.scene, models, this.material);
     this.landmarks.onShow = (site, y, step) => {
       this.landmarkBurst(site.x, y, site.z, site.half, step);
@@ -1514,6 +1526,7 @@ export class GameRenderer {
     this.eraWaveUniforms.uPath.value.x = GameRenderer.pathStyle(era);
     // The old road runs on past the map's western edge (see border.ts), so its last tile here is no end.
     const isPath = (x: number, y: number): boolean => pathAt(state, x < 0 && y === ROAD_Y ? 0 : x, y);
+    const isPaved = (x: number, y: number): boolean => pavedAt(state, this.yards, x, y);
     const color = new THREE.Color();
     const grass = this.grass!;
     const colors = this.terrainColors;
@@ -1528,7 +1541,7 @@ export class GameRenderer {
         const o = t * 12;
         const po = t * 4;
         const wet = state.water[t] || (kind && isKind(kind, 'fish_pond'));
-        const code = !wet && !canal && kind === 'road' ? pathCode(isPath, x, y) : 0;
+        const code = wet || canal ? 0 : kind === 'road' ? pathCode(isPath, x, y) : this.yards[t] ? pathCode(isPaved, x, y) - PATH + YARD : 0;
         // A dug or planned canal keeps its own colour; under all water the ground runs on as its sandy bed (see soil.ts).
         const own = canal && !wet;
         for (let k = 0; k < 4; k++) paths[po + k] = own ? OWN_COLOR : code;
@@ -1878,6 +1891,9 @@ export class GameRenderer {
 
   /** The landmarks (see landmarkview.ts), and the steps the test link gives them in place of the village's own. */
   readonly landmarks: Landmarks;
+  /** Railway, wires, turbines and gardens in the air on the land past the map's edge, by age. */
+  readonly country: Countryside;
+  private countryDue = false;
   testLandmarks: LandmarkSteps | null = null;
   /** The sign beside the landmark that can be worked on now, or null: out there only, never over the village (on the map its pin stands for it). */
   private landmarkSign: { kind: LandmarkKind; x: number; y: number; z: number } | null = null;
@@ -1934,6 +1950,7 @@ export class GameRenderer {
       this.grass = grassColors(state.seed, (x, y) => land.sand(x, y));
       this.landmarkRev = -1;
       this.ships.chart(land);
+      this.countryDue = true;
       this.shores = shoresOf(this.coast, land.stacks(), land);
       // A village was loaded: its land shows as it is, without a fade, under its own sky.
       this.wild.sync(state.owned, this.clock, false);
@@ -1988,7 +2005,7 @@ export class GameRenderer {
     this.fields.length = 0;
     this.homes.length = 0;
     this.pens.length = 0;
-    this.smokers.length = 0;
+    this.smokers.length = this.engines.length = 0;
     this.trees.length = 0;
     this.roads.length = 0;
     this.markets.length = 0;
@@ -2006,7 +2023,7 @@ export class GameRenderer {
       if (isKind(b.kind, 'field')) this.fields.push(b);
       if (def.housing) this.homes.push(b);
       if (def.produce) this.pens.push(b);
-      if (SMOKY.has(BASE_KIND[b.kind] ?? b.kind)) this.smokers.push(b);
+      if (SMOKY.has(BASE_KIND[b.kind] ?? b.kind)) (LEVEL_OF[b.kind] === STEAM_AGE && !BUILDINGS[b.kind].housing ? this.engines : this.smokers).push(b);
       if (b.kind.startsWith('tree_') || b.kind === 'bush') this.trees.push(b);
       else if (b.kind === 'road') this.roads.push(b);
       if (isKind(b.kind, 'townhall')) this.hall = b;
@@ -2082,6 +2099,8 @@ export class GameRenderer {
     }
     // The ground only looks different when the paths, era or canals/water change.
     if (loading || paths !== this.lastPaths || displayEra !== this.pathEra || canalChanged) {
+      if (loading) layYards(state, displayEra, this.yards);
+      else if (Math.max(displayEra, this.pathEra) >= YARD_ERA) this.groundDue = true;
       this.lastPaths = paths;
       this.pathEra = displayEra;
       this.lastWaterRev = state.waterRev;
@@ -2089,7 +2108,7 @@ export class GameRenderer {
     }
     if (!pending && this.eraItems.length === 0) this.shownEra = displayEra;
     if (loading) {
-      this.ground.rebuild(state);
+      this.ground.rebuild(state, this.yards);
       this.wild.wear(state);
       this.settleGround(state);
       this.groundKey = occupied;
@@ -2321,7 +2340,8 @@ export class GameRenderer {
     if (!this.groundDue || this.clock - this.groundAt < 0.2) return;
     this.groundDue = false;
     this.groundAt = this.clock;
-    this.ground.rebuild(state);
+    if (layYards(state, this.pathEra, this.yards)) this.paintTerrain(state, this.pathEra);
+    this.ground.rebuild(state, this.yards);
     this.wild.wear(state);
     this.settleGround(state);
   }
@@ -2423,7 +2443,15 @@ export class GameRenderer {
     }
   }
 
-  /** Smoke from the chimneys of lived-in homes and the tavern. */
+  /** A puff of steam from an engine: white, thick, and longer in the air than smoke. */
+  private puffSteam(x: number, y: number, z: number, big: number): void {
+    this.particles.spawn(
+      x + (Math.random() - 0.5) * 0.06, y, z + (Math.random() - 0.5) * 0.06, 0.08 + Math.random() * 0.05, 0.42 + Math.random() * 0.2, -0.04 - Math.random() * 0.05,
+      (2.2 + Math.random() * 0.9) * (0.6 + 0.4 * big), (0.5 + Math.random() * 0.22) * big, -0.07, 0.6, this.steamColor, 0.5, 0, 0.95,
+    );
+  }
+
+  /** Smoke from the chimneys of lived-in homes and the tavern, and the steam of Steam Town: its works, its trams and its cars. */
   private puffSmoke(dt: number): void {
     this.smokeClock += dt;
     if (this.smokeClock < SMOKE_STEP) return;
@@ -2435,9 +2463,22 @@ export class GameRenderer {
     if (this.particles.count >= smokeCap) return;
     const reach = this.view.span * 1.7 + 4;
     this.puffLandmarks(smokeCap, reach);
+    if (this.country.funnel.on) this.puffSteam(this.country.funnel.x, this.country.funnel.y, this.country.funnel.z, 1);
+    for (const v of this.vehicles.traffic.vehicles) {
+      if (!v.drive.steam || v.size < 1 || (v.id + this.smokeRound) % 2 !== 0) continue;
+      this.puffSteam(v.x - v.dx * v.drive.steam[1], v.drive.steam[0], v.y - v.dy * v.drive.steam[1], 0.55);
+    }
+    for (const b of this.engines) {
+      if (this.particles.count >= smokeCap || (b.id + this.smokeRound) % 2 !== 0) continue;
+      const def = BUILDINGS[b.kind], x = b.x + def.w / 2, z = b.y + def.h / 2;
+      const at = CHIMNEYS[this.drawn.get(b.id)?.key ?? ''];
+      if (at && Math.abs(x - this.view.x) <= reach && Math.abs(z - this.view.z) <= reach) this.puffSteam(x + at[0], at[1], z + at[2], 1);
+    }
+    // Among engines the many chimneys of the homes smoke less, so that all of them have their turn.
+    const turns = this.engines.length > 0 ? 5 : 3;
     for (const b of this.smokers) {
       if (this.particles.count >= smokeCap) break;
-      if ((b.id + this.smokeRound) % 3 !== 0) continue;
+      if ((b.id + this.smokeRound) % turns !== 0) continue;
       const def = BUILDINGS[b.kind];
       if (def.housing && b.residents === 0) continue;
       const x = b.x + def.w / 2;
@@ -3909,6 +3950,13 @@ export class GameRenderer {
       + this.waterLights.update(time, dt, atmo.lights * (0.3 + 0.7 * atmo.night), lanternNight(state), far);
     this.wheelAngle = (this.wheelAngle + dt * 1.2) % (Math.PI * 2000);
     this.rain.update(rain, fx ? sky.snow : 0, windX, windZ, this.view.x, this.view.z, this.view.span, time, atmo.unlit);
+    if (this.countryDue && this.border.terrain) {
+      // Once the ships have found their berths.
+      this.countryDue = false;
+      const terrain = this.border.terrain;
+      this.country.place(this.border.land!, (x, z) => terrain.heightAt(x, z), this.border.stands, this.ships.berths);
+    }
+    this.country.update(time, dt, this.shownAge, sky.wind, this.detail === Detail.Far, isNight(sky.day), this.shows);
     this.ships.update(time, Math.min(LAST_AGE, Math.max(0, this.shownEra) + 1), sky.wind, this.shows);
     this.lighthouse.update(time, atmo.lights * (0.2 + 0.8 * atmo.night), atmo.uniforms.uFog.value.x, far);
     this.curls.update(fx ? atmo.uniforms.uGale.value.x * (1 - sky.rain * 0.5) : 0, dt, sky.windAngle, this.view.x, this.view.z, this.view.span, atmo.unlit);

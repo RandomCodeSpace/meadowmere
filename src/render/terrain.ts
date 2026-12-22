@@ -199,7 +199,7 @@ export class Terrain {
     if (x >= 0 && z >= 0 && x <= MAP_W && z <= MAP_H) return 0;
     const land = this.land;
     let h = baked;
-    if (x < 0) h *= smooth(1.3, 10, Math.abs(z - land.roadZ(x)));
+    if (x < 0) h *= smooth(1.3, 10, land.passAway(x, z));
     const river = land.riverDistance(x, z);
     if (river < 12) h *= smooth(RIVER_HALF + 0.7, RIVER_HALF + 9, river);
     if (!land.sea || x < MAP_W - 26) return h;
