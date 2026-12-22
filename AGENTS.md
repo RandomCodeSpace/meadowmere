@@ -16,6 +16,12 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   for simulated hours and report pacing, e.g. `pnpm balance -- --hours 2 --seeds 101`. Use it to
   put numbers behind any change to `src/sim/defs.ts` or to the rules. `--jobs`, `--quick`
   (two villages) and `--compare <before.json> <after.json>` make that quick.
+- `pnpm looks <before> [<after>]` (`tools/looks/compare.mjs`) proves that a change which should not be seen is not seen: it
+  builds two commits (or `.`, the files as they are, the default for the second), takes the same eight still pictures of a
+  grown village from both (day, evening, night, rain, snow, fog, near and from high up) and compares them point by point, in
+  about 20 seconds. The same build twice gives exactly 0. It writes a page of the differences and ends with code 1 when there are
+  any. Run it for every change to `src/render/` that is only meant to be quicker or tidier. It sees neither the interface nor
+  what goes wrong only while something moves.
 - GitHub Actions (`.github/workflows/ci.yml`) runs the unit tests and the build on every push. The
   browser tests run on every pull request that is ready and on every merge queue entry, but not on
   drafts (their check is called `quick`), nor on `main` when the queue has tested that very commit.
