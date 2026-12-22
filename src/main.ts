@@ -36,7 +36,7 @@ import { refundText } from './sim/resources';
 import { step } from './sim/sim';
 import {
   buildingAt, improvementCost, lendHand, cancelImprovement, cancelOrFillCanal, centreOf, cropStage, harvestCrop, markCanal, newGame,
-  defNow, placeBuilding, placementError, plantCrop, plantError, produceReady, removeBuilding, townHall, waitsForRoom,
+  defNow, placeBuilding, placementError, plantCrop, plantError, produceReady, removeBuilding, townHall, upgradeError, waitsForRoom,
   upgradeBuilding, buyPlot, inBounds, landError, plotPrice, onWildLand, plotOfTile, plotRect, regionAt, tileIndex,
   tileOwned, type Building, type GameState, type PlaceError,
 } from './sim/state';
@@ -1484,7 +1484,7 @@ class Game {
     if (!on) {
       if (!stopImproveAll(this.state, kind)) return;
       this.audio.play('tap');
-      this.hud.toast('🔨 No more begin. What has begun goes on', 'info');
+      this.hud.toast('🔨 Stopped. Work that has begun goes on', 'info');
     } else {
       if (!plan || !improveAll(this.state, kind)) return;
       this.audio.play('place', { pitch: 1.2 });
@@ -1494,7 +1494,12 @@ class Game {
         const { w, h } = BUILDINGS[b.kind];
         this.renderer.dustBurst(c.x, c.y, w, h);
       }
-      this.hud.toast(plan.now >= plan.count ? `🔨 All ${plan.count} begin now` : `🔨 ${plan.now} of ${plan.count} begin, the rest as coins come`, 'good');
+      // What the others wait for: coins, or the material that is short.
+      const why = this.state.buildings.map((b) => (BASE_KIND[b.kind] === plan.first ? upgradeError(this.state, b) : null)).find((e) => e === 'coins' || e === 'wood' || e === 'stone');
+      const rest = plan.count - plan.now;
+      const short = why === 'wood' || why === 'stone' ? resourceInfo(why, this.state.era).name.toLowerCase() : 'coins';
+      const started = plan.now ? `${rest ? '' : 'All '}${plan.now} started` : '';
+      this.hud.toast(`🔨 ${[started, rest ? `${rest} ${rest === 1 ? 'waits' : 'wait'} for ${short}` : ''].filter(Boolean).join(', ')}`, 'good');
     }
     this.hud.update(this.state);
   }

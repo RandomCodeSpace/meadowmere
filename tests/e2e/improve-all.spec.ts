@@ -36,11 +36,13 @@ test('improves all homes with one tap as coins come in, and begins no more after
   const working = (): Promise<number> => page.evaluate(() => (window as GameWindow).meadowmere!.state.sites.filter((b) => b.improvement).length);
   await expect.poll(working).toBe(1);
   await expect(panel.locator('.all')).toContainText('2 to go');
+  await expect(page.locator('#toasts')).toContainText('1 started, 2 wait for coins');
   // Coins for one more come in: it begins by itself.
   const give = (coins: number): Promise<void> => page.evaluate((coins) => { (window as GameWindow).meadowmere!.state.coins += coins; }, coins);
   await give(state.coins);
   await expect.poll(working).toBe(2);
   await panel.locator('[data-act="improve-stop"]').tap();
+  await expect(page.locator('#toasts')).toContainText('Stopped. Work that has begun goes on');
   await give(state.coins * 5);
   await page.waitForTimeout(1500);
   expect(await working()).toBe(2);

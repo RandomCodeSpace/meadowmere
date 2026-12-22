@@ -67,7 +67,7 @@ export function allHtml(state: GameState, b: Building): string {
   const plan = improveAllPlan(state, b.kind);
   if (!plan || (plan.count < 2 && !plan.on)) return '';
   if (plan.on) {
-    return `<span class="all">${icon('hammer')}<b class="line">${plan.count} to go</b>${button('also', 'improve-stop', 'Begin no more of them', '<span><b>Stop</b></span>')}</span>`;
+    return `<span class="all">${icon('hammer')}<b class="line">${plan.count} to go</b>${button('danger', 'improve-stop', 'Begin no more of them', '<span><b>Stop</b></span>')}</span>`;
   }
   const price = priceOf(state, plan.cost);
   return `<span class="all">${button('also', 'improve-all', `Improve all ${plan.count} for ${priceWords(price)}. ${plan.now} can begin now`,

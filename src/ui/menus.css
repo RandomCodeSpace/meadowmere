@@ -472,6 +472,8 @@
 .strip .over .all + .quiets { margin-left: 0; }
 .strip .over .all .btn.also { height: 44px; background: var(--paper); box-shadow: 0 calc(2 * var(--u)) 0 #c4d195, var(--lift); }
 .strip .over .all .btn.also :is(b, .art) { -webkit-text-stroke: 0; text-shadow: none; filter: none; }
+.strip .over .all .btn.danger { height: 44px; margin-left: calc(4 * var(--u)); }
+.strip .over .all .btn.danger b { -webkit-text-stroke: 0; text-shadow: none; }
 .strip .over .all > .art { width: calc(30 * var(--u)); height: calc(30 * var(--u)); }
 /* Clear of the picture that stands up out of the strip. */
 .strip .quiets:first-child:not(:last-child) { margin-left: calc(88 * var(--u)); }
