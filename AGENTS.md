@@ -277,6 +277,7 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   materials for roofs, and a colour of its own for a prop that must not change (`HAY`).
   Every public building hangs out one lamp in the colour of its use (`LAMPS`, `lamp_at_door`; `LAMP_AT` moves one that
   hangs badly). `OWN_LIGHTS` in `pack.ts` lists the lit colours that keep their hue after dark; `LIT_COLORS` all glow warm.
+- `art/build_festivals.py` — the decorations of the season festivals, twelve in all. They stand in every age, so they use no age's materials.
 - `art/build_people.py` — the villagers: two bodies and three hats for each age, and the heads every age shares. In a body
   plain white is the cloth that takes the villager's colour (`CLOTH_COLORS`); `markDyed` in `models.ts` keeps the rest.
 - `art/build_vehicles.py` — the vehicle of each age (one model each, so all the traffic is one draw) the merchant's

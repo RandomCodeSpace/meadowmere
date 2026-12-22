@@ -100,10 +100,11 @@ export const LIT_COLORS: readonly number[] = [
 /**
  * Lit colours that keep their own hue after dark, where LIT_COLORS all glow in
  * the warm light of a window: the lamp at the door of a public building, in the
- * colour of its use (`LAMPS` in art/agekit.py).
+ * colour of its use (`LAMPS` in art/agekit.py), and the lights of the festivals.
  */
 export const OWN_LIGHTS: readonly number[] = [
   0x1fd868, 0x1e62ff, 0xff6a1f, 0xf2e600, // services, workshops, stores, farm
+  0x6fd8ff, 0xff6fa8, 0x9a6cff, 0xffd21f, // ice blue, rose, violet, honey (the festivals)
 ];
 
 /** The building a model draws, or null for a model that is no building of its own (a moving part, a crop, a tree). */
