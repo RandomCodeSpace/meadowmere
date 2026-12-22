@@ -196,7 +196,7 @@ describe('raising the hall', () => {
     const near = insertBuilding(state, 'cottage', TOWNHALL_X + 6, TOWNHALL_Y);
     const groups = leftBehind(state);
     expect(groups.map((g) => g.group)).toEqual(GROUPS);
-    expect(groups[0]).toMatchObject({ ready: 5, total: 7, behind: [near.id, far.id], missing: [] });
+    expect(groups.find((g) => g.group === 'homes')).toMatchObject({ ready: 5, total: 7, behind: [near.id, far.id], missing: [] });
     // What only grew wild or only looks pretty holds nothing up.
     insertBuilding(state, 'flowerbed' in BUILDINGS ? ('flowerbed' as BuildingKind) : 'fence', 70, 70);
     expect(leftBehind(state)).toEqual(groups);
@@ -219,7 +219,7 @@ describe('the goals before each hall', () => {
     for (const era of NEXT) {
       const goal = QUESTS.findIndex((q) => q.era === era + 1);
       const ready = QUESTS.map((q, i) => ({ q, i })).filter(({ q }) => q.id.endsWith(`_${era}`) && q.group);
-      const open = GROUPS.filter((g) => KINDS.some((k) => LEVEL_OF[k] > 1 && (BUILDINGS[k].era ?? 0) === era && upkeepGroup(k) === g));
+      const open = GROUPS.filter((g) => g === 'research' || KINDS.some((k) => LEVEL_OF[k] > 1 && (BUILDINGS[k].era ?? 0) === era && upkeepGroup(k) === g));
       expect(ready.map(({ q }) => q.group), ERAS[era]!.name).toEqual(open);
       for (const { i } of ready) expect(goal - i).toBeLessThanOrEqual(ready.length + 1);
       // Whatever the hall asks to be built has had a goal of its own by then.
@@ -232,7 +232,7 @@ describe('the goals before each hall', () => {
     const state = complete(1);
     state.quest = QUESTS.findIndex((q) => q.id === 'ready_homes_1');
     const home = put(state, 'cottage_2');
-    const homes = leftBehind(state)[0]!;
+    const homes = leftBehind(state).find((g) => g.group === 'homes')!;
     expect(currentQuest(state)).toMatchObject({ current: homes.total - 1, target: homes.total });
     checkQuests(state);
     expect(QUESTS[state.quest]!.id).toBe('ready_homes_1');
@@ -250,7 +250,7 @@ describe('an improvement', () => {
     refreshCapacity(state);
     const { housing, storage, jobs, rev } = state;
     state.events.length = 0;
-    const paid = upgradePrice('cottage')!;
+    const paid = upgradePrice(state, 'cottage')!;
     const before = state.coins;
     expect(upgradeBuilding(state, home.id)).toBe(paid);
     expect(state.coins).toBe(before - paid);
@@ -297,8 +297,8 @@ describe('an improvement', () => {
     const plain = refundOf(state, home);
     upgradeBuilding(state, home.id);
     const next = BUILDINGS.cottage_3;
-    expect(refundOf(state, home)).toEqual({ coins: plain.coins + upgradePrice('cottage_2')!, wood: plain.wood + next.wood!, stone: plain.stone });
-    expect(cancelImprovement(state, home.id)).toEqual({ coins: upgradePrice('cottage_2'), wood: next.wood, stone: 0 });
+    expect(refundOf(state, home)).toEqual({ coins: plain.coins + upgradePrice(state, 'cottage_2')!, wood: plain.wood + next.wood!, stone: plain.stone });
+    expect(cancelImprovement(state, home.id)).toEqual({ coins: upgradePrice(state, 'cottage_2'), wood: next.wood, stone: 0 });
     expect([state.coins, state.wood, state.stone]).toEqual(had);
     expect(cancelImprovement(state, home.id)).toBeNull();
     expect(state.sites).toHaveLength(0);

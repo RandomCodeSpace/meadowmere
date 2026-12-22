@@ -8,9 +8,10 @@
 // in defs.ts shows.
 
 import { describe, expect, it } from 'vitest';
-import { BUILDINGS, CROPS, STORES, type BuildingKind, type CropKind } from '../src/sim/defs';
+import { BUILDINGS, CROPS, OLD_PERKS, OLD_SCHOOL, STORES, type BuildingKind, type CropKind } from '../src/sim/defs';
 import { QUESTS } from '../src/sim/quests';
 import { deserialize, serialize, type SaveData } from '../src/sim/save';
+import { known } from '../src/sim/research';
 import { inSea } from '../src/sim/shore';
 import { recompute } from '../src/sim/sim';
 import { cropProgress, harvestCrop, isReady, type GameState } from '../src/sim/state';
@@ -66,9 +67,10 @@ describe.each(NAMES)('a village saved before there were four resources: %s', (na
     for (const f of fields) coins += CROPS_THEN[f[6] as string]!.coins;
     coins += old.b.filter((b) => b[1] === 'beehive').length * 2 * PRICES.honey!;
     if (old.pk?.includes('cart')) coins += 3000;
+    coins += old.b.filter((b) => b[1] === 'school').length * (OLD_SCHOOL.coins - BUILDINGS.school_2.cost);
     expect(state.coins).toBe(coins);
     expect(state.food).toBe(old.food);
-    expect(state.wood).toBe((old.g?.wood ?? 0) + 2 * (old.g?.planks ?? 0));
+    expect(state.wood).toBe((old.g?.wood ?? 0) + 2 * (old.g?.planks ?? 0) + schoolWood(old));
     expect(state.stone).toBe(old.g?.stone ?? 0);
     expect([state.level, state.xp, state.time, state.seed]).toEqual([old.level, old.xp, old.time, old.seed]);
   });
@@ -80,7 +82,8 @@ describe.each(NAMES)('a village saved before there were four resources: %s', (na
       const { w, h } = BUILDINGS[b[1] as BuildingKind];
       return b[0] < old.wb! && inSea(state, b[2], b[3], w, h);
     };
-    expect(state.buildings.map((b) => [b.id - shift, b.kind, b.residents])).toEqual(old.b.filter((b) => !drowned(b)).map((b) => [b[0], b[1], b[4]]));
+    expect(state.buildings.map((b) => [b.id - shift, b.kind, b.residents]))
+      .toEqual(old.b.filter((b) => !drowned(b)).map((b) => [b[0], b[1] === 'school' ? 'school_2' : b[1], b[4]]));
   });
 
   it('keeps every crop, ripe at the same moment', () => {
@@ -100,7 +103,8 @@ describe.each(NAMES)('a village saved before there were four resources: %s', (na
       const field = state.byId.get(id)!;
       if (field.kind === 'field' && crop !== 0) expect(field.assign).toBe(CROPS_THEN[crop]!.now);
     }
-    expect([...state.perks]).toEqual((old.pk ?? []).filter((p) => p !== 'cart'));
+    // Every perk it had is something it knows.
+    for (const perk of old.pk ?? []) if (perk !== 'cart') expect(known(state, OLD_PERKS[perk]!.tech), perk).toBe(true);
   });
 
   it('has new orders in place of those for goods that are gone, with numbers never used before', () => {
@@ -176,6 +180,10 @@ describe.each(NAMES)('a village saved before there were four resources: %s', (na
   });
 });
 
+/** What an old school cost in wood over what a village's costs today, given back. */
+const schoolWood = (save: { b: readonly (readonly unknown[])[] }): number =>
+  save.b.filter(([, kind]) => kind === 'school').length * (OLD_SCHOOL.wood - BUILDINGS.school_2.wood!);
+
 describe('what an old save can hold besides', () => {
   const old = read('everything');
 
@@ -212,10 +220,10 @@ describe('what an old save can hold besides', () => {
     save.g = { wood: 9000, stone: 8000, planks: 500 };
     save.food = 7777;
     const state = load(save);
-    expect([state.food, state.wood, state.stone]).toEqual([7777, 10_000, 8000]);
+    expect([state.food, state.wood, state.stone]).toEqual([7777, 10_000 + schoolWood(save), 8000]);
     expect(state.storage).toBeLessThan(7000);
     pass(state, 300);
-    expect([state.wood, state.stone]).toEqual([10_000, 8000]);
+    expect([state.wood, state.stone]).toEqual([10_000 + schoolWood(save), 8000]);
     expect(state.food).toBeLessThan(7777);
   });
 

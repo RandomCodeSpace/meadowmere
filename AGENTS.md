@@ -14,7 +14,8 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   `pnpm exec playwright install webkit` once per machine. It serves on port 4174.
 - `pnpm balance` runs the balance bot (`tools/balance/`): scripted players play the real rules
   for simulated hours and report pacing, e.g. `pnpm balance -- --hours 2 --seeds 101`. Use it to
-  put numbers behind any change to `src/sim/defs.ts` or to the rules.
+  put numbers behind any change to `src/sim/defs.ts` or to the rules. `--jobs`, `--quick`
+  (two villages) and `--compare <before.json> <after.json>` make that quick.
 - GitHub Actions (`.github/workflows/ci.yml`) runs the unit tests and the build on every push. The
   browser tests run on every pull request that is ready and on every merge queue entry, but not on
   drafts (their check is called `quick`), nor on `main` when the queue has tested that very commit.
@@ -58,6 +59,8 @@ on the device and saves to local storage. An optional passkey protects a cloud c
 
 - `src/sim/` — the game rules. Pure TypeScript: no DOM, no three.js, deterministic, fixed 0.1 s step.
   Everything here is covered by `tests/`. Add a test with every rule change.
+  Whoever changes `state.buildings`, a building's kind or its construction raises `state.rev`; look buildings up in
+  `buildingIndex(state)` (homes, producers, schools, counts, worked out once for each `rev`) rather than going through all of them.
   The build menu's five groups are `BUILD_GROUPS` in `categories.ts`, by what the player wants to do; a kind's
   `category` (`CATEGORIES` in `defs.ts`) decides its group, with exceptions in `APART`, and its roof colour.
   Code that means "a decoration" uses `isDecoration`, never a tab: decorations sit in several.
@@ -95,7 +98,8 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   their hall and head count call for. Goals (`quests.ts`) name the building (`Quest.building`) or
   era (`Quest.era`) they ask for; a goal never asks for a building its era has not opened yet.
   A goal's reward is paid once (`state.goalsPaid`, saved as `gp`): a goal a reordered list brings
-  round again is passed over without paying.
+  round again is passed over without paying. A goal can wait while it is still far off (`Quest.waits`): the goals after it come up first
+  (`goalIndex`; `state.quest` stays the first goal that is not paid).
   `looks.ts` says which of the seven ages a building is drawn in: `<kind>_a<age>` (`LOOK_FROM` lists the kinds and
   their first age). Kept up to date it wears its era's age, and each tier it is behind takes it one age back. Ages past
   the last era stay out of the pack (`LAST_AGE`).
@@ -139,12 +143,21 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   a tap catches one within `FISH_REACH` of a building with `fishing` (jetty, bridge, fishing dock,
   boathouse) into the fish book (`state.waterside`, saved as `w`). Jetties (`leisure: 'swim'`) and
   boathouses (`'boat'`) lift nearby homes on warm or fair days; lantern nights lift every home.
-  `perks.ts` is the one place perks are applied: buildings that look after themselves. A perk
-  (`PERKS` in `defs.ts`) opens for a whole family (`PERK_FAMILY`: fields, pens and ponds,
-  workplaces) with an era, for nothing; a field keeps a crop (`Building.assign`) with the seed drill.
-  `stepPerks` runs once a game second: the hands take what is ready `AUTO_DELAY` late, for `AUTO_XP` of the
-  experience (a building waiting for room is drawn with a crate), and 'speed' perks multiply with the
-  rain's growth.
+  `research.ts` is what the school teaches: `TECHS` in `defs.ts`, six technologies for each of the seven ages in three
+  lines (farm, build, life); the game offers those of the eras that exist (`LAST_TECH_AGE`). One at a time
+  (`state.research`), for coins and one of food, wood and stone, in play time only; the school must have the
+  level of the age (`school` to `school_5`, one a village), and teachers make it up to `TEACHERS_QUICKER` quicker. Stopping gives all back.
+  A technology does one thing with one number (`TechDef.effect`). Each kind of effect has one function there
+  (`yieldMore`, `priceShare`, `reachMore` and so on) that the rules read, so a new technology is only a row of data.
+  `keyTechs` are those the next hall asks for (the `research` group of `leftBehind`). The interface reads
+  `researchLines` and `known(state, id)`. What is stored under each limit comes from `limitOf(state, what)`,
+  what a building costs to improve from `improvementCost`, never straight from `defs.ts`.
+  `hands.ts` is buildings that look after themselves: a 'hands' technology opens it for a whole family
+  (`HANDS_FAMILY`: fields, pens and ponds, workplaces), and `Building.handsOff` switches it off for one; a field keeps a crop
+  (`Building.assign`) with the seed drill. `stepHands` runs once a game second: the hands take what is ready
+  `AUTO_DELAY` late, for `AUTO_XP` of the experience (a building waiting for room is drawn with a crate).
+  Research and what is known are saved as `rs`. A save without it is from before research: `OLD_PERKS` says what its perks
+  become, it knows the key technologies of the eras behind it, and its school is a `school_2`.
   `arrange.ts` moves buildings about for nothing. The player edits a draft (`startEdit`: a copy of the
   village, never saved); `applyLayout` takes over the new places, all or none, checking every rule of
   placing for the whole result, and changes nothing but positions (`tests/arrange.test.ts` fuzzes this).
@@ -157,7 +170,9 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   village; `effects.ts` the pond surface and particles; `ground.ts` grass colours, tufts and
   flowers; `animals.ts` the animals in their pens; `life.ts` the ducks, lily pads and reeds on the
   ponds and the pets at homes; `wild.ts` the quieter look of land not yet bought; `instances.ts`
-  and `models.ts` the models;
+  and `models.ts` the models; `scene.matrixWorldAutoUpdate` is `false` so static meshes cost no
+  matrix traversal (move dynamic objects via `InstancedMesh` `instanceMatrix` at identity, or call
+  `updateMatrixWorld()` / `updateMatrixWorld(true)` after any `Object3D` transform change; `tests/render-matrix.test.ts` guards this);
   `boundaries.ts` which piece (straight, turned, corner) each fence and wall tile shows;
   `sky.ts` the sun and moon, the colour of the hour, cloud shadows, wet ground, mist, lit windows and
   the wind in everything that sways, all as uniforms in the valley's materials (no extra passes);
@@ -229,12 +244,12 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   `hud.ts` owns the interface: `topbar.ts` (level, goal, resources, tools), `build.ts` (the Build and Plant strips),
   the messages and the label over what was tapped in the village (`labels.ts` says what it shows). `strip.ts` is the shared strip: its row scrolls under the finger, a pull down closes it.
   `panel.ts` is the strip that shows one `PanelView` at a time: `details.ts` (a building, a plot, a resource),
-  `hall.ts` (the town hall and what the next one waits for), `goals.ts` (behind the goal's flag: anything that
+  `hall.ts` (the town hall and what the next one waits for), `school.ts` (what the school teaches, from `researchLines`;
+  `techs.ts` its pictures, in the order of `art/build_research_icons.py`), `goals.ts` (behind the goal's flag: anything that
   asks something of the player joins as a `Wish`), `sky.ts` (behind the level: season, weather, what grows faster),
   `mood.ts` (happiness), `settings.ts` (Settings, What's new, backup, cloud save) and `confirm.ts` (a question
-  before something that cannot be undone), `orders.ts` (orders, the merchant), `fishbook.ts` and
-  `automation.ts`. A view writes its strip with `panel.write(key, …)`, again only when
-  the key changes, and what runs on in it through `panel.dyn`.
+  before something that cannot be undone), `orders.ts` (orders, the merchant) and
+  `fishbook.ts`. A view writes its strip with `panel.write(key, …)`, again only when the key changes, and what runs on in it through `panel.dyn`.
   `progress.ts` gives each group of `leftBehind` (`src/sim/eras.ts`) its picture for the hall's strip: the only file
   of the interface that knows what the next town hall waits for.
   `resources.ts` is the only file that knows where the rules keep the four resources and what each is called,
@@ -272,7 +287,7 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   ships 176 px copies of only the thumbnails the menus show. Nothing generated is committed, so it
   cannot fall behind the GLBs, and a machine without Blender builds the game from what is in `art/`.
 - `public/probe.html` — standalone page that measures the real frame rate on a phone.
-- `tests/sim.test.ts` — the rules. `tests/menus.test.ts` — what the menus read: resources, facts, pictures, font. `tests/regions.test.ts` — the outer regions, caravans, the camera limits. `tests/water.test.ts` — fish, the fish book, water buildings, leisure on the water. `tests/coast.test.ts`, `tests/shore.test.ts` — the coast, and saves from before the sea. `tests/vista.test.ts` — the weather's plan, fog, the snow line and wind. `tests/perks.test.ts` — perks, automation, storage limits, saves. `tests/resources.test.ts` — the four resources, helpers, and that nothing comes from nothing. `tests/upkeep.test.ts` — nothing left behind, improvements that take time. `tests/helpers.ts` — `improve`, `put`, `catchUp` and other small helpers for tests. `tests/old-saves.test.ts` — real saves from before the four resources (`tests/fixtures/`). `tests/boundaries.test.ts` — fence and wall pieces. `tests/pack.test.ts` — the model pack and thumbnails against
+- `tests/sim.test.ts` — the rules. `tests/menus.test.ts` — what the menus read: resources, facts, pictures, font. `tests/regions.test.ts` — the outer regions, caravans, the camera limits. `tests/water.test.ts` — fish, the fish book, water buildings, leisure on the water. `tests/coast.test.ts`, `tests/shore.test.ts` — the coast, and saves from before the sea. `tests/vista.test.ts` — the weather's plan, fog, the snow line and wind. `tests/research.test.ts` — research, every effect, the hall's key technologies, saves from before it. `tests/hands.test.ts` — buildings that look after themselves, storage limits, saves. `tests/resources.test.ts` — the four resources, helpers, and that nothing comes from nothing. `tests/upkeep.test.ts` — nothing left behind, improvements that take time. `tests/sim-cache.test.ts` — the indexes the rules look buildings up in. `tests/helpers.ts` — `improve`, `put`, `catchUp` and other small helpers for tests. `tests/old-saves.test.ts` — real saves from before the four resources (`tests/fixtures/`). `tests/boundaries.test.ts` — fence and wall pieces. `tests/pack.test.ts` — the model pack and thumbnails against
   their sources in `art/`. `tests/places.test.ts` — the map's geometry, the places it lists, picking by line of sight. `tests/e2e/` — the browser play tests.
 
 ## Rules for every agent, on every machine

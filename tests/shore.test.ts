@@ -40,7 +40,8 @@ function keepsAll(old: SaveData, state: GameState): void {
       if (!b) expect(before.water[tileIndex(x, y)] === 0 && inSea(state, x, y, def.w, def.h) && !state.owned[plotIndex(Math.floor(x / PLOT_SIZE), Math.floor(y / PLOT_SIZE))]).toBe(true);
       continue;
     }
-    expect(b && [b.kind, b.x, b.y, b.residents]).toEqual([kind, x, y, residents]);
+    // The school of that time is a school_2 today (OLD_SCHOOL).
+    expect(b && [b.kind, b.x, b.y, b.residents]).toEqual([kind === 'school' ? 'school_2' : kind, x, y, residents]);
     if (crop) {
       // Its crop may be one that is gone: then the field has the one it became, ripe at the same moment.
       const { now, growTime } = OLD_CROPS[crop]!;

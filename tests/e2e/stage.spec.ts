@@ -8,6 +8,7 @@
 import { expect, type Page } from '@playwright/test';
 import { BUILD_GROUPS } from '../../src/sim/categories';
 import { BASE_STORAGE, BUILDINGS, CROP_ORDER, FISH_ORDER } from '../../src/sim/defs';
+import type { GameState } from '../../src/sim/state';
 import { dragRow, findSpot, openGame, openSettings, revealCard, setState, tapMap, tapTool, test, type GameWindow } from './helpers';
 
 test.use({ serviceWorkers: 'block' });
@@ -345,7 +346,7 @@ test('on the smallest phone everything along the top and in the strips keeps apa
       }
       // 20 px from its middle every way, a finger still means the button (or the edge of the screen is nearer).
       const turned = matchMedia('(orientation: portrait)').matches;
-      for (const el of document.querySelectorAll<HTMLElement>('#top .stat, #sky, #quest, .tool, .strip .tab, .strip .close, .strip .btn, .strip .need, .strip .want.low, #map button')) {
+      for (const el of document.querySelectorAll<HTMLElement>('#top .stat, #sky, #quest, .tool, .strip .tab, .strip .close, .strip .btn, .strip .need, .strip .study, .strip .known, .strip .want.low, #map button')) {
         if (!shown(el)) continue;
         const r = el.getBoundingClientRect();
         const view = el.closest('.view')?.getBoundingClientRect();
@@ -395,6 +396,22 @@ test('on the smallest phone everything along the top and in the strips keeps apa
   });
   expect(await problems('town hall')).toEqual([]);
   await page.locator('#panel .close').tap();
+  // The school, with nothing going on, and with something being studied.
+  await page.evaluate(() => {
+    const game = (window as GameWindow).meadowmere! as unknown as { state: GameState; select(b: unknown): void };
+    const s = game.state;
+    const school = { ...s.buildings.find((b) => b.kind.startsWith('townhall'))!, id: 990_001, kind: 'school' as const };
+    s.buildings.push(school);
+    s.byId.set(school.id, school);
+    Object.assign(s, { food: 80, wood: 60, stone: 60 });
+    game.select(school);
+  });
+  await expect(page.locator('#panel .study.open')).toHaveCount(3);
+  expect(await problems('school')).toEqual([]);
+  await page.locator('#panel .study.open').first().tap();
+  await expect(page.locator('#panel .study.running')).toBeVisible();
+  expect(await problems('school, studying')).toEqual([]);
+  await page.locator('#panel .close').tap();
   for (const [what, open] of [['goals', '#quest'], ['level and weather', '#sky'], ['happiness', '#stat-happy']] as const) {
     await page.locator(open).tap();
     expect(await problems(what)).toEqual([]);
@@ -415,8 +432,6 @@ test('on the smallest phone everything along the top and in the strips keeps apa
     await page.locator('#panel').getByRole('button', { name, exact: true }).tap();
     expect(await problems(name)).toEqual([]);
   }
-  await page.evaluate(() => ((window as GameWindow).meadowmere as unknown as { hud: { showPerks(): void } }).hud.showPerks());
-  expect(await problems('automation')).toEqual([]);
   await page.locator('#panel .close').tap();
   await page.locator('#btn-town').tap();
   await expect(page.locator('#map')).toHaveClass(/here/);

@@ -4,7 +4,7 @@ import { expect } from '@playwright/test';
 import { gainsOf } from '../../src/ui/facts';
 import { BUILDINGS, ERAS, improveSeconds } from '../../src/sim/defs';
 import { slowestProduceRate } from '../../src/sim/seasons';
-import { upgradePrice, xpForLevel } from '../../src/sim/state';
+import { emptyState, upgradePrice, xpForLevel } from '../../src/sim/state';
 import {
   at, expectCoins, findSpot, finishWork, ofKind, openGame, pickBuilding, putToolAway, sayYes, setState, snapshot, tapMap, test, waitForGame,
   type GameWindow, type Snapshot,
@@ -19,7 +19,7 @@ test('select a cottage, upgrade it from its panel, and keep the bigger home afte
   const from = 'cottage';
   const to = BUILDINGS[from].upgradeTo!;
   expect(to, 'the cottage has something to become').toBeTruthy();
-  const price = upgradePrice(from)!;
+  const price = upgradePrice(emptyState(1), from)!;
 
   await openGame(page);
 
@@ -97,7 +97,7 @@ test('stop the work on an improvement and get everything paid for it back', asyn
   const spot = await findSpot(page, BUILDINGS.cottage.w, BUILDINGS.cottage.h);
   await tapMap(page, spot.centres[0]!);
   await putToolAway(page);
-  await setState(page, { level: BUILDINGS[to].level, xp: xpForLevel(BUILDINGS[to].level), coins: upgradePrice('cottage')!, wood: BUILDINGS[to].wood ?? 0 });
+  await setState(page, { level: BUILDINGS[to].level, xp: xpForLevel(BUILDINGS[to].level), coins: upgradePrice(emptyState(1), 'cottage')!, wood: BUILDINGS[to].wood ?? 0 });
   await tapMap(page, spot.centres[0]!);
   const panel = page.locator('#panel');
   const before = await snapshot(page);
@@ -164,7 +164,7 @@ test('improve a chicken coop from its panel, which says what the hen house adds'
   const from = 'coop';
   const to = BUILDINGS[from].upgradeTo!;
   expect(to, 'the coop has something to become').toBeTruthy();
-  const price = upgradePrice(from)!;
+  const price = upgradePrice(emptyState(1), from)!;
 
   await openGame(page);
   await setState(page, { level: BUILDINGS[from].level, xp: xpForLevel(BUILDINGS[from].level), coins: BUILDINGS[from].cost + 5 });

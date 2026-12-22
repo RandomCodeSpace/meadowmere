@@ -22,6 +22,7 @@ export interface HallGroup {
 }
 
 const LOOKS: Readonly<Record<Group, { name: string; icon: IconName }>> = {
+  research: { name: 'Key skills', icon: 'village' },
   homes: { name: 'Homes', icon: 'home' },
   farm: { name: 'Farm', icon: 'wheat' },
   work: { name: 'Work', icon: 'pickaxe' },

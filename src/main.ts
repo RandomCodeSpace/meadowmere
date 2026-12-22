@@ -10,7 +10,7 @@ import { GameRenderer, MAX_SPAN } from './render/renderer';
 import { greetCitizen, setStressWalkers } from './sim/citizens';
 import {
   BASE_KIND, BUILDINGS, CROPS, ERAS, FISH,
-  MAP_H, MAP_W, REGION_INFO, TICK, improveSeconds, isKind, type BuildingKind, type CropKind,
+  MAP_H, MAP_W, REGION_INFO, TECHS, TICK, isKind, type BuildingKind, type CropKind, type TechKind,
 } from './sim/defs';
 import { SEA_VERSION } from './sim/coast';
 import { harbourOpen } from './sim/shore';
@@ -22,7 +22,8 @@ import { neededAges, nextAgeFor } from './sim/looks';
 import { groundFor, isParticular, type Place } from './sim/places';
 import { edgePush, groundOffset } from './render/view';
 import { currentQuest, isEraGoal } from './sim/quests';
-import { assignCrop } from './sim/perks';
+import { assignCrop, switchHands } from './sim/hands';
+import { buildTime, bestSchool, improveTime, reasonText, researchError, startResearch, stopResearch } from './sim/research';
 import {
   isClearableNature, isDecorOrPath, villagerInfo,
 } from './sim/inspect';
@@ -30,7 +31,7 @@ import { decodeBackup, deserialize, encodeBackup, serialize, type SaveData } fro
 import { refundText } from './sim/resources';
 import { step } from './sim/sim';
 import {
-  buildingAt, cancelImprovement, cancelOrFillCanal, centreOf, cropStage, harvestCrop, markCanal, newGame,
+  buildingAt, improvementCost, cancelImprovement, cancelOrFillCanal, centreOf, cropStage, harvestCrop, markCanal, newGame,
   placeBuilding, placementError, plantCrop, plantError, produceReady, removeBuilding, townHall, waitsForRoom,
   upgradeBuilding, buyPlot, inBounds, landError, plotPrice, onWildLand, plotOfTile, plotRect, regionAt, tileIndex,
   tileOwned, type Building, type GameState, type PlaceError,
@@ -40,6 +41,7 @@ import { caravanHere, discardOrder, fillOrder, merchantHere, swapWithMerchant } 
 import { Hud, type Tool } from './ui/hud';
 import { labelOf, type LabelAct, type LabelTarget } from './ui/labels';
 import { pictureOf } from './ui/build';
+import { techIcon } from './ui/techs';
 import { formatTime } from './ui/dom';
 import { goalPlace, stepPlace } from './ui/goalplace';
 import { Editor } from './ui/editor';
@@ -280,6 +282,10 @@ class Game {
         if (crop) this.audio.play('plant');
         this.hud.update(this.state);
       },
+      switchHands: (id, on) => {
+        if (switchHands(this.state, id, on)) this.hud.update(this.state);
+      },
+      research: (tech) => this.research(tech),
       upgrade: (id, to) => this.upgrade(this.state.byId.get(id) ?? null, to),
       buy: (plot, price) => this.buy(plot, price),
       settings: (settings) => this.applySettings(settings),
@@ -1240,7 +1246,7 @@ class Game {
     for (const m of materialCost(def)) spent.push(`−${m.count} ${resourceInfo(m.good, this.state.era).emoji}`);
     if (spent.length > 0) this.float(c.x, c.y, 1.4, spent.join('  '));
     if (built.construction && def.buildSeconds) {
-      this.hud.toast(`🚧 Building ${def.name} · ${formatTime(def.buildSeconds)}`, 'info');
+      this.hud.toast(`🚧 Building ${def.name} · ${formatTime(buildTime(this.state, kind))}`, 'info');
     }
     return null;
   }
@@ -1397,11 +1403,28 @@ class Game {
     const c = centreOf(b);
     this.audio.play('place', { pitch: 1.2 });
     this.renderer.dustBurst(c.x, c.y, def.w, def.h);
-    const spent = [`−${price} 🪙`, ...materialCost(def).map((m) => `−${m.count} ${resourceInfo(m.good, this.state.era).emoji}`)];
+    const spent = [`−${price} 🪙`, ...materialCost(improvementCost(this.state, b.kind)).map((m) => `−${m.count} ${resourceInfo(m.good, this.state.era).emoji}`)];
     this.float(c.x, c.y, 1.6, spent.join('  '));
     // It becomes the new building once the work is done (see handleEvents).
-    this.hud.toast(`🔨 ${def.name}: ready in ${formatTime(improveSeconds(to))}`, 'info');
+    this.hud.toast(`🔨 ${def.name}: ready in ${formatTime(improveTime(this.state, to))}`, 'info');
     this.hud.update(this.state);
+  }
+
+  /** Starts a research, or stops the one that runs (null), which gives back all that was paid. */
+  private research(tech: TechKind | null): void {
+    if (tech === null) {
+      const stopped = stopResearch(this.state);
+      if (stopped) this.hud.toast(`🏫 ${stopped.name} stopped. All that was paid came back.`, 'info');
+      return;
+    }
+    const why = researchError(this.state, tech);
+    if (why !== null || !startResearch(this.state, tech)) {
+      this.hud.toast(why === 'busy' ? '🏫 One thing at a time' : `🏫 ${TECHS[tech].name}: ${reasonText(this.state, tech, why).toLowerCase()}`, 'bad');
+      this.audio.play('error');
+      return;
+    }
+    this.audio.play('place', { pitch: 1.2 });
+    this.scheduleSave();
   }
 
   /** Buys a plot of wild land, if it is still the one on show at the price shown. */
@@ -1900,6 +1923,14 @@ class Game {
           this.hud.toast(`🎯 Done: ${event.text}${event.reward ? `  +${event.reward} 🪙` : ''}`, 'good');
           this.audio.play('quest');
           break;
+        case 'research': {
+          const { name, short } = TECHS[event.tech];
+          this.hud.toast(`${name}: ${short}`, 'good', techIcon(event.tech));
+          const school = bestSchool(this.state);
+          if (school) this.reactBuilding(school);
+          this.audio.play('quest');
+          break;
+        }
         case 'improved': {
           const b = this.state.byId.get(event.building);
           if (!b) break;

@@ -4,9 +4,10 @@
 
 import {
   BASE_KIND, BUILDINGS, ERAS, GROUPS, GROUP_INFO, LEGACY_MARKET_TOWN_CAP, MAP_H, MAP_W, MATERIALS, REGION_ERA, RESOURCE_INFO, isKind,
-  type BuildingKind, type Group, type Material, type Region, type Resource, type ResourceDef,
+  type BuildingKind, type Group, type Material, type Region, type Resource, type ResourceDef, type TechKind,
 } from './defs';
-import type { GameState } from './state';
+import { keyTechs, known } from './research';
+import { buildingIndex, improvementCost, type GameState } from './state';
 
 /** The era each town hall tier belongs to, by kind. */
 export const HALL_ERA: Partial<Record<BuildingKind, number>> = Object.fromEntries(ERAS.map((era, i) => [era.hall, i]));
@@ -84,9 +85,17 @@ export function upToDate(kind: BuildingKind, era: number): boolean {
   return !next || (BUILDINGS[next].era ?? 0) > era;
 }
 
+const GROUP_INDEX = Object.fromEntries(GROUPS.map((g, i) => [g, i])) as Record<Group, number>;
+const RESEARCH_INDEX = GROUP_INDEX.research;
+
+/** Essentials precomputed for every era so `leftBehind` never allocates sets in hot loops. */
+const ESSENTIALS_BY_ERA: readonly BuildingKind[][] = ERAS.map((_, era) =>
+  [...new Set(ERAS.slice(0, era + 1).flatMap((def) => def.needs.buildings))],
+);
+
 /** One of each of these must stand before a hall is raised to `era`: what it and every era before it name. */
 export function essentials(era: number): BuildingKind[] {
-  return [...new Set(ERAS.slice(0, era + 1).flatMap((def) => def.needs.buildings))];
+  return ESSENTIALS_BY_ERA[era] ? [...ESSENTIALS_BY_ERA[era]!] : [...new Set(ERAS.slice(0, era + 1).flatMap((def) => def.needs.buildings))];
 }
 
 /** How far one group of buildings is from being ready for the next hall. */
@@ -99,26 +108,51 @@ export interface GroupState {
   behind: number[];
   /** What must still be built, and how many of each. */
   missing: { kind: BuildingKind; count: number }[];
+  /** For the group of research: the key technologies not known yet, in the order they are learned. */
+  techs: TechKind[];
 }
+
+interface LeftBehindCache {
+  epoch: number;
+  techRev: number;
+  knownSize: number;
+  byEra: Map<number, GroupState[]>;
+}
+
+const leftBehindCache = new WeakMap<GameState, LeftBehindCache>();
 
 /**
  * What is still behind before the hall can be raised from `era` to the next:
  * buildings without every improvement the eras so far have opened, buildings
- * not finished yet, and essentials that do not stand. The town hall's list, the
+ * not finished yet, essentials that do not stand, and key technologies the
+ * village does not know. The town hall's list, the
  * goals, the guide and the rule itself (`eraNeedsMet`) all read this one list.
  */
 export function leftBehind(state: GameState, era = state.era): GroupState[] {
-  const groups = GROUPS.map((group): GroupState => ({ group, ready: 0, total: 0, behind: [], missing: [] }));
-  const of = (kind: BuildingKind): GroupState | undefined => groups.find((g) => g.group === GROUP_OF[kind]);
+  const idx = buildingIndex(state);
+  let cache = leftBehindCache.get(state);
+  const knownSize = state.known.size;
+  if (!cache || cache.epoch !== idx.epoch || cache.techRev !== state.techRev || cache.knownSize !== knownSize) {
+    cache = { epoch: idx.epoch, techRev: state.techRev, knownSize, byEra: new Map() };
+    leftBehindCache.set(state, cache);
+  }
+  const hit = cache.byEra.get(era);
+  if (hit) return hit;
+
+  const groups = GROUPS.map((group): GroupState => ({ group, ready: 0, total: 0, behind: [], missing: [], techs: [] }));
+  const of = (kind: BuildingKind): GroupState | undefined => {
+    const grp = GROUP_OF[kind];
+    return grp ? groups[GROUP_INDEX[grp]] : undefined;
+  };
   const middle = (b: { kind: BuildingKind; x: number; y: number }): [number, number] =>
     [b.x + BUILDINGS[b.kind].w / 2, b.y + BUILDINGS[b.kind].h / 2];
-  const hall = state.buildings.find((b) => isKind(b.kind, 'townhall'));
+  const hall = idx.hall;
   const [hx, hy] = hall ? middle(hall) : [MAP_W / 2, MAP_H / 2];
   const far = new Map<number, number>();
   const have = new Map<BuildingKind, number>();
-  for (const b of state.buildings) {
-    // What grew wild (a berry bush in the forest) was never the player's: it counts for nothing.
-    if (b.id < state.wildBelow) continue;
+  const player = idx.player;
+  for (let i = 0; i < player.length; i++) {
+    const b = player[i]!;
     const kind = b.construction?.kind ?? b.kind;
     const g = of(kind);
     if (!g) continue;
@@ -146,8 +180,15 @@ export function leftBehind(state: GameState, era = state.era): GroupState[] {
   if (needs) {
     ask('cottage', needs.homes);
     ask('field', needs.fields);
-    for (const kind of essentials(era + 1)) ask(BASE_KIND[kind], 1);
+    const ess = ESSENTIALS_BY_ERA[era + 1] ?? essentials(era + 1);
+    for (let i = 0; i < ess.length; i++) ask(BASE_KIND[ess[i]!], 1);
   }
+  const research = groups[RESEARCH_INDEX]!;
+  const keys = keyTechs(era);
+  research.techs = keys.filter((tech) => !known(state, tech));
+  research.total = keys.length;
+  research.ready = keys.length - research.techs.length;
+  cache.byEra.set(era, groups);
   return groups;
 }
 
@@ -173,6 +214,8 @@ export function eraNeeds(state: GameState, era: number): EraNeed[] {
   const def = ERAS[era];
   if (!def) return [];
   const hall = BUILDINGS[def.hall];
+  const before = ERAS[era - 1];
+  const cost = before ? improvementCost(state, before.hall) : { coins: hall.cost, wood: 0, stone: 0 };
   const out: EraNeed[] = [];
   const pop = state.population;
   out.push({ kind: 'population', emoji: '👥', text: `${def.needs.population} villagers`, have: pop, need: def.needs.population, met: pop >= def.needs.population });
@@ -181,17 +224,16 @@ export function eraNeeds(state: GameState, era: number): EraNeed[] {
   for (const g of leftBehind(state, era - 1)) {
     if (g.total === 0) continue;
     const info = GROUP_INFO[g.group];
-    out.push({ kind: 'group', emoji: info.emoji, text: `${info.name} up to date`, have: g.ready, need: g.total, met: g.ready >= g.total, group: g });
+    out.push({ kind: 'group', emoji: info.emoji, text: g.group === 'research' ? info.name : `${info.name} up to date`, have: g.ready, need: g.total, met: g.ready >= g.total, group: g });
   }
   out.push({ kind: 'level', emoji: '⭐', text: `Level ${hall.level}`, have: state.level, need: hall.level, met: state.level >= hall.level });
   for (const m of MATERIALS) {
-    const need = hall[m];
+    const need = cost[m];
     if (!need) continue;
     const info = resourceInfo(m, state.era);
     out.push({ kind: m, emoji: info.emoji, text: `${need} ${info.name.toLowerCase()}`, have: state[m], need, met: state[m] >= need });
   }
-  const before = ERAS[era - 1];
-  const price = before ? hall.cost - BUILDINGS[before.hall].cost : hall.cost;
+  const price = cost.coins;
   out.push({ kind: 'coins', emoji: '🪙', text: `${price} coins`, have: state.coins, need: price, met: state.coins >= price });
   return out;
 }
