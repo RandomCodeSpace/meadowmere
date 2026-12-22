@@ -21,6 +21,9 @@ export type Sfx =
   | 'splash'   // plop and ripple on a pond
   | 'quack'    // a duck on the pond
   | 'bell'     // two soft strokes of a ship's bell
+  | 'bells'    // one deep stroke of the bell in the town hall's tower
+  | 'whistle'  // a steam engine coming in
+  | 'whoosh'   // a breeze gets up
   | 'chirp'    // animal or pet greeting
   | 'voice'    // soft villager greeting
   | 'sparkle'; // chime on decor or path
@@ -264,6 +267,24 @@ const RECIPES: Record<Sfx, (v: Voice) => void> = {
       tone(v, { freq: B5, at, dur: 0.5, gain: 0.09, attack: 0.004, partial: 2.76, partialGain: 0.25 });
       tone(v, { freq: B5 * 1.19, at: at + 0.004, dur: 0.35, gain: 0.04 });
     }
+  },
+  bells: (v) => {
+    // The hum, the strike and the third of a cast bell.
+    tone(v, { freq: 196, dur: 1.9, gain: 0.2, attack: 0.006 });
+    tone(v, { freq: 392, dur: 1.5, gain: 0.16, attack: 0.004, partial: 2.76, partialGain: 0.3 });
+    tone(v, { freq: 466.16, dur: 1.1, gain: 0.08 });
+    noise(v, { freq: 2600, dur: 0.05, gain: 0.07 });
+  },
+  whistle: (v) => {
+    // A short call and a long one, three pipes with the steam that blows them.
+    for (const [at, dur] of [[0, 0.22], [0.32, 0.85]] as const) {
+      for (const freq of [554.37, 698.46, 830.61]) tone(v, { freq, at, dur, type: 'triangle', gain: 0.085, attack: 0.05, glide: 0.985 });
+      noise(v, { freq: 2300, q: 0.8, at, dur, gain: 0.07, attack: 0.04 });
+    }
+  },
+  whoosh: (v) => {
+    noise(v, { freq: 420, q: 0.7, dur: 1.5, gain: 0.2, sweep: 2.6, attack: 0.55 });
+    noise(v, { freq: 900, q: 0.8, at: 0.5, dur: 1.2, gain: 0.1, sweep: 0.5, attack: 0.4 });
   },
   chirp: (v) => {
     tone(v, { freq: 620, glide: 1.35, dur: 0.08, gain: 0.2, attack: 0.006 });

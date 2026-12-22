@@ -1,7 +1,8 @@
 // How path tiles meet their neighbours, and the light lamps throw on the ground.
 import { describe, expect, it } from 'vitest';
 import { DIAGONAL, LANE, PATH, PATH_PAINT_GLSL, SIDE, pathAlone, pathAt, pathCode } from '../src/render/paths';
-import { poolsInto } from '../src/render/lamplight';
+import { HEARTHS, LAMP_COLORS, lampColor, poolsInto } from '../src/render/lamplight';
+import { LAST_AGE, lookKeys, lookOf } from '../src/sim/looks';
 import { ERAS, MAP_H, MAP_W, PATH_COLORS, PATH_STYLES } from '../src/sim/defs';
 import { emptyState, insertBuilding } from '../src/sim/state';
 
@@ -90,5 +91,30 @@ describe('lamplight on the ground', () => {
     expect(at(20.5, 30.5)).toBeLessThan(alone * 0.6);
     poolsInto(data, []);
     expect(data.every((v) => v === 0)).toBe(true);
+  });
+
+  it('burns a fire at the door of every home and hall of the first two ages, inside their own ground', () => {
+    const dark = lookKeys().filter((key) => { const look = lookOf(key); return look && look.age <= 2 && (look.kind === 'cottage' || look.kind === 'townhall'); });
+    expect(dark.length).toBeGreaterThanOrEqual(8);
+    expect(Object.keys(HEARTHS).sort()).toEqual([...dark].sort());
+    for (const key of dark) {
+      const [x, high, z] = HEARTHS[key]!, half = key.startsWith('cottage') ? 1 : 1.5;
+      expect(Math.max(Math.abs(x), Math.abs(z)), key).toBeLessThanOrEqual(half);
+      expect(high, key).toBeLessThan(1.2);
+      // On the sides the viewer sees.
+      expect(Math.max(x, z), key).toBeGreaterThan(0.4);
+    }
+  });
+
+  it('has a light of its own for the lamps of every age, warm at first, cool in the last, and about as bright', () => {
+    expect(LAMP_COLORS).toHaveLength(LAST_AGE);
+    const warmth = LAMP_COLORS.map((c) => c.r - c.b);
+    expect(warmth.every((w, i) => i === 0 || w <= warmth[i - 1]!)).toBe(true);
+    expect(warmth[0]).toBeGreaterThan(0.6);
+    expect(warmth.at(-1)).toBeLessThan(0);
+    const bright = LAMP_COLORS.map((c) => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b);
+    expect(Math.max(...bright) / Math.min(...bright)).toBeLessThan(1.35);
+    expect(lampColor(0)).toBe(LAMP_COLORS[0]);
+    expect(lampColor(99)).toBe(LAMP_COLORS.at(-1));
   });
 });

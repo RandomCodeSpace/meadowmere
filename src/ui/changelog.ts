@@ -14,6 +14,21 @@ export interface ChangeEntry {
 
 export const CHANGELOG: ChangeEntry[] = [
   {
+    id: '2026-12-23c',
+    date: '23 December',
+    items: [
+      'Signs over your village are fewer: one for each thing, never more than five. A full store shows one box, over the barn.',
+      'A wish is a warm bubble over the villager, with a picture of what they want. A green tick means you can give it.',
+      'When a new age begins you see what it brings: the first train comes in, the lights go on, the first airship rises. One tap ends it.',
+      'The land outside grows up with the town: a railway, power lines, wind turbines, and in the last age gardens in the air.',
+      'Homes have warm roofs in every age, and snow lies on roofs, crops and grass.',
+      'By night a fire burns at the doors of a Hamlet and a Village, and street lamps shine in every age.',
+      'The hand shows you the way to the end now: to fish that bite, to a building behind another, to a wish you want to grant.',
+      'With a bench, a tree or a lamp in hand that somebody wishes for, their home and the right places near it are marked.',
+      'The goal always keeps its words, and a full store tells you what can use some of it.',
+    ],
+  },
+  {
     id: '2026-12-23b',
     date: '23 December',
     items: [
@@ -51,7 +66,7 @@ export const CHANGELOG: ChangeEntry[] = [
     id: '2026-12-22',
     date: '22 December',
     items: [
-      'Your villagers have wishes now, in place of the order board. Look for the letter over a villager, and tap them to see what they want.',
+      'Your villagers have wishes now, in place of the order board. Look for the bubble over a villager, and tap them to see what they want.',
       'A wish takes a few minutes: bring food or wood, catch a fish, plant a tree, improve a home. It pays coins and stars, and makes every home happier for a while.',
       'Now and then a thankful villager puts a present by their home, which you cannot buy. A wish you leave goes away, and nothing is lost.',
       'A new village has a long, dry first day, more to do in its first minutes, and small first wishes. The hand also points at ripe fields while you wait.',

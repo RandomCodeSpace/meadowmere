@@ -352,7 +352,8 @@ export class GroundCover {
     }
   }
 
-  rebuild(state: GameState): void {
+  /** `paved`: 1 for each tile where nothing grows (see yards.ts). */
+  rebuild(state: GameState, paved?: Uint8Array): void {
     const tufts = this.tufts.instanceMatrix.array as Float32Array;
     const flowers = this.flowers.instanceMatrix.array as Float32Array;
     const tints = this.flowers.instanceColor!.array as Float32Array;
@@ -368,7 +369,7 @@ export class GroundCover {
     for (let y = 0; y < MAP_H; y++) {
       for (let x = 0; x < MAP_W; x++) {
         const t = tileIndex(x, y);
-        if (state.water[t]) continue;
+        if (state.water[t] || paved?.[t]) continue;
         if (!keepsGrass(state, state.grid[t]!)) continue;
         // Keep the beach around a pond bare.
         if (wet(x - 1, y) || wet(x + 1, y) || wet(x, y - 1) || wet(x, y + 1)

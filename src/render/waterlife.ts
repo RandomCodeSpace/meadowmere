@@ -11,6 +11,7 @@ import { centreOf, hash2, inBounds, tileIndex, type Building, type GameState } f
 import { activeFish, type Fish } from '../sim/water';
 import { placeWalker, type Gait, type Yard } from './animals';
 import type { ModelLibrary } from './models';
+import { drawnCover, fieldUv } from './effects';
 import { uploadFirst } from './upload';
 
 /** Height of the water surface (see effects.ts). */
@@ -86,6 +87,8 @@ export function waterPatches(state: GameState, wet: Uint8Array, from: readonly B
 // ---- Fish --------------------------------------------------------------------------
 
 const MAX_FISH = 64;
+/** How much of a fish's own colour the night takes. */
+const DUSKY = 0.68;
 /** The shortest time (real seconds) a fish must show for to be drawn at all. */
 const SHORTEST_STAY = 2;
 
@@ -157,8 +160,8 @@ export class FishShadows {
     scene.add(this.mesh);
   }
 
-  /** Places every fish showing at game time `state.time`, swimming by the render clock `time`. */
-  update(state: GameState, time: number, on: boolean, shows?: (x: number, z: number, room: number) => boolean): number {
+  /** Places every fish showing at game time `state.time`, swimming by the render clock `time`. `night`, 0 to 1, takes their colour down. */
+  update(state: GameState, time: number, on: boolean, shows?: (x: number, z: number, room: number) => boolean, night = 0): number {
     // With the village's clock running fast fish come and go many times a second: then they rise and sink in real time
     // still, and beyond that stay down.
     const speed = Math.max(1, state.speed);
@@ -212,7 +215,11 @@ export class FishShadows {
       const color = look.color;
       // A rare fish flickers as it turns in the light.
       const glint = def.rare ? 1.15 + 0.35 * Math.sin(time * 5 + f.place) : 1;
-      this.mesh.instanceColor!.setXYZ(n, color.r * glint, color.g * glint, color.b * glint);
+      // By night a bright scale in the blue light would be the one violet thing in the picture: most of the colour goes, a hint stays.
+      const dark = night * DUSKY;
+      const grey = (color.r * 0.3 + color.g * 0.59 + color.b * 0.11) * dark;
+      const own = glint * (1 - dark);
+      this.mesh.instanceColor!.setXYZ(n, color.r * own + grey * 0.8, color.g * own + grey * 0.86, color.b * own + grey * 0.62);
       n++;
     }
     this.mesh.count = n;
@@ -340,6 +347,7 @@ uniform float uFar;      // how far out the view is, 0 to 1
 varying vec2 vUv;
 varying float vBright;
 varying float vMirror;
+varying vec2 vTile;
 void main() {
   vUv = uv;
   float mirror = spot.w < 0.0 ? 1.0 : 0.0;
@@ -352,6 +360,7 @@ void main() {
     float wide = 0.62 + 0.12 * sin(uTime * 4.0 + spot.z * 5.0 + position.y * 6.0);
     p = spot.xyz + (uRight * position.x * wide - vec3(0.7071, 0.0, 0.7071) * (position.y - 0.28) * 3.4) * size * (1.0 + 0.9 * uFar);
   }
+  vTile = p.xz;
   gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
 }`;
 
@@ -360,13 +369,21 @@ uniform sampler2D uMap;
 uniform vec3 uColor;
 uniform vec2 uStrength;  // lanterns and lamps, reflections
 uniform float uTime;
+uniform sampler2D uField;
+uniform sampler2D uNoise;
 varying vec2 vUv;
 varying float vBright;
 varying float vMirror;
+varying vec2 vTile;
 void main() {
   float bands = mix(1.0, 0.8 + 0.2 * sin(vUv.y * 26.0 - uTime * 3.0), vMirror);
   float strength = mix(uStrength.x, uStrength.y, vMirror);
   float a = texture2D(uMap, vUv).a;
+  if (vMirror > 0.5) {
+    // Water mirrors, sand does not: the streak ends where the drawn shore does.
+    float share = texture2D(uField, ${fieldUv('vTile')}).r;
+    a *= smoothstep(0.48, 0.62, ${drawnCover('share', 'vTile')});
+  }
   // Warm all through, paler only at the heart of the flame.
   vec3 color = mix(uColor, vec3(1.0, 0.9, 0.62), a * a * a * (1.0 - vMirror * 0.6)) * vBright;
   gl_FragColor = vec4(color, clamp(a * strength * bands * 1.25, 0.0, 1.0));
@@ -404,7 +421,7 @@ export class WaterLights {
   private stillUploaded = false;
   visible = 0;
 
-  constructor(scene: THREE.Scene, right: THREE.Vector3, up: THREE.Vector3, models: ModelLibrary, surface: THREE.Material) {
+  constructor(scene: THREE.Scene, right: THREE.Vector3, up: THREE.Vector3, models: ModelLibrary, surface: THREE.Material, shore: Record<'uField' | 'uNoise', THREE.IUniform>) {
     this.rafts = floatingMesh(scene, models.get('floating_lantern'), surface, MAX_PATCHES * LANTERNS_PER_PATCH);
     this.uniforms.uRight.value.copy(right);
     this.uniforms.uUp.value.copy(up);
@@ -418,7 +435,7 @@ export class WaterLights {
     this.spots.setUsage(THREE.DynamicDrawUsage);
     geometry.setAttribute('spot', this.spots);
     const material = new THREE.ShaderMaterial({
-      vertexShader: LIGHT_VERTEX, fragmentShader: LIGHT_FRAGMENT, uniforms: this.uniforms,
+      vertexShader: LIGHT_VERTEX, fragmentShader: LIGHT_FRAGMENT, uniforms: { ...this.uniforms, ...shore },
       transparent: true, depthWrite: false,
     });
     this.mesh = new THREE.InstancedMesh(geometry, material, MAX_LIGHTS);

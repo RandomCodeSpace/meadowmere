@@ -1,6 +1,6 @@
 // What drives on the paths: only where it can, without jumps, to the right, and stopping for villagers.
 import { describe, expect, it } from 'vitest';
-import { DRIVES, KEEP_RIGHT, MAX_VEHICLES, MIN_NETWORK, Traffic, wayLength, wayPoint } from '../src/render/traffic';
+import { FLEETS, KEEP_RIGHT, MAX_LINES, MAX_VEHICLES, MIN_NETWORK, TILES_EACH, Traffic, wayLength, wayPoint } from '../src/render/traffic';
 import { allModelKeys } from '../src/render/pack';
 import { PATH_STYLES, type BuildingKind } from '../src/sim/defs';
 import { LAST_AGE, merchantModel, vehicleModel } from '../src/sim/looks';
@@ -136,7 +136,7 @@ describe('traffic', () => {
 
   it('drives every age about the village for five minutes: on its paths, without jumps, never too many, never through each other', () => {
     const state = village(...TOWN);
-    for (let age = 1; age <= DRIVES.length; age++) {
+    for (let age = 1; age <= FLEETS.length; age++) {
       const traffic = new Traffic(seeded(age * 77));
       traffic.read(state, age);
       const last = new Map<number, { x: number; y: number }>();
@@ -148,7 +148,7 @@ describe('traffic', () => {
           const p = last.get(v.id);
           if (p) {
             const gone = Math.hypot(v.x - p.x, v.y - p.y);
-            expect(gone, `age ${age}`).toBeLessThan(DRIVES[age - 1]!.speed / 30 + 0.03);
+            expect(gone, `age ${age}`).toBeLessThan(v.drive.speed / 30 + 0.03);
             if (gone > 1e-4) moving++;
           } else trips++;
           last.set(v.id, { x: v.x, y: v.y });
@@ -164,16 +164,58 @@ describe('traffic', () => {
     }
   });
 
-  it('keeps the tram on the rails: one to a line, and none where a square has no rails', () => {
+  it('keeps the tram on the rails: one to a line, and only carts where a square has no rails', () => {
     const traffic = new Traffic(seeded(9));
     traffic.read(village('##########', '    ##    '), PATH_STYLES.indexOf('setts') + 1);
-    expect(DRIVES[PATH_STYLES.indexOf('setts')]!.rails).toBe(true);
-    // The square in the middle cuts the line in two, each too short.
-    expect(traffic.tiles).toHaveLength(0);
+    expect(FLEETS[PATH_STYLES.indexOf('setts')]!.map((d) => d.rails)).toEqual([true, false, false]);
+    // The square in the middle cuts the rails in two.
+    for (let i = 0; i < 1200; i++) traffic.update([], 0.05, false);
+    expect(traffic.vehicles.length).toBeGreaterThan(0);
+    for (const v of traffic.vehicles) expect(v.drive.rails).toBe(false);
     traffic.read(village('##########'), 4);
+    traffic.clear();
     expect(traffic.capacity(false)).toBe(1);
     for (let i = 0; i < 1200; i++) traffic.update([], 0.05, false);
-    for (const v of traffic.vehicles) expect(v.y).toBeCloseTo(10.5, 6);
+    for (const v of traffic.vehicles) { expect(v.drive.rails).toBe(true); expect(v.y).toBeCloseTo(10.5, 6); }
+  });
+
+  /** Streets round blocks of 7 by 4 tiles, as a grown town has them, with a workplace in every other block. */
+  const city = (): GameState => village(...Array.from({ length: 31 }, (_, y) => Array.from({ length: 49 }, (_, x) =>
+    x % 8 === 0 || y % 5 === 0 ? '#' : x % 16 === 1 && y % 5 === 1 ? 'W' : ' ').join('')));
+
+  it('fills a large town by the length of its streets, up to a limit, with half as many by night or to save the battery', () => {
+    const traffic = new Traffic(seeded(31));
+    traffic.read(city(), 5);
+    expect(traffic.tiles.length).toBeGreaterThan(300);
+    expect(traffic.capacity(false)).toBe(MAX_VEHICLES);
+    expect(traffic.capacity(true)).toBe(MAX_VEHICLES / 2);
+    expect(traffic.capacity(false, true)).toBe(MAX_VEHICLES / 2);
+    for (let i = 0; i < 1800; i++) traffic.update([], 0.05, false);
+    expect(traffic.vehicles.length).toBeGreaterThan(MAX_VEHICLES * 0.7);
+    traffic.read(village('#'.repeat(TILES_EACH * 3)), 5);
+    expect(traffic.capacity(false)).toBe(3);
+  });
+
+  it('gives Steam Town two trams on lines of their own by the hall, and drays and steam cars everywhere else', () => {
+    const traffic = new Traffic(seeded(12));
+    const state = city();
+    traffic.read(state, 4);
+    let close = 0;
+    const lines = new Map<number, Set<number>>();
+    for (let i = 0; i < 6000; i++) {
+      traffic.update([], 0.05, false);
+      for (const v of traffic.vehicles) {
+        if (v.drive.rails) lines.set(v.id, (lines.get(v.id) ?? new Set()).add(v.tile));
+        for (const o of traffic.vehicles) if (o.id < v.id && o.size === 1 && v.size === 1 && Math.hypot(o.x - v.x, o.y - v.y) < 0.4) close++;
+      }
+    }
+    const count = (model: string): number => traffic.vehicles.filter((v) => v.drive.model === model).length;
+    expect(count('')).toBeLessThanOrEqual(MAX_LINES);
+    expect(new Set(traffic.vehicles.filter((v) => v.drive.rails).map((v) => traffic.network[v.tile])).size).toBe(count(''));
+    expect(count('_2')).toBeGreaterThan(3);
+    expect(count('_3')).toBeGreaterThan(3);
+    expect(Math.max(...[...lines.values()].map((tiles) => tiles.size))).toBeGreaterThan(12);
+    expect(close, 'frames in which two are on one spot').toBeLessThan(60);
   });
 
   it('stops for a villager in its way, goes on when they have gone, and passes one who comes the other way', () => {
@@ -210,7 +252,7 @@ describe('traffic', () => {
         const c = walker(x, 10.5, dirX, 0, true);
         traffic.stepAside(c, out);
         const along = Math.abs(x + out.x - v.x);
-        if (along < DRIVES[0]!.length / 2) expect(Math.abs(c.y + out.y - v.y)).toBeGreaterThan(0.33);
+        if (along < v.length / 2) expect(Math.abs(c.y + out.y - v.y)).toBeGreaterThan(0.33);
       }
     }
   });
@@ -235,7 +277,7 @@ describe('traffic', () => {
   it('has a model for what drives and for the merchant in every age, and packs those the game can reach', () => {
     const packed = allModelKeys();
     for (let age = 1; age <= 7; age++) {
-      for (const key of [vehicleModel(age), merchantModel(age)]) {
+      for (const key of [...FLEETS[age - 1]!.map((drive) => vehicleModel(age) + drive.model), merchantModel(age)]) {
         expect(readModel(key), key).not.toBeNull();
         expect(packed.includes(key), key).toBe(age <= LAST_AGE);
       }
