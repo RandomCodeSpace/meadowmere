@@ -319,6 +319,8 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   In the last two ages glass lights up at night (`after_dark`), and only rings of light off the ground shine.
 - `art/landkit.py` — the shapes, building sites and rules of the landmarks; `art/build_landmarks_{coast,mountains,forest,road}.py`
   build three each: `<name>_0` ruin, `_1` cleared, `_2` being built, `_3` finished (at most 1,500 triangles), each with a `_far` (60).
+- `art/build_ages_leisure.py` — the church, the bandstand and the fair of the later ages: three looks beside the first one, which names no age;
+  `LOOK_SHARED` (`looks.ts`) says which look belongs to which age.
 - `art/build_people.py` — the villagers: two bodies and three hats for each age, and the heads every age shares. In a body
   plain white is the cloth that takes the villager's colour (`CLOTH_COLORS`); `markDyed` in `models.ts` keeps the rest.
 - `art/build_vehicles.py` — the vehicle of each age (one model each, so all the traffic is one draw) the merchant's

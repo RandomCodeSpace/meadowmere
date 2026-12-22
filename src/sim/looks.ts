@@ -14,6 +14,14 @@ export const LOOK_FROM: Partial<Record<BuildingKind, number>> = {
   jetty: 1, bridge: 1, beehive: 1, lamp: 1, fence: 1, cart: 1, bench: 1,
 };
 
+/**
+ * What stands for pleasure has fewer looks, each for more than one age: the look (named by its first age) in each age of
+ * the village, or 0 for the model without an age (art/build_ages_leisure.py). Like the street it goes with the village.
+ */
+export const LOOK_SHARED: Partial<Record<BuildingKind, readonly number[]>> = {
+  chapel: [0, 0, 3, 3, 5, 6, 6], bandstand: [0, 0, 3, 3, 5, 6, 6], festival_tent: [0, 0, 3, 3, 5, 6, 6],
+};
+
 /** The last age a village can reach. */
 export const LAST_AGE = AGES;
 
@@ -22,6 +30,8 @@ export const familyBase = (kind: BuildingKind): BuildingKind => BASE_KIND[kind] 
 /** The age (1 is the first) a building of `kind` shows in a village of this era, or 0 when its family has no looks. */
 export function lookAge(kind: BuildingKind, era: number): number {
   const base = familyBase(kind);
+  const shared = LOOK_SHARED[base];
+  if (shared) return shared[Math.max(0, Math.min(LAST_AGE - 1, era))]!;
   if (!LOOK_FROM[base]) return 0;
   return BUILDINGS[base].upgradeTo ? LEVEL_OF[kind] : Math.max(1, Math.min(LAST_AGE, era + 1));
 }
@@ -33,7 +43,7 @@ const name = (base: string, age: number, alike: number): string => `${base}_a${a
 
 /** By family, then age, then look-alike. */
 const NAMES = new Map<BuildingKind, readonly (readonly string[])[]>();
-for (const base of Object.keys(LOOK_FROM) as BuildingKind[]) {
+for (const base of [...Object.keys(LOOK_FROM), ...Object.keys(LOOK_SHARED)] as BuildingKind[]) {
   NAMES.set(base, Array.from({ length: LAST_AGE + 1 }, (_, age) => Array.from({ length: LOOK_ALIKES[base] ?? 1 }, (_, i) => name(base, age, i))));
 }
 
@@ -78,6 +88,9 @@ export function lookKeys(pictures = false): string[] {
   for (const [base, first] of Object.entries(LOOK_FROM) as [BuildingKind, number][]) {
     for (let age = first; age <= LAST_AGE; age++) keys.push(...(pictures ? [name(base, age, 0)] : NAMES.get(base)![age]!));
   }
+  for (const [base, ages] of Object.entries(LOOK_SHARED) as [BuildingKind, readonly number[]][]) {
+    for (const age of new Set(ages)) if (age) keys.push(name(base, age, 0));
+  }
   if (!pictures) for (const { kind, names } of CORNERS.values()) keys.push(...names.slice(LOOK_FROM[kind]));
   return keys;
 }
@@ -98,7 +111,7 @@ export function ageLookOf(model: string): { stem: string; age: number; suffix: s
 export function lookOf(model: string): { kind: BuildingKind; age: number } | null {
   const m = /^(.+)_a([1-7])(?:_[2-9])?$/.exec(model);
   if (!m) return null;
-  const kind = CORNERS.get(m[1]!)?.kind ?? (Object.hasOwn(LOOK_FROM, m[1]!) ? m[1] as BuildingKind : null);
+  const kind = CORNERS.get(m[1]!)?.kind ?? (Object.hasOwn(LOOK_FROM, m[1]!) || Object.hasOwn(LOOK_SHARED, m[1]!) ? m[1] as BuildingKind : null);
   return kind && { kind, age: Number(m[2]) };
 }
 

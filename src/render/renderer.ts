@@ -187,6 +187,10 @@ const GLOWS: Readonly<Record<string, readonly (readonly [number, number, number,
   lamp_a7: [[0, 0.8, 0, 1.7]],
   lantern_post: [[0, 0.6, 0, 1.2]],
   lantern_string: [[-0.308, 0.8, 0, 0.7], [0, 0.74, 0, 0.7], [0.308, 0.8, 0, 0.7]],
+  // The later looks of the church, the bandstand and the fair (art/build_ages_leisure.py).
+  chapel_a3: [[-0.38, 0.8, 1.15, 0.9], [0.38, 0.8, 1.15, 0.9]], chapel_a5: [[-0.74, 0.76, 1.26, 0.9], [0.74, 0.76, 1.26, 0.9]], chapel_a6: [[0.1, 0.12, 1.16, 0.9]],
+  bandstand_a3: [[0, 1.1, 0, 1.7]], bandstand_a5: [[0, 1, 0.5, 1.9]], bandstand_a6: [[0, 1.6, -0.29, 1.9]],
+  festival_tent_a3: [[0, 1.2, 0, 1.9]], festival_tent_a5: [[0, 1.37, -0.27, 2.4], [0.4, 0.46, 0.69, 0.8]], festival_tent_a6: [[0, 1.55, 0, 1.9]],
 };
 /** The quickest the weather may change on screen (share of its range a second) and the wind come round (radians a second). */
 const WEATHER_PACE = 0.7;
