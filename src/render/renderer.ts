@@ -1357,6 +1357,8 @@ export class GameRenderer {
     this.sun.target.position.copy(centre);
     this.sun.updateMatrixWorld();
     this.sun.target.updateMatrixWorld();
+    // Its direction, from the sky down, is read from its place in the world too.
+    this.hemi.updateMatrixWorld();
     this.sun.castShadow = true;
     const reach = Math.max(MAP_W, MAP_H) * 0.75;
     const shadowCam = this.sun.shadow.camera;

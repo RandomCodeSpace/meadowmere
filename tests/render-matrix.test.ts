@@ -91,6 +91,13 @@ describe('ModelPool parent groups and manual matrixWorld updates', () => {
     return parents;
   }
 
+  it('updates the world matrix of every light once, even of one that never moves', () => {
+    const text = RENDER_SOURCES['../src/render/renderer.ts']!;
+    const lights = [...text.matchAll(/private (\w+) = new THREE\.\w*Light\(/g)].map((m) => m[1]!);
+    expect(lights).toEqual(expect.arrayContaining(['hemi', 'sun']));
+    for (const light of lights) expect(text, light).toContain(`this.${light}.updateMatrixWorld()`);
+  });
+
   it('places sparse, chunked, far, and shadow meshes into their dedicated parent groups and reparents on materializeChunks', () => {
     const scene = new THREE.Scene();
     scene.matrixWorldAutoUpdate = false;
