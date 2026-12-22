@@ -257,6 +257,8 @@ export interface ModelPoolOptions {
   chunksOnly?: boolean;
   /** What the screen draws up close. */
   near: THREE.BufferGeometry;
+  /** Optional stretch of `near` for screen draws so screen and shadow share one BufferGeometry. */
+  nearStretch?: Stretch;
   /** What the screen draws zoomed far out (may be `near`). */
   far: THREE.BufferGeometry;
   /** What the shadow map draws, or null when the model casts no shadow. */
@@ -375,6 +377,7 @@ export class ModelPool {
     this.chunked = this.minChunkTris <= 0;
     const specs: MeshSpec[] = [{
       geometry: near,
+      stretch: options.nearStretch,
       material,
       shadow: false,
       box: this.wholeBox,
@@ -452,9 +455,12 @@ export class ModelPool {
   }
 
   private stillSpec(box: THREE.Box3, parent?: THREE.Object3D): MeshSpec {
-    const { near, chunk: still, chunkStretch, material } = this.options;
+    const { near, nearStretch, chunk: still, chunkStretch, material } = this.options;
     if (chunkStretch) {
       return { geometry: chunkStretch.geometry, stretch: chunkStretch, material, shadow: false, box, parent };
+    }
+    if (nearStretch && !still) {
+      return { geometry: nearStretch.geometry, stretch: nearStretch, material, shadow: false, box, parent };
     }
     // Without its moving part a model is the first stretch of the whole one: no second geometry for it.
     const stretch = still && !still.index && !near.index && still.getAttribute('position') === near.getAttribute('position');

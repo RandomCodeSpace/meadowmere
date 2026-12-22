@@ -183,15 +183,17 @@ describe('lightened trees and rocks', () => {
     lib.lighten(['tree_oak'], quarterTurnViews([0.045, 0.027], [[0.72, 0.3]]), 128, 0.2, 64);
     lib.finishLightening();
 
-    // Fixed building: indexed screen sharing full's vertex buffers; stillStretch shrinks to culled still indices.
+    // Fixed building: reorders full's triangles in place so screen and shadow share one BufferGeometry.
     const millFull = lib.get('windmill_a3');
-    const millScreen = lib.screen('windmill_a3');
-    expect(millScreen.index).not.toBeNull();
-    expect(millScreen.getAttribute('position')).toBe(millFull.getAttribute('position'));
-    expect(stretch.geometry).toBe(millScreen);
+    const nearStretch = lib.nearStretch('windmill_a3')!;
+    expect(millFull.index).toBeNull();
+    expect(nearStretch).toBeDefined();
+    expect(nearStretch.geometry).toBe(millFull);
+    expect(stretch.geometry).toBe(millFull);
     expect(stretch.count).toBeGreaterThan(0);
     expect(stretch.count).toBeLessThan(initialStillVerts);
-    expect(millScreen.index!.count).toBeGreaterThan(stretch.count);
+    expect(nearStretch.count).toBeGreaterThan(stretch.count);
+    expect(nearStretch.count).toBeLessThan(millFull.getAttribute('position').count);
 
     // Nature: non-indexed screen so Grove packs all trees and rocks into one geometry.
     expect(lib.screen('tree_oak').index).toBeNull();

@@ -7,6 +7,7 @@
 // Works on plain arrays (no three.js) so the tests can check it.
 
 import { BOUNDARY_CORNERS, BUILDINGS, CROP_ORDER, MODEL_VARIANTS, STAND_INS, isKind, type BuildingKind } from '../sim/defs';
+import { isGreatWork } from '../sim/greatworks';
 import { lookOf } from '../sim/looks';
 
 /** Wild things and garden pieces, always drawn in quarter turns. */
@@ -51,7 +52,7 @@ export function screenCullKind(key: string): 'quarter' | 'crop' | 'fixed' | null
   const kind: BuildingKind | null = Object.hasOwn(BUILDINGS, key) ? key as BuildingKind : lookOf(key)?.kind ?? null;
   if (!kind) return null;
   const def = BUILDINGS[kind];
-  if (def.flat || def.onWater || NATURE.has(kind)) return null;
+  if (def.flat || def.onWater || NATURE.has(kind) || isGreatWork(kind)) return null;
   if (BOUNDARY_CORNERS[kind] !== undefined) return null;
   if (isKind(kind, 'fishing_dock') || isKind(kind, 'boathouse') || isKind(kind, 'water_mill') || isKind(kind, 'duck_house')) return null;
   return 'fixed';

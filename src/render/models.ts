@@ -256,7 +256,9 @@ export class ModelLibrary {
   private geometries = new Map<string, THREE.BufferGeometry>();
   /** What the screen draws of each model (see `screen`). */
   private screens = new Map<string, THREE.BufferGeometry>();
-  /** Dynamic stretch of `screen(key)` covering only non-idle vertices/indices (zero extra geometry). */
+  /** Dynamic stretch of `get(key)` covering all front-facing (+ idle) triangles on screen (zero extra geometry). */
+  private nearStretches = new Map<string, Stretch>();
+  /** Dynamic stretch of `get(key)` covering only non-idle front-facing triangles in chunk draws (zero extra geometry). */
   private stillStretches = new Map<string, Stretch>();
   private fars = new Map<string, THREE.BufferGeometry>();
   private queue: Job[] = [];
@@ -402,16 +404,25 @@ export class ModelLibrary {
   }
 
   /**
-   * Stretch of `screen(key)` covering only its non-idle triangles (for animated
-   * buildings): draws the still vertex prefix before lightening, and the culled
-   * still index prefix once `screen(key)` is indexed — with no second geometry.
+   * Stretch of `get(key)` drawn on screen for whole-map meshes after
+   * `cullBackfaces` reorders front-facing triangles to the front of `full`
+   * (zero extra `BufferGeometry`). Shadows still draw all of `get(key)`.
+   */
+  nearStretch(key: string): Stretch | undefined {
+    return this.nearStretches.get(key);
+  }
+
+  /**
+   * Stretch of `get(key)` covering only its non-idle triangles (for animated
+   * buildings): shrinks to culled front-facing still triangles once
+   * `cullBackfaces` runs — with no second geometry.
    */
   stillStretch(key: string): Stretch | undefined {
     const baseStill = this.still.get(key);
     if (!baseStill) return undefined;
     let stretch = this.stillStretches.get(key);
     if (!stretch) {
-      stretch = { geometry: this.screen(key), start: 0, count: baseStill.drawRange.count };
+      stretch = { geometry: this.get(key), start: 0, count: baseStill.drawRange.count };
       this.stillStretches.set(key, stretch);
     }
     return stretch;
@@ -445,45 +456,79 @@ export class ModelLibrary {
   }
 
   /**
-   * Builds an exact backface-culled screen index buffer for a fixed-turn model
-   * or crop immediately (shares `full`'s vertex buffers with zero vertex copy).
-   * For animated buildings, keeps culled `still` triangles first and idle-part
-   * triangles after so `stillStretch` draws the still prefix from the same geometry.
+   * Reorders `full`'s non-indexed triangles in place for a fixed-turn model or
+   * crop so front-facing triangles sit at the front:
+   *   `[baseKept | nonIdleKept | idle | baseDropped | nonIdleDropped]`
+   * Screen draws use `drawStretch` (`nearStretch` / `stillStretch`) on `full`
+   * while shadows draw all of `full` — zero extra `BufferGeometry` or index buffer.
    */
   cullBackfaces(key: string, views: ViewSet): void {
     if (!this.has(key) || this.lightenedKeys.has(key)) return;
     this.lightenedKeys.add(key);
     const full = this.get(key);
-    const target = this.screen(key);
-    const rawPos = full.getAttribute('position').array as Float32Array;
+    const posAttr = full.getAttribute('position') as THREE.BufferAttribute;
+    const norAttr = full.getAttribute('normal') as THREE.BufferAttribute;
+    const colAttr = full.getAttribute('color') as THREE.BufferAttribute;
+    const rawPos = posAttr.array as Float32Array;
+    const rawNor = norAttr.array as Float32Array;
+    const rawCol = colAttr.array as Float32Array;
     const fullVerts = rawPos.length / 3;
     const totalTris = fullVerts / 3;
-    const stretch = this.stillStretch(key) ?? null;
-    const stillVerts = stretch ? this.still.get(key)!.drawRange.count : fullVerts;
+    const baseView = this.bases.get(key);
+    const baseVerts = baseView ? Math.min(fullVerts, baseView.drawRange.count) : fullVerts;
+    const baseTris = baseVerts / 3;
+    const stillView = this.still.get(key);
+    const stillVerts = stillView ? Math.min(fullVerts, stillView.drawRange.count) : fullVerts;
     const stillTris = stillVerts / 3;
+    const idleTris = totalTris - stillTris;
     const stillPos = stillVerts < fullVerts ? rawPos.subarray(0, stillVerts * 3) : rawPos;
     const keep = frontFacingTriangles(stillPos, views);
-    let kept = 0;
-    for (let t = 0; t < keep.length; t++) kept += keep[t]!;
-    const idleTris = totalTris - stillTris;
-    const indices = fullVerts <= 65535 ? new Uint16Array((kept + idleTris) * 3) : new Uint32Array((kept + idleTris) * 3);
-    let o = 0;
-    for (let t = 0; t < keep.length; t++) {
-      if (!keep[t]) continue;
-      const v = t * 3;
-      indices[o++] = v;
-      indices[o++] = v + 1;
-      indices[o++] = v + 2;
+
+    let baseKept = 0;
+    for (let t = 0; t < baseTris; t++) baseKept += keep[t]!;
+    let stillKept = baseKept;
+    for (let t = baseTris; t < stillTris; t++) stillKept += keep[t]!;
+
+    const nearVerts = (stillKept + idleTris) * 3;
+    if (stillKept < stillTris) {
+      const nPos = new Float32Array(rawPos.length);
+      const nNor = new Float32Array(rawNor.length);
+      const nCol = new Float32Array(rawCol.length);
+      let o = 0;
+      const copyTri = (t: number): void => {
+        const s = t * 9;
+        for (let k = 0; k < 9; k++) {
+          nPos[o + k] = rawPos[s + k]!;
+          nNor[o + k] = rawNor[s + k]!;
+          nCol[o + k] = rawCol[s + k]!;
+        }
+        o += 9;
+      };
+      for (let t = 0; t < baseTris; t++) if (keep[t]) copyTri(t);
+      for (let t = baseTris; t < stillTris; t++) if (keep[t]) copyTri(t);
+      for (let t = stillTris; t < totalTris; t++) copyTri(t);
+      for (let t = 0; t < baseTris; t++) if (!keep[t]) copyTri(t);
+      for (let t = baseTris; t < stillTris; t++) if (!keep[t]) copyTri(t);
+      rawPos.set(nPos);
+      rawNor.set(nNor);
+      rawCol.set(nCol);
+      posAttr.needsUpdate = true;
+      norAttr.needsUpdate = true;
+      colAttr.needsUpdate = true;
     }
-    for (let t = stillTris; t < totalTris; t++) {
-      const v = t * 3;
-      indices[o++] = v;
-      indices[o++] = v + 1;
-      indices[o++] = v + 2;
+
+    if (nearVerts < fullVerts) {
+      const existing = this.nearStretches.get(key);
+      if (existing) existing.count = nearVerts;
+      else this.nearStretches.set(key, { geometry: full, start: 0, count: nearVerts });
     }
-    target.setDrawRange(0, Infinity);
-    target.setIndex(new THREE.BufferAttribute(indices, 1));
-    if (stretch) stretch.count = kept * 3;
+    if (stillView) {
+      stillView.setDrawRange(0, stillKept * 3);
+      const stretch = this.stillStretches.get(key);
+      if (stretch) stretch.count = stillKept * 3;
+      else this.stillStretches.set(key, { geometry: full, start: 0, count: stillKept * 3 });
+    }
+    if (baseView) baseView.setDrawRange(0, baseKept * 3);
   }
 
   /**
@@ -696,6 +741,7 @@ export class ModelLibrary {
     this.still.delete(key);
     detachShared(this.screens.get(key));
     this.screens.delete(key);
+    this.nearStretches.delete(key);
     this.stillStretches.delete(key);
     detachShared(this.fars.get(key));
     this.fars.delete(key);

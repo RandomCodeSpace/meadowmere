@@ -1876,12 +1876,14 @@ export class GameRenderer {
       else if (cull === 'crop') this.models.cullBackfaces(key, CROP_VIEWS);
       else if (cull === 'fixed') this.models.cullBackfaces(key, FIXED_VIEWS);
       else if (cull === 'quarter') this.models.lighten([key], QUARTER_VIEWS, VISIBILITY_RES, FAR_CELL, FAR_RES);
-      const screen = cull ? this.models.screen(key) : this.models.get(key);
-      const chunkStretch = cull ? this.models.stillStretch(key) : undefined;
+      const screen = cull === 'quarter' ? this.models.screen(key) : this.models.get(key);
+      const nearStretch = cull === 'crop' || cull === 'fixed' ? this.models.nearStretch(key) : undefined;
+      const chunkStretch = cull === 'crop' || cull === 'fixed' ? this.models.stillStretch(key) : undefined;
       const chunkGeo = chunkStretch ? undefined : this.models.still.get(key);
       const isCrop = CROP_KEYS.has(key);
       pool = new ModelPool(this.poolParents, {
         near: screen,
+        nearStretch,
         chunk: chunkGeo,
         chunkStretch,
         chunksOnly: partOnly,
@@ -2931,7 +2933,7 @@ export class GameRenderer {
     this.workRev = this.works.rev;
     // The place it was makes way for its first step.
     if (this.lastRev !== -1) this.lastRev = -2;
-    this.glowRev = -1;
+    this.glowsDirty = true;
     this.shadowsDirty = true;
   }
 
