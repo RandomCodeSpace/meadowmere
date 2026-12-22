@@ -217,8 +217,26 @@ describe('the sea', () => {
     for (let y = 0; y < MAP_H; y++) for (let x = 0; x < 84; x++) expect(placementError(old, 'fishing_dock', x, y, true)).not.toBeNull();
   });
 
+  it('takes the brook in at its full width, whatever the seed, and leaves room for a footbridge on the land a village starts with', () => {
+    for (let seed = 1; seed <= 250; seed++) {
+      const state = newGame(seed);
+      const brook = waterBodies(state.water, state.waterRev, state.coast)
+        .find((b) => !b.sea && !b.river && b.tiles.some((i) => i % MAP_W >= 58 && i < HARBOUR_Y * MAP_W))!;
+      // Sides of its tiles that open on the sea: it is two tiles wide.
+      let open = 0;
+      for (const i of brook.tiles) {
+        const [x, y] = [i % MAP_W, Math.floor(i / MAP_W)];
+        for (const [dx, dy] of [[1, 0], [0, 1], [0, -1]] as const) if (inSea(state, x + dx, y + dy)) open++;
+      }
+      expect(open, `seed ${seed}`).toBeGreaterThanOrEqual(2);
+      let bridges = 0;
+      for (let y = 36; y < 60; y++) for (let x = 36; x < 60; x++) if (placementError(state, 'bridge', x, y, true) === null) bridges++;
+      expect(bridges, `seed ${seed}`).toBeGreaterThan(0);
+    }
+  });
+
   it('leaves a new village at least as much of the valley to build on as before it came', () => {
-    for (let seed = 1; seed < 400; seed += 7) {
+    for (let seed = 1; seed <= 250; seed++) {
       const dry = (version: number): number => {
         const water = createWater(seed, version);
         let n = 0;

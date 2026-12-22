@@ -79,10 +79,10 @@ describe('water bodies', () => {
     expect(oldBodies.filter((b) => !b.river)).toHaveLength(3);
 
     const state = village();
-    const bodies = waterBodies(state.water, state.waterRev);
+    const bodies = waterBodies(state.water, state.waterRev, state.coast);
     expect(bodies.filter((b) => b.river)).toHaveLength(1);
-    // Two ponds by the hall, one further off, and the brook.
-    expect(bodies.filter((b) => !b.river).length).toBeGreaterThanOrEqual(4);
+    // Two ponds by the hall, one further off, the brook and the sea.
+    expect(bodies.filter((b) => !b.river).length).toBeGreaterThanOrEqual(5);
     let tiles = 0;
     for (const b of bodies) {
       tiles += b.tiles.length;
@@ -91,7 +91,7 @@ describe('water bodies', () => {
     }
     expect(tiles).toBe(state.water.reduce((a, v) => a + v, 0));
     // Worked out once per water revision.
-    expect(waterBodies(state.water, state.waterRev)).toBe(bodies);
+    expect(waterBodies(state.water, state.waterRev, state.coast)).toBe(bodies);
   });
 });
 

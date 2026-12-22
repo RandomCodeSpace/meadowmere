@@ -13,7 +13,7 @@ import {
 import { bySea, harbourOpen } from './shore';
 import { eraNeedsMet, eraOfHall, regionEra } from './eras';
 import { ripenedInSeason } from './seasons';
-import { HARBOUR_Y, NO_SEA, SEA_VERSION, coastRows, riverAt, riverLine } from './coast';
+import { HARBOUR_Y, NO_SEA, SEA_VERSION, coastRow, coastRows, riverAt, riverLine } from './coast';
 
 export interface Crop {
   kind: CropKind;
@@ -432,6 +432,15 @@ function brookCentre(y: number, seed: number): number {
   return MAP_W / 2 + 13.5 + 1.8 * Math.sin(y / 5.5 + phase);
 }
 
+/** The rows where the brook of a village made by the sea rises, and where it begins to bend east into the head of the bay. */
+const SEA_BROOK = { from: 29, bend: 33 } as const;
+/** Middle of that brook at row y: at HARBOUR_Y the whole of it is in the bay, whatever the seed. */
+function seaBrookCentre(y: number, seed: number): number {
+  const t = Math.max(0, Math.min(1, (y - SEA_BROOK.bend) / (HARBOUR_Y - SEA_BROOK.bend)));
+  const own = brookCentre(y, seed);
+  return own + (coastRow(HARBOUR_Y, seed) + 1 - own) * t * t * (3 - 2 * t);
+}
+
 /** The water of a map; `headlands` as in `GameState`, by default the sea of a village made by it and none before. */
 export function createWater(seed: number, version = 1, headlands = version >= SEA_VERSION ? 0 : NO_SEA): Uint8Array {
   const water = new Uint8Array(MAP_W * MAP_H);
@@ -440,7 +449,8 @@ export function createWater(seed: number, version = 1, headlands = version >= SE
   const bySea = version >= SEA_VERSION;
   const ponds = bySea ? SEA_VILLAGE_PONDS : version >= 2 ? [...PONDS, ...EXTRA_PONDS] : PONDS;
   // The brook runs past the starting valley; in a village made by the sea, into the head of the bay.
-  const [brookFrom, brookTo] = bySea ? [28, HARBOUR_Y] : [18, 48];
+  const [brookFrom, brookTo] = bySea ? [SEA_BROOK.from, HARBOUR_Y] : [18, 48];
+  const brookAt = bySea ? seaBrookCentre : brookCentre;
   for (let y = 0; y < MAP_H; y++) {
     for (let x = 0; x < MAP_W; x++) {
       // The wobble of the shore is worked out in the original map's tiles, so a
@@ -453,8 +463,10 @@ export function createWater(seed: number, version = 1, headlands = version >= SE
       }
       // A gentle brook along the east side of the starting valley.
       if (version >= 2 && y >= brookFrom && y <= brookTo && regionAt(x, y) === 'valley') {
-        const half = 1.05 + (hash2(x, y, seed + 643) - 0.5) * 0.18;
-        if (Math.abs(x + 0.5 - brookCentre(y + 0.5, seed)) < half) water[tileIndex(x, y)] = 1;
+        let half = 1.05 + (hash2(x, y, seed + 643) - 0.5) * 0.18;
+        // As wide across its own course where it bends.
+        if (bySea) half *= Math.sqrt(1 + (brookAt(y + 1, seed) - brookAt(y, seed)) ** 2);
+        if (Math.abs(x + 0.5 - brookAt(y + 0.5, seed)) < half) water[tileIndex(x, y)] = 1;
       }
       // The sea, and the river in the eastern region.
       if (x >= coast[y]! || (x >= MAP_W - RING && riverAt(village, x, y))) water[tileIndex(x, y)] = 1;
