@@ -8,7 +8,8 @@ import {
   LAND_PRICE_STEP, LAND_XP_SHARE, RING_PRICE_BASE, RING_PRICE_STEP,
   MATERIALS, OUTCROP_STONE, ROCK_STONE, TREE_REGROW_SECONDS, TREE_WOOD,
   STARS, STAR_TAXES, ORIGINAL_MAP_SIZE, VALLEY_MAP_SIZE, PLOT_COUNT, PLOT_MIN_LAND, PLOT_SIZE, PLOTS_X, PLOTS_Y, RING, START_PLOT_X, START_PLOT_Y,
-  type BuildingDef, type BuildingKind, type CropKind, type FishKind, type Helped, type LandmarkKind, type NeedKind, type Region, type RequestKind, type Resource, type TechKind,
+  type BuildingDef, type BuildingKind, type CropKind, type FishKind, type Helped, type LandmarkKind, type NeedKind, type Region, type RequestKind,
+  type Resource, type TechKind, type FestivalKind,
   type Stored,
 } from './defs';
 import {
@@ -17,6 +18,7 @@ import {
 import type { LandmarkSteps } from './landmarks';
 import { bySea, harbourOpen } from './shore';
 import { atLeast, eraNeedsMet, eraOfHall, regionEra } from './eras';
+import { cheer } from './festivals';
 import { ripenedInSeason } from './seasons';
 import { HARBOUR_Y, NO_SEA, SEA_VERSION, coastRow, coastRows, riverAt, riverLine } from './coast';
 
@@ -130,6 +132,8 @@ export type GameEvent =
   /** A villager's wish was granted; `gift` is what they put by their home in return, if anything. */
   | { type: 'request'; request: Request; gift: BuildingKind | null }
   | { type: 'lanterns' }
+  /** A season's festival begins. It gives its decoration, or a basket of goods when the village has that already. */
+  | { type: 'festival'; kind: FestivalKind; basket: { what: Stored; count: number } | null }
   /** A building has become the next kind up. The town hall says so with `era` instead. */
   | { type: 'improved'; building: number }
   /** A step of a landmark is done. */
@@ -249,6 +253,22 @@ export interface Stats {
   potatoes: number;
 }
 
+/** The season's festivals (see src/sim/festivals.ts). */
+export interface Festivals {
+  /** Points in the bar of each season (see SEASON_ORDER): what is not filled waits for the next year. */
+  bars: number[];
+  /** The season of the last festival, counted from the first day of the village (see `seasonNumber`), or -1. */
+  last: number;
+  /** Decorations won, in the order they came. */
+  won: FestivalKind[];
+  /** The festival that is on, or null, and the game time it ends. */
+  now: FestivalKind | null;
+  until: number;
+  /** The minute of play the last points came in, and the points it has had. */
+  minute: number;
+  fresh: number;
+}
+
 /** Life on the water that the village remembers (see src/sim/water.ts). */
 export interface Waterside {
   /** Fish caught of each kind, by the player or the fishers: the fish book. */
@@ -311,6 +331,7 @@ export interface GameState {
   /** The most food, wood and stone the store holds, each. Derived from the town hall and the barns. */
   storage: number;
   requests: Requests;
+  festivals: Festivals;
   /** Id the next wish or caravan's order gets. */
   nextOrderId: number;
   merchant: Merchant;
@@ -614,7 +635,7 @@ export function emptyState(seed: number, waterVersion = 1, headlands = waterVers
     headlands, coast: coastRows({ seed, waterVersion, headlands }), citizens: [],
     rev: 1, derivedRev: 0,
     population: 0, housing: 0, jobs: 0, storage: BASE_STORAGE, taxBonus: 0, rent: 0, raised: {}, era: 0,
-    requests: emptyRequests(), nextOrderId: 1,
+    requests: emptyRequests(), festivals: emptyFestivals(), nextOrderId: 1,
     merchant: { nextAt: 0, leavesAt: 0, deal: null, dealsLeft: 0 },
     caravan: { nextAt: 0, leavesAt: 0, order: null },
     happiness: 50, quest: 0, goalsPaid: [], goalUp: -1,
@@ -625,6 +646,10 @@ export function emptyState(seed: number, waterVersion = 1, headlands = waterVers
     waterside: emptyWaterside(),
     known: new Set(), research: null, landmarks: {}, restoring: null, fishSeason: -1, xpFrac: 0, producers: [], automated: 0, techRev: 0,
   };
+}
+
+export function emptyFestivals(): Festivals {
+  return { bars: [0, 0, 0, 0], last: -1, won: [], now: null, until: 0, minute: 0, fresh: 0 };
 }
 
 export function emptyWaterside(): Waterside {
@@ -1241,6 +1266,11 @@ export function atBuildLimit(state: GameState, kind: BuildingKind): boolean {
 /** What a kind is when this village builds it now: the level of its age, with that level's name and price. */
 export const defNow = (state: GameState, kind: BuildingKind): BuildingDef => BUILDINGS[builtAs(kind, state.era)];
 
+/** True for a festival's decoration that the village has won and that stands nowhere. */
+export function canPutUp(state: GameState, kind: BuildingKind): boolean {
+  return state.festivals.won.includes(kind as FestivalKind) && buildingCount(state, kind) === 0;
+}
+
 /** Why `kind` cannot go at (x, y), or null when it can. */
 export function placementError(state: GameState, kind: BuildingKind, x: number, y: number, free = false): PlaceError | null {
   const def = BUILDINGS[kind];
@@ -1273,7 +1303,7 @@ export function placementError(state: GameState, kind: BuildingKind, x: number, 
   if (!free) {
     if (state.level < def.level) return 'level';
     if (state.era < (def.era ?? 0)) return 'era';
-    if (def.gift || atBuildLimit(state, kind)) return 'limit';
+    if (def.gift ? !canPutUp(state, kind) : atBuildLimit(state, kind)) return 'limit';
     const now = defNow(state, kind);
     if (state.coins < now.cost) return 'coins';
     for (const m of MATERIALS) if (state[m] < (now[m] ?? 0)) return m;
@@ -1630,6 +1660,7 @@ export function finishImprovement(state: GameState, b: Building): void {
   state.rev++;
   refreshCapacity(state);
   buildXp(state, next);
+  cheer(state, 'improve');
   state.events.push(isKind(next, 'townhall') ? { type: 'era', era: state.era } : { type: 'improved', building: b.id });
 }
 
@@ -1740,6 +1771,7 @@ export function harvestCrop(state: GameState, id: number): HarvestResult | null 
   const ripeAt = b.crop.plantedAt + CROPS[b.crop.kind].growTime;
   const result = takeHarvest(state, b);
   state.stats.harvested++;
+  cheer(state, 'harvest');
   if (ripenedInSeason(result.crop, ripeAt)) state.stats.seasonal++;
   if (result.crop === 'potato') state.stats.potatoes++;
   addXp(state, result.xp);
@@ -1787,6 +1819,7 @@ export function collectProduce(state: GameState, id: number): CollectResult | nu
   if (!b || !produceReady(state, b) || waitsForRoom(state, b)) return null;
   const result = takeBatch(state, b);
   state.stats.collected++;
+  cheer(state, 'collect');
   addXp(state, result.xp);
   return result;
 }

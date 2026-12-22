@@ -230,6 +230,15 @@ def school_5():
         for k in range(3):
             f = (k+.5)/3
             box((1.1-.5*f, .05, .03), (x, -.57+.26*f, 1.35+.45*f), COPPER[k % 2+1])
+        # Seams up both slopes that are seen, and a skylight along the ridge.
+        for k in range(1, 4):
+            u = k/4
+            beam((x-.55+1.1*u, -.57, 1.36), (x-.3+.6*u, -.31, 1.81), .03, COPPER[1])
+        for k in range(1, 7):
+            u = k/7
+            beam((x+.56, -.56+1.84*u, 1.36), (x+.31, -.3+1.32*u, 1.81), .03, COPPER[1])
+        box((.34, .9, .1), (x, .36, 1.83), "#E9D6AE")
+        box((.24, .8, .04), (x, .36, 1.9), "#FFDE86")
         for dx in (-.24, .24):
             for z in (.5, 1.06):
                 b.window(x+dx, -.495, z, .24, .34, style="brick")
@@ -639,7 +648,7 @@ def fence(age, r, gap=(-.32, .1), h=.32):
             for i in range(n):
                 box(size(.09, .03, h-.04), (*at((i+.5)/n), (h-.04)/2+.02), WHITE)
             for z in (.1, .22):
-                box(size(length, .03, .04), (*mid, z), "#E9D6AE")
+                box(size(length, .02, .04), (*mid, z), "#E9D6AE")
             for t in (0, 1):
                 box((.08, .08, h+.03), (*at(t), (h+.03)/2), WHITE)
                 ball(.045, (*at(t), h+.06), GOLD)
@@ -772,7 +781,7 @@ def coop(age):
         for z in (.06, .62):
             box((1.0, .78, .05), (-.38, .5, z), "#E9D6AE")
         pts = [(-.38+.52*math.cos(q), .64+.4*math.sin(q)) for q in [i*math.pi/8 for i in range(9)]]
-        b.prism(pts, .5, .8, COPPER[2])
+        b.prism(pts, .5, .83, COPPER[2])  # ends before the ribs: not in their plane, nor in their shade
         for y in (.12, .5, .88):
             b.prism([(-.38+.545*math.cos(q), .64+.425*math.sin(q)) for q in [i*math.pi/8 for i in range(9)]], y, .04, COPPER[3])
         b.arch(-.6, .125, .03, .25, .34, "#7A4A2A", .04)
@@ -889,7 +898,7 @@ def sheep_pen(age):
         for x in (-.72, .72):
             box((1.2, .9, .6), (x, .9, .32), WHITE)
             box((1.26, .96, .05), (x, .9, .62), "#E9D6AE")
-            b.prism([(x+.62*math.cos(q), .64+.46*math.sin(q)) for q in [i*math.pi/8 for i in range(9)]], .9, .96, COPPER[2])
+            b.prism([(x+.62*math.cos(q), .64+.46*math.sin(q)) for q in [i*math.pi/8 for i in range(9)]], .9, .99, COPPER[2])
             for y in (.44, .9, 1.36):
                 b.prism([(x+.645*math.cos(q), .64+.485*math.sin(q)) for q in [i*math.pi/8 for i in range(9)]], y, .045, COPPER[3])
             b.arch(x, .435, .03, .5, .5, "#E9D6AE", .04)

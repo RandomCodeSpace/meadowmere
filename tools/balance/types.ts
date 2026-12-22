@@ -185,6 +185,8 @@ export interface RunSummary {
     merchantTrades: number;
     caravansFilled: number;
     caravanCoins: number;
+    /** Minutes into its season at which each festival began. */
+    festivals: number[];
   };
 }
 
@@ -395,7 +397,7 @@ export interface LoopholeFinding {
   id: string;
   category:
     | 'build_clear' | 'upgrade_clear' | 'plant_clear' | 'move' | 'canal'
-    | 'merchant' | 'wishes' | 'storage' | 'wild_regrowth' | 'save_load'
+    | 'merchant' | 'wishes' | 'festivals' | 'storage' | 'wild_regrowth' | 'save_load'
     | 'landmarks' | 'time_away' | 'game_speed' | 'local_clock';
   kind: 'gain' | 'loss' | 'corruption';
   severity: 'critical' | 'high' | 'medium' | 'low';

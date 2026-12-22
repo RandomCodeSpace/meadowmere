@@ -1,9 +1,9 @@
 // The strips about trade: what villagers wish for with a caravan's big order,
-// and the travelling merchant. They share their groups, over the strip, with the fish
-// book. What is asked for comes from trade.ts.
+// and the travelling merchant. They share their groups, over the strip, with the festival
+// (festival.ts) and the fish book. What is asked for comes from trade.ts.
 
 import { icon, iconName, type IconName } from '../icons';
-import type { Stored } from '../sim/defs';
+import type { FestivalKind, Stored } from '../sim/defs';
 import { requestsOf } from '../sim/requests';
 import type { GameState } from '../sim/state';
 import { merchantHere } from '../sim/trade';
@@ -11,7 +11,7 @@ import { escapeHtml, formatTime, number, setText } from './dom';
 import { button, dyn, note, tabsHtml, type Panel, type PanelView } from './panel';
 import { caravanOf, dealOf, partOf, type Deal, type TradePart } from './trade';
 
-export type StallId = 'orders' | 'merchant' | 'fishbook';
+export type StallId = 'orders' | 'festival' | 'merchant' | 'fishbook';
 
 /** What the strips behind the wishes can do. */
 export interface StallHost {
@@ -23,12 +23,14 @@ export interface StallHost {
   wish(id: number): void;
   /** Makes the merchant's deal once. */
   swap(): void;
+  /** Puts up a festival's decoration, goes to it where it stands, or says when it can be won. */
+  festival(kind: FestivalKind): void;
   /** Shows where something comes from. */
   source(what: Stored): void;
 }
 
 const STALLS: readonly { id: StallId; name: string; icon: IconName }[] = [
-  { id: 'orders', name: 'Wishes', icon: 'orders' }, { id: 'merchant', name: 'Merchant', icon: 'merchant' },
+  { id: 'orders', name: 'Wishes', icon: 'orders' }, { id: 'festival', name: 'Festival', icon: 'festival' }, { id: 'merchant', name: 'Merchant', icon: 'merchant' },
   { id: 'fishbook', name: 'Fish book', icon: 'fish' },
 ];
 

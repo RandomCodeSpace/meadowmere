@@ -8,6 +8,7 @@ import {
   BUILDINGS, CANAL_DIG_SECONDS, CROPS, ERAS, LANDMARKS, LANDMARK_KINDS, LEAVE_SECONDS, MAX_LEVEL, REFUND, REQUESTS, REQUEST_MINUTE_BASE,
   REQUEST_MINUTE_PER_LEVEL, STORES, TREE_REGROW_SECONDS,
   VALUE, isKind, type BuildingDef, type BuildingKind, type Stored,
+  FESTIVAL_ORDER,
 } from '../../src/sim/defs';
 import { payLevel } from '../../src/sim/eras';
 import { finishDig } from '../../src/sim/citizens';
@@ -22,6 +23,7 @@ import {
   type Building, type Cost, type GameState,
   defNow,
 } from '../../src/sim/state';
+import { cheer, stepFestivals } from '../../src/sim/festivals';
 import { makeRequest, stepRequests } from '../../src/sim/requests';
 import { payMore, refundMore } from '../../src/sim/research';
 import { makeDeal, swapWithMerchant } from '../../src/sim/trade';
@@ -319,6 +321,31 @@ export function runLoopholeHunt(
       stepRequests(s);
       return true;
     });
+  }
+
+  // ---- 6b. Festivals: a decoration put up and away gives nothing, and one season has one festival, however much is done ----
+  {
+    const s = rich(last.save);
+    s.festivals.won = [...FESTIVAL_ORDER];
+    probe(s, 'festival_decor', 'festivals', last.label, ['put up what a festival gave', 'put it away'], () => {
+      for (const kind of FESTIVAL_ORDER) {
+        const b = put(s, kind);
+        if (b) removeBuilding(s, b.id);
+      }
+    });
+    const held = s.festivals.last;
+    s.events.length = 0;
+    for (let i = 0; i < 2000; i++) {
+      cheer(s, 'wish');
+      stepFestivals(s);
+    }
+    const begun = s.events.filter((e) => e.type === 'festival').length;
+    if (begun > (held === s.festivals.last ? 0 : 1)) {
+      add({
+        id: 'festival_twice', category: 'festivals', kind: 'gain', severity: 'high', stateLabel: last.label,
+        title: 'More than one festival in a season', steps: ['fill the bar again and again'], amounts: `${begun} festivals`,
+      });
+    }
   }
 
   // ---- 7. A full store: everything waits, and clearing a barn takes nothing away ------------------------------
