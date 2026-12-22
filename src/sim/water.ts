@@ -11,7 +11,7 @@ import {
   WEATHER, type FishKind, type WeatherKind, type DayPhase,
 } from './defs';
 import {
-  addXp, centreOf, collectProduce, hash2, onWildLand, regionAt,
+  addXp, buildingIndex, centreOf, collectProduce, hash2, onWildLand, regionAt,
   type Building, type CollectResult, type GameState,
 } from './state';
 import { bySea } from './shore';
@@ -97,7 +97,7 @@ export interface Fish {
 const newFish = (): Fish => ({ place: 0, showing: 0, x: 0, y: 0, kind: 'minnow', river: false, sea: false, age: 0, left: 0 });
 
 /** Scratch for the moment a showing began: read without making anything. */
-const then = { seed: 0, time: 0 };
+const then = { seed: 0, time: 0, longDay: false };
 
 /** Which kinds bite on this water, in this part of the day, in this weather; in the fish book's order. */
 export function fishThatBite(river: boolean, phase: DayPhase, weather: WeatherKind, sea = false): FishKind[] {
@@ -170,6 +170,7 @@ function fishOf(state: GameState, body: WaterBody, k: number, out: Fish): boolea
   const rose = state.time - age;
   then.seed = seed;
   then.time = rose;
+  then.longDay = state.longDay;
   const phase = dayPhase(timeOfDay(then));
   const weather = weatherAt(then);
   const stay = fishStay(phase, weather);
@@ -238,8 +239,10 @@ export function fishNear(state: GameState, x: number, y: number, radius: number)
 export function fishingSpot(state: GameState, x: number, y: number): Building | null {
   let best: Building | null = null;
   let bestD = FISH_REACH * FISH_REACH;
-  for (const b of state.buildings) {
-    if (!BUILDINGS[b.kind].fishing || onWildLand(state, b)) continue;
+  const list = buildingIndex(state).fishing;
+  for (let i = 0; i < list.length; i++) {
+    const b = list[i]!;
+    if (onWildLand(state, b)) continue;
     const c = centreOf(b);
     const dx = c.x - (x + 0.5);
     const dy = c.y - (y + 0.5);
@@ -250,6 +253,16 @@ export function fishingSpot(state: GameState, x: number, y: number): Building | 
     }
   }
   return best;
+}
+
+/** True when the village can fish: something to fish from, with water in reach of it. */
+export function canFish(state: GameState): boolean {
+  return state.buildings.some((b) => {
+    if (!BUILDINGS[b.kind].fishing || onWildLand(state, b)) return false;
+    const c = centreOf(b);
+    return waterBodies(state.water, state.waterRev).some((body) => body.tiles.some((tile) =>
+      state.grid[tile] === 0 && Math.hypot((tile % MAP_W) + 0.5 - c.x, Math.floor(tile / MAP_W) + 0.5 - c.y) <= FISH_REACH));
+  });
 }
 
 export type CatchError = 'gone' | 'reach';
@@ -333,10 +346,10 @@ function leisure(state: GameState): Leisure {
   let known = leisureOf.get(state);
   if (known && known.rev === state.rev) return known;
   known = { rev: state.rev, swim: new Set(), boat: new Set(), lanterns: false };
-  const places = state.buildings.filter((b) => BUILDINGS[b.kind].leisure && !onWildLand(state, b));
+  const idx = buildingIndex(state);
+  const places = idx.leisure.filter((b) => !onWildLand(state, b));
   known.lanterns = places.length > 0;
-  for (const home of state.buildings) {
-    if (!BUILDINGS[home.kind].housing) continue;
+  for (const home of idx.homes) {
     const h = centreOf(home);
     for (const p of places) {
       const def = BUILDINGS[p.kind];

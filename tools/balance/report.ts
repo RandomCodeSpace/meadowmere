@@ -1,4 +1,6 @@
-import { ERAS, MAX_LEVEL, PERK_ORDER } from '../../src/sim/defs';
+import { ERAS, MAX_LEVEL } from '../../src/sim/defs';
+import { researchTable } from './research';
+import { thingsTable } from './things';
 import { QUESTS } from '../../src/sim/quests';
 import {
   analyzeBuildings, analyzeCrops, analyzeProduce, analyzeUpgrades, buildCatalog,
@@ -257,18 +259,9 @@ export function formatTextReport(
   }
   lines.push('');
 
-  // 2c. Perks: when each was bought, and how much the hands brought in.
-  lines.push('## Perks (median wall time to buy each, runs that bought it /seeds; median harvests and batches brought in by the hands)');
-  lines.push([pad('strategy', 14), ...PERK_ORDER.map((p) => pad(p, 11, true)), pad('auto', 6, true)].join(' '));
-  for (const agg of report.strategies) {
-    const cell = (perk: string): string => {
-      const walls = agg.runs.flatMap((r) => (r.perkTimes ?? []).filter((m) => m.perk === perk).map((m) => m.wallTime));
-      return walls.length ? `${fmtTime(median(walls))} ${walls.length}/${agg.runs.length}` : '-';
-    };
-    const auto = median(agg.runs.map((r) => r.totalAutomated ?? 0));
-    lines.push([pad(agg.strategy, 14), ...PERK_ORDER.map((p) => pad(cell(p), 11, true)), pad(Math.round(auto), 6, true)].join(' '));
-  }
-  lines.push('');
+  // 2c. Research: what was found out when, and whether the hall ever waited for it.
+  lines.push(...researchTable(report.strategies.map((agg) => ({ name: agg.strategy, runs: agg.runs.map((r) => r.research) })), median, fmtTime));
+  lines.push(...thingsTable(report.strategies.map((agg) => ({ name: agg.strategy, runs: agg.runs.map((r) => r.things) })), median, fmtTime));
 
   // 3. Time to each upgrade tier across strategies.
   lines.push('## Upgrade tier pacing (median wall time to first upgrade of each tier)');
@@ -295,7 +288,7 @@ export function formatTextReport(
   lines.push('## Trading (median across seeds)');
   lines.push(
     [
-      pad('strategy', 14), pad('orders', 6, true), pad('thrown', 6, true), pad('order$', 7, true),
+      pad('strategy', 14), pad('wishes', 6, true), pad('missed', 6, true), pad('wish$', 7, true),
       pad('sold$', 7, true), pad('merch$', 7, true), pad('bought$', 7, true), pad('trades', 6, true),
       pad('harv', 5, true), pad('coll', 5, true), pad('caravn', 6, true), pad('carav$', 7, true),
     ].join(' '),
@@ -305,9 +298,9 @@ export function formatTextReport(
     lines.push(
       [
         pad(agg.strategy, 14),
-        pad(m((r) => r.trade.ordersFilled), 6, true),
-        pad(m((r) => r.trade.ordersDiscarded), 6, true),
-        pad(m((r) => r.trade.orderCoins), 7, true),
+        pad(m((r) => r.trade.granted), 6, true),
+        pad(m((r) => r.trade.missed), 6, true),
+        pad(m((r) => r.trade.wishCoins), 7, true),
         pad(m((r) => r.trade.soldCoins), 7, true),
         pad(m((r) => r.trade.merchantSoldCoins), 7, true),
         pad(m((r) => r.trade.merchantBoughtCoins), 7, true),
@@ -509,6 +502,146 @@ export function formatTextReport(
     }
   }
 
+  return lines.join('\n');
+}
+
+export function formatCompareReport(
+  before: BalanceReport,
+  after: BalanceReport,
+  beforeLabel = 'before',
+  afterLabel = 'after',
+): string {
+  const lines: string[] = [];
+  lines.push('Meadowmere Balance Comparison');
+  lines.push(`Before: ${beforeLabel} (hours=${before.config.activeHours}h, seeds=[${before.config.seeds.join(',')}], runtime=${(before.runtimeMs / 1000).toFixed(2)}s)`);
+  lines.push(`After:  ${afterLabel} (hours=${after.config.activeHours}h, seeds=[${after.config.seeds.join(',')}], runtime=${(after.runtimeMs / 1000).toFixed(2)}s)`);
+  if (before.runtimeMs > 0) {
+    const pct = ((after.runtimeMs - before.runtimeMs) / before.runtimeMs) * 100;
+    lines.push(`Runtime delta: ${(after.runtimeMs - before.runtimeMs) >= 0 ? '+' : ''}${((after.runtimeMs - before.runtimeMs) / 1000).toFixed(2)}s (${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%)`);
+  }
+  lines.push('');
+
+  const beforeMap = new Map(before.strategies.map((s) => [s.strategy, s]));
+  const afterMap = new Map(after.strategies.map((s) => [s.strategy, s]));
+  const ids = [...new Set([...beforeMap.keys(), ...afterMap.keys()])];
+
+  const fmtDelta = (a: number, b: number, suffix = ''): string => {
+    const d = b - a;
+    if (Math.abs(d) < 1e-9) return '=';
+    const sign = d > 0 ? '+' : '';
+    return `${sign}${Number.isInteger(d) ? d : d.toFixed(1)}${suffix}`;
+  };
+  const fmtTimeDelta = (a: number | null | undefined, b: number | null | undefined): string => {
+    if (a == null && b == null) return '-';
+    if (a == null) return `->${fmtTime(b)}`;
+    if (b == null) return `${fmtTime(a)}->-`;
+    const d = b - a;
+    if (Math.abs(d) < 0.5) return `${fmtTime(b)} (=)`;
+    return `${fmtTime(b)} (${d > 0 ? '+' : '-'}${fmtTime(Math.abs(d))})`;
+  };
+
+  let diffCount = 0;
+
+  lines.push('## Strategy outcome deltas (after vs before)');
+  lines.push(
+    [
+      pad('strategy', 14), pad('lv', 8, true), pad('coins', 14, true),
+      pad('pop', 10, true), pad('hap', 10, true), pad('quest', 10, true),
+      pad('upgs', 8, true), pad('plots', 8, true), pad('stalls', 8, true),
+    ].join(' '),
+  );
+  for (const id of ids) {
+    const a = beforeMap.get(id);
+    const b = afterMap.get(id);
+    if (!a) {
+      diffCount++;
+      lines.push(`${pad(id, 14)} (added in after: lv=${b!.medianFinalLevel}, coins=${b!.medianFinalCoins}, pop=${b!.medianFinalPop})`);
+      continue;
+    }
+    if (!b) {
+      diffCount++;
+      lines.push(`${pad(id, 14)} (removed in after)`);
+      continue;
+    }
+    const rowDiff =
+      a.medianFinalLevel !== b.medianFinalLevel
+      || a.medianFinalCoins !== b.medianFinalCoins
+      || a.medianFinalPop !== b.medianFinalPop
+      || a.medianFinalHappiness !== b.medianFinalHappiness
+      || a.medianFinalQuest !== b.medianFinalQuest
+      || a.medianUpgradeCount !== b.medianUpgradeCount
+      || a.medianPlotsBought !== b.medianPlotsBought
+      || a.stallSummary.medianStallCount !== b.stallSummary.medianStallCount;
+    if (rowDiff) diffCount++;
+    lines.push(
+      [
+        pad(id, 14),
+        pad(fmtDelta(a.medianFinalLevel, b.medianFinalLevel), 8, true),
+        pad(fmtDelta(a.medianFinalCoins, b.medianFinalCoins), 14, true),
+        pad(fmtDelta(a.medianFinalPop, b.medianFinalPop), 10, true),
+        pad(fmtDelta(a.medianFinalHappiness, b.medianFinalHappiness), 10, true),
+        pad(fmtDelta(a.medianFinalQuest, b.medianFinalQuest), 10, true),
+        pad(fmtDelta(a.medianUpgradeCount, b.medianUpgradeCount), 8, true),
+        pad(fmtDelta(a.medianPlotsBought, b.medianPlotsBought), 8, true),
+        pad(fmtDelta(a.stallSummary.medianStallCount, b.stallSummary.medianStallCount), 8, true),
+      ].join(' '),
+    );
+  }
+  lines.push('');
+
+  lines.push('## Era pacing deltas (median wall time)');
+  lines.push([pad('strategy', 14), ...ERAS.slice(1).map((e) => pad(e.name, 18, true))].join(' '));
+  for (const id of ids) {
+    const a = beforeMap.get(id);
+    const b = afterMap.get(id);
+    if (!a || !b) continue;
+    const cols = ERAS.slice(1).map((e) => {
+      const ta = a.upgradeMedianWall[e.hall];
+      const tb = b.upgradeMedianWall[e.hall];
+      if ((ta ?? null) !== (tb ?? null)) diffCount++;
+      return pad(fmtTimeDelta(ta, tb), 18, true);
+    });
+    lines.push([pad(id, 14), ...cols].join(' '));
+  }
+  lines.push('');
+
+  lines.push('## Level pacing deltas (levels that changed)');
+  let anyLevelDiff = false;
+  for (const id of ids) {
+    const a = beforeMap.get(id);
+    const b = afterMap.get(id);
+    if (!a || !b) continue;
+    const changes: string[] = [];
+    for (let lv = 2; lv <= MAX_LEVEL; lv++) {
+      const ta = a.levelMedianWall[lv];
+      const tb = b.levelMedianWall[lv];
+      if ((ta ?? null) !== (tb ?? null)) {
+        diffCount++;
+        changes.push(`L${lv}: ${fmtTimeDelta(ta, tb)}`);
+      }
+    }
+    if (changes.length > 0) {
+      anyLevelDiff = true;
+      lines.push(`  ${pad(id, 14)} ${changes.join(', ')}`);
+    }
+  }
+  if (!anyLevelDiff) lines.push('  None.');
+  lines.push('');
+
+  const beforeBad = new Set(before.neverWorthBuilding.map((v) => v.kind));
+  const afterBad = new Set(after.neverWorthBuilding.map((v) => v.kind));
+  const addedBad = [...afterBad].filter((k) => !beforeBad.has(k));
+  const clearedBad = [...beforeBad].filter((k) => !afterBad.has(k));
+  lines.push('## Building verdict changes');
+  if (addedBad.length === 0 && clearedBad.length === 0) {
+    lines.push('  None.');
+  } else {
+    diffCount++;
+    if (addedBad.length > 0) lines.push(`  Newly flagged: ${addedBad.join(', ')}`);
+    if (clearedBad.length > 0) lines.push(`  Cleared:       ${clearedBad.join(', ')}`);
+  }
+  lines.push('');
+  lines.push(diffCount === 0 ? 'Summary: No pacing or outcome differences.' : `Summary: ${diffCount} difference(s) found.`);
   return lines.join('\n');
 }
 

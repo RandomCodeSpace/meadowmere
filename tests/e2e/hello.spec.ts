@@ -39,6 +39,7 @@ test('a new village starts quietly, and each thing appears in its place when it 
   await page.evaluate((quest) => {
     const s = (window as GameWindow).meadowmere!.state;
     s.quest = quest;
+    s.stats.filled = 1;
     s.wood = 2;
   }, QUESTS.findIndex((q) => q.id === 'order1'));
   for (const it of ['#btn-orders', '#btn-town', '#stat-frame']) await expect(page.locator(it)).toBeVisible();

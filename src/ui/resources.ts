@@ -10,11 +10,11 @@
 import type { IconName } from '../icons';
 import { iconName } from '../icons';
 import {
-  BASE_KIND, BUILDINGS, LEVEL_OF, MATERIALS, type BuildingDef, type BuildingKind, type HelpDef, type Material, type Resource as Stock, type ResourceDef,
+  BASE_KIND, BUILDINGS, LEVEL_OF, MATERIALS, type BuildingDef, type BuildingKind, type HelpDef, type Material, type Resource as Stock, type ResourceDef, type TechDef,
 } from '../sim/defs';
 import { resourceInfo } from '../sim/eras';
 import { flows, helpText, makersOf } from '../sim/resources';
-import { onWildLand, type Cost, type GameState } from '../sim/state';
+import { limitOf, onWildLand, type Cost, type GameState } from '../sim/state';
 
 export type Resource = 'coins' | 'food' | 'frame' | 'wall';
 export const RESOURCES: readonly Resource[] = ['coins', 'food', 'frame', 'wall'];
@@ -60,7 +60,7 @@ export function stock(state: GameState, resource: Resource): number {
 
 /** How much of it fits, or null for coins, which always fit. */
 export function limit(state: GameState, resource: Resource): number | null {
-  return resource === 'coins' ? null : state.storage;
+  return resource === 'coins' ? null : limitOf(state, RULES[resource] as Material | 'food');
 }
 
 // ---- What things cost --------------------------------------------------------------
@@ -71,8 +71,8 @@ export interface MaterialNeed {
 }
 
 /** The material a building or an upgrade costs: one at most. */
-export function materialCost(def: BuildingDef): MaterialNeed[] {
-  return MATERIALS.flatMap((good) => (def[good] ? [{ good, count: def[good] }] : []));
+export function materialCost(cost: Partial<Record<Material, number>>): MaterialNeed[] {
+  return MATERIALS.flatMap((good) => (cost[good] ? [{ good, count: cost[good] }] : []));
 }
 
 /** True when the village holds every material `def` costs. */
@@ -91,13 +91,19 @@ export interface PricePart {
   have: number;
 }
 
-/** What a building costs, coins first (`coins` when an upgrade has a price of its own). */
-export function priceOf(state: GameState, def: BuildingDef, coins = def.cost): PricePart[] {
-  const part = (id: Resource, need: number, good?: Material): PricePart => {
-    const look = lookOf(state, id);
-    return { id, good, icon: look.icon, name: look.name.toLowerCase(), need, have: Math.floor(stock(state, id)) };
-  };
-  return [part('coins', coins), ...materialCost(def).map((m) => part(SHOWN[m.good], m.count, m.good))];
+/** What a building costs, or an upgrade (as `improvementCost` gives it), coins first. */
+export function priceOf(state: GameState, cost: BuildingDef | Cost): PricePart[] {
+  return [part(state, 'coins', 'coins' in cost ? cost.coins : cost.cost), ...materialCost(cost).map((m) => part(state, SHOWN[m.good], m.count, m.good))];
+}
+
+function part(state: GameState, id: Resource, need: number, good?: Material): PricePart {
+  const look = lookOf(state, id);
+  return { id, good, icon: look.icon, name: look.name.toLowerCase(), need, have: Math.floor(stock(state, id)) };
+}
+
+/** What a technology costs: coins and one resource. */
+export function researchPrice(state: GameState, tech: TechDef): PricePart[] {
+  return [part(state, 'coins', tech.coins), part(state, SHOWN[tech.cost.what], tech.cost.amount)];
 }
 
 /** What clearing something or stopping the work on it gives back, a part for each resource. */

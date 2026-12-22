@@ -5,7 +5,7 @@
 // nothing pays its experience or its goal twice.
 
 import {
-  BUILDINGS, CANAL_DIG_SECONDS, CROPS, ERAS, LEAVE_SECONDS, MAX_LEVEL, REFUND, STORES, TREE_REGROW_SECONDS,
+  BUILDINGS, CANAL_DIG_SECONDS, CROPS, ERAS, LEAVE_SECONDS, MAX_LEVEL, REFUND, REQUESTS, REQUEST_MINUTE_BASE, REQUEST_MINUTE_PER_LEVEL, STORES, TREE_REGROW_SECONDS,
   VALUE, isKind, type BuildingDef, type BuildingKind, type Stored,
 } from '../../src/sim/defs';
 import { finishDig } from '../../src/sim/citizens';
@@ -18,7 +18,9 @@ import {
   produceReady, refreshCapacity, refundOf, removeBuilding, stepConstruction, tileIndex, townHall, upgradeBuilding, upgradeError,
   type Building, type Cost, type GameState,
 } from '../../src/sim/state';
-import { canFill, discardOrder, fillOrder, makeDeal, stepTrade, swapWithMerchant } from '../../src/sim/trade';
+import { makeRequest, stepRequests } from '../../src/sim/requests';
+import { payMore, refundMore } from '../../src/sim/research';
+import { makeDeal, swapWithMerchant } from '../../src/sim/trade';
 import { buildCatalog, type Catalog } from './catalog';
 import { findCanalSpot, findPlacement, getFields, getHomes } from './planner';
 import { defaultStrategies, runStrategy } from './strategies';
@@ -194,7 +196,7 @@ export function runLoopholeHunt(
         upgradeBuilding(s, b.id);
         finishImprovement(s, b);
       }
-      const paid = paidFor(b.kind);
+      const paid = paidFor(s, b.kind);
       const refund = removeBuilding(s, b.id)!;
       if (refund.coins > paid.coins || refund.wood > paid.wood || refund.stone > paid.stone) {
         add({
@@ -287,24 +289,29 @@ export function runLoopholeHunt(
     }
   }
 
-  // ---- 6. Orders: turning one down changes nothing, filling one pays for what it takes ------------------
+  // ---- 6. Wishes: building what one asks for and clearing it again earns no more than its minutes are worth; none that goes away costs anything ----
   {
     const s = load(mid.save);
-    stepTrade(s);
-    for (const slot of [...s.orders]) {
-      const order = slot.order;
-      if (!order) continue;
-      s[order.want] = Math.max(s[order.want], order.count);
-      const before = worthOf(s);
-      if (canFill(s, order) && fillOrder(s, order.id) && worthOf(s) < before - 0.01) {
+    for (let i = 0; i < 400; i++) {
+      s.requests.last = null;
+      const r = makeRequest(s);
+      if (!r || r.what || !['place', 'need', 'path'].includes(REQUESTS[r.kind].ask.do)) continue;
+      const { ask, minutes } = REQUESTS[r.kind];
+      const kinds = ask.do === 'place' ? ask.kinds : [ask.do === 'path' ? 'road' : ask.do === 'need' && ask.need === 'water' ? 'well' : 'market'] as const;
+      const lost = Math.min(...kinds.map((kind) => BUILDINGS[kind].cost)) * (1 - REFUND - refundMore(s));
+      const work = minutes * (REQUEST_MINUTE_BASE + REQUEST_MINUTE_PER_LEVEL * s.level) * (1 + payMore(s, 'orders'));
+      if (r.coins - lost > work + 1) {
         add({
-          id: 'fill_order_loss', category: 'orders', kind: 'loss', severity: 'high', stateLabel: mid.label,
-          title: 'An order pays less than what it takes is worth', steps: [`give ${order.count} ${order.want}`], amounts: `${order.coins} coins`,
+          id: `wish_${r.kind}_churn`, category: 'wishes', kind: 'gain', severity: 'medium', stateLabel: mid.label,
+          title: 'Building for a wish and clearing it again pays more than the work', steps: [`grant ${r.kind}`, 'clear it'], amounts: `${r.coins} coins for ${Math.round(lost)} lost`,
         });
       }
-      const next = s.orders.find((sl) => sl.order)?.order;
-      if (next) probe(s, 'discard_order', 'orders', mid.label, ['turn an order down'], () => discardOrder(s, next.id));
     }
+    probe(s, 'wish_ignored', 'wishes', mid.label, ['let every wish go away'], () => {
+      for (const slot of s.requests.slots) if (slot.request) slot.request.until = 0;
+      stepRequests(s);
+      return true;
+    });
   }
 
   // ---- 7. A full store: everything waits, and clearing a barn takes nothing away ------------------------------

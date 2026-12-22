@@ -4,6 +4,7 @@
 import { icon, iconName, type IconName } from '../icons';
 import { BUILDINGS, LEAVE_HAPPINESS, MOVE_IN_HAPPINESS, NEED_INFO, NEED_ORDER, SUNNY_HAPPINESS, type NeedKind } from '../sim/defs';
 import { populationCap } from '../sim/eras';
+import { gladness } from '../sim/requests';
 import { weatherHappiness } from '../sim/sim';
 import type { Building, GameState } from '../sim/state';
 import { waterBonus } from '../sim/water';
@@ -17,6 +18,7 @@ function lifts(state: GameState): Fact[] {
   const out: Fact[] = [];
   const add = (icon: IconName, by: number, label: string): void => { if (by > 0) out.push({ icon, text: `+${by}`, label }); };
   add('sunshine', weatherHappiness(state) > 0 ? SUNNY_HAPPINESS : 0, `Sunshine: +${SUNNY_HAPPINESS}`);
+  add('star', gladness(state), `Wishes granted: +${gladness(state)}`);
   const water = waterBonus(state);
   add('lantern', water.lanterns, `Lanterns on the water tonight: +${water.lanterns}`);
   add('waves', water.homes.swim.size ? water.swim : 0, `Homes by a jetty swim today: +${water.swim}`);

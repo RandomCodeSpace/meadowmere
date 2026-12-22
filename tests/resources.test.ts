@@ -14,7 +14,7 @@ import {
   plantCrop, random, refreshCapacity, refundOf, removeBuilding, roomFor, tileIndex, waitsForRoom,
   type GameState,
 } from '../src/sim/state';
-import { discardOrder, makeDeal, makeOrder, swapWithMerchant } from '../src/sim/trade';
+import { makeDeal, swapWithMerchant } from '../src/sim/trade';
 import { improve, pass } from './helpers';
 
 const ALL = Object.values(BUILDINGS);
@@ -197,7 +197,7 @@ describe('nothing comes of nothing', () => {
         paid.coins += before.coins - state.coins;
         paid.wood += before.wood - state.wood;
         paid.stone += before.stone - state.stone;
-        expect(paidFor(b.kind), b.kind).toEqual(paid);
+        expect(paidFor(state, b.kind), b.kind).toEqual(paid);
         expect(refundOf(state, b), b.kind).toEqual({
           coins: Math.floor(paid.coins * REFUND), wood: Math.floor(paid.wood * REFUND), stone: Math.floor(paid.stone * REFUND),
         });
@@ -288,21 +288,6 @@ describe('nothing comes of nothing', () => {
         last = wealth(state);
       }
     }
-  });
-
-  it('throwing orders away brings nothing, and an order is never for more than the store can hold', () => {
-    const state = newGame(5);
-    state.level = 6;
-    insertBuilding(state, 'woodcutter_lodge', 48, 60);
-    pass(state, 2);
-    const before = { coins: state.coins, xp: state.xp, filled: state.stats.filled };
-    for (let i = 0; i < 50; i++) {
-      const slot = state.orders[i % state.orders.length]!;
-      if (slot.order) discardOrder(state, slot.order.id);
-      slot.order = makeOrder(state);
-      expect(slot.order.count).toBeLessThanOrEqual(state.storage);
-    }
-    expect({ coins: state.coins, xp: state.xp, filled: state.stats.filled }).toEqual(before);
   });
 
   it('the town hall helps the poor, not those who keep their riches in the store', () => {

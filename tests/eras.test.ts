@@ -226,16 +226,16 @@ describe('the eras', () => {
     expect(atLeast('tavern_2', 'market')).toBe(false);
     const needs = eraNeeds(emptyState(SEED), 3);
     expect(needs.map((n) => n.group?.group ?? n.kind)).toEqual([
-      'population', 'happiness', 'homes', 'farm', 'work', 'services', 'storage', 'level', 'stone', 'coins',
+      'population', 'happiness', 'research', 'homes', 'farm', 'work', 'services', 'storage', 'level', 'stone', 'coins',
     ]);
   });
 
   it('open buildings and improvements only in their era', () => {
     const state = ready();
-    const school = BUILDINGS.school;
-    expect(placementError(state, 'school', 40, 40)).toBe('era');
-    inEra(state, school.era!);
-    expect(placementError(state, 'school', 40, 40)).toBeNull();
+    const chapel = BUILDINGS.chapel;
+    expect(placementError(state, 'chapel', 40, 40)).toBe('era');
+    inEra(state, chapel.era!);
+    expect(placementError(state, 'chapel', 40, 40)).toBeNull();
     placeBuilding(state, 'school', 40, 40);
     expect(placementError(state, 'school', 45, 40)).toBe('limit');
     const cottage = placeBuilding(state, 'cottage', 50, 40)!;
@@ -315,7 +315,7 @@ describe('the eras', () => {
         state.water[tileIndex(tx, ty)] = 1;
         state.waterRev++;
       } else {
-        insertBuilding(state, quest.building, 60, 60);
+        for (let n = quest.progress(state)[1]; n > 0; n--) insertBuilding(state, quest.building, 60 + 3 * n, 60);
       }
       recompute(state);
       const [after, target] = quest.progress(state);
@@ -451,7 +451,7 @@ describe('a village saved before eras', () => {
       expect(QUESTS[state.quest]!.id, q).toBe('watermill');
       expect(state.coins, q).toBe(coins);
       expect(state.xp, q).toBe(xp);
-      expect(state.events).toContainEqual({ type: 'quest', text: QUESTS[boathouse]!.text, reward: 0 });
+      expect(state.events.some((e) => e.type === 'quest'), q).toBe(false);
     }
     // Saved on it, or before it: not paid yet, so paid when it comes.
     for (const q of ['boathouse', 'fishbook4']) {

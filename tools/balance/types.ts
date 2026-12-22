@@ -1,4 +1,6 @@
-import type { BuildingKind, CropKind, PerkKind } from '../../src/sim/defs';
+import type { BuildingKind, CropKind } from '../../src/sim/defs';
+import type { ResearchLog } from './research';
+import type { ThingsLog } from './things';
 
 export interface SessionConfig {
   /** Length of each active play window in seconds. */
@@ -71,13 +73,8 @@ export interface QuestMark {
   text: string;
   wallTime: number;
   activeTime: number;
-}
-
-/** A perk bought (see PERKS in src/sim/defs.ts), and when. */
-export interface PerkMark {
-  perk: PerkKind;
-  wallTime: number;
-  activeTime: number;
+  /** Seconds since it first came up. */
+  open: number;
 }
 
 export interface UpgradeMark {
@@ -157,9 +154,11 @@ export interface RunSummary {
   landTimes: LandMark[];
   upgradeTimes: UpgradeMark[];
   upgradeCounts: Partial<Record<BuildingKind, number>>;
-  /** Perks bought, in order. */
-  perkTimes: PerkMark[];
-  /** Harvests and batches the perks' hands brought in. */
+  /** What was found out at the school, and how long that took. */
+  research: ResearchLog;
+  /** How much there was to do. */
+  things: ThingsLog;
+  /** Harvests and batches the hands brought in. */
   totalAutomated: number;
   goalStalls: GoalStall[];
   totalStallActiveSeconds: number;
@@ -168,9 +167,9 @@ export interface RunSummary {
   buildingCounts: Partial<Record<BuildingKind, number>>;
   cropPlantCounts: Partial<Record<CropKind, number>>;
   trade: {
-    ordersFilled: number;
-    ordersDiscarded: number;
-    orderCoins: number;
+    granted: number;
+    missed: number;
+    wishCoins: number;
     soldCoins: number;
     merchantSoldCoins: number;
     merchantBoughtCoins: number;
@@ -387,7 +386,7 @@ export interface LoopholeFinding {
   id: string;
   category:
     | 'build_clear' | 'upgrade_clear' | 'plant_clear' | 'move' | 'canal'
-    | 'merchant' | 'orders' | 'storage' | 'wild_regrowth' | 'save_load'
+    | 'merchant' | 'wishes' | 'storage' | 'wild_regrowth' | 'save_load'
     | 'time_away' | 'game_speed' | 'local_clock';
   kind: 'gain' | 'loss' | 'corruption';
   severity: 'critical' | 'high' | 'medium' | 'low';

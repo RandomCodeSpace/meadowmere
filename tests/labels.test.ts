@@ -1,13 +1,14 @@
 // What the interface says about small things in the village (src/ui/labels.ts),
-// and how it reads orders, caravans and the merchant's deals (src/ui/trade.ts).
+// and how it reads caravans and the merchant's deals (src/ui/trade.ts).
 
 import { describe, expect, it } from 'vitest';
 import { BUILDINGS, CROPS, ROCK_STONE, TREE_WOOD } from '../src/sim/defs';
-import { spawnCitizen } from '../src/sim/citizens';
 import { villagerName } from '../src/sim/inspect';
 import { TOWNHALL_X, TOWNHALL_Y, emptyState, insertBuilding, newGame, type GameState } from '../src/sim/state';
+import { ask } from './helpers';
+import { spawnCitizen } from '../src/sim/citizens';
 import { labelHtml, labelOf } from '../src/ui/labels';
-import { boardOf, dealOf } from '../src/ui/trade';
+import { caravanOf, dealOf } from '../src/ui/trade';
 
 const NO_TRADES = new Map();
 const about = (state: GameState, id: number) => labelOf(state, { type: 'building', id }, NO_TRADES);
@@ -77,19 +78,30 @@ describe('labels over small things', () => {
   });
 });
 
+describe('a villager with a wish', () => {
+  it('says it, at home as well, and is the only one indoors with a label', () => {
+    const state = emptyState(7);
+    const home = insertBuilding(state, 'cottage', TOWNHALL_X + 6, TOWNHALL_Y);
+    home.residents = 2;
+    for (let i = 0; i < 2; i++) spawnCitizen(state, home);
+    for (const c of state.citizens) c.hidden = true;
+    ask(state, 'wood', 12);
+    const [asks, other] = state.citizens.map((c) => labelOf(state, { type: 'citizen', id: c.id }, NO_TRADES));
+    expect(asks!.facts).toMatchObject([{ text: 'I need 12 wood for repairs.' }]);
+    expect(other).toBeNull();
+  });
+});
+
 describe('trade as the menus read it', () => {
-  it('puts the caravan first, and marks what can be filled', () => {
+  it('shows the caravan’s order while it is here, and marks when it can be filled', () => {
     const state = emptyState(7);
     state.food = 5.4;
-    state.orders = [
-      { order: { id: 1, want: 'food', count: 4, coins: 30, xp: 3 }, readyAt: 0 },
-      { order: null, readyAt: 120 },
-    ];
     state.caravan.order = { id: 2, want: 'food', count: 40, coins: 900, xp: 40 };
+    expect(caravanOf(state)).toBeNull();
     state.caravan.leavesAt = 500;
-    expect(boardOf(state)).toMatchObject([
-      { id: 2, ready: false, leavesAt: 500, want: { count: 40, have: 5, what: 'food', name: 'food' } }, { id: 1, ready: true, coins: 30 }, { readyAt: 120 },
-    ]);
+    expect(caravanOf(state)).toMatchObject({ id: 2, ready: false, coins: 900, leavesAt: 500, want: { count: 40, have: 5, what: 'food', name: 'food' } });
+    state.food = 40;
+    expect(caravanOf(state)!.ready).toBe(true);
   });
 
   it('offers the merchant’s deal only while he is here and has some left, and says why it cannot be made', () => {

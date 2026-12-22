@@ -8,6 +8,7 @@ import {
   type Trade,
 } from '../sim/defs';
 import { animalInfo, cropInfo, decorInfo, isClearableNature, isDecorOrPath, natureInfo, petInfo, villagerInfo, villagerName } from '../sim/inspect';
+import { requestOf } from '../sim/requests';
 import { regionAt, tileIndex, type Building, type GameState } from '../sim/state';
 import { inSea } from '../sim/shore';
 import { fishNear } from '../sim/water';
@@ -58,8 +59,11 @@ export function labelOf(state: GameState, target: LabelTarget, trades: ReadonlyM
   switch (target.type) {
     case 'citizen': {
       const c = state.citizens.find((x) => x.id === target.id);
-      if (!c || c.hidden) return null;
+      const wish = requestOf(state, target.id);
+      // Indoors a villager is asked at home, but only about a wish.
+      if (!c || (c.hidden && !wish)) return null;
       const v = villagerInfo(state, c, trades);
+      if (wish) return { kind: 'villager', icon: moodIcon(v.happiness), title: v.name, facts: [fact(iconName(wish.emoji), wish.text)] };
       const face = moodIcon(v.happiness);
       return {
         kind: 'villager', icon: face, title: v.name,

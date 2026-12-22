@@ -10,7 +10,9 @@ import {
   buyPlot, cropStage, harvestCrop, newGame, placeBuilding, plantCrop, plantError, produceReady, upgradeBuilding, waitsForRoom,
   type GameState,
 } from '../src/sim/state';
-import { fillOrder, swapWithMerchant } from '../src/sim/trade';
+import { startResearch } from '../src/sim/research';
+import { giveRequest } from '../src/sim/requests';
+import { swapWithMerchant } from '../src/sim/trade';
 import { collectBatch } from '../src/sim/water';
 import { handStep, siteFor, type GuideContext, type GuideStep } from '../src/ui/guide';
 import { pass } from './helpers';
@@ -64,10 +66,11 @@ function obey(state: GameState, ctx: GuideContext, step: GuideStep): void {
       if (step.act === 'buy') buyPlot(state, ctx.plot!);
       else if (step.act === 'plant') plantCrop(state, ctx.selected!.id, step.crop ?? 'wheat');
       else if (step.act === 'upgrade') upgradeBuilding(state, ctx.selected!.id);
+      else if (step.act === 'research') expect(startResearch(state, step.tech!)).toBeTruthy();
       else throw new Error(`the hand points at ${step.act}`);
       return rest();
     case 'sheet':
-      if (step.act === 'fill') expect(fillOrder(state, step.order!)).toBeTruthy();
+      if (step.act === 'fill') expect(giveRequest(state, step.order!)).toBeTruthy();
       else swapWithMerchant(state);
       return;
     case 'plot': rest(); ctx.plot = step.plots[0]!; return;
@@ -120,7 +123,8 @@ describe('following the hand', () => {
         pass(state, pace);
       }
       expect(longest).toBeLessThanOrEqual(5);
-      expect(quietest).toBeLessThanOrEqual(30);
+      // Everything grows and nobody wants anything: soon something ripens.
+      expect(quietest).toBeLessThanOrEqual(40);
       expect(state.population).toBeGreaterThanOrEqual(8);
     });
   }

@@ -36,6 +36,7 @@ function fieldAt(time: number, crop: keyof typeof CROPS = 'pumpkin'): { state: G
 describe('the clock', () => {
   it('starts a new village in the morning and turns once a game day', () => {
     const state = newGame(SEED);
+    state.longDay = false;
     expect(timeOfDay(state)).toBeCloseTo(DAY_START);
     expect(dayPhase(timeOfDay(state))).toBe('day');
     state.time = DAY_SECONDS / 2;

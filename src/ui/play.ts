@@ -1,6 +1,7 @@
 // Player-facing choices and hints. No DOM or layout, so any menu can use them.
-import { BUILDINGS, CROPS, CROP_ORDER, MAX_LEVEL, SEASONS, WEATHER, type Stored } from '../sim/defs';
+import { BUILDINGS, CROPS, CROP_ORDER, MAX_LEVEL, REQUESTS, SEASONS, WEATHER, type BuildingKind, type Stored } from '../sim/defs';
 import { resourceInfo } from '../sim/eras';
+import { requestsOf } from '../sim/requests';
 import { makersOf } from '../sim/resources';
 import { cropsIn } from '../sim/seasons';
 import { givesOf, improvementRefund, isReady, onWildLand, refundOf, xpForLevel, type Building, type GameState } from '../sim/state';
@@ -24,7 +25,7 @@ export function removalDetails(state: GameState, b: Building) {
   if (b.improvement) {
     return {
       action: 'Stop work', question: 'Stop work on the ' + BUILDINGS[b.improvement.to].name + '?', loss: 'Nothing is lost.',
-      refund: improvementRefund(b),
+      refund: improvementRefund(state, b),
     };
   }
   const def = BUILDINGS[b.construction?.kind ?? b.kind];
@@ -36,6 +37,26 @@ export function removalDetails(state: GameState, b: Building) {
     : 'You cannot undo this.';
   const question = b.construction ? 'Cancel work on ' + def.name + '?' : 'Clear ' + def.name + '?';
   return { action, question, loss, refund: refundOf(state, b) };
+}
+
+/** What to open for a villager's wish: the goods to hand over, a building, the tool to build with, the merchant, or nothing but the place. */
+export function wishHelp(state: GameState, id: number): { give?: true; building?: Building; tool?: { type: 'build'; kind: BuildingKind }; merchant?: true } {
+  const wish = requestsOf(state).find((r) => r.id === id);
+  if (!wish) return {};
+  const { ask } = REQUESTS[wish.kind];
+  const build = (kinds: readonly BuildingKind[]): { tool?: { type: 'build'; kind: BuildingKind } } => {
+    const kind = kinds.find((k) => BUILDINGS[k].level <= state.level && (BUILDINGS[k].era ?? 0) <= state.era);
+    return kind ? { tool: { type: 'build', kind } } : {};
+  };
+  switch (ask.do) {
+    case 'bring': return wish.give ? { give: true } : {};
+    case 'place': return build(ask.kinds);
+    case 'path': return build(['road']);
+    case 'need': return build([ask.need === 'water' ? 'well' : 'market']);
+    case 'improve': return { building: state.byId.get(wish.building) };
+    case 'assign': return { building: state.buildings.find((b) => b.kind === 'field' && !b.assign && !onWildLand(state, b)) };
+    case 'count': return ask.stat === 'traded' ? { merchant: true } : {};
+  }
 }
 
 /** Where more of a resource comes from: a ready building first, else one that makes it, else what to sow or build. */

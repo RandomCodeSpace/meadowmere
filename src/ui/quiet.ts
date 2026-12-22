@@ -18,8 +18,8 @@ const MATERIALS_LEVEL = Math.min(...Object.values(BUILDINGS).filter((d) => d.woo
 const THINGS: Record<Thing, { where: string; when(state: GameState): boolean; hello: string }> = {
   people: { where: '#stat-pop, #stat-happy', when: (s) => s.housing > 0, hello: '👋 Villagers can move in now' },
   seeds: { where: '#toolbar [data-tool="seed"], #stat-food', when: (s) => s.buildings.some((b) => b.kind === 'field'), hello: '🌱 Your first seeds are here' },
-  map: { where: '#btn-town', when: (s) => s.quest > goal('pop4'), hello: '🗺️ Now see the whole valley' },
-  orders: { where: '#btn-orders', when: (s) => s.quest >= goal('order1') || s.stats.filled > 0, hello: '📋 The first orders are in' },
+  map: { where: '#btn-town', when: (s) => s.quest > goal('pop4') || s.goalsPaid.includes('pop4'), hello: '🗺️ Now see the whole valley' },
+  orders: { where: '#btn-orders', when: (s) => s.requests.slots.some((slot) => slot.request) || s.stats.filled > 0, hello: '📋 A villager has a wish' },
   wood: { where: '#stat-frame', when: (s) => s.wood > 0 || s.level >= MATERIALS_LEVEL, hello: '🪵 Wood is for better buildings' },
   stone: { where: '#stat-wall', when: (s) => s.stone > 0 || s.level >= MATERIALS_LEVEL, hello: '🪨 Stone is for strong buildings' },
 };

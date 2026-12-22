@@ -1,20 +1,24 @@
 # Balance bot
 
-The balance bot runs scripted human players against the real simulation in `src/sim/` (`stepEconomy`, `placeBuilding`, `upgradeBuilding`, `buyPlot`, `fillOrder`, `swapWithMerchant`). It reports pacing, resource curves, upgrade tier timing, goal stalls, and building value in both terminal text and JSON.
+The balance bot runs scripted human players against the real simulation in `src/sim/` (`stepEconomy`, `placeBuilding`, `upgradeBuilding`, `buyPlot`, `giveRequest`, `fillOrder`, `swapWithMerchant`). It reports pacing, resource curves, upgrade tier timing, goal stalls, and building value in both terminal text and JSON.
 
 ## Usage
 
 ```bash
 pnpm balance -- --hours 2 --seeds 101
-pnpm balance -- --hours 4 --seeds 101,202,303 --out /tmp/balance.json
+pnpm balance -- --quick --out /tmp/before.json
+pnpm balance -- --compare /tmp/before.json /tmp/after.json
+pnpm balance -- --hours 4 --seeds 101,202,303 --jobs 4 --out /tmp/balance.json
 ```
 
 Flags:
 
-- `--hours <n>`: simulated horizon in hours for active styles (default `2`).
-- `--away-hours <n>`: simulated wall-clock horizon in hours for casual styles, which close the game between visits; the village stands still meanwhile (default `72`).
+- `--hours <n>`: simulated horizon in hours for every style (default `2`).
 - `--seeds <a,b,c>`: comma-separated world seeds (default `101,202,303`).
-- `--apm <n>`: maximum actions per active minute for active styles; casual styles act at half this rate (default `24`).
+- `--quick`: short tuning preset using two villages (`101,202` unless `--seeds` is set).
+- `--jobs <n>`: maximum worker threads (default half of available CPU cores); workers run at low OS priority and print one-line progress to `stderr`.
+- `--compare <before.json> <after.json>`: compare two saved balance JSON files in one command and exit without running simulations.
+- `--apm <n>`: maximum actions per active minute for active styles; `casual_30m` plays 30-minute sittings at a slower pace and occasionally forgets checks, with no time passing between sittings (default `24`).
 - `--stall-minutes <n>`: active minutes without goal progress before recording a stall (default `10`).
 - `--styles <a,b>`: optional comma-separated subset of strategy IDs to run.
 - `--loopholes`: also run the generic loophole hunt (`tools/balance/loopholes.ts`) and include findings in the report.
@@ -26,18 +30,22 @@ Flags:
 `tools/balance/catalog.ts` derives all roles from `src/sim/defs.ts` instead of hard-coding names:
 
 - **Upgrade tiers**: walked from `BuildingDef.upgradeTo` and `BASE_KIND`. Any new tier (such as tier 3 or tier 4 buildings) appears automatically in `upgradeAnalysis`, `upgradeMedianWall`, and `pickUpgradeCandidate`.
-- **Producers & recipes**: any buildable with `produce` is collected, traded, built, and analyzed automatically (animal pens, quarries, fisheries, or foragers). Recipe inputs (`produce.input`) and building/perk good costs are discovered generically from `defs.ts` without naming goods, so upstream producers, input crops, and material reserves adapt automatically when goods or recipes change.
+- **Producers & recipes**: any buildable with `produce` is collected, traded, built, and analyzed automatically (animal pens, quarries, fisheries, or foragers). Recipe inputs (`produce.input`) and building good costs are discovered generically from `defs.ts` without naming goods, so upstream producers, input crops, and material reserves adapt automatically when goods or recipes change.
 - **Storage and goods capacity**: discovered from `storage` and `goodsStorage`.
 - **Services and decor**: discovered from `waterRadius`, `marketRadius`, `beauty`, `beautyRadius`, `onWater`, and `category`.
 - **Crops and goods**: discovered from `CROPS`, `CROP_ORDER`, and `GOODS`.
 - **Map size and land**: `tools/balance/planner.ts` reads `MAP_W`, `MAP_H`, `PLOT_SIZE`, `PLOT_COUNT`, and `plotRect`, scanning inside owned plot bounds so larger maps (such as 96x96) and new regions require no planner edits.
+
+## Things to do
+
+`tools/balance/things.ts` looks every two seconds of play at how many different useful things a player could do (`usefulThings`: harvest, collect, sow, fish, each wish that can be granted now, improve, research, the goal, a home, land, a caravan, the merchant). The report shows the share of play with at least three and with none, and the longest stretch with fewer than three and with none in each era.
 
 ## Adding a strategy
 
 1. Add a new `StrategySpec` entry to `defaultStrategies()` in `tools/balance/strategies.ts`:
    - Set `id`, `description`, `sensible` (`true` for human styles included in building verdicts, `false` for diagnostic baselines), and `kind` (`'attentive' | 'farmer' | 'builder' | 'trader' | 'greedy' | 'careless'`).
    - Configure `session` (`activeSeconds`, `awaySchedule` for the time the game is closed in between, `horizonSeconds`, `actionsPerMinute`, `lookIntervalSeconds`).
-   - Tune behavior with `maxHomes`, `targetFieldsMin`, `targetFieldsMax`, `preferWorkplaces`, `decorVariety`, `proactiveDecor`, `landTightShare`, `landSpareMultiple`, `orderPatienceSeconds`, `cropMode`, and `upgradeWeights`.
+   - Tune behavior with `maxHomes`, `targetFieldsMin`, `targetFieldsMax`, `preferWorkplaces`, `decorVariety`, `proactiveDecor`, `landTightShare`, `landSpareMultiple`, `cropMode`, and `upgradeWeights`.
 2. If the strategy needs new decision logic, add a pure helper in `tools/balance/strategies.ts` and export it so `tests/balance.test.ts` can cover it directly.
 3. Run `pnpm test` and `pnpm balance -- --hours 2 --seeds 101 --styles <your-id>` to check pacing and runtime.
 
@@ -56,10 +64,12 @@ how many seeds reached it, and active time for away schedules); in JSON it is
 `strategies[*].upgradeMedianWall[<era hall>]` (`townhall_2` … `townhall_5`). Eras pace over hours
 for active styles, so use a longer horizon to see the City, e.g. `--hours 8 --away-hours 168`.
 
-The **Perks** table gives when each style bought each perk (`runs[*].perkTimes`) and how many harvests
-and batches the hands brought in (`runs[*].totalAutomated`). Styles buy a perk a goal asks for at once,
-any other once they have enough buildings for it and coins to spare (`perkAction` in
-`strategies.ts`); casual styles give every field a crop to keep, active styles half of them. Set
-`perks: false` on a strategy to play without them.
+The **Research** lines give, for each style, how long the village stood ready for each next hall but for
+its research (the longest of all seeds, active time), how much of the time a research went on or was
+there to start, and when each technology was found out (`runs[*].research`, kept by
+`tools/balance/research.ts`). `runs[*].totalAutomated` counts the harvests and batches the hands
+brought in. Styles find out what the hall or a goal asks for first, then whatever costs half their purse
+at most; casual styles give every field a crop to keep, active styles half of them. Set `research: false`
+on a strategy to play without it (it then stays a hamlet).
 
 Compare `strategies[*].levelMedianWall`, `strategies[*].upgradeMedianWall`, `strategies[*].stallSummary`, `strategies[*].curves`, and `neverWorthBuilding` across the two files.

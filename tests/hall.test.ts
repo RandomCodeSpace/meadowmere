@@ -5,15 +5,17 @@
 import { describe, expect, it } from 'vitest';
 import { isDecoration } from '../src/sim/categories';
 import { BUILDINGS, ERAS, type BuildingKind, type Group } from '../src/sim/defs';
+import { ask } from './helpers';
 import { essentials, upToDate } from '../src/sim/eras';
 import { QUESTS } from '../src/sim/quests';
+import { keyTechs } from '../src/sim/research';
 import { recompute } from '../src/sim/sim';
 import { centreOf, insertBuilding, newGame, onWildLand, townHall, type GameState } from '../src/sim/state';
 import { wishesOf } from '../src/ui/goals';
 import { HallView, type HallHandlers } from '../src/ui/hall';
 import { hallGroups, type HallGroup } from '../src/ui/progress';
 
-/** A village in `era` with these buildings on free ground of its own, in rows away from the hall. */
+/** A village in `era` with these buildings on free ground of its own, in rows away from the hall, that knows all the next hall asks for. */
 function village(era: number, kinds: BuildingKind[]): GameState {
   const state = newGame(7);
   state.owned.fill(1);
@@ -28,6 +30,7 @@ function village(era: number, kinds: BuildingKind[]): GameState {
       y += 4;
     }
   }
+  for (const tech of keyTechs(era)) state.known.add(tech);
   recompute(state);
   state.era = era;
   return state;
@@ -56,10 +59,18 @@ describe('nothing left behind', () => {
 
   it('leaves out what is only pretty, what grew wild, what is laid, and the hall itself', () => {
     const state = village(0, ['bench', 'tree_oak', 'fence', 'fountain', 'road', 'cottage']);
-    const counted = hallGroups(state).reduce((n, g) => n + g.need - stillToBuild(g), 0);
+    const counted = hallGroups(state).filter((g) => g.id !== 'research').reduce((n, g) => n + g.need - stillToBuild(g), 0);
     expect(counted).toBe(1);
     // There is far more on the player's land than that.
     expect(state.buildings.filter((b) => !onWildLand(state, b) && !isDecoration(b.kind)).length).toBeGreaterThan(3);
+  });
+
+  it('counts the key skills the next hall asks for', () => {
+    const state = village(1, ['cottage']);
+    const need = keyTechs(1).length;
+    expect(group(state, 'research')).toMatchObject({ have: need, need, behind: [], missing: [] });
+    state.known.delete('plough');
+    expect(group(state, 'research')).toMatchObject({ have: need - 1, need });
   });
 
   it('lists what is behind from the hall outwards', () => {
@@ -128,10 +139,17 @@ describe('nothing left behind', () => {
 describe('the goal flag', () => {
   it('shows the current goal with how far it has come and what it pays', () => {
     const state = newGame(7);
-    state.quest = QUESTS.findIndex((q) => q.id === 'orders10');
+    state.quest = state.goalUp = QUESTS.findIndex((q) => q.id === 'orders10');
     state.stats.filled = 4;
-    expect(wishesOf(state, '/')).toMatchObject([{ id: 'goal', text: 'Fill 10 orders', have: 4, need: 10, reward: [{ icon: 'coins', count: 250 }] }]);
+    expect(wishesOf(state, '/')).toMatchObject([{ id: 'goal', text: 'Grant 10 wishes', have: 4, need: 10, reward: [{ icon: 'coins', count: 250 }] }]);
+    // What villagers wish for stands beside it, also when every goal is done.
+    ask(state, 'wood', 7);
+    const wish = { text: 'I need 7 wood for repairs.', have: 0, need: 7, give: false, reward: [{ icon: 'coins', count: 100 }, { icon: 'star', count: 5 }] };
+    expect(wishesOf(state, '/')).toMatchObject([{ id: 'goal' }, wish]);
     state.quest = QUESTS.length;
+    state.wood = 9;
+    expect(wishesOf(state, '/')).toMatchObject([{ ...wish, have: 7, give: true }]);
+    state.requests.slots[0]!.request = null;
     expect(wishesOf(state, '/')).toEqual([]);
   });
 

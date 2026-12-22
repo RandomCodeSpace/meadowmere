@@ -16,7 +16,7 @@ describe('a quiet start', () => {
     expect(appearing(state, ['people'])).toEqual(['seeds']);
     state.quest = QUESTS.findIndex((q) => q.id === 'pop4') + 1;
     expect(appearing(state, ['people', 'seeds'])).toEqual(['map']);
-    state.quest = QUESTS.findIndex((q) => q.id === 'order1');
+    state.stats.filled = 1;
     expect(appearing(state, ['people', 'seeds', 'map'])).toEqual(['orders']);
     // The first tree cleared; stone when buildings begin to ask for it.
     state.wood = 2;

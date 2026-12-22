@@ -10,7 +10,7 @@ import { GameRenderer, MAX_SPAN } from './render/renderer';
 import { greetCitizen, setStressWalkers } from './sim/citizens';
 import {
   BASE_KIND, BUILDINGS, CROPS, ERAS, FISH,
-  MAP_H, MAP_W, REGION_INFO, TICK, improveSeconds, isKind, type BuildingKind, type CropKind,
+  MAP_H, MAP_W, REGION_INFO, TECHS, TICK, isKind, type BuildingKind, type CropKind, type TechKind,
 } from './sim/defs';
 import { SEA_VERSION } from './sim/coast';
 import { harbourOpen } from './sim/shore';
@@ -22,7 +22,8 @@ import { neededAges, nextAgeFor } from './sim/looks';
 import { groundFor, isParticular, type Place } from './sim/places';
 import { edgePush, groundOffset } from './render/view';
 import { currentQuest, isEraGoal } from './sim/quests';
-import { assignCrop } from './sim/perks';
+import { assignCrop, switchHands } from './sim/hands';
+import { buildTime, bestSchool, improveTime, reasonText, researchError, startResearch, stopResearch } from './sim/research';
 import {
   isClearableNature, isDecorOrPath, villagerInfo,
 } from './sim/inspect';
@@ -30,16 +31,19 @@ import { decodeBackup, deserialize, encodeBackup, serialize, type SaveData } fro
 import { refundText } from './sim/resources';
 import { step } from './sim/sim';
 import {
-  buildingAt, cancelImprovement, cancelOrFillCanal, centreOf, cropStage, harvestCrop, markCanal, newGame,
+  buildingAt, improvementCost, cancelImprovement, cancelOrFillCanal, centreOf, cropStage, harvestCrop, markCanal, newGame,
   placeBuilding, placementError, plantCrop, plantError, produceReady, removeBuilding, townHall, waitsForRoom,
   upgradeBuilding, buyPlot, inBounds, landError, plotPrice, onWildLand, plotOfTile, plotRect, regionAt, tileIndex,
   tileOwned, type Building, type GameState, type PlaceError,
 } from './sim/state';
 import { Guide, goalBlocker, goalMood, goalSite, goalTool, goalWaiting, guideStep, handStep, type GuideContext } from './ui/guide';
-import { caravanHere, discardOrder, fillOrder, merchantHere, swapWithMerchant } from './sim/trade';
+import { giveRequest, requestOf, requestsOf } from './sim/requests';
+import { caravanHere, fillOrder, merchantHere, swapWithMerchant } from './sim/trade';
 import { Hud, type Tool } from './ui/hud';
 import { labelOf, type LabelAct, type LabelTarget } from './ui/labels';
 import { pictureOf } from './ui/build';
+import { wishHelp } from './ui/play';
+import { techIcon } from './ui/techs';
 import { formatTime } from './ui/dom';
 import { goalPlace, stepPlace } from './ui/goalplace';
 import { Editor } from './ui/editor';
@@ -288,6 +292,10 @@ class Game {
         if (crop) this.audio.play('plant');
         this.hud.update(this.state);
       },
+      switchHands: (id, on) => {
+        if (switchHands(this.state, id, on)) this.hud.update(this.state);
+      },
+      research: (tech) => this.research(tech),
       upgrade: (id, to) => this.upgrade(this.state.byId.get(id) ?? null, to),
       buy: (plot, price) => this.buy(plot, price),
       settings: (settings) => this.applySettings(settings),
@@ -312,9 +320,7 @@ class Game {
       mark: (ids) => renderer.setBehind(ids),
       show: (building) => this.goTo({ ...centreOf(building), count: 1, building }),
       fill: (id) => this.fill(id),
-      discard: (id) => {
-        if (discardOrder(this.state, id)) this.audio.play('remove');
-      },
+      wish: (id) => this.wish(id),
       swap: () => this.swap(),
       bubbleAction: (act) => this.onBubbleAction(act),
       click: () => {
@@ -704,6 +710,8 @@ class Game {
       this.flyBack();
       this.closeBubble();
       if (this.selected || this.selectedPlot !== null) this.select(null);
+      // Any other strip makes room too.
+      this.hud.closeSheet();
     }
     // Measure the palette with the previous panel out of the shared row.
     this.hud.setTool(tool);
@@ -797,11 +805,12 @@ class Game {
       case 'citizen':
       case 'newcomer': {
         const c = this.state.citizens.find((x) => x.id === t.id);
-        if (!c || c.hidden) {
+        if (!c || (c.hidden && !requestOf(this.state, t.id))) {
           this.closeBubble();
           return;
         }
-        this.renderer.groundToScreen(c.x, c.y, 1.05, pt);
+        // Indoors they are asked at their home, and the bubble stands over its roof.
+        this.renderer.groundToScreen(c.x, c.y, c.hidden ? 1.9 : 1.05, pt);
         break;
       }
       case 'animal':
@@ -1269,7 +1278,7 @@ class Game {
     for (const m of materialCost(def)) spent.push(`−${m.count} ${resourceInfo(m.good, this.state.era).emoji}`);
     if (spent.length > 0) this.float(c.x, c.y, 1.4, spent.join('  '));
     if (built.construction && def.buildSeconds) {
-      this.hud.toast(`🚧 Building ${def.name} · ${formatTime(def.buildSeconds)}`, 'info');
+      this.hud.toast(`🚧 Building ${def.name} · ${formatTime(buildTime(this.state, kind))}`, 'info');
     }
     return null;
   }
@@ -1386,14 +1395,37 @@ class Game {
     this.audio.play('harvest', { pitch: 1.25 });
   }
 
-  /** Fills the order with this id: only the order the button showed, and only once. */
+  /** Grants the wish or fills the caravan's order with this id: only the one the button showed, and only once. */
   private fill(id: number): void {
-    const caravan = this.state.caravan.order?.id === id;
     const order = fillOrder(this.state, id);
-    if (!order) return;
+    if (!order) {
+      // The villager's thanks come with the event (see `handleEvents`).
+      giveRequest(this.state, id);
+      return;
+    }
     this.paid(order.coins);
     this.audio.play('quest');
-    this.hud.toast(`${caravan ? '🐫 Caravan' : '📋 Order'} filled  +${order.coins} 🪙 +${order.xp} ⭐`, 'good');
+    this.hud.toast(`🐫 Caravan filled  +${order.coins} 🪙 +${order.xp} ⭐`, 'good');
+  }
+
+  /** Helps with a villager's wish: hands over the goods, opens what it takes, or goes to the villager. */
+  private wish(id: number): void {
+    const wish = requestsOf(this.state).find((r) => r.id === id);
+    if (!wish) return;
+    const { give, building, tool, merchant } = wishHelp(this.state, id);
+    if (give) this.fill(id);
+    else if (merchant) {
+      this.select(null);
+      this.hud.showMerchant();
+    } else if (building) this.goTo({ ...centreOf(building), count: 1, building });
+    else if (tool) {
+      this.setTool(tool);
+      const home = this.state.byId.get(wish.home);
+      if (home) this.showGoalPoint(centreOf(home).x, centreOf(home).y);
+    } else {
+      this.goTo({ x: wish.x, y: wish.y, count: 1 });
+      this.openBubble({ type: 'citizen', id: wish.citizen });
+    }
   }
 
   /** True when a finger on this building should start a harvest stroke: a ripe field or a pen with something to collect. */
@@ -1426,11 +1458,28 @@ class Game {
     const c = centreOf(b);
     this.audio.play('place', { pitch: 1.2 });
     this.renderer.dustBurst(c.x, c.y, def.w, def.h);
-    const spent = [`−${price} 🪙`, ...materialCost(def).map((m) => `−${m.count} ${resourceInfo(m.good, this.state.era).emoji}`)];
+    const spent = [`−${price} 🪙`, ...materialCost(improvementCost(this.state, b.kind)).map((m) => `−${m.count} ${resourceInfo(m.good, this.state.era).emoji}`)];
     this.float(c.x, c.y, 1.6, spent.join('  '));
     // It becomes the new building once the work is done (see handleEvents).
-    this.hud.toast(`🔨 ${def.name}: ready in ${formatTime(improveSeconds(to))}`, 'info');
+    this.hud.toast(`🔨 ${def.name}: ready in ${formatTime(improveTime(this.state, to))}`, 'info');
     this.hud.update(this.state);
+  }
+
+  /** Starts a research, or stops the one that runs (null), which gives back all that was paid. */
+  private research(tech: TechKind | null): void {
+    if (tech === null) {
+      const stopped = stopResearch(this.state);
+      if (stopped) this.hud.toast(`🏫 ${stopped.name} stopped. All that was paid came back.`, 'info');
+      return;
+    }
+    const why = researchError(this.state, tech);
+    if (why !== null || !startResearch(this.state, tech)) {
+      this.hud.toast(why === 'busy' ? '🏫 One thing at a time' : `🏫 ${TECHS[tech].name}: ${reasonText(this.state, tech, why).toLowerCase()}`, 'bad');
+      this.audio.play('error');
+      return;
+    }
+    this.audio.play('place', { pitch: 1.2 });
+    this.scheduleSave();
   }
 
   /** Buys a plot of wild land, if it is still the one on show at the price shown. */
@@ -1748,6 +1797,14 @@ class Game {
       return;
     }
 
+    // The letter over a villager with a wish.
+    if (touched?.citizen) {
+      this.select(null);
+      this.audio.play('tap');
+      this.hud.showOrders(requestOf(this.state, touched.citizen)?.id);
+      return;
+    }
+
     // Moving creatures win over the ground or buildings under them (cheap screen-space pick).
     const hit = this.renderer.pickEntity(p.sx, p.sy, this.state);
     // Except a duck beside the fish the finger is on: the duck stays, the fish is soon gone.
@@ -1763,7 +1820,9 @@ class Game {
           this.renderer.heartBurst(citizen.x, citizen.y, 1.0, 1);
           const pitch = info.ageGroup === 'Child' ? 1.18 : info.ageGroup === 'Elder' ? 0.86 : 1.0;
           this.audio.play('voice', { pitch });
-          this.openBubble({ type: 'citizen', id: hit.id });
+          const wish = requestOf(this.state, hit.id);
+          if (wish) this.hud.showOrders(wish.id);
+          else this.openBubble({ type: 'citizen', id: hit.id });
           return;
         }
       } else if (hit.type === 'animal') {
@@ -1945,6 +2004,14 @@ class Game {
           this.hud.toast(`🎯 Done: ${event.text}${event.reward ? `  +${event.reward} 🪙` : ''}`, 'good');
           this.audio.play('quest');
           break;
+        case 'research': {
+          const { name, short } = TECHS[event.tech];
+          this.hud.toast(`${name}: ${short}`, 'good', techIcon(event.tech));
+          const school = bestSchool(this.state);
+          if (school) this.reactBuilding(school);
+          this.audio.play('quest');
+          break;
+        }
         case 'improved': {
           const b = this.state.byId.get(event.building);
           if (!b) break;
@@ -1978,6 +2045,18 @@ class Game {
             this.hud.toast('🐫 The caravan has left', 'info');
           }
           break;
+        case 'request': {
+          const { request, gift } = event;
+          const home = this.state.byId.get(request.home);
+          if (home) {
+            const c = centreOf(home);
+            this.float(c.x, c.y, 2, `+${request.coins} 🪙`);
+            this.renderer.heartBurst(c.x, c.y, 1.4, 3);
+          }
+          this.hud.toast(`😊 Thank you!  +${request.coins} 🪙 +${request.xp} ⭐${gift ? `  ${BUILDINGS[gift].emoji} A present: ${BUILDINGS[gift].name}` : ''}`, 'good');
+          this.audio.play('quest');
+          break;
+        }
         case 'lanterns':
           this.hud.toast('🏮 Lantern night on the water', 'good');
           this.audio.play('movein', { volume: 0.6 });
