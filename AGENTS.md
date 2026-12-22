@@ -165,7 +165,7 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   `src/sim/places.ts` (`places`), the goal's place from `goalplace.ts`. `swipe.ts` turns pages by swipe,
   and stops the click WebKit sends to a button near a tap on the map.
   Edit mode (from the map or a panel's Move) is `editor.ts` (gestures and what the strip offers, `EditView`)
-  and `editstrip.ts` (its markup only). While it is open `main.ts` stops the clock and draws the draft
+  and `editstrip.ts` (its markup only, on the shared strip). While it is open `main.ts` stops the clock and draws the draft
   (`renderer.continueWith`), and `this.state` stays the old village, so a save, reload or Cancel needs no undoing.
 - `src/main.ts` — wires the above together: game loop, saving, tools.
 - `art/` — Blender Python that generates every model. `art/common.py` holds the conventions

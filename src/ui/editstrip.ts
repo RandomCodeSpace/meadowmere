@@ -1,11 +1,14 @@
-// The strip along the bottom while the village is being edited. Only markup:
-// what it shows is an `EditView` and what it does is an `EditActions`, both
-// from editor.ts.
+// The strip along the bottom while the village is being edited: the pieces put
+// away in a row that scrolls, and Undo and Done beside close, which here means
+// Cancel. Only markup: what it shows is an `EditView` and what it does is an
+// `EditActions`, both from editor.ts.
 
-import { withIcons } from '../icons';
+import { icon } from '../icons';
 import { BUILDINGS, type BuildingKind } from '../sim/defs';
+import { setHtml, setText, toggle } from './dom';
 import type { EditView } from './editor';
 import { stage } from './stage';
+import { CROSS, Strip } from './strip';
 
 export interface EditActions {
   sweep(): void;
@@ -21,95 +24,82 @@ export interface EditActions {
   click(): void;
 }
 
-/** Room one piece of the tray takes, and the two arrows, in pixels. */
-const CARD = 50;
-const ARROWS = 60;
+/** A finger moving this far sideways on a piece scrolls the row and lets the piece be. */
+const SLOP = 8;
 
 export class EditStrip {
   readonly el = document.createElement('section');
-  private middle = document.createElement('div');
-  private page = 0;
-  private view: EditView | null = null;
+  private track: HTMLElement;
+  private note: HTMLElement;
+  private strip: Strip;
   private key = '';
   /** The last press began on a piece of the tray. */
   private onPiece = false;
 
   constructor(parent: HTMLElement, private picture: (kind: BuildingKind) => string, private actions: EditActions) {
     this.el.id = 'edit-strip';
+    this.el.className = 'strip';
+    this.el.dataset.awning = 'land';
     this.el.setAttribute('aria-label', 'Edit the village');
-    const button = (act: string, label: string, html: string, plain = true): string =>
-      `<button class="btn${plain ? ' plain' : ''}" data-edit="${act}" aria-label="${label}" title="${label}">${withIcons(html)}</button>`;
-    this.el.innerHTML = button('sweep', 'Sweep up paths and small decorations', '🧹')
-      + '<div class="tray"></div>' + button('undo', 'Undo', 'Undo') + button('cancel', 'Cancel', 'Cancel') + button('done', 'Done', '✅ Done', false);
-    this.middle = this.el.querySelector('.tray')!;
+    this.el.innerHTML = '<i class="awning"></i>'
+      + '<div class="over"><span class="note"><b class="line"></b></span></div>'
+      + '<div class="view"><div class="track"></div></div><div class="acts">'
+      + `<button class="btn quiet" data-edit="sweep" aria-label="Sweep up paths and small decorations">${icon('sweep')}</button>`
+      + '<button class="btn also" data-edit="undo" aria-label="Undo"><span><b>Undo</b></span></button>'
+      + '<button class="btn go" data-edit="done" aria-label="Done"><span><b>Done</b></span></button></div>'
+      + `<button class="close" data-edit="cancel" aria-label="Cancel">${CROSS}</button>`;
+    this.track = this.el.querySelector('.track')!;
+    this.note = this.el.querySelector('.line')!;
     parent.append(this.el);
+    this.strip = new Strip(this.el, () => actions.cancel());
     this.el.addEventListener('click', (e) => {
       // A press on a piece has done its work (see `listen`), and the strip may show other buttons by now.
       if (this.onPiece && e.detail !== 0) return;
       const target = (e.target as Element).closest<HTMLElement>('[data-edit]');
       if (!target) return;
       actions.click();
-      const kind = target.dataset.kind as BuildingKind;
       switch (target.dataset.edit) {
         case 'sweep': actions.sweep(); break;
         case 'undo': actions.undo(); break;
         case 'cancel': actions.cancel(); break;
         case 'done': actions.done(); break;
         case 'put-away': actions.putAwaySelected(); break;
-        case 'take': actions.take(kind); break;
-        case 'prev': this.turn(-1); break;
-        case 'next': this.turn(1); break;
+        case 'take': actions.take(target.dataset.kind as BuildingKind); break;
       }
     });
     this.listen();
   }
 
   show(view: EditView): void {
-    this.view = view;
-    const key = JSON.stringify([view, this.page, this.middle.clientWidth]);
+    const key = JSON.stringify(view);
     if (key === this.key) return;
     this.key = key;
-    const set = (act: string, change: (b: HTMLButtonElement) => void): void => change(this.el.querySelector(`[data-edit="${act}"]`)!);
-    set('sweep', (b) => b.setAttribute('aria-pressed', String(view.sweeping)));
-    set('undo', (b) => { b.disabled = !view.canUndo; });
-    set('cancel', (b) => b.classList.toggle('danger', view.confirming));
-    let html: string;
-    if (view.selected) {
-      const name = BUILDINGS[view.selected].name;
-      html = `${this.picture(view.selected)}<b>${name}</b><button class="btn plain" data-edit="put-away">📦 Put away</button>`;
-    } else if (view.tray.length) {
-      const room = this.middle.clientWidth;
-      const all = Math.floor(room / CARD);
-      const per = view.tray.length <= all ? all : Math.max(1, Math.floor((room - ARROWS) / CARD));
-      const pages = Math.ceil(view.tray.length / per);
-      this.page = Math.max(0, Math.min(this.page, pages - 1));
-      const arrow = (act: string, label: string, text: string, off: boolean): string =>
-        pages > 1 ? `<button class="pager-btn" data-edit="${act}" aria-label="${label}"${off ? ' disabled' : ''}>${text}</button>` : '';
-      html = arrow('prev', 'Previous pieces', '‹', this.page === 0)
-        + view.tray.slice(this.page * per, (this.page + 1) * per).map(({ kind, count }) =>
-          `<button class="piece${kind === view.brush ? ' active' : ''}" data-edit="take" data-kind="${kind}" aria-label="${BUILDINGS[kind].name}: ${count} put away" title="${BUILDINGS[kind].name}">`
-          + `${this.picture(kind)}<b>${count}</b></button>`).join('')
-        + arrow('next', 'More pieces', '›', this.page === pages - 1);
-    } else {
-      html = `<span class="note">${view.sweeping ? 'Sweep over paths, fences and flowers' : 'Drag a building to move it'}</span>`;
-    }
-    this.middle.innerHTML = withIcons(html);
+    const button = (act: string): HTMLButtonElement => this.el.querySelector(`[data-edit="${act}"]`)!;
+    button('sweep').setAttribute('aria-pressed', String(view.sweeping));
+    button('undo').disabled = !view.canUndo;
+    toggle(button('cancel'), 'sure', view.confirming);
+    const selected = view.selected && BUILDINGS[view.selected];
+    setText(this.note, selected ? selected.name : view.sweeping ? 'Sweep over paths, fences and flowers'
+      : view.brush ? BUILDINGS[view.brush].name : view.tray.length ? '' : 'Drag a building to move it');
+    setHtml(this.track, selected
+      ? `<span class="who">${this.picture(selected.kind)}</span><button class="btn also" data-edit="put-away" aria-label="Put away">${icon('crate')}<span><b>Put away</b></span></button>`
+      : view.tray.map(({ kind, count }) =>
+        `<button class="card piece${kind === view.brush ? ' active' : ''}" data-edit="take" data-kind="${kind}" aria-label="${BUILDINGS[kind].name}: ${count} put away">`
+        + `${this.picture(kind)}<span class="tag"><b>${count}</b></span></button>`).join(''));
+    this.strip.measure();
   }
 
   remove(): void {
+    this.strip.stop();
     this.el.remove();
   }
 
-  private turn(by: number): void {
-    this.page += by;
-    if (this.view) this.show(this.view);
-  }
-
-  /** A press on a piece that leaves the strip takes the piece along. */
+  /** A press on a piece that leaves the strip takes the piece along; one that goes sideways scrolls the row (strip.ts). */
   private listen(): void {
     let id = -1;
     let kind: BuildingKind | null = null;
     let pulling = false;
+    const from = { x: 0, y: 0 };
     const at = { x: 0, y: 0 };
     this.el.addEventListener('pointerdown', (e) => {
       const piece = (e.target as Element).closest<HTMLElement>('.piece');
@@ -118,6 +108,7 @@ export class EditStrip {
       id = e.pointerId;
       kind = piece.dataset.kind as BuildingKind;
       pulling = false;
+      stage.fromPage(e.clientX, e.clientY, from);
       // Kept on the strip itself: the piece's own button is redrawn as it leaves the tray.
       this.el.setPointerCapture(id);
     });
@@ -125,6 +116,11 @@ export class EditStrip {
       if (e.pointerId !== id || !kind) return;
       stage.fromPage(e.clientX, e.clientY, at);
       if (!pulling) {
+        const across = Math.abs(at.x - from.x);
+        if (across > SLOP && across > Math.abs(at.y - from.y)) {
+          kind = null;
+          return;
+        }
         if (at.y >= stage.rect(this.el.getBoundingClientRect()).top - 4) return;
         pulling = true;
         this.actions.pull(kind, at.x, at.y);
@@ -142,6 +138,7 @@ export class EditStrip {
         this.actions.click();
         this.actions.take(taken);
       }
+      pulling = false;
     };
     this.el.addEventListener('pointerup', end);
     this.el.addEventListener('pointercancel', end);

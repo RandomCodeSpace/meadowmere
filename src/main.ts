@@ -1187,7 +1187,7 @@ class Game {
       const g = r.screenToGround(sx, sy);
       return { gx: g.x, gy: g.y, sx, sy };
     };
-    const strip = new EditStrip(document.getElementById('bottom')!, (kind) => pictureOf(kind, import.meta.env.BASE_URL), {
+    const strip = new EditStrip(document.getElementById('ui')!, (kind) => pictureOf(kind, import.meta.env.BASE_URL), {
       sweep: () => this.editor?.sweep(),
       putAwaySelected: () => this.editor?.putAwaySelected(),
       undo: () => this.editor?.undo(),

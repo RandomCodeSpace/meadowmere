@@ -20,13 +20,16 @@ level square, the open group's tab, the strip, and real buttons. Corners are 5 t
 
 Only a question that cannot be undone may ask before it acts.
 
+Edit mode has the same strip: the pieces put away stand in its row, and close means Cancel, asked twice once
+something moved.
+
 ## Buttons
 
 | Rank | Looks | Use |
 |---|---|---|
 | `go` | leaf green | the one thing to do here: improve, collect, buy |
 | `also` | paper | other things to do here |
-| `quiet` | an outline and a broom | clear a building or cancel its work; always asks first |
+| `quiet` | only a picture, over the strip's right end | move a building; clear it or cancel its work, which always asks first |
 | close | coral | closes; coral is otherwise only for what is missing |
 
 A locked button stays in its place, pale, with a lock and what opens it.

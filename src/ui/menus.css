@@ -460,7 +460,9 @@
 .strip .flow .arrow { width: 0; border: calc(6 * var(--u)) solid #0000; border-left-color: #a9ba78; border-right: 0; }
 .strip .flow b:empty, .strip .flow b:empty + .to { display: none; }
 
-/* Buttons: one green one for the thing to do, paper ones beside it, and clearing always the quiet one. */
+/* Buttons: one green one for the thing to do, paper ones beside it. Moving and clearing
+   are quiet: only a picture, over the strip's right end. */
+#panel .over { justify-content: flex-end; bottom: 100%; gap: calc(4 * var(--u)); }
 .strip .acts { position: relative; z-index: 2; flex: none; display: flex; align-items: center; gap: calc(7 * var(--u)); }
 .strip .acts:empty { display: none; }
 
@@ -493,7 +495,8 @@
 .strip .btn.go { padding: 0 calc(12 * var(--u)) 0 calc(6 * var(--u)); background: var(--leaf); box-shadow: 0 calc(3 * var(--u)) 0 var(--leaf-dark); color: var(--edge); }
 .strip .btn.go > span:first-child { padding-left: calc(6 * var(--u)); }
 .strip .btn.also:has(> span) { padding-right: calc(10 * var(--u)); }
-.strip .btn.quiet { width: max(44px, calc(46 * var(--u))); background: none; box-shadow: inset 0 0 0 2px #b9c98a; }
+.strip .btn.quiet { width: max(44px, calc(46 * var(--u))); background: none; box-shadow: none; }
+.strip .btn.quiet > .art { width: calc(38 * var(--u)); height: calc(38 * var(--u)); }
 .strip .btn[aria-pressed="true"] { background: #cfe6a2; box-shadow: inset 0 0 0 2px var(--leaf); }
 .strip .btn[aria-pressed="false"] { opacity: 0.75; }
 .strip .btn[disabled] { filter: none; opacity: 1; background: #dce4b2; box-shadow: none; color: #4d5226; }
@@ -558,3 +561,13 @@
 .toast.good { color: var(--leaf-dark); }
 .toast.bad { color: #b43a1a; }
 .toast .art { width: calc(22 * var(--u)); height: calc(22 * var(--u)); vertical-align: -0.35em; }
+
+/* ---- Editing the village (src/ui/editstrip.ts) ------------------------------------------- */
+
+#ui.editing :is(#top, #progress, #toolbar, #places, #palette, #panel, #guide) { display: none !important; }
+#edit-strip .piece { min-width: calc(56 * var(--u)); }
+#edit-strip .btn.quiet[aria-pressed] { opacity: 1; }
+#edit-strip .btn.quiet[aria-pressed="false"] { background: var(--paper); box-shadow: 0 calc(2 * var(--u)) 0 #c4d195; }
+#edit-strip .btn.go { padding: 0 calc(14 * var(--u)); }
+/* Cancel was tapped with changes made: the next tap drops them. */
+#edit-strip .close.sure { outline: calc(3 * var(--u)) solid var(--coral); outline-offset: calc(2 * var(--u)); }

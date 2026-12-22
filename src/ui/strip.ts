@@ -31,7 +31,7 @@ export function stripBox(strip: Element): StageRect | null {
   return r;
 }
 
-/** A strip's behaviour: its row scrolls sideways, and a pull down closes it. */
+/** A strip's behaviour: its row scrolls sideways, and a pull down closes it. `stop` lets go of the page when the strip goes. */
 export class Strip {
   private view: HTMLElement;
   private track: HTMLElement;
@@ -42,6 +42,7 @@ export class Strip {
   private running = false;
   private last = 0;
   private more = '';
+  private life = new AbortController();
 
   constructor(readonly root: HTMLElement, close: () => void) {
     this.view = root.querySelector<HTMLElement>('.view')!;
@@ -51,7 +52,14 @@ export class Strip {
       const watch = new ResizeObserver(() => this.measure());
       watch.observe(this.view);
       watch.observe(this.track);
+      this.life.signal.addEventListener('abort', () => watch.disconnect());
     }
+  }
+
+  /** Call when the strip is taken off the page. */
+  stop(): void {
+    this.speed = 0;
+    this.life.abort();
   }
 
   /** Where the row is scrolled to, to come back to it. */
@@ -88,6 +96,7 @@ export class Strip {
 
   private listen(close: () => void): void {
     const root = this.root;
+    const { signal } = this.life;
     let id = -1;
     let mode: '' | 'row' | 'pull' = '';
     let swiped = false;
@@ -127,7 +136,7 @@ export class Strip {
       if (dt > 0) this.speed = 0.6 * ((lastX - now.x) / dt) * 1000 + 0.4 * this.speed;
       lastX = now.x;
       when = e.timeStamp;
-    });
+    }, { signal });
     const end = (e: PointerEvent): void => {
       if (e.pointerId !== id) return;
       id = -1;
@@ -139,8 +148,8 @@ export class Strip {
       } else if (e.timeStamp - when < 80 && Math.abs(this.speed) > SLOWEST) this.glide();
       mode = '';
     };
-    window.addEventListener('pointerup', end);
-    window.addEventListener('pointercancel', end);
+    window.addEventListener('pointerup', end, { signal });
+    window.addEventListener('pointercancel', end, { signal });
     // A swipe never presses what is under it.
     root.addEventListener('click', (e) => {
       if (!swiped || e.detail === 0) return;

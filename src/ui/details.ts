@@ -45,6 +45,8 @@ interface Parts {
   facts: string;
   middle?: string;
   actions?: string;
+  /** What lies over the strip's right end: moving it, and clearing it, well away from the green button. */
+  quiet?: string;
 }
 
 const REGION_ICONS: Record<string, IconName> = { valley: 'building', hills: 'mountains', river: 'waves', forest: 'pine', road: 'caravan' };
@@ -76,6 +78,7 @@ export class DetailsStrip {
   readonly root = $('#panel');
   private track = this.root.querySelector<HTMLElement>('.track')!;
   private acts = this.root.querySelector<HTMLElement>('.acts')!;
+  private over = this.root.querySelector<HTMLElement>('.over')!;
   private strip: Strip;
   private subject: Subject | null = null;
   private key = '';
@@ -132,6 +135,7 @@ export class DetailsStrip {
     this.track.innerHTML = `<span class="who">${p.who}</span><div class="name"><h2>${p.name}${p.tags ?? ''}</h2><div class="facts">${p.facts}</div></div>`
       + `<div class="middle">${p.middle ?? ''}</div>`;
     this.acts.innerHTML = p.actions ?? '';
+    this.over.innerHTML = p.quiet ?? '';
     this.strip.measure();
     if (fresh) this.strip.to(0);
     return true;
@@ -224,10 +228,11 @@ export class DetailsStrip {
     if (el && to) markShort(el, priceOf(state, BUILDINGS[to], upgradePrice(b.kind)!));
   }
 
-  /** Moving a building and clearing it, the quiet things that can be done with any of them. */
-  private broom(b: Building): string {
-    const move = button('quiet', 'move', 'Move', icon('glove'));
-    return move + (BUILDINGS[b.kind].removable === false ? '' : button('quiet', 'remove', `Clear ${BUILDINGS[b.kind].name}`, icon('sweep')));
+  /** Moving a building and clearing it (or cancelling its work): what can be done with any of them. */
+  private quiet(b: Building): string {
+    const site = b.construction;
+    return button('quiet', 'move', 'Move', icon('glove')) + (site ? button('quiet', 'remove', `Cancel work on ${BUILDINGS[site.kind].name}`, icon('sweep'))
+      : BUILDINGS[b.kind].removable === false ? '' : button('quiet', 'remove', `Clear ${BUILDINGS[b.kind].name}`, icon('sweep')));
   }
 
   /** The button that improves a building in place, or says what opens it. `rank` is `also` beside something more pressing. */
@@ -254,7 +259,7 @@ export class DetailsStrip {
     this.write(`site|${b.id}|${site.kind}|${site.startedAt}`, awningOf(site.kind), () => ({
       who: pictureOf(site.kind, this.baseUrl), name: target.name, facts: factsHtml(factsOf(target).slice(0, 3)),
       middle: progress('building', 'Under construction'),
-      actions: button('quiet', 'remove', `Cancel work on ${target.name}`, icon('sweep')),
+      quiet: this.quiet(b),
     }));
     const total = target.buildSeconds ?? 0;
     const elapsed = Math.max(0, state.time - site.startedAt);
@@ -269,7 +274,7 @@ export class DetailsStrip {
       facts: `<span class="fact">${icon('villagers')}${dyn('residents')}</span><span class="fact"><span data-dyn="mood"></span>${dyn('happy')}</span>`,
       middle: `<div class="needs">${NEED_ORDER.map((need) => `<button class="need" data-act="need" data-need="${need}">`
         + `${icon(iconName(NEED_INFO[need].emoji))}<span class="bar"><i data-dyn="need-${need}"></i></span><b data-dyn="state-${need}"></b></button>`).join('')}</div>`,
-      actions: this.upgrade(state, b) + this.broom(b),
+      actions: this.upgrade(state, b), quiet: this.quiet(b),
     }));
     setText(this.dyn('residents')!, `${b.residents}/${def.housing}`);
     const mood = this.dyn('mood')!;
@@ -308,6 +313,7 @@ export class DetailsStrip {
       middle: `<div class="needs era-needs">${needs.map((need, i) => this.eraNeed(need, i)).join('')}</div>`,
       actions: (ERAS[state.era + 1] ? this.upgrade(state, b) : '')
         + button('also', 'orders', 'Order board', icon('orders')) + button('also', 'perks', 'Automation', icon('automation')),
+      quiet: this.quiet(b),
     }));
     needs.forEach((need, i) => {
       const el = need.met || need.building ? null : this.dyn(`era-have-${i}`);
@@ -358,7 +364,8 @@ export class DetailsStrip {
         name: crop ? crop.name : 'Field', tags: this.auto(state, b), facts: factsHtml(facts),
         middle: this.stuck(b) + (crop && !ripe ? progress(goodIcon(crop.kind), 'Growing', paceNote(pace)) : '') + (row ? `<div class="keep">${row}</div>` : ''),
         actions: (ripe ? button('go', 'harvest', `Harvest ${crop!.name.toLowerCase()}`, `${icon('sickle')}<span><b>Harvest</b></span>`) : '')
-          + this.cart(state, b) + this.broom(b),
+          + this.cart(state, b),
+        quiet: this.quiet(b),
       };
     });
     if (!crop || ripe) return;
@@ -384,7 +391,8 @@ export class DetailsStrip {
         who: pictureOf(b.kind, this.baseUrl), name: def.name, tags: this.auto(state, b), facts: factsHtml(factsOf(def).slice(0, 3)),
         middle: this.stuck(b) + (waiting ? from : ready ? '' : progress(goodIcon(p.good), `${p.name} on the way`, paceNote(pace))),
         actions: (ready ? button('go', 'collect', `Collect ${p.goods} ${p.name.toLowerCase()}${p.food ? ` and ${p.food} food` : ''}`, `<span><b>Collect</b><span class="price">${batch}</span></span>`) : '')
-          + this.upgrade(state, b, ready ? 'also' : 'go') + this.cart(state, b) + this.broom(b),
+          + this.upgrade(state, b, ready ? 'also' : 'go') + this.cart(state, b),
+        quiet: this.quiet(b),
       };
     });
     if (ready || waiting) return;
@@ -399,7 +407,7 @@ export class DetailsStrip {
     this.write(`other|${b.id}|${b.kind}|${upgradeError(state, b)}`, awningOf(b.kind), () => ({
       who: pictureOf(b.kind, this.baseUrl), name: def.name, facts: factsHtml(factsOf(def).slice(0, 4)),
       middle: def.upgradeTo ? '' : `<p class="about">${escapeHtml(def.desc)}</p>`,
-      actions: this.upgrade(state, b) + this.broom(b),
+      actions: this.upgrade(state, b), quiet: this.quiet(b),
     }));
   }
 }
