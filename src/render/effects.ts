@@ -8,7 +8,7 @@ import { tileIndex } from '../sim/state';
 import { uploadFirst } from './upload';
 import { noiseTexture } from './noise';
 import { LAMP } from './harbour';
-import { SKY_GLSL, type Atmosphere } from './sky';
+import { FOG_GLSL, SKY_GLSL, type Atmosphere } from './sky';
 import { WildLand } from './wild';
 
 const TAU = Math.PI * 2;
@@ -73,6 +73,8 @@ uniform vec4 uCloud;     // clouds drifting over (see sky.ts)
 uniform vec3 uSkyLow;
 uniform vec3 uSkyTop;
 uniform vec2 uSkyScreen;
+uniform vec4 uFog;       // the sea's fog, and its colour (see sky.ts)
+uniform vec3 uMistColor;
 uniform vec3 uFoam;
 uniform vec3 uBed;       // the ground under ponds and rivers
 uniform vec3 uSand;
@@ -89,6 +91,7 @@ uniform vec4 uTide;      // how far the swell has rolled in (xyz), and how many 
 uniform vec3 uBeam;      // the lighthouse's beam: the way it points, how bright
 varying vec2 vTile;
 ${SKY_GLSL}
+${FOG_GLSL}
 
 // Rain on the pond: rings spreading from where drops land, one possible drop per
 // cell of a small grid, each cell on its own beat. More cells land as it rains harder.
@@ -260,6 +263,7 @@ void main() {
     }
     gl_FragColor.rgb = mix(gl_FragColor.rgb, skyBehind(), smoothstep(16.0, 40.0, -vTile.y - max(0.0, vTile.x - 60.0) * 0.6) * salt);
   }
+  if (uFog.x > 0.0) gl_FragColor.rgb = mix(gl_FragColor.rgb, uMistColor, min(0.94, seaFogAt(uNoise, vec3(vTile.x, 0.0, vTile.y)) * (0.95 + salt * 0.25)));
   #include <colorspace_fragment>
 }`;
 
@@ -347,6 +351,8 @@ export class Water {
       uSkyLow: air.uSkyLow,
       uSkyTop: air.uSkyTop,
       uSkyScreen: air.uSkyScreen,
+      uFog: air.uFog,
+      uMistColor: air.uMistColor,
       uPhase: { value: this.phase },
       uShallow: { value: new THREE.Color(0x6cc3e8) },
       uDeep: { value: new THREE.Color(0x3b93cf) },

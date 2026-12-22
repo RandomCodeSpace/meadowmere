@@ -4,6 +4,7 @@
 // numbers each frame with nothing made or thrown away per frame.
 
 import * as THREE from 'three';
+import type { Atmosphere } from './sky';
 import { uploadFirst } from './upload';
 
 // ---- Rain ------------------------------------------------------------------------
@@ -119,6 +120,90 @@ export class Rain {
     u.uTime.value.set(time % 600, scale);
     u.uColor.value.setRGB(snowing ? 1 : 0.9, snowing ? 1 : 0.94, 1).multiply(light);
     u.uAlpha.value = snowing ? 0.85 : 0.42 + 0.25 * amount;
+  }
+}
+
+// ---- Fog banks -------------------------------------------------------------------
+
+const MAX_BANKS = 20;
+
+const BANK_VERTEX = /* glsl */ `
+attribute vec4 bank;     // its spot (0 to 1 twice), its size, its height
+uniform vec3 uCentre;    // the ground at the middle of the view (x, z), and how far the banks spread about it
+uniform vec4 uFog;       // thickness, how far west it has come (x), drift (see sky.ts)
+uniform vec3 uRight;
+uniform vec3 uUp;
+varying vec2 vUv;
+varying float vThick;
+void main() {
+  vUv = position.xy;
+  float spread = uCentre.z;
+  // Each bank belongs to a spot on the map that drifts west; it wraps round, unseen, at the ends of a square that follows the view.
+  vec2 at = fract(bank.xy - uFog.zw * vec2(9.0, -4.0) - uCentre.xy / spread) - 0.5;
+  vec2 spot = uCentre.xy + at * spread;
+  float edge = max(abs(at.x), abs(at.y));
+  float ashore = smoothstep(uFog.y + 4.0, uFog.y + 40.0, spot.x);
+  vThick = uFog.x * ashore * smoothstep(0.5, 0.4, edge);
+  float size = 7.0 + bank.z * 8.0;
+  vec3 p = vec3(spot.x, 1.0 + bank.w * 2.0, spot.y) + uRight * position.x * size + uUp * position.y * size * 0.42;
+  gl_Position = vThick > 0.002 ? projectionMatrix * viewMatrix * vec4(p, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
+}`;
+
+const BANK_FRAGMENT = /* glsl */ `
+uniform sampler2D uNoise;
+uniform vec4 uFog;
+uniform vec3 uMistColor;
+uniform vec2 uSkyScreen;
+varying vec2 vUv;
+varying float vThick;
+void main() {
+  float d = length(vUv);
+  if (d > 1.0) discard;
+  float wisp = texture2D(uNoise, vUv * vec2(0.23, 0.1) + uFog.zw * 3.0 + vThick).r;
+  float soft = (1.0 - d * d) * (1.0 - d * d);
+  // Clear in the middle of the screen, where the player looks and taps.
+  float middle = smoothstep(0.2, 0.9, length((gl_FragCoord.xy / uSkyScreen - 0.5) * vec2(1.6, 2.0)));
+  gl_FragColor = vec4(uMistColor * 1.04, vThick * soft * smoothstep(0.2, 0.75, wisp) * middle * 0.75);
+  #include <colorspace_fragment>
+}`;
+
+/**
+ * Banks of the sea's fog rolling in over the shore, above the low mist that
+ * lies on the ground and the water (see sky.ts). One draw, none in clear air;
+ * the banks move in the shader, so nothing is updated per bank.
+ */
+export class FogBanks {
+  private mesh: THREE.InstancedMesh;
+  private centre = new THREE.Vector3();
+
+  constructor(scene: THREE.Scene, right: THREE.Vector3, up: THREE.Vector3, private air: Atmosphere['uniforms']) {
+    const geometry = new THREE.InstancedBufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3));
+    geometry.setIndex([0, 1, 2, 0, 2, 3]);
+    const banks = new Float32Array(MAX_BANKS * 4);
+    // Spread evenly, not at random, so they never all gather in one place.
+    for (let i = 0; i < MAX_BANKS; i++) banks.set([(i * 0.618) % 1, (i * 0.7549) % 1, (i * 0.382) % 1, (i * 0.271) % 1], i * 4);
+    geometry.setAttribute('bank', new THREE.InstancedBufferAttribute(banks, 4));
+    this.mesh = new THREE.InstancedMesh(geometry, new THREE.ShaderMaterial({
+      vertexShader: BANK_VERTEX, fragmentShader: BANK_FRAGMENT,
+      uniforms: {
+        uCentre: { value: this.centre }, uRight: { value: right }, uUp: { value: up }, uNoise: air.uAtmoNoise,
+        uFog: air.uFog, uMistColor: air.uMistColor, uSkyScreen: air.uSkyScreen,
+      },
+      // Over the picture, not in it: a bank would cut a hard line where it meets a roof.
+      transparent: true, depthWrite: false, depthTest: false,
+    }), MAX_BANKS);
+    this.mesh.frustumCulled = false;
+    this.mesh.matrixAutoUpdate = false;
+    this.mesh.renderOrder = 16;
+    this.mesh.visible = false;
+    scene.add(this.mesh);
+  }
+
+  /** The middle of the view on the ground, and how far the screen reaches from it (tiles). */
+  update(x: number, z: number, reach: number): void {
+    this.mesh.visible = this.air.uFog.value.x > 0.01 && x + reach > this.air.uFog.value.y;
+    this.centre.set(x, z, Math.max(48, reach * 2.2));
   }
 }
 

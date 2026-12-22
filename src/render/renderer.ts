@@ -28,9 +28,10 @@ import { boatingWeather, lanternNight, swimmingWeather } from '../sim/water';
 import { Critters, POND_Y, petYards, pondDecor, type Spot } from './life';
 import { GROUND_COLOR, GroundCover, cornerIndex, grassColors } from './ground';
 import { Detail, ModelPool, SHADOW_LAYER } from './instances';
-import { Birds, Fireflies, LampGlows, MAX_FIREFLIES, Rain } from './outdoors';
+import { Birds, Fireflies, FogBanks, LampGlows, MAX_FIREFLIES, Rain } from './outdoors';
 import { Atmosphere, skyBackdrop, type SwayShape } from './sky';
 import { emptySky, skyAt, type Sky } from '../sim/weather';
+import { seaFog } from '../sim/vista';
 import { automated } from '../sim/perks';
 import { missingNeed } from '../sim/places';
 import { sightHeight, tilesInSight } from './pick';
@@ -917,6 +918,7 @@ export class GameRenderer {
   private shores: Shores | null = null;
   private landMaterial = landMaterial(this.wild);
   private lighthouse: LighthouseLight;
+  private fogBanks: FogBanks;
   /** The scenery past the map's edge (see border.ts). */
   private border: Border;
   private terrain: THREE.Mesh;
@@ -1151,6 +1153,7 @@ export class GameRenderer {
     this.hearts = new Hearts(this.scene, this.camera.quaternion);
     this.ripples = new Ripples(this.scene);
     this.rain = new Rain(this.scene, RIGHT);
+    this.fogBanks = new FogBanks(this.scene, RIGHT, UP, this.atmosphere.uniforms);
     this.lampGlows = new LampGlows(this.scene, RIGHT, UP);
     this.waterLights = new WaterLights(this.scene, RIGHT, UP, models, this.material);
     this.fireflies = new Fireflies(this.scene, RIGHT, UP);
@@ -3368,7 +3371,9 @@ export class GameRenderer {
   private updateWeather(state: GameState, time: number, dt: number): void {
     const sky = skyAt(state, this.sky);
     const atmo = this.atmosphere;
-    atmo.update(sky, dt);
+    const fog = this.effects ? seaFog(state) : 0;
+    atmo.update(sky, dt, fog);
+    this.fogBanks.update(this.view.x, this.view.z, (this.halfW + Math.sqrt(3) * this.halfH) / Math.SQRT2);
     if (atmo.shadowsMoved) {
       atmo.shadowsMoved = false;
       this.shadowsDirty = true;
@@ -3385,7 +3390,7 @@ export class GameRenderer {
       + this.waterLights.update(time, dt, atmo.lights * (0.3 + 0.7 * atmo.night), lanternNight(state));
     this.wheelAngle = (this.wheelAngle + dt * 1.2) % (Math.PI * 2000);
     this.rain.update(rain, fx ? sky.snow : 0, windX, windZ, this.view.x, this.view.z, this.view.span, time, atmo.unlit);
-    this.lighthouse.update(time, atmo.lights * (0.2 + 0.8 * atmo.night), sky.mist);
+    this.lighthouse.update(time, atmo.lights * (0.2 + 0.8 * atmo.night), atmo.uniforms.uFog.value.x);
     this.layoutGlows(state);
     this.lampGlows.update(atmo.lights * (0.3 + 0.7 * atmo.night), time);
 

@@ -36,6 +36,7 @@ void main() {
 
 const BEAM_FRAGMENT = /* glsl */ `
 uniform vec4 uTurn;
+uniform float uGold;
 varying vec3 vBeam;
 void main() {
   float light;
@@ -47,8 +48,10 @@ void main() {
     float across = 1.0 - vBeam.y * vBeam.y;
     light = across * across * pow(1.0 - vBeam.x, 1.5) * uTurn.z;
   }
+  // Added to a dark night; in bright fog it takes a little of what is behind it, so it stays gold instead of going white.
   gl_FragColor = vec4(vec3(1.0, 0.72, 0.32) * light, 1.0);
   #include <colorspace_fragment>
+  gl_FragColor.a = min(1.0, light * 1.5) * uTurn.w * uGold;
 }`;
 
 /** The lamp and the turning beam. */
@@ -59,6 +62,7 @@ export class LighthouseLight {
     uTurn: { value: new THREE.Vector4(1, 0, 0, 0) },
     uRight: { value: new THREE.Vector3() },
     uUp: { value: new THREE.Vector3() },
+    uGold: { value: 0 },
   };
   /** The way it points along the map (x, z), and how bright it falls on the water (z): read by the sea (see effects.ts). */
   readonly onWater = new THREE.Vector3(1, 0, 0);
@@ -80,7 +84,8 @@ export class LighthouseLight {
     geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(LAMP.x, LAMP.height, LAMP.z), REACH);
     this.mesh = new THREE.Mesh(geometry, new THREE.ShaderMaterial({
       vertexShader: BEAM_VERTEX, fragmentShader: BEAM_FRAGMENT, uniforms: this.uniforms,
-      transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+      transparent: true, depthWrite: false, side: THREE.DoubleSide,
+      blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
     }));
     this.mesh.matrixAutoUpdate = false;
     this.mesh.renderOrder = 17;
@@ -105,8 +110,9 @@ export class LighthouseLight {
     const z = Math.sin(a);
     // Shaded towards the land: a hint of it passes over the village, most of it goes out to sea.
     const seaward = 0.22 + 0.78 * Math.min(1, Math.max(0, x * 1.6 + 0.5));
-    const beam = lit * seaward * (0.55 + 0.45 * Math.min(1, fog * 1.5));
+    const beam = lit * seaward * (0.55 + 0.1 * Math.min(1, fog * 1.5));
     this.uniforms.uTurn.value.set(x, z, beam * 0.34, lit * (0.75 + 0.25 * Math.min(1, fog)));
+    this.uniforms.uGold.value = Math.min(1, fog * 1.4);
     this.onWater.set(x, z, beam * night);
   }
 }

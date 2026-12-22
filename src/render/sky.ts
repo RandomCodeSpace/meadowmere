@@ -8,7 +8,7 @@
 
 import * as THREE from 'three';
 import { noiseTexture } from './noise';
-import { SEASON_BLEND, SUNRISE, SUNSET } from '../sim/defs';
+import { MAP_W, SEASON_BLEND, SUNRISE, SUNSET } from '../sim/defs';
 import type { Sky } from '../sim/weather';
 import type { WaterLight } from './effects';
 
@@ -137,6 +137,7 @@ uniform sampler2D uAtmoNoise;
 uniform vec4 uCloud;      // drift x, drift z, where cover starts, how dark its shadow is
 uniform vec4 uMist;       // density, drift x, drift z, unused
 uniform vec3 uMistColor;
+uniform vec4 uFog;        // the sea's fog: thickness, how far west it has come (x), drift x, drift z
 uniform float uWet;
 uniform vec3 uSheen;
 uniform vec3 uWindowGlow;
@@ -158,6 +159,21 @@ float atmoPuddle = 0.0;
 export const SKY_GLSL = /* glsl */ `
 vec3 skyBehind() {
   return mix(uSkyLow, uSkyTop, smoothstep(0.3, 1.05, gl_FragCoord.y / uSkyScreen.y));
+}`;
+
+/**
+ * How much of the sea's fog lies over a point: thick out at sea and thinning
+ * inland, in banks with clearer air between them, and lighter in the middle of
+ * the screen, so that what the player looks at stays clear.
+ */
+export const FOG_GLSL = /* glsl */ `
+float seaFogAt(sampler2D clouds, vec3 at) {
+  float ashore = smoothstep(uFog.y, uFog.y + 30.0, at.x);
+  if (ashore <= 0.0) return 0.0;
+  float bank = smoothstep(0.34, 0.64, texture2D(clouds, at.xz * vec2(0.021, 0.033) + uFog.zw).r * 0.7 + texture2D(clouds, at.zx * 0.057 - uFog.wz * 1.7).r * 0.3);
+  float low = 1.0 - smoothstep(0.3 + bank, 1.0 + bank * 2.6, at.y);
+  vec2 off = (gl_FragCoord.xy / uSkyScreen - 0.5) * vec2(1.5, 2.0);
+  return uFog.x * ashore * low * (0.24 + 0.66 * bank + 0.16 * ashore) * (0.5 + 0.5 * smoothstep(0.15, 0.85, length(off)));
 }`;
 
 /** Per vertex: where it is in the world (x, height, z), how much it faces up, and whether it is a lit window. */
@@ -277,6 +293,7 @@ const ATMO_FRAGMENT = /* glsl */ `
     float low = 1.0 - smoothstep(0.0, 0.3 + bank * 1.3, vAtmo.y);
     gl_FragColor.rgb = mix(gl_FragColor.rgb, uMistColor, uMist.x * low * (0.12 + 0.88 * bank));
   }
+  if (uFog.x > 0.0) gl_FragColor.rgb = mix(gl_FragColor.rgb, uMistColor, seaFogAt(uAtmoNoise, vAtmo.xyz) * 0.9);
   // Far behind the northern and western edges the land melts into the sky, its low ground first and the tops last (by the sea further off).
   float behind = max(-vAtmo.x, -vAtmo.z - max(0.0, vAtmo.x - 60.0) * 0.5) - max(vAtmo.y, 0.0) * 0.8;
   #ifdef LAND
@@ -293,7 +310,7 @@ function patchShader(shader: THREE.WebGLProgramParametersWithUniforms, uniforms:
     .replace('#include <color_vertex>', `#include <color_vertex>\n${LIT_VERTEX}`)
     .replace('#include <project_vertex>', `#include <project_vertex>\n${ATMO_VERTEX}`);
   shader.fragmentShader = shader.fragmentShader
-    .replace('#include <common>', `#include <common>\n${ATMO_UNIFORMS}\n${SKY_GLSL}\nvarying vec4 vAtmo;\nvarying vec2 vLit;`)
+    .replace('#include <common>', `#include <common>\n${ATMO_UNIFORMS}\n${SKY_GLSL}\n${FOG_GLSL}\nvarying vec4 vAtmo;\nvarying vec2 vLit;`)
     .replace('#include <color_fragment>', `#include <color_fragment>\n${SEASON_COLOR}\ndiffuseColor.rgb *= 1.0 - uWet * 0.2;\n${SNOW_COLOR}`)
     .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vLit.x * uWindowGlow;')
     .replace('#include <opaque_fragment>', `#include <opaque_fragment>\n${ATMO_FRAGMENT}`);
@@ -342,6 +359,7 @@ export class Atmosphere {
     uCloud: { value: new THREE.Vector4() },
     uMist: { value: new THREE.Vector4() },
     uMistColor: { value: new THREE.Color() },
+    uFog: { value: new THREE.Vector4() },
     uWet: { value: 0 },
     uSheen: { value: new THREE.Color() },
     uWindowGlow: { value: new THREE.Color() },
@@ -395,6 +413,7 @@ export class Atmosphere {
   private flutter = new THREE.Vector2();
   private cloudDrift = new THREE.Vector2();
   private mistDrift = new THREE.Vector2();
+  private fogDrift = new THREE.Vector2();
   private nextFlash = 4;
   private flashes = 0;
   private first = true;
@@ -420,8 +439,8 @@ export class Atmosphere {
       .replace('#include <begin_vertex>', `#include <begin_vertex>\n${SWAY_VERTEX}`);
   }
 
-  /** Moves the light and the weather on. `dt` in seconds of the render clock. */
-  update(sky: Sky, dt: number): void {
+  /** Moves the light and the weather on. `fog`: how thick the fog off the sea is (see vista.ts). `dt` in seconds of the render clock. */
+  update(sky: Sky, dt: number, fog: number): void {
     const t = sky.day;
     // ---- Colours of the hour
     let i = 0;
@@ -570,6 +589,11 @@ export class Atmosphere {
     const sunlit = clamp01(sunPower / 2.6) * (1 - this.night);
     this.uniforms.uCloud.value.set(this.cloudDrift.x, this.cloudDrift.y, 0.78 - sky.cloud * 0.42, 0.3 * patchy * sunlit);
     this.uniforms.uMist.value.set(sky.mist * 0.6, this.mistDrift.x, this.mistDrift.y, 0);
+    // The sea's fog rolls in to the west, whatever the breeze: a thin bank stays off the shore, the thickest reaches the valley.
+    this.fogDrift.x = (this.fogDrift.x + dt * 0.0055) % 1;
+    this.fogDrift.y = (this.fogDrift.y + dt * 0.0012) % 1;
+    this.uniforms.uFog.value.set(fog, MAP_W + 4 - 52 * fog, this.fogDrift.x, this.fogDrift.y);
+    low.lerp(mistColor, fog * 0.55);
 
     // ---- The wind in things that sway
     const strength = sky.wind;
