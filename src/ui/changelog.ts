@@ -69,6 +69,12 @@ export const CHANGELOG: ChangeEntry[] = [
       'There are now four resources: coins, food, wood and stone. Goods your village had in store were paid out in coins at full price, and planks became wood again.',
       'Before you raise your town hall, bring every building up to date. The town hall shows what is missing, and a tap takes you there.',
       'Improvements and new town halls now take from 30 seconds to 30 minutes of play. Buildings keep working meanwhile. Stop the work to get everything back.',
+      'Your village can now grow through seven ages: Hamlet, Village, Town, Steam Town, Electric City, Green City and Sky City.',
+      'Every building has a level for each age, with a new name, a new look and more use. What you build late is built at the level of your age.',
+      'You build with steel and brick from the Steam Town on, and with composite and glass from the Green City on. What is in your store changes with them.',
+      'The school teaches 12 more skills, for the Green City and the Sky City.',
+      'A village from before keeps its people, land and buildings. A Market Town is a Steam Town now, and a City an Electric City.',
+      'The travelling merchant now trades with you when your stores are full too.',
     ],
   },
   {

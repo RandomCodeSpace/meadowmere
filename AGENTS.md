@@ -67,9 +67,19 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   `variants.ts` picks which look-alike model (`MODEL_VARIANTS`, `ANIMAL_VARIANTS`, `CITIZEN_BODIES`,
   `CITIZEN_HEADS` in `defs.ts`) each tree, rock, animal and villager is drawn with, from a hash.
   `BUILDING_ROWS` in `defs.ts` has one row for each building with all its levels: a value is the same at every level, or a
-  list with one for each level (`null` where a level has none). `BUILDINGS` is made from it, a kind for each level (`barn`, `barn_2`, …).
+  list with one for each level (`null` where a level has none). `BUILDINGS` is made from it, a kind for each level. **The level is
+  the age**: `barn` is of the Hamlet, `barn_2` of the Village, up to `barn_7`; what opens later starts later (`from`), so a
+  mine is `mine` (age 4), then `mine_5`. `LEVEL_OF` and `BASE_KIND` read a kind; never cut its name apart.
+  What an improvement costs comes from one number for each age (`IMPROVE_COINS`, `IMPROVE_MATERIAL`, `IMPROVE_XP`) times
+  the row's `size`: those tables, and the row of the town hall, are the pace of the game. `BuildingDef.improve` is the price
+  of the step into a level; `cost`, `wood` and `stone` are the price of one built new at that level, which is all steps together.
+  A village builds at the level of its age: `defNow(state, kind)` says what a kind is then, with its name, price and picture.
+  Menus and prices read that, never `BUILDINGS[kind]`, and data names the first kind of a family.
   Buildings improve in place along `upgradeTo` (chains of any length: data in `defs.ts` only); code that
   looks for a kind by name uses `isKind(kind, 'market')` or `townHall(state)` so every tier counts.
+  `improve.ts` is "improve all": `improveAllPlan(state, kind)` says what every building of a family still costs up to the
+  village's age, `improveAll` begins as many as can be paid and goes on by itself as coins and materials come in
+  (`state.improveAll`, saved as `ia`), first asked first served, `stopImproveAll` begins no more. Each step is an ordinary improvement.
   Improving takes time (`improveSeconds`: `IMPROVE_SECONDS` by level, `EraDef.raiseSeconds` for the hall;
   never over 30 minutes), any number at once. `upgradeBuilding` pays and sets `Building.improvement`;
   until `finishImprovement` the building stays what it was and keeps working. `cancelImprovement` gives
@@ -79,7 +89,7 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   with the era: `EraDef.materials`): coins without limit, and food, wood and stone in one store
   (`state.food`, `.wood`, `.stone`) with one limit for each (`state.storage`: `BASE_STORAGE`, the hall, barns).
   One action gives one thing: a crop is food, a producer gives `produce.gives`. A harvest or batch goes in
-  whole or waits (`waitsForRoom`); trees, rocks, fish taken by hand and refunds always go in. Everything
+  whole or waits (`waitsForRoom`); trees, rocks, fish taken by hand, the merchant's swaps and refunds always go in. Everything
   costs coins and at most one of wood and stone. Buildings that make nothing themselves help others with
   one number (`BuildingDef.helps`, worked out in `refreshBonuses`). `resources.ts` has the words and numbers
   the interface shows (`flows`: income and use a minute).
@@ -87,8 +97,9 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   that was paid (improvements too) for a finished one; experience for building is paid once for each the
   village has ever had at once (`state.raised`, saved as `xb`); the merchant's swaps lose a little.
   `pnpm balance -- --loopholes-only` hunts for ways round this in played villages, and must find none.
-  `eras.ts` is the five settlement eras (`ERAS` in `defs.ts`: Hamlet, Village, Town, Market Town,
-  City). The era is the town hall's tier (`state.era`, derived): raising the hall needs the era's
+  `eras.ts` is the seven settlement eras, or ages (`ERAS` in `defs.ts`: Hamlet, Village, Town, Steam Town,
+  Electric City, Green City, Sky City; `AGES`). An attentive player reaches them after about 40 minutes, 2.5, 5.5, 10, 16 and
+  24 hours of play: keep it so (`tools/balance/README.md`). The era is the town hall's tier (`state.era`, derived): raising the hall needs the era's
   villagers and happiness, and nothing left behind (`eraNeeds`). `leftBehind` is the one list of what is:
   by group (homes, farm, work, services, storage: `upkeepGroup`), every building without every improvement
   its eras have opened or still being worked on, and every essential that does not stand
@@ -103,8 +114,7 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   round again is passed over without paying. A goal can wait while it is still far off (`Quest.waits`): the goals after it come up first
   (`goalIndex`; `state.quest` stays the first goal that is not paid).
   `looks.ts` says which of the seven ages a building is drawn in: `<kind>_a<age>` (`LOOK_FROM` lists the kinds and
-  their first age). Kept up to date it wears its era's age, and each tier it is behind takes it one age back. Ages past
-  the last era stay out of the pack (`LAST_AGE`).
+  their first age). A building with levels wears the age of its level, so what is behind shows; one without wears its era's age.
   To add anything else with looks by age (fences, villagers, ships, vehicles), name its GLBs `<stem>_a<1..7>` (with
   optional `_2`..`_9` look-alikes and `__<part>` moving parts), include every age up to `LAST_AGE` in `allModelKeys()`
   (`src/render/pack.ts`) and any menu pictures in `thumbnailKeys()`. `ageLookOf` (`looks.ts`) and `packAgeOf` (`pack.ts`)
@@ -156,7 +166,7 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   `research.ts` is what the school teaches: `TECHS` in `defs.ts`, six technologies for each of the seven ages in three
   lines (farm, build, life); the game offers those of the eras that exist (`LAST_TECH_AGE`). One at a time
   (`state.research`), for coins and one of food, wood and stone, in play time only; the school must have the
-  level of the age (`school` to `school_5`, one a village), and teachers make it up to `TEACHERS_QUICKER` quicker. Stopping gives all back.
+  level of the age (`school` to `school_7`, one a village), and teachers make it up to `TEACHERS_QUICKER` quicker. Stopping gives all back.
   A technology does one thing with one number (`TechDef.effect`). Each kind of effect has one function there
   (`yieldMore`, `priceShare`, `reachMore` and so on) that the rules read, so a new technology is only a row of data.
   `keyTechs` are those the next hall asks for (the `research` group of `leftBehind`). The interface reads
@@ -174,7 +184,9 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   What grew wild and canals stay put. Anything new that depends on where a building stands must follow a
   move: derive it from `state.rev`, or settle it in `applyLayout` as for the villagers' routes.
   `save.ts` reads every older save: one without `xb` is from before the four resources, and `OLD_GOODS`,
-  `OLD_CROPS` and their like in `defs.ts` say what its goods, crops and perks become. `SAVE_VERSION` stays 1:
+  `OLD_CROPS` and their like in `defs.ts` say what its goods, crops and perks become. One without `ag` is from before there was
+  a level for every age: `OLD_LEVELS` says which level of today each of its kinds is, and a building gets the level of the
+  age it was drawn in, if that is higher, so nothing falls behind. `SAVE_VERSION` stays 1:
   an older build starts a new village when it cannot read a save.
 - `src/render/` — three.js only. Reads the game state, never changes it. `renderer.ts` draws the
   village; `effects.ts` the pond surface and particles; `ground.ts` grass colours, tufts and
@@ -290,7 +302,7 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   ships 176 px copies of only the thumbnails the menus show. Nothing generated is committed, so it
   cannot fall behind the GLBs, and a machine without Blender builds the game from what is in `art/`.
 - `public/probe.html` — standalone page that measures the real frame rate on a phone.
-- `tests/sim.test.ts` — the rules. `tests/menus.test.ts` — what the menus read: resources, facts, pictures, font. `tests/regions.test.ts` — the outer regions, caravans, the camera limits. `tests/water.test.ts` — fish, the fish book, water buildings, leisure on the water. `tests/coast.test.ts`, `tests/shore.test.ts` — the coast, and saves from before the sea. `tests/vista.test.ts` — the weather's plan, fog, the snow line and wind. `tests/research.test.ts` — research, every effect, the hall's key technologies, saves from before it. `tests/hands.test.ts` — buildings that look after themselves, storage limits, saves. `tests/requests.test.ts` — what villagers wish for, each kind, saves, old order boards. `tests/first-minutes.test.ts` — the first 15 minutes of a player who only follows the guide (`tests/follower.ts`). `tests/resources.test.ts` — the four resources, helpers, and that nothing comes from nothing. `tests/upkeep.test.ts` — nothing left behind, improvements that take time. `tests/sim-cache.test.ts` — the indexes the rules look buildings up in. `tests/helpers.ts` — `improve`, `put`, `catchUp` and other small helpers for tests. `tests/old-saves.test.ts` — real saves from before the four resources (`tests/fixtures/`). `tests/boundaries.test.ts` — fence and wall pieces. `tests/pack.test.ts` — the model pack and thumbnails against
+- `tests/sim.test.ts` — the rules. `tests/menus.test.ts` — what the menus read: resources, facts, pictures, font. `tests/regions.test.ts` — the outer regions, caravans, the camera limits. `tests/water.test.ts` — fish, the fish book, water buildings, leisure on the water. `tests/coast.test.ts`, `tests/shore.test.ts` — the coast, and saves from before the sea. `tests/vista.test.ts` — the weather's plan, fog, the snow line and wind. `tests/research.test.ts` — research, every effect, the hall's key technologies, saves from before it. `tests/hands.test.ts` — buildings that look after themselves, storage limits, saves. `tests/requests.test.ts` — what villagers wish for, each kind, saves, old order boards. `tests/first-minutes.test.ts` — the first 15 minutes of a player who only follows the guide (`tests/follower.ts`). `tests/resources.test.ts` — the four resources, helpers, and that nothing comes from nothing. `tests/upkeep.test.ts` — nothing left behind, improvements that take time. `tests/levels.test.ts` — a level for every age, prices, building at the level of the age, every old kind in every era. `tests/improve.test.ts` — improving all buildings of a family. `tests/sim-cache.test.ts` — the indexes the rules look buildings up in. `tests/helpers.ts` — `improve`, `put`, `catchUp` and other small helpers for tests. `tests/old-saves.test.ts` — real saves from before the four resources (`tests/fixtures/`). `tests/boundaries.test.ts` — fence and wall pieces. `tests/pack.test.ts` — the model pack and thumbnails against
   their sources in `art/`. `tests/places.test.ts` — the map's geometry, the places it lists, picking by line of sight. `tests/e2e/` — the browser play tests.
 
 ## Rules for every agent, on every machine

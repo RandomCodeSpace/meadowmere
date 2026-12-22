@@ -1111,8 +1111,6 @@ export const CROP_ORDER: CropKind[] = ['wheat', 'potato', 'corn', 'pumpkin'];
  * `OLD_CROPS`: harvests used to give goods besides food. A growing crop has
  * its goods paid out as `coins` and stays for the food; one that is gone
  * becomes `now`, the next slower crop, so the field keeps the time it had left.
- * `OLD_HIVE_COINS`: the honey a hive was making. `OLD_CART_COST`: the market
- * cart, a perk that was bought.
  */
 export const OLD_GOODS: Readonly<Record<string, number>> = {
   wheat: 2, carrot: 6, potato: 6, strawberry: 12, corn: 14, cabbage: 16, sunflower: 21, pumpkin: 26,
@@ -1144,7 +1142,9 @@ export const OLD_LEVELS: Readonly<Partial<Record<BuildingKind, readonly number[]
 export const OLD_AGES = 5;
 /** Goals that are gone, and the one that comes in their place. */
 export const OLD_GOALS: Readonly<Record<string, string>> = { ready_homes_0: 'village', ready_farm_0: 'village', ready_services_0: 'village' };
+/** The honey a hive was making. */
 export const OLD_HIVE_COINS = 44;
+/** The market cart, a perk that was bought. */
 export const OLD_CART_COST = 3000;
 
 // ---- Trading ------------------------------------------------------------------
