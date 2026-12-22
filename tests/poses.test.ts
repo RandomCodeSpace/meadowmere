@@ -3,11 +3,15 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { COMING, LIMB, POSE, choosePose, deckHeights, findArms, findHands, posedBody, posedHead, toWater, writeCloth } from '../src/render/poses';
-import { BUILDINGS, CITIZEN_BODIES, CITIZEN_CHILD_HEAD, CITIZEN_HEADS, CITIZEN_JOB_HEADS, CLOTH_COLORS, MAP_W, type BuildingKind } from '../src/sim/defs';
+import { BASE_KIND, BUILDINGS, CITIZEN_BODIES, CITIZEN_CHILD_HEAD, CITIZEN_HEADS, CITIZEN_JOB_HEADS, CLOTH_COLORS, MAP_W, STAY_SECONDS, WORK_SECONDS, type BuildingKind } from '../src/sim/defs';
+import { BUSY, VISITABLE, isBusyPlace, setStressWalkers } from '../src/sim/citizens';
 import { citizenModel } from '../src/sim/looks';
+import { deserialize, type SaveData } from '../src/sim/save';
+import { step } from '../src/sim/sim';
 import { insertBuilding, newGame, removeBuilding, type Building, type Citizen, type GameState } from '../src/sim/state';
 import { isChild } from '../src/sim/variants';
 import { bakeGlb, readModel } from '../tools/assets.mjs';
+import packed from './fixtures/before-four-resources-attentive-3h.json';
 
 const citizen = (id: number, more: Partial<Citizen> = {}): Citizen => ({
   id, home: 1, x: 40.5, y: 40.5, px: 40.5, py: 40.5, dirX: 0, dirY: 1, path: [], pi: 0, state: 'visiting', timer: 3, dest: 2, tint: 0, hidden: false, walking: false, ...more,
@@ -119,5 +123,48 @@ describe('the poses of the villagers', () => {
         expect(out[2]! - 2 * code[2]!).toBeCloseTo(tint.b, 4);
       }
     }
+  });
+});
+
+describe('where villagers go', () => {
+  const village = (): GameState => deserialize(structuredClone(packed) as unknown as SaveData)!;
+
+  it('are every place that has a pose, whatever its tier, and they stay there longer', () => {
+    for (const kind of Object.keys(BUILDINGS) as BuildingKind[]) {
+      if (choosePose(citizen(adult), at(kind)) !== POSE.none && VISITABLE.has(kind)) expect(isBusyPlace(kind), kind).toBe(true);
+    }
+    for (const base of BUSY) {
+      expect(VISITABLE.has(base), base).toBe(true);
+      for (const kind of Object.keys(BUILDINGS) as BuildingKind[]) if (BASE_KIND[kind] === base) expect(VISITABLE.has(kind), kind).toBe(true);
+      expect([adult, child].some((id) => choosePose(citizen(id), at(base)) !== POSE.none), base).toBe(true);
+    }
+    const state = village();
+    const stays = { busy: 0, calls: 0 };
+    const seen = new Map<number, string>();
+    for (let i = 0; i < 4000; i++) {
+      step(state, 0.1);
+      for (const c of state.citizens) {
+        const was = seen.get(c.id);
+        seen.set(c.id, c.state);
+        if (c.state !== 'visiting' || was !== 'going') continue;
+        const busy = isBusyPlace(state.byId.get(c.dest)!.kind);
+        const [min, max] = busy ? WORK_SECONDS : STAY_SECONDS;
+        expect(c.timer).toBeGreaterThanOrEqual(min);
+        expect(c.timer).toBeLessThanOrEqual(max);
+        if (busy) stays.busy++; else stays.calls++;
+      }
+    }
+    expect(stays.busy).toBeGreaterThan(stays.calls);
+    expect(stays.calls).toBeGreaterThan(0);
+  });
+
+  it('change nothing in what the village earns, eats or feels', () => {
+    const quiet = village(), crowded = village();
+    // Forty more walkers roll many more dice, and none of the village's.
+    setStressWalkers(crowded, 40);
+    crowded.rng = quiet.rng;
+    for (let i = 0; i < 4000; i++) { step(quiet, 0.1); step(crowded, 0.1); }
+    const what = (s: GameState): unknown => [s.rng, s.coins, s.food, s.xp, s.time, s.merchant, s.buildings.map((b) => [b.id, b.happiness, b.residents])];
+    expect(what(crowded)).toEqual(what(quiet));
   });
 });

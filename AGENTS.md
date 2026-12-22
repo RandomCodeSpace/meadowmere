@@ -218,6 +218,8 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   from where the rules have them (`choosePose`). No skeletons: the arms are found when a body loads (sleeves must stay
   pieces of their own), the vertex shader turns them, and the pose travels in the whole parts of the cloth colour.
   `GameRenderer.wave(id, seconds)` lets any villager wave.
+  In the rules villagers stay `WORK_SECONDS` where there is something to do (`BUSY` in `citizens.ts`). They roll dice of their
+  own there, so where they walk never changes what trade, orders or happiness bring.
 - `src/input/` — touch and mouse gestures. A tap acts at once; a second one within `DOUBLE_TAP_MS` zooms.
 - `src/ui/` — the DOM interface drawn over the canvas. **Read `docs/menus.md` before you touch a menu.**
   The game is always landscape: canvas and interface sit on one `#stage`, which `styles.css` turns a quarter

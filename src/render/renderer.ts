@@ -679,6 +679,8 @@ function proceduralPlankCrossingGeometry(): THREE.BufferGeometry {
 const SEAT_SIDE = 0.2;
 const SEAT_FRONT = 0.06;
 const SEAT_HIGH = 0.17;
+/** How far from the middle of a tile they stand who have something to do there. */
+const CORNER = 0.21;
 
 /** What the picture remembers of a villager. */
 interface Bearing {
@@ -720,7 +722,7 @@ class Crowd {
   private step = { x: 0, y: 0 };
   /** Seconds each still has to wave, counted while they can be seen. */
   private waves = new Map<number, number>();
-  /** Who sits where: bench id * 2, and 1 more for its right half. */
+  /** Who has which spot: the halves of a bench (its id * 2, and 1 more), and the corners of a tile (below 0, see `spot`). */
   private seats = new Map<number, Citizen>();
   /** Tiles with boards over the water, and how high those lie. */
   private decks: ReadonlyMap<number, number> = new Map();
@@ -841,9 +843,8 @@ class Crowd {
       if (!toWater(state, c.x, c.y, this.step)) return;
       d.face = Math.atan2(this.step.x, this.step.y);
     } else if (pose === POSE.sit) {
-      const seat = [at.id * 2, at.id * 2 + 1].find((s) => { const who = this.seats.get(s); return !who || who.dest !== at.id || who.state !== 'visiting' || !state.citizens.includes(who); });
-      if (seat === undefined) return;
-      this.seats.set(seat, c);
+      const seat = this.spot(state, c, at.id * 2, 2);
+      if (seat === 0) return;
       d.seat = seat;
       d.seatX = at.x + 0.5 + (seat % 2 ? SEAT_SIDE : -SEAT_SIDE) - c.x;
       d.seatY = at.y + 0.5 + SEAT_FRONT - c.y;
@@ -853,7 +854,26 @@ class Crowd {
       const x = Math.min(at.x + def.w - 0.5, Math.max(at.x + 0.5, c.x)), y = Math.min(at.y + def.h - 0.5, Math.max(at.y + 0.5, c.y));
       d.face = Math.atan2(x - c.x, y - c.y);
     }
+    if (pose !== POSE.sit) {
+      // Several may stop on one tile: each takes a corner of it, so that nobody stands in another.
+      d.seat = this.spot(state, c, -4 * (Math.floor(c.y) * MAP_W + Math.floor(c.x) + 1), 4);
+      if (d.seat) {
+        d.seatX = d.seat & 1 ? CORNER : -CORNER;
+        d.seatY = d.seat & 2 ? CORNER : -CORNER;
+      }
+    }
     d.pose = pose;
+  }
+
+  /** Takes the first free one of `count` spots from `first` on, or gives 0. */
+  private spot(state: GameState, c: Citizen, first: number, count: number): number {
+    for (let key = first; key < first + count; key++) {
+      const who = this.seats.get(key);
+      if (who && who !== c && who.state === 'visiting' && who.dest && this.drawn.get(who)?.seat === key && state.citizens.includes(who)) continue;
+      this.seats.set(key, c);
+      return key;
+    }
+    return 0;
   }
 
   /** Makes one villager do a quick friendly hop and squash-and-stretch. */
@@ -912,7 +932,7 @@ class Crowd {
       d.coming = pose !== POSE.none && pose === d.shown ? Math.min(1, d.coming + dt * 4) : Math.max(0, d.coming - dt * 5);
       if (d.coming === 0) d.shown = pose;
       const sitting = d.shown === POSE.sit ? d.coming : 0;
-      if (d.pose === POSE.sit) { stepX = d.seatX; stepY = d.seatY; }
+      if (d.pose !== POSE.none) { stepX = d.seatX; stepY = d.seatY; }
       d.x += (stepX - d.x) * Math.min(1, dt * 7);
       d.y += (stepY - d.y) * Math.min(1, dt * 7);
       const x = c.px + (c.x - c.px) * alpha + d.x;
