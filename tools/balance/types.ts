@@ -386,6 +386,20 @@ export interface BalanceConfig {
   stallMinutes: number;
 }
 
+export interface LoopholeFinding {
+  id: string;
+  category:
+    | 'build_clear' | 'upgrade_clear' | 'plant_clear' | 'move' | 'canal'
+    | 'merchant' | 'orders' | 'storage' | 'wild_regrowth' | 'save_load'
+    | 'time_away' | 'game_speed' | 'local_clock';
+  kind: 'gain' | 'loss' | 'corruption';
+  severity: 'critical' | 'high' | 'medium' | 'low';
+  stateLabel: string;
+  title: string;
+  steps: string[];
+  amounts: string;
+}
+
 export interface BalanceReport {
   schemaVersion: number;
   generatedAt: string;
@@ -399,6 +413,7 @@ export interface BalanceReport {
   buildingVerdicts: BuildingVerdict[];
   neverWorthBuilding: BuildingVerdict[];
   deadEndProbes: DeadEndProbe[];
+  loopholes?: LoopholeFinding[];
   strategies: StrategyAggregate[];
   cropBenchmarks: CropBenchmarkRow[];
 }

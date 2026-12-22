@@ -17,6 +17,8 @@ Flags:
 - `--apm <n>`: maximum actions per active minute for active styles; casual styles act at half this rate (default `24`).
 - `--stall-minutes <n>`: active minutes without goal progress before recording a stall (default `10`).
 - `--styles <a,b>`: optional comma-separated subset of strategy IDs to run.
+- `--loopholes`: also run the generic loophole hunt (`tools/balance/loopholes.ts`) and include findings in the report.
+- `--loopholes-only`: run only the loophole hunt across saved states (fresh, early, mid, late) and exit.
 - `--out <path>`: destination path for the JSON report (default `<tmpdir>/meadowmere-balance.json`).
 
 ## Generic discovery from `defs.ts`
