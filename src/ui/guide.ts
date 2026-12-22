@@ -317,8 +317,8 @@ const FIRST_FIELDS = 2;
 const VILLAGERS_A_FIELD = 4;
 /** And no more homes than fields can feed, with a player who does other things too. */
 const VILLAGERS_FED = 3;
-/** From this happiness on it leaves the homes as they are. */
-const HAPPY = 80;
+/** From this happiness on it leaves the homes as they are, and the coins in the purse: goals ask for more when it is time. */
+const HAPPY = 70;
 
 /**
  * The work that is always there: gather what is ready, sow what stands empty,
