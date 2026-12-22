@@ -129,7 +129,7 @@ describe('model pack', () => {
     const models = decodePack(bytes.slice().buffer as ArrayBuffer);
     const lit = new Map(models.map((m) => [m.name, m.lit ? m.lit.reduce((a, b) => a + b, 0) : 0]));
     for (const key of ['cottage_a1', 'cottage_a3', 'cottage_a5', 'tavern_a4', 'townhall_a2', 'townhall_a5', 'school_a5', 'jetty_a5', 'bridge_a5', 'field_a5',
-      'lamp', 'lantern_post', 'floating_lantern']) {
+      'lamp_a1', 'lamp_a2', 'lamp_a3', 'lamp_a4', 'lamp_a5', 'lantern_post', 'floating_lantern']) {
       expect(lit.get(key), key).toBeGreaterThan(0);
     }
     for (const key of ['tree_oak', 'tree_pine', 'field_a2', 'road', 'rock', 'citizen_body']) expect(lit.get(key) ?? 0, key).toBe(0);

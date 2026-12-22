@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { BUILDINGS, MAP_H, MAP_W, RING, isKind, type BuildingKind } from '../sim/defs';
 import { isDecoration } from '../sim/categories';
+import { PATH_COLOR } from './paths';
 import { hash2, regionAt, smoothNoise, tileIndex, type GameState } from '../sim/state';
 import { CHUNK, CHUNKS_X, CHUNKS_Y, chunkAt } from './instances';
 import { uploadFirst } from './upload';
@@ -156,18 +157,18 @@ export function wearInto(state: Pick<GameState, 'wildBelow' | 'byId' | 'building
 /**
  * The ground up close, for the terrain's fragment shader (sky.ts and wild.ts
  * give it the noise and the map): broad drifts of lighter and deeper grass,
- * grass trodden thin and then to earth around what is built, a soft shade at the
- * foot of it, and where puddles stand in the rain, mostly on worn ground.
+ * grass trodden thin and then to earth around what is built, the paths over it
+ * (see paths.ts), a soft shade at the foot of what stands there, and where puddles
+ * stand in the rain, mostly on worn ground.
  */
 export const GROUND_COLOR = /* glsl */ `
   float broad = texture2D(uAtmoNoise, vWildAt * 0.043 + 0.31).r - 0.5;
   float fine = texture2D(uAtmoNoise, vWildAt.yx * 0.21).r - 0.5;
   float worn = wildLayers.b;
-  if (vPathShade == 0.0) {
-    diffuseColor.rgb *= 1.0 + broad * vec3(0.5, 0.26, 0.3) + fine * 0.16;
-    diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.18, 0.9, 0.85), smoothstep(0.05, 0.4, worn + fine * 0.35));
-    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.54, 0.38, 0.2) * (1.0 + fine * 0.5), 0.88 * smoothstep(0.36, 0.62, worn + fine * 0.7));
-  }
+  diffuseColor.rgb *= 1.0 + broad * vec3(0.5, 0.26, 0.3) + fine * 0.16;
+  diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.18, 0.9, 0.85), smoothstep(0.05, 0.4, worn + fine * 0.35));
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.54, 0.38, 0.2) * (1.0 + fine * 0.5), 0.88 * smoothstep(0.36, 0.62, worn + fine * 0.7));
+${PATH_COLOR}
   diffuseColor.rgb *= 1.0 - 0.38 * wildLayers.a;
   if (uWet > 0.0) {
     float pool = broad * 0.75 + fine * 0.55 + worn * 0.07 - 0.2 + (1.0 - uWet) * 0.12;

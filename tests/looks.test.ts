@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { readModel } from '../tools/assets.mjs';
 import { BUILDINGS, ERAS, type BuildingKind } from '../src/sim/defs';
-import { LAST_AGE, LOOK_FROM, familyBase, lookAge, lookKeys, lookModel, lookOf } from '../src/sim/looks';
+import { LAST_AGE, LOOK_FROM, cornerModel, familyBase, lookAge, lookKeys, lookModel, lookOf } from '../src/sim/looks';
 import { markBuilding } from '../src/render/models';
 import { motionOf, movesByItself } from '../src/render/motion';
 
@@ -25,7 +25,19 @@ describe('looks of the ages', () => {
     // Some buildings only come into the world in a later age.
     expect(lookAge('mine', 0)).toBe(4);
     expect(lookAge('tree_oak', 2)).toBe(0);
-    expect(lookModel('fence', 2)).toBeNull();
+    expect(lookModel('stone_wall', 2)).toBeNull();
+  });
+
+  it('changes the whole street with the era: lamps, fences, carts and benches have no tiers', () => {
+    for (const kind of ['lamp', 'fence', 'cart', 'bench'] as const) {
+      expect(ERAS.map((_, era) => lookModel(kind, era))).toEqual(ERAS.map((_, era) => `${kind}_a${era + 1}`));
+    }
+    expect(cornerModel('fence', 2)).toBe('fence_corner_a3');
+    expect(cornerModel('stone_wall', 2)).toBe('stone_wall_corner');
+    expect(cornerModel('bunting', 2)).toBeNull();
+    expect(lookOf('fence_corner_a3')).toEqual({ kind: 'fence', age: 3 });
+    expect(lookKeys()).toContain('fence_corner_a5');
+    expect(lookKeys(true)).not.toContain('fence_corner_a5');
   });
 
   it('never takes a building back an age when the village moves on or the building improves', () => {

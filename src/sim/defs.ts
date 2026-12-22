@@ -1156,8 +1156,9 @@ export const RING_PRICE_STEP = 100;
 
 // ---- Settlement eras ----------------------------------------------------------
 
-/** What its paths are laid with. */
-export type PathStyle = 'dirt' | 'gravel' | 'cobbles';
+/** What paths are laid with, one for each of the seven ages (src/render/paths.ts paints them). */
+export const PATH_STYLES = ['earth', 'gravel', 'cobbles', 'setts', 'street', 'lane', 'light'] as const;
+export type PathStyle = (typeof PATH_STYLES)[number];
 
 export interface EraDef {
   name: string;
@@ -1187,30 +1188,30 @@ export interface EraDef {
 export const ERAS: readonly EraDef[] = [
   {
     name: 'Hamlet', emoji: '🛖', hall: 'townhall', population: 32,
-    needs: { population: 0, happiness: 0, buildings: [] }, path: 'dirt', regions: [],
-    desc: 'A few thatched cottages and dirt paths around the town hall.',
+    needs: { population: 0, happiness: 0, buildings: [] }, path: 'earth', regions: [],
+    desc: 'A few thatched cottages and earth paths around the town hall.',
   },
   {
     name: 'Village', emoji: '🏡', hall: 'townhall_2', population: 80,
-    needs: { population: 20, happiness: 65, buildings: ['market'] }, path: 'dirt', regions: ['forest', 'river'],
+    needs: { population: 20, happiness: 65, buildings: ['market'] }, path: 'gravel', regions: ['forest', 'river'],
     desc: 'The forest and river open. Upgrade your house, barn, market and workshop. Build a school, keep ducks or raise fish.',
   },
   {
     name: 'Town', emoji: '🏘️', hall: 'townhall_3', population: 150,
-    needs: { population: 55, happiness: 70, buildings: ['tavern', 'school'] }, path: 'gravel', regions: ['hills'],
-    desc: 'Stone houses and gravel streets. Opens the hills, the clock tower, the Inn, the Bakehouse, the boathouse and the water mill.',
+    needs: { population: 55, happiness: 70, buildings: ['tavern', 'school'] }, path: 'cobbles', regions: ['hills'],
+    desc: 'Stone houses and cobbled streets. Opens the hills, the clock tower, the Inn, the Bakehouse, the boathouse and the water mill.',
   },
   {
     name: 'Market Town', emoji: '🏬', hall: 'townhall_4', population: 180,
-    needs: { population: 90, happiness: 75, buildings: ['market_2', 'quarry'] }, path: 'gravel',
+    needs: { population: 90, happiness: 75, buildings: ['market_2', 'quarry'] }, path: 'setts',
     regions: ['road'],
-    desc: 'Brick houses. Opens the western road and its caravans, the mine and the festival tent.',
+    desc: 'Brick houses and rails in the streets. Opens the western road and its caravans, the mine and the festival tent.',
   },
   {
     name: 'City', emoji: '🏙️', hall: 'townhall_5', population: 200,
-    needs: { population: 150, happiness: 80, buildings: ['clock_tower', 'caravan_stop'] }, path: 'cobbles',
+    needs: { population: 150, happiness: 80, buildings: ['clock_tower', 'caravan_stop'] }, path: 'street',
     regions: [],
-    desc: 'Cobbled streets and room for 200 villagers. Opens the founders\' statue.',
+    desc: 'Smooth streets and room for 200 villagers. Opens the founders\' statue.',
   },
 ];
 
@@ -1248,11 +1249,15 @@ export const REGION_ERA = ((): Record<Exclude<Region, 'valley'>, number> => {
   return out;
 })();
 
-/** Path colours (sRGB), a light and a dark for the checkerboard, for each path style. */
+/** Path colours (sRGB), a light and a dark that the surface plays between, for each path style. */
 export const PATH_COLORS: Record<PathStyle, readonly [number, number]> = {
-  dirt: [0xe2cc97, 0xd2b982],
-  gravel: [0xcfc8b8, 0xbdb5a3],
-  cobbles: [0xb4aca2, 0x9c948a],
+  earth: [0xe2cc97, 0xc9ad76],
+  gravel: [0xd8d1c0, 0xbdb5a3],
+  cobbles: [0xbfb8ad, 0x97928b],
+  setts: [0xc48f78, 0xa06d5b],
+  street: [0x99a0a6, 0x868d94],
+  lane: [0xcfe3a6, 0xb7d38a],
+  light: [0xf3f7f9, 0xd3dfe5],
 };
 
 // ---- Day, night and weather ---------------------------------------------------

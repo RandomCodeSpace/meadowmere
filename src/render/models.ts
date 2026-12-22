@@ -2,7 +2,7 @@
 // vertex-coloured geometry, so every model can be drawn with a single shared material.
 
 import * as THREE from 'three';
-import { BUILDINGS, STAND_INS, familyOf, type BuildingKind } from '../sim/defs';
+import { BOUNDARY_CORNERS, BUILDINGS, STAND_INS, familyOf, type BuildingKind } from '../sim/defs';
 import { lookOf } from '../sim/looks';
 import { movesByItself } from './motion';
 import { allModelKeys, decodePack, isGzip, type PackedModel } from './pack';
@@ -336,7 +336,8 @@ export class ModelLibrary {
   assemble(models: PackedModel[]): void {
     for (const model of models) {
       const look = lookOf(model.name.split('__')[0]!);
-      if (look) markBuilding(model.colors, model.lit, familyOf(look.kind) === 'homes');
+      // A fence keeps one shade along its whole row.
+      if (look && BOUNDARY_CORNERS[look.kind] === undefined) markBuilding(model.colors, model.lit, familyOf(look.kind) === 'homes');
       if (model.lit) {
         for (let v = 0; v < model.lit.length; v++) if (model.lit[v]) model.colors[v * 3]! += LIT_MARK;
       }

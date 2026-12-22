@@ -143,6 +143,10 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   `pick.ts` finds what a finger touches: the nearest model as drawn along the line of sight
   (`GameRenderer.pickBuilding`), floating markers first. With no tool in hand taps go through it, never
   straight to the ground tile, which lies behind a roof; tools still work on the ground.
+  `paths.ts` paints the paths in the ground's own shader, in one of the seven `PATH_STYLES` (`EraDef.path`): each
+  path tile carries a code of its neighbours (`pathCode`), from which the shader draws kerbs, round corners, ruts,
+  rails and lines, over the grass. `lamplight.ts` is the light lamps throw on the ground (a small texture, laid out
+  with the glows of `GLOWS`, which are listed by model).
 - `src/input/` — touch and mouse gestures. A tap acts at once; a second one within `DOUBLE_TAP_MS` zooms.
 - `src/ui/` — the DOM interface drawn over the canvas. **Read `docs/menus.md` before you touch a menu.**
   The game is always landscape: canvas and interface sit on one `#stage`, which `styles.css` turns a quarter
