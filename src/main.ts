@@ -32,13 +32,17 @@ import {
 import { Guide, goalBlocker, goalSite, goalTool, goalWaiting, guideStep, type GuideContext } from './ui/guide';
 import { buyFromMerchant, caravanHere, discardOrder, fillOrder, merchantHere, sellToMerchant } from './sim/trade';
 import {
-  DEFAULT_SETTINGS, Hud, formatTime, materialCost, shortMaterialToast, type BubbleAction, type BubbleData, type Settings, type Sharpness, type Tool,
+  DEFAULT_SETTINGS, Hud, type BubbleAction, type BubbleData, type Settings, type Sharpness, type Tool,
 } from './ui/hud';
+import { pictureOf } from './ui/build';
+import { formatTime } from './ui/dom';
 import { goalPlace, stepPlace } from './ui/goalplace';
 import { Editor } from './ui/editor';
 import { EditStrip } from './ui/editstrip';
 import { VillageMap } from './ui/map';
+import { materialCost, shortMaterialToast } from './ui/resources';
 import { stage, type StageRect } from './ui/stage';
+import { stripBox } from './ui/strip';
 
 const SAVE_KEY = 'meadowmere.save.v1';
 const SETTINGS_KEY = 'meadowmere.settings.v1';
@@ -949,11 +953,9 @@ class Game {
    */
   private freeArea(): { l: number; t: number; r: number; b: number } | null {
     let menu = stage.height;
-    for (const el of [...this.menuEls, document.getElementById('toolbar')!]) {
-      if (el.hidden) continue;
-      const r = stage.rect(el.getBoundingClientRect());
-      if (r.height) menu = Math.min(menu, r.top);
-    }
+    for (const el of this.menuEls) menu = Math.min(menu, stripBox(el)?.top ?? menu);
+    const tools = stage.rect(document.getElementById('toolbar')!.getBoundingClientRect());
+    if (tools.height) menu = Math.min(menu, tools.top);
     const w = this.canvas.clientWidth;
     // Hidden, neither takes any room (and an empty rectangle turned upright would lie at the bottom).
     const box = (id: string): StageRect => {
@@ -1108,7 +1110,7 @@ class Game {
     this.guideCtx.tool = this.tool;
     this.guideCtx.selected = this.selected;
     this.guideCtx.plot = this.selectedPlot;
-    this.guideCtx.sheet = this.map.isOpen || this.editor ? 'other' : this.sheet.hidden ? null : this.hud.sheetKind;
+    this.guideCtx.sheet = this.map.isOpen || this.editor || this.hud.resourceOpen ? 'other' : this.sheet.hidden ? null : this.hud.sheetKind;
     return this.guideCtx;
   }
 
@@ -1185,7 +1187,7 @@ class Game {
       const g = r.screenToGround(sx, sy);
       return { gx: g.x, gy: g.y, sx, sy };
     };
-    const strip = new EditStrip(document.getElementById('bottom')!, (kind) => this.hud.buildingPicture(BASE_KIND[kind]), {
+    const strip = new EditStrip(document.getElementById('bottom')!, (kind) => pictureOf(kind, import.meta.env.BASE_URL), {
       sweep: () => this.editor?.sweep(),
       putAwaySelected: () => this.editor?.putAwaySelected(),
       undo: () => this.editor?.undo(),

@@ -12,7 +12,7 @@ import {
   SEASONS, type BuildingKind, type CropKind, type GoodKind, type PerkKind, type Region,
 } from '../sim/defs';
 import { eraNeeds } from '../sim/eras';
-import { buildTab } from '../sim/categories';
+import { groupOf } from '../sim/categories';
 import { QUESTS, currentQuest, isEraGoal, regionsOwned } from '../sim/quests';
 import { cropSeason, cropsIn, listWords } from '../sim/seasons';
 import {
@@ -24,13 +24,16 @@ import {
   type Building, type GameState, landLevel, landPrice,
 } from '../sim/state';
 import { seasonAt } from '../sim/weather';
-import { setText, formatTime, hasMaterials, materialCost, materialSource, type SheetKind, type Tool } from './hud';
+import { formatTime, setText } from './dom';
+import type { SheetKind, Tool } from './hud';
+import { hasMaterials, materialCost, materialSource } from './resources';
 import { stage, type StageRect } from './stage';
+import { stripBox } from './strip';
 
 export type GuideStep =
   /** A toolbar button. Seeds, when the goal wants a particular crop, open on it. */
   | { kind: 'tool'; tool: 'build' | 'seed'; text: string; crop?: CropKind; building?: BuildingKind }
-  | { kind: 'tab'; category: string; text: string }
+  | { kind: 'tab'; group: string; text: string }
   | { kind: 'card'; building: BuildingKind; text: string }
   /** A seed card in the open seed menu. */
   | { kind: 'seed'; crop: CropKind; text: string }
@@ -129,7 +132,7 @@ const PEOPLE_GOALS: Record<string, { people: number; happy?: number }> = {
 export const TUTORIAL_GOALS = QUESTS.findIndex((q) => q.id === 'harvest1') + 1;
 
 const doneStep = (tool: Tool): GuideStep | null =>
-  tool.type === 'none' ? null : { kind: 'tool', tool: tool.type, text: 'Tap Done' };
+  tool.type === 'none' ? null : { kind: 'tool', tool: tool.type, text: 'Tap to close' };
 
 function centre(b: Building): { x: number; y: number } {
   const def = BUILDINGS[b.kind];
@@ -164,10 +167,8 @@ function buildFlow(state: GameState, ctx: GuideContext, kind: BuildingKind): Gui
   if (state.sites.some((b) => b.construction?.kind === kind)) return null;
   const tool = ctx.tool;
   if (tool.type !== 'build') return ctx.selected ? null : { kind: 'tool', tool: 'build', building: kind, text: 'Tap Build' };
-  const tab = buildTab(def.category);
-  if (!tab.kinds.includes(tool.kind)) {
-    return { kind: 'tab', category: tab.id, text: `Open ${tab.name}` };
-  }
+  const group = groupOf(kind);
+  if (!group.kinds.includes(tool.kind)) return { kind: 'tab', group: group.id, text: `Open ${group.name}` };
   if (tool.kind !== kind) return { kind: 'card', building: kind, text: `Pick the ${def.name}` };
   // A well belongs by the homes it serves; a building of the outer regions in
   // its region; everything else near the town hall.
@@ -628,7 +629,7 @@ function stepKey(step: GuideStep | null): string {
   if (!step) return '';
   switch (step.kind) {
     case 'tool': return `tool:${step.tool}`;
-    case 'tab': return `tab:${step.category}`;
+    case 'tab': return `tab:${step.group}`;
     case 'card': return `card:${step.building}`;
     case 'place': return `place:${step.building}`;
     case 'tile': return `tile:${step.id}`;
@@ -792,8 +793,6 @@ export class Guide {
       this.searchedAt = 0;
       this.asked = this.asked && !!step;
       this.root.classList.toggle('place', step?.kind === 'place');
-      setText(this.tip, step?.text ?? '');
-      this.tipWidth = 0;
     }
     this.step = step;
 
@@ -804,8 +803,11 @@ export class Guide {
       const chromeChanged = this.measure();
       let target: Element | null = null;
       switch (step.kind) {
-        case 'tool': target = document.querySelector(`#toolbar [data-tool="${step.tool}"]`); break;
-        case 'tab': target = document.querySelector(`#tabs [data-category="${step.category}"]`); break;
+        case 'tool':
+          // The tools make room for an open strip: closing it is the way back to them.
+          target = document.querySelector('.strip:not([hidden]) .close') ?? document.querySelector(`#toolbar [data-tool="${step.tool}"]`);
+          break;
+        case 'tab': target = document.querySelector(`#tabs [data-group="${step.group}"]`); break;
         case 'card': target = document.querySelector(`#cards [data-kind="${step.building}"]`); break;
         case 'panel':
           target = document.querySelector(`#panel [data-act="${step.act}"]${step.crop ? `[data-crop="${step.crop}"]` : ''}`);
@@ -857,11 +859,10 @@ export class Guide {
           break;
         }
       }
-      if (target) {
-        if ((step.kind === 'tab' || step.kind === 'card' || step.kind === 'seed') && this.paletteEl?.querySelector('.hint.open')) {
-          target = null;
-        }
-      }
+      const words = target?.classList.contains('close') ? 'Tap to close' : step.text;
+      if (setText(this.tip, words)) this.tipWidth = 0;
+      // The player is reading about the picked building, over the group pictures.
+      if (target && step.kind === 'tab' && this.paletteEl?.querySelector('.note[aria-expanded="true"]')) target = null;
       if (target) {
         const dynamicTarget = step.kind === 'tab' || step.kind === 'card' || step.kind === 'seed' || step.kind === 'panel' || step.kind === 'sheet';
         // Where the button is now, not where it was when the step began: the
@@ -871,9 +872,9 @@ export class Guide {
         const posKey = `${key}|${this.chromeKey}|${Math.round(r.left)},${Math.round(r.top)},${Math.round(r.width)},${Math.round(r.height)}`;
         if (dynamicTarget || chromeChanged || posKey !== this.targetPosKey) {
           this.targetPosKey = posKey;
-          // Tabs and cards both sit in rows that scroll sideways: bring the one pointed at into sight.
-          if (step.kind === 'tab' || step.kind === 'card' || step.kind === 'seed' || (step.kind === 'panel' && step.crop)) {
-            this.keepCardInView(target);
+          // Cards stand in a row that scrolls sideways (strip.ts): bring the one pointed at into sight.
+          if (step.kind === 'card' || step.kind === 'seed' || (step.kind === 'panel' && step.crop)) {
+            target.dispatchEvent(new CustomEvent('reveal', { bubbles: true }));
             r = stage.rect(target.getBoundingClientRect());
           }
           this.targetPos.ok = r.width !== 0 && !(target as HTMLElement).closest('[hidden]');
@@ -931,14 +932,13 @@ export class Guide {
     const pHidden = !this.panelEl || this.panelEl.hidden;
     const palHidden = !this.paletteEl || this.paletteEl.hidden;
     const sHidden = !this.sheetEl || this.sheetEl.hidden;
-    const newbie = this.ui.classList.contains('newbie');
     // The goal's length too: a longer goal is a wider banner.
     const goal = qHidden || !this.questEl ? 0 : this.questEl.textContent?.length ?? 0;
     // Where the toolbar and the goal stand, which the safe areas move (and may arrive late).
     const tools = this.toolbarEl ? this.toolbarEl.getBoundingClientRect() : null;
     const top = this.progressEl ? this.progressEl.getBoundingClientRect() : null;
     const placed = `${Math.round(tools?.left ?? 0)},${Math.round(tools?.top ?? 0)},${Math.round(top?.left ?? 0)},${Math.round(top?.top ?? 0)}`;
-    const nextKey = `${stage.width}|${stage.height}|${qHidden ? 1 : 0}|${pHidden ? 1 : 0}|${palHidden ? 1 : 0}|${sHidden ? 1 : 0}|${newbie ? 1 : 0}|${goal}|${placed}`;
+    const nextKey = `${stage.width}|${stage.height}|${qHidden ? 1 : 0}|${pHidden ? 1 : 0}|${palHidden ? 1 : 0}|${sHidden ? 1 : 0}|${goal}|${placed}`;
     if (nextKey === this.chromeKey) return false;
     this.chromeKey = nextKey;
     const q = !qHidden && this.questEl ? stage.rect(this.questEl.getBoundingClientRect()) : null;
@@ -948,18 +948,15 @@ export class Guide {
       const r = stage.rect(el.getBoundingClientRect());
       return r.width && r.height ? r : null;
     };
-    this.topBar = box(document.querySelector('#top .stats'));
-    // The numbers are labelled underneath while the player is new.
-    if (this.topBar && newbie) this.topBar.bottom += 16;
+    this.topBar = box(document.getElementById('top'));
     this.progress = box(document.getElementById('progress'));
-    // On phones, the menus and tools share the bottom edge.
+    // An open strip with what stands over it, or the tools in the corners.
     this.menus.length = 0;
     let bottom = stage.height;
-    for (const el of [this.panelEl, this.paletteEl, this.toolbarEl, document.getElementById('btn-settings')]) {
-      const r = box(el);
+    for (const r of [this.panelEl && stripBox(this.panelEl), this.paletteEl && stripBox(this.paletteEl), box(this.toolbarEl), box(document.getElementById('places'))]) {
       if (!r) continue;
       this.menus.push(r);
-      if (r.bottom > stage.height / 2) bottom = Math.min(bottom, r.top);
+      bottom = Math.min(bottom, r.top);
     }
     this.bottomLimit = bottom;
     return true;
@@ -1003,12 +1000,10 @@ export class Guide {
       }
     }
     const group = target.closest('#palette, #toolbar, #panel, #top, #progress') ?? target;
-    const g = group === target ? r : stage.rect(group.getBoundingClientRect());
+    const g = group === target ? r : (group.matches('.strip') && stripBox(group)) || stage.rect(group.getBoundingClientRect());
     if (g.top + g.height / 2 < stage.height / 2) {
       this.side = 'down';
-      // Below the numbers' labels too while they show.
-      const labels = group.id === 'top' && this.ui.classList.contains('newbie') ? 16 : 0;
-      this.reach = Math.round(g.bottom - cy + 4 + labels);
+      this.reach = Math.round(g.bottom - cy + 4);
     } else {
       this.side = 'up';
       this.reach = Math.round(cy - g.top + 4);
@@ -1133,20 +1128,6 @@ export class Guide {
     const b = this.progress;
     return (!!a && left < a.right && right > a.left && top < a.bottom && bottom > a.top)
       || (!!b && left < b.right && right > b.left && top < b.bottom && bottom > b.top);
-  }
-
-  private keepCardInView(card: Element): void {
-    const list = card.parentElement;
-    if (!list) return;
-    if ((card as HTMLElement).hidden && list.id === 'cards') {
-      list.dispatchEvent(new CustomEvent('reveal-card', { detail: card }));
-      return;
-    }
-    const r = card.getBoundingClientRect();
-    const box = list.getBoundingClientRect();
-    if (r.left < box.left || r.right > box.right || r.top < box.top || r.bottom > box.bottom) {
-      card.scrollIntoView({ block: 'nearest', inline: 'center' });
-    }
   }
 
   private spotStillGood(state: GameState, kind: BuildingKind, spot: { x: number; y: number }): boolean {

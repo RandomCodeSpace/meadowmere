@@ -21,26 +21,75 @@ export function kindsIn(category: Category): readonly BuildingKind[] {
   return BY_CATEGORY.get(category) ?? [];
 }
 
-// Group related families in Build without changing roof colours or building rules.
-function buildGroup(id: Category, name: string, also?: Category) {
-  const families = also ? [id, also] : [id];
-  const kinds = families.flatMap(kindsIn).sort((a, b) => BUILDINGS[a].level - BUILDINGS[b].level);
-  const primary = CATEGORIES.find(c => c.id === id)!;
-  const what = families.map(f => CATEGORIES.find(c => c.id === f)!.what).join(', ');
-  return { id, name, emoji: primary.emoji, what, families, kinds };
-}
+/**
+ * The groups of the build menu, by what the player wants to do: give villagers
+ * a home and what they need there, grow food, make things, build at the water,
+ * or make the village pretty. A group follows from a building's category, with
+ * a few that belong somewhere else set `APART`. Roof colours follow the
+ * categories, not the groups.
+ */
+export type GroupId = 'homes' | 'farm' | 'work' | 'water' | 'pretty';
 
-export const BUILD_TABS = [
-  buildGroup('homes', 'Village', 'services'),
-  buildGroup('farm', 'Farm', 'animals'),
-  buildGroup('storage', 'Storage'),
-  buildGroup('crafts', 'Works', 'wilds'),
-  buildGroup('paths', 'Routes', 'water'),
-  buildGroup('decor', 'Decor'),
+const GROUP_OF: Record<Category, GroupId> = {
+  homes: 'homes', services: 'homes', farm: 'farm', animals: 'farm', storage: 'farm', crafts: 'work', wilds: 'work',
+  water: 'water', paths: 'pretty', decor: 'pretty',
+};
+const APART: Partial<Record<BuildingKind, GroupId>> = {
+  road: 'homes', // villagers walk it, and it makes a home cosier
+  canal: 'farm', // it waters fields
+  berry_bush: 'farm',
+  caravan_stop: 'work', // big orders for what the village makes
+  clock_tower: 'pretty',
+  barrel_stack: 'pretty',
+  crate_stack: 'pretty',
+};
+
+/** Pretty is long, so its cards stand in three parts: what grows, what stands along the street, and the sights. */
+export const PRETTY_PARTS = ['plants', 'street', 'sights'] as const;
+export type PrettyPart = typeof PRETTY_PARTS[number];
+const PLANTS: readonly BuildingKind[] = [
+  'tree_oak', 'tree_birch', 'tree_pine', 'tree_apple', 'bush', 'rose_bush', 'hedge', 'topiary', 'flowerbed', 'garden', 'pumpkin_patch_decor',
 ];
 
-export function buildTab(category: Category) {
-  return BUILD_TABS.find(tab => tab.families.includes(category))!;
+export function prettyPart(kind: BuildingKind): PrettyPart {
+  if (PLANTS.includes(kind)) return 'plants';
+  const def = BUILDINGS[kind];
+  // A sight is seen from far: it lifts homes well away from it.
+  return (def.beauty ?? 0) >= 5 ? 'sights' : 'street';
+}
+
+export interface BuildGroup {
+  id: GroupId;
+  name: string;
+  /** The name of its picture (src/icons.ts). */
+  icon: 'home' | 'wheat' | 'pickaxe' | 'waves' | 'spring';
+  what: string;
+  kinds: readonly BuildingKind[];
+}
+
+function buildGroup(id: GroupId, name: string, icon: BuildGroup['icon'], what: string): BuildGroup {
+  const kinds = CATEGORIES.flatMap((c) => kindsIn(c.id)).filter((kind) => groupId(kind) === id);
+  const part = (kind: BuildingKind): number => (id === 'pretty' ? PRETTY_PARTS.indexOf(prettyPart(kind)) : 0);
+  kinds.sort((a, b) => part(a) - part(b) || BUILDINGS[a].level - BUILDINGS[b].level || (BUILDINGS[a].era ?? 0) - (BUILDINGS[b].era ?? 0));
+  return { id, name, icon, what, kinds };
+}
+
+function groupId(kind: BuildingKind): GroupId {
+  return APART[kind] ?? GROUP_OF[BUILDINGS[kind].category!];
+}
+
+export const BUILD_GROUPS: readonly BuildGroup[] = [
+  buildGroup('homes', 'Homes', 'home', 'homes and what villagers need near them'),
+  buildGroup('farm', 'Farm', 'wheat', 'fields, animals and what helps them'),
+  buildGroup('work', 'Work', 'pickaxe', 'workplaces that make things'),
+  buildGroup('water', 'Water', 'waves', 'jetties, bridges and boats'),
+  buildGroup('pretty', 'Pretty', 'spring', 'plants, street pieces and sights'),
+];
+
+/** The group of the build menu a building's card is in. Upgrades and the town hall have none: ask for their first kind. */
+export function groupOf(kind: BuildingKind): BuildGroup {
+  const id = groupId(kind);
+  return BUILD_GROUPS.find((g) => g.id === id)!;
 }
 
 /** Whether the village can build `kind` now as far as level and era go (land in its region aside). */
