@@ -19,7 +19,7 @@ comes down from the left (south) and runs into the sea, and the village lies in 
 
 The owner said about the first coast in the game: "World doesn't look realistic". So the land is natural now, and
 the buildings stay as they are. **`natural-near.jpg` and `natural-wide.jpg` are the target for land, water, woods and
-mountains.** The older pictures (`coast_*`) still show the place and the kinds of weather, but not the look.
+mountains.** The older pictures (`day.jpg` to `wind.jpg`) still show the place and the kinds of weather, but not the look.
 
 - **Shape:** land worn by water. Long slopes rise to ridges, and valleys run down between them. No steps, no facets, no
   needles. Buildable land stays flat.
