@@ -118,7 +118,7 @@ export class Shoreline {
       for (let y = 2 - MARGIN; y < MAP_H + MARGIN - 2; y++) {
         const coast = coastAt(village, y);
         // Only the tiles near the shore of this row or its neighbours can be wrong.
-        const from = Math.min(coast, coastAt(village, y - 1), coastAt(village, y + 1)) - MOUTH - 2;
+        const from = Math.min(coast, coastAt(village, y - 1), coastAt(village, y + 1), this.westmost.get(y - 1) ?? coast, this.westmost.get(y) ?? coast, this.westmost.get(y + 1) ?? coast) - 2;
         const to = Math.max(coast, coastAt(village, y - 1), coastAt(village, y + 1)) + 2;
         for (let x = Math.max(2 - MARGIN, from); x < Math.min(MAP_W + MARGIN - 2, to); x++) {
           const wet = x >= coast || this.joins(x, y);
@@ -145,6 +145,8 @@ export class Shoreline {
   }
 
   private mouths = new Set<number>();
+  /** The first such tile of each row that has one. */
+  private westmost = new Map<number, number>();
   private water: Uint8Array | null = null;
 
   private fresh(village: CoastVillage, x: number, y: number): boolean {
@@ -160,6 +162,7 @@ export class Shoreline {
       const id = tileId(x, y);
       if (seen.has(id) || !this.fresh(village, x, y)) return;
       seen.add(id);
+      this.westmost.set(y, Math.min(x, this.westmost.get(y) ?? x));
       next.push([x, y]);
       for (let j = 0; j < RES; j++) for (let i = 0; i < RES; i++) sea[((y + MARGIN) * RES + j) * W + (x + MARGIN) * RES + i] = 1;
     };

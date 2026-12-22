@@ -9,9 +9,19 @@
 
 import * as THREE from 'three';
 import { LAND_BORDER, LAND_RES } from './landfile';
+import { LANE, PATH, SIDE } from './paths';
 import { CANOPY_FROM, CANOPY_FULL } from './terrain';
 
 const GRAIN = 512;
+
+/** `aPath` of what keeps its own colour: canals being dug, things laid into the land. 0 is open ground, a path code (paths.ts) a path. */
+export const OWN_COLOR = -1;
+/** `aPath` along one side of the old road past the map's edge; along the other it is one more. */
+export const ROAD_PAST = 16384;
+/** How far (tiles) that ribbon reaches to either side of the road's middle: the road and the ground worn beside it. */
+export const ROAD_HALF = 1.1;
+/** The code of a straight road running west and east. */
+const ROAD_CODE = PATH + (SIDE.east + SIDE.west) * (1 + LANE);
 
 /** A pseudo-random number source that gives the same ground every time. */
 function dice(seed: number): () => number {
@@ -178,6 +188,8 @@ uniform sampler2D uCover;   // the water that runs over it, woods, shore
 vec3 soilNormal = vec3(0.0, 1.0, 0.0);
 float soilShade = 1.0;
 float soilSnow = 0.0;
+float soilTrodden = 0.0;    // how far feet and wheels keep the snow off (0 to 1)
+float pathGlow = 0.0;       // light of the path's own (see paths.ts)
 float soilOn = 0.0;         // 1 where the ground itself shows, 0 on paths, beds and things laid into the land
 vec2 soilUv(vec2 at) { return ((at + ${LAND_BORDER}.0) * ${LAND_RES}.0 + 0.5) / vec2(textureSize(uShape, 0)); }
 vec2 coverUv(vec2 at) { return ((at + ${LAND_BORDER}.0) * ${LAND_RES}.0 * 0.5 + 0.5) / vec2(textureSize(uCover, 0)); }
@@ -229,7 +241,10 @@ export const SOIL_COLOR = /* glsl */ `
   rock *= 0.86 + 0.28 * grain.b;
   rock = mix(rock, ${c(0x978d7a)}, 0.45 * smoothstep(0.42, 0.66, mid));
   vec3 sand = mix(${c(0xcdbf98)}, ${c(0xe6dcbe)}, smoothstep(0.2, 0.8, grain.a * 0.7 + wide.a * 0.3));
-  float worn = wildLayers.b;
+  // The old road past the map's edge is a ribbon laid along it: the fraction of its code says how far across it a point lies.
+  bool oldRoad = vPath > ${ROAD_PAST - 1}.0;
+  float beside = oldRoad ? (vPath - ${ROAD_PAST}.0) * ${(2 * ROAD_HALF).toFixed(1)} - ${ROAD_HALF.toFixed(1)} : 0.0;
+  float worn = groundWear(oldRoad ? 0.85 * clamp(2.0 - 2.0 * abs(beside), 0.0, 1.0) : wildLayers.b, vAtmo.xz, uPath, uEraWave);
   vec3 soil = mix(grass, earth, smoothstep(0.42, 0.66, worn * 1.05 + ragged * 0.34));
   // Where water runs the grass thins to stones and earth; where it is steep the rock comes through.
   soil = mix(soil, earth * vec3(1.02, 1.0, 0.96), 0.55 * smoothstep(0.5, 0.95, cover.r + ragged * 0.3) * smoothstep(0.5, 1.2, high));
@@ -263,12 +278,29 @@ export const SOIL_COLOR = /* glsl */ `
     atmoPuddle = smoothstep(0.0, 0.03, pool) * 0.5 * uWet * step(high, 0.05) * (1.0 - wood) * (1.0 - smoothstep(0.6, 0.7, cover.b));
     soil *= 1.0 - 0.2 * uWet * smoothstep(-0.05, 0.0, pool) * step(high, 0.05);
   }
+  // Paths lie over it all, painted in the style of the era.
+  float trodden = 0.45 * worn;
+  if (vPath > 0.5 && abs(beside) < 0.5) {
+    vec2 at = oldRoad ? vec2(vAtmo.x, 0.5 + beside) : vAtmo.xz;
+    float px = max(abs(stepX.x) + abs(stepY.x), abs(stepX.z) + abs(stepY.z));
+    vec4 wave = uEraWave;
+    wave.xy += at - vAtmo.xz;
+    vec3 before = soil;
+    soil = paintPath(soil, oldRoad ? ${ROAD_CODE} : int(vPath + 0.5), at, px, (mid - 0.5) * 0.45 + (grain.g - 0.5) * 0.4, uPath, wave, pathGlow);
+    // Paving is not the ground's to wet, strew with leaves or cover: it stays a path in any weather.
+    if (distance(before, soil) > 0.002) {
+      trodden = max(trodden, 0.72);
+      soil *= 1.0 - 0.16 * uWet;
+      atmoPuddle *= 0.5;
+    }
+  }
   soilShade = mix(0.42, 1.0, lay.b / 0.86);
   soilOn = 1.0;
   diffuseColor.rgb = soil * (1.0 - 0.34 * wildLayers.a);
   // Snow lies where it can hold, with a ragged lower edge.
   float white = smoothstep(-1.0, 1.0, high - uSnowLine + (mid - 0.5) * 4.5 + (wide.r - 0.5) * 1.5) * smoothstep(0.42, 0.7, soilNormal.y + (grain.g - 0.5) * 0.22);
-  soilSnow = white;
+  soilTrodden = trodden;
+  soilSnow = white * (1.0 - trodden);
 `;
 
 
@@ -277,12 +309,12 @@ export function soilUniforms(): Record<'uGrain' | 'uShape' | 'uCover', THREE.IUn
   return { uGrain: { value: grainTexture() }, uShape: { value: null }, uCover: { value: null } };
 }
 
-/** Lays natural ground into a Lambert material that already has the valley's weather (see wild.ts). Where `vPathShade` is not 0 the vertex colours stay. */
+/** Lays natural ground into a Lambert material that already has the valley's weather (see wild.ts). Where `vPath` is below 0 (OWN_COLOR) the vertex colours stay; paths.ts says what it is on a path. */
 export function patchSoil(shader: THREE.WebGLProgramParametersWithUniforms, uniforms: Record<string, THREE.IUniform>): void {
   Object.assign(shader.uniforms, uniforms);
   shader.fragmentShader = shader.fragmentShader
     .replace('#include <common>', `#define SOIL\n#include <common>\n${SOIL_PARS}`)
-    .replace('#include <color_fragment>', `#include <color_fragment>\nif (vPathShade == 0.0) {\n${SOIL_COLOR}\n}`)
+    .replace('#include <color_fragment>', `#include <color_fragment>\nif (vPath > -0.5) {\n${SOIL_COLOR}\n}`)
     .replace('#include <alphamap_fragment>', '#include <alphamap_fragment>\ndiffuseColor.rgb = mix(diffuseColor.rgb, uSnow.rgb * 1.25, soilSnow);')
     .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nif (soilOn > 0.5) normal = normalize((viewMatrix * vec4(soilNormal, 0.0)).xyz);')
     .replace('#include <aomap_fragment>', '#include <aomap_fragment>\nreflectedLight.indirectDiffuse *= soilShade;\nreflectedLight.directDiffuse *= 0.45 + 0.55 * soilShade;');

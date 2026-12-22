@@ -1074,14 +1074,21 @@ export const ANIMAL_VARIANTS: Record<AnimalKind, readonly string[]> = {
 /** Share of the animals in pens that wear the second coat. */
 export const ANIMAL_VARIANT_SHARE = 1 / 3;
 
-/** Villager bodies (tinted with the tunic colour) and heads, picked per villager. */
-export const CITIZEN_BODIES: readonly string[] = ['citizen_body', 'citizen_body_2'];
+/**
+ * Villager bodies (trousers, then a skirt; the cloth takes the villager's
+ * colour) and heads, picked per villager. `#` stands for the age (see
+ * `citizenModel`): everyone wears the clothes of the village's age, and most of
+ * them (`AGE_HEAD_SHARE`) one of its hats, the first three heads. The first head goes with trousers, the second with a skirt.
+ */
+export const CITIZEN_BODIES: readonly string[] = ['citizen_body_a#', 'citizen_body_a#_2'];
 export const CITIZEN_HEADS: readonly string[] = [
-  'citizen_head', 'citizen_head_2', 'citizen_head_3', 'citizen_head_4', 'citizen_head_5', 'citizen_head_elder',
+  'citizen_head_a#', 'citizen_head_a#_2', 'citizen_head_a#_3', 'citizen_head', 'citizen_head_2', 'citizen_head_elder',
 ];
-/** Children wear their own smaller body and head, untouched by job hats. */
-export const CITIZEN_CHILD_BODY = 'citizen_body_child';
+export const AGE_HEADS = 3;
+export const AGE_HEAD_SHARE = 0.7;
+/** Children have a head of their own, untouched by job hats, on a grown-up's clothes made this much smaller. */
 export const CITIZEN_CHILD_HEAD = 'citizen_head_child';
+export const CHILD_SIZE = 0.68;
 /** Share of the villagers living in homes who are children. Only the picture: they count as villagers. */
 export const CHILD_SHARE = 0.25;
 
@@ -1094,7 +1101,7 @@ export const CITIZEN_JOB_HEADS: Record<Trade, string> = {
   crafter: 'citizen_head_crafter',
 };
 /** Share of the villagers near a workplace who wear its hat. */
-export const JOB_HEAD_SHARE = 0.5;
+export const JOB_HEAD_SHARE = 0.3;
 /** A workplace further than this many tiles from a home does not dress its villagers. */
 export const JOB_HEAD_REACH = 10;
 
@@ -1112,8 +1119,17 @@ export const REED_SHARE = 0.3;
 /** On the river those shares are this much smaller: it flows, and its banks run long. */
 export const RIVER_LIFE = 0.25;
 
-/** Clothing colours for villagers (sRGB hex). */
-export const TUNIC_COLORS = [0xd9534f, 0x4a90c2, 0x6baa4f, 0xf0c348, 0xa77bd6, 0xe58f3a, 0x4fb3a5, 0xd97aa6];
+/** Clothing colours for villagers (sRGB hex), eight for each of the seven ages: undyed and earthy, then dyed, then bright. */
+export const CLOTH_COLORS: readonly (readonly number[])[] = [
+  [0xc98a4b, 0xa9713f, 0x8e9a5b, 0xb5623f, 0xd0a85a, 0x9c7f5a, 0x7f8f6a, 0xc77f5c],
+  [0xa4552e, 0x5e7f4c, 0x4e7f86, 0xc08a3a, 0x8a5a78, 0xb5714f, 0x6b8f7a, 0x9c4a45],
+  [0xc0483e, 0x3f78b4, 0x5e9a50, 0xd8a63a, 0x7d67a8, 0xc9743a, 0x3f9490, 0xb45f86],
+  [0x8c3b40, 0x3f5f8a, 0x4c7a5b, 0xb8743a, 0x7a5a8e, 0x9a5638, 0x3f7478, 0xa04f70],
+  [0xf2a7a0, 0x8cc6e0, 0xa9d7b4, 0xf6d778, 0xc9b0e4, 0xf5b98a, 0x9adad2, 0xf3a9c6],
+  [0xf2643d, 0x29a6b8, 0x6cbf4b, 0xf7c531, 0x9168d8, 0xf58f2c, 0x35b89a, 0xe65f9a],
+  [0x7fd6e8, 0xb7a4f0, 0x9be3be, 0xffd98a, 0xf7b8c8, 0xffbf9a, 0x8fe0d8, 0xe9b4f0],
+];
+export const CLOTH_SHADES = 8;
 
 // ---- Land -------------------------------------------------------------------
 
@@ -1160,8 +1176,9 @@ export const RING_PRICE_STEP = 100;
 
 // ---- Settlement eras ----------------------------------------------------------
 
-/** What its paths are laid with. */
-export type PathStyle = 'dirt' | 'gravel' | 'cobbles';
+/** What paths are laid with, one for each of the seven ages (src/render/paths.ts paints them). */
+export const PATH_STYLES = ['earth', 'gravel', 'cobbles', 'setts', 'street', 'lane', 'light'] as const;
+export type PathStyle = (typeof PATH_STYLES)[number];
 
 export interface EraDef {
   name: string;
@@ -1191,30 +1208,30 @@ export interface EraDef {
 export const ERAS: readonly EraDef[] = [
   {
     name: 'Hamlet', emoji: '🛖', hall: 'townhall', population: 32,
-    needs: { population: 0, happiness: 0, buildings: [] }, path: 'dirt', regions: [],
-    desc: 'A few thatched cottages and dirt paths around the town hall.',
+    needs: { population: 0, happiness: 0, buildings: [] }, path: 'earth', regions: [],
+    desc: 'A few thatched cottages and earth paths around the town hall.',
   },
   {
     name: 'Village', emoji: '🏡', hall: 'townhall_2', population: 80,
-    needs: { population: 20, happiness: 65, buildings: ['market'] }, path: 'dirt', regions: ['forest', 'river'],
+    needs: { population: 20, happiness: 65, buildings: ['market'] }, path: 'gravel', regions: ['forest', 'river'],
     desc: 'The forest and river open. Upgrade your house, barn, market and workshop. Build a school, keep ducks or raise fish.',
   },
   {
     name: 'Town', emoji: '🏘️', hall: 'townhall_3', population: 150,
-    needs: { population: 55, happiness: 70, buildings: ['tavern', 'school'] }, path: 'gravel', regions: ['hills'],
-    desc: 'Stone houses and gravel streets. Opens the hills, the clock tower, the Inn, the Bakehouse, the boathouse and the water mill.',
+    needs: { population: 55, happiness: 70, buildings: ['tavern', 'school'] }, path: 'cobbles', regions: ['hills'],
+    desc: 'Stone houses and cobbled streets. Opens the hills, the clock tower, the Inn, the Bakehouse, the boathouse and the water mill.',
   },
   {
     name: 'Market Town', emoji: '🏬', hall: 'townhall_4', population: 180,
-    needs: { population: 90, happiness: 75, buildings: ['market_2', 'quarry'] }, path: 'gravel',
+    needs: { population: 90, happiness: 75, buildings: ['market_2', 'quarry'] }, path: 'setts',
     regions: ['road'],
-    desc: 'Brick houses. Opens the western road and its caravans, the mine and the festival tent.',
+    desc: 'Brick houses and rails in the streets. Opens the western road and its caravans, the mine and the festival tent.',
   },
   {
     name: 'City', emoji: '🏙️', hall: 'townhall_5', population: 200,
-    needs: { population: 150, happiness: 80, buildings: ['clock_tower', 'caravan_stop'] }, path: 'cobbles',
+    needs: { population: 150, happiness: 80, buildings: ['clock_tower', 'caravan_stop'] }, path: 'street',
     regions: [],
-    desc: 'Cobbled streets and room for 200 villagers. Opens the founders\' statue.',
+    desc: 'Smooth streets and room for 200 villagers. Opens the founders\' statue.',
   },
 ];
 
@@ -1252,11 +1269,15 @@ export const REGION_ERA = ((): Record<Exclude<Region, 'valley'>, number> => {
   return out;
 })();
 
-/** Path colours (sRGB), a light and a dark for the checkerboard, for each path style. */
+/** Path colours (sRGB), a light and a dark that the surface plays between, for each path style. */
 export const PATH_COLORS: Record<PathStyle, readonly [number, number]> = {
-  dirt: [0xe2cc97, 0xd2b982],
-  gravel: [0xcfc8b8, 0xbdb5a3],
-  cobbles: [0xb4aca2, 0x9c948a],
+  earth: [0xe2cc97, 0xc9ad76],
+  gravel: [0xd8d1c0, 0xbdb5a3],
+  cobbles: [0xbfb8ad, 0x97928b],
+  setts: [0xc48f78, 0xa06d5b],
+  street: [0x99a0a6, 0x868d94],
+  lane: [0xcfe3a6, 0xb7d38a],
+  light: [0xf3f7f9, 0xd3dfe5],
 };
 
 // ---- Day, night and weather ---------------------------------------------------

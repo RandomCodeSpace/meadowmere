@@ -277,6 +277,9 @@ const SNOW_COLOR = /* glsl */ `
     float fine = texture2D(uAtmoNoise, vAtmo.xz * 0.23).r - 0.5;
     float broad = texture2D(uAtmoNoise, vAtmo.zx * 0.041).r - 0.5;
     float worn2 = wildLayers.b * (1.0 - step(0.05, vAtmo.y));
+    #ifdef SOIL
+      worn2 = max(worn2, soilTrodden * 1.85);
+    #endif
     // Roofs and crowns keep at least part of their own colour, however much falls.
     float slope = smoothstep(0.02, 0.15, 1.0 - up);
     float lie = smoothstep(0.0, mix(0.16, 0.07, slope), snowOn * mix(0.5, 0.3, slope) + fine * mix(0.63, 1.0, slope) + broad * mix(0.63, 0.25, slope) - slope * 0.21 - worn2 * 0.42);

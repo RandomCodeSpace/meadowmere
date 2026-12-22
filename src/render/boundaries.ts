@@ -3,7 +3,8 @@
 // neighbours of the same kind every time the map changes. Only the picture depends on this: the
 // rules see one tile each. No three.js here, so the tests can check it.
 
-import { BOUNDARY_CORNERS, MAP_H, MAP_W, type BuildingKind } from '../sim/defs';
+import { BOUNDARY_CORNERS, ERAS, MAP_H, MAP_W, type BuildingKind } from '../sim/defs';
+import { cornerModel, lookModel } from '../sim/looks';
 import type { GameState } from '../sim/state';
 
 /** Neighbour bits: north is -y, east +x, south +y, west -x. */
@@ -67,10 +68,13 @@ function lookFor(straight: string, corner: string | null, mask: number): Boundar
   return { main: along(ns && !ew ? 1 : 0), extra: null };
 }
 
-/** Every look of every boundary kind, made once, so drawing a row allocates nothing. */
-const LOOKS = new Map<BuildingKind, BoundaryLook[]>();
-for (const [kind, corner] of Object.entries(BOUNDARY_CORNERS) as [BuildingKind, string | null][]) {
-  LOOKS.set(kind, Array.from({ length: 16 }, (_, mask) => lookFor(kind, corner, mask)));
+/** Every look of every boundary kind, by era and neighbours, made once, so drawing a row allocates nothing. */
+const LOOKS = new Map<BuildingKind, BoundaryLook[][]>();
+for (const kind of Object.keys(BOUNDARY_CORNERS) as BuildingKind[]) {
+  LOOKS.set(kind, ERAS.map((_, era) => {
+    const straight = lookModel(kind, era) ?? kind;
+    return Array.from({ length: 16 }, (_, mask) => lookFor(straight, cornerModel(kind, era), mask));
+  }));
 }
 
 export function isBoundary(kind: BuildingKind): boolean {
@@ -89,13 +93,13 @@ export function boundaryMask(state: GameState, kind: BuildingKind, x: number, y:
     | (holds(state, kind, x, y + 1) ? SOUTH : 0) | (holds(state, kind, x - 1, y) ? WEST : 0);
 }
 
-/** The look of a `kind` boundary on tile (x, y) of this map, or null when `kind` is not a boundary. */
-export function boundaryLook(state: GameState, kind: BuildingKind, x: number, y: number): BoundaryLook | null {
-  const looks = LOOKS.get(kind);
+/** The look of a `kind` boundary on tile (x, y) of this map in an era, or null when `kind` is not a boundary. */
+export function boundaryLook(state: GameState, kind: BuildingKind, x: number, y: number, era = state.era): BoundaryLook | null {
+  const looks = LOOKS.get(kind)?.[Math.max(0, Math.min(era, ERAS.length - 1))];
   return looks ? looks[boundaryMask(state, kind, x, y)]! : null;
 }
 
 /** The look for a neighbour mask, for the tests. */
-export function lookOfMask(kind: BuildingKind, mask: number): BoundaryLook | null {
-  return LOOKS.get(kind)?.[mask] ?? null;
+export function lookOfMask(kind: BuildingKind, mask: number, era = 0): BoundaryLook | null {
+  return LOOKS.get(kind)?.[era]?.[mask] ?? null;
 }

@@ -6,22 +6,24 @@
 import * as THREE from 'three';
 import { ICONS_FILE, iconIndex } from '../icons';
 import {
-  BUILDINGS, CANAL_DIG_SECONDS, CITIZEN_BODIES, CITIZEN_CHILD_BODY, CITIZEN_CHILD_HEAD, CITIZEN_HEADS, CITIZEN_JOB_HEADS, MAP_H, MAP_W,
-  TREE_REGROW_SECONDS, NEED_ORDER, NEED_INFO, TUNIC_COLORS, CROPS, ERAS, BASE_KIND, PATH_COLORS,
+  BUILDINGS, CANAL_DIG_SECONDS, CITIZEN_BODIES, CITIZEN_CHILD_HEAD, CHILD_SIZE, CITIZEN_HEADS, CITIZEN_JOB_HEADS, MAP_H, MAP_W,
+  TREE_REGROW_SECONDS, NEED_ORDER, NEED_INFO, CLOTH_COLORS, CROPS, ERAS, BASE_KIND, PATH_STYLES,
   isKind, type BuildingKind, type CropKind, type GoodKind, type Trade, PLOT_COUNT,
 } from '../sim/defs';
 import {
   buildingAt, cropStage, hash2, inBounds, landError, landLevel, landPrice, onWildLand, plotRect, plotsBought, produceReady,
-  townHall as townHallOf, regionAt, ringPlotsBought, ringPriceFor, riverCentre, tileIndex,
+  ROAD_Y, townHall as townHallOf, regionAt, ringPlotsBought, ringPriceFor, riverCentre, tileIndex,
   type Building, type CanalPhase, type Citizen, type GameState,
 } from '../sim/state';
 import { NO_SEA, SEA_VERSION, riverAt, riverLine, seaAt, type CoastVillage } from '../sim/coast';
 import { animalModel, petOf, citizenBody, citizenHead, homeTrades, isChild, modelFor, wearsJobHead } from '../sim/variants';
-import { LAST_AGE, lookModel } from '../sim/looks';
+import { LAST_AGE, citizenModel, lookModel } from '../sim/looks';
 import { motionOf } from './motion';
 import { WAGON_H, WAGON_W, anyOrderFillable, caravanHere, cartSpot, merchantHere, onWagon } from '../sim/trade';
 import { Herd, type WalkerPose } from './animals';
 import { boundaryLook } from './boundaries';
+import { LAMP_LIGHT, LampPools, POOL, POOLS } from './lamplight';
+import { PATH_LIGHT, PATH_PAINT_GLSL, pathAt, pathCode } from './paths';
 import { Hearts, MAX_PARTICLES, POST, Particles, RIVER, Ripples, SEA, WET, Water, type Shores } from './effects';
 import { Boaters, FishShadows, WaterLights, waterPatches, windowsByWater } from './waterlife';
 import { boatingWeather, lanternNight, swimmingWeather } from '../sim/water';
@@ -44,9 +46,9 @@ import { WildLand } from './wild';
 import { fitView, fitWorld } from './view';
 import { BORDER, Border } from './border';
 import type { LandFile } from './landfile';
-import { patchSoil, soilUniforms } from './soil';
+import { OWN_COLOR, patchSoil, soilUniforms } from './soil';
 import { LAMP, LighthouseLight, Ships } from './harbour';
-import { UNMARK_VERTEX, type ModelLibrary } from './models';
+import { UNMARK_VERTEX, dyeCloth, type ModelLibrary } from './models';
 
 // The camera never rotates, so its axes are constants.
 const ISO = new THREE.Vector3(1, 1, 1).normalize();
@@ -173,11 +175,18 @@ const SPINS: ReadonlySet<string | undefined> = new Set(['wind', 'river', 'turn']
 const SMOKE_STEP = 0.24;
 
 /**
- * Where lamps and lanterns glow after dark, relative to the middle of their
- * tile before any turn: x, height, z and the size of the glow.
+ * Where lamps and lanterns glow after dark, by model, relative to the middle of
+ * their tile before any turn: x, height, z and the size of the glow. Each also
+ * lights the ground about it (see lamplight.ts).
  */
-const GLOWS: Partial<Record<BuildingKind, readonly (readonly [number, number, number, number])[]>> = {
-  lamp: [[0, 1.12, 0, 1.6]],
+const GLOWS: Readonly<Record<string, readonly (readonly [number, number, number, number])[]>> = {
+  lamp_a1: [[0, 0.87, 0, 1.5]],
+  lamp_a2: [[0.16, 0.79, 0, 1.5]],
+  lamp_a3: [[0, 0.85, 0, 1.5]],
+  lamp_a4: [[0, 1.14, 0, 1.6]],
+  lamp_a5: [[0, 1.16, 0, 1.8]],
+  lamp_a6: [[0, 1.11, 0.23, 1.6]],
+  lamp_a7: [[0, 0.8, 0, 1.7]],
   lantern_post: [[0, 0.6, 0, 1.2]],
   lantern_string: [[-0.308, 0.8, 0, 0.7], [0, 0.74, 0, 0.7], [0.308, 0.8, 0, 0.7]],
 };
@@ -581,15 +590,6 @@ const JOB_HEAD_INDEX = Object.fromEntries(
   (Object.keys(CITIZEN_JOB_HEADS) as Trade[]).map((trade) => [trade, HEADS.indexOf(CITIZEN_JOB_HEADS[trade])]),
 ) as Record<Trade, number>;
 const CHILD_HEAD_INDEX = HEADS.length - 1;
-/** Every body: the grown-ups' (picked per villager), then the child's. */
-const BODIES: readonly string[] = [...CITIZEN_BODIES, CITIZEN_CHILD_BODY];
-const CHILD_BODY_INDEX = BODIES.length - 1;
-
-/**
- * All villagers: a body (tinted per villager) and a head, each picked per
- * villager from the variants, and a soft ground shadow. One instanced draw per
- * body or head model that is in use, and one for the shadows.
- */
 /** Appends an axis-aligned box with flat vertex colors to non-indexed arrays. */
 function pushBox(
   pos: number[], norm: number[], col: number[],
@@ -676,22 +676,30 @@ function proceduralPlankCrossingGeometry(): THREE.BufferGeometry {
   return buildVertexColored(pos, norm, col);
 }
 
+/**
+ * All villagers: a body (its cloth tinted per villager) and a head, each picked
+ * per villager from the variants, in the clothes of the village's age, and a
+ * soft ground shadow. One instanced draw per body or head model that is in use,
+ * and one for the shadows.
+ */
 class Crowd {
   private bodies: THREE.InstancedMesh[] = [];
   private heads: THREE.InstancedMesh[] = [];
   private shovels!: THREE.InstancedMesh;
   private shovelGeometry: THREE.BufferGeometry;
   private shadow: THREE.InstancedMesh;
-  private bodyCounts = new Int32Array(BODIES.length);
+  private bodyCounts = new Int32Array(CITIZEN_BODIES.length);
   private headCounts = new Int32Array(HEADS.length);
   private capacity = 0;
   private yaw = new WeakMap<Citizen, number>();
   private pokes = new Map<number, number>();
-  private tints = TUNIC_COLORS.map(srgb);
+  /** The age whose clothes they wear, and its colours. */
+  private age = 1;
+  private tints = CLOTH_COLORS[0]!.map(srgb);
   private shadowGeometry: THREE.BufferGeometry;
   private shadowMaterial: THREE.Material;
 
-  constructor(private scene: THREE.Scene, private models: ModelLibrary, private material: THREE.Material) {
+  constructor(private scene: THREE.Scene, private models: ModelLibrary, private material: THREE.Material, private cloth: THREE.Material) {
     this.shadowGeometry = new THREE.CircleGeometry(0.5, 12).rotateX(-Math.PI / 2);
     this.shadowMaterial = new THREE.MeshBasicMaterial({
       color: 0x1d2a12, transparent: true, opacity: 0.28, depthWrite: false,
@@ -724,17 +732,26 @@ class Crowd {
       return mesh;
     };
     // Every villager could have the same body, so each mesh holds them all.
-    this.bodies = BODIES.map((key) => {
-      const mesh = make(this.models.get(key), this.material);
+    this.bodies = CITIZEN_BODIES.map((key) => {
+      const mesh = make(this.models.get(citizenModel(key, this.age)), this.cloth);
       mesh.setColorAt(0, this.tints[0]!);
       mesh.instanceColor!.setUsage(THREE.DynamicDrawUsage);
       return mesh;
     });
-    this.heads = HEADS.map((key) => make(this.models.get(key), this.material));
+    this.heads = HEADS.map((key) => make(this.models.get(citizenModel(key, this.age)), this.material));
     this.shovels = make(this.shovelGeometry, this.material);
     this.shadow = make(this.shadowGeometry, this.shadowMaterial);
     this.shadow.renderOrder = 1;
     this.capacity = capacity;
+  }
+
+  /** Puts everyone in the clothes of an age (1 is the first). Costs nothing while it stays the same. */
+  dress(age: number): void {
+    if (age === this.age) return;
+    this.age = age;
+    this.tints = CLOTH_COLORS[age - 1]!.map(srgb);
+    this.bodies.forEach((mesh, i) => { mesh.geometry = this.models.get(citizenModel(CITIZEN_BODIES[i]!, age)); });
+    this.heads.forEach((mesh, i) => { mesh.geometry = this.models.get(citizenModel(HEADS[i]!, age)); });
   }
 
   /** Makes one villager do a quick friendly hop and squash-and-stretch. */
@@ -795,14 +812,16 @@ class Crowd {
       const cos = Math.cos(yaw) * wide;
       const sin = Math.sin(yaw) * wide;
 
-      const bi = child ? CHILD_BODY_INDEX : citizenBody(c.id);
+      // A child wears the same clothes, smaller; its head has its own size.
+      const size = child ? CHILD_SIZE : 1;
+      const bi = citizenBody(c.id);
       const body = this.bodies[bi]!;
       const bodies = body.instanceMatrix.array as Float32Array;
       const bn = bodyCounts[bi]!++;
       const o = bn * 16;
-      bodies[o] = cos; bodies[o + 1] = 0; bodies[o + 2] = -sin; bodies[o + 3] = 0;
-      bodies[o + 4] = 0; bodies[o + 5] = tall; bodies[o + 6] = 0; bodies[o + 7] = 0;
-      bodies[o + 8] = sin; bodies[o + 9] = 0; bodies[o + 10] = cos; bodies[o + 11] = 0;
+      bodies[o] = cos * size; bodies[o + 1] = 0; bodies[o + 2] = -sin * size; bodies[o + 3] = 0;
+      bodies[o + 4] = 0; bodies[o + 5] = tall * size; bodies[o + 6] = 0; bodies[o + 7] = 0;
+      bodies[o + 8] = sin * size; bodies[o + 9] = 0; bodies[o + 10] = cos * size; bodies[o + 11] = 0;
       bodies[o + 12] = x; bodies[o + 13] = bob; bodies[o + 14] = z; bodies[o + 15] = 1;
       const tint = this.tints[c.tint % this.tints.length]!;
       const colors = body.instanceColor!.array as Float32Array;
@@ -812,7 +831,10 @@ class Crowd {
       const hi = child ? CHILD_HEAD_INDEX : trade && wearsJobHead(c.id) ? JOB_HEAD_INDEX[trade] : citizenHead(c.id);
       const heads = this.heads[hi]!.instanceMatrix.array as Float32Array;
       const ho = headCounts[hi]!++ * 16;
-      for (let k = 0; k < 16; k++) heads[ho + k] = bodies[o + k]!;
+      heads[ho] = cos; heads[ho + 1] = 0; heads[ho + 2] = -sin; heads[ho + 3] = 0;
+      heads[ho + 4] = 0; heads[ho + 5] = tall; heads[ho + 6] = 0; heads[ho + 7] = 0;
+      heads[ho + 8] = sin; heads[ho + 9] = 0; heads[ho + 10] = cos; heads[ho + 11] = 0;
+      heads[ho + 12] = x; heads[ho + 13] = bob; heads[ho + 14] = z; heads[ho + 15] = 1;
 
       if (digging) {
         const swing = Math.sin(time * 5.2 + c.id);
@@ -883,6 +905,8 @@ export class GameRenderer {
   private material = this.wild.apply(new THREE.MeshLambertMaterial({ vertexColors: true }));
   /** The same, for people and animals: no snow lies on them. */
   private moving = this.wild.apply(new THREE.MeshLambertMaterial({ vertexColors: true }), 0);
+  /** What villagers wear: only the cloth takes their own colour. */
+  private cloth = dyeCloth(this.wild.apply(new THREE.MeshLambertMaterial({ vertexColors: true }), 0));
   private swaying = swayMaterial(this.wild, this.atmosphere, TREE_SWAY);
   private cropSway = swayMaterial(this.wild, this.atmosphere, CROP_SWAY, 0.6);
   private grassSway = swayMaterial(this.wild, this.atmosphere, GRASS_SWAY, 0);
@@ -890,6 +914,8 @@ export class GameRenderer {
   private effects = true;
   private rain: Rain;
   private lampGlows: LampGlows;
+  private lampPools = new LampPools();
+  private poolSpots: number[] = [];
   private fireflies: Fireflies;
   private birds: Birds;
   /** What the lamp glows were last laid out for. */
@@ -930,7 +956,8 @@ export class GameRenderer {
   private border: Border;
   private terrain: THREE.Mesh;
   private terrainColors: Float32Array;
-  private terrainPathShade: Float32Array;
+  /** How each path tile meets its neighbours, four corners alike (see paths.ts). */
+  private terrainPaths: Float32Array;
   private grid: THREE.LineSegments;
 
   private pools = new Map<string, ModelPool>();
@@ -1061,8 +1088,8 @@ export class GameRenderer {
   private eraRingMat: THREE.ShaderMaterial | null = null;
   private eraWaveUniforms = {
     uEraWave: { value: new THREE.Vector4(0, 0, -1, ERA_WAVE_FEATHER) },
-    uOldRoadA: { value: new THREE.Color() },
-    uOldRoadB: { value: new THREE.Color() },
+    /** The path style of the era shown, and of the one before while a new era spreads. */
+    uPath: { value: new THREE.Vector2() },
   };
   private eraWavePopCount = 0;
   private eraCompleted: number | null = null;
@@ -1116,11 +1143,11 @@ export class GameRenderer {
     // Where the land ends the sky shows (see border.ts).
     this.scene.add(skyBackdrop(this.atmosphere.uniforms));
 
-    const { mesh, colors, pathShade } = this.buildTerrain();
+    const { mesh, colors, paths } = this.buildTerrain();
     this.terrain = mesh;
     this.terrain.matrixAutoUpdate = false;
     this.terrainColors = colors;
-    this.terrainPathShade = pathShade;
+    this.terrainPaths = paths;
     this.scene.add(this.terrain);
     this.border = new Border(this.scene, models, this.terrain.material as THREE.Material, this.swaying, this.soil, landFile);
 
@@ -1129,7 +1156,7 @@ export class GameRenderer {
     this.grid.visible = false;
     this.scene.add(this.grid);
 
-    this.crowd = new Crowd(this.scene, models, this.moving);
+    this.crowd = new Crowd(this.scene, models, this.moving, this.cloth);
     this.herd = new Herd(this.scene, models, this.moving);
     this.critters = new Critters(this.scene, models, this.moving);
     this.lighthouse = new LighthouseLight(this.scene, RIGHT, UP);
@@ -1221,7 +1248,7 @@ export class GameRenderer {
     this.quality = quality;
     this.renderer.shadowMap.enabled = quality.shadows;
     this.sun.castShadow = quality.shadows;
-    for (const material of [this.material, this.moving, this.swaying, this.cropSway, this.grassSway, this.terrain.material as THREE.Material]) material.needsUpdate = true;
+    for (const material of [this.material, this.moving, this.cloth, this.swaying, this.cropSway, this.grassSway, this.terrain.material as THREE.Material]) material.needsUpdate = true;
     this.shadowsDirty = true;
     this.resize(this.width, this.height);
   }
@@ -1304,12 +1331,12 @@ export class GameRenderer {
 
   // ---- Terrain -------------------------------------------------------------
 
-  private buildTerrain(): { mesh: THREE.Mesh; colors: Float32Array; pathShade: Float32Array } {
+  private buildTerrain(): { mesh: THREE.Mesh; colors: Float32Array; paths: Float32Array } {
     const tiles = MAP_W * MAP_H;
     const positions = new Float32Array(tiles * 12);
     const normals = new Float32Array(tiles * 12);
     const colors = new Float32Array(tiles * 12);
-    const pathShade = new Float32Array(tiles * 4);
+    const paths = new Float32Array(tiles * 4);
     const indices = new Uint32Array(tiles * 6);
     for (let y = 0; y < MAP_H; y++) {
       for (let x = 0; x < MAP_W; x++) {
@@ -1324,36 +1351,25 @@ export class GameRenderer {
     geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
     geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    geometry.setAttribute('aPathShade', new THREE.BufferAttribute(pathShade, 1));
+    geometry.setAttribute('aPath', new THREE.BufferAttribute(paths, 1));
     geometry.setIndex(new THREE.BufferAttribute(indices, 1));
     const material = new THREE.MeshLambertMaterial({ vertexColors: true });
     const waveUniforms = this.eraWaveUniforms;
     material.onBeforeCompile = (shader) => {
       this.wild.patch(shader);
-      Object.assign(shader.uniforms, waveUniforms);
+      Object.assign(shader.uniforms, waveUniforms, this.lampPools.uniforms);
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nattribute float aPathShade;\nvarying float vPathShade;')
-        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPathShade = aPathShade;');
+        .replace('#include <common>', '#include <common>\nattribute float aPath;\nvarying float vPath;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPath = aPath;');
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', '#include <common>\nuniform vec4 uEraWave;\nuniform vec3 uOldRoadA;\nuniform vec3 uOldRoadB;\nvarying float vPathShade;')
-        .replace(
-          '#include <color_fragment>',
-          `#include <color_fragment>
-          if (uEraWave.z >= 0.0 && vPathShade != 0.0 && abs(vPathShade) < 1.5) {
-            float wd = length(vWildAt - uEraWave.xy);
-            float wt = smoothstep(uEraWave.z - uEraWave.w, uEraWave.z + uEraWave.w, wd);
-            vec3 oldRoad = (vPathShade > 0.0 ? uOldRoadA : uOldRoadB) * abs(vPathShade);
-            diffuseColor.rgb = mix(diffuseColor.rgb, oldRoad, wt);
-            float rim = exp(-pow((wd - uEraWave.z) / max(0.35, uEraWave.w), 2.0));
-            diffuseColor.rgb += vec3(0.26, 0.21, 0.1) * rim;
-          }`,
-        );
+        .replace('#include <common>', `#include <common>\nuniform vec4 uEraWave;\nuniform vec2 uPath;\nuniform sampler2D uLampPools;\nvarying float vPath;\n${PATH_PAINT_GLSL}`)
+        .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n${PATH_LIGHT}\n${LAMP_LIGHT}`);
       patchSoil(shader, this.soil);
     };
     material.customProgramCacheKey = () => 'wild-terrain';
     const mesh = new THREE.Mesh(geometry, material);
     mesh.receiveShadow = true;
-    return { mesh, colors, pathShade };
+    return { mesh, colors, paths };
   }
 
   private buildGrid(): THREE.LineSegments {
@@ -1367,19 +1383,17 @@ export class GameRenderer {
   }
 
   private paintTerrain(state: GameState, era = state.era): void {
-    // The pond bed, seen faintly through the water surface drawn on top of it.
-    // One even colour: tile-sized patches would show through as squares.
     const ditchA = srgb(0x6a4e32);
     const ditchB = srgb(0x5d432b);
     const plannedTint = srgb(0x8c7b4f);
-    // Paths are laid with what the era paves them with: dirt, then gravel, then cobbles.
-    const [light, dark] = PATH_COLORS[ERAS[Math.max(0, Math.min(era, ERAS.length - 1))]!.path];
-    const road = srgb(light);
-    const roadDark = srgb(dark);
+    // Paths are laid with what the era paves them with; the shader paints them over the grass (see paths.ts).
+    this.eraWaveUniforms.uPath.value.x = GameRenderer.pathStyle(era);
+    // The old road runs on past the map's western edge (see border.ts), so its last tile here is no end.
+    const isPath = (x: number, y: number): boolean => pathAt(state, x < 0 && y === ROAD_Y ? 0 : x, y);
     const color = new THREE.Color();
     const grass = this.grass!;
     const colors = this.terrainColors;
-    const pathShade = this.terrainPathShade;
+    const paths = this.terrainPaths;
 
     for (let y = 0; y < MAP_H; y++) {
       for (let x = 0; x < MAP_W; x++) {
@@ -1390,8 +1404,11 @@ export class GameRenderer {
         const o = t * 12;
         const po = t * 4;
         const wet = state.water[t] || kind === 'fish_pond';
-        // The ground runs on under all water, as its sandy bed (see soil.ts).
-        if (wet || (kind !== 'road' && !canal)) {
+        const code = !wet && !canal && kind === 'road' ? pathCode(isPath, x, y) : 0;
+        // A dug or planned canal keeps its own colour; under all water the ground runs on as its sandy bed (see soil.ts).
+        const own = canal && !wet;
+        for (let k = 0; k < 4; k++) paths[po + k] = own ? OWN_COLOR : code;
+        if (!own) {
           // Grass takes its colour corner by corner, so it blends from tile to
           // tile. A whisper of checkerboard keeps the tiles countable.
           const shade = (x + y) % 2 ? 1.012 : 0.988;
@@ -1400,20 +1417,10 @@ export class GameRenderer {
             colors[o + k * 3] = grass[c]! * shade;
             colors[o + k * 3 + 1] = grass[c + 1]! * shade;
             colors[o + k * 3 + 2] = grass[c + 2]! * shade;
-            pathShade[po + k] = 0;
           }
           continue;
         }
-        if (canal) {
-          if (canal?.phase === 'dug') color.copy((x + y) % 2 ? ditchA : ditchB);
-          else color.copy(plannedTint);
-          for (let k = 0; k < 4; k++) pathShade[po + k] = 2;
-        } else {
-          const shade = 0.96 + hash2(x, y, state.seed + 5) * 0.08;
-          color.copy((x + y) % 2 ? road : roadDark).multiplyScalar(shade);
-          const signed = (x + y) % 2 ? shade : -shade;
-          for (let k = 0; k < 4; k++) pathShade[po + k] = signed;
-        }
+        color.copy(canal!.phase === 'dug' ? ((x + y) % 2 ? ditchA : ditchB) : plannedTint);
         for (let k = 0; k < 4; k++) {
           colors[o + k * 3] = color.r;
           colors[o + k * 3 + 1] = color.g;
@@ -1422,7 +1429,12 @@ export class GameRenderer {
       }
     }
     this.terrain.geometry.getAttribute('color').needsUpdate = true;
-    this.terrain.geometry.getAttribute('aPathShade').needsUpdate = true;
+    this.terrain.geometry.getAttribute('aPath').needsUpdate = true;
+  }
+
+  /** The place in `PATH_STYLES` of what an era paves its paths with. */
+  private static pathStyle(era: number): number {
+    return PATH_STYLES.indexOf(ERAS[Math.max(0, Math.min(era, ERAS.length - 1))]!.path);
   }
 
   // ---- Buildings and crops -------------------------------------------------
@@ -1745,7 +1757,7 @@ export class GameRenderer {
       // Fences and walls follow their row: straight, turned or a corner, from
       // their neighbours. Homes, trees and rocks are drawn with one of a few
       // look-alikes, chosen by their tile.
-      const look = boundaryLook(state, b.kind, b.x, b.y);
+      const look = boundaryLook(state, b.kind, b.x, b.y, displayEra);
       const frame = b.construction && state.time - b.construction.startedAt >= BUILDINGS[b.construction.kind].buildSeconds! / 2;
       const modelKind = holdEra !== null && isKind(b.kind, 'townhall')
         ? ERAS[Math.max(0, Math.min(holdEra, ERAS.length - 1))]!.hall
@@ -1760,7 +1772,7 @@ export class GameRenderer {
         const moved = drawn.x !== b.x || drawn.y !== b.y;
         if (!moved && drawn.key === key && drawn.turns === turns && drawn.extraKey === extraKey && drawn.extraTurns === extraTurns) continue;
         // During an era transformation, keep each changing building in its old model until the wave reaches it.
-        if (pending && !look) {
+        if (pending) {
           this.dropPopAndWiggle(b.id);
           const isHall = isKind(b.kind, 'townhall');
           const roof = Math.max(this.roofTop(drawn.key, 1.4), this.roofTop(key, 1.4));
@@ -2864,9 +2876,7 @@ export class GameRenderer {
     this.eraTransition = {
       originX, originZ, fromEra, toEra, start: this.clock, waveDur, maxRadius, settleAt, shadowAt: this.clock - ERA_SHADOW_STEP,
     };
-    const [oldLight, oldDark] = PATH_COLORS[ERAS[Math.max(0, Math.min(fromEra, ERAS.length - 1))]!.path];
-    this.eraWaveUniforms.uOldRoadA.value.setHex(oldLight);
-    this.eraWaveUniforms.uOldRoadB.value.setHex(oldDark);
+    this.eraWaveUniforms.uPath.value.y = GameRenderer.pathStyle(fromEra);
     this.eraWaveUniforms.uEraWave.value.set(originX, originZ, 0, ERA_WAVE_FEATHER);
     this.shownEra = toEra;
     this.ensureEraMeshes();
@@ -2984,12 +2994,7 @@ export class GameRenderer {
         item.phase = 2;
         this.pool(item.oldKey).remove(item.building.id);
         const drawn = this.drawn.get(item.building.id);
-        if (drawn) {
-          drawn.key = item.newKey;
-          drawn.turns = item.turns;
-          drawn.extraKey = item.extraKey;
-          drawn.extraTurns = item.extraTurns;
-        }
+        if (drawn) this.wearNewEra(item, drawn);
         this.eraWavePopCount++;
         this.spawnEraSparkles(item.cx, item.cy, item.roof * 0.65, Math.max(item.w, item.h) * 0.6, item.isHall ? 24 : 4);
       }
@@ -3025,6 +3030,16 @@ export class GameRenderer {
     }
   }
 
+  /** Notes that a building the new era has reached is drawn with its new model; the caller puts that in place. */
+  private wearNewEra(item: EraItem, drawn: Drawn): void {
+    if (drawn.extraKey) this.pool(drawn.extraKey).remove(-item.building.id);
+    drawn.key = item.newKey;
+    drawn.turns = item.turns;
+    drawn.extraKey = item.extraKey;
+    drawn.extraTurns = item.extraTurns;
+    if (GLOWS[item.newKey]) this.glowRev = -1;
+  }
+
   private finishEraTransition(notify: boolean): void {
     const tr = this.eraTransition;
     const state = this.lastState;
@@ -3038,12 +3053,7 @@ export class GameRenderer {
       if (item.phase < 2) {
         this.pool(item.oldKey).remove(item.building.id);
         const drawn = this.drawn.get(item.building.id);
-        if (drawn) {
-          drawn.key = item.newKey;
-          drawn.turns = item.turns;
-          drawn.extraKey = item.extraKey;
-          drawn.extraTurns = item.extraTurns;
-        }
+        if (drawn) this.wearNewEra(item, drawn);
       }
       this.pool(item.newKey).add(item.building.id, this.placeMatrix(item.building, 1, 1, item.turns));
       if (item.extraKey) {
@@ -3370,11 +3380,13 @@ export class GameRenderer {
     if (state.rev === this.glowRev) return;
     this.glowRev = state.rev;
     const spots = this.glowSpots;
-    spots.length = 0;
+    const pools = this.poolSpots;
+    spots.length = pools.length = 0;
     for (const b of state.buildings) {
-      const glows = GLOWS[b.kind];
-      if (!glows) continue;
       const drawn = this.drawn.get(b.id);
+      const glows = GLOWS[drawn?.key ?? b.kind];
+      if (!glows) continue;
+      const [reach, strength] = POOLS[drawn?.key ?? b.kind] ?? POOL;
       const def = BUILDINGS[b.kind];
       const cx = b.x + def.w / 2;
       const cz = b.y + def.h / 2;
@@ -3383,9 +3395,15 @@ export class GameRenderer {
         const angle = turns * (Math.PI / 2);
         const cos = Math.cos(angle);
         const sin = Math.sin(angle);
-        for (const [x, y, z, size] of glows) spots.push(cx + x * cos + z * sin, y, cz - x * sin + z * cos, size);
+        for (const [x, y, z, size] of glows) {
+          const px = cx + x * cos + z * sin;
+          const pz = cz - x * sin + z * cos;
+          spots.push(px, y, pz, size);
+          pools.push(px, pz, size * reach, strength);
+        }
       }
     }
+    this.lampPools.set(pools);
     this.layoutWaterLife(state);
     // The light that falls out of the windows of every house that is lived or worked in.
     const lamps = spots.length;
@@ -3582,6 +3600,7 @@ export class GameRenderer {
     this.hearts.update(dt);
     this.ripples.update(dt);
     this.visibleWaterLife += this.fishShadows.update(state, time, true);
+    this.crowd.dress(Math.max(0, Math.min(this.shownEra, ERAS.length - 1)) + 1);
     this.visibleCitizens = this.crowd.update(state.citizens, this.trades, alpha, time, dt);
     this.visibleAnimals = this.herd.update(this.pens, time, walker, this.herdRev);
     this.visibleCritters = this.critters.update(time, walker);

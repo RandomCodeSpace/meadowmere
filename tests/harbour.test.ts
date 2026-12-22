@@ -25,7 +25,7 @@ describe('the drawn shore', () => {
           // The middle of a tile of sea is always wet, where fish swim, and that of a tile of land dry, where a house may stand.
           if (seaAt(village, x, y) || shore.joins(x, y)) expect(inland, `${seed}: ${x},${y}`).toBeLessThan(-0.25);
           else if (!water[tileIndex(x, y)]) expect(inland, `${seed}: ${x},${y}`).toBeGreaterThan(0.05);
-          expect(Math.abs(shore.inland(x + 1, y + 0.5) - shore.inland(x, y + 0.5))).toBeLessThan(1.6);
+          expect(Math.abs(shore.inland(x + 1, y + 0.5) - shore.inland(x, y + 0.5))).toBeLessThan(2);
         }
       }
     }

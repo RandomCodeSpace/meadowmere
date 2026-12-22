@@ -1,7 +1,9 @@
 // Models laid into the land past the map, gathered into one mesh a block (see border.ts).
 
-/** Numbers for each vertex: place, normal, colour. */
-const STRIDE = 9;
+import { OWN_COLOR } from './soil';
+
+/** Numbers for each vertex: place, normal, colour, and what the ground's shader makes of it (`aPath` in soil.ts). */
+const STRIDE = 10;
 
 /** A growing list of triangles, for the models laid into the land. */
 export class Triangles {
@@ -21,10 +23,10 @@ export class Triangles {
     return at;
   }
 
-  vertex(x: number, y: number, z: number, nx: number, ny: number, nz: number, r: number, g: number, b: number): void {
+  vertex(x: number, y: number, z: number, nx: number, ny: number, nz: number, r: number, g: number, b: number, path = OWN_COLOR): void {
     const o = this.room(1);
     const d = this.data;
-    d[o] = x; d[o + 1] = y; d[o + 2] = z; d[o + 3] = nx; d[o + 4] = ny; d[o + 5] = nz; d[o + 6] = r; d[o + 7] = g; d[o + 8] = b;
+    d[o] = x; d[o + 1] = y; d[o + 2] = z; d[o + 3] = nx; d[o + 4] = ny; d[o + 5] = nz; d[o + 6] = r; d[o + 7] = g; d[o + 8] = b; d[o + 9] = path;
   }
 
   /** One attribute as an array of its own: `from` its first number in a vertex, `size` how many. */

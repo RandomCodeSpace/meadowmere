@@ -27,6 +27,7 @@ import { groundAt } from './ground';
 import { LAMP } from './harbour';
 import type { LandFile } from './landfile';
 import type { ModelLibrary } from './models';
+import { ROAD_HALF, ROAD_PAST } from './soil';
 import { Shoreline } from './shoreline';
 import { Triangles } from './triangles';
 import { borderReach } from './view';
@@ -64,8 +65,6 @@ const MEADOW_DRY = c(0xa9cf62);
 const FOREST_FLOOR = c(0x4f8a3a);
 const BED = c(0xc4bb90);
 const SAND = c(0xe6d6a0);
-const DIRT = c(0xc9a46a);
-const DIRT_DARK = c(0xb08c58);
 const ROAD_SIGN = 'road_sign_west';
 
 /** Trees of the lower sides: river birches and oaks, the deep wood's mix. The high ground has pines only, one kind to a chunk. */
@@ -473,16 +472,14 @@ export class Border {
     return { positions, normals, index };
   }
 
-  /** The road west: a track of packed earth on from where the valley's road ends, out through the pass. */
+  /** The old road on past the map's western edge, out through the pass: a ribbon over the land that the ground's shader paints as a path. */
   private layRoad(land: BorderLand, blocks: Triangles[]): void {
-    const dirt = new THREE.Color();
     for (let k = 0; k < BORDER; k++) {
       const za = land.roadZ(-k);
       const zb = land.roadZ(-k - 1);
       const out = blocks[blockOf(-k - 0.5, za)]!;
-      dirt.copy(DIRT).lerp(DIRT_DARK, hash2(k, 0, land.seed + 271) * 0.5);
-      for (const [x, z] of [[-k, za - 0.5], [-k - 1, zb - 0.5], [-k - 1, zb + 0.5], [-k, za - 0.5], [-k - 1, zb + 0.5], [-k, za + 0.5]] as const) {
-        out.vertex(x, 0.015, z, 0, 1, 0, dirt.r, dirt.g, dirt.b);
+      for (const [x, z, side] of [[-k, za, -1], [-k - 1, zb, -1], [-k - 1, zb, 1], [-k, za, -1], [-k - 1, zb, 1], [-k, za, 1]] as const) {
+        out.vertex(x, 0.015, z + side * ROAD_HALF, 0, 1, 0, 1, 1, 1, ROAD_PAST + (side + 1) / 2);
       }
     }
   }
@@ -589,8 +586,9 @@ export class Border {
       const position = new Float32Array(count * 3);
       const normal = new Float32Array(count * 3);
       const color = new Float32Array(count * 3);
-      // 0 for open ground, 3 for what keeps its own colours (see `vPathShade` in soil.ts).
-      const own = new Float32Array(count).fill(3, first);
+      // Open ground, then what keeps its own colours (see `aPath` in soil.ts), with the road among it.
+      const own = new Float32Array(count);
+      own.set(laid.take(9, 1), first);
       position.set(positions);
       normal.set(normals);
       position.set(laid.take(0, 3), first * 3);
@@ -601,7 +599,7 @@ export class Border {
       geometry.setAttribute('position', new THREE.BufferAttribute(position, 3));
       geometry.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
       geometry.setAttribute('color', new THREE.BufferAttribute(color, 3));
-      geometry.setAttribute('aPathShade', new THREE.BufferAttribute(own, 1));
+      geometry.setAttribute('aPath', new THREE.BufferAttribute(own, 1));
       geometry.setIndex(index);
       geometry.computeBoundingBox();
       geometry.computeBoundingSphere();
