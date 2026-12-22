@@ -34,13 +34,13 @@ interface Source {
   by: number;
 }
 
-/** The sources of one kind of effect, so that the rules can ask every second without a search. A gift that waits for its rule is none. */
+/** The sources of one kind of effect, so that the rules can ask every second without a search. */
 const BY_EFFECT = new Map<TechEffectKind, Source[]>();
 const addSource = (kind: TechEffectKind, source: Source): unknown => BY_EFFECT.get(kind)?.push(source) ?? BY_EFFECT.set(kind, [source]);
 for (const tech of TECH_ORDER) addSource(TECHS[tech].effect.kind, { tech, ...TECHS[tech].effect });
 for (const landmark of LANDMARK_KINDS) {
-  const { effect, waits } = LANDMARKS[landmark].gift;
-  if (!waits) addSource(effect.kind, { landmark, ...effect });
+  const { effect } = LANDMARKS[landmark].gift;
+  addSource(effect.kind, { landmark, ...effect });
 }
 for (const work of GREAT_WORK_KINDS) addSource(GREAT_WORKS[work].gift.effect.kind, { work, ...GREAT_WORKS[work].gift.effect });
 

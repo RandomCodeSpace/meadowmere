@@ -2359,8 +2359,6 @@ export interface LandmarkDef {
     /** What it gives for good once it is finished: at most six words, with its one number. */
     short: string;
     effect: TechEffect;
-    /** For a gift whose rule the game does not have yet: what it waits for. It gives nothing until this is taken out. */
-    waits?: string;
   };
 }
 
@@ -2368,7 +2366,7 @@ export interface LandmarkDef {
 type StepRow = readonly [number, number, number, number];
 const buildStep = ([food, wood, stone, minutes]: StepRow): BuildStep =>
   ({ goods: { ...(food ? { food } : {}), ...(wood ? { wood } : {}), ...(stone ? { stone } : {}) }, seconds: minutes * 60 });
-type LandmarkRow = readonly [LandmarkKind, string, number, string, StepRow, StepRow, StepRow, string, TechEffect, string?];
+type LandmarkRow = readonly [LandmarkKind, string, number, string, StepRow, StepRow, StepRow, string, TechEffect];
 
 /**
  * All the numbers of the landmarks, in the order they open: name, age, story, the three steps, the gift.
@@ -2403,8 +2401,8 @@ const LANDMARK_ROWS: readonly LandmarkRow[] = [
 ];
 
 export const LANDMARKS: Record<LandmarkKind, LandmarkDef> = Object.fromEntries(LANDMARK_ROWS.map(
-  ([kind, name, age, story, clear, build, finish, short, does, waits]): [LandmarkKind, LandmarkDef] =>
-    [kind, { kind, name, age, story, steps: [buildStep(clear), buildStep(build), buildStep(finish)], gift: { short, effect: does, ...(waits ? { waits } : {}) } }],
+  ([kind, name, age, story, clear, build, finish, short, does]): [LandmarkKind, LandmarkDef] =>
+    [kind, { kind, name, age, story, steps: [buildStep(clear), buildStep(build), buildStep(finish)], gift: { short, effect: does } }],
   )) as Record<LandmarkKind, LandmarkDef>;
 /** In the order they open. */
 export const LANDMARK_KINDS = Object.keys(LANDMARKS) as LandmarkKind[];

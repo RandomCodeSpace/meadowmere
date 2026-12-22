@@ -66,7 +66,12 @@ export function workCrates(state: GameState, kind: GreatWorkKind): Crate[] {
 /** Brings a load of `what` to a work. Returns how much it was, 0 when it cannot be done. */
 export function bringToWork(state: GameState, kind: GreatWorkKind, what: Stored): number {
   if (workError(state, kind)) return 0;
-  return bring(state, nextWorkStep(state, kind)!, state.works[kind] ??= { step: 0, ...newJob() }, what);
+  let work = state.works[kind];
+  if (!work) {
+    work = state.works[kind] = { step: 0, ...newJob() };
+    state.rev++;
+  }
+  return bring(state, nextWorkStep(state, kind)!, work, what);
 }
 
 /** Seconds of work the next step still needs. */
@@ -101,13 +106,13 @@ export function workReason(state: GameState, kind: GreatWorkKind, why = workErro
   }
 }
 
-/** The works that stand somewhere, as they are drawn. */
+/** The works that have a place or something for their first step, as they are drawn. */
 export function worksToDraw(state: GameState): GreatWorks {
   const out: GreatWorks = {};
   for (const kind of GREAT_WORK_KINDS) {
     const step = workStep(state, kind);
     const at = placeOfWork(state, kind);
-    if (step > 0 && (at || kind === 'wind_garden')) out[kind] = { step, x: at?.x ?? 0, y: at?.y ?? 0 };
+    if (at || (kind === 'wind_garden' && state.works[kind])) out[kind] = { step, x: at?.x ?? 0, y: at?.y ?? 0 };
   }
   return out;
 }

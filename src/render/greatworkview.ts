@@ -113,6 +113,8 @@ export class GreatWorksView {
       const inSea = s.kind === 'wind_garden';
       const step = work && (!inSea || this.garden) ? Math.min(GREAT_WORK_STEPS, Math.max(0, Math.floor(work.step))) : 0;
       if (step === 0) {
+        // Its place is chosen, or the first goods are there: its models come in time for the first step.
+        if (work) this.ask(s);
         if (s.step > 0) this.hide(s);
         s.had = 0;
         s.next = -1;
@@ -125,8 +127,7 @@ export class GreatWorksView {
         continue;
       }
       if (!this.models.hasWork(s.kind)) {
-        if (!s.asked) void this.models.ensureWork(s.kind);
-        s.asked = true;
+        this.ask(s);
         continue;
       }
       const rises = s.had >= 0 && step > s.had;
@@ -145,6 +146,16 @@ export class GreatWorksView {
       this.show(s, step);
       if (rises) this.onShow?.(s, step);
     }
+  }
+
+  private ask(s: Shown): void {
+    if (!s.asked) void this.models.ensureWork(s.kind);
+    s.asked = true;
+  }
+
+  /** The step a work is drawn at, 0 while nothing of it stands. */
+  drawn(kind: GreatWorkKind): number {
+    return this.shown.find((s) => s.kind === kind)!.step;
   }
 
   private stand(s: Shown, clock: number, out: THREE.Matrix4): THREE.Matrix4 {

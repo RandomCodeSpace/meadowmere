@@ -2158,7 +2158,7 @@ class Game {
           break;
         case 'landmark': {
           const { name, gift } = LANDMARKS[event.kind];
-          this.hud.toast(`${name} ${STEP_WORDS[event.step - 1]!}${event.step === FINISHED && !gift.waits ? `: ${gift.short}` : ''}`, 'good');
+          this.hud.toast(`${name} ${STEP_WORDS[event.step - 1]!}${event.step === FINISHED ? `: ${gift.short}` : ''}`, 'good');
           break;
         }
         case 'work': {

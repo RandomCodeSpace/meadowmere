@@ -1,6 +1,6 @@
-// The strip of a landmark or a Great Work: over it its name and a line of its
-// story, in it its steps as pictures of the place itself, what it gives once it
-// is whole, and a crate for each thing the next step takes. A tap on a crate
+// The strip of a landmark or a Great Work: over it its name, a line of its story
+// and what it gives once it is whole, in it its steps as pictures of the place
+// itself, and a crate for each thing the next step takes. A tap on a crate
 // brings what the stores can spare; the work goes on as far as the goods reach.
 // Everything here comes from src/sim/sites.ts.
 
@@ -39,10 +39,9 @@ export class LandmarkView implements PanelView {
     const { kind, name, story, gift, steps, at, why, begun } = site;
     const done = at === steps;
     panel.write(`landmark|${kind}|${at}|${why}|${state.era}|${begun ? 1 : 0}|${site.crates.map((c) => `${c.have}:${c.now > 0 ? 1 : 0}`).join()}`, 'land', name, () => ({
-      over: `<span class="title tale"><b>${escapeHtml(name)}</b><span>${escapeHtml(story)}</span></span>`,
-      middle: (isWork(kind) ? this.work(site) : this.ruin(site))
-        + `<span class="gift${done && !gift.waits ? ' given' : ''}">${icon(GIFT_ICONS[kind])}<span><b>${gift.short}</b>`
-        + `<small>${gift.waits ? `${icon('locked')}With ${gift.waits}` : done ? 'For good' : 'Once it is finished'}</small></span></span>`,
+      over: `<span class="title tale"><b>${escapeHtml(name)}${isWork(kind) && !done ? ` ${at}/${steps}` : ''}</b><span>${escapeHtml(story)}</span></span>`
+        + `<span class="gift" role="img" aria-label="${done ? 'It gives' : 'Once it is finished'}: ${gift.short}">${icon(GIFT_ICONS[kind])}<b>${gift.short}</b>${done ? icon('check') : ''}</span>`,
+      middle: isWork(kind) ? this.work(site) : this.ruin(site),
       actions: this.action(state, site),
     }));
     const left = panel.dyn('left');
@@ -60,12 +59,11 @@ export class LandmarkView implements PanelView {
       this.phase(kind, step, words, step < at ? 'past' : step === at ? 'now' : begun && step === at + 1 ? 'next' : '')).join('') + '</ol>';
   }
 
-  /** A Great Work: as it stands, what it will be next, and what it will be in the end. */
+  /** A Great Work: as it stands, or its first step while there is nothing yet, and what it will be in the end. */
   private work({ kind, at, steps, begun }: Site): string {
-    const shown = [...new Set([at, at + 1, steps])].filter((step) => step > 0 && step <= steps);
     return `<ol class="phases" aria-label="Step ${at} of ${steps}">`
-      + shown.map((step) => this.phase(kind, step, step === steps ? 'Finished' : `Step ${step}`, step === at ? 'now' : begun && step === at + 1 ? 'next' : '')).join('')
-      + `</ol><b class="count">${at}/${steps}</b>`;
+      + [...new Set([Math.max(1, at), steps])].map((step) => this.phase(kind, step, step === steps ? 'Finished' : `Step ${step}`, step === at ? 'now' : begun && step === at + 1 ? 'next' : '')).join('')
+      + '</ol>';
   }
 
   private action(state: GameState, { name, why, reason, crates }: Site): string {
@@ -83,8 +81,8 @@ export class LandmarkView implements PanelView {
     const { icon: picture, name } = storedLook(state, what);
     const full = have >= need;
     const label = full ? `All the ${name} is there` : `${now > 0 ? 'Bring' : 'Nothing to spare yet:'} ${name}, ${have} of ${need} there`;
-    return button(now > 0 ? 'go' : 'also', 'bring', label, `${icon(full ? 'check' : picture)}<span class="crate"><b>${compact(have)}<small>/${compact(need)}</small></b>`
-      + `<span class="bar"><i style="width:${Math.round((100 * have) / need)}%"></i></span></span>`, ` data-what="${what}"${now > 0 ? '' : ' disabled'}`);
+    return button(now > 0 ? 'go' : 'also', 'bring', label, `${icon(full ? 'check' : picture)}<span class="crate"><b>${have > 0 ? `${compact(have)}<small>/${compact(need)}</small>` : compact(need)}</b>`
+      + `<span class="bar"><i style="transform:scaleX(${(have / need).toFixed(3)})"></i></span></span>`, ` data-what="${what}"${now > 0 ? '' : ' disabled'}`);
   }
 
   act(act: string, pressed: HTMLElement): void {

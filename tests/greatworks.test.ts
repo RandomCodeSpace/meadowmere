@@ -97,9 +97,16 @@ describe('how they are drawn', () => {
     const { scene, asked, frame } = setup();
     frame(undefined, 0);
     frame({}, 1);
-    frame(all(0), 2);
     expect(scene.children).toHaveLength(0);
     expect(asked).toHaveLength(0);
+  });
+
+  it('has the models of one in time for its first step: it asks when the place is chosen, and draws nothing yet', () => {
+    const { scene, asked, frame, view } = setup();
+    frame({ tower_of_light: { step: 0, x: 40, y: 40 } }, 0);
+    expect(scene.children).toHaveLength(0);
+    expect(asked).toEqual(['tower_of_light']);
+    expect(view.drawn('tower_of_light')).toBe(0);
   });
 
   it('asks once for the pack of a work that is begun, and for no other', () => {

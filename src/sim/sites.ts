@@ -18,7 +18,7 @@ export interface Site {
   kind: SiteKind;
   name: string;
   story: string;
-  gift: { short: string; waits?: string };
+  gift: { short: string };
   /** How many steps it has, and how many are done. */
   steps: number;
   at: number;

@@ -73,15 +73,13 @@ describe('the table of landmarks', () => {
     expect(longest).toBe(30 * 60);
   });
 
-  it('asks for much food, no coins, and never for much of the wood and stone that the next hall costs', () => {
+  it('asks for much food, no coins, and for little of the wood and stone that the buildings of its age need', () => {
     for (const kind of LANDMARK_KINDS) {
       const { age, steps } = LANDMARKS[kind];
-      const next = BUILDINGS[(ERAS[age] ?? ERAS[ERAS.length - 1])!.hall];
+      const store = BASE_STORAGE + (BUILDINGS[ERAS[age - 1]!.hall].storage ?? 0);
       for (const { goods } of steps) {
         expect(Object.keys(goods), kind).toContain('food');
-        for (const what of ['wood', 'stone'] as const) {
-          expect(goods[what] ?? 0, `${kind} ${what}`).toBeLessThanOrEqual(Math.max(BASE_STORAGE / 4, (next[what] ?? 0) * 0.6));
-        }
+        for (const what of ['wood', 'stone'] as const) expect(goods[what] ?? 0, `${kind} ${what}`).toBeLessThanOrEqual(store * 0.125);
       }
     }
   });
@@ -223,10 +221,6 @@ describe('what a finished one gives', () => {
     done.known.add(tech);
     expect(timeShare(without, 'research') - timeShare(done, 'research')).toBeCloseTo(0.1, 9);
     expect(improveTime(done, 'cottage_2')).toBe(improveTime(without, 'cottage_2'));
-  });
-
-  it('is never still to come: the game has the rule of each', () => {
-    expect(LANDMARK_KINDS.filter((k) => LANDMARKS[k].gift.waits)).toEqual([]);
   });
 
   it('lets fish bite longer by the light of the lighthouse, at night only', () => {

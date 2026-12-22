@@ -55,7 +55,7 @@ import { LighthouseLight, Ships } from './harbour';
 import { Landmarks } from './landmarkview';
 import { FINISHED, type LandmarkSteps } from '../sim/landmarks';
 import { GreatWorksView, worksToLookAt } from './greatworkview';
-import { GARDEN_HALF, isGreatWork, workStep, worksToDraw, type GreatWorks } from '../sim/greatworks';
+import { GARDEN_HALF, isGreatWork, worksToDraw, type GreatWorks } from '../sim/greatworks';
 import { isWork, openSites, siteOf, siteSpot, type SiteKind } from '../sim/sites';
 import { UNMARK_VERTEX, type ModelLibrary } from './models';
 import { POSE, choosePose, deckHeights, poseCloth, posedBody, posedHead, toWater, writeCloth, type Pose } from './poses';
@@ -2146,7 +2146,7 @@ export class GameRenderer {
 
     for (const [id, drawn] of this.drawn) {
       const b = state.byId.get(id);
-      if (b && !(isGreatWork(b.kind) && workStep(state, b.kind) > 0)) continue;
+      if (b && !(isGreatWork(b.kind) && this.works.drawn(b.kind) > 0)) continue;
       if (drawn.channel) waterChanged = true;
       this.pool(drawn.key).remove(id);
       if (drawn.extraKey) this.pool(drawn.extraKey).remove(-id);
@@ -2193,7 +2193,7 @@ export class GameRenderer {
       if (isKind(b.kind, 'townhall')) this.hall = b;
       if (isKind(b.kind, 'caravan_stop')) this.stop ??= b;
       if (isKind(b.kind, 'market')) this.markets.push(b);
-      if (def.flat || (isGreatWork(b.kind) && workStep(state, b.kind) > 0)) continue;
+      if (def.flat || (isGreatWork(b.kind) && this.works.drawn(b.kind) > 0)) continue;
       // Fences and walls follow their row: straight, turned or a corner, from
       // their neighbours. Homes, trees and rocks are drawn with one of a few
       // look-alikes, chosen by their tile.
@@ -2577,6 +2577,8 @@ export class GameRenderer {
     this.works.sync(works, this.clock);
     if (this.works.rev === this.workRev) return;
     this.workRev = this.works.rev;
+    // The place it was makes way for its first step.
+    if (this.lastRev !== -1) this.lastRev = -2;
     this.glowRev = -1;
     this.shadowsDirty = true;
   }

@@ -105,7 +105,7 @@ describe('build menu tabs', () => {
     expect(open).toEqual(['homes', 'farm', 'paths', 'decor']);
     expect(tabLock(state, 'services')).toEqual({ need: 'level', level: 2, building: 'market' });
     expect(tabLock(state, 'crafts')).toEqual({ need: 'level', level: 3, building: 'workshop' });
-    expect(tabLock(state, 'water')).toEqual({ need: 'level', level: 3, building: 'jetty' });
+    expect(tabLock(state, 'water')).toEqual({ need: 'level', level: 2, building: 'jetty' });
     state.level = 3;
     expect(tabLock(state, 'crafts')).toBeNull();
   });
