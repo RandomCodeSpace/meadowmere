@@ -43,7 +43,7 @@ import { LIGHTENED, LIGHTENED_STAND_INS, NATURE, quarterTurnViews } from './visi
 /** True for models made lighter in the background (see ModelLibrary.lighten). */
 const lightened = (key: string): boolean => LIGHTENED.has(key) || LIGHTENED_STAND_INS.has(key);
 import { WildLand } from './wild';
-import { LANDMARK_VIEW, fitView, fitWorld } from './view';
+import { LANDMARK_VIEW, WORLD_SPAN, fitView, fitWorld } from './view';
 import { BORDER, Border } from './border';
 import type { LandFile } from './landfile';
 import { OWN_COLOR, patchSoil, soilUniforms } from './soil';
@@ -1326,14 +1326,26 @@ export class GameRenderer {
     return out;
   }
 
-  /** The view from high up over the whole world, for the map: further out than play allows (see `fitWorld` in view.ts). */
+  /**
+   * The camera is high up over the whole world, for the map, or on its way there or back: the view is let out past
+   * what play allows, and the markers over buildings rest (the map's pins stand for them, see src/ui/map.ts).
+   */
   world = false;
+
+  /** Where the view from high up over the whole world stands, written into `out` (see `fitWorld` in view.ts). */
+  worldView(out: { x: number; z: number; span: number }): { x: number; z: number; span: number } {
+    out.x = MAP_W / 2;
+    out.z = MAP_H / 2;
+    out.span = WORLD_SPAN;
+    fitWorld(out, this.width, this.height, MAP_W, MAP_H, BORDER);
+    return out;
+  }
 
   /** Keeps the screen on the map and its scenery (see view.ts) and updates the camera to match the view. */
   applyView(): void {
     const v = this.view;
-    if (this.world) fitWorld(v, this.width, this.height, MAP_W, MAP_H, BORDER);
-    else fitView(v, this.width, this.height, MAP_W, MAP_H, MIN_SPAN, MAX_SPAN, this.coverBottom, this.landmarks.any ? LANDMARK_VIEW : 0);
+    // A flight between two views within their limits stays within them too.
+    if (!this.world) fitView(v, this.width, this.height, MAP_W, MAP_H, MIN_SPAN, MAX_SPAN, this.coverBottom, this.landmarks.any ? LANDMARK_VIEW : 0);
     const short = Math.min(this.width, this.height);
     this.halfW = (v.span * this.width) / short / 2;
     this.halfH = (v.span * this.height) / short / 2;
@@ -2566,7 +2578,7 @@ export class GameRenderer {
   private updateIcons(state: GameState, time: number): void {
     for (const layer of this.icons.values()) layer.begin();
     this.marks.count = 0;
-    if (this.arranging) {
+    if (this.arranging || this.world) {
       for (const layer of this.icons.values()) layer.end();
       return;
     }

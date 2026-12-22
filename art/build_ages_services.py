@@ -839,7 +839,7 @@ def tavern_2():
             v += [(x0+r*math.cos(t), y, z0+r*math.sin(t)) for t in (i*tau/n, (i+1)*tau/n)]
         c.mesh(v, [(2*j, 2*j+1, 2*j+3, 2*j+2)[::-1] for j in range(len(prof)-1)], "#CF9150")
     for y, r in ((-.56, .605), (-.3, .69), (.52, .685), (.8, .605)):
-        cyl(r, .07, (x0, y, z0), IRON, 16, (90, 0, 0))
+        cyl(r, .11, (x0, y, z0), SHINGLE[2], 16, (90, 0, 0))
     cyl(.53, .06, (x0, -.6, z0), "#E2AE6A", 16, (90, 0, 0))
     for i in range(-3, 4):
         h = 2*math.sqrt(.52**2-(i*.145)**2)

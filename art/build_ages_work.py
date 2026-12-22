@@ -647,7 +647,7 @@ def bottle(x, y, r, h, mouth=True):
     for k, ((r0, t0), (r1, t1)) in enumerate(zip(prof, prof[1:])):
         cone(r*r0, r*r1, h*(t1-t0), (x, y, .1+h*(t0+t1)/2), BRICKS[k % 2], 14, (0, 0, 13*k))
     for t, q in ((.0, 1.07), (.21, 1.03), (.7, .46), (.97, .4)):
-        cyl(r*q, .07, (x, y, .1+h*t+.02), b.pale if t in (.0, .97) else IRON, 14)
+        cyl(r*q, .07, (x, y, .1+h*t+.02), b.pale if t in (.0, .97) else CLAY[1], 14)
     cyl(r*.27, .03, (x, y, .1+h+.03), "soil_dark", 10)
     for side in (False, True):
         def fire():
@@ -657,7 +657,7 @@ def bottle(x, y, r, h, mouth=True):
         put(fire, x, y, .1, 90 if side else 0, max(.8, r/.5))
 
 
-def brick_pile(x, y, z, w=.46, d=.36, rows=4, colors=BRICKS):
+def brick_pile(x, y, z, w=.46, d=.36, rows=4, colors=("#DC6746", "#C45036", "#EA8C64")):
     box((w+.06, d+.06, .05), (x, y, z+.025), b.wood)
     for i in range(rows):
         for j in range(3):
@@ -1132,7 +1132,7 @@ def work_2():
         cyl(.085, 1.56, (x, y+s*.56, 1.24), LOG, 7, (0, 90, 0))
         cyl(.085, 1.46, (x+s*.6, y, 1.28), LOG, 7, (90, 0, 0))
         beam((x+s*.6, y-.56, .92), (x+s*.3, y-.56, 1.22), .07, b.light)
-    hip(x, y, 1.28, 1.66, 1.56, .8, [SHINGLE[2], SHINGLE[1], SHINGLE[3], "#8E5730"], 4, (.4, .4), .24)
+    hip(x, y, 1.28, 1.66, 1.56, .8, [SHINGLE[2], SHINGLE[1], SHINGLE[3], SHINGLE[0]], 4, (.4, .4), .24)
     for sx in (-1, 1):
         for sy in (-1, 1):
             beam((x+sx*.84, y+sy*.79, 1.31), (x+sx*.2, y+sy*.2, 2.12), .07, SHINGLE[0])
@@ -2357,7 +2357,7 @@ def weave_4():
     b.wall("brick", (1.62, 1.1, 1.12), (x, y, .66), "brick")
     for z in (.16, 1.24):
         box((1.7, 1.18, .08), (x, y, z), b.pale)
-    box((1.56, 1.04, .06), (x, y, 1.27), b.slate)
+    box((1.56, 1.04, .06), (x, y, 1.27), CLAY[1])
     # A crown of brick teeth round the flat roof.
     for i in range(8):
         box((.13, .1, .13), (x-.76+.217*i, y-.55, 1.34), BRICKS[i % 2])

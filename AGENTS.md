@@ -144,7 +144,7 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   (`pack.ts`) and `models.ts` adds `LIT_MARK` to their red, which the shaders read and remove.
   Every building takes its own shade from where it stands (`markBuilding` in `models.ts`, read in `sky.ts`), homes most
   of all, and the seasons leave it alone. `motion.ts` says how each moving part moves, by the name the art gives it.
-  `view.ts` how far the camera may zoom out and pan: the middle of the screen anywhere on the map,
+  `view.ts` how far the camera may zoom out and pan in play: the middle of the screen anywhere on the map,
   so every tile, corners included, can be brought to the middle at any zoom (with a menu open
   along the bottom, half the menu further down, to the middle of what shows above it), and
   `MOUNTAIN_VIEW` tiles past the north and west edges, up to the peaks and the sky. `fitWorld` is the
@@ -173,8 +173,15 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   shadow map always draws whole-map copies on their own layer. `visible.ts` finds the triangles of
   trees and rocks the fixed camera can never see (left out on screen, kept for shadows) and makes
   their coarser far models.
-  `landmarks.ts` says where the twelve old places stand (`landmarkSites`): past the map's edge, where no village owns land,
-  from the seed alone. Nothing reads it yet.
+  **The landmarks** are twelve old places, restored in steps: `LANDMARKS` in `pack.ts` names them, `state.landmarks` (name to step,
+  0 ruin to 3 finished; one not named is a ruin) says how far each is. While a village has no `landmarks` nothing of them is drawn or
+  loaded; `?landmarks=3` or `?landmarks=hollow_tree:2,ice_cave:1` in the address shows them anyway. `landmarks.ts` says where they
+  stand (`landmarkSites`): past the map's edge, where no village owns land, from the seed alone, clear of each other on the screen too.
+  The ground is levelled for them in `terrain.ts` and kept clear of trees in `border.ts`; the camera may go `LANDMARK_VIEW` tiles past
+  the southern and eastern edges to reach them. `landmarkview.ts` draws them: one draw each up close, one for all from high up, one for
+  all in the shadow map; their lamps and steam join the village's own. A step that goes up while the village runs is told of
+  (`onStep`, the camera glides there) and springs up as the camera arrives. Their models are a pack of their own
+  (`models-landmarks.bin`), asked for after the first frame and kept offline once a village has them.
   `pick.ts` finds what a finger touches: the nearest model as drawn along the line of sight
   (`GameRenderer.pickBuilding`), floating markers first. With no tool in hand taps go through it, never
   straight to the ground tile, which lies behind a roof; tools still work on the ground.
@@ -189,24 +196,26 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   (`@container stage`, `cqw`/`cqh`, `--u`), never the viewport; page positions (`clientX`, `getBoundingClientRect`,
   `elementFromPoint`) go through `stage` in `src/ui/stage.ts`.
   `hud.ts` owns the interface: `topbar.ts` (level, goal, resources, tools), `build.ts` (the Build and Plant strips),
-  the bubble, the messages, and the sheets not yet moved to a strip (orders, storehouse, merchant, fish book,
-  automation). `strip.ts` is the shared strip: its row scrolls under the finger, a pull down closes it.
+  the messages and the label over what was tapped in the village (`labels.ts` says what it shows). `strip.ts` is the shared strip: its row scrolls under the finger, a pull down closes it.
   `panel.ts` is the strip that shows one `PanelView` at a time: `details.ts` (a building, a plot, a resource),
   `hall.ts` (the town hall and what the next one waits for), `goals.ts` (behind the goal's flag: anything that
   asks something of the player joins as a `Wish`), `sky.ts` (behind the level: season, weather, what grows faster),
   `mood.ts` (happiness), `settings.ts` (Settings, What's new, backup, cloud save) and `confirm.ts` (a question
-  before something that cannot be undone). A view writes its strip with `panel.write(key, …)`, again only when
+  before something that cannot be undone), `orders.ts` (orders, the merchant), `fishbook.ts`, `automation.ts` and
+  `storehouse.ts` (goes when the village has only the four resources). A view writes its strip with `panel.write(key, …)`, again only when
   the key changes, and what runs on in it through `panel.dyn`.
   `progress.ts` is the only file that knows what the next town hall waits for, by group, and which buildings are behind.
-  `resources.ts` is the only file that knows where the rules keep the four resources and what each is called.
+  `resources.ts` is the only file that knows where the rules keep the four resources and what each is called,
+  `trade.ts` the only one that knows how they write down an order and the merchant's deals.
   `facts.ts` turns what a building does into pictures with numbers. Styles: `menus.css`; `styles.css` holds the
-  stage, the guide and the old sheets.
+  stage and the guide.
   The guide (`guide.ts`) reads where its button is on every update (safe areas can arrive late and
   move the buttons), and keeps its hand and label off the button it points at and its row, and off the goal.
-  The village map (`map.ts`, opened by `#btn-town`) is painted from the state only while open and when
-  something on it changed; its frame is an element moved with the camera. What it lists comes from
-  `src/sim/places.ts` (`places`), the goal's place from `goalplace.ts`. `swipe.ts` turns pages by swipe,
-  and stops the click WebKit sends to a button near a tap on the map.
+  The village map (`map.ts`, opened by `#btn-town`) is the living world: `main.ts` flies the camera up to `renderer.worldView`
+  (`flyUp`, `fitWorld`; `renderer.world` lets the view past the limits of play until it is down again) and the pins come out when it is there.
+  They are laid out again only when something they show changed, never per frame. What they lead to comes from
+  `src/sim/places.ts` (`places`), the goal's place from `goalplace.ts`. `maptaps.ts` stops the click WebKit sends to a
+  button near a tap on the map.
   Edit mode (from the map or a panel's Move) is `editor.ts` (gestures and what the strip offers, `EditView`)
   and `editstrip.ts` (its markup only, on the shared strip). While it is open `main.ts` stops the clock and draws the draft
   (`renderer.continueWith`), and `this.state` stays the old village, so a save, reload or Cancel needs no undoing.
@@ -216,8 +225,11 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   `art/thumbs` (256 px PNG). These are the sources; the game never loads them directly.
 - `art/agekit.py` — the materials, pieces and rules of the seven ages; `art/build_ages_*.py` build every kind in every
   age from it. A new building needs its looks there and a line in `LOOK_FROM`.
-- `art/build_landmarks.py` — the old places of the outer regions, four models each: `<name>_0` ruin, `_1` cleared, `_2` being
-  built, `_3` finished, each with a `_far`. Not in the pack and not in the game yet.
+  Colour says what a building is for: `generate` gives the shared roof (and brick) materials the colour of the kind's use
+  (`USES`, `PAINT`), with the hues of `FAMILY_COLORS`, and homes keep the calm material of their age. So use the shared
+  materials for roofs, and a colour of its own for a prop that must not change (`HAY`).
+- `art/landkit.py` — the shapes, building sites and rules of the landmarks; `art/build_landmarks_{coast,mountains,forest,road}.py`
+  build three each: `<name>_0` ruin, `_1` cleared, `_2` being built, `_3` finished (at most 1,500 triangles), each with a `_far` (60).
 - `art/build_people.py` — the villagers: two bodies and three hats for each age, and the heads every age shares. In a body
   plain white is the cloth that takes the villager's colour (`CLOTH_COLORS`); `markDyed` in `models.ts` keeps the rest.
 - `tools/assets.mjs` — plain Node, no dependencies, run by a Vite plugin on every `pnpm dev` and
