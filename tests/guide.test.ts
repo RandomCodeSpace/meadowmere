@@ -151,6 +151,24 @@ describe('the hand while the goal waits', () => {
     expect(handStep(state, { ...none, sheet: 'orders' })).toEqual({ kind: 'sheet', act: 'fill', text: 'Fill this order' });
   });
 
+  it('keeps something to eat: wheat before slow crops, and no order that would empty the store', () => {
+    const { state } = waiting();
+    place(state, 'field', -4, 7);
+    state.level = 3;
+    state.population = 3;
+    state.food = 15;
+    state.stats.filled = 1;
+    state.orders[0] = { order: { id: 1, want: 'food', count: 20, coins: 20, xp: 2 }, readyAt: 0 };
+    // Potatoes in hand, hungry villagers.
+    expect(handStep(state, { tool: { type: 'seed', crop: 'potato' }, selected: null })).toEqual({ kind: 'seed', crop: 'wheat', text: 'Pick Wheat' });
+    state.food = 30;
+    expect(handStep(state, { tool: { type: 'seed', crop: 'potato' }, selected: null })).toMatchObject({ kind: 'tile' });
+    for (const b of state.buildings) if (b.kind === 'field') b.crop ??= { kind: 'wheat', plantedAt: state.time };
+    expect(handStep(state, none)).not.toMatchObject({ tool: 'orders' });
+    state.food = 40;
+    expect(handStep(state, none)).toMatchObject({ tool: 'orders' });
+  });
+
   it('keeps the coins a building of the goal needs, and leaves a grown village to the player', () => {
     const { state } = waiting();
     state.quest = QUESTS.findIndex((q) => q.id === 'market');

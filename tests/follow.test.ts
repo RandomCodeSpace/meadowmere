@@ -80,27 +80,36 @@ const waiting = (state: GameState): boolean => state.buildings.some((b) => ((b.k
   && !waitsForRoom(state, b) && b.id >= state.wildBelow);
 
 describe('following the hand', () => {
-  for (const seed of [7, 101, 2024]) {
+  for (const seed of [5, 7, 33, 101, 404, 2024]) {
     it(`leads village ${seed} through its first quarter of an hour without a pause`, () => {
       const state = newGame(seed);
       const ctx: GuideContext = { tool: { type: 'none' }, selected: null, sheet: null, plot: null };
       const log: string[] = [];
+      /** Seconds without a step, while something waits for a tap and at all, and the longest of each. */
       let silent = 0;
       let longest = 0;
+      let quiet = 0;
+      let quietest = 0;
+      let most = 0;
       let last = '';
       let turns = 0;
       while (state.time < MINUTES * 60) {
         const step = handStep(state, ctx);
+        // Never led into hunger: nobody who moved in leaves again.
+        expect(state.food, log.slice(-8).join('\n')).toBeGreaterThan(0);
+        expect(state.population).toBeGreaterThanOrEqual(most);
+        most = state.population;
         const goal = currentQuest(state)?.quest.id ?? '';
         if (!step) {
           silent = waiting(state) ? silent + 1 : 0;
           longest = Math.max(longest, silent);
+          quietest = Math.max(quietest, ++quiet);
           pass(state, 1);
           if (log.at(-1)?.startsWith('...') !== true) log.push(`... ${goal}`);
           continue;
         }
         expect(step.text.split(' ').length, step.text).toBeLessThanOrEqual(5);
-        silent = 0;
+        silent = quiet = 0;
         // Never round in circles, opening and closing the same thing: soon something in the village must change.
         const village = [goal, state.rev, ...Object.values(state.stats)].join();
         turns = village === last ? turns + 1 : 0;
@@ -110,7 +119,8 @@ describe('following the hand', () => {
         obey(state, ctx, step);
         pass(state, TAP_SECONDS);
       }
-      expect(longest).toBeLessThanOrEqual(20);
+      expect(longest).toBeLessThanOrEqual(5);
+      expect(quietest).toBeLessThanOrEqual(30);
       expect(state.population).toBeGreaterThanOrEqual(8);
     });
   }
