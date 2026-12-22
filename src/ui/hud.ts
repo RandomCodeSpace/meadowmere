@@ -542,7 +542,6 @@ export class Hud {
       case 'plant': this.handlers.plant(b.id, target.dataset.crop as CropKind); break;
       case 'remove': this.requestRemoval(b); break;
       case 'move': this.handlers.move(b); break;
-      case 'move': this.handlers.move(b); break;
       case 'upgrade': this.handlers.upgrade(b.id, target.dataset.to as BuildingKind); break;
       case 'orders':
         this.handlers.select(null);
