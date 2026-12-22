@@ -487,7 +487,7 @@ describe('a save with an order board', () => {
     expect(loaded.coins).toBe(state.coins + 90 - 5 * VALUE.stone);
   });
 
-  const FILES = import.meta.glob<string>('./fixtures/before-requests-*.json', { query: '?raw', import: 'default', eager: true });
+  const FILES = import.meta.glob<string>('./fixtures/before-research-*.json', { query: '?raw', import: 'default', eager: true });
   for (const [file, raw] of Object.entries(FILES)) {
     it(`loads ${file.split('/').pop()} both ways, loses nothing and plays on`, () => {
       const save = JSON.parse(raw) as SaveData;
