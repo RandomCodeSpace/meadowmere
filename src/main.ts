@@ -15,6 +15,7 @@ import {
 import { SEA_VERSION } from './sim/coast';
 import { harbourOpen } from './sim/shore';
 import { catchError, catchFish, collectBatch, fishNear } from './sim/water';
+import { listWords } from './sim/seasons';
 import { fairMorningSeed } from './sim/weather';
 import { regionEra, resourceInfo } from './sim/eras';
 import { neededAges, nextAgeFor } from './sim/looks';
@@ -35,7 +36,7 @@ import {
   upgradeBuilding, buyPlot, inBounds, landError, plotPrice, onWildLand, plotOfTile, plotRect, regionAt, tileIndex,
   tileOwned, type Building, type GameState, type PlaceError,
 } from './sim/state';
-import { Guide, goalBlocker, goalSite, goalStep, goalTool, goalWaiting, guideStep, type GuideContext } from './ui/guide';
+import { Guide, goalBlocker, goalMood, goalSite, goalTool, goalWaiting, guideStep, handStep, type GuideContext } from './ui/guide';
 import { giveRequest, requestOf, requestsOf } from './sim/requests';
 import { caravanHere, fillOrder, merchantHere, swapWithMerchant } from './sim/trade';
 import { Hud, type Tool } from './ui/hud';
@@ -68,15 +69,15 @@ function beyondSide(x: number, y: number): number {
 }
 
 const PLACE_MESSAGES: Record<PlaceError, string> = {
-  limit: 'All slots for this building are in use.',
-  bounds: 'That is off the edge of the map',
-  wild: 'That land is not yours yet. Tap it to buy it',
+  limit: 'No more of these in this era',
+  bounds: 'The map ends here',
+  wild: 'That land is not yours yet',
   water: 'You cannot build on water',
   occupied: 'Something is in the way',
   shore: 'Lay it across the water from the shore',
   region: 'That is built only in its own region',
-  beside: 'It needs to stand beside the water',
-  connect: 'A canal must connect to water or another canal tile',
+  beside: 'Build it beside the water',
+  connect: 'A canal must connect to water',
   wood: "Not enough wood. Clear wild trees or build a Woodcutter's Lodge",
   stone: 'Not enough stone. Clear wild rocks or build a Stone Yard',
   coins: 'Not enough coins',
@@ -371,7 +372,7 @@ class Game {
       world: () => renderer.world,
       cameraMove: () => {
         this.glide = null;
-        this.leads = false;
+        this.leads = this.guide.armed = false;
         this.eraCam = null;
       },
       strokeStart: (p) => (this.editor ? this.editor.strokeStart(p) : this.strokeStart(p)),
@@ -508,8 +509,10 @@ class Game {
     if (this.state.waterVersion >= SEA_VERSION) {
       // A village made by the sea opens with its hall in the upper left and the harbour bay filling the lower right
       // (see src/sim/coast.ts), its shore clear of the buttons along the bottom.
+      // On a narrow screen the goal stands under the level: the hall goes to its right.
       const short = Math.min(stage.width, stage.height);
-      const from = groundOffset(-0.24 * stage.width, -0.21 * stage.height, view.span, short);
+      const narrow = document.getElementById('ui')!.classList.contains('narrow');
+      const from = groundOffset((narrow ? -0.08 : -0.24) * stage.width, -0.21 * stage.height, view.span, short);
       view.x = at.x - from.x;
       view.z = at.y - from.z;
       this.renderer.applyView();
@@ -686,7 +689,11 @@ class Game {
     if (tool.type === 'build' && isParticular(tool.kind)) this.showGround(tool.kind);
   }
 
+  /** What was in hand when a tap on wild land showed its price: building goes on once it is bought. */
+  private resume: Tool | null = null;
+
   private select(building: Building | null): void {
+    this.resume = null;
     if (building) {
       this.flyBack();
       this.closeBubble();
@@ -996,11 +1003,11 @@ class Game {
     if (at && !this.inSight(at.x, at.y, free)) this.glideTo(at.x, at.y, free);
   }
 
-  /** The guide has a building to place and no room for it on the screen: go where it belongs. */
+  /** The guide has a building to place and no room for it on the screen, or points at something out of sight: go there. */
   private followGuide(): void {
-    const lost = this.leads && !this.glide && !this.stroke ? this.guide.lost : null;
+    const lost = (this.leads || this.guide.armed) && !this.glide && !this.stroke ? this.guide.lost : null;
     if (!lost) return;
-    this.leads = false;
+    this.leads = this.guide.armed = false;
     this.glideTo(lost.x, lost.y);
   }
 
@@ -1041,6 +1048,7 @@ class Game {
     this.guideCtx.tool = this.tool;
     this.guideCtx.selected = this.selected;
     this.guideCtx.plot = this.selectedPlot;
+    this.guideCtx.label = !!this.bubble;
     this.guideCtx.sheet = this.map.isOpen || this.editor ? 'other' : this.hud.sheetKind;
     return this.guideCtx;
   }
@@ -1073,9 +1081,9 @@ class Game {
         if (site) this.showGoalPoint(site.x, site.y);
       }
     } else {
-      const step = goalStep(this.state, { tool: this.tool, selected: this.selected, plot: this.selectedPlot });
-      if (step?.kind === 'happy') this.hud.showHappiness();
-      else if (step?.kind === 'wagon') this.hud.showMerchant();
+      const ctx = { tool: this.tool, selected: this.selected, plot: this.selectedPlot };
+      const step = guideStep(this.state, ctx);
+      if (step?.kind === 'wagon') this.hud.showMerchant();
       else if (step?.kind === 'plot') {
         const plot = step.plots[0]!;
         const r = plotRect(plot);
@@ -1083,13 +1091,14 @@ class Game {
         this.showGoalPoint(r.x + r.w / 2, r.y + r.h / 2);
       } else if (isEraGoal(this.state)) this.select(townHall(this.state) ?? null);
       else if (step?.kind === 'tool' && step.tool === 'orders') this.hud.showOrders();
+      else if (!step && goalMood(this.state) && !handStep(this.state, ctx)) this.hud.showHappiness();
       else if (!step) this.hud.toast(goalWaiting(this.state), 'info');
     }
     this.guide.ask();
     this.guide.update(this.state, this.guideContext());
     // What the goal wants may be anywhere on the map: show it.
     if (this.hud.sheetKind) return;
-    const place = stepPlace(this.state, guideStep(this.state, this.guideContext()));
+    const place = stepPlace(this.state, handStep(this.state, this.guideContext()));
     const free = this.freeArea();
     if (place && free && !this.inSight(place.x, place.y, free) && !this.guide.preview()) this.glideTo(place.x, place.y, free);
   }
@@ -1097,6 +1106,7 @@ class Game {
   /** Opens the panel for a plot of wild land. */
   private selectPlot(plot: number): void {
     this.closeBubble();
+    if (this.tool.type !== 'none') this.setTool({ type: 'none' });
     this.select(null);
     this.selectedPlot = plot;
     this.renderer.setPlotSelection(plot);
@@ -1208,7 +1218,7 @@ class Game {
     const message = error === 'level' ? `${def.name} unlocks at level ${def.level}`
       : error === 'era' ? `${def.name} opens when you become a ${ERAS[def.era ?? 0]!.name}: raise the town hall`
       : error === 'region' && def.region ? `Build it in the ${REGION_INFO[def.region].name}${harbourOpen(this.state, kind) ? ' or by the sea' : ''}`
-        : error === 'beside' ? (def.beside === 'road' ? 'Build it beside the road' : 'Build it on the bank, beside the water')
+        : error === 'beside' && def.beside === 'road' ? 'Build it beside the road'
           : error === 'wood' || error === 'stone'
             ? shortMaterialToast(this.state, def.name, error, def[error] ?? 0)
             : error === 'water' && kind === 'canal' ? 'Already water or marked for a canal'
@@ -1268,7 +1278,7 @@ class Game {
   /** The store is full: what is ready keeps, and the player is told once a stroke. */
   private noRoom(run: number): boolean {
     if (run === 0) {
-      this.hud.toast(`The store holds ${this.state.storage} of each. Use some, or build a barn: nothing is lost`, 'bad');
+      this.hud.toast('The store is full. Use some, or build a barn', 'bad');
       this.audio.play('error');
     }
     return false;
@@ -1462,7 +1472,9 @@ class Game {
     this.audio.play('place', { pitch: 0.85 });
     this.float(r.x + r.w / 2, r.y + r.h / 2, 1.5, `−${price} 🪙`);
     this.hud.toast('🪧 The land is yours', 'good');
+    const { resume } = this;
     this.select(null);
+    if (resume) this.setTool(resume);
     this.hud.update(this.state);
   }
 
@@ -1654,7 +1666,7 @@ class Game {
         } else {
           const at = this.anchor(stroke.kind, p);
           const error = this.build(stroke.kind, at.x, at.y, 0);
-          if (error) this.refuse(error, stroke.kind);
+          if (error) this.inTheWay(error, stroke.kind, at, stroke.begun ? null : p);
           else {
             this.keepInSight(at.x, at.y);
             if (stroke.begun) this.guide.placed();
@@ -1664,7 +1676,10 @@ class Game {
         }
       } else if (!stroke.begun) {
         // Pressed and let go without dragging: a tap acts on that one spot.
-        this.act(stroke, stroke.start);
+        const at = stroke.type === 'build' ? this.anchor(stroke.kind, stroke.start, stroke.origin) : null;
+        const error = at && stroke.type === 'build' ? placementError(this.state, stroke.kind, at.x, at.y) : null;
+        if (error && at && stroke.type === 'build') this.inTheWay(error, stroke.kind, at, stroke.start);
+        else this.act(stroke, stroke.start);
       }
       if (stroke.type === 'build' && stroke.placed > 0) {
         const [x, y] = stroke.last.split(',');
@@ -1675,6 +1690,45 @@ class Game {
     this.overMenu = false;
     this.guide.placing(null);
     this.renderer.setGhost(null);
+  }
+
+  /**
+   * A building cannot go where the finger put it. A tap (`p`) on something of
+   * the player's own means that thing; a tree or rock in the way shows its label,
+   * with Clear, and land that is not theirs what it costs. Else words say why.
+   */
+  private inTheWay(error: PlaceError, kind: BuildingKind, at: { x: number; y: number }, p: Point | null): void {
+    const touched = p && this.renderer.pickBuilding(p.sx, p.sy, this.state).building;
+    // Of trees, the one that stands there counts, not one whose crown shows in front of it.
+    if (touched && !isClearableNature(touched.kind) && !onWildLand(this.state, touched)) {
+      this.touch(touched);
+      return;
+    }
+    const { w, h } = BUILDINGS[kind];
+    let blocker: Building | null = null;
+    for (let y = at.y; y < at.y + h; y++) {
+      for (let x = at.x; x < at.x + w; x++) {
+        if (error === 'wild' && p && inBounds(x, y) && !tileOwned(this.state, x, y)) {
+          // Bought, the player goes on building.
+          const tool = this.tool;
+          this.selectPlot(plotOfTile(x, y));
+          this.resume = tool;
+          return;
+        }
+        blocker ??= buildingAt(this.state, x, y);
+      }
+    }
+    if (error === 'occupied' && blocker) {
+      if (isClearableNature(blocker.kind)) {
+        this.touch(blocker);
+        return;
+      }
+      this.reactBuilding(blocker);
+      this.hud.toast(`The ${BUILDINGS[blocker.kind].name.toLowerCase()} is in the way`, 'bad');
+      this.audio.play('error');
+      return;
+    }
+    this.refuse(error, kind);
   }
 
   private reactBuilding(b: Building, fallback: 'bounce' | 'sway' | 'shake' = 'bounce'): void {
@@ -1693,13 +1747,12 @@ class Game {
     const gx = Math.floor(p.gx);
     const gy = Math.floor(p.gy);
     // What shows under the finger. A roof or a treetop stands over ground further back, which the tap does not mean.
-    const touched = this.tool.type === 'none' ? this.renderer.pickBuilding(p.sx, p.sy, this.state) : null;
-    const standing = !!touched && touched.height > 0;
+    const touched = this.renderer.pickBuilding(p.sx, p.sy, this.state);
+    const standing = touched.height > 0;
 
     // Past the map's edge is only scenery (see src/render/border.ts): a word on where the land goes, nothing more.
     if (!standing && !inBounds(gx, gy)) {
       this.select(null);
-      if (this.tool.type !== 'none') return;
       this.openBubble({ type: 'beyond', side: beyondSide(p.gx, p.gy), wx: p.gx, wy: p.gy }, 2.4);
       return;
     }
@@ -1713,66 +1766,64 @@ class Game {
     }
 
     // Moving creatures win over the ground or buildings under them (cheap screen-space pick).
-    if (this.tool.type === 'none') {
-      const hit = this.renderer.pickEntity(p.sx, p.sy, this.state);
-      // Except a duck beside the fish the finger is on: the duck stays, the fish is soon gone.
-      if (hit?.type === 'duck' && !standing && this.fishNearer(p, hit.x, hit.y) && this.fish(p.gx, p.gy)) return;
-      if (hit && !(touched && this.renderer.hides(touched, p.sx, p.sy, hit.x, hit.y))) {
-        this.greeted = true;
-        this.select(null);
-        if (hit.type === 'citizen') {
-          const citizen = greetCitizen(this.state, hit.id);
-          if (citizen) {
-            const info = villagerInfo(this.state, citizen, this.renderer.tradesMap);
-            this.renderer.pokeCitizen(hit.id);
-            this.renderer.heartBurst(citizen.x, citizen.y, 1.0, 1);
-            const pitch = info.ageGroup === 'Child' ? 1.18 : info.ageGroup === 'Elder' ? 0.86 : 1.0;
-            this.audio.play('voice', { pitch });
-            const wish = requestOf(this.state, hit.id);
-            if (wish) this.hud.showOrders(wish.id);
-            else this.openBubble({ type: 'citizen', id: hit.id });
-            return;
-          }
-        } else if (hit.type === 'animal') {
-          if (!this.renderer.animatePart(hit.penId, 'head', 'swing', hit.index)) {
-            this.renderer.pokeAnimal(hit.penId, hit.index);
-          }
-          this.renderer.heartBurst(hit.x, hit.y, 0.65, 2);
-          const pitch = hit.animal === 'chicken' ? 1.32 : hit.animal === 'sheep' ? 0.95 : 0.68;
-          const pen = this.state.byId.get(hit.penId);
-          if (pen && produceReady(this.state, pen)) {
-            this.collect(pen);
-            this.audio.play('chirp', { pitch, volume: 0.75 });
-            this.openBubble({ type: 'animal', penId: hit.penId, index: hit.index }, 2.6);
-          } else {
-            this.audio.play('chirp', { pitch });
-            this.openBubble({ type: 'animal', penId: hit.penId, index: hit.index });
-          }
-          return;
-        } else if (hit.type === 'pet') {
-          if (!this.renderer.animatePart(hit.homeId, 'head', 'swing')) {
-            this.renderer.pokeCritter(hit.homeId, hit.model);
-          }
-          this.renderer.heartBurst(hit.x, hit.y, 0.55, 2);
-          this.audio.play('chirp', { pitch: hit.model === 'cat' ? 1.35 : 0.85 });
-          this.openBubble({ type: 'pet', homeId: hit.homeId, model: hit.model });
-          return;
-        } else if (hit.type === 'duck') {
-          if (!this.renderer.animatePart(hit.id, 'duck_head', 'swing')) {
-            this.renderer.pokeCritter(hit.id, 'duck');
-          }
-          this.renderer.rippleBurst(hit.x, hit.y, true);
-          this.audio.play('quack');
-          this.openBubble({ type: 'duck', id: hit.id }, 2.0);
+    const hit = this.renderer.pickEntity(p.sx, p.sy, this.state);
+    // Except a duck beside the fish the finger is on: the duck stays, the fish is soon gone.
+    if (hit?.type === 'duck' && !standing && this.fishNearer(p, hit.x, hit.y) && this.fish(p.gx, p.gy)) return;
+    if (hit && !this.renderer.hides(touched, p.sx, p.sy, hit.x, hit.y)) {
+      this.greeted = true;
+      this.select(null);
+      if (hit.type === 'citizen') {
+        const citizen = greetCitizen(this.state, hit.id);
+        if (citizen) {
+          const info = villagerInfo(this.state, citizen, this.renderer.tradesMap);
+          this.renderer.pokeCitizen(hit.id);
+          this.renderer.heartBurst(citizen.x, citizen.y, 1.0, 1);
+          const pitch = info.ageGroup === 'Child' ? 1.18 : info.ageGroup === 'Elder' ? 0.86 : 1.0;
+          this.audio.play('voice', { pitch });
+          const wish = requestOf(this.state, hit.id);
+          if (wish) this.hud.showOrders(wish.id);
+          else this.openBubble({ type: 'citizen', id: hit.id });
           return;
         }
+      } else if (hit.type === 'animal') {
+        if (!this.renderer.animatePart(hit.penId, 'head', 'swing', hit.index)) {
+          this.renderer.pokeAnimal(hit.penId, hit.index);
+        }
+        this.renderer.heartBurst(hit.x, hit.y, 0.65, 2);
+        const pitch = hit.animal === 'chicken' ? 1.32 : hit.animal === 'sheep' ? 0.95 : 0.68;
+        const pen = this.state.byId.get(hit.penId);
+        if (pen && produceReady(this.state, pen)) {
+          this.collect(pen);
+          this.audio.play('chirp', { pitch, volume: 0.75 });
+          this.openBubble({ type: 'animal', penId: hit.penId, index: hit.index }, 2.6);
+        } else {
+          this.audio.play('chirp', { pitch });
+          this.openBubble({ type: 'animal', penId: hit.penId, index: hit.index });
+        }
+        return;
+      } else if (hit.type === 'pet') {
+        if (!this.renderer.animatePart(hit.homeId, 'head', 'swing')) {
+          this.renderer.pokeCritter(hit.homeId, hit.model);
+        }
+        this.renderer.heartBurst(hit.x, hit.y, 0.55, 2);
+        this.audio.play('chirp', { pitch: hit.model === 'cat' ? 1.35 : 0.85 });
+        this.openBubble({ type: 'pet', homeId: hit.homeId, model: hit.model });
+        return;
+      } else if (hit.type === 'duck') {
+        if (!this.renderer.animatePart(hit.id, 'duck_head', 'swing')) {
+          this.renderer.pokeCritter(hit.id, 'duck');
+        }
+        this.renderer.rippleBurst(hit.x, hit.y, true);
+        this.audio.play('quack');
+        this.openBubble({ type: 'duck', id: hit.id }, 2.0);
+        return;
       }
     }
 
     // A fish's shadow under the finger: try to catch it.
-    if (this.tool.type === 'none' && !standing && this.fish(p.gx, p.gy)) return;
+    if (!standing && this.fish(p.gx, p.gy)) return;
 
-    if (this.tool.type === 'none' && merchantHere(this.state) && (touched?.cart || (!standing && this.renderer.onCart(gx, gy)))) {
+    if (merchantHere(this.state) && (touched.cart || (!standing && this.renderer.onCart(gx, gy)))) {
       this.closeBubble();
       this.select(null);
       if (!this.renderer.animatePart(-1, 'head', 'swing')) this.renderer.pokeCart();
@@ -1782,95 +1833,97 @@ class Game {
       this.hud.showMerchant();
       return;
     }
-    const under = touched ? touched.building : buildingAt(this.state, gx, gy);
-    // Wild land: with no tool, a tap shows what the plot costs; tools cannot touch it.
+    const under = touched.building;
+    // Wild land: a tap shows what the plot costs.
     const land = standing && under ? under : { x: gx, y: gy };
     if (inBounds(land.x, land.y) && !tileOwned(this.state, land.x, land.y)) {
-      if (this.tool.type === 'none') {
-        this.closeBubble();
-        this.selectPlot(plotOfTile(land.x, land.y));
-      }
-      return;
-    }
-    if (this.tool.type === 'none') {
-      if (!under) {
-        const at = { type: 'water', gx, gy } as const;
-        if (inBounds(gx, gy) && this.state.canals.has(tileIndex(gx, gy))) {
-          this.select(null);
-          this.openBubble({ ...at, wx: gx + 0.5, wy: gy + 0.5 });
-        } else if (inBounds(gx, gy) && this.state.water[tileIndex(gx, gy)]) {
-          this.select(null);
-          this.renderer.rippleBurst(p.gx, p.gy, true);
-          this.audio.play('splash');
-          this.openBubble({ ...at, wx: p.gx, wy: p.gy }, 4.0);
-        } else {
-          this.closeBubble();
-          this.select(null);
-        }
-        return;
-      }
-      if (isClearableNature(under.kind)) {
-        const c = centreOf(under);
-        this.select(null);
-        if (under.kind === 'rock') {
-          this.reactBuilding(under, 'shake');
-          this.renderer.rockDustBurst(c.x, c.y);
-          this.audio.play('clink');
-        } else {
-          this.reactBuilding(under, 'sway');
-          this.renderer.leafBurst(c.x, c.y, under.kind === 'tree_apple');
-          this.audio.play('rustle');
-        }
-        this.openBubble({ type: 'building', id: under.id });
-        return;
-      }
-      if (isDecorOrPath(under.kind)) {
-        const c = centreOf(under);
-        this.select(null);
-        if (under.kind === 'road') {
-          this.renderer.sparkleBurst(p.gx, p.gy, 0.25, 5);
-          this.audio.play('sparkle', { pitch: 1.15 });
-        } else {
-          this.reactBuilding(under, 'bounce');
-          this.renderer.sparkleBurst(c.x, c.y, 0.65, 6);
-          this.audio.play('sparkle');
-        }
-        this.openBubble({ type: 'building', id: under.id });
-        return;
-      }
-      if (under.kind === 'field' && under.crop) {
-        const c = centreOf(under);
-        this.select(null);
-        this.renderer.pokeBuilding(under, 'sway', true);
-        this.renderer.leafBurst(c.x, c.y, false, 0.45);
-        this.audio.play('rustle', { pitch: 1.15, volume: 0.7 });
-        this.openBubble({ type: 'building', id: under.id });
-        return;
-      }
-      // The town hall says what it still needs; a caravan's order shows at its stop.
-      if (isKind(under.kind, 'townhall') || (isKind(under.kind, 'caravan_stop') && caravanHere(this.state))) {
-        const c = centreOf(under);
-        this.closeBubble();
-        this.reactBuilding(under, 'bounce');
-        this.renderer.sparkleBurst(c.x, c.y, 1.8, 5);
-        this.audio.play('tap');
-        if (isKind(under.kind, 'townhall')) {
-          this.select(under);
-          return;
-        }
-        this.select(null);
-        this.hud.showOrders();
-        return;
-      }
       this.closeBubble();
-      this.reactBuilding(under, 'bounce');
-      this.audio.play('tap');
-      this.select(under);
+      this.selectPlot(plotOfTile(land.x, land.y));
       return;
     }
-    if (!under || BUILDINGS[under.kind].flat) return;
-    if (this.tool.type === 'seed' && under.kind !== 'field') return;
-    this.select(under);
+    if (under) {
+      this.touch(under, touched.marker);
+      return;
+    }
+    const at = { type: 'water', gx, gy } as const;
+    this.select(null);
+    if (this.state.canals.has(tileIndex(gx, gy))) {
+      this.openBubble({ ...at, wx: gx + 0.5, wy: gy + 0.5 });
+    } else if (this.state.water[tileIndex(gx, gy)]) {
+      this.renderer.rippleBurst(p.gx, p.gy, true);
+      this.audio.play('splash');
+      this.openBubble({ ...at, wx: p.gx, wy: p.gy }, 4.0);
+    } else {
+      this.closeBubble();
+      if (this.tool.type === 'seed') this.showEmptyFields();
+    }
+  }
+
+  /** Seeds in hand and a tap beside the fields: the ones that can take them give a jump. */
+  private showEmptyFields(): void {
+    let any = false;
+    for (const b of this.state.buildings) {
+      if (b.kind !== 'field' || b.crop || onWildLand(this.state, b)) continue;
+      this.renderer.pokeBuilding(b, 'bounce');
+      any = true;
+    }
+    if (any) this.audio.play('tap');
+    else this.hud.toast(this.state.buildings.some((b) => b.kind === 'field') ? 'Every field is growing' : 'Build a field first', 'info');
+  }
+
+  /**
+   * A tap on something that stands on the player's land, whatever is in hand:
+   * small things say what they are in a label, with the tool still in hand;
+   * buildings open their strip, which puts it away.
+   */
+  private touch(b: Building, marker = false): void {
+    const c = centreOf(b);
+    if (isClearableNature(b.kind)) {
+      this.select(null);
+      if (b.kind === 'rock') {
+        this.reactBuilding(b, 'shake');
+        this.renderer.rockDustBurst(c.x, c.y);
+        this.audio.play('clink');
+      } else {
+        this.reactBuilding(b, 'sway');
+        this.renderer.leafBurst(c.x, c.y, b.kind === 'tree_apple');
+        this.audio.play('rustle');
+      }
+      this.openBubble({ type: 'building', id: b.id });
+      return;
+    }
+    if (isDecorOrPath(b.kind)) {
+      this.select(null);
+      if (b.kind === 'road') {
+        this.renderer.sparkleBurst(c.x, c.y, 0.25, 5);
+        this.audio.play('sparkle', { pitch: 1.15 });
+      } else {
+        this.reactBuilding(b, 'bounce');
+        this.renderer.sparkleBurst(c.x, c.y, 0.65, 6);
+        this.audio.play('sparkle');
+      }
+      this.openBubble({ type: 'building', id: b.id });
+      return;
+    }
+    if (b.kind === 'field' && b.crop) {
+      this.select(null);
+      this.renderer.pokeBuilding(b, 'sway', true);
+      this.renderer.leafBurst(c.x, c.y, false, 0.45);
+      this.audio.play('rustle', { pitch: 1.15, volume: 0.7 });
+      this.openBubble({ type: 'building', id: b.id });
+      return;
+    }
+    this.closeBubble();
+    this.reactBuilding(b, 'bounce');
+    this.audio.play('tap');
+    // The town hall is where the order board hangs; a caravan's order shows there too, and at its stop.
+    const hall = isKind(b.kind, 'townhall');
+    if (hall) this.renderer.sparkleBurst(c.x, c.y, 1.8, 5);
+    // The board floating over the hall means the orders; the hall itself, what it still needs.
+    if (hall ? marker : isKind(b.kind, 'caravan_stop') && caravanHere(this.state)) {
+      this.select(null);
+      this.hud.showOrders();
+    } else this.select(b);
   }
 
   /** What was just built at a tile stays clear of the build menu. */
@@ -1897,8 +1950,8 @@ class Game {
           const crops = Object.values(CROPS).filter(d => d.level === event.level).map(d => d.emoji + ' ' + d.name);
           const buildings = Object.values(BUILDINGS).filter(d => d.level === event.level && (d.era ?? 0) <= this.state.era);
           const names = [...crops, ...buildings.slice(0, 2).map(d => d.name)];
-          if (buildings.length > 2) names.push('+' + (buildings.length - 2) + ' more');
-          this.hud.toast('⭐ Level ' + event.level + '! ' + names.join(' · '), 'good');
+          if (buildings.length > 2) names.push((buildings.length - 2) + ' more');
+          this.hud.toast(`⭐ Level ${event.level}!${names.length ? ` New: ${listWords(names)}` : ''}`, 'good');
           this.audio.play('levelup');
           break;
         }

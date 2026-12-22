@@ -9,11 +9,11 @@ import { startResearch } from '../src/sim/research';
 import { canGive, giveRequest } from '../src/sim/requests';
 import { step } from '../src/sim/sim';
 import {
-  buyPlot, collectProduce, cropStage, harvestCrop, markCanal, placeBuilding, placementError, plantCrop, upgradeBuilding, type GameState,
+  buyPlot, collectProduce, cropStage, harvestCrop, markCanal, placeBuilding, placementError, plantCrop, produceReady, upgradeBuilding, type GameState,
 } from '../src/sim/state';
 import { swapWithMerchant } from '../src/sim/trade';
 import { activeFish, catchFish, fishingSpot, type Fish } from '../src/sim/water';
-import { guideStep, type GuideContext, type GuideStep } from '../src/ui/guide';
+import { handStep, type GuideContext, type GuideStep } from '../src/ui/guide';
 
 /** Seconds between two taps of somebody who reads along. */
 const TAP_SECONDS = 2.5;
@@ -63,9 +63,12 @@ function tap(p: Follower, s: GuideStep): void {
     }
     case 'tile': {
       const b = state.byId.get(s.id)!;
-      if (ctx.tool.type === 'seed') plantCrop(state, b.id, ctx.tool.crop);
-      else if (cropStage(state, b) === 3) harvestCrop(state, b.id);
-      else if (!collectProduce(state, b.id)) ctx.selected = b;
+      // What is ready to gather puts away what is in hand.
+      if (cropStage(state, b) === 3 || produceReady(state, b)) {
+        ctx.tool = { type: 'none' };
+        if (!harvestCrop(state, b.id)) collectProduce(state, b.id);
+      } else if (ctx.tool.type === 'seed') plantCrop(state, b.id, ctx.tool.crop);
+      else ctx.selected = b;
       break;
     }
     case 'panel': {
@@ -86,8 +89,7 @@ function tap(p: Follower, s: GuideStep): void {
     }
     case 'plot': ctx.plot = s.plots[0]!; break;
     case 'wagon': ctx.sheet = 'merchant'; break;
-    // The face at the top says what lifts happiness; there is nothing more to tap.
-    case 'happy': break;
+    case 'close': Object.assign(ctx, { tool: { type: 'none' }, selected: null, sheet: null, plot: null }); break;
   }
 }
 
@@ -102,7 +104,7 @@ function tapFish(state: GameState): void {
 /** Lets a second of play go by, with a tap when it is time for one. Returns what the guide points at. */
 export function follow(p: Follower): GuideStep | null {
   const { state, ctx } = p;
-  const s = guideStep(state, ctx);
+  const s = handStep(state, ctx);
   if (state.time >= p.nextTap) {
     p.nextTap = state.time + TAP_SECONDS;
     if (s) tap(p, s);
