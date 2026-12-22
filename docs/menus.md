@@ -51,7 +51,8 @@ same button is pale and counts down; the quiet sweep over the strip stops the wo
 
 ## The town hall
 
-Its strip has a tile for each of the five groups of buildings of `leftBehind` (`src/sim/eras.ts`) with how many are
+Its strip has a tile for the key skills (a tap opens the list of what the school teaches, still a sheet) and one for each
+of the five groups of buildings of `leftBehind` (`src/sim/eras.ts`) with how many are
 ready, then villagers and happiness, and the level only while it is short. A tap on a group that is behind goes to its next
 building, the nearest to the hall first, and past what is being worked on already; with nothing left to improve it opens
 Build at the building that is missing. While the hall is being raised all is paid: the strip says what the new era

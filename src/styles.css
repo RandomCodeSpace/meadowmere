@@ -574,32 +574,12 @@ html.installed body {
   filter: brightness(.92);
 }
 
-/* ---- Field crops and town automation ---- */
+/* ---- Fish side by side in the fish book ---- */
 
-.milestones, .fish-pair {
+.fish-pair {
   display: grid;
   grid-template-columns: 1fr 1fr;
   column-gap: 12px;
-}
-
-.perk-row.owned > span:first-child {
-  opacity: 0.8;
-}
-
-.perk-owned {
-  flex: none;
-  color: var(--green-dark);
-  font-weight: 900;
-  white-space: nowrap;
-}
-
-.perk-lock {
-  flex: none;
-  padding: 3px 9px;
-  border-radius: 10px;
-  background: var(--cream-deep);
-  font-size: 12.5px;
-  white-space: nowrap;
 }
 
 #sheet-card h3 small {
