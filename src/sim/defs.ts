@@ -1012,6 +1012,8 @@ export const MAX_HARVEST_BONUS = 0.5;
  * have only their own.
  */
 export const MODEL_VARIANTS: Partial<Record<BuildingKind, readonly string[]>> = {
+  cottage_2: ['cottage_2', 'cottage_2_veranda'],
+  cottage_3: ['cottage_3', 'cottage_3_veranda', 'cottage_3_twin'],
   tree_oak: ['tree_oak', 'tree_oak_2'],
   tree_pine: ['tree_pine', 'tree_pine_2'],
   tree_birch: ['tree_birch', 'tree_birch_2'],
@@ -1254,7 +1256,7 @@ export const REGION_ERA = ((): Record<Exclude<Region, 'valley'>, number> => {
 /**
  * How each kind is drawn in each style after the first (thatch, today's
  * models). For a style the art has made, the model is named
- * `<kind>_<style>` (cottage_timber, market_2_brick); a style with no model
+ * `<model>_<style>` (cottage_timber, cottage_3_twin_brick). A style with no model
  * yet falls back to the last earlier style that has one, and at last to the
  * kind's own model. The art list for an era round is every name here.
  */

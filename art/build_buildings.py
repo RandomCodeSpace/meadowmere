@@ -1126,15 +1126,67 @@ generate("coop_2",lambda: coop(True),2,1500,(-.16,-.7,.7,-.03))
 generate("sheep_pen",lambda: paddock(False),3,1500,(-1.035,-1.035,1.035,.166))
 generate("cow_pen",lambda: paddock(True),3,1500,(-.89,-.89,.89,.034))
 
-def upgraded_home(grand,style=None):
-    # Keep the original off-centre entrance, green shutters and round attic light.
+def veranda_home(grand,style,z,trim,colors):
+    # Turn only the ridge. The entrance, clothesline and chimney keep their places.
+    c.gable_roof(1.6,1.44,.64,(0,0,z),WALLS.get(style,"plaster"))
+    before = set(parts())
+    tiles(0,0,z-.038,.866,1.86,.717,5,8,colors)
+    turn(set(parts())-before,-math.pi/2)
+    window(.8,0,z+.216,.31,.301,True,style=style)
+    for s in (-1,1):
+        beam((.967,0,z+.737),(.967,s*.889,z-.018),.078,trim)
+        beam((.81,s*.237,z),(.81,s*.438,z+.197),.057,trim)
+    # The porch over the step grows into a full-width balcony.
+    for x in (-.661,.661 if grand else -.06):
+        box((.067,.071,.685),(x,-.978,.361),trim)
+        box((.106,.106,.161),(x,-.978,.081),pale)
+    if not grand:
+        box((.763,.394,.074),(-.362,-.89,.732),"pine",(14,0,0))
+        box((.779,.061,.062),(-.362,-1.071,.686),light)
+        return
+    box((1.592,.386,.09),(0,-.891,.753),dark)
+    box((1.606,.06,.07),(0,-1.068,1.033),light)
+    for i in range(-5,6):
+        box((.044,.045,.254),(i*.151,-1.068,.914),trim)
+    for s in (-1,1):
+        box((.061,.362,.07),(s*.755,-.887,1.033),light)
+    # A projecting gable with a broad attic window over the balcony.
+    box((.644,.564,.39),(0,-.531,z+.196),"plaster")
+    c.gable_roof(.644,.564,.273,(0,-.531,z+.39),"plaster","y")
+    window(0,-.815,z+.262,.379,.306,shutters="pine_light",style=style)
+    for s in (-1,1):
+        box((.557,.666,.082),(s*.212,-.587,z+.534),colors[0],(0,s*38,0))
+        beam((0,-.928,z+.71),(s*.435,-.928,z+.362),.062,light)
+
+
+def twin_home(style,z,trim,colors):
+    # Two tall narrow gables, with the valley hidden behind the centre post.
+    for s in (-1,1):
+        x = s*.426
+        c.gable_roof(.8,1.56,.576,(s*.4,-.06,z),WALLS.get(style,"plaster"),"y")
+        tiles(x,0,z-.016,.444,1.768,.64,4,6,colors)
+        # Diamond lights just under the eaves.
+        box((.232,.04,.232),(x,-.852,z+.206),dark,(0,45,0))
+        box((.16,.025,.16),(x,-.88,z+.206),"#FFCF55",(0,45,0))
+        for side in (-1,1):
+            beam((x,-.921,z+.697),(x+side*.457,-.921,z+.018),.067,trim)
+        box((.069,.073,.706),(s*.68,-.964,.355),trim)
+        box((.123,.122,.163),(s*.68,-.964,.082),pale)
+        beam((s*.68,-.964,.456),(s*.466,-.964,.682),.053,trim)
+    # A long green canopy shades both the door and the ground-floor window.
+    box((1.628,.409,.079),(0,-.889,.741),"pine",(14,0,0))
+    box((1.648,.061,.069),(0,-1.078,.689),light)
+
+
+def upgraded_home(grand,style=None,look=None):
     z = 1.48 if grand else 1.327
     trim = "#FFE5B2" if style == "brick" else "#633C2D"
     box((1.57,1.412,.161),(0,0,.0805),slate)
     wall(style,(1.5,1.354,.61),(0,0,.439),stone if grand else "plaster_warm")
     box((1.67,1.5,.096),(0,0,.743),trim)
     wall(style,(1.6,1.44,z-.758),(0,0,(z+.758)/2),"plaster")
-    c.gable_roof(1.6,1.44,.657,(0,0,z),WALLS.get(style,"plaster"),"y")
+    if not look:
+        c.gable_roof(1.6,1.44,.657,(0,0,z),WALLS.get(style,"plaster"),"y")
     for x in (-.75,0,.75):
         box((.081,.08,z-.726),(x,-.719,(z+.726)/2),trim)
         box((.092,.09,.641),(x*.926,-.673,.42),trim)
@@ -1142,10 +1194,11 @@ def upgraded_home(grand,style=None):
         box((.08,.083,z-.726),(.789,y,(z+.726)/2),trim)
         box((.086,.086,.644),(.735,y,.41),trim)
     for s in (-1,1):
-        window(.381*s,-.723,(z+.8)/2,.332,.345,shutters="pine_light",flowers=True,style=style)
+        window(.381*s,-.723,(z+.8)/2,.332,.345,shutters="pine_light",flowers=look!="veranda" or not grand,style=style)
         window(.8,.327*s,(z+.8)/2,.326,.346,True,"pine_light",grand,style=style)
         window(.75,.327*s,.423,.302,.301,True,style=style)
-        beam((s*.207,-.729,z),(s*.46,-.729,z+.238),.063,trim)
+        if not look:
+            beam((s*.207,-.729,z),(s*.46,-.729,z+.238),.063,trim)
         if grand:
             for i in range(4):
                 box((.204 if i%2 else .139,.161 if i%2 else .22,.137),
@@ -1155,16 +1208,22 @@ def upgraded_home(grand,style=None):
     box((.61,.352,.092),(-.362,-.849,.046),pale)
     box((1.63,.095,.079),(0,-.721,z),trim)
     box((.096,1.47,.079),(.785,0,z),trim)
-    cyl(.147,.051,(0,-.743,z+.231),trim,8,(90,0,0))
-    cyl(.104,.031,(0,-.776,z+.231),"glass",8,(90,0,0))
-    for w,h in ((.207,.028),(.028,.207)):
-        box((w,.032,h),(0,-.791,z+.231),trim)
-    tiles(0,0,z-.038,.93,1.768,.747,5,8,ROOFS.get(style,["#AC352D","#ED7949","#DD5234","#BA392F"]))
-    if style:
-        for s in (-1,1):
-            beam((0,-.92,z+.759),(s*.947,-.92,z-.013),.08,trim)
+    colors = ROOFS.get(style,["#AC352D","#ED7949","#DD5234","#BA392F"])
+    if look == "veranda":
+        veranda_home(grand,style,z,trim,colors)
+    elif look == "twin":
+        twin_home(style,z,trim,colors)
+    else:
+        cyl(.147,.051,(0,-.743,z+.231),trim,8,(90,0,0))
+        cyl(.104,.031,(0,-.776,z+.231),"glass",8,(90,0,0))
+        for w,h in ((.207,.028),(.028,.207)):
+            box((w,.032,h),(0,-.791,z+.231),trim)
+        tiles(0,0,z-.038,.93,1.768,.747,5,8,colors)
+        if style:
+            for s in (-1,1):
+                beam((0,-.92,z+.759),(s*.947,-.92,z-.013),.08,trim)
     chimney(.247 if grand else .387,.44,z+.254,z+.879)
-    if grand:
+    if grand and not look:
         # Cross-gabled dormer facing the camera's right.
         box((.49,.536,.411),(.51,-.088,z+.326),"plaster")
         c.gable_roof(.49,.536,.208,(.51,-.088,z+.53),"plaster")
@@ -1195,6 +1254,9 @@ def upgraded_home(grand,style=None):
 
 era_models("cottage_2",lambda style=None: upgraded_home(False,style))
 era_models("cottage_3",lambda style=None: upgraded_home(True,style))
+era_models("cottage_2_veranda",lambda style=None: upgraded_home(False,style,"veranda"))
+era_models("cottage_3_veranda",lambda style=None: upgraded_home(True,style,"veranda"))
+era_models("cottage_3_twin",lambda style=None: upgraded_home(True,style,"twin"))
 
 def park_bench():
     bench(0,0)

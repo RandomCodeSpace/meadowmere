@@ -1340,15 +1340,14 @@ export class GameRenderer {
   // ---- Buildings and crops -------------------------------------------------
 
   /**
-   * The model a building of `kind` is drawn with: a tree or rock's look-alike
-   * for its tile, or a building's look for the era, the best the art has made
-   * (see ERA_LOOKS and `modelsFor`).
+   * Pick the tile's model first, then its best available era style.
    */
   private modelOf(kind: BuildingKind, x: number, y: number, seed: number, era: number): string {
     kind = BUILDINGS[kind].model ?? kind;
-    if (!ERA_LOOKS[kind]) return modelFor(kind, x, y, seed);
-    for (const name of modelsFor(kind, era)) if (this.models.has(name)) return name;
-    return kind;
+    const model = modelFor(kind, x, y, seed);
+    if (!ERA_LOOKS[kind]) return model;
+    for (const name of modelsFor(model, era)) if (this.models.has(name)) return name;
+    return model;
   }
 
   private pool(key: string): ModelPool {
@@ -1634,7 +1633,7 @@ export class GameRenderer {
       if (isKind(b.kind, 'market')) this.markets.push(b);
       if (def.flat) continue;
       // Fences and walls follow their row: straight, turned or a corner, from
-      // their neighbours. Trees and rocks are drawn with one of a few
+      // their neighbours. Homes, trees and rocks are drawn with one of a few
       // look-alikes, chosen by their tile.
       const look = boundaryLook(state, b.kind, b.x, b.y);
       const frame = b.construction && state.time - b.construction.startedAt >= BUILDINGS[b.construction.kind].buildSeconds! / 2;
