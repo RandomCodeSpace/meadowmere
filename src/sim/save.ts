@@ -9,8 +9,8 @@ import { spawnCitizen } from './citizens';
 import { eraForPopulation, eraOfHall, LAST_ERA } from './eras';
 import { QUESTS, goalsPaidOnLoad, isKnownQuestId, paidAhead, questFromSave, questId, questInEra } from './quests';
 import { madeRecently } from './trade';
-import { inSea, isSeaPlace, readSeaFish, savedWaterVersion, seaOfSave, seaToSave } from './shore';
 import { settleNeeds } from './sim';
+import { inSea, isSeaPlace, readSeaFish, savedWaterVersion, seaOfSave, seaToSave } from './shore';
 import {
   emptyOrders, emptyState, growWild, inBounds, insertBuilding, isStartPlot, plotColumn, plotIndex, plotRect, plotRow,
   tileIndex, townHallAt, TOWNHALL_X, TOWNHALL_Y,

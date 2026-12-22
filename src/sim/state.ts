@@ -10,9 +10,9 @@ import {
   ORIGINAL_MAP_SIZE, VALLEY_MAP_SIZE, PLOT_COUNT, PLOT_SIZE, PLOTS_X, PLOTS_Y, RING, START_PLOT_X, START_PLOT_Y,
   type BuildingKind, type CropKind, type FishKind, type GoodKind, type NeedKind, type PerkKind, type ProduceDef, type Region,
 } from './defs';
-import { NO_SEA, SEA_VERSION, coastRows, riverAt, riverLine } from './coast';
 import { eraNeedsMet, eraOfHall, regionEra } from './eras';
 import { ripenedInSeason } from './seasons';
+import { NO_SEA, SEA_VERSION, coastRows, riverAt, riverLine } from './coast';
 
 export interface Crop {
   kind: CropKind;
