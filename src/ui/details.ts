@@ -20,7 +20,7 @@ import { cropCard, markShort, pictureOf, priceHtml, priceWords } from './build';
 import { $, escapeHtml, formatTime, number, rate, setAttr, setText, toggle } from './dom';
 import { awningOf, factsHtml, factsOf, gainsOf, type Fact } from './facts';
 import {
-  RESOURCE_NAMES, flow, goodIcon, limit, materialSource, priceOf, purse, sourcesOf, stock, type MaterialKind, type Resource,
+  flow, goodIcon, isMaterial, limit, lookOf, materialSource, priceOf, purse, sourcesOf, stock, type Resource,
 } from './resources';
 import { CROSS, Strip } from './strip';
 import { moodIcon } from './topbar';
@@ -57,8 +57,8 @@ function button(rank: 'go' | 'also' | 'quiet', act: string, label: string, body:
 const dyn = (name: string, text = ''): string => `<b data-dyn="${name}">${text}</b>`;
 
 /** How far something has come: its picture, a bar that fills and the time left. */
-function progress(picture: IconName, more = ''): string {
-  return `<div class="work">${icon(picture)}<span><span class="bar"><i data-dyn="growth"></i></span>${dyn('left')}${more}</span></div>`;
+function progress(picture: IconName, label: string, more = ''): string {
+  return `<div class="work" role="group" aria-label="${label}">${icon(picture)}<span><span class="bar"><i data-dyn="growth"></i></span>${dyn('left')}${more}</span></div>`;
 }
 
 /** A short note in the middle: something to know, or in coral something that is in the way. */
@@ -181,16 +181,16 @@ export class DetailsStrip {
 
   private resource(state: GameState, resource: Resource): void {
     const most = limit(state, resource);
+    const look = lookOf(state, resource);
     const sources = sourcesOf(state, resource).slice(0, 4);
-    this.write(`resource|${resource}|${most}|${sources.join()}`, 'plant', () => {
+    this.write(`resource|${resource}|${look.name}|${most}|${sources.join()}`, 'plant', () => {
       const from = sources.map((kind) => `<span class="mini" role="img" aria-label="${BUILDINGS[kind].name}">${pictureOf(kind, this.baseUrl)}</span>`).join('');
-      const wild = resource === 'wood' ? 'tree' : resource === 'stone' ? 'mountains' : null;
       const uses: Fact[] = resource === 'food' ? [{ icon: 'villagers', text: '', label: 'Villagers eat it' }]
         : [{ icon: 'hammer', text: '', label: 'Building' }, { icon: 'upgrade', text: '', label: 'Upgrades' }];
       return {
-        who: icon(resource), name: RESOURCE_NAMES[resource],
+        who: icon(look.icon), name: look.name,
         facts: `<span class="fact">${dyn('stock')}</span>`,
-        middle: `<div class="flow"><span class="from">${from}${wild ? icon(wild) : ''}</span>${dyn('gain')}<i class="arrow"></i>${icon(resource)}<i class="arrow"></i>`
+        middle: `<div class="flow"><span class="from">${from}${look.wild ? icon(look.wild) : ''}</span>${dyn('gain')}<i class="arrow"></i>${icon(look.icon)}<i class="arrow"></i>`
           + `${dyn('use')}<span class="to">${uses.map((u) => `<span role="img" aria-label="${u.label}">${icon(u.icon)}</span>`).join('')}</span></div>`,
       };
     });
@@ -252,7 +252,7 @@ export class DetailsStrip {
     const target = BUILDINGS[site.kind];
     this.write(`site|${b.id}|${site.kind}|${site.startedAt}`, awningOf(site.kind), () => ({
       who: pictureOf(site.kind, this.baseUrl), name: target.name, facts: factsHtml(factsOf(target).slice(0, 3)),
-      middle: progress('building'),
+      middle: progress('building', 'Under construction'),
       actions: button('quiet', 'remove', `Cancel work on ${target.name}`, icon('sweep')),
     }));
     const total = target.buildSeconds ?? 0;
@@ -355,7 +355,7 @@ export class DetailsStrip {
       return {
         who: crop ? icon(goodIcon(crop.kind)) : pictureOf('field', this.baseUrl),
         name: crop ? crop.name : 'Field', tags: this.auto(state, b), facts: factsHtml(facts),
-        middle: this.stuck(b) + (crop && !ripe ? progress(goodIcon(crop.kind), paceNote(pace)) : '') + (row ? `<div class="keep">${row}</div>` : ''),
+        middle: this.stuck(b) + (crop && !ripe ? progress(goodIcon(crop.kind), 'Growing', paceNote(pace)) : '') + (row ? `<div class="keep">${row}</div>` : ''),
         actions: (ripe ? button('go', 'harvest', `Harvest ${crop!.name.toLowerCase()}`, `${icon('sickle')}<span><b>Harvest</b></span>`) : '')
           + this.cart(state, b) + this.broom(b),
       };
@@ -378,10 +378,10 @@ export class DetailsStrip {
     this.write(`work|${b.id}|${b.kind}|${ready}|${waiting}|${waiting ? have : ''}|${pace}|${b.stuck}|${state.perkRev}|${upgradeError(state, b)}`, awningOf(b.kind), () => {
       const batch = `${p.food ? `<span class="cost">${icon('food')}<b>+${p.food}</b></span>` : ''}<span class="cost">${icon(goodIcon(p.good))}<b>+${p.goods}</b></span>`;
       const from = input && waiting ? note(goodIcon(input.kind), `${have}/${p.input!.count}`
-        + (['wood', 'stone', 'planks'].includes(input.kind) ? ` ${escapeHtml(materialSource(state, input.kind as MaterialKind))}` : ''), true) : '';
+        + (isMaterial(input.kind) ? ` ${escapeHtml(materialSource(state, input.kind))}` : ''), true) : '';
       return {
         who: pictureOf(b.kind, this.baseUrl), name: def.name, tags: this.auto(state, b), facts: factsHtml(factsOf(def).slice(0, 3)),
-        middle: this.stuck(b) + (waiting ? from : ready ? '' : progress(goodIcon(p.good), paceNote(pace))),
+        middle: this.stuck(b) + (waiting ? from : ready ? '' : progress(goodIcon(p.good), `${p.name} on the way`, paceNote(pace))),
         actions: (ready ? button('go', 'collect', `Collect ${p.goods} ${p.name.toLowerCase()}${p.food ? ` and ${p.food} food` : ''}`, `<span><b>Collect</b><span class="price">${batch}</span></span>`) : '')
           + this.upgrade(state, b, ready ? 'also' : 'go') + this.cart(state, b) + this.broom(b),
       };

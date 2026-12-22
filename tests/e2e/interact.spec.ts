@@ -6,7 +6,7 @@ import { expect, type Page } from '@playwright/test';
 import { BUILDINGS, CROPS, MAP_H, MAP_W, PLOTS_X, RING } from '../../src/sim/defs';
 import { xpForLevel } from '../../src/sim/state';
 import {
-  at, findSpot, openGame, pickBuilding, putToolAway, setState, snapshot, tapMap, tapTool, test, type GameWindow,
+  at, findSpot, openGame, pickBuilding, putToolAway, revealCard, setState, snapshot, tapMap, tapTool, test, type GameWindow,
 } from './helpers';
 
 test.use({ serviceWorkers: 'block' });
@@ -240,6 +240,7 @@ test('planting from the field opens the matching seed row in place of the panel'
   await tapMap(page, field.centres[0]!);
   const seed = page.locator('#panel [data-act="plant"][data-crop="strawberry"]');
   await expect(seed.locator(':scope > .art')).toBeVisible();
+  await revealCard(page, seed);
   await seed.tap();
   await expect(page.locator('#panel')).toBeHidden();
   await expect(page.locator('#cards .active[data-crop="strawberry"]')).toBeVisible();

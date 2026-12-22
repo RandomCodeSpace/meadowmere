@@ -3,9 +3,8 @@
 
 import type { IconName } from '../icons';
 import { icon } from '../icons';
-import { BUILDINGS, type BuildingDef, type BuildingKind } from '../sim/defs';
 import { groupOf } from '../sim/categories';
-import { BASE_KIND } from '../sim/defs';
+import { BASE_KIND, BUILDINGS, REGION_INFO, type BuildingDef, type BuildingKind } from '../sim/defs';
 import { outputOf } from './resources';
 import { rate } from './dom';
 
@@ -36,6 +35,18 @@ export function factsOf(def: BuildingDef): Fact[] {
   if (def.doorstep) add('home', `+${def.doorstep}`, `Comfort +${def.doorstep} for a home it touches`);
   if (def.jobs) add('hammer', String(def.jobs), `Work for ${def.jobs}`);
   return facts;
+}
+
+const REGION_SIGNS: Record<keyof typeof REGION_INFO, { icon: IconName; text: string }> = {
+  hills: { icon: 'mountains', text: 'Hills' }, river: { icon: 'waves', text: 'River' }, forest: { icon: 'pine', text: 'Forest' }, road: { icon: 'path', text: 'Road' },
+};
+
+/** Where a building has to go, or null when it may stand anywhere on dry land. */
+export function placeOf(def: BuildingDef): Fact | null {
+  const beside = def.beside === 'water' ? 'beside the water' : def.beside === 'road' ? 'beside the road' : '';
+  if (def.region) return { ...REGION_SIGNS[def.region], label: `Only in the ${REGION_INFO[def.region].name}${beside && `, ${beside}`}` };
+  if (def.onWater) return { icon: 'waves', text: 'On water', label: 'Goes on the water, from the shore' };
+  return beside ? { icon: 'waves', text: 'Shore', label: `Only ${beside}` } : null;
 }
 
 /** What an upgrade adds: the facts that are new or better, as differences where they are plain numbers. */

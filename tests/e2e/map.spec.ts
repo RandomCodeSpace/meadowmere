@@ -9,7 +9,7 @@ import {
   TOWNHALL_X, TOWNHALL_Y, insertBuilding, newGame, refreshCapacity, xpForLevel, type Building, type GameState,
 } from '../../src/sim/state';
 import { fitMap, toCard } from '../../src/ui/map';
-import { SAVE_KEY, openGame, test, type GameWindow } from './helpers';
+import { SAVE_KEY, openGame, test, type GameWindow, revealCard } from './helpers';
 
 test.use({ serviceWorkers: 'block' });
 
@@ -165,8 +165,11 @@ test('equal upgrades are one card with a count, and each tap shows another of th
     ids.push(put(s, 'cottage', TOWNHALL_X - 8, TOWNHALL_Y).id, put(s, 'cottage', TOWNHALL_X + 8, TOWNHALL_Y + 3).id);
   });
   const list = page.locator('#btn-upgrades');
+  const panel = page.locator('#panel');
   const seen: number[] = [];
   for (let i = 0; i < 2; i++) {
+    if (await panel.isVisible()) await panel.locator('.close').tap();
+    await page.locator('#toolbar [data-tool="build"]').tap();
     await list.tap();
     const card = page.getByRole('button', { name: /^Cottage → .* 2 of them/ });
     await expect(card).toHaveCount(1);
@@ -196,8 +199,8 @@ test('a tap on a roof opens that house, not what stands behind it, and never a t
   expect(await selected(page)).toBe(front);
   await page.locator('#panel [data-act="close"]').first().tap();
 
-  // Just above the Water tool WebKit's click would snap to the button.
-  const near = await page.locator('#btn-water').evaluate((el) => {
+  // Just above the Build tool WebKit's click would snap to the button.
+  const near = await page.locator('#toolbar [data-tool="build"]').evaluate((el) => {
     const turned = matchMedia('(orientation: portrait)').matches;
     const r = el.getBoundingClientRect();
     return turned ? { x: r.right + 6, y: r.top + r.height / 2 } : { x: r.left + r.width / 2, y: r.top - 6 };
@@ -233,32 +236,38 @@ test('two quick taps come closer to that place and, from close by, go back out',
   await expect.poll(async () => (await view(page)).span).toBeCloseTo(before.span, 1);
 });
 
-test('a sideways swipe turns the Build page, and Build opens again where it was left', async ({ page }) => {
+test('a sideways swipe moves the Build row, and Build opens again where it was left', async ({ page }) => {
   await openVillage(page, () => undefined);
   const build = page.locator('#toolbar [data-tool="build"]');
   await build.tap();
-  await page.locator('#tabs [data-category="decor"], #tabs [data-category="nature"]').first().tap();
-  // On a phone the page shows as a number; the dots still say which is current.
-  const second = page.locator('#cards-pager .pager-dot').nth(1);
-  await expect(second).toHaveAttribute('aria-current', 'false');
-  const tab = await page.locator('#tabs .active').getAttribute('data-category');
+  await page.locator('#tabs [data-group="pretty"]').tap();
+  /** How far the row is scrolled. */
+  const scrolled = (): Promise<number> => page.locator('#cards').evaluate((el) => -new DOMMatrix(getComputedStyle(el).transform).e);
+  expect(await scrolled()).toBe(0);
   const picked = await page.locator('#cards .card.active').getAttribute('data-kind');
-  const box = (await page.locator('#cards').boundingBox())!;
+  const box = (await page.locator('#palette .view').boundingBox())!;
   const turned = page.viewportSize()!.height > page.viewportSize()!.width;
   const from = turned ? { x: box.x + box.width / 2, y: box.y + box.height * 0.8 } : { x: box.x + box.width * 0.8, y: box.y + box.height / 2 };
   await page.mouse.move(from.x, from.y);
   await page.mouse.down();
   await page.mouse.move(from.x - (turned ? 0 : 120), from.y - (turned ? 120 : 0), { steps: 6 });
+  await page.waitForTimeout(120);
   await page.mouse.up();
-  await expect(second).toHaveAttribute('aria-current', 'page');
-  // The swipe turned the page and picked nothing.
+  const left = await scrolled();
+  expect(left).toBeGreaterThan(100);
+  // The swipe moved the row and picked nothing.
   await expect(page.locator('#cards .card.active')).toHaveAttribute('data-kind', picked!);
 
-  await build.tap();
+  // The next card along, put away and opened again: the same group, card and place in the row.
+  const next = page.locator('#cards .card').nth(5);
+  await next.tap();
+  const chosen = (await next.getAttribute('data-kind'))!;
+  await page.locator('#palette .close').tap();
   await expect(page.locator('#palette')).toBeHidden();
   await build.tap();
-  await expect(page.locator('#tabs .active')).toHaveAttribute('data-category', tab!);
-  await expect(second).toHaveAttribute('aria-current', 'page');
+  await expect(page.locator('#tabs .active')).toHaveAttribute('data-group', 'pretty');
+  await expect(page.locator('#cards .card.active')).toHaveAttribute('data-kind', chosen);
+  expect(Math.abs((await scrolled()) - left)).toBeLessThan(45);
 });
 
 test('picking the quarry shows the hills it goes in, and what is built stays clear of the menu', async ({ page }) => {
@@ -272,21 +281,21 @@ test('picking the quarry shows the hills it goes in, and what is built stays cle
     s.era = 4;
   });
   await page.locator('#toolbar [data-tool="build"]').tap();
-  await page.locator(`#tabs [data-category="crafts"]`).tap();
+  await page.locator('#tabs [data-group="work"]').tap();
   const card = page.locator('#cards .card[data-kind="quarry"]');
-  for (let i = 0; i < 6 && !(await card.isVisible()); i++) await page.locator('#cards-row [data-page="next"]').tap();
+  await revealCard(page, card);
   await card.tap();
   await settled(page);
   await expect.poll(async () => (await view(page)).z).toBeLessThan(26);
 
   // A cottage placed as low as a finger can reach above the menu.
-  await page.locator('#tabs [data-category="homes"]').tap();
+  await page.locator('#tabs [data-group="homes"]').tap();
   await page.locator('#cards .card[data-kind="cottage"]').tap();
   const low = await page.evaluate(() => {
     const g = (window as GameWindow).meadowmere as unknown as Game;
     const stage = document.getElementById('stage')!;
     const menu = document.getElementById('palette')!;
-    const top = menu.offsetTop + document.getElementById('bottom')!.offsetTop;
+    const top = menu.offsetTop + menu.querySelector<HTMLElement>('.over')!.offsetTop;
     const s = g.state;
     for (let x = 60; x < stage.clientWidth - 60; x += 12) {
       const at = g.renderer.screenToGround(x, top - 8);

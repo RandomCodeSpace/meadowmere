@@ -155,7 +155,6 @@ export class Strip {
     }, { passive: false });
     // A keyboard, a screen reader or the guide moves on to a card out of sight.
     this.view.addEventListener('focusin', (e) => {
-      this.view.scrollLeft = 0;
       if ((e.target as Element).matches(':focus-visible')) this.show(e.target as Element);
     });
     root.addEventListener('reveal', (e) => this.show(e.target as Element));

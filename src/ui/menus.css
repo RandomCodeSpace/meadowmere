@@ -160,7 +160,8 @@
 /* On a narrow phone the numbers need the whole width: the goal goes under the level. */
 @container stage (width < 700px) {
   #top { gap: calc(8 * var(--u)); }
-  #progress { flex-direction: column; gap: calc(7 * var(--u)); }
+  #progress { flex-direction: column; gap: calc(9 * var(--u)); }
+  #quest::before { top: -1px; }
 }
 
 /* ---- The tools in the bottom corners --------------------------------------------- */
@@ -248,7 +249,7 @@
   pointer-events: none;
 }
 
-.view { position: relative; z-index: 2; flex: 1; min-width: 0; align-self: stretch; overflow: hidden; margin-top: calc(-22 * var(--u)); padding-top: calc(22 * var(--u)); }
+.view { position: relative; z-index: 2; flex: 1; min-width: 0; align-self: stretch; overflow: clip; margin-top: calc(-22 * var(--u)); padding-top: calc(22 * var(--u)); }
 .view[data-more~="right"] { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 34px), #0000); mask-image: linear-gradient(90deg, #000 calc(100% - 34px), #0000); }
 .view[data-more~="left"] { -webkit-mask-image: linear-gradient(90deg, #0000, #000 34px); mask-image: linear-gradient(90deg, #0000, #000 34px); }
 .view[data-more~="left"][data-more~="right"] {

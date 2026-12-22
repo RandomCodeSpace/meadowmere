@@ -10,7 +10,7 @@ import { xpForLevel, type GameState } from '../sim/state';
 import { canFill, caravanHere } from '../sim/trade';
 import { seasonAt, weatherAt } from '../sim/weather';
 import { $, compact, number, setAttr, setHtml, setText, toggle } from './dom';
-import { RESOURCES, RESOURCE_NAMES, limit, stock, type Resource } from './resources';
+import { RESOURCES, limit, lookOf, stock, type Resource, type ResourceLook } from './resources';
 import { stage } from './stage';
 
 /** A mood picture for a happiness of 0 to 100. */
@@ -19,8 +19,7 @@ export function moodIcon(happiness: number): IconName {
 }
 
 const FIXED: readonly [string, IconName][] = [
-  ['#stat-coins', 'coins'], ['#stat-food', 'food'], ['#stat-wood', 'wood'], ['#stat-stone', 'stone'], ['#stat-pop', 'villagers'],
-  ['#btn-settings', 'settings'], ['#btn-orders', 'orders'], ['#btn-town', 'map'],
+  ['#stat-pop', 'villagers'], ['#btn-settings', 'settings'], ['#btn-orders', 'orders'], ['#btn-town', 'map'],
   ['#toolbar [data-tool="seed"]', 'seeds'], ['#toolbar [data-tool="build"]', 'hammer'],
 ];
 
@@ -32,6 +31,7 @@ interface Stat {
   value: HTMLElement;
   bar: HTMLElement | null;
   shown: number;
+  look: ResourceLook | null;
 }
 
 export class TopBar {
@@ -55,7 +55,7 @@ export class TopBar {
     for (const [id, name] of FIXED) $(id).querySelector('.art')!.outerHTML = icon(name);
     for (const id of RESOURCES) {
       const el = $(`#stat-${id}`);
-      this.stats.set(id, { el, value: el.querySelector('b')!, bar: el.querySelector('.bar i'), shown: NaN });
+      this.stats.set(id, { el, value: el.querySelector('b')!, bar: el.querySelector('.bar i'), shown: NaN, look: null });
     }
   }
 
@@ -67,10 +67,17 @@ export class TopBar {
       const have = Math.floor(stock(state, id));
       const most = limit(state, id);
       setText(stat.value, write(have));
+      // A material can change its name and picture with the age.
+      const look = lookOf(state, id);
+      if (look !== stat.look) {
+        stat.look = look;
+        stat.el.querySelector('.art')!.outerHTML = icon(look.icon);
+        stat.el.style.setProperty('--bar', look.colour);
+      }
       // Coming in by the handful, a number gives a little jump.
       if (have >= stat.shown + 5) this.bump(stat.el);
       stat.shown = have;
-      setAttr(stat.el, 'aria-label', `${RESOURCE_NAMES[id]}: ${number(have)}${most === null ? '' : ` of ${number(most)}`}`);
+      setAttr(stat.el, 'aria-label', `${look.name}: ${number(have)}${most === null ? '' : ` of ${number(most)}`}`);
       if (most === null || !stat.bar) continue;
       const fill = `scaleX(${Math.min(1, have / most).toFixed(3)})`;
       if (stat.bar.style.transform !== fill) stat.bar.style.transform = fill;

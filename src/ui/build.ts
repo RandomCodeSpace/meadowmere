@@ -11,10 +11,10 @@ import { regionEra } from '../sim/eras';
 import { cropTag } from '../sim/seasons';
 import { atBuildLimit, buildingCount, upgradeError, xpForLevel, type Building, type GameState } from '../sim/state';
 import { seasonAt } from '../sim/weather';
-import { $, escapeHtml, forget, formatTime, setAttr, setHtml, toggle } from './dom';
-import { factsHtml, factsOf } from './facts';
+import { $, escapeHtml, forget, formatTime, number, setAttr, setHtml, toggle } from './dom';
+import { factsHtml, factsOf, placeOf } from './facts';
 import type { Tool } from './hud';
-import { goodIcon, materialSource, priceOf, purse, type MaterialKind, type PricePart } from './resources';
+import { goodIcon, materialSource, priceOf, purse, type PricePart } from './resources';
 import { CROSS, Strip } from './strip';
 
 export interface BuildHandlers {
@@ -34,17 +34,16 @@ export function pictureOf(kind: BuildingKind, baseUrl: string): string {
 
 /** A price as pictures with numbers. What the village is short of is marked by `markShort`. */
 export function priceHtml(price: readonly PricePart[]): string {
-  return price.map((p) => `<span class="cost" data-part="${p.id}">${icon(p.icon)}<b>${p.need}</b></span>`).join('');
+  return price.map((p) => `<span class="cost" data-part="${p.id}">${icon(p.icon)}<b>${number(p.need)}</b></span>`).join('');
 }
 
 /** Marks the parts of a price the village is short of. True when any is. */
 export function markShort(el: Element, price: readonly PricePart[]): boolean {
   let short = false;
   for (const p of price) {
-    const part = el.querySelector(`[data-part="${p.id}"]`);
-    if (part) toggle(part, 'short', p.have < p.need);
     if (p.have < p.need) short = true;
   }
+  el.querySelectorAll('.cost').forEach((part, i) => toggle(part, 'short', !!price[i] && price[i].have < price[i].need));
   return short;
 }
 
@@ -146,6 +145,9 @@ export class BuildStrip {
     if (tool.type === 'build') {
       this.group = groupOf(tool.kind).id;
       this.lastKind[this.group] = tool.kind;
+      if (tool.kind === 'canal' && !(before.type === 'build' && before.kind === 'canal')) {
+        this.handlers.toast('⛏️ Mark tiles from the water’s edge. Villagers dig the canal.', 'info');
+      }
     } else if (tool.type === 'seed') {
       this.lastCrop = tool.crop;
     }
@@ -205,8 +207,7 @@ export class BuildStrip {
     // Still picked, so the player can see it, but say plainly why it will not build yet.
     const short = priceOf(state, def).filter((p) => p.have < p.need).pop();
     if (short?.id === 'coins') this.handlers.toast(`${def.name}: ${short.need - short.have} 🪙 more to go`, 'bad');
-    else if (short) this.handlers.toast(`${def.name}: ${materialSource(state, short.id as MaterialKind)}`, 'bad');
-    if (kind === 'canal') this.handlers.toast('⛏️ Mark tiles from the water’s edge. Villagers dig the canal.', 'info');
+    else if (short) this.handlers.toast(`${def.name}: ${materialSource(state, short.good!)}`, 'bad');
     this.handlers.setTool({ type: 'build', kind });
   }
 
@@ -323,7 +324,9 @@ export class BuildStrip {
   private noteKind(state: GameState, kind: BuildingKind): void {
     const def = BUILDINGS[kind];
     const most = BUILD_LIMITS[kind]?.[state.era];
-    const facts = factsOf(def);
+    // Where it goes comes first: with that wrong, nothing else matters.
+    const place = placeOf(def);
+    const facts = [...(place ? [place] : []), ...factsOf(def)];
     setHtml(this.note, `<span class="about cut">${escapeHtml(def.desc)}</span>`
       + `<span class="line"><b class="name">${escapeHtml(def.name)}</b>${factsHtml(facts.slice(0, 2))}`
       + (most === undefined ? '' : `<b class="quota" aria-label="${buildingCount(state, kind)} of ${most} built">${buildingCount(state, kind)}/${most}</b>`) + '</span>');

@@ -13,10 +13,14 @@ import { QUESTS } from '../src/sim/quests';
 import { recompute, step } from '../src/sim/sim';
 import { insertBuilding, newGame, type GameState } from '../src/sim/state';
 import { factsHtml, factsOf } from '../src/ui/facts';
-import { RESOURCES, flow, limit, materialCost, outputOf, priceOf, purse, sourcesOf, stock } from '../src/ui/resources';
+import { RESOURCES, flow, limit, lookOf, materialCost, outputOf, priceOf, purse, sourcesOf, stock } from '../src/ui/resources';
 
 const ALL = Object.values(BUILDINGS);
 const css = readFileSync('src/ui/menus.css', 'utf8');
+const menuSources: Record<string, string> = {
+  'index.html': page,
+  ...import.meta.glob<string>(['../src/ui/{build,details,topbar,strip,facts}.ts'], { query: '?raw', import: 'default', eager: true }),
+};
 
 function village(): GameState {
   const state = newGame(7);
@@ -35,7 +39,16 @@ describe('the four resources', () => {
     expect(RESOURCES.map((r) => stock(state, r))).toEqual([321.7, 45, 12, 7]);
     expect(limit(state, 'coins')).toBeNull();
     expect(limit(state, 'food')).toBe(state.storage);
-    expect(limit(state, 'wood')).toBe(state.goodsCapacity);
+    expect(limit(state, 'frame')).toBe(state.goodsCapacity);
+  });
+
+  it('gives every resource a name, a picture and a colour, the one place a menu gets them', () => {
+    const state = village();
+    const looks = RESOURCES.map((r) => lookOf(state, r));
+    expect(new Set(looks.map((l) => l.name)).size).toBe(4);
+    for (const look of looks) expect(look.colour).toMatch(/^#[0-9a-f]{6}$/);
+    // No menu names a material itself: with the ages, wood turns into steel.
+    for (const [file, text] of Object.entries(menuSources)) expect(text.match(/['"`>]\s*(wood|stone)\b/gi), file).toBeNull();
   });
 
   it('writes a price as coins and materials, with what the village has of each', () => {
@@ -44,8 +57,8 @@ describe('the four resources', () => {
     state.goods.wood = 1;
     const price = priceOf(state, BUILDINGS.workshop);
     expect(price[0]).toMatchObject({ id: 'coins', need: BUILDINGS.workshop.cost, have: 99 });
-    expect(price.slice(1).map((p) => [p.id, p.need])).toEqual(materialCost(BUILDINGS.workshop).map((m) => [m.good, m.count]));
-    expect(price.find((p) => p.id === 'wood')).toMatchObject({ have: 1, icon: 'wood' });
+    expect(price.slice(1).map((p) => [p.good, p.need])).toEqual(materialCost(BUILDINGS.workshop).map((m) => [m.good, m.count]));
+    expect(price.find((p) => p.id === 'frame')).toMatchObject({ have: 1, icon: 'wood' });
     const before = purse(state);
     state.goods.stone += 1;
     expect(purse(state)).not.toBe(before);
@@ -85,7 +98,7 @@ describe('the four resources', () => {
     const hall = state.buildings.find((b) => b.kind === 'townhall')!;
     insertBuilding(state, 'field', hall.x, hall.y + 5).crop = { kind: 'wheat', plantedAt: 0 };
     expect(flow(state, 'food').gain).toBeCloseTo((eggs.food * 60) / eggs.seconds + (CROPS.wheat.food * 60) / CROPS.wheat.growTime);
-    expect(flow(state, 'wood')).toEqual({ gain: 0, use: 0 });
+    expect(flow(state, 'frame')).toEqual({ gain: 0, use: 0 });
   });
 
   it('names where each resource comes from, what the village has first', () => {
@@ -93,8 +106,8 @@ describe('the four resources', () => {
     expect(sourcesOf(state, 'coins')).toEqual(['cottage']);
     expect(sourcesOf(state, 'food')[0]).toBe('coop');
     expect(sourcesOf(state, 'food')).toContain('field');
-    expect(sourcesOf(state, 'wood')).toEqual(['woodcutter_lodge']);
-    expect(sourcesOf(state, 'stone')).toContain('stonecutter_yard');
+    expect(sourcesOf(state, 'frame')).toEqual(['woodcutter_lodge']);
+    expect(sourcesOf(state, 'wall')).toContain('stonecutter_yard');
   });
 });
 
