@@ -83,12 +83,21 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   only there; the quarry's stone (a good) pays for `stone` costs. Caravans (`trade.ts`) come to a
   caravan stop with one big order. Kinds with no model yet are drawn from pieces of others
   (`STAND_INS` in `defs.ts`): remove an entry once its GLB and thumbnail are in `art/`.
+  `coast.ts` is the sea in the east (water version 3): the shore, the harbour bay, the river mouth and
+  `LIGHTHOUSE`, pure functions of the row and the seed, for rows past the map too (`coastAt`, `seaAt`,
+  `riverAt` for a village). In every row the sea runs from `state.coast[y]` east. Never change its numbers:
+  they are the ground of saved villages. `shore.ts` puts the sea into a village from before it: plots of
+  the eastern edge that are owned or built on stay land (`state.headlands`), decided at the first load and
+  then saved. Saves never name water version 3 or a sea fish where an older game reads them (it would start
+  a new village): they go at the end of `SaveData.w.t`, which older games carry over unread.
+  `spells.ts` plans the weather: every `WEATHER_ROUND` spells has a storm, a cold snap and a windy spell.
+  `vista.ts` is `seaFog`, `snowLine` and `windAt`, for the picture only.
   The seasons (`SEASONS`, `SEASON_DAYS` in `defs.ts`) follow from the clock too (`seasonAt`, `yearPosition`
   in `weather.ts`; the calendar while following the phone's clock): they shift the weather's odds and turn
-  rain to snow in winter. `seasons.ts` is what the season, the weather and the hour do to the farm: each
+  rain to snow in winter (spring and autumn have a cold snap). `seasons.ts` is what the season, the weather and the hour do to the farm: each
   crop's pace (`CROP_SEASONS`) and each good's (`PRODUCE_BOOSTS`), applied once a game second by moving
   `plantedAt` and `batchStart` (nothing new saved), and the plain words the weather chip and panels show.
-  `water.ts` is life on the water: fish rise at places on every pond and the river (`activeFish`),
+  `water.ts` is life on the water: fish rise at places on every pond, the river and the sea (`activeFish`),
   from the seed and the clock alone, of a kind for the water, the hour and the weather (`FISH`);
   a tap catches one within `FISH_REACH` of a building with `fishing` (jetty, bridge, fishing dock,
   boathouse) into the fish book (`state.waterside`, saved as `w`). Jetties (`leisure: 'swim'`) and
@@ -180,7 +189,7 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   ships 176 px copies of only the thumbnails the menus show. Nothing generated is committed, so it
   cannot fall behind the GLBs, and a machine without Blender builds the game from what is in `art/`.
 - `public/probe.html` — standalone page that measures the real frame rate on a phone.
-- `tests/sim.test.ts` — the rules. `tests/menus.test.ts` — what the menus read: resources, facts, pictures, font. `tests/regions.test.ts` — the outer regions, caravans, the camera limits. `tests/water.test.ts` — fish, the fish book, water buildings, leisure on the water. `tests/perks.test.ts` — perks, automation, storage caps, catch-up, saves. `tests/boundaries.test.ts` — fence and wall pieces. `tests/pack.test.ts` — the model pack and thumbnails against
+- `tests/sim.test.ts` — the rules. `tests/menus.test.ts` — what the menus read: resources, facts, pictures, font. `tests/regions.test.ts` — the outer regions, caravans, the camera limits. `tests/water.test.ts` — fish, the fish book, water buildings, leisure on the water. `tests/coast.test.ts`, `tests/shore.test.ts` — the coast, and saves from before the sea. `tests/vista.test.ts` — the weather's plan, fog, the snow line and wind. `tests/perks.test.ts` — perks, automation, storage caps, catch-up, saves. `tests/boundaries.test.ts` — fence and wall pieces. `tests/pack.test.ts` — the model pack and thumbnails against
   their sources in `art/`. `tests/places.test.ts` — the map's geometry, the places it lists, picking by line of sight. `tests/e2e/` — the browser play tests.
 
 ## Rules for every agent, on every machine
