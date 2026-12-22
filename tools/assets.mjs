@@ -8,6 +8,7 @@
 //   node tools/assets.mjs [--military] <folder>
 //   MEADOWMERE_MILITARY=1 pnpm dev  (optional art viewer at /tools/military.html)
 
+import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync, statSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -1032,14 +1033,27 @@ function sourceStamp(dir) {
   }).join('|');
 }
 
+const ASSET_MANIFEST_ID = 'virtual:asset-manifest';
+const RESOLVED_MANIFEST_ID = `\0${ASSET_MANIFEST_ID}`;
+
+/** Inserts an 8-char SHA-256 content hash before a filename's extension. */
+function hashedAssetName(logical, bytes) {
+  const hash = createHash('sha256').update(bytes).digest('hex').slice(0, 8);
+  const dot = logical.lastIndexOf('.');
+  return dot >= 0 ? `${logical.slice(0, dot)}.${hash}${logical.slice(dot)}` : `${logical}.${hash}`;
+}
+
 /**
  * Serves the split model packs (`models-base.bin`, `models-a<age>.bin`) and
- * `thumbs/*.png` from the dev server and writes them into the build. Neither
- * exists in public/: they are made from art/ every time.
+ * `thumbs/*.png` from the dev server and writes content-hashed copies into the
+ * production build (exported to the bundle via `virtual:asset-manifest`).
+ * Neither exists in public/: they are made from art/ every time.
  * @returns {import('vite').Plugin}
  */
 export function gameAssets() {
   const military = process.env.MEADOWMERE_MILITARY === '1';
+  let isBuild = false;
+  let built = null;
   let packs = null;
   const thumbs = new Map();
   const currentPacks = () => {
@@ -1056,8 +1070,43 @@ export function gameAssets() {
     }
     return t.bytes;
   };
+  const ensureBuilt = () => {
+    if (built) return built;
+    const { files, missing } = buildModelPacks({ military });
+    const packFiles = {};
+    const thumbFiles = {};
+    const assets = [];
+    for (const [logical, pack] of files) {
+      const fileName = hashedAssetName(logical, pack.bytes);
+      packFiles[logical] = fileName;
+      assets.push({ fileName, source: pack.bytes });
+    }
+    for (const key of packedThumbnails(military)) {
+      const bytes = buildThumbnail(key);
+      const fileName = hashedAssetName(`thumbs/${key}.png`, bytes);
+      thumbFiles[key] = fileName;
+      assets.push({ fileName, source: bytes });
+    }
+    built = { packFiles, thumbFiles, assets, missing };
+    return built;
+  };
   return {
     name: 'meadowmere-assets',
+    configResolved(config) {
+      isBuild = config.command === 'build';
+    },
+    buildStart() {
+      built = null;
+    },
+    resolveId(id) {
+      return id === ASSET_MANIFEST_ID ? RESOLVED_MANIFEST_ID : null;
+    },
+    load(id) {
+      if (id !== RESOLVED_MANIFEST_ID) return null;
+      if (!isBuild) return 'export const PACK_FILES = {};\nexport const THUMB_FILES = {};\n';
+      const b = ensureBuilt();
+      return `export const PACK_FILES = ${JSON.stringify(b.packFiles)};\nexport const THUMB_FILES = ${JSON.stringify(b.thumbFiles)};\n`;
+    },
     configureServer(server) {
       const shown = new Set(packedThumbnails(military));
       server.middlewares.use((req, res, next) => {
@@ -1087,13 +1136,10 @@ export function gameAssets() {
       });
     },
     generateBundle() {
-      const { files, missing } = buildModelPacks({ military });
-      if (missing.length) this.warn(`no GLB for: ${missing.join(', ')} (the game draws placeholder blocks)`);
-      for (const [fileName, pack] of files) {
-        this.emitFile({ type: 'asset', fileName, source: pack.bytes });
-      }
-      for (const key of packedThumbnails(military)) {
-        this.emitFile({ type: 'asset', fileName: `thumbs/${key}.png`, source: buildThumbnail(key) });
+      const b = ensureBuilt();
+      if (b.missing.length) this.warn(`no GLB for: ${b.missing.join(', ')} (the game draws placeholder blocks)`);
+      for (const { fileName, source } of b.assets) {
+        this.emitFile({ type: 'asset', fileName, source });
       }
     },
   };

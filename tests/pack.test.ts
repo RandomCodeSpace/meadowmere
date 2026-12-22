@@ -284,9 +284,9 @@ describe('model pack', () => {
 
 describe('thumbnails', () => {
   it('ships exactly the pictures the menus can show', () => {
-    // Every picture of a building comes through pictureOf (build.ts), which asks thumbnailOf for it. Plant uses the harvest icons.
-    const uses = [...(hudSource + buildSource).matchAll(/thumbs\/([^"'`]+)\.png/g)].map((m) => m[1]);
-    expect(uses).toEqual(['${key}']);
+    // Every picture of a building comes through pictureOf (build.ts), which asks thumbnailOf + thumbFile for it. Plant uses the harvest icons.
+    expect([...(hudSource + buildSource).matchAll(/thumbs\/([^"'`]+)\.png/g)]).toEqual([]);
+    expect([...(hudSource + buildSource).matchAll(/thumbFile\(([^)]+)\)/g)].map((m) => m[1])).toEqual(['key']);
     expect(thumbnailKeys()).toContain('cottage_a1');
     expect(thumbnailKeys()).not.toContain('wheat_ripe');
     expect(thumbnailKeys()).toContain('townhall_a5');

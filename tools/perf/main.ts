@@ -112,7 +112,7 @@ function measureBundle(distDir: string): BundleReport {
   const jsTotal = sum('assets/*.js', jsFiles);
   const entryJs = jsFiles.find((f) => f.file.startsWith('assets/index-')) ?? jsTotal;
   const cssTotal = sum('assets/*.css', cssFiles);
-  const modelFiles = readdirSync(distDir).filter((f) => /^models-(?:base|a[1-7])\.bin$/.test(f)).sort();
+  const modelFiles = readdirSync(distDir).filter((f) => /^models-(?:base|a[1-7])(?:\.[0-9a-f]+)?\.bin$/.test(f)).sort();
   const modelBufs = modelFiles.map((f) => readFileSync(join(distDir, f)));
   // Model packs are already gzipped at build time; report raw (= gzip wire size) and brotli.
   const modelsRaw = modelBufs.reduce((a, b) => a + b.length, 0);

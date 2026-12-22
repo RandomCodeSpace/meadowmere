@@ -96,13 +96,22 @@ describe('looks of the ages', () => {
     expect(lib.resolve('cottage_a4')).toBe('cottage_a4');
   });
 
-  it('keeps playing and schedules a retry when an age pack download fails', async () => {
+  it('keeps playing, stops retrying after a few failures, and resumes on reconnect', async () => {
     vi.useFakeTimers();
     const origFetch = globalThis.fetch;
+    const origWindow = (globalThis as { window?: unknown }).window;
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    let calls = 0;
-    globalThis.fetch = vi.fn(async () => {
-      calls++;
+    const listeners = new Map<string, Set<() => void>>();
+    (globalThis as { window?: unknown }).window = {
+      addEventListener: (ev: string, fn: () => void) => {
+        if (!listeners.has(ev)) listeners.set(ev, new Set());
+        listeners.get(ev)!.add(fn);
+      },
+    };
+    const callsByUrl = new Map<string, number>();
+    globalThis.fetch = vi.fn(async (url: string | URL | Request) => {
+      const key = String(url);
+      callsByUrl.set(key, (callsByUrl.get(key) ?? 0) + 1);
       throw new Error('offline');
     }) as unknown as typeof fetch;
     try {
@@ -112,11 +121,22 @@ describe('looks of the ages', () => {
       const ok = await lib.ensureAge(2);
       expect(ok).toBe(false);
       expect(lib.hasAge(2)).toBe(false);
-      const beforeRetry = calls;
-      await vi.advanceTimersByTimeAsync(2_100);
-      expect(calls).toBeGreaterThan(beforeRetry);
+      expect(callsByUrl.get('/models-a2.bin')).toBe(1);
+      // Retries with backoff (2s, 4s, 8s) up to MAX_AGE_RETRIES (3), then stops completely.
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(callsByUrl.get('/models-a2.bin')).toBe(4);
+      // Advancing much longer or calling ensureAge again does not loop forever.
+      await vi.advanceTimersByTimeAsync(600_000);
+      expect(await lib.ensureAge(2)).toBe(false);
+      expect(callsByUrl.get('/models-a2.bin')).toBe(4);
+      // Reconnecting ('online' event) resets the cap and tries again.
+      for (const fn of listeners.get('online') ?? []) fn();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(callsByUrl.get('/models-a2.bin')).toBeGreaterThan(4);
+      vi.clearAllTimers();
     } finally {
       globalThis.fetch = origFetch;
+      (globalThis as { window?: unknown }).window = origWindow;
       warn.mockRestore();
       vi.useRealTimers();
     }

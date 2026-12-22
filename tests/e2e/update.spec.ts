@@ -11,20 +11,27 @@
 import { expect, type Page } from '@playwright/test';
 import { preview, type PreviewServer } from 'vite';
 import { BUILDINGS } from '../../src/sim/defs';
+import { lookModel, lookOf } from '../../src/sim/looks';
+import { serialize } from '../../src/sim/save';
+import { BENCH_SEED, buildBenchmarkVillage } from '../../tools/perf/village';
 import {
-  findSpot, layout, ofKind, pickBuilding, putToolAway, snapshot, tapMap, test, waitForGame,
+  SAVE_KEY, findSpot, layout, ofKind, pickBuilding, putToolAway, snapshot, tapMap, test, waitForGame, type GameWindow,
 } from './helpers';
 
 interface Site {
   url: string;
-  /** Serves the second version from now on. */
-  publishSecondVersion(): Promise<void>;
+  /** Paths requested from the server since the last `clearRequests()`. */
+  requests: string[];
+  clearRequests(): void;
+  /** Serves the second version from now on. With `changeAge4`, also re-hashes models-a4 and the JS bundle. */
+  publishSecondVersion(options?: { changeAge4?: boolean }): Promise<{ newAge4?: string }>;
   close(): Promise<void>;
 }
 
 /** Serves dist/ with Vite's own preview server, with the second version's files layered on top once published. */
 async function startSite(): Promise<Site> {
-  let overrides = new Map<string, { type: string; body: string }>();
+  let overrides = new Map<string, { type: string; body: string | Uint8Array }>();
+  const requests: string[] = [];
   const server: PreviewServer = await preview({
     configFile: false,
     logLevel: 'silent',
@@ -35,6 +42,7 @@ async function startSite(): Promise<Site> {
       configurePreviewServer(s) {
         s.middlewares.use((request, response, next) => {
           const path = new URL((request as { url?: string }).url ?? '/', 'http://x').pathname;
+          requests.push(path);
           const file = overrides.get(path === '/' ? '/index.html' : path);
           if (!file) {
             next();
@@ -51,16 +59,40 @@ async function startSite(): Promise<Site> {
   expect(url, 'the test server is listening').toBeTruthy();
   return {
     url: url!,
-    async publishSecondVersion() {
-      const sw = await (await fetch(new URL('sw.js', url))).text();
+    requests,
+    clearRequests() {
+      requests.length = 0;
+    },
+    async publishSecondVersion(options = {}) {
+      let sw = await (await fetch(new URL('sw.js', url))).text();
       const version = /const VERSION = '([^']+)'/.exec(sw)?.[1];
       expect(version, 'the built sw.js names its version').toBeTruthy();
-      const html = await (await fetch(new URL('index.html', url))).text();
+      let html = await (await fetch(new URL('index.html', url))).text();
       expect(html).toContain('</head>');
-      overrides = new Map([
-        ['/sw.js', { type: 'text/javascript', body: sw.replace(`const VERSION = '${version}'`, `const VERSION = '${version}-next'`) }],
-        ['/index.html', { type: 'text/html', body: html.replace('</head>', '<meta name="e2e-release" content="next"></head>') }],
-      ]);
+      sw = sw.replace(`const VERSION = '${version}'`, `const VERSION = '${version}-next'`);
+      html = html.replace('</head>', '<meta name="e2e-release" content="next"></head>');
+      const nextOverrides = new Map<string, { type: string; body: string | Uint8Array }>();
+      let newAge4: string | undefined;
+      if (options.changeAge4) {
+        const age4Match = /models-a4\.([0-9a-f]{8})\.bin/.exec(sw);
+        expect(age4Match, 'sw.js lists a hashed models-a4 pack').toBeTruthy();
+        const oldAge4 = age4Match![0]!;
+        newAge4 = 'models-a4.00000002.bin';
+        const age4Bytes = new Uint8Array(await (await fetch(new URL(oldAge4, url))).arrayBuffer());
+        const jsMatch = /assets\/index-[A-Za-z0-9_-]+\.js/.exec(html);
+        expect(jsMatch, 'index.html references the hashed entry bundle').toBeTruthy();
+        const oldJs = jsMatch![0]!;
+        const newJs = 'assets/index-next0002.js';
+        const jsText = (await (await fetch(new URL(oldJs, url))).text()).replaceAll(oldAge4, newAge4);
+        sw = sw.replaceAll(oldAge4, newAge4).replaceAll(oldJs, newJs);
+        html = html.replaceAll(oldJs, newJs);
+        nextOverrides.set(`/${newAge4}`, { type: 'application/octet-stream', body: age4Bytes });
+        nextOverrides.set(`/${newJs}`, { type: 'text/javascript', body: jsText });
+      }
+      nextOverrides.set('/sw.js', { type: 'text/javascript', body: sw });
+      nextOverrides.set('/index.html', { type: 'text/html', body: html });
+      overrides = nextOverrides;
+      return { newAge4 };
     },
     close: () => server.close(),
   };
@@ -198,4 +230,87 @@ test('a new version downloaded during one session is offered when the game next 
   expect(await release(page)).toBe('next');
   await expect(page.locator('#update')).toHaveCount(0);
   expect(layout(await snapshot(page))).toEqual(layout(kept));
+});
+
+test('a grown village keeps all ages offline after an update and reuses unchanged files from the old cache', async ({ page, context }) => {
+  const grown = buildBenchmarkVillage(BENCH_SEED);
+  const save = serialize(grown, Date.now());
+  await page.addInitScript(({ key, data }) => {
+    if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify(data));
+  }, { key: SAVE_KEY, data: save });
+
+  await page.goto(site.url);
+  await waitForGame(page);
+  await waitForController(page);
+
+  // Wait until all 6 model packs and all 169 thumbnails are stored in the v1 cache.
+  await expect.poll(() => page.evaluate(async () => {
+    const keys = await caches.keys();
+    if (!keys.length) return { packs: [] as string[], thumbs: 0 };
+    const cache = await caches.open(keys[0]!);
+    const paths = (await cache.keys()).map((r) => new URL(r.url).pathname);
+    const packs = paths
+      .map((p) => p.split('/').pop()!)
+      .filter((f) => /^models-(?:base|a[1-7])\.[0-9a-f]{8}\.bin$/.test(f))
+      .map((f) => f.replace(/\.[0-9a-f]{8}\.bin$/, '.bin'))
+      .sort();
+    const thumbs = paths.filter((p) => /\/thumbs\/[^/]+\.[0-9a-f]{8}\.png$/.test(p)).length;
+    return { packs, thumbs };
+  }), { timeout: 30_000 }).toEqual({
+    packs: ['models-a1.bin', 'models-a2.bin', 'models-a3.bin', 'models-a4.bin', 'models-a5.bin', 'models-base.bin'],
+    thumbs: 169,
+  });
+
+  // Publish v2 with a changed models-a4 pack and entry JS; all other packs, thumbnails and icons are unchanged.
+  const { newAge4 } = await site.publishSecondVersion({ changeAge4: true });
+  site.clearRequests();
+  await checkForUpdate(page);
+  const offer = page.locator('#update');
+  await expect(offer).toBeVisible();
+
+  // Only changed files were downloaded during v2 install; unchanged packs and thumbnails were copied from v1's cache.
+  const downloaded = site.requests.slice();
+  expect(downloaded).toContain(`/${newAge4}`);
+  expect(downloaded.filter((p) => /^\/models-(?:base|a[1235])\./.test(p))).toEqual([]);
+  expect(downloaded.filter((p) => p.startsWith('/thumbs/'))).toEqual([]);
+  expect(downloaded.filter((p) => p.startsWith('/icons/') || p.startsWith('/fonts/'))).toEqual([]);
+
+  // Accept the update so v2 activates and deletes the v1 cache, then go offline immediately and reload.
+  await mark(page);
+  await offer.tap();
+  await expect.poll(() => marked(page).catch(() => true), { message: 'the page reloads into v2' }).toBe(false);
+  await waitForGame(page);
+  expect(await release(page)).toBe('next');
+
+  await context.setOffline(true);
+  await page.reload();
+  await waitForGame(page);
+  expect(await release(page)).toBe('next');
+  expect(await cacheNames(page)).toHaveLength(1);
+
+  // Every look-bearing building in the grown village wears its exact loaded age model offline.
+  const check = await page.evaluate(() => {
+    const g = (window as GameWindow).meadowmere!;
+    const r = g.renderer as unknown as {
+      buildingModel(id: number): string | undefined;
+      models: { has(key: string): boolean };
+    };
+    return {
+      era: g.state.era,
+      buildings: g.state.buildings.map((b) => {
+        const drawn = r.buildingModel(b.id);
+        return { kind: b.kind, drawn, loaded: drawn ? r.models.has(drawn) : true };
+      }),
+    };
+  });
+  expect(check.era).toBe(grown.era);
+  const wrong = check.buildings.filter((b) => {
+    const want = lookModel(b.kind, check.era);
+    if (!want) return false;
+    const expectedLook = lookOf(want);
+    const drawnLook = b.drawn ? lookOf(b.drawn) : null;
+    return !b.loaded || !drawnLook || drawnLook.kind !== expectedLook?.kind || drawnLook.age !== expectedLook.age;
+  });
+  expect(wrong, 'every building wears its loaded age look offline after updating').toEqual([]);
+  await context.setOffline(false);
 });

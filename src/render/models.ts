@@ -2,6 +2,7 @@
 // vertex-coloured geometry, so every model can be drawn with a single shared material.
 
 import * as THREE from 'three';
+import { packFile } from '../assets';
 import { BUILDINGS, STAND_INS, familyOf, type BuildingKind } from '../sim/defs';
 import { LAST_AGE, LOOK_FROM, lookOf } from '../sim/looks';
 import { movesByItself } from './motion';
@@ -195,6 +196,9 @@ export interface ModelPart {
   rest: THREE.Matrix4;
   idle: boolean;
 }
+
+/** Maximum automatic retries for a failed age pack before pausing until next start or reconnect. */
+const MAX_AGE_RETRIES = 3;
 
 export interface LoadOptions {
   /** Ages (1..LAST_AGE) to load alongside the base pack at startup. Defaults to `[1]`. */
@@ -482,14 +486,17 @@ export class ModelLibrary {
   }
 
   private offlinePending = new Set<number>();
+  private exhaustedAges = new Set<number>();
 
   private bindOnlineRetry(): void {
     if (this.onlineBound || typeof window === 'undefined') return;
     this.onlineBound = true;
     window.addEventListener('online', () => {
-      const due = new Set<number>([...this.retryTimers.keys(), ...this.offlinePending]);
+      const due = new Set<number>([...this.retryTimers.keys(), ...this.offlinePending, ...this.exhaustedAges]);
       this.offlinePending.clear();
+      this.exhaustedAges.clear();
       for (const age of due) {
+        this.retryAttempts.delete(age);
         if (!this.loadedAges.has(age)) void this.ensureAge(age);
       }
     });
@@ -497,6 +504,11 @@ export class ModelLibrary {
 
   private scheduleAgeRetry(age: number): void {
     const attempt = this.retryAttempts.get(age) ?? 0;
+    if (attempt >= MAX_AGE_RETRIES) {
+      this.exhaustedAges.add(age);
+      this.bindOnlineRetry();
+      return;
+    }
     this.retryAttempts.set(age, attempt + 1);
     const delay = Math.min(30_000, 2_000 * (1 << Math.min(attempt, 4)));
     const prev = this.retryTimers.get(age);
@@ -511,9 +523,10 @@ export class ModelLibrary {
 
   /**
    * Ensures the pack for `age` (1..LAST_AGE) is loaded. Safe to call repeatedly:
-   * deduplicates in-flight downloads, never throws, and retries with backoff
-   * (and on reconnect) if a download fails. When `prefetch` is true and the
-   * device is offline, skips uncached network requests until back online.
+   * deduplicates in-flight downloads, never throws, and retries up to
+   * `MAX_AGE_RETRIES` times with backoff before pausing until the next start or
+   * reconnect. When `prefetch` is true and the device is offline, skips
+   * uncached network requests until back online.
    */
   ensureAge(
     age: number,
@@ -521,7 +534,7 @@ export class ModelLibrary {
     prefetch = false,
   ): Promise<boolean> {
     if (age < 1 || age > LAST_AGE || this.loadedAges.has(age)) return Promise.resolve(true);
-    if (!this.baseUrl) return Promise.resolve(false);
+    if (!this.baseUrl || this.exhaustedAges.has(age)) return Promise.resolve(false);
     const existing = this.inflightAges.get(age);
     if (existing) return existing;
     const prevTimer = this.retryTimers.get(age);
@@ -529,7 +542,7 @@ export class ModelLibrary {
       clearTimeout(prevTimer);
       this.retryTimers.delete(age);
     }
-    const url = `${this.baseUrl}${agePackFile(age)}`;
+    const url = `${this.baseUrl}${packFile(agePackFile(age))}`;
     const task = (async (): Promise<boolean> => {
       try {
         if (prefetch && typeof navigator !== 'undefined' && navigator.onLine === false) {
@@ -545,6 +558,7 @@ export class ModelLibrary {
         this.loadedAges.add(age);
         this.retryAttempts.delete(age);
         this.offlinePending.delete(age);
+        this.exhaustedAges.delete(age);
         return true;
       } catch (error) {
         console.warn(`Could not load age ${age} models; will retry later.`, error);
@@ -577,9 +591,10 @@ export class ModelLibrary {
       if (sumTotal > 0) onProgress(sumDone, sumTotal);
     };
 
+    const baseName = packFile(BASE_PACK_FILE);
     const baseTask = (async (): Promise<void> => {
       try {
-        const buffer = await fetchPack(`${baseUrl}${BASE_PACK_FILE}`, (d, t) => report(BASE_PACK_FILE, d, t));
+        const buffer = await fetchPack(`${baseUrl}${baseName}`, (d, t) => report(baseName, d, t));
         this.assemble(decodePack(buffer));
       } catch (error) {
         console.warn('Could not load the base models; drawing placeholder blocks.', error);
@@ -587,7 +602,7 @@ export class ModelLibrary {
     })();
 
     const ageTasks = ages.map((age) => {
-      const file = agePackFile(age);
+      const file = packFile(agePackFile(age));
       return this.ensureAge(age, (d, t) => report(file, d, t));
     });
 

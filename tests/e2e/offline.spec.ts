@@ -44,7 +44,11 @@ test('a grown village starts offline after the first visit with every building i
     if (!keys.length) return [];
     const cache = await caches.open(keys[0]!);
     const reqs = await cache.keys();
-    return reqs.map((r) => new URL(r.url).pathname.split('/').pop()!).filter((f) => /^models-.*\.bin$/.test(f)).sort();
+    return reqs
+      .map((r) => new URL(r.url).pathname.split('/').pop()!)
+      .filter((f) => /^models-(?:base|a[1-7])(?:\.[0-9a-f]+)?\.bin$/.test(f))
+      .map((f) => f.replace(/\.[0-9a-f]+\.bin$/, '.bin'))
+      .sort();
   }), { timeout: 30_000 }).toEqual(['models-a1.bin', 'models-a2.bin', 'models-a3.bin', 'models-a4.bin', 'models-a5.bin', 'models-base.bin']);
 
   await context.setOffline(true);
@@ -102,7 +106,7 @@ test('a village keeps drawing its newest loaded looks while the next age is stil
 
   let releaseAge2!: () => void;
   const age2Gate = new Promise<void>((resolve) => { releaseAge2 = resolve; });
-  await page.route('**/models-a2.bin', async (route) => {
+  await page.route('**/models-a2*.bin', async (route) => {
     await age2Gate;
     await route.continue();
   });
