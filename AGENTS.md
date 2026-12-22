@@ -151,8 +151,8 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   of at least six tiles and drives between markets, stores and workplaces, keeping right and stopping for villagers;
   `stepAside` is where a villager is drawn so that nobody stands in a vehicle; `Vehicles` draws it in two draws.
   The tram needs rails, so only paths one tile wide carry it.
-  `visitors.ts` drives the merchant and the caravan in and out over the old western road, from the rules' clock alone:
-  they start early enough to park when `nextAt` comes, and drive off when the rules have them gone. They keep to paths
+  `visitors.ts` drives the merchant and the caravan in and out over the old western road, at one pace on the screen at
+  any game speed: they start early enough to park when `nextAt` comes, or simply appear, and drive off when gone. They keep to paths
   as far as those go (`driveOver`). While they drive they are `Traffic.guests`: vehicles wait for them, villagers step
   aside, and they wait for nobody, because the rules set their time.
 - `src/input/` — touch and mouse gestures. A tap acts at once; a second one within `DOUBLE_TAP_MS` zooms.

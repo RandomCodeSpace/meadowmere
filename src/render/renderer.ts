@@ -2266,8 +2266,8 @@ export class GameRenderer {
   private updateVisitors(state: GameState, alpha: number, time: number, dt: number): void {
     const clock = clockAt(state, alpha);
     const on = !this.arranging;
-    this.merchantVisit.update(state, clock, merchantHere(state), state.merchant.nextAt, this.merchantBerth);
-    this.caravanVisit.update(state, clock, !!this.stop && caravanHere(state), this.stop ? state.caravan.nextAt : 0, this.caravanBerth);
+    this.merchantVisit.update(state, clock, state.speed, dt, merchantHere(state), state.merchant.nextAt, this.merchantBerth);
+    this.caravanVisit.update(state, clock, state.speed, dt, !!this.stop && caravanHere(state), this.stop ? state.caravan.nextAt : 0, this.caravanBerth);
     const caravan = caravanModel(this.shownAge - 1);
     this.merchantMesh.update(this.merchantVisit, merchantModel(this.shownAge), dt, time, on);
     this.caravanMesh.update(this.caravanVisit, caravan, dt, time, on);

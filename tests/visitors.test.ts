@@ -77,38 +77,87 @@ describe('the visitors', () => {
     expect(Math.max(...round.map((q) => q.y))).toBeGreaterThan(90);
   });
 
-  it('park at the very moment the rules have them arrive, and go when the rules have them gone', () => {
+  /** Follows a visit as the game does: `speed` game seconds for each second on the screen, 30 frames a second. */
+  function watch(speed: number, from: number, at: number, until: number, leaves = Infinity, state = land()) {
+    const visit = new Visit();
+    let clock = from, fastest = 0, seconds = 0, parked = NaN, last: { x: number; y: number } | null = null;
+    const phases: string[] = [];
+    while (clock < until) {
+      // The rules look at the clock once a game second.
+      const rules = Math.floor(clock);
+      const here = rules >= at && rules < leaves;
+      visit.update(state, clock, speed, 1 / 30, here, here || rules >= leaves ? 0 : at, () => berth);
+      if (visit.phase !== phases[phases.length - 1]) phases.push(visit.phase);
+      if (visit.phase === 'coming' || visit.phase === 'going') {
+        seconds += 1 / 30;
+        if (last) fastest = Math.max(fastest, Math.hypot(visit.place.x - last.x, visit.place.y - last.y) * 30);
+        last = { x: visit.place.x, y: visit.place.y };
+      } else last = null;
+      if (visit.phase === 'coming') parked = Math.hypot(visit.place.x - berth.x, visit.place.y - berth.y);
+      clock += speed / 30;
+    }
+    return { visit, phases, fastest, seconds, parked };
+  }
+
+  it('park when the rules have them arrive and go when they have them gone, at one pace on the screen at any game speed', () => {
+    const drives = planDrives(land(), berth);
+    const both = (drives.arrive!.length + drives.leave!.length) / VISITOR_SPEED;
+    for (const speed of [1, 2, 10, 60]) {
+      const seen = watch(speed, 0, 40 * speed, 120 * speed, 70 * speed);
+      expect(seen.phases, `${speed}x`).toEqual(['away', 'coming', 'here', 'going', 'away']);
+      expect(seen.fastest, `${speed}x`).toBeLessThan(VISITOR_SPEED * 1.15);
+      expect(seen.parked, `${speed}x`).toBeLessThan(0.35);
+      expect(Math.abs(seen.seconds - both), `${speed}x`).toBeLessThan(2);
+    }
+  });
+
+  it('are simply there when there is no time to drive in', () => {
+    // Loaded five seconds before a visit; and, at 60x, a visit five seconds on the screen away.
+    expect(watch(1, 0, 5, 20).phases).toEqual(['away', 'here']);
+    expect(watch(60, 0, 300, 1200).phases).toEqual(['away', 'here']);
+  });
+
+  it('do not race when the speed is turned up on the way, and are at their place on time', () => {
+    const visit = new Visit();
+    const state = land();
+    let clock = 0, last = { x: NaN, y: NaN }, fastest = 0;
+    for (let i = 0; clock < 40.5; i++) {
+      const speed = clock < 32 ? 1 : 60;
+      visit.update(state, clock, speed, 1 / 30, clock >= 40, 40, () => berth);
+      if (visit.phase === 'coming') {
+        if (!Number.isNaN(last.x)) fastest = Math.max(fastest, Math.hypot(visit.place.x - last.x, visit.place.y - last.y) * 30);
+        last = { x: visit.place.x, y: visit.place.y };
+      }
+      clock += speed / 30;
+    }
+    expect(last.x).toBeGreaterThan(-7);
+    expect(fastest).toBeLessThan(VISITOR_SPEED * 1.5);
+    expect(visit.phase).toBe('here');
+    // What was still on the road goes out of sight there.
+    expect(visit.driving).toBe(true);
+    for (let i = 0; i < 30; i++) visit.update(state, 41 + i, 60, 1 / 30, true, 0, () => berth);
+    expect(visit.driving).toBe(false);
+  });
+
+  it('go out of sight when something is built on their way, and still stand at their place on time', () => {
     const state = land();
     const visit = new Visit();
-    const at = 400;
-    let came = 0, last = { x: NaN, y: NaN };
-    for (let t = 0; t < at; t += 0.1) {
-      visit.update(state, t, false, at, () => berth);
-      if (visit.phase !== 'coming') continue;
-      came ||= t;
-      if (!Number.isNaN(last.x)) expect(Math.hypot(visit.place.x - last.x, visit.place.y - last.y)).toBeLessThan(VISITOR_SPEED * 0.1 + 0.01);
-      last = { x: visit.place.x, y: visit.place.y };
-    }
-    expect(came).toBeGreaterThan(at - 60);
-    expect(Math.hypot(last.x - berth.x, last.y - berth.y)).toBeLessThan(0.15);
-    // The rules look once a second: it waits where it parks.
-    visit.update(state, at + 0.7, false, at, () => berth);
+    for (let t = 0; t < 32; t += 1 / 30) visit.update(state, t, 1, 1 / 30, false, 40, () => berth);
     expect(visit.phase).toBe('coming');
-    expect(visit.place.x).toBeCloseTo(berth.x, 5);
-    visit.update(state, at + 0.8, true, 0, () => berth);
+    insertBuilding(state, 'rock', 5, ROAD_Y + 1);
+    for (let y = 0; y < 96; y++) if (y !== ROAD_Y && y !== ROAD_Y + 1) insertBuilding(state, 'rock', 5, y);
+    for (let t = 32; t < 34; t += 1 / 30) visit.update(state, t, 1, 1 / 30, false, 40, () => berth);
+    expect(visit.driving).toBe(false);
+    visit.update(state, 40, 1, 1 / 30, true, 0, () => berth);
     expect(visit.phase).toBe('here');
-    visit.update(state, 900, false, 4000, () => berth);
-    expect(visit.phase).toBe('going');
-    visit.update(state, 1000, false, 4000, () => berth);
-    expect(visit.phase).toBe('away');
   });
 
   it('are simply there in a village that was loaded or is being rearranged, and never drive off out of one', () => {
     const visit = new Visit();
     const state = land();
-    visit.update(state, 10, true, 0, () => berth);
+    visit.update(state, 10, 1, 1 / 30, true, 0, () => berth);
     expect(visit.phase).toBe('here');
-    visit.update({ ...state }, 10, false, 5000, () => berth);
+    visit.update({ ...state }, 10, 1, 1 / 30, false, 5000, () => berth);
     expect(visit.phase).toBe('away');
   });
 
@@ -122,7 +171,7 @@ describe('the visitors', () => {
     expect(way.outside).toBe(false);
     expect(way.points[0]).toEqual({ x: 30.5, y: 42.5 });
     const visit = new Visit();
-    visit.update(land(0), 100, false, 120, () => null);
+    for (let t = 100; t < 119; t++) visit.update(state, t, 1, 1, false, 120, () => null);
     expect(visit.phase).toBe('away');
   });
 

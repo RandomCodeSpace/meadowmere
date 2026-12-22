@@ -1,8 +1,11 @@
 // The travelling merchant and the caravan on their way in and out. The rules
 // say when they are here and when they come next, and nothing here changes that:
 // the drive in begins early enough to park at the very moment the rules have
-// them arrive, and the drive out begins when the rules have them gone. Both are
-// worked out from the game's clock, so game speed and pauses need no care.
+// them arrive, and the drive out begins when the rules have them gone. On the
+// screen they drive at one pace whatever the game's speed: at 60x the drive in
+// begins 60 times as early by the game's clock. When there is no time for it
+// (a village just loaded, a visit right after the last one, the speed turned
+// up on the way), the vehicle is simply there when the rules say so.
 //
 // They come over the old western road from past the map's edge and keep to paths
 // as far as those go (`driveOver`): the caravan in the middle of the road until
@@ -18,13 +21,17 @@ import { ROAD_Y, tileIndex, type GameState } from '../sim/state';
 import type { Guest } from './traffic';
 import type { ModelLibrary } from './models';
 
-/** Tiles a second of game time, and how far past the map's edge they come into sight. */
+/** Tiles a second on the screen, and how far past the map's edge they come into sight. */
 export const VISITOR_SPEED = 1.1;
 const LEAD_IN = 7;
-/** A route is looked at again at most this often (seconds) while something is being built. */
+/** Seconds on the screen: how often a route is looked at again while something is being built, and how far ahead a visit is looked for. */
 const REPLAN = 1.5;
-/** No visit is looked for further ahead than this (seconds of game time). */
-const HORIZON = 150;
+const HORIZON = 120;
+/** One that is a little late drives this much faster at most; a start later than this many seconds is no start. */
+const HURRY = 1.35;
+const LATE = 1.5;
+/** Seconds in which one that cannot go on goes out of sight. */
+const FADE_SECONDS = 0.6;
 /** A tile of open ground counts as this many tiles of path: they leave the road only where they must. */
 const OFF_ROAD = 5;
 /** Tiles over which one comes into sight at the start of its way and goes out of it at the end. */
@@ -77,6 +84,15 @@ export class Trip {
       this.at[k * 2] = pts[i - 2]! + (pts[i]! - pts[i - 2]!) * t;
       this.at[k * 2 + 1] = pts[i - 1]! + (pts[i + 1]! - pts[i - 1]!) * t;
     }
+  }
+
+  /** True while nothing has been built on the rest of the way from `d` on; the last stretch is the parking place itself. */
+  open(state: GameState, d: number): boolean {
+    for (let i = Math.floor(d / this.step); i * this.step < this.length - 1.6; i += 4) {
+      const x = Math.floor(this.at[i * 2]!), y = Math.floor(this.at[i * 2 + 1]!);
+      if (i * this.step > d + 0.5 && x >= 0 && !isWalkable(state, x, y) && i * this.step > 1.6) return false;
+    }
+    return true;
   }
 
   /** Where one is `d` tiles along the way and which way it faces, written into `out`. */
@@ -249,75 +265,110 @@ export function planDrives(state: GameState, berth: Berth): { arrive: Trip | nul
 
 export type Phase = 'away' | 'coming' | 'here' | 'going';
 
-/** One who visits: where they are now, from the rules' clock alone. */
+/** One who visits: where they are now. */
 export class Visit {
+  /** `here` follows the rules exactly; on the road they are `coming` or `going`. */
   phase: Phase = 'away';
   /** On the road: the place, the way it faces, and how much of it is in sight (0 to 1). */
   readonly place: Guest = { x: 0, y: 0, dx: 1, dy: 0, size: 0, length: 1.7 };
   private arrive: Trip | null = null;
   private leave: Trip | null = null;
-  private left = 0;
+  /** Tiles driven, seconds since the last look at the route, and what is left of a vehicle that cannot go on. */
+  private d = 0;
+  private sincePlan = Infinity;
+  private fade = 0;
   private plannedRev = -1;
-  private plannedAt = -Infinity;
+  private seenRev = -1;
   private last: GameState | null = null;
 
   /**
-   * `here` and `nextAt` are the rules'; `time` is the game's clock. `berth`
-   * says where the visitor parks, asked for only when a way is planned.
+   * `here` and `nextAt` are the rules'; `clock` is the game's clock, which runs
+   * `speed` seconds for each of the `dt` seconds on the screen. `berth` says
+   * where the visitor parks, asked for only when a way is planned.
    */
-  update(state: GameState, time: number, here: boolean, nextAt: number, berth: () => Berth | null): void {
+  update(state: GameState, clock: number, speed: number, dt: number, here: boolean, nextAt: number, berth: () => Berth | null): void {
+    this.sincePlan += dt;
+    if (this.fade > 0) {
+      this.fade = Math.max(0, this.fade - dt / FADE_SECONDS);
+      this.place.size = Math.min(this.place.size, this.fade);
+    }
     if (state !== this.last) {
       // Another village, or the draft of this one: nobody is on the way out of it.
       this.last = state;
       this.phase = here ? 'here' : 'away';
       this.arrive = this.leave = null;
-      this.plannedRev = -1;
-      this.plannedAt = -Infinity;
+      this.plannedRev = this.seenRev = -1;
+      this.sincePlan = Infinity;
+      this.fade = 0;
+      return;
     }
     if (here) {
+      // Not quite there yet, or still on its way out: it goes out of sight there, and stands at its place.
+      if ((this.phase === 'coming' && this.arrive!.length - this.d > 0.3) || this.phase === 'going') this.vanish();
       this.phase = 'here';
       return;
     }
     if (this.phase === 'here') {
-      this.leave = this.plan(state, time, berth) ? this.leave : null;
+      this.plan(state, berth);
       this.phase = this.leave ? 'going' : 'away';
-      this.left = time;
+      this.d = 0;
+      this.fade = 0;
     }
+    // Seconds on the screen until the rules have it arrive.
+    const wait = nextAt > 0 ? (nextAt - clock) / speed : Infinity;
     if (this.phase === 'going') {
-      const d = (time - this.left) * VISITOR_SPEED;
-      if (d < this.leave!.length) {
-        this.leave!.place(d, this.place);
-        this.place.size = Math.min(1, (this.leave!.length - d) / FADE);
-        return;
-      }
-      this.phase = 'away';
-    }
-    const wait = nextAt - time;
-    if (nextAt <= 0 || wait > HORIZON) {
-      this.phase = 'away';
+      this.d += VISITOR_SPEED * dt;
+      if (this.d < this.leave!.length) this.drive(state, this.leave!, (this.leave!.length - this.d) / FADE);
+      else this.phase = 'away';
       return;
     }
-    if (state.rev !== this.plannedRev && Math.abs(time - this.plannedAt) >= REPLAN) this.plan(state, time, berth);
-    // The rules look at the clock once a second: until they have, it stands where it will park.
-    const d = this.arrive ? this.arrive.length - Math.max(0, wait) * VISITOR_SPEED : -1;
-    this.phase = d >= 0 ? 'coming' : 'away';
-    if (d < 0) return;
-    this.arrive!.place(d, this.place);
-    this.place.size = Math.min(1, d / FADE);
+    if (this.phase === 'coming') {
+      // On time to the second: a little slower or faster as the clock asks, but it never races.
+      const left = this.arrive!.length - this.d;
+      this.d += Math.min(left, (wait > 0 ? Math.min(left / wait, VISITOR_SPEED * HURRY) : VISITOR_SPEED) * dt);
+      if (wait > HORIZON) this.vanish();
+      else this.drive(state, this.arrive!, this.d / FADE);
+      return;
+    }
+    if (this.fade > 0 || wait > HORIZON || wait <= 0) return;
+    if (state.rev !== this.plannedRev && this.sincePlan >= REPLAN) this.plan(state, berth);
+    const takes = this.arrive ? this.arrive.length / VISITOR_SPEED : 0;
+    if (wait > takes || wait < takes - LATE) return;
+    this.phase = 'coming';
+    this.d = 0;
+    this.drive(state, this.arrive!, 0);
   }
 
-  private plan(state: GameState, time: number, berth: () => Berth | null): boolean {
-    this.plannedRev = state.rev;
-    this.plannedAt = time;
+  /** Shows it at its place on the way, or lets it go out of sight when something was built there. */
+  private drive(state: GameState, trip: Trip, shown: number): void {
+    if (state.rev !== this.seenRev) {
+      this.seenRev = state.rev;
+      if (!trip.open(state, this.d)) {
+        this.vanish();
+        return;
+      }
+    }
+    trip.place(this.d, this.place);
+    this.place.size = Math.max(0, Math.min(1, shown));
+  }
+
+  private vanish(): void {
+    this.phase = 'away';
+    this.fade = this.place.size;
+  }
+
+  private plan(state: GameState, berth: () => Berth | null): void {
+    this.plannedRev = this.seenRev = state.rev;
+    this.sincePlan = 0;
     const at = berth();
     const drives = at && planDrives(state, at);
     this.arrive = drives?.arrive ?? null;
     this.leave = drives?.leave ?? null;
-    return !!drives;
   }
 
+  /** On the road, or just going out of sight there. */
   get driving(): boolean {
-    return this.phase === 'coming' || this.phase === 'going';
+    return this.phase === 'coming' || this.phase === 'going' || this.fade > 0;
   }
 }
 

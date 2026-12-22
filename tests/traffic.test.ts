@@ -116,6 +116,24 @@ describe('traffic', () => {
     }
   });
 
+  it('drives on undisturbed while things change that are no matter to the streets', () => {
+    const state = village(...TOWN);
+    const traffic = new Traffic(seeded(8));
+    traffic.read(state, 2);
+    let v = traffic.vehicles[0];
+    while (!v) {
+      traffic.update([], 0.05, false);
+      v = traffic.vehicles.find((q) => q.route.length > 1);
+    }
+    const route = [...v.route];
+    insertBuilding(state, 'tree_oak', 40, 40);
+    traffic.read(state, 2);
+    expect(v.route).toEqual(route);
+    insertBuilding(state, 'road', 40, 41);
+    traffic.read(state, 2);
+    expect(v.route).toHaveLength(0);
+  });
+
   it('drives every age about the village for five minutes: on its paths, without jumps, never too many, never through each other', () => {
     const state = village(...TOWN);
     for (let age = 1; age <= DRIVES.length; age++) {

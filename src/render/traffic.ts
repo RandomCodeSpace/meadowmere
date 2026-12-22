@@ -11,7 +11,7 @@
 import * as THREE from 'three';
 import { BUILDINGS, MAP_H, MAP_W, PATH_STYLES, isKind } from '../sim/defs';
 import { vehicleModel } from '../sim/looks';
-import { onWildLand, tileIndex, type Citizen, type GameState } from '../sim/state';
+import { onWildLand, tileIndex, type Building, type Citizen, type GameState } from '../sim/state';
 import { LANE, pathAt, pathCode } from './paths';
 import { uploadFirst } from './upload';
 import type { ModelLibrary } from './models';
@@ -117,8 +117,7 @@ export interface Vehicle extends Place {
 }
 
 /** A place where someone trades or works: vehicles go from one to another. */
-function isStop(state: GameState, id: number): boolean {
-  const b = state.byId.get(id);
+function isStop(b: Building | undefined): boolean {
   if (!b) return false;
   return isKind(b.kind, 'market') || isKind(b.kind, 'barn') || (!!BUILDINGS[b.kind].jobs && !isKind(b.kind, 'townhall') && b.kind !== 'field');
 }
@@ -137,6 +136,8 @@ export class Traffic {
   readonly tiles: number[] = [];
   private queue = new Int32Array(MAP_W * MAP_H);
   private came = new Int8Array(MAP_W * MAP_H);
+  /** What the streets were last read from: paths, places of work and the village's land. */
+  private mark = NaN;
   private due = 1;
   private nextId = 1;
 
@@ -145,6 +146,16 @@ export class Traffic {
   /** Reads the paths again: after something was built, cleared or moved, or a new era laid them anew. */
   read(state: GameState, age: number): void {
     const drive = DRIVES[age - 1]!;
+    // Much changes in a village that is no matter to the streets, and at a high game speed all the time.
+    let mark = 0;
+    for (const b of state.buildings) {
+      if (b.kind === 'road' || BUILDINGS[b.kind].onWater === 'bridge' || isStop(b)) mark = (Math.imul(mark, 31) + b.id * (tileIndex(b.x, b.y) + 1)) | 0;
+    }
+    let land = 0;
+    for (const plot of state.owned) land += plot;
+    mark = (Math.imul(mark, 31) + land) | 0;
+    if (drive === this.drive && mark === this.mark) return;
+    this.mark = mark;
     if (drive !== this.drive) this.vehicles.length = 0;
     this.drive = drive;
     this.links.fill(0);
@@ -178,7 +189,7 @@ export class Traffic {
       const x = t % MAP_W, y = (t / MAP_W) | 0;
       for (let s = 0; s < 4; s++) {
         const nx = x + DX[s]!, ny = y + DY[s]!;
-        if (nx < 0 || ny < 0 || nx >= MAP_W || ny >= MAP_H || !isStop(state, state.grid[tileIndex(nx, ny)]!)) continue;
+        if (nx < 0 || ny < 0 || nx >= MAP_W || ny >= MAP_H || !isStop(state.byId.get(state.grid[tileIndex(nx, ny)]!))) continue;
         this.stops.push(t);
         break;
       }
