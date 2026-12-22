@@ -380,7 +380,8 @@ test('loading an older save placed into a later era does not replay the wave ani
     home.residents = Math.min(9, Math.max(0, left));
     left -= home.residents;
   }
-  const save = serialize(older, Date.now());
+  // From before there was a level for each age: only those are placed by their villagers.
+  const { ag: _ages, ...save } = serialize(older, Date.now());
   await page.addInitScript(({ key, data }) => {
     localStorage.setItem(key, JSON.stringify(data));
   }, { key: SAVE_KEY, data: save });
