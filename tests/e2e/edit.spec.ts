@@ -70,7 +70,7 @@ async function moveTo(page: Page, id: number, x: number, y: number): Promise<voi
 
 async function startEditing(page: Page): Promise<void> {
   await page.locator('#btn-town').tap();
-  await page.locator('#map').getByRole('button', { name: 'Edit the village' }).tap();
+  await page.locator('#map').getByRole('button', { name: 'Move buildings' }).tap();
   await expect(page.locator('#edit-strip')).toBeVisible();
   await expect(page.locator('#toolbar')).toBeHidden();
   await settled(page);
