@@ -154,7 +154,8 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   word on it. Far behind the north and west edges the land melts into the sky (`skyBehind` in `sky.ts`).
   The sea is part of the one water surface (`effects.ts`): how far it is from the shore, and which way the river runs, come
   from a second texture made once when a village loads (`chartSea`).
-  `harbour.ts` is the lighthouse's lamp and turning beam.
+  `harbour.ts` is the lighthouse's lamp and turning beam, and the ships of the village's age (`ship_a<age>`): two cross
+  on lanes off the coast, two lie at anchor by the village. They are one instanced draw of one model, kept for one age at a time.
   `instances.ts` splits every model's instances into 12×12-tile chunks that three.js leaves out
   when off screen; zoomed far out it draws one mesh per model for the whole map instead, and the
   shadow map always draws whole-map copies on their own layer. `visible.ts` finds the triangles of

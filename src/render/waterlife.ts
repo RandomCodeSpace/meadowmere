@@ -308,10 +308,12 @@ void main() {
   float size = abs(spot.w);
   vMirror = mirror;
   vBright = 0.85 + 0.15 * sin(uTime * 6.0 + spot.x * 3.1 + spot.z * 1.7);
-  // A reflection is drawn out down the screen and shivers with the ripples.
-  float wide = mix(1.0, 0.55 + 0.12 * sin(uTime * 4.0 + spot.z * 5.0 + position.y * 6.0), mirror);
-  float tall = mix(1.0, 2.1, mirror);
-  vec3 p = spot.xyz + (uRight * position.x * wide + uUp * position.y * tall) * size;
+  // A reflection lies flat on the water, drawn out towards the viewer, and shivers with the ripples.
+  vec3 p = spot.xyz + (uRight * position.x + uUp * position.y) * size;
+  if (mirror > 0.5) {
+    float wide = 0.62 + 0.12 * sin(uTime * 4.0 + spot.z * 5.0 + position.y * 6.0);
+    p = spot.xyz + (uRight * position.x * wide - vec3(0.7071, 0.0, 0.7071) * (position.y - 0.28) * 3.4) * size;
+  }
   gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
 }`;
 
@@ -324,7 +326,7 @@ varying vec2 vUv;
 varying float vBright;
 varying float vMirror;
 void main() {
-  float bands = mix(1.0, 0.55 + 0.45 * sin(vUv.y * 26.0 - uTime * 3.0), vMirror);
+  float bands = mix(1.0, 0.8 + 0.2 * sin(vUv.y * 26.0 - uTime * 3.0), vMirror);
   float strength = mix(uStrength.x, uStrength.y, vMirror);
   float a = texture2D(uMap, vUv).a;
   // Warm all through, paler only at the heart of the flame.
@@ -390,10 +392,10 @@ export class WaterLights {
   /**
    * Lays out what is mirrored: `lamps` are the glows of lamps and lanterns
    * (x, height, z, size, four numbers each), `windows` the lit buildings near
-   * the water, `wet` 1 on every tile of water, `lanterns` the patches of water
+   * the water, `ships` the ships at anchor, `wet` 1 on every tile of water, `lanterns` the patches of water
    * lanterns float on. Called when the map changes.
    */
-  set(lamps: readonly number[], windows: readonly Building[], wet: Uint8Array, lanterns: Float[]): void {
+  set(lamps: readonly number[], windows: readonly Building[], ships: readonly { x: number; z: number }[], wet: Uint8Array, lanterns: Float[]): void {
     const still: number[] = [];
     // In the fixed camera a light at height h shows in the water at (x + h, z + h).
     const mirror = (x: number, h: number, z: number, size: number): void => {
@@ -408,8 +410,10 @@ export class WaterLights {
     for (const b of windows) {
       const def = BUILDINGS[b.kind];
       const c = centreOf(b);
-      mirror(c.x, 0.65 * Math.min(def.w, def.h), c.y, 0.55);
+      // Its rows of windows, one light for each that finds water below it.
+      for (const h of [0.55, 1.15, 1.8]) mirror(c.x + 0.3 * def.w, h, c.y + 0.3 * def.h, 0.8);
     }
+    for (const s of ships) for (const along of [-1, -0.5, 0, 0.5, 1]) mirror(s.x + along * 0.8 + 0.3, 0.4, s.z - along * 0.5 + 0.3, 0.62);
     this.still = still.slice(0, (MAX_LIGHTS - LANTERNS_PER_PATCH * MAX_PATCHES) * 4);
     this.lanterns = lanterns.slice(0, MAX_PATCHES);
   }
@@ -489,8 +493,8 @@ export function windowsByWater(state: GameState, wet: Uint8Array): Building[] {
     if (!def.housing && !def.jobs) continue;
     if (def.category === null && !def.housing && b.kind !== 'townhall') continue;
     let near = false;
-    for (let y = b.y - 1; y <= b.y + def.h + 1 && !near; y++) {
-      for (let x = b.x - 1; x <= b.x + def.w + 1; x++) {
+    for (let y = b.y; y <= b.y + def.h + 2 && !near; y++) {
+      for (let x = b.x; x <= b.x + def.w + 2; x++) {
         if (inBounds(x, y) && wet[tileIndex(x, y)]) {
           near = true;
           break;

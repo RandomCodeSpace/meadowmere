@@ -12,12 +12,12 @@ import {
 } from '../sim/defs';
 import {
   buildingAt, cropStage, hash2, inBounds, landError, landLevel, landPrice, onWildLand, plotRect, plotsBought, produceReady,
-  regionAt, ringPlotsBought, ringPriceFor, riverCentre, tileIndex,
+  townHall as townHallOf, regionAt, ringPlotsBought, ringPriceFor, riverCentre, tileIndex,
   type Building, type CanalPhase, type Citizen, type GameState,
 } from '../sim/state';
 import { NO_SEA, SEA_VERSION, riverAt, riverLine, seaAt, type CoastVillage } from '../sim/coast';
 import { animalModel, petOf, citizenBody, citizenHead, homeTrades, isChild, modelFor, wearsJobHead } from '../sim/variants';
-import { lookModel } from '../sim/looks';
+import { LAST_AGE, lookModel } from '../sim/looks';
 import { motionOf } from './motion';
 import { WAGON_H, WAGON_W, anyOrderFillable, caravanHere, cartSpot, merchantHere, onWagon } from '../sim/trade';
 import { Herd, type WalkerPose } from './animals';
@@ -45,7 +45,7 @@ import { fitView, fitWorld } from './view';
 import { BORDER, Border } from './border';
 import type { LandFile } from './landfile';
 import { patchSoil, soilUniforms } from './soil';
-import { LAMP, LighthouseLight } from './harbour';
+import { LAMP, LighthouseLight, Ships } from './harbour';
 import { UNMARK_VERTEX, type ModelLibrary } from './models';
 
 // The camera never rotates, so its axes are constants.
@@ -922,6 +922,7 @@ export class GameRenderer {
   /** The ground's grain, and the shape and cover of the village's land (see soil.ts). */
   private soil = soilUniforms();
   private lighthouse: LighthouseLight;
+  private ships: Ships;
   private fogBanks: FogBanks;
   private curls: WindCurls;
   /** The scenery past the map's edge (see border.ts). */
@@ -1131,7 +1132,8 @@ export class GameRenderer {
     this.herd = new Herd(this.scene, models, this.moving);
     this.critters = new Critters(this.scene, models, this.moving);
     this.lighthouse = new LighthouseLight(this.scene, RIGHT, UP);
-    this.water = new Water(this.scene, this.wild, this.atmosphere, this.lighthouse.onWater);
+    this.ships = new Ships(this.scene, models, (shader) => this.wild.patch(shader));
+    this.water = new Water(this.scene, this.wild, this.atmosphere, this.lighthouse.onWater, this.ships.wakes);
     const makeOverlay = (geo: THREE.BufferGeometry, cap: number): THREE.InstancedMesh => {
       const m = new THREE.InstancedMesh(geo, this.material, cap);
       m.frustumCulled = false;
@@ -1662,6 +1664,7 @@ export class GameRenderer {
       const land = this.border.build(this.coast);
       this.grass = grassColors(state.seed, (x, y) => land.sand(x, y));
       this.lighthouse.place(land.sea ? this.border.terrain!.heightAt(LAMP.x, LAMP.z) : null);
+      this.ships.chart(land);
       this.shores = shoresOf(this.coast, land.stacks(), (x, z) => land.inland(x, z));
       // A village was loaded: its land shows as it is, without a fade, under its own sky.
       this.wild.sync(state.owned, this.clock, false);
@@ -1971,9 +1974,11 @@ export class GameRenderer {
       if (!leisure || onWildLand(state, b)) continue;
       (leisure === 'boat' ? boathouses : jetties).push(b);
     }
+    const hall = townHallOf(state);
+    if (hall && this.border.land) this.ships.moor(state, this.border.land, hall.x + 1.5, hall.y + 1.5);
     const wet = this.wet;
     this.boaters.set(waterPatches(state, wet, boathouses, 5, 2), waterPatches(state, wet, jetties, 3, 3, 4));
-    this.waterLights.set(this.glowSpots, windowsByWater(state, wet), wet, waterPatches(state, wet, [...jetties, ...boathouses], 5, 1, 8));
+    this.waterLights.set(this.glowSpots, windowsByWater(state, wet), this.ships.berths, wet, waterPatches(state, wet, [...jetties, ...boathouses], 5, 1, 8));
   }
 
   /** Fits the ground to the trees and rocks on it (see `Terrain.settle`). */
@@ -1982,7 +1987,7 @@ export class GameRenderer {
       for (const b of state.buildings) {
         if (!NATURE.has(b.kind)) continue;
         const def = BUILDINGS[b.kind];
-        if (b.kind.startsWith('tree')) tree(b.x + 0.5, b.y + 0.5);
+        if (b.kind.startsWith('tree')) tree(b.x + 0.5, b.y + 0.5, b.kind !== 'tree_pine');
         else if (b.kind === 'rock' || b.kind === 'outcrop') rock(b.x + def.w / 2, b.y + def.h / 2, def.w);
       }
     }, (x, y) => inBounds(x, y) && this.wet[tileIndex(x, y)] === 1);
@@ -3360,9 +3365,28 @@ export class GameRenderer {
         for (const [x, y, z, size] of glows) spots.push(cx + x * cos + z * sin, y, cz - x * sin + z * cos, size);
       }
     }
-    this.lampGlows.set(spots);
     this.layoutWaterLife(state);
+    // The light that falls out of the windows of every house that is lived or worked in.
+    const lamps = spots.length;
+    for (const b of state.buildings) {
+      const def = BUILDINGS[b.kind];
+      if ((def.housing || def.jobs || isKind(b.kind, 'townhall')) && !onWildLand(state, b)) {
+        // In front of its own walls: towards the viewer, which on the screen is the same place.
+        const near = 0.6 + def.w;
+        spots.push(b.x + def.w / 2 + near, 0.4 + near, b.y + def.h / 2 + near, -1.9 * Math.max(def.w, def.h));
+      }
+    }
+    this.lampGlows.set(spots);
+    spots.length = lamps;
   }
+
+  /** True when a point on the ground, with `room` tiles about it, is on screen. */
+  private shows = (x: number, z: number, room: number): boolean => {
+    const rx = x - this.camera.position.x;
+    const ry = -this.camera.position.y;
+    const rz = z - this.camera.position.z;
+    return Math.abs(rx * RIGHT.x + rz * RIGHT.z) < this.halfW + room && Math.abs(rx * UP.x + ry * UP.y + rz * UP.z) < this.halfH + room;
+  };
 
   /** True when a point on the map is within `margin` tiles of what is on screen (roughly). */
   private inView(x: number, z: number, margin: number): boolean {
@@ -3407,6 +3431,7 @@ export class GameRenderer {
       + this.waterLights.update(time, dt, atmo.lights * (0.3 + 0.7 * atmo.night), lanternNight(state));
     this.wheelAngle = (this.wheelAngle + dt * 1.2) % (Math.PI * 2000);
     this.rain.update(rain, fx ? sky.snow : 0, windX, windZ, this.view.x, this.view.z, this.view.span, time, atmo.unlit);
+    this.ships.update(time, Math.min(LAST_AGE, Math.max(0, this.shownEra) + 1), sky.wind, this.shows);
     this.lighthouse.update(time, atmo.lights * (0.2 + 0.8 * atmo.night), atmo.uniforms.uFog.value.x);
     this.curls.update(fx ? atmo.uniforms.uGale.value.x * (1 - sky.rain * 0.5) : 0, dt, sky.windAngle, this.view.x, this.view.z, this.view.span, atmo.unlit);
     this.layoutGlows(state);
@@ -3417,6 +3442,7 @@ export class GameRenderer {
     this.flagPhase = (this.flagPhase + dt * 2.6 * (0.7 + 1.3 * sky.wind)) % (Math.PI * 2000);
 
     this.ground.setBloom(atmo.winter < 0.6);
+    this.ground.setBuried(atmo.uniforms.uSnow.value.w > 0.72);
 
     // Fireflies over the grass and the ponds on a dry night, but not in winter.
     const flies = fx ? Math.round(MAX_FIREFLIES * Math.max(0, atmo.night - 0.3) / 0.7 * (1 - Math.min(1, sky.rain * 3)) * (1 - atmo.winter)) : 0;

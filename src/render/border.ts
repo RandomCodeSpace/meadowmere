@@ -531,7 +531,18 @@ export class Border {
           const pines = 0.12 + 0.2 * y + 0.5 * smooth(0.42, 0.6, smoothNoise(x, z, 14, s + 79));
           const pine = hash2(i, j, s + 41) < pines;
           tree(pine ? PINES[Math.floor(chunk * 2)]! : ROUND_TREES[Math.floor(chunk * 7.3) % ROUND_TREES.length]!, x, y - 0.05, z, i, j, (0.78 + 0.42 * hash2(i, j, s + 43)) * (y < 4 ? 1 : 0.82));
-        } else if (y < 4.5 && roll > (slope > 0.75 ? 0.955 : 0.996)) prop(pick(['rock_far', 'rock_2_far', 'rock_3_far'], hash2(i, j, s + 43)), x, y, z, turn, 0.6 + hash2(i, j, s + 53) * 0.7, 0.08);
+        } else if (y < 4.5 && slope > 0.3 && slope < 0.95 && hash2(i, j, s + 33) > 0.986) {
+          // What the mountain let fall: one boulder with smaller ones about it, all half in the ground.
+          const n = 3 + Math.floor(hash2(i, j, s + 43) * 4);
+          for (let k = 0; k < n; k++) {
+            const a = hash2(i + k, j, s + 47) * Math.PI * 2;
+            const away = k === 0 ? 0 : 0.7 + hash2(i, j + k, s + 53) * 0.8;
+            const px = x + Math.cos(a) * away;
+            const pz = z + Math.sin(a) * away;
+            const size = k === 0 ? 0.95 + hash2(i, j, s + 57) * 0.45 : 0.32 + hash2(i + k, j + k, s + 59) * 0.4;
+            prop(pick(k === 0 ? ['rock', 'rock_2', 'rock_3'] : ['rock_far', 'rock_2_far', 'rock_3_far'], hash2(i + k, j - k, s + 61)), px, terrain.heightAt(px, pz), pz, a * 1.7, size, 0.16 * size + slope * 0.14);
+          }
+        }
       }
     }
     if (land.sea) prop('lighthouse', LAMP.x, terrain.heightAt(LAMP.x, LAMP.z), LAMP.z, 0, LAMP.size);

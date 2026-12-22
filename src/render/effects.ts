@@ -93,6 +93,7 @@ uniform sampler2D uNoise; // soft tiling noise (noise.ts)
 uniform sampler2D uWaves; // how small waves tip the surface (soil.ts)
 uniform vec2 uBlow;      // how far the wind has carried the crests
 uniform vec4 uTide;      // how far the swell has rolled in (xyz), and how many crests the wind raises on the sea (w)
+uniform vec4 uWakes[2];  // ships under way: where, and the way each sails
 uniform vec3 uBeam;      // the lighthouse's beam: the way it points, how bright
 varying vec2 vTile;
 ${SKY_GLSL}
@@ -175,6 +176,8 @@ void main() {
   float swell = (broadLight * 0.6 + fineLight * 0.4 - 0.5) * 3.0;
   color *= 1.0 + swell * 0.07 * (1.0 - 0.5 * river);
   color = mix(color, uShallow * 1.1, smoothstep(0.12, 0.6, swell) * 0.2 * (1.0 - river));
+  // Small waves, two trains of them crossing.
+  vec2 ripple = texture2D(uWaves, mat2(0.86, 0.5, -0.5, 0.86) * p * 0.071 + vec2(-uTide.x, uTide.y * 2.0)).rg + texture2D(uWaves, mat2(0.62, -0.78, 0.78, 0.62) * p * 0.163 + vec2(uTide.z, -uTide.x)).rg * 0.7 - 0.85;
   float off = open.r * ${SEA_DEEP}.0;
   if (salt > 0.0) {
     // The sea: turquoise by the beach, over a pale shelf into deep blue, in broad uneven patches.
@@ -186,13 +189,15 @@ void main() {
       + texture2D(uNoise, vec2(p.x * 0.118 + uTide.z, p.y * 0.047 - uTide.y)).r * 0.35;
     sea *= 1.0 + (roll - 0.5) * 0.34 * smoothstep(0.0, 5.0, off) + swell * 0.02;
     // By night it lies darker than the ponds: open water under an open sky.
-    sea *= 1.0 - 0.42 * uFlow.w;
+    // Under a wet grey sky the colour goes out of it.
+    sea = mix(sea, vec3(dot(sea, vec3(0.3, 0.5, 0.2))) * vec3(0.72, 0.98, 1.06), uSheen.x * 0.5);
+    sea *= 1.0 - 0.46 * uFlow.w;
     // In a storm it goes the grey-green of slate; in the evening rose, with gold on the backs of the swell.
     sea = mix(sea, vec3(dot(sea, vec3(0.3, 0.5, 0.2))) * vec3(0.55, 0.78, 0.86), uMood.y * 0.75);
     if (uMood.x > 0.0) {
-      vec3 rose = mix(vec3(0.86, 0.4, 0.42), vec3(0.62, 0.3, 0.44), smoothstep(2.0, 16.0, shelf));
-      vec3 gold = vec3(1.0, 0.62, 0.3);
-      sea = mix(sea, mix(rose, gold, smoothstep(0.46, 0.7, roll) * 0.75), uMood.x * 0.8 * smoothstep(-0.5, 2.5, off));
+      vec3 rose = mix(vec3(0.6, 0.27, 0.23), vec3(0.3, 0.17, 0.25), smoothstep(1.0, 14.0, shelf));
+      vec3 gold = vec3(0.92, 0.5, 0.19);
+      sea = mix(sea, mix(rose, gold, smoothstep(0.4, 0.72, roll + dot(ripple, vec2(0.16))) * 0.6), uMood.x * 0.78 * smoothstep(-0.5, 2.5, off));
     }
     color = mix(color, sea, salt);
     depth = mix(depth, smoothstep(0.0, 3.0, off), salt);
@@ -202,8 +207,6 @@ void main() {
   // The surface's tilt, for what it mirrors: from the same patches.
   vec2 tilt = vec2(fineLight - 0.5, broadLight - 0.5) * 0.42;
 
-  // Small waves, two trains of them crossing.
-  vec2 ripple = texture2D(uWaves, mat2(0.86, 0.5, -0.5, 0.86) * p * 0.071 + vec2(-uTide.x, uTide.y * 2.0)).rg + texture2D(uWaves, mat2(0.62, -0.78, 0.78, 0.62) * p * 0.163 + vec2(uTide.z, -uTide.x)).rg * 0.7 - 0.85;
   tilt = tilt * 0.35 + ripple * (0.42 + uTide.w);
   // Their near sides are deeper in colour, their backs take the sky.
   color *= 1.0 + dot(ripple, vec2(0.5)) * (0.13 + 0.4 * uTide.w) * (0.4 + 1.2 * broadLight);
@@ -234,7 +237,7 @@ void main() {
   }
   color = mix(color, uFoam, glint * (0.35 + 0.4 * depth) * (1.0 - uSheen.x * 0.7) * (1.0 - 0.6 * uFlow.w));
 
-  color = mix(color, vec3(0.88, 0.5, 0.45), uMood.x * 0.45 * (1.0 - salt) * (0.5 + 0.5 * depth));
+  color = mix(color, mix(vec3(0.5, 0.31, 0.27), vec3(0.33, 0.24, 0.33), smoothstep(0.3, 0.7, broadLight)), uMood.x * 0.85 * (1.0 - salt));
 
   // The water pales towards the shore and ends in one soft edge of foam, uneven
   // and lapping in and out.
@@ -253,7 +256,18 @@ void main() {
     float first = smoothstep(-0.02, 0.05, out1) * smoothstep(1.15 + sway * 0.8, 0.3, out1) * smoothstep(0.42, 0.53, lace + 0.2 - out1 * 0.27);
     float wave2 = off - 1.75 - sway * 0.9 - wash * 0.3;
     float second = smoothstep(0.34, 0.02, abs(wave2)) * smoothstep(0.47, 0.6, lace + 0.1 * wash) * smoothstep(0.35, 0.62, texture2D(uNoise, p.yx * 0.061 + 0.6).r + 0.08);
-    surf = max(first, second * 0.7) * salt;
+    surf = max(first, second * 0.7);
+    // Behind a ship: churned water, and two soft arms that spread and thin out.
+    for (int n = 0; n < 2; n++) {
+      vec2 d = p - uWakes[n].xy;
+      float astern = -dot(d, uWakes[n].zw);
+      if (astern < -2.4 || astern > 13.0) continue;
+      float beside = abs(dot(d, vec2(-uWakes[n].w, uWakes[n].z)));
+      float arm = smoothstep(0.35 + max(astern, 0.0) * 0.05, 0.0, abs(beside - 0.5 - max(astern + 1.6, 0.0) * 0.2 + (lace - 0.5) * 0.5)) * smoothstep(-2.4, -1.0, astern) * smoothstep(12.0, 1.0, astern);
+      float churn = smoothstep(0.75, 0.1, beside) * smoothstep(0.9, 2.2, astern) * smoothstep(9.0, 2.0, astern);
+      surf = max(surf, max(arm * 0.6, churn) * smoothstep(0.42, 0.7, lace + 0.1));
+    }
+    surf *= salt * (1.0 - 0.45 * uFlow.w);
     foam *= 1.0 - salt;
   }
   color = mix(color, uFoam, clamp(foam, 0.0, 1.0));
@@ -268,7 +282,8 @@ void main() {
   vec3 toEye = vec3(0.57735);
   float facing = dot(n, toEye);
   float fresnel = 0.1 + 0.5 * pow(1.0 - facing, 2.0);
-  color = mix(color, uSkyTint, fresnel * inside * (1.0 - 0.35 * depth * (1.0 - river)));
+  // The low sun turns the sky in it to rose, on the sea and on the ponds alike.
+  color = mix(color, mix(uSkyTint, vec3(0.78, 0.42, 0.34), uMood.x * 0.8), fresnel * inside * (1.0 - 0.35 * depth * (1.0 - river)));
 
   color = mix(color, uFoam, surf);
   // Wet sand darkens just before the water starts.
@@ -286,7 +301,7 @@ void main() {
   float path = exp(-across * across * 28.0) * uSheen.y;
   float sparkle = smoothstep(0.5, 1.0, glint + swell * 0.2);
   // A low sun or the moon also warms (or silvers) the whole surface a little, more where it glitters.
-  float broad = uSheen.y * 0.3 * (0.35 + sparkle * 1.2);
+  float broad = uSheen.y * 0.1 * (0.35 + sparkle * 1.2);
   vec3 shine = uSunColor * (spec * uSun.w + glint * uSun.w * 0.35 + path * (0.1 + sparkle * uSheen.w) + broad) * (1.0 - uSheen.x);
   lit += shine * inside;
 
@@ -381,7 +396,7 @@ export class Water {
   /** Number of 12×12 chunks rebuilt on the last call that changed geometry. */
   lastRebuiltChunks = 0;
 
-  constructor(scene: THREE.Scene, wild: WildLand, atmosphere: Atmosphere, beam: THREE.Vector3) {
+  constructor(scene: THREE.Scene, wild: WildLand, atmosphere: Atmosphere, beam: THREE.Vector3, wakes: THREE.Vector4[]) {
     this.sea = new THREE.DataTexture(this.seaData, FIELD_W, FIELD_H, THREE.RGBAFormat, THREE.UnsignedByteType);
     this.sea.magFilter = this.sea.minFilter = THREE.LinearFilter;
     this.sea.wrapS = this.sea.wrapT = THREE.ClampToEdgeWrapping;
@@ -395,6 +410,7 @@ export class Water {
       uTide: { value: this.tide },
       uBlow: { value: this.blow },
       uBeam: { value: beam },
+      uWakes: { value: wakes },
       uReef: { value: new THREE.Color(0x86d6cc) },
       uShelf: { value: new THREE.Color(0x5fb4cc) },
       uOcean: { value: new THREE.Color(0x3581b2) },
@@ -582,22 +598,24 @@ export class Water {
   private freshen(): void {
     const w = FIELD_W - 1;
     const h = FIELD_H - 1;
-    const R = 3;
+    const R = 7;
     for (let j = R; j < FIELD_H - R; j++) {
       for (let i = R; i < FIELD_W - R; i++) {
-        if (this.shoreAt[j * FIELD_W + i]! > 7 || this.shoreAt[j * FIELD_W + i]! < -5) continue;
+        if (this.shoreAt[j * FIELD_W + i]! > 9 || this.shoreAt[j * FIELD_W + i]! < -7) continue;
         let fresh = 0;
         let sea = 0;
         for (let dy = -R; dy < R; dy++) {
           for (let dx = -R; dx < R; dx++) {
             const k = Math.min(h - 1, j + dy) * w + Math.min(w - 1, i + dx);
-            if (this.seaTiles[k]) sea++;
-            else if (this.wetMap[k]) fresh++;
+            // Nearer water counts for more.
+            const near = 1 / (4 + dx * dx + dy * dy);
+            if (this.seaTiles[k]) sea += near;
+            else if (this.wetMap[k]) fresh += near;
           }
         }
         if (fresh === 0) continue;
         const o = (j * FIELD_W + i) * 4 + 3;
-        const t = Math.min(1, Math.max(0, (sea / (sea + fresh) - 0.12) / 0.7));
+        const t = Math.min(1, Math.max(0, (sea / (sea + fresh) - 0.1) / 0.75));
         this.seaData[o] = Math.round(this.seaData[o]! * t * t * (3 - 2 * t));
       }
     }

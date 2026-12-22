@@ -34,6 +34,43 @@ function octave(out: Float32Array, cx: number, cy: number, weight: number, rando
   }
 }
 
+/** Adds broken blocks, `cx` by `cy` of them across the texture: one shade each, lighter at the upper edge, with a crack between. */
+function blocks(out: Float32Array, cx: number, cy: number, weight: number, random: () => number): void {
+  const n = cx * cy;
+  const px = Float32Array.from({ length: n }, random);
+  const py = Float32Array.from({ length: n }, random);
+  const shade = Float32Array.from({ length: n }, () => random() - 0.5);
+  for (let y = 0; y < GRAIN; y++) {
+    const fy = (y / GRAIN) * cy;
+    const j0 = Math.floor(fy);
+    for (let x = 0; x < GRAIN; x++) {
+      const fx = (x / GRAIN) * cx;
+      const i0 = Math.floor(fx);
+      let first = 9;
+      let second = 9;
+      let own = 0;
+      let rise = 0;
+      for (let j = j0 - 1; j <= j0 + 1; j++) {
+        const row = ((j + cy) % cy) * cx;
+        for (let i = i0 - 1; i <= i0 + 1; i++) {
+          const k = row + ((i + cx) % cx);
+          const dx = i + px[k]! - fx;
+          const dy = j + py[k]! - fy;
+          const d = dx * dx + dy * dy;
+          if (d < first) {
+            second = first;
+            first = d;
+            own = k;
+            rise = dy;
+          } else if (d < second) second = d;
+        }
+      }
+      const gap = Math.sqrt(second) - Math.sqrt(first);
+      out[y * GRAIN + x]! += weight * (shade[own]! - rise * 0.35 - (gap < 0.13 ? (0.13 - gap) * 6 : 0));
+    }
+  }
+}
+
 /** Stretches a layer to a mean of 0.5 and an even spread, as bytes into channel `c`. */
 function settle(layer: Float32Array, data: Uint8Array, c: number, spread: number): void {
   let mean = 0;
@@ -79,13 +116,13 @@ export function grainTexture(): THREE.DataTexture {
     }
   }
   settle(earth, data, 1, 0.17);
-  // Rock: beds lying across it, cracked.
+  // Rock: broken blocks lying in beds, each with its own shade and a dark crack round it, over softer stains.
   const rock = layer();
-  octave(rock, 3, 14, 0.8, random);
-  octave(rock, 7, 38, 0.6, random);
-  octave(rock, 30, 60, 0.35, random);
-  octave(rock, 14, 10, 0.7, random, true);
-  octave(rock, 120, 160, 0.25, random);
+  octave(rock, 3, 14, 0.5, random);
+  octave(rock, 30, 60, 0.25, random);
+  octave(rock, 120, 160, 0.2, random);
+  blocks(rock, 15, 26, 0.85, random);
+  blocks(rock, 41, 66, 0.42, random);
   settle(rock, data, 2, 0.19);
   // Sand: fine grain and faint ripples.
   const sand = layer();
@@ -162,6 +199,17 @@ export const SOIL_COLOR = /* glsl */ `
   vec4 wide = texture2D(uGrain, vec2(vAtmo.x * 0.031 - vAtmo.z * 0.022, vAtmo.x * 0.022 + vAtmo.z * 0.031));
   float big = texture2D(uAtmoNoise, vAtmo.xz * 0.0137 + 0.31).r;
   float mid = texture2D(uAtmoNoise, vAtmo.zx * 0.067).r;
+  // Steep faces are read from the side they look to, or the grain would run down them in streaks. The border between
+  // the two sides is broken by a noise; the size of a pixel is given by hand, so no seam shows along it.
+  float steep = 1.0 - soilNormal.y;
+  vec3 stepX = dFdx(vAtmo.xyz);
+  vec3 stepY = dFdy(vAtmo.xyz);
+  bool alongX = abs(soilNormal.z) + (mid - 0.5) * 0.5 > abs(soilNormal.x);
+  vec2 side = vec2(alongX ? vAtmo.x : vAtmo.z + 40.0, high);
+  vec2 sideX = vec2(alongX ? stepX.x : stepX.z, stepX.y);
+  vec2 sideY = vec2(alongX ? stepY.x : stepY.z, stepY.y);
+  vec4 face = textureGrad(uGrain, side * vec2(0.27, 0.34), sideX * vec2(0.27, 0.34), sideY * vec2(0.27, 0.34));
+  grain = mix(grain, face, smoothstep(0.1, 0.24, steep));
   float ragged = (grain.g - 0.5) * 0.5 + (mid - 0.5) * 0.9 + (wide.b - 0.5) * 0.3;
   // Large soft changes of tone, dry patches in the open, and the blades themselves.
   vec3 grass = mix(${c(0x8aa45e)}, ${c(0xa9c07a)}, smoothstep(0.34, 0.66, big + (mid - 0.5) * 0.35));
@@ -173,26 +221,25 @@ export const SOIL_COLOR = /* glsl */ `
   grass = mix(grass, ${c(0x5f7a40)} * (0.76 + 0.48 * grain.r), smoothstep(0.08, 0.5, wood + ragged * 0.2) * 0.8);
   grass = mix(grass, litter, smoothstep(0.42, 0.85, wood + ragged * 0.35) * 0.72);
   vec3 earth = mix(${c(0x8d7350)}, ${c(0xb39a72)}, smoothstep(0.25, 0.75, grain.g)) * (0.9 + 0.2 * wide.g);
-  // Rock is read from its two sides by height, so its beds lie level round the mountain and tip a little.
-  // A second noise breaks the beds up and washes them out here and there.
-  float tip = high * 0.21 + vAtmo.x * 0.018 - vAtmo.z * 0.012 + (mid - 0.5) * 0.16;
-  vec4 beds = mix(texture2D(uGrain, vec2(vAtmo.z * 0.09, tip)), texture2D(uGrain, vec2(vAtmo.x * 0.09 + 0.5, tip)), smoothstep(-0.12, 0.12, abs(soilNormal.z) - abs(soilNormal.x)));
+  // Rock lies in beds, level round the mountain and tipped a little. A second noise breaks them up and washes them out here and there.
+  vec2 lie = vec2(side.x * 0.09, high * 0.21 + side.x * 0.016 + (mid - 0.5) * 0.16);
+  vec4 beds = textureGrad(uGrain, lie, sideX * vec2(0.09, 0.21), sideY * vec2(0.09, 0.21));
   float layers = mix(0.5, beds.b, 0.3 + 0.55 * smoothstep(0.35, 0.65, big + (wide.g - 0.5) * 0.5));
-  vec3 rock = mix(${c(0x85817a)}, ${c(0xb9b3a8)}, smoothstep(0.14, 0.86, layers * 0.55 + wide.b * 0.25 + grain.g * 0.2));
+  vec3 rock = mix(${c(0x85817a)}, ${c(0xb9b3a8)}, smoothstep(0.14, 0.86, layers * 0.5 + wide.b * 0.22 + grain.b * 0.28));
+  rock *= 0.86 + 0.28 * grain.b;
   rock = mix(rock, ${c(0x978d7a)}, 0.45 * smoothstep(0.42, 0.66, mid));
   vec3 sand = mix(${c(0xcdbf98)}, ${c(0xe6dcbe)}, smoothstep(0.2, 0.8, grain.a * 0.7 + wide.a * 0.3));
   float worn = wildLayers.b;
   vec3 soil = mix(grass, earth, smoothstep(0.42, 0.66, worn * 1.05 + ragged * 0.34));
   // Where water runs the grass thins to stones and earth; where it is steep the rock comes through.
-  soil = mix(soil, earth * vec3(1.02, 1.0, 0.96), 0.55 * smoothstep(0.4, 0.95, cover.r + ragged * 0.3) * step(0.3, high));
-  float steep = 1.0 - soilNormal.y;
-  float hills = (1.0 - smoothstep(3.0, 13.0, vAtmo.z)) * step(-1.0, vAtmo.z);
-  float bare = smoothstep(0.17, 0.33, steep + ragged * 0.17 + 0.05 * smoothstep(4.0, 9.0, high) + hills * 0.17 * smoothstep(0.5, 0.62, mid + (wide.g - 0.5) * 0.4));
+  soil = mix(soil, earth * vec3(1.02, 1.0, 0.96), 0.55 * smoothstep(0.5, 0.95, cover.r + ragged * 0.3) * smoothstep(0.5, 1.2, high));
+  float bare = smoothstep(0.19, 0.27, steep + ragged * 0.15 + (grain.r - 0.5) * 0.07 + 0.05 * smoothstep(4.0, 9.0, high));
   soil = mix(soil, rock, bare);
   // Round rocks and outcrops the grass gives way to stones and gravel that came off them.
   float stony = cover.a;
   vec3 gravel = mix(earth, rock, 0.45 + 0.4 * smoothstep(0.45, 0.62, grain.g)) * (0.84 + 0.34 * grain.g);
-  soil = mix(soil, gravel, smoothstep(0.2, 0.56, stony + ragged * 0.42) * 0.86);
+  float strewn = smoothstep(0.34, 0.5, stony + ragged * 0.62 + (wide.r - 0.5) * 0.5);
+  soil = mix(soil, gravel, strewn * 0.84);
   // Far past the map a wood is one roof of leaves: crowns lit from above, dark between them.
   float past = max(max(-vAtmo.x, vAtmo.x - 96.0), max(-vAtmo.z, vAtmo.z - 96.0));
   float roof = smoothstep(${CANOPY_FROM}.0, ${CANOPY_FULL}.0, past) * smoothstep(0.3, 0.6, wood);
@@ -202,6 +249,20 @@ export const SOIL_COLOR = /* glsl */ `
     soil = mix(soil, leaves, roof);
   }
   soil = mix(soil, sand, smoothstep(0.7, 0.86, cover.b + ragged * 0.12) * (1.0 - smoothstep(0.25, 0.7, high + ragged * 0.3)));
+  // Autumn: leaves lie under the trees and blow out over the grass near them.
+  if (uSeason.z > 0.0) {
+    float fall = high < 0.02 ? cover.r : wood * 0.45;
+    float leaf = smoothstep(0.6, 0.72, grain.g * 0.55 + grain.r * 0.45 + fall * 0.2) * smoothstep(0.06, 0.5, fall + ragged * 0.2);
+    soil = mix(soil, mix(${c(0xa8602c)}, ${c(0xd9a23e)}, smoothstep(0.35, 0.65, grain.a)), leaf * uSeason.z * 0.8 * (1.0 - bare));
+  }
+  // Rain: bare earth, stones and sand drink it and go dark; grass only deepens. Puddles stand in the hollows of flat ground.
+  if (uWet > 0.0) {
+    float naked = max(max(bare, strewn), max(smoothstep(0.42, 0.66, worn * 1.05 + ragged * 0.34), smoothstep(0.7, 0.86, cover.b)));
+    soil *= 1.0 - uWet * (0.05 + 0.3 * naked);
+    float pool = (big - 0.5) * 0.35 + (mid - 0.5) * 0.85 + worn * 0.08 + (wide.g - 0.5) * 0.4 - 0.27 + (1.0 - uWet) * 0.12 + (grain.g - 0.5) * 0.05;
+    atmoPuddle = smoothstep(0.0, 0.03, pool) * 0.5 * uWet * step(high, 0.05) * (1.0 - wood) * (1.0 - smoothstep(0.6, 0.7, cover.b));
+    soil *= 1.0 - 0.2 * uWet * smoothstep(-0.05, 0.0, pool) * step(high, 0.05);
+  }
   soilShade = mix(0.42, 1.0, lay.b / 0.86);
   soilOn = 1.0;
   diffuseColor.rgb = soil * (1.0 - 0.34 * wildLayers.a);

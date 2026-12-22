@@ -351,7 +351,7 @@ function glowTexture(): THREE.CanvasTexture {
 }
 
 const GLOW_VERTEX = /* glsl */ `
-attribute vec4 glow;    // where (x, height, z) and how big
+attribute vec4 glow;    // where (x, height, z) and how big; below 0 it is the faint light round a house, not a lamp
 uniform vec3 uRight;
 uniform vec3 uUp;
 uniform float uTime;
@@ -361,7 +361,8 @@ void main() {
   vUv = uv;
   // A candle-like flicker, each lamp on its own.
   vBright = 0.88 + 0.12 * sin(uTime * 7.0 + glow.x * 3.1 + glow.z * 1.7) * sin(uTime * 3.3 + glow.z);
-  vec3 p = glow.xyz + (uRight * position.x + uUp * position.y) * glow.w;
+  if (glow.w < 0.0) vBright *= 0.2;
+  vec3 p = glow.xyz + (uRight * position.x + uUp * position.y) * abs(glow.w);
   gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
 }`;
 

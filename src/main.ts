@@ -124,6 +124,8 @@ const EDGE_SPEED = 0.9;
 
 /** Tiles across the short side of the screen: as the game opens, and as near as a double tap goes. */
 const ZOOM_USUAL = 16;
+/** The zoom a village by the sea opens at. */
+const ZOOM_OPENING = 18;
 const ZOOM_CLOSE = 8;
 
 /** How far (CSS pixels) a finger moves before a drag starts acting. */
@@ -507,10 +509,20 @@ class Game {
     const view = this.renderer.view;
     const hall = townHall(this.state);
     const at = hall ? centreOf(hall) : { x: MAP_W / 2, y: MAP_H / 2 };
-    // With the hall, the harbour bay (see src/sim/coast.ts) of a village made by the sea.
     const sea = this.state.waterVersion >= SEA_VERSION;
-    view.x = at.x + (sea ? 4 : 0);
-    view.z = at.y - (sea ? 2 : 0);
+    if (sea) {
+      // A village made by the sea opens with its hall in the upper left and the harbour bay filling the lower right
+      // (see src/sim/coast.ts), its shore clear of the buttons along the bottom.
+      view.span = ZOOM_OPENING;
+      const short = Math.min(stage.width, stage.height);
+      const from = groundOffset(-0.24 * stage.width, -0.21 * stage.height, view.span, short);
+      view.x = at.x - from.x;
+      view.z = at.y - from.z;
+      this.renderer.applyView();
+      return;
+    }
+    view.x = at.x;
+    view.z = at.y;
     view.span = stage.width < stage.height ? 12 : ZOOM_USUAL;
     this.renderer.applyView();
     // On a short screen the menus open along the bottom half: start with the hall above the middle.

@@ -53,6 +53,8 @@ export const EXTRA_MODELS = [
   'land_sign',
   // The lighthouse on its cape (src/render/harbour.ts).
   'lighthouse',
+  // The ship of each age the village can reach (see LAST_AGE in src/sim/looks.ts).
+  'ship_a1', 'ship_a2', 'ship_a3', 'ship_a4', 'ship_a5',
   // Scenery beyond the valley: the rest of it is made in the game (src/render/border.ts).
   'road_sign_west',
 ] as const;

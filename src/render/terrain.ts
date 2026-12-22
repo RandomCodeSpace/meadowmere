@@ -118,7 +118,7 @@ export class Terrain {
    * water. `each` calls back with the middle of every tree and rock on the map,
    * `wet` says which tiles are water. Called when the map changes.
    */
-  settle(each: (tree: (x: number, z: number) => void, rock: (x: number, z: number, size: number) => void) => void, wet: (x: number, y: number) => boolean): void {
+  settle(each: (tree: (x: number, z: number, leafy: boolean) => void, rock: (x: number, z: number, size: number) => void) => void, wet: (x: number, y: number) => boolean): void {
     const W = this.coverWidth;
     const step = 2 / LAND_RES;
     const first = LAND_BORDER / step;
@@ -126,7 +126,7 @@ export class Terrain {
     const down = MAP_H / step;
     const sums = this.sums;
     sums.fill(0);
-    /** Adds a soft round patch to one of the two layers. */
+    /** Adds a soft round patch to one of the three layers. */
     const patch = (layer: number, x: number, z: number, radius: number, weight: number): void => {
       const r = Math.ceil(radius / step);
       const ci = Math.round(x / step);
@@ -134,18 +134,23 @@ export class Terrain {
       for (let j = Math.max(0, cj - r); j <= Math.min(down, cj + r); j++) {
         for (let i = Math.max(0, ci - r); i <= Math.min(across, ci + r); i++) {
           const d = Math.hypot(i * step - x, j * step - z) / radius;
-          if (d < 1) sums[(j * (across + 1) + i) * 2 + layer]! += weight * (1 - d * d) * (1 - d * d);
+          if (d < 1) sums[(j * (across + 1) + i) * 3 + layer]! += weight * (1 - d * d) * (1 - d * d);
         }
       }
     };
-    each((x, z) => patch(0, x, z, 2.3, 0.42), (x, z, size) => patch(1, x, z, 1.4 + size * 0.9, 0.95));
+    each((x, z, leafy) => {
+      patch(0, x, z, 2.3, 0.42);
+      if (leafy) patch(2, x, z, 2, 0.6);
+    }, (x, z, size) => patch(1, x, z, 0.95 + size * 0.62, 0.95));
     for (let j = 0; j <= down; j++) {
       for (let i = 0; i <= across; i++) {
         const o = ((j + first) * W + i + first) * 4;
         // Next to the map's edge the woods past it reach over.
         const edge = i === 0 || j === 0 || i === across || j === down ? this.woods[(j + first) * W + i + first]! : 0;
-        this.coverData[o + 1] = Math.max(edge, Math.min(255, Math.round(sums[(j * (across + 1) + i) * 2]! * 255)));
-        this.coverData[o + 3] = Math.min(255, Math.round(sums[(j * (across + 1) + i) * 2 + 1]! * 255));
+        this.coverData[o + 1] = Math.max(edge, Math.min(255, Math.round(sums[(j * (across + 1) + i) * 3]! * 255)));
+        this.coverData[o + 3] = Math.min(255, Math.round(sums[(j * (across + 1) + i) * 3 + 1]! * 255));
+        // No water runs over the level map: there the first layer says how many leaves fall.
+        this.coverData[o] = Math.min(255, Math.round(sums[(j * (across + 1) + i) * 3 + 2]! * 255));
         let near = 0;
         let wide = 0;
         for (let dy = -2; dy < 2; dy++) for (let dx = -2; dx < 2; dx++) if (wet(i * step + dx, j * step + dy)) {
@@ -160,7 +165,7 @@ export class Terrain {
   }
 
   private coverData: Uint8Array;
-  private sums = new Float32Array((MAP_W * LAND_RES / 2 + 1) * (MAP_H * LAND_RES / 2 + 1) * 2);
+  private sums = new Float32Array((MAP_W * LAND_RES / 2 + 1) * (MAP_H * LAND_RES / 2 + 1) * 3);
 
   /** The baked height at a point, cut by the village's river, road and coast. */
   private shaped(x: number, z: number, baked: number): number {

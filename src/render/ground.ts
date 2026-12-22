@@ -328,11 +328,20 @@ export class GroundCover {
     this.updateVisible();
   }
 
+  /** Whether the snow lies so deep that no blade stands out of it. */
+  setBuried(buried: boolean): void {
+    if (buried === this.buried) return;
+    this.buried = buried;
+    this.updateVisible();
+  }
+
+  private buried = false;
+
   private updateVisible(): void {
     const wide = this.wide;
-    this.tufts.visible = wide && this.tufts.count > 0;
+    this.tufts.visible = wide && !this.buried && this.tufts.count > 0;
     this.flowers.visible = this.bloom && this.flowers.count > 0;
-    this.chunkGroup.visible = !wide;
+    this.chunkGroup.visible = !wide && !this.buried;
     for (let c = 0; c < this.chunkTufts.length; c++) {
       const t = this.chunkTufts[c];
       if (t) t.visible = !wide && this.tuftCounts[c]! > 0;

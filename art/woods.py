@@ -18,8 +18,8 @@ OAK = ("#335829", "#6C9C3F", "#ACC963")
 OAK_2 = ("#3A5B28", "#7DA140", "#BFCD69")
 BIRCH = ("#4A7033", "#92B44E", "#D0DA7C")
 # Evergreens are bluer than leaves: that is how the game knows them, and keeps them green all year.
-PINE = ("#28503A", "#46805A", "#80B688")
-PINE_2 = ("#264E44", "#427C68", "#7CB396")
+PINE = ("#264D33", "#40794F", "#7DB47E")
+PINE_2 = ("#244B3B", "#3E7659", "#79AF88")
 APPLE = ("#345829", "#709F41", "#B2CC66")
 BUSH = ("#355A2A", "#73A245", "#B4CD69")
 BARK, BIRCH_BARK = "#6A4E37", "#E4DDCB"

@@ -43,8 +43,8 @@ const KEYS: readonly Key[] = [
   { at: 0.29, sun: 0xffd2a0, sunPower: 1.9, sky: 0xd8e0f0, ground: 0x988260, ambient: 1.9, mist: 0xeeebe6 },
   { at: 0.36, sun: 0xfff1d6, sunPower: 2.6, sky: 0xdcefff, ground: 0x9c8a5c, ambient: 2.1, mist: 0xeef2f2 },
   { at: 0.62, sun: 0xfff1d6, sunPower: 2.6, sky: 0xdcefff, ground: 0x9c8a5c, ambient: 2.1, mist: 0xeef2f2 },
-  { at: 0.69, sun: 0xffd08a, sunPower: 2.75, sky: 0xe6dfe6, ground: 0x968a78, ambient: 2.0, mist: 0xf6e2cc },
-  { at: 0.745, sun: 0xffae70, sunPower: 2.3, sky: 0xd8c4e0, ground: 0x8a8294, ambient: 2.15, mist: 0xeec4b8 },
+  { at: 0.69, sun: 0xffd08a, sunPower: 2.75, sky: 0xeae4e6, ground: 0x9c907a, ambient: 2.2, mist: 0xf6e2cc },
+  { at: 0.745, sun: 0xffae70, sunPower: 2.3, sky: 0xe4cfde, ground: 0x968a90, ambient: 2.6, mist: 0xeec4b8 },
   { at: 0.76, sun: 0xff8a60, sunPower: 0.0, sky: 0xc2b2e0, ground: 0x6e6a88, ambient: 1.85, mist: 0xb8a0b8 },
   { at: 0.775, sun: 0xa8bfff, sunPower: 0.0, sky: 0x9cabe2, ground: 0x555a7c, ambient: 1.65, mist: 0x8c98c0 },
   { at: 0.82, sun: 0xa8bfff, sunPower: 0.75, sky: 0x8eaaee, ground: 0x505a7c, ambient: 1.6, mist: 0x7f90b8 },
@@ -97,7 +97,7 @@ interface SeasonLook {
 const SEASON_LOOKS: readonly SeasonLook[] = [
   { leaf: 0x9be05a, leafMix: 0.35, grass: 0x9ee35e, grassMix: 0.25, variety: 0, frost: 0 },
   { leaf: 0x4f9a2c, leafMix: 0.25, grass: 0x6cb33e, grassMix: 0.18, variety: 0, frost: 0 },
-  { leaf: 0xe89a2a, leafMix: 0.8, grass: 0xc8b85a, grassMix: 0.5, variety: 1, frost: 0 },
+  { leaf: 0xe89a2a, leafMix: 0.8, grass: 0xb3a164, grassMix: 0.42, variety: 1, frost: 0 },
   { leaf: 0x86a08e, leafMix: 0.88, grass: 0xb9ab88, grassMix: 0.8, variety: 0, frost: 0.5 },
 ];
 const SEASON_COLORS = SEASON_LOOKS.map((l) => ({ leaf: new THREE.Color(l.leaf), grass: new THREE.Color(l.grass) }));
@@ -500,7 +500,7 @@ export class Atmosphere {
     // ---- Weather on the light
     const overcast = smooth((sky.cloud - 0.3) / 0.7);
     sunPower *= 1 - 0.62 * overcast;
-    ambient *= 1 - 0.1 * overcast - 0.08 * sky.rain;
+    ambient *= 1 - 0.04 * overcast - 0.02 * sky.rain;
     this.skyColor.lerp(OVERCAST_SKY, overcast * 0.55 * (1 - this.night * 0.6));
     this.groundColor.lerp(OVERCAST_GROUND, overcast * 0.4 * (1 - this.night * 0.6));
     if (sky.storm > 0) {
@@ -570,7 +570,7 @@ export class Atmosphere {
     this.uniforms.uWet.value = this.wet * 0.9;
     this.uniforms.uSheen.value.copy(this.skyColor).multiplyScalar(0.06 * (0.4 + 0.6 * level));
     this.uniforms.uLightsOn.value = this.lights;
-    this.uniforms.uWindowGlow.value.copy(WINDOW_LIGHT).multiplyScalar(this.lights * (0.35 + 0.75 * this.night));
+    this.uniforms.uWindowGlow.value.copy(WINDOW_LIGHT).multiplyScalar(this.lights * (0.5 + 1.05 * this.night));
 
     // ---- The season on the land: each season's look, turning into the next over the end of it
     const year = sky.year;
