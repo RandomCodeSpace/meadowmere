@@ -367,7 +367,8 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   greens for what is planted for show, and a lamp of `lamp` there also needs a line in `GLOWS` (`renderer.ts`) to light the ground.
 - `art/landkit.py` — the shapes, building sites and rules of the landmarks; `art/build_landmarks_{coast,mountains,forest,road}.py`
   build three each: `<name>_0` ruin, `_1` cleared, `_2` being built, `_3` finished (at most 1,500 triangles), each with a `_far` (60).
-- `art/build_great_works.py` — the Great Works: eight steps of each (at most 2,500 triangles), each with a `_far` (80). Its `MILLS` and that of `greatworkview.ts` must agree.
+- `art/build_great_works.py` — the Great Works: eight steps of each (at most 2,500 triangles), each with a `_far` (80). They are never turned. No line is thinner than
+  `LEAST`, rings of light on the ground or the water are only painted, and a glow of `LIGHTS` (`greatworkview.ts`) stands only where the model has a lamp. Its `MILLS` and that of `greatworkview.ts` must agree.
 - `art/build_festivals.py` — the decorations of the season festivals, twelve in all. They stand in every age, so they use no age's materials.
 - The hall of the last age wears its stars: `hall_stars_a7`, `_2` to `_5` (`art/build_ages_homes.py`, `hallStarsModel` in `looks.ts`), laid over it by `extraOf` in `renderer.ts`.
 - `art/build_icons.py` renders the pictures of the interface, `python tools/icons.py` (needs Pillow) packs them: `village.webp` before play, at most 125 KB,
