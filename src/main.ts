@@ -27,7 +27,7 @@ import { listWords } from './sim/seasons';
 import { fairMorningSeed } from './sim/weather';
 import { regionEra, resourceInfo } from './sim/eras';
 import { neededAges, nextAgeFor } from './sim/looks';
-import { groundFor, isParticular, storeKeeper, type Place } from './sim/places';
+import { groundFor, isParticular, roomForWork, storeKeeper, type Place } from './sim/places';
 import { edgePush, groundOffset, spanFor } from './render/view';
 import { currentQuest, isEraGoal } from './sim/quests';
 import { assignCrop, switchHands } from './sim/hands';
@@ -802,7 +802,7 @@ class Game {
     }
     // Measure the palette with the previous panel out of the shared row.
     this.hud.setTool(tool);
-    if (tool.type === 'build' && isParticular(tool.kind)) this.showGround(tool.kind);
+    if (tool.type === 'build' && (isParticular(tool.kind) || isGreatWork(tool.kind))) this.showGround(tool.kind);
     if (tool.type === 'none') this.wished = 0;
     this.markWish();
   }
@@ -811,13 +811,14 @@ class Game {
   private wished = 0;
   private wishKey = '';
 
-  /** With something in hand that a villager wishes for by their home: marks the home, and the tiles by it that count. */
+  /** With something in hand that a villager wishes for by their home: marks the home, and the tiles by it that count. With a Great Work: where it fits. */
   private markWish(): void {
     const kind = this.tool.type === 'build' ? this.tool.kind : null;
     const key = kind ? `${kind}|${this.state.rev}|${this.wished}|${this.state.requests.slots.map((s) => s.request?.id ?? 0).join()}` : '';
     if (key === this.wishKey) return;
     this.wishKey = key;
-    this.renderer.setWishSpots(kind && wishSpots(this.state, kind, this.wished));
+    const room = kind && isGreatWork(kind) ? roomForWork(this.state, kind) : null;
+    this.renderer.setWishSpots(room ? { home: null, tiles: room.tiles } : kind && wishSpots(this.state, kind, this.wished));
   }
 
   /** What was in hand when a tap on wild land showed its price: building goes on once it is bought. */
@@ -1152,7 +1153,8 @@ class Game {
     const free = this.freeArea();
     if (!free) return;
     const view = this.renderer.view;
-    const at = groundFor(this.state, kind, view.x, view.z, (x, y) => this.inSight(x, y, free));
+    // A Great Work belongs by the town, wherever the player is looking just now.
+    const at = isGreatWork(kind) ? roomForWork(this.state, kind)?.at : groundFor(this.state, kind, view.x, view.z, (x, y) => this.inSight(x, y, free));
     if (at && !this.inSight(at.x, at.y, free)) this.glideTo(at.x, at.y, free);
   }
 
@@ -1689,7 +1691,9 @@ class Game {
 
   /** Takes a Great Work in hand, to choose its place. */
   private placeWork(kind: SiteKind): void {
-    if (siteOf(this.state, kind).why === 'place') this.setTool({ type: 'build', kind: kind as BuildingKind });
+    if (siteOf(this.state, kind).why !== 'place') return;
+    this.setTool({ type: 'build', kind: kind as BuildingKind });
+    this.guide.ask();
   }
 
   /** Brings a load from the stores to a landmark or a Great Work: the work goes on as far as the goods reach. */

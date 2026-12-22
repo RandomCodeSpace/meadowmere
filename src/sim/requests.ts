@@ -102,8 +102,8 @@ function placeNear(state: GameState, home: Building, kind: BuildingKind): { x: n
   return best;
 }
 
-/** The home a wish is for, and the tiles by it (`tileIndex`) where what is wished for counts. */
-export interface WishSpots { home: Building; tiles: number[] }
+/** The home a wish is for (none for a Great Work, see `roomForWork`), and the tiles (`tileIndex`) where what is in hand counts. */
+export interface WishSpots { home: Building | null; tiles: number[] }
 
 /** For a building in hand that somebody wishes for by their home: where it would count, else null. The wish `first` goes before the others. */
 export function wishSpots(state: GameState, kind: BuildingKind, first = 0): WishSpots | null {

@@ -59,7 +59,7 @@ import { LighthouseLight, Ships } from './harbour';
 import { Landmarks } from './landmarkview';
 import { FINISHED, type LandmarkSteps } from '../sim/landmarks';
 import { GreatWorksView, worksToLookAt } from './greatworkview';
-import { GARDEN_HALF, isGreatWork, worksToDraw, type GreatWorks } from '../sim/greatworks';
+import { GARDEN_HALF, isGreatWork, openWorks, worksToDraw, type GreatWorks } from '../sim/greatworks';
 import { isWork, openSites, siteOf, siteSpot, type SiteKind } from '../sim/sites';
 import { UNMARK_VERTEX, type ModelLibrary } from './models';
 import { POSE, choosePose, deckHeights, poseCloth, posedBody, posedHead, toWater, writeCloth, type Pose } from './poses';
@@ -2698,6 +2698,7 @@ export class GameRenderer {
     if (state.rev !== this.worksKey || this.lastRev < 0) {
       this.worksKey = state.rev;
       this.worksNow = worksToDraw(state);
+      this.works.gardenOpen = openWorks(state).includes('wind_garden');
     }
     return this.worksNow;
   }

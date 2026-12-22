@@ -15,7 +15,7 @@ import {
 } from '../sim/defs';
 import { eraNeeds, leftBehind, populationCap, resourceInfo, type GroupState } from '../sim/eras';
 import { HARBOUR_Y } from '../sim/coast';
-import { missingNeed } from '../sim/places';
+import { missingNeed, roomForWork } from '../sim/places';
 import { harbourOpen, harbourPlots } from '../sim/shore';
 import { groupOf, isDecoration } from '../sim/categories';
 import {
@@ -552,6 +552,9 @@ const learning = (state: GameState): boolean => state.era === 0;
 export function handStep(state: GameState, ctx: GuideContext): GuideStep | null {
   // The map and moving buildings are no strips: there the hand rests.
   if (ctx.sheet === 'other') return guideStep(state, ctx);
+  // A Great Work in hand: where it fits.
+  const room = ctx.tool.type === 'build' ? roomForWork(state, ctx.tool.kind) : null;
+  if (room) return { kind: 'place', building: (ctx.tool as Extract<Tool, { type: 'build' }>).kind, near: room.at, text: 'Tap here to build' };
   const asked = ctx.wish ? requestsOf(state).find((w) => w.id === ctx.wish) : undefined;
   const lead = (c: GuideContext): GuideStep | null => (asked && oneWish(state, c, asked)) || guideStep(state, c) || idleStep(state, c);
   const step = lead(ctx);

@@ -87,6 +87,10 @@ export class GreatWorksView {
     kind, x: 0, y: 0, z: 0, size: 1, half: 0, tall: 0, step: 0, had: -1, mesh: null, far: null, shade: null, parts: [], asked: false, since: -1e3, next: -1, due: 0,
   }));
   private garden: { x: number; z: number } | null = null;
+  /** The village may bring goods to the garden. Until its first step stands nothing of it is there, so a ring on the water shows where it will be. */
+  gardenOpen = false;
+  private ring = new THREE.Mesh(new THREE.RingGeometry(0.93, 1, 72).rotateX(-Math.PI / 2),
+    new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.5, depthWrite: false, side: THREE.DoubleSide }));
   /** Counts up whenever what stands there changes: the lamps are laid out again. */
   rev = 0;
   /** Told of a step done while the village runs, before it shows. */
@@ -94,7 +98,9 @@ export class GreatWorksView {
   /** Told as it shows. */
   onShow: ((site: { x: number; y: number; z: number; half: number }, step: number) => void) | null = null;
 
-  constructor(private scene: THREE.Scene, private models: ModelLibrary, private material: THREE.Material) {}
+  constructor(private scene: THREE.Scene, private models: ModelLibrary, private material: THREE.Material) {
+    this.ring.renderOrder = 6;
+  }
 
   /** Another village was loaded: its works simply stand there. */
   place(village: GameState): void {
@@ -104,6 +110,10 @@ export class GreatWorksView {
       s.asked = false;
     }
     this.garden = windGardenSite(village);
+    if (!this.garden) return;
+    this.ring.position.set(this.garden.x, 0.06, this.garden.z);
+    this.ring.scale.set(GARDEN_HALF, 1, GARDEN_HALF);
+    this.ring.updateMatrixWorld();
   }
 
   /** Shows every work at its step. One that goes up while the village runs waits until the camera is there and then springs up. */
@@ -251,10 +261,20 @@ export class GreatWorksView {
     }
   }
 
+  private get gardenAwaited(): boolean {
+    return this.gardenOpen && this.garden !== null && this.drawn('wind_garden') === 0;
+  }
+
   /** The work a point on the screen falls on, or null: as `Landmarks.pick`. */
   pick(sx: number, sy: number, unit: number, project: (x: number, y: number, height: number) => { x: number; y: number }): GreatWorkKind | null {
     let best: GreatWorkKind | null = null;
     let bestD = 1;
+    if (this.gardenAwaited) {
+      // On the water: the ring, which lies flat.
+      const { x, y } = project(this.garden!.x, this.garden!.z, 0);
+      const wide = Math.max(26, GARDEN_HALF * 1.15 * unit);
+      if (((sx - x) / wide) ** 2 + ((sy - y) / (wide * 0.62)) ** 2 < 1) return 'wind_garden';
+    }
     for (const s of this.shown) {
       if (s.step === 0) continue;
       // An oval from its foot, nearest to the viewer, to its top.
@@ -280,6 +300,11 @@ export class GreatWorksView {
 
   /** `wide`: seen from high up. The rest is as for `Landmarks.update`. */
   update(wide: boolean, clock: number, shows: (x: number, z: number, room: number) => boolean, sail: number, flutter: number, gust: number, wheel: number): void {
+    const ringed = !wide && this.gardenAwaited && shows(this.garden!.x, this.garden!.z, GARDEN_HALF + 1);
+    if (ringed !== (this.ring.parent !== null)) {
+      if (ringed) this.scene.add(this.ring);
+      else this.scene.remove(this.ring);
+    }
     for (let i = 0; i < this.shown.length; i++) {
       const s = this.shown[i]!;
       if (s.step === 0) continue;
