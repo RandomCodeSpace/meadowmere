@@ -2,13 +2,12 @@
 // building, double taps, and what a finger on a roof opens. Coordinates are
 // worked out from the page at run time, for the phone held either way.
 
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 import { BUILDINGS, ERAS, MAP_W, PLOTS_X, PLOT_SIZE } from '../../src/sim/defs';
 import { serialize } from '../../src/sim/save';
 import {
   TOWNHALL_X, TOWNHALL_Y, insertBuilding, newGame, refreshCapacity, xpForLevel, type Building, type GameState,
 } from '../../src/sim/state';
-import { fitMap, toCard } from '../../src/ui/map';
 import { SAVE_KEY, openGame, test, type GameWindow, revealCard } from './helpers';
 
 test.use({ serviceWorkers: 'block' });
@@ -49,17 +48,12 @@ function put(s: GameState, kind: Building['kind'], x: number, y: number): Buildi
   return insertBuilding(s, kind, x, y);
 }
 
-/** Taps ground point (x, y) on the open map. */
-async function tapOnMap(page: Page, x: number, y: number): Promise<void> {
-  // Once the card has finished opening (it grows a little as it does).
-  await page.waitForFunction(() => document.getElementById('map')!.getAnimations().length === 0);
-  const card = await page.locator('#map canvas').evaluate((el) => {
-    const r = el.getBoundingClientRect();
-    return { w: el.clientWidth, h: el.clientHeight, left: r.left, top: r.top, right: r.right, turned: matchMedia('(orientation: portrait)').matches };
-  });
-  const at = toCard(fitMap(card.w, card.h), x, y);
-  if (card.turned) await page.touchscreen.tap(card.right - at.y, card.top + at.x);
-  else await page.touchscreen.tap(card.left + at.x, card.top + at.y);
+/** Opens the map: the camera flies up, and the pins come out once it is there. */
+async function openMap(page: Page): Promise<Locator> {
+  await page.locator('#btn-town').tap();
+  const map = page.getByRole('dialog', { name: 'Village map' });
+  await expect(map).toHaveClass(/here/);
+  return map;
 }
 
 /** Where ground point (x, y) shows on the stage, as fractions of it. */
@@ -69,39 +63,44 @@ const shownAt = (page: Page, x: number, y: number): Promise<{ x: number; y: numb
   return { x: p.x / stage.clientWidth, y: p.y / stage.clientHeight };
 }, { x, y });
 
-test('the map opens beside the tools, and a tap on it takes the camera there', async ({ page }) => {
+test('the map flies up over the whole world, and a tap on it flies down there', async ({ page }) => {
   await openVillage(page, () => undefined);
   const start = await view(page);
-  const button = page.getByRole('button', { name: 'Village map' });
-  await button.tap();
-  const map = page.getByRole('dialog', { name: 'Village map' });
-  await expect(map).toBeVisible();
-
-  // Small enough to leave the village and the tools in sight, with buttons a thumb can hit.
-  const box = await map.evaluate((card) => {
-    const el = card as HTMLElement;
-    const stage = document.getElementById('stage')!;
-    return { w: el.offsetWidth / stage.clientWidth, h: el.offsetHeight / stage.clientHeight };
-  });
-  expect(box.w).toBeLessThan(0.62);
-  expect(box.h).toBeLessThan(0.75);
-  for (const chip of await map.locator('button:visible').all()) {
-    expect(await chip.getAttribute('aria-label')).toBeTruthy();
-    expect(await chip.evaluate((el) => Math.min((el as HTMLElement).offsetWidth, (el as HTMLElement).offsetHeight))).toBeGreaterThanOrEqual(44);
+  const map = await openMap(page);
+  // Every side of the world in sight, and nothing in the way of the pins.
+  for (const [x, y] of [[0, MAP_W / 2], [MAP_W, MAP_W / 2], [MAP_W / 2, 0], [MAP_W / 2, MAP_W]] as const) {
+    const side = await shownAt(page, x, y);
+    expect(Math.min(side.x, side.y)).toBeGreaterThan(0);
+    expect(Math.max(side.x, side.y)).toBeLessThan(1);
   }
+  await expect(page.locator('#toolbar')).toBeHidden();
+  const boxes: { x: number; y: number; width: number; height: number }[] = [];
+  for (const button of await map.locator('button:visible').all()) {
+    expect(await button.getAttribute('aria-label')).toBeTruthy();
+    const box = (await button.boundingBox())!;
+    expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
+    for (const other of boxes) {
+      const apart = box.x >= other.x + other.width - 2 || other.x >= box.x + box.width - 2 || box.y >= other.y + other.height - 2 || other.y >= box.y + box.height - 2;
+      expect(apart, 'no pin on top of another').toBe(true);
+    }
+    boxes.push(box);
+  }
+  for (const name of ['Hills', 'River', 'Forest', 'Road']) await expect(map).toContainText(name);
 
-  // The quarry's hills, far off the screen the game opens on.
-  await tapOnMap(page, 60, 8);
+  // Bare ground far off the screen the game opens on.
+  const there = await page.evaluate(() => (window as GameWindow).meadowmere!.pagePoint(60, 22));
+  await page.touchscreen.tap(there.x, there.y);
   await expect(map).toBeHidden();
   await settled(page);
-  const at = await shownAt(page, 60, 8);
+  expect((await view(page)).span).toBeCloseTo(start.span, 1);
+  const at = await shownAt(page, 60, 22);
   expect(at.x).toBeGreaterThan(0.15);
   expect(at.x).toBeLessThan(0.85);
-  expect(at.y).toBeGreaterThan(0.2);
+  expect(at.y).toBeGreaterThan(0.15);
   expect(at.y).toBeLessThan(0.8);
 
   // Home again, one tap away on the map.
-  await button.tap();
+  await openMap(page);
   await map.getByRole('button', { name: 'Town hall' }).tap();
   await expect(map).toBeHidden();
   await settled(page);
@@ -109,6 +108,30 @@ test('the map opens beside the tools, and a tap on it takes the camera there', a
   expect(home.x).toBeCloseTo(start.x, 1);
   expect(home.z).toBeCloseTo(start.z, 1);
   expect(home.span).toBeCloseTo(start.span, 1);
+});
+
+test('the map closes back to where the player was, and fingers do not move it', async ({ page }) => {
+  await openVillage(page, () => undefined);
+  await page.evaluate(() => {
+    const r = ((window as GameWindow).meadowmere as unknown as Game).renderer;
+    Object.assign(r.view, { x: 40, z: 60, span: 11 });
+    r.applyView();
+  });
+  const start = await view(page);
+  const map = await openMap(page);
+  const up = await view(page);
+  const from = await page.evaluate(() => (window as GameWindow).meadowmere!.pagePoint(30, 60));
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 60, from.y + 40, { steps: 5 });
+  await page.mouse.up();
+  await expect(map).toBeVisible();
+  expect(await view(page)).toEqual(up);
+  await map.getByRole('button', { name: 'Close' }).tap();
+  await expect(map).toBeHidden();
+  await settled(page);
+  expect(await view(page)).toEqual(start);
+  await expect(page.locator('#toolbar')).toBeVisible();
 });
 
 test('the map names what wants the player and goes there', async ({ page }) => {
@@ -122,9 +145,7 @@ test('the map names what wants the player and goes there', async ({ page }) => {
   });
   // The home has no water, work or shops; hold its mood down so the test does not wait for it to fall.
   await page.evaluate((id) => { (window as GameWindow).meadowmere!.state.byId.get(id)!.happiness = 20; }, home);
-  const open = page.locator('#btn-town');
-  await open.tap();
-  const map = page.locator('#map');
+  const map = await openMap(page);
   await expect(map.getByRole('button', { name: 'Ready to collect' })).toBeVisible();
   await map.getByRole('button', { name: 'Ready to collect' }).tap();
   await settled(page);
@@ -132,7 +153,7 @@ test('the map names what wants the player and goes there', async ({ page }) => {
   expect(Math.abs(at.x - 0.5)).toBeLessThan(0.3);
 
   await page.evaluate((id) => { (window as GameWindow).meadowmere!.state.byId.get(id)!.happiness = 20; }, home);
-  await open.tap();
+  await openMap(page);
   await map.getByRole('button', { name: 'Homes missing something' }).tap();
   await expect(page.locator('#panel')).toBeVisible();
   expect(await selected(page)).toBe(home);
@@ -147,7 +168,7 @@ test('the map names what wants the player and goes there', async ({ page }) => {
   expect(clear).toBe('game');
 
   await page.locator('#panel [data-act="close"]').first().tap();
-  await open.tap();
+  await openMap(page);
   await map.getByRole('button', { name: /Land for sale/ }).tap();
   await expect(page.locator('#panel [data-act="buy"]')).toBeVisible();
   await settled(page);

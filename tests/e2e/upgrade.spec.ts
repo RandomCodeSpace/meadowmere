@@ -157,7 +157,7 @@ test('a tap on the town hall lists what the next era needs, with no way to clear
   await expect(panel.locator('.need.low')).not.toHaveCount(0);
   // Its strip leads to the order board.
   await panel.locator('[data-act="orders"]').tap();
-  await expect(page.locator('#sheet h2')).toHaveText('Order board');
+  await expect(page.locator('#panel[data-view="orders"]')).toBeVisible();
 });
 
 test('improve a chicken coop from its panel, which says what the hen house adds', async ({ page }) => {

@@ -39,7 +39,8 @@ export function factsOf(def: BuildingDef, era: number): Fact[] {
   return facts;
 }
 
-const REGION_SIGNS: Record<keyof typeof REGION_INFO, { icon: IconName; text: string }> = {
+/** The picture and the short name of each region past the valley. */
+export const REGION_SIGNS: Record<keyof typeof REGION_INFO, { icon: IconName; text: string }> = {
   hills: { icon: 'mountains', text: 'Hills' }, river: { icon: 'waves', text: 'River' }, forest: { icon: 'pine', text: 'Forest' }, road: { icon: 'path', text: 'Road' },
 };
 
