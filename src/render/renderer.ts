@@ -4332,6 +4332,14 @@ export class GameRenderer {
     return crowded ?? { x: b.x + w / 2, y: b.y + deep / 2, h: top };
   }
 
+  /** The first of these points of the water that nothing stands before, or that is off the screen; null when all are hidden. */
+  openWater(state: GameState, points: readonly { x: number; y: number }[]): { x: number; y: number } | null {
+    return points.find(({ x, y }) => {
+      const { x: sx, y: sy } = this.groundToScreen(x, y, 0, this.touchPt);
+      return sx < 0 || sy < 0 || sx > this.width || sy > this.height || this.pickBuilding(sx, sy, state).height <= 0;
+    }) ?? null;
+  }
+
   private touchPt = { x: 0, y: 0 };
 
   /** True when what a finger touched stands in front of a creature at ground point (x, y), hiding it. */
