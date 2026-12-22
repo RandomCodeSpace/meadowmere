@@ -319,9 +319,14 @@ export class Landmarks {
 export function stepsFromLink(search: string): LandmarkSteps | null {
   const asked = new URLSearchParams(search).get('landmarks');
   if (asked === null) return null;
+  const every = /^[0-3]$/.test(asked) ? asked : undefined;
+  const named = new Map([...asked.matchAll(/([a-z_]+):([0-3])/g)].map(([, kind, step]) => [kind, step]));
+  // Only the names the game knows are ever written, never one from the address.
   const steps: Partial<Record<LandmarkKind, number>> = {};
-  if (/^[0-3]$/.test(asked)) for (const kind of LANDMARK_KINDS) steps[kind] = Number(asked);
-  else for (const [, kind, step] of asked.matchAll(/([a-z_]+):([0-3])/g)) if ((LANDMARK_KINDS as readonly string[]).includes(kind!)) steps[kind as LandmarkKind] = Number(step);
+  for (const kind of LANDMARK_KINDS) {
+    const step = every ?? named.get(kind);
+    if (step !== undefined) steps[kind] = Number(step);
+  }
   return steps;
 }
 
