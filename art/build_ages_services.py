@@ -1888,7 +1888,7 @@ def donkey(x, y, z):
 
 
 def caravan_stop_3():
-    """A covered wagon and its donkey before a stone shelter."""
+    """A stone shelter beside a sandy lane."""
     box((1.94, 1.94, .06), (0, 0, .03), "#C9AD7C")
     box((1.94, .76, .02), (0, -.5, .065), "#D9C294")
     # The shelter.
@@ -1902,31 +1902,6 @@ def caravan_stop_3():
         box((1.84, .28, .07), (-.06, .06+.235*k, 1.03+.105*k), SLATE[(1, 3, 2, 3)[k]], (24, 0, 0))
     parcels(.42, .5, .14, 1.05)
     b.barrel(-.52, .5, .14, .14)
-    # The wagon.
-    x, y = -.38, -.5
-    box((1.04, .54, .16), (x, y, .36), "#2F7F86")
-    box((1.1, .6, .05), (x, y, .45), LOG_E)
-    for dx in (-.34, .34):
-        for s in (-1, 1):
-            wheel(x+dx, y+s*.31, .245, .185)
-    n, m = 9, 7
-    for q in range(2):
-        v, f = [], []
-        for i in range(q, m, 2):
-            k = len(v)
-            for xx in (x-.55+1.1*i/m, x-.55+1.1*(i+1)/m):
-                v += [(xx, y+(.31+.02*math.sin(j*math.pi/(n-1)))*math.cos(j*math.pi/(n-1)), .5+.52*math.sin(j*math.pi/(n-1))**.7) for j in range(n)]
-            f += [(k+j, k+j+1, k+n+j+1, k+n+j) for j in range(n-1)]
-        c.mesh(v, f, (RED, CREAM)[q])
-        c.mesh(v, [g[::-1] for g in f], "#8E3A2E")
-    for s in (-1, 1):
-        pipe([(x+s*.55, y+.325*math.cos(j*math.pi/8), .5+.53*max(0, math.sin(j*math.pi/8))**.7) for j in range(9)], .024, LOG_D, 5)
-    c.mesh([(x+.5, y+.3*math.cos(j*math.pi/8), .5+.5*max(0, math.sin(j*math.pi/8))**.7) for j in range(9)], [tuple(range(9))], "#5E3328")
-    ball(.09, (x+.5, y-.1, .54), APPLE)
-    ball(.09, (x+.5, y+.06, .54), LEMON)
-    beam((x+.52, y-.12, .36), (.66, y-.12, .4), .03, LOG)
-    beam((x+.52, y+.12, .36), (.66, y+.12, .4), .03, LOG)
-    donkey(.5, y, .06)
     arrow(-.36, -.02, 1.52, 1.2, foot=.06)
     # A water trough.
     box((.18, .4, .16), (.88, .02, .14), "#CFC8B6")
@@ -1942,43 +1917,17 @@ def rails(y, z=.06, bed="#A39A8C"):
 
 
 def caravan_stop_4():
-    """A steam tram at an iron and brick halt."""
-    iron, green = "#2C6E6A", "#2B8A81"
+    """An iron and brick halt beside a lane of setts with the tram's rails."""
+    iron = "#2C6E6A"
     box((1.94, 1.94, .06), (0, 0, .03), b.slate)
     y = -.52
-    rails(y)
-    # The engine, chimney first.
-    x, z = .5, .14
-    box((.8, .34, .1), (x, y, z+.16), "#8E2F3F")
-    cyl(.165, .56, (x+.1, y, z+.38), green, 14, (0, 90, 0))
-    for dx in (-.1, .1, .3):
-        cyl(.172, .035, (x+dx, y, z+.38), GOLD, 14, (0, 90, 0))
-    cyl(.13, .03, (x+.385, y, z+.38), IRON, 12, (0, 90, 0))
-    cyl(.05, .24, (x+.26, y, z+.62), IRON, 8)
-    cone(.055, .09, .08, (x+.26, y, z+.76), GOLD, 8)
-    ball(.08, (x+.05, y, z+.55), GOLD, 2)
-    box((.28, .36, .5), (x-.26, y, z+.43), green)
-    box((.18, .37, .2), (x-.26, y, z+.53), WARM)
-    box((.36, .44, .05), (x-.26, y, z+.7), "#8E2F3F")
-    ball(.045, (x+.41, y, z+.56), "#FFE58A")
-    for dx in (-.24, .04, .28):
-        for s in (-1, 1):
-            wheel(x+dx, y+s*.17, z+.11, .11, "#C4412F", "#E8A05A")
-    # The open carriage.
-    x = -.46
-    box((.92, .38, .1), (x, y, z+.16), "#8E2F3F")
-    box((.94, .4, .035), (x, y, z+.22), GOLD)
-    for dx in (-.3, 0, .3):
-        box((.06, .34, .22), (x+dx, y, z+.34), LOG)
-        box((.18, .34, .05), (x+dx+.07, y, z+.3), LOG_E)
-    for dx in (-.43, -.14, .14, .43):
-        for s in (-1, 1):
-            cyl(.017, .46, (x+dx, y+s*.17, z+.45), GOLD, 5)
-    soft_box((1.02, .5, .07), (x, y, z+.7), CREAM, .025)
-    box((1.04, .52, .025), (x, y, z+.665), RED)
-    for dx in (-.3, .3):
-        for s in (-1, 1):
-            wheel(x+dx, y+s*.17, z+.1, .1, "#C4412F", "#E8A05A")
+    box((1.94, .8, .02), (0, y, .065), "#A9705E")
+    for k in range(6):
+        for i in range(8):
+            if (i+k) % 3:
+                box((.2, .11, .008), (-.86+.245*i+(.12 if k % 2 else 0)-.03, y-.33+.132*k, .077), ("#BF8672", "#97614F")[(i*2+k) % 2])
+    for s in (-1, 1):
+        box((1.94, .035, .01), (0, y+s*.17, .079), "#D3DCE2")
     # The halt.
     b.wall("brick", (1.86, 1.0, .22), (0, .42, .17), "brick")
     box((1.92, 1.06, .05), (0, .42, .29), "#F3ECDA")
@@ -2002,42 +1951,16 @@ def caravan_stop_4():
 
 
 def caravan_stop_5():
-    """An electric tram under its wire, a copper-domed kiosk lit with bulbs."""
+    """A smooth bay for the bus, a copper-domed kiosk lit with bulbs."""
     box((1.94, 1.94, .06), (0, 0, .03), "#D9C9A4")
     box((1.94, .98, .08), (0, .46, .1), "#F3ECDA")
-    y = -.52
-    rails(y, .05, "#9A9186")
-    # The tram: round ends, wine below, cream above.
-    x, z = -.02, .16
-    def body(w, d, z0, z1, color, r=.17):
-        p = []
-        for sx, sy, a0 in ((1, -1, -90), (1, 1, 0), (-1, 1, 90), (-1, -1, 180)):
-            p += [(x+sx*(w/2-r)+r*math.cos(math.radians(a0+t)), y+sy*(d/2-r)+r*math.sin(math.radians(a0+t))) for t in (0, 30, 60, 90)]
-        slab(p, z0, z1, color)
-    body(1.5, .44, z, z+.09, IRON)
-    body(1.62, .5, z+.09, z+.34, "#C23B45")
-    body(1.64, .52, z+.33, z+.37, GOLD)
-    body(1.58, .47, z+.37, z+.6, WARM)
-    for i in range(8):
-        u = -.66+.189*i
-        for s in (-1, 1):
-            box((.045, .02, .24), (x+u, y+s*.238, z+.485), CREAM)
-    for s in (-1, 1):
-        for t in (-1, 0, 1):
-            box((.03, .04, .24), (x+s*(.79-.05*abs(t)), y+t*.13, z+.485), CREAM)
-    body(1.66, .54, z+.6, z+.66, CREAM)
-    body(1.3, .36, z+.66, z+.74, COPPER[1], .12)
-    ball(.055, (x+.81, y, z+.22), "#FFE58A")
-    for u in (-.36, .36):
-        cyl(.1, .5, (x+u, y, z+.03), "#5F6870", 10, (90, 0, 0))
-    box((1.36, .02, .035), (x, y-.25, z+.2), GOLD)
-    beam((x-.1, y, z+.74), (x+.24, y+.02, 1.36), .025, IRON)
-    # Posts and wire.
-    for s in (-1, 1):
-        cyl(.03, 1.46, (s*.92, -.12, .8), COPPER[2], 7)
-        ball(.055, (s*.92, -.12, 1.56), "#FFE58A")
-        beam((s*.92, -.12, 1.42), (s*.92, y, 1.4), .025, COPPER[2])
-    box((1.86, .014, .014), (0, y+.02, 1.38), IRON)
+    box((1.94, .9, .02), (0, -.5, .065), "#8F969C")
+    for i in range(5):
+        box((.2, .035, .012), (-.76+.38*i, -.9, .076), WHITE)
+    # A globe lamp at the kerb.
+    cyl(.03, .8, (-.86, .06, .5), COPPER[2], 7)
+    cyl(.06, .05, (-.86, .06, .15), GOLD, 8)
+    ball(.085, (-.86, .06, .96), "#FFE58A", 2)
     # The kiosk.
     kx, ky = .3, .5
     cyl(.44, .1, (kx, ky, .18), "#E9D6AE", 14)
@@ -2060,32 +1983,11 @@ def caravan_stop_5():
 
 
 def caravan_stop_6():
-    """A quiet green bus under a stop roofed with sun panels."""
+    """A bus stop roofed with sun panels."""
     soft_box((1.94, 1.94, .06), (0, 0, .03), "#AEB4AE", .02)
     soft_box((1.94, 1.06, .1), (0, .43, .08), "#E4DFD2", .02)
     for i in range(4):
         box((.2, .035, .01), (-.7+.47*i, -.88, .064), WHITE)
-    # The bus.
-    x, y = -.06, -.5
-    soft_box((1.62, .5, .56), (x, y, .43), "#7CC242", .09)
-    soft_box((1.5, .46, .1), (x-.02, y, .73), WHITE, .04)
-    box((1.26, .02, .25), (x-.12, y-.247, .53), GLASS_D)
-    box((1.22, .025, .21), (x-.12, y-.25, .53), GLASS)
-    for i in range(4):
-        u = x-.62+.3*i
-        c.mesh([(u, y-.264, .43), (u+.06, y-.264, .43), (u+.15, y-.264, .63), (u+.09, y-.264, .63)], [(0, 1, 2, 3)], GLASS_L)
-    for u in (.24, .5):
-        box((.02, .03, .44), (x+u, y-.25, .43), WHITE)
-    box((.02, .4, .29), (x+.808, y, .52), GLASS)
-    c.mesh([(x+.82, y-.1, .4), (x+.82, y, .4), (x+.82, y+.14, .64), (x+.82, y+.04, .64)], [(0, 1, 2, 3)], GLASS_L)
-    box((1.5, .02, .05), (x-.03, y-.25, .32), WHITE)
-    for s in (-1, 1):
-        ball(.04, (x+.81, y+s*.17, .3), "#FFF3C4")
-    for u in (-.5, .46):
-        cyl(.125, .52, (x+u, y, .185), IRON, 12, (90, 0, 0))
-        cyl(.065, .535, (x+u, y, .185), WHITE, 10, (90, 0, 0))
-    solar(x-.36, y, .74, .5, .34, 0)
-    solar(x+.24, y, .74, .5, .34, 0)
     # The stop: cedar posts, a glass back, one great leaning roof of panels.
     pane(-.14, .82, .56, 1.4, .76, lines=5)
     for u in (-.84, .56):
@@ -2112,7 +2014,7 @@ def caravan_stop_6():
 
 
 def caravan_stop_7():
-    """A landing pad: a white air tram floats down to a ring of light."""
+    """A landing pad with a ring of light."""
     spun(((.93, 0), (.94, .04), (.88, .08)), 0, 0, SHELL_D, 24)
     cyl(.84, .02, (0, 0, .085), "#8CC752", 24)
     halo(0, 0, .09, .86, .025, GLOW, n=24)
@@ -2127,30 +2029,6 @@ def caravan_stop_7():
         ball(.04, (x, y, .63), ("#FFB52E", GLOW)[i % 2])
     # The air tram.
     cone(.2, .34, .34, (0, 0, .8), "#D6FBFB", 14)
-    with b.moving("drone", (0, 0, 1.24), b.UP):
-        before = set(b.parts())
-        n, m = 12, 12
-        def hull(t, w, k=1.):
-            g = (1-abs(t)**3)**.5
-            return .86*t, .32*g*math.sin(w)*k, 1.24+.27*g*math.cos(w)*k
-        ts = [math.sin(math.pi*(i/m-.5)*.98) for i in range(m+1)]
-        v = [hull(t, q*tau/n) for t in ts for q in range(n)]
-        c.shade_smooth(solid(v, [(i*n+q, i*n+(q+1) % n, (i+1)*n+(q+1) % n, (i+1)*n+q) for i in range(m) for q in range(n)]+[tuple(range(n)), tuple(range(m*n, m*n+n))], SHELL))
-        for side in (-1, 1):  # a long band of glass
-            v = [hull(t, side*math.radians(w), 1.03) for t in [-.72+.17*i for i in range(9)] for w in (52, 74, 96)]
-            solid(v, [(3*i+q, 3*i+q+1, 3*i+4+q, 3*i+3+q) for i in range(8) for q in range(2)], GLASS)
-            c.mesh(v, [((3*i+q), (3*i+q+1), (3*i+4+q), (3*i+3+q))[::side] for i in range(8) for q in range(2)], GLASS)
-        v = [hull(t, math.radians(w), 1.07) for t in (.74, .86, .95) for w in (-72, -36, 0, 36, 72)]
-        c.mesh(v, [(5*i+q, 5*i+5+q, 5*i+6+q, 5*i+1+q) for i in range(2) for q in range(4)], GLASS_D)
-        c.mesh(v, [(5*i+q, 5*i+1+q, 5*i+6+q, 5*i+5+q) for i in range(2) for q in range(4)], GLASS_D)
-        pipe([(*hull(t, -math.radians(112), 1.04),) for t in [-.8+.2*i for i in range(9)]], .022, "#F2685A", 5)
-        for u in (-.5, .5):
-            for s in (-1, 1):
-                beam((u, s*.22, 1.12), (u, s*.46, 1.1), .06, SHELL)
-                halo(u, s*.52, 1.1, .13, .035, GLOW, n=12)
-        solid([(-.72+dx, d, 1.4+dz) for d in (-.02, .02) for dx, dz in ((0, 0), (.3, .08), (.02, .3), (-.12, .28))],
-              [(0, 1, 2, 3), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)], "#F2685A")
-        b.turn(later(before), math.radians(20))
     # Parcels, the light arrow, a tree in its pot.
     parcels(-.34, .46, .61, .8)
     small_tree(.44, .46, .6, .8)
@@ -2161,6 +2039,165 @@ def caravan_stop_7():
         soft_box((.34, .13, .035), (.3, -.86+.075*i, .16+.115*i), SHELL, .01)
 
 
+# ---- What the caravan comes with -------------------------------------------------------------
+# Each stands on its stop's lane and faces +X; the game drives it (build_vehicles.py makes the models), so the stop is
+# built without it. Only the picture for the menu shows both (see build_tiles.py).
+
+def caravan_3():
+    """A covered wagon and its donkey."""
+    # The wagon.
+    x, y = -.38, -.5
+    box((1.04, .54, .16), (x, y, .36), "#2F7F86")
+    box((1.1, .6, .05), (x, y, .45), LOG_E)
+    for dx in (-.34, .34):
+        for s in (-1, 1):
+            wheel(x+dx, y+s*.31, .245, .185)
+    n, m = 9, 7
+    for q in range(2):
+        v, f = [], []
+        for i in range(q, m, 2):
+            k = len(v)
+            for xx in (x-.55+1.1*i/m, x-.55+1.1*(i+1)/m):
+                v += [(xx, y+(.31+.02*math.sin(j*math.pi/(n-1)))*math.cos(j*math.pi/(n-1)), .5+.52*math.sin(j*math.pi/(n-1))**.7) for j in range(n)]
+            f += [(k+j, k+j+1, k+n+j+1, k+n+j) for j in range(n-1)]
+        c.mesh(v, f, (RED, CREAM)[q])
+        c.mesh(v, [g[::-1] for g in f], "#8E3A2E")
+    for s in (-1, 1):
+        pipe([(x+s*.55, y+.325*math.cos(j*math.pi/8), .5+.53*max(0, math.sin(j*math.pi/8))**.7) for j in range(9)], .024, LOG_D, 5)
+    c.mesh([(x+.5, y+.3*math.cos(j*math.pi/8), .5+.5*max(0, math.sin(j*math.pi/8))**.7) for j in range(9)], [tuple(range(9))], "#5E3328")
+    ball(.09, (x+.5, y-.1, .54), APPLE)
+    ball(.09, (x+.5, y+.06, .54), LEMON)
+    beam((x+.52, y-.12, .36), (.66, y-.12, .4), .03, LOG)
+    beam((x+.52, y+.12, .36), (.66, y+.12, .4), .03, LOG)
+    donkey(.5, y, .06)
+
+
+def caravan_4():
+    """A steam engine on road wheels, with an open carriage: it goes on every ground."""
+    green = "#2B8A81"
+    y = -.52
+    # The engine, chimney first.
+    x, z = .5, .08
+    box((.8, .34, .1), (x, y, z+.16), "#8E2F3F")
+    cyl(.165, .56, (x+.1, y, z+.38), green, 14, (0, 90, 0))
+    for dx in (-.1, .1, .3):
+        cyl(.172, .035, (x+dx, y, z+.38), GOLD, 14, (0, 90, 0))
+    cyl(.13, .03, (x+.385, y, z+.38), IRON, 12, (0, 90, 0))
+    cyl(.05, .24, (x+.26, y, z+.62), IRON, 8)
+    cone(.055, .09, .08, (x+.26, y, z+.76), GOLD, 8)
+    ball(.08, (x+.05, y, z+.55), GOLD, 2)
+    box((.28, .36, .5), (x-.26, y, z+.43), green)
+    box((.18, .37, .2), (x-.26, y, z+.53), WARM)
+    box((.36, .44, .05), (x-.26, y, z+.7), "#8E2F3F")
+    ball(.045, (x+.41, y, z+.56), "#FFE58A")
+    for dx, r in ((-.24, .2), (.27, .13)):
+        for s in (-1, 1):
+            wheel(x+dx, y+s*.2, z+r, r, IRON, "#C4412F")
+    # The open carriage.
+    x = -.46
+    box((.92, .38, .1), (x, y, z+.16), "#8E2F3F")
+    box((.94, .4, .035), (x, y, z+.22), GOLD)
+    for dx in (-.3, 0, .3):
+        box((.06, .34, .22), (x+dx, y, z+.34), LOG)
+        box((.18, .34, .05), (x+dx+.07, y, z+.3), LOG_E)
+    for dx in (-.43, -.14, .14, .43):
+        for s in (-1, 1):
+            cyl(.017, .46, (x+dx, y+s*.17, z+.45), GOLD, 5)
+    soft_box((1.02, .5, .07), (x, y, z+.7), CREAM, .025)
+    box((1.04, .52, .025), (x, y, z+.665), RED)
+    for dx in (-.3, .3):
+        for s in (-1, 1):
+            wheel(x+dx, y+s*.2, z+.14, .14, IRON, "#C4412F")
+
+
+def caravan_5():
+    """A motor bus with a bonnet, copper and cream, the goods strapped to its roof."""
+    y, z = -.5, .075
+    for u in (-.5, .5):
+        for s in (-1, 1):
+            wheel(u, y+s*.2, z+.13, .13, IRON, CREAM)
+            box((.34, .1, .035), (u, y+s*.2, z+.275), COPPER[0])
+    box((1.5, .36, .07), (0, y, z+.14), IRON)
+    # The body, its long windows, and the bonnet with brass lamps.
+    soft_box((1.16, .46, .24), (-.2, y, z+.3), COPPER[2], .04)
+    box((1.18, .47, .03), (-.2, y, z+.42), GOLD)
+    soft_box((1.14, .45, .26), (-.2, y, z+.55), CREAM, .04)
+    for s in (-1, 1):
+        for i in range(5):
+            box((.17, .02, .17), (-.64+.22*i, y+s*.221, z+.55), WARM)
+        ball(.05, (.76, y+s*.15, z+.33), "#FFF0B8")
+    box((.02, .34, .17), (.367, y, z+.56), WARM)
+    soft_box((.42, .32, .22), (.56, y, z+.31), COPPER[2], .05)
+    box((.03, .24, .2), (.775, y, z+.3), GOLD)
+    box((.05, .44, .04), (.8, y, z+.17), "#C5D3D8")
+    # The roof and what it carries.
+    soft_box((1.22, .5, .05), (-.2, y, z+.7), COPPER[1], .02)
+    for s in (-1, 1):
+        box((1.04, .018, .02), (-.22, y+s*.2, z+.79), GOLD)
+        for u in (-.7, -.22, .26):
+            box((.018, .018, .07), (u, y+s*.2, z+.755), GOLD)
+    for u, v, w, d, h, col in ((-.56, .03, .24, .3, .16, "#C98A4B"), (-.29, -.04, .2, .26, .22, "#D8543B"), (-.05, .05, .22, .22, .13, "#F2C14E"), (.17, -.02, .16, .3, .17, "#B5713A")):
+        box((w, d, h), (u, y+v, z+.725+h/2), col)
+        box((.04, d*1.03, h*1.03), (u, y+v, z+.725+h/2), CREAM)
+    cyl(.05, .34, (-.05, y, z+.91), "#7A2F4B", 8, (90, 0, 0))
+
+
+def caravan_6():
+    """A quiet green bus."""
+    # The bus.
+    x, y = -.06, -.5
+    soft_box((1.62, .5, .56), (x, y, .43), "#7CC242", .09)
+    soft_box((1.5, .46, .1), (x-.02, y, .73), WHITE, .04)
+    for s in (-1, 1):
+        box((1.26, .02, .25), (x-.12, y+s*.247, .53), GLASS_D)
+        box((1.22, .025, .21), (x-.12, y+s*.25, .53), GLASS)
+    for i in range(4):
+        u = x-.62+.3*i
+        c.mesh([(u, y-.264, .43), (u+.06, y-.264, .43), (u+.15, y-.264, .63), (u+.09, y-.264, .63)], [(0, 1, 2, 3)], GLASS_L)
+    for u in (.24, .5):
+        box((.02, .03, .44), (x+u, y-.25, .43), WHITE)
+    box((.02, .4, .29), (x+.808, y, .52), GLASS)
+    c.mesh([(x+.82, y-.1, .4), (x+.82, y, .4), (x+.82, y+.14, .64), (x+.82, y+.04, .64)], [(0, 1, 2, 3)], GLASS_L)
+    box((1.5, .02, .05), (x-.03, y-.25, .32), WHITE)
+    for s in (-1, 1):
+        ball(.04, (x+.81, y+s*.17, .3), "#FFF3C4")
+    for u in (-.5, .46):
+        cyl(.125, .52, (x+u, y, .185), IRON, 12, (90, 0, 0))
+        cyl(.065, .535, (x+u, y, .185), WHITE, 10, (90, 0, 0))
+    solar(x-.36, y, .74, .5, .34, 0)
+    solar(x+.24, y, .74, .5, .34, 0)
+
+
+def caravan_7():
+    """A white air tram that floats."""
+    before = set(b.parts())
+    n, m = 12, 12
+    def hull(t, w, k=1.):
+        g = (1-abs(t)**3)**.5
+        return .86*t, .32*g*math.sin(w)*k, 1.24+.27*g*math.cos(w)*k
+    ts = [math.sin(math.pi*(i/m-.5)*.98) for i in range(m+1)]
+    v = [hull(t, q*tau/n) for t in ts for q in range(n)]
+    c.shade_smooth(solid(v, [(i*n+q, i*n+(q+1) % n, (i+1)*n+(q+1) % n, (i+1)*n+q) for i in range(m) for q in range(n)]+[tuple(range(n)), tuple(range(m*n, m*n+n))], SHELL))
+    for side in (-1, 1):  # a long band of glass
+        v = [hull(t, side*math.radians(w), 1.03) for t in [-.72+.17*i for i in range(9)] for w in (52, 74, 96)]
+        solid(v, [(3*i+q, 3*i+q+1, 3*i+4+q, 3*i+3+q) for i in range(8) for q in range(2)], GLASS)
+        c.mesh(v, [((3*i+q), (3*i+q+1), (3*i+4+q), (3*i+3+q))[::side] for i in range(8) for q in range(2)], GLASS)
+    v = [hull(t, math.radians(w), 1.07) for t in (.74, .86, .95) for w in (-72, -36, 0, 36, 72)]
+    c.mesh(v, [(5*i+q, 5*i+5+q, 5*i+6+q, 5*i+1+q) for i in range(2) for q in range(4)], GLASS_D)
+    c.mesh(v, [(5*i+q, 5*i+1+q, 5*i+6+q, 5*i+5+q) for i in range(2) for q in range(4)], GLASS_D)
+    pipe([(*hull(t, -math.radians(112), 1.04),) for t in [-.8+.2*i for i in range(9)]], .022, "#F2685A", 5)
+    for u in (-.5, .5):
+        for s in (-1, 1):
+            beam((u, s*.22, 1.12), (u, s*.46, 1.1), .06, SHELL)
+            halo(u, s*.52, 1.1, .13, .035, GLOW, n=12)
+    solid([(-.72+dx, d, 1.4+dz) for d in (-.02, .02) for dx, dz in ((0, 0), (.3, .08), (.02, .3), (-.12, .28))],
+          [(0, 1, 2, 3), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)], "#F2685A")
+    b.turn(later(before), math.radians(20))
+
+
+CARAVANS = {3: caravan_3, 4: caravan_4, 5: caravan_5, 6: caravan_6, 7: caravan_7}
+
+
 if __name__ == "__main__":
     generate({
         **{f"market_a{i}": (f, 2, n) for i, f, n in ((1, market_1, 3000), (2, market_2, 3200), (3, market_3, 3400), (4, market_4, 3600),
@@ -2169,6 +2206,6 @@ if __name__ == "__main__":
         **{f"tavern_a{i}": (f, 2, 3600) for i, f in enumerate((tavern_2, tavern_3, tavern_4, tavern_5, tavern_6, tavern_7), 2)},
         **{f"bakery_a{i}": (f, 2, 3600) for i, f in enumerate((bakery_2, bakery_3, bakery_4, bakery_5, bakery_6, bakery_7), 2)},
         **{f"windmill_a{i}": (f, 2, 3500) for i, f in enumerate((windmill_3, windmill_4, windmill_5, windmill_6, windmill_7), 3)},
-        **{f"clock_tower_a{i}": (f, 2, 3600) for i, f in enumerate((clock_tower_3, clock_tower_4, clock_tower_5, clock_tower_6, clock_tower_7), 3)},
-        **{f"caravan_stop_a{i}": (f, 2, 3600) for i, f in enumerate((caravan_stop_3, caravan_stop_4, caravan_stop_5, caravan_stop_6, caravan_stop_7), 3)},
+        **{f"clock_tower_a{i}": (f, 2, 3700) for i, f in enumerate((clock_tower_3, clock_tower_4, clock_tower_5, clock_tower_6, clock_tower_7), 3)},
+        **{f"caravan_stop_a{i}": (f, 2, 3700) for i, f in enumerate((caravan_stop_3, caravan_stop_4, caravan_stop_5, caravan_stop_6, caravan_stop_7), 3)},
     })
