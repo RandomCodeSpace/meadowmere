@@ -177,6 +177,17 @@
   transition: transform 0.09s;
 }
 
+/* A new village starts quietly (src/ui/quiet.ts): what does not mean anything yet keeps its place, unseen, and pops in there. */
+#ui .yet { visibility: hidden; pointer-events: none; }
+.fresh { animation: fresh 0.9s ease-out; }
+
+@keyframes fresh {
+  0% { transform: scale(0.2); opacity: 0; }
+  45% { transform: scale(1.22); opacity: 1; }
+  70% { transform: scale(0.94); }
+  100% { transform: scale(1); }
+}
+
 .tool > .art { display: block; width: 100%; height: 100%; }
 .tool:active, .stat:active, #quest:active, #sky:active, .strip .tab:active, .card:active, .btn:enabled:active, .strip .close:active { transform: scale(0.95); }
 

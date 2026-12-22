@@ -443,6 +443,8 @@ class Game {
     // background on iOS). Reloading from the save is the reliable way back.
     canvas.addEventListener('webglcontextrestored', () => location.reload());
 
+    if (loaded) this.hud.quiet.resume(this.state);
+    else this.hud.quiet.begin(this.state);
     this.hud.update(this.state);
     this.hud.loaded();
     // What's new since this player's last version waits in a letter; a brand-new village needs no history.
@@ -602,6 +604,7 @@ class Game {
     this.select(null);
     this.centreOnTown();
     this.save();
+    this.hud.quiet.begin(this.state);
     this.hud.update(this.state);
     this.hud.toast('A fresh valley. Build a cottage to begin.', 'info');
   }

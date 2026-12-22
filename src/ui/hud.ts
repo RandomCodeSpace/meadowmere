@@ -28,6 +28,7 @@ import { MerchantView, OrdersView, type StallHost, type StallId } from './orders
 import { Panel, type PanelView } from './panel';
 import { orderSource, removalDetails } from './play';
 import { RESOURCES, partsBack, purse, type Resource } from './resources';
+import { QuietStart } from './quiet';
 import { CloudView, NewsView, SettingsView, type Settings, type SettingsHost, type SettingsTab } from './settings';
 import { SkyView } from './sky';
 import { stage } from './stage';
@@ -121,6 +122,8 @@ export class Hud {
   private bubblePosY = NaN;
   private toolbar = $('#toolbar');
 
+  /** What a new village does not show yet. */
+  readonly quiet = new QuietStart((text) => this.toast(text, 'good'));
   private state: GameState | null = null;
   private buttonPointer: number | null = null;
 
@@ -255,6 +258,7 @@ export class Hud {
     this.top.update(state, clockText(skyTime(state), state.localClock === null ? 10 : 1), this.readyUpgrades.length);
     this.build.update(state, this.readyUpgrades.length);
     this.panel.update(state);
+    this.quiet.update(state);
     this.markOpen();
   }
 
