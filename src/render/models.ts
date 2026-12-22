@@ -6,7 +6,7 @@ import { packFile } from '../assets';
 import { BOUNDARY_CORNERS, BUILDINGS, STAND_INS, familyOf, type BuildingKind } from '../sim/defs';
 import { LAST_AGE, ageLookOf, lookOf } from '../sim/looks';
 import { movesByItself } from './motion';
-import { BASE_PACK_FILE, agePackFile, allModelKeys, decodePack, isGzip, splitModelKeys, type PackedModel } from './pack';
+import { BASE_PACK_FILE, LANDMARK_PACK_FILE, agePackFile, allModelKeys, decodePack, isGzip, isLandmarkModel, splitModelKeys, type PackedModel } from './pack';
 import { clusterTriangles, visibleTriangleSteps, type ViewSet } from './visible';
 
 /** Serialises gzip decompression so WebKit never runs overlapping DecompressionStream instances. */
@@ -225,6 +225,9 @@ export interface ModelPart {
   idle: boolean;
 }
 
+/** A pack that may load after the start: that of an age, or the landmarks'. */
+type PackId = number | 'landmarks';
+
 /** Maximum automatic retries for a failed age pack before pausing until next start or reconnect. */
 const MAX_AGE_RETRIES = 3;
 
@@ -248,10 +251,10 @@ export class ModelLibrary {
   /** Model keys that fell back to a placeholder block. */
   readonly missing: string[] = [];
   private placeholders = new Set<string>();
-  private loadedAges = new Set<number>();
-  private inflightAges = new Map<number, Promise<boolean>>();
-  private retryTimers = new Map<number, ReturnType<typeof setTimeout>>();
-  private retryAttempts = new Map<number, number>();
+  private loadedAges = new Set<PackId>();
+  private inflightAges = new Map<PackId, Promise<boolean>>();
+  private retryTimers = new Map<PackId, ReturnType<typeof setTimeout>>();
+  private retryAttempts = new Map<PackId, number>();
   private resolvedCache = new Map<string, string>();
   private baseUrl = '';
   private onlineBound = false;
@@ -266,6 +269,11 @@ export class ModelLibrary {
   /** True when the pack for `age` (1..LAST_AGE) has finished loading. */
   hasAge(age: number): boolean {
     return this.loadedAges.has(age);
+  }
+
+  /** True when the landmarks' pack has finished loading. */
+  get hasLandmarks(): boolean {
+    return this.loadedAges.has('landmarks');
   }
 
   /** Keys that fell back to a placeholder geometry because they were requested before loading. */
@@ -484,6 +492,8 @@ export class ModelLibrary {
       const look = lookOf(model.name.split('__')[0]!);
       // A fence keeps one shade along its whole row.
       if (look && BOUNDARY_CORNERS[look.kind] === undefined) markBuilding(model.colors, model.lit, familyOf(look.kind) === 'homes');
+      // A landmark keeps its colours too, but the leaves on it turn with the seasons.
+      if (isLandmarkModel(model.name)) markBuilding(model.colors, model.lit, false);
       if (model.name.startsWith('citizen_body')) markDyed(model.colors);
       if (model.lit) {
         for (let v = 0; v < model.lit.length; v++) if (model.lit[v]) model.colors[v * 3]! += LIT_MARK;
@@ -546,24 +556,24 @@ export class ModelLibrary {
     if (models.length > 0) this.version++;
   }
 
-  private offlinePending = new Set<number>();
-  private exhaustedAges = new Set<number>();
+  private offlinePending = new Set<PackId>();
+  private exhaustedAges = new Set<PackId>();
 
   private bindOnlineRetry(): void {
     if (this.onlineBound || typeof window === 'undefined') return;
     this.onlineBound = true;
     window.addEventListener('online', () => {
-      const due = new Set<number>([...this.retryTimers.keys(), ...this.offlinePending, ...this.exhaustedAges]);
+      const due = new Set<PackId>([...this.retryTimers.keys(), ...this.offlinePending, ...this.exhaustedAges]);
       this.offlinePending.clear();
       this.exhaustedAges.clear();
       for (const age of due) {
         this.retryAttempts.delete(age);
-        if (!this.loadedAges.has(age)) void this.ensureAge(age);
+        if (!this.loadedAges.has(age)) void this.ensurePack(age);
       }
     });
   }
 
-  private scheduleAgeRetry(age: number): void {
+  private scheduleAgeRetry(age: PackId): void {
     const attempt = this.retryAttempts.get(age) ?? 0;
     if (attempt >= MAX_AGE_RETRIES) {
       this.exhaustedAges.add(age);
@@ -576,7 +586,7 @@ export class ModelLibrary {
     if (prev !== undefined) clearTimeout(prev);
     const timer = setTimeout(() => {
       this.retryTimers.delete(age);
-      if (!this.loadedAges.has(age)) void this.ensureAge(age);
+      if (!this.loadedAges.has(age)) void this.ensurePack(age);
     }, delay);
     this.retryTimers.set(age, timer);
     this.bindOnlineRetry();
@@ -594,7 +604,17 @@ export class ModelLibrary {
     onProgress?: (done: number, total: number) => void,
     prefetch = false,
   ): Promise<boolean> {
-    if (age < 1 || age > LAST_AGE || this.loadedAges.has(age)) return Promise.resolve(true);
+    if (age < 1 || age > LAST_AGE) return Promise.resolve(true);
+    return this.ensurePack(age, onProgress, prefetch);
+  }
+
+  /** The same for the landmarks' pack: asked for by a village that shows any. */
+  ensureLandmarks(): Promise<boolean> {
+    return this.ensurePack('landmarks');
+  }
+
+  private ensurePack(age: PackId, onProgress?: (done: number, total: number) => void, prefetch = false): Promise<boolean> {
+    if (this.loadedAges.has(age)) return Promise.resolve(true);
     if (!this.baseUrl || this.exhaustedAges.has(age)) return Promise.resolve(false);
     const existing = this.inflightAges.get(age);
     if (existing) return existing;
@@ -603,7 +623,7 @@ export class ModelLibrary {
       clearTimeout(prevTimer);
       this.retryTimers.delete(age);
     }
-    const url = `${this.baseUrl}${packFile(agePackFile(age))}`;
+    const url = `${this.baseUrl}${packFile(age === 'landmarks' ? LANDMARK_PACK_FILE : agePackFile(age))}`;
     const task = (async (): Promise<boolean> => {
       try {
         if (prefetch && typeof navigator !== 'undefined' && navigator.onLine === false) {
@@ -622,7 +642,7 @@ export class ModelLibrary {
         this.exhaustedAges.delete(age);
         return true;
       } catch (error) {
-        console.warn(`Could not load age ${age} models; will retry later.`, error);
+        console.warn(`Could not load ${age === 'landmarks' ? 'landmark' : `age ${age}`} models; will retry later.`, error);
         this.scheduleAgeRetry(age);
         return false;
       } finally {

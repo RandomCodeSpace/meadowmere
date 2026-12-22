@@ -14,7 +14,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateSync, gzipSync, inflateSync, constants } from 'node:zlib';
 import {
-  BASE_PACK_FILE, LIT_COLORS, PACK_MAGIC, PACK_VERSION, agePackFile, allModelKeys, octDecode,
+  BASE_PACK_FILE, LANDMARK_PACK_FILE, LIT_COLORS, PACK_MAGIC, PACK_VERSION, agePackFile, allModelKeys, landmarkModelKeys, octDecode,
   splitModelKeys, thumbnailKeys,
 } from '../src/render/pack.ts';
 
@@ -383,6 +383,12 @@ function shippedModelKeys(parts, military = false) {
   return keys;
 }
 
+/** The landmarks with their moving parts. */
+function shippedLandmarkKeys(parts) {
+  const own = new Set(landmarkModelKeys());
+  return [...own, ...Object.keys(parts).filter((key) => own.has(key.split('__')[0]))];
+}
+
 function packModelKeys(keys, parts, compress = true) {
   const missing = [];
   const models = [];
@@ -422,8 +428,8 @@ export function buildModelPack(options = {}) {
 }
 
 /**
- * Builds the split model packs: one base file (models without an age) and one
- * file per age (`models-a1.bin`..`models-a<LAST_AGE>.bin`).
+ * Builds the split model packs: one base file (models without an age), one
+ * file per age (`models-a1.bin`..`models-a<LAST_AGE>.bin`) and one for the landmarks.
  * @param {{ compress?: boolean, military?: boolean }} [options]
  * @returns {{ files: Map<string, { bytes: Uint8Array, count: number }>, missing: string[], count: number }}
  */
@@ -443,6 +449,10 @@ export function buildModelPacks(options = {}) {
     missing.push(...pack.missing);
     count += pack.count;
   }
+  const landmarks = packModelKeys(shippedLandmarkKeys(parts), parts, options.compress);
+  files.set(LANDMARK_PACK_FILE, { bytes: landmarks.bytes, count: landmarks.count });
+  missing.push(...landmarks.missing);
+  count += landmarks.count;
   return { files, missing, count };
 }
 
@@ -1120,7 +1130,7 @@ export function gameAssets() {
         const path = (req.url ?? '').split('?')[0];
         let body = null;
         let type = '';
-        const packMatch = /\/(models-(?:base|a[1-7])\.bin)$/.exec(path);
+        const packMatch = /\/(models-(?:base|a[1-7]|landmarks)\.bin)$/.exec(path);
         if (packMatch) {
           const p = currentPacks();
           if (p.missing.length) server.config.logger.warn(`[models] no GLB for: ${p.missing.join(', ')}`);

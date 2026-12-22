@@ -7,6 +7,8 @@ import { Controls, type Point } from './input/controls';
 import { ModelLibrary } from './render/models';
 import { loadLand } from './render/terrain';
 import { GameRenderer, MAX_SPAN } from './render/renderer';
+import { stepsFromLink } from './render/landmarkview';
+import { FINISHED } from './render/landmarks';
 import { greetCitizen, setStressWalkers } from './sim/citizens';
 import {
   BASE_KIND, BUILDINGS, CANAL_DIG_SECONDS, CROPS, ERAS, FISH, FISH_REACH, GOOD_INFO, IRRIGATION_GROWTH,
@@ -453,6 +455,13 @@ class Game {
       this.frozenAt = Date.now();
       this.contextLost = true;
     });
+    // A step of a landmark is done: the camera glides there, and as it arrives the step springs up.
+    renderer.landmarks.onStep = (site) => {
+      if (this.editor || this.stroke || this.map.isOpen || this.tool.type !== 'none' || renderer.eraAnimating) return;
+      this.closeBubble();
+      this.glideTo(site.x, site.z);
+    };
+    renderer.onLandmark = (step) => this.audio.play(step === FINISHED ? 'era' : 'quest');
     // The graphics memory was taken away (common after a long time in the
     // background on iOS). Reloading from the save is the reliable way back.
     canvas.addEventListener('webglcontextrestored', () => location.reload());
@@ -2237,9 +2246,10 @@ function registerServiceWorker(game: Game): void {
   });
   const warmAges = (worker: ServiceWorker | null | undefined): void => {
     if (!worker || !navigator.onLine) return;
-    const priority = neededAges(game.state);
+    const priority: (number | string)[] = neededAges(game.state);
     const next = nextAgeFor(game.state.era);
     if (next && !priority.includes(next)) priority.push(next);
+    if (game.renderer.landmarks.any) priority.push('landmarks');
     worker.postMessage({ type: 'cache-all-ages', priority });
   };
   sw.register('./sw.js').then((registration) => {
@@ -2297,6 +2307,8 @@ async function boot(): Promise<void> {
       },
     });
     const renderer = new GameRenderer(canvas, models, await land);
+    // `?landmarks=3` shows every landmark finished, `?landmarks=hollow_tree:2,ice_cave:1` some of them: only to look at, nothing is saved.
+    renderer.testLandmarks = stepsFromLink(location.search);
     const game = new Game(canvas, renderer, loaded, saved);
     if (models.missing.length > 0) game.warnMissingModels();
     (window as unknown as { meadowmere: Game }).meadowmere = game;

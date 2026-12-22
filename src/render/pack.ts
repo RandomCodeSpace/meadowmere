@@ -39,7 +39,29 @@ export const PACK_VERSION = 1;
 export const BASE_PACK_FILE = 'models-base.bin';
 export const agePackFile = (age: number): string => `models-a${age}.bin`;
 export const AGE_PACK_FILES: readonly string[] = Array.from({ length: LAST_AGE }, (_, i) => agePackFile(i + 1));
-export const ALL_PACK_FILES: readonly string[] = [BASE_PACK_FILE, ...AGE_PACK_FILES];
+
+/** The old places of the outer regions, by area (docs/research.md, "Landmarks"). Models: `<name>_<step>`, step 0 to 3 (art/landkit.py), each with a `_far`. */
+export const LANDMARKS = {
+  coast: ['old_lighthouse', 'sunken_harbour', 'whale_bones'],
+  mountains: ['hot_spring', 'star_watch', 'ice_cave'],
+  forest: ['hollow_tree', 'stone_circle', 'water_wheel'],
+  road: ['travellers_inn', 'stone_bridge', 'ancient_gate'],
+} as const;
+export type LandmarkArea = keyof typeof LANDMARKS;
+export type LandmarkKind = (typeof LANDMARKS)[LandmarkArea][number];
+export const LANDMARK_KINDS: readonly LandmarkKind[] = Object.values(LANDMARKS).flat();
+/** Ruin, cleared, being built, finished. */
+export const LANDMARK_STEPS = 4;
+/** Their models have a pack of their own: only a village that shows landmarks loads it, after the first frame. */
+export const LANDMARK_PACK_FILE = 'models-landmarks.bin';
+export const ALL_PACK_FILES: readonly string[] = [BASE_PACK_FILE, ...AGE_PACK_FILES, LANDMARK_PACK_FILE];
+
+/** True for a landmark's model, its far model or one of its moving parts. */
+export const isLandmarkModel = (name: string): boolean => LANDMARK_KINDS.some((kind) => name.startsWith(`${kind}_`));
+
+export function landmarkModelKeys(): string[] {
+  return LANDMARK_KINDS.flatMap((kind) => Array.from({ length: LANDMARK_STEPS }, (_, step) => [`${kind}_${step}`, `${kind}_${step}_far`]).flat());
+}
 
 /** The age pack (1..LAST_AGE) a model or moving part belongs to, or 0 for the base pack. */
 export function packAgeOf(name: string): number {

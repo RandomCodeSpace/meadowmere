@@ -43,11 +43,13 @@ import { LIGHTENED, LIGHTENED_STAND_INS, NATURE, quarterTurnViews } from './visi
 /** True for models made lighter in the background (see ModelLibrary.lighten). */
 const lightened = (key: string): boolean => LIGHTENED.has(key) || LIGHTENED_STAND_INS.has(key);
 import { WildLand } from './wild';
-import { fitView, fitWorld } from './view';
+import { LANDMARK_VIEW, fitView, fitWorld } from './view';
 import { BORDER, Border } from './border';
 import type { LandFile } from './landfile';
 import { OWN_COLOR, patchSoil, soilUniforms } from './soil';
 import { LAMP, LighthouseLight, Ships } from './harbour';
+import { Landmarks } from './landmarkview';
+import { FINISHED, type LandmarkSteps } from './landmarks';
 import { UNMARK_VERTEX, dyeCloth, type ModelLibrary } from './models';
 
 // The camera never rotates, so its axes are constants.
@@ -1065,6 +1067,7 @@ export class GameRenderer {
   private smokeClock = 0;
   private smokeRound = 0;
   private smokeColor = srgb(SMOKE_COLOR);
+  private mistColor = srgb(0xdcf3ff);
   private cropColors = new Map<CropKind, [THREE.Color, THREE.Color]>();
   private dustColor = srgb(DUST_COLOR);
   private sparkleColor = srgb(SPARKLE_COLOR);
@@ -1198,6 +1201,11 @@ export class GameRenderer {
     this.lighthouse = new LighthouseLight(this.scene, RIGHT, UP);
     this.ships = new Ships(this.scene, models, (shader) => this.wild.patch(shader));
     this.water = new Water(this.scene, this.wild, this.atmosphere, this.lighthouse.onWater, this.ships.wakes);
+    this.landmarks = new Landmarks(this.scene, models, this.material);
+    this.landmarks.onShow = (site, y, step) => {
+      this.landmarkBurst(site.x, y, site.z, site.half, step);
+      this.onLandmark?.(step);
+    };
     const makeOverlay = (geo: THREE.BufferGeometry, cap: number): THREE.InstancedMesh => {
       const m = new THREE.InstancedMesh(geo, this.material, cap);
       m.frustumCulled = false;
@@ -1314,7 +1322,7 @@ export class GameRenderer {
     out.x = this.view.x;
     out.z = this.view.z;
     out.span = this.view.span;
-    fitView(out, this.width, this.height, MAP_W, MAP_H, MIN_SPAN, MAX_SPAN, cover);
+    fitView(out, this.width, this.height, MAP_W, MAP_H, MIN_SPAN, MAX_SPAN, cover, this.landmarks.any ? LANDMARK_VIEW : 0);
     return out;
   }
 
@@ -1325,7 +1333,7 @@ export class GameRenderer {
   applyView(): void {
     const v = this.view;
     if (this.world) fitWorld(v, this.width, this.height, MAP_W, MAP_H, BORDER);
-    else fitView(v, this.width, this.height, MAP_W, MAP_H, MIN_SPAN, MAX_SPAN, this.coverBottom);
+    else fitView(v, this.width, this.height, MAP_W, MAP_H, MIN_SPAN, MAX_SPAN, this.coverBottom, this.landmarks.any ? LANDMARK_VIEW : 0);
     const short = Math.min(this.width, this.height);
     this.halfW = (v.span * this.width) / short / 2;
     this.halfH = (v.span * this.height) / short / 2;
@@ -1778,7 +1786,21 @@ export class GameRenderer {
 
   private arranging = false;
 
+  /** The landmarks (see landmarkview.ts), and the steps the test link gives them in place of the village's own. */
+  readonly landmarks: Landmarks;
+  testLandmarks: LandmarkSteps | null = null;
+  /** Told when a step of a landmark, done while the village runs, springs up. */
+  onLandmark: ((step: number) => void) | null = null;
+
+  /** How far each landmark of a village is, or null for a village that knows of none: then nothing of them is drawn. */
+  private landmarkSteps(state: GameState): LandmarkSteps | null {
+    return this.testLandmarks ?? (state as GameState & { landmarks?: LandmarkSteps }).landmarks ?? null;
+  }
+
   private syncBuildings(state: GameState): void {
+    const landmarks = this.landmarkSteps(state);
+    // The land itself changes with them: it is laid anew. Not while the village is being rearranged.
+    if (this.lastState && !this.arranging && this.landmarks.any !== (landmarks !== null)) this.lastState = null;
     if (state !== this.lastState) {
       // A different village was loaded: start from nothing.
       this.endPartMotion();
@@ -1794,9 +1816,12 @@ export class GameRenderer {
       this.lastWaterRev = -1;
       this.canalPhases.clear();
       this.coast = { seed: state.seed, waterVersion: state.waterVersion, headlands: state.headlands };
-      const land = this.border.build(this.coast);
+      const land = this.border.build(this.coast, landmarks !== null);
+      this.landmarks.place(land, this.border.terrain!);
       this.grass = grassColors(state.seed, (x, y) => land.sand(x, y));
-      this.lighthouse.place(land.sea ? this.border.terrain!.heightAt(LAMP.x, LAMP.z) : null);
+      // As a landmark it is lit only once it is whole (see syncLandmarks).
+      this.lighthouse.place(land.sea && !landmarks ? this.border.terrain!.heightAt(LAMP.x, LAMP.z) : null);
+      this.landmarkRev = -1;
       this.ships.chart(land);
       this.shores = shoresOf(this.coast, land.stacks(), land);
       // A village was loaded: its land shows as it is, without a fade, under its own sky.
@@ -1810,6 +1835,7 @@ export class GameRenderer {
       this.lastRev = -1;
       this.shownEra = this.heldEra ?? state.era;
     }
+    if (landmarks) this.syncLandmarks(landmarks);
     if (this.models.version !== this.modelsVersion && this.lastRev !== -1) {
       this.refreshLoadedModels(state);
     }
@@ -2235,6 +2261,60 @@ export class GameRenderer {
     this.nextCropAt = nextAt;
   }
 
+  private landmarkRev = -1;
+
+  private syncLandmarks(steps: LandmarkSteps): void {
+    const marks = this.landmarks;
+    marks.sync(steps, this.clock);
+    if (marks.rev === this.landmarkRev) return;
+    this.landmarkRev = marks.rev;
+    this.glowRev = -1;
+    this.shadowsDirty = true;
+    this.lighthouse.place(marks.lamp);
+  }
+
+  /** A step of a landmark is done: dust from its foot and a shower of light, and fireworks once it is whole again. */
+  private landmarkBurst(x: number, y: number, z: number, half: number, step: number): void {
+    const p = this.particles;
+    for (let i = 0; i < 34; i++) {
+      const a = (i / 34) * Math.PI * 2;
+      p.spawn(
+        x + Math.cos(a) * half * 0.8, y + 0.15, z + Math.sin(a) * half * 0.8, Math.cos(a) * 1.5, 0.35 + Math.random() * 0.4, Math.sin(a) * 1.5,
+        1.1 + Math.random() * 0.5, 0.42 + Math.random() * 0.3, -0.02, 2.2, this.dustColor, 0.3, 0, 0.6,
+      );
+    }
+    for (let i = 0; i < 46; i++) {
+      const a = i * 2.39996;
+      const r = half * Math.sqrt((i + 0.5) / 46);
+      p.spawn(
+        x + Math.cos(a) * r, y + 0.3 + Math.random() * 1.6, z + Math.sin(a) * r, Math.cos(a) * 0.3, 1.7 + Math.random() * 1.7, Math.sin(a) * 0.3,
+        1.2 + Math.random() * 0.8, 0.14 + Math.random() * 0.1, -0.04, 1.1, this.sparkleColor,
+      );
+    }
+    if (step === FINISHED) this.eraBurst(x, z);
+  }
+
+  /** Steam from the hot spring, cold mist that rolls out of the ice cave, smoke from the inn. */
+  private puffLandmarks(cap: number, reach: number): void {
+    const vents = this.landmarks.vents;
+    for (let i = 0; i < vents.length && this.particles.count < cap; i++) {
+      const v = vents[i]!;
+      if ((i + this.smokeRound) % v.every !== 0 || Math.abs(v.x - this.view.x) > reach || Math.abs(v.z - this.view.z) > reach) continue;
+      const wide = (Math.random() - 0.5) * 0.5;
+      if (v.cold) {
+        this.particles.spawn(
+          v.x + wide, v.y, v.z - wide, 0.3 + Math.random() * 0.14, 0.02, 0.3 + Math.random() * 0.14,
+          3 + Math.random() * 0.9, 0.85 + Math.random() * 0.4, 0.004, 0.45, this.mistColor, 0.12, 0, 0.9,
+        );
+      } else {
+        this.particles.spawn(
+          v.x + wide, v.y, v.z - wide, 0.05, 0.34 + Math.random() * 0.16, -0.05,
+          2.6 + Math.random() * 0.9, 0.55 + Math.random() * 0.3, -0.06, 0.7, this.smokeColor, 0.4, 0, 0.7,
+        );
+      }
+    }
+  }
+
   /** Smoke from the chimneys of lived-in homes and the tavern. */
   private puffSmoke(dt: number): void {
     this.smokeClock += dt;
@@ -2246,6 +2326,7 @@ export class GameRenderer {
     const smokeCap = MAX_PARTICLES >> 1;
     if (this.particles.count >= smokeCap) return;
     const reach = this.view.span * 1.7 + 4;
+    this.puffLandmarks(smokeCap, reach);
     for (const b of this.smokers) {
       if (this.particles.count >= smokeCap) break;
       if ((b.id + this.smokeRound) % 3 !== 0) continue;
@@ -3563,6 +3644,7 @@ export class GameRenderer {
       }
     }
     for (const b of this.ships.berths) spots.push(b.x + 1.6, 2, b.z + 1.6, -3);
+    this.landmarks.lamps(spots);
     this.lampGlows.set(spots);
     spots.length = lamps;
   }
@@ -3655,6 +3737,8 @@ export class GameRenderer {
     // The windmills turn and the flags fly with the wind.
     this.sailAngle = (this.sailAngle + dt * (0.25 + 1.6 * sky.wind)) % (Math.PI * 2000);
     this.flagPhase = (this.flagPhase + dt * 2.6 * (0.7 + 1.3 * sky.wind)) % (Math.PI * 2000);
+
+    if (this.landmarks.any) this.landmarks.update(this.detail === Detail.Far, time, this.shows, this.sailAngle, this.flagPhase, sky.wind, this.wheelAngle);
 
     this.ground.setBloom(atmo.winter < 0.6);
     this.ground.setBuried(atmo.uniforms.uSnow.value.w > 0.72);

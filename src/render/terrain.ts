@@ -14,6 +14,7 @@ import { MAP_H, MAP_W } from '../sim/defs';
 import { RIVER_HALF, hash2 } from '../sim/state';
 import type { BorderLand } from './border';
 import { LAMP } from './harbour';
+import { onPad, padAt, type LandmarkSite } from './landmarks';
 import { LAND_BORDER, LAND_RES, readLand, type LandFile } from './landfile';
 import { gunzip } from './models';
 import { isGzip } from './pack';
@@ -39,6 +40,9 @@ export const CANOPY_FULL = 27;
 /** How much of a wood is drawn as raised land at a distance past the map, 0 to 1. */
 export const canopyAt = (past: number): number => smooth(CANOPY_FROM, CANOPY_FULL, past);
 
+/** The highest a landmark's level ground lies above the map, in tiles. */
+const PAD_TOP = 1.4;
+
 /** Height that fills the texture's range, in tiles. */
 export const LAND_TOP = 24;
 
@@ -58,8 +62,15 @@ export class Terrain {
     const W = (this.width = file.width);
     const H = (this.height = file.height);
     const h = (this.heights = file.heights.slice());
+    // How high the level ground of each landmark lies: as the land there, but never far above the map.
+    for (const site of land.landmarks) {
+      if (!onPad(site)) continue;
+      const i = Math.round((site.x + LAND_BORDER) * LAND_RES);
+      const j = Math.round((site.z + LAND_BORDER) * LAND_RES);
+      this.pads.push({ site, y: Math.min(PAD_TOP, Math.max(0, this.shaped(site.x, site.z, h[j * W + i]!))) });
+    }
     for (let j = 0; j < H; j++) {
-      for (let i = 0; i < W; i++) h[j * W + i] = this.shaped(i / LAND_RES - LAND_BORDER, j / LAND_RES - LAND_BORDER, h[j * W + i]!);
+      for (let i = 0; i < W; i++) h[j * W + i] = this.levelled(i / LAND_RES - LAND_BORDER, j / LAND_RES - LAND_BORDER, h[j * W + i]!);
     }
     const shelter = this.shelter();
     const shape = new Uint8Array(W * H * 4);
@@ -168,7 +179,16 @@ export class Terrain {
   }
 
   private coverData: Uint8Array;
+  private pads: { site: LandmarkSite; y: number }[] = [];
   private sums = new Float32Array((MAP_W * LAND_RES / 2 + 1) * (MAP_H * LAND_RES / 2 + 1) * 3);
+
+  /** The finished height at a point: that of the land, level where a landmark stands. */
+  private levelled(x: number, z: number, baked: number): number {
+    let h = this.shaped(x, z, baked);
+    if (x >= 0 && z >= 0 && x <= MAP_W && z <= MAP_H) return h;
+    for (const { site, y } of this.pads) h += (y - h) * padAt(site, x, z);
+    return h;
+  }
 
   /** The baked height at a point, cut by the village's river, road and coast. */
   private shaped(x: number, z: number, baked: number): number {

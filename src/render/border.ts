@@ -25,6 +25,7 @@ import { MAP_H, MAP_W } from '../sim/defs';
 import { RIVER_HALF, ROAD_Y, hash2, riverCentre, smoothNoise } from '../sim/state';
 import { groundAt } from './ground';
 import { LAMP } from './harbour';
+import { landmarkSites, woodsBy, type LandmarkSite } from './landmarks';
 import type { LandFile } from './landfile';
 import type { ModelLibrary } from './models';
 import { ROAD_HALF, ROAD_PAST } from './soil';
@@ -87,8 +88,10 @@ export class BorderLand {
   private shores: Float64Array;
 
   private coast: Shoreline;
+  /** The landmarks of a village that has them: the ground is level under them and clear of trees. */
+  readonly landmarks: readonly LandmarkSite[];
 
-  constructor(readonly village: CoastVillage) {
+  constructor(readonly village: CoastVillage, landmarks = false) {
     this.coast = new Shoreline(village);
     this.seed = village.seed;
     this.sea = village.headlands !== NO_SEA;
@@ -100,6 +103,7 @@ export class BorderLand {
       for (let d = -2; d <= 2; d++) sum += coastAt(village, FIRST_ROW + k + d) * (3 - Math.abs(d));
       this.shores[k] = sum / 9;
     }
+    this.landmarks = landmarks ? landmarkSites(this) : [];
   }
 
   /** The x where the land ends at height `z`, a smooth line. Infinity without a sea. */
@@ -214,7 +218,8 @@ export class BorderLand {
     const n = smoothNoise(x, z, 15, this.seed + 71) * 0.62 + smoothNoise(x, z, 6, this.seed + 72) * 0.38 + south * 0.13;
     const d = this.distance(x, z);
     return smooth(0.485, 0.525, n) * smooth(9, 6, h) * smooth(1.1, 0.7, slope) * smooth(0.5, 2.5, d) * smooth(1.5, 4, this.inland(x, z))
-      * smooth(RIVER_HALF + 1, RIVER_HALF + 3, this.riverDistance(x, z)) * (x < 0 ? smooth(1.8, 4, Math.abs(z - this.roadZ(x))) : 1);
+      * smooth(RIVER_HALF + 1, RIVER_HALF + 3, this.riverDistance(x, z)) * (x < 0 ? smooth(1.8, 4, Math.abs(z - this.roadZ(x))) : 1)
+      * woodsBy(this.landmarks, x, z);
   }
 
   /** Colour of open, level ground at a point, into `out`: at the map's edge the valley's own (see groundAt), turning to each side's land within a few tiles. */
@@ -337,13 +342,13 @@ export class Border {
     scene.add(this.group);
   }
 
-  /** Builds the scenery round a village. Does nothing when it is already built for one with the same land. Returns its land. */
-  build(village: CoastVillage): BorderLand {
-    const key = `${village.seed} ${village.waterVersion} ${village.headlands}`;
+  /** Builds the scenery round a village, with room for its landmarks when it has them. Does nothing when it is already built for one with the same land. Returns its land. */
+  build(village: CoastVillage, landmarks = false): BorderLand {
+    const key = `${village.seed} ${village.waterVersion} ${village.headlands} ${landmarks}`;
     if (this.land && key === this.built) return this.land;
     this.built = key;
     this.clear();
-    const land = this.land = new BorderLand({ seed: village.seed, waterVersion: village.waterVersion, headlands: village.headlands });
+    const land = this.land = new BorderLand({ seed: village.seed, waterVersion: village.waterVersion, headlands: village.headlands }, landmarks);
     this.terrain?.dispose();
     const terrain = this.terrain = new Terrain(this.file, land, (x, z, h, slope) => land.wood(x, z, h, slope));
     this.soil.uShape!.value = terrain.shape;
@@ -523,7 +528,7 @@ export class Border {
           continue;
         }
         if (x < 0 && Math.abs(z - land.roadZ(x)) < 1.8) continue;
-        if (Math.hypot(x - LAMP.x, z - LAMP.z) < 2.4) continue;
+        if (Math.hypot(x - LAMP.x, z - LAMP.z) < 2.4 || woodsBy(land.landmarks, x, z) < 0.55) continue;
         const y = terrain.heightAt(x, z);
         const wood = terrain.woodAt(x, z);
         if (y > 9) continue;
@@ -547,7 +552,8 @@ export class Border {
         }
       }
     }
-    if (land.sea) prop('lighthouse', LAMP.x, terrain.heightAt(LAMP.x, LAMP.z), LAMP.z, 0, LAMP.size);
+    // With landmarks the lighthouse is one of them (see landmarkview.ts).
+    if (land.sea && land.landmarks.length === 0) prop('lighthouse', LAMP.x, terrain.heightAt(LAMP.x, LAMP.z), LAMP.z, 0, LAMP.size);
     prop(ROAD_SIGN, -1.6, 0, ROAD_Y - 0.4, 0, 1);
     for (const [k, [x, z, size]] of land.stacks().entries()) prop(pick(['outcrop_far', 'outcrop_2_far', 'outcrop_3_far'], hash2(k, 5, s + 673)), x, 0, z, k * 1.7, size, 0.25);
     return { props, trees };
