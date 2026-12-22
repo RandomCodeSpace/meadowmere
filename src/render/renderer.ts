@@ -371,6 +371,8 @@ interface Wiggle {
 }
 
 const WIGGLE_SECONDS = 0.4;
+/** How long a newcomer waves: rocking from side to side with little hops. */
+const WAVE_SECONDS = 1.8;
 const LEAF_COLORS = [0x6bb847, 0x8ed45e, 0xc3e069];
 const APPLE_COLOR = 0xe8483c;
 const ROCK_DUST_COLORS = [0xb9b0a1, 0xd8d1c5];
@@ -778,6 +780,14 @@ class Crowd {
     this.pokes.set(id, time);
   }
 
+  /** The villager who waves, and since when. */
+  private waver = { id: 0, at: 0 };
+
+  wave(id: number, time: number): void {
+    this.waver.id = id;
+    this.waver.at = time;
+  }
+
   /** `trades`: the trade of each home near a workplace (see `homeTrades`); some of its villagers wear its hat. */
   update(citizens: Citizen[], trades: ReadonlyMap<number, Trade>, alpha: number, time: number, dt: number): number {
     if (citizens.length > this.capacity) {
@@ -828,6 +838,16 @@ class Crowd {
           bob += Math.max(0, Math.sin(p * Math.PI)) * 0.14;
         }
       }
+      // Waving: leaning to one side and the other, as it shows on the screen.
+      let lean = 0;
+      if (c.id === this.waver.id) {
+        const p = (time - this.waver.at) / WAVE_SECONDS;
+        if (p >= 1) this.waver.id = 0;
+        else if (p >= 0) {
+          lean = Math.sin(p * Math.PI * 6) * 0.3 * (1 - p);
+          bob += Math.abs(Math.sin(p * Math.PI * 3)) * 0.12 * (1 - p);
+        }
+      }
       const cos = Math.cos(yaw) * wide;
       const sin = Math.sin(yaw) * wide;
 
@@ -839,7 +859,7 @@ class Crowd {
       const bn = bodyCounts[bi]!++;
       const o = bn * 16;
       bodies[o] = cos * size; bodies[o + 1] = 0; bodies[o + 2] = -sin * size; bodies[o + 3] = 0;
-      bodies[o + 4] = 0; bodies[o + 5] = tall * size; bodies[o + 6] = 0; bodies[o + 7] = 0;
+      bodies[o + 4] = lean * size; bodies[o + 5] = tall * size; bodies[o + 6] = -lean * size; bodies[o + 7] = 0;
       bodies[o + 8] = sin * size; bodies[o + 9] = 0; bodies[o + 10] = cos * size; bodies[o + 11] = 0;
       bodies[o + 12] = x; bodies[o + 13] = bob; bodies[o + 14] = z; bodies[o + 15] = 1;
       const tint = this.tints[c.tint % this.tints.length]!;
@@ -851,7 +871,7 @@ class Crowd {
       const heads = this.heads[hi]!.instanceMatrix.array as Float32Array;
       const ho = headCounts[hi]!++ * 16;
       heads[ho] = cos; heads[ho + 1] = 0; heads[ho + 2] = -sin; heads[ho + 3] = 0;
-      heads[ho + 4] = 0; heads[ho + 5] = tall; heads[ho + 6] = 0; heads[ho + 7] = 0;
+      heads[ho + 4] = lean; heads[ho + 5] = tall; heads[ho + 6] = -lean; heads[ho + 7] = 0;
       heads[ho + 8] = sin; heads[ho + 9] = 0; heads[ho + 10] = cos; heads[ho + 11] = 0;
       heads[ho + 12] = x; heads[ho + 13] = bob; heads[ho + 14] = z; heads[ho + 15] = 1;
 
@@ -3239,6 +3259,46 @@ export class GameRenderer {
     }
   }
 
+  /** A few blades of grass (or a little snow) fly up where a finger brushed the open ground. */
+  grassBurst(x: number, y: number): void {
+    const snow = this.atmosphere.uniforms.uSnow.value.w > 0.4;
+    for (let i = 0; i < 5; i++) {
+      const angle = (i + Math.random()) * Math.PI * 0.4;
+      const speed = 0.2 + Math.random() * 0.4;
+      this.particles.spawn(
+        x + Math.cos(angle) * 0.12, 0.06, y + Math.sin(angle) * 0.12,
+        Math.cos(angle) * speed, 0.7 + Math.random() * 0.5, Math.sin(angle) * speed,
+        0.5 + Math.random() * 0.2, 0.07 + Math.random() * 0.03, 0.4, 2.2, snow ? this.splashColor : this.leafColors[i % 2]!,
+      );
+    }
+  }
+
+  /** The ship or rowing boat under a finger: where it floats, or null. */
+  boatUnder(sx: number, sy: number): { x: number; y: number; ship: boolean } | null {
+    const tile = Math.min(this.width, this.height) / this.view.span;
+    const look = (mesh: THREE.InstancedMesh | null, height: number, reach: number, ship: boolean): { x: number; y: number; ship: boolean } | null => {
+      if (!mesh?.visible) return null;
+      const m = mesh.instanceMatrix.array;
+      for (let i = 0; i < mesh.count; i++) {
+        const x = m[i * 16 + 12]!;
+        const y = m[i * 16 + 14]!;
+        const p = this.groundToScreen(x, y, height, this.boatPt);
+        if (Math.hypot(p.x - sx, p.y - sy) < Math.max(22, reach * tile)) return { x, y, ship };
+      }
+      return null;
+    };
+    return look(this.boaters.drawn, 0.2, 0.7, false) ?? look(this.ships.drawn, 0.9, 1.5, true);
+  }
+
+  private boatPt = { x: 0, y: 0 };
+
+  /** Those aboard answer a greeting: the ship rocks, and rings go out over the water. */
+  hailBoat(x: number, y: number): void {
+    this.ships.hail(x, y, this.clock);
+    this.ripples.spawn(x, y, 1.1, 2.2, 0);
+    this.ripples.spawn(x, y, 1.2, 2.8, 0.3);
+  }
+
   /** Soft stone dust puff when a rock is tapped. */
   rockDustBurst(x: number, y: number): void {
     for (let i = 0; i < 8; i++) {
@@ -3332,6 +3392,11 @@ export class GameRenderer {
 
   pokeCitizen(id: number): void {
     this.crowd.poke(id, this.clock);
+  }
+
+  /** A villager who has just moved in says hello. */
+  waveCitizen(id: number): void {
+    this.crowd.wave(id, this.clock);
   }
 
   pokeAnimal(penId: number, index: number): void {

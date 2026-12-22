@@ -1,7 +1,7 @@
 // Wires everything together: loads models and the saved village, runs the
 // fixed-step simulation, and turns touches into game actions.
 
-import { NEWEST_CHANGE, unseenChanges, type ChangeEntry } from './ui/changelog';
+import { NEWEST_CHANGE, unseenChanges } from './ui/changelog';
 import type { GameAudio, Sfx } from './audio';
 import { Controls, type Point } from './input/controls';
 import { ModelLibrary } from './render/models';
@@ -92,6 +92,15 @@ type Stroke = { start: Point; begun: boolean } & (
   /** `first` is what the finger went down on: its roof or its marker can show over other ground. */
   | { type: 'harvest'; count: number; first?: Building | null }
 );
+
+/** In this many first homes the first villager to move in says hello by name; later every so many villagers, one does. */
+const GREET_HOMES = 5;
+const GREET_EVERY = 10;
+/** Seconds after which moving in is no longer news. */
+const GREET_WITHIN = 25;
+
+/** Away for this long (ms), the player is welcomed back. */
+const AWAY_MS = 30 * 60 * 1000;
 
 /** Moving part reaction played on tap (PR #41 split models), keyed by BASE_KIND. */
 const TAP_PARTS: Partial<Record<BuildingKind, [string, 'swing' | 'shake' | 'spin']>> = {
@@ -246,7 +255,6 @@ class Game {
   private frames: number[] = [];
   private perfSince = performance.now();
   /** Updates this player has not read about yet, shown once nothing else is open. */
-  private whatsNew: ChangeEntry[] = [];
 
   constructor(
     private canvas: HTMLCanvasElement,
@@ -297,6 +305,9 @@ class Game {
       reset: () => this.reset(),
       goal: () => this.goalHelp(),
       map: () => this.flyUp(),
+      newsRead: () => {
+        try { localStorage.setItem(WHATS_NEW_KEY, NEWEST_CHANGE); } catch { /* The letter comes again next time. */ }
+      },
       move: (building) => this.edit(building),
       mark: (ids) => renderer.setBehind(ids),
       show: (building) => this.goTo({ ...centreOf(building), count: 1, building }),
@@ -434,11 +445,12 @@ class Game {
 
     this.hud.update(this.state);
     this.hud.loaded();
-    // What's new since this player's last version; a brand-new village needs no history.
+    // What's new since this player's last version waits in a letter; a brand-new village needs no history.
     try {
-      if (saved) this.whatsNew = unseenChanges(localStorage.getItem(WHATS_NEW_KEY));
+      if (saved) this.hud.offerNews(unseenChanges(localStorage.getItem(WHATS_NEW_KEY)));
       else localStorage.setItem(WHATS_NEW_KEY, NEWEST_CHANGE);
     } catch { /* No storage: skip the note. */ }
+    if (loaded && saved) this.welcomeBack(Date.now() - saved.savedAt);
     requestAnimationFrame(this.frame);
   }
 
@@ -594,8 +606,19 @@ class Game {
     this.hud.toast('A fresh valley. Build a cottage to begin.', 'info');
   }
 
+  /** After a while away: the village stood still, and this is what it was busy with. Nothing is ever lost or missed. */
+  private welcomeBack(awayMs: number): void {
+    if (!(awayMs >= AWAY_MS)) return;
+    this.hud.toast('Your village waited for you', 'good');
+    const goal = currentQuest(this.state)?.quest.text;
+    if (goal) this.hud.toast(`🎯 ${goal}`, 'info');
+  }
+
+  private hiddenAt = 0;
+
   private onVisibility(): void {
     if (document.hidden) {
+      this.hiddenAt = Date.now();
       this.save(true);
       return;
     }
@@ -608,6 +631,7 @@ class Game {
     this.syncClock();
     this.lastFrame = performance.now();
     this.accumulator = 0;
+    if (this.hiddenAt) this.welcomeBack(Date.now() - this.hiddenAt);
     this.hud.cloud?.sync('resume');
   }
 
@@ -767,7 +791,8 @@ class Game {
     const t = bubble.target;
     const pt = this.bubblePt;
     switch (t.type) {
-      case 'citizen': {
+      case 'citizen':
+      case 'newcomer': {
         const c = this.state.citizens.find((x) => x.id === t.id);
         if (!c || c.hidden) {
           this.closeBubble();
@@ -806,6 +831,7 @@ class Game {
         break;
       }
       case 'water':
+      case 'boat':
       case 'beyond':
         this.renderer.groundToScreen(t.wx, t.wy, 0.15, pt);
         break;
@@ -1041,7 +1067,7 @@ class Game {
     this.guideCtx.tool = this.tool;
     this.guideCtx.selected = this.selected;
     this.guideCtx.plot = this.selectedPlot;
-    this.guideCtx.label = !!this.bubble;
+    this.guideCtx.label = !!this.bubble && this.bubble.target.type !== 'newcomer';
     this.guideCtx.sheet = this.map.isOpen || this.editor ? 'other' : this.hud.sheetKind;
     return this.guideCtx;
   }
@@ -1701,6 +1727,17 @@ class Game {
     const touched = this.renderer.pickBuilding(p.sx, p.sy, this.state);
     const standing = touched.height > 0;
 
+    // A boat answers a greeting, out on the sea past the map too; a fish by its side wins.
+    const boat = standing ? null : this.renderer.boatUnder(p.sx, p.sy);
+    if (boat) {
+      if (inBounds(gx, gy) && this.fish(p.gx, p.gy)) return;
+      this.select(null);
+      this.renderer.hailBoat(boat.x, boat.y);
+      this.audio.play('bell', { pitch: boat.ship ? 1 : 1.35 });
+      this.openBubble({ type: 'boat', ship: boat.ship, wx: boat.x, wy: boat.y }, 2.4);
+      return;
+    }
+
     // Past the map's edge is only scenery (see src/render/border.ts): a word on where the land goes, nothing more.
     if (!standing && !inBounds(gx, gy)) {
       this.select(null);
@@ -1797,6 +1834,11 @@ class Game {
     } else {
       this.closeBubble();
       if (this.tool.type === 'seed') this.showEmptyFields();
+      else {
+        // Open ground: only a rustle.
+        this.renderer.grassBurst(p.gx, p.gy);
+        this.audio.play('rustle', { pitch: 1.4, volume: 0.3 });
+      }
     }
   }
 
@@ -1943,12 +1985,48 @@ class Game {
           if (!home) break;
           const c = centreOf(home);
           this.float(c.x, c.y, 1.6, event.type === 'movein' ? '👋' : '😢');
-          if (event.type === 'movein') this.audio.play('movein', { volume: 0.7 });
+          if (event.type === 'movein') {
+            this.audio.play('movein', { volume: 0.7 });
+            this.awaitHello(home);
+          }
           break;
         }
       }
     }
     events.length = 0;
+  }
+
+  /** Who has just moved in and will say hello on stepping out of the door, and until when that is news. */
+  private newcomer = { id: 0, until: 0 };
+
+  /** Somebody moved in: the first of each of the first homes is going to say who they are, later only one now and then. */
+  private awaitHello(home: Building): void {
+    let homes = 0;
+    for (const b of this.state.buildings) if (b.residents > 0) homes++;
+    if (homes <= GREET_HOMES ? home.residents !== 1 : this.state.population % GREET_EVERY !== 0) return;
+    let id = 0;
+    for (const c of this.state.citizens) if (c.home === home.id) id = c.id;
+    this.newcomer.id = id;
+    this.newcomer.until = this.clock + GREET_WITHIN;
+  }
+
+  /** The newcomer is out of the door: a wave and their name, where the player can see it and has a moment. The camera stays. */
+  private greetNewcomer(): void {
+    const { id, until } = this.newcomer;
+    if (!id) return;
+    const c = this.clock < until ? this.state.citizens.find((x) => x.id === id) : undefined;
+    if (!c) {
+      this.newcomer.id = 0;
+      return;
+    }
+    if (c.hidden || this.bubble || this.stroke || this.editor || this.renderer.world || this.renderer.eraAnimating || this.hud.sheetKind) return;
+    const free = this.freeArea();
+    if (!free || !this.inSight(c.x, c.y, free)) return;
+    this.newcomer.id = 0;
+    this.renderer.waveCitizen(id);
+    this.renderer.heartBurst(c.x, c.y, 1.0, 1);
+    this.audio.play('voice', { volume: 0.5 });
+    this.openBubble({ type: 'newcomer', id }, 3.5);
   }
 
   private beginEraTransition(fromEra: number, toEra: number): void {
@@ -2110,16 +2188,12 @@ class Game {
     if (this.bubble) this.placeBubble();
 
     if (this.settings.perf) this.meter(now, raw);
-    if (this.whatsNew.length && !this.hud.sheetKind) {
-      this.hud.showWhatsNew(this.whatsNew);
-      this.whatsNew = [];
-      try { localStorage.setItem(WHATS_NEW_KEY, NEWEST_CHANGE); } catch { /* Shown again next time. */ }
-    }
     if (now - this.lastHud > 120) {
       this.lastHud = now;
       this.hud.update(this.state);
       this.syncCover();
       if (this.bubble) this.refreshBubble();
+      this.greetNewcomer();
       this.guide.update(this.state, this.guideContext());
       this.followGuide();
       this.showSuggestion();

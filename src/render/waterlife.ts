@@ -235,6 +235,11 @@ export class Boaters {
     this.swimmers = floatingMesh(scene, models.get('swimmer'), material, MAX_SWIMMERS);
   }
 
+  /** The rowing boats drawn now, for a finger to find (see `GameRenderer.boatUnder`). */
+  get drawn(): THREE.InstancedMesh {
+    return this.boats;
+  }
+
   /** Snaps boats and swimmers to the current weather on the next update without easing. */
   reset(): void {
     this.first = true;

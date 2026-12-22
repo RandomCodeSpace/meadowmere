@@ -7,7 +7,7 @@ import {
   BUILDINGS, CANAL_DIG_SECONDS, IRRIGATION_GROWTH, IRRIGATION_RADIUS, NEED_INFO, REFUND, ROCK_STONE, TREE_REGROW_SECONDS, TREE_WOOD,
   type Trade,
 } from '../sim/defs';
-import { animalInfo, cropInfo, decorInfo, isClearableNature, isDecorOrPath, natureInfo, petInfo, villagerInfo } from '../sim/inspect';
+import { animalInfo, cropInfo, decorInfo, isClearableNature, isDecorOrPath, natureInfo, petInfo, villagerInfo, villagerName } from '../sim/inspect';
 import { regionAt, tileIndex, type Building, type GameState } from '../sim/state';
 import { inSea } from '../sim/shore';
 import { fishNear } from '../sim/water';
@@ -16,7 +16,7 @@ import type { Fact } from './facts';
 import { given, lookOf } from './resources';
 import { moodIcon } from './topbar';
 
-export type LabelKind = 'villager' | 'animal' | 'pet' | 'duck' | 'crop' | 'nature' | 'decor' | 'pond' | 'beyond';
+export type LabelKind = 'villager' | 'animal' | 'pet' | 'duck' | 'crop' | 'nature' | 'decor' | 'pond' | 'boat' | 'beyond';
 export type LabelAct = 'clear' | 'harvest' | 'collect' | 'open' | 'fill-canal';
 
 export interface Label {
@@ -30,9 +30,12 @@ export interface Label {
 /** What a label is about. */
 export type LabelTarget =
   | { type: 'citizen'; id: number }
+  /** The same villager, on the day they move in: only their name. */
+  | { type: 'newcomer'; id: number }
   | { type: 'animal'; penId: number; index: number }
   | { type: 'pet'; homeId: number; model: 'dog' | 'cat' }
   | { type: 'duck'; id: number }
+  | { type: 'boat'; ship: boolean; wx: number; wy: number }
   | { type: 'building'; id: number }
   | { type: 'water'; gx: number; gy: number; wx: number; wy: number }
   | { type: 'beyond'; side: number; wx: number; wy: number };
@@ -66,6 +69,10 @@ export function labelOf(state: GameState, target: LabelTarget, trades: ReadonlyM
         ],
       };
     }
+    case 'newcomer': {
+      const c = state.citizens.find((x) => x.id === target.id);
+      return c && !c.hidden ? { kind: 'villager', icon: 'happy', title: `Hello, I am ${villagerName(c.id, state.seed)}!`, facts: [] } : null;
+    }
     case 'animal': {
       const pen = state.byId.get(target.penId);
       const a = pen && animalInfo(state, pen);
@@ -84,6 +91,7 @@ export function labelOf(state: GameState, target: LabelTarget, trades: ReadonlyM
       return { kind: 'pet', icon: 'pets', title: p.name, facts: [fact('home', p.ownerHome, `Lives at the ${p.ownerHome}`)] };
     }
     case 'duck': return { kind: 'duck', icon: 'duck', title: 'Quack!', facts: [] };
+    case 'boat': return { kind: 'boat', icon: 'boat', title: target.ship ? 'Ahoy!' : 'Hello there!', facts: [] };
     case 'beyond': return { kind: 'beyond', icon: BEYOND[target.side]![0], title: BEYOND[target.side]![1], facts: [] };
     case 'water': return water(state, target.gx, target.gy, target.wx, target.wy);
     case 'building': {
