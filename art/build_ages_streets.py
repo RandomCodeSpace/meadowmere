@@ -568,19 +568,19 @@ def bell_gable(x, y, z, w, h, color, cap, depth=.12):
 
 def home_5_2():
     """Two city houses side by side with swinging gables, gold balconies and round attic windows."""
-    box((1.94, 1.8, .14), (.03, 0, .07), b.pale)
+    box((1.94, 1.8, .13), (.03, 0, .065), b.pale)
     for x, top, wall, col, move in ((-.47, 2.0, WHITE, "#7A2F4B", True), (.47, 1.62, BUTTER, "#2A6F8E", False)):
         box((.92, 1.3, top-.12), (x, .16, .12+(top-.12)/2), wall)
         # A round copper roof behind the gable.
         n, r, d = 7, .5, 1.24
         arc = [(x+r*math.cos(math.pi*i/n), top-.02+.72*math.sin(math.pi*i/n)) for i in range(n+1)]
-        for k in range(5):
-            y = -.36+d*(k+.5)/5
+        for k in range(4):
+            y = -.36+d*(k+.5)/4
             g = .012 if k % 2 else 0
-            b.prism([(x+(u-x)*(1+g), v+g) for u, v in arc], y, d/5+.004, COPPER[1+k % 2])
+            b.prism([(x+(u-x)*(1+g), v+g) for u, v in arc], y, d/4+.004, COPPER[1+k % 2])
         bell_gable(x, -.5, top, .96, .94, wall, TRIM)
-        cyl(.15, .05, (x, -.565, top+.36), GOLD, 14, (90, 0, 0))
-        cyl(.11, .06, (x, -.575, top+.36), "#FFDE86", 14, (90, 0, 0))
+        cyl(.15, .05, (x, -.565, top+.36), GOLD, 10, (90, 0, 0))
+        cyl(.11, .06, (x, -.575, top+.36), "#FFDE86", 10, (90, 0, 0))
         box((.025, .07, .22), (x, -.58, top+.36), WHITE)
         box((.22, .07, .025), (x, -.58, top+.36), WHITE)
         box((1.0, 1.36, .07), (x, .15, top-.02), TRIM)
@@ -595,11 +595,11 @@ def home_5_2():
             for s in (-.2, .2):
                 b.window(x+s, -.495, z, .2, .32 if move else .4, style="brick")
         zb = .92 if move else .9
-        spun(((.12, zb-.12), (.36, zb), (.36, zb+.04)), x, -.54, TRIM, 14, False)
-        for i in range(8):
-            a = -math.pi+i*math.pi/7
+        spun(((.12, zb-.12), (.36, zb), (.36, zb+.04)), x, -.54, TRIM, 10, False)
+        for i in range(6):
+            a = -math.pi+i*math.pi/5
             cyl(.015, .18, (x+.34*math.cos(a), -.54+.34*math.sin(a), zb+.12), GOLD, 4)
-        pts = [(x+.34*math.cos(-math.pi+i*math.pi/7), -.54+.34*math.sin(-math.pi+i*math.pi/7), zb+.21) for i in range(8)]
+        pts = [(x+.34*math.cos(-math.pi+i*math.pi/5), -.54+.34*math.sin(-math.pi+i*math.pi/5), zb+.21) for i in range(6)]
         for p, q in zip(pts, pts[1:]):
             beam(p, q, .03, GOLD)
         for i in range(3):
@@ -608,7 +608,7 @@ def home_5_2():
     # The long wall to the right, and the higher house looking over its neighbour.
     for y in (-.14, .24, .62):
         for z in (.52, 1.22):
-            b.window(.932, y, z, .2, .36, side=True, style="brick", flowers=z > 1)
+            b.window(.932, y, z, .2, .36, side=True, style="brick", flowers=z > 1 and y != .24)
     b.chimney(-.72, .5, 2.4, 3.0)
     b.chimney(.72, .5, 2.0, 2.56)
     # Clipped trees in tubs, and electric globes at the doors.
@@ -707,7 +707,7 @@ def home_6_2():
     h, z = .54, .1
     for k, (x, y, w, d, col) in enumerate(rooms):
         soft_box((w, d, h-.04), (x, y, z+h/2-.02), col, .02)
-        soft_box((w+.1, d+.1, .06), (x, y, z+h-.02), WHITE, .015)
+        soft_box((w+.1, d+.1, .06), (x, y, z+h-.02), BOARDS[k % 2], .015)
         if col != WHITE:
             for i in range(6):
                 box((.02, .012, h-.08), (x-w/2+.1+(w-.2)*i/5, y-d/2-.004, z+h/2-.02), CEDAR[1])
@@ -724,24 +724,21 @@ def home_6_2():
     box((.03, .05, .15), (.36, -.52, .32), b.pale)
     box((.44, .24, .04), (.26, -.6, .56), WHITE)
     box((.36, .3, .025), (.26, -.7, .11), WHITE)
-    # Gardens on the ledges.
+    # A pot here and there on the ledges.
     hedge_box(-.5, -.42, .62, .3, .14)
-    small_tree(-.6, -.22, .62, .72)
-    hedge_box(.55, .42, 1.18, .14, .4)
-    small_tree(.54, -.42, 1.17, .85)
-    hedge_box(.1, -.42, 1.72, .5, .12)
-    small_tree(-.5, -.2, 1.71, .68)
-    hedge_box(-.52, .3, 1.7, .12, .4)
-    solar(.06, .26, 2.24, .62, .4)
-    hedge_box(.02, -.24, 2.25, .6, .13)
+    small_tree(.54, -.42, 1.17, .7)
+    hedge_box(.1, -.42, 1.72, .4, .12)
+    boards(.06, .1, 2.28, .84, .84, n=4)
+    solar(.06, .24, 2.3, .62, .4)
     small_tree(.72, -.66, .1, 1.15)
     hedge_box(-.55, -.8, .1, .62, .14)
     hedge_box(.82, .5, .1, .15, .62)
 
 
 def home_6_3():
-    """The garden bungalow: two roofs like open wings, a pool, a big garden, the door to the right."""
-    soft_box((1.94, 1.94, .08), (0, 0, .04), LAWN, .03)
+    """The garden bungalow: two warm roofs like open wings, a pool, a strip of garden, the door to the right."""
+    soft_box((1.94, 1.94, .08), (0, 0, .04), "#E6D3B0", .03)
+    box((.4, 1.8, .02), (.72, 0, .085), LAWN)
     soft_box((1.5, 1.2, .07), (-.16, .3, .1), "#D8D3C6", .02)
     soft_box((1.22, .96, .66), (-.24, .4, .46), WHITE, .025)
     soft_box((.62, .98, .5), (-.58, .39, .4), CEDAR[0], .015)
@@ -765,19 +762,10 @@ def home_6_3():
         soft_box((w, 1.42, .08), (x, .34, z), WHITE, .02, (0, -s*tilt, 0))
         return x, z
     x, z = wing(-1, .86, 20)
-    box((.68, 1.2, .03), (x, .34, z+.05), LAWN, (0, 20, 0))
-    for i in range(9):
-        u = (-.26, 0, .26)[i % 3]
-        ball(.075, (x+u, -.1+.42*(i//3), z+.09-u*.36), ("leaf", "leaf_light", "hedge")[(i+i//3) % 3])
-        if i % 2:
-            ball(.045, (x+u+.02, -.15+.42*(i//3), z+.17-u*.36), ("flower_pink", "flower_yellow")[i//2 % 2])
+    boards(x+.03, .34, z+.04, .8, 1.3, (0, 20, 0), 4)
     x, z = wing(1, .92, 22)
     for v in (.02, .66):
-        box((.66, .5, .035), (x+.02, v, z+.075), "#20426B", (0, -22, 0))
-        for i in range(1, 4):
-            box((.66, .014, .042), (x+.02, v-.25+.125*i, z+.075), "#7FA8D6", (0, -22, 0))
-        for u in (-.16, .16):
-            box((.014, .5, .042), (x+.02+u, v, z+.075+u*.4), "#7FA8D6", (0, -22, 0))
+        panel(x+.02, v, z+.075, .66, .5, (0, -22, 0))
     for v in (-.28, .94):
         beam((.66, v, .08), (.56, v, 1.06), .04, IRON)
     # Deck, pool, stepping stones and trees.
@@ -800,38 +788,31 @@ def home_6_3():
 
 # ---- Sky City: white shells, glass and light ---------------------------------------------------
 
-def pod(x, y, z, r, garden=False, turn=0.):
-    """A round room: a white bowl, a band of glass, a cap or a garden."""
+def pod(x, y, z, r, cap, turn=0.):
+    """A round room: a white bowl, a band of glass, a warm cap."""
     h = r*1.25
-    spun(((r*.2, z), (r*.72, z+h*.12), (r*.97, z+h*.34), (r, z+h*.42)), x, y, SHELL, 16)
-    spun(((r*.95, z+h*.4), (r*.97, z+h*.55), (r*.92, z+h*.7)), x, y, GLASS, 16)
-    for i in range(7):
-        a = i*tau/7+turn
-        beam((x+r*.98*math.cos(a), y+r*.98*math.sin(a), z+h*.4), (x+r*.94*math.cos(a), y+r*.94*math.sin(a), z+h*.7), .035, SHELL)
-    if garden:
-        spun(((r, z+h*.69), (r*.98, z+h*.78), (r*.82, z+h*.8)), x, y, SHELL, 16)
-        cyl(r*.84, .03, (x, y, z+h*.8), "leaf", 14)
-        small_tree(x-.03, y+.05, z+h*.8, r*1.75)
-        for i, (u, v) in enumerate(around(5, r*.62, -1.9)):
-            ball(.06, (x+u, y+v, z+h*.85), ("flower_pink", "leaf_light", "flower_yellow")[i % 3])
-    else:
-        spun(((r, z+h*.69), (r*.93, z+h*.8), (r*.66, z+h*.94), (r*.2, z+h)), x, y, CORAL if x > 0 else APRICOT, 16)
-        ball(.045, (x, y, z+h+.03), GLOW)
-    halo(x, y, z+h*.42, r*1.05, .035, SUN_GLOW if garden else GLOW, n=16)
+    spun(((r*.2, z), (r*.72, z+h*.12), (r*.97, z+h*.34), (r, z+h*.42)), x, y, SHELL, 10)
+    spun(((r*.95, z+h*.4), (r*.97, z+h*.55), (r*.92, z+h*.7)), x, y, GLASS, 10)
+    for i in range(6):
+        a = i*tau/6+turn
+        beam((x+r*.98*math.cos(a), y+r*.98*math.sin(a), z+h*.4), (x+r*.94*math.cos(a), y+r*.94*math.sin(a), z+h*.7), .05, SHELL)
+    spun(((r, z+h*.69), (r*.93, z+h*.8), (r*.66, z+h*.94), (r*.2, z+h)), x, y, cap, 10)
+    ball(.06, (x, y, z+h+.03), GLOW)
+    halo(x, y, z+h*.42, r*1.05, .035, GLOW, n=10)
 
 
 def home_7_2():
     """Pods on a stem: round rooms at four heights, like fruit on a branch, a lift of light in the middle."""
-    spun(((.9, 0), (.92, .05), (.84, .1), (.5, .14)), 0, 0, SHELL_D, 24)
-    halo(0, 0, .125, .72, .035, GLOW)
-    spun(((.3, .1), (.17, .4), (.15, 1.2), (.13, 1.8)), 0, .06, SHELL, 14)
+    spun(((.9, 0), (.92, .05), (.84, .1), (.5, .14)), 0, 0, SHELL_D, 16)
+    halo(0, 0, .125, .72, .035, GLOW, n=16)
+    spun(((.3, .1), (.17, .4), (.15, 1.2), (.13, 1.8)), 0, .06, SHELL, 10)
     for a in (-1.9, -.5):
-        beam((.17*math.cos(a), .06+.17*math.sin(a), .5), (.15*math.cos(a), .06+.15*math.sin(a), 1.8), .04, GLOW)
-    rooms = ((-.4, -.3, .46, .44, False), (.44, -.12, .92, .42, True), (-.48, .2, 1.3, .4, True), (.12, .04, 1.72, .33, False))
-    for i, (x, y, z, r, garden) in enumerate(rooms):
+        beam((.17*math.cos(a), .06+.17*math.sin(a), .5), (.15*math.cos(a), .06+.15*math.sin(a), 1.8), .055, GLOW)
+    rooms = ((-.4, -.3, .46, .44, APRICOT), (.44, -.12, .92, .42, CORAL), (-.48, .2, 1.3, .4, CREAMY), (.12, .04, 1.72, .33, CORAL))
+    for i, (x, y, z, r, cap) in enumerate(rooms):
         if i < 3:
-            pipe([(0, .06, z-.12), (x*.5, y*.5+.03, z-.1), (x, y, z+.04)], (.1, .08, .11), SHELL, 8)
-        pod(x, y, z, r, garden, i*.4)
+            pipe([(0, .06, z-.12), (x*.5, y*.5+.03, z-.1), (x, y, z+.04)], (.1, .08, .11), SHELL, 6)
+        pod(x, y, z, r, cap, i*.4)
     b.arch(.18, -.27, .1, .4, .5, SHELL_D, .26)
     b.arch(.18, -.41, .1, .29, .4, GLOW, .03)
     with b.moving("door", (.065, -.43, .1), b.UP):
@@ -839,63 +820,45 @@ def home_7_2():
     soft_box((.34, .3, .03), (.18, -.66, .115), SHELL, .01)
     hedge_box(-.52, -.66, .08, .34, .14)
     small_tree(.68, .5, .08, .85)
-    small_tree(-.74, .26, .07, .7)
 
 
-def leaf(x, y, z, turn, length, width, rise, drop, top="#A6D48C", under=SHELL):
-    """A great leaf that springs from (x, y, z), arches up and hangs over at its tip, with a vein of light."""
-    n, m = 7, 4
-    mid = lambda t: (length*t, rise*math.sin(math.pi*min(1, t*1.02)*.78)-drop*t*t)
-    wide = lambda t: width*math.sin(math.pi*min(1, .06+.94*t))**.75*(1-.25*t)
+def petal(x, y, z, turn, length, width, rise, drop, top, heart, under=CREAMY):
+    """A broad petal that springs from (x, y, z), arches up and hangs over at its tip; `heart` is its colour near the middle."""
+    n, m = 5, 2
     a = math.radians(turn)
 
     def at(t, s, up):
-        u, h = mid(t)
-        q = s*wide(t)/2
-        h += up-.42*abs(q)**1.6
+        u, h = length*t, rise*math.sin(math.pi*min(1, t*1.02)*.78)-drop*t*t
+        q = s*width*math.sin(math.pi*min(1, .1+.9*t))**.6/2
+        h += up-.36*abs(q)**1.6
         return (x+u*math.cos(a)-q*math.sin(a), y+u*math.sin(a)+q*math.cos(a), z+h)
-    for up, color, grow in ((0, under, 1.), (.035, top, .86)):
-        pts = [(i/n, grow*(-1+2*j/m)) for i in range(n+1) for j in range(m+1)]
-        t0 = (lambda t: t) if grow == 1 else (lambda t: .05+.89*t)
-        v = [at(t0(t), s, up) for t, s in pts]+[at(t0(t), s, up-.035) for t, s in pts]
-        w, k = m+1, (n+1)*(m+1)
-        f = []
-        for i in range(n):
-            for j in range(m):
-                q = (i*w+j, (i+1)*w+j, (i+1)*w+j+1, i*w+j+1)
-                f += [q, tuple(p+k for p in reversed(q))]
-            f += [(i*w, i*w+k, (i+1)*w+k, (i+1)*w), (i*w+m, (i+1)*w+m, (i+1)*w+m+k, i*w+m+k)]
-        f += [tuple(range(m+1))+tuple(k+j for j in reversed(range(m+1))), tuple(n*w+j for j in reversed(range(m+1)))+tuple(k+n*w+j for j in range(m+1))]
-        solid(v, f, color)
-    line = [at(.05+.87*i/7, 0, .05) for i in range(8)]
-    for p, q in zip(line, line[1:]):
-        beam(p, q, .035, GLOW)
-    for t in (.3, .5, .68):
-        for s in (-.62, .62):
-            beam(at(t, 0, .05), at(t+.12, s, .052), .022, "#DDF3CB")
+    v = [at(i/n, -1+2*j/m, 0) for i in range(n+1) for j in range(m+1)]
+    w = m+1
+    f = [(i*w+j, (i+1)*w+j, (i+1)*w+j+1, i*w+j+1) for i in range(n) for j in range(m)]
+    c.mesh(v, f[2*m:], top)
+    c.mesh(v, f[:2*m], heart)
+    c.mesh([(px, py, pz-.03) for px, py, pz in v], [q[::-1] for q in f], under)
 
 
 def home_7_3():
-    """The leaf house: a round glass room under four great leaves, by a pool."""
-    spun(((.95, 0), (.97, .05), (.89, .11), (.7, .14)), 0, 0, SHELL_D, 24)
-    halo(0, 0, .13, .84, .035, GLOW)
-    slab([(.1+.4*math.cos(i*tau/12)*1.0, -.62+.18*math.sin(i*tau/12)) for i in range(12)], .1, .15, "water")
-    # The room: a low bowl, glass all round, white ribs.
-    spun(((.62, .12), (.68, .22), (.66, .32)), -.06, .12, SHELL, 20)
-    spun(((.63, .32), (.63, .62), (.56, .84)), -.06, .12, GLASS, 20)
-    for i in range(10):
-        a = i*tau/10+.1
-        beam((-.06+.645*math.cos(a), .12+.645*math.sin(a), .3), (-.06+.575*math.cos(a), .12+.575*math.sin(a), .84), .045, SHELL)
-    spun(((.6, .82), (.58, .9), (.3, 1.02), (.14, 1.2)), -.06, .12, SHELL, 18)
-    # Leaves: two to the player, two behind; together they shade the whole room.
-    leaf(-.04, .16, 1.13, 140, .95, 1.1, .5, .5, "#8FC67E")
-    leaf(-.04, .16, 1.16, 50, .95, 1.1, .62, .42, "#8FC67E")
-    leaf(-.06, .12, 1.12, 226, 1.08, 1.3, .42, .62)
-    leaf(-.06, .12, 1.14, -44, 1.12, 1.3, .44, .6, "#B7DE9F")
-    # The bud between them, a lamp at night.
-    spun(((.13, 1.14), (.17, 1.3), (.1, 1.46), (.05, 1.5)), -.05, .13, SHELL, 10)
-    ball(.12, (-.05, .13, 1.58), SUN_GLOW, 2)
-    # The way in on the right, between two leaves.
+    """The flower house: a round glass room under a great open flower, by a pool."""
+    spun(((.95, 0), (.97, .05), (.89, .11), (.7, .14)), 0, 0, SHELL_D, 16)
+    halo(0, 0, .13, .84, .035, GLOW, n=16)
+    slab([(.1+.4*math.cos(i*tau/10), -.62+.18*math.sin(i*tau/10)) for i in range(10)], .1, .15, "water")
+    # The room: a low bowl, glass all round, ribs like green stems.
+    spun(((.62, .12), (.68, .22), (.66, .32)), -.06, .12, SHELL, 14)
+    spun(((.63, .32), (.63, .62), (.56, .84)), -.06, .12, GLASS, 14)
+    for i in range(7):
+        a = i*tau/7+.1
+        beam((-.06+.645*math.cos(a), .12+.645*math.sin(a), .3), (-.06+.575*math.cos(a), .12+.575*math.sin(a), .84), .055, "#8FC67E")
+    spun(((.6, .82), (.58, .9), (.3, 1.02), (.14, 1.2)), -.06, .12, "#8FC67E", 12)
+    # Six petals shade the room, five more stand up round the lamp in the heart.
+    for i in range(6):
+        petal(-.06, .12, 1.08+.07*(i % 2), 15+60*i, 1.02, .98, .46, .58, (CORAL, APRICOT)[i % 2], ("#D9694F", CORAL)[i % 2])
+    for i in range(5):
+        petal(-.06, .12, 1.2, 40+72*i, .5, .46, .52, .12, CREAMY, "#FFD0A6", CORAL)
+    ball(.17, (-.06, .12, 1.52), SUN_GLOW, 2)
+    # The way in on the right.
     def way():
         b.arch(0, -.0, 0, .44, .52, SHELL_D, .24)
         b.arch(0, -.13, 0, .32, .42, GLOW, .03)
@@ -903,10 +866,10 @@ def home_7_3():
             b.arch(0, -.15, 0, .26, .36, "#2A7C93", .03)
         soft_box((.36, .2, .03), (0, -.3, -.01), SHELL, .01)
     put(way, .6, .22, .13, 90)
-    hedge_box(-.66, -.52, .1, .3, .14)
+    for i, (x, y) in enumerate(around(3, .1, .4)):
+        ball(.08, (-.66+x, -.52+y, .16), ("leaf", "leaf_light", "flower_pink")[i])
     small_tree(.66, -.42, .1, .8)
-    ball(.07, (.0, -.62, .17), "leaf_light", scale=(1, 1, .3))
-    ball(.045, (.02, -.62, .21), "flower_pink")
+    ball(.06, (.02, -.62, .18), "flower_pink")
 
 
 # ---- The street: small pieces ------------------------------------------------------------
@@ -1019,9 +982,7 @@ def lamp_6():
     pipe(pts, (.035, .032, .03, .028, .026), WHITE, 5)
     cyl(.14, .05, (0, -.24, 1.19), WHITE, 9)
     cyl(.115, .03, (0, -.24, 1.155), "#FFF0B8", 9)
-    box((.36, .3, .03), (0, .06, 1.27), "#20426B", (24, 0, 0))
-    for u in (-.09, .09):
-        box((.014, .3, .036), (u, .06, 1.27), "#7FA8D6", (24, 0, 0))
+    panel(0, .06, 1.27, .36, .27, (24, 0, 0), .03)
     ball(.08, (.12, .02, .06), "leaf")
     ball(.065, (-.11, -.0, .05), "leaf_light")
 
@@ -1101,7 +1062,7 @@ def fence_4(corner):
 def fence_5(corner):
     """White pickets with round heads, a gold ball on each post."""
     def picket_(x, y):
-        b.prism([(x-.045, .04), (x+.045, .04), (x+.045, .36), (x, .43), (x-.045, .36)], y, .035, WHITE)
+        b.prism([(x-.055, .04), (x+.055, .04), (x+.055, .36), (x, .43), (x-.055, .36)], y, .06, WHITE)
 
     def main(x, y):
         box((.085, .085, .46), (x, y, .23), WHITE)
@@ -1126,7 +1087,7 @@ def fence_7(corner):
     def main(x, y):
         cone(.06, .04, .42, (x, y, .21), SHELL, 7)
         ball(.055, (x, y, .45), GLOW)
-    bent(corner, ((.13, .035, .035, AQUA), (.23, .15, .014, GLASS_L), (.34, .035, .035, AQUA)), [(-.25, main), (.25, main)], [(0, main)])
+    bent(corner, ((.13, .05, .05, AQUA), (.235, .2, .02, GLASS_L), (.34, .05, .05, AQUA)), [(-.25, main), (.25, main)], [(0, main)])
 
 
 # ---- Carts and what else stands in the street, pointing to -Y ------------------------------
@@ -1355,7 +1316,9 @@ def generate_exact(models):
     for name in c.requested(models):
         build, size, most = models[name]
         c.reset_scene()
+        close_joints(name)
         build()
+        sturdy(name)
         c.finish_model(name, b.parts(), size, most)
 
 

@@ -6,7 +6,7 @@ import type { GameAudio, Sfx } from './audio';
 import { Controls, type Point } from './input/controls';
 import { ModelLibrary } from './render/models';
 import { loadLand } from './render/terrain';
-import { GameRenderer, MAX_SPAN } from './render/renderer';
+import { GameRenderer, MAX_SPAN, type SceneCue } from './render/renderer';
 import { stepsFromLink } from './render/landmarkview';
 import { improveAll, improveAllPlan, stopImproveAll } from './sim/improve';
 import { FINISHED, landmarkError, landmarkReason, landmarkSite, nextLandmark, startRestoring } from './sim/landmarks';
@@ -14,7 +14,7 @@ import { STEP_WORDS } from './ui/landmark';
 import { greetCitizen, setStressWalkers } from './sim/citizens';
 import {
   BASE_KIND, BUILDINGS, CROPS, ERAS, FISH, LANDMARKS, MAP_H, MAP_W, REGION_INFO, TECHS, TICK, isKind, FESTIVALS, type BuildingKind, type CropKind,
-  type LandmarkKind, type TechKind,
+  type LandmarkKind, type Stored, type TechKind,
 } from './sim/defs';
 import { SEA_VERSION } from './sim/coast';
 import { harbourOpen } from './sim/shore';
@@ -23,7 +23,7 @@ import { listWords } from './sim/seasons';
 import { fairMorningSeed } from './sim/weather';
 import { regionEra, resourceInfo } from './sim/eras';
 import { neededAges, nextAgeFor } from './sim/looks';
-import { groundFor, isParticular, type Place } from './sim/places';
+import { groundFor, isParticular, storeKeeper, type Place } from './sim/places';
 import { edgePush, groundOffset } from './render/view';
 import { currentQuest, isEraGoal } from './sim/quests';
 import { assignCrop, switchHands } from './sim/hands';
@@ -35,19 +35,20 @@ import { SAVE_KEY, openVillage, type Opening } from './keep';
 import { decodeBackup, deserialize, encodeBackup, serialize, type SaveData } from './sim/save';
 import { refundText } from './sim/resources';
 import { step } from './sim/sim';
+import { withA } from './sim/words';
 import {
-  buildingAt, improvementCost, lendHand, cancelImprovement, cancelOrFillCanal, centreOf, cropStage, harvestCrop, markCanal, newGame,
+  buildingAt, improvementCost, lendHand, cancelImprovement, cancelOrFillCanal, centreOf, cropStage, givesOf, harvestCrop, markCanal, newGame,
   defNow, placeBuilding, placementError, plantCrop, plantError, produceReady, removeBuilding, townHall, upgradeError, waitsForRoom,
   upgradeBuilding, buyPlot, inBounds, landError, plotPrice, onWildLand, plotOfTile, plotRect, regionAt, tileIndex,
   tileOwned, type Building, type GameState, type PlaceError,
 } from './sim/state';
 import { Guide, goalBlocker, goalMood, goalSite, goalTool, goalWaiting, guideStep, handStep, type GuideContext } from './ui/guide';
-import { giveRequest, requestOf, requestsOf } from './sim/requests';
+import { giveRequest, requestOf, requestsOf, wishSpots } from './sim/requests';
 import { caravanHere, fillOrder, merchantHere, swapWithMerchant } from './sim/trade';
 import { Hud, type Tool } from './ui/hud';
 import { labelOf, type LabelAct, type LabelTarget } from './ui/labels';
 import { pictureOf } from './ui/build';
-import { wishHelp } from './ui/play';
+import { roomHelp, wishHelp } from './ui/play';
 import { techIcon } from './ui/techs';
 import { formatTime } from './ui/dom';
 import { goalPlace, stepPlace } from './ui/goalplace';
@@ -58,7 +59,8 @@ import { Newcomer } from './ui/newcomer';
 import { materialCost, shortMaterialToast } from './ui/resources';
 import { DEFAULT_SETTINGS, type Settings, type Sharpness } from './ui/settings';
 import { stage, type StageRect } from './ui/stage';
-import { stripBox } from './ui/strip';
+import { progressBox, stripBox } from './ui/strip';
+import { AgeMoment } from './moment';
 
 const SETTINGS_KEY = 'meadowmere.settings.v1';
 const PIXEL_RATIO: Record<Sharpness, number> = { full: 3, balanced: 2, saver: 1.5 };
@@ -72,6 +74,16 @@ function beyondSide(x: number, y: number): number {
   for (let i = 1; i < 4; i++) if (past[i]! > past[best]!) best = i;
   return best;
 }
+
+/** One line for each era about what it brings, read while the camera is there (see moment.ts). */
+const AGE_LINES: readonly string[] = [
+  '', 'Smoke rises over your market.', 'The bells ring for your town.', 'The railway has reached your town.',
+  'The power lines have reached your town.', 'The wind works for your town now.', 'The first airship rises.',
+];
+/** What is heard with it. */
+const CUE_SOUNDS: Readonly<Record<SceneCue, readonly [Sfx, { pitch?: number; volume?: number }]>> = {
+  fire: ['sparkle', { pitch: 0.8 }], bell: ['bells', {}], whistle: ['whistle', {}], light: ['erapop', { pitch: 1.5 }], wind: ['whoosh', {}], rise: ['whoosh', { pitch: 0.75 }],
+};
 
 const PLACE_MESSAGES: Record<PlaceError, string> = {
   limit: 'No more of these in this era',
@@ -167,6 +179,7 @@ const NOT_WHOLE: Partial<Record<Opening, string>> = {
   mended: 'A small part of your village could not be read and starts afresh. Everything else is here.',
   before: 'Your last save could not be read. This is your village as it was before the update.',
   lost: 'Your village could not be read. A copy of it is kept safe on this device.',
+  again: 'Your earlier village can be read again. Here it is.',
 };
 
 interface ActiveBubble {
@@ -240,8 +253,26 @@ class Game {
   private pendingEra: number | null = null;
   private eraPopped = 0;
   private lastEraPopAt = 0;
-  /** Gentle camera ease-out and back during the era transformation wave. */
-  private eraCam: { fromX: number; fromZ: number; fromSpan: number; toX: number; toZ: number; toSpan: number; t: number; dur: number } | null = null;
+  /** The moment an age begins: the light, its name, and what it brings to the land (see moment.ts). */
+  private readonly moment = new AgeMoment({
+    view: () => this.renderer.view,
+    look: (view) => {
+      Object.assign(this.renderer.view, view);
+      this.renderer.applyView();
+    },
+    hush: (on) => {
+      this.renderer.hushed = on;
+      this.hud.hush(on);
+    },
+    scene: () => this.renderer.ageScene(),
+    raise: () => this.renderer.raiseScene(),
+    say: (on) => this.hud.ageLine(on ? AGE_LINES[this.state.era] ?? null : null),
+    over: () => {
+      this.renderer.endScene();
+      // The hall's strip stepped aside for it.
+      if (this.selected && isKind(this.selected.kind, 'townhall')) this.hud.select(this.selected);
+    },
+  });
   /** Where the menus are while a building is slid into place: letting go over them cancels. */
   private cancelRects: StageRect[] = [];
   private overMenu = false;
@@ -292,7 +323,10 @@ class Game {
       harvest: (id) => this.harvest(this.state.byId.get(id) ?? null),
       collect: (id) => this.collect(this.state.byId.get(id) ?? null),
       plant: (id, crop) => {
-        if (this.plant(this.state.byId.get(id) ?? null, crop, 0)) this.setTool({ type: 'seed', crop });
+        if (!this.plant(this.state.byId.get(id) ?? null, crop, 0)) return;
+        // With more fields to sow the seed stays in hand; the last one was all there was to do.
+        if (this.state.buildings.some((b) => isKind(b.kind, 'field') && !b.crop && !onWildLand(this.state, b))) this.setTool({ type: 'seed', crop });
+        else this.select(null);
       },
       remove: (id) => this.remove(this.state.byId.get(id) ?? null),
       assign: (id, crop) => {
@@ -305,6 +339,7 @@ class Game {
       },
       research: (tech) => this.research(tech),
       changingAge: () => this.pendingEra !== null,
+      openLandmark: (kind) => this.openLandmark(kind),
       restoreLandmark: (kind) => this.restoreLandmark(kind),
       upgrade: (id, to) => this.upgrade(this.state.byId.get(id) ?? null, to),
       lend: (id) => this.lend(id),
@@ -324,6 +359,7 @@ class Game {
       restore: (state) => this.restore(state),
       reset: () => this.reset(),
       goal: () => this.goalHelp(),
+      showStep: () => this.showStep(),
       map: () => this.flyUp(),
       newsRead: () => this.newsRead(),
       move: (building) => this.edit(building),
@@ -346,7 +382,7 @@ class Game {
           () => serialize(this.state, this.contextLost ? this.frozenAt : Date.now()),
           (state) => this.restore(state),
           startupSave,
-          how === 'before' || how === 'lost',
+          how === 'before' || how === 'lost' || how === 'again',
         );
         this.hud.cloud.sync('resume');
         this.hud.refreshCloud();
@@ -369,7 +405,8 @@ class Game {
       go: (place, kind) => {
         this.map.close();
         if (kind === 'hall') this.goHome();
-        else this.goTo(place);
+        else this.goTo(kind === 'stuck' ? { ...place, building: undefined } : place);
+        if (kind === 'stuck') this.hud.showStuck();
         if (kind === 'goal') this.guide.ask();
       },
       leave: () => this.flyBack(),
@@ -395,7 +432,7 @@ class Game {
       cameraMove: () => {
         this.glide = null;
         this.leads = this.guide.armed = false;
-        this.eraCam = null;
+        this.moment.drop();
       },
       strokeStart: (p) => (this.editor ? this.editor.strokeStart(p) : this.strokeStart(p)),
       strokeMove: (p) => (this.editor ? this.editor.strokeMove(p) : this.strokeMove(p)),
@@ -463,7 +500,7 @@ class Game {
     });
     // A step of a landmark is done: the camera glides there, and as it arrives the step springs up.
     renderer.landmarks.onStep = (site) => {
-      if (this.editor || this.stroke || this.map.isOpen || this.tool.type !== 'none' || renderer.eraAnimating) return;
+      if (this.editor || this.stroke || this.map.isOpen || this.tool.type !== 'none' || renderer.eraAnimating || this.moment.active) return;
       this.closeBubble();
       this.glideTo(site.x, site.z, null);
     };
@@ -516,6 +553,7 @@ class Game {
   private applySettings(settings: Settings): void {
     this.settings = settings;
     this.renderer.setEffects(settings.weatherFx);
+    this.renderer.sparing = settings.saveBattery;
     this.syncClock();
     this.audio.setMuted(!settings.sound);
     this.renderer.setQuality({ shadows: settings.shadows, maxPixelRatio: PIXEL_RATIO[settings.sharpness] });
@@ -609,7 +647,7 @@ class Game {
     this.prefetchAges();
     this.syncClock();
     this.pendingEra = null;
-    this.eraCam = null;
+    this.moment.drop();
     this.renderer.skipEraTransition();
     this.stroke = null;
     this.accumulator = 0;
@@ -629,7 +667,7 @@ class Game {
     this.state = newGame(fairMorningSeed((Math.random() * 0x7fffffff) | 0));
     this.prefetchAges();
     this.pendingEra = null;
-    this.eraCam = null;
+    this.moment.drop();
     this.renderer.skipEraTransition();
     this.stroke = null;
     this.hud.reset();
@@ -716,7 +754,7 @@ class Game {
     this.state = loaded;
     this.prefetchAges();
     this.pendingEra = null;
-    this.eraCam = null;
+    this.moment.drop();
     this.renderer.skipEraTransition();
     this.syncClock();
     this.stroke = null;
@@ -753,6 +791,21 @@ class Game {
     // Measure the palette with the previous panel out of the shared row.
     this.hud.setTool(tool);
     if (tool.type === 'build' && isParticular(tool.kind)) this.showGround(tool.kind);
+    if (tool.type === 'none') this.wished = 0;
+    this.markWish();
+  }
+
+  /** The wish the player asked to be shown ("Show me"), until it is granted or they turn to something else; 0 for none. */
+  private wished = 0;
+  private wishKey = '';
+
+  /** With something in hand that a villager wishes for by their home: marks the home, and the tiles by it that count. */
+  private markWish(): void {
+    const kind = this.tool.type === 'build' ? this.tool.kind : null;
+    const key = kind ? `${kind}|${this.state.rev}|${this.wished}|${this.state.requests.slots.map((s) => s.request?.id ?? 0).join()}` : '';
+    if (key === this.wishKey) return;
+    this.wishKey = key;
+    this.renderer.setWishSpots(kind && wishSpots(this.state, kind, this.wished));
   }
 
   /** What was in hand when a tap on wild land showed its price: building goes on once it is bought. */
@@ -765,6 +818,7 @@ class Game {
       this.closeBubble();
       if (this.tool.type !== 'none') this.setTool({ type: 'none' });
     }
+    else this.wished = 0;
     this.selected = building;
     this.selectedPlot = null;
     this.renderer.setSelection(building);
@@ -782,6 +836,7 @@ class Game {
   private closeBubble(): void {
     if (!this.bubble) return;
     this.bubble = null;
+    this.renderer.words.label = null;
     this.hud.showBubble(null);
   }
 
@@ -886,6 +941,7 @@ class Game {
         break;
     }
     this.hud.positionBubble(pt.x, pt.y);
+    this.renderer.words.label = this.hud.labelBox;
   }
 
   /**
@@ -943,7 +999,7 @@ class Game {
       const r = document.getElementById(id)!.getBoundingClientRect();
       return r.height ? stage.rect(r) : { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 };
     };
-    const progress = box('progress');
+    const progress = progressBox() ?? { right: 0, bottom: 0 };
     const top = box('top');
     let free = { l: 12, t: Math.max(progress.bottom, 60) + 12, r: w - 12, b: menu - 12 };
     const beside = { l: progress.right + 12, t: top.bottom + 24, r: w - 12, b: menu - 12 };
@@ -996,7 +1052,7 @@ class Game {
     const r = this.renderer;
     // On the way back down from the last look the camera has not been anywhere new.
     if (!r.world) Object.assign(this.before, r.view);
-    this.eraCam = null;
+    this.moment.drop();
     this.leads = false;
     r.coverBottom = 0;
     r.world = true;
@@ -1026,7 +1082,7 @@ class Game {
     const off = groundOffset(dx, dy, span, Math.min(stage.width, stage.height));
     const to = { x: x - off.x, z: y - off.z };
     const far = Math.hypot(to.x - view.x, to.z - view.z);
-    this.eraCam = null;
+    this.moment.drop();
     this.glide = {
       fromX: view.x, fromZ: view.z, toX: to.x, toZ: to.z, t: 0,
       zoom: { from: view.span, to: span }, seconds: Math.min(0.9, 0.35 + far / 80), end,
@@ -1105,7 +1161,7 @@ class Game {
     const view = this.renderer.view;
     const to = view.span > ZOOM_CLOSE * 1.3 ? Math.max(ZOOM_CLOSE, view.span / 1.8) : ZOOM_USUAL;
     const k = to / view.span;
-    this.eraCam = null;
+    this.moment.drop();
     this.glide = {
       fromX: view.x, fromZ: view.z, toX: p.gx + (view.x - p.gx) * k, toZ: p.gy + (view.z - p.gy) * k, t: 0,
       zoom: { from: view.span, to },
@@ -1128,7 +1184,9 @@ class Game {
     this.guideCtx.tool = this.tool;
     this.guideCtx.selected = this.selected;
     this.guideCtx.plot = this.selectedPlot;
-    this.guideCtx.label = !!this.bubble && this.bubble.target.type !== 'newcomer';
+    const over = this.bubble?.target;
+    this.guideCtx.label = over?.type === 'building' ? over.id : !!over && over.type !== 'newcomer';
+    this.guideCtx.wish = this.wished;
     this.guideCtx.sheet = this.map.isOpen || this.editor ? 'other' : this.hud.sheetKind;
     return this.guideCtx;
   }
@@ -1141,8 +1199,18 @@ class Game {
     this.glide = { fromX: r.view.x, fromZ: r.view.z, toX: r.view.x + x - target.x, toZ: r.view.z + y - target.y, t: 0 };
   }
 
+  /** Brings the map to where the hand would lead, when it points at the goal's flag for that. False when it does not. */
+  private showStep(): boolean {
+    const place = this.guide.byGoal && stepPlace(this.state, handStep(this.state, this.guideContext()));
+    if (!place) return false;
+    this.guide.ask();
+    this.glideTo(place.x, place.y);
+    return true;
+  }
+
   /** The goal banner was tapped: open what the goal needs, or say what it is waiting for. */
   private goalHelp(): void {
+    this.wished = 0;
     const goal = currentQuest(this.state)?.quest;
     if (goal?.id === 'caravan1' && caravanHere(this.state)) {
       this.hud.showOrders();
@@ -1209,7 +1277,7 @@ class Game {
     this.closeBubble();
     this.select(null);
     this.flyBack();
-    this.eraCam = null;
+    this.moment.drop();
     const r = this.renderer;
     const point = (sx: number, sy: number): Point => {
       const g = r.screenToGround(sx, sy);
@@ -1304,7 +1372,7 @@ class Game {
     const def = BUILDINGS[kind];
     const now = defNow(this.state, kind);
     const message = error === 'level' ? `${def.name} unlocks at level ${def.level}`
-      : error === 'era' ? `${def.name} opens when you become a ${ERAS[def.era ?? 0]!.name}: raise the town hall`
+      : error === 'era' ? `${def.name} opens when you become ${withA(ERAS[def.era ?? 0]!.name)}: raise the town hall`
       : error === 'region' && def.region ? `Build it in the ${REGION_INFO[def.region].name}${harbourOpen(this.state, kind) ? ' or by the sea' : ''}`
         : error === 'beside' && def.beside === 'road' ? 'Build it beside the road'
           : error === 'wood' || error === 'stone'
@@ -1353,7 +1421,7 @@ class Game {
   }
 
   private harvest(b: Building | null, run = 0): boolean {
-    if (b && waitsForRoom(this.state, b)) return this.noRoom(run);
+    if (b && waitsForRoom(this.state, b)) return this.noRoom(b, run);
     const result = b ? harvestCrop(this.state, b.id) : null;
     if (!b || !result) return false;
     const c = centreOf(b);
@@ -1364,9 +1432,9 @@ class Game {
   }
 
   /** The store is full: what is ready keeps, and the player is told once a stroke. */
-  private noRoom(run: number): boolean {
+  private noRoom(b: Building, run: number): boolean {
     if (run === 0) {
-      this.hud.toast('The store is full. Use some, or build a barn', 'bad');
+      this.hud.toast(roomHelp(this.state, givesOf(b) as Stored).text, 'bad');
       this.audio.play('error');
     }
     return false;
@@ -1374,7 +1442,7 @@ class Game {
 
   /** Collects a pen's finished batch: eggs, wool or milk. */
   private collect(b: Building | null, run = 0): boolean {
-    if (b && waitsForRoom(this.state, b)) return this.noRoom(run);
+    if (b && waitsForRoom(this.state, b)) return this.noRoom(b, run);
     const result = b ? collectBatch(this.state, b.id) : null;
     if (!b || !result) return false;
     const c = centreOf(b);
@@ -1470,19 +1538,30 @@ class Game {
     const wish = requestsOf(this.state).find((r) => r.id === id);
     if (!wish) return;
     const { give, building, tool, merchant } = wishHelp(this.state, id);
-    if (give) this.fill(id);
-    else if (merchant) {
+    if (give) {
+      this.fill(id);
+      return;
+    }
+    if (merchant) {
       this.select(null);
       this.hud.showMerchant();
     } else if (building) this.goTo({ ...centreOf(building), count: 1, building });
     else if (tool) {
       this.setTool(tool);
       const home = this.state.byId.get(wish.home);
-      if (home) this.showGoalPoint(centreOf(home).x, centreOf(home).y);
+      // Above the open menu, and near enough to see the marks round it.
+      this.syncCover();
+      if (home) this.glideTo(centreOf(home).x, centreOf(home).y);
     } else {
-      this.goTo({ x: wish.x, y: wish.y, count: 1 });
-      this.openBubble({ type: 'citizen', id: wish.citizen });
+      // Where it can be done, or whose wish it is while there is nothing to do but wait.
+      const place = stepPlace(this.state, handStep(this.state, { tool: { type: 'none' }, selected: null, wish: id }));
+      this.goTo(place ? { ...place, building: undefined } : { x: wish.x, y: wish.y, count: 1 });
+      if (!place) this.openBubble({ type: 'citizen', id: wish.citizen });
     }
+    // The hand leads there, to the end.
+    this.wished = id;
+    this.markWish();
+    this.guide.ask();
   }
 
   /** True when a finger on this building should start a harvest stroke: a ripe field or a pen with something to collect. */
@@ -1609,7 +1688,7 @@ class Game {
         const r = plotRect(plot);
         const region = regionAt(r.x + Math.floor(r.w / 2), r.y + Math.floor(r.h / 2));
         this.hud.toast(error === 'sea' ? 'Out in the sea: not for sale' : error === 'coins' ? 'Not enough coins' : error === 'level' ? 'Not unlocked yet'
-          : error === 'era' && region !== 'valley' ? `The ${REGION_INFO[region].name} opens when you become a ${ERAS[regionEra(region)]!.name}`
+          : error === 'era' && region !== 'valley' ? `The ${REGION_INFO[region].name} opens when you become ${withA(ERAS[regionEra(region)]!.name)}`
             : 'Buy the land beside it first', 'bad');
         this.audio.play('error');
       }
@@ -2091,11 +2170,14 @@ class Game {
     this.closeBubble();
     this.reactBuilding(b, 'bounce');
     this.audio.play('tap');
-    // The town hall is where the order board hangs; a caravan's order shows there too, and at its stop.
-    const hall = isKind(b.kind, 'townhall');
-    if (hall) this.renderer.sparkleBurst(c.x, c.y, 1.8, 5);
-    // The board floating over the hall means the orders; the hall itself, what it still needs.
-    if (hall ? marker : isKind(b.kind, 'caravan_stop') && caravanHere(this.state)) {
+    // The box floating over the barn, or the hall before there is one: the store is full.
+    if (marker && b === storeKeeper(this.state)) {
+      this.select(null);
+      if (this.hud.showStuck()) return;
+    }
+    if (isKind(b.kind, 'townhall')) this.renderer.sparkleBurst(c.x, c.y, 1.8, 5);
+    // A caravan's order shows at its stop too.
+    if (isKind(b.kind, 'caravan_stop') && caravanHere(this.state)) {
       this.select(null);
       this.hud.showOrders();
     } else this.select(b);
@@ -2140,7 +2222,7 @@ class Game {
           break;
         }
         case 'guest':
-          this.hud.toast(`${FISH[event.fish].emoji} A ${FISH[event.fish].name} came to the whale bones${event.first ? ', new in your fish book' : ''}`, 'good');
+          this.hud.toast(`${FISH[event.fish].emoji} ${withA(FISH[event.fish].name).replace('a', 'A')} came to the whale bones${event.first ? ', new in your fish book' : ''}`, 'good');
           this.audio.play('splash');
           break;
         case 'research': {
@@ -2264,39 +2346,35 @@ class Game {
     this.lastEraPopAt = 0;
     this.renderer.startEraTransition(fromEra, toEra);
     this.audio.play('erawave');
+    this.hud.foretell();
     const hall = townHall(this.state);
-    if (hall) {
-      const c = centreOf(hall);
-      const view = this.renderer.view;
-      const fromX = view.x;
-      const fromZ = view.z;
-      const fromSpan = view.span;
-      const toX = fromX + (c.x - fromX) * 0.55;
-      const toZ = fromZ + (c.y - fromZ) * 0.55;
-      const toSpan = Math.min(MAX_SPAN, Math.max(fromSpan, Math.min(fromSpan * 1.32, 26)));
-      this.eraCam = { fromX, fromZ, fromSpan, toX, toZ, toSpan, t: 0, dur: 3.4 };
-    }
+    if (!hall) return;
+    const c = centreOf(hall);
+    const { view } = this.renderer;
+    // Someone who builds, sows or reads a strip is not taken away from it: for them there is the light and the name.
+    const busy = this.tool.type !== 'none' || this.menuEls.some((el) => !el.hidden);
+    const less = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    this.moment.drop();
+    this.renderer.stageAge(toEra + 1);
+    // The whole town with its hall a little below the middle: over it are the fireworks, under it the name.
+    const town = { x: c.x - 1.2, z: c.y - 1.2, span: Math.min(MAX_SPAN, Math.max(16, Math.min(view.span * 1.25, 23))) };
+    const home = { x: c.x, z: c.y, span: Math.min(view.span, ZOOM_USUAL) };
+    this.moment.begin(town, home, { trip: !busy, still: less || busy });
   }
 
+  /** One tap ends whatever is going on of the beginning of an age. */
   private skipEra(): boolean {
-    if (!this.renderer.eraAnimating && this.pendingEra === null) return false;
+    if (!this.renderer.eraAnimating && this.pendingEra === null) return this.moment.end();
     const era = this.pendingEra ?? this.state.era;
     this.renderer.skipEraTransition();
-    if (this.eraCam) {
-      const view = this.renderer.view;
-      view.x = this.eraCam.fromX;
-      view.z = this.eraCam.fromZ;
-      view.span = this.eraCam.fromSpan;
-      this.renderer.applyView();
-      this.eraCam = null;
-    }
+    this.moment.end();
     this.finishEra(era);
     return true;
   }
 
   private finishEra(era: number): void {
     this.pendingEra = null;
-    if (this.selected && isKind(this.selected.kind, 'townhall')) this.hud.select(this.selected);
+    this.moment.named();
     const def = ERAS[era];
     if (!def) return;
     const hall = townHall(this.state);
@@ -2306,7 +2384,7 @@ class Game {
     }
     this.audio.play('era');
     this.hud.celebrate(era);
-    this.hud.announce(`${def.emoji} Your village is now a ${def.name}!`);
+    this.hud.announce(`${def.emoji} Your village is now ${withA(def.name)}!`);
   }
 
   private meter(now: number, raw: number): void {
@@ -2331,7 +2409,7 @@ class Game {
   private needsFullRate(now: number): boolean {
     return this.stroke !== null
       || this.glide !== null
-      || this.eraCam !== null
+      || this.moment.active
       || this.editor !== null
       || this.controls.moving
       || this.renderer.animating
@@ -2382,24 +2460,7 @@ class Game {
       this.renderer.world = false;
       this.renderer.applyView();
     }
-    const eraCam = this.eraCam;
-    if (eraCam && !glide) {
-      eraCam.t = Math.min(1, eraCam.t + dt / eraCam.dur);
-      let k = 1;
-      if (eraCam.t < 0.3) {
-        const u = eraCam.t / 0.3;
-        k = 1 - (1 - u) ** 3;
-      } else if (eraCam.t > 0.68) {
-        const u = (eraCam.t - 0.68) / 0.32;
-        k = 1 - u * u * (3 - 2 * u);
-      }
-      const view = this.renderer.view;
-      view.x = eraCam.fromX + (eraCam.toX - eraCam.fromX) * k;
-      view.z = eraCam.fromZ + (eraCam.toZ - eraCam.fromZ) * k;
-      view.span = eraCam.fromSpan + (eraCam.toSpan - eraCam.fromSpan) * k;
-      this.renderer.applyView();
-      if (eraCam.t >= 1) this.eraCam = null;
-    }
+    if (!glide) this.moment.update(dt);
     this.clock += dt;
     this.renderer.render(this.editor?.edit.state ?? this.state, this.accumulator / TICK, this.clock, dt);
     if (this.renderer.eraAnimating) {
@@ -2411,6 +2472,10 @@ class Game {
         this.audio.play('erapop', { pitch, volume: 0.7 });
       }
     }
+    for (let cue = this.renderer.consumeCue(); cue; cue = this.renderer.consumeCue()) {
+      const [sound, options] = CUE_SOUNDS[cue];
+      this.audio.play(sound, options);
+    }
     const doneEra = this.renderer.consumeEraFinished();
     if (doneEra !== null) this.finishEra(doneEra);
     if (this.bubble) this.placeBubble();
@@ -2420,15 +2485,24 @@ class Game {
       this.lastHud = now;
       this.hud.update(this.state);
       this.syncCover();
+      // A strip about something else: the label of what was tapped before goes.
+      if (this.bubble && this.hud.sheetKind) this.closeBubble();
       if (this.bubble) this.refreshBubble();
-      this.greetNewcomer();
-      this.guide.update(this.state, this.guideContext());
-      this.followGuide();
-      this.showSuggestion();
+      this.markWish();
+      // While an age begins no sign and no hand stands over it, not even for a player who is busy and keeps their strip.
+      this.renderer.hushed = this.moment.active;
+      if (this.moment.active) this.guide.rest();
+      else {
+        this.greetNewcomer();
+        this.guide.update(this.state, this.guideContext());
+        this.followGuide();
+        this.showSuggestion();
+      }
       if (this.hud.sheetKind) this.flyBack();
       this.map.update(this.state);
     }
     this.guide.frame();
+    this.renderer.words.hand = this.guide.words;
     if (now - this.lastSave > 10000) this.scheduleSave();
   };
 }

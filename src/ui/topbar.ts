@@ -2,7 +2,7 @@
 // the level, the goal, the resources, villagers and happiness, and the tools.
 // All of it lies straight on the village (src/ui/menus.css, `.cut`).
 
-import { icon, type IconName } from '../icons';
+import { emblem, icon, type IconName } from '../icons';
 import { MAX_LEVEL, SEASONS, WEATHER } from '../sim/defs';
 import { populationCap } from '../sim/eras';
 import { currentQuest, goalIndex } from '../sim/quests';
@@ -11,7 +11,7 @@ import { xpForLevel, type GameState } from '../sim/state';
 import { canFill, caravanHere } from '../sim/trade';
 import { seasonAt, weatherAt } from '../sim/weather';
 import { $, compact, number, setAttr, setHtml, setText, toggle } from './dom';
-import { RESOURCES, limit, lookOf, stock, type Resource, type ResourceLook } from './resources';
+import { RESOURCES, limit, lookOf, stock, stuck, type Resource, type ResourceLook } from './resources';
 
 /** A mood picture for a happiness of 0 to 100. */
 export function moodIcon(happiness: number): IconName {
@@ -25,6 +25,32 @@ const FIXED: readonly [string, IconName][] = [
 
 /** With less than this between the safe areas (pixels), long numbers are written short and menus.css packs closer. */
 const NARROW = 680;
+/** What the goal needs beside the level, in widths of the level's square: flag, count and two lines of words. */
+const GOAL_WIDTH = 5;
+/** And this much more before long numbers come back, and before the words go back beside the flag (under it the numbers
+ *  stand closer, see menus.css): more than each of the two takes, or the whole row flips to and fro in every frame. */
+const LONG_NUMBERS = 1.6;
+const WORDS_BESIDE = 0.6;
+
+/** How the row makes room for the goal. */
+export interface Fit { narrow: boolean; short: boolean; under: boolean }
+
+/**
+ * How to make room next, from how it is made now and the widths that gave
+ * (pixels: the whole row, the numbers in it, the level's square). The goal
+ * always keeps its words: with little room the numbers are written short
+ * first, and only if that is not enough the words go under the flag. One step
+ * at a time, because each changes the widths.
+ */
+export function fitGoal(now: Fit, { all, numbers, level }: { all: number; numbers: number; level: number }): Fit {
+  const narrow = all < NARROW;
+  const free = level ? (all - numbers) / level - 1 : Infinity;
+  return {
+    narrow,
+    short: narrow || now.under || free < GOAL_WIDTH + (now.short ? LONG_NUMBERS : 0),
+    under: !narrow && now.short && free < GOAL_WIDTH + (now.under ? WORDS_BESIDE : 0),
+  };
+}
 
 interface Stat {
   el: HTMLElement;
@@ -33,7 +59,9 @@ interface Stat {
   shown: number;
   most: number | null;
   low: boolean;
-  narrow: boolean;
+  /** What was made waits for room. */
+  stuck: boolean;
+  short: boolean;
   look: ResourceLook | null;
 }
 
@@ -50,7 +78,8 @@ export class TopBar {
   private quest = $('#quest');
   private orders = $('#btn-orders').querySelector<HTMLElement>('.badge')!;
   private build = $('#toolbar [data-tool="build"]').querySelector<HTMLElement>('.badge')!;
-  private narrow = false;
+  private ui = $('#ui');
+  private fitted: Fit = { narrow: false, short: false, under: false };
   private questKey = '';
   private questState: GameState | null = null;
   private popKey = '';
@@ -64,31 +93,43 @@ export class TopBar {
   constructor() {
     // The pictures that never change.
     for (const [id, name] of FIXED) $(id).querySelector('.art')!.outerHTML = icon(name);
-    const ui = $('#ui');
     const ruler = $('#ruler');
-    const measure = (): void => {
-      this.narrow = ruler.clientWidth < NARROW;
-      toggle(ui, 'narrow', this.narrow);
-    };
-    measure();
-    new ResizeObserver(measure).observe(ruler);
+    const top = $('#top');
+    this.room.all = ruler.clientWidth;
+    this.fit();
+    // From here on widths come from the observer, which knows them anyway: nothing asks for a layout, and what follows from them waits for the next update.
+    const watch = new ResizeObserver((entries) => {
+      for (const { target, borderBoxSize } of entries) this.room[target === ruler ? 'all' : target === top ? 'numbers' : 'level'] = borderBoxSize[0]!.inlineSize;
+    });
+    for (const el of [ruler, top, this.sky]) watch.observe(el);
     for (const id of RESOURCES) {
       const el = $(`#stat-${id}`);
-      this.stats.set(id, { el, value: el.querySelector('b')!, bar: el.querySelector('.bar i'), shown: NaN, most: null, low: false, narrow: false, look: null });
+      this.stats.set(id, { el, value: el.querySelector('b')!, bar: el.querySelector('.bar i'), shown: NaN, most: null, low: false, stuck: false, short: false, look: null });
     }
+  }
+
+  /** What the observer saw last: the width of the whole row, of the numbers in it, and of the level's square. */
+  private room = { all: 0, numbers: 0, level: 0 };
+
+  private fit(): void {
+    this.fitted = fitGoal(this.fitted, this.room);
+    toggle(this.ui, 'narrow', this.fitted.narrow);
+    toggle(this.ui, 'goal-under', this.fitted.under);
   }
 
   /** `clock` is the time as the menus write it, `upgrades` how many buildings can be improved now. */
   update(state: GameState, clock: string, upgrades: number): void {
+    this.fit();
     for (const [id, stat] of this.stats) {
       // The three stores have a bar to say how full they are: in the late ages, with a long goal beside them, there is no room for every digit.
-      const write = this.narrow || id !== 'coins' ? compact : number;
+      const write = this.fitted.short || id !== 'coins' ? compact : number;
       const have = Math.floor(stock(state, id));
       const most = limit(state, id);
       // A material can change its name and picture with the age.
       const look = lookOf(state, id);
       const low = id === 'food' && state.population > 0 && state.food < state.population * 3;
-      if (have === stat.shown && most === stat.most && look === stat.look && this.narrow === stat.narrow && low === stat.low) continue;
+      const full = stuck(state, id);
+      if (have === stat.shown && most === stat.most && look === stat.look && this.fitted.short === stat.short && low === stat.low && full === stat.stuck) continue;
       setText(stat.value, write(have));
       if (look !== stat.look) {
         stat.look = look;
@@ -100,12 +141,14 @@ export class TopBar {
       stat.shown = have;
       stat.most = most;
       stat.low = low;
-      stat.narrow = this.narrow;
-      setAttr(stat.el, 'aria-label', `${look.name}: ${number(have)}${most === null ? '' : ` of ${number(most)}`}`);
+      stat.stuck = full;
+      stat.short = this.fitted.short;
+      setAttr(stat.el, 'aria-label', `${look.name}: ${number(have)}${most === null ? '' : ` of ${number(most)}`}${full ? ', full' : ''}`);
       if (most === null || !stat.bar) continue;
       const fill = `scaleX(${Math.min(1, have / most).toFixed(3)})`;
       if (stat.bar.style.transform !== fill) stat.bar.style.transform = fill;
       toggle(stat.el, 'full', have >= most);
+      toggle(stat.el, 'stuck', full);
       if (id === 'food') toggle(stat.el, 'low', low);
     }
 
@@ -167,9 +210,6 @@ export class TopBar {
   }
 
   private goal(state: GameState): void {
-    // While the player is new the goal says what to do; later the flag and the count are enough.
-    const words = state.level < 3;
-    toggle(this.quest, 'words', words);
     const st = state.stats;
     const key = `${state.rev}|${goalIndex(state)}|${state.population}|${Math.round(state.happiness)}|${st.planted}|${st.harvested}|${st.filled}|${st.collected}|${st.upgraded}|${st.traded}|${st.caravans}|${state.techRev}|${state.level}`;
     if (state === this.questState && key === this.questKey) return;
@@ -179,7 +219,7 @@ export class TopBar {
     if (this.quest.hidden !== !goal) this.quest.hidden = !goal;
     if (!goal) return;
     const count = `${goal.current}/${goal.target}`;
-    setHtml(this.quest, `${icon('goal')}<b class="count">${count}</b>${words ? `<span class="what">${goal.quest.text}</span>` : ''}`);
+    setHtml(this.quest, `${goal.quest.era === undefined ? icon('goal') : emblem(goal.quest.era + 1)}<b class="count">${count}</b><span class="what">${goal.quest.text}</span>`);
     setAttr(this.quest, 'aria-label', `Goal: ${goal.quest.text}, ${count}. Reward ${goal.quest.reward} coins`);
   }
 

@@ -8,6 +8,7 @@
 // shader, so four kinds of ground cost one texture read.
 
 import * as THREE from 'three';
+import { MAP_H } from '../sim/defs';
 import { LAND_BORDER, LAND_RES } from './landfile';
 import { LANE, PATH, SIDE } from './paths';
 import { CANOPY_FROM, CANOPY_FULL } from './terrain';
@@ -299,6 +300,8 @@ export const SOIL_COLOR = /* glsl */ `
   diffuseColor.rgb = soil * (1.0 - 0.34 * wildLayers.a);
   // Snow lies where it can hold, with a ragged lower edge.
   float white = smoothstep(-1.0, 1.0, high - uSnowLine + (mid - 0.5) * 4.5 + (wide.r - 0.5) * 1.5) * smoothstep(0.42, 0.7, soilNormal.y + (grain.g - 0.5) * 0.22);
+  // The crowns of the southern forest only stand as high as the foot of the mountains: what lies on them fell in winter.
+  white *= 1.0 - roof * step(${MAP_H}.0, vAtmo.z);
   soilTrodden = trodden;
   soilSnow = white * (1.0 - trodden);
 `;
