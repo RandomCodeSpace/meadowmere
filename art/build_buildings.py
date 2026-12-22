@@ -1529,8 +1529,8 @@ def chapel():
         for dx,z,col in ((-.062,.55,"water"),(.062,.66,"flower_pink"),(-.062,.9,"flower_pink"),(.062,1.0,"water")):
             box((.094,.02,.11),(y+dx,-.846,z),col)
         box((.033,.034,.643),(y,-.859,.739),pale)
-        box((.263,.031,.036),(y,-.861,.806),pale)
-        box((.117,.028,.117),(y,-.887,.811),gold,(0,45,0))
+        for z in (.61,.79,.97):
+            box((.263,.031,.03),(y,-.861,z),pale)
         box((.462,.125,.081),(y,-.807,.342),pale)
         turn(set(parts())-start,math.pi/2)
     for i in range(3):
