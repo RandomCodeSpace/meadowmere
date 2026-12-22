@@ -49,6 +49,20 @@ interface MeshSpec {
   /** Box the instances are kept inside, or null to never be left out. */
   box: THREE.Box3 | null;
   renderOrder?: number;
+  parent?: THREE.Object3D;
+}
+
+/** Static parent groups so three.js skips hidden detail levels and shadow meshes in one visibility check. */
+export interface PoolParents {
+  chunks: THREE.Object3D;
+  whole: THREE.Object3D;
+  alwaysWhole: THREE.Object3D;
+  far: THREE.Object3D;
+  shadow: THREE.Object3D;
+}
+
+function isPoolParents(parent: THREE.Object3D | PoolParents): parent is PoolParents {
+  return 'chunks' in parent && 'whole' in parent && 'alwaysWhole' in parent && 'far' in parent && 'shadow' in parent;
 }
 
 /** A growable set of instances drawn by one or more meshes that share the instance data. */
@@ -91,10 +105,18 @@ class InstancePool {
       mesh.matrixAutoUpdate = false;
       if (spec.shadow) mesh.layers.set(SHADOW_LAYER);
       if (spec.renderOrder !== undefined) mesh.renderOrder = spec.renderOrder;
-      this.parent.add(mesh);
+      (spec.parent ?? this.parent).add(mesh);
       return mesh;
     });
     this.updateVisible();
+  }
+
+  reparent(meshIndex: number, parent: THREE.Object3D): void {
+    const spec = this.specs[meshIndex];
+    const mesh = this.meshes[meshIndex];
+    if (!spec || !mesh || spec.parent === parent) return;
+    spec.parent = parent;
+    parent.add(mesh);
   }
 
   get count(): number {
@@ -195,7 +217,7 @@ class InstancePool {
 
   dispose(): void {
     for (const mesh of this.meshes) {
-      this.parent.remove(mesh);
+      (mesh.parent ?? this.parent).remove(mesh);
       mesh.dispose();
     }
     this.meshes.length = 0;
@@ -213,7 +235,7 @@ class InstancePool {
     (first.instanceMatrix.array as Float32Array).set(matrices);
     if (colors && first.instanceColor) (first.instanceColor.array as Float32Array).set(colors);
     for (const mesh of old) {
-      this.parent.remove(mesh);
+      (mesh.parent ?? this.parent).remove(mesh);
       mesh.dispose();
     }
   }
@@ -248,6 +270,20 @@ export type Detail = (typeof Detail)[keyof typeof Detail];
 /** Extra room around every instance's box, for the wind in the trees at its strongest. */
 const SWAY_ROOM = 0.3;
 
+/** Turns `matrix`, where a model stands, into where its moving part `part` is now. For the rest see `ModelPool.animate`. */
+export function movePart(
+  matrix: THREE.Matrix4, part: ModelPart, { way, speed, reach }: Motion, id: number,
+  sail: number, flutter: number, gust: number, wheel: number, clock: number,
+): void {
+  const swing = Math.sin(clock * speed + id);
+  const angle = way === 'wind' ? sail * speed + id : way === 'river' ? wheel + id : way === 'turn' ? clock * speed + id
+    : way === 'circle' ? flutter + id : way === 'rock' ? 0.058 * Math.sin(flutter * 0.6 + id)
+      : way === 'flap' ? Math.sin(flutter + id) * reach * (0.45 + 0.9 * gust) : way === 'sway' ? swing * reach : 0;
+  matrix.multiply(part.rest).multiply(rotation.makeRotationAxis(part.axis, angle));
+  if (way === 'rock') matrix.elements[13] += 0.021 * Math.cos(flutter * 0.6 + id);
+  else if (way === 'slide' || way === 'hover') matrix.multiply(rotation.makeTranslation(part.axis.x * swing * reach, part.axis.y * swing * reach, part.axis.z * swing * reach));
+}
+
 /** Every instance of one model on the map: per-chunk draws, whole-map draws and the shadow-map draw. */
 export class ModelPool {
   /** Meshes: the whole map up close, then far (when there is a far model), then the shadow. */
@@ -281,16 +317,9 @@ export class ModelPool {
    */
   animate(sail: number, flutter: number, gust: number, wheel = 0, clock = 0): void {
     for (const { part, pool, motion } of this.parts) {
-      const { way, speed, reach } = motion;
       for (let i = 0; i < this.count; i++) {
         const id = this.whole.read(i, partMatrix);
-        const swing = Math.sin(clock * speed + id);
-        const angle = way === 'wind' ? sail * speed + id : way === 'river' ? wheel + id : way === 'turn' ? clock * speed + id
-          : way === 'circle' ? flutter + id : way === 'rock' ? 0.058 * Math.sin(flutter * 0.6 + id)
-            : way === 'flap' ? Math.sin(flutter + id) * reach * (0.45 + 0.9 * gust) : way === 'sway' ? swing * reach : 0;
-        partMatrix.multiply(part.rest).multiply(rotation.makeRotationAxis(part.axis, angle));
-        if (way === 'rock') partMatrix.elements[13] += 0.021 * Math.cos(flutter * 0.6 + id);
-        else if (way === 'slide' || way === 'hover') partMatrix.multiply(rotation.makeTranslation(part.axis.x * swing * reach, part.axis.y * swing * reach, part.axis.z * swing * reach));
+        movePart(partMatrix, part, motion, id, sail, flutter, gust, wheel, clock);
         pool.updatePart(id, partMatrix, this.chunkOf.get(id)!);
       }
     }
@@ -308,20 +337,31 @@ export class ModelPool {
     this.add(id, matrix, undefined, c);
   }
 
-  constructor(private parent: THREE.Object3D, private options: ModelPoolOptions) {
+  private readonly parents: PoolParents;
+
+  constructor(parent: THREE.Object3D | PoolParents, private options: ModelPoolOptions) {
+    this.parents = isPoolParents(parent)
+      ? parent
+      : { chunks: parent, whole: parent, alwaysWhole: parent, far: parent, shadow: parent };
     const { near, far, shadow, material } = options;
-    const specs: MeshSpec[] = [{ geometry: near, material, shadow: false, box: this.wholeBox }];
-    this.farMesh = 0;
-    if (far !== near) {
-      this.farMesh = specs.length;
-      specs.push({ geometry: far, material, shadow: false, box: this.wholeBox });
-    }
-    if (shadow) specs.push({ geometry: shadow, material, shadow: true, box: null });
-    this.whole = new InstancePool(parent, specs, !!options.colors);
     this.castsShadow = !!shadow;
     this.triCount = (shadow ?? near).getAttribute('position').count / 3;
     this.minChunkTris = options.minChunkTris ?? 0;
     this.chunked = this.minChunkTris <= 0 || !!options.chunksOnly || !!options.chunk;
+    const specs: MeshSpec[] = [{
+      geometry: near,
+      material,
+      shadow: false,
+      box: this.wholeBox,
+      parent: this.chunked ? this.parents.whole : this.parents.alwaysWhole,
+    }];
+    this.farMesh = 0;
+    if (far !== near) {
+      this.farMesh = specs.length;
+      specs.push({ geometry: far, material, shadow: false, box: this.wholeBox, parent: this.parents.far });
+    }
+    if (shadow) specs.push({ geometry: shadow, material, shadow: true, box: null, parent: this.parents.shadow });
+    this.whole = new InstancePool(this.parents.whole, specs, !!options.colors);
     this.showDetail();
 
     const geometry = shadow ?? near;
@@ -343,6 +383,19 @@ export class ModelPool {
     return this.whole.count;
   }
 
+  get isChunked(): boolean {
+    return this.chunked;
+  }
+
+  /** Updates only the per-chunk screen matrix for an existing instance; returns false when the pool is unchunked. */
+  setChunkMatrix(id: number, matrix: THREE.Matrix4): boolean {
+    if (!this.chunked) return false;
+    const c = this.chunkOf.get(id);
+    if (c === undefined) return false;
+    const chunk = this.chunks[c];
+    return chunk ? chunk.setExistingMatrix(id, matrix, true) : false;
+  }
+
   setDetail(detail: Detail): void {
     if (detail === this.detail) return;
     this.detail = detail;
@@ -362,7 +415,7 @@ export class ModelPool {
     if (!pool) {
       const box = new THREE.Box3();
       this.boxes[c] = box;
-      pool = new InstancePool(this.parent, [{ geometry: this.options.chunk ?? this.options.near, material: this.options.material, shadow: false, box }], !!this.options.colors);
+      pool = new InstancePool(this.parents.chunks, [{ geometry: this.options.chunk ?? this.options.near, material: this.options.material, shadow: false, box }], !!this.options.colors);
       pool.setShown(0, this.detail === Detail.Chunks && this.chunked);
       this.chunks[c] = pool;
     }
@@ -382,6 +435,7 @@ export class ModelPool {
   private materializeChunks(): void {
     if (this.chunked) return;
     this.chunked = true;
+    this.whole.reparent(0, this.parents.whole);
     for (let i = 0; i < this.whole.count; i++) {
       const id = this.whole.read(i, tmpMatrix);
       const c = this.chunkOf.get(id)!;
@@ -434,8 +488,9 @@ export class ModelPool {
     if (!this.chunked) return;
     const chunk = this.chunks[c]!;
     if (replacement) {
+      replacement.matrixAutoUpdate = false;
       this.whole.matrixOf(id, replacement.matrix);
-      replacement.matrixWorldNeedsUpdate = true;
+      replacement.updateMatrixWorld(true);
       chunk.remove(id);
     } else {
       this.whole.matrixOf(id, partMatrix);

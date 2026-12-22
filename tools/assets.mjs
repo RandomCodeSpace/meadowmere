@@ -14,7 +14,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateSync, gzipSync, inflateSync, constants } from 'node:zlib';
 import {
-  BASE_PACK_FILE, LIT_COLORS, OWN_LIGHTS, PACK_MAGIC, PACK_VERSION, agePackFile, allModelKeys, octDecode,
+  BASE_PACK_FILE, LANDMARK_PACK_FILE, LIT_COLORS, OWN_LIGHTS, PACK_MAGIC, PACK_VERSION, SNOW_FREE_COLORS, agePackFile, allModelKeys, landmarkModelKeys, octDecode,
   splitModelKeys, thumbnailKeys,
 } from '../src/render/pack.ts';
 
@@ -125,7 +125,7 @@ function normalMatrix(m) {
  * into the vertex colour, exactly as the game used to do after loading the GLB
  * with three's GLTFLoader (same meshes, same order, same maths).
  * @param {Uint8Array} bytes
- * `lit` marks the vertices whose material is one of LIT_COLORS (1: they glow after dark) or OWN_LIGHTS (2: in their own colour),
+ * `lit` marks the vertices whose material is one of LIT_COLORS (1: they glow after dark) or OWN_LIGHTS (2: in their own colour), or SNOW_FREE_COLORS (3),
  * @returns {{ positions: Float64Array, normals: Float64Array, colors: Float64Array, lit: Uint8Array } | null}
  */
 export function bakeGlb(bytes) {
@@ -204,10 +204,12 @@ function sameColor(rgb, base) {
 /** Linear material colours of LIT_COLORS, as Blender exports them. */
 const LIT_LINEAR = LIT_COLORS.map(hexLinear);
 const OWN_LINEAR = OWN_LIGHTS.map(hexLinear);
+const BARE_LINEAR = SNOW_FREE_COLORS.map(hexLinear);
 
-/** 1 when a material's base colour is one of the lit colours, 2 when it is a light of its own colour, else 0. */
+/** 1 when a material's base colour is one of the lit colours, 2 when it is a light of its own colour, 3 when no snow lies on it, else 0. */
 function litKind(base) {
-  return LIT_LINEAR.some((rgb) => sameColor(rgb, base)) ? 1 : OWN_LINEAR.some((rgb) => sameColor(rgb, base)) ? 2 : 0;
+  return LIT_LINEAR.some((rgb) => sameColor(rgb, base)) ? 1 : OWN_LINEAR.some((rgb) => sameColor(rgb, base)) ? 2
+    : BARE_LINEAR.some((rgb) => sameColor(rgb, base)) ? 3 : 0;
 }
 
 /** Flat normals for a primitive that came without any (three's computeVertexNormals on a triangle list). */
@@ -343,12 +345,14 @@ function encodeModel(name, baked) {
   for (const t of [p, nt, c]) parts.push(planes(indexCodes(t.index)));
   const lit = [];
   const own = [];
+  const bare = [];
   c.table.forEach((row, i) => {
-    if (row[3]) (row[3] === 1 ? lit : own).push(i);
+    if (row[3]) (row[3] === 1 ? lit : row[3] === 2 ? own : bare).push(i);
   });
   const entry = { name, v: n, p: p.table.length, n: nt.table.length, c: c.table.length, min, max };
   if (lit.length > 0) entry.lit = lit;
   if (own.length > 0) entry.own = own;
+  if (bare.length > 0) entry.bare = bare;
   return { entry, bytes: concat(parts) };
 }
 
@@ -384,6 +388,12 @@ function shippedModelKeys(parts, military = false) {
   const keys = [...own, ...Object.keys(parts).filter((key) => own.has(key.split('__')[0]))];
   if (military) keys.push(...militaryKeys());
   return keys;
+}
+
+/** The landmarks with their moving parts. */
+function shippedLandmarkKeys(parts) {
+  const own = new Set(landmarkModelKeys());
+  return [...own, ...Object.keys(parts).filter((key) => own.has(key.split('__')[0]))];
 }
 
 function packModelKeys(keys, parts, compress = true) {
@@ -425,8 +435,8 @@ export function buildModelPack(options = {}) {
 }
 
 /**
- * Builds the split model packs: one base file (models without an age) and one
- * file per age (`models-a1.bin`..`models-a<LAST_AGE>.bin`).
+ * Builds the split model packs: one base file (models without an age), one
+ * file per age (`models-a1.bin`..`models-a<LAST_AGE>.bin`) and one for the landmarks.
  * @param {{ compress?: boolean, military?: boolean }} [options]
  * @returns {{ files: Map<string, { bytes: Uint8Array, count: number }>, missing: string[], count: number }}
  */
@@ -446,6 +456,10 @@ export function buildModelPacks(options = {}) {
     missing.push(...pack.missing);
     count += pack.count;
   }
+  const landmarks = packModelKeys(shippedLandmarkKeys(parts), parts, options.compress);
+  files.set(LANDMARK_PACK_FILE, { bytes: landmarks.bytes, count: landmarks.count });
+  missing.push(...landmarks.missing);
+  count += landmarks.count;
   return { files, missing, count };
 }
 
@@ -1123,7 +1137,7 @@ export function gameAssets() {
         const path = (req.url ?? '').split('?')[0];
         let body = null;
         let type = '';
-        const packMatch = /\/(models-(?:base|a[1-7])\.bin)$/.exec(path);
+        const packMatch = /\/(models-(?:base|a[1-7]|landmarks)\.bin)$/.exec(path);
         if (packMatch) {
           const p = currentPacks();
           if (p.missing.length) server.config.logger.warn(`[models] no GLB for: ${p.missing.join(', ')}`);

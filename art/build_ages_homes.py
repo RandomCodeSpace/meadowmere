@@ -378,7 +378,7 @@ def hall_4():
     for z in (.24, 1.14, 2.08):
         box((1.16, .54, .075), (0, -.66, z), b.pale)
     stepped_gable(0, -.68, 2.48, 1.16, .96, 5, "#B34B36", depth=.34)
-    clock(0, -.9, 2.62, .24)
+    clock(0, -.9, 2.62, .24, "#FFF0B8")  # lit after dark
     b.arch(0, -.915, .16, .66, .84, b.pale, .09)
     b.entrance(0, -.94, .16, .52, .74, "#1F6F69")
     steps(0, -.92, 3, .96)
@@ -436,16 +436,19 @@ def home_6():
     pane(-.4, -.452, 1.33, .62, .5, lines=2)
     pane(.592, .12, 1.33, .62, .5, side=True, lines=2)
     soft_box((1.52, 1.2, .08), (-.12, .1, 1.72), WHITE, .02)
+    boards(-.12, .1, 1.77, 1.4, 1.08, n=6)
     for x in (-.72,):
         cyl(.03, .88, (x, -.36, .54), IRON, 7)
     box((.3, .05, .56), (-.3, -.375, .42), "#E8724C")
     box((.03, .05, .18), (-.2, -.41, .42), b.pale)
-    # Roof garden, panels, a little wind wheel.
-    hedge_box(-.5, -.36, 1.76, .6, .16)
-    solar(.24, .32, 1.76, .6, .42)
-    solar(-.46, .34, 1.76, .6, .42)
+    # Panels on warm boards; green only in one pot and along one edge.
+    solar(.2, .34, 1.79, .6, .42)
+    solar(-.48, .34, 1.79, .6, .42)
+    cyl(.09, .12, (-.68, -.32, 1.85), BOARDS[1], 8)
+    ball(.12, (-.68, -.32, 1.97), "leaf")
     # The lower roof is a terrace.
-    hedge_box(.78, .3, .94, .14, 1.0)
+    boards(.76, .26, .95, .3, 1.14, n=2, t=.04)
+    hedge_box(.82, .56, .97, .12, .5)
     small_tree(-.74, -.72, .1, 1.05)
     hedge_box(.5, -.8, .1, .7, .15)
     for i in range(3):
@@ -453,33 +456,28 @@ def home_6():
 
 
 def home_7():
-    """A home of the future: a white shell with a band of glass, rings of light, a garden under a dome."""
-    spun(((.96, 0), (.98, .05), (.9, .11), (.62, .15)), 0, 0, SHELL_D, 24)
-    halo(0, 0, .135, .78, .035, GLOW)
-    spun(((.3, .14), (.22, .3), (.24, .46), (.42, .6)), -.08, .06, SHELL, 16)
+    """A home of the future: a white shell with a band of glass, rings of light, a peach cap over a coral one."""
+    spun(((.96, 0), (.98, .05), (.9, .11), (.62, .15)), 0, 0, SHELL_D, 16)
+    halo(0, 0, .135, .78, .035, GLOW, n=16)
+    spun(((.3, .14), (.22, .3), (.24, .46), (.42, .6)), -.08, .06, SHELL, 12)
     # The shell: lower bowl, glass band, upper cap.
-    spun(((.36, .56), (.66, .68), (.82, .9), (.84, 1.0)), -.08, .06, SHELL, 24)
-    spun(((.81, 1.0), (.82, 1.14), (.79, 1.28)), -.08, .06, GLASS, 24)
-    for i in range(12):
-        a = i*tau/12+.13
-        beam((-.08+.825*math.cos(a), .06+.825*math.sin(a), 1.0), (-.08+.80*math.cos(a), .06+.80*math.sin(a), 1.28), .035, SHELL)
-    spun(((.84, 1.28), (.8, 1.38), (.62, 1.52), (.46, 1.58)), -.08, .06, SHELL, 24)
-    halo(-.08, .06, 1.0, .9, .045, SUN_GLOW)
-    # The garden under glass.
-    cyl(.44, .05, (-.08, .06, 1.6), "leaf", 18)
-    small_tree(-.1, .1, 1.6, .95)
-    for x, y in around(6, .3, .3):
-        ball(.075, (-.08+x, .06+y, 1.66), ("flower_pink", "leaf_light", "flower_yellow")[int(x*10) % 3])
-    for i in range(4):
-        a = i*math.pi/4+.2
-        pts = [(-.08+.47*math.cos(a)*math.cos(q), .06+.47*math.sin(a)*math.cos(q), 1.6+.56*math.sin(q)) for q in [j*math.pi/8 for j in range(9)]]
-        for p, q in zip(pts, pts[1:]):
-            beam(p, q, .022, GLASS_L)
-    ball(.05, (-.08, .06, 2.18), GLOW)
+    spun(((.36, .56), (.66, .68), (.82, .9), (.84, 1.0)), -.08, .06, SHELL, 12)
+    spun(((.81, 1.0), (.82, 1.14), (.79, 1.28)), -.08, .06, GLASS, 16)
+    for i in range(8):
+        a = i*tau/8+.13
+        beam((-.08+.825*math.cos(a), .06+.825*math.sin(a), 1.0), (-.08+.80*math.cos(a), .06+.80*math.sin(a), 1.28), .05, SHELL)
+    spun(((.84, 1.28), (.8, 1.38), (.62, 1.52), (.46, 1.58)), -.08, .06, CORAL, 16)
+    halo(-.08, .06, 1.0, .9, .045, SUN_GLOW, n=16)
+    # A round attic of glass under a peach cap, flowers along its edge.
+    spun(((.4, 1.56), (.4, 1.72)), -.08, .06, GLASS, 14)
+    spun(((.46, 1.72), (.42, 1.82), (.26, 1.92), (.05, 1.96)), -.08, .06, APRICOT, 14)
+    ball(.08, (-.08, .06, 2.0), SUN_GLOW)
+    for i, (x, y) in enumerate(around(7, .53, -2.1)):
+        ball(.07, (-.08+x, .06+y, 1.6), ("leaf_light", "flower_pink")[i % 2])
     # A small pod on its own stem, joined by a bridge.
     spun(((.12, .12), (.07, .4), (.16, .56)), .68, -.6, SHELL, 12)
-    spun(((.12, .54), (.27, .64), (.31, .76), (.24, .9), (.08, .96)), .68, -.6, SHELL, 16)
-    halo(.68, -.6, .77, .32, .03, GLOW)
+    spun(((.12, .54), (.27, .64), (.31, .76), (.24, .9), (.08, .96)), .68, -.6, APRICOT, 12)
+    halo(.68, -.6, .77, .32, .035, GLOW, n=12)
     beam((.3, -.32, .84), (.56, -.52, .78), .12, SHELL_D)
     # The way in: a lit arch and floating steps.
     b.arch(-.36, -.62, .16, .42, .5, SHELL_D, .3)
@@ -527,7 +525,7 @@ def hall_6():
             a = i*tau/9+.4*k
             ball(.09, (dx+r*.96*math.cos(a), .4+r*.96*math.sin(a), z+h+.09), ("leaf", "leaf_light", "hedge")[i % 3])
         z += h+.06
-    clock(-.1, -.44, 1.36, .22)
+    clock(-.1, -.44, 1.36, .22, "#FFFBEF")
     # Sun sail and wind wheel on top.
     cyl(.03, .72, (.06, .4, z+.36), SHELL_D, 8)
     with b.moving("rotor", (.06, .34, z+.72), b.FRONT):
@@ -586,6 +584,44 @@ def hall_7():
             beam((r*math.cos(a), r*math.sin(a)*.5, 3.98+r*math.sin(a)*.8), (r*math.cos(q), r*math.sin(q)*.5, 3.98+r*math.sin(q)*.8), .032, GLOW)
 
 
+def star(x, y, z, r, color, edge):
+    """A fat golden star that faces the camera: its front catches the light, its rim is darker."""
+    out = b.Vector((1, -1, 1)).normalized()
+    right = b.Vector((1, 1, 0)).normalized()
+    up = out.cross(right)
+    pts = [(right*math.sin(i*tau/10)+up*math.cos(i*tau/10))*(r if i % 2 == 0 else r*.52) for i in range(10)]
+    at = b.Vector((x, y, z))
+    v = [tuple(at+p) for p in pts]+[tuple(at+out*r*.34), tuple(at-out*r*.3)]
+    c.mesh(v, [((i+1) % 10, i, 10) for i in range(0, 10)], color)
+    c.mesh(v, [(i, (i+1) % 10, 11) for i in range(10)], edge)
+
+
+# Where the stars hang on their ring, in the order they are earned: always even to the eye, as a ring of five is.
+STAR_AT = (-45, 27, -117, 99, 171)
+
+
+def hall_stars(n):
+    """What the town hall wears for `n` stars: a ring of light round its needle with a star for each, and with all five a crown."""
+    def build():
+        halo(0, 0, 3.12, .98, .045, GLOW, n=24)
+        for k in range(n):
+            a = math.radians(STAR_AT[k])
+            x, y = .98*math.cos(a), .98*math.sin(a)
+            star(x, y, 3.32, .34, "#FFD65A", "#E8A02C")
+            beam((x, y, 3.12), (x, y, 3.2), .06, GOLD)
+        if n == 5:
+            spun(((.4, 4.2), (.42, 4.26), (.42, 4.36), (.38, 4.36), (.38, 4.2)), 0, 0, GOLD, 15, False)
+            for i in range(5):
+                a = tau*i/5-tau/8
+                p = lambda q, r, z: (r*math.cos(a+q), r*math.sin(a+q), z)
+                c.mesh([p(-.52, .42, 4.34), p(.52, .42, 4.34), p(0, .5, 4.76), p(-.52, .37, 4.34), p(.52, .37, 4.34)],
+                       [(0, 1, 2), (1, 4, 2), (3, 0, 2)], "#FFCF55")  # lit after dark, so that the crown keeps its shape
+                c.mesh([p(0, .5, 4.76), p(-.52, .37, 4.34), p(.52, .37, 4.34)], [(2, 1, 0)], GOLD)
+                ball(.075, p(0, .5, 4.78), "#FFD65A")
+                ball(.055, p(tau/10, .43, 4.3), ("#F27EA9", GLOW)[i % 2])
+    return build
+
+
 def hall_5():
     """The city hall with the glass dome, as it was first made."""
     b.civic_hall(True)
@@ -597,4 +633,6 @@ if __name__ == "__main__":
                                                       (5, home_5, 3800), (6, home_6, 4200), (7, home_7, 4600))},
         **{f"townhall_a{i}": (f, 3, n) for i, f, n in ((1, hall_1, 3200), (2, hall_2, 4200), (3, hall_3, 4600), (4, hall_4, 5200), (5, hall_5, 6500),
                                                        (6, hall_6, 6500), (7, hall_7, 6500))},
+        # Worn by the hall of the last age only, so they come with its pack; `_2` to `_5` are the counts.
+        **{f"hall_stars_a7{'' if n == 1 else f'_{n}'}": (hall_stars(n), 3, 900) for n in range(1, 6)},
     })

@@ -6,7 +6,7 @@ import { packFile } from '../assets';
 import { BOUNDARY_CORNERS, BUILDINGS, STAND_INS, familyOf, type BuildingKind } from '../sim/defs';
 import { LAST_AGE, ageLookOf, lookOf } from '../sim/looks';
 import { movesByItself } from './motion';
-import { BASE_PACK_FILE, agePackFile, allModelKeys, decodePack, isGzip, splitModelKeys, type PackedModel } from './pack';
+import { BASE_PACK_FILE, LANDMARK_PACK_FILE, agePackFile, allModelKeys, decodePack, isGzip, isLandmarkModel, splitModelKeys, type PackedModel } from './pack';
 import { clusterTriangles, visibleTriangleSteps, type ViewSet } from './visible';
 
 /** Serialises gzip decompression so WebKit never runs overlapping DecompressionStream instances. */
@@ -172,14 +172,25 @@ export const OWN_LIGHT_MARK = 4;
  */
 export const BUILDING_MARK = 2;
 export const HOME_MARK = 4;
+/** And for what no snow lies on (SNOW_FREE_COLORS in pack.ts). */
+export const BARE_MARK = 6;
 
-/** Marks a building's vertices, but for lit ones and the plants on it (yellowish greens), which the seasons turn. */
-export function markBuilding(colors: Float32Array, lit: Uint8Array | null, home: boolean): void {
+/**
+ * What the seasons turn on a building: the trees, hedges and creepers of its garden, never a green roof, an awning or a shutter.
+ * A leaf has at most this much blue for its green; what the art paints green has more. `LEAF_ON_LANDMARK`: moss and turf count too.
+ */
+export const LEAF_BLUE = 0.2;
+export const LEAF_ON_LANDMARK = 0.55;
+/** From this age on roofs and walls are planted: green is the colour of the building itself, and nothing on it turns. */
+export const EVERGREEN_AGE = 6;
+
+/** Marks a building's vertices, but for lit ones and the leaves on it (see `LEAF_BLUE`), which the seasons turn. */
+export function markBuilding(colors: Float32Array, lit: Uint8Array | null, home: boolean, leaf = LEAF_BLUE): void {
   for (let v = 0; v < colors.length / 3; v++) {
     const r = colors[v * 3]!;
     const g = colors[v * 3 + 1]!;
     const b = colors[v * 3 + 2]!;
-    if (lit?.[v] || (g > r * 1.15 && b < g * 0.55)) continue;
+    if (lit?.[v] || (g > r * 1.15 && b < g * leaf)) continue;
     colors[v * 3 + 2]! += home ? HOME_MARK : BUILDING_MARK;
   }
 }
@@ -187,7 +198,7 @@ export function markBuilding(colors: Float32Array, lit: Uint8Array | null, home:
 /**
  * Added to the green of what a villager wears that is not cloth: the cloth
  * (white in the art) takes the villager's own colour, an apron, a belt or a
- * shoe keeps its own (see `dyeCloth`).
+ * shoe keeps its own (see `poseCloth` in poses.ts).
  */
 export const DYED_MARK = 2;
 
@@ -197,19 +208,6 @@ export function markDyed(colors: Float32Array): void {
     const r = colors[o]!, g = colors[o + 1]!, b = colors[o + 2]!;
     if (Math.max(r, g, b) - Math.min(r, g, b) > 0.02 * Math.max(r, g, b)) colors[o + 1]! += DYED_MARK;
   }
-}
-
-/** Gives a material of the valley for instanced people the colours of `markDyed`: only unmarked cloth takes the instance's colour. */
-export function dyeCloth<T extends THREE.Material>(material: T): T {
-  const patch = material.onBeforeCompile;
-  material.onBeforeCompile = (shader, renderer) => {
-    patch.call(material, shader, renderer);
-    shader.vertexShader = shader.vertexShader.replace(
-      '#include <color_vertex>', '#include <color_vertex>\nif (color.g > 1.5) vColor.rgb = vec3(color.r, color.g - 2.0, color.b);',
-    );
-  };
-  material.customProgramCacheKey = () => 'wild-cloth';
-  return material;
 }
 
 /** Takes every mark off a colour again, for materials that draw a building without the valley's shaders. */
@@ -226,6 +224,9 @@ export interface ModelPart {
   rest: THREE.Matrix4;
   idle: boolean;
 }
+
+/** A pack that may load after the start: that of an age, or the landmarks'. */
+type PackId = number | 'landmarks';
 
 /** Maximum automatic retries for a failed age pack before pausing until next start or reconnect. */
 const MAX_AGE_RETRIES = 3;
@@ -250,10 +251,10 @@ export class ModelLibrary {
   /** Model keys that fell back to a placeholder block. */
   readonly missing: string[] = [];
   private placeholders = new Set<string>();
-  private loadedAges = new Set<number>();
-  private inflightAges = new Map<number, Promise<boolean>>();
-  private retryTimers = new Map<number, ReturnType<typeof setTimeout>>();
-  private retryAttempts = new Map<number, number>();
+  private loadedAges = new Set<PackId>();
+  private inflightAges = new Map<PackId, Promise<boolean>>();
+  private retryTimers = new Map<PackId, ReturnType<typeof setTimeout>>();
+  private retryAttempts = new Map<PackId, number>();
   private resolvedCache = new Map<string, string>();
   private baseUrl = '';
   private onlineBound = false;
@@ -268,6 +269,11 @@ export class ModelLibrary {
   /** True when the pack for `age` (1..LAST_AGE) has finished loading. */
   hasAge(age: number): boolean {
     return this.loadedAges.has(age);
+  }
+
+  /** True when the landmarks' pack has finished loading. */
+  get hasLandmarks(): boolean {
+    return this.loadedAges.has('landmarks');
   }
 
   /** Keys that fell back to a placeholder geometry because they were requested before loading. */
@@ -334,8 +340,10 @@ export class ModelLibrary {
         return candidate;
       }
     }
-    this.resolvedCache.set(key, key);
-    return key;
+    // What has few looks begins with one that names no age (LOOK_SHARED in src/sim/looks.ts).
+    const plain = this.has(parsed.stem) ? parsed.stem : key;
+    this.resolvedCache.set(key, plain);
+    return plain;
   }
 
   /**
@@ -483,12 +491,21 @@ export class ModelLibrary {
   assemble(models: PackedModel[]): void {
     const touchedParents = new Set<string>();
     for (const model of models) {
-      const look = lookOf(model.name.split('__')[0]!);
+      const stem = model.name.split('__')[0]!;
+      const look = lookOf(stem);
+      // What has one look for every age is a building too when it is the size of one: the chapel, the bandstand, the festival tent.
+      const plain = !look && Object.hasOwn(BUILDINGS, stem) ? BUILDINGS[stem as BuildingKind] : null;
+      if (plain && plain.w * plain.h >= 4) markBuilding(model.colors, model.lit, false);
       // A fence keeps one shade along its whole row.
-      if (look && BOUNDARY_CORNERS[look.kind] === undefined) markBuilding(model.colors, model.lit, familyOf(look.kind) === 'homes');
+      if (look && BOUNDARY_CORNERS[look.kind] === undefined) markBuilding(model.colors, model.lit, familyOf(look.kind) === 'homes', look.age >= EVERGREEN_AGE ? 0 : LEAF_BLUE);
+      // A landmark keeps its colours too, but the leaves on it turn with the seasons.
+      if (isLandmarkModel(model.name)) markBuilding(model.colors, model.lit, false, LEAF_ON_LANDMARK);
       if (model.name.startsWith('citizen_body')) markDyed(model.colors);
       if (model.lit) {
-        for (let v = 0; v < model.lit.length; v++) if (model.lit[v]) model.colors[v * 3]! += model.lit[v] === 2 ? OWN_LIGHT_MARK : LIT_MARK;
+        for (let v = 0; v < model.lit.length; v++) {
+          if (model.lit[v] === 3) model.colors[v * 3 + 2]! += BARE_MARK;
+          else if (model.lit[v]) model.colors[v * 3]! += model.lit[v] === 2 ? OWN_LIGHT_MARK : LIT_MARK;
+        }
       }
       const geometry = new THREE.BufferGeometry();
       geometry.setAttribute('position', new THREE.BufferAttribute(model.positions, 3));
@@ -548,24 +565,24 @@ export class ModelLibrary {
     if (models.length > 0) this.version++;
   }
 
-  private offlinePending = new Set<number>();
-  private exhaustedAges = new Set<number>();
+  private offlinePending = new Set<PackId>();
+  private exhaustedAges = new Set<PackId>();
 
   private bindOnlineRetry(): void {
     if (this.onlineBound || typeof window === 'undefined') return;
     this.onlineBound = true;
     window.addEventListener('online', () => {
-      const due = new Set<number>([...this.retryTimers.keys(), ...this.offlinePending, ...this.exhaustedAges]);
+      const due = new Set<PackId>([...this.retryTimers.keys(), ...this.offlinePending, ...this.exhaustedAges]);
       this.offlinePending.clear();
       this.exhaustedAges.clear();
       for (const age of due) {
         this.retryAttempts.delete(age);
-        if (!this.loadedAges.has(age)) void this.ensureAge(age);
+        if (!this.loadedAges.has(age)) void this.ensurePack(age);
       }
     });
   }
 
-  private scheduleAgeRetry(age: number): void {
+  private scheduleAgeRetry(age: PackId): void {
     const attempt = this.retryAttempts.get(age) ?? 0;
     if (attempt >= MAX_AGE_RETRIES) {
       this.exhaustedAges.add(age);
@@ -578,7 +595,7 @@ export class ModelLibrary {
     if (prev !== undefined) clearTimeout(prev);
     const timer = setTimeout(() => {
       this.retryTimers.delete(age);
-      if (!this.loadedAges.has(age)) void this.ensureAge(age);
+      if (!this.loadedAges.has(age)) void this.ensurePack(age);
     }, delay);
     this.retryTimers.set(age, timer);
     this.bindOnlineRetry();
@@ -596,7 +613,18 @@ export class ModelLibrary {
     onProgress?: (done: number, total: number) => void,
     prefetch = false,
   ): Promise<boolean> {
-    if (age < 1 || age > LAST_AGE || this.loadedAges.has(age)) return Promise.resolve(true);
+    if (age < 1 || age > LAST_AGE) return Promise.resolve(true);
+    return this.ensurePack(age, onProgress, prefetch);
+  }
+
+  /** The same for the landmarks' pack: asked for by a village that shows any. */
+  ensureLandmarks(): Promise<boolean> {
+    // With no network and no copy of it yet it waits until there is one: the game goes on without them.
+    return this.ensurePack('landmarks', undefined, true);
+  }
+
+  private ensurePack(age: PackId, onProgress?: (done: number, total: number) => void, prefetch = false): Promise<boolean> {
+    if (this.loadedAges.has(age)) return Promise.resolve(true);
     if (!this.baseUrl || this.exhaustedAges.has(age)) return Promise.resolve(false);
     const existing = this.inflightAges.get(age);
     if (existing) return existing;
@@ -605,7 +633,7 @@ export class ModelLibrary {
       clearTimeout(prevTimer);
       this.retryTimers.delete(age);
     }
-    const url = `${this.baseUrl}${packFile(agePackFile(age))}`;
+    const url = `${this.baseUrl}${packFile(age === 'landmarks' ? LANDMARK_PACK_FILE : agePackFile(age))}`;
     const task = (async (): Promise<boolean> => {
       try {
         if (prefetch && typeof navigator !== 'undefined' && navigator.onLine === false) {
@@ -624,7 +652,7 @@ export class ModelLibrary {
         this.exhaustedAges.delete(age);
         return true;
       } catch (error) {
-        console.warn(`Could not load age ${age} models; will retry later.`, error);
+        console.warn(`Could not load ${age === 'landmarks' ? 'landmark' : `age ${age}`} models; will retry later.`, error);
         this.scheduleAgeRetry(age);
         return false;
       } finally {

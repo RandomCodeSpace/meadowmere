@@ -1,16 +1,21 @@
 import {
-  ALLOWANCE_BELOW, ALLOWANCE_RATE, BUILDINGS, EAT_SECONDS, ERAS,
-  CANAL_DIG_SECONDS, CANAL_MAX_WORKERS, MAP_H, MAP_W, MATERIALS, MAX_LEVEL, MOVE_IN_HAPPINESS, LEVEL_OF, PLOT_COUNT, STORES, TAX_RATE, TECHS, TICK, isKind,
+  ALLOWANCE_BELOW, ALLOWANCE_RATE, BUILDINGS, EAT_SECONDS, ERAS, CANAL_DIG_SECONDS, CANAL_MAX_WORKERS, MAP_H, MAP_W, MATERIALS, MAX_LEVEL,
+  MOVE_IN_HAPPINESS, LEVEL_OF, PLOT_COUNT, REQUESTS, REQUEST_NEAR, STORES, TAX_RATE, TECHS, TECH_ORDER, TICK, isKind, DAY_SECONDS, SEASON_DAYS,
   type BuildingDef, type BuildingKind, type CropDef, type CropKind, type Material, type Region, type TechKind,
 } from '../../src/sim/defs';
-import { finishDig } from '../../src/sim/citizens';
+import { giveRequest, requestHave } from '../../src/sim/requests';
+import { doorTile, finishDig } from '../../src/sim/citizens';
 import { assignCrop } from '../../src/sim/hands';
-import { bestSchool, hands, improveTime, keyTechs, known, nextTowards, schoolAge } from '../../src/sim/research';
+import { bestSchool, hands, improveTime, keyTechs, known, nextTowards, openTechs, schoolAge } from '../../src/sim/research';
+import { before, newActsLog, trackActs, type Before } from './acts';
+import { trackAge, type AgesLog } from './ages';
+import { newLandmarkLog, restoreNext, trackLandmarks, type LandmarkLog } from './landmarks';
+import { newThingsLog, trackThings, type ThingsLog } from './things';
 import { newResearchLog, startNextResearch, techSavings, trackResearch, type ResearchLog } from './research';
 import { QUESTS, currentQuest, goalIndex, isEraGoal } from '../../src/sim/quests';
 import { activeFish, catchFish, collectBatch, fishingSpot, type Fish } from '../../src/sim/water';
 import { cropSeason } from '../../src/sim/seasons';
-import { seasonAt } from '../../src/sim/weather';
+import { seasonAt, yearPosition } from '../../src/sim/weather';
 import { doorstep, recompute, stepEconomy } from '../../src/sim/sim';
 import { LAST_ERA, eraNeeds, leftBehind, populationCap, regionEra, type GroupState } from '../../src/sim/eras';
 import {
@@ -18,18 +23,19 @@ import {
   plotPrice, plotRect, ringPlotsBought, ringPriceFor,
   regionAt,
   placeBuilding, placementError, plantCrop, plotsBought, plotsOwned, produceReady, removeBuilding,
-  townHall, upgradeBuilding, upgradeError, upgradePrice,
+  tileIndex, townHall, upgradeBuilding, upgradeError, upgradePrice,
   type Building, type GameState, type Order,
+  canLendHand, defNow, lendHand,
 } from '../../src/sim/state';
 import {
-  canFill, caravanHere, discardOrder, fillOrder, merchantHere, swapError, swapWithMerchant,
+  canFill, caravanHere, fillOrder, merchantHere, swapError, swapWithMerchant,
 } from '../../src/sim/trade';
 import {
-  batchWorth, hasMaterials, harvestBonusOf, materialCostsOf, neededProducer, pickBestCrop, unlockedBuildings,
+  batchWorth, hasMaterials, harvestBonusOf, materialCostsOf, neededProducer, pickBestCrop, stepMaterialsOf, unlockedBuildings,
   type Catalog, type CropSelectMode,
 } from './catalog';
 import {
-  centroid, choosePlotToBuy, clearOwnedWildNear, countBaseKind, countPlayerBaseKind, countPlayerKind,
+  centroid, choosePlotToBuy, clearOwnedWildNear, countBaseKind, countPlayerBaseKind, 
   findBestBeautyPlacement, findCanalSpot, findPlacement, findUnhappyHomes, findWaterPlacement, freeOwnedTileShare,
   getFields, getHomes, getPens, getUpgradables, initialWildIds, layoutKey, outOfRoom, ownsWater,
   removableRefunds, removeWildBuilding, tryBuild, tryBuildHome,
@@ -101,12 +107,12 @@ export interface StrategySpec {
   landTightShare?: number;
   /** Buy land with spare coins once coins - reserve >= price * landSpareMultiple. */
   landSpareMultiple?: number;
-  /** Uses the storehouse, the order board and the merchant (default true). */
+  /** Grants what villagers wish for, and trades with the caravans and the merchant (default true). */
   trade?: boolean;
   /** Researches at the school and gives fields a crop to keep (default true). */
   research?: boolean;
-  /** Seconds before discarding an unfilled order not waiting on growing crops. */
-  orderPatienceSeconds?: number;
+  /** Restores landmarks with what it can spare (default true). */
+  landmarks?: boolean;
   /** Fraction of storehouse capacity at which unneeded goods are sold early. */
   sellWhenFull?: number;
   /** Target goods capacity per field/pen for traders & expanding farms. */
@@ -122,15 +128,18 @@ export interface StrategySpec {
 }
 
 export interface TradeTotals {
-  ordersFilled: number;
-  ordersDiscarded: number;
-  orderCoins: number;
+  /** Wishes granted, those that went away, and the coins they paid. */
+  granted: number;
+  missed: number;
+  wishCoins: number;
   soldCoins: number;
   merchantSoldCoins: number;
   merchantBoughtCoins: number;
   merchantTrades: number;
   caravansFilled: number;
   caravanCoins: number;
+  /** Minutes into its season at which each festival began. */
+  festivals: number[];
 }
 
 interface BeautyCache {
@@ -155,13 +164,16 @@ interface ActionCtx {
   didChurn: boolean;
   landTimes: LandMark[];
   activeTime: number;
-  orderSeen: Map<number, number>;
+  /** Every wish there has been. */
+  wishes: Set<number>;
   trade: TradeTotals;
   /** How long the game was closed so far. The village stood still. */
   awaySeconds: number;
   sheetTap: boolean;
   beautyCache: BeautyCache;
   research: ResearchLog;
+  landmarks: LandmarkLog;
+  things: ThingsLog;
   /** Local PRNG state for casual forgetfulness; never touches `state.rng`. */
   botRng: number;
   /** Cached split of `getPens(state)` into player vs wild pens, keyed by `state.rev`. */
@@ -186,7 +198,6 @@ function isCasualSpec(spec: StrategySpec): boolean {
 
 /** A tap in an open sheet takes this share of the time of an action on the map. */
 const SHEET_TAP = 1 / 3;
-const DEFAULT_ORDER_PATIENCE = 18 * 60;
 const DEFAULT_STALL_SECONDS = 10 * 60;
 
 const BASE_UPGRADE_WEIGHTS: UpgradeWeights = {
@@ -361,12 +372,14 @@ export function pickCropToPlant(
 
   const fields = getFields(state);
 
-  // 0. A goal of harvesting in season: sow what thrives now until enough fields grow to finish it.
+  // 0. A goal or a wish for a harvest in season: sow what thrives now until enough fields grow to finish it.
   const cq = currentQuest(state);
   const goal = cq?.quest.id ?? '';
-  if (goal.startsWith('harvest_season') && cq) {
+  const wish = state.requests.slots.find((s) => s.request?.kind === 'season')?.request;
+  const wanted = Math.max(goal.startsWith('harvest_season') && cq ? cq.target - cq.current : 0, wish ? wish.need - requestHave(state, wish) : 0);
+  if (wanted > 0) {
     const growingInSeason = fields.filter((f) => f.crop && cropSeason(f.crop.kind, season) === 'best').length;
-    if (growingInSeason < Math.max(1, cq.target - cq.current)) {
+    if (growingInSeason < wanted) {
       const inSeason = pickBestCrop(catalog, state.level, state.coins, opts.mode, undefined, season, true);
       if (inSeason) return inSeason;
     }
@@ -380,45 +393,50 @@ function goalTech(state: GameState): TechKind | undefined {
   const quest = currentQuest(state)?.quest;
   // With every goal done, the last age's are still worth having.
   if (!quest || quest.group === 'research' || quest.era) return keyTechs(state.era).find((tech) => !known(state, tech));
+  // A goal of so many skills: the cheapest there is to learn next, or the first of those a better school teaches.
+  if (quest.id.startsWith('skills')) {
+    return openTechs(state).sort((a, b) => TECHS[a].coins - TECHS[b].coins)[0]
+      ?? TECH_ORDER.find((tech) => TECHS[tech].age <= state.era + 1 && !known(state, tech));
+  }
   return quest.tech;
 }
 
 /** Materials kept back for the active goal (era hall, what is left behind, goal building), read from `defs.ts`. */
 export function materialReserve(state: GameState): Partial<Record<Material, number>> {
   const keep: Partial<Record<Material, number>> = {};
-  const addMax = (def: BuildingDef): void => {
-    for (const { material, count } of materialCostsOf(def)) keep[material] = Math.max(keep[material] ?? 0, count);
+  const addMax = (costs: ReturnType<typeof materialCostsOf>): void => {
+    for (const { material, count } of costs) keep[material] = Math.max(keep[material] ?? 0, count);
   };
   const cq = currentQuest(state);
-  if (cq?.quest.building) addMax(BUILDINGS[cq.quest.building]);
-  if (cq?.quest.id === 'school') addMax(BUILDINGS.school_2);
+  if (cq?.quest.building) addMax(materialCostsOf(defNow(state, cq.quest.building)));
+  if (cq?.quest.id === 'school') addMax(stepMaterialsOf(BUILDINGS.school_2));
   const tech = goalTech(state);
   if (tech && !known(state, tech)) {
     const { age, cost } = TECHS[nextTowards(state, tech)];
     const to = BUILDINGS[bestSchool(state)?.kind ?? 'school'].upgradeTo;
-    if (schoolAge(state) < age) { if (to) addMax(BUILDINGS[to]); }
+    if (schoolAge(state) < age) { if (to) addMax(stepMaterialsOf(BUILDINGS[to])); }
     else if (cost.what !== 'food') keep[cost.what] = cost.amount;
   }
   if (isEraGoal(state)) {
     const hall = townHall(state);
     const next = hall ? BUILDINGS[hall.kind].upgradeTo : undefined;
-    if (next) addMax(BUILDINGS[next]);
+    if (next) addMax(stepMaterialsOf(BUILDINGS[next]));
   }
   if (isEraGoal(state) || cq?.quest.group) {
     for (const g of leftBehind(state)) {
       if (cq?.quest.group && g.group !== cq.quest.group) continue;
-      for (const { kind } of g.missing) addMax(BUILDINGS[kind]);
+      for (const { kind } of g.missing) addMax(materialCostsOf(defNow(state, kind)));
       for (const id of g.behind) {
         const to = BUILDINGS[state.byId.get(id)!.kind].upgradeTo;
-        if (to) addMax(BUILDINGS[to]);
+        if (to) addMax(stepMaterialsOf(BUILDINGS[to]));
       }
     }
   }
   return keep;
 }
 
-/** True when filling `order` would leave less material than the active goal needs, a caravan without what it came for, or villagers without a few minutes' food. */
-function leavesTooLittle(state: GameState, order: Order): boolean {
+/** True when giving this much away would leave less material than the active goal needs, a caravan without what it came for, or villagers without a few minutes' food. */
+function leavesTooLittle(state: GameState, order: Pick<Order, 'want' | 'count'>): boolean {
   const caravan = state.caravan.order;
   const waits = caravan && caravan !== order && caravanHere(state) && caravan.want === order.want ? caravan.count : 0;
   const keep = order.want === 'food' ? state.population * 4 : materialReserve(state)[order.want] ?? 0;
@@ -426,13 +444,10 @@ function leavesTooLittle(state: GameState, order: Order): boolean {
 }
 
 /**
- * Executes one sensible trading action (fill an order, swap with the merchant, discard a stale order).
+ * Executes one sensible trading action (fill the caravan's order, grant a wish, swap with the merchant).
  */
-export function pickTradeAction(ctx: ActionCtx, late: boolean): boolean {
-  const { state, trade, spec } = ctx;
-  const patience = spec.orderPatienceSeconds ?? DEFAULT_ORDER_PATIENCE;
-
-  if (late) return dropStaleOrder(ctx, patience);
+export function pickTradeAction(ctx: ActionCtx): boolean {
+  const { state, trade } = ctx;
 
   // 0. A caravan's big order first: it leaves after a while.
   const caravan = state.caravan.order;
@@ -444,23 +459,8 @@ export function pickTradeAction(ctx: ActionCtx, late: boolean): boolean {
     return true;
   }
 
-  // 1. Fill highest-paying fillable order (without taking goods from a waiting caravan or reserved goal materials).
-  let bestFill: { id: number; coins: number } | null = null;
-  for (const slot of state.orders) {
-    const order = slot.order;
-    if (!order) continue;
-    if (!ctx.orderSeen.has(order.id)) ctx.orderSeen.set(order.id, ctx.activeTime);
-    if (canFill(state, order) && !leavesTooLittle(state, order) && (!bestFill || order.coins > bestFill.coins)) {
-      bestFill = { id: order.id, coins: order.coins };
-    }
-  }
-  if (bestFill && fillOrder(state, bestFill.id)) {
-    trade.ordersFilled++;
-    trade.orderCoins += bestFill.coins;
-    ctx.totalActions++;
-    ctx.sheetTap = true;
-    return true;
-  }
+  // 1. What a villager wishes for.
+  if (wishAction(ctx)) return true;
 
   // 2. Swap with the travelling merchant what there is plenty of (always while a goal asks for it).
   if (merchantHere(state) && swapError(state) === null) {
@@ -475,21 +475,67 @@ export function pickTradeAction(ctx: ActionCtx, late: boolean): boolean {
     }
   }
 
-  return dropStaleOrder(ctx, patience);
+  return false;
 }
 
-function dropStaleOrder(ctx: ActionCtx, patience: number): boolean {
-  const { state, trade } = ctx;
-  for (const slot of state.orders) {
-    const order = slot.order;
-    if (!order || canFill(state, order)) continue;
-    const age = ctx.activeTime - (ctx.orderSeen.get(order.id) ?? ctx.activeTime);
-    if (age > patience && discardOrder(state, order.id)) {
-      trade.ordersDiscarded++;
-      ctx.totalActions++;
-      ctx.sheetTap = true;
-      return true;
+/** Puts up the cheapest of `kinds` near a home, for a villager's wish. */
+function placeByHome(state: GameState, home: Building, kinds: readonly BuildingKind[]): boolean {
+  const at = centreOf(home);
+  const cheap = [...kinds].sort((a, b) => defNow(state, a).cost - defNow(state, b).cost);
+  for (const kind of cheap) {
+    const { w, h, cost } = defNow(state, kind);
+    if (state.coins < cost * 1.5) return false;
+    let best: { x: number; y: number; d: number } | null = null;
+    for (let y = home.y - REQUEST_NEAR; y <= home.y + REQUEST_NEAR + 1; y++) {
+      for (let x = home.x - REQUEST_NEAR; x <= home.x + REQUEST_NEAR + 1; x++) {
+        const d = Math.hypot(x + w / 2 - at.x, y + h / 2 - at.y);
+        if (d <= REQUEST_NEAR && (!best || d < best.d) && tileIndex(x, y) !== doorTile(state, home) && placementError(state, kind, x, y) === null) best = { x, y, d };
+      }
     }
+    if (best) return placeBuilding(state, kind, best.x, best.y) !== null;
+  }
+  return false;
+}
+
+/** Does one thing for a villager's wish: hands over goods, builds, improves, fishes. What the farm brings in anyway needs nothing here. */
+function wishAction(ctx: ActionCtx): boolean {
+  const { state } = ctx;
+  for (const { request: r } of state.requests.slots) {
+    if (!r) continue;
+    ctx.wishes.add(r.id);
+    const { ask } = REQUESTS[r.kind];
+    const home = state.byId.get(r.home);
+    if (!home) continue;
+    let done = false;
+    switch (ask.do) {
+      case 'bring':
+        done = !leavesTooLittle(state, { want: r.what!, count: r.need }) && giveRequest(state, r.id) !== null;
+        ctx.sheetTap = done;
+        break;
+      case 'place': done = placeByHome(state, home, ask.kinds); break;
+      case 'need': done = placeByHome(state, home, [ask.need === 'water' ? 'well' : 'market']); break;
+      case 'path': {
+        const door = doorTile(state, home);
+        done = door >= 0 && placeBuilding(state, 'road', door % MAP_W, Math.floor(door / MAP_W)) !== null;
+        break;
+      }
+      case 'improve': {
+        const b = state.byId.get(r.target);
+        if (b && upgradeError(state, b) === null && !isEraGoal(state) && state.coins - upgradePrice(state, b.kind)! >= goalReserve(state, ctx.spec)) return executeUpgrade(ctx, b);
+        break;
+      }
+      case 'assign': {
+        const field = getFields(state).find((f) => !f.assign && !onWildLand(state, f));
+        done = !!field && assignCrop(state, field.id, field.crop?.kind ?? 'wheat');
+        break;
+      }
+      case 'count':
+        if (ask.stat === 'caught') done = catchOne(state);
+        else if (ask.stat === 'traded') done = swapWithMerchant(state) !== null;
+    }
+    if (!done) continue;
+    ctx.totalActions++;
+    return true;
   }
   return false;
 }
@@ -570,7 +616,7 @@ export function pickUpgradeCandidate(
     const next = BUILDINGS[to];
     // Materials saved for the next era or goal building are not spent on unrelated upgrades.
     if (!isKind(to, 'townhall')
-      && MATERIALS.some((m) => keepMaterials[m] && next[m] && state[m] - next[m] < keepMaterials[m])) continue;
+      && MATERIALS.some((m) => keepMaterials[m] && next.improve![m] && state[m] - next.improve![m] < keepMaterials[m])) continue;
     const price = upgradePrice(state, b.kind)!;
     if (price > spendable) continue;
 
@@ -798,7 +844,7 @@ export function pickProactiveDecor(
   // 1. Place unbuilt waterfront pieces (jetty, bridge, future docks) when water is owned.
   if (ownsWater(state)) {
     for (const wd of unlockedBuildings(catalog.waterDecor, state.level, state.era)) {
-      if (countPlayerKind(state, wd.kind) === 0 && wd.cost <= spendable) {
+      if (countPlayerBaseKind(state, wd.kind) === 0 && wd.cost <= spendable) {
         const spot = findWaterPlacement(state, wd.kind, anchor);
         if (spot) return { def: wd, x: spot.x, y: spot.y };
       }
@@ -807,7 +853,7 @@ export function pickProactiveDecor(
 
   // 2. Build one of each unlocked decor landmark and prop (prioritizing unbuilt high-XP landmarks, then unbuilt props).
   const unbuiltLandmarks = unlockedBuildings(catalog.decorLandmarks, state.level, state.era)
-    .filter((d) => countPlayerKind(state, d.kind) === 0 && d.cost <= spendable)
+    .filter((d) => countPlayerBaseKind(state, d.kind) === 0 && d.cost <= spendable)
     .sort((a, b) => b.xp / Math.max(1, b.cost) - a.xp / Math.max(1, a.cost));
   for (const lm of unbuiltLandmarks) {
     const spot = tryFindLandSpot(state, lm.kind, anchor);
@@ -815,7 +861,7 @@ export function pickProactiveDecor(
   }
 
   const unbuiltProps = unlockedBuildings(catalog.decorProps, state.level, state.era)
-    .filter((d) => countPlayerKind(state, d.kind) === 0 && d.cost <= spendable)
+    .filter((d) => countPlayerBaseKind(state, d.kind) === 0 && d.cost <= spendable)
     .sort((a, b) => b.level - a.level || b.beauty! / b.cost - a.beauty! / a.cost);
   for (const prop of unbuiltProps) {
     const spot = tryFindLandSpot(state, prop.kind, anchor);
@@ -826,7 +872,7 @@ export function pickProactiveDecor(
 }
 
 function tryFindLandSpot(state: GameState, kind: BuildingKind, anchor: { x: number; y: number }): { x: number; y: number } | null {
-  const def = BUILDINGS[kind];
+  const def = defNow(state, kind);
   if (state.level < def.level || state.coins < def.cost) return null;
   const homes = getHomes(state);
   const center = homes.length > 0 ? centroid(state, homes) : anchor;
@@ -1020,7 +1066,8 @@ function tryBuyTowardsRegion(ctx: ActionCtx, reserve: number): boolean {
 
 function tryBuyLand(ctx: ActionCtx, reserve: number): boolean {
   const { state, spec } = ctx;
-  if (tryBuyTowardsRegion(ctx, reserve)) return true;
+  // The land a goal's building stands on comes before the building.
+  if (tryBuyTowardsRegion(ctx, isRegionGoal(currentQuest(state)?.quest) ? 0 : reserve)) return true;
   // While saving for the direct route to a region a goal asks for, do not spend coins on unrelated plots.
   if (spec.followQuests !== false && isRegionGoal(currentQuest(state)?.quest) && nextRegion(state) !== null) return false;
   const pick = evaluateLandBuy(state, {
@@ -1125,7 +1172,7 @@ const fishSeen: Fish[] = [];
 function fishAction(ctx: ActionCtx): boolean {
   const { state } = ctx;
   const id = currentQuest(state)?.quest.id ?? '';
-  if (id !== 'fish1' && id !== 'fishbook4' && id !== 'lanterns') return false;
+  if (id !== 'fish1' && !id.startsWith('fishbook') && id !== 'lanterns') return false;
   if (!state.buildings.some((b) => BUILDINGS[b.kind].fishing && !onWildLand(state, b))) {
     if (state.coins < BUILDINGS.jetty.cost || state.level < BUILDINGS.jetty.level) return false;
     if (!tryBuild(state, 'jetty')) return false;
@@ -1133,13 +1180,17 @@ function fishAction(ctx: ActionCtx): boolean {
     return true;
   }
   if (id === 'lanterns') return false;
+  if (!catchOne(state)) return false;
+  ctx.totalActions++;
+  return true;
+}
+
+/** Catches any fish that shows within reach. */
+function catchOne(state: GameState): boolean {
   const n = activeFish(state, fishSeen);
   for (let i = 0; i < n; i++) {
     const f = fishSeen[i]!;
-    if (fishingSpot(state, f.x, f.y) && catchFish(state, f.place)) {
-      ctx.totalActions++;
-      return true;
-    }
+    if (fishingSpot(state, f.x, f.y) && catchFish(state, f.place)) return true;
   }
   return false;
 }
@@ -1214,10 +1265,10 @@ function highestHousingUnlocked(catalog: Catalog, level: number, coins: number, 
   );
 }
 
-/** When `def` cannot yet be built or improved for lack of a material, puts up the first building that makes it. */
-function trySupplyMaterials(ctx: ActionCtx, def: BuildingDef): boolean {
+/** When something cannot yet be built or improved for lack of a material, puts up the first building that makes it. */
+function trySupplyMaterials(ctx: ActionCtx, costs: ReturnType<typeof materialCostsOf>): boolean {
   const { state, catalog } = ctx;
-  for (const { material, count } of materialCostsOf(def)) {
+  for (const { material, count } of costs) {
     if (state[material] >= count) continue;
     const producer = neededProducer(state, catalog, material);
     if (!producer || producer.region) continue;
@@ -1236,7 +1287,7 @@ function eraAction(ctx: ActionCtx): boolean {
   if (!hall || state.era >= LAST_ERA) return false;
   if (upgradeError(state, hall) === null) return executeUpgrade(ctx, hall);
   const nextHall = BUILDINGS[hall.kind].upgradeTo ? BUILDINGS[BUILDINGS[hall.kind].upgradeTo!] : null;
-  if (nextHall && !hasMaterials(state, nextHall) && trySupplyMaterials(ctx, nextHall)) return true;
+  if (nextHall && trySupplyMaterials(ctx, stepMaterialsOf(nextHall))) return true;
   return groupAction(ctx, leftBehind(state));
 }
 
@@ -1244,12 +1295,12 @@ function eraAction(ctx: ActionCtx): boolean {
 function groupAction(ctx: ActionCtx, groups: readonly GroupState[]): boolean {
   const { state } = ctx;
   for (const { kind } of groups.flatMap((g) => g.missing)) {
-    const def = BUILDINGS[kind];
+    const def = defNow(state, kind);
     if (state.level < def.level || state.era < (def.era ?? 0)) continue;
     // Regions are bought towards by tryBuyTowardsRegion, and their goals build there.
     if (def.region) continue;
     if (!hasMaterials(state, def)) {
-      if (trySupplyMaterials(ctx, def)) return true;
+      if (trySupplyMaterials(ctx, materialCostsOf(def))) return true;
       continue;
     }
     if (state.coins < def.cost) continue;
@@ -1260,16 +1311,47 @@ function groupAction(ctx: ActionCtx, groups: readonly GroupState[]): boolean {
     }
   }
   // What the key skills need is kept for them: the rest is improved with what is over.
-  const keep = currentQuest(state)?.quest.group === 'research' ? materialReserve(state) : {};
+  const learning = currentQuest(state)?.quest.group === 'research';
+  const keep = learning ? materialReserve(state) : {};
+  // A better school comes before all the rest, when it is what the key skills wait for.
+  const school = bestSchool(state);
+  const tech = goalTech(state);
+  if (learning && school && !school.improvement && tech && schoolAge(state) < TECHS[nextTowards(state, tech)].age) {
+    const error = upgradeError(state, school);
+    if (error === null) return executeUpgrade(ctx, school);
+    if (error === 'coins') return false;
+  }
   for (const id of groups.flatMap((g) => g.behind)) {
     const b = state.byId.get(id)!;
     const cost = improvementCost(state, b.kind);
     if (!isKind(b.kind, 'school') && MATERIALS.some((m) => cost[m] > 0 && state[m] - cost[m] < (keep[m] ?? 0))) continue;
     const error = upgradeError(state, b);
     if (error === null) return executeUpgrade(ctx, b);
-    if ((error === 'wood' || error === 'stone') && trySupplyMaterials(ctx, BUILDINGS[BUILDINGS[b.kind].upgradeTo!])) return true;
+    if ((error === 'wood' || error === 'stone') && trySupplyMaterials(ctx, stepMaterialsOf(BUILDINGS[BUILDINGS[b.kind].upgradeTo!]))) return true;
   }
   return false;
+}
+
+/** The coins put by for the active goal: the building it names, or the skill, or the school that skill needs. */
+function goalReserve(state: GameState, spec: StrategySpec): number {
+  if (spec.followQuests === false) return 0;
+  let reserve = 0;
+  const kind = currentQuest(state)?.quest.building;
+  if (kind) {
+    const def = defNow(state, kind);
+    const missing = kind === 'canal' ? filledCanalCount(state) === 0 : countBaseKind(state, kind) === 0;
+    if (missing && state.level >= def.level && state.era >= (def.era ?? 0)) reserve = def.cost;
+  }
+  // A goal of a whole group: the next of its buildings, the cheapest first.
+  const group = currentQuest(state)?.quest.group;
+  if (group && group !== 'research' && spec.upgradeBuildings !== false) {
+    const prices = leftBehind(state).find((g) => g.group === group)!.behind.map((id) => state.byId.get(id)!)
+      .filter((b) => !b.improvement && !b.construction).map((b) => upgradePrice(state, b.kind)!);
+    if (prices.length) reserve = Math.max(reserve, Math.min(...prices));
+  }
+  const tech = goalTech(state);
+  if (spec.research !== false && tech && !known(state, tech)) reserve = Math.max(reserve, techSavings(state, tech));
+  return reserve;
 }
 
 function questBuildAction(ctx: ActionCtx): boolean {
@@ -1292,7 +1374,7 @@ function questBuildAction(ctx: ActionCtx): boolean {
 
   // Prefer the structured `Quest.building` field so wording changes never break the bot.
   const targetDef = cq.quest.building
-    ? BUILDINGS[cq.quest.building]
+    ? defNow(state, cq.quest.building)
     : catalog.buildable.find((def) => {
         if (def.kind === 'canal') return false;
         const name = def.name.toLowerCase();
@@ -1306,7 +1388,7 @@ function questBuildAction(ctx: ActionCtx): boolean {
 
   if (targetDef && targetDef.kind !== 'canal' && countBaseKind(state, targetDef.kind) === 0 && state.level >= targetDef.level && state.era >= (targetDef.era ?? 0)) {
     if (!hasMaterials(state, targetDef)) {
-      return trySupplyMaterials(ctx, targetDef);
+      return trySupplyMaterials(ctx, materialCostsOf(targetDef));
     }
     if (state.coins >= targetDef.cost) {
       if (targetDef.waterRadius && spec.buildWater === false) return false;
@@ -1434,19 +1516,19 @@ function takeOneAction(ctx: ActionCtx): boolean {
   const urgentFarm = fields.length === 0 || fields.every((f) => !f.crop) || foodNeedLow;
 
   // Trade actions (orders & merchant).
-  if (spec.trade !== false && pickTradeAction(ctx, false)) return true;
+  if (spec.trade !== false && pickTradeAction(ctx)) return true;
 
   // 3. Standardized fixed-field crop benchmark mode.
   if (spec.fixedFields) {
     if (harvestOneRipe(ctx)) return true;
     if (fields.some((f) => !f.crop) && plantOneEmpty(ctx)) return true;
-    return spec.trade !== false && pickTradeAction(ctx, true);
+    return false;
   }
 
   // 4. Greedy expander: homes and fields as fast as coins allow, ignoring services/comfort.
   if (spec.kind === 'greedy') {
     if (harvestOneRipe(ctx)) return true;
-    const fieldDef = catalog.fields[0];
+    const fieldDef = defNow(state, 'field');
     const homeDef = highestHousingUnlocked(catalog, state.level, state.coins, state.era);
     const homes = getHomes(state);
     if (fieldDef && fields.length === 0 && state.coins >= fieldDef.cost) {
@@ -1470,13 +1552,13 @@ function takeOneAction(ctx: ActionCtx): boolean {
       }
     }
     if (fields.some((f) => !f.crop) && plantOneEmpty(ctx)) return true;
-    return spec.trade !== false && pickTradeAction(ctx, true);
+    return false;
   }
 
   // 5. Sensible human styles: attentive, farmer, builder, trader, casual_*.
   recompute(state);
   const homes = getHomes(state);
-  const fieldDef = catalog.fields[0];
+  const fieldDef = defNow(state, 'field');
   // Enough homes for what the next era asks for, but none past what this era houses.
   const nextEra = ERAS[state.era + 1];
   const maxHomes = Math.max(spec.maxHomes ?? 12, nextEra ? Math.ceil(nextEra.needs.population / 9) + 2 : 0);
@@ -1502,7 +1584,11 @@ function takeOneAction(ctx: ActionCtx): boolean {
   // Quests and land purchases.
   if (spec.followQuests !== false && questBuildAction(ctx)) return true;
   if (researchAction(ctx)) return true;
-  if (tryBuyLand(ctx, Math.max(reserveForSeeds, eraReserve))) return true;
+  if (spec.landmarks !== false && restoreNext(state, ctx.landmarks, spec.followQuests !== false && !!currentQuest(state)?.quest.landmark, Math.max(reserveForSeeds, eraReserve), materialReserve(state))) {
+    ctx.totalActions++;
+    return true;
+  }
+  if (tryBuyLand(ctx, Math.max(reserveForSeeds, eraReserve, goalReserve(state, spec)))) return true;
 
   // When the active goal asks for a land plot or outer region we have unlocked, save coins for it instead of spending down on extras.
   const activeGoal = currentQuest(state)?.quest;
@@ -1521,21 +1607,7 @@ function takeOneAction(ctx: ActionCtx): boolean {
       if (targetPlot >= 0) regionPlotReserve = plotPrice(state, targetPlot);
     }
   }
-  let goalBuildReserve = 0;
-  if (spec.followQuests !== false && activeGoal?.building) {
-    const bDef = BUILDINGS[activeGoal.building];
-    const missing = bDef.kind === 'canal'
-      ? filledCanalCount(state) === 0
-      : countBaseKind(state, bDef.kind) === 0;
-    if (missing && state.level >= bDef.level && state.era >= (bDef.era ?? 0)) {
-      goalBuildReserve = bDef.cost;
-    }
-  }
-  // A goal that asks for a technology: save for it, or for the school it needs.
-  const tech = goalTech(state);
-  if (spec.followQuests !== false && spec.research !== false && tech && !known(state, tech)) {
-    goalBuildReserve = Math.max(goalBuildReserve, techSavings(state, tech));
-  }
+  const goalBuildReserve = goalReserve(state, spec);
   const optionalReserve = Math.max(
     eraReserve,
     regionPlotReserve,
@@ -1561,7 +1633,7 @@ function takeOneAction(ctx: ActionCtx): boolean {
   if (spec.followQuests !== false && activeGoal?.id === 'school' && !bestSchool(state)?.improvement) {
     if (harvestOneRipe(ctx)) return true;
     if (fields.some((f) => !f.crop) && plantOneEmpty(ctx)) return true;
-    return spec.trade !== false && pickTradeAction(ctx, true);
+    return false;
   }
 
   // Service & comfort checks for existing homes.
@@ -1608,7 +1680,8 @@ function takeOneAction(ctx: ActionCtx): boolean {
   }
 
   if (spec.buildBeauty !== false && unhappy.lowBeauty.length > 0) {
-    const pick = pickBeautyBuild(state, catalog, unhappy.lowBeauty, reserveForSeeds, {
+    // Homes that are happy enough can wait for more comfort while a goal is saved for.
+    const pick = pickBeautyBuild(state, catalog, unhappy.lowBeauty, state.happiness < 75 ? reserveForSeeds : optionalReserve, {
       variety: spec.decorVariety ?? 0.5,
       cache: ctx.beautyCache,
       preferLandmarks: spec.kind === 'builder' || state.level >= 4,
@@ -1623,7 +1696,7 @@ function takeOneAction(ctx: ActionCtx): boolean {
   const desiredFields = spec.kind === 'farmer'
     ? Math.min(maxFields, Math.max(minFields, 8 + state.level * 2))
     : Math.min(maxFields, Math.max(minFields, Math.ceil(state.housing / 2)));
-  if (fieldDef && fields.length < desiredFields && state.coins >= fieldDef.cost + reserveForSeeds) {
+  if (fieldDef && fields.length < desiredFields && state.coins >= fieldDef.cost + optionalReserve) {
     if (tryBuild(state, fieldDef.kind)) {
       ctx.totalActions++;
       return true;
@@ -1645,7 +1718,7 @@ function takeOneAction(ctx: ActionCtx): boolean {
   if (spec.buildPens !== false && fields.length >= Math.min(4, minFields)) {
     const maxPerPen = spec.kind === 'farmer' ? 2 : 1;
     for (const penDef of ctx.unlockedPens) {
-      if (countBaseKind(state, penDef.kind) < maxPerPen && state.coins - reserveForSeeds >= penDef.cost) {
+      if (countBaseKind(state, penDef.kind) < maxPerPen && state.coins - optionalReserve >= penDef.cost) {
         if (tryBuild(state, penDef.kind)) {
           ctx.totalActions++;
           return true;
@@ -1758,7 +1831,13 @@ function takeOneAction(ctx: ActionCtx): boolean {
   if (harvestOneRipe(ctx)) return true;
   if (fields.some((f) => !f.crop) && plantOneEmpty(ctx)) return true;
   if (collectOneReadyPen(ctx, true)) return true;
-  return spec.trade !== false && pickTradeAction(ctx, true);
+  // With nothing better to do, an attentive player lends the builders a hand.
+  const site = spec.kind === 'attentive' ? state.sites.find((b) => canLendHand(state, b)) : undefined;
+  if (site && lendHand(state, site.id) !== null) {
+    ctx.totalActions++;
+    return true;
+  }
+  return false;
 }
 
 function pickWorkplace(state: GameState, catalog: Catalog, spendable: number): BuildingDef | null {
@@ -1803,7 +1882,7 @@ function takeCarelessAction(ctx: ActionCtx): boolean {
   if (mode === 'churn') return false;
 
   if (harvestOneRipe(ctx)) return true;
-  const fieldDef = catalog.fields[0];
+  const fieldDef = defNow(state, 'field');
   if (getFields(state).length === 0 && fieldDef && state.coins >= fieldDef.cost + catalog.minCropCost) {
     if (tryBuild(state, fieldDef.kind)) {
       ctx.totalActions++;
@@ -1877,7 +1956,8 @@ function drainMarks(
   levelTimes: LevelMark[],
   cameUp: Map<number, number>,
   questTimes: QuestMark[],
-): void {
+  trade: TradeTotals,
+): { count: number; coins: number } {
   if (!seenLevels.has(state.level)) {
     for (let lv = 2; lv <= state.level; lv++) {
       if (!seenLevels.has(lv)) {
@@ -1892,7 +1972,22 @@ function drainMarks(
     const index = QUESTS.findIndex((q) => q.id === id);
     questTimes.push({ index, id, text: QUESTS[index]!.text, wallTime, activeTime, open: wallTime - (cameUp.get(index) ?? wallTime) });
   }
+  const wishes = { count: 0, coins: 0 };
+  for (const event of state.events) {
+    if (event.type === 'festival') trade.festivals.push((yearPosition(state) % 1) * SEASON_DAYS * DAY_SECONDS / 60);
+    if (event.type !== 'request') continue;
+    wishes.count++;
+    wishes.coins += event.request.coins;
+  }
+  trade.wishCoins += wishes.coins;
   state.events.length = 0;
+  return wishes;
+}
+
+/** True when the next town hall can be raised this moment. */
+function hallReady(state: GameState): boolean {
+  const hall = townHall(state);
+  return !!hall && upgradeError(state, hall) === null && eraNeeds(state, state.era + 1).every((n) => n.met);
 }
 
 /** Runs one strategy for one seed from a fresh game (or custom state for crop benchmarks). */
@@ -1901,6 +1996,8 @@ export function runStrategy(
   catalog: Catalog,
   seed: number,
   initialState?: GameState,
+  /** Shown the village at the start of each age, and at its end whenever the next hall can be raised. */
+  onAge?: (state: GameState, age: number, when: 'start' | 'end') => void,
 ): RunSummary {
   const state = initialState ?? newGame(seed);
   const wildIds = initialState ? new Set<number>() : initialWildIds(state);
@@ -1921,23 +2018,26 @@ export function runStrategy(
     cropPlantCounts: {},
     didChurn: false,
     activeTime: 0,
-    orderSeen: new Map(),
+    wishes: new Set(),
     awaySeconds: 0,
     sheetTap: false,
     trade: {
-      ordersFilled: 0,
-      ordersDiscarded: 0,
-      orderCoins: 0,
+      granted: 0,
+      missed: 0,
+      wishCoins: 0,
       soldCoins: 0,
       merchantSoldCoins: 0,
       merchantBoughtCoins: 0,
       merchantTrades: 0,
       caravansFilled: 0,
       caravanCoins: 0,
+      festivals: [],
     },
     landTimes: [],
     beautyCache: { key: '', spots: new Map() },
     research: newResearchLog(),
+    landmarks: newLandmarkLog(),
+    things: newThingsLog(),
     botRng: ((seed ^ 0x5bf03635) >>> 0) || 1,
     pensRev: -1,
     playerPens: [],
@@ -1947,6 +2047,9 @@ export function runStrategy(
     unlockedWorkplaces: [],
   };
 
+  const ages: AgesLog = [];
+  const acts = newActsLog();
+  onAge?.(state, state.era + 1, 'start');
   const levelTimes: LevelMark[] = [];
   const questTimes: QuestMark[] = [];
   const seenLevels = new Set<number>([state.level]);
@@ -1987,11 +2090,22 @@ export function runStrategy(
       const toEnd = sessionEnd - state.time;
       const dt = Math.max(1e-6, Math.min(1.0, toDecision, toSnapshot, toEnd));
 
+      // Who leaves the landmarks alone passes their goals by, unpaid: they would hold up all that follow.
+      if (spec.landmarks === false && QUESTS[state.quest]?.landmark) state.quest++;
       if (state.canals.size > 0) digCanals(state, dt);
+      const had = state.coins;
+      let era = state.era;
       stepEconomy(state, dt);
+      let income = Math.max(0, state.coins - had);
+      let tapped = false;
+      let was: Before | null = null;
+      if (era !== state.era) onAge?.(state, state.era + 1, 'start');
+      era = state.era;
       activeTime += dt;
       ctx.activeTime = activeTime;
       trackResearch(ctx.research, state, dt, wall(), activeTime);
+      trackLandmarks(ctx.landmarks, state, dt, wall());
+      trackThings(ctx.things, state, dt);
       actionCooldown = Math.max(0, actionCooldown - dt);
       lookCooldown = Math.max(0, lookCooldown - dt);
 
@@ -2002,7 +2116,12 @@ export function runStrategy(
           lookCooldown = session.lookIntervalSeconds;
         } else {
           ctx.sheetTap = false;
+          if (onAge && hallReady(state)) onAge(state, state.era + 1, 'end');
+          const look = before(state);
           const acted = takeOneAction(ctx);
+          tapped = acted;
+          if (acted) was = look;
+          income += Math.max(0, state.coins - look.coins);
           if (acted) {
             actionCooldown = ctx.sheetTap ? minActionGap * SHEET_TAP : minActionGap;
             idleNoActionSeconds = 0;
@@ -2016,13 +2135,14 @@ export function runStrategy(
         if (isDeadEndIgnoringWild(state, catalog, wildIds)) {
           endReason = 'dead_end';
           endDetail = `0 pop, 0 planted crops, ${state.coins} coins after churning decor (ignoring wild tree refunds)`;
-          drainMarks(state, wall(), activeTime, seenLevels, levelTimes, cameUp, questTimes);
+          drainMarks(state, wall(), activeTime, seenLevels, levelTimes, cameUp, questTimes, ctx.trade);
           snapshots.push(recordSnapshot(state, wall(), activeTime));
           break;
         }
       }
 
-      drainMarks(state, wall(), activeTime, seenLevels, levelTimes, cameUp, questTimes);
+      trackActs(acts, state, dt, income, was, era);
+      trackAge(ages, state, dt, income, tapped, drainMarks(state, wall(), activeTime, seenLevels, levelTimes, cameUp, questTimes, ctx.trade));
       stallTracker.update(state, activeTime);
 
       if (wall() + 1e-9 >= nextSnapshot) {
@@ -2053,11 +2173,11 @@ export function runStrategy(
       // Between 30-minute sittings no time passes (#101), but the player picks up fresh.
       actionCooldown = 0;
       lookCooldown = 0;
-      ctx.orderSeen.clear();
     }
   }
 
   stallTracker.finish(state, activeTime);
+  if (state.era === LAST_ERA) onAge?.(state, LAST_ERA + 1, 'end');
   if (snapshots[snapshots.length - 1]?.time !== wall()) {
     snapshots.push(recordSnapshot(state, wall(), activeTime));
   }
@@ -2065,6 +2185,9 @@ export function runStrategy(
     endReason = 'max_level_and_quests';
     endDetail = `Reached max level ${MAX_LEVEL} and completed all ${QUESTS.length} quests`;
   }
+
+  ctx.trade.granted = state.stats.filled;
+  ctx.trade.missed = ctx.wishes.size - state.stats.filled;
 
   const totalStallActiveSeconds = stallTracker.stalls.reduce((s, g) => s + g.activeDuration, 0);
   const totalStallWallSeconds = stallTracker.stalls.reduce((s, g) => s + g.wallDuration, 0);
@@ -2105,6 +2228,10 @@ export function runStrategy(
     upgradeTimes: ctx.upgradeTimes,
     upgradeCounts: ctx.upgradeCounts,
     research: ctx.research,
+    landmarks: ctx.landmarks,
+    things: ctx.things,
+    ages,
+    acts,
     totalAutomated: state.automated,
     goalStalls: stallTracker.stalls,
     totalStallActiveSeconds,
@@ -2323,7 +2450,6 @@ export function defaultStrategies(
       targetFieldsMin: 6,
       targetFieldsMax: 18,
       decorVariety: 0.5,
-      orderPatienceSeconds: 15 * 60,
       sellWhenFull: 0.65,
       wantGoodsCapacity: 240,
       cropMode: 'surplus',

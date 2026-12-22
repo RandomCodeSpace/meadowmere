@@ -6,11 +6,12 @@
 // written straight into its buffers each frame without making anything.
 
 import * as THREE from 'three';
-import { BUILDINGS, FISH, FISH_STAY, MAP_W, type FishKind } from '../sim/defs';
+import { BUILDINGS, FISH, FISH_STAY, MAP_W, isKind, type FishKind } from '../sim/defs';
 import { centreOf, hash2, inBounds, tileIndex, type Building, type GameState } from '../sim/state';
 import { activeFish, type Fish } from '../sim/water';
 import { placeWalker, type Gait, type Yard } from './animals';
 import type { ModelLibrary } from './models';
+import { drawnCover, fieldUv } from './effects';
 import { uploadFirst } from './upload';
 
 /** Height of the water surface (see effects.ts). */
@@ -86,6 +87,8 @@ export function waterPatches(state: GameState, wet: Uint8Array, from: readonly B
 // ---- Fish --------------------------------------------------------------------------
 
 const MAX_FISH = 64;
+/** How much of a fish's own colour the night takes. */
+const DUSKY = 0.68;
 /** The shortest time (real seconds) a fish must show for to be drawn at all. */
 const SHORTEST_STAY = 2;
 
@@ -112,6 +115,12 @@ export class FishShadows {
   private mesh: THREE.InstancedMesh;
   private fish: Fish[] = [];
   private fins = new THREE.InstancedBufferAttribute(new Float32Array(MAX_FISH * 4), 4).setUsage(THREE.DynamicDrawUsage);
+  private cachedState: GameState | null = null;
+  private cachedTime = -1;
+  private cachedWaterRev = -1;
+  private cachedCaught = -1;
+  private cachedTaken = -1;
+  private cachedCount = 0;
   visible = 0;
 
   constructor(scene: THREE.Scene, geometry: THREE.BufferGeometry) {
@@ -151,15 +160,35 @@ export class FishShadows {
     scene.add(this.mesh);
   }
 
-  /** Places every fish showing at game time `state.time`, swimming by the render clock `time`. */
-  update(state: GameState, time: number, on: boolean): number {
+  /** Places every fish showing at game time `state.time`, swimming by the render clock `time`. `night`, 0 to 1, takes their colour down. */
+  update(state: GameState, time: number, on: boolean, shows?: (x: number, z: number, room: number) => boolean, night = 0): number {
     // With the village's clock running fast fish come and go many times a second: then they rise and sink in real time
     // still, and beyond that stay down.
     const speed = Math.max(1, state.speed);
-    const n = on && FISH_STAY / speed > SHORTEST_STAY ? Math.min(MAX_FISH, activeFish(state, this.fish)) : 0;
+    let total = 0;
+    if (on && FISH_STAY / speed > SHORTEST_STAY) {
+      const taken = state.waterside.taken.size;
+      if (
+        state !== this.cachedState
+        || state.time !== this.cachedTime
+        || state.waterRev !== this.cachedWaterRev
+        || state.waterside.caught !== this.cachedCaught
+        || taken !== this.cachedTaken
+      ) {
+        this.cachedState = state;
+        this.cachedTime = state.time;
+        this.cachedWaterRev = state.waterRev;
+        this.cachedCaught = state.waterside.caught;
+        this.cachedTaken = taken;
+        this.cachedCount = Math.min(MAX_FISH, activeFish(state, this.fish));
+      }
+      total = this.cachedCount;
+    }
     const out = this.mesh.instanceMatrix.array as Float32Array;
-    for (let i = 0; i < n; i++) {
+    let n = 0;
+    for (let i = 0; i < total; i++) {
       const f = this.fish[i]!;
+      if (shows && !shows(f.x + 0.5, f.y + 0.5, 1)) continue;
       const def = FISH[f.kind];
       // Circling slowly round the middle of its tile, rare fish faster.
       const turn = (def.rare ? 0.9 : 0.55) * (hash2(f.place, f.showing, 3) < 0.5 ? 1 : -1);
@@ -174,11 +203,11 @@ export class FishShadows {
       const fade = smooth(f.age / (1.6 * speed)) * smooth(f.left / (1.6 * speed));
       const size = (0.25 + 0.75 * fade) * smooth(Math.min(f.age, f.left) / (0.3 * speed));
       const beat = Math.sin(time * 7 + f.place);
-      this.fins.setXYZW(i, beat, look.tail, look.head, look.bands);
+      this.fins.setXYZW(n, beat, look.tail, look.head, look.bands);
       const yaw = heading + beat * 0.12;
       const cy = Math.cos(yaw) * size;
       const sy = Math.sin(yaw) * size;
-      const o = i * 16;
+      const o = n * 16;
       out[o] = cy * look.width; out[o + 1] = 0; out[o + 2] = -sy * look.width; out[o + 3] = 0;
       out[o + 4] = 0; out[o + 5] = size * 0.64; out[o + 6] = 0; out[o + 7] = 0;
       out[o + 8] = sy * look.length; out[o + 9] = 0; out[o + 10] = cy * look.length; out[o + 11] = 0;
@@ -186,7 +215,12 @@ export class FishShadows {
       const color = look.color;
       // A rare fish flickers as it turns in the light.
       const glint = def.rare ? 1.15 + 0.35 * Math.sin(time * 5 + f.place) : 1;
-      this.mesh.instanceColor!.setXYZ(i, color.r * glint, color.g * glint, color.b * glint);
+      // By night a bright scale in the blue light would be the one violet thing in the picture: most of the colour goes, a hint stays.
+      const dark = night * DUSKY;
+      const grey = (color.r * 0.3 + color.g * 0.59 + color.b * 0.11) * dark;
+      const own = glint * (1 - dark);
+      this.mesh.instanceColor!.setXYZ(n, color.r * own + grey * 0.8, color.g * own + grey * 0.86, color.b * own + grey * 0.62);
+      n++;
     }
     this.mesh.count = n;
     this.mesh.visible = n > 0;
@@ -233,6 +267,11 @@ export class Boaters {
   constructor(scene: THREE.Scene, models: ModelLibrary, material: THREE.Material) {
     this.boats = floatingMesh(scene, models.get('rowing_boat'), material, MAX_BOATS);
     this.swimmers = floatingMesh(scene, models.get('swimmer'), material, MAX_SWIMMERS);
+  }
+
+  /** The rowing boats drawn now, for a finger to find (see `GameRenderer.boatUnder`). */
+  get drawn(): THREE.InstancedMesh {
+    return this.boats;
   }
 
   /** Snaps boats and swimmers to the current weather on the next update without easing. */
@@ -308,6 +347,7 @@ uniform float uFar;      // how far out the view is, 0 to 1
 varying vec2 vUv;
 varying float vBright;
 varying float vMirror;
+varying vec2 vTile;
 void main() {
   vUv = uv;
   float mirror = spot.w < 0.0 ? 1.0 : 0.0;
@@ -320,6 +360,7 @@ void main() {
     float wide = 0.62 + 0.12 * sin(uTime * 4.0 + spot.z * 5.0 + position.y * 6.0);
     p = spot.xyz + (uRight * position.x * wide - vec3(0.7071, 0.0, 0.7071) * (position.y - 0.28) * 3.4) * size * (1.0 + 0.9 * uFar);
   }
+  vTile = p.xz;
   gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
 }`;
 
@@ -328,13 +369,21 @@ uniform sampler2D uMap;
 uniform vec3 uColor;
 uniform vec2 uStrength;  // lanterns and lamps, reflections
 uniform float uTime;
+uniform sampler2D uField;
+uniform sampler2D uNoise;
 varying vec2 vUv;
 varying float vBright;
 varying float vMirror;
+varying vec2 vTile;
 void main() {
   float bands = mix(1.0, 0.8 + 0.2 * sin(vUv.y * 26.0 - uTime * 3.0), vMirror);
   float strength = mix(uStrength.x, uStrength.y, vMirror);
   float a = texture2D(uMap, vUv).a;
+  if (vMirror > 0.5) {
+    // Water mirrors, sand does not: the streak ends where the drawn shore does.
+    float share = texture2D(uField, ${fieldUv('vTile')}).r;
+    a *= smoothstep(0.48, 0.62, ${drawnCover('share', 'vTile')});
+  }
   // Warm all through, paler only at the heart of the flame.
   vec3 color = mix(uColor, vec3(1.0, 0.9, 0.62), a * a * a * (1.0 - vMirror * 0.6)) * vBright;
   gl_FragColor = vec4(color, clamp(a * strength * bands * 1.25, 0.0, 1.0));
@@ -369,9 +418,10 @@ export class WaterLights {
   };
   private lanternsOut = 0;
   private first = true;
+  private stillUploaded = false;
   visible = 0;
 
-  constructor(scene: THREE.Scene, right: THREE.Vector3, up: THREE.Vector3, models: ModelLibrary, surface: THREE.Material) {
+  constructor(scene: THREE.Scene, right: THREE.Vector3, up: THREE.Vector3, models: ModelLibrary, surface: THREE.Material, shore: Record<'uField' | 'uNoise', THREE.IUniform>) {
     this.rafts = floatingMesh(scene, models.get('floating_lantern'), surface, MAX_PATCHES * LANTERNS_PER_PATCH);
     this.uniforms.uRight.value.copy(right);
     this.uniforms.uUp.value.copy(up);
@@ -385,7 +435,7 @@ export class WaterLights {
     this.spots.setUsage(THREE.DynamicDrawUsage);
     geometry.setAttribute('spot', this.spots);
     const material = new THREE.ShaderMaterial({
-      vertexShader: LIGHT_VERTEX, fragmentShader: LIGHT_FRAGMENT, uniforms: this.uniforms,
+      vertexShader: LIGHT_VERTEX, fragmentShader: LIGHT_FRAGMENT, uniforms: { ...this.uniforms, ...shore },
       transparent: true, depthWrite: false,
     });
     this.mesh = new THREE.InstancedMesh(geometry, material, MAX_LIGHTS);
@@ -423,6 +473,7 @@ export class WaterLights {
     for (const s of ships) for (const along of [-1, -0.5, 0, 0.5, 1]) mirror(s.x + along * 0.8 + 0.3, 0.4, s.z - along * 0.5 + 0.3, 0.62);
     this.still = still.slice(0, (MAX_LIGHTS - LANTERNS_PER_PATCH * MAX_PATCHES) * 4);
     this.lanterns = lanterns.slice(0, MAX_PATCHES);
+    this.stillUploaded = false;
   }
 
   /** Snaps floating lanterns to the current weather on the next update without easing. */
@@ -452,38 +503,50 @@ export class WaterLights {
     }
     const d = this.data;
     let k = 0;
-    if (reflections > 0) {
-      for (let i = 0; i < this.still.length; i++) d[i] = this.still[i]!;
-      k = reflections;
-    }
     const size = smooth(this.lanternsOut);
-    for (let p = 0; p < this.lanterns.length && lanterns > 0; p++) {
-      const f = this.lanterns[p]!;
-      const y = f.yard;
-      for (let j = 0; j < LANTERNS_PER_PATCH && k + 1 < MAX_LIGHTS; j++) {
-        // Each drifts slowly about its patch on its own lazy loop.
-        const a = hash2(f.id, j, 11) * 6.283;
-        const sx = 0.05 + hash2(f.id, j, 13) * 0.06;
-        const sz = 0.04 + hash2(f.id, j, 17) * 0.06;
-        const u = 0.5 + 0.5 * Math.sin(time * sx + a);
-        const v = 0.5 + 0.5 * Math.sin(time * sz + a * 1.7);
-        const x = y.x0 + (y.x1 - y.x0) * u;
-        const z = y.z0 + (y.z1 - y.z0) * v;
-        const h = 0.07 + Math.sin(time * 1.3 + a) * 0.015;
-        const m = this.rafts.instanceMatrix.array;
-        const i = this.rafts.count++ * 16;
-        m[i] = m[i + 5] = m[i + 10] = size;
-        m[i + 12] = x; m[i + 13] = WATER_Y; m[i + 14] = z;
-        const o = k * 4;
-        d[o] = x; d[o + 1] = h + 0.05; d[o + 2] = z; d[o + 3] = 0.6 * size;
-        d[o + 4] = x + h; d[o + 5] = WATER_Y + 0.02; d[o + 6] = z + h; d[o + 7] = -0.5 * size;
-        k += 2;
+    if (lanterns === 0) {
+      k = reflections;
+      if (!this.stillUploaded) {
+        for (let i = 0; i < this.still.length; i++) d[i] = this.still[i]!;
+        this.spots.clearUpdateRanges();
+        this.spots.addUpdateRange(0, k * 4);
+        this.spots.needsUpdate = true;
+        this.stillUploaded = true;
       }
+    } else {
+      this.stillUploaded = false;
+      if (reflections > 0) {
+        for (let i = 0; i < this.still.length; i++) d[i] = this.still[i]!;
+        k = reflections;
+      }
+      for (let p = 0; p < this.lanterns.length; p++) {
+        const f = this.lanterns[p]!;
+        const y = f.yard;
+        for (let j = 0; j < LANTERNS_PER_PATCH && k + 1 < MAX_LIGHTS; j++) {
+          // Each drifts slowly about its patch on its own lazy loop.
+          const a = hash2(f.id, j, 11) * 6.283;
+          const sx = 0.05 + hash2(f.id, j, 13) * 0.06;
+          const sz = 0.04 + hash2(f.id, j, 17) * 0.06;
+          const u = 0.5 + 0.5 * Math.sin(time * sx + a);
+          const v = 0.5 + 0.5 * Math.sin(time * sz + a * 1.7);
+          const x = y.x0 + (y.x1 - y.x0) * u;
+          const z = y.z0 + (y.z1 - y.z0) * v;
+          const h = 0.07 + Math.sin(time * 1.3 + a) * 0.015;
+          const m = this.rafts.instanceMatrix.array;
+          const i = this.rafts.count++ * 16;
+          m[i] = m[i + 5] = m[i + 10] = size;
+          m[i + 12] = x; m[i + 13] = WATER_Y; m[i + 14] = z;
+          const o = k * 4;
+          d[o] = x; d[o + 1] = h + 0.05; d[o + 2] = z; d[o + 3] = 0.6 * size;
+          d[o + 4] = x + h; d[o + 5] = WATER_Y + 0.02; d[o + 6] = z + h; d[o + 7] = -0.5 * size;
+          k += 2;
+        }
+      }
+      if (this.rafts.count) uploadFirst(this.rafts.instanceMatrix, this.rafts.count, 16);
+      this.spots.clearUpdateRanges();
+      this.spots.addUpdateRange(0, k * 4);
+      this.spots.needsUpdate = true;
     }
-    if (this.rafts.count) uploadFirst(this.rafts.instanceMatrix, this.rafts.count, 16);
-    this.spots.clearUpdateRanges();
-    this.spots.addUpdateRange(0, k * 4);
-    this.spots.needsUpdate = true;
     this.uniforms.uTime.value = time % 1000;
     this.uniforms.uStrength.value.set(Math.max(size, lights) * 0.85, Math.max(lights * (0.7 + 0.3 * far), size * 0.65));
     this.mesh.count = k;
@@ -499,7 +562,7 @@ export function windowsByWater(state: GameState, wet: Uint8Array): Building[] {
   for (const b of state.buildings) {
     const def = BUILDINGS[b.kind];
     if (!def.housing && !def.jobs) continue;
-    if (def.category === null && !def.housing && b.kind !== 'townhall') continue;
+    if (def.category === null && !def.housing && !isKind(b.kind, 'townhall')) continue;
     let near = false;
     for (let y = b.y; y <= b.y + def.h + 2 && !near; y++) {
       for (let x = b.x; x <= b.x + def.w + 2; x++) {

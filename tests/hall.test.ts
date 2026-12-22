@@ -4,8 +4,10 @@
 
 import { describe, expect, it } from 'vitest';
 import { isDecoration } from '../src/sim/categories';
-import { BUILDINGS, ERAS, type BuildingKind, type Group } from '../src/sim/defs';
+import { BUILDINGS, ERAS, FESTIVAL_POINTS, type BuildingKind, type Group } from '../src/sim/defs';
+import { ask } from './helpers';
 import { essentials, upToDate } from '../src/sim/eras';
+import { stepFestivals } from '../src/sim/festivals';
 import { QUESTS } from '../src/sim/quests';
 import { keyTechs } from '../src/sim/research';
 import { recompute } from '../src/sim/sim';
@@ -42,14 +44,14 @@ const kindsMissing = (g: HallGroup): BuildingKind[] => g.missing.map((m) => m.ki
 describe('nothing left behind', () => {
   it('counts what stands by group, and as up to date what this age has nothing better for', () => {
     const kinds: BuildingKind[] = ['cottage', 'cottage_2', 'cottage_3', 'well', 'market', 'barn', 'coop', 'field', 'windmill'];
-    // Grand Houses open with the Village: before that, a Timber House is the best there is.
-    expect(BUILDINGS.cottage_3.era).toBe(1);
+    // Stone Houses open with the Town: before that, a Timber House is the best there is.
+    expect(BUILDINGS.cottage_3.era).toBe(2);
     // The next hall asks for more homes than these three: those still to be built count too.
     const need = (era: number): number => Math.max(3, ERAS[era + 1]!.needs.homes);
-    expect(group(village(0, kinds), 'homes')).toMatchObject({ have: 2, need: need(0) });
-    const state = village(1, kinds);
-    expect(group(state, 'homes')).toMatchObject({ have: 1, need: need(1) });
-    expect(upToDate('cottage_2', 1)).toBe(false);
+    expect(group(village(1, kinds), 'homes')).toMatchObject({ have: 2, need: need(1) });
+    const state = village(2, kinds);
+    expect(group(state, 'homes')).toMatchObject({ have: 1, need: need(2) });
+    expect(upToDate('cottage_2', 2)).toBe(false);
     for (const g of hallGroups(state)) {
       expect(g.have + g.behind.length + stillToBuild(g), g.id).toBe(g.need);
       expect(g.need, g.id).toBeGreaterThan(0);
@@ -73,7 +75,7 @@ describe('nothing left behind', () => {
   });
 
   it('lists what is behind from the hall outwards', () => {
-    const state = village(4, ['cottage', 'cottage', 'cottage', 'cottage', 'cottage_3', 'cottage']);
+    const state = village(4, ['cottage', 'cottage', 'cottage', 'cottage', 'cottage_5', 'cottage']);
     const homes = group(state, 'homes')!;
     expect(homes.behind).toHaveLength(5);
     const hall = centreOf(townHall(state)!);
@@ -85,7 +87,7 @@ describe('nothing left behind', () => {
   });
 
   it('counts a building the next age asks for as missing, and as behind once a lower one stands', () => {
-    // Market Town asks for a market and a quarry.
+    // The Steam Town asks for a market and a quarry.
     const without = village(2, ['cottage']);
     expect(kindsMissing(group(without, 'services')!)).toContain('market');
     expect(kindsMissing(group(without, 'work')!)).toContain('quarry');
@@ -99,7 +101,7 @@ describe('nothing left behind', () => {
   });
 
   it('shows with each tap the next building that is behind, then each kind still to be built, and goes round again', () => {
-    const state = village(2, ['cottage', 'market', 'market_2', 'market']);
+    const state = village(2, ['cottage', 'market', 'market_3', 'market']);
     const services = group(state, 'services')!;
     expect(services.behind).toHaveLength(2);
     expect(services.missing.length).toBeGreaterThan(1);
@@ -122,7 +124,7 @@ describe('nothing left behind', () => {
 
   it('has nothing left once every building is at its age’s best and nothing is missing', () => {
     // The last age asks for nothing more, so only what stands counts.
-    const state = village(4, ['cottage_3', 'market_2']);
+    const state = village(6, ['cottage_7', 'market_7']);
     for (const g of hallGroups(state)) expect(g, g.id).toMatchObject({ have: g.need, behind: [], missing: [] });
     // Before it, all the next hall asks for has to stand, at its best.
     const best = (kind: BuildingKind): BuildingKind => {
@@ -138,10 +140,23 @@ describe('nothing left behind', () => {
 describe('the goal flag', () => {
   it('shows the current goal with how far it has come and what it pays', () => {
     const state = newGame(7);
-    state.quest = QUESTS.findIndex((q) => q.id === 'orders10');
+    state.quest = state.goalUp = QUESTS.findIndex((q) => q.id === 'orders10');
     state.stats.filled = 4;
-    expect(wishesOf(state, '/')).toMatchObject([{ id: 'goal', text: 'Fill 10 orders', have: 4, need: 10, reward: [{ icon: 'coins', count: 250 }] }]);
+    state.festivals.bars[0] = FESTIVAL_POINTS / 4;
+    const festival = { id: 'festival', text: 'Kite Festival', have: 25, need: 100 };
+    expect(wishesOf(state, '/')).toMatchObject([{ id: 'goal', text: 'Grant 10 wishes', have: 4, need: 10, reward: [{ icon: 'coins', count: 250 }] }, festival]);
+    // What villagers wish for stands beside it, also when every goal is done, and the season's festival at the end.
+    ask(state, 'wood', 7);
+    const wish = { text: 'I need 7 wood for repairs.', have: 0, need: 7, give: false, reward: [{ icon: 'coins', count: 100 }, { icon: 'star', count: 5 }] };
+    expect(wishesOf(state, '/')).toMatchObject([{ id: 'goal' }, wish, festival]);
     state.quest = QUESTS.length;
+    state.wood = 9;
+    expect(wishesOf(state, '/')).toMatchObject([{ ...wish, have: 7, give: true }, festival]);
+    state.requests.slots[0]!.request = null;
+    expect(wishesOf(state, '/')).toMatchObject([festival]);
+    // While it is on there is nothing to fill.
+    state.festivals.bars[0] = FESTIVAL_POINTS;
+    stepFestivals(state);
     expect(wishesOf(state, '/')).toEqual([]);
   });
 
@@ -150,7 +165,7 @@ describe('the goal flag', () => {
     for (const [i, quest] of QUESTS.entries()) {
       state.quest = i;
       const [wish] = wishesOf(state, '/');
-      expect(wish!.picture, quest.id).toContain(quest.building ? '<img' : quest.era !== undefined ? '<img' : 'class="art"');
+      expect(wish!.picture, quest.id).toContain(quest.building || quest.landmark || quest.era !== undefined ? '<img' : 'class="art"');
     }
   });
 });

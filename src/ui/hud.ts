@@ -4,15 +4,15 @@
 // tapped in the village.
 
 import type { Cloud, Earlier } from '../cloud/sync';
-import { icon } from '../icons';
+import { emblem, icon } from '../icons';
 import {
-  BUILDINGS, TECHS, ERAS, NEED_INFO, isKind,
-  type BuildingKind, type CropKind, type NeedKind, type Season, type Stored, type TechKind,
+  BUILDINGS, TECHS, ERAS, NEED_INFO, isKind, FESTIVALS, type BuildingKind, type CropKind, type NeedKind, type Season, type Stored, type LandmarkKind,
+  type TechKind, type FestivalKind,
 } from '../sim/defs';
 import type { BackupResult, SaveData } from '../sim/save';
 import { bestSchool } from '../sim/research';
 import { seasonArrival } from '../sim/seasons';
-import { townHall, upgradeError, type Building, type GameState } from '../sim/state';
+import { canPutUp, givesOf, improvementCost, townHall, upgradeError, type Building, type GameState } from '../sim/state';
 import { seasonAt, skyTime } from '../sim/weather';
 import { BuildStrip, pictureOf } from './build';
 import type { ChangeEntry } from './changelog';
@@ -20,6 +20,7 @@ import { ConfirmView } from './confirm';
 import { DetailsView, type Subject } from './details';
 import { $, clockText, escapeHtml, number, setHtml, setText, toggle } from './dom';
 import { factsHtml } from './facts';
+import { FestivalView } from './festival';
 import { FishBookView } from './fishbook';
 import { GoalsView } from './goals';
 import { HallView, type HallTurn } from './hall';
@@ -27,13 +28,15 @@ import { labelHtml, type Label, type LabelAct } from './labels';
 import { MoodView } from './mood';
 import { MerchantView, OrdersView, type StallHost, type StallId } from './orders';
 import { Panel, type PanelView } from './panel';
-import { orderSource, removalDetails } from './play';
-import { RESOURCES, partsBack, purse, type Resource } from './resources';
+import { orderSource, removalDetails, roomHelp } from './play';
+import { RESOURCES, partsBack, ruleName, shownAs, stuck, type Resource } from './resources';
+import { QuietStart } from './quiet';
 import { CloudView, NewsView, SettingsView, type Settings, type SettingsHost, type SettingsTab } from './settings';
+import { LandmarkView } from './landmark';
 import { SchoolView } from './school';
 import { SkyView } from './sky';
-import { stage } from './stage';
-import { stripBox } from './strip';
+import { stage, type StageRect } from './stage';
+import { progressBox, stripBox } from './strip';
 import { keepMapTapsOff } from './maptaps';
 import { techIcon } from './techs';
 import { TopBar } from './topbar';
@@ -57,6 +60,10 @@ export interface HudHandlers {
   move(building: Building): void;
   /** Improve a home into `to`, the kind its button showed. */
   upgrade(id: number, to: BuildingKind): void;
+  /** Lends the builders at work on a building a hand. */
+  lend(id: number): void;
+  /** Improves every building like this one, one after another as it can be paid, or begins no more of them. */
+  improveAll(kind: BuildingKind, on: boolean): void;
   /** Buy a plot of wild land at `price`, the price its button showed. */
   buy(plot: number, price: number): void;
   settings(settings: Settings): void;
@@ -71,6 +78,8 @@ export interface HudHandlers {
   restore(state: GameState): void;
   reset(): void;
   /** The goal banner was tapped: help with the current goal. */
+  /** Shows the place the hand leads to, when it points at the goal's flag for that. */
+  showStep(): boolean;
   goal(): void;
   /** Opens or closes the village map. */
   map(): void;
@@ -78,17 +87,26 @@ export interface HudHandlers {
   mark(ids: readonly number[] | null): void;
   /** Lets a building collect itself, or not. */
   switchHands(id: number, on: boolean): void;
+  /** True while the village turns into its next age before the player's eyes. */
+  changingAge(): boolean;
+  /** Goes to a landmark, with its strip open. */
+  openLandmark(kind: LandmarkKind): void;
+  /** Pays for the next step of a landmark. */
+  restoreLandmark(kind: LandmarkKind): void;
   /** Starts a research, or stops the one that runs. */
   research(tech: TechKind | null): void;
   /** Goes to a building, wherever it is, and opens its panel. */
   show(building: Building): void;
-  /** Fills or throws away the order with this id, and only that one. */
-  fill(orderId: number): void;
-  discard(orderId: number): void;
+  /** Grants the wish with this id, or fills the caravan's order: only that one. */
+  fill(id: number): void;
+  /** Helps with a villager's wish: opens what it needs, or goes to them. */
+  wish(id: number): void;
   /** Makes the travelling merchant's deal once. */
   swap(): void;
   /** The button of the label over something in the village. */
   bubbleAction(act: LabelAct): void;
+  /** The player has read what is new. */
+  newsRead(): void;
   /** Any interface press, for the click sound. */
   click(): void;
 }
@@ -109,7 +127,9 @@ export class Hud {
   private shownSeason: Season | null = null;
   private seasonState: GameState | null = null;
   private upgradeKey = '';
-  private readyUpgrades: Building[] = [];
+  private upgradeCoins = -1;
+  private nextUpgradeCoins = Infinity;
+  private readyUpgradeCount = 0;
   /** Of each group of the hall that is behind, what was shown last: the next tap shows the next one. */
   private shownBehind: HallTurn = {};
   private ui = $('#ui');
@@ -118,6 +138,7 @@ export class Hud {
   private floaters = $('#floaters');
   private bubble = $('#bubble');
   private bubbleHtml = '';
+  private goalBox: StageRect | null = null;
   private bubbleW = 0;
   private bubbleH = 0;
   /** Top of the tools and menus along the bottom, measured with the bubble: it stays above them. */
@@ -126,6 +147,8 @@ export class Hud {
   private bubblePosY = NaN;
   private toolbar = $('#toolbar');
 
+  /** What a new village does not show yet. */
+  readonly quiet = new QuietStart((text) => this.toast(text, 'good'));
   private state: GameState | null = null;
   private buttonPointer: number | null = null;
 
@@ -151,7 +174,7 @@ export class Hud {
     }, baseUrl);
     this.panel = new Panel(() => handlers.select(null), () => handlers.click());
     this.settingsHost = {
-      settings, baseUrl, stress: false,
+      settings, baseUrl, stress: false, tests: false,
       open: (view) => this.open(view),
       toast: (text, kind) => this.toast(text, kind),
       apply: () => {
@@ -171,8 +194,9 @@ export class Hud {
     this.stallHost = {
       open: (id) => this.showStall(id),
       fill: (id) => handlers.fill(id),
-      discard: (id) => handlers.discard(id),
+      wish: (id) => handlers.wish(id),
       swap: () => handlers.swap(),
+      festival: (kind) => this.putUp(kind),
       source: (what) => this.showSource(what),
     };
     this.toolbar.addEventListener('click', (e) => {
@@ -190,6 +214,10 @@ export class Hud {
       handlers.click();
       handlers.map();
     });
+    this.letter.addEventListener('click', () => {
+      handlers.click();
+      if (this.news.length) this.open(new NewsView(this.news));
+    });
     for (const id of RESOURCES) {
       $(`#stat-${id}`).addEventListener('click', () => {
         handlers.click();
@@ -202,9 +230,20 @@ export class Hud {
     });
     $('#quest').addEventListener('click', () => {
       handlers.click();
+      // The hand sent the player here, for a place that is out of sight.
+      if (handlers.showStep()) return;
       // While the player is new the goal says what to do, and a tap on it helps at once.
       if ((this.state?.level ?? 1) < 3) handlers.goal();
-      else this.open(new GoalsView(baseUrl, () => {
+      else this.open(new GoalsView(baseUrl, (id) => {
+        if (id === 'festival') {
+          this.showStall('festival');
+          return;
+        }
+        const wish = /^wish-(\d+)$/.exec(id);
+        if (wish) {
+          handlers.wish(Number(wish[1]));
+          return;
+        }
         handlers.select(null);
         handlers.goal();
       }));
@@ -245,17 +284,27 @@ export class Hud {
       this.shownSeason = season;
       this.toast(seasonArrival(season), 'good');
     }
-    const key = `${purse(state)}|${state.rev}|${state.level}|${state.era}|${state.population}|${Math.round(state.happiness)}`;
-    if (key !== this.upgradeKey) {
+    const key = `${state.wood}|${state.stone}|${state.rev}|${state.level}|${state.era}|${state.population}|${Math.round(state.happiness)}|${state.known.size}`;
+    if (key !== this.upgradeKey || state.coins < this.upgradeCoins || state.coins >= this.nextUpgradeCoins) {
       this.upgradeKey = key;
-      this.readyUpgrades.length = 0;
+      this.upgradeCoins = state.coins;
+      this.nextUpgradeCoins = Infinity;
+      let count = 0;
       for (const b of state.buildings) {
-        if (BUILDINGS[b.kind].upgradeTo && !upgradeError(state, b)) this.readyUpgrades.push(b);
+        if (!BUILDINGS[b.kind].upgradeTo) continue;
+        const err = upgradeError(state, b);
+        if (!err) count++;
+        else if (err === 'coins') {
+          const price = improvementCost(state, b.kind).coins;
+          if (price < this.nextUpgradeCoins) this.nextUpgradeCoins = price;
+        }
       }
+      this.readyUpgradeCount = count;
     }
-    this.top.update(state, clockText(skyTime(state), state.localClock === null ? 10 : 1), this.readyUpgrades.length);
-    this.build.update(state, this.readyUpgrades.length);
+    this.top.update(state, clockText(skyTime(state), state.localClock === null ? 10 : 1), this.readyUpgradeCount);
+    this.build.update(state, this.readyUpgradeCount);
     this.panel.update(state);
+    this.quiet.update(state);
     this.markOpen();
   }
 
@@ -311,6 +360,13 @@ export class Hud {
     this.open(this.detailsOf({ type: 'resource', resource }));
   }
 
+  /** Opens the strip on the part of the store that is full. False when nothing waits for room. */
+  showStuck(): boolean {
+    const full = this.state && RESOURCES.find((id) => stuck(this.state!, id));
+    if (full) this.showResource(full);
+    return !!full;
+  }
+
   /** Opens the town hall's strip, wherever the hall is. */
   showHall(): void {
     const hall = this.state && townHall(this.state);
@@ -322,6 +378,11 @@ export class Hud {
     this.handlers.setTool({ type: 'none' });
     this.handlers.select(null);
     this.show(view);
+    // Read, from the letter or from Settings.
+    if (view instanceof NewsView && this.news.length) {
+      this.offerNews([]);
+      this.handlers.newsRead();
+    }
   }
 
   private show(view: PanelView | null): void {
@@ -345,6 +406,7 @@ export class Hud {
       mark: (ids) => this.handlers.mark(ids),
       other: (act) => {
         switch (act) {
+          case 'lend': this.handlers.lend(hall.id); break;
           case 'move': this.handlers.move(hall); break;
           case 'remove': this.requestRemoval(hall); break;
           case 'orders': this.showOrders(); break;
@@ -366,7 +428,8 @@ export class Hud {
       upgrade: (id, to) => this.handlers.upgrade(id, to),
       say: (text) => this.toast(text),
       other: (act) => {
-        if (act === 'move') this.handlers.move(school);
+        if (act === 'lend') this.handlers.lend(school.id);
+        else if (act === 'move') this.handlers.move(school);
         else if (act === 'remove') this.requestRemoval(school);
       },
     });
@@ -379,7 +442,23 @@ export class Hud {
       if (act === 'buy') this.handlers.buy(Number(target.dataset.plot), Number(target.dataset.price));
       return;
     }
-    if (subject.type !== 'building') return;
+    if (subject.type === 'resource') {
+      if (act === 'make') {
+        this.handlers.setTool({ type: 'build', kind: target.dataset.kind as BuildingKind });
+        return;
+      }
+      const what = ruleName(subject.resource);
+      if (what === 'coins') return;
+      // The store is full: what uses some of it, or makes room (see roomHelp).
+      const { improve, build, show, wish, landmark } = roomHelp(this.state!, what);
+      if (act === 'upgrade' && improve) this.handlers.upgrade(improve.id, target.dataset.to as BuildingKind);
+      else if (act === 'make-room' && build) this.handlers.setTool({ type: 'build', kind: build });
+      else if (act !== 'make-room') return;
+      else if (wish) this.showOrders(wish);
+      else if (landmark) this.handlers.openLandmark(landmark);
+      else if (show) this.handlers.show(show);
+      return;
+    }
     const b = subject.building;
     switch (act) {
       case 'need': {
@@ -389,10 +468,14 @@ export class Hud {
       }
       case 'harvest': this.handlers.harvest(b.id); break;
       case 'collect': this.handlers.collect(b.id); break;
+      case 'room': this.showResource(shownAs(givesOf(b)!)); break;
       case 'plant': this.handlers.plant(b.id, target.dataset.crop as CropKind); break;
       case 'remove': this.requestRemoval(b); break;
       case 'move': this.handlers.move(b); break;
       case 'upgrade': this.handlers.upgrade(b.id, target.dataset.to as BuildingKind); break;
+      case 'lend': this.handlers.lend(b.id); break;
+      case 'improve-all': this.handlers.improveAll(b.kind, true); break;
+      case 'improve-stop': this.handlers.improveAll(b.kind, false); break;
       case 'hands': this.handlers.switchHands(b.id, target.getAttribute('aria-pressed') !== 'true'); break;
       case 'assign': this.handlers.assign(b.id, (target.dataset.crop || null) as CropKind | null); break;
     }
@@ -401,7 +484,41 @@ export class Hud {
   // ---- Toasts and floating rewards ---------------------------------------------
 
   /**
-   * A banner across the middle of the screen for a new era, gone again after a
+   * While an age begins the numbers, buttons and signs step aside, and news waits: what is on the screen is the village,
+   * and the name of the age or the one line of what it brings.
+   */
+  hush(on: boolean): void {
+    this.ui.classList.toggle('hushed', on);
+    this.held = on;
+    if (on) this.later.unshift(...[...this.toasts.children].map((el) => (el as HTMLElement).dataset).filter((d) => d.text).map((d) => ({ text: d.text!, kind: d.kind as MessageKind, picture: d.picture ?? '' })));
+    if (on) this.toasts.replaceChildren();
+    else this.nextToast();
+  }
+
+  private held = false;
+
+  /** One line across the lower part of the screen about what an age has brought; null takes it away. */
+  ageLine(text: string | null): void {
+    let line = this.ui.querySelector<HTMLElement>('#age-line');
+    if (!line) {
+      if (!text) return;
+      line = document.createElement('p');
+      line.id = 'age-line';
+      line.className = 'cut';
+      line.setAttribute('aria-live', 'polite');
+      this.ui.append(line);
+    }
+    if (text) line.textContent = text;
+    line.classList.toggle('show', text !== null);
+  }
+
+  /** An age is about to begin: its emblem is fetched while the light is on its way. */
+  foretell(): void {
+    new Image().src = `${this.baseUrl}icons/emblems.webp`;
+  }
+
+  /**
+   * The emblem and the name of a new era under its hall, gone again after a
    * few seconds. One element, reused; it never takes a touch.
    */
   celebrate(era: number): void {
@@ -417,7 +534,7 @@ export class Hud {
       });
       this.ui.append(banner);
     }
-    banner.innerHTML = `${pictureOf(def.hall, era, this.baseUrl)}<b class="cut">${def.name}</b><small class="cut">${era + 1}/${ERAS.length}</small>`;
+    banner.innerHTML = `${emblem(era + 1)}<b class="cut">${def.name}</b><small class="cut">${era + 1}/${ERAS.length}</small>`;
     banner.hidden = false;
     // Restart the animation when a second era comes before the first banner is gone.
     banner.classList.remove('show');
@@ -445,8 +562,20 @@ export class Hud {
     this.nextToast();
   }
 
-  /** Two at a time, and one over the map with its signs. */
+  /** The word about a new age: at once, and before all the news that came while the village changed. */
+  announce(text: string): void {
+    if (this.held) {
+      // The screen is clear for the age itself: it is the first word when all is back.
+      this.later.unshift({ text, kind: 'good', picture: '' });
+      return;
+    }
+    this.showToast(text, 'good', '');
+    this.nextToast();
+  }
+
+  /** Two at a time, and one over the map with its signs. None while the village changes: the word about its new age comes first. */
   private nextToast(): void {
+    if (this.held || this.handlers.changingAge()) return;
     const most = this.ui.classList.contains('map-open') ? 1 : 2;
     while (this.later.length && this.toasts.children.length < most) {
       const { text, kind, picture } = this.later.shift()!;
@@ -458,6 +587,8 @@ export class Hud {
     const el = document.createElement('div');
     el.className = `toast ${kind}`;
     el.dataset.text = text;
+    el.dataset.kind = kind;
+    if (picture) el.dataset.picture = picture;
     // The coin is an inline image, so a space alone can leave it on a line of its own.
     setHtml(el, picture + escapeHtml(text).replace(/([+−]?[\d,]+) 🪙/g, '<span class="coin-amount">$1 🪙</span>'));
     this.toasts.append(el);
@@ -498,8 +629,12 @@ export class Hud {
     const r = stage.rect(this.bubble.getBoundingClientRect());
     this.bubbleW = r.width;
     this.bubbleH = r.height;
+    this.goalBox = progressBox();
     this.bubbleFloor = Math.min(...[this.build.root, this.panel.root].map((el) => stripBox(el)?.top ?? stage.height));
   }
+
+  /** Where the label stands (CSS px inside `#stage`). */
+  readonly labelBox = { left: 0, top: 0, right: 0, bottom: 0 };
 
   /** Puts the label over a point of the stage (CSS px inside `#stage`), and under it near the top. Zero allocations. */
   positionBubble(sx: number, sy: number): void {
@@ -507,12 +642,16 @@ export class Hud {
     const w = this.bubbleW;
     const h = this.bubbleH;
     const pad = 10;
-    const x = Math.round(Math.min(Math.max(pad, stage.width - pad - w), Math.max(pad, sx - w / 2)));
+    let x = Math.round(Math.min(Math.max(pad, stage.width - pad - w), Math.max(pad, sx - w / 2)));
     const floor = this.bubbleFloor - pad - h;
     const y = Math.round(sy - h - 8 < 54 ? Math.min(floor, sy + 16) : Math.min(floor, sy - h - 8));
+    // Beside the goal and its words, never over them.
+    const goal = this.goalBox;
+    if (goal && x < goal.right + pad && y < goal.bottom) x = Math.round(Math.min(stage.width - pad - w, goal.right + pad));
     if (x === this.bubblePosX && y === this.bubblePosY) return;
     this.bubblePosX = x;
     this.bubblePosY = y;
+    Object.assign(this.labelBox, { left: x, top: y, right: x + w, bottom: y + h });
     this.bubble.style.transform = `translate3d(${x}px, ${y}px, 0)`;
   }
 
@@ -528,6 +667,7 @@ export class Hud {
   reset(): void {
     this.build.reset();
     this.later.length = 0;
+    this.toasts.replaceChildren();
     this.shownBehind = {};
     this.settingsHost.stress = false;
   }
@@ -567,16 +707,28 @@ export class Hud {
   }
 
   /** What changed in the latest updates, shown after one. */
-  showWhatsNew(entries: ChangeEntry[]): void {
-    if (entries.length) this.open(new NewsView(entries));
+  private news: ChangeEntry[] = [];
+  private letter = $('#btn-news');
+
+  /** What is new since the last visit waits in a letter beside the map. It never opens by itself, and goes once read. */
+  offerNews(entries: ChangeEntry[]): void {
+    this.news = entries;
+    this.letter.hidden = !entries.length;
   }
 
   // ---- Trade, the fish book and automation ---------------------------------------------
 
-  private showStall(id: StallId): void {
+  /** `first` is the wish that was tapped. */
+  private showStall(id: StallId, first = 0): void {
     const host = this.stallHost;
-    this.open(id === 'orders' ? new OrdersView(host) : id === 'merchant' ? new MerchantView(host)
+    this.open(id === 'orders' ? new OrdersView(host, first) : id === 'merchant' ? new MerchantView(host)
+      : id === 'festival' ? new FestivalView(host, this.baseUrl)
       : new FishBookView(host));
+  }
+
+  /** Opens a landmark's strip. Only main.ts calls this: it brings the place itself into sight. */
+  showLandmark(kind: LandmarkKind): void {
+    this.open(new LandmarkView(kind, this.baseUrl, (which) => this.handlers.restoreLandmark(which)));
   }
 
   /** Goes to the school, whose strip says what it teaches, or to building one. */
@@ -587,7 +739,16 @@ export class Hud {
     else this.handlers.setTool({ type: 'build', kind: 'school' });
   }
 
-  showOrders(): void { this.showStall('orders'); }
+  /** The wishes and the caravan's order; the wish `first` in front. */
+  showOrders(first = 0): void { this.showStall('orders', first); }
+
+  private putUp(kind: FestivalKind): void {
+    if (!this.state) return;
+    const there = this.state.buildings.find((b) => b.kind === kind);
+    if (there) this.handlers.show(there);
+    else if (canPutUp(this.state, kind)) this.handlers.setTool({ type: 'build', kind });
+    else this.toast(`${BUILDINGS[kind].name}: the ${FESTIVALS[kind].name}, in ${FESTIVALS[kind].season}`, 'info');
+  }
 
   showMerchant(): void { this.showStall('merchant'); }
 

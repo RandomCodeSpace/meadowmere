@@ -2,10 +2,11 @@
 // where a building that goes only in certain places can stand. Pure rules over
 // the game state: nothing here is saved or changes anything.
 
-import { BUILDINGS, MAP_H, MAP_W, NEED_ORDER, NEED_WEIGHTS, PLOT_COUNT, type BuildingKind, type NeedKind } from './defs';
+import { BUILDINGS, MAP_H, MAP_W, NEED_ORDER, NEED_WEIGHTS, PLOT_COUNT, isKind, type BuildingKind, type LandmarkKind, type NeedKind, type Stored } from './defs';
 import { automated } from './hands';
+import { landmarkSite, nextLandmark } from './landmarks';
 import {
-  centreOf, cropStage, landError, placementError, plotRect, produceReady, townHall, waitsForRoom, type Building, type GameState,
+  buildingIndex, centreOf, cropStage, givesOf, landError, onWildLand, placementError, plotRect, produceReady, townHall, waitsForRoom, type Building, type GameState,
 } from './state';
 import { caravanHere, caravanStop, cartSpot, merchantHere, WAGON_H, WAGON_W } from './trade';
 
@@ -14,7 +15,7 @@ export const CONTENT = 60;
 /** Things to collect closer together than this (tiles) are one place to go to. */
 const CLUSTER = 7;
 
-export type PlaceKind = 'ready' | 'stuck' | 'home' | 'caravan' | 'merchant' | 'land';
+export type PlaceKind = 'ready' | 'stuck' | 'home' | 'caravan' | 'merchant' | 'landmark' | 'land';
 
 export interface Place {
   /** Middle of the place, in tiles. */
@@ -28,6 +29,8 @@ export interface Place {
   plot?: number;
   /** What the home misses most. */
   need?: NeedKind;
+  /** The landmark that can be worked on. */
+  landmark?: LandmarkKind;
 }
 
 /** What an unhappy home misses most, or null for a home that is content (or misses nothing). */
@@ -44,6 +47,19 @@ export function missingNeed(home: Building): NeedKind | null {
   }
   return worst;
 }
+
+/** Where the village keeps its food, wood and stone: the barn that holds the most, or the town hall before there is one. */
+export function storeKeeper(state: GameState): Building | undefined {
+  let best: Building | undefined;
+  for (const b of state.buildings) {
+    if (!isKind(b.kind, 'barn') || b.construction || onWildLand(state, b)) continue;
+    if (!best || BUILDINGS[b.kind].storage! > BUILDINGS[best.kind].storage!) best = b;
+  }
+  return best ?? townHall(state);
+}
+
+/** True when something the village has made cannot go in, because that part of the store is full. */
+export const isStuck = (state: GameState, what: Stored): boolean => buildingIndex(state).producers.some((b) => givesOf(b) === what && waitsForRoom(state, b));
 
 /** Gathers buildings standing close together into places, the biggest first. */
 function gather(buildings: readonly Building[]): Place[] {
@@ -70,7 +86,7 @@ export function places(state: GameState): Record<PlaceKind, Place[]> {
   for (const b of state.buildings) {
     if (waitsForRoom(state, b)) stuck.push(b);
     // Buildings that look after themselves do not need the player.
-    else if ((b.kind === 'field' ? cropStage(state, b) === 3 : produceReady(state, b)) && !automated(state, b)) ready.push(b);
+    else if ((isKind(b.kind, 'field') ? cropStage(state, b) === 3 : produceReady(state, b)) && !automated(state, b)) ready.push(b);
     if (!BUILDINGS[b.kind].housing) continue;
     const need = missingNeed(b);
     if (need) homes.push({ place: { ...centreOf(b), count: 1, building: b, need }, happiness: b.happiness });
@@ -80,6 +96,7 @@ export function places(state: GameState): Record<PlaceKind, Place[]> {
   const stop = caravanHere(state) ? caravanStop(state) : undefined;
   const cart = merchantHere(state) ? cartSpot(state) : null;
   const hall = townHall(state);
+  const keeper = storeKeeper(state);
   const from = hall ? centreOf(hall) : { x: MAP_W / 2, y: MAP_H / 2 };
   const land: Place[] = [];
   for (let plot = 0; plot < PLOT_COUNT; plot++) {
@@ -87,13 +104,18 @@ export function places(state: GameState): Record<PlaceKind, Place[]> {
     const r = plotRect(plot);
     land.push({ x: r.x + r.w / 2, y: r.y + r.h / 2, count: 1, plot });
   }
+  // One landmark at a time, and only while nobody works on one: the next to go to.
+  const next = state.restoring ? null : nextLandmark(state);
+  const site = next && landmarkSite(state, next);
   land.sort((a, b) => Math.hypot(a.x - from.x, a.y - from.y) - Math.hypot(b.x - from.x, b.y - from.y));
   return {
     ready: gather(ready),
-    stuck: gather(stuck),
+    // One cause, one place: where the store is.
+    stuck: stuck.length && keeper ? [{ ...centreOf(keeper), count: stuck.length, building: keeper }] : [],
     home: homes.map((h) => h.place),
     caravan: stop ? [{ ...centreOf(stop), count: 1 }] : [],
     merchant: cart ? [{ x: cart.x + WAGON_W / 2, y: cart.y + WAGON_H / 2, count: 1 }] : [],
+    landmark: site ? [{ x: site.x, y: site.z, count: 1, landmark: site.kind }] : [],
     land,
   };
 }

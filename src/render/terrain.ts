@@ -14,6 +14,8 @@ import { MAP_H, MAP_W } from '../sim/defs';
 import { RIVER_HALF, hash2 } from '../sim/state';
 import type { BorderLand } from './border';
 import { LAMP } from './harbour';
+import type { LandmarkSite } from '../sim/landmarks';
+import { onPad, padAt } from './landmarks';
 import { LAND_BORDER, LAND_RES, readLand, type LandFile } from './landfile';
 import { gunzip } from './models';
 import { isGzip } from './pack';
@@ -39,6 +41,12 @@ export const CANOPY_FULL = 27;
 /** How much of a wood is drawn as raised land at a distance past the map, 0 to 1. */
 export const canopyAt = (past: number): number => smooth(CANOPY_FROM, CANOPY_FULL, past);
 
+/** How much of the ground under a wood so thick (0 to 255) is the wood's own: needles and leaves lie wide round each tree, so it is brown long before the trees close. */
+const floorOf = (wood: number): number => Math.round(255 * (wood / 255) ** 0.8);
+
+/** The highest a landmark's level ground lies above the map, in tiles. */
+const PAD_TOP = 1.4;
+
 /** Height that fills the texture's range, in tiles. */
 export const LAND_TOP = 24;
 
@@ -58,8 +66,15 @@ export class Terrain {
     const W = (this.width = file.width);
     const H = (this.height = file.height);
     const h = (this.heights = file.heights.slice());
+    // How high the level ground of each landmark lies: as the land there, but never far above the map.
+    for (const site of land.landmarks) {
+      if (!onPad(site)) continue;
+      const i = Math.round((site.x + LAND_BORDER) * LAND_RES);
+      const j = Math.round((site.z + LAND_BORDER) * LAND_RES);
+      this.pads.push({ site, y: Math.min(PAD_TOP, Math.max(0, this.shaped(site.x, site.z, h[j * W + i]!))) });
+    }
     for (let j = 0; j < H; j++) {
-      for (let i = 0; i < W; i++) h[j * W + i] = this.shaped(i / LAND_RES - LAND_BORDER, j / LAND_RES - LAND_BORDER, h[j * W + i]!);
+      for (let i = 0; i < W; i++) h[j * W + i] = this.levelled(i / LAND_RES - LAND_BORDER, j / LAND_RES - LAND_BORDER, h[j * W + i]!);
     }
     const shelter = this.shelter();
     const shape = new Uint8Array(W * H * 4);
@@ -93,7 +108,7 @@ export class Terrain {
         const inland = land.inland(x, z);
         this.woods[k] = outside && inland > 1.5 ? Math.round(255 * wood(x, z, h[f]!, slopes[f]!)) : 0;
         cover[k * 4] = file.flow[k]!;
-        cover[k * 4 + 1] = this.woods[k]!;
+        cover[k * 4 + 1] = floorOf(this.woods[k]!);
         // The shore: 255 at the water, falling to 0 six tiles inland.
         this.shores[k] = land.sea ? Math.min(1, Math.max(0, 1 - inland / 6)) : 0;
         cover[k * 4 + 2] = Math.round(255 * this.shores[k]!);
@@ -149,7 +164,7 @@ export class Terrain {
       for (let i = 0; i <= across; i++) {
         const o = ((j + first) * W + i + first) * 4;
         // Next to the map's edge the woods past it reach over.
-        const edge = i === 0 || j === 0 || i === across || j === down ? this.woods[(j + first) * W + i + first]! : 0;
+        const edge = i === 0 || j === 0 || i === across || j === down ? floorOf(this.woods[(j + first) * W + i + first]!) : 0;
         this.coverData[o + 1] = Math.max(edge, Math.min(255, Math.round(sums[(j * (across + 1) + i) * 3]! * 255)));
         this.coverData[o + 3] = Math.min(255, Math.round(sums[(j * (across + 1) + i) * 3 + 1]! * 255));
         // No water runs over the level map: there the first layer says how many leaves fall.
@@ -168,14 +183,23 @@ export class Terrain {
   }
 
   private coverData: Uint8Array;
+  private pads: { site: LandmarkSite; y: number }[] = [];
   private sums = new Float32Array((MAP_W * LAND_RES / 2 + 1) * (MAP_H * LAND_RES / 2 + 1) * 3);
+
+  /** The finished height at a point: that of the land, level where a landmark stands. */
+  private levelled(x: number, z: number, baked: number): number {
+    let h = this.shaped(x, z, baked);
+    if (x >= 0 && z >= 0 && x <= MAP_W && z <= MAP_H) return h;
+    for (const { site, y } of this.pads) h += (y - h) * padAt(site, x, z);
+    return h;
+  }
 
   /** The baked height at a point, cut by the village's river, road and coast. */
   private shaped(x: number, z: number, baked: number): number {
     if (x >= 0 && z >= 0 && x <= MAP_W && z <= MAP_H) return 0;
     const land = this.land;
     let h = baked;
-    if (x < 0) h *= smooth(1.3, 10, Math.abs(z - land.roadZ(x)));
+    if (x < 0) h *= smooth(1.3, 10, land.passAway(x, z));
     const river = land.riverDistance(x, z);
     if (river < 12) h *= smooth(RIVER_HALF + 0.7, RIVER_HALF + 9, river);
     if (!land.sea || x < MAP_W - 26) return h;

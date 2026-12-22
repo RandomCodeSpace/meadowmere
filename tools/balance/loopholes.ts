@@ -5,10 +5,14 @@
 // nothing pays its experience or its goal twice.
 
 import {
-  BUILDINGS, CANAL_DIG_SECONDS, CROPS, ERAS, LEAVE_SECONDS, MAX_LEVEL, REFUND, STORES, TREE_REGROW_SECONDS,
+  BUILDINGS, CANAL_DIG_SECONDS, CROPS, ERAS, LANDMARKS, LANDMARK_KINDS, LEAVE_SECONDS, MAX_LEVEL, REFUND, REQUESTS, REQUEST_MINUTE_BASE,
+  REQUEST_MINUTE_PER_LEVEL, STORES, TREE_REGROW_SECONDS,
   VALUE, isKind, type BuildingDef, type BuildingKind, type Stored,
+  FESTIVAL_ORDER,
 } from '../../src/sim/defs';
+import { payLevel } from '../../src/sim/eras';
 import { finishDig } from '../../src/sim/citizens';
+import { FINISHED, startRestoring } from '../../src/sim/landmarks';
 import { QUESTS, checkQuests } from '../../src/sim/quests';
 import { refundText } from '../../src/sim/resources';
 import { deserialize, serialize, type SaveData } from '../../src/sim/save';
@@ -17,8 +21,12 @@ import {
   cancelImprovement, cancelOrFillCanal, finishImprovement, insertBuilding, markCanal, newGame, onWildLand, paidFor, placeBuilding, plantCrop,
   produceReady, refreshCapacity, refundOf, removeBuilding, stepConstruction, tileIndex, townHall, upgradeBuilding, upgradeError,
   type Building, type Cost, type GameState,
+  defNow,
 } from '../../src/sim/state';
-import { canFill, discardOrder, fillOrder, makeDeal, stepTrade, swapWithMerchant } from '../../src/sim/trade';
+import { cheer, stepFestivals } from '../../src/sim/festivals';
+import { makeRequest, stepRequests } from '../../src/sim/requests';
+import { payMore, refundMore } from '../../src/sim/research';
+import { makeDeal, swapWithMerchant } from '../../src/sim/trade';
 import { buildCatalog, type Catalog } from './catalog';
 import { findCanalSpot, findPlacement, getFields, getHomes } from './planner';
 import { defaultStrategies, runStrategy } from './strategies';
@@ -131,7 +139,7 @@ export function runLoopholeHunt(
     const s = rich(last.save);
     for (const old of clearable(s, def.kind)) removeBuilding(s, old.id);
     // The village has had one like it before: its experience is paid.
-    s.raised[def.kind] = Math.max(s.raised[def.kind] ?? 0, 1);
+    for (let k: BuildingKind | undefined = def.kind; k; k = BUILDINGS[k].upgradeTo) s.raised[k] = Math.max(s.raised[k] ?? 0, 1);
     const built = s.stats.built;
     const before = { coins: s.coins, wood: s.wood, stone: s.stone };
     probe(s, `build_clear_${def.kind}`, 'build_clear', last.label, [`build ${def.kind}`, 'clear it at once'], () => {
@@ -152,10 +160,11 @@ export function runLoopholeHunt(
       finish(s, b);
       const refund = removeBuilding(s, b.id)!;
       for (const what of ['wood', 'stone'] as const) {
-        if ((def[what] ?? 0) > 1 && refund[what] === 0) {
+        const paid = defNow(s, def.kind)[what] ?? 0;
+        if (paid > 1 && refund[what] === 0) {
           add({
             id: 'build_clear_material_loss', category: 'build_clear', kind: 'loss', severity: 'medium', stateLabel: last.label,
-            title: `Clearing a building gives none of its ${what} back`, steps: [`build ${def.kind}`, 'clear it'], amounts: `${def[what]} ${what} lost`,
+            title: `Clearing a building gives none of its ${what} back`, steps: [`build ${def.kind}`, 'clear it'], amounts: `${paid} ${what} lost`,
           });
         }
       }
@@ -287,23 +296,55 @@ export function runLoopholeHunt(
     }
   }
 
-  // ---- 6. Orders: turning one down changes nothing, filling one pays for what it takes ------------------
+  // ---- 6. Wishes: building what one asks for and clearing it again earns no more than its minutes are worth; none that goes away costs anything ----
   {
     const s = load(mid.save);
-    stepTrade(s);
-    for (const slot of [...s.orders]) {
-      const order = slot.order;
-      if (!order) continue;
-      s[order.want] = Math.max(s[order.want], order.count);
-      const before = worthOf(s);
-      if (canFill(s, order) && fillOrder(s, order.id) && worthOf(s) < before - 0.01) {
+    for (let i = 0; i < 400; i++) {
+      s.requests.last = null;
+      const r = makeRequest(s);
+      if (!r || r.what || !['place', 'need', 'path'].includes(REQUESTS[r.kind].ask.do)) continue;
+      const { ask, minutes } = REQUESTS[r.kind];
+      const kinds = ask.do === 'place' ? ask.kinds : [ask.do === 'path' ? 'road' : ask.do === 'need' && ask.need === 'water' ? 'well' : 'market'] as const;
+      // What the village cannot build yet it cannot build and clear either.
+      const open = kinds.filter((kind) => s.level >= BUILDINGS[kind].level && s.era >= (BUILDINGS[kind].era ?? 0));
+      const lost = Math.min(...open.map((kind) => defNow(s, kind).cost)) * (1 - REFUND - refundMore(s));
+      const work = minutes * (REQUEST_MINUTE_BASE + REQUEST_MINUTE_PER_LEVEL * payLevel(s)) * (1 + payMore(s, 'wishes'));
+      if (r.coins - lost > work + 1) {
         add({
-          id: 'fill_order_loss', category: 'orders', kind: 'loss', severity: 'high', stateLabel: mid.label,
-          title: 'An order pays less than what it takes is worth', steps: [`give ${order.count} ${order.want}`], amounts: `${order.coins} coins`,
+          id: `wish_${r.kind}_churn`, category: 'wishes', kind: 'gain', severity: 'medium', stateLabel: mid.label,
+          title: 'Building for a wish and clearing it again pays more than the work', steps: [`grant ${r.kind}`, 'clear it'], amounts: `${r.coins} coins for ${Math.round(lost)} lost`,
         });
       }
-      const next = s.orders.find((sl) => sl.order)?.order;
-      if (next) probe(s, 'discard_order', 'orders', mid.label, ['turn an order down'], () => discardOrder(s, next.id));
+    }
+    probe(s, 'wish_ignored', 'wishes', mid.label, ['let every wish go away'], () => {
+      for (const slot of s.requests.slots) if (slot.request) slot.request.until = 0;
+      stepRequests(s);
+      return true;
+    });
+  }
+
+  // ---- 6b. Festivals: a decoration put up and away gives nothing, and one season has one festival, however much is done ----
+  {
+    const s = rich(last.save);
+    s.festivals.won = [...FESTIVAL_ORDER];
+    probe(s, 'festival_decor', 'festivals', last.label, ['put up what a festival gave', 'put it away'], () => {
+      for (const kind of FESTIVAL_ORDER) {
+        const b = put(s, kind);
+        if (b) removeBuilding(s, b.id);
+      }
+    });
+    const held = s.festivals.last;
+    s.events.length = 0;
+    for (let i = 0; i < 2000; i++) {
+      cheer(s, 'wish');
+      stepFestivals(s);
+    }
+    const begun = s.events.filter((e) => e.type === 'festival').length;
+    if (begun > (held === s.festivals.last ? 0 : 1)) {
+      add({
+        id: 'festival_twice', category: 'festivals', kind: 'gain', severity: 'high', stateLabel: last.label,
+        title: 'More than one festival in a season', steps: ['fill the bar again and again'], amounts: `${begun} festivals`,
+      });
     }
   }
 
@@ -429,6 +470,45 @@ export function runLoopholeHunt(
           title: 'Building the same thing again pays its goal again', steps: ['build', 'clear', 'build again'], amounts: `+${s.coins - coins} coins`,
         });
       }
+    }
+  }
+
+  // ---- 13. Landmarks: a step is paid once and done once, and a rare fish comes once a season ----------------------------------------
+  {
+    const s = rich(last.save);
+    s.landmarks = {};
+    s.restoring = null;
+    s.quest = QUESTS.length;
+    s.goalsPaid = QUESTS.map((q) => q.id);
+    for (const kind of LANDMARK_KINDS) {
+      const price = LANDMARKS[kind].steps[0];
+      const before = worthOf(s);
+      startRestoring(s, kind);
+      const paid = before - worthOf(s);
+      const cost = price.coins + price.cost.amount * VALUE[price.cost.what];
+      if (Math.abs(paid - cost) > 0.01) {
+        add({ id: `landmark_price_${kind}`, category: 'landmarks', kind: paid < cost ? 'gain' : 'loss', severity: 'high', stateLabel: last.label, title: `${LANDMARKS[kind].name} costs something else than it says`, steps: ['start it'], amounts: `${paid.toFixed(1)} for ${cost.toFixed(1)}` });
+      }
+      // A second start while it runs, or a save and a load in the middle, gives nothing.
+      probe(s, `landmark_twice_${kind}`, 'landmarks', last.label, [`start ${kind}`, 'start it again', 'save and load'], () => {
+        startRestoring(s, kind);
+        const again = load(serialize(s, 0));
+        if (again.restoring?.kind !== kind || again.restoring.done !== s.restoring!.done) throw new Error(`${kind} is lost in a save`);
+      });
+      s.restoring = null;
+    }
+    // Every season's fish once, however often the village is loaded.
+    s.landmarks = Object.fromEntries(LANDMARK_KINDS.map((kind) => [kind, FINISHED]));
+    let t = s;
+    let guests = 0;
+    for (let i = 0; i < 6; i++) {
+      t.events.length = 0;
+      for (let k = 0; k < 3; k++) stepEconomy(t, 1);
+      guests += t.events.filter((e) => e.type === 'guest').length;
+      t = load(serialize(t, 0));
+    }
+    if (guests > 1) {
+      add({ id: 'landmark_guest_again', category: 'landmarks', kind: 'gain', severity: 'high', stateLabel: last.label, title: 'The rare fish of the season comes again after a load', steps: ['save', 'load', 'wait'], amounts: `${guests} fish` });
     }
   }
 

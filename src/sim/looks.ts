@@ -1,42 +1,39 @@
-// Which of the seven ages a building is drawn in. The look tells what has been
-// kept up to date: a building at the best tier its village's era opens wears
-// the era's age, and each tier it is behind takes it one age back. Pure; only
-// the picture depends on it. The models are `<kind>_a<age>` (art/agekit.py).
+// Which of the seven ages a building is drawn in. A building that can be
+// improved wears the age of its own level, so one left behind is seen at once;
+// what has no levels (the street, a jetty, a hive) goes with the village. Pure;
+// only the picture depends on it. The models are `<kind>_a<age>` (art/agekit.py).
 
-import { BASE_KIND, BOUNDARY_CORNERS, BUILDINGS, ERAS, type BuildingKind } from './defs.ts';
+import { AGES, BASE_KIND, BOUNDARY_CORNERS, BUILDINGS, LEVEL_OF, STARS, type BuildingKind } from './defs.ts';
 
-/** The first age each family of buildings has a look for (all go up to 7); a family not listed keeps its one model. */
+const KINDS = Object.keys(BUILDINGS) as BuildingKind[];
+
+/** The first age each family of buildings has a look for (all go up to the last); a family not listed keeps its one model. */
 export const LOOK_FROM: Partial<Record<BuildingKind, number>> = {
-  townhall: 1, cottage: 1, well: 1, market: 1, school: 1, barn: 1, field: 1, coop: 1, sheep_pen: 1, cow_pen: 1,
-  woodcutter_lodge: 1, stonecutter_yard: 1, jetty: 1, bridge: 1, beehive: 1,
-  tavern: 2, bakery: 2, sawmill: 2, workshop: 2, forager_hut: 2, basket_weaver: 2, duck_house: 2, fish_pond: 2, fishing_dock: 2,
-  windmill: 3, clock_tower: 3, caravan_stop: 3, quarry: 3, water_mill: 3, boathouse: 3,
-  mine: 4,
-  // The street has no tiers: all of it changes when the hall is raised.
-  lamp: 1, fence: 1, cart: 1, bench: 1,
+  ...Object.fromEntries(KINDS.filter((kind) => BASE_KIND[kind] === kind && BUILDINGS[kind].upgradeTo).map((kind) => [kind, LEVEL_OF[kind]])),
+  // These have no levels: all of them change when the hall is raised.
+  jetty: 1, bridge: 1, beehive: 1, lamp: 1, fence: 1, cart: 1, bench: 1,
 };
 
-/** Ages a village can reach today: one for each era. Looks of later ages stay out of the game until there is an era for them. */
-export const LAST_AGE = ERAS.length;
+/**
+ * What stands for pleasure has fewer looks, each for more than one age: the look (named by its first age) in each age of
+ * the village, or 0 for the model without an age (art/build_ages_leisure.py). Like the street it goes with the village.
+ */
+export const LOOK_SHARED: Partial<Record<BuildingKind, readonly number[]>> = {
+  chapel: [0, 0, 3, 3, 5, 6, 6], bandstand: [0, 0, 3, 3, 5, 6, 6], festival_tent: [0, 0, 3, 3, 5, 6, 6],
+};
+
+/** The last age a village can reach. */
+export const LAST_AGE = AGES;
 
 export const familyBase = (kind: BuildingKind): BuildingKind => BASE_KIND[kind] ?? kind;
 
 /** The age (1 is the first) a building of `kind` shows in a village of this era, or 0 when its family has no looks. */
 export function lookAge(kind: BuildingKind, era: number): number {
   const base = familyBase(kind);
-  const first = LOOK_FROM[base];
-  if (!first) return 0;
-  // Tiers from the first to this one, and how many better ones the era opens.
-  let tier = 1;
-  let better = 0;
-  let passed = false;
-  for (let k: BuildingKind | undefined = base; k; k = BUILDINGS[k].upgradeTo) {
-    if (k === kind) passed = true;
-    else if (!passed) tier++;
-    else if ((BUILDINGS[k].era ?? 0) <= era) better++;
-  }
-  const age = base === 'townhall' ? tier : Math.max(tier, era + 1 - better);
-  return Math.max(first, Math.min(LAST_AGE, age));
+  const shared = LOOK_SHARED[base];
+  if (shared) return shared[Math.max(0, Math.min(LAST_AGE - 1, era))]!;
+  if (!LOOK_FROM[base]) return 0;
+  return BUILDINGS[base].upgradeTo ? LEVEL_OF[kind] : Math.max(1, Math.min(LAST_AGE, era + 1));
 }
 
 /** Families with more than one look for each age, so that a street is no row of copies: `<kind>_a<age>`, `_2`, `_3`. */
@@ -46,7 +43,7 @@ const name = (base: string, age: number, alike: number): string => `${base}_a${a
 
 /** By family, then age, then look-alike. */
 const NAMES = new Map<BuildingKind, readonly (readonly string[])[]>();
-for (const base of Object.keys(LOOK_FROM) as BuildingKind[]) {
+for (const base of [...Object.keys(LOOK_FROM), ...Object.keys(LOOK_SHARED)] as BuildingKind[]) {
   NAMES.set(base, Array.from({ length: LAST_AGE + 1 }, (_, age) => Array.from({ length: LOOK_ALIKES[base] ?? 1 }, (_, i) => name(base, age, i))));
 }
 
@@ -82,14 +79,21 @@ export const vehicleModel = (age: number): string => `vehicle_a${age}`;
 /** The merchant's vehicle in an age; in the Town he keeps the covered wagon he always had. */
 export const merchantModel = (age: number): string => (age === 3 ? 'merchant_wagon' : `merchant_wagon_a${age}`);
 
-/** What the caravan comes with; a stop has its first look in the Town. */
-export const caravanModel = (era: number): string => `caravan_vehicle_a${lookAge('caravan_stop', era)}`;
+/** What the town hall of the last age wears for the stars it has earned (see STARS): a ring with a star for each, and a crown with the last. Null without any. */
+export const hallStarsModel = (stars: number): string | null =>
+  (stars > 0 ? `hall_stars_a${LAST_AGE}${stars > 1 ? `_${Math.min(stars, STARS.length)}` : ''}` : null);
+
+/** What the caravan comes with: of the village's age, but never older than the first stop. */
+export const caravanModel = (era: number): string => `caravan_vehicle_a${Math.max(LOOK_FROM.caravan_stop!, Math.min(LAST_AGE, era + 1))}`;
 
 /** Every look the game can show today; `pictures` only those the menus show. */
 export function lookKeys(pictures = false): string[] {
   const keys: string[] = [];
   for (const [base, first] of Object.entries(LOOK_FROM) as [BuildingKind, number][]) {
     for (let age = first; age <= LAST_AGE; age++) keys.push(...(pictures ? [name(base, age, 0)] : NAMES.get(base)![age]!));
+  }
+  for (const [base, ages] of Object.entries(LOOK_SHARED) as [BuildingKind, readonly number[]][]) {
+    for (const age of new Set(ages)) if (age) keys.push(name(base, age, 0));
   }
   if (!pictures) for (const { kind, names } of CORNERS.values()) keys.push(...names.slice(LOOK_FROM[kind]));
   return keys;
@@ -111,7 +115,7 @@ export function ageLookOf(model: string): { stem: string; age: number; suffix: s
 export function lookOf(model: string): { kind: BuildingKind; age: number } | null {
   const m = /^(.+)_a([1-7])(?:_[2-9])?$/.exec(model);
   if (!m) return null;
-  const kind = CORNERS.get(m[1]!)?.kind ?? (Object.hasOwn(LOOK_FROM, m[1]!) ? m[1] as BuildingKind : null);
+  const kind = CORNERS.get(m[1]!)?.kind ?? (Object.hasOwn(LOOK_FROM, m[1]!) || Object.hasOwn(LOOK_SHARED, m[1]!) ? m[1] as BuildingKind : null);
   return kind && { kind, age: Number(m[2]) };
 }
 

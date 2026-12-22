@@ -5,10 +5,12 @@
 import { expect, type Page } from '@playwright/test';
 import { BUILDINGS, RESOURCE_INFO } from '../../src/sim/defs';
 import { QUESTS } from '../../src/sim/quests';
+import { spawnCitizen } from '../../src/sim/citizens';
 import { serialize } from '../../src/sim/save';
-import { TOWNHALL_X, TOWNHALL_Y, newGame, townHall, xpForLevel } from '../../src/sim/state';
-import { SAVE_KEY, openGame, snapshot, test, type GameWindow, dragRow, askGoal,
+import { TOWNHALL_X, TOWNHALL_Y, insertBuilding, newGame, townHall, xpForLevel } from '../../src/sim/state';
+import { SAVE_KEY, openGame, snapshot, test, type GameWindow, dragRow, askGoal, tapMap,
 } from './helpers';
+import { ask } from '../helpers';
 import { placeNear } from './waterside';
 
 const SEED = 2026;
@@ -174,20 +176,30 @@ test('the canal goal shows a shore tile above the menu and waits after one tap',
   await expect(page.locator('#guide')).toBeHidden();
 });
 
-test('what an order lacks leads to the field or to who makes it, without changing the order', async ({ page }) => {
+/** Starts on `goal` in a village with villagers in one cottage, two of whom wish for wood: two of it, and four. */
+async function withWishes(page: Page, goal: string, wood: number): Promise<void> {
+  const s = newGame(1234);
+  const home = insertBuilding(s, 'cottage', TOWNHALL_X + 6, TOWNHALL_Y);
+  home.residents = 3;
+  home.happiness = 80;
+  for (let i = 0; i < 3; i++) spawnCitizen(s, home);
+  s.quest = QUESTS.findIndex((q) => q.id === goal);
+  s.level = 3;
+  s.xp = xpForLevel(3);
+  s.wood = wood;
+  s.food = 5;
+  for (const slot of s.requests.slots) slot.readyAt = 1e9;
+  ask(s, 'wood', 2);
+  ask(s, 'food', 100, 1);
+  await page.addInitScript(({ key, save }) => localStorage.setItem(key, JSON.stringify(save)), { key: SAVE_KEY, save: serialize(s, Date.now()) });
   await openGame(page);
-  await page.evaluate(() => {
-    const s = (window as GameWindow).meadowmere!.state;
-    s.level = 3;
-    s.food = 5;
-  });
+}
+
+test('what a wish lacks leads to the field or to who makes it, without changing the wish', async ({ page }) => {
+  await withWishes(page, 'canal', 0);
   for (const [want, kind] of [['food', 'field'], ['wood', 'woodcutter_lodge']] as const) {
-    await page.evaluate((want) => {
-      const s = (window as GameWindow).meadowmere!.state;
-      s.orders[0] = { order: { id: s.nextOrderId++, want, count: 200, coins: 30, xp: 3 }, readyAt: 0 };
-    }, want);
     await page.locator('#btn-orders').tap();
-    await page.locator('.order').first().locator('[data-want="' + want + '"]').tap();
+    await page.locator('.order').locator('[data-want="' + want + '"]').tap();
     await expect(page.locator('#panel')).toBeHidden();
     await expect(page.locator('#cards .active')).toHaveAttribute('data-kind', kind);
     await expect(page.locator('#toasts')).toContainText(RESOURCE_INFO[want].from);
@@ -195,40 +207,53 @@ test('what an order lacks leads to the field or to who makes it, without changin
   }
 });
 
-test('the guide points at Fill, and the bin asks once and throws away only its own order', async ({ page }) => {
-  await openGame(page);
-  await page.evaluate((goal) => {
-    const s = (window as GameWindow).meadowmere!.state;
-    s.quest = goal;
-    s.level = 3;
-    for (const slot of s.orders) {
-      slot.order = null;
-      slot.readyAt = 1e9;
-    }
-    s.orders[0] = { order: { id: s.nextOrderId++, want: 'wood', count: 2, coins: 30, xp: 3 }, readyAt: 0 };
-    s.orders[1] = { order: { id: s.nextOrderId++, want: 'wood', count: 4, coins: 60, xp: 6 }, readyAt: 0 };
-    s.wood = 2;
-  }, QUESTS.findIndex((q) => q.id === 'order1'));
+test('the guide points at the wish that can be granted, and granting it leaves the other', async ({ page }) => {
+  await withWishes(page, 'order1', 2);
   await askGoal(page);
   await expect(page.locator('#panel[data-view="orders"]')).toBeVisible();
-  await expect.poll(async () => (await pointer(page))?.text).toBe('Fill this order');
-  await expect(page.locator('.order .want').first()).toHaveText('2/2');
-  await expect(page.locator('.order .want').last()).toHaveText('2/4');
-  const fill = page.locator('#panel [data-act="fill"]');
-  await expect(fill.last()).toBeDisabled();
-  await expect(fill.first()).toBeEnabled();
+  await expect.poll(async () => (await pointer(page))?.text).toBe('Give it');
+  await expect(page.locator('.order .bubble .enough', { hasText: '2' })).toBeVisible();
+  await expect(page.locator('#panel [data-act="fill"]')).toHaveCount(1);
   const at = (await pointer(page))!;
   await page.touchscreen.tap(at.x, at.y);
   await expect.poll(async () => (await snapshot(page)).stats.filled).toBe(1);
-  // After an order goes the board takes no tap for a moment: the next one moves up under the finger.
-  await page.waitForTimeout(500);
-  await page.getByRole('button', { name: 'Throw away' }).tap();
-  const sure = page.getByRole('button', { name: 'Tap again to throw it away' });
-  await expect(sure).toBeVisible();
-  expect(await page.evaluate(() => (window as GameWindow).meadowmere!.state.orders.filter((o) => o.order).length)).toBe(1);
-  await sure.tap();
-  await expect(page.locator('#panel .order')).toHaveCount(0);
-  expect((await snapshot(page)).stats.filled).toBe(1);
+  await expect(page.locator('#toasts')).toContainText('Thank you!');
+  await expect(page.locator('.order')).toHaveCount(1);
+});
+
+test('a wish for something to be built opens Build in place of the wishes', async ({ page }) => {
+  await withWishes(page, 'canal', 0);
+  await page.evaluate(() => {
+    const { requests } = (window as GameWindow).meadowmere!.state;
+    Object.assign(requests.slots[0]!.request!, { kind: 'seat', what: null, need: 1 });
+    requests.slots[1]!.request = null;
+  });
+  await page.locator('#btn-orders').tap();
+  await page.locator('.order [data-act="wish"]').tap();
+  await expect(page.locator('#cards .active')).toHaveAttribute('data-kind', 'bench');
+  await expect(page.locator('#panel')).toBeHidden();
+});
+
+test('the bubble over a villager opens the wish, and its button hands the goods over', async ({ page }) => {
+  await withWishes(page, 'canal', 2);
+  const at = await page.evaluate(() => {
+    const g = (window as GameWindow).meadowmere! as unknown as {
+      state: { requests: { slots: { request: { citizen: number } | null }[] } }; setPaused(on: boolean): void;
+      renderer: { marks: { count: number; id: number[]; x: number[]; y: number[]; z: number[] } }; pagePoint(x: number, y: number, height: number): { x: number; y: number };
+    };
+    // Stopped, so the villager stays where the finger goes.
+    g.setPaused(true);
+    const { marks } = g.renderer;
+    const i = marks.id.slice(0, marks.count).indexOf(-g.state.requests.slots[0]!.request!.citizen);
+    return i < 0 ? null : g.pagePoint(marks.x[i]!, marks.z[i]!, marks.y[i]!);
+  });
+  expect(at, 'a bubble over the villager').not.toBeNull();
+  await tapMap(page, at!);
+  const asked = page.locator('#panel[data-view="orders"] .order').first();
+  await expect(asked).toContainText('I need 2 wood for repairs.');
+  await asked.getByRole('button', { name: /^Give/ }).tap();
+  await expect.poll(async () => (await snapshot(page)).stats.filled).toBe(1);
+  await expect(page.locator('#panel')).not.toContainText('I need 2 wood for repairs.');
 });
 
 test('pointing at a tab of the build menu, the hand and its label stay off the goal', async ({ page }) => {
@@ -319,11 +344,13 @@ async function openVillage(page: Page): Promise<void> {
 
 /** Sets the goal being worked on, and anything else the step needs. */
 function setGoal(page: Page, id: string): Promise<void> {
-  return page.evaluate((at) => {
+  return page.evaluate(([at, id]) => {
     const s = (window as GameWindow).meadowmere!.state;
     s.quest = at;
+    // One that is paid is passed over.
+    s.goalsPaid = s.goalsPaid.filter((paid) => paid !== id);
     s.rev++;
-  }, QUESTS.findIndex((q) => q.id === id));
+  }, [QUESTS.findIndex((q) => q.id === id), id] as const);
 }
 
 for (const installed of [false, true]) {
@@ -371,19 +398,20 @@ for (const installed of [false, true]) {
     await page.evaluate(() => ((window as GameWindow).meadowmere! as unknown as { select(b: unknown): void }).select(null));
     await expect(page.locator('#panel')).toBeHidden();
 
-    // A button of the order board: filling an order.
-    await page.evaluate((at) => {
+    // A button of the wishes: granting one.
+    await setGoal(page, 'order1');
+    await page.evaluate(() => {
       const s = (window as GameWindow).meadowmere!.state;
-      s.quest = at;
-      for (const slot of s.orders) {
-        slot.order = null;
-        slot.readyAt = 1e9;
-      }
-      s.orders[0] = { order: { id: s.nextOrderId++, want: 'wood', count: 2, coins: 30, xp: 3 }, readyAt: 0 };
       s.wood = 2;
-    }, QUESTS.findIndex((q) => q.id === 'order1'));
+      const { id, home } = s.citizens[0] ?? { id: 0, home: 0 };
+      s.requests.slots[0] = { readyAt: 0, was: null, request: {
+        id: s.nextOrderId++, kind: 'repairs', citizen: id, home, need: 2, from: 0, target: 0, what: 'wood', tech: null, until: 1e9, coins: 30, xp: 3,
+      } };
+      // With the clock stopped it stays, though nobody lives here to have it.
+      ((window as GameWindow).meadowmere! as unknown as { setPaused(on: boolean): void }).setPaused(true);
+    });
     await askGoal(page);
     await expect(page.locator('#panel[data-view="orders"]')).toBeVisible();
-    await ringFits('Fill this order', '#panel [data-act="fill"]:not([disabled])');
+    await ringFits('Give it', '#panel [data-act="fill"]:not([disabled])');
   });
 }

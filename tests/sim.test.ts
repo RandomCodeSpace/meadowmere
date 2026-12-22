@@ -1,15 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
-  ALLOWANCE_BELOW, BASE_STORAGE, BUILDINGS, CROPS, LEAVE_HAPPINESS, MAP_H, MAP_W,
+  AGES, ALLOWANCE_BELOW, BASE_STORAGE, BUILDINGS, CROPS, LEAVE_HAPPINESS, MAP_H, MAP_W,
   MERCHANT_DEALS, MERCHANT_MAX_GAP, MERCHANT_FIRST_MAX, MERCHANT_FIRST_MIN, MERCHANT_MIN_GAP, MERCHANT_RATE, MERCHANT_STAY,
-  LEAVE_SECONDS, MOVE_IN_HAPPINESS, ORDER_DISCARD_SECONDS, ORDER_MAX_SHARE, ORDER_PREMIUM_MAX, ORDER_PREMIUM_MIN, ORDER_REFILL_SECONDS,
+  LEAVE_SECONDS, MOVE_IN_HAPPINESS, REQUEST_SLOTS, REQUEST_STAY,
   START_COINS, STORES, TICK, VALUE, ANIMAL_VARIANTS, ANIMAL_VARIANT_SHARE, BASE_KIND, CITIZEN_BODIES, CITIZEN_HEADS,
   CITIZEN_JOB_HEADS, JOB_HEAD_SHARE, PET_SHARE,
-  MODEL_VARIANTS, isKind, LAND_LEVEL_CAP, LAND_LEVEL_FIRST, LAND_PLOTS_PER_LEVEL, LAND_PRICE_BASE, LAND_PRICE_GROWTH,
+  MODEL_VARIANTS, builtAs, isKind, LAND_LEVEL_CAP, LAND_LEVEL_FIRST, LAND_PLOTS_PER_LEVEL, LAND_PRICE_BASE, LAND_PRICE_GROWTH,
   LAND_PRICE_ROUND, LAND_PRICE_STEP, LAND_XP_SHARE, MAX_LEVEL, ORIGINAL_MAP_SIZE, PLOT_COUNT, PLOT_MIN_LAND, PLOT_SIZE, PLOTS_X, PLOTS_Y, START_PLOT_X,
   START_PLOT_Y, CHILD_SHARE, ERAS,
   CROP_ORDER,
-  type BuildingKind, type Category, type CropKind, type Stored,
+  type BuildingKind, type Category, type CropKind,
 } from '../src/sim/defs';
 import {
   animalModel, animalVariant, citizenBody, citizenHead, homeTrades, isChild, modelFor, petOf, tradeOf, wearsJobHead,
@@ -24,7 +24,7 @@ import {
 } from '../src/sim/save';
 import { happinessTarget, recompute, step } from '../src/sim/sim';
 import {
-  TOWNHALL_X, TOWNHALL_Y, addXp, buildingAt, buyPlot, landError, landLevel, landLevelFor, landPrice, landPriceFor,
+  TOWNHALL_X, TOWNHALL_Y, buildingAt, buyPlot, landError, landLevel, landLevelFor, landPrice, landPriceFor,
   onWildLand, plotIndex, plotLand, plotOfTile, plotRect, plotsBought, plotsForSale, plotsOwned, tileOwned, townHallAt, collectProduce, cropProgress, cropStage, emptyState,
   harvestCrop, insertBuilding, newGame, placeBuilding, placementError, plantCrop, produceProgress, produceReady,
   refreshCapacity, refundOf, removeBuilding, tileIndex, waitsForRoom, townHall, upgradeError, upgradePrice,
@@ -34,8 +34,7 @@ import { VISITABLE } from '../src/sim/citizens';
 import { gainsOf } from '../src/ui/facts';
 import { goalWaiting } from '../src/ui/guide';
 import {
-  anyOrderFillable, cartSpot, canFill, discardOrder, fillOrder, makeOrder, makes, merchantHere, onWagon, orderSlotCount,
-  swapError, swapWithMerchant,
+  cartSpot, merchantHere, onWagon, swapError, swapWithMerchant,
 } from '../src/sim/trade';
 import { catchUp, improve, pass } from './helpers';
 
@@ -247,10 +246,12 @@ describe('improving homes', () => {
     expect(improve(state, cottage.id)).toBeNull();
 
     state.level = BUILDINGS.cottage_2.level;
+    expect(upgradeError(state, cottage)).toBe('era');
+    inEra(state, BUILDINGS.cottage_2.era);
     expect(upgradeError(state, cottage)).toBe('wood');
-    state.wood = BUILDINGS.cottage_2.wood!;
+    state.wood = BUILDINGS.cottage_2.improve!.wood;
     const price = upgradePrice(state, 'cottage')!;
-    expect(price).toBe(BUILDINGS.cottage_2.cost - BUILDINGS.cottage.cost);
+    expect(price).toBe(BUILDINGS.cottage_2.improve!.coins);
     const coins = state.coins;
     const rev = state.rev;
     expect(improve(state, cottage.id)).toBe(price);
@@ -270,27 +271,25 @@ describe('improving homes', () => {
 
   it('stops at the top, refuses without coins, refunds half the full value, and survives a save', () => {
     const state = newGame(SEED);
-    state.level = 10;
-    inEra(state, BUILDINGS.cottage_3.era);
     state.coins = BUILDINGS.cottage.cost + upgradePrice(state, 'cottage')!;
-    state.wood = 100;
     const cottage = placeBuilding(state, 'cottage', ...spot(4, 0))!;
+    state.level = MAX_LEVEL;
+    inEra(state);
+    state.wood = state.stone = 2000;
     expect(improve(state, cottage.id)).not.toBeNull();
     expect(upgradeError(state, cottage)).toBe('coins');
-    state.coins = 5000;
-    // A home never needs stone: villagers' beds do not wait on the hills.
-    expect(BUILDINGS.cottage_3.stone).toBeUndefined();
-    expect(improve(state, cottage.id)).not.toBeNull();
-    expect(cottage.kind).toBe('cottage_3');
+    state.coins = 100_000;
+    for (let level = 3; level <= AGES; level++) expect(improve(state, cottage.id), `level ${level}`).not.toBeNull();
+    expect(cottage.kind).toBe('cottage_7');
     expect(upgradeError(state, cottage)).toBe('top');
-    expect(upgradePrice(state, 'cottage_3')).toBeNull();
+    expect(upgradePrice(state, 'cottage_7')).toBeNull();
 
     const loaded = deserialize(JSON.parse(JSON.stringify(serialize(state, 1))))!;
-    expect(loaded.byId.get(cottage.id)!.kind).toBe('cottage_3');
-    expect(loaded.housing).toBe(BUILDINGS.cottage_3.housing);
-    expect(loaded.stats.upgraded).toBe(2);
+    expect(loaded.byId.get(cottage.id)!.kind).toBe('cottage_7');
+    expect(loaded.housing).toBe(BUILDINGS.cottage_7.housing);
+    expect(loaded.stats.upgraded).toBe(AGES - 1);
 
-    expect(removeBuilding(state, cottage.id)!.coins).toBe(Math.floor(BUILDINGS.cottage_3.cost / 2));
+    expect(removeBuilding(state, cottage.id)!.coins).toBe(Math.floor(BUILDINGS.cottage_7.cost / 2));
   });
 
   it('only the first size can be built directly', () => {
@@ -570,7 +569,7 @@ describe('animals', () => {
     const loaded = deserialize(JSON.parse(JSON.stringify(old)))!;
     expect(loaded).not.toBeNull();
     expect(loaded.buildings).toHaveLength(3);
-    expect(loaded.stats).toEqual({ planted: 2, harvested: 1, built: 3, upgraded: 0, collected: 0, filled: 0, traded: 0, caravans: 0, seasonal: 0 });
+    expect(loaded.stats).toEqual({ planted: 2, harvested: 1, built: 3, upgraded: 0, collected: 0, filled: 0, traded: 0, caravans: 0, seasonal: 0, potatoes: 0 });
     expect(loaded.byId.get(3)!.crop).toEqual({ kind: 'wheat', plantedAt: 480 });
     // The old save can then gain a pen, which starts a batch at the current time.
     loaded.coins = 5000;
@@ -794,11 +793,12 @@ describe('backup codes', () => {
     state.coins = 25000;
     state.food = 180;
     state.wood = 300;
-    inEra(state, BUILDINGS.cottage_3.era);
+    state.stone = 300;
 
     const c1 = placeBuilding(state, 'cottage', ...spot(4, 0))!;
     const c2 = placeBuilding(state, 'cottage', ...spot(4, -3))!;
     const c3 = placeBuilding(state, 'cottage', ...spot(4, 3))!;
+    inEra(state, BUILDINGS.cottage_3.era);
     expect(improve(state, c2.id)).not.toBeNull();
     expect(improve(state, c3.id)).not.toBeNull();
     expect(improve(state, c3.id)).not.toBeNull();
@@ -823,6 +823,7 @@ describe('backup codes', () => {
     expect([coop, sheep, cow].every(Boolean)).toBe(true);
 
     // Let villagers move in and pens progress mid-batch.
+    state.stats.harvested = 1;
     run(state, 40);
     expect(collectProduce(state, coop.id)).toBeNull();
     run(state, 60);
@@ -836,13 +837,14 @@ describe('backup codes', () => {
     expect(produceProgress(state, sheep)).toBeGreaterThan(0);
     expect(produceProgress(state, sheep)).toBeLessThan(1);
 
-    // Trading: wood and stone in store, one order thrown away (its slot waiting), and the merchant in the valley.
+    // Trading: wood and stone in store, one wish gone (its slot waiting), and the merchant in the valley.
     state.stone = 12;
-    discardOrder(state, state.orders[0]!.order!.id);
+    state.requests.slots[0] = { request: null, readyAt: state.time + 60, was: 'fish' };
     state.merchant.nextAt = state.time;
     run(state, 1.1);
     expect(merchantHere(state)).toBe(true);
-    expect(state.orders[0]!.order).toBeNull();
+    expect(state.requests.slots[0]!.request).toBeNull();
+    expect(state.requests.slots.some((s) => s.request)).toBe(true);
 
     return {
       state,
@@ -923,7 +925,7 @@ describe('backup codes', () => {
         .toBeCloseTo(produceProgress(state, state.byId.get(ids.coop)!), 6);
 
       expect([loaded.wood, loaded.stone, loaded.storage]).toEqual([state.wood, state.stone, state.storage]);
-      expect(loaded.orders).toEqual(state.orders);
+      expect(loaded.requests).toEqual(state.requests);
       expect(loaded.nextOrderId).toBe(state.nextOrderId);
       expect(loaded.merchant).toEqual(state.merchant);
     }
@@ -1224,11 +1226,16 @@ describe('goals', () => {
 
     state.quest = QUESTS.length;
     expect(questId(state)).toBe('done');
-    // A village that finished every goal before eras came goes on to the last era's goal…
-    expect(QUESTS[deserialize(JSON.parse(JSON.stringify(serialize(state, 1))))!.quest]!.id).toBe('city');
-    // …and one that is a city already stays finished.
+    // A village that has finished every goal stays finished.
     inEra(state);
     expect(deserialize(JSON.parse(JSON.stringify(serialize(state, 1))))!.quest).toBe(QUESTS.length);
+    // One saved when there were five ages (without ‘ag’) goes on to the last of their goals, and an electric city to the goals after it.
+    const before = JSON.parse(JSON.stringify(serialize(state, 1)));
+    delete before.ag;
+    for (const [hall, goal] of [['townhall', 'city'], ['townhall_5', 'statue']]) {
+      before.b.find((b: unknown[]) => String(b[1]).startsWith('townhall'))[1] = hall;
+      expect(QUESTS[deserialize(before)!.quest]!.id, hall).toBe(goal);
+    }
   });
 
   it('places saves from before goals had names where they really were', () => {
@@ -1269,7 +1276,7 @@ describe('goals', () => {
 describe('landmarks, workplaces and new decorations', () => {
   const NEW: [BuildingKind, Category, number, number][] = [
     ['workshop', 'crafts', 360, 3], ['bakery', 'crafts', 480, 4], ['school', 'services', 150, 2],
-    ['bandstand', 'decor', 550, 5], ['chapel', 'decor', 800, 6], ['clock_tower', 'services', 1000, 7],
+    ['bandstand', 'decor', 550, 5], ['chapel', 'decor', 800, 6], ['clock_tower', 'services', 2400, 7],
     ['fence', 'paths', 10, 2], ['stone_wall', 'paths', 20, 4], ['cart', 'decor', 30, 3],
     ['pumpkin_patch_decor', 'decor', 25, 5], ['well_bucket', 'decor', 10, 2],
   ];
@@ -1291,6 +1298,7 @@ describe('landmarks, workplaces and new decorations', () => {
         expect(placementError(state, kind, ...spot(5, 0)), kind).toBe('era');
         inEra(state, def.era);
       }
+      expect(builtAs(kind, state.era), kind).toBe(kind);
       state.wood = def.wood ?? 0;
       state.stone = def.stone ?? 0;
       expect(placeBuilding(state, kind, ...spot(5, 0)), kind).not.toBeNull();
@@ -1302,7 +1310,6 @@ describe('landmarks, workplaces and new decorations', () => {
     const state = newGame(SEED);
     state.level = 6;
     state.coins = 10_000;
-    inEra(state, BUILDINGS.bakery.era);
     recompute(state);
     const before = state.jobs;
     state.wood = 100;
@@ -1430,7 +1437,7 @@ describe('model variants', () => {
 });
 
 describe('trading', () => {
-  /** A village with plenty of coins, past the first second so the board is full. */
+  /** A village with plenty of coins, past the first second. */
   function market(level = 3): GameState {
     const state = newGame(SEED);
     state.coins = 100000;
@@ -1438,109 +1445,6 @@ describe('trading', () => {
     run(state, 1.1);
     return state;
   }
-
-  /** Puts an order on the board in slot 0 that asks for exactly this. */
-  function setOrder(state: GameState, want: Stored, count: number, coins = 100): number {
-    const id = state.nextOrderId++;
-    state.orders[0] = { order: { id, want, count, coins, xp: 10 }, readyAt: 0 };
-    return id;
-  }
-
-  it('fills the board with orders for one resource the village makes, worth a premium', () => {
-    for (const level of [1, 3, 5, 8]) {
-      const state = market(level);
-      if (level >= 3) insertBuilding(state, 'woodcutter_lodge', ...spot(4, 0));
-      expect(state.orders).toHaveLength(orderSlotCount(level));
-      expect(orderSlotCount(level)).toBe(level >= 5 ? 4 : 3);
-      const asked = new Set<Stored>();
-      for (let i = 0; i < 60; i++) {
-        const order = makeOrder(state);
-        expect(makes(state, order.want)).toBe(true);
-        asked.add(order.want);
-        expect(order.count).toBeGreaterThan(0);
-        expect(order.count).toBeLessThanOrEqual(state.storage * ORDER_MAX_SHARE);
-        const value = order.count * VALUE[order.want];
-        expect(order.coins).toBeGreaterThanOrEqual(Math.floor(value * ORDER_PREMIUM_MIN));
-        expect(order.coins).toBeLessThanOrEqual(Math.ceil(value * ORDER_PREMIUM_MAX));
-        expect(order.xp).toBeGreaterThan(0);
-      }
-      // Wood only once there is a woodcutter; stone never here.
-      expect([...asked].sort()).toEqual(level >= 3 ? ['food', 'wood'] : ['food']);
-    }
-  });
-
-  it('draws the same orders for the same save', () => {
-    const a = market(6);
-    const b = deserialize(JSON.parse(JSON.stringify(serialize(a, 1))))!;
-    expect(b.orders).toEqual(a.orders);
-    for (const s of [a, b]) {
-      discardOrder(s, s.orders[1]!.order!.id);
-      run(s, ORDER_DISCARD_SECONDS + 1);
-    }
-    expect(b.orders).toEqual(a.orders);
-    expect(b.orders[1]!.order).not.toBeNull();
-    // A different village gets different orders.
-    const c = newGame(SEED + 1);
-    c.level = 6;
-    run(c, 1.1);
-    expect(c.orders.map((o) => o.order!.coins)).not.toEqual(a.orders.map((o) => o.order!.coins));
-  });
-
-  it('fills only the order it names, once, taking what it asks for and paying coins and experience', () => {
-    const state = market();
-    const id = setOrder(state, 'wood', 8, 77);
-    state.wood = 7;
-    expect(canFill(state, state.orders[0]!.order!)).toBe(false);
-    expect(fillOrder(state, id)).toBeNull();
-    state.wood = 10;
-    expect(anyOrderFillable(state)).toBe(true);
-    const coins = state.coins;
-    const xp = state.xp;
-    const other = state.orders.slice(1).map((s) => s.order);
-    expect(fillOrder(state, id)!.id).toBe(id);
-    expect(state.coins).toBe(coins + 77);
-    expect(state.xp).toBe(xp + 10);
-    expect(state.wood).toBe(2);
-    expect(state.stats.filled).toBe(1);
-    expect(state.orders.slice(1).map((s) => s.order)).toEqual(other);
-    // A second tap on the same button finds nothing to fill.
-    expect(fillOrder(state, id)).toBeNull();
-    expect(state.coins).toBe(coins + 77);
-    expect(state.stats.filled).toBe(1);
-  });
-
-  it(`refills a filled slot after ${ORDER_REFILL_SECONDS} seconds and a thrown-away one after ${ORDER_DISCARD_SECONDS} seconds`, () => {
-    const state = market();
-    const id = setOrder(state, 'wood', 4);
-    state.wood = 4;
-    fillOrder(state, id);
-    expect(state.orders[0]!.readyAt).toBeCloseTo(state.time + ORDER_REFILL_SECONDS, 6);
-    run(state, ORDER_REFILL_SECONDS - 2);
-    expect(state.orders[0]!.order).toBeNull();
-    run(state, 3);
-    expect(state.orders[0]!.order).not.toBeNull();
-
-    const next = state.orders[0]!.order!.id;
-    expect(next).toBeGreaterThan(id);
-    expect(discardOrder(state, next)).toBe(true);
-    expect(discardOrder(state, next)).toBe(false);
-    expect(state.orders[0]!.readyAt).toBeCloseTo(state.time + ORDER_DISCARD_SECONDS, 6);
-    run(state, ORDER_DISCARD_SECONDS - 2);
-    expect(state.orders[0]!.order).toBeNull();
-    run(state, 3);
-    expect(state.orders[0]!.order).not.toBeNull();
-  });
-
-  it('opens a fourth slot at level 5', () => {
-    const state = market(4);
-    expect(state.orders).toHaveLength(3);
-    state.xp = 5000;
-    addXp(state, 0);
-    expect(state.level).toBeGreaterThanOrEqual(5);
-    run(state, 1.1);
-    expect(state.orders).toHaveLength(4);
-    expect(state.orders[3]!.order).not.toBeNull();
-  });
 
   it('brings the merchant first within the hour, then every hour or two for half an hour, and says so', () => {
     const state = market();
@@ -1601,18 +1505,16 @@ describe('trading', () => {
     }
   });
 
-  it('refuses a swap the player has too little for, or no room for', () => {
+  it('refuses a swap the player has too little for, and makes it with a full store too', () => {
     const state = market();
     state.merchant = { nextAt: state.time + 9999, leavesAt: state.time + 999, deal: { take: 'food', takes: 50, give: 'wood', gives: 6 }, dealsLeft: 3 };
     state.food = 49;
     expect(swapError(state)).toBe('short');
-    state.food = 50;
-    state.wood = state.storage - 5;
-    expect(swapError(state)).toBe('room');
-    expect(swapWithMerchant(state)).toBeNull();
-    state.wood -= 1;
+    // With every store full there is the most to swap: what he gives goes in like all that is taken by hand.
+    for (const what of STORES) state[what] = state.storage;
+    expect(swapError(state)).toBeNull();
     expect(swapWithMerchant(state)).not.toBeNull();
-    expect([state.food, state.wood]).toEqual([0, state.storage]);
+    expect([state.food, state.wood]).toEqual([state.storage - 50, state.storage + 6]);
   });
 
   it('says when the merchant comes and when he goes', () => {
@@ -1627,28 +1529,28 @@ describe('trading', () => {
     expect(state.events.filter((e) => e.type === 'merchant')).toEqual([{ type: 'merchant', arrived: false }]);
   });
 
-  it('saves and loads the store, the board with its timers, and the merchant', () => {
+  it('saves and loads the store, the wishes with their timers, and the merchant', () => {
     const state = market(6);
     state.wood = 90;
     state.stone = 20;
-    discardOrder(state, state.orders[2]!.order!.id);
     state.merchant.nextAt = state.time;
     run(state, 1.1);
     expect(swapWithMerchant(state)).not.toBeNull();
     const loaded = deserialize(JSON.parse(JSON.stringify(serialize(state, 1))))!;
     expect([loaded.wood, loaded.stone]).toEqual([state.wood, state.stone]);
-    expect(loaded.orders).toEqual(state.orders);
+    expect(loaded.requests).toEqual(state.requests);
     expect(loaded.nextOrderId).toBe(state.nextOrderId);
     expect(loaded.merchant).toEqual(state.merchant);
     expect(loaded.stats).toEqual(state.stats);
     // And the two go on the same way.
-    run(state, ORDER_DISCARD_SECONDS);
-    run(loaded, ORDER_DISCARD_SECONDS);
-    expect(loaded.orders).toEqual(state.orders);
+    run(state, REQUEST_STAY);
+    run(loaded, REQUEST_STAY);
+    const wishes = (s: GameState): unknown[] => s.requests.slots.map(({ request }) => request && { ...request, citizen: 0, until: 0 });
+    expect(wishes(loaded)).toEqual(wishes(state));
     expect(loaded.merchant).toEqual(state.merchant);
   });
 
-  it('starts a save from before trading with no wood or stone and fresh orders', () => {
+  it('starts a save from before trading with no wood or stone and no wishes', () => {
     const old = {
       v: 1, seed: SEED, rng: 77, time: 500, coins: 900, food: 40, xp: 30, level: 2, nextId: 400, quest: 3, q: 'plant',
       stats: { planted: 2, harvested: 1, built: 3, upgraded: 0, collected: 0 }, savedAt: 1000,
@@ -1658,11 +1560,10 @@ describe('trading', () => {
       const loaded = deserialize(JSON.parse(JSON.stringify(old)), strict)!;
       expect(loaded).not.toBeNull();
       expect([loaded.wood, loaded.stone]).toEqual([0, 0]);
-      expect(loaded.orders).toHaveLength(3);
-      expect(loaded.orders.every((s) => s.order === null && s.readyAt === 500)).toBe(true);
+      expect(loaded.requests.slots).toHaveLength(REQUEST_SLOTS);
+      expect(loaded.requests.slots.every((s) => s.request === null)).toBe(true);
       expect(loaded.merchant.leavesAt).toBe(0);
       run(loaded, 1.1);
-      expect(loaded.orders.every((s) => s.order)).toBe(true);
       expect(loaded.merchant.nextAt).toBeGreaterThanOrEqual(500 + MERCHANT_FIRST_MIN);
     }
   });
@@ -1678,13 +1579,14 @@ describe('trading', () => {
     const state = market();
     const saved = JSON.parse(JSON.stringify(serialize(state, 1)));
     saved.g = { wood: 4, gold: 9 };
-    saved.o[0] = [0, [99, 50, 5, ['gold', 3]]];
+    delete saved.rq;
+    saved.o = [[0, [99, 50, 5, ['gold', 3]]]];
     const loaded = deserialize(saved)!;
     expect(loaded.wood).toBe(4);
-    // Whoever asked for it asks for something else instead.
-    expect(loaded.orders[0]!.order!.id).toBeGreaterThan(99);
-    expect(STORES).toContain(loaded.orders[0]!.order!.want);
-    expect(loaded.nextOrderId).toBeGreaterThan(100);
+    // Nobody can ask for it any more: what it would have paid is paid out.
+    expect(loaded.requests.slots.every((s) => s.request === null)).toBe(true);
+    expect(loaded.coins).toBe(state.coins + 50);
+    expect(loaded.nextOrderId).toBeGreaterThan(99);
     expect(deserialize(saved, true)).toBeNull();
   });
 
@@ -1710,21 +1612,19 @@ describe('trading', () => {
     expect(onWagon(spot2, spot2.x, spot2.y + 1)).toBe(false);
   });
 
-  it('has goals for filling orders and trading with the merchant', () => {
+  it('has goals for granting wishes and trading with the merchant', () => {
     const at = (id: string): number => QUESTS.findIndex((q) => q.id === id);
     expect(at('order1')).toBeGreaterThan(at('harvest10'));
     expect(at('orders10')).toBeGreaterThan(at('barn'));
-    // The merchant comes last but for the city, the last era's goal.
-    expect(at('merchant')).toBe(QUESTS.length - 2);
-    expect(at('city')).toBe(QUESTS.length - 1);
+    // The merchant came last but for the city when there were five ages; the goals of the new ones come after.
+    expect(at('city')).toBe(at('merchant') + 1);
+    expect(at('statue')).toBe(at('city') + 1);
     expect(new Set(QUESTS.map((q) => q.id)).size).toBe(QUESTS.length);
 
     const state = market();
     state.quest = at('order1');
     expect(QUESTS[state.quest]!.progress(state)).toEqual([0, 1]);
-    const id = setOrder(state, 'wood', 1);
-    state.wood = 1;
-    fillOrder(state, id);
+    state.stats.filled = 1;
     const coins = state.coins;
     run(state, 1.1);
     expect(state.quest).toBe(at('order1') + 1);
@@ -1756,7 +1656,7 @@ describe('trading', () => {
     const finished = make('done', older);
     expect(QUESTS[finished.quest]!.id).toBe('wilds');
     paysNothing(finished, 2);
-    // One that finished every goal with trading goes on to the last era's goal, which came after.
+    // One that finished every goal with trading goes on to the goal of the last era there was then.
     expect(QUESTS[make('done', { ...older, filled: 30, traded: 1 }).quest]!.id).toBe('city');
   });
 });
@@ -1768,7 +1668,7 @@ describe('improving the town hall, the market and the tavern', () => {
     expect(gains('cottage')).toContain(`Home for ${BUILDINGS.cottage_2.housing} villagers`);
     expect(gains('well')).toContain(`Water for homes within ${BUILDINGS.well_2.waterRadius} tiles`);
     expect(gains('barn')).toContain(`Room for ${BUILDINGS.barn_2.storage} more food and of each building material`);
-    expect(gains('sawmill')).toContain(`${BUILDINGS.sawmill_2.helps!.bonus * 100}% more wood`);
+    expect(gains('sawmill')).toContain(`${BUILDINGS.sawmill_3.helps!.bonus * 100}% more wood`);
     const hens = BUILDINGS.coop_2.produce!;
     expect(gains('coop')).toContain(`${Math.round((hens.amount * 60) / hens.seconds)} food a minute`);
     // On the button, the difference: a Timber House has room for two more, a Big Barn for three hundred.
@@ -1802,26 +1702,25 @@ describe('improving the town hall, the market and the tavern', () => {
   }
 
   it('has tiers at the agreed levels and prices, each giving more', () => {
-    const tiers: [BuildingKind, BuildingKind, number, number][] = [
-      ['townhall', 'townhall_2', 4, 700], ['townhall_2', 'townhall_3', 6, 2000],
-      ['townhall_3', 'townhall_4', 8, 5000], ['townhall_4', 'townhall_5', 10, 10000],
-      ['market', 'market_2', 5, 600], ['tavern', 'tavern_2', 7, 900],
+    const tiers: [BuildingKind, BuildingKind, number][] = [
+      ['townhall', 'townhall_2', 4], ['townhall_2', 'townhall_3', 6], ['townhall_3', 'townhall_4', 8], ['townhall_4', 'townhall_5', 10],
+      ['townhall_5', 'townhall_6', 13], ['townhall_6', 'townhall_7', 16], ['market', 'market_2', 4], ['tavern', 'tavern_3', 6],
     ];
-    for (const [from, to, level, price] of tiers) {
+    for (const [from, to, level] of tiers) {
       expect(BUILDINGS[from].upgradeTo, from).toBe(to);
       expect(BUILDINGS[to].level, to).toBe(level);
-      expect(upgradePrice(emptyState(SEED), from), from).toBe(price);
+      expect(upgradePrice(emptyState(SEED), from), from).toBe(BUILDINGS[to].improve!.coins);
     }
-    const halls: BuildingKind[] = ['townhall', 'townhall_2', 'townhall_3', 'townhall_4', 'townhall_5'];
-    expect(halls.map((k) => BUILDINGS[k].jobs)).toEqual([4, 6, 8, 10, 12]);
-    expect(halls.map((k) => [BUILDINGS[k].beauty, BUILDINGS[k].beautyRadius])).toEqual([[3, 7], [5, 9], [7, 11], [9, 13], [11, 15]]);
+    const halls: BuildingKind[] = ['townhall', 'townhall_2', 'townhall_3', 'townhall_4', 'townhall_5', 'townhall_6', 'townhall_7'];
+    expect(halls.map((k) => BUILDINGS[k].jobs)).toEqual([4, 6, 8, 10, 12, 14, 16]);
+    expect(halls.map((k) => [BUILDINGS[k].beauty, BUILDINGS[k].beautyRadius])).toEqual([[3, 7], [5, 9], [7, 11], [9, 13], [11, 15], [13, 17], [15, 19]]);
     // One hall for each era, in order.
     expect(ERAS.map((e) => e.hall)).toEqual(halls);
     expect([BUILDINGS.market.marketRadius, BUILDINGS.market_2.marketRadius]).toEqual([8, 11]);
     expect([BUILDINGS.market.jobs, BUILDINGS.market_2.jobs]).toEqual([3, 5]);
-    expect([BUILDINGS.tavern.beauty, BUILDINGS.tavern.beautyRadius, BUILDINGS.tavern_2.beauty, BUILDINGS.tavern_2.beautyRadius])
+    expect([BUILDINGS.tavern.beauty, BUILDINGS.tavern.beautyRadius, BUILDINGS.tavern_3.beauty, BUILDINGS.tavern_3.beautyRadius])
       .toEqual([6, 8, 8, 10]);
-    expect([BUILDINGS.tavern.jobs, BUILDINGS.tavern_2.jobs]).toEqual([3, 4]);
+    expect([BUILDINGS.tavern.jobs, BUILDINGS.tavern_3.jobs]).toEqual([3, 4]);
   });
 
   it('keeps every improvement on the same footprint, out of the build menu, and as removable as what it was', () => {
@@ -1840,7 +1739,7 @@ describe('improving the town hall, the market and the tavern', () => {
     expect(BASE_KIND.townhall_3).toBe('townhall');
     expect(BASE_KIND.townhall_2).toBe('townhall');
     expect(BASE_KIND.market_2).toBe('market');
-    expect(BASE_KIND.tavern_2).toBe('tavern');
+    expect(BASE_KIND.tavern_3).toBe('tavern');
     expect(BASE_KIND.cottage_3).toBe('cottage');
     expect(BASE_KIND.well).toBe('well');
     expect(isKind('market_2', 'market')).toBe(true);
@@ -1869,8 +1768,9 @@ describe('improving the town hall, the market and the tavern', () => {
     ready();
     const coins = state.coins;
     const jobs = others();
-    expect(improve(state, hall.id)).toBe(700);
-    expect(state.coins).toBe(coins - 700);
+    const price = BUILDINGS.townhall_2.improve!.coins;
+    expect(improve(state, hall.id)).toBe(price);
+    expect(state.coins).toBe(coins - price);
     expect(state.events).toContainEqual({ type: 'era', era: 1 });
     expect(hall.kind).toBe('townhall_2');
     expect(townHall(state)).toBe(hall);
@@ -1886,20 +1786,18 @@ describe('improving the town hall, the market and the tavern', () => {
     expect(upgradeError(state, hall)).toBe('level');
     state.level = 6;
     ready();
-    expect(improve(state, hall.id)).toBe(2000);
-    expect(hall.kind).toBe('townhall_3');
-    state.level = 8;
-    ready();
-    // The Guildhall and the City Hall take stone from the hills too.
-    expect(upgradeError(state, hall)).toBe('stone');
-    state.stone = BUILDINGS.townhall_4.stone!;
-    expect(improve(state, hall.id)).toBe(5000);
-    expect(state.stone).toBe(0);
-    state.level = 10;
-    ready();
-    state.stone = BUILDINGS.townhall_5.stone!;
-    expect(improve(state, hall.id)).toBe(10000);
-    expect(hall.kind).toBe('townhall_5');
+    // From here on the hall takes stone.
+    for (const next of ['townhall_3', 'townhall_4', 'townhall_5', 'townhall_6', 'townhall_7'] as const) {
+      const { level, improve: step } = BUILDINGS[next];
+      state.level = level;
+      state.coins = 1e6;
+      ready();
+      state.stone = step!.stone - 1;
+      expect(upgradeError(state, hall), next).toBe('stone');
+      state.stone++;
+      expect(improve(state, hall.id), next).toBe(step!.coins);
+      expect([hall.kind, state.stone]).toEqual([next, 0]);
+    }
     expect(state.era).toBe(ERAS.length - 1);
     expect(upgradeError(state, hall)).toBe('top');
     expect(removeBuilding(state, hall.id)).toBeNull();
@@ -1908,7 +1806,6 @@ describe('improving the town hall, the market and the tavern', () => {
 
   it('widens the covered market\'s reach and gives the inn more comfort', () => {
     const state = valley(7);
-    inEra(state, BUILDINGS.tavern_2.era);
     const market = placeBuilding(state, 'market', 4, 4)!;
     // A cottage whose centre is 10 tiles from the market's: beyond 8, within 11.
     const home = insertBuilding(state, 'cottage', 4 + 10, 4);
@@ -1918,24 +1815,27 @@ describe('improving the town hall, the market and the tavern', () => {
     recompute(state);
     expect(home.needs.market).toBe(0);
     expect(cosy.needs.beauty).toBe(0);
+    inEra(state, 1);
     const jobs = state.jobs;
-
-    expect(improve(state, market.id)).toBe(600);
-    // The inn is built with stone from the hills.
+    const price = BUILDINGS.market_2.improve!.coins;
+    expect(improve(state, market.id)).toBe(price);
+    // The inn of a town is built with stone.
+    inEra(state, 2);
     state.stone = 0;
     expect(upgradeError(state, tavern)).toBe('stone');
-    state.stone = BUILDINGS.tavern_2.stone!;
-    expect(improve(state, tavern.id)).toBe(900);
+    state.stone = BUILDINGS.tavern_3.improve!.stone;
+    expect(improve(state, tavern.id)).toBe(BUILDINGS.tavern_3.improve!.coins);
     recompute(state);
     expect(market.kind).toBe('market_2');
-    expect(tavern.kind).toBe('tavern_2');
+    expect(tavern.kind).toBe('tavern_3');
     expect(home.needs.market).toBe(1);
     expect(cosy.needs.beauty).toBeCloseTo(8 / 8);
-    expect(state.jobs).toBe(jobs + 2 + 1);
+    expect(state.jobs).toBe(jobs + 2 + 1 + BUILDINGS.townhall_3.jobs! - BUILDINGS.townhall_2.jobs!);
     // Cleared, it gives back half of all it cost.
     const coins = state.coins;
-    expect(removeBuilding(state, market.id)!.coins).toBe(Math.floor((250 + 600) / 2));
-    expect(state.coins).toBe(coins + 425);
+    const back = Math.floor((BUILDINGS.market.cost + price) / 2);
+    expect(removeBuilding(state, market.id)!.coins).toBe(back);
+    expect(state.coins).toBe(coins + back);
   });
 
   it('counts an improved market or tavern for the goals that ask for one', () => {
@@ -1961,7 +1861,7 @@ describe('improving the town hall, the market and the tavern', () => {
       expect(cartSpot(state)).toEqual(before);
       for (const x of [before.x, before.x + 1]) expect(buildingAt(state, x, before.y)).toBeNull();
     }
-    expect(hall.kind).toBe('townhall_5');
+    expect(hall.kind).toBe('townhall_7');
     const ring = (x: number): number => Math.max(hall.x - x, x - (hall.x + 2), hall.y - before.y, before.y - (hall.y + 2));
     expect(Math.min(ring(before.x), ring(before.x + 1))).toBe(1);
   });
@@ -2025,6 +1925,7 @@ describe('round five decorations', () => {
         expect(placementError(state, kind, ...spot(5, 0)), kind).toBe('era');
         inEra(state, def.era);
       }
+      expect(builtAs(kind, state.era), kind).toBe(kind);
       state.wood = def.wood ?? 0;
       state.stone = def.stone ?? 0;
       expect(placeBuilding(state, kind, ...spot(5, 0)), kind).not.toBeNull();
@@ -2104,6 +2005,7 @@ describe('land', () => {
     // Once the plot is bought, all of that works.
     const wildTree = state.buildings.find((b) => b.kind !== 'townhall' && plotOfTile(b.x, b.y) === beside());
     expect(buyPlot(state, beside())).not.toBeNull();
+    state.stone = state.storage;
     expect(placementError(state, 'well', x, y)).toBeNull();
     if (wildTree) expect(removeBuilding(state, wildTree.id)!.coins).toBe(0);
   });
@@ -2239,7 +2141,7 @@ describe('land', () => {
 
   it('tells a player working on a land goal where to tap and what it costs', () => {
     const state = newGame(SEED);
-    state.quest = QUESTS.findIndex((q) => q.id === 'land1');
+    state.quest = state.goalUp = QUESTS.findIndex((q) => q.id === 'land1');
     expect(goalWaiting(state)).toContain(String(landPrice(state)));
     expect(goalWaiting(state)).toContain(`level ${landLevel(state)}`);
   });
@@ -2495,14 +2397,13 @@ describe('round seven improvements', () => {
   }
 
   it('has tiers at their levels and prices', () => {
-    const tiers: [BuildingKind, BuildingKind, number, number][] = [
-      ['barn', 'barn_2', 5, 450], ['coop', 'coop_2', 4, 260], ['well', 'well_2', 4, 180],
-      ['bakery', 'bakery_2', 7, 670], ['workshop', 'workshop_2', 6, 540],
+    const tiers: [BuildingKind, BuildingKind, number][] = [
+      ['barn', 'barn_2', 4], ['coop', 'coop_2', 4], ['well', 'well_2', 4], ['bakery', 'bakery_3', 6], ['workshop', 'workshop_3', 6],
     ];
-    for (const [from, to, level, price] of tiers) {
+    for (const [from, to, level] of tiers) {
       expect(BUILDINGS[from].upgradeTo, from).toBe(to);
       expect(BUILDINGS[to].level, to).toBe(level);
-      expect(upgradePrice(emptyState(SEED), from), from).toBe(price);
+      expect(upgradePrice(emptyState(SEED), from), from).toBe(BUILDINGS[to].improve!.coins);
       expect(BASE_KIND[to]).toBe(from);
       expect(VISITABLE.has(to), to).toBe(true);
     }
@@ -2510,13 +2411,14 @@ describe('round seven improvements', () => {
 
   it('gives a big barn more room for food, wood and stone alike', () => {
     const state = valley(5);
-    inEra(state, BUILDINGS.barn_2.era);
     const barn = placeBuilding(state, 'barn', 4, 4)!;
+    inEra(state, BUILDINGS.barn_2.era);
     const room = state.storage;
-    state.wood = BUILDINGS.barn_2.wood! - 1;
+    const step = BUILDINGS.barn_2.improve!;
+    state.wood = step.wood - 1;
     expect(upgradeError(state, barn)).toBe('wood');
-    state.wood = BUILDINGS.barn_2.wood!;
-    expect(improve(state, barn.id)).toBe(450);
+    state.wood = step.wood;
+    expect(improve(state, barn.id)).toBe(step.coins);
     expect(state.wood).toBe(0);
     expect(barn.kind).toBe('barn_2');
     expect(state.storage).toBe(room + 300);
@@ -2526,7 +2428,8 @@ describe('round seven improvements', () => {
   it('gives a hen house more hens and a bigger batch', () => {
     const state = valley(4);
     const coop = placeBuilding(state, 'coop', 4, 4)!;
-    expect(improve(state, coop.id)).toBe(260);
+    inEra(state, 1);
+    expect(improve(state, coop.id)).toBe(BUILDINGS.coop_2.improve!.coins);
     expect(coop.kind).toBe('coop_2');
     const produce = BUILDINGS.coop_2.produce!;
     expect(produce.count).toBeGreaterThan(BUILDINGS.coop.produce!.count);
@@ -2542,6 +2445,7 @@ describe('round seven improvements', () => {
     const home = insertBuilding(state, 'cottage', 4 + 7.5 - 1 + 0.5, 4);
     recompute(state);
     expect(home.needs.water).toBe(0);
+    inEra(state, 1);
     improve(state, well.id);
     recompute(state);
     expect(well.kind).toBe('well_2');
@@ -2550,14 +2454,14 @@ describe('round seven improvements', () => {
 
   it('gives more work at an improved bakery and workshop', () => {
     const state = valley(7);
-    inEra(state, BUILDINGS.bakery_2.era);
     const bakery = placeBuilding(state, 'bakery', 4, 4)!;
     const workshop = placeBuilding(state, 'workshop', 8, 4)!;
     pass(state, BUILDINGS.bakery.buildSeconds!);
+    inEra(state, BUILDINGS.bakery_3.era);
     const jobs = state.jobs;
     improve(state, bakery.id);
     improve(state, workshop.id);
-    expect([bakery.kind, workshop.kind]).toEqual(['bakery_2', 'workshop_2']);
+    expect([bakery.kind, workshop.kind]).toEqual(['bakery_3', 'workshop_3']);
     expect(state.jobs).toBe(jobs + (9 - 6) + (7 - 4));
   });
 
@@ -2706,7 +2610,7 @@ describe('job hats and pets', () => {
     expect(trades.get(nearWorkshop.id)).toBe('crafter');
     expect(trades.has(alone.id)).toBe(false);
     // An improved bakery still dresses its bakers.
-    bakery.kind = 'bakery_2';
+    bakery.kind = 'bakery_3';
     trades = homeTrades(state);
     expect(trades.get(nearBakery.id)).toBe('baker');
     expect(tradeOf('coop_2')).toBe('farmer');
@@ -2782,7 +2686,7 @@ describe('round nine: villagers and festival decorations', () => {
   it('makes no older decoration pointless, and none of the new ones is pointless either', () => {
     // The balance bot's rule: a piece is dominated by one open at the same level or
     // earlier that gives at least as much comfort per coin, as far, and per tile, and more of one.
-    const decor = (Object.keys(BUILDINGS) as BuildingKind[]).filter((k) => isDecoration(k));
+    const decor = (Object.keys(BUILDINGS) as BuildingKind[]).filter((k) => isDecoration(k) && !BUILDINGS[k].gift);
     const stats = (k: BuildingKind): [number, number, number] => {
       const d = BUILDINGS[k];
       return [d.beauty! / d.cost, d.beautyRadius!, d.beauty! / (d.w * d.h)];

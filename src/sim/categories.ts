@@ -1,10 +1,10 @@
 // The tabs of the build menu as rules: what is in each, in what order, and
 // whether a tab has anything the player can build yet (and if not, what opens
 // it). The names, icons and order of the tabs are CATEGORIES in defs.ts.
-import { BUILDINGS, CATEGORIES, type BuildingKind, type Category, type Region } from './defs';
+import { BUILDINGS, CATEGORIES, FESTIVAL_ORDER, type BuildingKind, type Category, type Region } from './defs';
 import { regionsOwned } from './quests';
 import { harbourOpen, harbourPlots } from './shore';
-import type { GameState } from './state';
+import { canPutUp, type GameState } from './state';
 
 const BY_CATEGORY = new Map<Category, BuildingKind[]>();
 for (const c of CATEGORIES) BY_CATEGORY.set(c.id, []);
@@ -42,6 +42,8 @@ const APART: Partial<Record<BuildingKind, GroupId>> = {
   clock_tower: 'pretty',
   barrel_stack: 'pretty',
   crate_stack: 'pretty',
+  // Only there while the village has won one that stands nowhere (see `toPutUp`).
+  ...Object.fromEntries(FESTIVAL_ORDER.map((kind) => [kind, 'pretty'])),
 };
 
 /** Pretty is long, so its cards stand in three parts: what grows, what stands along the street, and the sights. */
@@ -92,6 +94,9 @@ export function groupOf(kind: BuildingKind): BuildGroup {
   return BUILD_GROUPS.find((g) => g.id === id)!;
 }
 
+/** The festivals' decorations the village has won and can put up now: the first cards of Pretty. */
+export const toPutUp = (state: GameState): BuildingKind[] => FESTIVAL_ORDER.filter((kind) => canPutUp(state, kind));
+
 /** Whether the village can build `kind` now as far as level and era go (land in its region aside). */
 export function kindOpen(state: GameState, kind: BuildingKind): boolean {
   const def = BUILDINGS[kind];
@@ -141,5 +146,5 @@ export function tabLock(state: GameState, category: Category | readonly Building
  */
 export function isDecoration(kind: BuildingKind): boolean {
   const def = BUILDINGS[kind];
-  return def.category !== null && (def.beauty ?? 0) > 0 && !def.housing && !def.produce && (!def.jobs || !!def.leisure);
+  return (def.category !== null || !!def.gift) && (def.beauty ?? 0) > 0 && !def.housing && !def.produce && (!def.jobs || !!def.leisure);
 }

@@ -5,11 +5,12 @@
 // ground shadows.
 
 import * as THREE from 'three';
-import { ANIMAL_VARIANTS, BUILDINGS, type AnimalKind, type BuildingKind } from '../sim/defs';
+import { ANIMAL_VARIANTS, BASE_KIND, BUILDINGS, type AnimalKind, type BuildingKind } from '../sim/defs';
 import type { Building } from '../sim/state';
 import { animalVariant } from '../sim/variants';
 import type { ModelLibrary } from './models';
 import { uploadFirst } from './upload';
+import { shadeDisc, shadeMaterial } from './shade';
 
 /** The open yard inside a pen where an animal's centre may be, relative to the pen's centre (x across, z down the map). */
 export interface Yard {
@@ -19,11 +20,9 @@ export interface Yard {
   z1: number;
 }
 
-const COOP_YARD: Yard = { x0: -0.16, x1: 0.70, z0: 0.03, z1: 0.70 };
+/** By the kind a pen was first built as: the yard stays where it is at every level. */
 const YARDS: Partial<Record<BuildingKind, Yard>> = {
-  coop: COOP_YARD,
-  // The hen house keeps the coop's yard: its laying wing and hopper stand clear of it.
-  coop_2: COOP_YARD,
+  coop: { x0: -0.16, x1: 0.70, z0: 0.03, z1: 0.70 },
   sheep_pen: { x0: -1.035, x1: 1.035, z0: -0.166, z1: 1.035 },
   cow_pen: { x0: -0.89, x1: 0.89, z0: -0.034, z1: 0.89 },
 };
@@ -175,10 +174,8 @@ export class Herd {
   visible = 0;
 
   constructor(private scene: THREE.Scene, private models: ModelLibrary, private material: THREE.Material) {
-    this.shadowGeometry = new THREE.CircleGeometry(0.5, 14).rotateX(-Math.PI / 2);
-    this.shadowMaterial = new THREE.MeshBasicMaterial({
-      color: 0x1d2a12, transparent: true, opacity: 0.26, depthWrite: false,
-    });
+    this.shadowGeometry = shadeDisc();
+    this.shadowMaterial = shadeMaterial(0.26);
     for (let m = 0; m < MODELS.length; m++) this.meshes.push(this.make(this.models.get(MODELS[m]!), this.material, 8));
     this.shadow = this.make(this.shadowGeometry, this.shadowMaterial, 16);
     this.shadow.renderOrder = 1;
@@ -227,7 +224,7 @@ export class Herd {
       counts.fill(0);
       for (const pen of pens) {
         const produce = BUILDINGS[pen.kind].produce;
-        if (!produce?.animal || !YARDS[pen.kind]) continue;
+        if (!produce?.animal || !YARDS[BASE_KIND[pen.kind]]) continue;
         const first = FIRST_MODEL[KINDS.indexOf(produce.animal)]!;
         for (let i = 0; i < produce.count; i++) counts[first + animalVariant(pen.id, i)]!++;
       }
@@ -254,7 +251,7 @@ export class Herd {
     for (const pen of pens) {
       const def = BUILDINGS[pen.kind];
       const produce = def.produce;
-      const yard = YARDS[pen.kind];
+      const yard = YARDS[BASE_KIND[pen.kind]];
       if (!produce?.animal || !yard) continue;
       const animalIdx = KINDS.indexOf(produce.animal);
       const first = FIRST_MODEL[animalIdx]!;
@@ -274,7 +271,7 @@ export class Herd {
         this.kinds[s] = animalIdx;
         if (pose && pose.id === pen.id && pose.index === i && pose.key === MODELS[k]) {
           pose.mesh.matrix.fromArray(array, offset);
-          pose.mesh.matrixWorldNeedsUpdate = true;
+          pose.mesh.updateMatrixWorld(true);
           pose.mesh.visible = true;
         } else {
           const key = pen.id * 16 + i;

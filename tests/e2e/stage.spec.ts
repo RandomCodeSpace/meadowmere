@@ -7,7 +7,7 @@
 
 import { expect, type Page } from '@playwright/test';
 import { BUILD_GROUPS } from '../../src/sim/categories';
-import { BASE_STORAGE, BUILDINGS, CROP_ORDER, FISH_ORDER } from '../../src/sim/defs';
+import { BASE_STORAGE, BUILDINGS, CROP_ORDER, FISH_ORDER, LANDMARK_KINDS } from '../../src/sim/defs';
 import type { GameState } from '../../src/sim/state';
 import { dragRow, findSpot, openGame, openSettings, revealCard, setState, tapMap, tapTool, test, type GameWindow } from './helpers';
 
@@ -116,7 +116,7 @@ test('a page position and the stage position the browser draws it at agree', asy
   }
 });
 
-test('each number along the top says where it comes from and goes, and the corners open the orders and the map', async ({ page }) => {
+test('each number along the top says where it comes from and goes, and the corners open the wishes and the map', async ({ page }) => {
   await openGame(page);
   const start = await view(page);
   const panel = page.locator('#panel');
@@ -152,7 +152,7 @@ test('each number along the top says where it comes from and goes, and the corne
   await expect.poll(async () => Math.abs((await view(page)).x - start.x)).toBeLessThan(0.01);
 });
 
-test('the three resources in store share one limit and say what each is for, and the order board leads to the fish book', async ({ page }) => {
+test('the three resources in store share one limit and say what each is for, and the wishes lead to the fish book', async ({ page }) => {
   await openGame(page);
   await setState(page, { food: BASE_STORAGE, wood: 12, stone: 9 });
   const panel = page.locator('#panel');
@@ -317,6 +317,7 @@ const hudBoxes = (page: Page): Promise<{ w: number; h: number; boxes: Box[] }> =
   document.querySelectorAll('#top .stat').forEach((el) => add(el.id, el));
   add('level', document.getElementById('sky'));
   add('goal', document.getElementById('quest'));
+  if (document.querySelector('#ui.goal-under')) add('goal words', document.querySelector('#quest .what'));
   document.querySelectorAll('.tool').forEach((el) => add(`tool ${(el as HTMLElement).dataset.tool ?? el.id}`, el));
   // A strip runs from edge to edge; what it holds has to keep clear.
   document.querySelectorAll('.strip .tab, .strip .note .line, .strip .close, .strip .btn, #panel .name, #panel .need, #panel .flow').forEach((el) =>
@@ -368,6 +369,8 @@ test('on the smallest phone everything along the top and in the strips keeps apa
       for (let j = i + 1; j < boxes.length; j++) {
         const a = boxes[i]!;
         const b = boxes[j]!;
+        // Its words belong to the goal, wherever they stand.
+        if (a.name === 'goal' && b.name === 'goal words') continue;
         if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1) found.push(`${a.name} lies on ${b.name}`);
       }
     }
@@ -412,15 +415,45 @@ test('on the smallest phone everything along the top and in the strips keeps apa
   await expect(page.locator('#panel .study.running')).toBeVisible();
   expect(await problems('school, studying')).toEqual([]);
   await page.locator('#panel .close').tap();
+  // A landmark: what it costs, villagers at work on it, and one of a later era with the longest name.
+  await page.evaluate(() => {
+    const game = (window as GameWindow).meadowmere! as unknown as { state: GameState; openLandmark(kind: string): void };
+    Object.assign(game.state, { coins: 98_765, food: 80, wood: 60 });
+    game.openLandmark('hollow_tree');
+  });
+  await expect(page.locator('#panel [data-act="restore"]')).toBeEnabled();
+  expect(await problems('landmark')).toEqual([]);
+  // The gift can be read whole without moving the row, for every landmark.
+  const hidden = await page.evaluate(async (kinds) => {
+    const game = (window as GameWindow).meadowmere! as unknown as { openLandmark(kind: string): void };
+    const cut: string[] = [];
+    for (const kind of kinds) {
+      game.openLandmark(kind);
+      for (let frame = 0; frame < 3; frame++) await new Promise(requestAnimationFrame);
+      const row = document.querySelector<HTMLElement>('#panel .middle')!;
+      const gift = row.querySelector<HTMLElement>('.gift')!;
+      if (row.scrollWidth > row.clientWidth) cut.push(`${kind}: ${gift.textContent} (${row.scrollWidth} in ${row.clientWidth})`);
+    }
+    return cut;
+  }, [...LANDMARK_KINDS].reverse());
+  expect(hidden).toEqual([]);
+  await page.locator('#panel [data-act="restore"]').tap();
+  await expect(page.locator('#panel .at-work')).toBeVisible();
+  expect(await problems('landmark, at work')).toEqual([]);
+  await page.evaluate(() => ((window as GameWindow).meadowmere! as unknown as { openLandmark(kind: string): void }).openLandmark('ancient_gate'));
+  expect(await problems('landmark of a later era')).toEqual([]);
+  await page.locator('#panel .close').tap();
   for (const [what, open] of [['goals', '#quest'], ['level and weather', '#sky'], ['happiness', '#stat-happy']] as const) {
     await page.locator(open).tap();
     expect(await problems(what)).toEqual([]);
     await page.locator('#panel .close').tap();
   }
-  // Trade: an order with what is short of it, a caravan's, the merchant with a deal, and the strips beside them.
+  // Trade: a wish with what is short of it and one with a place to go to, a caravan's, the merchant with a deal, and the strips beside them.
   await page.evaluate(() => {
     const s = (window as GameWindow).meadowmere!.state;
-    s.orders[0] = { order: { id: 901, want: 'food', count: 1240, coins: 1480, xp: 122 }, readyAt: 0 };
+    const wish = { citizen: 0, home: 0, from: 0, target: 0, what: null, tech: null, until: s.time + 600 };
+    s.requests.slots[0]!.request = { ...wish, id: 901, kind: 'supper', what: 'food', need: 1240, coins: 1480, xp: 122 };
+    s.requests.slots[1]!.request = { ...wish, id: 903, kind: 'harvest', need: 5, coins: 480, xp: 22 };
     s.caravan.order = { id: 902, want: 'wood', count: 480, coins: 2480, xp: 196 };
     s.caravan.leavesAt = s.time + 1000;
     Object.assign(s.merchant, { leavesAt: s.time + 900, deal: { take: 'food', takes: 1240, give: 'wood', gives: 165 }, dealsLeft: 3 });
@@ -516,7 +549,7 @@ test('the tools leave the centre free and share the bottom edge with menus insid
   });
   await expect(page.locator('#toasts .toast')).toHaveCount(1);
   const fresh = await check('fresh');
-  // The tools stand in the bottom corners, Build under the right thumb and the orders under the left.
+  // The tools stand in the bottom corners, Build under the right thumb and the wishes under the left.
   const { w, h } = await hudBoxes(page);
   const tools = fresh.filter((b) => b.name.startsWith('tool '));
   expect(tools.map((b) => b.name)).toEqual(['tool btn-orders', 'tool btn-town', 'tool seed', 'tool build']);
@@ -643,7 +676,8 @@ test('every card of Build and Plant can be brought into sight, its price whole a
     s.coins = 1e6;
     s.wood = s.stone = 99;
     s.owned.fill(1);
-    s.buildings.find((b) => b.kind === 'townhall')!.kind = 'townhall_5';
+    // The last age has the highest prices.
+    s.buildings.find((b) => b.kind === 'townhall')!.kind = 'townhall_7';
     s.rev++;
   });
   const upright = page.viewportSize()!.height > page.viewportSize()!.width;

@@ -14,6 +14,8 @@ import {
   addXp, buildingIndex, centreOf, collectProduce, hash2, onWildLand, regionAt,
   type Building, type CollectResult, type GameState,
 } from './state';
+import { cheer } from './festivals';
+import { catchMore, nightFishMore } from './research';
 import { bySea } from './shore';
 import { dayCount, dayPhase, isNight, sunUp, timeOfDay, weatherAt } from './weather';
 
@@ -97,7 +99,7 @@ export interface Fish {
 const newFish = (): Fish => ({ place: 0, showing: 0, x: 0, y: 0, kind: 'minnow', river: false, sea: false, age: 0, left: 0 });
 
 /** Scratch for the moment a showing began: read without making anything. */
-const then = { seed: 0, time: 0 };
+const then = { seed: 0, time: 0, longDay: false };
 
 /** Which kinds bite on this water, in this part of the day, in this weather; in the fish book's order. */
 export function fishThatBite(river: boolean, phase: DayPhase, weather: WeatherKind, sea = false): FishKind[] {
@@ -117,10 +119,11 @@ const wet = (weather: WeatherKind): boolean => WEATHER[weather].rain > 0;
 
 /**
  * How long a fish shows once it rises, in seconds: longer in wet weather and
- * at dawn and dusk, when the fish are biting (never a whole FISH_CYCLE).
+ * at dawn and dusk, when the fish are biting (never a whole FISH_CYCLE), and
+ * by `nightMore` at night, when something draws them (`nightFishMore`).
  */
-export function fishStay(phase: DayPhase, weather: WeatherKind): number {
-  const stay = FISH_STAY * (wet(weather) ? FISH_BITE_WET : 1) * (twilight(phase) ? FISH_BITE_TWILIGHT : 1);
+export function fishStay(phase: DayPhase, weather: WeatherKind, nightMore = 0): number {
+  const stay = FISH_STAY * (wet(weather) ? FISH_BITE_WET : 1) * (twilight(phase) ? FISH_BITE_TWILIGHT : 1) * (phase === 'night' ? 1 + nightMore : 1);
   return Math.min(FISH_CYCLE - 2, stay);
 }
 
@@ -170,9 +173,10 @@ function fishOf(state: GameState, body: WaterBody, k: number, out: Fish): boolea
   const rose = state.time - age;
   then.seed = seed;
   then.time = rose;
+  then.longDay = state.longDay;
   const phase = dayPhase(timeOfDay(then));
   const weather = weatherAt(then);
-  const stay = fishStay(phase, weather);
+  const stay = fishStay(phase, weather, nightFishMore(state));
   if (age >= stay) return false;
   const kind = pickFish(body.river, phase, weather, hash2(place, showing, seed + 937), body.sea);
   out.place = place;
@@ -254,6 +258,16 @@ export function fishingSpot(state: GameState, x: number, y: number): Building | 
   return best;
 }
 
+/** True when the village can fish: something to fish from, with water in reach of it. */
+export function canFish(state: GameState): boolean {
+  return state.buildings.some((b) => {
+    if (!BUILDINGS[b.kind].fishing || onWildLand(state, b)) return false;
+    const c = centreOf(b);
+    return waterBodies(state.water, state.waterRev).some((body) => body.tiles.some((tile) =>
+      state.grid[tile] === 0 && Math.hypot((tile % MAP_W) + 0.5 - c.x, Math.floor(tile / MAP_W) + 0.5 - c.y) <= FISH_REACH));
+  });
+}
+
 export type CatchError = 'gone' | 'reach';
 
 export interface CatchResult {
@@ -286,10 +300,12 @@ export function catchFish(state: GameState, place: number): CatchResult | null {
   const def = FISH[fish.kind];
   state.waterside.taken.set(place, fish.showing);
   state.waterside.caught++;
+  cheer(state, 'fish');
   const first = logFish(state, fish.kind);
-  state.food += def.food;
+  const food = Math.round(def.food * (1 + catchMore(state)));
+  state.food += food;
   addXp(state, def.xp);
-  return { kind: fish.kind, food: def.food, xp: def.xp, first };
+  return { kind: fish.kind, food, xp: def.xp, first };
 }
 
 /**

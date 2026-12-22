@@ -7,6 +7,7 @@ import { BUILDINGS, MAP_H, MAP_W, RING, isKind, type BuildingKind } from '../sim
 import { isDecoration } from '../sim/categories';
 import { hash2, regionAt, smoothNoise, tileIndex, type GameState } from '../sim/state';
 import { CHUNK, CHUNKS_X, CHUNKS_Y, chunkAt } from './instances';
+import { pathAlone } from './paths';
 import { uploadFirst } from './upload';
 import { NATURE } from './visible';
 
@@ -114,12 +115,14 @@ function footing(kind: BuildingKind, wild: boolean): readonly [wear: number, rea
   if (def.onWater) return NO_FOOTING;
   if (wild || NATURE.has(kind)) return WILD_FOOTING;
   if (kind === 'road') return ROAD_FOOTING;
-  if (kind === 'field') return FIELD_FOOTING;
+  if (isKind(kind, 'field')) return FIELD_FOOTING;
   return isDecoration(kind) ? DECOR_FOOTING : BUILT_FOOTING;
 }
 const NO_FOOTING = [0, 0, 0] as const;
 const WILD_FOOTING = [0, 0, 0.45] as const;
 const ROAD_FOOTING = [0.85, 0.5, 0] as const;
+/** A path tile with none beside it is stepping stones: the grass between them stays. */
+const STONES_FOOTING = [0.22, 0.3, 0] as const;
 const FIELD_FOOTING = [0.6, 0.45, 0.2] as const;
 const DECOR_FOOTING = [0.4, 0.4, 0.4] as const;
 const BUILT_FOOTING = [1, 1.05, 1] as const;
@@ -130,10 +133,10 @@ const BUILT_FOOTING = [1, 1.05, 1] as const;
  * buildings wear the same grass it is worn barer, so alleys turn to earth. The
  * outermost texels stay clear: they run on over the scenery past the map's edge.
  */
-export function wearInto(state: Pick<GameState, 'wildBelow' | 'byId' | 'buildings'>, data: Uint8Array, width: number, height: number, res: number): void {
+export function wearInto(state: Pick<GameState, 'wildBelow' | 'byId' | 'buildings' | 'grid'>, data: Uint8Array, width: number, height: number, res: number): void {
   for (let o = 0; o < data.length; o += 4) data[o + 2] = data[o + 3] = 0;
   for (const b of state.buildings) {
-    const [wear, reach, contact] = footing(b.kind, keepsGrass(state, b.id));
+    const [wear, reach, contact] = b.kind === 'road' && pathAlone(state, b.x, b.y) ? STONES_FOOTING : footing(b.kind, keepsGrass(state, b.id));
     const out = Math.max(reach, contact > 0 ? CONTACT_REACH : 0);
     if (out === 0) continue;
     const def = BUILDINGS[b.kind];
@@ -349,7 +352,8 @@ export class GroundCover {
     }
   }
 
-  rebuild(state: GameState): void {
+  /** `paved`: 1 for each tile where nothing grows (see yards.ts). */
+  rebuild(state: GameState, paved?: Uint8Array): void {
     const tufts = this.tufts.instanceMatrix.array as Float32Array;
     const flowers = this.flowers.instanceMatrix.array as Float32Array;
     const tints = this.flowers.instanceColor!.array as Float32Array;
@@ -365,7 +369,7 @@ export class GroundCover {
     for (let y = 0; y < MAP_H; y++) {
       for (let x = 0; x < MAP_W; x++) {
         const t = tileIndex(x, y);
-        if (state.water[t]) continue;
+        if (state.water[t] || paved?.[t]) continue;
         if (!keepsGrass(state, state.grid[t]!)) continue;
         // Keep the beach around a pond bare.
         if (wet(x - 1, y) || wet(x + 1, y) || wet(x, y - 1) || wet(x, y + 1)

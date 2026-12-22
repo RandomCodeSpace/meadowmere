@@ -1,9 +1,12 @@
 // Player-facing choices and hints. No DOM or layout, so any menu can use them.
-import { BUILDINGS, CROPS, CROP_ORDER, MAX_LEVEL, SEASONS, WEATHER, type Stored } from '../sim/defs';
+import { BUILDINGS, CROPS, CROP_ORDER, LANDMARKS, MAX_LEVEL, REQUESTS, SEASONS, WEATHER, isKind, type BuildingKind, type LandmarkKind, type Stored } from '../sim/defs';
 import { resourceInfo } from '../sim/eras';
+import { landmarkError, nextLandmark, nextStep } from '../sim/landmarks';
+import { storeKeeper } from '../sim/places';
+import { requestsOf } from '../sim/requests';
 import { makersOf } from '../sim/resources';
 import { cropsIn } from '../sim/seasons';
-import { givesOf, improvementRefund, isReady, onWildLand, refundOf, xpForLevel, type Building, type GameState } from '../sim/state';
+import { atBuildLimit, givesOf, improvementCost, improvementRefund, isReady, onWildLand, refundOf, townHall, upgradeError, xpForLevel, type Building, type GameState } from '../sim/state';
 import { forecast, seasonAt, seasonDay, spellAt, spellWind, weatherAt } from '../sim/weather';
 
 export function skyDetails(state: GameState) {
@@ -38,6 +41,68 @@ export function removalDetails(state: GameState, b: Building) {
   return { action, question, loss, refund: refundOf(state, b) };
 }
 
+/** What to open for a villager's wish: the goods to hand over, a building, the tool to build with, the merchant, or nothing but the place. */
+export function wishHelp(state: GameState, id: number): { give?: true; building?: Building; tool?: { type: 'build'; kind: BuildingKind }; merchant?: true } {
+  const wish = requestsOf(state).find((r) => r.id === id);
+  if (!wish) return {};
+  const { ask } = REQUESTS[wish.kind];
+  const build = (kinds: readonly BuildingKind[]): { tool?: { type: 'build'; kind: BuildingKind } } => {
+    const kind = kinds.find((k) => BUILDINGS[k].level <= state.level && (BUILDINGS[k].era ?? 0) <= state.era);
+    return kind ? { tool: { type: 'build', kind } } : {};
+  };
+  switch (ask.do) {
+    case 'bring': return wish.give ? { give: true } : {};
+    case 'place': return build(ask.kinds);
+    case 'path': return build(['road']);
+    case 'need': return build([ask.need === 'water' ? 'well' : 'market']);
+    case 'improve': return { building: state.byId.get(wish.building) };
+    case 'assign': return { building: state.buildings.find((b) => isKind(b.kind, 'field') && !b.assign && !onWildLand(state, b)) };
+    case 'count': return ask.stat === 'traded' ? { merchant: true } : {};
+  }
+}
+
+/** Something that can be paid right now and uses some of what the store is full of: a wish, the next step of a landmark, or a better building. */
+function useFor(state: GameState, what: Stored): Room | null {
+  const wish = requestsOf(state).find((w) => w.give && w.what === what);
+  if (wish) return { text: 'Your store is full. A villager wishes for some.', wish: wish.id };
+  const old = nextLandmark(state);
+  if (old && landmarkError(state, old) === null && nextStep(state, old)!.cost.what === what) return { text: `Your store is full. Restore the ${LANDMARKS[old].name}.`, landmark: old };
+  if (what === 'food') return null;
+  // The one that takes the most of it. The barn comes after all of these: it makes room, but uses little.
+  const takes = (b: Building): number => improvementCost(state, b.kind)[what];
+  const better = state.buildings.filter((b) => takes(b) > 0 && !isKind(b.kind, 'barn') && !onWildLand(state, b) && upgradeError(state, b) === null)
+    .reduce<Building | null>((most, b) => (most && takes(most) >= takes(b) ? most : b), null);
+  if (!better) return null;
+  return { text: `Your store is full. Improve the ${BUILDINGS[better.kind].name.toLowerCase()}.`, show: better };
+}
+
+interface Room { text: string; improve?: Building; build?: BuildingKind; show?: Building; wish?: number; landmark?: LandmarkKind }
+
+/** What helps when the store is full of something: using it, else what makes room. In a few words, and what to open or build for it, or nothing. */
+export function roomHelp(state: GameState, what: Stored): Room {
+  const use = useFor(state, what);
+  if (use) return use;
+  const keeper = storeKeeper(state);
+  const name = (b: Building): string => BUILDINGS[b.kind].name.toLowerCase();
+  if (state.sites.some((b) => b.construction && isKind(b.construction.kind, 'barn'))) return { text: 'Your store is full. The barn is nearly built.' };
+  const barn = keeper && isKind(keeper.kind, 'barn') ? keeper : undefined;
+  const why = barn ? upgradeError(state, barn) : null;
+  if (barn && why === 'busy') return { text: `Your store is full. The ${name(barn)} is being improved.`, show: barn };
+  if (barn && why !== 'top' && why !== 'level' && why !== 'era') return { text: `Your store is full. Improve the ${name(barn)}.`, improve: barn };
+  const { level, era = 0 } = BUILDINGS.barn;
+  if (state.level >= level && state.era >= era && !atBuildLimit(state, 'barn')) return { text: `Your store is full. Build ${barn ? 'one more' : 'a'} barn.`, build: 'barn' };
+  const hall = townHall(state);
+  if (barn && why === 'era' && hall) return { text: 'Your store is full. The next town hall makes room.', show: hall };
+  return { text: `Your store is full. Use some${barn ? '' : `: a barn opens at level ${level}`}.` };
+}
+
+/** What to build when nothing in the village makes this yet, or null: something does or soon will, or it is not open yet. */
+export function firstMaker(state: GameState, what: Stored): BuildingKind | null {
+  const makers = makersOf(what);
+  if (state.buildings.some((b) => makers.some((kind) => isKind(b.construction?.kind ?? b.kind, kind)))) return null;
+  return makers.find((kind) => BUILDINGS[kind].category && BUILDINGS[kind].level <= state.level && (BUILDINGS[kind].era ?? 0) <= state.era) ?? null;
+}
+
 /** Where more of a resource comes from: a ready building first, else one that makes it, else what to sow or build. */
 export function orderSource(state: GameState, what: Stored) {
   const info = resourceInfo(what, state.era);
@@ -46,7 +111,7 @@ export function orderSource(state: GameState, what: Stored) {
   const ready = makers.find(b => isReady(state, b));
   if (what === 'food') {
     const crop = CROP_ORDER.filter(kind => CROPS[kind].level <= state.level).pop()!;
-    const fields = state.buildings.filter(b => b.kind === 'field');
+    const fields = state.buildings.filter(b => isKind(b.kind, 'field'));
     const building = ready ?? (fields.some(b => !b.crop) ? undefined : makers[0]);
     return { building, tool: fields.length ? { type: 'seed', crop } as const : { type: 'build', kind: 'field' } as const, hint };
   }
