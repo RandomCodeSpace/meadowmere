@@ -9,7 +9,7 @@ import hudSource from '../src/ui/hud.ts?raw';
 import {
   ERA_ROOF_COLORS, ROOF_COLORS, allModelKeys, decodePack, eraModelKeys, isGzip, modelKind, roofColorsFor, thumbnailKeys,
 } from '../src/render/pack';
-import { BUILDINGS, ERA_LOOKS, FAMILY_COLORS, FAR_MODELS, familyOf, type BuildingKind } from '../src/sim/defs';
+import { BUILDINGS, ERA_LOOKS, FAMILY_COLORS, FAR_MODELS, MODEL_VARIANTS, familyOf, type BuildingKind } from '../src/sim/defs';
 import {
   THUMB_SIZE, bakeGlb, buildModelPack, buildThumbnail, decodePng, encodePng, packedThumbnails, readModel,
 } from '../tools/assets.mjs';
@@ -115,6 +115,22 @@ describe('model pack', () => {
       expect(part.pivot, key).toEqual([0, 0, 0]);
       expect(packed.get(key)!.positions.length, key).toBeGreaterThan(0);
       if (packed.has(`${parent}_far`)) expect(packed.get(`${parent}_far__${suffix}`)?.part).toEqual(part);
+    }
+    // Home variants keep the original hinges, laundry, glowing panes and roof palette.
+    for (const kind of ['cottage_2', 'cottage_3'] as const) {
+      for (const model of MODEL_VARIANTS[kind]!) {
+        for (const style of [null, ...ERA_LOOKS[kind]!]) {
+          const suffix = style ? `_${style}` : '';
+          const name = model + suffix;
+          expect(modelKind(name)).toEqual({ kind, style });
+          expect(roofColorsFor(name)).toEqual(roofColorsFor(kind + suffix));
+          expect(packed.get(name)?.roof?.includes(1), name).toBe(true);
+          expect(packed.get(name)?.lit?.includes(1), name).toBe(true);
+          for (const part of kind === 'cottage_2' ? ['door', 'laundry'] : ['door']) {
+            expect(packed.get(`${name}__${part}`)?.part, name).toEqual(packed.get(`${kind}__${part}`)!.part);
+          }
+        }
+      }
     }
     expect(packed.get('water_mill__wheel')?.part?.axis).toEqual([1, 0, 0]);
     expect(packed.get('windmill__sails')?.part?.offset).toEqual([0, 1.85, 0.7]);
@@ -283,6 +299,8 @@ describe('thumbnails', () => {
     expect(thumbnailKeys()).toContain('cottage');
     expect(thumbnailKeys()).not.toContain('wheat_ripe');
     expect(thumbnailKeys()).toContain('townhall');
+    expect(thumbnailKeys()).toContain('road');
+    expect(thumbnailKeys()).toContain('canal');
     expect(thumbnailKeys()).not.toContain('wheat_mid');
   });
 

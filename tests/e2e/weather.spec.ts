@@ -48,7 +48,13 @@ test('time runs on to night and the weather changes, with nothing going wrong', 
 
   // A tap on the chip tells the weather, the hour and what is coming.
   await chip.tap();
-  await expect(page.locator('#toasts')).toContainText('Later:');
+  await expect(page.locator('.forecast')).toContainText(/In \d+ min|No change ahead/);
+  await expect(page.locator('.sky-xp')).toContainText('XP');
+  await expect(page.locator('#guide')).toBeHidden();
+  await page.locator('#sheet-card .close').tap();
+  await page.locator('#btn-settings').tap();
+  await expect(page.locator('.forecast')).toHaveCount(0);
+  await expect(page.locator('#toasts')).not.toContainText('XP to level');
 });
 
 test('weather effects and the phone clock can be switched in Settings', async ({ page }) => {

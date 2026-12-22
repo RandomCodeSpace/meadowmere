@@ -5,11 +5,13 @@ import { describe, expect, it } from 'vitest';
 import { BUILDINGS, CROPS, ERAS, type GoodKind } from '../src/sim/defs';
 import { QUESTS, checkQuests } from '../src/sim/quests';
 import {
-  TOWNHALL_X, TOWNHALL_Y, landError, landPrice, newGame, placeBuilding, plotIndex, plantCrop, townHall,
+  TOWNHALL_X, TOWNHALL_Y, landError, landPrice, markCanal, newGame, placeBuilding, plotIndex, plantCrop, townHall,
   type Building, type GameState,
 } from '../src/sim/state';
+import { orderSource, welcomeBackLines } from '../src/ui/play';
+import { fastForward } from '../src/sim/sim';
 import { cartSpot } from '../src/sim/trade';
-import { buyablePlots, goalBlocker, goalTool, goalWaiting, guideStep, neededGood, type GuideContext } from '../src/ui/guide';
+import { buyablePlots, goalBlocker, goalSite, goalTool, goalWaiting, guideStep, neededGood, type GuideContext } from '../src/ui/guide';
 
 const none: GuideContext = { tool: { type: 'none' }, selected: null };
 const building = (kind: Parameters<typeof placeBuilding>[1]): GuideContext => ({ tool: { type: 'build', kind }, selected: null });
@@ -21,6 +23,27 @@ function place(state: GameState, kind: Parameters<typeof placeBuilding>[1], dx: 
   checkQuests(state);
   return b!;
 }
+
+describe('returning to play', () => {
+  it('prioritizes food, blocked storage and a waiting caravan over past events', () => {
+    const summary = fastForward(newGame(101), 0);
+    const lines = welcomeBackLines({
+      ...summary, hungry: true, stuck: 2, caravan: true, orders: 3, ripe: 8, merchant: 'came', levels: 1,
+    }, 5);
+    expect(lines).toEqual([expect.stringContaining('food'), expect.stringContaining('Sell'), expect.stringContaining('caravan')]);
+  });
+
+  it('finds a recipe that uses an ingredient and follows a crop from seed to field', () => {
+    const state = newGame(101);
+    const recipe = Object.values(BUILDINGS).find(d => d.produce?.input)!.produce!;
+    expect(orderSource(state, recipe.input!.good).hint).toContain(recipe.name.toLowerCase());
+    const field = place(state, 'field', 5, 0);
+    const crop = Object.values(CROPS).find(c => c.level <= state.level)!.kind;
+    expect(orderSource(state, crop).tool).toEqual({ type: 'seed', crop });
+    plantCrop(state, field.id, crop);
+    expect(orderSource(state, crop).building).toBe(field);
+  });
+});
 
 describe('first-time guide', () => {
   it('leads a new village through building its first cottage', () => {
@@ -113,6 +136,22 @@ describe('the guide for trading, land and the merchant', () => {
     for (const slot of state.orders) slot.readyAt = Infinity;
     return state;
   }
+  it('opens the exact prerequisite card, including a jetty and the next hall’s market', () => {
+    for (const id of ['fish1', 'fishbook4', 'lanterns']) expect(goalTool(at(id))).toEqual({ type: 'build', kind: 'jetty' });
+    expect(goalTool(at('village'))).toEqual({ type: 'build', kind: 'market' });
+  });
+
+  it('marks one shore tile, then waits for digging instead of asking for another purchase', () => {
+    const state = at('canal');
+    state.era = 1;
+    const site = goalSite(state, 'canal')!;
+    expect(markCanal(state, Math.floor(site.x), Math.floor(site.y))).toBe(true);
+    state.coins = 0;
+    expect(goalBlocker(state)).toBeNull();
+    expect(goalTool(state)).toBeNull();
+    expect(goalWaiting(state)).toMatch(/Villagers will dig/);
+  });
+
   const order = (state: GameState, items: { good: GoodKind; count: number }[]): void => {
     state.orders[0] = { order: { id: state.nextOrderId++, items, coins: 100, xp: 5 }, readyAt: 0 };
   };

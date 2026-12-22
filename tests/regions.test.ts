@@ -537,11 +537,14 @@ describe('the guide out to the regions', () => {
     // The first plot it offers lies towards the forest (south, larger y) of the middle.
     const first = plotRect((step as { plots: number[] }).plots[0]!);
     expect(first.y).toBeGreaterThan(TOWNHALL_Y);
+    if (step?.kind === 'plot') {
+      expect(guideStep(state, { ...none, plot: step.plots[0] })).toMatchObject({ kind: 'panel', text: 'Toward the Southern Forest' });
+    }
     // Owning forest land, it opens the build menu for the hut.
     for (let p = 0; p < PLOT_COUNT; p++) {
       const r = plotRect(p);
       if (regionAt(r.x + 6, r.y + 6) === 'forest') state.owned[p] = 1;
     }
-    expect(guideStep(state, none)).toEqual({ kind: 'tool', tool: 'build', text: 'Tap Build' });
+    expect(guideStep(state, none)).toEqual({ kind: 'tool', tool: 'build', building: 'forager_hut', text: 'Tap Build' });
   });
 });

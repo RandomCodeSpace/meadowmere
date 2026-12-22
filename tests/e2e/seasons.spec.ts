@@ -39,8 +39,10 @@ test('the chip shows the season, and a tap lists what the season and the weather
   await expect(chip.locator('.season .art')).toHaveAttribute('aria-label', 'spring');
   await chip.tap();
   const toasts = page.locator('#toasts');
-  await expect(toasts).toContainText('Spring, day 1 of 3');
-  await expect(toasts).toContainText('carrots and strawberries thrive');
+  const panel = page.locator('#sheet-card');
+  await expect(panel).toContainText('Spring, day 1 of 3');
+  await expect(panel.locator('.sky-crops')).toContainText(/Carrots.*Strawberries/);
+  await panel.locator('.close').tap();
 
   // Rain in autumn: the new season is announced, and the chip's list says what the rain does.
   const { seed } = await snapshot(page);
@@ -48,10 +50,11 @@ test('the chip shows the season, and a tap lists what the season and the weather
   await expect(chip.locator('.season .art')).toHaveAttribute('aria-label', 'autumn');
   await expect(toasts).toContainText('Autumn has come');
   await chip.tap();
-  await expect(toasts).toContainText('Rain: crops grow faster');
-  await expect(toasts).toContainText('hens lay less');
-  await expect(toasts).toContainText('fish are biting');
-  await expect(toasts).toContainText('mushrooms everywhere');
+  await panel.locator('[data-act="farm-weather"]').tap();
+  await expect(panel).toContainText('Rain: crops grow faster');
+  await expect(panel).toContainText('hens lay less');
+  await expect(panel).toContainText('fish are biting');
+  await expect(panel).toContainText('mushrooms everywhere');
 });
 
 test('the seed cards say which crops are in season and which grow slowly', async ({ page }) => {
@@ -60,6 +63,7 @@ test('the seed cards say which crops are in season and which grow slowly', async
   const { seed } = await snapshot(page);
   await jumpTo(page, timeOf(seed, 'autumn', 'cloudy'));
   await tapTool(page, 'seed');
+  await expect(page.locator('#palette .tool-note')).toContainText(/Autumn.*Grows faster.*Grows slower/);
   await expect(page.locator('.card[data-crop="pumpkin"] .tag')).toHaveAttribute('aria-label', 'In season');
   await expect(page.locator('.card[data-crop="strawberry"] .tag')).toHaveAttribute('aria-label', 'Slow now');
   await expect(page.locator('.card[data-crop="carrot"] .tag')).toHaveCount(0);

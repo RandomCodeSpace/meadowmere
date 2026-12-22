@@ -14,6 +14,23 @@ export interface ChangeEntry {
 
 export const CHANGELOG: ChangeEntry[] = [
   {
+    id: '2026-12-22',
+    date: '22 December',
+    items: [
+      'The map button opens a map of your valley. Tap a place to go there, or a button to find ripe crops, unhappy homes, land for sale or the caravan.',
+      'A tap now opens the building you see, even in a crowded village. Tap twice to zoom in, and twice again to zoom out.',
+      'Swipe through the Build cards. Slide a building to the edge of the screen to move the map along.',
+      'New pictures for crops, goods, tools and moods, made like the village itself.',
+      'Tap a missing item on an order to find where to grow or make it.',
+      'Tap your level for the forecast and the crops in season. Goals now show where to start a canal.',
+      'Coming back shows only what needs you. Clearing a building asks first.',
+      'Winter brings real snow, and rain leaves puddles. Chimney smoke is soft, and the ground is worn around buildings.',
+      'Timber Houses and Grand Houses come in different shapes and shades.',
+      'Ponds and the river have soft light, small waves and natural banks.',
+      'Fixed: a new village that follows your clock could fail to load in summer or autumn.',
+    ],
+  },
+  {
     id: '2026-12-21',
     date: '21 December',
     items: [

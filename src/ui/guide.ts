@@ -19,7 +19,7 @@ import {
   WAGON_H, WAGON_W, anyOrderFillable, buyError, canFill, caravanHere, caravanStop, cartSpot, makes, merchantHere, merchantOffer,
 } from '../sim/trade';
 import {
-  atBuildLimit, buildingAt, cropStage, landError, onWildLand, placementError, plotRect, produceReady, regionAt,
+  atBuildLimit, buildingAt, cropStage, hasAdjacentWater, landError, onWildLand, placementError, plotRect, produceReady, regionAt,
   tileOwned, townHall, upgradeError,
   type Building, type GameState, landLevel, landPrice,
 } from '../sim/state';
@@ -29,7 +29,7 @@ import { stage, type StageRect } from './stage';
 
 export type GuideStep =
   /** A toolbar button. Seeds, when the goal wants a particular crop, open on it. */
-  | { kind: 'tool'; tool: 'build' | 'seed'; text: string; crop?: CropKind }
+  | { kind: 'tool'; tool: 'build' | 'seed'; text: string; crop?: CropKind; building?: BuildingKind }
   | { kind: 'tab'; category: string; text: string }
   | { kind: 'card'; building: BuildingKind; text: string }
   /** A seed card in the open seed menu. */
@@ -163,7 +163,7 @@ function buildFlow(state: GameState, ctx: GuideContext, kind: BuildingKind): Gui
   if (state.level < def.level || state.era < (def.era ?? 0) || state.coins < def.cost || !hasMaterials(state, def) || !def.category || atBuildLimit(state, kind)) return null;
   if (state.sites.some((b) => b.construction?.kind === kind)) return null;
   const tool = ctx.tool;
-  if (tool.type !== 'build') return ctx.selected ? null : { kind: 'tool', tool: 'build', text: 'Tap Build' };
+  if (tool.type !== 'build') return ctx.selected ? null : { kind: 'tool', tool: 'build', building: kind, text: 'Tap Build' };
   const tab = buildTab(def.category);
   if (!tab.kinds.includes(tool.kind)) {
     return { kind: 'tab', category: tab.id, text: `Open ${tab.name}` };
@@ -175,7 +175,10 @@ function buildFlow(state: GameState, ctx: GuideContext, kind: BuildingKind): Gui
   const region = def.region ? ownedIn(state, def.region) : null;
   const water = !region && (def.beside === 'water' || def.onWater || kind === 'canal') ? waterNearHall(state) : null;
   const near = region ?? water ?? (home ? centre(home) : hall(state) ? centre(hall(state)!) : { x: MAP_W / 2, y: MAP_H / 2 });
-  return { kind: 'place', building: kind, near, text: def.paint ? 'Tap here, or drag for more' : 'Tap here to build' };
+  const text = kind === 'canal' ? 'Mark this tile'
+    : isEraGoal(state) ? 'Build the ' + def.name + ' first'
+    : def.paint ? 'Tap here, or drag for more' : 'Tap here to build';
+  return { kind: 'place', building: kind, near, text };
 }
 
 /** Sowing an empty field: with `want`, that crop (an order asks for it); otherwise the seed in hand, or wheat. */
@@ -328,7 +331,9 @@ function landFlow(state: GameState, ctx: GuideContext, towards?: RingRegion): Gu
   }
   // Buy only on a plot that can be bought; on any other, lead to one that can.
   if (ctx.plot !== undefined && ctx.plot !== null) {
-    return plots.includes(ctx.plot) ? { kind: 'panel', act: 'buy', text: 'Tap to buy' } : { kind: 'plot', plots, text: 'Tap the wild land beside the village' };
+    if (!plots.includes(ctx.plot)) return { kind: 'plot', plots, text: 'Tap the wild land beside the village' };
+    const text = towards && plotRegion(ctx.plot) !== towards ? 'Toward the ' + REGION_INFO[towards].name : 'Tap to buy';
+    return { kind: 'panel', act: 'buy', text };
   }
   if (ctx.sheet) return null;
   if (ctx.tool.type !== 'none') return doneStep(ctx.tool);
@@ -401,6 +406,7 @@ export function guideStep(state: GameState, ctx: GuideContext): GuideStep | null
   // A building of the outer regions needs land there first.
   const region = kind ? BUILDINGS[kind].region : undefined;
   if (region && !ownedIn(state, region)) return landFlow(state, ctx, region);
+  if (kind === 'canal' && diggingFromWater(state)) return null;
   if (kind) return buildFlow(state, ctx, kind);
 
   switch (id) {
@@ -430,8 +436,8 @@ export function guideStep(state: GameState, ctx: GuideContext): GuideStep | null
     case 'fishbook4':
     case 'lanterns':
       // Somewhere to fish from (and to float lanterns from) comes first: a jetty.
-      if (!state.buildings.some((b) => BUILDINGS[b.kind].fishing && !onWildLand(state, b))) return buildFlow(state, ctx, 'jetty');
-      return null;
+      return state.buildings.some(b => !onWildLand(state, b)
+        && (id === 'lanterns' ? BUILDINGS[b.kind].leisure : BUILDINGS[b.kind].fishing)) ? null : buildFlow(state, ctx, 'jetty');
   }
 
   const people = PEOPLE_GOALS[id];
@@ -453,17 +459,36 @@ export function guideStep(state: GameState, ctx: GuideContext): GuideStep | null
  */
 export function goalTool(state: GameState): Tool | null {
   const step = guideStep(state, { tool: { type: 'none' }, selected: null });
-  if (!step) return null;
-  const quest = currentQuest(state)!;
-  const kind = BUILD_GOALS[quest.quest.id];
-  if (kind && step.kind === 'tool' && step.tool === 'build') return { type: 'build', kind };
-  if (step.kind === 'tool' && step.tool === 'seed') return { type: 'seed', crop: step.crop ?? 'wheat' };
-  if (step.kind === 'tool' && step.tool === 'build') {
-    // A farming or people goal that needs something built first.
-    const field = quest.quest.id.startsWith('harvest') || quest.quest.id === 'fields4' || quest.quest.id === 'plant';
-    return { type: 'build', kind: field ? 'field' : 'cottage' };
+  if (step?.kind !== 'tool') return null;
+  if (step.tool === 'seed') return { type: 'seed', crop: step.crop ?? 'wheat' };
+  return step.building ? { type: 'build', kind: step.building } : null;
+}
+
+function diggingFromWater(state: GameState): boolean {
+  for (const [tile, canal] of state.canals) {
+    if (canal.phase === 'planned' && hasAdjacentWater(state, tile % MAP_W, Math.floor(tile / MAP_W))) return true;
   }
-  return null;
+  return false;
+}
+
+/** On a goal tap only, find a legal site even if the shore or region is off screen. */
+export function goalSite(state: GameState, kind: BuildingKind): { x: number; y: number } | null {
+  const def = BUILDINGS[kind];
+  if (!def.region && !def.beside && !def.onWater && kind !== 'canal') return null;
+  const near = (def.region && ownedIn(state, def.region)) || waterNearHall(state);
+  if (!near) return null;
+  let best = Infinity;
+  let site = null;
+  for (let y = 0; y < MAP_H; y++) {
+    for (let x = 0; x < MAP_W; x++) {
+      const distance = (x + def.w / 2 - near.x) ** 2 + (y + def.h / 2 - near.y) ** 2;
+      if (distance >= best || placementError(state, kind, x, y, true)) continue;
+      if (kind === 'canal' && !hasAdjacentWater(state, x, y)) continue;
+      best = distance;
+      site = { x: x + def.w / 2, y: y + def.h / 2 };
+    }
+  }
+  return site;
 }
 
 /**
@@ -473,6 +498,7 @@ export function goalTool(state: GameState): Tool | null {
 export function goalBlocker(state: GameState): string | null {
   const quest = currentQuest(state);
   const kind = quest ? BUILD_GOALS[quest.quest.id] : undefined;
+  if (kind === 'canal' && diggingFromWater(state)) return null;
   if (!kind) return null;
   if (state.sites.some((b) => b.construction?.kind === kind)) return null;
   const def = BUILDINGS[kind];
@@ -528,6 +554,7 @@ function eraWaiting(state: GameState): string {
 export function goalWaiting(state: GameState): string {
   const id = currentQuest(state)?.quest.id ?? '';
   if (isEraGoal(state)) return eraWaiting(state);
+  if (id === 'canal' && diggingFromWater(state)) return '⛏️ Tile marked. Villagers will dig it. The goal ends when it fills with water.';
   if (id === 'harvest_season' || id === 'harvest_season10') {
     const season = SEASONS[seasonAt(state)];
     const best = cropsIn(season.kind, 'best').filter((k) => CROPS[k].level <= state.level);
@@ -577,7 +604,7 @@ export function goalWaiting(state: GameState): string {
   if (id === 'caravan1') {
     return caravanHere(state)
       ? '🐫 A caravan waits at the stop. Gather what it asks for, then tap the stop to fill its order.'
-      : '🐫 Caravans stop on the western road every hour or so. Its big order shows on the board.';
+      : '🐫 A caravan stops on the western road about once an hour. Look for its order on the board.';
   }
   if (id === 'merchant') return '🧳 A travelling merchant comes every hour or two and parks his wagon beside the town hall. Tap the wagon to trade.';
   if (PEOPLE_GOALS[id]) return '👋 Villagers move into happy homes with food in store. Give it a moment.';
@@ -723,6 +750,14 @@ export class Guide {
     return this.visible ? this.step : null;
   }
 
+  /** True while the player follows the guide: in the first goals, or having asked by tapping the goal. */
+  private leading = false;
+
+  /** Where the building to place next belongs, while no spot for it shows on the screen; else null. */
+  get lost(): { x: number; y: number } | null {
+    return this.leading && !this.pressing && !this.spot && this.step?.kind === 'place' ? this.step.near : null;
+  }
+
   /**
    * Works out the step and where it is. Call a few times a second, not every
    * frame. While a sheet is open (`ctx.sheet`) only a step inside it shows.
@@ -731,6 +766,7 @@ export class Guide {
     const tutorial = state.quest < TUTORIAL_GOALS;
     const waited = performance.now() - this.lastPress > IDLE_MS;
     const active = !this.pressing && (tutorial || waited || this.asked);
+    this.leading = tutorial || this.asked;
     let step: GuideStep | null = null;
     if (active && state.quest < QUESTS.length) {
       const toolKey = ctx.tool.type === 'build' ? `b:${ctx.tool.kind}` : ctx.tool.type === 'seed' ? `s:${ctx.tool.crop}` : ctx.tool.type;
@@ -1117,12 +1153,12 @@ export class Guide {
     return placementError(state, kind, spot.x, spot.y) === null;
   }
 
-  /** Free ground for `kind` near `near`, with a tile to spare all round, that shows on screen clear of the menus. */
+  /** Leave room around the building unless the shore or region limits the choice of sites. */
   private findSpot(state: GameState, kind: BuildingKind, near: { x: number; y: number }): { x: number; y: number } | null {
     const def = BUILDINGS[kind];
     const cx = Math.round(near.x - def.w / 2);
     const cy = Math.round(near.y - def.h / 2);
-    for (let r = 1; r <= 12; r++) {
+    for (let r = 0; r <= 12; r++) {
       for (let y = cy - r; y <= cy + r; y++) {
         for (let x = cx - r; x <= cx + r; x++) {
           if (Math.max(Math.abs(x - cx), Math.abs(y - cy)) !== r) continue;
@@ -1133,7 +1169,8 @@ export class Guide {
               if (buildingAt(state, tx, ty)) clear = false;
             }
           }
-          if (!clear) continue;
+          if (!clear && !def.region && !def.beside && !def.onWater && kind !== 'canal') continue;
+          if (kind === 'canal' && !hasAdjacentWater(state, x, y)) continue;
           const p = this.projector.groundToScreen(x + def.w / 2, y + def.h / 2);
           // Room for the roof above, and below: a slide that starts there must not run onto the menus.
           if (!this.clearOfInterface(p.x, p.y, 40, 30, 50)) continue;

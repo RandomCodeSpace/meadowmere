@@ -24,6 +24,8 @@ export interface ControlHandlers {
   strokeEnd(p: Point, cancelled: boolean): void;
   /** A press and release without dragging. */
   tap(p: Point): void;
+  /** A second tap at the same place straight after the first (which was already acted on, without waiting). */
+  doubleTap(p: Point): void;
   /** Mouse moved with no button held (desktop only); null when it leaves. */
   hover(p: Point | null): void;
   /** Any press, used to unlock sound on the first touch. */
@@ -36,6 +38,9 @@ export interface ControlHandlers {
 
 const TAP_SLOP = 9;
 const FRICTION = 6;
+/** How soon after a tap, and how near it, another makes a double tap. */
+export const DOUBLE_TAP_MS = 280;
+export const DOUBLE_TAP_SLOP = 24;
 
 type Mode = 'idle' | 'pending' | 'pan' | 'stroke' | 'pinch';
 
@@ -49,6 +54,7 @@ export class Controls {
   private lastMoveTime = 0;
   private pinchDistance = 1;
   private pinchSpan = 1;
+  private lastTap = { time: -Infinity, x: 0, y: 0 };
   /** Scratch for turning page positions into stage positions. */
   private at = { x: 0, y: 0 };
 
@@ -231,13 +237,24 @@ export class Controls {
     }
 
     if (this.mode === 'stroke') this.handlers.strokeEnd(p, cancelled);
-    else if (this.mode === 'pending' && !cancelled) this.handlers.tap(p);
+    else if (this.mode === 'pending' && !cancelled) this.tapped(p);
     else if (this.mode === 'pan' && performance.now() - this.lastMoveTime > 80) {
       // The finger rested before lifting: no glide.
       this.velocity.x = this.velocity.z = 0;
     }
     if (this.pointers.size === 0) this.mode = 'idle';
   };
+
+  private tapped(p: Point): void {
+    const last = this.lastTap;
+    const now = performance.now();
+    const twice = now - last.time < DOUBLE_TAP_MS && Math.hypot(p.sx - last.x, p.sy - last.y) < DOUBLE_TAP_SLOP;
+    last.time = twice ? -Infinity : now;
+    last.x = p.sx;
+    last.y = p.sy;
+    if (twice) this.handlers.doubleTap(p);
+    else this.handlers.tap(p);
+  }
 
   private onWheel = (e: WheelEvent): void => {
     e.preventDefault();

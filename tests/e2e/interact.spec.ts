@@ -34,8 +34,9 @@ test('tapping villagers, animals, trees, crops, decor and ponds opens anchored b
   await openGame(page);
   await setState(page, { level: 5, xp: xpForLevel(5), coins: 5000 });
   const bubble = page.locator('#bubble');
+  const confirm = page.locator('#sheet-card [data-act="remove-confirm"]');
 
-  // ---- Place a tree on owned land and tap it -> bubble + one-tap Clear ----
+  // ---- Place a tree on owned land and tap it -> bubble + confirmed Clear ----
   const treeSpot = await findSpot(page, 1, 1);
   await pickBuilding(page, 'tree_oak');
   await tapMap(page, treeSpot.centres[0]!);
@@ -48,6 +49,7 @@ test('tapping villagers, animals, trees, crops, decor and ponds opens anchored b
   await expect(bubble).toContainText(BUILDINGS.tree_oak.name);
   await expect(bubble).toContainText('Clear');
   await bubble.locator('[data-bubble="clear"]').tap();
+  await confirm.tap();
   await expect(bubble).toBeHidden();
   await expect.poll(async () => at(await snapshot(page), treeSpot.x, treeSpot.y)).toBeUndefined();
 
@@ -69,9 +71,10 @@ test('tapping villagers, animals, trees, crops, decor and ponds opens anchored b
   await expect(bubble).toContainText('left');
   await expect(page.locator('#panel')).toBeHidden();
   await bubble.locator('[data-bubble="clear"]').tap();
-  await expect(page.locator('#panel [data-act="remove-confirm"]')).toBeVisible();
+  await expect(confirm).toBeVisible();
   expect(at(await snapshot(page), fieldSpot.x, fieldSpot.y)?.crop).toBe('wheat');
-  await page.locator('#panel .close').tap();
+  await page.getByRole('button', { name: 'Keep', exact: true }).tap();
+  expect(at(await snapshot(page), fieldSpot.x, fieldSpot.y)?.crop).toBe('wheat');
 
   // ---- Place a bench (decor) and tap it -> beauty and happiness bubble ----
   const benchSpot = await findSpot(page, 1, 1);
@@ -86,6 +89,7 @@ test('tapping villagers, animals, trees, crops, decor and ponds opens anchored b
   await expect(bubble).toContainText('Beauty');
   await expect(bubble).toContainText('happiness');
   await bubble.locator('[data-bubble="clear"]').tap();
+  await confirm.tap();
   await expect(bubble).toBeHidden();
   await expect.poll(async () => at(await snapshot(page), benchSpot.x, benchSpot.y)).toBeUndefined();
 
@@ -95,6 +99,7 @@ test('tapping villagers, animals, trees, crops, decor and ponds opens anchored b
   await tapMap(page, benchSpot.centres[0]!);
   await expect(bubble).toContainText('paths');
   await bubble.locator('[data-bubble="clear"]').tap();
+  await confirm.tap();
   await expect.poll(async () => at(await snapshot(page), benchSpot.x, benchSpot.y)).toBeUndefined();
 
   // ---- Build a coop and tap an animal inside while not ready -> animal bubble ----

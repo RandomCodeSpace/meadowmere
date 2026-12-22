@@ -6,7 +6,7 @@ import { BUILDINGS, DUCKS_MAX, DUCKS_MIN, MAP_H, MAP_W } from '../src/sim/defs';
 import { emptyState, insertBuilding, newGame, placeBuilding, placementError, tileIndex, type GameState } from '../src/sim/state';
 import { petOf } from '../src/sim/variants';
 import { petYards, pondDecor } from '../src/render/life';
-import { keepsGrass } from '../src/render/ground';
+import { keepsGrass, wearInto } from '../src/render/ground';
 
 const SEED = 1234;
 
@@ -148,6 +148,35 @@ describe('pets', () => {
       for (let x = home.x - 1; x <= home.x + 2; x++) if (!state.grid[tileIndex(x, y)]) insertBuilding(state, 'hedge', x, y);
     }
     expect(petYards(state).some((p) => p.id === home.id)).toBe(false);
+  });
+});
+
+describe('worn ground', () => {
+  it('is bare beside a home, barer between two, whole at a wild tree, and cleared when the home goes', () => {
+    const state = emptyState(SEED);
+    const res = 4;
+    const data = new Uint8Array(MAP_W * res * MAP_H * res * 4).fill(9);
+    const at = (x: number, y: number): [number, number] => {
+      const o = (Math.floor(y * res) * MAP_W * res + Math.floor(x * res)) * 4;
+      return [data[o + 2]!, data[o + 3]!];
+    };
+    const home = insertBuilding(state, 'cottage', 10, 10);
+    wearInto(state, data, MAP_W * res, MAP_H * res, res);
+    const [worn, foot] = at(12.4, 11);
+    expect(worn).toBeGreaterThan(100);
+    expect(foot).toBeGreaterThan(0);
+    expect(at(14, 11)).toEqual([0, 0]);
+    // The layers for owned land are left alone.
+    expect(data[0]).toBe(9);
+    insertBuilding(state, 'cottage', 13, 10);
+    wearInto(state, data, MAP_W * res, MAP_H * res, res);
+    expect(at(12.4, 11)[0]).toBeGreaterThan(worn);
+
+    const wild = { ...state, buildings: [{ ...home, kind: 'tree_oak' as const }] };
+    wearInto(wild, data, MAP_W * res, MAP_H * res, res);
+    expect(at(10.5, 10.5)[0]).toBe(0);
+    expect(at(10.5, 10.5)[1]).toBeGreaterThan(0);
+    expect(at(12.4, 11)).toEqual([0, 0]);
   });
 });
 

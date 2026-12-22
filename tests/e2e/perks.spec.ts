@@ -168,7 +168,7 @@ test('assign a crop that sows and harvests itself, collect eggs automatically, s
   await sheet.locator('[data-act="close"]').first().tap();
   await expect(page.locator('#sheet')).toBeHidden();
 
-  // ---- Signs on the map: a gear over what is looked after, a crate where the storehouse is full ----
+  // ---- Signs on the map: a crate where the storehouse is full, a gear only over a selected building that is looked after ----
   await page.evaluate(() => {
     const s = (window as GameWindow).meadowmere!.state;
     s.goods.eggs = s.goodsCapacity;
@@ -191,10 +191,20 @@ test('assign a crop that sows and harvests itself, collect eggs automatically, s
   });
   await advance(page, 2);
   await expect.poll(async () => (await seen(page, ids)).coop.stuck).toBe(false);
-  await expect.poll(() => page.evaluate(() => {
+  const gears = () => page.evaluate(() => {
     const r = (window as GameWindow).meadowmere!.renderer as unknown as { icons: Map<string, { count: number }> };
     return r.icons.get('auto')!.count;
-  })).toBeGreaterThan(0);
+  });
+  const select = (id: number | null) => page.evaluate((id) => {
+    const g = (window as GameWindow).meadowmere!;
+    const r = g.renderer as unknown as { setSelection(b: unknown): void };
+    r.setSelection(id === null ? null : g.state.byId.get(id));
+  }, id);
+  expect(await gears()).toBe(0);
+  await select(ids.coop);
+  await expect.poll(gears).toBe(1);
+  await select(null);
+  await expect.poll(gears).toBe(0);
 
   // ---- A reload keeps the perks and the field's crop ----
   await page.evaluate(() => (window as GameWindow).meadowmere!.save());

@@ -1,0 +1,342 @@
+// Finding the way: the village map, the list of upgrades that goes to the
+// building, double taps, and what a finger on a roof opens. Coordinates are
+// worked out from the page at run time, for the phone held either way.
+
+import { expect, type Page } from '@playwright/test';
+import { BUILDINGS, MAP_W, PLOTS_X, PLOT_SIZE } from '../../src/sim/defs';
+import { serialize } from '../../src/sim/save';
+import {
+  TOWNHALL_X, TOWNHALL_Y, insertBuilding, newGame, refreshCapacity, xpForLevel, type Building, type GameState,
+} from '../../src/sim/state';
+import { fitMap, toCard } from '../../src/ui/map';
+import { SAVE_KEY, openGame, test, type GameWindow } from './helpers';
+
+test.use({ serviceWorkers: 'block' });
+
+interface View { x: number; z: number; span: number }
+type Game = GameWindow['meadowmere'] & {
+  renderer: { view: View; applyView(): void; screenToGround(x: number, y: number): { x: number; y: number } };
+  selected: Building | null;
+  selectedPlot: number | null;
+};
+
+const view = (page: Page): Promise<View> => page.evaluate(() => ({ ...((window as GameWindow).meadowmere as unknown as Game).renderer.view }));
+const settled = (page: Page): Promise<unknown> => page.waitForFunction(() => !(window as GameWindow).meadowmere!.glide);
+const selected = (page: Page): Promise<number> => page.evaluate(() => ((window as GameWindow).meadowmere as unknown as Game).selected?.id ?? 0);
+
+/** Opens a village built for the test. */
+async function openVillage(page: Page, fill: (s: GameState) => void): Promise<void> {
+  const s = newGame(1234);
+  s.level = 6;
+  s.xp = xpForLevel(6);
+  s.quest = 12;
+  fill(s);
+  refreshCapacity(s);
+  await page.addInitScript(({ key, save }) => localStorage.setItem(key, JSON.stringify(save)), { key: SAVE_KEY, save: serialize(s, Date.now()) });
+  await openGame(page);
+}
+
+/** Lays a building, clearing what grows wild there. */
+function put(s: GameState, kind: Building['kind'], x: number, y: number): Building {
+  const def = BUILDINGS[kind];
+  for (const b of [...s.buildings]) {
+    if (b.x < x + def.w && b.x + BUILDINGS[b.kind].w > x && b.y < y + def.h && b.y + BUILDINGS[b.kind].h > y) {
+      s.buildings.splice(s.buildings.indexOf(b), 1);
+      s.byId.delete(b.id);
+      s.grid[b.y * MAP_W + b.x] = 0;
+    }
+  }
+  return insertBuilding(s, kind, x, y);
+}
+
+/** Taps ground point (x, y) on the open map. */
+async function tapOnMap(page: Page, x: number, y: number): Promise<void> {
+  // Once the card has finished opening (it grows a little as it does).
+  await page.waitForFunction(() => document.getElementById('map')!.getAnimations().length === 0);
+  const card = await page.locator('#map canvas').evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    return { w: el.clientWidth, h: el.clientHeight, left: r.left, top: r.top, right: r.right, turned: matchMedia('(orientation: portrait)').matches };
+  });
+  const at = toCard(fitMap(card.w, card.h), x, y);
+  if (card.turned) await page.touchscreen.tap(card.right - at.y, card.top + at.x);
+  else await page.touchscreen.tap(card.left + at.x, card.top + at.y);
+}
+
+/** Where ground point (x, y) shows on the stage, as fractions of it. */
+const shownAt = (page: Page, x: number, y: number): Promise<{ x: number; y: number }> => page.evaluate(({ x, y }) => {
+  const stage = document.getElementById('stage')!;
+  const p = (window as GameWindow).meadowmere!.renderer.groundToScreen(x, y);
+  return { x: p.x / stage.clientWidth, y: p.y / stage.clientHeight };
+}, { x, y });
+
+test('the map opens beside the tools, and a tap on it takes the camera there', async ({ page }) => {
+  await openVillage(page, () => undefined);
+  const start = await view(page);
+  const button = page.getByRole('button', { name: 'Village map' });
+  await button.tap();
+  const map = page.getByRole('dialog', { name: 'Village map' });
+  await expect(map).toBeVisible();
+
+  // Small enough to leave the village and the tools in sight, with buttons a thumb can hit.
+  const box = await map.evaluate((card) => {
+    const el = card as HTMLElement;
+    const stage = document.getElementById('stage')!;
+    return { w: el.offsetWidth / stage.clientWidth, h: el.offsetHeight / stage.clientHeight };
+  });
+  expect(box.w).toBeLessThan(0.62);
+  expect(box.h).toBeLessThan(0.75);
+  for (const chip of await map.locator('button:visible').all()) {
+    expect(await chip.getAttribute('aria-label')).toBeTruthy();
+    expect(await chip.evaluate((el) => Math.min((el as HTMLElement).offsetWidth, (el as HTMLElement).offsetHeight))).toBeGreaterThanOrEqual(44);
+  }
+
+  // The quarry's hills, far off the screen the game opens on.
+  await tapOnMap(page, 60, 8);
+  await expect(map).toBeHidden();
+  await settled(page);
+  const at = await shownAt(page, 60, 8);
+  expect(at.x).toBeGreaterThan(0.15);
+  expect(at.x).toBeLessThan(0.85);
+  expect(at.y).toBeGreaterThan(0.2);
+  expect(at.y).toBeLessThan(0.8);
+
+  // Home again, one tap away on the map.
+  await button.tap();
+  await map.getByRole('button', { name: 'Town hall' }).tap();
+  await expect(map).toBeHidden();
+  await settled(page);
+  const home = await view(page);
+  expect(home.x).toBeCloseTo(start.x, 1);
+  expect(home.z).toBeCloseTo(start.z, 1);
+  expect(home.span).toBeCloseTo(start.span, 1);
+});
+
+test('the map names what wants the player and goes there', async ({ page }) => {
+  let home = 0;
+  await openVillage(page, (s) => {
+    s.coins = 50_000;
+    s.time = 5000;
+    const field = put(s, 'field', TOWNHALL_X - 6, TOWNHALL_Y + 6);
+    field.crop = { kind: 'wheat', plantedAt: 0 };
+    home = put(s, 'cottage', TOWNHALL_X + 7, TOWNHALL_Y - 6).id;
+  });
+  // The home has no water, work or shops; hold its mood down so the test does not wait for it to fall.
+  await page.evaluate((id) => { (window as GameWindow).meadowmere!.state.byId.get(id)!.happiness = 20; }, home);
+  const open = page.locator('#btn-town');
+  await open.tap();
+  const map = page.locator('#map');
+  await expect(map.getByRole('button', { name: 'Ready to collect' })).toBeVisible();
+  await map.getByRole('button', { name: 'Ready to collect' }).tap();
+  await settled(page);
+  let at = await shownAt(page, TOWNHALL_X - 5, TOWNHALL_Y + 7);
+  expect(Math.abs(at.x - 0.5)).toBeLessThan(0.3);
+
+  await page.evaluate((id) => { (window as GameWindow).meadowmere!.state.byId.get(id)!.happiness = 20; }, home);
+  await open.tap();
+  await map.getByRole('button', { name: 'Homes missing something' }).tap();
+  await expect(page.locator('#panel')).toBeVisible();
+  expect(await selected(page)).toBe(home);
+  await settled(page);
+  // Clear of its own panel.
+  const clear = await page.evaluate((id) => {
+    const g = (window as GameWindow).meadowmere!;
+    const b = g.state.byId.get(id)!;
+    const p = g.pagePoint(b.x + 2, b.y + 2);
+    return document.elementFromPoint(p.x, p.y)?.id;
+  }, home);
+  expect(clear).toBe('game');
+
+  await page.locator('#panel [data-act="close"]').first().tap();
+  await open.tap();
+  await map.getByRole('button', { name: /Land for sale/ }).tap();
+  await expect(page.locator('#panel [data-act="buy"]')).toBeVisible();
+  await settled(page);
+  const plot = await page.evaluate(() => ((window as GameWindow).meadowmere as unknown as Game).selectedPlot!);
+  at = await shownAt(page, (plot % PLOTS_X + 0.5) * PLOT_SIZE, (Math.floor(plot / PLOTS_X) + 0.5) * PLOT_SIZE);
+  expect(at.x).toBeGreaterThan(0.1);
+  expect(at.x).toBeLessThan(0.9);
+});
+
+test('equal upgrades are one card with a count, and each tap shows another of them', async ({ page }) => {
+  const ids: number[] = [];
+  await openVillage(page, (s) => {
+    s.coins = 50_000;
+    s.goods.wood = s.goods.stone = s.goods.planks = 50;
+    ids.push(put(s, 'cottage', TOWNHALL_X - 8, TOWNHALL_Y).id, put(s, 'cottage', TOWNHALL_X + 8, TOWNHALL_Y + 3).id);
+  });
+  const list = page.locator('#btn-upgrades');
+  const seen: number[] = [];
+  for (let i = 0; i < 2; i++) {
+    await list.tap();
+    const card = page.getByRole('button', { name: /^Cottage → .* 2 of them/ });
+    await expect(card).toHaveCount(1);
+    await expect(page.locator('#sheet')).not.toContainText(/\d+, \d+/);
+    await card.tap();
+    await expect(page.locator('#panel [data-act="upgrade"]')).toBeVisible();
+    await settled(page);
+    seen.push(await selected(page));
+  }
+  expect(seen.sort()).toEqual(ids.sort());
+});
+
+test('a tap on a roof opens that house, not what stands behind it, and never a tool beside the finger', async ({ page }) => {
+  let front = 0;
+  await openVillage(page, (s) => {
+    const field = put(s, 'field', TOWNHALL_X - 5, TOWNHALL_Y + 5);
+    field.crop = { kind: 'wheat', plantedAt: s.time };
+    front = put(s, 'cottage', TOWNHALL_X - 3, TOWNHALL_Y + 7).id;
+  });
+  const roof = await page.evaluate((id) => {
+    const g = (window as GameWindow).meadowmere!;
+    const b = g.state.byId.get(id)!;
+    return g.pagePoint(b.x + 1, b.y + 1, 1.3);
+  }, front);
+  await page.touchscreen.tap(roof.x, roof.y);
+  await expect(page.locator('#panel')).toBeVisible();
+  expect(await selected(page)).toBe(front);
+  await page.locator('#panel [data-act="close"]').first().tap();
+
+  // Just above the Water tool WebKit's click would snap to the button.
+  const near = await page.locator('#btn-water').evaluate((el) => {
+    const turned = matchMedia('(orientation: portrait)').matches;
+    const r = el.getBoundingClientRect();
+    return turned ? { x: r.right + 6, y: r.top + r.height / 2 } : { x: r.left + r.width / 2, y: r.top - 6 };
+  });
+  await page.touchscreen.tap(near.x, near.y);
+  await page.waitForTimeout(400);
+  await expect(page.locator('#palette')).toBeHidden();
+});
+
+test('two quick taps come closer to that place and, from close by, go back out', async ({ page }) => {
+  await openVillage(page, () => undefined);
+  const before = await view(page);
+  const point = await page.evaluate(() => {
+    const stage = document.getElementById('stage')!;
+    const g = (window as GameWindow).meadowmere as unknown as Game;
+    const at = g.renderer.screenToGround(stage.clientWidth * 0.4, stage.clientHeight * 0.55);
+    return { at, page: (window as GameWindow).meadowmere!.pagePoint(at.x, at.y) };
+  });
+  const twice = async (): Promise<void> => {
+    await page.touchscreen.tap(point.page.x, point.page.y);
+    await page.touchscreen.tap(point.page.x, point.page.y);
+    await expect.poll(async () => (await view(page)).span).not.toBeCloseTo(before.span, 3);
+    await settled(page);
+  };
+  await twice();
+  const close = await view(page);
+  expect(close.span).toBeLessThan(before.span * 0.7);
+  const now = await page.evaluate(({ x, y }) => (window as GameWindow).meadowmere!.pagePoint(x, y), point.at);
+  expect(Math.hypot(now.x - point.page.x, now.y - point.page.y)).toBeLessThan(2);
+  await page.waitForTimeout(400);
+  await page.touchscreen.tap(point.page.x, point.page.y);
+  await page.touchscreen.tap(point.page.x, point.page.y);
+  await expect.poll(async () => (await view(page)).span).toBeCloseTo(before.span, 1);
+});
+
+test('a sideways swipe turns the Build page, and Build opens again where it was left', async ({ page }) => {
+  await openVillage(page, () => undefined);
+  const build = page.locator('#toolbar [data-tool="build"]');
+  await build.tap();
+  await page.locator('#tabs [data-category="decor"], #tabs [data-category="nature"]').first().tap();
+  // On a phone the page shows as a number; the dots still say which is current.
+  const second = page.locator('#cards-pager .pager-dot').nth(1);
+  await expect(second).toHaveAttribute('aria-current', 'false');
+  const tab = await page.locator('#tabs .active').getAttribute('data-category');
+  const picked = await page.locator('#cards .card.active').getAttribute('data-kind');
+  const box = (await page.locator('#cards').boundingBox())!;
+  const turned = page.viewportSize()!.height > page.viewportSize()!.width;
+  const from = turned ? { x: box.x + box.width / 2, y: box.y + box.height * 0.8 } : { x: box.x + box.width * 0.8, y: box.y + box.height / 2 };
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x - (turned ? 0 : 120), from.y - (turned ? 120 : 0), { steps: 6 });
+  await page.mouse.up();
+  await expect(second).toHaveAttribute('aria-current', 'page');
+  // The swipe turned the page and picked nothing.
+  await expect(page.locator('#cards .card.active')).toHaveAttribute('data-kind', picked!);
+
+  await build.tap();
+  await expect(page.locator('#palette')).toBeHidden();
+  await build.tap();
+  await expect(page.locator('#tabs .active')).toHaveAttribute('data-category', tab!);
+  await expect(second).toHaveAttribute('aria-current', 'page');
+});
+
+test('picking the quarry shows the hills it goes in, and what is built stays clear of the menu', async ({ page }) => {
+  await openVillage(page, (s) => {
+    s.owned.fill(1);
+    s.level = 10;
+    s.xp = xpForLevel(10);
+    s.coins = 1e6;
+    s.goods.wood = s.goods.stone = s.goods.planks = 60;
+    s.buildings.find((b) => b.kind === 'townhall')!.kind = 'townhall_5';
+    s.era = 4;
+  });
+  await page.locator('#toolbar [data-tool="build"]').tap();
+  await page.locator(`#tabs [data-category="crafts"]`).tap();
+  const card = page.locator('#cards .card[data-kind="quarry"]');
+  for (let i = 0; i < 6 && !(await card.isVisible()); i++) await page.locator('#cards-row [data-page="next"]').tap();
+  await card.tap();
+  await settled(page);
+  await expect.poll(async () => (await view(page)).z).toBeLessThan(26);
+
+  // A cottage placed as low as a finger can reach above the menu.
+  await page.locator('#tabs [data-category="homes"]').tap();
+  await page.locator('#cards .card[data-kind="cottage"]').tap();
+  const low = await page.evaluate(() => {
+    const g = (window as GameWindow).meadowmere as unknown as Game;
+    const stage = document.getElementById('stage')!;
+    const menu = document.getElementById('palette')!;
+    const top = menu.offsetTop + document.getElementById('bottom')!.offsetTop;
+    const s = g.state;
+    for (let x = 60; x < stage.clientWidth - 60; x += 12) {
+      const at = g.renderer.screenToGround(x, top - 8);
+      const c = { x: Math.round(at.x - 1), y: Math.round(at.y - 1) };
+      let free = true;
+      for (let v = 0; v < 2; v++) for (let u = 0; u < 2; u++) {
+        const i = (c.y + v) * 96 + c.x + u;
+        if (s.grid[i] || s.water[i]) free = false;
+      }
+      const page = g.pagePoint(at.x, at.y);
+      if (free && document.elementFromPoint(page.x, page.y)?.id === 'game') return { ...c, page };
+    }
+    return null;
+  });
+  expect(low, 'free ground just above the menu').not.toBeNull();
+  await page.touchscreen.tap(low!.page.x, low!.page.y);
+  await expect.poll(() => page.evaluate(({ x, y }) => (window as GameWindow).meadowmere!.state.grid[y * 96 + x], low!)).not.toBe(0);
+  await page.waitForTimeout(200);
+  await settled(page);
+  const foot = await page.evaluate(({ x, y }) => {
+    const p = (window as GameWindow).meadowmere!.pagePoint(x + 1.9, y + 1.9);
+    return document.elementFromPoint(p.x, p.y)?.id;
+  }, low!);
+  expect(foot).toBe('game');
+});
+
+test('sliding a building to the edge of the screen moves the map on', async ({ page }) => {
+  await openVillage(page, (s) => { s.coins = 5000; });
+  await page.locator('#toolbar [data-tool="build"]').tap();
+  await page.locator('#cards .card[data-kind="cottage"]').tap();
+  await settled(page);
+  const before = await view(page);
+  const at = (fx: number, fy: number): Promise<{ x: number; y: number }> => page.evaluate(({ fx, fy }) => {
+    const stage = document.getElementById('stage')!;
+    const g = (window as GameWindow).meadowmere as unknown as Game;
+    const ground = g.renderer.screenToGround(stage.clientWidth * fx, stage.clientHeight * fy);
+    return (window as GameWindow).meadowmere!.pagePoint(ground.x, ground.y);
+  }, { fx, fy });
+  const from = await at(0.6, 0.45);
+  const edge = await at(0.985, 0.45);
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(edge.x, edge.y, { steps: 8 });
+  // To the right on the screen is towards larger x and smaller y.
+  await expect.poll(async () => (await view(page)).x).toBeGreaterThan(before.x + 3);
+  expect((await view(page)).z).toBeLessThan(before.z - 3);
+  await page.mouse.move(from.x, from.y, { steps: 4 });
+  await page.waitForTimeout(100);
+  const stopped = await view(page);
+  await page.waitForTimeout(400);
+  expect(await view(page)).toEqual(stopped);
+  await page.mouse.up();
+});

@@ -2,7 +2,8 @@
 
 import { describe, expect, it } from 'vitest';
 import { BUILDINGS, CATEGORIES, FAMILY_COLORS, familyName, familyOf, type BuildingKind, type Family } from '../src/sim/defs';
-import { paintRoof, roofPaint } from '../src/render/models';
+import { HOME_ROOF_MARK, HOME_WALL_MARK, ROOF_MARK, markPaint, paintRoof, roofPaint } from '../src/render/models';
+import { HOME_ROOFS, OTHER_ROOFS } from '../src/render/sky';
 import { ROOF_COLORS } from '../src/render/pack';
 
 const linear = (c: number): number => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
@@ -84,6 +85,37 @@ describe('colour-coded roofs', () => {
         }
       }
     }
+  });
+
+  it('gives each roof its own shade without it passing for another family', () => {
+    const families = Object.keys(FAMILY_COLORS) as Family[];
+    const mix = (a: number, b: number, t: number): number => a + (b - a) * t;
+    for (const [sight, matrix] of Object.entries(SIGHT)) {
+      const seen = (c: number[]): number[] => lab(matrix ? matrix.map((row) => Math.min(1, Math.max(0, row[0]! * c[0]! + row[1]! * c[1]! + row[2]! * c[2]!))) : c);
+      for (const family of families) {
+        const range = family === 'homes' ? HOME_ROOFS : OTHER_ROOFS;
+        for (const shade of [0, 0.5, 1]) {
+          for (const hue of family === 'homes' ? [0, 0.5, 1] : [0]) {
+            const color = rgb(FAMILY_COLORS[family]!).map((c, k) => Math.min(1, c * mix(range.dim, range.bright, shade)
+              * (family === 'homes' ? mix(HOME_ROOFS.brick[k]!, HOME_ROOFS.apricot[k]!, hue) : 1)));
+            const off = families.map((f) => deltaE(seen(color), seen(rgb(FAMILY_COLORS[f]!))));
+            expect(families[off.indexOf(Math.min(...off))], `${family} ${shade} ${hue} (${sight})`).toBe(family);
+          }
+        }
+      }
+    }
+  });
+
+  it('marks roofs and the walls of homes by the blue of their colour, and leaves lit windows alone', () => {
+    const roof = Uint8Array.from([1, 0, 0]);
+    const lit = Uint8Array.from([0, 0, 1]);
+    const blue = (home: boolean): number[] => {
+      const colors = new Float32Array(9).fill(0.5);
+      markPaint(colors, roof, lit, home);
+      return [2, 5, 8].map((o) => colors[o]! - 0.5);
+    };
+    expect(blue(false)).toEqual([ROOF_MARK, 0, 0]);
+    expect(blue(true)).toEqual([HOME_ROOF_MARK, HOME_WALL_MARK, 0]);
   });
 
   it('paints a roof its colour and keeps its light and shade, leaving the rest alone', () => {

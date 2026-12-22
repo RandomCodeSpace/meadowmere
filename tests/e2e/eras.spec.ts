@@ -14,7 +14,7 @@ import { recompute } from '../../src/sim/sim';
 import {
   TOWNHALL_X, TOWNHALL_Y, insertBuilding, newGame, placementError, townHall, upgradePrice, xpForLevel, type GameState,
 } from '../../src/sim/state';
-import { modelsFor } from '../../src/sim/variants';
+import { modelFor, modelsFor } from '../../src/sim/variants';
 import { SAVE_KEY, openGame, tapMap, test, waitForGame, type GameWindow } from './helpers';
 
 type EraRenderer = {
@@ -29,25 +29,20 @@ type EraRenderer = {
 
 /** Checks every building that has era looks (and the town hall) matches `era`. */
 async function expectAllModelsInEra(page: Page, era: number): Promise<void> {
-  const mismatches = await page.evaluate((expectedTable) => {
+  const { seed, buildings } = await page.evaluate((kinds) => {
     const g = (window as GameWindow).meadowmere!;
     const r = g.renderer as unknown as EraRenderer;
-    const bad: string[] = [];
-    for (const b of g.state.buildings) {
-      if (b.kind.startsWith('townhall')) {
-        const got = r.buildingModel(b.id);
-        if (got !== b.kind) bad.push(`hall#${b.id}: ${got} != ${b.kind}`);
-        continue;
-      }
-      const allowed = expectedTable[b.kind];
-      if (!allowed) continue;
-      const got = r.buildingModel(b.id);
-      if (!got || !allowed.includes(got)) bad.push(`${b.kind}#${b.id}: ${got} not in ${allowed.join('/')}`);
-    }
-    return bad;
-  }, Object.fromEntries(
-    (Object.keys(ERA_LOOKS) as BuildingKind[]).map((k) => [k, modelsFor(k, era)]),
-  ));
+    return {
+      seed: g.state.seed,
+      buildings: g.state.buildings.filter((b) => b.kind.startsWith('townhall') || kinds.includes(b.kind))
+        .map(({ id, kind, x, y }) => ({ id, kind, x, y, got: r.buildingModel(id) })),
+    };
+  }, Object.keys(ERA_LOOKS));
+  const mismatches: string[] = [];
+  for (const { id, kind, x, y, got } of buildings) {
+    const expected = modelsFor(modelFor(kind, x, y, seed), era)[0];
+    if (got !== expected) mismatches.push(`${kind}#${id}: ${got} != ${expected}`);
+  }
   expect(mismatches, `all buildings match era ${era}`).toEqual([]);
 }
 

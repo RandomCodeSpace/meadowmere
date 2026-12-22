@@ -19,7 +19,7 @@ import {
   TOWNHALL_X, TOWNHALL_Y, cropStage, newGame, placeBuilding, placementError, plantCrop, produceReady, xpForLevel,
   type GameState,
 } from '../../src/sim/state';
-import { welcomeBackLines } from '../../src/ui/hud';
+import { welcomeBackLines } from '../../src/ui/play';
 import { SAVE_KEY, openGame, snapshot, tapTool, test, waitForGame, type GameWindow } from './helpers';
 
 test.use({ serviceWorkers: 'block' });
@@ -117,20 +117,12 @@ test('after hours away the welcome-back sheet reports what really changed, and c
   await expect(sheet.locator('h2')).toHaveText(/welcome back/i);
   await expect(sheet).toContainText('2h 0m');
   const lines = sheet.locator('.summary > div');
-  const line = (pattern: RegExp) => lines.filter({ hasText: pattern });
-  // One line for each count that is not zero (the merchant may have come by too), and one more if the food ran out.
-  await expect(lines).toHaveCount(welcomeBackLines(away, expected.level).length);
-  await expect(line(/brought in/)).toHaveCount(away.tended > 0 ? 1 : 0);
-  if (away.tended > 0) await expect(line(/brought in/)).toContainText(String(away.tended));
-  await expect(line(/food store ran empty/)).toHaveCount(away.hungry ? 1 : 0);
-  const n = (value: number): string => value.toLocaleString('en-US');
-  await expect(line(/reached level/)).toContainText(`level ${expected.level}`);
-  await expect(line(/goals? completed/)).toContainText(`${away.goals} goal`);
-  await expect(line(/goals? completed/)).toContainText(`+${n(away.goalCoins)}`);
-  await expect(line(/in taxes/)).toContainText(`+${n(away.coins)}`);
-  if (away.ripe > 0) await expect(line(/ready to harvest/)).toContainText(String(away.ripe));
-  if (away.pens > 0) await expect(line(/to collect/)).toContainText(String(away.pens));
-  await expect(line(/moved in/)).toContainText(String(away.villagers));
+  const hints = welcomeBackLines(away, expected.level);
+  expect(hints.length).toBeLessThanOrEqual(3);
+  await expect(lines).toHaveCount(hints.length);
+  for (const [i, hint] of hints.entries()) await expect(lines.nth(i)).toContainText(hint.slice(hint.indexOf(' ') + 1));
+  await expect(sheet.locator('.page-turn')).toBeHidden();
+  if (away.hungry) await expect(lines.first()).toContainText('food store ran empty');
 
   // ---- And the sheet agrees with what changed in the running game ----
   const now = await snapshot(page);

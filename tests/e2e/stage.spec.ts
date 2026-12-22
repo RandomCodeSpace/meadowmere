@@ -134,8 +134,11 @@ test('the tool belt and corner buttons open water, goods, orders and return to t
     const renderer = (window as GameWindow).meadowmere!.renderer as unknown as Renderer;
     renderer.view.x += 4;
   });
+  // The map, and on it the way back to the town hall.
   await page.locator('#btn-town').tap();
-  expect(await view(page)).toEqual(start);
+  await page.locator('#map [data-map="hall"]').tap();
+  await expect(page.locator('#map')).toBeHidden();
+  await expect.poll(async () => Math.abs((await view(page)).x - start.x)).toBeLessThan(0.01);
 });
 
 test('all goods fit together and selecting wood does not sell it', async ({ page }) => {

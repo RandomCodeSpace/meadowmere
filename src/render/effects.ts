@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { MAP_H, MAP_W } from '../sim/defs';
 import { tileIndex } from '../sim/state';
 import { uploadFirst } from './upload';
+import { noiseTexture } from './noise';
 import { WildLand } from './wild';
 
 const TAU = Math.PI * 2;
@@ -52,6 +53,7 @@ uniform vec4 uSun;       // towards the sun or moon (xyz), strength of its glint
 uniform vec3 uSunColor;
 uniform vec4 uSheen;     // dullness (rain), path strength, path centre across the screen, sparkle
 uniform vec2 uScreen;    // drawing-buffer size in pixels
+uniform sampler2D uNoise; // soft tiling noise (noise.ts)
 varying vec2 vTile;
 
 // Rain on the pond: rings spreading from where drops land, one possible drop per
@@ -66,20 +68,32 @@ float rainRings(vec2 p, float time, float salt) {
   return (1.0 - t) * smoothstep(0.05, 0.0, abs(d - t * 0.42));
 }
 
-// Ripples of the current at one moment of its clock: streaks drawn out along
-// the flow, and their slope across it for the glints.
+// Short soft wavelets: flat crescents lying across the view, one in some cells of
+// a loose grid, each swelling and fading on its own beat. Never a long line.
+float wavelets(vec2 p, float share, float salt) {
+  vec2 g = vec2(p.x - p.y, p.x + p.y) * vec2(0.62, 0.95);
+  g.x += 0.5 * mod(floor(g.y), 2.0);
+  float h = fract(sin(dot(floor(g) + salt, vec2(127.1, 311.7))) * 43758.5453);
+  if (h > share) return 0.0;
+  vec2 at = fract(g) - vec2(0.5 + 0.24 * (fract(h * 57.31) - 0.5), 0.5 + 0.4 * (fract(h * 91.7) - 0.5));
+  float size = 0.7 + 0.5 * fract(h * 23.9);
+  float body = smoothstep(0.34, 0.06, abs(at.x) / size) * smoothstep(0.13, 0.03, abs(at.y + at.x * at.x * 1.5) / size);
+  return body * smoothstep(0.05, 0.95, sin(uPhase.x + h * 251.0));
+}
+
+// The current at one moment of its clock: soft patches of light drawn out along
+// the flow, and the slope of the surface for the glints.
 vec3 current(float along, float side) {
-  float wob = sin(along * 0.9 + side * 2.3) * 0.6;
-  float a = sin(side * 6.5 + wob + sin(along * 1.7) * 0.9);
-  float b = sin(along * 2.6 - side * 1.3 + wob);
-  float streak = smoothstep(0.55, 1.0, a) * (0.45 + 0.55 * b);
-  return vec3(streak, cos(side * 6.5 + wob) * 0.5, cos(along * 2.6 - side * 1.3) * 0.35);
+  float a = texture2D(uNoise, vec2(along * 0.085, side * 0.24)).r;
+  float b = texture2D(uNoise, vec2(along * 0.19 + 0.3, side * 0.43)).r;
+  return vec3(smoothstep(0.46, 0.72, a * 0.62 + b * 0.38), (a - 0.5) * 1.1, (b - 0.5) * 0.8);
 }
 
 void main() {
   vec2 uvField = (vTile + ${WATER_MARGIN}.5) / vec2(${FIELD_W}.0, ${FIELD_H}.0);
   vec4 field = texture2D(uField, uvField);
-  float cover = field.r;
+  // The banks wander a little, so a straight run of tiles is no ruled line.
+  float cover = field.r + (texture2D(uNoise, vTile * 0.105).r + texture2D(uNoise, vTile.yx * 0.27).r * 0.6 - 0.8) * 0.34 * (1.0 - abs(field.r * 2.0 - 1.0));
   // A soft-edged beach reaches a little way past the waterline.
   float beach = smoothstep(0.13, 0.27, cover);
   if (beach < 0.004) discard;
@@ -89,20 +103,18 @@ void main() {
   // Deeper still in the river's channel.
   vec3 color = mix(uShallow, uDeep, clamp(depth * (1.0 + 0.25 * river), 0.0, 1.0));
 
-  // Slow swell: two crossing waves that brighten and darken broad patches.
+  // Slow swell: broad soft patches of light and shade that drift in circles.
   vec2 p = vTile;
-  float swell = sin(p.x * 0.9 + p.y * 0.5 + uPhase.x) * sin(p.y * 1.1 - p.x * 0.4 + uPhase.y);
-  color *= 1.0 + swell * 0.05 * (1.0 - river);
-
-  // Glints: thin wavy bright lines, broken into short drifting dashes.
-  float lineA = sin(p.y * 4.6 + sin(p.x * 1.7 + uPhase.z) * 1.1 + uPhase.x * 2.0);
-  float dashA = sin(p.x * 1.3 + p.y * 0.7 - uPhase.y * 2.0);
-  float lineB = sin(p.x * 3.8 - p.y * 2.2 + sin(p.y * 1.9 - uPhase.z) * 0.9 - uPhase.y);
-  float dashB = sin(p.y * 1.6 - p.x * 0.5 + uPhase.x * 3.0);
-  float glint = smoothstep(0.955, 0.995, lineA) * smoothstep(0.1, 0.7, dashA)
-    + smoothstep(0.965, 0.998, lineB) * smoothstep(0.2, 0.8, dashB) * 0.7;
-  // The surface's tilt, for what it mirrors: from the same waves.
-  vec2 tilt = vec2(cos(p.y * 4.6 + uPhase.x * 2.0) * 0.12 + swell * 0.05, cos(p.x * 3.8 - p.y * 2.2 - uPhase.y) * 0.1);
+  vec2 driftA = vec2(cos(uPhase.z), sin(uPhase.z));
+  vec2 driftB = vec2(cos(uPhase.y), sin(uPhase.y));
+  float broadLight = texture2D(uNoise, p * 0.058 + driftA * 0.045).r;
+  float fineLight = texture2D(uNoise, p.yx * 0.163 - driftB * 0.05).r;
+  float swell = (broadLight * 0.6 + fineLight * 0.4 - 0.5) * 3.0;
+  color *= 1.0 + swell * 0.07 * (1.0 - 0.5 * river);
+  color = mix(color, uShallow * 1.1, smoothstep(0.12, 0.6, swell) * 0.2 * (1.0 - river));
+  float glint = wavelets(p, 0.3, 0.0);
+  // The surface's tilt, for what it mirrors: from the same patches.
+  vec2 tilt = vec2(fineLight - 0.5, broadLight - 0.5) * 0.42;
 
   // The river runs down the map, bending as its channel bends, faster in the
   // middle than by the banks. Two copies of the ripples, half a beat apart,
@@ -120,29 +132,26 @@ void main() {
     vec3 c1 = current(along - uFlow.z * speed + 1.7, side + 0.37);
     float w = abs(1.0 - 2.0 * fract(uFlow.y * 0.25));
     vec3 c = mix(c0, c1, w);
-    color = mix(color, uFoam, c.x * 0.3 * river * (0.4 + 0.6 * depth));
+    color = mix(color, uShallow * 1.16, c.x * 0.6 * river * (0.45 + 0.55 * depth));
     tilt = mix(tilt, vec2(c.y * dir.y - c.z * dir.x, c.y * -dir.x + c.z * dir.y) * 0.5, river);
-    glint *= 1.0 - 0.6 * river;
-    glint += smoothstep(0.82, 1.0, c.x) * 0.55 * river;
+    // The wavelets go down with the water.
+    float carried = mix(wavelets(p - dir * uFlow.y * speed, 0.36, 3.0), wavelets(p - dir * uFlow.z * speed + 0.5, 0.36, 7.0), w);
+    glint = mix(glint, carried, river);
     // Wakes trail downstream of posts and rocks in the current.
     float up = texture2D(uField, uvField - dir * vec2(0.55 / ${FIELD_W}.0, 0.55 / ${FIELD_H}.0) * 1.0).a;
     float up2 = texture2D(uField, uvField - dir * vec2(1.3 / ${FIELD_W}.0, 1.3 / ${FIELD_H}.0)).a;
-    wake = max(up, up2 * 0.7) * river * (0.55 + 0.45 * sin(along * 9.0 - uFlow.y * 6.0 + side * 3.0));
+    wake = max(up, up2 * 0.7) * river * (0.25 + 0.75 * c.x);
   }
   color = mix(color, uFoam, glint * (0.35 + 0.4 * depth) * (1.0 - uSheen.x * 0.7) * (1.0 - 0.6 * uFlow.w));
 
-  // Foam: a bright rim on the shore, and a band that laps in and out; on the
-  // river, broken lines of it drawn along the banks by the current.
+  // The water pales towards the shore and ends in one soft edge of foam, uneven
+  // and lapping in and out.
   float shore = 1.0 - smoothstep(0.5, 0.74, cover);
   float lap = 0.5 + 0.5 * sin(uPhase.w + p.x * 0.8 + p.y * 0.6);
-  float band = smoothstep(0.30, 0.42, shore) * (1.0 - smoothstep(0.50 + lap * 0.22, 0.60 + lap * 0.22, shore));
-  float rim = smoothstep(0.80, 0.93, shore);
+  float uneven = texture2D(uNoise, p * 0.31 + driftA * 0.03).r - 0.5;
+  color = mix(color, uShallow * 1.12, smoothstep(0.05, 0.75, shore) * 0.4);
   float posts = smoothstep(0.08, 0.45, field.a);
-  float foam = band * 0.55 * (1.0 - river * 0.4) + rim * 0.85 + posts * 0.6 + wake * 0.5;
-  if (river > 0.01) {
-    float streaks = smoothstep(0.35, 0.95, sin(p.y * 2.3 - uFlow.y * 2.2 + sin(p.x * 3.0) * 1.5)) * smoothstep(0.15, 0.55, shore);
-    foam += streaks * 0.4 * river;
-  }
+  float foam = smoothstep(0.62 + uneven * 0.55 - lap * 0.1, 0.98, shore) * 0.72 + posts * 0.5 + wake * 0.4;
   color = mix(color, uFoam, clamp(foam, 0.0, 1.0));
   if (uRain.x > 0.0) {
     float rings = rainRings(p * 1.7, uRain.y, 0.0) + rainRings(p * 1.7 + 0.5, uRain.y + 0.37, 9.0);
@@ -260,6 +269,7 @@ export class Water {
       uSunColor: { value: new THREE.Color(1, 1, 1) },
       uSheen: { value: this.sheen },
       uScreen: { value: this.screen },
+      uNoise: { value: noiseTexture() },
       ...wild.uniforms,
     };
     this.material = new THREE.ShaderMaterial({
@@ -514,6 +524,10 @@ export class Particles {
   private carry = new Float32Array(MAX_PARTICLES);
   /** How fast it tumbles over (turns per second, a leaf or a petal), or 0 for a round speck. */
   private tumble = new Float32Array(MAX_PARTICLES);
+  /** Smoke: how thick it is at its thickest (0 to 1), or 0 for a solid speck. It spreads and thins instead of shrinking. */
+  private soft = new Float32Array(MAX_PARTICLES);
+  /** Per speck, how thick its smoke is now, or 0 to draw the round dot. */
+  private haze = new THREE.InstancedBufferAttribute(new Float32Array(MAX_PARTICLES), 1).setUsage(THREE.DynamicDrawUsage);
   /** The wind, along the map (tiles per second). */
   private windX = 0;
   private windZ = 0;
@@ -523,8 +537,22 @@ export class Particles {
 
   constructor(scene: THREE.Scene, cameraQuaternion: THREE.Quaternion) {
     const material = new THREE.MeshBasicMaterial({ map: dotTexture(), transparent: true, depthWrite: false });
+    material.onBeforeCompile = (shader) => {
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nattribute float aHaze;\nvarying float vHaze;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvHaze = aHaze;');
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying float vHaze;')
+        .replace('#include <map_fragment>', `#include <map_fragment>
+          if (vHaze > 0.0) {
+            float edge = max(0.0, 1.0 - 2.0 * length(vMapUv - 0.5));
+            diffuseColor.a = vHaze * edge * edge * (3.0 - 2.0 * edge);
+          }`);
+    };
     this.material = material;
-    this.mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), material, MAX_PARTICLES);
+    const quad = new THREE.PlaneGeometry(1, 1);
+    quad.setAttribute('aHaze', this.haze);
+    this.mesh = new THREE.InstancedMesh(quad, material, MAX_PARTICLES);
     this.mesh.frustumCulled = false;
     this.mesh.matrixAutoUpdate = false;
     this.mesh.renderOrder = 15;
@@ -560,17 +588,18 @@ export class Particles {
   /**
    * `carry`: how much the wind takes it along (0 to 1). `tumble`: turns per
    * second for a flat thing (a leaf) that flips over as it falls, else 0.
+   * `soft`: how thick a puff of smoke is (0 to 1), or 0 for a solid speck.
    */
   spawn(
     x: number, y: number, z: number, vx: number, vy: number, vz: number,
-    life: number, size: number, weight: number, drag: number, color: THREE.Color, carry = 0, tumble = 0,
+    life: number, size: number, weight: number, drag: number, color: THREE.Color, carry = 0, tumble = 0, soft = 0,
   ): void {
     if (this.alive >= MAX_PARTICLES) return;
     const i = this.alive++;
     this.x[i] = x; this.y[i] = y; this.z[i] = z;
     this.vx[i] = vx; this.vy[i] = vy; this.vz[i] = vz;
     this.age[i] = 0; this.life[i] = life; this.size[i] = size; this.weight[i] = weight; this.drag[i] = drag;
-    this.carry[i] = carry; this.tumble[i] = tumble;
+    this.carry[i] = carry; this.tumble[i] = tumble; this.soft[i] = soft;
     const colors = this.mesh.instanceColor!.array as Float32Array;
     colors[i * 3] = color.r; colors[i * 3 + 1] = color.g; colors[i * 3 + 2] = color.b;
     this.colorDirty = true;
@@ -584,6 +613,7 @@ export class Particles {
     }
     const matrices = this.mesh.instanceMatrix.array as Float32Array;
     const colors = this.mesh.instanceColor!.array as Float32Array;
+    const haze = this.haze.array as Float32Array;
     const f = this.facing;
     let i = 0;
     while (i < this.alive) {
@@ -596,7 +626,7 @@ export class Particles {
           this.vx[i] = this.vx[last]!; this.vy[i] = this.vy[last]!; this.vz[i] = this.vz[last]!;
           this.age[i] = this.age[last]!; this.life[i] = this.life[last]!;
           this.size[i] = this.size[last]!; this.weight[i] = this.weight[last]!; this.drag[i] = this.drag[last]!;
-          this.carry[i] = this.carry[last]!; this.tumble[i] = this.tumble[last]!;
+          this.carry[i] = this.carry[last]!; this.tumble[i] = this.tumble[last]!; this.soft[i] = this.soft[last]!;
           colors[i * 3] = colors[last * 3]!; colors[i * 3 + 1] = colors[last * 3 + 1]!; colors[i * 3 + 2] = colors[last * 3 + 2]!;
           this.colorDirty = true;
         }
@@ -622,7 +652,15 @@ export class Particles {
       }
       // Grow in quickly, then shrink away over the second half of the life.
       const t = this.age[i]! / this.life[i]!;
-      const s = this.size[i]! * Math.min(1, t * 8) * (t < 0.5 ? 1 : 1 - (t - 0.5) * 2);
+      const soft = this.soft[i]!;
+      let s = this.size[i]! * Math.min(1, t * 8) * (t < 0.5 ? 1 : 1 - (t - 0.5) * 2);
+      if (soft > 0) {
+        // Smoke spreads as it rises, and thins out to nothing.
+        s = this.size[i]! * (0.4 + 0.9 * t);
+        haze[i] = Math.max(0.001, soft * Math.min(1, t * 7) * (1 - t));
+      } else {
+        haze[i] = 0;
+      }
       // A tumbling leaf shows its face, then its edge, as it turns over.
       const spin = this.tumble[i]!;
       const across = spin > 0 && this.y[i]! > 0.031 ? s * (0.25 + 0.75 * Math.abs(Math.sin(this.age[i]! * spin * Math.PI + i))) : s;
@@ -640,6 +678,7 @@ export class Particles {
     }
     // Send only the live specks to the graphics card, not the whole buffer.
     uploadFirst(this.mesh.instanceMatrix, this.alive, 16);
+    uploadFirst(this.haze, this.alive, 1);
     if (this.colorDirty) {
       uploadFirst(this.mesh.instanceColor!, this.alive, 3);
       this.colorDirty = false;

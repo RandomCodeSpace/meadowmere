@@ -9,7 +9,7 @@ import {
   TOWNHALL_X, TOWNHALL_Y, cropProgress, insertBuilding, newGame, plantCrop, type GameState,
 } from '../src/sim/state';
 import {
-  dayCount, dayPhase, emptySky, forecast, isNight, localDays, mistAt, seasonAt, skyAt, spellAt, spellWeather, spellWind,
+  dayCount, dayPhase, emptySky, fairMorningSeed, forecast, isNight, localDays, mistAt, seasonAt, skyAt, spellAt, spellWeather, spellWind,
   sunUp, timeOfDay, weatherAt,
 } from '../src/sim/weather';
 
@@ -70,6 +70,18 @@ describe('the clock', () => {
 });
 
 describe('weather', () => {
+  it('starts new valleys in clear weather without changing the weather of a saved seed', () => {
+    for (const start of [0, 1, 101, 4321, 0x7fffffff]) {
+      const seed = fairMorningSeed(start);
+      expect(weatherAt({ seed, time: 0, localClock: null })).toBe('clear');
+      expect(spellWeather(seed, 1)).toBe('clear');
+      expect(fairMorningSeed(seed)).toBe(seed);
+    }
+    const wet = Array.from({ length: 100 }, (_, i) => i).find(i => spellWeather(i, 0) === 'rain')!;
+    expect(fairMorningSeed(wet)).not.toBe(wet);
+    expect(spellWeather(wet, 0)).toBe('rain');
+  });
+
   it('follows from the seed and the time alone, so a reload shows the same sky', () => {
     const state = newGame(SEED);
     state.time = 12345;

@@ -11,7 +11,7 @@ import {
   type BuildingKind, type Category, type GoodKind,
 } from '../src/sim/defs';
 import {
-  animalModel, animalVariant, citizenBody, citizenHead, homeTrades, isChild, modelFor, petOf, tradeOf, wearsJobHead,
+  animalModel, animalVariant, citizenBody, citizenHead, homeTrades, isChild, modelFor, modelsFor, petOf, tradeOf, wearsJobHead,
 } from '../src/sim/variants';
 import { doorTile, setStressWalkers, stressWalkerCount } from '../src/sim/citizens';
 import { findPath, isWalkable } from '../src/sim/path';
@@ -30,7 +30,8 @@ import {
   type GameState,
 } from '../src/sim/state';
 import { VISITABLE } from '../src/sim/citizens';
-import { upgradeGains, welcomeBackLines } from '../src/ui/hud';
+import { upgradeGains } from '../src/ui/hud';
+import { welcomeBackLines } from '../src/ui/play';
 import { goalWaiting } from '../src/ui/guide';
 import {
   anyOrderFillable, availableGoods, buyError, cartSpot, buyFromMerchant, canFill, discardOrder, fillOrder, makeOrder,
@@ -1412,7 +1413,7 @@ describe('landmarks, workplaces and new decorations', () => {
 });
 
 describe('model variants', () => {
-  it('picks a tree or rock model per tile, the same every time', () => {
+  it('picks a home, tree or rock model per tile, the same every time', () => {
     for (const kind of Object.keys(MODEL_VARIANTS) as BuildingKind[]) {
       const seen = new Set<string>();
       for (let y = 0; y < 20; y++) {
@@ -1423,8 +1424,20 @@ describe('model variants', () => {
           seen.add(model);
         }
       }
-      // Every look-alike shows up in a patch of forest.
+      // Every look-alike shows up on the map.
       expect([...seen].sort(), kind).toEqual([...MODEL_VARIANTS[kind]!].sort());
+    }
+  });
+
+  it('keeps the veranda on the same plots when homes grow and materials change', () => {
+    for (let x = 0; x < MAP_W; x++) {
+      const house = modelFor('cottage_2', x, 6, SEED);
+      const grand = modelFor('cottage_3', x, 6, SEED);
+      expect(house === 'cottage_2_veranda').toBe(grand === 'cottage_3_veranda');
+      for (const model of [house, grand]) {
+        expect(modelsFor(model, 0)).toEqual([model]);
+        expect(modelsFor(model, 4)).toEqual([`${model}_brick`, `${model}_stone`, `${model}_timber`, model]);
+      }
     }
   });
 

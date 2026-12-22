@@ -3,7 +3,7 @@
 
 import { CHANGELOG, type ChangeEntry } from './changelog';
 import {
-  DAY_PHASES, SEASONS, IRRIGATION_GROWTH, SUNNY_HAPPINESS, WEATHER, ERAS, isKind, type Season,
+  SEASONS, IRRIGATION_GROWTH, SUNNY_HAPPINESS, WEATHER, ERAS, isKind, type Season,
   BASE_KIND, BUILDINGS, BUILD_LIMITS, CROPS, CROP_ORDER, GOODS, GOOD_INFO, MAX_LEVEL, MAX_SPEED, MOVE_IN_HAPPINESS, LEAVE_HAPPINESS, NEED_INFO,
   MATERIALS, NEED_ORDER, NEED_WEIGHTS, REGION_INFO, STAND_INS, type BuildingDef, type BuildingKind, type Category, type CropKind, type GoodKind,
   type NeedKind, type ProduceDef, PLOT_COUNT, FAMILY_COLORS, familyName, familyOf, type Family,
@@ -18,17 +18,19 @@ import type { BackupResult, BackupSummary, SaveData } from '../sim/save';
 import type { Cloud, Earlier } from '../cloud/sync';
 import { cropGrowthRate, weatherGrowthRate, weatherHappiness, type AwaySummary } from '../sim/sim';
 import {
-  atBuildLimit, buildingCount, cropProgress, cropStage, goodsStored, isIrrigated, produceProgress, produceReady, produceWaiting, refundOf, townHall, upgradeError, upgradePrice,
+  atBuildLimit, buildingCount, cropProgress, cropStage, goodsStored, isIrrigated, produceProgress, produceReady, produceWaiting, townHall, upgradeError, upgradePrice,
   xpForLevel, landError, plotLevel, plotPrice, plotsOwned, plotRect, regionAt,
   type Building, type GameState, type GoodCount, type Needs, type Order,
 } from '../sim/state';
 import { buyError, canFill, caravanHere, merchantHere, merchantOffer } from '../sim/trade';
+import { farmEffects, orderSource, removalDetails, skyDetails, welcomeBackLines } from './play';
 import { stage } from './stage';
 import { fitSheet, prepareSheet } from './pages';
+import { keepMapTapsOff, onSwipe } from './swipe';
 import { withIcons } from '../icons';
-import { dayPhase, forecast, seasonAt, seasonDay, spellAt, spellSeason, spellWind, sunUp, timeOfDay, weatherAt } from '../sim/weather';
+import { dayPhase, seasonAt, sunUp, timeOfDay, weatherAt } from '../sim/weather';
 import {
-  boostLines, cropPaceNote, cropSeasonLine, cropTag, momentAt, producePaceNote, produceRate, seasonArrival,
+  cropPaceNote, cropSeasonLine, cropTag, momentAt, producePaceNote, produceRate, seasonArrival,
 } from '../sim/seasons';
 import { fishKindsCaught, waterBonus } from '../sim/water';
 import { FISH, FISH_ORDER } from '../sim/defs';
@@ -104,7 +106,10 @@ export interface HudHandlers {
   reset(): void;
   /** The goal banner was tapped: help with the current goal. */
   goal(): void;
-  centreOnTown(): void;
+  /** Opens or closes the village map. */
+  map(): void;
+  /** Goes to a building, wherever it is, and opens its panel. */
+  show(building: Building): void;
   /** Sells up to `count` units of a good from the storehouse at base price. */
   sell(good: GoodKind, count: number): void;
   /** Fills or throws away the order with this id, and only that one. */
@@ -209,33 +214,21 @@ export function windWord(strength: number): string {
   return strength < 0.25 ? 'Calm' : strength < 0.5 ? 'A light breeze' : strength < 0.72 ? 'Breezy' : 'Gusty';
 }
 
-/**
- * The weather chip's bubble: the weather and the hour, the wind, what the
- * weather is doing for the village, and what is coming next (game seconds
- * pass as real ones while the game is open, whichever clock the day follows).
- */
-export function skyLines(state: GameState): string {
-  const kind = weatherAt(state);
-  const def = WEATHER[kind];
-  const t = timeOfDay(state);
-  const phase = DAY_PHASES.find((p) => p.phase === dayPhase(t))!.name;
-  const step = state.localClock === null ? 10 : 1;
-  const k = spellAt(state.time);
-  const season = SEASONS[seasonAt(state)];
-  const { day, of } = seasonDay(state);
-  const parts = [
-    `${season.emoji} ${season.name}, day ${day} of ${of}.`,
-    `${skyEmoji(state)} ${def.name} · ${phase}, ${clockText(t, step)} · ${windWord(spellWind(state.seed, k, spellSeason(state, k)))}.`,
-  ];
-  // What the season, the weather and the hour do for the farm, a line each.
-  parts.push(...boostLines(momentAt(state)));
-  if (weatherHappiness(state) > 0) parts.push(`😊 Sunshine lifts everyone's mood (+${SUNNY_HAPPINESS}).`);
-  const ahead = forecast(state, 2);
-  if (ahead.length > 0) {
-    const when = (seconds: number): string => `in ${Math.max(1, Math.round(seconds / 60))} min`;
-    parts.push(`Later: ${ahead.map((f) => `${WEATHER[f.kind].emoji} ${WEATHER[f.kind].name.toLowerCase()} ${when(f.in)}`).join(', then ')}.`);
-  }
-  return parts.join(' ');
+/** A snapshot when the player taps the clock. Keep farm details off the forecast. */
+function skyPanel(state: GameState): string {
+  const { level, xp, remaining, season, day, of, now, wind, later, best } = skyDetails(state);
+  const next = remaining === null ? 'Top level' : number(remaining) + ' XP to level ' + (level + 1);
+  const time = clockText(timeOfDay(state), state.localClock === null ? 10 : 1);
+  const ahead = later.map(({ weather, minutes }) =>
+    '<div>' + weather.emoji + '<b>' + weather.name + '</b>In ' + minutes + ' min</div>').join('');
+  const crops = best.map(c => '<span>' + c.emoji + ' ' + c.name + '</span>').join('');
+  return '<button class="close" data-act="close" aria-label="Close">✕</button>'
+    + `<h2>${season.emoji} ${season.name}, day ${day} of ${of}</h2>`
+    + `<div class="sky-xp">⭐ Level ${level} · ${number(xp)} XP <small>${next}</small></div>`
+    + `<div class="forecast"><div>${skyEmoji(state)}<b>${now.name}</b>${time} · ${windWord(wind)}</div>`
+    + (ahead || '<div>No change ahead</div>') + '</div>'
+    + `<div class="sky-crops"><b>In season</b>${crops}</div>`
+    + '<button class="btn plain" data-act="farm-weather">Effects on the farm ›</button>';
 }
 
 export function formatTime(seconds: number): string {
@@ -282,6 +275,23 @@ export function upgradeGains(from: BuildingDef, to: BuildingDef): string {
     if (batch.length) gains.push(`${batch.join(' ')} a batch`);
   }
   return gains.length ? `Improved: ${gains.join(', ')}.` : '';
+}
+
+/** Buildings ready to improve, gathered by kind: each kind has the same upgrade at the same price. */
+export function groupUpgrades(ready: readonly Building[]): Building[][] {
+  const groups = new Map<BuildingKind, Building[]>();
+  for (const b of ready) {
+    const same = groups.get(b.kind);
+    if (same) same.push(b);
+    else groups.set(b.kind, [b]);
+  }
+  return [...groups.values()];
+}
+
+/** Of the buildings of `kind` ready to improve, the one after `shown` (the id shown last), going round. */
+export function nextUpgrade(ready: readonly Building[], kind: BuildingKind, shown?: number): Building | undefined {
+  const same = ready.filter((b) => b.kind === kind);
+  return same[(same.findIndex((b) => b.id === shown) + 1) % (same.length || 1)];
 }
 
 type MaterialKind = typeof MATERIALS[number];
@@ -406,7 +416,7 @@ function eraFigure(need: EraNeed): string {
   return `${number(Math.floor(need.have))}/${number(need.need)}${need.kind === 'happiness' ? '%' : ''}`;
 }
 
-export type SheetKind = 'settings' | 'cloud' | 'happiness' | 'storehouse' | 'orders' | 'merchant' | 'fishbook' | 'welcome' | 'upgrades' | 'perks' | 'other';
+export type SheetKind = 'sky' | 'removal' | 'settings' | 'cloud' | 'happiness' | 'storehouse' | 'orders' | 'merchant' | 'fishbook' | 'welcome' | 'upgrades' | 'perks' | 'other';
 
 
 /** One line for a build card: what the animals or workers make, how often, and what it pays. */
@@ -490,38 +500,16 @@ function perkPrice(perk: PerkKind): string {
   return `🪙 ${number(def.cost)}${def.stone ? ` · 🪨 ${def.stone}` : ''}`;
 }
 
+function seasonKey(state: GameState): string {
+  const season = SEASONS[seasonAt(state)];
+  return season.emoji + ' ' + season.name + ' · 📈 Grows faster · 📉 Grows slower';
+}
+
 function fieldCards(state: GameState, b: Building): string {
   const repeat = state.perks.has('replant');
   const once = repeat ? `<button class="card${b.assign ? '' : ' active'}" data-act="assign" data-crop="" aria-label="Stop replanting" title="Stop replanting">✋</button>` : '';
   const crops = CROP_ORDER.map(crop => seedCard(state, crop, b.assign === crop, repeat ? 'assign' : 'plant'));
   return `<div class="keep">${once}${crops.join('')}</div>`;
-}
-
-/** Lines shown in the welcome-back sheet for an away summary. */
-export function welcomeBackLines(summary: AwaySummary, level?: number): string[] {
-  const lines: string[] = [];
-  if (summary.levels > 0) lines.push(`⭐ You reached level ${level ?? ''}`.trim());
-  if (summary.goals > 0) lines.push(`🎯 ${summary.goals} goal${summary.goals === 1 ? '' : 's'} completed, +${number(summary.goalCoins)} coins`);
-  if (summary.coins > 0) lines.push(`🪙 +${number(summary.coins)} coins in taxes`);
-  if (summary.allowance > 0) lines.push(`🏛️ +${number(summary.allowance)} coins from the town hall allowance`);
-  if (summary.tended > 0) {
-    const seed = summary.seedCoins > 0 ? `, −${number(summary.seedCoins)} coins of seed` : '';
-    lines.push(`🧺 Villagers brought in ${summary.tended} harvest${summary.tended === 1 ? '' : 's'} themselves when the food ran low${seed}`);
-  }
-  if (summary.automated > 0) lines.push(`⚙️ The hands brought in ${summary.automated} harvest${summary.automated === 1 ? '' : 's'} and batch${summary.automated === 1 ? '' : 'es'} for you`);
-  if (summary.stuck > 0) lines.push(`📦 Storage limits reached. ${summary.stuck} building${summary.stuck === 1 ? ' waits' : 's wait'} for room. Sell some goods.`);
-  if (summary.ripe > 0) lines.push(`🌾 ${summary.ripe} field${summary.ripe === 1 ? ' is' : 's are'} ready to harvest`);
-  if (summary.pens > 0) lines.push(`🥚 ${summary.pens} pen${summary.pens === 1 ? ' has' : 's have'} something to collect`);
-  if (summary.villagers > 0) lines.push(`👋 ${summary.villagers} new villager${summary.villagers === 1 ? '' : 's'} moved in`);
-  if (summary.villagers < 0) lines.push(`😢 ${-summary.villagers} villager${summary.villagers === -1 ? '' : 's'} moved away`);
-  if (summary.orders > 0) lines.push(`📋 ${summary.orders} new order${summary.orders === 1 ? '' : 's'} at the town hall`);
-  if (summary.merchant === 'here') lines.push('🧳 A travelling merchant is parked by the town hall');
-  if (summary.merchant === 'came') lines.push('🧳 A travelling merchant came by while you were away');
-  if (summary.caravan) lines.push('🐫 A caravan waits at the stop on the western road with a big order');
-  if (lines.length === 0) lines.push('All quiet. Nothing changed.');
-  // Taxes stop when the food runs out, so say so when that is why there were few.
-  if (summary.hungry) lines.push('🍞 The food store ran empty, so taxes stopped. Harvest to get them going.');
-  return lines;
 }
 
 export class Hud {
@@ -547,6 +535,8 @@ export class Hud {
   private upgrades = $('#btn-upgrades');
   private upgradeKey = '';
   private readyUpgrades: Building[] = [];
+  /** Of several buildings with the same upgrade, the one shown last: the next tap shows the next one. */
+  private shownUpgrade: Partial<Record<BuildingKind, number>> = {};
   private xpFill = $('#xp-fill');
   private ui = $('#ui');
   private quest = $('#quest');
@@ -575,6 +565,9 @@ export class Hud {
   private palettePage = 0;
   private palettePerPage = 0;
   private palettePageScope = '';
+  /** The page each tab was left on, and whether the menu now opening goes back to it. */
+  private pageOf: Record<string, number> = {};
+  private returning = false;
   private paletteSelectedKey = '';
   private palettePagerKey = '';
   private cardsWrapWidth = 0;
@@ -601,8 +594,6 @@ export class Hud {
   private plot: number | null = null;
   private panelKey = '';
   private paletteKey = '';
-  private removeArmed = 0;
-  private removeKind?: BuildingKind;
   private upgradeNoteKey = '';
   private lastCoins = 0;
   private state: GameState | null = null;
@@ -630,6 +621,7 @@ export class Hud {
   private buttonPointer: number | null = null;
 
   constructor(private handlers: HudHandlers, private settings: Settings, private baseUrl: string) {
+    keepMapTapsOff(this.ui);
     // Replacing a button between press and release cancels the browser's click.
     this.ui.addEventListener('pointerdown', (e) => {
       if ((e.target as Element).closest('button')) this.buttonPointer = e.pointerId;
@@ -647,7 +639,7 @@ export class Hud {
       handlers.click();
       const type = button.dataset.tool as Tool['type'];
       if (this.tool.type === type) handlers.setTool({ type: 'none' });
-      else if (type === 'build') handlers.setTool({ type: 'build', kind: this.kindFor(this.category) });
+      else if (type === 'build') this.reopen(this.category);
       else if (type === 'seed') handlers.setTool({ type: 'seed', crop: this.lastCrop });
     });
 
@@ -663,7 +655,7 @@ export class Hud {
     });
     $('#btn-town').addEventListener('click', () => {
       handlers.click();
-      handlers.centreOnTown();
+      handlers.map();
     });
     this.upgrades.addEventListener('click', () => {
       if (!this.state) return;
@@ -679,7 +671,7 @@ export class Hud {
       // A tab with nothing to build yet still opens, to show what is coming, and says what opens it.
       const lock = this.state ? tabLock(this.state, buildTab(this.category).kinds) : null;
       if (lock && this.state) this.toast(tabLockText(this.state, this.category, lock), 'info');
-      handlers.setTool({ type: 'build', kind: this.kindFor(this.category) });
+      this.reopen(this.category);
     });
 
     // On phones, tap the info button to read the description over the cards.
@@ -703,6 +695,11 @@ export class Hud {
       if (!dot) return;
       handlers.click();
       this.setPalettePage(Number(dot.dataset.pageIndex));
+    });
+    onSwipe(this.cardsWrap, (by) => this.setPalettePage(this.palettePage + by), () => this.cards);
+    onSwipe(this.sheetCard, (by) => {
+      const button = this.sheetCard.querySelector<HTMLButtonElement>(`.page-turn:not([hidden]) [data-turn="${by}"]`);
+      button?.click();
     });
     // The goal guide dispatches this when its target card is on another page.
     this.cards.addEventListener('reveal-card', (e) => {
@@ -813,9 +810,7 @@ export class Hud {
     this.sky.addEventListener('click', () => {
       handlers.click();
       if (!this.state) return;
-      const { xp, level } = this.state;
-      const next = level >= MAX_LEVEL ? 'Top level' : `${Math.max(0, Math.ceil(xpForLevel(level + 1) - xp))} XP to level ${level + 1}`;
-      this.toast(`Level ${level}, ${xp} XP. ${next}. ${skyLines(this.state)}`, 'info');
+      this.openSheet(skyPanel(this.state), 'sky');
     });
     $('#btn-settings').addEventListener('click', () => {
       handlers.click();
@@ -856,6 +851,14 @@ export class Hud {
     if (remembered && this.state && !atBuildLimit(this.state, remembered)) return remembered;
     const kinds = category === 'water' ? kindsIn('water') : buildTab(category).kinds;
     return (this.state && kinds.find((kind) => kindOpen(this.state!, kind) && !atBuildLimit(this.state!, kind))) || remembered || kinds[0]!;
+  }
+
+  /** Opens Build on a tab as it was left: the same card picked and the same page showing. */
+  private reopen(category: Category): void {
+    const kind = this.kindFor(category);
+    this.returning = kind === this.lastKind[category];
+    this.handlers.setTool({ type: 'build', kind });
+    this.returning = false;
   }
 
   // ---- Per-frame-ish refresh ------------------------------------------------
@@ -1017,7 +1020,7 @@ export class Hud {
   /** Upgrade cards use the same picture as their building in Build. */
   private buildingPicture(kind: BuildingKind): string {
     const def = BUILDINGS[kind];
-    return def.flat || STAND_INS[kind]
+    return STAND_INS[kind]
       ? `<span class="glyph">${def.emoji}</span>`
       : `<img src="${this.baseUrl}thumbs/${kind}.png" alt="" draggable="false">`;
   }
@@ -1034,6 +1037,13 @@ export class Hud {
     if (rebuilt) {
       this.paletteKey = key;
       this.refreshTabs(state, tool.type === 'build');
+      this.palette.querySelector('.tool-note')?.remove();
+      const note = tool.type === 'seed' && CROP_ORDER.some(c => state.level >= CROPS[c].level && cropTag(c, seasonAt(state)))
+        ? seasonKey(state)
+        : tool.type === 'build' && tool.kind === 'canal'
+          ? 'Mark each tile from the water’s edge. Villagers dig the canal.'
+          : '';
+      if (note) this.palette.insertAdjacentHTML('afterbegin', withIcons('<div class="tool-note">' + note + '</div>'));
       let html = '';
       if (tool.type === 'build') {
         for (const kind of buildTab(this.category).kinds) {
@@ -1075,7 +1085,9 @@ export class Hud {
       this.palettePageScope = scope;
       this.paletteSelectedKey = selectedKey;
       this.palettePagerKey = '';
-      if (hasCards) this.layoutCardsPage(followSelection);
+      const left = this.returning ? this.pageOf[scope] : undefined;
+      if (left !== undefined) this.palettePage = left;
+      if (hasCards) this.layoutCardsPage(followSelection && left === undefined);
       else this.cardsWrap.classList.remove('paged');
       this.lastPaletteCoins = -1;
       this.lastPaletteWood = -1;
@@ -1193,6 +1205,7 @@ export class Hud {
   }
 
   private applyPalettePage(pageCount: number): void {
+    this.pageOf[this.palettePageScope] = this.palettePage;
     const paged = pageCount > 1;
     const start = this.palettePage * this.palettePerPage;
     const end = start + this.palettePerPage;
@@ -1228,16 +1241,17 @@ export class Hud {
 
   // ---- Selected building panel ------------------------------------------------
 
-  /** Bubbles and the details panel use the same second tap for valuable or occupied buildings. */
+  /** Keep the refund and final decision away from the original Clear button. */
   requestRemoval(b: Building): void {
-    if (!b.construction && BUILDINGS[b.kind].cost <= 30 && b.residents === 0 && !b.crop) {
-      this.handlers.remove(b.id);
-      return;
-    }
-    if (this.selected !== b) this.handlers.select(b);
-    this.removeKind = b.kind;
-    this.removeArmed = performance.now() + 3000;
-    this.panelKey = '';
+    if (!this.state) return;
+    const { action, loss, refund, question } = removalDetails(this.state, b);
+    this.openSheet('<h2>' + question + '</h2>'
+      + '<p>' + loss + (refund ? ' You get ' + number(refund) + ' 🪙 back.' : '') + '</p>'
+      + '<div class="sheet-actions"><button class="btn" data-act="close">Keep</button>'
+      + '<button class="btn danger" data-act="remove-confirm" disabled data-id="' + b.id + '" data-kind="' + b.kind + '">' + action + '</button></div>', 'removal');
+    // A double tap on a bubble could land inside the sheet while it opens.
+    const confirm = this.sheetCard.querySelector<HTMLButtonElement>('[data-act="remove-confirm"]')!;
+    setTimeout(() => { confirm.disabled = false; }, 350);
   }
 
   select(building: Building | null): void {
@@ -1246,7 +1260,6 @@ export class Hud {
     this.plot = null;
     this.panelKey = '';
     this.panelPressed = false;
-    this.removeArmed = 0;
     if (this.state) this.refreshPanel(this.state);
   }
 
@@ -1256,7 +1269,6 @@ export class Hud {
     this.plot = plot;
     this.panelKey = '';
     this.panelPressed = false;
-    this.removeArmed = 0;
     if (this.state) this.refreshPanel(this.state);
   }
 
@@ -1305,7 +1317,6 @@ export class Hud {
     const isHome = !site && !!def.housing;
     if (isHome !== this.panel.classList.contains('home')) this.panel.classList.toggle('home', isHome);
     const stage = !site && b.kind === 'field' ? cropStage(state, b) : 0;
-    const armed = this.removeKind === b.kind && this.removeArmed > performance.now();
     const upgrade = !site && def.upgradeTo ? upgradeError(state, b) ?? 'ok' : '';
     const ready = !site && produceReady(state, b);
     const waiting = !site && produceWaiting(state, b);
@@ -1320,7 +1331,7 @@ export class Hud {
     const siteKey = site ? `${site.kind}:${site.startedAt}` : '';
     const perks = perksFor(b.kind);
     const perkKey = perks.length ? `${state.perkRev}|${b.stuck}|${state.era}` : '';
-    const key = `${b.id}|${b.kind}|${siteKey}|${b.crop?.kind ?? ''}|${stage === 3 ? 'ripe' : stage ? 'growing' : ''}|${state.level}|${armed}|${state.harvestBonus}|${upgrade}|${ready}|${waiting}|${waitHave}|${met}|${pace}|${b.kind === 'field' ? seasonAt(state) : ''}|${perkKey}`;
+    const key = `${b.id}|${b.kind}|${siteKey}|${b.crop?.kind ?? ''}|${stage === 3 ? 'ripe' : stage ? 'growing' : ''}|${state.level}|${state.harvestBonus}|${upgrade}|${ready}|${waiting}|${waitHave}|${met}|${pace}|${b.kind === 'field' ? seasonAt(state) : ''}|${perkKey}`;
 
     if (key !== this.panelKey) {
       this.panelKey = key;
@@ -1332,7 +1343,6 @@ export class Hud {
       if (site) {
         const target = BUILDINGS[site.kind];
         const mats = materialCost(target);
-        const refund = refundOf(state, b);
         const facts = [
           `🪙 ${number(target.cost)}`,
           ...mats.map((m) => `${GOOD_INFO[m.good].emoji} ${m.count} ${GOOD_INFO[m.good].name.toLowerCase()}`),
@@ -1340,11 +1350,8 @@ export class Hud {
         title = `🚧 Building ${target.name}`;
         body = `<p>Under construction · <span data-dyn="left"></span></p>`
           + '<div class="bar green"><i data-dyn="growth"></i></div>'
-          + (armed ? `<p>Get ${number(refund)} 🪙 back. Materials will be lost.</p>`
-            : `<div class="facts">${facts.map((f) => `<span class="fact">${f}</span>`).join('')}</div>`);
-        actions = armed
-          ? `<button class="btn danger" data-act="remove-confirm">Tap again to cancel</button>`
-          : '<button class="btn plain" data-act="remove">Cancel build</button>';
+          + '<div class="facts">' + facts.map(f => '<span class="fact">' + f + '</span>').join('') + '</div>';
+        actions = '<button class="btn plain" data-act="remove">Cancel build</button>';
       } else if (def.housing) {
         body = `<div class="facts"><span class="fact" data-dyn="residents"></span><span class="fact" data-dyn="mood"></span></div>`
           + `<div class="needs">${NEED_ORDER.map((need) => `<span class="need-label"><i>${NEED_INFO[need].emoji}</i> <small>${NEED_INFO[need].name}</small></span>`
@@ -1446,10 +1453,7 @@ export class Hud {
         }
       }
       if (!site && def.removable !== false) {
-        const refund = refundOf(state, b);
-        actions += armed
-          ? `<button class="btn danger" data-act="remove-confirm">Tap again to clear</button>`
-          : `<button class="btn plain" data-act="remove">🧹 Clear${refund ? `<span class="more"> (+${refund} 🪙)</span>` : ''}</button>`;
+        actions += '<button class="btn plain" data-act="remove">🧹 Clear</button>';
       }
       if (automated(state, b)) title += ' <small class="auto-tag">⚙️ Auto</small>';
       // The colour of its roof, named: what the building is for.
@@ -1544,7 +1548,6 @@ export class Hud {
       case 'collect': this.handlers.collect(b.id); break;
       case 'plant': this.handlers.plant(b.id, target.dataset.crop as CropKind); break;
       case 'remove': this.requestRemoval(b); break;
-      case 'remove-confirm': if (this.removeKind === b.kind) this.handlers.remove(b.id); break;
       case 'upgrade': this.handlers.upgrade(b.id, target.dataset.to as BuildingKind); break;
       case 'orders':
         this.handlers.select(null);
@@ -1601,7 +1604,8 @@ export class Hud {
   toast(text: string, kind: 'good' | 'bad' | 'info' = 'info'): void {
     const el = document.createElement('div');
     el.className = `toast ${kind}`;
-    setText(el, text);
+    // The coin is an inline image, so a space alone can leave it on a line of its own.
+    setHtml(el, escapeHtml(text).replace(/([+−]?[\d,]+) 🪙/g, '<span class="coin-amount">$1 🪙</span>'));
     this.toasts.append(el);
     while (this.toasts.children.length > 2) this.toasts.firstElementChild!.remove();
     setTimeout(() => el.remove(), 3100);
@@ -1728,6 +1732,8 @@ export class Hud {
     this.lastKind = {};
     this.lastCrop = 'wheat';
     this.palettePage = 0;
+    this.pageOf = {};
+    this.shownUpgrade = {};
     this.palettePageScope = '';
     this.paletteSelectedKey = '';
     this.palettePagerKey = '';
@@ -1829,7 +1835,7 @@ export class Hud {
         `<button data-guide-crop="${crop}" aria-pressed="${crop === this.guideCrop}">${CROPS[crop].emoji} ${CROPS[crop].name}</button>`).join('') + '</div>'
         + `<div class="crop-notes"><b>${c.name}</b> · 🪙 ${c.cost} · ⏱️ ${formatTime(c.growTime)} · +${c.goods} ${c.emoji} (🪙 ${c.price} each) · +${c.food} 🍞<br>${cropSeasonLine(this.guideCrop, seasonAt(this.state))}</div>`
         + '<div class="icon-key"><span><i class="toy"></i> Build</span><span><i class="toy seed"></i> Plant</span><span><i class="toy water"></i> Water</span><span><i class="toy bag"></i> Goods</span>'
-        + '<span>📋 <i class="toy bird"></i> Orders</span><span>⚙️ Automation</span><span>🏛️ <i class="toy town"></i> Town Hall</span><span>📦 Storehouse</span>'
+        + '<span>📋 <i class="toy bird"></i> Orders</span><span>⚙️ Automation</span><span>🗺️ <i class="toy town"></i> Map</span><span>📦 Storehouse</span>'
         + '<span>🐟 Fish book</span><span>🧳 Merchant</span><span>✋ Stop replanting</span><span>🔒 Unlock level</span>'
         + `<span>📈 In season</span><span>📉 Slow now</span><span>${binIcon} Throw away</span><span>✅ Fill order</span></div>`;
     }
@@ -2077,8 +2083,9 @@ export class Hud {
     const have = state.goods[item.good];
     const g = GOOD_INFO[item.good];
     const label = `${g.name} · ${have} in stock, ${item.count} needed`;
-    return `<span class="want${have >= item.count ? ' ok' : ''}" role="img" aria-label="${label}" title="${label}">`
-      + `${g.emoji}<span>${have}<small>/${item.count}</small></span></span>`;
+    const content = `${g.emoji}<span>${have}<small>/${item.count}</small></span>`;
+    if (have >= item.count) return `<span class="want ok" role="img" aria-label="${label}">${content}</span>`;
+    return `<button class="want" data-act="source" data-good="${item.good}" aria-label="${label}. Find source">${content}</button>`;
   }
 
   private upgradesHtml(state: GameState): string {
@@ -2086,17 +2093,20 @@ export class Hud {
     let html = '<button class="close" data-act="close" aria-label="Close">✕</button>';
     if (ready.length) {
       html += `<h2>Ready to upgrade · ${ready.length}</h2>`;
-      for (let i = 0; i < ready.length; i += 4) {
+      // One card for each kind of building, with how many there are; a tap goes to one of them on the map.
+      const cards = groupUpgrades(ready);
+      for (let i = 0; i < cards.length; i += 4) {
         html += '<div class="upgrade-row">';
-        for (const b of ready.slice(i, i + 4)) {
+        for (const same of cards.slice(i, i + 4)) {
+          const b = same[0]!;
           const def = BUILDINGS[b.kind];
           const next = BUILDINGS[def.upgradeTo!];
           const costs = materialCost(next);
           const price = upgradePrice(b.kind);
           const costLabel = `${price} coins` + costs.map(m => `, ${m.count} ${GOOD_INFO[m.good].name}`).join('');
-          const label = `${def.name} → ${next.name} · Tile ${b.x}, ${b.y}`;
+          const label = `${def.name} → ${next.name}${same.length > 1 ? ` · ${same.length} of them` : ''}`;
           html += `<button class="btn plain" data-act="view-upgrade" data-id="${b.id}" title="${label}" aria-label="${label} · ${costLabel}">`
-            + `${this.buildingPicture(BASE_KIND[b.kind])}<span>${next.name}</span><small>🗺️ ${b.x}, ${b.y}</small>`
+            + `${this.buildingPicture(BASE_KIND[b.kind])}<span>${next.name}</span><small>🗺️${same.length > 1 ? ` ×${same.length}` : ''}</small>`
             + `<small class="price">🪙 ${price} ${goodsLine(costs)}</small></button>`;
         }
         html += '</div>';
@@ -2245,6 +2255,24 @@ export class Hud {
     switch (target.dataset.act) {
       case 'close':
         this.closeSheet();
+        return;
+      case 'remove-confirm': {
+        const b = this.state?.byId.get(Number(target.dataset.id));
+        this.closeSheet();
+        // A site may have finished while the player was deciding.
+        if (b && b.kind === target.dataset.kind) this.handlers.remove(b.id);
+        return;
+      }
+      case 'farm-weather': {
+        if (!this.state) return;
+        const lines = farmEffects(this.state);
+        this.openSheet('<button class="close" data-act="close" aria-label="Close">✕</button><h2>On the farm</h2>'
+          + lines.map(line => '<p>' + line + '</p>').join('')
+          + '<button class="btn plain" data-act="forecast">‹ Forecast</button>', 'sky');
+        return;
+      }
+      case 'forecast':
+        if (this.state) this.openSheet(skyPanel(this.state), 'sky');
         return;
       case 'perk-buy':
         this.handlers.buyPerk(target.dataset.perk as PerkKind);
@@ -2398,12 +2426,23 @@ export class Hud {
       case 'show-storehouse':
         this.showStorehouse();
         return;
+      case 'source': {
+        if (!this.state) return;
+        const { building, tool, hint } = orderSource(this.state, target.dataset.good as GoodKind);
+        this.closeSheet();
+        if (building) this.handlers.select(building);
+        else this.handlers.setTool(tool);
+        this.toast(hint);
+        return;
+      }
       case 'view-upgrade': {
         const b = this.state?.byId.get(Number(target.dataset.id));
         // If supplies changed during the press, the details show what is missing.
         if (b) {
+          const next = nextUpgrade(this.readyUpgrades, b.kind, this.shownUpgrade[b.kind]) ?? b;
+          this.shownUpgrade[b.kind] = next.id;
           this.closeSheet();
-          this.handlers.select(b);
+          this.handlers.show(next);
         }
         return;
       }
@@ -2414,7 +2453,7 @@ export class Hud {
         // The hall itself: what it gives, and its next improvement.
         const hall = this.state ? townHall(this.state) : undefined;
         this.closeSheet();
-        if (hall) this.handlers.select(hall);
+        if (hall) this.handlers.show(hall);
         return;
       }
     }

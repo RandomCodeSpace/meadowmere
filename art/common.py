@@ -444,6 +444,13 @@ def finish_model(name, objs, footprint=(1, 1), max_tris=5000, check_bounds=True,
         _preview_ao(me)
     _setup_render(obj)
     _render(os.path.join(PREVIEW_DIR, f"{name}.png"), 640)
+    # Add the rest of the scene only for the card, after model export.
+    from build_tiles import surroundings
+    extras = surroundings(name, w, yard)
+    if extras:
+        base = _join(extras, "surroundings")
+        _bake_ao(base.data, True)
+        _setup_render(_join([base, obj], "card"))
     _render(os.path.join(THUMBS_DIR, f"{name}.png"), 256)
 
     stats = {"name": name, "footprint": [w, h], "triangles": tris, "bbox": bbox,
