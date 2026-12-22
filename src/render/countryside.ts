@@ -18,6 +18,7 @@ import { BORDER, type BorderLand } from './border';
 import { nearestLane } from './harbour';
 import type { ModelLibrary } from './models';
 import { uploadFirst } from './upload';
+import { shadeDisc, shadeMaterial } from './shade';
 
 /** The ages (from 1) each thing is seen in: what still makes sense stays on in the next. */
 export const SEEN = { rail: [4, 5], pylon: [5, 5], turbine: [6, 7], sun: [6, 6], airship: [7, 7], garden: [7, 7] } as const;
@@ -234,8 +235,8 @@ function block(w: number, h: number, d: number, color: number): THREE.BufferGeom
   return g;
 }
 
-/** One mesh, its box on the ground for telling whether it shows, and whether it is for the view from high up or the one from close by. */
-interface Part { mesh: THREE.InstancedMesh; x: number; z: number; room: number; far: boolean }
+/** One mesh, its box on the ground for telling whether it shows, and whether it is for the view from high up, the one from close by, or both (null). */
+interface Part { mesh: THREE.InstancedMesh; x: number; z: number; room: number; far: boolean | null }
 
 export class Countryside {
   private plan: Country | null = null;
@@ -295,6 +296,7 @@ export class Countryside {
     this.train = this.drop(this.train);
     this.rotors = this.drop(this.rotors, false);
     this.airships = this.drop(this.airships, false);
+    (this.shades?.material as THREE.Material | undefined)?.dispose();
     this.shades = this.drop(this.shades);
     this.gardens = this.drop(this.gardens, false);
     this.rings = this.drop(this.rings, false);
@@ -333,7 +335,7 @@ export class Countryside {
     if (seen('sun', age) && has('land_sun_row_a6')) for (const s of plan.rows) sideOf(s).push({ geometry: shape('land_sun_row_a6'), matrix: stood(s) });
     if (seen('airship', age) && has('land_airship_a7')) {
       this.airships = this.add(shape('land_airship_a7'), AIRSHIPS);
-      this.shades = this.add(new THREE.CircleGeometry(0.5, 14).rotateX(-Math.PI / 2), AIRSHIPS, new THREE.MeshBasicMaterial({ color: 0x1d2a12, transparent: true, opacity: 0.2, depthWrite: false }));
+      this.shades = this.add(shadeDisc(), AIRSHIPS, shadeMaterial(0.2));
       this.shades.renderOrder = 1;
     }
     if (seen('garden', age) && has('land_garden_a7') && plan.gardens.length > 0) {
@@ -343,12 +345,12 @@ export class Countryside {
       if (ring) this.rings = this.add(models.get(ring.key), plan.gardens.length);
     }
     const sides = [west, north, east, south].filter((side) => side.length > 0);
-    for (const side of sides) this.keep(side, false);
-    if (sides.length > 0) this.keep(sides.flat(), true);
+    for (const side of sides) this.keep(side, sides.length > 1 ? false : null);
+    if (sides.length > 1) this.keep(sides.flat(), true);
   }
 
   /** One mesh of what stands still. */
-  private keep(pieces: Piece[], far: boolean): void {
+  private keep(pieces: Piece[], far: boolean | null): void {
     const geometry = joined(pieces);
     geometry.computeBoundingBox();
     const b = geometry.boundingBox!;
@@ -403,7 +405,7 @@ export class Countryside {
       mesh.visible = on;
       if (on) this.visible++;
     };
-    for (const p of this.still) show(p.mesh, far === p.far && shows(p.x, p.z, p.room));
+    for (const p of this.still) show(p.mesh, (p.far ?? far) === far && shows(p.x, p.z, p.room));
     if (this.train) this.drive(this.train, time, shows, show);
     if (this.rotors) this.blow(this.rotors, dt, wind, shows, show);
     if (this.airships && this.shades) this.fly(this.airships, this.shades, time, night || far, shows, show);

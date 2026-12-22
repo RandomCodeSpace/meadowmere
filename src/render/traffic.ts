@@ -15,6 +15,7 @@ import { onWildLand, tileIndex, townHall, type Building, type Citizen, type Game
 import { LANE, pathAt, pathCode } from './paths';
 import { uploadFirst } from './upload';
 import type { ModelLibrary } from './models';
+import { shadeDisc, shadeMaterial } from './shade';
 
 /** Vehicles on the road at once, and the fewest path tiles that must hang together for any. */
 export const MAX_VEHICLES = 20;
@@ -630,9 +631,7 @@ export class Vehicles {
       return mesh;
     };
     for (let k = 0; k < KINDS; k++) this.meshes.push(make(new THREE.BufferGeometry(), material));
-    this.shade = make(new THREE.CircleGeometry(0.5, 14).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({
-      color: 0x1d2a12, transparent: true, opacity: 0.26, depthWrite: false,
-    }));
+    this.shade = make(shadeDisc(), shadeMaterial(0.26));
     this.shade.renderOrder = 1;
   }
 

@@ -58,6 +58,7 @@ import { Landmarks } from './landmarkview';
 import { FINISHED, nextLandmark, type LandmarkSteps } from '../sim/landmarks';
 import { UNMARK_VERTEX, type ModelLibrary } from './models';
 import { POSE, choosePose, deckHeights, poseCloth, posedBody, posedHead, toWater, writeCloth, type Pose } from './poses';
+import { shadeMaterial } from './shade';
 
 // The camera never rotates, so its axes are constants.
 const ISO = new THREE.Vector3(1, 1, 1).normalize();
@@ -770,9 +771,7 @@ class Crowd {
 
   constructor(private scene: THREE.Scene, private models: ModelLibrary, private material: THREE.Material, private cloth: THREE.Material) {
     this.shadowGeometry = new THREE.CircleGeometry(0.5, 12).rotateX(-Math.PI / 2);
-    this.shadowMaterial = new THREE.MeshBasicMaterial({
-      color: 0x1d2a12, transparent: true, opacity: 0.28, depthWrite: false,
-    });
+    this.shadowMaterial = shadeMaterial(0.28);
     // Prefer the artist's tool_shovel model, then tool_pickaxe stand-in, then procedural fallback.
     this.shovelGeometry = models.has('tool_shovel')
       ? models.get('tool_shovel')
@@ -2591,8 +2590,8 @@ export class GameRenderer {
   /** A puff of steam from an engine: white, thick, and longer in the air than smoke. */
   private puffSteam(x: number, y: number, z: number, big: number): void {
     this.particles.spawn(
-      x + (Math.random() - 0.5) * 0.06, y, z + (Math.random() - 0.5) * 0.06, 0.08 + Math.random() * 0.05, 0.42 + Math.random() * 0.2, -0.04 - Math.random() * 0.05,
-      (2.2 + Math.random() * 0.9) * (0.6 + 0.4 * big), (0.5 + Math.random() * 0.22) * big, -0.07, 0.6, this.steamColor, 0.5, 0, 0.95,
+      x + (Math.random() - 0.5) * 0.06, y, z + (Math.random() - 0.5) * 0.06, 0.08 + Math.random() * 0.05, 0.5 + Math.random() * 0.2, -0.04 - Math.random() * 0.05,
+      (3 + Math.random() * 0.8) * (0.5 + 0.5 * big), (1 + Math.random() * 0.4) * big, -0.07, 0.6, this.steamColor, 0.5, 0, 1,
     );
   }
 
@@ -2611,18 +2610,20 @@ export class GameRenderer {
     if (this.country.funnel.on) this.puffSteam(this.country.funnel.x, this.country.funnel.y, this.country.funnel.z, 1);
     for (const v of this.vehicles.traffic.vehicles) {
       if (!v.drive.steam || v.size < 1 || (v.id + this.smokeRound) % 2 !== 0) continue;
-      this.puffSteam(v.x - v.dx * v.drive.steam[1], v.drive.steam[0], v.y - v.dy * v.drive.steam[1], 0.55);
+      this.puffSteam(v.x - v.dx * v.drive.steam[1], v.drive.steam[0], v.y - v.dy * v.drive.steam[1], 0.45);
     }
     for (const b of this.engines) {
-      if (this.particles.count >= smokeCap || (b.id + this.smokeRound) % 2 !== 0) continue;
+      if (this.particles.count >= smokeCap || (b.id + this.smokeRound) % 3 !== 0) continue;
       const def = BUILDINGS[b.kind], x = b.x + def.w / 2, z = b.y + def.h / 2;
       const at = CHIMNEYS[this.drawn.get(b.id)?.key ?? ''];
       if (at && Math.abs(x - this.view.x) <= reach && Math.abs(z - this.view.z) <= reach) this.puffSteam(x + at[0], at[1], z + at[2], 1);
     }
-    // Among engines the many chimneys of the homes smoke less, so that all of them have their turn.
-    const turns = this.engines.length > 0 ? 5 : 3;
+    // Among engines the many chimneys of the homes smoke less, and leave them room.
+    const busy = this.engines.length > 0;
+    const turns = busy ? 6 : 3;
+    const most = busy ? smokeCap >> 1 : smokeCap;
     for (const b of this.smokers) {
-      if (this.particles.count >= smokeCap) break;
+      if (this.particles.count >= most) break;
       if ((b.id + this.smokeRound) % turns !== 0) continue;
       const def = BUILDINGS[b.kind];
       if (def.housing && b.residents === 0) continue;
