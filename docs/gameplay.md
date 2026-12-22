@@ -45,13 +45,13 @@ This page is the plan every rule, menu and picture follows. Numbers are first va
 - A restored landmark helps the whole village for good (one plain bonus) and becomes a sight that
   villagers visit. They are what stock and coins are for from Town onwards.
 
-## 4. The festival of the year
+## 4. The season's festival
 
-- Each village year (about two hours of play) ends with one festival: harvest, fishing, building, animals,
-  flowers, lanterns and so on. It follows the village's own calendar, never the real one.
-- Ordinary play during the year fills one bar. Three marks on it give coins, a rare fish or flower, and one
-  decoration that only this festival has. Twelve festivals, so the set takes about 24 hours of play and then
-  comes round again with new colours.
+- Each village season (three village days, one hour of play) ends with a festival: harvest, fishing,
+  building, animals, flowers, lanterns and so on. It follows the village's own calendar, never the real one.
+- Ordinary play during the season fills one bar. Three marks on it give coins, a rare fish or flower, and
+  one decoration that only this festival has. Twelve festivals, so the set takes three village years (about
+  12 hours of play) and then comes round again with new colours.
 
 ## 5. Levels and the time after the City
 
@@ -78,4 +78,4 @@ and generous as today.
 1. Four resources, no loopholes, nothing left behind.
 2. Five levels for every working building; the look shows the level.
 3. Requests in place of orders.
-4. Landmarks. 5. Festival of the year. 6. Levels to 50 and the time after the City.
+4. Landmarks. 5. The season's festival. 6. Levels to 50 and the time after the City.
