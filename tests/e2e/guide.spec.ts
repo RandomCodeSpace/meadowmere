@@ -6,7 +6,7 @@ import { expect, type Page } from '@playwright/test';
 import { BUILDINGS } from '../../src/sim/defs';
 import { QUESTS } from '../../src/sim/quests';
 import { serialize } from '../../src/sim/save';
-import { TOWNHALL_X, TOWNHALL_Y, newGame, xpForLevel } from '../../src/sim/state';
+import { TOWNHALL_X, TOWNHALL_Y, newGame, townHall, xpForLevel } from '../../src/sim/state';
 import { SAVE_KEY, openGame, snapshot, test, type GameWindow } from './helpers';
 import { placeNear } from './waterside';
 
@@ -73,7 +73,8 @@ test('the guide leads a new player from a fresh village to a built cottage', asy
   await expect(page.locator('#ui')).toHaveClass(/newbie/);
   await expect(page.locator('#perf')).toBeHidden();
   await page.locator('#level-badge').tap();
-  await expect(page.locator('#toasts')).toContainText(`Level 1, ${start.xp} XP. ${xpForLevel(2) - start.xp} XP to level 2`);
+  await expect(page.locator('.sky-xp')).toContainText(`Level 1 · ${start.xp} XP ${xpForLevel(2) - start.xp} XP to level 2`);
+  await page.locator('#sheet-card .close').tap();
 
   // Step 1: the pointer is on the Build button.
   const first = await nextPointer(page);
@@ -145,6 +146,44 @@ test('the guide leads to wild land for sale and to its Buy button', async ({ pag
   await page.touchscreen.tap(at.x, at.y);
   await expect(page.locator('#toasts')).toContainText('The land is yours');
   expect((await snapshot(page)).coins).toBeLessThan(before.coins);
+});
+
+test('the canal goal shows a shore tile above the menu and waits after one tap', async ({ page }) => {
+  const state = newGame(101);
+  townHall(state)!.kind = 'townhall_2';
+  state.level = 5;
+  state.xp = xpForLevel(state.level);
+  state.quest = QUESTS.findIndex(q => q.id === 'canal');
+  await page.addInitScript(({ key, save }) => localStorage.setItem(key, JSON.stringify(save)),
+    { key: SAVE_KEY, save: serialize(state, Date.now()) });
+  await openGame(page);
+  await page.locator('#quest').tap();
+  await expect(page.locator('#palette .tool-note')).toContainText(/water.*Villagers dig/);
+  await expect.poll(() => page.evaluate(() => !!(window as GameWindow).meadowmere!.glide)).toBe(false);
+  await expect.poll(async () => (await pointer(page))?.text).toBe('Mark this tile');
+  const tile = (await pointer(page))!;
+  await page.touchscreen.tap(tile.x, tile.y);
+  await expect.poll(() => page.evaluate(() => (window as GameWindow).meadowmere!.state.canals.size)).toBe(1);
+  await page.locator('#quest').tap();
+  await expect(page.locator('#toasts')).toContainText('Villagers will dig');
+  await expect(page.locator('#guide')).toBeHidden();
+});
+
+test('short goods lead to the field or producer without changing the order', async ({ page }) => {
+  await openGame(page);
+  await page.evaluate(() => {
+    const s = (window as GameWindow).meadowmere!.state;
+    s.level = 3;
+    s.orders[0] = { order: { id: s.nextOrderId++, items: [{ good: 'carrot', count: 2 }, { good: 'eggs', count: 1 }], coins: 30, xp: 3 }, readyAt: 0 };
+  });
+  for (const [good, kind] of [['carrot', 'field'], ['eggs', 'coop']] as const) {
+    await page.locator('#btn-orders').tap();
+    await page.locator('.order').first().locator('[data-good="' + good + '"]').tap();
+    await expect(page.locator('#sheet')).toBeHidden();
+    await expect(page.locator('#cards .active')).toHaveAttribute('data-kind', kind);
+    await expect(page.locator('#toasts')).toContainText(good === 'eggs' ? 'Chicken Coop' : 'carrots');
+    await page.locator('#toolbar [data-tool="build"]').tap();
+  }
 });
 
 test('the guide points at the checkmark and the bin discards only its own order', async ({ page }) => {

@@ -557,6 +557,8 @@ html.installed body {
   animation: toast-in 0.25s ease-out, toast-out 0.4s ease-in 2.6s forwards;
 }
 
+.coin-amount { white-space: nowrap; }
+
 .toast.good {
   background: #e9f8d6;
   border-color: var(--green-dark);
@@ -811,6 +813,16 @@ html.installed body {
 #palette {
   width: min(100%, 640px);
   background: var(--timber);
+}
+
+.tool-note {
+  grid-column: 1 / -1;
+  padding: 4px 6px 2px;
+  text-align: center;
+  color: var(--cream);
+  font-size: 13px;
+  font-weight: 800;
+  text-shadow: 0 1px 2px var(--wood-dark);
 }
 
 /* The tabs of the build menu: an icon over a short name, all fitting in one row
@@ -2039,6 +2051,15 @@ a.link {
   color: #ac3119;
 }
 
+button.want {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  background: #ffedd2;
+  border: 1px solid #c98a58;
+  border-radius: 12px;
+}
+
 .want .art { width: 30px; height: 30px; }
 .want small { font-size: .9em; color: var(--ink-soft); font-weight: 700; }
 .want.ok { color: var(--green-dark); }
@@ -3034,3 +3055,48 @@ a.link {
   #panel .actions { gap: 4px; }
   #sheet-card .row small { line-height: 1.1; }
 }
+
+/* Forecast and farm details share the same small sheet. */
+#sheet-card:is([data-kind="sky"], [data-kind="removal"]) {
+  width: min(100%, 390px);
+}
+#sheet-card:is([data-kind="sky"], [data-kind="removal"]) :is(.btn, .close) {
+  min-height: 44px;
+  min-width: 44px;
+}
+.sky-xp, .sky-crops, .forecast {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  padding: 7px 2px;
+  font-weight: 700;
+}
+.sky-xp small { margin-left: auto; font-size: 13px; color: var(--ink-soft); }
+.sky-crops { flex-wrap: wrap; font-size: 13px; }
+.forecast {
+  border-block: 1px solid #d5b783;
+  text-align: center;
+  font-size: 12px;
+}
+.forecast > div { flex: 1; }
+.forecast > div + div { border-left: 1px solid #d5b783; }
+.forecast b { display: block; font-size: 14px; }
+.forecast .art { height: 28px; width: 28px; }
+
+/* A quiet, separate way out of a building. */
+#panel .actions .btn[data-act="remove"], #bubble .bubble-act.danger {
+  min-height: 44px;
+  min-width: 44px;
+  width: auto;
+  margin-left: auto;
+  display: flex;
+  padding-inline: 8px;
+  background: transparent;
+  border: 1px solid #b99c79;
+  box-shadow: none;
+  color: var(--ink-soft);
+  text-shadow: none;
+  font-size: 13px;
+}
+#sheet-card[data-kind="removal"] .sheet-actions { justify-content: space-between; }

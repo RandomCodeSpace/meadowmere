@@ -12,8 +12,9 @@ import {
   IRRIGATION_RADIUS, MAP_H, MAP_W, REFUND, REGION_INFO, PERKS, type PerkKind, ROCK_STONE, TREE_REGROW_SECONDS, TREE_WOOD, TICK, isKind, type BuildingKind, type CropKind, type GoodKind,
 } from './sim/defs';
 import { catchError, catchFish, collectBatch, fishNear } from './sim/water';
+import { fairMorningSeed } from './sim/weather';
 import { regionEra } from './sim/eras';
-import { isEraGoal } from './sim/quests';
+import { currentQuest, isEraGoal } from './sim/quests';
 import { assignCrop, buyPerk, perkError, switchPerk } from './sim/perks';
 import {
   animalInfo, cropInfo, decorInfo, isClearableNature, isDecorOrPath, natureInfo, petInfo, pondLine, villagerInfo,
@@ -22,11 +23,11 @@ import { decodeBackup, deserialize, encodeBackup, serialize, type SaveData } fro
 import { fastForward, step, type AwaySummary } from './sim/sim';
 import {
   TOWNHALL_X, TOWNHALL_Y, buildingAt, cancelOrFillCanal, centreOf, cropStage, harvestCrop, markCanal, newGame,
-  placeBuilding, placementError, plantCrop, plantError, produceReady, refundOf, removeBuilding, sellGoods, townHall,
+  placeBuilding, placementError, plantCrop, plantError, produceReady, removeBuilding, sellGoods, townHall,
   upgradeBuilding, buyPlot, inBounds, landError, plotPrice, onWildLand, plotOfTile, plotRect, regionAt, tileIndex,
   tileOwned, type Building, type GameState, type PlaceError,
 } from './sim/state';
-import { Guide, goalBlocker, goalTool, goalWaiting, guideStep, type GuideContext } from './ui/guide';
+import { Guide, goalBlocker, goalSite, goalTool, goalWaiting, guideStep, type GuideContext } from './ui/guide';
 import { buyFromMerchant, caravanHere, discardOrder, fillOrder, merchantHere, sellToMerchant } from './sim/trade';
 import {
   DEFAULT_SETTINGS, Hud, formatTime, materialCost, shortMaterialToast, type BubbleAction, type BubbleData, type Settings, type Sharpness, type Tool,
@@ -234,7 +235,7 @@ class Game {
       this.syncClock();
       const beforeEra = loaded.era;
       away = fastForward(loaded, (Date.now() - (saved?.savedAt ?? Date.now())) / 1000 * loaded.speed);
-      // The welcome-back sheet lists goals and levels; do not announce them twice.
+      // Keep catch-up announcements off the welcome sheet.
       if (away.seconds > 120) {
         loaded.events.length = 0;
         if (loaded.era > beforeEra) {
@@ -243,7 +244,7 @@ class Game {
         }
       }
     } else {
-      this.state = newGame((Math.random() * 0x7fffffff) | 0);
+      this.state = newGame(fairMorningSeed((Math.random() * 0x7fffffff) | 0));
     }
 
     this.hud = new Hud({
@@ -521,7 +522,7 @@ class Game {
   }
 
   private reset(): void {
-    this.state = newGame((Math.random() * 0x7fffffff) | 0);
+    this.state = newGame(fairMorningSeed((Math.random() * 0x7fffffff) | 0));
     this.pendingEra = null;
     this.deferredEra = null;
     this.eraCam = null;
@@ -561,7 +562,7 @@ class Game {
         }
         this.hud.update(this.state);
         this.hud.showWelcomeBack(summary);
-        // The sheet lists goals and levels; do not announce them twice.
+        // Keep catch-up announcements off the welcome sheet.
         this.state.events.length = 0;
       }
     }
@@ -685,7 +686,7 @@ class Game {
     }
     if (act === 'clear') {
       this.closeBubble();
-      if (isClearableNature(b.kind)) this.remove(b);
+      if (isClearableNature(b.kind) && b.id < this.state.wildBelow) this.remove(b);
       else this.hud.requestRemoval(b);
     } else if (act === 'harvest') {
       this.harvest(b);
@@ -788,13 +789,12 @@ class Game {
             kind: 'nature',
             title: `${info.emoji} ${info.name}`,
             lines,
-            action: { label: info.refund > 0 ? `Clear (+${info.refund} 🪙)` : 'Clear', act: 'clear', danger: true },
+            action: { label: 'Clear', act: 'clear', danger: true },
           };
         }
         if (isDecorOrPath(b.kind)) {
           const info = decorInfo(s, b);
-          const refund = refundOf(s, b);
-          const action: BubbleData['action'] = { label: refund ? `Clear (+${refund} 🪙)` : 'Clear', act: 'clear', danger: true };
+          const action: BubbleData['action'] = { label: 'Clear', act: 'clear', danger: true };
           if (info.isPath) {
             return {
               kind: 'decor',
@@ -966,8 +966,21 @@ class Game {
     return this.guideCtx;
   }
 
+  /** Bring the requested plot or shore above the open menu. */
+  private showGoalPoint(x: number, y: number): void {
+    this.syncCover();
+    const r = this.renderer;
+    const target = r.screenToGround(stage.width / 2, (stage.height - r.coverBottom) / 2 + 12);
+    this.glide = { fromX: r.view.x, fromZ: r.view.z, toX: r.view.x + x - target.x, toZ: r.view.z + y - target.y, t: 0 };
+  }
+
   /** The goal banner was tapped: open what the goal needs, or say what it is waiting for. */
   private goalHelp(): void {
+    const goal = currentQuest(this.state)?.quest;
+    if (goal?.id === 'caravan1' && caravanHere(this.state)) {
+      this.hud.showOrders();
+      return;
+    }
     const blocker = goalBlocker(this.state);
     if (blocker) {
       this.hud.toast(blocker, 'info');
@@ -976,13 +989,21 @@ class Game {
     const tool = goalTool(this.state);
     if (tool) {
       this.setTool(tool);
+      if (tool.type === 'build') {
+        const site = goalSite(this.state, tool.kind);
+        if (site) this.showGoalPoint(site.x, site.y);
+      }
     } else {
       const step = guideStep(this.state, { tool: this.tool, selected: this.selected, plot: this.selectedPlot });
       if (step?.kind === 'happy') this.hud.showHappiness();
       else if (step?.kind === 'wagon') this.hud.showMerchant();
-      else if (isEraGoal(this.state)) this.select(townHall(this.state) ?? null);
+      else if (step?.kind === 'plot') {
+        const plot = step.plots[0]!;
+        const r = plotRect(plot);
+        this.selectPlot(plot);
+        this.showGoalPoint(r.x + r.w / 2, r.y + r.h / 2);
+      } else if (isEraGoal(this.state)) this.select(townHall(this.state) ?? null);
       else if (step?.kind === 'tile' && step.id === townHall(this.state)?.id) this.hud.showOrders();
-      else if (step?.kind === 'plot') this.selectPlot(step.plots[0]!);
       else if (!step) this.hud.toast(goalWaiting(this.state), 'info');
     }
     this.guide.ask();
@@ -1639,11 +1660,11 @@ class Game {
     for (const event of events) {
       switch (event.type) {
         case 'levelup': {
-          const unlocked = [
-            ...Object.values(BUILDINGS).filter((d) => d.level === event.level).map((d) => d.name),
-            ...Object.values(CROPS).filter((d) => d.level === event.level).map((d) => d.name),
-          ];
-          this.hud.toast(`⭐ Level ${event.level}!${unlocked.length ? ` New: ${unlocked.join(', ')}` : ''}`, 'good');
+          const crops = Object.values(CROPS).filter(d => d.level === event.level).map(d => d.emoji + ' ' + d.name);
+          const buildings = Object.values(BUILDINGS).filter(d => d.level === event.level && (d.era ?? 0) <= this.state.era);
+          const names = [...crops, ...buildings.slice(0, 2).map(d => d.name)];
+          if (buildings.length > 2) names.push('+' + (buildings.length - 2) + ' more');
+          this.hud.toast('⭐ Level ' + event.level + '! ' + names.join(' · '), 'good');
           this.audio.play('levelup');
           break;
         }

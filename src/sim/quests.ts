@@ -110,7 +110,7 @@ export const QUESTS: Quest[] = [
   { id: 'orders10', text: 'Fill 10 orders', reward: 250, progress: (s) => [Math.min(s.stats.filled, 10), 10] },
   { id: 'upgrade', text: 'Upgrade a cottage', reward: 250, progress: (s) => [Math.min(s.stats.upgraded, 1), 1] },
   eraGoal('village', 1, 400),
-  { id: 'canal', building: 'canal', text: 'Dig a canal from the pond to your fields', reward: 160, progress: (s) => [Math.min(filledCanalCount(s), 1), 1] },
+  { id: 'canal', building: 'canal', text: 'Mark a canal tile beside water', reward: 160, progress: (s) => [Math.min(filledCanalCount(s), 1), 1] },
   { id: 'pop24', text: 'Grow to 24 villagers', reward: 350, progress: (s) => [Math.min(s.population, 24), 24] },
   { id: 'windmill', building: 'windmill', text: 'Build a windmill', reward: 300, progress: (s) => [count(s, 'windmill'), 1] },
   { id: 'duckhouse', building: 'duck_house', text: 'Build a duck house by the water', reward: 200, progress: (s) => [count(s, 'duck_house'), 1] },
@@ -121,7 +121,7 @@ export const QUESTS: Quest[] = [
   { id: 'land8', text: 'Own 8 plots of land', reward: 500, progress: (s) => [Math.min(plotsOwned(s), 8), 8] },
   { id: 'tavern', building: 'tavern', text: 'Open a tavern', reward: 400, progress: (s) => [count(s, 'tavern'), 1] },
   { id: 'fishbook4', text: 'Catch 4 kinds of fish for the fish book', reward: 400, progress: (s) => [Math.min(fishKindsCaught(s), 4), 4] },
-  { id: 'lanterns', text: 'Float lanterns on a lantern night', reward: 350, progress: (s) => [Math.min(s.waterside.lanternNights, 1), 1] },
+  { id: 'lanterns', text: 'Watch the villagers float lanterns', reward: 350, progress: (s) => [Math.min(s.waterside.lanternNights, 1), 1] },
   {
     id: 'happy90', text: 'Reach 90% happiness with 40 villagers', reward: 1000,
     progress: (s) => [s.population >= 40 ? Math.min(Math.round(s.happiness), 90) : 0, 90],

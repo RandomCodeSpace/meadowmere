@@ -174,11 +174,11 @@ test('cancel a workshop construction site for half coin refund with materials sp
   await expect(panel).toBeVisible();
   // First tap arms confirmation; site stays in place.
   await panel.locator('[data-act="remove"]').tap();
-  await expect(panel.locator('[data-act="remove-confirm"]')).toBeVisible();
+  await expect(page.locator('#sheet-card [data-act="remove-confirm"]')).toBeVisible();
   expect((await buildingAtTile(page, spot.x, spot.y))?.kind).toBe('construction_site');
 
   // Second tap removes the site: half coin refund, materials stay spent.
-  await panel.locator('[data-act="remove-confirm"]').tap();
+  await page.locator('#sheet-card [data-act="remove-confirm"]').tap();
   await expect(panel).toBeHidden();
   await expect.poll(() => buildingAtTile(page, spot.x, spot.y)).toBeNull();
 

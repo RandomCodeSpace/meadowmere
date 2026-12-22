@@ -12,7 +12,7 @@ import {
   newGame, placeBuilding, plotIndex, plotLevel, plotPrice, plotsBought, refreshCapacity, ringPlotsBought, ringPriceFor, townHall, villagersBringIn,
   type GameState,
 } from '../src/sim/state';
-import { welcomeBackLines } from '../src/ui/hud';
+import { welcomeBackLines } from '../src/ui/play';
 
 const SEED = 1234;
 const spot = (dx: number, dy: number): [number, number] => [TOWNHALL_X + dx, TOWNHALL_Y + dy];

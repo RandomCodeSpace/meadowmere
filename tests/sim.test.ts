@@ -30,7 +30,8 @@ import {
   type GameState,
 } from '../src/sim/state';
 import { VISITABLE } from '../src/sim/citizens';
-import { upgradeGains, welcomeBackLines } from '../src/ui/hud';
+import { upgradeGains } from '../src/ui/hud';
+import { welcomeBackLines } from '../src/ui/play';
 import { goalWaiting } from '../src/ui/guide';
 import {
   anyOrderFillable, availableGoods, buyError, cartSpot, buyFromMerchant, canFill, discardOrder, fillOrder, makeOrder,
