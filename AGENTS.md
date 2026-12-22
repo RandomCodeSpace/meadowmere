@@ -227,7 +227,8 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   `trade.ts` the only one that knows how they write down an order and the merchant's deal.
   `facts.ts` turns what a building does into pictures with numbers. Styles: `menus.css`; `styles.css` holds the
   stage and the guide.
-  The guide (`guide.ts`) reads where its button is on every update (safe areas can arrive late and
+  The guide (`guide.ts`): `guideStep` is the goal's next step, `handStep` that or, in the Hamlet era, the work there is while the
+  goal waits; `tests/follow.test.ts` plays a player who only follows it. It reads where its button is on every update (safe areas can arrive late and
   move the buttons), and keeps its hand and label off the button it points at and its row, and off the goal.
   The village map (`map.ts`, opened by `#btn-town`) is the living world: `main.ts` flies the camera up to `renderer.worldView`
   (`flyUp`, `fitWorld`; `renderer.world` lets the view past the limits of play until it is down again) and the pins come out when it is there.
