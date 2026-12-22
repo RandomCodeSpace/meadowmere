@@ -1,13 +1,12 @@
-// The strip about one thing: a building, a plot of land for sale, or a
-// resource. Who it is on the left, how it is doing in the middle, what can be
-// done with it on the right, beside close. See docs/menus.md.
+// What the strip shows about one thing: a building, a plot of land for sale, or
+// a resource. The town hall has a view of its own (hall.ts).
 
 import { icon, iconName, type IconName } from '../icons';
 import {
   BUILDINGS, CROPS, CROP_ORDER, ERAS, GOOD_INFO, IRRIGATION_GROWTH, NEED_INFO, NEED_ORDER, PLOT_COUNT, REGION_INFO, WEATHER, isKind,
   type BuildingDef, type CropKind, type ProduceDef,
 } from '../sim/defs';
-import { eraNeeds, populationCap, regionEra, type EraNeed } from '../sim/eras';
+import { regionEra } from '../sim/eras';
 import { automated, perkOn, perksFor, speedOf } from '../sim/perks';
 import { cropPaceNote, momentAt, producePaceNote, produceRate } from '../sim/seasons';
 import { cropGrowthRate, weatherGrowthRate } from '../sim/sim';
@@ -17,12 +16,12 @@ import {
 } from '../sim/state';
 import { seasonAt, weatherAt } from '../sim/weather';
 import { cropCard, markShort, pictureOf, priceHtml, priceWords } from './build';
-import { $, escapeHtml, formatTime, number, rate, setAttr, setText, toggle } from './dom';
+import { escapeHtml, formatTime, number, rate, setAttr, setText, toggle } from './dom';
 import { awningOf, factsHtml, factsOf, gainsOf, type Fact } from './facts';
 import {
   flow, goodIcon, isMaterial, limit, lookOf, materialSource, priceOf, purse, sourcesOf, stock, type Resource,
 } from './resources';
-import { CROSS, Strip } from './strip';
+import { button, dyn, note, type Panel, type PanelView, type Parts } from './panel';
 import { moodIcon } from './topbar';
 
 export type Subject =
@@ -30,42 +29,14 @@ export type Subject =
   | { type: 'plot'; plot: number }
   | { type: 'resource'; resource: Resource };
 
-export interface DetailsHandlers {
-  close(): void;
-  /** A button of the strip was pressed: its `data-act`, and the button. */
-  act(act: string, button: HTMLElement, subject: Subject): void;
-}
-
-interface Parts {
-  /** The picture on the left. */
-  who: string;
-  /** The heading, and the facts under it. */
-  name: string;
-  tags?: string;
-  facts: string;
-  middle?: string;
-  actions?: string;
-  /** What lies over the strip's right end: moving it, and clearing it, well away from the green button. */
-  quiet?: string;
-}
+/** Does what a button of the strip says: its `data-act`, and the button. */
+export type DetailsAct = (act: string, button: HTMLElement, subject: Subject) => void;
 
 const REGION_ICONS: Record<string, IconName> = { valley: 'building', hills: 'mountains', river: 'waves', forest: 'pine', road: 'caravan' };
-
-/** A button with a picture and a word or a price: `go` is the one thing to do here, `also` the others. */
-function button(rank: 'go' | 'also' | 'quiet', act: string, label: string, body: string, more = ''): string {
-  return `<button class="btn ${rank}" data-act="${act}" aria-label="${escapeHtml(label)}"${more}>${body}</button>`;
-}
-
-const dyn = (name: string, text = ''): string => `<b data-dyn="${name}">${text}</b>`;
 
 /** How far something has come: its picture, a bar that fills and the time left. */
 function progress(picture: IconName, label: string, more = ''): string {
   return `<div class="work" role="group" aria-label="${label}">${icon(picture)}<span><span class="bar"><i data-dyn="growth"></i></span><span class="left">${dyn('left')}${more}</span></span></div>`;
-}
-
-/** A short note in the middle: something to know, or in coral something that is in the way. */
-function note(picture: IconName, text: string, bad = false): string {
-  return `<p class="say${bad ? ' bad' : ''}">${icon(picture)}<span>${text}</span></p>`;
 }
 
 const paceNote = (pace: string): string => {
@@ -74,80 +45,46 @@ const paceNote = (pace: string): string => {
   return `<small class="pace">${icon(iconName(symbol!))}${escapeHtml(words.join(' '))}</small>`;
 };
 
-export class DetailsStrip {
-  readonly root = $('#panel');
-  private track = this.root.querySelector<HTMLElement>('.track')!;
-  private acts = this.root.querySelector<HTMLElement>('.acts')!;
-  private over = this.root.querySelector<HTMLElement>('.over')!;
-  private strip: Strip;
-  private subject: Subject | null = null;
-  private key = '';
+/** Moving a building and clearing it (or cancelling its work), over the strip's right end: what can be done with any of them. */
+export function quietHtml(b: Building): string {
+  const site = b.construction;
+  const clear = site ? `Cancel work on ${BUILDINGS[site.kind].name}` : `Clear ${BUILDINGS[b.kind].name}`;
+  return `<span class="quiets">${button('quiet', 'move', 'Move', icon('glove'))}`
+    + `${!site && BUILDINGS[b.kind].removable === false ? '' : button('quiet', 'remove', clear, icon('sweep'))}</span>`;
+}
+
+export class DetailsView implements PanelView {
   private priceKey = '';
-  /**
-   * True once a finger has gone down on the strip since it opened. The tap on
-   * the map that opens it ends with a click where the finger is, which can be
-   * on one of its buttons: only a press that starts on the strip counts.
-   */
-  private pressed = false;
+  private panel!: Panel;
 
-  constructor(handlers: DetailsHandlers, private baseUrl: string) {
-    this.strip = new Strip(this.root, () => handlers.close());
-    this.root.querySelector('.close')!.innerHTML = CROSS;
-    this.root.addEventListener('pointerdown', () => { this.pressed = true; });
-    this.root.addEventListener('click', (e) => {
-      // A click with no press (detail 0) comes from a keyboard or a screen reader.
-      if (!this.pressed && e.detail !== 0) return;
-      const target = (e.target as Element).closest<HTMLElement>('[data-act]');
-      if (!target || !this.subject) return;
-      if (target.dataset.act === 'close') handlers.close();
-      handlers.act(target.dataset.act!, target, this.subject);
-    });
+  constructor(readonly subject: Subject, private baseUrl: string, private onAct: DetailsAct) {}
+
+  get id(): Subject['type'] {
+    return this.subject.type;
   }
 
-  /** True while the strip is about a resource: nothing on the map is picked then. */
-  get resourceOpen(): boolean {
-    return this.subject?.type === 'resource';
+  act(act: string, button: HTMLElement): void {
+    this.onAct(act, button, this.subject);
   }
 
-  show(subject: Subject | null): void {
-    this.subject = subject;
-    this.key = '';
-    this.pressed = false;
-  }
-
-  update(state: GameState): void {
+  update(panel: Panel, state: GameState): void {
+    this.panel = panel;
     const subject = this.subject;
-    if (this.root.hidden !== !subject) this.root.hidden = !subject;
-    if (!subject) return;
     if (subject.type === 'plot') this.plot(state, subject.plot);
     else if (subject.type === 'resource') this.resource(state, subject.resource);
     else this.building(state, subject.building);
   }
 
-  /** Writes the strip when `key` changed. True when it did. */
-  private write(key: string, awning: string, parts: () => Parts): boolean {
-    if (key === this.key) return false;
-    const fresh = this.key === '';
-    this.key = key;
-    this.priceKey = '';
-    const p = parts();
-    setAttr(this.root, 'data-awning', awning);
-    this.track.innerHTML = `<span class="who">${p.who}</span><div class="name"><h2>${p.name}${p.tags ?? ''}</h2><div class="facts">${p.facts}</div></div>`
-      + `<div class="middle">${p.middle ?? ''}</div>`;
-    this.acts.innerHTML = p.actions ?? '';
-    this.over.innerHTML = p.quiet ?? '';
-    this.strip.measure();
-    if (fresh) this.strip.to(0);
-    return true;
+  private write(key: string, awning: string, parts: () => Parts): void {
+    if (this.panel.write(key, awning, 'Details', parts)) this.priceKey = '';
   }
 
   private dyn(name: string): HTMLElement | null {
-    return this.root.querySelector(`[data-dyn="${name}"]`);
+    return this.panel.dyn(name);
   }
 
   private fill(share: number): void {
-    const bar = this.dyn('growth');
-    if (bar) bar.style.transform = `scaleX(${Math.min(1, Math.max(0, share)).toFixed(3)})`;
+    this.panel.fill(share);
   }
 
   // ---- Land for sale ------------------------------------------------------------
@@ -211,7 +148,6 @@ export class DetailsStrip {
   private building(state: GameState, b: Building): void {
     if (b.construction) this.site(state, b);
     else if (BUILDINGS[b.kind].housing) this.home(state, b);
-    else if (isKind(b.kind, 'townhall')) this.hall(state, b);
     else if (b.kind === 'field') this.field(state, b);
     else if (BUILDINGS[b.kind].produce) this.workplace(state, b, BUILDINGS[b.kind].produce!);
     else this.other(state, b);
@@ -223,16 +159,9 @@ export class DetailsStrip {
     const key = purse(state);
     if (key === this.priceKey) return;
     this.priceKey = key;
-    const el = this.acts.querySelector('[data-act="upgrade"]');
+    const el = this.panel.find('[data-act="upgrade"]');
     const to = BUILDINGS[b.kind].upgradeTo;
     if (el && to) markShort(el, priceOf(state, BUILDINGS[to], upgradePrice(b.kind)!));
-  }
-
-  /** Moving a building and clearing it (or cancelling its work): what can be done with any of them. */
-  private quiet(b: Building): string {
-    const site = b.construction;
-    return button('quiet', 'move', 'Move', icon('glove')) + (site ? button('quiet', 'remove', `Cancel work on ${BUILDINGS[site.kind].name}`, icon('sweep'))
-      : BUILDINGS[b.kind].removable === false ? '' : button('quiet', 'remove', `Clear ${BUILDINGS[b.kind].name}`, icon('sweep')));
   }
 
   /** The button that improves a building in place, or says what opens it. `rank` is `also` beside something more pressing. */
@@ -259,7 +188,7 @@ export class DetailsStrip {
     this.write(`site|${b.id}|${site.kind}|${site.startedAt}`, awningOf(site.kind), () => ({
       who: pictureOf(site.kind, this.baseUrl), name: target.name, facts: factsHtml(factsOf(target).slice(0, 3)),
       middle: progress('building', 'Under construction'),
-      quiet: this.quiet(b),
+      over: quietHtml(b),
     }));
     const total = target.buildSeconds ?? 0;
     const elapsed = Math.max(0, state.time - site.startedAt);
@@ -274,7 +203,7 @@ export class DetailsStrip {
       facts: `<span class="fact">${icon('villagers')}${dyn('residents')}</span><span class="fact"><span data-dyn="mood"></span>${dyn('happy')}</span>`,
       middle: `<div class="needs">${NEED_ORDER.map((need) => `<button class="need" data-act="need" data-need="${need}">`
         + `${icon(iconName(NEED_INFO[need].emoji))}<span class="bar"><i data-dyn="need-${need}"></i></span><b data-dyn="state-${need}"></b></button>`).join('')}</div>`,
-      actions: this.upgrade(state, b), quiet: this.quiet(b),
+      actions: this.upgrade(state, b), over: quietHtml(b),
     }));
     setText(this.dyn('residents')!, `${b.residents}/${def.housing}`);
     const mood = this.dyn('mood')!;
@@ -287,7 +216,7 @@ export class DetailsStrip {
     for (const need of NEED_ORDER) {
       const value = b.needs[need];
       const met = value >= 0.995;
-      const box = this.track.querySelector(`[data-need="${need}"]`)!;
+      const box = this.panel.find(`[data-need="${need}"]`)!;
       toggle(box, 'low', !met);
       setAttr(box, 'aria-label', `${NEED_INFO[need].name} ${Math.round(value * 100)}%${met ? '' : `. ${NEED_INFO[need].hint}`}`);
       const bar = this.dyn(`need-${need}`)!;
@@ -300,32 +229,6 @@ export class DetailsStrip {
       }
       if (!met) setText(state, `${Math.round(value * 100)}%`);
     }
-  }
-
-  private hall(state: GameState, b: Building): void {
-    const now = ERAS[state.era]!;
-    const needs = eraNeeds(state, state.era + 1);
-    const met = needs.map((n) => (n.met ? 1 : 0)).join('');
-    this.write(`hall|${b.kind}|${state.era}|${met}|${upgradeError(state, b)}`, 'hall', () => ({
-      who: pictureOf(b.kind, this.baseUrl), name: now.name,
-      tags: ` <small>${state.era + 1}/${ERAS.length}</small>`,
-      facts: factsHtml([{ icon: 'villagers', text: String(populationCap(state.era)), label: `Room for ${populationCap(state.era)} villagers in this era` }]),
-      middle: `<div class="needs era-needs">${needs.map((need, i) => this.eraNeed(need, i)).join('')}</div>`,
-      actions: (ERAS[state.era + 1] ? this.upgrade(state, b) : '')
-        + button('also', 'orders', 'Order board', icon('orders')) + button('also', 'perks', 'Automation', icon('automation')),
-      quiet: this.quiet(b),
-    }));
-    needs.forEach((need, i) => {
-      const el = need.met || need.building ? null : this.dyn(`era-have-${i}`);
-      if (el) setText(el, eraFigure(need));
-    });
-  }
-
-  private eraNeed(need: EraNeed, i: number): string {
-    const label = `${need.text}${need.met ? ', done' : need.building ? '' : `, ${eraFigure(need)}`}`;
-    return `<span class="need${need.met ? '' : ' low'}" role="img" aria-label="${escapeHtml(label)}">`
-      + `${need.building ? pictureOf(need.building, this.baseUrl) : icon(iconName(need.emoji))}`
-      + `<b${need.met || need.building ? '' : ` data-dyn="era-have-${i}"`}>${need.met ? icon('check') : need.building ? '0/1' : eraFigure(need)}</b></span>`;
   }
 
   /** What stands beside a building's name: that it looks after itself. */
@@ -365,7 +268,7 @@ export class DetailsStrip {
         middle: this.stuck(b) + (crop && !ripe ? progress(goodIcon(crop.kind), 'Growing', paceNote(pace)) : '') + (row ? `<div class="keep">${row}</div>` : ''),
         actions: (ripe ? button('go', 'harvest', `Harvest ${crop!.name.toLowerCase()}`, `${icon('sickle')}<span><b>Harvest</b></span>`) : '')
           + this.cart(state, b),
-        quiet: this.quiet(b),
+        over: quietHtml(b),
       };
     });
     if (!crop || ripe) return;
@@ -392,7 +295,7 @@ export class DetailsStrip {
         middle: this.stuck(b) + (waiting ? from : ready ? '' : progress(goodIcon(p.good), `${p.name} on the way`, paceNote(pace))),
         actions: (ready ? button('go', 'collect', `Collect ${p.goods} ${p.name.toLowerCase()}${p.food ? ` and ${p.food} food` : ''}`, `<span><b>Collect</b><span class="price">${batch}</span></span>`) : '')
           + this.upgrade(state, b, ready ? 'also' : 'go') + this.cart(state, b),
-        quiet: this.quiet(b),
+        over: quietHtml(b),
       };
     });
     if (ready || waiting) return;
@@ -407,11 +310,7 @@ export class DetailsStrip {
     this.write(`other|${b.id}|${b.kind}|${upgradeError(state, b)}`, awningOf(b.kind), () => ({
       who: pictureOf(b.kind, this.baseUrl), name: def.name, facts: factsHtml(factsOf(def).slice(0, 4)),
       middle: def.upgradeTo ? '' : `<p class="about">${escapeHtml(def.desc)}</p>`,
-      actions: this.upgrade(state, b), quiet: this.quiet(b),
+      actions: this.upgrade(state, b), over: quietHtml(b),
     }));
   }
-}
-
-function eraFigure(need: EraNeed): string {
-  return `${number(Math.floor(need.have))}/${number(need.need)}${need.kind === 'happiness' ? '%' : ''}`;
 }

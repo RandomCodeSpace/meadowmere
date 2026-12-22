@@ -1,31 +1,37 @@
 // The interface over the village: it owns the top bar and tools (topbar.ts), the
-// Build and Plant strips (build.ts) and the strip about one thing (details.ts),
-// and holds the bubble, the messages and the sheets not yet moved to a strip.
+// Build and Plant strips (build.ts) and the strip that shows one thing at a time
+// (panel.ts) with its views, and holds the bubble, the messages and the sheets
+// not yet moved to the strip.
 
 import type { Cloud, Earlier } from '../cloud/sync';
-import { icon, withIcons } from '../icons';
+import { withIcons } from '../icons';
 import {
-  BASE_KIND, BUILDINGS, CART_PRICE, CROPS, CROP_ORDER, ERAS, FISH, FISH_ORDER, GOODS, GOOD_INFO, LEAVE_HAPPINESS, MATERIALS, MAX_SPEED,
-  MOVE_IN_HAPPINESS, NEED_INFO, NEED_ORDER, NEED_WEIGHTS, PERKS, PERK_ORDER, SUNNY_HAPPINESS, WEATHER,
+  BUILDINGS, CART_PRICE, ERAS, FISH, FISH_ORDER, GOODS, GOOD_INFO, MATERIALS, NEED_INFO, PERKS, PERK_ORDER, isKind,
   type BuildingKind, type CropKind, type GoodKind, type NeedKind, type PerkKind, type Season,
 } from '../sim/defs';
-import { eraNeeds, type EraNeed } from '../sim/eras';
 import { autoRoom, perkError, perkOn } from '../sim/perks';
-import { currentQuest } from '../sim/quests';
-import type { BackupResult, BackupSummary, SaveData } from '../sim/save';
-import { cropSeasonLine, seasonArrival } from '../sim/seasons';
-import { weatherHappiness } from '../sim/sim';
-import { townHall, upgradeError, upgradePrice, type Building, type GameState, type GoodCount, type Needs, type Order } from '../sim/state';
+import type { BackupResult, SaveData } from '../sim/save';
+import { seasonArrival } from '../sim/seasons';
+import { townHall, upgradeError, type Building, type GameState, type GoodCount, type Order } from '../sim/state';
 import { buyError, canFill, caravanHere, merchantHere, merchantOffer } from '../sim/trade';
-import { fishKindsCaught, waterBonus } from '../sim/water';
-import { seasonAt, sunUp, timeOfDay, weatherAt } from '../sim/weather';
+import { fishKindsCaught } from '../sim/water';
+import { seasonAt, timeOfDay } from '../sim/weather';
 import { BuildStrip, pictureOf } from './build';
-import { CHANGELOG, type ChangeEntry } from './changelog';
-import { DetailsStrip, type Subject } from './details';
-import { $, compact, escapeHtml, forget, formatTime, number, setHtml, setText, toggle } from './dom';
+import type { ChangeEntry } from './changelog';
+import { ConfirmView } from './confirm';
+import { DetailsView, type Subject } from './details';
+import { $, clockText, compact, escapeHtml, forget, formatTime, number, setHtml, setText, toggle } from './dom';
+import { factsHtml } from './facts';
+import { GoalsView } from './goals';
+import { HallView } from './hall';
+import { MoodView } from './mood';
 import { fitSheet } from './pages';
-import { farmEffects, orderSource, removalDetails, skyDetails } from './play';
-import { RESOURCES, materialCost, purse, type Resource } from './resources';
+import { Panel, type PanelView } from './panel';
+import { orderSource, removalDetails } from './play';
+import type { HallGroupId } from './progress';
+import { RESOURCES, purse, type Resource } from './resources';
+import { CloudView, NewsView, SettingsView, type Settings, type SettingsHost } from './settings';
+import { SkyView } from './sky';
 import { stage } from './stage';
 import { stripBox } from './strip';
 import { keepMapTapsOff, onSwipe } from './swipe';
@@ -35,28 +41,6 @@ export type Tool =
   | { type: 'none' }
   | { type: 'build'; kind: BuildingKind }
   | { type: 'seed'; crop: CropKind };
-
-export type Sharpness = 'full' | 'balanced' | 'saver';
-
-export interface Settings {
-  sound: boolean;
-  perf: boolean;
-  shadows: boolean;
-  sharpness: Sharpness;
-  /** The time of day follows the phone's own clock instead of the game's twenty-minute day. */
-  followClock: boolean;
-  /** Rain, leaves, dust, fireflies and birds. Off for low-power play. */
-  weatherFx: boolean;
-  /** Roofs painted in their building's family colour (FAMILY_COLORS) rather than the art's own. */
-  roofColors: boolean;
-  /** How many times the "lift to build" tip has been shown while placing (it stops after a few). */
-  placeTips: number;
-}
-
-// The frame-rate meter is for testing; a new player should not meet it on the first screen.
-export const DEFAULT_SETTINGS: Settings = {
-  sound: true, perf: false, shadows: true, sharpness: 'full', followClock: false, weatherFx: true, roofColors: true, placeTips: 0,
-};
 
 export type BubbleAction = 'clear' | 'harvest' | 'collect' | 'open' | 'fill-canal';
 
@@ -106,6 +90,8 @@ export interface HudHandlers {
   goal(): void;
   /** Opens or closes the village map. */
   map(): void;
+  /** Marks these buildings on the map as behind, or none. */
+  mark(ids: readonly number[] | null): void;
   /** Goes to a building, wherever it is, and opens its panel. */
   show(building: Building): void;
   /** Sells up to `count` units of a good from the storehouse at base price. */
@@ -125,90 +111,9 @@ export interface HudHandlers {
   click(): void;
 }
 
-function isStandalone(): boolean {
-  const nav = navigator as Navigator & { standalone?: boolean };
-  return nav.standalone === true || !!window.matchMedia?.('(display-mode: standalone)').matches;
-}
-
-function safetyLine(persisted: boolean | null | 'loading', standalone: boolean): string {
-  const storage = persisted === 'loading'
-    ? 'Checking browser storage…'
-    : persisted === true
-      ? 'Persistent storage is granted.'
-      : persisted === false
-        ? 'Persistent storage is not granted; the browser may clear saved data.'
-        : 'This browser does not report persistent storage.';
-  return standalone ? storage : `${storage} Add Meadowmere to your home screen to keep your village safe.`;
-}
-
-function formatSavedAt(ms: number): string {
-  if (!ms) return 'Unknown date';
-  const date = new Date(ms);
-  if (Number.isNaN(date.getTime())) return 'Unknown date';
-  return date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
-}
-
-/** A time of day (0 midnight) as the phone shows times, e.g. "8:40 PM". `step` rounds down to that many minutes. */
-let lastClockKey = -1;
-let lastClockText = '';
-export function clockText(day: number, step = 1): string {
-  const minutes = Math.floor((day * 1440) / step) * step;
-  const key = minutes * 16 + step;
-  if (key === lastClockKey) return lastClockText;
-  lastClockKey = key;
-  lastClockText = clockFormat.format(new Date(2000, 0, 1, Math.floor(minutes / 60), minutes % 60));
-  return lastClockText;
-}
-const clockFormat = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
-
-/** The weather's picture, with the moon for the sun on a clear night. */
-export function skyEmoji(state: GameState): string {
-  const kind = weatherAt(state);
-  return kind === 'clear' && !sunUp(timeOfDay(state)) ? '🌙' : WEATHER[kind].emoji;
-}
-
-/** How the wind is blowing, in a word, from its strength (0 to 1). */
-export function windWord(strength: number): string {
-  return strength < 0.25 ? 'Calm' : strength < 0.5 ? 'A light breeze' : strength < 0.72 ? 'Breezy' : 'Gusty';
-}
-
-/** A snapshot when the player taps the clock. Keep farm details off the forecast. */
-function skyPanel(state: GameState): string {
-  const { level, xp, remaining, season, day, of, now, wind, later, best } = skyDetails(state);
-  const next = remaining === null ? 'Top level' : number(remaining) + ' XP to level ' + (level + 1);
-  const time = clockText(timeOfDay(state), state.localClock === null ? 10 : 1);
-  const ahead = later.map(({ weather, minutes }) =>
-    '<div>' + weather.emoji + '<b>' + weather.name + '</b>In ' + minutes + ' min</div>').join('');
-  const crops = best.map(c => '<span>' + c.emoji + ' ' + c.name + '</span>').join('');
-  return '<button class="close" data-act="close" aria-label="Close">✕</button>'
-    + `<h2>${season.emoji} ${season.name}, day ${day} of ${of}</h2>`
-    + `<div class="sky-xp">⭐ Level ${level} · ${number(xp)} XP <small>${next}</small></div>`
-    + `<div class="forecast"><div>${skyEmoji(state)}<b>${now.name}</b>${time} · ${windWord(wind)}</div>`
-    + (ahead || '<div>No change ahead</div>') + '</div>'
-    + `<div class="sky-crops"><b>In season</b>${crops}</div>`
-    + '<button class="btn plain" data-act="farm-weather">Effects on the farm ›</button>';
-}
-
 /** A list of goods, e.g. "🌾 8 · 🥕 3". */
 function goodsLine(items: readonly GoodCount[]): string {
   return items.map((i) => `${GOOD_INFO[i.good].emoji} ${i.count}`).join(' · ');
-}
-
-/** Buildings ready to improve, gathered by kind: each kind has the same upgrade at the same price. */
-export function groupUpgrades(ready: readonly Building[]): Building[][] {
-  const groups = new Map<BuildingKind, Building[]>();
-  for (const b of ready) {
-    const same = groups.get(b.kind);
-    if (same) same.push(b);
-    else groups.set(b.kind, [b]);
-  }
-  return [...groups.values()];
-}
-
-/** Of the buildings of `kind` ready to improve, the one after `shown` (the id shown last), going round. */
-export function nextUpgrade(ready: readonly Building[], kind: BuildingKind, shown?: number): Building | undefined {
-  const same = ready.filter((b) => b.kind === kind);
-  return same[(same.findIndex((b) => b.id === shown) + 1) % (same.length || 1)];
 }
 
 const STORE_GOODS = [...MATERIALS.map(m => GOOD_INFO[m]), ...GOODS.filter(g => !MATERIALS.some(m => m === g.kind))];
@@ -231,39 +136,8 @@ function hallButton(state: GameState): string {
     + shortcut('show-perks', 'Automation', '⚙️');
 }
 
-/** Keep the original indexes so changing quantities update in place under a player's finger. */
-function missingNeeds(needs: EraNeed[]): string {
-  const items = needs.map((need, i) => {
-    if (need.met) return '';
-    const label = need.building ? need.text : `<b data-dyn="era-have-${i}">${eraFigure(need)}</b>`;
-    return `<li title="${need.text}">${need.emoji} ${label}</li>`;
-  }).join('');
-  return items ? `<ul class="era-needs">${items}</ul>` : '';
-}
-
-function eraFigure(need: EraNeed): string {
-  return `${number(Math.floor(need.have))}/${number(need.need)}${need.kind === 'happiness' ? '%' : ''}`;
-}
-
-export type SheetKind = 'sky' | 'removal' | 'settings' | 'cloud' | 'happiness' | 'storehouse' | 'orders' | 'merchant' | 'fishbook' | 'upgrades' | 'perks' | 'other';
-
-export function moodEmoji(happiness: number): string {
-  return happiness >= 80 ? '😄' : happiness >= 60 ? '🙂' : happiness >= 40 ? '😐' : happiness >= 25 ? '🙁' : '😠';
-}
-
-/** The need dragging a home's happiness down the most, or null when all are met. */
-export function worstNeed(needs: Needs): NeedKind | null {
-  let worst: NeedKind | null = null;
-  let gap = 0.5;
-  for (const need of NEED_ORDER) {
-    const missing = NEED_WEIGHTS[need] * (1 - needs[need]);
-    if (missing > gap) {
-      gap = missing;
-      worst = need;
-    }
-  }
-  return worst;
-}
+/** The sheets not yet moved to the strip. */
+type SheetKind = 'storehouse' | 'orders' | 'merchant' | 'fishbook' | 'perks';
 
 /** What a perk costs, in words: "🪙 1,500" or "🪙 2,500 · 🪨 20". */
 function perkPrice(perk: PerkKind): string {
@@ -274,14 +148,15 @@ function perkPrice(perk: PerkKind): string {
 export class Hud {
   private top = new TopBar();
   private build: BuildStrip;
-  private details: DetailsStrip;
+  private panel: Panel;
+  private settingsHost: SettingsHost;
   /** The season last shown, to say so when a new one comes (null until the first frame of a village). */
   private shownSeason: Season | null = null;
   private seasonState: GameState | null = null;
   private upgradeKey = '';
   private readyUpgrades: Building[] = [];
-  /** Of several buildings with the same upgrade, the one shown last: the next tap shows the next one. */
-  private shownUpgrade: Partial<Record<BuildingKind, number>> = {};
+  /** Of each group of the hall that is behind, the building shown last: the next tap shows the next one. */
+  private shownBehind: Partial<Record<HallGroupId, number>> = {};
   private ui = $('#ui');
   private perf = $('#perf');
   private toasts = $('#toasts');
@@ -301,12 +176,7 @@ export class Hud {
   private sheetCard = $('#sheet-card');
 
   private state: GameState | null = null;
-  private stressOn = false;
   private openSheetKind: SheetKind | null = null;
-  private sheetToken = 0;
-  private backupCode = '';
-  private pendingRestore: { state: GameState; summary: BackupSummary; rawCode: string } | null = null;
-  private storagePersisted: boolean | null | 'loading' = 'loading';
   /**
    * Until this time (performance.now) the trading sheets ignore their buttons:
    * just after one opens (the tap on the map that opened it must not also press
@@ -317,7 +187,7 @@ export class Hud {
   private sheetPressed = false;
   private buttonPointer: number | null = null;
 
-  constructor(private handlers: HudHandlers, private settings: Settings, private baseUrl: string) {
+  constructor(private handlers: HudHandlers, settings: Settings, private baseUrl: string) {
     keepMapTapsOff(this.ui);
     // Replacing a button between press and release cancels the browser's click.
     this.ui.addEventListener('pointerdown', (e) => {
@@ -334,16 +204,28 @@ export class Hud {
       setTool: (tool) => handlers.setTool(tool),
       select: (b) => handlers.select(b),
       toast: (text, kind) => this.toast(text, kind),
-      upgrades: () => this.showUpgrades(),
+      upgrades: () => this.showHall(),
       click: () => handlers.click(),
     }, baseUrl);
-    this.details = new DetailsStrip({
-      close: () => {
-        handlers.click();
-        handlers.select(null);
+    this.panel = new Panel(() => handlers.select(null), () => handlers.click());
+    this.settingsHost = {
+      settings, baseUrl, stress: false,
+      open: (view) => this.open(view),
+      toast: (text, kind) => this.toast(text, kind),
+      apply: () => {
+        this.perf.hidden = !settings.perf;
+        handlers.settings(settings);
       },
-      act: (act, button, subject) => this.onDetails(act, button, subject),
-    }, baseUrl);
+      speed: (value) => handlers.speed(value),
+      setStress: (on) => {
+        this.settingsHost.stress = on;
+        handlers.stress(on);
+      },
+      backup: () => handlers.backup(),
+      inspectBackup: (code) => handlers.inspectBackup(code),
+      restore: (state) => handlers.restore(state),
+      reset: () => handlers.reset(),
+    };
     this.toolbar.addEventListener('click', (e) => {
       const button = (e.target as Element).closest<HTMLElement>('[data-tool]');
       if (!button) return;
@@ -375,10 +257,12 @@ export class Hud {
     });
     $('#quest').addEventListener('click', () => {
       handlers.click();
-      handlers.goal();
-      // The flag and the count say how far; a tap says what and what for.
-      const goal = this.state && this.state.level >= 3 ? currentQuest(this.state) : null;
-      if (goal) this.toast(`🎯 ${goal.quest.text} · +${goal.quest.reward} 🪙`);
+      // While the player is new the goal says what to do, and a tap on it helps at once.
+      if ((this.state?.level ?? 1) < 3) handlers.goal();
+      else this.open(new GoalsView(baseUrl, () => {
+        handlers.select(null);
+        handlers.goal();
+      }));
     });
     this.bubble.addEventListener('click', (e) => {
       const target = (e.target as Element).closest<HTMLElement>('[data-bubble]');
@@ -394,7 +278,7 @@ export class Hud {
     });
     $('#sky').addEventListener('click', () => {
       handlers.click();
-      if (this.state) this.openSheet(skyPanel(this.state), 'sky');
+      this.open(new SkyView());
     });
     $('#btn-settings').addEventListener('click', () => {
       handlers.click();
@@ -406,19 +290,6 @@ export class Hud {
     });
     this.sheet.addEventListener('click', (e) => {
       if (this.sheetPressed || e.detail === 0) this.onSheetClick(e);
-    });
-    this.sheet.addEventListener('change', (e) => {
-      const select = e.target as HTMLSelectElement;
-      if (select.matches('[data-role="speed"]')) {
-        this.handlers.speed(Number(select.value));
-        setHtml(this.sheetCard, this.settingsHtml());
-        this.showGoogle();
-      }
-    });
-    this.sheet.addEventListener('input', (e) => {
-      if (!(e.target as Element).matches('[data-role="restore-input"]')) return;
-      const errorEl = this.sheetCard.querySelector<HTMLElement>('[data-dyn="restore-error"]');
-      if (errorEl) errorEl.hidden = true;
     });
     this.perf.hidden = !settings.perf;
   }
@@ -445,15 +316,13 @@ export class Hud {
       for (const b of state.buildings) {
         if (BUILDINGS[b.kind].upgradeTo && !upgradeError(state, b)) this.readyUpgrades.push(b);
       }
-      if (this.openSheetKind === 'upgrades') setHtml(this.sheetCard, this.upgradesHtml(state));
     }
     this.top.update(state, clockText(timeOfDay(state), state.localClock === null ? 10 : 1), this.readyUpgrades.length);
     this.build.update(state, this.readyUpgrades.length);
-    this.details.update(state);
+    this.panel.update(state);
     this.markOpen();
     // Rewritten only when a number changed, so the close button is not replaced under a finger.
-    if (this.openSheetKind === 'happiness') setHtml(this.sheetCard, this.happinessHtml(state));
-    else if (this.openSheetKind === 'storehouse') setHtml(this.sheetCard, this.storehouseHtml(state));
+    if (this.openSheetKind === 'storehouse') setHtml(this.sheetCard, this.storehouseHtml(state));
     else if (this.openSheetKind === 'fishbook') setHtml(this.sheetCard, this.fishBookHtml(state));
     else if (this.openSheetKind === 'perks') setHtml(this.sheetCard, this.perksHtml(state));
     else if (this.openSheetKind === 'orders') this.refreshOrders(state);
@@ -471,58 +340,93 @@ export class Hud {
     this.markOpen();
   }
 
-  /** Upgrade cards use the same picture as their building in Build. */
-  private buildingPicture(kind: BuildingKind): string {
-    return pictureOf(kind, this.baseUrl);
-  }
-
   /** An open strip takes the bottom of the screen, and the tools make room for it. */
   private markOpen(): void {
-    toggle(this.ui, 'menu-open', !this.build.root.hidden || !this.details.root.hidden);
+    toggle(this.ui, 'menu-open', !this.build.root.hidden || !this.panel.root.hidden);
   }
 
   // ---- The strip about one thing ------------------------------------------------
 
-  /** Keep the refund and final decision away from the original Clear button. */
+  /** Asks before a building goes: what is lost, and what comes back. */
   requestRemoval(b: Building): void {
     if (!this.state) return;
     const { action, loss, refund, question } = removalDetails(this.state, b);
-    this.openSheet('<h2>' + question + '</h2>'
-      + '<p>' + loss + (refund ? ' You get ' + number(refund) + ' 🪙 back.' : '') + '</p>'
-      + '<div class="sheet-actions"><button class="btn" data-act="close">Keep</button>'
-      + '<button class="btn danger" data-act="remove-confirm" disabled data-id="' + b.id + '" data-kind="' + b.kind + '">' + action + '</button></div>', 'removal');
-    // A double tap on a bubble could land inside the sheet while it opens.
-    const confirm = this.sheetCard.querySelector<HTMLButtonElement>('[data-act="remove-confirm"]')!;
-    setTimeout(() => { confirm.disabled = false; }, 350);
+    const { id, kind } = b;
+    this.open(new ConfirmView({
+      id: 'remove', picture: pictureOf(b.construction?.kind ?? kind, this.baseUrl), title: question, text: loss, yes: action,
+      facts: refund ? factsHtml([{ icon: 'coins', text: `+${number(refund)}`, label: `You get ${number(refund)} coins back` }]) : '',
+      then: () => {
+        const now = this.state?.byId.get(id);
+        // A site may have finished while the player was deciding.
+        if (now?.kind === kind) this.handlers.remove(id);
+      },
+    }, () => this.handlers.select(null)));
   }
 
+  /** Opens the strip on a building the player picked, or closes it. Only main.ts calls this: it knows what is picked. */
   select(building: Building | null): void {
     if (building) this.toasts.querySelectorAll('.toast.info').forEach((el) => el.remove());
-    this.show(building && { type: 'building', building });
+    if (building && isKind(building.kind, 'townhall') && !building.construction) this.show(this.hallView(building));
+    else this.show(building && this.detailsOf({ type: 'building', building }));
   }
 
   /** Opens the strip for a plot of wild land, or closes it. */
   selectPlot(plot: number | null): void {
-    this.show(plot === null ? null : { type: 'plot', plot });
+    this.show(plot === null ? null : this.detailsOf({ type: 'plot', plot }));
   }
 
   /** Opens the strip on a resource: where it comes from, what uses it, and how fast. */
   showResource(resource: Resource): void {
-    this.handlers.setTool({ type: 'none' });
-    this.handlers.select(null);
-    this.show({ type: 'resource', resource });
+    this.open(this.detailsOf({ type: 'resource', resource }));
   }
 
-  private show(subject: Subject | null): void {
-    this.details.show(subject);
-    if (!this.state) return;
-    this.details.update(this.state);
+  /** Opens the town hall's strip, wherever the hall is. */
+  showHall(): void {
+    const hall = this.state && townHall(this.state);
+    if (hall) this.handlers.select(hall);
+  }
+
+  /** Opens the strip on something that is not picked on the map, with the tools and whatever was open put away. */
+  private open(view: PanelView | null): void {
+    this.closeSheet();
+    this.handlers.setTool({ type: 'none' });
+    this.handlers.select(null);
+    this.show(view);
+  }
+
+  private show(view: PanelView | null): void {
+    if (view) this.closeSheet();
+    this.panel.show(view);
+    if (this.state) this.panel.update(this.state);
     this.markOpen();
   }
 
+  private detailsOf(subject: Subject): DetailsView {
+    return new DetailsView(subject, this.baseUrl, (act, button, s) => this.onDetails(act, button, s));
+  }
+
+  private hallView(hall: Building): HallView {
+    return new HallView(hall, this.baseUrl, this.shownBehind, {
+      show: (id) => {
+        const b = this.state?.byId.get(id);
+        if (b) this.handlers.show(b);
+      },
+      build: (kind) => this.handlers.setTool({ type: 'build', kind }),
+      upgrade: (id, to) => this.handlers.upgrade(id, to),
+      mark: (ids) => this.handlers.mark(ids),
+      other: (act) => {
+        switch (act) {
+          case 'move': this.handlers.move(hall); break;
+          case 'orders': this.handlers.select(null); this.showOrders(); break;
+          case 'perks': this.handlers.select(null); this.showPerks(); break;
+          case 'happiness': this.showHappiness(); break;
+          case 'sky': this.open(new SkyView()); break;
+        }
+      },
+    });
+  }
+
   private onDetails(act: string, target: HTMLElement, subject: Subject): void {
-    if (act === 'close') return;
-    this.handlers.click();
     if (subject.type === 'plot') {
       // The button names the plot and the price it shows, so a second tap on a
       // button that is already out of date cannot buy anything the player did not see.
@@ -543,14 +447,6 @@ export class Hud {
       case 'remove': this.requestRemoval(b); break;
       case 'move': this.handlers.move(b); break;
       case 'upgrade': this.handlers.upgrade(b.id, target.dataset.to as BuildingKind); break;
-      case 'orders':
-        this.handlers.select(null);
-        this.showOrders();
-        break;
-      case 'perks':
-        this.handlers.select(null);
-        this.showPerks();
-        break;
       case 'perk-switch': {
         const perk = target.dataset.perk as PerkKind;
         this.handlers.switchPerk(b.id, perk, !perkOn(this.state!, b, perk));
@@ -648,7 +544,7 @@ export class Hud {
       this.bubbleW = r.width;
       this.bubbleH = r.height;
       let floor = stage.height;
-      for (const el of [this.build.root, this.details.root]) {
+      for (const el of [this.build.root, this.panel.root]) {
         const box = stripBox(el);
         if (box) floor = Math.min(floor, box.top);
       }
@@ -688,19 +584,15 @@ export class Hud {
 
   // ---- Sheets --------------------------------------------------------------------
 
-  /** The sheet open over the map, or null. */
-  get sheetKind(): SheetKind | null {
-    return this.openSheetKind;
-  }
-
-  /** True while the strip on a resource is open. */
-  get resourceOpen(): boolean {
-    return this.details.resourceOpen;
+  /** What is open that is not something on the map: a sheet, or one of the strip's own views. */
+  get sheetKind(): string | null {
+    const view = this.panel.view?.id;
+    return this.openSheetKind ?? (view && !['building', 'plot', 'hall'].includes(view) ? view : null);
   }
 
   private openSheet(html: string, kind: SheetKind): void {
-    this.sheetToken++;
-    this.pendingRestore = null;
+    this.panel.show(null);
+    this.markOpen();
     this.openSheetKind = kind;
     if (this.sheet.hidden) this.sheetPressed = false;
     this.sheet.hidden = false;
@@ -713,260 +605,50 @@ export class Hud {
   /** Forgets what the player last picked. Call when a fresh village starts. */
   reset(): void {
     this.build.reset();
-    this.shownUpgrade = {};
-    this.stressOn = false;
+    this.shownBehind = {};
+    this.settingsHost.stress = false;
   }
 
+  /** Closes a sheet, or a view of the strip that is about nothing on the map. */
   closeSheet(): void {
-    this.sheetToken++;
-    this.backupCode = '';
-    this.pendingRestore = null;
+    if (this.sheetKind && !this.openSheetKind) {
+      this.panel.show(null);
+      this.markOpen();
+    }
     this.openSheetKind = null;
     this.sheet.hidden = true;
   }
 
-  private refreshStorageStatus(): void {
-    const token = this.sheetToken;
-    const apply = (value: boolean | null): void => {
-      this.storagePersisted = value;
-      if (this.sheetToken !== token || this.openSheetKind !== 'settings') return;
-      const el = this.sheetCard.querySelector('[data-dyn="safety"]');
-      if (el) setText(el, safetyLine(value, isStandalone()));
-    };
-    if (!navigator.storage?.persisted) {
-      apply(null);
-      return;
-    }
-    navigator.storage.persisted().then(apply, () => apply(null));
+  // ---- Settings and the cloud ------------------------------------------------------
+
+  get cloud(): Cloud | undefined {
+    return this.settingsHost.cloud;
   }
 
-  cloud?: Cloud;
-
-  private cloudHtml(): string {
-    const cloud = this.cloud!;
-    const button = (act: string, label: string, style = 'plain') =>
-      `<button class="btn ${style}" data-cloud="${act}"${cloud.busy ? ' disabled' : ''}>${label}</button>`;
-    const note = cloud.status || (cloud.busy ? 'Signing in…' : 'Use the same Google account on each device to bring your village with you.');
-    return '<h3>Cloud save</h3><p role="status">' + escapeHtml(note) + '</p>'
-      + (cloud.connected
-        ? button('choose', 'Pull or back up village', '')
-          + (cloud.needsChoice ? '' : button('history', 'Restore an earlier save'))
-          + '<div class="sheet-actions">' + button('signout', 'Sign out') + button('confirm', 'Delete cloud save', 'danger') + '</div>'
-        : cloud.busy ? '' : '<div data-google hidden></div>');
-  }
-
-  private showGoogle(): void {
-    const parent = this.sheetCard.querySelector<HTMLElement>('[data-google]');
-    if (parent && !parent.hasChildNodes()) this.cloud?.showGoogle(parent);
-  }
-
-  refreshCloud(): void {
-    if (this.sheetKind !== 'settings' || this.settingsTab !== 'Cloud') return;
-    const section = this.sheetCard.querySelector<HTMLElement>('.cloud');
-    if (section) setHtml(section, this.cloudHtml());
-    else if (this.cloud) setHtml(this.sheetCard, this.settingsHtml());
-    this.showGoogle();
-    fitSheet(this.sheetCard);
-  }
-
-  cloudChoice(local: SaveData, remote?: SaveData): void {
-    const option = (title: string, save: SaveData, act: string) => {
-      const villagers = save.b.reduce((count, b) => count + Number(b[4]), 0);
-      return `<div class="row"><span>${title}<small>⭐ ${Number(save.level)} · 🪙 ${number(save.coins)} · 👥 ${villagers}</small>`
-        + `<small>🕒 ${escapeHtml(formatSavedAt(save.savedAt))} · ${Number(save.speed ?? 1)}×</small></span>`
-        + `<button class="btn" data-cloud="${act}">${act === 'local' ? 'Back up current' : 'Pull from account'}</button></div>`;
-    };
-    const note = remote ? 'The other village stays in your cloud history.' : 'No village is saved to this account yet.';
-    this.openSheet('<h2>Choose a village</h2><p>' + note + ' Your choice turns on automatic cloud saves.</p>'
-      + option('This device', local, 'local') + (remote ? option('Google account', remote, 'restore') : '')
-      + '<div class="sheet-actions"><button class="btn plain" data-act="close">Decide later</button></div>', 'cloud');
-  }
-
-  cloudHistory(rows: Earlier[]): void {
-    this.openSheet('<h2>Restore an earlier save</h2>'
-      + (rows.length ? '<p>Your current village will stay in your cloud history.</p>' : '<p>No earlier saves yet.</p>')
-      + rows.map(row => `<div class="row"><span>⭐ ${Number(row.level)} · ${escapeHtml(formatSavedAt(row.savedAt))}</span>`
-        + `<button class="btn" data-cloud="restore" data-revision="${Number(row.revision)}">Restore</button></div>`).join('')
-      + '<div class="sheet-actions"><button class="btn plain" data-act="settings-back">Back</button></div>', 'cloud');
-  }
-
-  private settingsTab = 'Play';
-  private guideCrop: CropKind = 'wheat';
-
-  private settingsHtml(): string {
-    const s = this.settings;
-    const toggle = (key: keyof Settings, title: string, note: string, icon = ''): string =>
-      `<div class="row"><span>${icon} ${title}<small>${note}</small></span><button class="switch${s[key] ? ' on' : ''}" data-act="toggle" data-key="${key}" aria-label="${title}"></button></div>`;
-    const speed = this.state?.speed ?? 1;
-    const sharp: [Sharpness, string][] = [['full', 'Full'], ['balanced', 'Balanced'], ['saver', 'Saver']];
-    const tabs = ['Play', 'Village', 'Guide', ...(this.cloud ? ['Cloud'] : []), 'More'];
-    const head = '<button class="close" data-act="close" aria-label="Close">✕</button><h2>Settings</h2>'
-      + '<div class="settings-tabs">' + tabs.map(tab => `<button data-settings="${tab}" aria-pressed="${tab === this.settingsTab}">${tab}</button>`).join('') + '</div>';
-    if (this.settingsTab === 'Cloud' && this.cloud) return head + '<section class="cloud">' + this.cloudHtml() + '</section>';
-    if (this.settingsTab === 'Guide' && this.state) {
-      const c = CROPS[this.guideCrop];
-      return head + '<div class="crop-guide">' + CROP_ORDER.map(crop =>
-        `<button data-guide-crop="${crop}" aria-pressed="${crop === this.guideCrop}">${CROPS[crop].emoji} ${CROPS[crop].name}</button>`).join('') + '</div>'
-        + `<div class="crop-notes"><b>${c.name}</b> · 🪙 ${c.cost} · ⏱️ ${formatTime(c.growTime)} · +${c.goods} ${c.emoji} (🪙 ${c.price} each) · +${c.food} 🍞<br>${cropSeasonLine(this.guideCrop, seasonAt(this.state))}</div>`
-        + `<div class="icon-key"><span>${icon('hammer')} Build</span><span>${icon('seeds')} Plant</span><span>${icon('orders')} Orders</span><span>${icon('map')} Map</span>`
-        + '<span>⚙️ Automation</span><span>📦 Storehouse</span>'
-        + '<span>🐟 Fish book</span><span>🧳 Merchant</span><span>✋ Stop replanting</span><span>🔒 Unlock level</span>'
-        + `<span>📈 In season</span><span>📉 Slow now</span><span>${binIcon} Throw away</span><span>✅ Fill order</span></div>`;
-    }
-    if (this.settingsTab === 'Play') return head + '<div class="play-options">'
-      + `<label class="row"><span>⏩ Game speed<small>Saved with your village, including time away</small></span>`
-      + `<select class="btn plain small" data-role="speed" aria-label="Game speed">${Array.from({ length: MAX_SPEED }, (_, i) =>
-        `<option value="${i + 1}"${speed === i + 1 ? ' selected' : ''}>${i + 1}×</option>`).join('')}</select></label>`
-      + toggle('sound', 'Sound', 'Follows the iPhone silent switch', '🎺')
-      + toggle('shadows', 'Shadows', 'Turn off if the game feels slow', '🌙')
-      + toggle('weatherFx', 'Weather effects', 'Rain, leaves, fireflies and birds. Turn off to save battery', '🌧️')
-      + toggle('followClock', speed > 1 ? 'Clock paused > 1×' : 'Follow my clock', 'Day and night follow the time on this phone', '🕒')
-      + toggle('roofColors', 'Roof colours (reload)', 'A roof\'s colour shows what the building is for', '🎨')
-      + `<div class="row"><span>Sharpness<small>Lower saves battery</small></span><div class="segments">${sharp.map(([value, label]) =>
-        `<button data-act="sharp" data-value="${value}" class="${s.sharpness === value ? 'active' : ''}">${label}</button>`).join('')}</div></div>`
-      + '</div>';
-    if (this.settingsTab === 'More') return head
-      + toggle('perf', 'Frame-rate meter', 'Shows frames per second on screen')
-      + `<div class="row"><span>Crowd test<small>Adds 500 wandering villagers to test speed</small></span><button class="switch${this.stressOn ? ' on' : ''}" data-act="stress" aria-label="Crowd test"></button></div>`
-      + `<div class="row"><span>Frame-rate test page<small>Measures what this phone really gives a web game</small></span><a class="link" href="${this.baseUrl}probe.html">Open</a></div>`;
-    return head + '<div class="village-actions">'
-      + '<button class="btn plain" data-act="whatsnew">📖 What’s new</button>'
-      + '<button class="btn plain" data-act="backup">📦 Back up village</button>'
-      + '<button class="btn plain" data-act="restore">🏡 Restore from code</button>'
-      + '<button class="btn danger" data-act="reset">Start over</button></div>'
-      + `<div class="row safety-row"><span>Is my village safe?<small data-dyn="safety">${escapeHtml(safetyLine(this.storagePersisted, isStandalone()))}</small></span></div>`;
-  }
-
-  /** What changed in the latest updates. `fromSettings` adds a way back to Settings. */
-  showWhatsNew(entries: ChangeEntry[], fromSettings = false): void {
-    if (entries.length === 0) return;
-    this.openSheet(
-      `<button class="close" data-act="close" aria-label="Close">✕</button><h2>What's new</h2>`
-      + `<div class="whatsnew">${entries.map((e) => `<h3>${escapeHtml(e.date)}</h3><ul>${e.items.map((i) => `<li>${escapeHtml(i)}</li>`).join('')}</ul>`).join('')}</div>`
-      + `<div class="sheet-actions">${fromSettings ? '<button class="btn plain" data-act="settings-back">Back</button>' : ''}<button class="btn" data-act="close">Play</button></div>`,
-      'other',
-    );
+  set cloud(cloud: Cloud | undefined) {
+    this.settingsHost.cloud = cloud;
   }
 
   showSettings(): void {
-    if (this.sheet.hidden) this.settingsTab = 'Play';
-    // A previously rendered Google button may carry an expired sign-in challenge.
-    if (this.cloud && !this.cloud.connected) forget(this.sheetCard);
-    this.openSheet(this.settingsHtml(), 'settings');
-    this.showGoogle();
-    this.refreshStorageStatus();
+    this.open(new SettingsView(this.settingsHost));
   }
 
-  private showBackup(): void {
-    this.backupCode = '';
-    const canShare = typeof navigator.share === 'function';
-    this.openSheet(
-      `<button class="close" data-act="close" aria-label="Close">✕</button>`
-      + `<h2>Back up village</h2>`
-      + `<p>Copy this code and keep it in Notes or a message so you can bring your village back if you switch phones or clear browser data.</p>`
-      + `<textarea class="code-box" data-role="backup-output" readonly spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" aria-label="Backup code">Preparing backup…</textarea>`
-      + `<p class="backup-note" data-dyn="backup-note" role="status"></p>`
-      + `<div class="sheet-actions">`
-      + `<button class="btn" data-act="backup-copy" disabled>Copy</button>`
-      + (canShare ? `<button class="btn plain" data-act="backup-share" disabled>Share</button>` : '')
-      + `<button class="btn plain" data-act="settings-back">Back</button>`
-      + `</div>`,
-      'other',
-    );
-    const token = this.sheetToken;
-    this.handlers.backup().then((code) => {
-      if (this.sheetToken !== token) return;
-      this.backupCode = code;
-      const box = this.sheetCard.querySelector<HTMLTextAreaElement>('[data-role="backup-output"]');
-      if (box) box.value = code;
-      for (const btn of this.sheetCard.querySelectorAll<HTMLButtonElement>('[data-act="backup-copy"], [data-act="backup-share"]')) {
-        btn.disabled = false;
-      }
-    }, () => {
-      if (this.sheetToken !== token) return;
-      const note = this.sheetCard.querySelector('[data-dyn="backup-note"]');
-      if (note) setText(note, 'Could not create a backup code.');
-    });
+  /** The cloud has something new to say: an open Settings strip shows it. */
+  refreshCloud(): void {
+    if (this.panel.view?.id === 'settings' && this.state) this.panel.update(this.state);
   }
 
-  private showRestore(initialValue = ''): void {
-    this.openSheet(
-      `<button class="close" data-act="close" aria-label="Close">✕</button>`
-      + `<h2>Restore village</h2>`
-      + `<p>Paste a Meadowmere backup code below to check what it contains before replacing your village.</p>`
-      + `<textarea class="code-box" data-role="restore-input" placeholder="MEADOWMERE-1-…" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" aria-label="Backup code"></textarea>`
-      + `<div class="backup-error" data-dyn="restore-error" role="alert" hidden></div>`
-      + `<div class="sheet-actions">`
-      + `<button class="btn" data-act="restore-check">Check code</button>`
-      + `<button class="btn plain" data-act="settings-back">Back</button>`
-      + `</div>`,
-      'other',
-    );
-    const box = this.sheetCard.querySelector<HTMLTextAreaElement>('[data-role="restore-input"]');
-    if (box && initialValue) box.value = initialValue;
+  cloudChoice(local: SaveData, remote?: SaveData): void {
+    this.open(new CloudView(this.settingsHost, { local, remote }));
   }
 
-  private showRestoreConfirm(state: GameState, summary: BackupSummary, rawCode: string): void {
-    this.openSheet(
-      `<button class="close" data-act="close" aria-label="Close">✕</button>`
-      + `<h2>Restore this village?</h2>`
-      + `<p>This backup contains:</p>`
-      + `<div class="summary">`
-      + `<div>⭐ Level ${summary.level} · 👥 ${summary.population} · 🪙 ${number(summary.coins)}</div>`
-      + `<div>🕒 Saved ${escapeHtml(formatSavedAt(summary.savedAt))}</div>`
-      + `</div>`
-      + `<p class="backup-warn">Your current village will be replaced. This cannot be undone.</p>`
-      + `<div class="sheet-actions">`
-      + `<button class="btn danger" data-act="restore-confirm">Replace my village</button>`
-      + `<button class="btn plain" data-act="restore-edit">Back</button>`
-      + `</div>`,
-      'other',
-    );
-    this.pendingRestore = { state, summary, rawCode };
+  cloudHistory(earlier: Earlier[]): void {
+    this.open(new CloudView(this.settingsHost, { earlier }));
   }
 
-  private happinessHtml(state: GameState): string {
-    const average: Needs = { food: 0, water: 0, jobs: 0, market: 0, beauty: 0 };
-    let homes = 0;
-    for (const b of state.buildings) {
-      if (!BUILDINGS[b.kind].housing) continue;
-      homes++;
-      for (const need of NEED_ORDER) average[need] += b.needs[need];
-    }
-    if (homes === 0) {
-      return `<button class="close" data-act="close" aria-label="Close">✕</button><h2>Happiness</h2>`
-        + `<p>No homes yet. Build a cottage and villagers will move in once it is a nice place to live.</p>`;
-    }
-    for (const need of NEED_ORDER) average[need] /= homes;
-    const worst = worstNeed(average);
-    const rows = NEED_ORDER.map((need) => `<span>${NEED_INFO[need].emoji} ${NEED_INFO[need].name}</span>`
-      + `<div class="bar green"><i style="width:${Math.round(average[need] * 100)}%"></i></div>`
-      + `<span class="state">${Math.round(average[need] * 100)}%</span>`).join('');
-    return `<button class="close" data-act="close" aria-label="Close">✕</button>`
-      + `<h2>${moodEmoji(state.happiness)} Happiness ${Math.round(state.happiness)}% <small>🏡 ${homes}</small></h2>`
-      + `<div class="needs">${rows}</div>`
-      + (worst ? `<p>${NEED_INFO[worst].emoji} ${NEED_INFO[worst].hint}</p>` : '<p>Everyone has what they need.</p>')
-      + (weatherHappiness(state) > 0 ? `<p>☀️ Sunshine +${SUNNY_HAPPINESS}</p>` : '')
-      + this.waterLines(state)
-      + `<p>👥 Move in above ${MOVE_IN_HAPPINESS}% · Leave below ${LEAVE_HAPPINESS}%</p>`
-      + '<p>🪙 Happy villagers pay more tax. Hunger stops taxes and arrivals.</p>';
-  }
-
-  /** What life on the water is adding to the homes' mood right now, if anything. */
-  private waterLines(state: GameState): string {
-    const bonus = waterBonus(state);
-    const lines: string[] = [];
-    if (bonus.lanterns > 0) lines.push(`🏮 Lanterns float on the water tonight (+${bonus.lanterns} for every home).`);
-    let swim = 0;
-    let boat = 0;
-    for (const b of state.buildings) {
-      if (!BUILDINGS[b.kind].housing) continue;
-      if (bonus.swim > 0 && bonus.homes.swim.has(b.id)) swim++;
-      if (bonus.boat > 0 && bonus.homes.boat.has(b.id)) boat++;
-    }
-    if (swim > 0) lines.push(`🏊 A warm day for a swim off the jetty (+${bonus.swim} for ${swim} home${swim === 1 ? '' : 's'}).`);
-    if (boat > 0) lines.push(`🚣 The boats are out (+${bonus.boat} for ${boat} home${boat === 1 ? '' : 's'}).`);
-    return lines.map((l) => `<p>${l}</p>`).join('');
+  /** What changed in the latest updates, shown after one. */
+  showWhatsNew(entries: ChangeEntry[]): void {
+    if (entries.length) this.open(new NewsView(entries));
   }
 
   // ---- The fish book ----------------------------------------------------------------
@@ -1014,7 +696,7 @@ export class Hud {
   }
 
   showHappiness(): void {
-    if (this.state) this.openSheet(this.happinessHtml(this.state), 'happiness');
+    this.open(new MoodView((home) => this.handlers.show(home)));
   }
 
   // ---- Trading sheets -------------------------------------------------------------
@@ -1060,48 +742,6 @@ export class Hud {
     const content = `${g.emoji}<span>${have}<small>/${item.count}</small></span>`;
     if (have >= item.count) return `<span class="want ok" role="img" aria-label="${label}">${content}</span>`;
     return `<button class="want" data-act="source" data-good="${item.good}" aria-label="${label}. Find source">${content}</button>`;
-  }
-
-  showUpgrades(): void {
-    if (!this.state) return;
-    this.handlers.setTool({ type: 'none' });
-    this.openSheet(this.upgradesHtml(this.state), 'upgrades');
-  }
-
-  private upgradesHtml(state: GameState): string {
-    const ready = this.readyUpgrades;
-    let html = '<button class="close" data-act="close" aria-label="Close">✕</button>';
-    if (ready.length) {
-      html += `<h2>Ready to upgrade · ${ready.length}</h2>`;
-      // One card for each kind of building, with how many there are; a tap goes to one of them on the map.
-      const cards = groupUpgrades(ready);
-      for (let i = 0; i < cards.length; i += 4) {
-        html += '<div class="upgrade-row">';
-        for (const same of cards.slice(i, i + 4)) {
-          const b = same[0]!;
-          const def = BUILDINGS[b.kind];
-          const next = BUILDINGS[def.upgradeTo!];
-          const costs = materialCost(next);
-          const price = upgradePrice(b.kind);
-          const costLabel = `${price} coins` + costs.map(m => `, ${m.count} ${GOOD_INFO[m.good].name}`).join('');
-          const label = `${def.name} → ${next.name}${same.length > 1 ? ` · ${same.length} of them` : ''}`;
-          html += `<button class="btn plain" data-act="view-upgrade" data-id="${b.id}" title="${label}" aria-label="${label} · ${costLabel}">`
-            + `${this.buildingPicture(BASE_KIND[b.kind])}<span>${next.name}</span><small>🗺️${same.length > 1 ? ` ×${same.length}` : ''}</small>`
-            + `<small class="price">🪙 ${price} ${goodsLine(costs)}</small></button>`;
-        }
-        html += '</div>';
-      }
-    }
-    const next = ERAS[state.era + 1];
-    if (!ready.length) html += '<h2>Town Hall</h2>';
-    if (next) {
-      const missing = missingNeeds(eraNeeds(state, state.era + 1));
-      if (missing) {
-        html += `<section><h3>Next hall · ${BUILDINGS[next.hall].name}</h3>${missing}</section>`
-          + `<div class="sheet-actions">${hallButton(state)}</div>`;
-      }
-    } else if (!ready.length) html += '<p>Your hall is at its highest level. No other upgrades are ready.</p>';
-    return html;
   }
 
   private ordersHtml(state: GameState): string {
@@ -1199,29 +839,6 @@ export class Hud {
       fitSheet(this.sheetCard, Number(this.sheetCard.dataset.page) + Number(turn.dataset.turn));
       return;
     }
-    const tab = el.closest<HTMLElement>('[data-settings], [data-guide-crop]');
-    if (tab) {
-      this.handlers.click();
-      if (tab.dataset.guideCrop) this.guideCrop = tab.dataset.guideCrop as CropKind;
-      else this.settingsTab = tab.dataset.settings!;
-      this.openSheet(this.settingsHtml(), 'settings');
-      this.showGoogle();
-      this.refreshStorageStatus();
-      return;
-    }
-    const cloudButton = el.closest<HTMLElement>('[data-cloud]');
-    if (cloudButton && this.cloud) {
-      this.handlers.click();
-      const { cloud, revision } = cloudButton.dataset;
-      if (cloud === 'confirm') {
-        this.openSheet('<h2>Delete cloud save?</h2><p>This permanently deletes your cloud village and all earlier saves. The village on this phone stays here.</p>'
-          + '<div class="sheet-actions"><button class="btn plain" data-act="settings-back">Cancel</button>'
-          + '<button class="btn danger" data-cloud="delete">Delete cloud save</button></div>', 'cloud');
-      } else {
-        this.cloud.action(cloud!, revision ? Number(revision) : undefined);
-      }
-      return;
-    }
     const target = el.closest<HTMLElement>('[data-act]');
     if (!target) return;
     this.handlers.click();
@@ -1229,131 +846,8 @@ export class Hud {
       case 'close':
         this.closeSheet();
         return;
-      case 'remove-confirm': {
-        const b = this.state?.byId.get(Number(target.dataset.id));
-        this.closeSheet();
-        // A site may have finished while the player was deciding.
-        if (b && b.kind === target.dataset.kind) this.handlers.remove(b.id);
-        return;
-      }
-      case 'farm-weather': {
-        if (!this.state) return;
-        const lines = farmEffects(this.state);
-        this.openSheet('<button class="close" data-act="close" aria-label="Close">✕</button><h2>On the farm</h2>'
-          + lines.map(line => '<p>' + line + '</p>').join('')
-          + '<button class="btn plain" data-act="forecast">‹ Forecast</button>', 'sky');
-        return;
-      }
-      case 'forecast':
-        if (this.state) this.openSheet(skyPanel(this.state), 'sky');
-        return;
       case 'perk-buy':
         this.handlers.buyPerk(target.dataset.perk as PerkKind);
-        return;
-      case 'toggle': {
-        const key = target.dataset.key as 'sound' | 'perf' | 'shadows' | 'followClock' | 'weatherFx';
-        this.settings[key] = !this.settings[key];
-        break;
-      }
-      case 'sharp':
-        this.settings.sharpness = target.dataset.value as Sharpness;
-        break;
-      case 'stress':
-        this.stressOn = !this.stressOn;
-        this.handlers.stress(this.stressOn);
-        break;
-      case 'settings-back':
-        this.showSettings();
-        return;
-      case 'backup':
-        this.showBackup();
-        return;
-      case 'whatsnew':
-        this.showWhatsNew(CHANGELOG.slice(0, 5), true);
-        return;
-      case 'backup-copy': {
-        const code = this.backupCode;
-        const box = this.sheetCard.querySelector<HTMLTextAreaElement>('[data-role="backup-output"]');
-        const note = this.sheetCard.querySelector('[data-dyn="backup-note"]');
-        if (!code || !box) return;
-        const selectFallback = (): void => {
-          box.focus();
-          box.select();
-          box.setSelectionRange(0, box.value.length);
-          if (note) setText(note, 'Code selected. Tap Copy to save it.');
-        };
-        if (navigator.clipboard?.writeText) {
-          navigator.clipboard.writeText(code).then(
-            () => {
-              if (note) setText(note, 'Copied to clipboard.');
-            },
-            selectFallback,
-          );
-        } else {
-          selectFallback();
-        }
-        return;
-      }
-      case 'backup-share': {
-        const code = this.backupCode;
-        const note = this.sheetCard.querySelector('[data-dyn="backup-note"]');
-        if (!code || typeof navigator.share !== 'function') return;
-        navigator.share({ title: 'Meadowmere village backup', text: code }).catch((error: unknown) => {
-          if ((error as { name?: string } | null)?.name === 'AbortError') return;
-          if (note) setText(note, 'Could not share. Use Copy instead.');
-        });
-        return;
-      }
-      case 'restore':
-        this.showRestore();
-        return;
-      case 'restore-edit':
-        this.showRestore(this.pendingRestore?.rawCode ?? '');
-        return;
-      case 'restore-check': {
-        const box = this.sheetCard.querySelector<HTMLTextAreaElement>('[data-role="restore-input"]');
-        const errorEl = this.sheetCard.querySelector<HTMLElement>('[data-dyn="restore-error"]');
-        if (!box) return;
-        const raw = box.value;
-        const token = this.sheetToken;
-        const button = target as HTMLButtonElement;
-        button.disabled = true;
-        this.handlers.inspectBackup(raw).then((result) => {
-          if (this.sheetToken !== token) return;
-          button.disabled = false;
-          if (!result.ok) {
-            if (errorEl) {
-              errorEl.hidden = false;
-              setText(errorEl, result.message);
-            }
-            return;
-          }
-          this.showRestoreConfirm(result.state, result.summary, raw);
-        }, () => {
-          if (this.sheetToken !== token) return;
-          button.disabled = false;
-          if (errorEl) {
-            errorEl.hidden = false;
-            setText(errorEl, 'Could not read that backup code.');
-          }
-        });
-        return;
-      }
-      case 'restore-confirm': {
-        const pending = this.pendingRestore;
-        if (!pending) return;
-        this.closeSheet();
-        this.handlers.restore(pending.state);
-        return;
-      }
-      case 'reset':
-        this.openSheet(`<h2>Erase this village?</h2><p>Every building, villager and coin will be gone. This cannot be undone.</p>`
-          + `<div class="sheet-actions"><button class="btn danger" data-act="reset-confirm">Yes, erase it</button>`
-          + `<button class="btn plain" data-act="close">Keep my village</button></div>`, 'other');
-        return;
-      case 'reset-confirm':
-        this.closeSheet();
-        this.handlers.reset();
         return;
       case 'inspect':
         this.selectedGood = target.dataset.good as GoodKind;
@@ -1408,32 +902,14 @@ export class Hud {
         this.toast(hint);
         return;
       }
-      case 'view-upgrade': {
-        const b = this.state?.byId.get(Number(target.dataset.id));
-        // If supplies changed during the press, the details show what is missing.
-        if (b) {
-          const next = nextUpgrade(this.readyUpgrades, b.kind, this.shownUpgrade[b.kind]) ?? b;
-          this.shownUpgrade[b.kind] = next.id;
-          this.closeSheet();
-          this.handlers.show(next);
-        }
-        return;
-      }
       case 'show-perks':
         this.showPerks();
         return;
-      case 'show-hall': {
-        // The hall itself: what it gives, and its next improvement.
-        const hall = this.state ? townHall(this.state) : undefined;
+      case 'show-hall':
         this.closeSheet();
-        if (hall) this.handlers.show(hall);
+        this.showHall();
         return;
-      }
     }
-    this.perf.hidden = !this.settings.perf;
-    this.handlers.settings(this.settings);
-    setHtml(this.sheetCard, this.settingsHtml());
-    this.showGoogle();
   }
 
   /** Shows a button offering to switch to a freshly downloaded version. */

@@ -398,6 +398,8 @@ export interface Touched {
   height: number;
   /** The merchant's wagon. */
   cart: boolean;
+  /** A picture floating over it was touched, not the thing itself. */
+  marker?: boolean;
 }
 
 const tmpMatrix = new THREE.Matrix4();
@@ -980,6 +982,9 @@ export class GameRenderer {
   /** A small gear over a selected building the perks look after, and a crate over what waits for room in the storehouse. */
   private autoIcon: IconLayer;
   private fullIcon: IconLayer;
+  private behindIcon: IconLayer;
+  /** The buildings marked as behind the village's age, while the town hall's strip is open. */
+  private behind: Building[] = [];
   private hall: Building | null = null;
   /** The village's caravan stop, if it has one. */
   private stop: Building | null = null;
@@ -1146,8 +1151,10 @@ export class GameRenderer {
     this.icons.set('caravan', this.caravanIcon);
     this.autoIcon = new IconLayer(this.scene, '⚙️', '#e9f8d6');
     this.fullIcon = new IconLayer(this.scene, '📦', '#ffc9b8');
+    this.behindIcon = new IconLayer(this.scene, '⬆️', '#fffbef');
     this.icons.set('auto', this.autoIcon);
     this.icons.set('full', this.fullIcon);
+    this.icons.set('behind', this.behindIcon);
     for (const crop of Object.values(CROPS)) this.icons.set(crop.kind, new IconLayer(this.scene, crop.emoji, '#fff3c4'));
     for (const def of Object.values(BUILDINGS)) {
       if (!def.produce) continue;
@@ -2270,6 +2277,11 @@ export class GameRenderer {
     return Math.max(0.55, this.view.span * 0.055);
   }
 
+  /** Marks buildings as behind the village's age, or none. */
+  setBehind(ids: readonly number[] | null): void {
+    this.behind = (ids ?? []).flatMap((id) => this.lastState?.byId.get(id) ?? []);
+  }
+
   private updateIcons(state: GameState, time: number): void {
     for (const layer of this.icons.values()) layer.begin();
     this.marks.count = 0;
@@ -2312,6 +2324,13 @@ export class GameRenderer {
       } else if (pen === this.selection && automated(state, pen)) {
         this.autoIcon.push(pen.x + def.w - 0.3, 0.75, pen.y + def.h - 0.3, small, this.iconFacing);
       }
+    }
+
+    // Behind this age: a small, still mark, for as long as the town hall asks for them.
+    for (const b of this.behind) {
+      if (!state.byId.has(b.id)) continue;
+      const def = BUILDINGS[b.kind];
+      this.behindIcon.push(b.x + def.w / 2, this.roofTop(b.kind, b.kind === 'field' ? 0.4 : 1.6) + 0.3, b.y + def.h / 2, size * 0.6, this.iconFacing);
     }
 
     for (const home of this.homes) {
@@ -3253,7 +3272,7 @@ export class GameRenderer {
     const at = this.modelUnder(sx, sy, state);
     // Just beside a marker, on open ground: the finger meant the marker.
     if (!marked && at.height === 0) marked = this.markerUnder(sx, sy, Math.max(PICK_MARKER_PX, drawn));
-    if (marked) return { building: state.byId.get(marked) ?? null, height: PICK_MARKER_HEIGHT, cart: marked === CART_ID };
+    if (marked) return { building: state.byId.get(marked) ?? null, height: PICK_MARKER_HEIGHT, cart: marked === CART_ID, marker: true };
     if (at.building || at.cart) return at;
     for (let i = 0; i < 8; i++) {
       const near = this.modelUnder(sx + Math.cos(i * Math.PI / 4) * PICK_SLACK_PX, sy + Math.sin(i * Math.PI / 4) * PICK_SLACK_PX, state);

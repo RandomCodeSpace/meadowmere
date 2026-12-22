@@ -1,0 +1,59 @@
+// The goal flag's strip: what the village could do next, one card each. Today
+// that is the current goal; villagers' wishes and a festival can join the same
+// row by adding to `wishesOf`.
+
+import { icon, type IconName } from '../icons';
+import { BUILDINGS } from '../sim/defs';
+import { currentQuest } from '../sim/quests';
+import type { GameState } from '../sim/state';
+import { pictureOf } from './build';
+import { escapeHtml, number, setText } from './dom';
+import type { Panel, PanelView } from './panel';
+
+/** Something to do, with how far it has come and what it gives. */
+export interface Wish {
+  id: string;
+  /** Its picture, as markup. */
+  picture: string;
+  text: string;
+  have: number;
+  need: number;
+  reward: { icon: IconName; count: number }[];
+}
+
+export function wishesOf(state: GameState, baseUrl: string): Wish[] {
+  const goal = currentQuest(state);
+  if (!goal) return [];
+  const { quest, current, target } = goal;
+  const kind = quest.building ?? (quest.era !== undefined ? 'townhall' : null);
+  return [{
+    id: 'goal', picture: kind && BUILDINGS[kind] ? pictureOf(kind, baseUrl) : icon('goal'),
+    text: quest.text, have: current, need: target, reward: [{ icon: 'coins', count: quest.reward }],
+  }];
+}
+
+export class GoalsView implements PanelView {
+  readonly id = 'goals';
+
+  /** `follow` helps with a wish: it opens what is needed, or shows the place. */
+  constructor(private baseUrl: string, private follow: (id: string) => void) {}
+
+  update(panel: Panel, state: GameState): void {
+    const wishes = wishesOf(state, this.baseUrl);
+    panel.write(`goals|${wishes.map((w) => `${w.id}:${w.text}`).join('|')}`, 'pretty', 'Goals', () => ({
+      who: icon('goal'),
+      middle: wishes.length ? wishes.map((w) => `<button class="wish" data-act="follow" data-wish="${w.id}" aria-label="${escapeHtml(`${w.text}. Show me`)}">`
+        + `${w.picture}<span><b class="text">${escapeHtml(w.text)}</b><span class="line"><span class="bar"><i data-dyn="fill-${w.id}"></i></span><b data-dyn="count-${w.id}"></b>`
+        + `${w.reward.map((r) => `<span class="cost">${icon(r.icon)}<b>+${number(r.count)}</b></span>`).join('')}</span></span><span class="chip">Go</span></button>`).join('')
+        : '<p class="about">Every goal is done. The village is yours to shape.</p>',
+    }));
+    for (const w of wishes) {
+      panel.fill(w.have / w.need, `fill-${w.id}`);
+      setText(panel.dyn(`count-${w.id}`)!, `${number(w.have)}/${number(w.need)}`);
+    }
+  }
+
+  act(act: string, button: HTMLElement): void {
+    if (act === 'follow') this.follow(button.dataset.wish!);
+  }
+}
