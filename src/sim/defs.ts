@@ -310,7 +310,7 @@ export const AGES = 7;
  * that age: coins, and how much of its material; and the experience it gives.
  * What a level gives stands in its row.
  */
-export const IMPROVE_COINS: readonly number[] = [0, 370, 950, 3450, 5000, 13800, 22000];
+export const IMPROVE_COINS: readonly number[] = [0, 375, 950, 3450, 5000, 13800, 22000];
 export const IMPROVE_MATERIAL: readonly number[] = [0, 9, 23, 105, 235, 325, 470];
 export const IMPROVE_XP: readonly number[] = [0, 20, 40, 70, 110, 160, 220];
 
