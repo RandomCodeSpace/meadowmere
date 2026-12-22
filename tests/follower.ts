@@ -116,7 +116,8 @@ export function tap(p: Pick<Follower, 'state' | 'ctx'>, s: GuideStep): void {
   }
 }
 
-const putAway = (ctx: GuideContext): void => { Object.assign(ctx, { tool: { type: 'none' }, selected: null, sheet: null, plot: null, label: false }); };
+/** Puts down what is in hand and closes what is open. */
+export const putAway = (ctx: GuideContext): void => { Object.assign(ctx, { tool: { type: 'none' }, selected: null, sheet: null, plot: null, label: false }); };
 
 /** Lets a second of play go by, with a tap when it is time for one. Returns what the guide points at. */
 export function follow(p: Follower): GuideStep | null {
