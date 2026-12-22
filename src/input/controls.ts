@@ -247,7 +247,7 @@ export class Controls {
     }
 
     if (this.mode === 'stroke') this.handlers.strokeEnd(p, cancelled);
-    else if (this.mode === 'pending' && !cancelled) this.tapped(p);
+    else if (this.mode === 'pending' && !cancelled) this.tapped(p, e.timeStamp);
     else if (this.mode === 'pan' && performance.now() - this.lastMoveTime > 80) {
       // The finger rested before lifting: no glide.
       this.velocity.x = this.velocity.z = 0;
@@ -255,9 +255,9 @@ export class Controls {
     if (this.pointers.size === 0) this.mode = 'idle';
   };
 
-  private tapped(p: Point): void {
+  /** `now` is when the finger tapped, not when the game got to it: a busy moment between two quick taps must not part them. */
+  private tapped(p: Point, now: number): void {
     const last = this.lastTap;
-    const now = performance.now();
     const twice = now - last.time < DOUBLE_TAP_MS && Math.hypot(p.sx - last.x, p.sy - last.y) < DOUBLE_TAP_SLOP;
     last.time = twice ? -Infinity : now;
     last.x = p.sx;
