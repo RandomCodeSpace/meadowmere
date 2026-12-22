@@ -183,8 +183,9 @@ test('the hall counts what is behind, marks it on the map, and each tap on a gro
   await openVillage(page, (s) => {
     s.coins = 50_000;
     s.wood = s.stone = 50;
-    // As many homes as the next hall asks for, all but two of them up to date.
-    for (let i = 2; i < ERAS[1]!.needs.homes; i++) put(s, 'cottage_2', TOWNHALL_X - 8 + i * 3, TOWNHALL_Y + 8);
+    // A village, where buildings can be improved, with as many homes as the next hall asks for: all but two of them up to date.
+    s.buildings.find((b) => b.kind === 'townhall')!.kind = ERAS[1]!.hall;
+    for (let i = 2; i < ERAS[2]!.needs.homes; i++) put(s, 'cottage_2', TOWNHALL_X - 8 + (i % 6) * 3, TOWNHALL_Y + 8 + Math.floor(i / 6) * 3);
     ids.push(put(s, 'cottage', TOWNHALL_X - 8, TOWNHALL_Y).id, put(s, 'cottage', TOWNHALL_X + 8, TOWNHALL_Y + 3).id);
   });
   const panel = page.locator('#panel');

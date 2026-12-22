@@ -29,20 +29,28 @@ export interface ThingsLog {
   /** Seconds in each era, and those with at least ENOUGH_THINGS. */
   inEra: number[];
   enoughInEra: number[];
+  /** Seconds in each era with fewer than two things, and the longest stretch of it: what waiting for a big price feels like. */
+  bareInEra: number[];
+  longestBare: number[];
   /** Seconds in each era with each sort of thing to do. */
   sorts: Record<string, number>[];
   few: number;
+  bare: number;
   empty: number;
   /** Seconds since the last look. */
   unseen: number;
 }
 
-export const newThingsLog = (): ThingsLog => ({ seconds: 0, enough: 0, none: 0, longestFew: [], longestNone: [], inEra: [], enoughInEra: [], sorts: [], few: 0, empty: 0, unseen: 0 });
+export const newThingsLog = (): ThingsLog => ({ seconds: 0, enough: 0, none: 0, longestFew: [], longestNone: [], inEra: [], enoughInEra: [], bareInEra: [], longestBare: [], sorts: [], few: 0, bare: 0, empty: 0, unseen: 0 });
 
 const seen: Fish[] = [];
 
-/** First levels that make, help or store something. */
-const WORTH_BUILDING = Object.values(BUILDINGS).filter((d) => d.category && (d.produce || d.helps || d.storage)).map((d) => d.kind);
+/**
+ * First levels of what makes, helps or stores something. Only what has levels:
+ * a haystack or a stack of crates can always be put up for a few coins, and
+ * nobody needs another one, so it is no useful thing to do.
+ */
+const WORTH_BUILDING = Object.values(BUILDINGS).filter((d) => d.category && d.upgradeTo && (d.produce || d.helps || d.storage)).map((d) => d.kind);
 
 /** Land to put it on is there: anywhere, or a plot of its region. */
 function regionOpen(state: GameState, kind: BuildingKind): boolean {
@@ -119,8 +127,11 @@ export function trackThings(log: ThingsLog, state: GameState, passed: number): v
   if (n >= ENOUGH_THINGS) log.enough += dt;
   if (n === 0) log.none += dt;
   log.few = n >= ENOUGH_THINGS ? 0 : log.few + dt;
+  log.bare = n >= 2 ? 0 : log.bare + dt;
   log.empty = n > 0 ? 0 : log.empty + dt;
   const { era } = state;
+  log.bareInEra[era] = (log.bareInEra[era] ?? 0) + (n < 2 ? dt : 0);
+  log.longestBare[era] = Math.max(log.longestBare[era] ?? 0, log.bare);
   const sorts = log.sorts[era] ??= {};
   for (const what of new Set(things.map((t) => t.split(' ')[0]!))) sorts[what] = (sorts[what] ?? 0) + dt;
   log.inEra[era] = (log.inEra[era] ?? 0) + dt;
@@ -141,7 +152,9 @@ export function thingsTable(styles: readonly { name: string; runs: readonly Thin
       return `${time(median(values))}/${time(Math.max(...values))}`;
     }).join(' ');
     const enough = Array.from({ length: eras }, (_, era) => `${Math.round(100 * median(runs.flatMap((r) => (r.inEra[era] ? r.enoughInEra[era]! / r.inEra[era]! : []))))}%`).join(' ');
+    const bare = Array.from({ length: eras }, (_, era) => `${Math.round(100 * median(runs.flatMap((r) => (r.inEra[era] ? r.bareInEra[era]! / r.inEra[era]! : []))))}%`).join(' ');
     lines.push(`${name.padEnd(16)} enough ${share((r) => r.enough)} (by era ${enough}) · none ${share((r) => r.none)} · fewer ${longest((r) => r.longestFew)} · none ${longest((r) => r.longestNone)}`);
+    lines.push(`${''.padEnd(16)} fewer than two by era ${bare} · longest ${longest((r) => r.longestBare)}`);
   }
   return [...lines, ''];
 }
