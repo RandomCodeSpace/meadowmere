@@ -8,7 +8,7 @@ import {
   BUILDINGS, CROPS, LEVEL_OF, REFUND, REQUESTS, REQUEST_FIRST, REQUEST_GAP, REQUEST_GAP_FIRST, REQUEST_GIFTS, REQUEST_GIFT_EVERY, REQUEST_GLAD_MAX,
   REQUEST_GLAD_SECONDS, REQUEST_HAPPINESS, REQUEST_IMPROVE_SECONDS, REQUEST_LEAN, REQUEST_MAX_SHARE, REQUEST_MINUTE_BASE,
   REQUEST_MINUTE_PER_LEVEL, REQUEST_NEAR, REQUEST_PREMIUM, REQUEST_QUICK, REQUEST_REACH_MINUTES, REQUEST_STAY, REQUEST_VALUE_BASE,
-  REQUEST_VALUE_PER_LEVEL, REQUEST_XP_PER_COIN, STORES, TECHS, VALUE, ERAS, builtAs, improveSeconds,
+  REQUEST_VALUE_PER_LEVEL, REQUEST_XP_PER_COIN, SEASONS, STORES, TECHS, VALUE, ERAS, builtAs, improveSeconds,
   isKind, type BuildingKind, type RequestKind, type Stored, type TechKind,
 } from './defs';
 import { doorTile } from './citizens';
@@ -100,6 +100,35 @@ function placeNear(state: GameState, home: Building, kind: BuildingKind): { x: n
     }
   }
   return best;
+}
+
+/** The home a wish is for, and the tiles by it (`tileIndex`) where what is wished for counts. */
+export interface WishSpots { home: Building; tiles: number[] }
+
+/** For a building in hand that somebody wishes for by their home: where it would count, else null. The wish `first` goes before the others. */
+export function wishSpots(state: GameState, kind: BuildingKind, first = 0): WishSpots | null {
+  const wishes = state.requests.slots.flatMap(({ request }) => request ?? []).sort((a, b) => Number(b.id === first) - Number(a.id === first));
+  for (const r of wishes) {
+    const { ask } = REQUESTS[r.kind];
+    const home = state.byId.get(r.home);
+    if (!home || !(ask.do === 'path' ? kind === 'road' : ask.do === 'place' && ask.kinds.includes(kind))) continue;
+    const { w, h } = BUILDINGS[home.kind];
+    const def = BUILDINGS[kind];
+    const c = centreOf(home);
+    const tiles = new Set<number>();
+    for (let y = home.y - REQUEST_NEAR; y <= home.y + REQUEST_NEAR + 1; y++) {
+      for (let x = home.x - REQUEST_NEAR; x <= home.x + REQUEST_NEAR + 1; x++) {
+        // A path must touch a side of the house (see `doorstep`), anything else stand near it.
+        const beside = (x >= home.x && x < home.x + w ? 1 : 0) + (y >= home.y && y < home.y + h ? 1 : 0) === 1
+          && x >= home.x - 1 && x <= home.x + w && y >= home.y - 1 && y <= home.y + h;
+        const counts = ask.do === 'path' ? beside : (x + def.w / 2 - c.x) ** 2 + (y + def.h / 2 - c.y) ** 2 <= REQUEST_NEAR * REQUEST_NEAR;
+        if (!counts || placementError(state, kind, x, y, true) !== null) continue;
+        for (let dy = 0; dy < def.h; dy++) for (let dx = 0; dx < def.w; dx++) tiles.add(tileIndex(x + dx, y + dy));
+      }
+    }
+    return { home, tiles: [...tiles] };
+  }
+  return null;
 }
 
 /** What building one of these takes now, at the level of the village's age. */
@@ -406,12 +435,16 @@ export function requestText(state: GameState, r: Request): string {
   return REQUESTS[r.kind].text.replace('{n}', String(r.need)).replace('{what}', what).replace('{skill}', r.tech ? TECHS[r.tech].name.toLowerCase() : '');
 }
 
+/** The picture of a wish: the goods it asks for, the season for crops of the season, or what is to be done. */
+export const requestPicture = (state: GameState, r: Request): string =>
+  (r.what ? resourceInfo(r.what, state.era) : r.kind === 'season' ? SEASONS[seasonAt(state)] : REQUESTS[r.kind]).emoji;
+
 function view(state: GameState, r: Request): RequestView {
   const c = state.citizens.find((o) => o.id === r.citizen);
   const home = state.byId.get(r.home);
   const at = c && !c.hidden ? c : home ? centreOf(home) : { x: 0, y: 0 };
   return {
-    id: r.id, kind: r.kind, emoji: r.what ? resourceInfo(r.what, state.era).emoji : REQUESTS[r.kind].emoji, text: requestText(state, r),
+    id: r.id, kind: r.kind, emoji: requestPicture(state, r), text: requestText(state, r),
     citizen: r.citizen, home: r.home, x: at.x, y: at.y, building: r.target || r.home, what: r.what,
     have: requestHave(state, r), need: r.need, give: canGive(state, r), coins: r.coins, xp: r.xp, left: Math.max(0, r.until - state.time),
   };
