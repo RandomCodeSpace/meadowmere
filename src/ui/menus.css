@@ -976,12 +976,14 @@
 /* Over an open strip, for a player who is not taken away from it. */
 #ui.menu-open:not(.hushed) #era-banner { top: 42%; }
 #era-banner .emblem {
-  width: calc(76 * var(--u));
-  height: calc(76 * var(--u));
-  margin-bottom: calc(-4 * var(--u));
+  --e: calc(2.6 * var(--u));
+  width: calc(92 * var(--u));
+  height: calc(92 * var(--u));
+  margin-bottom: calc(-9 * var(--u));
   background: url('/icons/ages.webp') no-repeat;
   background-size: 700% 100%;
-  filter: drop-shadow(0 calc(3 * var(--u)) calc(4 * var(--u)) #27441d70);
+  filter: drop-shadow(var(--e) 0 0 var(--edge)) drop-shadow(calc(-1 * var(--e)) 0 0 var(--edge))
+    drop-shadow(0 var(--e) 0 var(--edge)) drop-shadow(0 calc(-1 * var(--e)) 0 var(--edge)) drop-shadow(0 calc(3 * var(--u)) calc(3 * var(--u)) #27441d70);
 }
 #era-banner b { font-size: calc(46 * var(--u)); -webkit-text-stroke-width: calc(10 * var(--u)); }
 
