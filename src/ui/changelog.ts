@@ -26,6 +26,8 @@ export const CHANGELOG: ChangeEntry[] = [
       'Coming back shows only what needs you. Clearing a building asks first.',
       'Winter brings real snow, and rain leaves puddles. Chimney smoke is soft, and the ground is worn around buildings.',
       'Timber Houses and Grand Houses come in different shapes and shades.',
+      'Ponds and the river have soft light, small waves and natural banks.',
+      'Fixed: a new village that follows your clock could fail to load in summer or autumn.',
     ],
   },
   {

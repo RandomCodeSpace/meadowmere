@@ -235,7 +235,7 @@ export function serialize(state: GameState, now: number): SaveData {
     b: state.buildings.map((b) => [
       b.id, b.kind, b.x, b.y, b.residents, Math.round(b.happiness),
       b.crop ? b.crop.kind : 0, b.crop ? b.crop.plantedAt : 0,
-      ...(b.construction ? [b.construction.startedAt, b.construction.kind] : BUILDINGS[b.kind].produce ? [b.batchStart] : []),
+      ...(b.construction ? [b.construction.startedAt, b.construction.kind] : BUILDINGS[b.kind].produce ? [Math.max(0, b.batchStart)] : []),
     ] as SavedBuilding),
   };
 }
@@ -445,7 +445,9 @@ export function deserialize(data: unknown, strict = false): GameState | null {
         return null;
       }
     }
-    const batchStart = entry[8];
+    // Builds before 22 December 2026 could save a batch hurried to before the
+    // village began, and then refuse the whole save: it began with the village.
+    const batchStart = isFiniteNumber(entry[8]) && entry[8] < 0 ? 0 : entry[8];
     if (strict && entry.length > 8 && !def.produce && kind !== 'construction_site') return null;
     if (batchStart !== undefined && (!isFiniteNumber(batchStart) || batchStart < 0 || batchStart > MAX_SAVE_TIME)) return null;
 
