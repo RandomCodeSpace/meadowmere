@@ -584,6 +584,44 @@ def hall_7():
             beam((r*math.cos(a), r*math.sin(a)*.5, 3.98+r*math.sin(a)*.8), (r*math.cos(q), r*math.sin(q)*.5, 3.98+r*math.sin(q)*.8), .032, GLOW)
 
 
+def star(x, y, z, r, color, edge):
+    """A fat golden star that faces the camera: its front catches the light, its rim is darker."""
+    out = b.Vector((1, -1, 1)).normalized()
+    right = b.Vector((1, 1, 0)).normalized()
+    up = out.cross(right)
+    pts = [(right*math.sin(i*tau/10)+up*math.cos(i*tau/10))*(r if i % 2 == 0 else r*.52) for i in range(10)]
+    at = b.Vector((x, y, z))
+    v = [tuple(at+p) for p in pts]+[tuple(at+out*r*.34), tuple(at-out*r*.3)]
+    c.mesh(v, [((i+1) % 10, i, 10) for i in range(0, 10)], color)
+    c.mesh(v, [(i, (i+1) % 10, 11) for i in range(10)], edge)
+
+
+# Where the stars hang on their ring, in the order they are earned: always even to the eye, as a ring of five is.
+STAR_AT = (-45, 27, -117, 99, 171)
+
+
+def hall_stars(n):
+    """What the town hall wears for `n` stars: a ring of light round its needle with a star for each, and with all five a crown."""
+    def build():
+        halo(0, 0, 3.12, .98, .045, GLOW, n=24)
+        for k in range(n):
+            a = math.radians(STAR_AT[k])
+            x, y = .98*math.cos(a), .98*math.sin(a)
+            star(x, y, 3.32, .34, "#FFD65A", "#E8A02C")
+            beam((x, y, 3.12), (x, y, 3.2), .06, GOLD)
+        if n == 5:
+            spun(((.4, 4.2), (.42, 4.26), (.42, 4.36), (.38, 4.36), (.38, 4.2)), 0, 0, GOLD, 15, False)
+            for i in range(5):
+                a = tau*i/5-tau/8
+                p = lambda q, r, z: (r*math.cos(a+q), r*math.sin(a+q), z)
+                c.mesh([p(-.52, .42, 4.34), p(.52, .42, 4.34), p(0, .5, 4.76), p(-.52, .37, 4.34), p(.52, .37, 4.34)],
+                       [(0, 1, 2), (1, 4, 2), (3, 0, 2)], "#FFCF55")  # lit after dark, so that the crown keeps its shape
+                c.mesh([p(0, .5, 4.76), p(-.52, .37, 4.34), p(.52, .37, 4.34)], [(2, 1, 0)], GOLD)
+                ball(.075, p(0, .5, 4.78), "#FFD65A")
+                ball(.055, p(tau/10, .43, 4.3), ("#F27EA9", GLOW)[i % 2])
+    return build
+
+
 def hall_5():
     """The city hall with the glass dome, as it was first made."""
     b.civic_hall(True)
@@ -595,4 +633,6 @@ if __name__ == "__main__":
                                                       (5, home_5, 3800), (6, home_6, 4200), (7, home_7, 4600))},
         **{f"townhall_a{i}": (f, 3, n) for i, f, n in ((1, hall_1, 3200), (2, hall_2, 4200), (3, hall_3, 4600), (4, hall_4, 5200), (5, hall_5, 6500),
                                                        (6, hall_6, 6500), (7, hall_7, 6500))},
+        # Worn by the hall of the last age only, so they come with its pack; `_2` to `_5` are the counts.
+        **{f"hall_stars_a7{'' if n == 1 else f'_{n}'}": (hall_stars(n), 3, 900) for n in range(1, 6)},
     })

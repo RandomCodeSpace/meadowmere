@@ -3,7 +3,7 @@
 // what has no levels (the street, a jetty, a hive) goes with the village. Pure;
 // only the picture depends on it. The models are `<kind>_a<age>` (art/agekit.py).
 
-import { AGES, BASE_KIND, BOUNDARY_CORNERS, BUILDINGS, LEVEL_OF, type BuildingKind } from './defs.ts';
+import { AGES, BASE_KIND, BOUNDARY_CORNERS, BUILDINGS, LEVEL_OF, STARS, type BuildingKind } from './defs.ts';
 
 const KINDS = Object.keys(BUILDINGS) as BuildingKind[];
 
@@ -78,6 +78,10 @@ export const citizenModel = (model: string, age: number): string => model.replac
 export const vehicleModel = (age: number): string => `vehicle_a${age}`;
 /** The merchant's vehicle in an age; in the Town he keeps the covered wagon he always had. */
 export const merchantModel = (age: number): string => (age === 3 ? 'merchant_wagon' : `merchant_wagon_a${age}`);
+
+/** What the town hall of the last age wears for the stars it has earned (see STARS): a ring with a star for each, and a crown with the last. Null without any. */
+export const hallStarsModel = (stars: number): string | null =>
+  (stars > 0 ? `hall_stars_a${LAST_AGE}${stars > 1 ? `_${Math.min(stars, STARS.length)}` : ''}` : null);
 
 /** What the caravan comes with: of the village's age, but never older than the first stop. */
 export const caravanModel = (era: number): string => `caravan_vehicle_a${Math.max(LOOK_FROM.caravan_stop!, Math.min(LAST_AGE, era + 1))}`;

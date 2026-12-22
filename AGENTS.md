@@ -334,6 +334,8 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   In the last two ages glass lights up at night (`after_dark`), and only rings of light off the ground shine.
 - `art/landkit.py` — the shapes, building sites and rules of the landmarks; `art/build_landmarks_{coast,mountains,forest,road}.py`
   build three each: `<name>_0` ruin, `_1` cleared, `_2` being built, `_3` finished (at most 1,500 triangles), each with a `_far` (60).
+- The hall of the last age wears its stars: `hall_stars_a7`, `_2` to `_5` (`art/build_ages_homes.py`, `hallStarsModel` in `looks.ts`), laid over it by `extraOf` in `renderer.ts`.
+- `art/icons/age-1` to `age-7` are the emblems of the ages (`art/build_icons.py`). They are not in the atlas yet: it has room for 100.
 - `art/build_ages_leisure.py` — the church, the bandstand and the fair of the later ages: three looks beside the first one, which names no age;
   `LOOK_SHARED` (`looks.ts`) says which look belongs to which age.
 - Homes are warm in every age (`BOARDS`, `CORAL`, `APRICOT`, `CREAMY`); green roofs belong to the services. From the Steam Town on `sturdy` makes every

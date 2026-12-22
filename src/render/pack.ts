@@ -27,10 +27,10 @@
 // Node runs this file directly in the build tool, so the import names the file in full.
 import {
   ANIMAL_VARIANTS, BOUNDARY_CORNERS, BUILDINGS, FAR_MODELS, CITIZEN_BODIES, CITIZEN_CHILD_HEAD, CITIZEN_HEADS,
-  CITIZEN_JOB_HEADS, CROP_ORDER, LANDMARK_KINDS, MODEL_VARIANTS, STAND_INS,
+  CITIZEN_JOB_HEADS, CROP_ORDER, LANDMARK_KINDS, MODEL_VARIANTS, STAND_INS, STARS,
   type BuildingKind,
 } from '../sim/defs.ts';
-import { LAST_AGE, LOOK_FROM, ageLookOf, caravanModel, citizenModel, cornerModel, familyBase, lookKeys, lookModel, lookOf, merchantModel, vehicleModel } from '../sim/looks.ts';
+import { LAST_AGE, LOOK_FROM, ageLookOf, caravanModel, citizenModel, cornerModel, familyBase, hallStarsModel, lookKeys, lookModel, lookOf, merchantModel, vehicleModel } from '../sim/looks.ts';
 
 export const PACK_MAGIC = 0x4b504d4d; // "MMPK"
 export const PACK_VERSION = 1;
@@ -147,6 +147,7 @@ export function allModelKeys(): string[] {
   }
   // What drives on the paths, the merchant's and the caravan's vehicles, and the ships off the coast.
   for (let age = 1; age <= LAST_AGE; age++) keys.push(vehicleModel(age), merchantModel(age), caravanModel(age - 1), `ship_a${age}`);
+  for (let stars = 1; stars <= STARS.length; stars++) keys.push(hallStarsModel(stars)!);
   // Look-alikes of homes, trees and rocks, and the villagers' other bodies and heads.
   for (const variants of Object.values(MODEL_VARIANTS)) keys.push(...variants!);
   for (let age = 1; age <= LAST_AGE; age++) for (const name of [...CITIZEN_BODIES, ...CITIZEN_HEADS]) keys.push(citizenModel(name, age));
