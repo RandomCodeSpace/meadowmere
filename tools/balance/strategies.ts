@@ -7,6 +7,7 @@ import { giveRequest, requestHave } from '../../src/sim/requests';
 import { doorTile, finishDig } from '../../src/sim/citizens';
 import { assignCrop } from '../../src/sim/hands';
 import { bestSchool, hands, improveTime, keyTechs, known, nextTowards, openTechs, schoolAge } from '../../src/sim/research';
+import { before, newActsLog, trackActs, type Before } from './acts';
 import { trackAge, type AgesLog } from './ages';
 import { newLandmarkLog, restoreNext, trackLandmarks, type LandmarkLog } from './landmarks';
 import { newThingsLog, trackThings, type ThingsLog } from './things';
@@ -1980,12 +1981,20 @@ function drainMarks(
   return wishes;
 }
 
+/** True when the next town hall can be raised this moment. */
+function hallReady(state: GameState): boolean {
+  const hall = townHall(state);
+  return !!hall && upgradeError(state, hall) === null && eraNeeds(state, state.era + 1).every((n) => n.met);
+}
+
 /** Runs one strategy for one seed from a fresh game (or custom state for crop benchmarks). */
 export function runStrategy(
   spec: StrategySpec,
   catalog: Catalog,
   seed: number,
   initialState?: GameState,
+  /** Shown the village at the start of each age, and at its end whenever the next hall can be raised. */
+  onAge?: (state: GameState, age: number, when: 'start' | 'end') => void,
 ): RunSummary {
   const state = initialState ?? newGame(seed);
   const wildIds = initialState ? new Set<number>() : initialWildIds(state);
@@ -2035,6 +2044,8 @@ export function runStrategy(
   };
 
   const ages: AgesLog = [];
+  const acts = newActsLog();
+  onAge?.(state, state.era + 1, 'start');
   const levelTimes: LevelMark[] = [];
   const questTimes: QuestMark[] = [];
   const seenLevels = new Set<number>([state.level]);
@@ -2079,9 +2090,13 @@ export function runStrategy(
       if (spec.landmarks === false && QUESTS[state.quest]?.landmark) state.quest++;
       if (state.canals.size > 0) digCanals(state, dt);
       const had = state.coins;
+      let era = state.era;
       stepEconomy(state, dt);
       let income = Math.max(0, state.coins - had);
       let tapped = false;
+      let was: Before | null = null;
+      if (era !== state.era) onAge?.(state, state.era + 1, 'start');
+      era = state.era;
       activeTime += dt;
       ctx.activeTime = activeTime;
       trackResearch(ctx.research, state, dt, wall(), activeTime);
@@ -2097,10 +2112,12 @@ export function runStrategy(
           lookCooldown = session.lookIntervalSeconds;
         } else {
           ctx.sheetTap = false;
-          const before = state.coins;
+          if (onAge && hallReady(state)) onAge(state, state.era + 1, 'end');
+          const look = before(state);
           const acted = takeOneAction(ctx);
           tapped = acted;
-          income += Math.max(0, state.coins - before);
+          if (acted) was = look;
+          income += Math.max(0, state.coins - look.coins);
           if (acted) {
             actionCooldown = ctx.sheetTap ? minActionGap * SHEET_TAP : minActionGap;
             idleNoActionSeconds = 0;
@@ -2120,6 +2137,7 @@ export function runStrategy(
         }
       }
 
+      trackActs(acts, state, dt, income, was, era);
       trackAge(ages, state, dt, income, tapped, drainMarks(state, wall(), activeTime, seenLevels, levelTimes, cameUp, questTimes, ctx.trade));
       stallTracker.update(state, activeTime);
 
@@ -2155,6 +2173,7 @@ export function runStrategy(
   }
 
   stallTracker.finish(state, activeTime);
+  if (state.era === LAST_ERA) onAge?.(state, LAST_ERA + 1, 'end');
   if (snapshots[snapshots.length - 1]?.time !== wall()) {
     snapshots.push(recordSnapshot(state, wall(), activeTime));
   }
@@ -2208,6 +2227,7 @@ export function runStrategy(
     landmarks: ctx.landmarks,
     things: ctx.things,
     ages,
+    acts,
     totalAutomated: state.automated,
     goalStalls: stallTracker.stalls,
     totalStallActiveSeconds,

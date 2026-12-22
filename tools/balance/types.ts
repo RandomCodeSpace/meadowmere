@@ -2,6 +2,7 @@ import type { BuildingKind, CropKind } from '../../src/sim/defs';
 import type { LandmarkLog } from './landmarks';
 import type { ResearchLog } from './research';
 import type { ThingsLog } from './things';
+import type { ActsLog } from './acts';
 import type { AgesLog } from './ages';
 
 export interface SessionConfig {
@@ -164,6 +165,8 @@ export interface RunSummary {
   things: ThingsLog;
   /** What each age was like. */
   ages: AgesLog;
+  /** What the player did in each age, and saved for. */
+  acts: ActsLog;
   /** Harvests and batches the hands brought in. */
   totalAutomated: number;
   goalStalls: GoalStall[];

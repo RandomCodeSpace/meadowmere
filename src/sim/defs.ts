@@ -301,7 +301,7 @@ export const AGES = 7;
  * that age: coins, and how much of its material; and the experience it gives.
  * What a level gives stands in its row.
  */
-export const IMPROVE_COINS: readonly number[] = [0, 350, 900, 3300, 5200, 12500, 22000];
+export const IMPROVE_COINS: readonly number[] = [0, 450, 1000, 3600, 5100, 14300, 22000];
 export const IMPROVE_MATERIAL: readonly number[] = [0, 10, 24, 80, 160, 240, 320];
 export const IMPROVE_XP: readonly number[] = [0, 20, 40, 70, 110, 160, 220];
 
@@ -331,10 +331,11 @@ export type FirstKind = Exclude<BuildingKind, `${string}_${2 | 3 | 4 | 5 | 6 | 7
 const BUILDING_ROWS: Record<FirstKind, BuildingRow> = {
   // The town hall is improved once for each settlement era (see ERAS): each
   // tier gives more work, comfort and storage, and is raised only once the
-  // village meets the next era's needs.
+  // village meets the next era's needs. By then nothing else is left to buy, so
+  // it is cheap: a dear hall is nothing but waiting (see IMPROVE_COINS for the pace).
   townhall: {
     name: ['Town Hall', 'Clock Hall', 'Grand Hall', 'Guildhall', 'City Hall', 'Garden Hall', 'Sky Hall'], emoji: '🏛️', w: 3, h: 3,
-    category: null, of: 'stone', level: [99, 4, 6, 8, 10, 13, 16], cost: [0, 2200, 10000, 24000, 71000, 151000, 351000],
+    category: null, of: 'stone', level: [99, 4, 6, 8, 10, 13, 16], cost: [0, 1500, 4500, 10000, 25000, 49000, 94000],
     wood: [null, 40, null, null, null, null, null], stone: [null, null, 120, 600, 1800, 2800, 3800], xp: [0, 60, 150, 250, 400, 600, 900],
     jobs: [4, 6, 8, 10, 12, 14, 16], beauty: [3, 5, 7, 9, 11, 13, 15], beautyRadius: [7, 9, 11, 13, 15, 17, 19], removable: false,
     storage: [null, 200, 500, 1000, 2000, 3200, 4800],
