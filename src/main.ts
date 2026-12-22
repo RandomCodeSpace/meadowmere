@@ -236,9 +236,12 @@ class Game {
   private settings: Settings;
 
   private lastFrame = performance.now();
+  private lastInputAt = performance.now();
   private accumulator = 0;
   private clock = 0;
   private lastHud = 0;
+  private coverKey = '';
+  private coverDirty = true;
   private lastSave = performance.now();
   private savePending = false;
   private guideCtx: GuideContext = { tool: this.tool, selected: null, plot: null, sheet: null };
@@ -424,6 +427,11 @@ class Game {
         this.resize();
       }).observe(this.canvas);
     }
+    const markInput = (): void => { this.lastInputAt = performance.now(); };
+    window.addEventListener('pointerdown', markInput, { capture: true, passive: true });
+    window.addEventListener('pointermove', markInput, { capture: true, passive: true });
+    window.addEventListener('wheel', markInput, { capture: true, passive: true });
+    window.addEventListener('keydown', markInput, { capture: true, passive: true });
     window.visualViewport?.addEventListener('scroll', () => this.syncViewport());
 
     document.addEventListener('visibilitychange', () => this.onVisibility());
@@ -828,6 +836,10 @@ class Game {
    * menu closes, the view glides back onto the map before the limit narrows.
    */
   private syncCover(): void {
+    const key = `${stage.width}|${stage.height}|${this.menuEls[0]!.hidden ? 0 : 1}|${this.menuEls[1]!.hidden ? 0 : 1}|${this.hud.sheetKind ?? ''}|${this.tool.type}`;
+    if (!this.coverDirty && key === this.coverKey) return;
+    this.coverDirty = false;
+    this.coverKey = key;
     let top = stage.height;
     for (const el of this.menuEls) {
       if (el.hidden) continue;
@@ -842,7 +854,11 @@ class Game {
       if (this.glide?.cover !== undefined) this.glide = null;
       return;
     }
-    if (cover === r.coverBottom || this.glide) return;
+    if (cover === r.coverBottom) return;
+    if (this.glide) {
+      this.coverDirty = true;
+      return;
+    }
     const to = r.fittedView(cover, this.fitted);
     if (Math.abs(to.x - r.view.x) < 1e-6 && Math.abs(to.z - r.view.z) < 1e-6) {
       r.coverBottom = cover;
@@ -2119,10 +2135,22 @@ class Game {
     this.perfSince = now;
   }
 
+  /** True when the player is interacting or a smooth animation needs the full frame rate. */
+  private needsFullRate(now: number): boolean {
+    return this.stroke !== null
+      || this.glide !== null
+      || this.eraCam !== null
+      || this.editor !== null
+      || this.controls.moving
+      || this.renderer.animating
+      || now - this.lastInputAt < 800;
+  }
+
   private frame = (now: number): void => {
     requestAnimationFrame(this.frame);
     // Nothing can be drawn until the graphics come back (the page then reloads).
     if (this.contextLost || this.paused) return;
+    if (this.settings.saveBattery && !this.needsFullRate(now) && now - this.lastFrame < 31) return;
     const raw = now - this.lastFrame;
     this.lastFrame = now;
     const dt = Math.min(0.1, raw / 1000);

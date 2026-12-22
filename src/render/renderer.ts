@@ -3142,6 +3142,11 @@ export class GameRenderer {
     return this.eraTransition !== null || this.pendingEraStart !== null;
   }
 
+  /** True while a building bounce, tap wiggle, part reaction, or era wave needs full frame rate. */
+  get animating(): boolean {
+    return this.pops.some((p) => !p.crop) || this.wiggles.length > 0 || this.motion !== null || this.eraAnimating;
+  }
+
   /** Progress of the current era transformation (0..1), or 1 when idle. */
   get eraProgress(): number {
     const tr = this.eraTransition;
