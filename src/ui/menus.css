@@ -1074,7 +1074,8 @@
   position: absolute;
   z-index: 40;
   inset: 0;
-  background: linear-gradient(#bfe6f7, #d4efb4 60%, #b9e08d);
+  /* The colours of the picture, for the moment before it arrives. */
+  background: linear-gradient(#fbc3a5, #ffd9a2 27%, #b3a9b7 29%, #7ba6cf 60%, #69a3cf);
   transition: opacity 0.35s;
 }
 
@@ -1082,11 +1083,12 @@
 
 #loading .splash {
   position: absolute;
-  left: 50%;
-  top: calc((100% - 76 * var(--u) - var(--safe-bottom)) / 2);
-  width: min(94cqw, (100cqh - 84 * var(--u) - var(--safe-bottom)) * 1.5);
-  height: auto;
-  transform: translate(-50%, -50%);
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  /* What a narrow screen cuts off is sea and lighthouse, never the hall. */
+  object-position: 28% 45%;
 }
 
 #loading .strip { gap: calc(18 * var(--u)); padding-left: var(--menu-left); }
