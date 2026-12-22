@@ -17,6 +17,9 @@ export const CHANGELOG: ChangeEntry[] = [
     id: '2026-12-22',
     date: '22 December',
     items: [
+      'Every building has a new look for each era, from straw huts to brick and copper. More than 30 kinds of building change shape.',
+      'A building you have not improved keeps an older look, so you see at once what is left behind.',
+      'Saws, cranes, windmills and steam engines move. Lamps and light bulbs glow after dark.',
       'Rearrange your village for free. Tap the hammer on the map, or Move on a building, then drag it where you like.',
       'In edit mode, put buildings, paths and fences into the tray while you make room. Nothing changes until you tap Done.',
       'The map button opens a map of your valley. Tap a place to go there, or a button to find ripe crops, unhappy homes, land for sale or the caravan.',
