@@ -58,7 +58,7 @@ const dyn = (name: string, text = ''): string => `<b data-dyn="${name}">${text}<
 
 /** How far something has come: its picture, a bar that fills and the time left. */
 function progress(picture: IconName, label: string, more = ''): string {
-  return `<div class="work" role="group" aria-label="${label}">${icon(picture)}<span><span class="bar"><i data-dyn="growth"></i></span>${dyn('left')}${more}</span></div>`;
+  return `<div class="work" role="group" aria-label="${label}">${icon(picture)}<span><span class="bar"><i data-dyn="growth"></i></span><span class="left">${dyn('left')}${more}</span></span></div>`;
 }
 
 /** A short note in the middle: something to know, or in coral something that is in the way. */

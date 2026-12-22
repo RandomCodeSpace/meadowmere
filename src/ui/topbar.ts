@@ -11,7 +11,6 @@ import { canFill, caravanHere } from '../sim/trade';
 import { seasonAt, weatherAt } from '../sim/weather';
 import { $, compact, number, setAttr, setHtml, setText, toggle } from './dom';
 import { RESOURCES, limit, lookOf, stock, type Resource, type ResourceLook } from './resources';
-import { stage } from './stage';
 
 /** A mood picture for a happiness of 0 to 100. */
 export function moodIcon(happiness: number): IconName {
@@ -23,8 +22,8 @@ const FIXED: readonly [string, IconName][] = [
   ['#toolbar [data-tool="seed"]', 'seeds'], ['#toolbar [data-tool="build"]', 'hammer'],
 ];
 
-/** Below this width (pixels) long numbers are written short. */
-const NARROW = 700;
+/** With less than this between the safe areas (pixels), long numbers are written short and menus.css packs closer. */
+const NARROW = 680;
 
 interface Stat {
   el: HTMLElement;
@@ -47,12 +46,21 @@ export class TopBar {
   private quest = $('#quest');
   private orders = $('#btn-orders').querySelector<HTMLElement>('.badge')!;
   private build = $('#toolbar [data-tool="build"]').querySelector<HTMLElement>('.badge')!;
+  private narrow = false;
   private questKey = '';
   private questState: GameState | null = null;
 
   constructor() {
     // The pictures that never change.
     for (const [id, name] of FIXED) $(id).querySelector('.art')!.outerHTML = icon(name);
+    const ui = $('#ui');
+    const ruler = $('#ruler');
+    const measure = (): void => {
+      this.narrow = ruler.clientWidth < NARROW;
+      toggle(ui, 'narrow', this.narrow);
+    };
+    measure();
+    new ResizeObserver(measure).observe(ruler);
     for (const id of RESOURCES) {
       const el = $(`#stat-${id}`);
       this.stats.set(id, { el, value: el.querySelector('b')!, bar: el.querySelector('.bar i'), shown: NaN, look: null });
@@ -61,8 +69,7 @@ export class TopBar {
 
   /** `clock` is the time as the menus write it, `upgrades` how many buildings can be improved now. */
   update(state: GameState, clock: string, upgrades: number): void {
-    const narrow = stage.width < NARROW;
-    const write = narrow ? compact : number;
+    const write = this.narrow ? compact : number;
     for (const [id, stat] of this.stats) {
       const have = Math.floor(stock(state, id));
       const most = limit(state, id);
