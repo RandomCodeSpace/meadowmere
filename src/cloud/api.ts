@@ -59,7 +59,7 @@ export async function googleButton(parent: HTMLElement, signIn: (challenge: stri
     const { clientId, challenge } = await request<{ clientId?: string; challenge: string }>('/google/options', undefined, 'POST', {});
     if (!clientId || !parent.isConnected) return;
     const identity = await loadGoogle();
-    if (!parent.isConnected || parent.closest('#sheet[hidden]')) return;
+    if (!parent.isConnected || parent.closest('.strip[hidden]')) return;
     identity.initialize({
       client_id: clientId, nonce: challenge,
       callback: ({ credential }) => {

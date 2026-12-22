@@ -18,7 +18,21 @@ level square, the open group's tab, the strip, and real buttons. Corners are 5 t
 - A row that is too long scrolls sideways and fades at the end that has more. No pages, no arrows.
 - The awning's colour says what the strip is about: the group in Build, the hall, land.
 
-Only a question that cannot be undone may ask before it acts.
+Only an act that cannot be undone asks first. The question is a strip too (`src/ui/confirm.ts`): the coral button says
+what it does ("Erase it"), close means no, and it takes no yes in its first moment, against a double tap.
+
+## Where things are
+
+| Tap | Opens |
+|---|---|
+| the town hall | the next hall: one tile per group with its count, villagers, happiness, level and the price |
+| the goal's flag | what the village asks for now, each with "Go" (a new player's flag shows the way at once) |
+| the level | the season, the coming weather, what grows faster and slower now |
+| the face | happiness: what lifts it and which need falls short |
+| the gear | Settings: Play, Looks, Village and Cloud |
+
+A tile of the town hall that is not full glides to the nearest building that is behind, the next tap to the next one.
+Those buildings carry a small mark on the map only while the hall's strip is open.
 
 Edit mode has the same strip: the pieces put away stand in its row, and close means Cancel, asked twice once
 something moved.
@@ -37,11 +51,11 @@ same button is pale and counts down; the quiet sweep over the strip stops the wo
 
 ## The town hall
 
-Its strip lists what the next hall still needs, the missing first: villagers, happiness, the five groups of
-buildings of `leftBehind` (`src/sim/eras.ts`) with how many are ready, then level, material and coins. A group is a
-button. It shows the picture of a building that is still to be built, else its own, and a tap goes to the next
-building to improve (the nearest to the hall) or opens Build at the missing one. While the hall is being raised all is paid, and the
-strip says what the new era brings.
+Its strip has a tile for each of the five groups of buildings of `leftBehind` (`src/sim/eras.ts`) with how many are
+ready, then villagers and happiness, and the level only while it is short. A tap on a group that is behind goes to its next
+building, the nearest to the hall first, and past what is being worked on already; with nothing left to improve it opens
+Build at the building that is missing. While the hall is being raised all is paid: the strip says what the new era
+brings and counts down, and the quiet sweep stops the work.
 
 ## Pictures with numbers
 
@@ -62,8 +76,7 @@ The materials can change name and picture with the era (`EraDef.materials`), so 
 ## Build
 
 Five groups by what the player wants to do (`BUILD_GROUPS` in `src/sim/categories.ts`): **Homes** and what villagers
-need near them, **Farm**, **Work**, **Water**, **Pretty** (plants, street, sights). Roof colours keep following a
-building's category.
+need near them, **Farm**, **Work**, **Water**, **Pretty** (plants, street, sights).
 
 ## Sizes
 

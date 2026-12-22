@@ -1,0 +1,154 @@
+// The town hall's strip: the next hall, and what the village still has to do
+// for it. A tap on a group that is behind goes to the next building in it; the
+// buildings that are behind carry a small mark on the map while this is open.
+
+import { icon, iconName } from '../icons';
+import { BUILDINGS, ERAS, improveSeconds, type BuildingKind, type Group } from '../sim/defs';
+import { eraNeeds, populationCap, type EraNeed } from '../sim/eras';
+import { upgradeError, upgradePrice, type Building, type GameState } from '../sim/state';
+import { canFill, caravanHere } from '../sim/trade';
+import { markShort, pictureOf, priceHtml, priceWords } from './build';
+import { quietHtml } from './details';
+import { escapeHtml, formatTime, number, setText } from './dom';
+import { factsHtml } from './facts';
+import { button, dyn, type Panel, type PanelView } from './panel';
+import { hallGroups, type HallGroup } from './progress';
+import { priceOf, purse } from './resources';
+
+export interface HallHandlers {
+  /** Goes to a building and opens it. */
+  show(id: number): void;
+  /** Opens Build on a building the village still needs. */
+  build(kind: BuildingKind): void;
+  upgrade(id: number, to: BuildingKind): void;
+  /** Marks these buildings on the map, or none. */
+  mark(ids: readonly number[] | null): void;
+  /** Move, stopping the work, the orders, the automation, happiness and the level: what the rest of the strip opens. */
+  other(act: string): void;
+}
+
+const FIGURES: Partial<Record<EraNeed['kind'], string>> = { population: 'happiness', happiness: 'happiness', level: 'sky' };
+
+export class HallView implements PanelView {
+  readonly id = 'hall';
+  private groups: HallGroup[] = [];
+  private lookKey = '';
+  private priceKey = '';
+  private marked = '';
+
+  /** `turn` remembers, for each group, which building was shown last: the next tap shows the next one. */
+  constructor(readonly building: Building, private baseUrl: string, private turn: Partial<Record<Group, number>>, private handlers: HallHandlers) {}
+
+  update(panel: Panel, state: GameState): void {
+    const b = this.building;
+    const lookKey = `${state.rev}|${state.era}`;
+    if (lookKey !== this.lookKey) {
+      this.lookKey = lookKey;
+      this.groups = hallGroups(state);
+      // What is being worked on already carries a hammer.
+      const ids = this.groups.flatMap((g) => g.behind).filter((id) => !working(state, id));
+      if (ids.join() !== this.marked) {
+        this.marked = ids.join();
+        this.handlers.mark(ids);
+      }
+    }
+    const next = ERAS[state.era + 1];
+    const era = next ?? ERAS[state.era]!;
+    const to = BUILDINGS[era.hall];
+    const why = next ? upgradeError(state, b) : 'top';
+    // While the hall is being raised all of it is paid: nothing is asked for.
+    const work = b.improvement;
+    // The level only while it is short: with the rest done, it is what the button waits for.
+    const figures = work ? [] : eraNeeds(state, state.era + 1).filter((n) => FIGURES[n.kind] && !(n.kind === 'level' && n.met));
+    const met = figures.map((n) => (n.met ? 1 : 0)).join('');
+    const wrote = panel.write(`hall|${b.id}|${b.kind}|${state.era}|${why}|${met}|${this.groups.map((g) => `${g.have}/${g.need}${g.missing.map((m) => m.kind).join('+')}`).join()}`, 'hall', 'Town hall', () => {
+      const cap = populationCap(state.era + (next ? 1 : 0));
+      const price = next ? priceOf(state, to, upgradePrice(b.kind)!) : [];
+      // The level is a need of the price: while it is short the button says so.
+      const locked = why === 'level' ? `${icon('locked')}${icon('star')}<b>${to.level}</b>` : (why === 'needs' ? icon('locked') : '') + priceHtml(price);
+      const says = why === 'level' ? `. Opens at level ${to.level}` : why === 'needs' ? '. The village is not ready yet' : why ? '. Not enough to pay for it' : '';
+      return {
+        who: pictureOf(era.hall, state.era + (next ? 1 : 0), this.baseUrl), name: era.name, tags: ` <small>${state.era + (next ? 2 : 1)}/${ERAS.length}</small>`,
+        facts: factsHtml([{ icon: 'villagers', text: String(cap), label: `Room for ${cap} villagers` }]),
+        middle: work ? `<p class="about">${escapeHtml(era.desc)}</p>`
+          : `<div class="needs">${this.groups.map((g) => this.tile(g)).join('')}${figures.map((n) => this.figure(n)).join('')}</div>`,
+        actions: work ? `<button class="btn go" disabled aria-label="Becoming a ${era.name}"><span><b>Raising</b><span class="price">${icon('hammer')}${dyn('improve-left')}</span></span></button>`
+          : next ? button('go', 'upgrade', `Raise the town hall: become a ${era.name} for ${priceWords(price)}${says}`,
+          `<span><b>Raise</b><span class="price">${locked}</span></span>`, `${why ? ' disabled' : ''} data-to="${to.kind}"`) : '',
+        over: `<span class="quiets">${button('quiet', 'orders', 'Order board', `${icon('orders')}<em class="badge" data-dyn="orders" hidden></em>`)}`
+          + `${button('quiet', 'perks', 'Automation', icon('automation'))}</span>${quietHtml(b)}`,
+      };
+    });
+    if (wrote) this.priceKey = '';
+    if (work) setText(panel.dyn('improve-left')!, formatTime(Math.max(0, work.startedAt + improveSeconds(work.to) - state.time)));
+    for (const need of figures) {
+      const el = panel.dyn(`have-${need.kind}`);
+      if (el) setText(el, figure(need));
+      panel.fill(need.have / need.need, `fill-${need.kind}`);
+    }
+    if (next && !work && purse(state) !== this.priceKey) {
+      this.priceKey = purse(state);
+      markShort(panel.find('[data-act="upgrade"]')!, priceOf(state, to, upgradePrice(b.kind)!));
+    }
+    let ready = 0;
+    for (const slot of state.orders) if (slot.order && canFill(state, slot.order)) ready++;
+    if (caravanHere(state) && state.caravan.order && canFill(state, state.caravan.order)) ready++;
+    const badge = panel.dyn('orders')!;
+    if (badge.hidden !== !ready) badge.hidden = !ready;
+    setText(badge, String(ready));
+  }
+
+  private tile(g: HallGroup): string {
+    const done = g.have >= g.need;
+    const build = g.missing.map((m) => `${m.count > 1 ? `${m.count} × ` : ''}${BUILDINGS[m.kind].name}`);
+    const label = `${g.name}: ${g.have} of ${g.need} up to date${build.length ? `. Still to build: ${build.join(', ')}` : ''}${done ? '' : '. Show the next one'}`;
+    return `<button class="need${done ? '' : ' low'}" data-act="group" data-group="${g.id}" aria-label="${label}">${icon(g.icon)}`
+      + `<span class="bar"><i style="transform: scaleX(${(g.have / g.need).toFixed(3)})"></i></span><b>${done ? icon('check') : `${g.have}/${g.need}`}</b></button>`;
+  }
+
+  private figure(need: EraNeed): string {
+    return `<button class="need${need.met ? '' : ' low'}" data-act="${FIGURES[need.kind]!}" data-need="${need.kind}" aria-label="${need.text}${need.met ? ', done' : `, ${figure(need)}`}">`
+      + `${icon(iconName(need.emoji))}<span class="bar"><i data-dyn="fill-${need.kind}"></i></span>${need.met ? `<b>${icon('check')}</b>` : dyn(`have-${need.kind}`, figure(need))}</button>`;
+  }
+
+  act(act: string, target: HTMLElement, state: GameState): void {
+    if (act === 'upgrade') {
+      const to = BUILDINGS[this.building.kind].upgradeTo;
+      if (to) this.handlers.upgrade(this.building.id, to);
+      return;
+    }
+    if (act !== 'group') {
+      this.handlers.other(act);
+      return;
+    }
+    const group = hallGroups(state).find((g) => g.id === target.dataset.group);
+    if (!group) return;
+    // What is being worked on needs nothing more: it shows only when it is all there is.
+    const idle = group.behind.filter((id) => !working(state, id));
+    const behind = idle.length || group.missing.length ? idle : group.behind;
+    const waiting = [...behind, ...group.missing];
+    if (!waiting.length) return;
+    // After the one shown last, going round; what it was may be done by now.
+    const last = this.turn[group.id];
+    const at = last === undefined ? 0 : (behind.indexOf(last) + 1) % waiting.length;
+    const next = waiting[at]!;
+    if (typeof next === 'number') {
+      this.turn[group.id] = next;
+      this.handlers.show(next);
+    } else this.handlers.build(next.kind);
+  }
+
+  closed(): void {
+    this.handlers.mark(null);
+  }
+}
+
+/** Is it still being built or improved? */
+function working(state: GameState, id: number): boolean {
+  const b = state.byId.get(id);
+  return !!(b?.construction || b?.improvement);
+}
+
+function figure(need: EraNeed): string {
+  return `${number(Math.floor(need.have))}/${number(need.need)}${need.kind === 'happiness' ? '%' : ''}`;
+}

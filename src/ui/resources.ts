@@ -14,7 +14,7 @@ import {
 } from '../sim/defs';
 import { resourceInfo } from '../sim/eras';
 import { flows, helpText, makersOf } from '../sim/resources';
-import { onWildLand, type GameState } from '../sim/state';
+import { onWildLand, type Cost, type GameState } from '../sim/state';
 
 export type Resource = 'coins' | 'food' | 'frame' | 'wall';
 export const RESOURCES: readonly Resource[] = ['coins', 'food', 'frame', 'wall'];
@@ -98,6 +98,16 @@ export function priceOf(state: GameState, def: BuildingDef, coins = def.cost): P
     return { id, good, icon: look.icon, name: look.name.toLowerCase(), need, have: Math.floor(stock(state, id)) };
   };
   return [part('coins', coins), ...materialCost(def).map((m) => part(SHOWN[m.good], m.count, m.good))];
+}
+
+/** What clearing something or stopping the work on it gives back, a part for each resource. */
+export function partsBack(state: GameState, back: Cost): { icon: IconName; name: string; count: number }[] {
+  return RESOURCES.flatMap((what) => {
+    const rule = RULES[what];
+    const count = rule === 'food' ? 0 : back[rule];
+    const { icon, name } = lookOf(state, what);
+    return count ? [{ icon, name, count }] : [];
+  });
 }
 
 /** Changes when anything a price is paid with does: menus compare it before they mark prices again. */

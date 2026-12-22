@@ -1,9 +1,8 @@
 // Player-facing choices and hints. No DOM or layout, so any menu can use them.
-import { BUILDINGS, CROPS, CROP_ORDER, MAX_LEVEL, SEASONS, SUNNY_HAPPINESS, WEATHER, type Stored } from '../sim/defs';
+import { BUILDINGS, CROPS, CROP_ORDER, MAX_LEVEL, SEASONS, WEATHER, type Stored } from '../sim/defs';
 import { resourceInfo } from '../sim/eras';
-import { makersOf, refundText } from '../sim/resources';
-import { boostLines, cropsIn, momentAt } from '../sim/seasons';
-import { weatherHappiness } from '../sim/sim';
+import { makersOf } from '../sim/resources';
+import { cropsIn } from '../sim/seasons';
 import { givesOf, improvementRefund, isReady, onWildLand, refundOf, xpForLevel, type Building, type GameState } from '../sim/state';
 import { forecast, seasonAt, seasonDay, spellAt, spellWind, weatherAt } from '../sim/weather';
 
@@ -21,17 +20,11 @@ export function skyDetails(state: GameState) {
   };
 }
 
-export function farmEffects(state: GameState): string[] {
-  const lines = boostLines(momentAt(state));
-  if (weatherHappiness(state) > 0) lines.push('☀️ Sunshine lifts happiness (+' + SUNNY_HAPPINESS + ').');
-  return lines;
-}
-
 export function removalDetails(state: GameState, b: Building) {
   if (b.improvement) {
     return {
       action: 'Stop work', question: 'Stop work on the ' + BUILDINGS[b.improvement.to].name + '?', loss: 'Nothing is lost.',
-      refund: refundText(improvementRefund(b), state.era),
+      refund: improvementRefund(b),
     };
   }
   const def = BUILDINGS[b.construction?.kind ?? b.kind];
@@ -42,7 +35,7 @@ export function removalDetails(state: GameState, b: Building) {
     : def.storage ? 'What is in store stays.'
     : 'You cannot undo this.';
   const question = b.construction ? 'Cancel work on ' + def.name + '?' : 'Clear ' + def.name + '?';
-  return { action, question, loss, refund: refundText(refundOf(state, b), state.era) };
+  return { action, question, loss, refund: refundOf(state, b) };
 }
 
 /** Where more of a resource comes from: a ready building first, else one that makes it, else what to sow or build. */

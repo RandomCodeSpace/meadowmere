@@ -8,7 +8,7 @@ import {
 import { groupOf, isDecoration, kindsIn } from '../../src/sim/categories';
 import { xpForLevel } from '../../src/sim/state';
 import {
-  findSpot, ofKind, openGame, pickBuilding, pickCrop, putToolAway, setState, snapshot, tapMap, tapTool, test, waitForGame,
+  findSpot, ofKind, openGame, pickBuilding, pickCrop, putToolAway, setState, snapshot, tapMap, tapTool, test, waitForGame, openSettings, sayYes,
 } from './helpers';
 
 test.use({ serviceWorkers: 'block' });
@@ -34,16 +34,17 @@ test('start over from the settings: a new village, and the tools back at their d
   expect(old.stats.built).toBe(1);
 
   // ---- Settings → Start over → confirm ----
-  await page.locator('#btn-settings').tap();
-  const sheet = page.locator('#sheet');
-  await expect(sheet).toBeVisible();
-  await page.locator('[data-settings="Village"]').tap();
-  await sheet.locator('[data-act="reset"]').tap();
+  const settings = await openSettings(page, 'village');
+  await settings.locator('[data-act="reset"]').tap();
   // A second, explicit confirmation; nothing is erased yet.
-  await expect(sheet.locator('[data-act="reset-confirm"]')).toBeVisible();
+  await expect(page.locator('#panel h2')).toHaveText('Erase this village?');
   expect(ofKind(await snapshot(page), 'cottage')).toHaveLength(1);
-  await sheet.locator('[data-act="reset-confirm"]').tap();
-  await expect(sheet).toBeHidden();
+  // Close means no.
+  await page.locator('#panel .close').tap();
+  expect(ofKind(await snapshot(page), 'cottage')).toHaveLength(1);
+  await (await openSettings(page, 'village')).locator('[data-act="reset"]').tap();
+  await sayYes(page);
+  await expect(page.locator('#panel')).toBeHidden();
 
   // ---- A new village ----
   const fresh = await snapshot(page);

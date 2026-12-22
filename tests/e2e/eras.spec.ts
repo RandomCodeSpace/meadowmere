@@ -190,7 +190,7 @@ test('one barn grows to the City Granary on the same plot and keeps its art and 
   expect(restored.model).toBe(lookModel('barn_5', 4));
 });
 
-test('only affordable upgrades appear and unmet town hall requirements stay visible', async ({ page }) => {
+test('the hall says what the next age needs, and leads to a building that is behind', async ({ page }) => {
   const s = newGame(1234);
   townHall(s)!.kind = 'townhall_2';
   s.level = 5;
@@ -207,29 +207,17 @@ test('only affordable upgrades appear and unmet town hall requirements stay visi
     const game = (window as GameWindow).meadowmere! as unknown as { state: GameState; select(b: unknown): void };
     game.select(game.state.buildings.find((b) => b.kind === 'townhall_2'));
   });
-  const needs = page.locator('#panel .era-needs');
-  await expect(needs).toContainText(`0/${ERAS[2]!.needs.population}`);
+  const needs = page.locator('#panel .needs');
+  await expect(needs.locator('[data-need="population"]')).toHaveText(`0/${ERAS[2]!.needs.population}`);
   // Each group of buildings with its count, and in words what is still to be built.
   const groups = leftBehind(s, 1);
   for (const g of groups) {
-    const chip = needs.locator(`[data-group="${g.group}"]`);
-    await expect(chip).toHaveClass(/low/);
-    await expect(chip).toHaveText(`${g.ready}/${g.total}`);
-    for (const { kind } of g.missing) await expect(chip).toHaveAttribute('aria-label', new RegExp(`Still to build: .*${BUILDINGS[kind].name}`));
+    const tile = needs.locator(`[data-group="${g.group}"]`);
+    await expect(tile).toHaveClass(/low/);
+    await expect(tile).toHaveText(`${g.ready}/${g.total}`);
+    for (const { kind } of g.missing) await expect(tile).toHaveAttribute('aria-label', new RegExp(`Still to build: .*${BUILDINGS[kind].name}`));
   }
-  // A tap goes to the next building that holds the village back: the barn, still to be improved.
-  expect(groups.find((g) => g.group === 'storage')!.behind).toHaveLength(1);
-  const storage = needs.locator('[data-group="storage"]');
-  await revealCard(page, storage);
-  await storage.tap();
-  await expect(page.locator('#panel h2')).toHaveText(BUILDINGS.barn.name);
-  await expect(page.locator('#toasts')).toContainText('0 of 1 are ready for the next hall');
-  await page.locator('#panel .close').tap();
   // With nothing behind in it, a group leads to Build, at what is missing.
-  await page.evaluate(() => {
-    const game = (window as GameWindow).meadowmere! as unknown as { state: GameState; select(b: unknown): void };
-    game.select(game.state.buildings.find((b) => b.kind === 'townhall_2'));
-  });
   const services = needs.locator('[data-group="services"]');
   await revealCard(page, services);
   await services.tap();
@@ -243,15 +231,12 @@ test('only affordable upgrades appear and unmet town hall requirements stay visi
   const button = page.locator('#btn-upgrades');
   await expect(button.locator('b')).toHaveText('1');
   await button.tap();
-  const sheet = page.locator('#sheet');
-  await expect(sheet.getByRole('button', { name: /Barn → Big Barn/ })).toBeVisible();
-  await page.evaluate(() => { (window as GameWindow).meadowmere!.state.coins--; });
-  await expect(sheet.locator('[data-act="view-upgrade"]')).toHaveCount(0);
-  await page.evaluate(() => { (window as GameWindow).meadowmere!.state.coins++; });
-  // The village can change the hall's requirements while a finger is on View.
-  const view = sheet.locator('[data-act="view-upgrade"]');
-  await expect(view.locator('img')).toHaveAttribute('src', /thumbs\/barn_a1\.png$/);
-  await view.hover();
+  // It leads to the hall, whose strip has a tile for each group: Storage is behind.
+  const storage = page.locator('#panel[data-view="hall"] [data-group="storage"]');
+  await expect(storage).toHaveClass(/low/);
+  await expect(storage).toHaveText('0/1');
+  // The village can change while a finger is on the tile: the press still counts, and goes to the barn.
+  await storage.hover();
   await page.mouse.down();
   await page.evaluate(() => {
     const game = (window as GameWindow).meadowmere!;
@@ -260,6 +245,10 @@ test('only affordable upgrades appear and unmet town hall requirements stay visi
     hud.update(game.state);
   });
   await page.mouse.up();
+  await expect(page.locator('#panel h2')).toHaveText('Barn');
+  await page.evaluate(() => { (window as GameWindow).meadowmere!.state.coins--; });
+  await expect(page.locator('#panel [data-act="upgrade"]')).toBeDisabled();
+  await page.evaluate(() => { (window as GameWindow).meadowmere!.state.coins++; });
   await expect(page.locator('#panel [data-act="upgrade"]')).toBeEnabled();
   expect(await page.evaluate(() => (window as GameWindow).meadowmere!.state.wood)).toBe(wood);
 });
@@ -287,12 +276,14 @@ test('raise the town hall era by era, from the list of what each needs to a city
   });
   await tapMap(page, centre);
   const panel = page.locator('#panel');
-  await expect(panel.locator('h2')).toHaveText('Hamlet 1/5');
+  // Its heading and picture are the next age's.
+  await expect(panel.locator('h2')).toHaveText('Village 2/5');
   expect(await panel.evaluate(el => (el as HTMLElement).offsetHeight)).toBeLessThanOrEqual(135);
-  const needs = panel.locator('.era-needs .need.low');
-  await expect(needs.first()).toContainText(`/${ERAS[1]!.needs.population}`);
-  await expect(panel.locator('[data-act="upgrade"]', { hasText: 'Village' })).toBeDisabled();
-  await expect(panel.locator('.facts').getByRole('img', { name: `Room for ${ERAS[0]!.population} villagers in this era` })).toBeVisible();
+  const people = panel.locator('[data-need="population"]');
+  await expect(people).toHaveClass(/low/);
+  await expect(people).toHaveText(`0/${ERAS[1]!.needs.population}`);
+  await expect(panel.locator('[data-act="upgrade"]')).toBeDisabled();
+  await expect(panel.locator('.facts').getByRole('img', { name: `Room for ${ERAS[1]!.population} villagers` })).toBeVisible();
   if (landscape) await page.screenshot({ path: shot('hall-needs') });
 
   for (let era = 1; era < ERAS.length; era++) {
@@ -300,16 +291,18 @@ test('raise the town hall era by era, from the list of what each needs to a city
     await ready(page, era);
     const button = panel.locator('[data-act="upgrade"]');
     await expect(button).toBeEnabled();
-    await expect(button).toContainText(def.name);
+    await expect(button).toHaveAttribute('aria-label', new RegExp(`become a ${def.name} `));
+    await expect(panel.locator('h2')).toHaveText(`${def.name} ${era + 1}/5`);
     await expect(button).toContainText(upgradePrice(ERAS[era - 1]!.hall)!.toLocaleString('en-US'));
-    await expect(needs).toHaveCount(0);
+    await expect(people).not.toHaveClass(/low/);
+    await expect(panel.locator('[data-need="happiness"]')).not.toHaveClass(/low/);
     if (landscape && era === 1) await page.screenshot({ path: shot('hall-ready') });
     await button.tap();
     // Raising takes its time: until then the village stays what it is.
     await expect(panel.locator('[data-dyn="improve-left"]')).toBeVisible();
     await expect(panel.locator('[data-act="upgrade"]')).toHaveCount(0);
     // All of it is paid: nothing is asked for again.
-    await expect(needs).toHaveCount(0);
+    await expect(panel.locator('.need')).toHaveCount(0);
     expect(await page.evaluate(() => (window as GameWindow).meadowmere!.state.era)).toBe(era - 1);
     if (landscape && era === 1) await page.screenshot({ path: shot('hall-raising') });
     await advance(page, def.raiseSeconds + 1);
@@ -353,7 +346,8 @@ test('raise the town hall era by era, from the list of what each needs to a city
       await page.screenshot({ path: shot('era-celebration') });
     }
     await expect(panel).toBeVisible();
-    await expect(panel.locator('h2')).toHaveText(`${def.name} ${era + 1}/5`);
+    const after = ERAS[era + 1] ?? def;
+    await expect(panel.locator('h2')).toHaveText(`${after.name} ${Math.min(era + 2, 5)}/5`);
   }
 
   // ---- A city: the last era, with nothing above it ----

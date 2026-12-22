@@ -176,8 +176,16 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   (`@container stage`, `cqw`/`cqh`, `--u`), never the viewport; page positions (`clientX`, `getBoundingClientRect`,
   `elementFromPoint`) go through `stage` in `src/ui/stage.ts`.
   `hud.ts` owns the interface: `topbar.ts` (level, goal, resources, tools), `build.ts` (the Build and Plant strips),
-  `details.ts` (the strip about a building, a plot or a resource), the bubble, the messages, and the sheets not yet
-  moved to a strip. `strip.ts` is the shared strip: its row scrolls under the finger, a pull down closes it.
+  the bubble, the messages, and the sheets not yet moved to a strip (orders, merchant, fish book,
+  automation). `strip.ts` is the shared strip: its row scrolls under the finger, a pull down closes it.
+  `panel.ts` is the strip that shows one `PanelView` at a time: `details.ts` (a building, a plot, a resource),
+  `hall.ts` (the town hall and what the next one waits for), `goals.ts` (behind the goal's flag: anything that
+  asks something of the player joins as a `Wish`), `sky.ts` (behind the level: season, weather, what grows faster),
+  `mood.ts` (happiness), `settings.ts` (Settings, What's new, backup, cloud save) and `confirm.ts` (a question
+  before something that cannot be undone). A view writes its strip with `panel.write(key, …)`, again only when
+  the key changes, and what runs on in it through `panel.dyn`.
+  `progress.ts` gives each group of `leftBehind` (`src/sim/eras.ts`) its picture for the hall's strip: the only file
+  of the interface that knows what the next town hall waits for.
   `resources.ts` is the only file that knows where the rules keep the four resources and what each is called.
   `facts.ts` turns what a building does into pictures with numbers. Styles: `menus.css`; `styles.css` holds the
   stage, the guide and the old sheets.

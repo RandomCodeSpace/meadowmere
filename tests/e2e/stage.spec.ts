@@ -8,7 +8,7 @@
 import { expect, type Page } from '@playwright/test';
 import { BUILD_GROUPS } from '../../src/sim/categories';
 import { BASE_STORAGE, BUILDINGS, CROP_ORDER } from '../../src/sim/defs';
-import { dragRow, findSpot, openGame, revealCard, setState, tapMap, tapTool, test, type GameWindow } from './helpers';
+import { dragRow, findSpot, openGame, openSettings, revealCard, setState, tapMap, tapTool, test, type GameWindow } from './helpers';
 
 test.use({ serviceWorkers: 'block' });
 
@@ -209,19 +209,15 @@ test('panning, zooming and taps land where the finger is', async ({ page }) => {
   expect(Math.abs(zoomed.x - panned.x)).toBeLessThan(1.5);
   expect(Math.abs(zoomed.y - panned.y)).toBeLessThan(1.5);
 
-  // ---- Tap a building: the town hall's order board opens, and leads to the hall ----
+  // ---- Tap a building: the town hall's strip opens ----
   const hall = await page.evaluate(() => {
     const b = (window as GameWindow).meadowmere!.state.buildings.find((x) => x.kind.startsWith('townhall'))!;
     return { x: b.x + 1.5, y: b.y + 1.5 };
   });
   await tapMap(page, await pagePoint(page, hall));
-  const sheet = page.locator('#sheet');
-  await expect(sheet.locator('h2')).toHaveText('Order board');
-  await expect(sheet).toBeVisible();
-  await sheet.locator('[data-act="show-hall"]').tap();
-  await expect(sheet).toBeHidden();
   const panel = page.locator('#panel');
   await expect(panel).toBeVisible();
+  await expect(panel).toHaveAttribute('data-view', 'hall');
   await panel.locator('[data-act="close"]').tap();
   await expect(panel).toBeHidden();
 
@@ -233,10 +229,10 @@ test('panning, zooming and taps land where the finger is', async ({ page }) => {
     await expect(page.locator('#palette')).toBeHidden();
   }
   await page.locator('#btn-settings').tap();
-  await expect(sheet.locator('h2')).toHaveText('Settings');
-  await expect(sheet.locator('#sheet-card')).toBeInViewport({ ratio: 1 });
-  await sheet.locator('[data-act="close"]').tap();
-  await expect(sheet).toBeHidden();
+  await expect(panel).toHaveAttribute('data-view', 'settings');
+  await expect(panel).toBeInViewport({ ratio: 1 });
+  await panel.locator('.close').tap();
+  await expect(panel).toBeHidden();
 });
 
 test('installed on the home screen, the game covers the whole screen, not the page iOS shortens by the status bar', async ({ page }) => {
@@ -266,8 +262,10 @@ test('installed on the home screen, the game covers the whole screen, not the pa
     const settings = page.locator('#btn-settings');
     await expect(settings).toBeInViewport({ ratio: 1 });
     await settings.tap();
-    await expect(page.locator('#sheet-card h2').first()).toHaveText('Settings');
-    await page.locator('#sheet-card [data-act="close"]').tap();
+    await expect(page.locator('#panel[data-view="settings"]')).toBeVisible();
+    // The strip runs on under what iOS keeps for itself; its buttons do not.
+    await expect(page.locator('#panel .close')).toBeInViewport({ ratio: 1 });
+    await page.locator('#panel .close').tap();
   }
 });
 
@@ -403,6 +401,25 @@ test('on the smallest phone everything along the top and in the strips keeps apa
     game.select(game.state.buildings.find((b) => b.kind.startsWith('townhall')));
   });
   expect(await problems('town hall')).toEqual([]);
+  await page.locator('#panel .close').tap();
+  for (const [what, open] of [['goals', '#quest'], ['level and weather', '#sky'], ['happiness', '#stat-happy']] as const) {
+    await page.locator(open).tap();
+    expect(await problems(what)).toEqual([]);
+    await page.locator('#panel .close').tap();
+  }
+  for (const tab of ['play', 'looks', 'village'] as const) {
+    await openSettings(page, tab);
+    expect(await problems(`settings, ${tab}`)).toEqual([]);
+    if (tab === 'village') {
+      for (const act of ['whatsnew', 'backup', 'restore', 'reset']) {
+        await page.locator(`#panel [data-act="${act}"]`).tap();
+        expect(await problems(act)).toEqual([]);
+        await page.locator('#panel .close').tap();
+        await openSettings(page, tab);
+      }
+    }
+    await page.locator('#panel .close').tap();
+  }
 });
 
 test('the tools leave the centre free and share the bottom edge with menus inside the safe areas', async ({ page }) => {
@@ -528,9 +545,24 @@ test('the tools leave the centre free and share the bottom edge with menus insid
   await page.mouse.up();
   expect(await view(page)).not.toEqual(before);
   await expect(page.locator('#panel')).toBeVisible();
-  // A tap beside it closes it.
-  await page.touchscreen.tap(from.x, from.y);
-  await expect(page.locator('#panel h2', { hasText: 'Hamlet' })).toBeHidden();
+  // A tap on open ground closes it.
+  const open = await page.evaluate(() => {
+    const game = (window as GameWindow).meadowmere!;
+    const r = game.renderer as unknown as Renderer & { pickBuilding(x: number, y: number, state: unknown): { building: unknown; cart: boolean } };
+    const stage = document.getElementById('stage')!;
+    for (let y = stage.clientHeight * 0.3; y < stage.clientHeight * 0.65; y += 12) {
+      for (let x = stage.clientWidth * 0.3; x < stage.clientWidth * 0.7; x += 12) {
+        const g = r.screenToGround(x, y);
+        const p = game.pagePoint(g.x, g.y);
+        const touched = r.pickBuilding(x, y, game.state);
+        if (!touched.building && !touched.cart && document.elementFromPoint(p.x, p.y)?.id === 'game') return p;
+      }
+    }
+    return null;
+  });
+  expect(open, 'open ground in sight').not.toBeNull();
+  await page.touchscreen.tap(open!.x, open!.y);
+  await expect(page.locator('#panel[data-view="hall"]')).toBeHidden();
 });
 
 test('the line on the picked building opens to its description, whole and on the screen, for every building', async ({ page }) => {
@@ -656,12 +688,4 @@ test('every card of Build and Plant can be brought into sight, its price whole a
   expect(crops).toEqual(new Set(CROP_ORDER));
   for (const crop of CROP_ORDER) await expect(page.locator(`#cards [data-crop="${crop}"] > .art`)).toHaveCount(1);
   await page.locator('#palette .close').tap();
-
-  await page.locator('#btn-settings').tap();
-  await page.locator('[data-settings="Guide"]').tap();
-  await expect(page.locator('.crop-guide button:visible')).toHaveCount(CROP_ORDER.length);
-  await page.locator('[data-guide-crop="potato"]').tap();
-  await expect(page.locator('.crop-notes')).toContainText('Potatoes');
-  await expect(page.locator('.icon-key')).toContainText('Automation');
-  expect(await page.locator('#sheet-card').evaluate(el => el.scrollHeight <= el.clientHeight + 1)).toBe(true);
 });

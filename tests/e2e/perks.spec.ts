@@ -151,12 +151,11 @@ test('assign a crop that sows and harvests itself, collect eggs automatically, s
     const b = (window as GameWindow).meadowmere!.state.buildings.find((x) => x.kind.startsWith('townhall'))!;
     return { x: b.x, y: b.y, kind: b.kind };
   });
-  // A tap on the hall opens the order board, which leads to the perks (as the hall's own details do).
+  // The hall's strip leads to the perks.
   const def = BUILDINGS[hall.kind];
   await tapMap(page, await showAt(page, { x: hall.x + def.w / 2, y: hall.y + def.h / 2 }, 16));
   const sheet = page.locator('#sheet-card');
-  await expect(sheet.locator('h2')).toContainText('Order board');
-  await sheet.locator('[data-act="show-perks"]').tap();
+  await panel.getByRole('button', { name: 'Automation' }).tap();
   await expect(sheet.locator('h2')).toContainText('Automation');
   for (const perk of Object.values(PERKS)) await expect(sheet).toContainText(perk.name);
   await expect(sheet.locator('.perk-row.owned')).toHaveCount(2);
