@@ -12,10 +12,8 @@ describe('looks of the ages', () => {
   it('names only looks and pictures the art has made', () => {
     expect(lookKeys().length).toBeGreaterThan(120);
     const pictures = Object.keys(import.meta.glob('../art/thumbs/*.png'));
-    for (const key of lookKeys()) {
-      expect(readModel(key), key).not.toBeNull();
-      expect(pictures).toContain(`../art/thumbs/${key}.png`);
-    }
+    for (const key of lookKeys()) expect(readModel(key), key).not.toBeNull();
+    for (const key of lookKeys(true)) expect(pictures).toContain(`../art/thumbs/${key}.png`);
     for (const kind of kinds) for (let era = 0; era < ERAS.length; era++) expect(lookKeys()).toContain(lookModel(kind, era));
   });
 
@@ -40,6 +38,13 @@ describe('looks of the ages', () => {
         if (next && (BUILDINGS[next].era ?? 0) <= era) expect(lookAge(next, era), `${kind} improved in era ${era}`).toBeGreaterThanOrEqual(age);
       }
     }
+  });
+
+  it('gives a street different homes, the same one each time, and shows the first in the menus', () => {
+    expect([0, 0.4, 0.99].map((pick) => lookModel('cottage_3', 3, pick))).toEqual(['cottage_a4', 'cottage_a4_2', 'cottage_a4_3']);
+    expect(lookModel('school', 3, 0.99)).toBe('school_a4');
+    expect(lookKeys(true)).not.toContain('cottage_a4_2');
+    expect(lookOf('cottage_a4_2')).toEqual({ kind: 'cottage', age: 4 });
   });
 
   it('reads the family and the age back from a model', () => {

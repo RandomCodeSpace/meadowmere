@@ -1000,6 +1000,25 @@ def letter():
     return [box(.96, .09, .64, (0, 0, 0), CREAM, b=.03), slab([(-.45, .29), (.45, .29), (0, -.06)], .05, "#F0DCB0", -.05, .012), tube([(-.45, -.075, .29), (0, -.09, -.06), (.45, -.075, .29)], .014, CREAM_D), disc(.12, .06, (0, -.09, -.05), RED, 16, .02), leaf((0, -.12), .14, .09, 90, "#F4A79A", .02, -.125)]
 
 
+@icon("move", yaw=0, pitch=0)
+def move():
+    """A house with an arrow to each side: put it somewhere else."""
+    parts = house(0, 0, .02, .82)
+    for s in (-1, 1):
+        parts.append(slab([(s*.34, .07), (s*.34, -.07), (s*.44, -.07), (s*.44, -.19), (s*.64, 0), (s*.44, .19), (s*.44, .07)], .12, GREEN, -.3, .02))
+    return parts+[box(.9, .1, .1, (0, -.3, -.44), GREEN_D, b=.04)]
+
+
+@icon("sound", yaw=14, pitch=6)
+def sound():
+    """A brass bell that rings."""
+    parts = [soft(c.cone(.36, .2, .42, (0, 0, -.06), GOLD, 18), .02), ball(.2, (0, 0, .14), GOLD, (1, 1, .85), 2, True), soft(c.cylinder(.4, .08, (0, 0, -.27), GOLD_D, 18), .03), ball(.09, (0, 0, -.36), BROWN_D), ring(.07, .03, (0, 0, .36), GOLD_D)]
+    for s in (-1, 1):
+        for r in (.5, .63):
+            parts.append(tube([(s*r*math.cos(a), -.05, .02+r*math.sin(a)) for a in (-.45, -.15, .15, .45)], .032, BLUE))
+    return parts
+
+
 def rim(path, width=4, strength=.62):
     """A thin warm-dark edge outside the shape, so it reads on cream, wood and grass alike."""
     import numpy as np
