@@ -1,9 +1,9 @@
-// Which look-alike model each home, tree, rock, animal and villager is drawn with.
+// Which look-alike model each tree, rock, animal and villager is drawn with.
 // Pure and deterministic: the same tile, pen or villager always gets the same
 // model, so nothing here is saved. Only the picture depends on it.
 
 import {
-  ANIMAL_VARIANTS, ANIMAL_VARIANT_SHARE, BASE_KIND, BUILDINGS, CHILD_SHARE, CITIZEN_BODIES, CITIZEN_HEADS, ERAS, ERA_LOOKS, JOB_HEAD_REACH,
+  ANIMAL_VARIANTS, ANIMAL_VARIANT_SHARE, BASE_KIND, BUILDINGS, CHILD_SHARE, CITIZEN_BODIES, CITIZEN_HEADS, JOB_HEAD_REACH,
   JOB_HEAD_SHARE, MODEL_VARIANTS, PET_DOG_SHARE, PET_SHARE,
   type AnimalKind, type BuildingKind, type Trade,
 } from './defs';
@@ -13,38 +13,7 @@ import { centreOf, hash2, type Building, type GameState } from './state';
 export function modelFor(kind: BuildingKind, x: number, y: number, seed: number): string {
   const variants = MODEL_VARIANTS[kind];
   if (!variants) return kind;
-  // Keep the veranda on the same plots through upgrades. The third plot
-  // starts with a single front gable and gets its twin at the last tier.
-  const salt = BUILDINGS[kind].housing ? 461 : 409;
-  const count = kind === 'cottage_2' ? MODEL_VARIANTS.cottage_3!.length : variants.length;
-  return variants[Math.floor(hash2(x, y, seed + salt) * count)] ?? kind;
-}
-
-/** The models `modelsFor` names, worked out once for every kind and era. */
-const ERA_MODELS = new Map<string, string[][]>();
-for (const kind of Object.keys(BUILDINGS) as BuildingKind[]) {
-  const styles = ERA_LOOKS[kind] ?? [];
-  for (const model of MODEL_VARIANTS[kind] ?? [kind]) ERA_MODELS.set(model, ERAS.map((_, era) => {
-    const names: string[] = [];
-    for (let e = era; e > 0; e--) {
-      const style = ERAS[e]!.style;
-      const name = `${model}_${style}`;
-      if (styles.includes(style) && !names.includes(name)) names.push(name);
-    }
-    names.push(model);
-    return names;
-  }));
-}
-
-/**
- * The looks of a chosen `model` in `era`, best first: its
- * era's style (`<model>_<style>`, see ERA_LOOKS), then each earlier era's, then
- * its own model. The renderer draws the first the art has made, so an era's
- * models drop in by name. Never allocates.
- */
-export function modelsFor(model: string, era: number): readonly string[] {
-  const table = ERA_MODELS.get(model)!;
-  return table[Math.max(0, Math.min(table.length - 1, era))]!;
+  return variants[Math.floor(hash2(x, y, seed + 409) * variants.length)]!;
 }
 
 /** Index into ANIMAL_VARIANTS for animal `i` in the pen with id `pen`: the usual coat (0) or the other one (1). */

@@ -3,6 +3,7 @@
 Blender -b --factory-startup --python art/build_tiles.py
 """
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -36,6 +37,7 @@ def tile(water):
 
 def surroundings(name, width, yard):
     """Restore the ground, water and animals the game supplies separately."""
+    name = re.sub(r"_a[1-7]$", "", name)  # the looks of the seven ages stand in the same water
     if yard and name in ("coop", "cow_pen", "sheep_pen"):
         import build_nature as n
         animal, scale = {"coop": (n.chicken, 3), "cow_pen": (n.cow, 2.2),

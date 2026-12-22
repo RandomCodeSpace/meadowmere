@@ -47,15 +47,13 @@ export interface Settings {
   followClock: boolean;
   /** Rain, leaves, dust, fireflies and birds. Off for low-power play. */
   weatherFx: boolean;
-  /** Roofs painted in their building's family colour (FAMILY_COLORS) rather than the art's own. */
-  roofColors: boolean;
   /** How many times the "lift to build" tip has been shown while placing (it stops after a few). */
   placeTips: number;
 }
 
 // The frame-rate meter is for testing; a new player should not meet it on the first screen.
 export const DEFAULT_SETTINGS: Settings = {
-  sound: true, perf: false, shadows: true, sharpness: 'full', followClock: false, weatherFx: true, roofColors: true, placeTips: 0,
+  sound: true, perf: false, shadows: true, sharpness: 'full', followClock: false, weatherFx: true, placeTips: 0,
 };
 
 export type BubbleAction = 'clear' | 'harvest' | 'collect' | 'open' | 'fill-canal';
@@ -473,7 +471,7 @@ export class Hud {
 
   /** Upgrade cards use the same picture as their building in Build. */
   private buildingPicture(kind: BuildingKind): string {
-    return pictureOf(kind, this.baseUrl);
+    return pictureOf(kind, this.state?.era ?? 0, this.baseUrl);
   }
 
   /** An open strip takes the bottom of the screen, and the tools make room for it. */
@@ -821,7 +819,6 @@ export class Hud {
       + toggle('shadows', 'Shadows', 'Turn off if the game feels slow', '🌙')
       + toggle('weatherFx', 'Weather effects', 'Rain, leaves, fireflies and birds. Turn off to save battery', '🌧️')
       + toggle('followClock', speed > 1 ? 'Clock paused > 1×' : 'Follow my clock', 'Day and night follow the time on this phone', '🕒')
-      + toggle('roofColors', 'Roof colours (reload)', 'A roof\'s colour shows what the building is for', '🎨')
       + `<div class="row"><span>Sharpness<small>Lower saves battery</small></span><div class="segments">${sharp.map(([value, label]) =>
         `<button data-act="sharp" data-value="${value}" class="${s.sharpness === value ? 'active' : ''}">${label}</button>`).join('')}</div></div>`
       + '</div>';

@@ -115,7 +115,11 @@ export class DetailsStrip {
     this.pressed = false;
   }
 
+  /** The era the pictures are of. */
+  private era = 0;
+
   update(state: GameState): void {
+    this.era = state.era;
     const subject = this.subject;
     if (this.root.hidden !== !subject) this.root.hidden = !subject;
     if (!subject) return;
@@ -125,7 +129,8 @@ export class DetailsStrip {
   }
 
   /** Writes the strip when `key` changed. True when it did. */
-  private write(key: string, awning: string, parts: () => Parts): boolean {
+  private write(what: string, awning: string, parts: () => Parts): boolean {
+    const key = `${what}|${this.era}`;
     if (key === this.key) return false;
     const fresh = this.key === '';
     this.key = key;
@@ -189,7 +194,7 @@ export class DetailsStrip {
     const look = lookOf(state, resource);
     const sources = sourcesOf(state, resource).slice(0, 4);
     this.write(`resource|${resource}|${look.name}|${most}|${sources.join()}`, 'plant', () => {
-      const from = sources.map((kind) => `<span class="mini" role="img" aria-label="${BUILDINGS[kind].name}">${pictureOf(kind, this.baseUrl)}</span>`).join('');
+      const from = sources.map((kind) => `<span class="mini" role="img" aria-label="${BUILDINGS[kind].name}">${pictureOf(kind, this.era, this.baseUrl)}</span>`).join('');
       const uses: Fact[] = resource === 'food' ? [{ icon: 'villagers', text: '', label: 'Villagers eat it' }]
         : [{ icon: 'hammer', text: '', label: 'Building' }, { icon: 'upgrade', text: '', label: 'Upgrades' }];
       return {
@@ -249,7 +254,7 @@ export class DetailsStrip {
     const gains = gainsOf(def, to);
     const name = isKind(b.kind, 'townhall') ? ERAS[state.era + 1]?.name ?? to.name : to.name;
     const label = `Upgrade to ${to.name} for ${priceWords(price)}${gains.length ? `. ${gains.map((g) => g.label).join(', ')}` : ''}${says}`;
-    return button(rank, 'upgrade', label, `${pictureOf(to.kind, this.baseUrl)}<span><b>${name}</b><span class="price">`
+    return button(rank, 'upgrade', label, `${pictureOf(to.kind, this.era, this.baseUrl)}<span><b>${name}</b><span class="price">`
       + `${locked || `${!why || rank === 'go' ? factsHtml(gains.slice(0, 1)) : ''}${priceHtml(price)}`}</span></span>`, `${why ? ' disabled' : ''} data-to="${to.kind}"`);
   }
 
@@ -257,7 +262,7 @@ export class DetailsStrip {
     const site = b.construction!;
     const target = BUILDINGS[site.kind];
     this.write(`site|${b.id}|${site.kind}|${site.startedAt}`, awningOf(site.kind), () => ({
-      who: pictureOf(site.kind, this.baseUrl), name: target.name, facts: factsHtml(factsOf(target).slice(0, 3)),
+      who: pictureOf(site.kind, this.era, this.baseUrl), name: target.name, facts: factsHtml(factsOf(target).slice(0, 3)),
       middle: progress('building', 'Under construction'),
       quiet: this.quiet(b),
     }));
@@ -270,7 +275,7 @@ export class DetailsStrip {
   private home(state: GameState, b: Building): void {
     const def = BUILDINGS[b.kind];
     this.write(`home|${b.id}|${b.kind}|${upgradeError(state, b)}`, 'homes', () => ({
-      who: pictureOf(b.kind, this.baseUrl), name: def.name,
+      who: pictureOf(b.kind, this.era, this.baseUrl), name: def.name,
       facts: `<span class="fact">${icon('villagers')}${dyn('residents')}</span><span class="fact"><span data-dyn="mood"></span>${dyn('happy')}</span>`,
       middle: `<div class="needs">${NEED_ORDER.map((need) => `<button class="need" data-act="need" data-need="${need}">`
         + `${icon(iconName(NEED_INFO[need].emoji))}<span class="bar"><i data-dyn="need-${need}"></i></span><b data-dyn="state-${need}"></b></button>`).join('')}</div>`,
@@ -307,7 +312,7 @@ export class DetailsStrip {
     const needs = eraNeeds(state, state.era + 1);
     const met = needs.map((n) => (n.met ? 1 : 0)).join('');
     this.write(`hall|${b.kind}|${state.era}|${met}|${upgradeError(state, b)}`, 'hall', () => ({
-      who: pictureOf(b.kind, this.baseUrl), name: now.name,
+      who: pictureOf(b.kind, this.era, this.baseUrl), name: now.name,
       tags: ` <small>${state.era + 1}/${ERAS.length}</small>`,
       facts: factsHtml([{ icon: 'villagers', text: String(populationCap(state.era)), label: `Room for ${populationCap(state.era)} villagers in this era` }]),
       middle: `<div class="needs era-needs">${needs.map((need, i) => this.eraNeed(need, i)).join('')}</div>`,
@@ -324,7 +329,7 @@ export class DetailsStrip {
   private eraNeed(need: EraNeed, i: number): string {
     const label = `${need.text}${need.met ? ', done' : need.building ? '' : `, ${eraFigure(need)}`}`;
     return `<span class="need${need.met ? '' : ' low'}" role="img" aria-label="${escapeHtml(label)}">`
-      + `${need.building ? pictureOf(need.building, this.baseUrl) : icon(iconName(need.emoji))}`
+      + `${need.building ? pictureOf(need.building, this.era, this.baseUrl) : icon(iconName(need.emoji))}`
       + `<b${need.met || need.building ? '' : ` data-dyn="era-have-${i}"`}>${need.met ? icon('check') : need.building ? '0/1' : eraFigure(need)}</b></span>`;
   }
 
@@ -360,7 +365,7 @@ export class DetailsStrip {
       const stop = b.assign ? `<button class="card crop" data-act="assign" data-crop="" aria-label="Stop planting it again">${icon('glove')}<span class="tag"><b>Stop</b></span></button>` : '';
       const row = !crop && !repeat ? cards(null, 'plant') : repeat ? stop + cards(b.assign, 'assign') : '';
       return {
-        who: crop ? icon(goodIcon(crop.kind)) : pictureOf('field', this.baseUrl),
+        who: crop ? icon(goodIcon(crop.kind)) : pictureOf('field', this.era, this.baseUrl),
         name: crop ? crop.name : 'Field', tags: this.auto(state, b), facts: factsHtml(facts),
         middle: this.stuck(b) + (crop && !ripe ? progress(goodIcon(crop.kind), 'Growing', paceNote(pace)) : '') + (row ? `<div class="keep">${row}</div>` : ''),
         actions: (ripe ? button('go', 'harvest', `Harvest ${crop!.name.toLowerCase()}`, `${icon('sickle')}<span><b>Harvest</b></span>`) : '')
@@ -388,7 +393,7 @@ export class DetailsStrip {
       const from = input && waiting ? note(goodIcon(input.kind), `${have}/${p.input!.count}`
         + (isMaterial(input.kind) ? ` ${escapeHtml(materialSource(state, input.kind))}` : ''), true) : '';
       return {
-        who: pictureOf(b.kind, this.baseUrl), name: def.name, tags: this.auto(state, b), facts: factsHtml(factsOf(def).slice(0, 3)),
+        who: pictureOf(b.kind, this.era, this.baseUrl), name: def.name, tags: this.auto(state, b), facts: factsHtml(factsOf(def).slice(0, 3)),
         middle: this.stuck(b) + (waiting ? from : ready ? '' : progress(goodIcon(p.good), `${p.name} on the way`, paceNote(pace))),
         actions: (ready ? button('go', 'collect', `Collect ${p.goods} ${p.name.toLowerCase()}${p.food ? ` and ${p.food} food` : ''}`, `<span><b>Collect</b><span class="price">${batch}</span></span>`) : '')
           + this.upgrade(state, b, ready ? 'also' : 'go') + this.cart(state, b),
@@ -405,7 +410,7 @@ export class DetailsStrip {
   private other(state: GameState, b: Building): void {
     const def: BuildingDef = BUILDINGS[b.kind];
     this.write(`other|${b.id}|${b.kind}|${upgradeError(state, b)}`, awningOf(b.kind), () => ({
-      who: pictureOf(b.kind, this.baseUrl), name: def.name, facts: factsHtml(factsOf(def).slice(0, 4)),
+      who: pictureOf(b.kind, this.era, this.baseUrl), name: def.name, facts: factsHtml(factsOf(def).slice(0, 4)),
       middle: def.upgradeTo ? '' : `<p class="about">${escapeHtml(def.desc)}</p>`,
       actions: this.upgrade(state, b), quiet: this.quiet(b),
     }));
