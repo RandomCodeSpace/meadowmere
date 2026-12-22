@@ -2450,9 +2450,9 @@ type GreatWorkRow = readonly [GreatWorkKind, string, number, string, food: numbe
  */
 const GREAT_WORK_ROWS: readonly GreatWorkRow[] = [
   ['tower_of_light', 'Tower of Light', 5, 'A lily of glass and lamps. At night the whole town shines.',
-    330000, 9000, 3500, 'Homes +5 happy', effect('happy', 'day', 5)],
+    400000, 12000, 0, 'Homes +5 happy', effect('happy', 'day', 5)],
   ['wind_garden', 'Wind Garden', 6, 'Seven windmills on islands of flowers, out in the sea.',
-    550000, 16000, 12000, 'Homes +5 happy', effect('happy', 'day', 5)],
+    800000, 24000, 0, 'Homes +5 happy', effect('happy', 'day', 5)],
   ['sky_lift', 'Sky Lift', 7, 'A cabin that rides up to the clouds, and down again.',
     900000, 35000, 30000, 'Homes +5 happy', effect('happy', 'day', 5)],
 ];
