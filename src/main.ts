@@ -1465,6 +1465,10 @@ class Game {
     if (!b || BUILDINGS[b.kind].upgradeTo !== to) return;
     const price = upgradeBuilding(this.state, b.id);
     if (price === null) return;
+    if (isKind(b.kind, 'townhall')) {
+      const next = nextAgeFor(this.state.era);
+      if (next) this.renderer.prepareAge(next);
+    }
     const def = BUILDINGS[to];
     const c = centreOf(b);
     this.audio.play('place', { pitch: 1.2 });

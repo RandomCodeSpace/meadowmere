@@ -111,10 +111,11 @@ export class Landmarks {
    * Shows every landmark at its step. One that goes up while the village runs waits until the camera is there and then
    * springs up; anything else simply is as it is.
    */
-  sync(steps: LandmarkSteps, clock: number): void {
+  sync(steps: LandmarkSteps, clock: number, prune = true): void {
     const ready = this.models.hasLandmarks;
     // The first frame comes before their pack does.
     if (!ready && ++this.frames === 2) void this.models.ensureLandmarks();
+    let reload = false;
     for (const s of this.shown) {
       const step = Math.min(FINISHED, Math.max(0, Math.floor(steps[s.site.kind] ?? 0)));
       if (!ready) {
@@ -122,7 +123,13 @@ export class Landmarks {
         if (s.site.kind === 'old_lighthouse' && step === FINISHED && s.step !== step) this.show(s, step, 'lighthouse');
         continue;
       }
-      if (step === s.step && s.mesh?.name === `${s.site.kind}_${step}`) {
+      const key = `${s.site.kind}_${step}`;
+      const has = (name: string): boolean => (typeof this.models.has === 'function' ? this.models.has(name) : true);
+      if (!has(key) || !has(`${key}_far`)) {
+        reload = true;
+        continue;
+      }
+      if (step === s.step && s.mesh?.name === key) {
         s.next = -1;
         continue;
       }
@@ -137,10 +144,24 @@ export class Landmarks {
       }
       const rose = s.next === step;
       s.next = -1;
-      this.show(s, step, `${s.site.kind}_${step}`);
+      this.show(s, step, key);
       if (rose) this.onShow?.(s.site, s.y, step);
     }
-    if (this.stale && ready) this.merge();
+    if (reload) {
+      void this.models.reloadLandmarks?.();
+      return;
+    }
+    const hasModel = (name: string): boolean => (typeof this.models.has === 'function' ? this.models.has(name) : true);
+    if (this.stale && ready && this.shown.every((s) => s.step < 0 || (hasModel(`${s.site.kind}_${s.step}`) && hasModel(`${s.site.kind}_${s.step}_far`)))) {
+      this.merge();
+      if (prune && this.shown.length > 0) {
+        const keep = new Map<string, number>();
+        for (const s of this.shown) {
+          if (s.step >= 0) keep.set(s.site.kind, s.step);
+        }
+        this.models.releaseLandmarkSteps?.(keep);
+      }
+    }
   }
 
   private stand(s: Shown, clock: number, out: THREE.Matrix4): THREE.Matrix4 {

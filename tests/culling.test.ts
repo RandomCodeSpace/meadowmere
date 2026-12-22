@@ -102,7 +102,9 @@ describe('lightened trees and rocks', () => {
   it('draws complete assemblies and omits only the idle parts from their chunk geometry', () => {
     for (const [key, parts] of library.parts) {
       const count = (model: string) => library.get(model).getAttribute('position').count;
-      const base = library.bases.get(key)!.getAttribute('position').count;
+      const baseGeo = library.bases.get(key)!;
+      const base = Math.min(baseGeo.getAttribute('position').count, baseGeo.drawRange.count);
+      expect(baseGeo.getAttribute('position'), key).toBe(library.get(key).getAttribute('position'));
       expect(count(key), key).toBe(base + parts.reduce((sum, p) => sum + count(p.key), 0));
       const idle = parts.filter((p) => p.idle).reduce((sum, p) => sum + count(p.key), 0);
       expect(library.still.get(key)?.drawRange.count ?? count(key), key).toBe(count(key) - idle);

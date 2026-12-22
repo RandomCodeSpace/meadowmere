@@ -6,7 +6,7 @@ import { packFile } from '../assets';
 import { BOUNDARY_CORNERS, BUILDINGS, STAND_INS, familyOf, type BuildingKind } from '../sim/defs';
 import { LAST_AGE, ageLookOf, lookOf } from '../sim/looks';
 import { movesByItself } from './motion';
-import { BASE_PACK_FILE, LANDMARK_PACK_FILE, agePackFile, allModelKeys, decodePack, isGzip, isLandmarkModel, splitModelKeys, type PackedModel } from './pack';
+import { BASE_PACK_FILE, LANDMARK_PACK_FILE, agePackFile, allModelKeys, decodePack, isGzip, isLandmarkModel, packAgeOf, splitModelKeys, type PackedModel } from './pack';
 import { clusterTriangles, visibleTriangleSteps, type ViewSet } from './visible';
 
 /** Serialises gzip decompression so WebKit never runs overlapping DecompressionStream instances. */
@@ -89,28 +89,55 @@ interface Job {
   steps: Generator<void, Uint8Array> | null;
 }
 
+/** Packs unit normals into normalized 16-bit signed integers (matching the pack's 16-bit precision at half the memory). */
+function packNormals(normals: Float32Array): THREE.BufferAttribute {
+  const out = new Int16Array(normals.length);
+  for (let i = 0; i < normals.length; i++) {
+    const v = normals[i]!;
+    out[i] = v >= 1 ? 32767 : v <= -1 ? -32767 : Math.round(v * 32767);
+  }
+  return new THREE.BufferAttribute(out, 3, true);
+}
+
+/** Vertex count drawn by a geometry (respecting drawRange when it is a shared view). */
+function drawnVerts(geometry: THREE.BufferGeometry): number {
+  const count = geometry.getAttribute('position').count;
+  return geometry.drawRange.count < count ? geometry.drawRange.count : count;
+}
+
 /** Merges base geometry and translated part geometries without cloning buffers or importing BufferGeometryUtils. */
 function mergeWithOffsets(
   base: THREE.BufferGeometry,
   parts: readonly { geometry: THREE.BufferGeometry; offset: readonly [number, number, number] }[],
 ): THREE.BufferGeometry {
-  let totalVerts = base.getAttribute('position').count;
+  const baseVerts = drawnVerts(base);
+  let totalVerts = baseVerts;
   for (const p of parts) totalVerts += p.geometry.getAttribute('position').count;
   const positions = new Float32Array(totalVerts * 3);
-  const normals = new Float32Array(totalVerts * 3);
+  const baseNorAttr = base.getAttribute('normal') as THREE.BufferAttribute;
+  const intNormals = baseNorAttr.array instanceof Int16Array && parts.every((p) => p.geometry.getAttribute('normal').array instanceof Int16Array);
+  const normals = intNormals ? new Int16Array(totalVerts * 3) : new Float32Array(totalVerts * 3);
   const colors = new Float32Array(totalVerts * 3);
 
-  const basePos = base.getAttribute('position').array as Float32Array;
-  const baseNor = base.getAttribute('normal').array as Float32Array;
-  const baseCol = base.getAttribute('color').array as Float32Array;
+  const baseFloats = baseVerts * 3;
+  const basePos = (base.getAttribute('position').array as Float32Array).subarray(0, baseFloats);
+  const baseCol = (base.getAttribute('color').array as Float32Array).subarray(0, baseFloats);
   positions.set(basePos, 0);
-  normals.set(baseNor, 0);
+  if (intNormals) {
+    (normals as Int16Array).set((baseNorAttr.array as Int16Array).subarray(0, baseFloats), 0);
+  } else {
+    for (let i = 0; i < baseVerts; i++) {
+      normals[i * 3] = baseNorAttr.getX(i);
+      normals[i * 3 + 1] = baseNorAttr.getY(i);
+      normals[i * 3 + 2] = baseNorAttr.getZ(i);
+    }
+  }
   colors.set(baseCol, 0);
-  let offset = basePos.length;
+  let offset = baseFloats;
 
   for (const p of parts) {
     const pos = p.geometry.getAttribute('position').array as Float32Array;
-    const nor = p.geometry.getAttribute('normal').array as Float32Array;
+    const norAttr = p.geometry.getAttribute('normal') as THREE.BufferAttribute;
     const col = p.geometry.getAttribute('color').array as Float32Array;
     const ox = p.offset[0];
     const oy = p.offset[1];
@@ -120,14 +147,23 @@ function mergeWithOffsets(
       positions[offset + i + 1] = pos[i + 1]! + oy;
       positions[offset + i + 2] = pos[i + 2]! + oz;
     }
-    normals.set(nor, offset);
+    if (intNormals) {
+      (normals as Int16Array).set(norAttr.array as Int16Array, offset);
+    } else {
+      const count = pos.length / 3;
+      for (let i = 0; i < count; i++) {
+        normals[offset + i * 3] = norAttr.getX(i);
+        normals[offset + i * 3 + 1] = norAttr.getY(i);
+        normals[offset + i * 3 + 2] = norAttr.getZ(i);
+      }
+    }
     colors.set(col, offset);
     offset += pos.length;
   }
 
   const out = new THREE.BufferGeometry();
   out.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  out.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  out.setAttribute('normal', new THREE.BufferAttribute(normals, 3, intNormals));
   out.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   return out;
 }
@@ -141,8 +177,9 @@ function finish(job: Job, full: THREE.BufferGeometry, keep: Uint8Array): void {
     if (!attribute) continue;
     const size = attribute.itemSize;
     const stride = 3 * size;
-    const src = name === 'position' ? job.positions! : attribute.array as Float32Array;
-    const dst = new Float32Array(kept * stride);
+    const isInt16 = name !== 'position' && attribute.array instanceof Int16Array;
+    const src = name === 'position' ? job.positions! : attribute.array as Float32Array | Int16Array;
+    const dst = isInt16 ? new Int16Array(kept * stride) : new Float32Array(kept * stride);
     let o = 0;
     for (let t = 0; t < keep.length; t++) {
       if (!keep[t]) continue;
@@ -150,7 +187,7 @@ function finish(job: Job, full: THREE.BufferGeometry, keep: Uint8Array): void {
       for (let k = 0; k < stride; k++) dst[o + k] = src[s + k]!;
       o += stride;
     }
-    job.target.setAttribute(name, new THREE.BufferAttribute(dst, size));
+    job.target.setAttribute(name, new THREE.BufferAttribute(dst, size, isInt16 && attribute.normalized));
   }
 }
 
@@ -507,7 +544,7 @@ export class ModelLibrary {
       }
       const geometry = new THREE.BufferGeometry();
       geometry.setAttribute('position', new THREE.BufferAttribute(model.positions, 3));
-      geometry.setAttribute('normal', new THREE.BufferAttribute(model.normals, 3));
+      geometry.setAttribute('normal', packNormals(model.normals));
       geometry.setAttribute('color', new THREE.BufferAttribute(model.colors, 3));
       geometry.computeBoundingBox();
       geometry.computeBoundingSphere();
@@ -537,10 +574,10 @@ export class ModelLibrary {
       const parts = this.parts.get(key);
       if (!parts) continue;
       const base = this.bases.get(key) ?? this.get(key);
-      this.bases.set(key, base);
       // Idle parts go last so the chunk draw can share the assembled buffers.
       parts.sort((a, b) => Number(a.idle) - Number(b.idle));
-      let count = base.getAttribute('position').count;
+      const baseVerts = drawnVerts(base);
+      let count = baseVerts;
       const entries: { geometry: THREE.BufferGeometry; offset: [number, number, number] }[] = [];
       for (const part of parts) {
         const g = this.get(part.key);
@@ -551,16 +588,128 @@ export class ModelLibrary {
       const full = mergeWithOffsets(base, entries);
       full.computeBoundingBox();
       full.computeBoundingSphere();
+      const prevFull = this.geometries.get(key);
       this.geometries.set(key, full);
+      // Share `full`'s buffers for `bases` via drawRange instead of keeping a duplicate copy.
+      const baseView = new THREE.BufferGeometry();
+      for (const name of ['position', 'normal', 'color']) baseView.setAttribute(name, full.getAttribute(name));
+      baseView.setDrawRange(0, baseVerts);
+      if (base.boundingBox) baseView.boundingBox = base.boundingBox.clone();
+      if (base.boundingSphere) baseView.boundingSphere = base.boundingSphere.clone();
+      this.bases.set(key, baseView);
+      if (base !== full) base.dispose();
+      if (prevFull && prevFull !== base && prevFull !== full) prevFull.dispose();
+      const prevStill = this.still.get(key);
       if (count < full.getAttribute('position').count) {
         const still = new THREE.BufferGeometry();
         for (const name of ['position', 'normal', 'color']) still.setAttribute(name, full.getAttribute(name));
         still.setDrawRange(0, count);
         this.still.set(key, still);
+        prevStill?.dispose();
+      } else if (prevStill) {
+        prevStill.dispose();
+        this.still.delete(key);
       }
     }
     this.resolvedCache.clear();
     if (models.length > 0) this.version++;
+  }
+
+  private prunedLandmarks = false;
+
+  /** Disposes every geometry and metadata entry stored for `key`. */
+  private dropKey(key: string): void {
+    this.geometries.get(key)?.dispose();
+    this.geometries.delete(key);
+    this.bases.get(key)?.dispose();
+    this.bases.delete(key);
+    this.still.get(key)?.dispose();
+    this.still.delete(key);
+    this.screens.get(key)?.dispose();
+    this.screens.delete(key);
+    this.fars.get(key)?.dispose();
+    this.fars.delete(key);
+    this.parts.delete(key);
+    this.placeholders.delete(key);
+  }
+
+  /** All loaded non-placeholder model keys belonging to `age` (1..LAST_AGE). */
+  keysForAge(age: number): string[] {
+    const out: string[] = [];
+    for (const key of this.geometries.keys()) {
+      if (packAgeOf(key) === age && !this.placeholders.has(key)) out.push(key);
+    }
+    return out;
+  }
+
+  /**
+   * Releases loaded age packs not in `keep`, freeing both JS and GPU geometry
+   * buffers. Any key asked for again later falls back to a loaded look and
+   * triggers `ensureAge` automatically. Returns the keys released.
+   */
+  releaseAges(keep: ReadonlySet<number>): string[] {
+    const drop = new Set<number>();
+    for (const id of this.loadedAges) {
+      if (typeof id === 'number' && !keep.has(id) && !this.inflightAges.has(id)) drop.add(id);
+    }
+    if (drop.size === 0) return [];
+    const keys = new Set<string>();
+    for (const map of [this.geometries, this.bases, this.still, this.screens, this.fars]) {
+      for (const key of map.keys()) {
+        if (drop.has(packAgeOf(key))) keys.add(key);
+      }
+    }
+    for (const key of this.parts.keys()) {
+      if (drop.has(packAgeOf(key))) keys.add(key);
+    }
+    if (this.queue.length > 0) {
+      this.queue = this.queue.filter((job) => !keys.has(job.key));
+    }
+    for (const key of keys) this.dropKey(key);
+    for (const age of drop) {
+      this.loadedAges.delete(age);
+      this.retryAttempts.delete(age);
+      this.offlinePending.delete(age);
+      this.exhaustedAges.delete(age);
+      const timer = this.retryTimers.get(age);
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        this.retryTimers.delete(age);
+      }
+    }
+    this.resolvedCache.clear();
+    return [...keys];
+  }
+
+  /**
+   * Releases landmark models from steps earlier than each landmark's current
+   * step (`keepSteps`), since restored landmarks never move backwards.
+   */
+  releaseLandmarkSteps(keepSteps: ReadonlyMap<string, number>): number {
+    if (!this.loadedAges.has('landmarks') || keepSteps.size === 0) return 0;
+    const drop: string[] = [];
+    for (const key of this.geometries.keys()) {
+      if (!isLandmarkModel(key)) continue;
+      const m = /^(.+)_([0-3])(?:_far|__.+)?$/.exec(key);
+      if (!m) continue;
+      const minStep = keepSteps.get(m[1]!);
+      if (minStep !== undefined && Number(m[2]) < minStep) drop.push(key);
+    }
+    for (const key of drop) this.dropKey(key);
+    if (drop.length > 0) {
+      this.prunedLandmarks = true;
+      this.resolvedCache.clear();
+    }
+    return drop.length;
+  }
+
+  /** Reloads the landmarks pack after earlier steps were released (e.g. loading an older save). */
+  reloadLandmarks(): Promise<boolean> {
+    if (this.prunedLandmarks) {
+      this.prunedLandmarks = false;
+      this.loadedAges.delete('landmarks');
+    }
+    return this.ensureLandmarks();
   }
 
   private offlinePending = new Set<PackId>();
@@ -719,6 +868,16 @@ export class ModelLibrary {
       for (const part of parts) {
         if (!this.geometries.has(part.model)) continue;
         const g = this.get(part.model).clone();
+        const norAttr = g.getAttribute('normal') as THREE.BufferAttribute | undefined;
+        if (norAttr && norAttr.array instanceof Int16Array) {
+          const flt = new Float32Array(norAttr.count * 3);
+          for (let i = 0; i < norAttr.count; i++) {
+            flt[i * 3] = norAttr.getX(i);
+            flt[i * 3 + 1] = norAttr.getY(i);
+            flt[i * 3 + 2] = norAttr.getZ(i);
+          }
+          g.setAttribute('normal', new THREE.BufferAttribute(flt, 3));
+        }
         const scale = part.scale ?? 1;
         matrix.makeScale(scale, scale, scale);
         turn.makeRotationY((part.turns ?? 0) * (Math.PI / 2));
@@ -740,7 +899,7 @@ export class ModelLibrary {
           out.set(a, o);
           o += a.length;
         }
-        merged.setAttribute(name, new THREE.BufferAttribute(out, 3));
+        merged.setAttribute(name, name === 'normal' ? packNormals(out) : new THREE.BufferAttribute(out, 3));
       }
       merged.computeBoundingBox();
       merged.computeBoundingSphere();

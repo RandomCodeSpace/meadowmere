@@ -540,7 +540,7 @@ const FLOCK = 9;
  * wings, beating and gliding by turns. One draw while a flock is in view.
  */
 export class Birds {
-  private mesh: THREE.InstancedMesh;
+  readonly mesh: THREE.InstancedMesh;
   private matrix = new THREE.Matrix4();
   private position = new THREE.Vector3();
   private scale = new THREE.Vector3();
