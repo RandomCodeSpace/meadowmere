@@ -7,10 +7,14 @@ import { Controls, type Point } from './input/controls';
 import { ModelLibrary } from './render/models';
 import { loadLand } from './render/terrain';
 import { GameRenderer, MAX_SPAN } from './render/renderer';
+import { stepsFromLink } from './render/landmarkview';
+import { improveAll, improveAllPlan, stopImproveAll } from './sim/improve';
+import { FINISHED, landmarkError, landmarkReason, landmarkSite, nextLandmark, startRestoring } from './sim/landmarks';
+import { STEP_WORDS } from './ui/landmark';
 import { greetCitizen, setStressWalkers } from './sim/citizens';
 import {
-  BASE_KIND, BUILDINGS, CROPS, ERAS, FESTIVALS, FISH, SHIPS,
-  MAP_H, MAP_W, REGION_INFO, TECHS, TICK, isKind, type BuildingKind, type CropKind, type TechKind,
+  BASE_KIND, BUILDINGS, CROPS, ERAS, FISH, LANDMARKS, MAP_H, MAP_W, REGION_INFO, SHIPS, TECHS, TICK, isKind, FESTIVALS, type BuildingKind, type CropKind,
+  type LandmarkKind, type TechKind,
 } from './sim/defs';
 import { SEA_VERSION } from './sim/coast';
 import { harbourOpen } from './sim/shore';
@@ -27,12 +31,13 @@ import { buildTime, bestSchool, improveTime, reasonText, researchError, startRes
 import {
   isClearableNature, isDecorOrPath, villagerInfo,
 } from './sim/inspect';
+import { SAVE_KEY, openVillage, type Opening } from './keep';
 import { decodeBackup, deserialize, encodeBackup, serialize, type SaveData } from './sim/save';
 import { refundText } from './sim/resources';
 import { step } from './sim/sim';
 import {
-  buildingAt, improvementCost, cancelImprovement, cancelOrFillCanal, centreOf, cropStage, harvestCrop, markCanal, newGame,
-  placeBuilding, placementError, plantCrop, plantError, produceReady, removeBuilding, townHall, waitsForRoom,
+  buildingAt, improvementCost, lendHand, cancelImprovement, cancelOrFillCanal, centreOf, cropStage, harvestCrop, markCanal, newGame,
+  defNow, placeBuilding, placementError, plantCrop, plantError, produceReady, removeBuilding, townHall, upgradeError, waitsForRoom,
   upgradeBuilding, buyPlot, inBounds, landError, plotPrice, onWildLand, plotOfTile, plotRect, regionAt, tileIndex,
   tileOwned, type Building, type GameState, type PlaceError,
 } from './sim/state';
@@ -56,7 +61,6 @@ import { DEFAULT_SETTINGS, type Settings, type Sharpness } from './ui/settings';
 import { stage, type StageRect } from './ui/stage';
 import { stripBox } from './ui/strip';
 
-const SAVE_KEY = 'meadowmere.save.v1';
 const SETTINGS_KEY = 'meadowmere.settings.v1';
 const PIXEL_RATIO: Record<Sharpness, number> = { full: 3, balanced: 2, saver: 1.5 };
 const STRESS_WALKERS = 500;
@@ -158,6 +162,13 @@ function writeJson(key: string, value: unknown): void {
     // Storage can be full or blocked (private browsing); the game still plays.
   }
 }
+
+/** What the player reads when the save could not be opened as a whole (see src/keep.ts). */
+const NOT_WHOLE: Partial<Record<Opening, string>> = {
+  mended: 'A small part of your village could not be read and starts afresh. Everything else is here.',
+  before: 'Your last save could not be read. This is your village as it was before the update.',
+  lost: 'Your village could not be read. A copy of it is kept safe on this device.',
+};
 
 interface ActiveBubble {
   target: LabelTarget;
@@ -262,14 +273,13 @@ class Game {
   constructor(
     private canvas: HTMLCanvasElement,
     readonly renderer: GameRenderer,
-    initialState?: GameState | null,
-    initialSave?: SaveData | null,
+    loaded: GameState | null,
+    saved: SaveData | null,
+    how: Opening,
   ) {
     this.settings = { ...DEFAULT_SETTINGS, ...(readJson(SETTINGS_KEY) as Partial<Settings> | null) };
 
     // Time stands still while the game is closed: the village goes on from the moment it was saved.
-    const saved = initialSave !== undefined ? initialSave : (readJson(SAVE_KEY) as SaveData | null);
-    const loaded = initialState !== undefined ? initialState : deserialize(saved);
     if (loaded) {
       this.state = loaded;
       this.syncClock();
@@ -295,7 +305,11 @@ class Game {
         if (switchHands(this.state, id, on)) this.hud.update(this.state);
       },
       research: (tech) => this.research(tech),
+      changingAge: () => this.pendingEra !== null,
+      restoreLandmark: (kind) => this.restoreLandmark(kind),
       upgrade: (id, to) => this.upgrade(this.state.byId.get(id) ?? null, to),
+      lend: (id) => this.lend(id),
+      improveAll: (kind, on) => this.improveAll(kind, on),
       buy: (plot, price) => this.buy(plot, price),
       settings: (settings) => this.applySettings(settings),
       speed: (speed) => {
@@ -334,6 +348,7 @@ class Game {
           () => serialize(this.state, this.contextLost ? this.frozenAt : Date.now()),
           (state) => this.restore(state),
           startupSave,
+          how === 'before' || how === 'lost',
         );
         this.hud.cloud.sync('resume');
         this.hud.refreshCloud();
@@ -450,6 +465,13 @@ class Game {
       this.frozenAt = Date.now();
       this.contextLost = true;
     });
+    // A step of a landmark is done: the camera glides there, and as it arrives the step springs up.
+    renderer.landmarks.onStep = (site) => {
+      if (this.editor || this.stroke || this.map.isOpen || this.tool.type !== 'none' || renderer.eraAnimating) return;
+      this.closeBubble();
+      this.glideTo(site.x, site.z, null);
+    };
+    renderer.onLandmark = (step) => this.audio.play(step === FINISHED ? 'era' : 'quest');
     // The graphics memory was taken away (common after a long time in the
     // background on iOS). Reloading from the save is the reliable way back.
     canvas.addEventListener('webglcontextrestored', () => location.reload());
@@ -463,8 +485,13 @@ class Game {
       if (saved) this.hud.offerNews(unseenChanges(localStorage.getItem(WHATS_NEW_KEY)));
       else this.newsRead();
     } catch { /* No storage: skip the note. */ }
-    if (loaded && saved) this.welcomeBack(Date.now() - saved.savedAt);
-    requestAnimationFrame(this.frame);
+    requestAnimationFrame((now) => {
+      this.frame(now);
+      // Said after the first picture: that one takes long on a slow phone, and the words would be gone before anybody could read them.
+      if (loaded && saved) this.welcomeBack(Date.now() - saved.savedAt);
+      const word = NOT_WHOLE[how];
+      if (word) this.hud.toast(word, 'bad');
+    });
   }
 
   // ---- Settings, saving, lifecycle ----------------------------------------
@@ -852,7 +879,7 @@ class Game {
           return;
         }
         const c = centreOf(b);
-        const h = b.kind === 'field' ? 0.55 : isClearableNature(b.kind) && b.kind !== 'rock' ? 1.35 : b.kind === 'road' ? 0.15 : 0.85;
+        const h = isKind(b.kind, 'field') ? 0.55 : isClearableNature(b.kind) && b.kind !== 'rock' ? 1.35 : b.kind === 'road' ? 0.15 : 0.85;
         this.renderer.groundToScreen(c.x, c.y, h, pt);
         break;
       }
@@ -1013,6 +1040,10 @@ class Game {
   /** Goes to a place on the map: its building with its panel open, its land with the price, or just there. */
   private goTo(place: Place): void {
     this.setTool({ type: 'none' });
+    if (place.landmark) {
+      this.openLandmark(place.landmark);
+      return;
+    }
     this.closeBubble();
     const b = place.building;
     if (b) this.select(b);
@@ -1119,6 +1150,13 @@ class Game {
     const goal = currentQuest(this.state)?.quest;
     if (goal?.id === 'caravan1' && caravanHere(this.state)) {
       this.hud.showOrders();
+      return;
+    }
+    if (goal?.landmark) {
+      const kind = nextLandmark(this.state);
+      if (kind) this.openLandmark(kind);
+      else this.hud.toast(goalWaiting(this.state), 'info');
+      this.guide.ask();
       return;
     }
     const blocker = goalBlocker(this.state);
@@ -1268,12 +1306,13 @@ class Game {
 
   private refuse(error: PlaceError, kind: BuildingKind): void {
     const def = BUILDINGS[kind];
+    const now = defNow(this.state, kind);
     const message = error === 'level' ? `${def.name} unlocks at level ${def.level}`
       : error === 'era' ? `${def.name} opens when you become a ${ERAS[def.era ?? 0]!.name}: raise the town hall`
       : error === 'region' && def.region ? `Build it in the ${REGION_INFO[def.region].name}${harbourOpen(this.state, kind) ? ' or by the sea' : ''}`
         : error === 'beside' && def.beside === 'road' ? 'Build it beside the road'
           : error === 'wood' || error === 'stone'
-            ? shortMaterialToast(this.state, def.name, error, def[error] ?? 0)
+            ? shortMaterialToast(this.state, now.name, error, now[error] ?? 0)
             : error === 'water' && kind === 'canal' ? 'Already water or marked for a canal'
               : PLACE_MESSAGES[error];
     this.hud.toast(message, 'bad');
@@ -1291,7 +1330,7 @@ class Game {
       return null;
     }
     const built = placeBuilding(this.state, kind, x, y)!;
-    const def = BUILDINGS[kind];
+    const def = BUILDINGS[built.construction?.kind ?? built.kind];
     this.audio.play('place', { pitch: 1 + Math.min(run, 8) * 0.04 });
     const c = centreOf(built);
     if (!def.flat) this.renderer.dustBurst(c.x, c.y, def.w, def.h);
@@ -1300,7 +1339,7 @@ class Game {
     for (const m of materialCost(def)) spent.push(`−${m.count} ${resourceInfo(m.good, this.state.era).emoji}`);
     if (spent.length > 0) this.float(c.x, c.y, 1.4, spent.join('  '));
     if (built.construction && def.buildSeconds) {
-      this.hud.toast(`🚧 Building ${def.name} · ${formatTime(buildTime(this.state, kind))}`, 'info');
+      this.hud.toast(`🚧 Building ${def.name} · ${formatTime(buildTime(this.state, def.kind))}`, 'info');
     }
     return null;
   }
@@ -1479,7 +1518,7 @@ class Game {
   /** True when a finger on this building should start a harvest stroke: a ripe field or a pen with something to collect. */
   private gatherable(b: Building | null): boolean {
     if (!b) return false;
-    return b.kind === 'field' ? cropStage(this.state, b) === 3 : produceReady(this.state, b);
+    return isKind(b.kind, 'field') ? cropStage(this.state, b) === 3 : produceReady(this.state, b);
   }
 
   private plant(b: Building | null, crop: CropKind, run: number): boolean {
@@ -1513,6 +1552,45 @@ class Game {
     this.hud.update(this.state);
   }
 
+  /** Improves every building like this one: as many as can be paid begin now, the rest as coins come in. Or begins no more of them. */
+  private improveAll(kind: BuildingKind, on: boolean): void {
+    const plan = improveAllPlan(this.state, kind);
+    if (!on) {
+      if (!stopImproveAll(this.state, kind)) return;
+      this.audio.play('tap');
+      this.hud.toast('🔨 Stopped. Work that has begun goes on', 'info');
+    } else {
+      if (!plan || !improveAll(this.state, kind)) return;
+      this.audio.play('place', { pitch: 1.2 });
+      for (const b of this.state.sites) {
+        if (!b.improvement || b.improvement.startedAt !== this.state.time) continue;
+        const c = centreOf(b);
+        const { w, h } = BUILDINGS[b.kind];
+        this.renderer.dustBurst(c.x, c.y, w, h);
+      }
+      // What the others wait for: coins, or the material that is short.
+      const why = this.state.buildings.map((b) => (BASE_KIND[b.kind] === plan.first ? upgradeError(this.state, b) : null)).find((e) => e === 'coins' || e === 'wood' || e === 'stone');
+      const rest = plan.count - plan.now;
+      const short = why === 'wood' || why === 'stone' ? resourceInfo(why, this.state.era).name.toLowerCase() : 'coins';
+      const started = plan.now ? `${rest ? '' : 'All '}${plan.now} started` : '';
+      this.hud.toast(`🔨 ${[started, rest ? `${rest} ${rest === 1 ? 'waits' : 'wait'} for ${short}` : ''].filter(Boolean).join(', ')}`, 'good');
+    }
+    this.hud.update(this.state);
+  }
+
+  /** Lends the builders a hand: the work is ready a little sooner. */
+  private lend(id: number): void {
+    const b = this.state.byId.get(id);
+    const off = b ? lendHand(this.state, id) : null;
+    if (!b || off === null) return;
+    const c = centreOf(b);
+    const { w, h } = BUILDINGS[b.construction?.kind ?? b.kind];
+    this.audio.play('place', { pitch: 1.35 });
+    this.renderer.dustBurst(c.x, c.y, w, h);
+    this.float(c.x, c.y, 1.6, `🔨 −${Math.ceil(off)}s`);
+    this.hud.update(this.state);
+  }
+
   /** Starts a research, or stops the one that runs (null), which gives back all that was paid. */
   private research(tech: TechKind | null): void {
     if (tech === null) {
@@ -1523,6 +1601,28 @@ class Game {
     const why = researchError(this.state, tech);
     if (why !== null || !startResearch(this.state, tech)) {
       this.hud.toast(why === 'busy' ? '🏫 One thing at a time' : `🏫 ${TECHS[tech].name}: ${reasonText(this.state, tech, why).toLowerCase()}`, 'bad');
+      this.audio.play('error');
+      return;
+    }
+    this.audio.play('place', { pitch: 1.2 });
+    this.scheduleSave();
+  }
+
+  /** Goes to a landmark, with its strip open. */
+  private openLandmark(kind: LandmarkKind): void {
+    const site = landmarkSite(this.state, kind);
+    if (!site) return;
+    this.closeBubble();
+    this.hud.showLandmark(kind);
+    this.syncCover();
+    this.glideTo(site.x - 0.6, site.z - 0.6, this.freeArea());
+  }
+
+  /** Pays for the next step of a landmark and sends the villagers off. */
+  private restoreLandmark(kind: LandmarkKind): void {
+    const why = landmarkError(this.state, kind);
+    if (why !== null || !startRestoring(this.state, kind)) {
+      this.hud.toast(why === 'busy' ? '🔨 One old place at a time' : `🔨 ${LANDMARKS[kind].name}: ${landmarkReason(this.state, kind, why).toLowerCase()}`, 'bad');
       this.audio.play('error');
       return;
     }
@@ -1596,7 +1696,7 @@ class Game {
   // ---- Touch handling ---------------------------------------------------------
 
   private ghost(kind: BuildingKind, at: { x: number; y: number }): void {
-    this.renderer.setGhost({ kind, x: at.x, y: at.y, valid: placementError(this.state, kind, at.x, at.y) === null });
+    this.renderer.setGhost({ kind: defNow(this.state, kind).kind, x: at.x, y: at.y, valid: placementError(this.state, kind, at.x, at.y) === null });
   }
 
   private strokeStart(p: Point): boolean {
@@ -1623,7 +1723,7 @@ class Game {
       this.ghost(tool.kind, origin);
       return true;
     }
-    if (tool.type === 'seed' && under?.kind === 'field' && !under.crop) {
+    if (tool.type === 'seed' && under && isKind(under.kind, 'field') && !under.crop) {
       this.stroke = { type: 'seed', crop: tool.crop, count: 0, warned: false, start: p, begun: false };
       return true;
     }
@@ -1643,7 +1743,7 @@ class Game {
     const under = stroke.type === 'harvest' && stroke.first && p === stroke.start ? stroke.first
       : buildingAt(this.state, Math.floor(p.gx), Math.floor(p.gy));
     if (stroke.type === 'seed') this.sow(under);
-    else if (under?.kind === 'field' && this.harvest(under, stroke.count)) stroke.count++;
+    else if (under && isKind(under.kind, 'field') && this.harvest(under, stroke.count)) stroke.count++;
     else if (under && BUILDINGS[under.kind].produce && this.collect(under, stroke.count)) stroke.count++;
   }
 
@@ -1668,7 +1768,7 @@ class Game {
 
   private sow(field: Building | null): void {
     const stroke = this.stroke;
-    if (stroke?.type !== 'seed' || !field || field.kind !== 'field' || field.crop) return;
+    if (stroke?.type !== 'seed' || !field || !isKind(field.kind, 'field') || field.crop) return;
     if (plantError(this.state, field, stroke.crop) === 'coins') {
       if (!stroke.warned) this.plant(field, stroke.crop, 0);
       stroke.warned = true;
@@ -1742,7 +1842,7 @@ class Game {
     if (stroke && !cancelled) {
       if (stroke.type === 'build' && !BUILDINGS[stroke.kind].paint) {
         if (this.overMenu) {
-          this.hud.toast(`${BUILDINGS[stroke.kind].name} put back`, 'info');
+          this.hud.toast(`${defNow(this.state, stroke.kind).name} put back`, 'info');
         } else {
           const at = this.anchor(stroke.kind, p);
           const error = this.build(stroke.kind, at.x, at.y, 0);
@@ -1829,6 +1929,15 @@ class Game {
     // What shows under the finger. A roof or a treetop stands over ground further back, which the tap does not mean.
     const touched = this.renderer.pickBuilding(p.sx, p.sy, this.state);
     const standing = touched.height > 0;
+
+    // A landmark stands past the map's edge, and higher than what is before it.
+    const landmark = this.tool.type !== 'none' ? null
+      : this.renderer.pickLandmarkSign(p.sx, p.sy) ?? (standing ? null : this.renderer.pickLandmark(p.sx, p.sy));
+    if (landmark) {
+      this.audio.play('tap');
+      this.openLandmark(landmark);
+      return;
+    }
 
     // A boat answers a greeting, out on the sea past the map too; a fish by its side wins.
     const boat = standing ? null : this.renderer.boatUnder(p.sx, p.sy);
@@ -1973,12 +2082,12 @@ class Game {
   private showEmptyFields(): void {
     let any = false;
     for (const b of this.state.buildings) {
-      if (b.kind !== 'field' || b.crop || onWildLand(this.state, b)) continue;
+      if (!isKind(b.kind, 'field') || b.crop || onWildLand(this.state, b)) continue;
       this.renderer.pokeBuilding(b, 'bounce');
       any = true;
     }
     if (any) this.audio.play('tap');
-    else this.hud.toast(this.state.buildings.some((b) => b.kind === 'field') ? 'Every field is growing' : 'Build a field first', 'info');
+    else this.hud.toast(this.state.buildings.some((b) => isKind(b.kind, 'field')) ? 'Every field is growing' : 'Build a field first', 'info');
   }
 
   /**
@@ -2015,7 +2124,7 @@ class Game {
       this.openBubble({ type: 'building', id: b.id });
       return;
     }
-    if (b.kind === 'field' && b.crop) {
+    if (isKind(b.kind, 'field') && b.crop) {
       this.select(null);
       this.renderer.pokeBuilding(b, 'sway', true);
       this.renderer.leafBurst(c.x, c.y, false, 0.45);
@@ -2068,6 +2177,15 @@ class Game {
         case 'quest':
           this.hud.toast(`🎯 Done: ${event.text}${event.reward ? `  +${event.reward} 🪙` : ''}${event.wood ? ` +${event.wood} 🪵` : ''}`, 'good');
           this.audio.play('quest');
+          break;
+        case 'landmark': {
+          const { name, gift } = LANDMARKS[event.kind];
+          this.hud.toast(`${name} ${STEP_WORDS[event.step - 1]!.done}${event.step === FINISHED && !gift.waits ? `: ${gift.short}` : ''}`, 'good');
+          break;
+        }
+        case 'guest':
+          this.hud.toast(`${FISH[event.fish].emoji} A ${FISH[event.fish].name} came to the whale bones${event.first ? ', new in your fish book' : ''}`, 'good');
+          this.audio.play('splash');
           break;
         case 'research': {
           const { name, short } = TECHS[event.tech];
@@ -2247,7 +2365,7 @@ class Game {
     }
     this.audio.play('era');
     this.hud.celebrate(era);
-    this.hud.toast(`${def.emoji} Your village is now a ${def.name}!`, 'good');
+    this.hud.announce(`${def.emoji} Your village is now a ${def.name}!`);
   }
 
   private meter(now: number, raw: number): void {
@@ -2437,8 +2555,11 @@ async function boot(): Promise<void> {
   const fill = document.getElementById('loading-fill');
   const text = document.getElementById('loading-text');
   try {
-    const saved = readJson(SAVE_KEY) as SaveData | null;
-    const loaded = deserialize(saved);
+    // The name of the built file is new with every version.
+    const { state: loaded, save: saved, how } = openVillage({
+      getItem: (key) => localStorage.getItem(key),
+      setItem: (key, value) => localStorage.setItem(key, value),
+    }, new URL(import.meta.url).pathname);
     const models = new ModelLibrary();
     const land = loadLand(import.meta.env.BASE_URL);
     await models.load(import.meta.env.BASE_URL, {
@@ -2448,7 +2569,9 @@ async function boot(): Promise<void> {
       },
     });
     const renderer = new GameRenderer(canvas, models, await land);
-    const game = new Game(canvas, renderer, loaded, saved);
+    // `?landmarks=3` shows every landmark finished, `?landmarks=hollow_tree:2,ice_cave:1` some of them: only to look at, nothing is saved.
+    renderer.testLandmarks = stepsFromLink(location.search);
+    const game = new Game(canvas, renderer, loaded, saved, how);
     if (models.missing.length > 0) game.warnMissingModels();
     (window as unknown as { meadowmere: Game }).meadowmere = game;
     void navigator.storage?.persist?.();

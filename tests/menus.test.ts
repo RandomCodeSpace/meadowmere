@@ -172,10 +172,10 @@ describe('what the interface ships', () => {
     expect(new Set(thumbnailKeys()).size).toBe(thumbnailKeys().length);
     for (const def of ALL) {
       if (def.category === null && !Object.values(BUILDINGS).some((d) => d.upgradeTo === def.kind)) continue;
-      for (let era = 0; era < 5; era++) expect(shipped.has(thumbnailOf(def.kind, era)!), `${def.kind} in era ${era}`).toBe(true);
+      for (let era = 0; era < ERAS.length; era++) expect(shipped.has(thumbnailOf(def.kind, era)!), `${def.kind} in era ${era}`).toBe(true);
     }
     // In the look of its age, as the village draws it.
-    expect(thumbnailOf('cottage_3', 3)).toBe('cottage_a4');
+    expect(thumbnailOf('cottage_4', 3)).toBe('cottage_a4');
     expect(thumbnailOf('bench', 3)).toBe('bench_a4');
     expect(thumbnailOf('sundial', 3)).toBe('sundial');
   });

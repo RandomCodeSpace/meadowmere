@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 import {
-  BUILDINGS, ERAS, FISH, REQUEST_GIFTS, SHIPS, SHIPS_AT_ONCE, SHIP_DOCK_PAY, SHIP_FIND_MAX, SHIP_FIND_MIN, SHIP_FIRST, SHIP_MAX_GAP, SHIP_MAX_SHARE,
+  BUILDINGS, LANDMARKS, ERAS, FISH, REQUEST_GIFTS, SHIPS, SHIPS_AT_ONCE, SHIP_CRATE_SHARE, SHIP_DOCK_PAY, SHIP_FIND_MAX, SHIP_FIND_MIN, SHIP_FIRST, SHIP_MAX_GAP, SHIP_MAX_SHARE,
   SHIP_MIN_GAP, SHIP_PARTS, SHIP_PAY, SHIP_PRICE_CYCLE, SHIP_PRICE_MAX, SHIP_PRICE_MIN, SHIP_RACE_SECONDS, SHIP_RESEARCH_SECONDS, SHIP_STAY,
   SHIP_WORK_SECONDS, SHIP_XP, SHIP_XP_GIFT, SIGHTS, STORES, VALUE, type FishKind, type ShipKind,
 } from '../src/sim/defs';
@@ -58,10 +58,11 @@ function ready(state: GameState, kind: ShipKind): void {
   }
   if (gives === 'research') startResearch(state, 'fire_keeping');
   if (gives === 'work') {
-    const b = put(state, 'barn_3');
-    b.improvement = { to: 'barn_4', startedAt: state.time };
+    const b = put(state, 'barn_4');
+    b.improvement = { to: 'barn_5', startedAt: state.time };
     state.sites.push(b);
   }
+  if (gives === 'landmark') state.restoring = { kind: 'old_lighthouse', done: 0 };
 }
 
 /** A ship of this kind in the first place at anchor. */
@@ -239,7 +240,7 @@ describe('helping a ship', () => {
     const state = village(3);
     giveShip(state, ship(state, 'scholar').id);
     expect(state.research!.done).toBe(SHIP_RESEARCH_SECONDS);
-    const town = village(2);
+    const town = village(4);
     const s = ship(town, 'builders');
     const { startedAt } = town.sites.find((b) => b.improvement)!.improvement!;
     giveShip(town, s.id);
@@ -247,6 +248,25 @@ describe('helping a ship', () => {
     // Nothing to help with: they do not come.
     const idle = village(3);
     for (let i = 0; i < 300; i++) expect(['scholar', 'builders']).not.toContain(makeShip(idle)!.kind);
+  });
+
+  it('brings a crate that does a share of a landmark\'s step, and takes nothing when no work is on', () => {
+    const state = village(4);
+    const s = ship(state, 'crate');
+    expect(shipsOf(state)[0]!.text).toContain(LANDMARKS.old_lighthouse.name);
+    const { restoring } = state;
+    const { seconds } = LANDMARKS.old_lighthouse.steps[0];
+    state.restoring = null;
+    const goods = state[s.what!];
+    expect([shipError(state, s), giveShip(state, s.id), state[s.what!]]).toEqual(['idle', null, goods]);
+    // Nearly done: it could save less than its share.
+    state.restoring = { kind: 'old_lighthouse', done: seconds * (1 - SHIP_CRATE_SHARE) };
+    expect(shipError(state, s)).toBe('idle');
+    state.restoring = restoring;
+    expect(giveShip(state, s.id)).toBe(s);
+    expect(state.restoring!.done).toBe(seconds * SHIP_CRATE_SHARE);
+    const idle = village(4);
+    for (let i = 0; i < 300; i++) expect(makeShip(idle)!.kind).not.toBe('crate');
   });
 
   it('needs the goods, and room for what comes', () => {

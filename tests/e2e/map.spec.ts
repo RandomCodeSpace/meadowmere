@@ -8,7 +8,7 @@ import { serialize } from '../../src/sim/save';
 import {
   TOWNHALL_X, TOWNHALL_Y, insertBuilding, newGame, refreshCapacity, xpForLevel, type Building, type GameState,
 } from '../../src/sim/state';
-import { SAVE_KEY, openGame, test, type GameWindow, revealCard } from './helpers';
+import { SAVE_KEY, openGame, test, thumbSrc, type GameWindow, revealCard } from './helpers';
 
 test.use({ serviceWorkers: 'block' });
 
@@ -183,8 +183,9 @@ test('the hall counts what is behind, marks it on the map, and each tap on a gro
   await openVillage(page, (s) => {
     s.coins = 50_000;
     s.wood = s.stone = 50;
-    // As many homes as the next hall asks for, all but two of them up to date.
-    for (let i = 2; i < ERAS[1]!.needs.homes; i++) put(s, 'cottage_2', TOWNHALL_X - 8 + i * 3, TOWNHALL_Y + 8);
+    // A village, where buildings can be improved, with as many homes as the next hall asks for: all but two of them up to date.
+    s.buildings.find((b) => b.kind === 'townhall')!.kind = ERAS[1]!.hall;
+    for (let i = 2; i < ERAS[2]!.needs.homes; i++) put(s, 'cottage_2', TOWNHALL_X - 8 + (i % 6) * 3, TOWNHALL_Y + 8 + Math.floor(i / 6) * 3);
     ids.push(put(s, 'cottage', TOWNHALL_X - 8, TOWNHALL_Y).id, put(s, 'cottage', TOWNHALL_X + 8, TOWNHALL_Y + 3).id);
   });
   const panel = page.locator('#panel');
@@ -251,42 +252,25 @@ test('two quick taps come closer to that place and, from close by, go back out',
     const at = g.renderer.screenToGround(stage.clientWidth * 0.4, stage.clientHeight * 0.55);
     return { at, page: (window as GameWindow).meadowmere!.pagePoint(at.x, at.y) };
   });
-  // Both at once: a tap that waits for the page's answer to the one before comes too late when the page is busy for a moment.
-  const quick = async (): Promise<void> => {
-    await Promise.all([0, 1].map(() => page.touchscreen.tap(point.page.x, point.page.y)));
-  };
-  const twice = async (): Promise<void> => {
-    await quick();
-    await expect.poll(async () => (await view(page)).span).not.toBeCloseTo(before.span, 3);
+  // On a slow machine more time can pass between two taps of the test than between those of a finger. They are then two
+  // slow ones, which leave the view as it is, and the finger tries again.
+  const twice = async (done: (span: number) => boolean): Promise<void> => {
+    await expect(async () => {
+      await page.waitForTimeout(700);
+      await page.touchscreen.tap(point.page.x, point.page.y);
+      await page.touchscreen.tap(point.page.x, point.page.y);
+      await expect.poll(async () => done((await view(page)).span), { timeout: 3000 }).toBe(true);
+    }).toPass({ timeout: 25_000 });
     await settled(page);
   };
-  // The first touch of all starts the sound, which can hold a slow machine up for longer than the two taps may take:
-  // that one goes by itself.
+  // The first touch of all starts the sound, which can hold a slow machine up: that one goes by itself.
   await page.touchscreen.tap(point.page.x, point.page.y);
-  await page.waitForTimeout(700);
-  // And the work of the start is over: twenty steady frames, or five seconds on a machine that has none.
-  await page.evaluate(() => new Promise<void>((done) => {
-    const start = performance.now();
-    let last = start;
-    let steady = 0;
-    const frame = (): void => {
-      const now = performance.now();
-      steady = now - last < 50 ? steady + 1 : 0;
-      last = now;
-      if (steady >= 20 || now - start > 5000) done();
-      else requestAnimationFrame(frame);
-    };
-    requestAnimationFrame(frame);
-  }));
-  await twice();
+  await twice((span) => Math.abs(span - before.span) > 0.001);
   const close = await view(page);
   expect(close.span).toBeLessThan(before.span * 0.7);
   const now = await page.evaluate(({ x, y }) => (window as GameWindow).meadowmere!.pagePoint(x, y), point.at);
   expect(Math.hypot(now.x - point.page.x, now.y - point.page.y)).toBeLessThan(2);
-  await page.waitForTimeout(400);
-  await quick();
-  await expect.poll(async () => (await view(page)).span).toBeCloseTo(before.span, 1);
-  await settled(page);
+  await twice((span) => Math.abs(span - before.span) < 0.05);
 
   // Two quick taps the game gets to late, after a busy moment, are still two quick taps; two slow ones are not.
   const late = (apart: number): Promise<void> => page.evaluate(async ({ x, y, apart }) => {
@@ -349,7 +333,7 @@ test('picking the quarry shows the hills it goes in, and what is built stays cle
     s.level = 10;
     s.xp = xpForLevel(10);
     s.coins = 1e6;
-    s.wood = s.stone = 200;
+    s.wood = s.stone = 2000;
     s.buildings.find((b) => b.kind === 'townhall')!.kind = 'townhall_5';
     s.era = 4;
   });
@@ -357,6 +341,9 @@ test('picking the quarry shows the hills it goes in, and what is built stays cle
   await page.locator('#tabs [data-group="work"]').tap();
   const card = page.locator('#cards .card[data-kind="quarry"]');
   await revealCard(page, card);
+  // The card shows what this age builds: its picture and its price.
+  await expect(card.locator('.pic')).toHaveAttribute('src', thumbSrc('quarry_a5'));
+  await expect(card.locator('[data-part="coins"]')).toHaveText(BUILDINGS.quarry_5.cost.toLocaleString('en-US'));
   await card.tap();
   await settled(page);
   await expect.poll(async () => (await view(page)).z).toBeLessThan(26);

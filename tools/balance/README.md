@@ -20,6 +20,9 @@ Flags:
 - `--compare <before.json> <after.json>`: compare two saved balance JSON files in one command and exit without running simulations.
 - `--apm <n>`: maximum actions per active minute for active styles; `casual_30m` plays 30-minute sittings at a slower pace and occasionally forgets checks, with no time passing between sittings (default `24`).
 - `--stall-minutes <n>`: active minutes without goal progress before recording a stall (default `10`).
+- `--no-landmarks`: the players leave the landmarks alone, to compare the pace with and without them.
+- `--saves <folder>`: leave each village there as it stood at the start and the end of each age: `<style>-<seed>-age<1..7>-<start|end>.json`
+  (the save) and `.txt` (a backup, to load in the game's Settings). At an end the next hall can be raised that moment.
 - `--styles <a,b>`: optional comma-separated subset of strategy IDs to run.
 - `--loopholes`: also run the generic loophole hunt (`tools/balance/loopholes.ts`) and include findings in the report.
 - `--loopholes-only`: run only the loophole hunt across saved states (fresh, early, mid, late) and exit.
@@ -38,7 +41,11 @@ Flags:
 
 ## Things to do
 
-`tools/balance/things.ts` looks every two seconds of play at how many different useful things a player could do (`usefulThings`: harvest, collect, sow, fish, each wish that can be granted now, improve, research, the goal, a home, land, a caravan, the merchant). The report shows the share of play with at least three and with none, and the longest stretch with fewer than three and with none in each era.
+`tools/balance/things.ts` looks every four seconds of play at how many different useful things a player could do (`usefulThings`: harvest, collect, sow, fish, each wish that can be granted now, improve, lending the builders a hand, research, the goal, a home, land, a caravan, the merchant). What can always be had for a few coins and nobody needs, such as another haystack, does not count. The report shows the share of play with at least three and with none, the longest stretch with fewer than three and with none in each era, the share with fewer than two (what saving for a big price feels like), and the share with at least three within the last 30 seconds: a quick player leaves nothing open for long, so the first number alone looks worse the better they play. The aim is 85% in every age.
+
+## The ages
+
+`tools/balance/ages.ts` keeps one row for each age (`runs[*].ages`): how long it lasted, coins and taps a minute, the longest time between two taps, wishes an hour and their share of the coins, the coins left at the end and what the next hall waited for. The table "Ages" of the report is what the prices are tuned with: `IMPROVE_COINS`, `IMPROVE_MATERIAL` and the row of the town hall in `defs.ts`. The goal, for the attentive player over nine villages (`--seeds 101,202,303,404,505,606,707,808,909 --hours 26 --styles attentive`): Village 40 minutes, Town 2.5 hours, Steam Town 5.5, Electric City 10, Green City 16, Sky City 24.
 
 ## Adding a strategy
 
@@ -61,8 +68,8 @@ pnpm balance -- --hours 4 --seeds 101,202,303 --out /tmp/after.json
 
 The text report's **Era pacing** table gives each style's median time to each settlement era (with
 how many seeds reached it, and active time for away schedules); in JSON it is
-`strategies[*].upgradeMedianWall[<era hall>]` (`townhall_2` … `townhall_5`). Eras pace over hours
-for active styles, so use a longer horizon to see the City, e.g. `--hours 8 --away-hours 168`.
+`strategies[*].upgradeMedianWall[<era hall>]` (`townhall_2` … `townhall_7`). Eras pace over hours
+for active styles, so use a longer horizon to see the last ages, e.g. `--hours 26`.
 
 The **Research** lines give, for each style, how long the village stood ready for each next hall but for
 its research (the longest of all seeds, active time), how much of the time a research went on or was
@@ -71,5 +78,20 @@ there to start, and when each technology was found out (`runs[*].research`, kept
 brought in. Styles find out what the hall or a goal asks for first, then whatever costs half their purse
 at most; casual styles give every field a crop to keep, active styles half of them. Set `research: false`
 on a strategy to play without it (it then stays a hamlet).
+
+The **Landmarks** lines give, for each style, how long the next hall waited for what landmarks had cost (the longest
+of all seeds), how much of the time one was being worked on or could be, and when each was finished
+(`runs[*].landmarks`, kept by `tools/balance/landmarks.ts`). Styles start a step once the purse holds twice its price on
+top of what they save for the hall, or at once when the goal asks for it. Set `landmarks: false` on a strategy to play without;
+its players pass the landmark goals by, unpaid. Two villages alone move an era by some 3 minutes either way, so
+compare several before believing a difference.
+
+The **Ages** lines give, for each style and age, how long it took, taps a minute and the longest time between two, what came in,
+the wishes, how much of the time the stores of food, wood and stone were full (what is made then is of no use), and what the
+next hall waited for (`runs[*].ages`, kept by `tools/balance/ages.ts`).
+
+The **Taps** lines give, for each style and age, the ten most frequent things a tap did, what was built and improved most (a
+village's number), where the coins went, the longest time from one purchase to the next, and the dearest single thing in minutes of what
+comes in (`runs[*].acts`, kept by `tools/balance/acts.ts`). What costs less than half a minute of that is no purchase: nobody saves for it.
 
 Compare `strategies[*].levelMedianWall`, `strategies[*].upgradeMedianWall`, `strategies[*].stallSummary`, `strategies[*].curves`, and `neverWorthBuilding` across the two files.

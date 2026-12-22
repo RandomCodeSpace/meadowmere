@@ -45,6 +45,7 @@ const PINS: { kind: Exclude<MapGoal, keyof typeof REGION_SIGNS>; icon: IconName;
   { kind: 'merchant', icon: 'merchant', name: 'Merchant' },
   { kind: 'ship', icon: 'boat', name: 'A ship wants something' },
   { kind: 'chart', icon: 'map', name: 'The place on the map from the sea' },
+  { kind: 'landmark', icon: 'building', name: 'An old place to restore' },
   { kind: 'land', icon: 'coins', name: 'Land for sale' },
 ];
 
@@ -195,6 +196,8 @@ export class VillageMap {
     const hall = townHall(state);
     found.goal = goal ? [goal] : [];
     found.ship = this.handlers.ships();
+    // One sign to a place.
+    if (goal?.landmark) found.landmark = [];
     found.hall = hall ? [{ x: hall.x + BUILDINGS[hall.kind].w / 2, y: hall.y + BUILDINGS[hall.kind].h / 2, count: 1 }] : [];
     this.found = found;
     const price = landPrice(state);

@@ -1,11 +1,12 @@
 // A short chain of goals that teaches the game and gives the player direction.
 
-import { BASE_KIND, BUILDINGS, CROPS, ERAS, GOAL_WAIT_MINUTES, GROUPS, GROUP_INFO, LEVEL_OF, PLOT_COUNT, REGION_INFO, SEASON_DAYS, isKind, type BuildingKind, type Group, type Region, type TechKind } from './defs';
-import { atLeast, upkeepGroup, leftBehind } from './eras';
+import { BASE_KIND, BUILDINGS, CROPS, ERAS, GOAL_WAIT_MINUTES, GROUPS, GROUP_INFO, LANDMARK_KINDS, OLD_GOALS, PLOT_COUNT, REGION_INFO, SEASON_DAYS, STARS, isKind, type BuildingKind, type Group, type Region, type StarDef, type TechKind, TECH_ORDER } from './defs';
+import { LAST_ERA, atLeast, upkeepGroup, leftBehind } from './eras';
 import { handsFamily, handsOn } from './hands';
+import { FINISHED, landmarkStep, nextLandmark, nextStep, restored } from './landmarks';
 import { hands } from './research';
 import { payableWithin } from './resources';
-import { addXp, buildingIndex, filledCanalCount, improvementCost, landPrice, onWildLand, plotRect, plotsBought, plotsOwned, regionAt, type GameState } from './state';
+import { addXp, buildingIndex, filledCanalCount, improvementCost, landPrice, onWildLand, plotRect, plotsBought, plotsOwned, isStar, refreshBonuses, regionAt, type GameState } from './state';
 import { fishKindsCaught } from './water';
 import { dayCount } from './weather';
 
@@ -24,8 +25,14 @@ export interface Quest {
   group?: Group;
   /** The technology a goal asks the player to use, learned at the school. */
   tech?: TechKind;
+  /** A goal of restoring landmarks. Never two at once: none is brought forward (see `goalIndex`). */
+  landmark?: boolean;
   /** True while the goal is still out of reach: the ones after it come up first (see `goalIndex`). */
   waits?(state: GameState): boolean;
+  /** Once it has come up no goal that waited comes before it: what is saved for it is not spent on another. */
+  stays?: boolean;
+  /** One that waits steps back even when it had come up. */
+  steps?: boolean;
   /** [current, target] */
   progress(state: GameState): [number, number];
 }
@@ -71,7 +78,7 @@ function growing(state: GameState): number {
 /** Fields given a crop to keep, sown again by the seed drill. */
 function assigned(state: GameState): number {
   let n = 0;
-  if (hands(state, 'sow')) for (const b of buildingIndex(state).producers) if (b.kind === 'field' && b.assign) n++;
+  if (hands(state, 'sow')) for (const b of buildingIndex(state).producers) if (isKind(b.kind, 'field') && b.assign) n++;
   return n;
 }
 
@@ -88,6 +95,33 @@ function schoolFarOff(state: GameState): boolean {
   if (!school || school.improvement) return false;
   return !payableWithin(state, improvementCost(state, school.kind), GOAL_WAIT_MINUTES);
 }
+
+/** True while there is nothing to do for a landmark: one is being worked on, none is open, or its next step takes longer than `GOAL_WAIT_MINUTES` to save for. */
+function landmarkFarOff(state: GameState): boolean {
+  const kind = nextLandmark(state);
+  if (!kind || state.restoring) return true;
+  const { coins, cost } = nextStep(state, kind)!;
+  return !payableWithin(state, { coins, wood: 0, stone: 0, [cost.what]: cost.amount }, GOAL_WAIT_MINUTES);
+}
+
+/** The first landmark, step by step; later goals count whole ones. */
+function landmarkGoal(count: number, reward: number): Quest {
+  const first = count === 1;
+  return {
+    id: `landmark${count}`, reward, landmark: true, steps: true, waits: landmarkFarOff,
+    text: first ? 'Restore an old place' : `Restore ${count} old places`,
+    progress: (s) => {
+      if (!first) return [Math.min(restored(s), count), count];
+      return [Math.max(0, ...LANDMARK_KINDS.filter((k) => k !== 'old_lighthouse').map((k) => landmarkStep(s, k))), FINISHED];
+    },
+  };
+}
+
+/** Every landmark there is. The lighthouse of an old village, which was never a ruin to it, counts as done. */
+const everyLandmark: Quest = {
+  id: 'landmarks_all', reward: 40000, landmark: true, steps: true, waits: landmarkFarOff, text: 'Restore every old place',
+  progress: (s) => [LANDMARK_KINDS.filter((k) => landmarkStep(s, k) === FINISHED).length, LANDMARK_KINDS.length],
+};
 
 /** The goal of reaching an era: raise the town hall to it. */
 function eraGoal(id: string, era: number, reward: number): Quest {
@@ -106,7 +140,7 @@ function eraGoal(id: string, era: number, reward: number): Quest {
  */
 function readyGoals(era: number): Quest[] {
   const opens = (group: Group): boolean => group === 'research' || Object.values(BUILDINGS).some((d) =>
-    LEVEL_OF[d.kind] > 1 && (d.era ?? 0) === era && upkeepGroup(d.kind) === group);
+    d.improve && d.era === era && upkeepGroup(d.kind) === group);
   return GROUPS.filter(opens).map((group) => ({
     id: `ready_${group}_${era}`, group, text: `${GROUP_INFO[group].goal} for the ${ERAS[era + 1]!.name}`, reward: 100 * (era + 1),
     progress: (s) => {
@@ -115,6 +149,20 @@ function readyGoals(era: number): Quest[] {
       return [ready, Math.max(1, total)];
     },
   }));
+}
+
+/** The goal of a star for the town hall. The next one comes up while this is far off. */
+function starGoal({ id, text, ask, need, reward }: StarDef): Quest {
+  const have = (s: GameState): number => (ask === 'level' ? s.level : ask === 'fish' ? fishKindsCaught(s) : s.stats.filled);
+  if (ask !== 'best') return { id, text, reward, waits: (s) => have(s) < need * 0.8, progress: (s) => [Math.min(have(s), need), need] };
+  return {
+    id, text, reward,
+    progress: (s) => {
+      const groups = leftBehind(s);
+      const total = groups.reduce((sum, g) => sum + g.total, 0);
+      return s.era < LAST_ERA ? [0, Math.max(1, total)] : [groups.reduce((sum, g) => sum + g.ready, 0), Math.max(1, total)];
+    },
+  };
 }
 
 export const QUESTS: Quest[] = [
@@ -147,11 +195,12 @@ export const QUESTS: Quest[] = [
   // The school, early: what it teaches takes time, and the first hall raised asks for the key skills.
   { id: 'school1', building: 'school', text: 'Build a school', reward: 100, progress: (s) => [Math.min(count(s, 'school'), 1), 1] },
   { id: 'research1', text: 'Research something at the school', reward: 240, wood: 12, progress: (s) => [Math.min(s.known.size, 1), 1] },
-  { id: 'barn', building: 'barn', text: 'Build a barn', reward: 200, progress: (s) => [count(s, 'barn'), 1] },
+  { id: 'barn', building: 'barn', text: 'Build a barn', reward: 200, stays: true, progress: (s) => [count(s, 'barn'), 1] },
   // Life on the water, introduced a little at a time.
   { id: 'fish1', text: 'Catch a fish from a jetty', reward: 120, progress: (s) => [Math.min(s.waterside.caught, 1), 1] },
   { id: 'orders10', text: 'Grant 10 wishes', reward: 250, waits: (s) => s.stats.filled < 7, progress: (s) => [Math.min(s.stats.filled, 10), 10] },
-  { id: 'upgrade', text: 'Upgrade a cottage', reward: 250, waits: (s) => s.wood < BUILDINGS.cottage_2.wood!, progress: (s) => [Math.min(s.stats.upgraded, 1), 1] },
+  // The Village opens the first improvements: until then the goals after it come up.
+  { id: 'upgrade', text: 'Upgrade a cottage', reward: 250, waits: (s) => s.era < 1 || s.wood < BUILDINGS.cottage_2.improve!.wood, progress: (s) => [Math.min(s.stats.upgraded, 1), 1] },
   ...readyGoals(0),
   eraGoal('village', 1, 400),
   { id: 'stoneyard', building: 'stonecutter_yard', text: 'Build a stone yard', reward: 150, progress: (s) => [count(s, 'stonecutter_yard'), 1] },
@@ -161,6 +210,7 @@ export const QUESTS: Quest[] = [
   { id: 'school', text: 'Improve the school', reward: 400, waits: schoolFarOff, progress: (s) => [buildingIndex(s).schools.some((b) => atLeast(b.kind, 'school_2')) ? 1 : 0, 1] },
   { id: 'windmill', building: 'windmill', text: 'Build a windmill', reward: 300, progress: (s) => [count(s, 'windmill'), 1] },
   { id: 'sawmill', building: 'sawmill', text: 'Build a sawmill', reward: 200, progress: (s) => [count(s, 'sawmill'), 1] },
+  landmarkGoal(1, 300),
   { id: 'workshop', building: 'workshop', text: 'Build a workshop', reward: 200, progress: (s) => [count(s, 'workshop'), 1] },
   { id: 'duckhouse', building: 'duck_house', text: 'Build a duck house by the water', reward: 200, progress: (s) => [count(s, 'duck_house'), 1] },
   // What the school teaches, put to use: a field that sows itself, then pens that are collected without a tap.
@@ -188,18 +238,39 @@ export const QUESTS: Quest[] = [
   { id: 'watermill', building: 'water_mill', text: `Build a water mill on the ${REGION_INFO.river.name}`, reward: 900, progress: (s) => [Math.min(owned(s, 'water_mill'), 1), 1] },
   { id: 'autocollect', tech: 'herders', text: 'Have a pen with automatic collection', reward: 600, progress: (s) => [Math.min(herded(s), 1), 1] },
   { id: 'quarry', building: 'quarry', text: `Open a quarry in the ${REGION_INFO.hills.name}`, reward: 900, progress: (s) => [Math.min(owned(s, 'quarry'), 1), 1] },
+  landmarkGoal(3, 900),
   ...readyGoals(2),
   eraGoal('market_town', 3, 1500),
   { id: 'clocktower', building: 'clock_tower', text: 'Build a clock tower', reward: 900, progress: (s) => [count(s, 'clock_tower'), 1] },
   { id: 'caravan', building: 'caravan_stop', text: `Build a caravan stop on the ${REGION_INFO.road.name}`, reward: 1000, progress: (s) => [Math.min(owned(s, 'caravan_stop'), 1), 1] },
   { id: 'caravan1', text: "Fill a caravan's order", reward: 800, progress: (s) => [Math.min(s.stats.caravans, 1), 1] },
+  landmarkGoal(5, 1800),
   { id: 'mine', building: 'mine', text: 'Dig a mine in the hills', reward: 1500, progress: (s) => [Math.min(owned(s, 'mine'), 1), 1] },
   { id: 'regions4', text: 'Own land in all four regions', reward: 2500, progress: (s) => [regionsOwned(s).size, 4] },
   ...readyGoals(3),
-  // Last, because the merchant comes only every hour or two: it never holds up another goal.
+  // Near the end, because the merchant comes only every hour or two: it never holds up another goal.
   { id: 'merchant', text: 'Trade with the travelling merchant', reward: 300, progress: (s) => [Math.min(s.stats.traded, 1), 1] },
-  // Last of all, so a village that had finished every goal before eras came goes on to it.
-  eraGoal('city', 4, 4000),
+  // Last of those from before there were seven ages, so a village that had finished every goal then goes on from here.
+  eraGoal('city', 4, 5000),
+  { id: 'statue', building: 'statue', text: `Raise the ${BUILDINGS.statue.name.toLowerCase()} of the founders`, reward: 4000, progress: (s) => [Math.min(count(s, 'statue'), 1), 1] },
+  { id: 'skills26', text: 'Know 26 skills', reward: 6000, waits: (s) => s.known.size < 25, progress: (s) => [Math.min(s.known.size, 26), 26] },
+  { id: 'pop190', text: 'Grow to 190 villagers', reward: 8000, progress: (s) => [Math.min(s.population, 190), 190] },
+  landmarkGoal(8, 7000),
+  { id: 'fishbook8', text: 'Catch 8 kinds of fish for the fish book', reward: 6000, waits: (s) => fishKindsCaught(s) < 7, progress: (s) => [Math.min(fishKindsCaught(s), 8), 8] },
+  { id: 'land24', text: 'Own 24 plots of land', reward: 8000, progress: (s) => [Math.min(plotsOwned(s), 24), 24] },
+  ...readyGoals(4),
+  eraGoal('green_city', 5, 12000),
+  { id: 'skills32', text: 'Know 32 skills', reward: 12000, waits: (s) => s.known.size < 31, progress: (s) => [Math.min(s.known.size, 32), 32] },
+  { id: 'pop230', text: 'Grow to 230 villagers', reward: 15000, progress: (s) => [Math.min(s.population, 230), 230] },
+  { id: 'caravans12', text: "Fill 12 caravans' orders", reward: 12000, waits: (s) => s.stats.caravans < 11, progress: (s) => [Math.min(s.stats.caravans, 12), 12] },
+  { id: 'land36', text: 'Own 36 plots of land', reward: 15000, progress: (s) => [Math.min(plotsOwned(s), 36), 36] },
+  ...readyGoals(5),
+  eraGoal('sky_city', 6, 30000),
+  { id: 'skills42', text: 'Know every skill', reward: 40000, waits: (s) => s.known.size < TECH_ORDER.length - 1, progress: (s) => [Math.min(s.known.size, TECH_ORDER.length), TECH_ORDER.length] },
+  { id: 'pop300', text: 'Grow to 300 villagers', reward: 40000, progress: (s) => [Math.min(s.population, 300), 300] },
+  everyLandmark,
+  // The time after the last age: stars for the town hall.
+  ...STARS.map(starGoal),
 ];
 
 /** True while the goal being worked on is reaching the next era. */
@@ -216,7 +287,7 @@ const DONE = 'done';
 
 /** True when `id` names a current goal or the finished marker. */
 export function isKnownQuestId(id: string): boolean {
-  return id === DONE || QUESTS.some((q) => q.id === id);
+  return id === DONE || Object.hasOwn(OLD_GOALS, id) || QUESTS.some((q) => q.id === id);
 }
 
 // Saves made before goals had ids stored a position in the list as it was at
@@ -265,7 +336,7 @@ export function questFromSave(
   if (typeof id === 'string') {
     // A village saved before trading had finished the goals it knew then, not the trading ones.
     if (id === DONE) return stats?.filled !== undefined ? QUESTS.length : afterFinished(WITH_ANIMALS);
-    const found = indexOf(id);
+    const found = indexOf(OLD_GOALS[id] ?? id);
     if (found >= 0) return found;
   }
   if (typeof position !== 'number' || !Number.isFinite(position) || position <= 0) return 0;
@@ -298,15 +369,23 @@ export function questInEra(quest: number, era: number): number {
 /**
  * The goal the player is on: the first that is not paid (`state.quest`), or
  * while that one waits (`Quest.waits`) the next that does not. A goal that has
- * come up stays up. A goal of using a technology is never brought forward: it
- * builds on the school's, which waits.
+ * come up stays up, unless it is one that steps back (`Quest.steps`: a landmark,
+ * while its workers are busy). A goal of using a technology is never brought
+ * forward past the school's, which it builds on; a second landmark never past the first.
+ * One that `stays` keeps its place until it is done.
  */
 export function goalIndex(state: GameState): number {
+  const up = QUESTS[state.goalUp];
+  if (up?.stays && state.goalUp > state.quest && !state.goalsPaid.includes(up.id)) return state.goalUp;
+  let landmark = false;
+  let other = false;
   for (let i = state.quest; i < QUESTS.length; i++) {
     const q = QUESTS[i]!;
-    if (i > state.quest && q.tech) break;
-    if (state.goalsPaid.includes(q.id)) continue;
-    if (!q.waits || state.goalUp === i || !q.waits(state)) return i;
+    if (other && q.tech) break;
+    if (state.goalsPaid.includes(q.id) || (landmark && q.landmark)) continue;
+    if (!q.waits || (state.goalUp === i && !q.steps) || !q.waits(state)) return i;
+    if (q.landmark) landmark = true;
+    else other = true;
   }
   return state.quest;
 }
@@ -334,6 +413,7 @@ export function checkQuests(state: GameState): void {
     state.goalsPaid.push(quest.id);
     state.events.push({ type: 'quest', text: quest.text, reward: quest.reward, wood: quest.wood ?? 0 });
     addXp(state, Math.round(quest.reward / 10));
+    if (isStar(quest.id)) refreshBonuses(state);
   }
 }
 

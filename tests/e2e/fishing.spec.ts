@@ -4,10 +4,10 @@
 // own rules (see waterside.ts), never hard-coded.
 
 import { expect } from '@playwright/test';
-import { FISH_ORDER, BUILDINGS } from '../../src/sim/defs';
+import { FISH_ORDER } from '../../src/sim/defs';
 import { slowestProduceRate } from '../../src/sim/seasons';
 import { serialize } from '../../src/sim/save';
-import { placementError, type GameState } from '../../src/sim/state';
+import { defNow, placementError, type GameState } from '../../src/sim/state';
 import { activeFish, fishingSpot, type Fish } from '../../src/sim/water';
 import { SAVE_KEY, openGame, pickBuilding, putToolAway, savedCopy, showAt, tapMap, test, type GameWindow } from './helpers';
 import { momentWith, waterside } from './waterside';
@@ -99,12 +99,14 @@ test('build a duck house on the bank from the Animals tab, and collect its eggs'
   await pickBuilding(page, 'duck_house');
   // Shown above the build menu, which on a phone opens along the bottom.
   await tapMap(page, await showAt(page, { x: spot!.x + 0.5, y: spot!.y + 0.5 }, 9));
+  // Built at the level of the village's age.
+  const built = defNow(copy, 'duck_house');
   await expect.poll(() => page.evaluate(({ x, y }) =>
-    (window as GameWindow).meadowmere!.state.buildings.some((b) => b.kind === 'duck_house' && b.x === x && b.y === y), spot!)).toBe(true);
+    (window as GameWindow).meadowmere!.state.buildings.find((b) => b.x === x && b.y === y)?.kind, spot!)).toBe(built.kind);
   await putToolAway(page);
 
   // Eggs after a while; tap the house and collect them.
-  const p = BUILDINGS.duck_house.produce!;
+  const p = built.produce!;
   await page.evaluate((s) => (window as GameWindow).meadowmere!.advance(s), p.seconds / slowestProduceRate(p.boost) + 1);
   const collected = await page.evaluate(() => (window as GameWindow).meadowmere!.state.stats.collected);
   // A tap on a house with eggs waiting gathers them (or opens it, with a Collect button).

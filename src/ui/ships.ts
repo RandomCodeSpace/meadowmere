@@ -11,7 +11,7 @@ import { button, dyn, note, type Panel } from './panel';
 import { partOf } from './trade';
 
 /** Why nothing can be handed over, in a word or two, where the count of the goods does not say it. */
-const WHY: Partial<Record<NonNullable<ShipView['why']>, string>> = { room: 'No room in store', on: 'Rowing' };
+const WHY: Partial<Record<NonNullable<ShipView['why']>, string>> = { room: 'No room in store', idle: 'Nothing to help now', on: 'Rowing' };
 
 export class ShipsView extends Stall {
   readonly id = 'ships';

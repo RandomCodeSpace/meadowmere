@@ -6,14 +6,15 @@
 // and that is all.
 
 import {
-  BASE_KIND, BUILDINGS, FESTIVALS, FISH, FISH_ORDER, REQUEST_GIFTS, SHIPS, SHIPS_AT_ONCE, SHIP_DOCK_PAY, SHIP_FIND_MAX, SHIP_FIND_MIN, SHIP_FIND_REACH,
+  BASE_KIND, BUILDINGS, FESTIVALS, FISH, FISH_ORDER, LANDMARKS, REQUEST_GIFTS, SHIPS, SHIPS_AT_ONCE, SHIP_CRATE_SHARE, SHIP_DOCK_PAY, SHIP_FIND_MAX, SHIP_FIND_MIN, SHIP_FIND_REACH,
   SHIP_FIRST, SHIP_MAX_GAP, SHIP_MAX_SHARE, SHIP_MIN_GAP, SHIP_PARTS, SHIP_PAY, SHIP_PRICE_CYCLE, SHIP_PRICE_MAX, SHIP_PRICE_MIN, SHIP_PRICE_STEP,
   SHIP_RACE_SECONDS, SHIP_REACH_MINUTES, SHIP_RESEARCH_SECONDS, SHIP_REST, SHIP_STAY, SHIP_STORE_SHARE, SHIP_WORK_SECONDS, SHIP_WORTH, SHIP_XP,
   SHIP_XP_GIFT, SIGHTS, STORES, TECHS, VALUE,
-  type BuildingKind, type FishKind, type ShipKind, type Stored,
+  type BuildingKind, type FishKind, type ShipGift, type ShipKind, type Stored,
 } from './defs';
 import { resourceInfo } from './eras';
 import { cheer, festivalOn } from './festivals';
+import { nextStep, restoringLeft } from './landmarks';
 import { gladden } from './requests';
 import { improveTime, payMore, researchWaits, timeShare } from './research';
 import { flows, type Flow } from './resources';
@@ -81,13 +82,26 @@ function longWork(state: GameState): Building | null {
   return best;
 }
 
+/** Seconds of a landmark's step that a crate from the sea saves, or 0 when none is being worked on for so long yet. */
+function crateSeconds(state: GameState): number {
+  if (!state.restoring) return 0;
+  const saved = Math.round(nextStep(state, state.restoring.kind)!.seconds * SHIP_CRATE_SHARE);
+  return restoringLeft(state) > saved ? saved : 0;
+}
+
+/** False while there is nothing that this gift could help. */
+function useful(state: GameState, gives: ShipGift): boolean {
+  if (gives === 'research') return state.research !== null && !researchWaits(state);
+  return gives === 'work' ? longWork(state) !== null : gives !== 'landmark' || crateSeconds(state) > 0;
+}
+
 /** True when this kind can come now, and what it gives is of use. */
 function isTime(state: GameState, kind: ShipKind): boolean {
   const { age, during, gives } = SHIPS[kind];
   if (state.era < age - 1) return false;
   if (during === 'wind' && !['windy', 'storm'].includes(weatherAt(state))) return false;
   if (during === 'festival' && !festivalOn(state)) return false;
-  return gives === 'research' ? state.research !== null && !researchWaits(state) : gives !== 'work' || longWork(state) !== null;
+  return useful(state, gives);
 }
 
 /** What a ship of this kind would ask now, or null when the village can do nothing for it. */
@@ -180,13 +194,14 @@ export function shipPrice(state: GameState, ship: Ship): number {
 export const shipCoins = (state: GameState, ship: Ship): number =>
   Math.round(ship.coins * (SHIPS[ship.kind].ask.do === 'sell' ? shipPrice(state, ship) : 1));
 
-/** `short`: not enough of what it takes. `room`: no room for what it gives. `on`: the race is on. */
-export type ShipError = 'gone' | 'short' | 'room' | 'on';
+/** `short`: not enough of what it takes. `room`: no room for what it gives. `idle`: nothing its help is for. `on`: the race is on. */
+export type ShipError = 'gone' | 'short' | 'room' | 'idle' | 'on';
 
 /** Why the goods a ship asks for cannot be handed over now, or null when they can. */
 export function shipError(state: GameState, ship: Ship): ShipError | null {
   if (!ship.what) return 'gone';
   if (ship.startedAt > 0) return 'on';
+  if (!useful(state, SHIPS[ship.kind].gives)) return 'idle';
   if (state[ship.what] < ship.need) return 'short';
   return ship.gives && !fits(state, ship.gives, ship.count) ? 'room' : null;
 }
@@ -233,6 +248,7 @@ function thank(state: GameState, slot: ShipSlot, ship: Ship): void {
   if (gives === 'fish') logFish(state, ship.prize as FishKind);
   const work = gives === 'work' ? longWork(state) : null;
   if (work) work.improvement!.startedAt -= SHIP_WORK_SECONDS;
+  if (gives === 'landmark') state.restoring!.done += crateSeconds(state);
   if (gives === 'research' && state.research) state.research.done = Math.min(TECHS[state.research.tech].seconds, state.research.done + SHIP_RESEARCH_SECONDS);
   state.events.push({ type: 'ship', ship, coins, gains });
   const next = ask.do === 'parts' && ship.part < SHIP_PARTS ? part(state, ship.part + 1, ship.what, flows(state)) : null;
@@ -313,7 +329,7 @@ function shipText(state: GameState, ship: Ship): string {
   const target = state.byId.get(ship.target);
   const goodsName = (what: Stored | null): string => (what ? resourceInfo(what, state.era).name.toLowerCase() : '');
   return SHIPS[ship.kind].text.replace('{n}', String(ship.need)).replace('{what}', goodsName(ship.what)).replace('{part}', String(ship.part))
-    .replace('{gives}', `${ship.count} ${goodsName(ship.gives)}`).replace('{place}', target ? BUILDINGS[target.kind].name : '');
+    .replace('{gives}', `${ship.count} ${goodsName(ship.gives)}`).replace('{place}', target ? BUILDINGS[target.kind].name : LANDMARKS[state.restoring?.kind ?? 'old_lighthouse'].name);
 }
 
 const GAINS: Record<'glad' | 'research' | 'work', { emoji: string; text: string }> = {
@@ -332,6 +348,7 @@ function gainsOf(state: GameState, ship: Ship): { emoji: string; text: string }[
     case 'decor': return [{ emoji: BUILDINGS[ship.prize as BuildingKind].emoji, text: BUILDINGS[ship.prize as BuildingKind].name }, xp];
     case 'fish': return [{ emoji: FISH[ship.prize as FishKind].emoji, text: FISH[ship.prize as FishKind].name }, xp];
     case 'xp': return [xp];
+    case 'landmark': return [{ emoji: '🧱', text: `−${Math.max(1, Math.round(crateSeconds(state) / 60))} min` }, xp];
     default: return [GAINS[gives], xp];
   }
 }

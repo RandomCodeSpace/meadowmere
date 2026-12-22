@@ -203,12 +203,15 @@ vec4 pathLook(int style, int code, vec2 at, float px, float fine, out float glow
     float dash = 1.0 - smoothstep(0.26 - px * 2.0, 0.26 + px * 2.0, abs(fract(along * 2.0) - 0.5));
     if (arms > 0 && arms < 3) col = mix(col, ${vec(0xfffaf0)}, dash * (1.0 - smoothstep(0.026, 0.03 + px, mid)));
   } else if (style == 5) {
-    // A green lane between two white edges.
+    // Slabs of pale stone, laid in bond, with grass in the joints.
     light = ${LIGHT[5]};
     dark = ${DARK[5]};
-    col = mix(dark, light, clamp(0.5 + fine * 1.4, 0.0, 1.0));
-    float dots = length(vec2(mid, (fract(along * 3.0) - 0.5) / 3.0));
-    if (arms > 0 && arms < 3) col = mix(col, ${vec(0xf4fbe6)}, 0.8 * (1.0 - smoothstep(0.045, 0.05 + px, dots)));
+    vec2 slab = at * vec2(1.5, 3.0);
+    slab.x += 0.5 * mod(floor(slab.y), 2.0);
+    float pick = fract(sin(dot(floor(slab), vec2(12.9898, 78.233))) * 43758.5453);
+    vec2 f = (0.5 - abs(fract(slab) - 0.5)) / vec2(1.5, 3.0);
+    col = mix(dark, light, clamp(pick + fine * 0.8, 0.0, 1.0));
+    cover *= 1.0 - 0.85 * small * (1.0 - smoothstep(0.016, 0.026 + px, min(f.x, f.y)));
   } else {
     // A white strip with a line of light.
     light = ${LIGHT[6]};
@@ -221,7 +224,7 @@ vec4 pathLook(int style, int code, vec2 at, float px, float fine, out float glow
   }
   // From cobbles on, a kerb runs along the edge.
   if (style >= 2) {
-    vec3 kerb = style == 2 ? ${vec(0xd9d1c1)} : style == 3 ? ${vec(0xe3d8c4)} : style == 4 ? ${vec(0xe9e4d6)} : style == 5 ? ${vec(0xfbfaf0)} : ${vec(0xbfd3dc)};
+    vec3 kerb = style == 2 ? ${vec(0xd9d1c1)} : style == 3 ? ${vec(0xe3d8c4)} : style == 4 ? ${vec(0xe9e4d6)} : style == 5 ? ${vec(0xe0dbcb)} : ${vec(0xbfd3dc)};
     float wide = style == 5 ? 0.075 : 0.1;
     float edge = 1.0 - smoothstep(wide - px, wide + px, inside);
     // Stones of the kerb, a quarter of a tile long.

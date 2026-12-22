@@ -815,7 +815,7 @@ def pod(x, y, z, r, garden=False, turn=0.):
         for i, (u, v) in enumerate(around(5, r*.62, -1.9)):
             ball(.06, (x+u, y+v, z+h*.85), ("flower_pink", "leaf_light", "flower_yellow")[i % 3])
     else:
-        spun(((r, z+h*.69), (r*.93, z+h*.8), (r*.66, z+h*.94), (r*.2, z+h)), x, y, SHELL, 16)
+        spun(((r, z+h*.69), (r*.93, z+h*.8), (r*.66, z+h*.94), (r*.2, z+h)), x, y, CORAL if x > 0 else APRICOT, 16)
         ball(.045, (x, y, z+h+.03), GLOW)
     halo(x, y, z+h*.42, r*1.05, .035, SUN_GLOW if garden else GLOW, n=16)
 
@@ -1126,7 +1126,7 @@ def fence_7(corner):
     def main(x, y):
         cone(.06, .04, .42, (x, y, .21), SHELL, 7)
         ball(.055, (x, y, .45), GLOW)
-    bent(corner, ((.13, .035, .035, GLOW), (.23, .15, .014, GLASS_L), (.34, .035, .035, GLOW)), [(-.25, main), (.25, main)], [(0, main)])
+    bent(corner, ((.13, .035, .035, AQUA), (.23, .15, .014, GLASS_L), (.34, .035, .035, AQUA)), [(-.25, main), (.25, main)], [(0, main)])
 
 
 # ---- Carts and what else stands in the street, pointing to -Y ------------------------------
@@ -1342,8 +1342,8 @@ def bench_7():
             f += [(4*i+k, 4*i+(k+1) % 4, 4*i+4+(k+1) % 4, 4*i+4+k) for k in range(4)]
         f += [(0, 1, 2, 3), tuple(4*n+k for k in range(4))]
         return solid([(x, .84-y-.36, z) for x, y, z in v], f, color)
-    bow(.3, .56, .2, .27, SHELL)
-    bow(.48, .58, .27, .46, SHELL)
+    bow(.3, .56, .2, .27, CREAMY)
+    bow(.48, .58, .27, .46, CORAL)
     bow(.34, .52, .165, .2, GLOW)
     cone(.17, .1, .15, (0, .15, .075), SHELL_D, 8)
 

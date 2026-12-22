@@ -2,18 +2,20 @@
 // Pure data and logic: nothing here touches the DOM or the renderer.
 
 import {
-  BASE_STORAGE, BASE_KIND, BUILDINGS, BUILD_LIMITS, CROPS, FESTIVALS, IRRIGATION_RADIUS, LEVEL_XP, MAP_H, MAP_W,
-  MAX_HELP, MAX_LEVEL, REFUND, REQUEST_SLOTS, SHIPS_AT_ONCE, START_COINS, START_FOOD, WATER_VERSION, isKind,
+  BASE_STORAGE, BASE_KIND, BUILDINGS, BUILD_LIMITS, CROPS, FESTIVALS, HAND_GAP, HAND_SECONDS, IRRIGATION_RADIUS, LEVEL_XP, MAP_H, MAP_W,
+  MAX_HELP, MAX_LEVEL, REFUND, REQUEST_SLOTS, SHIPS_AT_ONCE, START_COINS, START_FOOD, WATER_VERSION, builtAs, isKind,
   LAND_LEVEL_CAP, LAND_LEVEL_FIRST, LAND_PLOTS_PER_LEVEL, LAND_PRICE_BASE, LAND_PRICE_GROWTH, LAND_PRICE_ROUND,
   LAND_PRICE_STEP, LAND_XP_SHARE, RING_PRICE_BASE, RING_PRICE_STEP,
   MATERIALS, OUTCROP_STONE, ROCK_STONE, TREE_REGROW_SECONDS, TREE_WOOD,
-  ORIGINAL_MAP_SIZE, VALLEY_MAP_SIZE, PLOT_COUNT, PLOT_MIN_LAND, PLOT_SIZE, PLOTS_X, PLOTS_Y, RING, START_PLOT_X, START_PLOT_Y,
-  type BuildingKind, type FestivalKind, type CropKind, type FishKind, type Helped, type NeedKind, type Region, type RequestKind, type Resource, type ShipKind, type TechKind,
+  STARS, STAR_TAXES, ORIGINAL_MAP_SIZE, VALLEY_MAP_SIZE, PLOT_COUNT, PLOT_MIN_LAND, PLOT_SIZE, PLOTS_X, PLOTS_Y, RING, START_PLOT_X, START_PLOT_Y,
+  type BuildingDef, type BuildingKind, type CropKind, type FishKind, type Helped, type LandmarkKind, type NeedKind, type Region, type RequestKind, type ShipKind,
+  type Resource, type TechKind, type FestivalKind,
   type Stored,
 } from './defs';
 import {
   buildTime, hands, helpMore, improveTime, payMore, priceShare, reachMore, refundMore, storeMore, yieldMore,
 } from './research';
+import type { LandmarkSteps } from './landmarks';
 import { bySea, harbourOpen } from './shore';
 import { atLeast, eraNeedsMet, eraOfHall, regionEra } from './eras';
 import { cheer } from './festivals';
@@ -41,6 +43,8 @@ export interface Building {
    * was: its homes, its work and its room in the store all go on.
    */
   improvement?: { to: BuildingKind; startedAt: number };
+  /** Game time when the player last lent the builders a hand here (see `lendHand`). Not saved. */
+  lentAt?: number;
   /** Pens only: game time (seconds) when the batch now being made was started. */
   batchStart: number;
   // The rest is only meaningful for homes.
@@ -71,7 +75,8 @@ export interface Building {
   bonus: number;
 }
 
-export type CitizenState = 'home' | 'going' | 'visiting' | 'returning' | 'digging';
+/** `beyond`: past the map's edge, at a landmark or on the way between it and the map. */
+export type CitizenState = 'home' | 'going' | 'visiting' | 'returning' | 'digging' | 'beyond';
 
 export type CanalPhase = 'planned' | 'dug' | 'filled';
 
@@ -108,6 +113,13 @@ export interface Citizen {
   greetTimer?: number;
   /** Transient tile index of the planned canal this villager is walking to or digging. Not saved. */
   digTile?: number;
+  /** Transient: the landmark this villager is going to, at, or coming back from, and the tile where the way there leaves the map. Not saved. */
+  site?: LandmarkKind;
+  way?: number;
+  /** Transient: on such a trip, until home again: these find a way between wild trees. Not saved. */
+  woods?: boolean;
+  /** Transient: at work there, rather than on a visit. Not saved. */
+  working?: boolean;
 }
 
 export type GameEvent =
@@ -126,6 +138,10 @@ export type GameEvent =
   | { type: 'ship'; ship: Ship; coins: number; gains: { emoji: string; text: string }[] }
   /** A building has become the next kind up. The town hall says so with `era` instead. */
   | { type: 'improved'; building: number }
+  /** A step of a landmark is done. */
+  | { type: 'landmark'; kind: LandmarkKind; step: number }
+  /** The rare fish of the season has come by itself. */
+  | { type: 'guest'; fish: FishKind; first: boolean }
   /** The school has found out something new. */
   | { type: 'research'; tech: TechKind }
   /** The town hall was raised: the village is now in this era (see ERAS). */
@@ -369,6 +385,8 @@ export interface GameState {
   caravan: Caravan;
   /** How much more taxes the homes pay, from the bakeries (0.1 = 10%). Derived. */
   taxBonus: number;
+  /** How much more the villagers pay for the level of their homes (see `BuildingDef.rent`), on average. */
+  rent: number;
   /**
    * The most buildings of each kind (or better) the village has had at once.
    * Each counts and pays its experience once, however often it is cleared and built again.
@@ -399,6 +417,8 @@ export interface GameState {
   wildBelow: number;
   /** Buildings being built or improved, so only those need a clock. Derived. */
   sites: Building[];
+  /** The sorts of building, by their first kind, that the village is improving all of, in the order asked for (see improve.ts). */
+  improveAll: BuildingKind[];
   /** A felled wild tree keeps its original id, but the tile is free to build on. */
   regrowth: { id: number; kind: BuildingKind; x: number; y: number; cutAt: number }[];
   /** 1 for every plot of land the player owns, by plot index (see `plotIndex`). */
@@ -408,6 +428,12 @@ export interface GameState {
   known: Set<TechKind>;
   /** The one being researched at the school, paid for, and how much of its `seconds` is done; or null. */
   research: { tech: TechKind; done: number } | null;
+  /** How far each landmark is restored (see src/sim/landmarks.ts): 0 a ruin to 3 finished. One not named is a ruin. */
+  landmarks: LandmarkSteps;
+  /** The one being worked on, its step paid for, and how many of its seconds are done; or null. */
+  restoring: { kind: LandmarkKind; done: number; /** When somebody is next sent out to work there. Never saved. */ callAt?: number } | null;
+  /** The number of the last season that brought its rare fish (see `stepLandmarks`), or -1. */
+  fishSeason: number;
   /** The part of a point of experience the technologies have come to. Never saved. */
   xpFrac: number;
   /** Fields and everything with a batch to make, for the hands to look after. Derived. */
@@ -655,17 +681,17 @@ export function emptyState(seed: number, waterVersion = 1, headlands = waterVers
     water: createWater(seed, waterVersion, headlands), canals: new Map(), waterRev: 1, waterVersion,
     headlands, coast: coastRows({ seed, waterVersion, headlands }), citizens: [],
     rev: 1, derivedRev: 0,
-    population: 0, housing: 0, jobs: 0, storage: BASE_STORAGE, taxBonus: 0, raised: {}, era: 0,
+    population: 0, housing: 0, jobs: 0, storage: BASE_STORAGE, taxBonus: 0, rent: 0, raised: {}, era: 0,
     requests: emptyRequests(), festivals: emptyFestivals(), ships: emptyShips(), nextOrderId: 1,
     merchant: { nextAt: 0, leavesAt: 0, deal: null, dealsLeft: 0 },
     caravan: { nextAt: 0, leavesAt: 0, order: null },
     happiness: 50, quest: 0, goalsPaid: [], goalUp: -1,
     stats: { planted: 0, harvested: 0, built: 0, upgraded: 0, collected: 0, filled: 0, traded: 0, caravans: 0, seasonal: 0, potatoes: 0 },
-    events: [], coinFrac: 0, needsTimer: 0, places: [], wildBelow: 0, sites: [], regrowth: [],
+    events: [], coinFrac: 0, needsTimer: 0, places: [], wildBelow: 0, sites: [], improveAll: [], regrowth: [],
     // A blank map owns all its land; `newGame` keeps only the middle.
     owned: new Uint8Array(PLOT_COUNT).fill(1),
     waterside: emptyWaterside(),
-    known: new Set(), research: null, xpFrac: 0, producers: [], automated: 0, techRev: 0,
+    known: new Set(), research: null, landmarks: {}, restoring: null, fishSeason: -1, xpFrac: 0, producers: [], automated: 0, techRev: 0,
   };
 }
 
@@ -1253,7 +1279,7 @@ export function buildingIndex(state: GameState, force = false): BuildingIndex {
     }
     if (def.jobs) jobs += def.jobs;
     if (def.storage) storage += def.storage;
-    if (def.produce || kind === 'field') producers.push(b);
+    if (def.produce || base === 'field') producers.push(b);
     if (def.produce && (def.produce.gives === 'wood' || def.produce.gives === 'stone')) materialProducers.push(b);
     if (def.waterRadius) wells.push(b);
     if (def.marketRadius) markets.push(b);
@@ -1287,6 +1313,9 @@ export function atBuildLimit(state: GameState, kind: BuildingKind): boolean {
   const cap = buildLimit(kind, state.era);
   return cap !== undefined && buildingCount(state, kind) >= cap;
 }
+
+/** What a kind is when this village builds it now: the level of its age, with that level's name and price. */
+export const defNow = (state: GameState, kind: BuildingKind): BuildingDef => BUILDINGS[builtAs(kind, state.era)];
 
 /** True for a festival's decoration that the village has won and that stands nowhere, and for a present that waits to be put up. */
 export function canPutUp(state: GameState, kind: BuildingKind): boolean {
@@ -1326,8 +1355,9 @@ export function placementError(state: GameState, kind: BuildingKind, x: number, 
     if (state.level < def.level) return 'level';
     if (state.era < (def.era ?? 0)) return 'era';
     if (def.gift ? !canPutUp(state, kind) : atBuildLimit(state, kind)) return 'limit';
-    if (state.coins < def.cost) return 'coins';
-    for (const m of MATERIALS) if (state[m] < (def[m] ?? 0)) return m;
+    const now = defNow(state, kind);
+    if (state.coins < now.cost) return 'coins';
+    for (const m of MATERIALS) if (state[m] < (now[m] ?? 0)) return m;
   }
   return null;
 }
@@ -1362,11 +1392,22 @@ export function refreshCapacity(state: GameState): void {
 
 /** What a helper is for: the buildings its bonus goes to (see `HelpDef`), or null for a building nothing helps. */
 export function helpedBy(kind: BuildingKind): Helped | null {
-  if (kind === 'field') return 'fields';
+  if (isKind(kind, 'field')) return 'fields';
   const produce = BUILDINGS[kind].produce;
   if (!produce) return null;
   if (produce.animal) return 'pens';
   return produce.gives === 'wood' || produce.gives === 'stone' ? produce.gives : null;
+}
+
+const STAR_IDS: ReadonlySet<string> = new Set(STARS.map((star) => star.id));
+/** True for a goal that gives the town hall a star. */
+export const isStar = (goal: string): boolean => STAR_IDS.has(goal);
+
+/** Stars the town hall has earned, for good. */
+export function hallStars(state: GameState): number {
+  let n = 0;
+  for (const id of state.goalsPaid) if (isStar(id)) n++;
+  return n;
 }
 
 /**
@@ -1386,7 +1427,7 @@ export function refreshBonuses(state: GameState): void {
       more[helps.what] += helps.bonus * helpMore(state, b.kind);
     }
   }
-  state.taxBonus = Math.min(MAX_HELP, village.taxes) + more.taxes;
+  state.taxBonus = Math.min(MAX_HELP, village.taxes) + more.taxes + STAR_TAXES * hallStars(state);
   for (const b of state.producers) {
     const what = helpedBy(b.kind);
     let best = 0;
@@ -1397,7 +1438,7 @@ export function refreshBonuses(state: GameState): void {
       const h = centreOf(helper);
       if ((h.x - c.x) ** 2 + (h.y - c.y) ** 2 <= (helps.radius! + reachMore(state, helper.kind)) ** 2) best = helps.bonus;
     }
-    b.bonus = (what ? Math.min(MAX_HELP, village[what] + best) + more[what] : 0) + yieldMore(state, b.kind);
+    b.bonus = (what ? Math.min(MAX_HELP, village[what] + best) + more[what] : 0) + yieldMore(state, b.kind) + (BUILDINGS[b.kind].crops ?? 0);
   }
 }
 
@@ -1412,6 +1453,14 @@ export function buildXp(state: GameState, kind: BuildingKind): boolean {
   return payRaised(state, kind, count);
 }
 
+/** The same for one built new at a later level: it has passed every level before. True when its first level paid. */
+function newXp(state: GameState, kind: BuildingKind): boolean {
+  const base = BASE_KIND[kind];
+  const paid = buildXp(state, base);
+  for (let k = base; k !== kind;) buildXp(state, k = BUILDINGS[k].upgradeTo!);
+  return paid;
+}
+
 /** Pays the experience of `kind` when the village now has more of them than ever before. */
 export function payRaised(state: GameState, kind: BuildingKind, count: number): boolean {
   if (count <= (state.raised[kind] ?? 0)) return false;
@@ -1420,8 +1469,10 @@ export function payRaised(state: GameState, kind: BuildingKind, count: number): 
   return true;
 }
 
-export function placeBuilding(state: GameState, kind: BuildingKind, x: number, y: number): Building | null {
-  if (placementError(state, kind, x, y)) return null;
+/** Builds at (x, y). What has levels is built at the level of the village's age, at the price of all levels up to it. */
+export function placeBuilding(state: GameState, first: BuildingKind, x: number, y: number): Building | null {
+  if (placementError(state, first, x, y)) return null;
+  const kind = builtAs(first, state.era);
   const def = BUILDINGS[kind];
   state.coins -= def.cost;
   for (const m of MATERIALS) state[m] -= def[m] ?? 0;
@@ -1434,7 +1485,7 @@ export function placeBuilding(state: GameState, kind: BuildingKind, x: number, y
   const b = insertBuilding(state, kind, x, y);
   if (state.ships.gifts[kind]) state.ships.gifts[kind]!--;
   refreshCapacity(state);
-  if (buildXp(state, kind)) state.stats.built++;
+  if (newXp(state, kind)) state.stats.built++;
   return b;
 }
 
@@ -1458,7 +1509,7 @@ export function stepConstruction(state: GameState, previousTime: number): void {
     delete b.construction;
     b.batchStart = startedAt + duration;
     state.rev++;
-    if (buildXp(state, kind)) state.stats.built++;
+    if (newXp(state, kind)) state.stats.built++;
   }
   for (let i = state.regrowth.length - 1; i >= 0; i--) {
     const t = state.regrowth[i]!;
@@ -1472,10 +1523,16 @@ export function stepConstruction(state: GameState, previousTime: number): void {
   }
 }
 
-/** All that a building of this kind costs the village today: building it, and every improvement up to it. */
+/** What building one of this kind, as it is, costs: a new building of a later level takes the price of all of them. */
+export function buildCost(kind: BuildingKind): Cost {
+  const { cost, wood = 0, stone = 0 } = BUILDINGS[kind];
+  return { coins: cost, wood, stone };
+}
+
+/** All that a building of this kind costs the village today step by step: building the first level, and every improvement up to it. Never more than `buildCost`. */
 export function paidFor(state: GameState, kind: BuildingKind): Cost {
   const base = BASE_KIND[kind];
-  const paid: Cost = { coins: BUILDINGS[base].cost, wood: BUILDINGS[base].wood ?? 0, stone: BUILDINGS[base].stone ?? 0 };
+  const paid = buildCost(base);
   for (let k = base; k !== kind; k = BUILDINGS[k].upgradeTo!) {
     const cost = improvementCost(state, k);
     paid.coins += cost.coins;
@@ -1492,7 +1549,7 @@ export function paidFor(state: GameState, kind: BuildingKind): Cost {
  */
 export function refundOf(state: GameState, b: Building): Cost {
   if (b.id < state.wildBelow) return { coins: 0, wood: 0, stone: 0 };
-  if (b.construction) return paidFor(state, b.construction.kind);
+  if (b.construction) return buildCost(b.construction.kind);
   const paid = paidFor(state, b.kind);
   const share = REFUND + refundMore(state);
   const seed = b.crop && cropStage(state, b) < 3 ? CROPS[b.crop.kind].cost : 0;
@@ -1508,9 +1565,9 @@ export function refundOf(state: GameState, b: Building): Cost {
 export function improvementCost(state: GameState, from: BuildingKind): Cost {
   const next = BUILDINGS[from].upgradeTo;
   if (!next) return { coins: 0, wood: 0, stone: 0 };
-  const { cost, wood = 0, stone = 0 } = BUILDINGS[next];
+  const { coins, wood, stone } = BUILDINGS[next].improve!;
   return {
-    coins: Math.round((cost - BUILDINGS[from].cost) * priceShare(state, 'coins')),
+    coins: Math.round(coins * priceShare(state, 'coins')),
     wood: Math.round(wood * priceShare(state, 'wood')),
     stone: Math.round(stone * priceShare(state, 'stone')),
   };
@@ -1608,7 +1665,11 @@ export function upgradeBuilding(state: GameState, id: number): number | null {
   return cost.coins;
 }
 
-/** Stops an improvement that is not finished, and gives back all that was paid for it. Null when there is none. */
+/**
+ * Stops an improvement that is not finished, and gives back all that was paid
+ * for it. Null when there is none. It ends an order to improve all of the sort
+ * too: that would only begin the same work again a second later.
+ */
 export function cancelImprovement(state: GameState, id: number): Cost | null {
   const b = state.byId.get(id);
   if (!b?.improvement) return null;
@@ -1617,8 +1678,27 @@ export function cancelImprovement(state: GameState, id: number): Cost | null {
   for (const m of MATERIALS) state[m] += refund[m];
   delete b.improvement;
   state.sites.splice(state.sites.indexOf(b), 1);
+  state.improveAll = state.improveAll.filter((first) => first !== BASE_KIND[b.kind]);
   state.rev++;
   return refund;
+}
+
+/** True when the player can lend the builders a hand here now: something is built or improved, and the last time is long enough ago. */
+export const canLendHand = (state: GameState, b: Building): boolean =>
+  !!(b.construction ?? b.improvement) && state.time - (b.lentAt ?? -HAND_GAP) >= HAND_GAP;
+
+/** Lends the builders a hand: the work is done a little sooner, never before now. Returns the seconds taken off, or null when it cannot be done. */
+export function lendHand(state: GameState, id: number): number | null {
+  const b = state.byId.get(id);
+  if (!b || !canLendHand(state, b)) return null;
+  const work = (b.construction ?? b.improvement)!;
+  const total = b.construction ? buildTime(state, b.construction.kind) : improveTime(state, b.improvement!.to);
+  const off = Math.min(HAND_SECONDS, Math.max(0, total - (state.time - work.startedAt)));
+  work.startedAt -= off;
+  b.lentAt = state.time;
+  // A site is drawn by how far it has come.
+  state.rev++;
+  return off;
 }
 
 /** The work is done: the building is the next kind from now on. */
@@ -1665,7 +1745,7 @@ export function cropStage(state: GameState, b: Building): 0 | 1 | 2 | 3 {
 export type PlantError = 'notfield' | 'wild' | 'busy' | 'coins' | 'level';
 
 export function plantError(state: GameState, b: Building | null, kind: CropKind): PlantError | null {
-  if (!b || b.kind !== 'field') return 'notfield';
+  if (!b || !isKind(b.kind, 'field')) return 'notfield';
   if (onWildLand(state, b)) return 'wild';
   if (b.crop) return 'busy';
   const def = CROPS[kind];

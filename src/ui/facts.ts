@@ -19,6 +19,8 @@ export function factsOf(def: BuildingDef, era: number): Fact[] {
   const facts: Fact[] = [];
   const add = (icon: IconName, text: string, label: string): void => { facts.push({ icon, text, label }); };
   if (def.housing) add('villagers', String(def.housing), `Home for ${def.housing} villagers`);
+  if (def.rent) add('coins', `+${Math.round(def.rent * 100)}%`, `The family pays ${Math.round(def.rent * 100)}% more`);
+  if (def.crops) add('wheat', `+${Math.round(def.crops * 100)}%`, `Its harvests are ${Math.round(def.crops * 100)}% bigger`);
   const makes = outputOf(def, era);
   if (makes) add(makes.icon, `+${rate(makes.perMinute)}/min`, `${rate(makes.perMinute)} ${makes.name} a minute`);
   if (def.helps) {

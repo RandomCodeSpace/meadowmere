@@ -8,7 +8,7 @@ import { QUESTS, checkQuests, currentQuest } from '../src/sim/quests';
 import { mostRequests, requestsOf } from '../src/sim/requests';
 import { learn } from '../src/sim/research';
 import { deserialize, serialize } from '../src/sim/save';
-import { buyPlot, newGame, type GameState } from '../src/sim/state';
+import { buyPlot, insertBuilding, newGame, type GameState } from '../src/sim/state';
 import { LONG_DAY_END, dayCount, emptySky, fairMorningSeed, isNight, skyAt, sunUp, timeOfDay, weatherAt } from '../src/sim/weather';
 import { buyablePlots } from '../src/ui/guide';
 import { follow, follower } from './follower';
@@ -92,6 +92,22 @@ describe('the goals of the first minutes', () => {
     checkQuests(loaded);
     expect(loaded.coins).toBe(state.coins + QUESTS[at('collect5')]!.reward);
     expect(currentQuest(loaded)!.quest.id).toBe('happy80');
+  });
+
+  it('keep the coins for the barn: once its goal is up, one that waited does not take its place', () => {
+    const state = newGame(7);
+    state.quest = at('land1');
+    state.goalsPaid = QUESTS.slice(0, at('barn')).map((q) => q.id).filter((id) => id !== 'land1');
+    state.coins = 0;
+    checkQuests(state);
+    expect(currentQuest(state)!.quest.id).toBe('barn');
+    state.coins = 5000;
+    checkQuests(state);
+    expect(currentQuest(state)!.quest.id).toBe('barn');
+    insertBuilding(state, 'barn', 60, 60);
+    state.rev++;
+    checkQuests(state);
+    expect(currentQuest(state)!.quest.id).toBe('land1');
   });
 
   it('go on from where a village of the old list stands, without paying for the goals that are new', () => {
