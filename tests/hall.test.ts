@@ -139,7 +139,7 @@ describe('nothing left behind', () => {
 describe('the goal flag', () => {
   it('shows the current goal with how far it has come and what it pays', () => {
     const state = newGame(7);
-    state.quest = QUESTS.findIndex((q) => q.id === 'orders10');
+    state.quest = state.goalUp = QUESTS.findIndex((q) => q.id === 'orders10');
     state.stats.filled = 4;
     expect(wishesOf(state, '/')).toMatchObject([{ id: 'goal', text: 'Grant 10 wishes', have: 4, need: 10, reward: [{ icon: 'coins', count: 250 }] }]);
     // What villagers wish for stands beside it, also when every goal is done.

@@ -11,7 +11,7 @@ import {
   WEATHER, type FishKind, type WeatherKind, type DayPhase,
 } from './defs';
 import {
-  addXp, centreOf, collectProduce, hash2, onWildLand, regionAt,
+  addXp, buildingIndex, centreOf, collectProduce, hash2, onWildLand, regionAt,
   type Building, type CollectResult, type GameState,
 } from './state';
 import { bySea } from './shore';
@@ -239,8 +239,10 @@ export function fishNear(state: GameState, x: number, y: number, radius: number)
 export function fishingSpot(state: GameState, x: number, y: number): Building | null {
   let best: Building | null = null;
   let bestD = FISH_REACH * FISH_REACH;
-  for (const b of state.buildings) {
-    if (!BUILDINGS[b.kind].fishing || onWildLand(state, b)) continue;
+  const list = buildingIndex(state).fishing;
+  for (let i = 0; i < list.length; i++) {
+    const b = list[i]!;
+    if (onWildLand(state, b)) continue;
     const c = centreOf(b);
     const dx = c.x - (x + 0.5);
     const dy = c.y - (y + 0.5);
@@ -344,10 +346,10 @@ function leisure(state: GameState): Leisure {
   let known = leisureOf.get(state);
   if (known && known.rev === state.rev) return known;
   known = { rev: state.rev, swim: new Set(), boat: new Set(), lanterns: false };
-  const places = state.buildings.filter((b) => BUILDINGS[b.kind].leisure && !onWildLand(state, b));
+  const idx = buildingIndex(state);
+  const places = idx.leisure.filter((b) => !onWildLand(state, b));
   known.lanterns = places.length > 0;
-  for (const home of state.buildings) {
-    if (!BUILDINGS[home.kind].housing) continue;
+  for (const home of idx.homes) {
     const h = centreOf(home);
     for (const p of places) {
       const def = BUILDINGS[p.kind];

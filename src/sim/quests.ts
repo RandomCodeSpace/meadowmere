@@ -1,11 +1,11 @@
 // A short chain of goals that teaches the game and gives the player direction.
 
-import { BUILDINGS, CROPS, ERAS, GOAL_WAIT_MINUTES, GROUPS, GROUP_INFO, LEVEL_OF, PLOT_COUNT, REGION_INFO, SEASON_DAYS, isKind, type BuildingKind, type Group, type Region, type TechKind } from './defs';
+import { BASE_KIND, BUILDINGS, CROPS, ERAS, GOAL_WAIT_MINUTES, GROUPS, GROUP_INFO, LEVEL_OF, PLOT_COUNT, REGION_INFO, SEASON_DAYS, isKind, type BuildingKind, type Group, type Region, type TechKind } from './defs';
 import { atLeast, upkeepGroup, leftBehind } from './eras';
 import { handsFamily, handsOn } from './hands';
 import { hands } from './research';
 import { payableWithin } from './resources';
-import { addXp, filledCanalCount, improvementCost, onWildLand, plotRect, plotsBought, plotsOwned, regionAt, type GameState } from './state';
+import { addXp, buildingIndex, filledCanalCount, improvementCost, landPrice, onWildLand, plotRect, plotsBought, plotsOwned, regionAt, type GameState } from './state';
 import { fishKindsCaught } from './water';
 import { dayCount } from './weather';
 
@@ -30,20 +30,18 @@ export interface Quest {
 
 /** Buildings of `kind`, counting any improved since (a covered market is still a market). */
 function count(state: GameState, kind: BuildingKind): number {
-  let n = 0;
-  for (const b of state.buildings) if (isKind(b.kind, kind)) n++;
-  return n;
+  return buildingIndex(state).baseCounts[BASE_KIND[kind]] ?? 0;
 }
 
 /** Homes of any size. */
 function homes(state: GameState): number {
-  let n = 0;
-  for (const b of state.buildings) if (BUILDINGS[b.kind].housing) n++;
-  return n;
+  return buildingIndex(state).homes.length;
 }
 
 /** Buildings of `kind` on the player's own land: wild berry bushes in the forest do not count. */
 function owned(state: GameState, kind: BuildingKind): number {
+  const idx = buildingIndex(state);
+  if ((idx.baseCounts[BASE_KIND[kind]] ?? 0) === 0) return 0;
   let n = 0;
   for (const b of state.buildings) if (isKind(b.kind, kind) && !onWildLand(state, b)) n++;
   return n;
@@ -64,27 +62,27 @@ export function regionsOwned(state: GameState): Set<Exclude<Region, 'valley'>> {
 /** Fields with a crop in them, ripe or not. */
 function growing(state: GameState): number {
   let n = 0;
-  for (const b of state.buildings) if (b.crop) n++;
+  for (const b of buildingIndex(state).producers) if (b.crop) n++;
   return n;
 }
 
 /** Fields given a crop to keep, sown again by the seed drill. */
 function assigned(state: GameState): number {
   let n = 0;
-  if (hands(state, 'sow')) for (const b of state.buildings) if (b.kind === 'field' && b.assign) n++;
+  if (hands(state, 'sow')) for (const b of buildingIndex(state).producers) if (b.kind === 'field' && b.assign) n++;
   return n;
 }
 
 /** Pens and ponds whose batches the herders collect. */
 function herded(state: GameState): number {
   let n = 0;
-  for (const b of state.buildings) if (handsFamily(b.kind) === 'pens' && handsOn(state, b)) n++;
+  for (const b of buildingIndex(state).producers) if (handsFamily(b.kind) === 'pens' && handsOn(state, b)) n++;
   return n;
 }
 
 /** True while saving for a better school would take longer than `GOAL_WAIT_MINUTES`, at what comes in now. */
 function schoolFarOff(state: GameState): boolean {
-  const school = state.buildings.find((b) => isKind(b.kind, 'school'));
+  const school = buildingIndex(state).schools[0];
   if (!school || school.improvement) return false;
   return !payableWithin(state, improvementCost(state, school.kind), GOAL_WAIT_MINUTES);
 }
@@ -134,11 +132,10 @@ export const QUESTS: Quest[] = [
   { id: 'fields4', text: 'Have 4 fields growing', reward: 60, progress: (s) => [Math.min(growing(s), 4), 4] },
   { id: 'pop12', text: 'Grow to 12 villagers', reward: 80, progress: (s) => [Math.min(s.population, 12), 12] },
   // The crop that thrives in the first spring, by its name (it asked for any crop in its season once; the id stays).
-  // It takes two minutes of growing: the first land comes before it, for the coins there are by then.
-  { id: 'harvest_season', text: `Harvest ${CROPS.potato.name.toLowerCase()}`, reward: 120, waits: (s) => plotsBought(s) === 0, progress: (s) => [Math.min(s.stats.potatoes, 1), 1] },
+  { id: 'harvest_season', text: `Harvest ${CROPS.potato.name.toLowerCase()}`, reward: 120, progress: (s) => [Math.min(s.stats.potatoes, 1), 1] },
   // One coop takes a while for it: it comes up when most of it is done.
   { id: 'collect5', text: 'Collect from your animals 5 times', reward: 150, waits: (s) => s.stats.collected < 4, progress: (s) => [Math.min(s.stats.collected, 5), 5] },
-  { id: 'land1', text: 'Buy a plot of wild land', reward: 150, progress: (s) => [Math.min(plotsBought(s), 1), 1] },
+  { id: 'land1', text: 'Buy a plot of wild land', reward: 150, waits: (s) => !payableWithin(s, { coins: landPrice(s), wood: 0, stone: 0 }, GOAL_WAIT_MINUTES), progress: (s) => [Math.min(plotsBought(s), 1), 1] },
   {
     id: 'happy80', text: 'Reach 80% happiness with 16 villagers', reward: 200,
     progress: (s) => [s.population >= 16 ? Math.min(Math.round(s.happiness), 80) : 0, 80],
@@ -152,14 +149,14 @@ export const QUESTS: Quest[] = [
   // Life on the water, introduced a little at a time.
   { id: 'fish1', text: 'Catch a fish from a jetty', reward: 120, progress: (s) => [Math.min(s.waterside.caught, 1), 1] },
   { id: 'orders10', text: 'Grant 10 wishes', reward: 250, waits: (s) => s.stats.filled < 7, progress: (s) => [Math.min(s.stats.filled, 10), 10] },
-  { id: 'upgrade', text: 'Upgrade a cottage', reward: 250, progress: (s) => [Math.min(s.stats.upgraded, 1), 1] },
+  { id: 'upgrade', text: 'Upgrade a cottage', reward: 250, waits: (s) => s.wood < BUILDINGS.cottage_2.wood!, progress: (s) => [Math.min(s.stats.upgraded, 1), 1] },
   ...readyGoals(0),
   eraGoal('village', 1, 400),
   { id: 'stoneyard', building: 'stonecutter_yard', text: 'Build a stone yard', reward: 150, progress: (s) => [count(s, 'stonecutter_yard'), 1] },
   { id: 'canal', building: 'canal', text: 'Mark a canal tile beside water', reward: 160, progress: (s) => [Math.min(filledCanalCount(s), 1), 1] },
   { id: 'pop24', text: 'Grow to 24 villagers', reward: 350, progress: (s) => [Math.min(s.population, 24), 24] },
   // First thing in a village, as soon as it is nearly paid for: its skills take a while to find out, and later goals ask for one of them.
-  { id: 'school', text: 'Improve the school', reward: 400, waits: schoolFarOff, progress: (s) => [s.buildings.some((b) => atLeast(b.kind, 'school_2')) ? 1 : 0, 1] },
+  { id: 'school', text: 'Improve the school', reward: 400, waits: schoolFarOff, progress: (s) => [buildingIndex(s).schools.some((b) => atLeast(b.kind, 'school_2')) ? 1 : 0, 1] },
   { id: 'windmill', building: 'windmill', text: 'Build a windmill', reward: 300, progress: (s) => [count(s, 'windmill'), 1] },
   { id: 'sawmill', building: 'sawmill', text: 'Build a sawmill', reward: 200, progress: (s) => [count(s, 'sawmill'), 1] },
   { id: 'workshop', building: 'workshop', text: 'Build a workshop', reward: 200, progress: (s) => [count(s, 'workshop'), 1] },
@@ -299,14 +296,14 @@ export function questInEra(quest: number, era: number): number {
 /**
  * The goal the player is on: the first that is not paid (`state.quest`), or
  * while that one waits (`Quest.waits`) the next that does not. A goal that has
- * come up stays up. Goals that build on the one that waits (a technology, a
- * group, an era) are never brought forward.
+ * come up stays up. A goal of using a technology is never brought forward: it
+ * builds on the school's, which waits.
  */
 export function goalIndex(state: GameState): number {
   for (let i = state.quest; i < QUESTS.length; i++) {
     const q = QUESTS[i]!;
-    if (i > state.quest && (q.tech || q.group || q.era !== undefined)) break;
-    if (i > state.quest && state.goalsPaid.includes(q.id)) continue;
+    if (i > state.quest && q.tech) break;
+    if (state.goalsPaid.includes(q.id)) continue;
     if (!q.waits || state.goalUp === i || !q.waits(state)) return i;
   }
   return state.quest;
@@ -321,15 +318,15 @@ export function currentQuest(state: GameState): { quest: Quest; current: number;
 
 export function checkQuests(state: GameState): void {
   for (;;) {
+    // Never paid twice: a goal brought forward, or one the list moved after where the village had got to, is passed over.
+    while (state.quest < QUESTS.length && state.goalsPaid.includes(QUESTS[state.quest]!.id)) state.quest++;
     const index = goalIndex(state);
     state.goalUp = index;
     const quest = QUESTS[index];
     if (!quest) return;
     const [current, target] = quest.progress(state);
     if (current < target) return;
-    // Never paid twice: a goal the list moved after where the village had got to, or one brought forward, comes round again.
     if (index === state.quest) state.quest++;
-    if (state.goalsPaid.includes(quest.id)) continue;
     state.coins += quest.reward;
     state.goalsPaid.push(quest.id);
     state.events.push({ type: 'quest', text: quest.text, reward: quest.reward });

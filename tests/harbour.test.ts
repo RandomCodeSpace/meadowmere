@@ -5,13 +5,21 @@ import { MAP_H, MAP_W } from '../src/sim/defs';
 import { createWater, newGame, tileIndex, townHall } from '../src/sim/state';
 import { BorderLand } from '../src/render/border';
 import { Ships } from '../src/render/harbour';
+import { ModelLibrary } from '../src/render/models';
+import type { PackedModel } from '../src/render/pack';
 import { Shoreline } from '../src/render/shoreline';
-import type { ModelLibrary } from '../src/render/models';
 
 const SEEDS = [101, 7919, 424242, 31337, 99];
 
 /** A stand-in for the model library: every ship a box. */
-const models = { get: () => new THREE.BoxGeometry(1, 1, 3).toNonIndexed(), still: new Map(), parts: new Map() } as unknown as ModelLibrary;
+const models = {
+  get: () => new THREE.BoxGeometry(1, 1, 3).toNonIndexed(),
+  resolve: (key: string) => key,
+  has: () => true,
+  version: 1,
+  still: new Map(),
+  parts: new Map(),
+} as unknown as ModelLibrary;
 
 describe('the drawn shore', () => {
   it("stays close to the rules' own coast, and is a curve", () => {
@@ -75,5 +83,30 @@ describe('the ships', () => {
     ships.update(10, 1, 0.3, () => true);
     expect(ships.berths).toHaveLength(0);
     expect(ships.visible).toBe(0);
+  });
+
+  it('resolve to the newest loaded age look and swap cleanly when the target age arrives', () => {
+    const stub = (name: string): PackedModel => ({
+      name,
+      positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+      normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+      colors: new Float32Array([0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5]),
+      lit: null,
+    });
+    const lib = new ModelLibrary();
+    lib.assemble([stub('ship_a1')]);
+    const state = newGame(101);
+    const land = new BorderLand(state);
+    const ships = new Ships(new THREE.Scene(), lib, () => {});
+    ships.chart(land);
+    const hall = townHall(state)!;
+    ships.moor(state, land, hall.x + 1.5, hall.y + 1.5);
+    ships.update(10, 3, 0.3, () => true);
+    expect(ships.modelKey).toBe('ship_a1');
+    expect(lib.placeholderKeys).toEqual([]);
+    lib.assemble([stub('ship_a3')]);
+    ships.update(11, 3, 0.3, () => true);
+    expect(ships.modelKey).toBe('ship_a3');
+    expect(lib.placeholderKeys).toEqual([]);
   });
 });

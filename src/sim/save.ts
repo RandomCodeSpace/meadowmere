@@ -13,7 +13,6 @@ import { QUESTS, backToSchoolGoal, goalsPaidOnLoad, isKnownQuestId, paidAhead, q
 import { requestsFromOrders, type OldOrder } from './requests';
 import { makeCaravanOrder, makeDeal } from './trade';
 import { settleNeeds } from './sim';
-import { LONG_DAY_END } from './weather';
 import { inSea, isSeaPlace, readSeaFish, savedWaterVersion, seaOfSave, seaToSave } from './shore';
 import {
   emptyRequests, emptyState, growWild, inBounds, insertBuilding, isStartPlot, plotColumn, plotIndex, plotRect, plotRow,
@@ -76,7 +75,7 @@ export interface SaveData {
   rng: number;
   speed?: number;
   time: number;
-  /** Still in the long first day of a new village (see `GameState.longDay`). Older saves never are. */
+  /** The village began with a long first day (see `GameState.longDay`). Older ones did not. */
   ld?: 1;
   coins: number;
   food: number;
@@ -235,7 +234,7 @@ export function serialize(state: GameState, now: number): SaveData {
     rng: state.rng,
     speed: state.speed,
     time: state.time,
-    ...(state.longDay && state.time < LONG_DAY_END ? { ld: 1 as const } : {}),
+    ...(state.longDay ? { ld: 1 as const } : {}),
     coins: state.coins,
     food: state.food,
     xp: state.xp,

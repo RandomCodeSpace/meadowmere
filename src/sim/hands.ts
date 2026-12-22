@@ -85,9 +85,10 @@ function sow(state: GameState, b: Building): boolean {
 export function stepHands(state: GameState, rain: number): void {
   if (state.known.size === 0) return;
   const now = state.time;
-  for (const b of state.producers) {
+  const producers = state.producers;
+  for (let i = 0; i < producers.length; i++) {
+    const b = producers[i]!;
     if (onWildLand(state, b)) continue;
-    const faster = speedMore(state, b.kind);
     if (b.kind === 'field') {
       const crop = b.crop;
       if (!crop) {
@@ -98,6 +99,7 @@ export function stepHands(state: GameState, rain: number): void {
       const age = now - crop.plantedAt;
       if (age < def.growTime) {
         // Growing faster moves the planting back, as the rain does (see `tendGrowth` in seasons.ts).
+        const faster = speedMore(state, b.kind);
         if (faster > 0) crop.plantedAt = Math.max(0, crop.plantedAt - faster * (1 + RAIN_GROWTH * rain));
         continue;
       }
@@ -112,7 +114,8 @@ export function stepHands(state: GameState, rain: number): void {
     if (!produce) continue;
     const age = now - b.batchStart;
     if (age < produce.seconds) {
-      b.batchStart -= faster;
+      const faster = speedMore(state, b.kind);
+      if (faster > 0) b.batchStart -= faster;
       continue;
     }
     if (!handsOn(state, b) || !produceReady(state, b)) continue;

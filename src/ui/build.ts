@@ -1,6 +1,7 @@
 // The Build and Plant strips: a row of pictures with price tags, the groups
 // standing over the strip, and a line on what is picked. See docs/menus.md.
 
+import { thumbFile } from '../assets';
 import { icon, iconName, type IconName } from '../icons';
 import { thumbnailOf } from '../render/pack';
 import { BUILD_GROUPS, groupOf, kindOpen, prettyPart, tabLock, type BuildGroup, type GroupId, type TabLock } from '../sim/categories';
@@ -29,7 +30,7 @@ export interface BuildHandlers {
 /** A building's picture for a card or a panel, as a village of this era builds it. */
 export function pictureOf(kind: BuildingKind, era: number, baseUrl: string): string {
   const key = thumbnailOf(kind, era);
-  return key ? `<img class="pic" src="${baseUrl}thumbs/${key}.png" alt="" draggable="false">` : `<span class="pic">${BUILDINGS[kind].emoji}</span>`;
+  return key ? `<img class="pic" src="${baseUrl}${thumbFile(key)}" alt="" draggable="false">` : `<span class="pic">${BUILDINGS[kind].emoji}</span>`;
 }
 
 /** A price as pictures with numbers. What the village is short of is marked by `markShort`. */

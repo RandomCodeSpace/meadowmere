@@ -3,17 +3,17 @@
 import {
   BUILDINGS, CARAVAN_FIRST, CARAVAN_MAX_GAP, CARAVAN_MAX_SHARE, CARAVAN_MIN_GAP, CARAVAN_PREMIUM_MAX, CARAVAN_PREMIUM_MIN,
   CARAVAN_STAY, CARAVAN_VALUE, CARAVAN_XP_SCALE, MERCHANT_DEALS, MERCHANT_FIRST_MAX, MERCHANT_FIRST_MIN, MERCHANT_MAX_GAP,
-  MERCHANT_MAX_SHARE, MERCHANT_MIN_GAP, MERCHANT_RATE, MERCHANT_STAY, ORDER_VALUE_BASE, ORDER_VALUE_PER_LEVEL, ORDER_XP_PER_VALUE, STORES, VALUE, isKind, type Stored,
+  MERCHANT_MAX_SHARE, MERCHANT_MIN_GAP, MERCHANT_RATE, MERCHANT_STAY, ORDER_VALUE_BASE, ORDER_VALUE_PER_LEVEL, ORDER_XP_PER_VALUE, STORES, VALUE, type Stored,
 } from './defs';
 import { payMore, timeShare } from './research';
 import {
-  addXp, fits, inBounds, onWildLand, random, tileIndex, townHall,
+  addXp, buildingIndex, fits, inBounds, onWildLand, random, tileIndex, townHall,
   type Building, type GameState, type MerchantDeal, type Order,
 } from './state';
 
 /** True when the village makes this resource: it always grows food; wood and stone need a building of the player's. */
 export function makes(state: GameState, what: Stored): boolean {
-  return what === 'food' || state.buildings.some((b) => BUILDINGS[b.kind].produce?.gives === what && !onWildLand(state, b));
+  return what === 'food' || buildingIndex(state).materialProducers.some((b) => BUILDINGS[b.kind].produce?.gives === what && !onWildLand(state, b));
 }
 
 /** What a merchant's deal is worth, about; a caravan's order is worth CARAVAN_VALUE of these. */
@@ -25,7 +25,7 @@ export function orderValue(level: number): number {
 
 /** The village's caravan stop, if it has one. */
 export function caravanStop(state: GameState): Building | undefined {
-  return state.buildings.find((b) => isKind(b.kind, 'caravan_stop'));
+  return buildingIndex(state).caravanStop;
 }
 
 export function caravanHere(state: GameState): boolean {

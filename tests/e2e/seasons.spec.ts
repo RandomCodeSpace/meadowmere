@@ -63,7 +63,7 @@ test('the chip shows the season, and a tap lists what the season and the weather
   await expect(toasts).toContainText('Autumn has come');
   await chip.tap();
   await expect(panel.getByRole('img', { name: 'Rain now' })).toBeVisible();
-  // The rain waters every crop. Of the goods, only what the village makes shows.
+  // The rain waters every crop. Of what buildings make, only what the village has shows.
   const faster = panel.getByRole('group', { name: 'Faster now' });
   await expect(faster.getByRole('img', { name: /^Wheat \+/ })).toBeVisible();
   await expect(faster.getByRole('img', { name: /^Mushrooms/ })).toHaveCount(0);

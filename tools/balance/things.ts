@@ -3,14 +3,14 @@
 // than three of them, or with none.
 
 import { BUILDINGS, CROPS, PLOT_COUNT, REQUESTS, type BuildingKind } from '../../src/sim/defs';
-import { eraNeeds, populationCap } from '../../src/sim/eras';
+import { eraNeeds, leftBehind, populationCap } from '../../src/sim/eras';
 import { automated } from '../../src/sim/hands';
-import { currentQuest } from '../../src/sim/quests';
+import { currentQuest, regionsOwned } from '../../src/sim/quests';
 import { canGive } from '../../src/sim/requests';
 import { openTechs, researchError } from '../../src/sim/research';
 import { canFill, caravanHere, merchantHere, swapError } from '../../src/sim/trade';
 import {
-  atBuildLimit, landError, onWildLand, produceReady, cropStage, townHall, upgradeError, waitsForRoom, type Building, type GameState,
+  atBuildLimit, improvementCost, landError, onWildLand, produceReady, cropStage, tileOwned, townHall, upgradeError, waitsForRoom, type Building, type GameState,
 } from '../../src/sim/state';
 import { activeFish, fishingSpot, type Fish } from '../../src/sim/water';
 
@@ -34,6 +34,15 @@ export interface ThingsLog {
 export const newThingsLog = (): ThingsLog => ({ seconds: 0, enough: 0, none: 0, longestFew: [], longestNone: [], few: 0, empty: 0, unseen: 0 });
 
 const seen: Fish[] = [];
+
+/** First levels that make, help or store something. */
+const WORTH_BUILDING = Object.values(BUILDINGS).filter((d) => d.category && (d.produce || d.helps || d.storage)).map((d) => d.kind);
+
+/** Land to put it on is there: anywhere, or a plot of its region. */
+function regionOpen(state: GameState, kind: BuildingKind): boolean {
+  const { region } = BUILDINGS[kind];
+  return !region || regionsOwned(state).has(region);
+}
 
 /** A building the player may put up now, and can pay for. */
 function buildable(state: GameState, kind: BuildingKind): boolean {
@@ -71,6 +80,13 @@ export function usefulThings(state: GameState): string[] {
   if (openTechs(state).some((tech) => researchError(state, tech) === null)) out.push('research');
   const goal = currentQuest(state)?.quest.building;
   if (goal && buildable(state, goal)) out.push('goal');
+  // What the next hall asks for, or another workplace, helper or store.
+  if (WORTH_BUILDING.some((kind) => kind !== goal && buildable(state, kind) && regionOpen(state, kind))) out.push('build');
+  // Wild trees and rocks on the village's own land, while an improvement waits for what they give.
+  const short = leftBehind(state).flatMap((g) => g.behind).map((id) => improvementCost(state, state.byId.get(id)!.kind));
+  for (const [what, wild] of [['wood', 'tree_'], ['stone', 'rock']] as const) {
+    if (short.some((c) => c[what] > state[what]) && state.buildings.some((b) => b.id < state.wildBelow && b.kind.startsWith(wild) && tileOwned(state, b.x, b.y))) out.push(`clear for ${what}`);
+  }
   if (state.housing < populationCap(state.era) && goal !== 'cottage' && buildable(state, 'cottage')) out.push('home');
   for (let plot = 0; plot < PLOT_COUNT; plot++) {
     if (landError(state, plot) !== null) continue;

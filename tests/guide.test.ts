@@ -12,7 +12,7 @@ import { orderSource } from '../src/ui/play';
 import { cartSpot } from '../src/sim/trade';
 import { learn, startResearch } from '../src/sim/research';
 import { ask, catchUp } from './helpers';
-import { buyablePlots, goalBlocker, goalSite, goalTool, goalWaiting, guideStep, type GuideContext } from '../src/ui/guide';
+import { buyablePlots, goalBlocker, goalSite, goalStep, goalTool, goalWaiting, guideStep, type GuideContext } from '../src/ui/guide';
 
 const none: GuideContext = { tool: { type: 'none' }, selected: null };
 const building = (kind: Parameters<typeof placeBuilding>[1]): GuideContext => ({ tool: { type: 'build', kind }, selected: null });
@@ -123,7 +123,7 @@ describe('the guide for trading, land and the merchant', () => {
     const state = newGame(7);
     state.level = 8;
     state.coins = 100_000;
-    state.quest = QUESTS.findIndex((q) => q.id === goal);
+    state.quest = state.goalUp = QUESTS.findIndex((q) => q.id === goal);
     for (const slot of state.requests.slots) slot.readyAt = Infinity;
     return state;
   }
@@ -216,6 +216,30 @@ describe('the guide for trading, land and the merchant', () => {
     expect(state.buildings.some((b) => b.kind === 'field')).toBe(false);
     expect(guideStep(state, none)).toMatchObject({ kind: 'tool', tool: 'build' });
     expect(guideStep(state, building('field'))).toMatchObject({ kind: 'place', building: 'field' });
+  });
+
+  it('builds beside the home of the villager who wishes for something near it', () => {
+    const state = at('order1');
+    const home = place(state, 'cottage', 8, 6);
+    ask(state, 'wood', 5);
+    Object.assign(state.requests.slots[0]!.request!, { kind: 'seat', what: null, need: 1, home: home.id });
+    const step = guideStep(state, building('bench'));
+    expect(step).toMatchObject({ kind: 'place', near: { x: home.x + 1, y: home.y + 1 } });
+  });
+
+  it('points at the farm while the goal can only be waited for, in the first era and with no other tool in hand', () => {
+    const state = at('caravan1');
+    const field = place(state, 'field', -4, 4);
+    state.goalUp = state.quest = QUESTS.findIndex((q) => q.id === 'caravan1');
+    expect(goalStep(state, none)).toBeNull();
+    expect(guideStep(state, none)).toMatchObject({ kind: 'tool', tool: 'seed' });
+    plantCrop(state, field.id, 'wheat');
+    expect(guideStep(state, none)).toBeNull();
+    state.time += CROPS.wheat.growTime;
+    expect(guideStep(state, none)).toEqual({ kind: 'tile', id: field.id, text: 'Tap to harvest' });
+    expect(guideStep(state, building('bench'))).toBeNull();
+    state.era = 1;
+    expect(guideStep(state, none)).toBeNull();
   });
 
   it('points at the merchant\'s wagon while he is here, then at his swap', () => {

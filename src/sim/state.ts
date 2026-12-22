@@ -260,7 +260,7 @@ export interface GameState {
    * (see `skyTime`): no rule reads it. Set by the game every frame; never saved.
    */
   localClock: number | null;
-  /** This village had the long first day of a new one (see LONG_DAY_SUNSET). Saved only until that is over. */
+  /** This village began with a long first day (see LONG_DAY_SUNSET). Those from before there was one keep theirs. */
   longDay: boolean;
   coins: number;
   /** In store, each up to `storage`. An older save may hold more: it is kept until used. */
@@ -752,8 +752,9 @@ export function tileOwned(state: GameState, x: number, y: number): boolean {
 /** True when any tile under a building is on land the player does not own. */
 export function onWildLand(state: GameState, b: Building): boolean {
   const def = BUILDINGS[b.kind];
+  if (def.w === 1 && def.h === 1) return state.owned[plotOfTile(b.x, b.y)] !== 1;
   for (let dy = 0; dy < def.h; dy++) {
-    for (let dx = 0; dx < def.w; dx++) if (!tileOwned(state, b.x + dx, b.y + dy)) return true;
+    for (let dx = 0; dx < def.w; dx++) if (state.owned[plotOfTile(b.x + dx, b.y + dy)] !== 1) return true;
   }
   return false;
 }
@@ -1070,14 +1071,135 @@ export function spansWater(state: GameState, kind: BuildingKind, x: number, y: n
   return false;
 }
 
+/**
+ * Derived per-revision index over `state.buildings`, cached in a WeakMap so
+ * copies like edit drafts (`startEdit`) never share state with the live village.
+ * Automatically rebuilt whenever `state.rev`, `state.wildBelow`, or
+ * `state.buildings.length` changes.
+ */
+export interface BuildingIndex {
+  rev: number;
+  wildBelow: number;
+  length: number;
+  /** Monotonic stamp incremented on every rebuild so downstream caches (e.g. `leftBehind`) stay in sync. */
+  epoch: number;
+  /** All homes (`def.housing > 0`), in `state.buildings` order. */
+  homes: Building[];
+  /** Fields and everything with `def.produce`, in `state.buildings` order. */
+  producers: Building[];
+  /** Buildings with `def.waterRadius > 0`, in `state.buildings` order. */
+  wells: Building[];
+  /** Buildings with `def.marketRadius > 0`, in `state.buildings` order. */
+  markets: Building[];
+  /** Buildings with `def.beauty > 0`, in `state.buildings` order. */
+  pretty: Building[];
+  /** Buildings with `def.helps`, in `state.buildings` order. */
+  helpers: Building[];
+  /** Buildings matching `isKind(b.kind, 'school')`, in `state.buildings` order. */
+  schools: Building[];
+  /** Buildings with `def.leisure`, in `state.buildings` order. */
+  leisure: Building[];
+  /** Buildings with `def.fishing`, in `state.buildings` order. */
+  fishing: Building[];
+  /** Buildings with `def.produce?.gives === 'wood' | 'stone'`, in `state.buildings` order. */
+  materialProducers: Building[];
+  /** Player buildings (`b.id >= state.wildBelow`), in `state.buildings` order. */
+  player: Building[];
+  /** First building matching `isKind(b.kind, 'townhall')`. */
+  hall: Building | undefined;
+  /** Last building matching `isKind(b.kind, 'townhall')` (for era resolution). */
+  eraHall: Building | undefined;
+  /** First building matching `isKind(b.kind, 'caravan_stop')`. */
+  caravanStop: Building | undefined;
+  /** Count of player buildings (including sites and upgrade tiers) by base kind. */
+  playerBaseCounts: Partial<Record<BuildingKind, number>>;
+  /** Count of all buildings by base kind. */
+  baseCounts: Partial<Record<BuildingKind, number>>;
+  /** Raw capacity totals before research multipliers. */
+  housing: number;
+  jobs: number;
+  storage: number;
+}
+
+const buildingIndexCache = new WeakMap<GameState, BuildingIndex>();
+let nextIndexEpoch = 1;
+
+/** Returns the up-to-date derived index of `state.buildings`, rebuilding once per revision (or when `force` is true). */
+export function buildingIndex(state: GameState, force = false): BuildingIndex {
+  const cached = buildingIndexCache.get(state);
+  const len = state.buildings.length;
+  if (!force && cached && cached.rev === state.rev && cached.wildBelow === state.wildBelow && cached.length === len) {
+    return cached;
+  }
+  const homes: Building[] = [];
+  const producers: Building[] = [];
+  const wells: Building[] = [];
+  const markets: Building[] = [];
+  const pretty: Building[] = [];
+  const helpers: Building[] = [];
+  const schools: Building[] = [];
+  const leisure: Building[] = [];
+  const fishing: Building[] = [];
+  const materialProducers: Building[] = [];
+  const player: Building[] = [];
+  const playerBaseCounts: Partial<Record<BuildingKind, number>> = {};
+  const baseCounts: Partial<Record<BuildingKind, number>> = {};
+  let hall: Building | undefined;
+  let eraHall: Building | undefined;
+  let caravanStop: Building | undefined;
+  let housing = 0;
+  let jobs = 0;
+  let storage = BASE_STORAGE;
+
+  const buildings = state.buildings;
+  const wildBelow = state.wildBelow;
+  for (let i = 0; i < len; i++) {
+    const b = buildings[i]!;
+    const kind = b.kind;
+    const def = BUILDINGS[kind];
+    const base = BASE_KIND[kind];
+    baseCounts[base] = (baseCounts[base] ?? 0) + 1;
+    if (b.id >= wildBelow) {
+      player.push(b);
+      const pBase = b.construction ? BASE_KIND[b.construction.kind] : base;
+      playerBaseCounts[pBase] = (playerBaseCounts[pBase] ?? 0) + 1;
+    }
+    if (base === 'townhall') {
+      if (!hall) hall = b;
+      eraHall = b;
+    } else if (base === 'school') {
+      schools.push(b);
+    } else if (base === 'caravan_stop' && !caravanStop) {
+      caravanStop = b;
+    }
+    if (def.housing) {
+      homes.push(b);
+      housing += def.housing;
+    }
+    if (def.jobs) jobs += def.jobs;
+    if (def.storage) storage += def.storage;
+    if (def.produce || kind === 'field') producers.push(b);
+    if (def.produce && (def.produce.gives === 'wood' || def.produce.gives === 'stone')) materialProducers.push(b);
+    if (def.waterRadius) wells.push(b);
+    if (def.marketRadius) markets.push(b);
+    if (def.beauty) pretty.push(b);
+    if (def.helps) helpers.push(b);
+    if (def.leisure) leisure.push(b);
+    if (def.fishing) fishing.push(b);
+  }
+
+  const idx: BuildingIndex = {
+    rev: state.rev, wildBelow, length: len, epoch: nextIndexEpoch++,
+    homes, producers, wells, markets, pretty, helpers, schools, leisure, fishing, materialProducers, player,
+    hall, eraHall, caravanStop, playerBaseCounts, baseCounts, housing, jobs, storage,
+  };
+  buildingIndexCache.set(state, idx);
+  return idx;
+}
+
 /** Count player buildings, including sites and all upgrade tiers, against the same allowance. */
 export function buildingCount(state: GameState, kind: BuildingKind): number {
-  const base = BASE_KIND[kind];
-  let count = 0;
-  for (const b of state.buildings) {
-    if (b.id >= state.wildBelow && BASE_KIND[b.construction?.kind ?? b.kind] === base) count++;
-  }
-  return count;
+  return buildingIndex(state).playerBaseCounts[BASE_KIND[kind]] ?? 0;
 }
 
 /** How many of a kind (of any level) a village in `era` may have, or undefined for as many as it likes. */
@@ -1150,22 +1272,12 @@ export function besides(state: GameState, what: 'water' | 'road', x: number, y: 
  * counts the new barn.
  */
 export function refreshCapacity(state: GameState): void {
-  let housing = 0;
-  let jobs = 0;
-  let storage = BASE_STORAGE;
+  const idx = buildingIndex(state, true);
+  state.housing = idx.housing;
+  state.jobs = idx.jobs;
+  state.storage = Math.round(idx.storage * (1 + storeMore(state, 'all')));
   // A map without a town hall (only ever a test's or a tool's) keeps the era it was given.
-  let era = state.era;
-  for (const b of state.buildings) {
-    const def = BUILDINGS[b.kind];
-    if (isKind(b.kind, 'townhall')) era = eraOfHall(b.kind);
-    housing += def.housing ?? 0;
-    jobs += def.jobs ?? 0;
-    storage += def.storage ?? 0;
-  }
-  state.housing = housing;
-  state.jobs = jobs;
-  state.storage = Math.round(storage * (1 + storeMore(state, 'all')));
-  state.era = era;
+  if (idx.eraHall) state.era = eraOfHall(idx.eraHall.kind);
 }
 
 /** What a helper is for: the buildings its bonus goes to (see `HelpDef`), or null for a building nothing helps. */
@@ -1186,10 +1298,10 @@ export function refreshBonuses(state: GameState): void {
   // What the village knows comes on top of the most that helpers can add.
   const more: Record<Helped, number> = { fields: 0, pens: 0, wood: 0, stone: 0, taxes: 0 };
   const near: Building[] = [];
-  for (const b of state.buildings) {
-    const helps = BUILDINGS[b.kind].helps;
-    if (helps?.radius) near.push(b);
-    else if (helps) {
+  for (const b of buildingIndex(state).helpers) {
+    const helps = BUILDINGS[b.kind].helps!;
+    if (helps.radius) near.push(b);
+    else {
       village[helps.what] += helps.bonus;
       more[helps.what] += helps.bonus * helpMore(state, b.kind);
     }
@@ -1216,7 +1328,7 @@ export function refreshBonuses(state: GameState): void {
  */
 export function buildXp(state: GameState, kind: BuildingKind): boolean {
   let count = 0;
-  for (const b of state.buildings) if (b.id >= state.wildBelow && atLeast(b.kind, kind)) count++;
+  for (const b of buildingIndex(state).player) if (atLeast(b.kind, kind)) count++;
   return payRaised(state, kind, count);
 }
 
@@ -1444,7 +1556,7 @@ export function finishImprovement(state: GameState, b: Building): void {
 
 /** The town hall, at whatever tier it has been improved to. */
 export function townHall(state: GameState): Building | undefined {
-  return state.buildings.find((b) => isKind(b.kind, 'townhall'));
+  return buildingIndex(state).hall;
 }
 
 export function buildingAt(state: GameState, x: number, y: number): Building | null {

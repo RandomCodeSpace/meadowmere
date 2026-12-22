@@ -6,15 +6,19 @@ The balance bot runs scripted human players against the real simulation in `src/
 
 ```bash
 pnpm balance -- --hours 2 --seeds 101
-pnpm balance -- --hours 4 --seeds 101,202,303 --out /tmp/balance.json
+pnpm balance -- --quick --out /tmp/before.json
+pnpm balance -- --compare /tmp/before.json /tmp/after.json
+pnpm balance -- --hours 4 --seeds 101,202,303 --jobs 4 --out /tmp/balance.json
 ```
 
 Flags:
 
-- `--hours <n>`: simulated horizon in hours for active styles (default `2`).
-- `--away-hours <n>`: simulated wall-clock horizon in hours for casual styles, which close the game between visits; the village stands still meanwhile (default `72`).
+- `--hours <n>`: simulated horizon in hours for every style (default `2`).
 - `--seeds <a,b,c>`: comma-separated world seeds (default `101,202,303`).
-- `--apm <n>`: maximum actions per active minute for active styles; casual styles act at half this rate (default `24`).
+- `--quick`: short tuning preset using two villages (`101,202` unless `--seeds` is set).
+- `--jobs <n>`: maximum worker threads (default half of available CPU cores); workers run at low OS priority and print one-line progress to `stderr`.
+- `--compare <before.json> <after.json>`: compare two saved balance JSON files in one command and exit without running simulations.
+- `--apm <n>`: maximum actions per active minute for active styles; `casual_30m` plays 30-minute sittings at a slower pace and occasionally forgets checks, with no time passing between sittings (default `24`).
 - `--stall-minutes <n>`: active minutes without goal progress before recording a stall (default `10`).
 - `--styles <a,b>`: optional comma-separated subset of strategy IDs to run.
 - `--loopholes`: also run the generic loophole hunt (`tools/balance/loopholes.ts`) and include findings in the report.

@@ -47,6 +47,7 @@ function village(era = 1, seed = 777): GameState {
   state.wildBelow = 0;
   state.level = 10;
   state.time = 1000;
+  state.stats.harvested = 1;
   refreshCapacity(state);
   recompute(state);
   fill(state);
@@ -388,6 +389,7 @@ describe('a wish nobody grants', () => {
 
   it('goes with the villager, and with the building it is about', () => {
     const state = village();
+    for (const s of state.requests.slots) s.readyAt = Infinity;
     const slot = state.requests.slots[0]!;
     const r = wish(state, 'tree');
     slot.request = r;
