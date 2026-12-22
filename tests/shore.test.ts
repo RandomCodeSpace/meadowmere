@@ -2,13 +2,14 @@
 // on 22 December 2026 (the balance bot's attentive player at 1, 3 and 8 hours),
 // before there was a sea. Nothing in them may be lost.
 import { describe, expect, it } from 'vitest';
-import { NO_SEA } from '../src/sim/coast';
-import { BUILDINGS, FISH_ORDER, MAP_H, MAP_W, PLOTS_X, PLOTS_Y, PLOT_SIZE, WATER_VERSION, type BuildingKind } from '../src/sim/defs';
+import { HARBOUR_Y, NO_SEA } from '../src/sim/coast';
+import { BUILDINGS, FISH_ORDER, MAP_H, MAP_W, PLOTS_X, PLOTS_Y, PLOT_COUNT, PLOT_MIN_LAND, PLOT_SIZE, WATER_VERSION, type BuildingKind } from '../src/sim/defs';
 import { groundFor } from '../src/sim/places';
 import { decodeBackup, deserialize, encodeBackupSync, serialize, type SaveData } from '../src/sim/save';
 import { bySea, inSea } from '../src/sim/shore';
 import {
-  besides, createWater, emptyState, insertBuilding, newGame, placementError, plotIndex, riverTile, tileIndex, type GameState,
+  besides, centreOf, createWater, emptyState, insertBuilding, newGame, placementError, plotBordersOwned, plotColumn, plotIndex, plotLand,
+  plotOfTile, plotRow, regionAt, riverTile, tileIndex, townHall, type GameState,
 } from '../src/sim/state';
 import { activeFish, waterBodies, type Fish } from '../src/sim/water';
 
@@ -123,12 +124,17 @@ describe('the sea', () => {
     }
   });
 
-  it('leaves ground for everything that needs the water, on every plot of the shore', () => {
+  it('leaves ground for everything that needs the water, on every plot of the shore for sale', () => {
     for (const seed of SEEDS) {
       const state = newGame(seed);
       state.owned.fill(0);
       const middle = (row: number): number => row * PLOT_SIZE + PLOT_SIZE / 2;
       for (let row = 1; row < PLOTS_Y - 1; row++) {
+        // The mouth of the bay is open sea.
+        if (plotLand(state, plotIndex(PLOTS_X - 1, row)) < PLOT_MIN_LAND) {
+          expect(row).toBe(Math.floor(HARBOUR_Y / PLOT_SIZE));
+          continue;
+        }
         state.owned.fill(0);
         state.owned[plotIndex(PLOTS_X - 1, row)] = 1;
         for (const kind of ['fishing_dock', 'water_mill', 'boathouse'] as const) {
@@ -136,13 +142,81 @@ describe('the sea', () => {
         }
       }
       // A jetty runs north to south, so it needs the shore to turn: the bay does, on both sides.
-      state.owned.fill(0);
-      state.owned[plotIndex(PLOTS_X - 1, 4)] = state.owned[plotIndex(PLOTS_X - 1, 3)] = 1;
+      state.owned.fill(1);
       let jetties = 0;
-      for (let y = 36; y < 60; y++) for (let x = 84; x < MAP_W; x++) if (placementError(state, 'jetty', x, y, true) === null) jetties++;
+      for (let y = 30; y < 56; y++) for (let x = 60; x < 84; x++) if (placementError(state, 'jetty', x, y, true) === null && inSea(state, x, y, 1, 3)) jetties++;
       expect(jetties, `seed ${seed}`).toBeGreaterThan(5);
       const dock = { x: state.coast[24]! - 2, y: 24 };
       expect(bySea(state, dock.x, dock.y, 2, 2)).toBe(true);
+    }
+  });
+
+  it('lies two plots from the hall, and every plot of the shore can be bought up to', () => {
+    for (const seed of SEEDS) {
+      const state = newGame(seed);
+      const hall = centreOf(townHall(state)!);
+      const tip = { x: state.coast[HARBOUR_Y]!, y: HARBOUR_Y + 0.5 };
+      expect(Math.hypot(tip.x - hall.x, tip.y - hall.y)).toBeLessThan(1.5 * PLOT_SIZE);
+      // The land a village starts with is all dry of the sea; the plot beside it has the head of the bay.
+      for (let plot = 0; plot < PLOT_COUNT; plot++) if (state.owned[plot]) expect(plotLand(state, plot)).toBe(PLOT_SIZE ** 2);
+      const head = plotOfTile(tip.x, HARBOUR_Y);
+      expect(plotBordersOwned(state, head)).toBe(true);
+      expect(plotLand(state, head)).toBeGreaterThan((PLOT_SIZE ** 2) / 2);
+      // Bought one beside another, by the shortest way: how many plots it takes to each plot of the shore.
+      const steps = new Map<number, number>();
+      let edge = [...state.owned.keys()].filter((plot) => state.owned[plot]);
+      for (const plot of edge) steps.set(plot, 0);
+      while (edge.length > 0) {
+        const next: number[] = [];
+        for (const plot of edge) {
+          const [px, py] = [plotColumn(plot), plotRow(plot)];
+          for (const [x, y] of [[px - 1, py], [px + 1, py], [px, py - 1], [px, py + 1]] as const) {
+            if (x < 0 || y < 0 || x >= PLOTS_X || y >= PLOTS_Y) continue;
+            const other = plotIndex(x, y);
+            if (steps.has(other) || plotLand(state, other) < PLOT_MIN_LAND) continue;
+            steps.set(other, steps.get(plot)! + 1);
+            next.push(other);
+          }
+        }
+        edge = next;
+      }
+      for (let plot = 0; plot < PLOT_COUNT; plot++) expect(steps.has(plot)).toBe(plotLand(state, plot) >= PLOT_MIN_LAND);
+      // The river's region is no further than it was: three plots.
+      expect(Math.min(...[1, 2, 3, 4, 5, 6].map((row) => steps.get(plotIndex(PLOTS_X - 1, row)) ?? Infinity))).toBe(3);
+    }
+  });
+
+  it('leaves a new village at least as much of the valley to build on as before it came', () => {
+    for (let seed = 1; seed < 400; seed += 7) {
+      const dry = (version: number): number => {
+        const water = createWater(seed, version);
+        let n = 0;
+        for (let y = 0; y < MAP_H; y++) for (let x = 0; x < MAP_W; x++) if (regionAt(x, y) === 'valley' && !water[tileIndex(x, y)]) n++;
+        return n;
+      };
+      expect(dry(3), `seed ${seed}`).toBeGreaterThanOrEqual(dry(2));
+    }
+  });
+
+  it('never moves the water of a village made before it: tile by tile as on 22 December 2026', () => {
+    const sums: [seed: number, version: number, headlands: number, sum: string][] = [
+      [1, 1, NO_SEA, '8b0eb97a'],
+      [1, 2, NO_SEA, '37a9c371'],
+      [1, 2, 0, '37911586'],
+      [1, 2, 24, '3cf97cf0'],
+      [42, 1, NO_SEA, '814e6899'],
+      [42, 2, NO_SEA, 'ec2bd912'],
+      [42, 2, 0, 'e4164369'],
+      [42, 2, 24, '75e2ff05'],
+      [20261222, 1, NO_SEA, 'cb8fbff2'],
+      [20261222, 2, NO_SEA, '456f114a'],
+      [20261222, 2, 0, 'e41cbe98'],
+      [20261222, 2, 24, '87418cb9'],
+    ];
+    for (const [seed, version, headlands, sum] of sums) {
+      let hash = 0x811c9dc5;
+      for (const wet of createWater(seed, version, headlands)) hash = Math.imul(hash ^ wet, 0x01000193) >>> 0;
+      expect(hash.toString(16), `seed ${seed}, version ${version}, headlands ${headlands}`).toBe(sum);
     }
   });
 

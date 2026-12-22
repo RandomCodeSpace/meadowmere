@@ -7,12 +7,12 @@ import {
   LAND_LEVEL_CAP, LAND_LEVEL_FIRST, LAND_PLOTS_PER_LEVEL, LAND_PRICE_BASE, LAND_PRICE_GROWTH, LAND_PRICE_ROUND,
   LAND_PRICE_STEP, LAND_XP_SHARE, RING_PRICE_BASE, RING_PRICE_STEP,
   MATERIALS, OUTCROP_STONE, ROCK_STONE, TREE_REGROW_SECONDS, TREE_WOOD,
-  ORIGINAL_MAP_SIZE, VALLEY_MAP_SIZE, PLOT_COUNT, PLOT_SIZE, PLOTS_X, PLOTS_Y, RING, START_PLOT_X, START_PLOT_Y,
+  ORIGINAL_MAP_SIZE, VALLEY_MAP_SIZE, PLOT_COUNT, PLOT_MIN_LAND, PLOT_SIZE, PLOTS_X, PLOTS_Y, RING, START_PLOT_X, START_PLOT_Y,
   type BuildingKind, type CropKind, type FishKind, type GoodKind, type NeedKind, type PerkKind, type ProduceDef, type Region,
 } from './defs';
 import { eraNeedsMet, eraOfHall, regionEra } from './eras';
 import { ripenedInSeason } from './seasons';
-import { NO_SEA, SEA_VERSION, coastRows, riverAt, riverLine } from './coast';
+import { HARBOUR_Y, NO_SEA, SEA_VERSION, coastRows, riverAt, riverLine } from './coast';
 
 export interface Crop {
   kind: CropKind;
@@ -378,9 +378,14 @@ export function riverTile(x: number, y: number, seed: number): boolean {
   return Math.abs(x + 0.5 - riverCentre(y + 0.5, seed)) < RIVER_HALF + (hash2(x, y, seed + 617) - 0.5) * 0.2;
 }
 
-/** Where that river ran, in a village made by the sea: nothing grows wild there, as an older game would see it stand in water. */
-const oldRiverBed = (state: GameState, x: number, y: number): boolean =>
-  state.waterVersion >= SEA_VERSION && x >= MAP_W - RING && riverTile(x, y, state.seed);
+/** The ponds, the brook and the river as they lay before the sea, for the last seed asked for. */
+let before: { seed: number; water: Uint8Array } | null = null;
+/** Where water lay before the sea, in a village made by it: nothing grows wild there, as an older game would see it stand in water. */
+function oldWater(state: GameState, x: number, y: number): boolean {
+  if (state.waterVersion < SEA_VERSION) return false;
+  if (before?.seed !== state.seed) before = { seed: state.seed, water: createWater(state.seed, SEA_VERSION - 1) };
+  return before.water[tileIndex(x, y)] === 1;
+}
 
 /** Where the valley's own map (VALLEY_MAP_SIZE) starts on today's map. */
 const VALLEY_X = townHallAt(MAP_W) - townHallAt(VALLEY_MAP_SIZE);
@@ -413,7 +418,14 @@ const EXTRA_PONDS = [
   { cx: 20.5, cy: 6.5, rx: 3.1, ry: 2.4 },
 ];
 
-/** Middle of the valley brook at row y (version 2 only, strictly inside the valley). */
+/**
+ * Of all these ponds, the ones a village made by the sea has: one beside the
+ * hall on either side and one in the south-west. The harbour bay lies where
+ * the others were, or gives the valley as much water as they did.
+ */
+const SEA_VILLAGE_PONDS = [EXTRA_PONDS[0]!, EXTRA_PONDS[1]!, PONDS[1]!];
+
+/** Middle of the valley brook at row y (from version 2 on, strictly inside the valley). */
 function brookCentre(y: number, seed: number): number {
   const phase = hash2(seed, 19, 641) * Math.PI * 2;
   return MAP_W / 2 + 13.5 + 1.8 * Math.sin(y / 5.5 + phase);
@@ -424,32 +436,27 @@ export function createWater(seed: number, version = 1, headlands = version >= SE
   const water = new Uint8Array(MAP_W * MAP_H);
   const village = { seed, waterVersion: version, headlands };
   const coast = coastRows(village);
+  const bySea = version >= SEA_VERSION;
+  const ponds = bySea ? SEA_VILLAGE_PONDS : version >= 2 ? [...PONDS, ...EXTRA_PONDS] : PONDS;
+  // The brook runs past the starting valley; in a village made by the sea, into the head of the bay.
+  const [brookFrom, brookTo] = bySea ? [28, HARBOUR_Y] : [18, 48];
   for (let y = 0; y < MAP_H; y++) {
     for (let x = 0; x < MAP_W; x++) {
       // The wobble of the shore is worked out in the original map's tiles, so a
       // village moved from it keeps exactly the ponds it had.
       const wobble = (hash2(x - GROWN_X, y - GROWN_Y, seed) - 0.5) * 0.3;
-      for (const p of PONDS) {
+      for (const p of ponds) {
         const dx = (x + 0.5 - MAP_W / 2 - p.cx) / p.rx;
         const dy = (y + 0.5 - MAP_H / 2 - p.cy) / p.ry;
         if (dx * dx + dy * dy + wobble < 1) water[tileIndex(x, y)] = 1;
       }
-      if (version >= 2) {
-        for (const p of EXTRA_PONDS) {
-          const dx = (x + 0.5 - MAP_W / 2 - p.cx) / p.rx;
-          const dy = (y + 0.5 - MAP_H / 2 - p.cy) / p.ry;
-          if (dx * dx + dy * dy + wobble < 1) water[tileIndex(x, y)] = 1;
-        }
-        // A gentle brook along the east side of the starting valley, feeding the north-east pond.
-        if (y >= 18 && y <= 48 && regionAt(x, y) === 'valley') {
-          const half = 1.05 + (hash2(x, y, seed + 643) - 0.5) * 0.18;
-          if (Math.abs(x + 0.5 - brookCentre(y + 0.5, seed)) < half) water[tileIndex(x, y)] = 1;
-        }
+      // A gentle brook along the east side of the starting valley.
+      if (version >= 2 && y >= brookFrom && y <= brookTo && regionAt(x, y) === 'valley') {
+        const half = 1.05 + (hash2(x, y, seed + 643) - 0.5) * 0.18;
+        if (Math.abs(x + 0.5 - brookCentre(y + 0.5, seed)) < half) water[tileIndex(x, y)] = 1;
       }
-      // The river and the sea, in the eastern region only.
-      if (x >= MAP_W - RING && (x >= coast[y]! || riverAt(village, x, y))) {
-        water[tileIndex(x, y)] = 1;
-      }
+      // The sea, and the river in the eastern region.
+      if (x >= coast[y]! || (x >= MAP_W - RING && riverAt(village, x, y))) water[tileIndex(x, y)] = 1;
     }
   }
   return water;
@@ -549,7 +556,7 @@ function freeBlock(state: GameState, x: number, y: number, region: Region): bool
       const ty = y + dy;
       if (!inBounds(tx, ty) || regionAt(tx, ty) !== region) return false;
       const i = tileIndex(tx, ty);
-      if (state.water[i] || state.grid[i] || oldRiverBed(state, tx, ty)) return false;
+      if (state.water[i] || state.grid[i] || oldWater(state, tx, ty)) return false;
     }
   }
   return true;
@@ -605,7 +612,7 @@ function growRegion(state: GameState, region: Exclude<Region, 'valley'>, x: numb
  */
 export function growWild(state: GameState, x: number, y: number, id?: number): Building | null {
   const i = tileIndex(x, y);
-  if (state.water[i] || state.grid[i] || oldRiverBed(state, x, y)) return null;
+  if (state.water[i] || state.grid[i] || oldWater(state, x, y)) return null;
   const region = regionAt(x, y);
   if (region !== 'valley') return growRegion(state, region, x, y, id);
   // Keep a clearing around the town hall for the player's first buildings.
@@ -772,13 +779,29 @@ export function plotBordersOwned(state: GameState, plot: number): boolean {
     || (py < PLOTS_Y - 1 && state.owned[plot + PLOTS_X] === 1);
 }
 
-/** `era`: land of an outer region the village's era has not opened yet (see ERAS). */
-export type LandError = 'nowhere' | 'owned' | 'adjacent' | 'era' | 'level' | 'coins';
+/** Tiles of a plot that are not under the sea. */
+export function plotLand(state: GameState, plot: number): number {
+  const r = plotRect(plot);
+  let land = 0;
+  for (let y = r.y; y < r.y + r.h; y++) land += Math.max(0, Math.min(r.w, state.coast[y]! - r.x));
+  return land;
+}
+
+/** Plots there are to own: all but those out in the sea. */
+export function plotsForSale(state: GameState): number {
+  let n = 0;
+  for (let plot = 0; plot < PLOT_COUNT; plot++) if (state.owned[plot] || plotLand(state, plot) >= PLOT_MIN_LAND) n++;
+  return n;
+}
+
+/** `sea`: hardly any land in it. `era`: land of an outer region the village's era has not opened yet (see ERAS). */
+export type LandError = 'nowhere' | 'sea' | 'owned' | 'adjacent' | 'era' | 'level' | 'coins';
 
 /** Why a plot cannot be bought right now, or null when it can. */
 export function landError(state: GameState, plot: number): LandError | null {
   if (!Number.isInteger(plot) || plot < 0 || plot >= PLOT_COUNT) return 'nowhere';
   if (state.owned[plot]) return 'owned';
+  if (plotLand(state, plot) < PLOT_MIN_LAND) return 'sea';
   if (!plotBordersOwned(state, plot)) return 'adjacent';
   if (state.era < regionEra(plotRegion(plot))) return 'era';
   if (state.level < plotLevel(state, plot)) return 'level';
