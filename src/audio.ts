@@ -338,8 +338,8 @@ function ceiling(c: BaseAudioContext): WaveShaperNode {
   return node;
 }
 
-/** `voices` is how many sound now, for the tests and `pnpm sounds`. */
-export function createAudio(): GameAudio & { voices(): number } {
+/** `voices` is how many sound now, and `random` the dice of the world, for the tests and `pnpm sounds`. */
+export function createAudio(random = Math.random): GameAudio & { voices(): number } {
   let ctx: AudioContext | null = null;
   /** Where the taps go in, and what all sound goes out through: 1, or 0 while sound is off. */
   let master: GainNode | null = null;
@@ -494,7 +494,7 @@ export function createAudio(): GameAudio & { voices(): number } {
       if (!ask) worldSounds?.stop(ctx.currentTime);
       else if (ctx.state === 'running' && document.visibilityState === 'visible') {
         // Past the taps' compressor: neither may push the other down.
-        worldSounds ??= new WorldSounds(ctx, gate);
+        worldSounds ??= new WorldSounds(ctx, gate, random);
         worldSounds.update(ctx.currentTime, ask(), MAX_VOICES - voices.length);
       }
     } catch {

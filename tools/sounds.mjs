@@ -1,5 +1,5 @@
 // Renders the game's sounds to WAV files and measures them, because no test can
-// listen: `pnpm sounds <folder>`. Each layer of the world alone at its full level, the
+// listen: `pnpm sounds <folder> [<part of a name> ...]` (without names: all). Each layer of the world alone at its full level, the
 // thunder, every sound of the taps, five scenes of real villages, and all that is loud at
 // once. Runs the game's own code in Playwright's WebKit (Safari's audio engine), offline,
 // so a minute of sound takes seconds. The scenes go through the whole of src/audio.ts: its mix
@@ -23,8 +23,10 @@ import { createServer } from 'vite';
 const RATE = 48000;
 const UNDER_TAP = 5, MOST_PEAK = -1, MOST_VOICES = 6;
 /** Voices and sparks have corners of their own. */
-const CORNERS = { town: 9, fire: 9 }, CLICK = 6;
-const folder = resolve(process.argv.slice(2).find((a) => a !== '--') ?? 'test-results/sounds');
+const CORNERS = 9, CLICK = 6;
+const [to = 'test-results/sounds', ...names] = process.argv.slice(2).filter((a) => a !== '--');
+const folder = resolve(to);
+const asked = ([name]) => names.length === 0 || names.some((part) => name.includes(part));
 mkdirSync(folder, { recursive: true });
 
 // ---- In the page: the game's own code ---------------------------------------------
@@ -60,11 +62,10 @@ async function render({ what, seconds, rate, taps, gap }) {
       get state() { return 'running'; }
       resume() { return Promise.resolve(); }
     };
-    const clock = performance.now, dice = Math.random;
+    const clock = performance.now;
     Object.defineProperty(performance, 'now', { configurable: true, value: () => now * 1000 });
-    Math.random = random;
     const { createAudio } = await import('/src/audio.ts');
-    const audio = createAudio();
+    const audio = createAudio(random);
     audio.unlock();
     let most = 0;
     for (let k = 1; k < seconds * 20; k++) {
@@ -80,7 +81,6 @@ async function render({ what, seconds, rate, taps, gap }) {
     }
     const out = await ctx.startRendering();
     Object.defineProperty(performance, 'now', { configurable: true, value: clock });
-    Math.random = dice;
     return { channels: both(out), most };
   };
 
@@ -158,12 +158,11 @@ async function render({ what, seconds, rate, taps, gap }) {
       for (const b of s.buildings) while (BUILDINGS[b.kind].upgradeTo && LEVEL_OF[b.kind] < 4) b.kind = BUILDINGS[b.kind].upgradeTo;
       s.rev++;
       const { timetable } = await import('/src/render/countryside.ts');
-      // At the western edge of the town, the halt a few tiles off. In half a minute it comes in, stands, and leaves at the end.
-      const home = s.buildings.filter((b) => BUILDINGS[b.kind].housing).sort((a, b) => a.x - b.x)[0];
-      const train = { x: 0, z: home.y - 6, pace: 0, calls: 0 };
+      // In the west, near the halt, with the town behind. In half a minute it comes in, stands, and leaves at the end.
+      const train = { x: 0, z: 52.6, pace: 0, calls: 0 };
       let last = 0;
       return {
-        s, view: { x: home.x, z: home.y, span: 15 }, fits: (sky, season) => season === 'summer' && sky.kind === 'clear' && sky.day > 0.42 && sky.day < 0.6,
+        s, view: { x: 8, z: 50, span: 15 }, fits: (sky, season) => season === 'summer' && sky.kind === 'clear' && sky.day > 0.42 && sky.day < 0.6,
         train: (t) => {
           const { away, pace } = timetable(t + 4);
           if (pace > 0 && away <= 13 && last > 13) train.calls++;
@@ -172,7 +171,7 @@ async function render({ what, seconds, rate, taps, gap }) {
           train.pace = Math.abs(pace);
           return train.pace > 0 ? train : null;
         },
-        play: played([[5, 'tap'], [7, 'harvest'], [7.4, 'harvest', 1.06], [7.8, 'harvest', 1.12], [8.2, 'harvest', 1.18], [13, 'tap'], [15, 'tap'], [16.5, 'place'], [20, 'coin'], [24, 'tap'], [26, 'voice', 1.05],
+        play: played([[5, 'tap'], [7, 'harvest'], [7.4, 'harvest', 1.06], [7.8, 'harvest', 1.12], [8.2, 'harvest', 1.18], [13, 'tap'], [14, 'place'], [20, 'coin'], [24, 'tap'], [26, 'voice', 1.05],
           [31, 'tap'], [33, 'plant'], [33.3, 'plant', 1.05], [33.6, 'plant', 1.1], [38, 'clink'], [41, 'tap'], [43, 'quest'], [46, 'tap'], [48.5, 'place'], [52, 'harvest'], [52.4, 'harvest', 1.06], [56, 'tap']]),
       };
     },
@@ -305,12 +304,20 @@ const GAP = 2.5;
 const LAYERS = [['sea', 40], ['wind', 40], ['rain', 30], ['thunder', 30], ['birds', 40], ['crickets', 30], ['town', 30], ['fire', 30], ['train', 40]];
 const SCENES = [['morning-by-the-bay', 45], ['rainy-night-in-the-town', 45], ['windy-noon-in-the-hills', 45], ['steam-town-by-day-with-the-train', 60], ['hamlet-at-night-by-the-fire', 60]];
 
-const server = await createServer({ configFile: false, root: resolve(import.meta.dirname, '..'), logLevel: 'error', optimizeDeps: { noDiscovery: true }, server: { port: 0, host: '127.0.0.1' } });
+// What the build makes, and nothing here asks for.
+const manifest = { name: 'no-manifest', resolveId: (id) => (id === 'virtual:asset-manifest' ? `\0${id}` : null), load: (id) => (id === '\0virtual:asset-manifest' ? 'export const PACK_FILES = {}, THUMB_FILES = {};' : null) };
+const server = await createServer({ configFile: false, plugins: [manifest], root: resolve(import.meta.dirname, '..'), logLevel: 'error', optimizeDeps: { noDiscovery: true }, server: { port: 0, host: '127.0.0.1' } });
 await server.listen();
 const base = `http://127.0.0.1:${server.httpServer.address().port}`;
 const browser = await webkit.launch();
 const rows = [];
 const broken = [];
+const f = (v) => v.toFixed(1).padStart(7);
+/** A line of the table as soon as it is known: the first is the tap, which the others are held against. */
+function print(r) {
+  console.log(`${r.what.padEnd(42)}${f(r.loud.whole)}${f(r.loud.most)}${f(r.loud.moment)}${f(r.phone.whole)}${f(r.peak)}  ${r.mean.toExponential(0)}  ${f(r.clicks.worst)} at ${r.clicks.at.toFixed(2)} s`
+    + `  ${f(r.loud.moment - rows[0].loud.moment)}` + (r.work ? `   ${r.work.toFixed(2)}% of one core` : '') + (r.most ? `   ${r.most} voices` : '') + (r.about ? `   ${r.about}` : ''));
+}
 /** Measures one sound and keeps the row. The first seconds of the world fade in: `from` is where to begin. */
 function take(what, sound, from, more = {}) {
   const settled = from ? sound.map((c) => c.subarray(from * RATE)) : sound;
@@ -319,6 +326,8 @@ function take(what, sound, from, more = {}) {
     mean: Math.max(...sound.map((c) => Math.abs(mean(c)))), clicks: sound.map((c) => click(c)).reduce((a, b) => (a.worst > b.worst ? a : b)), ...more,
   };
   rows.push(row);
+  if (rows.length === 1) console.log('                                             LUFS  0.4 s  0.05 s  phone   peak   mean     worst click          0.05 s against a tap');
+  print(row);
   if (row.peak > MOST_PEAK) broken.push(`${what}: a peak of ${row.peak.toFixed(1)} dB`);
   if (row.most > MOST_VOICES) broken.push(`${what}: ${row.most} voices at once`);
   return row;
@@ -340,15 +349,15 @@ try {
   });
   const world = (row) => {
     if (row.loud.moment > tap - UNDER_TAP) broken.push(`${row.what}: only ${(tap - row.loud.moment).toFixed(1)} dB below a tap`);
-    if (row.clicks.worst > (CORNERS[row.what] ?? CLICK)) broken.push(`${row.what}: a click of ${row.clicks.worst.toFixed(1)} at ${row.clicks.at.toFixed(2)} s`);
+    if (row.clicks.worst > (/town|fire/.test(row.about ?? row.what) ? CORNERS : CLICK)) broken.push(`${row.what}: a click of ${row.clicks.worst.toFixed(1)} at ${row.clicks.at.toFixed(2)} s`);
   };
-  for (const [what, seconds] of LAYERS) {
+  for (const [what, seconds] of LAYERS.filter(asked)) {
     const { channels, took } = await page.evaluate(render, { what, seconds, rate: RATE });
     const sound = channels.map(floats);
     writeFileSync(join(folder, `${what}.wav`), wav(sound));
     world(take(what, sound, 6, { work: took / seconds / 10 }));
   }
-  for (const [what, seconds] of SCENES) for (const taps of [false, true]) {
+  for (const [what, seconds] of SCENES.filter(asked)) for (const taps of [false, true]) {
     const { channels, about, most } = await page.evaluate(render, { what, seconds, rate: RATE, taps });
     const sound = channels.map(floats);
     const name = taps ? `${what}-with-taps` : what;
@@ -356,42 +365,37 @@ try {
     const row = take(name, sound, 6, { most, about: taps ? '' : about });
     if (!taps) world(row);
   }
-  {
+  if (asked(['busiest'])) {
     const { channels, most } = await page.evaluate(render, { what: 'busiest', seconds: 16, rate: RATE });
     const sound = channels.map(floats);
     writeFileSync(join(folder, 'busiest.wav'), wav(sound));
     take('busiest', sound, 4, { most });
   }
 
-  const f = (v) => v.toFixed(1).padStart(7);
-  console.log('                                             LUFS  0.4 s  0.05 s  phone   peak   mean     worst click          0.05 s against a tap');
-  for (const r of rows) {
-    console.log(`${r.what.padEnd(42)}${f(r.loud.whole)}${f(r.loud.most)}${f(r.loud.moment)}${f(r.phone.whole)}${f(r.peak)}  ${r.mean.toExponential(0)}  ${f(r.clicks.worst)} at ${r.clicks.at.toFixed(2)} s`
-      + `  ${f(r.loud.moment - tap)}` + (r.work ? `   ${r.work.toFixed(2)}% of one core` : '') + (r.most ? `   ${r.most} voices` : '') + (r.about ? `   ${r.about}` : ''));
-  }
+  if (names.length === 0) {
+    // Is a click found at all? The wave breaks off by a hundredth and slides back.
+    const [wind] = (await page.evaluate(render, { what: 'wind', seconds: 10, rate: RATE })).channels.map(floats);
+    for (let i = 8 * RATE; i < wind.length; i++) wind[i] += 0.01 * Math.exp((8 * RATE - i) / 200);
+    const planted = click(wind);
+    console.log(`\nA break of 0.01 planted at 8 s in the wind: ${planted.worst.toFixed(1)} at ${planted.at.toFixed(2)} s`);
 
-  // Is a click found at all? The wave breaks off by a hundredth and slides back.
-  const [wind] = (await page.evaluate(render, { what: 'wind', seconds: 10, rate: RATE })).channels.map(floats);
-  for (let i = 8 * RATE; i < wind.length; i++) wind[i] += 0.01 * Math.exp((8 * RATE - i) / 200);
-  const planted = click(wind);
-  console.log(`\nA break of 0.01 planted at 8 s in the wind: ${planted.worst.toFixed(1)} at ${planted.at.toFixed(2)} s`);
-
-  const { loops, took } = await page.evaluate(render, { what: 'loops', seconds: 1, rate: RATE });
-  console.log('\nLoops: the step over the seam against the usual step, and the loudness of the half second over it against the whole (dB)');
-  for (const { name, rate, channels } of loops) {
-    const x = floats(channels[0]);
-    const n = x.length;
-    let steps = 0;
-    for (let i = 1; i < n; i++) steps += (x[i] - x[i - 1]) ** 2;
-    const power = (from, count) => { let s = 0; for (let i = 0; i < count; i++) s += x[(from + i + n) % n] ** 2; return s / count; };
-    // Twice round, so that the seam lies in the middle.
-    const twice = new Float32Array(n * 2);
-    twice.set(x); twice.set(x, n);
-    const seam = click(twice.subarray(n - rate / 10, n + rate / 10), rate);
-    const quarter = Math.round(rate / 4);
-    console.log(`${name.padEnd(10)}${(n / rate).toFixed(2)} s  step ${(Math.abs(x[0] - x[n - 1]) / Math.sqrt(steps / n)).toFixed(2)}  sharpest corner within 0.1 s ${seam.worst.toFixed(1)}  ${db(power(-quarter, 2 * quarter) / power(0, n)).toFixed(1)} dB  ${(n * 4 / 1e6).toFixed(1)} MB`);
+    const { loops, took } = await page.evaluate(render, { what: 'loops', seconds: 1, rate: RATE });
+    console.log('\nLoops: the step over the seam against the usual step, and the loudness of the half second over it against the whole (dB)');
+    for (const { name, rate, channels } of loops) {
+      const x = floats(channels[0]);
+      const n = x.length;
+      let steps = 0;
+      for (let i = 1; i < n; i++) steps += (x[i] - x[i - 1]) ** 2;
+      const power = (from, count) => { let s = 0; for (let i = 0; i < count; i++) s += x[(from + i + n) % n] ** 2; return s / count; };
+      // Twice round, so that the seam lies in the middle.
+      const twice = new Float32Array(n * 2);
+      twice.set(x); twice.set(x, n);
+      const seam = click(twice.subarray(n - rate / 10, n + rate / 10), rate);
+      const quarter = Math.round(rate / 4);
+      console.log(`${name.padEnd(10)}${(n / rate).toFixed(2)} s  step ${(Math.abs(x[0] - x[n - 1]) / Math.sqrt(steps / n)).toFixed(2)}  sharpest corner within 0.1 s ${seam.worst.toFixed(1)}  ${db(power(-quarter, 2 * quarter) / power(0, n)).toFixed(1)} dB  ${(n * 4 / 1e6).toFixed(1)} MB`);
+    }
+    console.log(`Made on the main thread in ${took.toFixed(0)} ms (the murmur aside: it is worked out off it).\n\n${folder}`);
   }
-  console.log(`Made on the main thread in ${took.toFixed(0)} ms (the murmur aside: it is worked out off it).\n\n${folder}`);
   console.log(broken.length ? `\nBROKEN RULES\n${broken.join('\n')}` : '\nAll rules hold.');
   if (broken.length) process.exitCode = 1;
 } finally {

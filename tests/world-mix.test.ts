@@ -160,7 +160,11 @@ describe('what one hears of the world', () => {
     expect(hear(s, halt).level.train).toBe(0);
     const off = hear(s, { x: 26, z: 20, span: 14 }, go(1));
     expect(off.level.train).toBeGreaterThan(0.1);
-    expect(off.level.train).toBeLessThan(0.5);
+    expect(off.level.train).toBeLessThan(0.7);
+    // In the middle of the town, faintly.
+    const home = hear(s, middle(s), { strikes: 0, train: { x: -10, z: 52.6, pace: 0.6, calls: 0 } }).level;
+    expect(home.train).toBeGreaterThan(0);
+    expect(home.train).toBeLessThan(home.town / 4);
     expect(off.trainSide).toBeLessThan(0);
     expect(hear(s, { x: 80, z: 80, span: 14 }, go(1)).level.train).toBe(0);
   });

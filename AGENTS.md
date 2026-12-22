@@ -345,7 +345,7 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   the world from where the camera is (pure numbers, 0 is no sound; at most `MOST` layers, thunder counted as one), `src/world-sounds.ts` makes it with
   Web Audio: no files, no nodes for what is not heard, changes only by slow curves. What only the picture knows (lightning, the train) comes
   from `GameRenderer.happening`. Nobody can listen in a test: after a change there, or to a tap's sound, run `pnpm sounds <folder>`
-  (`tools/sounds.mjs`), which plays every layer, every tap and five scenes to WAV, measures loudness, peaks, clicks, voices and loop seams, and
+  (`tools/sounds.mjs`; parts of names after it for only those), which plays every layer, every tap and five scenes to WAV, measures loudness, peaks, clicks, voices and loop seams, and
   ends with code 1 when a rule is broken: the loudest 0.05 s of the world at least 5 dB below the tap's (`UNDER_TAP`), the worst click below 6
   (below 9 for the town and the fire, whose voices and sparks have corners of their own).
 - `src/moment.ts` — the order of things when an age begins (light, name, out, there, home) and where the camera is; no three.js, so

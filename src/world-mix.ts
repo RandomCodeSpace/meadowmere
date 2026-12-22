@@ -63,6 +63,8 @@ export const FULL = 1.5;
 export const MOST = 3;
 /** One that is heard gives way only to one this much louder, or two that are nearly equal would take turns. */
 const STAYS = 1.35;
+/** The train comes seldom, the wind is always there: it keeps its place against what is up to this much louder. */
+const SELDOM = 2;
 
 /** How loud the birds and the crickets are through the day: [time of day, level], in between a straight line. */
 const BIRD_HOURS: readonly (readonly [number, number])[] = [[0.19, 0], [0.24, 1], [0.34, 0.85], [0.48, 0.3], [0.64, 0.25], [0.7, 0.45], [0.77, 0]];
@@ -98,8 +100,8 @@ function seasonal(table: Record<Season, number>, year: number): number {
 /** Homes and the hall have a fire at the door in the first two ages (HEARTHS in src/render/lamplight.ts). */
 const OLD_AGES = 2;
 export const hasFire = (kind: BuildingKind): boolean => (BASE_KIND[kind] === 'cottage' || BASE_KIND[kind] === 'townhall') && LEVEL_OF[kind] <= OLD_AGES;
-/** The train is heard this much further than what stands in the village. */
-const TRAIN_CARRIES = 30;
+/** The train is heard this much further than what stands in the village: its halt is some 50 tiles west of the hall, and faintly one hears it there too. */
+const TRAIN_CARRIES = 60;
 
 const shore = { distance: Infinity, side: 0 };
 
@@ -189,7 +191,7 @@ export function worldMix(state: GameState, view: { x: number; z: number; span: n
   for (const places = sky.storm > 0 ? MOST - 1 : MOST; heard > places; heard--) {
     let least: Layer = 'sea', worth = Infinity;
     for (const layer of LAYERS) {
-      const v = level[layer] * (before[layer] > 0 ? STAYS : 1);
+      const v = level[layer] * (before[layer] > 0 ? STAYS : 1) * (layer === 'train' ? SELDOM : 1);
       if (v > 0 && v < worth) { worth = v; least = layer; }
     }
     level[least] = 0;
