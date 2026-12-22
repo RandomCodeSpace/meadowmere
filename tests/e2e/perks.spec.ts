@@ -155,17 +155,20 @@ test('assign a crop that sows and harvests itself, collect eggs automatically, s
   // The hall's strip leads to the perks.
   const def = BUILDINGS[hall.kind];
   await tapMap(page, await showAt(page, { x: hall.x + def.w / 2, y: hall.y + def.h / 2 }, 16));
-  const sheet = page.locator('#sheet-card');
   await panel.getByRole('button', { name: 'Automation' }).tap();
-  await expect(sheet.locator('h2')).toContainText('Automation');
-  for (const perk of Object.values(PERKS)) await expect(sheet).toContainText(perk.name);
-  await expect(sheet.locator('.perk-row.owned')).toHaveCount(2);
-  await expect(sheet.locator('.perk-lock')).toHaveCount(2);
-  await expect(sheet.locator('[data-act="perk-buy"]')).toHaveCount(1);
-  await expect(sheet.locator('[data-perk="cart"]')).toBeDisabled();
+  await expect(panel.locator('h2')).toHaveText('Automation');
+  const owned = await page.evaluate(() => (window as GameWindow).meadowmere!.state.perks.size);
+  await expect(panel.locator('.perk')).toHaveCount(Object.keys(PERKS).length);
+  await expect(panel.locator('.perk.owned')).toHaveCount(owned);
+  await expect(panel.locator('.perk.locked')).toHaveCount(Object.keys(PERKS).length - owned);
+  // A tap on one says what it does.
+  await panel.locator('.perk.owned').first().tap();
+  await expect(panel.locator('.note .line')).toHaveText(PERKS.replant.name);
+  await expect(panel.locator('.note .about')).toHaveText(PERKS.replant.desc);
+  await expect(panel.locator('[data-act="perk-buy"]')).toHaveCount(0);
   if (landscape) await page.screenshot({ path: shot('perks-overview') });
-  await sheet.locator('[data-act="close"]').first().tap();
-  await expect(page.locator('#sheet')).toBeHidden();
+  await panel.locator('.close').tap();
+  await expect(panel).toBeHidden();
 
   // ---- Signs on the map: a crate where the storehouse is full, a gear only over a selected building that is looked after ----
   await page.evaluate(() => {

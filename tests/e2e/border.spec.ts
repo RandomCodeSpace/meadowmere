@@ -108,7 +108,7 @@ test('a tap past the map\'s edge changes nothing in the game', async ({ page }) 
     await expectMapAt(page, at);
     await page.touchscreen.tap(at.x, at.y);
     // A word on what lies there, and nothing selected or opened.
-    await expect(page.locator('#bubble')).toContainText('beyond the valley');
+    await expect(page.locator('#bubble')).toHaveAttribute('data-kind', 'beyond');
     await expect(page.locator('#panel')).toBeHidden();
   }
   expect(await snapshot(page)).toEqual(before);
