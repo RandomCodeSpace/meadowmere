@@ -4,6 +4,7 @@
 import { expect } from '@playwright/test';
 import { lookModel, lookOf } from '../../src/sim/looks';
 import { serialize } from '../../src/sim/save';
+import { insertBuilding, newGame, TOWNHALL_X, TOWNHALL_Y } from '../../src/sim/state';
 import { buildBenchmarkVillage, BENCH_SEED } from '../../tools/perf/village';
 import { SAVE_KEY, openGame, snapshot, test, waitForGame, type GameWindow } from './helpers';
 
@@ -111,7 +112,27 @@ test('a village keeps drawing its newest loaded looks while the next age is stil
     await route.continue();
   });
 
-  // Start as a Hamlet (age 1) with a town hall and a field ready to step into Village (age 2).
+  // Start as a Hamlet (age 1) with a hall, cottage with residents, street pieces and an L-shaped fence corner.
+  const hamlet = newGame(20261222);
+  const clearAndPut = (kind: Parameters<typeof insertBuilding>[1], x: number, y: number): number => {
+    const def = hamlet.byId.get(hamlet.grid[y * 96 + x]!) ?? null;
+    if (def) {
+      hamlet.buildings = hamlet.buildings.filter((b) => b.id !== def.id);
+      hamlet.byId.delete(def.id);
+      for (let i = 0; i < hamlet.grid.length; i++) if (hamlet.grid[i] === def.id) hamlet.grid[i] = 0;
+    }
+    return insertBuilding(hamlet, kind, x, y).id;
+  };
+  const fenceCornerId = clearAndPut('fence', TOWNHALL_X - 3, TOWNHALL_Y + 3);
+  const fenceStraightId = clearAndPut('fence', TOWNHALL_X - 4, TOWNHALL_Y + 3);
+  clearAndPut('fence', TOWNHALL_X - 3, TOWNHALL_Y + 2);
+  const lampId = clearAndPut('lamp', TOWNHALL_X - 2, TOWNHALL_Y + 3);
+  const cartId = clearAndPut('cart', TOWNHALL_X - 1, TOWNHALL_Y + 3);
+  const benchId = clearAndPut('bench', TOWNHALL_X, TOWNHALL_Y + 3);
+  await page.addInitScript(({ key, data }) => {
+    if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify(data));
+  }, { key: SAVE_KEY, data: serialize(hamlet, Date.now()) });
+
   await openGame(page);
 
   // Move the village to era 1 (Village -> age 2) while models-a2.bin is still held in flight.
@@ -124,38 +145,76 @@ test('a village keeps drawing its newest loaded looks while the next age is stil
   });
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
 
-  // While age 2 is still loading, no building is missing or a placeholder: every look falls back to age 1.
-  const whileLoading = await page.evaluate(() => {
+  // While age 2 is still loading, no building, fence, street piece or villager uses a placeholder: all fall back to age 1.
+  const ids = { fenceCornerId, fenceStraightId, lampId, cartId, benchId };
+  const whileLoading = await page.evaluate((ref) => {
     const g = (window as GameWindow).meadowmere!;
     const r = g.renderer as unknown as {
       buildingModel(id: number): string | undefined;
-      models: { has(key: string): boolean; hasAge(age: number): boolean };
+      citizenAge: number;
+      models: { has(key: string): boolean; hasAge(age: number): boolean; placeholderKeys: readonly string[] };
     };
     return {
       hasAge2: r.models.hasAge(2),
+      placeholders: r.models.placeholderKeys,
       hall: r.buildingModel(g.state.buildings.find((b) => b.kind === 'townhall_2')!.id),
+      fenceCorner: r.buildingModel(ref.fenceCornerId),
+      fenceStraight: r.buildingModel(ref.fenceStraightId),
+      lamp: r.buildingModel(ref.lampId),
+      cart: r.buildingModel(ref.cartId),
+      bench: r.buildingModel(ref.benchId),
+      citizenAge: r.citizenAge,
       missing: g.state.buildings.filter((b) => {
         const key = r.buildingModel(b.id);
         return key !== undefined && !r.models.has(key);
       }).length,
     };
+  }, ids);
+  expect(whileLoading).toEqual({
+    hasAge2: false,
+    placeholders: [],
+    hall: 'townhall_a1',
+    fenceCorner: 'fence_corner_a1',
+    fenceStraight: 'fence_a1',
+    lamp: 'lamp_a1',
+    cart: 'cart_a1',
+    bench: 'bench_a1',
+    citizenAge: 1,
+    missing: 0,
   });
-  expect(whileLoading.hasAge2).toBe(false);
-  expect(whileLoading.hall).toBe('townhall_a1');
-  expect(whileLoading.missing).toBe(0);
 
-  // Release models-a2.bin and verify the hall swaps seamlessly to townhall_a2 with zero errors.
+  // Release models-a2.bin and verify every building, fence, street piece and villager swaps seamlessly to age 2.
   releaseAge2();
-  await expect.poll(() => page.evaluate(() => {
+  await expect.poll(() => page.evaluate((ref) => {
     const g = (window as GameWindow).meadowmere!;
     const r = g.renderer as unknown as {
       buildingModel(id: number): string | undefined;
-      models: { has(key: string): boolean; hasAge(age: number): boolean };
+      citizenAge: number;
+      models: { has(key: string): boolean; hasAge(age: number): boolean; placeholderKeys: readonly string[] };
     };
     const hall = g.state.buildings.find((b) => b.kind === 'townhall_2')!;
-    const key = r.buildingModel(hall.id);
-    return { hasAge2: r.models.hasAge(2), key, loaded: key ? r.models.has(key) : false };
-  }), { timeout: 15_000 }).toEqual({ hasAge2: true, key: 'townhall_a2', loaded: true });
+    return {
+      hasAge2: r.models.hasAge(2),
+      placeholders: r.models.placeholderKeys,
+      hall: r.buildingModel(hall.id),
+      fenceCorner: r.buildingModel(ref.fenceCornerId),
+      fenceStraight: r.buildingModel(ref.fenceStraightId),
+      lamp: r.buildingModel(ref.lampId),
+      cart: r.buildingModel(ref.cartId),
+      bench: r.buildingModel(ref.benchId),
+      citizenAge: r.citizenAge,
+    };
+  }, ids), { timeout: 15_000 }).toEqual({
+    hasAge2: true,
+    placeholders: [],
+    hall: 'townhall_a2',
+    fenceCorner: 'fence_corner_a2',
+    fenceStraight: 'fence_a2',
+    lamp: 'lamp_a2',
+    cart: 'cart_a2',
+    bench: 'bench_a2',
+    citizenAge: 2,
+  });
 
   expect(errors).toEqual([]);
   await context.close();

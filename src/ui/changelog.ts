@@ -18,9 +18,13 @@ export const CHANGELOG: ChangeEntry[] = [
     date: '22 December',
     items: [
       'Faster startup and smaller downloads: menu pictures are much lighter, and later ages load in the background as your village grows.',
+      'Trees, bushes and rocks look natural: leafy crowns, layered pines and weathered stone. Pines stay green in autumn.',
       'Every building has a new look for each era, from straw huts to brick and copper. More than 30 kinds of building change shape.',
       'A building you have not improved keeps an older look, so you see at once what is left behind.',
       'Saws, cranes, windmills and steam engines move. Lamps and light bulbs glow after dark.',
+      'The streets change with every era too: earth, gravel, cobbles, brick with rails, then smooth streets with a white line.',
+      'Lamps, fences, carts and benches change with the era, and lamps now light the ground around them at night.',
+      'Your villagers have new faces and dress for their era: straw hats and tunics, hoods, aprons, top hats, then summer dresses and boaters.',
       'Build, Plant and every building now open as one slim strip along the bottom, so you always see your village.',
       'Tap a number at the top to see where it comes from and what uses it.',
       'Build has five groups: Homes, Farm, Work, Water and Pretty. Slide a row sideways to see more.',

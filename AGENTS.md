@@ -74,6 +74,13 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   `looks.ts` says which of the seven ages a building is drawn in: `<kind>_a<age>` (`LOOK_FROM` lists the kinds and
   their first age). Kept up to date it wears its era's age, and each tier it is behind takes it one age back. Ages past
   the last era stay out of the pack (`LAST_AGE`).
+  To add anything else with looks by age (fences, villagers, ships, vehicles), name its GLBs `<stem>_a<1..7>` (with
+  optional `_2`..`_9` look-alikes and `__<part>` moving parts), include every age up to `LAST_AGE` in `allModelKeys()`
+  (`src/render/pack.ts`) and any menu pictures in `thumbnailKeys()`. `ageLookOf` (`looks.ts`) and `packAgeOf` (`pack.ts`)
+  then place each model and its moving parts into `models-a<age>.bin` automatically—nothing age-keyed may stay in
+  `models-base.bin`. Every caller in `src/render/` must pass age-keyed names through `models.resolve(key)` (or
+  `models.resolveAge(age, templates)` when multiple parts such as a villager's body and head must share one loaded age),
+  and re-check when `models.version` advances so fallbacks swap cleanly once the age pack arrives.
   `weather.ts` is the time of day and the weather: both follow from the seed and `state.time` alone
   (nothing saved), except that "Follow my clock" sets `state.localClock` every frame. Rain waters
   crops and clear daytime skies lift happiness (numbers in `defs.ts`).
@@ -143,6 +150,10 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   `pick.ts` finds what a finger touches: the nearest model as drawn along the line of sight
   (`GameRenderer.pickBuilding`), floating markers first. With no tool in hand taps go through it, never
   straight to the ground tile, which lies behind a roof; tools still work on the ground.
+  `paths.ts` paints the paths in the ground's own shader, in one of the seven `PATH_STYLES` (`EraDef.path`): each
+  path tile carries a code of its neighbours (`pathCode`), from which the shader draws kerbs, round corners, ruts,
+  rails and lines, over the grass. `lamplight.ts` is the light lamps throw on the ground (a small texture, laid out
+  with the glows of `GLOWS`, which are listed by model).
 - `src/input/` — touch and mouse gestures. A tap acts at once; a second one within `DOUBLE_TAP_MS` zooms.
 - `src/ui/` — the DOM interface drawn over the canvas. **Read `docs/menus.md` before you touch a menu.**
   The game is always landscape: canvas and interface sit on one `#stage`, which `styles.css` turns a quarter
@@ -170,6 +181,8 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   `art/thumbs` (256 px PNG). These are the sources; the game never loads them directly.
 - `art/agekit.py` — the materials, pieces and rules of the seven ages; `art/build_ages_*.py` build every kind in every
   age from it. A new building needs its looks there and a line in `LOOK_FROM`.
+- `art/build_people.py` — the villagers: two bodies and three hats for each age, and the heads every age shares. In a body
+  plain white is the cloth that takes the villager's colour (`CLOTH_COLORS`); `markDyed` in `models.ts` keeps the rest.
 - `tools/assets.mjs` — plain Node, no dependencies, run by a Vite plugin on every `pnpm dev` and
   `pnpm build`: packs every GLB into one gzipped `models.bin` (read by `src/render/pack.ts`) and
   ships 176 px copies of only the thumbnails the menus show. Nothing generated is committed, so it

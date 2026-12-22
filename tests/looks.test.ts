@@ -1,11 +1,11 @@
 // The looks of the ages: which one a building wears, and that the art has them all.
 import { describe, expect, it, vi } from 'vitest';
 import { readModel } from '../tools/assets.mjs';
-import { BUILDINGS, ERAS, type BuildingKind } from '../src/sim/defs';
-import { LAST_AGE, LOOK_FROM, familyBase, lookAge, lookKeys, lookModel, lookOf, neededAges, nextAgeFor } from '../src/sim/looks';
-import { ModelLibrary, markBuilding } from '../src/render/models';
+import { BUILDINGS, CITIZEN_BODIES, CITIZEN_HEADS, CLOTH_COLORS, CLOTH_SHADES, ERAS, type BuildingKind } from '../src/sim/defs';
+import { allModelKeys, type PackedModel } from '../src/render/pack';
+import { LAST_AGE, LOOK_FROM, ageLookOf, citizenModel, cornerModel, familyBase, lookAge, lookKeys, lookModel, lookOf, neededAges, nextAgeFor } from '../src/sim/looks';
+import { DYED_MARK, ModelLibrary, markBuilding, markDyed } from '../src/render/models';
 import { motionOf, movesByItself } from '../src/render/motion';
-import type { PackedModel } from '../src/render/pack';
 
 const kinds = (Object.keys(BUILDINGS) as BuildingKind[]).filter((kind) => LOOK_FROM[familyBase(kind)]);
 
@@ -26,7 +26,19 @@ describe('looks of the ages', () => {
     // Some buildings only come into the world in a later age.
     expect(lookAge('mine', 0)).toBe(4);
     expect(lookAge('tree_oak', 2)).toBe(0);
-    expect(lookModel('fence', 2)).toBeNull();
+    expect(lookModel('stone_wall', 2)).toBeNull();
+  });
+
+  it('changes the whole street with the era: lamps, fences, carts and benches have no tiers', () => {
+    for (const kind of ['lamp', 'fence', 'cart', 'bench'] as const) {
+      expect(ERAS.map((_, era) => lookModel(kind, era))).toEqual(ERAS.map((_, era) => `${kind}_a${era + 1}`));
+    }
+    expect(cornerModel('fence', 2)).toBe('fence_corner_a3');
+    expect(cornerModel('stone_wall', 2)).toBe('stone_wall_corner');
+    expect(cornerModel('bunting', 2)).toBeNull();
+    expect(lookOf('fence_corner_a3')).toEqual({ kind: 'fence', age: 3 });
+    expect(lookKeys()).toContain('fence_corner_a5');
+    expect(lookKeys(true)).not.toContain('fence_corner_a5');
   });
 
   it('never takes a building back an age when the village moves on or the building improves', () => {
@@ -59,6 +71,27 @@ describe('looks of the ages', () => {
     expect([colors[2], colors[5], colors[8], colors[11]].map((v) => v! > 1)).toEqual([true, false, false, true]);
   });
 
+  it('dresses the villagers of every age, in clothes the art has made and colours of the age', () => {
+    const packed = allModelKeys();
+    for (let age = 1; age <= LAST_AGE; age++) {
+      const wardrobe = [...CITIZEN_BODIES, ...CITIZEN_HEADS].map((name) => citizenModel(name, age));
+      for (const key of wardrobe) {
+        expect(readModel(key), key).not.toBeNull();
+        expect(packed).toContain(key);
+      }
+      expect(wardrobe.filter((key) => key.includes(`_a${age}`))).toHaveLength(5);
+    }
+    expect(packed).not.toContain(`citizen_body_a${LAST_AGE + 1}`);
+    expect(CLOTH_COLORS.length).toBeGreaterThanOrEqual(LAST_AGE);
+    for (const colors of CLOTH_COLORS) expect(new Set(colors).size).toBe(CLOTH_SHADES);
+  });
+
+  it('lets only the white cloth of a villager take their own colour, in any shade', () => {
+    const colors = new Float32Array([1, 1, 1, 0.55, 0.55, 0.55, 1, 0.9, 0.72, 0.08, 0.036, 0.023]);
+    markDyed(colors);
+    expect([1, 4, 7, 10].map((g) => colors[g]! >= DYED_MARK)).toEqual([false, false, true, true]);
+  });
+
   it('knows how each part moves, and leaves doors to the finger', () => {
     expect(motionOf('windmill_a3__sails')?.way).toBe('wind');
     expect(motionOf('water_mill_a4__wheel')?.way).toBe('river');
@@ -84,16 +117,76 @@ describe('looks of the ages', () => {
       colors: new Float32Array([0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5]),
       lit: null,
     });
+    expect(ageLookOf('cottage_a4_2')).toEqual({ stem: 'cottage', age: 4, suffix: '_2' });
+    expect(ageLookOf('fence_corner_a3')).toEqual({ stem: 'fence_corner', age: 3, suffix: '' });
+    expect(ageLookOf('citizen_body_a2_2')).toEqual({ stem: 'citizen_body', age: 2, suffix: '_2' });
+    expect(ageLookOf('citizen_head_a5_3')).toEqual({ stem: 'citizen_head', age: 5, suffix: '_3' });
+    expect(ageLookOf('ship_a4__wheel')).toEqual({ stem: 'ship', age: 4, suffix: '' });
+    expect(ageLookOf('wagon_a2')).toEqual({ stem: 'wagon', age: 2, suffix: '' });
+    for (const plain of ['tree_oak_2', 'citizen_head_baker', 'stone_wall_corner', 'barn_a9']) {
+      expect(ageLookOf(plain), plain).toBeNull();
+    }
+
     const lib = new ModelLibrary();
-    lib.assemble([stub('cottage_a1'), stub('cottage_a2')]);
+    lib.assemble([
+      stub('cottage_a1'), stub('cottage_a2'),
+      stub('fence_a1'), stub('fence_corner_a1'), stub('lamp_a1'), stub('cart_a1'), stub('bench_a1'),
+      stub('ship_a1'), stub('wagon_a1'),
+      ...CITIZEN_BODIES.map((t) => stub(citizenModel(t, 1))),
+      ...CITIZEN_HEADS.map((t) => stub(citizenModel(t, 1))),
+    ]);
     const v1 = lib.version;
-    // Target age 4 is not loaded yet: resolve returns the newest loaded look (a2).
+    // Target age 4 is not loaded yet: resolve returns the newest loaded look for every age-keyed family.
     expect(lib.resolve('cottage_a4')).toBe('cottage_a2');
     expect(lib.resolve('cottage_a2')).toBe('cottage_a2');
+    expect(lib.resolve('fence_a4')).toBe('fence_a1');
+    expect(lib.resolve('fence_corner_a4')).toBe('fence_corner_a1');
+    expect(lib.resolve('lamp_a4')).toBe('lamp_a1');
+    expect(lib.resolve('cart_a4')).toBe('cart_a1');
+    expect(lib.resolve('bench_a4')).toBe('bench_a1');
+    expect(lib.resolve('ship_a4')).toBe('ship_a1');
+    expect(lib.resolve('wagon_a4')).toBe('wagon_a1');
+
+    // Villager bodies and heads resolve together: if only bodies of age 3 exist, stay on age 1.
+    const wardrobe = [...CITIZEN_BODIES, ...CITIZEN_HEADS];
+    lib.assemble(CITIZEN_BODIES.map((t) => stub(citizenModel(t, 3))));
+    expect(lib.resolveAge(3, wardrobe)).toBe(1);
+    lib.assemble(CITIZEN_HEADS.filter((t) => t.includes('#')).map((t) => stub(citizenModel(t, 3))));
+    expect(lib.resolveAge(3, wardrobe)).toBe(3);
+
     // When age 4 arrives, version advances and resolve returns the exact target look.
-    lib.assemble([stub('cottage_a4')]);
+    lib.assemble([stub('cottage_a4'), stub('fence_a4'), stub('fence_corner_a4'), stub('ship_a4')]);
     expect(lib.version).toBeGreaterThan(v1);
     expect(lib.resolve('cottage_a4')).toBe('cottage_a4');
+    expect(lib.resolve('fence_a4')).toBe('fence_a4');
+    expect(lib.resolve('fence_corner_a4')).toBe('fence_corner_a4');
+    expect(lib.resolve('ship_a4')).toBe('ship_a4');
+    expect(lib.placeholderKeys).toEqual([]);
+  });
+
+  it('never lets a renderer pass an age-keyed look straight to models.get without resolve', () => {
+    const renderSources = import.meta.glob('../src/render/*.ts', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
+    const violations: string[] = [];
+    const directAgeGet = /models\.(?:get|screen|far)\(\s*(?!this\.models\.resolve|models\.resolve)(?:(?:lookModel|cornerModel|citizenModel)\s*\(|[^)]*(?:_a[1-7]\b|_a\$\{|\.main\.model|\.extra\.model))/g;
+    for (const [file, source] of Object.entries(renderSources)) {
+      if (file.endsWith('/models.ts') || file.endsWith('/pack.ts')) continue;
+      for (const match of source.matchAll(directAgeGet)) {
+        const line = source.slice(0, match.index).split('\n').length;
+        violations.push(`${file}:${line}: ${match[0]}`);
+      }
+      // Every boundaryLook .model read in a renderer must pass through models.resolve(...).
+      for (const match of source.matchAll(/\blook\.(?:main|extra\??)\.model\b/g)) {
+        const before = source.slice(Math.max(0, (match.index ?? 0) - 24), match.index);
+        if (!/resolve\(\s*$/.test(before)) {
+          const line = source.slice(0, match.index).split('\n').length;
+          violations.push(`${file}:${line}: un-resolved ${match[0]}`);
+        }
+      }
+    }
+    expect(
+      violations,
+      'Every age-keyed model lookup in src/render/ must go through models.resolve(...) (or models.resolveAge(...) for paired parts); see AGENTS.md.',
+    ).toEqual([]);
   });
 
   it('keeps playing, stops retrying after a few failures, and resumes on reconnect', async () => {

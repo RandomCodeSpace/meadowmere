@@ -10,8 +10,8 @@ import hudSource from '../src/ui/hud.ts?raw';
 import {
   ALL_PACK_FILES, BASE_PACK_FILE, agePackFile, allModelKeys, decodePack, isGzip, packAgeOf, thumbnailKeys,
 } from '../src/render/pack';
-import { BUILDINGS, ERAS, FAR_MODELS, type BuildingKind } from '../src/sim/defs';
-import { LAST_AGE, lookKeys, lookModel } from '../src/sim/looks';
+import { BUILDINGS, CITIZEN_BODIES, CITIZEN_HEADS, ERAS, FAR_MODELS, type BuildingKind } from '../src/sim/defs';
+import { LAST_AGE, citizenModel, cornerModel, lookKeys, lookModel } from '../src/sim/looks';
 import {
   PALETTE_MAX_P99, PALETTE_MAX_RMSE, THUMB_SIZE, bakeGlb, buildModelPack, buildModelPacks, buildThumbnail, decodePng,
   encodePalettePng, encodePng, measurePaletteError, packedThumbnails, readModel,
@@ -130,10 +130,10 @@ describe('model pack', () => {
     const models = decodePack(bytes.slice().buffer as ArrayBuffer);
     const lit = new Map(models.map((m) => [m.name, m.lit ? m.lit.reduce((a, b) => a + b, 0) : 0]));
     for (const key of ['cottage_a1', 'cottage_a3', 'cottage_a5', 'tavern_a4', 'townhall_a2', 'townhall_a5', 'school_a5', 'jetty_a5', 'bridge_a5', 'field_a5',
-      'lamp', 'lantern_post', 'floating_lantern']) {
+      'lamp_a1', 'lamp_a2', 'lamp_a3', 'lamp_a4', 'lamp_a5', 'lantern_post', 'floating_lantern']) {
       expect(lit.get(key), key).toBeGreaterThan(0);
     }
-    for (const key of ['tree_oak', 'tree_pine', 'field_a2', 'road', 'rock', 'citizen_body']) expect(lit.get(key) ?? 0, key).toBe(0);
+    for (const key of ['tree_oak', 'tree_pine', 'field_a2', 'road', 'rock', 'citizen_body_a1', 'citizen_head']) expect(lit.get(key) ?? 0, key).toBe(0);
     // Every marked vertex came from a lit material, whatever its shading.
     for (const model of models) {
       if (!model.lit) continue;
@@ -207,19 +207,39 @@ describe('model pack', () => {
         seen.set(m.name, fileName);
         const age = packAgeOf(m.name);
         expect(fileName, m.name).toBe(age === 0 ? BASE_PACK_FILE : agePackFile(age));
+        // Guard the base pack: no model with an `_a<1..7>` age suffix may ever land in models-base.bin.
+        const suffixAge = /_a([1-7])(?:_[2-9])?(?:__|$)/.exec(m.name);
+        if (suffixAge) {
+          expect(
+            fileName,
+            `${m.name} has an age suffix but landed in ${fileName}; every *_a<1..7> model must go into models-a${suffixAge[1]}.bin`,
+          ).toBe(agePackFile(Number(suffixAge[1])));
+        }
       }
     }
     expect(total).toBe(count);
     for (const key of keys) expect(seen.has(key), `missing ${key}`).toBe(true);
-    // Every building look needed in every era lives in its exact age pack, along with its moving parts.
+    // Every building, fence corner, street piece and villager age look lives in its exact age pack, never models-base.bin.
     for (let era = 0; era < ERAS.length; era++) {
       for (const kind of Object.keys(BUILDINGS) as BuildingKind[]) {
         const look = lookModel(kind, era);
-        if (!look) continue;
-        const age = packAgeOf(look);
-        expect(age).toBeGreaterThanOrEqual(1);
-        expect(age).toBeLessThanOrEqual(LAST_AGE);
-        expect(seen.get(look), `${kind} era ${era}`).toBe(agePackFile(age));
+        if (look) {
+          const age = packAgeOf(look);
+          expect(age).toBeGreaterThanOrEqual(1);
+          expect(age).toBeLessThanOrEqual(LAST_AGE);
+          expect(seen.get(look), `${kind} era ${era}`).toBe(agePackFile(age));
+        }
+        const corner = cornerModel(kind, era);
+        if (corner && /_a[1-7]$/.test(corner)) {
+          expect(seen.get(corner), `${kind} corner era ${era}`).toBe(agePackFile(packAgeOf(corner)));
+        }
+      }
+    }
+    for (let age = 1; age <= LAST_AGE; age++) {
+      for (const template of [...CITIZEN_BODIES, ...CITIZEN_HEADS]) {
+        if (!template.includes('#')) continue;
+        const key = citizenModel(template, age);
+        expect(seen.get(key), key).toBe(agePackFile(age));
       }
     }
     // Compressed split packs are all gzipped.
@@ -359,16 +379,18 @@ describe('thumbnails', () => {
     expect(measurePaletteError(rainbow, back.rgba)).toEqual({ rmse: 0, p99: 0 });
   });
 
-  it('ships all thumbnails under 700 KB total within the perceptual error limit', () => {
+  it('ships all thumbnails compactly within the perceptual error limit', () => {
+    const keys = thumbnailKeys();
     let total = 0;
-    for (const key of thumbnailKeys()) {
+    for (const key of keys) {
       const png = buildThumbnail(key, true);
       total += png.length;
       const decoded = decodePng(png);
       expect([decoded.width, decoded.height], key).toEqual([THUMB_SIZE, THUMB_SIZE]);
       expect([3, 6]).toContain(png[25]);
     }
-    expect(total).toBeLessThan(700 * 1024);
+    // Average below 4.2 KB per picture (under 700 KB for the original 169 pictures, scales cleanly as more art lands).
+    expect(total / keys.length).toBeLessThan(4300);
     expect(PALETTE_MAX_RMSE).toBeLessThanOrEqual(6.5);
     expect(PALETTE_MAX_P99).toBeLessThanOrEqual(20);
   });

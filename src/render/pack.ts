@@ -26,11 +26,11 @@
 
 // Node runs this file directly in the build tool, so the import names the file in full.
 import {
-  ANIMAL_VARIANTS, BOUNDARY_CORNERS, BUILDINGS, FAR_MODELS, CITIZEN_BODIES, CITIZEN_CHILD_BODY, CITIZEN_CHILD_HEAD, CITIZEN_HEADS,
+  ANIMAL_VARIANTS, BOUNDARY_CORNERS, BUILDINGS, FAR_MODELS, CITIZEN_BODIES, CITIZEN_CHILD_HEAD, CITIZEN_HEADS,
   CITIZEN_JOB_HEADS, CROP_ORDER, MODEL_VARIANTS, STAND_INS,
   type BuildingKind,
 } from '../sim/defs.ts';
-import { LAST_AGE, LOOK_FROM, familyBase, lookKeys, lookModel, lookOf } from '../sim/looks.ts';
+import { LAST_AGE, LOOK_FROM, ageLookOf, citizenModel, cornerModel, familyBase, lookKeys, lookModel, lookOf } from '../sim/looks.ts';
 
 export const PACK_MAGIC = 0x4b504d4d; // "MMPK"
 export const PACK_VERSION = 1;
@@ -43,7 +43,7 @@ export const ALL_PACK_FILES: readonly string[] = [BASE_PACK_FILE, ...AGE_PACK_FI
 
 /** The age pack (1..LAST_AGE) a model or moving part belongs to, or 0 for the base pack. */
 export function packAgeOf(name: string): number {
-  return lookOf(name.split('__')[0]!)?.age ?? 0;
+  return ageLookOf(name)?.age ?? 0;
 }
 
 /** Partitions model keys (including moving parts) into base (age 0) and one list per age 1..LAST_AGE. */
@@ -60,7 +60,7 @@ export function splitModelKeys(keys: readonly string[]): { base: string[]; ages:
 }
 
 export const EXTRA_MODELS = [
-  'sprout', 'citizen_body', 'citizen_head',
+  'sprout',
   // The merchant's wagon and the crates of goods by it and by the markets.
   'merchant_wagon', 'produce_crate_wheat', 'produce_crate_eggs', 'produce_crate_wool',
   // Pond life and pets (src/render/life.ts).
@@ -119,9 +119,13 @@ export function allModelKeys(): string[] {
   }
   // Look-alikes of homes, trees and rocks, and the villagers' other bodies and heads.
   for (const variants of Object.values(MODEL_VARIANTS)) keys.push(...variants!);
-  keys.push(...CITIZEN_BODIES, ...CITIZEN_HEADS, ...Object.values(CITIZEN_JOB_HEADS), CITIZEN_CHILD_BODY, CITIZEN_CHILD_HEAD);
+  for (let age = 1; age <= LAST_AGE; age++) for (const name of [...CITIZEN_BODIES, ...CITIZEN_HEADS]) keys.push(citizenModel(name, age));
+  keys.push(...Object.values(CITIZEN_JOB_HEADS), CITIZEN_CHILD_HEAD);
   // Corner pieces of fences and walls.
-  for (const corner of Object.values(BOUNDARY_CORNERS)) if (corner) keys.push(corner);
+  for (const kind of Object.keys(BOUNDARY_CORNERS) as BuildingKind[]) {
+    const corner = cornerModel(kind, 0);
+    if (corner) keys.push(corner);
+  }
   // Hand-made distance models of trees, rocks and bushes.
   for (const model of FAR_MODELS) keys.push(`${model}_far`);
   return [...new Set(keys)];
