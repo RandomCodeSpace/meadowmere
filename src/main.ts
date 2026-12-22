@@ -865,7 +865,8 @@ class Game {
       this.closeBubble();
       return;
     }
-    if (act === 'clear') {
+    if (act === 'open') this.select(b);
+    else if (act === 'clear') {
       this.closeBubble();
       if (isClearableNature(b.kind) && b.id < this.state.wildBelow) this.remove(b);
       else this.hud.requestRemoval(b);
@@ -1573,9 +1574,9 @@ class Game {
     this.guide.ask();
   }
 
-  /** True when a finger on this building should start a harvest stroke: a ripe field or a pen with something to collect. */
+  /** True when a finger on this building should start a harvest stroke: a ripe field or a pen with something to collect, and room for it. A tap on a full one shows what it waits for. */
   private gatherable(b: Building | null): boolean {
-    if (!b) return false;
+    if (!b || waitsForRoom(this.state, b)) return false;
     return isKind(b.kind, 'field') ? cropStage(this.state, b) === 3 : produceReady(this.state, b);
   }
 
@@ -2159,6 +2160,7 @@ class Game {
       return;
     }
     const c = centreOf(b);
+    if (!marker && waitsForRoom(this.state, b)) this.noRoom(b, 0);
     if (isClearableNature(b.kind)) {
       this.select(null);
       if (b.kind === 'rock') {

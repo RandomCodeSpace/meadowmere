@@ -81,7 +81,7 @@ function obey(state: GameState, ctx: GuideContext, step: GuideStep): void {
     case 'plot': rest(); ctx.plot = step.plots[0]!; return;
     case 'wagon': rest(); ctx.sheet = 'merchant'; return;
     case 'landmark': rest(); ctx.sheet = 'landmark'; return;
-    case 'fish': rest(); expect(catchFish(state, fishNear(state, step.x, step.y, 1)!.place)).toBeTruthy(); return;
+    case 'fish': rest(); expect(catchFish(state, fishNear(state, step.at[0]!.x, step.at[0]!.y, 1)!.place)).toBeTruthy(); return;
     case 'label': expect(removeBuilding(state, ctx.label as number)).toBeTruthy(); return rest();
   }
 }
