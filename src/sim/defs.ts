@@ -1125,6 +1125,8 @@ export const PLOT_SIZE = 12;
 export const PLOTS_X = Math.floor(MAP_W / PLOT_SIZE);
 export const PLOTS_Y = Math.floor(MAP_H / PLOT_SIZE);
 export const PLOT_COUNT = PLOTS_X * PLOTS_Y;
+/** A plot with fewer tiles of land than this lies out in the sea, and is not for sale. */
+export const PLOT_MIN_LAND = 24;
 /** Column and row of the corner (smallest x and y) of the 2×2 block of plots a new village owns. */
 export const START_PLOT_X = Math.floor(PLOTS_X / 2) - 1;
 export const START_PLOT_Y = Math.floor(PLOTS_Y / 2) - 1;

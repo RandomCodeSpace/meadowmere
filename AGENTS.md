@@ -85,7 +85,8 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   (`STAND_INS` in `defs.ts`): remove an entry once its GLB and thumbnail are in `art/`.
   `coast.ts` is the sea in the east (water version 3): the shore, the harbour bay, the river mouth and
   `LIGHTHOUSE`, pure functions of the row and the seed, for rows past the map too (`coastAt`, `seaAt`,
-  `riverAt` for a village). In every row the sea runs from `state.coast[y]` east. Never change its numbers:
+  `riverAt` for a village). In every row the sea runs from `state.coast[y]` east. The bay reaches
+  through the valley nearly to the starting land; a plot with hardly any land is not for sale (`plotLand`, `PLOT_MIN_LAND`). Never change its numbers:
   they are the ground of saved villages. `shore.ts` puts the sea into a village from before it: plots of
   the eastern edge that are owned or built on stay land (`state.headlands`), decided at the first load and
   then saved. Saves never name water version 3 or a sea fish where an older game reads them (it would start

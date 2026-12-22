@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
-  HARBOUR_Y, LIGHTHOUSE, NO_SEA, RIVER_MOUTH_Y, coastAt, coastLine, coastRow, coastRows, mouthRiverTile, riverAt, seaAt, seaTile,
+  HARBOUR_DEPTH, HARBOUR_WIDTH, HARBOUR_Y, LIGHTHOUSE, NO_SEA, RIVER_MOUTH_Y, coastAt, coastLine, coastRow, coastRows, mouthRiverTile, riverAt, seaAt, seaTile,
   type CoastVillage,
 } from '../src/sim/coast';
-import { MAP_H, MAP_W, PLOT_SIZE, RING } from '../src/sim/defs';
+import { MAP_H, MAP_W, PLOT_SIZE, RING, START_PLOT_X } from '../src/sim/defs';
 import { inBounds, riverCentre, riverTile } from '../src/sim/state';
 
 const SEEDS = Array.from({ length: 40 }, (_, i) => i * 7919 + 101);
@@ -34,19 +34,21 @@ describe('the coast', () => {
   it('is smooth, and defined past the map', () => {
     for (const seed of SEEDS) {
       for (let y = -MARGIN; y < MAP_H + MARGIN; y += 0.5) {
-        expect(Math.abs(coastLine(y + 0.5, seed) - coastLine(y, seed))).toBeLessThan(1);
+        // Steep only along the two sides of the bay.
+        const most = Math.abs(y - HARBOUR_Y) < 3 * HARBOUR_WIDTH ? 0.45 * HARBOUR_DEPTH / HARBOUR_WIDTH : 1;
+        expect(Math.abs(coastLine(y + 0.5, seed) - coastLine(y, seed))).toBeLessThan(most);
       }
     }
   });
 
-  it('gives the sea about the outer third of the eastern region, and never the valley', () => {
+  it('gives the sea about the outer third of the eastern region, and of the valley only the bay', () => {
     for (const seed of SEEDS) {
       let sea = 0;
       for (let y = 0; y < MAP_H; y++) {
-        expect(coastRow(y, seed)).toBeGreaterThan(MAP_W - RING + 1);
+        expect(coastRow(y, seed)).toBeGreaterThan(Math.abs(y - HARBOUR_Y) <= 7 ? 60 : MAP_W - RING);
         expect(seaTile(coastRow(y, seed), y, seed)).toBe(true);
         expect(seaTile(coastRow(y, seed) - 1, y, seed)).toBe(false);
-        sea += Math.max(0, MAP_W - coastRow(y, seed));
+        sea += Math.max(0, MAP_W - Math.max(MAP_W - RING, coastRow(y, seed)));
       }
       expect(sea / (RING * MAP_H)).toBeGreaterThan(0.25);
       expect(sea / (RING * MAP_H)).toBeLessThan(0.42);
@@ -58,6 +60,9 @@ describe('the coast', () => {
     for (const seed of SEEDS) {
       expect(coastRow(HARBOUR_Y, seed)).toBeLessThan(coastRow(HARBOUR_Y - 16, seed) - 3);
       expect(coastRow(HARBOUR_Y, seed)).toBeLessThan(coastRow(HARBOUR_Y + 14, seed) - 3);
+      // Nearly to the land the village starts with, and never into it.
+      expect(coastRow(HARBOUR_Y, seed) - (START_PLOT_X + 2) * PLOT_SIZE).toBeGreaterThanOrEqual(2);
+      expect(coastRow(HARBOUR_Y, seed) - (START_PLOT_X + 2) * PLOT_SIZE).toBeLessThanOrEqual(6);
       for (const waterVersion of [1, 3]) {
         const village = { seed, waterVersion, headlands: 0 };
         for (let dy = -1; dy <= 1; dy++) {

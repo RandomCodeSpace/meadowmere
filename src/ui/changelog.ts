@@ -27,6 +27,8 @@ export const CHANGELOG: ChangeEntry[] = [
       'Rearrange your village for free. Tap the hammer on the map, or Move on a building, then drag it where you like.',
       'In edit mode, put buildings, paths and fences into the tray while you make room. Nothing changes until you tap Done.',
       'The map button opens a map of your valley. Tap a place to go there, or a button to find ripe crops, unhappy homes, land for sale or the caravan.',
+      'A new village lies by the sea: a bay reaches nearly to the town hall, with fish of its own. Your village keeps all its land.',
+      'A tap on a fish catches it, even with a duck swimming beside it.',
       'A tap now opens the building you see, even in a crowded village. Tap twice to zoom in, and twice again to zoom out.',
       'Swipe through the Build cards. Slide a building to the edge of the screen to move the map along.',
       'New pictures for crops, goods, tools and moods, made like the village itself.',

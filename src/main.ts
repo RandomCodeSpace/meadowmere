@@ -12,6 +12,7 @@ import {
   BASE_KIND, BUILDINGS, CANAL_DIG_SECONDS, CROPS, ERAS, FISH, FISH_REACH, GOOD_INFO, IRRIGATION_GROWTH,
   IRRIGATION_RADIUS, MAP_H, MAP_W, REFUND, REGION_INFO, PERKS, type PerkKind, ROCK_STONE, TREE_REGROW_SECONDS, TREE_WOOD, TICK, isKind, type BuildingKind, type CropKind, type GoodKind,
 } from './sim/defs';
+import { SEA_VERSION } from './sim/coast';
 import { catchError, catchFish, collectBatch, fishNear } from './sim/water';
 import { fairMorningSeed } from './sim/weather';
 import { regionEra } from './sim/eras';
@@ -506,8 +507,10 @@ class Game {
     const view = this.renderer.view;
     const hall = townHall(this.state);
     const at = hall ? centreOf(hall) : { x: MAP_W / 2, y: MAP_H / 2 };
-    view.x = at.x;
-    view.z = at.y;
+    // With the hall, the harbour bay (see src/sim/coast.ts) of a village made by the sea.
+    const sea = this.state.waterVersion >= SEA_VERSION;
+    view.x = at.x + (sea ? 4 : 0);
+    view.z = at.y - (sea ? 2 : 0);
     view.span = stage.width < stage.height ? 12 : ZOOM_USUAL;
     this.renderer.applyView();
     // On a short screen the menus open along the bottom half: start with the hall above the middle.
@@ -1361,6 +1364,17 @@ class Game {
     return true;
   }
 
+  /** True when a finger is nearer to a fish's shadow than to the duck at ground point (x, y), as both show on the screen. */
+  private fishNearer(p: Point, x: number, y: number): boolean {
+    const fish = fishNear(this.state, p.gx, p.gy, 0.95);
+    if (!fish) return false;
+    const away = (gx: number, gy: number, height: number): number => {
+      const at = this.renderer.groundToScreen(gx, gy, height);
+      return Math.hypot(at.x - p.sx, at.y - p.sy);
+    };
+    return away(fish.x + 0.5, fish.y + 0.5, 0) < away(x, y, 0.16);
+  }
+
   /**
    * A tap on a fish's shadow: caught, when somewhere to fish from is near;
    * otherwise it darts off and the player is told what fishing needs.
@@ -1487,7 +1501,7 @@ class Game {
       if (error !== 'owned') {
         const r = plotRect(plot);
         const region = regionAt(r.x + Math.floor(r.w / 2), r.y + Math.floor(r.h / 2));
-        this.hud.toast(error === 'coins' ? 'Not enough coins' : error === 'level' ? 'Not unlocked yet'
+        this.hud.toast(error === 'sea' ? 'Out in the sea: not for sale' : error === 'coins' ? 'Not enough coins' : error === 'level' ? 'Not unlocked yet'
           : error === 'era' && region !== 'valley' ? `The ${REGION_INFO[region].name} opens when you become a ${ERAS[regionEra(region)]!.name}`
             : 'Buy the land beside it first', 'bad');
         this.audio.play('error');
@@ -1746,6 +1760,8 @@ class Game {
     // Moving creatures win over the ground or buildings under them (cheap screen-space pick).
     if (this.tool.type === 'none') {
       const hit = this.renderer.pickEntity(p.sx, p.sy, this.state);
+      // Except a duck beside the fish the finger is on: the duck stays, the fish is soon gone.
+      if (hit?.type === 'duck' && !standing && this.fishNearer(p, hit.x, hit.y) && this.fish(p.gx, p.gy)) return;
       if (hit && !(touched && this.renderer.hides(touched, p.sx, p.sy, hit.x, hit.y))) {
         this.greeted = true;
         this.select(null);

@@ -17,8 +17,15 @@ export const SEA_VERSION = 3;
 /** `GameState.headlands` of a map with no sea at all (a bare map in a test or a tool). */
 export const NO_SEA = -1;
 
-/** The row the harbour bay is deepest at. */
-export const HARBOUR_Y = 52;
+/**
+ * The harbour bay: a long arm of the sea that reaches through the valley
+ * nearly to the land a village starts with, so that a new player sees the town
+ * hall and the sea together. The row it is deepest at, how far in it reaches,
+ * and how wide it is (half of it, where it is a third as deep), in tiles.
+ */
+export const HARBOUR_Y = 43;
+export const HARBOUR_DEPTH = 29;
+export const HARBOUR_WIDTH = 5;
 /** The row the river reaches the sea at, in a village made by the sea. */
 export const RIVER_MOUTH_Y = 72;
 /** Where the lighthouse stands: on the cape in the north-east, past the map's corner, so nothing is ever built there. */
@@ -33,15 +40,19 @@ const bump = (y: number, middle: number, width: number): number => Math.exp(-(((
 const smooth = (t: number): number => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
 const phaseOf = (seed: number): number => hash2(seed, 11, 659) * Math.PI * 2;
 
-/** The x (in tiles) where the land ends at height `y` on the map. Smooth, and defined for every y. */
-export function coastLine(y: number, seed: number): number {
+/** The shore as it would run without a bay: the cape in the north, straight beaches, a point in the south. */
+function openLine(y: number, seed: number): number {
   const phase = phaseOf(seed);
   // Straight where the river comes in, so the mouth is clean.
   const wander = 1 - bump(y, RIVER_MOUTH_Y - 1, 6);
   return 92.3 + wander * (0.5 * Math.sin(y / 6.3 + phase) + 0.25 * Math.sin(y / 2.9 + phase * 2))
     + 7.6 * bump(y, LIGHTHOUSE.y, 6)
-    - 5.4 * bump(y, HARBOUR_Y, 7)
     + 1.4 * bump(y, 88, 11);
+}
+
+/** The x (in tiles) where the land ends at height `y` on the map, in a village made by the sea. Smooth, and defined for every y. */
+export function coastLine(y: number, seed: number): number {
+  return openLine(y, seed) - HARBOUR_DEPTH * bump(y, HARBOUR_Y, HARBOUR_WIDTH);
 }
 
 /** `rowOf(y)`, with no row sticking out or in on its own: the middle one of three. */
@@ -116,7 +127,8 @@ function rowsToHeadland(headlands: number, y: number): number {
  * Past the southern edge the shore swings in and takes the river.
  */
 function oldLine(y: number, seed: number): number {
-  const line = coastLine(y, seed);
+  // Only a shallow bay: the valley of such a village stays as it was.
+  const line = openLine(y, seed) - 5.4 * bump(y, 52, 7);
   const inMap = Math.max(line, Math.min(MAP_W, riverCentre(y, seed) + RIVER_HALF + 0.1 + SPIT));
   if (y <= MAP_H) return inMap;
   const taken = riverCentre(y, seed) - RIVER_HALF - 1;

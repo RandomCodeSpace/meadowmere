@@ -81,7 +81,8 @@ describe('water bodies', () => {
     const state = village();
     const bodies = waterBodies(state.water, state.waterRev);
     expect(bodies.filter((b) => b.river)).toHaveLength(1);
-    expect(bodies.filter((b) => !b.river).length).toBeGreaterThanOrEqual(5);
+    // Two ponds by the hall, one further off, and the brook.
+    expect(bodies.filter((b) => !b.river).length).toBeGreaterThanOrEqual(4);
     let tiles = 0;
     for (const b of bodies) {
       tiles += b.tiles.length;
