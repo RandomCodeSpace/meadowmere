@@ -132,7 +132,7 @@ describe('model pack', () => {
       'lamp_a1', 'lamp_a2', 'lamp_a3', 'lamp_a4', 'lamp_a5', 'lantern_post', 'floating_lantern']) {
       expect(lit.get(key), key).toBeGreaterThan(0);
     }
-    for (const key of ['tree_oak', 'tree_pine', 'field_a2', 'road', 'rock', 'citizen_body']) expect(lit.get(key) ?? 0, key).toBe(0);
+    for (const key of ['tree_oak', 'tree_pine', 'field_a2', 'road', 'rock', 'citizen_body_a1', 'citizen_head']) expect(lit.get(key) ?? 0, key).toBe(0);
     // Every marked vertex came from a lit material, whatever its shading.
     for (const model of models) {
       if (!model.lit) continue;

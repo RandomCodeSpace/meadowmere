@@ -961,6 +961,8 @@ def cow(chestnut=False):
     return parts
 
 
+# The rowers, the swimmers and the soldiers; the villagers themselves are in build_people.py.
+
 def citizen_body(skirt=False):
     parts = [c.cone(.101, .081, .152, (0, 0, .193), "white", 8),
              c.cylinder(.102, .027, (0, 0, .15), "hair_dark", 8),
@@ -1527,19 +1529,6 @@ MODELS = {
     "chicken_2": (lambda: chicken(True), 300),
     "sheep_2": (lambda: sheep(True), 300),
     "cow_2": (lambda: cow(True), 300),
-    "citizen_head": (citizen_head, 300),
-    "citizen_body": (citizen_body, 300),
-    "citizen_body_2": (lambda: citizen_body(True), 256),
-    "citizen_head_2": (lambda: citizen_head(2), 292),
-    "citizen_head_3": (lambda: citizen_head(3), 292),
-    "citizen_head_farmer": (lambda: citizen_head(4), 292),
-    "citizen_head_baker": (lambda: citizen_head(5), 292),
-    "citizen_head_crafter": (lambda: citizen_head(6), 292),
-    "citizen_head_elder": (lambda: citizen_head(7), 292),
-    "citizen_head_child": (lambda: citizen_head(8), 292),
-    "citizen_body_child": (child_body, 300),
-    "citizen_head_4": (lambda: citizen_head(9), 292),
-    "citizen_head_5": (lambda: citizen_head(10), 292),
     "potato_mid": (lambda: potato(False), 1200),
     "potato_ripe": (lambda: potato(True), 1200),
     "sunflower_mid": (lambda: sunflower(False), 1200),
@@ -1596,11 +1585,3 @@ if __name__ == "__main__":
         if crop:
             c.reset_scene()
             c.preview_only(name+"_on_field", field()+build())
-        if name.startswith("citizen_"):
-            c.reset_scene()
-            body = build if "body" in name else citizen_body
-            head = build if "head" in name else citizen_head
-            if name.endswith("_child"):
-                body, head = child_body, MODELS["citizen_head_child"][0]
-            preview = "citizen_both" if name in ("citizen_body", "citizen_head") else name+"_paired"
-            c.preview_only(preview, body()+head())

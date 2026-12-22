@@ -74,6 +74,9 @@ export function cornerModel(kind: BuildingKind, era: number): string | null {
   return corner && (CORNERS.get(corner)?.names[lookAge(kind, era)] ?? corner);
 }
 
+/** The model of a villager's body or head in an age, 1 to 7 (`#` in its name stands for the age). */
+export const citizenModel = (model: string, age: number): string => model.replace('#', String(age));
+
 /** Every look the game can show today; `pictures` only those the menus show. */
 export function lookKeys(pictures = false): string[] {
   const keys: string[] = [];

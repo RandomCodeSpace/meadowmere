@@ -3,7 +3,7 @@
 // model, so nothing here is saved. Only the picture depends on it.
 
 import {
-  ANIMAL_VARIANTS, ANIMAL_VARIANT_SHARE, BASE_KIND, BUILDINGS, CHILD_SHARE, CITIZEN_BODIES, CITIZEN_HEADS, JOB_HEAD_REACH,
+  AGE_HEADS, AGE_HEAD_SHARE, ANIMAL_VARIANTS, ANIMAL_VARIANT_SHARE, BASE_KIND, BUILDINGS, CHILD_SHARE, CITIZEN_BODIES, CITIZEN_HEADS, JOB_HEAD_REACH,
   JOB_HEAD_SHARE, MODEL_VARIANTS, PET_DOG_SHARE, PET_SHARE,
   type AnimalKind, type BuildingKind, type Trade,
 } from './defs';
@@ -26,14 +26,23 @@ export function animalModel(animal: AnimalKind, pen: number, i: number): string 
   return ANIMAL_VARIANTS[animal][animalVariant(pen, i)]!;
 }
 
-/** Index into CITIZEN_BODIES for the villager with this id. */
+const ELDER = CITIZEN_HEADS.indexOf('citizen_head_elder');
+
+/**
+ * Index into CITIZEN_BODIES for the villager with this id. Some heads ask for
+ * one of the two: a top hat and the elder's beard go with trousers.
+ */
 export function citizenBody(id: number): number {
-  return Math.floor(hash2(id, 0, 421) * CITIZEN_BODIES.length);
+  const head = citizenHead(id);
+  if (head === 0 || head === ELDER) return 0;
+  return head === 1 ? 1 : Math.floor(hash2(id, 0, 421) * CITIZEN_BODIES.length);
 }
 
 /** Index into CITIZEN_HEADS for the villager with this id. */
 export function citizenHead(id: number): number {
-  return Math.floor(hash2(id, 1, 431) * CITIZEN_HEADS.length);
+  const pick = hash2(id, 1, 431);
+  if (pick < AGE_HEAD_SHARE) return Math.floor((pick / AGE_HEAD_SHARE) * AGE_HEADS);
+  return AGE_HEADS + Math.floor(((pick - AGE_HEAD_SHARE) / (1 - AGE_HEAD_SHARE)) * (CITIZEN_HEADS.length - AGE_HEADS));
 }
 
 /**

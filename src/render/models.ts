@@ -169,6 +169,34 @@ export function markBuilding(colors: Float32Array, lit: Uint8Array | null, home:
   }
 }
 
+/**
+ * Added to the green of what a villager wears that is not cloth: the cloth
+ * (white in the art) takes the villager's own colour, an apron, a belt or a
+ * shoe keeps its own (see `dyeCloth`).
+ */
+export const DYED_MARK = 2;
+
+/** Marks every vertex of a villager's body that is not plain white, whatever its shading. */
+export function markDyed(colors: Float32Array): void {
+  for (let o = 0; o < colors.length; o += 3) {
+    const r = colors[o]!, g = colors[o + 1]!, b = colors[o + 2]!;
+    if (Math.max(r, g, b) - Math.min(r, g, b) > 0.02 * Math.max(r, g, b)) colors[o + 1]! += DYED_MARK;
+  }
+}
+
+/** Gives a material of the valley for instanced people the colours of `markDyed`: only unmarked cloth takes the instance's colour. */
+export function dyeCloth<T extends THREE.Material>(material: T): T {
+  const patch = material.onBeforeCompile;
+  material.onBeforeCompile = (shader, renderer) => {
+    patch.call(material, shader, renderer);
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <color_vertex>', '#include <color_vertex>\nif (color.g > 1.5) vColor.rgb = vec3(color.r, color.g - 2.0, color.b);',
+    );
+  };
+  material.customProgramCacheKey = () => 'wild-cloth';
+  return material;
+}
+
 /** Takes every mark off a colour again, for materials that draw a building without the valley's shaders. */
 export const UNMARK_VERTEX = /* glsl */ `
   #ifdef USE_COLOR
@@ -338,6 +366,7 @@ export class ModelLibrary {
       const look = lookOf(model.name.split('__')[0]!);
       // A fence keeps one shade along its whole row.
       if (look && BOUNDARY_CORNERS[look.kind] === undefined) markBuilding(model.colors, model.lit, familyOf(look.kind) === 'homes');
+      if (model.name.startsWith('citizen_body')) markDyed(model.colors);
       if (model.lit) {
         for (let v = 0; v < model.lit.length; v++) if (model.lit[v]) model.colors[v * 3]! += LIT_MARK;
       }

@@ -1,9 +1,10 @@
 // The looks of the ages: which one a building wears, and that the art has them all.
 import { describe, expect, it } from 'vitest';
 import { readModel } from '../tools/assets.mjs';
-import { BUILDINGS, ERAS, type BuildingKind } from '../src/sim/defs';
-import { LAST_AGE, LOOK_FROM, cornerModel, familyBase, lookAge, lookKeys, lookModel, lookOf } from '../src/sim/looks';
-import { markBuilding } from '../src/render/models';
+import { BUILDINGS, CITIZEN_BODIES, CITIZEN_HEADS, CLOTH_COLORS, CLOTH_SHADES, ERAS, type BuildingKind } from '../src/sim/defs';
+import { allModelKeys } from '../src/render/pack';
+import { LAST_AGE, LOOK_FROM, citizenModel, cornerModel, familyBase, lookAge, lookKeys, lookModel, lookOf } from '../src/sim/looks';
+import { DYED_MARK, markBuilding, markDyed } from '../src/render/models';
 import { motionOf, movesByItself } from '../src/render/motion';
 
 const kinds = (Object.keys(BUILDINGS) as BuildingKind[]).filter((kind) => LOOK_FROM[familyBase(kind)]);
@@ -68,6 +69,27 @@ describe('looks of the ages', () => {
     const colors = new Float32Array([0.5, 0.5, 0.5, 0.1, 0.4, 0.1, 0.9, 0.7, 0.3, 0.03, 0.27, 0.24]);
     markBuilding(colors, new Uint8Array([0, 0, 1, 0]), false);
     expect([colors[2], colors[5], colors[8], colors[11]].map((v) => v! > 1)).toEqual([true, false, false, true]);
+  });
+
+  it('dresses the villagers of every age, in clothes the art has made and colours of the age', () => {
+    const packed = allModelKeys();
+    for (let age = 1; age <= LAST_AGE; age++) {
+      const wardrobe = [...CITIZEN_BODIES, ...CITIZEN_HEADS].map((name) => citizenModel(name, age));
+      for (const key of wardrobe) {
+        expect(readModel(key), key).not.toBeNull();
+        expect(packed).toContain(key);
+      }
+      expect(wardrobe.filter((key) => key.includes(`_a${age}`))).toHaveLength(5);
+    }
+    expect(packed).not.toContain(`citizen_body_a${LAST_AGE + 1}`);
+    expect(CLOTH_COLORS.length).toBeGreaterThanOrEqual(LAST_AGE);
+    for (const colors of CLOTH_COLORS) expect(new Set(colors).size).toBe(CLOTH_SHADES);
+  });
+
+  it('lets only the white cloth of a villager take their own colour, in any shade', () => {
+    const colors = new Float32Array([1, 1, 1, 0.55, 0.55, 0.55, 1, 0.9, 0.72, 0.08, 0.036, 0.023]);
+    markDyed(colors);
+    expect([1, 4, 7, 10].map((g) => colors[g]! >= DYED_MARK)).toEqual([false, false, true, true]);
   });
 
   it('knows how each part moves, and leaves doors to the finger', () => {

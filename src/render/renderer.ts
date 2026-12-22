@@ -6,8 +6,8 @@
 import * as THREE from 'three';
 import { ICONS_FILE, iconIndex } from '../icons';
 import {
-  BUILDINGS, CANAL_DIG_SECONDS, CITIZEN_BODIES, CITIZEN_CHILD_BODY, CITIZEN_CHILD_HEAD, CITIZEN_HEADS, CITIZEN_JOB_HEADS, MAP_H, MAP_W,
-  TREE_REGROW_SECONDS, NEED_ORDER, NEED_INFO, TUNIC_COLORS, CROPS, ERAS, BASE_KIND, PATH_STYLES,
+  BUILDINGS, CANAL_DIG_SECONDS, CITIZEN_BODIES, CITIZEN_CHILD_HEAD, CHILD_SIZE, CITIZEN_HEADS, CITIZEN_JOB_HEADS, MAP_H, MAP_W,
+  TREE_REGROW_SECONDS, NEED_ORDER, NEED_INFO, CLOTH_COLORS, CROPS, ERAS, BASE_KIND, PATH_STYLES,
   isKind, type BuildingKind, type CropKind, type GoodKind, type Trade, PLOT_COUNT,
 } from '../sim/defs';
 import {
@@ -16,7 +16,7 @@ import {
   type Building, type CanalPhase, type Citizen, type GameState,
 } from '../sim/state';
 import { animalModel, petOf, citizenBody, citizenHead, homeTrades, isChild, modelFor, wearsJobHead } from '../sim/variants';
-import { lookModel } from '../sim/looks';
+import { citizenModel, lookModel } from '../sim/looks';
 import { motionOf } from './motion';
 import { WAGON_H, WAGON_W, anyOrderFillable, caravanHere, cartSpot, merchantHere, onWagon } from '../sim/trade';
 import { Herd, type WalkerPose } from './animals';
@@ -43,7 +43,7 @@ const lightened = (key: string): boolean => LIGHTENED.has(key) || LIGHTENED_STAN
 import { WildLand } from './wild';
 import { fitView } from './view';
 import { Border } from './border';
-import { UNMARK_VERTEX, type ModelLibrary } from './models';
+import { UNMARK_VERTEX, dyeCloth, type ModelLibrary } from './models';
 
 // The camera never rotates, so its axes are constants.
 const ISO = new THREE.Vector3(1, 1, 1).normalize();
@@ -563,15 +563,6 @@ const JOB_HEAD_INDEX = Object.fromEntries(
   (Object.keys(CITIZEN_JOB_HEADS) as Trade[]).map((trade) => [trade, HEADS.indexOf(CITIZEN_JOB_HEADS[trade])]),
 ) as Record<Trade, number>;
 const CHILD_HEAD_INDEX = HEADS.length - 1;
-/** Every body: the grown-ups' (picked per villager), then the child's. */
-const BODIES: readonly string[] = [...CITIZEN_BODIES, CITIZEN_CHILD_BODY];
-const CHILD_BODY_INDEX = BODIES.length - 1;
-
-/**
- * All villagers: a body (tinted per villager) and a head, each picked per
- * villager from the variants, and a soft ground shadow. One instanced draw per
- * body or head model that is in use, and one for the shadows.
- */
 /** Appends an axis-aligned box with flat vertex colors to non-indexed arrays. */
 function pushBox(
   pos: number[], norm: number[], col: number[],
@@ -658,22 +649,30 @@ function proceduralPlankCrossingGeometry(): THREE.BufferGeometry {
   return buildVertexColored(pos, norm, col);
 }
 
+/**
+ * All villagers: a body (its cloth tinted per villager) and a head, each picked
+ * per villager from the variants, in the clothes of the village's age, and a
+ * soft ground shadow. One instanced draw per body or head model that is in use,
+ * and one for the shadows.
+ */
 class Crowd {
   private bodies: THREE.InstancedMesh[] = [];
   private heads: THREE.InstancedMesh[] = [];
   private shovels!: THREE.InstancedMesh;
   private shovelGeometry: THREE.BufferGeometry;
   private shadow: THREE.InstancedMesh;
-  private bodyCounts = new Int32Array(BODIES.length);
+  private bodyCounts = new Int32Array(CITIZEN_BODIES.length);
   private headCounts = new Int32Array(HEADS.length);
   private capacity = 0;
   private yaw = new WeakMap<Citizen, number>();
   private pokes = new Map<number, number>();
-  private tints = TUNIC_COLORS.map(srgb);
+  /** The age whose clothes they wear, and its colours. */
+  private age = 1;
+  private tints = CLOTH_COLORS[0]!.map(srgb);
   private shadowGeometry: THREE.BufferGeometry;
   private shadowMaterial: THREE.Material;
 
-  constructor(private scene: THREE.Scene, private models: ModelLibrary, private material: THREE.Material) {
+  constructor(private scene: THREE.Scene, private models: ModelLibrary, private material: THREE.Material, private cloth: THREE.Material) {
     this.shadowGeometry = new THREE.CircleGeometry(0.5, 12).rotateX(-Math.PI / 2);
     this.shadowMaterial = new THREE.MeshBasicMaterial({
       color: 0x1d2a12, transparent: true, opacity: 0.28, depthWrite: false,
@@ -706,17 +705,26 @@ class Crowd {
       return mesh;
     };
     // Every villager could have the same body, so each mesh holds them all.
-    this.bodies = BODIES.map((key) => {
-      const mesh = make(this.models.get(key), this.material);
+    this.bodies = CITIZEN_BODIES.map((key) => {
+      const mesh = make(this.models.get(citizenModel(key, this.age)), this.cloth);
       mesh.setColorAt(0, this.tints[0]!);
       mesh.instanceColor!.setUsage(THREE.DynamicDrawUsage);
       return mesh;
     });
-    this.heads = HEADS.map((key) => make(this.models.get(key), this.material));
+    this.heads = HEADS.map((key) => make(this.models.get(citizenModel(key, this.age)), this.material));
     this.shovels = make(this.shovelGeometry, this.material);
     this.shadow = make(this.shadowGeometry, this.shadowMaterial);
     this.shadow.renderOrder = 1;
     this.capacity = capacity;
+  }
+
+  /** Puts everyone in the clothes of an age (1 is the first). Costs nothing while it stays the same. */
+  dress(age: number): void {
+    if (age === this.age) return;
+    this.age = age;
+    this.tints = CLOTH_COLORS[age - 1]!.map(srgb);
+    this.bodies.forEach((mesh, i) => { mesh.geometry = this.models.get(citizenModel(CITIZEN_BODIES[i]!, age)); });
+    this.heads.forEach((mesh, i) => { mesh.geometry = this.models.get(citizenModel(HEADS[i]!, age)); });
   }
 
   /** Makes one villager do a quick friendly hop and squash-and-stretch. */
@@ -777,14 +785,16 @@ class Crowd {
       const cos = Math.cos(yaw) * wide;
       const sin = Math.sin(yaw) * wide;
 
-      const bi = child ? CHILD_BODY_INDEX : citizenBody(c.id);
+      // A child wears the same clothes, smaller; its head has its own size.
+      const size = child ? CHILD_SIZE : 1;
+      const bi = citizenBody(c.id);
       const body = this.bodies[bi]!;
       const bodies = body.instanceMatrix.array as Float32Array;
       const bn = bodyCounts[bi]!++;
       const o = bn * 16;
-      bodies[o] = cos; bodies[o + 1] = 0; bodies[o + 2] = -sin; bodies[o + 3] = 0;
-      bodies[o + 4] = 0; bodies[o + 5] = tall; bodies[o + 6] = 0; bodies[o + 7] = 0;
-      bodies[o + 8] = sin; bodies[o + 9] = 0; bodies[o + 10] = cos; bodies[o + 11] = 0;
+      bodies[o] = cos * size; bodies[o + 1] = 0; bodies[o + 2] = -sin * size; bodies[o + 3] = 0;
+      bodies[o + 4] = 0; bodies[o + 5] = tall * size; bodies[o + 6] = 0; bodies[o + 7] = 0;
+      bodies[o + 8] = sin * size; bodies[o + 9] = 0; bodies[o + 10] = cos * size; bodies[o + 11] = 0;
       bodies[o + 12] = x; bodies[o + 13] = bob; bodies[o + 14] = z; bodies[o + 15] = 1;
       const tint = this.tints[c.tint % this.tints.length]!;
       const colors = body.instanceColor!.array as Float32Array;
@@ -794,7 +804,10 @@ class Crowd {
       const hi = child ? CHILD_HEAD_INDEX : trade && wearsJobHead(c.id) ? JOB_HEAD_INDEX[trade] : citizenHead(c.id);
       const heads = this.heads[hi]!.instanceMatrix.array as Float32Array;
       const ho = headCounts[hi]!++ * 16;
-      for (let k = 0; k < 16; k++) heads[ho + k] = bodies[o + k]!;
+      heads[ho] = cos; heads[ho + 1] = 0; heads[ho + 2] = -sin; heads[ho + 3] = 0;
+      heads[ho + 4] = 0; heads[ho + 5] = tall; heads[ho + 6] = 0; heads[ho + 7] = 0;
+      heads[ho + 8] = sin; heads[ho + 9] = 0; heads[ho + 10] = cos; heads[ho + 11] = 0;
+      heads[ho + 12] = x; heads[ho + 13] = bob; heads[ho + 14] = z; heads[ho + 15] = 1;
 
       if (digging) {
         const swing = Math.sin(time * 5.2 + c.id);
@@ -865,6 +878,8 @@ export class GameRenderer {
   private material = this.wild.apply(new THREE.MeshLambertMaterial({ vertexColors: true }));
   /** The same, for people and animals: no snow lies on them. */
   private moving = this.wild.apply(new THREE.MeshLambertMaterial({ vertexColors: true }), 0);
+  /** What villagers wear: only the cloth takes their own colour. */
+  private cloth = dyeCloth(this.wild.apply(new THREE.MeshLambertMaterial({ vertexColors: true }), 0));
   private swaying = swayMaterial(this.wild, this.atmosphere, TREE_SWAY);
   private cropSway = swayMaterial(this.wild, this.atmosphere, CROP_SWAY, 0.6);
   private grassSway = swayMaterial(this.wild, this.atmosphere, GRASS_SWAY, 0);
@@ -1113,7 +1128,7 @@ export class GameRenderer {
     this.grid.visible = false;
     this.scene.add(this.grid);
 
-    this.crowd = new Crowd(this.scene, models, this.moving);
+    this.crowd = new Crowd(this.scene, models, this.moving, this.cloth);
     this.herd = new Herd(this.scene, models, this.moving);
     this.critters = new Critters(this.scene, models, this.moving);
     this.water = new Water(this.scene, this.wild, this.atmosphere.unlit);
@@ -1201,7 +1216,7 @@ export class GameRenderer {
     this.quality = quality;
     this.renderer.shadowMap.enabled = quality.shadows;
     this.sun.castShadow = quality.shadows;
-    for (const material of [this.material, this.moving, this.swaying, this.cropSway, this.grassSway, this.border.groundMaterial]) material.needsUpdate = true;
+    for (const material of [this.material, this.moving, this.cloth, this.swaying, this.cropSway, this.grassSway, this.border.groundMaterial]) material.needsUpdate = true;
     this.shadowsDirty = true;
     this.resize(this.width, this.height);
   }
@@ -3481,6 +3496,7 @@ export class GameRenderer {
     this.hearts.update(dt);
     this.ripples.update(dt);
     this.visibleWaterLife += this.fishShadows.update(state, time, true);
+    this.crowd.dress(Math.max(0, Math.min(this.shownEra, ERAS.length - 1)) + 1);
     this.visibleCitizens = this.crowd.update(state.citizens, this.trades, alpha, time, dt);
     this.visibleAnimals = this.herd.update(this.pens, time, walker, this.herdRev);
     this.visibleCritters = this.critters.update(time, walker);
