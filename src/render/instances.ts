@@ -193,6 +193,16 @@ class InstancePool {
     this.setCount(0);
   }
 
+  dispose(): void {
+    for (const mesh of this.meshes) {
+      this.parent.remove(mesh);
+      mesh.dispose();
+    }
+    this.meshes.length = 0;
+    this.ids.length = 0;
+    this.slots.clear();
+  }
+
   private grow(): void {
     const old = this.meshes;
     const matrices = old[0]!.instanceMatrix.array as Float32Array;
@@ -443,5 +453,16 @@ export class ModelPool {
     for (const chunk of this.chunks) chunk?.clear();
     for (const box of this.boxes) box?.makeEmpty();
     this.chunkOf.clear();
+  }
+
+  dispose(): void {
+    this.whole.dispose();
+    for (let i = 0; i < this.chunks.length; i++) {
+      this.chunks[i]?.dispose();
+      this.chunks[i] = null;
+    }
+    this.boxes.length = 0;
+    this.chunkOf.clear();
+    this.parts.length = 0;
   }
 }

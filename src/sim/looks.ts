@@ -87,10 +87,46 @@ export function lookKeys(pictures = false): string[] {
   return keys;
 }
 
+/**
+ * Parses any age-keyed model name (`<stem>_a<1..7>`, optional look-alike `_<2..9>`,
+ * optional moving part `__<part>`), or null for models that do not vary by age.
+ * Used by pack splitting, `ModelLibrary.resolve` and tests so buildings, fences,
+ * villagers, ships and traffic follow one rule.
+ */
+export function ageLookOf(model: string): { stem: string; age: number; suffix: string } | null {
+  const base = model.split('__')[0]!;
+  const m = /^(.+)_a([1-7])(_[2-9])?$/.exec(base);
+  return m ? { stem: m[1]!, age: Number(m[2]), suffix: m[3] ?? '' } : null;
+}
+
 /** The family a look belongs to and its age, or null for any other model. */
 export function lookOf(model: string): { kind: BuildingKind; age: number } | null {
   const m = /^(.+)_a([1-7])(?:_[2-9])?$/.exec(model);
   if (!m) return null;
   const kind = CORNERS.get(m[1]!)?.kind ?? (Object.hasOwn(LOOK_FROM, m[1]!) ? m[1] as BuildingKind : null);
   return kind && { kind, age: Number(m[2]) };
+}
+
+/**
+ * The ages (1..LAST_AGE, sorted ascending) a village needs to draw all its
+ * current buildings and villagers, or `[1]` for a brand-new village.
+ */
+export function neededAges(state: { era: number; buildings: readonly { kind: BuildingKind }[] } | null): number[] {
+  if (!state) return [1];
+  const ages = new Set<number>();
+  // The village's current era age is always needed for villagers, streets and the hall.
+  ages.add(Math.max(1, Math.min(LAST_AGE, state.era + 1)));
+  for (const b of state.buildings) {
+    const model = lookModel(b.kind, state.era);
+    if (!model) continue;
+    const look = lookOf(model);
+    if (look) ages.add(look.age);
+  }
+  return [...ages].sort((a, b) => a - b);
+}
+
+/** The next age to load ahead of time for a village in `era`, or 0 when already at the last age. */
+export function nextAgeFor(era: number): number {
+  const next = era + 2;
+  return next >= 1 && next <= LAST_AGE ? next : 0;
 }

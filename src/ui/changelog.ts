@@ -17,6 +17,7 @@ export const CHANGELOG: ChangeEntry[] = [
     id: '2026-12-22',
     date: '22 December',
     items: [
+      'Faster startup and smaller downloads: menu pictures are much lighter, and later ages load in the background as your village grows.',
       'The sea now lies in the east and snowy mountains stand behind the valley, with beaches, ships and a lighthouse.',
       'You see every weather on land and sea: fog rolls in, storms light the peaks, wind bends the trees, snow whitens it all.',
       'A new village has a harbour bay next to the town, with fish of its own and room for a fishing dock. Every village keeps all its land.',
