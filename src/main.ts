@@ -14,7 +14,7 @@ import { STEP_WORDS } from './ui/landmark';
 import { greetCitizen, setStressWalkers } from './sim/citizens';
 import {
   BASE_KIND, BUILDINGS, CROPS, ERAS, FISH, LANDMARKS, MAP_H, MAP_W, REGION_INFO, TECHS, TICK, isKind, FESTIVALS, type BuildingKind, type CropKind,
-  type LandmarkKind, type TechKind,
+  type LandmarkKind, type Stored, type TechKind,
 } from './sim/defs';
 import { SEA_VERSION } from './sim/coast';
 import { harbourOpen } from './sim/shore';
@@ -37,7 +37,7 @@ import { refundText } from './sim/resources';
 import { step } from './sim/sim';
 import { withA } from './sim/words';
 import {
-  buildingAt, improvementCost, lendHand, cancelImprovement, cancelOrFillCanal, centreOf, cropStage, harvestCrop, markCanal, newGame,
+  buildingAt, improvementCost, lendHand, cancelImprovement, cancelOrFillCanal, centreOf, cropStage, givesOf, harvestCrop, markCanal, newGame,
   defNow, placeBuilding, placementError, plantCrop, plantError, produceReady, removeBuilding, townHall, upgradeError, waitsForRoom,
   upgradeBuilding, buyPlot, inBounds, landError, plotPrice, onWildLand, plotOfTile, plotRect, regionAt, tileIndex,
   tileOwned, type Building, type GameState, type PlaceError,
@@ -310,6 +310,7 @@ class Game {
       },
       research: (tech) => this.research(tech),
       changingAge: () => this.pendingEra !== null,
+      openLandmark: (kind) => this.openLandmark(kind),
       restoreLandmark: (kind) => this.restoreLandmark(kind),
       upgrade: (id, to) => this.upgrade(this.state.byId.get(id) ?? null, to),
       lend: (id) => this.lend(id),
@@ -1390,7 +1391,7 @@ class Game {
   }
 
   private harvest(b: Building | null, run = 0): boolean {
-    if (b && waitsForRoom(this.state, b)) return this.noRoom(run);
+    if (b && waitsForRoom(this.state, b)) return this.noRoom(b, run);
     const result = b ? harvestCrop(this.state, b.id) : null;
     if (!b || !result) return false;
     const c = centreOf(b);
@@ -1401,9 +1402,9 @@ class Game {
   }
 
   /** The store is full: what is ready keeps, and the player is told once a stroke. */
-  private noRoom(run: number): boolean {
+  private noRoom(b: Building, run: number): boolean {
     if (run === 0) {
-      this.hud.toast(roomHelp(this.state).text, 'bad');
+      this.hud.toast(roomHelp(this.state, givesOf(b) as Stored).text, 'bad');
       this.audio.play('error');
     }
     return false;
@@ -1411,7 +1412,7 @@ class Game {
 
   /** Collects a pen's finished batch: eggs, wool or milk. */
   private collect(b: Building | null, run = 0): boolean {
-    if (b && waitsForRoom(this.state, b)) return this.noRoom(run);
+    if (b && waitsForRoom(this.state, b)) return this.noRoom(b, run);
     const result = b ? collectBatch(this.state, b.id) : null;
     if (!b || !result) return false;
     const c = centreOf(b);

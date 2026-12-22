@@ -84,8 +84,9 @@ nearest free spot (`spread` in `src/ui/map.ts`), never on each other or on a but
 - **A wish is a bubble**, twice as large and warmer than the round signs, with the picture of what is wanted, and a green
   tick when it can be given now. Its card in the strip has the same bubble, the villager's name and their words.
 - **A full store** says so twice and nowhere else: its number in coral with a soft pulse, and one box over the barn (the
-  hall before there is one). A tap on either opens the same strip: one sentence and the one button that makes room
-  (`roomHelp` in `src/ui/play.ts`). A field that waits shows nothing, and says why when tapped.
+  hall before there is one). A tap on either opens the same strip: one sentence and one button (`roomHelp` in
+  `src/ui/play.ts`). It names what can use some of it now, a wish, the next step of an old place or a better building;
+  else what makes room, the barn. A field or a workplace that waits has "Make room" in place of its own button, to the same strip.
 
 ## Labels in the village
 

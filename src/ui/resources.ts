@@ -26,6 +26,7 @@ const RULES: Readonly<Record<Resource, Stock>> = { coins: 'coins', food: 'food',
 /** What the rules call it. */
 export const ruleName = (resource: Resource): Stock => RULES[resource];
 const SHOWN: Readonly<Record<Stock, Resource>> = { coins: 'coins', food: 'food', wood: 'frame', stone: 'wall' };
+export const shownAs = (what: Stock): Resource => SHOWN[what];
 
 export interface ResourceLook {
   name: string;
