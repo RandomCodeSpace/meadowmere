@@ -2,7 +2,7 @@
 // with a fresh browser context (no cache, no save from an earlier run).
 
 import { expect } from '@playwright/test';
-import { lookModel, lookOf } from '../../src/sim/looks';
+import { LAST_AGE, lookModel, lookOf } from '../../src/sim/looks';
 import { serialize } from '../../src/sim/save';
 import { insertBuilding, newGame, TOWNHALL_X, TOWNHALL_Y } from '../../src/sim/state';
 import { buildBenchmarkVillage, BENCH_SEED } from '../../tools/perf/village';
@@ -50,7 +50,7 @@ test('a grown village starts offline after the first visit with every building i
       .filter((f) => /^models-(?:base|a[1-7])(?:\.[0-9a-f]+)?\.bin$/.test(f))
       .map((f) => f.replace(/\.[0-9a-f]+\.bin$/, '.bin'))
       .sort();
-  }), { timeout: 30_000 }).toEqual(['models-a1.bin', 'models-a2.bin', 'models-a3.bin', 'models-a4.bin', 'models-a5.bin', 'models-base.bin']);
+  }), { timeout: 30_000 }).toEqual([...Array.from({ length: LAST_AGE }, (_, i) => `models-a${i + 1}.bin`), 'models-base.bin']);
 
   await context.setOffline(true);
   await page.reload();

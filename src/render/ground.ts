@@ -115,7 +115,7 @@ function footing(kind: BuildingKind, wild: boolean): readonly [wear: number, rea
   if (def.onWater) return NO_FOOTING;
   if (wild || NATURE.has(kind)) return WILD_FOOTING;
   if (kind === 'road') return ROAD_FOOTING;
-  if (kind === 'field') return FIELD_FOOTING;
+  if (isKind(kind, 'field')) return FIELD_FOOTING;
   return isDecoration(kind) ? DECOR_FOOTING : BUILT_FOOTING;
 }
 const NO_FOOTING = [0, 0, 0] as const;

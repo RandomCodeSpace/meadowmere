@@ -1,8 +1,8 @@
-// The five settlement eras: Hamlet, Village, Town, Market Town, City.
+// The seven ages of a settlement, from the Hamlet to the Sky City.
 
 import { describe, expect, it } from 'vitest';
 import {
-  BASE_STORAGE, BUILDINGS, BUILD_LIMITS, ERAS, MAP_H, MAP_W, MAX_LEVEL, PLOT_COUNT, REGION_ERA, TICK, isKind, type BuildingKind, type Region,
+  AGES, BASE_STORAGE, BUILDINGS, BUILD_LIMITS, ERAS, MAP_H, MAP_W, MAX_LEVEL, PLOT_COUNT, REGION_ERA, TICK, isKind, type BuildingKind, type Region,
 } from '../src/sim/defs';
 import { atLeast, eraForPopulation, eraNeeds, eraNeedsMet, eraOfHall, populationCap, regionEra } from '../src/sim/eras';
 import { QUESTS, checkQuests, currentQuest } from '../src/sim/quests';
@@ -35,7 +35,7 @@ function ready(): GameState {
   insertBuilding(state, 'townhall', TOWNHALL_X, TOWNHALL_Y);
   state.level = MAX_LEVEL;
   state.coins = 1e6;
-  state.wood = state.stone = 2000;
+  state.wood = state.stone = 10_000;
   recompute(state);
   return state;
 }
@@ -56,7 +56,7 @@ describe('Town Hall building limits', () => {
     expect(upgradeError(state, barn)).toBe('top');
     expect(placementError(state, 'barn', 28, 20)).toBe('limit');
     const restored = deserialize(serialize(state, 1))!;
-    expect(restored.byId.get(barn.id)?.kind).toBe('barn_5');
+    expect(restored.byId.get(barn.id)?.kind).toBe('barn_7');
     expect(restored.storage).toBe(state.storage);
     removeBuilding(state, barn.id);
     expect(placementError(state, 'barn', 28, 20)).toBeNull();
@@ -65,6 +65,7 @@ describe('Town Hall building limits', () => {
   it('keeps every barn and its supplies when an older village exceeds the new limit', () => {
     const state = newGame(SEED);
     inEra(state, 2);
+    state.known.clear();
     for (const dx of [-4, 4]) insertBuilding(state, 'barn_2', TOWNHALL_X + dx, TOWNHALL_Y);
     refreshCapacity(state);
     state.wood = state.stone = state.storage;
@@ -72,8 +73,8 @@ describe('Town Hall building limits', () => {
     expect(buildingCount(restored, 'barn')).toBe(2);
     expect([restored.storage, restored.wood, restored.stone]).toEqual([state.storage, state.storage, state.storage]);
     restored.level = 6;
-    restored.coins = 1000;
-    expect(improve(restored, restored.buildings.find(b => b.kind === 'barn_2')!.id)).toBe(950);
+    restored.coins = 10_000;
+    expect(improve(restored, restored.buildings.find(b => b.kind === 'barn_2')!.id)).toBe(BUILDINGS.barn_3.improve!.coins);
     expect(buildingCount(restored, 'barn')).toBe(2);
     expect(restored.storage).toBe(state.storage + BUILDINGS.barn_3.storage! - BUILDINGS.barn_2.storage!);
   });
@@ -119,8 +120,9 @@ describe('Town Hall building limits', () => {
 });
 
 describe('the eras', () => {
-  it('run Hamlet, Village, Town, Market Town, City, each with its own hall, one tier up from the last', () => {
-    expect(ERAS.map((e) => e.name)).toEqual(['Hamlet', 'Village', 'Town', 'Market Town', 'City']);
+  it('run from the Hamlet to the Sky City, each with its own hall, one level up from the last', () => {
+    expect(ERAS.map((e) => e.name)).toEqual(['Hamlet', 'Village', 'Town', 'Steam Town', 'Electric City', 'Green City', 'Sky City']);
+    expect(ERAS).toHaveLength(AGES);
     for (let i = 0; i < ERAS.length; i++) {
       const hall = ERAS[i]!.hall;
       expect(isKind(hall, 'townhall'), hall).toBe(true);
@@ -142,7 +144,7 @@ describe('the eras', () => {
       const opens = Object.values(BUILDINGS).filter((d) => d.era === i).length + now.regions.length;
       expect(opens, now.name).toBeGreaterThan(0);
     }
-    expect(populationCap(ERAS.length - 1)).toBe(200);
+    expect(populationCap(ERAS.length - 1)).toBe(320);
     // Every region opens in some era, and what an era asks for is open by then.
     for (const region of ['hills', 'river', 'forest', 'road'] as const) expect(REGION_ERA[region]).toBeGreaterThan(0);
     ERAS.forEach((era, i) => {
@@ -152,8 +154,8 @@ describe('the eras', () => {
         if (region) expect(REGION_ERA[region], `${era.name} needs ${need}`).toBeLessThan(i);
       }
       // No hall needs wood or stone before something can make it.
-      if (BUILDINGS[era.hall].wood) expect(BUILDINGS.woodcutter_lodge.era ?? 0).toBeLessThan(i);
-      if (BUILDINGS[era.hall].stone) expect(BUILDINGS.stonecutter_yard.era ?? 0).toBeLessThan(i);
+      if (BUILDINGS[era.hall].improve?.wood) expect(BUILDINGS.woodcutter_lodge.era ?? 0).toBeLessThan(i);
+      if (BUILDINGS[era.hall].improve?.stone) expect(BUILDINGS.stonecutter_yard.era ?? 0).toBeLessThan(i);
     });
   });
 
@@ -168,7 +170,7 @@ describe('the eras', () => {
     for (let i = 0; i < 6; i++) insertBuilding(state, 'garden', 4 + i * 3, 33);
     insertBuilding(state, 'well_2', 10, 28);
     insertBuilding(state, 'market_2', 12, 26);
-    for (let i = 0; i < 6; i++) insertBuilding(state, 'bakery_2', 4 + i * 3, 36);
+    for (let i = 0; i < 6; i++) insertBuilding(state, 'bakery_3', 4 + i * 3, 36);
     recompute(state);
     run(state, 600);
     expect(state.population).toBe(populationCap(0));
@@ -214,6 +216,7 @@ describe('the eras', () => {
       catchUp(state);
       state.population = 1000;
       state.happiness = 100;
+      state.stone = state.storage;
       expect(improve(state, hall.id), ERAS[era]!.name).not.toBeNull();
       expect(state.era).toBe(era);
     }
@@ -223,7 +226,8 @@ describe('the eras', () => {
   it('ask for buildings by kind, counting what something improves into but not the other way round', () => {
     expect(atLeast('market_2', 'market')).toBe(true);
     expect(atLeast('market', 'market_2')).toBe(false);
-    expect(atLeast('tavern_2', 'market')).toBe(false);
+    expect(atLeast('market_4', 'market_2')).toBe(true);
+    expect(atLeast('tavern_3', 'market')).toBe(false);
     const needs = eraNeeds(emptyState(SEED), 3);
     expect(needs.map((n) => n.group?.group ?? n.kind)).toEqual([
       'population', 'happiness', 'research', 'homes', 'farm', 'work', 'services', 'storage', 'level', 'stone', 'coins',
@@ -238,13 +242,17 @@ describe('the eras', () => {
     expect(placementError(state, 'chapel', 40, 40)).toBeNull();
     placeBuilding(state, 'school', 40, 40);
     expect(placementError(state, 'school', 45, 40)).toBe('limit');
-    const cottage = placeBuilding(state, 'cottage', 50, 40)!;
     inEra(state, 0);
-    expect(improve(state, cottage.id)).not.toBeNull();
-    expect(upgradeError(state, cottage)).toBe('era');
-    inEra(state, BUILDINGS.cottage_3.era!);
-    expect(improve(state, cottage.id)).not.toBeNull();
-    expect(cottage.kind).toBe('cottage_3');
+    const cottage = placeBuilding(state, 'cottage', 50, 40)!;
+    expect(cottage.kind).toBe('cottage');
+    for (const [era, kind] of (['cottage_2', 'cottage_3', 'cottage_4', 'cottage_5', 'cottage_6', 'cottage_7'] as const).entries()) {
+      expect(upgradeError(state, cottage), kind).toBe('era');
+      inEra(state, era + 1);
+      expect(improve(state, cottage.id), kind).not.toBeNull();
+      expect(cottage.kind).toBe(kind);
+    }
+    expect(upgradeError(state, cottage)).toBe('top');
+    inEra(state, 1);
     expect(placementError(state, 'statue', 40, 50)).toBe('era');
     inEra(state, ERAS.length - 1);
     expect(placementError(state, 'statue', 40, 50)).toBeNull();
@@ -375,17 +383,19 @@ describe('a village saved before eras', () => {
     return { v: 1, seed: SEED, rng: 1, time: 5000, coins: 100, food: 100, xp: 0, level: 6, nextId: 100, quest: 0, q, stats, savedAt: 1, b };
   }
 
-  it('admits the 200th City resident and leaves the remaining beds vacant', () => {
-    const state = deserialize(oldSave('townhall_5', 199))!;
-    expect(state.housing).toBeGreaterThan(200);
-    const home = state.buildings.find(b => b.kind === 'cottage_3' && b.residents < 9)!;
+  it('admits the last resident its age has room for and leaves the remaining beds vacant', () => {
+    const most = populationCap(4);
+    const state = deserialize(oldSave('townhall_5', most - 1))!;
+    expect(state.era).toBe(4);
+    expect(state.housing).toBeGreaterThan(most);
+    const home = state.buildings.find((b) => isKind(b.kind, 'cottage') && b.residents < BUILDINGS[b.kind].housing!)!;
     home.moveTimer = 14;
     run(state, 2);
-    expect(state.population).toBe(200);
+    expect(state.population).toBe(most);
     home.moveTimer = 14;
     run(state, 2);
-    expect(state.population).toBe(200);
-    expect(state.citizens).toHaveLength(200);
+    expect(state.population).toBe(most);
+    expect(state.citizens).toHaveLength(most);
   });
 
   it('restores the hall using the original population thresholds', () => {
@@ -468,8 +478,9 @@ describe('a village saved before eras', () => {
     const state = deserialize(oldSave('townhall_3', 40, 'done'))!;
     expect(QUESTS[state.quest]!.id).toBe('city');
     const city = deserialize(oldSave('townhall', 400, 'done'))!;
-    expect(city.era).toBe(ERAS.length - 1);
-    expect(city.quest).toBe(QUESTS.length);
+    // The last of the five ages there were: the goals of the two new ones come next.
+    expect(city.era).toBe(4);
+    expect(QUESTS[city.quest]!.id).toBe('statue');
   });
 });
 

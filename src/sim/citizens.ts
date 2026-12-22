@@ -3,13 +3,14 @@
 // on where they are standing.
 
 import {
-  BASE_KIND, BUILDINGS, CANAL_DIG_SECONDS, CANAL_MAX_WORKERS, FESTIVAL_SQUARE, MAP_H, MAP_W, NIGHT_OUTING_CHANCE, OUT_PER_HOME, CLOTH_SHADES, STAY_SECONDS,
-  WORK_SECONDS, type BuildingKind,
+  BASE_KIND, BUILDINGS, CANAL_DIG_SECONDS, CANAL_MAX_WORKERS, FESTIVAL_SQUARE, LANDMARK_KINDS, LANDMARK_VISITS, LANDMARK_WORKERS, MAP_H, MAP_W,
+  NIGHT_OUTING_CHANCE, OUT_PER_HOME, CLOTH_SHADES, STAY_SECONDS, WORK_SECONDS, type BuildingKind, type LandmarkKind,
 } from './defs';
 import { festivalOn } from './festivals';
-import { findPath, isRoad, isWalkable, type Rect } from './path';
+import { FINISHED, landmarkSite, landmarkStep, wayOut, type LandmarkSite } from './landmarks';
+import { findPath, isRoad, isWalkable, throughWoods, type Rect } from './path';
 import {
-  centreOf, floodCanals, payRaised, hasAdjacentWater, inBounds, random as draw, tileIndex, townHall,
+  centreOf, floodCanals, payRaised, hasAdjacentWater, hash2, inBounds, random as draw, tileIndex, townHall,
   type Building, type Citizen, type GameState,
 } from './state';
 import { isChild } from './variants';
@@ -144,6 +145,8 @@ export function setStressWalkers(state: GameState, count: number): void {
 
 function sendHome(state: GameState, c: Citizen): void {
   releaseDig(state, c);
+  leaveSite(c);
+  c.woods = false;
   const home = state.byId.get(c.home);
   if (home) {
     const centre = centreOf(home);
@@ -156,6 +159,11 @@ function sendHome(state: GameState, c: Citizen): void {
   c.path = [];
   c.pi = 0;
   c.timer = 4 + random(state) * 10;
+}
+
+function leaveSite(c: Citizen): void {
+  c.site = c.way = undefined;
+  c.working = false;
 }
 
 function relocateWalker(state: GameState, c: Citizen): void {
@@ -216,6 +224,7 @@ function startTrip(state: GameState, c: Citizen): void {
   // During a festival everybody goes to the square.
   const hall = festivalOn(state) ? townHall(state) : undefined;
   const spot = hall ? squareSpot(state, hall) : null;
+  if (!spot && visitLandmark(state, c, home)) return;
   let destId = spot ? hall!.id : 0;
   // Of three places they think of, one with something to do, and of those the nearest.
   let least = Infinity;
@@ -254,7 +263,7 @@ function headHome(state: GameState, c: Citizen): void {
     return;
   }
   budget--;
-  const path = findPath(state, Math.floor(c.x), Math.floor(c.y), rectOf(home));
+  const path = findPath(state, Math.floor(c.x), Math.floor(c.y), rectOf(home), undefined, c.woods);
   if (!path) sendHome(state, c);
   else setPath(c, path, 'returning');
 }
@@ -276,6 +285,9 @@ function wander(state: GameState, c: Citizen): void {
   else setPath(c, path, 'going');
 }
 
+/** Where a villager can walk: on open ground and paths, and on the way to a landmark and back between wild trees too. */
+const mayStand = (state: GameState, c: Citizen, x: number, y: number): boolean => (c.woods ? throughWoods : isWalkable)(state, x, y);
+
 type Progress = 'moving' | 'arrived' | 'blocked';
 
 function advance(state: GameState, c: Citizen, dt: number): Progress {
@@ -293,7 +305,7 @@ function advance(state: GameState, c: Citizen, dt: number): Progress {
       continue;
     }
     // Something may have been built on the route since it was planned.
-    if (!isWalkable(state, tileX, tileY)) return 'blocked';
+    if (!mayStand(state, c, tileX, tileY)) return 'blocked';
     c.dirX = dx / dist;
     c.dirY = dy / dist;
     if (dist <= left) {
@@ -325,10 +337,22 @@ function reroute(state: GameState, c: Citizen): void {
     }
     releaseDig(state, c);
   }
+  if (c.site !== undefined) {
+    if (c.way !== undefined && budget > 0) {
+      budget--;
+      const path = findPath(state, Math.floor(c.x), Math.floor(c.y), tileRect(c.way), undefined, true);
+      if (path) {
+        setPath(c, path, 'going');
+        return;
+      }
+    }
+    leaveSite(c);
+    c.state = 'returning';
+  }
   const target = state.byId.get(c.state === 'returning' ? c.home : c.dest);
   if (target && budget > 0) {
     budget--;
-    const path = findPath(state, Math.floor(c.x), Math.floor(c.y), rectOf(target));
+    const path = findPath(state, Math.floor(c.x), Math.floor(c.y), rectOf(target), undefined, c.woods);
     if (path) {
       setPath(c, path, c.state);
       return;
@@ -397,6 +421,24 @@ export function finishDig(state: GameState, i: number): void {
   floodCanals(state);
 }
 
+/** A grown villager with nothing to do: one already out visiting before one at home. */
+function freeAdult(state: GameState): Citizen | null {
+  let found: Citizen | null = null;
+  for (const c of state.citizens) {
+    if (c.home === 0 || isChild(c) || c.digTile !== undefined || c.site !== undefined || c.woods || (c.greetTimer ?? 0) > 0) continue;
+    if (c.state === 'visiting') return c;
+    if (c.state === 'home' && !found && canGoOut(state, c.home)) found = c;
+  }
+  return found;
+}
+
+/** The tile a villager sets off from: where they stand, or their own door. -1 when the door is blocked. */
+function startOf(state: GameState, c: Citizen): number {
+  if (c.state !== 'home') return tileIndex(Math.floor(c.x), Math.floor(c.y));
+  const home = state.byId.get(c.home);
+  return home ? doorTile(state, home) : -1;
+}
+
 /** Assigns free adult villagers to unassigned planned canal tiles. */
 function assignDiggers(state: GameState): void {
   if (state.canals.size === 0 || budget <= 0) return;
@@ -426,34 +468,15 @@ function assignDiggers(state: GameState): void {
     const tx = tile % MAP_W;
     const ty = (tile / MAP_W) | 0;
     const canal = state.canals.get(tile)!;
-    // Prefer a free adult already out visiting, then one at home.
-    let worker: Citizen | null = null;
-    for (const c of state.citizens) {
-      if (c.home === 0 || isChild(c) || c.digTile !== undefined || (c.greetTimer ?? 0) > 0) continue;
-      if (c.state === 'visiting') {
-        worker = c;
-        break;
-      }
-      if (c.state === 'home' && !worker && canGoOut(state, c.home)) worker = c;
-    }
+    const worker = freeAdult(state);
     if (!worker) break;
-    let sx: number;
-    let sy: number;
-    if (worker.state === 'home') {
-      const home = state.byId.get(worker.home);
-      const door = home ? doorTile(state, home) : -1;
-      if (door < 0) continue;
-      sx = door % MAP_W;
-      sy = (door / MAP_W) | 0;
-    } else {
-      sx = Math.floor(worker.x);
-      sy = Math.floor(worker.y);
-    }
+    const from = startOf(state, worker);
+    if (from < 0) continue;
     budget--;
-    const path = findPath(state, sx, sy, { x: tx, y: ty, w: 1, h: 1 });
+    const path = findPath(state, from % MAP_W, (from / MAP_W) | 0, { x: tx, y: ty, w: 1, h: 1 });
     if (!path) continue;
-    worker.x = worker.px = sx + 0.5;
-    worker.y = worker.py = sy + 0.5;
+    worker.x = worker.px = (from % MAP_W) + 0.5;
+    worker.y = worker.py = ((from / MAP_W) | 0) + 0.5;
     worker.digTile = tile;
     canal.worker = worker.id;
     active++;
@@ -470,9 +493,126 @@ function assignDiggers(state: GameState): void {
   }
 }
 
+// ---- Out to the landmarks --------------------------------------------------------------
+
+const tileRect = (tile: number): Rect => ({ x: tile % MAP_W, y: (tile / MAP_W) | 0, w: 1, h: 1 });
+
+/** Sends a villager off to a landmark: over the map to the tile nearest to it, and on from there (see `beyond`). False when there is no way. */
+function sendTo(state: GameState, c: Citizen, kind: LandmarkKind): boolean {
+  const site = landmarkSite(state, kind);
+  const from = startOf(state, c);
+  const way = site ? wayOut(site, (x, y) => throughWoods(state, x, y)) : -1;
+  if (from < 0 || way < 0) return false;
+  budget--;
+  const path = findPath(state, from % MAP_W, (from / MAP_W) | 0, tileRect(way), undefined, true);
+  if (!path) return false;
+  c.x = c.px = (from % MAP_W) + 0.5;
+  c.y = c.py = ((from / MAP_W) | 0) + 0.5;
+  c.site = kind;
+  c.woods = true;
+  c.way = way;
+  c.working = false;
+  c.timer = 5 + random(state) * 6;
+  setPath(c, path, 'going');
+  return true;
+}
+
+/** Seconds between sending two villagers out, and before trying again where there was no way or nobody free. */
+const CALL_SECONDS = 3;
+const CALL_AGAIN = 20;
+
+/** While a landmark is being restored, a few villagers walk out and work there. The work does not wait for them. */
+function callToLandmark(state: GameState): void {
+  const job = state.restoring;
+  if (!job || budget <= 0 || state.time < (job.callAt ?? 0)) return;
+  job.callAt = state.time + CALL_SECONDS;
+  let out = 0;
+  for (const c of state.citizens) if (c.site === job.kind) out++;
+  if (out >= LANDMARK_WORKERS) return;
+  const c = freeAdult(state);
+  if (!c || !sendTo(state, c, job.kind)) job.callAt = state.time + CALL_AGAIN;
+}
+
+/** Now and then an outing goes to a finished landmark. True when this one does. */
+function visitLandmark(state: GameState, c: Citizen, home: Building): boolean {
+  if (hash2(c.id, Math.floor(state.time), state.seed + 953) >= LANDMARK_VISITS) return false;
+  const finished = LANDMARK_KINDS.filter((kind) => landmarkStep(state, kind) === FINISHED);
+  return finished.length > 0 && home.id > 0 && sendTo(state, c, finished[Math.floor(hash2(c.id, Math.floor(state.time), state.seed + 967) * finished.length)]!);
+}
+
+/** True while there is work or something to see for a villager on the way to a landmark. */
+const wantedThere = (state: GameState, kind: LandmarkKind): boolean => state.restoring?.kind === kind || landmarkStep(state, kind) === FINISHED;
+
+const spot = { x: 0, y: 0 };
+
+/** Where a villager stands at a landmark, into `spot`: before it, a few side by side. By one in the sea they stay on the shore. */
+function spotAt(site: LandmarkSite, c: Citizen): void {
+  const wx = (c.way! % MAP_W) + 0.5;
+  const wy = ((c.way! / MAP_W) | 0) + 0.5;
+  spot.x = wx;
+  spot.y = wy;
+  if (site.wet) return;
+  const dx = wx - site.x;
+  const dy = wy - site.z;
+  const away = Math.hypot(dx, dy) || 1;
+  const out = Math.min(away, site.half + 0.35);
+  const aside = (c.id % LANDMARK_WORKERS) - 1;
+  spot.x = site.x + (dx / away) * out - (dy / away) * aside;
+  spot.y = site.z + (dy / away) * out + (dx / away) * aside;
+}
+
+/** A step straight towards a point. True once there. */
+function towards(c: Citizen, x: number, y: number, dt: number): boolean {
+  const dx = x - c.x;
+  const dy = y - c.y;
+  const dist = Math.hypot(dx, dy);
+  const step = SPEED_GRASS * dt;
+  c.walking = dist > step;
+  if (dist > 1e-6) {
+    c.dirX = dx / dist;
+    c.dirY = dy / dist;
+  }
+  const share = dist > step ? step / dist : 1;
+  c.x += dx * share;
+  c.y += dy * share;
+  return !c.walking;
+}
+
+/** Past the map's edge: out to the landmark, at work or looking at it, and back to the map. */
+function beyond(state: GameState, c: Citizen, dt: number): void {
+  const site = c.site === undefined ? undefined : landmarkSite(state, c.site);
+  if (!site || c.way === undefined) {
+    sendHome(state, c);
+    return;
+  }
+  const work = state.restoring?.kind === c.site;
+  if (work || (wantedThere(state, c.site!) && c.timer > 0)) {
+    spotAt(site, c);
+    c.working = false;
+    if (!towards(c, spot.x, spot.y, dt)) return;
+    const away = Math.hypot(site.x - c.x, site.z - c.y) || 1;
+    c.dirX = (site.x - c.x) / away;
+    c.dirY = (site.z - c.y) / away;
+    c.working = work;
+    if (!work) c.timer -= dt;
+    return;
+  }
+  c.working = false;
+  if (!towards(c, (c.way % MAP_W) + 0.5, ((c.way / MAP_W) | 0) + 0.5, dt)) return;
+  if (!throughWoods(state, c.way % MAP_W, (c.way / MAP_W) | 0)) {
+    sendHome(state, c);
+    return;
+  }
+  leaveSite(c);
+  // And home again the way they came: through the woods until they are there.
+  c.state = 'visiting';
+  c.timer = 0.2;
+}
+
 export function stepCitizens(state: GameState, dt: number): void {
   budget = PATHS_PER_STEP;
   assignDiggers(state);
+  callToLandmark(state);
   // After dark most villagers who come home stay in until morning; the few
   // still out finish their visit and walk home as usual.
   const night = isNight(timeOfDay(state));
@@ -481,7 +621,7 @@ export function stepCitizens(state: GameState, dt: number): void {
     c.py = c.y;
     const walker = c.home === 0;
 
-    if (!c.hidden && !isWalkable(state, Math.floor(c.x), Math.floor(c.y))) {
+    if (!c.hidden && c.state !== 'beyond' && !mayStand(state, c, Math.floor(c.x), Math.floor(c.y))) {
       // A building was placed where this villager stood.
       c.greetTimer = 0;
       if (walker) relocateWalker(state, c);
@@ -496,6 +636,9 @@ export function stepCitizens(state: GameState, dt: number): void {
     }
 
     switch (c.state) {
+      case 'beyond':
+        beyond(state, c, dt);
+        break;
       case 'home':
         c.timer -= dt;
         if (c.timer > 0) break;
@@ -539,6 +682,11 @@ export function stepCitizens(state: GameState, dt: number): void {
             break;
           }
         }
+        if (c.site !== undefined && !wantedThere(state, c.site)) {
+          leaveSite(c);
+          headHome(state, c);
+          break;
+        }
         const progress = advance(state, c, dt);
         if (progress === 'blocked') {
           reroute(state, c);
@@ -549,6 +697,8 @@ export function stepCitizens(state: GameState, dt: number): void {
           } else if (c.digTile !== undefined) {
             c.state = 'digging';
             faceTile(c, c.digTile);
+          } else if (c.site !== undefined) {
+            c.state = 'beyond';
           } else {
             c.state = 'visiting';
             const at = state.byId.get(c.dest);

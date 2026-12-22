@@ -10,7 +10,7 @@
 // them: a village would find its shore moved. Add a water version instead.
 
 import { MAP_H, MAP_W, PLOTS_Y, PLOT_SIZE } from './defs';
-import { RIVER_HALF, hash2, riverCentre, riverTile } from './state';
+import { RIVER_HALF, ROAD_Y, hash2, riverCentre, riverTile } from './state';
 
 /** The first water version whose villages were made by the sea (see WATER_VERSION). */
 export const SEA_VERSION = 3;
@@ -164,4 +164,37 @@ export function coastRows(village: CoastVillage): Uint8Array {
   const rows = new Uint8Array(MAP_H);
   for (let y = 0; y < MAP_H; y++) rows[y] = Math.min(255, coastAt(village, y));
   return rows;
+}
+
+// ---- The river, the sea and the old road past the map's edges -------------------------
+
+/** How far a point is from the river's middle, where the river runs past the map's edges. Infinity elsewhere. */
+export function riverAway(village: CoastVillage, x: number, y: number): number {
+  if (y >= 0 && y <= MAP_H) return Infinity;
+  if (village.waterVersion >= SEA_VERSION) return y > RIVER_MOUTH_Y ? Math.abs(x - riverLine(y, village.seed)) : Infinity;
+  return Math.abs(x - riverCentre(y, village.seed));
+}
+
+/** About how many tiles a point lies from the sea, below 0 out in it. Infinity with no sea. */
+export function seaAway(village: CoastVillage, x: number, y: number): number {
+  if (village.headlands === NO_SEA) return Infinity;
+  const row = Math.floor(y);
+  const out = seaAt(village, Math.floor(x), row);
+  let best = 12;
+  for (let r = row - 12; r <= row + 12; r++) {
+    const shore = coastAt(village, r);
+    // The nearest point of the other side in that row.
+    const dx = out ? Math.max(0, x - shore) : Math.max(0, shore - x);
+    const dy = r === row ? 0 : r < row ? y - r - 1 : r - y;
+    best = Math.min(best, Math.hypot(dx, dy));
+  }
+  return out ? -best : best;
+}
+
+/** The middle of the old road at x (x < 0): straight out of the valley, then winding away. */
+export function oldRoadAt(seed: number, x: number): number {
+  const phase = hash2(seed, 3, 811) * Math.PI * 2;
+  const out = Math.max(0, -x);
+  const t = smooth(out / 20);
+  return ROAD_Y + 0.5 + t * t * (2.4 * Math.sin(out / 11 + phase) + 1.1 * Math.sin(out / 4.7 + phase * 2) * smooth((out - 10) / 20));
 }

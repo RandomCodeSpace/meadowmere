@@ -6,8 +6,8 @@
 import type { Cloud, Earlier } from '../cloud/sync';
 import { icon } from '../icons';
 import {
-  BUILDINGS, TECHS, ERAS, FESTIVALS, NEED_INFO, isKind, type FestivalKind,
-  type BuildingKind, type CropKind, type NeedKind, type Season, type Stored, type TechKind,
+  BUILDINGS, TECHS, ERAS, NEED_INFO, isKind, FESTIVALS, type BuildingKind, type CropKind, type NeedKind, type Season, type Stored, type LandmarkKind,
+  type TechKind, type FestivalKind,
 } from '../sim/defs';
 import type { BackupResult, SaveData } from '../sim/save';
 import { bestSchool } from '../sim/research';
@@ -32,6 +32,7 @@ import { orderSource, removalDetails } from './play';
 import { RESOURCES, partsBack, type Resource } from './resources';
 import { QuietStart } from './quiet';
 import { CloudView, NewsView, SettingsView, type Settings, type SettingsHost, type SettingsTab } from './settings';
+import { LandmarkView } from './landmark';
 import { SchoolView } from './school';
 import { SkyView } from './sky';
 import { stage } from './stage';
@@ -59,6 +60,10 @@ export interface HudHandlers {
   move(building: Building): void;
   /** Improve a home into `to`, the kind its button showed. */
   upgrade(id: number, to: BuildingKind): void;
+  /** Lends the builders at work on a building a hand. */
+  lend(id: number): void;
+  /** Improves every building like this one, one after another as it can be paid, or begins no more of them. */
+  improveAll(kind: BuildingKind, on: boolean): void;
   /** Buy a plot of wild land at `price`, the price its button showed. */
   buy(plot: number, price: number): void;
   settings(settings: Settings): void;
@@ -80,6 +85,10 @@ export interface HudHandlers {
   mark(ids: readonly number[] | null): void;
   /** Lets a building collect itself, or not. */
   switchHands(id: number, on: boolean): void;
+  /** True while the village turns into its next age before the player's eyes. */
+  changingAge(): boolean;
+  /** Pays for the next step of a landmark. */
+  restoreLandmark(kind: LandmarkKind): void;
   /** Starts a research, or stops the one that runs. */
   research(tech: TechKind | null): void;
   /** Goes to a building, wherever it is, and opens its panel. */
@@ -383,6 +392,7 @@ export class Hud {
       mark: (ids) => this.handlers.mark(ids),
       other: (act) => {
         switch (act) {
+          case 'lend': this.handlers.lend(hall.id); break;
           case 'move': this.handlers.move(hall); break;
           case 'remove': this.requestRemoval(hall); break;
           case 'orders': this.showOrders(); break;
@@ -404,7 +414,8 @@ export class Hud {
       upgrade: (id, to) => this.handlers.upgrade(id, to),
       say: (text) => this.toast(text),
       other: (act) => {
-        if (act === 'move') this.handlers.move(school);
+        if (act === 'lend') this.handlers.lend(school.id);
+        else if (act === 'move') this.handlers.move(school);
         else if (act === 'remove') this.requestRemoval(school);
       },
     });
@@ -431,6 +442,9 @@ export class Hud {
       case 'remove': this.requestRemoval(b); break;
       case 'move': this.handlers.move(b); break;
       case 'upgrade': this.handlers.upgrade(b.id, target.dataset.to as BuildingKind); break;
+      case 'lend': this.handlers.lend(b.id); break;
+      case 'improve-all': this.handlers.improveAll(b.kind, true); break;
+      case 'improve-stop': this.handlers.improveAll(b.kind, false); break;
       case 'hands': this.handlers.switchHands(b.id, target.getAttribute('aria-pressed') !== 'true'); break;
       case 'assign': this.handlers.assign(b.id, (target.dataset.crop || null) as CropKind | null); break;
     }
@@ -483,8 +497,15 @@ export class Hud {
     this.nextToast();
   }
 
-  /** Two at a time, and one over the map with its signs. */
+  /** The word about a new age: at once, and before all the news that came while the village changed. */
+  announce(text: string): void {
+    this.showToast(text, 'good', '');
+    this.nextToast();
+  }
+
+  /** Two at a time, and one over the map with its signs. None while the village changes: the word about its new age comes first. */
   private nextToast(): void {
+    if (this.handlers.changingAge()) return;
     const most = this.ui.classList.contains('map-open') ? 1 : 2;
     while (this.later.length && this.toasts.children.length < most) {
       const { text, kind, picture } = this.later.shift()!;
@@ -623,6 +644,11 @@ export class Hud {
     this.open(id === 'orders' ? new OrdersView(host, first) : id === 'merchant' ? new MerchantView(host)
       : id === 'festival' ? new FestivalView(host, this.baseUrl)
       : new FishBookView(host));
+  }
+
+  /** Opens a landmark's strip. Only main.ts calls this: it brings the place itself into sight. */
+  showLandmark(kind: LandmarkKind): void {
+    this.open(new LandmarkView(kind, this.baseUrl, (which) => this.handlers.restoreLandmark(which)));
   }
 
   /** Goes to the school, whose strip says what it teaches, or to building one. */

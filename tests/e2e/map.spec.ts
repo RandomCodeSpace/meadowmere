@@ -8,7 +8,7 @@ import { serialize } from '../../src/sim/save';
 import {
   TOWNHALL_X, TOWNHALL_Y, insertBuilding, newGame, refreshCapacity, xpForLevel, type Building, type GameState,
 } from '../../src/sim/state';
-import { SAVE_KEY, openGame, test, type GameWindow, revealCard } from './helpers';
+import { SAVE_KEY, openGame, test, thumbSrc, type GameWindow, revealCard } from './helpers';
 
 test.use({ serviceWorkers: 'block' });
 
@@ -183,8 +183,9 @@ test('the hall counts what is behind, marks it on the map, and each tap on a gro
   await openVillage(page, (s) => {
     s.coins = 50_000;
     s.wood = s.stone = 50;
-    // As many homes as the next hall asks for, all but two of them up to date.
-    for (let i = 2; i < ERAS[1]!.needs.homes; i++) put(s, 'cottage_2', TOWNHALL_X - 8 + i * 3, TOWNHALL_Y + 8);
+    // A village, where buildings can be improved, with as many homes as the next hall asks for: all but two of them up to date.
+    s.buildings.find((b) => b.kind === 'townhall')!.kind = ERAS[1]!.hall;
+    for (let i = 2; i < ERAS[2]!.needs.homes; i++) put(s, 'cottage_2', TOWNHALL_X - 8 + (i % 6) * 3, TOWNHALL_Y + 8 + Math.floor(i / 6) * 3);
     ids.push(put(s, 'cottage', TOWNHALL_X - 8, TOWNHALL_Y).id, put(s, 'cottage', TOWNHALL_X + 8, TOWNHALL_Y + 3).id);
   });
   const panel = page.locator('#panel');
@@ -332,7 +333,7 @@ test('picking the quarry shows the hills it goes in, and what is built stays cle
     s.level = 10;
     s.xp = xpForLevel(10);
     s.coins = 1e6;
-    s.wood = s.stone = 200;
+    s.wood = s.stone = 2000;
     s.buildings.find((b) => b.kind === 'townhall')!.kind = 'townhall_5';
     s.era = 4;
   });
@@ -340,6 +341,9 @@ test('picking the quarry shows the hills it goes in, and what is built stays cle
   await page.locator('#tabs [data-group="work"]').tap();
   const card = page.locator('#cards .card[data-kind="quarry"]');
   await revealCard(page, card);
+  // The card shows what this age builds: its picture and its price.
+  await expect(card.locator('.pic')).toHaveAttribute('src', thumbSrc('quarry_a5'));
+  await expect(card.locator('[data-part="coins"]')).toHaveText(BUILDINGS.quarry_5.cost.toLocaleString('en-US'));
   await card.tap();
   await settled(page);
   await expect.poll(async () => (await view(page)).z).toBeLessThan(26);

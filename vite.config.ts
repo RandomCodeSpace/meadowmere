@@ -41,12 +41,14 @@ function offlineServiceWorker(): Plugin {
       const coreAssets: string[] = ['./'];
       const ageAssets: Record<string, string[]> = {};
       const staticHashes: Record<string, string> = {};
-      const hashedRe = /^(?:assets\/.+-[A-Za-z0-9_-]{6,}\.(?:js|css)|(?:models-(?:base|a[1-7])|land)\.[0-9a-f]{8}\.bin|thumbs\/.+\.[0-9a-f]{8}\.png)$/;
+      const hashedRe = /^(?:assets\/.+-[A-Za-z0-9_-]{6,}\.(?:js|css)|(?:models-(?:base|a[1-7]|landmarks)|land)\.[0-9a-f]{8}\.bin|thumbs\/.+\.[0-9a-f]{8}\.png)$/;
       for (const file of assets) {
         // Age 1 installs with the core so a fresh village starts offline at once;
         // later ages (2..7) are fetched after the game starts (or migrated on update).
+        // The landmarks, with their pictures (`<name>_<step>`), wait as the last of them.
         const match = /^(?:models-a([2-7])(?:\.[0-9a-f]+)?\.bin|thumbs\/.+_a([2-7])(?:\.[0-9a-f]+)?\.png)$/.exec(file);
-        const age = match?.[1] ?? match?.[2];
+        const landmark = /^(?:models-landmarks|thumbs\/[a-z_]+_[0-3])(?:\.[0-9a-f]+)?\.(?:bin|png)$/.test(file);
+        const age = match?.[1] ?? match?.[2] ?? (landmark ? 'landmarks' : undefined);
         const url = `./${file}`;
         if (age) (ageAssets[age] ??= []).push(url);
         else coreAssets.push(url);

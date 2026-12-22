@@ -14,6 +14,23 @@ export interface ChangeEntry {
 
 export const CHANGELOG: ChangeEntry[] = [
   {
+    id: '2026-12-23b',
+    date: '23 December',
+    items: [
+      'Your village can now grow through seven ages: Hamlet, Village, Town, Steam Town, Electric City, Green City and Sky City.',
+      'Every building has a level for each age, with a new name, a new look and more use. What you build late is built at the level of your age.',
+      'You build with steel and brick from the Steam Town on, and with composite and glass from the Green City on. What is in your store changes with them.',
+      'Improve all buildings of one kind with one tap: the button over a building shows how many and the whole price.',
+      'The school teaches 12 more skills, for the Green City and the Sky City.',
+      'A village from before keeps its people, land and buildings. A Market Town is a Steam Town now, and a City an Electric City.',
+      'The travelling merchant now trades with you when your stores are full too.',
+      'Lend your builders a hand: tap a building they work on, then the green button. It is ready a little sooner each time.',
+      'After the Sky City your town hall earns stars. Each star is a big goal, and makes your villagers pay a little more.',
+      'Twelve old places wait beyond your land: a hollow tree, a sunken harbour, an ice cave and more. Restore them step by step.',
+      'Each one you finish helps the whole village for good. Tap a ruin, or its sign on the map, to see its story and its gift.',
+    ],
+  },
+  {
     id: '2026-12-23',
     date: '23 December',
     items: [
@@ -129,7 +146,7 @@ export const CHANGELOG: ChangeEntry[] = [
       '✨ When you raise the town hall, watch a wave of light transform the village street by street.',
       '🎣 Water: fishing and a fish book, boats, a water mill, duck eggs, swimming and lantern nights.',
       '🗺️ A bigger world: hills, a river, a forest and a road around the valley, each with its own buildings.',
-      '🎨 Roofs are colour-coded by what a building is for, matching the build menu tabs. Settings can turn it off.',
+      'Roofs are colour-coded by what a building is for, matching the build menu tabs. Settings can turn it off.',
       '🌄 Pan to the edge of your land to see the countryside beyond it.',
       '☀️ Day and night, weather and wind.',
       '⚙️ Buy perks to let farmhands tend fields, pens and workshops while you are away.',
