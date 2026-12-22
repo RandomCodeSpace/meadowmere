@@ -24,7 +24,7 @@ import { NO_SEA, RIVER_MOUTH_Y, SEA_VERSION, coastAt, riverAt, riverLine, type C
 import { MAP_H, MAP_W } from '../sim/defs';
 import { RIVER_HALF, ROAD_Y, hash2, riverCentre, smoothNoise } from '../sim/state';
 import { groundAt } from './ground';
-import { Band, Triangles, addPeak, addStepped, onTread, placePeaks, stepHeight, type Paint } from './highland';
+import { Band, Triangles, addPeak, addStepped, onTread, placePeaks, stepHeight, type Paint, type Peak } from './highland';
 import { LAMP } from './harbour';
 import type { ModelLibrary } from './models';
 import { borderReach } from './view';
@@ -421,10 +421,11 @@ export class Border {
     const land = this.land = new BorderLand({ seed: village.seed, waterVersion: village.waterVersion, headlands: village.headlands });
     const blocks = Array.from({ length: BLOCKS * BLOCKS }, () => new Triangles());
     this.layGround(land, blocks);
-    this.raisePeaks(land, blocks);
+    const peaks = placePeaks(land.seed, BORDER, MAP_W, MAP_H, (x, z) => (land.inland(x, z) < 1 ? 0 : land.open(x, z)));
+    this.raisePeaks(peaks, blocks);
     if (land.sea) this.raiseCliffs(land, blocks);
     this.layRoad(land, blocks);
-    const { props, trees } = this.place(land);
+    const { props, trees } = this.place(land, peaks);
     this.layProps(props, blocks);
     this.buildLand(blocks);
     this.buildTrees(trees, CHUNK, this.nearTrees, (key) => this.models.screen(key));
@@ -642,9 +643,9 @@ export class Border {
   }
 
   /** The snow peaks along the back of the high ground. */
-  private raisePeaks(land: BorderLand, blocks: Triangles[]): void {
+  private raisePeaks(peaks: readonly Peak[], blocks: Triangles[]): void {
     const color = new THREE.Color();
-    for (const peak of placePeaks(land.seed, BORDER, MAP_W, MAP_H, (x, z) => (land.inland(x, z) < 1 ? 0 : land.open(x, z)))) {
+    for (const peak of peaks) {
       const seed = Math.round(peak.roll * 9973);
       addPeak(blocks[blockOf(peak.x, peak.z)]!, peak, (face, share, out) => {
         color.copy(PEAK).lerp(PEAK_LIGHT, hash2(face, seed, 5)).multiplyScalar(0.96 + hash2(face, seed, 9) * 0.1);
@@ -743,7 +744,7 @@ export class Border {
   }
 
   /** Decides what stands where, from the seed: trees, and things that never move. */
-  private place(land: BorderLand): { props: Placed[]; trees: Placed[] } {
+  private place(land: BorderLand, peaks: readonly Peak[]): { props: Placed[]; trees: Placed[] } {
     const s = land.seed;
     const has = (key: string): boolean => this.models.has(key);
     const props: Placed[] = [];
@@ -783,6 +784,8 @@ export class Border {
           if (!onTread(rise) || river < RIVER_HALF + 2.5 || land.distance(x, z) > 20) continue;
           // The lighthouse stands clear, and nothing leans over a cliff.
           if (inland < 2.6 || Math.hypot(x - LAMP.x, z - LAMP.z) < 3) continue;
+          // Nor does anything grow out of a mountain's side.
+          if (peaks.some((p) => Math.hypot(x - p.x, z - p.z) < p.radius * 0.95)) continue;
           const y = stepHeight(rise);
           const grove = smooth(0.5, 0.72, smoothNoise(x, z, 6, s + 71));
           const kind = PINES[Math.floor(hash2(Math.floor((x + BORDER) / CHUNK), Math.floor((z + BORDER) / CHUNK), s + 73) * PINES.length)]!;

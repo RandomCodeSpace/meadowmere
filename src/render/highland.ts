@@ -204,6 +204,8 @@ export interface Peak {
   radius: number;
   /** For its shape. */
   roll: number;
+  /** How much further down than elsewhere the snow comes on it (tiles). */
+  snow: number;
 }
 
 /** Heights (share of the way up) and widths (share of the foot) of the rings of a peak, foot to shoulder to top. */
@@ -215,7 +217,8 @@ const RINGS: readonly (readonly [number, number])[] = [[0, 1], [0.2, 0.74], [0.4
  * face's colour from its height share; snow comes down lower in the gullies.
  */
 export function addPeak(out: Triangles, p: Peak, paint: (face: number, share: number, rgb: Float64Array) => void): void {
-  const n = p.radius > 6 ? 10 : 8;
+  const great = p.snow > 0;
+  const n = !great && p.radius > 6 ? 10 : 8;
   const h = p.top - p.foot;
   const ring = (r: number, i: number, at: Float64Array): void => {
     const k = ((i % n) + n) % n;
@@ -225,14 +228,18 @@ export function addPeak(out: Triangles, p: Peak, paint: (face: number, share: nu
     const angle = ((k + j(3) * 0.5) / n) * Math.PI * 2 + p.roll * 6.283 + r * 0.05;
     // Ridges stand out and gullies cut in; each ridge has a reach of its own all the way down.
     const own = hash2(k, Math.round(p.roll * 9973), 23) - 0.5;
-    const reach = p.radius * wide * (ridge ? 1.16 + own * 0.5 + j(5) * 0.12 : 0.8 + own * 0.2 + j(7) * 0.1);
-    at[0] = p.x + Math.cos(angle) * reach + tipX * up;
+    const reach = p.radius * wide * (ridge ? 1.16 + own * 0.5 + j(5) * 0.12 : 0.8 + own * 0.2 + j(7) * 0.1) * (great && !ridge ? 0.86 : 1);
+    // Its middle wanders on the way up, so no side is a straight line.
+    const kink = great && r > 0 ? p.radius * 0.24 * (1 - up) : 0;
+    const bendX = tipX * up + (hash2(r, Math.round(p.roll * 9973), 29) - 0.5) * kink;
+    const bendZ = tipZ * up + (hash2(r, Math.round(p.roll * 9973), 31) - 0.5) * kink;
+    at[0] = p.x + Math.cos(angle) * reach + bendX;
     at[1] = p.foot + h * (up + (r === 0 ? 0 : (ridge ? 0.045 : -0.045) + j(11) * 0.09));
-    at[2] = p.z + Math.sin(angle) * reach + tipZ * up;
-    at[6] = ridge ? -0.75 + j(13) : 0.95 + j(13);
+    at[2] = p.z + Math.sin(angle) * reach + bendZ;
+    at[6] = p.snow + (ridge ? -0.75 : 0.95) * (great ? 1.7 : 1) + j(13);
   };
-  const tipX = (hash2(1, Math.round(p.roll * 9973), 19) - 0.5) * p.radius * 0.3;
-  const tipZ = (hash2(2, Math.round(p.roll * 9973), 19) - 0.5) * p.radius * 0.3;
+  const tipX = (hash2(1, Math.round(p.roll * 9973), 19) - 0.5) * p.radius * (great ? 0.5 : 0.3);
+  const tipZ = (hash2(2, Math.round(p.roll * 9973), 19) - 0.5) * p.radius * (great ? 0.5 : 0.3);
   const [a, b, c, d] = [points[0]!, points[1]!, points[2]!, points[3]!];
   const tint = (face: number, share: number, ...of: Float64Array[]): void => {
     for (const q of of) {
@@ -266,28 +273,34 @@ export function addPeak(out: Triangles, p: Peak, paint: (face: number, share: nu
     c[0] = p.x + tipX;
     c[1] = p.top;
     c[2] = p.z + tipZ;
-    c[6] = 0.6;
+    c[6] = p.snow + 0.6;
     tint(i * 8 + 7, 0.93, a, c, b);
     out.add(a, c, b);
   }
 }
 
 /**
- * Where the peaks stand along the back of the land: a lower row in front, with
- * gaps, and the great ones behind it, tallest in the corner, each leaning on a
- * lower shoulder. `open`: how much high ground a place has room for (0 to 1).
+ * Where the peaks stand along the back of the land: great ones close behind
+ * the first steps, far enough apart to leave the steps in sight and near
+ * enough together that one with its snow is in the picture whenever the camera
+ * looks north or west at play's zoom; small ones between them, and a range
+ * behind, each leaning on a lower shoulder. `open`: how much high ground a
+ * place has room for (0 to 1).
  */
 export function placePeaks(seed: number, border: number, mapW: number, mapH: number, open: (x: number, z: number) => number): Peak[] {
   const peaks: Peak[] = [];
   const roll = (k: number, salt: number): number => hash2(k, salt, seed + 881);
-  const add = (x: number, z: number, foot: number, tall: number, wide: number, turn: number): void => {
+  const add = (x: number, z: number, foot: number, tall: number, wide: number, turn: number, snow = 0): void => {
     // The foot goes down below the lowest meadow, so it stands firm wherever a step ends under it.
-    if (tall > 2) peaks.push({ x, z, foot: -0.6, top: foot + tall, radius: (tall + foot) * wide + 0.8, roll: turn });
+    if (tall > 2) peaks.push({ x, z, foot: -0.6, top: foot + tall, radius: (tall + foot) * wide + 0.8, roll: turn, snow });
   };
+  // Round the corner a row bends instead of meeting in a point.
+  const spot = (along: number, back: number): [number, number] => [
+    along < 0 ? -back : along - back * (1 - smooth(0, back, along)), along < 0 ? -along - back * (1 - smooth(0, back, -along)) : -back,
+  ];
   const place = (along: number, back: number, height: number, k: number): void => {
-    // Round the corner the row bends instead of meeting in a point.
-    const x = along < 0 ? -back : along - back * (1 - smooth(0, back, along));
-    const z = along < 0 ? -along - back * (1 - smooth(0, back, -along)) : -back;
+    const [x, z] = spot(along, back);
+    if (front.some((p) => Math.hypot(p.x - x, p.z - z) < (height < 9 ? p.radius + 1 : 8))) return;
     // Room all round, so no mountain stands in the river's gorge or the road's pass.
     const r = height * 0.75;
     const room = Math.min(open(x, z), open(x + r, z), open(x - r, z), open(x, z + r), open(x, z - r));
@@ -306,6 +319,23 @@ export function placePeaks(seed: number, border: number, mapW: number, mapH: num
   const west = mapH + 18;
   const north = mapW + border;
   let k = 0;
+  // The great ones in front: steep, their snow well down, and their feet clear of the map.
+  for (let s = -(mapH - 6); s < mapW - 6; s += 16 + roll(k, 1) * 4) {
+    k++;
+    const [x, z] = spot(s, 13 + roll(k, 4) * 1.5);
+    const r = 9.5;
+    if (Math.min(open(x, z), open(x + r, z), open(x - r, z), open(x, z + r), open(x, z - r)) < 0.3) continue;
+    const tall = 16.5 + roll(k, 6) * 5;
+    add(x, z, 0, tall, (r - 0.8) / tall, roll(k, 7), 2.7);
+    // Two lower shoulders grown onto it along the range, one higher than the other, the second further back.
+    const side = roll(k, 8) < 0.5 ? 1 : -1;
+    for (const [n, way, share, back] of [[1, side, 0.62, 1.5], [2, -side, 0.42, -0.5]] as const) {
+      const away = r * (0.62 + roll(k, 10 + n) * 0.16) * way;
+      const [ax, az] = s < 0 ? [x - back, z + away] : [x + away, z - back];
+      if (open(ax, az) >= 0.6) add(ax, az, 0, tall * (share + roll(k, 12 + n) * 0.1), (n === 1 ? 0.6 : 0.68), roll(k, 14 + n), 2);
+    }
+  }
+  const front = [...peaks];
   for (let s = -west; s < north; s += 9 + roll(k, 1) * 6) {
     k++;
     if (roll(k, 2) < 0.7) place(s + roll(k, 3) * 3, 15.5 + roll(k, 4) * 3, 5 + roll(k, 6) * 2.5, k);
