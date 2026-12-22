@@ -60,6 +60,8 @@ export interface HudHandlers {
   upgrade(id: number, to: BuildingKind): void;
   /** Lends the builders at work on a building a hand. */
   lend(id: number): void;
+  /** Improves every building like this one, one after another as it can be paid, or begins no more of them. */
+  improveAll(kind: BuildingKind, on: boolean): void;
   /** Buy a plot of wild land at `price`, the price its button showed. */
   buy(plot: number, price: number): void;
   settings(settings: Settings): void;
@@ -418,6 +420,8 @@ export class Hud {
       case 'move': this.handlers.move(b); break;
       case 'upgrade': this.handlers.upgrade(b.id, target.dataset.to as BuildingKind); break;
       case 'lend': this.handlers.lend(b.id); break;
+      case 'improve-all': this.handlers.improveAll(b.kind, true); break;
+      case 'improve-stop': this.handlers.improveAll(b.kind, false); break;
       case 'hands': this.handlers.switchHands(b.id, target.getAttribute('aria-pressed') !== 'true'); break;
       case 'assign': this.handlers.assign(b.id, (target.dataset.crop || null) as CropKind | null); break;
     }

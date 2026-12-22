@@ -8,6 +8,7 @@ import { ModelLibrary } from './render/models';
 import { loadLand } from './render/terrain';
 import { GameRenderer, MAX_SPAN } from './render/renderer';
 import { stepsFromLink } from './render/landmarkview';
+import { improveAll, improveAllPlan, stopImproveAll } from './sim/improve';
 import { FINISHED, landmarkError, landmarkReason, landmarkSite, nextLandmark, startRestoring } from './sim/landmarks';
 import { STEP_WORDS } from './ui/landmark';
 import { greetCitizen, setStressWalkers } from './sim/citizens';
@@ -297,6 +298,7 @@ class Game {
       restoreLandmark: (kind) => this.restoreLandmark(kind),
       upgrade: (id, to) => this.upgrade(this.state.byId.get(id) ?? null, to),
       lend: (id) => this.lend(id),
+      improveAll: (kind, on) => this.improveAll(kind, on),
       buy: (plot, price) => this.buy(plot, price),
       settings: (settings) => this.applySettings(settings),
       speed: (speed) => {
@@ -1473,6 +1475,27 @@ class Game {
     this.float(c.x, c.y, 1.6, spent.join('  '));
     // It becomes the new building once the work is done (see handleEvents).
     this.hud.toast(`🔨 ${def.name}: ready in ${formatTime(improveTime(this.state, to))}`, 'info');
+    this.hud.update(this.state);
+  }
+
+  /** Improves every building like this one: as many as can be paid begin now, the rest as coins come in. Or begins no more of them. */
+  private improveAll(kind: BuildingKind, on: boolean): void {
+    const plan = improveAllPlan(this.state, kind);
+    if (!on) {
+      if (!stopImproveAll(this.state, kind)) return;
+      this.audio.play('tap');
+      this.hud.toast('🔨 No more begin. What has begun goes on', 'info');
+    } else {
+      if (!plan || !improveAll(this.state, kind)) return;
+      this.audio.play('place', { pitch: 1.2 });
+      for (const b of this.state.sites) {
+        if (!b.improvement || b.improvement.startedAt !== this.state.time) continue;
+        const c = centreOf(b);
+        const { w, h } = BUILDINGS[b.kind];
+        this.renderer.dustBurst(c.x, c.y, w, h);
+      }
+      this.hud.toast(plan.now >= plan.count ? `🔨 All ${plan.count} begin now` : `🔨 ${plan.now} of ${plan.count} begin, the rest as coins come`, 'good');
+    }
     this.hud.update(this.state);
   }
 

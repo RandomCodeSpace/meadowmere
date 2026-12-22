@@ -8,6 +8,7 @@ import {
 } from '../sim/defs';
 import { regionEra } from '../sim/eras';
 import { automated, handsFamily, handsOn, speedOf } from '../sim/hands';
+import { improveAllPlan } from '../sim/improve';
 import { buildTime, hands, improveTime } from '../sim/research';
 import { cropPaceNote, momentAt, producePaceNote, produceRate } from '../sim/seasons';
 import { cropGrowthRate, weatherGrowthRate } from '../sim/sim';
@@ -55,6 +56,22 @@ export function quietHtml(b: Building): string {
   const clear = work ? `${b.construction ? 'Cancel' : 'Stop'} work on ${BUILDINGS[work].name}` : `Clear ${BUILDINGS[b.kind].name}`;
   return `<span class="quiets">${button('quiet', 'move', 'Move', icon('move'))}`
     + `${!work && BUILDINGS[b.kind].removable === false ? '' : button('quiet', 'remove', clear, icon('sweep'))}</span>`;
+}
+
+/**
+ * Improving every building like this one with one tap: how many, and the whole
+ * price. While the village is at it: how many are still to come, and a stop.
+ * Nothing for a building that is the only one behind.
+ */
+export function allHtml(state: GameState, b: Building): string {
+  const plan = improveAllPlan(state, b.kind);
+  if (!plan || (plan.count < 2 && !plan.on)) return '';
+  if (plan.on) {
+    return `<span class="all">${icon('hammer')}<b class="line">${plan.count} to go</b>${button('also', 'improve-stop', 'Begin no more of them', '<span><b>Stop</b></span>')}</span>`;
+  }
+  const price = priceOf(state, plan.cost);
+  return `<span class="all">${button('also', 'improve-all', `Improve all ${plan.count} for ${priceWords(price)}. ${plan.now} can begin now`,
+    `${icon('upgrade')}<span><b>Improve ${plan.count}</b><span class="price">${priceHtml(price)}</span></span>`)}</span>`;
 }
 
 /**
@@ -119,6 +136,8 @@ export class DetailsView implements PanelView {
 
   /** The era the pictures are of. */
   private era = 0;
+  /** The button that improves all like this one, as it is now. */
+  private all = '';
 
   update(panel: Panel, state: GameState): void {
     this.panel = panel;
@@ -130,7 +149,7 @@ export class DetailsView implements PanelView {
   }
 
   private write(key: string, awning: string, parts: () => Parts): void {
-    this.panel.write(`${key}|${this.era}`, awning, 'Details', parts);
+    this.panel.write(`${key}|${this.era}|${this.all}`, awning, 'Details', parts);
   }
 
   private dyn(name: string): HTMLElement | null {
@@ -201,6 +220,7 @@ export class DetailsView implements PanelView {
   // ---- A building -------------------------------------------------------------------
 
   private building(state: GameState, b: Building): void {
+    this.all = b.construction ? '' : allHtml(state, b);
     if (b.construction) this.site(state, b);
     else if (BUILDINGS[b.kind].housing) this.home(state, b);
     else if (isKind(b.kind, 'field')) this.field(state, b);
@@ -216,7 +236,7 @@ export class DetailsView implements PanelView {
       who: pictureOf(site.kind, this.era, this.baseUrl), name: target.name, facts: factsHtml(factsOf(target, state.era).slice(0, 3)),
       middle: progress('building', 'Under construction'),
       actions: lendHtml(state, b, icon('hammer'), 'site-left'),
-      over: quietHtml(b),
+      over: this.all + quietHtml(b),
     }));
     const total = buildTime(state, site.kind);
     const elapsed = Math.max(0, state.time - site.startedAt);
@@ -233,7 +253,7 @@ export class DetailsView implements PanelView {
       facts: `<span class="fact">${icon('villagers')}${dyn('residents')}</span><span class="fact"><span data-dyn="mood"></span>${dyn('happy')}</span>`,
       middle: `<div class="needs">${NEED_ORDER.map((need) => `<button class="need" data-act="need" data-need="${need}">`
         + `${icon(iconName(NEED_INFO[need].emoji))}<span class="bar"><i data-dyn="need-${need}"></i></span><b data-dyn="state-${need}"></b></button>`).join('')}</div>`,
-      actions: upgradeHtml(state, b, this.baseUrl), over: quietHtml(b),
+      actions: upgradeHtml(state, b, this.baseUrl), over: this.all + quietHtml(b),
     }));
     setText(this.dyn('residents')!, `${b.residents}/${def.housing}`);
     const mood = this.dyn('mood')!;
@@ -299,7 +319,7 @@ export class DetailsView implements PanelView {
         middle: (full ? NO_ROOM : '') + (crop && !ripe ? progress(cropIcon(crop.kind), 'Growing', paceNote(pace)) : '') + (row ? `<div class="keep">${row}</div>` : ''),
         actions: (ripe ? button('go', 'harvest', `Harvest ${crop!.name.toLowerCase()}`, `${icon('sickle')}<span><b>Harvest</b></span>`, full ? ' disabled' : '') : '')
           + upgradeHtml(state, b, this.baseUrl, ripe ? 'also' : 'go'),
-        over: quietHtml(b),
+        over: this.all + quietHtml(b),
       };
     });
     if (!crop || ripe) return;
@@ -325,7 +345,7 @@ export class DetailsView implements PanelView {
         actions: (ready ? button('go', 'collect', `Collect ${amount} ${gives.name}`,
           `<span><b>Collect</b><span class="price"><span class="cost">${icon(gives.icon)}<b>+${number(amount)}</b></span></span></span>`, full ? ' disabled' : '') : '')
           + upgradeHtml(state, b, this.baseUrl, ready ? 'also' : 'go'),
-        over: quietHtml(b),
+        over: this.all + quietHtml(b),
       };
     });
     if (ready) return;
@@ -340,7 +360,7 @@ export class DetailsView implements PanelView {
     this.write(`other|${b.id}|${b.kind}|${upgradeError(state, b)}`, awningOf(b.kind), () => ({
       who: pictureOf(b.kind, this.era, this.baseUrl), name: def.name, facts: factsHtml(factsOf(def, state.era).slice(0, 4)),
       middle: def.upgradeTo ? '' : `<p class="about">${escapeHtml(def.desc)}</p>`,
-      actions: upgradeHtml(state, b, this.baseUrl), over: quietHtml(b),
+      actions: upgradeHtml(state, b, this.baseUrl), over: this.all + quietHtml(b),
     }));
   }
 }

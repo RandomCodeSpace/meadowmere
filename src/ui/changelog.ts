@@ -17,6 +17,7 @@ export const CHANGELOG: ChangeEntry[] = [
     id: '2026-12-22',
     date: '22 December',
     items: [
+      'Improve all buildings of one kind with one tap: the button over a building shows how many and the whole price.',
       'Twelve old places wait beyond your land: a hollow tree, a sunken harbour, an ice cave and more. Restore them step by step.',
       'Each one you finish helps the whole village for good. Tap a ruin, or its sign on the map, to see its story and its gift.',
       'Your villagers have wishes now, in place of the order board. Look for the letter over a villager, and tap them to see what they want.',

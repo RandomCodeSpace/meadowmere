@@ -98,6 +98,12 @@ most five words. It shows at once to a player who follows it, and after a pause 
 at is out of sight, it points at the goal, which leads there. It stands right at a card, in front of the tabs.
 `tests/follow.test.ts` plays a player who does only what the hand says.
 
+## Improve all
+
+Over a building's strip, left of move and clear, stands one button with how many of its kind are behind the age and the whole
+price ("Improve 8"). One tap begins as many as can be paid; the rest follow as coins come in. Then it says how many are
+to go, with "Stop": no more begin, and what has begun goes on (`allHtml` in `src/ui/details.ts`, rules in `src/sim/improve.ts`).
+
 ## The town hall
 
 Its strip has a tile for the key skills (a tap opens the list of what the school teaches, still a sheet) and one for each

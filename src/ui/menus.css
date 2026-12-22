@@ -467,6 +467,12 @@
 #panel .over { bottom: 100%; }
 .strip .quiets { display: flex; gap: calc(4 * var(--u)); }
 .strip .quiets:last-child { margin-left: auto; }
+/* Improving all of one sort: one button with the whole price, left of the quiet ones. */
+.strip .over .all { display: flex; align-items: center; gap: calc(4 * var(--u)); margin: 0 calc(6 * var(--u)) calc(5 * var(--u)) auto; font-size: calc(16 * var(--u)); }
+.strip .over .all + .quiets { margin-left: 0; }
+.strip .over .all .btn.also { height: 44px; background: var(--paper); box-shadow: 0 calc(2 * var(--u)) 0 #c4d195, var(--lift); }
+.strip .over .all .btn.also :is(b, .art) { -webkit-text-stroke: 0; text-shadow: none; filter: none; }
+.strip .over .all > .art { width: calc(30 * var(--u)); height: calc(30 * var(--u)); }
 /* Clear of the picture that stands up out of the strip. */
 .strip .quiets:first-child:not(:last-child) { margin-left: calc(88 * var(--u)); }
 #ui.narrow .strip .quiets:first-child:not(:last-child) { margin-left: 0; }
