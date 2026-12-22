@@ -127,7 +127,7 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   the family's colour (`FAMILY_COLORS`, `familyOf` in `defs.ts`: a kind's category, the town
   hall apart), keeping the art's shade. A new roofed kind lists its roof colours in `ROOF_COLORS`. Settings can keep the art's
   colours (it reloads). The menu thumbnails keep the art's colours.
-  `view.ts` how far the camera may zoom out and pan: the middle of the screen anywhere on the map,
+  `view.ts` how far the camera may zoom out and pan in play (the map button goes further, `worldSpan`): the middle of the screen anywhere on the map,
   so every tile, corners included, can be brought to the middle at any zoom (with a menu open
   along the bottom, half the menu further down, to the middle of what shows above it); zoomed
   fully out over the middle the screen just fits the map. `border.ts` is the scenery past the
@@ -153,24 +153,26 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   (`@container stage`, `cqw`/`cqh`, `--u`), never the viewport; page positions (`clientX`, `getBoundingClientRect`,
   `elementFromPoint`) go through `stage` in `src/ui/stage.ts`.
   `hud.ts` owns the interface: `topbar.ts` (level, goal, resources, tools), `build.ts` (the Build and Plant strips),
-  the bubble, the messages, and the sheets not yet moved to a strip (orders, storehouse, merchant, fish book,
-  automation). `strip.ts` is the shared strip: its row scrolls under the finger, a pull down closes it.
+  the messages and the label over what was tapped in the village (`labels.ts` says what it shows). `strip.ts` is the shared strip: its row scrolls under the finger, a pull down closes it.
   `panel.ts` is the strip that shows one `PanelView` at a time: `details.ts` (a building, a plot, a resource),
   `hall.ts` (the town hall and what the next one waits for), `goals.ts` (behind the goal's flag: anything that
   asks something of the player joins as a `Wish`), `sky.ts` (behind the level: season, weather, what grows faster),
   `mood.ts` (happiness), `settings.ts` (Settings, What's new, backup, cloud save) and `confirm.ts` (a question
-  before something that cannot be undone). A view writes its strip with `panel.write(key, …)`, again only when
+  before something that cannot be undone), `orders.ts` (orders, the merchant), `fishbook.ts`, `automation.ts` and
+  `storehouse.ts` (goes when the village has only the four resources). A view writes its strip with `panel.write(key, …)`, again only when
   the key changes, and what runs on in it through `panel.dyn`.
   `progress.ts` is the only file that knows what the next town hall waits for, by group, and which buildings are behind.
-  `resources.ts` is the only file that knows where the rules keep the four resources and what each is called.
+  `resources.ts` is the only file that knows where the rules keep the four resources and what each is called,
+  `trade.ts` the only one that knows how they write down an order and the merchant's deals.
   `facts.ts` turns what a building does into pictures with numbers. Styles: `menus.css`; `styles.css` holds the
-  stage, the guide and the old sheets.
+  stage and the guide.
   The guide (`guide.ts`) reads where its button is on every update (safe areas can arrive late and
   move the buttons), and keeps its hand and label off the button it points at and its row, and off the goal.
-  The village map (`map.ts`, opened by `#btn-town`) is painted from the state only while open and when
-  something on it changed; its frame is an element moved with the camera. What it lists comes from
-  `src/sim/places.ts` (`places`), the goal's place from `goalplace.ts`. `swipe.ts` turns pages by swipe,
-  and stops the click WebKit sends to a button near a tap on the map.
+  The village map (`map.ts`, opened by `#btn-town`) is the living world: `main.ts` flies the camera up to `worldSpan`
+  (`flyUp`; `renderer.overview` lets the view past its limits until it is down again) and the pins come out when it is there.
+  They are laid out again only when something they show changed, never per frame. What they lead to comes from
+  `src/sim/places.ts` (`places`), the goal's place from `goalplace.ts`. `maptaps.ts` stops the click WebKit sends to a
+  button near a tap on the map.
   Edit mode (from the map or a panel's Move) is `editor.ts` (gestures and what the strip offers, `EditView`)
   and `editstrip.ts` (its markup only, on the shared strip). While it is open `main.ts` stops the clock and draws the draft
   (`renderer.continueWith`), and `this.state` stays the old village, so a save, reload or Cancel needs no undoing.

@@ -17,6 +17,9 @@ export const CHANGELOG: ChangeEntry[] = [
     id: '2026-12-22',
     date: '22 December',
     items: [
+      'The map button now flies up over your whole world. Tap a place or a pin to fly down there.',
+      'Orders, the merchant, the fish book and automation open as slim strips too.',
+      'Tap a tree, a crop or a villager: a short label shows what it is, with one button.',
       'Tap your town hall to see what the next one waits for. Tap a tile there to go to a building that is behind.',
       'Tap the flag for what your village asks for, the level for season and weather, and the face for happiness.',
       'Build, Plant and every building now open as one slim strip along the bottom, so you always see your village.',

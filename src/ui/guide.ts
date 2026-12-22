@@ -554,39 +554,38 @@ function eraWaiting(state: GameState): string {
 export function goalWaiting(state: GameState): string {
   const id = currentQuest(state)?.quest.id ?? '';
   if (isEraGoal(state)) return eraWaiting(state);
-  if (id === 'canal' && diggingFromWater(state)) return '⛏️ Tile marked. Villagers will dig it. The goal ends when it fills with water.';
+  if (id === 'canal' && diggingFromWater(state)) return '⛏️ Villagers will dig it, then it fills with water.';
   if (id === 'harvest_season' || id === 'harvest_season10') {
     const season = SEASONS[seasonAt(state)];
     const best = cropsIn(season.kind, 'best').filter((k) => CROPS[k].level <= state.level);
     const names = listWords(best.map((k) => `${CROPS[k].emoji} ${CROPS[k].name.toLowerCase()}`));
     return best.length
-      ? `${season.emoji} It is ${season.name.toLowerCase()}: ${names} thrive now. Plant them and harvest them before the season turns.`
-      : `${season.emoji} Nothing you can grow yet thrives in ${season.name.toLowerCase()}. Each crop's card in Plant says when it is in season.`;
+      ? `${season.emoji} It is ${season.name.toLowerCase()}: ${names} thrive now. Harvest them before the season turns.`
+      : `${season.emoji} Nothing you can grow thrives now. Plant shows each crop's season.`;
   }
   if (id.startsWith('harvest') || id === 'plant' || id === 'fields4') {
-    if (state.buildings.some((b) => b.crop)) return '🌾 Your crops are growing. Harvest them when they turn golden.';
+    if (state.buildings.some((b) => b.crop)) return '🌾 Your crops are growing.';
     return '🌱 Build a field, then plant seeds in it.';
   }
-  if (id === 'collect5') return '🥚 The animals are busy. Collect when their bubble shows over the pen.';
+  if (id === 'collect5') return '🥚 The animals are busy. Come back soon.';
   const perk = currentQuest(state)?.quest.perk;
   if (perk) {
     const def = PERKS[perk];
     if (!state.perks.has(perk)) return `${def.emoji} The ${def.name} opens in the ${ERAS[def.era]!.name} era.`;
-    if (perk === 'herd') return '🐔 Build a pen. Its goods are collected automatically.';
-    return '🌱 Plant a crop or choose one in a field’s details to grow it again after each harvest.';
+    if (perk === 'herd') return '🐔 Build a pen: herders look after it.';
+    return '🌱 Plant a crop, or choose one for a field to keep.';
   }
   if (id === 'fish1' || id === 'fishbook4') {
-    return `🎣 Tap a fish swimming near your jetty. Different fish bite in ponds and the river, by day and night, in sun and rain.`;
+    return '🎣 Tap a fish swimming near your jetty.';
   }
-  if (id === 'lanterns') return `🏮 On some dry nights the villagers float lanterns from the jetty. Keep an eye out after dark (from level ${LANTERN_LEVEL}).`;
+  if (id === 'lanterns') return `🏮 Lanterns float on some dry nights, from level ${LANTERN_LEVEL}.`;
   if (id === 'land1' || id === 'land8') {
-    return `🪧 Tap the darker wild land beside your village to buy a plot: ${landPrice(state)} 🪙 at level ${landLevel(state)}.`;
+    return `🪧 Tap the wild land beside your village: ${landPrice(state)} 🪙 at level ${landLevel(state)}.`;
   }
   if (id === 'upgrade') {
-    const mats = materialCost(BUILDINGS.cottage_2).length > 0 ? ' and materials' : '';
-    return `⬆️ Tap a cottage to upgrade it once you reach level ${BUILDINGS.cottage_2.level} and have the coins${mats}.`;
+    return `⬆️ Tap a cottage to improve it, from level ${BUILDINGS.cottage_2.level}.`;
   }
-  if (id === 'order1' || id === 'orders10') return '📋 Harvest what an order asks for, then fill it on the order board.';
+  if (id === 'order1' || id === 'orders10') return '📋 Gather what an order asks for, then fill it.';
   const kind = BUILD_GOALS[id];
   const site = kind ? state.sites.find((b) => b.construction?.kind === kind) : undefined;
   if (kind && site?.construction) {
@@ -596,19 +595,19 @@ export function goalWaiting(state: GameState): string {
   }
   const region = kind ? BUILDINGS[kind].region : undefined;
   if (region && !ownedIn(state, region)) {
-    return `${REGION_INFO[region].emoji} Buy land in the ${REGION_INFO[region].name} first: ${landPrice(state)} 🪙 a plot at level ${landLevel(state)}, on the way there.`;
+    return `${REGION_INFO[region].emoji} Buy land in the ${REGION_INFO[region].name} first: ${landPrice(state)} 🪙 at level ${landLevel(state)}.`;
   }
   if (id === 'wilds' || id === 'regions4') {
-    return `🧭 The outer wilds lie past the valley's edge: hills, river, forest and road. Buy the land on the way there: ${landPrice(state)} 🪙 at level ${landLevel(state)}.`;
+    return `🧭 Buy land on the way out of the valley: ${landPrice(state)} 🪙 at level ${landLevel(state)}.`;
   }
   if (id === 'caravan1') {
     return caravanHere(state)
-      ? '🐫 A caravan waits at the stop. Gather what it asks for, then tap the stop to fill its order.'
-      : '🐫 A caravan stops on the western road about once an hour. Look for its order on the board.';
+      ? '🐫 A caravan waits at the stop. Fill its order.'
+      : '🐫 A caravan comes about once an hour.';
   }
-  if (id === 'merchant') return '🧳 A travelling merchant comes every hour or two and parks his wagon beside the town hall. Tap the wagon to trade.';
-  if (PEOPLE_GOALS[id]) return '👋 Villagers move into happy homes with food in store. Give it a moment.';
-  return goalBlocker(state) ?? '🎯 Keep going: this goal comes with time.';
+  if (id === 'merchant') return '🧳 The merchant comes every hour or two. Tap his wagon.';
+  if (PEOPLE_GOALS[id]) return '👋 Villagers move into happy homes with food in store.';
+  return goalBlocker(state) ?? '🎯 This goal comes with time.';
 }
 
 // ---- On screen ------------------------------------------------------------------

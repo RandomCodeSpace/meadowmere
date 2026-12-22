@@ -191,7 +191,7 @@ test('short goods lead to the field or producer without changing the order', asy
   }
 });
 
-test('the guide points at the checkmark and the bin discards only its own order', async ({ page }) => {
+test('the guide points at Fill, and the bin asks once and throws away only its own order', async ({ page }) => {
   await openGame(page);
   await page.evaluate((goal) => {
     const s = (window as GameWindow).meadowmere!.state;
@@ -212,18 +212,18 @@ test('the guide points at the checkmark and the bin discards only its own order'
   await expect(page.locator('.order .want').last()).toHaveText('2/4');
   const fill = page.locator('#panel [data-act="fill"]');
   await expect(fill.last()).toBeDisabled();
-  await expect(fill.first()).toHaveText('');
-  // The board ignores taps for a moment after it opens.
-  await page.waitForTimeout(500);
+  await expect(fill.first()).toBeEnabled();
   const at = (await pointer(page))!;
   await page.touchscreen.tap(at.x, at.y);
   await expect.poll(async () => (await snapshot(page)).stats.filled).toBe(1);
-  const discard = page.getByRole('button', { name: 'Throw away' });
-  await expect(discard.locator('svg')).toBeVisible();
-  await expect(discard).toHaveText('');
+  // After an order goes the board takes no tap for a moment: the next one moves up under the finger.
   await page.waitForTimeout(500);
-  await discard.tap();
-  await expect(discard).toHaveCount(0);
+  await page.getByRole('button', { name: 'Throw away' }).tap();
+  const sure = page.getByRole('button', { name: 'Tap again to throw it away' });
+  await expect(sure).toBeVisible();
+  expect(await page.evaluate(() => (window as GameWindow).meadowmere!.state.orders.filter((o) => o.order).length)).toBe(1);
+  await sure.tap();
+  await expect(page.locator('#panel .order')).toHaveCount(0);
   expect((await snapshot(page)).stats.filled).toBe(1);
 });
 

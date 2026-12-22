@@ -7,6 +7,7 @@
 import { icon, type IconName } from '../icons';
 import { BUILDINGS, MAP_H, MAP_W, REGION_INFO, type Region } from '../sim/defs';
 import { places, type Place, type PlaceKind } from '../sim/places';
+import { sunUp, timeOfDay } from '../sim/weather';
 import { landError, landPrice, plotOfTile, plotRect, regionAt, townHall, type GameState } from '../sim/state';
 import { number, setAttr, toggle } from './dom';
 import { REGION_SIGNS } from './facts';
@@ -174,6 +175,7 @@ export class VillageMap {
     if (!this.isOpen || !this.here || now - this.lookedAt < 300) return;
     this.lookedAt = now;
     this.state = state;
+    toggle(this.root, 'dark', !sunUp(timeOfDay(state)));
     const found: typeof this.found = places(state);
     const goal = this.handlers.goal();
     const hall = townHall(state);

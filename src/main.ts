@@ -1269,7 +1269,7 @@ class Game {
     this.float(c.x, c.y, 1.1, this.gained(food, BUILDINGS[result.kind].produce!.good, result.goods, result.coins));
     this.audio.play('harvest', { pitch: 1 + Math.min(run, 10) * 0.06 });
     // The fishers bring a fish home for the fish book.
-    if (result.fish && result.first) this.hud.toast(`📖 New in the fish book: ${FISH[result.fish].emoji} ${FISH[result.fish].name}, landed by the fishers`, 'good');
+    if (result.fish && result.first) this.hud.toast(`📖 New in the fish book: ${FISH[result.fish].name}`, 'good');
     return true;
   }
 
@@ -1300,7 +1300,7 @@ class Game {
     const gain = this.gained(food, 'fish', result.goods, result.coins);
     if (gain) parts.push(gain);
     this.float(x, y, 0.8, parts.join('  '));
-    if (result.first) this.hud.toast(`📖 New in the fish book: ${def.emoji} ${def.name}${def.rare ? ' (rare!)' : ''}`, 'good');
+    if (result.first) this.hud.toast(`📖 New in the fish book: ${def.name}${def.rare ? ' (rare!)' : ''}`, 'good');
     return true;
   }
 
@@ -1387,7 +1387,7 @@ class Game {
       const c = centreOf(hall);
       this.float(c.x, c.y, 2.6, `−${def.cost} 🪙`);
     }
-    this.hud.toast(`${def.emoji} ${def.name}: ${def.desc}`, 'good');
+    this.hud.toast(`${def.emoji} ${def.name}: at work`, 'good');
     this.hud.update(this.state);
   }
 
@@ -1411,7 +1411,7 @@ class Game {
     this.renderer.landBurst(plot);
     this.audio.play('place', { pitch: 0.85 });
     this.float(r.x + r.w / 2, r.y + r.h / 2, 1.5, `−${price} 🪙`);
-    this.hud.toast('🪧 The land is yours. Room to build, farm and grow!', 'good');
+    this.hud.toast('🪧 The land is yours', 'good');
     this.select(null);
     this.hud.update(this.state);
   }
@@ -1945,7 +1945,7 @@ class Game {
     }
     this.audio.play('era');
     this.hud.celebrate(era);
-    this.hud.toast(`${def.emoji} Your village is now a ${def.name}! ${def.desc}`, 'good');
+    this.hud.toast(`${def.emoji} Your village is now a ${def.name}!`, 'good');
   }
 
   private meter(now: number, raw: number): void {

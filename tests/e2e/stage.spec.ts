@@ -306,8 +306,15 @@ const hudBoxes = (page: Page): Promise<{ w: number; h: number; boxes: Box[] }> =
   const boxes: Box[] = [];
   const add = (name: string, el: Element | null): void => {
     if (!el || (el as HTMLElement).closest('[hidden]')) return;
-    const r = el.getBoundingClientRect();
-    if (r.width && r.height) boxes.push({ name, ...rect(el) });
+    const box = rect(el);
+    if (box.right <= box.left || box.bottom <= box.top) return;
+    // What a row holds beyond its end is cut off there (its first and last piece keep clear, not one scrolled away).
+    const view = el.closest('.strip .view');
+    if (view) {
+      const end = rect(view);
+      if (box.right > end.right + 1 || box.left < end.left - 1) return;
+    }
+    boxes.push({ name, ...box });
   };
   document.querySelectorAll('#top .stat').forEach((el) => add(el.id, el));
   add('level', document.getElementById('sky'));

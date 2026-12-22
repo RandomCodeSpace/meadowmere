@@ -696,7 +696,7 @@
 /* ---- The whole world, with pins on it (src/ui/map.ts) ------------------------------------- */
 
 #ui.map-open :is(#places, #toolbar, #quest, #stat-pop, #stat-happy, #btn-settings, #perf) { display: none !important; }
-#map { position: absolute; inset: 0; pointer-events: none !important; }
+#map { --mist: 255 251 239; position: absolute; inset: 0; pointer-events: none !important; }
 #map [hidden] { display: none; }
 /* Over the mist. */
 #ui.map-open :is(#top, #progress, #toasts) { z-index: 1; }
@@ -706,12 +706,13 @@
   content: '';
   position: absolute;
   inset: 0;
-  background: radial-gradient(ellipse 62% 74% at 50% 50%, #fffbef00 68%, #fffbefb0 88%, #fffbef 112%);
+  background: radial-gradient(ellipse 62% 74% at 50% 50%, #0000 68%, rgb(var(--mist) / 69%) 88%, rgb(var(--mist)) 112%);
   opacity: 0;
   transition: opacity 0.45s;
 }
 
 #map.here::before { opacity: 1; }
+#map.dark { --mist: 88 108 148; }
 #map button { position: absolute; pointer-events: auto; color: var(--ink); opacity: 0; transition: opacity 0.2s; }
 #map.here button { opacity: 1; }
 #map .art {

@@ -30,12 +30,28 @@ what it does ("Erase it"), close means no, and it takes no yes in its first mome
 | the level | the season, the coming weather, what grows faster and slower now |
 | the face | happiness: what lifts it and which need falls short |
 | the gear | Settings: Play, Looks, Village and Cloud |
+| the clipboard | orders, a caravan's first; over the strip the merchant while he is here, the storehouse and the fish book |
+| the map | the whole world, see below |
+| something small in the village | a label straight over it |
 
 A tile of the town hall that is not full glides to the nearest building that is behind, the next tap to the next one.
 Those buildings carry a small mark on the map only while the hall's strip is open.
 
 Edit mode has the same strip: the pieces put away stand in its row, and close means Cancel, asked twice once
 something moved.
+
+## The map is the world
+
+There is no second drawing of the village. The camera flies up until the whole world shows, and a few pins stand on it:
+the town hall, the goal, what is ready, unhappy homes, land for sale with its price, the caravan, and the regions, the
+only ones with a name. A number says how many. A tap on a pin or on any place flies down there; close goes back to
+where the player was. Fingers do not move the world up there; pinching in is a tap. Pins are placed one by one at the
+nearest free spot (`spread` in `src/ui/map.ts`), never on each other or on a button.
+
+## Labels in the village
+
+A tree, a crop, an animal or a villager gets a label, not a strip (`src/ui/labels.ts`): its name, at most four facts and
+at most one button. It has no box and no close button, and takes no touch but on its button: a tap anywhere else puts it away.
 
 ## Buttons
 
