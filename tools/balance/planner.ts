@@ -1,5 +1,5 @@
 import {
-  BASE_KIND, BEAUTY_TARGET, BUILDINGS, MAP_H, MAP_W, MATERIALS, PLOT_COUNT,
+  BASE_KIND, BEAUTY_TARGET, BUILDINGS, MAP_H, MAP_W, PLOT_COUNT,
   type BuildingDef, type BuildingKind,
 } from '../../src/sim/defs';
 import {
@@ -7,6 +7,7 @@ import {
   removeBuilding, tileIndex, tileOwned, townHall,
   type Building, type GameState,
 } from '../../src/sim/state';
+import { hasGoodCosts } from './catalog';
 
 interface BuildingIndex {
   rev: number;
@@ -544,7 +545,7 @@ export function tryBuild(
   const def = BUILDINGS[kind];
   if (state.level < def.level || state.era < (def.era ?? 0) || state.coins < def.cost) return null;
   if (atBuildLimit(state, kind)) return null;
-  for (const m of MATERIALS) if (state.goods[m] < (def[m] ?? 0)) return null;
+  if (!hasGoodCosts(state, def)) return null;
   // Wait for the current project before deciding to order another of its kind.
   if (def.buildSeconds && state.sites.some(b => b.construction?.kind === kind)) return null;
   const cache = getCache(state);

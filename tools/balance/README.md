@@ -24,7 +24,7 @@ Flags:
 `tools/balance/catalog.ts` derives all roles from `src/sim/defs.ts` instead of hard-coding names:
 
 - **Upgrade tiers**: walked from `BuildingDef.upgradeTo` and `BASE_KIND`. Any new tier (such as tier 3 or tier 4 buildings) appears automatically in `upgradeAnalysis`, `upgradeMedianWall`, and `pickUpgradeCandidate`.
-- **Producers**: any buildable with `produce` is collected, traded, built, and analyzed automatically (animal pens, quarries, fisheries, or foragers).
+- **Producers & recipes**: any buildable with `produce` is collected, traded, built, and analyzed automatically (animal pens, quarries, fisheries, or foragers). Recipe inputs (`produce.input`) and building/perk good costs are discovered generically from `defs.ts` without naming goods, so upstream producers, input crops, and material reserves adapt automatically when goods or recipes change.
 - **Storage and goods capacity**: discovered from `storage` and `goodsStorage`.
 - **Services and decor**: discovered from `waterRadius`, `marketRadius`, `beauty`, `beautyRadius`, `onWater`, and `category`.
 - **Crops and goods**: discovered from `CROPS`, `CROP_ORDER`, and `GOODS`.
