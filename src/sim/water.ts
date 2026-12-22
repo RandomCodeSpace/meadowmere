@@ -14,6 +14,8 @@ import {
   addXp, buildingIndex, centreOf, collectProduce, hash2, onWildLand, regionAt,
   type Building, type CollectResult, type GameState,
 } from './state';
+import { cheer } from './festivals';
+import { catchMore, nightFishMore } from './research';
 import { bySea } from './shore';
 import { dayCount, dayPhase, isNight, sunUp, timeOfDay, weatherAt } from './weather';
 
@@ -117,10 +119,11 @@ const wet = (weather: WeatherKind): boolean => WEATHER[weather].rain > 0;
 
 /**
  * How long a fish shows once it rises, in seconds: longer in wet weather and
- * at dawn and dusk, when the fish are biting (never a whole FISH_CYCLE).
+ * at dawn and dusk, when the fish are biting (never a whole FISH_CYCLE), and
+ * by `nightMore` at night, when something draws them (`nightFishMore`).
  */
-export function fishStay(phase: DayPhase, weather: WeatherKind): number {
-  const stay = FISH_STAY * (wet(weather) ? FISH_BITE_WET : 1) * (twilight(phase) ? FISH_BITE_TWILIGHT : 1);
+export function fishStay(phase: DayPhase, weather: WeatherKind, nightMore = 0): number {
+  const stay = FISH_STAY * (wet(weather) ? FISH_BITE_WET : 1) * (twilight(phase) ? FISH_BITE_TWILIGHT : 1) * (phase === 'night' ? 1 + nightMore : 1);
   return Math.min(FISH_CYCLE - 2, stay);
 }
 
@@ -173,7 +176,7 @@ function fishOf(state: GameState, body: WaterBody, k: number, out: Fish): boolea
   then.longDay = state.longDay;
   const phase = dayPhase(timeOfDay(then));
   const weather = weatherAt(then);
-  const stay = fishStay(phase, weather);
+  const stay = fishStay(phase, weather, nightFishMore(state));
   if (age >= stay) return false;
   const kind = pickFish(body.river, phase, weather, hash2(place, showing, seed + 937), body.sea);
   out.place = place;
@@ -297,10 +300,12 @@ export function catchFish(state: GameState, place: number): CatchResult | null {
   const def = FISH[fish.kind];
   state.waterside.taken.set(place, fish.showing);
   state.waterside.caught++;
+  cheer(state, 'fish');
   const first = logFish(state, fish.kind);
-  state.food += def.food;
+  const food = Math.round(def.food * (1 + catchMore(state)));
+  state.food += food;
   addXp(state, def.xp);
-  return { kind: fish.kind, food: def.food, xp: def.xp, first };
+  return { kind: fish.kind, food, xp: def.xp, first };
 }
 
 /**

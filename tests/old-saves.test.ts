@@ -8,7 +8,7 @@
 // in defs.ts shows.
 
 import { describe, expect, it } from 'vitest';
-import { BUILDINGS, CROPS, OLD_PERKS, OLD_SCHOOL, STORES, type BuildingKind, type CropKind } from '../src/sim/defs';
+import { BASE_KIND, BUILDINGS, CROPS, OLD_PERKS, OLD_SCHOOL, STORES, type CropKind } from '../src/sim/defs';
 import { QUESTS } from '../src/sim/quests';
 import { deserialize, serialize, type SaveData } from '../src/sim/save';
 import { known } from '../src/sim/research';
@@ -17,7 +17,7 @@ import { recompute } from '../src/sim/sim';
 import { cropProgress, harvestCrop, isReady, type GameState } from '../src/sim/state';
 import { giveRequest } from '../src/sim/requests';
 import { caravanHere, merchantHere, swapError } from '../src/sim/trade';
-import { orderGain, pass } from './helpers';
+import { firstOf, orderGain, pass } from './helpers';
 
 const PRICES: Record<string, number> = {
   wheat: 2, carrot: 6, potato: 6, strawberry: 12, corn: 14, cabbage: 16, sunflower: 21, pumpkin: 26,
@@ -68,7 +68,7 @@ describe.each(NAMES)('a village saved before there were four resources: %s', (na
     for (const f of fields) coins += CROPS_THEN[f[6] as string]!.coins;
     coins += old.b.filter((b) => b[1] === 'beehive').length * 2 * PRICES.honey!;
     if (old.pk?.includes('cart')) coins += 3000;
-    coins += old.b.filter((b) => b[1] === 'school').length * (OLD_SCHOOL.coins - BUILDINGS.school_2.cost);
+    coins += old.b.filter((b) => b[1] === 'school').length * Math.max(0, OLD_SCHOOL.coins - BUILDINGS.school_2.cost);
     // An order nobody wishes for now pays what it would have gained, in part when a villager wishes for some of it.
     coins += orderGain(old.o, state, (kind) => PRICES[kind] ?? { food: 0.5, wood: 3, stone: 8, planks: 6 }[kind]!);
     expect(state.coins).toBe(coins);
@@ -82,11 +82,12 @@ describe.each(NAMES)('a village saved before there were four resources: %s', (na
     const state = load(old);
     const shift = state.buildings[0]!.id - old.b[0]![0];
     const drowned = (b: OldSave['b'][number]): boolean => {
-      const { w, h } = BUILDINGS[b[1] as BuildingKind];
+      const { w, h } = BUILDINGS[firstOf(b[1])];
       return b[0] < old.wb! && inSea(state, b[2], b[3], w, h);
     };
-    expect(state.buildings.map((b) => [b.id - shift, b.kind, b.residents]))
-      .toEqual(old.b.filter((b) => !drowned(b)).map((b) => [b[0], b[1] === 'school' ? 'school_2' : b[1], b[4]]));
+    // (Of what level each is today: tests/levels.test.ts.)
+    expect(state.buildings.map((b) => [b.id - shift, BASE_KIND[b.kind], b.residents]))
+      .toEqual(old.b.filter((b) => !drowned(b)).map((b) => [b[0], firstOf(b[1]), b[4]]));
   });
 
   it('keeps every crop, ripe at the same moment', () => {
@@ -168,7 +169,7 @@ describe.each(NAMES)('a village saved before there were four resources: %s', (na
       state[wish.what!] = Math.max(state[wish.what!], wish.need);
       expect(giveRequest(state, wish.id)).not.toBeNull();
     }
-    if (merchantHere(state)) expect(['short', 'room', null]).toContain(swapError(state));
+    if (merchantHere(state)) expect(['short', null]).toContain(swapError(state));
     pass(state, 600);
     for (const what of STORES) expect(Number.isFinite(state[what]) && state[what] >= 0, what).toBe(true);
     expect(deserialize(serialize(state, 1), true)).not.toBeNull();
@@ -177,7 +178,7 @@ describe.each(NAMES)('a village saved before there were four resources: %s', (na
 
 /** What an old school cost in wood over what a village's costs today, given back. */
 const schoolWood = (save: { b: readonly (readonly unknown[])[] }): number =>
-  save.b.filter(([, kind]) => kind === 'school').length * (OLD_SCHOOL.wood - BUILDINGS.school_2.wood!);
+  save.b.filter(([, kind]) => kind === 'school').length * Math.max(0, OLD_SCHOOL.wood - BUILDINGS.school_2.wood!);
 
 describe('what an old save can hold besides', () => {
   const old = read('everything');

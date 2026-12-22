@@ -1,9 +1,9 @@
-// The five settlement eras: which one a village is in, what it needs for the
+// The seven ages: which one a village is in, what it needs for the
 // next, and what a saved village from before eras is placed in.
 // Pure rules over the data in defs.ts (ERAS); nothing here changes the state.
 
 import {
-  BASE_KIND, BUILDINGS, ERAS, GROUPS, GROUP_INFO, LEGACY_MARKET_TOWN_CAP, MAP_H, MAP_W, MATERIALS, REGION_ERA, RESOURCE_INFO, isKind,
+  BASE_KIND, BUILDINGS, ERAS, GROUPS, GROUP_INFO, LAST_PAY_LEVEL, LEVEL_OF, MAP_H, MAP_W, MATERIALS, OLD_ERA_POPULATION, REGION_ERA, RESOURCE_INFO,
   type BuildingKind, type Group, type Material, type Region, type Resource, type ResourceDef, type TechKind,
 } from './defs';
 import { keyTechs, known } from './research';
@@ -25,13 +25,20 @@ export function populationCap(era: number): number {
   return ERAS[Math.max(0, Math.min(LAST_ERA, era))]!.population;
 }
 
-/** Keep the original population thresholds when restoring a legacy village. */
+/** The era a village from before eras is placed in, by the villagers it had (see OLD_ERA_POPULATION). */
 export function eraForPopulation(population: number): number {
-  for (let i = 0; i < ERAS.length; i++) {
-    const cap = ERAS[i]!.hall === 'townhall_4' ? LEGACY_MARKET_TOWN_CAP : ERAS[i]!.population;
-    if (population <= cap) return i;
-  }
-  return LAST_ERA;
+  const era = OLD_ERA_POPULATION.findIndex((most) => population <= most);
+  return era < 0 ? OLD_ERA_POPULATION.length : era;
+}
+
+/**
+ * The player's level as villagers, caravans and the merchant pay by it: not
+ * past what the next hall asks for, so that pay grows with the village's age
+ * and not without end.
+ */
+export function payLevel(state: GameState): number {
+  const next = ERAS[state.era + 1];
+  return Math.min(state.level, next ? BUILDINGS[next.hall].level : LAST_PAY_LEVEL);
 }
 
 /** A resource as a village in `era` knows it: its name, its picture, and in words where it comes from and what it is for. */
@@ -46,9 +53,7 @@ export function regionEra(region: Region): number {
 
 /** True when a building of `kind` is `need` or something `need` improves into. */
 export function atLeast(kind: BuildingKind, need: BuildingKind): boolean {
-  if (!isKind(kind, need) && kind !== need) return false;
-  for (let k: BuildingKind | undefined = need; k; k = BUILDINGS[k].upgradeTo) if (k === kind) return true;
-  return false;
+  return BASE_KIND[kind] === BASE_KIND[need] && LEVEL_OF[kind] >= LEVEL_OF[need];
 }
 
 // ---- Nothing left behind -----------------------------------------------------------

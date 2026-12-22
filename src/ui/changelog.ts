@@ -14,7 +14,7 @@ export interface ChangeEntry {
 
 export const CHANGELOG: ChangeEntry[] = [
   {
-    id: '2026-12-23',
+    id: '2026-12-23e',
     date: '23 December',
     items: [
       'The world has a sound of its own: waves by the sea, wind, rain, birds in the morning, crickets at night, and the murmur of your town.',
@@ -22,10 +22,59 @@ export const CHANGELOG: ChangeEntry[] = [
     ],
   },
   {
+    id: '2026-12-23c',
+    date: '23 December',
+    items: [
+      'Signs over your village are fewer: one for each thing, never more than five. A full store shows one box, over the barn.',
+      'A wish is a warm bubble over the villager, with a picture of what they want. A green tick means you can give it.',
+      'When a new age begins you see what it brings: the first train comes in, the lights go on, the first airship rises. One tap ends it.',
+      'The land outside grows up with the town: a railway, power lines, wind turbines, and in the last age gardens in the air.',
+      'Homes have warm roofs in every age, and snow lies on roofs, crops and grass.',
+      'By night a fire burns at the doors of a Hamlet and a Village, and street lamps shine in every age.',
+      'The hand shows you the way to the end now: to fish that bite, to a building behind another, to a wish you want to grant.',
+      'With a bench, a tree or a lamp in hand that somebody wishes for, their home and the right places near it are marked.',
+      'The goal always keeps its words, and a full store tells you what can use some of it.',
+    ],
+  },
+  {
+    id: '2026-12-23b',
+    date: '23 December',
+    items: [
+      'Your village can now grow through seven ages: Hamlet, Village, Town, Steam Town, Electric City, Green City and Sky City.',
+      'Every building has a level for each age, with a new name, a new look and more use. What you build late is built at the level of your age.',
+      'You build with steel and brick from the Steam Town on, and with composite and glass from the Green City on. What is in your store changes with them.',
+      'Improve all buildings of one kind with one tap: the button over a building shows how many and the whole price.',
+      'The school teaches 12 more skills, for the Green City and the Sky City.',
+      'A village from before keeps its people, land and buildings. A Market Town is a Steam Town now, and a City an Electric City.',
+      'The travelling merchant now trades with you when your stores are full too.',
+      'Lend your builders a hand: tap a building they work on, then the green button. It is ready a little sooner each time.',
+      'After the Sky City your town hall earns stars. Each star is a big goal, and makes your villagers pay a little more.',
+      'Twelve old places wait beyond your land: a hollow tree, a sunken harbour, an ice cave and more. Restore them step by step.',
+      'Each one you finish helps the whole village for good. Tap a ruin, or its sign on the map, to see its story and its gift.',
+    ],
+  },
+  {
+    id: '2026-12-23',
+    date: '23 December',
+    items: [
+      'Every season has a festival now. Harvests, fish, wishes, improvements and research fill its bar, and then the whole village meets in the square.',
+      'Each of the twelve festivals gives a decoration that nothing else gives. Put it where you like, move it, or put it away for later.',
+      'A bar that is not full when the season ends waits for you until the next year. You cannot miss a festival.',
+      'Newcomers tell you their name. Tap a boat or a ship, and it answers.',
+      'What’s new waits in a letter beside the map until you open it.',
+      'A new village starts quietly: buttons appear when you first need them.',
+      'Look closely at your villagers: they hoe the fields, hammer in the workshop, sit on benches and fish from the jetty. Children play, and whoever is new or has a wish waves.',
+      'The church, the fair, the bandstand and the garden light their lamps at night, and paper lanterns shine on the grass.',
+      'Hedges, roses and gardens have the greens of the trees beside them, and some roofs and fences no longer flicker.',
+      'The lamps by the doors are softer glass now. A single path tile is a few stepping stones in the grass.',
+      'Your village is safer: the game keeps a copy from before each update, and opens it even when a part of the save is damaged.',
+    ],
+  },
+  {
     id: '2026-12-22',
     date: '22 December',
     items: [
-      'Your villagers have wishes now, in place of the order board. Look for the letter over a villager, and tap them to see what they want.',
+      'Your villagers have wishes now, in place of the order board. Look for the bubble over a villager, and tap them to see what they want.',
       'A wish takes a few minutes: bring food or wood, catch a fish, plant a tree, improve a home. It pays coins and stars, and makes every home happier for a while.',
       'Now and then a thankful villager puts a present by their home, which you cannot buy. A wish you leave goes away, and nothing is lost.',
       'A new village has a long, dry first day, more to do in its first minutes, and small first wishes. The hand also points at ripe fields while you wait.',
@@ -120,7 +169,7 @@ export const CHANGELOG: ChangeEntry[] = [
       '✨ When you raise the town hall, watch a wave of light transform the village street by street.',
       '🎣 Water: fishing and a fish book, boats, a water mill, duck eggs, swimming and lantern nights.',
       '🗺️ A bigger world: hills, a river, a forest and a road around the valley, each with its own buildings.',
-      '🎨 Roofs are colour-coded by what a building is for, matching the build menu tabs. Settings can turn it off.',
+      'Roofs are colour-coded by what a building is for, matching the build menu tabs. Settings can turn it off.',
       '🌄 Pan to the edge of your land to see the countryside beyond it.',
       '☀️ Day and night, weather and wind.',
       '⚙️ Buy perks to let farmhands tend fields, pens and workshops while you are away.',

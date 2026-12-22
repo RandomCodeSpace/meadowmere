@@ -77,11 +77,12 @@ def clump(x, y, z, r, h, palette, sun, n=8, far=False):
 
 
 def hedge():
-    parts = [c.bevel(c.box((1, 1, .48), (0, 0, .24), "hedge"), .09)]
+    # In the greens of the bushes beside it (art/woods.py), like PLANTED in build_buildings.py.
+    parts = [c.bevel(c.box((1, 1, .48), (0, 0, .24), "#648E3C"), .09)]
     for i in range(3):
         for j in range(3):
             parts.append(crown((i-1)*.29, (j-1)*.29, .469, .19, .129+.024*sin(i*3+j),
-                               "leaf" if (i+j)%3 else "#7ABD42", "hedge"))
+                               "#86AE4A" if (i+j)%3 else "#A6C65C", "#648E3C"))
     return parts
 
 
@@ -171,6 +172,27 @@ def field():
     return parts
 
 
+def flower_stump():
+    """A stump with two tufts of roses growing over it, a present (REQUEST_GIFTS)."""
+    parts = stump()
+    for o in parts:
+        o.location *= 1.1
+        o.scale *= 1.1
+    for x, y, s, turn in ((.27, -.22, .42, 0), (-.3, .14, .36, 1.6)):
+        for i, col in enumerate(("#648E3C", "#4E7A34", "#7FA847")):
+            a = turn+tau*i/3
+            parts.append(c.sphere(.36*s, (x+.24*s*cos(a), y+.24*s*sin(a), .36*s), col))
+        for i in range(4):
+            a = turn+tau*i/3+.3
+            q, z = (0, .72*s) if i == 3 else (.42*s, .58*s)
+            ring = [(x+q*cos(a)+r*s*cos(tau*k/5+t), y+q*sin(a)+r*s*sin(tau*k/5+t), z+h*s) for r, h, t in ((.17, .0, 0), (.09, .1, .5)) for k in range(5)]
+            rose = c.mesh(ring, [(k, (k+1) % 5, 5+(k+1) % 5, 5+k) for k in range(5)]+[tuple(range(5, 10))], "#FF6C89" if i % 3 else "#FF4659")
+            rose.data.materials.append(c.mat("#C42349"))
+            rose.data.polygons[5].material_index = 1
+            parts.append(rose)
+    return parts
+
+
 def rows(count, rng):
     for x in RIDGES:
         for i in range(count):
@@ -209,22 +231,20 @@ def wheat_ripe():
         for side in (-1, 1):
             h = rng.uniform(.49, .711)
             verts, faces = [], []
-            for k, (z, r) in enumerate([(0, .05), (h-.215, .028), (h-.16, .096),
-                                        (h-.064, .074)]):
+            # A stalk that ends in the ear, and the ear: two pyramids of three sides. A field has a hundred of them.
+            for z, r in ((0, .05), (h-.1, .1)):
                 for i in range(3):
                     a = tau*i/3 + y
-                    verts.append((side*(.036+z*.081)+r*cos(a)+.025*(k==3), r*sin(a)+side*z*.105, z))
-                    j, m = 3*k+i, 3*k+(i+1)%3
-                    if k:
-                        faces.append((j-3, m-3, m, j))
-            verts.append((side*.085+.04, side*h*.105, h))
-            faces.extend([(9, 10, 12), (10, 11, 12), (11, 9, 12)])
+                    verts.append((side*(.036+z*.081)+r*cos(a), r*sin(a)+side*z*.105, z))
+            low = h-.24
+            verts += [(side*(.036+low*.081), side*low*.105, low), (side*.085+.03, side*h*.105, h)]
+            faces = [(i, (i+1) % 3, 6) for i in range(3)]+[(3+(i+1) % 3, 3+i, 6) for i in range(3)]+[(3+i, 3+(i+1) % 3, 7) for i in range(3)]
             ear = c.mesh(verts, faces, "roof_thatch_dark", (x, y, .07))
             ear.data.materials.append(c.mat(rng.choice(("#FF9B21", "#FFCE36", "#FFEC75"))))
             for p in list(ear.data.polygons)[3:]:
                 p.material_index = 1
             ear.data.materials.append(c.mat("#FFE793"))
-            for p in ear.data.polygons[-3:]:
+            for p in ear.data.polygons[-1:]:
                 p.material_index = 2
             parts.append(ear)
         parts.append(leaf((x, y, .07), rng.uniform(-2, .6), .168, .385, .115, "wheat"))
@@ -333,7 +353,7 @@ def sunflower(ripe):
             y = -.704+j*.457+.083*(i%2)
             z = (.912 if ripe else .493)+rng.uniform(-.134,.118)
             parts.append(c.cone(.039,.019,z-.07,(x,y,(z+.07)/2),"leaf_dark",3))
-            for k in range(3 if ripe else 5):
+            for k in range(1+j%2 if ripe else 5):
                 a = i+j*.672+k*2.61
                 parts.append(leaf((x,y,.108+(z-.222)*k/(3 if ripe else 5)),a,
                                   .237,.105,.159,"leaf" if k%2 else "corn_leaf",.071))
@@ -343,29 +363,20 @@ def sunflower(ripe):
             # Tilt the flower towards the sun. The seed disk rises above the petals.
             verts = [(0,0,.056)]
             faces = []
-            for k in range(8):
-                a = k*tau/8
+            for k in range(7):
+                a = k*tau/7
                 for r,t,h in ((.113,a-.393,.038),(.219,a-.145,0),(.219,a+.145,0)):
                     verts.append((r*cos(t),r*sin(t),h))
-                u,v = 1+k*3,1+(k+1)%8*3
+                u,v = 1+k*3,1+(k+1)%7*3
                 faces.extend([(u,u+1,u+2,v),(0,u,v)])
-            for k in range(3):
-                a = k*tau/3
-                start = len(verts)
-                verts.extend([(.056*cos(a)+.015*cos(t),.056*sin(a)+.015*sin(t),.053)
-                              for t in (0,2.1,4.2)])
-                faces.append((start,start+1,start+2))
             flower = c.mesh(verts,faces,"flower_yellow",(x,y,z))
             flower.data.materials.append(c.mat("hair_brown"))
             flower.data.materials.append(c.mat("#FFAC19"))
             for p in flower.data.polygons:
-                if p.index<16:
+                if p.index<14:
                     p.material_index = 1 if p.index%2 else 2 if p.index%4 else 0
             flower.rotation_euler = (rng.uniform(.76,1.21),0,rng.uniform(.24,1.08))
             parts.append(flower)
-            support = c.cone(.024,.083,.07,(x,y,z),"leaf_dark",4)
-            support.rotation_euler = flower.rotation_euler
-            parts.append(support)
     return parts
 
 
@@ -1191,7 +1202,8 @@ MODELS = {
     "corn_mid": (corn_mid, 2500),
     "carrot_ripe": (carrot_ripe, 2000),
     "carrot_mid": (carrot_mid, 2000),
-    "wheat_ripe": (wheat_ripe, 2500),
+    "wheat_ripe": (wheat_ripe, 1300),
+    "flower_stump": (flower_stump, 450),
     "wheat_mid": (wheat_mid, 2500),
     "sprout": (sprout, 700),
     "field": (field, 400),

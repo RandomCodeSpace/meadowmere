@@ -3,6 +3,7 @@
 // its neighbours are paths (`pathCode`); from that the shader works out how far
 // a point is from the edge (kerbs, rounded corners, grass creeping in) and from
 // the middle line of the lane (ruts, rails, the white line, the line of light).
+// A tile with no path beside it is a few stepping stones in the grass (`pathStones`).
 
 import * as THREE from 'three';
 import { BUILDINGS, MAP_H, MAP_W, PATH_COLORS, PATH_STYLES } from '../sim/defs';
@@ -15,6 +16,8 @@ export const DIAGONAL = { northEast: 16, southEast: 32, southWest: 64, northWest
 export const LANE = 256;
 /** Set on every path tile, so a path with no neighbours is not 0 (no path). */
 export const PATH = 4096;
+/** Set instead of it on the paved ground between buildings (see yards.ts), whose neighbours are read the same way. */
+export const YARD = 8192;
 
 /**
  * How the path tile (x, y) meets its neighbours. A lane (rails, a white line)
@@ -48,6 +51,10 @@ export function pathAt(state: Pick<GameState, 'grid' | 'byId'>, x: number, y: nu
   return kind === 'road' || (kind !== undefined && BUILDINGS[kind].onWater === 'bridge');
 }
 
+/** True for a path tile with no path beside it: a few stepping stones. */
+export const pathAlone = (state: Pick<GameState, 'grid' | 'byId'>, x: number, y: number): boolean =>
+  (pathCode((i, j) => pathAt(state, i, j), x, y) & 15) === 0;
+
 /** Share of the bare earth about paths and buildings that is left from the Town on; the first two ages keep it all. */
 const WORN_EARTH = { town: 0.74, later: 0.5 };
 
@@ -74,15 +81,46 @@ float pathJoin(float a, float b) {
   float h = max(0.22 - abs(a - b), 0.0) / 0.22;
   return min(a, b) - h * h * 0.055;
 }
-vec4 pathLook(int style, int code, vec2 at, float px, float fine, out float glow) {
+/** Stepping stones for a path tile that stands alone: six stones in the material of the age, laid a little differently on every tile, with the grass between them. */
+vec4 pathStones(int style, vec2 at, float px, float fine, out float glow) {
   glow = 0.0;
+  vec3 light = style == 0 ? ${LIGHT[0]} : style == 1 ? ${LIGHT[1]} : style == 2 ? ${LIGHT[2]} : style == 3 ? ${LIGHT[3]} : style == 4 ? ${LIGHT[4]} : style == 5 ? ${LIGHT[5]} : ${LIGHT[6]};
+  vec3 dark = style == 0 ? ${DARK[0]} : style == 1 ? ${DARK[1]} : style == 2 ? ${DARK[2]} : style == 3 ? ${DARK[3]} : style == 4 ? ${DARK[4]} : style == 5 ? ${DARK[5]} : ${DARK[6]};
+  vec2 tile = floor(at);
   vec2 c = fract(at) - 0.5;
+  // Two ways across, so that neighbours at a corner do not repeat each other.
+  if (pathHash(tile) > 0.5) c = vec2(-c.y, c.x);
+  // Round field stones first; bricks and slabs are cut square.
+  float square = style < 3 ? 0.0 : style == 5 ? 0.45 : 0.8;
+  float best = -1.0;
+  float pick = 0.0;
+  for (int i = 0; i < 6; i++) {
+    float k = float(i);
+    vec2 spot = vec2(mod(k, 2.0) * 0.36 - 0.18, floor(k * 0.5) * 0.31 - 0.31) + vec2(0.0, mod(k, 2.0) * 0.1 - 0.05);
+    float one = pathHash(tile + k * 3.7);
+    float two = pathHash(tile.yx + k * 5.3);
+    vec2 d = c - spot - (vec2(one, two) - 0.5) * 0.07;
+    float turn = (one - 0.5) * 0.7;
+    d = mat2(cos(turn), sin(turn), -sin(turn), cos(turn)) * d * vec2(0.9 + 0.25 * two, 1.0 + 0.2 * one);
+    float far = mix(length(d), max(abs(d.x), abs(d.y)) * 1.08, square) + fine * (style < 3 ? 0.05 : 0.0);
+    float within = 0.125 + 0.02 * two - far;
+    if (within > best) { best = within; pick = one; }
+  }
+  vec3 col = mix(dark, light, 0.3 + 0.7 * pick) * (1.0 + 0.1 * smoothstep(0.0, 0.06, best) + fine * 0.5);
+  float stone = smoothstep(-px, px, best);
+  if (style == 6) {
+    glow = (1.0 - smoothstep(0.012, 0.02 + px, abs(best - 0.03))) * stone;
+    col = mix(col, ${vec(0x6ff0f2)}, glow);
+  }
+  // Each presses a dark edge into the grass.
+  float edge = 0.34 * (1.0 - smoothstep(0.0, 0.05, -best));
+  return vec4(mix(dark * 0.35, col, stone), max(stone, edge));
+}
+/** How far inside the paving a point of its tile is (\`c\` from the middle), with round corners where it turns away; \`side\` the distance to its edges alone. */
+float pathInside(int code, vec2 c, out vec2 side) {
   bool n = (code & 1) != 0, e = (code & 2) != 0, s = (code & 4) != 0, w = (code & 8) != 0;
-
-  // How far inside the paving this point is, with round corners where it turns away.
-  float sideX = min(e ? 1.0 : 0.5 - c.x, w ? 1.0 : 0.5 + c.x);
-  float sideY = min(n ? 1.0 : 0.5 + c.y, s ? 1.0 : 0.5 - c.y);
-  float inside = min(sideX, sideY);
+  side = vec2(min(e ? 1.0 : 0.5 - c.x, w ? 1.0 : 0.5 + c.x), min(n ? 1.0 : 0.5 + c.y, s ? 1.0 : 0.5 - c.y));
+  float inside = min(side.x, side.y);
   vec2 q = vec2(c.x < 0.0 ? (w ? -1.0 : -c.x) : (e ? -1.0 : c.x), c.y < 0.0 ? (n ? -1.0 : -c.y) : (s ? -1.0 : c.y)) - 0.12;
   if (q.x > 0.0 && q.y > 0.0) inside = min(inside, 0.38 - length(q));
   // The corner of a lawn that a turn or a crossing goes round.
@@ -90,6 +128,46 @@ vec4 pathLook(int style, int code, vec2 at, float px, float fine, out float glow
   if (s && e && (code & 32) == 0) inside = min(inside, length(c - vec2(0.5, 0.5)));
   if (s && w && (code & 64) == 0) inside = min(inside, length(c - vec2(-0.5, 0.5)));
   if (n && w && (code & 128) == 0) inside = min(inside, length(c - vec2(-0.5, -0.5)));
+  return inside;
+}
+/**
+ * The ground between houses that stand close (yards.ts): flagstones with soot in the joints, then large slabs, then gravel with
+ * planted strips, then pale stone. Calmer than the streets beside it, so that these still show. Ages before Steam Town have none.
+ */
+vec4 yardLook(int style, int code, vec2 at, float px, float fine) {
+  if (style < 3) return vec4(0.0);
+  vec2 side;
+  float inside = pathInside(code, fract(at) - 0.5, side);
+  float small = 1.0 - smoothstep(0.035, 0.1, px);
+  float cover = smoothstep(-0.03, 0.05, inside - 0.07 + fine * 0.16);
+  vec3 col;
+  if (style == 5) {
+    col = mix(${vec(0xb9ad8c)}, ${vec(0xd6cbab)}, clamp(0.5 + fine * 1.6, 0.0, 1.0));
+    vec2 g = at * 9.0;
+    float grit = pathHash(floor(g));
+    col *= 1.0 + small * (grit - 0.5) * 0.2;
+    // Every other tile has a strip of grass, which is the meadow showing through.
+    float strip = abs(fract(at.x * 0.5) - 0.5) * 2.0;
+    cover *= 1.0 - 0.9 * (1.0 - smoothstep(0.2, 0.26, strip + fine * 0.12));
+  } else {
+    vec3 light = style == 3 ? ${vec(0xa79f94)} : style == 4 ? ${vec(0xd0c8b6)} : ${vec(0xe4e2d8)};
+    vec3 dark = style == 3 ? ${vec(0x857d75)} : style == 4 ? ${vec(0xb9b09d)} : ${vec(0xcfd2cc)};
+    vec2 size = style == 3 ? vec2(2.0, 3.0) : style == 4 ? vec2(2.0) : vec2(1.0);
+    vec2 slab = at * size;
+    if (style == 3) slab.x += 0.5 * mod(floor(slab.y), 2.0);
+    float pick = pathHash(floor(slab));
+    vec2 f = (0.5 - abs(fract(slab) - 0.5)) / size;
+    col = mix(dark, light, clamp(pick * 0.7 + 0.15 + fine * 0.8, 0.0, 1.0));
+    col = mix(col, dark * (style == 3 ? 0.68 : 0.84), 0.8 * small * (1.0 - smoothstep(0.012, 0.022 + px, min(f.x, f.y))));
+  }
+  return vec4(col, cover);
+}
+vec4 pathLook(int style, int code, vec2 at, float px, float fine, out float glow) {
+  if ((code & 15) == 0) return pathStones(style, at, px, fine, glow);
+  glow = 0.0;
+  vec2 c = fract(at) - 0.5;
+  vec2 side;
+  float inside = pathInside(code, c, side);
 
   // How far it is from the middle line of the lane, and how far along (0 to 1 through a tile).
   int lane = (code >> 8) & 15;
@@ -162,12 +240,15 @@ vec4 pathLook(int style, int code, vec2 at, float px, float fine, out float glow
     float dash = 1.0 - smoothstep(0.26 - px * 2.0, 0.26 + px * 2.0, abs(fract(along * 2.0) - 0.5));
     if (arms > 0 && arms < 3) col = mix(col, ${vec(0xfffaf0)}, dash * (1.0 - smoothstep(0.026, 0.03 + px, mid)));
   } else if (style == 5) {
-    // A green lane between two white edges.
+    // Slabs of pale stone, laid in bond, with grass in the joints.
     light = ${LIGHT[5]};
     dark = ${DARK[5]};
-    col = mix(dark, light, clamp(0.5 + fine * 1.4, 0.0, 1.0));
-    float dots = length(vec2(mid, (fract(along * 3.0) - 0.5) / 3.0));
-    if (arms > 0 && arms < 3) col = mix(col, ${vec(0xf4fbe6)}, 0.8 * (1.0 - smoothstep(0.045, 0.05 + px, dots)));
+    vec2 slab = at * vec2(1.5, 3.0);
+    slab.x += 0.5 * mod(floor(slab.y), 2.0);
+    float pick = fract(sin(dot(floor(slab), vec2(12.9898, 78.233))) * 43758.5453);
+    vec2 f = (0.5 - abs(fract(slab) - 0.5)) / vec2(1.5, 3.0);
+    col = mix(dark, light, clamp(pick + fine * 0.8, 0.0, 1.0));
+    cover *= 1.0 - 0.85 * small * (1.0 - smoothstep(0.016, 0.026 + px, min(f.x, f.y)));
   } else {
     // A white strip with a line of light.
     light = ${LIGHT[6]};
@@ -180,12 +261,12 @@ vec4 pathLook(int style, int code, vec2 at, float px, float fine, out float glow
   }
   // From cobbles on, a kerb runs along the edge.
   if (style >= 2) {
-    vec3 kerb = style == 2 ? ${vec(0xd9d1c1)} : style == 3 ? ${vec(0xe3d8c4)} : style == 4 ? ${vec(0xe9e4d6)} : style == 5 ? ${vec(0xfbfaf0)} : ${vec(0xbfd3dc)};
+    vec3 kerb = style == 2 ? ${vec(0xd9d1c1)} : style == 3 ? ${vec(0xe3d8c4)} : style == 4 ? ${vec(0xe9e4d6)} : style == 5 ? ${vec(0xe0dbcb)} : ${vec(0xbfd3dc)};
     float wide = style == 5 ? 0.075 : 0.1;
     float edge = 1.0 - smoothstep(wide - px, wide + px, inside);
     // Stones of the kerb, a quarter of a tile long.
     vec2 joints = abs(fract(at * 4.0) - 0.5);
-    float joint = style <= 4 ? small * smoothstep(0.44, 0.49, sideX < sideY ? joints.y : joints.x) : 0.0;
+    float joint = style <= 4 ? small * smoothstep(0.44, 0.49, side.x < side.y ? joints.y : joints.x) : 0.0;
     col = mix(col, kerb * (1.0 - 0.28 * joint), edge);
     col *= 1.0 - 0.2 * (1.0 - edge) * (1.0 - smoothstep(wide, wide + 0.06, inside));
   }
@@ -220,10 +301,11 @@ float groundWear(float worn, vec2 at, vec2 ages, vec4 wave) {
 vec3 paintPath(vec3 ground, int code, vec2 at, float px, float fine, vec2 ages, vec4 wave, out float glow) {
   glow = 0.0;
   if (code == 0) return ground;
-  vec4 look = pathLook(int(ages.x + 0.5), code, at, px, fine, glow);
+  bool yard = code >= ${YARD};
+  vec4 look = yard ? yardLook(int(ages.x + 0.5), code, at, px, fine) : pathLook(int(ages.x + 0.5), code, at, px, fine, glow);
   if (wave.z >= 0.0) {
     float oldGlow = 0.0;
-    vec4 old = pathLook(int(ages.y + 0.5), code, at, px, fine, oldGlow);
+    vec4 old = yard ? yardLook(int(ages.y + 0.5), code, at, px, fine) : pathLook(int(ages.y + 0.5), code, at, px, fine, oldGlow);
     float before = eraBefore(at, wave);
     look = mix(look, old, before);
     glow = mix(glow, oldGlow, before);

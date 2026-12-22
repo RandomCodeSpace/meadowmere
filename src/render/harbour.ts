@@ -131,6 +131,8 @@ export class LighthouseLight {
 
 // ---- Ships ------------------------------------------------------------------------
 
+/** How long a ship rocks when it is greeted. */
+const HAIL_SECONDS = 2.2;
 const CROSSING = 2;
 const ANCHORED = 2;
 /** The rows a crossing ship sails between, both far off screen. */
@@ -150,6 +152,28 @@ const SHIP_VERTEX = /* glsl */ `
     transformed = uPivot + d;
   }
 `;
+
+/** The line the ships' lanes keep to, a number for each row from `FROM` on: outside every point and headland for some way ahead and astern, so that no lane follows the coast into a bay. */
+function outerShore(land: BorderLand): Float32Array {
+  const rows = TO - FROM;
+  const outer = new Float32Array(rows);
+  for (let k = 0; k < rows; k++) {
+    let x = 0;
+    for (let d = -16; d <= 16; d += 2) x = Math.max(x, land.shore(FROM + k + d));
+    outer[k] = x;
+  }
+  return outer.map((_, k) => {
+    let sum = 0;
+    for (let d = -10; d <= 10; d++) sum += outer[Math.min(rows - 1, Math.max(0, k + d))]!;
+    return sum / 21;
+  });
+}
+
+/** Where the lane nearest to the land runs at height `z`, for what stands in the sea itself. */
+export function nearestLane(land: BorderLand): (z: number) => number {
+  const outer = outerShore(land);
+  return (z) => outer[Math.min(outer.length - 1, Math.max(0, Math.round(z - FROM)))]! + LANES[0].off;
+}
 
 export class Ships {
   private mesh: THREE.InstancedMesh | null = null;
@@ -178,23 +202,8 @@ export class Ships {
   chart(land: BorderLand): void {
     this.lanes = [];
     if (!land.sea) return;
-    const rows = TO - FROM;
-    const outer = new Float32Array(rows);
-    // Outside every point and headland for some way ahead and astern, so a lane never follows the coast into a bay.
-    for (let k = 0; k < rows; k++) {
-      let x = 0;
-      for (let d = -16; d <= 16; d += 2) x = Math.max(x, land.shore(FROM + k + d));
-      outer[k] = x;
-    }
-    for (const lane of LANES) {
-      const line = new Float32Array(rows);
-      for (let k = 0; k < rows; k++) {
-        let sum = 0;
-        for (let d = -10; d <= 10; d++) sum += outer[Math.min(rows - 1, Math.max(0, k + d))]!;
-        line[k] = sum / 21 + lane.off;
-      }
-      this.lanes.push(line);
-    }
+    const outer = outerShore(land);
+    for (const lane of LANES) this.lanes.push(outer.map((x) => x + lane.off));
   }
 
   /** Finds the open water nearest the town hall for the ships at anchor. Called when the map changes. */
@@ -294,8 +303,25 @@ export class Ships {
     this.scene.add(mesh);
   }
 
+  /** Where a ship was greeted, and when: it rocks for a moment in answer. */
+  private hailed = { x: 0, z: 0, at: -HAIL_SECONDS };
+
+  hail(x: number, z: number, time: number): void {
+    this.hailed.x = x;
+    this.hailed.z = z;
+    this.hailed.at = time;
+  }
+
+  /** The ships drawn now, for a finger to find (see `GameRenderer.boatUnder`). */
+  get drawn(): THREE.InstancedMesh | null {
+    return this.mesh;
+  }
+
   private place(n: number, x: number, z: number, heading: number, size: number, time: number, sea: number): void {
-    this.tilt.set(Math.sin(time * 0.9 + n * 2) * 0.022 * sea, heading, Math.sin(time * 1.25 + n) * 0.04 * sea);
+    const h = this.hailed;
+    const p = (time - h.at) / HAIL_SECONDS;
+    const answer = p < 1 && Math.hypot(x - h.x, z - h.z) < 3.5 ? Math.sin(p * Math.PI * 5) * (1 - p) * 0.13 : 0;
+    this.tilt.set(Math.sin(time * 0.9 + n * 2) * 0.022 * sea, heading, Math.sin(time * 1.25 + n) * 0.04 * sea + answer);
     this.at.set(x, 0.01 + Math.sin(time * 1.1 + n * 1.7) * 0.025 * sea, z);
     this.matrix.compose(this.at, this.turn.setFromEuler(this.tilt), this.size.setScalar(size));
     this.mesh!.setMatrixAt(this.visible++, this.matrix);

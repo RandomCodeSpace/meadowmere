@@ -4,7 +4,7 @@
 
 Every icon is modelled facing the viewer (X right, Z up, -Y towards the eye),
 turned a little so that its side shows, and lit by the village's sun. Output:
-art/icons/<name>.png (192 px, transparent). `tools/icons.py` packs the atlas.
+art/icons/<name>.png (192 px, transparent). `tools/icons.py` packs the sheets.
 """
 import math
 import os
@@ -316,6 +316,45 @@ def planks():
         for y in (-.4, .4):
             parts.append(ball(.022, (x-math.sin(math.radians(turn))*y, y, z+.058), BROWN_D, (1, 1, .4), 1))
     return parts
+
+
+def girder(x, z, col, light, y0=-.5, y1=.5):
+    """An I-beam lying towards the viewer."""
+    d, y = y1-y0, (y0+y1)/2
+    return [box(.4, d, .08, (x, y, z+.13), light, b=.015), box(.4, d, .08, (x, y, z-.13), col, b=.015), box(.1, d, .2, (x, y, z), col, b=.01)]
+
+
+@icon("steel", yaw=34, pitch=20)
+def steel():
+    return girder(-.23, -.2, "#7C8B9B", "#A9B7C4")+girder(.23, -.2, "#7C8B9B", "#A9B7C4")+girder(0, .15, "#8A99A8", "#C3CFD9")
+
+
+@icon("brick", yaw=32, pitch=24)
+def brick():
+    parts = []
+    for i, (x, y, z, turn, col) in enumerate(((-.27, 0, -.26, 0, "#C4543C"), (.27, 0, -.26, 0, "#B84733"), (0, .02, -.02, 0, "#D8654A"), (.05, -.02, .22, 14, "#C9563C"))):
+        parts.append(box(.5, .34, .22, (x, y, z), col, (0, 0, turn), .035))
+        parts += [disc(.04, .02, (x+d*math.cos(math.radians(turn)), y-.172+d*math.sin(math.radians(turn)), z), "#8E3526", 10, .004) for d in (-.13, 0, .13)]
+    return parts
+
+
+@icon("composite", yaw=30, pitch=22)
+def composite():
+    """Light beams of woven fibre with a honeycomb inside."""
+    parts = []
+    for x, z, col, edge in ((-.24, -.17, "#3E8C86", "#7FD3C6"), (.24, -.17, "#377F7A", "#7FD3C6"), (0, .17, "#4BA39A", "#A6E6DA")):
+        parts += [box(.42, .96, .28, (x, .02, z), col, b=.04), box(.34, .03, .2, (x, -.475, z), "#EAF7F1", b=.01)]
+        parts += [disc(.045, .02, (x+dx, -.495, z+dz), edge if (i % 2) else col, 6, .003) for i, (dx, dz) in enumerate(((-.11, .045), (0, .045), (.11, .045), (-.055, -.045), (.055, -.045)))]
+        parts += [box(.43, .05, .29, (x, y, z), edge, b=.012) for y in (-.2, .1)]
+    return parts
+
+
+@icon("glass", yaw=24, pitch=10)
+def glass():
+    parts = []
+    for x, y, z, col in ((.13, .2, .06, "#8FD3EA"), (0, .02, 0, "#A9E1F2"), (-.13, -.16, -.06, "#C6EFFA")):
+        parts += [box(.66, .05, .74, (x, y, z), col, b=.02), slab([(x-.27, z-.02), (x-.02, z+.29), (x+.09, z+.29), (x-.27, z-.16)], .012, WHITE, y-.03, .002)]
+    return parts+[box(.98, .56, .08, (0, .02, -.46), BROWN_L, b=.025)]
 
 
 @icon("carrot", yaw=0, pitch=0)
@@ -1057,6 +1096,215 @@ def rim(path, width=4, strength=.62):
     bpy.data.images.remove(img)
 
 
+# ---- The seven ages ----------------------------------------------------------------
+# One emblem for each: its sign before a round field in the colour of the age, breaking out over the rim.
+
+def field(col, r=.6):
+    """The round field and its golden rim, behind everything."""
+    return [disc(r+.07, .1, (0, .34, 0), GOLD, 32, .03), disc(r, .1, (0, .3, 0), col, 32, .02)]
+
+
+def gable(w, h, d, at, col, y=0):
+    """A roof seen from its gable end: two slopes over (x, z)."""
+    x, z = at
+    a = math.degrees(math.atan2(h, w/2))
+    length = math.hypot(w/2, h)+.08
+    return [box(length, d, .1, (x+s*w/4, y, z+h/2), col, (0, s*a, 0), .03) for s in (-1, 1)]
+
+
+@icon("age-1", yaw=16, pitch=8, pad=1.04)
+def age_hamlet():
+    parts = field("#5FA544")
+    parts += [apply(c.cylinder(.36, .42, (0, -.05, -.34), "#D9A968", 14))]
+    parts += [slab(round_shape(.13, 10, (0, -.36), 1, 1.5), .06, "#4B2E1D", -.4)]
+    for k, (r, z, col) in enumerate(((.66, -.16, "#D79A35"), (.52, .12, "#F0BE4C"), (.34, .4, "#FFD977"))):
+        parts.append(apply(c.cone(r, r*.36, .42, (0, -.05, z+.12), col, 14, (0, 0, 12*k))))
+    parts += [apply(c.cone(.09, .2, .22, (0, -.05, .82), "#FFE49A", 9)), apply(c.cylinder(.13, .07, (0, -.05, .72), "#B4632E", 10))]
+    return parts
+
+
+@icon("age-2", yaw=16, pitch=8, pad=1.04)
+def age_village():
+    parts = field("#E2694A")
+    for i in range(4):
+        z = -.46+.15*i
+        parts.append(rod((-.42, -.05, z), (.42, -.05, z), .085, ("#C98A4B", "#B0703A")[i % 2], verts=10))
+    for i in range(4):
+        z = -.46+.15*i
+        for x in (-.36, .36):
+            parts.append(disc(.085, .1, (x, -.16, z), "#F0CE98", 10, .01))
+    parts += [slab([(-.4, .05), (.4, .05), (0, .56)], .3, "#D9A05C", -.02)]
+    parts += gable(1.02, .62, .56, (0, .06), "#7A4526", -.04)
+    parts += [slab([(-.12, -.54), (.12, -.54), (.12, -.2), (0, -.1), (-.12, -.2)], .06, "#5A331E", -.2)]
+    # The axe leans across the house.
+    # An axe leans before it, its blade to the middle.
+    axe = [rod((0, -.5, -.66), (0, -.5, .5), .06, "#E8B56C", .055), slab([(.1, .2), (.1, .42), (-.12, .42), (-.34, .56), (-.34, .02), (-.12, .2)], .14, "#7F93A3", -.5, .02),
+           slab([(-.32, .555), (-.42, .6), (-.47, .29), (-.42, -.02), (-.32, .025)], .1, "#EAF2F6", -.5, .015)]
+    for o in axe:
+        o.matrix_world = Matrix.Translation((.45, 0, -.02)) @ Matrix.Rotation(math.radians(-16), 4, "Y") @ o.matrix_world
+        apply(o)
+    return parts+axe
+
+
+@icon("age-3", yaw=16, pitch=8, pad=1.04)
+def age_town():
+    parts = field("#4B8FD0")
+    parts += [box(.76, .5, .5, (0, -.05, -.42), "#D8D0BC", b=.03), box(.88, .58, .1, (0, -.05, -.14), "#F4EBD6", b=.03)]
+    for x in (-.32, .32):
+        parts.append(box(.15, .46, .56, (x, -.05, .18), "#D8D0BC", b=.03))
+    parts += [box(.6, .1, .56, (0, .14, .18), "#51606E", b=.01), box(.9, .6, .1, (0, -.05, .5), "#F4EBD6", b=.03)]
+    parts.append(apply(c.cone(.68, 0, .46, (0, -.05, .78), "#37547E", 4, (0, 0, 45))))
+    parts.append(ball(.08, (0, -.05, 1.03), GOLD, sub=1))
+    for k, (r0, r1, h, z) in enumerate(((.27, .22, .09, .0), (.22, .15, .2, .13), (.15, .06, .1, .28))):
+        parts.append(apply(c.cone(r0, r1, h, (0, -.24, z), (GOLD, GOLD_L, GOLD)[k], 14)))
+    parts += [ball(.06, (0, -.26, -.07), GOLD_D, sub=1), slab([(-.12, -.68), (.12, -.68), (.12, -.44), (0, -.34), (-.12, -.44)], .06, "#6B4123", -.32)]
+    for x, z in ((-.22, -.5), (.22, -.36), (-.2, -.28), (.23, -.58)):
+        parts.append(box(.14, .04, .08, (x, -.31, z), "#B9B09A", b=.01))
+    return parts
+
+
+@icon("age-4", yaw=14, pitch=8, pad=1.04)
+def age_steam():
+    parts = field("#F0A93A")
+    n, r = 9, .5
+    teeth = []
+    for i in range(n):
+        a = i*tau/n
+        for da, q in ((-.21, r), (-.13, r+.15), (.13, r+.15), (.21, r)):
+            teeth.append((-.1+q*math.cos(a+da), -.12+q*math.sin(a+da)))
+    parts += [slab(teeth, .2, "#5F6E7C", -.02, .03), disc(.33, .24, (-.1, -.03, -.12), "#8C9BA8", 20), disc(.15, .28, (-.1, -.04, -.12), "#3B4650", 16)]
+    # The chimney stands before the cog, with a cloud of steam.
+    for i in range(5):
+        q = .2-.014*i
+        parts.append(box(q*2, q*2, .19, (.34, -.36, -.6+.185*i), ("#C2482F", "#DB6245")[i % 2], b=.015))
+    parts += [box(.44, .44, .1, (.34, -.36, .33), "#F1E2C4", b=.03)]
+    for x, z, q in ((.36, .58, .2), (.14, .74, .25), (-.16, .86, .2), (.4, .84, .18)):
+        parts.append(ball(q, (x, -.34, z), WHITE, sub=2, smooth=True))
+    return parts
+
+
+@icon("age-5", yaw=14, pitch=6, pad=1.04)
+def age_electric():
+    parts = field("#2D4C86")
+    parts += [ball(.46, (0, -.12, .3), "#FFD84A", sub=3, smooth=True), apply(c.cone(.23, .36, .3, (0, -.12, -.08), "#FFCB3A", 20))]
+    parts += [ball(.15, (-.17, -.44, .47), "#FFF6CF", (1, .5, 1.3), 2, True)]
+    parts += [tube([(-.1, -.5, -.02), (-.12, -.56, .2), (-.04, -.6, .3), (0, -.6, .16), (.04, -.6, .3), (.12, -.56, .2), (.1, -.5, -.02)], .028, "#E0701E")]
+    for i in range(3):
+        parts.append(apply(c.cylinder(.235-.012*i, .1, (0, -.12, -.27-.115*i), ("#C6CED4", "#97A1AB")[i % 2], 18)))
+    parts.append(ball(.13, (0, -.12, -.6), "#4D5963", (1, 1, .7)))
+    for a in (20, 55, 90, 125, 160):
+        q = math.radians(a)
+        parts.append(rod((.6*math.cos(q), -.05, .3+.6*math.sin(q)), (.78*math.cos(q), -.05, .3+.78*math.sin(q)), .045, GOLD_L))
+    return parts
+
+
+@icon("age-6", yaw=14, pitch=6, pad=1.04)
+def age_green():
+    parts = field("#BDE7F3")
+    parts += [leaf((-.02, -.72), 1.62, 1.08, 84, "#57AE3E", .12, -.02)]
+    parts += [leaf((.02, -.6), 1.38, .5, 84, "#7CCB52", .06, -.1)]
+    parts += [rod((-.03, -.2, -.8), (.03, -.2, .24), .05, WHITE, .036)]
+    hub = (.03, -.3, .24)
+    for i in range(3):
+        a = math.radians(90+120*i+14)
+        u, v = (math.cos(a), math.sin(a)), (-math.sin(a), math.cos(a))
+        at = lambda t, w: (hub[0]+u[0]*t+v[0]*w, hub[2]+u[1]*t+v[1]*w)
+        parts.append(slab([at(.05, -.05), at(.2, -.13), at(.62, -.02), at(.64, .03), at(.2, .05), at(.05, .05)], .06, WHITE, -.3, .015))
+    parts += [disc(.1, .12, (hub[0], -.33, hub[2]), GOLD, 14, .02)]
+    return parts
+
+
+@icon("age-7", yaw=14, pitch=10, pad=1.04)
+def age_sky():
+    parts = field("#8A74D6")
+    # An island that floats: grass, white rock that tapers, a ring of light; a home with a coral roof and a tree.
+    parts += [apply(c.cylinder(.62, .13, (0, -.12, -.06), "#6DB33F", 18)), apply(c.cone(.14, .58, .2, (0, -.12, -.22), "#EFE6DA", 14)), apply(c.cone(.03, .3, .3, (0, -.12, -.42), "#CDBFB4", 10))]
+    parts += [ring(.7, .035, (0, -.12, -.12), "#6FF0F2", 1)]
+    halo = parts.pop()
+    halo.rotation_euler.x = math.radians(90)
+    halo.location = (0, -.12+(-.12)*0, 0)
+    parts.append(halo)
+    parts += [apply(c.cylinder(.27, .22, (-.16, -.2, .1), WHITE, 18)), ball(.31, (-.16, -.2, .22), "#F08A6A", (1, 1, .78), 3, True), disc(.09, .1, (-.16, -.44, .1), "#2A7C93", 14, .01), ball(.06, (-.16, -.2, .5), GOLD, sub=1)]
+    parts += [rod((.3, -.2, 0), (.3, -.2, .3), .05, BROWN)]
+    for x, z, q, col in ((.3, .52, .24, GREEN), (.17, .4, .15, GREEN_D), (.43, .4, .16, GREEN_L)):
+        parts.append(ball(q, (x, -.2, z), col, sub=1))
+    for x, z, q in ((-.5, -.56, .17), (-.3, -.6, .2), (-.1, -.62, .14), (.42, -.52, .15), (.6, -.5, .12)):
+        parts.append(ball(q, (x, -.36, z), WHITE, sub=2, smooth=True))
+    return parts
+
+
+# ---- Signs of the ships --------------------------------------------------------------
+
+@icon("bottle", yaw=18, pitch=10)
+def bottle_post():
+    parts = [apply(c.cylinder(.3, .72, (0, 0, -.18), "#8FD8C4", 18)), apply(c.cone(.3, .12, .24, (0, 0, .3), "#8FD8C4", 18)), apply(c.cylinder(.12, .26, (0, 0, .52), "#A9E4D3", 14)), apply(c.cylinder(.1, .2, (0, 0, .7), "#B4763E", 12))]
+    parts += [box(.34, .06, .5, (0, -.29, -.18), CREAM, b=.02), box(.2, .04, .06, (-.02, -.33, -.06), RED, (0, 28, 0), .01), box(.2, .04, .06, (-.02, -.33, -.06), RED, (0, -28, 0), .01)]
+    parts += [ball(.035, (x, -.33, z), BROWN_D, sub=1) for x, z in ((.08, -.18), (.0, -.26), (-.08, -.34))]
+    for o in parts:
+        o.matrix_world = Matrix.Rotation(math.radians(-24), 4, "Y") @ o.matrix_world
+        apply(o)
+    return parts+[slab([(-.7, -.5), (-.45, -.4), (-.2, -.5), (.05, -.4), (.3, -.5), (.55, -.4), (.7, -.48), (.7, -.7), (-.7, -.7)], .5, BLUE, -.12, .03)]
+
+
+@icon("trumpet", yaw=10, pitch=8)
+def trumpet():
+    parts = [rod((-.72, 0, .1), (.3, 0, .1), .055, GOLD), ball(.09, (-.76, 0, .1), GOLD_L, sub=1)]
+    for r0, r1, x, h in ((.06, .13, .38, .2), (.13, .28, .54, .16), (.28, .42, .66, .1)):
+        o = c.cone(r0, r1, h, (x, 0, .1), GOLD, 20)
+        o.rotation_euler.y = math.pi/2
+        parts.append(apply(o))
+    o = c.cylinder(.37, .02, (.715, 0, .1), GOLD_D, 20)
+    o.rotation_euler.y = math.pi/2
+    parts.append(apply(o))
+    parts += [tube([(-.3, -.02, .1), (-.5, -.02, .02), (-.5, -.02, -.2), (-.3, -.02, -.26), (.1, -.02, -.26), (.26, -.02, -.18), (.26, -.02, .02), (.12, -.02, .1)], .05, GOLD_D)]
+    for x in (-.22, -.07, .08):
+        parts += [rod((x, -.03, -.22), (x, -.03, .24), .055, GOLD_L), disc(.0, .0, (x, 0, 0), GOLD, 4, 0)] if False else [rod((x, -.03, -.22), (x, -.03, .24), .055, GOLD_L), ball(.06, (x, -.03, .3), WHITE, sub=1)]
+    for o in parts:
+        o.matrix_world = Matrix.Rotation(math.radians(-18), 4, "Y") @ o.matrix_world
+        apply(o)
+    return parts
+
+
+@icon("book", yaw=0, pitch=26)
+def open_book():
+    parts = [box(1.3, .1, .86, (0, .06, 0), "#C2493B", b=.03)]
+    for s in (-1, 1):
+        parts.append(slab([(0, -.38), (s*.2, -.33), (s*.6, -.37), (s*.6, .37), (s*.2, .41), (0, .34)], .1, CREAM, -.03, .02))
+        for i in range(4):
+            parts.append(box(.34 if i < 3 else .2, .03, .045, (s*.33-(0 if i < 3 else .07), -.09, .22-.14*i), "#B99C6B", b=.005))
+    return parts+[slab([(.36, .3), (.48, .3), (.48, -.52), (.42, -.44), (.36, -.52)], .04, BLUE, -.1, .01)]
+
+
+@icon("compass", yaw=12, pitch=10)
+def compass():
+    parts = [disc(.66, .2, (0, 0, 0), GOLD, 32, .04), disc(.54, .22, (0, -.01, 0), CREAM, 32, .01), tube([(-.12, 0, .72), (-.12, 0, .86), (.12, 0, .86), (.12, 0, .72)], .045, GOLD_D)]
+    for i in range(4):
+        a = i*tau/4
+        parts.append(box(.07, .04, .12, (.44*math.sin(a), -.13, .44*math.cos(a)), BROWN, (0, math.degrees(a), 0), .01))
+    q = math.radians(38)
+    u, v = (math.sin(q), math.cos(q)), (math.cos(q), -math.sin(q))
+    at = lambda t, w: (u[0]*t+v[0]*w, u[1]*t+v[1]*w)
+    parts += [slab([at(0, -.12), at(.42, 0), at(0, .12)], .07, RED, -.17, .01), slab([at(0, .12), at(-.42, 0), at(0, -.12)], .07, BLUE_D, -.17, .01)]
+    return parts+[disc(.07, .1, (0, -.2, 0), GOLD, 12, .01)]
+
+
+@icon("airship", yaw=20, pitch=8)
+def airship():
+    parts = [ball(.5, (0, 0, .2), "#FFE6CF", (1.5, .86, .86), 3, True)]
+    wide = lambda x: .5*.86*math.sqrt(max(.02, 1-(x/.75)**2))+.014
+    for x, w in ((-.36, .16), (0, .18), (.36, .16)):
+        for k in range(4):  # a band follows the curve of the hull
+            a, e = x-w/2+w*k/4, x-w/2+w*(k+1)/4
+            o = c.cone(wide(a), wide(e), e-a+.002, ((a+e)/2, 0, .2), "#F08A6A", 28)
+            o.rotation_euler.y = math.pi/2
+            parts.append(c.shade_smooth(apply(o)))
+    for z, tip in ((.2, .62), (.2, -.22)):
+        parts.append(slab([(-.5, .2), (-.92, tip), (-.98, .2)], .07, "#2A9CB0", 0, .02))
+    parts += [box(.5, .26, .2, (.02, 0, -.42), WHITE, b=.05), box(.4, .28, .08, (.02, 0, -.4), "#5BB8E8", b=.01)]
+    parts += [rod((x, 0, -.32), (x*1.3, 0, -.14), .025, BROWN) for x in (-.18, .22)]
+    return parts+[ball(q, (x, -.2, z), WHITE, sub=2, smooth=True) for x, z, q in ((-.6, -.58, .14), (-.42, -.62, .17), (.5, -.62, .15), (.66, -.58, .12))]
+
+
 def render(name):
     fn, yaw, pitch, pad = ICONS[name]
     c.reset_scene()
@@ -1071,46 +1319,11 @@ def render(name):
     rim(path)
 
 
-def atlas(tile=96, cols=10):
-    """public/icons/village.webp: the icons in the order src/icons.ts lists them, ten to a row."""
-    import re
-
-    import numpy as np
-    with open(os.path.join(c.ROOT, "src", "icons.ts")) as f:
-        names = [n.replace(" ", "-") for n in re.findall(r"^  \['([a-z ]+)', '", f.read(), re.M)]
-    assert len(names) <= cols*cols, len(names)
-    sheet = np.zeros((cols*tile, cols*tile, 4), np.float32)
-    k = SIZE//tile
-    for i, name in enumerate(names):
-        img = bpy.data.images.load(os.path.join(OUT, name+".png"))
-        px = np.empty(SIZE*SIZE*4, np.float32)
-        img.pixels.foreach_get(px)
-        px = px.reshape(SIZE, SIZE, 4)
-        px[:, :, :3] *= px[:, :, 3:]
-        px = px.reshape(tile, k, tile, k, 4).mean((1, 3))
-        px[:, :, :3] /= np.maximum(px[:, :, 3:], 1e-5)
-        y = (cols-1-i//cols)*tile
-        sheet[y:y+tile, i % cols*tile:(i % cols+1)*tile] = px
-        bpy.data.images.remove(img)
-    out = bpy.data.images.new("atlas", cols*tile, cols*tile, alpha=True)
-    out.pixels.foreach_set(sheet.ravel())
-    bpy.context.scene.render.image_settings.file_format = "WEBP"
-    bpy.context.scene.render.image_settings.color_mode = "RGBA"
-    path = os.path.join(c.ROOT, "public", "icons", "village.webp")
-    out.filepath_raw = path
-    out.file_format = "WEBP"
-    out.save(quality=88)
-    print("ATLAS", len(names), os.path.getsize(path))
-
-
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)
     asked = sys.argv[sys.argv.index("--")+1:] if "--" in sys.argv else list(ICONS)
-    if asked == ["atlas"]:
-        asked = []
     for one in asked:
         try:
             render(one)
         except Exception as e:
             print("FAIL", one, repr(e))
-    atlas()

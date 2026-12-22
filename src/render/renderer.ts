@@ -4,27 +4,30 @@
 // something on the map changes.
 
 import * as THREE from 'three';
-import { ICONS_FILE, iconIndex } from '../icons';
+import { ICONS_FILE, ICON_COLUMNS, iconIndex } from '../icons';
 import {
   BUILDINGS, CANAL_DIG_SECONDS, CITIZEN_BODIES, CITIZEN_CHILD_HEAD, CHILD_SIZE, CITIZEN_HEADS, CITIZEN_JOB_HEADS, MAP_H, MAP_W,
-  TREE_REGROW_SECONDS, NEED_ORDER, NEED_INFO, CLOTH_COLORS, CROPS, ERAS, BASE_KIND, PATH_STYLES,
-  isKind, type BuildingKind, type CropKind, type Trade, PLOT_COUNT,
+  TREE_REGROW_SECONDS, NEED_ORDER, NEED_INFO, CLOTH_COLORS, CROPS, ERAS, BASE_KIND, LEVEL_OF, PATH_STYLES,
+  isKind, type LandmarkKind, type BuildingKind, type CropKind, type Trade, PLOT_COUNT,
 } from '../sim/defs';
 import {
-  buildingAt, cropStage, hash2, inBounds, landError, landLevel, landPrice, onWildLand, plotRect, plotsBought, produceReady, waitsForRoom,
+  buildingAt, cropStage, hallStars, hash2, inBounds, landError, landLevel, landPrice, onWildLand, plotRect, plotsBought, isReady,
   ROAD_Y, townHall as townHallOf, regionAt, ringPlotsBought, ringPriceFor, riverCentre, tileIndex,
   type Building, type CanalPhase, type Citizen, type GameState,
 } from '../sim/state';
 import { NO_SEA, SEA_VERSION, riverAt, riverLine, seaAt, type CoastVillage } from '../sim/coast';
 import { animalModel, petOf, citizenBody, citizenHead, homeTrades, isChild, modelFor, wearsJobHead } from '../sim/variants';
-import { LAST_AGE, caravanModel, citizenModel, lookAge, lookModel, merchantModel } from '../sim/looks';
+import { LAST_AGE, caravanModel, citizenModel, hallStarsModel, lookAge, lookModel, merchantModel } from '../sim/looks';
 import { motionOf } from './motion';
 import { WAGON_H, WAGON_W, caravanHere, cartSpot, merchantHere, onWagon } from '../sim/trade';
 import { Herd, type WalkerPose } from './animals';
 import { boundaryLook } from './boundaries';
-import { LAMP_LIGHT, LampPools, POOL, POOLS } from './lamplight';
-import { PATH_LIGHT, PATH_PAINT_GLSL, pathAt, pathCode } from './paths';
-import { Hearts, MAX_PARTICLES, POST, Particles, RIVER, Ripples, SEA, WET, Water, type Shores } from './effects';
+import { HEARTHS, HEARTH_POOL, LAMP_LIGHT, LampPools, POOL, POOLS, lampColor } from './lamplight';
+import { PATH, PATH_LIGHT, PATH_PAINT_GLSL, YARD, pathAt, pathCode } from './paths';
+import { YARD_ERA, layYards, pavedAt } from './yards';
+import { Countryside } from './countryside';
+import type { View } from '../moment';
+import { Hearts, MAX_PARTICLES, POST, Particles, RIVER, Ripples, SEA, TREE_ROOTS, WET, Water, type Shores } from './effects';
 import { Boaters, FishShadows, WaterLights, waterPatches, windowsByWater } from './waterlife';
 import { boatingWeather, lanternNight, swimmingWeather } from '../sim/water';
 import { Critters, POND_Y, petYards, pondDecor, type Spot } from './life';
@@ -34,10 +37,11 @@ import { Birds, Fireflies, FogBanks, LampGlows, MAX_FIREFLIES, Rain, WindCurls }
 import { Atmosphere, skyBackdrop, type SwayShape } from './sky';
 import { emptySky, isNight, skyAt, type Sky } from '../sim/weather';
 import { automated } from '../sim/hands';
-import { canGive } from '../sim/requests';
+import { requestPicture, type WishSpots } from '../sim/requests';
 import { buildTime, reachMore } from '../sim/research';
 import { seaFog } from '../sim/vista';
-import { missingNeed } from '../sim/places';
+import { Signs, type Sign } from './signs';
+import { Spots } from './spots';
 import { sightHeight, tilesInSight } from './pick';
 import { KEEP_RIGHT, Vehicles, type Traffic } from './traffic';
 import { Visit, VisitorMesh, clockAt, type Berth } from './visitors';
@@ -47,12 +51,16 @@ import { LIGHTENED, LIGHTENED_STAND_INS, NATURE, quarterTurnViews } from './visi
 /** True for models made lighter in the background (see ModelLibrary.lighten). */
 const lightened = (key: string): boolean => LIGHTENED.has(key) || LIGHTENED_STAND_INS.has(key);
 import { WildLand } from './wild';
-import { WORLD_SPAN, fitView, fitWorld } from './view';
+import { LANDMARK_VIEW, WORLD_SPAN, fitView, fitWorld } from './view';
 import { BORDER, Border } from './border';
 import type { LandFile } from './landfile';
 import { OWN_COLOR, patchSoil, soilUniforms } from './soil';
-import { LAMP, LighthouseLight, Ships } from './harbour';
-import { UNMARK_VERTEX, dyeCloth, type ModelLibrary } from './models';
+import { LighthouseLight, Ships } from './harbour';
+import { Landmarks } from './landmarkview';
+import { FINISHED, nextLandmark, type LandmarkSteps } from '../sim/landmarks';
+import { UNMARK_VERTEX, type ModelLibrary } from './models';
+import { POSE, choosePose, deckHeights, poseCloth, posedBody, posedHead, toWater, writeCloth, type Pose } from './poses';
+import { shadeMaterial } from './shade';
 
 // The camera never rotates, so its axes are constants.
 const ISO = new THREE.Vector3(1, 1, 1).normalize();
@@ -62,7 +70,7 @@ const UP = new THREE.Vector3().crossVectors(RIGHT, FORWARD).normalize();
 const CAMERA_DISTANCE = 90;
 
 
-const hasWaterChannel = (kind: string): boolean => kind === 'fishing_dock' || kind === 'boathouse' || kind === 'water_mill';
+const hasWaterChannel = (kind: BuildingKind): boolean => isKind(kind, 'fishing_dock') || isKind(kind, 'boathouse') || isKind(kind, 'water_mill');
 
 export const MIN_SPAN = 5;
 /**
@@ -79,8 +87,10 @@ export const MAX_SPAN = Math.round(Math.max(MAP_W, MAP_H) * 0.8);
 const SWAY_LEAN: [number, number] = [0.27, 0.27];
 /** How trees and bushes, crops, and grass and flowers sway in the wind (see `SwayShape`). */
 const TREE_SWAY: SwayShape = { from: 0.3, lean: 0.26 };
+/** What stands on roots, which the drawn edge of the water keeps off. */
+const ROOTED = /^(tree_|bush$)/;
 const CROP_SWAY: SwayShape = { from: 0, lean: 0.24 };
-const GRASS_SWAY: SwayShape = { from: 0, lean: 0.7 };
+const GRASS_SWAY: SwayShape = { from: 0, lean: 0.7, sinks: 0.24 };
 /** How a model is stretched while it bounces into place, at its most (across, up). */
 const POP_SQUASH: [number, number][] = [[0.72, 0.3], [0.85, 0.65]];
 /** Samples across a model when finding what the camera sees: about one per screen pixel fully zoomed in. */
@@ -141,10 +151,9 @@ const CROP_MODELS = Object.fromEntries(
 ) as Record<CropKind, [string, string]>;
 /** Every crop model, which sways in the wind. */
 const CROP_KEYS: ReadonlySet<string> = new Set(['sprout', ...Object.values(CROP_MODELS).flat()]);
-/** Colours of the bits that fly out of a pen when it is collected (sRGB hex): the product, then a second shade. */
+/** Colours of the bits that fly out of a pen of any level when it is collected (sRGB hex): the product, then a second shade. */
 const PRODUCT_COLORS: Partial<Record<BuildingKind, [number, number]>> = {
   coop: [0xf7ecd6, 0xd9a86a],
-  coop_2: [0xf7ecd6, 0xd9a86a],
   sheep_pen: [0xfbf8f1, 0xe3d9c6],
   cow_pen: [0xffffff, 0xcfe4f2],
   berry_bush: [0x4a5fc1, 0xc2384f],
@@ -156,6 +165,11 @@ const PRODUCT_COLORS: Partial<Record<BuildingKind, [number, number]>> = {
 };
 const DUST_COLOR = 0xe9dcbb;
 const SMOKE_COLOR = 0xf4f1ea;
+const STEAM_COLOR = 0xffffff;
+/** What is heard while an age shows what it brings (see `animateScene`). */
+export type SceneCue = 'fire' | 'bell' | 'whistle' | 'light' | 'wind' | 'rise';
+/** The age whose works run on steam. */
+const STEAM_AGE = 4;
 /** Where smoke or steam leaves each look with a chimney, relative to its centre (x, height, z). */
 const CHIMNEYS: Readonly<Record<string, readonly [number, number, number]>> = {
   cottage_a1: [0, 1.64, -0.05], cottage_a2: [0.65, 1.95, -0.29], cottage_a3: [0.43, 2.18, -0.59], cottage_a4: [0.27, 2.83, -0.48], cottage_a5: [-0.52, 2.55, -0.5],
@@ -163,7 +177,8 @@ const CHIMNEYS: Readonly<Record<string, readonly [number, number, number]>> = {
   cottage_a4_2: [-0.38, 3, 0.23], cottage_a4_3: [-0.4, 2.76, -0.4], cottage_a5_2: [-0.69, 2.93, -0.48],
   tavern_a2: [-0.2, 1.97, -0.6], tavern_a3: [-0.4, 2.65, -0.35], bakery_a2: [-0.38, 1.58, -0.32], bakery_a3: [0, 2.43, -0.05], bakery_a4: [-0.23, 2.15, -0.35],
   woodcutter_lodge_a4: [-0.6, 2.56, -0.58], stonecutter_yard_a4: [-0.38, 2.32, -0.28], workshop_a3: [0, 2.2, -0.36], sheep_pen_a4: [1, 2.21, -1.13],
-  cow_pen_a4: [0.745, 1.66, -0.8], water_mill_a4: [-0.72, 2.79, -0.66],
+  cow_pen_a4: [0.745, 1.66, -0.8], water_mill_a4: [-0.72, 2.79, -0.66], workshop_a4: [-0.59, 1.86, -0.71], mine_a4: [0.74, 2.05, -0.81],
+  basket_weaver_a4: [-0.61, 2.21, -0.82], coop_a4: [0.4, 1.19, -0.63],
 };
 const SMOKY: ReadonlySet<BuildingKind> = new Set(Object.keys(CHIMNEYS).map((key) => key.replace(/_a\d(_\d)?$/, '') as BuildingKind));
 /** Parts that go right round, so that their boxes never need measuring again. */
@@ -186,6 +201,13 @@ const GLOWS: Readonly<Record<string, readonly (readonly [number, number, number,
   lamp_a7: [[0, 0.8, 0, 1.7]],
   lantern_post: [[0, 0.6, 0, 1.2]],
   lantern_string: [[-0.308, 0.8, 0, 0.7], [0, 0.74, 0, 0.7], [0.308, 0.8, 0, 0.7]],
+  // The later looks of the church, the bandstand and the fair (art/build_ages_leisure.py).
+  chapel_a3: [[-0.38, 0.8, 1.15, 0.9], [0.38, 0.8, 1.15, 0.9]], chapel_a5: [[-0.74, 0.76, 1.26, 0.9], [0.74, 0.76, 1.26, 0.9]], chapel_a6: [[0.1, 0.12, 1.16, 0.9]],
+  bandstand_a3: [[0, 1.1, 0, 1.7]], bandstand_a5: [[0, 1, 0.5, 1.9]], bandstand_a6: [[0, 1.6, -0.29, 1.9]],
+  festival_tent_a3: [[0, 1.2, 0, 1.9]], festival_tent_a5: [[0, 1.37, -0.27, 2.4], [0.4, 0.46, 0.69, 0.8]], festival_tent_a6: [[0, 1.55, 0, 1.9]],
+  // The lamps that hang on what is there for show (`lamp` in art/build_buildings.py).
+  paper_lantern: [[0, 0.3, 0, 0.8]], garden: [[0.66, 0.75, -0.34, 1]], bandstand: [[0, 1.1, 0, 1.7]],
+  chapel: [[-0.61, 0.85, 1.17, 0.9], [0.61, 0.85, 1.17, 0.9]], festival_tent: [[-0.47, 0.9, 0.86, 0.9], [0.47, 0.9, 0.86, 0.9]],
 };
 /** The quickest the weather may change on screen (share of its range a second) and the wind come round (radians a second). */
 const WEATHER_PACE = 0.7;
@@ -235,8 +257,10 @@ const ERA_BEAM_SECONDS = 1.05;
 const ERA_WAVE_START = 0.3;
 const ERA_MIN_WAVE = 1.85;
 const ERA_MAX_WAVE = 3.0;
+const ERA_OUTER_WAVE = 0.4;
 const ERA_SQUASH_SEC = 0.16;
 const ERA_POP_SEC = 0.42;
+const ERA_HOP_SEC = 0.5;
 const ERA_WAVE_FEATHER = 2.4;
 const ERA_RING_BAND = 3.2;
 const ERA_SHADOW_STEP = 0.16;
@@ -306,7 +330,10 @@ interface EraTransition {
   fromEra: number;
   toEra: number;
   start: number;
+  /** Seconds of the light on its way: over the town, and in all; and how far each reaches. */
   waveDur: number;
+  townDur: number;
+  townRadius: number;
   maxRadius: number;
   settleAt: number;
   shadowAt: number;
@@ -357,6 +384,8 @@ interface Drawn {
   extraKey: string | null;
   extraTurns: number;
   cropKey: string | null;
+  /** True when water runs through it (see `hasWaterChannel`): the pond's surface is made again when it goes. */
+  channel: boolean;
   /** False until the field's crop has been drawn once, so loading a village does not bounce every crop. */
   cropSeen: boolean;
 }
@@ -402,6 +431,13 @@ const PICK_DUCK_PX = 18;
 const PICK_MARKER_PX = 16;
 /** How far off a small thing a finger may land and still mean it. */
 const PICK_SLACK_PX = 6;
+interface Words { left: number; top: number; right: number; bottom: number }
+/** Where on a building to look for a point that shows, in parts of its width and depth: the middle first, then towards the viewer and to the sides. */
+const POINTS_ON: readonly (readonly [number, number])[] = [[0.5, 0.5], [0.7, 0.7], [0.85, 0.5], [0.5, 0.85], [0.3, 0.6], [0.6, 0.3], [0.2, 0.2]];
+/** Ground nearer to the top of the screen than this (pixels) has no sign. */
+const SIGN_TOP = 88;
+/** The bubble of a wish is this much larger than the other signs. */
+const WISH_SIZE = 2;
 /** Markers float over everything: higher than any model. */
 const PICK_MARKER_HEIGHT = 99;
 /** How much nearer the viewer (tiles along x + y + height) a model must be to hide a creature, whose own body is not flat. */
@@ -432,6 +468,8 @@ const Z_AXIS = new THREE.Vector3(0, 0, 1);
  * flicker).
  */
 const EXTRA_PIECE_SCALE = 1.02;
+/** The town hall that wears the stars it earns. */
+const LAST_HALL = `townhall_a${LAST_AGE}`;
 /** Tiles a piece being moved is brought towards the viewer: more than any roof is high. */
 const HELD_IN_FRONT = 8;
 
@@ -483,19 +521,26 @@ function gridGeometry(owned?: Uint8Array): THREE.BufferGeometry {
 
 let atlas: HTMLImageElement | undefined;
 
+/** A picture on a round spot of `background`, or with '' the picture alone. */
 function iconTexture(emoji: string, background: string): THREE.CanvasTexture {
   const size = 128;
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = size;
   const ctx = canvas.getContext('2d')!;
-  ctx.beginPath();
-  ctx.arc(size / 2, size / 2, size / 2 - 8, 0, Math.PI * 2);
-  ctx.fillStyle = background;
-  ctx.shadowColor = 'rgba(40, 30, 20, 0.45)';
-  ctx.shadowBlur = 6;
-  ctx.shadowOffsetY = 3;
-  ctx.fill();
-  ctx.shadowColor = 'transparent';
+  if (background) {
+    ctx.beginPath();
+    ctx.arc(size / 2, size / 2, size / 2 - 8, 0, Math.PI * 2);
+    ctx.fillStyle = background;
+    ctx.shadowColor = 'rgba(40, 30, 20, 0.45)';
+    ctx.shadowBlur = 6;
+    ctx.shadowOffsetY = 3;
+    ctx.fill();
+    ctx.shadowColor = 'transparent';
+    ctx.strokeStyle = '#fffdf4';
+    ctx.lineWidth = 7;
+    ctx.stroke();
+  }
+  const edge = background ? 22 : 4;
   const texture = new THREE.CanvasTexture(canvas);
   if (!atlas) {
     atlas = new Image();
@@ -504,12 +549,64 @@ function iconTexture(emoji: string, background: string): THREE.CanvasTexture {
   const image = atlas;
   const tile = iconIndex(emoji);
   const draw = () => {
-    const side = image.naturalWidth / 10;
-    ctx.drawImage(image, (tile % 10) * side, Math.floor(tile / 10) * side, side, side, 22, 22, 84, 84);
+    const side = image.naturalWidth / ICON_COLUMNS;
+    ctx.drawImage(image, (tile % ICON_COLUMNS) * side, Math.floor(tile / ICON_COLUMNS) * side, side, side, edge, edge, size - 2 * edge, size - 2 * edge);
     texture.needsUpdate = true;
   };
   if (image.complete && image.naturalWidth) draw();
   else image.addEventListener('load', draw, { once: true });
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+/** The bubble of a wish: warm, with a white edge, and its tail to the villager's head. The picture of the wish goes into it. */
+function bubbleTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 160;
+  const ctx = canvas.getContext('2d')!;
+  ctx.beginPath();
+  ctx.moveTo(62, 116);
+  ctx.lineTo(80, BUBBLE_TIP);
+  ctx.lineTo(98, 116);
+  ctx.roundRect(12, 10, 136, 108, 34);
+  ctx.lineJoin = 'round';
+  ctx.shadowColor = 'rgba(40, 30, 20, 0.45)';
+  ctx.shadowBlur = 7;
+  ctx.shadowOffsetY = 3;
+  ctx.strokeStyle = '#fffdf4';
+  ctx.lineWidth = 12;
+  ctx.stroke();
+  ctx.shadowColor = 'transparent';
+  ctx.fillStyle = '#ffd36e';
+  ctx.fill('nonzero');
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+/** Where its tail ends and where its middle is, down the 160 pixels of the picture. */
+const BUBBLE_TIP = 146;
+const BUBBLE_MIDDLE = 64;
+
+/** A green tick: what the villager wishes for is there and can be given. */
+function tickTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 64;
+  const ctx = canvas.getContext('2d')!;
+  ctx.beginPath();
+  ctx.arc(32, 32, 25, 0, Math.PI * 2);
+  ctx.fillStyle = '#5a9a2f';
+  ctx.fill();
+  ctx.lineCap = ctx.lineJoin = 'round';
+  ctx.strokeStyle = '#fffdf4';
+  ctx.lineWidth = 6;
+  ctx.stroke();
+  ctx.lineWidth = 8;
+  ctx.beginPath();
+  ctx.moveTo(20, 33);
+  ctx.lineTo(29, 42);
+  ctx.lineTo(45, 23);
+  ctx.stroke();
+  const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   return texture;
 }
@@ -525,13 +622,13 @@ class IconLayer {
   private hadAny = false;
   count = 0;
 
-  constructor(private scene: THREE.Scene, private emoji: string, private background: string) {}
+  constructor(private scene: THREE.Scene, private picture: () => THREE.Texture, private order = 20) {}
 
   private ensureMesh(): THREE.InstancedMesh {
     if (!this.mesh) {
       iconQuad ??= new THREE.PlaneGeometry(1, 1);
       this.material = new THREE.MeshBasicMaterial({
-        map: iconTexture(this.emoji, this.background), transparent: true, depthTest: false, depthWrite: false,
+        map: this.picture(), transparent: true, depthTest: false, depthWrite: false,
       });
       this.mesh = this.make(this.capacity);
     }
@@ -542,7 +639,7 @@ class IconLayer {
     const mesh = new THREE.InstancedMesh(iconQuad!, this.material!, capacity);
     mesh.frustumCulled = false;
     mesh.matrixAutoUpdate = false;
-    mesh.renderOrder = 20;
+    mesh.renderOrder = this.order;
     mesh.count = 0;
     mesh.visible = false;
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -682,6 +779,37 @@ function proceduralPlankCrossingGeometry(): THREE.BufferGeometry {
   return buildVertexColored(pos, norm, col);
 }
 
+/** Where a villager sits on a bench: to the left or right of its middle, how far in front of it, and how high (tiles). */
+const SEAT_SIDE = 0.2;
+const SEAT_FRONT = 0.06;
+const SEAT_HIGH = 0.17;
+/** How far from the middle of a tile they stand who have something to do there. */
+const CORNER = 0.21;
+/** How often a villager with a wish waves, and for how long (seconds). */
+const WISH_WAVE_EVERY = 7;
+const WISH_WAVE_SECONDS = 2.4;
+
+/** What the picture remembers of a villager. */
+interface Bearing {
+  yaw: number;
+  /** How far they are drawn from where the rules have them. */
+  x: number;
+  y: number;
+  /** The building they have stopped at, 0 for none, and the pose they take there. */
+  doing: number;
+  pose: Pose;
+  /** The pose the body shows, and how far it has come (0 to 1). */
+  shown: Pose;
+  coming: number;
+  /** The way they turn for it. */
+  face: number;
+  seat: number;
+  seatX: number;
+  seatY: number;
+  /** How high the boards under them lie, on a jetty or a bridge. */
+  deck: number;
+}
+
 /**
  * All villagers: a body (its cloth tinted per villager) and a head, each picked
  * per villager from the variants, in the clothes of the village's age, and a
@@ -697,10 +825,19 @@ class Crowd {
   private bodyCounts = new Int32Array(CITIZEN_BODIES.length);
   private headCounts = new Int32Array(HEADS.length);
   private capacity = 0;
-  private yaw = new WeakMap<Citizen, number>();
-  /** How far each is drawn from where the rules have them, and how far they should be. */
-  private aside = new WeakMap<Citizen, { x: number; y: number }>();
+  private drawn = new WeakMap<Citizen, Bearing>();
   private step = { x: 0, y: 0 };
+  /** Seconds each still has to wave, counted while they can be seen. */
+  private waves = new Map<number, number>();
+  /** Who has which spot: the halves of a bench (its id * 2, and 1 more), and the corners of a tile (below 0, see `spot`). */
+  private seats = new Map<number, Citizen>();
+  /** Tiles with boards over the water, and how high those lie. */
+  private decks: ReadonlyMap<number, number> = new Map();
+  private decksRev = -1;
+  private decksAge = 0;
+  private decksOf: GameState | null = null;
+  /** Bodies and heads as they are drawn: with arms and hands that move, and tools. */
+  private posed = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry>();
   private pokes = new Map<number, number>();
   /** The age whose clothes they wear, and its colours (0 until first dressed). */
   private age = 0;
@@ -718,9 +855,7 @@ class Crowd {
 
   constructor(private scene: THREE.Scene, private models: ModelLibrary, private material: THREE.Material, private cloth: THREE.Material) {
     this.shadowGeometry = new THREE.CircleGeometry(0.5, 12).rotateX(-Math.PI / 2);
-    this.shadowMaterial = new THREE.MeshBasicMaterial({
-      color: 0x1d2a12, transparent: true, opacity: 0.28, depthWrite: false,
-    });
+    this.shadowMaterial = shadeMaterial(0.28);
     // Prefer the artist's tool_shovel model, then tool_pickaxe stand-in, then procedural fallback.
     this.shovelGeometry = models.has('tool_shovel')
       ? models.get('tool_shovel')
@@ -750,14 +885,15 @@ class Crowd {
     };
     const geomFor = (key: string): THREE.BufferGeometry =>
       this.age > 0 ? this.models.get(this.models.resolve(citizenModel(key, this.age))) : this.emptyGeometry;
-    // Every villager could have the same body, so each mesh holds them all.
-    this.bodies = CITIZEN_BODIES.map((key) => {
-      const mesh = make(geomFor(key), this.cloth);
+    const colored = (geometry: THREE.BufferGeometry): THREE.InstancedMesh => {
+      const mesh = make(geometry, this.cloth);
       mesh.setColorAt(0, this.tints[0]!);
       mesh.instanceColor!.setUsage(THREE.DynamicDrawUsage);
       return mesh;
-    });
-    this.heads = HEADS.map((key) => make(geomFor(key), this.material));
+    };
+    // Every villager could have the same body, so each mesh holds them all.
+    this.bodies = CITIZEN_BODIES.map((key) => colored(this.pose(geomFor(key))));
+    this.heads = HEADS.map((key, i) => colored(this.pose(geomFor(key), i)));
     this.shovels = make(this.shovelGeometry, this.material);
     this.shadow = make(this.shadowGeometry, this.shadowMaterial);
     this.shadow.renderOrder = 1;
@@ -780,11 +916,69 @@ class Crowd {
     this.hadReal = real;
     this.tints = CLOTH_COLORS[drawn - 1]!.map(srgb);
     for (let i = 0; i < this.bodies.length; i++) {
-      this.bodies[i]!.geometry = this.models.get(this.models.resolve(citizenModel(CITIZEN_BODIES[i]!, drawn)));
+      this.bodies[i]!.geometry = this.pose(this.models.get(this.models.resolve(citizenModel(CITIZEN_BODIES[i]!, drawn))));
     }
     for (let i = 0; i < this.heads.length; i++) {
-      this.heads[i]!.geometry = this.models.get(this.models.resolve(citizenModel(HEADS[i]!, drawn)));
+      this.heads[i]!.geometry = this.pose(this.models.get(this.models.resolve(citizenModel(HEADS[i]!, drawn))), i);
     }
+  }
+
+  /** A body, or the head with this number, as it is drawn. */
+  private pose(geometry: THREE.BufferGeometry, head = -1): THREE.BufferGeometry {
+    let body = this.posed.get(geometry);
+    if (!body) this.posed.set(geometry, body = head < 0 ? posedBody(geometry) : posedHead(geometry, head === CHILD_HEAD_INDEX));
+    return body;
+  }
+
+  /** Lets one villager wave for this many seconds, from when they are next out of doors. */
+  wave(id: number, seconds: number): void {
+    this.waves.set(id, Math.max(seconds, this.waves.get(id) ?? 0));
+  }
+
+  /** What a villager who has just stopped does there, and which way they turn for it. Asked once for each stop. */
+  private settle(state: GameState, c: Citizen, d: Bearing): void {
+    d.pose = POSE.none;
+    if (d.seat) this.seats.delete(d.seat);
+    d.seat = d.seatX = d.seatY = 0;
+    const at = d.doing ? state.byId.get(d.doing) : undefined;
+    const pose = choosePose(c, at);
+    if (!at || pose === POSE.none) return;
+    const def = BUILDINGS[at.kind];
+    if (pose === POSE.fish) {
+      if (!toWater(state, c.x, c.y, this.step)) return;
+      d.face = Math.atan2(this.step.x, this.step.y);
+    } else if (pose === POSE.sit) {
+      const seat = this.spot(state, c, at.id * 2, 2);
+      if (seat === 0) return;
+      d.seat = seat;
+      d.seatX = at.x + 0.5 + (seat % 2 ? SEAT_SIDE : -SEAT_SIDE) - c.x;
+      d.seatY = at.y + 0.5 + SEAT_FRONT - c.y;
+      d.face = 0;
+    } else {
+      // To the nearest side of the building, not its middle: that may lie far to the left or right.
+      const x = Math.min(at.x + def.w - 0.5, Math.max(at.x + 0.5, c.x)), y = Math.min(at.y + def.h - 0.5, Math.max(at.y + 0.5, c.y));
+      d.face = Math.atan2(x - c.x, y - c.y);
+    }
+    if (pose !== POSE.sit) {
+      // Several may stop on one tile: each takes a corner of it, so that nobody stands in another.
+      d.seat = this.spot(state, c, -4 * (Math.floor(c.y) * MAP_W + Math.floor(c.x) + 1), 4);
+      if (d.seat) {
+        d.seatX = d.seat & 1 ? CORNER : -CORNER;
+        d.seatY = d.seat & 2 ? CORNER : -CORNER;
+      }
+    }
+    d.pose = pose;
+  }
+
+  /** Takes the first free one of `count` spots from `first` on, or gives 0. */
+  private spot(state: GameState, c: Citizen, first: number, count: number): number {
+    for (let key = first; key < first + count; key++) {
+      const who = this.seats.get(key);
+      if (who && who !== c && who.state === 'visiting' && who.dest && this.drawn.get(who)?.seat === key && state.citizens.includes(who)) continue;
+      this.seats.set(key, c);
+      return key;
+    }
+    return 0;
   }
 
   /** Makes one villager do a quick friendly hop and squash-and-stretch. */
@@ -793,7 +987,16 @@ class Crowd {
   }
 
   /** `trades`: the trade of each home near a workplace (see `homeTrades`); some of its villagers wear its hat. */
-  update(citizens: Citizen[], trades: ReadonlyMap<number, Trade>, alpha: number, time: number, dt: number, traffic: Traffic): number {
+  update(state: GameState, trades: ReadonlyMap<number, Trade>, alpha: number, time: number, dt: number, traffic: Traffic): number {
+    const citizens = state.citizens;
+    if (state !== this.decksOf || state.rev !== this.decksRev || this.age !== this.decksAge) {
+      // Another village: its people have taken no seat yet.
+      if (state !== this.decksOf) this.seats.clear();
+      this.decksOf = state;
+      this.decksRev = state.rev;
+      this.decksAge = this.age;
+      this.decks = deckHeights(state, this.age);
+    }
     if (citizens.length > this.capacity) {
       let capacity = this.capacity;
       while (capacity < citizens.length) capacity *= 2;
@@ -812,27 +1015,56 @@ class Crowd {
       if (c.hidden) continue;
       // They keep to the right on a path with traffic, and step out of the way of vehicles.
       traffic.stepAside(c, this.step);
-      let aside = this.aside.get(c);
-      if (!aside) this.aside.set(c, aside = { x: 0, y: 0 });
-      aside.x += (this.step.x - aside.x) * Math.min(1, dt * 7);
-      aside.y += (this.step.y - aside.y) * Math.min(1, dt * 7);
-      const x = c.px + (c.x - c.px) * alpha + aside.x;
-      const z = c.py + (c.y - c.py) * alpha + aside.y;
-      const target = Math.atan2(c.dirX, c.dirY);
-      let yaw = this.yaw.get(c) ?? target;
+      let stepX = this.step.x, stepY = this.step.y;
+      let d = this.drawn.get(c);
+      if (!d) this.drawn.set(c, d = { yaw: Math.atan2(c.dirX, c.dirY), x: 0, y: 0, doing: 0, pose: POSE.none, shown: POSE.none, coming: 0, face: 0, seat: 0, seatX: 0, seatY: 0, deck: 0 });
+      const doing = c.state === 'visiting' && !c.walking ? c.dest : 0;
+      if (doing !== d.doing) {
+        d.doing = doing;
+        this.settle(state, c, d);
+      }
+      let pose = d.pose;
+      if ((c.greetTimer ?? 0) > 0) pose = POSE.wave;
+      else if (this.waves.size > 0) {
+        const left = this.waves.get(c.id);
+        if (left !== undefined) {
+          pose = POSE.wave;
+          if (left > dt) this.waves.set(c.id, left - dt);
+          else this.waves.delete(c.id);
+        }
+      }
+      // One pose goes before the next comes.
+      d.coming = pose !== POSE.none && pose === d.shown ? Math.min(1, d.coming + dt * 4) : Math.max(0, d.coming - dt * 5);
+      if (d.coming === 0) d.shown = pose;
+      const sitting = d.shown === POSE.sit ? d.coming : 0;
+      if (d.pose !== POSE.none) { stepX = d.seatX; stepY = d.seatY; }
+      d.x += (stepX - d.x) * Math.min(1, dt * 7);
+      d.y += (stepY - d.y) * Math.min(1, dt * 7);
+      const x = c.px + (c.x - c.px) * alpha + d.x;
+      const z = c.py + (c.y - c.py) * alpha + d.y;
+      // Whoever waves turns to the player, whoever plays looks about.
+      const target = pose === POSE.none ? Math.atan2(c.dirX, c.dirY) : pose === POSE.wave ? (c.walking ? Math.atan2(c.dirX, c.dirY) : Math.PI / 4)
+        : pose === POSE.play ? d.face + Math.sin(time * 1.7 + c.id) * 1.4 : d.face;
+      let yaw = d.yaw;
       let delta = target - yaw;
       if (delta > Math.PI) delta -= Math.PI * 2;
       else if (delta < -Math.PI) delta += Math.PI * 2;
       yaw += delta * turn;
-      this.yaw.set(c, yaw);
+      d.yaw = yaw;
       const child = isChild(c);
       const digging = c.state === 'digging';
       // Children take quicker, smaller steps; diggers bob steadily with each shovel scoop.
-      let bob = c.walking
+      let bob = c.walking || (d.shown === POSE.play && d.coming > 0.5)
         ? Math.abs(Math.sin(time * (child ? 13 : 9) + c.id)) * (child ? 0.035 : 0.045)
         : digging
           ? Math.max(0, Math.sin(time * 5.2 + c.id)) * 0.055
-          : 0;
+          : sitting * SEAT_HIGH;
+      if (this.decks.size > 0) {
+        // Past the map's edge, at a landmark, there are no boards.
+        const deck = c.state === 'beyond' ? 0 : this.decks.get(Math.floor(c.y) * MAP_W + Math.floor(c.x)) ?? 0;
+        d.deck += (deck - d.deck) * Math.min(1, dt * 9);
+        bob += d.deck;
+      }
       let wide = CITIZEN_SCALE;
       let tall = CITIZEN_SCALE;
       const pokedAt = this.pokes.get(c.id);
@@ -864,12 +1096,15 @@ class Crowd {
       bodies[o + 12] = x; bodies[o + 13] = bob; bodies[o + 14] = z; bodies[o + 15] = 1;
       const tint = this.tints[c.tint % this.tints.length]!;
       const colors = body.instanceColor!.array as Float32Array;
-      colors[bn * 3] = tint.r; colors[bn * 3 + 1] = tint.g; colors[bn * 3 + 2] = tint.b;
+      writeCloth(colors, bn * 3, tint, d.shown, d.coming, c.id);
 
       const trade = trades.get(c.home);
       const hi = child ? CHILD_HEAD_INDEX : trade && wearsJobHead(c.id) ? JOB_HEAD_INDEX[trade] : citizenHead(c.id);
-      const heads = this.heads[hi]!.instanceMatrix.array as Float32Array;
-      const ho = headCounts[hi]!++ * 16;
+      const head = this.heads[hi]!;
+      const heads = head.instanceMatrix.array as Float32Array;
+      const hn = headCounts[hi]!++;
+      const ho = hn * 16;
+      writeCloth(head.instanceColor!.array as Float32Array, hn * 3, tint, d.shown, d.coming, c.id);
       heads[ho] = cos; heads[ho + 1] = 0; heads[ho + 2] = -sin; heads[ho + 3] = 0;
       heads[ho + 4] = 0; heads[ho + 5] = tall; heads[ho + 6] = 0; heads[ho + 7] = 0;
       heads[ho + 8] = sin; heads[ho + 9] = 0; heads[ho + 10] = cos; heads[ho + 11] = 0;
@@ -899,7 +1134,7 @@ class Crowd {
       shadows[so] = shade; shadows[so + 1] = 0; shadows[so + 2] = 0; shadows[so + 3] = 0;
       shadows[so + 4] = 0; shadows[so + 5] = 1; shadows[so + 6] = 0; shadows[so + 7] = 0;
       shadows[so + 8] = 0; shadows[so + 9] = 0; shadows[so + 10] = shade; shadows[so + 11] = 0;
-      shadows[so + 12] = x; shadows[so + 13] = 0.015; shadows[so + 14] = z; shadows[so + 15] = 1;
+      shadows[so + 12] = x; shadows[so + 13] = 0.015 + d.deck; shadows[so + 14] = z; shadows[so + 15] = 1;
       n++;
     }
     // Upload only the villagers in use, not the whole (possibly much larger) buffers,
@@ -918,7 +1153,9 @@ class Crowd {
       const count = headCounts[i]!;
       mesh.count = count;
       mesh.visible = count > 0;
-      if (count > 0) uploadFirst(mesh.instanceMatrix, count, 16);
+      if (count === 0) continue;
+      uploadFirst(mesh.instanceMatrix, count, 16);
+      uploadFirst(mesh.instanceColor!, count, 3);
     }
     this.shovels.count = shovelCount;
     this.shovels.visible = shovelCount > 0;
@@ -945,9 +1182,11 @@ export class GameRenderer {
   /** The same, for people and animals: no snow lies on them. */
   private moving = this.wild.apply(new THREE.MeshLambertMaterial({ vertexColors: true }), 0);
   /** What villagers wear: only the cloth takes their own colour. */
-  private cloth = dyeCloth(this.wild.apply(new THREE.MeshLambertMaterial({ vertexColors: true }), 0));
+  /** The seconds the hands of the villagers move by (poses.ts). */
+  private poseTime = { value: 0 };
+  private cloth = poseCloth(this.wild.apply(new THREE.MeshLambertMaterial({ vertexColors: true }), 0), this.poseTime);
   private swaying = swayMaterial(this.wild, this.atmosphere, TREE_SWAY);
-  private cropSway = swayMaterial(this.wild, this.atmosphere, CROP_SWAY, 0.6);
+  private cropSway = swayMaterial(this.wild, this.atmosphere, CROP_SWAY, 1.2);
   private grassSway = swayMaterial(this.wild, this.atmosphere, GRASS_SWAY, 0);
   /** Rain, birds and fireflies, leaves and dust; off for low-power play. */
   private effects = true;
@@ -995,6 +1234,8 @@ export class GameRenderer {
   private border: Border;
   private terrain: THREE.Mesh;
   private terrainColors: Float32Array;
+  /** 1 for each tile that is paved ground between buildings (see yards.ts). */
+  private yards = new Uint8Array(MAP_W * MAP_H);
   /** How each path tile meets its neighbours, four corners alike (see paths.ts). */
   private terrainPaths: Float32Array;
   private grid: THREE.LineSegments;
@@ -1070,9 +1311,15 @@ export class GameRenderer {
   private splashColor = srgb(SPLASH_COLOR);
   private clock = 0;
   private smokers: Building[] = [];
+  /** The workplaces of Steam Town, whose engines blow off thick white steam. */
+  private engines: Building[] = [];
   private smokeClock = 0;
   private smokeRound = 0;
   private smokeColor = srgb(SMOKE_COLOR);
+  private steamColor = srgb(STEAM_COLOR);
+  private lampColor = srgb(0xfff0b0);
+  private leafWhite = srgb(0xfdfaf0);
+  private mistColor = srgb(0xdcf3ff);
   private cropColors = new Map<CropKind, [THREE.Color, THREE.Color]>();
   private dustColor = srgb(DUST_COLOR);
   private sparkleColor = srgb(SPARKLE_COLOR);
@@ -1086,6 +1333,7 @@ export class GameRenderer {
   /** A hammer over a building that is being improved. */
   private workIcon: IconLayer;
   private behindIcon: IconLayer;
+  private landmarkIcon: IconLayer;
   /** The buildings marked as behind the village's age, while the town hall's strip is open. */
   private behind: Building[] = [];
   private hall: Building | null = null;
@@ -1144,6 +1392,8 @@ export class GameRenderer {
   private pendingEraStart: { from: number; to: number } | null = null;
   private eraTransition: EraTransition | null = null;
   private eraItems: EraItem[] = [];
+  /** Houses that only hop as the light passes, and when. */
+  private eraHops: { building: Building; delay: number }[] = [];
   private eraBeam: THREE.Mesh | null = null;
   private eraBeamMat: THREE.ShaderMaterial | null = null;
   private eraRing: THREE.Mesh | null = null;
@@ -1168,6 +1418,7 @@ export class GameRenderer {
   private footprintMaterial = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.45, depthWrite: false });
   private ring: THREE.Mesh;
   private ringMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.5, depthWrite: false, side: THREE.DoubleSide });
+  private spots = new Spots();
   private selection: Building | null = null;
   private ghost: Ghost | null = null;
 
@@ -1213,6 +1464,8 @@ export class GameRenderer {
     this.sun.target.position.copy(centre);
     this.sun.updateMatrixWorld();
     this.sun.target.updateMatrixWorld();
+    // Its direction, from the sky down, is read from its place in the world too.
+    this.hemi.updateMatrixWorld();
     this.sun.castShadow = true;
     const reach = Math.max(MAP_W, MAP_H) * 0.75;
     const shadowCam = this.sun.shadow.camera;
@@ -1252,6 +1505,12 @@ export class GameRenderer {
     this.lighthouse = new LighthouseLight(this.scene, RIGHT, UP);
     this.ships = new Ships(this.scene, models, (shader) => this.wild.patch(shader));
     this.water = new Water(this.scene, this.wild, this.atmosphere, this.lighthouse.onWater, this.ships.wakes);
+    this.country = new Countryside(this.scene, models, this.moving);
+    this.landmarks = new Landmarks(this.scene, models, this.material);
+    this.landmarks.onShow = (site, y, step) => {
+      this.landmarkBurst(site.x, y, site.z, site.half, step);
+      this.onLandmark?.(step);
+    };
     const makeOverlay = (geo: THREE.BufferGeometry, cap: number): THREE.InstancedMesh => {
       const m = new THREE.InstancedMesh(geo, this.material, cap);
       m.frustumCulled = false;
@@ -1282,32 +1541,36 @@ export class GameRenderer {
     this.curls = new WindCurls(this.scene, RIGHT, UP);
     this.fogBanks = new FogBanks(this.scene, RIGHT, UP, this.atmosphere.uniforms);
     this.lampGlows = new LampGlows(this.scene, RIGHT, UP);
-    this.waterLights = new WaterLights(this.scene, RIGHT, UP, models, this.material);
+    this.waterLights = new WaterLights(this.scene, RIGHT, UP, models, this.material, this.water.shore);
     this.fireflies = new Fireflies(this.scene, RIGHT, UP);
     this.birds = new Birds(this.scene, models.get('swallow'));
     for (const kind of Object.keys(CROP_COLORS) as CropKind[]) {
       this.cropColors.set(kind, [srgb(CROP_COLORS[kind][0]), srgb(CROP_COLORS[kind][1])]);
     }
-    for (const need of NEED_ORDER) this.icons.set(need, new IconLayer(this.scene, NEED_INFO[need].emoji, '#ffffff'));
-    this.wishIcon = new IconLayer(this.scene, '✉️', '#fff3c4');
-    this.merchantIcon = new IconLayer(this.scene, '🧳', '#fff3c4');
+    for (const need of NEED_ORDER) this.icons.set(need, new IconLayer(this.scene, () => iconTexture(NEED_INFO[need].emoji, '#ffffff')));
+    this.wishIcon = new IconLayer(this.scene, bubbleTexture, 21);
+    this.icons.set('tick', new IconLayer(this.scene, tickTexture, 23));
+    this.merchantIcon = new IconLayer(this.scene, () => iconTexture('🧳', '#fff3c4'));
     this.icons.set('wish', this.wishIcon);
     this.icons.set('merchant', this.merchantIcon);
-    this.caravanIcon = new IconLayer(this.scene, '🐫', '#fff3c4');
+    this.caravanIcon = new IconLayer(this.scene, () => iconTexture('🐫', '#fff3c4'));
     this.icons.set('caravan', this.caravanIcon);
-    this.autoIcon = new IconLayer(this.scene, '⚙️', '#e9f8d6');
-    this.fullIcon = new IconLayer(this.scene, '📦', '#ffc9b8');
-    this.behindIcon = new IconLayer(this.scene, '⬆️', '#fffbef');
+    this.autoIcon = new IconLayer(this.scene, () => iconTexture('⚙️', '#e9f8d6'));
+    this.fullIcon = new IconLayer(this.scene, () => iconTexture('📦', '#f0785a'));
+    this.behindIcon = new IconLayer(this.scene, () => iconTexture('⬆️', '#fffbef'));
     this.icons.set('auto', this.autoIcon);
     this.icons.set('full', this.fullIcon);
-    this.workIcon = new IconLayer(this.scene, '🔨', '#d9ecff');
+    this.workIcon = new IconLayer(this.scene, () => iconTexture('🔨', '#d9ecff'));
     this.icons.set('work', this.workIcon);
     this.icons.set('behind', this.behindIcon);
-    for (const crop of Object.values(CROPS)) this.icons.set(crop.kind, new IconLayer(this.scene, crop.emoji, '#fff3c4'));
+    this.landmarkIcon = new IconLayer(this.scene, () => iconTexture('🚧', '#fff3c4'));
+    this.icons.set('landmark', this.landmarkIcon);
+    for (const crop of Object.values(CROPS)) this.icons.set(crop.kind, new IconLayer(this.scene, () => iconTexture(crop.emoji, '#fff3c4')));
     for (const def of Object.values(BUILDINGS)) {
       if (!def.produce) continue;
-      this.icons.set(def.kind, new IconLayer(this.scene, def.produce.emoji, '#fff3c4'));
-      const colors = PRODUCT_COLORS[def.kind] ?? [SPARKLE_COLOR, DUST_COLOR];
+      const { emoji } = def.produce;
+      this.icons.set(def.kind, new IconLayer(this.scene, () => iconTexture(emoji, '#fff3c4')));
+      const colors = PRODUCT_COLORS[BASE_KIND[def.kind]] ?? [SPARKLE_COLOR, DUST_COLOR];
       this.productColors.set(def.kind, [srgb(colors[0]), srgb(colors[1])]);
     }
 
@@ -1335,7 +1598,7 @@ export class GameRenderer {
     this.ring = new THREE.Mesh(new THREE.RingGeometry(0.965, 1, 72).rotateX(-Math.PI / 2), this.ringMaterial);
     this.ring.visible = false;
     this.ring.renderOrder = 6;
-    this.scene.add(this.ghostMesh, this.footprint, this.ring);
+    this.scene.add(this.ghostMesh, this.footprint, this.ring, this.spots.mesh);
   }
 
   // ---- Sizing and camera ---------------------------------------------------
@@ -1371,7 +1634,7 @@ export class GameRenderer {
     out.x = this.view.x;
     out.z = this.view.z;
     out.span = this.view.span;
-    fitView(out, this.width, this.height, MAP_W, MAP_H, MIN_SPAN, MAX_SPAN, cover);
+    fitView(out, this.width, this.height, MAP_W, MAP_H, MIN_SPAN, MAX_SPAN, cover, this.landmarks.any ? LANDMARK_VIEW : 0);
     return out;
   }
 
@@ -1394,7 +1657,7 @@ export class GameRenderer {
   applyView(): void {
     const v = this.view;
     // A flight between two views within their limits stays within them too.
-    if (!this.world) fitView(v, this.width, this.height, MAP_W, MAP_H, MIN_SPAN, MAX_SPAN, this.coverBottom);
+    if (!this.world) fitView(v, this.width, this.height, MAP_W, MAP_H, MIN_SPAN, MAX_SPAN, this.coverBottom, this.landmarks.any ? LANDMARK_VIEW : 0);
     const short = Math.min(this.width, this.height);
     this.halfW = (v.span * this.width) / short / 2;
     this.halfH = (v.span * this.height) / short / 2;
@@ -1470,7 +1733,7 @@ export class GameRenderer {
         .replace('#include <common>', '#include <common>\nattribute float aPath;\nvarying float vPath;')
         .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPath = aPath;');
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', `#include <common>\nuniform vec4 uEraWave;\nuniform vec2 uPath;\nuniform sampler2D uLampPools;\nvarying float vPath;\n${PATH_PAINT_GLSL}`)
+        .replace('#include <common>', `#include <common>\nuniform vec4 uEraWave;\nuniform vec2 uPath;\nuniform sampler2D uLampPools;\nuniform vec3 uLampColor;\nvarying float vPath;\n${PATH_PAINT_GLSL}`)
         .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n${PATH_LIGHT}\n${LAMP_LIGHT}`);
       patchSoil(shader, this.soil);
     };
@@ -1498,6 +1761,7 @@ export class GameRenderer {
     this.eraWaveUniforms.uPath.value.x = GameRenderer.pathStyle(era);
     // The old road runs on past the map's western edge (see border.ts), so its last tile here is no end.
     const isPath = (x: number, y: number): boolean => pathAt(state, x < 0 && y === ROAD_Y ? 0 : x, y);
+    const isPaved = (x: number, y: number): boolean => pavedAt(state, this.yards, x, y);
     const color = new THREE.Color();
     const grass = this.grass!;
     const colors = this.terrainColors;
@@ -1511,8 +1775,8 @@ export class GameRenderer {
         const canal = state.canals.get(t);
         const o = t * 12;
         const po = t * 4;
-        const wet = state.water[t] || kind === 'fish_pond';
-        const code = !wet && !canal && kind === 'road' ? pathCode(isPath, x, y) : 0;
+        const wet = state.water[t] || (kind && isKind(kind, 'fish_pond'));
+        const code = wet || canal ? 0 : kind === 'road' ? pathCode(isPath, x, y) : this.yards[t] ? pathCode(isPaved, x, y) - PATH + YARD : 0;
         // A dug or planned canal keeps its own colour; under all water the ground runs on as its sandy bed (see soil.ts).
         const own = canal && !wet;
         for (let k = 0; k < 4; k++) paths[po + k] = own ? OWN_COLOR : code;
@@ -1550,7 +1814,7 @@ export class GameRenderer {
   /** The look of its age (see looks.ts), resolved to the newest loaded look, or the look-alike its tile picks. */
   private modelOf(kind: BuildingKind, x: number, y: number, seed: number, era: number): string {
     const look = lookModel(kind, era, hash2(x, y, seed + 461));
-    return look ? this.models.resolve(look) : modelFor(BUILDINGS[kind].model ?? kind, x, y, seed);
+    return look ? this.models.resolve(look) : modelFor(kind, x, y, seed);
   }
 
   private pool(key: string): ModelPool {
@@ -1618,7 +1882,7 @@ export class GameRenderer {
         const key = look
           ? this.models.resolve(look.main.model)
           : this.modelOf(item.building.kind, item.building.x, item.building.y, state.seed, displayEra);
-        const extraKey = look?.extra ? this.models.resolve(look.extra.model) : null;
+        const extraKey = this.extraOf(key, look);
         if (item.newKey !== key || item.extraKey !== extraKey || replaced.has(item.newKey)
             || (item.extraKey !== null && replaced.has(item.extraKey))) {
           if (item.phase === 2) {
@@ -1646,7 +1910,7 @@ export class GameRenderer {
       const look = boundaryLook(state, b.kind, b.x, b.y, displayEra);
       const frame = b.construction && state.time - b.construction.startedAt >= BUILDINGS[b.construction.kind].buildSeconds! / 2;
       const key = frame ? 'construction_frame' : look ? this.models.resolve(look.main.model) : this.modelOf(b.kind, b.x, b.y, state.seed, displayEra);
-      const extraKey = frame ? null : look?.extra ? this.models.resolve(look.extra.model) : null;
+      const extraKey = frame ? null : this.extraOf(key, look);
       if (drawn.key === key && drawn.extraKey === extraKey && !replaced.has(drawn.key)
           && (!drawn.extraKey || !replaced.has(drawn.extraKey))) continue;
       if (!replaced.has(drawn.key)) this.pool(drawn.key).remove(id);
@@ -1809,12 +2073,13 @@ export class GameRenderer {
    * turned right round. Slips, ramps and mill wheels face the longest wet edge.
    */
   private static waterTurns(state: GameState, kind: BuildingKind, x: number, y: number): number {
-    if (hasWaterChannel(kind) || kind === 'duck_house') {
+    const duck = isKind(kind, 'duck_house');
+    if (hasWaterChannel(kind) || duck) {
       const wet = (u: number, v: number): number => {
         const i = tileIndex(u, v);
         return inBounds(u, v) && state.water[i] && !state.grid[i] ? 1 : 0;
       };
-      const edges = kind === 'duck_house' ? [
+      const edges = duck ? [
         wet(x, y + 1), wet(x + 1, y), wet(x, y - 1), wet(x - 1, y),
       ] : [
         wet(x, y + 2) + wet(x + 1, y + 2), wet(x + 2, y) + wet(x + 2, y + 1),
@@ -1822,7 +2087,7 @@ export class GameRenderer {
       ];
       const turn = edges.indexOf(Math.max(...edges));
       // The wheel is on +X, a quarter turn ahead of the slips on +Z.
-      return kind === 'water_mill' ? (turn + 3) % 4 : turn;
+      return isKind(kind, 'water_mill') ? (turn + 3) % 4 : turn;
     }
     if (BUILDINGS[kind].onWater !== 'jetty') return 0;
     const i = tileIndex(x, y);
@@ -1859,7 +2124,58 @@ export class GameRenderer {
 
   private arranging = false;
 
+  /** The landmarks (see landmarkview.ts), and the steps the test link gives them in place of the village's own. */
+  readonly landmarks: Landmarks;
+  /** Railway, wires, turbines and gardens in the air on the land past the map's edge, by age. */
+  readonly country: Countryside;
+  private countryDue = false;
+  private countryAge = 0;
+  testLandmarks: LandmarkSteps | null = null;
+  /** The sign beside the landmark that can be worked on now, or null: out there only, never over the village (on the map its pin stands for it). */
+  private landmarkSign: { kind: LandmarkKind; x: number; y: number; z: number } | null = null;
+  private landmarkSignKey = NaN;
+
+  /** Looks the sign's place up again only when another landmark can be next. */
+  private syncLandmarkSign(state: GameState): void {
+    const key = state.restoring || this.testLandmarks ? -1 : this.landmarks.rev * ERAS.length + state.era;
+    if (key === this.landmarkSignKey) return;
+    this.landmarkSignKey = key;
+    const kind = key < 0 ? null : nextLandmark(state);
+    const at = kind && this.landmarks.beside(kind);
+    this.landmarkSign = at ? { kind: kind!, ...at } : null;
+  }
+
+  /** The landmark whose sign is under a finger, or null. Like every floating marker it is drawn over all else, so it comes first. */
+  pickLandmarkSign(sx: number, sy: number): LandmarkKind | null {
+    const sign = this.landmarkSign;
+    if (!sign || this.world || this.arranging) return null;
+    const p = this.groundToScreen(sign.x, sign.z, sign.y);
+    return Math.hypot(p.x - sx, p.y - sy) < Math.max(PICK_MARKER_PX, (this.markerSize() * this.width) / 4 / this.halfW) ? sign.kind : null;
+  }
+
+  /** The landmark under a finger, or null (see `pickBuilding`). */
+  pickLandmark(sx: number, sy: number): LandmarkKind | null {
+    return this.landmarks.pick(sx, sy, this.width / 2 / this.halfW, (x, y, height) => this.groundToScreen(x, y, height));
+  }
+
+  /** Told when a step of a landmark, done while the village runs, springs up. */
+  onLandmark: ((step: number) => void) | null = null;
+
+  /** Stars the town hall wears, and how many goals had been paid when they were counted. */
+  private hallStars = 0;
+  private paidGoals = -1;
+
+  /** The second model laid over a building: where fences meet, and the stars of the last town hall. */
+  private extraOf(key: string, look: ReturnType<typeof boundaryLook>): string | null {
+    if (key === LAST_HALL) {
+      const stars = hallStarsModel(this.hallStars);
+      return stars && this.models.has(stars) ? stars : null;
+    }
+    return look?.extra ? this.models.resolve(look.extra.model) : null;
+  }
+
   private syncBuildings(state: GameState): void {
+    const landmarks = this.testLandmarks ?? state.landmarks;
     if (state !== this.lastState) {
       // A different village was loaded: start from nothing.
       this.endPartMotion();
@@ -1878,10 +2194,12 @@ export class GameRenderer {
       this.lastWaterRev = -1;
       this.canalPhases.clear();
       this.coast = { seed: state.seed, waterVersion: state.waterVersion, headlands: state.headlands };
-      const land = this.border.build(this.coast);
+      const land = this.border.build(this.coast, true);
+      this.landmarks.place(land, this.border.terrain!);
       this.grass = grassColors(state.seed, (x, y) => land.sand(x, y));
-      this.lighthouse.place(land.sea ? this.border.terrain!.heightAt(LAMP.x, LAMP.z) : null);
+      this.landmarkRev = -1;
       this.ships.chart(land);
+      this.countryDue = true;
       this.shores = shoresOf(this.coast, land.stacks(), land);
       // A village was loaded: its land shows as it is, without a fade, under its own sky.
       this.wild.sync(state.owned, this.clock, false);
@@ -1894,8 +2212,16 @@ export class GameRenderer {
       this.lastRev = -1;
       this.shownEra = state.era;
     }
+    this.syncLandmarks(landmarks);
     if (this.models.version !== this.modelsVersion && this.lastRev !== -1) {
       this.refreshLoadedModels(state);
+    }
+    if (state.goalsPaid.length !== this.paidGoals) {
+      this.paidGoals = state.goalsPaid.length;
+      const stars = hallStars(state);
+      // A new star: the hall is drawn again with it, and springs up as if just raised.
+      if (stars !== this.hallStars && this.lastRev !== -1) this.lastRev = -2;
+      this.hallStars = stars;
     }
     if (state.rev === this.lastRev && !this.pendingEraStart) return;
     // Buildings that were already there when the village loaded just appear;
@@ -1913,7 +2239,7 @@ export class GameRenderer {
 
     for (const [id, drawn] of this.drawn) {
       if (state.byId.has(id)) continue;
-      if (hasWaterChannel(drawn.key)) waterChanged = true;
+      if (drawn.channel) waterChanged = true;
       this.pool(drawn.key).remove(id);
       if (drawn.extraKey) this.pool(drawn.extraKey).remove(-id);
       if (drawn.cropKey) this.pool(drawn.cropKey).remove(id);
@@ -1935,7 +2261,7 @@ export class GameRenderer {
     this.fields.length = 0;
     this.homes.length = 0;
     this.pens.length = 0;
-    this.smokers.length = 0;
+    this.smokers.length = this.engines.length = 0;
     this.trees.length = 0;
     this.roads.length = 0;
     this.markets.length = 0;
@@ -1948,12 +2274,12 @@ export class GameRenderer {
       // Ids are never reused, so these sums change whenever something is laid, lifted or moved,
       // and stay the same when a building is only improved in place.
       const mark = b.id * (tileIndex(b.x, b.y) + 1);
-      if (def.flat || b.kind === 'fish_pond') paths += mark;
+      if (def.flat || isKind(b.kind, 'fish_pond')) paths += mark;
       occupied += mark;
-      if (b.kind === 'field') this.fields.push(b);
+      if (isKind(b.kind, 'field')) this.fields.push(b);
       if (def.housing) this.homes.push(b);
       if (def.produce) this.pens.push(b);
-      if (SMOKY.has(BASE_KIND[b.kind] ?? b.kind)) this.smokers.push(b);
+      if (SMOKY.has(BASE_KIND[b.kind] ?? b.kind)) (LEVEL_OF[b.kind] === STEAM_AGE && !BUILDINGS[b.kind].housing ? this.engines : this.smokers).push(b);
       if (b.kind.startsWith('tree_') || b.kind === 'bush') this.trees.push(b);
       else if (b.kind === 'road') this.roads.push(b);
       if (isKind(b.kind, 'townhall')) this.hall = b;
@@ -1967,7 +2293,7 @@ export class GameRenderer {
       const frame = b.construction && state.time - b.construction.startedAt >= buildTime(state, b.construction.kind) / 2;
       const key = frame ? 'construction_frame' : look ? this.models.resolve(look.main.model) : this.modelOf(b.kind, b.x, b.y, state.seed, displayEra);
       const turns = look ? look.main.turns : GameRenderer.waterTurns(state, b.kind, b.x, b.y);
-      const extraKey = frame ? null : look?.extra ? this.models.resolve(look.extra.model) : null;
+      const extraKey = frame ? null : this.extraOf(key, look);
       const extraTurns = look?.extra?.turns ?? 0;
       let drawn = this.drawn.get(b.id);
       let pop = !loading;
@@ -2009,7 +2335,7 @@ export class GameRenderer {
         drawn.extraKey = extraKey;
         drawn.extraTurns = extraTurns;
       } else {
-        drawn = { key, x: b.x, y: b.y, turns, extraKey, extraTurns, cropKey: null, cropSeen: !loading };
+        drawn = { key, x: b.x, y: b.y, turns, extraKey, extraTurns, cropKey: null, cropSeen: !loading, channel: hasWaterChannel(b.kind) };
         this.drawn.set(b.id, drawn);
       }
       if (hasWaterChannel(b.kind)) waterChanged = true;
@@ -2029,6 +2355,8 @@ export class GameRenderer {
     }
     // The ground only looks different when the paths, era or canals/water change.
     if (loading || paths !== this.lastPaths || displayEra !== this.pathEra || canalChanged) {
+      if (loading) layYards(state, displayEra, this.yards);
+      else if (Math.max(displayEra, this.pathEra) >= YARD_ERA) this.groundDue = true;
       this.lastPaths = paths;
       this.pathEra = displayEra;
       this.lastWaterRev = state.waterRev;
@@ -2036,7 +2364,7 @@ export class GameRenderer {
     }
     if (!pending && this.eraItems.length === 0) this.shownEra = displayEra;
     if (loading) {
-      this.ground.rebuild(state);
+      this.ground.rebuild(state, this.yards);
       this.wild.wear(state);
       this.settleGround(state);
       this.groundKey = occupied;
@@ -2060,13 +2388,14 @@ export class GameRenderer {
     for (const b of state.buildings) {
       const def = BUILDINGS[b.kind];
       const mark = b.id * (tileIndex(b.x, b.y) + 1);
-      if (b.kind === 'fish_pond' || def.onWater) key += mark;
+      if (isKind(b.kind, 'fish_pond') || def.onWater) key += mark;
       else if (b.kind === 'road' && state.water[tileIndex(b.x, b.y)]) key += mark;
       else if (hasWaterChannel(b.kind)) {
         // What is built on the beach before its slip closes that beach again (see below).
         for (let turn = 0; turn < 4; turn++) if (this.slipFront(state, b, turn)) key += mark * (turn + 2);
       }
       else if ((b.kind === 'rock' || b.kind === 'outcrop') && this.byWater(state, b)) key += mark;
+      else if (ROOTED.test(b.kind) && this.byWater(state, b)) key += mark * 7;
     }
     if (key === this.waterKey) return;
     this.waterKey = key;
@@ -2081,10 +2410,11 @@ export class GameRenderer {
     }
     for (const b of state.buildings) {
       const def = BUILDINGS[b.kind];
-      const dug = b.kind === 'fish_pond';
+      const dug = isKind(b.kind, 'fish_pond');
       const stands = !!def.onWater
         || (b.kind === 'road' && state.water[tileIndex(b.x, b.y)] === 1)
         || ((b.kind === 'rock' || b.kind === 'outcrop') && this.byWater(state, b));
+      if (ROOTED.test(b.kind) && this.byWater(state, b)) posts[tileIndex(b.x, b.y)] = TREE_ROOTS;
       if (!dug && !stands) continue;
       for (let dy = 0; dy < def.h; dy++) {
         for (let dx = 0; dx < def.w; dx++) {
@@ -2098,7 +2428,7 @@ export class GameRenderer {
     for (const b of state.buildings) {
       if (!hasWaterChannel(b.kind)) continue;
       const turns = this.drawn.get(b.id)?.turns ?? 0;
-      const turn = b.kind === 'water_mill' ? (turns + 1) % 4 : turns;
+      const turn = isKind(b.kind, 'water_mill') ? (turns + 1) % 4 : turns;
       const start = tileIndex(b.x + (turn === 1 ? 1 : 0), b.y + (turn === 0 ? 1 : 0));
       wet[start] = wet[start + (turn % 2 ? MAP_W : 1)] = 1;
       // By the sea the shore may run aslant past the slip: the water comes up to its whole front, over a free tile of beach.
@@ -2266,7 +2596,8 @@ export class GameRenderer {
     if (!this.groundDue || this.clock - this.groundAt < 0.2) return;
     this.groundDue = false;
     this.groundAt = this.clock;
-    this.ground.rebuild(state);
+    if (layYards(state, this.pathEra, this.yards)) this.paintTerrain(state, this.pathEra);
+    this.ground.rebuild(state, this.yards);
     this.wild.wear(state);
     this.settleGround(state);
   }
@@ -2314,7 +2645,69 @@ export class GameRenderer {
     this.nextCropAt = nextAt;
   }
 
-  /** Smoke from the chimneys of lived-in homes and the tavern. */
+  private landmarkRev = -1;
+
+  private syncLandmarks(steps: LandmarkSteps): void {
+    const marks = this.landmarks;
+    marks.sync(steps, this.clock);
+    if (marks.rev === this.landmarkRev) return;
+    this.landmarkRev = marks.rev;
+    this.glowRev = -1;
+    this.shadowsDirty = true;
+    this.lighthouse.place(marks.lamp);
+  }
+
+  /** A step of a landmark is done: dust from its foot and a shower of light, and fireworks once it is whole again. */
+  private landmarkBurst(x: number, y: number, z: number, half: number, step: number): void {
+    const p = this.particles;
+    for (let i = 0; i < 34; i++) {
+      const a = (i / 34) * Math.PI * 2;
+      p.spawn(
+        x + Math.cos(a) * half * 0.8, y + 0.15, z + Math.sin(a) * half * 0.8, Math.cos(a) * 1.5, 0.35 + Math.random() * 0.4, Math.sin(a) * 1.5,
+        1.1 + Math.random() * 0.5, 0.42 + Math.random() * 0.3, -0.02, 2.2, this.dustColor, 0.3, 0, 0.6,
+      );
+    }
+    for (let i = 0; i < 46; i++) {
+      const a = i * 2.39996;
+      const r = half * Math.sqrt((i + 0.5) / 46);
+      p.spawn(
+        x + Math.cos(a) * r, y + 0.3 + Math.random() * 1.6, z + Math.sin(a) * r, Math.cos(a) * 0.3, 1.7 + Math.random() * 1.7, Math.sin(a) * 0.3,
+        1.2 + Math.random() * 0.8, 0.14 + Math.random() * 0.1, -0.04, 1.1, this.sparkleColor,
+      );
+    }
+    if (step === FINISHED) this.eraBurst(x, z);
+  }
+
+  /** Steam from the hot spring, cold mist that rolls out of the ice cave, smoke from the inn. */
+  private puffLandmarks(cap: number, reach: number): void {
+    const vents = this.landmarks.vents;
+    for (let i = 0; i < vents.length && this.particles.count < cap; i++) {
+      const v = vents[i]!;
+      if ((i + this.smokeRound) % v.every !== 0 || Math.abs(v.x - this.view.x) > reach || Math.abs(v.z - this.view.z) > reach) continue;
+      const wide = (Math.random() - 0.5) * 0.5;
+      if (v.cold) {
+        this.particles.spawn(
+          v.x + wide, v.y, v.z - wide, 0.3 + Math.random() * 0.14, 0.02, 0.3 + Math.random() * 0.14,
+          3 + Math.random() * 0.9, 0.85 + Math.random() * 0.4, 0.004, 0.45, this.mistColor, 0.12, 0, 0.9,
+        );
+      } else {
+        this.particles.spawn(
+          v.x + wide, v.y, v.z - wide, 0.05, 0.34 + Math.random() * 0.16, -0.05,
+          2.6 + Math.random() * 0.9, 0.55 + Math.random() * 0.3, -0.06, 0.7, this.smokeColor, 0.4, 0, 0.7,
+        );
+      }
+    }
+  }
+
+  /** A puff of steam from an engine: white, thick, and longer in the air than smoke. */
+  private puffSteam(x: number, y: number, z: number, big: number): void {
+    this.particles.spawn(
+      x + (Math.random() - 0.5) * 0.06, y, z + (Math.random() - 0.5) * 0.06, 0.08 + Math.random() * 0.05, 0.5 + Math.random() * 0.2, -0.04 - Math.random() * 0.05,
+      (3 + Math.random() * 0.8) * (0.5 + 0.5 * big), (1 + Math.random() * 0.4) * big, -0.07, 0.6, this.steamColor, 0.5, 0, 1,
+    );
+  }
+
+  /** Smoke from the chimneys of lived-in homes and the tavern, and the steam of Steam Town: its works, its trams and its cars. */
   private puffSmoke(dt: number): void {
     this.smokeClock += dt;
     if (this.smokeClock < SMOKE_STEP) return;
@@ -2325,9 +2718,25 @@ export class GameRenderer {
     const smokeCap = MAX_PARTICLES >> 1;
     if (this.particles.count >= smokeCap) return;
     const reach = this.view.span * 1.7 + 4;
+    this.puffLandmarks(smokeCap, reach);
+    if (this.country.funnel.on) this.puffSteam(this.country.funnel.x, this.country.funnel.y, this.country.funnel.z, 1);
+    for (const v of this.vehicles.traffic.vehicles) {
+      if (!v.drive.steam || v.size < 1 || (v.id + this.smokeRound) % 2 !== 0) continue;
+      this.puffSteam(v.x - v.dx * v.drive.steam[1], v.drive.steam[0], v.y - v.dy * v.drive.steam[1], 0.45);
+    }
+    for (const b of this.engines) {
+      if (this.particles.count >= smokeCap || (b.id + this.smokeRound) % 3 !== 0) continue;
+      const def = BUILDINGS[b.kind], x = b.x + def.w / 2, z = b.y + def.h / 2;
+      const at = CHIMNEYS[this.drawn.get(b.id)?.key ?? ''];
+      if (at && Math.abs(x - this.view.x) <= reach && Math.abs(z - this.view.z) <= reach) this.puffSteam(x + at[0], at[1], z + at[2], 1);
+    }
+    // Among engines the many chimneys of the homes smoke less, and leave them room.
+    const busy = this.engines.length > 0;
+    const turns = busy ? 6 : 3;
+    const most = busy ? smokeCap >> 1 : smokeCap;
     for (const b of this.smokers) {
-      if (this.particles.count >= smokeCap) break;
-      if ((b.id + this.smokeRound) % 3 !== 0) continue;
+      if (this.particles.count >= most) break;
+      if ((b.id + this.smokeRound) % turns !== 0) continue;
       const def = BUILDINGS[b.kind];
       if (def.housing && b.residents === 0) continue;
       const x = b.x + def.w / 2;
@@ -2608,98 +3017,159 @@ export class GameRenderer {
     this.behind = (ids ?? []).flatMap((id) => this.lastState?.byId.get(id) ?? []);
   }
 
+  /** What asks something of the player (see signs.ts), chosen a few times a second and when something was just done. */
+  private asking = new Signs();
+  private askedAt = -Infinity;
+  private askedKey = '';
+  private asked: GameState | null = null;
+  private sight = {
+    x: 0, y: 0, span: 0, wagon: null as { x: number; y: number } | null, caravan: null as Building | null,
+    // What stands so high up the screen that its sign would lie under the numbers does not count.
+    sees: (x: number, y: number): boolean => {
+      const p = this.groundToScreen(x, y, 0, this.sightPt);
+      return p.x > 12 && p.x < this.width - 12 && p.y > SIGN_TOP && p.y < this.height - this.coverBottom;
+    },
+  };
+  private sightPt = { x: 0, y: 0 };
+
+  private chooseSigns(state: GameState, time: number): void {
+    const { stats } = state;
+    const key = `${state.rev}|${stats.harvested}|${stats.collected}|${stats.filled}`;
+    if (state === this.asked && key === this.askedKey && time - this.askedAt < 0.25 && time >= this.askedAt) return;
+    this.asked = state;
+    this.askedKey = key;
+    this.askedAt = time;
+    const { sight } = this;
+    sight.x = this.view.x;
+    sight.y = this.view.z;
+    sight.span = this.view.span;
+    sight.wagon = this.cart && { x: this.cart.x + WAGON_W / 2, y: this.cart.y + WAGON_H / 2 };
+    sight.caravan = this.stop && caravanHere(state) ? this.stop : null;
+    this.asking.choose(state, sight);
+  }
+
+  private drawSigns(state: GameState, alpha: number, time: number, size: number): void {
+    this.chooseSigns(state, time);
+    this.bubbles.length = 0;
+    for (const sign of this.asking.shown) {
+      const { cause, building: b, citizen: c } = sign;
+      if (c) {
+        this.drawWish(sign, state, alpha, time, size);
+      } else if (!b) {
+        const top = this.roofTop(this.wagon, 1.2) + 0.6;
+        if (this.cart) this.drawSign('merchant', CART_ID, this.cart.x + WAGON_W / 2, top, this.cart.y + WAGON_H / 2, size * 1.1, Math.sin(time * 2.6 + 1.7) * 0.08);
+      } else if (state.byId.has(b.id)) {
+        const def = BUILDINGS[b.kind];
+        const x = b.x + def.w / 2;
+        const z = b.y + def.h / 2;
+        const bob = Math.sin(time * 2.6 + b.id) * 0.08;
+        // Taller buildings carry the sign higher, clear of the roof.
+        const roof = (fallback: number): number => this.roofTop(this.drawn.get(b.id)?.key ?? b.kind, fallback);
+        if (cause === 'crop') {
+          if (b.crop) this.drawSign(b.crop.kind, b.id, x, 1.25, z, size, bob);
+        } else if (cause === 'goods') this.drawSign(b.kind, b.id, x, 1.35, z, size, bob);
+        else if (cause === 'caravan') this.drawSign('caravan', b.id, x, roof(1.8) + 0.5, z, size * 1.15, bob);
+        else if (cause === 'full') this.drawSign('full', b.id, x, roof(1.8) + 0.6, z, size * 1.5, bob);
+        // Being improved: a hammer low on its corner, clear of what the building itself says.
+        else if (cause === 'work') this.workIcon.push(b.x + def.w - 0.2, 0.9, b.y + def.h - 0.2, size * 0.8, this.iconFacing);
+        else this.drawSign(cause, b.id, x, roof(1.9) + 0.45, z, size * 1.1, bob);
+      }
+    }
+  }
+
+  /** Where words stand over the village (pixels), a label's and the hand's: a sign under them would show through. */
+  readonly words: { label: Words | null; hand: Words | null } = { label: null, hand: null };
+
+  /** True for a sign `half` its width across whose middle, `up` pixels above this point, lies under words. */
+  private underWords(x: number, y: number, z: number, up: number, half: number): boolean {
+    const { label, hand } = this.words;
+    if (!label && !hand) return false;
+    const p = this.groundToScreen(x, z, y, this.labelPt);
+    const under = (r: Words | null): boolean => !!r && p.x > r.left - half && p.x < r.right + half && p.y - up > r.top - half && p.y - up < r.bottom + half;
+    return under(label) || under(hand);
+  }
+
+  private labelPt = { x: 0, y: 0 };
+
+  /** One round sign, and where a finger finds it. */
+  private drawSign(icon: string, id: number, x: number, y: number, z: number, size: number, bob: number): void {
+    if (this.underWords(x, y, z, 0, 12)) return;
+    this.icons.get(icon)!.push(x, y + bob, z, size, this.iconFacing);
+    this.mark(id, x, y, z);
+  }
+
+  /** A villager with a wish: a bubble over their head, or over the roof while they are indoors, with what it is about. A tick when it can be given now. */
+  private drawWish({ citizen, request, ready }: Sign, state: GameState, alpha: number, time: number, size: number): void {
+    const c = citizen!;
+    let x = c.px + (c.x - c.px) * alpha;
+    let z = c.py + (c.y - c.py) * alpha;
+    let top = c.hidden ? this.roofTop(this.drawn.get(c.home)?.key ?? 'cottage_a1', 1.9) + 0.1 : 0.95;
+    // Two of one house, or two who walk together: their bubbles stand side by side.
+    const { bubbles } = this;
+    const up = x * UP.x + top * UP.y + z * UP.z;
+    const from = x * RIGHT.x + z * RIGHT.z;
+    let across = from;
+    for (let i = 0; i < bubbles.length; i += 2) {
+      if (Math.abs(across - bubbles[i]!) < size * WISH_SIZE * 0.88 && Math.abs(up - bubbles[i + 1]!) < size * WISH_SIZE * 0.75) across = bubbles[i]! + size * WISH_SIZE * 0.9;
+    }
+    bubbles.push(across, up);
+    x += RIGHT.x * (across - from);
+    z += RIGHT.z * (across - from);
+    top += Math.sin(time * 2.2 + c.id) * 0.05;
+    if (this.underWords(x, top, z, 30, 20)) return;
+    const wide = size * WISH_SIZE * (ready ? 1 + Math.sin(time * 4 + c.id) * 0.045 : 1);
+    /** Puts a picture `up` and `right` of the tail's tip, in parts of the bubble. */
+    const at = (layer: IconLayer, up: number, right: number, scale: number): void =>
+      layer.push(x + (UP.x * up + RIGHT.x * right) * wide, top + UP.y * up * wide, z + (UP.z * up + RIGHT.z * right) * wide, wide * scale, this.iconFacing);
+    at(this.wishIcon, (BUBBLE_TIP - 80) / 160, 0, 1);
+    const middle = (BUBBLE_TIP - BUBBLE_MIDDLE) / 160;
+    at(this.pictureLayer(requestPicture(state, request!)), middle, 0, 0.56);
+    if (ready) at(this.icons.get('tick')!, middle + 0.27, 0.4, 0.36);
+    this.mark(markOfCitizen(c.id), x + UP.x * middle * wide, top + UP.y * middle * wide, z + UP.z * middle * wide);
+  }
+
+  /** Where the bubbles of this picture stand, across and up the screen: two numbers each, for the three wishes there can be. */
+  private bubbles: number[] = [];
+
+  /** The layer of a picture without a spot behind it, made when it is first needed. */
+  private pictureLayer(emoji: string): IconLayer {
+    const key = `picture:${emoji}`;
+    let layer = this.icons.get(key);
+    if (!layer) {
+      layer = new IconLayer(this.scene, () => iconTexture(emoji, ''), 22);
+      this.icons.set(key, layer);
+      layer.begin();
+    }
+    return layer;
+  }
+
   private updateIcons(state: GameState, alpha: number, time: number): void {
     for (const layer of this.icons.values()) layer.begin();
     this.marks.count = 0;
-    if (this.arranging || this.world) {
+    if (this.arranging || this.world || this.hushed) {
       for (const layer of this.icons.values()) layer.end();
       return;
     }
     const size = this.markerSize();
 
-    // Waiting for room in the store: a crate, clearly. Looking after itself: a small
-    // gear low over the corner, only over the building that is selected. It needs nothing from
-    // the player, so the village at rest does not show it.
-    const small = size * 0.5;
-    for (const field of this.fields) {
-      if (waitsForRoom(state, field)) {
-        this.fullIcon.push(field.x + 1, 1.25, field.y + 1, size, this.iconFacing);
-        this.mark(field.id, field.x + 1, 1.25, field.y + 1);
-        continue;
-      }
-      if (field.crop && cropStage(state, field) === 3) {
-        const bob = Math.sin(time * 3 + field.id) * 0.08;
-        this.icons.get(field.crop.kind)!.push(field.x + 1, 1.25 + bob, field.y + 1, size, this.iconFacing);
-        this.mark(field.id, field.x + 1, 1.25, field.y + 1);
-      } else if (field === this.selection && automated(state, field)) {
-        this.autoIcon.push(field.x + 1.6, 0.55, field.y + 1.6, small, this.iconFacing);
-      }
-    }
-
-    for (const pen of this.pens) {
-      const def = BUILDINGS[pen.kind];
-      if (waitsForRoom(state, pen)) {
-        this.fullIcon.push(pen.x + def.w / 2, 1.35, pen.y + def.h / 2, size, this.iconFacing);
-        this.mark(pen.id, pen.x + def.w / 2, 1.35, pen.y + def.h / 2);
-        continue;
-      }
-      if (produceReady(state, pen)) {
-        const bob = Math.sin(time * 3 + pen.id) * 0.08;
-        this.icons.get(pen.kind)!.push(pen.x + def.w / 2, 1.35 + bob, pen.y + def.h / 2, size, this.iconFacing);
-        this.mark(pen.id, pen.x + def.w / 2, 1.35, pen.y + def.h / 2);
-      } else if (pen === this.selection && automated(state, pen)) {
-        this.autoIcon.push(pen.x + def.w - 0.3, 0.75, pen.y + def.h - 0.3, small, this.iconFacing);
-      }
-    }
-
-    // Behind this age: a small, still mark, for as long as the town hall asks for them.
+    // While the town hall's strip shows what is behind the village's age: a small, still mark on each, and nothing else.
     for (const b of this.behind) {
       if (!state.byId.has(b.id)) continue;
       const def = BUILDINGS[b.kind];
-      this.behindIcon.push(b.x + def.w / 2, this.roofTop(b.kind, b.kind === 'field' ? 0.4 : 1.6) + 0.3, b.y + def.h / 2, size * 0.6, this.iconFacing);
+      this.behindIcon.push(b.x + def.w / 2, this.roofTop(b.kind, isKind(b.kind, 'field') ? 0.4 : 1.6) + 0.3, b.y + def.h / 2, size * 0.6, this.iconFacing);
     }
-
-    for (const home of this.homes) {
-      const worst = missingNeed(home);
-      if (!worst) continue;
-      const bob = Math.sin(time * 2.2 + home.id) * 0.06;
-      // Taller homes carry the icon higher, clear of the roof.
-      const top = this.roofTop(this.drawn.get(home.id)?.key ?? 'cottage_a1', 1.9);
-      this.icons.get(worst)!.push(home.x + 1, top + 0.45 + bob, home.y + 1, size * 1.1, this.iconFacing);
-      this.mark(home.id, home.x + 1, top + 0.45, home.y + 1);
+    if (this.behind.length === 0) this.drawSigns(state, alpha, time, size);
+    // Looking after itself: a small gear low over the corner, only over the building that is selected. It needs
+    // nothing from the player, so the village at rest does not show it.
+    const own = this.selection;
+    if (own && state.byId.has(own.id) && automated(state, own) && !isReady(state, own)) {
+      const { w, h } = BUILDINGS[own.kind];
+      const low = own.kind === 'field';
+      this.autoIcon.push(own.x + w - (low ? 0.4 : 0.3), low ? 0.55 : 0.75, own.y + h - (low ? 0.4 : 0.3), size * 0.5, this.iconFacing);
     }
-
-    // Being improved: a hammer low on its corner, clear of what the building itself says.
-    for (const b of state.sites) {
-      if (!b.improvement) continue;
-      const def = BUILDINGS[b.kind];
-      this.workIcon.push(b.x + def.w - 0.2, 0.9, b.y + def.h - 0.2, size * 0.8, this.iconFacing);
-    }
-
-    // A villager with a wish: a letter over their head, or over the roof while they are indoors.
-    for (const { request } of state.requests.slots) {
-      const c = request && state.citizens.find((o) => o.id === request.citizen);
-      if (!c) continue;
-      const x = c.px + (c.x - c.px) * alpha;
-      const z = c.py + (c.y - c.py) * alpha;
-      const top = c.hidden ? this.roofTop(this.drawn.get(c.home)?.key ?? 'cottage_a1', 1.9) + 0.45 : 1.25;
-      const bob = Math.sin(time * 2.6 + c.id) * 0.08;
-      this.wishIcon.push(x, top + bob, z, size * (canGive(state, request) ? 1.15 : 0.95), this.iconFacing);
-      this.mark(markOfCitizen(c.id), x, top, z);
-    }
-    // A caravan waiting with its order: a camel over the stop.
-    if (this.stop && caravanHere(state)) {
-      const top = this.roofTop(this.drawn.get(this.stop.id)?.key ?? 'caravan_stop_a3', 1.8);
-      const bob = Math.sin(time * 2.6 + 0.9) * 0.08;
-      this.caravanIcon.push(this.stop.x + 1, top + 0.5 + bob, this.stop.y + 1, size * 1.15, this.iconFacing);
-      this.mark(this.stop.id, this.stop.x + 1, top + 0.5, this.stop.y + 1);
-    }
-    if (this.cart) {
-      const top = this.roofTop(this.wagon, 1.2);
-      const bob = Math.sin(time * 2.6 + 1.7) * 0.08;
-      this.merchantIcon.push(this.cart.x + WAGON_W / 2, top + 0.6 + bob, this.cart.y + WAGON_H / 2, size * 1.1, this.iconFacing);
-      this.mark(CART_ID, this.cart.x + WAGON_W / 2, top + 0.6, this.cart.y + WAGON_H / 2);
-    }
+    this.syncLandmarkSign(state);
+    const sign = this.landmarkSign;
+    if (sign && this.shows(sign.x, sign.z, 2)) this.landmarkIcon.push(sign.x, sign.y + Math.sin(time * 2.2) * 0.06, sign.z, size, this.iconFacing);
     for (const layer of this.icons.values()) layer.end();
 
     // A signpost on every plot of wild land that can be bought right now. Laid
@@ -2767,6 +3237,11 @@ export class GameRenderer {
     this.selection = building;
   }
 
+  /** Marks the home a wish is for and the tiles by it that count, or nothing. */
+  setWishSpots(spots: WishSpots | null): void {
+    this.spots.show(spots);
+  }
+
   /** Outlines a plot of land while its panel is open, or nothing. */
   setPlotSelection(plot: number | null): void {
     this.selectedPlot = plot;
@@ -2779,6 +3254,7 @@ export class GameRenderer {
   }
 
   private updateOverlays(state: GameState, time: number): void {
+    this.spots.update(time, this.hushed);
     const ghost = this.ghost;
     const selected = this.selection;
     const kind = ghost?.kind ?? selected?.kind;
@@ -2934,7 +3410,7 @@ export class GameRenderer {
     for (let i = 0; i < ERA_SHELLS; i++) {
       const o = i * 4;
       this.shells[o] = x + (Math.random() - 0.5) * 7;
-      this.shells[o + 1] = 5 + Math.random() * 2.5;
+      this.shells[o + 1] = 6.5 + Math.random() * 2.5;
       this.shells[o + 2] = y + (Math.random() - 0.5) * 7;
       this.shells[o + 3] = 0.25 + i * ERA_SHELL_GAP;
       this.shellCount++;
@@ -2965,7 +3441,7 @@ export class GameRenderer {
         this.particles.spawn(
           this.shells[o]!, this.shells[o + 1]!, this.shells[o + 2]!,
           Math.cos(turn) * ring * speed, up * speed + 0.6, Math.sin(turn) * ring * speed,
-          1.0 + Math.random() * 0.4, 0.16 + Math.random() * 0.06, 0.25, 1.6, k % 5 === 0 ? this.sparkleColor : color,
+          1.2 + Math.random() * 0.5, 0.26 + Math.random() * 0.1, 0.22, 1.5, k % 5 === 0 ? this.sparkleColor : color,
         );
       }
     }
@@ -2983,6 +3459,112 @@ export class GameRenderer {
         0.48 + Math.random() * 0.28, 0.13 + Math.random() * 0.08, 1, 1.2,
         this.dirtColors[i % this.dirtColors.length]!,
       );
+    }
+  }
+
+  // ---- What an age brings, seen for the first time ---------------------------
+
+  /** The scene of an age that begins (see src/moment.ts): the age, and when it was raised (null while it waits). */
+  private act: { age: number; since: number | null; next: number; strokes: number } | null = null;
+  /** What is to be heard of it now. */
+  private cues: SceneCue[] = [];
+  /** No signs over the village: nothing asks for anything while an age begins. */
+  hushed = false;
+
+  /** An age is about to begin (from 1): what it brings waits for its cue. */
+  stageAge(age: number): void {
+    this.act = { age, since: null, next: 0, strokes: 0 };
+    this.cues.length = 0;
+    this.country.stage(age);
+  }
+
+  /** Where to look for it, or null when there is nothing to see. The first ages have something small in the village itself. */
+  ageScene(): View | null {
+    const age = this.act?.age;
+    if (!age) return null;
+    if (age >= 4) return this.country.outlook();
+    const b = age === 2 ? this.sceneMarket() : this.hall;
+    if (!b) return null;
+    const def = BUILDINGS[b.kind], high = age === 2 ? 2.4 : 4;
+    return { x: b.x + def.w / 2 - high / 2, z: b.y + def.h / 2 - high / 2, span: age === 2 ? 7.5 : 9 };
+  }
+
+  private sceneMarket(): Building | undefined {
+    return this.lastState?.buildings.find((b) => isKind(b.kind, 'market') && !b.construction);
+  }
+
+  /** Its cue. */
+  raiseScene(): void {
+    if (!this.act) return;
+    this.act.since = this.clock;
+    this.country.raise();
+  }
+
+  /** It is over or was cut short. */
+  endScene(): void {
+    this.act = null;
+    this.cues.length = 0;
+    this.country.release();
+  }
+
+  /** What is to be heard now, once each, or null. */
+  consumeCue(): SceneCue | null {
+    return this.cues.shift() ?? null;
+  }
+
+  private animateScene(): void {
+    const { act, country } = this;
+    if (!act || act.since === null) return;
+    const t = this.clock - act.since;
+    for (const cue of country.cues.splice(0)) {
+      this.cues.push(cue);
+      const { x, y, z } = cue === 'light' ? country.spark : cue === 'whistle' ? country.funnel : { x: 0, y: 0, z: 0 };
+      if (cue === 'light') this.spawnEraSparkles(x, z, y - 0.3, 0.3, 16);
+      if (cue === 'whistle') for (let i = 0; i < 5; i++) this.puffSteam(x + (Math.random() - 0.5) * 0.5, y + Math.random() * 0.4, z + (Math.random() - 0.5) * 0.5, 1.5);
+    }
+    if (t < act.next) return;
+    act.next = t + 0.12;
+    const b = act.age === 2 ? this.sceneMarket() : this.hall;
+    if (act.age === 2 && b) {
+      // The first fires: thick smoke, and a few sparks with it.
+      const def = BUILDINGS[b.kind];
+      act.next = t + 0.3;
+      this.particles.spawn(
+        b.x + def.w / 2 - 0.3 + (Math.random() - 0.5) * 0.3, 1.4, b.y + def.h / 2 - 0.3 + (Math.random() - 0.5) * 0.3, 0.22 + Math.random() * 0.12, 0.42 + Math.random() * 0.15, -0.2 - Math.random() * 0.1,
+        3.2 + Math.random() * 0.8, 0.8 + Math.random() * 0.4, -0.05, 0.4, this.smokeColor, 0.6, 0, 0.6,
+      );
+      if (act.strokes++ % 4 === 0) this.spawnEraSparkles(b.x + def.w / 2, b.y + def.h / 2, 1.4, 0.7, 4);
+      if (act.strokes === 1) this.cues.push('fire');
+    } else if (act.age === 3 && b && t > 0.5 + act.strokes * 1.05 && act.strokes < 4) {
+      // The bells: at each stroke a ring of gold from the tower, at the first the birds fly up.
+      const def = BUILDINGS[b.kind], x = b.x + def.w / 2, z = b.y + def.h / 2;
+      if (act.strokes++ === 0) this.birds.start(x - 1, z + 3);
+      this.cues.push('bell');
+      for (let i = 0; i < 18; i++) {
+        const a = (i / 18) * Math.PI * 2;
+        this.particles.spawn(x + Math.cos(a) * 0.5, 3.4, z + Math.sin(a) * 0.5, Math.cos(a) * 2.3, 0.25, Math.sin(a) * 2.3, 0.9, 0.15, -0.02, 1.6, this.sparkleColor);
+      }
+    } else if (act.age === 4) {
+      if (country.funnel.on) this.puffSteam(country.funnel.x, country.funnel.y, country.funnel.z, 0.8);
+    } else if (act.age === 5) {
+      const { spark } = country;
+      country.eachLight((x, y, z) => this.particles.spawn(x + 0.4, y + 0.4, z + 0.4, 0, 0, 0, 0.5, 2.3, 0, 0, this.lampColor, 0, 0, 1));
+      if (spark.on) {
+        this.particles.spawn(spark.x + 0.4, spark.y + 0.4, spark.z + 0.4, 0, 0, 0, 0.35, 1.5, 0, 0, this.lampColor, 0, 0, 1);
+        this.spawnEraSparkles(spark.x, spark.z, spark.y - 0.2, 0.15, 3);
+      }
+    } else if (act.age === 6) {
+      // What the first wind takes along.
+      const v = this.view;
+      for (let i = 0; i < 2; i++) {
+        this.particles.spawn(
+          v.x - 5 + Math.random() * 12, 2.5 + Math.random() * 3.5, v.z - 5 + Math.random() * 12, 3 + Math.random(), 0.1, -1.4 - Math.random(),
+          1.6, 0.13 + Math.random() * 0.06, 0.02, 0.1, i ? this.leafWhite : this.sparkleColor, 0, 1 + Math.random(),
+        );
+      }
+    } else if (act.age === 7 && t > 0.8 && t < 2.2) {
+      const f = country.airfield;
+      if (f) this.spawnEraDust(f.x, f.z, 2.2, 2.2, 6);
     }
   }
 
@@ -3064,6 +3646,7 @@ export class GameRenderer {
   }
 
   private clearEraTransition(): void {
+    this.eraHops.length = 0;
     this.pendingEraStart = null;
     this.eraTransition = null;
     this.eraItems.length = 0;
@@ -3120,8 +3703,8 @@ export class GameRenderer {
           uBand: { value: ERA_RING_BAND },
         },
         transparent: true,
+        // Laid over the ground, not added to it: on water and sand added light goes white.
         depthWrite: false,
-        blending: THREE.AdditiveBlending,
       });
       this.eraRing = new THREE.Mesh(ringGeo, this.eraRingMat);
       this.eraRing.frustumCulled = false;
@@ -3137,6 +3720,12 @@ export class GameRenderer {
     const originX = hall ? hall.x + BUILDINGS[hall.kind].w / 2 : MAP_W / 2;
     const originZ = hall ? hall.y + BUILDINGS[hall.kind].h / 2 : MAP_H / 2;
     let maxDist = 0;
+    const far: number[] = [];
+    for (const b of this.lastState?.buildings ?? []) {
+      const def = BUILDINGS[b.kind];
+      // What grew wild and the rocks are no part of the town, on bought land either.
+      if (def.w > 1 && this.lastState && b.id >= this.lastState.wildBelow) far.push(Math.hypot(b.x + def.w / 2 - originX, b.y + def.h / 2 - originZ));
+    }
     for (let i = 0; i < this.eraItems.length; i++) {
       const item = this.eraItems[i]!;
       if (item.isHall) continue;
@@ -3145,23 +3734,37 @@ export class GameRenderer {
     }
     for (let i = 0; i < this.roads.length; i++) {
       const r = this.roads[i]!;
+      // The old road out to the edge of the map is no part of the town: the light would race over it to get there.
+      if (this.lastState && onWildLand(this.lastState, r)) continue;
       const d = Math.hypot(r.x + 0.5 - originX, r.y + 0.5 - originZ);
       if (d > maxDist) maxDist = d;
     }
     const maxRadius = Math.max(12, maxDist + 2.5);
-    const waveDur = Math.min(ERA_MAX_WAVE, Math.max(ERA_MIN_WAVE, 1.5 + maxDist * 0.045));
+    // The light takes its time over the town, where nearly every house stands, and hurries on to what lies far out.
+    const townRadius = Math.min(maxRadius, Math.max(9, (far.sort((a, b) => a - b)[Math.floor(far.length * 0.75)] ?? 0) + 3));
+    const townDur = Math.min(ERA_MAX_WAVE, Math.max(ERA_MIN_WAVE, 1.5 + townRadius * 0.045));
+    const waveDur = townDur + (maxRadius > townRadius ? ERA_OUTER_WAVE : 0);
+    const reaches = (d: number): number => ERA_WAVE_START + (d <= townRadius ? (d / townRadius) * townDur : townDur + ((d - townRadius) / (maxRadius - townRadius)) * ERA_OUTER_WAVE);
     for (let i = 0; i < this.eraItems.length; i++) {
       const item = this.eraItems[i]!;
       if (item.isHall) {
         item.delay = 0;
       } else {
         const d = Math.hypot(item.cx - originX, item.cy - originZ);
-        item.delay = ERA_WAVE_START + (d / maxRadius) * waveDur;
+        item.delay = reaches(d);
       }
+    }
+    // Houses that keep the look of their own level answer the light too: each hops as it passes.
+    this.eraHops.length = 0;
+    for (const b of this.lastState?.buildings ?? []) {
+      const def = BUILDINGS[b.kind];
+      if (def.w < 2 || def.flat || def.onWater || b.id === hall?.id || !this.lastState || b.id < this.lastState.wildBelow || this.eraItems.some((item) => item.building.id === b.id)) continue;
+      const d = Math.hypot(b.x + def.w / 2 - originX, b.y + def.h / 2 - originZ);
+      if (d <= maxRadius) this.eraHops.push({ building: b, delay: reaches(d) });
     }
     const settleAt = Math.max(ERA_BEAM_SECONDS, ERA_HALL_SWAP + ERA_HALL_POP, ERA_WAVE_START + waveDur + ERA_POP_SEC);
     this.eraTransition = {
-      originX, originZ, fromEra, toEra, start: this.clock, waveDur, maxRadius, settleAt, shadowAt: this.clock - ERA_SHADOW_STEP,
+      originX, originZ, fromEra, toEra, start: this.clock, waveDur, townDur, townRadius, maxRadius, settleAt, shadowAt: this.clock - ERA_SHADOW_STEP,
     };
     this.eraWaveUniforms.uPath.value.y = GameRenderer.pathStyle(fromEra);
     this.eraWaveUniforms.uEraWave.value.set(originX, originZ, 0, ERA_WAVE_FEATHER);
@@ -3233,7 +3836,9 @@ export class GameRenderer {
     // Expanding ground wave ring + terrain path colour uniform
     if (elapsed >= ERA_WAVE_START) {
       const wt = Math.min(1, (elapsed - ERA_WAVE_START) / tr.waveDur);
-      const radius = wt * tr.maxRadius;
+      const run = elapsed - ERA_WAVE_START;
+      const radius = run <= tr.townDur ? (run / tr.townDur) * tr.townRadius
+        : tr.townRadius + Math.min(1, (run - tr.townDur) / ERA_OUTER_WAVE) * (tr.maxRadius - tr.townRadius);
       this.eraWaveUniforms.uEraWave.value.set(tr.originX, tr.originZ, radius, ERA_WAVE_FEATHER);
       if (this.eraRing && this.eraRingMat) {
         const outer = radius + ERA_RING_BAND * 1.4;
@@ -3244,8 +3849,22 @@ export class GameRenderer {
         this.eraRingMat.uniforms.uOuter!.value = outer;
         const fadeIn = Math.min(1, (elapsed - ERA_WAVE_START) / 0.16);
         const fadeOut = wt < 0.72 ? 1 : Math.max(0, (1 - wt) / 0.28);
-        this.eraRingMat.uniforms.uOpacity!.value = fadeIn * fadeOut * 0.58;
+        this.eraRingMat.uniforms.uOpacity!.value = fadeIn * fadeOut * 0.62;
       }
+    }
+
+    for (let i = this.eraHops.length - 1; i >= 0; i--) {
+      const { building, delay } = this.eraHops[i]!;
+      const p = (elapsed - delay) / ERA_HOP_SEC;
+      if (p < 0) continue;
+      const drawn = this.drawn.get(building.id);
+      if (drawn) {
+        const up = p < 1 ? Math.sin(p * Math.PI) * (1 - p * 0.4) : 0;
+        this.pool(drawn.key).add(building.id, this.placeMatrix(building, 1 - 0.07 * up, 1 + 0.17 * up, drawn.turns));
+      }
+      if (p < 1 && drawn) continue;
+      this.eraHops[i] = this.eraHops[this.eraHops.length - 1]!;
+      this.eraHops.pop();
     }
 
     // Staggered building transformations
@@ -3352,6 +3971,11 @@ export class GameRenderer {
       }
       item.phase = 3;
     }
+    for (const { building } of this.eraHops) {
+      const drawn = this.drawn.get(building.id);
+      if (drawn) this.pool(drawn.key).add(building.id, this.placeMatrix(building, 1, 1, drawn.turns));
+    }
+    this.eraHops.length = 0;
     this.eraItems.length = 0;
     this.eraTransition = null;
     this.eraWaveUniforms.uEraWave.value.z = -1;
@@ -3389,6 +4013,46 @@ export class GameRenderer {
         0.85 + Math.random() * 0.45, 0.12 + Math.random() * 0.06, 0.28, 1.8, color,
       );
     }
+  }
+
+  /** A few blades of grass (or a little snow) fly up where a finger brushed the open ground. */
+  grassBurst(x: number, y: number): void {
+    const snow = this.atmosphere.uniforms.uSnow.value.w > 0.4;
+    for (let i = 0; i < 5; i++) {
+      const angle = (i + Math.random()) * Math.PI * 0.4;
+      const speed = 0.2 + Math.random() * 0.4;
+      this.particles.spawn(
+        x + Math.cos(angle) * 0.12, 0.06, y + Math.sin(angle) * 0.12,
+        Math.cos(angle) * speed, 0.7 + Math.random() * 0.5, Math.sin(angle) * speed,
+        0.5 + Math.random() * 0.2, 0.07 + Math.random() * 0.03, 0.4, 2.2, snow ? this.splashColor : this.leafColors[i % 2]!,
+      );
+    }
+  }
+
+  /** The ship or rowing boat under a finger: where it floats, or null. */
+  boatUnder(sx: number, sy: number): { x: number; y: number; ship: boolean } | null {
+    const tile = Math.min(this.width, this.height) / this.view.span;
+    const look = (mesh: THREE.InstancedMesh | null, height: number, reach: number, ship: boolean): { x: number; y: number; ship: boolean } | null => {
+      if (!mesh?.visible) return null;
+      const m = mesh.instanceMatrix.array;
+      for (let i = 0; i < mesh.count; i++) {
+        const x = m[i * 16 + 12]!;
+        const y = m[i * 16 + 14]!;
+        const p = this.groundToScreen(x, y, height, this.boatPt);
+        if (Math.hypot(p.x - sx, p.y - sy) < Math.max(22, reach * tile)) return { x, y, ship };
+      }
+      return null;
+    };
+    return look(this.boaters.drawn, 0.2, 0.7, false) ?? look(this.ships.drawn, 0.9, 1.5, true);
+  }
+
+  private boatPt = { x: 0, y: 0 };
+
+  /** Those aboard answer a greeting: the ship rocks, and rings go out over the water. */
+  hailBoat(x: number, y: number): void {
+    this.ships.hail(x, y, this.clock);
+    this.ripples.spawn(x, y, 1.1, 2.2, 0);
+    this.ripples.spawn(x, y, 1.2, 2.8, 0.3);
   }
 
   /** Soft stone dust puff when a rock is tapped. */
@@ -3480,6 +4144,11 @@ export class GameRenderer {
       }
     }
     this.wiggles.push({ building: null, mode: 'bounce', crop: false, start: this.clock });
+  }
+
+  /** Lets a villager wave for some seconds: one with a wish, or one who has just moved in. Counts from when they are out of doors. */
+  wave(id: number, seconds = 3): void {
+    this.crowd.wave(id, seconds);
   }
 
   pokeCitizen(id: number): void {
@@ -3635,6 +4304,36 @@ export class GameRenderer {
     return at;
   }
 
+  /**
+   * A point of a building where a finger means it as things stand: its middle
+   * near the ground, else further up or to a side, where no higher roof, no
+   * sign and nobody who walks about is in front. Its top when all of it is hidden.
+   */
+  pointOn(state: GameState, b: Building): { x: number; y: number; h: number } {
+    const { w, h: deep } = BUILDINGS[b.kind];
+    const top = BUILDINGS[b.kind].flat || isKind(b.kind, 'field') ? 0.3 : this.roofTop(this.drawn.get(b.id)?.key ?? b.kind, 1.5);
+    const reach = (this.markerSize() * Math.min(this.width, this.height)) / this.view.span / 2;
+    const out = { x: b.x + w / 2, y: b.y + deep / 2, h: 0.3 };
+    let crowded: typeof out | null = null;
+    for (const [side, front] of POINTS_ON) {
+      for (let k = 0; k < 4; k++) {
+        if (k > 0 && top <= 0.35) break;
+        out.x = b.x + w * side;
+        out.y = b.y + deep * front;
+        out.h = 0.3 + (Math.max(0.3, top * 0.92) - 0.3) * (k / 3);
+        const { x: sx, y: sy } = this.groundToScreen(out.x, out.y, out.h, this.touchPt);
+        if (sx < 0 || sy < 0 || sx > this.width || sy > this.height) continue;
+        const sign = this.markerUnder(sx, sy, reach);
+        if (sign ? sign !== b.id : this.modelUnder(sx, sy, state).building !== b) continue;
+        if (!this.pickEntity(sx, sy, state)) return out;
+        crowded ??= { ...out };
+      }
+    }
+    return crowded ?? { x: b.x + w / 2, y: b.y + deep / 2, h: top };
+  }
+
+  private touchPt = { x: 0, y: 0 };
+
   /** True when what a finger touched stands in front of a creature at ground point (x, y), hiding it. */
   hides(touched: Touched, sx: number, sy: number, x: number, y: number): boolean {
     const g = this.screenToGround(sx, sy);
@@ -3656,6 +4355,9 @@ export class GameRenderer {
   }
 
   // ---- Weather -------------------------------------------------------------
+
+  /** Half the traffic, to save the battery. */
+  sparing = false;
 
   /** Rain, leaves, dust, fireflies and birds: off for low-power play (the light and the sky stay). */
   setEffects(on: boolean): void {
@@ -3696,20 +4398,36 @@ export class GameRenderer {
         }
       }
     }
+    // Fires at the doors of the first two ages; kept apart from the lamps, which the water mirrors.
+    const fires: number[] = [];
+    for (const b of state.buildings) {
+      const drawn = this.drawn.get(b.id);
+      const fire = drawn && HEARTHS[drawn.key];
+      if (!fire) continue;
+      const def = BUILDINGS[b.kind], angle = drawn.turns * (Math.PI / 2), cos = Math.cos(angle), sin = Math.sin(angle);
+      const x = b.x + def.w / 2 + fire[0] * cos + fire[2] * sin, z = b.y + def.h / 2 - fire[0] * sin + fire[2] * cos;
+      pools.push(x, z, fire[3] * HEARTH_POOL[0], HEARTH_POOL[1]);
+      // Nearer to the viewer, which on the screen is the same place: no wall cuts the glow.
+      fires.push(x + 0.6, fire[1] + 0.6, z + 0.6, fire[3]);
+    }
+    if (this.hall && this.hallStars > 0 && this.drawn.get(this.hall.id)?.extraKey) spots.push(this.hall.x + 1.5, 3.3, this.hall.y + 1.5, 1.6 + 0.4 * this.hallStars);
     this.lampPools.set(pools);
     this.layoutWaterLife(state);
     // The light that falls out of the windows of every house that is lived or worked in.
     const lamps = spots.length;
+    spots.push(...fires);
     for (const b of state.buildings) {
       const def = BUILDINGS[b.kind];
-      if ((def.housing || def.jobs || isKind(b.kind, 'townhall')) && !onWildLand(state, b)) {
+      if ((def.housing || (def.jobs && !isKind(b.kind, 'field')) || isKind(b.kind, 'townhall')) && !onWildLand(state, b)) {
         // In front of its own walls: towards the viewer, which on the screen is the same place.
         const near = 0.6 + def.w;
         spots.push(b.x + def.w / 2 + near, 0.4 + near, b.y + def.h / 2 + near, -1.9 * Math.max(def.w, def.h));
       }
     }
     for (const b of this.ships.berths) spots.push(b.x + 1.6, 2, b.z + 1.6, -3);
-    this.lampGlows.set(spots);
+    this.landmarks.lamps(spots);
+    this.country.lamps(spots);
+    this.lampGlows.set(spots, lamps / 4);
     spots.length = lamps;
   }
 
@@ -3792,18 +4510,33 @@ export class GameRenderer {
       + this.waterLights.update(time, dt, atmo.lights * (0.3 + 0.7 * atmo.night), lanternNight(state), far);
     this.wheelAngle = (this.wheelAngle + dt * 1.2) % (Math.PI * 2000);
     this.rain.update(rain, fx ? sky.snow : 0, windX, windZ, this.view.x, this.view.z, this.view.span, time, atmo.unlit);
+    if (this.countryDue && this.border.terrain) {
+      // Once the ships have found their berths.
+      this.countryDue = false;
+      const terrain = this.border.terrain;
+      this.country.place(this.border.land!, (x, z) => terrain.heightAt(x, z), this.border.stands, this.ships.berths);
+    }
+    if (this.countryAge !== this.shownAge) {
+      // Its pylons carry lamps of their own.
+      this.countryAge = this.shownAge;
+      this.glowRev = -1;
+    }
+    this.country.update(time, dt, this.shownAge, sky.wind, this.detail === Detail.Far, isNight(sky.day), this.shows);
     this.ships.update(time, Math.min(LAST_AGE, Math.max(0, this.shownEra) + 1), sky.wind, this.shows);
     this.lighthouse.update(time, atmo.lights * (0.2 + 0.8 * atmo.night), atmo.uniforms.uFog.value.x, far);
     this.curls.update(fx ? atmo.uniforms.uGale.value.x * (1 - sky.rain * 0.5) : 0, dt, sky.windAngle, this.view.x, this.view.z, this.view.span, atmo.unlit);
     this.layoutGlows(state);
-    this.lampGlows.update(atmo.lights * (0.3 + 0.7 * atmo.night), time, far);
+    this.lampPools.dye(this.shownAge);
+    this.lampGlows.update(atmo.lights * (0.3 + 0.7 * atmo.night), time, far, lampColor(this.shownAge));
 
     // The windmills turn and the flags fly with the wind.
     this.sailAngle = (this.sailAngle + dt * (0.25 + 1.6 * sky.wind)) % (Math.PI * 2000);
     this.flagPhase = (this.flagPhase + dt * 2.6 * (0.7 + 1.3 * sky.wind)) % (Math.PI * 2000);
 
+    if (this.landmarks.any) this.landmarks.update(this.detail === Detail.Far, time, this.shows, this.sailAngle, this.flagPhase, sky.wind, this.wheelAngle);
+
     this.ground.setBloom(atmo.winter < 0.6);
-    this.ground.setBuried(atmo.uniforms.uSnow.value.w > 0.72);
+    this.ground.setBuried(atmo.uniforms.uSnow.value.w > 0.88);
 
     // Fireflies over the grass and the ponds on a dry night, but not in winter.
     const flies = fx ? Math.round(MAX_FIREFLIES * Math.max(0, atmo.night - 0.3) / 0.7 * (1 - Math.min(1, sky.rain * 3)) * (1 - atmo.winter)) : 0;
@@ -3822,7 +4555,8 @@ export class GameRenderer {
         break;
       }
     }
-    this.fireflies.update(flies, time, Math.max(1, this.view.span / 16));
+    // Never larger than the lamps, however far out the view is.
+    this.fireflies.update(flies, time, Math.max(1, Math.min(1.7, this.view.span / 16)));
     this.birds.update(fx && atmo.fair > 0.5 && sky.wind < 0.75, dt, time, this.view.x, this.view.z, this.view.span, windX, windZ);
     if (!fx) return;
 
@@ -3894,6 +4628,7 @@ export class GameRenderer {
     this.animatePops();
     this.animateWiggles();
     this.animateEraTransition();
+    this.animateScene();
     this.updateDetail();
     this.updateWeather(state, time, dt);
     if (this.detail === Detail.Chunks) {
@@ -3918,11 +4653,17 @@ export class GameRenderer {
     this.particles.update(dt);
     this.hearts.update(dt);
     this.ripples.update(dt);
-    this.visibleWaterLife += this.fishShadows.update(state, time, true, this.shows);
+    this.visibleWaterLife += this.fishShadows.update(state, time, true, this.shows, this.atmosphere.night);
     this.updateVisitors(state, alpha, time, dt);
     this.crowd.dress(this.shownAge);
-    this.visibleVehicles = this.vehicles.update(state, this.shownAge, dt, time, isNight(this.sky.day), this.effects && !this.arranging);
-    this.visibleCitizens = this.crowd.update(state.citizens, this.trades, alpha, time, dt, this.vehicles.traffic);
+    this.visibleVehicles = this.vehicles.update(state, this.shownAge, dt, time, isNight(this.sky.day), this.effects && !this.arranging, this.sparing);
+    this.poseTime.value = time % 1000;
+    // Whoever has a wish waves now and then, each at a moment of their own.
+    for (let i = 0; i < state.requests.slots.length; i++) {
+      const wish = state.requests.slots[i]!.request;
+      if (wish && (time + wish.citizen * 1.7) % WISH_WAVE_EVERY < dt) this.crowd.wave(wish.citizen, WISH_WAVE_SECONDS);
+    }
+    this.visibleCitizens = this.crowd.update(state, this.trades, alpha, time, dt, this.vehicles.traffic);
     this.visibleAnimals = this.herd.update(this.pens, time, walker, this.herdRev);
     this.visibleCritters = this.critters.update(time, walker);
     this.updateIcons(state, alpha, time);

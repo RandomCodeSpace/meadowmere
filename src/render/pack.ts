@@ -26,11 +26,11 @@
 
 // Node runs this file directly in the build tool, so the import names the file in full.
 import {
-  ANIMAL_VARIANTS, BOUNDARY_CORNERS, BUILDINGS, FAR_MODELS, CITIZEN_BODIES, CITIZEN_CHILD_HEAD, CITIZEN_HEADS,
-  CITIZEN_JOB_HEADS, CROP_ORDER, MODEL_VARIANTS, STAND_INS,
+  ANIMAL_VARIANTS, BOUNDARY_CORNERS, BUILDINGS, FAR_MODELS, CITIZEN_BODIES, CITIZEN_CHILD_HEAD, CITIZEN_HEADS, CITIZEN_JOB_HEADS, CROP_ORDER,
+  FESTIVALS, LANDMARK_KINDS, MODEL_VARIANTS, STAND_INS, STARS,
   type BuildingKind,
 } from '../sim/defs.ts';
-import { LAST_AGE, LOOK_FROM, ageLookOf, caravanModel, citizenModel, cornerModel, familyBase, lookKeys, lookModel, lookOf, merchantModel, vehicleModel } from '../sim/looks.ts';
+import { LAST_AGE, LOOK_FROM, ageLookOf, caravanModel, citizenModel, cornerModel, familyBase, hallStarsModel, lookKeys, lookModel, lookOf, merchantModel, vehicleModel } from '../sim/looks.ts';
 
 export const PACK_MAGIC = 0x4b504d4d; // "MMPK"
 export const PACK_VERSION = 1;
@@ -39,7 +39,19 @@ export const PACK_VERSION = 1;
 export const BASE_PACK_FILE = 'models-base.bin';
 export const agePackFile = (age: number): string => `models-a${age}.bin`;
 export const AGE_PACK_FILES: readonly string[] = Array.from({ length: LAST_AGE }, (_, i) => agePackFile(i + 1));
-export const ALL_PACK_FILES: readonly string[] = [BASE_PACK_FILE, ...AGE_PACK_FILES];
+
+/** The models of a landmark (see src/sim/landmarks.ts), `<name>_<step>`: ruin, cleared, being built, finished, each with a `_far` (art/landkit.py). */
+export const LANDMARK_STEPS = 4;
+/** Their models have a pack of their own: only a village that shows landmarks loads it, after the first frame. */
+export const LANDMARK_PACK_FILE = 'models-landmarks.bin';
+export const ALL_PACK_FILES: readonly string[] = [BASE_PACK_FILE, ...AGE_PACK_FILES, LANDMARK_PACK_FILE];
+
+/** True for a landmark's model, its far model or one of its moving parts. */
+export const isLandmarkModel = (name: string): boolean => LANDMARK_KINDS.some((kind) => name.startsWith(`${kind}_`));
+
+export function landmarkModelKeys(): string[] {
+  return LANDMARK_KINDS.flatMap((kind) => Array.from({ length: LANDMARK_STEPS }, (_, step) => [`${kind}_${step}`, `${kind}_${step}_far`]).flat());
+}
 
 /** The age pack (1..LAST_AGE) a model or moving part belongs to, or 0 for the base pack. */
 export function packAgeOf(name: string): number {
@@ -77,8 +89,6 @@ export const EXTRA_MODELS = [
   'land_sign',
   // The lighthouse on its cape (src/render/harbour.ts).
   'lighthouse',
-  // The ship of each age the village can reach (see LAST_AGE in src/sim/looks.ts).
-  'ship_a1', 'ship_a2', 'ship_a3', 'ship_a4', 'ship_a5',
   // Scenery beyond the valley: the rest of it is made in the game (src/render/border.ts).
   'road_sign_west',
 ] as const;
@@ -94,23 +104,35 @@ export const LIT_COLORS: readonly number[] = [
   0xffce71, // the bakery's shop window
   0xffdc76, 0xffd46b, // lamp post and lantern post glass
   0xffd65a, 0xfff0b8, 0xffd98a, // flames, light bulbs and rings of light (art/agekit.py)
-  0x6ff0f2, // the glow of the last age
+  0x7cc8e7, // the glass of the last two ages
 ];
 
 /**
  * Lit colours that keep their own hue after dark, where LIT_COLORS all glow in
  * the warm light of a window: the lamp at the door of a public building, in the
- * colour of its use (`LAMPS` in art/agekit.py).
+ * colour of its use (`LAMPS` in art/agekit.py), and the lights of the festivals.
  */
 export const OWN_LIGHTS: readonly number[] = [
-  0x1fd868, 0x1e62ff, 0xff6a1f, 0xf2e600, // services, workshops, stores, farm
+  // Services, workshops, stores, farm: the rim of the lamp's glass, its pane and its heart (LAMPS in art/agekit.py).
+  0x2c8a55, 0x55cf86, 0xc2f5d2, 0x2f55b8, 0x5587f0, 0xc6daff, 0xb8531f, 0xf48a4e, 0xffddbe, 0xad9a10, 0xe8da4c, 0xfffac4,
+  0x1fd868, 0x1e62ff, 0xff6a1f, 0xf2e600, // the same, flat: the festivals
+  0x6fd8ff, 0xff6fa8, 0x9a6cff, 0xffd21f, // ice blue, rose, violet, honey (the festivals)
+  0x6ff0f2, // the rings of light of the last age
 ];
+
+/** Sun panels: they are warm, so no snow lies on them and a snowed-in Green City still shows its roofs. */
+export const SNOW_FREE_COLORS: readonly number[] = [0x20426b, 0x7fa8d6, 0x2c5688];
 
 /** The building a model draws, or null for a model that is no building of its own (a moving part, a crop, a tree). */
 export function modelKind(name: string): BuildingKind | null {
   if (name.includes('__')) return null;
   return Object.hasOwn(BUILDINGS, name) ? name as BuildingKind : lookOf(name)?.kind ?? null;
 }
+
+/** The railway, pylons, turbines, sun panels, airship and floating garden (art/build_land.py). */
+export const LAND_MODELS: readonly string[] = [
+  'land_engine_a4', 'land_coach_a4', 'land_wagon_a4', 'land_rail_a4', 'land_pylon_a5', 'land_turbine_a6', 'land_sun_row_a6', 'land_airship_a7', 'land_garden_a7',
+];
 
 /** Parent models. The packer appends their moving parts from art/parts.json. */
 export function allModelKeys(): string[] {
@@ -119,7 +141,7 @@ export function allModelKeys(): string[] {
     // A kind with no model of its own yet is drawn with pieces of others (see STAND_INS).
     const standIn = STAND_INS[kind];
     if (standIn) keys.push(...standIn.map((part) => part.model));
-    else if (!BUILDINGS[kind].flat && !LOOK_FROM[familyBase(kind)]) keys.push(BUILDINGS[kind].model ?? kind);
+    else if (!BUILDINGS[kind].flat && !LOOK_FROM[familyBase(kind)]) keys.push(kind);
   }
   keys.push(...lookKeys());
   for (const crop of CROP_ORDER) keys.push(`${crop}_mid`, `${crop}_ripe`);
@@ -129,8 +151,13 @@ export function allModelKeys(): string[] {
     const animal = BUILDINGS[kind].produce?.animal;
     if (animal) keys.push(...ANIMAL_VARIANTS[animal]);
   }
-  // What drives on the paths, and the merchant's vehicle.
-  for (let age = 1; age <= LAST_AGE; age++) keys.push(vehicleModel(age), merchantModel(age), caravanModel(age - 1));
+  // What drives on the paths, the merchant's and the caravan's vehicles, and the ships off the coast.
+  for (let age = 1; age <= LAST_AGE; age++) keys.push(vehicleModel(age), merchantModel(age), caravanModel(age - 1), `ship_a${age}`);
+  // What the last ages put on the land outside the town (src/render/countryside.ts), each in the pack of its age.
+  keys.push(...LAND_MODELS.filter((key) => ageLookOf(key)!.age <= LAST_AGE));
+  // The dray and the steam car beside the tram of Steam Town (FLEETS in src/render/traffic.ts).
+  if (LAST_AGE >= 4) keys.push(`${vehicleModel(4)}_2`, `${vehicleModel(4)}_3`);
+  for (let stars = 1; stars <= STARS.length; stars++) keys.push(hallStarsModel(stars)!);
   // Look-alikes of homes, trees and rocks, and the villagers' other bodies and heads.
   for (const variants of Object.values(MODEL_VARIANTS)) keys.push(...variants!);
   for (let age = 1; age <= LAST_AGE; age++) for (const name of [...CITIZEN_BODIES, ...CITIZEN_HEADS]) keys.push(citizenModel(name, age));
@@ -147,19 +174,24 @@ export function allModelKeys(): string[] {
 
 /**
  * The pictures the menus show: every kind the player can build, in the look of
- * each age where it has them. Crops use the harvest icons.
+ * each age where it has them, and every landmark at each step. Crops use the
+ * harvest icons.
  */
 export function thumbnailKeys(): string[] {
   const keys: string[] = lookKeys(true);
+  keys.push(...landmarkModelKeys().filter((key) => !key.endsWith('_far')));
   for (const kind of Object.keys(BUILDINGS) as BuildingKind[]) {
-    if (BUILDINGS[kind].category !== null && !STAND_INS[kind] && !LOOK_FROM[familyBase(kind)]) keys.push(kind);
+    if (pictured(kind) && !LOOK_FROM[familyBase(kind)]) keys.push(kind);
   }
   return keys;
 }
 
+/** A kind with a picture of its own: what the menus sell, and what the festivals give. */
+const pictured = (kind: BuildingKind): boolean => (BUILDINGS[kind].category !== null || Object.hasOwn(FESTIVALS, kind)) && !STAND_INS[kind];
+
 /** The picture file of a building in a village of this era (`thumbs/<key>.png`), or null for one that has none. */
 export function thumbnailOf(kind: BuildingKind, era: number): string | null {
-  return lookModel(kind, era) ?? (BUILDINGS[kind].category !== null && !STAND_INS[kind] ? kind : null);
+  return lookModel(kind, era) ?? (pictured(kind) ? kind : null);
 }
 
 /** Part-local pivot and unit axis, and rest translation in the parent's Y-up frame. */
@@ -186,6 +218,8 @@ export interface PackEntry {
   lit?: number[];
   /** Those that glow in a colour of their own (see OWN_LIGHTS), if any. */
   own?: number[];
+  /** Those that keep free of snow (see SNOW_FREE_COLORS), if any. */
+  bare?: number[];
 }
 
 export interface PackedModel {
@@ -195,7 +229,7 @@ export interface PackedModel {
   normals: Float32Array;
   /** Linear RGB, as the shared material expects. */
   colors: Float32Array;
-  /** Per vertex, 1 where it glows after dark (see LIT_COLORS), 2 where it does so in its own colour (OWN_LIGHTS); null when nothing does. */
+  /** Per vertex, 1 where it glows after dark (see LIT_COLORS), 2 where it does so in its own colour (OWN_LIGHTS), 3 where no snow lies (SNOW_FREE_COLORS); null when there is none of these. */
   lit: Uint8Array | null;
 }
 
@@ -263,7 +297,7 @@ export function decodePack(buffer: ArrayBuffer): PackedModel[] {
       || !isNonNegInt(e.v) || !isNonNegInt(e.p) || !isNonNegInt(e.n) || !isNonNegInt(e.c)
       || (e.part !== undefined && (!e.part || !isVec3(e.part.pivot) || !isVec3(e.part.axis) || !isVec3(e.part.offset)))
       || !isVec3(e.min) || !isVec3(e.max)
-      || [e.lit, e.own].some((list) => list !== undefined && (!Array.isArray(list) || !list.every((i) => isNonNegInt(i) && i < e.c!)))
+      || [e.lit, e.own, e.bare].some((list) => list !== undefined && (!Array.isArray(list) || !list.every((i) => isNonNegInt(i) && i < e.c!)))
     ) {
       throw new Error('Model pack table entry is invalid');
     }
@@ -361,12 +395,13 @@ export function decodePack(buffer: ArrayBuffer): PackedModel[] {
     const normals = new Float32Array(entry.v * 3);
     const colors = new Float32Array(entry.v * 3);
     let hasLit = false;
-    if (entry.lit?.length || entry.own?.length) {
+    if (entry.lit?.length || entry.own?.length || entry.bare?.length) {
       hasLit = true;
       if (litColorBuf.length < entry.c) litColorBuf = new Uint8Array(entry.c);
       litColorBuf.fill(0, 0, entry.c);
       for (const i of entry.lit ?? []) litColorBuf[i] = 1;
       for (const i of entry.own ?? []) litColorBuf[i] = 2;
+      for (const i of entry.bare ?? []) litColorBuf[i] = 3;
     }
     const lit = hasLit ? new Uint8Array(entry.v) : null;
     for (let k = 0; k < entry.v; k++) {

@@ -91,6 +91,13 @@ describe('ModelPool parent groups and manual matrixWorld updates', () => {
     return parents;
   }
 
+  it('updates the world matrix of every light once, even of one that never moves', () => {
+    const text = RENDER_SOURCES['../src/render/renderer.ts']!;
+    const lights = [...text.matchAll(/private (\w+) = new THREE\.\w*Light\(/g)].map((m) => m[1]!);
+    expect(lights).toEqual(expect.arrayContaining(['hemi', 'sun']));
+    for (const light of lights) expect(text, light).toContain(`this.${light}.updateMatrixWorld()`);
+  });
+
   it('places sparse, chunked, far, and shadow meshes into their dedicated parent groups and reparents on materializeChunks', () => {
     const scene = new THREE.Scene();
     scene.matrixWorldAutoUpdate = false;
@@ -200,7 +207,7 @@ describe('FishShadows and WaterLights per-frame upload guards', () => {
       const scene = new THREE.Scene();
       const box = new THREE.BoxGeometry(0.2, 0.2, 0.2);
       const fakeModels = { get: () => box } as unknown as ModelLibrary;
-      const wl = new WaterLights(scene, new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0), fakeModels, new THREE.MeshBasicMaterial());
+      const wl = new WaterLights(scene, new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0), fakeModels, new THREE.MeshBasicMaterial(), { uField: { value: null }, uNoise: { value: null } });
       const wet = new Uint8Array(96 * 96);
       wet[tileIndex(50, 50)] = 1;
       wl.set([49, 1, 49, 1.5], [], [], wet, []);

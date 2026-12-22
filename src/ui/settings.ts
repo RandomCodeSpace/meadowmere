@@ -43,6 +43,8 @@ export interface SettingsHost {
   cloud?: Cloud;
   /** The 500-walker performance test is on. */
   stress: boolean;
+  /** The player tapped the version number often enough: the cards for testing show, until the game is closed. */
+  tests: boolean;
   open(view: PanelView | null): void;
   toast(text: string, kind?: 'good' | 'bad' | 'info'): void;
   /** Takes over changed settings. */
@@ -91,9 +93,17 @@ const card = (act: string, picture: IconName, name: string, label: string, more 
 const saveFacts = (level: number, coins: number, people: number): string =>
   `<span class="cost">${icon('star')}<b>${level}</b></span><span class="cost">${icon('coins')}<b>${number(coins)}</b></span><span class="cost">${icon('villagers')}<b>${people}</b></span>`;
 
+/** The date of the newest line of What's new is the game's version. */
+export const VERSION = CHANGELOG[0]!.id.replaceAll('-', '.');
+const VERSION_TAPS = 5;
+/** The longest pause between two of them. */
+const VERSION_PAUSE_MS = 700;
+
 export class SettingsView implements PanelView {
   readonly id = 'settings';
   private safety = '';
+  private taps = 0;
+  private tappedAt = 0;
 
   constructor(private host: SettingsHost, private tab: SettingsTab = 'play') {}
 
@@ -101,9 +111,11 @@ export class SettingsView implements PanelView {
     const { settings: s, cloud } = this.host;
     const speed = state.speed;
     if (this.tab === 'cloud' && !cloud) this.tab = 'play';
-    const key = `settings|${this.tab}|${speed}|${JSON.stringify(s)}|${this.host.stress}|${cloud?.connected}|${cloud?.busy}|${cloud?.needsChoice}`;
+    const key = `settings|${this.tab}|${speed}|${JSON.stringify(s)}|${this.host.stress}|${this.host.tests}|${cloud?.connected}|${cloud?.busy}|${cloud?.needsChoice}`;
     const wrote = panel.write(key, 'land', 'Settings', () => ({
-      over: tabs(this.host, this.tab) + '<span class="note"><b class="line" data-dyn="note"></b></span>',
+      over: tabs(this.host, this.tab) + (this.tab === 'looks'
+        ? `<button class="note" data-act="version" aria-label="Version ${VERSION}"><b class="line">Version ${VERSION}</b></button>`
+        : `<span class="note"><b class="${this.tab === 'village' ? 'about' : 'line'}" data-dyn="note"></b></span>`),
       middle: `<div class="opts">${this.cards(speed)}</div>`,
     }));
     if (this.tab === 'cloud') {
@@ -117,7 +129,8 @@ export class SettingsView implements PanelView {
       }
     }
     if (wrote && this.tab === 'village') this.checkStorage(panel);
-    setText(panel.dyn('note')!, this.tab === 'village' ? this.safety : '');
+    const note = panel.dyn('note');
+    if (note) setText(note, this.tab === 'village' ? this.safety : '');
   }
 
   private toggle(key: Toggle, picture: IconName, name: string, note: string): string {
@@ -138,15 +151,21 @@ export class SettingsView implements PanelView {
         + this.toggle('shadows', 'night', 'Shadows', 'Turn off if the game feels slow')
         + this.toggle('saveBattery', 'seedling', 'Save battery', 'Fewer frames while you only watch')
         + card('sharp', 'gems', `Sharp: ${SHARPNESS.find(([v]) => v === host.settings.sharpness)![1]}`, 'Sharpness. Lower saves battery')
-        + this.toggle('perf', 'lightning', 'Frame meter', 'Shows frames per second')
-        + `<button class="card opt${host.stress ? ' active' : ''}" data-act="stress" aria-pressed="${host.stress}" aria-label="Crowd test. Adds 500 villagers to test speed">${icon('villagers')}<span class="tag"><b>Crowd test</b></span></button>`
-        + `<a class="card opt" href="${host.baseUrl}probe.html" aria-label="Frame-rate test page">${icon('phone')}<span class="tag"><b>Test page</b></span></a>`;
+        + (host.tests || host.stress || host.settings.perf ? this.tests() : '');
       case 'village': return card('whatsnew', 'letter', 'What’s new', "What's new in the latest updates")
         + card('backup', 'crate', 'Back up', 'Back up your village with a code')
         + card('restore', 'home', 'Bring back', 'Bring a village back from its code')
         + card('reset', 'sweep', 'Start over', 'Erase this village and start over');
       case 'cloud': return this.cloudCards();
     }
+  }
+
+  /** For testing on a phone: not there until the version number has been tapped five times. */
+  private tests(): string {
+    const { stress, baseUrl } = this.host;
+    return this.toggle('perf', 'lightning', 'Frame meter', 'Shows frames per second')
+      + `<button class="card opt${stress ? ' active' : ''}" data-act="stress" aria-pressed="${stress}" aria-label="Crowd test. Adds 500 villagers to test speed">${icon('villagers')}<span class="tag"><b>Crowd test</b></span></button>`
+      + `<a class="card opt" href="${baseUrl}probe.html" aria-label="Frame-rate test page">${icon('phone')}<span class="tag"><b>Test page</b></span></a>`;
   }
 
   private cloudCards(): string {
@@ -163,7 +182,7 @@ export class SettingsView implements PanelView {
 
   private checkStorage(panel: Panel): void {
     const say = (kept: boolean | null): void => {
-      this.safety = !isStandalone() ? 'Safer on the Home Screen'
+      this.safety = !isStandalone() ? 'Add the game to your Home Screen, so that iOS keeps your village.'
         : kept === false ? 'Back up now and then' : 'Kept on this phone';
       const el = panel.view === this ? panel.dyn('note') : null;
       if (el && this.tab === 'village') setText(el, this.safety);
@@ -190,6 +209,15 @@ export class SettingsView implements PanelView {
         host.apply();
         break;
       case 'stress': host.setStress(!host.stress); break;
+      case 'version': {
+        const now = performance.now();
+        this.taps = now - this.tappedAt < VERSION_PAUSE_MS ? this.taps + 1 : 1;
+        this.tappedAt = now;
+        if (this.taps < VERSION_TAPS) break;
+        this.taps = 0;
+        host.tests = !host.tests;
+        break;
+      }
       case 'whatsnew': host.open(new NewsView(CHANGELOG.slice(0, 5), host)); break;
       case 'backup': host.open(new BackupView(host)); break;
       case 'restore': host.open(new BringBackView(host)); break;

@@ -212,7 +212,7 @@ test('the guide points at the wish that can be granted, and granting it leaves t
   await askGoal(page);
   await expect(page.locator('#panel[data-view="orders"]')).toBeVisible();
   await expect.poll(async () => (await pointer(page))?.text).toBe('Give it');
-  await expect(page.locator('.order .want', { hasText: '2/2' })).toBeVisible();
+  await expect(page.locator('.order .bubble .enough', { hasText: '2' })).toBeVisible();
   await expect(page.locator('#panel [data-act="fill"]')).toHaveCount(1);
   const at = (await pointer(page))!;
   await page.touchscreen.tap(at.x, at.y);
@@ -234,7 +234,7 @@ test('a wish for something to be built opens Build in place of the wishes', asyn
   await expect(page.locator('#panel')).toBeHidden();
 });
 
-test('a letter over a villager opens the wish, and its button hands the goods over', async ({ page }) => {
+test('the bubble over a villager opens the wish, and its button hands the goods over', async ({ page }) => {
   await withWishes(page, 'canal', 2);
   const at = await page.evaluate(() => {
     const g = (window as GameWindow).meadowmere! as unknown as {
@@ -247,7 +247,7 @@ test('a letter over a villager opens the wish, and its button hands the goods ov
     const i = marks.id.slice(0, marks.count).indexOf(-g.state.requests.slots[0]!.request!.citizen);
     return i < 0 ? null : g.pagePoint(marks.x[i]!, marks.z[i]!, marks.y[i]!);
   });
-  expect(at, 'a letter over the villager').not.toBeNull();
+  expect(at, 'a bubble over the villager').not.toBeNull();
   await tapMap(page, at!);
   const asked = page.locator('#panel[data-view="orders"] .order').first();
   await expect(asked).toContainText('I need 2 wood for repairs.');

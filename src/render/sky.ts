@@ -155,7 +155,7 @@ uniform float uSnowLine;  // height above which snow lies on the mountains (tile
 uniform vec3 uSkyLow;     // the sky just over the mountains, and high up
 uniform vec3 uSkyTop;
 uniform vec2 uSkyScreen;  // drawing-buffer size in pixels
-uniform float uSnowHold;  // how well snow stays on this material (1), or not at all (0: people, animals)
+uniform float uSnowHold;  // how well snow stays on this material (1), or not at all (0: people, animals); above 1 a standing crop
 // How much of a puddle a point of the ground is. Only the terrain sets it (see ground.ts).
 float atmoPuddle = 0.0;
 `;
@@ -206,8 +206,8 @@ const glf = (v: number): string => v.toFixed(3);
  * The marks on a model's colours (see models.ts), taken off again here. `vLit.x`
  * is 1 on a window whose building has its lights on: each building switches on
  * at its own moment as the evening comes, and 2 on a light that keeps its own
- * colour. `vLit.y` is 1 on buildings, which the
- * seasons do not turn. No two are quite alike: each takes its own shade, a home
+ * colour. `vLit.y` is 1 on buildings and 1.25 on homes, which the
+ * seasons do not turn, and 2 on their sun panels, which no snow lies on. No two are quite alike: each takes its own shade, a home
  * its own tint too, from a hash of where it stands.
  */
 const LIT_VERTEX = /* glsl */ `
@@ -219,6 +219,8 @@ const LIT_VERTEX = /* glsl */ `
       #else
         vec2 litAt = floor(modelMatrix[3].xz * 2.0 + 0.5);
       #endif
+      // What drives and flies lights up at one moment, wherever it is: from its place it would blink on its way.
+      if (uSnowHold <= 0.0) litAt = vec2(0.0);
       if (color.r > 1.5) {
         float own = step(3.5, color.r);
         vColor.r *= (color.r - 2.0 - 2.0 * own) / color.r;
@@ -227,11 +229,11 @@ const LIT_VERTEX = /* glsl */ `
       } else {
         float mark = floor(color.b * 0.5);
         vColor.b *= (color.b - 2.0 * mark) / color.b;
-        vLit.y = 1.0;
+        vLit.y = mark > 2.5 ? 2.0 : mark > 1.5 ? 1.25 : 1.0;
         float shade = fract(sin(dot(litAt, vec2(41.317, 27.163))) * 24634.6345);
         float hue = fract(sin(dot(litAt, vec2(17.071, 63.719))) * 35791.7123);
         if (mark < 1.5) vColor.rgb *= mix(${glf(BUILDING_SHADE.dim)}, ${glf(BUILDING_SHADE.bright)}, shade);
-        else vColor.rgb *= (0.86 + 0.26 * hue) * mix(vec3(0.94, 1.02, 1.14), vec3(1.1, 0.97, 0.78), shade);
+        else if (mark < 2.5) vColor.rgb *= (0.86 + 0.26 * hue) * mix(vec3(0.94, 1.02, 1.14), vec3(1.1, 0.97, 0.78), shade);
       }
     }
   #endif
@@ -272,12 +274,21 @@ const SEASON_COLOR = /* glsl */ `
  * Snow lying on whatever faces up: a white blanket on the ground, thinner on
  * the slope of a roof and the crown of a tree, with bare patches between while
  * only a little lies. It goes on before the light, so shadows fall on it.
- * Trodden ground (the blue of the wild map, see wild.ts) shows through.
+ * Trodden ground (the blue of the wild map, see wild.ts) shows through. A crop
+ * standing in it (`uSnowHold` above 1) pales to straw, and holds snow on its ears.
+ * A building stays what it is in deep snow, because its colour says what it is
+ * for: homes, pale stone, parapets and calm roofs hold patches of snow, a roof, an
+ * awning or a sign in a strong colour only a few, and the plum of the hall none.
  */
 const SNOW_COLOR = /* glsl */ `
-  float snowOn = uSnow.w * uSnowHold;
-  if (snowOn > 0.0) {
+  float snowOn = min(1.0, uSnow.w * uSnowHold);
+  if (snowOn > 0.0 && vLit.y < 1.5) {
     float up = clamp(vAtmo.w, 0.0, 1.0);
+    float ears = 0.0;
+    if (uSnowHold > 1.0) {
+      diffuseColor.rgb = mix(diffuseColor.rgb, dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11)) * vec3(1.2, 1.04, 0.72), 0.55 * smoothstep(0.0, 0.45, uSnow.w));
+      ears = smoothstep(0.24, 0.5, vAtmo.y);
+    }
     // Two sizes of drift that do not repeat together, so no pattern shows from far out.
     float fine = texture2D(uAtmoNoise, vAtmo.xz * 0.23).r - 0.5;
     float broad = texture2D(uAtmoNoise, vAtmo.zx * 0.041).r - 0.5;
@@ -287,8 +298,21 @@ const SNOW_COLOR = /* glsl */ `
     #endif
     // Roofs and crowns keep at least part of their own colour, however much falls.
     float slope = smoothstep(0.02, 0.15, 1.0 - up);
+    if (vLit.y > 0.5) {
+      vec3 c = diffuseColor.rgb;
+      float most = max(max(c.r, c.g), max(c.b, 0.001));
+      float strong = smoothstep(0.22, 0.38, 1.0 - min(min(c.r, c.g), c.b) / most);
+      strong *= 1.0 - step(c.g, c.r) * smoothstep(0.76, 0.81, c.g / max(c.r, 0.001)); // cream and sandstone are pale too
+      strong *= 1.0 - step(1.1, vLit.y); // a home has no colour of use to keep: snow lies on it as on pale stone
+      float plum = step(c.g * 1.2, c.r) * step(c.g * 1.4, c.b);
+      float high = smoothstep(0.1, 0.2, vAtmo.y); // the paving round a house lies under the snow of the street
+      slope = max(slope, high);
+      // Patches smaller than a roof, or one house would be white and the next one bare.
+      fine = 0.4 * fine + 0.75 * high * (texture2D(uAtmoNoise, vAtmo.xz * 0.61 + vAtmo.y * 0.37).r - 0.5);
+      worn2 += high * (0.08 + 0.26 * strong + 9.0 * plum);
+    }
     float lie = smoothstep(0.0, mix(0.16, 0.07, slope), snowOn * mix(0.5, 0.3, slope) + fine * mix(0.63, 1.0, slope) + broad * mix(0.63, 0.25, slope) - slope * 0.21 - worn2 * 0.42);
-    diffuseColor.rgb = mix(diffuseColor.rgb, uSnow.rgb, lie * smoothstep(0.0, 0.3, snowOn) * smoothstep(0.3, 0.55, up));
+    diffuseColor.rgb = mix(diffuseColor.rgb, uSnow.rgb, lie * smoothstep(0.0, 0.3, snowOn) * max(smoothstep(0.3, 0.55, up), 0.6 * ears));
   }
 `;
 
@@ -353,7 +377,7 @@ function patchShader(shader: THREE.WebGLProgramParametersWithUniforms, uniforms:
  * The wind in things that sway. Each instance leans the way the wind blows,
  * more in a gust, and gusts roll across the valley in the wind's direction.
  * `uSwayShape`: height the sway starts at, lean per unit of height above it at
- * full strength.
+ * full strength, and how far down it goes under deep snow (0: it stands out of it).
  */
 const SWAY_VERTEX = /* glsl */ `
   #ifdef USE_INSTANCING
@@ -375,6 +399,12 @@ const SWAY_VERTEX = /* glsl */ `
   // The push is along the map; the model may be turned and scaled.
   vec3 swayLocal = transpose(swayTurn) * vec3(push.x, 0.0, push.y) / dot(swayTurn[0], swayTurn[0]);
   transformed.xz += swayLocal.xz * swayReach;
+  if (uSwayShape.z > 0.0 && uSnow.w > 0.0) {
+    // Snow covers it tuft by tuft, each at a moment of its own, and first where drifts gather: never all at once, and never in rows.
+    float drift = sin(swayAt.x * 0.41 + 2.0 * sin(swayAt.z * 0.23)) * sin(swayAt.z * 0.37 + swayAt.x * 0.11);
+    float own = 0.5 * fract(sin(dot(swayAt.xz, vec2(12.9898, 78.233))) * 43758.5453) + 0.25 + 0.25 * drift;
+    transformed.y -= uSwayShape.z * smoothstep(own * 0.76, own * 0.76 + 0.12, uSnow.w);
+  }
 `;
 
 export interface SwayShape {
@@ -382,6 +412,8 @@ export interface SwayShape {
   from: number;
   /** Lean per unit of height above that, at full strength. */
   lean: number;
+  /** How far it sinks as snow covers it: its own height, for what is small enough. */
+  sinks?: number;
 }
 
 /**
@@ -472,7 +504,7 @@ export class Atmosphere {
 
   /**
    * Adds the weather and the lit windows to a Lambert material's shaders. Call from `onBeforeCompile`.
-   * `snowHold`: how well snow stays on it, from 0 to 1. Only a uniform, so the materials still share a program.
+   * `snowHold`: how well snow stays on it, from 0 to 1, or more for a standing crop (see SNOW_COLOR). Only a uniform, so the materials still share a program.
    */
   patch(shader: THREE.WebGLProgramParametersWithUniforms, snowHold = 1): void {
     patchShader(shader, this.uniforms);
@@ -483,9 +515,9 @@ export class Atmosphere {
   patchSway(shader: THREE.WebGLProgramParametersWithUniforms, shape: SwayShape): void {
     shader.uniforms.uWind = { value: this.wind };
     shader.uniforms.uSwayTime = { value: this.swayTime };
-    shader.uniforms.uSwayShape = { value: new THREE.Vector2(shape.from, shape.lean) };
+    shader.uniforms.uSwayShape = { value: new THREE.Vector3(shape.from, shape.lean, shape.sinks ?? 0) };
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nuniform vec4 uWind;\nuniform vec2 uSwayTime;\nuniform vec2 uSwayShape;')
+      .replace('#include <common>', '#include <common>\nuniform vec4 uWind;\nuniform vec2 uSwayTime;\nuniform vec3 uSwayShape;')
       .replace('#include <begin_vertex>', `#include <begin_vertex>\n${SWAY_VERTEX}`);
   }
 
@@ -643,12 +675,14 @@ export class Atmosphere {
     const patchy = smooth(sky.cloud / 0.35) * (1 - overcast * 0.75);
     const sunlit = clamp01(sunPower / 2.6) * (1 - this.night);
     this.uniforms.uCloud.value.set(this.cloudDrift.x, this.cloudDrift.y, 0.78 - sky.cloud * 0.42, 0.3 * patchy * sunlit);
-    this.uniforms.uMist.value.set(sky.mist * 0.6, this.mistDrift.x, this.mistDrift.y, 0);
+    // Up close the streets and doors stay in sight; from further out fog and mist may lie as thick as they like.
+    const close = 1 - smooth((this.span - 14) / 16);
+    this.uniforms.uMist.value.set(sky.mist * (0.6 - 0.25 * close), this.mistDrift.x, this.mistDrift.y, 0);
     // The sea's fog rolls in to the west, whatever the breeze: a thin bank stays off the shore, the thickest reaches the valley.
     this.fogDrift.x = (this.fogDrift.x + dt * 0.0055) % 1;
     this.fogDrift.y = (this.fogDrift.y + dt * 0.0012) % 1;
     this.uniforms.uClear.value = 1 - smooth((this.span - 20) / 12);
-    this.uniforms.uFog.value.set(fog, MAP_W + 4 - 52 * fog, this.fogDrift.x, this.fogDrift.y);
+    this.uniforms.uFog.value.set(fog * (1 - 0.45 * close), MAP_W + 4 - 52 * fog, this.fogDrift.x, this.fogDrift.y);
     low.lerp(mistColor, fog * 0.55);
 
     // ---- The wind in things that sway

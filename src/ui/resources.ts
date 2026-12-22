@@ -10,18 +10,23 @@
 import type { IconName } from '../icons';
 import { iconName } from '../icons';
 import {
-  BASE_KIND, BUILDINGS, LEVEL_OF, MATERIALS, type BuildingDef, type BuildingKind, type HelpDef, type Material, type Resource as Stock, type ResourceDef, type TechDef,
+  BASE_KIND, BUILDINGS, LEVEL_OF, MATERIALS, type BuildingDef, type BuildingKind, type HelpDef, type LandmarkStep, type Material, type Resource as Stock, type ResourceDef, type TechDef,
 } from '../sim/defs';
 import { resourceInfo } from '../sim/eras';
+import { isStuck } from '../sim/places';
 import { flows, helpText, makersOf } from '../sim/resources';
 import { limitOf, onWildLand, type Cost, type GameState } from '../sim/state';
+import { withA } from '../sim/words';
 
 export type Resource = 'coins' | 'food' | 'frame' | 'wall';
 export const RESOURCES: readonly Resource[] = ['coins', 'food', 'frame', 'wall'];
 
 /** The resource of the rules each one is, and the other way round. */
 const RULES: Readonly<Record<Resource, Stock>> = { coins: 'coins', food: 'food', frame: 'wood', wall: 'stone' };
+/** What the rules call it. */
+export const ruleName = (resource: Resource): Stock => RULES[resource];
 const SHOWN: Readonly<Record<Stock, Resource>> = { coins: 'coins', food: 'food', wood: 'frame', stone: 'wall' };
+export const shownAs = (what: Stock): Resource => SHOWN[what];
 
 export interface ResourceLook {
   name: string;
@@ -61,6 +66,11 @@ export function stock(state: GameState, resource: Resource): number {
 /** How much of it fits, or null for coins, which always fit. */
 export function limit(state: GameState, resource: Resource): number | null {
   return resource === 'coins' ? null : limitOf(state, RULES[resource] as Material | 'food');
+}
+
+/** True when something the village has made waits, because no more of this fits. */
+export function stuck(state: GameState, resource: Resource): boolean {
+  return resource !== 'coins' && isStuck(state, RULES[resource] as Material | 'food');
 }
 
 // ---- What things cost --------------------------------------------------------------
@@ -106,6 +116,9 @@ export function researchPrice(state: GameState, tech: TechDef): PricePart[] {
   return [part(state, 'coins', tech.coins), part(state, SHOWN[tech.cost.what], tech.cost.amount)];
 }
 
+/** What a step of a landmark costs: coins and one resource. */
+export const stepPrice = (state: GameState, step: LandmarkStep): PricePart[] => [part(state, 'coins', step.coins), part(state, SHOWN[step.cost.what], step.cost.amount)];
+
 /** What clearing something or stopping the work on it gives back, a part for each resource. */
 export function partsBack(state: GameState, back: Cost): { icon: IconName; name: string; count: number }[] {
   return RESOURCES.flatMap((what) => {
@@ -130,7 +143,7 @@ export function materialSource(state: GameState, good: Material): string {
   const maker = state.buildings.find((b) => BUILDINGS[b.kind].produce?.gives === good);
   if (maker) return `collect from your ${BUILDINGS[maker.kind].name} or ${CLEAR[good]}`;
   const first = makersOf(good).map((kind) => BUILDINGS[kind]).filter((d) => d.category !== null).sort((a, b) => a.level - b.level)[0]!;
-  return `${CLEAR[good]} or build a ${first.name}`;
+  return `${CLEAR[good]} or build ${withA(first.name)}`;
 }
 
 /** What to say when a building cannot be placed for lack of a material. */

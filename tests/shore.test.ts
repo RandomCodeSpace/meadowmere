@@ -3,7 +3,7 @@
 // before there was a sea. Nothing in them may be lost.
 import { describe, expect, it } from 'vitest';
 import { HARBOUR_Y, NO_SEA } from '../src/sim/coast';
-import { BUILDINGS, CROPS, ERAS, FISH_ORDER, MAP_H, MAP_W, OLD_CROPS, PLOTS_X, PLOTS_Y, PLOT_COUNT, PLOT_MIN_LAND, PLOT_SIZE, START_PLOT_X, START_PLOT_Y, WATER_VERSION, type BuildingKind } from '../src/sim/defs';
+import { BASE_KIND, BUILDINGS, CROPS, ERAS, FISH_ORDER, MAP_H, MAP_W, OLD_CROPS, PLOTS_X, PLOTS_Y, PLOT_COUNT, PLOT_MIN_LAND, PLOT_SIZE, START_PLOT_X, START_PLOT_Y, WATER_VERSION, type BuildingKind } from '../src/sim/defs';
 import { groundFor } from '../src/sim/places';
 import { decodeBackup, deserialize, encodeBackupSync, serialize, type SaveData } from '../src/sim/save';
 import { regionEra } from '../src/sim/eras';
@@ -13,6 +13,7 @@ import {
   plotOfTile, plotRow, refreshCapacity, regionAt, riverTile, tileIndex, townHall, type GameState,
 } from '../src/sim/state';
 import { activeFish, waterBodies, type Fish } from '../src/sim/water';
+import { firstOf } from './helpers';
 
 const FILES = import.meta.glob<string>('./fixtures/before-the-sea-*.json', { query: '?raw', import: 'default', eager: true });
 const read = (name: string): SaveData => JSON.parse(FILES[`./fixtures/before-the-sea-${name}.json`]!) as SaveData;
@@ -31,8 +32,9 @@ const beside = (state: GameState, b: { kind: BuildingKind; x: number; y: number 
 /** Everything the player had is there: what they built, their land, villagers, crops and canals, all dry. */
 function keepsAll(old: SaveData, state: GameState): void {
   const before = emptyState(old.seed, old.wv ?? 1);
-  for (const b of old.b) insertBuilding(before, b[1], b[2], b[3], b[0]);
-  for (const [id, kind, x, y, residents, , crop, plantedAt] of old.b) {
+  for (const b of old.b) insertBuilding(before, firstOf(b[1]), b[2], b[3], b[0]);
+  for (const [id, saved, x, y, residents, , crop, plantedAt] of old.b) {
+    const kind = firstOf(saved);
     const b = state.byId.get(id);
     const def = BUILDINGS[kind];
     if (id < old.wb!) {
@@ -40,8 +42,8 @@ function keepsAll(old: SaveData, state: GameState): void {
       if (!b) expect(before.water[tileIndex(x, y)] === 0 && inSea(state, x, y, def.w, def.h) && !state.owned[plotIndex(Math.floor(x / PLOT_SIZE), Math.floor(y / PLOT_SIZE))]).toBe(true);
       continue;
     }
-    // The school of that time is a school_2 today (OLD_SCHOOL).
-    expect(b && [b.kind, b.x, b.y, b.residents]).toEqual([kind === 'school' ? 'school_2' : kind, x, y, residents]);
+    // (Of what level it is today: tests/levels.test.ts.)
+    expect(b && [BASE_KIND[b.kind], b.x, b.y, b.residents]).toEqual([kind, x, y, residents]);
     if (crop) {
       // Its crop may be one that is gone: then the field has the one it became, ripe at the same moment.
       const { now, growTime } = OLD_CROPS[crop]!;

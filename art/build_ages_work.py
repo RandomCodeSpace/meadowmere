@@ -470,10 +470,7 @@ def wood_6():
         box((L+.03, 1.06, .05), (mid[0]+.06*math.sin(math.radians(a)), .5, mid[2]+.06), WHITE, (0, a, 0))
     for i, (x, z, a) in enumerate(((-.62, 1.1, 0), (-.24, 1.17, -14))):
         for yy in (.27, .73):
-            box((.34, .42, .035), (x, yy, z+.06), "#20426B", (0, a-3, 0))
-            for q in (-.08, .08):
-                box((.014, .42, .042), (x+q, yy, z+.06-q*math.tan(math.radians(a-3))), "#7FA8D6", (0, a-3, 0))
-            box((.34, .014, .042), (x, yy, z+.06), "#7FA8D6", (0, a-3, 0))
+            panel(x, yy, z+.06, .34, .42, (0, a-3, 0))
     beam((.9, .9, .1), (.7, .8, 1.72), .07, IRON)
     beam((.5, .9, .1), (.66, .8, 1.68), .07, IRON)
     # The robot arm.
@@ -662,7 +659,7 @@ def brick_pile(x, y, z, w=.46, d=.36, rows=4, colors=("#DC6746", "#C45036", "#EA
     for i in range(rows):
         for j in range(3):
             along = i % 2
-            size = (w/3-.012, d, .1) if along else (w, d/3-.012, .1)
+            size = (w/3-1.7*b.JOINT[0], d, .1) if along else (w, d/3-1.7*b.JOINT[0], .1)
             at = (x-w/2+w*(j+.5)/3, y) if along else (x, y-d/2+d*(j+.5)/3)
             box(size, (*at, z+.1+.108*i), colors[(i*2+j) % 3])
 
@@ -808,7 +805,7 @@ def lean_roof(x0, x1, y_hi, z_hi, y_lo, z_lo, rows, cols, colors, t=.07):
     for i in range(rows):
         f = (i+.5)/rows
         for j in range(cols):
-            box((w-.012, length/rows*1.22, .05), (x0-.03+w*(j+.5), y_hi+(y_lo-y_hi)*f, z_hi+(z_lo-z_hi)*f+t*.5+.03),
+            box((w-1.7*b.JOINT[0], length/rows*1.22, .05), (x0-.03+w*(j+.5), y_hi+(y_lo-y_hi)*f, z_hi+(z_lo-z_hi)*f+t*.5+.03),
                 colors[(i*3+j*7+i*j) % len(colors)], (a-5, 0, 0))
 
 
@@ -1341,7 +1338,7 @@ def quarry_face(colors, green=False, high=1.):
         m = 4 if k < 2 else 3
         for i in range(m):
             dh = .07*((i*2+k) % 3-1)-(.1 if i == m-1 else 0)
-            block(x-w/2+w/m*(i+.5), y, .04, w/m-.012, d, h+dh, colors[(i+k) % 3])
+            block(x-w/2+w/m*(i+.5), y, .04, w/m-1.7*b.JOINT[0], d, h+dh, colors[(i+k) % 3])
         for q in (.35, .7):
             box((w-.04, .014, .035), (x, y-d/2-.004, .04+h*q), colors[3])
     # The left arm of the hill.
@@ -1816,7 +1813,7 @@ def mill_3():
         for i in range(rows):
             f = (i+.5)/rows
             for j in range(cols):
-                box((L/rows*1.16, d/cols-.012, .06), (x+u0+(u1-u0)*f+(.03 if u0 > 0 else -.03), y0-d/2+d*(j+.5)/cols, z0+(z1-z0)*f+.03),
+                box((L/rows*1.16, d/cols-.012, .06), (x+u0+(u1-u0)*f+(.03 if u0 > 0 else -.03), y0-d/2+d*(j+.5)/cols, z0+(z1-z0)*f+.03+.01*i),
                     SLATE[(i*3+j*5+rows) % 4], (0, -a, 0))
     cyl(.075, d+.04, (x, y0, 1.98), SLATE[0], 8, (90, 0, 0))
     for (u0, z0), (u1, z1) in zip(pts, pts[1:]):

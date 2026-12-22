@@ -80,6 +80,10 @@ ROOFS = {
 WALLS = {"timber": "#FFD38A", "stone": "#A69F92", "brick": "#B34B36"}
 
 
+# Half a joint between bricks, boards, slates and planks. 0 in the later ages (see `sturdy` in agekit.py).
+JOINT = [.007]
+
+
 def wall(style, size, loc, original):
     box(size,loc,WALLS.get(style,original))
     if not style:
@@ -110,10 +114,11 @@ def wall(style, size, loc, original):
                     a = b
                     j += 1
                     continue
-                lo = -h/2+h*i/rows+.007
-                hi = -h/2+h*(i+1)/rows-.007
+                g = JOINT[0]
+                lo = -h/2+h*i/rows+g
+                hi = -h/2+h*(i+1)/rows-g
                 k = len(verts)
-                for u,v in ((a+.007,lo),(b-.007,lo),(b-.007,hi),(a+.007,hi)):
+                for u,v in ((a+g,lo),(b-g,lo),(b-g,hi),(a+g,hi)):
                     verts.append((w/2+.004,u,v) if side else (u,-d/2-.004,v))
                 faces.append((k,k+1,k+2,k+3))
                 indices.append((i*3+j*7+i*j)%len(colors))
@@ -272,11 +277,27 @@ def cottage(style=None):
         ball(.043,(-.83+.061*i,-.869,.17+.032*(i%2)),"flower_yellow")
 
 
+LAMP_GLASS = "#FFDC76"  # glows after dark (LIT_COLORS in src/render/pack.ts)
+
+# What is planted for show takes the greens of the trees and bushes beside it (art/woods.py): the greens of common.py are
+# bluer and brighter, and stood out like plastic.
+PLANTED = {"leaf": "#7FA847", "leaf_light": "#A6C65C", "leaf_dark": "#4E7A34", "hedge": "#648E3C"}
+PLANTS = ("garden", "rose_bush", "topiary", "flower_arch", "chapel")
+
+
+COMMON = {key: c.PALETTE[key] for key in PLANTED}
+
+
 def generate(name, build, size, budget, yard=None):
     if c.requested([name]):
         c.reset_scene()
-        build()
-        c.finish_model(name,parts(),(size,size),budget,yard=yard)
+        if name in PLANTS:
+            c.PALETTE.update(PLANTED)  # reset below: every model names its colours itself
+        try:
+            build()
+        finally:
+            c.PALETTE.update(COMMON)
+        c.finish_model(name,parts(),size if isinstance(size,tuple) else (size,size),budget,yard=yard)
 
 
 def era_models(name, build, size=2, styles=ROOFS, budget=2500):
@@ -818,7 +839,7 @@ def bench(x,y):
 
 
 def lamp(x,y,z):
-    cone(.064,.084,.151,(x,y,z), "flower_yellow",4,(0,0,45))
+    cone(.064,.084,.151,(x,y,z), LAMP_GLASS,4,(0,0,45))
     cyl(.077,.04,(x,y,z-.082),"metal_dark",8)
     cone(.113,.037,.07,(x,y,z+.102),"metal_dark",4,(0,0,45))
     ball(.035,(x,y,z+.144),gold)
@@ -1508,10 +1529,13 @@ def chapel():
         start = set(parts())
         arch(y,-.766,.341,.431,.918,slate,.062)
         arch(y,-.804,.383,.32,.811,indigo)
-        arch(y,-.831,.423,.228,.715,"water")
+        arch(y,-.831,.423,.228,.715,"#FFC35B")
+        # Coloured glass in a warm pane: blue below, rose above; the light inside shows between them after dark.
+        for dx,z,col in ((-.062,.55,"water"),(.062,.66,"flower_pink"),(-.062,.9,"flower_pink"),(.062,1.0,"water")):
+            box((.094,.02,.11),(y+dx,-.846,z),col)
         box((.033,.034,.643),(y,-.859,.739),pale)
-        box((.263,.031,.036),(y,-.861,.806),pale)
-        box((.117,.028,.117),(y,-.887,.811),gold,(0,45,0))
+        for z in (.61,.79,.97):
+            box((.263,.031,.03),(y,-.861,z),pale)
         box((.462,.125,.081),(y,-.807,.342),pale)
         turn(set(parts())-start,math.pi/2)
     for i in range(3):
@@ -1535,7 +1559,7 @@ def chapel():
     for i in range(8):
         a = math.pi*i/4
         petal = cyl(.071,.032,(.188*math.sin(a),-1.241,1.592+.188*math.cos(a)),
-                    "water_light" if i%2 else "flower_pink",8,(90,i*45,0))
+                    "#FFF0B8" if i%2 else "flower_pink",8,(90,i*45,0))
         petal.scale.y = 1.52
     cyl(.087,.044,(0,-1.263,1.592),gold,10,(90,0,0))
     for s in (-1,1):
@@ -1552,10 +1576,7 @@ def chapel():
             ball(.063,(.961,y+i*.111,.263+.046*(i==0)),"flower_purple" if i else "flower_white")
 
 
-if c.requested(["chapel"]):
-    c.reset_scene()
-    chapel()
-    c.finish_model("chapel",parts(),(2,3),3500)
+generate("chapel",chapel,(2,3),3500)
 
 
 def bakery(upgraded=False,style=None):
@@ -2014,8 +2035,8 @@ generate("pumpkin_patch_decor",pumpkin_patch_decor,1,400)
 generate("well_bucket",well_bucket,1,400)
 
 
-def civic_clock(r,z,y):
-    for scale,d,col in ((1,0,navy),(.918,.041,gold),(.813,.072,"flower_white")):
+def civic_clock(r,z,y,face="flower_white"):
+    for scale,d,col in ((1,0,navy),(.918,.041,gold),(.813,.072,face)):
         cyl(scale*r,.049,(0,y-d,z),col,16,(90,0,0))
     for i in range(12):
         a = math.pi*i/6
@@ -2168,7 +2189,7 @@ def civic_hall(city):
         box((.029,.091,.346),(.578,y,2.403),"glass")
     for w,z,h,col in ((1.17,1.24,.118,pale),(1.2,1.914,.084,trim),(1.212,2.963,.094,gold)):
         box((w,w,h),(0,-.49,z),col)
-    civic_clock(.367 if city else .464,2.552 if city else 2.403,-1.021)
+    civic_clock(.367 if city else .464,2.552 if city else 2.403,-1.021,"#FFF0B8" if city else "flower_white")
     arch(0,-1.037,.282,.806,.953,pale,.089)
     entrance(0,-1.101,.287,.686,.849)
     for i in range(3):
@@ -2182,7 +2203,15 @@ def civic_hall(city):
                 box((.273,.281,.147),(x,-1.135,z),pale)
         box((2.958,2.721,.148),(0,0,1.967),trim)
         box((2.891,2.672,.068),(0,0,2.074),gold)
-        cone(2.021,1.352,.092,(0,0,2.152),deep_teal,4,(0,0,45))
+        # Seams of folded copper and two skylights: a plain roof was one dark field from above.
+        cone(2.021,1.352,.092,(0,0,2.152),verdigris,4,(0,0,45))
+        for i in range(-3,4):
+            for turned_ in (False,True):
+                p,q = (i*.4,-1.42,2.112),(i*.27,-.97,2.204)
+                beam((-p[1],p[0],p[2]) if turned_ else p,(-q[1],q[0],q[2]) if turned_ else q,.034,"#58ABA1")
+        for x,y in ((.62,.72),(-.62,.72),(.98,-.1)):
+            box((.5,.42,.12),(x,y,2.25),trim)
+            c.mesh([(x-.21,y-.17,2.315),(x+.21,y-.17,2.315),(x+.21,y+.17,2.36),(x-.21,y+.17,2.36)],[(0,1,2,3)],"#FFDE86")
         for x in (-1.217,1.217):
             for y in (-1.123,1.123):
                 box((.22,.22,.117),(x,y,2.204),trim)
@@ -2194,7 +2223,7 @@ def civic_hall(city):
         box((.093,.557,.087),(0,-1.048,3.466),dark)
         bell(0,-1.247,3.108)
         cyl(.897,.094,(0,-.49,3.508),gold,12)
-        for r1,r2,z,h,col in ((.891,.829,3.691,.287,deep_teal),(.829,.637,3.972,.275,verdigris),
+        for r1,r2,z,h,col in ((.891,.829,3.691,.287,verdigris),(.829,.637,3.972,.275,verdigris),
                               (.637,.312,4.211,.205,"#58ABA1"),(.312,.103,4.361,.095,gold)):
             cone(r1,r2,h,(0,-.49,z),col,12)
         for i in range(12):
@@ -2445,7 +2474,7 @@ def festival_string(lanterns):
     for s in (-1,1):
         for w,z,h,col in ((.038,.568,1.136,wood),(.066,.083,.166,dark),
                           (.054,1.098,.082,"roof_red_dark"),(.061,1.16,.047,gold)):
-            box((w,2*w,h),(s*(.5-w/2),0,z),col)
+            box((w,2*w,h),(s*(.5-w/2-(.004 if col==wood else 0)),0,z),col)
     def height(x):
         return .924+.608*x*x
 
@@ -2522,6 +2551,7 @@ def pie_stall():
         box((.202,.657,.049),(x,.039,1.042),tint,(16,0,0))
         prism([(x-.1,.936),(x,.834),(x+.1,.936),(x+.1,.971),(x-.1,.971)],-.267,.028,tint)
     box((.156,.038,.156),(0,-.322,.215),gold,(0,45,0))
+    cone(0,.08,.13,(0,-.16,.75),LAMP_GLASS,4,(0,0,45))
 
 
 generate("bunting",lambda: festival_string(False),1,400)
@@ -2551,7 +2581,10 @@ def festival_tent():
         hem = [(x,y,z-.032) for x,y,z in edge]
         c.mesh(edge+hem,[(j,j+5,j+6,j+1) for j in range(4)],gold)
         x,y,z = point((a+b)/2,1.055,1.039)
-        box((.084,.023,.084),(x,y,z),gold if i%2 else red,(0,45,math.degrees((a+b)/2)))
+        if i%2:
+            ball(.05,(x*.97,y*.97,z-.02),LAMP_GLASS)
+        else:
+            box((.084,.023,.084),(x,y,z),red,(0,45,math.degrees((a+b)/2)))
         if i not in (-1,0):
             wall = [point(t,r,z) for r,z in ((.86,.043),(.791,.53),(.852,1.173)) for t in (a,b)]
             c.mesh(wall,[(0,1,3,2),(2,3,5,4)],"#A93243" if i%2 else "plaster")
@@ -2571,6 +2604,9 @@ def festival_tent():
         box((.279,.168,.077),(s*.42,-.749,.514),gold)
         ball(.059,(s*.409,-.855,.456),"flower_yellow")
         box((.041,.801,.012),(s*.226,-.644,.085),gold)
+    for s in (-1,1):
+        lamp(s*.47,-.86,.9)
+        beam((s*.47,-.75,1.05),(s*.47,-.87,1.05),.03,gold)
     box((.55,.843,.025),(0,-.644,.067),deep_teal)
     for y in (-.972,-.801,-.63):
         box((.093,.093,.015),(0,y,.087),gold,(0,0,45))
@@ -2620,7 +2656,7 @@ def topiary():
     cyl(.222,.048,(0,0,.104),"plaster_warm",10)
     cone(.066,.044,.539,(0,0,.628),"trunk",7)
     crown = ball(.414,(0,0,1.064),"hedge",2)
-    for tint in ("leaf_dark","#82B93E","leaf"):
+    for tint in ("leaf_dark","#9DC257","leaf"):
         crown.data.materials.append(c.mat(tint))
     for p in crown.data.polygons:
         if p.normal.z<-.36:

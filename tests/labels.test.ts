@@ -3,6 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { BUILDINGS, CROPS, ROCK_STONE, TREE_WOOD } from '../src/sim/defs';
+import { villagerName } from '../src/sim/inspect';
 import { TOWNHALL_X, TOWNHALL_Y, emptyState, insertBuilding, newGame, type GameState } from '../src/sim/state';
 import { ask } from './helpers';
 import { spawnCitizen } from '../src/sim/citizens';
@@ -13,6 +14,12 @@ const NO_TRADES = new Map();
 const about = (state: GameState, id: number) => labelOf(state, { type: 'building', id }, NO_TRADES);
 
 describe('labels over small things', () => {
+  it('put away what a festival gave, and do not call it cleared', () => {
+    const state = newGame(7);
+    const owl = insertBuilding(state, 'festival_leaf_owl', TOWNHALL_X + 6, TOWNHALL_Y + 6);
+    expect(about(state, owl.id)).toMatchObject({ kind: 'decor', title: 'Leaf Owl', action: { act: 'clear', text: 'Put away', gains: [] } });
+  });
+
   it('say what clearing something wild brings, and nothing for a building', () => {
     const state = newGame(7);
     for (const [kind, count] of [['tree_oak', TREE_WOOD], ['rock', ROCK_STONE]] as const) {
@@ -51,6 +58,19 @@ describe('labels over small things', () => {
       pen.batchStart = -1e6;
       expect(label()).toMatchObject({ title, facts: [], action: { act: 'collect', label: collect, gains: [brings], go: true } });
     }
+  });
+
+  it('say who has just moved in, by the name the villager keeps', () => {
+    const state = emptyState(7);
+    const home = insertBuilding(state, 'cottage', TOWNHALL_X + 6, TOWNHALL_Y);
+    const { id } = spawnCitizen(state, home);
+    // Not while they are still indoors.
+    expect(labelOf(state, { type: 'newcomer', id }, NO_TRADES)).toBeNull();
+    state.citizens[0]!.hidden = false;
+    const hello = labelOf(state, { type: 'newcomer', id }, NO_TRADES)!;
+    expect(hello).toMatchObject({ title: `Hello, I am ${villagerName(id, state.seed)}!`, facts: [] });
+    expect(hello.action).toBeUndefined();
+    expect(labelOf(state, { type: 'citizen', id }, NO_TRADES)!.title).toBe(villagerName(id, state.seed));
   });
 
   it('keep to at most four facts for a home’s decoration, a villager’s needs and water', () => {
@@ -100,8 +120,9 @@ describe('trade as the menus read it', () => {
     expect(dealOf(state)).toMatchObject({ gives: { count: 40, name: 'food' }, gets: { count: 5, name: 'wood' }, left: 2, why: 'Only 12 in store' });
     state.food = 40;
     expect(dealOf(state)!.why).toBeUndefined();
+    // A full store is no hindrance: what he gives goes in.
     state.wood = state.storage;
-    expect(dealOf(state)!.why).toBe('No room in store');
+    expect(dealOf(state)!.why).toBeUndefined();
     state.merchant.dealsLeft = 0;
     expect(dealOf(state)).toBeNull();
   });

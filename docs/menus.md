@@ -30,13 +30,14 @@ what it does ("Erase it"), close means no, and it takes no yes in its first mome
 |---|---|
 | the town hall | the next hall: one tile per group with its count, villagers, happiness, level and the price |
 | the school | what it teaches, see below |
-| the goal's flag | what the village asks for now and what villagers wish for, each with "Go", or "Give" when the goods are there (a new player's flag shows the way at once) |
+| the goal's flag | what the village asks for now and what villagers wish for, with the season's festival last, each with "Go", or "Give" when the goods are there (a new player's flag shows the way at once) |
 | a villager with a letter | the wishes, theirs first: what each asks for, what it brings, and "Give" or "Show me" |
 | the level | the season, the coming weather, what grows faster and slower now |
 | the face | happiness: what lifts it and which need falls short |
-| the gear | Settings: Play, Looks, Village and Cloud |
-| the clipboard | what villagers wish for, a caravan's order first; over the strip the merchant while he is here and the fish book |
+| the gear | Settings: Play, Looks, Village and Cloud. Five quick taps on the version in Looks bring out the cards for testing (frame meter, crowd test, test page) |
+| the clipboard | what villagers wish for, a caravan's order first; over the strip the season's festival, the merchant while he is here and the fish book |
 | the map | the whole world, see below |
+| a landmark, or its sign on the map | the camera glides there: its four steps, the price and the gift, see below |
 | something small in the village | a label straight over it |
 
 A tile of the town hall that is not full glides to the nearest building that is behind, the next tap to the next one.
@@ -55,18 +56,42 @@ the school. A card says what it does in at most six words (`TechDef.short`), and
 own (`src/ui/techs.ts`), which the page fetches when the first of them shows.
 What a building does by itself is switched on the building, not here.
 
+## A landmark
+
+One strip (`src/ui/landmark.ts`). Over it stand the name and one line of story, at most twelve words. In the row are the
+four steps as pictures of the landmark itself with the present one larger, then the gift with its picture. The green
+button has the price and the time. While villagers work there, a bar and the time that is left stand in its place.
+What cannot be restored yet says the one thing it waits for. The next one that can be worked on has one small sign beside
+it, out there and on the map, never over the village; none while there is work. A gift whose rule the game does not have yet says so.
+
 ## The map is the world
 
 There is no second drawing of the village. The camera flies up until the whole world shows, and a few pins stand on it:
-the town hall, the goal, what is ready, unhappy homes, land for sale with its price, the caravan, and the regions, the
-only ones with a name. A number says how many. A tap on a pin or on any place flies down there; close goes back to
+the town hall, the goal, what is ready, unhappy homes, land for sale with its price, the caravan, the next landmark one
+can work on (one sign, none while there is work), and the regions, the only ones with a name. A number says how many. A tap on a pin or on any place flies down there; close goes back to
 where the player was. Fingers do not move the world up there; pinching in is a tap. Pins are placed one by one at the
 nearest free spot (`spread` in `src/ui/map.ts`), never on each other or on a button.
+
+## Signs over the village
+
+`src/render/signs.ts` chooses them, the renderer only draws them.
+
+- **One cause has one sign**, however many buildings it is about: one ripe field stands for all, one home for all without
+  water. Done there, the sign goes on to the nearest next one. What looks after itself asks for nothing.
+- **At most five**, the most useful first: wishes (those that can be granted before the others), the merchant, the
+  caravan, a full store, ripe crops, full pens, what homes miss, work that goes on. Only what is on the screen counts.
+- From high up only wishes and trade show. While the town hall's strip is open, only the marks of what is behind.
+- **A wish is a bubble**, twice as large and warmer than the round signs, with the picture of what is wanted, and a green
+  tick when it can be given now. Its card in the strip has the same bubble, the villager's name and their words.
+- **A full store** says so twice and nowhere else: its number in coral with a soft pulse, and one box over the barn (the
+  hall before there is one). A tap on either opens the same strip: one sentence and one button (`roomHelp` in
+  `src/ui/play.ts`). It names what can use some of it now, a wish, the next step of an old place or a better building;
+  else what makes room, the barn. A field or a workplace that waits has "Make room" in place of its own button, to the same strip.
 
 ## Labels in the village
 
 A tree, a crop, an animal or a villager gets a label, not a strip (`src/ui/labels.ts`): its name, at most four facts and
-at most one button. It has no box and no close button, and takes no touch but on its button: a tap anywhere else puts it away.
+at most one button. No sign shows through it, and it goes when a strip opens. It has no box and no close button, and takes no touch but on its button: a tap anywhere else puts it away.
 
 ## Buttons
 
@@ -78,15 +103,50 @@ at most one button. It has no box and no close button, and takes no touch but on
 | close | coral | closes; coral is otherwise only for what is missing |
 
 A locked button stays in its place, pale, with a lock and what opens it. While a building is being improved the
-same button is pale and counts down; the quiet sweep over the strip stops the work and gives everything back.
+same place holds "Lend a hand" with the time that is left: a tap takes a few seconds off the work, and it is pale until
+the builders need one again. The quiet sweep over the strip stops the work and gives everything back.
 
 ## The hand
 
+**While a goal or a wish can be done now, the hand is not silent for more than ten seconds, and it leads to the end of the
+action, not only to its first tap.** `tests/guide.test.ts` and `tests/e2e/hand.spec.ts` have a case for each place where
+it once fell silent. So a step is only given when the one after it exists too (`buildFlow` asks for ground first).
+
+- It points at the part of a building that shows: behind a higher roof that is further up or to a side (`pointOn` in the renderer).
+- "Show me" on a wish brings the map to the home and leads to the end of that wish before anything else (`GuideContext.wish`).
+- With something in hand that a villager wishes for by their home, a ring marks the home and green tiles the ground
+  that counts (`wishSpots`, `src/render/spots.ts`).
+- Over a label it waits until the player has read it. It says "Tap to close" only when something waits behind the strip,
+  and leaves a player alone who looks through Build.
+
 While the village is a hamlet the hand (`src/ui/guide.ts`) always has a next step when there is something to do: the goal's,
-or while the goal waits, what is ripe, an empty field, an order that can be filled, one more field. It says so in at
+or while the goal waits, what is ripe, an empty field, a wish that can be granted, one more field, one more home, what
+homes miss. Later it helps with goals and wishes only. It never leads into hunger: food for five minutes stays in the store. It says so in at
 most five words. It shows at once to a player who follows it, and after a pause to one who does not. When what it points
 at is out of sight, it points at the goal, which leads there. It stands right at a card, in front of the tabs.
 `tests/follow.test.ts` plays a player who does only what the hand says.
+
+## Small moments
+
+- **A new village starts quietly** (`src/ui/quiet.ts`): only the level, the goal, the coins, Settings and Build are there. Each
+  other number and button appears when it first means something, with one short message. All of them have their place
+  from the start and only become visible, so nothing moves under a finger. Every other village shows everything.
+- **Newcomers say hello.** The first villager of each of the first five homes steps out, waves and says their name in a
+  label without a button; later one in ten does. The camera never moves for it.
+- **An age begins** (`src/moment.ts`): the light runs over the town, the name stands under the new hall, then the camera goes
+  out for three seconds to what the age brings, with one line of at most seven words, and home to the hall. All numbers,
+  buttons, signs and news step aside for it (`Hud.hush`) and come back after it. One tap ends it at once. It never takes the
+  camera from a player who builds, sows or reads a strip, nor from one whose phone asks for less motion: they see the light and the name.
+- **Back after half an hour or more**, the player reads that the village waited, then the goal. Nothing happens while the game is closed,
+  so no message ever says that something was lost or missed.
+- **What's new is a letter** beside the map. It never opens by itself, and goes once it is read.
+- **Open ground rustles** under a finger, a boat rings its bell. These sounds are softer than any other.
+
+## Improve all
+
+Over a building's strip, left of move and clear, stands one button with how many of its kind are behind the age and the whole
+price ("Improve 8"). One tap begins as many as can be paid; the rest follow as coins come in. Then it says how many are
+to go, with "Stop": no more begin, and what has begun goes on (`allHtml` in `src/ui/details.ts`, rules in `src/sim/improve.ts`).
 
 ## The town hall
 
@@ -108,17 +168,24 @@ brings and counts down, and the quiet sweep stops the work.
   something cannot be done comes at once. They take no touch and go by themselves. Over the map one stands at a time,
   along the bottom, where no pin goes.
 
+## The goal
+
+The goal keeps its words, also with a strip open. When big numbers leave no room beside its flag they are written short
+first (20.2k), and then the words go under the flag (`fit` in `src/ui/topbar.ts`). On a narrow phone the goal stands under the level.
+
 ## Resources
 
 Coins, food and two building materials, the last three with one bar each against one limit. A tap on a number opens
 its strip: where it comes from, how much a minute, what uses it. There is no other store, and nothing is sold from it.
+While nothing in the village makes it, the strip has a button to build what does (`firstMaker` in `src/ui/play.ts`).
 The materials can change name and picture with the era (`EraDef.materials`), so **no menu names one**: ask
 `src/ui/resources.ts`, the only file that knows how the rules store them.
 
 ## Build
 
 Five groups by what the player wants to do (`BUILD_GROUPS` in `src/sim/categories.ts`): **Homes** and what villagers
-need near them, **Farm**, **Work**, **Water**, **Pretty** (plants, street, sights).
+need near them, **Farm**, **Work**, **Water**, **Pretty** (plants, street, sights;
+before them what a festival gave and stands nowhere).
 
 ## Sizes
 
