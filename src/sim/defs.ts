@@ -127,6 +127,8 @@ export type BuildingKind =
   | 'bunting' | 'lantern_string' | 'berry_bush' | 'beehive'
   // What thankful villagers give (see REQUEST_GIFTS): never for sale.
   | 'sunflowers' | 'flower_stump' | 'harvest_crate' | 'paper_lantern'
+  // The two Great Works that stand in the valley (see GREAT_WORKS): never for sale.
+  | 'tower_of_light' | 'sky_lift'
   | FestivalKind
   // Canal tool (marked route dug by villagers into water; see src/sim/state.ts).
   | 'canal';
@@ -308,8 +310,8 @@ export const AGES = 7;
  * that age: coins, and how much of its material; and the experience it gives.
  * What a level gives stands in its row.
  */
-export const IMPROVE_COINS: readonly number[] = [0, 450, 1000, 3600, 5100, 14300, 22000];
-export const IMPROVE_MATERIAL: readonly number[] = [0, 10, 24, 110, 240, 340, 470];
+export const IMPROVE_COINS: readonly number[] = [0, 375, 950, 3450, 5000, 13800, 22000];
+export const IMPROVE_MATERIAL: readonly number[] = [0, 9, 23, 105, 235, 325, 470];
 export const IMPROVE_XP: readonly number[] = [0, 20, 40, 70, 110, 160, 220];
 
 /** A value of a building: the same at every level, or a list with one for each (null where a level has none). */
@@ -678,7 +680,7 @@ const BUILDING_ROWS: Record<FirstKind, BuildingRow> = {
     desc: 'An arched bridge across the pond. Each end must reach the shore or a jetty.',
   },
   jetty: {
-    name: 'Jetty', emoji: '🛶', w: 1, h: 3, category: 'water', level: 3, cost: 60, xp: 5, beauty: 2, beautyRadius: 3,
+    name: 'Jetty', emoji: '🛶', w: 1, h: 3, category: 'water', level: 2, cost: 30, xp: 5, beauty: 2, beautyRadius: 3,
     walkable: true, onWater: 'jetty', fishing: true, leisure: 'swim', leisureRadius: 8,
     desc: 'Planks out over the water: fish from the end, and villagers nearby swim off it on warm clear days.',
   },
@@ -811,6 +813,15 @@ const BUILDING_ROWS: Record<FirstKind, BuildingRow> = {
     name: 'Snow Bear', emoji: '❄️', w: 2, h: 2, cost: 0, level: 1, gift: true,
     category: null, xp: 0, beauty: 6, beautyRadius: 7, light: 2,
     desc: 'Too sleepy to go home, it keeps a lamp of ice for the others. Only the festival has it.',
+  },
+  // The place of a Great Work (see GREAT_WORKS): it costs nothing, there is one of each, and it can be moved like anything else.
+  tower_of_light: {
+    name: 'Tower of Light', emoji: '🌟', w: 3, h: 3, cost: 0, level: 1, era: 4, gift: true, category: null, xp: 0,
+    desc: 'A Great Work in eight steps, built with what your stores have over.',
+  },
+  sky_lift: {
+    name: 'Sky Lift', emoji: '☁️', w: 3, h: 3, cost: 0, level: 1, era: 6, gift: true, category: null, xp: 0,
+    desc: 'A Great Work in eight steps, built with what your stores have over.',
   },
   rock: {
     name: 'Rocks', emoji: '🪨', w: 1, h: 1, category: null, level: 99, cost: 10, xp: 0,
@@ -1396,7 +1407,7 @@ export type ShipAsk =
  * What a ship leaves behind, besides a little experience: coins, other goods,
  * much more experience, every home happier for a while, a small decoration the
  * player puts up, a rare fish for the fish book, or the running research,
- * the longest improvement or a share of a landmark's step done sooner. Few give
+ * the longest improvement done sooner, or goods for the landmark being restored. Few give
  * coins: stores fill up faster than purses do.
  */
 export type ShipGift = 'coins' | 'goods' | 'xp' | 'glad' | 'decor' | 'fish' | 'research' | 'work' | 'landmark';
@@ -1457,11 +1468,12 @@ export const SHIP_REST = 30;
 export const SHIP_STAY = 5 * 60;
 /** What a ship that trades pays above the worth of the goods it takes, in coins, for each era (later ones keep to the last). */
 export const SHIP_PAY: readonly number[] = [40, 120, 230, 400, 350, 480, 640];
-/** The goods any other ship asks for are worth about so many coins (see VALUE), for each era… */
+/**
+ * The goods any other ship asks for are worth about so many coins (see VALUE), for each era. Never a share of what is
+ * there: the wood a slow village saves for its homes would go to sea.
+ */
 export const SHIP_WORTH: readonly number[] = [15, 50, 120, 250, 400, 600, 800];
-/** …or this share of what is there, when that is more: a full store gives more away… */
-export const SHIP_STORE_SHARE = 0.2;
-/** …and none ever asks for more than this share of what the store holds. */
+/** None ever asks for more than this share of what the store holds. */
 export const SHIP_MAX_SHARE = 1 / 3;
 /** Experience every ship brings, for each era, and how many times as much from one that gives it as its thanks. */
 export const SHIP_XP: readonly number[] = [4, 10, 20, 35, 45, 60, 80];
@@ -1482,7 +1494,7 @@ export const SHIP_DOCK_PAY = 0.15;
 /** A scholar's help is worth this much research, and that of builders this much of the longest improvement. */
 export const SHIP_RESEARCH_SECONDS = 2 * 60;
 export const SHIP_WORK_SECONDS = 2 * 60;
-/** A crate for a landmark does this share of the step that is being worked on. */
+/** A crate for a landmark holds this share of all the goods that the step being worked on takes. */
 export const SHIP_CRATE_SHARE = 0.2;
 /** What people come to see, besides what the festivals gave: any level of these. */
 export const SIGHTS: readonly BuildingKind[] = ['windmill', 'water_mill', 'clock_tower', 'fountain', 'statue', 'school', 'tavern', 'beehive', 'boathouse', 'market'];
@@ -2448,14 +2460,20 @@ export const LANDMARK_AREAS = {
 export type LandmarkArea = keyof typeof LANDMARK_AREAS;
 export type LandmarkKind = (typeof LANDMARK_AREAS)[LandmarkArea][number];
 
-/** One step of restoring: clearing it, building it, finishing it. */
-export interface LandmarkStep {
-  /** Paid when it starts: coins and one resource. */
-  coins: number;
-  cost: { what: Stored; amount: number };
-  /** Play time it takes; never above 30 minutes. */
+/**
+ * One step of what the whole village builds together: a landmark's (clearing it, building it, finishing it) or a Great
+ * Work's. It takes goods from the stores and never coins: coins are what a village grows with, and it should not grow later for it.
+ */
+export interface BuildStep {
+  /** Brought in as many trips as it needs (see src/sim/goods.ts). */
+  goods: Partial<Record<Stored, number>>;
+  /** Play time the work takes, as the goods come in; never above 30 minutes. */
   seconds: number;
 }
+/** The villagers keep the food they eat in this many minutes: nothing they build together takes it. */
+export const KEEP_FOOD_MINUTES = 3;
+/** A trip to a site is worth the way from this share of a full store on, or with the last that is missing. */
+export const TRIP_MIN = 0.25;
 
 export interface LandmarkDef {
   kind: LandmarkKind;
@@ -2464,57 +2482,56 @@ export interface LandmarkDef {
   age: number;
   /** A line of its story: at most twelve plain words. */
   story: string;
-  steps: readonly [LandmarkStep, LandmarkStep, LandmarkStep];
+  steps: readonly [BuildStep, BuildStep, BuildStep];
   gift: {
     /** What it gives for good once it is finished: at most six words, with its one number. */
     short: string;
     effect: TechEffect;
-    /** For a gift whose rule the game does not have yet: what it waits for. It gives nothing until this is taken out. */
-    waits?: string;
   };
 }
 
-/** Coins, resource, amount, minutes. */
-type StepRow = readonly [number, Stored, number, number];
-type LandmarkRow = readonly [LandmarkKind, string, number, string, StepRow, StepRow, StepRow, string, TechEffect, string?];
+/** Food, wood, stone, minutes. */
+type StepRow = readonly [number, number, number, number];
+const buildStep = ([food, wood, stone, minutes]: StepRow): BuildStep =>
+  ({ goods: { ...(food ? { food } : {}), ...(wood ? { wood } : {}), ...(stone ? { stone } : {}) }, seconds: minutes * 60 });
+type LandmarkRow = readonly [LandmarkKind, string, number, string, StepRow, StepRow, StepRow, string, TechEffect];
 
 /**
  * All the numbers of the landmarks, in the order they open: name, age, story, the three steps, the gift.
- * Two open in each of the first five ages, and one in each of the last two. They cost few coins, what comes in
- * within two or three minutes of their age: coins are what a village grows with, and it should not grow later for them.
+ * Two open in each of the first five ages, and one in each of the last two, beside its Great Work. Their food is what
+ * a village has over in their age: a store that is always full makes every harvest useless.
  */
 const LANDMARK_ROWS: readonly LandmarkRow[] = [
   ['hollow_tree', 'Hollow Tree', 1, 'Children once slept in this tree when storms came over the valley.',
-    [10, 'food', 15, 2], [15, 'wood', 6, 3], [25, 'wood', 10, 5], 'Berries and mushrooms +25%', effect('yield', ['berry_bush', 'forager_hut'], 0.25)],
+    [30, 16, 0, 2], [150, 20, 0, 3], [300, 30, 0, 5], 'Berries and mushrooms +25%', effect('yield', ['berry_bush', 'forager_hut'], 0.25)],
   ['whale_bones', 'Whale Bones', 1, 'A great whale came to rest here. Rare fish still visit her.',
-    [10, 'food', 20, 2], [20, 'wood', 6, 3], [30, 'wood', 10, 6], 'A rare fish each season', effect('fish', 'season', 1)],
+    [300, 20, 0, 2], [500, 30, 0, 3], [800, 50, 0, 6], 'A rare fish each season', effect('fish', 'season', 1)],
   ['stone_circle', 'Stone Circle', 2, 'Nobody knows who set the stones. On feast days they shine.',
-    [40, 'food', 45, 3], [70, 'food', 70, 5], [120, 'wood', 18, 9], 'Festivals give +20%', effect('pay', 'festivals', 0.2)],
+    [2000, 0, 0, 3], [3500, 0, 0, 5], [5500, 18, 0, 9], 'Festivals give +20%', effect('pay', 'festivals', 0.2)],
   ['sunken_harbour', 'Sunken Harbour', 2, 'One night the sea took the old quay and its last ship.',
-    [45, 'food', 50, 3], [75, 'wood', 14, 5], [125, 'stone', 10, 9], 'Fishing +25%', effect('yield', ['fishing_dock', 'fish'], 0.25)],
+    [2500, 0, 0, 3], [4500, 14, 0, 5], [7000, 0, 10, 9], 'Fishing +25%', effect('yield', ['fishing_dock', 'fish'], 0.25)],
   ['water_wheel', 'Old Water Wheel', 3, 'It sawed the wood for the first houses of the valley.',
-    [200, 'food', 200, 5], [350, 'wood', 40, 8], [550, 'wood', 60, 13], 'Wood +10%', effect('yield', 'wood', 0.1)],
+    [6000, 0, 0, 5], [10000, 40, 0, 8], [15000, 60, 0, 13], 'Wood +10%', effect('yield', 'wood', 0.1)],
   ['hot_spring', 'Hot Spring', 3, 'Shepherds warmed their hands here in the longest winter.',
-    [200, 'food', 200, 5], [350, 'stone', 30, 8], [550, 'stone', 40, 13], 'Homes +5 happy', effect('happy', 'day', 5)],
+    [7000, 0, 0, 5], [11000, 0, 30, 8], [16000, 0, 40, 13], 'Homes +5 happy', effect('happy', 'day', 5)],
   ['ice_cave', 'Ice Cave', 4, 'The ice in this cave has never melted, not even in summer.',
-    [450, 'food', 450, 6], [750, 'wood', 110, 11], [1200, 'stone', 110, 19], 'Food store +15%', effect('store', 'food', 0.15)],
+    [13000, 0, 0, 6], [21000, 110, 0, 11], [30000, 0, 110, 19], 'Food store +15%', effect('store', 'food', 0.15)],
   ['travellers_inn', "Travellers' Inn", 4, 'Its lamp showed the way to everyone who came over the pass.',
-    [450, 'food', 450, 6], [750, 'stone', 80, 11], [1250, 'wood', 140, 20], 'Wishes pay +10%', effect('pay', 'wishes', 0.1)],
+    [14000, 0, 0, 6], [22000, 0, 80, 11], [32000, 140, 0, 20], 'Wishes pay +10%', effect('pay', 'wishes', 0.1)],
   ['old_lighthouse', 'Old Lighthouse', 5, 'For a hundred years its light brought every ship home.',
-    [1000, 'food', 900, 8], [1600, 'stone', 180, 15], [2500, 'stone', 240, 25], 'Ships give 10% more', effect('pay', 'ships', 0.1)],
+    [8000, 0, 0, 8], [13000, 0, 180, 15], [19000, 0, 240, 25], 'Ships give 10% more', effect('pay', 'ships', 0.1)],
   ['stone_bridge', 'Stone Bridge', 5, 'The brook broke it in one night. Caravans still tell of it.',
-    [1000, 'food', 900, 8], [1600, 'wood', 260, 15], [2600, 'stone', 260, 26], 'Caravans 20% sooner', effect('time', 'caravans', 0.2)],
+    [8000, 0, 0, 8], [13000, 260, 0, 15], [19000, 0, 260, 26], 'Caravans 20% sooner', effect('time', 'caravans', 0.2)],
   ['star_watch', 'Star Watch', 6, 'An old woman counted the stars here and drew them all.',
-    [2200, 'food', 1300, 9], [3800, 'stone', 300, 17], [6000, 'wood', 450, 28], 'Research 10% quicker', effect('time', 'research', 0.1)],
+    [25000, 0, 0, 9], [40000, 0, 300, 17], [60000, 450, 0, 28], 'Research 10% quicker', effect('time', 'research', 0.1)],
   ['ancient_gate', 'Gate of the Ancients', 7, 'Those who came first went through it. The sun remembers them.',
-    [3000, 'food', 1600, 10], [5000, 'stone', 380, 18], [8000, 'stone', 480, 30], 'Taxes +5%', effect('pay', 'taxes', 0.05)],
+    [35000, 0, 0, 10], [55000, 0, 380, 18], [80000, 0, 480, 30], 'Taxes +5%', effect('pay', 'taxes', 0.05)],
 ];
 
 export const LANDMARKS: Record<LandmarkKind, LandmarkDef> = Object.fromEntries(LANDMARK_ROWS.map(
-  ([kind, name, age, story, clear, build, finish, short, does, waits]): [LandmarkKind, LandmarkDef] => {
-    const step = ([coins, what, amount, minutes]: StepRow): LandmarkStep => ({ coins, cost: { what, amount }, seconds: minutes * 60 });
-    return [kind, { kind, name, age, story, steps: [step(clear), step(build), step(finish)], gift: { short, effect: does, ...(waits ? { waits } : {}) } }];
-  })) as Record<LandmarkKind, LandmarkDef>;
+  ([kind, name, age, story, clear, build, finish, short, does]): [LandmarkKind, LandmarkDef] =>
+    [kind, { kind, name, age, story, steps: [buildStep(clear), buildStep(build), buildStep(finish)], gift: { short, effect: does } }],
+  )) as Record<LandmarkKind, LandmarkDef>;
 /** In the order they open. */
 export const LANDMARK_KINDS = Object.keys(LANDMARKS) as LandmarkKind[];
 
@@ -2524,6 +2541,59 @@ export const LANDMARK_XP = 10;
 export const LANDMARK_WORKERS = 3;
 /** Share of outings that go to a finished landmark. */
 export const LANDMARK_VISITS = 0.08;
+
+// ---- The Great Works (see src/sim/greatworks.ts) --------------------------------------
+
+/** In the order of their ages. Their models are `<name>_<step>`. */
+export const GREAT_WORK_KINDS = ['tower_of_light', 'wind_garden', 'sky_lift'] as const;
+export type GreatWorkKind = (typeof GREAT_WORK_KINDS)[number];
+/** Steps of each: 0 is nothing yet, 1 to 7 are being built, 8 is finished. */
+export const GREAT_WORK_STEPS = 8;
+/** Tiles a work in the valley takes, each way. */
+export const GREAT_WORK_TILES = 3;
+
+export interface GreatWorkDef {
+  kind: GreatWorkKind;
+  name: string;
+  /** The age it belongs to, from 1: it can be begun once the village has reached that era (age - 1). */
+  age: number;
+  /** What it is, in at most twelve plain words. */
+  story: string;
+  /** One for each of GREAT_WORK_STEPS. */
+  steps: readonly BuildStep[];
+  /** What it gives for good once it is finished. */
+  gift: { short: string; effect: TechEffect };
+}
+
+/** How much of all it takes each step of a Great Work needs (they come to 1), and its minutes. */
+const WORK_SHARES = [0.06, 0.08, 0.1, 0.12, 0.14, 0.15, 0.17, 0.18] as const;
+const WORK_MINUTES = [6, 8, 10, 12, 14, 16, 18, 20] as const;
+/** Two figures are enough for an amount of goods. */
+const plain = (n: number): number => { const unit = 10 ** Math.max(0, Math.floor(Math.log10(Math.max(1, n))) - 1); return Math.round(n / unit) * unit; };
+type GreatWorkRow = readonly [GreatWorkKind, string, number, string, food: number, wood: number, stone: number, string, TechEffect];
+
+/**
+ * All the numbers of the Great Works: name, age, story, all the food, wood and stone it takes, the gift. Each is where the
+ * full stores of its age go: an active village is about as long at it as at the age. Nothing ever waits for one: while there
+ * is a hall to raise, which needs stone, they take none.
+ */
+const GREAT_WORK_ROWS: readonly GreatWorkRow[] = [
+  ['tower_of_light', 'Tower of Light', 5, 'A lily of glass and lamps. At night the whole town shines.',
+    400000, 12000, 0, 'Homes +5 happy', effect('happy', 'day', 5)],
+  ['wind_garden', 'Wind Garden', 6, 'Seven windmills on islands of flowers, out in the sea.',
+    800000, 24000, 0, 'Homes +5 happy', effect('happy', 'day', 5)],
+  ['sky_lift', 'Sky Lift', 7, 'A cabin that rides up to the clouds, and down again.',
+    900000, 35000, 30000, 'Homes +5 happy', effect('happy', 'day', 5)],
+];
+
+export const GREAT_WORKS: Record<GreatWorkKind, GreatWorkDef> = Object.fromEntries(GREAT_WORK_ROWS.map(
+  ([kind, name, age, story, food, wood, stone, short, does]): [GreatWorkKind, GreatWorkDef] => [kind, {
+    kind, name, age, story, gift: { short, effect: does },
+    steps: WORK_SHARES.map((share, i) => buildStep([plain(food * share), plain(wood * share), plain(stone * share), WORK_MINUTES[i]!])),
+  }],
+)) as Record<GreatWorkKind, GreatWorkDef>;
+/** Experience for each step of a Great Work, for each age it belongs to. */
+export const GREAT_WORK_XP = 20;
 
 /** With every post at the school filled, a research takes this much less time: a third at most. */
 export const TEACHERS_QUICKER = 1 / 3;

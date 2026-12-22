@@ -8,13 +8,16 @@ import { ModelLibrary } from './render/models';
 import { loadLand } from './render/terrain';
 import { GameRenderer, MAX_SPAN, type SceneCue } from './render/renderer';
 import { stepsFromLink } from './render/landmarkview';
+import { worksFromLink } from './render/greatworkview';
+import { isGreatWork } from './sim/greatworks';
 import { improveAll, improveAllPlan, stopImproveAll } from './sim/improve';
-import { FINISHED, landmarkError, landmarkReason, landmarkSite, nextLandmark, startRestoring } from './sim/landmarks';
+import { FINISHED } from './sim/landmarks';
+import { bringTo, isWork, siteOf, siteOfGoal, siteSpot, type SiteKind } from './sim/sites';
 import { STEP_WORDS } from './ui/landmark';
 import { greetCitizen, setStressWalkers } from './sim/citizens';
 import {
-  BASE_KIND, BUILDINGS, CROPS, ERAS, FISH, LANDMARKS, MAP_H, MAP_W, REGION_INFO, SHIPS, TECHS, TICK, isKind, FESTIVALS, type BuildingKind, type CropKind,
-  type LandmarkKind, type Stored, type TechKind,
+  BASE_KIND, BUILDINGS, CROPS, ERAS, FISH, GREAT_WORKS, GREAT_WORK_STEPS, LANDMARKS, MAP_H, MAP_W, REGION_INFO, SHIPS, TECHS, TICK, isKind, FESTIVALS, type BuildingKind,
+  type CropKind, type Stored, type TechKind,
 } from './sim/defs';
 import { SEA_VERSION } from './sim/coast';
 import { harbourOpen } from './sim/shore';
@@ -24,7 +27,7 @@ import { fairMorningSeed } from './sim/weather';
 import { regionEra, resourceInfo } from './sim/eras';
 import { neededAges, nextAgeFor } from './sim/looks';
 import { groundFor, isParticular, storeKeeper, type Place } from './sim/places';
-import { edgePush, groundOffset } from './render/view';
+import { edgePush, groundOffset, spanFor } from './render/view';
 import { currentQuest, isEraGoal } from './sim/quests';
 import { assignCrop, switchHands } from './sim/hands';
 import { buildTime, bestSchool, improveTime, reasonText, researchError, startResearch, stopResearch } from './sim/research';
@@ -51,7 +54,7 @@ import { labelOf, type LabelAct, type LabelTarget } from './ui/labels';
 import { pictureOf } from './ui/build';
 import { roomHelp, wishHelp } from './ui/play';
 import { techIcon } from './ui/techs';
-import { formatTime } from './ui/dom';
+import { compact, formatTime } from './ui/dom';
 import { goalPlace, stepPlace } from './ui/goalplace';
 import { Editor } from './ui/editor';
 import { EditStrip } from './ui/editstrip';
@@ -339,9 +342,10 @@ class Game {
         if (switchHands(this.state, id, on)) this.hud.update(this.state);
       },
       research: (tech) => this.research(tech),
+      bringTo: (kind, what) => this.bringTo(kind, what),
+      placeWork: (kind) => this.placeWork(kind),
       changingAge: () => this.pendingEra !== null,
-      openLandmark: (kind) => this.openLandmark(kind),
-      restoreLandmark: (kind) => this.restoreLandmark(kind),
+      openSite: (kind) => this.openSite(kind),
       upgrade: (id, to) => this.upgrade(this.state.byId.get(id) ?? null, to),
       lend: (id) => this.lend(id),
       improveAll: (kind, on) => this.improveAll(kind, on),
@@ -502,13 +506,14 @@ class Game {
       this.frozenAt = Date.now();
       this.contextLost = true;
     });
-    // A step of a landmark is done: the camera glides there, and as it arrives the step springs up.
-    renderer.landmarks.onStep = (site) => {
+    // A step of a landmark or a Great Work is done: the camera glides there, and as it arrives the step springs up.
+    const rises = (site: { x: number; z: number; tall?: number }): void => {
       if (this.editor || this.stroke || this.map.isOpen || this.tool.type !== 'none' || renderer.eraAnimating || this.moment.active) return;
       this.closeBubble();
-      this.glideTo(site.x, site.z, null);
+      this.glideTo(site.x, site.z, site.tall ? this.freeArea() : null, undefined, site.tall);
     };
-    renderer.onLandmark = (step) => this.audio.play(step === FINISHED ? 'era' : 'quest');
+    renderer.landmarks.onStep = renderer.works.onStep = rises;
+    renderer.onRaised = (finished) => this.audio.play(finished ? 'era' : 'quest');
     // The graphics memory was taken away (common after a long time in the
     // background on iOS). Reloading from the save is the reliable way back.
     canvas.addEventListener('webglcontextrestored', () => location.reload());
@@ -1077,14 +1082,18 @@ class Game {
     this.glide = { fromX: view.x, fromZ: view.z, toX: x, toZ: z, t: 0, zoom: { from: view.span, to: span }, seconds: 0.8, end };
   }
 
-  /** Glides ground point (x, y) to the middle of the free part of the screen, coming closer when zoomed far out. */
-  private glideTo(x: number, y: number, free = this.freeArea(), end?: () => void): void {
+  /**
+   * Glides ground point (x, y) to the middle of the free part of the screen, coming closer when zoomed far out.
+   * For something `tall` that stands there it is the middle of it, and the view goes back until all of it shows.
+   */
+  private glideTo(x: number, y: number, free = this.freeArea(), end?: () => void, tall = 0): void {
     const view = this.renderer.view;
-    const span = Math.min(this.renderer.world ? this.before.span : view.span, ZOOM_USUAL);
+    const short = Math.min(stage.width, stage.height);
+    const span = Math.max(Math.min(this.renderer.world ? this.before.span : view.span, ZOOM_USUAL), tall && spanFor(tall, free ? free.b - free.t : stage.height, short));
     const dx = free ? (free.l + free.r - stage.width) / 2 : 0;
     const dy = free ? (free.t + free.b - stage.height) / 2 : 0;
-    const off = groundOffset(dx, dy, span, Math.min(stage.width, stage.height));
-    const to = { x: x - off.x, z: y - off.z };
+    const off = groundOffset(dx, dy, span, short);
+    const to = { x: x - tall / 2 - off.x, z: y - tall / 2 - off.z };
     const far = Math.hypot(to.x - view.x, to.z - view.z);
     this.moment.drop();
     this.glide = {
@@ -1096,8 +1105,8 @@ class Game {
   /** Goes to a place on the map: its building with its panel open, its land with the price, or just there. */
   private goTo(place: Place): void {
     this.setTool({ type: 'none' });
-    if (place.landmark) {
-      this.openLandmark(place.landmark);
+    if (place.site) {
+      this.openSite(place.site);
       return;
     }
     this.closeBubble();
@@ -1221,8 +1230,8 @@ class Game {
       return;
     }
     if (goal?.landmark) {
-      const kind = nextLandmark(this.state);
-      if (kind) this.openLandmark(kind);
+      const kind = siteOfGoal(this.state, goal);
+      if (kind) this.openSite(kind);
       else this.hud.toast(goalWaiting(this.state), 'info');
       this.guide.ask();
       return;
@@ -1687,25 +1696,37 @@ class Game {
     this.scheduleSave();
   }
 
-  /** Goes to a landmark, with its strip open. */
-  private openLandmark(kind: LandmarkKind): void {
-    const site = landmarkSite(this.state, kind);
-    if (!site) return;
+  /** Goes to a landmark or a Great Work, with its strip open; to choosing its place for one that has none. */
+  private openSite(kind: SiteKind): void {
+    const spot = siteSpot(this.state, kind);
+    if (!spot) {
+      this.placeWork(kind);
+      return;
+    }
     this.closeBubble();
-    this.hud.showLandmark(kind);
+    this.hud.showSite(kind);
     this.syncCover();
-    this.glideTo(site.x - 0.6, site.z - 0.6, this.freeArea());
+    this.glideTo(spot.x, spot.y, this.freeArea(), undefined, Math.max(1.2, isWork(kind) ? this.renderer.works.tall(kind) : 0));
   }
 
-  /** Pays for the next step of a landmark and sends the villagers off. */
-  private restoreLandmark(kind: LandmarkKind): void {
-    const why = landmarkError(this.state, kind);
-    if (why !== null || !startRestoring(this.state, kind)) {
-      this.hud.toast(why === 'busy' ? '🔨 One old place at a time' : `🔨 ${LANDMARKS[kind].name}: ${landmarkReason(this.state, kind, why).toLowerCase()}`, 'bad');
+  /** Takes a Great Work in hand, to choose its place. */
+  private placeWork(kind: SiteKind): void {
+    if (siteOf(this.state, kind).why === 'place') this.setTool({ type: 'build', kind: kind as BuildingKind });
+  }
+
+  /** Brings a load from the stores to a landmark or a Great Work: the work goes on as far as the goods reach. */
+  private bringTo(kind: SiteKind, what: Stored): void {
+    const amount = bringTo(this.state, kind, what);
+    if (!amount) {
+      const { name, reason } = siteOf(this.state, kind);
+      this.hud.toast(`🔨 ${name}: ${(reason || 'your stores have nothing to spare').toLowerCase()}`, 'bad');
       this.audio.play('error');
       return;
     }
+    const spot = siteSpot(this.state, kind);
+    if (spot) this.float(spot.x, spot.y, 1.6, `−${compact(amount)} ${resourceInfo(what, this.state.era).emoji}`);
     this.audio.play('place', { pitch: 1.2 });
+    this.hud.update(this.state);
     this.scheduleSave();
   }
 
@@ -1931,6 +1952,7 @@ class Game {
             if (stroke.begun) this.guide.placed();
             // There is only one of it.
             if (BUILDINGS[stroke.kind].gift) this.setTool({ type: 'none' });
+            if (isGreatWork(stroke.kind)) this.openSite(stroke.kind);
           }
         }
       } else if (!stroke.begun) {
@@ -2009,12 +2031,12 @@ class Game {
     const touched = this.renderer.pickBuilding(p.sx, p.sy, this.state);
     const standing = touched.height > 0;
 
-    // A landmark stands past the map's edge, and higher than what is before it.
-    const landmark = this.tool.type !== 'none' ? null
-      : this.renderer.pickLandmarkSign(p.sx, p.sy) ?? (standing ? null : this.renderer.pickLandmark(p.sx, p.sy));
-    if (landmark) {
+    // A landmark stands past the map's edge, and higher than what is before it; a Great Work is drawn apart from the buildings.
+    const site = this.tool.type !== 'none' ? null
+      : this.renderer.pickSign(p.sx, p.sy) ?? (standing ? null : this.renderer.pickLandmark(p.sx, p.sy) ?? this.renderer.pickWork(p.sx, p.sy));
+    if (site) {
       this.audio.play('tap');
-      this.openLandmark(landmark);
+      this.openSite(site);
       return;
     }
 
@@ -2175,6 +2197,11 @@ class Game {
    * buildings open their strip, which puts it away.
    */
   private touch(b: Building, marker = false): void {
+    if (isGreatWork(b.kind)) {
+      this.audio.play('tap');
+      this.openSite(b.kind);
+      return;
+    }
     const c = centreOf(b);
     if (isClearableNature(b.kind)) {
       this.select(null);
@@ -2262,7 +2289,12 @@ class Game {
           break;
         case 'landmark': {
           const { name, gift } = LANDMARKS[event.kind];
-          this.hud.toast(`${name} ${STEP_WORDS[event.step - 1]!.done}${event.step === FINISHED && !gift.waits ? `: ${gift.short}` : ''}`, 'good');
+          this.hud.toast(`${name} ${STEP_WORDS[event.step - 1]!}${event.step === FINISHED ? `: ${gift.short}` : ''}`, 'good');
+          break;
+        }
+        case 'work': {
+          const { name, gift } = GREAT_WORKS[event.kind];
+          this.hud.toast(event.step === GREAT_WORK_STEPS ? `The ${name} is finished: ${gift.short}` : `The ${name} grows: ${event.step} of ${GREAT_WORK_STEPS}`, 'good');
           break;
         }
         case 'guest':
@@ -2646,6 +2678,8 @@ async function boot(): Promise<void> {
     const renderer = new GameRenderer(canvas, models, await land);
     // `?landmarks=3` shows every landmark finished, `?landmarks=hollow_tree:2,ice_cave:1` some of them: only to look at, nothing is saved.
     renderer.testLandmarks = stepsFromLink(location.search);
+    // `?works=5` shows every Great Work at step 5, `?works=tower_of_light:8` one: the same.
+    renderer.testWorks = worksFromLink(location.search);
     const game = new Game(canvas, renderer, loaded, saved, how);
     if (models.missing.length > 0) game.warnMissingModels();
     (window as unknown as { meadowmere: Game }).meadowmere = game;

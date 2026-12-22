@@ -8,13 +8,14 @@
 import {
   BASE_KIND, BUILDINGS, FESTIVALS, FISH, FISH_ORDER, LANDMARKS, REQUEST_GIFTS, SHIPS, SHIPS_AT_ONCE, SHIP_CRATE_SHARE, SHIP_DOCK_PAY, SHIP_FIND_MAX, SHIP_FIND_MIN, SHIP_FIND_REACH,
   SHIP_FIRST, SHIP_MAX_GAP, SHIP_MAX_SHARE, SHIP_MIN_GAP, SHIP_PARTS, SHIP_PAY, SHIP_PRICE_CYCLE, SHIP_PRICE_MAX, SHIP_PRICE_MIN, SHIP_PRICE_STEP,
-  SHIP_RACE_SECONDS, SHIP_REACH_MINUTES, SHIP_RESEARCH_SECONDS, SHIP_REST, SHIP_STAY, SHIP_STORE_SHARE, SHIP_WORK_SECONDS, SHIP_WORTH, SHIP_XP,
+  SHIP_RACE_SECONDS, SHIP_REACH_MINUTES, SHIP_RESEARCH_SECONDS, SHIP_REST, SHIP_STAY, SHIP_WORK_SECONDS, SHIP_WORTH, SHIP_XP,
   SHIP_XP_GIFT, SIGHTS, STORES, TECHS, VALUE,
   type BuildingKind, type FishKind, type ShipGift, type ShipKind, type Stored,
 } from './defs';
 import { resourceInfo } from './eras';
 import { cheer, festivalOn } from './festivals';
-import { nextStep, restoringLeft } from './landmarks';
+import { shareBrought } from './goods';
+import { nextStep } from './landmarks';
 import { gladden } from './requests';
 import { improveTime, payMore, researchWaits, timeShare } from './research';
 import { flows, type Flow } from './resources';
@@ -38,11 +39,10 @@ export function shipMore(state: GameState): number {
 
 type Offer = Pick<Ship, 'need'> & Partial<Ship>;
 
-/** Goods worth about `worth` coins, or `share` of what is there when that is more, that the village can hand over soon; or null. */
-function goods(state: GameState, what: Stored, worth: number, income: Record<Stored, Flow>, share = 0): { what: Stored; need: number } | null {
+/** Goods worth about `worth` coins that the village can hand over soon; or null. */
+function goods(state: GameState, what: Stored, worth: number, income: Record<Stored, Flow>): { what: Stored; need: number } | null {
   if (!makes(state, what)) return null;
-  const about = Math.round(Math.max(worth / VALUE[what], state[what] * share));
-  const need = Math.max(1, Math.min(about, Math.floor(limitOf(state, what) * SHIP_MAX_SHARE)));
+  const need = Math.max(1, Math.min(Math.round(worth / VALUE[what]), Math.floor(limitOf(state, what) * SHIP_MAX_SHARE)));
   return need - state[what] > income[what].income * SHIP_REACH_MINUTES ? null : { what, need };
 }
 
@@ -82,17 +82,22 @@ function longWork(state: GameState): Building | null {
   return best;
 }
 
-/** Seconds of a landmark's step that a crate from the sea saves, or 0 when none is being worked on for so long yet. */
-function crateSeconds(state: GameState): number {
-  if (!state.restoring) return 0;
-  const saved = Math.round(nextStep(state, state.restoring.kind)!.seconds * SHIP_CRATE_SHARE);
-  return restoringLeft(state) > saved ? saved : 0;
+/** The goods in a crate from the sea: a share of all that the running step of a landmark takes, never more than it still needs. Empty when none is being restored, or it has nearly all. */
+function crateGoods(state: GameState): { what: Stored; count: number }[] {
+  const job = state.restoring;
+  const step = job && nextStep(state, job.kind)!;
+  if (!step || shareBrought(step, job) > 1 - SHIP_CRATE_SHARE) return [];
+  return STORES.map((what) => ({ what, count: Math.min(Math.round((step.goods[what] ?? 0) * SHIP_CRATE_SHARE), (step.goods[what] ?? 0) - job.brought[what]) }))
+    .filter(({ count }) => count > 0);
 }
+
+/** What the crate ship wants: of what there is most, but never what the landmark itself takes. Goods for the same goods would be no trade. */
+const forCrate = (state: GameState, plenty: Stored[]): Stored | undefined => plenty.find((what) => !nextStep(state, state.restoring!.kind)!.goods[what]);
 
 /** False while there is nothing that this gift could help. */
 function useful(state: GameState, gives: ShipGift): boolean {
   if (gives === 'research') return state.research !== null && !researchWaits(state);
-  return gives === 'work' ? longWork(state) !== null : gives !== 'landmark' || crateSeconds(state) > 0;
+  return gives === 'work' ? longWork(state) !== null : gives !== 'landmark' || crateGoods(state).length > 0;
 }
 
 /** True when this kind can come now, and what it gives is of use. */
@@ -125,8 +130,11 @@ function offer(state: GameState, kind: ShipKind, income: Record<Stored, Flow>): 
       const count = Math.min(Math.floor((took + pay) / VALUE[gives]), Math.floor(limitOf(state, gives) * SHIP_MAX_SHARE));
       return count * VALUE[gives] > took ? { ...load, gives, count } : null;
     }
-    case 'bring': return goods(state, ask.what === 'most' ? plenty[0]! : ask.what, worth, income, SHIP_STORE_SHARE);
-    case 'race': return goods(state, 'food', worth, income, SHIP_STORE_SHARE);
+    case 'bring': {
+      const what = SHIPS[kind].gives === 'landmark' ? forCrate(state, plenty) : ask.what === 'most' ? plenty[0] : ask.what;
+      return what ? goods(state, what, worth, income) : null;
+    }
+    case 'race': return goods(state, 'food', worth, income);
     case 'parts': return part(state, 1, null, income);
     case 'count': return canFish(state) ? { need: 1 + Math.floor(random(state) * ask.most), from: state.waterside.caught } : null;
     case 'sight': {
@@ -142,7 +150,7 @@ function offer(state: GameState, kind: ShipKind, income: Record<Stored, Flow>): 
 
 /** One part of a big order, of another resource than the last. */
 function part(state: GameState, n: number, last: Stored | null, income: Record<Stored, Flow>): Offer | null {
-  const all = STORES.filter((what) => what !== last).flatMap((what) => goods(state, what, ofEra(SHIP_WORTH, state.era), income, SHIP_STORE_SHARE) ?? []);
+  const all = STORES.filter((what) => what !== last).flatMap((what) => goods(state, what, ofEra(SHIP_WORTH, state.era), income) ?? []);
   const load = all[Math.floor(random(state) * all.length)];
   return load ? { part: n, ...load } : null;
 }
@@ -248,7 +256,7 @@ function thank(state: GameState, slot: ShipSlot, ship: Ship): void {
   if (gives === 'fish') logFish(state, ship.prize as FishKind);
   const work = gives === 'work' ? longWork(state) : null;
   if (work) work.improvement!.startedAt -= SHIP_WORK_SECONDS;
-  if (gives === 'landmark') state.restoring!.done += crateSeconds(state);
+  if (gives === 'landmark') for (const { what, count } of crateGoods(state)) state.restoring!.brought[what] += count;
   if (gives === 'research' && state.research) state.research.done = Math.min(TECHS[state.research.tech].seconds, state.research.done + SHIP_RESEARCH_SECONDS);
   state.events.push({ type: 'ship', ship, coins, gains });
   const next = ask.do === 'parts' && ship.part < SHIP_PARTS ? part(state, ship.part + 1, ship.what, flows(state)) : null;
@@ -357,7 +365,7 @@ function gainsOf(state: GameState, ship: Ship): { emoji: string; text: string }[
     case 'decor': return [{ emoji: BUILDINGS[ship.prize as BuildingKind].emoji, text: BUILDINGS[ship.prize as BuildingKind].name }, xp];
     case 'fish': return [{ emoji: FISH[ship.prize as FishKind].emoji, text: FISH[ship.prize as FishKind].name }, xp];
     case 'xp': return [xp];
-    case 'landmark': return [{ emoji: '🧱', text: `−${Math.max(1, Math.round(crateSeconds(state) / 60))} min` }, xp];
+    case 'landmark': return [...crateGoods(state).map(({ what, count }) => ({ emoji: resourceInfo(what, state.era).emoji, text: `+${count.toLocaleString('en-US')}` })), xp];
     default: return [GAINS[gives], xp];
   }
 }

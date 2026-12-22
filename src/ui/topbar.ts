@@ -27,8 +27,30 @@ const FIXED: readonly [string, IconName][] = [
 const NARROW = 680;
 /** What the goal needs beside the level, in widths of the level's square: flag, count and two lines of words. */
 const GOAL_WIDTH = 5;
-/** And this much more before long numbers come back, so that nothing flips to and fro. */
+/** And this much more before long numbers come back, and before the words go back beside the flag (under it the numbers
+ *  stand closer, see menus.css): more than each of the two takes, or the whole row flips to and fro in every frame. */
 const LONG_NUMBERS = 1.6;
+const WORDS_BESIDE = 0.6;
+
+/** How the row makes room for the goal. */
+export interface Fit { narrow: boolean; short: boolean; under: boolean }
+
+/**
+ * How to make room next, from how it is made now and the widths that gave
+ * (pixels: the whole row, the numbers in it, the level's square). The goal
+ * always keeps its words: with little room the numbers are written short
+ * first, and only if that is not enough the words go under the flag. One step
+ * at a time, because each changes the widths.
+ */
+export function fitGoal(now: Fit, { all, numbers, level }: { all: number; numbers: number; level: number }): Fit {
+  const narrow = all < NARROW;
+  const free = level ? (all - numbers) / level - 1 : Infinity;
+  return {
+    narrow,
+    short: narrow || now.under || free < GOAL_WIDTH + (now.short ? LONG_NUMBERS : 0),
+    under: !narrow && now.short && free < GOAL_WIDTH + (now.under ? WORDS_BESIDE : 0),
+  };
+}
 
 interface Stat {
   el: HTMLElement;
@@ -57,9 +79,7 @@ export class TopBar {
   private orders = $('#btn-orders').querySelector<HTMLElement>('.badge')!;
   private build = $('#toolbar [data-tool="build"]').querySelector<HTMLElement>('.badge')!;
   private ui = $('#ui');
-  private narrow = false;
-  /** Long numbers are written short. */
-  private short = false;
+  private fitted: Fit = { narrow: false, short: false, under: false };
   private questKey = '';
   private questState: GameState | null = null;
   private popKey = '';
@@ -91,14 +111,10 @@ export class TopBar {
   /** What the observer saw last: the width of the whole row, of the numbers in it, and of the level's square. */
   private room = { all: 0, numbers: 0, level: 0 };
 
-  /** The goal always keeps its words: with little room the numbers are written short first, then the words go under the flag. */
   private fit(): void {
-    const { all, numbers, level } = this.room;
-    this.narrow = all < NARROW;
-    toggle(this.ui, 'narrow', this.narrow);
-    const free = level ? (all - numbers) / level - 1 : Infinity;
-    this.short = this.narrow || free < GOAL_WIDTH + (this.short ? LONG_NUMBERS : 0);
-    toggle(this.ui, 'goal-under', !this.narrow && this.short && free < GOAL_WIDTH);
+    this.fitted = fitGoal(this.fitted, this.room);
+    toggle(this.ui, 'narrow', this.fitted.narrow);
+    toggle(this.ui, 'goal-under', this.fitted.under);
   }
 
   /** `clock` is the time as the menus write it, `upgrades` how many buildings can be improved now. */
@@ -106,14 +122,14 @@ export class TopBar {
     this.fit();
     for (const [id, stat] of this.stats) {
       // The three stores have a bar to say how full they are: in the late ages, with a long goal beside them, there is no room for every digit.
-      const write = this.short || id !== 'coins' ? compact : number;
+      const write = this.fitted.short || id !== 'coins' ? compact : number;
       const have = Math.floor(stock(state, id));
       const most = limit(state, id);
       // A material can change its name and picture with the age.
       const look = lookOf(state, id);
       const low = id === 'food' && state.population > 0 && state.food < state.population * 3;
       const full = stuck(state, id);
-      if (have === stat.shown && most === stat.most && look === stat.look && this.short === stat.short && low === stat.low && full === stat.stuck) continue;
+      if (have === stat.shown && most === stat.most && look === stat.look && this.fitted.short === stat.short && low === stat.low && full === stat.stuck) continue;
       setText(stat.value, write(have));
       if (look !== stat.look) {
         stat.look = look;
@@ -126,7 +142,7 @@ export class TopBar {
       stat.most = most;
       stat.low = low;
       stat.stuck = full;
-      stat.short = this.short;
+      stat.short = this.fitted.short;
       setAttr(stat.el, 'aria-label', `${look.name}: ${number(have)}${most === null ? '' : ` of ${number(most)}`}${full ? ', full' : ''}`);
       if (most === null || !stat.bar) continue;
       const fill = `scaleX(${Math.min(1, have / most).toFixed(3)})`;

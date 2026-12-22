@@ -14,14 +14,26 @@ export interface ChangeEntry {
 
 export const CHANGELOG: ChangeEntry[] = [
   {
-    id: '2026-12-23e',
+    id: '2026-12-23g',
     date: '23 December',
     items: [
       'The ships by the coast talk to you now. A bubble over a ship shows what it wants, and each kind has its own name. They bring presents, rare fish and more.',
-      'While you restore an old place, a ship may bring a crate for it. The Old Lighthouse makes every ship give more, the Stone Circle every festival.',
+      'While you restore an old place, a ship may bring a crate of goods for it. The Old Lighthouse makes every ship give more, the Stone Circle every festival.',
       'A present is never lost: put it away, and it waits in Build, under Pretty.',
       'A new village starts with one wish at a time. Your first research brings wood for the barn.',
       'From the Green City on, people in a home you just improved may wish for a lamp, flowers, a tree or a seat beside it. They always give you a present.',
+    ],
+  },
+  {
+    id: '2026-12-23f',
+    date: '23 December',
+    items: [
+      'Three Great Works to build in the last three ages: the Tower of Light, the Wind Garden in the sea and the Sky Lift. Each rises in eight steps.',
+      'Great Works and old places cost no coins now. Tap a crate to bring food, wood or stone from your stores, in as many trips as you like.',
+      'Villagers walk over and hammer while the work goes on.',
+      'A full store, a sign and the hand show you which place can take your goods.',
+      'Improving a building costs a little less in most ages.',
+      'The jetty comes earlier and costs half as much.',
     ],
   },
   {

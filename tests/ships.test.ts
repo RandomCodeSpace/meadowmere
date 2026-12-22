@@ -10,6 +10,7 @@ import { resourceInfo } from '../src/sim/eras';
 import { iconName } from '../src/icons';
 import { toPutUp } from '../src/sim/categories';
 import { stepFestivals } from '../src/sim/festivals';
+import { newJob } from '../src/sim/goods';
 import { gladness } from '../src/sim/requests';
 import { startResearch } from '../src/sim/research';
 import { deserialize, serialize } from '../src/sim/save';
@@ -63,7 +64,7 @@ function ready(state: GameState, kind: ShipKind): void {
     b.improvement = { to: 'barn_5', startedAt: state.time };
     state.sites.push(b);
   }
-  if (gives === 'landmark') state.restoring = { kind: 'old_lighthouse', done: 0 };
+  if (gives === 'landmark') state.restoring = { kind: 'old_lighthouse', ...newJob() };
 }
 
 /** A ship of this kind in the first place at anchor. */
@@ -234,7 +235,7 @@ describe('helping a ship', () => {
       expect(state.xp, kind).toBeGreaterThan(xp);
       expect(state.coins > 5000, kind).toBe(gives === 'coins');
       expect(gladness(state) > 0, kind).toBe(gives === 'glad');
-      expect(toPutUp(state), kind).toEqual(gives === 'decor' ? [s.prize] : []);
+      expect(REQUEST_GIFTS.filter((gift) => toPutUp(state).includes(gift)), kind).toEqual(gives === 'decor' ? [s.prize] : []);
       expect(state.waterside.book[s.prize as FishKind] ?? 0, kind).toBe(gives === 'fish' ? 1 : 0);
       if (gives === 'goods') expect(state[s.gives!], kind).toBe(s.count);
       if (state.festivals.last < 0) expect(state.festivals.bars.reduce((a, b) => a + b, 0), kind).toBeGreaterThan(bar);
@@ -255,21 +256,27 @@ describe('helping a ship', () => {
     for (let i = 0; i < 300; i++) expect(['scholar', 'builders']).not.toContain(makeShip(idle)!.kind);
   });
 
-  it('brings a crate that does a share of a landmark\'s step, and takes nothing when no work is on', () => {
+  it('brings a crate of what a landmark\'s step still needs, for something else, and takes nothing when no work is on', () => {
     const state = village(4);
+    state.landmarks.old_lighthouse = 1;
     const s = ship(state, 'crate');
     expect(shipsOf(state)[0]!.text).toContain(LANDMARKS.old_lighthouse.name);
     const { restoring } = state;
-    const { seconds } = LANDMARKS.old_lighthouse.steps[0];
+    const { food, stone } = LANDMARKS.old_lighthouse.steps[1].goods as { food: number; stone: number };
+    // The step takes food and stone, so the ship asks for wood.
+    expect(s.what).toBe('wood');
+    const wood = state.wood;
     state.restoring = null;
-    const goods = state[s.what!];
-    expect([shipError(state, s), giveShip(state, s.id), state[s.what!]]).toEqual(['idle', null, goods]);
-    // Nearly done: it could save less than its share.
-    state.restoring = { kind: 'old_lighthouse', done: seconds * (1 - SHIP_CRATE_SHARE) };
+    expect([shipError(state, s), giveShip(state, s.id), state.wood]).toEqual(['idle', null, wood]);
+    // It has nearly all: a crate could bring less than its share.
+    state.restoring = { ...restoring!, brought: { food, wood: 0, stone: stone * 0.9 } };
     expect(shipError(state, s)).toBe('idle');
-    state.restoring = restoring;
+    // Never more than is missing.
+    state.restoring = { ...restoring!, brought: { food: food - 7, wood: 0, stone: 0 } };
+    expect(shipsOf(state)[0]!.gains.map((g) => g.text)).toEqual(['+7', `+${stone * SHIP_CRATE_SHARE}`, `+${s.xp}`]);
     expect(giveShip(state, s.id)).toBe(s);
-    expect(state.restoring!.done).toBe(seconds * SHIP_CRATE_SHARE);
+    expect(state.restoring!.brought).toEqual({ food, wood: 0, stone: stone * SHIP_CRATE_SHARE });
+    expect(state.wood).toBe(wood - s.need);
     const idle = village(4);
     for (let i = 0; i < 300; i++) expect(makeShip(idle)!.kind).not.toBe('crate');
   });

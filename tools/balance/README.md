@@ -79,10 +79,10 @@ brought in. Styles find out what the hall or a goal asks for first, then whateve
 at most; casual styles give every field a crop to keep, active styles half of them. Set `research: false`
 on a strategy to play without it (it then stays a hamlet).
 
-The **Landmarks** lines give, for each style, how long the next hall waited for what landmarks had cost (the longest
-of all seeds), how much of the time one was being worked on or could be, and when each was finished
-(`runs[*].landmarks`, kept by `tools/balance/landmarks.ts`). Styles start a step once the purse holds twice its price on
-top of what they save for the hall, or at once when the goal asks for it. Set `landmarks: false` on a strategy to play without;
+The **Landmarks and Great Works** lines give, for each style, how long the next hall waited for wood or stone that had gone
+there (the longest of all seeds), how much of the time a landmark was being worked on or could be, when each was finished, and
+what they took in each age in how many trips (`runs[*].landmarks`, kept by `tools/balance/landmarks.ts`). Styles bring a load
+as soon as the stores can spare one, but no wood or stone that they keep for the goal or the hall. Set `landmarks: false` on a strategy to play without;
 its players pass the landmark goals by, unpaid. Two villages alone move an era by some 3 minutes either way, so
 compare several before believing a difference.
 

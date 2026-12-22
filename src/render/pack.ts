@@ -27,8 +27,8 @@
 // Node runs this file directly in the build tool, so the import names the file in full.
 import {
   ANIMAL_VARIANTS, BOUNDARY_CORNERS, BUILDINGS, FAR_MODELS, CITIZEN_BODIES, CITIZEN_CHILD_HEAD, CITIZEN_HEADS, CITIZEN_JOB_HEADS, CROP_ORDER,
-  FESTIVALS, LANDMARK_KINDS, MODEL_VARIANTS, STAND_INS, STARS,
-  type BuildingKind,
+  FESTIVALS, GREAT_WORK_KINDS, GREAT_WORK_STEPS, LANDMARK_KINDS, MODEL_VARIANTS, STAND_INS, STARS,
+  type BuildingKind, type GreatWorkKind,
 } from '../sim/defs.ts';
 import { LAST_AGE, LOOK_FROM, ageLookOf, caravanModel, citizenModel, cornerModel, familyBase, hallStarsModel, lookKeys, lookModel, lookOf, merchantModel, vehicleModel } from '../sim/looks.ts';
 
@@ -44,13 +44,22 @@ export const AGE_PACK_FILES: readonly string[] = Array.from({ length: LAST_AGE }
 export const LANDMARK_STEPS = 4;
 /** Their models have a pack of their own: only a village that shows landmarks loads it, after the first frame. */
 export const LANDMARK_PACK_FILE = 'models-landmarks.bin';
-export const ALL_PACK_FILES: readonly string[] = [BASE_PACK_FILE, ...AGE_PACK_FILES, LANDMARK_PACK_FILE];
+/** The models of a Great Work (see src/sim/greatworks.ts), `<name>_<step>` from 1 to 8, each with a `_far` (art/build_great_works.py), have a pack for each work: a village loads it when it begins one. */
+export const greatWorkPackFile = (kind: GreatWorkKind): string => `models-${kind}.bin`;
+export const ALL_PACK_FILES: readonly string[] = [BASE_PACK_FILE, ...AGE_PACK_FILES, LANDMARK_PACK_FILE, ...GREAT_WORK_KINDS.map(greatWorkPackFile)];
 
 /** True for a landmark's model, its far model or one of its moving parts. */
 export const isLandmarkModel = (name: string): boolean => LANDMARK_KINDS.some((kind) => name.startsWith(`${kind}_`));
 
 export function landmarkModelKeys(): string[] {
   return LANDMARK_KINDS.flatMap((kind) => Array.from({ length: LANDMARK_STEPS }, (_, step) => [`${kind}_${step}`, `${kind}_${step}_far`]).flat());
+}
+
+/** The Great Work a model, far model or moving part belongs to, or undefined. */
+export const greatWorkOf = (name: string): GreatWorkKind | undefined => GREAT_WORK_KINDS.find((kind) => name.startsWith(`${kind}_`));
+
+export function greatWorkModelKeys(kind: GreatWorkKind): string[] {
+  return Array.from({ length: GREAT_WORK_STEPS }, (_, i) => [`${kind}_${i + 1}`, `${kind}_${i + 1}_far`]).flat();
 }
 
 /** The age pack (1..LAST_AGE) a model or moving part belongs to, or 0 for the base pack. */
@@ -138,6 +147,8 @@ export const LAND_MODELS: readonly string[] = [
 export function allModelKeys(): string[] {
   const keys: string[] = [];
   for (const kind of Object.keys(BUILDINGS) as BuildingKind[]) {
+    // The place of a Great Work is drawn as the step it has come to, from a pack of its own.
+    if ((GREAT_WORK_KINDS as readonly string[]).includes(kind)) continue;
     // A kind with no model of its own yet is drawn with pieces of others (see STAND_INS).
     const standIn = STAND_INS[kind];
     if (standIn) keys.push(...standIn.map((part) => part.model));
@@ -174,12 +185,12 @@ export function allModelKeys(): string[] {
 
 /**
  * The pictures the menus show: every kind the player can build, in the look of
- * each age where it has them, and every landmark at each step. Crops use the
+ * each age where it has them, and every landmark and Great Work at each step. Crops use the
  * harvest icons.
  */
 export function thumbnailKeys(): string[] {
   const keys: string[] = lookKeys(true);
-  keys.push(...landmarkModelKeys().filter((key) => !key.endsWith('_far')));
+  keys.push(...[...landmarkModelKeys(), ...GREAT_WORK_KINDS.flatMap(greatWorkModelKeys)].filter((key) => !key.endsWith('_far')));
   for (const kind of Object.keys(BUILDINGS) as BuildingKind[]) {
     if (pictured(kind) && !LOOK_FROM[familyBase(kind)]) keys.push(kind);
   }
@@ -191,6 +202,7 @@ const pictured = (kind: BuildingKind): boolean => (BUILDINGS[kind].category !== 
 
 /** The picture file of a building in a village of this era (`thumbs/<key>.png`), or null for one that has none. */
 export function thumbnailOf(kind: BuildingKind, era: number): string | null {
+  if ((GREAT_WORK_KINDS as readonly string[]).includes(kind)) return `${kind}_${GREAT_WORK_STEPS}`;
   return lookModel(kind, era) ?? (pictured(kind) ? kind : null);
 }
 

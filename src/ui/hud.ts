@@ -6,12 +6,13 @@
 import type { Cloud, Earlier } from '../cloud/sync';
 import { emblem, icon } from '../icons';
 import {
-  BUILDINGS, TECHS, ERAS, NEED_INFO, isKind, FESTIVALS, type BuildingKind, type CropKind, type NeedKind, type Season, type Stored, type LandmarkKind,
+  BUILDINGS, TECHS, ERAS, NEED_INFO, isKind, FESTIVALS, type BuildingKind, type CropKind, type NeedKind, type Season, type Stored,
   type TechKind, type FestivalKind,
 } from '../sim/defs';
 import type { BackupResult, SaveData } from '../sim/save';
 import { bestSchool } from '../sim/research';
 import { seasonArrival } from '../sim/seasons';
+import type { SiteKind } from '../sim/sites';
 import { canPutUp, givesOf, improvementCost, townHall, upgradeError, type Building, type GameState } from '../sim/state';
 import { seasonAt, skyTime } from '../sim/weather';
 import { BuildStrip, pictureOf } from './build';
@@ -90,10 +91,11 @@ export interface HudHandlers {
   switchHands(id: number, on: boolean): void;
   /** True while the village turns into its next age before the player's eyes. */
   changingAge(): boolean;
-  /** Goes to a landmark, with its strip open. */
-  openLandmark(kind: LandmarkKind): void;
-  /** Pays for the next step of a landmark. */
-  restoreLandmark(kind: LandmarkKind): void;
+  /** Goes to a landmark or a Great Work, with its strip open. */
+  openSite(kind: SiteKind): void;
+  /** Brings goods to a landmark or a Great Work, or takes the work in hand to choose its place. */
+  bringTo(kind: SiteKind, what: Stored): void;
+  placeWork(kind: SiteKind): void;
   /** Starts a research, or stops the one that runs. */
   research(tech: TechKind | null): void;
   /** Goes to a building, wherever it is, and opens its panel. */
@@ -459,12 +461,13 @@ export class Hud {
       const what = ruleName(subject.resource);
       if (what === 'coins') return;
       // The store is full: what uses some of it, or makes room (see roomHelp).
-      const { improve, build, show, wish, landmark } = roomHelp(this.state!, what);
+      const { improve, build, show, wish, ship, site } = roomHelp(this.state!, what);
       if (act === 'upgrade' && improve) this.handlers.upgrade(improve.id, target.dataset.to as BuildingKind);
       else if (act === 'make-room' && build) this.handlers.setTool({ type: 'build', kind: build });
       else if (act !== 'make-room') return;
       else if (wish) this.showOrders(wish);
-      else if (landmark) this.handlers.openLandmark(landmark);
+      else if (ship) this.showShips(ship);
+      else if (site) this.handlers.openSite(site);
       else if (show) this.handlers.show(show);
       return;
     }
@@ -735,9 +738,9 @@ export class Hud {
       : new FishBookView(host));
   }
 
-  /** Opens a landmark's strip. Only main.ts calls this: it brings the place itself into sight. */
-  showLandmark(kind: LandmarkKind): void {
-    this.open(new LandmarkView(kind, this.baseUrl, (which) => this.handlers.restoreLandmark(which)));
+  /** Opens the strip of a landmark or a Great Work. Only main.ts calls this: it brings the place itself into sight. */
+  showSite(kind: SiteKind): void {
+    this.open(new LandmarkView(kind, this.baseUrl, (which, what) => this.handlers.bringTo(which, what), (which) => this.handlers.placeWork(which)));
   }
 
   /** Goes to the school, whose strip says what it teaches, or to building one. */

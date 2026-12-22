@@ -2,9 +2,10 @@
 // things a player could do right now, and the longest a village went with fewer
 // than three of them, or with none.
 
-import { BUILDINGS, CROPS, PLOT_COUNT, REQUESTS, isKind, type BuildingKind } from '../../src/sim/defs';
+import { BUILDINGS, CROPS, MATERIALS, PLOT_COUNT, REQUESTS, isKind, type BuildingKind, type Material, type Stored } from '../../src/sim/defs';
 import { eraNeeds, leftBehind, populationCap } from '../../src/sim/eras';
-import { landmarkError, openLandmarks } from '../../src/sim/landmarks';
+import { openWorks, workCrates, workError } from '../../src/sim/greatworks';
+import { landmarkCrates, landmarkError, openLandmarks } from '../../src/sim/landmarks';
 import { currentQuest, regionsOwned } from '../../src/sim/quests';
 import { canGive } from '../../src/sim/requests';
 import { shipsOf } from '../../src/sim/ships';
@@ -69,6 +70,18 @@ function buildable(state: GameState, kind: BuildingKind): boolean {
     && state.wood >= (def.wood ?? 0) && state.stone >= (def.stone ?? 0) && !atBuildLimit(state, kind);
 }
 
+/** The materials that an improvement, a landmark or a Great Work waits for. */
+export function shortOf(state: GameState): Material[] {
+  const wanted: Partial<Record<Stored, number>>[] = leftBehind(state).flatMap((g) => g.behind).map((id) => improvementCost(state, state.byId.get(id)!.kind));
+  const next = state.restoring?.kind ?? openLandmarks(state)[0];
+  const crates = [...(next ? landmarkCrates(state, next) : []), ...openWorks(state).flatMap((kind) => workCrates(state, kind))];
+  return MATERIALS.filter((what) => wanted.some((cost) => (cost[what] ?? 0) > state[what]) || crates.some((c) => c.what === what && c.need - c.have > state[what]));
+}
+
+/** A wild tree (for wood) or rock (for stone) on the village's own land, or undefined. */
+export const wildTree = (state: GameState, what: Material): Building | undefined =>
+  state.buildings.find((b) => b.id < state.wildBelow && b.kind.startsWith(what === 'wood' ? 'tree_' : 'rock') && tileOwned(state, b.x, b.y));
+
 /** The different useful things to do now. Looking around, or decorating for its own sake, does not count. */
 export function usefulThings(state: GameState): string[] {
   const out: string[] = [];
@@ -100,16 +113,14 @@ export function usefulThings(state: GameState): string[] {
   if (hall && upgradeError(state, hall) === null && eraNeeds(state, state.era + 1).every((n) => n.met)) out.push('raise the hall');
   if (openTechs(state).some((tech) => researchError(state, tech) === null)) out.push('research');
   if (openLandmarks(state).some((kind) => landmarkError(state, kind) === null)) out.push('landmark');
+  if (openWorks(state).some((kind) => [null, 'place'].includes(workError(state, kind)))) out.push('great work');
   if (state.sites.some((b) => canLendHand(state, b))) out.push('hand');
   const goal = currentQuest(state)?.quest.building;
   if (goal && buildable(state, goal)) out.push('goal');
   // What the next hall asks for, or another workplace, helper or store.
   if (WORTH_BUILDING.some((kind) => kind !== goal && buildable(state, kind) && regionOpen(state, kind))) out.push('build');
-  // Wild trees and rocks on the village's own land, while an improvement waits for what they give.
-  const short = leftBehind(state).flatMap((g) => g.behind).map((id) => improvementCost(state, state.byId.get(id)!.kind));
-  for (const [what, wild] of [['wood', 'tree_'], ['stone', 'rock']] as const) {
-    if (short.some((c) => c[what] > state[what]) && state.buildings.some((b) => b.id < state.wildBelow && b.kind.startsWith(wild) && tileOwned(state, b.x, b.y))) out.push(`clear for ${what}`);
-  }
+  // Wild trees and rocks on the village's own land, while something waits for what they give.
+  for (const what of shortOf(state)) if (wildTree(state, what)) out.push(`clear for ${what}`);
   if (state.housing < populationCap(state.era) && goal !== 'cottage' && buildable(state, 'cottage')) out.push('home');
   for (let plot = 0; plot < PLOT_COUNT; plot++) {
     if (landError(state, plot) !== null) continue;

@@ -12,6 +12,7 @@ import { stepShips } from './ships';
 import { stepHands } from './hands';
 import { stepImproveAll } from './improve';
 import { checkQuests } from './quests';
+import { stepWorks } from './greatworks';
 import { stepLandmarks } from './landmarks';
 import { gladness, stepRequests } from './requests';
 import { comfortMore, fishEachSeason, happyMore, payMore, reachMore, stepResearch } from './research';
@@ -221,6 +222,7 @@ function needsTick(state: GameState): void {
   const rain = WEATHER[moment.weather].rain;
   stepResearch(state);
   stepLandmarks(state, fishEachSeason(state));
+  stepWorks(state);
   stepHands(state, rain);
   const food = foodNeed(state);
   const jobs = jobsNeed(state);

@@ -8,10 +8,11 @@ import { giveRequest, requestHave } from '../../src/sim/requests';
 import { doorTile, finishDig } from '../../src/sim/citizens';
 import { assignCrop } from '../../src/sim/hands';
 import { bestSchool, hands, improveTime, keyTechs, known, nextTowards, openTechs, schoolAge } from '../../src/sim/research';
+import { openWorks, workError } from '../../src/sim/greatworks';
 import { before, newActsLog, trackActs, type Before } from './acts';
 import { trackAge, type AgesLog } from './ages';
-import { newLandmarkLog, restoreNext, trackLandmarks, type LandmarkLog } from './landmarks';
-import { newThingsLog, trackThings, type ThingsLog } from './things';
+import { newLandmarkLog, buildTogether, trackLandmarks, type LandmarkLog } from './landmarks';
+import { newThingsLog, shortOf, trackThings, wildTree, type ThingsLog } from './things';
 import { newResearchLog, startNextResearch, techSavings, trackResearch, type ResearchLog } from './research';
 import { QUESTS, currentQuest, goalIndex, isEraGoal } from '../../src/sim/quests';
 import { activeFish, catchFish, collectBatch, fishingSpot, type Fish } from '../../src/sim/water';
@@ -1618,9 +1619,17 @@ function takeOneAction(ctx: ActionCtx): boolean {
   // Quests and land purchases.
   if (spec.followQuests !== false && questBuildAction(ctx)) return true;
   if (researchAction(ctx)) return true;
-  if (spec.landmarks !== false && restoreNext(state, ctx.landmarks, spec.followQuests !== false && !!currentQuest(state)?.quest.landmark, Math.max(reserveForSeeds, eraReserve), materialReserve(state))) {
-    ctx.totalActions++;
-    return true;
+  if (spec.landmarks !== false) {
+    if (buildTogether(state, ctx.landmarks, materialReserve(state))) {
+      ctx.totalActions++;
+      return true;
+    }
+    // A Great Work of the valley wants a place first.
+    const place = openWorks(state).find((kind) => workError(state, kind) === 'place') as BuildingKind | undefined;
+    if (place && tryBuild(state, place)) {
+      ctx.totalActions++;
+      return true;
+    }
   }
   if (tryBuyLand(ctx, Math.max(reserveForSeeds, eraReserve, goalReserve(state, spec)))) return true;
 
@@ -1868,6 +1877,15 @@ function takeOneAction(ctx: ActionCtx): boolean {
   // With nothing better to do, an attentive player lends the builders a hand.
   const site = spec.kind === 'attentive' ? state.sites.find((b) => canLendHand(state, b)) : undefined;
   if (site && lendHand(state, site.id) !== null) {
+    ctx.totalActions++;
+    return true;
+  }
+  // Or clears a tree or a rock, while something waits for the wood or the stone.
+  const wild = spec.kind === 'attentive' ? shortOf(state).map((what) => wildTree(state, what)).find((b) => b) : undefined;
+  if (wild && removeBuilding(state, wild.id)) {
+    ctx.wildIds.delete(wild.id);
+    ctx.wildCleared++;
+    ctx.totalRemoved++;
     ctx.totalActions++;
     return true;
   }

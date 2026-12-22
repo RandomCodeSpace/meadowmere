@@ -1,12 +1,12 @@
 // The landmarks as rules: the table of numbers, restoring one step by step, what
 // each finished one gives, the goals, the villagers who walk out, and saves.
 import { describe, expect, it } from 'vitest';
-import { FESTIVAL_HAPPINESS, FESTIVAL_ORDER, FESTIVAL_POINTS,
-  BASE_STORAGE, BUILDINGS, DAY_SECONDS, ERAS, FISH, LANDMARKS, LANDMARK_KINDS, LANDMARK_WORKERS, LANDMARK_XP, MAP_H, MAP_W, SEASON_DAYS, TECHS, TECH_ORDER,
+import {
+  BASE_STORAGE, BUILDINGS, DAY_SECONDS, ERAS, FESTIVAL_HAPPINESS, FESTIVAL_ORDER, FESTIVAL_POINTS, FISH, LANDMARKS, LANDMARK_KINDS, LANDMARK_WORKERS, LANDMARK_XP, MAP_H, MAP_W, SEASON_DAYS, TECHS, TECH_ORDER, TRIP_MIN,
   type LandmarkKind,
 } from '../src/sim/defs';
 import {
-  FINISHED, landmarkError, landmarkReason, landmarkSite, nextLandmark, openLandmarks, restored, restoringLeft, startRestoring,
+  FINISHED, bringToLandmark, landmarkCrates, landmarkError, landmarkReason, landmarkSite, nextLandmark, openLandmarks, restored, restoringLeft,
 } from '../src/sim/landmarks';
 import { places } from '../src/sim/places';
 import { QUESTS, checkQuests, currentQuest } from '../src/sim/quests';
@@ -35,10 +35,16 @@ function village(era = 0): GameState {
   return state;
 }
 
+/** Brings all that the next step takes. */
+function bringAll(state: GameState, kind: LandmarkKind): void {
+  for (const { what } of landmarkCrates(state, kind)) expect(bringToLandmark(state, kind, what), `${kind} ${what}`).toBeGreaterThan(0);
+  expect(landmarkError(state, kind)).toBe('working');
+}
+
 /** Restores all three steps of a landmark, for real. */
 function restore(state: GameState, kind: LandmarkKind): void {
   for (let s = state.landmarks[kind] ?? 0; s < FINISHED; s++) {
-    expect(startRestoring(state, kind), `${kind} step ${s}`).toBe(true);
+    bringAll(state, kind);
     pass(state, LANDMARKS[kind].steps[s]!.seconds + 1);
   }
   expect(state.landmarks[kind]).toBe(FINISHED);
@@ -60,40 +66,37 @@ describe('the table of landmarks', () => {
       for (let i = 0; i < 3; i++) {
         expect(steps[i]!.seconds, kind).toBeLessThanOrEqual(30 * 60);
         if (i) expect(steps[i]!.seconds, kind).toBeGreaterThan(steps[i - 1]!.seconds);
-        if (i) expect(steps[i]!.coins, kind).toBeGreaterThan(steps[i - 1]!.coins);
+        if (i) expect(steps[i]!.goods.food!, kind).toBeGreaterThan(steps[i - 1]!.goods.food!);
         longest = Math.max(longest, steps[i]!.seconds);
       }
     }
     expect(longest).toBe(30 * 60);
   });
 
-  it('never asks for more than the store holds, nor for much of what the next hall costs', () => {
+  it('asks for much food, no coins, and for little of the wood and stone that the buildings of its age need', () => {
     for (const kind of LANDMARK_KINDS) {
       const { age, steps } = LANDMARKS[kind];
-      let store = BASE_STORAGE;
-      for (let era = 0; era < age; era++) store = BASE_STORAGE + (BUILDINGS[ERAS[era]!.hall].storage ?? 0);
-      const next = BUILDINGS[(ERAS[age] ?? ERAS[ERAS.length - 1])!.hall];
-      for (const { coins, cost } of steps) {
-        expect(cost.amount, kind).toBeLessThanOrEqual(store);
-        expect(coins, kind).toBeLessThanOrEqual(next.cost * 0.36);
-        if (cost.what !== 'food' && next[cost.what]) expect(cost.amount, `${kind} ${cost.what}`).toBeLessThanOrEqual(next[cost.what]!);
+      const store = BASE_STORAGE + (BUILDINGS[ERAS[age - 1]!.hall].storage ?? 0);
+      for (const { goods } of steps) {
+        expect(Object.keys(goods), kind).toContain('food');
+        for (const what of ['wood', 'stone'] as const) expect(goods[what] ?? 0, `${kind} ${what}`).toBeLessThanOrEqual(store * 0.125);
       }
-      expect(steps.reduce((sum, s) => sum + s.coins, 0), kind).toBeLessThanOrEqual(next.cost * 0.65);
     }
   });
 });
 
 describe('restoring a landmark', () => {
-  it('goes step by step: paid when it starts, done in play time, one at a time', () => {
+  it('goes step by step: goods brought from the stores, done in play time, one at a time', () => {
     const state = village(0);
-    const before = { coins: state.coins, food: state.food, xp: state.xp };
+    const before = { coins: state.coins, food: state.food, wood: state.wood, xp: state.xp };
     const [clear] = LANDMARKS.hollow_tree.steps;
-    expect(startRestoring(state, 'hollow_tree')).toBe(true);
-    expect(before.coins - state.coins).toBe(clear.coins);
-    expect(before.food - state.food).toBe(clear.cost.amount);
-    expect(landmarkError(state, 'hollow_tree')).toBe('running');
+    bringAll(state, 'hollow_tree');
+    expect(state.coins).toBe(before.coins);
+    expect(before.food - state.food).toBe(clear.goods.food);
+    expect(before.wood - state.wood).toBe(clear.goods.wood);
+    expect(bringToLandmark(state, 'hollow_tree', 'food')).toBe(0);
     expect(landmarkError(state, 'whale_bones')).toBe('busy');
-    expect(startRestoring(state, 'whale_bones')).toBe(false);
+    expect(bringToLandmark(state, 'whale_bones', 'food')).toBe(0);
     pass(state, clear.seconds - 2);
     expect(state.landmarks.hollow_tree ?? 0).toBe(0);
     expect(restoringLeft(state)).toBeCloseTo(2, 5);
@@ -111,29 +114,59 @@ describe('restoring a landmark', () => {
     const state = village(0);
     expect(landmarkError(state, 'hot_spring')).toBe('era');
     expect(landmarkReason(state, 'hot_spring')).toBe(`Opens in the ${ERAS[2]!.name}`);
-    state.coins = 0;
-    expect(landmarkReason(state, 'hollow_tree')).toBe(`Needs ${LANDMARKS.hollow_tree.steps[0].coins} coins`);
-    state.coins = 1e6;
-    state.food = 3;
-    expect(landmarkReason(state, 'hollow_tree')).toBe(`Needs ${LANDMARKS.hollow_tree.steps[0].cost.amount} food`);
+    state.food = state.wood = 3;
+    expect(landmarkError(state, 'hollow_tree')).toBe('short');
+    expect(landmarkReason(state, 'hollow_tree')).toMatch(/nothing to spare/);
     expect(openLandmarks(state).every((k) => LANDMARKS[k].age === 1)).toBe(true);
     expect(openLandmarks(village(ERAS.length - 1))).toHaveLength(12);
+  });
+
+  it('takes a load as soon as it is worth the way, and goes on as far as the goods reach', () => {
+    const state = village(2);
+    const [clear] = LANDMARKS.water_wheel.steps;
+    const need = clear.goods.food!;
+    const least = Math.ceil(limitOf(state, 'food') * TRIP_MIN);
+    expect(need).toBeGreaterThan(least);
+    state.population = 0;
+    state.food = least - 1;
+    expect(landmarkError(state, 'water_wheel')).toBe('short');
+    state.food = least;
+    expect(landmarkCrates(state, 'water_wheel')).toEqual([{ what: 'food', need, have: 0, now: least }]);
+    expect(bringToLandmark(state, 'water_wheel', 'food')).toBe(least);
+    expect(state.food).toBe(0);
+    pass(state, clear.seconds + 1);
+    expect(state.restoring!.done).toBeGreaterThanOrEqual((clear.seconds * least) / need);
+    expect(state.restoring!.done).toBeLessThan((clear.seconds * least) / need + 1);
+    // The last of it goes along however little it is.
+    state.food = need - least;
+    expect(bringToLandmark(state, 'water_wheel', 'food')).toBe(need - least);
+    pass(state, clear.seconds);
+    expect(state.landmarks.water_wheel).toBe(1);
+  });
+
+  it('leaves the villagers what they eat in the next minutes', () => {
+    const state = village(2);
+    state.population = 100;
+    state.food = 2000;
+    const { now } = landmarkCrates(state, 'water_wheel')[0]!;
+    expect(now).toBeGreaterThan(0);
+    expect(now).toBeLessThan(2000);
   });
 
   it('goes on with one begun before a new one', () => {
     const state = village(2);
     state.landmarks = { hot_spring: 1 };
     expect(nextLandmark(state)).toBe('hot_spring');
-    startRestoring(state, 'water_wheel');
+    bringAll(state, 'water_wheel');
     expect(nextLandmark(state)).toBe('water_wheel');
   });
 
-  it('has a sign on the map for the next one, and none while there is work', () => {
+  it('has a sign on the map for the next one, and none while it needs nothing', () => {
     const state = village(0);
     const [place] = places(state).landmark;
     const site = landmarkSite(state, nextLandmark(state)!)!;
-    expect(place).toMatchObject({ x: site.x, y: site.z, landmark: site.kind });
-    startRestoring(state, site.kind);
+    expect(place).toMatchObject({ x: site.x, y: site.z, site: site.kind });
+    bringAll(state, site.kind);
     expect(places(state).landmark).toHaveLength(0);
   });
 });
@@ -159,7 +192,7 @@ describe('what a finished one gives', () => {
       ['water_wheel', (s) => yieldMore(s, 'woodcutter_lodge')], ['hot_spring', (s) => happyMore(s, false)],
       ['ice_cave', (s) => storeMore(s, 'food')], ['whale_bones', fishEachSeason],
       ['stone_bridge', (s) => 1 - timeShare(s, 'caravans')], ['star_watch', (s) => 1 - timeShare(s, 'research')],
-      ['travellers_inn', (s) => payMore(s, 'wishes')],
+      ['travellers_inn', (s) => payMore(s, 'wishes')], ['stone_circle', (s) => payMore(s, 'festivals')],
     ];
     for (const [kind, ask] of cases) {
       const [without, done] = pair(kind);
@@ -188,10 +221,6 @@ describe('what a finished one gives', () => {
     done.known.add(tech);
     expect(timeShare(without, 'research') - timeShare(done, 'research')).toBeCloseTo(0.1, 9);
     expect(improveTime(done, 'cottage_2')).toBe(improveTime(without, 'cottage_2'));
-  });
-
-  it('waits for no rule any more', () => {
-    expect(LANDMARK_KINDS.filter((k) => LANDMARKS[k].gift.waits)).toEqual([]);
   });
 
   it('lifts homes and fills the basket of a festival by a fifth more with the stone circle', () => {
@@ -244,17 +273,19 @@ describe('the goals', () => {
     checkQuests(state);
   };
 
-  it('ask for the first in the Village, and for more later on', () => {
+  it('ask for the first in the Village, for more later on, and for the Great Works of the last three ages', () => {
     const era = (id: string): number => QUESTS.slice(0, QUESTS.findIndex((q) => q.id === id)).filter((q) => q.era !== undefined).length;
     const goals = QUESTS.filter((q) => q.landmark);
-    expect(goals.map((q) => [q.id, era(q.id)])).toEqual([['landmark1', 1], ['landmark3', 2], ['landmark5', 3], ['landmark8', 4], ['landmarks_all', 6]]);
+    expect(goals.map((q) => [q.id, era(q.id)])).toEqual([
+      ['landmark1', 1], ['landmark3', 2], ['landmark5', 3], ['work_tower_of_light', 4], ['landmark8', 4], ['work_wind_garden', 5], ['work_sky_lift', 6], ['landmarks_all', 6],
+    ]);
   });
 
   it('step back while the villagers are at work, and never show two at once', () => {
     const state = village(1);
     on(state, 'landmark1');
     expect(currentQuest(state)).toMatchObject({ current: 0, target: 3, quest: { id: 'landmark1' } });
-    startRestoring(state, 'hollow_tree');
+    bringAll(state, 'hollow_tree');
     checkQuests(state);
     expect(currentQuest(state)!.quest.landmark).toBeUndefined();
     pass(state, LANDMARKS.hollow_tree.steps[0].seconds + 1);
@@ -266,7 +297,7 @@ describe('the goals', () => {
 
   it('wait while the next step is out of reach', () => {
     const state = village(1);
-    state.coins = 0;
+    state.food = state.wood = state.stone = 0;
     on(state, 'landmark1');
     expect(currentQuest(state)!.quest.id).not.toBe('landmark1');
   });
@@ -290,9 +321,9 @@ describe('the villagers', () => {
     for (const home of at) for (let i = 0; i < 2; i++) spawnCitizen(state, home);
     recompute(state);
     state.quest = QUESTS.length;
-    state.coins = state.food = 1e5;
+    state.wood = state.food = 1e5;
     const kind = 'hollow_tree';
-    startRestoring(state, kind);
+    bringAll(state, kind);
     const site = landmarkSite(state, kind)!;
     let most = 0;
     for (let t = 0; t < 1200; t++) {
@@ -333,11 +364,11 @@ describe('a save', () => {
     const state = village(3);
     state.landmarks = { hollow_tree: 3, ice_cave: 1, water_wheel: 2 };
     state.fishSeason = 4;
-    startRestoring(state, 'ice_cave');
+    expect(bringToLandmark(state, 'ice_cave', 'food')).toBeGreaterThan(0);
     pass(state, 100);
     const again = deserialize(JSON.parse(JSON.stringify(serialize(state, 1))), true)!;
     expect(again.landmarks).toEqual(state.landmarks);
-    expect(again.restoring).toEqual({ kind: 'ice_cave', done: state.restoring!.done });
+    expect(again.restoring).toEqual({ kind: 'ice_cave', done: state.restoring!.done, brought: state.restoring!.brought });
     expect(again.fishSeason).toBe(4);
     const backup = decodeBackup(encodeBackupSync(state, 1));
     return Promise.resolve(backup).then((b) => { expect(b.ok && b.state.landmarks).toEqual(state.landmarks); });
@@ -346,10 +377,25 @@ describe('a save', () => {
   it('that is broken is refused, and an unknown landmark is dropped', () => {
     const good = serialize(village(0), 1);
     const load = (lm: unknown, strict = false): GameState | null => deserialize({ ...JSON.parse(JSON.stringify(good)), lm }, strict);
-    for (const bad of [[], [{}, 0, 0], [{ hollow_tree: 4 }, 0, 0, -1], [{ hollow_tree: -1 }, 0, 0, -1], [{}, 5, 0, -1], [{}, 0, -3, -1], [{}, 0, 0, -2], [null, 0, 0, 0]]) expect(load(bad), JSON.stringify(bad)).toBeNull();
+    for (const bad of [[], [{}, 0, 0], [{ hollow_tree: 4 }, 0, 0, -1], [{ hollow_tree: -1 }, 0, 0, -1], [{}, 5, 0, -1], [{}, 0, -3, -1], [{}, 0, 0, -2], [null, 0, 0, 0], [{}, 0, 0, -1, 0]]) expect(load(bad), JSON.stringify(bad)).toBeNull();
     expect(load([{ atlantis: 2, hollow_tree: 1 }, 0, 0, -1])!.landmarks).toEqual({ hollow_tree: 1 });
     expect(load([{ atlantis: 2 }, 0, 0, -1], true)).toBeNull();
     // Work on one that is finished is not work.
     expect(load([{ hollow_tree: 3 }, 'hollow_tree', 5, -1])!.restoring).toBeNull();
+  });
+
+  it('from the first version of landmarks has paid for its step, and that version reads a save of today', () => {
+    const state = village(3);
+    expect(bringToLandmark(state, 'ice_cave', 'food')).toBeGreaterThan(0);
+    const save = JSON.parse(JSON.stringify(serialize(state, 1)));
+    // That version takes four things in `lm`, and does not look at `lb`.
+    expect(save.lm).toHaveLength(4);
+    expect(save.lb).toEqual([state.restoring!.brought.food, 0, 0]);
+    for (const bad of [[1, 2], [1, 2, -3], 'food']) expect(deserialize({ ...save, lb: bad }), JSON.stringify(bad)).toBeNull();
+    delete save.lb;
+    const paid = deserialize(save, true)!;
+    expect(paid.restoring!.brought).toEqual({ food: 0, wood: 0, stone: 0, ...LANDMARKS.ice_cave.steps[0]!.goods });
+    pass(paid, LANDMARKS.ice_cave.steps[0]!.seconds + 1);
+    expect(paid.landmarks.ice_cave).toBe(1);
   });
 });

@@ -2,15 +2,16 @@
 // Pure rules over the game state; what it looks like is checked in tests/e2e.
 
 import { describe, expect, it } from 'vitest';
-import { BUILDINGS, CROPS, CROP_ORDER, ERAS, MAP_W, REQUEST_NEAR, RESOURCE_INFO } from '../src/sim/defs';
+import { BUILDINGS, CROPS, CROP_ORDER, ERAS, LANDMARKS, LANDMARK_KINDS, MAP_W, REQUEST_NEAR, RESOURCE_INFO } from '../src/sim/defs';
 import { QUESTS, checkQuests } from '../src/sim/quests';
 import {
-  TOWNHALL_X, TOWNHALL_Y, landError, landPrice, markCanal, newGame, placeBuilding, plotIndex, plantCrop, refreshCapacity, removeBuilding, townHall, upgradeBuilding,
+  TOWNHALL_X, TOWNHALL_Y, landError, landPrice, limitOf, markCanal, newGame, placeBuilding, plotIndex, plantCrop, refreshCapacity, removeBuilding, townHall, upgradeBuilding,
   type Building, type GameState,
 } from '../src/sim/state';
 import { orderSource } from '../src/ui/play';
 import { requestsOf, wishSpots } from '../src/sim/requests';
 import { recompute } from '../src/sim/sim';
+import { bringTo, takerOf } from '../src/sim/sites';
 import { cartSpot } from '../src/sim/trade';
 import { activeFish, fishNear, type Fish } from '../src/sim/water';
 import { learn, startResearch } from '../src/sim/research';
@@ -565,5 +566,51 @@ describe('the guide for what the school teaches', () => {
     expect(guideStep(state, none)).toMatchObject({ kind: 'tile', id: field.id });
     expect(guideStep(state, { ...none, selected: field })).toMatchObject({ kind: 'panel', act: 'assign', crop: 'wheat' });
     expect(goalWaiting(state)).toContain('Plant a crop');
+  });
+});
+
+describe('the hand and a store that is nearly full', () => {
+  /** An Electric City with nothing else to do for the hand: the goal waits, and nobody wishes for anything. */
+  function city(): GameState {
+    const state = newGame(7);
+    state.owned.fill(1);
+    state.level = 20;
+    townHall(state)!.kind = ERAS[4]!.hall;
+    state.rev++;
+    state.landmarks = Object.fromEntries(LANDMARK_KINDS.map((kind) => [kind, LANDMARKS[kind].steps.length]));
+    refreshCapacity(state);
+    recompute(state);
+    state.quest = QUESTS.length;
+    for (const slot of state.requests.slots) slot.request = null;
+    state.food = state.wood = state.stone = 0;
+    return state;
+  }
+
+  it('leads to the place of a Great Work, to the work, and to the crate for what is full', () => {
+    const state = city();
+    expect(handStep(state, none)).toBeNull();
+    state.food = limitOf(state, 'food') * 0.95;
+    expect(handStep(state, none)).toMatchObject({ kind: 'tool', tool: 'build', building: 'tower_of_light' });
+    expect(handStep(state, building('tower_of_light'))).toMatchObject({ kind: 'place', building: 'tower_of_light' });
+    const at = handStep(state, building('tower_of_light')) as GuideStep & { kind: 'place' };
+    const spot = siteFor(state, at)!;
+    expect(placeBuilding(state, 'tower_of_light', spot.x, spot.y)).not.toBeNull();
+    expect(handStep(state, none)).toMatchObject({ kind: 'landmark', text: 'Tap the Tower of Light' });
+    const open = { ...none, sheet: 'landmark' };
+    expect(handStep(state, open)).toEqual({ kind: 'sheet', act: 'bring', what: 'food', text: 'Tap to bring it' });
+    expect(bringTo(state, 'tower_of_light', 'food')).toBeGreaterThan(0);
+    // The store has room again: the hand rests.
+    expect(handStep(state, open)).toBeNull();
+    expect(handStep(state, none)).toBeNull();
+    state.wood = limitOf(state, 'wood');
+    expect(handStep(state, open)).toMatchObject({ act: 'bring', what: 'wood' });
+  });
+
+  it('leaves the wood of the first age for the next building', () => {
+    const state = newGame(7);
+    state.quest = QUESTS.findIndex((q) => q.id === 'pop12');
+    state.wood = limitOf(state, 'wood');
+    expect(takerOf(state, 'wood')).toMatchObject({ kind: 'hollow_tree' });
+    expect(handStep(state, none)?.kind).not.toBe('landmark');
   });
 });

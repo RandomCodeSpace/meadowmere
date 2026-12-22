@@ -8,9 +8,10 @@ import parts from '../art/parts.json';
 import buildSource from '../src/ui/build.ts?raw';
 import hudSource from '../src/ui/hud.ts?raw';
 import {
-  ALL_PACK_FILES, BASE_PACK_FILE, LANDMARK_PACK_FILE, agePackFile, allModelKeys, isLandmarkModel, landmarkModelKeys, decodePack, isGzip, packAgeOf, thumbnailKeys,
+  ALL_PACK_FILES, BASE_PACK_FILE, LANDMARK_PACK_FILE, agePackFile, allModelKeys, greatWorkModelKeys, greatWorkOf, greatWorkPackFile, isLandmarkModel,
+  landmarkModelKeys, decodePack, isGzip, packAgeOf, thumbnailKeys,
 } from '../src/render/pack';
-import { BUILDINGS, CITIZEN_BODIES, CITIZEN_HEADS, ERAS, FAR_MODELS, type BuildingKind } from '../src/sim/defs';
+import { BUILDINGS, CITIZEN_BODIES, CITIZEN_HEADS, ERAS, FAR_MODELS, GREAT_WORK_KINDS, type BuildingKind } from '../src/sim/defs';
 import { LAST_AGE, citizenModel, cornerModel, lookKeys, lookModel, lookOf } from '../src/sim/looks';
 import {
   PALETTE_MAX_P99, PALETTE_MAX_RMSE, THUMB_SIZE, bakeGlb, buildModelPack, buildModelPacks, buildThumbnail, decodePng,
@@ -212,7 +213,8 @@ describe('model pack', () => {
         expect(seen.has(m.name), `${m.name} appears in both ${seen.get(m.name)} and ${fileName}`).toBe(false);
         seen.set(m.name, fileName);
         const age = packAgeOf(m.name);
-        expect(fileName, m.name).toBe(isLandmarkModel(m.name) ? LANDMARK_PACK_FILE : age === 0 ? BASE_PACK_FILE : agePackFile(age));
+        const work = greatWorkOf(m.name);
+        expect(fileName, m.name).toBe(work ? greatWorkPackFile(work) : isLandmarkModel(m.name) ? LANDMARK_PACK_FILE : age === 0 ? BASE_PACK_FILE : agePackFile(age));
         // Guard the base pack: no model with an `_a<1..7>` age suffix may ever land in models-base.bin.
         const suffixAge = /_a([1-7])(?:_[2-9])?(?:__|$)/.exec(m.name);
         if (suffixAge) {
@@ -226,13 +228,17 @@ describe('model pack', () => {
     expect(total).toBe(count);
     // Every landmark at every step, light enough up close (its moving parts counted in) and from far away.
     for (const key of landmarkModelKeys()) expect(seen.get(key), key).toBe(LANDMARK_PACK_FILE);
-    const landmarks = files.get(LANDMARK_PACK_FILE)!.bytes;
-    const heavy = new Map<string, number>();
-    for (const m of decodePack(landmarks.buffer.slice(landmarks.byteOffset, landmarks.byteOffset + landmarks.byteLength) as ArrayBuffer)) {
-      const whole = m.name.split('__')[0]!;
-      heavy.set(whole, (heavy.get(whole) ?? 0) + m.positions.length / 9);
+    // And every Great Work, in a pack of its own.
+    for (const kind of GREAT_WORK_KINDS) for (const key of greatWorkModelKeys(kind)) expect(seen.get(key), key).toBe(greatWorkPackFile(kind));
+    for (const [file, near, far] of [[LANDMARK_PACK_FILE, 1500, 60], ...GREAT_WORK_KINDS.map((kind) => [greatWorkPackFile(kind), 2500, 80] as const)] as const) {
+      const { bytes } = files.get(file)!;
+      const heavy = new Map<string, number>();
+      for (const m of decodePack(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer)) {
+        const whole = m.name.split('__')[0]!;
+        heavy.set(whole, (heavy.get(whole) ?? 0) + m.positions.length / 9);
+      }
+      for (const [key, triangles] of heavy) expect(triangles, key).toBeLessThanOrEqual(key.endsWith('_far') ? far : near);
     }
-    for (const [key, triangles] of heavy) expect(triangles, key).toBeLessThanOrEqual(key.endsWith('_far') ? 60 : 1500);
     for (const key of keys) expect(seen.has(key), `missing ${key}`).toBe(true);
     // Every building, fence corner, street piece and villager age look lives in its exact age pack, never models-base.bin.
     for (let era = 0; era < ERAS.length; era++) {

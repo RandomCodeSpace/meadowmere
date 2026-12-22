@@ -38,7 +38,7 @@ what it does ("Erase it"), close means no, and it takes no yes in its first mome
 | the clipboard | what villagers wish for, a caravan's order first; over the strip the ships while one wants something, the season's festival, the merchant while he is here and the fish book |
 | the sign over a ship | the ships that want something, that one first: its name, what it asks for (with what there is only while that is too little), what it gives, how long it waits, and "Give" or "Show me" |
 | the map | the whole world, see below |
-| a landmark, or its sign on the map | the camera glides there: its four steps, the price and the gift, see below |
+| a landmark or a Great Work, or its sign | the camera glides there: its steps, the goods it takes and the gift, see below |
 | something small in the village | a label straight over it |
 
 A tile of the town hall that is not full glides to the nearest building that is behind, the next tap to the next one.
@@ -57,19 +57,22 @@ the school. A card says what it does in at most six words (`TechDef.short`), and
 own (`src/ui/techs.ts`), which the page fetches when the first of them shows.
 What a building does by itself is switched on the building, not here.
 
-## A landmark
+## A landmark or a Great Work
 
-One strip (`src/ui/landmark.ts`). Over it stand the name and one line of story, at most twelve words. In the row are the
-four steps as pictures of the landmark itself with the present one larger, then the gift with its picture. The green
-button has the price and the time. While villagers work there, a bar and the time that is left stand in its place.
-What cannot be restored yet says the one thing it waits for. The next one that can be worked on has one small sign beside
-it, out there and on the map, never over the village; none while there is work. A gift whose rule the game does not have yet says so.
+One strip (`src/ui/landmark.ts`). Over it stand the name, one line of story, at most twelve words, and the gift with its
+picture. In the row are the steps as pictures of the place itself with the present one larger: all four of a landmark, of a
+Great Work how it stands and what it will be, with "4/8" beside its name. Then one crate for each thing the next step takes,
+with how much of it is there. **A crate is green while the stores can spare a load; a tap brings it.** A bar and the time
+that is left stand beside them: the work goes on as far as the goods reach. What is not open yet says the one thing it waits
+for. A Great Work that takes land first says "Choose a place": its card is then the first in Build, under Pretty,
+which opens on it, and costs nothing.
+One small sign stands beside a place that goods can be brought to, one for all such places, and each has its pin on the map; none while there is nothing to bring.
 
 ## The map is the world
 
 There is no second drawing of the village. The camera flies up until the whole world shows, and a few pins stand on it:
-the town hall, the goal, what is ready, unhappy homes, land for sale with its price, the caravan, the next landmark one
-can work on (one sign, none while there is work), and the regions, the only ones with a name. A number says how many. A tap on a pin or on any place flies down there; close goes back to
+the town hall, the goal, what is ready, unhappy homes, land for sale with its price, the caravan, the landmark and the
+Great Works that goods can be brought to, and the regions, the only ones with a name. A number says how many. A tap on a pin or on any place flies down there; close goes back to
 where the player was. Fingers do not move the world up there; pinching in is a tap. Pins are placed one by one at the
 nearest free spot (`spread` in `src/ui/map.ts`), never on each other or on a button.
 
@@ -80,14 +83,14 @@ nearest free spot (`spread` in `src/ui/map.ts`), never on each other or on a but
 - **One cause has one sign**, however many buildings it is about: one ripe field stands for all, one home for all without
   water. Done there, the sign goes on to the nearest next one. What looks after itself asks for nothing.
 - **At most five**, the most useful first: wishes (those that can be granted before the others), the merchant, the
-  caravan, a full store, ripe crops, full pens, what homes miss, work that goes on. Only what is on the screen counts.
+  caravan, a full store, an old place or a Great Work that goods can be brought to, ripe crops, full pens, what homes miss, work that goes on. Only what is on the screen counts.
 - From high up only wishes and trade show. While the town hall's strip is open, only the marks of what is behind.
 - **A wish is a bubble**, twice as large and warmer than the round signs, with the picture of what is wanted, and a green
   tick when it can be given now. Its card in the strip has the same bubble, the villager's name and their words. A ship
   that wants something has the same bubble over it and the same card, with the ship's name.
 - **A full store** says so twice and nowhere else: its number in coral with a soft pulse, and one box over the barn (the
   hall before there is one). A tap on either opens the same strip: one sentence and one button (`roomHelp` in
-  `src/ui/play.ts`). It names what can use some of it now, a wish, the next step of an old place or a better building;
+  `src/ui/play.ts`). It names what can use some of it now, a wish, a ship, an old place or a Great Work (or that one waits for its place), or a better building;
   else what makes room, the barn. A field or a workplace that waits has "Make room" in place of its own button, to the same strip.
 
 ## Labels in the village
@@ -116,6 +119,8 @@ it once fell silent. So a step is only given when the one after it exists too (`
 
 - It points at the part of a building that shows: behind a higher roof that is further up or to a side (`pointOn` in the renderer).
 - "Show me" on a wish brings the map to the home and leads to the end of that wish before anything else (`GuideContext.wish`).
+- When a store is nine tenths full and the goal waits, it leads to the old place or the Great Work that can take the goods,
+  and to the crate there (`fullFlow`); or to a place for a Great Work that has none yet.
 - With something in hand that a villager wishes for by their home, a ring marks the home and green tiles the ground
   that counts (`wishSpots`, `src/render/spots.ts`).
 - Over a label it waits until the player has read it. It says "Tap to close" only when something waits behind the strip,

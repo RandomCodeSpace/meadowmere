@@ -23,7 +23,7 @@ export class ShipsView extends Stall {
 
   update(panel: Panel, state: GameState): void {
     const ships = shipsOf(state).sort((a, b) => Number(b.id === this.first) - Number(a.id === this.first));
-    panel.write(`ships|${ships.map((s) => `${s.id}${s.why}${s.good}${s.text}`).join('|')}`, 'pretty', 'Ships', () => ({
+    panel.write(`ships|${ships.map((s) => `${s.id}${s.why}${s.good}${s.text}${s.kind === 'trader' ? '' : s.gains.map((g) => g.text)}`).join('|')}`, 'pretty', 'Ships', () => ({
       middle: ships.map((s) => this.card(state, s)).join('') || note('boat', 'No ship wants anything just now.'),
       over: stallTabs(state, this.id),
     }));
