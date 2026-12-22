@@ -14,6 +14,8 @@ test('the sign over a ship opens its strip, and a present from the sea is put up
   state.xp = xpForLevel(3);
   state.time = 2000;
   state.food = 60;
+  // The map has its button once this goal is done (see src/ui/quiet.ts).
+  state.goalsPaid = ['pop4'];
   const ship: Ship = { ...NONE, id: 900, kind: 'gardener', until: 2290, what: 'food', need: 30, xp: 4, prize: 'sunflowers' };
   state.ships.slots[0] = { ship, nextAt: 2400 };
   state.ships.last = 'gardener';
