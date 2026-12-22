@@ -10,14 +10,14 @@ import {
   buyPlot, cropStage, harvestCrop, newGame, placeBuilding, plantCrop, plantError, produceReady, upgradeBuilding, waitsForRoom,
   type GameState,
 } from '../src/sim/state';
-import { canFill, fillOrder, swapWithMerchant } from '../src/sim/trade';
+import { fillOrder, swapWithMerchant } from '../src/sim/trade';
 import { collectBatch } from '../src/sim/water';
 import { handStep, siteFor, type GuideContext, type GuideStep } from '../src/ui/guide';
 import { pass } from './helpers';
 
 const MINUTES = 15;
-/** What it takes to see the hand and tap there. */
-const TAP_SECONDS = 2;
+/** What it takes to see the hand and tap there: a quick player, and one who looks about. */
+const PACES = [2, 5];
 
 /** Does what the hand asks for, as a tap in the game would. */
 function obey(state: GameState, ctx: GuideContext, step: GuideStep): void {
@@ -67,7 +67,7 @@ function obey(state: GameState, ctx: GuideContext, step: GuideStep): void {
       else throw new Error(`the hand points at ${step.act}`);
       return rest();
     case 'sheet':
-      if (step.act === 'fill') fillOrder(state, state.orders.find((s) => s.order && canFill(state, s.order))!.order!.id);
+      if (step.act === 'fill') expect(fillOrder(state, step.order!)).toBeTruthy();
       else swapWithMerchant(state);
       return;
     case 'plot': rest(); ctx.plot = step.plots[0]!; return;
@@ -80,8 +80,8 @@ const waiting = (state: GameState): boolean => state.buildings.some((b) => ((b.k
   && !waitsForRoom(state, b) && b.id >= state.wildBelow);
 
 describe('following the hand', () => {
-  for (const seed of [5, 7, 33, 101, 404, 2024]) {
-    it(`leads village ${seed} through its first quarter of an hour without a pause`, () => {
+  for (const pace of PACES) for (const seed of [5, 7, 33, 101, 404, 2024]) {
+    it(`leads village ${seed} through its first quarter of an hour without a pause, at ${pace} seconds a tap`, () => {
       const state = newGame(seed);
       const ctx: GuideContext = { tool: { type: 'none' }, selected: null, sheet: null, plot: null };
       const log: string[] = [];
@@ -117,7 +117,7 @@ describe('following the hand', () => {
         expect(turns, log.slice(-6).join('\n')).toBeLessThan(6);
         log.push(`${Math.floor(state.time / 60)}:${String(Math.floor(state.time % 60)).padStart(2, '0')} ${goal}: ${step.kind} ${step.text}`);
         obey(state, ctx, step);
-        pass(state, TAP_SECONDS);
+        pass(state, pace);
       }
       expect(longest).toBeLessThanOrEqual(5);
       expect(quietest).toBeLessThanOrEqual(30);

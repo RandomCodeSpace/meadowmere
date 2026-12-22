@@ -2026,7 +2026,7 @@ class Game {
     const free = this.freeArea();
     if (!free || !this.inSight(c.x, c.y, free)) return;
     this.newcomer.id = 0;
-    this.renderer.waveCitizen(id);
+    this.renderer.wave(id);
     this.renderer.heartBurst(c.x, c.y, 1.0, 1);
     this.audio.play('voice', { volume: 0.5 });
     this.openBubble({ type: 'newcomer', id }, 3.5);

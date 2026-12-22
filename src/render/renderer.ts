@@ -374,8 +374,8 @@ interface Wiggle {
 }
 
 const WIGGLE_SECONDS = 0.4;
-/** How long a newcomer waves: rocking from side to side with little hops. */
-const WAVE_SECONDS = 1.8;
+/** How often a villager who waves rocks to one side and back, a second. */
+const WAVES = 1.7;
 const LEAF_COLORS = [0x6bb847, 0x8ed45e, 0xc3e069];
 const APPLE_COLOR = 0xe8483c;
 const ROCK_DUST_COLORS = [0xb9b0a1, 0xd8d1c5];
@@ -786,12 +786,13 @@ class Crowd {
     this.pokes.set(id, time);
   }
 
-  /** The villager who waves, and since when. */
-  private waver = { id: 0, at: 0 };
+  /** The villager who waves, since when and for how long. */
+  private waver = { id: 0, at: 0, seconds: 1 };
 
-  wave(id: number, time: number): void {
+  wave(id: number, seconds: number, time: number): void {
     this.waver.id = id;
     this.waver.at = time;
+    this.waver.seconds = seconds;
   }
 
   /** `trades`: the trade of each home near a workplace (see `homeTrades`); some of its villagers wear its hat. */
@@ -853,11 +854,12 @@ class Crowd {
       // Waving: leaning to one side and the other, as it shows on the screen.
       let lean = 0;
       if (c.id === this.waver.id) {
-        const p = (time - this.waver.at) / WAVE_SECONDS;
-        if (p >= 1) this.waver.id = 0;
-        else if (p >= 0) {
-          lean = Math.sin(p * Math.PI * 6) * 0.3 * (1 - p);
-          bob += Math.abs(Math.sin(p * Math.PI * 3)) * 0.12 * (1 - p);
+        const age = time - this.waver.at;
+        const left = 1 - age / this.waver.seconds;
+        if (left <= 0) this.waver.id = 0;
+        else if (age >= 0) {
+          lean = Math.sin(age * WAVES * Math.PI * 2) * 0.3 * Math.min(1, left * 2);
+          bob += Math.abs(Math.sin(age * WAVES * Math.PI)) * 0.1 * Math.min(1, left * 2);
         }
       }
       const cos = Math.cos(yaw) * wide;
@@ -3478,9 +3480,9 @@ export class GameRenderer {
     this.crowd.poke(id, this.clock);
   }
 
-  /** A villager who has just moved in says hello. */
-  waveCitizen(id: number): void {
-    this.crowd.wave(id, this.clock);
+  /** Lets a villager who is out of doors wave for some seconds: one who has just moved in. */
+  wave(id: number, seconds = 2): void {
+    this.crowd.wave(id, seconds, this.clock);
   }
 
   pokeAnimal(penId: number, index: number): void {

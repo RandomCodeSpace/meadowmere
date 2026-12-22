@@ -148,7 +148,7 @@ describe('the hand while the goal waits', () => {
     expect(handStep(state, none)).toBeNull();
     state.stats.filled = 1;
     expect(handStep(state, none)).toMatchObject({ kind: 'tool', tool: 'orders' });
-    expect(handStep(state, { ...none, sheet: 'orders' })).toEqual({ kind: 'sheet', act: 'fill', text: 'Fill this order' });
+    expect(handStep(state, { ...none, sheet: 'orders' })).toMatchObject({ kind: 'sheet', act: 'fill', order: 1, text: 'Fill this order' });
   });
 
   it('keeps something to eat: wheat before slow crops, and no order that would empty the store', () => {
@@ -165,7 +165,7 @@ describe('the hand while the goal waits', () => {
     expect(handStep(state, { tool: { type: 'seed', crop: 'potato' }, selected: null })).toMatchObject({ kind: 'tile' });
     for (const b of state.buildings) if (b.kind === 'field') b.crop ??= { kind: 'wheat', plantedAt: state.time };
     expect(handStep(state, none)).not.toMatchObject({ tool: 'orders' });
-    state.food = 40;
+    state.food = 50;
     expect(handStep(state, none)).toMatchObject({ tool: 'orders' });
   });
 
@@ -191,6 +191,19 @@ describe('the hand while the goal waits', () => {
     expect(handStep(state, { ...none, sheet: 'other' })).toBeNull();
     state.coins = 0;
     expect(handStep(state, { ...none, sheet: 'settings' })).toBeNull();
+  });
+
+  it('sees a new home that nobody wants, whatever the mood of those who live elsewhere', () => {
+    const { state } = waiting();
+    const far = place(state, 'cottage', -4, 7);
+    for (const b of state.buildings) if (b.kind === 'cottage') Object.assign(b, { residents: 4, happiness: 90, needs: { food: 1, water: 1, jobs: 1, market: 0, beauty: 1 } });
+    state.quest = QUESTS.findIndex((q) => q.id === 'pop8');
+    state.population = 4;
+    state.housing = 8;
+    state.happiness = 90;
+    expect(guideStep(state, building('well'))).toBeNull();
+    Object.assign(far, { residents: 0, happiness: 45, needs: { food: 1, water: 0, jobs: 1, market: 0, beauty: 0.4 } });
+    expect(guideStep(state, building('well'))).toMatchObject({ kind: 'place', building: 'well', near: { x: far.x + 1, y: far.y + 1 } });
   });
 
   it('leads unhappy villagers’ goals to what their homes miss most, by the home that misses it', () => {
@@ -270,7 +283,7 @@ describe('the guide for trading, land and the merchant', () => {
     // Now it can be filled: the order board, then Fill on it.
     expect(guideStep(state, none)).toEqual({ kind: 'tool', tool: 'orders', text: 'Tap for orders' });
     expect(goalTool(state)).toBeNull();
-    expect(guideStep(state, { ...none, sheet: 'orders' })).toEqual({ kind: 'sheet', act: 'fill', text: 'Fill this order' });
+    expect(guideStep(state, { ...none, sheet: 'orders' })).toMatchObject({ kind: 'sheet', act: 'fill', order: 1, text: 'Fill this order' });
     // Any other sheet: nothing to point at in it.
     expect(guideStep(state, { ...none, sheet: 'settings' })).toBeNull();
   });

@@ -19,6 +19,7 @@ import { harbourOpen, harbourPlots } from '../sim/shore';
 import { groupOf, isDecoration } from '../sim/categories';
 import { QUESTS, currentQuest, isEraGoal, regionsOwned } from '../sim/quests';
 import { cropSeason, cropsIn, listWords } from '../sim/seasons';
+import { happinessTarget } from '../sim/sim';
 import {
   WAGON_H, WAGON_W, canFill, caravanHere, caravanStop, cartSpot, makes, merchantHere, swapError,
 } from '../sim/trade';
@@ -47,7 +48,8 @@ export type GuideStep =
   | { kind: 'tile'; id: number; text: string }
   /** A button in the open building or land panel; a seed button names its crop. */
   | { kind: 'panel'; act: string; text: string; crop?: CropKind }
-  | { kind: 'sheet'; act: string; text: string }
+  /** A button in an open strip: for an order, that order's. */
+  | { kind: 'sheet'; act: string; order?: number; text: string }
   /** The strip in the way of the next step: its close button. */
   | { kind: 'close'; text: string }
   /** Wild land for sale: the first of these plots that is in sight, nearest the town hall first. */
@@ -145,8 +147,16 @@ const PEOPLE_GOALS: Record<string, { people: number; happy?: number }> = {
   happy80: { people: 12, happy: 80 }, happy90: { people: 40, happy: 90 },
 };
 
+/**
+ * A home with free beds that nobody will move into as things are. The village's
+ * mood does not tell: it is that of those who live there. (A home just built
+ * has no needs worked out yet, food among them.)
+ */
+const unwanted = (state: GameState): Building | undefined => state.buildings.find((b) => b.residents < (BUILDINGS[b.kind].housing ?? 0)
+  && b.needs.food > 0 && b.happiness < MOVE_IN_HAPPINESS && happinessTarget(b.needs) < MOVE_IN_HAPPINESS && !onWildLand(state, b));
+
 /** True when homes are not yet happy enough for such a goal, or for more villagers to move in. */
-const unhappyFor = (state: GameState, goal: { happy?: number }): boolean => state.happiness < Math.max(MOVE_IN_HAPPINESS + 10, goal.happy ?? 0);
+const unhappyFor = (state: GameState, goal: { happy?: number }): boolean => state.happiness < Math.max(MOVE_IN_HAPPINESS + 10, goal.happy ?? 0) || !!unwanted(state);
 
 /** True while the current goal waits for happier homes: the mood strip says what they miss. */
 export function goalMood(state: GameState): boolean {
@@ -154,12 +164,13 @@ export function goalMood(state: GameState): boolean {
   return !!people && state.housing >= people.people && unhappyFor(state, people);
 }
 
-/** Food for this many meals of every villager (three minutes) stays in the store: the hand never leads into hunger. */
-const MEALS = 6;
+/** Food for this many meals of every villager (five minutes) stays in the store: the hand never leads into hunger. */
+const MEALS = 10;
 const hungry = (state: GameState, taken = 0): boolean => state.population > 0 && state.food - taken < state.population * MEALS;
 
-/** True when an order can be filled and leaves the villagers enough to eat. */
-const orderReady = (state: GameState): boolean => state.orders.some(({ order }) => !!order && canFill(state, order) && (order.want !== 'food' || !hungry(state, order.count)));
+/** The first order that can be filled and leaves the villagers enough to eat. */
+const readyOrder = (state: GameState): number | undefined =>
+  state.orders.find(({ order }) => order && canFill(state, order) && (order.want !== 'food' || !hungry(state, order.count)))?.order?.id;
 
 /** Goals before this one are the tutorial: the guide shows for them straight away. */
 export const TUTORIAL_GOALS = QUESTS.findIndex((q) => q.id === 'harvest1') + 1;
@@ -220,9 +231,10 @@ const NEED_BUILDS: Record<NeedKind, readonly BuildingKind[]> = {
   food: ['field'], water: ['well'], jobs: ['market', 'coop', 'field'], market: ['market'], beauty: ['flowerbed', 'bush'],
 };
 
-/** Making homes happier: building what they miss most, by the home that misses it most. */
+/** Making homes happier: building what they miss most, by the home that misses it most. One that stands empty comes first. */
 function needFlow(state: GameState, ctx: GuideContext): GuideStep | null {
-  const homes = state.buildings.filter((b) => BUILDINGS[b.kind].housing);
+  const empty = unwanted(state);
+  const homes = empty ? [empty] : state.buildings.filter((b) => BUILDINGS[b.kind].housing);
   const missing = NEED_ORDER.map((need) => ({
     need, lost: NEED_WEIGHTS[need] * homes.reduce((sum, b) => sum + 1 - b.needs[need], 0),
     home: homes.reduce<Building | undefined>((worst, b) => (worst && worst.needs[need] <= b.needs[need] ? worst : b), undefined),
@@ -303,6 +315,8 @@ function seasonFlow(state: GameState, ctx: GuideContext): GuideStep | null {
 /** How many fields the hand asks for: these to begin with, and one more for every few villagers. */
 const FIRST_FIELDS = 2;
 const VILLAGERS_A_FIELD = 4;
+/** And no more homes than fields can feed, with a player who does other things too. */
+const VILLAGERS_FED = 3;
 /** From this happiness on it leaves the homes as they are. */
 const HAPPY = 80;
 
@@ -325,7 +339,7 @@ function workFlow(state: GameState, ctx: GuideContext): GuideStep | null {
     if (sow) return sow;
   }
   // Orders have a goal of their own first.
-  if (state.stats.filled > 0 && orderReady(state)) return ordersFlow(state, ctx);
+  if (state.stats.filled > 0 && readyOrder(state)) return ordersFlow(state, ctx);
   const fields = state.buildings.filter((b) => b.kind === 'field').length;
   // The coins the goal is saving for stay in the purse.
   const goal = BUILD_GOALS[currentQuest(state)?.quest.id ?? ''];
@@ -336,11 +350,11 @@ function workFlow(state: GameState, ctx: GuideContext): GuideStep | null {
   }
   // No sooner than the player has met the first villagers, and never more than there is food for.
   if (state.quest < TUTORIAL_GOALS || hungry(state)) return null;
-  if (state.housing <= state.population && state.housing < populationCap(state.era) && spare >= BUILDINGS.cottage.cost) {
+  if (state.housing <= state.population && state.housing < Math.min(populationCap(state.era), fields * VILLAGERS_FED) && spare >= BUILDINGS.cottage.cost) {
     const home = buildFlow(state, ctx, 'cottage');
     if (home) return home;
   }
-  return state.happiness < HAPPY && spare >= BUILDINGS.flowerbed.cost ? needFlow(state, ctx) : null;
+  return (state.happiness < HAPPY || unwanted(state)) && spare >= BUILDINGS.flowerbed.cost ? needFlow(state, ctx) : null;
 }
 
 /** True while the player learns the village: until the first town hall. After that the hand helps with goals only. */
@@ -360,7 +374,7 @@ export function handStep(state: GameState, ctx: GuideContext): GuideStep | null 
   // Done: the village is about to notice, and the next goal comes.
   if (!quest || quest.current >= quest.target || ctx.sheet === 'other') return null;
   if (!open) return workFlow(state, ctx);
-  if (ctx.sheet === 'orders' && orderReady(state)) return ordersFlow(state, ctx);
+  if (ctx.sheet === 'orders' && readyOrder(state)) return ordersFlow(state, ctx);
   const bare: GuideContext = { tool: { type: 'none' }, selected: null };
   return guideStep(state, bare) ?? workFlow(state, bare) ? { kind: 'close', text: 'Tap to close' } : null;
 }
@@ -391,10 +405,10 @@ export function neededResource(state: GameState): Stored | null {
 function ordersFlow(state: GameState, ctx: GuideContext): GuideStep | null {
   const h = hall(state);
   if (!h) return null;
-  const fillable = orderReady(state);
-  if (ctx.sheet === 'orders') return fillable ? { kind: 'sheet', act: 'fill', text: 'Fill this order' } : null;
+  const order = readyOrder(state);
+  if (ctx.sheet === 'orders') return order ? { kind: 'sheet', act: 'fill', order, text: 'Fill this order' } : null;
   if (ctx.sheet) return null;
-  if (fillable) {
+  if (order) {
     if (ctx.tool.type !== 'none') return doneStep(ctx.tool);
     return ctx.selected ? null : { kind: 'tool', tool: 'orders', text: 'Tap for orders' };
   }
@@ -474,7 +488,7 @@ function caravanFlow(state: GameState, ctx: GuideContext): GuideStep | null {
   const order = state.caravan.order;
   if (!stop || !order || !caravanHere(state)) return null;
   const ready = canFill(state, order);
-  if (ctx.sheet === 'orders') return ready ? { kind: 'sheet', act: 'fill', text: 'Fill the caravan' } : null;
+  if (ctx.sheet === 'orders') return ready ? { kind: 'sheet', act: 'fill', order: order.id, text: 'Fill the caravan' } : null;
   if (ctx.sheet || !ready) return null;
   if (ctx.tool.type !== 'none') return doneStep(ctx.tool);
   return ctx.selected ? null : { kind: 'tile', id: stop.id, text: 'Tap the caravan' };
@@ -545,7 +559,7 @@ export function guideStep(state: GameState, ctx: GuideContext): GuideStep | null
       return plantFlow(state, ctx) ?? buildFlow(state, ctx, 'field');
     }
     case 'collect5': {
-      const pen = nearest(state, (b) => produceReady(state, b));
+      const pen = nearest(state, (b) => produceReady(state, b) && !waitsForRoom(state, b));
       return pen ? gatherFlow(ctx, pen, 'collect', 'Tap to collect', 'Tap Collect') : null;
     }
     case 'upgrade': {
@@ -821,7 +835,7 @@ function stepKey(step: GuideStep | null): string {
     case 'tile': return `tile:${step.id}`;
     case 'panel': return `panel:${step.act}:${step.crop ?? ''}`;
     case 'seed': return `seed:${step.crop}`;
-    case 'sheet': return `sheet:${step.act}`;
+    case 'sheet': return `sheet:${step.act}:${step.order ?? ''}`;
     case 'close': return 'close';
     case 'plot': return 'plot';
     case 'wagon': return 'wagon';
@@ -1024,7 +1038,7 @@ export class Guide {
         case 'seed': target = document.querySelector(`#cards [data-crop="${step.crop}"]`); break;
         case 'sheet': {
           // The last enabled one: "Sell all" rather than "Sell 1", the bigger sale to the merchant.
-          const buttons = document.querySelectorAll(`#panel [data-act="${step.act}"]:not([disabled])`);
+          const buttons = document.querySelectorAll(`#panel [data-act="${step.act}"]${step.order ? `[data-order="${step.order}"]` : ''}:not([disabled])`);
           target = buttons[buttons.length - 1] ?? null;
           break;
         }
