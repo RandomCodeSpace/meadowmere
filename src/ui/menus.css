@@ -636,14 +636,15 @@
 #panel[data-view="landmark"] .middle { justify-content: flex-start; }
 .strip .over .tale { flex-wrap: wrap; align-items: baseline; gap: 0 calc(9 * var(--u)); max-width: calc(690 * var(--u)); line-height: 1.2; white-space: normal; }
 .strip .over .tale > span { font-size: calc(14.5 * var(--u)); font-weight: 700; }
-.strip .phases { display: flex; align-items: flex-end; gap: calc(4 * var(--u)); margin: 0; padding: 0 0 0 calc(4 * var(--u)); list-style: none; }
-.strip .phase { position: relative; flex: none; display: grid; place-items: center; width: calc(62 * var(--u)); height: calc(56 * var(--u)); border-radius: 6px; opacity: 0.55; }
-.strip .phase .pic { width: calc(58 * var(--u)); height: calc(58 * var(--u)); object-fit: contain; }
-.strip .phase .art { position: absolute; right: calc(-1 * var(--u)); bottom: 0; width: calc(18 * var(--u)); height: calc(18 * var(--u)); }
+/* Their own unit: on a small phone they make room for the words of the gift. */
+.strip .phases { --p: min(var(--u), calc((100cqw - var(--safe-left) - var(--safe-right) - 250px) / 506)); display: flex; align-items: flex-end; gap: calc(4 * var(--u)); margin: 0; padding: 0 0 0 calc(4 * var(--u)); list-style: none; }
+.strip .phase { position: relative; flex: none; display: grid; place-items: center; width: calc(62 * var(--p)); height: calc(56 * var(--p)); border-radius: 6px; opacity: 0.55; }
+.strip .phase .pic { width: calc(58 * var(--p)); height: calc(58 * var(--p)); object-fit: contain; }
+.strip .phase .art { position: absolute; right: calc(-1 * var(--p)); bottom: 0; width: calc(18 * var(--p)); height: calc(18 * var(--p)); }
 .strip .phase.past { opacity: 0.85; }
 /* As it stands now, larger than the others; and what the villagers are at. */
-.strip .phase.now { width: calc(76 * var(--u)); opacity: 1; background: var(--paper); box-shadow: 0 calc(2 * var(--u)) 0 #c4d195; }
-.strip .phase.now .pic { width: calc(74 * var(--u)); height: calc(74 * var(--u)); margin-top: calc(-18 * var(--u)); }
+.strip .phase.now { width: calc(76 * var(--p)); opacity: 1; background: var(--paper); box-shadow: 0 calc(2 * var(--p)) 0 #c4d195; }
+.strip .phase.now .pic { width: calc(74 * var(--p)); height: calc(74 * var(--p)); margin-top: calc(-18 * var(--p)); }
 .strip .phase.next { opacity: 1; background: #fff0c4; box-shadow: 0 calc(2 * var(--u)) 0 #dcb75c; }
 .strip .gift { flex: none; display: flex; align-items: center; gap: calc(5 * var(--u)); margin-left: calc(8 * var(--u)); white-space: nowrap; }
 .strip .gift > .art { width: calc(34 * var(--u)); height: calc(34 * var(--u)); }

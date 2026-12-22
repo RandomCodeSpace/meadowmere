@@ -47,7 +47,7 @@ export class LandmarkView implements PanelView {
         + STEP_NAMES.map((words, step) => `<li class="phase${step < at ? ' past' : step === at ? ' now' : running && step === at + 1 ? ' next' : ''}" aria-label="${words}">`
           + `${landmarkPicture(kind, step, this.baseUrl)}${step > 0 && step <= at ? icon('check') : ''}</li>`).join('')
         + `</ol><span class="gift${at === FINISHED && !gift.waits ? ' given' : ''}">${icon(GIFT_ICONS[kind])}<span><b>${gift.short}</b>`
-        + `<small>${gift.waits ? `${icon('locked')}Comes with ${gift.waits}` : at === FINISHED ? 'For good' : 'Once it is finished'}</small></span></span>`,
+        + `<small>${gift.waits ? `${icon('locked')}With ${gift.waits}` : at === FINISHED ? 'For good' : 'Once it is finished'}</small></span></span>`,
       actions: this.action(state, at),
     }));
     if (running) {

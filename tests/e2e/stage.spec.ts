@@ -7,7 +7,7 @@
 
 import { expect, type Page } from '@playwright/test';
 import { BUILD_GROUPS } from '../../src/sim/categories';
-import { BASE_STORAGE, BUILDINGS, CROP_ORDER, FISH_ORDER } from '../../src/sim/defs';
+import { BASE_STORAGE, BUILDINGS, CROP_ORDER, FISH_ORDER, LANDMARK_KINDS } from '../../src/sim/defs';
 import type { GameState } from '../../src/sim/state';
 import { dragRow, findSpot, openGame, openSettings, revealCard, setState, tapMap, tapTool, test, type GameWindow } from './helpers';
 
@@ -420,6 +420,20 @@ test('on the smallest phone everything along the top and in the strips keeps apa
   });
   await expect(page.locator('#panel [data-act="restore"]')).toBeEnabled();
   expect(await problems('landmark')).toEqual([]);
+  // The gift can be read whole without moving the row, for every landmark.
+  const hidden = await page.evaluate(async (kinds) => {
+    const game = (window as GameWindow).meadowmere! as unknown as { openLandmark(kind: string): void };
+    const cut: string[] = [];
+    for (const kind of kinds) {
+      game.openLandmark(kind);
+      for (let frame = 0; frame < 3; frame++) await new Promise(requestAnimationFrame);
+      const row = document.querySelector<HTMLElement>('#panel .middle')!;
+      const gift = row.querySelector<HTMLElement>('.gift')!;
+      if (row.scrollWidth > row.clientWidth) cut.push(`${kind}: ${gift.textContent} (${row.scrollWidth} in ${row.clientWidth})`);
+    }
+    return cut;
+  }, [...LANDMARK_KINDS].reverse());
+  expect(hidden).toEqual([]);
   await page.locator('#panel [data-act="restore"]').tap();
   await expect(page.locator('#panel .at-work')).toBeVisible();
   expect(await problems('landmark, at work')).toEqual([]);
