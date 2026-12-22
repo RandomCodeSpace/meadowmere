@@ -19,7 +19,7 @@ export function moodIcon(happiness: number): IconName {
 }
 
 const FIXED: readonly [string, IconName][] = [
-  ['#stat-pop', 'villagers'], ['#btn-settings', 'settings'], ['#btn-orders', 'orders'], ['#btn-town', 'map'],
+  ['#stat-pop', 'villagers'], ['#btn-settings', 'settings'], ['#btn-orders', 'orders'], ['#btn-town', 'map'], ['#btn-news', 'letter'],
   ['#toolbar [data-tool="seed"]', 'seeds'], ['#toolbar [data-tool="build"]', 'hammer'],
 ];
 
@@ -80,8 +80,9 @@ export class TopBar {
 
   /** `clock` is the time as the menus write it, `upgrades` how many buildings can be improved now. */
   update(state: GameState, clock: string, upgrades: number): void {
-    const write = this.narrow ? compact : number;
     for (const [id, stat] of this.stats) {
+      // The three stores have a bar to say how full they are: in the late ages, with a long goal beside them, there is no room for every digit.
+      const write = this.narrow || id !== 'coins' ? compact : number;
       const have = Math.floor(stock(state, id));
       const most = limit(state, id);
       // A material can change its name and picture with the age.

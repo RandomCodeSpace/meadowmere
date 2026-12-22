@@ -24,7 +24,7 @@ describe('construction supplies', () => {
       if (era) {
         for (const b of [lodge, yard]) expect(improve(state, b.id)).toBeNull();
         state.era = era;
-        state.wood = state.stone = 200;
+        state.wood = state.stone = 300;
         // The yard is of the second age from the start.
         for (const b of era > 1 ? [lodge, yard] : [lodge]) expect(improve(state, b.id), `${b.kind} in era ${era}`).not.toBeNull();
       }

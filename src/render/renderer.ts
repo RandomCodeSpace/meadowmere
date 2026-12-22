@@ -56,7 +56,8 @@ import { OWN_COLOR, patchSoil, soilUniforms } from './soil';
 import { LighthouseLight, Ships } from './harbour';
 import { Landmarks } from './landmarkview';
 import { FINISHED, nextLandmark, type LandmarkSteps } from '../sim/landmarks';
-import { UNMARK_VERTEX, dyeCloth, type ModelLibrary } from './models';
+import { UNMARK_VERTEX, type ModelLibrary } from './models';
+import { POSE, choosePose, deckHeights, poseCloth, posedBody, posedHead, toWater, writeCloth, type Pose } from './poses';
 
 // The camera never rotates, so its axes are constants.
 const ISO = new THREE.Vector3(1, 1, 1).normalize();
@@ -693,6 +694,37 @@ function proceduralPlankCrossingGeometry(): THREE.BufferGeometry {
   return buildVertexColored(pos, norm, col);
 }
 
+/** Where a villager sits on a bench: to the left or right of its middle, how far in front of it, and how high (tiles). */
+const SEAT_SIDE = 0.2;
+const SEAT_FRONT = 0.06;
+const SEAT_HIGH = 0.17;
+/** How far from the middle of a tile they stand who have something to do there. */
+const CORNER = 0.21;
+/** How often a villager with a wish waves, and for how long (seconds). */
+const WISH_WAVE_EVERY = 7;
+const WISH_WAVE_SECONDS = 2.4;
+
+/** What the picture remembers of a villager. */
+interface Bearing {
+  yaw: number;
+  /** How far they are drawn from where the rules have them. */
+  x: number;
+  y: number;
+  /** The building they have stopped at, 0 for none, and the pose they take there. */
+  doing: number;
+  pose: Pose;
+  /** The pose the body shows, and how far it has come (0 to 1). */
+  shown: Pose;
+  coming: number;
+  /** The way they turn for it. */
+  face: number;
+  seat: number;
+  seatX: number;
+  seatY: number;
+  /** How high the boards under them lie, on a jetty or a bridge. */
+  deck: number;
+}
+
 /**
  * All villagers: a body (its cloth tinted per villager) and a head, each picked
  * per villager from the variants, in the clothes of the village's age, and a
@@ -708,10 +740,19 @@ class Crowd {
   private bodyCounts = new Int32Array(CITIZEN_BODIES.length);
   private headCounts = new Int32Array(HEADS.length);
   private capacity = 0;
-  private yaw = new WeakMap<Citizen, number>();
-  /** How far each is drawn from where the rules have them, and how far they should be. */
-  private aside = new WeakMap<Citizen, { x: number; y: number }>();
+  private drawn = new WeakMap<Citizen, Bearing>();
   private step = { x: 0, y: 0 };
+  /** Seconds each still has to wave, counted while they can be seen. */
+  private waves = new Map<number, number>();
+  /** Who has which spot: the halves of a bench (its id * 2, and 1 more), and the corners of a tile (below 0, see `spot`). */
+  private seats = new Map<number, Citizen>();
+  /** Tiles with boards over the water, and how high those lie. */
+  private decks: ReadonlyMap<number, number> = new Map();
+  private decksRev = -1;
+  private decksAge = 0;
+  private decksOf: GameState | null = null;
+  /** Bodies and heads as they are drawn: with arms and hands that move, and tools. */
+  private posed = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry>();
   private pokes = new Map<number, number>();
   /** The age whose clothes they wear, and its colours (0 until first dressed). */
   private age = 0;
@@ -761,14 +802,15 @@ class Crowd {
     };
     const geomFor = (key: string): THREE.BufferGeometry =>
       this.age > 0 ? this.models.get(this.models.resolve(citizenModel(key, this.age))) : this.emptyGeometry;
-    // Every villager could have the same body, so each mesh holds them all.
-    this.bodies = CITIZEN_BODIES.map((key) => {
-      const mesh = make(geomFor(key), this.cloth);
+    const colored = (geometry: THREE.BufferGeometry): THREE.InstancedMesh => {
+      const mesh = make(geometry, this.cloth);
       mesh.setColorAt(0, this.tints[0]!);
       mesh.instanceColor!.setUsage(THREE.DynamicDrawUsage);
       return mesh;
-    });
-    this.heads = HEADS.map((key) => make(geomFor(key), this.material));
+    };
+    // Every villager could have the same body, so each mesh holds them all.
+    this.bodies = CITIZEN_BODIES.map((key) => colored(this.pose(geomFor(key))));
+    this.heads = HEADS.map((key, i) => colored(this.pose(geomFor(key), i)));
     this.shovels = make(this.shovelGeometry, this.material);
     this.shadow = make(this.shadowGeometry, this.shadowMaterial);
     this.shadow.renderOrder = 1;
@@ -791,11 +833,69 @@ class Crowd {
     this.hadReal = real;
     this.tints = CLOTH_COLORS[drawn - 1]!.map(srgb);
     for (let i = 0; i < this.bodies.length; i++) {
-      this.bodies[i]!.geometry = this.models.get(this.models.resolve(citizenModel(CITIZEN_BODIES[i]!, drawn)));
+      this.bodies[i]!.geometry = this.pose(this.models.get(this.models.resolve(citizenModel(CITIZEN_BODIES[i]!, drawn))));
     }
     for (let i = 0; i < this.heads.length; i++) {
-      this.heads[i]!.geometry = this.models.get(this.models.resolve(citizenModel(HEADS[i]!, drawn)));
+      this.heads[i]!.geometry = this.pose(this.models.get(this.models.resolve(citizenModel(HEADS[i]!, drawn))), i);
     }
+  }
+
+  /** A body, or the head with this number, as it is drawn. */
+  private pose(geometry: THREE.BufferGeometry, head = -1): THREE.BufferGeometry {
+    let body = this.posed.get(geometry);
+    if (!body) this.posed.set(geometry, body = head < 0 ? posedBody(geometry) : posedHead(geometry, head === CHILD_HEAD_INDEX));
+    return body;
+  }
+
+  /** Lets one villager wave for this many seconds, from when they are next out of doors. */
+  wave(id: number, seconds: number): void {
+    this.waves.set(id, Math.max(seconds, this.waves.get(id) ?? 0));
+  }
+
+  /** What a villager who has just stopped does there, and which way they turn for it. Asked once for each stop. */
+  private settle(state: GameState, c: Citizen, d: Bearing): void {
+    d.pose = POSE.none;
+    if (d.seat) this.seats.delete(d.seat);
+    d.seat = d.seatX = d.seatY = 0;
+    const at = d.doing ? state.byId.get(d.doing) : undefined;
+    const pose = choosePose(c, at);
+    if (!at || pose === POSE.none) return;
+    const def = BUILDINGS[at.kind];
+    if (pose === POSE.fish) {
+      if (!toWater(state, c.x, c.y, this.step)) return;
+      d.face = Math.atan2(this.step.x, this.step.y);
+    } else if (pose === POSE.sit) {
+      const seat = this.spot(state, c, at.id * 2, 2);
+      if (seat === 0) return;
+      d.seat = seat;
+      d.seatX = at.x + 0.5 + (seat % 2 ? SEAT_SIDE : -SEAT_SIDE) - c.x;
+      d.seatY = at.y + 0.5 + SEAT_FRONT - c.y;
+      d.face = 0;
+    } else {
+      // To the nearest side of the building, not its middle: that may lie far to the left or right.
+      const x = Math.min(at.x + def.w - 0.5, Math.max(at.x + 0.5, c.x)), y = Math.min(at.y + def.h - 0.5, Math.max(at.y + 0.5, c.y));
+      d.face = Math.atan2(x - c.x, y - c.y);
+    }
+    if (pose !== POSE.sit) {
+      // Several may stop on one tile: each takes a corner of it, so that nobody stands in another.
+      d.seat = this.spot(state, c, -4 * (Math.floor(c.y) * MAP_W + Math.floor(c.x) + 1), 4);
+      if (d.seat) {
+        d.seatX = d.seat & 1 ? CORNER : -CORNER;
+        d.seatY = d.seat & 2 ? CORNER : -CORNER;
+      }
+    }
+    d.pose = pose;
+  }
+
+  /** Takes the first free one of `count` spots from `first` on, or gives 0. */
+  private spot(state: GameState, c: Citizen, first: number, count: number): number {
+    for (let key = first; key < first + count; key++) {
+      const who = this.seats.get(key);
+      if (who && who !== c && who.state === 'visiting' && who.dest && this.drawn.get(who)?.seat === key && state.citizens.includes(who)) continue;
+      this.seats.set(key, c);
+      return key;
+    }
+    return 0;
   }
 
   /** Makes one villager do a quick friendly hop and squash-and-stretch. */
@@ -804,7 +904,16 @@ class Crowd {
   }
 
   /** `trades`: the trade of each home near a workplace (see `homeTrades`); some of its villagers wear its hat. */
-  update(citizens: Citizen[], trades: ReadonlyMap<number, Trade>, alpha: number, time: number, dt: number, traffic: Traffic): number {
+  update(state: GameState, trades: ReadonlyMap<number, Trade>, alpha: number, time: number, dt: number, traffic: Traffic): number {
+    const citizens = state.citizens;
+    if (state !== this.decksOf || state.rev !== this.decksRev || this.age !== this.decksAge) {
+      // Another village: its people have taken no seat yet.
+      if (state !== this.decksOf) this.seats.clear();
+      this.decksOf = state;
+      this.decksRev = state.rev;
+      this.decksAge = this.age;
+      this.decks = deckHeights(state, this.age);
+    }
     if (citizens.length > this.capacity) {
       let capacity = this.capacity;
       while (capacity < citizens.length) capacity *= 2;
@@ -823,27 +932,56 @@ class Crowd {
       if (c.hidden) continue;
       // They keep to the right on a path with traffic, and step out of the way of vehicles.
       traffic.stepAside(c, this.step);
-      let aside = this.aside.get(c);
-      if (!aside) this.aside.set(c, aside = { x: 0, y: 0 });
-      aside.x += (this.step.x - aside.x) * Math.min(1, dt * 7);
-      aside.y += (this.step.y - aside.y) * Math.min(1, dt * 7);
-      const x = c.px + (c.x - c.px) * alpha + aside.x;
-      const z = c.py + (c.y - c.py) * alpha + aside.y;
-      const target = Math.atan2(c.dirX, c.dirY);
-      let yaw = this.yaw.get(c) ?? target;
+      let stepX = this.step.x, stepY = this.step.y;
+      let d = this.drawn.get(c);
+      if (!d) this.drawn.set(c, d = { yaw: Math.atan2(c.dirX, c.dirY), x: 0, y: 0, doing: 0, pose: POSE.none, shown: POSE.none, coming: 0, face: 0, seat: 0, seatX: 0, seatY: 0, deck: 0 });
+      const doing = c.state === 'visiting' && !c.walking ? c.dest : 0;
+      if (doing !== d.doing) {
+        d.doing = doing;
+        this.settle(state, c, d);
+      }
+      let pose = d.pose;
+      if ((c.greetTimer ?? 0) > 0) pose = POSE.wave;
+      else if (this.waves.size > 0) {
+        const left = this.waves.get(c.id);
+        if (left !== undefined) {
+          pose = POSE.wave;
+          if (left > dt) this.waves.set(c.id, left - dt);
+          else this.waves.delete(c.id);
+        }
+      }
+      // One pose goes before the next comes.
+      d.coming = pose !== POSE.none && pose === d.shown ? Math.min(1, d.coming + dt * 4) : Math.max(0, d.coming - dt * 5);
+      if (d.coming === 0) d.shown = pose;
+      const sitting = d.shown === POSE.sit ? d.coming : 0;
+      if (d.pose !== POSE.none) { stepX = d.seatX; stepY = d.seatY; }
+      d.x += (stepX - d.x) * Math.min(1, dt * 7);
+      d.y += (stepY - d.y) * Math.min(1, dt * 7);
+      const x = c.px + (c.x - c.px) * alpha + d.x;
+      const z = c.py + (c.y - c.py) * alpha + d.y;
+      // Whoever waves turns to the player, whoever plays looks about.
+      const target = pose === POSE.none ? Math.atan2(c.dirX, c.dirY) : pose === POSE.wave ? (c.walking ? Math.atan2(c.dirX, c.dirY) : Math.PI / 4)
+        : pose === POSE.play ? d.face + Math.sin(time * 1.7 + c.id) * 1.4 : d.face;
+      let yaw = d.yaw;
       let delta = target - yaw;
       if (delta > Math.PI) delta -= Math.PI * 2;
       else if (delta < -Math.PI) delta += Math.PI * 2;
       yaw += delta * turn;
-      this.yaw.set(c, yaw);
+      d.yaw = yaw;
       const child = isChild(c);
       const digging = c.state === 'digging';
       // Children take quicker, smaller steps; diggers bob steadily with each shovel scoop.
-      let bob = c.walking
+      let bob = c.walking || (d.shown === POSE.play && d.coming > 0.5)
         ? Math.abs(Math.sin(time * (child ? 13 : 9) + c.id)) * (child ? 0.035 : 0.045)
         : digging
           ? Math.max(0, Math.sin(time * 5.2 + c.id)) * 0.055
-          : 0;
+          : sitting * SEAT_HIGH;
+      if (this.decks.size > 0) {
+        // Past the map's edge, at a landmark, there are no boards.
+        const deck = c.state === 'beyond' ? 0 : this.decks.get(Math.floor(c.y) * MAP_W + Math.floor(c.x)) ?? 0;
+        d.deck += (deck - d.deck) * Math.min(1, dt * 9);
+        bob += d.deck;
+      }
       let wide = CITIZEN_SCALE;
       let tall = CITIZEN_SCALE;
       const pokedAt = this.pokes.get(c.id);
@@ -875,12 +1013,15 @@ class Crowd {
       bodies[o + 12] = x; bodies[o + 13] = bob; bodies[o + 14] = z; bodies[o + 15] = 1;
       const tint = this.tints[c.tint % this.tints.length]!;
       const colors = body.instanceColor!.array as Float32Array;
-      colors[bn * 3] = tint.r; colors[bn * 3 + 1] = tint.g; colors[bn * 3 + 2] = tint.b;
+      writeCloth(colors, bn * 3, tint, d.shown, d.coming, c.id);
 
       const trade = trades.get(c.home);
       const hi = child ? CHILD_HEAD_INDEX : trade && wearsJobHead(c.id) ? JOB_HEAD_INDEX[trade] : citizenHead(c.id);
-      const heads = this.heads[hi]!.instanceMatrix.array as Float32Array;
-      const ho = headCounts[hi]!++ * 16;
+      const head = this.heads[hi]!;
+      const heads = head.instanceMatrix.array as Float32Array;
+      const hn = headCounts[hi]!++;
+      const ho = hn * 16;
+      writeCloth(head.instanceColor!.array as Float32Array, hn * 3, tint, d.shown, d.coming, c.id);
       heads[ho] = cos; heads[ho + 1] = 0; heads[ho + 2] = -sin; heads[ho + 3] = 0;
       heads[ho + 4] = 0; heads[ho + 5] = tall; heads[ho + 6] = 0; heads[ho + 7] = 0;
       heads[ho + 8] = sin; heads[ho + 9] = 0; heads[ho + 10] = cos; heads[ho + 11] = 0;
@@ -910,7 +1051,7 @@ class Crowd {
       shadows[so] = shade; shadows[so + 1] = 0; shadows[so + 2] = 0; shadows[so + 3] = 0;
       shadows[so + 4] = 0; shadows[so + 5] = 1; shadows[so + 6] = 0; shadows[so + 7] = 0;
       shadows[so + 8] = 0; shadows[so + 9] = 0; shadows[so + 10] = shade; shadows[so + 11] = 0;
-      shadows[so + 12] = x; shadows[so + 13] = 0.015; shadows[so + 14] = z; shadows[so + 15] = 1;
+      shadows[so + 12] = x; shadows[so + 13] = 0.015 + d.deck; shadows[so + 14] = z; shadows[so + 15] = 1;
       n++;
     }
     // Upload only the villagers in use, not the whole (possibly much larger) buffers,
@@ -929,7 +1070,9 @@ class Crowd {
       const count = headCounts[i]!;
       mesh.count = count;
       mesh.visible = count > 0;
-      if (count > 0) uploadFirst(mesh.instanceMatrix, count, 16);
+      if (count === 0) continue;
+      uploadFirst(mesh.instanceMatrix, count, 16);
+      uploadFirst(mesh.instanceColor!, count, 3);
     }
     this.shovels.count = shovelCount;
     this.shovels.visible = shovelCount > 0;
@@ -956,7 +1099,9 @@ export class GameRenderer {
   /** The same, for people and animals: no snow lies on them. */
   private moving = this.wild.apply(new THREE.MeshLambertMaterial({ vertexColors: true }), 0);
   /** What villagers wear: only the cloth takes their own colour. */
-  private cloth = dyeCloth(this.wild.apply(new THREE.MeshLambertMaterial({ vertexColors: true }), 0));
+  /** The seconds the hands of the villagers move by (poses.ts). */
+  private poseTime = { value: 0 };
+  private cloth = poseCloth(this.wild.apply(new THREE.MeshLambertMaterial({ vertexColors: true }), 0), this.poseTime);
   private swaying = swayMaterial(this.wild, this.atmosphere, TREE_SWAY);
   private cropSway = swayMaterial(this.wild, this.atmosphere, CROP_SWAY, 1.2);
   private grassSway = swayMaterial(this.wild, this.atmosphere, GRASS_SWAY, 0);
@@ -3545,6 +3690,46 @@ export class GameRenderer {
     }
   }
 
+  /** A few blades of grass (or a little snow) fly up where a finger brushed the open ground. */
+  grassBurst(x: number, y: number): void {
+    const snow = this.atmosphere.uniforms.uSnow.value.w > 0.4;
+    for (let i = 0; i < 5; i++) {
+      const angle = (i + Math.random()) * Math.PI * 0.4;
+      const speed = 0.2 + Math.random() * 0.4;
+      this.particles.spawn(
+        x + Math.cos(angle) * 0.12, 0.06, y + Math.sin(angle) * 0.12,
+        Math.cos(angle) * speed, 0.7 + Math.random() * 0.5, Math.sin(angle) * speed,
+        0.5 + Math.random() * 0.2, 0.07 + Math.random() * 0.03, 0.4, 2.2, snow ? this.splashColor : this.leafColors[i % 2]!,
+      );
+    }
+  }
+
+  /** The ship or rowing boat under a finger: where it floats, or null. */
+  boatUnder(sx: number, sy: number): { x: number; y: number; ship: boolean } | null {
+    const tile = Math.min(this.width, this.height) / this.view.span;
+    const look = (mesh: THREE.InstancedMesh | null, height: number, reach: number, ship: boolean): { x: number; y: number; ship: boolean } | null => {
+      if (!mesh?.visible) return null;
+      const m = mesh.instanceMatrix.array;
+      for (let i = 0; i < mesh.count; i++) {
+        const x = m[i * 16 + 12]!;
+        const y = m[i * 16 + 14]!;
+        const p = this.groundToScreen(x, y, height, this.boatPt);
+        if (Math.hypot(p.x - sx, p.y - sy) < Math.max(22, reach * tile)) return { x, y, ship };
+      }
+      return null;
+    };
+    return look(this.boaters.drawn, 0.2, 0.7, false) ?? look(this.ships.drawn, 0.9, 1.5, true);
+  }
+
+  private boatPt = { x: 0, y: 0 };
+
+  /** Those aboard answer a greeting: the ship rocks, and rings go out over the water. */
+  hailBoat(x: number, y: number): void {
+    this.ships.hail(x, y, this.clock);
+    this.ripples.spawn(x, y, 1.1, 2.2, 0);
+    this.ripples.spawn(x, y, 1.2, 2.8, 0.3);
+  }
+
   /** Soft stone dust puff when a rock is tapped. */
   rockDustBurst(x: number, y: number): void {
     for (let i = 0; i < 8; i++) {
@@ -3634,6 +3819,11 @@ export class GameRenderer {
       }
     }
     this.wiggles.push({ building: null, mode: 'bounce', crop: false, start: this.clock });
+  }
+
+  /** Lets a villager wave for some seconds: one with a wish, or one who has just moved in. Counts from when they are out of doors. */
+  wave(id: number, seconds = 3): void {
+    this.crowd.wave(id, seconds);
   }
 
   pokeCitizen(id: number): void {
@@ -4091,7 +4281,13 @@ export class GameRenderer {
     this.updateVisitors(state, alpha, time, dt);
     this.crowd.dress(this.shownAge);
     this.visibleVehicles = this.vehicles.update(state, this.shownAge, dt, time, isNight(this.sky.day), this.effects && !this.arranging, this.sparing);
-    this.visibleCitizens = this.crowd.update(state.citizens, this.trades, alpha, time, dt, this.vehicles.traffic);
+    this.poseTime.value = time % 1000;
+    // Whoever has a wish waves now and then, each at a moment of their own.
+    for (let i = 0; i < state.requests.slots.length; i++) {
+      const wish = state.requests.slots[i]!.request;
+      if (wish && (time + wish.citizen * 1.7) % WISH_WAVE_EVERY < dt) this.crowd.wave(wish.citizen, WISH_WAVE_SECONDS);
+    }
+    this.visibleCitizens = this.crowd.update(state, this.trades, alpha, time, dt, this.vehicles.traffic);
     this.visibleAnimals = this.herd.update(this.pens, time, walker, this.herdRev);
     this.visibleCritters = this.critters.update(time, walker);
     this.updateIcons(state, alpha, time);

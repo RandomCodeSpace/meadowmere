@@ -1,9 +1,9 @@
 // What each age of a village was like: how long it took, what came in and
 // from where, how many wishes were granted, and what its next hall waited for.
 
-import { ERAS } from '../../src/sim/defs';
+import { ERAS, type Stored } from '../../src/sim/defs';
 import { eraNeeds } from '../../src/sim/eras';
-import { townHall, type GameState } from '../../src/sim/state';
+import { limitOf, townHall, type GameState } from '../../src/sim/state';
 
 export interface AgeLog {
   seconds: number;
@@ -19,11 +19,17 @@ export interface AgeLog {
   left: number;
   /** Seconds the next hall waited for each need, more than one at a time, and those it was being raised in. */
   waits: Record<string, number>;
+  /** Seconds each store was full, or nearly: what is made then is of no use. */
+  full: Record<Stored, number>;
 }
 
 export type AgesLog = AgeLog[];
 
-const at = (log: AgesLog, era: number): AgeLog => log[era] ??= { seconds: 0, income: 0, wishCoins: 0, wishes: 0, taps: 0, longestGap: 0, gap: 0, left: 0, waits: {} };
+const STORED: readonly Stored[] = ['food', 'wood', 'stone'];
+/** A store this full takes no more of most batches. */
+const FULL = 0.97;
+
+const at = (log: AgesLog, era: number): AgeLog => log[era] ??= { seconds: 0, income: 0, wishCoins: 0, wishes: 0, taps: 0, longestGap: 0, gap: 0, left: 0, waits: {}, full: { food: 0, wood: 0, stone: 0 } };
 
 /** Counts `dt` seconds, in which `income` coins came in, the player did something useful or not, and the wishes just granted. */
 export function trackAge(log: AgesLog, state: GameState, dt: number, income: number, tapped: boolean, wishes: { count: number; coins: number }): void {
@@ -41,8 +47,10 @@ export function trackAge(log: AgesLog, state: GameState, dt: number, income: num
   }
   const before = Math.floor(age.seconds / 10);
   age.seconds += dt;
-  // Every ten seconds is often enough to see what the hall waits for.
-  if (Math.floor(age.seconds / 10) === before || state.era + 1 >= ERAS.length) return;
+  // Every ten seconds is often enough to see what is full, and what the hall waits for.
+  if (Math.floor(age.seconds / 10) === before) return;
+  for (const what of STORED) if (state[what] >= limitOf(state, what) * FULL) age.full[what] += 10;
+  if (state.era + 1 >= ERAS.length) return;
   if (townHall(state)?.improvement) {
     age.waits.raising = (age.waits.raising ?? 0) + 10;
     return;
@@ -56,7 +64,7 @@ export function trackAge(log: AgesLog, state: GameState, dt: number, income: num
 
 /** The report's lines: `runs` of one style each. */
 export function agesTable(styles: readonly { name: string; runs: readonly AgesLog[] }[], median: (values: number[]) => number, time: (seconds: number) => string): string[] {
-  const lines = ['## Ages (median: how long, taps a minute and the longest time between two, coins a minute, wishes an hour, share of the coins that wishes paid, coins left at the end, what the next hall waited for)'];
+  const lines = ['## Ages (median: how long, taps a minute and the longest time between two, coins a minute, wishes an hour, share of the coins that wishes paid, coins left at the end, how long the stores of food, wood and stone were full, what the next hall waited for)'];
   for (const { name, runs } of styles) {
     ERAS.forEach((era, i) => {
       const logs = runs.flatMap((r) => r[i] ?? []).filter((a) => a.seconds > 0);
@@ -68,7 +76,7 @@ export function agesTable(styles: readonly { name: string; runs: readonly AgesLo
         name.padEnd(14), era.name.padEnd(14), time(m((a) => a.seconds)).padStart(7), `${Math.round(m((a) => (60 * a.income) / a.seconds))}/min`.padStart(9),
         `${m((a) => (60 * a.taps) / a.seconds).toFixed(1)} taps`.padStart(10), time(m((a) => a.longestGap)).padStart(6),
         `${Math.round(m((a) => (3600 * a.wishes) / a.seconds))}/h`.padStart(6), `${Math.round(100 * m((a) => (a.income ? a.wishCoins / a.income : 0)))}%`.padStart(4),
-        `${Math.round(m((a) => a.left))} left`.padStart(13), ` ${share.map(([w, s]) => `${w} ${Math.round(100 * s)}%`).join(' · ')}`,
+        `${Math.round(m((a) => a.left))} left`.padStart(13), ` full ${STORED.map((what) => `${Math.round(100 * m((a) => a.full[what] / a.seconds))}%`).join('/')} `, ` ${share.map(([w, s]) => `${w} ${Math.round(100 * s)}%`).join(' · ')}`,
       ].join(' '));
     });
   }
