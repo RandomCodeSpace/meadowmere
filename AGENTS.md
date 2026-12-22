@@ -209,6 +209,9 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   `art/thumbs` (256 px PNG). These are the sources; the game never loads them directly.
 - `art/agekit.py` — the materials, pieces and rules of the seven ages; `art/build_ages_*.py` build every kind in every
   age from it. A new building needs its looks there and a line in `LOOK_FROM`.
+  Colour says what a building is for: `generate` gives the shared roof (and brick) materials the colour of the kind's use
+  (`USES`, `PAINT`), with the hues of `FAMILY_COLORS`, and homes keep the calm material of their age. So use the shared
+  materials for roofs, and a colour of its own for a prop that must not change (`HAY`).
 - `art/build_people.py` — the villagers: two bodies and three hats for each age, and the heads every age shares. In a body
   plain white is the cloth that takes the villager's colour (`CLOTH_COLORS`); `markDyed` in `models.ts` keeps the rest.
 - `tools/assets.mjs` — plain Node, no dependencies, run by a Vite plugin on every `pnpm dev` and

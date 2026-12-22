@@ -511,7 +511,7 @@ def home_4_3():
         for i in range(5):
             ball(.058, at(-.33+.165*i, .05, .33), ("roof_red", "#F5BE3D", "#8B56B5", "#86C93F", "#F58A24")[i])
         x, y, z = at(0, .01, .8)
-        awning(x, y, z, .98, .3, .16, 7, ("#2F9084", "#FFF3D6"), side, .07)
+        awning(x, y, z, .98, .3, .16, 7, ("#9AA3AB", "#FFF3D6"), side, .07)
         for u in (-.22, .22):
             q = at(u, 0, 1.28)
             b.window(*q, .26, .42, side=side, flowers=True, style="brick")
