@@ -121,7 +121,7 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   their hall and head count call for. Goals (`quests.ts`) name the building (`Quest.building`) or
   era (`Quest.era`) they ask for; a goal never asks for a building its era has not opened yet.
   A goal's reward is paid once (`state.goalsPaid`, saved as `gp`): a goal a reordered list brings
-  round again is passed over without paying. A goal can wait while it is still far off (`Quest.waits`): the goals after it come up first
+  round again is passed over without paying. One that `stays` (the barn's) lets none that waited come before it, so that its coins are not spent on another. A goal can wait while it is still far off (`Quest.waits`): the goals after it come up first
   (`goalIndex`; `state.quest` stays the first goal that is not paid).
   `looks.ts` says which of the seven ages a building is drawn in: `<kind>_a<age>` (`LOOK_FROM` lists the kinds and
   their first age). A building with levels wears the age of its level, so what is behind shows; one without wears its era's age.
@@ -162,6 +162,7 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   kind is a row and its id. Most take food, wood or stone, more from a full store (`SHIP_STORE_SHARE`), and few give coins. A new `ShipGift` needs a
   case in `thank` and in `gainsOf`. The player hands over goods (`giveShip`), taps a building (`showSight`) or a place (`findPlace`). No building
   is needed; a dock or a boathouse, and a `pay` effect on 'ships', make ships give more (`shipMore`). Nobody helped: it stops asking, and that is all.
+  A gift that can have nothing to help (research, an improvement, a landmark's step) has a line in `useful`: its ship does not come, or takes nothing.
   Presents wait in `state.ships.gifts` until the player puts them up (`canPutUp`), and go back there when they are cleared.
   `coast.ts` is the sea in the east (water version 3): the shore, the harbour bay, the river mouth and
   `LIGHTHOUSE`, pure functions of the row and the seed, for rows past the map too (`coastAt`, `seaAt`,
