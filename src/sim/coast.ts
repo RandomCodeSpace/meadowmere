@@ -1,0 +1,155 @@
+// The coast: where the land ends in the east. The sea fills the lower right of
+// the screen, from the cape with the lighthouse in the north, round the harbour
+// bay beside the village, to the mouth of the river in the south.
+//
+// Pure functions of the seed and the row, defined past the map's edges too, for
+// the scenery there. In every row the sea begins at one tile and runs on east
+// for ever, so there is never a stray tile of sea or land.
+//
+// These numbers decide the ground of every village by the sea. Never change
+// them: a village would find its shore moved. Add a water version instead.
+
+import { MAP_H, MAP_W, PLOTS_Y, PLOT_SIZE } from './defs';
+import { RIVER_HALF, hash2, riverCentre, riverTile } from './state';
+
+/** The first water version whose villages were made by the sea (see WATER_VERSION). */
+export const SEA_VERSION = 3;
+/** `GameState.headlands` of a map with no sea at all (a bare map in a test or a tool). */
+export const NO_SEA = -1;
+
+/** The row the harbour bay is deepest at. */
+export const HARBOUR_Y = 52;
+/** The row the river reaches the sea at, in a village made by the sea. */
+export const RIVER_MOUTH_Y = 72;
+/** Where the lighthouse stands: on the cape in the north-east, past the map's corner, so nothing is ever built there. */
+export const LIGHTHOUSE = { x: 97, y: -4 } as const;
+
+/** Land kept between the old river and the sea, in tiles. */
+const SPIT = 3;
+/** Past the southern edge, how many rows the old river still runs before it is in the sea. */
+const OLD_MOUTH = 10;
+
+const bump = (y: number, middle: number, width: number): number => Math.exp(-(((y - middle) / width) ** 2));
+const smooth = (t: number): number => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
+const phaseOf = (seed: number): number => hash2(seed, 11, 659) * Math.PI * 2;
+
+/** The x (in tiles) where the land ends at height `y` on the map. Smooth, and defined for every y. */
+export function coastLine(y: number, seed: number): number {
+  const phase = phaseOf(seed);
+  // Straight where the river comes in, so the mouth is clean.
+  const wander = 1 - bump(y, RIVER_MOUTH_Y - 1, 6);
+  return 92.3 + wander * (0.5 * Math.sin(y / 6.3 + phase) + 0.25 * Math.sin(y / 2.9 + phase * 2))
+    + 7.6 * bump(y, LIGHTHOUSE.y, 6)
+    - 5.4 * bump(y, HARBOUR_Y, 7)
+    + 1.4 * bump(y, 88, 11);
+}
+
+/** `rowOf(y)`, with no row sticking out or in on its own: the middle one of three. */
+function evened(rowOf: (y: number) => number, y: number): number {
+  const above = rowOf(y - 1);
+  const below = rowOf(y + 1);
+  return Math.max(Math.min(above, below), Math.min(Math.max(above, below), rowOf(y)));
+}
+
+/** The first tile of sea in row `y` of a village made by the sea. */
+export const coastRow = (y: number, seed: number): number => evened((at) => Math.round(coastLine(at + 0.5, seed)), y);
+
+/** True when tile (x, y) is sea in a village made by the sea. */
+export const seaTile = (x: number, y: number, seed: number): boolean => x >= coastRow(y, seed);
+
+/**
+ * The middle of the river at height `y` in a village made by the sea: up from
+ * the southern edge beside the forest, then round to the east and into the
+ * sea at RIVER_MOUTH_Y. North of there it lies out in the sea.
+ */
+export function riverLine(y: number, seed: number): number {
+  const phase = phaseOf(seed);
+  return 87.5 + 0.8 * Math.sin(y / 7.5 + phase) + 0.3 * Math.sin(y / 3.3 + phase * 2)
+    + 6.5 * Math.exp(Math.min(3, (RIVER_MOUTH_Y - y) / 3));
+}
+
+/** The tiles that river covers in row `y`: its bank from (west) or to (east), evened like the shore. */
+function riverBank(y: number, seed: number, side: -1 | 1): number {
+  return evened((at) => {
+    // As wide across its own course where it runs aslant.
+    const slope = riverLine(at + 1, seed) - riverLine(at, seed);
+    return Math.round(riverLine(at + 0.5, seed) + side * RIVER_HALF * Math.sqrt(1 + slope * slope));
+  }, y);
+}
+
+/** True when that river covers tile (x, y), on the land side of the shore. */
+export function mouthRiverTile(x: number, y: number, seed: number): boolean {
+  if (x >= coastRow(y, seed) || x < riverBank(y, seed, -1)) return false;
+  if (x < riverBank(y, seed, 1)) return true;
+  // The land between the river and the sea begins where it is three tiles wide, not as a sliver.
+  for (let row = Math.floor(RIVER_MOUTH_Y); row <= y; row++) if (coastRow(row, seed) - riverBank(row, seed, 1) > 2) return false;
+  return true;
+}
+
+// ---- A village's own coast ---------------------------------------------------------
+
+/** What a village's coast follows from. A `GameState` is one. */
+export interface CoastVillage {
+  seed: number;
+  waterVersion: number;
+  /**
+   * Plots of the eastern edge that stay land whatever the sea does, one bit a
+   * row of plots from the top; or NO_SEA.
+   */
+  headlands: number;
+}
+
+/** Rows from row `y` to the nearest plot kept as land, 0 inside one. */
+function rowsToHeadland(headlands: number, y: number): number {
+  let nearest = Infinity;
+  for (let row = 0; row < PLOTS_Y; row++) {
+    if (!(headlands & (1 << row))) continue;
+    const top = row * PLOT_SIZE;
+    nearest = Math.min(nearest, y < top ? top - y : Math.max(0, y - (top + PLOT_SIZE - 1)));
+  }
+  return nearest;
+}
+
+/**
+ * The shore of a village from before the sea. Its river runs the whole way
+ * down the eastern side and stays, so the sea keeps SPIT tiles off its bank.
+ * Past the southern edge the shore swings in and takes the river.
+ */
+function oldLine(y: number, seed: number): number {
+  const line = coastLine(y, seed);
+  const inMap = Math.max(line, Math.min(MAP_W, riverCentre(y, seed) + RIVER_HALF + 0.1 + SPIT));
+  if (y <= MAP_H) return inMap;
+  const taken = riverCentre(y, seed) - RIVER_HALF - 1;
+  const past = y - MAP_H;
+  if (past <= OLD_MOUTH) return inMap + (taken - inMap) * smooth(past / OLD_MOUTH);
+  return taken + (line - taken) * smooth((past - OLD_MOUTH) / 12);
+}
+
+/** The first tile of sea in row `y` of a village: for any row, on the map or past it. Infinity with no sea. */
+export function coastAt(village: CoastVillage, y: number): number {
+  const { seed, waterVersion, headlands } = village;
+  if (headlands === NO_SEA) return Infinity;
+  const line = waterVersion >= SEA_VERSION ? coastLine : oldLine;
+  // A headland reaches the map's edge and slopes back a tile a row either side.
+  return evened((at) => Math.max(Math.round(line(at + 0.5, seed)), MAP_W - rowsToHeadland(headlands, at)), y);
+}
+
+/** True when tile (x, y) is sea in a village: on the map or past it. */
+export const seaAt = (village: CoastVillage, x: number, y: number): boolean => x >= coastAt(village, y);
+
+/** True when a village's river covers tile (x, y), on the map or past it. */
+export function riverAt(village: CoastVillage, x: number, y: number): boolean {
+  if (village.waterVersion >= SEA_VERSION) return mouthRiverTile(x, y, village.seed) && !seaAt(village, x, y);
+  if (village.headlands === NO_SEA) return riverTile(x, y, village.seed);
+  if (y >= MAP_H + OLD_MOUTH || seaAt(village, x, y)) return false;
+  if (riverTile(x, y, village.seed)) return true;
+  // Past the map the land between them ends, and the sea takes the river.
+  return y >= MAP_H + 2 && x + 0.5 > riverCentre(y + 0.5, village.seed);
+}
+
+/** The first tile of sea in every row of the map: what the rules read. MAP_W and up where a row has none. */
+export function coastRows(village: CoastVillage): Uint8Array {
+  const rows = new Uint8Array(MAP_H);
+  for (let y = 0; y < MAP_H; y++) rows[y] = Math.min(255, coastAt(village, y));
+  return rows;
+}
