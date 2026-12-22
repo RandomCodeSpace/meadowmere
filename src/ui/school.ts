@@ -82,7 +82,9 @@ export class SchoolView implements PanelView {
     if (status === 'known') {
       return `<button class="known" data-act="known" data-tech="${tech.kind}" aria-pressed="${this.asked === tech.kind}" aria-label="${tech.name}: ${tech.short}. Known">${picture}${icon('check')}</button>`;
     }
-    const words = `<b class="what">${tech.name}</b><small>${tech.short}</small>`;
+    const name = `<b class="what">${tech.name}</b>`;
+    const does = `<small>${tech.short}</small>`;
+    const words = name + does;
     const hall = tech.key ? `<i class="hall-waits">${icon('town hall')}</i>` : '';
     const says = `${tech.name}: ${tech.short}.${tech.key ? ' The town hall waits for it.' : ''}`;
     const classes = `study ${status}${tech.key ? ' key' : ''}${why === 'busy' ? ' waits' : why && status === 'open' ? ' poor' : ''}`;
@@ -93,8 +95,9 @@ export class SchoolView implements PanelView {
     }
     if (status === 'closed') {
       const after = why === 'after' ? tech.after! : null;
-      return `<button class="${classes}" data-act="closed" data-tech="${tech.kind}" aria-label="${says} ${reason}">${picture}<span>${words}`
-        + `<span class="tag">${icon('locked')}${after ? techIcon(after) : ''}<b>${after ? TECHS[after].name : reason.replace('Needs a level', 'School level').replace(' school', '')}</b></span></span>${hall}</button>`;
+      return `<button class="${classes}" data-act="closed" data-tech="${tech.kind}" aria-label="${says} ${reason}">${picture}<span>${name}`
+        // The lock and what it waits for come before what it does, as on a button that is locked.
+        + `<span class="tag">${icon('locked')}${after ? techIcon(after) : ''}<b>${after ? TECHS[after].name : reason.replace('Needs a level', 'School level').replace(' school', '')}</b></span>${does}</span>${hall}</button>`;
     }
     const price = researchPrice(state, tech);
     return `<button class="${classes}" data-act="research" data-tech="${tech.kind}" aria-label="Study ${says} ${priceWords(price)}, ${formatTime(seconds)}${reason ? `. ${reason}` : ''}">${picture}<span>${words}`
