@@ -1996,6 +1996,8 @@ export function runStrategy(
       const toEnd = sessionEnd - state.time;
       const dt = Math.max(1e-6, Math.min(1.0, toDecision, toSnapshot, toEnd));
 
+      // Who leaves the landmarks alone passes their goals by, unpaid: they would hold up all that follow.
+      if (spec.landmarks === false && QUESTS[state.quest]?.landmark) state.quest++;
       if (state.canals.size > 0) digCanals(state, dt);
       stepEconomy(state, dt);
       activeTime += dt;

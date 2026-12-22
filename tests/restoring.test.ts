@@ -113,10 +113,10 @@ describe('restoring a landmark', () => {
     expect(landmarkError(state, 'hot_spring')).toBe('era');
     expect(landmarkReason(state, 'hot_spring')).toBe(`Opens in the ${ERAS[2]!.name}`);
     state.coins = 0;
-    expect(landmarkReason(state, 'hollow_tree')).toBe('Needs 40 coins');
+    expect(landmarkReason(state, 'hollow_tree')).toBe(`Needs ${LANDMARKS.hollow_tree.steps[0].coins} coins`);
     state.coins = 1e6;
     state.food = 3;
-    expect(landmarkReason(state, 'hollow_tree')).toBe('Needs 20 food');
+    expect(landmarkReason(state, 'hollow_tree')).toBe(`Needs ${LANDMARKS.hollow_tree.steps[0].cost.amount} food`);
     expect(openLandmarks(state).every((k) => LANDMARKS[k].age === 1)).toBe(true);
     expect(openLandmarks(village(4))).toHaveLength(12);
   });

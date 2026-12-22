@@ -156,6 +156,14 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   (`HANDS_FAMILY`: fields, pens and ponds, workplaces), and `Building.handsOff` switches it off for one; a field keeps a crop
   (`Building.assign`) with the seed drill. `stepHands` runs once a game second: the hands take what is ready
   `AUTO_DELAY` late, for `AUTO_XP` of the experience (a building waiting for room is drawn with a crate).
+  `landmarks.ts` is the twelve old places that a village restores: `state.landmarks` (name to step, 0 ruin to 3 finished; one not
+  named is a ruin), one at a time (`state.restoring`), saved as `lm`. All their numbers are the one table `LANDMARK_ROWS` in `defs.ts`;
+  every era opens two or three. A finished one gives one number for good: a `TechEffect` like a technology's, read by the same functions
+  of `research.ts` (`Source`). One whose rule the game does not have yet names it in `gift.waits`, and gives nothing until that word is
+  taken out and a rule reads its effect. A village from before landmarks has its lighthouse (`OLD_LANDMARKS`).
+  They stand (`landmarkSites`) past the map's edge, where no village owns land, from the seed alone, clear of each other on the screen too.
+  Villagers walk out to the work (`callToLandmark` in `citizens.ts`, the state `beyond`); it goes on without them when no way leads there.
+  Goals for them (`Quest.landmark`) step back while the work goes on, and every other goal may pass them.
   Research and what is known are saved as `rs`. A save without it is from before research: `OLD_PERKS` says what its perks
   become, it knows the key technologies of the eras behind it, and its school is a `school_2`.
   `arrange.ts` moves buildings about for nothing. The player edits a draft (`startEdit`: a copy of the
@@ -212,10 +220,8 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   shadow map always draws whole-map copies on their own layer. `visible.ts` finds the triangles of
   trees and rocks the fixed camera can never see (left out on screen, kept for shadows) and makes
   their coarser far models.
-  **The landmarks** are twelve old places, restored in steps: `LANDMARKS` in `pack.ts` names them, `state.landmarks` (name to step,
-  0 ruin to 3 finished; one not named is a ruin) says how far each is. While a village has no `landmarks` nothing of them is drawn or
-  loaded; `?landmarks=3` or `?landmarks=hollow_tree:2,ice_cave:1` in the address shows them anyway. `landmarks.ts` says where they
-  stand (`landmarkSites`): past the map's edge, where no village owns land, from the seed alone, clear of each other on the screen too.
+  **The landmarks** as pictures (their rules: `src/sim/landmarks.ts`): `?landmarks=3` or `?landmarks=hollow_tree:2,ice_cave:1` in the
+  address shows them in these steps, whatever the village has.
   The ground is levelled for them in `terrain.ts` and kept clear of trees in `border.ts`; the camera may go `LANDMARK_VIEW` tiles past
   the southern and eastern edges to reach them. `landmarkview.ts` draws them: one draw each up close, one for all from high up, one for
   all in the shadow map; their lamps and steam join the village's own. A step that goes up while the village runs is told of
@@ -243,6 +249,7 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   `mood.ts` (happiness), `settings.ts` (Settings, What's new, backup, cloud save) and `confirm.ts` (a question
   before something that cannot be undone), `orders.ts` (orders, the merchant) and
   `fishbook.ts`. A view writes its strip with `panel.write(key, …)`, again only when the key changes, and what runs on in it through `panel.dyn`.
+  `landmark.ts` is the strip of a landmark: its story over the awning, its four steps as pictures of its own models, price, time and gift.
   `progress.ts` gives each group of `leftBehind` (`src/sim/eras.ts`) its picture for the hall's strip: the only file
   of the interface that knows what the next town hall waits for.
   `resources.ts` is the only file that knows where the rules keep the four resources and what each is called,
