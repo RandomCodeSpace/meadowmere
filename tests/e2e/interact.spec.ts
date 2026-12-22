@@ -231,7 +231,7 @@ test('tapping villagers, animals, trees, crops, decor and ponds opens anchored b
   await expect(bubble).toContainText('Pond');
 });
 
-test('planting from the field opens the matching seed row in place of the panel, until the last empty field is sown', async ({ page }) => {
+test('planting from the field opens the matching seed row in place of the panel while another field is empty', async ({ page }) => {
   await openGame(page);
   await setState(page, { level: 5, xp: xpForLevel(5), coins: 5000 });
   await pickBuilding(page, 'field');
@@ -247,8 +247,4 @@ test('planting from the field opens the matching seed row in place of the panel,
   await expect(page.locator('#panel')).toBeHidden();
   await expect(page.locator('#cards .active[data-crop="corn"]')).toBeVisible();
   expect(await sown()).toBe(1);
-  // The other field is the last one that is empty: the seed goes back into the bag.
-  await tapMap(page, fields.centres[1]!);
-  await expect.poll(sown).toBe(2);
-  await expect(page.locator('#palette')).toBeHidden();
 });

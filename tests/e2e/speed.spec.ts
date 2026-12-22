@@ -59,9 +59,16 @@ test('the cards for testing wait behind five quick taps on the version', async (
   await expect(crowd).toHaveCount(0);
   const version = settings.locator('[data-act="version"]');
   await expect(version).toHaveText(/^Version \d{4}\.\d\d\.\d\d[a-z]?$/);
-  for (let i = 0; i < 4; i++) await version.tap();
-  await expect(crowd).toHaveCount(0);
+  // A finger reaches it; the quick taps come from inside the page, because those of the test can be a second apart on a slow machine.
   await version.tap();
+  await page.waitForTimeout(800);
+  const quick = (taps: number): Promise<void> => version.evaluate((el, taps) => {
+    for (let i = 0; i < taps; i++) (el as HTMLElement).click();
+  }, taps);
+  await quick(4);
+  await page.waitForTimeout(800);
+  await expect(crowd).toHaveCount(0);
+  await quick(5);
   await expect(meter).toHaveCount(1);
   await expect(crowd).toHaveCount(1);
 });
