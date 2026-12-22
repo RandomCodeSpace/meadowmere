@@ -14,7 +14,7 @@ import { seasonAt } from '../../src/sim/weather';
 import { doorstep, recompute, stepEconomy } from '../../src/sim/sim';
 import { LAST_ERA, eraNeeds, leftBehind, populationCap, regionEra, type GroupState } from '../../src/sim/eras';
 import {
-  ROAD_Y, buyPlot, centreOf, cropStage, filledCanalCount, harvestCrop, isIrrigated, landError, landLevel, landPrice, markCanal, newGame, onWildLand, plotOfTile,
+  ROAD_Y, buyPlot, centreOf, cropStage, filledCanalCount, harvestCrop, improvementCost, isIrrigated, landError, landLevel, landPrice, markCanal, newGame, onWildLand, plotOfTile,
   plotPrice, plotRect, ringPlotsBought, ringPriceFor,
   regionAt,
   placeBuilding, placementError, plantCrop, plotsBought, plotsOwned, produceReady, removeBuilding,
@@ -354,8 +354,9 @@ export function pickCropToPlant(
 function goalTech(state: GameState): TechKind | undefined {
   const quest = currentQuest(state)?.quest;
   if (quest?.id === 'school') return keyTechs(1)[0];
-  if (quest?.group === 'research' || quest?.era) return keyTechs(state.era).find((tech) => !known(state, tech));
-  return quest?.tech;
+  // With every goal done, the last age's are still worth having.
+  if (!quest || quest.group === 'research' || quest.era) return keyTechs(state.era).find((tech) => !known(state, tech));
+  return quest.tech;
 }
 
 /** Materials kept back for the active goal (era hall, what is left behind, goal building), read from `defs.ts`. */
@@ -1224,8 +1225,12 @@ function groupAction(ctx: ActionCtx, groups: readonly GroupState[]): boolean {
       return true;
     }
   }
+  // What the key skills need is kept for them: the rest is improved with what is over.
+  const keep = currentQuest(state)?.quest.group === 'research' ? materialReserve(state) : {};
   for (const id of groups.flatMap((g) => g.behind)) {
     const b = state.byId.get(id)!;
+    const cost = improvementCost(state, b.kind);
+    if (!isKind(b.kind, 'school') && MATERIALS.some((m) => cost[m] > 0 && state[m] - cost[m] < (keep[m] ?? 0))) continue;
     const error = upgradeError(state, b);
     if (error === null) return executeUpgrade(ctx, b);
     if ((error === 'wood' || error === 'stone') && trySupplyMaterials(ctx, BUILDINGS[BUILDINGS[b.kind].upgradeTo!])) return true;
@@ -1238,7 +1243,8 @@ function questBuildAction(ctx: ActionCtx): boolean {
   const cq = currentQuest(state);
   if (!cq) return false;
   if (isEraGoal(state)) return eraAction(ctx);
-  if (cq.quest.group) return groupAction(ctx, leftBehind(state).filter((g) => g.group === cq.quest.group));
+  // While the school works on the key skills there is time for all the rest.
+  if (cq.quest.group) return groupAction(ctx, leftBehind(state).filter((g) => cq.quest.group === 'research' || g.group === cq.quest.group));
   if (cq.quest.id === 'canal' || cq.quest.building === 'canal') return canalAction(ctx);
   const text = cq.quest.text.toLowerCase();
 

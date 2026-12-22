@@ -168,6 +168,11 @@ test('research at the school, a crop that sows and harvests itself, eggs that co
   await expect(panel).toBeHidden();
 
   // ---- A coop: its eggs are collected without a tap, unless switched off ----
+  // A batch just begun: a tap on a pen with something ready collects it and opens nothing.
+  await page.evaluate((id) => {
+    const s = (window as GameWindow).meadowmere!.state;
+    s.byId.get(id)!.batchStart = s.time;
+  }, coop.id);
   await tapBuilding(page, coop, 'coop');
   await expect(panel.locator('h2')).toContainText(BUILDINGS.coop.name);
   await expect(panel.locator('h2 .auto-tag')).toBeVisible();

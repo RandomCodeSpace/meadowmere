@@ -5,7 +5,7 @@
 
 import { TECHS, TECH_ORDER, type TechKind } from '../../src/sim/defs';
 import { eraNeeds, leftBehind, LAST_ERA } from '../../src/sim/eras';
-import { bestSchool, nextTowards, openTechs, researchError, researchWaits, schoolAge, startResearch } from '../../src/sim/research';
+import { bestSchool, known, nextTowards, openTechs, researchError, researchWaits, schoolAge, startResearch } from '../../src/sim/research';
 import { upgradePrice, type GameState } from '../../src/sim/state';
 
 export interface TechMark {
@@ -42,6 +42,9 @@ export function trackResearch(log: ResearchLog, state: GameState, dt: number, wa
   else if (openTechs(state).length > 0) log.choice += dt;
 }
 
+/** What only its price stands in the way of. */
+const PRICE: ReadonlySet<string | null> = new Set(['coins', 'food', 'wood', 'stone']);
+
 /**
  * Starts the next research when the school is free: what the hall or a goal
  * asks for first, else the cheapest thing there is once the purse holds twice
@@ -51,8 +54,9 @@ export function startNextResearch(state: GameState, goal?: TechKind): boolean {
   if (state.research) return false;
   const wanted = [...(goal ? [goal] : []), ...leftBehind(state).find((g) => g.group === 'research')!.techs].map((tech) => nextTowards(state, tech));
   for (const tech of wanted) if (researchError(state, tech) === null) return startResearch(state, tech);
-  // Saving for a key technology that is only a matter of coins comes first.
+  // Saving for a key technology that is only a matter of coins comes first, and for the goal's own whatever it lacks.
   if (wanted.some((tech) => researchError(state, tech) === 'coins')) return false;
+  if (goal && !known(state, goal) && PRICE.has(researchError(state, nextTowards(state, goal)))) return false;
   const extra = openTechs(state).filter((tech) => researchError(state, tech) === null && state.coins >= 2 * TECHS[tech].coins)
     .sort((a, b) => TECHS[a].coins - TECHS[b].coins)[0];
   return extra !== undefined && startResearch(state, extra);
