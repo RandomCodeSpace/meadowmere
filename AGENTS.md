@@ -135,7 +135,7 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   (`pack.ts`) and `models.ts` adds `LIT_MARK` to their red, which the shaders read and remove.
   Every building takes its own shade from where it stands (`markBuilding` in `models.ts`, read in `sky.ts`), homes most
   of all, and the seasons leave it alone. `motion.ts` says how each moving part moves, by the name the art gives it.
-  `view.ts` how far the camera may zoom out and pan in play (the map button goes further, `worldSpan`): the middle of the screen anywhere on the map,
+  `view.ts` how far the camera may zoom out and pan in play: the middle of the screen anywhere on the map,
   so every tile, corners included, can be brought to the middle at any zoom (with a menu open
   along the bottom, half the menu further down, to the middle of what shows above it), and
   `MOUNTAIN_VIEW` tiles past the north and west edges, up to the peaks and the sky. `fitWorld` is the
@@ -193,8 +193,8 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   stage and the guide.
   The guide (`guide.ts`) reads where its button is on every update (safe areas can arrive late and
   move the buttons), and keeps its hand and label off the button it points at and its row, and off the goal.
-  The village map (`map.ts`, opened by `#btn-town`) is the living world: `main.ts` flies the camera up to `worldSpan`
-  (`flyUp`; `renderer.overview` lets the view past its limits until it is down again) and the pins come out when it is there.
+  The village map (`map.ts`, opened by `#btn-town`) is the living world: `main.ts` flies the camera up to `renderer.worldView`
+  (`flyUp`, `fitWorld`; `renderer.world` lets the view past the limits of play until it is down again) and the pins come out when it is there.
   They are laid out again only when something they show changed, never per frame. What they lead to comes from
   `src/sim/places.ts` (`places`), the goal's place from `goalplace.ts`. `maptaps.ts` stops the click WebKit sends to a
   button near a tap on the map.
