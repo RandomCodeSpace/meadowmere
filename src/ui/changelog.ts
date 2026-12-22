@@ -14,16 +14,13 @@ export interface ChangeEntry {
 
 export const CHANGELOG: ChangeEntry[] = [
   {
-    id: '2026-12-23',
+    id: '2026-12-23b',
     date: '23 December',
     items: [
-      'Newcomers tell you their name. Tap a boat or a ship, and it answers.',
-      'What’s new waits in a letter beside the map until you open it.',
-      'A new village starts quietly: buttons appear when you first need them.',
-      'Look closely at your villagers: they hoe the fields, hammer in the workshop, sit on benches and fish from the jetty. Children play, and whoever is new or has a wish waves.',
       'Your village can now grow through seven ages: Hamlet, Village, Town, Steam Town, Electric City, Green City and Sky City.',
       'Every building has a level for each age, with a new name, a new look and more use. What you build late is built at the level of your age.',
       'You build with steel and brick from the Steam Town on, and with composite and glass from the Green City on. What is in your store changes with them.',
+      'Improve all buildings of one kind with one tap: the button over a building shows how many and the whole price.',
       'The school teaches 12 more skills, for the Green City and the Sky City.',
       'A village from before keeps its people, land and buildings. A Market Town is a Steam Town now, and a City an Electric City.',
       'The travelling merchant now trades with you when your stores are full too.',
@@ -31,6 +28,23 @@ export const CHANGELOG: ChangeEntry[] = [
       'After the Sky City your town hall earns stars. Each star is a big goal, and makes your villagers pay a little more.',
       'Twelve old places wait beyond your land: a hollow tree, a sunken harbour, an ice cave and more. Restore them step by step.',
       'Each one you finish helps the whole village for good. Tap a ruin, or its sign on the map, to see its story and its gift.',
+    ],
+  },
+  {
+    id: '2026-12-23',
+    date: '23 December',
+    items: [
+      'Every season has a festival now. Harvests, fish, wishes, improvements and research fill its bar, and then the whole village meets in the square.',
+      'Each of the twelve festivals gives a decoration that nothing else gives. Put it where you like, move it, or put it away for later.',
+      'A bar that is not full when the season ends waits for you until the next year. You cannot miss a festival.',
+      'Newcomers tell you their name. Tap a boat or a ship, and it answers.',
+      'What’s new waits in a letter beside the map until you open it.',
+      'A new village starts quietly: buttons appear when you first need them.',
+      'Look closely at your villagers: they hoe the fields, hammer in the workshop, sit on benches and fish from the jetty. Children play, and whoever is new or has a wish waves.',
+      'The church, the fair, the bandstand and the garden light their lamps at night, and paper lanterns shine on the grass.',
+      'Hedges, roses and gardens have the greens of the trees beside them, and some roofs and fences no longer flicker.',
+      'The lamps by the doors are softer glass now. A single path tile is a few stepping stones in the grass.',
+      'Your village is safer: the game keeps a copy from before each update, and opens it even when a part of the save is damaged.',
     ],
   },
   {

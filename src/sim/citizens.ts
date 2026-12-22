@@ -3,13 +3,14 @@
 // on where they are standing.
 
 import {
-  BASE_KIND, BUILDINGS, CANAL_DIG_SECONDS, CANAL_MAX_WORKERS, LANDMARK_KINDS, LANDMARK_VISITS, LANDMARK_WORKERS, MAP_H, MAP_W, NIGHT_OUTING_CHANCE,
-  OUT_PER_HOME, CLOTH_SHADES, STAY_SECONDS, WORK_SECONDS, type BuildingKind, type LandmarkKind,
+  BASE_KIND, BUILDINGS, CANAL_DIG_SECONDS, CANAL_MAX_WORKERS, FESTIVAL_SQUARE, LANDMARK_KINDS, LANDMARK_VISITS, LANDMARK_WORKERS, MAP_H, MAP_W,
+  NIGHT_OUTING_CHANCE, OUT_PER_HOME, CLOTH_SHADES, STAY_SECONDS, WORK_SECONDS, type BuildingKind, type LandmarkKind,
 } from './defs';
+import { festivalOn } from './festivals';
 import { FINISHED, landmarkSite, landmarkStep, wayOut, type LandmarkSite } from './landmarks';
 import { findPath, isRoad, isWalkable, throughWoods, type Rect } from './path';
 import {
-  centreOf, floodCanals, payRaised, hasAdjacentWater, hash2, inBounds, random as draw, tileIndex,
+  centreOf, floodCanals, payRaised, hasAdjacentWater, hash2, inBounds, random as draw, tileIndex, townHall,
   type Building, type Citizen, type GameState,
 } from './state';
 import { isChild } from './variants';
@@ -199,6 +200,17 @@ function canGoOut(state: GameState, home: number): boolean {
   return true;
 }
 
+/** A free tile in the square round the town hall, where a festival is, or null. */
+function squareSpot(state: GameState, hall: Building): Rect | null {
+  const { w, h } = BUILDINGS[hall.kind];
+  for (let i = 0; i < 8; i++) {
+    const x = hall.x - FESTIVAL_SQUARE + Math.floor(random(state) * (w + 2 * FESTIVAL_SQUARE));
+    const y = hall.y - FESTIVAL_SQUARE + Math.floor(random(state) * (h + 2 * FESTIVAL_SQUARE));
+    if (isWalkable(state, x, y)) return { x, y, w: 1, h: 1 };
+  }
+  return null;
+}
+
 function startTrip(state: GameState, c: Citizen): void {
   if (budget <= 0) {
     c.timer = 0.2 + random(state) * 0.6;
@@ -209,11 +221,14 @@ function startTrip(state: GameState, c: Citizen): void {
     c.timer = 5;
     return;
   }
-  if (visitLandmark(state, c, home)) return;
+  // During a festival everybody goes to the square.
+  const hall = festivalOn(state) ? townHall(state) : undefined;
+  const spot = hall ? squareSpot(state, hall) : null;
+  if (!spot && visitLandmark(state, c, home)) return;
+  let destId = spot ? hall!.id : 0;
   // Of three places they think of, one with something to do, and of those the nearest.
-  let destId = 0;
   let least = Infinity;
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < 3 && !spot; i++) {
     const id = state.places[Math.floor(random(state) * state.places.length)]!;
     const b = state.byId.get(id);
     if (!b) continue;
@@ -229,7 +244,7 @@ function startTrip(state: GameState, c: Citizen): void {
   budget--;
   const dx = door % MAP_W;
   const dy = (door / MAP_W) | 0;
-  const path = findPath(state, dx, dy, rectOf(dest));
+  const path = findPath(state, dx, dy, spot ?? rectOf(dest));
   if (!path) {
     c.timer = 3 + random(state) * 4;
     return;
@@ -627,7 +642,7 @@ export function stepCitizens(state: GameState, dt: number): void {
       case 'home':
         c.timer -= dt;
         if (c.timer > 0) break;
-        if (night && random(state) >= NIGHT_OUTING_CHANCE) c.timer = 6 + random(state) * 10;
+        if (night && !festivalOn(state) && random(state) >= NIGHT_OUTING_CHANCE) c.timer = 6 + random(state) * 10;
         else startTrip(state, c);
         break;
       case 'visiting':
@@ -687,7 +702,7 @@ export function stepCitizens(state: GameState, dt: number): void {
           } else {
             c.state = 'visiting';
             const at = state.byId.get(c.dest);
-            const [min, max] = at && isBusyPlace(at.kind) ? WORK_SECONDS : STAY_SECONDS;
+            const [min, max] = festivalOn(state) || (at && isBusyPlace(at.kind)) ? WORK_SECONDS : STAY_SECONDS;
             c.timer = walker ? 0.5 + random(state) * 3 : min + random(state) * (max - min);
           }
         }

@@ -1816,7 +1816,7 @@ def mill_3():
         for i in range(rows):
             f = (i+.5)/rows
             for j in range(cols):
-                box((L/rows*1.16, d/cols-.012, .06), (x+u0+(u1-u0)*f+(.03 if u0 > 0 else -.03), y0-d/2+d*(j+.5)/cols, z0+(z1-z0)*f+.03),
+                box((L/rows*1.16, d/cols-.012, .06), (x+u0+(u1-u0)*f+(.03 if u0 > 0 else -.03), y0-d/2+d*(j+.5)/cols, z0+(z1-z0)*f+.03+.01*i),
                     SLATE[(i*3+j*5+rows) % 4], (0, -a, 0))
     cyl(.075, d+.04, (x, y0, 1.98), SLATE[0], 8, (90, 0, 0))
     for (u0, z0), (u1, z1) in zip(pts, pts[1:]):

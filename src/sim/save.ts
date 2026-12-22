@@ -1,8 +1,9 @@
 // Turning the game state into a small JSON object, a hand-carried backup code, and back.
 
 import {
-  AGES, BASE_KIND, BUILDINGS, CANAL_DIG_SECONDS, CROPS, ERAS, FISH, LEVEL_OF, REQUESTS, REQUEST_GLAD_MAX, REQUEST_SLOTS, REQUEST_STAY, type RequestKind, type FishKind, MAP_H, MAP_W, MAX_LEVEL, MAX_SPEED,
-  MERCHANT_DEALS, OLD_AGES, OLD_CART_COST, OLD_CROPS, OLD_GOALS, OLD_GOODS, OLD_HIVE_COINS, OLD_LEVELS, OLD_PLANK_WOOD, STORES, VALUE,
+  AGES, BASE_KIND, BUILDINGS, CANAL_DIG_SECONDS, CROPS, ERAS, FISH, LEVEL_OF, REQUESTS, REQUEST_GLAD_MAX, REQUEST_SLOTS, REQUEST_STAY, MAP_H, MAP_W,
+  MAX_LEVEL, MAX_SPEED, MERCHANT_DEALS, OLD_AGES, OLD_CART_COST, OLD_CROPS, OLD_GOALS, OLD_GOODS, OLD_HIVE_COINS, OLD_LEVELS, OLD_PLANK_WOOD, STORES,
+  VALUE, FESTIVALS, FESTIVAL_POINTS, FESTIVAL_SECONDS, type RequestKind, type FishKind, type FestivalKind,
   WATER_VERSION, type BuildingKind, type CropKind, ORIGINAL_MAP_SIZE, PLOT_COUNT, PLOTS_X,
   PLOTS_Y, START_PLOT_X, START_PLOT_Y, OLD_PERKS, OLD_SCHOOL, LANDMARKS, TECHS, isKind, type LandmarkKind, type Stored, type TechKind,
 } from './defs';
@@ -16,9 +17,9 @@ import { makeCaravanOrder, makeDeal } from './trade';
 import { settleNeeds } from './sim';
 import { inSea, isSeaPlace, readSeaFish, savedWaterVersion, seaOfSave, seaToSave } from './shore';
 import {
-  emptyRequests, emptyState, growWild, inBounds, insertBuilding, isStartPlot, plotColumn, plotIndex, plotRect, plotRow,
+  emptyFestivals, emptyRequests, emptyState, growWild, inBounds, insertBuilding, isStartPlot, plotColumn, plotIndex, plotRect, plotRow,
   tileIndex, townHall, townHallAt, TOWNHALL_X, TOWNHALL_Y,
-  type Building, type CanalPhase, type GameState, type MerchantDeal, type Order, type Request, type Stats,
+  type Building, type CanalPhase, type Festivals, type GameState, type MerchantDeal, type Order, type Request, type Stats,
 } from './state';
 
 export const SAVE_VERSION = 1;
@@ -63,6 +64,9 @@ type SavedMerchant = [number, number, string | 0, number, number, number];
 type SavedDeal = [Stored, number, Stored, number, number];
 /** Caravans: [next arrival (0 = none planned), leaves at (0 = none here), its order or 0]. */
 type SavedCaravan = [number, number, SavedOrder | 0];
+
+/** The festivals: [the bars of the four seasons, the season of the last, decorations won, the one that is on or 0, when it ends, the minute of the last points, its points]. */
+type SavedFestivals = [number[], number, FestivalKind[], FestivalKind | 0, number, number, number];
 
 /** Longest order board a save may hold, and most kinds of goods an old order asked for. */
 const MAX_SAVED_SLOTS = 8;
@@ -117,6 +121,8 @@ export interface SaveData {
   o?: SavedSlot[];
   /** What villagers wish for. Missing in saves from before it. */
   rq?: SavedRequests;
+  /** The season's festivals. Missing in saves from before them: such a village begins with the season it stands in. */
+  fe?: SavedFestivals;
   /** The id the next wish or caravan's order gets. */
   oi?: number;
   m?: SavedMerchant;
@@ -269,6 +275,7 @@ export function serialize(state: GameState, now: number): SaveData {
       l: state.requests.last ?? 0,
       g: state.requests.gladUntil,
     },
+    fe: savedFestivals(state.festivals),
     cv: [state.caravan.nextAt, state.caravan.leavesAt, state.caravan.order ? savedOrder(state.caravan.order) : 0],
     w: {
       b: riverBook(state),
@@ -306,6 +313,8 @@ export function serialize(state: GameState, now: number): SaveData {
 function savedRequest(r: Request): SavedRequest {
   return [r.id, r.kind, r.citizen, r.home, r.need, r.from, r.target, r.what ?? 0, r.tech ?? 0, r.until, r.coins, r.xp];
 }
+
+const savedFestivals = (f: Festivals): SavedFestivals => [[...f.bars], f.last, [...f.won], f.now ?? 0, f.until, f.minute, f.fresh];
 
 /** The fish book without the fish of the sea, which an older game does not know (see `seaToSave`). */
 function riverBook(state: GameState): Partial<Record<FishKind, number>> {
@@ -658,7 +667,7 @@ export function deserialize(data: unknown, strict = false): GameState | null {
   if (!readResearch(state, d, strict) || !readLandmarks(state, d.lm, strict) || !readKept(state, d, idShift, strict)) return null;
   if (!readTimers(state, d, idShift) || !readImprovements(state, d.im, before, idShift)) return null;
   if (!readImproveAll(state, d.ia, strict)) return null;
-  if (!readRequests(state, d.rq, idShift, strict)) return null;
+  if (!readRequests(state, d.rq, idShift, strict) || !readFestivals(state, d.fe)) return null;
 
   // Villagers are not saved; they are put back at home. Doing so draws random
   // numbers for their clothes, which must not disturb the saved sequence.
@@ -1069,6 +1078,22 @@ function readRequests(state: GameState, raw: unknown, idShift: number, strict: b
     };
     state.nextOrderId = Math.max(state.nextOrderId, (id as number) + 1);
   }
+  return true;
+}
+
+/** Reads the festivals. What stands in the village has been won, whatever the save says. */
+function readFestivals(state: GameState, raw: unknown): boolean {
+  const f = state.festivals = emptyFestivals();
+  if (raw !== undefined) {
+    if (!Array.isArray(raw) || raw.length !== 7) return false;
+    const [bars, last, won, now, until, minute, fresh] = raw as unknown[];
+    const isFestival = (v: unknown): v is FestivalKind => typeof v === 'string' && Object.hasOwn(FESTIVALS, v);
+    if (!Array.isArray(bars) || bars.length !== 4 || !bars.every((n) => isFiniteNumber(n) && n >= 0 && n <= FESTIVAL_POINTS)) return false;
+    if (!Array.isArray(won) || !won.every(isFestival) || new Set(won).size !== won.length || (now !== 0 && !isFestival(now))) return false;
+    if (!isInt(last) || last < -1 || !isInt(minute) || minute < 0 || ![until, fresh].every((n) => isFiniteNumber(n) && n >= 0)) return false;
+    Object.assign(f, { bars: [...bars], last, won: [...won], now: now || null, until: Math.min(until as number, state.time + FESTIVAL_SECONDS), minute, fresh });
+  }
+  for (const b of state.buildings) if (Object.hasOwn(FESTIVALS, b.kind) && !f.won.includes(b.kind as FestivalKind)) f.won.push(b.kind as FestivalKind);
   return true;
 }
 

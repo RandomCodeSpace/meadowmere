@@ -44,7 +44,7 @@ export class Cloud {
   busy = false;
 
   constructor(private hud: Hud, private snapshot: () => SaveData, private restore: (state: GameState) => void,
-    private startup: SaveData | null) {
+    private startup: SaveData | null, private ask = false) {
     if (!this.session) this.startup = null;
     try { this.nudged = !!localStorage.getItem(nudgeKey); } catch { this.nudged = true; }
     window.addEventListener('online', () => this.sync('resume'));
@@ -99,7 +99,9 @@ export class Cloud {
     }
     void this.run(async () => {
       if (reason === 'resume' || this.session!.base === null) {
-        await this.check();
+        // A village that could not be opened from this device must not take the place of the one in the cloud unasked.
+        await this.check(this.ask);
+        this.ask = false;
       } else {
         await this.upload(this.session!.base, reason === 'hide');
       }

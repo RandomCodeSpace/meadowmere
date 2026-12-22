@@ -11,6 +11,7 @@ import {
   BASE_KIND, BUILDINGS, ERAS, HANDS_FAMILY, LANDMARKS, LANDMARK_KINDS, LEVEL_OF, MATERIALS, RESEARCH_XP, TEACHERS_QUICKER, TECHS, TECH_LINES, TECH_ORDER,
   improveSeconds, type BuildingKind, type LandmarkKind, type Material, type Stored, type TechDef, type TechEffectKind, type TechKind, type TechLine,
 } from './defs';
+import { cheer } from './festivals';
 import { FINISHED } from './landmarks';
 import { addXp, buildingIndex, improvementCost, onWildLand, refreshCapacity, type Building, type GameState } from './state';
 
@@ -255,6 +256,7 @@ export function stepResearch(state: GameState): void {
   state.research = null;
   learn(state, def.kind);
   addXp(state, RESEARCH_XP * def.age);
+  cheer(state, 'research');
   state.events.push({ type: 'research', tech: def.kind });
 }
 

@@ -30,12 +30,12 @@ what it does ("Erase it"), close means no, and it takes no yes in its first mome
 |---|---|
 | the town hall | the next hall: one tile per group with its count, villagers, happiness, level and the price |
 | the school | what it teaches, see below |
-| the goal's flag | what the village asks for now and what villagers wish for, each with "Go", or "Give" when the goods are there (a new player's flag shows the way at once) |
+| the goal's flag | what the village asks for now and what villagers wish for, with the season's festival last, each with "Go", or "Give" when the goods are there (a new player's flag shows the way at once) |
 | a villager with a letter | the wishes, theirs first: what each asks for, what it brings, and "Give" or "Show me" |
 | the level | the season, the coming weather, what grows faster and slower now |
 | the face | happiness: what lifts it and which need falls short |
 | the gear | Settings: Play, Looks, Village and Cloud |
-| the clipboard | what villagers wish for, a caravan's order first; over the strip the merchant while he is here and the fish book |
+| the clipboard | what villagers wish for, a caravan's order first; over the strip the season's festival, the merchant while he is here and the fish book |
 | the map | the whole world, see below |
 | a landmark, or its sign on the map | the camera glides there: its four steps, the price and the gift, see below |
 | something small in the village | a label straight over it |
@@ -111,6 +111,12 @@ at is out of sight, it points at the goal, which leads there. It stands right at
 - **What's new is a letter** beside the map. It never opens by itself, and goes once it is read.
 - **Open ground rustles** under a finger, a boat rings its bell. These sounds are softer than any other.
 
+## Improve all
+
+Over a building's strip, left of move and clear, stands one button with how many of its kind are behind the age and the whole
+price ("Improve 8"). One tap begins as many as can be paid; the rest follow as coins come in. Then it says how many are
+to go, with "Stop": no more begin, and what has begun goes on (`allHtml` in `src/ui/details.ts`, rules in `src/sim/improve.ts`).
+
 ## The town hall
 
 Its strip has a tile for the key skills (a tap opens the list of what the school teaches, still a sheet) and one for each
@@ -141,7 +147,8 @@ The materials can change name and picture with the era (`EraDef.materials`), so 
 ## Build
 
 Five groups by what the player wants to do (`BUILD_GROUPS` in `src/sim/categories.ts`): **Homes** and what villagers
-need near them, **Farm**, **Work**, **Water**, **Pretty** (plants, street, sights).
+need near them, **Farm**, **Work**, **Water**, **Pretty** (plants, street, sights;
+before them what a festival gave and stands nowhere).
 
 ## Sizes
 
