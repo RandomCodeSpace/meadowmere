@@ -167,7 +167,7 @@ describe('looks of the ages', () => {
   it('never lets a renderer pass an age-keyed look straight to models.get without resolve', () => {
     const renderSources = import.meta.glob('../src/render/*.ts', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
     const violations: string[] = [];
-    const directAgeGet = /models\.(?:get|screen|far)\(\s*(?!this\.models\.resolve|models\.resolve)(?:(?:lookModel|cornerModel|citizenModel)\s*\(|[^)]*(?:_a[1-7]\b|_a\$\{|\.main\.model|\.extra\.model))/g;
+    const directAgeGet = /models\.(?:get|screen|far)\(\s*(?!this\.models\.resolve|models\.resolve)(?:(?:lookModel|cornerModel|citizenModel|vehicleModel|merchantModel|caravanModel)\s*\(|[^)]*(?:_a[1-7]\b|_a\$\{|\.main\.model|\.extra\.model))/g;
     for (const [file, source] of Object.entries(renderSources)) {
       if (file.endsWith('/models.ts') || file.endsWith('/pack.ts')) continue;
       for (const match of source.matchAll(directAgeGet)) {

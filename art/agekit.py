@@ -313,6 +313,49 @@ def paint(name):
                 slot.material = c.mat(tone)
 
 
+# ---- The lamp at the door ----------------------------------------------------------------
+
+# Roofs lose their colour after dark, so every public building hangs out one lamp in the colour of its use. Stores
+# have ember for their brown, which cannot shine. OWN_LIGHTS in src/render/pack.ts has the same colours: there a light
+# keeps its hue, where windows all glow warm. Homes, pens and the hall have no such lamp.
+LAMPS = {"services": "#1FD868", "crafts": "#1E62FF", "storage": "#FF6A1F", "farm": "#F2E600"}
+LAMP_KINDS = [k for use in LAMPS for k in USES[use] if k != "field"]
+LAMP_METAL = (b.dark, b.dark, IRON, IRON, GOLD, WHITE, SHELL)
+# It hangs where the line from the camera meets the wall: (x, y) of a point on that line, and how high. The corner
+# nearest to the camera, over the door, unless a model has its own place.
+LAMP_AT = {"market_a1": (.75, 0, 1.0), "market_a2": (0, 0, 1.4), "market_a3": (-.4, 0, .86), "market_a6": (.4, .1, .66),
+           "school_a2": (.9, .3, .9), "school_a3": (.92, .1, .72), "tavern_a2": (.02, -.3, 1.3), "barn_a2": (.45, .1, .7),
+           "bakery_a2": (.72, -.3, .6), "bakery_a4": (0, 0, .78), "sawmill_a4": (.38, .3, .92),
+           "water_mill_a3": (-.5, .1, 1.1), "water_mill_a4": (-.6, .1, 1.3)}
+
+
+def lamp_at_door(name):
+    kind, _, age = name.partition("_a")
+    if kind not in LAMP_KINDS:
+        return
+    use = next(u for u in LAMPS if kind in USES[u])
+    x, y, high = LAMP_AT.get(name, (0, 0, 1.12))
+    way = b.Vector((-1, 1, 0)).normalized()
+    b.bpy.context.view_layer.update()
+    still = [o for o in b.parts() if not o.vertex_groups]  # moving parts cannot carry it
+    for z in (high, .9, .7, .5):
+        eye, hits = b.Vector((x, y, z))-way*4, []
+        for o in still:
+            back = o.matrix_world.inverted()
+            hit, at, _, _ = o.ray_cast(back @ eye, (back @ (eye+way)-back @ eye).normalized())
+            if hit:
+                hits.append(o.matrix_world @ at)
+        if hits:
+            wall = min(hits, key=lambda at: (at-eye).length)
+            break
+    metal = LAMP_METAL[int(age)-1]
+    p = wall-way*.2
+    beam(wall+way*.04, p-way*.05, .05, metal)
+    cone(.2, .04, .12, (p.x, p.y, z-.05), metal, 6)
+    cyl(.15, .27, (p.x, p.y, z-.235), LAMPS[use], 6)
+    cyl(.17, .05, (p.x, p.y, z-.39), metal, 6)
+
+
 # ---- Building the models -----------------------------------------------------------------
 
 def generate(models):
@@ -322,6 +365,7 @@ def generate(models):
         c.reset_scene()
         build()
         paint(name)
+        lamp_at_door(name)
         # A hair smaller and higher: eaves and doorsteps stay inside the plot. Tips that dip into the earth are cut level.
         m = b.Matrix.Translation((0, 0, .012)) @ b.Matrix.Scale(.955, 4)
         if name.startswith("cottage"):
