@@ -8,7 +8,7 @@ import {
   LAND_PRICE_STEP, LAND_XP_SHARE, RING_PRICE_BASE, RING_PRICE_STEP,
   MATERIALS, OUTCROP_STONE, ROCK_STONE, TREE_REGROW_SECONDS, TREE_WOOD,
   ORIGINAL_MAP_SIZE, VALLEY_MAP_SIZE, PLOT_COUNT, PLOT_MIN_LAND, PLOT_SIZE, PLOTS_X, PLOTS_Y, RING, START_PLOT_X, START_PLOT_Y,
-  type BuildingKind, type CropKind, type FishKind, type Helped, type NeedKind, type Region, type RequestKind, type Resource, type TechKind,
+  type BuildingDef, type BuildingKind, type CropKind, type FishKind, type Helped, type NeedKind, type Region, type RequestKind, type Resource, type TechKind,
   type Stored,
 } from './defs';
 import {
@@ -1217,6 +1217,9 @@ export function atBuildLimit(state: GameState, kind: BuildingKind): boolean {
   return cap !== undefined && buildingCount(state, kind) >= cap;
 }
 
+/** What a kind is when this village builds it now: the level of its age, with that level's name and price. */
+export const defNow = (state: GameState, kind: BuildingKind): BuildingDef => BUILDINGS[builtAs(kind, state.era)];
+
 /** Why `kind` cannot go at (x, y), or null when it can. */
 export function placementError(state: GameState, kind: BuildingKind, x: number, y: number, free = false): PlaceError | null {
   const def = BUILDINGS[kind];
@@ -1250,7 +1253,7 @@ export function placementError(state: GameState, kind: BuildingKind, x: number, 
     if (state.level < def.level) return 'level';
     if (state.era < (def.era ?? 0)) return 'era';
     if (def.gift || atBuildLimit(state, kind)) return 'limit';
-    const now = BUILDINGS[builtAs(kind, state.era)];
+    const now = defNow(state, kind);
     if (state.coins < now.cost) return 'coins';
     for (const m of MATERIALS) if (state[m] < (now[m] ?? 0)) return m;
   }

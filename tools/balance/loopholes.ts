@@ -17,11 +17,12 @@ import {
   cancelImprovement, cancelOrFillCanal, finishImprovement, insertBuilding, markCanal, newGame, onWildLand, paidFor, placeBuilding, plantCrop,
   produceReady, refreshCapacity, refundOf, removeBuilding, stepConstruction, tileIndex, townHall, upgradeBuilding, upgradeError,
   type Building, type Cost, type GameState,
+  defNow,
 } from '../../src/sim/state';
 import { makeRequest, stepRequests } from '../../src/sim/requests';
 import { payMore, refundMore } from '../../src/sim/research';
 import { makeDeal, swapWithMerchant } from '../../src/sim/trade';
-import { buildCatalog, defNow, type Catalog } from './catalog';
+import { buildCatalog, type Catalog } from './catalog';
 import { findCanalSpot, findPlacement, getFields, getHomes } from './planner';
 import { defaultStrategies, runStrategy } from './strategies';
 import type { LoopholeFinding } from './types';

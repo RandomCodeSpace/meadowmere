@@ -23,12 +23,13 @@ import {
   placeBuilding, placementError, plantCrop, plotsBought, plotsOwned, produceReady, removeBuilding,
   tileIndex, townHall, upgradeBuilding, upgradeError, upgradePrice,
   type Building, type GameState, type Order,
+  defNow,
 } from '../../src/sim/state';
 import {
   canFill, caravanHere, fillOrder, merchantHere, swapError, swapWithMerchant,
 } from '../../src/sim/trade';
 import {
-  batchWorth, defNow, hasMaterials, harvestBonusOf, materialCostsOf, neededProducer, pickBestCrop, stepMaterialsOf, unlockedBuildings,
+  batchWorth, hasMaterials, harvestBonusOf, materialCostsOf, neededProducer, pickBestCrop, stepMaterialsOf, unlockedBuildings,
   type Catalog, type CropSelectMode,
 } from './catalog';
 import {

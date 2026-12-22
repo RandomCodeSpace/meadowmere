@@ -11,7 +11,7 @@
 
 import {
   BUILDINGS, CROPS, ERAS, GROUP_INFO, LANTERN_LEVEL, MAP_H, MAP_W, MOVE_IN_HAPPINESS, NEED_ORDER, NEED_WEIGHTS, PLOT_COUNT, PLOT_SIZE, REGION_INFO, REQUESTS,
-  SEASONS, TECHS, builtAs, isKind, type BuildingKind, type CropKind, type NeedKind, type Region, type TechKind,
+  SEASONS, TECHS, isKind, type BuildingKind, type CropKind, type NeedKind, type Region, type TechKind,
 } from '../sim/defs';
 import { eraNeeds, leftBehind, resourceInfo, type GroupState } from '../sim/eras';
 import { HARBOUR_Y } from '../sim/coast';
@@ -27,7 +27,7 @@ import {
   WAGON_H, WAGON_W, canFill, caravanHere, caravanStop, cartSpot, merchantHere, swapError,
 } from '../sim/trade';
 import {
-  atBuildLimit, buildingAt, cropStage, hasAdjacentWater, landError, onWildLand, placementError, plotLand, plotRect, produceReady, regionAt,
+  atBuildLimit, buildingAt, cropStage, defNow, hasAdjacentWater, landError, onWildLand, placementError, plotLand, plotRect, produceReady, regionAt,
   improvementCost, tileOwned, townHall, upgradeError, upgradePrice, waitsForRoom,
   type Building, type GameState, landLevel, landPrice,
 } from '../sim/state';
@@ -194,7 +194,7 @@ function nearest(state: GameState, test: (b: Building) => boolean): Building | n
 /** `by` is the home it is for, when it matters. */
 function buildFlow(state: GameState, ctx: GuideContext, kind: BuildingKind, by?: Building): GuideStep | null {
   const def = BUILDINGS[kind];
-  const now = BUILDINGS[builtAs(kind, state.era)];
+  const now = defNow(state, kind);
   if (state.level < def.level || state.era < (def.era ?? 0) || state.coins < now.cost || !hasMaterials(state, now) || !def.category || atBuildLimit(state, kind)) return null;
   if (state.sites.some((b) => b.construction?.kind === kind)) return null;
   const tool = ctx.tool;
@@ -365,7 +365,7 @@ function workFlow(state: GameState, ctx: GuideContext): GuideStep | null {
   const fields = state.buildings.filter((b) => isKind(b.kind, 'field')).length;
   // The coins the goal is saving for stay in the purse.
   const goal = BUILD_GOALS[currentQuest(state)?.quest.id ?? ''];
-  const spare = state.coins - (goal ? BUILDINGS[builtAs(goal, state.era)].cost : 0);
+  const spare = state.coins - (goal ? defNow(state, goal).cost : 0);
   if (fields < FIRST_FIELDS + state.population / VILLAGERS_A_FIELD && spare >= BUILDINGS.field.cost + CROPS.wheat.cost) {
     const more = buildFlow(state, ctx, 'field');
     if (more) return more;
@@ -648,7 +648,7 @@ function goalNeeds(state: GameState, kind: BuildingKind): string | null {
   const def = BUILDINGS[kind];
   if (state.level < def.level) return `The ${def.name} opens at level ${def.level}`;
   if (state.era < (def.era ?? 0)) return `The ${def.name} opens in the ${ERAS[def.era!]!.name} era`;
-  const now = BUILDINGS[builtAs(kind, state.era)];
+  const now = defNow(state, kind);
   const short = Math.ceil(now.cost - state.coins);
   if (short > 0) return `The ${now.name} costs ${now.cost} 🪙: ${short} more to go`;
   for (const m of materialCost(now)) {
@@ -708,7 +708,7 @@ function improveFlow(state: GameState, ctx: GuideContext, groups: readonly Group
 function groupWaiting(state: GameState, g: GroupState): string {
   if (g.group === 'research') return researchWaiting(state, g.techs);
   const { emoji } = GROUP_INFO[g.group];
-  const build = g.missing.map((m) => (m.count > 1 ? `${m.count} more of the ${BUILDINGS[m.kind].name}` : `a ${BUILDINGS[m.kind].name}`));
+  const build = g.missing.map((m) => (m.count > 1 ? `${m.count} more of the ${defNow(state, m.kind).name}` : `a ${defNow(state, m.kind).name}`));
   if (build.length) return `${emoji} Still to build: ${listWords(build)}.`;
   const waiting = g.behind.map((id) => state.byId.get(id)!);
   const next = waiting.find((b) => !b.improvement && !b.construction);

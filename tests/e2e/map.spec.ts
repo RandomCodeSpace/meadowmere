@@ -8,7 +8,7 @@ import { serialize } from '../../src/sim/save';
 import {
   TOWNHALL_X, TOWNHALL_Y, insertBuilding, newGame, refreshCapacity, xpForLevel, type Building, type GameState,
 } from '../../src/sim/state';
-import { SAVE_KEY, openGame, test, type GameWindow, revealCard } from './helpers';
+import { SAVE_KEY, openGame, test, thumbSrc, type GameWindow, revealCard } from './helpers';
 
 test.use({ serviceWorkers: 'block' });
 
@@ -333,7 +333,7 @@ test('picking the quarry shows the hills it goes in, and what is built stays cle
     s.level = 10;
     s.xp = xpForLevel(10);
     s.coins = 1e6;
-    s.wood = s.stone = 200;
+    s.wood = s.stone = 2000;
     s.buildings.find((b) => b.kind === 'townhall')!.kind = 'townhall_5';
     s.era = 4;
   });
@@ -341,6 +341,9 @@ test('picking the quarry shows the hills it goes in, and what is built stays cle
   await page.locator('#tabs [data-group="work"]').tap();
   const card = page.locator('#cards .card[data-kind="quarry"]');
   await revealCard(page, card);
+  // The card shows what this age builds: its picture and its price.
+  await expect(card.locator('.pic')).toHaveAttribute('src', thumbSrc('quarry_a5'));
+  await expect(card.locator('[data-part="coins"]')).toHaveText(BUILDINGS.quarry_5.cost.toLocaleString('en-US'));
   await card.tap();
   await settled(page);
   await expect.poll(async () => (await view(page)).z).toBeLessThan(26);

@@ -6,7 +6,7 @@ import { icon, iconName, type IconName } from '../icons';
 import { BUILDINGS } from '../sim/defs';
 import { currentQuest } from '../sim/quests';
 import { requestsOf } from '../sim/requests';
-import type { GameState } from '../sim/state';
+import { defNow, type GameState } from '../sim/state';
 import { pictureOf } from './build';
 import { escapeHtml, number, setText } from './dom';
 import type { Panel, PanelView } from './panel';
@@ -34,7 +34,7 @@ export function wishesOf(state: GameState, baseUrl: string): Wish[] {
   const { quest, current, target } = goal;
   const kind = quest.building ?? (quest.era !== undefined ? 'townhall' : null);
   return [{
-    id: 'goal', picture: kind && BUILDINGS[kind] ? pictureOf(kind, state.era, baseUrl) : icon('goal'),
+    id: 'goal', picture: kind && BUILDINGS[kind] ? pictureOf(defNow(state, kind).kind, state.era, baseUrl) : icon('goal'),
     text: quest.text, have: current, need: target, reward: [{ icon: 'coins', count: quest.reward }],
   }, ...asked];
 }

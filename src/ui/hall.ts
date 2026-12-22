@@ -7,7 +7,7 @@ import { BUILDINGS, ERAS, type BuildingKind, type Group } from '../sim/defs';
 import { eraNeeds, populationCap, type EraNeed } from '../sim/eras';
 import { toGive } from '../sim/requests';
 import { improveTime } from '../sim/research';
-import { improvementCost, upgradeError, type Building, type GameState } from '../sim/state';
+import { defNow, improvementCost, upgradeError, type Building, type GameState } from '../sim/state';
 import { canFill, caravanHere } from '../sim/trade';
 import { markShort, pictureOf, priceHtml, priceWords } from './build';
 import { quietHtml } from './details';
@@ -77,7 +77,7 @@ export class HallView implements PanelView {
         who: pictureOf(era.hall, state.era + (next ? 1 : 0), this.baseUrl), name: era.name, tags: ` <small>${state.era + (next ? 2 : 1)}/${ERAS.length}</small>`,
         facts: factsHtml([{ icon: 'villagers', text: String(cap), label: `Room for ${cap} villagers` }]),
         middle: work ? `<p class="about">${escapeHtml(era.desc)}</p>`
-          : `<div class="needs">${this.groups.map((g) => this.tile(g)).join('')}${figures.map((n) => this.figure(n)).join('')}</div>`,
+          : `<div class="needs">${this.groups.map((g) => this.tile(state, g)).join('')}${figures.map((n) => this.figure(n)).join('')}</div>`,
         actions: work ? `<button class="btn go" disabled aria-label="Becoming a ${era.name}"><span><b>Raising</b><span class="price">${icon('hammer')}${dyn('improve-left')}</span></span></button>`
           : next ? button('go', 'upgrade', `Raise the town hall: become a ${era.name} for ${priceWords(price)}${says}`,
           `<span><b>Raise</b><span class="price">${locked}</span></span>`, `${why ? ' disabled' : ''} data-to="${to.kind}"`) : '',
@@ -103,9 +103,9 @@ export class HallView implements PanelView {
     setText(badge, String(ready));
   }
 
-  private tile(g: HallGroup): string {
+  private tile(state: GameState, g: HallGroup): string {
     const done = g.have >= g.need;
-    const build = g.missing.map((m) => `${m.count > 1 ? `${m.count} × ` : ''}${BUILDINGS[m.kind].name}`);
+    const build = g.missing.map((m) => `${m.count > 1 ? `${m.count} × ` : ''}${defNow(state, m.kind).name}`);
     const label = `${g.name}: ${g.have} of ${g.need} ${g.id === 'research' ? 'known' : 'up to date'}${build.length ? `. Still to build: ${build.join(', ')}` : ''}${done ? '' : g.id === 'research' ? '. Show what the school teaches' : '. Show the next one'}`;
     return `<button class="need${done ? '' : ' low'}" data-act="group" data-group="${g.id}" aria-label="${label}">${g.id === 'research' ? techIcon('research') : icon(g.icon)}`
       + `<span class="bar"><i style="transform: scaleX(${(g.have / g.need).toFixed(3)})"></i></span><b>${done ? icon('check') : `${g.have}/${g.need}`}</b></button>`;

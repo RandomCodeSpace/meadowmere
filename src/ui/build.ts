@@ -6,11 +6,11 @@ import { icon, iconName, type IconName } from '../icons';
 import { thumbnailOf } from '../render/pack';
 import { BUILD_GROUPS, groupOf, kindOpen, prettyPart, tabLock, type BuildGroup, type GroupId, type TabLock } from '../sim/categories';
 import {
-  BUILDINGS, BUILD_LIMITS, CROPS, CROP_ORDER, ERAS, PLOT_COUNT, REGION_INFO, builtAs, isKind, type BuildingDef, type BuildingKind, type CropKind,
+  BUILDINGS, BUILD_LIMITS, CROPS, CROP_ORDER, ERAS, PLOT_COUNT, REGION_INFO, isKind, type BuildingKind, type CropKind,
 } from '../sim/defs';
 import { regionEra } from '../sim/eras';
 import { cropTag } from '../sim/seasons';
-import { atBuildLimit, buildLimit, buildingCount, upgradeError, xpForLevel, type Building, type GameState } from '../sim/state';
+import { atBuildLimit, buildLimit, buildingCount, defNow, upgradeError, xpForLevel, type Building, type GameState } from '../sim/state';
 import { seasonAt } from '../sim/weather';
 import { $, escapeHtml, forget, formatTime, number, setAttr, setHtml, toggle } from './dom';
 import { factsHtml, factsOf, placeOf } from './facts';
@@ -26,9 +26,6 @@ export interface BuildHandlers {
   upgrades(): void;
   click(): void;
 }
-
-/** What a building of the menu is when this village builds it: the level of its age, with that level's name and price. */
-export const defNow = (state: GameState, kind: BuildingKind): BuildingDef => BUILDINGS[builtAs(kind, state.era)];
 
 /** A building's picture for a card or a panel, as a village of this era builds it. */
 export function pictureOf(kind: BuildingKind, era: number, baseUrl: string): string {
@@ -286,7 +283,7 @@ export class BuildStrip {
     const label = locked ? `${def.name}, opens ${byLevel ? `at level ${def.level}` : `when you become a ${ERAS[def.era ?? 0]!.name}`}` : `${def.name}, ${priceWords(price)}`;
     const tag = locked ? `${icon('locked')}<b>${byLevel ? def.level : ERAS[def.era ?? 0]!.name}</b>`
       : priceHtml(price) + (BUILD_LIMITS[kind] ? `<span class="done">${icon('check')}<b class="quota"></b></span>` : '');
-    return `<button class="card${locked ? ' locked' : ''}" data-kind="${kind}" aria-label="${escapeHtml(label)}">${pictureOf(kind, state.era, this.baseUrl)}<span class="tag">${tag}</span></button>`;
+    return `<button class="card${locked ? ' locked' : ''}" data-kind="${kind}" aria-label="${escapeHtml(label)}">${pictureOf(def.kind, state.era, this.baseUrl)}<span class="tag">${tag}</span></button>`;
   }
 
   private refreshTabs(state: GameState, show: boolean, owned: number): void {

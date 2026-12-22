@@ -10,7 +10,7 @@ import { GameRenderer, MAX_SPAN } from './render/renderer';
 import { greetCitizen, setStressWalkers } from './sim/citizens';
 import {
   BASE_KIND, BUILDINGS, CROPS, ERAS, FISH,
-  MAP_H, MAP_W, REGION_INFO, TECHS, TICK, builtAs, isKind, type BuildingKind, type CropKind, type TechKind,
+  MAP_H, MAP_W, REGION_INFO, TECHS, TICK, isKind, type BuildingKind, type CropKind, type TechKind,
 } from './sim/defs';
 import { SEA_VERSION } from './sim/coast';
 import { harbourOpen } from './sim/shore';
@@ -32,7 +32,7 @@ import { refundText } from './sim/resources';
 import { step } from './sim/sim';
 import {
   buildingAt, improvementCost, cancelImprovement, cancelOrFillCanal, centreOf, cropStage, harvestCrop, markCanal, newGame,
-  placeBuilding, placementError, plantCrop, plantError, produceReady, removeBuilding, townHall, waitsForRoom,
+  defNow, placeBuilding, placementError, plantCrop, plantError, produceReady, removeBuilding, townHall, waitsForRoom,
   upgradeBuilding, buyPlot, inBounds, landError, plotPrice, onWildLand, plotOfTile, plotRect, regionAt, tileIndex,
   tileOwned, type Building, type GameState, type PlaceError,
 } from './sim/state';
@@ -1217,7 +1217,7 @@ class Game {
 
   private refuse(error: PlaceError, kind: BuildingKind): void {
     const def = BUILDINGS[kind];
-    const now = BUILDINGS[builtAs(kind, this.state.era)];
+    const now = defNow(this.state, kind);
     const message = error === 'level' ? `${def.name} unlocks at level ${def.level}`
       : error === 'era' ? `${def.name} opens when you become a ${ERAS[def.era ?? 0]!.name}: raise the town hall`
       : error === 'region' && def.region ? `Build it in the ${REGION_INFO[def.region].name}${harbourOpen(this.state, kind) ? ' or by the sea' : ''}`
@@ -1519,7 +1519,7 @@ class Game {
   // ---- Touch handling ---------------------------------------------------------
 
   private ghost(kind: BuildingKind, at: { x: number; y: number }): void {
-    this.renderer.setGhost({ kind: builtAs(kind, this.state.era), x: at.x, y: at.y, valid: placementError(this.state, kind, at.x, at.y) === null });
+    this.renderer.setGhost({ kind: defNow(this.state, kind).kind, x: at.x, y: at.y, valid: placementError(this.state, kind, at.x, at.y) === null });
   }
 
   private strokeStart(p: Point): boolean {
@@ -1665,7 +1665,7 @@ class Game {
     if (stroke && !cancelled) {
       if (stroke.type === 'build' && !BUILDINGS[stroke.kind].paint) {
         if (this.overMenu) {
-          this.hud.toast(`${BUILDINGS[stroke.kind].name} put back`, 'info');
+          this.hud.toast(`${defNow(this.state, stroke.kind).name} put back`, 'info');
         } else {
           const at = this.anchor(stroke.kind, p);
           const error = this.build(stroke.kind, at.x, at.y, 0);

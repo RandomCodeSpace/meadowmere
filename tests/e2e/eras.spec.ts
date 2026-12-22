@@ -15,7 +15,7 @@ import { keyTechs } from '../../src/sim/research';
 import { serialize } from '../../src/sim/save';
 import { recompute } from '../../src/sim/sim';
 import {
-  TOWNHALL_X, TOWNHALL_Y, emptyState, hash2, insertBuilding, newGame, placementError, townHall, upgradePrice, xpForLevel, type GameState,
+  TOWNHALL_X, TOWNHALL_Y, defNow, emptyState, hash2, insertBuilding, newGame, placementError, townHall, upgradePrice, xpForLevel, type GameState,
 } from '../../src/sim/state';
 import { SAVE_KEY, openGame, tapMap, test, thumbSrc, waitForGame, type GameWindow, revealCard } from './helpers';
 
@@ -131,13 +131,13 @@ function hall(page: Page): Promise<{ id: number; kind: BuildingKind; x: number; 
 async function ready(page: Page, era: number): Promise<void> {
   const def = ERAS[era]!;
   const step = BUILDINGS[def.hall].improve!;
-  await page.evaluate(({ people, techs, coins, wood, stone }) => {
+  await page.evaluate(({ people, beds, techs, coins, wood, stone }) => {
     const w = window as GameWindow & { eraHold?: number };
     const s = w.meadowmere!.state;
     let left = people;
     for (const home of s.buildings) {
       if (!home.kind.startsWith('cottage')) continue;
-      home.residents = Math.min(9, Math.max(0, left));
+      home.residents = Math.min(beds, Math.max(0, left));
       left -= home.residents;
     }
     for (const tech of techs) s.known.add(tech);
@@ -154,18 +154,17 @@ async function ready(page: Page, era: number): Promise<void> {
         g.happiness = 100;
       }, 50);
     }
-  }, { people: def.needs.population, techs: keyTechs(era - 1), coins: step.coins + 50, wood: step.wood, stone: step.stone });
+  }, { people: def.needs.population, beds: BUILDINGS.cottage_7.housing!, techs: keyTechs(era - 1), coins: step.coins + 50, wood: step.wood, stone: step.stone });
   await expect.poll(() => page.evaluate(() => (window as GameWindow).meadowmere!.state.population)).toBeGreaterThanOrEqual(def.needs.population);
 }
 
-test('one barn grows to the City Granary on the same plot and keeps its art and storage after reload', async ({ page }) => {
+test('one barn grows to the store of the last age on the same plot and keeps its art and storage after reload', async ({ page }) => {
   const s = newGame(1234);
-  townHall(s)!.kind = 'townhall_5';
+  townHall(s)!.kind = 'townhall_7';
   s.level = MAX_LEVEL;
   s.xp = xpForLevel(MAX_LEVEL);
-  s.coins = 10000;
-  s.wood = 2000;
-  s.stone = 2000;
+  s.coins = 200_000;
+  s.wood = 4000;
   const id = put(s, 'barn', TOWNHALL_X + 4, TOWNHALL_Y);
   await page.addInitScript(({ key, save }) => {
     if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify(save));
@@ -176,12 +175,12 @@ test('one barn grows to the City Granary on the same plot and keeps its art and 
   const barn = page.locator('#cards [data-kind="barn"]');
   await revealCard(page, barn);
   await barn.tap();
-  for (const tier of ['barn_2', 'barn_3', 'barn_4', 'barn_5'] as const) {
+  for (const tier of ['barn_2', 'barn_3', 'barn_4', 'barn_5', 'barn_6', 'barn_7'] as const) {
     await page.locator(`#panel [data-to="${tier}"]`).tap();
     await expect(page.locator('#panel [data-dyn="improve-left"]')).toBeVisible();
     await advance(page, improveSeconds(tier) + 1);
   }
-  await expect(page.locator('#panel h2')).toHaveText('City Granary');
+  await expect(page.locator('#panel h2')).toHaveText(BUILDINGS.barn_7.name);
   await page.evaluate(() => (window as GameWindow).meadowmere!.save());
   await page.reload();
   await waitForGame(page);
@@ -190,9 +189,9 @@ test('one barn grows to the City Granary on the same plot and keeps its art and 
     return { kind: g.state.byId.get(id)?.kind, capacity: g.state.storage,
       model: (g.renderer as unknown as EraRenderer).buildingModel(id) };
   }, id);
-  expect(restored.kind).toBe('barn_5');
-  expect(restored.capacity).toBe(BASE_STORAGE + BUILDINGS.townhall_5.storage! + BUILDINGS.barn_5.storage!);
-  expect(restored.model).toBe(lookModel('barn_5', 4));
+  expect(restored.kind).toBe('barn_7');
+  expect(restored.capacity).toBe(BASE_STORAGE + BUILDINGS.townhall_7.storage! + BUILDINGS.barn_7.storage!);
+  expect(restored.model).toBe(lookModel('barn_7', LAST_ERA));
 });
 
 test('the hall says what the next age needs, and leads to a building that is behind', async ({ page }) => {
@@ -220,7 +219,7 @@ test('the hall says what the next age needs, and leads to a building that is beh
     const tile = needs.locator(`[data-group="${g.group}"]`);
     await expect(tile).toHaveClass(/low/);
     await expect(tile).toHaveText(`${g.ready}/${g.total}`);
-    for (const { kind } of g.missing) await expect(tile).toHaveAttribute('aria-label', new RegExp(`Still to build: .*${BUILDINGS[kind].name}`));
+    for (const { kind } of g.missing) await expect(tile).toHaveAttribute('aria-label', new RegExp(`Still to build: .*${defNow(s, kind).name}`));
   }
   // With nothing behind in it, a group leads to Build, at what is missing.
   const services = needs.locator('[data-group="services"]');
@@ -283,7 +282,7 @@ test('raise the town hall era by era, from the list of what each needs to a city
   await tapMap(page, centre);
   const panel = page.locator('#panel');
   // Its heading and picture are the next age's.
-  await expect(panel.locator('h2')).toHaveText('Village 2/5');
+  await expect(panel.locator('h2')).toHaveText(`Village 2/${ERAS.length}`);
   expect(await panel.evaluate(el => (el as HTMLElement).offsetHeight)).toBeLessThanOrEqual(135);
   const people = panel.locator('[data-need="population"]');
   await expect(people).toHaveClass(/low/);
@@ -298,7 +297,7 @@ test('raise the town hall era by era, from the list of what each needs to a city
     const button = panel.locator('[data-act="upgrade"]');
     await expect(button).toBeEnabled();
     await expect(button).toHaveAttribute('aria-label', new RegExp(`become a ${def.name} `));
-    await expect(panel.locator('h2')).toHaveText(`${def.name} ${era + 1}/5`);
+    await expect(panel.locator('h2')).toHaveText(`${def.name} ${era + 1}/${ERAS.length}`);
     await expect(button).toContainText(upgradePrice(emptyState(1), ERAS[era - 1]!.hall)!.toLocaleString('en-US'));
     await expect(people).not.toHaveClass(/low/);
     await expect(panel.locator('[data-need="happiness"]')).not.toHaveClass(/low/);
@@ -353,15 +352,15 @@ test('raise the town hall era by era, from the list of what each needs to a city
     }
     await expect(panel).toBeVisible();
     const after = ERAS[era + 1] ?? def;
-    await expect(panel.locator('h2')).toHaveText(`${after.name} ${Math.min(era + 2, 5)}/5`);
+    await expect(panel.locator('h2')).toHaveText(`${after.name} ${Math.min(era + 2, ERAS.length)}/${ERAS.length}`);
   }
 
-  // ---- A city: the last era, with nothing above it ----
-  await expect(panel.locator('h2')).toContainText('5/5');
+  // ---- The last era, with nothing above it ----
+  await expect(panel.locator('h2')).toContainText(`${ERAS.length}/${ERAS.length}`);
   await expect(panel.locator('[data-act="upgrade"]')).toHaveCount(0);
-  if (landscape) await page.screenshot({ path: shot('city-hall') });
+  if (landscape) await page.screenshot({ path: shot('last-hall') });
 
-  // ---- A reload keeps the city without replaying the animation ----
+  // ---- A reload keeps the age without replaying the animation ----
   await page.evaluate(() => window.clearInterval((window as GameWindow & { eraHold?: number }).eraHold));
   await page.reload();
   await waitForGame(page);

@@ -7,7 +7,7 @@ import {
 } from '../../src/sim/defs';
 import { isDecoration } from '../../src/sim/categories';
 import { cropSeason } from '../../src/sim/seasons';
-import { atBuildLimit, onWildLand, type GameState } from '../../src/sim/state';
+import { atBuildLimit, defNow, onWildLand, type GameState } from '../../src/sim/state';
 import type {
   BuildingAnalysisRow, BuildingVerdict, CropAnalysisRow, ProduceAnalysisRow, StrategyAggregate, UpgradeAnalysisRow,
 } from './types';
@@ -29,11 +29,6 @@ export function materialCostsOf(def: BuildingDef): Array<{ material: Material; c
 /** The wood and stone of the step into `to`. */
 export function stepMaterialsOf(to: BuildingDef): Array<{ material: Material; count: number }> {
   return MATERIALS.filter((m) => (to.improve?.[m] ?? 0) > 0).map((m) => ({ material: m, count: to.improve![m] }));
-}
-
-/** What the village builds when it builds a `kind`: the level of its age, at the price of that. */
-export function defNow(state: GameState, kind: BuildingKind): BuildingDef {
-  return BUILDINGS[builtAs(kind, state.era)];
 }
 
 /** True when the store holds the wood and stone `def` costs. */

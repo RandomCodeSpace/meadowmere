@@ -645,7 +645,8 @@ test('every card of Build and Plant can be brought into sight, its price whole a
     s.coins = 1e6;
     s.wood = s.stone = 99;
     s.owned.fill(1);
-    s.buildings.find((b) => b.kind === 'townhall')!.kind = 'townhall_5';
+    // The last age has the highest prices.
+    s.buildings.find((b) => b.kind === 'townhall')!.kind = 'townhall_7';
     s.rev++;
   });
   const upright = page.viewportSize()!.height > page.viewportSize()!.width;

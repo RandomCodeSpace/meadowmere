@@ -12,7 +12,7 @@ import { buildTime, hands, improveTime } from '../sim/research';
 import { cropPaceNote, momentAt, producePaceNote, produceRate } from '../sim/seasons';
 import { cropGrowthRate, weatherGrowthRate } from '../sim/sim';
 import {
-  amountOf, cropProgress, cropStage, improvementCost, isIrrigated, landError, plotLevel, plotPrice, plotRect, plotsForSale, plotsOwned, produceProgress, produceReady,
+  amountOf, cropProgress, cropStage, defNow, improvementCost, isIrrigated, landError, plotLevel, plotPrice, plotRect, plotsForSale, plotsOwned, produceProgress, produceReady,
   regionAt, upgradeError, waitsForRoom, type Building, type GameState,
 } from '../sim/state';
 import { seasonAt, weatherAt } from '../sim/weather';
@@ -163,7 +163,7 @@ export class DetailsView implements PanelView {
     const look = lookOf(state, resource);
     const sources = sourcesOf(state, resource).slice(0, 4);
     this.write(`resource|${resource}|${look.name}|${most}|${sources.join()}`, 'plant', () => {
-      const from = sources.map((kind) => `<span class="mini" role="img" aria-label="${BUILDINGS[kind].name}">${pictureOf(kind, this.era, this.baseUrl)}</span>`).join('');
+      const from = sources.map((kind) => `<span class="mini" role="img" aria-label="${defNow(state, kind).name}">${pictureOf(defNow(state, kind).kind, this.era, this.baseUrl)}</span>`).join('');
       const uses: Fact[] = resource === 'food' ? [{ icon: 'villagers', text: '', label: 'Villagers eat it' }]
         : [{ icon: 'hammer', text: '', label: 'Building' }, { icon: 'upgrade', text: '', label: 'Upgrades' }];
       if (resource === 'coins') uses.unshift({ icon: 'seeds', text: '', label: 'Seeds' });

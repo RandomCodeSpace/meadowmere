@@ -6,8 +6,9 @@ import {
   atBuildLimit, centreOf, hasAdjacentWater, landError, onWildLand, placeBuilding, placementError, plotRect, plotsOwned, refundOf,
   regionAt, removeBuilding, tileIndex, tileOwned, townHall,
   type Building, type GameState,
+  defNow,
 } from '../../src/sim/state';
-import { defNow, hasMaterials } from './catalog';
+import { hasMaterials } from './catalog';
 
 interface BuildingIndex {
   rev: number;

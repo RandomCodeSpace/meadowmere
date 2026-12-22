@@ -11,9 +11,9 @@ import { openTechs, researchError } from '../../src/sim/research';
 import { canFill, caravanHere, merchantHere, swapError } from '../../src/sim/trade';
 import {
   atBuildLimit, improvementCost, landError, onWildLand, produceReady, cropStage, tileOwned, townHall, upgradeError, waitsForRoom, type Building, type GameState,
+  defNow,
 } from '../../src/sim/state';
 import { activeFish, fishingSpot, type Fish } from '../../src/sim/water';
-import { defNow } from './catalog';
 
 /** What the plan promises an active player at any moment. */
 export const ENOUGH_THINGS = 3;
