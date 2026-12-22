@@ -3,7 +3,9 @@
 // when an old-age building is placed, moved, or loaded from an old save.
 
 import { describe, expect, it } from 'vitest';
+import * as THREE from 'three';
 import { ModelLibrary } from '../src/render/models';
+import { Grove, wear } from '../src/render/shared';
 import type { PackedModel } from '../src/render/pack';
 import { applyLayout, drop, lift, spotsOf, startEdit } from '../src/sim/arrange';
 import { neededAges, lookModel } from '../src/sim/looks';
@@ -178,5 +180,57 @@ describe('ModelLibrary buffer sharing and age/landmark release', () => {
     // Triggering reloadLandmarks marks landmarks as unloaded so ensureLandmarks can re-fetch.
     await lib.reloadLandmarks();
     expect(lib.hasLandmarks).toBe(false);
+  });
+
+  it('keeps the shared Grove tree/rock geometry intact when releasing unused ages or landmark steps', () => {
+    const lib = new ModelLibrary();
+    lib.assemble([
+      boxModel('tree_oak'),
+      boxModel('rock'),
+      boxModel('cottage_a1'),
+      boxModel('cottage_a6'),
+      boxModel('hollow_tree_0'),
+      boxModel('hollow_tree_3'),
+    ]);
+    const loadedAges = (lib as unknown as { loadedAges: Set<number | 'landmarks'> }).loadedAges;
+    loadedAges.add(1);
+    loadedAges.add(6);
+    loadedAges.add('landmarks');
+
+    const oakGeo = lib.get('tree_oak');
+    const rockGeo = lib.get('rock');
+    const grove = new Grove([oakGeo, rockGeo]);
+    let groveDisposed = false;
+    grove.geometry.addEventListener('dispose', () => { groveDisposed = true; });
+
+    const scene = new THREE.Scene();
+    const oakMesh = new THREE.Mesh(oakGeo);
+    const rockMesh = new THREE.Mesh(rockGeo);
+    scene.add(oakMesh, rockMesh);
+    grove.settle(scene);
+
+    // Releasing age 1 and obsolete landmark step 0 must never touch the shared Grove or its base models.
+    expect(lib.releaseAges(new Set([6]))).toEqual(['cottage_a1']);
+    expect(lib.releaseLandmarkSteps(new Map([['hollow_tree', 3]]))).toBe(1);
+    expect(groveDisposed).toBe(false);
+    expect(lib.has('tree_oak')).toBe(true);
+    expect(lib.has('rock')).toBe(true);
+    expect(oakMesh.geometry).toBe(grove.geometry);
+    expect(rockMesh.geometry).toBe(grove.geometry);
+
+    // New meshes requesting tree_oak or rock still resolve their stretch in the shared Grove.
+    const lateOak = new THREE.Mesh();
+    wear(lateOak, lib.get('tree_oak'));
+    expect(lateOak.geometry).toBe(grove.geometry);
+    (lateOak.onBeforeRender as () => void)();
+    expect(grove.geometry.drawRange).toEqual({ start: 0, count: 3 });
+    (lateOak.onAfterRender as () => void)();
+
+    // And the released old-age building falls back cleanly without placeholders and restores when reloaded.
+    expect(lib.resolve('cottage_a1')).toBe('cottage_a6');
+    expect(lib.placeholderKeys).toEqual([]);
+    lib.assemble([boxModel('cottage_a1')]);
+    loadedAges.add(1);
+    expect(lib.resolve('cottage_a1')).toBe('cottage_a1');
   });
 });

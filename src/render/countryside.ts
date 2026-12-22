@@ -396,7 +396,7 @@ export class Countryside {
     this.rotors = this.drop(this.rotors, false);
     this.airships = this.drop(this.airships, false);
     (this.shades?.material as THREE.Material | undefined)?.dispose();
-    this.shades = this.drop(this.shades);
+    this.shades = this.drop(this.shades, false);
     this.gardens = this.drop(this.gardens, false);
     this.rings = this.drop(this.rings, false);
     if (!plan || !land) return;

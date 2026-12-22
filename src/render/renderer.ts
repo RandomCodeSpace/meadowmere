@@ -62,6 +62,7 @@ import { FINISHED, nextLandmark, type LandmarkSteps } from '../sim/landmarks';
 import { UNMARK_VERTEX, type ModelLibrary } from './models';
 import { POSE, choosePose, deckHeights, poseCloth, posedBody, posedHead, toWater, writeCloth, type Pose } from './poses';
 import { shadeMaterial } from './shade';
+import { Grove } from './shared';
 
 // The camera never rotates, so its axes are constants.
 const ISO = new THREE.Vector3(1, 1, 1).normalize();
@@ -4832,8 +4833,19 @@ export class GameRenderer {
 
   // ---- Frame ---------------------------------------------------------------
 
+  /** All trees and rocks in one geometry, once they are as light as they get. */
+  private grove: Grove | null = null;
+
+  private plantGrove(): void {
+    const { models } = this;
+    const keys = [...LIGHTENED, ...LIGHTENED_STAND_INS].filter((key) => models.has(key));
+    this.grove = new Grove(keys.flatMap((key) => [models.get(key), models.screen(key), models.handFar(key) ?? models.far(key)]));
+    this.grove.settle(this.scene);
+  }
+
   render(state: GameState, alpha: number, time: number, dt: number): void {
     this.clock = time;
+    if (!this.grove && !this.models.lightening) this.plantGrove();
     this.syncBuildings(state);
     this.syncCart(state);
     this.syncMarketCrates(state);
