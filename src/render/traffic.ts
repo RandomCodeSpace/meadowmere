@@ -23,6 +23,10 @@ export const MIN_NETWORK = 6;
 const TILES_EACH = 9;
 /** Tiles to the right of the middle that vehicles keep, and villagers walking on a path. */
 export const KEEP_RIGHT = 0.2;
+/** Seconds a vehicle waits before it edges past whatever holds it up: longer than anyone stands to unload. */
+const PATIENCE = 8;
+/** How far before a crossing (tiles, from its middle) a vehicle waits for it to be free. */
+const YIELD_AT = 0.55;
 /** How far from the middle of a vehicle a villager stands clear of it. */
 const BESIDE = 0.34;
 
@@ -217,16 +221,22 @@ export class Traffic {
     return this.tiles.length === 0 ? 0 : night ? Math.ceil(most / 2) : most;
   }
 
+  /** One of `among` on the same network as `tile` and at least `far` tiles from it, each as likely as the next, or -1. */
+  private pick(among: readonly number[], tile: number, far: number): number {
+    const net = this.network[tile], x = tile % MAP_W, y = (tile / MAP_W) | 0;
+    let found = -1, n = 0;
+    for (const t of among) {
+      if (this.network[t] !== net || Math.abs((t % MAP_W) - x) + Math.abs(((t / MAP_W) | 0) - y) < far) continue;
+      if (this.random() * ++n < 1) found = t;
+    }
+    return found;
+  }
+
   /** The shortest way for a vehicle about to enter `tile` on to another stop, at least a few tiles off. */
   private plan(tile: number, route: number[]): boolean {
-    const net = this.network[tile];
-    const pool = this.stops.length > 1 ? this.stops : this.tiles;
-    let goal = -1;
-    for (let tries = 0; tries < 12 && goal < 0; tries++) {
-      const t = (tries < 8 ? pool : this.tiles)[Math.floor(this.random() * (tries < 8 ? pool : this.tiles).length)]!;
-      const far = Math.abs((t % MAP_W) - (tile % MAP_W)) + Math.abs(((t / MAP_W) | 0) - ((tile / MAP_W) | 0));
-      if (this.network[t] === net && far >= 3) goal = t;
-    }
+    // Mostly to a place of trade or work; now and then, or where there is none, just somewhere along the paths.
+    let goal = this.random() < 0.75 ? this.pick(this.stops, tile, 3) : -1;
+    if (goal < 0) goal = this.pick(this.tiles, tile, 3);
     route.length = 0;
     if (goal < 0) return false;
     this.came.fill(-1);
@@ -253,10 +263,12 @@ export class Traffic {
     wayPoint(v.tile % MAP_W, (v.tile / MAP_W) | 0, v.from, v.to, v.d, this.drive.rails ? 0 : KEEP_RIGHT, v);
   }
 
-  /** Puts one more vehicle on the road, beside a place of trade if there is one. */
+  /** Puts one more vehicle on the road: on any street, the long ones more often, beside a place of trade if it has one. */
   private spawn(): void {
-    const pool = this.stops.length > 0 ? this.stops : this.tiles;
-    const tile = pool[Math.floor(this.random() * pool.length)]!;
+    const street = this.tiles[Math.floor(this.random() * this.tiles.length)]!;
+    const stop = this.pick(this.stops, street, 0);
+    // With few such places, others start from anywhere, so that they need not wait for each other.
+    const tile = stop >= 0 && this.random() < 0.6 ? stop : street;
     const x = tile % MAP_W, y = (tile / MAP_W) | 0;
     for (const o of this.vehicles) {
       if (this.drive.rails ? this.network[o.tile] === this.network[tile] : Math.abs(o.x - x) + Math.abs(o.y - y) < 3) return;
@@ -273,8 +285,52 @@ export class Traffic {
     this.vehicles.push(v);
   }
 
+  /** Tiles still to go on this one. */
+  private left(v: Vehicle): number {
+    return wayLength(v.from, v.to, this.drive.rails ? 0 : KEEP_RIGHT) - v.d;
+  }
+
+  /**
+   * True when the crossing just ahead is in use, or another is about to drive
+   * on to it first (two that go straight on past each other share it), and when
+   * somebody is turning round on the tile ahead, crossing or not.
+   */
+  private crossingTaken(v: Vehicle): boolean {
+    const left = this.left(v);
+    if (left > YIELD_AT || v.route.length === 0) return false;
+    const next = v.tile + DX[v.to]! + DY[v.to]! * MAP_W;
+    const sides = this.links[next]!;
+    const plain = (sides & 1) + ((sides >> 1) & 1) + ((sides >> 2) & 1) + (sides >> 3) < 3;
+    const straight = v.route[v.route.length - 1] === v.to;
+    for (const o of this.vehicles) {
+      if (o === v || (plain && (o.tile !== next || o.from !== o.to || o.rest > 0))) continue;
+      let after: number;
+      if (o.tile === next) {
+        after = o.to;
+      } else {
+        if (o.tile + DX[o.to]! + DY[o.to]! * MAP_W !== next || o.route.length === 0) continue;
+        const theirs = this.left(o);
+        if (theirs > YIELD_AT || theirs > left || (theirs === left && o.id > v.id)) continue;
+        after = o.route[o.route.length - 1]!;
+      }
+      const from = o.tile === next ? o.from : back(o.to);
+      if (straight && from === v.to && after === back(v.to)) continue;
+      return true;
+    }
+    return false;
+  }
+
   /** True when a villager or another vehicle is in the way just ahead. */
   private blocked(v: Vehicle, citizens: readonly Citizen[]): boolean {
+    if (this.crossingTaken(v)) return true;
+    // The one in front, along the road and so round bends too.
+    const left = this.left(v), gap = this.drive.length + 0.15;
+    const next = v.tile + DX[v.to]! + DY[v.to]! * MAP_W;
+    for (const o of this.vehicles) {
+      if (o === v) continue;
+      if (o.tile === next && o.from === back(v.to) && left + o.d < gap) return true;
+      if (o.tile === v.tile && o.from === v.from && o.d > v.d && o.d - v.d < gap) return true;
+    }
     const reach = this.drive.length / 2;
     for (const c of citizens) {
       if (c.hidden) continue;
@@ -356,9 +412,9 @@ export class Traffic {
       }
       // Held up for long (two who both wait), it edges past.
       if (this.blocked(v, citizens)) v.held += step;
-      else if (v.held > 0) v.held = v.held > 6 ? v.held : 0;
-      const waits = v.held > 0 && v.held <= 6;
-      if (v.held > 6) v.held = v.held > 8 ? 0 : v.held + step;
+      else if (v.held <= PATIENCE) v.held = 0;
+      const waits = v.held > 0 && v.held <= PATIENCE;
+      if (v.held > PATIENCE) v.held = v.held > PATIENCE + 1.5 ? 0 : v.held + step;
       const want = waits ? 0 : this.drive.speed;
       v.speed += Math.max(-step * 4, Math.min(step * 1.2, want - v.speed));
       v.d += v.speed * step;
@@ -386,6 +442,16 @@ export class Traffic {
 
   private leave(v: Vehicle): boolean {
     if (!this.plan(v.tile, v.route)) return false;
+    // Back the way it came: it turns round once nobody else is on the tile or about to be.
+    if (v.route[v.route.length - 1] === v.from && !this.drive.rails) {
+      for (const o of this.vehicles) {
+        // Whoever stands right behind waits for it; of two that want to turn round here, the older one goes first.
+        if (o === v || (o.rest > 0 && o.id > v.id) || (o.tile !== v.tile && (back(o.to) === v.from || o.tile + DX[o.to]! + DY[o.to]! * MAP_W !== v.tile || this.left(o) > 1))) continue;
+        v.route.length = 0;
+        v.rest = 0.4;
+        return true;
+      }
+    }
     v.to = v.route.pop()!;
     v.d = 0;
     return true;

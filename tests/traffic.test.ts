@@ -89,6 +89,33 @@ describe('traffic', () => {
     expect(traffic.capacity(false)).toBe(0);
   });
 
+  it('fills the streets even when the only workplaces are two side by side on a road of their own', () => {
+    const state = village(
+      '############################',
+      '                            ',
+      '                            ',
+      'W.                          ',
+      '..                          ',
+      '########                    ',
+      '  W.                        ',
+      '  ..                        ',
+    );
+    for (const age of [1, 2, 3, 5]) {
+      const traffic = new Traffic(seeded(age * 13));
+      traffic.read(state, age);
+      const streets = new Set<number>();
+      let sum = 0;
+      for (let i = 0; i < 6000; i++) {
+        traffic.update([], 0.05, false);
+        if (i < 1200) continue;
+        sum += traffic.vehicles.length;
+        for (const v of traffic.vehicles) streets.add(traffic.network[v.tile]!);
+      }
+      expect(streets.size, `age ${age}`).toBe(2);
+      expect(sum / 4800, `age ${age}`).toBeGreaterThan(traffic.capacity(false) * 0.6);
+    }
+  });
+
   it('drives every age about the village for five minutes: on its paths, without jumps, never too many, never through each other', () => {
     const state = village(...TOWN);
     for (let age = 1; age <= DRIVES.length; age++) {
