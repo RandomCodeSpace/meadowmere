@@ -1,10 +1,11 @@
 // The looks of the ages: which one a building wears, and that the art has them all.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { readModel } from '../tools/assets.mjs';
 import { BUILDINGS, ERAS, type BuildingKind } from '../src/sim/defs';
-import { LAST_AGE, LOOK_FROM, familyBase, lookAge, lookKeys, lookModel, lookOf } from '../src/sim/looks';
-import { markBuilding } from '../src/render/models';
+import { LAST_AGE, LOOK_FROM, familyBase, lookAge, lookKeys, lookModel, lookOf, neededAges, nextAgeFor } from '../src/sim/looks';
+import { ModelLibrary, markBuilding } from '../src/render/models';
 import { motionOf, movesByItself } from '../src/render/motion';
+import type { PackedModel } from '../src/render/pack';
 
 const kinds = (Object.keys(BUILDINGS) as BuildingKind[]).filter((kind) => LOOK_FROM[familyBase(kind)]);
 
@@ -63,5 +64,61 @@ describe('looks of the ages', () => {
     expect(motionOf('water_mill_a4__wheel')?.way).toBe('river');
     expect(movesByItself('sawmill_a4__saw')).toBe(true);
     for (const key of ['cottage_a2__door', 'cottage_a2']) expect(movesByItself(key)).toBe(false);
+  });
+
+  it('finds the exact ages a village wears and the next age to prefetch', () => {
+    expect(neededAges(null)).toEqual([1]);
+    expect(neededAges({ era: 0, buildings: [{ kind: 'townhall' }, { kind: 'tree_oak' }] })).toEqual([1]);
+    expect(neededAges({
+      era: 3,
+      buildings: [{ kind: 'townhall_4' }, { kind: 'barn' }, { kind: 'cottage_2' }, { kind: 'windmill' }, { kind: 'road' }],
+    })).toEqual([1, 3, 4]);
+    expect(ERAS.map((_, era) => nextAgeFor(era))).toEqual([2, 3, 4, 5, 0]);
+  });
+
+  it('falls back to the newest loaded look and swaps cleanly when the target age arrives', () => {
+    const stub = (name: string): PackedModel => ({
+      name,
+      positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+      normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+      colors: new Float32Array([0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5]),
+      lit: null,
+    });
+    const lib = new ModelLibrary();
+    lib.assemble([stub('cottage_a1'), stub('cottage_a2')]);
+    const v1 = lib.version;
+    // Target age 4 is not loaded yet: resolve returns the newest loaded look (a2).
+    expect(lib.resolve('cottage_a4')).toBe('cottage_a2');
+    expect(lib.resolve('cottage_a2')).toBe('cottage_a2');
+    // When age 4 arrives, version advances and resolve returns the exact target look.
+    lib.assemble([stub('cottage_a4')]);
+    expect(lib.version).toBeGreaterThan(v1);
+    expect(lib.resolve('cottage_a4')).toBe('cottage_a4');
+  });
+
+  it('keeps playing and schedules a retry when an age pack download fails', async () => {
+    vi.useFakeTimers();
+    const origFetch = globalThis.fetch;
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    let calls = 0;
+    globalThis.fetch = vi.fn(async () => {
+      calls++;
+      throw new Error('offline');
+    }) as unknown as typeof fetch;
+    try {
+      const lib = new ModelLibrary();
+      await lib.load('/', { ages: [1] });
+      expect(lib.hasAge(1)).toBe(false);
+      const ok = await lib.ensureAge(2);
+      expect(ok).toBe(false);
+      expect(lib.hasAge(2)).toBe(false);
+      const beforeRetry = calls;
+      await vi.advanceTimersByTimeAsync(2_100);
+      expect(calls).toBeGreaterThan(beforeRetry);
+    } finally {
+      globalThis.fetch = origFetch;
+      warn.mockRestore();
+      vi.useRealTimers();
+    }
   });
 });

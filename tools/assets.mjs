@@ -13,7 +13,8 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateSync, gzipSync, inflateSync, constants } from 'node:zlib';
 import {
-  LIT_COLORS, PACK_MAGIC, PACK_VERSION, allModelKeys, borderModelKeys, octDecode, thumbnailKeys,
+  BASE_PACK_FILE, LIT_COLORS, PACK_MAGIC, PACK_VERSION, agePackFile, allModelKeys, borderModelKeys, octDecode,
+  splitModelKeys, thumbnailKeys,
 } from '../src/render/pack.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -372,21 +373,19 @@ export function packedThumbnails(military = false) {
   return keys;
 }
 
-/**
- * Builds the model pack from art/models.
- * @param {{ compress?: boolean, military?: boolean }} [options] compress (default true) wraps it in gzip.
- * @returns {{ bytes: Uint8Array, missing: string[], count: number }}
- */
-export function buildModelPack(options = {}) {
-  const missing = [];
-  const models = [];
-  const parts = JSON.parse(readFileSync(PARTS_FILE, 'utf8'));
+function shippedModelKeys(parts, military = false) {
   const own = new Set(allModelKeys());
   // The moving parts of the models it ships (looks of ages still to come stay in art/).
   const keys = [...own, ...Object.keys(parts).filter((key) => own.has(key.split('__')[0]))];
   // The scenery past the map's edge the art has made so far.
   keys.push(...borderModelKeys().filter((key) => readModel(key) !== null && !keys.includes(key)));
-  if (options.military) keys.push(...militaryKeys());
+  if (military) keys.push(...militaryKeys());
+  return keys;
+}
+
+function packModelKeys(keys, parts, compress = true) {
+  const missing = [];
+  const models = [];
   for (const key of keys) {
     const glb = readModel(key);
     const baked = glb && bakeGlb(glb);
@@ -406,10 +405,45 @@ export function buildModelPack(options = {}) {
   view.setUint16(6, models.length, true);
   view.setUint32(8, table.length, true);
   const raw = concat([header, table, ...models.map((m) => m.bytes)]);
-  if (options.compress === false) return { bytes: raw, missing, count: models.length };
+  if (compress === false) return { bytes: raw, missing, count: models.length };
   const gz = new Uint8Array(gzipSync(raw, { level: 9 }));
   gz[9] = 0xff; // "unknown OS", so every machine makes the same bytes
   return { bytes: gz, missing, count: models.length };
+}
+
+/**
+ * Builds one combined model pack from art/models.
+ * @param {{ compress?: boolean, military?: boolean }} [options] compress (default true) wraps it in gzip.
+ * @returns {{ bytes: Uint8Array, missing: string[], count: number }}
+ */
+export function buildModelPack(options = {}) {
+  const parts = JSON.parse(readFileSync(PARTS_FILE, 'utf8'));
+  return packModelKeys(shippedModelKeys(parts, options.military), parts, options.compress);
+}
+
+/**
+ * Builds the split model packs: one base file (models without an age) and one
+ * file per age (`models-a1.bin`..`models-a<LAST_AGE>.bin`).
+ * @param {{ compress?: boolean, military?: boolean }} [options]
+ * @returns {{ files: Map<string, { bytes: Uint8Array, count: number }>, missing: string[], count: number }}
+ */
+export function buildModelPacks(options = {}) {
+  const parts = JSON.parse(readFileSync(PARTS_FILE, 'utf8'));
+  const { base, ages } = splitModelKeys(shippedModelKeys(parts, options.military));
+  const files = new Map();
+  const missing = [];
+  let count = 0;
+  const basePack = packModelKeys(base, parts, options.compress);
+  files.set(BASE_PACK_FILE, { bytes: basePack.bytes, count: basePack.count });
+  missing.push(...basePack.missing);
+  count += basePack.count;
+  for (const [age, keys] of ages) {
+    const pack = packModelKeys(keys, parts, options.compress);
+    files.set(agePackFile(age), { bytes: pack.bytes, count: pack.count });
+    missing.push(...pack.missing);
+    count += pack.count;
+  }
+  return { files, missing, count };
 }
 
 // ---------------------------------------------------------------------------
@@ -999,18 +1033,19 @@ function sourceStamp(dir) {
 }
 
 /**
- * Serves models.bin and thumbs/*.png from the dev server and writes them into
- * the build. Neither exists in public/: they are made from art/ every time.
+ * Serves the split model packs (`models-base.bin`, `models-a<age>.bin`) and
+ * `thumbs/*.png` from the dev server and writes them into the build. Neither
+ * exists in public/: they are made from art/ every time.
  * @returns {import('vite').Plugin}
  */
 export function gameAssets() {
   const military = process.env.MEADOWMERE_MILITARY === '1';
-  let pack = null;
+  let packs = null;
   const thumbs = new Map();
-  const currentPack = () => {
+  const currentPacks = () => {
     const stamp = sourceStamp(MODELS_DIR) + statSync(PARTS_FILE).mtimeMs;
-    if (!pack || pack.stamp !== stamp) pack = { stamp, ...buildModelPack({ military }) };
-    return pack;
+    if (!packs || packs.stamp !== stamp) packs = { stamp, ...buildModelPacks({ military }) };
+    return packs;
   };
   const currentThumb = (key) => {
     const stamp = sourceStamp(THUMBS_DIR);
@@ -1029,11 +1064,15 @@ export function gameAssets() {
         const path = (req.url ?? '').split('?')[0];
         let body = null;
         let type = '';
-        if (path.endsWith('/models.bin')) {
-          const p = currentPack();
+        const packMatch = /\/(models-(?:base|a[1-7])\.bin)$/.exec(path);
+        if (packMatch) {
+          const p = currentPacks();
           if (p.missing.length) server.config.logger.warn(`[models] no GLB for: ${p.missing.join(', ')}`);
-          body = p.bytes;
-          type = 'application/octet-stream';
+          const entry = p.files.get(packMatch[1]);
+          if (entry) {
+            body = entry.bytes;
+            type = 'application/octet-stream';
+          }
         } else {
           const m = /\/thumbs\/([a-z0-9_]+)\.png$/.exec(path);
           if (m && shown.has(m[1])) {
@@ -1048,9 +1087,11 @@ export function gameAssets() {
       });
     },
     generateBundle() {
-      const { bytes, missing } = buildModelPack({ military });
+      const { files, missing } = buildModelPacks({ military });
       if (missing.length) this.warn(`no GLB for: ${missing.join(', ')} (the game draws placeholder blocks)`);
-      this.emitFile({ type: 'asset', fileName: 'models.bin', source: bytes });
+      for (const [fileName, pack] of files) {
+        this.emitFile({ type: 'asset', fileName, source: pack.bytes });
+      }
       for (const key of packedThumbnails(military)) {
         this.emitFile({ type: 'asset', fileName: `thumbs/${key}.png`, source: buildThumbnail(key) });
       }
@@ -1071,9 +1112,14 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   }
   mkdirSync(join(out, 'thumbs'), { recursive: true });
   const t0 = performance.now();
-  const { bytes, missing, count } = buildModelPack({ military });
-  writeFileSync(join(out, 'models.bin'), bytes);
-  console.log(`models.bin: ${bytes.length} bytes, ${count} models, ${Math.round(performance.now() - t0)} ms`);
+  const { files, missing, count } = buildModelPacks({ military });
+  let packBytes = 0;
+  for (const [fileName, pack] of files) {
+    writeFileSync(join(out, fileName), pack.bytes);
+    packBytes += pack.bytes.length;
+    console.log(`${fileName}: ${pack.bytes.length} bytes, ${pack.count} models`);
+  }
+  console.log(`models total: ${packBytes} bytes, ${count} models, ${Math.round(performance.now() - t0)} ms`);
   if (missing.length) console.log(`missing: ${missing.join(', ')}`);
   const t1 = performance.now();
   let total = 0;

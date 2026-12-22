@@ -74,3 +74,26 @@ export function lookOf(model: string): { kind: BuildingKind; age: number } | nul
   const m = /^(.+)_a([1-7])(?:_[2-9])?$/.exec(model);
   return m && Object.hasOwn(LOOK_FROM, m[1]!) ? { kind: m[1] as BuildingKind, age: Number(m[2]) } : null;
 }
+
+/**
+ * The ages (1..LAST_AGE, sorted ascending) a village needs to draw all its
+ * current buildings through `lookModel`, or `[1]` for a brand-new village.
+ */
+export function neededAges(state: { era: number; buildings: readonly { kind: BuildingKind }[] } | null): number[] {
+  if (!state) return [1];
+  const ages = new Set<number>();
+  for (const b of state.buildings) {
+    const model = lookModel(b.kind, state.era);
+    if (!model) continue;
+    const look = lookOf(model);
+    if (look) ages.add(look.age);
+  }
+  if (ages.size === 0) ages.add(Math.max(1, Math.min(LAST_AGE, state.era + 1)));
+  return [...ages].sort((a, b) => a - b);
+}
+
+/** The next age to load ahead of time for a village in `era`, or 0 when already at the last age. */
+export function nextAgeFor(era: number): number {
+  const next = era + 2;
+  return next >= 1 && next <= LAST_AGE ? next : 0;
+}

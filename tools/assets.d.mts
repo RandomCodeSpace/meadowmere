@@ -18,6 +18,11 @@ export function bakeGlb(bytes: Uint8Array): BakedModel | null;
 export function readModel(key: string): Uint8Array | null;
 export function packedThumbnails(military?: boolean): string[];
 export function buildModelPack(options?: { compress?: boolean; military?: boolean }): { bytes: Uint8Array; missing: string[]; count: number };
+export function buildModelPacks(options?: { compress?: boolean; military?: boolean }): {
+  files: Map<string, { bytes: Uint8Array; count: number }>;
+  missing: string[];
+  count: number;
+};
 
 export const PALETTE_MAX_RMSE: number;
 export const PALETTE_MAX_P99: number;

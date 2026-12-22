@@ -112,15 +112,18 @@ function measureBundle(distDir: string): BundleReport {
   const jsTotal = sum('assets/*.js', jsFiles);
   const entryJs = jsFiles.find((f) => f.file.startsWith('assets/index-')) ?? jsTotal;
   const cssTotal = sum('assets/*.css', cssFiles);
-  const modelsBuf = readFileSync(join(distDir, 'models.bin'));
-  // models.bin is already gzipped at build time; report raw (= gzip wire size) and brotli.
+  const modelFiles = readdirSync(distDir).filter((f) => /^models-(?:base|a[1-7])\.bin$/.test(f)).sort();
+  const modelBufs = modelFiles.map((f) => readFileSync(join(distDir, f)));
+  // Model packs are already gzipped at build time; report raw (= gzip wire size) and brotli.
+  const modelsRaw = modelBufs.reduce((a, b) => a + b.length, 0);
+  const modelsBrotli = modelBufs.reduce((a, b) => a + brotliCompressSync(b, {
+    params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 11 },
+  }).length, 0);
   const modelsBin: DistFileSize = {
-    file: 'models.bin',
-    raw: modelsBuf.length,
-    gzip: modelsBuf.length,
-    brotli: brotliCompressSync(modelsBuf, {
-      params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 11 },
-    }).length,
+    file: 'models-*.bin',
+    raw: modelsRaw,
+    gzip: modelsRaw,
+    brotli: modelsBrotli,
   };
   const thumbsDir = join(distDir, 'thumbs');
   const thumbFiles = existsSync(thumbsDir) ? readdirSync(thumbsDir).filter((f) => f.endsWith('.png')) : [];

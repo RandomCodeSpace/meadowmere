@@ -8,12 +8,12 @@ import parts from '../art/parts.json';
 import buildSource from '../src/ui/build.ts?raw';
 import hudSource from '../src/ui/hud.ts?raw';
 import {
-  allModelKeys, decodePack, isGzip, thumbnailKeys,
+  ALL_PACK_FILES, BASE_PACK_FILE, agePackFile, allModelKeys, decodePack, isGzip, packAgeOf, thumbnailKeys,
 } from '../src/render/pack';
-import { FAR_MODELS } from '../src/sim/defs';
-import { lookKeys } from '../src/sim/looks';
+import { BUILDINGS, ERAS, FAR_MODELS, type BuildingKind } from '../src/sim/defs';
+import { LAST_AGE, lookKeys, lookModel } from '../src/sim/looks';
 import {
-  PALETTE_MAX_P99, PALETTE_MAX_RMSE, THUMB_SIZE, bakeGlb, buildModelPack, buildThumbnail, decodePng,
+  PALETTE_MAX_P99, PALETTE_MAX_RMSE, THUMB_SIZE, bakeGlb, buildModelPack, buildModelPacks, buildThumbnail, decodePng,
   encodePalettePng, encodePng, measurePaletteError, packedThumbnails, readModel,
 } from '../tools/assets.mjs';
 
@@ -189,6 +189,44 @@ describe('model pack', () => {
   it('is shipped gzipped and refuses anything else', () => {
     expect(isGzip(buildModelPack().bytes)).toBe(true);
     expect(() => decodePack(new Uint8Array(16).buffer)).toThrow();
+  });
+
+  it('splits every model and moving part into exactly one base or age pack, with nothing missing for any era', () => {
+    const { files, missing, count } = buildModelPacks({ compress: false });
+    expect(missing).toEqual([]);
+    expect([...files.keys()]).toEqual([...ALL_PACK_FILES]);
+
+    const seen = new Map<string, string>();
+    let total = 0;
+    for (const [fileName, pack] of files) {
+      const models = decodePack(pack.bytes.buffer.slice(pack.bytes.byteOffset, pack.bytes.byteOffset + pack.bytes.byteLength) as ArrayBuffer);
+      expect(models.length, fileName).toBe(pack.count);
+      total += models.length;
+      for (const m of models) {
+        expect(seen.has(m.name), `${m.name} appears in both ${seen.get(m.name)} and ${fileName}`).toBe(false);
+        seen.set(m.name, fileName);
+        const age = packAgeOf(m.name);
+        expect(fileName, m.name).toBe(age === 0 ? BASE_PACK_FILE : agePackFile(age));
+      }
+    }
+    expect(total).toBe(count);
+    for (const key of keys) expect(seen.has(key), `missing ${key}`).toBe(true);
+    // Every building look needed in every era lives in its exact age pack, along with its moving parts.
+    for (let era = 0; era < ERAS.length; era++) {
+      for (const kind of Object.keys(BUILDINGS) as BuildingKind[]) {
+        const look = lookModel(kind, era);
+        if (!look) continue;
+        const age = packAgeOf(look);
+        expect(age).toBeGreaterThanOrEqual(1);
+        expect(age).toBeLessThanOrEqual(LAST_AGE);
+        expect(seen.get(look), `${kind} era ${era}`).toBe(agePackFile(age));
+      }
+    }
+    // Compressed split packs are all gzipped.
+    const compressed = buildModelPacks({ compress: true });
+    for (const [fileName, pack] of compressed.files) {
+      expect(isGzip(pack.bytes), fileName).toBe(true);
+    }
   });
 
   it('rejects truncated and corrupt packs', () => {

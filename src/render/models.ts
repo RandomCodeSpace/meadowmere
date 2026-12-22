@@ -3,10 +3,23 @@
 
 import * as THREE from 'three';
 import { BUILDINGS, STAND_INS, familyOf, type BuildingKind } from '../sim/defs';
-import { lookOf } from '../sim/looks';
+import { LAST_AGE, LOOK_FROM, lookOf } from '../sim/looks';
 import { movesByItself } from './motion';
-import { allModelKeys, decodePack, isGzip, type PackedModel } from './pack';
+import { BASE_PACK_FILE, agePackFile, allModelKeys, decodePack, isGzip, splitModelKeys, type PackedModel } from './pack';
 import { clusterTriangles, visibleTriangleSteps, type ViewSet } from './visible';
+
+/** Serialises gzip decompression so WebKit never runs overlapping DecompressionStream instances. */
+let gunzipQueue: Promise<unknown> = Promise.resolve();
+
+function gunzip(buffer: ArrayBuffer): Promise<ArrayBuffer> {
+  const run = (): Promise<ArrayBuffer> => {
+    const stream = new Blob([buffer]).stream().pipeThrough(new DecompressionStream('gzip'));
+    return new Response(stream).arrayBuffer();
+  };
+  const next = gunzipQueue.then(run, run);
+  gunzipQueue = next.catch(() => undefined);
+  return next;
+}
 
 /** The pack's bytes, unwrapped from gzip when the server did not already do that. */
 async function fetchPack(url: string, onProgress?: (done: number, total: number) => void): Promise<ArrayBuffer> {
@@ -36,8 +49,7 @@ async function fetchPack(url: string, onProgress?: (done: number, total: number)
   if (typeof DecompressionStream !== 'function') {
     throw new Error('This browser cannot decompress the model pack');
   }
-  const stream = new Blob([buffer]).stream().pipeThrough(new DecompressionStream('gzip'));
-  return new Response(stream).arrayBuffer();
+  return gunzip(buffer);
 }
 
 /** A plain coloured block, used when a model file is missing so the game still runs. */
@@ -184,6 +196,12 @@ export interface ModelPart {
   idle: boolean;
 }
 
+export interface LoadOptions {
+  /** Ages (1..LAST_AGE) to load alongside the base pack at startup. Defaults to `[1]`. */
+  ages?: readonly number[];
+  onProgress?: (done: number, total: number) => void;
+}
+
 export class ModelLibrary {
   readonly parts = new Map<string, ModelPart[]>();
   /** Only used while a single instance is reacting. */
@@ -197,10 +215,25 @@ export class ModelLibrary {
   private queue: Job[] = [];
   /** Model keys that fell back to a placeholder block. */
   readonly missing: string[] = [];
+  private placeholders = new Set<string>();
+  private loadedAges = new Set<number>();
+  private inflightAges = new Map<number, Promise<boolean>>();
+  private retryTimers = new Map<number, ReturnType<typeof setTimeout>>();
+  private retryAttempts = new Map<number, number>();
+  private resolvedCache = new Map<string, string>();
+  private baseUrl = '';
+  private onlineBound = false;
+  /** Incremented each time `assemble` adds real models so the renderer swaps fallbacks. */
+  version = 0;
 
-  /** True when the pack held a model for this key (not a placeholder). */
+  /** True when the pack held a real model for this key (not a placeholder). */
   has(key: string): boolean {
-    return this.geometries.has(key) && !this.missing.includes(key);
+    return this.geometries.has(key) && !this.placeholders.has(key);
+  }
+
+  /** True when the pack for `age` (1..LAST_AGE) has finished loading. */
+  hasAge(age: number): boolean {
+    return this.loadedAges.has(age);
   }
 
   /** The hand-made distance model of `key` (`<key>_far`) when the pack has one, else null. */
@@ -214,8 +247,57 @@ export class ModelLibrary {
     if (!g) {
       g = placeholder(key);
       this.geometries.set(key, g);
+      this.placeholders.add(key);
     }
     return g;
+  }
+
+  /**
+   * Resolves a model key to the best geometry loaded right now. When `key` is an
+   * age look whose pack has not arrived yet, starts loading that pack in the
+   * background and returns the family's newest loaded look so buildings never
+   * wait on a download. Zero per-frame allocations (cached per pack version).
+   */
+  resolve(key: string): string {
+    const cached = this.resolvedCache.get(key);
+    if (cached !== undefined) return cached;
+    if (this.has(key)) {
+      this.resolvedCache.set(key, key);
+      return key;
+    }
+    const look = lookOf(key);
+    if (!look) {
+      this.resolvedCache.set(key, key);
+      return key;
+    }
+    if (this.baseUrl) void this.ensureAge(look.age);
+    const first = LOOK_FROM[look.kind] ?? 1;
+    const suffix = key.slice(`${look.kind}_a${look.age}`.length);
+    const tryAge = (age: number): string | null => {
+      if (suffix) {
+        const sameVariant = `${look.kind}_a${age}${suffix}`;
+        if (this.has(sameVariant)) return sameVariant;
+      }
+      const base = `${look.kind}_a${age}`;
+      return this.has(base) ? base : null;
+    };
+    // Prefer the newest loaded look at or below the target age, else the newest loaded look overall.
+    for (let age = Math.min(look.age, LAST_AGE); age >= first; age--) {
+      const candidate = tryAge(age);
+      if (candidate) {
+        this.resolvedCache.set(key, candidate);
+        return candidate;
+      }
+    }
+    for (let age = LAST_AGE; age > look.age; age--) {
+      const candidate = tryAge(age);
+      if (candidate) {
+        this.resolvedCache.set(key, candidate);
+        return candidate;
+      }
+    }
+    this.resolvedCache.set(key, key);
+    return key;
   }
 
   /**
@@ -332,8 +414,9 @@ export class ModelLibrary {
     };
   }
 
-  /** Reassemble once. Whole-map draws, shadows, ghosts and walking animals all use get(). */
+  /** Reassemble once per pack batch. Whole-map draws, shadows, ghosts and walking animals all use get(). */
   assemble(models: PackedModel[]): void {
+    const touchedParents = new Set<string>();
     for (const model of models) {
       const look = lookOf(model.name.split('__')[0]!);
       if (look) markBuilding(model.colors, model.lit, familyOf(look.kind) === 'homes');
@@ -347,20 +430,31 @@ export class ModelLibrary {
       geometry.computeBoundingBox();
       geometry.computeBoundingSphere();
       this.geometries.set(model.name, geometry);
+      this.placeholders.delete(model.name);
+      const missIdx = this.missing.indexOf(model.name);
+      if (missIdx >= 0) this.missing.splice(missIdx, 1);
       if (model.part) {
         const parent = model.name.split('__')[0]!;
         const parts = this.parts.get(parent) ?? [];
-        parts.push({
-          key: model.name,
-          idle: movesByItself(model.name),
-          axis: new THREE.Vector3(...model.part.axis),
-          rest: new THREE.Matrix4().makeTranslation(...model.part.offset),
-        });
-        this.parts.set(parent, parts);
+        if (!parts.some((p) => p.key === model.name)) {
+          parts.push({
+            key: model.name,
+            idle: movesByItself(model.name),
+            axis: new THREE.Vector3(...model.part.axis),
+            rest: new THREE.Matrix4().makeTranslation(...model.part.offset),
+          });
+          this.parts.set(parent, parts);
+        }
+        touchedParents.add(parent);
+      } else if (this.parts.has(model.name)) {
+        this.bases.set(model.name, geometry);
+        touchedParents.add(model.name);
       }
     }
-    for (const [key, parts] of this.parts) {
-      const base = this.get(key);
+    for (const key of touchedParents) {
+      const parts = this.parts.get(key);
+      if (!parts) continue;
+      const base = this.bases.get(key) ?? this.get(key);
       this.bases.set(key, base);
       // Idle parts go last so the chunk draw can share the assembled buffers.
       parts.sort((a, b) => Number(a.idle) - Number(b.idle));
@@ -383,20 +477,128 @@ export class ModelLibrary {
         this.still.set(key, still);
       }
     }
+    this.resolvedCache.clear();
+    if (models.length > 0) this.version++;
   }
 
-  async load(baseUrl: string, onProgress?: (done: number, total: number) => void): Promise<void> {
-    const keys = allModelKeys();
-    try {
-      this.assemble(decodePack(await fetchPack(`${baseUrl}models.bin`, onProgress)));
-    } catch (error) {
-      console.warn('Could not load the models; drawing placeholder blocks.', error);
+  private offlinePending = new Set<number>();
+
+  private bindOnlineRetry(): void {
+    if (this.onlineBound || typeof window === 'undefined') return;
+    this.onlineBound = true;
+    window.addEventListener('online', () => {
+      const due = new Set<number>([...this.retryTimers.keys(), ...this.offlinePending]);
+      this.offlinePending.clear();
+      for (const age of due) {
+        if (!this.loadedAges.has(age)) void this.ensureAge(age);
+      }
+    });
+  }
+
+  private scheduleAgeRetry(age: number): void {
+    const attempt = this.retryAttempts.get(age) ?? 0;
+    this.retryAttempts.set(age, attempt + 1);
+    const delay = Math.min(30_000, 2_000 * (1 << Math.min(attempt, 4)));
+    const prev = this.retryTimers.get(age);
+    if (prev !== undefined) clearTimeout(prev);
+    const timer = setTimeout(() => {
+      this.retryTimers.delete(age);
+      if (!this.loadedAges.has(age)) void this.ensureAge(age);
+    }, delay);
+    this.retryTimers.set(age, timer);
+    this.bindOnlineRetry();
+  }
+
+  /**
+   * Ensures the pack for `age` (1..LAST_AGE) is loaded. Safe to call repeatedly:
+   * deduplicates in-flight downloads, never throws, and retries with backoff
+   * (and on reconnect) if a download fails. When `prefetch` is true and the
+   * device is offline, skips uncached network requests until back online.
+   */
+  ensureAge(
+    age: number,
+    onProgress?: (done: number, total: number) => void,
+    prefetch = false,
+  ): Promise<boolean> {
+    if (age < 1 || age > LAST_AGE || this.loadedAges.has(age)) return Promise.resolve(true);
+    if (!this.baseUrl) return Promise.resolve(false);
+    const existing = this.inflightAges.get(age);
+    if (existing) return existing;
+    const prevTimer = this.retryTimers.get(age);
+    if (prevTimer !== undefined) {
+      clearTimeout(prevTimer);
+      this.retryTimers.delete(age);
     }
-    for (const key of keys) {
-      if (!this.geometries.has(key)) this.missing.push(key);
+    const url = `${this.baseUrl}${agePackFile(age)}`;
+    const task = (async (): Promise<boolean> => {
+      try {
+        if (prefetch && typeof navigator !== 'undefined' && navigator.onLine === false) {
+          const cached = typeof caches !== 'undefined' ? await caches.match(url, { ignoreSearch: true }).catch(() => undefined) : undefined;
+          if (!cached) {
+            this.offlinePending.add(age);
+            this.bindOnlineRetry();
+            return false;
+          }
+        }
+        const buffer = await fetchPack(url, onProgress);
+        this.assemble(decodePack(buffer));
+        this.loadedAges.add(age);
+        this.retryAttempts.delete(age);
+        this.offlinePending.delete(age);
+        return true;
+      } catch (error) {
+        console.warn(`Could not load age ${age} models; will retry later.`, error);
+        this.scheduleAgeRetry(age);
+        return false;
+      } finally {
+        this.inflightAges.delete(age);
+      }
+    })();
+    this.inflightAges.set(age, task);
+    return task;
+  }
+
+  async load(baseUrl: string, options?: LoadOptions | ((done: number, total: number) => void)): Promise<void> {
+    const opts: LoadOptions = typeof options === 'function' ? { onProgress: options } : (options ?? {});
+    const onProgress = opts.onProgress;
+    const ages = [...new Set((opts.ages ?? [1]).filter((a) => a >= 1 && a <= LAST_AGE))].sort((a, b) => a - b);
+    this.baseUrl = baseUrl;
+
+    const progress = new Map<string, { done: number; total: number }>();
+    const report = (file: string, done: number, total: number): void => {
+      progress.set(file, { done, total });
+      if (!onProgress) return;
+      let sumDone = 0;
+      let sumTotal = 0;
+      for (const p of progress.values()) {
+        sumDone += p.done;
+        sumTotal += p.total;
+      }
+      if (sumTotal > 0) onProgress(sumDone, sumTotal);
+    };
+
+    const baseTask = (async (): Promise<void> => {
+      try {
+        const buffer = await fetchPack(`${baseUrl}${BASE_PACK_FILE}`, (d, t) => report(BASE_PACK_FILE, d, t));
+        this.assemble(decodePack(buffer));
+      } catch (error) {
+        console.warn('Could not load the base models; drawing placeholder blocks.', error);
+      }
+    })();
+
+    const ageTasks = ages.map((age) => {
+      const file = agePackFile(age);
+      return this.ensureAge(age, (d, t) => report(file, d, t));
+    });
+
+    await Promise.all([baseTask, ...ageTasks]);
+
+    const { base: baseKeys } = splitModelKeys(allModelKeys());
+    for (const key of baseKeys) {
+      if (!this.has(key) && !this.missing.includes(key)) this.missing.push(key);
     }
     this.buildStandIns();
-    onProgress?.(keys.length, keys.length);
+    onProgress?.(1, 1);
   }
 
   /**

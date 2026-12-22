@@ -33,9 +33,20 @@ function offlineServiceWorker(): Plugin {
       const hash = createHash('sha256');
       for (const file of assets) hash.update(file).update(readFileSync(join(outDir, file)));
       const version = hash.digest('hex').slice(0, 12);
+      const coreAssets: string[] = ['./'];
+      const ageAssets: Record<string, string[]> = {};
+      for (const file of assets) {
+        // Age 1 installs with the core so a fresh village starts offline at once;
+        // later ages (2..7) are fetched by the worker only after the game has started.
+        const match = /^(?:models-a([2-7])\.bin|thumbs\/.+_a([2-7])\.png)$/.exec(file);
+        const age = match?.[1] ?? match?.[2];
+        if (age) (ageAssets[age] ??= []).push(`./${file}`);
+        else coreAssets.push(`./${file}`);
+      }
       const source = readFileSync('src/sw.template.js', 'utf8')
         .replace('__VERSION__', version)
-        .replace('"__ASSETS__"', JSON.stringify(['./', ...assets.map((a) => `./${a}`)]));
+        .replace('"__CORE_ASSETS__"', JSON.stringify(coreAssets))
+        .replace('"__AGE_ASSETS__"', JSON.stringify(ageAssets));
       writeFileSync(join(outDir, 'sw.js'), source);
     },
   };
