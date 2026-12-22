@@ -20,8 +20,9 @@ import {
   analyzeBuildings, analyzeUpgrades, buildCatalog, computeUpgradeTiers, decorNiche, evaluateBuildingVerdicts,
   materialCostsOf, neededProducer,
 } from '../tools/balance/catalog';
+import { parseArgs } from '../tools/balance/args';
 import { runLoopholeHunt } from '../tools/balance/loopholes';
-import { buildReport, formatTextReport } from '../tools/balance/report';
+import { buildReport, formatCompareReport, formatTextReport } from '../tools/balance/report';
 import {
   choosePlotToBuy, countPlayerKind, findCanalSpot, findUnhappyHomes, findWaterPlacement, layoutKey, outOfRoom,
   ownsWater, tryBuild,
@@ -435,7 +436,8 @@ describe('balance trading, beauty, land, and stall helpers', () => {
   });
 
   it('lets no time pass in the village of a casual player while the game is closed', () => {
-    const spec = defaultStrategies(1, 2, 24).find((s) => s.id === 'casual_30m')!;
+    const casual = defaultStrategies(1, 2, 24).find((s) => s.id === 'casual_30m')!;
+    const spec = { ...casual, session: { ...casual.session, activeSeconds: 120, awaySchedule: [30 * 60], horizonSeconds: 2 * 3600 } };
     const run = runStrategy(spec, buildCatalog(), 101);
     expect(run.awaySeconds).toBeGreaterThan(3600);
     expect(run.wallTime).toBeCloseTo(run.activeTime + run.awaySeconds, 3);
@@ -462,5 +464,53 @@ describe('balance trading, beauty, land, and stall helpers', () => {
       { label: 'late_2h', save: serialize(rich, 3_000_000) },
     ]);
     expect(findings).toEqual([]);
+  });
+
+  it('parses --jobs, --quick, and --compare flags and compares two balance reports', () => {
+    const defaults = { jobs: 4 };
+    const def = parseArgs([], defaults);
+    expect(def.jobs).toBe(4);
+    expect(def.outPath).toBeNull();
+    expect(def.loopholes).toBe(false);
+    expect(def.seeds).toEqual([101, 202, 303]);
+    expect(def.quick).toBe(false);
+    expect(def.compare).toBeNull();
+
+    const quick = parseArgs(['--quick', '--jobs', '2'], defaults);
+    expect(quick.quick).toBe(true);
+    expect(quick.seeds).toEqual([101, 202]);
+    expect(quick.jobs).toBe(2);
+
+    const quickWithSeeds = parseArgs(['--quick', '--seeds', '7,8,9'], defaults);
+    expect(quickWithSeeds.seeds).toEqual([7, 8, 9]);
+
+    const cmp = parseArgs(['--compare', 'a.json', 'b.json'], defaults);
+    expect(cmp.compare).toEqual(['a.json', 'b.json']);
+
+    const cfg = { seeds: [101], activeHours: 0.05, awayHours: 0, apm: 24, stallMinutes: 10 };
+    const r1 = buildReport(cfg, ['attentive'], { includeCropBenchmarks: false, includeDeadEndProbes: false });
+    const r2 = structuredClone(r1);
+    expect(formatCompareReport(r1, r2, 'a.json', 'b.json')).toContain('No pacing or outcome differences.');
+
+    r2.strategies[0]!.medianFinalCoins += 150;
+    const diffText = formatCompareReport(r1, r2, 'a.json', 'b.json');
+    expect(diffText).toContain('+150');
+    expect(diffText).toContain('1 difference(s) found.');
+  });
+
+  it('runs casual_30m in 30-minute sittings with no offline fast-forward', () => {
+    const casual = defaultStrategies(1, 72, 24).find((s) => s.id === 'casual_30m')!;
+    expect(casual).toBeDefined();
+    expect(casual.casual).toBe(true);
+    expect(casual.session.awaySchedule).toEqual([]);
+    expect(casual.session.activeSeconds).toBe(30 * 60);
+    expect(casual.session.horizonSeconds).toBe(3600);
+
+    const catalog = buildCatalog();
+    const run = runStrategy(casual, catalog, 101);
+    expect(run.awaySeconds).toBe(0);
+    expect(run.sessions).toBe(2);
+    expect(run.wallTime).toBeCloseTo(run.activeTime, 5);
+    expect(run.totalActions).toBeGreaterThan(0);
   });
 });
