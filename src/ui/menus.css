@@ -580,6 +580,9 @@
 
 /* A sheet of its own (src/ui/techs.ts), fetched when the first picture of it shows. */
 .art.tech { background-image: url('/icons/research.webp'); }
+.art.emblem { background-image: url('/icons/emblems.webp'); background-size: 700% 100%; }
+#quest .art.emblem { width: calc(36 * var(--u)); height: calc(36 * var(--u)); margin: calc(-3 * var(--u)); margin-right: 0; }
+.strip .name .art.emblem { width: calc(30 * var(--u)); height: calc(30 * var(--u)); margin: calc(-6 * var(--u)) calc(5 * var(--u)) calc(-6 * var(--u)) 0; vertical-align: middle; }
 .strip .lessons { display: flex; align-items: center; gap: calc(6 * var(--u)); }
 #panel[data-view="school"] .middle { justify-content: flex-start; }
 

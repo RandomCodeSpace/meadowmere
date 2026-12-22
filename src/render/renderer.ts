@@ -4,7 +4,7 @@
 // something on the map changes.
 
 import * as THREE from 'three';
-import { ICONS_FILE, iconIndex } from '../icons';
+import { ICONS_FILE, ICON_COLUMNS, iconIndex } from '../icons';
 import {
   BUILDINGS, CANAL_DIG_SECONDS, CITIZEN_BODIES, CITIZEN_CHILD_HEAD, CHILD_SIZE, CITIZEN_HEADS, CITIZEN_JOB_HEADS, MAP_H, MAP_W,
   TREE_REGROW_SECONDS, NEED_ORDER, NEED_INFO, CLOTH_COLORS, CROPS, ERAS, BASE_KIND, PATH_STYLES,
@@ -517,8 +517,8 @@ function iconTexture(emoji: string, background: string): THREE.CanvasTexture {
   const image = atlas;
   const tile = iconIndex(emoji);
   const draw = () => {
-    const side = image.naturalWidth / 10;
-    ctx.drawImage(image, (tile % 10) * side, Math.floor(tile / 10) * side, side, side, 22, 22, 84, 84);
+    const side = image.naturalWidth / ICON_COLUMNS;
+    ctx.drawImage(image, (tile % ICON_COLUMNS) * side, Math.floor(tile / ICON_COLUMNS) * side, side, side, 22, 22, 84, 84);
     texture.needsUpdate = true;
   };
   if (image.complete && image.naturalWidth) draw();
