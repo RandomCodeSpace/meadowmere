@@ -11,7 +11,7 @@ import {
   isKind, type BuildingKind, type CropKind, type Trade, PLOT_COUNT,
 } from '../sim/defs';
 import {
-  buildingAt, cropStage, hash2, inBounds, landError, landLevel, landPrice, onWildLand, plotRect, plotsBought, produceReady, waitsForRoom,
+  buildingAt, cropStage, hash2, inBounds, landError, landLevel, landPrice, onWildLand, plotRect, plotsBought, isReady,
   ROAD_Y, townHall as townHallOf, regionAt, ringPlotsBought, ringPriceFor, riverCentre, tileIndex,
   type Building, type CanalPhase, type Citizen, type GameState,
 } from '../sim/state';
@@ -34,10 +34,10 @@ import { Birds, Fireflies, FogBanks, LampGlows, MAX_FIREFLIES, Rain, WindCurls }
 import { Atmosphere, skyBackdrop, type SwayShape } from './sky';
 import { emptySky, isNight, skyAt, type Sky } from '../sim/weather';
 import { automated } from '../sim/hands';
-import { canGive } from '../sim/requests';
+import { requestPicture } from '../sim/requests';
 import { buildTime, reachMore } from '../sim/research';
 import { seaFog } from '../sim/vista';
-import { missingNeed } from '../sim/places';
+import { Signs, type Sign } from './signs';
 import { sightHeight, tilesInSight } from './pick';
 import { KEEP_RIGHT, Vehicles, type Traffic } from './traffic';
 import { Visit, VisitorMesh, clockAt, type Berth } from './visitors';
@@ -403,6 +403,10 @@ const PICK_DUCK_PX = 18;
 const PICK_MARKER_PX = 16;
 /** How far off a small thing a finger may land and still mean it. */
 const PICK_SLACK_PX = 6;
+/** Ground nearer to the top of the screen than this (pixels) has no sign. */
+const SIGN_TOP = 88;
+/** The bubble of a wish is this much larger than the other signs. */
+const WISH_SIZE = 2;
 /** Markers float over everything: higher than any model. */
 const PICK_MARKER_HEIGHT = 99;
 /** How much nearer the viewer (tiles along x + y + height) a model must be to hide a creature, whose own body is not flat. */
@@ -484,19 +488,26 @@ function gridGeometry(owned?: Uint8Array): THREE.BufferGeometry {
 
 let atlas: HTMLImageElement | undefined;
 
+/** A picture on a round spot of `background`, or with '' the picture alone. */
 function iconTexture(emoji: string, background: string): THREE.CanvasTexture {
   const size = 128;
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = size;
   const ctx = canvas.getContext('2d')!;
-  ctx.beginPath();
-  ctx.arc(size / 2, size / 2, size / 2 - 8, 0, Math.PI * 2);
-  ctx.fillStyle = background;
-  ctx.shadowColor = 'rgba(40, 30, 20, 0.45)';
-  ctx.shadowBlur = 6;
-  ctx.shadowOffsetY = 3;
-  ctx.fill();
-  ctx.shadowColor = 'transparent';
+  if (background) {
+    ctx.beginPath();
+    ctx.arc(size / 2, size / 2, size / 2 - 8, 0, Math.PI * 2);
+    ctx.fillStyle = background;
+    ctx.shadowColor = 'rgba(40, 30, 20, 0.45)';
+    ctx.shadowBlur = 6;
+    ctx.shadowOffsetY = 3;
+    ctx.fill();
+    ctx.shadowColor = 'transparent';
+    ctx.strokeStyle = '#fffdf4';
+    ctx.lineWidth = 7;
+    ctx.stroke();
+  }
+  const edge = background ? 22 : 4;
   const texture = new THREE.CanvasTexture(canvas);
   if (!atlas) {
     atlas = new Image();
@@ -506,11 +517,63 @@ function iconTexture(emoji: string, background: string): THREE.CanvasTexture {
   const tile = iconIndex(emoji);
   const draw = () => {
     const side = image.naturalWidth / 10;
-    ctx.drawImage(image, (tile % 10) * side, Math.floor(tile / 10) * side, side, side, 22, 22, 84, 84);
+    ctx.drawImage(image, (tile % 10) * side, Math.floor(tile / 10) * side, side, side, edge, edge, size - 2 * edge, size - 2 * edge);
     texture.needsUpdate = true;
   };
   if (image.complete && image.naturalWidth) draw();
   else image.addEventListener('load', draw, { once: true });
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+/** The bubble of a wish: warm, with a white edge, and its tail to the villager's head. The picture of the wish goes into it. */
+function bubbleTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 160;
+  const ctx = canvas.getContext('2d')!;
+  ctx.beginPath();
+  ctx.moveTo(62, 116);
+  ctx.lineTo(80, BUBBLE_TIP);
+  ctx.lineTo(98, 116);
+  ctx.roundRect(12, 10, 136, 108, 34);
+  ctx.lineJoin = 'round';
+  ctx.shadowColor = 'rgba(40, 30, 20, 0.45)';
+  ctx.shadowBlur = 7;
+  ctx.shadowOffsetY = 3;
+  ctx.strokeStyle = '#fffdf4';
+  ctx.lineWidth = 12;
+  ctx.stroke();
+  ctx.shadowColor = 'transparent';
+  ctx.fillStyle = '#ffd36e';
+  ctx.fill('nonzero');
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+/** Where its tail ends and where its middle is, down the 160 pixels of the picture. */
+const BUBBLE_TIP = 146;
+const BUBBLE_MIDDLE = 64;
+
+/** A green tick: what the villager wishes for is there and can be given. */
+function tickTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 64;
+  const ctx = canvas.getContext('2d')!;
+  ctx.beginPath();
+  ctx.arc(32, 32, 25, 0, Math.PI * 2);
+  ctx.fillStyle = '#5a9a2f';
+  ctx.fill();
+  ctx.lineCap = ctx.lineJoin = 'round';
+  ctx.strokeStyle = '#fffdf4';
+  ctx.lineWidth = 6;
+  ctx.stroke();
+  ctx.lineWidth = 8;
+  ctx.beginPath();
+  ctx.moveTo(20, 33);
+  ctx.lineTo(29, 42);
+  ctx.lineTo(45, 23);
+  ctx.stroke();
+  const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   return texture;
 }
@@ -526,13 +589,13 @@ class IconLayer {
   private hadAny = false;
   count = 0;
 
-  constructor(private scene: THREE.Scene, private emoji: string, private background: string) {}
+  constructor(private scene: THREE.Scene, private picture: () => THREE.Texture, private order = 20) {}
 
   private ensureMesh(): THREE.InstancedMesh {
     if (!this.mesh) {
       iconQuad ??= new THREE.PlaneGeometry(1, 1);
       this.material = new THREE.MeshBasicMaterial({
-        map: iconTexture(this.emoji, this.background), transparent: true, depthTest: false, depthWrite: false,
+        map: this.picture(), transparent: true, depthTest: false, depthWrite: false,
       });
       this.mesh = this.make(this.capacity);
     }
@@ -543,7 +606,7 @@ class IconLayer {
     const mesh = new THREE.InstancedMesh(iconQuad!, this.material!, capacity);
     mesh.frustumCulled = false;
     mesh.matrixAutoUpdate = false;
-    mesh.renderOrder = 20;
+    mesh.renderOrder = this.order;
     mesh.count = 0;
     mesh.visible = false;
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -1434,25 +1497,27 @@ export class GameRenderer {
     for (const kind of Object.keys(CROP_COLORS) as CropKind[]) {
       this.cropColors.set(kind, [srgb(CROP_COLORS[kind][0]), srgb(CROP_COLORS[kind][1])]);
     }
-    for (const need of NEED_ORDER) this.icons.set(need, new IconLayer(this.scene, NEED_INFO[need].emoji, '#ffffff'));
-    this.wishIcon = new IconLayer(this.scene, '✉️', '#fff3c4');
-    this.merchantIcon = new IconLayer(this.scene, '🧳', '#fff3c4');
+    for (const need of NEED_ORDER) this.icons.set(need, new IconLayer(this.scene, () => iconTexture(NEED_INFO[need].emoji, '#ffffff')));
+    this.wishIcon = new IconLayer(this.scene, bubbleTexture, 21);
+    this.icons.set('tick', new IconLayer(this.scene, tickTexture, 23));
+    this.merchantIcon = new IconLayer(this.scene, () => iconTexture('🧳', '#fff3c4'));
     this.icons.set('wish', this.wishIcon);
     this.icons.set('merchant', this.merchantIcon);
-    this.caravanIcon = new IconLayer(this.scene, '🐫', '#fff3c4');
+    this.caravanIcon = new IconLayer(this.scene, () => iconTexture('🐫', '#fff3c4'));
     this.icons.set('caravan', this.caravanIcon);
-    this.autoIcon = new IconLayer(this.scene, '⚙️', '#e9f8d6');
-    this.fullIcon = new IconLayer(this.scene, '📦', '#ffc9b8');
-    this.behindIcon = new IconLayer(this.scene, '⬆️', '#fffbef');
+    this.autoIcon = new IconLayer(this.scene, () => iconTexture('⚙️', '#e9f8d6'));
+    this.fullIcon = new IconLayer(this.scene, () => iconTexture('📦', '#f0785a'));
+    this.behindIcon = new IconLayer(this.scene, () => iconTexture('⬆️', '#fffbef'));
     this.icons.set('auto', this.autoIcon);
     this.icons.set('full', this.fullIcon);
-    this.workIcon = new IconLayer(this.scene, '🔨', '#d9ecff');
+    this.workIcon = new IconLayer(this.scene, () => iconTexture('🔨', '#d9ecff'));
     this.icons.set('work', this.workIcon);
     this.icons.set('behind', this.behindIcon);
-    for (const crop of Object.values(CROPS)) this.icons.set(crop.kind, new IconLayer(this.scene, crop.emoji, '#fff3c4'));
+    for (const crop of Object.values(CROPS)) this.icons.set(crop.kind, new IconLayer(this.scene, () => iconTexture(crop.emoji, '#fff3c4')));
     for (const def of Object.values(BUILDINGS)) {
       if (!def.produce) continue;
-      this.icons.set(def.kind, new IconLayer(this.scene, def.produce.emoji, '#fff3c4'));
+      const { emoji } = def.produce;
+      this.icons.set(def.kind, new IconLayer(this.scene, () => iconTexture(emoji, '#fff3c4')));
       const colors = PRODUCT_COLORS[def.kind] ?? [SPARKLE_COLOR, DUST_COLOR];
       this.productColors.set(def.kind, [srgb(colors[0]), srgb(colors[1])]);
     }
@@ -2754,6 +2819,116 @@ export class GameRenderer {
     this.behind = (ids ?? []).flatMap((id) => this.lastState?.byId.get(id) ?? []);
   }
 
+  /** What asks something of the player (see signs.ts), chosen a few times a second and when something was just done. */
+  private asking = new Signs();
+  private askedAt = -Infinity;
+  private askedKey = '';
+  private asked: GameState | null = null;
+  private sight = {
+    x: 0, y: 0, span: 0, wagon: null as { x: number; y: number } | null, caravan: null as Building | null,
+    // What stands so high up the screen that its sign would lie under the numbers does not count.
+    sees: (x: number, y: number): boolean => {
+      const p = this.groundToScreen(x, y, 0, this.sightPt);
+      return p.x > 12 && p.x < this.width - 12 && p.y > SIGN_TOP && p.y < this.height - this.coverBottom;
+    },
+  };
+  private sightPt = { x: 0, y: 0 };
+
+  private chooseSigns(state: GameState, time: number): void {
+    const { stats } = state;
+    const key = `${state.rev}|${stats.harvested}|${stats.collected}|${stats.filled}`;
+    if (state === this.asked && key === this.askedKey && time - this.askedAt < 0.25 && time >= this.askedAt) return;
+    this.asked = state;
+    this.askedKey = key;
+    this.askedAt = time;
+    const { sight } = this;
+    sight.x = this.view.x;
+    sight.y = this.view.z;
+    sight.span = this.view.span;
+    sight.wagon = this.cart && { x: this.cart.x + WAGON_W / 2, y: this.cart.y + WAGON_H / 2 };
+    sight.caravan = this.stop && caravanHere(state) ? this.stop : null;
+    this.asking.choose(state, sight);
+  }
+
+  private drawSigns(state: GameState, alpha: number, time: number, size: number): void {
+    this.chooseSigns(state, time);
+    this.bubbles.length = 0;
+    for (const sign of this.asking.shown) {
+      const { cause, building: b, citizen: c } = sign;
+      if (c) {
+        this.drawWish(sign, state, alpha, time, size);
+      } else if (!b) {
+        const top = this.roofTop(this.wagon, 1.2) + 0.6;
+        if (this.cart) this.drawSign('merchant', CART_ID, this.cart.x + WAGON_W / 2, top, this.cart.y + WAGON_H / 2, size * 1.1, Math.sin(time * 2.6 + 1.7) * 0.08);
+      } else if (state.byId.has(b.id)) {
+        const def = BUILDINGS[b.kind];
+        const x = b.x + def.w / 2;
+        const z = b.y + def.h / 2;
+        const bob = Math.sin(time * 2.6 + b.id) * 0.08;
+        // Taller buildings carry the sign higher, clear of the roof.
+        const roof = (fallback: number): number => this.roofTop(this.drawn.get(b.id)?.key ?? b.kind, fallback);
+        if (cause === 'crop') {
+          if (b.crop) this.drawSign(b.crop.kind, b.id, x, 1.25, z, size, bob);
+        } else if (cause === 'goods') this.drawSign(b.kind, b.id, x, 1.35, z, size, bob);
+        else if (cause === 'caravan') this.drawSign('caravan', b.id, x, roof(1.8) + 0.5, z, size * 1.15, bob);
+        else if (cause === 'full') this.drawSign('full', b.id, x, roof(1.8) + 0.6, z, size * 1.5, bob);
+        // Being improved: a hammer low on its corner, clear of what the building itself says.
+        else if (cause === 'work') this.workIcon.push(b.x + def.w - 0.2, 0.9, b.y + def.h - 0.2, size * 0.8, this.iconFacing);
+        else this.drawSign(cause, b.id, x, roof(1.9) + 0.45, z, size * 1.1, bob);
+      }
+    }
+  }
+
+  /** One round sign, and where a finger finds it. */
+  private drawSign(icon: string, id: number, x: number, y: number, z: number, size: number, bob: number): void {
+    this.icons.get(icon)!.push(x, y + bob, z, size, this.iconFacing);
+    this.mark(id, x, y, z);
+  }
+
+  /** A villager with a wish: a bubble over their head, or over the roof while they are indoors, with what it is about. A tick when it can be given now. */
+  private drawWish({ citizen, request, ready }: Sign, state: GameState, alpha: number, time: number, size: number): void {
+    const c = citizen!;
+    let x = c.px + (c.x - c.px) * alpha;
+    let z = c.py + (c.y - c.py) * alpha;
+    let top = c.hidden ? this.roofTop(this.drawn.get(c.home)?.key ?? 'cottage_a1', 1.9) + 0.1 : 0.95;
+    // Two of one house, or two who walk together: their bubbles stand side by side.
+    const { bubbles } = this;
+    const up = x * UP.x + top * UP.y + z * UP.z;
+    const from = x * RIGHT.x + z * RIGHT.z;
+    let across = from;
+    for (let i = 0; i < bubbles.length; i += 2) {
+      if (Math.abs(across - bubbles[i]!) < size * WISH_SIZE * 0.88 && Math.abs(up - bubbles[i + 1]!) < size * WISH_SIZE * 0.75) across = bubbles[i]! + size * WISH_SIZE * 0.9;
+    }
+    bubbles.push(across, up);
+    x += RIGHT.x * (across - from);
+    z += RIGHT.z * (across - from);
+    top += Math.sin(time * 2.2 + c.id) * 0.05;
+    const wide = size * WISH_SIZE * (ready ? 1 + Math.sin(time * 4 + c.id) * 0.045 : 1);
+    /** Puts a picture `up` and `right` of the tail's tip, in parts of the bubble. */
+    const at = (layer: IconLayer, up: number, right: number, scale: number): void =>
+      layer.push(x + (UP.x * up + RIGHT.x * right) * wide, top + UP.y * up * wide, z + (UP.z * up + RIGHT.z * right) * wide, wide * scale, this.iconFacing);
+    at(this.wishIcon, (BUBBLE_TIP - 80) / 160, 0, 1);
+    const middle = (BUBBLE_TIP - BUBBLE_MIDDLE) / 160;
+    at(this.pictureLayer(requestPicture(state, request!)), middle, 0, 0.56);
+    if (ready) at(this.icons.get('tick')!, middle + 0.27, 0.4, 0.36);
+    this.mark(markOfCitizen(c.id), x + UP.x * middle * wide, top + UP.y * middle * wide, z + UP.z * middle * wide);
+  }
+
+  /** Where the bubbles of this picture stand, across and up the screen: two numbers each, for the three wishes there can be. */
+  private bubbles: number[] = [];
+
+  /** The layer of a picture without a spot behind it, made when it is first needed. */
+  private pictureLayer(emoji: string): IconLayer {
+    const key = `picture:${emoji}`;
+    let layer = this.icons.get(key);
+    if (!layer) {
+      layer = new IconLayer(this.scene, () => iconTexture(emoji, ''), 22);
+      this.icons.set(key, layer);
+      layer.begin();
+    }
+    return layer;
+  }
+
   private updateIcons(state: GameState, alpha: number, time: number): void {
     for (const layer of this.icons.values()) layer.begin();
     this.marks.count = 0;
@@ -2763,88 +2938,20 @@ export class GameRenderer {
     }
     const size = this.markerSize();
 
-    // Waiting for room in the store: a crate, clearly. Looking after itself: a small
-    // gear low over the corner, only over the building that is selected. It needs nothing from
-    // the player, so the village at rest does not show it.
-    const small = size * 0.5;
-    for (const field of this.fields) {
-      if (waitsForRoom(state, field)) {
-        this.fullIcon.push(field.x + 1, 1.25, field.y + 1, size, this.iconFacing);
-        this.mark(field.id, field.x + 1, 1.25, field.y + 1);
-        continue;
-      }
-      if (field.crop && cropStage(state, field) === 3) {
-        const bob = Math.sin(time * 3 + field.id) * 0.08;
-        this.icons.get(field.crop.kind)!.push(field.x + 1, 1.25 + bob, field.y + 1, size, this.iconFacing);
-        this.mark(field.id, field.x + 1, 1.25, field.y + 1);
-      } else if (field === this.selection && automated(state, field)) {
-        this.autoIcon.push(field.x + 1.6, 0.55, field.y + 1.6, small, this.iconFacing);
-      }
-    }
-
-    for (const pen of this.pens) {
-      const def = BUILDINGS[pen.kind];
-      if (waitsForRoom(state, pen)) {
-        this.fullIcon.push(pen.x + def.w / 2, 1.35, pen.y + def.h / 2, size, this.iconFacing);
-        this.mark(pen.id, pen.x + def.w / 2, 1.35, pen.y + def.h / 2);
-        continue;
-      }
-      if (produceReady(state, pen)) {
-        const bob = Math.sin(time * 3 + pen.id) * 0.08;
-        this.icons.get(pen.kind)!.push(pen.x + def.w / 2, 1.35 + bob, pen.y + def.h / 2, size, this.iconFacing);
-        this.mark(pen.id, pen.x + def.w / 2, 1.35, pen.y + def.h / 2);
-      } else if (pen === this.selection && automated(state, pen)) {
-        this.autoIcon.push(pen.x + def.w - 0.3, 0.75, pen.y + def.h - 0.3, small, this.iconFacing);
-      }
-    }
-
-    // Behind this age: a small, still mark, for as long as the town hall asks for them.
+    // While the town hall's strip shows what is behind the village's age: a small, still mark on each, and nothing else.
     for (const b of this.behind) {
       if (!state.byId.has(b.id)) continue;
       const def = BUILDINGS[b.kind];
       this.behindIcon.push(b.x + def.w / 2, this.roofTop(b.kind, b.kind === 'field' ? 0.4 : 1.6) + 0.3, b.y + def.h / 2, size * 0.6, this.iconFacing);
     }
-
-    for (const home of this.homes) {
-      const worst = missingNeed(home);
-      if (!worst) continue;
-      const bob = Math.sin(time * 2.2 + home.id) * 0.06;
-      // Taller homes carry the icon higher, clear of the roof.
-      const top = this.roofTop(this.drawn.get(home.id)?.key ?? 'cottage_a1', 1.9);
-      this.icons.get(worst)!.push(home.x + 1, top + 0.45 + bob, home.y + 1, size * 1.1, this.iconFacing);
-      this.mark(home.id, home.x + 1, top + 0.45, home.y + 1);
-    }
-
-    // Being improved: a hammer low on its corner, clear of what the building itself says.
-    for (const b of state.sites) {
-      if (!b.improvement) continue;
-      const def = BUILDINGS[b.kind];
-      this.workIcon.push(b.x + def.w - 0.2, 0.9, b.y + def.h - 0.2, size * 0.8, this.iconFacing);
-    }
-
-    // A villager with a wish: a letter over their head, or over the roof while they are indoors.
-    for (const { request } of state.requests.slots) {
-      const c = request && state.citizens.find((o) => o.id === request.citizen);
-      if (!c) continue;
-      const x = c.px + (c.x - c.px) * alpha;
-      const z = c.py + (c.y - c.py) * alpha;
-      const top = c.hidden ? this.roofTop(this.drawn.get(c.home)?.key ?? 'cottage_a1', 1.9) + 0.45 : 1.25;
-      const bob = Math.sin(time * 2.6 + c.id) * 0.08;
-      this.wishIcon.push(x, top + bob, z, size * (canGive(state, request) ? 1.15 : 0.95), this.iconFacing);
-      this.mark(markOfCitizen(c.id), x, top, z);
-    }
-    // A caravan waiting with its order: a camel over the stop.
-    if (this.stop && caravanHere(state)) {
-      const top = this.roofTop(this.drawn.get(this.stop.id)?.key ?? 'caravan_stop_a3', 1.8);
-      const bob = Math.sin(time * 2.6 + 0.9) * 0.08;
-      this.caravanIcon.push(this.stop.x + 1, top + 0.5 + bob, this.stop.y + 1, size * 1.15, this.iconFacing);
-      this.mark(this.stop.id, this.stop.x + 1, top + 0.5, this.stop.y + 1);
-    }
-    if (this.cart) {
-      const top = this.roofTop(this.wagon, 1.2);
-      const bob = Math.sin(time * 2.6 + 1.7) * 0.08;
-      this.merchantIcon.push(this.cart.x + WAGON_W / 2, top + 0.6 + bob, this.cart.y + WAGON_H / 2, size * 1.1, this.iconFacing);
-      this.mark(CART_ID, this.cart.x + WAGON_W / 2, top + 0.6, this.cart.y + WAGON_H / 2);
+    if (this.behind.length === 0) this.drawSigns(state, alpha, time, size);
+    // Looking after itself: a small gear low over the corner, only over the building that is selected. It needs
+    // nothing from the player, so the village at rest does not show it.
+    const own = this.selection;
+    if (own && state.byId.has(own.id) && automated(state, own) && !isReady(state, own)) {
+      const { w, h } = BUILDINGS[own.kind];
+      const low = own.kind === 'field';
+      this.autoIcon.push(own.x + w - (low ? 0.4 : 0.3), low ? 0.55 : 0.75, own.y + h - (low ? 0.4 : 0.3), size * 0.5, this.iconFacing);
     }
     for (const layer of this.icons.values()) layer.end();
 

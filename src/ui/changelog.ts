@@ -17,6 +17,9 @@ export const CHANGELOG: ChangeEntry[] = [
     id: '2026-12-23',
     date: '23 December',
     items: [
+      'A wish is a warm bubble over the villager now, with a picture of what they want. A green tick means you can give it.',
+      'Fewer signs over your village: one for each thing, never more than five.',
+      'When your store is full, the number at the top turns red and one box stands over the barn. Tap either to see what helps.',
       'Newcomers tell you their name. Tap a boat or a ship, and it answers.',
       'What’s new waits in a letter beside the map until you open it.',
       'A new village starts quietly: buttons appear when you first need them.',
@@ -27,7 +30,7 @@ export const CHANGELOG: ChangeEntry[] = [
     id: '2026-12-22',
     date: '22 December',
     items: [
-      'Your villagers have wishes now, in place of the order board. Look for the letter over a villager, and tap them to see what they want.',
+      'Your villagers have wishes now, in place of the order board. Look for the bubble over a villager, and tap them to see what they want.',
       'A wish takes a few minutes: bring food or wood, catch a fish, plant a tree, improve a home. It pays coins and stars, and makes every home happier for a while.',
       'Now and then a thankful villager puts a present by their home, which you cannot buy. A wish you leave goes away, and nothing is lost.',
       'A new village has a long, dry first day, more to do in its first minutes, and small first wishes. The hand also points at ripe fields while you wait.',

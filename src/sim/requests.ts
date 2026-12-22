@@ -394,12 +394,15 @@ export function requestText(state: GameState, r: Request): string {
   return REQUESTS[r.kind].text.replace('{n}', String(r.need)).replace('{what}', what).replace('{skill}', r.tech ? TECHS[r.tech].name.toLowerCase() : '');
 }
 
+/** The picture of a wish: the goods it asks for, or what is to be done. */
+export const requestPicture = (state: GameState, r: Request): string => (r.what ? resourceInfo(r.what, state.era) : REQUESTS[r.kind]).emoji;
+
 function view(state: GameState, r: Request): RequestView {
   const c = state.citizens.find((o) => o.id === r.citizen);
   const home = state.byId.get(r.home);
   const at = c && !c.hidden ? c : home ? centreOf(home) : { x: 0, y: 0 };
   return {
-    id: r.id, kind: r.kind, emoji: r.what ? resourceInfo(r.what, state.era).emoji : REQUESTS[r.kind].emoji, text: requestText(state, r),
+    id: r.id, kind: r.kind, emoji: requestPicture(state, r), text: requestText(state, r),
     citizen: r.citizen, home: r.home, x: at.x, y: at.y, building: r.target || r.home, what: r.what,
     have: requestHave(state, r), need: r.need, give: canGive(state, r), coins: r.coins, xp: r.xp, left: Math.max(0, r.until - state.time),
   };

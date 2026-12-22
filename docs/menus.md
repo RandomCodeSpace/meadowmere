@@ -63,6 +63,21 @@ only ones with a name. A number says how many. A tap on a pin or on any place fl
 where the player was. Fingers do not move the world up there; pinching in is a tap. Pins are placed one by one at the
 nearest free spot (`spread` in `src/ui/map.ts`), never on each other or on a button.
 
+## Signs over the village
+
+`src/render/signs.ts` chooses them, the renderer only draws them.
+
+- **One cause has one sign**, however many buildings it is about: one ripe field stands for all, one home for all without
+  water. Done there, the sign goes on to the nearest next one. What looks after itself asks for nothing.
+- **At most five**, the most useful first: wishes (those that can be granted before the others), the merchant, the
+  caravan, a full store, ripe crops, full pens, what homes miss, work that goes on. Only what is on the screen counts.
+- From high up only wishes and trade show. While the town hall's strip is open, only the marks of what is behind.
+- **A wish is a bubble**, twice as large and warmer than the round signs, with the picture of what is wanted, and a green
+  tick when it can be given now. Its card in the strip has the same bubble, the villager's name and their words.
+- **A full store** says so twice and nowhere else: its number in coral with a soft pulse, and one box over the barn (the
+  hall before there is one). A tap on either opens the same strip: one sentence and the one button that makes room
+  (`roomHelp` in `src/ui/play.ts`). A field that waits shows nothing, and says why when tapped.
+
 ## Labels in the village
 
 A tree, a crop, an animal or a villager gets a label, not a strip (`src/ui/labels.ts`): its name, at most four facts and

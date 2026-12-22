@@ -19,7 +19,7 @@ import { listWords } from './sim/seasons';
 import { fairMorningSeed } from './sim/weather';
 import { regionEra, resourceInfo } from './sim/eras';
 import { neededAges, nextAgeFor } from './sim/looks';
-import { groundFor, isParticular, type Place } from './sim/places';
+import { groundFor, isParticular, storeKeeper, type Place } from './sim/places';
 import { edgePush, groundOffset } from './render/view';
 import { currentQuest, isEraGoal } from './sim/quests';
 import { assignCrop, switchHands } from './sim/hands';
@@ -42,7 +42,7 @@ import { caravanHere, fillOrder, merchantHere, swapWithMerchant } from './sim/tr
 import { Hud, type Tool } from './ui/hud';
 import { labelOf, type LabelAct, type LabelTarget } from './ui/labels';
 import { pictureOf } from './ui/build';
-import { wishHelp } from './ui/play';
+import { roomHelp, wishHelp } from './ui/play';
 import { techIcon } from './ui/techs';
 import { formatTime } from './ui/dom';
 import { goalPlace, stepPlace } from './ui/goalplace';
@@ -354,7 +354,8 @@ class Game {
       go: (place, kind) => {
         this.map.close();
         if (kind === 'hall') this.goHome();
-        else this.goTo(place);
+        else this.goTo(kind === 'stuck' ? { ...place, building: undefined } : place);
+        if (kind === 'stuck') this.hud.showStuck();
         if (kind === 'goal') this.guide.ask();
       },
       leave: () => this.flyBack(),
@@ -1327,7 +1328,7 @@ class Game {
   /** The store is full: what is ready keeps, and the player is told once a stroke. */
   private noRoom(run: number): boolean {
     if (run === 0) {
-      this.hud.toast('The store is full. Use some, or build a barn', 'bad');
+      this.hud.toast(roomHelp(this.state).text, 'bad');
       this.audio.play('error');
     }
     return false;
@@ -1979,11 +1980,14 @@ class Game {
     this.closeBubble();
     this.reactBuilding(b, 'bounce');
     this.audio.play('tap');
-    // The town hall is where the order board hangs; a caravan's order shows there too, and at its stop.
-    const hall = isKind(b.kind, 'townhall');
-    if (hall) this.renderer.sparkleBurst(c.x, c.y, 1.8, 5);
-    // The board floating over the hall means the orders; the hall itself, what it still needs.
-    if (hall ? marker : isKind(b.kind, 'caravan_stop') && caravanHere(this.state)) {
+    // The box floating over the barn, or the hall before there is one: the store is full.
+    if (marker && b === storeKeeper(this.state)) {
+      this.select(null);
+      if (this.hud.showStuck()) return;
+    }
+    if (isKind(b.kind, 'townhall')) this.renderer.sparkleBurst(c.x, c.y, 1.8, 5);
+    // A caravan's order shows at its stop too.
+    if (isKind(b.kind, 'caravan_stop') && caravanHere(this.state)) {
       this.select(null);
       this.hud.showOrders();
     } else this.select(b);

@@ -27,8 +27,8 @@ import { labelHtml, type Label, type LabelAct } from './labels';
 import { MoodView } from './mood';
 import { MerchantView, OrdersView, type StallHost, type StallId } from './orders';
 import { Panel, type PanelView } from './panel';
-import { orderSource, removalDetails } from './play';
-import { RESOURCES, partsBack, type Resource } from './resources';
+import { orderSource, removalDetails, roomHelp } from './play';
+import { RESOURCES, partsBack, stuck, type Resource } from './resources';
 import { QuietStart } from './quiet';
 import { CloudView, NewsView, SettingsView, type Settings, type SettingsHost, type SettingsTab } from './settings';
 import { SchoolView } from './school';
@@ -338,6 +338,13 @@ export class Hud {
     this.open(this.detailsOf({ type: 'resource', resource }));
   }
 
+  /** Opens the strip on the part of the store that is full. False when nothing waits for room. */
+  showStuck(): boolean {
+    const full = this.state && RESOURCES.find((id) => stuck(this.state!, id));
+    if (full) this.showResource(full);
+    return !!full;
+  }
+
   /** Opens the town hall's strip, wherever the hall is. */
   showHall(): void {
     const hall = this.state && townHall(this.state);
@@ -411,7 +418,14 @@ export class Hud {
       if (act === 'buy') this.handlers.buy(Number(target.dataset.plot), Number(target.dataset.price));
       return;
     }
-    if (subject.type !== 'building') return;
+    if (subject.type === 'resource') {
+      // The store is full: what makes room (see roomHelp).
+      const { improve, build, show } = roomHelp(this.state!);
+      if (act === 'upgrade' && improve) this.handlers.upgrade(improve.id, target.dataset.to as BuildingKind);
+      else if (act === 'make-room' && build) this.handlers.setTool({ type: 'build', kind: build });
+      else if (act === 'make-room' && show) this.handlers.show(show);
+      return;
+    }
     const b = subject.building;
     switch (act) {
       case 'need': {

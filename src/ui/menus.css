@@ -108,7 +108,11 @@
 .stat .ico { display: flex; }
 .stat .v { display: grid; gap: calc(2 * var(--u)); line-height: 1; }
 .stat .bar { min-width: calc(38 * var(--u)); outline: calc(2 * var(--u)) solid var(--edge); box-shadow: var(--lift); }
-.stat.full .bar i { background: var(--sun); }
+#top .stat.full .bar i { background: var(--sun); }
+/* Something waits because no more fits: the one place that says so beside the barn's box. */
+#top .stat.stuck .bar i { background: var(--coral); }
+.stat.stuck .art { animation: stuck 1.8s ease-in-out infinite; }
+@keyframes stuck { 50% { transform: scale(1.12); } }
 .stat.low b { color: var(--coral); }
 .stat.bump { animation: bump 0.3s ease-out; }
 
@@ -662,6 +666,27 @@
 .strip :is(.wants, .swap, .until) { display: flex; align-items: center; gap: calc(3 * var(--u)); }
 .strip .order .asks { display: grid; justify-items: start; max-width: calc(170 * var(--u)); font-size: calc(14 * var(--u)); line-height: 1.15; }
 .strip .order .asks small { font-size: calc(13.5 * var(--u)); }
+/* A wish, as warm as its bubble over the village: what it is about, who asks, what they say. */
+.strip .order.wish { padding-left: calc(5 * var(--u)); background: #fff0c4; box-shadow: 0 calc(2 * var(--u)) 0 #dcb75c; }
+.strip .wish .asks { max-width: calc(186 * var(--u)); }
+.strip .wish .who-asks { color: #9a5b16; font-size: calc(13.5 * var(--u)); font-weight: 800; }
+.strip .bubble {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  min-width: 46px;
+  height: calc(46 * var(--u));
+  border: calc(2 * var(--u)) solid var(--edge);
+  border-radius: 12px;
+  background: #ffd36e;
+  font-size: calc(13.5 * var(--u));
+  font-weight: 800;
+  line-height: 1;
+}
+.strip .bubble .art { width: calc(30 * var(--u)); height: calc(30 * var(--u)); }
+.strip .bubble.counts .art { width: calc(25 * var(--u)); height: calc(25 * var(--u)); }
+.strip .bubble.low { color: #a8371a; }
 .strip .order > .art { width: calc(34 * var(--u)); height: calc(34 * var(--u)); }
 .strip .want { display: grid; justify-items: center; align-content: center; min-width: 44px; height: calc(50 * var(--u)); color: var(--leaf-dark); font-size: calc(14 * var(--u)); line-height: 1.15; }
 .strip .want.low { border-radius: 6px; background: #fff1e2; box-shadow: inset 0 0 0 2px var(--coral); color: var(--coral); }

@@ -20,9 +20,10 @@ import { cropCard, cropIcon, markShort, pictureOf, priceHtml, priceWords } from 
 import { escapeHtml, formatTime, number, rate, setAttr, setText, toggle } from './dom';
 import { awningOf, factsHtml, factsOf, gainsOf, type Fact } from './facts';
 import {
-  flow, given, limit, lookOf, priceOf, sourcesOf, stock, type Resource,
+  flow, given, limit, lookOf, priceOf, sourcesOf, stock, stuck, type Resource,
 } from './resources';
 import { button, dyn, note, type Panel, type PanelView, type Parts } from './panel';
+import { roomHelp } from './play';
 import { moodIcon } from './topbar';
 
 export type Subject =
@@ -162,7 +163,19 @@ export class DetailsView implements PanelView {
     const most = limit(state, resource);
     const look = lookOf(state, resource);
     const sources = sourcesOf(state, resource).slice(0, 4);
-    this.write(`resource|${resource}|${look.name}|${most}|${sources.join()}`, 'plant', () => {
+    // Full, and something waits: then what makes room is all there is to say.
+    const help = stuck(state, resource) ? roomHelp(state) : null;
+    const barn = help?.improve;
+    this.write(`resource|${resource}|${look.name}|${most}|${help ? `${help.text}|${barn && upgradeError(state, barn)}|${state.coins >= BUILDINGS.barn.cost}` : sources.join()}`, 'plant', () => {
+      if (help) {
+        const { cost } = BUILDINGS.barn;
+        return {
+          who: icon(look.icon), name: look.name, facts: `<span class="fact">${dyn('stock')}</span>`, middle: note('crate', escapeHtml(help.text), true),
+          actions: barn ? upgradeHtml(state, barn, this.baseUrl)
+            : help.build ? button('go', 'make-room', `Build a barn for ${number(cost)} coins`, `${pictureOf(help.build, this.era, this.baseUrl)}<span><b>${BUILDINGS[help.build].name}</b><span class="price">${icon('coins')}<b>${number(cost)}</b></span></span>`)
+              : help.show ? button('also', 'make-room', `Show the ${BUILDINGS[help.show.kind].name}`, '<span><b>Show me</b></span>') : '',
+        };
+      }
       const from = sources.map((kind) => `<span class="mini" role="img" aria-label="${BUILDINGS[kind].name}">${pictureOf(kind, this.era, this.baseUrl)}</span>`).join('');
       const uses: Fact[] = resource === 'food' ? [{ icon: 'villagers', text: '', label: 'Villagers eat it' }]
         : [{ icon: 'hammer', text: '', label: 'Building' }, { icon: 'upgrade', text: '', label: 'Upgrades' }];
@@ -174,9 +187,13 @@ export class DetailsView implements PanelView {
           + `${dyn('use')}<span class="to">${uses.map((u) => `<span role="img" aria-label="${u.label}">${icon(u.icon)}</span>`).join('')}</span></div>`,
       };
     });
-    const { gain, use } = flow(state, resource);
     const have = Math.floor(stock(state, resource));
     setText(this.dyn('stock')!, most === null ? number(have) : `${number(have)} / ${number(most)}`);
+    if (help) {
+      if (barn) refreshUpgrade(this.panel, state, barn);
+      return;
+    }
+    const { gain, use } = flow(state, resource);
     setText(this.dyn('gain')!, `+${rate(gain)}/min`);
     setText(this.dyn('use')!, use ? `−${rate(use)}/min` : '');
   }

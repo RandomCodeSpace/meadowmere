@@ -11,7 +11,7 @@ import { xpForLevel, type GameState } from '../sim/state';
 import { canFill, caravanHere } from '../sim/trade';
 import { seasonAt, weatherAt } from '../sim/weather';
 import { $, compact, number, setAttr, setHtml, setText, toggle } from './dom';
-import { RESOURCES, limit, lookOf, stock, type Resource, type ResourceLook } from './resources';
+import { RESOURCES, limit, lookOf, stock, stuck, type Resource, type ResourceLook } from './resources';
 
 /** A mood picture for a happiness of 0 to 100. */
 export function moodIcon(happiness: number): IconName {
@@ -33,6 +33,8 @@ interface Stat {
   shown: number;
   most: number | null;
   low: boolean;
+  /** What was made waits for room. */
+  stuck: boolean;
   narrow: boolean;
   look: ResourceLook | null;
 }
@@ -74,7 +76,7 @@ export class TopBar {
     new ResizeObserver(measure).observe(ruler);
     for (const id of RESOURCES) {
       const el = $(`#stat-${id}`);
-      this.stats.set(id, { el, value: el.querySelector('b')!, bar: el.querySelector('.bar i'), shown: NaN, most: null, low: false, narrow: false, look: null });
+      this.stats.set(id, { el, value: el.querySelector('b')!, bar: el.querySelector('.bar i'), shown: NaN, most: null, low: false, stuck: false, narrow: false, look: null });
     }
   }
 
@@ -87,7 +89,8 @@ export class TopBar {
       // A material can change its name and picture with the age.
       const look = lookOf(state, id);
       const low = id === 'food' && state.population > 0 && state.food < state.population * 3;
-      if (have === stat.shown && most === stat.most && look === stat.look && this.narrow === stat.narrow && low === stat.low) continue;
+      const full = stuck(state, id);
+      if (have === stat.shown && most === stat.most && look === stat.look && this.narrow === stat.narrow && low === stat.low && full === stat.stuck) continue;
       setText(stat.value, write(have));
       if (look !== stat.look) {
         stat.look = look;
@@ -99,12 +102,14 @@ export class TopBar {
       stat.shown = have;
       stat.most = most;
       stat.low = low;
+      stat.stuck = full;
       stat.narrow = this.narrow;
-      setAttr(stat.el, 'aria-label', `${look.name}: ${number(have)}${most === null ? '' : ` of ${number(most)}`}`);
+      setAttr(stat.el, 'aria-label', `${look.name}: ${number(have)}${most === null ? '' : ` of ${number(most)}`}${full ? ', full' : ''}`);
       if (most === null || !stat.bar) continue;
       const fill = `scaleX(${Math.min(1, have / most).toFixed(3)})`;
       if (stat.bar.style.transform !== fill) stat.bar.style.transform = fill;
       toggle(stat.el, 'full', have >= most);
+      toggle(stat.el, 'stuck', full);
       if (id === 'food') toggle(stat.el, 'low', low);
     }
 

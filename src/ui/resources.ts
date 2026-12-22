@@ -13,6 +13,7 @@ import {
   BASE_KIND, BUILDINGS, LEVEL_OF, MATERIALS, type BuildingDef, type BuildingKind, type HelpDef, type Material, type Resource as Stock, type ResourceDef, type TechDef,
 } from '../sim/defs';
 import { resourceInfo } from '../sim/eras';
+import { isStuck } from '../sim/places';
 import { flows, helpText, makersOf } from '../sim/resources';
 import { limitOf, onWildLand, type Cost, type GameState } from '../sim/state';
 
@@ -61,6 +62,11 @@ export function stock(state: GameState, resource: Resource): number {
 /** How much of it fits, or null for coins, which always fit. */
 export function limit(state: GameState, resource: Resource): number | null {
   return resource === 'coins' ? null : limitOf(state, RULES[resource] as Material | 'food');
+}
+
+/** True when something the village has made waits, because no more of this fits. */
+export function stuck(state: GameState, resource: Resource): boolean {
+  return resource !== 'coins' && isStuck(state, RULES[resource] as Material | 'food');
 }
 
 // ---- What things cost --------------------------------------------------------------
