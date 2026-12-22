@@ -197,5 +197,9 @@ describe('grass at the feet of things', () => {
     const hall = state.buildings.find((b) => b.kind === 'townhall')!;
     expect(hall.id).toBeLessThan(state.wildBelow);
     expect(keepsGrass(state, hall.id)).toBe(false);
+    // So was the old western road: no grass comes up through it.
+    const old = state.buildings.filter((b) => b.kind === 'road' && b.id < state.wildBelow);
+    expect(old.length).toBeGreaterThan(5);
+    for (const road of old) expect(keepsGrass(state, road.id)).toBe(false);
   });
 });

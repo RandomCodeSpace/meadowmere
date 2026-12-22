@@ -39,14 +39,15 @@ export function factsOf(def: BuildingDef, era: number): Fact[] {
   return facts;
 }
 
-const REGION_SIGNS: Record<keyof typeof REGION_INFO, { icon: IconName; text: string }> = {
+/** The picture and the short name of each region past the valley. */
+export const REGION_SIGNS: Record<keyof typeof REGION_INFO, { icon: IconName; text: string }> = {
   hills: { icon: 'mountains', text: 'Hills' }, river: { icon: 'waves', text: 'River' }, forest: { icon: 'pine', text: 'Forest' }, road: { icon: 'path', text: 'Road' },
 };
 
 /** Where a building has to go, or null when it may stand anywhere on dry land. */
 export function placeOf(def: BuildingDef): Fact | null {
   const beside = def.beside === 'water' ? 'beside the water' : def.beside === 'road' ? 'beside the road' : '';
-  if (def.region) return { ...REGION_SIGNS[def.region], label: `Only in the ${REGION_INFO[def.region].name}${beside && `, ${beside}`}` };
+  if (def.region) return { ...REGION_SIGNS[def.region], label: `Only in the ${REGION_INFO[def.region].name}${def.harbour ? ' or by a harbour bay' : ''}${beside && `, ${beside}`}` };
   if (def.onWater) return { icon: 'waves', text: 'On water', label: 'Goes on the water, from the shore' };
   return beside ? { icon: 'waves', text: 'Shore', label: `Only ${beside}` } : null;
 }

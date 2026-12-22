@@ -1,7 +1,6 @@
 // Small helpers for writing the interface: only what changed is written, and numbers are short.
 
 import { withIcons } from '../icons';
-import { prepareSheet } from './pages';
 
 export const $ = <T extends HTMLElement>(selector: string): T => document.querySelector(selector) as T;
 
@@ -20,7 +19,6 @@ export function setHtml(el: Element, html: string): void {
   if (lastText.get(el) === html) return;
   lastText.set(el, html);
   el.innerHTML = withIcons(html);
-  if (el instanceof HTMLElement && el.id === 'sheet-card') prepareSheet(el);
 }
 
 /** Writes the next text or markup even when it is the same as the last. */

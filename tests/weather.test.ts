@@ -112,7 +112,8 @@ describe('weather', () => {
     const share = (kind: WeatherKind): number => (count[kind] ?? 0) / spells;
     expect(share('clear')).toBeGreaterThan(0.4);
     expect(share('clear')).toBeLessThan(0.6);
-    expect(share('cloudy')).toBeGreaterThan(0.15);
+    expect(share('cloudy')).toBeGreaterThan(0.08);
+    expect(share('windy')).toBeGreaterThan(0.05);
     const wet = share('drizzle') + share('rain') + share('storm');
     expect(wet).toBeGreaterThan(0.15);
     expect(wet).toBeLessThan(0.4);
@@ -222,8 +223,10 @@ describe('weather and the rules', () => {
     stepEconomy(state, 30);
     expect(field.crop!.plantedAt).toBe(planted);
     // A crop planted at the very start in the rain cannot go below zero (a save would reject it).
-    const early = newGame(SEED);
-    early.time = wet * WEATHER_SPELL_SECONDS + 1;
+    // The rain must come before a pumpkin planted at the start is ripe.
+    const seed = Array.from({ length: 200 }, (_, i) => i).find((i) => spellWeather(i, 4) === 'rain')!;
+    const early = newGame(seed);
+    early.time = 4 * WEATHER_SPELL_SECONDS + 1;
     const f = insertBuilding(early, 'field', TOWNHALL_X + 4, TOWNHALL_Y);
     f.crop = { kind: 'pumpkin', plantedAt: 0.5 };
     stepEconomy(early, 5);

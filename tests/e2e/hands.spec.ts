@@ -17,7 +17,7 @@ import { recompute } from '../../src/sim/sim';
 import {
   TOWNHALL_X, TOWNHALL_Y, insertBuilding, newGame, placementError, refreshCapacity, xpForLevel, type GameState,
 } from '../../src/sim/state';
-import { SAVE_KEY, openGame, showAt, tapMap, test, waitForGame, type GameWindow } from './helpers';
+import { SAVE_KEY, openGame, sayYes, showAt, tapMap, test, waitForGame, type GameWindow } from './helpers';
 
 test.use({ serviceWorkers: 'block' });
 
@@ -114,21 +114,25 @@ test('research at the school, a crop that sows and harvests itself, eggs that co
 
   // ---- The school: research something, stop it, and find it out ----
   const panel = page.locator('#panel');
-  const sheet = page.locator('#sheet-card');
   const tech: TechKind = 'digging_stick';
   await tapBuilding(page, school, 'school_3');
-  await panel.locator('[data-act="research"]').tap();
-  await expect(sheet.locator('h2')).toContainText('Research');
-  await expect(sheet).toContainText(TECHS[tech].short);
-  // What needs another skill first says so.
-  await expect(sheet.locator('.row', { hasText: TECHS.baskets.name })).toContainText(`Needs ${TECHS[tech].name}`);
+  await expect(panel).toHaveAttribute('data-view', 'school');
+  const card = panel.locator(`.study[data-tech="${tech}"]`);
+  // The hall waits for it: it comes first, and carries the hall's mark.
+  await expect(panel.locator('.study').first()).toHaveAttribute('data-tech', tech);
+  await expect(card).toHaveClass(/key/);
+  await expect(card).toContainText(TECHS[tech].short);
+  // What needs another skill first shows which.
+  await expect(panel.locator('.study.closed[data-tech="baskets"] .tag')).toHaveText(TECHS[tech].name);
   if (landscape) await page.screenshot({ path: shot('sheet') });
-  const start = sheet.locator(`[data-act="research"][data-tech="${tech}"]`);
+  const start = panel.locator(`[data-act="research"][data-tech="${tech}"]`);
   const rich = await seen(page, ids);
   await start.tap();
   await expect.poll(async () => (await seen(page, ids)).research).toBe(tech);
   expect((await seen(page, ids)).coins).toBeLessThan(rich.coins);
-  await sheet.locator('[data-act="research-stop"]').tap();
+  await expect(panel.locator('.study').first()).toHaveClass(/running/);
+  await panel.locator('[data-act="research-stop"]').tap();
+  await sayYes(page);
   await expect.poll(async () => (await seen(page, ids)).research).toBeNull();
   expect((await seen(page, ids)).coins).toBeGreaterThanOrEqual(rich.coins);
   await start.tap();
@@ -136,9 +140,11 @@ test('research at the school, a crop that sows and harvests itself, eggs that co
   await advance(page, TECHS[tech].seconds + 2);
   await expect.poll(async () => (await seen(page, ids)).known).toContain(tech);
   await expect(start).toHaveCount(0);
-  await sheet.locator('[data-act="close"]').first().tap();
-  await expect(page.locator('#sheet')).toBeHidden();
-  if (await panel.isVisible()) await panel.locator('[data-act="close"]').tap();
+  await expect(page.locator('#toasts')).toContainText(TECHS[tech].short);
+  // Known: small, at the end. A tap says what it does.
+  await expect(panel.locator(`.known[data-tech="${tech}"]`)).toHaveCount(1);
+  await panel.locator('.close').tap();
+  await expect(panel).toBeHidden();
 
   await tapBuilding(page, field, 'field');
   await expect(panel.locator('h2')).toContainText(BUILDINGS.field.name);

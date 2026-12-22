@@ -192,7 +192,7 @@ def ship_4():
     for s in (-1, 1):
         arc = lambda q: [(WY+q*math.cos(math.pi*i/6), WZ+.03+q*math.sin(math.pi*i/6)) for i in range(7)]
         side_shape(arc(.44)+arc(.37)[::-1], s*.38, s*.62, WHITE)
-    with b.moving("wheel", (0, WY, WZ), b.ACROSS):
+    with b.moving("paddle", (0, WY, WZ), b.ACROSS):
         for s in (-1, 1):
             cyl(.23, .05, (s*.5, WY, WZ), GOLD, 8, (0, 90, 0))
             for i in range(8):

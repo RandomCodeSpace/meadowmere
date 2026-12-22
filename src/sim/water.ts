@@ -14,32 +14,42 @@ import {
   addXp, buildingIndex, centreOf, collectProduce, hash2, onWildLand, regionAt,
   type Building, type CollectResult, type GameState,
 } from './state';
+import { bySea } from './shore';
 import { dayCount, dayPhase, isNight, sunUp, timeOfDay, weatherAt } from './weather';
 
 // ---- Bodies of water and the places fish show -----------------------------------
 
-/** One pond, or the river: water joined edge to edge. */
+/** One pond, the river, or a stretch of sea: water joined edge to edge. */
 export interface WaterBody {
   /** Its number, in the order the map is read (row by row from the top). */
   id: number;
   /** The river, rather than a still pond. */
   river: boolean;
+  /** The sea. */
+  sea: boolean;
   /** Its tiles, as tile indices, in reading order. */
   tiles: Int32Array;
   /** How many places on it a fish may show at once. */
   places: number;
 }
 
-const bodiesOf = new WeakMap<Uint8Array, { rev: number; bodies: WaterBody[] }>();
+const bodiesOf = new WeakMap<Uint8Array, { rev: number; coast?: Uint8Array; bodies: WaterBody[] }>();
 
-/** The ponds and the river of a map. Rebuilt when `rev` (state.waterRev) changes. */
-export function waterBodies(water: Uint8Array, rev = 0): WaterBody[] {
+/**
+ * The ponds and the river of a map, then its sea, if its `coast` is given.
+ * Rebuilt when `rev` (state.waterRev) changes.
+ */
+export function waterBodies(water: Uint8Array, rev = 0, coast?: Uint8Array): WaterBody[] {
   const known = bodiesOf.get(water);
-  if (known && known.rev === rev) return known.bodies;
+  if (known && known.rev === rev && known.coast === coast) return known.bodies;
+  const isSea = (i: number): boolean => coast !== undefined && i % MAP_W >= coast[(i / MAP_W) | 0]!;
   const bodies: WaterBody[] = [];
   const seen = new Uint8Array(MAP_W * MAP_H);
-  for (let start = 0; start < seen.length; start++) {
-    if (seen[start] || !water[start]) continue;
+  // The sea last, so that the ponds and the river keep the numbers they always had.
+  for (let from = 0; from < seen.length * 2; from++) {
+    const start = from % seen.length;
+    const sea = from >= seen.length;
+    if (seen[start] || !water[start] || isSea(start) !== sea) continue;
     const tiles: number[] = [];
     const stack = [start];
     seen[start] = 1;
@@ -52,16 +62,16 @@ export function waterBodies(water: Uint8Array, rev = 0): WaterBody[] {
       if (regionAt(x, y) !== 'valley') river = true;
       const near = [x > 0 ? i - 1 : -1, x < MAP_W - 1 ? i + 1 : -1, y > 0 ? i - MAP_W : -1, y < MAP_H - 1 ? i + MAP_W : -1];
       for (const n of near) {
-        if (n < 0 || seen[n] || !water[n]) continue;
+        if (n < 0 || seen[n] || !water[n] || isSea(n) !== sea) continue;
         seen[n] = 1;
         stack.push(n);
       }
     }
     tiles.sort((a, b) => a - b);
     const places = Math.max(FISH_PLACES_MIN, Math.min(FISH_PLACES_MAX, Math.round(tiles.length / FISH_TILES)));
-    bodies.push({ id: bodies.length, river, tiles: Int32Array.from(tiles), places });
+    bodies.push({ id: bodies.length, river: river && !sea, sea, tiles: Int32Array.from(tiles), places });
   }
-  bodiesOf.set(water, { rev, bodies });
+  bodiesOf.set(water, { rev, coast, bodies });
   return bodies;
 }
 
@@ -78,24 +88,25 @@ export interface Fish {
   y: number;
   kind: FishKind;
   river: boolean;
+  sea: boolean;
   /** Seconds since it rose, and seconds until it goes down again. */
   age: number;
   left: number;
 }
 
-const newFish = (): Fish => ({ place: 0, showing: 0, x: 0, y: 0, kind: 'minnow', river: false, age: 0, left: 0 });
+const newFish = (): Fish => ({ place: 0, showing: 0, x: 0, y: 0, kind: 'minnow', river: false, sea: false, age: 0, left: 0 });
 
 /** Scratch for the moment a showing began: read without making anything. */
 const then = { seed: 0, time: 0 };
 
 /** Which kinds bite on this water, in this part of the day, in this weather; in the fish book's order. */
-export function fishThatBite(river: boolean, phase: DayPhase, weather: WeatherKind): FishKind[] {
-  return FISH_ORDER.filter((kind) => bites(kind, river, phase, weather));
+export function fishThatBite(river: boolean, phase: DayPhase, weather: WeatherKind, sea = false): FishKind[] {
+  return FISH_ORDER.filter((kind) => bites(kind, river, phase, weather, sea));
 }
 
-function bites(kind: FishKind, river: boolean, phase: DayPhase, weather: WeatherKind): boolean {
+function bites(kind: FishKind, river: boolean, phase: DayPhase, weather: WeatherKind, sea: boolean): boolean {
   const def = FISH[kind];
-  if (def.water !== 'any' && (def.water === 'river') !== river) return false;
+  if (def.water !== 'any' && def.water !== (sea ? 'sea' : river ? 'river' : 'pond')) return false;
   if (def.phases && !def.phases.includes(phase)) return false;
   if (def.weather && !def.weather.includes(weather)) return false;
   return true;
@@ -121,16 +132,16 @@ function fishWeight(kind: FishKind, phase: DayPhase, weather: WeatherKind): numb
 }
 
 /** A kind for this water and moment, picked by `roll` (0 to 1) by weight among those that bite. */
-export function pickFish(river: boolean, phase: DayPhase, weather: WeatherKind, roll: number): FishKind {
+export function pickFish(river: boolean, phase: DayPhase, weather: WeatherKind, roll: number, sea = false): FishKind {
   let total = 0;
   for (let i = 0; i < FISH_ORDER.length; i++) {
     const kind = FISH_ORDER[i]!;
-    if (bites(kind, river, phase, weather)) total += fishWeight(kind, phase, weather);
+    if (bites(kind, river, phase, weather, sea)) total += fishWeight(kind, phase, weather);
   }
   let left = roll * total;
   for (let i = 0; i < FISH_ORDER.length; i++) {
     const kind = FISH_ORDER[i]!;
-    if (!bites(kind, river, phase, weather)) continue;
+    if (!bites(kind, river, phase, weather, sea)) continue;
     left -= fishWeight(kind, phase, weather);
     if (left < 0) return kind;
   }
@@ -163,13 +174,14 @@ function fishOf(state: GameState, body: WaterBody, k: number, out: Fish): boolea
   const weather = weatherAt(then);
   const stay = fishStay(phase, weather);
   if (age >= stay) return false;
-  const kind = pickFish(body.river, phase, weather, hash2(place, showing, seed + 937));
+  const kind = pickFish(body.river, phase, weather, hash2(place, showing, seed + 937), body.sea);
   out.place = place;
   out.showing = showing;
   out.x = tile % MAP_W;
   out.y = (tile - out.x) / MAP_W;
   out.kind = kind;
   out.river = body.river;
+  out.sea = body.sea;
   out.age = age;
   out.left = stay - age;
   return true;
@@ -180,7 +192,7 @@ function fishOf(state: GameState, body: WaterBody, k: number, out: Fish): boolea
  * objects are reused, so this makes nothing once it has grown). Returns how many.
  */
 export function activeFish(state: GameState, out: Fish[]): number {
-  const bodies = waterBodies(state.water, state.waterRev);
+  const bodies = waterBodies(state.water, state.waterRev, state.coast);
   let n = 0;
   for (let b = 0; b < bodies.length; b++) {
     const body = bodies[b]!;
@@ -194,7 +206,7 @@ export function activeFish(state: GameState, out: Fish[]): number {
 
 /** The fish showing at a place now, or null. */
 export function fishAtPlace(state: GameState, place: number): Fish | null {
-  const body = waterBodies(state.water, state.waterRev)[Math.floor(place / 16)];
+  const body = waterBodies(state.water, state.waterRev, state.coast)[Math.floor(place / 16)];
   const k = place % 16;
   if (!body || k >= body.places) return null;
   const fish = newFish();
@@ -282,16 +294,17 @@ export function catchFish(state: GameState, place: number): CatchResult | null {
 
 /**
  * Collects a finished batch (see `collectProduce`). The fishers at a fishing
- * dock also bring home one fish of the river's for the fish book: whatever
- * bites on the river at this moment, picked by the batch.
+ * dock also bring home one fish for the fish book: whatever bites at this
+ * moment on the river, or in the sea for a dock by the sea, picked by the batch.
  */
 export function collectBatch(state: GameState, id: number): (CollectResult & { fish?: FishKind; first?: boolean }) | null {
   const b = state.byId.get(id);
   const started = b?.batchStart ?? 0;
   const result = collectProduce(state, id);
   if (!result || !b) return result;
-  if (BUILDINGS[b.kind].fishing) {
-    const kind = pickFish(true, dayPhase(timeOfDay(state)), weatherAt(state), hash2(b.id, Math.floor(started), state.seed + 941));
+  if (BUILDINGS[b.kind].fishing && BUILDINGS[b.kind].produce?.boost === 'fish') {
+    const sea = bySea(state, b.x, b.y, BUILDINGS[b.kind].w, BUILDINGS[b.kind].h);
+    const kind = pickFish(true, dayPhase(timeOfDay(state)), weatherAt(state), hash2(b.id, Math.floor(started), state.seed + 941), sea);
     return { ...result, fish: kind, first: logFish(state, kind) };
   }
   return result;
