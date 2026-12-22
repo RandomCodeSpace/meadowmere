@@ -56,8 +56,8 @@ on the device and saves to local storage. An optional passkey protects a cloud c
 
 - `src/sim/` — the game rules. Pure TypeScript: no DOM, no three.js, deterministic, fixed 0.1 s step.
   Everything here is covered by `tests/`. Add a test with every rule change.
-  The build menu's tabs are `CATEGORIES` in `defs.ts` (each kind's `category`; `services` is the
-  Town tab); `categories.ts` lists each tab's cards and says what opens a tab with nothing yet.
+  The build menu's five groups are `BUILD_GROUPS` in `categories.ts`, by what the player wants to do; a kind's
+  `category` (`CATEGORIES` in `defs.ts`) decides its group, with exceptions in `APART`, and its roof colour.
   Code that means "a decoration" uses `isDecoration`, never a tab: decorations sit in several.
   `variants.ts` picks which look-alike model (`MODEL_VARIANTS`, `ANIMAL_VARIANTS`, `CITIZEN_BODIES`,
   `CITIZEN_HEADS` in `defs.ts`) each tree, rock, animal and villager is drawn with, from a hash.
@@ -124,9 +124,8 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   (`pack.ts`) and `models.ts` adds `LIT_MARK` to their red, which the shaders read and remove.
   Roofs are colour-coded by what a building is for: the packer marks each kind's roof colours
   (`ROOF_COLORS`, `ERA_ROOF_COLORS` in `pack.ts`) and `models.ts` paints them once at load in
-  the family's colour (`FAMILY_COLORS`, `familyOf` in `defs.ts`: the build-menu tab, the town
-  hall apart), keeping the art's shade; the menu tabs, cards and building panel show the same
-  colour. A new roofed kind lists its roof colours in `ROOF_COLORS`. Settings can keep the art's
+  the family's colour (`FAMILY_COLORS`, `familyOf` in `defs.ts`: a kind's category, the town
+  hall apart), keeping the art's shade. A new roofed kind lists its roof colours in `ROOF_COLORS`. Settings can keep the art's
   colours (it reloads). The menu thumbnails keep the art's colours.
   `view.ts` how far the camera may zoom out and pan: the middle of the screen anywhere on the map,
   so every tile, corners included, can be brought to the middle at any zoom (with a menu open
@@ -148,24 +147,25 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   (`GameRenderer.pickBuilding`), floating markers first. With no tool in hand taps go through it, never
   straight to the ground tile, which lies behind a roof; tools still work on the ground.
 - `src/input/` — touch and mouse gestures. A tap acts at once; a second one within `DOUBLE_TAP_MS` zooms.
-- `src/ui/` — the DOM interface drawn over the canvas. The game is always landscape: canvas and
-  interface sit on one `#stage`, which `styles.css` turns a quarter clockwise on an upright screen
-  (iOS home-screen apps cannot lock orientation). Layout inside reads the stage (`@container stage`,
-  `cqw`/`cqh`), never the viewport; page positions (`clientX`, `getBoundingClientRect`,
-  `elementFromPoint`) go through `stage` in `src/ui/stage.ts`. On a phone (the stage at most 540 px
-  tall) the tools are one row at the bottom middle, clear of the safe areas, and the build menu
-  and a building's details open as a low sheet just above them; messages show at the top right.
+- `src/ui/` — the DOM interface drawn over the canvas. **Read `docs/menus.md` before you touch a menu.**
+  The game is always landscape: canvas and interface sit on one `#stage`, which `styles.css` turns a quarter
+  clockwise on an upright screen (iOS home-screen apps cannot lock orientation). Layout inside reads the stage
+  (`@container stage`, `cqw`/`cqh`, `--u`), never the viewport; page positions (`clientX`, `getBoundingClientRect`,
+  `elementFromPoint`) go through `stage` in `src/ui/stage.ts`.
+  `hud.ts` owns the interface: `topbar.ts` (level, goal, resources, tools), `build.ts` (the Build and Plant strips),
+  `details.ts` (the strip about a building, a plot or a resource), the bubble, the messages, and the sheets not yet
+  moved to a strip. `strip.ts` is the shared strip: its row scrolls under the finger, a pull down closes it.
+  `resources.ts` is the only file that knows where the rules keep the four resources and what each is called.
+  `facts.ts` turns what a building does into pictures with numbers. Styles: `menus.css`; `styles.css` holds the
+  stage, the guide and the old sheets.
   The guide (`guide.ts`) reads where its button is on every update (safe areas can arrive late and
-  move the buttons), keeps its hand and label off the button it points at and its row, and off
-  the goal (between the goal and a low menu it shrinks the hand to fit). On the low sheet, what the
-  chosen building does is cut at a whole line with an ellipsis when it does not fit beside the
-  cards, and a tap shows it in full over the menu.
+  move the buttons), and keeps its hand and label off the button it points at and its row, and off the goal.
   The village map (`map.ts`, opened by `#btn-town`) is painted from the state only while open and when
   something on it changed; its frame is an element moved with the camera. What it lists comes from
   `src/sim/places.ts` (`places`), the goal's place from `goalplace.ts`. `swipe.ts` turns pages by swipe,
   and stops the click WebKit sends to a button near a tap on the map.
   Edit mode (from the map or a panel's Move) is `editor.ts` (gestures and what the strip offers, `EditView`)
-  and `editstrip.ts` (its markup only). While it is open `main.ts` stops the clock and draws the draft
+  and `editstrip.ts` (its markup only, on the shared strip). While it is open `main.ts` stops the clock and draws the draft
   (`renderer.continueWith`), and `this.state` stays the old village, so a save, reload or Cancel needs no undoing.
 - `src/main.ts` — wires the above together: game loop, saving, tools.
 - `art/` — Blender Python that generates every model. `art/common.py` holds the conventions
@@ -173,10 +173,10 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   `art/thumbs` (256 px PNG). These are the sources; the game never loads them directly.
 - `tools/assets.mjs` — plain Node, no dependencies, run by a Vite plugin on every `pnpm dev` and
   `pnpm build`: packs every GLB into one gzipped `models.bin` (read by `src/render/pack.ts`) and
-  ships 192 px copies of only the thumbnails the menus show. Nothing generated is committed, so it
+  ships 176 px copies of only the thumbnails the menus show. Nothing generated is committed, so it
   cannot fall behind the GLBs, and a machine without Blender builds the game from what is in `art/`.
 - `public/probe.html` — standalone page that measures the real frame rate on a phone.
-- `tests/sim.test.ts` — the rules. `tests/regions.test.ts` — the outer regions, caravans, the camera limits. `tests/water.test.ts` — fish, the fish book, water buildings, leisure on the water. `tests/perks.test.ts` — perks, automation, storage caps, catch-up, saves. `tests/boundaries.test.ts` — fence and wall pieces. `tests/pack.test.ts` — the model pack and thumbnails against
+- `tests/sim.test.ts` — the rules. `tests/menus.test.ts` — what the menus read: resources, facts, pictures, font. `tests/regions.test.ts` — the outer regions, caravans, the camera limits. `tests/water.test.ts` — fish, the fish book, water buildings, leisure on the water. `tests/perks.test.ts` — perks, automation, storage caps, catch-up, saves. `tests/boundaries.test.ts` — fence and wall pieces. `tests/pack.test.ts` — the model pack and thumbnails against
   their sources in `art/`. `tests/places.test.ts` — the map's geometry, the places it lists, picking by line of sight. `tests/e2e/` — the browser play tests.
 
 ## Rules for every agent, on every machine

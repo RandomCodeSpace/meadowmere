@@ -250,6 +250,11 @@ interface EconomyIncome {
   allowance: number;
 }
 
+/** The taxes the village pays in a second: more people, fed and happy, pay more. */
+export function taxPerSecond(state: GameState): number {
+  return state.population * TAX_RATE * foodNeed(state) * (0.4 + (0.8 * state.happiness) / 100);
+}
+
 function stepEconomyCore(state: GameState, dt: number, income?: EconomyIncome): void {
   const previousTime = state.time;
   state.time += dt;
@@ -261,7 +266,7 @@ function stepEconomyCore(state: GameState, dt: number, income?: EconomyIncome): 
     state.food = Math.max(0, state.food - (pop * dt) / EAT_SECONDS);
     // Villagers pay taxes only as far as they are fed, and more when happy.
     // A village left alone therefore earns until its food runs out, no longer.
-    state.coinFrac += pop * TAX_RATE * foodNeed(state) * (0.4 + (0.8 * state.happiness) / 100) * dt;
+    state.coinFrac += taxPerSecond(state) * dt;
     if (state.coinFrac >= 1) {
       const whole = Math.floor(state.coinFrac);
       state.coins += whole;

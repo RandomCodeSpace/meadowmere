@@ -6,7 +6,7 @@
 import { expect, type Page } from '@playwright/test';
 import { DAY_SECONDS, DAY_START, SEASON_DAYS, WEATHER_SPELL_SECONDS, type Season, type WeatherKind } from '../../src/sim/defs';
 import { seasonAt, spellAt, spellWeather } from '../../src/sim/weather';
-import { openGame, setState, snapshot, tapTool, test, type GameWindow } from './helpers';
+import { openGame, pickCrop, setState, snapshot, tapTool, test, type GameWindow } from './helpers';
 
 test.use({ serviceWorkers: 'block' });
 
@@ -36,7 +36,7 @@ async function jumpTo(page: Page, time: number): Promise<void> {
 test('the chip shows the season, and a tap lists what the season and the weather do for the farm', async ({ page }) => {
   await openGame(page);
   const chip = page.locator('#sky');
-  await expect(chip.locator('.season .art')).toHaveAttribute('aria-label', 'spring');
+  await expect(chip).toHaveAttribute('aria-label', /Spring/);
   await chip.tap();
   const toasts = page.locator('#toasts');
   const panel = page.locator('#sheet-card');
@@ -47,7 +47,7 @@ test('the chip shows the season, and a tap lists what the season and the weather
   // Rain in autumn: the new season is announced, and the chip's list says what the rain does.
   const { seed } = await snapshot(page);
   await jumpTo(page, timeOf(seed, 'autumn', 'rain'));
-  await expect(chip.locator('.season .art')).toHaveAttribute('aria-label', 'autumn');
+  await expect(chip).toHaveAttribute('aria-label', /Autumn, rain/);
   await expect(toasts).toContainText('Autumn has come');
   await chip.tap();
   await panel.locator('[data-act="farm-weather"]').tap();
@@ -63,14 +63,19 @@ test('the seed cards say which crops are in season and which grow slowly', async
   const { seed } = await snapshot(page);
   await jumpTo(page, timeOf(seed, 'autumn', 'cloudy'));
   await tapTool(page, 'seed');
-  await expect(page.locator('#palette .tool-note')).toContainText(/Autumn.*Grows faster.*Grows slower/);
-  await expect(page.locator('.card[data-crop="pumpkin"] .tag')).toHaveAttribute('aria-label', 'In season');
-  await expect(page.locator('.card[data-crop="strawberry"] .tag')).toHaveAttribute('aria-label', 'Slow now');
-  await expect(page.locator('.card[data-crop="carrot"] .tag')).toHaveCount(0);
+  const card = (crop: string) => page.locator(`#cards .card[data-crop="${crop}"]`);
+  await expect(card('pumpkin').locator('.season')).toHaveClass(/good/);
+  await expect(card('pumpkin')).toHaveAttribute('aria-label', /, in season$/);
+  await expect(card('strawberry').locator('.season')).toHaveClass(/slow/);
+  await expect(card('strawberry')).toHaveAttribute('aria-label', /, slow now$/);
+  await expect(card('carrot').locator('.season')).toHaveCount(0);
+  // Picked, a crop says so in words too.
+  await pickCrop(page, 'pumpkin');
+  await expect(page.locator('#palette .note')).toContainText('In season');
   // Spring the next year: the cards change with it.
   await jumpTo(page, timeOf(seed, 'spring', 'clear', 2));
-  await expect(page.locator('.card[data-crop="strawberry"] .tag')).toHaveAttribute('aria-label', 'In season');
-  await expect(page.locator('.card[data-crop="pumpkin"] .tag')).toHaveAttribute('aria-label', 'Slow now');
+  await expect(card('strawberry')).toHaveAttribute('aria-label', /, in season$/);
+  await expect(card('pumpkin')).toHaveAttribute('aria-label', /, slow now$/);
 });
 
 test('every season and snow are drawn with nothing going wrong', async ({ page }) => {
@@ -78,7 +83,7 @@ test('every season and snow are drawn with nothing going wrong', async ({ page }
   const { seed } = await snapshot(page);
   for (const [season, kind] of [['summer', 'clear'], ['autumn', 'cloudy'], ['winter', 'snow'], ['winter', 'cloudy'], ['spring', 'rain']] as const) {
     await jumpTo(page, timeOf(seed, season, kind));
-    await expect(page.locator('#sky .season .art')).toHaveAttribute('aria-label', season);
+    await expect(page.locator('#sky')).toHaveAttribute('aria-label', new RegExp(season, 'i'));
     await page.evaluate(() => (window as GameWindow).meadowmere!.advance(3));
     await page.waitForTimeout(300);
   }

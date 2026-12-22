@@ -5,7 +5,7 @@ import { expect } from '@playwright/test';
 import {
   BASE_STORAGE, BUILDINGS, CATEGORIES, CROP_ORDER, MAX_LEVEL, START_COINS, START_FOOD, type BuildingKind,
 } from '../../src/sim/defs';
-import { isDecoration, kindsIn } from '../../src/sim/categories';
+import { groupOf, isDecoration, kindsIn } from '../../src/sim/categories';
 import { xpForLevel } from '../../src/sim/state';
 import {
   findSpot, ofKind, openGame, pickBuilding, pickCrop, putToolAway, setState, snapshot, tapMap, tapTool, test, waitForGame,
@@ -60,11 +60,10 @@ test('start over from the settings: a new village, and the tools back at their d
   await expect(page.locator('#level-badge')).toHaveText('1');
 
   // ---- Tools at their defaults: none chosen, and each opens on its first choice ----
-  await expect(page.locator('#toolbar [data-tool].active')).toHaveCount(0);
   await expect(page.locator('#palette')).toBeHidden();
   await expect(page.locator('#panel')).toBeHidden();
   await tapTool(page, 'build');
-  await expect(page.locator('#tabs [data-category].active')).toHaveAttribute('data-category', BUILDINGS[firstHome].category!);
+  await expect(page.locator('#tabs .active')).toHaveAttribute('data-group', groupOf(firstHome).id);
   await expect(page.locator('#cards .card.active')).toHaveAttribute('data-kind', firstHome);
   await tapTool(page, 'seed');
   await expect(page.locator('#cards .card.active')).toHaveAttribute('data-crop', CROP_ORDER[0]!);

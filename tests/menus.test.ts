@@ -1,0 +1,152 @@
+// What the menus read: the four resources (src/ui/resources.ts), the facts
+// shown in place of sentences (src/ui/facts.ts), and the pictures and the font
+// the interface ships.
+
+// @ts-expect-error The project has no types for Node, which the tests run in.
+import { readFileSync, statSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import page from '../index.html?raw';
+import { ICONS_FILE } from '../src/icons';
+import { thumbnailKeys, thumbnailOf } from '../src/render/pack';
+import { BUILDINGS, CROPS, TICK, type BuildingKind } from '../src/sim/defs';
+import { QUESTS } from '../src/sim/quests';
+import { recompute, step } from '../src/sim/sim';
+import { insertBuilding, newGame, type GameState } from '../src/sim/state';
+import { factsHtml, factsOf } from '../src/ui/facts';
+import { RESOURCES, flow, limit, lookOf, materialCost, outputOf, priceOf, purse, sourcesOf, stock } from '../src/ui/resources';
+
+const ALL = Object.values(BUILDINGS);
+const css = readFileSync('src/ui/menus.css', 'utf8');
+const menuSources: Record<string, string> = {
+  'index.html': page,
+  ...import.meta.glob<string>(['../src/ui/{build,details,topbar,strip,facts}.ts'], { query: '?raw', import: 'default', eager: true }),
+};
+
+function village(): GameState {
+  const state = newGame(7);
+  const hall = state.buildings.find((b) => b.kind === 'townhall')!;
+  insertBuilding(state, 'cottage', hall.x + 4, hall.y);
+  insertBuilding(state, 'coop', hall.x + 7, hall.y);
+  recompute(state);
+  return state;
+}
+
+describe('the four resources', () => {
+  it('reads each one and its limit from the rules, and coins have none', () => {
+    const state = village();
+    Object.assign(state, { coins: 321.7, food: 45 });
+    Object.assign(state.goods, { wood: 12, stone: 7 });
+    expect(RESOURCES.map((r) => stock(state, r))).toEqual([321.7, 45, 12, 7]);
+    expect(limit(state, 'coins')).toBeNull();
+    expect(limit(state, 'food')).toBe(state.storage);
+    expect(limit(state, 'frame')).toBe(state.goodsCapacity);
+  });
+
+  it('gives every resource a name, a picture and a colour, the one place a menu gets them', () => {
+    const state = village();
+    const looks = RESOURCES.map((r) => lookOf(state, r));
+    expect(new Set(looks.map((l) => l.name)).size).toBe(4);
+    for (const look of looks) expect(look.colour).toMatch(/^#[0-9a-f]{6}$/);
+    // No menu names a material itself: with the ages, wood turns into steel.
+    for (const [file, text] of Object.entries(menuSources)) expect(text.match(/['"`>]\s*(wood|stone)\b/gi), file).toBeNull();
+  });
+
+  it('writes a price as coins and materials, with what the village has of each', () => {
+    const state = village();
+    state.coins = 99.9;
+    state.goods.wood = 1;
+    const price = priceOf(state, BUILDINGS.workshop);
+    expect(price[0]).toMatchObject({ id: 'coins', need: BUILDINGS.workshop.cost, have: 99 });
+    expect(price.slice(1).map((p) => [p.good, p.need])).toEqual(materialCost(BUILDINGS.workshop).map((m) => [m.good, m.count]));
+    expect(price.find((p) => p.id === 'frame')).toMatchObject({ have: 1, icon: 'wood' });
+    const before = purse(state);
+    state.goods.stone += 1;
+    expect(purse(state)).not.toBe(before);
+  });
+
+  it('shows no building with more than coins and three materials, and every part of a price', () => {
+    for (const def of ALL) {
+      const shown = priceOf(village(), def);
+      expect(shown.length, def.kind).toBeLessThanOrEqual(4);
+      expect(shown.length, def.kind).toBe(1 + ['wood', 'stone', 'planks'].filter((m) => def[m as 'wood']).length);
+    }
+  });
+
+  it('says the taxes a minute as the rules then pay them', () => {
+    const state = village();
+    const home = state.buildings.find((b) => b.kind === 'cottage')!;
+    home.residents = state.population = 4;
+    state.coins = 1000;
+    state.food = state.storage;
+    // Taxes only: no goal may pay meanwhile.
+    state.quest = QUESTS.length;
+    recompute(state);
+    const said = flow(state, 'coins').gain / 60;
+    const before = state.coins + state.coinFrac;
+    for (let i = 0; i < 100; i++) step(state, TICK);
+    const paid = (state.coins + state.coinFrac - before) / (100 * TICK);
+    expect(said).toBeGreaterThan(0);
+    // Happiness drifts a little meanwhile.
+    expect(paid / said).toBeGreaterThan(0.8);
+    expect(paid / said).toBeLessThan(1.2);
+  });
+
+  it('counts what pens and fields make a minute, and what villagers eat', () => {
+    const state = village();
+    const eggs = BUILDINGS.coop.produce!;
+    expect(flow(state, 'food').gain).toBeCloseTo((eggs.food * 60) / eggs.seconds);
+    const hall = state.buildings.find((b) => b.kind === 'townhall')!;
+    insertBuilding(state, 'field', hall.x, hall.y + 5).crop = { kind: 'wheat', plantedAt: 0 };
+    expect(flow(state, 'food').gain).toBeCloseTo((eggs.food * 60) / eggs.seconds + (CROPS.wheat.food * 60) / CROPS.wheat.growTime);
+    expect(flow(state, 'frame')).toEqual({ gain: 0, use: 0 });
+  });
+
+  it('names where each resource comes from, what the village has first', () => {
+    const state = village();
+    expect(sourcesOf(state, 'coins')).toEqual(['cottage']);
+    expect(sourcesOf(state, 'food')[0]).toBe('coop');
+    expect(sourcesOf(state, 'food')).toContain('field');
+    expect(sourcesOf(state, 'frame')).toEqual(['woodcutter_lodge']);
+    expect(sourcesOf(state, 'wall')).toContain('stonecutter_yard');
+  });
+});
+
+describe('facts in place of sentences', () => {
+  it('has one for every building, each with words for a screen reader', () => {
+    for (const def of ALL) {
+      if (def.category === null && !def.housing) continue;
+      const facts = factsOf(def);
+      // A field, a canal and a wild bush say what they are for in their description.
+      if (!['field', 'canal'].includes(def.kind)) expect(facts.length, def.kind).toBeGreaterThan(0);
+      for (const f of facts) expect(f.label, def.kind).toMatch(/\w+ .*\w/);
+      expect(factsHtml(facts)).not.toMatch(/undefined|NaN|\p{Extended_Pictographic}/u);
+    }
+  });
+
+  it('says a workplace’s batches as an amount a minute', () => {
+    const p = BUILDINGS.woodcutter_lodge.produce!;
+    expect(outputOf(BUILDINGS.woodcutter_lodge)).toEqual([{ icon: 'wood', name: 'wood', perMinute: (p.goods * 60) / p.seconds }]);
+  });
+});
+
+describe('what the interface ships', () => {
+  it('has a picture for every building the player can build or improve to', () => {
+    const shipped = new Set(thumbnailKeys());
+    expect(new Set(thumbnailKeys()).size).toBe(thumbnailKeys().length);
+    for (const def of ALL) {
+      if (def.category === null && !Object.values(BUILDINGS).some((d) => d.upgradeTo === def.kind)) continue;
+      expect(shipped.has(thumbnailOf(def.kind)!), def.kind).toBe(true);
+    }
+    expect(thumbnailOf('cottage_3')).toBe('cottage_3');
+    // A tier with no picture of its own shows the one before it.
+    expect(thumbnailOf('sawmill_2' as BuildingKind)).toBe('sawmill');
+  });
+
+  it('bundles a small font with its licence, and loads it before the first text', () => {
+    expect(statSync('public/fonts/playpen-sans.woff2').size).toBeLessThan(30_000);
+    expect(readFileSync('public/fonts/OFL.txt', 'utf8')).toMatch(/SIL OPEN FONT LICENSE/i);
+    expect(page).toContain('href="./fonts/playpen-sans.woff2" as="font"');
+    expect(css).toContain("url('/fonts/playpen-sans.woff2')");
+    expect(ICONS_FILE).toBe('icons/village.webp');
+  });
+});

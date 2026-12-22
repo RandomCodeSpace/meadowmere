@@ -158,10 +158,10 @@ test('mark a canal from a pond to a field, villagers dig and fill it, field irri
   expect(phases).toEqual({ p1: 'filled', p2: 'filled', w1: 1, w2: 1 });
 
   // Close build tool, tap the field, and verify it shows Irrigated.
-  await page.locator('#toolbar [data-tool="build"]').click();
+  await page.locator('#palette .close').click();
   const fieldPt = await showAt(page, { x: field.x + 0.5, y: field.y + 0.5 }, 14);
   await tapMap(page, fieldPt);
-  await expect(page.locator('#panel')).toContainText(/Irrigated/i);
+  await expect(page.locator('#panel [aria-label^="Watered: grows"]')).toBeVisible();
 
   // Plant wheat on the irrigated field and advance 10 s: progresses faster than base 10/30.
   const prog = await page.evaluate(({ field, growTime }) => {

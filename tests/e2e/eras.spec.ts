@@ -15,7 +15,7 @@ import {
   TOWNHALL_X, TOWNHALL_Y, insertBuilding, newGame, placementError, townHall, upgradePrice, xpForLevel, type GameState,
 } from '../../src/sim/state';
 import { modelFor, modelsFor } from '../../src/sim/variants';
-import { SAVE_KEY, openGame, tapMap, test, waitForGame, type GameWindow } from './helpers';
+import { SAVE_KEY, openGame, tapMap, test, waitForGame, type GameWindow, revealCard } from './helpers';
 
 type EraRenderer = {
   eraAnimating: boolean;
@@ -159,8 +159,10 @@ test('one barn grows to the City Granary on the same plot and keeps its art and 
   }, { key: SAVE_KEY, save: serialize(s, Date.now()) });
   await openGame(page);
   await page.locator('#toolbar [data-tool="build"]').tap();
-  await page.locator('#tabs [data-category="storage"]').tap();
-  await page.locator('#cards [data-kind="barn"]').tap();
+  await page.locator('#tabs [data-group="farm"]').tap();
+  const barn = page.locator('#cards [data-kind="barn"]');
+  await revealCard(page, barn);
+  await barn.tap();
   for (const tier of ['barn_2', 'barn_3', 'barn_4', 'barn_5']) {
     await page.locator(`#panel [data-to="${tier}"]`).tap();
   }
@@ -190,16 +192,25 @@ test('only affordable upgrades appear and unmet town hall requirements stay visi
   await page.addInitScript(({ key, save }) => localStorage.setItem(key, JSON.stringify(save)),
     { key: SAVE_KEY, save: serialize(s, Date.now()) });
   await openGame(page);
+  // Nothing can be improved: Build has no sign of it, and the hall lists what the next era needs.
+  await page.evaluate(() => {
+    const game = (window as GameWindow).meadowmere! as unknown as { state: GameState; select(b: unknown): void };
+    game.select(game.state.buildings.find((b) => b.kind === 'townhall_2'));
+  });
+  const needs = page.locator('#panel .era-needs');
+  await expect(needs.getByRole('img', { name: 'Tavern' })).toHaveClass(/low/);
+  await expect(needs.getByRole('img', { name: 'School' })).toHaveClass(/low/);
+  await expect(needs).toContainText('0/55');
+  await page.locator('#panel .close').tap();
+  const badge = page.locator('#toolbar [data-tool="build"] .badge');
+  await expect(badge).toBeHidden();
+  await page.evaluate(n => { (window as GameWindow).meadowmere!.state.goods.planks = n; }, planks);
+  await expect(badge).toHaveText('1');
+  await page.locator('#toolbar [data-tool="build"]').tap();
   const button = page.locator('#btn-upgrades');
-  await expect(button).toHaveText('Town Hall');
+  await expect(button.locator('b')).toHaveText('1');
   await button.tap();
   const sheet = page.locator('#sheet');
-  await expect(sheet.locator('.era-needs')).toContainText('Tavern');
-  await expect(sheet.locator('.era-needs')).toContainText('School');
-  await expect(sheet.locator('.era-needs')).toContainText('0/55');
-  await expect(sheet.locator('[data-act="view-upgrade"]')).toHaveCount(0);
-  await page.evaluate(n => { (window as GameWindow).meadowmere!.state.goods.planks = n; }, planks);
-  await expect(button.locator('b')).toHaveText('1');
   await expect(sheet.getByRole('button', { name: /Barn → Big Barn/ })).toBeVisible();
   await page.evaluate(() => { (window as GameWindow).meadowmere!.state.coins--; });
   await expect(sheet.locator('[data-act="view-upgrade"]')).toHaveCount(0);
@@ -230,7 +241,7 @@ test('raise the town hall era by era, from the list of what each needs to a city
   }, { key: SAVE_KEY, save: village });
   await openGame(page);
   expect((await hall(page)).kind).toBe('townhall');
-  await expect(page.locator('#quest')).toContainText('Become a Village');
+  await expect(page.locator('#quest')).toHaveAttribute('aria-label', /Become a Village/);
 
   // ---- On the era goal, a tap on the hall opens its panel with the next era's needs ----
   const h = await hall(page);
@@ -243,18 +254,13 @@ test('raise the town hall era by era, from the list of what each needs to a city
   });
   await tapMap(page, centre);
   const panel = page.locator('#panel');
-  await expect(panel.locator('h2')).toHaveText(BUILDINGS.townhall.name);
-  await expect(panel).toContainText('Hamlet');
+  await expect(panel.locator('h2')).toHaveText('Hamlet 1/5');
   expect(await panel.evaluate(el => (el as HTMLElement).offsetHeight)).toBeLessThanOrEqual(135);
-  const needs = panel.locator('.era-needs li');
+  const needs = panel.locator('.era-needs .need.low');
   await expect(needs.first()).toContainText(`/${ERAS[1]!.needs.population}`);
-  await expect(panel.locator('button[disabled]', { hasText: 'Village' })).toBeVisible();
-  await panel.locator('[data-act="hall-info"]').tap();
-  await expect(page.locator('#toasts')).toContainText('Work for');
-  if (landscape) {
-    await needs.last().scrollIntoViewIfNeeded();
-    await page.screenshot({ path: shot('hall-needs') });
-  }
+  await expect(panel.locator('[data-act="upgrade"]', { hasText: 'Village' })).toBeDisabled();
+  await expect(panel.locator('.facts').getByRole('img', { name: `Room for ${ERAS[0]!.population} villagers in this era` })).toBeVisible();
+  if (landscape) await page.screenshot({ path: shot('hall-needs') });
 
   for (let era = 1; era < ERAS.length; era++) {
     const def = ERAS[era]!;
@@ -262,12 +268,9 @@ test('raise the town hall era by era, from the list of what each needs to a city
     const button = panel.locator('[data-act="upgrade"]');
     await expect(button).toBeEnabled();
     await expect(button).toContainText(def.name);
-    await expect(button).toContainText(String(upgradePrice(ERAS[era - 1]!.hall)));
+    await expect(button).toContainText(upgradePrice(ERAS[era - 1]!.hall)!.toLocaleString('en-US'));
     await expect(needs).toHaveCount(0);
-    if (landscape && era === 1) {
-      await button.scrollIntoViewIfNeeded();
-      await page.screenshot({ path: shot('hall-ready') });
-    }
+    if (landscape && era === 1) await page.screenshot({ path: shot('hall-ready') });
     await button.tap();
     await expect.poll(async () => (await hall(page)).kind).toBe(def.hall);
     expect((await hall(page)).id).toBe(h.id);
@@ -309,12 +312,11 @@ test('raise the town hall era by era, from the list of what each needs to a city
       await page.screenshot({ path: shot('era-celebration') });
     }
     await expect(panel).toBeVisible();
-    await expect(panel.locator('h2')).toHaveText(BUILDINGS[def.hall].name);
-    await expect(panel).toContainText(def.name);
+    await expect(panel.locator('h2')).toHaveText(`${def.name} ${era + 1}/5`);
   }
 
   // ---- A city: the last era, with nothing above it ----
-  await expect(panel.locator('.era-now')).toContainText('5/5');
+  await expect(panel.locator('h2')).toContainText('5/5');
   await expect(panel.locator('[data-act="upgrade"]')).toHaveCount(0);
   if (landscape) await page.screenshot({ path: shot('city-hall') });
 

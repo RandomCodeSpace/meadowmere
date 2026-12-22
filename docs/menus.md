@@ -1,0 +1,63 @@
+# Menus
+
+The player looks at a village, not at an interface. Every menu follows this page.
+
+**Nothing stands behind text or pictures that float over the village.** They carry a white paper edge and a
+soft shadow (`.cut`), which reads on snow, orange roofs, rain and night. Only four things have a surface: the
+level square, the open group's tab, the strip, and real buttons. Corners are 5 to 8 px. No pills, no gloss.
+
+## One container: the strip
+
+- A strip runs along the bottom from edge to edge, under a striped awning (`src/ui/strip.ts`, `.strip`). It is
+  20% of the screen high; with what stands over it, never more than a third. There is no window and no dimming.
+- The village stays bright, moves under a finger and goes on living while a strip is open.
+- **Close** is always the coral button at the right end, under the right thumb. A swipe down or Escape closes
+  too, and so does a tap on empty ground, except with Build or Plant open: there a tap builds or sows.
+  The tools make room for an open strip.
+- Left: who or what it is. Middle: how it is doing. Right, beside close: what can be done.
+- A row that is too long scrolls sideways and fades at the end that has more. No pages, no arrows.
+- The awning's colour says what the strip is about: the group in Build, the hall, land.
+
+Only a question that cannot be undone may ask before it acts.
+
+Edit mode has the same strip: the pieces put away stand in its row, and close means Cancel, asked twice once
+something moved.
+
+## Buttons
+
+| Rank | Looks | Use |
+|---|---|---|
+| `go` | leaf green | the one thing to do here: improve, collect, buy |
+| `also` | paper | other things to do here |
+| `quiet` | only a picture, over the strip's right end | move a building; clear it or cancel its work, which always asks first |
+| close | coral | closes; coral is otherwise only for what is missing |
+
+A locked button stays in its place, pale, with a lock and what opens it.
+
+## Pictures with numbers
+
+- A fact is a picture and a number (`src/ui/facts.ts`): +8/min, 9 tiles, room for 6. Its words are the label for
+  screen readers. Sentences stay out, except a building's description, which opens from its line in Build.
+- A price is a tag with coins and materials; what the village is short of turns coral. Anything there can be no
+  more of shows a tick and the count, and stands last.
+- Pictures come from `src/icons.ts` by name and from `thumbnailOf` (`src/render/pack.ts`). No emoji on screen.
+- Messages are one short outlined line under the numbers. They take no touch and go by themselves.
+
+## Resources
+
+Coins, food and two building materials, the last three with one bar each against one limit. A tap on a number opens
+its strip: where it comes from, how much a minute, what uses it. The materials change name, picture and colour with
+the age, so **no menu names one**: ask `src/ui/resources.ts`, the only file that knows how the rules store them.
+
+## Build
+
+Five groups by what the player wants to do (`BUILD_GROUPS` in `src/sim/categories.ts`): **Homes** and what villagers
+need near them, **Farm**, **Work**, **Water**, **Pretty** (plants, street, sights). Roof colours keep following a
+building's category.
+
+## Sizes
+
+All sizes are in `--u`: one pixel on a phone with 756 px between its safe areas, 0.9 on the smallest, 1.4 at most.
+Text is at least 13.5u (12 px on the smallest phone), and anything a finger presses at least 44 px.
+`tests/e2e/stage.spec.ts` checks both at 568 × 320. The font is Playpen Sans (SIL OFL, `public/fonts/`), cut to
+the letters the game uses: a new character needs a new subset.

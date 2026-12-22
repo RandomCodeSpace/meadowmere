@@ -16,16 +16,14 @@ test('a right click or Escape puts the Build or Plant tool away', async ({ page 
   for (const tool of ['build', 'seed'] as const) {
     const button = page.locator(`#toolbar [data-tool="${tool}"]`);
     await button.click();
-    await expect(button).toHaveClass(/active/);
+    await expect(page.locator('#palette')).toBeVisible();
     await page.mouse.click(mid.x, mid.y, { button: 'right' });
-    await expect(button).not.toHaveClass(/active/);
     await expect(page.locator('#palette')).toBeHidden();
   }
 
   const build = page.locator('#toolbar [data-tool="build"]');
   await build.click();
-  await expect(build).toHaveClass(/active/);
+  await expect(page.locator('#palette')).toBeVisible();
   await page.keyboard.press('Escape');
-  await expect(build).not.toHaveClass(/active/);
   await expect(page.locator('#palette')).toBeHidden();
 });

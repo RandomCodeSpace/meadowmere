@@ -185,7 +185,7 @@ export class Editor {
     this.settle();
     if (canUndo(this.edit) && performance.now() >= this.confirmBy) {
       this.confirmBy = performance.now() + CONFIRM_MS;
-      this.host.say('Tap Cancel again to put everything back as it was.', 'info');
+      this.host.say('Tap close again to put everything back as it was.', 'info');
       this.host.changed();
       setTimeout(() => this.host.changed(), CONFIRM_MS + 50);
       return;

@@ -118,11 +118,29 @@ export function iconIndex(symbol: string): number {
 
 const symbols = /<[^>]+>|\p{Extended_Pictographic}\uFE0F?(?:\u200D\p{Extended_Pictographic}\uFE0F?)*/gu;
 
+export type IconName = typeof tiles[number][0];
+
+const names = new Map<string, number>(tiles.map(([name], index) => [name, index]));
+
+function tile(index: number): string {
+  return `background-position:${(index % 10) * 100 / 9}% ${Math.floor(index / 10) * 100 / 9}%`;
+}
+
+/** A picture by its name, for menus: it is decoration there, and the button or fact it is in has the words. */
+export function icon(name: IconName): string {
+  return `<span class="art" aria-hidden="true" style="${tile(names.get(name)!)}"></span>`;
+}
+
+/** The name of the picture the rules' own symbol for something stands for. */
+export function iconName(symbol: string): IconName {
+  return tiles[iconIndex(symbol)]![0];
+}
+
 /** Use only on trusted HUD markup. Leave attributes and player text alone. */
 export function withIcons(html: string): string {
   return html.replace(symbols, (symbol) => {
     if (symbol.startsWith('<') || !indices.has(String.fromCodePoint(symbol.codePointAt(0)!))) return symbol;
     const index = iconIndex(symbol);
-    return `<span class="art" role="img" aria-label="${tiles[index]![0]}" style="background-position:${(index % 10) * 100 / 9}% ${Math.floor(index / 10) * 100 / 9}%"></span>`;
+    return `<span class="art" role="img" aria-label="${tiles[index]![0]}" style="${tile(index)}"></span>`;
   });
 }

@@ -57,11 +57,15 @@ test('place a workshop with seeded materials, inspect its construction site, and
   // ---- Before seeding materials, the build card and hint explain what is short ----
   const card = await pickBuilding(page, 'workshop');
   await expect(card).toHaveClass(/poor/);
-  await expect(card.locator('.mats')).toHaveText(`${woodNeed} ${stoneNeed}`);
-  await expect(card.locator('.mats .art').nth(0)).toHaveAttribute('aria-label', 'wood');
-  await expect(card.locator('.mats .art').nth(1)).toHaveAttribute('aria-label', 'stone');
-  await expect(page.locator('#palette .hint')).toContainText('have 0');
-  await expect(page.locator('#palette .hint')).toContainText("Woodcutter's Lodge");
+  await expect(card).toHaveAttribute('aria-label', `${def.name}, ${def.cost} coins, ${woodNeed} wood, ${stoneNeed} stone`);
+  const wood = card.locator('[data-part="frame"]');
+  const stone = card.locator('[data-part="wall"]');
+  await expect(wood.locator('b')).toHaveText(String(woodNeed));
+  await expect(stone.locator('b')).toHaveText(String(stoneNeed));
+  for (const part of [wood, stone]) await expect(part).toHaveClass(/short/);
+  await expect(card.locator('[data-part="coins"]')).not.toHaveClass(/short/);
+  // Picking it says where to get what is missing.
+  await expect(page.locator('#toasts')).toContainText(/clear wild rocks|Woodcutter's Lodge/);
 
   // ---- Seed inventory and place the workshop ----
   const extraWood = 3;
@@ -73,7 +77,7 @@ test('place a workshop with seeded materials, inspect its construction site, and
   }, { wood: woodNeed + extraWood, stone: stoneNeed + extraStone });
 
   await expect(card).not.toHaveClass(/poor/);
-  await expect(page.locator('#palette .hint')).toContainText(`have ${woodNeed + extraWood}`);
+  for (const part of [wood, stone]) await expect(part).not.toHaveClass(/short/);
 
   const spot = await findSpot(page, def.w, def.h);
   await tapMap(page, spot.centres[0]!);
@@ -98,11 +102,10 @@ test('place a workshop with seeded materials, inspect its construction site, and
 
   const panel = page.locator('#panel');
   await expect(panel).toBeVisible();
-  await expect(panel.locator('h2')).toContainText(`Building ${def.name}`);
-  await expect(panel).toContainText('Under construction');
-  await expect(panel).toContainText(`${woodNeed} wood`);
-  await expect(panel).toContainText(`${stoneNeed} stone`);
-  await expect(panel.locator('[data-dyn="left"]')).toContainText('left');
+  await expect(panel.locator('h2')).toHaveText(def.name);
+  const work = panel.getByRole('group', { name: 'Under construction' });
+  await expect(work).toBeVisible();
+  await expect(panel.locator('[data-dyn="left"]')).toHaveText(/^\d+s$|^1m$/);
   await expect(panel.locator('[data-dyn="growth"]')).toBeVisible();
   await expect(panel.locator('[data-act="remove"]')).toBeVisible();
   await expect(panel.locator('[data-act="upgrade"]')).toHaveCount(0);
@@ -112,10 +115,10 @@ test('place a workshop with seeded materials, inspect its construction site, and
   const half = Math.floor(buildSeconds / 2);
   await page.evaluate((s) => (window as GameWindow).meadowmere!.advance(s), half);
   await expect.poll(async () => {
-    const text = (await panel.locator('[data-dyn="left"]').textContent()) ?? '';
-    const match = /\((\d+)%\)/.exec(text);
-    return match ? Number(match[1]) : -1;
+    const fill = await panel.locator('[data-dyn="growth"]').evaluate((el) => new DOMMatrix(getComputedStyle(el).transform).a);
+    return Math.round(fill * 100);
   }).toBeGreaterThanOrEqual(45);
+  expect(parseInt((await panel.locator('[data-dyn="left"]').textContent())!, 10)).toBeLessThanOrEqual(buildSeconds - half);
   expect((await buildingAtTile(page, spot.x, spot.y))?.kind).toBe('construction_site');
 
   // ---- Advance past completion: same id becomes the finished workshop ----
@@ -128,8 +131,8 @@ test('place a workshop with seeded materials, inspect its construction site, and
 
   // Panel transitions automatically from site to finished building.
   await expect(panel.locator('h2')).toHaveText(def.name);
-  await expect(panel).toContainText(`Work for ${def.jobs}`);
-  await expect(panel).not.toContainText('Under construction');
+  await expect(panel.getByRole('img', { name: `Work for ${def.jobs}` })).toBeVisible();
+  await expect(work).toHaveCount(0);
 
   // ---- Reload: finished workshop persists ----
   await page.reload();
