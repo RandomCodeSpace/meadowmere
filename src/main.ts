@@ -5,12 +5,15 @@ import { NEWEST_CHANGE, unseenChanges, type ChangeEntry } from './ui/changelog';
 import type { GameAudio, Sfx } from './audio';
 import { Controls, type Point } from './input/controls';
 import { ModelLibrary } from './render/models';
+import { loadLand } from './render/terrain';
 import { GameRenderer, MAX_SPAN } from './render/renderer';
 import { greetCitizen, setStressWalkers } from './sim/citizens';
 import {
   BASE_KIND, BUILDINGS, CANAL_DIG_SECONDS, CROPS, ERAS, FISH, FISH_REACH, GOOD_INFO, IRRIGATION_GROWTH,
   IRRIGATION_RADIUS, MAP_H, MAP_W, REFUND, REGION_INFO, PERKS, type PerkKind, ROCK_STONE, TREE_REGROW_SECONDS, TREE_WOOD, TICK, isKind, type BuildingKind, type CropKind, type GoodKind,
 } from './sim/defs';
+import { SEA_VERSION } from './sim/coast';
+import { harbourOpen } from './sim/shore';
 import { catchError, catchFish, collectBatch, fishNear } from './sim/water';
 import { fairMorningSeed } from './sim/weather';
 import { regionEra } from './sim/eras';
@@ -51,7 +54,7 @@ const PIXEL_RATIO: Record<Sharpness, number> = { full: 3, balanced: 2, saver: 1.
 const STRESS_WALKERS = 500;
 
 /** What lies past each edge of the map, north, east, south and west (see src/render/border.ts). */
-const BEYOND: readonly string[] = ['⛰️ The high fells, beyond the valley', '🌾 River meadows, beyond the valley', '🌲 The deep woods, beyond the valley', '🛤️ The road west, beyond the valley'];
+const BEYOND: readonly string[] = ['⛰️ The high fells, beyond the valley', '🌊 The open sea, beyond the valley', '🌲 The deep woods, beyond the valley', '🛤️ The road west, beyond the valley'];
 
 /** Which edge of the map a point past it lies beyond: north, east, south or west, by which it is furthest past. */
 function beyondSide(x: number, y: number): number {
@@ -121,8 +124,11 @@ const EDGE = 40;
 const EDGE_WAIT = 0.2;
 const EDGE_SPEED = 0.9;
 
-/** Tiles across the short side of the screen: as the game opens, and as near as a double tap goes. */
-const ZOOM_USUAL = 16;
+/**
+ * Tiles across the short side of the screen: the usual zoom, which the game opens at, a double tap goes back out to and
+ * a glide to a far place comes in to; and as near as a double tap goes.
+ */
+const ZOOM_USUAL = 18;
 const ZOOM_CLOSE = 8;
 
 /** How far (CSS pixels) a finger moves before a drag starts acting. */
@@ -508,9 +514,19 @@ class Game {
     const view = this.renderer.view;
     const hall = townHall(this.state);
     const at = hall ? centreOf(hall) : { x: MAP_W / 2, y: MAP_H / 2 };
+    view.span = ZOOM_USUAL;
+    if (this.state.waterVersion >= SEA_VERSION) {
+      // A village made by the sea opens with its hall in the upper left and the harbour bay filling the lower right
+      // (see src/sim/coast.ts), its shore clear of the buttons along the bottom.
+      const short = Math.min(stage.width, stage.height);
+      const from = groundOffset(-0.24 * stage.width, -0.21 * stage.height, view.span, short);
+      view.x = at.x - from.x;
+      view.z = at.y - from.z;
+      this.renderer.applyView();
+      return;
+    }
     view.x = at.x;
     view.z = at.y;
-    view.span = stage.width < stage.height ? 12 : ZOOM_USUAL;
     this.renderer.applyView();
     // On a short screen the menus open along the bottom half: start with the hall above the middle.
     if (stage.height <= 540) {
@@ -1004,7 +1020,7 @@ class Game {
   /** Glides ground point (x, y) to the middle of the free part of the screen, coming closer when zoomed far out. */
   private glideTo(x: number, y: number, free = this.freeArea(), end?: () => void): void {
     const view = this.renderer.view;
-    const span = Math.min(view.span, 18);
+    const span = Math.min(view.span, ZOOM_USUAL);
     const dx = free ? (free.l + free.r - stage.width) / 2 : 0;
     const dy = free ? (free.t + free.b - stage.height) / 2 : 0;
     const off = groundOffset(dx, dy, span, Math.min(stage.width, stage.height));
@@ -1274,8 +1290,8 @@ class Game {
     const def = BUILDINGS[kind];
     const message = error === 'level' ? `${def.name} unlocks at level ${def.level}`
       : error === 'era' ? `${def.name} opens when you become a ${ERAS[def.era ?? 0]!.name}: raise the town hall`
-      : error === 'region' && def.region ? `Build it in the ${REGION_INFO[def.region].name}`
-        : error === 'beside' ? (def.beside === 'road' ? 'Build it beside the road' : 'Build it on the river bank, beside the water')
+      : error === 'region' && def.region ? `Build it in the ${REGION_INFO[def.region].name}${harbourOpen(this.state, kind) ? ' or by the sea' : ''}`
+        : error === 'beside' ? (def.beside === 'road' ? 'Build it beside the road' : 'Build it on the bank, beside the water')
           : error === 'wood' || error === 'stone' || error === 'planks'
             ? shortMaterialToast(this.state, def.name, error, def[error] ?? 0)
             : error === 'water' && kind === 'canal' ? 'Already water or marked for a canal'
@@ -1361,6 +1377,17 @@ class Game {
     // The fishers bring a fish home for the fish book.
     if (result.fish && result.first) this.hud.toast(`📖 New in the fish book: ${FISH[result.fish].emoji} ${FISH[result.fish].name}, landed by the fishers`, 'good');
     return true;
+  }
+
+  /** True when a finger is nearer to a fish's shadow than to the duck at ground point (x, y), as both show on the screen. */
+  private fishNearer(p: Point, x: number, y: number): boolean {
+    const fish = fishNear(this.state, p.gx, p.gy, 0.95);
+    if (!fish) return false;
+    const away = (gx: number, gy: number, height: number): number => {
+      const at = this.renderer.groundToScreen(gx, gy, height);
+      return Math.hypot(at.x - p.sx, at.y - p.sy);
+    };
+    return away(fish.x + 0.5, fish.y + 0.5, 0) < away(x, y, 0.16);
   }
 
   /**
@@ -1489,7 +1516,7 @@ class Game {
       if (error !== 'owned') {
         const r = plotRect(plot);
         const region = regionAt(r.x + Math.floor(r.w / 2), r.y + Math.floor(r.h / 2));
-        this.hud.toast(error === 'coins' ? 'Not enough coins' : error === 'level' ? 'Not unlocked yet'
+        this.hud.toast(error === 'sea' ? 'Out in the sea: not for sale' : error === 'coins' ? 'Not enough coins' : error === 'level' ? 'Not unlocked yet'
           : error === 'era' && region !== 'valley' ? `The ${REGION_INFO[region].name} opens when you become a ${ERAS[regionEra(region)]!.name}`
             : 'Buy the land beside it first', 'bad');
         this.audio.play('error');
@@ -1748,6 +1775,8 @@ class Game {
     // Moving creatures win over the ground or buildings under them (cheap screen-space pick).
     if (this.tool.type === 'none') {
       const hit = this.renderer.pickEntity(p.sx, p.sy, this.state);
+      // Except a duck beside the fish the finger is on: the duck stays, the fish is soon gone.
+      if (hit?.type === 'duck' && !standing && this.fishNearer(p, hit.x, hit.y) && this.fish(p.gx, p.gy)) return;
       if (hit && !(touched && this.renderer.hides(touched, p.sx, p.sy, hit.x, hit.y))) {
         this.greeted = true;
         this.select(null);
@@ -2230,10 +2259,11 @@ async function boot(): Promise<void> {
   const text = document.getElementById('loading-text');
   try {
     const models = new ModelLibrary();
+    const land = loadLand(import.meta.env.BASE_URL);
     await models.load(import.meta.env.BASE_URL, (done, total) => {
       if (fill) fill.style.width = `${Math.round((done / total) * 100)}%`;
     });
-    const renderer = new GameRenderer(canvas, models);
+    const renderer = new GameRenderer(canvas, models, await land);
     const game = new Game(canvas, renderer);
     if (models.missing.length > 0) game.warnMissingModels();
     (window as unknown as { meadowmere: Game }).meadowmere = game;
