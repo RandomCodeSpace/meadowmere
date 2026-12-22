@@ -13,7 +13,7 @@ import { QUESTS } from '../../src/sim/quests';
 import { serialize } from '../../src/sim/save';
 import { recompute } from '../../src/sim/sim';
 import {
-  TOWNHALL_X, TOWNHALL_Y, insertBuilding, newGame, placementError, townHall, upgradePrice, xpForLevel, type GameState,
+  TOWNHALL_X, TOWNHALL_Y, hash2, insertBuilding, newGame, placementError, townHall, upgradePrice, xpForLevel, type GameState,
 } from '../../src/sim/state';
 import { SAVE_KEY, openGame, tapMap, test, waitForGame, type GameWindow, revealCard } from './helpers';
 
@@ -29,12 +29,12 @@ type EraRenderer = {
 
 /** Checks that every building with looks for the ages wears the one for `era`. */
 async function expectAllModelsInEra(page: Page, era: number): Promise<void> {
-  const buildings = await page.evaluate(() => {
+  const { seed, buildings } = await page.evaluate(() => {
     const g = (window as GameWindow).meadowmere!;
     const r = g.renderer as unknown as EraRenderer;
-    return g.state.buildings.map(({ id, kind }) => ({ id, kind, got: r.buildingModel(id) }));
+    return { seed: g.state.seed, buildings: g.state.buildings.map(({ id, kind, x, y }) => ({ id, kind, x, y, got: r.buildingModel(id) })) };
   });
-  const looks = buildings.map((b) => ({ ...b, look: lookModel(b.kind, era) })).filter((b) => b.look);
+  const looks = buildings.map((b) => ({ ...b, look: lookModel(b.kind, era, hash2(b.x, b.y, seed + 461)) })).filter((b) => b.look);
   expect(looks.length).toBeGreaterThan(0);
   expect(looks.filter((b) => b.got !== b.look), `all buildings match era ${era}`).toEqual([]);
 }
@@ -210,7 +210,7 @@ test('only affordable upgrades appear and unmet town hall requirements stay visi
   await page.evaluate(() => { (window as GameWindow).meadowmere!.state.coins++; });
   // The village can change the hall's requirements while a finger is on View.
   const view = sheet.locator('[data-act="view-upgrade"]');
-  await expect(view.locator('img')).toHaveAttribute('src', /thumbs\/barn\.png$/);
+  await expect(view.locator('img')).toHaveAttribute('src', /thumbs\/barn_a1\.png$/);
   await view.hover();
   await page.mouse.down();
   await page.evaluate(() => {
