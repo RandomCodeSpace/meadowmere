@@ -11,10 +11,11 @@ import { BASE_STORAGE, BUILDINGS, ERAS, MAX_LEVEL, improveSeconds, type Building
 import { LAST_ERA, essentials, leftBehind } from '../../src/sim/eras';
 import { lookModel } from '../../src/sim/looks';
 import { QUESTS } from '../../src/sim/quests';
+import { keyTechs } from '../../src/sim/research';
 import { serialize } from '../../src/sim/save';
 import { recompute } from '../../src/sim/sim';
 import {
-  TOWNHALL_X, TOWNHALL_Y, hash2, insertBuilding, newGame, placementError, townHall, upgradePrice, xpForLevel, type GameState,
+  TOWNHALL_X, TOWNHALL_Y, emptyState, hash2, insertBuilding, newGame, placementError, townHall, upgradePrice, xpForLevel, type GameState,
 } from '../../src/sim/state';
 import { SAVE_KEY, openGame, tapMap, test, thumbSrc, waitForGame, type GameWindow, revealCard } from './helpers';
 
@@ -124,13 +125,13 @@ function hall(page: Page): Promise<{ id: number; kind: BuildingKind; x: number; 
 
 /**
  * Gives the village what raising its hall to `era` asks for: villagers in its
- * homes, the coins and the stone, and keeps it fed and happy while the test
+ * homes, the key technologies, the coins and the stone, and keeps it fed and happy while the test
  * runs (the hour and the weather would otherwise move happiness about).
  */
 async function ready(page: Page, era: number): Promise<void> {
   const def = ERAS[era]!;
   const before = BUILDINGS[ERAS[era - 1]!.hall];
-  await page.evaluate(({ people, coins, wood, stone }) => {
+  await page.evaluate(({ people, techs, coins, wood, stone }) => {
     const w = window as GameWindow & { eraHold?: number };
     const s = w.meadowmere!.state;
     let left = people;
@@ -139,6 +140,8 @@ async function ready(page: Page, era: number): Promise<void> {
       home.residents = Math.min(9, Math.max(0, left));
       left -= home.residents;
     }
+    for (const tech of techs) s.known.add(tech);
+    s.techRev++;
     s.rev++;
     s.coins = coins;
     s.wood = wood;
@@ -151,7 +154,7 @@ async function ready(page: Page, era: number): Promise<void> {
         g.happiness = 100;
       }, 50);
     }
-  }, { people: def.needs.population, coins: BUILDINGS[def.hall].cost - before.cost + 50, wood: BUILDINGS[def.hall].wood ?? 0, stone: BUILDINGS[def.hall].stone ?? 0 });
+  }, { people: def.needs.population, techs: keyTechs(era - 1), coins: BUILDINGS[def.hall].cost - before.cost + 50, wood: BUILDINGS[def.hall].wood ?? 0, stone: BUILDINGS[def.hall].stone ?? 0 });
   await expect.poll(() => page.evaluate(() => (window as GameWindow).meadowmere!.state.population)).toBeGreaterThanOrEqual(def.needs.population);
 }
 
@@ -197,7 +200,7 @@ test('the hall says what the next age needs, and leads to a building that is beh
   townHall(s)!.kind = 'townhall_2';
   s.level = 5;
   s.xp = xpForLevel(5);
-  s.coins = upgradePrice('barn')!;
+  s.coins = upgradePrice(emptyState(1), 'barn')!;
   put(s, 'barn', TOWNHALL_X - 3, TOWNHALL_Y);
   const wood = BUILDINGS.barn_2.wood!;
   s.wood = wood - 1;
@@ -296,7 +299,7 @@ test('raise the town hall era by era, from the list of what each needs to a city
     await expect(button).toBeEnabled();
     await expect(button).toHaveAttribute('aria-label', new RegExp(`become a ${def.name} `));
     await expect(panel.locator('h2')).toHaveText(`${def.name} ${era + 1}/5`);
-    await expect(button).toContainText(upgradePrice(ERAS[era - 1]!.hall)!.toLocaleString('en-US'));
+    await expect(button).toContainText(upgradePrice(emptyState(1), ERAS[era - 1]!.hall)!.toLocaleString('en-US'));
     await expect(people).not.toHaveClass(/low/);
     await expect(panel.locator('[data-need="happiness"]')).not.toHaveClass(/low/);
     if (landscape && era === 1) await page.screenshot({ path: shot('hall-ready') });

@@ -1,4 +1,5 @@
-import type { BuildingKind, CropKind, PerkKind } from '../../src/sim/defs';
+import type { BuildingKind, CropKind } from '../../src/sim/defs';
+import type { ResearchLog } from './research';
 
 export interface SessionConfig {
   /** Length of each active play window in seconds. */
@@ -71,13 +72,8 @@ export interface QuestMark {
   text: string;
   wallTime: number;
   activeTime: number;
-}
-
-/** A perk bought (see PERKS in src/sim/defs.ts), and when. */
-export interface PerkMark {
-  perk: PerkKind;
-  wallTime: number;
-  activeTime: number;
+  /** Seconds since it first came up. */
+  open: number;
 }
 
 export interface UpgradeMark {
@@ -157,9 +153,9 @@ export interface RunSummary {
   landTimes: LandMark[];
   upgradeTimes: UpgradeMark[];
   upgradeCounts: Partial<Record<BuildingKind, number>>;
-  /** Perks bought, in order. */
-  perkTimes: PerkMark[];
-  /** Harvests and batches the perks' hands brought in. */
+  /** What was found out at the school, and how long that took. */
+  research: ResearchLog;
+  /** Harvests and batches the hands brought in. */
   totalAutomated: number;
   goalStalls: GoalStall[];
   totalStallActiveSeconds: number;

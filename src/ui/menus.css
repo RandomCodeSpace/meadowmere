@@ -405,6 +405,9 @@
 #panel h2 { display: flex; align-items: center; gap: calc(5 * var(--u)); margin: 0; font: inherit; font-size: calc(16.5 * var(--u)); font-weight: 800; line-height: 1.2; white-space: nowrap; }
 #panel h2 small { color: var(--ink-soft); font-size: calc(13.5 * var(--u)); }
 #panel .auto-tag { display: flex; }
+#panel button.auto-tag { position: relative; padding: 0; background: none; }
+#panel button.auto-tag::before { content: ''; position: absolute; inset: calc(-23 * var(--u)) calc(-16 * var(--u)) calc(-9 * var(--u)); }
+#panel .auto-tag.off { opacity: 0.4; }
 #panel .auto-tag .art { width: calc(18 * var(--u)); height: calc(18 * var(--u)); }
 #panel .facts { gap: calc(9 * var(--u)); min-height: calc(21 * var(--u)); margin: 0; }
 #panel .fact { padding: 0; background: none; font: inherit; font-size: calc(14.5 * var(--u)); }
@@ -559,6 +562,75 @@
 .strip .wish .chip { padding: calc(8 * var(--u)) calc(14 * var(--u)); border-radius: 6px; background: var(--leaf); color: var(--edge); font-weight: 800; }
 #panel[data-view="goals"] .middle { justify-content: flex-start; }
 
+/* ---- The school (src/ui/school.ts): what it teaches ------------------------------------------- */
+
+/* A sheet of its own (src/ui/techs.ts), fetched when the first picture of it shows. */
+.art.tech { background-image: url('/icons/research.webp'); }
+.strip .lessons { display: flex; align-items: center; gap: calc(6 * var(--u)); }
+#panel[data-view="school"] .middle { justify-content: flex-start; }
+
+.strip .study {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: calc(6 * var(--u));
+  height: calc(57 * var(--u));
+  padding: 0 calc(8 * var(--u)) 0 calc(4 * var(--u));
+  border-radius: 7px;
+  background: var(--paper);
+  box-shadow: 0 calc(2 * var(--u)) 0 #c4d195;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.strip .study > .tech { width: calc(52 * var(--u)); height: calc(52 * var(--u)); }
+.strip .study > span:not(.art) { display: grid; justify-items: start; line-height: 1.08; }
+.strip .study .what { font-size: calc(15 * var(--u)); font-weight: 800; }
+.strip .study small { color: var(--ink-soft); font-size: calc(13.5 * var(--u)); }
+.strip .study .tag { gap: calc(6 * var(--u)); height: calc(18.5 * var(--u)); margin-top: calc(2 * var(--u)); padding-left: calc(6 * var(--u)); border-radius: 3px; background: #edf0cf; line-height: 1; clip-path: none; }
+.strip .study .tag .art { width: calc(17 * var(--u)); height: calc(17 * var(--u)); }
+.strip .study .time { display: inline-flex; align-items: center; gap: 1px; }
+/* Green when it can start now. */
+.strip .study.open:not(.waits, .poor) .tag { background: var(--leaf); color: var(--edge); }
+.strip .study.open:not(.waits, .poor) .tag .time { color: var(--edge); }
+.strip .study .line { display: flex; align-items: center; gap: calc(6 * var(--u)); margin-top: calc(3 * var(--u)); font-size: calc(14 * var(--u)); }
+.strip .study .line .bar { width: calc(76 * var(--u)); height: calc(9 * var(--u)); }
+.strip .study.running { background: #fff0c4; box-shadow: 0 calc(2 * var(--u)) 0 #dcb75c; }
+.strip .study.running .btn { width: 44px; }
+.strip .study.running .btn > .art { width: calc(30 * var(--u)); height: calc(30 * var(--u)); }
+.strip .study.closed { background: #f3f3dc; box-shadow: none; }
+.strip .study.closed .tag { margin: 1px 0; }
+.strip .study.closed > .tech { opacity: 0.5; }
+.strip .study.closed .what { color: var(--ink-soft); }
+.strip .study:active, .strip .known:active { transform: scale(0.97); }
+
+/* The town hall waits for it: the coral frame of a tile that is short on the hall's strip, and the hall. */
+.strip .study.key { outline: 2px solid var(--coral); outline-offset: -2px; }
+.strip .hall-waits { position: absolute; top: calc(-8 * var(--u)); left: calc(-5 * var(--u)); display: flex; }
+.strip .hall-waits .art {
+  width: calc(27 * var(--u));
+  height: calc(27 * var(--u));
+  filter: drop-shadow(1px 0 0 var(--edge)) drop-shadow(-1px 0 0 var(--edge)) drop-shadow(0 1px 0 var(--edge)) drop-shadow(0 -1px 0 var(--edge));
+}
+.strip .study.key { margin-left: calc(4 * var(--u)); }
+/* With little room it stands further out, clear of the technology's own picture. */
+#ui.narrow .strip .hall-waits { top: calc(-9 * var(--u)); left: calc(-7 * var(--u)); }
+#ui.narrow .strip .hall-waits .art { width: calc(20 * var(--u)); height: calc(20 * var(--u)); }
+
+.strip .known { position: relative; flex: none; display: grid; place-items: center; width: 44px; height: calc(50 * var(--u)); border-radius: 6px; }
+.strip .known .tech { width: calc(36 * var(--u)); height: calc(36 * var(--u)); }
+.strip .known .art:not(.tech) { position: absolute; right: 0; bottom: 0; width: calc(17 * var(--u)); height: calc(17 * var(--u)); }
+.strip .known[aria-pressed="true"] { background: var(--paper); }
+.strip .lessons .gap { flex: none; width: 2px; height: calc(40 * var(--u)); margin: 0 calc(3 * var(--u)); border-radius: 1px; background: #b9c98a; }
+
+/* What the strip is about, straight on the village where the picture would stand. */
+.strip .over .title { display: flex; align-items: center; gap: calc(5 * var(--u)); margin-bottom: calc(6 * var(--u)); font-size: calc(17 * var(--u)); white-space: nowrap; }
+.strip .over .title .art { width: calc(32 * var(--u)); height: calc(32 * var(--u)); }
+.strip .scholars { display: flex; align-items: center; gap: calc(2 * var(--u)); }
+.strip .title .scholars { margin-left: calc(6 * var(--u)); }
+.strip .study .scholars .art { width: calc(23 * var(--u)); height: calc(23 * var(--u)); margin: calc(-4 * var(--u)) 0; }
+
 /* An order, a deal: what is asked for, what it brings, and the button that does it. */
 .strip .order {
   flex: none;
@@ -596,7 +668,6 @@
 .strip .fish > i .art { filter: none; }
 .strip .fish.unknown > i { opacity: 0.3; filter: brightness(0) !important; }
 .strip .card.brim .tag { --tag: #ffd9c2; }
-.strip .card.perk.owned .tag { --tag: #cfe6a2; }
 
 /* A line or two of news, one card after the other. */
 .strip .card-note {
@@ -619,7 +690,7 @@
 .strip .card-note .art { flex: none; width: calc(28 * var(--u)); height: calc(28 * var(--u)); }
 .strip .news, .strip .opts { display: flex; align-items: center; gap: calc(6 * var(--u)); }
 .strip .news .date { padding: 0 calc(4 * var(--u)) 0 calc(12 * var(--u)); white-space: nowrap; }
-#panel:is([data-view="settings"], [data-view="orders"], [data-view="fishbook"], [data-view="perks"]) .middle { justify-content: flex-start; }
+#panel:is([data-view="settings"], [data-view="orders"], [data-view="fishbook"]) .middle { justify-content: flex-start; }
 .strip .opts { align-items: flex-end; align-self: flex-end; padding-bottom: calc(5 * var(--u)); }
 .strip .opt { color: var(--ink); text-decoration: none; }
 .strip .opt.card .tag { gap: calc(3 * var(--u)); }
@@ -693,6 +764,19 @@
 .toast .art { width: calc(22 * var(--u)); height: calc(22 * var(--u)); vertical-align: -0.35em; }
 
 /* ---- The whole world, with pins on it (src/ui/map.ts) ------------------------------------- */
+
+/* Messages stand along the bottom there, in a place the pins keep clear of. */
+#ui.map-open #toasts {
+  top: auto;
+  bottom: calc(var(--safe-bottom) + 8 * var(--u));
+  right: calc(var(--menu-right) + 70 * var(--u));
+  left: calc(var(--menu-left) + 200 * var(--u));
+  align-items: center;
+  justify-content: flex-end;
+  max-width: none;
+  min-height: calc(28 * var(--u));
+}
+#ui.map-open .toast { text-align: center; }
 
 #ui.map-open :is(#places, #toolbar, #quest, #stat-pop, #stat-happy, #btn-settings, #perf) { display: none !important; }
 #map { position: absolute; inset: 0; pointer-events: none !important; }

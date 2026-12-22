@@ -138,7 +138,8 @@ html.installed body {
 }
 
 /* --ring-w and --ring-h fit the ring to a button; --reach keeps the hand and
-   its label off the button and the row it is in (set by src/ui/guide.ts). */
+   its label off the button and the row it is in, and --tip-gap the label off
+   the hand (set by src/ui/guide.ts). */
 #guide .ring {
   position: absolute;
   left: calc(var(--ring-w, 56px) / -2);
@@ -180,7 +181,7 @@ html.installed body {
 #guide .tip {
   position: absolute;
   left: 0;
-  bottom: calc(var(--reach, 18px) + 40px);
+  bottom: calc(var(--reach, 18px) + var(--tip-gap, 40px));
   translate: calc(-50% + var(--tip-shift, 0px)) 0;
   padding: 3px 6px;
   color: var(--ink);

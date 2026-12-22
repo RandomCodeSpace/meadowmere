@@ -6,13 +6,14 @@
 import type { Cloud, Earlier } from '../cloud/sync';
 import { icon } from '../icons';
 import {
-  BUILDINGS, ERAS, NEED_INFO, isKind, type BuildingKind, type CropKind, type NeedKind, type Season, type Stored,
+  BUILDINGS, TECHS, ERAS, NEED_INFO, isKind,
+  type BuildingKind, type CropKind, type NeedKind, type Season, type Stored, type TechKind,
 } from '../sim/defs';
 import type { BackupResult, SaveData } from '../sim/save';
+import { bestSchool } from '../sim/research';
 import { seasonArrival } from '../sim/seasons';
 import { townHall, upgradeError, type Building, type GameState } from '../sim/state';
 import { seasonAt, skyTime } from '../sim/weather';
-import { AutomationView } from './automation';
 import { BuildStrip, pictureOf } from './build';
 import type { ChangeEntry } from './changelog';
 import { ConfirmView } from './confirm';
@@ -29,10 +30,12 @@ import { Panel, type PanelView } from './panel';
 import { orderSource, removalDetails } from './play';
 import { RESOURCES, partsBack, purse, type Resource } from './resources';
 import { CloudView, NewsView, SettingsView, type Settings, type SettingsHost, type SettingsTab } from './settings';
+import { SchoolView } from './school';
 import { SkyView } from './sky';
 import { stage } from './stage';
 import { stripBox } from './strip';
 import { keepMapTapsOff } from './maptaps';
+import { techIcon } from './techs';
 import { TopBar } from './topbar';
 
 export type Tool =
@@ -73,6 +76,10 @@ export interface HudHandlers {
   map(): void;
   /** Marks these buildings on the map as behind, or none. */
   mark(ids: readonly number[] | null): void;
+  /** Lets a building collect itself, or not. */
+  switchHands(id: number, on: boolean): void;
+  /** Starts a research, or stops the one that runs. */
+  research(tech: TechKind | null): void;
   /** Goes to a building, wherever it is, and opens its panel. */
   show(building: Building): void;
   /** Fills or throws away the order with this id, and only that one. */
@@ -85,6 +92,12 @@ export interface HudHandlers {
   /** Any interface press, for the click sound. */
   click(): void;
 }
+
+/** News, an answer to what was asked, or why something cannot be done. */
+export type MessageKind = 'good' | 'bad' | 'info';
+
+/** How long a message stands; menus.css fades it out at the end. */
+const TOAST_MS = 3100;
 
 export class Hud {
   private top = new TopBar();
@@ -284,6 +297,7 @@ export class Hud {
   select(building: Building | null): void {
     if (building) this.toasts.querySelectorAll('.toast.info').forEach((el) => el.remove());
     if (building && isKind(building.kind, 'townhall') && !building.construction) this.show(this.hallView(building));
+    else if (building && isKind(building.kind, 'school') && !building.construction) this.show(this.schoolView(building));
     else this.show(building && this.detailsOf({ type: 'building', building }));
   }
 
@@ -334,10 +348,26 @@ export class Hud {
           case 'move': this.handlers.move(hall); break;
           case 'remove': this.requestRemoval(hall); break;
           case 'orders': this.showOrders(); break;
-          case 'perks': this.showPerks(); break;
+          case 'research': this.showResearch(); break;
           case 'happiness': this.showHappiness(); break;
           case 'sky': this.open(new SkyView()); break;
         }
+      },
+    });
+  }
+
+  private schoolView(school: Building): SchoolView {
+    return new SchoolView(school, this.baseUrl, {
+      research: (tech) => this.handlers.research(tech),
+      stop: (tech) => this.open(new ConfirmView({
+        id: 'research-stop', picture: techIcon(tech), title: `Stop studying ${TECHS[tech].name}?`, yes: 'Stop it',
+        text: 'You lose the time, not the price.', then: () => this.handlers.research(null),
+      }, () => this.handlers.select(school))),
+      upgrade: (id, to) => this.handlers.upgrade(id, to),
+      say: (text) => this.toast(text),
+      other: (act) => {
+        if (act === 'move') this.handlers.move(school);
+        else if (act === 'remove') this.requestRemoval(school);
       },
     });
   }
@@ -363,6 +393,7 @@ export class Hud {
       case 'remove': this.requestRemoval(b); break;
       case 'move': this.handlers.move(b); break;
       case 'upgrade': this.handlers.upgrade(b.id, target.dataset.to as BuildingKind); break;
+      case 'hands': this.handlers.switchHands(b.id, target.getAttribute('aria-pressed') !== 'true'); break;
       case 'assign': this.handlers.assign(b.id, (target.dataset.crop || null) as CropKind | null); break;
     }
   }
@@ -394,14 +425,46 @@ export class Hud {
     banner.classList.add('show');
   }
 
-  toast(text: string, kind: 'good' | 'bad' | 'info' = 'info'): void {
+  /** Messages that wait their turn, each as long on the screen as any other. */
+  private later: { text: string; kind: MessageKind; picture: string }[] = [];
+
+  /**
+   * A short message. News waits its turn, so that none is pushed away unread;
+   * why something cannot be done comes at once, in place of the last such answer.
+   * `picture` is markup, for one that `text` has no symbol for.
+   */
+  toast(text: string, kind: MessageKind = 'info', picture = ''): void {
+    if (kind === 'bad') {
+      this.toasts.querySelector('.bad')?.remove();
+      this.showToast(text, kind, picture);
+      return;
+    }
+    const known = [...this.toasts.children].some((el) => (el as HTMLElement).dataset.text === text) || this.later.some((m) => m.text === text);
+    if (known) return;
+    this.later.push({ text, kind, picture });
+    this.nextToast();
+  }
+
+  /** Two at a time, and one over the map with its signs. */
+  private nextToast(): void {
+    const most = this.ui.classList.contains('map-open') ? 1 : 2;
+    while (this.later.length && this.toasts.children.length < most) {
+      const { text, kind, picture } = this.later.shift()!;
+      this.showToast(text, kind, picture);
+    }
+  }
+
+  private showToast(text: string, kind: MessageKind, picture: string): void {
     const el = document.createElement('div');
     el.className = `toast ${kind}`;
+    el.dataset.text = text;
     // The coin is an inline image, so a space alone can leave it on a line of its own.
-    setHtml(el, escapeHtml(text).replace(/([+−]?[\d,]+) 🪙/g, '<span class="coin-amount">$1 🪙</span>'));
+    setHtml(el, picture + escapeHtml(text).replace(/([+−]?[\d,]+) 🪙/g, '<span class="coin-amount">$1 🪙</span>'));
     this.toasts.append(el);
-    while (this.toasts.children.length > 2) this.toasts.firstElementChild!.remove();
-    setTimeout(() => el.remove(), 3100);
+    setTimeout(() => {
+      el.remove();
+      this.nextToast();
+    }, TOAST_MS);
   }
 
   floater(x: number, y: number, text: string): void {
@@ -458,12 +521,13 @@ export class Hud {
   /** What the strip shows when that is not something on the map: 'orders', 'settings' and so on. */
   get sheetKind(): string | null {
     const view = this.panel.view?.id;
-    return view && !['building', 'plot', 'hall'].includes(view) ? view : null;
+    return view && !['building', 'plot', 'hall', 'school'].includes(view) ? view : null;
   }
 
   /** Forgets what the player last picked. Call when a fresh village starts. */
   reset(): void {
     this.build.reset();
+    this.later.length = 0;
     this.shownBehind = {};
     this.settingsHost.stress = false;
   }
@@ -515,11 +579,17 @@ export class Hud {
       : new FishBookView(host));
   }
 
+  /** Goes to the school, whose strip says what it teaches, or to building one. */
+  showResearch(): void {
+    if (!this.state) return;
+    const school = bestSchool(this.state) ?? this.state.sites.find((b) => b.construction && isKind(b.construction.kind, 'school'));
+    if (school) this.handlers.show(school);
+    else this.handlers.setTool({ type: 'build', kind: 'school' });
+  }
+
   showOrders(): void { this.showStall('orders'); }
 
   showMerchant(): void { this.showStall('merchant'); }
-
-  showPerks(): void { this.open(new AutomationView()); }
 
   showHappiness(): void { this.open(new MoodView((home) => this.handlers.show(home))); }
 

@@ -7,7 +7,7 @@ import {
 } from '../../src/sim/defs';
 import { isDecoration } from '../../src/sim/categories';
 import { cropSeason } from '../../src/sim/seasons';
-import { atBuildLimit, onWildLand, upgradePrice, type GameState } from '../../src/sim/state';
+import { atBuildLimit, onWildLand, type GameState } from '../../src/sim/state';
 import type {
   BuildingAnalysisRow, BuildingVerdict, CropAnalysisRow, ProduceAnalysisRow, StrategyAggregate, UpgradeAnalysisRow,
 } from './types';
@@ -120,7 +120,7 @@ export function buildCatalog(): Catalog {
         base: BASE_KIND[to],
         tier: tierOf[to],
         def: next,
-        price: upgradePrice(d.kind) ?? 0,
+        price: next.cost - d.cost,
       };
     })
     .sort((a, b) => a.def.level - b.def.level || a.tier - b.tier || a.price - b.price);

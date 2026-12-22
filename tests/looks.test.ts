@@ -55,7 +55,7 @@ describe('looks of the ages', () => {
 
   it('gives a street different homes, the same one each time, and shows the first in the menus', () => {
     expect([0, 0.4, 0.99].map((pick) => lookModel('cottage_3', 3, pick))).toEqual(['cottage_a4', 'cottage_a4_2', 'cottage_a4_3']);
-    expect(lookModel('school', 3, 0.99)).toBe('school_a4');
+    expect(lookModel('school_4', 3, 0.99)).toBe('school_a4');
     expect(lookKeys(true)).not.toContain('cottage_a4_2');
     expect(lookOf('cottage_a4_2')).toEqual({ kind: 'cottage', age: 4 });
   });

@@ -14,6 +14,9 @@ level square, the open group's tab, the strip, and real buttons. Corners are 5 t
 - **Close** is always the coral button at the right end, under the right thumb. A swipe down or Escape closes
   too, and so does a tap on empty ground, except with Build or Plant open: there a tap builds or sows.
   The tools make room for an open strip.
+- **Every tap gets an answer, whatever is in hand.** With Build or Plant open, a tap on a building opens it (an empty
+  field its seeds), one on a tree in the way shows its label with Clear, and one on wild land what it costs; once bought,
+  building goes on. A tap beside the fields with seeds in hand makes the empty ones jump (`inTheWay`, `tap` in `src/main.ts`).
 - Left: who or what it is. Middle: how it is doing. Right, beside close: what can be done.
 - A row that is too long scrolls sideways and fades at the end that has more. No pages, no arrows.
 - The awning's colour says what the strip is about: the group in Build, the hall, land.
@@ -26,6 +29,7 @@ what it does ("Erase it"), close means no, and it takes no yes in its first mome
 | Tap | Opens |
 |---|---|
 | the town hall | the next hall: one tile per group with its count, villagers, happiness, level and the price |
+| the school | what it teaches, see below |
 | the goal's flag | what the village asks for now, each with "Go" (a new player's flag shows the way at once) |
 | the level | the season, the coming weather, what grows faster and slower now |
 | the face | happiness: what lifts it and which need falls short |
@@ -39,6 +43,16 @@ Those buildings carry a small mark on the map only while the hall's strip is ope
 
 Edit mode has the same strip: the pieces put away stand in its row, and close means Cancel, asked twice once
 something moved.
+
+## The school
+
+One row of cards (`src/ui/school.ts`): what is being studied with its time and the scholars at work, then what can be
+studied now, then what is closed with the one thing it waits for, and small at the end what is known. A tap on a card
+starts it; stopping asks first and gives everything back. A tap on a closed one goes to the card it needs. What the town
+hall waits for has the hall's own mark: the coral frame of its tiles, and the hall. The hall's tile for research goes to
+the school. A card says what it does in at most six words (`TechDef.short`), and its picture comes from a sheet of its
+own (`src/ui/techs.ts`), which the page fetches when the first of them shows.
+What a building does by itself is switched on the building, not here.
 
 ## The map is the world
 
@@ -65,9 +79,18 @@ at most one button. It has no box and no close button, and takes no touch but on
 A locked button stays in its place, pale, with a lock and what opens it. While a building is being improved the
 same button is pale and counts down; the quiet sweep over the strip stops the work and gives everything back.
 
+## The hand
+
+While the village is a hamlet the hand (`src/ui/guide.ts`) always has a next step when there is something to do: the goal's,
+or while the goal waits, what is ripe, an empty field, an order that can be filled, one more field. It says so in at
+most five words. It shows at once to a player who follows it, and after a pause to one who does not. When what it points
+at is out of sight, it points at the goal, which leads there. It stands right at a card, in front of the tabs.
+`tests/follow.test.ts` plays a player who does only what the hand says.
+
 ## The town hall
 
-Its strip has a tile for each of the five groups of buildings of `leftBehind` (`src/sim/eras.ts`) with how many are
+Its strip has a tile for the key skills (a tap opens the list of what the school teaches, still a sheet) and one for each
+of the five groups of buildings of `leftBehind` (`src/sim/eras.ts`) with how many are
 ready, then villagers and happiness, and the level only while it is short. A tap on a group that is behind goes to its next
 building, the nearest to the hall first and past what is being worked on already, then opens Build at each building that
 is missing, and then goes round again. While the hall is being raised all is paid: the strip says what the new era
@@ -80,7 +103,9 @@ brings and counts down, and the quiet sweep stops the work.
 - A price is a tag with coins and at most one material; what the village is short of turns coral. Anything there can be no
   more of shows a tick and the count, and stands last.
 - Pictures come from `src/icons.ts` by name and from `thumbnailOf` (`src/render/pack.ts`). No emoji on screen.
-- Messages are one short outlined line under the numbers. They take no touch and go by themselves.
+- Messages are one short outlined line under the numbers, two at a time, and the next ones wait their turn. Why
+  something cannot be done comes at once. They take no touch and go by themselves. Over the map one stands at a time,
+  along the bottom, where no pin goes.
 
 ## Resources
 

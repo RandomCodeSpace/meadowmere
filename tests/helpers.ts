@@ -2,6 +2,7 @@
 
 import { BUILDINGS, DAY_SECONDS, DAY_START, MAP_H, MAP_W, type BuildingKind } from '../src/sim/defs';
 import { leftBehind, upToDate } from '../src/sim/eras';
+import { learn } from '../src/sim/research';
 import { recompute, stepEconomy } from '../src/sim/sim';
 import { finishImprovement, insertBuilding, refreshCapacity, tileIndex, upgradeBuilding, type Building, type GameState } from '../src/sim/state';
 
@@ -35,8 +36,9 @@ export function put(state: GameState, kind: BuildingKind): Building {
   throw new Error(`no room for ${kind}`);
 }
 
-/** Builds and improves, for nothing, all that raising the hall next asks for, so that nothing is left behind. */
+/** Builds, improves and learns, for nothing, all that raising the hall next asks for, so that nothing is left behind. */
 export function catchUp(state: GameState): void {
+  for (const tech of leftBehind(state).flatMap((g) => g.techs)) learn(state, tech);
   for (const { kind, count } of leftBehind(state).flatMap((g) => g.missing)) for (let i = 0; i < count; i++) put(state, kind);
   for (const id of leftBehind(state).flatMap((g) => g.behind)) {
     const b = state.byId.get(id)!;

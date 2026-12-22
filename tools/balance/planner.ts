@@ -1,10 +1,10 @@
 import {
   BASE_KIND, BEAUTY_TARGET, BUILDINGS, MAP_H, MAP_W, PLOT_COUNT,
-  type BuildingDef, type BuildingKind,
+  type BuildingDef, type BuildingKind, type Region,
 } from '../../src/sim/defs';
 import {
   atBuildLimit, centreOf, hasAdjacentWater, landError, onWildLand, placeBuilding, placementError, plotRect, plotsOwned, refundOf,
-  removeBuilding, tileIndex, tileOwned, townHall,
+  regionAt, removeBuilding, tileIndex, tileOwned, townHall,
   type Building, type GameState,
 } from '../../src/sim/state';
 import { hasMaterials } from './catalog';
@@ -147,6 +147,7 @@ export interface TileBounds {
 interface PlannerCache {
   key: string;
   bounds: TileBounds;
+  ownedRegions: Set<Region>;
   noSpace: Set<BuildingKind>;
   freeDryShare: number | null;
   hasOwnedWater: boolean | null;
@@ -158,9 +159,30 @@ function getCache(state: GameState): PlannerCache {
   const key = layoutKey(state);
   let c = caches.get(state);
   if (!c || c.key !== key) {
+    const ownedRegions = new Set<Region>();
+    let minX = MAP_W;
+    let maxX = -1;
+    let minY = MAP_H;
+    let maxY = -1;
+    for (let plot = 0; plot < PLOT_COUNT; plot++) {
+      if (!state.owned[plot]) continue;
+      const r = plotRect(plot);
+      ownedRegions.add(regionAt(r.x, r.y));
+      ownedRegions.add(regionAt(r.x + r.w - 1, r.y));
+      ownedRegions.add(regionAt(r.x, r.y + r.h - 1));
+      ownedRegions.add(regionAt(r.x + r.w - 1, r.y + r.h - 1));
+      if (r.x < minX) minX = r.x;
+      if (r.y < minY) minY = r.y;
+      if (r.x + r.w - 1 > maxX) maxX = r.x + r.w - 1;
+      if (r.y + r.h - 1 > maxY) maxY = r.y + r.h - 1;
+    }
+    const bounds = maxX < minX
+      ? { minX: 0, maxX: MAP_W - 1, minY: 0, maxY: MAP_H - 1 }
+      : { minX, maxX, minY, maxY };
     c = {
       key,
-      bounds: computeOwnedBounds(state),
+      bounds,
+      ownedRegions,
       noSpace: new Set(),
       freeDryShare: null,
       hasOwnedWater: null,
@@ -168,23 +190,6 @@ function getCache(state: GameState): PlannerCache {
     caches.set(state, c);
   }
   return c;
-}
-
-function computeOwnedBounds(state: GameState): TileBounds {
-  let minX = MAP_W;
-  let maxX = -1;
-  let minY = MAP_H;
-  let maxY = -1;
-  for (let plot = 0; plot < PLOT_COUNT; plot++) {
-    if (!state.owned[plot]) continue;
-    const r = plotRect(plot);
-    if (r.x < minX) minX = r.x;
-    if (r.y < minY) minY = r.y;
-    if (r.x + r.w - 1 > maxX) maxX = r.x + r.w - 1;
-    if (r.y + r.h - 1 > maxY) maxY = r.y + r.h - 1;
-  }
-  if (maxX < minX) return { minX: 0, maxX: MAP_W - 1, minY: 0, maxY: MAP_H - 1 };
-  return { minX, maxX, minY, maxY };
 }
 
 /** Exact tile bounding box of all currently owned plots. Scales to any map size. */
@@ -243,13 +248,15 @@ function countCovered(
 
 /** Fast check for whether a land building footprint is owned, dry, and unoccupied. */
 function isFreeLandFootprint(state: GameState, w: number, h: number, x: number, y: number): boolean {
+  const water = state.water;
+  const grid = state.grid;
   for (let dy = 0; dy < h; dy++) {
+    const ty = y + dy;
+    const row = ty * MAP_W;
     for (let dx = 0; dx < w; dx++) {
       const tx = x + dx;
-      const ty = y + dy;
-      if (!tileOwned(state, tx, ty)) return false;
-      const i = tileIndex(tx, ty);
-      if (state.water[i] || state.grid[i]) return false;
+      const i = row + tx;
+      if (water[i] || grid[i] || !tileOwned(state, tx, ty)) return false;
     }
   }
   return true;
@@ -268,16 +275,29 @@ export function findPlacement(
   targetHomes: Building[] = [],
   radius = 0,
   maxDist?: number,
+  minRing = 0,
 ): { x: number; y: number } | null {
   const def = BUILDINGS[kind];
   if (def.onWater) return findWaterPlacement(state, kind, anchor);
 
-  const bounds = ownedTileBounds(state);
+  const cache = getCache(state);
+  // A non-harbour region building can only sit inside its own region.
+  if (def.region && !def.harbour && !cache.ownedRegions.has(def.region)) return null;
+
+  const bounds = cache.bounds;
   const bx0 = bounds.minX;
   const bx1 = Math.min(MAP_W - def.w, bounds.maxX - def.w + 1);
   const by0 = bounds.minY;
   const by1 = Math.min(MAP_H - def.h, bounds.maxY - def.h + 1);
   if (bx0 > bx1 || by0 > by1) return null;
+
+  // For plain land buildings with no canals on the map, `isFreeLandFootprint` already
+  // guarantees `placementError(state, kind, x, y, true) === null`.
+  const needFullCheck =
+    kind === 'canal'
+    || def.region !== undefined
+    || def.beside !== undefined
+    || state.canals.size > 0;
 
   const ax = Math.floor(anchor.x);
   const ay = Math.floor(anchor.y);
@@ -287,7 +307,7 @@ export function findPlacement(
     const limit = maxDist ?? Math.max(bx1 - bx0, by1 - by0, Math.abs(ax - bx0), Math.abs(ax - bx1), Math.abs(ay - by0), Math.abs(ay - by1));
     let best: { x: number; y: number } | null = null;
     let bestDist2 = Infinity;
-    for (let r = 0; r <= limit; r++) {
+    for (let r = minRing; r <= limit; r++) {
       // Once we found a valid tile in an inner ring, check at most one more ring for Euclidean tie-breaks.
       if (best && r * r > bestDist2) break;
       const yTop = ay - r;
@@ -297,7 +317,7 @@ export function findPlacement(
       const check = (x: number, y: number): void => {
         if (x < bx0 || x > bx1 || y < by0 || y > by1) return;
         if (!isFreeLandFootprint(state, def.w, def.h, x, y)) return;
-        if (placementError(state, kind, x, y, true) !== null) return;
+        if (needFullCheck && placementError(state, kind, x, y, true) !== null) return;
         const dx = x + def.w / 2 - anchor.x;
         const dy = y + def.h / 2 - anchor.y;
         const d2 = dx * dx + dy * dy;
@@ -347,7 +367,7 @@ export function findPlacement(
   for (let y = y0; y <= y1; y++) {
     for (let x = x0; x <= x1; x++) {
       if (!isFreeLandFootprint(state, def.w, def.h, x, y)) continue;
-      if (placementError(state, kind, x, y, true) !== null) continue;
+      if (needFullCheck && placementError(state, kind, x, y, true) !== null) continue;
       const cx = x + def.w / 2;
       const cy = y + def.h / 2;
       const covered = countCovered(targetHomes, cx, cy, radius);
@@ -552,7 +572,7 @@ export function tryBuild(
   if (cache.noSpace.has(kind)) return null;
   const center = anchor ?? centroid(state, getHomes(state));
   let pos = findPlacement(state, kind, center, targetHomes, radius, 14);
-  if (!pos) pos = findPlacement(state, kind, center, targetHomes, radius);
+  if (!pos) pos = findPlacement(state, kind, center, targetHomes, radius, undefined, radius <= 0 || targetHomes.length === 0 ? 15 : 0);
   if (!pos) {
     // A region building with no spot yet means the player has not reached or cleared that region, not that the valley is full.
     if (!def.region) cache.noSpace.add(kind);

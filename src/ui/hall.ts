@@ -3,9 +3,10 @@
 // buildings that are behind carry a small mark on the map while this is open.
 
 import { icon, iconName } from '../icons';
-import { BUILDINGS, ERAS, improveSeconds, type BuildingKind, type Group } from '../sim/defs';
+import { BUILDINGS, ERAS, type BuildingKind, type Group } from '../sim/defs';
 import { eraNeeds, populationCap, type EraNeed } from '../sim/eras';
-import { upgradeError, upgradePrice, type Building, type GameState } from '../sim/state';
+import { improveTime } from '../sim/research';
+import { improvementCost, upgradeError, type Building, type GameState } from '../sim/state';
 import { canFill, caravanHere } from '../sim/trade';
 import { markShort, pictureOf, priceHtml, priceWords } from './build';
 import { quietHtml } from './details';
@@ -14,6 +15,7 @@ import { factsHtml } from './facts';
 import { button, dyn, type Panel, type PanelView } from './panel';
 import { hallGroups, type HallGroup } from './progress';
 import { priceOf, purse } from './resources';
+import { techIcon } from './techs';
 
 /** For each group, the building (by id) or the kind still to be built that a tap on it showed last. */
 export type HallTurn = Partial<Record<Group, number | BuildingKind>>;
@@ -26,7 +28,7 @@ export interface HallHandlers {
   upgrade(id: number, to: BuildingKind): void;
   /** Marks these buildings on the map, or none. */
   mark(ids: readonly number[] | null): void;
-  /** Move, stopping the work, the orders, the automation, happiness and the level: what the rest of the strip opens. */
+  /** Move, stopping the work, the orders, the research, happiness and the level: what the rest of the strip opens. */
   other(act: string): void;
 }
 
@@ -66,7 +68,7 @@ export class HallView implements PanelView {
     const met = figures.map((n) => (n.met ? 1 : 0)).join('');
     const wrote = panel.write(`hall|${b.id}|${b.kind}|${state.era}|${why}|${met}|${this.groups.map((g) => `${g.have}/${g.need}${g.missing.map((m) => m.kind).join('+')}`).join()}`, 'hall', 'Town hall', () => {
       const cap = populationCap(state.era + (next ? 1 : 0));
-      const price = next ? priceOf(state, to, upgradePrice(b.kind)!) : [];
+      const price = next ? priceOf(state, improvementCost(state, b.kind)) : [];
       // The level is a need of the price: while it is short the button says so.
       const locked = why === 'level' ? `${icon('locked')}${icon('star')}<b>${to.level}</b>` : (why === 'needs' ? icon('locked') : '') + priceHtml(price);
       const says = why === 'level' ? `. Opens at level ${to.level}` : why === 'needs' ? '. The village is not ready yet' : why ? '. Not enough to pay for it' : '';
@@ -79,11 +81,11 @@ export class HallView implements PanelView {
           : next ? button('go', 'upgrade', `Raise the town hall: become a ${era.name} for ${priceWords(price)}${says}`,
           `<span><b>Raise</b><span class="price">${locked}</span></span>`, `${why ? ' disabled' : ''} data-to="${to.kind}"`) : '',
         over: `<span class="quiets">${button('quiet', 'orders', 'Order board', `${icon('orders')}<em class="badge" data-dyn="orders" hidden></em>`)}`
-          + `${button('quiet', 'perks', 'Automation', icon('automation'))}</span>${quietHtml(b)}`,
+          + `${button('quiet', 'research', 'Research', techIcon('research'))}</span>${quietHtml(b)}`,
       };
     });
     if (wrote) this.priceKey = '';
-    if (work) setText(panel.dyn('improve-left')!, formatTime(Math.max(0, work.startedAt + improveSeconds(work.to) - state.time)));
+    if (work) setText(panel.dyn('improve-left')!, formatTime(Math.max(0, work.startedAt + improveTime(state, work.to) - state.time)));
     for (const need of figures) {
       const el = panel.dyn(`have-${need.kind}`);
       if (el) setText(el, figure(need));
@@ -91,7 +93,7 @@ export class HallView implements PanelView {
     }
     if (next && !work && purse(state) !== this.priceKey) {
       this.priceKey = purse(state);
-      markShort(panel.find('[data-act="upgrade"]')!, priceOf(state, to, upgradePrice(b.kind)!));
+      markShort(panel.find('[data-act="upgrade"]')!, priceOf(state, improvementCost(state, b.kind)));
     }
     let ready = 0;
     for (const slot of state.orders) if (slot.order && canFill(state, slot.order)) ready++;
@@ -104,8 +106,8 @@ export class HallView implements PanelView {
   private tile(g: HallGroup): string {
     const done = g.have >= g.need;
     const build = g.missing.map((m) => `${m.count > 1 ? `${m.count} × ` : ''}${BUILDINGS[m.kind].name}`);
-    const label = `${g.name}: ${g.have} of ${g.need} up to date${build.length ? `. Still to build: ${build.join(', ')}` : ''}${done ? '' : '. Show the next one'}`;
-    return `<button class="need${done ? '' : ' low'}" data-act="group" data-group="${g.id}" aria-label="${label}">${icon(g.icon)}`
+    const label = `${g.name}: ${g.have} of ${g.need} ${g.id === 'research' ? 'known' : 'up to date'}${build.length ? `. Still to build: ${build.join(', ')}` : ''}${done ? '' : g.id === 'research' ? '. Show what the school teaches' : '. Show the next one'}`;
+    return `<button class="need${done ? '' : ' low'}" data-act="group" data-group="${g.id}" aria-label="${label}">${g.id === 'research' ? techIcon('research') : icon(g.icon)}`
       + `<span class="bar"><i style="transform: scaleX(${(g.have / g.need).toFixed(3)})"></i></span><b>${done ? icon('check') : `${g.have}/${g.need}`}</b></button>`;
   }
 
@@ -126,6 +128,10 @@ export class HallView implements PanelView {
     }
     const group = hallGroups(state).find((g) => g.id === target.dataset.group);
     if (!group) return;
+    if (group.id === 'research') {
+      this.handlers.other('research');
+      return;
+    }
     // What is being worked on needs nothing more: it shows only when it is all there is.
     const idle = group.behind.filter((id) => !working(state, id));
     const waiting = [...(idle.length || group.missing.length ? idle : group.behind), ...group.missing.map((m) => m.kind)];
