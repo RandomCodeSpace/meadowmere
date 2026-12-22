@@ -48,6 +48,9 @@ export function pathAt(state: Pick<GameState, 'grid' | 'byId'>, x: number, y: nu
   return kind === 'road' || (kind !== undefined && BUILDINGS[kind].onWater === 'bridge');
 }
 
+/** Share of the bare earth about paths and buildings that is left from the Town on; the first two ages keep it all. */
+const WORN_EARTH = { town: 0.74, later: 0.5 };
+
 const color = new THREE.Color();
 const vec = (hex: number): string => {
   color.setHex(hex);
@@ -62,7 +65,7 @@ const DARK = PATH_STYLES.map((style) => vec(PATH_COLORS[style][1]));
  * `at` is the place on the map in tiles, `px` the size of a pixel there: small
  * things fade out before they get too small to draw. `glow` is light of its own.
  */
-export const PATH_GLSL = /* glsl */ `
+const PATH_GLSL = /* glsl */ `
 float pathHash(vec2 p) {
   return fract(sin(dot(p, vec2(41.317, 27.163))) * 24634.6345);
 }
@@ -190,26 +193,44 @@ vec4 pathLook(int style, int code, vec2 at, float px, float fine, out float glow
 }
 `;
 
-/** Paints the path over the grass of the terrain's shader; `vPath` is the tile's code and `uPath` the style now and before. */
-export const PATH_COLOR = /* glsl */ `
-  float pathGlow = 0.0;
-  vec2 pathStep = fwidth(vWildAt);
-  float pathPixel = max(pathStep.x, pathStep.y);
-  if (vPath > 0.5) {
-    int code = int(vPath + 0.5);
-    vec4 look = pathLook(int(uPath.x + 0.5), code, vWildAt, pathPixel, fine, pathGlow);
-    if (uEraWave.z >= 0.0) {
-      // While a new era spreads from the town hall, what it has not reached is still paved the old way.
-      float before = 0.0;
-      vec4 old = pathLook(int(uPath.y + 0.5), code, vWildAt, pathPixel, fine, before);
-      float wd = length(vWildAt - uEraWave.xy);
-      float wt = smoothstep(uEraWave.z - uEraWave.w, uEraWave.z + uEraWave.w, wd);
-      look = mix(look, old, wt);
-      pathGlow = mix(pathGlow, before, wt);
-      look.rgb += vec3(0.26, 0.21, 0.1) * exp(-pow((wd - uEraWave.z) / max(0.35, uEraWave.w), 2.0));
-    }
-    diffuseColor.rgb = mix(diffuseColor.rgb, look.rgb, look.a);
+/**
+ * How a ground shader paints the paths. It needs nothing of the ground but its
+ * colour, so any ground can call these. `ages` holds the path style now and the
+ * one before (0 to 6); `wave` is the era that spreads from the town hall: its
+ * middle, how far it has come (below 0: none) and how soft its front is.
+ */
+export const PATH_PAINT_GLSL = /* glsl */ `
+${PATH_GLSL}
+/** How much of the era before still shows at \`at\`: 0 where the new one has come. */
+float eraBefore(vec2 at, vec4 wave) {
+  return wave.z < 0.0 ? 0.0 : smoothstep(wave.z - wave.w, wave.z + wave.w, length(at - wave.xy));
+}
+/** How much the ground is trodden bare in an age: well-kept streets leave only a thin edge of earth. */
+float ageWear(float age) {
+  return age < 1.5 ? 1.0 : age < 2.5 ? ${WORN_EARTH.town.toFixed(2)} : ${WORN_EARTH.later.toFixed(2)};
+}
+float groundWear(float worn, vec2 at, vec2 ages, vec4 wave) {
+  return worn * mix(ageWear(ages.x), ageWear(ages.y), eraBefore(at, wave));
+}
+/**
+ * The colour of a point of the ground with its path on it. \`ground\`: the colour
+ * under the path; \`code\`: how the tile meets its neighbours (0: no path here);
+ * \`px\`: the size of a pixel in tiles; \`fine\`: small noise about 0.
+ */
+vec3 paintPath(vec3 ground, int code, vec2 at, float px, float fine, vec2 ages, vec4 wave, out float glow) {
+  glow = 0.0;
+  if (code == 0) return ground;
+  vec4 look = pathLook(int(ages.x + 0.5), code, at, px, fine, glow);
+  if (wave.z >= 0.0) {
+    float oldGlow = 0.0;
+    vec4 old = pathLook(int(ages.y + 0.5), code, at, px, fine, oldGlow);
+    float before = eraBefore(at, wave);
+    look = mix(look, old, before);
+    glow = mix(glow, oldGlow, before);
+    look.rgb += vec3(0.26, 0.21, 0.1) * exp(-pow((length(at - wave.xy) - wave.z) / max(0.35, wave.w), 2.0));
   }
+  return mix(ground, look.rgb, look.a);
+}
 `;
 
 /** The line of light in the last age's paths, after dark. */

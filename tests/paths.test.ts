@@ -70,14 +70,16 @@ describe('lamplight on the ground', () => {
     const res = 3;
     const data = new Uint8Array(MAP_W * res * MAP_H * res);
     const at = (x: number, y: number): number => data[Math.floor(y * res) * MAP_W * res + Math.floor(x * res)]!;
-    poolsInto(data, [20.5, 1, 30.5, 1.6]);
+    poolsInto(data, [20.5, 30.5, 2, 0.8]);
     const alone = at(20.5, 30.5);
     expect(alone).toBeGreaterThan(150);
     expect(at(21.5, 30.5)).toBeLessThan(alone);
     expect(at(24, 30.5)).toBe(0);
-    poolsInto(data, [20.5, 1, 30.5, 1.6, 21, 1, 30.5, 1.6, 0, 1, 0, 1.6]);
+    poolsInto(data, [20.5, 30.5, 2, 0.8, 21, 30.5, 2, 0.8, 0, 0, 2, 0.8]);
     expect(at(20.5, 30.5)).toBeGreaterThan(alone);
     expect(at(0.2, 0.2)).toBeGreaterThan(100);
+    poolsInto(data, [20.5, 30.5, 2, 0.4]);
+    expect(at(20.5, 30.5)).toBeLessThan(alone * 0.6);
     poolsInto(data, []);
     expect(data.every((v) => v === 0)).toBe(true);
   });

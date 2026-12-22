@@ -21,8 +21,8 @@ import { motionOf } from './motion';
 import { WAGON_H, WAGON_W, anyOrderFillable, caravanHere, cartSpot, merchantHere, onWagon } from '../sim/trade';
 import { Herd, type WalkerPose } from './animals';
 import { boundaryLook } from './boundaries';
-import { LAMP_LIGHT, LampPools } from './lamplight';
-import { PATH_GLSL, PATH_LIGHT, pathAt, pathCode } from './paths';
+import { LAMP_LIGHT, LampPools, POOL, POOLS } from './lamplight';
+import { PATH_LIGHT, PATH_PAINT_GLSL, pathAt, pathCode } from './paths';
 import { Hearts, MAX_PARTICLES, Particles, Ripples, Water } from './effects';
 import { Boaters, FishShadows, WaterLights, waterPatches, windowsByWater } from './waterlife';
 import { boatingWeather, lanternNight, swimmingWeather } from '../sim/water';
@@ -873,6 +873,7 @@ export class GameRenderer {
   private rain: Rain;
   private lampGlows: LampGlows;
   private lampPools = new LampPools();
+  private poolSpots: number[] = [];
   private fireflies: Fireflies;
   private birds: Birds;
   /** What the lamp glows were last laid out for. */
@@ -1309,7 +1310,7 @@ export class GameRenderer {
         .replace('#include <common>', '#include <common>\nattribute float aPath;\nvarying float vPath;')
         .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPath = aPath;');
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', `#include <common>\nuniform vec4 uEraWave;\nuniform vec2 uPath;\nuniform sampler2D uLampPools;\nvarying float vPath;\n${PATH_GLSL}`)
+        .replace('#include <common>', `#include <common>\nuniform vec4 uEraWave;\nuniform vec2 uPath;\nuniform sampler2D uLampPools;\nvarying float vPath;\n${PATH_PAINT_GLSL}`)
         .replace('#include <color_fragment>', `#include <color_fragment>\n${GROUND_COLOR}`)
         .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n${PATH_LIGHT}\n${LAMP_LIGHT}`);
     };
@@ -3291,11 +3292,13 @@ export class GameRenderer {
     if (state.rev === this.glowRev) return;
     this.glowRev = state.rev;
     const spots = this.glowSpots;
-    spots.length = 0;
+    const pools = this.poolSpots;
+    spots.length = pools.length = 0;
     for (const b of state.buildings) {
       const drawn = this.drawn.get(b.id);
       const glows = GLOWS[drawn?.key ?? b.kind];
       if (!glows) continue;
+      const [reach, strength] = POOLS[drawn?.key ?? b.kind] ?? POOL;
       const def = BUILDINGS[b.kind];
       const cx = b.x + def.w / 2;
       const cz = b.y + def.h / 2;
@@ -3304,11 +3307,16 @@ export class GameRenderer {
         const angle = turns * (Math.PI / 2);
         const cos = Math.cos(angle);
         const sin = Math.sin(angle);
-        for (const [x, y, z, size] of glows) spots.push(cx + x * cos + z * sin, y, cz - x * sin + z * cos, size);
+        for (const [x, y, z, size] of glows) {
+          const px = cx + x * cos + z * sin;
+          const pz = cz - x * sin + z * cos;
+          spots.push(px, y, pz, size);
+          pools.push(px, pz, size * reach, strength);
+        }
       }
     }
     this.lampGlows.set(spots);
-    this.lampPools.set(spots);
+    this.lampPools.set(pools);
     this.layoutWaterLife(state);
   }
 

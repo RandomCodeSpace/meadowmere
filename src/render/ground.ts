@@ -5,7 +5,6 @@
 import * as THREE from 'three';
 import { BUILDINGS, MAP_H, MAP_W, RING, isKind, type BuildingKind } from '../sim/defs';
 import { isDecoration } from '../sim/categories';
-import { PATH_COLOR } from './paths';
 import { hash2, regionAt, smoothNoise, tileIndex, type GameState } from '../sim/state';
 import { CHUNK, CHUNKS_X, CHUNKS_Y, chunkAt } from './instances';
 import { uploadFirst } from './upload';
@@ -164,11 +163,14 @@ export function wearInto(state: Pick<GameState, 'wildBelow' | 'byId' | 'building
 export const GROUND_COLOR = /* glsl */ `
   float broad = texture2D(uAtmoNoise, vWildAt * 0.043 + 0.31).r - 0.5;
   float fine = texture2D(uAtmoNoise, vWildAt.yx * 0.21).r - 0.5;
-  float worn = wildLayers.b;
+  float worn = groundWear(wildLayers.b, vWildAt, uPath, uEraWave);
   diffuseColor.rgb *= 1.0 + broad * vec3(0.5, 0.26, 0.3) + fine * 0.16;
   diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.18, 0.9, 0.85), smoothstep(0.05, 0.4, worn + fine * 0.35));
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.54, 0.38, 0.2) * (1.0 + fine * 0.5), 0.88 * smoothstep(0.36, 0.62, worn + fine * 0.7));
-${PATH_COLOR}
+  // The size of a pixel on the ground, in tiles.
+  vec2 pixel = fwidth(vWildAt);
+  float pathGlow;
+  diffuseColor.rgb = paintPath(diffuseColor.rgb, int(vPath + 0.5), vWildAt, max(pixel.x, pixel.y), fine, uPath, uEraWave, pathGlow);
   diffuseColor.rgb *= 1.0 - 0.38 * wildLayers.a;
   if (uWet > 0.0) {
     float pool = broad * 0.75 + fine * 0.55 + worn * 0.07 - 0.2 + (1.0 - uWet) * 0.12;
