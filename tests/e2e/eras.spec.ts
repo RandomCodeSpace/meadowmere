@@ -103,6 +103,8 @@ function hamlet(): GameState {
     // Behind the hall, so that nothing tall stands between it and a finger.
     else put(state, best(kind), TOWNHALL_X - 2, TOWNHALL_Y - 12);
   }
+  // Pieces of the street, which change with the hall alone.
+  for (const kind of ['lamp', 'fence', 'bench', 'cart'] as BuildingKind[]) put(state, kind, TOWNHALL_X - 4, TOWNHALL_Y + 2);
   state.quest = QUESTS.findIndex((q) => q.id === 'village');
   recompute(state);
   return state;

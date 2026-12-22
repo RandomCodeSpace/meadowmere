@@ -1412,6 +1412,12 @@ describe('model variants', () => {
     }
     expect([...bodies].sort()).toEqual(CITIZEN_BODIES.map((_, i) => i));
     expect([...heads].sort()).toEqual(CITIZEN_HEADS.map((_, i) => i));
+    // The age's first hat and the elder's beard go with trousers, its second hat with a skirt.
+    for (let id = 1; id <= 300; id++) {
+      const head = CITIZEN_HEADS[citizenHead(id)]!;
+      if (head === 'citizen_head_a#' || head === 'citizen_head_elder') expect(citizenBody(id)).toBe(0);
+      if (head === 'citizen_head_a#_2') expect(citizenBody(id)).toBe(1);
+    }
   });
 
   it('does not change the valley or the random sequence', () => {
@@ -2704,7 +2710,7 @@ describe('job hats and pets', () => {
     expect(tradeOf('market')).toBeNull();
   });
 
-  it('puts about half the villagers of such a home in its hat, the same ones every time', () => {
+  it('puts a share of the villagers of such a home in its hat, the same ones every time', () => {
     let hats = 0;
     for (let id = 1; id <= 2000; id++) if (wearsJobHead(id)) hats++;
     expect(hats / 2000).toBeGreaterThan(JOB_HEAD_SHARE - 0.05);
@@ -2745,7 +2751,7 @@ describe('round nine: villagers and festival decorations', () => {
     }
     expect(children / 4000).toBeGreaterThan(CHILD_SHARE - 0.03);
     expect(children / 4000).toBeLessThan(CHILD_SHARE + 0.03);
-    expect(CITIZEN_HEADS).toEqual(expect.arrayContaining(['citizen_head_4', 'citizen_head_5', 'citizen_head_elder']));
+    expect(CITIZEN_HEADS).toContain('citizen_head_elder');
   });
 
   const NEW_DECOR: BuildingKind[] = [
