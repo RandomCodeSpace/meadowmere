@@ -19,7 +19,7 @@ Flags:
 - `--styles <a,b>`: optional comma-separated subset of strategy IDs to run.
 - `--loopholes`: also run the generic loophole hunt (`tools/balance/loopholes.ts`) and include findings in the report.
 - `--loopholes-only`: run only the loophole hunt across saved states (fresh, early, mid, late) and exit.
-- `--out <path>`: destination path for the JSON report (default `<tmpdir>/meadowmere-balance.json`).
+- `--out <path>`: destination path for the JSON report (default: `balance.json` in a new temporary folder; its path is printed).
 
 ## Generic discovery from `defs.ts`
 

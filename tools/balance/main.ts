@@ -1,4 +1,4 @@
-import { writeFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { availableParallelism, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
@@ -14,7 +14,7 @@ import type { BalanceConfig, BalanceReport, CropBenchmarkRow, DeadEndProbe, Loop
 
 export interface CliOptions extends BalanceConfig {
   styles: string[] | null;
-  outPath: string;
+  outPath: string | null;
   loopholes: boolean;
   loopholesOnly: boolean;
 }
@@ -26,7 +26,7 @@ export function parseArgs(argv: string[]): CliOptions {
   let apm = 24;
   let stallMinutes = 10;
   let styles: string[] | null = null;
-  let outPath = join(tmpdir(), 'meadowmere-balance.json');
+  let outPath: string | null = null;
   let loopholes = false;
   let loopholesOnly = false;
 
@@ -196,6 +196,13 @@ async function runParallel(opts: CliOptions, workerEntry: string): Promise<Balan
   );
 }
 
+/** Writes the JSON report, without `--out` into a new folder that only this user can write to, and returns its path. */
+function saveReport(outPath: string | null, report: unknown): string {
+  const path = outPath ?? join(mkdtempSync(join(tmpdir(), 'meadowmere-report-')), 'balance.json');
+  writeFileSync(path, JSON.stringify(report, null, 2));
+  return path;
+}
+
 export async function main(argv: string[] = process.argv.slice(2), workerEntry?: string): Promise<void> {
   const opts = parseArgs(argv);
   if (opts.loopholesOnly) {
@@ -208,9 +215,9 @@ export async function main(argv: string[] = process.argv.slice(2), workerEntry?:
       seed: opts.seeds[0] ?? 101,
       loopholes,
     };
-    writeFileSync(opts.outPath, JSON.stringify(out, null, 2));
+    const path = saveReport(opts.outPath, out);
     console.log(`Meadowmere Loophole Hunt (${loopholes.length} findings, ${(out.runtimeMs / 1000).toFixed(2)}s)`);
-    console.log(`JSON report: ${opts.outPath}\n`);
+    console.log(`JSON report: ${path}\n`);
     for (const f of loopholes) {
       console.log(`- [${f.severity.toUpperCase()}/${f.kind}] ${f.title} (${f.stateLabel})`);
       console.log(`  Steps: ${f.steps.join(' -> ')}`);
@@ -225,6 +232,5 @@ export async function main(argv: string[] = process.argv.slice(2), workerEntry?:
         opts.styles,
         { includeLoopholes: opts.loopholes },
       );
-  writeFileSync(opts.outPath, JSON.stringify(report, null, 2));
-  console.log(formatTextReport(report, opts.outPath));
+  console.log(formatTextReport(report, saveReport(opts.outPath, report)));
 }
