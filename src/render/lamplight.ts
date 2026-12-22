@@ -53,5 +53,7 @@ export class LampPools {
 
 /** For the terrain's fragment shader, beside `#include <emissivemap_fragment>`; `uWindowGlow` is the light of the lamps now (sky.ts). */
 export const LAMP_LIGHT = /* glsl */ `
-  if (uLightsOn > 0.0) totalEmissiveRadiance += diffuseColor.rgb * uWindowGlow * texture2D(uLampPools, vWildAt / uWildSize).r * 1.15;
+  // The land past the map's edge has no lamps, and the texture's last row must not run on over it.
+  vec2 lampAt = vWildAt / uWildSize;
+  if (uLightsOn > 0.0 && lampAt == clamp(lampAt, 0.0, 1.0)) totalEmissiveRadiance += diffuseColor.rgb * uWindowGlow * texture2D(uLampPools, lampAt).r * 0.8;
 `;

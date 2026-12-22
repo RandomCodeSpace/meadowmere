@@ -188,14 +188,14 @@ test('what an order lacks leads to the field or to who makes it, without changin
     }, want);
     await page.locator('#btn-orders').tap();
     await page.locator('.order').first().locator('[data-want="' + want + '"]').tap();
-    await expect(page.locator('#sheet')).toBeHidden();
+    await expect(page.locator('#panel')).toBeHidden();
     await expect(page.locator('#cards .active')).toHaveAttribute('data-kind', kind);
     await expect(page.locator('#toasts')).toContainText(RESOURCE_INFO[want].from);
     await page.locator('#palette .close').tap();
   }
 });
 
-test('the guide points at the checkmark and the bin discards only its own order', async ({ page }) => {
+test('the guide points at Fill, and the bin asks once and throws away only its own order', async ({ page }) => {
   await openGame(page);
   await page.evaluate((goal) => {
     const s = (window as GameWindow).meadowmere!.state;
@@ -210,25 +210,24 @@ test('the guide points at the checkmark and the bin discards only its own order'
     s.wood = 2;
   }, QUESTS.findIndex((q) => q.id === 'order1'));
   await askGoal(page);
-  await expect(page.locator('#sheet-card h2', { hasText: 'Order board' })).toBeVisible();
+  await expect(page.locator('#panel[data-view="orders"]')).toBeVisible();
   await expect.poll(async () => (await pointer(page))?.text).toBe('Fill this order');
   await expect(page.locator('.order .want').first()).toHaveText('2/2');
   await expect(page.locator('.order .want').last()).toHaveText('2/4');
-  const fill = page.getByRole('button', { name: 'Fill', exact: true });
-  await expect(fill.first().locator('.art')).toBeVisible();
+  const fill = page.locator('#panel [data-act="fill"]');
   await expect(fill.last()).toBeDisabled();
-  await expect(fill.first()).toHaveText('');
-  // The board ignores taps for a moment after it opens.
-  await page.waitForTimeout(500);
+  await expect(fill.first()).toBeEnabled();
   const at = (await pointer(page))!;
   await page.touchscreen.tap(at.x, at.y);
   await expect.poll(async () => (await snapshot(page)).stats.filled).toBe(1);
-  const discard = page.getByRole('button', { name: 'Throw away' });
-  await expect(discard.locator('svg')).toBeVisible();
-  await expect(discard).toHaveText('');
+  // After an order goes the board takes no tap for a moment: the next one moves up under the finger.
   await page.waitForTimeout(500);
-  await discard.tap();
-  await expect(discard).toHaveCount(0);
+  await page.getByRole('button', { name: 'Throw away' }).tap();
+  const sure = page.getByRole('button', { name: 'Tap again to throw it away' });
+  await expect(sure).toBeVisible();
+  expect(await page.evaluate(() => (window as GameWindow).meadowmere!.state.orders.filter((o) => o.order).length)).toBe(1);
+  await sure.tap();
+  await expect(page.locator('#panel .order')).toHaveCount(0);
   expect((await snapshot(page)).stats.filled).toBe(1);
 });
 
@@ -372,7 +371,7 @@ for (const installed of [false, true]) {
     await page.evaluate(() => ((window as GameWindow).meadowmere! as unknown as { select(b: unknown): void }).select(null));
     await expect(page.locator('#panel')).toBeHidden();
 
-    // A button in a sheet: filling an order.
+    // A button of the order board: filling an order.
     await page.evaluate((at) => {
       const s = (window as GameWindow).meadowmere!.state;
       s.quest = at;
@@ -384,7 +383,7 @@ for (const installed of [false, true]) {
       s.wood = 2;
     }, QUESTS.findIndex((q) => q.id === 'order1'));
     await askGoal(page);
-    await expect(page.locator('#sheet-card h2', { hasText: 'Order board' })).toBeVisible();
-    await ringFits('Fill this order', '#sheet-card [data-act="fill"]:not([disabled])');
+    await expect(page.locator('#panel[data-view="orders"]')).toBeVisible();
+    await ringFits('Fill this order', '#panel [data-act="fill"]:not([disabled])');
   });
 }

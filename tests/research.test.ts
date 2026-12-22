@@ -505,8 +505,10 @@ describe.each([1, 3, 8])('a village from before research, at %i hours', (hours) 
       for (const { era: from, tech } of Object.values(OLD_PERKS)) expect(known(state, tech), tech).toBe(from <= era);
       expect(leftBehind(state).find((g) => g.group === 'research')!.techs.every((t) => TECHS[t].age === era + 1)).toBe(true);
       // Every building stands; the one school there was is what a village's is today.
-      expect(state.buildings).toHaveLength(old.b.length);
-      for (const [id, kind] of old.b) expect(state.byId.get(id)!.kind).toBe(kind === 'school' ? 'school_2' : kind);
+      // What grew wild makes way for the sea (tests/shore.test.ts).
+      const standing = old.b.filter(([id]) => id >= old.wb! || state.byId.has(id));
+      expect(state.buildings).toHaveLength(standing.length);
+      for (const [id, kind] of standing) expect(state.byId.get(id)!.kind).toBe(kind === 'school' ? 'school_2' : kind);
       for (const [id, crop] of old.ab ?? []) if (crop) expect(state.byId.get(id)!.assign).toBe(crop);
       expect(state.research).toBeNull();
     }

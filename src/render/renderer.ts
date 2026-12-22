@@ -12,28 +12,30 @@ import {
 } from '../sim/defs';
 import {
   buildingAt, cropStage, hash2, inBounds, landError, landLevel, landPrice, onWildLand, plotRect, plotsBought, produceReady, waitsForRoom,
-  regionAt, ringPlotsBought, ringPriceFor, riverPhase, riverTile, tileIndex,
+  ROAD_Y, townHall as townHallOf, regionAt, ringPlotsBought, ringPriceFor, riverCentre, tileIndex,
   type Building, type CanalPhase, type Citizen, type GameState,
 } from '../sim/state';
+import { NO_SEA, SEA_VERSION, riverAt, riverLine, seaAt, type CoastVillage } from '../sim/coast';
 import { animalModel, petOf, citizenBody, citizenHead, homeTrades, isChild, modelFor, wearsJobHead } from '../sim/variants';
-import { citizenModel, lookModel } from '../sim/looks';
+import { LAST_AGE, citizenModel, lookModel } from '../sim/looks';
 import { motionOf } from './motion';
 import { WAGON_H, WAGON_W, anyOrderFillable, caravanHere, cartSpot, merchantHere, onWagon } from '../sim/trade';
 import { Herd, type WalkerPose } from './animals';
 import { boundaryLook } from './boundaries';
 import { LAMP_LIGHT, LampPools, POOL, POOLS } from './lamplight';
 import { PATH_LIGHT, PATH_PAINT_GLSL, pathAt, pathCode } from './paths';
-import { Hearts, MAX_PARTICLES, Particles, Ripples, Water } from './effects';
+import { Hearts, MAX_PARTICLES, POST, Particles, RIVER, Ripples, SEA, WET, Water, type Shores } from './effects';
 import { Boaters, FishShadows, WaterLights, waterPatches, windowsByWater } from './waterlife';
 import { boatingWeather, lanternNight, swimmingWeather } from '../sim/water';
 import { Critters, POND_Y, petYards, pondDecor, type Spot } from './life';
-import { GROUND_COLOR, GroundCover, cornerIndex, grassColors } from './ground';
+import { GroundCover, cornerIndex, grassColors } from './ground';
 import { Detail, ModelPool, SHADOW_LAYER } from './instances';
-import { Birds, Fireflies, LampGlows, MAX_FIREFLIES, Rain } from './outdoors';
-import { Atmosphere, type SwayShape } from './sky';
+import { Birds, Fireflies, FogBanks, LampGlows, MAX_FIREFLIES, Rain, WindCurls } from './outdoors';
+import { Atmosphere, skyBackdrop, type SwayShape } from './sky';
 import { emptySky, skyAt, type Sky } from '../sim/weather';
 import { automated } from '../sim/hands';
 import { buildTime, reachMore } from '../sim/research';
+import { seaFog } from '../sim/vista';
 import { missingNeed } from '../sim/places';
 import { sightHeight, tilesInSight } from './pick';
 import { uploadFirst } from './upload';
@@ -42,8 +44,11 @@ import { LIGHTENED, LIGHTENED_STAND_INS, NATURE, quarterTurnViews } from './visi
 /** True for models made lighter in the background (see ModelLibrary.lighten). */
 const lightened = (key: string): boolean => LIGHTENED.has(key) || LIGHTENED_STAND_INS.has(key);
 import { WildLand } from './wild';
-import { fitView } from './view';
-import { Border } from './border';
+import { WORLD_SPAN, fitView, fitWorld } from './view';
+import { BORDER, Border } from './border';
+import type { LandFile } from './landfile';
+import { OWN_COLOR, patchSoil, soilUniforms } from './soil';
+import { LAMP, LighthouseLight, Ships } from './harbour';
 import { UNMARK_VERTEX, dyeCloth, type ModelLibrary } from './models';
 
 // The camera never rotates, so its axes are constants.
@@ -68,11 +73,11 @@ export const MAX_SPAN = Math.round(Math.max(MAP_W, MAP_H) * 0.8);
  * The wind in the trees, as the largest lean per unit of height across x and z
  * (see sky.ts): `TREE_SWAY.lean`, a little more for a tree scaled down.
  */
-const SWAY_LEAN: [number, number] = [0.1, 0.1];
+const SWAY_LEAN: [number, number] = [0.27, 0.27];
 /** How trees and bushes, crops, and grass and flowers sway in the wind (see `SwayShape`). */
-const TREE_SWAY: SwayShape = { from: 0.3, lean: 0.09 };
-const CROP_SWAY: SwayShape = { from: 0, lean: 0.1 };
-const GRASS_SWAY: SwayShape = { from: 0, lean: 0.3 };
+const TREE_SWAY: SwayShape = { from: 0.3, lean: 0.26 };
+const CROP_SWAY: SwayShape = { from: 0, lean: 0.24 };
+const GRASS_SWAY: SwayShape = { from: 0, lean: 0.7 };
 /** How a model is stretched while it bounces into place, at its most (across, up). */
 const POP_SQUASH: [number, number][] = [[0.72, 0.3], [0.85, 0.65]];
 /** Samples across a model when finding what the camera sees: about one per screen pixel fully zoomed in. */
@@ -174,6 +179,10 @@ const GLOWS: Readonly<Record<string, readonly (readonly [number, number, number,
   lantern_post: [[0, 0.6, 0, 1.2]],
   lantern_string: [[-0.308, 0.8, 0, 0.7], [0, 0.74, 0, 0.7], [0.308, 0.8, 0, 0.7]],
 };
+/** The quickest the weather may change on screen (share of its range a second) and the wind come round (radians a second). */
+const WEATHER_PACE = 0.7;
+const WIND_TURN_PACE = 0.025;
+const towards = (from: number, to: number, step: number): number => (Math.abs(to - from) <= step ? to : from + Math.sign(to - from) * step);
 /** Wind strength (0 to 1) as tiles per second, for what it carries. */
 const WIND_SPEED = 2.2;
 /** Ambient bits (leaves, splashes, dust) only while fewer specks than this are alive, so bursts always have room. */
@@ -201,7 +210,6 @@ function swayMaterial(wild: WildLand, atmosphere: Atmosphere, shape: SwayShape, 
   return material;
 }
 
-const FOREST_FLOOR = 0x5d9742;
 const SPARKLE_COLOR = 0xfff7c9;
 /** Colours of the leaves and petals thrown up when a plot of land is bought (sRGB hex). */
 const LAND_COLORS = [0x8ed45e, 0xb5e07a, 0xffe08a, 0xf6a6c1];
@@ -416,6 +424,29 @@ const Z_AXIS = new THREE.Vector3(0, 0, 1);
 const EXTRA_PIECE_SCALE = 1.02;
 /** Tiles a piece being moved is brought towards the viewer: more than any roof is high. */
 const HELD_IN_FRONT = 8;
+
+/** The sea and the river of a village, on the map and past it, for the water's surface. `stacks`: rocks standing in the sea. */
+function shoresOf(coast: CoastVillage, stacks: readonly (readonly number[])[], land: Pick<Shores, 'inland' | 'joins'>): Shores {
+  const rocks = new Set(stacks.map(([x, z]) => `${Math.floor(x!)} ${Math.floor(z!)}`));
+  // The old river runs down the map; the river of a village made by the sea runs up it and out.
+  const down = coast.waterVersion < SEA_VERSION;
+  return {
+    key: `${coast.seed} ${coast.waterVersion} ${coast.headlands}`,
+    inland: (x, z) => land.inland(x, z),
+    joins: (x, y) => land.joins(x, y),
+    tile: (x, y) => {
+      if (seaAt(coast, x, y)) return WET | SEA | (rocks.has(`${x} ${y}`) ? POST : 0);
+      return (y < 0 || y >= MAP_H) && riverAt(coast, x, y) ? WET | RIVER : 0;
+    },
+    flow: (y, out) => {
+      const line = down ? riverCentre : riverLine;
+      const slope = line(y + 0.5, coast.seed) - line(y - 0.5, coast.seed);
+      const length = Math.hypot(slope, 1) * (down ? 1 : -1);
+      out.x = slope / length;
+      out.y = 1 / length;
+    },
+  };
+}
 
 function srgb(hex: number): THREE.Color {
   return new THREE.Color(hex);
@@ -907,6 +938,15 @@ export class GameRenderer {
   private halfW = 1;
   private halfH = 1;
 
+  /** Where the village's land ends (see coast.ts in src/sim), and the water that follows from it. */
+  private coast: CoastVillage = { seed: 0, waterVersion: 1, headlands: NO_SEA };
+  private shores: Shores | null = null;
+  /** The ground's grain, and the shape and cover of the village's land (see soil.ts). */
+  private soil = soilUniforms();
+  private lighthouse: LighthouseLight;
+  private ships: Ships;
+  private fogBanks: FogBanks;
+  private curls: WindCurls;
   /** The scenery past the map's edge (see border.ts). */
   private border: Border;
   private terrain: THREE.Mesh;
@@ -1070,13 +1110,12 @@ export class GameRenderer {
   pixelRatio = 1;
   visibleCitizens = 0;
 
-  constructor(canvas: HTMLCanvasElement, readonly models: ModelLibrary) {
+  constructor(canvas: HTMLCanvasElement, readonly models: ModelLibrary, landFile: LandFile) {
     this.renderer = new THREE.WebGLRenderer({
       canvas, antialias: (window.devicePixelRatio || 1) < 2.5, powerPreference: 'high-performance', alpha: false,
     });
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.autoUpdate = false;
-    this.scene.background = srgb(0x86b85a);
 
     // Every valley material gets the weather and the time of day along with the wild-land look.
     this.wild.also = (shader, snowHold) => this.atmosphere.patch(shader, snowHold);
@@ -1099,15 +1138,8 @@ export class GameRenderer {
     shadowCam.layers.set(SHADOW_LAYER);
     this.scene.add(this.sun, this.sun.target);
 
-    // Ground far beyond the map edge, so the camera never shows empty space.
-    const outer = new THREE.Mesh(
-      new THREE.PlaneGeometry(600, 600).rotateX(-Math.PI / 2),
-      this.wild.apply(new THREE.MeshLambertMaterial({ color: FOREST_FLOOR })),
-    );
-    outer.position.set(MAP_W / 2, -0.03, MAP_H / 2);
-    outer.updateMatrix();
-    outer.matrixAutoUpdate = false;
-    this.scene.add(outer);
+    // Where the land ends the sky shows (see border.ts).
+    this.scene.add(skyBackdrop(this.atmosphere.uniforms));
 
     const { mesh, colors, paths } = this.buildTerrain();
     this.terrain = mesh;
@@ -1115,7 +1147,7 @@ export class GameRenderer {
     this.terrainColors = colors;
     this.terrainPaths = paths;
     this.scene.add(this.terrain);
-    this.border = new Border(this.scene, models, (m) => this.wild.apply(m), this.terrain.material as THREE.Material, this.swaying);
+    this.border = new Border(this.scene, models, this.terrain.material as THREE.Material, this.swaying, this.soil, landFile);
 
     this.grid = this.buildGrid();
     this.grid.matrixAutoUpdate = false;
@@ -1125,7 +1157,9 @@ export class GameRenderer {
     this.crowd = new Crowd(this.scene, models, this.moving, this.cloth);
     this.herd = new Herd(this.scene, models, this.moving);
     this.critters = new Critters(this.scene, models, this.moving);
-    this.water = new Water(this.scene, this.wild, this.atmosphere.unlit);
+    this.lighthouse = new LighthouseLight(this.scene, RIGHT, UP);
+    this.ships = new Ships(this.scene, models, (shader) => this.wild.patch(shader));
+    this.water = new Water(this.scene, this.wild, this.atmosphere, this.lighthouse.onWater, this.ships.wakes);
     const makeOverlay = (geo: THREE.BufferGeometry, cap: number): THREE.InstancedMesh => {
       const m = new THREE.InstancedMesh(geo, this.material, cap);
       m.frustumCulled = false;
@@ -1152,6 +1186,8 @@ export class GameRenderer {
     this.hearts = new Hearts(this.scene, this.camera.quaternion);
     this.ripples = new Ripples(this.scene);
     this.rain = new Rain(this.scene, RIGHT);
+    this.curls = new WindCurls(this.scene, RIGHT, UP);
+    this.fogBanks = new FogBanks(this.scene, RIGHT, UP, this.atmosphere.uniforms);
     this.lampGlows = new LampGlows(this.scene, RIGHT, UP);
     this.waterLights = new WaterLights(this.scene, RIGHT, UP, models, this.material);
     this.fireflies = new Fireflies(this.scene, RIGHT, UP);
@@ -1214,7 +1250,7 @@ export class GameRenderer {
     this.quality = quality;
     this.renderer.shadowMap.enabled = quality.shadows;
     this.sun.castShadow = quality.shadows;
-    for (const material of [this.material, this.moving, this.cloth, this.swaying, this.cropSway, this.grassSway, this.border.groundMaterial]) material.needsUpdate = true;
+    for (const material of [this.material, this.moving, this.cloth, this.swaying, this.cropSway, this.grassSway, this.terrain.material as THREE.Material]) material.needsUpdate = true;
     this.shadowsDirty = true;
     this.resize(this.width, this.height);
   }
@@ -1226,6 +1262,7 @@ export class GameRenderer {
     this.renderer.setPixelRatio(this.pixelRatio);
     this.renderer.setSize(this.width, this.height, false);
     this.water.setScreen(this.width * this.pixelRatio, this.height * this.pixelRatio);
+    this.atmosphere.uniforms.uSkyScreen.value.set(this.width * this.pixelRatio, this.height * this.pixelRatio);
     this.applyView();
   }
 
@@ -1244,10 +1281,26 @@ export class GameRenderer {
     return out;
   }
 
-  /** Keeps the whole screen on the map (see view.ts) and updates the camera to match the view. */
+  /**
+   * The camera is high up over the whole world, for the map, or on its way there or back: the view is let out past
+   * what play allows, and the markers over buildings rest (the map's pins stand for them, see src/ui/map.ts).
+   */
+  world = false;
+
+  /** Where the view from high up over the whole world stands, written into `out` (see `fitWorld` in view.ts). */
+  worldView(out: { x: number; z: number; span: number }): { x: number; z: number; span: number } {
+    out.x = MAP_W / 2;
+    out.z = MAP_H / 2;
+    out.span = WORLD_SPAN;
+    fitWorld(out, this.width, this.height, MAP_W, MAP_H, BORDER);
+    return out;
+  }
+
+  /** Keeps the screen on the map and its scenery (see view.ts) and updates the camera to match the view. */
   applyView(): void {
     const v = this.view;
-    fitView(v, this.width, this.height, MAP_W, MAP_H, MIN_SPAN, MAX_SPAN, this.coverBottom);
+    // A flight between two views within their limits stays within them too.
+    if (!this.world) fitView(v, this.width, this.height, MAP_W, MAP_H, MIN_SPAN, MAX_SPAN, this.coverBottom);
     const short = Math.min(this.width, this.height);
     this.halfW = (v.span * this.width) / short / 2;
     this.halfH = (v.span * this.height) / short / 2;
@@ -1324,8 +1377,8 @@ export class GameRenderer {
         .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPath = aPath;');
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', `#include <common>\nuniform vec4 uEraWave;\nuniform vec2 uPath;\nuniform sampler2D uLampPools;\nvarying float vPath;\n${PATH_PAINT_GLSL}`)
-        .replace('#include <color_fragment>', `#include <color_fragment>\n${GROUND_COLOR}`)
         .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n${PATH_LIGHT}\n${LAMP_LIGHT}`);
+      patchSoil(shader, this.soil);
     };
     material.customProgramCacheKey = () => 'wild-terrain';
     const mesh = new THREE.Mesh(geometry, material);
@@ -1344,17 +1397,15 @@ export class GameRenderer {
   }
 
   private paintTerrain(state: GameState, era = state.era): void {
-    // The pond bed, seen faintly through the water surface drawn on top of it.
-    // One even colour: tile-sized patches would show through as squares.
-    const bed = srgb(0x4f8fb4);
     const ditchA = srgb(0x6a4e32);
     const ditchB = srgb(0x5d432b);
     const plannedTint = srgb(0x8c7b4f);
     // Paths are laid with what the era paves them with; the shader paints them over the grass (see paths.ts).
     this.eraWaveUniforms.uPath.value.x = GameRenderer.pathStyle(era);
-    const isPath = (x: number, y: number): boolean => pathAt(state, x, y);
+    // The old road runs on past the map's western edge (see border.ts), so its last tile here is no end.
+    const isPath = (x: number, y: number): boolean => pathAt(state, x < 0 && y === ROAD_Y ? 0 : x, y);
     const color = new THREE.Color();
-    const grass = this.grass ?? (this.grass = grassColors(state.seed));
+    const grass = this.grass!;
     const colors = this.terrainColors;
     const paths = this.terrainPaths;
 
@@ -1368,8 +1419,10 @@ export class GameRenderer {
         const po = t * 4;
         const wet = state.water[t] || kind === 'fish_pond';
         const code = !wet && !canal && kind === 'road' ? pathCode(isPath, x, y) : 0;
-        for (let k = 0; k < 4; k++) paths[po + k] = code;
-        if (!wet && !canal) {
+        // A dug or planned canal keeps its own colour; under all water the ground runs on as its sandy bed (see soil.ts).
+        const own = canal && !wet;
+        for (let k = 0; k < 4; k++) paths[po + k] = own ? OWN_COLOR : code;
+        if (!own) {
           // Grass takes its colour corner by corner, so it blends from tile to
           // tile. A whisper of checkerboard keeps the tiles countable.
           const shade = (x + y) % 2 ? 1.012 : 0.988;
@@ -1381,9 +1434,7 @@ export class GameRenderer {
           }
           continue;
         }
-        if (wet) color.copy(bed);
-        else if (canal?.phase === 'dug') color.copy((x + y) % 2 ? ditchA : ditchB);
-        else color.copy(plannedTint);
+        color.copy(canal!.phase === 'dug' ? ((x + y) % 2 ? ditchA : ditchB) : plannedTint);
         for (let k = 0; k < 4; k++) {
           colors[o + k * 3] = color.r;
           colors[o + k * 3 + 1] = color.g;
@@ -1636,12 +1687,17 @@ export class GameRenderer {
       this.waterKey = -1;
       this.lastWaterRev = -1;
       this.canalPhases.clear();
-      this.grass = grassColors(state.seed);
-      this.border.build(state.seed);
+      this.coast = { seed: state.seed, waterVersion: state.waterVersion, headlands: state.headlands };
+      const land = this.border.build(this.coast);
+      this.grass = grassColors(state.seed, (x, y) => land.sand(x, y));
+      this.lighthouse.place(land.sea ? this.border.terrain!.heightAt(LAMP.x, LAMP.z) : null);
+      this.ships.chart(land);
+      this.shores = shoresOf(this.coast, land.stacks(), land);
       // A village was loaded: its land shows as it is, without a fade, under its own sky.
       this.wild.sync(state.owned, this.clock, false);
       this.landStatsDirty = true;
       this.atmosphere.reset();
+      this.skyFirst = true;
       this.boaters.reset();
       this.waterLights.reset();
       this.lastState = state;
@@ -1789,6 +1845,7 @@ export class GameRenderer {
       this.shownEra = displayEra;
       this.ground.rebuild(state);
       this.wild.wear(state);
+      this.settleGround(state);
       this.groundKey = occupied;
       this.groundDue = false;
       this.syncLife(state);
@@ -1812,6 +1869,10 @@ export class GameRenderer {
       const mark = b.id * (tileIndex(b.x, b.y) + 1);
       if (b.kind === 'fish_pond' || def.onWater) key += mark;
       else if (b.kind === 'road' && state.water[tileIndex(b.x, b.y)]) key += mark;
+      else if (hasWaterChannel(b.kind)) {
+        // What is built on the beach before its slip closes that beach again (see below).
+        for (let turn = 0; turn < 4; turn++) if (this.slipFront(state, b, turn)) key += mark * (turn + 2);
+      }
       else if ((b.kind === 'rock' || b.kind === 'outcrop') && this.byWater(state, b)) key += mark;
     }
     if (key === this.waterKey) return;
@@ -1823,7 +1884,7 @@ export class GameRenderer {
     const posts = this.posts;
     posts.fill(0);
     for (let y = 0; y < MAP_H; y++) {
-      for (let x = 0; x < MAP_W; x++) if (state.water[tileIndex(x, y)] && regionAt(x, y) === 'river') river[tileIndex(x, y)] = 1;
+      for (let x = 0; x < MAP_W; x++) if (state.water[tileIndex(x, y)] && regionAt(x, y) === 'river' && !seaAt(this.coast, x, y)) river[tileIndex(x, y)] = 1;
     }
     for (const b of state.buildings) {
       const def = BUILDINGS[b.kind];
@@ -1847,11 +1908,25 @@ export class GameRenderer {
       const turn = b.kind === 'water_mill' ? (turns + 1) % 4 : turns;
       const start = tileIndex(b.x + (turn === 1 ? 1 : 0), b.y + (turn === 0 ? 1 : 0));
       wet[start] = wet[start + (turn % 2 ? MAP_W : 1)] = 1;
-      if (regionAt(b.x, b.y) === 'river') river[start] = river[start + (turn % 2 ? MAP_W : 1)] = 1;
+      // By the sea the shore may run aslant past the slip: the water comes up to its whole front, over a free tile of beach.
+      const ahead = this.slipFront(state, b, turn);
+      if (ahead) for (const i of ahead) wet[i] = 1;
+      if (regionAt(b.x, b.y) === 'river' && !ahead) river[start] = river[start + (turn % 2 ? MAP_W : 1)] = 1;
     }
-    // Past the map's edge the river runs on through the scenery (see border.ts).
-    const seed = state.seed;
-    this.water.rebuild(wet, river, posts, riverPhase(seed), (x, y) => (y < 0 || y >= MAP_H) && riverTile(x, y, seed));
+    this.water.rebuild(wet, river, posts, this.shores!);
+  }
+
+  /** The two tiles before a slip that opens towards `turn` (0 south, 1 east, 2 north, 3 west), if it opens to the sea and nothing is built there. */
+  private slipFront(state: GameState, b: Building, turn: number): [number, number] | null {
+    const x = b.x + (turn === 1 ? 2 : turn === 3 ? -1 : 0);
+    const y = b.y + (turn === 0 ? 2 : turn === 2 ? -1 : 0);
+    const x2 = x + (turn % 2 ? 0 : 1);
+    const y2 = y + (turn % 2 ? 1 : 0);
+    if (!inBounds(x, y) || !inBounds(x2, y2)) return null;
+    const a = tileIndex(x, y);
+    const c = tileIndex(x2, y2);
+    if (state.grid[a] || state.grid[c] || !(seaAt(this.coast, x, y) || seaAt(this.coast, x2, y2))) return null;
+    return [a, c];
   }
 
   /** Draws stakes on planned canal tiles, dirt mounds while digging, and plank crossings where paths cross canals. */
@@ -1942,9 +2017,23 @@ export class GameRenderer {
       if (!leisure || onWildLand(state, b)) continue;
       (leisure === 'boat' ? boathouses : jetties).push(b);
     }
+    const hall = townHallOf(state);
+    if (hall && this.border.land) this.ships.moor(state, this.border.land, hall.x + 1.5, hall.y + 1.5);
     const wet = this.wet;
     this.boaters.set(waterPatches(state, wet, boathouses, 5, 2), waterPatches(state, wet, jetties, 3, 3, 4));
-    this.waterLights.set(this.glowSpots, windowsByWater(state, wet), wet, waterPatches(state, wet, [...jetties, ...boathouses], 5, 1, 8));
+    this.waterLights.set(this.glowSpots, windowsByWater(state, wet), this.ships.berths, wet, waterPatches(state, wet, [...jetties, ...boathouses], 5, 1, 8));
+  }
+
+  /** Fits the ground to the trees and rocks on it (see `Terrain.settle`). */
+  private settleGround(state: GameState): void {
+    this.border.terrain?.settle((tree, rock) => {
+      for (const b of state.buildings) {
+        if (!NATURE.has(b.kind)) continue;
+        const def = BUILDINGS[b.kind];
+        if (b.kind.startsWith('tree')) tree(b.x + 0.5, b.y + 0.5, b.kind !== 'tree_pine');
+        else if (b.kind === 'rock' || b.kind === 'outcrop') rock(b.x + def.w / 2, b.y + def.h / 2, def.w);
+      }
+    }, (x, y) => inBounds(x, y) && this.wet[tileIndex(x, y)] === 1);
   }
 
   /**
@@ -1954,7 +2043,7 @@ export class GameRenderer {
    */
   private syncLife(state: GameState): void {
     this.trades = homeTrades(state);
-    const pond = pondDecor(state);
+    const pond = pondDecor(state, (x, y) => seaAt(this.coast, x, y));
     this.placeStill(LILY, pond.lilies, POND_Y);
     this.placeStill(REEDS, pond.reeds, 0);
     this.placeStill('river_reeds', pond.riverReeds, 0);
@@ -1986,6 +2075,7 @@ export class GameRenderer {
     this.groundAt = this.clock;
     this.ground.rebuild(state);
     this.wild.wear(state);
+    this.settleGround(state);
   }
 
   private syncCrops(state: GameState): void {
@@ -2278,7 +2368,7 @@ export class GameRenderer {
   private updateIcons(state: GameState, time: number): void {
     for (const layer of this.icons.values()) layer.begin();
     this.marks.count = 0;
-    if (this.arranging) {
+    if (this.arranging || this.world) {
       for (const layer of this.icons.values()) layer.end();
       return;
     }
@@ -3335,10 +3425,30 @@ export class GameRenderer {
         }
       }
     }
-    this.lampGlows.set(spots);
     this.lampPools.set(pools);
     this.layoutWaterLife(state);
+    // The light that falls out of the windows of every house that is lived or worked in.
+    const lamps = spots.length;
+    for (const b of state.buildings) {
+      const def = BUILDINGS[b.kind];
+      if ((def.housing || def.jobs || isKind(b.kind, 'townhall')) && !onWildLand(state, b)) {
+        // In front of its own walls: towards the viewer, which on the screen is the same place.
+        const near = 0.6 + def.w;
+        spots.push(b.x + def.w / 2 + near, 0.4 + near, b.y + def.h / 2 + near, -1.9 * Math.max(def.w, def.h));
+      }
+    }
+    for (const b of this.ships.berths) spots.push(b.x + 1.6, 2, b.z + 1.6, -3);
+    this.lampGlows.set(spots);
+    spots.length = lamps;
   }
+
+  /** True when a point on the ground, with `room` tiles about it, is on screen. */
+  private shows = (x: number, z: number, room: number): boolean => {
+    const rx = x - this.camera.position.x;
+    const ry = -this.camera.position.y;
+    const rz = z - this.camera.position.z;
+    return Math.abs(rx * RIGHT.x + rz * RIGHT.z) < this.halfW + room && Math.abs(rx * UP.x + ry * UP.y + rz * UP.z) < this.halfH + room;
+  };
 
   /** True when a point on the map is within `margin` tiles of what is on screen (roughly). */
   private inView(x: number, z: number, margin: number): boolean {
@@ -3356,6 +3466,31 @@ export class GameRenderer {
 
   private spot = { x: 0, z: 0 };
 
+  /** The weather as last shown (see `ease`): rain, snow, cloud, storm, mist, wind, the wind's direction, fog. */
+  private shownSky = new Float64Array(8);
+  private skyFirst = true;
+
+  /**
+   * Holds what the picture shows of the weather to a pace the eye can follow, however fast the village's clock runs
+   * (Settings go up to 60x): a change of weather takes a second or more, and the wind comes round slowly, or every gust
+   * and swaying tree would race with it. At the usual speed the weather changes far slower than this. Changes `sky` in
+   * place and returns the fog. Snaps for a village just loaded and for a still picture (`dt` 0).
+   */
+  private ease(sky: Sky, fog: number, dt: number): number {
+    const s = this.shownSky;
+    const step = this.skyFirst || dt === 0 ? Infinity : dt * WEATHER_PACE;
+    const turn = this.skyFirst || dt === 0 ? Infinity : dt * WIND_TURN_PACE;
+    this.skyFirst = false;
+    sky.rain = s[0] = towards(s[0]!, sky.rain, step);
+    sky.snow = s[1] = towards(s[1]!, sky.snow, step);
+    sky.cloud = s[2] = towards(s[2]!, sky.cloud, step);
+    sky.storm = s[3] = towards(s[3]!, sky.storm, step);
+    sky.mist = s[4] = towards(s[4]!, sky.mist, step);
+    sky.wind = s[5] = towards(s[5]!, sky.wind, step * 0.5);
+    sky.windAngle = s[6] = towards(s[6]!, sky.windAngle, turn);
+    return (s[7] = towards(s[7]!, fog, step));
+  }
+
   /**
    * The weather on screen: the light and the sky, rain, rings on the ponds,
    * leaves and petals blown off the trees, raindrops splashing, dust off the
@@ -3364,7 +3499,12 @@ export class GameRenderer {
   private updateWeather(state: GameState, time: number, dt: number): void {
     const sky = skyAt(state, this.sky);
     const atmo = this.atmosphere;
-    atmo.update(sky, dt);
+    const fog = this.ease(sky, this.effects ? seaFog(state) : 0, dt);
+    atmo.span = this.view.span;
+    atmo.pace = state.speed;
+    atmo.update(sky, dt, fog);
+    const far = Math.min(1, Math.max(0, (this.view.span - 15) / 24));
+    this.fogBanks.update(this.view.x, this.view.z, (this.halfW + Math.sqrt(3) * this.halfH) / Math.SQRT2);
     if (atmo.shadowsMoved) {
       atmo.shadowsMoved = false;
       this.shadowsDirty = true;
@@ -3375,20 +3515,24 @@ export class GameRenderer {
     this.particles.setWind(windX, windZ);
     const fx = this.effects;
     const rain = fx ? sky.rain : 0;
-    this.water.update(time, rain, atmo.waterLight);
+    this.water.update(time, dt, rain, sky.wind, windX, windZ, atmo.waterLight);
     // Boats out on a fair day, swimmers on a warm one, lanterns on a lantern night.
     this.visibleWaterLife = this.boaters.update(time, dt, boatingWeather(state), swimmingWeather(state))
-      + this.waterLights.update(time, dt, atmo.lights * (0.3 + 0.7 * atmo.night), lanternNight(state));
+      + this.waterLights.update(time, dt, atmo.lights * (0.3 + 0.7 * atmo.night), lanternNight(state), far);
     this.wheelAngle = (this.wheelAngle + dt * 1.2) % (Math.PI * 2000);
     this.rain.update(rain, fx ? sky.snow : 0, windX, windZ, this.view.x, this.view.z, this.view.span, time, atmo.unlit);
+    this.ships.update(time, Math.min(LAST_AGE, Math.max(0, this.shownEra) + 1), sky.wind, this.shows);
+    this.lighthouse.update(time, atmo.lights * (0.2 + 0.8 * atmo.night), atmo.uniforms.uFog.value.x, far);
+    this.curls.update(fx ? atmo.uniforms.uGale.value.x * (1 - sky.rain * 0.5) : 0, dt, sky.windAngle, this.view.x, this.view.z, this.view.span, atmo.unlit);
     this.layoutGlows(state);
-    this.lampGlows.update(atmo.lights * (0.3 + 0.7 * atmo.night), time);
+    this.lampGlows.update(atmo.lights * (0.3 + 0.7 * atmo.night), time, far);
 
     // The windmills turn and the flags fly with the wind.
     this.sailAngle = (this.sailAngle + dt * (0.25 + 1.6 * sky.wind)) % (Math.PI * 2000);
     this.flagPhase = (this.flagPhase + dt * 2.6 * (0.7 + 1.3 * sky.wind)) % (Math.PI * 2000);
 
     this.ground.setBloom(atmo.winter < 0.6);
+    this.ground.setBuried(atmo.uniforms.uSnow.value.w > 0.72);
 
     // Fireflies over the grass and the ponds on a dry night, but not in winter.
     const flies = fx ? Math.round(MAX_FIREFLIES * Math.max(0, atmo.night - 0.3) / 0.7 * (1 - Math.min(1, sky.rain * 3)) * (1 - atmo.winter)) : 0;
@@ -3415,7 +3559,10 @@ export class GameRenderer {
     // falling all through autumn, blossom in spring, bare branches in winter.
     const p = this.particles;
     const season = 1 + atmo.autumn * 3 + atmo.spring * 0.4 - atmo.winter * 0.85;
-    this.leafDue += dt * (0.5 + sky.wind * sky.wind * 14) * season * Math.min(1, this.trees.length / 20);
+    // In a strong wind more of them, and from far out a little larger than life, so that they are seen to fly.
+    const gale = atmo.uniforms.uGale.value.x;
+    const leaf = 1 + gale * Math.max(0, this.view.span / 16 - 0.6);
+    this.leafDue += dt * (0.5 + sky.wind * sky.wind * 14 + gale * 26) * season * Math.min(1, this.trees.length / 20);
     while (this.leafDue >= 1) {
       this.leafDue -= 1;
       if (p.count >= AMBIENT_CAP || this.trees.length === 0) continue;
@@ -3423,11 +3570,11 @@ export class GameRenderer {
       if (!this.inView(tree.x, tree.y, 1)) continue;
       const gust = 0.5 + atmo.gustAt(tree.x, tree.y);
       const pick = Math.random();
-      const colors = pick < atmo.autumn ? this.autumnLeafColors : pick < atmo.autumn + atmo.spring * 0.7 ? this.springPetalColors : this.windLeafColors;
+      const colors = pick < Math.max(atmo.autumn, gale * 0.6) ? this.autumnLeafColors : pick < atmo.autumn + atmo.spring * 0.7 ? this.springPetalColors : this.windLeafColors;
       const color = colors[Math.floor(Math.random() * colors.length)]!;
       p.spawn(
         tree.x + 0.5 + (Math.random() - 0.5) * 0.8, 1.2 + Math.random() * 1.2, tree.y + 0.5 + (Math.random() - 0.5) * 0.8,
-        windX * gust, 0.2, windZ * gust, 3.5 + Math.random() * 2.5, 0.09 + Math.random() * 0.05, 0.05, 1.2, color, gust, 0.6 + Math.random() * 1.2,
+        windX * gust, 0.2, windZ * gust, 3.5 + Math.random() * 2.5, (0.09 + Math.random() * 0.05) * leaf, 0.05, 1.2, color, gust, 0.6 + Math.random() * 1.2,
       );
     }
     // Raindrops splashing on the ground (on the ponds the water shows rings).

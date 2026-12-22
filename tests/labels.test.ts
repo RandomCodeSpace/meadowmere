@@ -1,0 +1,78 @@
+// What the interface says about small things in the village (src/ui/labels.ts),
+// and how it reads orders, caravans and the merchant's deals (src/ui/trade.ts).
+
+import { describe, expect, it } from 'vitest';
+import { BUILDINGS, CROPS, ROCK_STONE, TREE_WOOD } from '../src/sim/defs';
+import { TOWNHALL_X, TOWNHALL_Y, emptyState, insertBuilding, newGame, type GameState } from '../src/sim/state';
+import { labelHtml, labelOf } from '../src/ui/labels';
+import { boardOf, dealOf } from '../src/ui/trade';
+
+const NO_TRADES = new Map();
+const about = (state: GameState, id: number) => labelOf(state, { type: 'building', id }, NO_TRADES);
+
+describe('labels over small things', () => {
+  it('say what clearing something wild brings, and nothing for a building', () => {
+    const state = newGame(7);
+    for (const [kind, count] of [['tree_oak', TREE_WOOD], ['rock', ROCK_STONE]] as const) {
+      const wild = state.buildings.find((b) => b.kind === kind && b.id < state.wildBelow)!;
+      const label = about(state, wild.id)!;
+      expect(label.title).toBe(BUILDINGS[kind].name);
+      expect(label.action).toMatchObject({ act: 'clear', gains: [{ text: `+${count}` }] });
+    }
+    expect(about(state, state.buildings.find((b) => b.kind.startsWith('townhall'))!.id)).toBeNull();
+    expect(about(state, 999_999)).toBeNull();
+  });
+
+  it('show a crop with its time, and the harvest as the one green button once it is ripe', () => {
+    const state = emptyState(7);
+    const field = insertBuilding(state, 'field', TOWNHALL_X + 6, TOWNHALL_Y);
+    field.crop = { kind: 'wheat', plantedAt: state.time };
+    expect(about(state, field.id)).toMatchObject({ kind: 'crop', title: CROPS.wheat.name, action: { act: 'clear' } });
+    expect(about(state, field.id)!.facts[0]).toMatchObject({ icon: 'time' });
+    field.crop.plantedAt = -1e6;
+    expect(about(state, field.id)).toMatchObject({ facts: [], action: { act: 'harvest', go: true, gains: [{ icon: 'food', text: `+${CROPS.wheat.food}` }] } });
+    expect(labelHtml(about(state, field.id)!).match(/<button/g)).toHaveLength(1);
+  });
+
+  it('keep to at most four facts for a home’s decoration, a villager’s needs and water', () => {
+    const state = emptyState(7);
+    const bench = insertBuilding(state, 'bench', TOWNHALL_X + 6, TOWNHALL_Y);
+    expect(about(state, bench.id)!.facts).toMatchObject([{ icon: 'spring' }, { icon: 'home', text: '0', low: true }]);
+    const i = state.water.indexOf(1);
+    const label = labelOf(state, { type: 'water', gx: i % 96, gy: Math.floor(i / 96), wx: 0, wy: 0 }, NO_TRADES)!;
+    expect(label.title).toMatch(/Pond|River/);
+    expect(label.action).toBeUndefined();
+  });
+});
+
+describe('trade as the menus read it', () => {
+  it('puts the caravan first, and marks what can be filled', () => {
+    const state = emptyState(7);
+    state.food = 5.4;
+    state.orders = [
+      { order: { id: 1, want: 'food', count: 4, coins: 30, xp: 3 }, readyAt: 0 },
+      { order: null, readyAt: 120 },
+    ];
+    state.caravan.order = { id: 2, want: 'food', count: 40, coins: 900, xp: 40 };
+    state.caravan.leavesAt = 500;
+    expect(boardOf(state)).toMatchObject([
+      { id: 2, ready: false, leavesAt: 500, want: { count: 40, have: 5, what: 'food', name: 'food' } }, { id: 1, ready: true, coins: 30 }, { readyAt: 120 },
+    ]);
+  });
+
+  it('offers the merchant’s deal only while he is here and has some left, and says why it cannot be made', () => {
+    const state = emptyState(7);
+    Object.assign(state.merchant, { deal: { take: 'food', takes: 40, give: 'wood', gives: 5 }, dealsLeft: 2, leavesAt: 0 });
+    state.food = 12;
+    state.wood = 0;
+    expect(dealOf(state)).toBeNull();
+    state.merchant.leavesAt = 900;
+    expect(dealOf(state)).toMatchObject({ gives: { count: 40, name: 'food' }, gets: { count: 5, name: 'wood' }, left: 2, why: 'Only 12 in store' });
+    state.food = 40;
+    expect(dealOf(state)!.why).toBeUndefined();
+    state.wood = state.storage;
+    expect(dealOf(state)!.why).toBe('No room in store');
+    state.merchant.dealsLeft = 0;
+    expect(dealOf(state)).toBeNull();
+  });
+});

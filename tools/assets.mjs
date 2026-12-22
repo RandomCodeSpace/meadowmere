@@ -13,7 +13,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateSync, gzipSync, inflateSync, constants } from 'node:zlib';
 import {
-  LIT_COLORS, PACK_MAGIC, PACK_VERSION, allModelKeys, borderModelKeys, octDecode, thumbnailKeys,
+  LIT_COLORS, PACK_MAGIC, PACK_VERSION, allModelKeys, octDecode, thumbnailKeys,
 } from '../src/render/pack.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -384,8 +384,6 @@ export function buildModelPack(options = {}) {
   const own = new Set(allModelKeys());
   // The moving parts of the models it ships (looks of ages still to come stay in art/).
   const keys = [...own, ...Object.keys(parts).filter((key) => own.has(key.split('__')[0]))];
-  // The scenery past the map's edge the art has made so far.
-  keys.push(...borderModelKeys().filter((key) => readModel(key) !== null && !keys.includes(key)));
   if (options.military) keys.push(...militaryKeys());
   for (const key of keys) {
     const glb = readModel(key);

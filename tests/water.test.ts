@@ -77,8 +77,9 @@ describe('water bodies', () => {
     expect(oldBodies.filter((b) => !b.river)).toHaveLength(3);
 
     const state = village();
-    const bodies = waterBodies(state.water, state.waterRev);
+    const bodies = waterBodies(state.water, state.waterRev, state.coast);
     expect(bodies.filter((b) => b.river)).toHaveLength(1);
+    // Two ponds by the hall, one further off, the brook and the sea.
     expect(bodies.filter((b) => !b.river).length).toBeGreaterThanOrEqual(5);
     let tiles = 0;
     for (const b of bodies) {
@@ -88,7 +89,7 @@ describe('water bodies', () => {
     }
     expect(tiles).toBe(state.water.reduce((a, v) => a + v, 0));
     // Worked out once per water revision.
-    expect(waterBodies(state.water, state.waterRev)).toBe(bodies);
+    expect(waterBodies(state.water, state.waterRev, state.coast)).toBe(bodies);
   });
 });
 
@@ -149,7 +150,7 @@ describe('fish', () => {
     expect(fishThatBite(false, 'day', 'clear')).not.toContain('trout');
     // Each kind bites somewhere, sometime.
     for (const kind of FISH_ORDER) {
-      expect(phases.some((p) => weathers.some((w) => [false, true].some((r) => fishThatBite(r, p, w).includes(kind))))).toBe(true);
+      expect(phases.some((p) => weathers.some((w) => [false, true].some((r) => fishThatBite(r, p, w).includes(kind) || fishThatBite(r, p, w, true).includes(kind))))).toBe(true);
     }
   });
 

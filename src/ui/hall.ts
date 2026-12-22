@@ -17,6 +17,9 @@ import { hallGroups, type HallGroup } from './progress';
 import { priceOf, purse } from './resources';
 import { techIcon } from './techs';
 
+/** For each group, the building (by id) or the kind still to be built that a tap on it showed last. */
+export type HallTurn = Partial<Record<Group, number | BuildingKind>>;
+
 export interface HallHandlers {
   /** Goes to a building and opens it. */
   show(id: number): void;
@@ -38,8 +41,8 @@ export class HallView implements PanelView {
   private priceKey = '';
   private marked = '';
 
-  /** `turn` remembers, for each group, which building was shown last: the next tap shows the next one. */
-  constructor(readonly building: Building, private baseUrl: string, private turn: Partial<Record<Group, number>>, private handlers: HallHandlers) {}
+  /** `turn` remembers, for each group, what was shown last: the next tap shows the next one. */
+  constructor(readonly building: Building, private baseUrl: string, private turn: HallTurn, private handlers: HallHandlers) {}
 
   update(panel: Panel, state: GameState): void {
     const b = this.building;
@@ -131,17 +134,14 @@ export class HallView implements PanelView {
     }
     // What is being worked on needs nothing more: it shows only when it is all there is.
     const idle = group.behind.filter((id) => !working(state, id));
-    const behind = idle.length || group.missing.length ? idle : group.behind;
-    const waiting = [...behind, ...group.missing];
+    const waiting = [...(idle.length || group.missing.length ? idle : group.behind), ...group.missing.map((m) => m.kind)];
     if (!waiting.length) return;
     // After the one shown last, going round; what it was may be done by now.
     const last = this.turn[group.id];
-    const at = last === undefined ? 0 : (behind.indexOf(last) + 1) % waiting.length;
-    const next = waiting[at]!;
-    if (typeof next === 'number') {
-      this.turn[group.id] = next;
-      this.handlers.show(next);
-    } else this.handlers.build(next.kind);
+    const next = waiting[last === undefined ? 0 : (waiting.indexOf(last) + 1) % waiting.length]!;
+    this.turn[group.id] = next;
+    if (typeof next === 'number') this.handlers.show(next);
+    else this.handlers.build(next);
   }
 
   closed(): void {

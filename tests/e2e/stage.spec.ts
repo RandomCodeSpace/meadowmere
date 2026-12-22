@@ -7,7 +7,7 @@
 
 import { expect, type Page } from '@playwright/test';
 import { BUILD_GROUPS } from '../../src/sim/categories';
-import { BASE_STORAGE, BUILDINGS, CROP_ORDER } from '../../src/sim/defs';
+import { BASE_STORAGE, BUILDINGS, CROP_ORDER, FISH_ORDER } from '../../src/sim/defs';
 import type { GameState } from '../../src/sim/state';
 import { dragRow, findSpot, openGame, openSettings, revealCard, setState, tapMap, tapTool, test, type GameWindow } from './helpers';
 
@@ -139,8 +139,8 @@ test('each number along the top says where it comes from and goes, and the corne
   await expect(panel).toBeHidden();
 
   await page.locator('#btn-orders').tap();
-  await expect(page.locator('#sheet h2')).toContainText('Order board');
-  await page.locator('#sheet [data-act="close"]').first().tap();
+  await expect(page.locator('#panel[data-view="orders"]')).toBeVisible();
+  await page.locator('#panel .close').tap();
   await page.evaluate(() => {
     const renderer = (window as GameWindow).meadowmere!.renderer as unknown as Renderer;
     renderer.view.x += 4;
@@ -168,15 +168,8 @@ test('the three resources in store share one limit and say what each is for, and
   }
   await panel.locator('.close').tap();
   await page.locator('#btn-orders').tap();
-  const book = page.locator('#sheet-card');
-  await book.locator('[data-act="show-fishbook"]').tap();
-  const next = book.locator('[data-turn="1"]');
-  if (await next.isVisible()) {
-    await next.tap();
-    await expect(book.locator('.page-turn b')).toHaveText(/^2 \//);
-    await book.locator('[data-turn="-1"]').tap();
-    await expect(book.locator('.page-turn b')).toHaveText(/^1 \//);
-  }
+  await panel.getByRole('button', { name: 'Fish book' }).tap();
+  await expect(panel.locator('.fish.unknown')).toHaveCount(FISH_ORDER.length);
 });
 
 test('panning, zooming and taps land where the finger is', async ({ page }) => {
@@ -312,14 +305,14 @@ const hudBoxes = (page: Page): Promise<{ w: number; h: number; boxes: Box[] }> =
   const add = (name: string, el: Element | null): void => {
     if (!el || (el as HTMLElement).closest('[hidden]')) return;
     const box = rect(el);
-    // Of a row that scrolls, only what shows in its window is on the screen.
-    const view = el.closest('.view');
+    if (box.right <= box.left || box.bottom <= box.top) return;
+    // What a row holds beyond its end is cut off there (its first and last piece keep clear, not one scrolled away).
+    const view = el.closest('.strip .view');
     if (view) {
-      const v = rect(view);
-      box.left = Math.max(box.left, v.left);
-      box.right = Math.min(box.right, v.right);
+      const end = rect(view);
+      if (box.right > end.right + 1 || box.left < end.left - 1) return;
     }
-    if (box.right - box.left > 0.5 && box.bottom - box.top > 0.5) boxes.push({ name, ...box });
+    boxes.push({ name, ...box });
   };
   document.querySelectorAll('#top .stat').forEach((el) => add(el.id, el));
   add('level', document.getElementById('sky'));
@@ -347,13 +340,13 @@ test('on the smallest phone everything along the top and in the strips keeps apa
       const walker = document.createTreeWalker(document.getElementById('ui')!, NodeFilter.SHOW_TEXT);
       while (walker.nextNode()) {
         const el = walker.currentNode.parentElement!;
-        if (!walker.currentNode.textContent!.trim() || !shown(el) || el.closest('#sheet, #guide')) continue;
+        if (!walker.currentNode.textContent!.trim() || !shown(el) || el.closest('#guide')) continue;
         const size = parseFloat(getComputedStyle(el).fontSize);
         if (size < 12) out.push(`${el.className || el.tagName} "${el.textContent!.slice(0, 20)}" is ${size} px`);
       }
       // 20 px from its middle every way, a finger still means the button (or the edge of the screen is nearer).
       const turned = matchMedia('(orientation: portrait)').matches;
-      for (const el of document.querySelectorAll<HTMLElement>('#top .stat, #sky, #quest, .tool, .strip .tab, .strip .close, .strip .btn, .strip .need, .strip .study, .strip .known')) {
+      for (const el of document.querySelectorAll<HTMLElement>('#top .stat, #sky, #quest, .tool, .strip .tab, .strip .close, .strip .btn, .strip .need, .strip .study, .strip .known, .strip .want.low, #map button')) {
         if (!shown(el)) continue;
         const r = el.getBoundingClientRect();
         const view = el.closest('.view')?.getBoundingClientRect();
@@ -424,6 +417,27 @@ test('on the smallest phone everything along the top and in the strips keeps apa
     expect(await problems(what)).toEqual([]);
     await page.locator('#panel .close').tap();
   }
+  // Trade: an order with what is short of it, a caravan's, the merchant with a deal, and the strips beside them.
+  await page.evaluate(() => {
+    const s = (window as GameWindow).meadowmere!.state;
+    s.orders[0] = { order: { id: 901, want: 'food', count: 1240, coins: 1480, xp: 122 }, readyAt: 0 };
+    s.caravan.order = { id: 902, want: 'wood', count: 480, coins: 2480, xp: 196 };
+    s.caravan.leavesAt = s.time + 1000;
+    Object.assign(s.merchant, { leavesAt: s.time + 900, deal: { take: 'food', takes: 1240, give: 'wood', gives: 165 }, dealsLeft: 3 });
+    s.food = 200;
+  });
+  await page.locator('#btn-orders').tap();
+  expect(await problems('orders')).toEqual([]);
+  for (const name of ['Merchant', 'Fish book']) {
+    await page.locator('#panel').getByRole('button', { name, exact: true }).tap();
+    expect(await problems(name)).toEqual([]);
+  }
+  await page.locator('#panel .close').tap();
+  await page.locator('#btn-town').tap();
+  await expect(page.locator('#map')).toHaveClass(/here/);
+  expect(await problems('map')).toEqual([]);
+  await page.locator('#map .close').tap();
+  await expect(page.locator('#toolbar')).toBeVisible();
   for (const tab of ['play', 'looks', 'village'] as const) {
     await openSettings(page, tab);
     expect(await problems(`settings, ${tab}`)).toEqual([]);

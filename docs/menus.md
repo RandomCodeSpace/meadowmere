@@ -31,6 +31,9 @@ what it does ("Erase it"), close means no, and it takes no yes in its first mome
 | the level | the season, the coming weather, what grows faster and slower now |
 | the face | happiness: what lifts it and which need falls short |
 | the gear | Settings: Play, Looks, Village and Cloud |
+| the clipboard | orders, a caravan's first; over the strip the merchant while he is here and the fish book |
+| the map | the whole world, see below |
+| something small in the village | a label straight over it |
 
 A tile of the town hall that is not full glides to the nearest building that is behind, the next tap to the next one.
 Those buildings carry a small mark on the map only while the hall's strip is open.
@@ -47,6 +50,19 @@ hall waits for has the hall's own mark: the coral frame of its tiles, and the ha
 the school. A card says what it does in at most six words (`TechDef.short`), and its picture comes from a sheet of its
 own (`src/ui/techs.ts`), which the page fetches when the first of them shows.
 What a building does by itself is switched on the building, not here.
+
+## The map is the world
+
+There is no second drawing of the village. The camera flies up until the whole world shows, and a few pins stand on it:
+the town hall, the goal, what is ready, unhappy homes, land for sale with its price, the caravan, and the regions, the
+only ones with a name. A number says how many. A tap on a pin or on any place flies down there; close goes back to
+where the player was. Fingers do not move the world up there; pinching in is a tap. Pins are placed one by one at the
+nearest free spot (`spread` in `src/ui/map.ts`), never on each other or on a button.
+
+## Labels in the village
+
+A tree, a crop, an animal or a villager gets a label, not a strip (`src/ui/labels.ts`): its name, at most four facts and
+at most one button. It has no box and no close button, and takes no touch but on its button: a tap anywhere else puts it away.
 
 ## Buttons
 
@@ -65,8 +81,8 @@ same button is pale and counts down; the quiet sweep over the strip stops the wo
 Its strip has a tile for the key skills (a tap opens the list of what the school teaches, still a sheet) and one for each
 of the five groups of buildings of `leftBehind` (`src/sim/eras.ts`) with how many are
 ready, then villagers and happiness, and the level only while it is short. A tap on a group that is behind goes to its next
-building, the nearest to the hall first, and past what is being worked on already; with nothing left to improve it opens
-Build at the building that is missing. While the hall is being raised all is paid: the strip says what the new era
+building, the nearest to the hall first and past what is being worked on already, then opens Build at each building that
+is missing, and then goes round again. While the hall is being raised all is paid: the strip says what the new era
 brings and counts down, and the quiet sweep stops the work.
 
 ## Pictures with numbers
