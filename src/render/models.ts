@@ -2,7 +2,7 @@
 // vertex-coloured geometry, so every model can be drawn with a single shared material.
 
 import * as THREE from 'three';
-import { BOUNDARY_CORNERS, BUILDINGS, STAND_INS, familyOf, type BuildingKind } from '../sim/defs';
+import { BOUNDARY_CORNERS, BUILDINGS, STAND_INS, familyOf, type BuildingKind, type Family } from '../sim/defs';
 import { lookOf } from '../sim/looks';
 import { movesByItself } from './motion';
 import { allModelKeys, decodePack, isGzip, type PackedModel } from './pack';
@@ -157,6 +157,56 @@ export const LIT_MARK = 2;
  */
 export const BUILDING_MARK = 2;
 export const HOME_MARK = 4;
+
+/** A material the art gives every building of an age, and what it becomes on the buildings of each use. */
+interface Paint { art: readonly number[]; use: Partial<Record<Family, number>> }
+/**
+ * Homes keep the calm material of their age. Everything else has the colour of
+ * its use, the same family of colour in every age, so that a player who has
+ * learned it once finds a shop or a workshop in a crowded town at a glance:
+ * gold for the farm, green for the town's services, blue for workshops, rose for
+ * animals, dark brown for stores, aqua by the water, and royal plum for the hall.
+ */
+const PAINTS: Record<number, readonly Paint[]> = {
+  1: [{ art: [0xc99a45, 0xe8c267, 0xd9ae54, 0xf4d98b], use: { crafts: 0x8fa3ad, animals: 0xd9958a, services: 0x8fa65c, storage: 0xa07a52, water: 0x86b5ad } }],
+  2: [{ art: [0x7a4a2a, 0xc98a4b, 0xa96b38, 0xdda05c], use: { hall: 0x6a4590, farm: 0xdcae42, services: 0x4d8350, animals: 0xc9786c, storage: 0x5b4636, crafts: 0x4a76a0, water: 0x3f9a9c } }],
+  3: [{ art: [0x33465c, 0x6c8398, 0x566e84, 0x8299ac], use: { hall: 0x5e3a86, homes: 0x76808a, farm: 0xd2a23a, services: 0x35805a, animals: 0xc97a74, storage: 0x54433c, crafts: 0x3a6cb0, water: 0x2f979c } }],
+  4: [
+    { art: [0x7e2a2b, 0xd4552f, 0xa83a29, 0xee7a45], use: { hall: 0x5e3a86, homes: 0x6d727c, farm: 0xdca934, services: 0x2f8058, animals: 0xdd938c, storage: 0x4e413d, crafts: 0x3b6bb2, water: 0x2b9aa0 } },
+    { art: [0xb34b36, 0xda6545, 0xc24e34], use: { hall: 0xe2cda4, services: 0xd3a765, crafts: 0x94604c, storage: 0x9a7458, farm: 0xcf9a5a } },
+  ],
+  5: [
+    { art: [0x1e6e68, 0x46ae9e, 0x2f9084, 0x6cc8b4], use: { hall: 0x5e3a86, homes: 0xc8714c, farm: 0xe0b03c, animals: 0xdd8f9f, storage: 0x5a4a48, crafts: 0x3f74b8, water: 0x49b4d2 } },
+    { art: [0x20525b], use: { hall: 0x46296b } },
+  ],
+};
+const artColor = new THREE.Color();
+const luma = (r: number, g: number, b: number): number => r * 0.2126 + g * 0.7152 + b * 0.0722;
+
+/** Gives a building's roof (and brick) the colour of what it is for, keeping the shade of every tile. */
+export function paintByUse(colors: Float32Array, age: number, family: Family | null): void {
+  for (const { art, use } of PAINTS[age] ?? []) {
+    const hex = family ? use[family] : undefined;
+    if (hex === undefined) continue;
+    const to = new THREE.Color().setHex(hex);
+    let mid = 0;
+    const from = art.map((a) => {
+      artColor.setHex(a);
+      mid += luma(artColor.r, artColor.g, artColor.b) / art.length;
+      const l = Math.hypot(artColor.r, artColor.g, artColor.b);
+      return [artColor.r / l, artColor.g / l, artColor.b / l] as const;
+    });
+    for (let o = 0; o < colors.length; o += 3) {
+      const r = colors[o]!, g = colors[o + 1]!, b = colors[o + 2]!;
+      const l = Math.hypot(r, g, b);
+      if (l < 0.004 || !from.some((f) => Math.hypot(r / l - f[0], g / l - f[1], b / l - f[2]) < 0.022)) continue;
+      const shade = Math.min(1.7, Math.pow(luma(r, g, b) / mid, 0.75));
+      colors[o] = Math.min(1, to.r * shade);
+      colors[o + 1] = Math.min(1, to.g * shade);
+      colors[o + 2] = Math.min(1, to.b * shade);
+    }
+  }
+}
 
 /** Marks a building's vertices, but for lit ones and the plants on it (yellowish greens), which the seasons turn. */
 export function markBuilding(colors: Float32Array, lit: Uint8Array | null, home: boolean): void {
@@ -365,6 +415,7 @@ export class ModelLibrary {
     for (const model of models) {
       const look = lookOf(model.name.split('__')[0]!);
       // A fence keeps one shade along its whole row.
+      if (look) paintByUse(model.colors, look.age, familyOf(look.kind));
       if (look && BOUNDARY_CORNERS[look.kind] === undefined) markBuilding(model.colors, model.lit, familyOf(look.kind) === 'homes');
       if (model.name.startsWith('citizen_body')) markDyed(model.colors);
       if (model.lit) {
