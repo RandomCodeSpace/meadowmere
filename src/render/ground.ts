@@ -255,13 +255,14 @@ function put(array: Float32Array, i: number, size: number, px: number, pz: numbe
 /**
  * Whether grass grows on a tile that holds building `id` (0 for none): bare
  * land and wild trees and rocks (whatever grew when the valley was made) keep
- * the grass at their feet; everything built does not. The town hall stands
- * from the start, so its id is below `wildBelow` too, but it was built.
+ * the grass at their feet; everything built does not. The town hall and the old
+ * western road are there from the start, so their ids are below `wildBelow` too,
+ * but they were built.
  */
 export function keepsGrass(state: Pick<GameState, 'wildBelow' | 'byId'>, id: number): boolean {
   if (id === 0) return true;
   const b = state.byId.get(id);
-  return !!b && id < state.wildBelow && !isKind(b.kind, 'townhall');
+  return !!b && id < state.wildBelow && b.kind !== 'road' && !isKind(b.kind, 'townhall');
 }
 
 export class GroundCover {

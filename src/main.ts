@@ -123,10 +123,11 @@ const EDGE = 40;
 const EDGE_WAIT = 0.2;
 const EDGE_SPEED = 0.9;
 
-/** Tiles across the short side of the screen: as the game opens, and as near as a double tap goes. */
-const ZOOM_USUAL = 16;
-/** The zoom a village by the sea opens at. */
-const ZOOM_OPENING = 18;
+/**
+ * Tiles across the short side of the screen: the usual zoom, which the game opens at, a double tap goes back out to and
+ * a glide to a far place comes in to; and as near as a double tap goes.
+ */
+const ZOOM_USUAL = 18;
 const ZOOM_CLOSE = 8;
 
 /** How far (CSS pixels) a finger moves before a drag starts acting. */
@@ -510,11 +511,10 @@ class Game {
     const view = this.renderer.view;
     const hall = townHall(this.state);
     const at = hall ? centreOf(hall) : { x: MAP_W / 2, y: MAP_H / 2 };
-    const sea = this.state.waterVersion >= SEA_VERSION;
-    if (sea) {
+    view.span = ZOOM_USUAL;
+    if (this.state.waterVersion >= SEA_VERSION) {
       // A village made by the sea opens with its hall in the upper left and the harbour bay filling the lower right
       // (see src/sim/coast.ts), its shore clear of the buttons along the bottom.
-      view.span = ZOOM_OPENING;
       const short = Math.min(stage.width, stage.height);
       const from = groundOffset(-0.24 * stage.width, -0.21 * stage.height, view.span, short);
       view.x = at.x - from.x;
@@ -524,7 +524,6 @@ class Game {
     }
     view.x = at.x;
     view.z = at.y;
-    view.span = stage.width < stage.height ? 12 : ZOOM_USUAL;
     this.renderer.applyView();
     // On a short screen the menus open along the bottom half: start with the hall above the middle.
     if (stage.height <= 540) {
@@ -1018,7 +1017,7 @@ class Game {
   /** Glides ground point (x, y) to the middle of the free part of the screen, coming closer when zoomed far out. */
   private glideTo(x: number, y: number, free = this.freeArea(), end?: () => void): void {
     const view = this.renderer.view;
-    const span = Math.min(view.span, 18);
+    const span = Math.min(view.span, ZOOM_USUAL);
     const dx = free ? (free.l + free.r - stage.width) / 2 : 0;
     const dy = free ? (free.t + free.b - stage.height) / 2 : 0;
     const off = groundOffset(dx, dy, span, Math.min(stage.width, stage.height));
