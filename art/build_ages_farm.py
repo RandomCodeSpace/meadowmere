@@ -1139,12 +1139,12 @@ def field(age):
         for x in [q+.15 for q in nature.RIDGES[:-1]]:
             box((.02, 1.76, .02), (x, 0, .06), "#3E4A55")
         # The ribs of a glasshouse, open to the sun.
-        for y in (-.9, -.3, .3, .9):
+        for y in (-.9, 0, .9):
             pts = [(.94*math.cos(q), y, .12+.62*math.sin(q)) for q in [j*math.pi/8 for j in range(9)]]
             for p, q in zip(pts, pts[1:]):
-                beam(p, q, .032, "#EEF6F4")
-        for q in (math.pi*.25, math.pi*.5, math.pi*.75):
-            beam((.94*math.cos(q), -.9, .12+.62*math.sin(q)), (.94*math.cos(q), .9, .12+.62*math.sin(q)), .024, "#EEF6F4")
+                beam(p, q, .032, "#C3D6CF")
+        for q in (math.pi*.5,):
+            beam((.94*math.cos(q), -.9, .12+.62*math.sin(q)), (.94*math.cos(q), .9, .12+.62*math.sin(q)), .024, "#C3D6CF")
     else:
         edge(.93, .09, .13, SHELL)
         edge(.93, .03, .02, AQUA, .14)

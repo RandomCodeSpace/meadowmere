@@ -436,16 +436,19 @@ def home_6():
     pane(-.4, -.452, 1.33, .62, .5, lines=2)
     pane(.592, .12, 1.33, .62, .5, side=True, lines=2)
     soft_box((1.52, 1.2, .08), (-.12, .1, 1.72), WHITE, .02)
+    boards(-.12, .1, 1.77, 1.4, 1.08, n=6)
     for x in (-.72,):
         cyl(.03, .88, (x, -.36, .54), IRON, 7)
     box((.3, .05, .56), (-.3, -.375, .42), "#E8724C")
     box((.03, .05, .18), (-.2, -.41, .42), b.pale)
-    # Roof garden, panels, a little wind wheel.
-    hedge_box(-.5, -.36, 1.76, .6, .16)
-    solar(.24, .32, 1.76, .6, .42)
-    solar(-.46, .34, 1.76, .6, .42)
+    # Panels on warm boards; green only in one pot and along one edge.
+    solar(.2, .34, 1.79, .6, .42)
+    solar(-.48, .34, 1.79, .6, .42)
+    cyl(.09, .12, (-.68, -.32, 1.85), BOARDS[1], 8)
+    ball(.12, (-.68, -.32, 1.97), "leaf")
     # The lower roof is a terrace.
-    hedge_box(.78, .3, .94, .14, 1.0)
+    boards(.76, .26, .95, .3, 1.14, n=2, t=.04)
+    hedge_box(.82, .56, .97, .12, .5)
     small_tree(-.74, -.72, .1, 1.05)
     hedge_box(.5, -.8, .1, .7, .15)
     for i in range(3):
@@ -453,33 +456,28 @@ def home_6():
 
 
 def home_7():
-    """A home of the future: a white shell with a band of glass, rings of light, a garden under a dome."""
-    spun(((.96, 0), (.98, .05), (.9, .11), (.62, .15)), 0, 0, SHELL_D, 24)
-    halo(0, 0, .135, .78, .035, GLOW)
-    spun(((.3, .14), (.22, .3), (.24, .46), (.42, .6)), -.08, .06, SHELL, 16)
+    """A home of the future: a white shell with a band of glass, rings of light, a peach cap over a coral one."""
+    spun(((.96, 0), (.98, .05), (.9, .11), (.62, .15)), 0, 0, SHELL_D, 16)
+    halo(0, 0, .135, .78, .035, GLOW, n=16)
+    spun(((.3, .14), (.22, .3), (.24, .46), (.42, .6)), -.08, .06, SHELL, 12)
     # The shell: lower bowl, glass band, upper cap.
-    spun(((.36, .56), (.66, .68), (.82, .9), (.84, 1.0)), -.08, .06, SHELL, 24)
-    spun(((.81, 1.0), (.82, 1.14), (.79, 1.28)), -.08, .06, GLASS, 24)
-    for i in range(12):
-        a = i*tau/12+.13
-        beam((-.08+.825*math.cos(a), .06+.825*math.sin(a), 1.0), (-.08+.80*math.cos(a), .06+.80*math.sin(a), 1.28), .035, SHELL)
-    spun(((.84, 1.28), (.8, 1.38), (.62, 1.52), (.46, 1.58)), -.08, .06, CORAL, 24)
-    halo(-.08, .06, 1.0, .9, .045, SUN_GLOW)
-    # The garden under glass.
-    cyl(.44, .05, (-.08, .06, 1.6), "leaf", 18)
-    small_tree(-.1, .1, 1.6, .95)
-    for x, y in around(6, .3, .3):
-        ball(.075, (-.08+x, .06+y, 1.66), ("flower_pink", "leaf_light", "flower_yellow")[int(x*10) % 3])
-    for i in range(4):
-        a = i*math.pi/4+.2
-        pts = [(-.08+.47*math.cos(a)*math.cos(q), .06+.47*math.sin(a)*math.cos(q), 1.6+.56*math.sin(q)) for q in [j*math.pi/8 for j in range(9)]]
-        for p, q in zip(pts, pts[1:]):
-            beam(p, q, .022, GLASS_L)
-    ball(.05, (-.08, .06, 2.18), GLOW)
+    spun(((.36, .56), (.66, .68), (.82, .9), (.84, 1.0)), -.08, .06, SHELL, 12)
+    spun(((.81, 1.0), (.82, 1.14), (.79, 1.28)), -.08, .06, GLASS, 16)
+    for i in range(8):
+        a = i*tau/8+.13
+        beam((-.08+.825*math.cos(a), .06+.825*math.sin(a), 1.0), (-.08+.80*math.cos(a), .06+.80*math.sin(a), 1.28), .05, SHELL)
+    spun(((.84, 1.28), (.8, 1.38), (.62, 1.52), (.46, 1.58)), -.08, .06, CORAL, 16)
+    halo(-.08, .06, 1.0, .9, .045, SUN_GLOW, n=16)
+    # A round attic of glass under a peach cap, flowers along its edge.
+    spun(((.4, 1.56), (.4, 1.72)), -.08, .06, GLASS, 14)
+    spun(((.46, 1.72), (.42, 1.82), (.26, 1.92), (.05, 1.96)), -.08, .06, APRICOT, 14)
+    ball(.08, (-.08, .06, 2.0), SUN_GLOW)
+    for i, (x, y) in enumerate(around(7, .53, -2.1)):
+        ball(.07, (-.08+x, .06+y, 1.6), ("leaf_light", "flower_pink")[i % 2])
     # A small pod on its own stem, joined by a bridge.
     spun(((.12, .12), (.07, .4), (.16, .56)), .68, -.6, SHELL, 12)
-    spun(((.12, .54), (.27, .64), (.31, .76), (.24, .9), (.08, .96)), .68, -.6, APRICOT, 16)
-    halo(.68, -.6, .77, .32, .03, GLOW)
+    spun(((.12, .54), (.27, .64), (.31, .76), (.24, .9), (.08, .96)), .68, -.6, APRICOT, 12)
+    halo(.68, -.6, .77, .32, .035, GLOW, n=12)
     beam((.3, -.32, .84), (.56, -.52, .78), .12, SHELL_D)
     # The way in: a lit arch and floating steps.
     b.arch(-.36, -.62, .16, .42, .5, SHELL_D, .3)

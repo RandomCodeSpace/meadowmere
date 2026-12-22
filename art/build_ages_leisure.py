@@ -81,7 +81,7 @@ def chapel_3():
             f = (i+.5)/6
             for j in range(8 if s > 0 else 1):
                 n = 8 if s > 0 else 1
-                box((.225, (y1-y0)/n-.012, .05), (s*(.9-.9*f), y0+(y1-y0)*(j+.5)/n, eave-.02+(top-eave+.04)*f+.05+.008*i), WINE[(i*3+j*5) % 4], (0, s*slope, 0))
+                box((.225, (y1-y0)/n-1.7*b.JOINT[0], .05), (s*(.9-.9*f), y0+(y1-y0)*(j+.5)/n, eave-.02+(top-eave+.04)*f+.05+.008*i), WINE[(i*3+j*5) % 4], (0, s*slope, 0))
     box((.12, y1-y0+.06, .1), (0, (y0+y1)/2, top+.09), "#7C3340")
     for y in (-.1, .45, 1.0):
         tall_light(.69, y, .48, .26, .6, "#D7CDB5", True)
@@ -162,7 +162,7 @@ def chapel_6():
             (xa, za), (xb, zb) = out(i/n), out((i+1)/n)
             m = 5
             for j in range(m):
-                u, w = y0+(y1-y0)*j/m, y0+(y1-y0)*(j+1)/m-.012
+                u, w = y0+(y1-y0)*j/m, y0+(y1-y0)*(j+1)/m
                 lift = .012*(i % 2)
                 q = [(s*(xa+lift+.02), u, za-.03), (s*(xa+lift+.02), w, za-.03), (s*(xb+lift), w, zb), (s*(xb+lift), u, zb)]
                 tone = GLASS if s > 0 and (i, j) in ((2, 0), (2, 2), (3, 2), (2, 4), (3, 4), (3, 0)) else WINE[(i*3+j*5+(s > 0)) % 4] if i < n-1 else "#C9707A"

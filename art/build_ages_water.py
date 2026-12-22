@@ -49,7 +49,8 @@ def deck(age, x, y0, y1, w, z=.176, n=None):
         if age == 1:
             cyl(.095, w, (x, y, z-.02), col, 7, (0, 90, 0))
         else:
-            box((w, abs(step)-(.015 if age != 7 else .05), .07), (x, y, z), col)
+            # In the later ages planks touch, one a little higher than the next.
+            box((w, abs(step)-(2*b.JOINT[0] if age != 7 else .055), .07), (x, y, z+(.008*(i % 2) if age > 3 else 0)), col)
 
 
 # ---- Jetty and bridge, one by three --------------------------------------------------------
@@ -109,7 +110,7 @@ def bridge(age):
         if age == 1:
             cyl(.07, .78, (0, y, .24), DECK[1][i % 3], 6, (0, 90, 0))
         else:
-            box(size, (0, y, z(y)), DECK[age][i % 3], (tilt, 0, 0))
+            box(size, (0, y, z(y)+(.012*(i % 2) if age > 3 else 0)), DECK[age][i % 3], (tilt, 0, 0))
     ys = [-1.42+2.84*i/6 for i in range(7)]
     for s in (-1, 1):
         x = s*.42
