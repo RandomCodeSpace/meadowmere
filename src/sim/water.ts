@@ -284,7 +284,7 @@ export function catchError(state: GameState, place: number): CatchError | null {
 }
 
 /** Puts a fish in the fish book; true when it is the first of its kind. */
-function logFish(state: GameState, kind: FishKind): boolean {
+export function logFish(state: GameState, kind: FishKind): boolean {
   const book = state.waterside.book;
   const first = !book[kind];
   book[kind] = (book[kind] ?? 0) + 1;

@@ -2,13 +2,13 @@
 // Pure data and logic: nothing here touches the DOM or the renderer.
 
 import {
-  BASE_STORAGE, BASE_KIND, BUILDINGS, BUILD_LIMITS, CROPS, IRRIGATION_RADIUS, LEVEL_XP, MAP_H, MAP_W,
-  MAX_HELP, MAX_LEVEL, REFUND, REQUEST_SLOTS, START_COINS, START_FOOD, WATER_VERSION, isKind,
+  BASE_STORAGE, BASE_KIND, BUILDINGS, BUILD_LIMITS, CROPS, FESTIVALS, IRRIGATION_RADIUS, LEVEL_XP, MAP_H, MAP_W,
+  MAX_HELP, MAX_LEVEL, REFUND, REQUEST_SLOTS, SHIPS_AT_ONCE, START_COINS, START_FOOD, WATER_VERSION, isKind,
   LAND_LEVEL_CAP, LAND_LEVEL_FIRST, LAND_PLOTS_PER_LEVEL, LAND_PRICE_BASE, LAND_PRICE_GROWTH, LAND_PRICE_ROUND,
   LAND_PRICE_STEP, LAND_XP_SHARE, RING_PRICE_BASE, RING_PRICE_STEP,
   MATERIALS, OUTCROP_STONE, ROCK_STONE, TREE_REGROW_SECONDS, TREE_WOOD,
   ORIGINAL_MAP_SIZE, VALLEY_MAP_SIZE, PLOT_COUNT, PLOT_MIN_LAND, PLOT_SIZE, PLOTS_X, PLOTS_Y, RING, START_PLOT_X, START_PLOT_Y,
-  type BuildingKind, type FestivalKind, type CropKind, type FishKind, type Helped, type NeedKind, type Region, type RequestKind, type Resource, type TechKind,
+  type BuildingKind, type FestivalKind, type CropKind, type FishKind, type Helped, type NeedKind, type Region, type RequestKind, type Resource, type ShipKind, type TechKind,
   type Stored,
 } from './defs';
 import {
@@ -122,6 +122,8 @@ export type GameEvent =
   | { type: 'lanterns' }
   /** A season's festival begins. It gives its decoration, or a basket of goods when the village has that already. */
   | { type: 'festival'; kind: FestivalKind; basket: { what: Stored; count: number } | null }
+  /** A ship was helped and pays; or, with -1 coins, the first ship ever that wants something. */
+  | { type: 'ship'; ship: Ship; coins: number; gains: { emoji: string; text: string }[] }
   /** A building has become the next kind up. The town hall says so with `era` instead. */
   | { type: 'improved'; building: number }
   /** The school has found out something new. */
@@ -207,6 +209,50 @@ export interface Cost {
   coins: number;
   wood: number;
   stone: number;
+}
+
+/** A ship at anchor that wants something (see src/sim/ships.ts). */
+export interface Ship {
+  /** Never reused; shares its numbers with the orders. */
+  id: number;
+  kind: ShipKind;
+  /** Game time it stops asking, or the race is over. */
+  until: number;
+  /** The goods it asks for, how many, and what the count was at when it came. */
+  what: Stored | null;
+  need: number;
+  from: number;
+  /** The building it is about, or 0. */
+  target: number;
+  /** The tile it is about, for a place to be found. */
+  x: number;
+  y: number;
+  /** Which part of a big order this is, from 1; 0 for any other. */
+  part: number;
+  /** Game time its race began, or 0. */
+  startedAt: number;
+  /** What it pays (for a trader, what the goods are worth), and the goods it gives. */
+  coins: number;
+  xp: number;
+  gives: Stored | null;
+  count: number;
+  /** The decoration or the fish it leaves, if that is its thanks. */
+  prize: BuildingKind | FishKind | null;
+}
+
+export interface ShipSlot {
+  ship: Ship | null;
+  /** Game time the next comes; 0 until that is planned. */
+  nextAt: number;
+}
+
+export interface Ships {
+  /** As many as may ever want something at once (see SHIPS_AT_ONCE). */
+  slots: ShipSlot[];
+  /** The kind of the last one there was: the next is another. Null before the first. */
+  last: ShipKind | null;
+  /** Presents (`BuildingDef.gift`, not a festival's) that wait to be put up, by kind. */
+  gifts: Partial<Record<BuildingKind, number>>;
 }
 
 /** The merchant takes this much of one resource and gives that much of another. */
@@ -316,6 +362,7 @@ export interface GameState {
   storage: number;
   requests: Requests;
   festivals: Festivals;
+  ships: Ships;
   /** Id the next wish or caravan's order gets. */
   nextOrderId: number;
   merchant: Merchant;
@@ -609,7 +656,7 @@ export function emptyState(seed: number, waterVersion = 1, headlands = waterVers
     headlands, coast: coastRows({ seed, waterVersion, headlands }), citizens: [],
     rev: 1, derivedRev: 0,
     population: 0, housing: 0, jobs: 0, storage: BASE_STORAGE, taxBonus: 0, raised: {}, era: 0,
-    requests: emptyRequests(), festivals: emptyFestivals(), nextOrderId: 1,
+    requests: emptyRequests(), festivals: emptyFestivals(), ships: emptyShips(), nextOrderId: 1,
     merchant: { nextAt: 0, leavesAt: 0, deal: null, dealsLeft: 0 },
     caravan: { nextAt: 0, leavesAt: 0, order: null },
     happiness: 50, quest: 0, goalsPaid: [], goalUp: -1,
@@ -624,6 +671,10 @@ export function emptyState(seed: number, waterVersion = 1, headlands = waterVers
 
 export function emptyFestivals(): Festivals {
   return { bars: [0, 0, 0, 0], last: -1, won: [], now: null, until: 0, minute: 0, fresh: 0 };
+}
+
+export function emptyShips(): Ships {
+  return { slots: Array.from({ length: Math.max(...SHIPS_AT_ONCE) }, () => ({ ship: null, nextAt: 0 })), last: null, gifts: {} };
 }
 
 export function emptyWaterside(): Waterside {
@@ -1237,9 +1288,9 @@ export function atBuildLimit(state: GameState, kind: BuildingKind): boolean {
   return cap !== undefined && buildingCount(state, kind) >= cap;
 }
 
-/** True for a festival's decoration that the village has won and that stands nowhere. */
+/** True for a festival's decoration that the village has won and that stands nowhere, and for a present that waits to be put up. */
 export function canPutUp(state: GameState, kind: BuildingKind): boolean {
-  return state.festivals.won.includes(kind as FestivalKind) && buildingCount(state, kind) === 0;
+  return (state.ships.gifts[kind] ?? 0) > 0 || (state.festivals.won.includes(kind as FestivalKind) && buildingCount(state, kind) === 0);
 }
 
 /** Why `kind` cannot go at (x, y), or null when it can. */
@@ -1381,6 +1432,7 @@ export function placeBuilding(state: GameState, kind: BuildingKind, x: number, y
     return site;
   }
   const b = insertBuilding(state, kind, x, y);
+  if (state.ships.gifts[kind]) state.ships.gifts[kind]!--;
   refreshCapacity(state);
   if (buildXp(state, kind)) state.stats.built++;
   return b;
@@ -1478,6 +1530,8 @@ export function removeBuilding(state: GameState, id: number): Cost | null {
   // Trees and rocks on wild land stay until the land is bought.
   if (onWildLand(state, b)) return null;
   const refund = refundOf(state, b);
+  // A present is only put away.
+  if (def.gift && !Object.hasOwn(FESTIVALS, b.kind)) state.ships.gifts[b.kind] = (state.ships.gifts[b.kind] ?? 0) + 1;
   occupy(state, b, 0);
   state.byId.delete(id);
   state.buildings.splice(state.buildings.indexOf(b), 1);

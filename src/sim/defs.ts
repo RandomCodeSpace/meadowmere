@@ -1205,6 +1205,119 @@ export const REQUEST_LEAN = 4;
 export const REQUEST_GIFT_EVERY = 8;
 export const REQUEST_GIFTS: readonly BuildingKind[] = ['sunflowers', 'paper_lantern', 'flower_stump', 'harvest_crate'];
 
+// ---- What ships ask and bring (see src/sim/ships.ts) ----------------------------
+
+/**
+ * What a ship at anchor wants.
+ * `sell`: it buys some of what the store has `most` of, at a price that goes up and down.
+ * `bring`: hand over some of one resource, or of what the store has `most` of.
+ * `swap`: its load of what there is least of, for goods of the village.
+ * `parts`: goods three times, another resource each time.
+ * `race`: food for the rowers; the prize comes when the race is over.
+ * `count`: do something this many times (`most` at most).
+ * `sight`: show somebody a building (tap it). `find`: look at a place on the map (tap it).
+ */
+export type ShipAsk =
+  | { do: 'sell' | 'swap' | 'parts' | 'race' | 'sight' | 'find' }
+  | { do: 'bring'; what: Stored | 'most' }
+  | { do: 'count'; stat: 'caught'; most: number };
+
+/**
+ * What a ship leaves behind, besides a little experience: coins, other goods,
+ * much more experience, every home happier for a while, a small decoration the
+ * player puts up, a rare fish for the fish book, or the running research or
+ * the longest improvement done sooner. Few give coins: stores fill up faster
+ * than purses do.
+ */
+export type ShipGift = 'coins' | 'goods' | 'xp' | 'glad' | 'decor' | 'fish' | 'research' | 'work';
+
+export interface ShipDef {
+  /** Who is on board. */
+  name: string;
+  /** What they say. {n}: how many. {what}: the resource. {gives}: the goods they give for it. {place}: the building. {part}: which of the parts. */
+  text: string;
+  emoji: string;
+  /** From this age on, 1 to 7. */
+  age: number;
+  ask: ShipAsk;
+  gives: ShipGift;
+  /** Only comes in a strong wind, or during a festival. */
+  during?: 'wind' | 'festival';
+  /** Comes more often than others (1 when left out). */
+  weight?: number;
+}
+
+export type ShipKind =
+  | 'trader' | 'bottle' | 'nets' | 'mast' | 'gardener' | 'cargo' | 'passenger' | 'guests' | 'fishmonger' | 'race' | 'players' | 'builders'
+  | 'scholar' | 'big_order' | 'explorers' | 'painter' | 'sun_ship' | 'fallen_star' | 'sky_ship';
+
+/** Every kind of ship. A new one is one more row (and its id above). Never remove a row: saves name them. */
+export const SHIPS: Record<ShipKind, ShipDef> = {
+  trader: { name: 'Trader', text: 'We buy {n} {what}. The price changes.', emoji: '🪙', age: 1, ask: { do: 'sell' }, gives: 'coins', weight: 2 },
+  bottle: { name: 'Message in a bottle', text: 'This bottle has a map in it. Find the place.', emoji: '✉️', age: 1, ask: { do: 'find' }, gives: 'decor' },
+  nets: { name: 'Fishing boat', text: 'Our net is torn. Please catch {n} fish for us.', emoji: '🐟', age: 1, ask: { do: 'count', stat: 'caught', most: 3 }, gives: 'xp' },
+  mast: { name: 'Damaged ship', text: 'Our mast is broken. We need {n} {what}.', emoji: '🔨', age: 1, ask: { do: 'bring', what: 'wood' }, gives: 'xp' },
+  gardener: { name: 'Gardener', text: 'I have something pretty for you, for {n} {what}.', emoji: '🌷', age: 1, ask: { do: 'bring', what: 'most' }, gives: 'decor' },
+  cargo: { name: 'Cargo ship', text: 'Take our {gives} for {n} {what}.', emoji: '📦', age: 2, ask: { do: 'swap' }, gives: 'goods', weight: 2 },
+  passenger: { name: 'Passenger', text: 'I came to see your {place}. Where is it?', emoji: '🧳', age: 2, ask: { do: 'sight' }, gives: 'glad' },
+  guests: { name: 'Festival guests', text: 'We came for the festival. Please bring {n} {what}.', emoji: '👥', age: 2, ask: { do: 'bring', what: 'food' }, gives: 'glad', during: 'festival', weight: 8 },
+  fishmonger: { name: 'Sea people', text: 'We have a rare fish for you, for {n} {what}.', emoji: '🎣', age: 2, ask: { do: 'bring', what: 'most' }, gives: 'fish' },
+  race: { name: 'Boat race', text: 'Good wind for a race! Our rowers need {n} {what}.', emoji: '🚣', age: 3, ask: { do: 'race' }, gives: 'decor', during: 'wind', weight: 8 },
+  players: { name: 'Musicians', text: 'We play for your village for {n} {what}.', emoji: '🎺', age: 3, ask: { do: 'bring', what: 'food' }, gives: 'glad' },
+  builders: { name: 'Builders', text: 'We can help with your work. We need {n} {what}.', emoji: '🚧', age: 3, ask: { do: 'bring', what: 'most' }, gives: 'work', weight: 2 },
+  scholar: { name: 'Scholar', text: 'I can help your school. I need {n} {what}.', emoji: '📖', age: 4, ask: { do: 'bring', what: 'most' }, gives: 'research', weight: 2 },
+  big_order: { name: 'Big order', text: 'We need {n} {what}. This is part {part} of 3.', emoji: '📋', age: 5, ask: { do: 'parts' }, gives: 'xp', weight: 3 },
+  explorers: { name: 'Explorers', text: 'We sail far away. We need {n} {what}.', emoji: '🧭', age: 5, ask: { do: 'bring', what: 'stone' }, gives: 'xp' },
+  painter: { name: 'Painter', text: 'I want to paint your {place}. Where is it?', emoji: '🎨', age: 6, ask: { do: 'sight' }, gives: 'decor' },
+  sun_ship: { name: 'Sun ship', text: 'We light up your village for {n} {what}.', emoji: '🌞', age: 6, ask: { do: 'bring', what: 'most' }, gives: 'glad' },
+  fallen_star: { name: 'Star watchers', text: 'A star fell near your village. Find it.', emoji: '🌟', age: 7, ask: { do: 'find' }, gives: 'xp' },
+  sky_ship: { name: 'Sky ship', text: 'Our sky ship has room for {n} {what}.', emoji: '☁️', age: 7, ask: { do: 'bring', what: 'most' }, gives: 'xp', weight: 2 },
+};
+
+/** Ships that want something at once, for each era (later ones keep to the last): one, and two from the fifth on. */
+export const SHIPS_AT_ONCE: readonly number[] = [1, 1, 1, 1, 2];
+/** The first one speaks to a village after so many seconds of its play. */
+export const SHIP_FIRST = 15 * 60;
+/** From one ship to the next at the same place, and the least there is between them. */
+export const SHIP_MIN_GAP = 6 * 60;
+export const SHIP_MAX_GAP = 10 * 60;
+export const SHIP_REST = 30;
+/** One nobody helps stops asking after this long. Nothing else happens. A big order waits as long for every part. */
+export const SHIP_STAY = 5 * 60;
+/** What a ship that trades pays above the worth of the goods it takes, in coins, for each era (later ones keep to the last). */
+export const SHIP_PAY: readonly number[] = [40, 120, 230, 400, 350, 480, 640];
+/** The goods any other ship asks for are worth about so many coins (see VALUE), for each era… */
+export const SHIP_WORTH: readonly number[] = [15, 50, 120, 250, 400, 600, 800];
+/** …or this share of what is there, when that is more: a full store gives more away… */
+export const SHIP_STORE_SHARE = 0.2;
+/** …and none ever asks for more than this share of what the store holds. */
+export const SHIP_MAX_SHARE = 1 / 3;
+/** Experience every ship brings, for each era, and how many times as much from one that gives it as its thanks. */
+export const SHIP_XP: readonly number[] = [4, 10, 20, 35, 45, 60, 80];
+export const SHIP_XP_GIFT = 3;
+/** Only what the village has within this many minutes, at what comes in now, is asked for. */
+export const SHIP_REACH_MINUTES = 4;
+/** A trader pays between these multiples of what the goods are worth, up and down once in SHIP_PRICE_CYCLE, in steps of SHIP_PRICE_STEP seconds. */
+export const SHIP_PRICE_MIN = 1.4;
+export const SHIP_PRICE_MAX = 2.4;
+export const SHIP_PRICE_CYCLE = 100;
+export const SHIP_PRICE_STEP = 10;
+/** The parts of a big order. */
+export const SHIP_PARTS = 3;
+/** How long a race of boats takes. */
+export const SHIP_RACE_SECONDS = 90;
+/** With a fishing dock or a boathouse ships give this much more: coins, goods and experience. */
+export const SHIP_DOCK_PAY = 0.15;
+/** A scholar's help is worth this much research, and that of builders this much of the longest improvement. */
+export const SHIP_RESEARCH_SECONDS = 2 * 60;
+export const SHIP_WORK_SECONDS = 2 * 60;
+/** What people come to see, besides what the festivals gave: any level of these. */
+export const SIGHTS: readonly BuildingKind[] = ['windmill', 'water_mill', 'clock_tower', 'fountain', 'statue', 'school', 'tavern', 'beehive', 'boathouse', 'market'];
+/** A place on a map from the sea lies this far from the town hall (tiles), and a tap this near finds it. */
+export const SHIP_FIND_MIN = 7;
+export const SHIP_FIND_MAX = 20;
+export const SHIP_FIND_REACH = 1.5;
+
 /** XP needed to reach each level; index 0 is level 1. */
 export const LEVEL_XP = [0, 40, 150, 450, 1100, 2400, 4500, 7500, 12000, 18000];
 export const MAX_LEVEL = LEVEL_XP.length;
@@ -1888,12 +2001,13 @@ export const FESTIVALS: Record<FestivalKind, FestivalDef> = {
 export const FESTIVAL_ORDER = Object.keys(FESTIVALS) as FestivalKind[];
 
 /** What fills the season's bar, and by how many points each: what the player does, never what the hands do on their own. */
-export type Deed = 'harvest' | 'collect' | 'fish' | 'wish' | 'improve' | 'research';
+export type Deed = 'harvest' | 'collect' | 'fish' | 'wish' | 'ship' | 'improve' | 'research';
 export const FESTIVAL_DEEDS: Record<Deed, { points: number; name: string; emoji: string }> = {
   harvest: { points: 1, name: 'Harvest a field', emoji: '🌾' },
   collect: { points: 1, name: 'Collect from a pen or a workplace', emoji: '🥚' },
   fish: { points: 4, name: 'Catch a fish', emoji: '🐟' },
   wish: { points: 8, name: 'Grant a wish', emoji: '😊' },
+  ship: { points: 8, name: 'Help a ship', emoji: '🚣' },
   improve: { points: 8, name: 'Finish an improvement', emoji: '🔨' },
   research: { points: 20, name: 'Learn a skill', emoji: '🏫' },
 };
@@ -1960,7 +2074,7 @@ export const TECH_LINES: readonly TechLine[] = ['farm', 'build', 'life'];
  * - `comfort`: how much more comfort a pretty thing gives. On a kind.
  * - `price`: how much less an improvement costs. On a resource.
  * - `time`: how much sooner. On 'build' (building and improving), 'research', or 'trade' (wishes, caravans, the merchant).
- * - `pay`: how much more. On 'orders' (the coins of wishes and caravans), or 'xp' (all experience).
+ * - `pay`: how much more. On 'orders' (the coins of wishes and caravans), 'ships' (what ships give), or 'xp' (all experience).
  * - `refund`: how much more of its price clearing a building gives back. On 'all'.
  * - `hands`: work done without a tap. On a family, or 'sow' (a field sows itself again). `by` is not read.
  * - `steady`: never slowed. On 'seasons' (crops) or 'weather' (everything). `by` is not read.

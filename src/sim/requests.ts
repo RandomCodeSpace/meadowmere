@@ -313,13 +313,18 @@ function clear(state: GameState, slot: RequestSlot): void {
   slot.readyAt = state.time + REQUEST_GAP * timeShare(state, 'trade');
 }
 
+/** Every home is happier for a while. */
+export function gladden(state: GameState): void {
+  const q = state.requests;
+  q.gladUntil = Math.min(state.time + REQUEST_GLAD_MAX, Math.max(state.time, q.gladUntil) + REQUEST_GLAD_SECONDS);
+}
+
 function grant(state: GameState, slot: RequestSlot, r: Request): void {
   clear(state, slot);
   state.coins += r.coins;
   state.stats.filled++;
   cheer(state, 'wish');
-  const q = state.requests;
-  q.gladUntil = Math.min(state.time + REQUEST_GLAD_MAX, Math.max(state.time, q.gladUntil) + REQUEST_GLAD_SECONDS);
+  gladden(state);
   const gift = state.stats.filled % REQUEST_GIFT_EVERY === 0 ? putGift(state, r.home) : null;
   state.events.push({ type: 'request', request: r, gift });
   addXp(state, r.xp);

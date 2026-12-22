@@ -1,7 +1,7 @@
 // Turning the game state into a small JSON object, a hand-carried backup code, and back.
 
 import {
-  BASE_KIND, BUILDINGS, CANAL_DIG_SECONDS, CROPS, ERAS, FESTIVALS, FESTIVAL_POINTS, FESTIVAL_SECONDS, FISH, REQUESTS, REQUEST_GLAD_MAX, REQUEST_SLOTS, REQUEST_STAY, type RequestKind, type FestivalKind, type FishKind, MAP_H, MAP_W, MAX_LEVEL, MAX_SPEED,
+  BASE_KIND, BUILDINGS, CANAL_DIG_SECONDS, CROPS, ERAS, FESTIVALS, FESTIVAL_POINTS, FESTIVAL_SECONDS, FISH, REQUESTS, REQUEST_GIFTS, REQUEST_GLAD_MAX, REQUEST_SLOTS, REQUEST_STAY, SHIPS, SHIP_FIRST, SHIP_MAX_GAP, SHIP_STAY, type RequestKind, type ShipKind, type FestivalKind, type FishKind, MAP_H, MAP_W, MAX_LEVEL, MAX_SPEED,
   MERCHANT_DEALS, OLD_CART_COST, OLD_CROPS, OLD_GOODS, OLD_HIVE_COINS, OLD_PLANK_WOOD, STORES, VALUE,
   WATER_VERSION, type BuildingKind, type CropKind, ORIGINAL_MAP_SIZE, PLOT_COUNT, PLOTS_X,
   PLOTS_Y, START_PLOT_X, START_PLOT_Y, OLD_PERKS, OLD_SCHOOL, TECHS, isKind, type Stored, type TechKind,
@@ -15,9 +15,9 @@ import { makeCaravanOrder, makeDeal } from './trade';
 import { settleNeeds } from './sim';
 import { inSea, isSeaPlace, readSeaFish, savedWaterVersion, seaOfSave, seaToSave } from './shore';
 import {
-  emptyFestivals, emptyRequests, emptyState, growWild, inBounds, insertBuilding, isStartPlot, plotColumn, plotIndex, plotRect, plotRow,
+  emptyFestivals, emptyRequests, emptyShips, emptyState, growWild, inBounds, insertBuilding, isStartPlot, plotColumn, plotIndex, plotRect, plotRow,
   tileIndex, townHall, townHallAt, TOWNHALL_X, TOWNHALL_Y,
-  type Building, type CanalPhase, type Festivals, type GameState, type MerchantDeal, type Order, type Request, type Stats,
+  type Building, type CanalPhase, type Festivals, type GameState, type MerchantDeal, type Order, type Request, type Ships, type Stats,
 } from './state';
 
 export const SAVE_VERSION = 1;
@@ -65,6 +65,11 @@ type SavedCaravan = [number, number, SavedOrder | 0];
 
 /** The festivals: [the bars of the four seasons, the season of the last, decorations won, the one that is on or 0, when it ends, the minute of the last points, its points]. */
 type SavedFestivals = [number[], number, FestivalKind[], FestivalKind | 0, number, number, number];
+
+/** A ship that wants something: [id, kind, until, goods or 0, how many, count from, building or 0, x, y, part, race began, coins, experience, goods it gives or 0, how many, a decoration or a fish it leaves or 0]. */
+type SavedShip = [number, ShipKind, number, Stored | 0, number, number, number, number, number, number, number, number, number, Stored | 0, number, BuildingKind | FishKind | 0];
+/** The ships: for each place at anchor when the next comes and who is there or 0; the kind of the last one or 0; and the presents that wait to be put up. */
+type SavedShips = [[number, SavedShip | 0][], ShipKind | 0, Partial<Record<BuildingKind, number>>];
 
 /** Longest order board a save may hold, and most kinds of goods an old order asked for. */
 const MAX_SAVED_SLOTS = 8;
@@ -121,6 +126,8 @@ export interface SaveData {
   rq?: SavedRequests;
   /** The season's festivals. Missing in saves from before them: such a village begins with the season it stands in. */
   fe?: SavedFestivals;
+  /** The ships that want something. Missing in saves from before them. */
+  fl?: SavedShips;
   /** The id the next wish or caravan's order gets. */
   oi?: number;
   m?: SavedMerchant;
@@ -265,6 +272,7 @@ export function serialize(state: GameState, now: number): SaveData {
       g: state.requests.gladUntil,
     },
     fe: savedFestivals(state.festivals),
+    fl: savedShips(state.ships),
     cv: [state.caravan.nextAt, state.caravan.leavesAt, state.caravan.order ? savedOrder(state.caravan.order) : 0],
     w: {
       b: riverBook(state),
@@ -299,6 +307,10 @@ export function serialize(state: GameState, now: number): SaveData {
 function savedRequest(r: Request): SavedRequest {
   return [r.id, r.kind, r.citizen, r.home, r.need, r.from, r.target, r.what ?? 0, r.tech ?? 0, r.until, r.coins, r.xp];
 }
+
+const savedShips = (s: Ships): SavedShips => [s.slots.map(({ nextAt, ship: v }) => [nextAt, v ? [
+  v.id, v.kind, v.until, v.what ?? 0, v.need, v.from, v.target, v.x, v.y, v.part, v.startedAt, v.coins, v.xp, v.gives ?? 0, v.count, v.prize ?? 0,
+] : 0]), s.last ?? 0, { ...s.gifts }];
 
 const savedFestivals = (f: Festivals): SavedFestivals => [[...f.bars], f.last, [...f.won], f.now ?? 0, f.until, f.minute, f.fresh];
 
@@ -613,7 +625,7 @@ export function deserialize(data: unknown, strict = false): GameState | null {
   if (!readWaterside(state, d.w, strict)) return null;
   if (!readResearch(state, d, strict) || !readKept(state, d, idShift, strict)) return null;
   if (!readTimers(state, d, idShift) || !readImprovements(state, d.im, idShift)) return null;
-  if (!readRequests(state, d.rq, idShift, strict) || !readFestivals(state, d.fe)) return null;
+  if (!readRequests(state, d.rq, idShift, strict) || !readFestivals(state, d.fe) || !readShips(state, d.fl, idShift, strict)) return null;
 
   // Villagers are not saved; they are put back at home. Doing so draws random
   // numbers for their clothes, which must not disturb the saved sequence.
@@ -971,6 +983,53 @@ function readRequests(state: GameState, raw: unknown, idShift: number, strict: b
       id: id as number, kind, citizen: citizen as number, home: homeId, need: need as number, from: from as number, target: about,
       what: (what || null) as Stored | null, tech: (tech || null) as TechKind | null,
       until: Math.min(until, state.time + REQUEST_STAY), coins: coins as number, xp: xp as number,
+    };
+    state.nextOrderId = Math.max(state.nextOrderId, (id as number) + 1);
+  }
+  return true;
+}
+
+/** Reads the ships. One that this version does not know, or that is about something no longer there, has sailed. */
+function readShips(state: GameState, raw: unknown, idShift: number, strict: boolean): boolean {
+  state.ships = emptyShips();
+  if (raw === undefined) return true;
+  if (!Array.isArray(raw) || raw.length !== 3) return false;
+  const [slots, last, gifts] = raw as unknown[];
+  const isKind = (v: unknown): v is ShipKind => typeof v === 'string' && Object.hasOwn(SHIPS, v);
+  if (!Array.isArray(slots) || slots.length > MAX_SAVED_SLOTS || (strict && last !== 0 && !isKind(last))) return false;
+  if (typeof gifts !== 'object' || gifts === null || Array.isArray(gifts)) return false;
+  for (const [kind, n] of Object.entries(gifts)) {
+    if (!isInt(n) || n < 0) return false;
+    if ((REQUEST_GIFTS as readonly string[]).includes(kind)) state.ships.gifts[kind as BuildingKind] = n;
+    else if (strict) return false;
+  }
+  state.ships.last = isKind(last) ? last : null;
+  for (const [i, entry] of (slots as unknown[]).entries()) {
+    if (!Array.isArray(entry) || entry.length !== 2 || !isFiniteNumber(entry[0]) || entry[0] < 0) return false;
+    const slot = state.ships.slots[i];
+    if (!slot) break;
+    slot.nextAt = Math.min(entry[0], Math.max(SHIP_FIRST, state.time + SHIP_MAX_GAP));
+    if (entry[1] === 0) continue;
+    const ship = entry[1] as unknown;
+    if (!Array.isArray(ship) || ship.length !== 16) return false;
+    const [id, kind, until, what, need, from, target, x, y, part, startedAt, coins, xp, gives, count, prize] = ship as unknown[];
+    if (![id, need, from, target, x, y, part, coins, xp, count].every((n) => isInt(n) && n >= 0) || ![until, startedAt].every((n) => isFiniteNumber(n) && n >= 0)) return false;
+    const ask = isKind(kind) ? SHIPS[kind].ask.do : null;
+    const thanks = isKind(kind) ? SHIPS[kind].gives : null;
+    const about = target === 0 ? 0 : (target as number) + idShift;
+    const sound = ask !== null && (id as number) >= 1 && (need as number) >= 1 && (what === 0 || isStored(what)) && (gives === 0 || isStored(gives))
+      && (what === 0) === (ask === 'count' || ask === 'sight' || ask === 'find') && (gives === 0) === (ask !== 'swap')
+      && (thanks === 'fish' ? typeof prize === 'string' && Object.hasOwn(FISH, prize) : thanks === 'decor' ? (REQUEST_GIFTS as readonly unknown[]).includes(prize) : prize === 0)
+      && (ask === 'sight' ? state.byId.has(about) : about === 0) && inBounds(x as number, y as number);
+    if (!sound) {
+      if (strict) return false;
+      continue;
+    }
+    slot.ship = {
+      id: id as number, kind: kind as ShipKind, until: Math.min(until as number, state.time + SHIP_STAY), what: (what || null) as Stored | null,
+      need: need as number, from: from as number, target: about, x: x as number, y: y as number, part: part as number, startedAt: startedAt as number,
+      coins: coins as number, xp: xp as number, gives: (gives || null) as Stored | null, count: count as number,
+      prize: (prize || null) as BuildingKind | FishKind | null,
     };
     state.nextOrderId = Math.max(state.nextOrderId, (id as number) + 1);
   }

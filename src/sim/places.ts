@@ -7,6 +7,7 @@ import { automated } from './hands';
 import {
   centreOf, cropStage, landError, placementError, plotRect, produceReady, townHall, waitsForRoom, type Building, type GameState,
 } from './state';
+import { shipsOf } from './ships';
 import { caravanHere, caravanStop, cartSpot, merchantHere, WAGON_H, WAGON_W } from './trade';
 
 /** Homes happier than this keep quiet about what they miss. */
@@ -14,7 +15,7 @@ export const CONTENT = 60;
 /** Things to collect closer together than this (tiles) are one place to go to. */
 const CLUSTER = 7;
 
-export type PlaceKind = 'ready' | 'stuck' | 'home' | 'caravan' | 'merchant' | 'land';
+export type PlaceKind = 'ready' | 'stuck' | 'home' | 'caravan' | 'merchant' | 'chart' | 'land';
 
 export interface Place {
   /** Middle of the place, in tiles. */
@@ -94,6 +95,7 @@ export function places(state: GameState): Record<PlaceKind, Place[]> {
     home: homes.map((h) => h.place),
     caravan: stop ? [{ ...centreOf(stop), count: 1 }] : [],
     merchant: cart ? [{ x: cart.x + WAGON_W / 2, y: cart.y + WAGON_H / 2, count: 1 }] : [],
+    chart: shipsOf(state).flatMap((s) => (s.place ? [{ ...s.place, count: 1 }] : [])),
     land,
   };
 }

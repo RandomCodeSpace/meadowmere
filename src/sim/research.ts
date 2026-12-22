@@ -99,8 +99,8 @@ export const reachMore = (state: Knows, kind: BuildingKind): number => sumList(s
 export const comfortMore = (state: Knows, kind: BuildingKind): number => sumList(state, COMFORT_FOR[kind]);
 /** Points of happiness for every home, more after dark. */
 export const happyMore = (state: Knows, night: boolean): number => sumOne(state, 'happy', 'day') + (night ? sumOne(state, 'happy', 'night') : 0);
-/** How much more coins an order pays, or how much more experience everything gives. */
-export const payMore = (state: Knows, what: 'orders' | 'xp'): number => sumOne(state, 'pay', what);
+/** How much more coins an order or a ship pays, or how much more experience everything gives. */
+export const payMore = (state: Knows, what: 'orders' | 'ships' | 'xp'): number => sumOne(state, 'pay', what);
 /** How much more of its price clearing a building gives back. */
 export const refundMore = (state: Knows): number => sumOne(state, 'refund', 'all');
 /** How much more the store holds: of everything, and of one resource on top. */

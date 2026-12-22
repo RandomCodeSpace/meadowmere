@@ -26,6 +26,7 @@ import { GoalsView } from './goals';
 import { HallView, type HallTurn } from './hall';
 import { labelHtml, type Label, type LabelAct } from './labels';
 import { MoodView } from './mood';
+import { ShipsView } from './ships';
 import { MerchantView, OrdersView, type StallHost, type StallId } from './orders';
 import { Panel, type PanelView } from './panel';
 import { orderSource, removalDetails } from './play';
@@ -87,6 +88,8 @@ export interface HudHandlers {
   fill(id: number): void;
   /** Helps with a villager's wish: opens what it needs, or goes to them. */
   wish(id: number): void;
+  /** Hands over what a ship asks for, or goes to the place it is about. */
+  ship(id: number): void;
   /** Makes the travelling merchant's deal once. */
   swap(): void;
   /** The button of the label over something in the village. */
@@ -175,6 +178,7 @@ export class Hud {
       fill: (id) => handlers.fill(id),
       wish: (id) => handlers.wish(id),
       swap: () => handlers.swap(),
+      ship: (id) => handlers.ship(id),
       festival: (kind) => this.putUp(kind),
       source: (what) => this.showSource(what),
     };
@@ -210,6 +214,11 @@ export class Hud {
       else this.open(new GoalsView(baseUrl, (id) => {
         if (id === 'festival') {
           this.showStall('festival');
+          return;
+        }
+        const ship = /^ship-(\d+)$/.exec(id);
+        if (ship) {
+          this.showShips(Number(ship[1]));
           return;
         }
         const wish = /^wish-(\d+)$/.exec(id);
@@ -585,11 +594,11 @@ export class Hud {
 
   // ---- Trade, the fish book and automation ---------------------------------------------
 
-  /** `first` is the wish that was tapped. */
+  /** `first` is the wish or the ship that was tapped. */
   private showStall(id: StallId, first = 0): void {
     const host = this.stallHost;
     this.open(id === 'orders' ? new OrdersView(host, first) : id === 'merchant' ? new MerchantView(host)
-      : id === 'festival' ? new FestivalView(host, this.baseUrl)
+      : id === 'ships' ? new ShipsView(host, first) : id === 'festival' ? new FestivalView(host, this.baseUrl)
       : new FishBookView(host));
   }
 
@@ -603,6 +612,9 @@ export class Hud {
 
   /** The wishes and the caravan's order; the wish `first` in front. */
   showOrders(first = 0): void { this.showStall('orders', first); }
+
+  /** What the ships at anchor want; the ship `first` in front. */
+  showShips(first = 0): void { this.showStall('ships', first); }
 
   private putUp(kind: FestivalKind): void {
     if (!this.state) return;

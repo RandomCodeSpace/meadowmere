@@ -8,6 +8,7 @@ import {
 import { VISITABLE, removeCitizenOf, spawnCitizen, stepCitizens } from './citizens';
 import { populationCap } from './eras';
 import { festivity, stepFestivals } from './festivals';
+import { stepShips } from './ships';
 import { stepHands } from './hands';
 import { checkQuests } from './quests';
 import { comfortMore, happyMore, reachMore, stepResearch } from './research';
@@ -271,6 +272,7 @@ function needsTick(state: GameState): void {
   state.happiness = state.population > 0 ? weighted / state.population : homes > 0 ? potential / homes : 50;
   stepTrade(state);
   stepRequests(state);
+  stepShips(state);
   stepFestivals(state);
   checkQuests(state);
 }

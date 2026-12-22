@@ -4,7 +4,7 @@
 
 import { icon, iconName, type IconName } from '../icons';
 import {
-  BUILDINGS, CANAL_DIG_SECONDS, FESTIVALS, IRRIGATION_GROWTH, IRRIGATION_RADIUS, NEED_INFO, REFUND, ROCK_STONE, TREE_REGROW_SECONDS, TREE_WOOD,
+  BUILDINGS, CANAL_DIG_SECONDS, IRRIGATION_GROWTH, IRRIGATION_RADIUS, NEED_INFO, REFUND, ROCK_STONE, TREE_REGROW_SECONDS, TREE_WOOD,
   type Trade,
 } from '../sim/defs';
 import { animalInfo, cropInfo, decorInfo, isClearableNature, isDecorOrPath, natureInfo, petInfo, villagerInfo } from '../sim/inspect';
@@ -127,8 +127,8 @@ function water(state: GameState, gx: number, gy: number, wx: number, wy: number)
 /** A crop, something that grows wild, a path or a decoration. */
 function standing(state: GameState, b: Building): Label | null {
   const name = BUILDINGS[b.kind].name.toLowerCase();
-  // What a festival gave is never lost.
-  const [text, label] = Object.hasOwn(FESTIVALS, b.kind) ? ['Put away', `Put the ${name} away`] : ['Clear', `Clear the ${name}`];
+  // What somebody gave is never lost.
+  const [text, label] = BUILDINGS[b.kind].gift ? ['Put away', `Put the ${name} away`] : ['Clear', `Clear the ${name}`];
   const clear = (gains: Fact[]): Label['action'] => ({ act: 'clear', text, icon: 'sweep', label, gains });
   if (b.kind === 'field' && b.crop) {
     const c = cropInfo(state, b);

@@ -291,7 +291,7 @@ export function formatTextReport(
       pad('strategy', 14), pad('wishes', 6, true), pad('missed', 6, true), pad('wish$', 7, true),
       pad('sold$', 7, true), pad('merch$', 7, true), pad('bought$', 7, true), pad('trades', 6, true),
       pad('harv', 5, true), pad('coll', 5, true), pad('caravn', 6, true), pad('carav$', 7, true),
-      pad('festiv', 6, true), pad('after', 6, true),
+      pad('festiv', 6, true), pad('after', 6, true), pad('ships', 6, true), pad('left', 5, true), 'coins of ships and of wishes as a share of all coins, by era',
     ].join(' '),
   );
   for (const agg of report.strategies) {
@@ -312,6 +312,15 @@ export function formatTextReport(
         pad(m((r) => r.trade.caravanCoins ?? 0), 7, true),
         pad(m((r) => r.trade.festivals.length), 6, true),
         pad(`${m((r) => median(r.trade.festivals))}m`, 6, true),
+        pad(m((r) => r.trade.shipsHelped), 6, true),
+        pad(m((r) => r.trade.shipsMissed), 5, true),
+        [0, 1, 2, 3, 4].map((era) => {
+          const share = (of: (t: RunSummary['trade']) => number[]): string => `${Math.round(100 * median(agg.runs.flatMap(({ trade: t }) => {
+            const all = (t.taxes[era] ?? 0) + (t.shipGain[era] ?? 0) + (t.paid[era] ?? 0);
+            return all > 0 ? [(of(t)[era] ?? 0) / all] : [];
+          })))}%`;
+          return agg.runs.some((r) => r.trade.taxes[era]) ? `${share((t) => t.shipGain)}/${share((t) => t.paid)}` : '-';
+        }).join(' '),
       ].join(' '),
     );
   }

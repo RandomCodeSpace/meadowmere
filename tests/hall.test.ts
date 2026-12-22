@@ -144,10 +144,10 @@ describe('the goal flag', () => {
     state.stats.filled = 4;
     state.festivals.bars[0] = FESTIVAL_POINTS / 4;
     const festival = { id: 'festival', text: 'Kite Festival', have: 25, need: 100 };
-    expect(wishesOf(state, '/')).toMatchObject([{ id: 'goal', text: 'Grant 10 wishes', have: 4, need: 10, reward: [{ icon: 'coins', count: 250 }] }, festival]);
+    expect(wishesOf(state, '/')).toMatchObject([{ id: 'goal', text: 'Grant 10 wishes', have: 4, need: 10, reward: [{ icon: 'coins', text: '+250' }] }, festival]);
     // What villagers wish for stands beside it, also when every goal is done, and the season's festival at the end.
     ask(state, 'wood', 7);
-    const wish = { text: 'I need 7 wood for repairs.', have: 0, need: 7, give: false, reward: [{ icon: 'coins', count: 100 }, { icon: 'star', count: 5 }] };
+    const wish = { text: 'I need 7 wood for repairs.', have: 0, need: 7, give: false, reward: [{ icon: 'coins', text: '+100' }, { icon: 'star', text: '+5' }] };
     expect(wishesOf(state, '/')).toMatchObject([{ id: 'goal' }, wish, festival]);
     state.quest = QUESTS.length;
     state.wood = 9;

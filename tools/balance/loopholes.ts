@@ -7,7 +7,7 @@
 import {
   BUILDINGS, CANAL_DIG_SECONDS, CROPS, ERAS, LEAVE_SECONDS, MAX_LEVEL, REFUND, REQUESTS, REQUEST_MINUTE_BASE, REQUEST_MINUTE_PER_LEVEL, STORES, TREE_REGROW_SECONDS,
   VALUE, isKind, type BuildingDef, type BuildingKind, type Stored,
-  FESTIVAL_ORDER,
+  FESTIVAL_ORDER, REQUEST_GIFTS, SHIP_PAY, SHIP_PRICE_MAX,
 } from '../../src/sim/defs';
 import { finishDig } from '../../src/sim/citizens';
 import { QUESTS, checkQuests } from '../../src/sim/quests';
@@ -18,7 +18,9 @@ import {
   cancelImprovement, cancelOrFillCanal, finishImprovement, insertBuilding, markCanal, newGame, onWildLand, paidFor, placeBuilding, plantCrop,
   produceReady, refreshCapacity, refundOf, removeBuilding, stepConstruction, tileIndex, townHall, upgradeBuilding, upgradeError,
   type Building, type Cost, type GameState,
+  limitOf,
 } from '../../src/sim/state';
+import { makeShip, shipMore, stepShips } from '../../src/sim/ships';
 import { cheer, stepFestivals } from '../../src/sim/festivals';
 import { makeRequest, stepRequests } from '../../src/sim/requests';
 import { payMore, refundMore } from '../../src/sim/research';
@@ -338,6 +340,42 @@ export function runLoopholeHunt(
         id: 'festival_twice', category: 'festivals', kind: 'gain', severity: 'high', stateLabel: last.label,
         title: 'More than one festival in a season', steps: ['fill the bar again and again'], amounts: `${begun} festivals`,
       });
+    }
+  }
+
+  // ---- 6c. Ships: one gives no more than its pay above what it took, one that is left alone costs nothing, and a present is only put away ----
+  {
+    const s = rich(last.save);
+    for (let i = 0; i < 400; i++) {
+      s.ships.last = null;
+      for (const slot of s.ships.slots) slot.ship = null;
+      for (const what of STORES) s[what] = limitOf(s, what) / 2;
+      const ship = makeShip(s);
+      if (!ship?.what || (ship.coins === 0 && !ship.gives)) continue;
+      const gain = (ship.gives ? ship.count * VALUE[ship.gives] : ship.coins * SHIP_PRICE_MAX) - ship.need * VALUE[ship.what];
+      const most = Math.max(...SHIP_PAY) * shipMore(s) * Math.max(1, SHIP_PRICE_MAX - 1);
+      if (gain > most + 1) {
+        add({
+          id: `ship_${ship.kind}_gain`, category: 'ships', kind: 'gain', severity: 'high', stateLabel: last.label,
+          title: 'A ship pays more than its table says', steps: [`help ${ship.kind}`], amounts: `${Math.round(gain)} coins above ${Math.round(most)}`,
+        });
+      }
+    }
+    s.ships.slots[0]!.ship = makeShip(s);
+    probe(s, 'ship_ignored', 'ships', last.label, ['let a ship sail'], () => {
+      for (const slot of s.ships.slots) if (slot.ship) slot.ship.until = 0;
+      stepShips(s);
+      return true;
+    });
+    for (const kind of REQUEST_GIFTS) s.ships.gifts[kind] = 1;
+    probe(s, 'present_churn', 'ships', last.label, ['put up a present', 'put it away'], () => {
+      for (const kind of REQUEST_GIFTS) {
+        const b = put(s, kind);
+        if (b) removeBuilding(s, b.id);
+      }
+    });
+    if (REQUEST_GIFTS.some((kind) => s.ships.gifts[kind] !== 1)) {
+      add({ id: 'present_twice', category: 'ships', kind: 'gain', severity: 'high', stateLabel: last.label, title: 'A present becomes two, or none', steps: ['put it up', 'put it away'], amounts: JSON.stringify(s.ships.gifts) });
     }
   }
 

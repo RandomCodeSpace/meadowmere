@@ -1,11 +1,12 @@
 // The goal flag's strip: what the village could do next, one card each: the
-// current goal, then what villagers wish for, and the season's festival.
+// current goal, then what villagers and ships wish for, and the season's festival.
 
 import { icon, iconName, type IconName } from '../icons';
 import { BUILDINGS, FESTIVALS } from '../sim/defs';
 import { festivalOf } from '../sim/festivals';
 import { currentQuest } from '../sim/quests';
 import { requestsOf } from '../sim/requests';
+import { shipsOf } from '../sim/ships';
 import type { GameState } from '../sim/state';
 import { pictureOf } from './build';
 import { escapeHtml, number, setText } from './dom';
@@ -19,20 +20,24 @@ export interface Wish {
   text: string;
   have: number;
   need: number;
-  reward: { icon: IconName; count: number }[];
+  reward: { icon: IconName; text: string }[];
   /** All it asks for is there: one tap grants it. */
   give?: boolean;
 }
 
 export function wishesOf(state: GameState, baseUrl: string): Wish[] {
-  const asked = requestsOf(state).map((r): Wish => ({
+  const asked: Wish[] = requestsOf(state).map((r): Wish => ({
     id: `wish-${r.id}`, picture: icon(iconName(r.emoji)), text: r.text, have: r.have, need: r.need, give: r.give,
-    reward: [{ icon: 'coins', count: r.coins }, { icon: 'star', count: r.xp }],
+    reward: [{ icon: 'coins', text: `+${number(r.coins)}` }, { icon: 'star', text: `+${number(r.xp)}` }],
   }));
+  asked.push(...shipsOf(state).map((s): Wish => ({
+    id: `ship-${s.id}`, picture: icon(iconName(s.emoji)), text: s.text, have: s.have, need: s.need,
+    reward: s.gains.map((g) => ({ icon: iconName(g.emoji), text: g.text })),
+  })));
   const { kind: next, share, wait, left } = festivalOf(state);
   if (wait === 0 && left === 0) asked.push({
     id: 'festival', picture: pictureOf(next, state.era, baseUrl), text: FESTIVALS[next].name,
-    have: Math.floor(share * 100), need: 100, reward: [{ icon: 'festival', count: 1 }],
+    have: Math.floor(share * 100), need: 100, reward: [{ icon: 'festival', text: '+1' }],
   });
   const goal = currentQuest(state);
   if (!goal) return asked;
@@ -40,7 +45,7 @@ export function wishesOf(state: GameState, baseUrl: string): Wish[] {
   const kind = quest.building ?? (quest.era !== undefined ? 'townhall' : null);
   return [{
     id: 'goal', picture: kind && BUILDINGS[kind] ? pictureOf(kind, state.era, baseUrl) : icon('goal'),
-    text: quest.text, have: current, need: target, reward: [{ icon: 'coins', count: quest.reward }],
+    text: quest.text, have: current, need: target, reward: [{ icon: 'coins', text: `+${number(quest.reward)}` }],
   }, ...asked];
 }
 
@@ -58,7 +63,7 @@ export class GoalsView implements PanelView {
       who: icon('goal'),
       middle: wishes.length ? wishes.map((w) => `<button class="wish" data-act="follow" data-wish="${w.id}" aria-label="${escapeHtml(spoken(w))}">`
         + `${w.picture}<span><b class="text">${escapeHtml(w.text)}</b><span class="line"><span class="bar"><i data-dyn="fill-${w.id}"></i></span><b data-dyn="count-${w.id}"></b>`
-        + `${w.reward.map((r) => `<span class="cost">${icon(r.icon)}<b>+${number(r.count)}</b></span>`).join('')}</span></span><span class="chip">${w.give ? 'Give' : 'Go'}</span></button>`).join('')
+        + `${w.reward.map((r) => `<span class="cost">${icon(r.icon)}<b>${r.text}</b></span>`).join('')}</span></span><span class="chip">${w.give ? 'Give' : 'Go'}</span></button>`).join('')
         : '<p class="about">Every goal is done. The village is yours to shape.</p>',
     }));
     for (const w of wishes) {

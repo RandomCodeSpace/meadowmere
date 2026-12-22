@@ -30,12 +30,13 @@ what it does ("Erase it"), close means no, and it takes no yes in its first mome
 |---|---|
 | the town hall | the next hall: one tile per group with its count, villagers, happiness, level and the price |
 | the school | what it teaches, see below |
-| the goal's flag | what the village asks for now and what villagers wish for, with the season's festival last, each with "Go", or "Give" when the goods are there (a new player's flag shows the way at once) |
+| the goal's flag | what the village asks for now and what villagers wish for, with the ships that want something and the season's festival last, each with "Go", or "Give" when the goods are there (a new player's flag shows the way at once) |
 | a villager with a letter | the wishes, theirs first: what each asks for, what it brings, and "Give" or "Show me" |
 | the level | the season, the coming weather, what grows faster and slower now |
 | the face | happiness: what lifts it and which need falls short |
 | the gear | Settings: Play, Looks, Village and Cloud |
-| the clipboard | what villagers wish for, a caravan's order first; over the strip the season's festival, the merchant while he is here and the fish book |
+| the clipboard | what villagers wish for, a caravan's order first; over the strip the ships while one wants something, the season's festival, the merchant while he is here and the fish book |
+| the sign over a ship | the ships that want something, that one first: what each asks for, what it gives, how long it waits, and "Give" or "Show me" |
 | the map | the whole world, see below |
 | something small in the village | a label straight over it |
 

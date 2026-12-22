@@ -9,7 +9,7 @@ import { loadLand } from './render/terrain';
 import { GameRenderer, MAX_SPAN } from './render/renderer';
 import { greetCitizen, setStressWalkers } from './sim/citizens';
 import {
-  BASE_KIND, BUILDINGS, CROPS, ERAS, FESTIVALS, FISH,
+  BASE_KIND, BUILDINGS, CROPS, ERAS, FESTIVALS, FISH, SHIPS,
   MAP_H, MAP_W, REGION_INFO, TECHS, TICK, isKind, type BuildingKind, type CropKind, type TechKind,
 } from './sim/defs';
 import { SEA_VERSION } from './sim/coast';
@@ -38,6 +38,7 @@ import {
 } from './sim/state';
 import { Guide, goalBlocker, goalMood, goalSite, goalTool, goalWaiting, guideStep, handStep, type GuideContext } from './ui/guide';
 import { giveRequest, requestOf, requestsOf } from './sim/requests';
+import { findPlace, giveShip, shipsOf, showSight } from './sim/ships';
 import { caravanHere, fillOrder, merchantHere, swapWithMerchant } from './sim/trade';
 import { Hud, type Tool } from './ui/hud';
 import { labelOf, type LabelAct, type LabelTarget } from './ui/labels';
@@ -311,6 +312,7 @@ class Game {
       fill: (id) => this.fill(id),
       wish: (id) => this.wish(id),
       swap: () => this.swap(),
+      ship: (id) => this.helpShip(id),
       bubbleAction: (act) => this.onBubbleAction(act),
       click: () => {
         this.audio.unlock();
@@ -349,9 +351,11 @@ class Game {
         if (kind === 'hall') this.goHome();
         else this.goTo(place);
         if (kind === 'goal') this.guide.ask();
+        if (kind === 'ship') this.hud.showShips();
       },
       leave: () => this.flyBack(),
       goal: () => goalPlace(this.state),
+      ships: () => renderer.shipPlaces(this.state),
       edit: () => {
         this.flyBack();
         this.edit();
@@ -1366,6 +1370,32 @@ class Game {
     this.audio.play('harvest', { pitch: 1.25 });
   }
 
+  /** Helps a ship: hands over the goods, or goes to what it is about. The thanks come with the event (see `handleEvents`). */
+  private helpShip(id: number): void {
+    const ship = shipsOf(this.state).find((s) => s.id === id);
+    if (!ship) return;
+    if (ship.what) {
+      const given = giveShip(this.state, id);
+      if (given?.startedAt) this.audio.play('movein');
+      return;
+    }
+    const building = this.state.byId.get(ship.building);
+    if (building) {
+      const c = centreOf(building);
+      // Only there: the tap on it is what shows it.
+      this.goTo({ x: c.x, y: c.y, count: 1 });
+      this.reactBuilding(building);
+      this.hud.toast(`Tap the ${BUILDINGS[building.kind].name}`, 'info');
+    } else if (ship.place) {
+      this.goTo({ ...ship.place, count: 1 });
+      this.hud.toast('Tap the place on the map', 'info');
+    } else {
+      this.setTool({ type: 'none' });
+      this.select(null);
+      this.hud.toast('Tap a fish near a jetty, a dock or a bridge', 'info');
+    }
+  }
+
   /** Grants the wish or fills the caravan's order with this id: only the one the button showed, and only once. */
   private fill(id: number): void {
     const order = fillOrder(this.state, id);
@@ -1512,7 +1542,7 @@ class Game {
     }, this.state.era);
     if (gains) this.float(c.x, c.y, 0.8, gains);
     if (siteKind) this.hud.toast(`🚧 ${BUILDINGS[siteKind].name} cancelled${gains ? ` (${gains})` : ''}`, 'info');
-    if (Object.hasOwn(FESTIVALS, b.kind)) this.hud.toast(`${def.name} waits in Build, under Pretty`, 'info');
+    if (def.gift) this.hud.toast(`${def.name} waits in Build, under Pretty`, 'info');
     if (this.selected === b) this.select(null);
   }
 
@@ -1760,6 +1790,19 @@ class Game {
       return;
     }
 
+    // A ship at anchor that wants something, and the place on a map from the sea.
+    if (touched.ship !== undefined) {
+      this.select(null);
+      this.audio.play('tap');
+      this.hud.showShips(this.state.ships.slots[touched.ship]?.ship?.id);
+      return;
+    }
+    if (findPlace(this.state, touched.chart?.x ?? p.gx, touched.chart?.y ?? p.gy)) {
+      this.select(null);
+      this.closeBubble();
+      return;
+    }
+
     // The letter over a villager with a wish.
     if (touched?.citizen) {
       this.select(null);
@@ -1845,6 +1888,7 @@ class Game {
       return;
     }
     if (under) {
+      if (!touched.marker) showSight(this.state, under.id);
       this.touch(under, touched.marker);
       return;
     }
@@ -2012,6 +2056,21 @@ class Game {
             this.renderer.heartBurst(c.x, c.y, 1.4, 3);
           }
           this.hud.toast(`😊 Thank you!  +${request.coins} 🪙 +${request.xp} ⭐${gift ? `  ${BUILDINGS[gift].emoji} A present: ${BUILDINGS[gift].name}` : ''}`, 'good');
+          this.audio.play('quest');
+          break;
+        }
+        case 'ship': {
+          const { ship, coins, gains } = event;
+          if (coins < 0) {
+            this.hud.toast('🚣 A ship by the coast wants to talk to you', 'good');
+            this.audio.play('movein');
+            break;
+          }
+          if (ship.x || ship.y) this.renderer.sparkleBurst(ship.x + 0.5, ship.y + 0.5, 0.4, 10);
+          if (SHIPS[ship.kind].gives === 'decor') this.hud.toast('Your present waits in Build, under Pretty', 'info');
+          const target = this.state.byId.get(ship.target);
+          if (target) this.renderer.heartBurst(centreOf(target).x, centreOf(target).y, 1.4, 3);
+          this.hud.toast(`${SHIPS[ship.kind].emoji} Thank you!  ${gains.map((g) => `${g.text} ${g.emoji}`).join(' ')}`, 'good');
           this.audio.play('quest');
           break;
         }
