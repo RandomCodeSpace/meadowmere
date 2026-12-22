@@ -18,6 +18,9 @@ export const CHANGELOG: ChangeEntry[] = [
     date: '22 December',
     items: [
       'Every building now shows by its colour what it is for: green for services, blue for workshops, gold for the farm, rose for animals, brown for stores and plum for the town hall. Homes keep calm roofs.',
+      'The sea now lies in the east and snowy mountains stand behind the valley, with beaches, ships and a lighthouse.',
+      'You see every weather on land and sea: fog rolls in, storms light the peaks, wind bends the trees, snow whitens it all.',
+      'A new village has a harbour bay next to the town, with fish of its own and room for a fishing dock. Every village keeps all its land.',
       'Tap your town hall to see what the next one waits for. Tap a tile there to go to a building that is behind.',
       'Tap the flag for what your village asks for, the level for season and weather, and the face for happiness.',
       'Trees, bushes and rocks look natural: leafy crowns, layered pines and weathered stone. Pines stay green in autumn.',
@@ -33,6 +36,7 @@ export const CHANGELOG: ChangeEntry[] = [
       'Rearrange your village for free. Tap the hammer on the map, or Move on a building, then drag it where you like.',
       'In edit mode, put buildings, paths and fences into the tray while you make room. Nothing changes until you tap Done.',
       'The map button opens a map of your valley. Tap a place to go there, or a button to find ripe crops, unhappy homes, land for sale or the caravan.',
+      'A tap on a fish catches it, even with a duck swimming beside it.',
       'A tap now opens the building you see, even in a crowded village. Tap twice to zoom in, and twice again to zoom out.',
       'Swipe through the Build cards. Slide a building to the edge of the screen to move the map along.',
       'New pictures for crops, goods, tools and moods, made like the village itself.',

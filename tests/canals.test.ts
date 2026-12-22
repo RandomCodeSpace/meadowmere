@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  BUILDINGS, CANAL_DIG_SECONDS, CROPS, IRRIGATION_GROWTH, MAP_H, MAP_W, RAIN_GROWTH, REFUND, TICK, WATER_VERSION,
+  BUILDINGS, CANAL_DIG_SECONDS, CROPS, IRRIGATION_GROWTH, MAP_H, MAP_W, RAIN_GROWTH, REFUND, RING, TICK, WATER_VERSION,
 } from '../src/sim/defs';
 import { spawnCitizen } from '../src/sim/citizens';
 import { findPath } from '../src/sim/path';
@@ -57,7 +57,8 @@ describe('water generation v2 and save compatibility', () => {
       for (let y = 0; y < MAP_H; y++) {
         for (let x = 0; x < MAP_W; x++) {
           const i = tileIndex(x, y);
-          if (state.water[i] && !v1[i]) expect(regionAt(x, y)).toBe('valley');
+          // Outside the valley, only the sea and the river in the east are new.
+          if (state.water[i] && !v1[i] && x < MAP_W - RING) expect(regionAt(x, y)).toBe('valley');
         }
       }
     }
