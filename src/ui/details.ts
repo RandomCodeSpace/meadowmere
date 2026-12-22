@@ -52,7 +52,7 @@ const paceNote = (pace: string): string => {
 export function quietHtml(b: Building): string {
   const work = b.construction?.kind ?? b.improvement?.to;
   const clear = work ? `${b.construction ? 'Cancel' : 'Stop'} work on ${BUILDINGS[work].name}` : `Clear ${BUILDINGS[b.kind].name}`;
-  return `<span class="quiets">${button('quiet', 'move', 'Move', icon('glove'))}`
+  return `<span class="quiets">${button('quiet', 'move', 'Move', icon('move'))}`
     + `${!work && BUILDINGS[b.kind].removable === false ? '' : button('quiet', 'remove', clear, icon('sweep'))}</span>`;
 }
 
