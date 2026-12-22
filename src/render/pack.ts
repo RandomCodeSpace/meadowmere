@@ -77,8 +77,6 @@ export const EXTRA_MODELS = [
   'land_sign',
   // The lighthouse on its cape (src/render/harbour.ts).
   'lighthouse',
-  // The ship of each age the village can reach (see LAST_AGE in src/sim/looks.ts).
-  'ship_a1', 'ship_a2', 'ship_a3', 'ship_a4', 'ship_a5',
   // Scenery beyond the valley: the rest of it is made in the game (src/render/border.ts).
   'road_sign_west',
 ] as const;
@@ -94,7 +92,7 @@ export const LIT_COLORS: readonly number[] = [
   0xffce71, // the bakery's shop window
   0xffdc76, 0xffd46b, // lamp post and lantern post glass
   0xffd65a, 0xfff0b8, 0xffd98a, // flames, light bulbs and rings of light (art/agekit.py)
-  0x6ff0f2, // the glow of the last age
+  0x7cc8e7, // the glass of the last two ages
 ];
 
 /**
@@ -104,7 +102,11 @@ export const LIT_COLORS: readonly number[] = [
  */
 export const OWN_LIGHTS: readonly number[] = [
   0x1fd868, 0x1e62ff, 0xff6a1f, 0xf2e600, // services, workshops, stores, farm
+  0x6ff0f2, // the rings of light of the last age
 ];
+
+/** Sun panels: they are warm, so no snow lies on them and a snowed-in Green City still shows its roofs. */
+export const SNOW_FREE_COLORS: readonly number[] = [0x20426b, 0x7fa8d6, 0x2c5688];
 
 /** The building a model draws, or null for a model that is no building of its own (a moving part, a crop, a tree). */
 export function modelKind(name: string): BuildingKind | null {
@@ -129,8 +131,8 @@ export function allModelKeys(): string[] {
     const animal = BUILDINGS[kind].produce?.animal;
     if (animal) keys.push(...ANIMAL_VARIANTS[animal]);
   }
-  // What drives on the paths, and the merchant's vehicle.
-  for (let age = 1; age <= LAST_AGE; age++) keys.push(vehicleModel(age), merchantModel(age), caravanModel(age - 1));
+  // What drives on the paths, the merchant's and the caravan's vehicles, and the ships off the coast.
+  for (let age = 1; age <= LAST_AGE; age++) keys.push(vehicleModel(age), merchantModel(age), caravanModel(age - 1), `ship_a${age}`);
   // Look-alikes of homes, trees and rocks, and the villagers' other bodies and heads.
   for (const variants of Object.values(MODEL_VARIANTS)) keys.push(...variants!);
   for (let age = 1; age <= LAST_AGE; age++) for (const name of [...CITIZEN_BODIES, ...CITIZEN_HEADS]) keys.push(citizenModel(name, age));
@@ -186,6 +188,8 @@ export interface PackEntry {
   lit?: number[];
   /** Those that glow in a colour of their own (see OWN_LIGHTS), if any. */
   own?: number[];
+  /** Those that keep free of snow (see SNOW_FREE_COLORS), if any. */
+  bare?: number[];
 }
 
 export interface PackedModel {
@@ -195,7 +199,7 @@ export interface PackedModel {
   normals: Float32Array;
   /** Linear RGB, as the shared material expects. */
   colors: Float32Array;
-  /** Per vertex, 1 where it glows after dark (see LIT_COLORS), 2 where it does so in its own colour (OWN_LIGHTS); null when nothing does. */
+  /** Per vertex, 1 where it glows after dark (see LIT_COLORS), 2 where it does so in its own colour (OWN_LIGHTS), 3 where no snow lies (SNOW_FREE_COLORS); null when there is none of these. */
   lit: Uint8Array | null;
 }
 
@@ -263,7 +267,7 @@ export function decodePack(buffer: ArrayBuffer): PackedModel[] {
       || !isNonNegInt(e.v) || !isNonNegInt(e.p) || !isNonNegInt(e.n) || !isNonNegInt(e.c)
       || (e.part !== undefined && (!e.part || !isVec3(e.part.pivot) || !isVec3(e.part.axis) || !isVec3(e.part.offset)))
       || !isVec3(e.min) || !isVec3(e.max)
-      || [e.lit, e.own].some((list) => list !== undefined && (!Array.isArray(list) || !list.every((i) => isNonNegInt(i) && i < e.c!)))
+      || [e.lit, e.own, e.bare].some((list) => list !== undefined && (!Array.isArray(list) || !list.every((i) => isNonNegInt(i) && i < e.c!)))
     ) {
       throw new Error('Model pack table entry is invalid');
     }
@@ -361,12 +365,13 @@ export function decodePack(buffer: ArrayBuffer): PackedModel[] {
     const normals = new Float32Array(entry.v * 3);
     const colors = new Float32Array(entry.v * 3);
     let hasLit = false;
-    if (entry.lit?.length || entry.own?.length) {
+    if (entry.lit?.length || entry.own?.length || entry.bare?.length) {
       hasLit = true;
       if (litColorBuf.length < entry.c) litColorBuf = new Uint8Array(entry.c);
       litColorBuf.fill(0, 0, entry.c);
       for (const i of entry.lit ?? []) litColorBuf[i] = 1;
       for (const i of entry.own ?? []) litColorBuf[i] = 2;
+      for (const i of entry.bare ?? []) litColorBuf[i] = 3;
     }
     const lit = hasLit ? new Uint8Array(entry.v) : null;
     for (let k = 0; k < entry.v; k++) {

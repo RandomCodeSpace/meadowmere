@@ -196,13 +196,13 @@ def body_6(skirt):
 
 
 def body_7(skirt):
-    """Sky City: white suits with a line of light; the cloth's colour shows on the shoulders."""
-    shoulders = [spun(((.108, .222), (.082, .274), (.055, .294)), CLOTH)]
+    """Sky City: soft suits all in the cloth's colour, with cuffs and a line of light."""
+    shoulders = [spun(((.108, .222), (.082, .274), (.055, .294)), SHELL)]
     if skirt:
-        return [spun(((.165, .045), (.095, .16), (.086, .25)), SHELL), spun(((.17, .04), (.163, .06)), GLOW), *shoulders,
-                cyl(.1, .016, (0, 0, .165), GLOW, 8), *sleeves(SHELL, GLOW), *feet(SHELL_D)]
-    return [spun(((.104, .112), (.098, .17), (.09, .25)), SHELL), *shoulders, cyl(.107, .018, (0, 0, .143), GLOW, 8),
-            *panel(-.008, .008, -.008, .008, .155, .225, -.1025, -.096, GLOW), *sleeves(SHELL, GLOW), *legs(SHELL, SHELL_D)]
+        return [spun(((.165, .045), (.095, .16), (.086, .25)), CLOTH), spun(((.17, .04), (.163, .06)), GLOW), *shoulders,
+                cyl(.1, .016, (0, 0, .165), GLOW, 8), *sleeves(CLOTH, GLOW), *feet(SHELL_D)]
+    return [spun(((.104, .112), (.098, .17), (.09, .25)), CLOTH), *shoulders, cyl(.107, .018, (0, 0, .143), GLOW, 8),
+            *panel(-.008, .008, -.008, .008, .155, .225, -.1025, -.096, GLOW), *sleeves(CLOTH, GLOW), *legs(SHELL, SHELL_D)]
 
 
 # ---- Heads of the ages -----------------------------------------------------------------------

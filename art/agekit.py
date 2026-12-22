@@ -136,9 +136,9 @@ def stepped_gable(x, y, z, w, h, n, color, cap=b.pale, depth=.14):
     box((w/n*.7, depth+.07, .06), (x, y, z+h+.02), cap)
 
 
-def clock(x, y, z, r):
+def clock(x, y, z, r, face=WHITE):
     cyl(r+.045, .07, (x, y, z), GOLD, 18, (90, 0, 0))
-    cyl(r, .05, (x, y-.022, z), WHITE, 18, (90, 0, 0))
+    cyl(r, .05, (x, y-.022, z), face, 18, (90, 0, 0))
     for i in range(4):
         a = i*tau/4
         box((.03, .02, .05), (x+r*.78*math.sin(a), y-.052, z+r*.78*math.cos(a)), b.dark, (0, math.degrees(a), 0))
@@ -152,6 +152,10 @@ def clock(x, y, z, r):
 GLASS, GLASS_L, GLASS_D = "#7CC7E6", "#C2ECF8", "#3E86AE"
 SHELL, SHELL_D = "#F7FAFB", "#D5E0E6"
 GLOW, SUN_GLOW = "#6FF0F2", "#FFD98A"
+# What the last two ages do after dark: their glass lights up like windows, and only what is off the ground shines.
+LIT_GLASS = "#7CC8E7"
+AQUA, SAND = "#BDE8EA", "#F3E0B4"  # rings and rails of light that lie on the ground, so they do not glow
+CORAL, APRICOT, CREAMY = "#F59A7C", "#FFCBA2", "#FFF0DC"  # the homes of the last age, a pale cousin of terracotta
 CEDAR = ("#C98A52", "#B87840")
 SHELLS = (SHELL, SHELL_D)
 
@@ -272,9 +276,9 @@ PAINT = {
         (["#20525B", b.verdigris, "#58ABA1"], {"hall": "#5E3A86"})],
     6: [(CEDAR, {"hall": "#6A4590", "farm": "#DCAE42", "services": "#3F8A5E", "animals": "#D98E90", "storage": "#5E4A42",
                  "crafts": "#4678B8", "water": "#3FA5AC", "wilds": "#6A7078"}),
-        ([WHITE], {"hall": "#C3A9E2", "farm": "#F0D68C", "services": "#B4DBBE", "animals": "#F0C2C8", "storage": "#B49C8E",
+        ([WHITE], {"hall": "#74499F", "farm": "#F0D68C", "services": "#B4DBBE", "animals": "#F0C2C8", "storage": "#B49C8E",
                    "crafts": "#AECAF0", "water": "#A6DEE2", "wilds": "#C3C8CC"})],
-    7: [(SHELLS, {"hall": "#B79BDC", "farm": "#F0D27C", "services": "#9AD0AC", "animals": "#F2B8C0", "storage": "#B2988A",
+    7: [(SHELLS, {"homes": "#FFE2CB", "hall": "#B79BDC", "farm": "#F0D27C", "services": "#9AD0AC", "animals": "#F2B8C0", "storage": "#B2988A",
                   "crafts": "#92B8EA", "water": "#8AD6DC", "wilds": "#AEB6BE"})],
 }
 
@@ -309,6 +313,20 @@ def paint(name):
     for o in b.parts():
         for slot in o.material_slots:
             tone = slot.material and to.get(c.PALETTE.get(slot.material.name, slot.material.name).upper())
+            if tone:
+                slot.material = c.mat(tone)
+
+
+def after_dark(name):
+    """Glass of the last two ages lights up; rings of light on the ground are only painted."""
+    kind, _, age = name.partition("_a")
+    if age[:1] not in ("6", "7") or not any(kind in kinds for kinds in USES.values()):
+        return
+    b.bpy.context.view_layer.update()
+    for o in b.parts():
+        low = max((o.matrix_world @ v.co).z for v in o.data.vertices) < .3
+        for slot in o.material_slots:
+            tone = {GLASS: LIT_GLASS, GLOW: AQUA if low else None, SUN_GLOW: SAND if low else None}.get(slot.material and slot.material.name)
             if tone:
                 slot.material = c.mat(tone)
 
@@ -365,6 +383,7 @@ def generate(models):
         c.reset_scene()
         build()
         paint(name)
+        after_dark(name)
         lamp_at_door(name)
         # A hair smaller and higher: eaves and doorsteps stay inside the plot. Tips that dip into the earth are cut level.
         m = b.Matrix.Translation((0, 0, .012)) @ b.Matrix.Scale(.955, 4)
