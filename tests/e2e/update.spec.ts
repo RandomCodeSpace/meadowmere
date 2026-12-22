@@ -10,6 +10,7 @@
 
 import { expect, type Page } from '@playwright/test';
 import { preview, type PreviewServer } from 'vite';
+import { thumbnailKeys } from '../../src/render/pack';
 import { BUILDINGS } from '../../src/sim/defs';
 import { lookModel, lookOf } from '../../src/sim/looks';
 import { serialize } from '../../src/sim/save';
@@ -103,10 +104,26 @@ async function startSite(): Promise<Site> {
         const jsMatch = /assets\/index-[A-Za-z0-9_-]+\.js/.exec(html);
         expect(jsMatch, 'index.html references the hashed entry bundle').toBeTruthy();
         const oldJs = jsMatch![0]!;
-        const newJs = 'assets/index-next0002.js';
-        const jsText = (await (await fetch(new URL(oldJs, url))).text()).replaceAll(oldAge4, newAge4);
+        const oldJsBase = oldJs.slice('assets/'.length);
+        const newJsBase = 'index-next0002.js';
+        const newJs = `assets/${newJsBase}`;
+        let jsText = (await (await fetch(new URL(oldJs, url))).text()).replaceAll(oldAge4, newAge4);
         sw = sw.replaceAll(oldAge4, newAge4).replaceAll(oldJs, newJs);
         html = html.replaceAll(oldJs, newJs);
+        // Any split chunk (such as cloud sync when VITE_CLOUD_URL is set) that imports the entry bundle
+        // must also point at the new entry bundle so v2 stays self-contained offline.
+        const extraChunks = [...new Set(sw.match(/assets\/(?!index-)[A-Za-z0-9_-]+\.js/g) ?? [])];
+        for (const oldChunk of extraChunks) {
+          const chunkText = await (await fetch(new URL(oldChunk, url))).text();
+          if (!chunkText.includes(oldJsBase)) continue;
+          const oldChunkBase = oldChunk.slice('assets/'.length);
+          const prefix = oldChunkBase.split('-')[0]!;
+          const newChunkBase = `${prefix}-next0002.js`;
+          const newChunk = `assets/${newChunkBase}`;
+          jsText = jsText.replaceAll(oldChunkBase, newChunkBase);
+          sw = sw.replaceAll(oldChunk, newChunk);
+          nextOverrides.set(`/${newChunk}`, { type: 'text/javascript', body: chunkText.replaceAll(oldJsBase, newJsBase) });
+        }
         nextOverrides.set(`/${newAge4}`, { type: 'application/octet-stream', body: age4Bytes });
         nextOverrides.set(`/${newJs}`, { type: 'text/javascript', body: jsText });
       }
@@ -277,7 +294,8 @@ test('a grown village keeps all ages offline after an update and reuses unchange
   await waitForGame(page);
   await waitForController(page);
 
-  // Wait until all 6 model packs and all 169 thumbnails are stored in the v1 cache.
+  // Wait until all 6 model packs and all shipped thumbnails are stored in the v1 cache.
+  const expectedThumbs = thumbnailKeys().length;
   await expect.poll(() => page.evaluate(async () => {
     const keys = await caches.keys();
     if (!keys.length) return { packs: [] as string[], thumbs: 0 };
@@ -292,7 +310,7 @@ test('a grown village keeps all ages offline after an update and reuses unchange
     return { packs, thumbs };
   }), { timeout: 30_000 }).toEqual({
     packs: ['models-a1.bin', 'models-a2.bin', 'models-a3.bin', 'models-a4.bin', 'models-a5.bin', 'models-base.bin'],
-    thumbs: 169,
+    thumbs: expectedThumbs,
   });
 
   // Publish v2 with a changed models-a4 pack and entry JS; all other packs, thumbnails and icons are unchanged.

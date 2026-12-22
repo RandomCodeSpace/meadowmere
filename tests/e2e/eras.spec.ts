@@ -15,7 +15,7 @@ import { recompute } from '../../src/sim/sim';
 import {
   TOWNHALL_X, TOWNHALL_Y, hash2, insertBuilding, newGame, placementError, townHall, upgradePrice, xpForLevel, type GameState,
 } from '../../src/sim/state';
-import { SAVE_KEY, openGame, tapMap, test, waitForGame, type GameWindow, revealCard } from './helpers';
+import { SAVE_KEY, openGame, tapMap, test, thumbSrc, waitForGame, type GameWindow, revealCard } from './helpers';
 
 type EraRenderer = {
   eraAnimating: boolean;
@@ -210,7 +210,7 @@ test('only affordable upgrades appear and unmet town hall requirements stay visi
   await page.evaluate(() => { (window as GameWindow).meadowmere!.state.coins++; });
   // The village can change the hall's requirements while a finger is on View.
   const view = sheet.locator('[data-act="view-upgrade"]');
-  await expect(view.locator('img')).toHaveAttribute('src', /thumbs\/barn_a1\.png$/);
+  await expect(view.locator('img')).toHaveAttribute('src', thumbSrc('barn_a1'));
   await view.hover();
   await page.mouse.down();
   await page.evaluate(() => {
