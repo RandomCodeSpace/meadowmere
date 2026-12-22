@@ -8,6 +8,7 @@ import {
   DAY_SECONDS, FESTIVALS, FESTIVAL_BASKET, FESTIVAL_DEEDS, FESTIVAL_EXTRA_SHARE, FESTIVAL_HAPPINESS, FESTIVAL_MINUTE_POINTS, FESTIVAL_ORDER,
   FESTIVAL_POINTS, FESTIVAL_SECONDS, SEASON_DAYS, SEASON_ORDER, STORES, type Deed, type FestivalKind, type Stored,
 } from './defs';
+import { payMore } from './research';
 import { limitOf, type GameState } from './state';
 import { dayCount } from './weather';
 
@@ -30,7 +31,7 @@ export const festivalHeld = (state: GameState): boolean => state.festivals.last 
 export const festivalOn = (state: GameState): boolean => state.festivals.now !== null;
 
 /** Points of happiness every home has from the festival that is on. */
-export const festivity = (state: GameState): number => (festivalOn(state) ? FESTIVAL_HAPPINESS : 0);
+export const festivity = (state: GameState): number => (festivalOn(state) ? FESTIVAL_HAPPINESS * (1 + payMore(state, 'festivals')) : 0);
 
 /** Something the player did fills the bar of the season. */
 export function cheer(state: GameState, deed: Deed): void {
@@ -69,7 +70,7 @@ export function stepFestivals(state: GameState): void {
   let basket: { what: Stored; count: number } | null = null;
   if (f.won.includes(kind)) {
     const what = scarcest(state);
-    basket = { what, count: Math.round(limitOf(state, what) * FESTIVAL_BASKET) };
+    basket = { what, count: Math.round(limitOf(state, what) * FESTIVAL_BASKET * (1 + payMore(state, 'festivals'))) };
     state[what] += basket.count;
   } else {
     f.won.push(kind);

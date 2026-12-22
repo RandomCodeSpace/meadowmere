@@ -8,8 +8,8 @@
 // when it is stopped, and it goes on only while a school of its level stands.
 
 import {
-  BASE_KIND, BUILDINGS, ERAS, HANDS_FAMILY, LANDMARKS, LANDMARK_KINDS, LEVEL_OF, MATERIALS, RESEARCH_XP, TEACHERS_QUICKER, TECHS, TECH_LINES, TECH_ORDER,
-  improveSeconds, type BuildingKind, type LandmarkKind, type Material, type Stored, type TechDef, type TechEffectKind, type TechKind, type TechLine,
+  BASE_KIND, BUILDINGS, ERAS, GREAT_WORKS, GREAT_WORK_KINDS, GREAT_WORK_STEPS, HANDS_FAMILY, LANDMARKS, LANDMARK_KINDS, LEVEL_OF, MATERIALS, RESEARCH_XP, TEACHERS_QUICKER, TECHS, TECH_LINES, TECH_ORDER,
+  improveSeconds, type BuildingKind, type GreatWorkKind, type LandmarkKind, type Material, type Stored, type TechDef, type TechEffectKind, type TechKind, type TechLine,
 } from './defs';
 import { cheer } from './festivals';
 import { FINISHED } from './landmarks';
@@ -18,17 +18,18 @@ import { addXp, buildingIndex, improvementCost, onWildLand, refreshCapacity, typ
 // ---- What the village knows -----------------------------------------------------------
 
 /** What an effect needs to know of a village: a `GameState` is one. */
-type Knows = Pick<GameState, 'known'> & Partial<Pick<GameState, 'landmarks'>>;
+type Knows = Pick<GameState, 'known'> & Partial<Pick<GameState, 'landmarks' | 'works'>>;
 
 /** True when the village knows the technology: what the picture asks too. */
 export function known(state: Knows, tech: TechKind): boolean {
   return state.known.has(tech);
 }
 
-/** Where an effect comes from: a technology the village knows, or a landmark it has finished (see landmarks.ts). */
+/** Where an effect comes from: a technology the village knows, or a landmark or a Great Work it has finished (see landmarks.ts, greatworks.ts). */
 interface Source {
   tech?: TechKind;
   landmark?: LandmarkKind;
+  work?: GreatWorkKind;
   on: readonly string[];
   by: number;
 }
@@ -41,6 +42,7 @@ for (const landmark of LANDMARK_KINDS) {
   const { effect, waits } = LANDMARKS[landmark].gift;
   if (!waits) addSource(effect.kind, { landmark, ...effect });
 }
+for (const work of GREAT_WORK_KINDS) addSource(GREAT_WORKS[work].gift.effect.kind, { work, ...GREAT_WORKS[work].gift.effect });
 
 /** The sources of one kind of effect on a single target tag, technologies first, in the order of the tree. */
 const BY_EFFECT_ONE = new Map<TechEffectKind, Map<string, readonly Source[]>>();
@@ -76,8 +78,8 @@ function sumList(state: Knows, list: readonly Source[] | undefined): number {
   let total = 0;
   if (!list) return total;
   for (let i = 0; i < list.length; i++) {
-    const { tech, landmark, by } = list[i]!;
-    if (tech !== undefined ? state.known.has(tech) : state.landmarks?.[landmark!] === FINISHED) total += by;
+    const { tech, landmark, work, by } = list[i]!;
+    if (tech !== undefined ? state.known.has(tech) : work !== undefined ? state.works?.[work]?.step === GREAT_WORK_STEPS : state.landmarks?.[landmark!] === FINISHED) total += by;
   }
   return total;
 }
@@ -100,8 +102,8 @@ export const reachMore = (state: Knows, kind: BuildingKind): number => sumList(s
 export const comfortMore = (state: Knows, kind: BuildingKind): number => sumList(state, COMFORT_FOR[kind]);
 /** Points of happiness for every home, more after dark. */
 export const happyMore = (state: Knows, night: boolean): number => sumOne(state, 'happy', 'day') + (night ? sumOne(state, 'happy', 'night') : 0);
-/** How much more coins an order or the taxes pay, or how much more experience everything gives. */
-export const payMore = (state: Knows, what: 'orders' | 'wishes' | 'taxes' | 'xp'): number =>
+/** How much more coins an order or the taxes pay, how much more experience everything gives, or how much more festivals do. */
+export const payMore = (state: Knows, what: 'orders' | 'wishes' | 'taxes' | 'xp' | 'festivals'): number =>
   // What pays for all orders pays for the villagers' wishes too.
   sumOne(state, 'pay', what) + (what === 'wishes' ? sumOne(state, 'pay', 'orders') : 0);
 /** How much more food a fish caught by hand gives. */

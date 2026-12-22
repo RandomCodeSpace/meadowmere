@@ -189,6 +189,7 @@ const pictured = (kind: BuildingKind): boolean => (BUILDINGS[kind].category !== 
 
 /** The picture file of a building in a village of this era (`thumbs/<key>.png`), or null for one that has none. */
 export function thumbnailOf(kind: BuildingKind, era: number): string | null {
+  if ((GREAT_WORK_KINDS as readonly string[]).includes(kind)) return `${kind}_${GREAT_WORK_STEPS}`;
   return lookModel(kind, era) ?? (pictured(kind) ? kind : null);
 }
 

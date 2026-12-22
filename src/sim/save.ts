@@ -5,8 +5,9 @@ import {
   MAX_LEVEL, MAX_SPEED, MERCHANT_DEALS, OLD_AGES, OLD_CART_COST, OLD_CROPS, OLD_GOALS, OLD_GOODS, OLD_HIVE_COINS, OLD_LEVELS, OLD_PLANK_WOOD, STORES,
   VALUE, FESTIVALS, FESTIVAL_POINTS, FESTIVAL_SECONDS, type RequestKind, type FishKind, type FestivalKind,
   WATER_VERSION, type BuildingKind, type CropKind, ORIGINAL_MAP_SIZE, PLOT_COUNT, PLOTS_X,
-  PLOTS_Y, START_PLOT_X, START_PLOT_Y, OLD_PERKS, OLD_SCHOOL, LANDMARKS, TECHS, isKind, type LandmarkKind, type Stored, type TechKind,
+  PLOTS_Y, START_PLOT_X, START_PLOT_Y, OLD_PERKS, OLD_SCHOOL, GREAT_WORKS, GREAT_WORK_STEPS, LANDMARKS, TECHS, isKind, type GreatWorkKind, type LandmarkKind, type Stored, type TechKind,
 } from './defs';
+import type { Job } from './goods';
 import { FINISHED, OLD_LANDMARKS, nextStep, type LandmarkSteps } from './landmarks';
 import { spawnCitizen } from './citizens';
 import { eraForPopulation, eraOfHall } from './eras';
@@ -31,6 +32,9 @@ export const MAX_SAFE_ID = Number.MAX_SAFE_INTEGER - 1_000_000;
 /** ~100 years in seconds; prevents precision loss when stepping `time += 0.1`. */
 export const MAX_SAVE_TIME = 100 * 365 * 24 * 3600;
 export const MAX_SAVE_VALUE = 1e12;
+
+/** Food, wood and stone brought to something being built. */
+type SavedGoods = [number, number, number];
 
 /**
  * [id, kind, x, y, residents, happiness, crop kind or 0, planted-at time, batch start]
@@ -167,9 +171,12 @@ export interface SaveData {
   rs?: [TechKind[], TechKind | 0, number];
   /**
    * Landmarks: the step each has reached (a ruin left out), the one being worked on (or 0) with how many seconds of its
-   * step are done, and the last season that brought its rare fish. Missing in saves from before them.
+   * step are done, the last season that brought its rare fish, and the food, wood and stone brought
+   * for that step (not there: all it takes). Missing in saves from before them.
    */
-  lm?: [LandmarkSteps, LandmarkKind | 0, number, number];
+  lm?: [LandmarkSteps, LandmarkKind | 0, number, number, SavedGoods?];
+  /** The Great Works begun: the steps done, the seconds of the next one, and the food, wood and stone brought for it. */
+  gw?: Record<string, [number, number, ...SavedGoods]>;
   /**
    * The crop each field keeps, as [id, crop, 1 when the hands are switched off
    * there]. Before research the last number was the perks switched off there,
@@ -285,7 +292,10 @@ export function serialize(state: GameState, now: number): SaveData {
       l: state.waterside.lastLanternNight,
     },
     rs: [[...state.known], state.research?.tech ?? 0, state.research?.done ?? 0],
-    lm: [{ ...state.landmarks }, state.restoring?.kind ?? 0, state.restoring?.done ?? 0, state.fishSeason],
+    lm: [{ ...state.landmarks }, state.restoring?.kind ?? 0, state.restoring?.done ?? 0, state.fishSeason, ...(state.restoring ? [savedGoods(state.restoring)] as [SavedGoods] : [] as [])],
+    ...(Object.keys(state.works).length ? {
+      gw: Object.fromEntries(Object.entries(state.works).map(([kind, work]) => [kind, [work.step, work.done, ...savedGoods(work)] as [number, number, ...SavedGoods]])),
+    } : {}),
     ...(state.buildings.some((b) => b.assign || b.handsOff) ? {
       ab: state.buildings.filter((b) => b.assign || b.handsOff).map((b): [number, CropKind | 0, number] => [b.id, b.assign ?? 0, b.handsOff ? 1 : 0]),
     } : {}),
@@ -309,6 +319,8 @@ export function serialize(state: GameState, now: number): SaveData {
     ] as SavedBuilding),
   };
 }
+
+const savedGoods = ({ brought }: Job): SavedGoods => [brought.food, brought.wood, brought.stone];
 
 function savedRequest(r: Request): SavedRequest {
   return [r.id, r.kind, r.citizen, r.home, r.need, r.from, r.target, r.what ?? 0, r.tech ?? 0, r.until, r.coins, r.xp];
@@ -664,7 +676,7 @@ export function deserialize(data: unknown, strict = false): GameState | null {
   const gone = readTrade(state, d, strict);
   if (!gone) return null;
   if (!readWaterside(state, d.w, strict)) return null;
-  if (!readResearch(state, d, strict) || !readLandmarks(state, d.lm, strict) || !readKept(state, d, idShift, strict)) return null;
+  if (!readResearch(state, d, strict) || !readLandmarks(state, d.lm, strict) || !readWorks(state, d.gw, strict) || !readKept(state, d, idShift, strict)) return null;
   if (!readTimers(state, d, idShift) || !readImprovements(state, d.im, before, idShift)) return null;
   if (!readImproveAll(state, d.ia, strict)) return null;
   if (!readRequests(state, d.rq, idShift, strict) || !readFestivals(state, d.fe)) return null;
@@ -787,6 +799,27 @@ function readResearch(state: GameState, d: Partial<SaveData>, strict: boolean): 
   return true;
 }
 
+/** Food, wood and stone brought to something being built, or null when it is broken. */
+function readGoods(raw: unknown): Job['brought'] | null {
+  if (!Array.isArray(raw) || raw.length !== STORES.length || !raw.every((n) => isFiniteNumber(n) && n >= 0)) return null;
+  return Object.fromEntries(STORES.map((what, i) => [what, raw[i] as number])) as Job['brought'];
+}
+
+/** Reads the Great Works that are begun. False when they are present but broken. One this game does not have is dropped, except by the strict loader. */
+function readWorks(state: GameState, raw: unknown, strict: boolean): boolean {
+  if (raw === undefined) return true;
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return false;
+  for (const [kind, entry] of Object.entries(raw)) {
+    if (!Array.isArray(entry)) return false;
+    const [step, done, ...goods] = entry as unknown[];
+    const brought = readGoods(goods);
+    if (!isInt(step) || step < 0 || step > GREAT_WORK_STEPS || !isFiniteNumber(done) || done < 0 || !brought) return false;
+    if (Object.hasOwn(GREAT_WORKS, kind)) state.works[kind as GreatWorkKind] = { step, done, brought };
+    else if (strict) return false;
+  }
+  return true;
+}
+
 /**
  * Reads how far the landmarks are. A village from before them has the
  * lighthouse it always saw shine; all the others are ruins to it. False when
@@ -798,8 +831,8 @@ function readLandmarks(state: GameState, raw: unknown, strict: boolean): boolean
     state.landmarks = { ...OLD_LANDMARKS };
     return true;
   }
-  if (!Array.isArray(raw) || raw.length !== 4) return false;
-  const [steps, running, done, season] = raw as unknown[];
+  if (!Array.isArray(raw) || raw.length < 4 || raw.length > 5) return false;
+  const [steps, running, done, season, goods] = raw as unknown[];
   if (typeof steps !== 'object' || steps === null || Array.isArray(steps) || !isFiniteNumber(done) || done < 0 || !isInt(season) || season < -1) return false;
   for (const [kind, step] of Object.entries(steps)) {
     if (!isInt(step) || step < 0 || step > FINISHED) return false;
@@ -809,8 +842,11 @@ function readLandmarks(state: GameState, raw: unknown, strict: boolean): boolean
   state.fishSeason = season;
   if (running === 0) return true;
   if (typeof running !== 'string') return false;
-  if (!Object.hasOwn(LANDMARKS, running) || !nextStep(state, running as LandmarkKind)) return !strict;
-  state.restoring = { kind: running as LandmarkKind, done };
+  const step = Object.hasOwn(LANDMARKS, running) ? nextStep(state, running as LandmarkKind) : null;
+  if (!step) return !strict;
+  const brought = goods === undefined ? { food: 0, wood: 0, stone: 0, ...step.goods } : readGoods(goods);
+  if (!brought) return false;
+  state.restoring = { kind: running as LandmarkKind, done, brought };
   return true;
 }
 

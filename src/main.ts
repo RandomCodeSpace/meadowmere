@@ -9,12 +9,14 @@ import { loadLand } from './render/terrain';
 import { GameRenderer, MAX_SPAN } from './render/renderer';
 import { stepsFromLink } from './render/landmarkview';
 import { worksFromLink } from './render/greatworkview';
-import { FINISHED, landmarkError, landmarkReason, landmarkSite, nextLandmark, startRestoring } from './sim/landmarks';
+import { isGreatWork } from './sim/greatworks';
+import { FINISHED } from './sim/landmarks';
+import { bringTo, siteOf, siteOfGoal, siteSpot, type SiteKind } from './sim/sites';
 import { STEP_WORDS } from './ui/landmark';
 import { greetCitizen, setStressWalkers } from './sim/citizens';
 import {
-  BASE_KIND, BUILDINGS, CROPS, ERAS, FISH, LANDMARKS, MAP_H, MAP_W, REGION_INFO, TECHS, TICK, isKind, FESTIVALS, type BuildingKind, type CropKind,
-  type LandmarkKind, type TechKind,
+  BASE_KIND, BUILDINGS, CROPS, ERAS, FISH, GREAT_WORKS, GREAT_WORK_STEPS, LANDMARKS, MAP_H, MAP_W, REGION_INFO, TECHS, TICK, isKind, FESTIVALS, type BuildingKind, type CropKind,
+  type Stored, type TechKind,
 } from './sim/defs';
 import { SEA_VERSION } from './sim/coast';
 import { harbourOpen } from './sim/shore';
@@ -48,7 +50,7 @@ import { labelOf, type LabelAct, type LabelTarget } from './ui/labels';
 import { pictureOf } from './ui/build';
 import { wishHelp } from './ui/play';
 import { techIcon } from './ui/techs';
-import { formatTime } from './ui/dom';
+import { compact, formatTime } from './ui/dom';
 import { goalPlace, stepPlace } from './ui/goalplace';
 import { Editor } from './ui/editor';
 import { EditStrip } from './ui/editstrip';
@@ -298,7 +300,8 @@ class Game {
         if (switchHands(this.state, id, on)) this.hud.update(this.state);
       },
       research: (tech) => this.research(tech),
-      restoreLandmark: (kind) => this.restoreLandmark(kind),
+      bringTo: (kind, what) => this.bringTo(kind, what),
+      placeWork: (kind) => this.placeWork(kind),
       upgrade: (id, to) => this.upgrade(this.state.byId.get(id) ?? null, to),
       lend: (id) => this.lend(id),
       buy: (plot, price) => this.buy(plot, price),
@@ -1022,8 +1025,8 @@ class Game {
   /** Goes to a place on the map: its building with its panel open, its land with the price, or just there. */
   private goTo(place: Place): void {
     this.setTool({ type: 'none' });
-    if (place.landmark) {
-      this.openLandmark(place.landmark);
+    if (place.site) {
+      this.openSite(place.site);
       return;
     }
     this.closeBubble();
@@ -1135,8 +1138,8 @@ class Game {
       return;
     }
     if (goal?.landmark) {
-      const kind = nextLandmark(this.state);
-      if (kind) this.openLandmark(kind);
+      const kind = siteOfGoal(this.state, goal);
+      if (kind) this.openSite(kind);
       else this.hud.toast(goalWaiting(this.state), 'info');
       this.guide.ask();
       return;
@@ -1538,25 +1541,37 @@ class Game {
     this.scheduleSave();
   }
 
-  /** Goes to a landmark, with its strip open. */
-  private openLandmark(kind: LandmarkKind): void {
-    const site = landmarkSite(this.state, kind);
-    if (!site) return;
+  /** Goes to a landmark or a Great Work, with its strip open; to choosing its place for one that has none. */
+  private openSite(kind: SiteKind): void {
+    const spot = siteSpot(this.state, kind);
+    if (!spot) {
+      this.placeWork(kind);
+      return;
+    }
     this.closeBubble();
-    this.hud.showLandmark(kind);
+    this.hud.showSite(kind);
     this.syncCover();
-    this.glideTo(site.x - 0.6, site.z - 0.6, this.freeArea());
+    this.glideTo(spot.x - 0.6, spot.y - 0.6, this.freeArea());
   }
 
-  /** Pays for the next step of a landmark and sends the villagers off. */
-  private restoreLandmark(kind: LandmarkKind): void {
-    const why = landmarkError(this.state, kind);
-    if (why !== null || !startRestoring(this.state, kind)) {
-      this.hud.toast(why === 'busy' ? '🔨 One old place at a time' : `🔨 ${LANDMARKS[kind].name}: ${landmarkReason(this.state, kind, why).toLowerCase()}`, 'bad');
+  /** Takes a Great Work in hand, to choose its place. */
+  private placeWork(kind: SiteKind): void {
+    if (siteOf(this.state, kind).why === 'place') this.setTool({ type: 'build', kind: kind as BuildingKind });
+  }
+
+  /** Brings a load from the stores to a landmark or a Great Work: the work goes on as far as the goods reach. */
+  private bringTo(kind: SiteKind, what: Stored): void {
+    const amount = bringTo(this.state, kind, what);
+    if (!amount) {
+      const { name, reason } = siteOf(this.state, kind);
+      this.hud.toast(`🔨 ${name}: ${(reason || 'your stores have nothing to spare').toLowerCase()}`, 'bad');
       this.audio.play('error');
       return;
     }
+    const spot = siteSpot(this.state, kind);
+    if (spot) this.float(spot.x, spot.y, 1.6, `−${compact(amount)} ${resourceInfo(what, this.state.era).emoji}`);
     this.audio.play('place', { pitch: 1.2 });
+    this.hud.update(this.state);
     this.scheduleSave();
   }
 
@@ -1782,6 +1797,7 @@ class Game {
             if (stroke.begun) this.guide.placed();
             // There is only one of it.
             if (BUILDINGS[stroke.kind].gift) this.setTool({ type: 'none' });
+            if (isGreatWork(stroke.kind)) this.openSite(stroke.kind);
           }
         }
       } else if (!stroke.begun) {
@@ -1860,12 +1876,12 @@ class Game {
     const touched = this.renderer.pickBuilding(p.sx, p.sy, this.state);
     const standing = touched.height > 0;
 
-    // A landmark stands past the map's edge, and higher than what is before it.
-    const landmark = this.tool.type !== 'none' ? null
-      : this.renderer.pickLandmarkSign(p.sx, p.sy) ?? (standing ? null : this.renderer.pickLandmark(p.sx, p.sy));
-    if (landmark) {
+    // A landmark stands past the map's edge, and higher than what is before it; a Great Work is drawn apart from the buildings.
+    const site = this.tool.type !== 'none' ? null
+      : this.renderer.pickSign(p.sx, p.sy) ?? (standing ? null : this.renderer.pickLandmark(p.sx, p.sy) ?? this.renderer.pickWork(p.sx, p.sy));
+    if (site) {
       this.audio.play('tap');
-      this.openLandmark(landmark);
+      this.openSite(site);
       return;
     }
 
@@ -2012,6 +2028,11 @@ class Game {
    * buildings open their strip, which puts it away.
    */
   private touch(b: Building, marker = false): void {
+    if (isGreatWork(b.kind)) {
+      this.audio.play('tap');
+      this.openSite(b.kind);
+      return;
+    }
     const c = centreOf(b);
     if (isClearableNature(b.kind)) {
       this.select(null);
@@ -2096,7 +2117,12 @@ class Game {
           break;
         case 'landmark': {
           const { name, gift } = LANDMARKS[event.kind];
-          this.hud.toast(`${name} ${STEP_WORDS[event.step - 1]!.done}${event.step === FINISHED && !gift.waits ? `: ${gift.short}` : ''}`, 'good');
+          this.hud.toast(`${name} ${STEP_WORDS[event.step - 1]!}${event.step === FINISHED && !gift.waits ? `: ${gift.short}` : ''}`, 'good');
+          break;
+        }
+        case 'work': {
+          const { name, gift } = GREAT_WORKS[event.kind];
+          this.hud.toast(event.step === GREAT_WORK_STEPS ? `The ${name} is finished: ${gift.short}` : `The ${name} grows: ${event.step} of ${GREAT_WORK_STEPS}`, 'good');
           break;
         }
         case 'guest':

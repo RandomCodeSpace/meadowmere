@@ -9,6 +9,7 @@ import {
   BUILDINGS, BUILD_LIMITS, CROPS, CROP_ORDER, ERAS, PLOT_COUNT, REGION_INFO, isKind, type BuildingKind, type CropKind,
 } from '../sim/defs';
 import { regionEra } from '../sim/eras';
+import { isGreatWork } from '../sim/greatworks';
 import { cropTag } from '../sim/seasons';
 import { atBuildLimit, buildLimit, buildingCount, defNow, upgradeError, xpForLevel, type Building, type GameState } from '../sim/state';
 import { seasonAt } from '../sim/weather';
@@ -259,7 +260,7 @@ export class BuildStrip {
 
   private upgrades = 0;
 
-  /** `won` are the festivals' decorations that wait to be put up: they stand first. */
+  /** `won` is what waits to be put up for nothing: it stands first. */
   private kindCards(state: GameState, won: readonly BuildingKind[]): string {
     // What can be built now stands first, then what the village has all it may of, then what is still to come.
     const rank = (kind: BuildingKind): number => (!kindOpen(state, kind) ? 2 : atBuildLimit(state, kind) ? 1 : 0);
@@ -285,7 +286,7 @@ export class BuildStrip {
     const byLevel = state.level < def.level;
     const free = !locked && def.gift;
     const label = free ? `${def.name}, yours to put up` : locked ? `${def.name}, opens ${byLevel ? `at level ${def.level}` : `when you become a ${ERAS[def.era ?? 0]!.name}`}` : `${def.name}, ${priceWords(price)}`;
-    const tag = free ? icon('festival') : locked ? `${icon('locked')}<b>${byLevel ? def.level : ERAS[def.era ?? 0]!.name}</b>`
+    const tag = free ? icon(isGreatWork(kind) ? 'hammer' : 'festival') : locked ? `${icon('locked')}<b>${byLevel ? def.level : ERAS[def.era ?? 0]!.name}</b>`
       : priceHtml(price) + (BUILD_LIMITS[kind] ? `<span class="done">${icon('check')}<b class="quota"></b></span>` : '');
     return `<button class="card${locked ? ' locked' : ''}" data-kind="${kind}" aria-label="${escapeHtml(label)}">${pictureOf(def.kind, state.era, this.baseUrl)}<span class="tag">${tag}</span></button>`;
   }

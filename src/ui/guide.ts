@@ -10,7 +10,7 @@
 // by a player who only follows, in tests/follow.test.ts; `Guide` puts it on screen.
 
 import {
-  BUILDINGS, CROPS, ERAS, GROUP_INFO, LANDMARKS, LANTERN_LEVEL, MAP_H, MAP_W, MOVE_IN_HAPPINESS, NEED_ORDER, NEED_WEIGHTS, PLOT_COUNT, PLOT_SIZE, REGION_INFO, REQUESTS,
+  BUILDINGS, CROPS, ERAS, GROUP_INFO, LANTERN_LEVEL, MAP_H, MAP_W, MOVE_IN_HAPPINESS, NEED_ORDER, NEED_WEIGHTS, PLOT_COUNT, PLOT_SIZE, REGION_INFO, REQUESTS,
   SEASONS, TECHS, isKind, type BuildingKind, type CropKind, type NeedKind, type Region, type TechKind,
 } from '../sim/defs';
 import { eraNeeds, leftBehind, populationCap, resourceInfo, type GroupState } from '../sim/eras';
@@ -20,16 +20,16 @@ import { groupOf, isDecoration } from '../sim/categories';
 import {
   bestSchool, buildTime, improveTime, known, nextTowards, openTechs, reasonText, researchError, researchLeft, researchWaits, schoolAge,
 } from '../sim/research';
-import { landmarkError, landmarkReason, landmarkSite, nextLandmark, restoringLeft } from '../sim/landmarks';
 import { QUESTS, currentQuest, goalIndex, isEraGoal, regionsOwned } from '../sim/quests';
 import { requestsOf } from '../sim/requests';
+import { siteOf, siteOfGoal, siteSpot, type SiteKind } from '../sim/sites';
 import { cropSeason, cropsIn, listWords } from '../sim/seasons';
 import { happinessTarget } from '../sim/sim';
 import {
   WAGON_H, WAGON_W, canFill, caravanHere, caravanStop, cartSpot, merchantHere, swapError,
 } from '../sim/trade';
 import {
-  atBuildLimit, buildingAt, cropStage, defNow, hasAdjacentWater, landError, onWildLand, placementError, plotLand, plotRect, produceReady, regionAt,
+  atBuildLimit, buildingAt, canPutUp, cropStage, defNow, hasAdjacentWater, landError, onWildLand, placementError, plotLand, plotRect, produceReady, regionAt,
   improvementCost, tileOwned, townHall, upgradeError, upgradePrice, waitsForRoom,
   type Building, type GameState, landLevel, landPrice,
 } from '../sim/state';
@@ -61,7 +61,7 @@ export type GuideStep =
   | { kind: 'plot'; plots: number[]; text: string }
   /** The merchant's wagon, at this point on the ground (tile units). */
   | { kind: 'wagon'; x: number; y: number; text: string }
-  /** A landmark, past the map's edge. */
+  /** A landmark or a Great Work. */
   | { kind: 'landmark'; x: number; y: number; text: string };
 
 export interface GuideContext {
@@ -215,7 +215,7 @@ function nearest(state: GameState, test: (b: Building) => boolean): Building | n
 function buildFlow(state: GameState, ctx: GuideContext, kind: BuildingKind, by?: Building): GuideStep | null {
   const def = BUILDINGS[kind];
   const now = defNow(state, kind);
-  if (state.level < def.level || state.era < (def.era ?? 0) || state.coins < now.cost || !hasMaterials(state, now) || !def.category || atBuildLimit(state, kind)) return null;
+  if (state.level < def.level || state.era < (def.era ?? 0) || state.coins < now.cost || !hasMaterials(state, now) || (def.gift ? !canPutUp(state, kind) : !def.category || atBuildLimit(state, kind))) return null;
   if (state.sites.some((b) => b.construction?.kind === kind)) return null;
   const tool = ctx.tool;
   if (tool.type !== 'build') return ctx.selected ? null : { kind: 'tool', tool: 'build', building: kind, text: 'Tap Build' };
@@ -534,15 +534,16 @@ function caravanFlow(state: GameState, ctx: GuideContext): GuideStep | null {
   return ctx.selected ? null : { kind: 'tile', id: stop.id, text: 'Tap the caravan' };
 }
 
-/** To the landmark that can be worked on, and the button that pays for its next step. */
-function landmarkFlow(state: GameState, ctx: GuideContext): GuideStep | null {
-  const kind = nextLandmark(state);
-  const site = kind && landmarkSite(state, kind);
-  if (!site || landmarkError(state, site.kind) !== null) return null;
-  if (ctx.sheet === 'landmark') return { kind: 'sheet', act: 'restore', text: 'Tap to begin' };
+/** To the landmark or Great Work that goods can be brought to, and the crate that takes them. */
+function siteFlow(state: GameState, ctx: GuideContext, kind: SiteKind): GuideStep | null {
+  const { why, name } = siteOf(state, kind);
+  if (why === 'place') return ctx.sheet ? null : buildFlow(state, ctx, kind as BuildingKind);
+  const at = siteSpot(state, kind);
+  if (!at || why !== null) return null;
+  if (ctx.sheet === 'landmark') return { kind: 'sheet', act: 'bring', text: 'Tap to bring it' };
   if (ctx.sheet) return null;
   if (ctx.tool.type !== 'none') return doneStep(ctx.tool);
-  return ctx.selected ? null : { kind: 'landmark', x: site.x, y: site.z, text: `Tap the ${LANDMARKS[site.kind].name}` };
+  return ctx.selected ? null : { kind: 'landmark', ...at, text: `Tap the ${name}` };
 }
 
 /** What the player should tap next for the current goal, or null when there is nothing to point at. */
@@ -570,7 +571,10 @@ export function guideStep(state: GameState, ctx: GuideContext): GuideStep | null
     case 'merchant':
       return merchantFlow(state, ctx);
   }
-  if (quest.quest.landmark) return landmarkFlow(state, ctx);
+  if (quest.quest.landmark) {
+    const site = siteOfGoal(state, quest.quest);
+    return site && siteFlow(state, ctx, site);
+  }
   if (id === 'research1') return researchFlow(state, ctx);
   if (quest.quest.group === 'research') return researchFlow(state, ctx, missingTechs(state));
   if (quest.quest.tech) return techFlow(state, ctx, quest.quest.tech);
@@ -781,13 +785,13 @@ function eraWaiting(state: GameState): string {
   return `${next.emoji} To become a ${next.name}, the village needs ${missing.join(', ')}. Tap the town hall to see the list.`;
 }
 
-/** What the goal of restoring an old place waits for. */
-function landmarkWaiting(state: GameState): string {
-  const kind = nextLandmark(state);
+/** What the goal of restoring an old place or building a Great Work waits for. */
+function siteWaiting(state: GameState): string {
+  const kind = siteOfGoal(state, currentQuest(state)?.quest);
   if (!kind) return `🏛️ More old places open in the ${ERAS[state.era + 1]?.name ?? 'next era'}.`;
-  const { name } = LANDMARKS[kind];
-  if (state.restoring) return `🔨 Villagers are at work on the ${name}: ${formatTime(restoringLeft(state))} to go.`;
-  return `🔨 ${name}: ${landmarkReason(state, kind).toLowerCase()}`;
+  const { name, why, reason, left } = siteOf(state, kind);
+  if (why === 'working') return `🔨 Villagers are at work on the ${name}: ${formatTime(left)} to go.`;
+  return `🔨 ${name}: ${reason.toLowerCase()}`;
 }
 
 /** What to tell a player who asks about a goal the guide has nothing to point at right now. */
@@ -809,7 +813,7 @@ export function goalWaiting(state: GameState): string {
     if (state.buildings.some((b) => b.crop)) return '🌾 Your crops are growing.';
     return '🌱 Build a field, then plant seeds in it.';
   }
-  if (currentQuest(state)?.quest.landmark) return landmarkWaiting(state);
+  if (currentQuest(state)?.quest.landmark) return siteWaiting(state);
   if (id === 'collect5') return '🥚 The animals are busy. Come back soon.';
   if (id === 'research1') return researchWaiting(state, openTechs(state));
   if (id === 'school') {

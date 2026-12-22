@@ -7,15 +7,16 @@ import {
   LAND_LEVEL_CAP, LAND_LEVEL_FIRST, LAND_PLOTS_PER_LEVEL, LAND_PRICE_BASE, LAND_PRICE_GROWTH, LAND_PRICE_ROUND,
   LAND_PRICE_STEP, LAND_XP_SHARE, RING_PRICE_BASE, RING_PRICE_STEP,
   MATERIALS, OUTCROP_STONE, ROCK_STONE, TREE_REGROW_SECONDS, TREE_WOOD,
-  STARS, STAR_TAXES, ORIGINAL_MAP_SIZE, VALLEY_MAP_SIZE, PLOT_COUNT, PLOT_MIN_LAND, PLOT_SIZE, PLOTS_X, PLOTS_Y, RING, START_PLOT_X, START_PLOT_Y,
-  type BuildingDef, type BuildingKind, type CropKind, type FishKind, type Helped, type LandmarkKind, type NeedKind, type Region, type RequestKind,
+  GREAT_WORKS, STARS, STAR_TAXES, ORIGINAL_MAP_SIZE, VALLEY_MAP_SIZE, PLOT_COUNT, PLOT_MIN_LAND, PLOT_SIZE, PLOTS_X, PLOTS_Y, RING, START_PLOT_X, START_PLOT_Y,
+  type BuildingDef, type BuildingKind, type CropKind, type FishKind, type GreatWorkKind, type Helped, type LandmarkKind, type NeedKind, type Region, type RequestKind,
   type Resource, type TechKind, type FestivalKind,
   type Stored,
 } from './defs';
 import {
   buildTime, hands, helpMore, improveTime, payMore, priceShare, reachMore, refundMore, storeMore, yieldMore,
 } from './research';
-import type { GreatWorks } from './greatworks';
+import type { Job } from './goods';
+import type { WorkState } from './greatworks';
 import type { LandmarkSteps } from './landmarks';
 import { bySea, harbourOpen } from './shore';
 import { atLeast, eraNeedsMet, eraOfHall, regionEra } from './eras';
@@ -139,6 +140,8 @@ export type GameEvent =
   | { type: 'improved'; building: number }
   /** A step of a landmark is done. */
   | { type: 'landmark'; kind: LandmarkKind; step: number }
+  /** A step of a Great Work is done. */
+  | { type: 'work'; kind: GreatWorkKind; step: number }
   /** The rare fish of the season has come by itself. */
   | { type: 'guest'; fish: FishKind; first: boolean }
   /** The school has found out something new. */
@@ -384,10 +387,10 @@ export interface GameState {
   research: { tech: TechKind; done: number } | null;
   /** How far each landmark is restored (see src/sim/landmarks.ts): 0 a ruin to 3 finished. One not named is a ruin. */
   landmarks: LandmarkSteps;
-  /** The Great Works begun (see src/sim/greatworks.ts). Nothing sets it yet and it is not saved: the rules for them are still to come. */
-  works?: GreatWorks;
-  /** The one being worked on, its step paid for, and how many of its seconds are done; or null. */
-  restoring: { kind: LandmarkKind; done: number; /** When somebody is next sent out to work there. Never saved. */ callAt?: number } | null;
+  /** The Great Works begun (see src/sim/greatworks.ts). Where one stands is a building of its name; the garden has its place in the sea. */
+  works: Partial<Record<GreatWorkKind, WorkState>>;
+  /** The landmark being worked on, with what has been brought for its step and how many of its seconds are done; or null. */
+  restoring: (Job & { kind: LandmarkKind; /** When somebody is next sent out to work there. Never saved. */ callAt?: number }) | null;
   /** The number of the last season that brought its rare fish (see `stepLandmarks`), or -1. */
   fishSeason: number;
   /** The part of a point of experience the technologies have come to. Never saved. */
@@ -647,7 +650,7 @@ export function emptyState(seed: number, waterVersion = 1, headlands = waterVers
     // A blank map owns all its land; `newGame` keeps only the middle.
     owned: new Uint8Array(PLOT_COUNT).fill(1),
     waterside: emptyWaterside(),
-    known: new Set(), research: null, landmarks: {}, restoring: null, fishSeason: -1, xpFrac: 0, producers: [], automated: 0, techRev: 0,
+    known: new Set(), research: null, landmarks: {}, works: {}, restoring: null, fishSeason: -1, xpFrac: 0, producers: [], automated: 0, techRev: 0,
   };
 }
 
@@ -1269,9 +1272,10 @@ export function atBuildLimit(state: GameState, kind: BuildingKind): boolean {
 /** What a kind is when this village builds it now: the level of its age, with that level's name and price. */
 export const defNow = (state: GameState, kind: BuildingKind): BuildingDef => BUILDINGS[builtAs(kind, state.era)];
 
-/** True for a festival's decoration that the village has won and that stands nowhere. */
+/** True for a festival's decoration that the village has won, or a Great Work of its age, that stands nowhere. */
 export function canPutUp(state: GameState, kind: BuildingKind): boolean {
-  return state.festivals.won.includes(kind as FestivalKind) && buildingCount(state, kind) === 0;
+  const mine = Object.hasOwn(GREAT_WORKS, kind) ? state.era + 1 >= GREAT_WORKS[kind as GreatWorkKind].age : state.festivals.won.includes(kind as FestivalKind);
+  return mine && buildingCount(state, kind) === 0;
 }
 
 /** Why `kind` cannot go at (x, y), or null when it can. */
