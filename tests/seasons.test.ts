@@ -104,7 +104,7 @@ describe('weather through the year', () => {
     return counts;
   }
 
-  it('is clear in summer, wet in spring and autumn, and snows (never rains) in winter', () => {
+  it('is clear in summer, wet in spring and autumn, and snows (never rains) in winter, with a cold snap either side', () => {
     const summer = shares(SEED, 'summer');
     const spring = shares(SEED, 'spring');
     const autumn = shares(SEED, 'autumn');
@@ -112,10 +112,14 @@ describe('weather through the year', () => {
     expect(summer.clear!).toBeGreaterThan(spring.clear! + 0.1);
     expect(summer.clear!).toBeGreaterThan(autumn.clear! + 0.1);
     const wet = (s: Partial<Record<WeatherKind, number>>): number => (s.drizzle ?? 0) + (s.rain ?? 0) + (s.storm ?? 0);
-    expect(wet(autumn)).toBeGreaterThan(wet(summer) * 1.5);
+    expect(wet(autumn)).toBeGreaterThan(wet(summer) * 1.2);
     expect(wet(winter)).toBe(0);
     expect(winter.snow!).toBeGreaterThan(0.1);
-    for (const s of [summer, spring, autumn]) expect(s.snow ?? 0).toBe(0);
+    expect(summer.snow ?? 0).toBe(0);
+    for (const s of [spring, autumn]) {
+      expect(s.snow!).toBeGreaterThan(0.03);
+      expect(s.snow!).toBeLessThan(winter.snow! / 2);
+    }
   });
 
   it('brings mist more often on autumn and winter mornings than in summer', () => {
@@ -234,7 +238,8 @@ describe('pens and workplaces through the seasons', () => {
     // Nothing ever stops altogether.
     for (const boost of Object.keys(PRODUCE_BOOSTS) as BoostKind[]) expect(slowestProduceRate(boost), boost).toBeGreaterThanOrEqual(0.5);
     expect(slowestCropRate('wheat')).toBeCloseTo(OFF_SEASON_GROWTH * SNOW_GROWTH);
-    expect(slowestCropRate('potato')).toBeCloseTo(IN_SEASON_GROWTH * SNOW_GROWTH);
+    // A cold snap in autumn, when nothing helps a potato along.
+    expect(slowestCropRate('potato')).toBeCloseTo(SNOW_GROWTH);
   });
 
   it('slow a coop in a real village in the rain', () => {

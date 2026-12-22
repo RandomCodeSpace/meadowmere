@@ -6,7 +6,7 @@
 // written straight into its buffers each frame without making anything.
 
 import * as THREE from 'three';
-import { BUILDINGS, FISH, MAP_W, type FishKind } from '../sim/defs';
+import { BUILDINGS, FISH, FISH_STAY, MAP_W, type FishKind } from '../sim/defs';
 import { centreOf, hash2, inBounds, tileIndex, type Building, type GameState } from '../sim/state';
 import { activeFish, type Fish } from '../sim/water';
 import { placeWalker, type Gait, type Yard } from './animals';
@@ -86,6 +86,8 @@ export function waterPatches(state: GameState, wet: Uint8Array, from: readonly B
 // ---- Fish --------------------------------------------------------------------------
 
 const MAX_FISH = 64;
+/** The shortest time (real seconds) a fish must show for to be drawn at all. */
+const SHORTEST_STAY = 2;
 
 // Head taper and tail spread shape the silhouette. Bands range from dark (-1) to white (+1).
 const FISH_LOOK: Record<FishKind, { color: THREE.Color; width: number; length: number; tail: number; head: number; bands: number }> = {
@@ -99,6 +101,10 @@ const FISH_LOOK: Record<FishKind, { color: THREE.Color; width: number; length: n
   sunscale:    { color: new THREE.Color(0xffc11c), width: 1.38, length: 1.31, tail: 1.26, head: 1.12, bands: 0.89 },
   moonfin:     { color: new THREE.Color(0xd293ff), width: 1.22, length: 1.08, tail: 1.6, head: 0.91, bands: 0 },
   stormrunner: { color: new THREE.Color(0x4382ff), width: 0.99, length: 1.42, tail: 1.53, head: 0.85, bands: 0.5 },
+  mackerel:    { color: new THREE.Color(0x3fb8c9), width: 0.8, length: 1.16, tail: 1.34, head: 0.9, bands: -0.6 },
+  cod:         { color: new THREE.Color(0xb9a067), width: 1.1, length: 1.24, tail: 0.96, head: 1.18, bands: 0 },
+  flounder:    { color: new THREE.Color(0xc79a6d), width: 1.55, length: 0.96, tail: 0.7, head: 0.9, bands: -0.2 },
+  lanternjaw:  { color: new THREE.Color(0x7fffd0), width: 1.3, length: 1.2, tail: 1.1, head: 1.4, bands: 0.7 },
 };
 
 /** Fish circling where they rose. Rare ones glint as they turn. */
@@ -147,7 +153,10 @@ export class FishShadows {
 
   /** Places every fish showing at game time `state.time`, swimming by the render clock `time`. */
   update(state: GameState, time: number, on: boolean): number {
-    const n = on ? Math.min(MAX_FISH, activeFish(state, this.fish)) : 0;
+    // With the village's clock running fast fish come and go many times a second: then they rise and sink in real time
+    // still, and beyond that stay down.
+    const speed = Math.max(1, state.speed);
+    const n = on && FISH_STAY / speed > SHORTEST_STAY ? Math.min(MAX_FISH, activeFish(state, this.fish)) : 0;
     const out = this.mesh.instanceMatrix.array as Float32Array;
     for (let i = 0; i < n; i++) {
       const f = this.fish[i]!;
@@ -162,8 +171,8 @@ export class FishShadows {
       // Heading along the circle; the body points along +z of the model.
       const heading = Math.atan2(-Math.sin(a) * turn, Math.cos(a) * turn);
       // Rises and sinks away; a little wriggle as it swims.
-      const fade = smooth(f.age / 1.6) * smooth(f.left / 1.6);
-      const size = 0.25 + 0.75 * fade;
+      const fade = smooth(f.age / (1.6 * speed)) * smooth(f.left / (1.6 * speed));
+      const size = (0.25 + 0.75 * fade) * smooth(Math.min(f.age, f.left) / (0.3 * speed));
       const beat = Math.sin(time * 7 + f.place);
       this.fins.setXYZW(i, beat, look.tail, look.head, look.bands);
       const yaw = heading + beat * 0.12;
@@ -295,6 +304,7 @@ attribute vec4 spot;     // where (x, height, z), and size; a size below 0 is a 
 uniform vec3 uRight;
 uniform vec3 uUp;
 uniform float uTime;
+uniform float uFar;      // how far out the view is, 0 to 1
 varying vec2 vUv;
 varying float vBright;
 varying float vMirror;
@@ -304,10 +314,12 @@ void main() {
   float size = abs(spot.w);
   vMirror = mirror;
   vBright = 0.85 + 0.15 * sin(uTime * 6.0 + spot.x * 3.1 + spot.z * 1.7);
-  // A reflection is drawn out down the screen and shivers with the ripples.
-  float wide = mix(1.0, 0.55 + 0.12 * sin(uTime * 4.0 + spot.z * 5.0 + position.y * 6.0), mirror);
-  float tall = mix(1.0, 2.1, mirror);
-  vec3 p = spot.xyz + (uRight * position.x * wide + uUp * position.y * tall) * size;
+  // A reflection lies flat on the water, drawn out towards the viewer, and shivers with the ripples.
+  vec3 p = spot.xyz + (uRight * position.x + uUp * position.y) * size;
+  if (mirror > 0.5) {
+    float wide = 0.62 + 0.12 * sin(uTime * 4.0 + spot.z * 5.0 + position.y * 6.0);
+    p = spot.xyz + (uRight * position.x * wide - vec3(0.7071, 0.0, 0.7071) * (position.y - 0.28) * 3.4) * size * (1.0 + 0.9 * uFar);
+  }
   gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
 }`;
 
@@ -320,7 +332,7 @@ varying vec2 vUv;
 varying float vBright;
 varying float vMirror;
 void main() {
-  float bands = mix(1.0, 0.55 + 0.45 * sin(vUv.y * 26.0 - uTime * 3.0), vMirror);
+  float bands = mix(1.0, 0.8 + 0.2 * sin(vUv.y * 26.0 - uTime * 3.0), vMirror);
   float strength = mix(uStrength.x, uStrength.y, vMirror);
   float a = texture2D(uMap, vUv).a;
   // Warm all through, paler only at the heart of the flame.
@@ -350,6 +362,7 @@ export class WaterLights {
     uRight: { value: new THREE.Vector3() },
     uUp: { value: new THREE.Vector3() },
     uTime: { value: 0 },
+    uFar: { value: 0 },
     uMap: { value: glowTexture() },
     uColor: { value: new THREE.Color(1, 0.52, 0.16) },
     uStrength: { value: new THREE.Vector2() },
@@ -386,10 +399,10 @@ export class WaterLights {
   /**
    * Lays out what is mirrored: `lamps` are the glows of lamps and lanterns
    * (x, height, z, size, four numbers each), `windows` the lit buildings near
-   * the water, `wet` 1 on every tile of water, `lanterns` the patches of water
+   * the water, `ships` the ships at anchor, `wet` 1 on every tile of water, `lanterns` the patches of water
    * lanterns float on. Called when the map changes.
    */
-  set(lamps: readonly number[], windows: readonly Building[], wet: Uint8Array, lanterns: Float[]): void {
+  set(lamps: readonly number[], windows: readonly Building[], ships: readonly { x: number; z: number }[], wet: Uint8Array, lanterns: Float[]): void {
     const still: number[] = [];
     // In the fixed camera a light at height h shows in the water at (x + h, z + h).
     const mirror = (x: number, h: number, z: number, size: number): void => {
@@ -404,8 +417,10 @@ export class WaterLights {
     for (const b of windows) {
       const def = BUILDINGS[b.kind];
       const c = centreOf(b);
-      mirror(c.x, 0.65 * Math.min(def.w, def.h), c.y, 0.55);
+      // Its rows of windows, one light for each that finds water below it.
+      for (const h of [0.55, 1.15, 1.8]) mirror(c.x + 0.3 * def.w, h, c.y + 0.3 * def.h, 0.8);
     }
+    for (const s of ships) for (const along of [-1, -0.5, 0, 0.5, 1]) mirror(s.x + along * 0.8 + 0.3, 0.4, s.z - along * 0.5 + 0.3, 0.62);
     this.still = still.slice(0, (MAX_LIGHTS - LANTERNS_PER_PATCH * MAX_PATCHES) * 4);
     this.lanterns = lanterns.slice(0, MAX_PATCHES);
   }
@@ -415,8 +430,9 @@ export class WaterLights {
     this.first = true;
   }
 
-  /** `lights`: how lit the lamps and windows are (0 to 1); `lanternNight`: whether lanterns are out on the water. */
-  update(time: number, dt: number, lights: number, lanternNight: boolean): number {
+  /** `lights`: how lit the lamps and windows are (0 to 1); `lanternNight`: whether lanterns are out on the water; `far`: how far out the view is (0 to 1). */
+  update(time: number, dt: number, lights: number, lanternNight: boolean, far: number): number {
+    this.uniforms.uFar.value = far;
     if (this.first) {
       this.lanternsOut = lanternNight ? 1 : 0;
       this.first = false;
@@ -469,7 +485,7 @@ export class WaterLights {
     this.spots.addUpdateRange(0, k * 4);
     this.spots.needsUpdate = true;
     this.uniforms.uTime.value = time % 1000;
-    this.uniforms.uStrength.value.set(Math.max(size, lights) * 0.85, Math.max(lights * 0.7, size * 0.65));
+    this.uniforms.uStrength.value.set(Math.max(size, lights) * 0.85, Math.max(lights * (0.7 + 0.3 * far), size * 0.65));
     this.mesh.count = k;
     this.mesh.visible = true;
     this.visible = k;
@@ -485,8 +501,8 @@ export function windowsByWater(state: GameState, wet: Uint8Array): Building[] {
     if (!def.housing && !def.jobs) continue;
     if (def.category === null && !def.housing && b.kind !== 'townhall') continue;
     let near = false;
-    for (let y = b.y - 1; y <= b.y + def.h + 1 && !near; y++) {
-      for (let x = b.x - 1; x <= b.x + def.w + 1; x++) {
+    for (let y = b.y; y <= b.y + def.h + 2 && !near; y++) {
+      for (let x = b.x; x <= b.x + def.w + 2; x++) {
         if (inBounds(x, y) && wet[tileIndex(x, y)]) {
           near = true;
           break;

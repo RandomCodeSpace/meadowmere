@@ -3,7 +3,7 @@
 
 import { icon, iconName, type IconName } from '../icons';
 import {
-  BUILDINGS, CROPS, CROP_ORDER, ERAS, IRRIGATION_GROWTH, NEED_INFO, NEED_ORDER, PLOT_COUNT, REGION_INFO, WEATHER, improveSeconds, isKind,
+  BUILDINGS, CROPS, CROP_ORDER, ERAS, IRRIGATION_GROWTH, NEED_INFO, NEED_ORDER, REGION_INFO, WEATHER, improveSeconds, isKind,
   type BuildingDef, type CropKind, type ProduceDef,
 } from '../sim/defs';
 import { regionEra } from '../sim/eras';
@@ -11,7 +11,7 @@ import { automated, speedOf } from '../sim/perks';
 import { cropPaceNote, momentAt, producePaceNote, produceRate } from '../sim/seasons';
 import { cropGrowthRate, weatherGrowthRate } from '../sim/sim';
 import {
-  amountOf, cropProgress, cropStage, isIrrigated, landError, plotLevel, plotPrice, plotRect, plotsOwned, produceProgress, produceReady,
+  amountOf, cropProgress, cropStage, isIrrigated, landError, plotLevel, plotPrice, plotRect, plotsForSale, plotsOwned, produceProgress, produceReady,
   regionAt, upgradeError, upgradePrice, waitsForRoom, type Building, type GameState,
 } from '../sim/state';
 import { seasonAt, weatherAt } from '../sim/weather';
@@ -109,18 +109,18 @@ export class DetailsView implements PanelView {
       const cost = `<span class="cost${error === 'coins' ? ' short' : ''}">${icon('coins')}<b>${number(price)}</b></span>`;
       const locked = error === 'level' ? `${icon('locked')}${icon('star')}<b>${level}</b>`
         : error === 'era' && region !== 'valley' ? `${icon('locked')}<b>${ERAS[regionEra(region)]!.name}</b>` : '';
-      const reason = error === 'adjacent' ? 'Buy the land beside it first'
+      const reason = error === 'sea' ? 'Out in the sea: not for sale' : error === 'adjacent' ? 'Buy the land beside it first'
         : error === 'level' ? `Buy it at level ${level}`
           : error === 'era' ? 'Opens in a later era' : error === 'coins' ? 'Not enough coins' : error === 'owned' ? 'Yours already' : '';
       return {
         who: icon(REGION_ICONS[region]!), name,
         facts: factsHtml([
-          { icon: 'map', text: `${plotsOwned(state)}/${PLOT_COUNT}`, label: `${plotsOwned(state)} of ${PLOT_COUNT} plots are yours` },
+          { icon: 'map', text: `${plotsOwned(state)}/${plotsForSale(state)}`, label: `${plotsOwned(state)} of ${plotsForSale(state)} plots are yours` },
           // The button shows what is in the way: then the price stands here.
           locked ? { icon: 'coins', text: number(price), label: `Costs ${number(price)} coins` } : { icon: 'star', text: String(level), label: `Opens at level ${level}` },
         ]),
-        middle: error === 'adjacent' ? note('map', reason, true) : info ? `<p class="about">${info.desc}</p>` : '',
-        actions: error === 'owned' ? '' : button('go', 'buy', error ? `${reason}. ${number(price)} coins` : `Buy this land for ${number(price)} coins`,
+        middle: error === 'adjacent' || error === 'sea' ? note('map', reason, true) : info ? `<p class="about">${info.desc}</p>` : '',
+        actions: error === 'owned' || error === 'sea' ? '' : button('go', 'buy', error ? `${reason}. ${number(price)} coins` : `Buy this land for ${number(price)} coins`,
           `<span><b>Buy</b><span class="price">${locked || cost}</span></span>`, `${error ? ' disabled' : ''} data-plot="${plot}" data-price="${price}"`),
       };
     });

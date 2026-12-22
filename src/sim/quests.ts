@@ -158,7 +158,7 @@ export const QUESTS: Quest[] = [
   // The outer regions, one after another, in the order they unlock.
   { id: 'wilds', text: 'Buy land in the outer wilds', reward: 800, progress: (s) => [Math.min(regionsOwned(s).size, 1), 1] },
   { id: 'forager', building: 'forager_hut', text: `Build a forager's hut in the ${REGION_INFO.forest.name}`, reward: 500, progress: (s) => [Math.min(owned(s, 'forager_hut'), 1), 1] },
-  { id: 'fishing', building: 'fishing_dock', text: `Build a fishing dock on the ${REGION_INFO.river.name}`, reward: 700, progress: (s) => [Math.min(owned(s, 'fishing_dock'), 1), 1] },
+  { id: 'fishing', building: 'fishing_dock', text: 'Build a fishing dock by the water', reward: 700, progress: (s) => [Math.min(owned(s, 'fishing_dock'), 1), 1] },
   ...readyGoals(1),
   eraGoal('town', 2, 800),
   // Bigger works on the water, which open with the town.

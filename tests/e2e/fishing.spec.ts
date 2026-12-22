@@ -63,6 +63,8 @@ test('tap a fish shadow by the jetty to catch it; it goes into the fish book', a
   const foodBefore = await page.evaluate(() => (window as GameWindow).meadowmere!.state.food);
   await tapMap(page, at);
   await expect.poll(() => waterside$(page)).toEqual({ caught: 1, kinds: 1 });
+  // Exactly the fish that was shown.
+  expect(await page.evaluate(() => (window as GameWindow).meadowmere!.state.waterside.book)).toEqual({ [fish!.kind]: 1 });
   await expect(page.locator('#toasts')).toContainText(/fish book/i);
   // It is food (the villagers eat a little meanwhile).
   expect(await page.evaluate(() => (window as GameWindow).meadowmere!.state.food)).toBeGreaterThan(foodBefore);

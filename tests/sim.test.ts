@@ -6,7 +6,7 @@ import {
   START_COINS, STORES, TICK, VALUE, ANIMAL_VARIANTS, ANIMAL_VARIANT_SHARE, BASE_KIND, CITIZEN_BODIES, CITIZEN_HEADS,
   CITIZEN_JOB_HEADS, JOB_HEAD_SHARE, PET_SHARE,
   MODEL_VARIANTS, isKind, LAND_LEVEL_CAP, LAND_LEVEL_FIRST, LAND_PLOTS_PER_LEVEL, LAND_PRICE_BASE, LAND_PRICE_GROWTH,
-  LAND_PRICE_ROUND, LAND_PRICE_STEP, LAND_XP_SHARE, MAX_LEVEL, ORIGINAL_MAP_SIZE, PLOT_COUNT, PLOT_SIZE, PLOTS_X, PLOTS_Y, START_PLOT_X,
+  LAND_PRICE_ROUND, LAND_PRICE_STEP, LAND_XP_SHARE, MAX_LEVEL, ORIGINAL_MAP_SIZE, PLOT_COUNT, PLOT_MIN_LAND, PLOT_SIZE, PLOTS_X, PLOTS_Y, START_PLOT_X,
   START_PLOT_Y, CHILD_SHARE, ERAS,
   CROP_ORDER,
   type BuildingKind, type Category, type CropKind, type Stored,
@@ -25,7 +25,7 @@ import {
 import { happinessTarget, recompute, step } from '../src/sim/sim';
 import {
   TOWNHALL_X, TOWNHALL_Y, addXp, buildingAt, buyPlot, landError, landLevel, landLevelFor, landPrice, landPriceFor,
-  onWildLand, plotIndex, plotOfTile, plotRect, plotsBought, plotsOwned, tileOwned, townHallAt, collectProduce, cropProgress, cropStage, emptyState,
+  onWildLand, plotIndex, plotLand, plotOfTile, plotRect, plotsBought, plotsForSale, plotsOwned, tileOwned, townHallAt, collectProduce, cropProgress, cropStage, emptyState,
   harvestCrop, insertBuilding, newGame, placeBuilding, placementError, plantCrop, produceProgress, produceReady,
   refreshCapacity, refundOf, removeBuilding, tileIndex, waitsForRoom, townHall, upgradeError, upgradePrice,
   type GameState,
@@ -2170,14 +2170,17 @@ describe('land', () => {
     expect(state.xp).toBe(Math.round(price * LAND_XP_SHARE));
   });
 
-  it('can buy every plot on the map, one beside another', () => {
+  it('can buy every plot on the map but one out in the sea, one beside another', () => {
     const state = rich();
     let bought = 0;
     for (let round = 0; round < PLOT_COUNT; round++) {
       for (let p = 0; p < PLOT_COUNT; p++) if (buyPlot(state, p) !== null) bought++;
     }
-    expect(bought).toBe(PLOT_COUNT - 4);
-    expect(plotsOwned(state)).toBe(PLOT_COUNT);
+    expect(bought).toBe(PLOT_COUNT - 1 - 4);
+    expect(plotsOwned(state)).toBe(plotsForSale(state));
+    const left = state.owned.indexOf(0);
+    expect(landError(state, left)).toBe('sea');
+    expect(plotLand(state, left)).toBeLessThan(PLOT_MIN_LAND);
   });
 
   it('saves the land it owns, counted from the middle block, and loads it back', () => {

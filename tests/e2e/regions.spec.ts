@@ -7,7 +7,7 @@ import { BUILDINGS, MAP_H, MAP_W, PLOT_SIZE, PLOTS_X, type BuildingKind } from '
 import { slowestProduceRate } from '../../src/sim/seasons';
 import { ringPriceFor, plotIndex, plotRect, regionAt } from '../../src/sim/state';
 import { openGame, pickBuilding, showAt, tapMap, test, type GameWindow } from './helpers';
-import { borderReach } from '../../src/render/view';
+import { MOUNTAIN_VIEW, borderReach } from '../../src/render/view';
 
 test.use({ serviceWorkers: 'block' });
 
@@ -59,15 +59,15 @@ test('zoomed fully out over the middle the screen just fits the map; pushed anyw
   const inside = (p: { x: number; y: number }): boolean => p.x >= -0.01 && p.y >= -0.01 && p.x <= MAP_W + 0.01 && p.y <= MAP_H + 0.01;
   for (const c of await corners(page)) expect(inside(c), `corner at ${c.x.toFixed(2)}, ${c.y.toFixed(2)}`).toBe(true);
   // Pushed past each edge and corner of the map, the middle of the screen stops on the map's
-  // edge, and the screen shows no further past it than the scenery there reaches (src/render/border.ts).
+  // edge, or a little past it towards the mountains in the north and west, and the screen shows no further past it than the scenery there reaches (src/render/border.ts).
   const border = borderReach(MAP_W, MAP_H);
   const near = (p: { x: number; y: number }): boolean =>
-    p.x >= -border - 0.01 && p.y >= -border - 0.01 && p.x <= MAP_W + border + 0.01 && p.y <= MAP_H + border + 0.01;
+    p.x >= -border - MOUNTAIN_VIEW - 0.01 && p.y >= -border - MOUNTAIN_VIEW - 0.01 && p.x <= MAP_W + border + 0.01 && p.y <= MAP_H + border + 0.01;
   for (const [x, z] of [[-99, MAP_H / 2], [MAP_W + 99, MAP_H / 2], [MAP_W / 2, -99], [MAP_W / 2, MAP_H + 99], [-99, -99], [MAP_W + 99, MAP_H + 99]]) {
     for (const s of [999, 14, 5]) {
       const v = await setView(page, { x, z, span: s });
-      expect(v.x).toBe(Math.min(MAP_W, Math.max(0, x!)));
-      expect(v.z).toBe(Math.min(MAP_H, Math.max(0, z!)));
+      expect(v.x).toBe(Math.min(MAP_W, Math.max(-MOUNTAIN_VIEW, x!)));
+      expect(v.z).toBe(Math.min(MAP_H, Math.max(-MOUNTAIN_VIEW, z!)));
       for (const c of await corners(page)) expect(near(c), `view ${x},${z} span ${s}: ${c.x.toFixed(2)}, ${c.y.toFixed(2)}`).toBe(true);
     }
   }
