@@ -8,6 +8,7 @@ import { ModelLibrary } from './render/models';
 import { loadLand } from './render/terrain';
 import { GameRenderer, MAX_SPAN } from './render/renderer';
 import { stepsFromLink } from './render/landmarkview';
+import { improveAll, improveAllPlan, stopImproveAll } from './sim/improve';
 import { FINISHED, landmarkError, landmarkReason, landmarkSite, nextLandmark, startRestoring } from './sim/landmarks';
 import { STEP_WORDS } from './ui/landmark';
 import { greetCitizen, setStressWalkers } from './sim/citizens';
@@ -36,7 +37,7 @@ import { refundText } from './sim/resources';
 import { step } from './sim/sim';
 import {
   buildingAt, improvementCost, lendHand, cancelImprovement, cancelOrFillCanal, centreOf, cropStage, harvestCrop, markCanal, newGame,
-  defNow, placeBuilding, placementError, plantCrop, plantError, produceReady, removeBuilding, townHall, waitsForRoom,
+  defNow, placeBuilding, placementError, plantCrop, plantError, produceReady, removeBuilding, townHall, upgradeError, waitsForRoom,
   upgradeBuilding, buyPlot, inBounds, landError, plotPrice, onWildLand, plotOfTile, plotRect, regionAt, tileIndex,
   tileOwned, type Building, type GameState, type PlaceError,
 } from './sim/state';
@@ -306,6 +307,7 @@ class Game {
       restoreLandmark: (kind) => this.restoreLandmark(kind),
       upgrade: (id, to) => this.upgrade(this.state.byId.get(id) ?? null, to),
       lend: (id) => this.lend(id),
+      improveAll: (kind, on) => this.improveAll(kind, on),
       buy: (plot, price) => this.buy(plot, price),
       settings: (settings) => this.applySettings(settings),
       speed: (speed) => {
@@ -1513,6 +1515,32 @@ class Game {
     this.float(c.x, c.y, 1.6, spent.join('  '));
     // It becomes the new building once the work is done (see handleEvents).
     this.hud.toast(`🔨 ${def.name}: ready in ${formatTime(improveTime(this.state, to))}`, 'info');
+    this.hud.update(this.state);
+  }
+
+  /** Improves every building like this one: as many as can be paid begin now, the rest as coins come in. Or begins no more of them. */
+  private improveAll(kind: BuildingKind, on: boolean): void {
+    const plan = improveAllPlan(this.state, kind);
+    if (!on) {
+      if (!stopImproveAll(this.state, kind)) return;
+      this.audio.play('tap');
+      this.hud.toast('🔨 Stopped. Work that has begun goes on', 'info');
+    } else {
+      if (!plan || !improveAll(this.state, kind)) return;
+      this.audio.play('place', { pitch: 1.2 });
+      for (const b of this.state.sites) {
+        if (!b.improvement || b.improvement.startedAt !== this.state.time) continue;
+        const c = centreOf(b);
+        const { w, h } = BUILDINGS[b.kind];
+        this.renderer.dustBurst(c.x, c.y, w, h);
+      }
+      // What the others wait for: coins, or the material that is short.
+      const why = this.state.buildings.map((b) => (BASE_KIND[b.kind] === plan.first ? upgradeError(this.state, b) : null)).find((e) => e === 'coins' || e === 'wood' || e === 'stone');
+      const rest = plan.count - plan.now;
+      const short = why === 'wood' || why === 'stone' ? resourceInfo(why, this.state.era).name.toLowerCase() : 'coins';
+      const started = plan.now ? `${rest ? '' : 'All '}${plan.now} started` : '';
+      this.hud.toast(`🔨 ${[started, rest ? `${rest} ${rest === 1 ? 'waits' : 'wait'} for ${short}` : ''].filter(Boolean).join(', ')}`, 'good');
+    }
     this.hud.update(this.state);
   }
 
