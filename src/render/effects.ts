@@ -514,6 +514,10 @@ export class Particles {
   private carry = new Float32Array(MAX_PARTICLES);
   /** How fast it tumbles over (turns per second, a leaf or a petal), or 0 for a round speck. */
   private tumble = new Float32Array(MAX_PARTICLES);
+  /** Smoke: how thick it is at its thickest (0 to 1), or 0 for a solid speck. It spreads and thins instead of shrinking. */
+  private soft = new Float32Array(MAX_PARTICLES);
+  /** Per speck, how thick its smoke is now, or 0 to draw the round dot. */
+  private haze = new THREE.InstancedBufferAttribute(new Float32Array(MAX_PARTICLES), 1).setUsage(THREE.DynamicDrawUsage);
   /** The wind, along the map (tiles per second). */
   private windX = 0;
   private windZ = 0;
@@ -523,8 +527,22 @@ export class Particles {
 
   constructor(scene: THREE.Scene, cameraQuaternion: THREE.Quaternion) {
     const material = new THREE.MeshBasicMaterial({ map: dotTexture(), transparent: true, depthWrite: false });
+    material.onBeforeCompile = (shader) => {
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nattribute float aHaze;\nvarying float vHaze;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvHaze = aHaze;');
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying float vHaze;')
+        .replace('#include <map_fragment>', `#include <map_fragment>
+          if (vHaze > 0.0) {
+            float edge = max(0.0, 1.0 - 2.0 * length(vMapUv - 0.5));
+            diffuseColor.a = vHaze * edge * edge * (3.0 - 2.0 * edge);
+          }`);
+    };
     this.material = material;
-    this.mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), material, MAX_PARTICLES);
+    const quad = new THREE.PlaneGeometry(1, 1);
+    quad.setAttribute('aHaze', this.haze);
+    this.mesh = new THREE.InstancedMesh(quad, material, MAX_PARTICLES);
     this.mesh.frustumCulled = false;
     this.mesh.matrixAutoUpdate = false;
     this.mesh.renderOrder = 15;
@@ -560,17 +578,18 @@ export class Particles {
   /**
    * `carry`: how much the wind takes it along (0 to 1). `tumble`: turns per
    * second for a flat thing (a leaf) that flips over as it falls, else 0.
+   * `soft`: how thick a puff of smoke is (0 to 1), or 0 for a solid speck.
    */
   spawn(
     x: number, y: number, z: number, vx: number, vy: number, vz: number,
-    life: number, size: number, weight: number, drag: number, color: THREE.Color, carry = 0, tumble = 0,
+    life: number, size: number, weight: number, drag: number, color: THREE.Color, carry = 0, tumble = 0, soft = 0,
   ): void {
     if (this.alive >= MAX_PARTICLES) return;
     const i = this.alive++;
     this.x[i] = x; this.y[i] = y; this.z[i] = z;
     this.vx[i] = vx; this.vy[i] = vy; this.vz[i] = vz;
     this.age[i] = 0; this.life[i] = life; this.size[i] = size; this.weight[i] = weight; this.drag[i] = drag;
-    this.carry[i] = carry; this.tumble[i] = tumble;
+    this.carry[i] = carry; this.tumble[i] = tumble; this.soft[i] = soft;
     const colors = this.mesh.instanceColor!.array as Float32Array;
     colors[i * 3] = color.r; colors[i * 3 + 1] = color.g; colors[i * 3 + 2] = color.b;
     this.colorDirty = true;
@@ -584,6 +603,7 @@ export class Particles {
     }
     const matrices = this.mesh.instanceMatrix.array as Float32Array;
     const colors = this.mesh.instanceColor!.array as Float32Array;
+    const haze = this.haze.array as Float32Array;
     const f = this.facing;
     let i = 0;
     while (i < this.alive) {
@@ -596,7 +616,7 @@ export class Particles {
           this.vx[i] = this.vx[last]!; this.vy[i] = this.vy[last]!; this.vz[i] = this.vz[last]!;
           this.age[i] = this.age[last]!; this.life[i] = this.life[last]!;
           this.size[i] = this.size[last]!; this.weight[i] = this.weight[last]!; this.drag[i] = this.drag[last]!;
-          this.carry[i] = this.carry[last]!; this.tumble[i] = this.tumble[last]!;
+          this.carry[i] = this.carry[last]!; this.tumble[i] = this.tumble[last]!; this.soft[i] = this.soft[last]!;
           colors[i * 3] = colors[last * 3]!; colors[i * 3 + 1] = colors[last * 3 + 1]!; colors[i * 3 + 2] = colors[last * 3 + 2]!;
           this.colorDirty = true;
         }
@@ -622,7 +642,15 @@ export class Particles {
       }
       // Grow in quickly, then shrink away over the second half of the life.
       const t = this.age[i]! / this.life[i]!;
-      const s = this.size[i]! * Math.min(1, t * 8) * (t < 0.5 ? 1 : 1 - (t - 0.5) * 2);
+      const soft = this.soft[i]!;
+      let s = this.size[i]! * Math.min(1, t * 8) * (t < 0.5 ? 1 : 1 - (t - 0.5) * 2);
+      if (soft > 0) {
+        // Smoke spreads as it rises, and thins out to nothing.
+        s = this.size[i]! * (0.4 + 0.9 * t);
+        haze[i] = Math.max(0.001, soft * Math.min(1, t * 7) * (1 - t));
+      } else {
+        haze[i] = 0;
+      }
       // A tumbling leaf shows its face, then its edge, as it turns over.
       const spin = this.tumble[i]!;
       const across = spin > 0 && this.y[i]! > 0.031 ? s * (0.25 + 0.75 * Math.abs(Math.sin(this.age[i]! * spin * Math.PI + i))) : s;
@@ -640,6 +668,7 @@ export class Particles {
     }
     // Send only the live specks to the graphics card, not the whole buffer.
     uploadFirst(this.mesh.instanceMatrix, this.alive, 16);
+    uploadFirst(this.haze, this.alive, 1);
     if (this.colorDirty) {
       uploadFirst(this.mesh.instanceColor!, this.alive, 3);
       this.colorDirty = false;

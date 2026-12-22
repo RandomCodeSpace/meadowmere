@@ -23,7 +23,7 @@ import { Hearts, MAX_PARTICLES, Particles, Ripples, Water } from './effects';
 import { Boaters, FishShadows, WaterLights, waterPatches, windowsByWater } from './waterlife';
 import { boatingWeather, lanternNight, swimmingWeather } from '../sim/water';
 import { Critters, POND_Y, petYards, pondDecor, type Spot } from './life';
-import { GroundCover, cornerIndex, grassColors } from './ground';
+import { GROUND_COLOR, GroundCover, cornerIndex, grassColors } from './ground';
 import { Detail, ModelPool, SHADOW_LAYER } from './instances';
 import { Birds, Fireflies, LampGlows, MAX_FIREFLIES, Rain } from './outdoors';
 import { Atmosphere, type SwayShape } from './sky';
@@ -37,7 +37,7 @@ const lightened = (key: string): boolean => LIGHTENED.has(key) || LIGHTENED_STAN
 import { WildLand } from './wild';
 import { fitView } from './view';
 import { Border } from './border';
-import type { ModelLibrary } from './models';
+import { UNMARK_VERTEX, type ModelLibrary } from './models';
 
 // The camera never rotates, so its axes are constants.
 const ISO = new THREE.Vector3(1, 1, 1).normalize();
@@ -160,7 +160,7 @@ const CHIMNEYS: Partial<Record<BuildingKind, [number, number, number]>> = {
   bakery_2: [0.609, 2.778, -0.52],
 };
 /** Seconds between smoke rounds; each chimney puffs every third round. */
-const SMOKE_STEP = 0.35;
+const SMOKE_STEP = 0.24;
 
 /**
  * Where lamps and lanterns glow after dark, relative to the middle of their
@@ -190,10 +190,10 @@ const RAIN_SPLASH_COLOR = 0xdfeaf4;
  * model, the further it leans (see sky.ts). Only the picture moves; shadows on
  * the ground stay put, which at this size reads as stillness under a swaying crown.
  */
-function swayMaterial(wild: WildLand, atmosphere: Atmosphere, shape: SwayShape): THREE.MeshLambertMaterial {
+function swayMaterial(wild: WildLand, atmosphere: Atmosphere, shape: SwayShape, snowHold = 1): THREE.MeshLambertMaterial {
   const material = new THREE.MeshLambertMaterial({ vertexColors: true });
   material.onBeforeCompile = (shader) => {
-    wild.patch(shader);
+    wild.patch(shader, snowHold);
     atmosphere.patchSway(shader, shape);
   };
   material.customProgramCacheKey = () => 'sway-wild';
@@ -807,9 +807,11 @@ export class GameRenderer {
   /** Darkens land the village does not own yet, in every material that draws the valley. */
   private wild = new WildLand();
   private material = this.wild.apply(new THREE.MeshLambertMaterial({ vertexColors: true }));
+  /** The same, for people and animals: no snow lies on them. */
+  private moving = this.wild.apply(new THREE.MeshLambertMaterial({ vertexColors: true }), 0);
   private swaying = swayMaterial(this.wild, this.atmosphere, TREE_SWAY);
-  private cropSway = swayMaterial(this.wild, this.atmosphere, CROP_SWAY);
-  private grassSway = swayMaterial(this.wild, this.atmosphere, GRASS_SWAY);
+  private cropSway = swayMaterial(this.wild, this.atmosphere, CROP_SWAY, 0.6);
+  private grassSway = swayMaterial(this.wild, this.atmosphere, GRASS_SWAY, 0);
   /** Rain, birds and fireflies, leaves and dust; off for low-power play. */
   private effects = true;
   private rain: Rain;
@@ -929,7 +931,7 @@ export class GameRenderer {
   private ordersIcon: IconLayer;
   private merchantIcon: IconLayer;
   private caravanIcon: IconLayer;
-  /** A small gear over what the perks look after, and a crate over what waits for room in the storehouse. */
+  /** A small gear over a selected building the perks look after, and a crate over what waits for room in the storehouse. */
   private autoIcon: IconLayer;
   private fullIcon: IconLayer;
   private hall: Building | null = null;
@@ -1008,7 +1010,7 @@ export class GameRenderer {
     this.scene.background = srgb(0x86b85a);
 
     // Every valley material gets the weather and the time of day along with the wild-land look.
-    this.wild.also = (shader) => this.atmosphere.patch(shader);
+    this.wild.also = (shader, snowHold) => this.atmosphere.patch(shader, snowHold);
     this.scene.add(this.hemi);
     const centre = new THREE.Vector3(MAP_W / 2, 0, MAP_H / 2);
     // The sun moves through the day (see sky.ts); its first place is set on the first frame.
@@ -1051,9 +1053,9 @@ export class GameRenderer {
     this.grid.visible = false;
     this.scene.add(this.grid);
 
-    this.crowd = new Crowd(this.scene, models, this.material);
-    this.herd = new Herd(this.scene, models, this.material);
-    this.critters = new Critters(this.scene, models, this.material);
+    this.crowd = new Crowd(this.scene, models, this.moving);
+    this.herd = new Herd(this.scene, models, this.moving);
+    this.critters = new Critters(this.scene, models, this.moving);
     this.water = new Water(this.scene, this.wild, this.atmosphere.unlit);
     const makeOverlay = (geo: THREE.BufferGeometry, cap: number): THREE.InstancedMesh => {
       const m = new THREE.InstancedMesh(geo, this.material, cap);
@@ -1115,6 +1117,9 @@ export class GameRenderer {
     });
     this.signs.setDetail(this.detail);
 
+    this.ghostMaterial.onBeforeCompile = (shader) => {
+      shader.vertexShader = shader.vertexShader.replace('#include <color_vertex>', `#include <color_vertex>\n${UNMARK_VERTEX}`);
+    };
     this.ghostMesh = new THREE.Mesh(models.get('cottage'), this.ghostMaterial);
     this.ghostMesh.visible = false;
     this.ghostMesh.renderOrder = 10;
@@ -1133,7 +1138,7 @@ export class GameRenderer {
     this.quality = quality;
     this.renderer.shadowMap.enabled = quality.shadows;
     this.sun.castShadow = quality.shadows;
-    for (const material of [this.material, this.swaying, this.cropSway, this.grassSway, this.border.groundMaterial]) material.needsUpdate = true;
+    for (const material of [this.material, this.moving, this.swaying, this.cropSway, this.grassSway, this.border.groundMaterial]) material.needsUpdate = true;
     this.shadowsDirty = true;
     this.resize(this.width, this.height);
   }
@@ -1253,7 +1258,8 @@ export class GameRenderer {
             diffuseColor.rgb = mix(diffuseColor.rgb, oldRoad, wt);
             float rim = exp(-pow((wd - uEraWave.z) / max(0.35, uEraWave.w), 2.0));
             diffuseColor.rgb += vec3(0.26, 0.21, 0.1) * rim;
-          }`,
+          }
+          ${GROUND_COLOR}`,
         );
     };
     material.customProgramCacheKey = () => 'wild-terrain';
@@ -1704,6 +1710,7 @@ export class GameRenderer {
     if (loading) {
       this.shownEra = displayEra;
       this.ground.rebuild(state);
+      this.wild.wear(state);
       this.groundKey = occupied;
       this.groundDue = false;
       this.syncLife(state);
@@ -1899,6 +1906,7 @@ export class GameRenderer {
     this.groundDue = false;
     this.groundAt = this.clock;
     this.ground.rebuild(state);
+    this.wild.wear(state);
   }
 
   private syncCrops(state: GameState): void {
@@ -1968,7 +1976,7 @@ export class GameRenderer {
       this.particles.spawn(
         x + at[0] + (Math.random() - 0.5) * 0.06, at[1], z + at[2] + (Math.random() - 0.5) * 0.06,
         0.1 + Math.random() * 0.06, 0.3 + Math.random() * 0.15, -0.05 - Math.random() * 0.06,
-        2.1 + Math.random() * 0.7, 0.27 + Math.random() * 0.13, -0.06, 0.7, this.smokeColor, 0.45,
+        2.4 + Math.random() * 0.8, 0.44 + Math.random() * 0.22, -0.06, 0.7, this.smokeColor, 0.45, 0, 0.85,
       );
     }
   }
@@ -2173,7 +2181,8 @@ export class GameRenderer {
     const size = Math.max(0.55, this.view.span * 0.055);
 
     // Waiting for room in the storehouse: a crate, clearly. Looked after by the perks: a small
-    // gear low over the corner, steady, only while nothing else shows there.
+    // gear low over the corner, only over the building that is selected. It needs nothing from
+    // the player, so the village at rest does not show it.
     const small = size * 0.5;
     for (const field of this.fields) {
       if (field.stuck) {
@@ -2183,7 +2192,7 @@ export class GameRenderer {
       if (field.crop && cropStage(state, field) === 3) {
         const bob = Math.sin(time * 3 + field.id) * 0.08;
         this.icons.get(field.crop.kind)!.push(field.x + 1, 1.25 + bob, field.y + 1, size, this.iconFacing);
-      } else if (state.perks.size > 0 && automated(state, field)) {
+      } else if (field === this.selection && automated(state, field)) {
         this.autoIcon.push(field.x + 1.6, 0.55, field.y + 1.6, small, this.iconFacing);
       }
     }
@@ -2197,7 +2206,7 @@ export class GameRenderer {
       if (produceReady(state, pen)) {
         const bob = Math.sin(time * 3 + pen.id) * 0.08;
         this.icons.get(pen.kind)!.push(pen.x + def.w / 2, 1.35 + bob, pen.y + def.h / 2, size, this.iconFacing);
-      } else if (state.perks.size > 0 && automated(state, pen)) {
+      } else if (pen === this.selection && automated(state, pen)) {
         this.autoIcon.push(pen.x + def.w - 0.3, 0.75, pen.y + def.h - 0.3, small, this.iconFacing);
       }
     }
@@ -3180,8 +3189,10 @@ export class GameRenderer {
     this.sailAngle = (this.sailAngle + dt * (0.25 + 1.6 * sky.wind)) % (Math.PI * 2000);
     this.flagPhase = (this.flagPhase + dt * 2.6 * (0.7 + 1.3 * sky.wind)) % (Math.PI * 2000);
 
-    // Fireflies over the grass and the ponds on a dry night.
-    const flies = fx ? Math.round(MAX_FIREFLIES * Math.max(0, atmo.night - 0.3) / 0.7 * (1 - Math.min(1, sky.rain * 3))) : 0;
+    this.ground.setBloom(atmo.winter < 0.6);
+
+    // Fireflies over the grass and the ponds on a dry night, but not in winter.
+    const flies = fx ? Math.round(MAX_FIREFLIES * Math.max(0, atmo.night - 0.3) / 0.7 * (1 - Math.min(1, sky.rain * 3)) * (1 - atmo.winter)) : 0;
     for (let i = 0; i < flies; i++) {
       if (i < this.fireflies.count && this.inView(this.fireflies.homeX(i), this.fireflies.homeZ(i), 2)) continue;
       for (let tries = 0; tries < 6; tries++) {

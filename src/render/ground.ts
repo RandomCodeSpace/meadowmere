@@ -3,10 +3,12 @@
 // scattered on every free tile. Decoration only; nothing here affects the rules.
 
 import * as THREE from 'three';
-import { MAP_H, MAP_W, RING, isKind } from '../sim/defs';
+import { BUILDINGS, MAP_H, MAP_W, RING, isKind, type BuildingKind } from '../sim/defs';
+import { isDecoration } from '../sim/categories';
 import { hash2, regionAt, smoothNoise, tileIndex, type GameState } from '../sim/state';
 import { CHUNK, CHUNKS_X, CHUNKS_Y, chunkAt } from './instances';
 import { uploadFirst } from './upload';
+import { NATURE } from './visible';
 
 // ---- Grass colour ---------------------------------------------------------
 
@@ -92,6 +94,88 @@ export function grassColors(seed: number): Float32Array {
 
 /** Index into `grassColors` for the corner at (x, y). */
 export const cornerIndex = (x: number, y: number): number => (y * CORNERS_W + x) * 3;
+
+// ---- Worn ground ------------------------------------------------------------
+
+/** How far (tiles) the soft shade at the foot of a wall or a trunk reaches. */
+const CONTACT_REACH = 0.5;
+
+/**
+ * What a building does to the ground around it: how bare the grass is worn (0 to
+ * 1) and how far out (tiles), and how dark it is right at its foot.
+ */
+function footing(kind: BuildingKind, wild: boolean): readonly [wear: number, reach: number, contact: number] {
+  const def = BUILDINGS[kind];
+  if (def.onWater) return NO_FOOTING;
+  if (wild || NATURE.has(kind)) return WILD_FOOTING;
+  if (kind === 'road') return ROAD_FOOTING;
+  if (kind === 'field') return FIELD_FOOTING;
+  return isDecoration(kind) ? DECOR_FOOTING : BUILT_FOOTING;
+}
+const NO_FOOTING = [0, 0, 0] as const;
+const WILD_FOOTING = [0, 0, 0.45] as const;
+const ROAD_FOOTING = [0.85, 0.5, 0] as const;
+const FIELD_FOOTING = [0.6, 0.45, 0.2] as const;
+const DECOR_FOOTING = [0.4, 0.4, 0.4] as const;
+const BUILT_FOOTING = [1, 1.05, 1] as const;
+
+/**
+ * Draws the ground's wear into the blue (how worn) and alpha (how close to the
+ * foot of something) of a map-wide texture with `res` texels a tile. Where two
+ * buildings wear the same grass it is worn barer, so alleys turn to earth. The
+ * outermost texels stay clear: they run on over the scenery past the map's edge.
+ */
+export function wearInto(state: Pick<GameState, 'wildBelow' | 'byId' | 'buildings'>, data: Uint8Array, width: number, height: number, res: number): void {
+  for (let o = 0; o < data.length; o += 4) data[o + 2] = data[o + 3] = 0;
+  for (const b of state.buildings) {
+    const [wear, reach, contact] = footing(b.kind, keepsGrass(state, b.id));
+    const out = Math.max(reach, contact > 0 ? CONTACT_REACH : 0);
+    if (out === 0) continue;
+    const def = BUILDINGS[b.kind];
+    // A trunk or a rock stands in the middle of its tile; anything built fills its own.
+    const inset = wear === 0 ? 0.32 : 0;
+    const x0 = b.x + inset, x1 = b.x + def.w - inset;
+    const y0 = b.y + inset, y1 = b.y + def.h - inset;
+    const i1 = Math.min(width - 1, Math.ceil((x1 + out) * res));
+    const j1 = Math.min(height - 1, Math.ceil((y1 + out) * res));
+    for (let j = Math.max(1, Math.floor((y0 - out) * res)); j < j1; j++) {
+      const ty = (j + 0.5) / res;
+      const dy = Math.max(y0 - ty, 0, ty - y1);
+      for (let i = Math.max(1, Math.floor((x0 - out) * res)); i < i1; i++) {
+        const tx = (i + 0.5) / res;
+        const dx = Math.max(x0 - tx, 0, tx - x1);
+        const d = Math.sqrt(dx * dx + dy * dy);
+        const o = (j * width + i) * 4;
+        if (d < reach) data[o + 2] = 255 - (255 - data[o + 2]!) * (1 - wear * (1 - d / reach));
+        if (d < CONTACT_REACH) data[o + 3] = Math.max(data[o + 3]!, 255 * contact * (1 - d / CONTACT_REACH) ** 2);
+      }
+    }
+  }
+}
+
+/**
+ * The ground up close, for the terrain's fragment shader (sky.ts and wild.ts
+ * give it the noise and the map): broad drifts of lighter and deeper grass,
+ * grass trodden thin and then to earth around what is built, a soft shade at the
+ * foot of it, and where puddles stand in the rain, mostly on worn ground.
+ */
+export const GROUND_COLOR = /* glsl */ `
+  float broad = texture2D(uAtmoNoise, vWildAt * 0.043 + 0.31).r - 0.5;
+  float fine = texture2D(uAtmoNoise, vWildAt.yx * 0.21).r - 0.5;
+  float worn = wildLayers.b;
+  if (vPathShade == 0.0) {
+    diffuseColor.rgb *= 1.0 + broad * vec3(0.5, 0.26, 0.3) + fine * 0.16;
+    diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.18, 0.9, 0.85), smoothstep(0.05, 0.4, worn + fine * 0.35));
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.54, 0.38, 0.2) * (1.0 + fine * 0.5), 0.88 * smoothstep(0.36, 0.62, worn + fine * 0.7));
+  }
+  diffuseColor.rgb *= 1.0 - 0.38 * wildLayers.a;
+  if (uWet > 0.0) {
+    float pool = broad * 0.75 + fine * 0.55 + worn * 0.07 - 0.2 + (1.0 - uWet) * 0.12;
+    atmoPuddle = smoothstep(0.0, 0.035, pool) * 0.62 * uWet;
+    // The rim is soaked darker before the water starts.
+    diffuseColor.rgb *= 1.0 - 0.22 * smoothstep(-0.05, 0.0, pool);
+  }
+`;
 
 // ---- Tufts, flowers, pebbles ------------------------------------------------
 
@@ -209,6 +293,7 @@ export class GroundCover {
   private tuftCounts = new Int32Array(CHUNKS_X * CHUNKS_Y);
   private petals = PETALS.map((hex) => new THREE.Color(hex));
   private wide = false;
+  private bloom = true;
 
   constructor(scene: THREE.Scene, private material: THREE.Material) {
     this.chunkGroup.matrixAutoUpdate = false;
@@ -255,10 +340,17 @@ export class GroundCover {
     this.updateVisible();
   }
 
+  /** Whether flowers are out: none in the snow. */
+  setBloom(bloom: boolean): void {
+    if (bloom === this.bloom) return;
+    this.bloom = bloom;
+    this.updateVisible();
+  }
+
   private updateVisible(): void {
     const wide = this.wide;
     this.tufts.visible = wide && this.tufts.count > 0;
-    this.flowers.visible = this.flowers.count > 0;
+    this.flowers.visible = this.bloom && this.flowers.count > 0;
     this.chunkGroup.visible = !wide;
     for (let c = 0; c < this.chunkTufts.length; c++) {
       const t = this.chunkTufts[c];

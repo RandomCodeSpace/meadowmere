@@ -42,9 +42,9 @@ const KEYS: readonly Key[] = [
   { at: 0.36, sun: 0xfff1d6, sunPower: 2.6, sky: 0xdcefff, ground: 0x9c8a5c, ambient: 2.1, mist: 0xeef2f2 },
   { at: 0.62, sun: 0xfff1d6, sunPower: 2.6, sky: 0xdcefff, ground: 0x9c8a5c, ambient: 2.1, mist: 0xeef2f2 },
   { at: 0.69, sun: 0xffc27a, sunPower: 2.7, sky: 0xf0dcc4, ground: 0xa07e52, ambient: 1.85, mist: 0xf6dcc0 },
-  { at: 0.745, sun: 0xff8a52, sunPower: 1.6, sky: 0xe0a8a8, ground: 0x7c5c58, ambient: 1.6, mist: 0xe8b8b0 },
-  { at: 0.76, sun: 0xff7a50, sunPower: 0.0, sky: 0xb898b8, ground: 0x5e5068, ambient: 1.5, mist: 0xb8a0b8 },
-  { at: 0.775, sun: 0xa8bfff, sunPower: 0.0, sky: 0x92a2dc, ground: 0x4e5274, ambient: 1.45, mist: 0x8c98c0 },
+  { at: 0.745, sun: 0xffa268, sunPower: 2.0, sky: 0xecc2cc, ground: 0x907078, ambient: 1.95, mist: 0xe8b8b0 },
+  { at: 0.76, sun: 0xff8a60, sunPower: 0.0, sky: 0xccb0d6, ground: 0x706480, ambient: 1.85, mist: 0xb8a0b8 },
+  { at: 0.775, sun: 0xa8bfff, sunPower: 0.0, sky: 0x9cabe2, ground: 0x555a7c, ambient: 1.65, mist: 0x8c98c0 },
   { at: 0.82, sun: 0xa8bfff, sunPower: 0.75, sky: 0x8eaaee, ground: 0x505a7c, ambient: 1.6, mist: 0x7f90b8 },
   { at: 1.0, sun: 0xa8bfff, sunPower: 0.75, sky: 0x8eaaee, ground: 0x505a7c, ambient: 1.6, mist: 0x7f90b8 },
 ];
@@ -66,8 +66,8 @@ const WINDOW_LIGHT = new THREE.Color(0xffb04a);
  * The colours of the land through the year, in the year's order (spring,
  * summer, autumn, winter): what green leaves and green grass turn towards
  * (keeping their lightness) and how far. `variety`: how much leaves differ
- * from tree to tree (autumn's reds and golds); `frost`: a pale bloom on
- * everything facing up.
+ * from tree to tree (autumn's reds and golds); `frost`: how much snow lies
+ * all season, whatever the weather (fresh snow adds to it, up to 1).
  */
 interface SeasonLook {
   leaf: number;
@@ -81,11 +81,15 @@ const SEASON_LOOKS: readonly SeasonLook[] = [
   { leaf: 0x9be05a, leafMix: 0.35, grass: 0x9ee35e, grassMix: 0.25, variety: 0, frost: 0 },
   { leaf: 0x4f9a2c, leafMix: 0.25, grass: 0x6cb33e, grassMix: 0.18, variety: 0, frost: 0 },
   { leaf: 0xe89a2a, leafMix: 0.8, grass: 0xc8b85a, grassMix: 0.5, variety: 1, frost: 0 },
-  { leaf: 0x9fb4a8, leafMix: 0.6, grass: 0xc4d4cc, grassMix: 0.55, variety: 0, frost: 0.16 },
+  { leaf: 0x86a08e, leafMix: 0.88, grass: 0xb9ab88, grassMix: 0.8, variety: 0, frost: 0.5 },
 ];
 const SEASON_COLORS = SEASON_LOOKS.map((l) => ({ leaf: new THREE.Color(l.leaf), grass: new THREE.Color(l.grass) }));
-/** Snow lying, faintly blue in the shade. */
-const SNOW = new THREE.Color(0xf4f8ff);
+/**
+ * Snow lying, as what it reflects (linear), faintly blue. The sun and the sky
+ * light it like everything else, so shadows still fall on it. Below white
+ * because full noon light is brighter than 1.
+ */
+const SNOW = new THREE.Color(0.66, 0.7, 0.77);
 
 /** The sun at noon, as the village was always lit: from (-0.45, 1, 0.55). */
 const NOON_AZIMUTH = Math.atan2(0.55, -0.45);
@@ -163,6 +167,9 @@ uniform vec3 uLeaf;       // the season's leaf colour, at the lightness of a mid
 uniform vec3 uGrass;      // the season's grass colour
 uniform vec4 uSeason;     // leaves, grass, variety, frost
 uniform vec4 uSnow;       // snow colour, how much lies
+uniform float uSnowHold;  // how well snow stays on this material (1), or not at all (0: people, animals)
+// How much of a puddle a point of the ground is. Only the terrain sets it (see ground.ts).
+float atmoPuddle = 0.0;
 `;
 
 /** Per vertex: where it is in the world (x, height, z), how much it faces up, and whether it is a lit window. */
@@ -178,21 +185,46 @@ const ATMO_VERTEX = /* glsl */ `
 `;
 
 /**
- * A window pane is marked by 2 added to its red (see models.ts): take the mark
- * off the colour, and light the window if this building's lights are on. Each
- * building switches on at its own moment as the evening comes.
+ * How far one roof's shade strays from its family's colour (multiplied with it):
+ * a home from dim to bright and from brick red to apricot, all others only in
+ * brightness. Kept close enough that every roof still reads as its family's
+ * (tests/roofs.test.ts).
+ */
+export const HOME_ROOFS = { dim: 0.86, bright: 1.12, brick: [1.0, 0.82, 1.0], apricot: [1.0, 1.5, 1.7] } as const;
+export const OTHER_ROOFS = { dim: 0.88, bright: 1.12 } as const;
+const glf = (v: number): string => v.toFixed(3);
+const glv = (v: readonly number[]): string => `vec3(${v.map(glf).join(', ')})`;
+
+/**
+ * The marks on a model's colours (see models.ts), taken off again here. `vLit.x`
+ * is 1 on a window whose building has its lights on: each building switches on
+ * at its own moment as the evening comes. `vLit.y` is 1 on painted things (roofs,
+ * the walls of homes), which the seasons do not turn. No two buildings are
+ * painted quite alike: each roof takes its own shade of its family's colour, and
+ * a home its own shade of wall, from a hash of where it stands.
  */
 const LIT_VERTEX = /* glsl */ `
-  vLit = 0.0;
+  vLit = vec2(0.0);
   #ifdef USE_COLOR
-    if (color.r > 1.5) {
-      vColor.r *= (color.r - 2.0) / color.r;
+    if (color.r > 1.5 || color.b > 1.5) {
       #ifdef USE_INSTANCING
-        vec2 litAt = instanceMatrix[3].xz;
+        vec2 litAt = floor(instanceMatrix[3].xz * 2.0 + 0.5);
       #else
-        vec2 litAt = modelMatrix[3].xz;
+        vec2 litAt = floor(modelMatrix[3].xz * 2.0 + 0.5);
       #endif
-      vLit = step(fract(sin(dot(floor(litAt * 2.0), vec2(12.9898, 78.233))) * 43758.5453), uLightsOn);
+      if (color.r > 1.5) {
+        vColor.r *= (color.r - 2.0) / color.r;
+        vLit.x = step(fract(sin(dot(litAt, vec2(12.9898, 78.233))) * 43758.5453), uLightsOn);
+      } else {
+        float mark = floor(color.b * 0.5);
+        vColor.b *= (color.b - 2.0 * mark) / color.b;
+        vLit.y = 1.0;
+        float shade = fract(sin(dot(litAt, vec2(41.317, 27.163))) * 24634.6345);
+        float hue = fract(sin(dot(litAt, vec2(17.071, 63.719))) * 35791.7123);
+        if (mark < 1.5) vColor.rgb *= mix(${glf(OTHER_ROOFS.dim)}, ${glf(OTHER_ROOFS.bright)}, shade);
+        else if (mark < 2.5) vColor.rgb *= (0.82 + 0.32 * hue) * mix(vec3(0.92, 1.02, 1.2), vec3(1.12, 0.97, 0.7), shade);
+        else vColor.rgb *= mix(${glf(HOME_ROOFS.dim)}, ${glf(HOME_ROOFS.bright)}, shade) * mix(${glv(HOME_ROOFS.brick)}, ${glv(HOME_ROOFS.apricot)}, hue);
+      }
     }
   #endif
 `;
@@ -204,9 +236,9 @@ const LIT_VERTEX = /* glsl */ `
  * tree turns its own way, from gold to red.
  */
 const SEASON_COLOR = /* glsl */ `
-  if (uSeason.x + uSeason.y > 0.0) {
+  if (uSeason.x + uSeason.y > 0.0 && vLit.y < 0.5) {
     vec3 c = diffuseColor.rgb;
-    float green = smoothstep(0.12, 0.35, (c.g - max(c.r, c.b)) / max(c.g, 0.001));
+    float green = smoothstep(0.03, 0.22, (c.g - max(c.r, c.b)) / max(c.g, 0.001));
     if (green > 0.0) {
       float lum = dot(c, vec3(0.2126, 0.7152, 0.0722));
       float tall = smoothstep(0.04, 0.3, vAtmo.y);
@@ -222,6 +254,27 @@ const SEASON_COLOR = /* glsl */ `
   }
 `;
 
+/**
+ * Snow lying on whatever faces up: a white blanket on the ground, thinner on
+ * the slope of a roof and the crown of a tree, with bare patches between while
+ * only a little lies. It goes on before the light, so shadows fall on it.
+ * Trodden ground (the blue of the wild map, see wild.ts) shows through.
+ */
+const SNOW_COLOR = /* glsl */ `
+  float snowOn = uSnow.w * uSnowHold;
+  if (snowOn > 0.0) {
+    float up = clamp(vAtmo.w, 0.0, 1.0);
+    // Two sizes of drift that do not repeat together, so no pattern shows from far out.
+    float fine = texture2D(uAtmoNoise, vAtmo.xz * 0.23).r - 0.5;
+    float broad = texture2D(uAtmoNoise, vAtmo.zx * 0.041).r - 0.5;
+    float worn = wildLayers.b * (1.0 - step(0.05, vAtmo.y));
+    // Roofs and crowns keep at least part of their own colour, however much falls.
+    float slope = smoothstep(0.02, 0.15, 1.0 - up);
+    float lie = smoothstep(0.0, mix(0.16, 0.07, slope), snowOn * mix(0.5, 0.3, slope) + fine * mix(0.63, 1.0, slope) + broad * mix(0.63, 0.25, slope) - slope * 0.21 - worn * 0.42);
+    diffuseColor.rgb = mix(diffuseColor.rgb, uSnow.rgb, lie * smoothstep(0.0, 0.3, snowOn) * smoothstep(0.3, 0.55, up));
+  }
+`;
+
 const ATMO_FRAGMENT = /* glsl */ `
   // Clouds drifting over: soft patches of shade on everything below them.
   if (uCloud.w > 0.0) {
@@ -229,24 +282,17 @@ const ATMO_FRAGMENT = /* glsl */ `
     float cover = texture2D(uAtmoNoise, c * 0.021).r * 0.7 + texture2D(uAtmoNoise, c * 0.053 + 0.37).r * 0.3;
     gl_FragColor.rgb *= 1.0 - uCloud.w * smoothstep(uCloud.z, uCloud.z + 0.14, cover);
   }
-  // Rain: puddles shine with the sky on flat ground, roofs keep a faint sheen.
+  // Rain: everything facing up keeps a faint sheen, and the few puddles mirror the sky.
   if (uWet > 0.0) {
     float up = clamp(vAtmo.w, 0.0, 1.0);
-    float puddle = smoothstep(0.58, 0.68, texture2D(uAtmoNoise, vAtmo.xz * 0.31).r) * step(vAtmo.y, 0.05);
-    gl_FragColor.rgb += uSheen * uWet * up * up * (0.25 + puddle * 1.6);
+    gl_FragColor.rgb += uSheen * uWet * up * up * 0.3;
+    gl_FragColor.rgb = mix(gl_FragColor.rgb, uSheen * 7.0, atmoPuddle);
   }
-  // Frost and snow on everything facing up.
-  if (uSnow.w > 0.0) {
-    float up = clamp(vAtmo.w, 0.0, 1.0);
-    float drift = texture2D(uAtmoNoise, vAtmo.xz * 0.23).r;
-    float lie = uSnow.w * smoothstep(0.35, 0.85, up) * (0.7 + 0.3 * drift);
-    gl_FragColor.rgb = mix(gl_FragColor.rgb, uSnow.rgb, clamp(lie, 0.0, 1.0));
-  }
-  // Morning mist: lies low, thicker in drifting banks, with tall things poking out of it.
+  // Morning mist: drifting banks that lie low, with clear air between them and tall things poking out.
   if (uMist.x > 0.0) {
-    float bank = texture2D(uAtmoNoise, vAtmo.xz * 0.037 + uMist.yz).r;
-    float low = 1.0 - smoothstep(0.0, 0.4 + bank * 1.8, vAtmo.y);
-    gl_FragColor.rgb = mix(gl_FragColor.rgb, uMistColor, uMist.x * low * (0.45 + 0.55 * bank));
+    float bank = smoothstep(0.32, 0.72, texture2D(uAtmoNoise, vAtmo.xz * 0.037 + uMist.yz).r);
+    float low = 1.0 - smoothstep(0.0, 0.3 + bank * 1.3, vAtmo.y);
+    gl_FragColor.rgb = mix(gl_FragColor.rgb, uMistColor, uMist.x * low * (0.12 + 0.88 * bank));
   }
 `;
 
@@ -254,13 +300,13 @@ const ATMO_FRAGMENT = /* glsl */ `
 function patchShader(shader: THREE.WebGLProgramParametersWithUniforms, uniforms: Record<string, THREE.IUniform>): void {
   Object.assign(shader.uniforms, uniforms);
   shader.vertexShader = shader.vertexShader
-    .replace('#include <common>', `#include <common>\n${ATMO_UNIFORMS}\nvarying vec4 vAtmo;\nvarying float vLit;`)
+    .replace('#include <common>', `#include <common>\n${ATMO_UNIFORMS}\nvarying vec4 vAtmo;\nvarying vec2 vLit;`)
     .replace('#include <color_vertex>', `#include <color_vertex>\n${LIT_VERTEX}`)
     .replace('#include <project_vertex>', `#include <project_vertex>\n${ATMO_VERTEX}`);
   shader.fragmentShader = shader.fragmentShader
-    .replace('#include <common>', `#include <common>\n${ATMO_UNIFORMS}\nvarying vec4 vAtmo;\nvarying float vLit;`)
-    .replace('#include <color_fragment>', `#include <color_fragment>\n${SEASON_COLOR}\ndiffuseColor.rgb *= 1.0 - uWet * 0.2;`)
-    .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vLit * uWindowGlow;')
+    .replace('#include <common>', `#include <common>\n${ATMO_UNIFORMS}\nvarying vec4 vAtmo;\nvarying vec2 vLit;`)
+    .replace('#include <color_fragment>', `#include <color_fragment>\n${SEASON_COLOR}\ndiffuseColor.rgb *= 1.0 - uWet * 0.2;\n${SNOW_COLOR}`)
+    .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vLit.x * uWindowGlow;')
     .replace('#include <opaque_fragment>', `#include <opaque_fragment>\n${ATMO_FRAGMENT}`);
 }
 
@@ -315,6 +361,7 @@ export class Atmosphere {
     uGrass: { value: new THREE.Color() },
     uSeason: { value: new THREE.Vector4() },
     uSnow: { value: new THREE.Vector4() },
+    uSnowHold: { value: 1 },
   };
   /** The wind for swaying things: direction (x, z), strength, gust phase. */
   readonly wind = new THREE.Vector4(1, 0, 0.3, 0);
@@ -361,9 +408,13 @@ export class Atmosphere {
 
   constructor(private sun: THREE.DirectionalLight, private hemi: THREE.HemisphereLight, private centre: THREE.Vector3) {}
 
-  /** Adds the weather and the lit windows to a Lambert material's shaders. Call from `onBeforeCompile`. */
-  patch(shader: THREE.WebGLProgramParametersWithUniforms): void {
+  /**
+   * Adds the weather and the lit windows to a Lambert material's shaders. Call from `onBeforeCompile`.
+   * `snowHold`: how well snow stays on it, from 0 to 1. Only a uniform, so the materials still share a program.
+   */
+  patch(shader: THREE.WebGLProgramParametersWithUniforms, snowHold = 1): void {
     patchShader(shader, this.uniforms);
+    if (snowHold !== 1) shader.uniforms.uSnowHold = { value: snowHold };
   }
 
   /** Adds the wind to a material's vertex shader, with its own shape. Call from `onBeforeCompile`. */
@@ -491,9 +542,11 @@ export class Atmosphere {
     // Snow settles over a minute or so of snowfall and melts over a few minutes.
     const settle = sky.snow > 0.05 ? dt / 50 : -dt / 200;
     this.snowCover = this.first ? (sky.snow > 0.05 ? 1 : 0) : clamp01(this.snowCover + settle);
+    const snowLift = 1 + 0.3 * overcast * (1 - this.night);
     this.uniforms.uSnow.value.set(
-      SNOW.r * this.unlit.r, SNOW.g * this.unlit.g, SNOW.b * this.unlit.b,
-      Math.min(0.6, frost * (1 - sky.rain) + this.snowCover * 0.5),
+      // Under a grey sky snow is still the brightest thing in sight; by moonlight it is silver, not blue.
+      SNOW.r * snowLift * (1 + 0.25 * this.night), SNOW.g * snowLift * (1 + 0.06 * this.night), SNOW.b * snowLift * (1 - 0.18 * this.night),
+      Math.min(1, frost * (1 - sky.rain * 0.5) + this.snowCover * 0.55),
     );
 
     // ---- Clouds and mist drift with the wind
@@ -508,7 +561,7 @@ export class Atmosphere {
     const patchy = smooth(sky.cloud / 0.35) * (1 - overcast * 0.75);
     const sunlit = clamp01(sunPower / 2.6) * (1 - this.night);
     this.uniforms.uCloud.value.set(this.cloudDrift.x, this.cloudDrift.y, 0.78 - sky.cloud * 0.42, 0.3 * patchy * sunlit);
-    this.uniforms.uMist.value.set(sky.mist * 0.62, this.mistDrift.x, this.mistDrift.y, 0);
+    this.uniforms.uMist.value.set(sky.mist * 0.6, this.mistDrift.x, this.mistDrift.y, 0);
 
     // ---- The wind in things that sway
     const strength = sky.wind;
