@@ -11,13 +11,13 @@ import {
   isKind, type LandmarkKind, type BuildingKind, type CropKind, type Trade, PLOT_COUNT,
 } from '../sim/defs';
 import {
-  buildingAt, cropStage, hash2, inBounds, landError, landLevel, landPrice, onWildLand, plotRect, plotsBought, produceReady, waitsForRoom,
+  buildingAt, cropStage, hallStars, hash2, inBounds, landError, landLevel, landPrice, onWildLand, plotRect, plotsBought, produceReady, waitsForRoom,
   ROAD_Y, townHall as townHallOf, regionAt, ringPlotsBought, ringPriceFor, riverCentre, tileIndex,
   type Building, type CanalPhase, type Citizen, type GameState,
 } from '../sim/state';
 import { NO_SEA, SEA_VERSION, riverAt, riverLine, seaAt, type CoastVillage } from '../sim/coast';
 import { animalModel, petOf, citizenBody, citizenHead, homeTrades, isChild, modelFor, wearsJobHead } from '../sim/variants';
-import { LAST_AGE, caravanModel, citizenModel, lookAge, lookModel, merchantModel } from '../sim/looks';
+import { LAST_AGE, caravanModel, citizenModel, hallStarsModel, lookAge, lookModel, merchantModel } from '../sim/looks';
 import { motionOf } from './motion';
 import { WAGON_H, WAGON_W, caravanHere, cartSpot, merchantHere, onWagon } from '../sim/trade';
 import { Herd, type WalkerPose } from './animals';
@@ -200,6 +200,10 @@ const GLOWS: Readonly<Record<string, readonly (readonly [number, number, number,
   lamp_a7: [[0, 0.8, 0, 1.7]],
   lantern_post: [[0, 0.6, 0, 1.2]],
   lantern_string: [[-0.308, 0.8, 0, 0.7], [0, 0.74, 0, 0.7], [0.308, 0.8, 0, 0.7]],
+  // The later looks of the church, the bandstand and the fair (art/build_ages_leisure.py).
+  chapel_a3: [[-0.38, 0.8, 1.15, 0.9], [0.38, 0.8, 1.15, 0.9]], chapel_a5: [[-0.74, 0.76, 1.26, 0.9], [0.74, 0.76, 1.26, 0.9]], chapel_a6: [[0.1, 0.12, 1.16, 0.9]],
+  bandstand_a3: [[0, 1.1, 0, 1.7]], bandstand_a5: [[0, 1, 0.5, 1.9]], bandstand_a6: [[0, 1.6, -0.29, 1.9]],
+  festival_tent_a3: [[0, 1.2, 0, 1.9]], festival_tent_a5: [[0, 1.37, -0.27, 2.4], [0.4, 0.46, 0.69, 0.8]], festival_tent_a6: [[0, 1.55, 0, 1.9]],
   // The lamps that hang on what is there for show (`lamp` in art/build_buildings.py).
   paper_lantern: [[0, 0.3, 0, 0.8]], garden: [[0.66, 0.75, -0.34, 1]], bandstand: [[0, 1.1, 0, 1.7]],
   chapel: [[-0.61, 0.85, 1.17, 0.9], [0.61, 0.85, 1.17, 0.9]], festival_tent: [[-0.47, 0.9, 0.86, 0.9], [0.47, 0.9, 0.86, 0.9]],
@@ -456,6 +460,8 @@ const Z_AXIS = new THREE.Vector3(0, 0, 1);
  * flicker).
  */
 const EXTRA_PIECE_SCALE = 1.02;
+/** The town hall that wears the stars it earns. */
+const LAST_HALL = `townhall_a${LAST_AGE}`;
 /** Tiles a piece being moved is brought towards the viewer: more than any roof is high. */
 const HELD_IN_FRONT = 8;
 
@@ -1806,7 +1812,7 @@ export class GameRenderer {
         const key = look
           ? this.models.resolve(look.main.model)
           : this.modelOf(item.building.kind, item.building.x, item.building.y, state.seed, displayEra);
-        const extraKey = look?.extra ? this.models.resolve(look.extra.model) : null;
+        const extraKey = this.extraOf(key, look);
         if (item.newKey !== key || item.extraKey !== extraKey || replaced.has(item.newKey)
             || (item.extraKey !== null && replaced.has(item.extraKey))) {
           if (item.phase === 2) {
@@ -1834,7 +1840,7 @@ export class GameRenderer {
       const look = boundaryLook(state, b.kind, b.x, b.y, displayEra);
       const frame = b.construction && state.time - b.construction.startedAt >= BUILDINGS[b.construction.kind].buildSeconds! / 2;
       const key = frame ? 'construction_frame' : look ? this.models.resolve(look.main.model) : this.modelOf(b.kind, b.x, b.y, state.seed, displayEra);
-      const extraKey = frame ? null : look?.extra ? this.models.resolve(look.extra.model) : null;
+      const extraKey = frame ? null : this.extraOf(key, look);
       if (drawn.key === key && drawn.extraKey === extraKey && !replaced.has(drawn.key)
           && (!drawn.extraKey || !replaced.has(drawn.extraKey))) continue;
       if (!replaced.has(drawn.key)) this.pool(drawn.key).remove(id);
@@ -2085,6 +2091,19 @@ export class GameRenderer {
   /** Told when a step of a landmark, done while the village runs, springs up. */
   onLandmark: ((step: number) => void) | null = null;
 
+  /** Stars the town hall wears, and how many goals had been paid when they were counted. */
+  private hallStars = 0;
+  private paidGoals = -1;
+
+  /** The second model laid over a building: where fences meet, and the stars of the last town hall. */
+  private extraOf(key: string, look: ReturnType<typeof boundaryLook>): string | null {
+    if (key === LAST_HALL) {
+      const stars = hallStarsModel(this.hallStars);
+      return stars && this.models.has(stars) ? stars : null;
+    }
+    return look?.extra ? this.models.resolve(look.extra.model) : null;
+  }
+
   private syncBuildings(state: GameState): void {
     const landmarks = this.testLandmarks ?? state.landmarks;
     if (state !== this.lastState) {
@@ -2126,6 +2145,13 @@ export class GameRenderer {
     this.syncLandmarks(landmarks);
     if (this.models.version !== this.modelsVersion && this.lastRev !== -1) {
       this.refreshLoadedModels(state);
+    }
+    if (state.goalsPaid.length !== this.paidGoals) {
+      this.paidGoals = state.goalsPaid.length;
+      const stars = hallStars(state);
+      // A new star: the hall is drawn again with it, and springs up as if just raised.
+      if (stars !== this.hallStars && this.lastRev !== -1) this.lastRev = -2;
+      this.hallStars = stars;
     }
     if (state.rev === this.lastRev && !this.pendingEraStart) return;
     // Buildings that were already there when the village loaded just appear;
@@ -2197,7 +2223,7 @@ export class GameRenderer {
       const frame = b.construction && state.time - b.construction.startedAt >= buildTime(state, b.construction.kind) / 2;
       const key = frame ? 'construction_frame' : look ? this.models.resolve(look.main.model) : this.modelOf(b.kind, b.x, b.y, state.seed, displayEra);
       const turns = look ? look.main.turns : GameRenderer.waterTurns(state, b.kind, b.x, b.y);
-      const extraKey = frame ? null : look?.extra ? this.models.resolve(look.extra.model) : null;
+      const extraKey = frame ? null : this.extraOf(key, look);
       const extraTurns = look?.extra?.turns ?? 0;
       let drawn = this.drawn.get(b.id);
       let pop = !loading;
@@ -4220,6 +4246,7 @@ export class GameRenderer {
       // Nearer to the viewer, which on the screen is the same place: no wall cuts the glow.
       fires.push(x + 0.6, fire[1] + 0.6, z + 0.6, fire[3]);
     }
+    if (this.hall && this.hallStars > 0 && this.drawn.get(this.hall.id)?.extraKey) spots.push(this.hall.x + 1.5, 3.3, this.hall.y + 1.5, 1.6 + 0.4 * this.hallStars);
     this.lampPools.set(pools);
     this.layoutWaterLife(state);
     // The light that falls out of the windows of every house that is lived or worked in.

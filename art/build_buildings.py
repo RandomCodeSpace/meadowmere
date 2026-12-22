@@ -80,6 +80,10 @@ ROOFS = {
 WALLS = {"timber": "#FFD38A", "stone": "#A69F92", "brick": "#B34B36"}
 
 
+# Half a joint between bricks, boards, slates and planks. 0 in the later ages (see `sturdy` in agekit.py).
+JOINT = [.007]
+
+
 def wall(style, size, loc, original):
     box(size,loc,WALLS.get(style,original))
     if not style:
@@ -110,10 +114,11 @@ def wall(style, size, loc, original):
                     a = b
                     j += 1
                     continue
-                lo = -h/2+h*i/rows+.007
-                hi = -h/2+h*(i+1)/rows-.007
+                g = JOINT[0]
+                lo = -h/2+h*i/rows+g
+                hi = -h/2+h*(i+1)/rows-g
                 k = len(verts)
-                for u,v in ((a+.007,lo),(b-.007,lo),(b-.007,hi),(a+.007,hi)):
+                for u,v in ((a+g,lo),(b-g,lo),(b-g,hi),(a+g,hi)):
                     verts.append((w/2+.004,u,v) if side else (u,-d/2-.004,v))
                 faces.append((k,k+1,k+2,k+3))
                 indices.append((i*3+j*7+i*j)%len(colors))

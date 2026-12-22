@@ -26,6 +26,8 @@ export const CHANGELOG: ChangeEntry[] = [
       'Fog stays off the streets and doors when you look closely.',
       'A large town has more traffic, and Steam Town has trams, barrel carts and steam cars. Its works blow off thick white steam.',
       'From Steam Town on the ground between houses that stand close is paved: flagstones, slabs, gravel with green strips, pale stone.',
+      'The church, the bandstand and the fair change with the ages: a merry-go-round comes, then a big wheel, then flying chairs.',
+      'Homes keep warm roofs in the Green City and the Sky City too, and thin lines flicker less while you move the view.',
       'When a new age begins you see what it brings: the first train comes in, the lights go on, the first airship rises. One tap ends it.',
       'The land outside grows up with the town: a railway, power lines, wind turbines, and in the last age airships and gardens in the air.',
     ],

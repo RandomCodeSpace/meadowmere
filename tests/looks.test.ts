@@ -1,9 +1,9 @@
 // The looks of the ages: which one a building wears, and that the art has them all.
 import { describe, expect, it, vi } from 'vitest';
 import { buildModelPacks, readModel } from '../tools/assets.mjs';
-import { BASE_KIND, BUILDINGS, CITIZEN_BODIES, CITIZEN_HEADS, CLOTH_COLORS, CLOTH_SHADES, ERAS, LEVEL_OF, type BuildingKind } from '../src/sim/defs';
+import { BASE_KIND, BUILDINGS, CITIZEN_BODIES, CITIZEN_HEADS, CLOTH_COLORS, CLOTH_SHADES, ERAS, LEVEL_OF, STARS, type BuildingKind } from '../src/sim/defs';
 import { allModelKeys, decodePack, type PackedModel } from '../src/render/pack';
-import { LAST_AGE, LOOK_FROM, ageLookOf, citizenModel, cornerModel, familyBase, lookAge, lookKeys, lookModel, lookOf, neededAges, nextAgeFor } from '../src/sim/looks';
+import { LAST_AGE, LOOK_FROM, LOOK_SHARED, ageLookOf, hallStarsModel, citizenModel, cornerModel, familyBase, lookAge, lookKeys, lookModel, lookOf, neededAges, nextAgeFor } from '../src/sim/looks';
 import { DYED_MARK, ModelLibrary, markBuilding, markDyed } from '../src/render/models';
 import { motionOf, movesByItself } from '../src/render/motion';
 
@@ -40,6 +40,34 @@ describe('looks of the ages', () => {
     expect(lookOf('fence_corner_a3')).toEqual({ kind: 'fence', age: 3 });
     expect(lookKeys()).toContain('fence_corner_a5');
     expect(lookKeys(true)).not.toContain('fence_corner_a5');
+  });
+
+  it('puts a ring with a star for each on the hall of the last age, and a crown with the last of them', () => {
+    const models = STARS.map((_, i) => hallStarsModel(i + 1)!);
+    expect(hallStarsModel(0)).toBeNull();
+    expect(models).toEqual(['hall_stars_a7', 'hall_stars_a7_2', 'hall_stars_a7_3', 'hall_stars_a7_4', 'hall_stars_a7_5']);
+    expect(hallStarsModel(STARS.length + 3)).toBe(models.at(-1));
+    for (const model of models) {
+      expect(allModelKeys()).toContain(model);
+      expect(readModel(model), model).not.toBeNull();
+      // It comes with the hall that wears it, and is no building of its own.
+      expect(ageLookOf(model)!.age).toBe(LAST_AGE);
+      expect(lookOf(model)).toBeNull();
+    }
+  });
+
+  it('gives the church, the bandstand and the fair four looks for the seven ages, and the first while one loads', () => {
+    for (const kind of ['chapel', 'bandstand', 'festival_tent'] as const) {
+      expect(ERAS.map((_, era) => lookModel(kind, era))).toEqual([null, null, `${kind}_a3`, `${kind}_a3`, `${kind}_a5`, `${kind}_a6`, `${kind}_a6`]);
+      expect(LOOK_SHARED[kind]).toHaveLength(LAST_AGE);
+      expect(lookKeys().filter((key) => lookOf(key)?.kind === kind)).toHaveLength(3);
+      expect(allModelKeys()).toContain(kind);
+      const library = new ModelLibrary();
+      const one = new Float32Array(9);
+      library.assemble([{ name: kind, positions: one, normals: one, colors: one.slice(), lit: null }]);
+      expect(library.resolve(`${kind}_a5`)).toBe(kind);
+    }
+    expect(neededAges({ era: 3, buildings: [{ kind: 'chapel' }] })).toEqual([3, 4]);
   });
 
   it('never takes a building back an age when the village moves on or the building improves', () => {

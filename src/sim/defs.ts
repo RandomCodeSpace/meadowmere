@@ -1422,7 +1422,6 @@ export interface StandInPart {
  */
 export const STAND_INS: Partial<Record<BuildingKind, readonly StandInPart[]>> = {
   sunflowers: [{ model: 'sunflower_ripe', scale: 0.48 }],
-  flower_stump: [{ model: 'tree_stump', scale: 1.1 }, { model: 'rose_bush', x: 0.27, z: 0.22, scale: 0.42 }, { model: 'rose_bush', x: -0.3, z: -0.14, scale: 0.36, turns: 1 }],
   harvest_crate: [{ model: 'produce_crate_wheat', x: -0.2, z: -0.12, scale: 1.1 }, { model: 'produce_crate_eggs', x: 0.23, z: 0.12, scale: 1.1 }],
   paper_lantern: [{ model: 'floating_lantern', scale: 2.4 }],
 };

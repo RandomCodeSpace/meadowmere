@@ -340,8 +340,10 @@ export class ModelLibrary {
         return candidate;
       }
     }
-    this.resolvedCache.set(key, key);
-    return key;
+    // What has few looks begins with one that names no age (LOOK_SHARED in src/sim/looks.ts).
+    const plain = this.has(parsed.stem) ? parsed.stem : key;
+    this.resolvedCache.set(key, plain);
+    return plain;
   }
 
   /**
