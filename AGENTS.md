@@ -267,6 +267,7 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   The guide (`guide.ts`): `guideStep` is the goal's next step, `handStep` that or, in the Hamlet era, the work there is while the
   goal waits; `tests/follow.test.ts` plays a player who only follows it. It reads where its button is on every update (safe areas can arrive late and
   move the buttons), and keeps its hand and label off the button it points at and its row, and off the goal.
+  `newcomer.ts` is who says hello by name on moving in: news until they have been out of the door once.
   A new village starts quietly (`quiet.ts`): each button and number appears when it first means something; browser tests see
   all of them unless they call `waitForGame(page, true)`.
   The village map (`map.ts`, opened by `#btn-town`) is the living world: `main.ts` flies the camera up to `renderer.worldView`

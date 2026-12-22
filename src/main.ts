@@ -49,6 +49,7 @@ import { goalPlace, stepPlace } from './ui/goalplace';
 import { Editor } from './ui/editor';
 import { EditStrip } from './ui/editstrip';
 import { VillageMap } from './ui/map';
+import { Newcomer } from './ui/newcomer';
 import { materialCost, shortMaterialToast } from './ui/resources';
 import { DEFAULT_SETTINGS, type Settings, type Sharpness } from './ui/settings';
 import { stage, type StageRect } from './ui/stage';
@@ -96,12 +97,6 @@ type Stroke = { start: Point; begun: boolean } & (
   /** `first` is what the finger went down on: its roof or its marker can show over other ground. */
   | { type: 'harvest'; count: number; first?: Building | null }
 );
-
-/** In this many first homes the first villager to move in says hello by name; later every so many villagers, one does. */
-const GREET_HOMES = 5;
-const GREET_EVERY = 10;
-/** Seconds after which moving in is no longer news. */
-const GREET_WITHIN = 25;
 
 /** Away for this long (ms), the player is welcomed back. */
 const AWAY_MS = 30 * 60 * 1000;
@@ -615,7 +610,7 @@ class Game {
     this.setTool({ type: 'none' });
     this.select(null);
     // Nobody and nothing of the old village comes along: its newcomer, a glide to somewhere in it, its unread news.
-    this.newcomer.id = 0;
+    this.newcomer.done();
     this.glide = null;
     this.hud.offerNews([]);
     this.newsRead();
@@ -2092,7 +2087,8 @@ class Game {
           this.float(c.x, c.y, 1.6, event.type === 'movein' ? '👋' : '😢');
           if (event.type === 'movein') {
             this.audio.play('movein', { volume: 0.7 });
-            this.welcome(home);
+            // They wave on their first way out, and some say who they are.
+            this.renderer.wave(this.newcomer.moved(this.state, home), 5);
           }
           break;
         }
@@ -2101,38 +2097,19 @@ class Game {
     events.length = 0;
   }
 
-  /** Who has just moved in and will say hello on stepping out of the door, and until when that is news. */
-  private newcomer = { id: 0, until: 0 };
-
-  /** Somebody moved in: they wave on their first way out, and the first of each of the first homes says who they are; later only one now and then. */
-  private welcome(home: Building): void {
-    let id = 0;
-    for (const c of this.state.citizens) if (c.home === home.id) id = c.id;
-    this.renderer.wave(id, 5);
-    let homes = 0;
-    for (const b of this.state.buildings) if (b.residents > 0) homes++;
-    if (homes <= GREET_HOMES ? home.residents !== 1 : this.state.population % GREET_EVERY !== 0) return;
-    this.newcomer.id = id;
-    this.newcomer.until = this.clock + GREET_WITHIN;
-  }
+  private newcomer = new Newcomer();
 
   /** The newcomer is out of the door: their name, where the player can see it and has a moment. The camera stays. */
   private greetNewcomer(): void {
-    const { id, until } = this.newcomer;
-    if (!id) return;
-    const c = this.clock < until ? this.state.citizens.find((x) => x.id === id) : undefined;
-    if (!c) {
-      this.newcomer.id = 0;
-      return;
-    }
-    if (c.hidden || this.bubble || this.stroke || this.editor || this.renderer.world || this.renderer.eraAnimating || this.hud.sheetKind) return;
+    const c = this.newcomer.outside(this.state);
+    if (!c || this.bubble || this.stroke || this.editor || this.renderer.world || this.renderer.eraAnimating || this.hud.sheetKind) return;
     const free = this.freeArea();
     if (!free || !this.inSight(c.x, c.y, free)) return;
-    this.newcomer.id = 0;
-    this.renderer.wave(id);
+    this.newcomer.done();
+    this.renderer.wave(c.id);
     this.renderer.heartBurst(c.x, c.y, 1.0, 1);
     this.audio.play('voice', { volume: 0.5 });
-    this.openBubble({ type: 'newcomer', id }, 3.5);
+    this.openBubble({ type: 'newcomer', id: c.id }, 3.5);
   }
 
   private beginEraTransition(fromEra: number, toEra: number): void {
