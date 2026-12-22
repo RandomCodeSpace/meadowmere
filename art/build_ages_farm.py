@@ -1161,18 +1161,4 @@ if __name__ == "__main__":
                                                ("cow_pen", cow_pen, 3, 4600), ("field", field, 2, 1500)):
         for i in range(1, 8):
             models[f"{kind}_a{i}"] = (lambda f=build, a=i: f(a), size, most)
-
-    def grounded(build):
-        """Ramps, straw tips and mounds may dip into the earth: lift the model until nothing does."""
-        def run():
-            build()
-            b.bpy.context.view_layer.update()
-            low = min((o.matrix_world @ v.co).z for o in b.parts() for v in o.data.vertices)
-            for o in b.parts():
-                for v in (o.data.vertices if low < -.012 else ()):
-                    w = o.matrix_world @ v.co
-                    if w.z < -.012:
-                        w.z = -.012
-                        v.co = o.matrix_world.inverted() @ w
-        return run
-    generate({k: (grounded(v[0]), *v[1:]) for k, v in models.items()})
+    generate(models)

@@ -231,15 +231,22 @@ def spun(profile, x, y, color, n=20, smooth=True):
 # ---- Building the models -----------------------------------------------------------------
 
 def generate(models):
-    """Build the models named after `--`, or all. `models`: name -> (function, tiles, most triangles[, yard])."""
+    """Build the models named after `--`, or all. `models`: name -> (function, tiles or (across, deep), most triangles)."""
     for name in c.requested(models):
-        build, size, budget, *yard = models[name]
-
-        def fitted():
-            build()
-            # A hair smaller and higher: eaves and doorsteps stay inside the plot.
-            m = b.Matrix.Translation((0, 0, .012)) @ b.Matrix.Scale(.955, 4)
-            b.bpy.context.view_layer.update()
-            for o in b.parts():
-                o.matrix_world = m @ o.matrix_world
-        b.generate(name, fitted, size, budget, yard[0] if yard else None)
+        build, size, budget = models[name]
+        c.reset_scene()
+        build()
+        # A hair smaller and higher: eaves and doorsteps stay inside the plot. Tips that dip into the earth are cut level.
+        m = b.Matrix.Translation((0, 0, .012)) @ b.Matrix.Scale(.955, 4)
+        b.bpy.context.view_layer.update()
+        for o in b.parts():
+            o.matrix_world = m @ o.matrix_world
+        b.bpy.context.view_layer.update()
+        for o in b.parts():
+            inverse = o.matrix_world.inverted()
+            for v in o.data.vertices:
+                w = o.matrix_world @ v.co
+                if w.z < 0:
+                    w.z = 0
+                    v.co = inverse @ w
+        c.finish_model(name, b.parts(), size if isinstance(size, tuple) else (size, size), budget)
