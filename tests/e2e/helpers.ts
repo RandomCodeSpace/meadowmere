@@ -70,10 +70,15 @@ export async function openGame(page: Page): Promise<void> {
   await waitForGame(page);
 }
 
-/** Waits for the loading screen to go and the game to be running. */
-export async function waitForGame(page: Page): Promise<void> {
+/**
+ * Waits for the loading screen to go and the game to be running. A new village
+ * shows its buttons only as they come to mean something (tests/e2e/hello.spec.ts
+ * checks that); the other tests have them all from the start, unless `quiet`.
+ */
+export async function waitForGame(page: Page, quiet = false): Promise<void> {
   await page.locator('#loading').waitFor({ state: 'detached', timeout: 60_000 });
   await page.waitForFunction(() => !!(window as GameWindow).meadowmere);
+  if (!quiet) await page.evaluate(() => (window as unknown as { meadowmere: { hud: { quiet: { end(): void } } } }).meadowmere.hud.quiet.end());
 }
 
 export function snapshot(page: Page): Promise<Snapshot> {

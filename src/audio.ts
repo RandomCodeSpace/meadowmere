@@ -20,6 +20,7 @@ export type Sfx =
   | 'clink'    // soft tap on a rock
   | 'splash'   // plop and ripple on a pond
   | 'quack'    // a duck on the pond
+  | 'bell'     // two soft strokes of a ship's bell
   | 'chirp'    // animal or pet greeting
   | 'voice'    // soft villager greeting
   | 'sparkle'; // chime on decor or path
@@ -257,6 +258,12 @@ const RECIPES: Record<Sfx, (v: Voice) => void> = {
     tone(v, { freq: 440, glide: 0.78, dur: 0.085, type: 'sawtooth', gain: 0.11, attack: 0.008 });
     tone(v, { freq: 510, glide: 0.72, dur: 0.09, at: 0.095, type: 'sawtooth', gain: 0.09, attack: 0.008 });
     noise(v, { freq: 1600, q: 2.5, dur: 0.08, gain: 0.06, sweep: 0.8 });
+  },
+  bell: (v) => {
+    for (const at of [0, 0.3]) {
+      tone(v, { freq: B5, at, dur: 0.5, gain: 0.09, attack: 0.004, partial: 2.76, partialGain: 0.25 });
+      tone(v, { freq: B5 * 1.19, at: at + 0.004, dur: 0.35, gain: 0.04 });
+    }
   },
   chirp: (v) => {
     tone(v, { freq: 620, glide: 1.35, dur: 0.08, gain: 0.2, attack: 0.006 });
