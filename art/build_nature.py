@@ -77,11 +77,12 @@ def clump(x, y, z, r, h, palette, sun, n=8, far=False):
 
 
 def hedge():
-    parts = [c.bevel(c.box((1, 1, .48), (0, 0, .24), "hedge"), .09)]
+    # In the greens of the bushes beside it (art/woods.py), like PLANTED in build_buildings.py.
+    parts = [c.bevel(c.box((1, 1, .48), (0, 0, .24), "#648E3C"), .09)]
     for i in range(3):
         for j in range(3):
             parts.append(crown((i-1)*.29, (j-1)*.29, .469, .19, .129+.024*sin(i*3+j),
-                               "leaf" if (i+j)%3 else "#7ABD42", "hedge"))
+                               "#86AE4A" if (i+j)%3 else "#A6C65C", "#648E3C"))
     return parts
 
 

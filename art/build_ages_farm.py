@@ -230,6 +230,15 @@ def school_5():
         for k in range(3):
             f = (k+.5)/3
             box((1.1-.5*f, .05, .03), (x, -.57+.26*f, 1.35+.45*f), COPPER[k % 2+1])
+        # Seams up both slopes that are seen, and a skylight along the ridge.
+        for k in range(1, 4):
+            u = k/4
+            beam((x-.55+1.1*u, -.57, 1.36), (x-.3+.6*u, -.31, 1.81), .03, COPPER[1])
+        for k in range(1, 7):
+            u = k/7
+            beam((x+.56, -.56+1.84*u, 1.36), (x+.31, -.3+1.32*u, 1.81), .03, COPPER[1])
+        box((.34, .9, .1), (x, .36, 1.83), "#E9D6AE")
+        box((.24, .8, .04), (x, .36, 1.9), "#FFDE86")
         for dx in (-.24, .24):
             for z in (.5, 1.06):
                 b.window(x+dx, -.495, z, .24, .34, style="brick")
