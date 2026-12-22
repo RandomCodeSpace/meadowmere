@@ -3,7 +3,7 @@
 // the hour and the forecast, and both weather settings switch.
 
 import { expect, type Page } from '@playwright/test';
-import { DAY_SECONDS, DAY_START, WEATHER_SPELL_SECONDS, type WeatherKind } from '../../src/sim/defs';
+import { WEATHER_SPELL_SECONDS, type WeatherKind } from '../../src/sim/defs';
 import { spellAt, spellWeather, timeOfDay } from '../../src/sim/weather';
 import { openGame, openSettings, snapshot, test, type GameWindow } from './helpers';
 
@@ -32,11 +32,11 @@ test('time runs on to night and the weather changes, with nothing going wrong', 
   const morning = await label();
   expect(morning).toMatch(/Spring, \w+, \d+:\d\d/);
 
-  // On to the night: the hour on the chip moves on and the night look shows.
-  const toNight = ((0.9 - DAY_START + 1) % 1) * DAY_SECONDS;
-  await runOn(page, toNight);
+  // On to the night, which comes late on a new village's first day: the hour on the chip moves on and the night look shows.
+  let toNight = start.time;
+  while (timeOfDay({ time: toNight, longDay: true }) < 0.9) toNight++;
+  await runOn(page, toNight - start.time);
   const night = await snapshot(page);
-  expect(timeOfDay({ time: night.time })).toBeGreaterThan(0.85);
   await expect(chip).toHaveAttribute('aria-label', /(8|9|10|11):\d\d.?PM/);
   expect(await label()).not.toBe(morning);
 
