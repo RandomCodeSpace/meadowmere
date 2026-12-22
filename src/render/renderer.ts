@@ -1135,6 +1135,8 @@ export class GameRenderer {
   private caravanMesh: VisitorMesh;
   /** The caravan's vehicle as it stands at the stop: its model, or '' while it is away. */
   private parkedCaravan = '';
+  /** What the caravan comes with in this age ('' until the village has a stop). */
+  private caravan = '';
   private caravanX = 0;
   private caravanY = 0;
   /** Vehicles on the paths in the last frame. */
@@ -2480,16 +2482,17 @@ export class GameRenderer {
     const on = !this.arranging;
     this.merchantVisit.update(state, clock, state.speed, dt, merchantHere(state), state.merchant.nextAt, this.merchantBerth);
     this.caravanVisit.update(state, clock, state.speed, dt, !!this.stop && caravanHere(state), this.stop ? state.caravan.nextAt : 0, this.caravanBerth);
-    const caravan = this.models.resolve(caravanModel(this.shownAge - 1));
+    // Only a village with a stop asks for it: its first look is the Town's, and asking loads that age's models.
+    if (this.stop) this.caravan = this.models.resolve(caravanModel(this.shownAge - 1));
     this.merchantMesh.update(this.merchantVisit, merchantModel(this.shownAge), dt, time, on);
-    this.caravanMesh.update(this.caravanVisit, caravan, dt, time, on);
+    this.caravanMesh.update(this.caravanVisit, this.caravan, dt, time, on);
     const guests = this.vehicles.traffic.guests;
     guests.length = 0;
     if (on && this.merchantVisit.driving) guests.push(this.merchantVisit.place);
     if (on && this.caravanVisit.driving) guests.push(this.caravanVisit.place);
 
     const stop = this.stop;
-    const parked = stop && this.caravanVisit.phase === 'here' ? caravan : '';
+    const parked = stop && this.caravanVisit.phase === 'here' ? this.caravan : '';
     if (parked === this.parkedCaravan && (!parked || (stop!.x === this.caravanX && stop!.y === this.caravanY))) return;
     if (this.parkedCaravan) this.pool(this.parkedCaravan).remove(CART_ID);
     this.parkedCaravan = parked;
