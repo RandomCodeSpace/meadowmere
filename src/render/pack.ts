@@ -30,10 +30,34 @@ import {
   CITIZEN_JOB_HEADS, CROP_ORDER, MODEL_VARIANTS, STAND_INS,
   type BuildingKind,
 } from '../sim/defs.ts';
-import { LAST_AGE, LOOK_FROM, citizenModel, cornerModel, familyBase, lookKeys, lookModel, lookOf } from '../sim/looks.ts';
+import { LAST_AGE, LOOK_FROM, ageLookOf, citizenModel, cornerModel, familyBase, lookKeys, lookModel, lookOf } from '../sim/looks.ts';
 
 export const PACK_MAGIC = 0x4b504d4d; // "MMPK"
 export const PACK_VERSION = 1;
+
+/** File names of the split model packs: one base pack and one pack per age. */
+export const BASE_PACK_FILE = 'models-base.bin';
+export const agePackFile = (age: number): string => `models-a${age}.bin`;
+export const AGE_PACK_FILES: readonly string[] = Array.from({ length: LAST_AGE }, (_, i) => agePackFile(i + 1));
+export const ALL_PACK_FILES: readonly string[] = [BASE_PACK_FILE, ...AGE_PACK_FILES];
+
+/** The age pack (1..LAST_AGE) a model or moving part belongs to, or 0 for the base pack. */
+export function packAgeOf(name: string): number {
+  return ageLookOf(name)?.age ?? 0;
+}
+
+/** Partitions model keys (including moving parts) into base (age 0) and one list per age 1..LAST_AGE. */
+export function splitModelKeys(keys: readonly string[]): { base: string[]; ages: Map<number, string[]> } {
+  const base: string[] = [];
+  const ages = new Map<number, string[]>();
+  for (let age = 1; age <= LAST_AGE; age++) ages.set(age, []);
+  for (const key of keys) {
+    const age = packAgeOf(key);
+    if (age >= 1 && age <= LAST_AGE) ages.get(age)!.push(key);
+    else base.push(key);
+  }
+  return { base, ages };
+}
 
 export const EXTRA_MODELS = [
   'sprout',

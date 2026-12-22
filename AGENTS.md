@@ -14,7 +14,8 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   `pnpm exec playwright install webkit` once per machine. It serves on port 4174.
 - `pnpm balance` runs the balance bot (`tools/balance/`): scripted players play the real rules
   for simulated hours and report pacing, e.g. `pnpm balance -- --hours 2 --seeds 101`. Use it to
-  put numbers behind any change to `src/sim/defs.ts` or to the rules.
+  put numbers behind any change to `src/sim/defs.ts` or to the rules. `--jobs`, `--quick`
+  (two villages) and `--compare <before.json> <after.json>` make that quick.
 - GitHub Actions (`.github/workflows/ci.yml`) runs the unit tests and the build on every push. The
   browser tests run on every pull request that is ready and on every merge queue entry, but not on
   drafts (their check is called `quick`), nor on `main` when the queue has tested that very commit.
@@ -58,6 +59,8 @@ on the device and saves to local storage. An optional passkey protects a cloud c
 
 - `src/sim/` — the game rules. Pure TypeScript: no DOM, no three.js, deterministic, fixed 0.1 s step.
   Everything here is covered by `tests/`. Add a test with every rule change.
+  Whoever changes `state.buildings`, a building's kind or its construction raises `state.rev`; look buildings up in
+  `buildingIndex(state)` (homes, producers, schools, counts, worked out once for each `rev`) rather than going through all of them.
   The build menu's five groups are `BUILD_GROUPS` in `categories.ts`, by what the player wants to do; a kind's
   `category` (`CATEGORIES` in `defs.ts`) decides its group, with exceptions in `APART`, and its roof colour.
   Code that means "a decoration" uses `isDecoration`, never a tab: decorations sit in several.
@@ -100,6 +103,13 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   `looks.ts` says which of the seven ages a building is drawn in: `<kind>_a<age>` (`LOOK_FROM` lists the kinds and
   their first age). Kept up to date it wears its era's age, and each tier it is behind takes it one age back. Ages past
   the last era stay out of the pack (`LAST_AGE`).
+  To add anything else with looks by age (fences, villagers, ships, vehicles), name its GLBs `<stem>_a<1..7>` (with
+  optional `_2`..`_9` look-alikes and `__<part>` moving parts), include every age up to `LAST_AGE` in `allModelKeys()`
+  (`src/render/pack.ts`) and any menu pictures in `thumbnailKeys()`. `ageLookOf` (`looks.ts`) and `packAgeOf` (`pack.ts`)
+  then place each model and its moving parts into `models-a<age>.bin` automatically—nothing age-keyed may stay in
+  `models-base.bin`. Every caller in `src/render/` must pass age-keyed names through `models.resolve(key)` (or
+  `models.resolveAge(age, templates)` when multiple parts such as a villager's body and head must share one loaded age),
+  and re-check when `models.version` advances so fallbacks swap cleanly once the age pack arrives.
   The village lives only while the game is open: there is no catch-up, `savedAt` is only for showing, and
   every time in the rules is play time.
   `weather.ts` is the time of day and the weather: both follow from the seed and `state.time` alone
@@ -246,6 +256,9 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   `art/thumbs` (256 px PNG). These are the sources; the game never loads them directly.
 - `art/agekit.py` — the materials, pieces and rules of the seven ages; `art/build_ages_*.py` build every kind in every
   age from it. A new building needs its looks there and a line in `LOOK_FROM`.
+  Colour says what a building is for: `generate` gives the shared roof (and brick) materials the colour of the kind's use
+  (`USES`, `PAINT`), with the hues of `FAMILY_COLORS`, and homes keep the calm material of their age. So use the shared
+  materials for roofs, and a colour of its own for a prop that must not change (`HAY`).
 - `art/build_people.py` — the villagers: two bodies and three hats for each age, and the heads every age shares. In a body
   plain white is the cloth that takes the villager's colour (`CLOTH_COLORS`); `markDyed` in `models.ts` keeps the rest.
 - `tools/assets.mjs` — plain Node, no dependencies, run by a Vite plugin on every `pnpm dev` and
@@ -253,7 +266,7 @@ on the device and saves to local storage. An optional passkey protects a cloud c
   ships 176 px copies of only the thumbnails the menus show. Nothing generated is committed, so it
   cannot fall behind the GLBs, and a machine without Blender builds the game from what is in `art/`.
 - `public/probe.html` — standalone page that measures the real frame rate on a phone.
-- `tests/sim.test.ts` — the rules. `tests/menus.test.ts` — what the menus read: resources, facts, pictures, font. `tests/regions.test.ts` — the outer regions, caravans, the camera limits. `tests/water.test.ts` — fish, the fish book, water buildings, leisure on the water. `tests/coast.test.ts`, `tests/shore.test.ts` — the coast, and saves from before the sea. `tests/vista.test.ts` — the weather's plan, fog, the snow line and wind. `tests/research.test.ts` — research, every effect, the hall's key technologies, saves from before it. `tests/hands.test.ts` — buildings that look after themselves, storage limits, saves. `tests/resources.test.ts` — the four resources, helpers, and that nothing comes from nothing. `tests/upkeep.test.ts` — nothing left behind, improvements that take time. `tests/helpers.ts` — `improve`, `put`, `catchUp` and other small helpers for tests. `tests/old-saves.test.ts` — real saves from before the four resources (`tests/fixtures/`). `tests/boundaries.test.ts` — fence and wall pieces. `tests/pack.test.ts` — the model pack and thumbnails against
+- `tests/sim.test.ts` — the rules. `tests/menus.test.ts` — what the menus read: resources, facts, pictures, font. `tests/regions.test.ts` — the outer regions, caravans, the camera limits. `tests/water.test.ts` — fish, the fish book, water buildings, leisure on the water. `tests/coast.test.ts`, `tests/shore.test.ts` — the coast, and saves from before the sea. `tests/vista.test.ts` — the weather's plan, fog, the snow line and wind. `tests/research.test.ts` — research, every effect, the hall's key technologies, saves from before it. `tests/hands.test.ts` — buildings that look after themselves, storage limits, saves. `tests/resources.test.ts` — the four resources, helpers, and that nothing comes from nothing. `tests/upkeep.test.ts` — nothing left behind, improvements that take time. `tests/sim-cache.test.ts` — the indexes the rules look buildings up in. `tests/helpers.ts` — `improve`, `put`, `catchUp` and other small helpers for tests. `tests/old-saves.test.ts` — real saves from before the four resources (`tests/fixtures/`). `tests/boundaries.test.ts` — fence and wall pieces. `tests/pack.test.ts` — the model pack and thumbnails against
   their sources in `art/`. `tests/places.test.ts` — the map's geometry, the places it lists, picking by line of sight. `tests/e2e/` — the browser play tests.
 
 ## Rules for every agent, on every machine

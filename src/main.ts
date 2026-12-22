@@ -17,6 +17,7 @@ import { harbourOpen } from './sim/shore';
 import { catchError, catchFish, collectBatch, fishNear } from './sim/water';
 import { fairMorningSeed } from './sim/weather';
 import { regionEra, resourceInfo } from './sim/eras';
+import { neededAges, nextAgeFor } from './sim/looks';
 import { groundFor, isParticular, type Place } from './sim/places';
 import { edgePush, groundOffset } from './render/view';
 import { currentQuest, isEraGoal } from './sim/quests';
@@ -248,12 +249,17 @@ class Game {
   /** Updates this player has not read about yet, shown once nothing else is open. */
   private whatsNew: ChangeEntry[] = [];
 
-  constructor(private canvas: HTMLCanvasElement, readonly renderer: GameRenderer) {
+  constructor(
+    private canvas: HTMLCanvasElement,
+    readonly renderer: GameRenderer,
+    initialState?: GameState | null,
+    initialSave?: SaveData | null,
+  ) {
     this.settings = { ...DEFAULT_SETTINGS, ...(readJson(SETTINGS_KEY) as Partial<Settings> | null) };
 
     // Time stands still while the game is closed: the village goes on from the moment it was saved.
-    const saved = readJson(SAVE_KEY) as SaveData | null;
-    const loaded = deserialize(saved);
+    const saved = initialSave !== undefined ? initialSave : (readJson(SAVE_KEY) as SaveData | null);
+    const loaded = initialState !== undefined ? initialState : deserialize(saved);
     if (loaded) {
       this.state = loaded;
       this.syncClock();
@@ -544,9 +550,18 @@ class Game {
     else setTimeout(run, 0);
   }
 
+  /** Loads any ages this village wears now and the next age ahead of raising the town hall. */
+  prefetchAges(): void {
+    const models = this.renderer.models;
+    for (const age of neededAges(this.state)) void models.ensureAge(age);
+    const next = nextAgeFor(this.state.era);
+    if (next) void models.ensureAge(next, undefined, true);
+  }
+
   private restore(state: GameState): void {
     this.endEdit();
     this.state = state;
+    this.prefetchAges();
     this.syncClock();
     this.pendingEra = null;
     this.eraCam = null;
@@ -567,6 +582,7 @@ class Game {
   private reset(): void {
     this.endEdit();
     this.state = newGame(fairMorningSeed((Math.random() * 0x7fffffff) | 0));
+    this.prefetchAges();
     this.pendingEra = null;
     this.eraCam = null;
     this.renderer.skipEraTransition();
@@ -631,6 +647,7 @@ class Game {
     if (!loaded) return false;
     this.endEdit();
     this.state = loaded;
+    this.prefetchAges();
     this.pendingEra = null;
     this.eraCam = null;
     this.renderer.skipEraTransition();
@@ -1874,6 +1891,7 @@ class Game {
           break;
         }
         case 'era': {
+          this.prefetchAges();
           const from = this.renderer.currentEra >= 0 ? this.renderer.currentEra : Math.max(0, event.era - 1);
           this.beginEraTransition(from, event.era);
           break;
@@ -2104,6 +2122,13 @@ function registerServiceWorker(game: Game): void {
   sw.addEventListener('controllerchange', () => {
     if (hadController || accepted) location.reload();
   });
+  const warmAges = (worker: ServiceWorker | null | undefined): void => {
+    if (!worker || !navigator.onLine) return;
+    const priority = neededAges(game.state);
+    const next = nextAgeFor(game.state.era);
+    if (next && !priority.includes(next)) priority.push(next);
+    worker.postMessage({ type: 'cache-all-ages', priority });
+  };
   sw.register('./sw.js').then((registration) => {
     const offer = (worker: ServiceWorker | null): void => {
       if (!worker) return;
@@ -2127,9 +2152,12 @@ function registerServiceWorker(game: Game): void {
         if (update && worker.state === 'installed') offer(worker);
       });
     });
+    // Cache the ages not needed yet once the worker is active and the game is running.
+    void sw.ready.then((reg) => warmAges(reg.active));
     // A Home Screen app can resume the same page for days without a navigation.
     const checkForUpdate = (): void => {
       if (document.hidden || !navigator.onLine || !registration.active || registration.installing) return;
+      warmAges(registration.active);
       void registration.update().catch(() => undefined);
     };
     document.addEventListener('visibilitychange', checkForUpdate);
@@ -2145,17 +2173,28 @@ async function boot(): Promise<void> {
   const fill = document.getElementById('loading-fill');
   const text = document.getElementById('loading-text');
   try {
+    const saved = readJson(SAVE_KEY) as SaveData | null;
+    const loaded = deserialize(saved);
     const models = new ModelLibrary();
     const land = loadLand(import.meta.env.BASE_URL);
-    await models.load(import.meta.env.BASE_URL, (done, total) => {
-      if (fill) fill.style.transform = `scaleX(${done / total})`;
+    await models.load(import.meta.env.BASE_URL, {
+      ages: neededAges(loaded),
+      onProgress: (done, total) => {
+        if (fill) fill.style.transform = `scaleX(${done / total})`;
+      },
     });
     const renderer = new GameRenderer(canvas, models, await land);
-    const game = new Game(canvas, renderer);
+    const game = new Game(canvas, renderer, loaded, saved);
     if (models.missing.length > 0) game.warnMissingModels();
     (window as unknown as { meadowmere: Game }).meadowmere = game;
     void navigator.storage?.persist?.();
-    registerServiceWorker(game);
+    // Start background next-age loading and offline caching after the first frame settles.
+    requestAnimationFrame(() => {
+      setTimeout(() => {
+        game.prefetchAges();
+        registerServiceWorker(game);
+      }, 500);
+    });
   } catch (error) {
     if (text) text.textContent = 'This device could not start the game (3D graphics unavailable).';
     throw error;
