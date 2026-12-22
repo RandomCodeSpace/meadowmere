@@ -1,7 +1,7 @@
 # Checks every push, pull request and merge queue entry: unit tests, worker
-# tests, production build, and the sharded end-to-end play test in WebKit with
-# an iPhone profile. A push to main that passes all of that is then published
-# to GitHub Pages.
+# tests and production build, and for everything on its way into main the
+# sharded end-to-end play test in WebKit with an iPhone profile (see `plan`).
+# A push to main that passes is then published to GitHub Pages.
 name: CI
 
 # Pushes to main, every pull request, and every merge queue entry. Branch
@@ -10,6 +10,8 @@ on:
   push:
     branches: [main]
   pull_request:
+    # Marking a draft ready starts the full tests.
+    types: [opened, synchronize, reopened, ready_for_review]
   merge_group:
 
 permissions:
@@ -23,6 +25,40 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Decides whether the browser tests play the game in this run. They always do for
+  # a pull request that is ready and for a merge queue entry. They do not for a
+  # draft, nor on main when the queue has just tested this very commit.
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      checks: read
+    outputs:
+      play: ${{ steps.plan.outputs.play }}
+    steps:
+      - name: Choose the tests
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+        run: |
+          play=true
+          if [ "$EVENT" = pull_request ] && [ "$DRAFT" = true ]; then
+            play=false
+            echo "Draft: only the build and the unit tests."
+          elif [ "$EVENT" = push ]; then
+            # The queue puts the commit it tested on main, unchanged. When GitHub
+            # does not answer, or no passed check is found, everything is tested.
+            passed=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?check_name=test&app_id=15368" \
+              --jq '[.check_runs[] | select(.conclusion == "success")] | length' || echo 0)
+            if [ "$passed" -gt 0 ] 2>/dev/null; then
+              play=false
+              echo "The merge queue has tested this commit: no second play test."
+            fi
+          fi
+          echo "play=$play" | tee -a "$GITHUB_OUTPUT"
+
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -102,7 +138,8 @@ jobs:
         run: pnpm install --frozen-lockfile && pnpm test
 
   e2e:
-    needs: build
+    needs: [plan, build]
+    if: needs.plan.outputs.play == 'true'
     runs-on: ubuntu-latest
     container:
       image: mcr.microsoft.com/playwright:v${{ needs.build.outputs.playwright_version }}-noble
@@ -152,9 +189,11 @@ jobs:
           if-no-files-found: ignore
           retention-days: 1
 
-  # Required status check on main (ruleset 30045062).
+  # Required status check on main (ruleset 30045062). A draft reports under another
+  # name, so that a pull request can never enter the queue on its quick tests alone.
   test:
-    needs: [build, unit, e2e]
+    name: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'quick' || 'test' }}
+    needs: [plan, build, unit, e2e]
     if: '!cancelled()'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -218,11 +257,15 @@ jobs:
           BUILD_RESULT: ${{ needs.build.result }}
           UNIT_RESULT: ${{ needs.unit.result }}
           E2E_RESULT: ${{ needs.e2e.result }}
+          PLAN_RESULT: ${{ needs.plan.result }}
+          PLAY: ${{ needs.plan.outputs.play }}
         run: |
           echo "build: $BUILD_RESULT"
           echo "unit: $UNIT_RESULT"
-          echo "e2e: $E2E_RESULT"
-          if [ "$BUILD_RESULT" != "success" ] || [ "$UNIT_RESULT" != "success" ] || [ "$E2E_RESULT" != "success" ]; then
+          echo "e2e: $E2E_RESULT (planned: $PLAY)"
+          # Skipped browser tests are fine only when the plan says so.
+          if [ "$PLAN_RESULT" = success ] && [ "$PLAY" = false ] && [ "$E2E_RESULT" = skipped ]; then E2E_RESULT=success; fi
+          if [ "$PLAN_RESULT" != "success" ] || [ "$BUILD_RESULT" != "success" ] || [ "$UNIT_RESULT" != "success" ] || [ "$E2E_RESULT" != "success" ]; then
             echo "::error::one or more CI checks failed"
             exit 1
           fi
@@ -250,7 +293,8 @@ jobs:
 
   deploy-worker:
     needs: test
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.test.outputs.deploy_worker == 'true'
+    # Said in full: without `!cancelled()`, GitHub skips this job whenever the play tests were skipped.
+    if: ${{ !cancelled() && needs.test.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.test.outputs.deploy_worker == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:
@@ -279,7 +323,7 @@ jobs:
 
   publish:
     name: Publish to GitHub Pages
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: ${{ !cancelled() && needs.test.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 10
