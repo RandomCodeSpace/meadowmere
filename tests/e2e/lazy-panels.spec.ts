@@ -210,7 +210,8 @@ test('when a deploy removes old panels-<hash>.js, a SW-cached page still opens p
       // Tapping New version reloads into v2 with the cottage preserved and Settings working.
       await page.unroute('**/assets/panels-*.js');
       await offer.tap();
-      await expect.poll(() => page.evaluate(() => document.querySelector('meta[name="e2e-release"]')?.getAttribute('content') ?? 'v1'), { timeout: 15_000 }).toBe('v2');
+      // A locator waits through the reload, where a question to the page itself would be cut off by it.
+      await expect(page.locator('meta[name="e2e-release"][content="v2"]')).toHaveCount(1, { timeout: 20_000 });
       await waitForGame(page);
       expect(ofKind(await snapshot(page), 'cottage').length).toBe(1);
       await page.locator('#btn-settings').tap();
