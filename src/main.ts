@@ -241,6 +241,44 @@ function lazyAudio(): GameAudio {
 
 const CLOSED_MAP = { isOpen: false } as const;
 
+/**
+ * Keeps missing offline building pictures quiet and reloads them once the
+ * network returns. The service worker serves a 1x1 transparent PNG on an
+ * offline thumbnail miss (no console error); real thumbnails are 160x160.
+ */
+function watchPictures(): void {
+  let retry = 0;
+  const reload = (img: HTMLImageElement): void => {
+    const src = img.getAttribute('src');
+    if (!src) return;
+    img.style.visibility = '';
+    img.src = `${src.split('?')[0]}?r=${++retry}`;
+  };
+  document.addEventListener('load', (e) => {
+    const img = e.target;
+    if (!(img instanceof HTMLImageElement) || !img.classList.contains('pic')) return;
+    if (img.naturalWidth > 1) {
+      img.style.visibility = '';
+      delete img.dataset.retried;
+    } else if (navigator.onLine && !img.dataset.retried) {
+      img.dataset.retried = '1';
+      reload(img);
+    }
+  }, true);
+  document.addEventListener('error', (e) => {
+    const img = e.target;
+    if (img instanceof HTMLImageElement && img.classList.contains('pic')) img.style.visibility = 'hidden';
+  }, true);
+  window.addEventListener('online', () => {
+    for (const img of document.querySelectorAll<HTMLImageElement>('img.pic')) {
+      if (img.complete && img.naturalWidth <= 1) {
+        delete img.dataset.retried;
+        reload(img);
+      }
+    }
+  });
+}
+
 class Game {
   state: GameState;
   private tool: Tool = { type: 'none' };
@@ -529,6 +567,7 @@ class Game {
 
     if (loaded) this.hud.quiet.resume(this.state);
     else this.hud.quiet.begin(this.state);
+    watchPictures();
     this.hud.update(this.state);
     this.hud.loaded();
     requestAnimationFrame((now) => {
@@ -2911,7 +2950,7 @@ function registerServiceWorker(game: Game): void {
     const priority = neededAges(game.state);
     const next = nextAgeFor(game.state.era);
     if (next && !priority.includes(next)) priority.push(next);
-    worker.postMessage({ type: 'cache-all-ages', priority });
+    worker.postMessage({ type: 'cache-all-ages', age: game.state.era + 1, priority });
   };
   sw.register('./sw.js').then((registration) => {
     const offer = (worker: ServiceWorker | null): void => {

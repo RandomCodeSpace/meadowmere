@@ -212,6 +212,18 @@ export function thumbnailOf(kind: BuildingKind, era: number): string | null {
   return lookModel(kind, era) ?? (pictured(kind) ? kind : null);
 }
 
+/** Menu thumbnail keys shown in Build for a village of `age` (1..LAST_AGE). */
+export function menuThumbKeys(age: number): string[] {
+  const era = Math.max(0, Math.min(LAST_AGE - 1, age - 1));
+  const keys = new Set<string>();
+  for (const kind of Object.keys(BUILDINGS) as BuildingKind[]) {
+    if (BUILDINGS[kind].category === null) continue;
+    const key = thumbnailOf(kind, era);
+    if (key) keys.add(key);
+  }
+  return [...keys];
+}
+
 /** Part-local pivot and unit axis, and rest translation in the parent's Y-up frame. */
 export interface Part {
   pivot: [number, number, number];
