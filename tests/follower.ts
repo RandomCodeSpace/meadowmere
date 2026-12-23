@@ -3,16 +3,18 @@
 // they put down what they hold and wait. For tests/first-minutes.test.ts.
 
 import { BUILD_GROUPS } from '../src/sim/categories';
-import { BUILDINGS, MAP_H, MAP_W, type BuildingKind } from '../src/sim/defs';
+import { BUILDINGS, MAP_H, MAP_W, isKind, type BuildingKind } from '../src/sim/defs';
+import { assignCrop } from '../src/sim/hands';
 import { currentQuest } from '../src/sim/quests';
 import { startResearch } from '../src/sim/research';
 import { giveRequest } from '../src/sim/requests';
+import { giveShip } from '../src/sim/ships';
 import { step } from '../src/sim/sim';
 import { bringTo, siteOf, siteOfGoal, takerOf } from '../src/sim/sites';
 import {
-  buyPlot, collectProduce, cropStage, harvestCrop, markCanal, placeBuilding, placementError, plantCrop, produceReady, removeBuilding, upgradeBuilding, type GameState,
+  buyPlot, collectProduce, cropStage, harvestCrop, markCanal, placeBuilding, placementError, plantCrop, produceReady, removeBuilding, upgradeBuilding, waitsForRoom, type GameState,
 } from '../src/sim/state';
-import { swapWithMerchant } from '../src/sim/trade';
+import { caravanHere, fillOrder, swapWithMerchant } from '../src/sim/trade';
 import { catchFish, fishNear } from '../src/sim/water';
 import { handStep, type GuideContext, type GuideStep } from '../src/ui/guide';
 
@@ -73,12 +75,13 @@ export function tap(p: Pick<Follower, 'state' | 'ctx'>, s: GuideStep): void {
     case 'tile': {
       const b = state.byId.get(s.id)!;
       // What is ready to gather puts away what is in hand.
-      if (cropStage(state, b) === 3 || produceReady(state, b)) {
+      if ((cropStage(state, b) === 3 || produceReady(state, b)) && !waitsForRoom(state, b)) {
         ctx.tool = { type: 'none' };
         if (!harvestCrop(state, b.id)) collectProduce(state, b.id);
       } else if (ctx.tool.type === 'seed') plantCrop(state, b.id, ctx.tool.crop);
-      // What grew wild has a label with its button, everything else a strip.
-      else if (b.kind === 'rock' || b.kind.startsWith('tree_')) ctx.label = b.id;
+      else if (isKind(b.kind, 'caravan_stop') && caravanHere(state)) ctx.sheet = 'orders';
+      // What grew wild and a crop have a label with a button, everything else a strip.
+      else if (b.crop || b.kind === 'rock' || b.kind.startsWith('tree_')) ctx.label = b.id;
       else ctx.selected = b;
       break;
     }
@@ -87,28 +90,37 @@ export function tap(p: Pick<Follower, 'state' | 'ctx'>, s: GuideStep): void {
       if (s.act === 'buy') buyPlot(state, ctx.plot!);
       else if (s.act === 'upgrade') upgradeBuilding(state, id);
       else if (s.act === 'plant') plantCrop(state, id, s.crop ?? 'wheat');
+      else if (s.act === 'assign') assignCrop(state, id, s.crop ?? 'wheat');
       else if (s.act === 'research') startResearch(state, s.tech!);
       ctx.selected = null;
       ctx.plot = null;
       break;
     }
     case 'sheet': {
+      if (s.act === 'tab') { ctx.sheet = s.tab!; break; }
       if (s.act === 'merchant-swap') swapWithMerchant(state);
       else if (s.act === 'bring') bringLoad(state, s);
-      else giveRequest(state, s.order!);
+      else if (s.act === 'ship') giveShip(state, s.order!);
+      // The strip of wishes has the caravan's order too.
+      else if (!giveRequest(state, s.order!)) fillOrder(state, s.order!);
       ctx.sheet = null;
       break;
     }
     case 'plot': ctx.plot = s.plots[0]!; break;
-    case 'wagon': ctx.sheet = 'merchant'; break;
     case 'landmark': ctx.sheet = 'landmark'; break;
-    case 'fish': catchFish(state, fishNear(state, s.x, s.y, 1)!.place); break;
-    case 'label': removeBuilding(state, ctx.label as number); ctx.label = false; break;
+    case 'wagon': ctx.sheet = 'merchant'; break;
+    case 'fish': catchFish(state, fishNear(state, s.at[0]!.x, s.at[0]!.y, 1)!.place); break;
+    case 'label':
+      if (s.act === 'open') ctx.selected = state.byId.get(ctx.label as number)!;
+      else removeBuilding(state, ctx.label as number);
+      ctx.label = false;
+      break;
     case 'close': putAway(ctx); break;
   }
 }
 
-const putAway = (ctx: GuideContext): void => { Object.assign(ctx, { tool: { type: 'none' }, selected: null, sheet: null, plot: null, label: false }); };
+/** Puts down what is in hand and closes what is open. */
+export const putAway = (ctx: GuideContext): void => { Object.assign(ctx, { tool: { type: 'none' }, selected: null, sheet: null, plot: null, label: false }); };
 
 /** Lets a second of play go by, with a tap when it is time for one. Returns what the guide points at. */
 export function follow(p: Follower): GuideStep | null {

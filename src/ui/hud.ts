@@ -144,6 +144,7 @@ export class Hud {
   private bubble = $('#bubble');
   private bubbleHtml = '';
   private goalBox: StageRect | null = null;
+  private bubbleRoof = 54;
   private bubbleW = 0;
   private bubbleH = 0;
   /** Top of the tools and menus along the bottom, measured with the bubble: it stays above them. */
@@ -642,6 +643,7 @@ export class Hud {
     this.bubbleW = r.width;
     this.bubbleH = r.height;
     this.goalBox = progressBox();
+    this.bubbleRoof = Math.round(stage.rect($('#top').getBoundingClientRect()).bottom) + 6;
     this.bubbleFloor = Math.min(...[this.build.root, this.panel.root].map((el) => stripBox(el)?.top ?? stage.height));
   }
 
@@ -656,9 +658,10 @@ export class Hud {
     const pad = 10;
     let x = Math.round(Math.min(Math.max(pad, stage.width - pad - w), Math.max(pad, sx - w / 2)));
     const floor = this.bubbleFloor - pad - h;
-    const y = Math.round(sy - h - 8 < 54 ? Math.min(floor, sy + 16) : Math.min(floor, sy - h - 8));
-    // Beside the goal and its words, never over them.
+    let y = Math.round(sy - h - 8 < 54 ? Math.min(floor, sy + 16) : Math.min(floor, sy - h - 8));
+    // Never over the numbers, and beside the goal and its words.
     const goal = this.goalBox;
+    y = Math.max(y, this.bubbleRoof);
     if (goal && x < goal.right + pad && y < goal.bottom) x = Math.round(Math.min(stage.width - pad - w, goal.right + pad));
     if (x === this.bubblePosX && y === this.bubblePosY) return;
     this.bubblePosX = x;

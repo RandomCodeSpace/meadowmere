@@ -36,11 +36,14 @@ describe('labels over small things', () => {
     const state = emptyState(7);
     const field = insertBuilding(state, 'field', TOWNHALL_X + 6, TOWNHALL_Y);
     field.crop = { kind: 'wheat', plantedAt: state.time };
-    expect(about(state, field.id)).toMatchObject({ kind: 'crop', title: CROPS.wheat.name, action: { act: 'clear' } });
+    expect(about(state, field.id)).toMatchObject({ kind: 'crop', title: CROPS.wheat.name, action: { act: 'open', text: BUILDINGS.field.name } });
     expect(about(state, field.id)!.facts[0]).toMatchObject({ icon: 'time' });
     field.crop.plantedAt = -1e6;
     expect(about(state, field.id)).toMatchObject({ facts: [], action: { act: 'harvest', go: true, gains: [{ icon: 'food', text: `+${CROPS.wheat.food}` }] } });
     expect(labelHtml(about(state, field.id)!).match(/<button/g)).toHaveLength(1);
+    // No room for it: the strip says what makes some.
+    state.food = state.storage;
+    expect(about(state, field.id)).toMatchObject({ action: { act: 'open' } });
   });
 
   it('say what a hen, a sheep and a cow bring: the resource with its amount, and what is collected in words', () => {

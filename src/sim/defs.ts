@@ -2471,7 +2471,7 @@ export interface BuildStep {
   seconds: number;
 }
 /** The villagers keep the food they eat in this many minutes: nothing they build together takes it. */
-export const KEEP_FOOD_MINUTES = 3;
+export const KEEP_FOOD_MINUTES = 5;
 /** A trip to a site is worth the way from this share of a full store on, or with the last that is missing. */
 export const TRIP_MIN = 0.25;
 

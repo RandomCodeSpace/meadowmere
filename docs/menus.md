@@ -65,7 +65,8 @@ Great Work how it stands and what it will be, with "4/8" beside its name. Then o
 with how much of it is there. **A crate is green while the stores can spare a load; a tap brings it.** A bar and the time
 that is left stand beside them: the work goes on as far as the goods reach. What is not open yet says the one thing it waits
 for. A Great Work that takes land first says "Choose a place": its card is then the first in Build, under Pretty,
-which opens on it, and costs nothing.
+which opens on it, and costs nothing. With it in hand the camera goes to the free ground nearest to the hall, and the tiles it may stand on are green.
+The Wind Garden has its place in the sea: a ring on the water, until its first step stands.
 One small sign stands beside a place that goods can be brought to, one for all such places, and each has its pin on the map; none while there is nothing to bring.
 
 ## The map is the world
@@ -96,7 +97,7 @@ nearest free spot (`spread` in `src/ui/map.ts`), never on each other or on a but
 ## Labels in the village
 
 A tree, a crop, an animal or a villager gets a label, not a strip (`src/ui/labels.ts`): its name, at most four facts and
-at most one button. No sign shows through it, and it goes when a strip opens. It has no box and no close button, and takes no touch but on its button: a tap anywhere else puts it away.
+at most one button. That of a crop is Harvest when it is ripe and there is room for it, else the way to its field's strip. No sign shows through it, and it goes when a strip opens. It has no box and no close button, and takes no touch but on its button: a tap anywhere else puts it away.
 
 ## Buttons
 
@@ -119,8 +120,9 @@ it once fell silent. So a step is only given when the one after it exists too (`
 
 - It points at the part of a building that shows: behind a higher roof that is further up or to a side (`pointOn` in the renderer).
 - "Show me" on a wish brings the map to the home and leads to the end of that wish before anything else (`GuideContext.wish`).
-- When a store is nine tenths full and the goal waits, it leads to the old place or the Great Work that can take the goods,
-  and to the crate there (`fullFlow`); or to a place for a Great Work that has none yet.
+- When a store is seven tenths full and the goal waits, it leads to a ship that takes some, or else to the old place or the Great Work that can take the goods,
+  and to the crate there (`fullFlow`); or to a place for a Great Work that has none yet. In the first age only food goes there, from
+  nine tenths on. What the goal is saving for stays, and so does the villagers' food for five minutes.
 - With something in hand that a villager wishes for by their home, a ring marks the home and green tiles the ground
   that counts (`wishSpots`, `src/render/spots.ts`).
 - Over a label it waits until the player has read it. It says "Tap to close" only when something waits behind the strip,
@@ -128,10 +130,14 @@ it once fell silent. So a step is only given when the one after it exists too (`
 
 While the village is a hamlet the hand (`src/ui/guide.ts`) always has a next step when there is something to do: the goal's,
 or while the goal waits, what is ripe, an empty field, a wish that can be granted, one more field, one more home, what
-homes miss. Later it helps with goals and wishes only. It never leads into hunger: food for five minutes stays in the store. It says so in at
+homes miss. Later it helps with goals and wishes only, and with food while the store holds less than five minutes of it.
+What the goal costs next (`goalPrice`) stays in the store: the hand gives no wish the wood and stone the goal is saving for,
+but the one the player asked to be shown, and collects what the goal is short of. It never leads into hunger: food for five minutes stays in the store. It says so in at
 most five words. It shows at once to a player who follows it, and after a pause to one who does not. When what it points
 at is out of sight, it points at the goal, which leads there. It stands right at a card, in front of the tabs.
-`tests/follow.test.ts` plays a player who does only what the hand says.
+`tests/follow.test.ts` plays a player who does only what the hand says, and `tests/hand-to-town.test.ts` follows it as far as the Town.
+`tests/late-hand.test.ts` follows it in two late cities: between two things done it never points at the same thing twice.
+A new goal that is not about one building needs its case in `guideStep`, and in `goalPrice` when it costs something.
 
 ## Small moments
 

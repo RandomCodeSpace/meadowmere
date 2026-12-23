@@ -5,8 +5,9 @@
 import { BUILDINGS, MAP_H, MAP_W, NEED_ORDER, NEED_WEIGHTS, PLOT_COUNT, isKind, type BuildingKind, type NeedKind, type Stored } from './defs';
 import { automated } from './hands';
 import {
-  buildingIndex, centreOf, cropStage, givesOf, landError, onWildLand, placementError, plotRect, produceReady, townHall, waitsForRoom, type Building, type GameState,
+  buildingIndex, centreOf, cropStage, givesOf, landError, onWildLand, placementError, plotRect, produceReady, tileIndex, townHall, waitsForRoom, type Building, type GameState,
 } from './state';
+import { isGreatWork, placeOfWork } from './greatworks';
 import { shipsOf } from './ships';
 import { openSites, siteOf, siteSpot, type SiteKind } from './sites';
 import { caravanHere, caravanStop, cartSpot, merchantHere, WAGON_H, WAGON_W } from './trade';
@@ -152,4 +153,26 @@ export function groundFor(
     }
   }
   return best;
+}
+
+/** How far round the best place `roomForWork` looks, in tiles. */
+const ROOM_REACH = 4;
+
+/** For a Great Work of the valley without a place: the middle of the ground nearest to the hall where it fits, and the tiles round there that it may stand on. Null when it has its place, or nowhere is room. */
+export function roomForWork(state: GameState, kind: BuildingKind): { at: { x: number; y: number }; tiles: number[] } | null {
+  const hall = townHall(state);
+  if (!isGreatWork(kind) || placeOfWork(state, kind) || !hall) return null;
+  const from = centreOf(hall);
+  const at = groundFor(state, kind, from.x, from.y);
+  if (!at) return null;
+  const { w, h } = BUILDINGS[kind];
+  const [cx, cy] = [Math.round(at.x - w / 2), Math.round(at.y - h / 2)];
+  const tiles = new Set<number>();
+  for (let y = cy - ROOM_REACH; y <= cy + ROOM_REACH; y++) {
+    for (let x = cx - ROOM_REACH; x <= cx + ROOM_REACH; x++) {
+      if (placementError(state, kind, x, y, true) !== null) continue;
+      for (let dy = 0; dy < h; dy++) for (let dx = 0; dx < w; dx++) tiles.add(tileIndex(x + dx, y + dy));
+    }
+  }
+  return { at, tiles: [...tiles] };
 }

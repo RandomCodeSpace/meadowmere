@@ -3,10 +3,11 @@
 
 import { expect, type Page } from '@playwright/test';
 import { spawnCitizen } from '../../src/sim/citizens';
-import { BUILDINGS, ERAS, MAX_LEVEL } from '../../src/sim/defs';
+import { BUILDINGS, ERAS, LANDMARKS, LANDMARK_KINDS, MAX_LEVEL } from '../../src/sim/defs';
 import { QUESTS } from '../../src/sim/quests';
-import { serialize } from '../../src/sim/save';
-import { TOWNHALL_X, TOWNHALL_Y, insertBuilding, newGame, placementError, refreshCapacity, removeBuilding, tileOwned, xpForLevel, type Building, type GameState } from '../../src/sim/state';
+import { deserialize, serialize, type SaveData } from '../../src/sim/save';
+import { TOWNHALL_X, TOWNHALL_Y, insertBuilding, limitOf, newGame, placementError, refreshCapacity, removeBuilding, tileOwned, xpForLevel, type Building, type GameState } from '../../src/sim/state';
+import late from '../fixtures/sky-city-23h.json' with { type: 'json' };
 import { askFor } from '../helpers';
 import { SAVE_KEY, openGame, showAt, snapshot, tapMap, tapTool, test, type GameWindow } from './helpers';
 
@@ -106,6 +107,9 @@ async function openAs(page: Page, state: GameState): Promise<void> {
   await openGame(page);
 }
 
+/** A Sky City as somebody played it. */
+const skyCity = (): GameState => deserialize(late as unknown as SaveData, false)!;
+
 /** Open ground round the hall, one home with villagers, and coins to build. */
 function ground(): { state: GameState; home: Building } {
   const state = newGame(7);
@@ -153,6 +157,54 @@ test('the hand points at the part of a school that shows behind the town hall, a
   expect(Math.hypot(at!.x - middle.x, at!.y - middle.y)).toBeGreaterThan(4);
   await tapMap(page, at!);
   await expect(page.locator('#panel')).toHaveAttribute('data-view', 'school');
+});
+
+test('the hand passes over a fish behind a roof and takes one that shows', async ({ page }) => {
+  await openAs(page, skyCity());
+  const found = await page.evaluate(() => {
+    const { renderer: r, state } = (window as GameWindow).meadowmere! as unknown as {
+      state: GameState;
+      renderer: { groundToScreen(x: number, y: number): { x: number; y: number }; pickBuilding(x: number, y: number, s: unknown): { height: number }; openWater(s: unknown, at: { x: number; y: number }[]): { x: number; y: number } | null };
+    };
+    const stage = document.getElementById('stage')!;
+    const tiles = [...state.water.keys()].filter((i) => state.water[i]).map((i) => ({ x: (i % 96) + 0.5, y: Math.floor(i / 96) + 0.5 }))
+      .filter((p) => { const at = r.groundToScreen(p.x, p.y); return at.x > 0 && at.y > 0 && at.x < stage.clientWidth && at.y < stage.clientHeight; });
+    const covered = (p: { x: number; y: number }): boolean => { const at = r.groundToScreen(p.x, p.y); return r.pickBuilding(at.x, at.y, state).height > 0; };
+    const hidden = tiles.find(covered)!;
+    const open = tiles.find((p) => !covered(p))!;
+    return { hidden, open, one: r.openWater(state, [hidden]), both: r.openWater(state, [hidden, open]) };
+  });
+  expect(found.hidden, 'water behind a roof').toBeTruthy();
+  expect(found.one).toBeNull();
+  expect(found.both).toEqual(found.open);
+});
+
+test('the hand leads to the Wind Garden before anything of it stands, and the tap there opens it', async ({ page }) => {
+  const state = skyCity();
+  // A goal that comes by itself, no old place left to restore, and a full store.
+  state.landmarks = Object.fromEntries(LANDMARK_KINDS.map((k) => [k, LANDMARKS[k].steps.length]));
+  state.quest = QUESTS.findIndex((q) => q.id === 'star_level50');
+  state.food = limitOf(state, 'food');
+  await openAs(page, state);
+  // Out of sight at first: the goal's flag shows the way.
+  await expect.poll(async () => (await hand(page))?.kind, { timeout: 20_000 }).toBe('landmark');
+  if (!(await hand(page))?.at) await page.locator('#quest').tap();
+  await expect.poll(async () => !!(await hand(page))?.at, { timeout: 15_000 }).toBe(true);
+  await page.waitForFunction(() => !(window as GameWindow).meadowmere!.glide);
+  await tapMap(page, (await hand(page))!.at!);
+  await expect(page.locator('#panel')).toHaveAttribute('data-view', 'landmark');
+  await expect(page.locator('#panel')).toContainText('Wind Garden');
+});
+
+test('choosing a place for the Sky Lift shows ground where it fits, from wherever the player looks', async ({ page }) => {
+  await openAs(page, skyCity());
+  await showAt(page, { x: 90, y: 60 }, 14);
+  await page.evaluate(() => ((window as GameWindow).meadowmere! as unknown as { openSite(kind: string): void }).openSite('sky_lift'));
+  await expect.poll(async () => (await hand(page))?.at && (await hand(page))?.kind, { timeout: 15_000 }).toBe('place');
+  await page.waitForFunction(() => !(window as GameWindow).meadowmere!.glide);
+  await tapMap(page, (await hand(page))!.at!);
+  await expect.poll(async () => (await snapshot(page)).buildings.some((b) => b.kind === 'sky_lift')).toBe(true);
+  await expect(page.locator('#panel')).toContainText('Sky Lift');
 });
 
 test('“Show me” leads to the end of a wish: the home is marked, and the tiles by it that count', async ({ page }) => {

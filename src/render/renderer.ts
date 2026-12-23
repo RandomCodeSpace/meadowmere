@@ -60,11 +60,12 @@ import { LighthouseLight, Ships } from './harbour';
 import { Landmarks } from './landmarkview';
 import { FINISHED, type LandmarkSteps } from '../sim/landmarks';
 import { GreatWorksView, worksToLookAt } from './greatworkview';
-import { GARDEN_HALF, isGreatWork, worksToDraw, type GreatWorks } from '../sim/greatworks';
+import { GARDEN_HALF, isGreatWork, openWorks, worksToDraw, type GreatWorks } from '../sim/greatworks';
 import { isWork, openSites, siteOf, siteSpot, type SiteKind } from '../sim/sites';
 import { UNMARK_VERTEX, type ModelLibrary } from './models';
 import { POSE, choosePose, deckHeights, poseCloth, posedBody, posedHead, toWater, writeCloth, type Pose } from './poses';
 import { shadeMaterial } from './shade';
+import type { Happening } from '../world-mix';
 
 // The camera never rotates, so its axes are constants.
 const ISO = new THREE.Vector3(1, 1, 1).normalize();
@@ -2711,6 +2712,7 @@ export class GameRenderer {
     if (state.rev !== this.worksKey || this.lastRev < 0) {
       this.worksKey = state.rev;
       this.worksNow = worksToDraw(state);
+      this.works.gardenOpen = openWorks(state).includes('wind_garden');
     }
     return this.worksNow;
   }
@@ -4435,6 +4437,14 @@ export class GameRenderer {
     return crowded ?? { x: b.x + w / 2, y: b.y + deep / 2, h: top };
   }
 
+  /** The first of these points of the water that nothing stands before, or that is off the screen; null when all are hidden. */
+  openWater(state: GameState, points: readonly { x: number; y: number }[]): { x: number; y: number } | null {
+    return points.find(({ x, y }) => {
+      const { x: sx, y: sy } = this.groundToScreen(x, y, 0, this.touchPt);
+      return sx < 0 || sy < 0 || sx > this.width || sy > this.height || this.pickBuilding(sx, sy, state).height <= 0;
+    }) ?? null;
+  }
+
   private touchPt = { x: 0, y: 0 };
 
   /** True when what a finger touched stands in front of a creature at ground point (x, y), hiding it. */
@@ -4786,6 +4796,15 @@ export class GameRenderer {
     }
     this.shadowGroup.visible = rebuildShadows;
     this.renderer.render(this.scene, this.camera);
+  }
+
+  private heard: Happening = { strikes: 0, train: null };
+
+  /** What only the picture knows of what one hears (src/world-mix.ts). The same object every time. */
+  get happening(): Happening {
+    this.heard.strikes = this.atmosphere.strikes;
+    this.heard.train = this.country.sounding;
+    return this.heard;
   }
 
   get drawCalls(): number {

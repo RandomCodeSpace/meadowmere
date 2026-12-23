@@ -93,3 +93,16 @@ export function ask(state: GameState, want: Stored, count: number, slot = 0, coi
   state.requests.slots[slot]!.request = { id, kind, citizen, home, need: count, from: 0, target: 0, what: want, tech: null, until: state.time + REQUEST_STAY, coins, xp: 5 };
   return id;
 }
+
+/**
+ * What only the player changes in a village, and not the time that goes by: goods brought, things built, bought, begun,
+ * gathered (the building `id`) and granted.
+ */
+export function deeds(s: GameState, id = 0): string {
+  const b = s.byId.get(id);
+  return JSON.stringify([
+    Object.values(s.works).map((w) => [w.step, w.brought]), s.restoring && [s.restoring.kind, s.restoring.brought], s.landmarks, s.research?.tech,
+    s.buildings.length, s.buildings.filter((x) => x.improvement).length, s.owned.join(''), s.stats.filled, s.stats.caravans, s.stats.traded, s.waterside.caught, s.ships.slots.map(({ ship }) => ship?.id),
+    b?.crop?.kind, b?.crop?.plantedAt, b?.batchStart, b?.assign,
+  ]);
+}

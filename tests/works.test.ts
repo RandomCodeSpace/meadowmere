@@ -6,7 +6,8 @@ import { NO_SEA } from '../src/sim/coast';
 import { ERAS, GREAT_WORKS, GREAT_WORK_KINDS, GREAT_WORK_STEPS, GREAT_WORK_XP, STORES, type GreatWorkKind } from '../src/sim/defs';
 import { eraNeeds, leftBehind } from '../src/sim/eras';
 import { bringToWork, openWorks, placeOfWork, workCrates, workError, workGoesOn, workReason, workStep, worksToDraw } from '../src/sim/greatworks';
-import { places } from '../src/sim/places';
+import { places, roomForWork } from '../src/sim/places';
+import { handStep } from '../src/ui/guide';
 import { QUESTS, checkQuests, currentQuest } from '../src/sim/quests';
 import { happyMore } from '../src/sim/research';
 import { deserialize, serialize } from '../src/sim/save';
@@ -43,6 +44,23 @@ function bringAll(state: GameState, kind: GreatWorkKind): void {
   for (const { what } of workCrates(state, kind)) expect(bringToWork(state, kind, what), `${kind} ${what}`).toBeGreaterThan(0);
   expect(workError(state, kind)).toBe('working');
 }
+
+describe('a Great Work that waits for its place', () => {
+  it('has the ground nearest to the hall marked where it fits, and the hand on it', () => {
+    const state = village(6);
+    const { at, tiles } = roomForWork(state, 'sky_lift')!;
+    expect(Math.hypot(at.x - 46.5, at.y - 46.5)).toBeLessThan(5);
+    expect(tiles.length).toBeGreaterThan(20);
+    for (const tile of tiles) expect(state.grid[tile]).toBe(0);
+    for (const era of [state.quest, 0]) {
+      state.quest = era;
+      expect(handStep(state, { tool: { type: 'build', kind: 'sky_lift' }, selected: null })).toMatchObject({ kind: 'place', building: 'sky_lift', near: at });
+    }
+    expect(placeBuilding(state, 'sky_lift', at.x - 1.5, at.y - 1.5)).not.toBeNull();
+    expect(roomForWork(state, 'sky_lift')).toBeNull();
+    expect(roomForWork(state, 'cottage')).toBeNull();
+  });
+});
 
 describe('the table of Great Works', () => {
   it('has one for each of the last three ages, in eight steps that get dearer and take at most twenty minutes', () => {

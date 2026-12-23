@@ -43,13 +43,13 @@ export class ShipsView extends Stall {
       + bubbleHtml({ id: s.id, emoji: s.picture, need: s.need, give: s.what !== null && s.why !== 'short', want })
       + `<span class="asks"><b class="who-asks">${escapeHtml(s.name)}</b><b>${escapeHtml(s.text)}</b>${why ? `<small>${why}</small>` : ''}</span>`
       + `<span class="gain">${s.gains.map((g, i) => `<span class="cost">${icon(iconName(g.emoji))}${s.kind === 'trader' && i === 0 ? dyn(`price-${s.id}`) : `<b>${escapeHtml(g.text)}</b>`}${s.good && i === 0 ? icon('upgrade') : ''}</span>`).join('')}</span>`
-      + (s.what ? button('go', 'ship', 'Give', `<span><b>Give</b></span>`, ` data-ship="${s.id}"${s.give ? '' : ' disabled'}`)
-        : button('also', 'ship', 'Show me', '<span><b>Show me</b></span>', ` data-ship="${s.id}"`)) + '</div>';
+      + (s.what ? button('go', 'ship', 'Give', `<span><b>Give</b></span>`, ` data-order="${s.id}"${s.give ? '' : ' disabled'}`)
+        : button('also', 'ship', 'Show me', '<span><b>Show me</b></span>', ` data-order="${s.id}"`)) + '</div>';
   }
 
   override act(act: string, target: HTMLElement, state: GameState): void {
     super.act(act, target, state);
     if (act === 'source') this.host.source(target.dataset.want as Stored);
-    if (act === 'ship') this.host.ship(Number(target.dataset.ship));
+    if (act === 'ship') this.host.ship(Number(target.dataset.order));
   }
 }
