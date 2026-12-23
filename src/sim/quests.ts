@@ -35,6 +35,8 @@ export interface Quest {
   work?: GreatWorkKind;
   /** True while the goal is still out of reach: the ones after it come up first (see `goalIndex`). Never asked once the goal is done. */
   waits?(state: GameState): boolean;
+  /** It never comes up, and no other goal waits for it: it is paid as a surprise (see `byAndBy`). */
+  quiet?: boolean;
   /** Once it has come up no goal that waited comes before it: what is saved for it is not spent on another. */
   stays?: boolean;
   /** One that waits steps back even when it had come up, and comes back when it no longer waits. */
@@ -196,7 +198,7 @@ function starGoal({ id, text, ask, need, reward }: StarDef): Quest {
  * save for stays in sight: this pays as a surprise.
  */
 function byAndBy(id: string, text: string, reward: number, need: number, have: (state: GameState) => number): Quest {
-  return { id, text, reward, waits: () => true, progress: (s) => [Math.min(have(s), need), need] };
+  return { id, text, reward, quiet: true, progress: (s) => [Math.min(have(s), need), need] };
 }
 
 export const QUESTS: Quest[] = [
@@ -424,22 +426,24 @@ function done(state: GameState, quest: Quest): boolean {
  * while its workers are busy; the key skills, while the school teaches one). A goal of using a technology is never brought
  * forward past the school's, which it builds on; a second landmark never past the first.
  * One that `stays` keeps its place until it is done.
- * One that is done never waits: it comes up to be paid.
+ * One that is done never waits: it comes up to be paid. When all of them wait, it is the first that does.
  */
 export function goalIndex(state: GameState): number {
   const up = QUESTS[state.goalUp];
   if (up?.stays && state.goalUp > state.quest && !state.goalsPaid.includes(up.id)) return state.goalUp;
   let landmark = false;
   let other = false;
+  let first = -1;
   for (let i = state.quest; i < QUESTS.length; i++) {
     const q = QUESTS[i]!;
     if (other && q.tech) break;
-    if (state.goalsPaid.includes(q.id) || (landmark && q.landmark && !done(state, q))) continue;
+    if (state.goalsPaid.includes(q.id) || ((q.quiet || (landmark && q.landmark)) && !done(state, q))) continue;
     if (!q.waits || (state.goalUp === i && !q.steps) || !q.waits(state) || done(state, q)) return i;
+    if (first < 0) first = i;
     if (q.landmark) landmark = true;
     else other = true;
   }
-  return state.quest;
+  return first < 0 ? state.quest : first;
 }
 
 export function currentQuest(state: GameState): { quest: Quest; current: number; target: number } | null {

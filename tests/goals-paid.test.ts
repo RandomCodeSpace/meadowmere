@@ -105,7 +105,7 @@ describe('a goal that waits', () => {
   };
 
   it('is paid within a second of being done, with the stores empty and nothing else to do for it', () => {
-    const waiting = QUESTS.filter((q) => q.waits && !q.group && !q.id.startsWith('star')).map((q) => q.id);
+    const waiting = QUESTS.filter((q) => (q.waits || q.quiet) && !q.group && !q.id.startsWith('star')).map((q) => q.id);
     expect(Object.keys(DONE)).toEqual(waiting);
     for (const [id, [era, make]] of Object.entries(DONE)) {
       const state = village(era, id);
@@ -152,6 +152,23 @@ describe('the goals round the first hall', () => {
     const save = JSON.parse(JSON.stringify(serialize(village(era, 'orders15'), 0)));
     return deserialize({ ...save, q, gp })!;
   }
+
+  it('never come up, and hold up no other goal, for a village that is slow at them', () => {
+    const state = village(1, 'harvest100');
+    state.goalsPaid = QUESTS.slice(0, at('assign')).map((q) => q.id).filter((id) => id !== 'harvest100' && id !== 'school');
+    state.stats.harvested = 83;
+    put(state, 'school');
+    recompute(state);
+    // The better school is far off: it is still the goal to save for.
+    expect(currentQuest(state)!.quest.id).toBe('school');
+    // Once it stands, what it teaches is next.
+    state.goalsPaid.push('school');
+    expect(currentQuest(state)!.quest.id).toBe('assign');
+    state.stats.harvested = 100;
+    stepEconomy(state, 1);
+    expect(paid(state, 'harvest100')).toBe(1);
+    expect(currentQuest(state)!.quest.id).toBe('assign');
+  });
 
   it('are not lost to a hamlet that was saving for the hall', () => {
     const state = saved(0, 'upgrade', ['ready_research_0']);
