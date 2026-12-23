@@ -1160,7 +1160,8 @@ class Game {
     };
     const loaded = panelsNow();
     if (loaded) run(loaded);
-    else void loadPanels(true).then((p) => { if (p) run(p); });
+    // Something else was opened while its code was on the way: the last tap counts.
+    else void loadPanels(true).then((p) => { if (p && this.tool.type === 'none' && !this.hud.sheetKind) run(p); });
   }
 
   /** Puts the map away, back to where the camera was. Does nothing while it is not open. */

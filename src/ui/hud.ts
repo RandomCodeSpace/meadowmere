@@ -725,6 +725,8 @@ export class Hud {
 
   /** Closes the strip when it is about nothing on the map. */
   closeSheet(): void {
+    // One that was tapped but still waits for its code does not come any more: the last tap counts.
+    this.panelSeq++;
     if (!this.sheetKind) return;
     this.panel.show(null);
     this.markOpen();

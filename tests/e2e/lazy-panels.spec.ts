@@ -107,6 +107,31 @@ test('a tap on a panel before panels.js arrives opens as soon as the chunk loads
   await context.close();
 });
 
+for (const [first, name] of [['#btn-settings', 'Settings'], ['#btn-town', 'the map']] as const) {
+  test(`Build tapped after ${name}, before panels.js arrives, is all that opens`, async ({ browser }) => {
+    const context = await browser.newContext({ serviceWorkers: 'block' });
+    const page = await context.newPage();
+    let releasePanels!: () => void;
+    const panelsGate = new Promise<void>((resolve) => { releasePanels = resolve; });
+    await page.route('**/assets/panels-*.js', async (route) => {
+      await panelsGate;
+      await route.continue();
+    });
+    await openGame(page);
+    await page.locator(first).tap();
+    await page.locator('#toolbar [data-tool="build"]').tap();
+    await expect(page.locator('#palette')).toBeVisible();
+    const arrived = page.waitForResponse('**/assets/panels-*.js');
+    releasePanels();
+    await (await arrived).finished();
+    await page.waitForTimeout(500);
+    await expect(page.locator('#palette')).toBeVisible();
+    await expect(page.locator('#panel')).toBeHidden();
+    expect(await page.evaluate(() => (window as unknown as { meadowmere: { map: { isOpen: boolean } } }).meadowmere.map.isOpen)).toBe(false);
+    await context.close();
+  });
+}
+
 test('when a deploy removes old panels-<hash>.js, a SW-cached page still opens panels and an uncached page saves and offers reload', async ({ browser }) => {
   const site = await startPanelsSite();
   try {
