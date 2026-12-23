@@ -6,7 +6,7 @@
 // (c) offline right after a first visit, Build, a building, the map and
 //     Settings all open cleanly.
 
-import { expect } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import { preview, type PreviewServer } from 'vite';
 import { BUILDINGS } from '../../src/sim/defs';
 import { TOWNHALL_X, TOWNHALL_Y } from '../../src/sim/state';
@@ -18,6 +18,18 @@ interface PanelsSite {
   deployWithoutOldPanels(): Promise<string>;
   close(): Promise<void>;
 }
+
+/**
+ * Opens the game while the panels' chunk is held back. The page's load event can wait for that chunk (WebKit on a slow
+ * machine asks for it before the event), so nobody may wait for the event here.
+ */
+async function openHeld(page: Page): Promise<void> {
+  await page.goto('/', { waitUntil: 'domcontentloaded' });
+  await waitForGame(page);
+}
+
+// Each of these takes seconds: one that hangs says so before the whole part runs out of time.
+test.setTimeout(60_000);
 
 async function startPanelsSite(): Promise<PanelsSite> {
   let overrides = new Map<string, { status: number; type: string; body: string }>();
@@ -94,7 +106,7 @@ test('a tap on a panel before panels.js arrives opens as soon as the chunk loads
     await route.continue();
   });
 
-  await openGame(page);
+  await openHeld(page);
   // Tap Settings immediately while panels-*.js is still in flight.
   await page.locator('#btn-settings').tap();
   await expect(page.locator('#panel')).toBeHidden();
@@ -119,7 +131,7 @@ for (const [first, then, name] of [
       await panelsGate;
       await route.continue();
     });
-    await openGame(page);
+    await openHeld(page);
     await page.locator(first).tap();
     await page.locator(then).tap();
     const arrived = page.waitForResponse('**/assets/panels-*.js');
@@ -175,7 +187,7 @@ test('when a deploy removes old panels-<hash>.js, a SW-cached page still opens p
         await route.continue();
       });
 
-      await page.goto(freshSite.url);
+      await page.goto(freshSite.url, { waitUntil: 'domcontentloaded' });
       await waitForGame(page);
 
       // Make a change worth keeping before the deploy.
