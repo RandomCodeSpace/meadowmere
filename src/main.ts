@@ -199,14 +199,17 @@ interface ActiveBubble {
 /** Defers loading the Web Audio synth until the first sound or user gesture. */
 function lazyAudio(): GameAudio {
   let real: GameAudio | null = null;
-  let loading: Promise<GameAudio> | null = null;
+  let loading: Promise<GameAudio | null> | null = null;
   let muted = false;
-  const load = (): Promise<GameAudio> => {
+  const load = (): Promise<GameAudio | null> => {
     if (!loading) {
       loading = import('./audio').then(({ createAudio }) => {
         real = createAudio();
         real.setMuted(muted);
         return real;
+      }, () => {
+        loading = null;
+        return null;
       });
     }
     return loading;
@@ -214,7 +217,7 @@ function lazyAudio(): GameAudio {
   return {
     unlock(): void {
       if (real) real.unlock();
-      else void load().then((a) => a.unlock());
+      else void load().then((a) => a?.unlock());
     },
     setMuted(m: boolean): void {
       muted = m;
@@ -226,7 +229,7 @@ function lazyAudio(): GameAudio {
     play(name: Sfx, options?: { pitch?: number; volume?: number }): void {
       if (muted) return;
       if (real) real.play(name, options);
-      else void load().then((a) => a.play(name, options));
+      else void load().then((a) => { if (!muted) a?.play(name, options); });
     },
     // Before the first tap there is nothing to keep going.
     world(ask): void { real?.world(ask); },
