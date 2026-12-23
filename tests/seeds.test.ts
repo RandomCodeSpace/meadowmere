@@ -6,6 +6,7 @@ import { deserialize, serialize } from '../src/sim/save';
 import { seedFor, stepSeeds } from '../src/sim/seeds';
 import { stepEconomy } from '../src/sim/sim';
 import { TOWNHALL_X, TOWNHALL_Y, emptyState, harvestCrop, insertBuilding, limitOf, plantCrop, refreshCapacity, type Building, type GameState } from '../src/sim/state';
+import { whyFirst } from '../src/ui/build';
 import { handStep, type GuideContext } from '../src/ui/guide';
 
 function village(): { state: GameState; field: Building } {
@@ -84,6 +85,13 @@ it('counts no rest while there is plenty of food: nothing is lost then', () => {
   state.time += 5;
   plantCrop(state, field.id, 'wheat');
   expect(state.fieldRest).toBeLessThan(1);
+});
+
+it('says what the player gains, with the real numbers', () => {
+  expect(whyFirst('corn')).toBe(`Corn needs fewer taps: ${CROPS.corn.food} food from one harvest.`);
+  expect(whyFirst('potato')).toBe(`Potatoes need fewer taps: ${CROPS.potato.food} food from one harvest.`);
+  // For the same food it is true: more of it for each harvest than wheat gives.
+  for (const [, crop] of PATIENT_CROPS) expect(CROPS[crop].food).toBeGreaterThan(CROPS.wheat.food);
 });
 
 it('is what the hand leads to, but a seed in hand is the player\'s choice', () => {

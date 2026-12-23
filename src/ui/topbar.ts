@@ -223,7 +223,7 @@ export class TopBar {
     const goal = currentQuest(state);
     if (this.quest.hidden !== !goal) this.quest.hidden = !goal;
     if (!goal) return;
-    const count = `${goal.current}/${goal.target}`;
+    const count = `${number(goal.current)}/${number(goal.target)}`;
     this.room.digits = count.replace(/\D/g, '').length;
     this.fit();
     const hall = hallOf(goal.quest);

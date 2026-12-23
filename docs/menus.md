@@ -159,7 +159,7 @@ A new goal that is not about one building needs its case in `guideStep`, and in 
   other number and button appears when it first means something, with one short message. All of them have their place
   from the start and only become visible, so nothing moves under a finger. Every other village shows everything.
 - **Plant puts the seed that suits the player first**, picked already (`seedFor` in `src/sim/seeds.ts`): potatoes or corn for one whose fields rest for
-  long, and nothing changes for one who keeps up. Once a visit a line says why ("Corn waits for you while you are away from the fields."). A tap on another
+  long, and nothing changes for one who keeps up. Once a visit a line says what the player gains ("Corn needs fewer taps: 90 food from one harvest."), never that it grows or waits while they are away. A tap on another
   seed is the player's choice, and Plant opens on theirs from then on. The hand suggests the same seed, and never takes one out of the player's hand.
 - **A villager says thank you** (`src/sim/thanks.ts`) when a player of the first two ages has worked for six minutes and nothing was paid: the villager
   waves, hearts and "+25" rise over their home, and one message has their name and what for ("Clara: thank you for the bread.").

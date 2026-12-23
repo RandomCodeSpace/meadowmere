@@ -57,11 +57,8 @@ export const priceWords = (price: readonly PricePart[]): string => price.map((p)
 /** The picture of a crop: its harvest. */
 export const cropIcon = (crop: CropKind): IconName => iconName(CROPS[crop].emoji);
 
-/** Why a crop that takes its time is suggested to a player who is seldom at the fields. */
-const WHY_FIRST: Partial<Record<CropKind, string>> = {
-  potato: 'Potatoes wait for you while you are away from the fields.',
-  corn: 'Corn waits for you while you are away from the fields.',
-};
+/** Why Plant puts a crop first: what the player gains. Never that it waits for them: nothing happens while the game is closed. */
+export const whyFirst = (crop: CropKind): string => `${CROPS[crop].name} ${crop === 'corn' ? 'needs' : 'need'} fewer taps: ${CROPS[crop].food} food from one harvest.`;
 
 /** A crop's card: in Plant, and in the details of a field, where `act` is what a tap on it does. */
 export function cropCard(state: GameState, crop: CropKind, active: boolean, act?: 'plant' | 'assign'): string {
@@ -179,10 +176,9 @@ export class BuildStrip {
   /** Plant opens: what suits the player stands first, and once a visit a line says why. */
   private suggest(crop: CropKind): void {
     this.suits = this.state && seedFor(this.state);
-    const why = this.suits && WHY_FIRST[this.suits];
-    if (!why || crop !== this.suits || this.saidWhy) return;
+    if (crop !== this.suits || this.saidWhy) return;
     this.saidWhy = true;
-    this.handlers.toast(`${CROPS[crop].emoji} ${why}`, 'info');
+    this.handlers.toast(`${CROPS[crop].emoji} ${whyFirst(crop)}`, 'info');
   }
 
   /** Forgets what the player last picked. Call when a fresh village starts. */
