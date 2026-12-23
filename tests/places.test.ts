@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { sightHeight, tilesInSight } from '../src/render/pick';
-import { edgePush } from '../src/render/view';
+import { besideHall, edgePush } from '../src/render/view';
 import { PLOT_COUNT } from '../src/sim/defs';
 import { groundFor, isParticular, missingNeed, places } from '../src/sim/places';
 import {
@@ -137,5 +137,32 @@ describe('what a finger touches', () => {
     tilesInSight(7.5, 7.5, (x, y) => seen.push(`${x},${y}`));
     expect(seen).toContain('10,10');
     expect(seen).toContain('7,7');
+  });
+});
+
+describe('where the hand leads the view', () => {
+  /** Half of the free part of the screen, on a phone held sideways, and the room for the hand. */
+  const [w, h] = [366, 103];
+  const room = { x: 90, y: 44 };
+
+  it('keeps the town hall as near to the middle as what it leads to allows', () => {
+    // Close by: the hall itself is in the middle, and the thing beside it in sight.
+    expect(besideHall(120, -40, w, h, room)).toEqual({ x: -120, y: 40 });
+    // The pond that carried a whole village to the edge of the screen.
+    expect(besideHall(116, 137, w, h, room)).toEqual({ x: -116, y: -59 });
+    expect(besideHall(-500, 0, w, h, room)).toEqual({ x: 276, y: 0 });
+    // Too far for both: then what the player is led to is in the middle.
+    expect(besideHall(700, 0, w, h, room)).toEqual({ x: 0, y: 0 });
+    expect(besideHall(0, -200, w, h, room)).toEqual({ x: 0, y: 0 });
+  });
+
+  it('has both in sight whenever that is possible', () => {
+    for (const dx of [-640, -300, 0, 90, 555]) for (const dy of [-160, -20, 0, 137]) {
+      const at = besideHall(dx, dy, w, h, room);
+      expect(Math.abs(at.x)).toBeLessThanOrEqual(w - room.x);
+      expect(Math.abs(at.y)).toBeLessThanOrEqual(h - room.y);
+      expect(Math.abs(at.x + dx)).toBeLessThanOrEqual(w);
+      expect(Math.abs(at.y + dy)).toBeLessThanOrEqual(h);
+    }
   });
 });
