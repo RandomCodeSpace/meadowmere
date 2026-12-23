@@ -618,11 +618,13 @@ class Game {
     const at = hall ? centreOf(hall) : { x: MAP_W / 2, y: MAP_H / 2 };
     view.span = ZOOM_USUAL;
     if (this.state.waterVersion >= SEA_VERSION) {
-      // A village made by the sea opens a little left of the middle, clear of the goal's words, with the harbour bay
-      // (see src/sim/coast.ts) in sight on the right. On a narrow screen the goal stands under the level: the hall goes to its right.
+      // A village made by the sea opens left of the middle, clear of the goal's words, with the harbour bay (see src/sim/coast.ts)
+      // and its ship in sight on the right. For that a young one is seen from a little further away, on a narrow screen most:
+      // there the goal stands under the level, and the hall goes a little lower.
       const short = Math.min(stage.width, stage.height);
       const narrow = document.getElementById('ui')!.classList.contains('narrow');
-      const from = groundOffset((narrow ? 0.02 : -0.08) * stage.width, -0.1 * stage.height, view.span, short);
+      if (this.state.era < 2) view.span *= narrow ? 1.22 : 1.11;
+      const from = groundOffset((narrow ? -0.06 : -0.1) * stage.width, (narrow ? -0.06 : -0.1) * stage.height, view.span, short);
       view.x = at.x - from.x;
       view.z = at.y - from.z;
       this.renderer.applyView();
