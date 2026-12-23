@@ -129,6 +129,9 @@ it once fell silent. So a step is only given when the one after it exists too (`
   leads to moving the one there is. The coins for land stay in the purse while a plot is the goal; fish bring some meanwhile.
 - With something in hand that a villager wishes for by their home, a ring marks the home and green tiles the ground
   that counts (`wishSpots`, `src/render/spots.ts`).
+- **A button that says itself what it does gets no words**, only the ring and the hand (`saysItself`: Give, Show me, Raise, a name with
+  a price). Words are for a card with a picture, a tile, a building, a round tool, the goal and a skill. They stand above the strip
+  with all that lies over it, never on another card or button.
 - Over a label it waits until the player has read it. It says "Tap to close" only when something waits behind the strip,
   and leaves a player alone who looks through Build.
 
