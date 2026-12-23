@@ -248,7 +248,7 @@ export const QUESTS: Quest[] = [
   landmarkGoal(1, 300),
   { id: 'stoneyard', building: 'stonecutter_yard', text: 'Build a stone yard', reward: 150, progress: (s) => [count(s, 'stonecutter_yard'), 1] },
   { id: 'lodge2', improve: 'woodcutter_lodge', text: "Improve the woodcutter's lodge", reward: 150, progress: (s) => [improved(s, 'woodcutter_lodge'), 1] },
-  { id: 'canal', building: 'canal', text: 'Mark a canal tile beside water', reward: 160, progress: (s) => [Math.min(filledCanalCount(s), 1), 1] },
+  { id: 'canal', building: 'canal', text: 'Start a canal beside water', reward: 160, progress: (s) => [Math.min(filledCanalCount(s), 1), 1] },
   { id: 'pop32', text: 'Grow to 32 villagers', reward: 150, progress: (s) => [Math.min(s.population, 32), 32] },
   // First thing in a village, as soon as it is nearly paid for: its skills take a while to find out, and later goals ask for one of them.
   { id: 'school', improve: 'school', text: 'Improve the school', reward: 400, waits: schoolFarOff, progress: (s) => [improved(s, 'school'), 1] },
