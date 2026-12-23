@@ -346,6 +346,42 @@ for (const [width, height] of [[756, 352], [568, 320]] as const) {
   });
 }
 
+for (const [width, height, layout] of [[756, 352, 'goal-under'], [568, 320, 'narrow']] as const) {
+  test(`the hand at a goal of three lines stands below its words (${width}×${height})`, async ({ page }, info) => {
+    const upright = info.project.name === 'iphone-webkit';
+    await page.setViewportSize(upright ? { width: height, height: width } : { width, height });
+    // A late city has the big numbers that push the goal's words under its flag. The Wind Garden is out of sight: the hand points at the goal.
+    const state = skyCity();
+    state.landmarks = Object.fromEntries(LANDMARK_KINDS.map((k) => [k, LANDMARKS[k].steps.length]));
+    state.quest = QUESTS.findIndex((q) => q.id === 'star_level50');
+    state.food = limitOf(state, 'food');
+    await openAs(page, state);
+    await expect(page.locator('#ui')).toHaveClass(new RegExp(`(^| )${layout}( |$)`));
+    const look = (): Promise<{ byGoal: boolean; says: string; lines: number; on: string[] }> => page.evaluate(() => {
+      const what = document.querySelector('#quest .what')!;
+      const long = 'Become a Steam Town: raise the Guildhall';
+      if (what.textContent !== long) what.textContent = long;
+      const { guide } = (window as GameWindow).meadowmere! as unknown as { guide: { current: unknown; byGoal: boolean } };
+      const words = what.getBoundingClientRect();
+      const on = ['.hand', '.tip'].filter((part) => {
+        const p = document.querySelector(`#guide ${part}`)!.getBoundingClientRect();
+        return Math.min(p.right, words.right) - Math.max(p.left, words.left) > 2 && Math.min(p.bottom, words.bottom) - Math.max(p.top, words.top) > 2;
+      });
+      const high = (what as HTMLElement).offsetHeight / parseFloat(getComputedStyle(what).lineHeight);
+      return { byGoal: !!guide.current && guide.byGoal, says: document.querySelector('#guide .tip')!.textContent!, lines: Math.round(high), on };
+    });
+    await expect.poll(async () => (await look()).byGoal, { timeout: 45_000 }).toBe(true);
+    // The hand is where the new words put it with its next look, and it bobs: looked at a few times.
+    await page.waitForTimeout(500);
+    for (let i = 0; i < 6; i++) {
+      expect(await look()).toMatchObject({ byGoal: true, says: 'Show me', on: [] });
+      await page.waitForTimeout(150);
+    }
+    expect((await look()).lines).toBeGreaterThanOrEqual(layout === 'goal-under' ? 3 : 2);
+    await page.screenshot({ path: `test-results/hand-words/goal-${upright ? 'upright-' : ''}${width}.png` });
+  });
+}
+
 test('a label goes when a strip opens', async ({ page }) => {
   const { tree } = await openVillage(page);
   await tapOn(page, tree);

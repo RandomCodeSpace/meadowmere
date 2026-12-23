@@ -167,7 +167,7 @@ describe('the goal flag', () => {
       // One that is still far off lets the next one come up.
       const { quest } = currentQuest(state)!;
       const [wish] = wishesOf(state, '/');
-      expect(wish!.picture, quest.id).toContain(quest.building || quest.landmark || quest.era !== undefined ? '<img' : 'class="art"');
+      expect(wish!.picture, quest.id).toContain(quest.building || quest.improve || quest.landmark || quest.era !== undefined ? '<img' : 'class="art"');
     }
   });
 });
