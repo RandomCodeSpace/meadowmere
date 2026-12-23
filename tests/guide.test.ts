@@ -18,6 +18,7 @@ import { cartSpot } from '../src/sim/trade';
 import { activeFish, fishNear, type Fish } from '../src/sim/water';
 import { keyTechs, learn, startResearch } from '../src/sim/research';
 import { deserialize, serialize } from '../src/sim/save';
+import { STROKE_TAPS } from '../src/sim/stroke';
 import { putAway, tap } from './follower';
 import { ask, askFor, catchUp, put } from './helpers';
 import { buyablePlots, goalBlocker, goalMood, goalSite, goalTool, goalWaiting, guideStep, handStep, siteFor, type GuideContext, type GuideStep } from '../src/ui/guide';
@@ -273,6 +274,57 @@ describe('the hand while the goal waits', () => {
     expect(handStep(state, { ...none, sheet: 'other' })).toBeNull();
     state.coins = 0;
     expect(handStep(state, { ...none, sheet: 'settings' })).toBeNull();
+  });
+
+  it('leaves room in the store for the goal’s potatoes, and for three fields of the lesson, before it takes a small harvest', () => {
+    const { state, field } = waiting();
+    for (let i = 0; i < 2; i++) plantCrop(state, placeBy(state, 'field', -4, 7).id, 'wheat');
+    const [potatoes] = state.buildings.filter((b) => b.crop && b !== field);
+    Object.assign(state, { level: 3, quest: QUESTS.findIndex((q) => q.id === 'harvest_season'), goalUp: -1, coins: 0, requests: { ...state.requests, slots: [] } });
+    for (const b of state.buildings) if (b.crop) b.crop = { kind: 'wheat', plantedAt: b === field ? -1e6 : state.time };
+    potatoes!.crop = { kind: 'potato', plantedAt: state.time };
+    const room = (free: number) => { state.food = state.storage - free; return handStep(state, none); };
+    const { wheat, potato } = CROPS;
+    expect(currentQuest(state)!.quest.id).toBe('harvest_season');
+    // Growing or ripe, their room stays free; with more of it the wheat goes in.
+    expect(room(wheat.food + potato.food)).toMatchObject({ kind: 'tile', id: field.id });
+    // It says why it leaves the ripe wheat; when there is no room for that either, there is nothing to say.
+    const why = { kind: 'tile', id: potatoes!.id, text: 'Keep room for the potatoes' };
+    expect(room(wheat.food + potato.food - 1)).toMatchObject(why);
+    expect(room(wheat.food - 1)).not.toMatchObject({ text: why.text });
+    potatoes!.crop.plantedAt = -1e6;
+    expect(room(potato.food - 1)).toMatchObject(why);
+    expect(room(potato.food)).toMatchObject({ kind: 'tile', id: potatoes!.id });
+    // Another goal, and the lesson is not due: whatever fits goes in.
+    potatoes!.crop = { kind: 'wheat', plantedAt: state.time };
+    state.quest = QUESTS.findIndex((q) => q.id === 'pop8');
+    expect(room(potato.food)).toMatchObject({ kind: 'tile', id: field.id });
+    // Due: room for three of the row.
+    state.fieldTaps = STROKE_TAPS;
+    for (const b of state.buildings) if (b.crop) b.crop.plantedAt = -1e6;
+    expect(room(4 * wheat.food - 1)).toBeNull();
+    expect(room(4 * wheat.food)).toMatchObject({ kind: 'tile', id: field.id });
+    // But not for long.
+    state.time += 15;
+    for (const b of state.buildings) if (b.crop) b.crop.plantedAt = -1e6;
+    expect(room(4 * wheat.food - 1)).toMatchObject({ kind: 'tile', id: field.id });
+  });
+
+  it('takes no ripe field for a wish while the goal’s eggs need the room', () => {
+    const { state, field } = waiting();
+    Object.assign(state, { level: 4, coins: 5000 });
+    const coop = placeBy(state, 'coop', 0, 4);
+    // Nowhere else to take the food of a full store.
+    Object.assign(state, { quest: QUESTS.findIndex((q) => q.id === 'collect5'), goalUp: -1, coins: 0, landmarks: { hollow_tree: 3, whale_bones: 3 } });
+    state.stats.collected = 4;
+    field.crop!.plantedAt = -1e6;
+    askFor(state, 'harvest', state.buildings.find((b) => b.kind === 'cottage')!, 0, 3);
+    const eggs = BUILDINGS.coop.produce!.amount;
+    expect(currentQuest(state)!.quest.id).toBe('collect5');
+    state.food = state.storage - eggs - CROPS.wheat.food;
+    expect(handStep(state, none)).toMatchObject({ kind: 'tile', id: field.id });
+    state.food++;
+    expect(handStep(state, none)).toMatchObject({ kind: 'tile', id: coop.id, text: 'Keep room for the eggs' });
   });
 
   it('does not go from Build to a ripe field and back while the food swings round five minutes of it', () => {

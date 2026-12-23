@@ -1,10 +1,10 @@
 // When the hand shows that one stroke of the finger takes several fields: once, and only to a player who taps them one by one.
 
 import { expect, it } from 'vitest';
-import { CROPS } from '../src/sim/defs';
+import { CROPS, EAT_SECONDS } from '../src/sim/defs';
 import { deserialize, serialize } from '../src/sim/save';
 import { TOWNHALL_X, TOWNHALL_Y, emptyState, insertBuilding, newGame, refreshCapacity, type Building, type GameState } from '../src/sim/state';
-import { STROKE_LEAST, STROKE_TAPS, fieldTaken, strokeShown, strokeToShow } from '../src/sim/stroke';
+import { STROKE_HOLD, STROKE_LEAST, STROKE_TAPS, fieldTaken, strokeRoom, strokeShown, strokeToShow } from '../src/sim/stroke';
 import { handStep } from '../src/ui/guide';
 import { follower, putAway, tap } from './follower';
 import { pass } from './helpers';
@@ -73,6 +73,54 @@ it('waits for room in the store for all of them', () => {
   expect(strokeToShow(state, null)).toBeNull();
   state.food -= CROPS.wheat.food;
   expect(strokeToShow(state, null)).not.toBeNull();
+  // Over no more of a longer row than there is room for.
+  const long = village([...ROW, [3, 0], [4, 0]]).state;
+  long.food = long.storage - 4 * CROPS.wheat.food;
+  expect(strokeToShow(long, null)!.fields).toHaveLength(4);
+});
+
+it('asks for room for three fields of a row that are ripe or soon will be, only while the lesson is due', () => {
+  const { state, fields } = village(ROW);
+  const three = 3 * CROPS.wheat.food;
+  const sown = (left: number) => { for (const f of fields) f.crop = { kind: 'wheat', plantedAt: state.time - CROPS.wheat.growTime + left }; };
+  expect(strokeRoom(state)).toBe(three);
+  sown(STROKE_HOLD - 1);
+  expect(strokeRoom(state)).toBe(three);
+  sown(STROKE_HOLD + 1);
+  expect(strokeRoom(state)).toBe(0);
+  sown(0);
+  fields[1]!.crop = null;
+  expect(strokeRoom(state)).toBe(0);
+  fields[1]!.crop = { kind: 'wheat', plantedAt: 0 };
+  state.fieldTaps = STROKE_TAPS - 1;
+  expect(strokeRoom(state)).toBe(0);
+  fieldTaken(state, 0);
+  expect(strokeRoom(state)).toBe(three);
+  // Not for ever, where it cannot be shown; and never again after it.
+  state.fieldTaps = 100;
+  expect(strokeRoom(state)).toBe(0);
+  state.fieldTaps = STROKE_TAPS;
+  strokeShown(state);
+  expect(strokeRoom(state)).toBe(0);
+});
+
+it('keeps that room for a short time only, and not when what is eaten meanwhile does not make enough of it', () => {
+  const { state } = village(ROW);
+  const three = 3 * CROPS.wheat.food;
+  const from = state.time;
+  expect(strokeRoom(state)).toBe(three);
+  state.time = from + STROKE_HOLD - 0.1;
+  expect(strokeRoom(state)).toBe(three);
+  for (const later of [STROKE_HOLD, STROKE_HOLD + 30]) {
+    state.time = from + later;
+    expect(strokeRoom(state)).toBe(0);
+  }
+  state.time = from + 100;
+  expect(strokeRoom(state)).toBe(three);
+  state.food = state.storage - three + (STROKE_HOLD * state.population) / EAT_SECONDS;
+  expect(strokeRoom(state)).toBe(three);
+  state.food++;
+  expect(strokeRoom(state)).toBe(0);
 });
 
 it('is shown once, never to a player who slides already, and a save remembers that', () => {

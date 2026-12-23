@@ -23,6 +23,7 @@ Flags:
   without a goal paid, a level or a villager's thanks (`tests/first-visits.test.ts` holds both). It collects from pens before it harvests, even when the village is hungry: a player who follows the hand does better.
   The bot's players do not use the hand. A player who does is `tests/follower.ts`: see "Players who follow the hand".
 - `--stall-minutes <n>`: active minutes without goal progress before recording a stall (default `10`).
+- `--followers [<n>]`: play the players who follow the hand instead, in `n` villages (default 9), and nothing else (see below).
 - `--no-landmarks`: the players leave the landmarks alone, to compare the pace with and without them.
 - `--saves <folder>`: leave each village there as it stood at the start and the end of each age: `<style>-<seed>-age<1..7>-<start|end>.json`
   (the save) and `.txt` (a backup, to load in the game's Settings). At an end the next hall can be raised that moment.
@@ -33,6 +34,14 @@ Flags:
 
 ## Players who follow the hand
 
+`pnpm balance -- --followers` plays four players who only do what the hand points at, in nine new villages, in about 15 seconds: a tap every 0.9 seconds (very quick), every
+2.5 (quick), every 10 (very slow), and one who plays 40 seconds and looks away for 60. For each it prints when the hand showed the stroke, when the Village came, the goal that stood longest,
+hunger, and the longest time in which something ripe had room in the store and the hand showed nothing. Look at it before every change to the hand, the goals or the first two ages. `tests/hand-to-village.test.ts` holds the same players (`playFollower`) to their limits: a Village within 45 minutes for
+the slow ones; for the very quick one no goal of the first ten minutes over four minutes, and the stroke shown within ten;
+and for all of them never more than 15 seconds of that silence. These players see every lesson the rules allow. On the screen a button or a roof can be in front of the fields, so with real taps
+it comes later or not at all: `playFollower(…, false)` plays somebody who never sees it.
+A quick player finds other faults than a slow one: their store is full from minute five on, and they stand still when something big waits for room.
+
 `tests/follower.ts` plays somebody who only does what the hand points at, at any pace. It builds where the hand builds (`siteFor` in `src/ui/guide.ts`), and every
 test and measure with a follower must do so. Until #161 (23 December 2026) it built on the nearest free ground instead, edge to edge, where the hand left a tile of room.
 That hid two faults: fields lay scattered, so that nobody was shown the stroke, and in about one village in nine the last home stood out of reach of a well.
@@ -42,8 +51,8 @@ So do not compare with these numbers from before it:
 - what `first-minutes`, `first-half-hour`, `hand-to-town` and `late-hand` in `tests/` found up to then. All four pass with the real places too.
 
 The numbers of the bot's own players hold, the attentive one and the 30-minute player (`casual_30m`) among them: they choose their places themselves.
-In #161, with the real places, the first hall stands after 26 minutes for a quick follower (a tap every 2.5 seconds), 35 for a very slow one (every 10 seconds)
-and 36 for one who plays 40 seconds and looks away for 60 (the middle of nine villages; the slowest of all takes 41).
+With the real places, and room kept for the goal's harvest, the first hall stands after 23 minutes for the very quick follower, 24 for the quick one, 36 for the very slow one
+and 36 for the one who looks away (the middle of 27 villages; the slowest of all takes 43). Nine villages are too few to judge a minute for the quick ones: compare 27 (`--followers 27`).
 
 ## Generic discovery from `defs.ts`
 

@@ -28,13 +28,13 @@ import { siteOf, siteOfGoal, siteSpot, takerOf, type SiteKind } from '../sim/sit
 import { cropSeason, cropsIn, listWords } from '../sim/seasons';
 import { seedFor } from '../sim/seeds';
 import { shipsOf } from '../sim/ships';
-import { STROKE_LEAST, strokeShown, strokeToShow, type Stroke } from '../sim/stroke';
+import { STROKE_LEAST, strokeShown, strokeRoom, strokeToShow, type Stroke } from '../sim/stroke';
 import { happinessTarget } from '../sim/sim';
 import {
   WAGON_H, WAGON_W, canFill, caravanHere, caravanStop, cartSpot, merchantHere, swapError,
 } from '../sim/trade';
 import {
-  atBuildLimit, buildingAt, canPutUp, cropStage, defNow, hasAdjacentWater, landError, limitOf, onWildLand, placementError, plotLand, plotRect, produceReady, regionAt,
+  amountOf, atBuildLimit, buildingAt, canPutUp, cropStage, defNow, givesOf, hasAdjacentWater, isReady, landError, limitOf, onWildLand, placementError, plotLand, plotRect, regionAt, roomFor,
   improvementCost, tileOwned, townHall, upgradeError, upgradePrice, waitsForRoom,
   type Building, type Cost, type GameState, centreOf, landLevel, landPrice,
 } from '../sim/state';
@@ -475,7 +475,8 @@ function sowFlow(state: GameState, ctx: GuideContext, want?: CropKind): GuideSte
 }
 
 function harvestFlow(state: GameState, ctx: GuideContext): GuideStep | null {
-  const ripe = nearest(state, (b) => isKind(b.kind, 'field') && cropStage(state, b) === 3 && !waitsForRoom(state, b));
+  const may = gatherable(state);
+  const ripe = nearest(state, (b) => isKind(b.kind, 'field') && may(b));
   if (ripe) return gatherFlow(ctx, ripe, 'harvest', 'Tap to harvest', 'Tap Harvest');
   if (state.buildings.some((b) => b.crop)) return null;
   return sowFlow(state, ctx);
@@ -483,13 +484,15 @@ function harvestFlow(state: GameState, ctx: GuideContext): GuideStep | null {
 
 /** Every field is taken: bringing in what is ripe makes room for the crop that is wanted. */
 function freeField(state: GameState, ctx: GuideContext): GuideStep | null {
-  const ripe = nearest(state, (b) => isKind(b.kind, 'field') && cropStage(state, b) === 3 && !waitsForRoom(state, b));
+  const may = gatherable(state);
+  const ripe = nearest(state, (b) => isKind(b.kind, 'field') && may(b));
   return ripe && gatherFlow(ctx, ripe, 'harvest', 'Tap to harvest', 'Tap Harvest');
 }
 
 /** Harvesting a crop the goal names: a ripe one, else sowing it. */
 function cropFlow(state: GameState, ctx: GuideContext, want: CropKind): GuideStep | null {
-  const ripe = nearest(state, (b) => b.crop?.kind === want && cropStage(state, b) === 3 && !waitsForRoom(state, b));
+  const may = gatherable(state);
+  const ripe = nearest(state, (b) => b.crop?.kind === want && may(b));
   if (ripe) return gatherFlow(ctx, ripe, 'harvest', 'Tap to harvest', 'Tap Harvest');
   return state.buildings.some((b) => b.crop?.kind === want) ? null : sowFlow(state, ctx, want) ?? freeField(state, ctx);
 }
@@ -498,7 +501,8 @@ function cropFlow(state: GameState, ctx: GuideContext, want: CropKind): GuideSte
 function seasonFlow(state: GameState, ctx: GuideContext): GuideStep | null {
   const season = seasonAt(state);
   const inSeason = (b: Building): boolean => !!b.crop && cropSeason(b.crop.kind, season) === 'best';
-  const ripe = nearest(state, (b) => isKind(b.kind, 'field') && inSeason(b) && cropStage(state, b) === 3 && !waitsForRoom(state, b));
+  const may = gatherable(state);
+  const ripe = nearest(state, (b) => isKind(b.kind, 'field') && inSeason(b) && may(b));
   if (ripe) return gatherFlow(ctx, ripe, 'harvest', 'Tap to harvest', 'Tap Harvest');
   if (state.buildings.some(inSeason)) return null;
   // They can take their time to grow: something to eat comes first.
@@ -522,6 +526,48 @@ const VILLAGERS_FED = 3;
 /** From this happiness on it leaves the homes as they are, and the coins in the purse: goals ask for more when it is time. */
 const HAPPY = 70;
 
+/** What the goal waits to gather, or null when that is nothing of its own kind. */
+function goalHarvest(state: GameState): ((b: Building) => boolean) | null {
+  switch (currentQuest(state)?.quest.id) {
+    case 'collect5': return (b) => !b.crop && givesOf(b) === 'food';
+    case 'harvest_season': return (b) => b.crop?.kind === 'potato';
+    case 'harvest_season10': return (b) => !!b.crop && cropSeason(b.crop.kind, seasonAt(state)) === 'best';
+    default: return null;
+  }
+}
+
+/** Food that the smallest harvest the goal waits for brings, growing or ripe; 0 when it waits for none. */
+function goalRoom(state: GameState): number {
+  const first = goalHarvest(state);
+  let least = Infinity;
+  if (first) for (const b of state.buildings) if (first(b) && !onWildLand(state, b)) least = Math.min(least, amountOf(b));
+  return least < Infinity ? least : 0;
+}
+
+/**
+ * What the hand may lead to gathering now: ready, with room for it. Food that is not what the goal waits for leaves the room for
+ * that, and for a moment for the row of ripe fields over which the hand shows the stroke. A quick player takes a small harvest as
+ * soon as it fits, so with a full store there was never room for a bigger one: the potatoes of a goal stood ripe for eight minutes.
+ * Every way of the hand to a harvest asks this, or one takes the room that another keeps.
+ */
+function gatherable(state: GameState): (b: Building) => boolean {
+  const first = goalHarvest(state);
+  const left = roomFor(state, 'food') - Math.max(strokeRoom(state), goalRoom(state));
+  return (b) => isReady(state, b) && !waitsForRoom(state, b) && (givesOf(b) !== 'food' || !!first?.(b) || amountOf(b) <= left);
+}
+
+/** The hand leaves something ripe because the goal needs the room: it shows what for, or it looks as if it had forgotten the field. */
+function roomFlow(state: GameState, ctx: GuideContext): GuideStep | null {
+  const first = goalHarvest(state);
+  const left = roomFor(state, 'food') - goalRoom(state);
+  if (!first || !state.buildings.some((b) => !onWildLand(state, b) && isReady(state, b) && !waitsForRoom(state, b) && givesOf(b) === 'food' && !first(b) && amountOf(b) > left)) return null;
+  const b = nearest(state, (x) => first(x) && !onWildLand(state, x));
+  if (!b) return null;
+  if (ctx.tool.type !== 'none') return doneStep(ctx.tool);
+  const { name } = b.crop ? CROPS[b.crop.kind] : BUILDINGS[b.kind].produce!;
+  return { kind: 'tile', id: b.id, text: `Keep room for the ${name.toLowerCase()}` };
+}
+
 /**
  * The work that is always there: gather what is ready, sow what stands empty,
  * give what a villager wishes for; then with coins to spare one more field while
@@ -529,10 +575,8 @@ const HAPPY = 70;
  * miss. Null when there is nothing to do but wait.
  */
 function workFlow(state: GameState, ctx: GuideContext): GuideStep | null {
-  // A pen the goal waits for needs more room in the store than a field: the fields leave it to the pen.
-  const penFirst = currentQuest(state)?.quest.id === 'collect5' && state.buildings.some((b) => !isKind(b.kind, 'field') && produceReady(state, b) && waitsForRoom(state, b));
-  const ready = nearest(state, (b) => !onWildLand(state, b) && !waitsForRoom(state, b)
-    && (isKind(b.kind, 'field') ? cropStage(state, b) === 3 && !penFirst : produceReady(state, b)));
+  const may = gatherable(state);
+  const ready = nearest(state, (b) => !onWildLand(state, b) && may(b));
   if (ready) {
     return isKind(ready.kind, 'field') ? gatherFlow(ctx, ready, 'harvest', 'Tap to harvest', 'Tap Harvest') : gatherFlow(ctx, ready, 'collect', 'Tap to collect', 'Tap Collect');
   }
@@ -625,7 +669,7 @@ export function handStep(state: GameState, ctx: GuideContext): GuideStep | null 
   const step = lead(ctx);
   const open = !!ctx.sheet || !!ctx.selected || (ctx.plot ?? null) !== null;
   if (step && !(step.kind === 'tool' && open)) return step;
-  if (!open) return null;
+  if (!open) return learning(state) ? roomFlow(state, ctx) : null;
   if (ctx.sheet === 'orders' && readyWish(state, ctx.wish)) return wishFlow(state, ctx);
   // Something waits behind the open strip.
   return step || lead({ tool: { type: 'none' }, selected: null }) ? { kind: 'close', text: 'Tap to close' } : null;
@@ -720,10 +764,11 @@ function oneWish(state: GameState, ctx: GuideContext, wish: RequestView): GuideS
 /** Getting more of something into the store: from a building that has it ready, and food from the fields too. */
 function bringFlow(state: GameState, ctx: GuideContext, what: Stored, whom: string): GuideStep | null {
   if (ctx.sheet) return null;
-  const maker = nearest(state, (b) => BUILDINGS[b.kind].produce?.gives === what && produceReady(state, b) && !waitsForRoom(state, b));
+  const may = gatherable(state);
+  const maker = nearest(state, (b) => BUILDINGS[b.kind].produce?.gives === what && may(b));
   if (maker) return gatherFlow(ctx, maker, 'collect', `Collect ${what} for ${whom}`, 'Tap Collect');
   if (what !== 'food') return null;
-  const ripe = nearest(state, (b) => isKind(b.kind, 'field') && cropStage(state, b) === 3 && !waitsForRoom(state, b));
+  const ripe = nearest(state, (b) => isKind(b.kind, 'field') && may(b));
   if (ripe) return gatherFlow(ctx, ripe, 'harvest', `Harvest for ${whom}`, 'Tap Harvest');
   // Already growing: nothing to do but wait for it.
   return state.buildings.some((b) => b.crop) ? null : sowFlow(state, ctx);
@@ -731,7 +776,8 @@ function bringFlow(state: GameState, ctx: GuideContext, what: Stored, whom: stri
 
 /** A pen or a workplace with something to collect and room for it. */
 function penFlow(state: GameState, ctx: GuideContext): GuideStep | null {
-  const pen = nearest(state, (b) => produceReady(state, b) && !waitsForRoom(state, b));
+  const may = gatherable(state);
+  const pen = nearest(state, (b) => !b.crop && may(b));
   return pen ? gatherFlow(ctx, pen, 'collect', 'Tap to collect', 'Tap Collect') : null;
 }
 

@@ -7,8 +7,8 @@ import { groupOf } from '../src/sim/categories';
 import { BUILDINGS, REQUESTS, type BuildingKind } from '../src/sim/defs';
 import { currentQuest } from '../src/sim/quests';
 import {
-  buyPlot, cropStage, harvestCrop, newGame, placeBuilding, plantCrop, plantError, produceReady, removeBuilding, upgradeBuilding, waitsForRoom,
-  type GameState,
+  amountOf, buyPlot, cropStage, givesOf, harvestCrop, newGame, placeBuilding, plantCrop, plantError, produceReady, removeBuilding, roomFor, upgradeBuilding, waitsForRoom,
+  type Building, type GameState,
 } from '../src/sim/state';
 import { startResearch } from '../src/sim/research';
 import { giveRequest, requestsOf, wishSpots } from '../src/sim/requests';
@@ -86,12 +86,16 @@ function obey(state: GameState, ctx: GuideContext, step: GuideStep): void {
   }
 }
 
-/** The goal waits for a full pen that finds no room: ripe fields leave the next room in the store to it. */
-const penFirst = (state: GameState): boolean => currentQuest(state)?.quest.id === 'collect5' && state.buildings.some((b) => b.kind !== 'field' && produceReady(state, b) && waitsForRoom(state, b));
+/** The goal waits for a pen or for potatoes that would find no room after this harvest: it leaves the room in the store to them. */
+const leftForGoal = (state: GameState, b: Building): boolean => {
+  const id = currentQuest(state)?.quest.id;
+  const goal = id === 'collect5' ? (x: Building) => !x.crop && givesOf(x) === 'food' : id === 'harvest_season' ? (x: Building) => x.crop?.kind === 'potato' : null;
+  return !!goal && givesOf(b) === 'food' && !goal(b) && state.buildings.some((x) => goal(x) && amountOf(b) + amountOf(x) > roomFor(state, 'food'));
+};
 
 /** Something waits for a tap: a ripe crop or a full pen with room for it, or an empty field while food is wanted. (Fields may rest while coins are being saved: src/ui/guide.ts.) */
 const waiting = (state: GameState): boolean => state.buildings.some((b) => ((b.kind === 'field' && !b.crop && state.food < state.storage * 0.75) || cropStage(state, b) === 3 || produceReady(state, b))
-  && !waitsForRoom(state, b) && b.id >= state.wildBelow && !(b.crop && penFirst(state)));
+  && !waitsForRoom(state, b) && b.id >= state.wildBelow && !leftForGoal(state, b));
 
 /** Something the village can pay for now is wished for by a home with room beside it. */
 const wishWaits = (state: GameState): boolean => requestsOf(state).some((w) => {
@@ -131,6 +135,11 @@ describe('following the hand', () => {
         }
         expect(step.text.split(' ').length, step.text).toBeLessThanOrEqual(5);
         silent = quiet = 0;
+        // Why it leaves a ripe field: a word to read and no step. This player waits too.
+        if (step.text.startsWith('Keep room for')) {
+          pass(state, 1);
+          continue;
+        }
         // Never round in circles, opening and closing the same thing: soon something in the village must change.
         const village = [goal, state.rev, ...Object.values(state.stats)].join();
         turns = village === last ? turns + 1 : 0;

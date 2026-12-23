@@ -125,6 +125,10 @@ it once fell silent. So a step is only given when the one after it exists too (`
 - When a store is seven tenths full and the goal waits, it leads to a ship that takes some, or else to the old place or the Great Work that can take the goods,
   and to the crate there (`fullFlow`); or to a place for a Great Work that has none yet. In the first age only food goes there, from
   nine tenths on. What the goal is saving for stays, and so does the villagers' food for five minutes.
+- When the store fills up, it takes a small harvest only if there is room left for the one the goal waits for, growing or ripe (potatoes, the goal's pens). Every way to a
+  harvest asks the same rule (`gatherable`). Meanwhile it goes on with the other work; when there is none, it points at what the goal waits for and says "Keep room for the potatoes" (`roomFlow`).
+- For the lesson of the stroke it keeps room for three fields of a row too, but for 12 seconds at most, when they are ripe or nearly so and the room will do (`strokeRoom`). **Beside something
+  ripe that has room it never shows nothing for more than 15 seconds** (`tests/hand-to-village.test.ts`).
 - With a Great Work in hand the camera goes to the free ground nearest to the hall, green tiles show where it fits, and the
   hand points at one (`roomForWork`). The Wind Garden has a ring on the water until its first step stands: a tap there opens it.
 - A new field goes right beside another (`siteFor`), so that one stroke of the finger takes them all. Everything else gets a tile of room round it.
@@ -149,10 +153,10 @@ but the one the player asked to be shown, and collects what the goal is short of
 most five words. It shows at once to a player who follows it, and after a pause to one who does not. When what it points
 at is out of sight, it points at the goal, which leads there, from below all its words. It stands right at a card, in front of the tabs.
 `tests/follow.test.ts` plays a player who does only what the hand says, `tests/hand-to-village.test.ts` two slow ones in nine villages up to the first
-hall, and `tests/hand-to-town.test.ts` follows it as far as the Town.
+hall and a very quick one for ten minutes, and `tests/hand-to-town.test.ts` follows it as far as the Town.
 `tests/late-hand.test.ts` follows it in two late cities and, by taps on the screen, `tests/e2e/late-hand.spec.ts` in one of them: between two things done it never points at the same thing twice.
 **The hand teaches the stroke** (`src/ui/slide.ts`; when: `strokeToShow` in `src/sim/stroke.ts`): to a player who taps fields one by one it shows, on three to
-five of them side by side (a tile of open ground between two does not matter), that one finger drawn over them takes them all. It presses down on the first, slides over the others twice and slowly, and says
+five of them side by side (a tile of open ground between two does not matter), that one finger drawn over them takes them all (over no more than there is room for in the store). It presses down on the first, slides over the others twice and slowly, and says
 "Slide to harvest", or "Slide to sow" with a seed in hand. The words stand still over the fields. It comes 1.5 seconds after the last press, only where all of the
 row is in sight and no strip but Plant is open, ends with any press, and never comes again once the player has done it ("All in one stroke!") or has seen it three times. For less motion it is a
 still picture with an arrow. While it shows, the pointing hand rests.

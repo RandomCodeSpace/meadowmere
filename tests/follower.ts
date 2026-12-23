@@ -1,6 +1,6 @@
 // A player who knows nothing of the game and only does what the guide points at
 // (src/ui/guide.ts), one tap every few seconds. When the guide points at nothing
-// they put down what they hold and wait. For tests/first-minutes.test.ts.
+// they put down what they hold and wait. The tests play them, and `pnpm balance -- --followers`.
 
 import { BUILD_GROUPS } from '../src/sim/categories';
 import { BUILDINGS, MAP_H, MAP_W, isKind, type BuildingKind } from '../src/sim/defs';
@@ -12,11 +12,12 @@ import { giveShip } from '../src/sim/ships';
 import { step } from '../src/sim/sim';
 import { bringTo, siteOf, siteOfGoal, takerOf } from '../src/sim/sites';
 import {
-  buyPlot, collectProduce, cropStage, harvestCrop, markCanal, placeBuilding, placementError, plantCrop, produceReady, removeBuilding, upgradeBuilding, waitsForRoom, type GameState,
+  buyPlot, collectProduce, cropStage, harvestCrop, isReady, markCanal, newGame, onWildLand, placeBuilding, placementError, plantCrop, produceReady, removeBuilding, upgradeBuilding, waitsForRoom, type GameState,
 } from '../src/sim/state';
-import { fieldTaken } from '../src/sim/stroke';
+import { fieldTaken, strokeShown, strokeToShow } from '../src/sim/stroke';
 import { caravanHere, fillOrder, swapWithMerchant } from '../src/sim/trade';
 import { catchFish, fishNear } from '../src/sim/water';
+import { fairMorningSeed } from '../src/sim/weather';
 import { handStep, siteFor, type GuideContext, type GuideStep } from '../src/ui/guide';
 
 /** Seconds between two taps of somebody who reads along. */
@@ -26,9 +27,11 @@ export interface Follower {
   state: GameState;
   ctx: GuideContext;
   nextTap: number;
+  /** The hand's lesson of the stroke: when it may show the next time, when the showing that runs is over, and how many there were. */
+  lesson: { next: number; until: number; shown: number };
 }
 
-export const follower = (state: GameState): Follower => ({ state, ctx: { tool: { type: 'none' }, selected: null, sheet: null, plot: null }, nextTap: 0 });
+export const follower = (state: GameState): Follower => ({ state, ctx: { tool: { type: 'none' }, selected: null, sheet: null, plot: null }, nextTap: 0, lesson: { next: 0, until: 0, shown: 0 } });
 
 /** The free ground for a building nearest to where the guide wants it. */
 function freePlace(state: GameState, kind: BuildingKind, near: { x: number; y: number }): { x: number; y: number } | null {
@@ -132,9 +135,23 @@ function act(p: Pick<Follower, 'state' | 'ctx'>, s: GuideStep): void {
 /** Puts down what is in hand and closes what is open. */
 export const putAway = (ctx: GuideContext): void => { Object.assign(ctx, { tool: { type: 'none' }, selected: null, sheet: null, plot: null, label: false }); };
 
-/** Lets a second of play go by, with a tap when it is time for one. Returns what the guide points at. */
+/** True while the hand gives its lesson of the stroke, as `teach` in src/ui/guide.ts does. These players watch it, and go on tapping. */
+function watches({ state, ctx, lesson }: Follower, now: number): boolean {
+  if (now < lesson.until) return true;
+  const free = !ctx.sheet && !ctx.selected && !ctx.label && (ctx.plot ?? null) === null && ctx.tool.type !== 'build';
+  if (!free || now < lesson.next) return false;
+  lesson.next = now + 0.5;
+  if (!strokeToShow(state, ctx.tool.type === 'seed' ? ctx.tool.crop : null)) return false;
+  lesson.until = now + 6;
+  lesson.next = lesson.until + 20;
+  if (++lesson.shown === 3) strokeShown(state);
+  return true;
+}
+
+/** Lets a second of play go by, with a tap when it is time for one. Returns what the guide points at. This one knows the stroke: who does not is played by `playFollower`. */
 export function follow(p: Follower): GuideStep | null {
   const { state, ctx } = p;
+  state.strokeKnown = true;
   const s = handStep(state, ctx);
   if (state.time >= p.nextTap) {
     p.nextTap = state.time + TAP_SECONDS;
@@ -143,4 +160,63 @@ export function follow(p: Follower): GuideStep | null {
   }
   for (let i = 0; i < 10; i++) step(state, 0.1);
   return s;
+}
+
+/** Four who follow it, each at a pace of their own: seconds from tap to tap, and after `here` seconds of play they look away for `away`. */
+export const FOLLOWERS = [
+  { who: 'very quick', pace: 0.9, here: 1, away: 0 },
+  { who: 'quick', pace: 2.5, here: 1, away: 0 },
+  { who: 'very slow', pace: 10, here: 1, away: 0 },
+  { who: 'looks away', pace: 3, here: 40, away: 60 },
+] as const;
+
+export interface FollowerRun {
+  /** Minutes until the Village, and until the hand first showed the stroke; null when it did not come. */
+  village: number | null;
+  lesson: number | null;
+  /** The minutes each goal stood, in the order they came up. */
+  stood: Map<string, number>;
+  /** Seconds without anything to eat. */
+  hungry: number;
+  /** The longest time, in seconds, in which something ripe had room in the store and the hand showed nothing; and the minute it ended. */
+  silent: number;
+  silentAt: number;
+}
+
+/** Nothing is open, something ripe has room, and the hand rests. */
+const rests = ({ state, ctx }: Follower): boolean => !ctx.sheet && !ctx.selected && (ctx.plot ?? null) === null
+  && state.producers.some((b) => !onWildLand(state, b) && isReady(state, b) && !waitsForRoom(state, b)) && !handStep(state, ctx);
+
+/**
+ * Plays new village number `n` until it is a Village, for so many minutes at most. The rules say when the lesson may be shown; on the screen a button or
+ * a roof can be in front of the fields. `sees` false is a player for whom that is always so.
+ */
+export function playFollower({ pace, here, away }: (typeof FOLLOWERS)[number], n: number, minutes: number, sees = true): FollowerRun {
+  const p = follower(newGame(fairMorningSeed(n * 7654321)));
+  const { state, ctx } = p;
+  const run: FollowerRun = { village: null, lesson: null, stood: new Map(), hungry: 0, silent: 0, silentAt: 0 };
+  let quiet = 0;
+  for (let tick = 0; tick < minutes * 600 && run.village === null; tick++) {
+    const t = tick / 10;
+    const goal = currentQuest(state)?.quest.id ?? '';
+    run.stood.set(goal, (run.stood.get(goal) ?? 0) + 1 / 600);
+    if (t % (here + away) < here) {
+      if (sees && watches(p, t)) run.lesson ??= t / 60;
+      else if (t >= p.nextTap) {
+        p.nextTap = t + pace;
+        const s = handStep(state, ctx);
+        if (s) tap(p, s);
+        else putAway(ctx);
+      }
+    }
+    step(state, 0.1);
+    state.events.length = 0;
+    if (tick % 10 === 0) {
+      if (state.food < 1 && state.population > 0) run.hungry++;
+      quiet = t >= p.lesson.until && rests(p) ? quiet + 1 : 0;
+      if (quiet > run.silent) Object.assign(run, { silent: quiet, silentAt: t / 60 });
+    }
+    if (state.era > 0) run.village = (tick + 1) / 600;
+  }
+  return run;
 }
